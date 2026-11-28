@@ -489,6 +489,8 @@ pub enum ExprKind {
     },
     Str(String),
     Template(Vec<TemplatePart>),
+    /// `/pattern/flags` — a `VBScript.RegExp` made with that pattern (spec §2.8).
+    Regex(RegexLit),
     Bool(bool),
     Null,
     Undefined,
@@ -569,6 +571,35 @@ pub enum ExprKind {
         hole: ExprId,
     },
     Error,
+}
+
+/// A regular expression literal: the pattern as written between the slashes, and its flags.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegexLit {
+    pub pattern: String,
+    /// `g`: every match (`Global`).
+    pub global: bool,
+    /// `i`: `IgnoreCase`.
+    pub ignore_case: bool,
+    /// `m`: `Multiline`.
+    pub multiline: bool,
+    /// `w`: half-width and full-width forms of a character match each other.
+    pub ignore_width: bool,
+}
+
+impl RegexLit {
+    /// The flags the object itself has (`g`, `i`, `m`), in that order.
+    pub fn object_flags(&self) -> String {
+        [
+            (self.global, 'g'),
+            (self.ignore_case, 'i'),
+            (self.multiline, 'm'),
+        ]
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, c)| *c)
+        .collect()
+    }
 }
 
 #[derive(Debug, Clone)]

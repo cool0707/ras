@@ -1350,6 +1350,15 @@ function newHost(namespace, name) {
     if (namespace === "VBA" && name === "Collection") return new Collection();
     return createObject(`${namespace}.${name}`);
 }
+/** A regular expression literal (spec §2.8): a `VBScript.RegExp` with that pattern and the flags `g`, `i`, `m`. */
+function regExp(pattern, flags) {
+    const re = createObject("VBScript.RegExp");
+    put(re, "Pattern", pattern);
+    put(re, "Global", flags.includes("g"));
+    put(re, "IgnoreCase", flags.includes("i"));
+    put(re, "Multiline", flags.includes("m"));
+    return re;
+}
 
 /** Calls a procedure of the workbook that is not part of the RAS project (hand-written VBA). */
 function runMacro(name, args) {
@@ -2417,7 +2426,7 @@ module.exports = {
     date, clone, i32, i64, idiv, imod, div, fmod, pow, sqrt, log, post, round, bankersRound, numStr, toFixed, val,
     cnum, cint, clng, toInt, toLong, cbool, cdate, cstr, str, dyn, cmp, eq, unionEq, errorToNull,
     trim, repeat, replace, split, charCode, ix, ixEnd, charEnd, range, step, cols, transpose, pop, find, join, sort, newArray, mapGet, mapSet,
-    configure, hooks, note, standIn: stand, global, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, newHost, runMacro,
+    configure, hooks, note, standIn: stand, global, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, newHost, regExp, runMacro,
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,
     vba, declare, module: module_, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, run, serve, form, newForm,

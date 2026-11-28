@@ -171,6 +171,7 @@ pub fn walk_expr<'a>(
         ExprKind::Int { .. }
         | ExprKind::Float { .. }
         | ExprKind::Str(_)
+        | ExprKind::Regex(_)
         | ExprKind::Bool(_)
         | ExprKind::Null
         | ExprKind::Undefined
@@ -576,6 +577,7 @@ fn visit_expr<'a>(e: &'a Expr, v: &mut dyn Visit<'a>, tps: &mut Vec<&'a str>) {
         ExprKind::Int { .. }
         | ExprKind::Float { .. }
         | ExprKind::Str(_)
+        | ExprKind::Regex(_)
         | ExprKind::Bool(_)
         | ExprKind::Null
         | ExprKind::Undefined

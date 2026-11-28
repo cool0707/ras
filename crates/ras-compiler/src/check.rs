@@ -250,6 +250,7 @@ impl Checker<'_> {
             | ExprKind::Index { .. }
             | ExprKind::Str(_)
             | ExprKind::Template(_)
+            | ExprKind::Regex(_)
             | ExprKind::Bool(_)
             | ExprKind::Int { .. }
             | ExprKind::Float { .. } => text,
@@ -2152,6 +2153,11 @@ impl Checker<'_> {
                 _ => Type::Double,
             },
             ExprKind::Str(_) => Type::Str,
+            // A `VBScript.RegExp` (spec §2.8).
+            ExprKind::Regex(_) => match self.prog.class_of_prog_id("VBScript.RegExp") {
+                Some(c) => Type::Class(c, Vec::new()),
+                None => Type::Any,
+            },
             ExprKind::Template(parts) => {
                 for p in parts {
                     if let ast::TemplatePart::Expr(x) = p {

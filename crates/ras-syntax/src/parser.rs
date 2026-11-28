@@ -1736,8 +1736,8 @@ impl<'a> Parser<'a> {
 
     fn expr_primary(&mut self) {
         match self.nth(0) {
-            INT_LIT | FLOAT_LIT | STRING_LIT | TEMPLATE_LIT | TRUE_KW | FALSE_KW | NULL_KW
-            | UNDEFINED_KW => {
+            INT_LIT | FLOAT_LIT | STRING_LIT | TEMPLATE_LIT | REGEX_LIT | TRUE_KW | FALSE_KW
+            | NULL_KW | UNDEFINED_KW => {
                 self.start(LITERAL);
                 self.bump();
                 self.finish();

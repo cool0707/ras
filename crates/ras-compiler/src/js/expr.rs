@@ -259,6 +259,11 @@ impl<'p> Gen<'p> {
                 _ => "0".into(),
             },
             ExprKind::Str(s) => js_str(s),
+            ExprKind::Regex(re) => format!(
+                "$rt.regExp({}, {})",
+                js_str(&crate::regex::pattern_of(re)),
+                js_str(&re.object_flags())
+            ),
             ExprKind::Template(parts) => {
                 let mut out: Vec<String> = Vec::new();
                 for p in parts {

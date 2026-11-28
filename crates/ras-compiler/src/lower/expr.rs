@@ -553,6 +553,15 @@ impl<'p> Lowerer<'p> {
                 _ => lit(double_lit(text.parse().unwrap_or(0.0))),
             },
             ExprKind::Str(s) => self.str_lit(s),
+            // `RAS_RegExp("a+", "gi")`: a `VBScript.RegExp` with that pattern and flags.
+            ExprKind::Regex(re) => {
+                let mut args = vec![self.str_lit(&crate::regex::pattern_of(re))];
+                let flags = re.object_flags();
+                if !flags.is_empty() {
+                    args.push(self.str_lit(&flags));
+                }
+                call("RAS_RegExp", args)
+            }
             ExprKind::Template(parts) => {
                 let mut acc: Option<VExpr> = None;
                 for p in parts {

@@ -412,6 +412,28 @@ mod tests {
     }
 
     #[test]
+    fn regex_literals() {
+        let m = ok("const a = /a\\/[/]+/gimw;\nconst b = x / 2 / y;\nconst c = /=/;");
+        let init = |i: usize| match &m.items[i] {
+            Item::Var(v) => v.init.clone().unwrap(),
+            _ => panic!(),
+        };
+        let ExprKind::Regex(re) = init(0).kind else {
+            panic!()
+        };
+        assert_eq!(re.pattern, "a\\/[/]+");
+        assert!(re.global && re.ignore_case && re.multiline && re.ignore_width);
+        assert_eq!(re.object_flags(), "gim");
+        assert!(matches!(init(1).kind, ExprKind::Binary { .. }));
+        assert!(
+            matches!(init(2).kind, ExprKind::Regex(re) if re.pattern == "=" && re.object_flags().is_empty())
+        );
+        // Flags that are not flags, or written twice.
+        assert!(!parse("const a = /x/u;").errors.is_empty());
+        assert!(!parse("const a = /x/gg;").errors.is_empty());
+    }
+
+    #[test]
     fn fx_template_is_a_call_of_evaluate() {
         let m = ok("const a = fx`SUM(A1:A3)`;\nconst b = ws.fx`A${n}`;\nconst c = fx ``;");
         let init = |i: usize| match &m.items[i] {

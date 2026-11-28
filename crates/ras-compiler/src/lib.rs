@@ -28,6 +28,7 @@ pub mod model;
 pub mod names;
 pub mod query;
 pub mod refs;
+pub mod regex;
 pub mod runtime;
 pub mod standin;
 pub mod testgen;

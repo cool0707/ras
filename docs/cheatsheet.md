@@ -15,6 +15,7 @@ RAS は TypeScript に似た構文で書き、VBA（`.bas` / `.cls`）に変換�
 - 名前は大文字小文字だけの違いでは区別できません（VBA が区別しないため。`Shape` という型と `shape` という変数は同時に使えません）。
 - セルの値（`range.value`）は `cellValue` です（エラー値 `#N/A` などのことがある `any`）。`isError()` で確かめる（`if (isError(v)) continue;`）か `Excel.errorToNull(v)` を通すと `any` になります。そのまま比較・計算・型変換すると警告 W0313（エラー値のとき実行時エラーになるため）。型の付いた変数に入れると実行時に変換されます（空のセル → `0` / `""`）。
 - VBA の `[A1]`・`[SUM(A1:A10)]`（`Evaluate`）は `` fx`SUM(A1:A10)` `` と書きます（`[...]` は配列です）。
+- 正規表現はリテラル `/^\d+$/` で書けます（`VBScript.RegExp` になります。`re.test(s)` / `re.execute(s)` / `re.replace(s, "…")`）。フラグは `g`・`i`・`m` と、半角と全角を区別しない `w`（`/ｶﾞｲﾄﾞ\d/w` は `ガイド１` にも一致）です。
 - VBA の `s Like "A*"` は `like(s, "A*")`、`Null` は `dbNull` と書きます（`isNull(v)` で確かめる）。RAS の `null` は `Null` ではなく、`any` では `Empty`、オブジェクトでは `Nothing` です。
 - シートはコード名（`Sheet1`）で参照します。`range("A1")` のようにシートを付けない書き方は、選択中のシートに依存するので警告になります。
 

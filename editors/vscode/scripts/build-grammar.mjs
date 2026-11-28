@@ -349,6 +349,14 @@ function addFormulaTemplate(grammar) {
 	replaceIn(call, "begin", "(?=(([_$[:alpha:]]", `(?!${chain}(?:\\??\\.\\s*)?fx\\s*\`)(?=(([_$[:alpha:]]`);
 }
 
+/** §2.8: the flags of a regular expression literal are `g`, `i`, `m` and `w` (not JavaScript's). */
+function replaceRegexFlags(grammar) {
+	for (const pattern of rule(grammar, "regex").patterns) {
+		replaceIn(pattern, "begin", "[dgimsuvy]+", "[gimw]+");
+		replaceIn(pattern, "end", "[dgimsuvy]*", "[gimw]*");
+	}
+}
+
 /** `.ts` → `.ras` on every scope name. */
 function renameScopes(grammar) {
 	const rename = (scopes) => scopes.replace(/\.ts(?=\s|$)/g, ".ras");
@@ -383,6 +391,7 @@ export function buildGrammar() {
 	scopeDecoratorNames(upstream);
 	addStructDeclaration(upstream);
 	addFormulaTemplate(upstream);
+	replaceRegexFlags(upstream);
 	// JavaScript, DOM and Node.js library names (Math, JSON, console, document,
 	// process, `.length` ...). RAS has its own standard library; its members are
 	// coloured by the language server's semantic tokens instead.

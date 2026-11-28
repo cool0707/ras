@@ -308,6 +308,15 @@ Public Function RAS_Repeat(ByVal s As String, ByVal n As Long) As String
         RAS_Repeat = Replace(Space$(n), " ", s, 1&, -1&, vbBinaryCompare)
     End If
 End Function
+'@@ proc RAS_RegExp
+' A regular expression literal: flags g (Global), i (IgnoreCase), m (Multiline).
+Public Function RAS_RegExp(ByVal pattern As String, Optional ByVal flags As String = vbNullString) As Object
+    Set RAS_RegExp = CreateObject("VBScript.RegExp")
+    RAS_RegExp.Pattern = pattern
+    RAS_RegExp.Global = InStr(1&, flags, "g", vbBinaryCompare) > 0&
+    RAS_RegExp.IgnoreCase = InStr(1&, flags, "i", vbBinaryCompare) > 0&
+    RAS_RegExp.Multiline = InStr(1&, flags, "m", vbBinaryCompare) > 0&
+End Function
 '@@ proc RAS_PadStart
 Public Function RAS_PadStart(ByVal s As String, ByVal width As Long, ByVal ch As String) As String
     Dim n As Long

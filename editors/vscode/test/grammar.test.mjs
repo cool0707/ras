@@ -318,3 +318,11 @@ test("Excel formulas in fx templates", () => {
 	// Any other tag is an ordinary template.
 	expectScopes("const plain = tag`SUM(A1)`;", "SUM(A1)", "string.template.ras", { not: ["meta.embedded.formula"] });
 });
+
+test("regular expression literals", () => {
+	const kana = "const kana = /^[ァ-ヶー]+$/gw;";
+	expectScopes(kana, "ァ-ヶ", "string.regexp.ras");
+	expectScopes(kana, "gw", ["keyword.other.ras", "string.regexp.ras"]);
+	// A division is not one.
+	expectScopes("const ratio = total / count / 2;", "count", "variable.other.readwrite.ras", { not: ["string.regexp"] });
+});

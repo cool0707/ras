@@ -771,6 +771,75 @@ fn scripting_objects_run_without_com() {
     );
 }
 
+const REGEX_LITERALS: &str = r#"
+export function literals() {
+    const re = /(\d{4})\/(\d{1,2})/g;
+    const text = "2026/3 と 2025/12";
+    console.log(`${re.test(text)} ${re.execute(text).count} ${re.global} ${re.ignoreCase} ${typeof re}`);
+    console.log(`${/^abc/i.test("ABCdef")} ${/^abc/.test("ABCdef")} ${/^b$/m.test("a\nb")}`);
+    let n = 0;
+    for (const m of /[a-z]+/g.execute("ab cd e")) n += m.length;
+    console.log(`${n} ${10 / 4 / 5} ${!/x/.test("y")}`);
+}
+
+export function widths() {
+    const guide = /^ｶﾞｲﾄﾞ\s[a-c]+\d$/w;
+    console.log(`${guide.test("ガイド　ａb１")} ${guide.test("ｶﾞｲﾄﾞ ab1")} ${guide.test("ガイド ａB１")}`);
+    console.log(`${/^ｶﾞｲﾄﾞ\s[a-c]+\d$/iw.test("ガイド ａB１")} ${/^[a-c]+$/.test("ａ")}`);
+    console.log(/ｱ/gw.replace("アｱあ", "x") + /１\.５/w.replace("1.5 １．５", "y"));
+    console.log(/[^０-９]/gw.replace("a1ｂ２", "") + /[パ]+/w.execute("ﾊﾟパﾊ")(0).value);
+}
+"#;
+
+#[test]
+fn regular_expression_literals_make_regexp_objects() {
+    let files = [("tools", REGEX_LITERALS)];
+    let (prog, out) = compile(&files);
+    let vba = ras_compiler::build(&prog, &ras_compiler::BuildOptions::default());
+    let file = |name: &str| {
+        &vba.files
+            .iter()
+            .find(|f| f.file_name == name)
+            .unwrap_or_else(|| panic!("{name}"))
+            .code
+    };
+    let bas = file("Tools.bas");
+    for want in [
+        "Dim re As Object",
+        "Set re = RAS_RegExp(\"(\\d{4})\\/(\\d{1,2})\", \"g\")",
+        "RAS_RegExp(\"^abc\", \"i\").Test(\"ABCdef\")",
+        "RAS_RegExp(\"^abc\").Test(\"ABCdef\")",
+        "For Each m In RAS_RegExp(\"[a-z]+\", \"g\").Execute(\"ab cd e\")",
+        // `w` is compiled into the pattern.
+        "Set guide = RAS_RegExp(\"^(?:ガ|ｶﾞ)[ｲイ](?:ド|ﾄﾞ)[\\s\\u3000][a-cａ-ｃ]+[0-9０-９]$\")",
+        "RAS_RegExp(\"[ｱア]\", \"g\")",
+        "RAS_RegExp(\"[1１][.．][5５]\")",
+    ] {
+        assert!(bas.contains(want), "{want}\n{bas}");
+    }
+    let runtime = file("RAS_Runtime.bas");
+    assert!(
+        runtime.contains("Set RAS_RegExp = CreateObject(\"VBScript.RegExp\")"),
+        "{runtime}"
+    );
+    if !has_node() {
+        return;
+    }
+    let p = Project::new("regex-literals", &files, &out);
+    let (stdout, stderr, ok) = p.run("Tools.literals", None);
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        vec!["true 2 true false RegExp", "true false true", "5 0 true"]
+    );
+    let (stdout, stderr, ok) = p.run("Tools.widths", None);
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        vec!["true true false", "true false", "xxあy １．５", "1２ﾊﾟパﾊ"]
+    );
+}
+
 /// A function of a module named as one of VBA's would hide it for the whole project:
 /// `RAS_Runtime` calls `Left$`, and Excel then stops at a compile error (seen with Excel 2021).
 #[test]
