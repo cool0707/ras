@@ -527,3 +527,160 @@ declare namespace VBScript {
         readonly Count: int;
     }
 }
+
+// ADO の Stream（ActiveX Data Objects。`new ADODB.Stream()` / `createObject("ADODB.Stream")`）。
+// 文字コードを指定してテキスト ファイルを読み書きするのに使う（同梱のライブラリ `fs.readText` / `fs.writeText` も使っている。仕様 §15.4.4）。
+// 参照設定には入っていないので、生成する VBA では遅延バインディングにする。
+declare namespace ADODB {
+    /**
+     * Stream の中身の種類（`type`）。
+     * @see https://learn.microsoft.com/sql/ado/reference/ado-api/streamtypeenum
+     */
+    enum StreamTypeEnum {
+        /** バイト列。 */
+        adTypeBinary = 1,
+        /** テキスト（`charset` の文字コード）。 */
+        adTypeText = 2
+    }
+
+    /**
+     * `saveToFile` で、ファイルがあるときの扱い。
+     * @see https://learn.microsoft.com/sql/ado/reference/ado-api/saveoptionsenum
+     */
+    enum SaveOptionsEnum {
+        /** ファイルがなければ作る（あればエラー）。 */
+        adSaveCreateNotExist = 1,
+        /** 上書きする。 */
+        adSaveCreateOverWrite = 2
+    }
+
+    /**
+     * `readText` で読む量。
+     * @see https://learn.microsoft.com/sql/ado/reference/ado-api/streamreadenum
+     */
+    enum StreamReadEnum {
+        /** 残りをすべて。 */
+        adReadAll = -1,
+        /** 1 行（`lineSeparator` まで）。 */
+        adReadLine = -2
+    }
+
+    /**
+     * `writeText` で、改行を付けるか。
+     * @see https://learn.microsoft.com/sql/ado/reference/ado-api/streamwriteenum
+     */
+    enum StreamWriteEnum {
+        /** 文字列だけ。 */
+        adWriteChar = 0,
+        /** 文字列と改行（`lineSeparator`）。 */
+        adWriteLine = 1
+    }
+
+    /**
+     * 行の区切り（`lineSeparator`）。
+     * @see https://learn.microsoft.com/sql/ado/reference/ado-api/lineseparatorsenum
+     */
+    enum LineSeparatorEnum {
+        /** CR LF（既定）。 */
+        adCRLF = -1,
+        /** LF。 */
+        adLF = 10,
+        /** CR。 */
+        adCR = 13
+    }
+
+    /**
+     * バイト列・テキストを読み書きするメモリー上のストリーム。`new ADODB.Stream()` で作成し、`open()` してから使う。
+     * テキストの文字コードは `charset`（`"utf-8"`、`"shift_jis"`、`"unicode"`（UTF-16 LE）、`"unicodeFFFE"`（UTF-16 BE）、`"euc-jp"`、`"iso-2022-jp"` など）。
+     * `"utf-8"` と `"unicode"` で書くと、先頭に BOM が付く。
+     * @see https://learn.microsoft.com/sql/ado/reference/ado-api/stream-object-ado
+     */
+    interface Stream {
+        /** 中身の種類（`adTypeBinary` / `adTypeText`）。変えられるのは `position` が 0 のときだけ。 */
+        Type: StreamTypeEnum;
+        /** テキストの文字コード（既定 `"unicode"`）。変えられるのは `position` が 0 のときだけ。 */
+        Charset: string;
+        /** 現在の位置（バイト。0 始まり）。 */
+        Position: int;
+        /** 大きさ（バイト）。 */
+        readonly Size: int;
+        /** 終わりにいるかどうか。 */
+        readonly EOS: boolean;
+        /** `readText(adReadLine)` / `writeText(…, adWriteLine)` の行の区切り。 */
+        LineSeparator: LineSeparatorEnum;
+        /** 開いているか（1）、閉じているか（0）。 */
+        readonly State: int;
+
+        /**
+         * 開く（空のストリームになる）。
+         * @see https://learn.microsoft.com/sql/ado/reference/ado-api/open-method-ado-stream
+         */
+        Open(): void;
+
+        /**
+         * 閉じる。
+         * @see https://learn.microsoft.com/sql/ado/reference/ado-api/close-method-ado
+         */
+        Close(): void;
+
+        /**
+         * ファイルの内容を読み込む（中身が置き換わり、`position` は 0 になる）。
+         * @see https://learn.microsoft.com/sql/ado/reference/ado-api/loadfromfile-method-ado
+         */
+        LoadFromFile(fileName: string): void;
+
+        /**
+         * 中身をすべてファイルに書く。
+         * @see https://learn.microsoft.com/sql/ado/reference/ado-api/savetofile-method
+         */
+        SaveToFile(fileName: string, options?: SaveOptionsEnum): void;
+
+        /**
+         * テキストを読む（`adTypeText` のとき）。既定は残りすべて。
+         * @see https://learn.microsoft.com/sql/ado/reference/ado-api/readtext-method
+         */
+        ReadText(numChars?: int): string;
+
+        /**
+         * テキストを書く（`adTypeText` のとき）。
+         * @see https://learn.microsoft.com/sql/ado/reference/ado-api/writetext-method
+         */
+        WriteText(data: string, options?: StreamWriteEnum): void;
+
+        /**
+         * バイト列を読む（`adTypeBinary` のとき。`Byte` の配列）。既定は残りすべて。
+         * @see https://learn.microsoft.com/sql/ado/reference/ado-api/read-method
+         */
+        Read(numBytes?: int): any;
+
+        /**
+         * バイト列（`Byte` の配列）を書く（`adTypeBinary` のとき）。
+         * @see https://learn.microsoft.com/sql/ado/reference/ado-api/write-method
+         */
+        Write(buffer: any): void;
+
+        /**
+         * 現在の位置から（`numChars` 文字・バイトだけ。既定は残りすべて）を、別のストリームの現在の位置へ写す。
+         * @see https://learn.microsoft.com/sql/ado/reference/ado-api/copyto-method-ado
+         */
+        CopyTo(destStream: Stream, numChars?: int): void;
+
+        /**
+         * 現在の位置を終わりにする（後ろを切り捨てる）。
+         * @see https://learn.microsoft.com/sql/ado/reference/ado-api/seteos-method
+         */
+        SetEOS(): void;
+
+        /**
+         * 1 行読み飛ばす。
+         * @see https://learn.microsoft.com/sql/ado/reference/ado-api/skipline-method
+         */
+        SkipLine(): void;
+
+        /**
+         * バッファーの内容を確定する。
+         * @see https://learn.microsoft.com/sql/ado/reference/ado-api/flush-method-ado
+         */
+        Flush(): void;
+    }
+}

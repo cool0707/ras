@@ -463,6 +463,43 @@ export function copyLines(src: string, dest: string) {
 
 ほかに `input(n, a, b)`（`Input #`）、`inputString(n, 文字数)`、`fileGet` / `filePut`（`Get` / `Put`）、`seek`、`lock` / `unlock`、`fileWidth`、`rename(古い, 新しい)`（`Name … As …`）、`reset()`。`fileOpen` のモード（`forInput` など）・`accessRead`・`lockShared` は定数で書きます。
 
+## 文字コードを指定したファイル・CSV・JSON・XML（`fs` / `csv` / `json` / `xml`）
+
+`Open` と `TextStream` は Shift_JIS（ANSI）か UTF-16 しか扱えません。UTF-8（BOM の有無）・Shift_JIS・EUC-JP などは `fs.readText` / `fs.writeText` で読み書きします（`ADODB.Stream` を使います）。CSV・JSON・XML は同梱のライブラリで解析・書き出しします（仕様 §15.4.4〜§15.4.7）。
+
+```typescript
+import * as fs from "fs";
+import * as csv from "csv";
+import * as json from "json";
+import * as xml from "xml";
+
+export function formats(dir: string) {
+    const text = fs.readText(dir + "\\in.txt");                      // 文字コードを判定（BOM → UTF-8 → Shift_JIS）
+    fs.writeText(dir + "\\out.txt", text, "shift_jis");             // "utf8"（既定。BOM なし）/ "utf8bom" / "eucjp" / "utf16le" …
+    fs.writeLines(dir + "\\log.txt", ["開始", "終了"], append: true);
+    const lines = fs.readLines(dir + "\\log.txt", "utf8");          // 行の配列（CR LF・LF・CR）
+
+    const rows = csv.read(dir + "\\sales.csv", cast: true);         // any[][]（数値・日付・TRUE/FALSE に変換）
+    csv.write(dir + "\\copy.csv", rows);                             // BOM 付き UTF-8（Excel で化けない）。"shift_jis" も
+    const tsv = csv.stringify(rows, delimiter: "\t");
+
+    const v = json.parse("{\"name\": \"山田\", \"items\": [{\"price\": 120}]}");
+    const order = v as Map<string, any>;                              // オブジェクトは Map<string, any>、配列は any[]
+    const price = json.get(v, "items[0].price") ?? 0;                 // 位置で取り出す（無ければ null）
+    order.set("total", price * 2);
+    json.write(dir + "\\order.json", order);                         // 字下げ 2
+
+    const root = xml.read(dir + "\\orders.xml");                     // 根の要素（xml.XmlNode）
+    for (const o of root.elements("order")) {
+        debug.print(o.attr("id"), o.childText("customer/name"));
+    }
+    const doc = xml.element("orders");
+    doc.addElement("order").setAttr("id", "1").addElement("name", "りんご");
+    xml.write(dir + "\\new.xml", doc, encoding: "shift_jis");        // XML 宣言の encoding も Shift_JIS
+    debug.print(lines.length, tsv.length, json.stringify(order), xml.stringify(doc, 0));
+}
+```
+
 ## VBA の配列（`any` に入れた配列・`ReDim`）
 
 手書きの VBA と同じ添字（1 始まり・多次元）で配列を扱うときは、`any` の変数に入れます（仕様 §4.6）。新しく書くコードでは `T[]` と `range.toArray()` を使います。

@@ -298,7 +298,7 @@ pub const ENTRIES: &[Entry] = &[
     e("W0501", "ジェネリック関数の実装の数", "ジェネリック関数から、型ごとに多くの実装が出力されます（VBA にジェネリクスが無いため）。モジュールが大きくなるので、型を `any` にまとめられないか検討してください。"),
     e("W0510", "ブックの代役にないメンバー", "そのメンバーは、Excel を使わない実行（`ras run`、`ras test`、Excel のないデバッグ実行）のブックの代役にありません。そこで実行すると、エラー 438 になります。VBA として Excel で動かす分には問題ありません。代役で動かすには、代役にあるメンバーで書き換えるか、その部分をテスト・実行の対象から外してください。`ras check --target stand-in` を付けたときにだけ出ます。"),
     e("W0511", "Excel が必要な操作", "その操作（手書き VBA の実行、ファイルの選択ダイアログ、`Application.OnTime` など）は Excel そのものが必要で、ブックの代役ではエラー 445 になります。テストでは `mockRun` / `mockGetOpenFilename` など、`ras run` では `--open-file` / `--replace-run` などで置き換えられます。`ras check --target stand-in` を付けたときにだけ出ます。"),
-    e("W0512", "代役で作れない COM オブジェクト", "その ProgID の COM オブジェクトは、COM を使わない実行では作れません（エラー 429）。作れるのは `Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp` です。テストでは `mockCreateObject`、`ras run` では `--replace-object` で、同じメンバーを持つ RAS のクラスに置き換えられます。`ras check --target stand-in` を付けたときにだけ出ます。"),
+    e("W0512", "代役で作れない COM オブジェクト", "その ProgID の COM オブジェクトは、COM を使わない実行では作れません（エラー 429）。作れるのは `Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp`・`ADODB.Stream` です。テストでは `mockCreateObject`、`ras run` では `--replace-object` で、同じメンバーを持つ RAS のクラスに置き換えられます。`ras check --target stand-in` を付けたときにだけ出ます。"),
     x(
         "W0631",
         "`showModal()` で表示するフォームの `unload(this)`",

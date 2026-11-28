@@ -788,6 +788,7 @@ pub const PROG_IDS: &[(&str, &str, &str)] = &[
     ),
     ("Scripting.Dictionary", "Scripting", "Dictionary"),
     ("VBScript.RegExp", "VBScript", "RegExp"),
+    ("ADODB.Stream", "ADODB", "Stream"),
 ];
 
 /// The ProgID of a host class of namespace `namespace`, when it has one.

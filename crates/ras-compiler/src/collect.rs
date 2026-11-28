@@ -1184,7 +1184,8 @@ impl Collector {
                     .next()
                     .map(|c| c.to_uppercase().chain(cs).collect())
                     .unwrap_or_default();
-                (n.clone(), Some(format!("RAS_{up}")))
+                let prefix = bundled_lib(&self.prog.modules[m].key).map_or("", |l| l.3);
+                (n.clone(), Some(format!("RAS_{prefix}{up}")))
             }
             _ => (decl.name.text.clone(), None),
         };
@@ -2981,22 +2982,27 @@ pub fn struct_map_class(prog: &Program) -> Option<ClassId> {
 
 pub const STRUCT_MAP_MODULE: &str = "ras_collections";
 
-/// The bundled libraries written in RAS whose functions are emitted as `RAS_<Name>` (the name a
-/// project would not use, and no member of Excel that VBA would re-case): key → VBA module.
-/// `implicit`: their exported extension methods are in scope in every module (spec §3.2.4);
-/// the others are imported by key (`import * as path from "path"`).
-pub const BUNDLED_LIBS: &[(&str, &str, bool)] = &[
-    ("ras_book", "RAS_Book", true),
-    ("ras_sheet", "RAS_Sheet", true),
-    ("ras_range", "RAS_Range", true),
-    ("ras_text", "RAS_Text", true),
-    ("ras_array", "RAS_Array", true),
-    ("path", "RAS_Path", false),
-    ("fs", "RAS_Fs", false),
+/// The bundled libraries written in RAS whose functions are emitted as `RAS_<Prefix><Name>` (the
+/// name a project would not use, and no member of Excel that VBA would re-case): key → VBA module,
+/// `implicit`, prefix. `implicit`: their exported extension methods are in scope in every module
+/// (spec §3.2.4); the others are imported by key (`import * as path from "path"`). The prefix keeps
+/// apart the public functions of the same name in two libraries (`csv.parse` is `RAS_CsvParse`,
+/// `json.parse` is `RAS_JsonParse`).
+pub const BUNDLED_LIBS: &[(&str, &str, bool, &str)] = &[
+    ("ras_book", "RAS_Book", true, ""),
+    ("ras_sheet", "RAS_Sheet", true, ""),
+    ("ras_range", "RAS_Range", true, ""),
+    ("ras_text", "RAS_Text", true, ""),
+    ("ras_array", "RAS_Array", true, ""),
+    ("path", "RAS_Path", false, ""),
+    ("fs", "RAS_Fs", false, ""),
+    ("csv", "RAS_Csv", false, "Csv"),
+    ("json", "RAS_Json", false, "Json"),
+    ("xml", "RAS_Xml", false, "Xml"),
 ];
 
 /// The VBA module of a bundled library, by key.
-pub fn bundled_lib(key: &str) -> Option<&'static (&'static str, &'static str, bool)> {
+pub fn bundled_lib(key: &str) -> Option<&'static (&'static str, &'static str, bool, &'static str)> {
     BUNDLED_LIBS.iter().find(|l| l.0 == key)
 }
 

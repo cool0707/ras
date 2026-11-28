@@ -2145,3 +2145,44 @@ export function f(s: string): string {
     )]);
     assert_eq!(errs.len(), 3, "{errs:?}");
 }
+
+#[test]
+fn spec_15_4_text_files_csv_json_and_xml() {
+    let src = r#"
+import * as fs from "fs";
+import * as csv from "csv";
+import * as json from "json";
+import * as xml from "xml";
+export function f(p: string): string {
+    const text = fs.readText(p, "shift_jis");
+    const rows = csv.parse(text, cast: true);
+    const v = json.parse("{}");
+    const root = xml.parse("<a/>");
+    const st = createObject("ADODB.Stream");
+    st.type = adTypeBinary;
+    csv.write(p, rows);
+    return json.stringify(v) + root.name + `${st.size}`;
+}
+"#;
+    let (_, out) = compile(&[("m", src)]);
+    let m = code(&out, "M");
+    assert_contains(&m, "text_ = RAS_Fs.RAS_ReadText(p, \"shift_jis\")\n");
+    // The functions of the same name in two libraries are told apart by their prefix.
+    assert_contains(
+        &m,
+        "rows_ = RAS_Csv.RAS_CsvParse(text_, \",\", True, False, True, \"\")\n",
+    );
+    assert_contains(&m, "RAS_Assign v, RAS_Json.RAS_JsonParse(\"{}\")\n");
+    assert_contains(&m, "Set root = RAS_Xml.RAS_XmlParse(\"<a/>\")\n");
+    // `createObject("ADODB.Stream")` has the type of the stream: its enum is a number.
+    assert_contains(&m, "st.Type = 1&\n");
+    assert_contains(&m, "RAS_Csv.RAS_CsvWrite__Variant p, rows_, \"utf8bom\"");
+    let fs = code(&out, "RAS_Fs");
+    assert_contains(&fs, "CreateObject(\"ADODB.Stream\")");
+    assert_contains(&fs, "Public Function RAS_ReadText(");
+    assert_contains(&fs, "Public Sub RAS_WriteText(");
+    assert!(!fs.contains("RAS_Walk"), "{fs}");
+    let node = code(&out, "XmlNode");
+    assert_contains(&node, "Private kids() As XmlNode\n");
+    assert_contains(&node, "Public Property Get children() As XmlNode()\n");
+}

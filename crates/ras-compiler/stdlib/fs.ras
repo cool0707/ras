@@ -1,5 +1,6 @@
 // ファイルとフォルダー（同梱のライブラリ。`import * as fs from "fs";` で使う。仕様 §15.4.4）。
-// `Scripting.FileSystemObject` を使う。使われた関数だけが VBA のモジュール RAS_Fs に出力される。
+// `Scripting.FileSystemObject` を使い、文字コードを指定した読み書きには `ADODB.Stream` を使う。
+// 使われた関数だけが VBA のモジュール RAS_Fs に出力される。
 
 let shared: Scripting.FileSystemObject = null;
 
@@ -110,4 +111,287 @@ export function walk(dir: string, pattern: any = "*", directories: boolean = fal
     const found = walked;
     walked = [];
     return found;
+}
+
+// ---------------------------------------------------------------------------- 文字コード
+
+/**
+ * 文字コードの名前を決まった形にする: `"auto"`・`"utf8"`・`"utf8bom"`・`"cp932"`（Shift_JIS）・`"eucjp"`・`"iso2022jp"`・`"utf16le"`・`"utf16be"`。
+ * ほかの名前は小文字にしてそのまま返す（`ADODB.Stream` の `charset` に渡す）。
+ *
+ * 例: `fs.encodingName("Shift_JIS")` → `"cp932"`、`fs.encodingName("UTF-8")` → `"utf8"`
+ */
+export function encodingName(name: string): string {
+    const s = name.trim().toLowerCase().replaceAll("_", "-");
+    switch (s) {
+        case "":
+        case "auto":
+            return "auto";
+        case "utf8":
+        case "utf-8":
+            return "utf8";
+        case "utf8bom":
+        case "utf-8bom":
+        case "utf8-bom":
+        case "utf-8-bom":
+        case "utf-8-sig":
+        case "utf8-sig":
+            return "utf8bom";
+        case "cp932":
+        case "shift-jis":
+        case "shiftjis":
+        case "sjis":
+        case "windows-31j":
+        case "ms932":
+        case "x-sjis":
+        case "ms-kanji":
+        case "csshiftjis":
+            return "cp932";
+        case "euc-jp":
+        case "eucjp":
+            return "eucjp";
+        case "iso-2022-jp":
+        case "jis":
+            return "iso2022jp";
+        case "utf16le":
+        case "utf-16le":
+        case "utf-16":
+        case "unicode":
+            return "utf16le";
+        case "utf16be":
+        case "utf-16be":
+        case "unicodefffe":
+            return "utf16be";
+        default:
+            return s;
+    }
+}
+
+/** `ADODB.Stream` の `charset` の名前。 */
+function charsetOf(key: string): string {
+    switch (key) {
+        case "utf8":
+        case "utf8bom":
+            return "utf-8";
+        case "cp932":
+            return "shift_jis";
+        case "eucjp":
+            return "euc-jp";
+        case "iso2022jp":
+            return "iso-2022-jp";
+        case "utf16le":
+            return "unicode";
+        case "utf16be":
+            return "unicodeFFFE";
+        default:
+            return key;
+    }
+}
+
+/** 先頭の BOM のバイト数（UTF-8 は 3、UTF-16 は 2。なければ 0）。 */
+function bomLength(byref b: byte[]): int {
+    const n = b.length;
+    if (n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) {
+        return 3;
+    }
+    if (n >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF))) {
+        return 2;
+    }
+    return 0;
+}
+
+/** UTF-8 として正しいバイト列か（途中で切れた文字・長すぎる表現・サロゲートは正しくない）。 */
+function validUtf8(byref b: byte[]): boolean {
+    const n = b.length;
+    let i = 0;
+    while (i < n) {
+        const c: int = b[i];
+        if (c < 0x80) {
+            i++;
+            continue;
+        }
+        let need = 0;
+        if (c >= 0xC2 && c <= 0xDF) {
+            need = 1;
+        } else if (c >= 0xE0 && c <= 0xEF) {
+            need = 2;
+        } else if (c >= 0xF0 && c <= 0xF4) {
+            need = 3;
+        } else {
+            return false;
+        }
+        if (i + need >= n) {
+            return false;
+        }
+        for (let k = 1; k <= need; k++) {
+            if ((b[i + k] & 0xC0) != 0x80) {
+                return false;
+            }
+        }
+        const c1: int = b[i + 1];
+        if ((c == 0xE0 && c1 < 0xA0) || (c == 0xED && c1 >= 0xA0) || (c == 0xF0 && c1 < 0x90) || (c == 0xF4 && c1 >= 0x90)) {
+            return false;
+        }
+        i += need + 1;
+    }
+    return true;
+}
+
+/** バイト列の文字コード: BOM があればそれ、なければ UTF-8 として正しければ `"utf8"`、ほかは `"cp932"`。 */
+function detectBytes(byref b: byte[]): string {
+    const n = b.length;
+    if (n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) {
+        return "utf8bom";
+    }
+    if (n >= 2 && b[0] == 0xFF && b[1] == 0xFE) {
+        return "utf16le";
+    }
+    if (n >= 2 && b[0] == 0xFE && b[1] == 0xFF) {
+        return "utf16be";
+    }
+    return validUtf8(b) ? "utf8" : "cp932";
+}
+
+/** ファイルの内容を読み込んだバイナリのストリーム（ファイルがなければエラー 53）。 */
+function loadFile(p: string): ADODB.Stream {
+    if (!fso().fileExists(p)) {
+        err.raise(53, "RAS", `ファイルが見つかりません: ${p}`);
+    }
+    const st = new ADODB.Stream();
+    st.type = adTypeBinary;
+    st.open();
+    st.loadFromFile(p);
+    return st;
+}
+
+/** ストリームの中身すべて（`Byte` の配列。空なら空の配列）。位置は先頭に戻す。 */
+function allBytes(st: ADODB.Stream): byte[] {
+    let b: byte[] = [];
+    st.position = 0;
+    if (st.size > 0) {
+        b = st.read();
+    }
+    st.position = 0;
+    return b;
+}
+
+/**
+ * ファイルの文字コードを推定する: BOM があれば `"utf8bom"` / `"utf16le"` / `"utf16be"`、なければ UTF-8 として正しければ `"utf8"`（ASCII だけのファイルと空のファイルも）、
+ * それ以外は `"cp932"`（Shift_JIS）。
+ *
+ * 例: `if (fs.detectEncoding(path) == "cp932") { … }`
+ */
+export function detectEncoding(p: string): string {
+    const st = loadFile(p);
+    let b = allBytes(st);
+    st.close();
+    return detectBytes(b);
+}
+
+/**
+ * テキスト ファイルを読む。`encoding` は `"auto"`（既定。BOM、UTF-8 として正しいか、で判定し、どちらでもなければ Shift_JIS）、
+ * `"utf8"`（BOM はあってもなくてもよい）、`"cp932"`（`"shift_jis"`・`"sjis"` も）、`"eucjp"`、`"iso2022jp"`、`"utf16le"`、`"utf16be"` など。
+ * 先頭の BOM は取り除く。改行はファイルのまま（行に分けるなら `readLines`）。ファイルがなければエラー 53。
+ *
+ * 例: `const text = fs.readText("C:\\data\\売上.csv");`、`fs.readText(path, "shift_jis")`
+ */
+export function readText(p: string, encoding: string = "auto"): string {
+    const st = loadFile(p);
+    let b = allBytes(st);
+    let key = encodingName(encoding);
+    if (key == "auto") {
+        key = detectBytes(b);
+    }
+    const skip = bomLength(b);
+    if (b.length - skip <= 0) {
+        st.close();
+        return "";
+    }
+    let text = st;
+    if (skip > 0) {
+        // The text after the byte order mark, in a stream of its own (the type of a stream changes only at its start).
+        text = new ADODB.Stream();
+        text.type = adTypeBinary;
+        text.open();
+        st.position = skip;
+        st.copyTo(text);
+        st.close();
+        text.position = 0;
+    }
+    text.type = adTypeText;
+    text.charset = charsetOf(key);
+    const s = text.readText();
+    text.close();
+    return s;
+}
+
+/**
+ * テキスト ファイルに書く（ファイルは作り直す。`append: true` なら末尾に足す）。改行は `text` のまま。
+ * `encoding` は `"utf8"`（既定。BOM なし）、`"utf8bom"`（BOM 付き。Excel で開く CSV に）、`"cp932"`（`"shift_jis"`・`"sjis"` も）、`"eucjp"`、`"iso2022jp"`、
+ * `"utf16le"` / `"utf16be"`（BOM 付き）など。足すときは BOM を書かない。表せない文字は `?` になる。
+ *
+ * 例: `fs.writeText("out.txt", text)`、`fs.writeText(path, line + "\r\n", "shift_jis", append: true)`
+ */
+export function writeText(p: string, text: string, encoding: string = "utf8", append: boolean = false): void {
+    let key = encodingName(encoding);
+    if (key == "auto") {
+        key = "utf8";
+    }
+    const adding = append && fso().fileExists(p) && fso().getFile(p).size > 0;
+    const st = new ADODB.Stream();
+    st.type = adTypeText;
+    st.charset = charsetOf(key);
+    st.open();
+    st.writeText(text);
+    st.position = 0;
+    st.type = adTypeBinary;
+    let b = allBytes(st);
+    // ADO writes a byte order mark before UTF-8 and UTF-16.
+    let skip = bomLength(b);
+    if (!adding && (key == "utf8bom" || key == "utf16le" || key == "utf16be")) {
+        skip = 0;
+    }
+    const out = new ADODB.Stream();
+    out.type = adTypeBinary;
+    out.open();
+    if (adding) {
+        out.loadFromFile(p);
+        out.position = out.size;
+    }
+    st.position = skip;
+    st.copyTo(out);
+    st.close();
+    out.saveToFile(p, adSaveCreateOverWrite);
+    out.close();
+}
+
+/**
+ * テキスト ファイルを読み、行の配列にする（改行は CR LF・LF・CR のどれでもよく、含まない。最後の改行の後ろの空の行は含めない）。
+ * `encoding` は `readText` と同じ（既定 `"auto"`）。
+ *
+ * 例: `for (const line of fs.readLines(path)) { … }`
+ */
+export function readLines(p: string, encoding: string = "auto"): string[] {
+    const text = readText(p, encoding);
+    if (text == "") {
+        return [];
+    }
+    const lines = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
+    if (lines[^1] == "") {
+        return lines[..^1];
+    }
+    return lines;
+}
+
+/**
+ * 行の配列をテキスト ファイルに書く（各行の後ろに `newline`（既定 CR LF）を付ける）。`encoding` と `append` は `writeText` と同じ（既定 `"utf8"`）。
+ *
+ * 例: `fs.writeLines("names.txt", names, "shift_jis")`
+ */
+export function writeLines(p: string, lines: string[], encoding: string = "utf8", newline: string = "\r\n", append: boolean = false): void {
+    let text = "";
+    if (lines.length > 0) {
+        text = lines.join(newline) + newline;
+    }
+    writeText(p, text, encoding, append);
 }

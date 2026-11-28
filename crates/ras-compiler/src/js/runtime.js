@@ -1349,7 +1349,7 @@ class Collection {
 }
 
 let scriptingApi = null;
-/** `Scripting.FileSystemObject`, `Scripting.Dictionary` and `VBScript.RegExp` without COM (spec §14.10.8). */
+/** `Scripting.FileSystemObject`, `Scripting.Dictionary`, `VBScript.RegExp` and `ADODB.Stream` without COM (spec §14.10.8). */
 function scripting() {
     if (scriptingApi === null) scriptingApi = require("./ras-scripting.js")(module.exports);
     return scriptingApi;

@@ -12,6 +12,7 @@
 > * 範囲の右下のセルを返すプロパティ `range.lastCell` を追加（`ws.usedRange.lastCell`。§9.4.3）
 > * Range・シート・ブックの拡張メソッドを同梱のライブラリとして追加（インポートなしで使える。§3.2.4、§9.5）: 探す `find` / `findAll` / `findByHeaders`、結合セル・非表示の行と列を考えてたどる `stepOffset` / `stepResize`、最終行・最終列 `lastRow` / `lastColumn`、見出しで列を選ぶ表の読み書き `readTable` / `writeTable`、名前・正規表現でシートを返す `book.sheet`、`book.copySheet`、`workbooks.opened` / `ensureOpen`
 > * 文字列の拡張メソッド（幅 `width` / `leftWidth` / `rightWidth` / `midWidth`、`toValue`、`countMatchChars`、`longestCommonSubsequence`）、`split` の正規表現での区切り、`trim(chars)`、配列の `unique()` / `flat()`、`path` / `fs` のライブラリ、`console.time` / `timeLog` / `timeEnd` を追加（§15.4）
+> * 文字コードを指定したテキスト ファイルの読み書き（`fs.readText` / `writeText` / `readLines` / `writeLines` / `detectEncoding`。UTF-8（BOM の有無）・Shift_JIS・EUC-JP・JIS・UTF-16）と、CSV・JSON・XML の解析と書き出し（`csv` / `json` / `xml` のライブラリ）を追加。`ADODB.Stream` の型定義を同梱した（§15.3、§15.4.4〜§15.4.7）
 > * VBA の `[A1]`・`[SUM(A1:A10)]`（`Evaluate` の省略形）に当たる `` fx`SUM(A1:A10)` `` を追加（§2.7）。数式の中は Excel の数式として色分けし、ワークシート関数を補完する
 > * 正規表現リテラル `/abc/i` を追加（`VBScript.RegExp` を作る）。フラグは `g`・`i`・`m` と、半角と全角を区別しない `w`（§2.8）
 > * ユーザーフォームのデバッグ実行（§14.10.7）と Excel での実行（§14.11.8）を追加
@@ -630,7 +631,7 @@ const last = Sheet1.lastRow();
 * 標準ライブラリの拡張メソッドは暗黙にインポートされる。ユーザー定義の同名・同シグネチャの拡張メソッドがスコープにある場合はユーザー定義が優先する（警告を出す）。
 * **同梱のライブラリ（RAS で書いたもの）:** Range・シート・ブック（§9.5）と文字列・配列（§15.4.1、§15.4.2）の拡張メソッドは、コンパイラに同梱した RAS のモジュール（`crates/ras-compiler/stdlib/ras_range.ras` などの `ras_range` / `ras_sheet` / `ras_book` / `ras_text` / `ras_array`）に書いてある。`export` された拡張メソッドは、どのモジュールでもインポートなしで使える。
   * **優先順位:** 型のメンバー（Excel の `Range.Find` など）が最も優先で、次にモジュール自身とインポートした拡張メソッド、最後に同梱のライブラリの拡張メソッド。プロジェクトが同じ名前の拡張メソッド（`lastRow(this: Excel.Worksheet)` など）を持っていれば、警告なしにそちらを呼ぶ。
-  * **出力:** 使った関数（とそれが呼ぶ関数）だけを、ライブラリごとのモジュール（`RAS_Range`・`RAS_Sheet`・`RAS_Book`・`RAS_Text`・`RAS_Array`。`Option Private Module`）に出力する。VBA の手続き名は `RAS_` の後に名前の先頭を大文字にしたもの（`ws.findAll(…)` → `RAS_Sheet.RAS_FindAll(ws, …)`）。Excel のメンバーと同じ綴りの手続き（`Find`）を作って、VBE がプロジェクト全体の `.Find` の大文字小文字を書き換えることがないようにするため。`path` / `fs`（§15.4.3、§15.4.4）は `import` して使う同梱のライブラリで、`RAS_Path`・`RAS_Fs` に出力する。
+  * **出力:** 使った関数（とそれが呼ぶ関数）だけを、ライブラリごとのモジュール（`RAS_Range`・`RAS_Sheet`・`RAS_Book`・`RAS_Text`・`RAS_Array`。`Option Private Module`）に出力する。VBA の手続き名は `RAS_` の後に名前の先頭を大文字にしたもの（`ws.findAll(…)` → `RAS_Sheet.RAS_FindAll(ws, …)`）。Excel のメンバーと同じ綴りの手続き（`Find`）を作って、VBE がプロジェクト全体の `.Find` の大文字小文字を書き換えることがないようにするため。`path` / `fs` / `csv` / `json` / `xml`（§15.4.3〜§15.4.7）は `import` して使う同梱のライブラリで、`RAS_Path`・`RAS_Fs`・`RAS_Csv`・`RAS_Json`・`RAS_Xml` に出力する。2 つのライブラリにある同じ名前の関数を区別するため、`csv` / `json` / `xml` の手続き名にはライブラリの名前を挟む（`csv.parse` → `RAS_Csv.RAS_CsvParse`、`json.parse` → `RAS_Json.RAS_JsonParse`）。`xml` の `XmlNode` はクラス モジュール `XmlNode` になる。
   * **デバッグ実行（§14.10）:** 同じ RAS のコードを JavaScript に変換して実行する。Excel のないデバッグ実行では、ブックの代役のメンバー（§14.10.8）で動く。
 
 ### 3.3 名前付き引数（v0.9で追加）
@@ -2528,7 +2529,7 @@ VS Code 上でブレークポイント・ステップ実行・変数の確認を
 | `@forms/<フォーム名>.js` / `.js.map` | フォームのコードビハインド（`forms/<フォーム名>.ras`）。§14.10.7 |
 | `ras-runtime.js` | ランタイム（`$rt`）。数値変換・オーバーフロー検査・文字列関数・エラーオブジェクト・VBA 標準関数・Excel へのアクセス |
 | `ras-forms.js` | ユーザーフォームのランタイム（MSForms のオブジェクトとイベント、フォームを表示するホストとの通信）。§14.10.7 |
-| `ras-scripting.js` | COM の無いときの `Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp`。§14.10.5 |
+| `ras-scripting.js` | COM の無いときの `Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp`・`ADODB.Stream`。§14.10.5 |
 | `ras-excel.js` | Excel の代役（`Application`・`Workbook`・`Worksheet`・`Range` などのオブジェクトと、ブック・シートのイベント）。Excel の無いときに使う。§14.10.8 |
 | `ras-main.js` | ランチャー。`node --enable-source-maps build/debug/ras-main.js <モジュール名.関数名>` で実行する（`--list` で実行可能な関数を JSON で出力） |
 | `ras-debug.json` | 実行可能な関数の一覧とフォームの一覧（VS Code 拡張が読む） |
@@ -2563,7 +2564,7 @@ VS Code 上でブレークポイント・ステップ実行・変数の確認を
 * **数値の `typeof`:** JavaScript の数値は `Long` と `Double` を区別しない。`typeof` は、静的な型に数値型が 1 つだけ含まれるとき（`double`、`string | double` など）はその型名を返し、それ以外では整数を `"Long"`、それ以外を `"Double"` とする。そのため `int | double` のように数値型を複数含むユニオン型を `typeof` で絞り込むと、VBA ビルドと結果が異なることがある。
 * **数値型の精度:** `long`・`currency`・`decimal` は倍精度浮動小数点数で表現する（`long` は 2^53 を超えると不正確、`decimal` の `0.1m + 0.2m == 0.3m` は成り立たない）。`float` は倍精度のまま計算する。
 * **VBA 標準関数:** よく使うもの（文字列・変換・日付・数学・`MsgBox`・`CreateObject`・`Format` の代表的な書式など）は JavaScript で実装している。未対応の関数は呼び出した時点でエラーになる。`Format` の未対応の書式は Excel の `TEXT` 関数に委譲する。ロケール依存の表記（日付の既定書式など）は VBA と一致しないことがある。
-* **`CreateObject` / `new`（COM オブジェクト）:** COM アドオン（`ras_com.node`）のある Windows では、実際の COM オブジェクトを作る（Excel が無くても作れる）。COM の無いデバッグ実行（Mac・Linux、および `ras.debug.excel` が `standIn` の Windows）では、`Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp` をランタイムの JavaScript 実装（`ras-scripting.js`）で作る。これ以外の ProgID（`ADODB.Connection`、`WScript.Shell`、`MSXML2.XMLHTTP` など）はエラー 429。JavaScript 実装は日本語版 Windows の動作に合わせている。
+* **`CreateObject` / `new`（COM オブジェクト）:** COM アドオン（`ras_com.node`）のある Windows では、実際の COM オブジェクトを作る（Excel が無くても作れる）。COM の無いデバッグ実行（Mac・Linux、および `ras.debug.excel` が `standIn` の Windows）では、`Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp`・`ADODB.Stream` をランタイムの JavaScript 実装（`ras-scripting.js`）で作る。これ以外の ProgID（`ADODB.Connection`、`WScript.Shell`、`MSXML2.XMLHTTP` など）はエラー 429。JavaScript 実装は日本語版 Windows の動作に合わせている。`ADODB.Stream` の `charset` は `utf-8`・`unicode`（UTF-16 LE）・`unicodeFFFE`（UTF-16 BE）・`shift_jis`・`euc-jp`・`iso-2022-jp` とその別名（`windows-31j` など）、ほかは Node の `TextDecoder` が知っている文字コード（書くときは 1 バイトの文字コードだけ）。ストリームの先頭に書いた UTF-8・UTF-16 のテキストに BOM を付け、先頭から読むテキストの BOM を取り除くのは ADO と同じ。エラーも ADO の番号（3001 引数が不正、3002 ファイルを開けない、3004 書き込めない、3219 その操作はできない、3704 閉じている）。
   * **ファイル:** `FileSystemObject` のファイル・フォルダーの操作（コピー・移動・削除はワイルドカード可）、`File` / `Folder` / `Files` / `Folders`、`TextStream` の読み書き。ドライブ（`drives` / `getDrive`）は未対応。エラーは VBA の番号（53 ファイルが見つからない、76 パスが見つからない、58 既に存在する、62 ファイルの終わり、70 書き込みできない）。
   * **文字コード:** テキスト ファイルは、Windows と同じく ANSI（Shift_JIS、コード ページ 932）で読み書きする。`unicode` / `tristateTrue` を指定すると UTF-16（BOM 付き）。UTF-8 のファイルを ANSI として読むと、Windows と同じく文字化けする。
   * **パス:** Mac・Linux では、`/` に加えて `\` もパスの区切りとして扱う（`folder + "\\data.txt"` のように書いたコードがそのまま動く）。`getParentFolderName` などパスの文字列だけを扱うメソッドは、どちらの区切りも受け付ける。
@@ -2701,7 +2702,7 @@ Excel を COM で操作できない環境でも、Excel を操作するプログ
   * `Calculate` は、数式を書き込んだシートと、書き換えたセルに依存する数式のあるシートで起こす（`NOW` などの揮発性関数だけのシートでは起こさない）。`Calculate` / `SheetCalculate` のハンドラがあるときは、セルを書き換えるたびにその場で計算する。
   * `Hyperlink.Follow` で `FollowHyperlink` を起こすこと（Excel の説明はリンクをクリックしたときのもので、リンク先へ移動した後に起こるとされる）は、Excel の実機と突き合わせていない（`tools/standin-check` の `events.links`）。
   * `Workbook.Open`、ユーザーの操作で起きるイベント（`BeforeDoubleClick` / `BeforeRightClick`、クリックによる `FollowHyperlink`）、ウィンドウのイベント、`Workbooks.Open` で開いたほかのブックのイベントは起こさない。
-* **ファイルと正規表現:** `Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp` は、ランタイムの JavaScript 実装を使う（§14.10.5）。ほかの COM オブジェクトは作れない（エラー 429）。
+* **ファイルと正規表現:** `Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp`・`ADODB.Stream` は、ランタイムの JavaScript 実装を使う（§14.10.5）。ほかの COM オブジェクトは作れない（エラー 429）。
 * **Excel が必要なもの:** 手書き VBA（`Application.Run`）、ほかのアプリケーションとのクリップボードの受け渡し、別のブック・新しいブックへのシートのコピーと移動、ダイアログ（`GetOpenFilename` など）、`Application.OnTime` は、Excel が必要である旨のエラー 445 になる。未実装のメンバーはエラー 438。
 * **保存:** プロジェクトのブックと `Workbooks.Open` で開いたファイルは上書きしない。プログラムが変更したブックは、終了時（および `Save` / 開いたファイルへの `SaveAs` のとき）に `build/debug/workbooks/<ブック名>` に保存し、デバッグ コンソールに表示する。保存は umya-spreadsheet で行う。VBA プロジェクト（その署名も）・ActiveX コントロール・フォームコントロール・グラフ・SmartArt・ピボットテーブル・スライサーなどは残るが、umya-spreadsheet が持たないもの（フォームコントロールの VML。フォークの `FORK.md` の「足りないもの」）は落ちる。マクロの無いブックは `.xlsx` で保存する。
 * **入力:** `InputBox` は既定値を返し（既定値が無ければキャンセル）、その旨をデバッグ コンソールに表示する。`MsgBox` は COM の無いときと同じく、デバッグ コンソールに表示して `vbOK` を返す。
@@ -3942,7 +3943,7 @@ ras book edit Book.xlsm --op '{"op":"copy","sheet":"Sheet1","from":"A1:B2","to":
   |---|---|---|
   | `W0510` | ブックの代役の `Application` / `Workbooks` / `Workbook` / `Sheets` / `Worksheet` / `Range` / `Names` / `Name` / `Sort` にないメンバー、ランタイムにない VBA の標準関数 | 438（VBA の標準関数は 445） |
   | `W0511` | Excel そのものが必要な操作（`application.run` と `types/*.d.ras` の手書き VBA、`getOpenFilename` / `getSaveAsFilename` / `fileDialog`、`onTime`） | 445 |
-  | `W0512` | 作れない COM オブジェクト（`createObject("...")` に文字列リテラルで書いた ProgID、`new` するホストのクラス。`Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp` 以外） | 429 |
+  | `W0512` | 作れない COM オブジェクト（`createObject("...")` に文字列リテラルで書いた ProgID、`new` するホストのクラス。`Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp`・`ADODB.Stream` 以外） | 429 |
 
   代役にあるメンバーの一覧（`crates/ras-compiler/stdlib/standin.json`）は、代役の実装から `tools/standin/members.js` で作り、自動テストで実装と一致することを確かめる。検査するのは、型の分かっているメンバーの参照だけである（`any` / `object` のメンバー、ユニオン型の値のメンバー、`Font` / `Interior` / `Borders` など上の表にないオブジェクトのメンバーは検査しない）。引数の値によって使えない場合（別のブックへのシートのコピーなど）も検査しない。
 
@@ -4066,6 +4067,7 @@ timeout-ms = 10000
   * **辞書:** キーと値の辞書には、通常は `Map<K, V>`（§13.3）を使う。`Scripting.Dictionary` 型は、`CreateObject("Scripting.Dictionary")` をそのまま使う既存のコードのためにある（値は `any`。`d[key] = value` で設定し、`d(key)` / `d.item(key)` で読む）。
   * **手書き VBA の取り込み（§14.7.1）:** `Dim fso As New FileSystemObject`、`As Dictionary`、`New RegExp`、`ForReading` などは、これらの型と列挙値に変換する。
   * デバッグ実行での扱いは §14.10.5。
+* **ADO の Stream（v0.9で追加）:** `ADODB`（`Stream` と列挙型 `StreamTypeEnum`・`SaveOptionsEnum`・`StreamReadEnum`・`StreamWriteEnum`・`LineSeparatorEnum`）の型定義も同梱する。文字コードを指定してテキストを読み書きする（`charset` に `"utf-8"`・`"shift_jis"` などを設定する）のに使う。`Scripting` と同じく遅延バインディングで、`new ADODB.Stream()` / `createObject("ADODB.Stream")`（その型になる）で作る。列挙値（`adTypeBinary`・`adTypeText`・`adSaveCreateOverWrite`・`adReadLine` など）は数値で出力する。同梱のライブラリの `fs.readText` / `fs.writeText`（§15.4.4）はこれを使っているので、ふつうはそちらを使う。
 
 #### 15.3.1 名前の綴り（v0.9で追加）
 
@@ -4192,7 +4194,7 @@ End Sub
   * `dbNull` はオブジェクトではないので、`any` への代入は `Set` の判定（`RAS_Assign`）をせずに `v = Null` と出力する。`Null` を数値・文字列などの型の変数に入れると、VBA と同じく実行時エラー 94（Null の使い方が不正です）になる。テンプレート文字列・`+` での文字列化は空文字列（`RAS_Str`）。
 * **デバッグ実行（§14.10）:** `like` はランタイムが同じ規則で判定する。`dbNull` は `Empty`（`null`）とは別の専用の値で、`isNull(dbNull)` は `true`、`isEmpty(dbNull)` は `false`、`typeName(dbNull)` は `"Null"`、`varType(dbNull)` は `1`（`vbNull`）。`==` での比較は `false`（VBA では結果が `Null` になり、条件として偽）。Excel に接続した実行では COM に `Null`（`VT_NULL`）として渡し、ブックの代役ではセルへの代入を空のセルにする（Excel と同じ）。COM から受け取った `Null` は、これまでどおり `null`（`Empty`）として読む。
 
-### 15.4 文字列・配列・パス・ファイル・時間の計測（同梱のライブラリ）（v0.9で追加）
+### 15.4 文字列・配列・パス・ファイル・CSV・JSON・XML・時間の計測（同梱のライブラリ）（v0.9で追加）
 
 #### 15.4.1 文字列
 
@@ -4238,7 +4240,129 @@ End Sub
 * **隠れたもの:** `hidden` が `false`（既定）なら、隠しファイル・システムファイル（属性）、`.` で始まる名前、Office のロックファイル（`~$`）を除き、隠しフォルダーの中も探さない。
 * フォルダーがなければ `list` / `walk` は空の配列。
 
-#### 15.4.5 時間の計測（`console.time` / `timeLog` / `timeEnd`）
+**文字コードを指定したテキスト ファイルの読み書き:** `Scripting.FileSystemObject` の `TextStream` と `Open` 文（§15.3.2）は ANSI（日本語版 Windows では Shift_JIS）か UTF-16 しか扱えないので、`ADODB.Stream`（§15.3）で読み書きする。
+
+```typescript
+import * as fs from "fs";
+
+export function convert(src: string, dest: string) {
+    const text = fs.readText(src);                        // 文字コードを判定して読む（BOM → UTF-8 → Shift_JIS）
+    fs.writeText(dest, text, "shift_jis");                // Shift_JIS で書く
+    fs.writeText(dest + ".txt", text, "utf8bom");         // BOM 付きの UTF-8
+    fs.writeText(dest + ".log", "追記\r\n", append: true); // 末尾に足す（BOM は書かない）
+    for (const line of fs.readLines(src, "utf8")) {      // 行の配列（改行は CR LF・LF・CR）
+        debug.print(line);
+    }
+    debug.print(fs.detectEncoding(src));                  // "utf8bom" / "utf8" / "cp932" / "utf16le" / "utf16be"
+}
+```
+
+* **`fs.readText(p, encoding = "auto"): string`:** ファイル全体を読む。先頭の BOM は取り除き、改行はファイルのまま。ファイルがなければエラー 53。
+* **`fs.writeText(p, text, encoding = "utf8", append = false)`:** ファイルを作り直して書く（`append` なら末尾に足す。足すときは BOM を書かない）。改行は `text` のまま。表せない文字は `?` になる。
+* **`fs.readLines(p, encoding = "auto"): string[]` / `fs.writeLines(p, lines, encoding = "utf8", newline = "\r\n", append = false)`:** 行の配列で読み書きする。`readLines` は CR LF・LF・CR のどれでも区切り、最後の改行の後ろの空の行は含めない。`writeLines` は各行の後ろに `newline` を付ける。
+* **`fs.detectEncoding(p): string`:** BOM があれば `"utf8bom"` / `"utf16le"` / `"utf16be"`、なければ UTF-8 として正しいバイト列（ASCII だけのもの・空のファイルも）なら `"utf8"`、それ以外は `"cp932"`。
+* **`fs.encodingName(name): string`:** 文字コードの名前を決まった名前にする（下の表）。ほかの名前は小文字にして返す。
+* **文字コードの名前**（大文字小文字・`_` と `-` は区別しない。名前は xljs の `encoding` と同じ）:
+
+  | 名前 | 別名 | 読むとき | 書くとき |
+  |---|---|---|---|
+  | `"auto"` | `""` | BOM、UTF-8 として正しいか、で判定し、どちらでもなければ Shift_JIS | `"utf8"` と同じ |
+  | `"utf8"` | `"utf-8"` | BOM はあってもなくてもよい | BOM なし |
+  | `"utf8bom"` | `"utf-8-bom"`・`"utf-8-sig"` など | `"utf8"` と同じ | BOM 付き |
+  | `"cp932"` | `"shift_jis"`・`"sjis"`・`"windows-31j"`・`"ms932"` など | Shift_JIS（Windows の拡張文字を含む CP932） | 同左 |
+  | `"eucjp"` | `"euc-jp"` | EUC-JP | 同左 |
+  | `"iso2022jp"` | `"iso-2022-jp"`・`"jis"` | JIS（ISO-2022-JP） | 同左 |
+  | `"utf16le"` | `"utf-16"`・`"unicode"` | UTF-16 LE（BOM はあってもなくてもよい） | BOM 付き |
+  | `"utf16be"` | `"utf-16be"`・`"unicodeFFFE"` | UTF-16 BE（同上） | BOM 付き |
+
+  ほかの名前は `ADODB.Stream` の `charset` にそのまま渡す（`"big5"`、`"iso-8859-1"` など。Windows のレジストリの `MIME\Database\Charset` にある名前）。
+* **VBA:** `RAS_Fs` の `RAS_ReadText` などに出力する。ファイルはバイナリの `ADODB.Stream` に読み込み、BOM と UTF-8 として正しいかを `Byte` の配列で調べてから、`charset` を設定したテキストのストリームで読む。書くときは、テキストのストリームに書いたものをバイナリにして、ADO が付けた BOM を除いて保存する（`SaveToFile` は上書き。`append` はファイルの中身の後ろに足してから保存する）。
+
+#### 15.4.5 CSV（`csv`）
+
+`import * as csv from "csv";` で使う（`RAS_Csv`）。表は 2 次元配列（行 × 列）で受け渡す（`range.toArray()` / `range.fromArray()` と同じ形。§9.2.1）。
+
+```typescript
+import * as csv from "csv";
+
+export function importSales(src: string) {
+    const rows = csv.read(src, cast: true);                    // 文字コードは判定する。数値・日付・TRUE/FALSE に変換
+    Sheet1.range("A1").fromArray(rows);
+    const data = Sheet1.range("A1").currentRegion.toArray();
+    csv.write(src + ".out.csv", data);                         // BOM 付き UTF-8（Excel で開いても化けない）
+    csv.write(src + ".sjis.csv", data, "shift_jis");
+    const tsv = csv.stringify(data, delimiter: "\t");          // タブ区切りの文字列
+    const back = csv.parse(tsv, delimiter: "\t");              // any[][]
+    debug.print(back.rows, back.cols);
+}
+```
+
+* **`csv.parse(text, delimiter = ",", cast = false, trim = false, skipEmptyLines = true, comment = ""): any[][]`:** CSV の文字列を 2 次元配列にする。引用符（`"`）で囲んだ値は区切り文字・改行・`""`（引用符 1 つ）を含められる。閉じる引用符の後ろから区切り文字までの文字は、そのまま値に続ける。改行は CR LF・LF・CR のどれでもよい。列の数がそろっていない行は、足りない列を `""`（`cast` なら `null`）で埋める。`trim` は値の前後の空白を取り除き、`skipEmptyLines` は空の行を飛ばし、`comment`（`"#"` など）はその文字列で始まる行を飛ばす。先頭の BOM（`U+FEFF`）は取り除く。区切り文字は、引用符と改行以外の 1 文字。
+* **`cast`（`csv.castValue(s)`）:** 空の値は `null`、`TRUE` / `FALSE`（大文字小文字を問わない）は真偽値、数値（`1,234` のような 3 桁ごとの桁区切り・指数も）は `int`（小数点・指数がなく 9 桁まで）か `double`、日付（`2026/4/1`・`2026-04-01`・`2026/4/1 9:30`・`2026/04/01 09:30:15`）は `date`、ほかは文字列のまま。先頭が 0 の数字（`007`。コード）と 16 桁以上の数字は、桁が変わらないように文字列のまま。引用符で囲んだ値も変換する（Excel で開くときと同じ）。
+* **`csv.stringify(rows: T[][], delimiter = ",", newline = "\r\n", quoteAll = false): string`:** 2 次元配列を CSV にする。各行の後ろに `newline` を付ける（空の配列は `""`）。値は `csv.formatValue(v, delimiter, quoteAll)` で書く: `null` は空、真偽値は `TRUE` / `FALSE`、日付は `2026/04/01`（時刻があれば `2026/04/01 09:30:00`）、セルのエラー値は `#N/A` など、ほかは `${v}` と同じ。区切り文字・引用符・改行を含む値（`quoteAll` ならすべての値）は引用符で囲み、中の引用符は `""` にする。
+* **`csv.read(p, encoding = "auto", …)` / `csv.write(p, rows, encoding = "utf8bom", …, append = false)`:** ファイルを読んで `parse` する / `stringify` して書く。文字コードは §15.4.4 の名前。書く既定は BOM 付きの UTF-8（Excel がダブルクリックで開いても文字化けしない）で、Excel の「CSV（コンマ区切り）」と同じ Shift_JIS にするなら `"shift_jis"`。
+
+#### 15.4.6 JSON（`json`）
+
+`import * as json from "json";` で使う（`RAS_Json`）。
+
+```typescript
+import * as json from "json";
+
+export function loadSettings(p: string): string {
+    const v = json.read(p);                                    // 文字コードは判定する
+    if (!json.isMap(v)) return "";
+    const settings = v as Map<string, any>;                    // オブジェクトは Map<string, any>
+    const items = settings.get("items") as any[];              // 配列は any[]（0 始まり）
+    debug.print(items.length, json.get(v, "items[0].name"), json.get(v, "owner.mail") ?? "（なし）");
+    settings.set("updated", now());
+    json.write(p, settings);                                   // 字下げ 2、BOM なしの UTF-8
+    return json.stringify(settings);                           // 1 行の JSON
+}
+```
+
+* **`json.parse(text): any`:** 値の対応は、オブジェクト → `Map<string, any>`（`Scripting.Dictionary`。キーの順を保つ。同じキーが 2 度あれば後のもの）、配列 → `any[]`（0 始まり）、数値 → `int`（小数点・指数がなく 9 桁まで）か `double`、文字列（`\uXXXX` などのエスケープも）・真偽値はそのまま、`null` → `null`（`Empty`）。構文の誤りは、行と列と、その位置の文字を付けたエラー（`throw new Error(…)` と同じ番号）。先頭の BOM は飛ばす。
+* **取り出し:** 値は `any` なので、`as Map<string, any>` / `as any[]` で型を付けて使う（`instanceof` では `Map` を絞り込めないため、オブジェクトかどうかは `json.isMap(v)`、配列かどうかは `isArray(v)` で確かめる）。`json.get(v, path)` は、キーを `.` でつなげ、配列の要素を `[0]` か `.0` で書いた位置の値を返す（途中が無ければ `null`。`json.get(v, "items[1].price") ?? 0`）。
+* **`json.stringify(value, indent = 0): string`:** `Map<K, V>` と `Scripting.Dictionary` はオブジェクト（キーは文字列にする）、配列（1 次元・配列の配列・`Collection`）は配列、2 次元配列（`T[][]`・`range.toArray()`・複数セルの `range.value`・`redim` の 2 次元）は行の配列の配列、文字列・数値・真偽値はそのまま、日付は `"2026-04-01"`（時刻があれば `"2026-04-01T09:30:00"`。ローカルの時刻で、時差は付けない）、`null`・`dbNull`・`Nothing`・セルのエラー値は `null`。`indent` に空白の数を指定すると、改行して字下げする。構造体・クラスのインスタンスなど、ほかのオブジェクトはエラー（型名を示す）。文字列は `"`・`\`・制御文字・`U+2028`/`U+2029` をエスケープし、日本語などはそのまま書く。
+* **`json.read(p, encoding = "auto"): any` / `json.write(p, value, indent = 2, encoding = "utf8")`:** ファイルを読んで `parse` する / `stringify` して書く（末尾に改行を付ける）。
+* **VBA:** 読み込みは再帰下降で、文字列は `InStr` で区切りまで飛ばして取り出す。書き出しは、部分の文字列を配列（足りなくなると倍にする）にためて最後に `Join` する（長い JSON でも `&` の繰り返しで遅くならない）。
+
+#### 15.4.7 XML（`xml`）
+
+`import * as xml from "xml";` で使う（`RAS_Xml`）。MSXML を使わず、RAS で解析・書き出しする（デバッグ実行・テストでも同じ結果になる）。文書は `xml.XmlNode` の木で表す。
+
+```typescript
+import * as xml from "xml";
+
+export function readOrders(p: string) {
+    const root = xml.read(p);                                    // 根の要素。文字コードは BOM・XML 宣言で決める
+    for (const order of root.elements("order")) {               // 子の要素
+        debug.print(order.attr("id"), order.childText("customer/name"), order.element("total").text);
+    }
+    debug.print(root.descendants("item").length);               // 子孫の要素
+
+    const doc = xml.element("orders");                           // 新しい文書
+    const o = doc.addElement("order").setAttr("id", "A-1");
+    o.addElement("name", "りんご & みかん");                      // & などは書き出すときに &amp; になる
+    o.addComment("メモ");
+    xml.write(p + ".out.xml", doc);                              // <?xml version="1.0" encoding="UTF-8"?> と字下げ 2
+    debug.print(xml.stringify(doc, 0));                          // 1 行
+}
+```
+
+* **`XmlNode`:** `type`（`"element"`・`"text"`・`"cdata"`・`"comment"`）、要素の `name`（接頭辞があれば `ns:item`）・`attributes`（`Map<string, string>`。書かれた順）・`children`（子の節の配列の写し）・`childCount`、文字列・CDATA・コメントの `value`、`isElement`。
+  * **属性:** `attr(name, fallback = "")`、`hasAttr(name)`、`setAttr(name, value)`（この節を返す）、`removeAttr(name)`。
+  * **文字列:** `text` は子孫の文字列と CDATA をつないだもの（コメントは含めない。要素でない節では `value`）。代入すると、子をその文字列 1 つにする。`childText(path, fallback = "")` は `element(path).text`（要素が無ければ `fallback`）。
+  * **探す:** `elements(path = "*")` は子の要素の配列、`element(path)` はその最初（無ければ `null`）。`path` は `/` でつないで孫以下も指定できる（`"order/item"`）。`descendants(name = "*")` は子孫の要素を文書の順に返す。`"*"` はどの名前にも一致し、接頭辞の無い名前は接頭辞を除いた名前とも比べる（`"item"` は `<ns:item>` にも一致する。名前空間の URI は見ない）。
+  * **変える:** `addElement(name, text = "")`（足した要素を返す）、`addText(text)`・`addCData(text)`・`addComment(text)`・`append(node)`（この節を返す）、`remove(node)`（取り除いたら `true`）。
+* **`xml.element(name, text = ""): XmlNode`:** 要素を作る（新しい文書の根、あとで `append` する要素）。
+* **`xml.parse(text): XmlNode`:** 解析して根の要素を返す。XML 宣言・`<!DOCTYPE>`（内部サブセットも）・処理命令・根の外のコメントは読み飛ばす。実体参照 `&lt;` `&gt;` `&amp;` `&quot;` `&apos;` と文字参照 `&#…;` / `&#x…;` は文字に戻す（ほかの実体参照はそのまま残す）。空白（改行・字下げ）だけの文字列の節は捨てる。終わりのタグが合わないなどの誤りは、行と列を付けたエラー。
+* **`xml.stringify(node, indent = 2, declaration = false, encoding = "utf8"): string`:** 書き出す。`indent` は字下げの空白の数（0 なら改行しない）。文字列・CDATA を子に持つ要素の中は、文字列が変わらないように字下げしない（`<name>a<b>b</b>c</name>` は 1 行）。子の無い要素は `<a/>`。文字列の `&` `<` `>`、属性の値の `"` と改行・タブは参照にする。`declaration` なら先頭に XML 宣言（`encoding` は `encoding` の名前: `UTF-8`・`Shift_JIS`・`EUC-JP`・`ISO-2022-JP`・`UTF-16`）を付ける。
+* **`xml.read(p, encoding = "auto"): XmlNode`:** `encoding` が `"auto"` なら、BOM、XML 宣言の `encoding`（`Shift_JIS` など）、UTF-8 として正しいか、の順に文字コードを決める。
+* **`xml.write(p, node, indent = 2, encoding = "utf8")`:** XML 宣言を付けて書く。
+* **VBA:** `XmlNode` はクラス モジュール（子は容量を倍にしていく配列に持ち、`children` はその写しを返す）、関数は `RAS_Xml` に出力する。
+
+#### 15.4.8 時間の計測（`console.time` / `timeLog` / `timeEnd`）
 
 ```typescript
 console.time("集計");
