@@ -1539,6 +1539,9 @@ impl<'p> Gen<'p> {
             ArrConcat => format!("{r}.concat({argv})"),
             ArrClear => format!("{r}.length = 0"),
             // VBA's Trim only removes spaces.
+            StrTrim if !a.is_empty() => format!("$rt.trimChars({r}, {argv}, 3)"),
+            StrTrimStart if !a.is_empty() => format!("$rt.trimChars({r}, {argv}, 1)"),
+            StrTrimEnd if !a.is_empty() => format!("$rt.trimChars({r}, {argv}, 2)"),
             StrTrim => format!("$rt.trim({r}, 3)"),
             StrTrimStart => format!("$rt.trim({r}, 1)"),
             StrTrimEnd => format!("$rt.trim({r}, 2)"),
@@ -1558,6 +1561,9 @@ impl<'p> Gen<'p> {
             StrRepeat => format!("$rt.repeat({r}, {argv})"),
             StrReplace => format!("$rt.replace({r}, {argv}, false)"),
             StrReplaceAll => format!("$rt.replace({r}, {argv}, true)"),
+            StrSplit if self.prog.is_regexp(&self.ty(&args[0])) => {
+                format!("$rt.splitRe({r}, {argv})")
+            }
             StrSplit => format!("$rt.split({r}, {argv})"),
             StrCharAt => format!("{r}.charAt({argv})"),
             StrCharCodeAt => format!("$rt.charCode({r}, {argv})"),
@@ -1640,6 +1646,9 @@ impl<'p> Gen<'p> {
             ResumeAll => "$rt.resume(63)".into(),
             Status => format!("$rt.status({})", arg(0, "\"\"")),
             Sleep => format!("$rt.sleep({argv})"),
+            ConsoleTime => format!("$rt.consoleTime({})", arg(0, "\"default\"")),
+            ConsoleTimeLog => format!("$rt.consoleTimeLog({}, false)", arg(0, "\"default\"")),
+            ConsoleTimeEnd => format!("$rt.consoleTimeLog({}, true)", arg(0, "\"default\"")),
             WaitUntil => format!("$rt.waitUntil({argv})"),
             YieldNow => "$rt.yieldNow()".into(),
             PlatformIs64 => "$rt.is64()".into(),

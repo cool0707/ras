@@ -1,0 +1,118 @@
+// パスの文字列の操作（同梱のライブラリ。`import * as path from "path";` で使う。仕様 §15.4.3）。
+// ファイルには触らない（存在を確かめない）。区切りは `\` と `/` のどちらも受け付け、つなぐときは `\` を使う。
+// 使われた関数だけが VBA のモジュール RAS_Path に出力される。
+
+/** パスの区切り（Windows の `\`）。 */
+export const sep = "\\";
+
+/** 区切りの文字か。 */
+function isSep(c: string): boolean {
+    return c == "\\" || c == "/";
+}
+
+/** 最後の区切りの位置（なければ -1）。 */
+function lastSep(p: string): int {
+    return Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/"));
+}
+
+/** 末尾の区切りを取り除く（ルート `C:\`・`\` はそのまま）。 */
+function trimSep(p: string): string {
+    let s = p;
+    while (s.length > 1 && isSep(s.charAt(s.length - 1)) && !(s.length == 3 && s.charAt(1) == ":")) {
+        s = s.substring(0, s.length - 1);
+    }
+    return s;
+}
+
+/**
+ * パスをつなぐ（間の区切りは 1 つにする。空の部分は飛ばす）。数値なども文字列にしてつなぐ。
+ *
+ * 例: `path.join("C:\\data", "2026", "売上.xlsx")` → `"C:\\data\\2026\\売上.xlsx"`
+ */
+export function join(...parts: any[]): string {
+    let out = "";
+    for (const p of parts) {
+        const s = cStr(p);
+        if (s == "") {
+            continue;
+        }
+        if (out == "") {
+            out = s;
+        } else if (isSep(out.charAt(out.length - 1))) {
+            out += isSep(s.charAt(0)) ? s.substring(1) : s;
+        } else {
+            out += isSep(s.charAt(0)) ? s : sep + s;
+        }
+    }
+    return out;
+}
+
+/**
+ * パスの最後の部分（ファイル名・フォルダー名。末尾の区切りは無視する）。`ext` を渡すと、名前がそれで終わるときに取り除く。
+ *
+ * 例: `path.basename("C:\\data\\売上.xlsx")` → `"売上.xlsx"`、`path.basename("C:\\data\\売上.xlsx", ".xlsx")` → `"売上"`
+ */
+export function basename(p: string, ext: string = ""): string {
+    const s = trimSep(p);
+    let name = s.substring(lastSep(s) + 1);
+    if (ext != "" && name != ext && name.toLowerCase().endsWith(ext.toLowerCase())) {
+        name = name.substring(0, name.length - ext.length);
+    }
+    return name;
+}
+
+/**
+ * パスの最後の部分を除いたフォルダーのパス（区切りがなければ `"."`）。
+ *
+ * 例: `path.dirname("C:\\data\\売上.xlsx")` → `"C:\\data"`、`path.dirname("C:\\売上.xlsx")` → `"C:\\"`
+ */
+export function dirname(p: string): string {
+    const s = trimSep(p);
+    const at = lastSep(s);
+    if (at < 0) {
+        return ".";
+    }
+    if (at == 0 || (at == 2 && s.charAt(1) == ":")) {
+        return s.substring(0, at + 1);
+    }
+    return s.substring(0, at);
+}
+
+/**
+ * 最後の部分の拡張子（`.` から。なければ `""`）。
+ *
+ * 例: `path.extname("売上.2026.xlsx")` → `".xlsx"`、`path.extname(".gitignore")` → `""`
+ */
+export function extname(p: string): string {
+    const name = basename(p);
+    const at = name.lastIndexOf(".");
+    return at <= 0 ? "" : name.substring(at);
+}
+
+/**
+ * パスのルート（ドライブの `"C:\\"`、ネットワークの `"\\\\server\\share\\"`、`\` で始まるなら `"\\"`、相対パスなら `""`）。
+ *
+ * 例: `path.root("C:\\data\\売上.xlsx")` → `"C:\\"`
+ */
+export function root(p: string): string {
+    if (p.length >= 2 && p.charAt(1) == ":") {
+        return p.length >= 3 && isSep(p.charAt(2)) ? p.substring(0, 2) + sep : p.substring(0, 2);
+    }
+    if (p.length >= 2 && isSep(p.charAt(0)) && isSep(p.charAt(1))) {
+        // \\server\share\
+        let count = 0;
+        for (let i = 2; i < p.length; i++) {
+            if (isSep(p.charAt(i))) {
+                count++;
+                if (count == 2) {
+                    return p.substring(0, i + 1);
+                }
+            }
+        }
+        return p + sep;
+    }
+    if (p.length >= 1 && isSep(p.charAt(0))) {
+        return sep;
+    }
+    return "";
+}

@@ -1,0 +1,117 @@
+// Workbook・Workbooks の拡張メソッド（同梱のライブラリ。インポートしなくても使える。仕様 §9.5）。
+// 使われた関数だけが VBA のモジュール RAS_Book に出力される。
+
+import { loose } from "ras_range";
+
+/**
+ * 名前か正規表現でワークシートを返す（なければ `null`）。
+ *
+ * - 文字列: 同じ名前のシート。なければ、全角と半角・大文字と小文字・空白の違いを区別せずに比べて、該当が 1 つだけならそのシート
+ * - 正規表現: 名前が一致する最初のシート（全角を半角にした名前にも当てる）
+ *
+ * 例: `ThisWorkbook.sheet(/^\d+年\d+月$/)` → 「2026年4月」のようなシートの最初の 1 つ
+ */
+export function sheet(this: Excel.Workbook, name: any): Excel.Worksheet {
+    if (name instanceof VBScript.RegExp) {
+        for (const ws of this.worksheets) {
+            if (name.test(ws.name) || name.test(strConv(ws.name, vbNarrow))) {
+                return ws;
+            }
+        }
+        return null;
+    }
+    const want = cStr(name);
+    for (const ws of this.worksheets) {
+        if (ws.name == want) {
+            return ws;
+        }
+    }
+    let hit: Excel.Worksheet = null;
+    let count = 0;
+    for (const ws of this.worksheets) {
+        if (loose(ws.name) == loose(want)) {
+            hit = ws;
+            count++;
+        }
+    }
+    return count == 1 ? hit : null;
+}
+
+/**
+ * シートをコピーして、コピーしたシートを返す（Excel の「移動またはコピー」の「コピーを作成する」）。
+ * 置く場所は `before` の前か `after` の後。どちらも省くと、元のシートと同じブックなら元のシートのすぐ後ろ、ほかのブックなら末尾。
+ * `name` を省くと Excel が付ける名前（「売上 (2)」）のまま。名前を付けられなかった（同じ名前のシートがあるなど）ときは、
+ * コピーしたシートを削除してエラーにする。
+ *
+ * 例: `const next = ThisWorkbook.copySheet(Sheet1, "5月");`
+ */
+export function copySheet(
+    this: Excel.Workbook,
+    sheet: Excel.Worksheet,
+    name: string = "",
+    before: Excel.Worksheet = null,
+    after: Excel.Worksheet = null,
+): Excel.Worksheet {
+    let copied: Excel.Worksheet;
+    if (before != null) {
+        sheet.copy(before);
+        copied = before.parent.worksheets(before.index - 1);
+    } else {
+        let at = after;
+        if (at == null) {
+            at = sheet.parent.name == this.name ? sheet : this.worksheets(this.worksheets.count);
+        }
+        sheet.copy(after: at);
+        copied = at.parent.worksheets(at.index + 1);
+    }
+    if (name != "") {
+        try {
+            copied.name = name;
+        } catch (e) {
+            const alerts = application.displayAlerts;
+            application.displayAlerts = false;
+            copied.delete();
+            application.displayAlerts = alerts;
+            throw e;
+        }
+    }
+    return copied;
+}
+
+/** パスの最後の部分（ファイル名）。 */
+function leafName(path: string): string {
+    const at = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+    return path.substring(at + 1);
+}
+
+/**
+ * 開いているブックのうち、ファイル名が `path` の最後の部分（`"C:\\data\\売上.xlsx"` なら「売上.xlsx」）と同じもの（なければ `null`）。
+ * Excel は同じ名前のブックを 2 つ開けないので、名前で決まる。
+ *
+ * 例: `const book = workbooks.opened("売上.xlsx"); if (book != null) book.close(false);`
+ */
+export function opened(this: Excel.Workbooks, path: string): Excel.Workbook {
+    const want = leafName(path).toLowerCase();
+    for (const b of this) {
+        if (b.name.toLowerCase() == want) {
+            return b;
+        }
+    }
+    return null;
+}
+
+/**
+ * `path` のブックを返す。すでに開いていればそのブック（`opened`）、開いていなければ開く（`workbooks.open`。`readOnly`・`updateLinks` はそのとき使う）。
+ *
+ * 例: `const src = workbooks.ensureOpen(path, readOnly: true);`
+ */
+export function ensureOpen(this: Excel.Workbooks, path: string, readOnly: boolean = false, updateLinks: int = 0): Excel.Workbook {
+    const b = this.opened(path);
+    if (b != null) {
+        return b;
+    }
+    if (path == "") {
+        throw new Error("開くブックのパスが空です");
+    }
+    return this.open(path, updateLinks: updateLinks, readOnly: readOnly);
+}

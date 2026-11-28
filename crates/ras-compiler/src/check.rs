@@ -3305,12 +3305,33 @@ impl Checker<'_> {
 
     /// Finds the best extension method `name` applicable to a receiver of type `recv` (spec §3.2.3).
     fn find_ext(&mut self, recv: &Type, name: &Ident) -> Option<(FnId, HashMap<String, Type>)> {
-        let candidates: Vec<FnId> = self.prog.modules[self.module]
+        let own: Vec<FnId> = self.prog.modules[self.module]
             .ext_methods
             .iter()
             .copied()
             .filter(|&f| self.prog.fns[f].name == name.text)
             .collect();
+        // The module's own and imported extension methods hide those of the bundled
+        // libraries (spec §3.2.4).
+        if let Some(found) = self.best_ext(own, recv, name) {
+            return Some(found);
+        }
+        let bundled: Vec<FnId> = self
+            .prog
+            .bundled_ext
+            .iter()
+            .copied()
+            .filter(|&f| self.prog.fns[f].name == name.text)
+            .collect();
+        self.best_ext(bundled, recv, name)
+    }
+
+    fn best_ext(
+        &mut self,
+        candidates: Vec<FnId>,
+        recv: &Type,
+        name: &Ident,
+    ) -> Option<(FnId, HashMap<String, Type>)> {
         let mut best: Vec<(u8, FnId, HashMap<String, Type>)> = Vec::new();
         for f in candidates {
             let def = &self.prog.fns[f];
@@ -6800,7 +6821,14 @@ impl Checker<'_> {
                 }
                 arr()
             }
-            StrTrim | StrTrimStart | StrTrimEnd | StrUpper | StrLower | StrToString => {
+            // `s.trim(chars)`: the characters to remove instead of spaces (spec §15.4.1).
+            StrTrim | StrTrimStart | StrTrimEnd => {
+                if self.arg_count(call, args, 0, 1) && !args.is_empty() {
+                    self.arg(args, 0, &Type::Str);
+                }
+                Type::Str
+            }
+            StrUpper | StrLower | StrToString => {
                 self.arg_count(call, args, 0, 0);
                 Type::Str
             }
@@ -6844,9 +6872,13 @@ impl Checker<'_> {
                 }
                 Type::Str
             }
+            // `s.split(",")` or `s.split(/\s*,\s*/)` (spec §15.4.1).
             StrSplit => {
                 if self.arg_count(call, args, 1, 1) {
-                    self.arg(args, 0, &Type::Str);
+                    let t = self.value(&args[0], Some(&Type::Str));
+                    if !self.prog.is_regexp(&t) {
+                        self.coerce(&args[0], &t, &Type::Str);
+                    }
                 }
                 Type::array(Type::Str)
             }
@@ -7111,6 +7143,13 @@ impl Checker<'_> {
             Sleep => {
                 if self.arg_count(call, args, 1, 1) {
                     self.arg(args, 0, &Type::Int);
+                }
+                Type::Void
+            }
+            // `console.time(label = "default")` / `timeLog` / `timeEnd` (spec §15.4.5).
+            ConsoleTime | ConsoleTimeLog | ConsoleTimeEnd => {
+                if self.arg_count(call, args, 0, 1) && !args.is_empty() {
+                    self.arg(args, 0, &Type::Str);
                 }
                 Type::Void
             }

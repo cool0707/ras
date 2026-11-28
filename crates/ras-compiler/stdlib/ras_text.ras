@@ -1,0 +1,187 @@
+// 文字列の拡張メソッド（同梱のライブラリ。インポートしなくても使える。仕様 §15.4.1）。
+// 使われた関数だけが VBA のモジュール RAS_Text に出力される。
+
+/** 文字の幅（半角 1・全角 2）。サロゲートペアは前半で 2 と数える。 */
+function charWidth(code: int): int {
+    if ((code >= 0 && code <= 0x7E) || (code >= 0xFF61 && code <= 0xFF9F)) {
+        return 1;
+    }
+    if (code >= 0xDC00 && code <= 0xDFFF) {
+        return 0;
+    }
+    return 2;
+}
+
+/**
+ * 半角の文字を 1、全角の文字を 2 と数えた文字列の幅（Shift_JIS のバイト数と同じ。固定長のテキストの桁数に使う）。
+ * 半角は ASCII の文字と半角カタカナ（`ｱ`・`ﾞ`・`｡` など）。
+ *
+ * 例: `"ｶﾅ漢字abc".width()` → 9
+ */
+export function width(this: string): int {
+    let w = 0;
+    for (let i = 0; i < this.length; i++) {
+        w += charWidth(this.charCodeAt(i));
+    }
+    return w;
+}
+
+/**
+ * 先頭から幅（半角 1・全角 2）`n` に収まる部分。全角の文字の半分だけが収まるときは、その文字を含めない。
+ *
+ * 例: `"漢字abc".leftWidth(3)` → `"漢"`、`"abc".leftWidth(5)` → `"abc"`
+ */
+export function leftWidth(this: string, n: int): string {
+    let w = 0;
+    let end = 0;
+    while (end < this.length) {
+        const cw = charWidth(this.charCodeAt(end));
+        if (w + cw > n) {
+            break;
+        }
+        w += cw;
+        end++;
+    }
+    // Keep a surrogate pair together.
+    if (end < this.length && charWidth(this.charCodeAt(end)) == 0) {
+        end--;
+    }
+    return this.substring(0, end);
+}
+
+/**
+ * 末尾から幅（半角 1・全角 2）`n` に収まる部分。全角の文字の半分だけが収まるときは、その文字を含めない。
+ *
+ * 例: `"abc漢字".rightWidth(5)` → `"c漢字"`
+ */
+export function rightWidth(this: string, n: int): string {
+    let w = 0;
+    let start = this.length;
+    while (start > 0) {
+        let at = start - 1;
+        let cw = charWidth(this.charCodeAt(at));
+        if (cw == 0 && at > 0) {
+            at--;
+            cw = charWidth(this.charCodeAt(at));
+        }
+        if (w + cw > n) {
+            break;
+        }
+        w += cw;
+        start = at;
+    }
+    return this.substring(start);
+}
+
+/**
+ * 幅（半角 1・全角 2）で数えた位置 `start`（0 から）から、幅 `n` に収まる部分（`n` を省くと末尾まで）。
+ * `start` の位置に全角の文字の後半が掛かるときは、その文字を含めない。
+ *
+ * 例: `"12漢字34".midWidth(2, 4)` → `"漢字"`、`"12漢字34".midWidth(3)` → `"字34"`
+ */
+export function midWidth(this: string, start: int, n: int = -1): string {
+    let w = 0;
+    let from = 0;
+    while (from < this.length && w < start) {
+        w += charWidth(this.charCodeAt(from));
+        from++;
+    }
+    while (from < this.length && charWidth(this.charCodeAt(from)) == 0) {
+        from++;
+    }
+    const rest = this.substring(from);
+    if (n < 0) {
+        return rest;
+    }
+    return rest.leftWidth(n);
+}
+
+/**
+ * 文字列を、内容に合う型の値にする（CSV・テキストファイルから読んだ値などに）。
+ * `"TRUE"` / `"FALSE"`（大文字小文字を問わない）は真偽値、数値として読めるもの（全角の数字・桁区切りも）は `double`、
+ * 日付として読めるもの（`"2026/4/1"`）は `date`、それ以外はそのままの文字列。
+ *
+ * 例: `"１，２００".toValue()` → 1200、`"2026/4/1".toValue()` → 日付、`"abc".toValue()` → `"abc"`
+ */
+export function toValue(this: string): any {
+    const s: string = strConv(this, vbNarrow);
+    const upper = s.trim().toUpperCase();
+    if (upper == "TRUE") {
+        return true;
+    }
+    if (upper == "FALSE") {
+        return false;
+    }
+    if (s.trim() == "") {
+        return this;
+    }
+    if (isNumeric(s)) {
+        return cDbl(s);
+    }
+    if (isDate(s)) {
+        return cDate(s);
+    }
+    return this;
+}
+
+/**
+ * 2 つの文字列に共通する文字の数（順序は問わない。同じ文字は、両方に含まれる数だけ数える）。
+ * 表記の揺れた名前どうしの近さを測るのに使う。
+ *
+ * 例: `"東京都港区".countMatchChars("港区東京")` → 4
+ */
+export function countMatchChars(this: string, other: string): int {
+    const used = new Array<boolean>(other.length);
+    let count = 0;
+    for (let i = 0; i < this.length; i++) {
+        const c = this.charAt(i);
+        let at = -1;
+        for (let j = 0; j < other.length; j++) {
+            if (!used[j] && other.charAt(j) == c) {
+                at = j;
+                break;
+            }
+        }
+        if (at >= 0) {
+            used[at] = true;
+            count++;
+        }
+    }
+    return count;
+}
+
+/**
+ * 2 つの文字列の最長共通部分列（両方に同じ順で現れる、最も長い文字の並び。間に別の文字があってもよい）。
+ *
+ * 例: `"ABCBDAB".longestCommonSubsequence("BDCABA")` → `"BDAB"`
+ */
+export function longestCommonSubsequence(this: string, other: string): string {
+    const n = this.length;
+    const m = other.length;
+    const w = m + 1;
+    const table = new Array<int>((n + 1) * w);
+    for (let i = 1; i <= n; i++) {
+        for (let j = 1; j <= m; j++) {
+            if (this.charAt(i - 1) == other.charAt(j - 1)) {
+                table[i * w + j] = table[(i - 1) * w + j - 1] + 1;
+            } else {
+                table[i * w + j] = Math.max(table[(i - 1) * w + j], table[i * w + j - 1]);
+            }
+        }
+    }
+    let out = "";
+    let i = n;
+    let j = m;
+    while (i > 0 && j > 0) {
+        if (this.charAt(i - 1) == other.charAt(j - 1)) {
+            out = this.charAt(i - 1) + out;
+            i--;
+            j--;
+        } else if (table[(i - 1) * w + j] > table[i * w + j - 1]) {
+            i--;
+        } else {
+            j--;
+        }
+    }
+    return out;
+}

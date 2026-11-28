@@ -2601,6 +2601,15 @@ impl<'p> Lowerer<'p> {
                 self.clear_array(&arr, &recv_ty);
                 return None;
             }
+            StrTrim | StrTrimStart | StrTrimEnd if !args.is_empty() => {
+                let mut ops = self.operands(&[recv?, &args[0]]);
+                ops.push(long(match intr {
+                    StrTrimStart => 1,
+                    StrTrimEnd => 2,
+                    _ => 3,
+                }));
+                call("RAS_TrimChars", ops)
+            }
             StrTrim => call("Trim$", vec![self.expr(recv?)]),
             StrTrimStart => call("LTrim$", vec![self.expr(recv?)]),
             StrTrimEnd => call("RTrim$", vec![self.expr(recv?)]),
@@ -2725,6 +2734,10 @@ impl<'p> Lowerer<'p> {
                     name("vbBinaryCompare"),
                 ]);
                 call("Replace", ops)
+            }
+            StrSplit if self.prog.is_regexp(&self.ty(&args[0])) => {
+                let ops = self.operands(&[recv?, &args[0]]);
+                call("RAS_SplitRegExp", ops)
             }
             StrSplit => {
                 let mut ops = self.operands(&[recv?, &args[0]]);
@@ -2920,6 +2933,14 @@ impl<'p> Lowerer<'p> {
             Sleep => {
                 let v = self.expr(&args[0]);
                 return stmt(self, "RAS_Sleep", vec![v]);
+            }
+            ConsoleTime | ConsoleTimeLog | ConsoleTimeEnd => {
+                let label = self.arg_or(args, 0, lit("\"default\""));
+                return match intr {
+                    ConsoleTime => stmt(self, "RAS_ConsoleTime", vec![label]),
+                    ConsoleTimeLog => stmt(self, "RAS_ConsoleTimeLog", vec![label, lit("False")]),
+                    _ => stmt(self, "RAS_ConsoleTimeLog", vec![label, lit("True")]),
+                };
             }
             WaitUntil => {
                 let f = self.expr(&args[0]);

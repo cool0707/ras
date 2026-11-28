@@ -67,6 +67,8 @@ Private ras_savInteractive As Boolean
 Private ras_listeners As Collection
 '@@ decl ras_regExps
 Private ras_regExps As Object
+'@@ decl ras_timers
+Private ras_timers As Object
 '@@ proc RAS_Len
 ' Length of an array; 0 for an unallocated (erased) array instead of an error (spec 13.3).
 Public Function RAS_Len(ByRef arr As Variant) As Long
@@ -318,6 +320,72 @@ Public Function RAS_RegExp(ByVal pattern As String, Optional ByVal flags As Stri
     RAS_RegExp.Global = InStr(1&, flags, "g", vbBinaryCompare) > 0&
     RAS_RegExp.IgnoreCase = InStr(1&, flags, "i", vbBinaryCompare) > 0&
     RAS_RegExp.Multiline = InStr(1&, flags, "m", vbBinaryCompare) > 0&
+End Function
+'@@ proc RAS_ConsoleTime
+' console.time(label): starts the label's timer (spec 15.4.5).
+Public Sub RAS_ConsoleTime(ByVal label As String)
+    If ras_timers Is Nothing Then Set ras_timers = CreateObject("Scripting.Dictionary")
+    ras_timers.Item(label) = CDbl(Timer)
+End Sub
+'@@ proc RAS_ConsoleTimeLog
+' console.timeLog / timeEnd (ends): prints "label: 12.3ms", the time since console.time(label).
+Public Sub RAS_ConsoleTimeLog(ByVal label As String, ByVal ends As Boolean)
+    Dim ms As Double
+    If ras_timers Is Nothing Then Set ras_timers = CreateObject("Scripting.Dictionary")
+    If Not ras_timers.Exists(label) Then
+        Debug.Print "Timer '" & label & "' does not exist"
+        Exit Sub
+    End If
+    ms = (CDbl(Timer) - ras_timers.Item(label)) * 1000#
+    If ms < 0# Then ms = ms + 86400000#
+    Debug.Print label & ": " & Format$(ms, "0.0") & "ms"
+    If ends Then ras_timers.Remove label
+End Sub
+'@@ proc RAS_TrimChars
+' s.trim(chars) / trimStart / trimEnd (mode 3 / 1 / 2): removes the characters of chars at the ends.
+Public Function RAS_TrimChars(ByVal s As String, ByVal chars As String, ByVal mode As Long) As String
+    Dim a As Long
+    Dim b As Long
+    a = 1&
+    b = Len(s)
+    If (mode And 1&) <> 0& Then
+        Do While a <= b
+            If InStr(1&, chars, Mid$(s, a, 1&), vbBinaryCompare) = 0& Then Exit Do
+            a = a + 1&
+        Loop
+    End If
+    If (mode And 2&) <> 0& Then
+        Do While b >= a
+            If InStr(1&, chars, Mid$(s, b, 1&), vbBinaryCompare) = 0& Then Exit Do
+            b = b - 1&
+        Loop
+    End If
+    RAS_TrimChars = Mid$(s, a, b - a + 1&)
+End Function
+'@@ proc RAS_SplitRegExp
+' s.split(re): the parts between all the matches of the regular expression (whatever re.Global is).
+Public Function RAS_SplitRegExp(ByVal s As String, ByVal re As Object) As String()
+    Dim parts() As String
+    Dim n As Long
+    Dim pos As Long
+    Dim m As Object
+    Dim was As Boolean
+    If Len(s) = 0& Then
+        RAS_SplitRegExp = Split(vbNullString)
+        Exit Function
+    End If
+    was = re.Global
+    re.Global = True
+    For Each m In re.Execute(s)
+        ReDim Preserve parts(0 To n)
+        parts(n) = Mid$(s, pos + 1&, m.FirstIndex - pos)
+        n = n + 1&
+        pos = m.FirstIndex + m.Length
+    Next m
+    re.Global = was
+    ReDim Preserve parts(0 To n)
+    parts(n) = Mid$(s, pos + 1&)
+    RAS_SplitRegExp = parts
 End Function
 '@@ proc RAS_SharedRegExp
 ' The one object of a regular expression literal that only matches: made once, with its compiled pattern.

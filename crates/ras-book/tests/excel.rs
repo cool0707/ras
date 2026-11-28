@@ -1141,3 +1141,134 @@ fn ranges_are_extended_on_each_side() {
         ]
     );
 }
+
+/// The bundled extension methods of ranges, sheets and books (spec §9.5), on the `sales` book:
+/// 顧客|担当|単価|数量 in A1:D4.
+const BUNDLED: &str = r#"
+function at(rs: Excel.Range[]): string {
+    return rs.map(r => r.address(false, false)).join(",");
+}
+
+export function search() {
+    const ws = Sheet1;
+    ws.range("F1:G1").merge();
+    ws.range("F1").value = "結合";
+    ws.range("A6").value = "合　計";
+    console.log(`${at(ws.findAll("佐藤"))} ${ws.find("合計").address(false, false)} ${ws.find("ｺﾞｳｹｲ") == null} ${ws.find("250.50").address(false, false)} ${ws.find(250.5).address(false, false)}`);
+    console.log(`${at(ws.findAll(/^[A-C]社$/))} ${at(ws.findAll(/社/, order: "columns"))} ${at(ws.range("A1:B4").findAll("佐", match: "partial"))} ${ws.find("合計", strict: true) == null}`);
+    ws.rows(3).hidden = true;
+    console.log(`${at(ws.findAll("佐藤", visibleOnly: true))} ${ws.findByHeaders("数量", "B社").value} ${ws.findByHeaders("数量", "D社") == null}`);
+    console.log(`${ws.lastRow()} ${ws.lastColumn()} ${ws.columns(4).lastRow()} ${ws.rows(1).lastColumn()} ${ws.columns(5).lastRow()} ${ws.range("A1").lastRow()}`);
+    ws.range("E2:E9").formula = "=IF(D2=\"\",\"\",D2*2)";
+    console.log(`${ws.columns(5).lastRow()} ${ws.columns(5).lastRow(skipBlank: true)}`);
+    try {
+        ws.findAll("x", match: "exact");
+    } catch (e) {
+        console.log(`error ${e.description}`);
+    }
+}
+
+export function steps() {
+    const ws = Sheet1;
+    ws.range("F1:G1").merge();
+    ws.columns(2).hidden = true;
+    console.log(`${ws.range("E1").stepOffset(0, 1).address(false, false)} ${ws.range("F1").stepOffset(0, 1).address(false, false)} ${ws.range("G1").stepOffset(1, 0).address(false, false)} ${ws.range("H1").stepOffset(0, -1).address(false, false)}`);
+    console.log(`${ws.range("A2").stepOffset(0, 1).address(false, false)} ${ws.range("A2").stepOffset(0, 1, false).address(false, false)} ${ws.range("A2:A3").stepOffset(1, 0).address(false, false)} ${ws.range("C3").stepOffset(-1, -1).address(false, false)}`);
+    console.log(`${ws.range("A1").stepResize(2, 3).address(false, false)} ${ws.range("E1").stepResize(1, 3).address(false, false)}`);
+    ws.columns(2).hidden = false;
+    ws.range("A1:C2").borders.lineStyle = xlContinuous;
+    console.log(`${ws.range("A1").stepResize(4, 4, withinBorders: true).address(false, false)}`);
+}
+
+export function tables() {
+    const ws = Sheet1;
+    ws.range("A6").value = "合計";
+    const t = ws.range("A1").readTable(["数量", /^顧/]);
+    console.log(`${t.rows}x${t.cols} ${t[0][0]} ${t[2][1]} ${t[4][1]}`);
+    const u = ws.range("A1").readTable(untilBlank: true);
+    console.log(`${u.rows}x${u.cols} ${u[1][2]}`);
+    const v = ws.range("A1").readTable([2, null, "担　当"]);
+    console.log(`${v[0][0]} ${isEmpty(v[0][1])} ${v[0][2]}`);
+    const w = new Array<int>(2, 2);
+    w[0][0] = 9;
+    w[0][1] = 8;
+    w[1][0] = 7;
+    w[1][1] = 6;
+    ws.range("A1").writeTable(w, ["数量", null]);
+    console.log(dump(ws.range("A1:D3")));
+    try {
+        ws.range("A1").readTable(["金額"]);
+    } catch (e) {
+        console.log(e.description);
+    }
+}
+
+export function books() {
+    const b = thisWorkbook;
+    console.log(`${b.sheet("SHEET１").name} ${b.sheet(/^Sh/).name} ${b.sheet("なし") == null} ${workbooks.opened(b.fullName).name} ${workbooks.opened("x.xlsx") == null} ${workbooks.ensureOpen(b.name).name}`);
+    const c = b.copySheet(Sheet1, "5月");
+    const d = b.copySheet(Sheet1, before: Sheet1);
+    console.log(`${c.name} ${c.index} ${c.range("A2").value} ${d.index} ${b.worksheets.count}`);
+    try {
+        b.copySheet(Sheet1, "5月");
+    } catch (e) {
+        console.log(`error ${e.code} ${b.worksheets.count}`);
+    }
+}
+"#;
+
+#[test]
+fn bundled_range_methods_search_and_step() {
+    if !has_node() {
+        return;
+    }
+    let (_p, out) = run_with("bundled", BUNDLED, "Main.search");
+    assert_eq!(
+        out,
+        vec![
+            "B2,B4 A6 true C3 C3",
+            "A2,A3,A4 A2,A3,A4 B2,B4 true",
+            "B2,B4 4 true",
+            "6 7 4 7 0 1",
+            "9 4",
+            "error match には \"whole\" か \"partial\" を指定してください（\"exact\"）",
+        ]
+    );
+    let (_p, out) = run_with("bundled-steps", BUNDLED, "Main.steps");
+    assert_eq!(
+        out,
+        vec![
+            "F1 H1 F2 F1",
+            "C2 B2 A3:A4 A2",
+            "A1:A2,C1:D2 E1:F1,H1",
+            "A1:C2"
+        ]
+    );
+}
+
+#[test]
+fn bundled_tables_and_books() {
+    if !has_node() {
+        return;
+    }
+    let (_p, out) = run_with("bundled-tables", BUNDLED, "Main.tables");
+    assert_eq!(
+        out,
+        vec![
+            "5x2 2 C社 合計",
+            "3x4 250.5",
+            "100 true 佐藤",
+            "顧客|担当|単価|数量 / A社|佐藤|100.00|9 / B社|鈴木|250.50|7",
+            "見出し「金額」が見つかりません（表の見出し: 顧客, 担当, 単価, 数量）",
+        ]
+    );
+    let (_p, out) = run_with("bundled-books", BUNDLED, "Main.books");
+    assert_eq!(
+        out,
+        vec![
+            "Sheet1 Sheet1 true Book.xlsx true Book.xlsx",
+            "5月 3 A社 1 3",
+            "error 1004 3"
+        ]
+    );
+}

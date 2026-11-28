@@ -59,8 +59,9 @@ pub fn build_js(prog: &Program, source_prefix: &str) -> JsOutput {
     let mut module_names = serde_json::Map::new();
     for m in 0..prog.modules.len() {
         // Bundled library modules with code of their own (the struct map) run as RAS code too.
-        let std_code =
-            prog.modules[m].kind == ModuleKind::Std && !prog.modules[m].classes.is_empty();
+        let std_code = prog.modules[m].kind == ModuleKind::Std
+            && (!prog.modules[m].classes.is_empty()
+                || crate::collect::bundled_lib(&prog.modules[m].key).is_some());
         if prog.modules[m].kind != ModuleKind::User && !std_code {
             continue;
         }

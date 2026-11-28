@@ -26,4 +26,5 @@ transpose 3 2 5 7 0 7 0
 rest h1:end 4:1+b+true+end 1:end 3 5 a,2.5,1,9,
 like true false true true true false true true false true false
 dbnull true false false true true true Null 1 d true []
+bundled 9 漢 c漢字 漢字 字34 1200 true abc 4 BDAB ab 0120 a|b|c x x* 2 C:\data\2026\売上.xlsx 売上 C:\ .xlsx \\srv\share\ C:\
 event 1 1 5 0

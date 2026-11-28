@@ -1,0 +1,113 @@
+// ファイルとフォルダー（同梱のライブラリ。`import * as fs from "fs";` で使う。仕様 §15.4.4）。
+// `Scripting.FileSystemObject` を使う。使われた関数だけが VBA のモジュール RAS_Fs に出力される。
+
+let shared: Scripting.FileSystemObject = null;
+
+/** FileSystemObject（最初に使うときに 1 つ作る）。 */
+function fso(): Scripting.FileSystemObject {
+    if (shared == null) {
+        shared = new Scripting.FileSystemObject();
+    }
+    return shared;
+}
+
+/** 隠しファイル・システムファイル（Windows の属性）、`.` で始まる名前、Office のロックファイル（`~$`）か。 */
+function hiddenItem(name: string, attributes: int): boolean {
+    return (attributes & 6) != 0 || name.startsWith(".") || name.startsWith("~$");
+}
+
+/** 名前がパターンに一致するか: 文字列はワイルドカード（`*.xlsx`。大文字と小文字を区別しない）、正規表現はそのまま。 */
+function nameMatches(name: string, pattern: any): boolean {
+    if (pattern instanceof VBScript.RegExp) {
+        return pattern.test(name);
+    }
+    return like(name.toLowerCase(), cStr(pattern).toLowerCase());
+}
+
+/**
+ * ファイルかフォルダーがあるか。
+ *
+ * 例: `if (!fs.exists(path)) throw new Error("ありません: " + path);`
+ */
+export function exists(p: string): boolean {
+    return fso().fileExists(p) || fso().folderExists(p);
+}
+
+/** ファイルがあるか（フォルダーなら `false`）。 */
+export function isFile(p: string): boolean {
+    return fso().fileExists(p);
+}
+
+/** フォルダーがあるか（ファイルなら `false`）。 */
+export function isDirectory(p: string): boolean {
+    return fso().folderExists(p);
+}
+
+/**
+ * フォルダーの直下のフォルダーとファイルのパス（フォルダーが先）。既定では隠しファイル・システムファイル・`.` で始まる名前・`~$` で始まるロックファイルを除く（`hidden: true` で含める）。
+ * フォルダーがなければ空の配列。
+ *
+ * 例: `fs.list("C:\\data").filter(p => p.endsWith(".csv"))`
+ */
+export function list(dir: string, hidden: boolean = false): string[] {
+    const out: string[] = [];
+    if (!fso().folderExists(dir)) {
+        return out;
+    }
+    const folder = fso().getFolder(dir);
+    for (const sub of folder.subFolders) {
+        if (hidden || !hiddenItem(sub.name, sub.attributes)) {
+            out.push(sub.path);
+        }
+    }
+    for (const f of folder.files) {
+        if (hidden || !hiddenItem(f.name, f.attributes)) {
+            out.push(f.path);
+        }
+    }
+    return out;
+}
+
+/** `walk` が見つけたパス（配列は値なので、引数で渡すとコピーになるため）。 */
+let walked: string[] = [];
+
+/** `walk` の本体。 */
+function walkInto(dir: string, pattern: any, directories: boolean, files: boolean, hidden: boolean): void {
+    const folder = fso().getFolder(dir);
+    if (files) {
+        for (const f of folder.files) {
+            if ((hidden || !hiddenItem(f.name, f.attributes)) && nameMatches(f.name, pattern)) {
+                walked.push(f.path);
+            }
+        }
+    }
+    for (const sub of folder.subFolders) {
+        if (!hidden && hiddenItem(sub.name, sub.attributes)) {
+            continue;
+        }
+        if (directories && nameMatches(sub.name, pattern)) {
+            walked.push(sub.path);
+        }
+        walkInto(sub.path, pattern, directories, files, hidden);
+    }
+}
+
+/**
+ * フォルダーの中（サブフォルダーも）で、名前が `pattern` に一致するファイルのパス。
+ * `pattern` はワイルドカード（`"*.xlsx"`。大文字と小文字を区別しない）か正規表現（`/^売上_\d+\.csv$/i`）。
+ * `directories: true` でフォルダーも返し、`files: false` でファイルを返さない。既定では隠しファイル・システムファイル・`.` で始まる名前・`~$` で始まるロックファイルを除き、
+ * 隠しフォルダーの中も探さない（`hidden: true` で含める）。フォルダーがなければ空の配列。
+ *
+ * 例: `fs.walk("C:\\data", "*.csv")`、`fs.walk(dir, /^\d{4}$/, directories: true, files: false)`
+ */
+export function walk(dir: string, pattern: any = "*", directories: boolean = false, files: boolean = true, hidden: boolean = false): string[] {
+    const out: string[] = [];
+    if (!fso().folderExists(dir)) {
+        return out;
+    }
+    walked = [];
+    walkInto(dir, pattern, directories, files, hidden);
+    const found = walked;
+    walked = [];
+    return found;
+}

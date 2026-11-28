@@ -1,0 +1,32 @@
+// 配列の拡張メソッド（同梱のライブラリ。インポートしなくても使える。仕様 §15.4.2）。
+// 使われた関数だけが VBA のモジュール RAS_Array に出力される。
+
+/**
+ * 重複を取り除いた新しい配列（最初に現れた順。元の配列は変えない）。要素は `==` で比べる（`includes` と同じ）。
+ *
+ * 例: `["a", "b", "a"].unique()` → `["a", "b"]`、`ws.columns(1).toColumn()` の値の一覧に
+ */
+export function unique<T>(this: T[]): T[] {
+    const out: T[] = [];
+    for (const x of this) {
+        if (!out.includes(x)) {
+            out.push(x);
+        }
+    }
+    return out;
+}
+
+/**
+ * 2 次元配列を、行ごとに左から並べた 1 次元の配列にする（元の配列は変えない）。
+ *
+ * 例: `ws.range("A1:C3").toArray().flat()` → 9 個の値
+ */
+export function flat<T>(this: T[][]): T[] {
+    const out: T[] = [];
+    for (let r = 0; r < this.rows; r++) {
+        for (let c = 0; c < this.cols; c++) {
+            out.push(this[r][c]);
+        }
+    }
+    return out;
+}

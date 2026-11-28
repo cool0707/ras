@@ -1,0 +1,62 @@
+// Worksheet の拡張メソッド（同梱のライブラリ。インポートしなくても使える。仕様 §9.5）。
+// 使われた関数だけが VBA のモジュール RAS_Sheet に出力される。範囲の中から探すものは Range の同じ名前のメソッド（RAS_Range）。
+
+import { search } from "ras_range";
+
+/**
+ * シートで `what` に一致する最初のセル（値のあるセルから探す。なければ `null`）。比べ方と引数は `range.findAll` と同じ
+ * （文字列は全角と半角・大文字と小文字・空白の違いを区別しない、正規表現 `/^合計/`、数値・日付・真偽値）。
+ *
+ * 例: `Sheet1.find("氏名").stepOffset(0, 1).value` → 見出し「氏名」（「氏　名」でも）の右のセルの値
+ */
+export function find(
+    this: Excel.Worksheet,
+    what: any,
+    match: string = "whole",
+    strict: boolean = false,
+    visibleOnly: boolean = false,
+    order: string = "rows",
+): Excel.Range {
+    const found = search(this.usedRange, what, match, strict, visibleOnly, order, 1);
+    return found.length == 0 ? null : found[0];
+}
+
+/** シートで `what` に一致するすべてのセル（`order` の順。既定は行ごとに左から）。比べ方と引数は `range.findAll` と同じ。 */
+export function findAll(
+    this: Excel.Worksheet,
+    what: any,
+    match: string = "whole",
+    strict: boolean = false,
+    visibleOnly: boolean = false,
+    order: string = "rows",
+): Excel.Range[] {
+    return search(this.usedRange, what, match, strict, visibleOnly, order, 0);
+}
+
+/**
+ * 列の見出し `column` の列と、行の見出し `row` の行が交わるセル（どちらかが見つからなければ `null`）。`range.findByHeaders` をシート全体で行う。
+ *
+ * 例: `Sheet1.findByHeaders("4月", "売上").value`
+ */
+export function findByHeaders(
+    this: Excel.Worksheet,
+    column: any,
+    row: any,
+    strict: boolean = false,
+    visibleOnly: boolean = false,
+): Excel.Range {
+    return this.usedRange.findByHeaders(column, row, strict, visibleOnly);
+}
+
+/**
+ * シートで値か数式のある最後の行の番号（空のシートは 0）。非表示の行・フィルターで隠れた行も数える。
+ * 列ごとの最終行は `ws.columns(1).lastRow()`。`skipBlank` なら、値が空か空白だけのセル（結果が `""` の数式も）を数えない。
+ */
+export function lastRow(this: Excel.Worksheet, skipBlank: boolean = false): int {
+    return this.usedRange.lastRow(skipBlank);
+}
+
+/** シートで値か数式のある最後の列の番号（空のシートは 0）。行ごとの最終列は `ws.rows(1).lastColumn()`。数え方は `lastRow` と同じ。 */
+export function lastColumn(this: Excel.Worksheet, skipBlank: boolean = false): int {
+    return this.usedRange.lastColumn(skipBlank);
+}

@@ -772,6 +772,33 @@ function split(s, sep) {
     if (sep === "") return [s];
     return s.split(sep);
 }
+/** `s.trim(chars)` (`RAS_TrimChars`): removes the characters of `chars` at the start (1) / end (2). */
+function trimChars(s, chars, mode) {
+    let a = 0;
+    let b = s.length;
+    if (mode & 1) while (a < b && chars.includes(s[a])) a++;
+    if (mode & 2) while (b > a && chars.includes(s[b - 1])) b--;
+    return s.slice(a, b);
+}
+/** `s.split(re)` (`RAS_SplitRegExp`): the parts between all the matches of a `VBScript.RegExp`. */
+function splitRe(s, re) {
+    if (s === "") return [];
+    const flags = "g" + (cbool(get(re, "IgnoreCase")) ? "i" : "") + (cbool(get(re, "Multiline")) ? "m" : "");
+    const js = new RegExp(cstr(get(re, "Pattern")), flags);
+    const out = [];
+    let pos = 0;
+    let m;
+    while ((m = js.exec(s)) !== null) {
+        if (m[0] === "") {
+            js.lastIndex++;
+            if (m.index >= s.length) break;
+        }
+        out.push(s.slice(pos, m.index));
+        pos = m.index + m[0].length;
+    }
+    out.push(s.slice(pos));
+    return out;
+}
 function charCode(s, i) {
     if (!(i >= 0 && i < s.length)) raise(5);
     return s.charCodeAt(i);
@@ -1525,6 +1552,22 @@ function print(...parts) {
     else console.log(line);
 }
 
+/** `console.time(label)` (`RAS_ConsoleTime`, spec §15.4.5). */
+const timers = new Map();
+function consoleTime(label) {
+    timers.set(cstr(label), performance.now());
+}
+/** `console.timeLog(label)` / `timeEnd(label)` (`RAS_ConsoleTimeLog`): "label: 12.3ms". */
+function consoleTimeLog(label, ends) {
+    const key = cstr(label);
+    if (!timers.has(key)) {
+        print(`Timer '${key}' does not exist`);
+        return;
+    }
+    print(`${key}: ${(performance.now() - timers.get(key)).toFixed(1)}ms`);
+    if (ends) timers.delete(key);
+}
+
 // ---------------------------------------------------------------------------- VBA library
 
 const vbaErr = {
@@ -1645,13 +1688,45 @@ function format(value, pattern) {
 }
 
 const WIDE_OFFSET = 0xfee0;
+// The katakana and punctuation StrConv(vbNarrow / vbWide) turns into the other width; voiced
+// kana are 2 half-width characters (ｶﾞ).
+const HALF_KANA = "｡｢｣､･ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝﾞﾟ";
+const FULL_KANA = "。「」、・ヲァィゥェォャュョッーアイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン゛゜";
+let kanaMaps = null;
+function kana() {
+    if (kanaMaps) return kanaMaps;
+    const narrow = new Map();
+    const wide = new Map();
+    for (let i = 0; i < HALF_KANA.length; i++) {
+        narrow.set(FULL_KANA[i], HALF_KANA[i]);
+        wide.set(HALF_KANA[i], FULL_KANA[i]);
+    }
+    for (const full of "ガギグゲゴザジズゼゾダヂヅデドバビブベボヴ") {
+        const base = full === "ヴ" ? "ウ" : String.fromCharCode(full.charCodeAt(0) - 1);
+        narrow.set(full, narrow.get(base) + "ﾞ");
+        wide.set(narrow.get(base) + "ﾞ", full);
+    }
+    for (const full of "パピプペポ") {
+        const base = String.fromCharCode(full.charCodeAt(0) - 2);
+        narrow.set(full, narrow.get(base) + "ﾟ");
+        wide.set(narrow.get(base) + "ﾟ", full);
+    }
+    kanaMaps = { narrow, wide };
+    return kanaMaps;
+}
 function strConv(s, mode) {
     let out = cstr(s);
     if (mode & 1) out = out.toUpperCase();
     if (mode & 2) out = out.toLowerCase();
     if ((mode & 3) === 3) out = cstr(s).toLowerCase().replace(/(^|\s)(\S)/g, (_, a, b) => a + b.toUpperCase());
-    if (mode & 4) out = out.replace(/[!-~]/g, (c) => String.fromCharCode(c.charCodeAt(0) + WIDE_OFFSET)).replace(/ /g, "　");
-    if (mode & 8) out = out.replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - WIDE_OFFSET)).replace(/　/g, " ");
+    if (mode & 4) {
+        out = out.replace(/[!-~]/g, (c) => String.fromCharCode(c.charCodeAt(0) + WIDE_OFFSET)).replace(/ /g, "　");
+        out = out.replace(/[\uff61-\uff9f][ﾞﾟ]?/g, (c) => kana().wide.get(c) ?? c.split("").map((x) => kana().wide.get(x) ?? x).join(""));
+    }
+    if (mode & 8) {
+        out = out.replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - WIDE_OFFSET)).replace(/　/g, " ");
+        out = out.replace(/[。「」、・゛゜ァ-ヴー]/g, (c) => kana().narrow.get(c) ?? c);
+    }
     if (mode & 16) out = out.replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
     if (mode & 32) out = out.replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
     if (mode & (64 | 128)) unsupported("StrConv(vbUnicode / vbFromUnicode)");
@@ -2435,7 +2510,7 @@ module.exports = {
     raise, makeError, unsupported, caught, based, redim, erase, byVal,
     date, clone, i32, i64, idiv, imod, div, fmod, pow, sqrt, log, post, round, bankersRound, numStr, toFixed, val,
     cnum, cint, clng, toInt, toLong, cbool, cdate, cstr, str, dyn, cmp, eq, unionEq, errorToNull,
-    trim, repeat, replace, split, charCode, ix, ixEnd, charEnd, range, step, cols, transpose, pop, find, join, sort, newArray, mapGet, mapSet,
+    consoleTime, consoleTimeLog, trim, trimChars, repeat, replace, split, splitRe, charCode, ix, ixEnd, charEnd, range, step, cols, transpose, pop, find, join, sort, newArray, mapGet, mapSet,
     configure, hooks, note, standIn: stand, global, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, newHost, regExp, sharedRegExp, runMacro,
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,
