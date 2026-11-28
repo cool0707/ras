@@ -1852,7 +1852,9 @@ impl<'p> Lowerer<'p> {
                 .get(i)
                 .filter(|a| !matches!(a.kind, ExprKind::Undefined))
             {
-                Some(a) if p.mode == PassMode::ByRef => out.push(self.lvalue(a).0),
+                Some(a) if p.mode == PassMode::ByRef => {
+                    out.push(super::fields::byref_arg(self.lvalue(a).0))
+                }
                 Some(a) => {
                     let v = vals.next().unwrap_or(VExpr::Missing);
                     let at = self.ty(a);
@@ -2192,7 +2194,7 @@ impl<'p> Lowerer<'p> {
                     .first()
                     .is_some_and(|p| p.mode == PassMode::ByRef);
                 let rv = if byref {
-                    self.lvalue(r).0
+                    super::fields::byref_arg(self.lvalue(r).0)
                 } else {
                     let rt = self.ty(r);
                     let v = self.expr(r);

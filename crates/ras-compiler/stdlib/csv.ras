@@ -1,0 +1,294 @@
+// CSV（同梱のライブラリ。`import * as csv from "csv";` で使う。仕様 §15.4.5）。
+// 表は 2 次元配列（`any[][]`。`range.fromArray` / `range.toArray` と同じ形）で受け渡す。
+// 使われた関数だけが VBA のモジュール RAS_Csv に出力される。
+
+import * as fs from "fs";
+
+/** 区切り文字を確かめる（1 文字）。 */
+function checkDelimiter(delimiter: string): void {
+    if (delimiter.length != 1 || delimiter == "\"" || delimiter == "\r" || delimiter == "\n") {
+        throw new Error(`CSV の区切り文字は、引用符と改行以外の 1 文字にしてください（"${delimiter}"）`);
+    }
+}
+
+/** 日付と時刻（`2026/4/1`、`2026-04-01 9:30`、`2026/04/01 09:30:15`）なら、その日付。違えば `null`。 */
+function parseDate(s: string): any {
+    if (!/^\d{4}[\/-]\d{1,2}[\/-]\d{1,2}( \d{1,2}:\d{2}(:\d{2})?)?$/.test(s)) {
+        return null;
+    }
+    const parts = s.replaceAll("-", "/").split(" ");
+    const ymd = parts[0].split("/");
+    const y = cLng(ymd[0]);
+    const m = cLng(ymd[1]);
+    const d = cLng(ymd[2]);
+    if (m < 1 || m > 12 || d < 1 || d > 31) {
+        return null;
+    }
+    let value: date = dateSerial(y, m, d);
+    if (day(value) != d) {
+        return null;
+    }
+    if (parts.length > 1) {
+        const hms = parts[1].split(":");
+        const h = cLng(hms[0]);
+        const n = cLng(hms[1]);
+        const sec = hms.length > 2 ? cLng(hms[2]) : 0;
+        if (h > 23 || n > 59 || sec > 59) {
+            return null;
+        }
+        value = value + timeSerial(h, n, sec);
+    }
+    return value;
+}
+
+/**
+ * CSV の 1 つの値を、内容に合う型の値にする（`parse` の `cast`）。空の値は `null`、`TRUE` / `FALSE`（大文字小文字を問わない）は真偽値、
+ * 数値（`1,234` のような桁区切りも）は `int`（整数で 9 桁まで）か `double`、日付（`2026/4/1`、`2026-04-01 09:30`）は `date`、ほかは文字列のまま。
+ * 先頭が 0 の数字（`"0123"`。コード）と 16 桁以上の数字は文字列のまま。
+ *
+ * 例: `csv.castValue("1,200")` → 1200、`csv.castValue("2026/4/1")` → 日付、`csv.castValue("007")` → `"007"`
+ */
+export function castValue(s: string): any {
+    if (s == "") {
+        return null;
+    }
+    const upper = s.toUpperCase();
+    if (upper == "TRUE") {
+        return true;
+    }
+    if (upper == "FALSE") {
+        return false;
+    }
+    if (/^[+-]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?([eE][+-]?\d+)?$/.test(s)) {
+        const plain = s.replaceAll(",", "");
+        const digits = /[.eE].*$/.replace(/^[+-]/.replace(plain, ""), "");
+        if (digits.length > 1 && digits.startsWith("0")) {
+            return s;
+        }
+        if (digits.length >= 16) {
+            return s;
+        }
+        if (!/[.eE]/.test(plain) && digits.length <= 9) {
+            return cLng(plain);
+        }
+        return val(plain);
+    }
+    const d = parseDate(s);
+    if (d != null) {
+        return d;
+    }
+    return s;
+}
+
+/**
+ * CSV の文字列を 2 次元配列（行 × 列）にする。値は文字列で、`cast: true` なら `castValue` で数値・日付・真偽値にする（空の値は `null`）。
+ * 引用符（`"`）で囲んだ値は、区切り文字・改行・`""`（引用符 1 つ）を含められる。改行は CR LF・LF・CR のどれでもよい。
+ * 列の数がそろっていない行は、足りない列を `""`（`cast: true` なら `null`）で埋める。
+ * `delimiter` は区切り文字（既定 `","`。タブ区切りは `"\t"`）、`trim` は値の前後の空白を取り除く、`skipEmptyLines` は空の行を飛ばす（既定 `true`）、
+ * `comment` はその文字列で始まる行を飛ばす（`"#"` など）。先頭の BOM は取り除く。
+ *
+ * 例: `const rows = csv.parse(text);`、`csv.parse(text, delimiter: "\t", cast: true)`
+ */
+export function parse(text: string, delimiter: string = ",", cast: boolean = false, trim: boolean = false, skipEmptyLines: boolean = true, comment: string = ""): any[][] {
+    checkDelimiter(delimiter);
+    let s = text;
+    if (s.startsWith(chrW(0xFEFF))) {
+        s = s.substring(1);
+    }
+    const n = s.length;
+    const fields: string[] = [];
+    const starts: int[] = [];
+    let width = 0;
+    let i = 0;
+    while (i < n) {
+        let c = s.charAt(i);
+        // An empty line.
+        if (c == "\r" || c == "\n") {
+            i += c == "\r" && i + 1 < n && s.charAt(i + 1) == "\n" ? 2 : 1;
+            if (!skipEmptyLines) {
+                starts.push(fields.length);
+                fields.push("");
+                width = Math.max(width, 1);
+            }
+            continue;
+        }
+        // A comment line.
+        if (comment != "" && s.substring(i, i + comment.length) == comment) {
+            while (i < n && s.charAt(i) != "\r" && s.charAt(i) != "\n") {
+                i++;
+            }
+            if (i < n) {
+                i += s.charAt(i) == "\r" && i + 1 < n && s.charAt(i + 1) == "\n" ? 2 : 1;
+            }
+            continue;
+        }
+        const start = fields.length;
+        starts.push(start);
+        let more = true;
+        while (more) {
+            let value = "";
+            if (i < n && s.charAt(i) == "\"") {
+                // A quoted value: up to the quote that is not doubled.
+                i++;
+                let closed = false;
+                while (!closed) {
+                    const q = s.indexOf("\"", i);
+                    if (q < 0) {
+                        value += s.substring(i);
+                        i = n;
+                        closed = true;
+                    } else if (q + 1 < n && s.charAt(q + 1) == "\"") {
+                        value += s.substring(i, q + 1);
+                        i = q + 2;
+                    } else {
+                        value += s.substring(i, q);
+                        i = q + 1;
+                        closed = true;
+                    }
+                }
+                // What follows the closing quote up to the delimiter is kept as it is.
+                const rest = i;
+                while (i < n) {
+                    c = s.charAt(i);
+                    if (c == delimiter || c == "\r" || c == "\n") {
+                        break;
+                    }
+                    i++;
+                }
+                value += s.substring(rest, i);
+            } else {
+                const from = i;
+                while (i < n) {
+                    c = s.charAt(i);
+                    if (c == delimiter || c == "\r" || c == "\n") {
+                        break;
+                    }
+                    i++;
+                }
+                value = s.substring(from, i);
+            }
+            fields.push(trim ? value.trim() : value);
+            if (i < n && s.charAt(i) == delimiter) {
+                i++;
+            } else {
+                more = false;
+                if (i < n) {
+                    i += s.charAt(i) == "\r" && i + 1 < n && s.charAt(i + 1) == "\n" ? 2 : 1;
+                }
+            }
+        }
+        width = Math.max(width, fields.length - start);
+    }
+    const rows = starts.length;
+    const out = new Array<any>(rows, width);
+    for (let r = 0; r < rows; r++) {
+        const from = starts[r];
+        const to = r + 1 < rows ? starts[r + 1] : fields.length;
+        for (let c = 0; c < width; c++) {
+            const f = from + c < to ? fields[from + c] : "";
+            out[r][c] = cast ? castValue(f) : f;
+        }
+    }
+    return out;
+}
+
+/** セルのエラー値の表示（`#N/A` など）。 */
+function errorText(v: any): string {
+    const code = /^Error\s*/.replace(cStr(v), "");
+    switch (code) {
+        case "2000":
+            return "#NULL!";
+        case "2007":
+            return "#DIV/0!";
+        case "2015":
+            return "#VALUE!";
+        case "2023":
+            return "#REF!";
+        case "2029":
+            return "#NAME?";
+        case "2036":
+            return "#NUM!";
+        case "2042":
+            return "#N/A";
+        default:
+            return "#" + code;
+    }
+}
+
+/** 日付を `2026/04/01`（時刻があれば `2026/04/01 09:30:00`）の形にする。 */
+function dateText(d: date): string {
+    const ymd = `${year(d)}/${`${month(d)}`.padStart(2, "0")}/${`${day(d)}`.padStart(2, "0")}`;
+    if (hour(d) == 0 && minute(d) == 0 && second(d) == 0) {
+        return ymd;
+    }
+    return `${ymd} ${`${hour(d)}`.padStart(2, "0")}:${`${minute(d)}`.padStart(2, "0")}:${`${second(d)}`.padStart(2, "0")}`;
+}
+
+/**
+ * 1 つの値を CSV の値の文字列にする（`stringify` が使う）。`null` は空、真偽値は `TRUE` / `FALSE`、日付は `2026/04/01`（時刻があれば `2026/04/01 09:30:00`）、
+ * セルのエラー値は `#N/A` など。区切り文字・引用符・改行を含む値（`quoteAll: true` ならすべて）は引用符で囲み、中の引用符は `""` にする。
+ *
+ * 例: `csv.formatValue("a,b")` → `"\"a,b\""`
+ */
+export function formatValue(v: any, delimiter: string = ",", quoteAll: boolean = false): string {
+    let s = "";
+    if (isError(v)) {
+        s = errorText(v);
+    } else if (v == null) {
+        s = "";
+    } else if (typeof v == "Boolean") {
+        s = v ? "TRUE" : "FALSE";
+    } else if (typeof v == "Date") {
+        s = dateText(v);
+    } else {
+        s = `${v}`;
+    }
+    if (quoteAll || s.includes(delimiter) || s.includes("\"") || s.includes("\r") || s.includes("\n")) {
+        return "\"" + s.replaceAll("\"", "\"\"") + "\"";
+    }
+    return s;
+}
+
+/**
+ * 2 次元配列（行 × 列。`range.toArray()` など）を CSV の文字列にする。各行の後ろに `newline`（既定 CR LF）を付ける。
+ * 値の書き方は `formatValue`（`null` は空、真偽値は `TRUE` / `FALSE`、日付は `2026/04/01`）。
+ *
+ * 例: `const text = csv.stringify(Sheet1.usedRange.toArray());`、`csv.stringify(rows, delimiter: "\t")`
+ */
+export function stringify<T>(rows: T[][], delimiter: string = ",", newline: string = "\r\n", quoteAll: boolean = false): string {
+    checkDelimiter(delimiter);
+    const lines: string[] = [];
+    const cols = rows.cols;
+    for (let r = 0; r < rows.rows; r++) {
+        const cells = new Array<string>(cols);
+        for (let c = 0; c < cols; c++) {
+            const v: any = rows[r][c];
+            cells[c] = formatValue(v, delimiter, quoteAll);
+        }
+        lines.push(cells.join(delimiter));
+    }
+    if (lines.length == 0) {
+        return "";
+    }
+    return lines.join(newline) + newline;
+}
+
+/**
+ * CSV ファイルを読み、2 次元配列（行 × 列）にする。`encoding` は `fs.readText` と同じ（既定 `"auto"`: BOM・UTF-8・Shift_JIS を判定）。
+ * ほかの引数は `parse` と同じ。
+ *
+ * 例: `const rows = csv.read("C:\\data\\売上.csv", cast: true);`、`csv.read(path, "shift_jis")`
+ */
+export function read(p: string, encoding: string = "auto", delimiter: string = ",", cast: boolean = false, trim: boolean = false, skipEmptyLines: boolean = true, comment: string = ""): any[][] {
+    return parse(fs.readText(p, encoding), delimiter, cast, trim, skipEmptyLines, comment);
+}
+
+/**
+ * 2 次元配列（行 × 列）を CSV ファイルに書く。`encoding` は `fs.writeText` と同じで、既定は `"utf8bom"`（BOM 付きの UTF-8。Excel で開いても文字化けしない）。
+ * Shift_JIS にするなら `"shift_jis"`。`append: true` なら末尾に足す。ほかの引数は `stringify` と同じ。
+ *
+ * 例: `csv.write("out.csv", Sheet1.range("A1").currentRegion.toArray())`、`csv.write(path, rows, "shift_jis")`
+ */
+export function write<T>(p: string, rows: T[][], encoding: string = "utf8bom", delimiter: string = ",", newline: string = "\r\n", quoteAll: boolean = false, append: boolean = false): void {
+    fs.writeText(p, stringify(rows, delimiter, newline, quoteAll), encoding, append);
+}

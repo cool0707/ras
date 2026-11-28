@@ -6,6 +6,7 @@
 mod bulk;
 mod events;
 pub(crate) mod expr;
+pub(crate) mod fields;
 mod fusion;
 mod stmt;
 
@@ -603,6 +604,7 @@ pub fn lower(prog: &Program) -> Lowered {
         quiet_closures: false,
     };
     lw.run();
+    fields::rewrite(&mut lw.out);
     Lowered {
         modules: lw.out,
         diagnostics: lw.diags,
@@ -2129,44 +2131,27 @@ impl<'p> Lowerer<'p> {
                     &format!("{vis} {sname}{} As {ty}", if arr { "()" } else { "" }),
                     self.cfg.target.vba6,
                 ));
-            } else if arr && fld.vis == Visibility::Public {
-                // VBA does not allow public array fields: private backing field + Variant property.
+            } else if fld.vis == Visibility::Public && fty.is_array() {
+                // VBA does not allow public array fields, and an array in a public Variant field
+                // cannot be changed through the object (`ReDim obj.f(…)`, `obj.f(0) = 1`): a
+                // private backing field, the whole array as a Variant property, and properties
+                // of an element and of the length (`fields::rewrite` uses them from outside).
+                let backing = format!("f_{fname}");
+                self.out[ci].decls.push(if arr {
+                    format!("Private {backing}() As {ty}")
+                } else {
+                    format!("Private {backing} As Variant")
+                });
+                let dims = fty.dims();
+                let kind = fields::ElemKind::of(fty.elem().unwrap_or(&Type::Any));
+                let ety = if arr {
+                    ty.clone()
+                } else {
+                    "Variant".to_string()
+                };
                 self.out[ci]
-                    .decls
-                    .push(format!("Private f_{fname}() As {ty}"));
-                self.out[ci].procs.push(VProc {
-                    kind: ProcKind::PropertyGet,
-                    public: true,
-                    friend: false,
-                    name: fname.clone(),
-                    params: vec![],
-                    ret: Some("Variant".into()),
-                    locals: vec![],
-                    body: vec![assign(vname(fname.clone()), vname(format!("f_{fname}")))],
-                    leading_comments: vec![],
-                    attributes: vec![],
-                    source: None,
-                });
-                self.out[ci].procs.push(VProc {
-                    kind: ProcKind::PropertyLet,
-                    public: true,
-                    friend: false,
-                    name: fname.clone(),
-                    params: vec![VParam {
-                        name: "ras_v".into(),
-                        byref: false,
-                        ty: "Variant".into(),
-                        is_array: false,
-                        optional_default: None,
-                        param_array: false,
-                    }],
-                    ret: None,
-                    locals: vec![],
-                    body: vec![assign(vname(format!("f_{fname}")), vname("ras_v"))],
-                    leading_comments: vec![],
-                    attributes: vec![],
-                    source: None,
-                });
+                    .procs
+                    .extend(fields::accessors(&fname, &backing, &ety, dims, kind));
             } else {
                 let vis = if fld.vis == Visibility::Public {
                     "Public"
@@ -2536,7 +2521,7 @@ impl<'p> Lowerer<'p> {
             let md = &self.prog.modules[def.module];
             return VExpr::Name(md.vba_name.clone()).member(sname);
         }
-        let public_array = fld.vis == Visibility::Public && self.vtype(fty).1;
+        let public_array = fld.vis == Visibility::Public && fty.is_array();
         match object {
             // Inside the class the (backing) field is addressed directly.
             None => VExpr::Name(if public_array {
@@ -2549,6 +2534,20 @@ impl<'p> Lowerer<'p> {
             } else {
                 fname
             }),
+            // From outside the class, through its properties: marked for `fields::rewrite`.
+            Some(o) if public_array && def.kind == ClassKind::Class => {
+                let (ty, arr) = self.vtype(fty);
+                let kind = fields::ElemKind::of(fty.elem().unwrap_or(&Type::Any));
+                o.member(fields::array_marker(&fname, &ty, arr, kind))
+            }
+            Some(o) if fld.vis == Visibility::Public && def.kind == ClassKind::Class => {
+                let (ty, _) = self.vtype(fty);
+                o.member(fields::scalar_marker(
+                    &fname,
+                    &ty,
+                    fields::ElemKind::of(fty),
+                ))
+            }
             Some(o) => o.member(fname),
         }
     }

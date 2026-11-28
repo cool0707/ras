@@ -2169,3 +2169,108 @@ x 7 o 7
 ";
     assert_eq!(stdout, expected, "{stderr}");
 }
+
+const FORMATS_MAIN: &str = r#"import * as fs from "fs";
+import * as csv from "csv";
+import * as json from "json";
+import * as xml from "xml";
+
+export function run() {
+    // Text files in an encoding given (spec §15.4.4).
+    fs.writeText("sjis.txt", "売上\r\nｶﾅ", "shift_jis");
+    fs.writeText("bom.txt", "a", "utf8bom");
+    fs.writeText("bom.txt", "い", "utf8bom", append: true);
+    fs.writeText("plain.txt", "う\n");
+    fs.writeText("euc.txt", "日本", "euc-jp");
+    fs.writeLines("lines.txt", ["x", "y"], "utf16le");
+    console.log("fs", fs.detectEncoding("sjis.txt"), fs.detectEncoding("bom.txt"), fs.detectEncoding("plain.txt"), fs.detectEncoding("lines.txt"),
+        fs.readText("sjis.txt").replaceAll("\r\n", "/"), fs.readText("bom.txt"), fs.readText("euc.txt", "EUC-JP"), fs.readLines("lines.txt").join("+"),
+        fs.encodingName("Shift_JIS"), fs.encodingName("UTF-8"));
+    try {
+        fs.readText("missing.txt");
+    } catch (e) {
+        console.log("missing", e.code);
+    }
+    // CSV (spec §15.4.5).
+    const rows = csv.parse("名前,数量,日付\r\n\"a,\"\"b\"\"\",1,2026/4/1\n\nc,\"1,234\",x\n\"two\nlines\",007,TRUE", cast: true);
+    console.log("csv", rows.rows, rows.cols, rows[1][0], typeName(rows[1][1]), typeName(rows[1][2]), rows[2][1], rows[3][0].replaceAll("\n", "|"), rows[3][1], rows[3][2]);
+    csv.write("out.csv", rows, "shift_jis");
+    const back = csv.read("out.csv");
+    console.log("csv-back", back[1][0], back[1][2], back[3][2], csv.stringify(csv.parse("p\tq\n", delimiter: "\t"), delimiter: ";").replaceAll("\r\n", "/"));
+    // JSON (spec §15.4.6).
+    const v = json.parse("{\"name\": \"山田\", \"n\": 3, \"x\": 1.5, \"ok\": true, \"none\": null, \"items\": [1, \"a\\u3042\", {\"k\": []}, [2, [3]]]}");
+    const m = v as Map<string, any>;
+    console.log("json", json.isMap(v), m.get("name"), m.get("n") + 1, json.get(v, "items[1]"), json.get(v, "items.3.1.0"), json.get(v, "no.where") == null);
+    console.log(json.stringify(v));
+    const table = new Array<any>(2, 2);
+    table[0][0] = "a";
+    table[0][1] = 1;
+    table[1][0] = dateSerial(2026, 4, 1);
+    table[1][1] = dateSerial(2026, 4, 1) + timeSerial(9, 30, 0);
+    console.log(json.stringify(table));
+    console.log(json.stringify(json.parse("{\"a\":[1,{\"b\":2}]}"), 2).replaceAll("\n", "/"));
+    json.write("out.json", v);
+    console.log("json-back", json.stringify(json.read("out.json")) == json.stringify(v));
+    try {
+        json.parse("{\"a\": 1,\n \"b\" 2}");
+    } catch (e) {
+        console.log(e.description);
+    }
+    // XML (spec §15.4.7).
+    const root = xml.parse("<?xml version=\"1.0\"?>\n<!DOCTYPE r>\n<r xmlns:ns=\"urn:x\" v='1'>\n  <item id=\"1\"><name>a &amp; b</name><memo><![CDATA[<b>]]></memo></item>\n  <ns:item id=\"2\"><name>x<i>y</i>&#x3042;</name></ns:item>\n  <!-- c -->\n</r>");
+    console.log("xml", root.name, root.attr("v"), root.attr("none", "-"), root.elements("item").length, root.descendants("name").length, root.childCount,
+        root.element("item/name").text, root.elements("item")[1].childText("name"), root.childText("item/memo"), root.element("none") == null);
+    console.log(xml.stringify(root).replaceAll("\n", "/"));
+    const doc = xml.element("data");
+    doc.addElement("item", "1 < 2").setAttr("q", "\"x\"");
+    doc.addComment("note").addElement("empty");
+    xml.write("out.xml", doc, encoding: "shift_jis");
+    console.log(fs.readText("out.xml", "sjis").replaceAll("\r\n", "/").replaceAll("\n", "/"));
+    fs.writeText("decl.xml", "<?xml version=\"1.0\" encoding=\"Shift_JIS\"?><a>ｶﾅ</a>", "shift_jis");
+    console.log("xml-back", xml.read("out.xml").element("item").attr("q"), xml.read("decl.xml").text, doc.remove(doc.element("item")), doc.childCount);
+    try {
+        xml.parse("<a>\n<b></a>");
+    } catch (e) {
+        console.log(e.description);
+    }
+}
+"#;
+
+#[test]
+fn text_files_csv_json_and_xml_run_in_the_debug_run() {
+    let files = [("main", FORMATS_MAIN)];
+    let (_, out) = compile(&files);
+    if !has_node() {
+        return;
+    }
+    let p = Project::new("formats", &files, &out);
+    let (stdout, stderr, ok) = p.run("Main.run", None);
+    assert!(ok, "{stdout}\n{stderr}");
+    let expected = "\
+fs cp932 utf8bom utf8 utf16le 売上/ｶﾅ aい 日本 x+y cp932 utf8
+missing 53
+csv 4 3 a,\"b\" Long Date 1234 two|lines 007 true
+csv-back a,\"b\" 2026/04/01 TRUE p;q/
+json true 山田 4 aあ 3 true
+{\"name\":\"山田\",\"n\":3,\"x\":1.5,\"ok\":true,\"none\":null,\"items\":[1,\"aあ\",{\"k\":[]},[2,[3]]]}
+[[\"a\",1],[\"2026-04-01\",\"2026-04-01T09:30:00\"]]
+{/  \"a\": [/    1,/    {/      \"b\": 2/    }/  ]/}
+json-back true
+JSON の構文が正しくありません: キーの後ろに : がありません（2 行 6 列、「2}」）
+xml r 1 - 2 2 3 a & b xyあ <b> true
+<r xmlns:ns=\"urn:x\" v=\"1\">/  <item id=\"1\">/    <name>a &amp; b</name>/    <memo><![CDATA[<b>]]></memo>/  </item>/  <ns:item id=\"2\">/    <name>x<i>y</i>あ</name>/  </ns:item>/  <!-- c -->/</r>
+<?xml version=\"1.0\" encoding=\"Shift_JIS\"?>/<data>/  <item q=\"&quot;x&quot;\">1 &lt; 2</item>/  <!--note-->/  <empty/>/</data>/
+xml-back \"x\" ｶﾅ true 2
+XML の構文が正しくありません: </a> は <b> の終わりのタグではありません（2 行 7 列）
+";
+    assert_eq!(stdout, expected, "{stderr}");
+    let bytes = |name: &str| std::fs::read(p.0.join(name)).unwrap();
+    assert_eq!(bytes("sjis.txt"), b"\x94\x84\x8f\xe3\r\n\xb6\xc5");
+    assert_eq!(bytes("bom.txt"), "\u{feff}aい".as_bytes());
+    assert_eq!(bytes("plain.txt"), "う\n".as_bytes());
+    assert_eq!(
+        bytes("lines.txt"),
+        b"\xff\xfex\x00\r\x00\n\x00y\x00\r\x00\n\x00"
+    );
+    assert!(bytes("out.csv").starts_with(b"\x96\xbc\x91\x4f,"));
+}

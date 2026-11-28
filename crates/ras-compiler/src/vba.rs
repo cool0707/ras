@@ -150,7 +150,10 @@ impl VExpr {
             VExpr::Member(obj, name) => {
                 obj.write_operand(out, obj.prec() < 14);
                 out.push('.');
-                out.push_str(name);
+                out.push_str(crate::lower::fields::printed_member(name));
+            }
+            VExpr::Call(f, args) if crate::lower::fields::byref_inner(f, args).is_some() => {
+                args[0].write(out);
             }
             VExpr::Call(f, args) => {
                 f.write_operand(out, f.prec() < 14);

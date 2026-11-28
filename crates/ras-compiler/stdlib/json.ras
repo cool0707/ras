@@ -1,0 +1,503 @@
+// JSON（同梱のライブラリ。`import * as json from "json";` で使う。仕様 §15.4.6）。
+// オブジェクトは `Map<string, any>`（`Scripting.Dictionary`。キーの順を保つ）、配列は `any[]`（0 始まり）、
+// 文字列・数値（`int` / `double`）・真偽値はそのまま、`null` は `null`（`Empty`）で表す。
+// 使われた関数だけが VBA のモジュール RAS_Json に出力される。
+
+import * as fs from "fs";
+
+// ---------------------------------------------------------------------------- 読み込み
+
+/** 読んでいる JSON の文字列と、次に読む位置（0 から）。 */
+let src = "";
+let at = 0;
+
+/** 構文の誤り: 位置（行と列）を付けたエラー。 */
+function fail(what: string): void {
+    const before = src.substring(0, at);
+    const line = before.split("\n").length;
+    const column = at - (before.lastIndexOf("\n") + 1) + 1;
+    let near = src.substring(at, at + 20);
+    if (near == "") {
+        near = "（終わり）";
+    }
+    throw new Error(`JSON の構文が正しくありません: ${what}（${line} 行 ${column} 列、「${near}」）`);
+}
+
+/** 空白（スペース・タブ・改行）を読み飛ばす。 */
+function skipSpace(): void {
+    while (at < src.length) {
+        const c = src.charAt(at);
+        if (c != " " && c != "\t" && c != "\r" && c != "\n") {
+            return;
+        }
+        at++;
+    }
+}
+
+/** 16 進数の 4 桁の値（`\u` の後ろ）。 */
+function hex4(s: string): int {
+    let v = 0;
+    for (let i = 0; i < s.length; i++) {
+        const d = "0123456789abcdef".indexOf(s.charAt(i).toLowerCase());
+        if (d < 0) {
+            fail("\\u の後ろは 16 進数の 4 桁にしてください");
+        }
+        v = v * 16 + d;
+    }
+    return v;
+}
+
+/** 文字列（`"` の位置から）。 */
+function readString(): string {
+    at++;
+    const parts: string[] = [];
+    while (true) {
+        let end = at;
+        while (end < src.length) {
+            const c = src.charAt(end);
+            if (c == "\"" || c == "\\" || c.charCodeAt(0) < 0x20) {
+                break;
+            }
+            end++;
+        }
+        if (end > at) {
+            parts.push(src.substring(at, end));
+        }
+        at = end;
+        if (at >= src.length) {
+            fail("文字列が \" で閉じられていません");
+        }
+        const c = src.charAt(at);
+        if (c == "\"") {
+            at++;
+            return parts.join("");
+        }
+        if (c != "\\") {
+            fail("文字列の中に改行・制御文字はそのまま書けません（\\n などにします）");
+        }
+        const e = src.charAt(at + 1);
+        at += 2;
+        switch (e) {
+            case "\"":
+                parts.push("\"");
+                break;
+            case "\\":
+                parts.push("\\");
+                break;
+            case "/":
+                parts.push("/");
+                break;
+            case "b":
+                parts.push(chrW(8));
+                break;
+            case "f":
+                parts.push(chrW(12));
+                break;
+            case "n":
+                parts.push("\n");
+                break;
+            case "r":
+                parts.push("\r");
+                break;
+            case "t":
+                parts.push("\t");
+                break;
+            case "u":
+                parts.push(chrW(hex4(src.substring(at, at + 4).padEnd(4, "?"))));
+                at += 4;
+                break;
+            default:
+                at -= 2;
+                fail(`\\${e} は文字列のエスケープにありません`);
+        }
+    }
+}
+
+/** 数値: 整数で 9 桁までは `int`、ほかは `double`。 */
+function readNumber(): any {
+    const start = at;
+    while (at < src.length && "+-0123456789.eE".includes(src.charAt(at))) {
+        at++;
+    }
+    const s = src.substring(start, at);
+    if (!/^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(s)) {
+        at = start;
+        fail("数値が正しくありません");
+    }
+    if (!/[.eE]/.test(s) && s.replace("-", "").length <= 9) {
+        return cLng(s);
+    }
+    return val(s);
+}
+
+/** 決まった語（`true`・`false`・`null`）。 */
+function readWord(word: string): void {
+    if (src.substring(at, at + word.length) != word) {
+        fail("値が正しくありません（文字列は \" で囲みます）");
+    }
+    at += word.length;
+}
+
+/** 値を 1 つ。 */
+function readValue(): any {
+    skipSpace();
+    if (at >= src.length) {
+        fail("値がありません");
+    }
+    const c = src.charAt(at);
+    if (c == "{") {
+        at++;
+        const obj = new Map<string, any>();
+        skipSpace();
+        if (src.charAt(at) == "}") {
+            at++;
+            return obj;
+        }
+        while (true) {
+            skipSpace();
+            if (src.charAt(at) != "\"") {
+                fail("オブジェクトのキーは \" で囲んだ文字列にしてください");
+            }
+            const key = readString();
+            skipSpace();
+            if (src.charAt(at) != ":") {
+                fail("キーの後ろに : がありません");
+            }
+            at++;
+            obj.set(key, readValue());
+            skipSpace();
+            const next = src.charAt(at);
+            at++;
+            if (next == "}") {
+                return obj;
+            }
+            if (next != ",") {
+                at--;
+                fail("オブジェクトの値の後ろに , か } がありません");
+            }
+        }
+    }
+    if (c == "[") {
+        at++;
+        const list: any[] = [];
+        skipSpace();
+        if (src.charAt(at) == "]") {
+            at++;
+            return list;
+        }
+        while (true) {
+            list.push(readValue());
+            skipSpace();
+            const next = src.charAt(at);
+            at++;
+            if (next == "]") {
+                return list;
+            }
+            if (next != ",") {
+                at--;
+                fail("配列の値の後ろに , か ] がありません");
+            }
+        }
+    }
+    if (c == "\"") {
+        return readString();
+    }
+    if (c == "t") {
+        readWord("true");
+        return true;
+    }
+    if (c == "f") {
+        readWord("false");
+        return false;
+    }
+    if (c == "n") {
+        readWord("null");
+        return null;
+    }
+    return readNumber();
+}
+
+/**
+ * JSON の文字列を値にする。オブジェクトは `Map<string, any>`（キーの順を保つ）、配列は `any[]`（0 始まり）、
+ * 数値は `int`（整数で 9 桁まで）か `double`、文字列・真偽値はそのまま、`null` は `null`。構文が正しくなければ、位置（行と列）を付けたエラー。
+ * 取り出すときは `as` で型を付けるか（`v as Map<string, any>`）、`json.get(v, "items[0].name")` を使う。
+ *
+ * 例: `const order = json.parse(text) as Map<string, any>;`、`const items = order.get("items") as any[];`
+ */
+export function parse(text: string): any {
+    src = text;
+    at = 0;
+    if (src.startsWith(chrW(0xFEFF))) {
+        at = 1;
+    }
+    const v = readValue();
+    skipSpace();
+    if (at < src.length) {
+        fail("値の後ろに余分なものがあります");
+    }
+    src = "";
+    return v;
+}
+
+// ---------------------------------------------------------------------------- 書き出し
+
+/** 文字列を JSON の文字列（`"…"`）にする。 */
+function quote(s: string): string {
+    if (!/["\\\u0000-\u001f  ]/.test(s)) {
+        return "\"" + s + "\"";
+    }
+    const parts: string[] = ["\""];
+    for (let i = 0; i < s.length; i++) {
+        const c = s.charAt(i);
+        const code = c.charCodeAt(0);
+        if (c == "\"") {
+            parts.push("\\\"");
+        } else if (c == "\\") {
+            parts.push("\\\\");
+        } else if (c == "\n") {
+            parts.push("\\n");
+        } else if (c == "\r") {
+            parts.push("\\r");
+        } else if (c == "\t") {
+            parts.push("\\t");
+        } else if (code < 0x20 || code == 0x2028 || code == 0x2029) {
+            parts.push("\\u" + hex(code).padStart(4, "0").toLowerCase());
+        } else {
+            parts.push(c);
+        }
+    }
+    parts.push("\"");
+    return parts.join("");
+}
+
+/** 日付を `2026-04-01`（時刻があれば `2026-04-01T09:30:00`）の形にする。 */
+function dateText(d: date): string {
+    const ymd = `${year(d)}-${`${month(d)}`.padStart(2, "0")}-${`${day(d)}`.padStart(2, "0")}`;
+    if (hour(d) == 0 && minute(d) == 0 && second(d) == 0) {
+        return ymd;
+    }
+    return `${ymd}T${`${hour(d)}`.padStart(2, "0")}:${`${minute(d)}`.padStart(2, "0")}:${`${second(d)}`.padStart(2, "0")}`;
+}
+
+/** 2 次元の VBA の配列か（`range.toArray()`・`range.value`・`redim` の 2 次元。配列の配列は違う）。 */
+function isTable(v: any): boolean {
+    try {
+        const cols = uBound(v, 2);
+    } catch {
+        return false;
+    }
+    try {
+        // An element by one subscript: VBA refuses it for 2 dimensions. (In the debug run time a
+        // list of lists has a second bound too, and gives its first list.)
+        const first: any = v[lBound(v)];
+        return false;
+    } catch {
+        return true;
+    }
+}
+
+/** 配列が空か（大きさのない配列も）。 */
+function isEmptyArray(v: any): boolean {
+    try {
+        return uBound(v) < lBound(v);
+    } catch {
+        return true;
+    }
+}
+
+/** 改行と字下げ（`indent` が 0 なら空）。 */
+function breakAt(indent: int, depth: int): string {
+    if (indent <= 0) {
+        return "";
+    }
+    return "\n" + " ".repeat(indent * depth);
+}
+
+/** 書き出している JSON の部分（`used` まで。足りなくなると倍にする）。 */
+let out: string[] = [];
+let used = 0;
+
+/** 書き出す JSON に `s` を足す。 */
+function put(s: string): void {
+    if (used >= out.length) {
+        const bigger = new Array<string>(out.length * 2 + 16);
+        for (let i = 0; i < used; i++) {
+            bigger[i] = out[i];
+        }
+        out = bigger;
+    }
+    out[used] = s;
+    used++;
+}
+
+/** 値を JSON にして `out` に足す。 */
+function emit(v: any, indent: int, depth: int): void {
+    if (isError(v)) {
+        put("null");
+        return;
+    }
+    if (isObject(v)) {
+        if (v == null) {
+            put("null");
+            return;
+        }
+        const kind = typeName(v);
+        if (kind == "Dictionary") {
+            const m = v as Map<string, any>;
+            if (m.size == 0) {
+                put("{}");
+                return;
+            }
+            put("{");
+            let first = true;
+            for (const k of m.keys()) {
+                if (!first) {
+                    put(",");
+                }
+                first = false;
+                put(breakAt(indent, depth + 1));
+                put(quote(`${k}`));
+                put(indent > 0 ? ": " : ":");
+                emit(m.get(k), indent, depth + 1);
+            }
+            put(breakAt(indent, depth));
+            put("}");
+            return;
+        }
+        if (kind == "Collection") {
+            const items: any[] = [];
+            for (const x of v) {
+                items.push(x);
+            }
+            emit(items, indent, depth);
+            return;
+        }
+        throw new Error(`JSON にできない値です（${kind}）。Map<string, any>・配列・文字列・数値・真偽値・日付・null にしてください`);
+    }
+    if (isArray(v)) {
+        if (isEmptyArray(v)) {
+            put("[]");
+            return;
+        }
+        put("[");
+        if (isTable(v)) {
+            for (let r = lBound(v, 1); r <= uBound(v, 1); r++) {
+                if (r > lBound(v, 1)) {
+                    put(",");
+                }
+                put(breakAt(indent, depth + 1));
+                put("[");
+                for (let c = lBound(v, 2); c <= uBound(v, 2); c++) {
+                    if (c > lBound(v, 2)) {
+                        put(indent > 0 ? ", " : ",");
+                    }
+                    emit(v[r, c], indent, depth + 2);
+                }
+                put("]");
+            }
+        } else {
+            for (let i = lBound(v); i <= uBound(v); i++) {
+                if (i > lBound(v)) {
+                    put(",");
+                }
+                put(breakAt(indent, depth + 1));
+                emit(v[i], indent, depth + 1);
+            }
+        }
+        put(breakAt(indent, depth));
+        put("]");
+        return;
+    }
+    if (v == null || isNull(v)) {
+        put("null");
+    } else if (typeof v == "Boolean") {
+        put(v ? "true" : "false");
+    } else if (typeof v == "String") {
+        put(quote(v));
+    } else if (typeof v == "Date") {
+        put(quote(dateText(v)));
+    } else if (isNumeric(v)) {
+        put(`${v}`);
+    } else {
+        put(quote(`${v}`));
+    }
+}
+
+/**
+ * 値を JSON の文字列にする。`Map<string, any>`（`Scripting.Dictionary` も）はオブジェクト、配列（`Collection` も）は配列、
+ * 2 次元配列（`range.toArray()` など）は行の配列の配列、日付は `"2026-04-01"`（時刻があれば `"2026-04-01T09:30:00"`）、`null` とセルのエラー値は `null`。
+ * `indent` に字下げの空白の数（`2` など）を指定すると、改行して字下げする（既定 0: 1 行）。構造体・クラスのインスタンスは JSON にできない（エラー）。
+ *
+ * 例: `json.stringify(order)`、`json.stringify(Sheet1.range("A1:C3").toArray(), 2)`
+ */
+export function stringify(value: any, indent: int = 0): string {
+    out = new Array<string>(256);
+    used = 0;
+    emit(value, indent, 0);
+    const text = out.join("");
+    out = [];
+    return text;
+}
+
+// ---------------------------------------------------------------------------- 取り出し
+
+/**
+ * JSON のオブジェクト（`Map<string, any>` / `Scripting.Dictionary`）か。`parse` の値がオブジェクトか配列かを確かめるのに使う（配列は `isArray(v)`）。
+ *
+ * 例: `if (json.isMap(v)) { const m = v as Map<string, any>; … }`
+ */
+export function isMap(v: any): boolean {
+    return typeName(v) == "Dictionary";
+}
+
+/**
+ * `path` の位置の値（ないときは `null`）。`path` はキーを `.` でつなぎ、配列の要素は `[0]` か `.0` で指定する（`"items[0].name"`、`"a.b.c"`）。
+ * 空の `path` は `value` そのもの。
+ *
+ * 例: `json.get(order, "customer.name")`、`json.get(order, "items[1].price") ?? 0`
+ */
+export function get(value: any, path: string): any {
+    let cur: any = value;
+    const keys = path.replaceAll("[", ".").replaceAll("]", "").split(".");
+    for (const key of keys) {
+        if (key == "") {
+            continue;
+        }
+        if (isMap(cur)) {
+            const m = cur as Map<string, any>;
+            if (!m.has(key)) {
+                return null;
+            }
+            cur = m.get(key);
+        } else if (isArray(cur) && /^\d+$/.test(key)) {
+            const i = cLng(key);
+            if (isEmptyArray(cur) || i < lBound(cur) || i > uBound(cur)) {
+                return null;
+            }
+            cur = cur[i];
+        } else {
+            return null;
+        }
+    }
+    return cur;
+}
+
+// ---------------------------------------------------------------------------- ファイル
+
+/**
+ * JSON ファイルを読む（`parse` と同じ値になる）。`encoding` は `fs.readText` と同じ（既定 `"auto"`: BOM・UTF-8・Shift_JIS を判定）。
+ *
+ * 例: `const settings = json.read(path.join(thisWorkbook.path, "settings.json")) as Map<string, any>;`
+ */
+export function read(p: string, encoding: string = "auto"): any {
+    return parse(fs.readText(p, encoding));
+}
+
+/**
+ * 値を JSON ファイルに書く（`stringify` と同じ形。`indent` の既定は 2）。`encoding` は `fs.writeText` と同じ（既定 `"utf8"`: BOM なしの UTF-8）。
+ *
+ * 例: `json.write("settings.json", settings)`
+ */
+export function write(p: string, value: any, indent: int = 2, encoding: string = "utf8"): void {
+    fs.writeText(p, stringify(value, indent) + "\n", encoding);
+}

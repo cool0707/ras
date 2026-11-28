@@ -243,7 +243,15 @@ impl HostIndex {
         }
         let mut classes = HashMap::new();
         // Earlier namespaces win: `MSForms.Label`, not a later `Label`.
-        for ns in ["MSForms", "Excel", "VBA", "Office", "Scripting", "VBScript"] {
+        for ns in [
+            "MSForms",
+            "Excel",
+            "VBA",
+            "Office",
+            "Scripting",
+            "VBScript",
+            "ADODB",
+        ] {
             let Some(members) = prog.namespaces.get(ns) else {
                 continue;
             };

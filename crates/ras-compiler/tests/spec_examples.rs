@@ -2145,3 +2145,127 @@ export function f(s: string): string {
     )]);
     assert_eq!(errs.len(), 3, "{errs:?}");
 }
+
+#[test]
+fn spec_15_4_text_files_csv_json_and_xml() {
+    let src = r#"
+import * as fs from "fs";
+import * as csv from "csv";
+import * as json from "json";
+import * as xml from "xml";
+export function f(p: string): string {
+    const text = fs.readText(p, "shift_jis");
+    const rows = csv.parse(text, cast: true);
+    const v = json.parse("{}");
+    const root = xml.parse("<a/>");
+    const st = createObject("ADODB.Stream");
+    st.type = adTypeBinary;
+    csv.write(p, rows);
+    return json.stringify(v) + root.name + `${st.size}`;
+}
+"#;
+    let (_, out) = compile(&[("m", src)]);
+    let m = code(&out, "M");
+    assert_contains(&m, "text_ = RAS_Fs.RAS_ReadText(p, \"shift_jis\")\n");
+    // The functions of the same name in two libraries are told apart by their prefix.
+    assert_contains(
+        &m,
+        "rows_ = RAS_Csv.RAS_CsvParse(text_, \",\", True, False, True, \"\")\n",
+    );
+    assert_contains(&m, "RAS_Assign v, RAS_Json.RAS_JsonParse(\"{}\")\n");
+    assert_contains(&m, "Set root = RAS_Xml.RAS_XmlParse(\"<a/>\")\n");
+    // `createObject("ADODB.Stream")` has the type of the stream: its enum is a number.
+    assert_contains(&m, "st.Type = 1&\n");
+    assert_contains(&m, "RAS_Csv.RAS_CsvWrite__Variant p, rows_, \"utf8bom\"");
+    let fs = code(&out, "RAS_Fs");
+    assert_contains(&fs, "CreateObject(\"ADODB.Stream\")");
+    assert_contains(&fs, "Public Function RAS_ReadText(");
+    assert_contains(&fs, "Public Sub RAS_WriteText(");
+    assert!(!fs.contains("RAS_Walk"), "{fs}");
+    let node = code(&out, "XmlNode");
+    assert_contains(&node, "Private kids() As XmlNode\n");
+    assert_contains(&node, "Public Property Get children() As XmlNode()\n");
+}
+
+#[test]
+fn spec_13_8_public_array_fields_are_changed_through_properties() {
+    let src = r#"
+export class Bag {
+    items: int[] = [];
+    values: any[] = [];
+    grid: int[][] = new Array<int>(2, 2);
+    kids: Bag[] = [];
+    count: int = 0;
+    add(n: int) { this.items.push(n); }
+}
+function bump(byref n: int) { n++; }
+function grow(byref xs: int[]) { xs.push(1); }
+function size(xs: int[]): int { return xs.length; }
+export function f(): int {
+    const b = new Bag();
+    b.items.push(1);
+    b.items[0] = 10;
+    b.grid[1][1] = 4;
+    b.values.push("a");
+    b.values[0] = b;
+    b.kids.push(new Bag());
+    b.kids[0].items.push(9);
+    b.items.sort();
+    b.items.clear();
+    bump(b.count);
+    bump(b.items[0]);
+    grow(b.items);
+    return b.items[0] + b.items.length + size(b.items) + b.grid[1][1];
+}
+"#;
+    let (_, out) = compile(&[("m", src)]);
+    let m = code(&out, "M");
+    for want in [
+        // push: the length property, a copy changed and assigned back, the element property.
+        "ras_t1 = b.RAS_Len_items\n",
+        "ras_fld1 = b.items\n",
+        "ReDim Preserve ras_fld1(0 To ras_t1)\n",
+        "b.items = ras_fld1\n",
+        "b.RAS_items(ras_t1) = 1&\n",
+        "b.RAS_items(0) = 10&\n",
+        "b.RAS_grid(1, 1) = 4&\n",
+        "Set b.RAS_values(0) = b\n",
+        "Set b.RAS_kids(ras_t",
+        "b.RAS_kids(0).RAS_items(ras_t",
+        "RAS_Sort ras_fld",
+        "Erase ras_fld",
+        "bump ras_fld",
+        "b.count = ras_fld",
+        "b.RAS_items(0) = ras_fld",
+        "grow ras_fld",
+        "b.RAS_items(0) + b.RAS_Len_items + size(ras_fld",
+    ] {
+        assert_contains(&m, want);
+    }
+    for bad in [
+        "ReDim Preserve b.",
+        "Erase b.",
+        "RAS_Sort b.",
+        "bump b.",
+        "grow b.",
+    ] {
+        assert!(!m.contains(bad), "{bad}\n{m}");
+    }
+    let bag = code(&out, "Bag");
+    for want in [
+        "Private f_items() As Long\n",
+        "Private f_values As Variant\n",
+        "Public Property Get items() As Variant\n",
+        "Public Property Let items(ByVal ras_v As Variant)\n",
+        "Public Property Get RAS_items(ByVal ras_i As Long) As Long\n",
+        "Public Property Let RAS_items(ByVal ras_i As Long, ByVal ras_v As Long)\n",
+        "Public Property Get RAS_grid(ByVal ras_i As Long, ByVal ras_j As Long) As Long\n",
+        "Public Property Set RAS_kids(ByVal ras_i As Long, ByVal ras_v As Bag)\n",
+        "Public Property Set RAS_values(ByVal ras_i As Long, ByVal ras_v As Variant)\n",
+        "Public Property Get RAS_Len_items() As Long\n",
+    ] {
+        assert_contains(&bag, want);
+    }
+    // Inside the class the backing array is used as it is.
+    assert_contains(&bag, "ReDim Preserve f_items(");
+}

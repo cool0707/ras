@@ -82,6 +82,7 @@ const CREATABLE: &[&str] = &[
     "scripting.filesystemobject",
     "scripting.dictionary",
     "vbscript.regexp",
+    "adodb.stream",
     "excel.application",
 ];
 

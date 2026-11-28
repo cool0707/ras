@@ -110,7 +110,8 @@ const STDLIB: &[(&str, ModuleKind, &str)] = &[
         include_str!("../stdlib/filepicker.ras"),
     ),
     // The bundled helpers (collect::BUNDLED_LIBS): the extension methods of strings, arrays,
-    // ranges, sheets and books are in scope everywhere; `path` and `fs` are imported.
+    // ranges, sheets and books are in scope everywhere; `path`, `fs`, `csv`, `json` and `xml` are
+    // imported.
     (
         "ras_text",
         ModuleKind::Std,
@@ -138,6 +139,9 @@ const STDLIB: &[(&str, ModuleKind, &str)] = &[
     ),
     ("path", ModuleKind::Std, include_str!("../stdlib/path.ras")),
     ("fs", ModuleKind::Std, include_str!("../stdlib/fs.ras")),
+    ("csv", ModuleKind::Std, include_str!("../stdlib/csv.ras")),
+    ("json", ModuleKind::Std, include_str!("../stdlib/json.ras")),
+    ("xml", ModuleKind::Std, include_str!("../stdlib/xml.ras")),
 ];
 
 fn stdlib_inputs() -> Vec<SourceInput> {
