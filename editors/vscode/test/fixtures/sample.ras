@@ -150,3 +150,7 @@ const adder = (byref acc: double, x: double) => { acc += x; };
 const total = fx`SUM(Sheet1!$A$1:B3, #N/A) & "a""b"`;
 const looked = ws.fx`VLOOKUP(${key}, 'Price list'!A:C, 2, FALSE)`;
 const plain = tag`SUM(A1)`;
+
+// §2.8 regular expression literals
+const kana = /^[ァ-ヶー]+$/gw;
+const ratio = total / count / 2;

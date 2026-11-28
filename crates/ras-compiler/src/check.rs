@@ -250,6 +250,7 @@ impl Checker<'_> {
             | ExprKind::Index { .. }
             | ExprKind::Str(_)
             | ExprKind::Template(_)
+            | ExprKind::Regex(_)
             | ExprKind::Bool(_)
             | ExprKind::Int { .. }
             | ExprKind::Float { .. } => text,
@@ -843,6 +844,7 @@ impl Checker<'_> {
         }
         self.stmts(&body.stmts);
         self.pop_scope();
+        self.share_regexes(&body.stmts);
 
         let ret = match &def.ret {
             Some(t) => t.clone(),
@@ -2016,6 +2018,68 @@ impl Checker<'_> {
         }
     }
 
+    /// Marks the regular expression literals of a function body that only ever match
+    /// (spec §2.8): the receiver of `test` / `execute` / `replace` itself, or the value of a
+    /// `const` that is used for nothing else. Their object cannot be changed or kept by the
+    /// program, so one object serves every evaluation.
+    fn share_regexes(&mut self, body: &[Stmt]) {
+        let matches_only = |name: &str| {
+            ["test", "execute", "replace"]
+                .iter()
+                .any(|m| name.eq_ignore_ascii_case(m))
+        };
+        let info = &self.prog.modules[self.module].info;
+        let mut shared: Vec<ExprId> = Vec::new();
+        // `const re = /…/` → the literal, by the local.
+        let mut consts: HashMap<LocalId, ExprId> = HashMap::new();
+        // The names that are the receiver of a matching method.
+        let mut receivers: HashSet<ExprId> = HashSet::new();
+        crate::astutil::walk_stmts(
+            body,
+            &mut |s| {
+                if let StmtKind::Var(v) = &s.kind {
+                    let local = info.decl_locals.get(&u32::from(v.name.span.start()));
+                    let init = v.init.as_ref().map(|i| i.peel());
+                    if let (ast::VarKind::Const, Some(local), Some(init)) = (v.kind, local, init) {
+                        if matches!(init.kind, ExprKind::Regex(_)) {
+                            consts.insert(*local, init.id);
+                        }
+                    }
+                }
+                true
+            },
+            &mut |e| {
+                if let ExprKind::Call { callee, .. } = &e.kind {
+                    if let ExprKind::Member { object, name, .. } = &callee.peel().kind {
+                        if matches_only(&name.text) {
+                            match object.peel().kind {
+                                ExprKind::Regex(_) => shared.push(object.peel().id),
+                                ExprKind::Name(_) => {
+                                    receivers.insert(object.peel().id);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                true
+            },
+        );
+        if !consts.is_empty() {
+            // Any other use of the constant (passed on, assigned, a property set) keeps its own object.
+            crate::astutil::walk_stmts(body, &mut |_| true, &mut |e| {
+                if let (ExprKind::Name(_), Some(Res::Local(l))) = (&e.kind, info.res.get(&e.id)) {
+                    if !receivers.contains(&e.id) {
+                        consts.remove(l);
+                    }
+                }
+                true
+            });
+            shared.extend(consts.into_values());
+        }
+        self.info().shared_regex.extend(shared);
+    }
+
     // ------------------------------------------------------------------ expressions
 
     /// Checks an expression that must produce a value.
@@ -2152,6 +2216,11 @@ impl Checker<'_> {
                 _ => Type::Double,
             },
             ExprKind::Str(_) => Type::Str,
+            // A `VBScript.RegExp` (spec §2.8).
+            ExprKind::Regex(_) => match self.prog.class_of_prog_id("VBScript.RegExp") {
+                Some(c) => Type::Class(c, Vec::new()),
+                None => Type::Any,
+            },
             ExprKind::Template(parts) => {
                 for p in parts {
                     if let ast::TemplatePart::Expr(x) = p {

@@ -1181,6 +1181,7 @@ impl Lower {
                     FLOAT_LIT => float_literal(text),
                     STRING_LIT => ExprKind::Str(string_value(text)),
                     TEMPLATE_LIT => self.template(text, span),
+                    REGEX_LIT => self.regex_literal(text, span),
                     TRUE_KW => ExprKind::Bool(true),
                     FALSE_KW => ExprKind::Bool(false),
                     NULL_KW => ExprKind::Null,
@@ -1588,6 +1589,38 @@ impl Lower {
             parts.push(TemplatePart::Str(unescape(&chunk)));
         }
         ExprKind::Template(parts)
+    }
+
+    /// `/pattern/flags` (spec §2.8).
+    fn regex_literal(&mut self, text: &str, span: Span) -> ExprKind {
+        let close = text.rfind('/').unwrap_or(0);
+        let mut lit = RegexLit {
+            pattern: text.get(1..close).unwrap_or_default().to_string(),
+            global: false,
+            ignore_case: false,
+            multiline: false,
+            ignore_width: false,
+        };
+        for c in text[close + 1..].chars() {
+            let flag = match c {
+                'g' => &mut lit.global,
+                'i' => &mut lit.ignore_case,
+                'm' => &mut lit.multiline,
+                'w' => &mut lit.ignore_width,
+                _ => {
+                    self.err(
+                        span,
+                        format!("正規表現のフラグ `{c}` には対応していません（使えるのは `g`・`i`・`m`・`w`）"),
+                    );
+                    continue;
+                }
+            };
+            if *flag {
+                self.err(span, format!("正規表現のフラグ `{c}` が重複しています"));
+            }
+            *flag = true;
+        }
+        ExprKind::Regex(lit)
     }
 
     /// The block of a statement `` vba`…` `` (the tag `vba` followed by a template literal).

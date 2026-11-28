@@ -11,6 +11,7 @@
 > * シートの `range` を行・列の番号 4 つ（`ws.range(2, 4, 8, 9)` = D2:I8）でも呼べるようにした（§9.4.2）
 > * 範囲の右下のセルを返すプロパティ `range.lastCell` を追加（`ws.usedRange.lastCell`。§9.4.3）
 > * VBA の `[A1]`・`[SUM(A1:A10)]`（`Evaluate` の省略形）に当たる `` fx`SUM(A1:A10)` `` を追加（§2.7）。数式の中は Excel の数式として色分けし、ワークシート関数を補完する
+> * 正規表現リテラル `/abc/i` を追加（`VBScript.RegExp` を作る）。フラグは `g`・`i`・`m` と、半角と全角を区別しない `w`（§2.8）
 > * ユーザーフォームのデバッグ実行（§14.10.7）と Excel での実行（§14.11.8）を追加
 > * 参照の検索・名前の変更の対象と拒否する名前、セマンティックトークンの種類、未インポートの候補の挿入位置を規定（§16.2.5〜§16.2.7）
 > * ユニオン型 `A | B` と、`instanceof` / `typeof` による型の絞り込みを追加（§2.6）。同梱の型定義で Object / Variant を返していたメンバーのうち、値の型が決まっているもの（`activeSheet`・`sheets(1)` は `Excel.Worksheet | Excel.Chart`、`getOpenFilename()` は `string | boolean | any[]` など）をユニオン型にした（§2.6.5）
@@ -495,6 +496,34 @@ ws.range("B1").value = fx`TODAY()`;
 * **タグ:** タグに書けるのは `fx` だけで、それ以外のタグ付きテンプレートはエラー。`fx` とテンプレートの間に改行は置けない（改行があると別の式になる）。
 * **VBA からの変換（§14.7.1）:** 式の中の `[A1]`・`[$B$2]`・`[Sheet1!A1:B2]`・`[SUM(A1:A3)]` は `` fx`…` `` にする。識別子だけの `[name]`（`[_Default]` など、括弧で囲んだ名前）は名前のまま。
 * **エディタ（§16.2）:** 数式の中は Excel の数式として色分けする（関数・セル参照・シート名・文字列・数値・エラー値・`TRUE` / `FALSE`・演算子。`${…}` の中は RAS）。補完は Excel のワークシート関数（ブックの代役の計算エンジンにある約 520 個。`NAME(` を挿入する）を表示し、関数の `(` の中ではパラメーター情報、関数名のホバーではシグネチャと説明を表示する。数式の文字列・セル参照の中では何も表示しない。関数の一覧（`crates/ras-compiler/stdlib/formula_functions.json`）は代役のエンジンから作り、自動テストで一致を確かめる。
+
+### 2.8 正規表現リテラル（`/…/`）（v0.9で追加）
+
+`/パターン/フラグ` と書くと、そのパターンとフラグを設定した `VBScript.RegExp`（§15.3）になる。
+
+```typescript
+const re = /(\d{4})\/(\d{1,2})/g;          // Set re = RAS_SharedRegExp("(\d{4})\/(\d{1,2})", "g")
+if (/^abc/i.test(s)) return;               // If RAS_SharedRegExp("^abc", "i").Test(s) Then
+for (const m of /[A-Z]+/g.execute(s)) n += m.length;
+const guide = /^ｶﾞｲﾄﾞ\d+$/w;               // RAS_SharedRegExp("^(?:ガ|ｶﾞ)[ｲイ](?:ド|ﾄﾞ)[0-9０-９]+$")
+const own = /abc/;                         // Set own = RAS_RegExp("abc")
+own.ignoreCase = true;
+```
+
+* **意味:** `new VBScript.RegExp()` で作って `pattern` とフラグのプロパティを設定したものと同じ。型は `VBScript.RegExp`。VBA にはランタイム `RAS_RegExp(パターン, フラグ)` の呼び出しを出力する（`CreateObject("VBScript.RegExp")` で作る。参照設定は不要）。
+* **オブジェクトの使い回し:** 照合にしか使わないリテラルは、オブジェクトを 1 つだけ作って使い回す（`RAS_SharedRegExp`。パターンとフラグごとに 1 つを、最初に使うときに作る）。ループや何度も呼ぶ関数の中に書いても、`CreateObject` とパターンの解析は 1 回で済む。対象は、リテラルに直接 `test` / `execute` / `replace` を呼ぶもの（`/^abc/i.test(s)`）と、関数の中の `const` に入れて、その変数を `test` / `execute` / `replace` の呼び出しにしか使わないもの。それ以外（プロパティを書き換える、引数に渡す、`let` やフィールドに入れる、関数から返すなど）は、プログラムがオブジェクトを書き換えたり持ち続けたりできるので、評価するたびに新しいオブジェクトを作る（`RAS_RegExp`）。
+* **フラグ:** `g`（`global`: 一致するものをすべて探す）、`i`（`ignoreCase`: 大文字と小文字を区別しない）、`m`（`multiline`: `^` と `$` を各行の先頭と末尾にも一致させる）、`w`（半角と全角を区別しない）。組み合わせられる（`/abc/giw`）。ほかの文字と、同じフラグの重複はエラー。
+* **パターン:** `/` と `/` の間に書いた文字を、そのまま `pattern` に渡す。文字列リテラルと違い `\` を重ねて書かない（`\d`）。パターンの中の `/` は `\/` と書く（`[…]` の中ではそのまま書ける）。構文は `VBScript.RegExp` のもの（後読み `(?<=…)`・名前付きグループなどは使えない）。リテラルは 1 行に書く。
+* **`/` の読み方:** 式が始まる位置の `/`（文の先頭、演算子・`(`・`[`・`,`・`=`・`:`・`return` などの後、`for (const m of` の後）が正規表現リテラルを始める。値の後の `/`（名前・リテラル・`)`・`]`・`}` の後）は除算。同じ行に閉じる `/` が無いときも除算として読む。`}` の直後に正規表現リテラルで文を始めるときは、括弧で囲む。
+* **半角と全角を区別しない（`w`）:** `VBScript.RegExp` にこの機能は無いので、コンパイル時にパターンを書き換えて、文字がもう一方の幅の文字にも一致するようにする。フラグとしてはオブジェクトに残らない（後から `pattern` を代入したパターンには効かない）。
+  * **対象の文字:** 英数字と記号（`!`〜`~` と `！`〜`～`）、空白（半角の空白と全角の空白）、`¥` と `￥`、カタカナと句読点（`ｱ` と `ア`、`｡｢｣､･ｰ` と `。「」、・ー`）。濁点・半濁点の付いたカタカナは、半角の 2 文字と全角の 1 文字が一致する（`ｶﾞ` と `ガ`）。ひらがな・漢字はそのまま。
+  * **文字:** `a` は `[aａ]`、`ガ`・`ｶﾞ` は `(?:ガ|ｶﾞ)` になる。濁点・半濁点が付きうるカタカナは、半角の文字の後に濁点が続かないことも確かめる（`カ` は `(?:カ|ｶ(?!ﾞ))`。`ｶﾞ` は `ガ` であって `カ` ではない）。`\.` のように `\` を付けた記号と、全角で書いた記号（`．`）も同じ（`[.．]`）。
+  * **`\d`・`\w`・`\s`:** 全角の数字（`[0-9０-９]`）、全角の英数字と `＿`、全角の空白にも一致する。`\D`・`\W`・`\S` はその否定。
+  * **文字クラス `[…]`:** それぞれの文字と範囲に、もう一方の幅を加える（`[a-z]` は `[a-zａ-ｚ]`、`[^0-9]` は `[^0-9０-９]`、`[ア-ン]` は半角カタカナを 1 文字ずつ加える）。濁点・半濁点が関わるカタカナを含む文字クラスは、`ｶﾞ` を 1 文字として扱えるように選択に書き換える（`[ガ]` は `(?:ｶﾞ|[ガ])`、`[カ]` は `(?:ｶ(?!ﾞ)|[カ])`、`[^ガ]` は「`ガ`・`ｶﾞ` 以外の 1 文字（`ｶﾞ` のような 2 文字の組は 1 文字と数える）」）。`VBScript.RegExp` には後読みが無いので、否定の文字クラス `[^…]` をこの形に書き換えたときは、半角の濁点・半濁点（`ﾞ`・`ﾟ`）だけには一致しない（`ｶﾞ` の濁点だけに一致しないようにするため。カタカナに続かない単独の `ﾞ` にも一致しなくなる）。また、パターンに書いた `ﾞ`・`ﾟ` そのもの（`/ﾞ/w`）は、`ｶﾞ` の濁点にも一致する。文字クラスの中の `\D`・`\W`・`\S` は書き換えない。
+  * **そのままのもの:** `\x41`・`\u0041` のようにコードで書いた文字、後方参照（`\1`）、`\b`、量指定子（`{2,3}`）、`(?:`・`(?=`・`(?!`。
+  * **`i` との組み合わせ:** 大文字と小文字の区別は `i` でなくす。`w` と一緒に書くと、英字はもう一方の大文字・小文字の全角の文字も加える（`/abc/iw` の `a` は `[aａＡ]` になり、`ＡＢＣ` にも一致する）。
+* **デバッグ実行:** `new VBScript.RegExp()` と同じオブジェクトを作る（§14.10.5）。
+* **エディタ（§16.2）:** パターンを正規表現として色分けする。
 
 ---
 
@@ -3936,7 +3965,7 @@ timeout-ms = 10000
 * Excel オブジェクトモデル（`Excel.Range`, `Excel.Worksheet` 等）と Office・VBA 標準関数の型定義を同梱する。
 * その他の COM ライブラリ（ADODB 等）は `ras typegen` でタイプライブラリから生成する。生成した型を使ったコードは既定で遅延バインディング（`Object` + `CreateObject`）で出力し、参照設定への依存を避ける（`@earlyBinding` で事前バインディングに切り替え）。
 * **Scripting Runtime と VBScript の正規表現（v0.9で追加）:** `Scripting`（`FileSystemObject`・`File`・`Folder`・`Files`・`Folders`・`TextStream`・`Dictionary`）と `VBScript`（`RegExp`・`MatchCollection`・`Match`・`SubMatches`）の型定義も同梱する。どちらも参照設定に入っていないライブラリなので、**生成する VBA は遅延バインディング**にする（変数は `Object`、参照設定は不要）。
-  * **作成:** `new Scripting.FileSystemObject()` / `new Scripting.Dictionary()` / `new VBScript.RegExp()` と書く。VBA には `CreateObject("Scripting.FileSystemObject")` などとして出力する。これ以外の型（`File`、`TextStream` など）は `new` で作れない。
+  * **作成:** `new Scripting.FileSystemObject()` / `new Scripting.Dictionary()` / `new VBScript.RegExp()` と書く。正規表現は、リテラル `/abc/i` でも作れる（§2.8）。VBA には `CreateObject("Scripting.FileSystemObject")` などとして出力する。これ以外の型（`File`、`TextStream` など）は `new` で作れない。
   * **`createObject` の型:** `createObject("Scripting.FileSystemObject")` のように、この 3 つの ProgID を文字列リテラルで書いた `createObject` は、`object` ではなくその型になる（大文字小文字は区別しない）。メンバーの補完と型チェックが効く。ProgID を変数で渡した場合や、ほかの ProgID は従来どおり `object`。
   * **列挙値:** `forReading` / `forWriting` / `forAppending`（`IOMode`）、`tristateTrue` / `tristateFalse` / `tristateUseDefault`（`Tristate`）、`windowsFolder` / `systemFolder` / `temporaryFolder`（`SpecialFolderConst`）を使える。参照設定が無いと VBA には定数が無いため、VBA には数値で出力する（`fso.openTextFile(path, forReading)` は `fso.OpenTextFile(path, 1&)`）。属性（`attributes`）と比較方法（`compareMode`）には VBA の定数（`vbReadOnly`、`vbTextCompare` など）を使う。
   * **コレクション:** `folder.files` / `folder.subFolders` / `RegExp.execute` の結果 / `Dictionary`（キー）は `for...of` と §4.4 のメソッドで列挙できる。

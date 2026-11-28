@@ -771,6 +771,115 @@ fn scripting_objects_run_without_com() {
     );
 }
 
+const REGEX_LITERALS: &str = r#"
+export function literals() {
+    const re = /(\d{4})\/(\d{1,2})/g;
+    const text = "2026/3 と 2025/12";
+    console.log(`${re.test(text)} ${re.execute(text).count} ${re.global} ${re.ignoreCase} ${typeof re}`);
+    console.log(`${/^abc/i.test("ABCdef")} ${/^abc/.test("ABCdef")} ${/^b$/m.test("a\nb")}`);
+    let n = 0;
+    for (const m of /[a-z]+/g.execute("ab cd e")) n += m.length;
+    console.log(`${n} ${10 / 4 / 5} ${!/x/.test("y")}`);
+}
+
+export function widths() {
+    const guide = /^ｶﾞｲﾄﾞ\s[a-c]+\d$/w;
+    console.log(`${guide.test("ガイド　ａb１")} ${guide.test("ｶﾞｲﾄﾞ ab1")} ${guide.test("ガイド ａB１")}`);
+    console.log(`${/^ｶﾞｲﾄﾞ\s[a-c]+\d$/iw.test("ガイド ａB１")} ${/^[a-c]+$/.test("ａ")}`);
+    console.log(/ｱ/gw.replace("アｱあ", "x") + /１\.５/w.replace("1.5 １．５", "y"));
+    console.log(/[^０-９]/gw.replace("a1ｂ２", "") + /[パ]+/w.execute("ﾊﾟパﾊ")(0).value);
+    // `ｶﾞ` is `ガ`, not `カ` and a mark.
+    console.log(`${/カ/w.test("ｶﾞ")} ${/^[カ]$/w.test("ｶ")} ${/[^ガ]/gw.replace("ガｶﾞカｶ", "")} ${/[ァ-ヶー]+/w.execute("abﾃﾞｰﾀです")(0).value}`);
+}
+
+export function shared(text: string): int {
+    const digits = /\d+/g;
+    const word = /[a-z]+/;
+    const own = /x/;
+    own.ignoreCase = true;
+    keep(word);
+    let n = 0;
+    for (const s of text.split(" ")) {
+        if (/^#/.test(s)) continue;
+        n += digits.execute(s).count + (own.test(s) ? 100 : 0);
+    }
+    return n;
+}
+
+function keep(re: VBScript.RegExp) {}
+
+export function sharedCount() {
+    console.log(shared("a1 #9 b22x X3"));
+}
+"#;
+
+#[test]
+fn regular_expression_literals_make_regexp_objects() {
+    let files = [("tools", REGEX_LITERALS)];
+    let (prog, out) = compile(&files);
+    let vba = ras_compiler::build(&prog, &ras_compiler::BuildOptions::default());
+    let file = |name: &str| {
+        &vba.files
+            .iter()
+            .find(|f| f.file_name == name)
+            .unwrap_or_else(|| panic!("{name}"))
+            .code
+    };
+    let bas = file("Tools.bas");
+    for want in [
+        "Dim re As Object",
+        "Set re = RAS_RegExp(\"(\\d{4})\\/(\\d{1,2})\", \"g\")",
+        // Used only to match: one object, made once.
+        "RAS_SharedRegExp(\"^abc\", \"i\").Test(\"ABCdef\")",
+        "RAS_SharedRegExp(\"^abc\").Test(\"ABCdef\")",
+        "For Each m In RAS_SharedRegExp(\"[a-z]+\", \"g\").Execute(\"ab cd e\")",
+        "Set digits = RAS_SharedRegExp(\"\\d+\", \"g\")",
+        "If RAS_SharedRegExp(\"^#\").Test(s) Then",
+        // Passed on or changed: an object of its own.
+        "Set word = RAS_RegExp(\"[a-z]+\")",
+        "Set own = RAS_RegExp(\"x\")",
+        // `w` is compiled into the pattern.
+        "Set guide = RAS_SharedRegExp(\"^(?:ガ|ｶﾞ)[ｲイ](?:ド|ﾄﾞ)[\\s\\u3000][a-cａ-ｃ]+[0-9０-９]$\")",
+        "RAS_SharedRegExp(\"[ｱア]\", \"g\")",
+        "RAS_SharedRegExp(\"[1１][.．][5５]\")",
+    ] {
+        assert!(bas.contains(want), "{want}\n{bas}");
+    }
+    let runtime = file("RAS_Runtime.bas");
+    for want in [
+        "Set RAS_RegExp = CreateObject(\"VBScript.RegExp\")",
+        "Private ras_regExps As Object",
+        "If Not ras_regExps.Exists(key) Then ras_regExps.Add key, RAS_RegExp(pattern, flags)",
+    ] {
+        assert!(runtime.contains(want), "{want}\n{runtime}");
+    }
+    if !has_node() {
+        return;
+    }
+    let p = Project::new("regex-literals", &files, &out);
+    let (stdout, stderr, ok) = p.run("Tools.literals", None);
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        vec!["true 2 true false RegExp", "true false true", "5 0 true"]
+    );
+    let (stdout, stderr, ok) = p.run("Tools.widths", None);
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        vec![
+            "true true false",
+            "true false",
+            "xxあy １．５",
+            "1２ﾊﾟパ",
+            "false true ガｶﾞ ﾃﾞｰﾀ"
+        ]
+    );
+    let (stdout, stderr, ok) = p.run("Tools.sharedCount", None);
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout.trim(), "203");
+}
+
 /// A function of a module named as one of VBA's would hide it for the whole project:
 /// `RAS_Runtime` calls `Left$`, and Excel then stops at a compile error (seen with Excel 2021).
 #[test]

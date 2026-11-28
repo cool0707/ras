@@ -65,6 +65,8 @@ Private ras_savCursor As Long
 Private ras_savInteractive As Boolean
 '@@ decl ras_listeners
 Private ras_listeners As Collection
+'@@ decl ras_regExps
+Private ras_regExps As Object
 '@@ proc RAS_Len
 ' Length of an array; 0 for an unallocated (erased) array instead of an error (spec 13.3).
 Public Function RAS_Len(ByRef arr As Variant) As Long
@@ -307,6 +309,24 @@ Public Function RAS_Repeat(ByVal s As String, ByVal n As Long) As String
     Else
         RAS_Repeat = Replace(Space$(n), " ", s, 1&, -1&, vbBinaryCompare)
     End If
+End Function
+'@@ proc RAS_RegExp
+' A regular expression literal: flags g (Global), i (IgnoreCase), m (Multiline).
+Public Function RAS_RegExp(ByVal pattern As String, Optional ByVal flags As String = vbNullString) As Object
+    Set RAS_RegExp = CreateObject("VBScript.RegExp")
+    RAS_RegExp.Pattern = pattern
+    RAS_RegExp.Global = InStr(1&, flags, "g", vbBinaryCompare) > 0&
+    RAS_RegExp.IgnoreCase = InStr(1&, flags, "i", vbBinaryCompare) > 0&
+    RAS_RegExp.Multiline = InStr(1&, flags, "m", vbBinaryCompare) > 0&
+End Function
+'@@ proc RAS_SharedRegExp
+' The one object of a regular expression literal that only matches: made once, with its compiled pattern.
+Public Function RAS_SharedRegExp(ByVal pattern As String, Optional ByVal flags As String = vbNullString) As Object
+    Dim key As String
+    key = flags & "/" & pattern
+    If ras_regExps Is Nothing Then Set ras_regExps = CreateObject("Scripting.Dictionary")
+    If Not ras_regExps.Exists(key) Then ras_regExps.Add key, RAS_RegExp(pattern, flags)
+    Set RAS_SharedRegExp = ras_regExps.Item(key)
 End Function
 '@@ proc RAS_PadStart
 Public Function RAS_PadStart(ByVal s As String, ByVal width As Long, ByVal ch As String) As String

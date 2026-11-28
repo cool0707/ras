@@ -32,6 +32,9 @@ pub enum SyntaxKind {
     // A template literal; the expressions in `${…}` may hold strings and templates of their own.
     #[token("`", lex_template)]
     TEMPLATE_LIT,
+    /// `/pattern/flags` (spec §2.8). Not a `logos` token: [`lex`] makes it of a `/` where an
+    /// expression starts.
+    REGEX_LIT,
 
     #[regex(r"[\p{XID_Start}_$][\p{XID_Continue}$]*")]
     IDENT,
@@ -525,8 +528,16 @@ pub fn lex(text: &str) -> Vec<Token> {
     let mut lexer = SyntaxKind::lexer(text);
     let mut out: Vec<Token> = Vec::new();
     while let Some(res) = lexer.next() {
-        let span = lexer.span();
-        let kind = res.unwrap_or(ERROR_TOKEN);
+        let mut span = lexer.span();
+        let mut kind = res.unwrap_or(ERROR_TOKEN);
+        // A `/` where an expression starts opens a regular expression literal.
+        if matches!(kind, SLASH | SLASHEQ) && regex_can_start(text, &out) {
+            if let Some(len) = regex_len(&text.as_bytes()[span.start..]) {
+                lexer.bump(len - span.len());
+                span = lexer.span();
+                kind = REGEX_LIT;
+            }
+        }
         // Merge adjacent error bytes into one token.
         if kind == ERROR_TOKEN {
             if let Some(last) = out.last_mut() {
@@ -545,9 +556,128 @@ pub fn lex(text: &str) -> Vec<Token> {
     out
 }
 
+/// Whether a `/` after the tokens `before` starts a regular expression literal (an expression
+/// starts there) rather than divides (a value ends there).
+fn regex_can_start(text: &str, before: &[Token]) -> bool {
+    let mut sig = before.iter().rev().filter(|t| !t.kind.is_trivia());
+    let Some(last) = sig.next() else {
+        return true;
+    };
+    let prev = sig.next().map(|t| t.kind);
+    // `for (const m of /\d+/g.execute(s))`: the `of` after what is declared.
+    if last.kind == IDENT
+        && &text[last.start as usize..last.end as usize] == "of"
+        && matches!(prev, Some(IDENT | R_BRACK | R_BRACE))
+    {
+        return true;
+    }
+    let last = last.kind;
+    let ends_value = |k: SyntaxKind| {
+        matches!(
+            k,
+            IDENT
+                | INT_LIT
+                | FLOAT_LIT
+                | STRING_LIT
+                | TEMPLATE_LIT
+                | REGEX_LIT
+                | R_PAREN
+                | R_BRACK
+                | R_BRACE
+                | THIS_KW
+                | SUPER_KW
+                | TRUE_KW
+                | FALSE_KW
+                | NULL_KW
+                | UNDEFINED_KW
+                | PLUS2
+                | MINUS2
+                | ERROR_TOKEN
+        )
+    };
+    if ends_value(last) {
+        return false;
+    }
+    // `x.default / 2`: a keyword as the name of a member.
+    if last.is_keyword() && matches!(prev, Some(DOT | QUESTION_DOT)) {
+        return false;
+    }
+    // `x! / 2`: the `!` of a non-null assertion.
+    if last == BANG && prev.is_some_and(ends_value) {
+        return false;
+    }
+    true
+}
+
+/// The length of the regular expression literal at the start of `bytes` (which starts with its
+/// `/`): up to the closing `/` on the same line (not one inside `[…]` or after `\`) and the
+/// flags after it. `None` when there is none.
+fn regex_len(bytes: &[u8]) -> Option<usize> {
+    let mut i = 1;
+    let mut in_class = false;
+    loop {
+        match *bytes.get(i)? {
+            b'\n' | b'\r' => return None,
+            b'\\' => {
+                if matches!(bytes.get(i + 1), None | Some(b'\n' | b'\r')) {
+                    return None;
+                }
+                i += 2;
+                continue;
+            }
+            b'[' => in_class = true,
+            b']' => in_class = false,
+            b'/' if !in_class => break,
+            _ => {}
+        }
+        i += 1;
+    }
+    i += 1;
+    while bytes
+        .get(i)
+        .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
+    {
+        i += 1;
+    }
+    Some(i)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regex_literals() {
+        // Where an expression starts: a literal, with its flags.
+        assert_eq!(
+            kinds("x = /a\\/[/]b/gi; f(/=+/, !/c/.test(s)); return /d/"),
+            vec![
+                IDENT, EQ, REGEX_LIT, SEMI, IDENT, L_PAREN, REGEX_LIT, COMMA, BANG, REGEX_LIT, DOT,
+                IDENT, L_PAREN, IDENT, R_PAREN, R_PAREN, SEMI, RETURN_KW, REGEX_LIT
+            ]
+        );
+        // Where a value ends: a division.
+        assert_eq!(
+            kinds("a / b / c; (a) / 2 / x[0] / 1; x! / y / z; o.default / 2 / 1; n /= 2 / 1"),
+            vec![
+                IDENT, SLASH, IDENT, SLASH, IDENT, SEMI, L_PAREN, IDENT, R_PAREN, SLASH, INT_LIT,
+                SLASH, IDENT, L_BRACK, INT_LIT, R_BRACK, SLASH, INT_LIT, SEMI, IDENT, BANG, SLASH,
+                IDENT, SLASH, IDENT, SEMI, IDENT, DOT, DEFAULT_KW, SLASH, INT_LIT, SLASH, INT_LIT,
+                SEMI, IDENT, SLASHEQ, INT_LIT, SLASH, INT_LIT
+            ]
+        );
+        assert_eq!(
+            kinds("for (const m of /a/g.execute(s)) of / 2 / 1"),
+            vec![
+                FOR_KW, L_PAREN, CONST_KW, IDENT, IDENT, REGEX_LIT, DOT, IDENT, L_PAREN, IDENT,
+                R_PAREN, R_PAREN, IDENT, SLASH, INT_LIT, SLASH, INT_LIT
+            ]
+        );
+        // Not closed on its line: not a literal.
+        assert_eq!(kinds("x = /a\n/"), vec![IDENT, EQ, SLASH, IDENT, SLASH]);
+        // Japanese text in the pattern.
+        assert_eq!(kinds("x = /\\あ[ア-ン]/w"), vec![IDENT, EQ, REGEX_LIT]);
+    }
 
     fn kinds(src: &str) -> Vec<SyntaxKind> {
         lex(src)
