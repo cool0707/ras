@@ -28,7 +28,7 @@ intrinsics! {
     MathAbs, MathFloor, MathCeil, MathRound, MathBankersRound, MathTrunc, MathSqrt, MathPow, MathMin, MathMax,
     MathSin, MathCos, MathTan, MathAtan, MathLog, MathExp, MathRandom, MathSign, MathPi,
     // conversion / misc globals
-    ParseInt, ParseFloat, ToStr, ConsoleLog, IsNullish, Like, LetValue, DynamicArray, IsAllocated,
+    ParseInt, ParseFloat, ToStr, ConsoleLog, ConsoleTime, ConsoleTimeLog, ConsoleTimeEnd, IsNullish, Like, LetValue, DynamicArray, IsAllocated,
     // application state (spec §10)
     FastMode, SuspendScreen, ResumeScreen, SuspendEvents, ResumeEvents, SuspendCalc, ResumeCalc,
     SuspendAlerts, ResumeAlerts, SuspendAll, ResumeAll, Status, Sleep, WaitUntil, YieldNow,
@@ -358,9 +358,14 @@ pub const BUILTIN_NAMESPACES: &[&str] = &["Math", "console", "Platform"];
 pub fn builtin_ns_member(ns: &str, name: &str) -> Option<Intr> {
     match ns {
         "Math" => math_member(name),
-        "console" => {
-            matches!(name, "log" | "debug" | "info" | "warn" | "error").then_some(Intr::ConsoleLog)
-        }
+        "console" => match name {
+            "log" | "debug" | "info" | "warn" | "error" => Some(Intr::ConsoleLog),
+            // `console.time(label)` … (spec §15.4.5)
+            "time" => Some(Intr::ConsoleTime),
+            "timeLog" => Some(Intr::ConsoleTimeLog),
+            "timeEnd" => Some(Intr::ConsoleTimeEnd),
+            _ => None,
+        },
         "Platform" => match name {
             "is64bit" => Some(Intr::PlatformIs64),
             "isVBA7" => Some(Intr::PlatformIsVba7),

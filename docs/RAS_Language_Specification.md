@@ -10,6 +10,8 @@
 > * 上下左右に行・列を足した範囲を返す `range.extend(up, down, left, right)` を追加（§9.4.1）
 > * シートの `range` を行・列の番号 4 つ（`ws.range(2, 4, 8, 9)` = D2:I8）でも呼べるようにした（§9.4.2）
 > * 範囲の右下のセルを返すプロパティ `range.lastCell` を追加（`ws.usedRange.lastCell`。§9.4.3）
+> * Range・シート・ブックの拡張メソッドを同梱のライブラリとして追加（インポートなしで使える。§3.2.4、§9.5）: 探す `find` / `findAll` / `findByHeaders`、結合セル・非表示の行と列を考えてたどる `stepOffset` / `stepResize`、最終行・最終列 `lastRow` / `lastColumn`、見出しで列を選ぶ表の読み書き `readTable` / `writeTable`、名前・正規表現でシートを返す `book.sheet`、`book.copySheet`、`workbooks.opened` / `ensureOpen`
+> * 文字列の拡張メソッド（幅 `width` / `leftWidth` / `rightWidth` / `midWidth`、`toValue`、`countMatchChars`、`longestCommonSubsequence`）、`split` の正規表現での区切り、`trim(chars)`、配列の `unique()` / `flat()`、`path` / `fs` のライブラリ、`console.time` / `timeLog` / `timeEnd` を追加（§15.4）
 > * VBA の `[A1]`・`[SUM(A1:A10)]`（`Evaluate` の省略形）に当たる `` fx`SUM(A1:A10)` `` を追加（§2.7）。数式の中は Excel の数式として色分けし、ワークシート関数を補完する
 > * 正規表現リテラル `/abc/i` を追加（`VBScript.RegExp` を作る）。フラグは `g`・`i`・`m` と、半角と全角を区別しない `w`（§2.8）
 > * ユーザーフォームのデバッグ実行（§14.10.7）と Excel での実行（§14.11.8）を追加
@@ -626,6 +628,10 @@ const last = Sheet1.lastRow();
 
 * `map` / `filter` / `forEach` / `reduce` 等の配列メソッド、文字列メソッド（`trim`, `padLeft`, `startsWith` 等）、Range 用の `toArray` / `fromArray`（§9.4）は、標準ライブラリの拡張メソッドとして定義する。ユーザー定義の拡張メソッドと同じ仕組みで解決され、§4 のループ融合はこれらに対するコンパイラ組み込みの最適化として行う。
 * 標準ライブラリの拡張メソッドは暗黙にインポートされる。ユーザー定義の同名・同シグネチャの拡張メソッドがスコープにある場合はユーザー定義が優先する（警告を出す）。
+* **同梱のライブラリ（RAS で書いたもの）:** Range・シート・ブック（§9.5）と文字列・配列（§15.4.1、§15.4.2）の拡張メソッドは、コンパイラに同梱した RAS のモジュール（`crates/ras-compiler/stdlib/ras_range.ras` などの `ras_range` / `ras_sheet` / `ras_book` / `ras_text` / `ras_array`）に書いてある。`export` された拡張メソッドは、どのモジュールでもインポートなしで使える。
+  * **優先順位:** 型のメンバー（Excel の `Range.Find` など）が最も優先で、次にモジュール自身とインポートした拡張メソッド、最後に同梱のライブラリの拡張メソッド。プロジェクトが同じ名前の拡張メソッド（`lastRow(this: Excel.Worksheet)` など）を持っていれば、警告なしにそちらを呼ぶ。
+  * **出力:** 使った関数（とそれが呼ぶ関数）だけを、ライブラリごとのモジュール（`RAS_Range`・`RAS_Sheet`・`RAS_Book`・`RAS_Text`・`RAS_Array`。`Option Private Module`）に出力する。VBA の手続き名は `RAS_` の後に名前の先頭を大文字にしたもの（`ws.findAll(…)` → `RAS_Sheet.RAS_FindAll(ws, …)`）。Excel のメンバーと同じ綴りの手続き（`Find`）を作って、VBE がプロジェクト全体の `.Find` の大文字小文字を書き換えることがないようにするため。`path` / `fs`（§15.4.3、§15.4.4）は `import` して使う同梱のライブラリで、`RAS_Path`・`RAS_Fs` に出力する。
+  * **デバッグ実行（§14.10）:** 同じ RAS のコードを JavaScript に変換して実行する。Excel のないデバッグ実行では、ブックの代役のメンバー（§14.10.8）で動く。
 
 ### 3.3 名前付き引数（v0.9で追加）
 
@@ -1428,6 +1434,94 @@ Sheet1.range("B3:D9").lastCell;                   // D9
 * **使い方の誤り:** `()` を付けて呼ぶ（`lastCell()`）と `E0382`、代入すると `E0325`。返したセルのプロパティ（`lastCell.value = 1`）には代入できる。
 * **トランスパイル仕様:** ランタイムの `RAS_LastCell(rng)`（`rng.Cells(rng.Rows.Count, rng.Columns.Count)`）を呼ぶ。範囲の式は 1 回だけ評価する。
 * **エディタ:** 補完・ホバーにプロパティとして表示する。
+
+### 9.5 Range・シート・ブックの拡張メソッド（同梱のライブラリ）（v0.9で追加）
+
+表の見出しを探す、結合セルを 1 つのセルとしてたどる、最終行を数える、見出しで列を選んで表を読み書きするといった、Excel のマクロでよく書く処理を、同梱のライブラリの拡張メソッドとして用意する（§3.2.4。インポートなしで使える）。名前と引数は xljs（`cool0707/xljs`）の同じ働きの API（`sheet.find` / `findAll`、`lastRow`、`toRowObjects` の `pick` / `untilBlank`、`book.sheet`、`book.copySheet`）に合わせている。
+
+| メンバー | 内容 |
+|---|---|
+| `ws.find(what, match?, strict?, visibleOnly?, order?): Excel.Range` | シートで一致する最初のセル（なければ `null`） |
+| `ws.findAll(…)` / `range.findAll(…): Excel.Range[]` | 一致するすべてのセル |
+| `ws.findByHeaders(column, row, strict?, visibleOnly?)` / `range.findByHeaders(…)` | 列の見出しと行の見出しが交わるセル |
+| `range.stepOffset(rows?, columns?, visibleOnly = true)` | 結合セルを 1 つと数え、非表示の行・列を飛ばして動いたセル |
+| `range.stepResize(rows = 1, columns = 1, visibleOnly = true, withinBorders = false)` | 同じ数え方で広げた範囲 |
+| `ws.lastRow(skipBlank?)` / `ws.lastColumn(skipBlank?)`、`range.lastRow(…)` / `range.lastColumn(…)`: `int` | 値か数式のある最後の行・列の番号（なければ 0） |
+| `cell.readTable(pick?, untilBlank?): cellValue[][]` | 見出しの行の左上のセルから始まる表のデータ |
+| `cell.writeTable(values, pick?)` | 表の見出しの下に書き込む |
+| `book.sheet(name)` / `book.copySheet(sheet, name?, before?, after?)` | 名前・正規表現でシートを返す / シートをコピーする |
+| `workbooks.opened(path)` / `workbooks.ensureOpen(path, readOnly?, updateLinks?)` | 開いているブック / 開いていなければ開く |
+
+#### 9.5.1 探す（`find` / `findAll` / `findByHeaders`）
+
+```typescript
+const name = Sheet1.find("氏名");                          // 「氏　名」（全角の空白入り）にも一致する
+const total = Sheet1.find(/^合計/);                         // 正規表現
+const codes = Sheet1.columns(1).findAll(/^A-\d+$/, visibleOnly: true);
+const april = Sheet1.findByHeaders("4月", "売上");          // 列の見出し「4月」と行の見出し「売上」が交わるセル
+```
+
+* **探すセル:** 値のあるセル（シートは使われている範囲、範囲はその中の使われている範囲）。結合セルは左上のセルとして 1 回だけ見つかる（左上以外のセルは値が空なので）。エラー値のセルは見つからない。複数の領域からなる範囲は、領域の順に探す。
+* **`what`:** 文字列はセルの文字と比べる（数値・日付のセルは、値を文字にしたもの（`"1200"`）と表示されている文字（`"1,200"`）の両方）。正規表現（`VBScript.RegExp`、§2.8）はセルの文字に当てる。数値・日付は値（`CDbl`）で、真偽値は真偽値のセルの値と比べる。
+* **`match`:** `"whole"`（既定。セル全体）か `"partial"`（セルの一部）。ほかの文字列は例外。
+* **`strict`:** `false`（既定）では、文字列を全角を半角に、大文字を小文字にし、空白（全角の空白・タブ・改行）を取り除いてから比べる（`StrConv(…, vbNarrow)`。カタカナも半角になる）。正規表現は、元の文字に当てて一致しなければ、全角を半角にした文字にも当てる。`true` ではそのまま比べる。
+* **`visibleOnly`:** `true` なら、行か列が非表示（フィルターで隠れた行を含む）のセルを除く。既定は `false`。
+* **`order`:** `"rows"`（既定。行ごとに左から）か `"columns"`（列ごとに上から）。
+* **`findByHeaders(column, row)`:** 範囲（シート）から見出し `column` を行ごとの順で、見出し `row` を列ごとの順で探し、`column` の列と `row` の行が交わるセルを返す。どちらかがなければ `null`。
+* **Range の `find`:** Excel の `Range.Find` があるため、範囲で探すのは `findAll`（最初の 1 つは `findAll(…)[0]`、または Excel の `find`）。
+
+#### 9.5.2 セルをたどる（`stepOffset` / `stepResize`）
+
+```typescript
+const value = Sheet1.find("氏名").stepOffset(0, 1).value;   // 見出しの右（結合された入力欄でも 1 つ右）
+const body = Sheet1.find("明細").stepOffset(1, 0).stepResize(5, 3);
+const box = Sheet1.range("B2").stepResize(10, 10, withinBorders: true);   // 罫線の枠の中だけ
+```
+
+* **数え方:** 結合セルは 1 つのセルとして数え（`A1:B1` が結合なら、A1 から 1 列右は C1）、行き着いたセルが結合セルなら、その左上のセルを返す。`visibleOnly`（既定 `true`）なら、非表示の行・列を数えずに飛ばす。`Offset` / `Resize` と違い、結合セル・非表示の行と列のある帳票でも、見た目のとおりに動ける。
+* **`stepOffset(rows, columns)`:** 列を先に、行を後に、1 つずつ動く。範囲が複数のセルなら、各セルを動かしたものを合わせた範囲（`Union`）。シートの外に出ると実行時エラー 1004。
+* **`stepResize(rows, columns)`:** 範囲の左上のセル（結合セルならその左上）から、右へ `columns` 個、下へ `rows` 個たどったセルを合わせた範囲。飛ばした行・列は含まない（複数の領域になる）。`withinBorders` なら、罫線の枠が続く間だけ広げる: 右のセルは、上・下の罫線が最初のセルと同じで、左の罫線が最初のセルの右の罫線と同じ間。下の行は、上の罫線が最初のセルの下の罫線と同じで、左端・右端の罫線が最初の行と同じ間（色・線の種類・太さを比べる）。
+
+#### 9.5.3 最終行・最終列（`lastRow` / `lastColumn`）
+
+```typescript
+const last = Sheet1.lastRow();                          // シートで値か数式のある最後の行
+const lastA = Sheet1.columns(1).lastRow();              // A 列の最終行
+const lastHead = Sheet1.rows(1).lastColumn();           // 1 行目の最終列
+const filled = Sheet1.columns(3).lastRow(skipBlank: true);   // 結果が "" の数式を数えない
+```
+
+* **数えるセル:** 値か数式のあるセル（`Find("*", LookIn:=xlFormulas, SearchDirection:=xlPrevious)`。結果が `""` の数式も数える）。`End(xlUp)` と違い、非表示の行・フィルターで隠れた行も数え、何もない列は 0（1 ではない）。値のある結合セルは、結合の最後の行（列）まで数える。書式だけのセルは数えない。
+* **`skipBlank`:** 値が空か空白（全角の空白も）だけのセル（結果が `""` の数式を含む）を数えない。
+* **範囲:** 範囲の中の使われている範囲で数える。シートの `lastRow()` は `usedRange.lastRow()`。
+
+#### 9.5.4 表の読み書き（`readTable` / `writeTable`）
+
+```typescript
+// 見出しの行の左上のセルから、表の列を見出しで選んで読む（2 次元配列。見出しの行は含まない）
+const rows = Sheet1.find("コード").readTable(["コード", /金額|売上/, null, 3], untilBlank: true);
+// 見出しの下に、列を見出しで選んで書く（ほかの列はそのまま）
+Sheet2.range("A1").writeTable(rows, ["コード", "金額"]);
+```
+
+* **表:** 見出しの行は、このセル（範囲なら左上のセル）から右へ、最初の空のセルの手前まで。データは見出しの下の行から、表の列の最終行（`lastRow`）まで。表がなければ 0 行の配列。
+* **`pick`:** 読む（書く）列と並び。見出しの文字列（`strict: false` の `find` と同じく、全角と半角・大文字と小文字・空白の違いを区別しない）、正規表現、表の左端からの位置（`int`。0 から）、`null`（読むときは空の列、書くときは飛ばす）。見つからない見出しは例外（メッセージに表の見出しの一覧を出す）。省くと表のすべての列。
+* **`untilBlank`:** 表の列がすべて空の行を表の終わりとし、その下（合計・注記）を読まない。
+* **`writeTable(values, pick)`:** `values` の列 `j` を `pick[j]` の列に、見出しのすぐ下から書く（列ごとに 1 回の書き込み）。`pick` を省くと、表の左端から `values` をそのまま書く（`fromArray`）。`values` は型の付いた 2 次元配列（`T[][]`）。
+
+#### 9.5.5 シートとブック（`sheet` / `copySheet` / `opened` / `ensureOpen`）
+
+```typescript
+const ws = thisWorkbook.sheet(/^\d+年\d+月$/);        // 名前が一致する最初のワークシート（なければ null）
+const next = thisWorkbook.copySheet(Sheet1, "5月");     // 元のシートのすぐ後ろにコピーして名前を付ける
+const src = workbooks.ensureOpen(path, readOnly: true); // 開いていればそのブック、なければ開く
+const book = workbooks.opened("売上.xlsx");             // 開いていなければ null
+```
+
+* **`book.sheet(name)`:** 文字列は同じ名前のワークシート。なければ、全角と半角・大文字と小文字・空白の違いを区別せずに比べて、該当が 1 つだけならそのシート。正規表現は名前（と全角を半角にした名前）に当てて、最初に一致したシート。なければ `null`。グラフシートは対象外。
+* **`book.copySheet(sheet, name, before, after)`:** `Worksheet.Copy` でコピーし、コピーしたシートを返す（`ActiveSheet` ではなく、置いた位置のシートを返す）。`before` / `after` を省くと、同じブックなら元のシートのすぐ後ろ、ほかのブックなら末尾。`name` を付けられないとき（同じ名前のシートがある、使えない文字がある）は、コピーしたシートを確認なしで削除して、そのエラーを投げる。
+* **`workbooks.opened(path)`:** 開いているブックのうち、名前（`Workbook.Name`）が `path` の最後の部分と同じもの（大文字小文字を区別しない）。Excel は同じ名前のブックを 2 つ開けないため、名前で決まる。
+* **`workbooks.ensureOpen(path, readOnly, updateLinks)`:** `opened(path)` があればそれを、なければ `workbooks.open(path, updateLinks:, readOnly:)` で開いたブックを返す（`path` が空なら例外）。
 
 ---
 
@@ -2562,7 +2656,7 @@ Excel を COM で操作できない環境でも、Excel を操作するプログ
 * **手動計算:** `Application.Calculation` を手動（`xlCalculationManual`）にすると、Excel と同じく計算を止める。セルを書き換えても数式は計算し直さず、`Calculate`（`Application` / `Workbook` / `Worksheet` / `Range`。どれも待っている数式をすべて計算する）を呼んだときと、自動に戻したときに計算する。`CalculateFull` はすべての数式を計算し直す。手動の間も、セルに入れた数式そのものは入れた時点で 1 回計算する（それを参照する数式は計算しない）。`fastMode()` / `suspendCalc()`（§10）の間も同じ。計算方法が手動で保存されているブックをプロジェクトのブックとして読み込むと、Excel がそのブックを最初に開いたときと同じく手動で始まり、その旨をデバッグ コンソールに表示する。保存するブックには計算方法を書き込み、手動のときは `CalculateBeforeSave` が `True`（既定）なら保存の前に計算する。
 * **値:** COM のときと同じ対応にする（§14.10.3）。セルの表示形式が日付なら `Value` は日付、`Value2` は数値。`Value` に文字列を入れると Excel にセルへ入力したときと同じく読み取る（`"123"` は数値、`"2026/3/4"` は日付になり表示形式 `yyyy/m/d` が付く、`"=A1*2"` は数式、先頭の `'` は文字列）。表示形式が文字列（`@`）のセルはそのまま文字列になる。日付を入れたセル、`TODAY()` や日付のセルを参照する数式（`=A1+1`）を入れたセルには、Excel と同じく日付の表示形式を付ける。セルのエラー値は `CVErr` の番号（`#N/A` は 2042）。
 * **数式:** `Formula` は動的配列の無い Excel の数式として書き込む（範囲を 1 つの値として使う箇所は暗黙の共通部分）。`Formula2` は動的配列の数式としてスピルする。複数のセルに 1 つの数式を入れると、相対参照をセルごとにずらす。`FormulaR1C1` の読み書き、`Range.Copy Destination:=` での数式の相対参照の移動にも対応する。
-* **対応するメンバー:** `Range` の `Value` / `Value2` / `Formula` / `Formula2` / `FormulaR1C1` / `Text` / `NumberFormat` / `HasFormula`、`Cells` / `Item` / `Rows` / `Columns` / `Range` / `Offset` / `Resize` / `End` / `CurrentRegion` / `EntireRow` / `EntireColumn` / `Areas` / `Address` / `Count` / `Row` / `Column`、`ClearContents` / `Clear` / `ClearFormats` / `Copy` / `Cut` / `PasteSpecial` / `Insert` / `Delete` / `FillDown` / `FillRight` / `Sort` / `RemoveDuplicates` / `AutoFilter` / `AdvancedFilter` / `SpecialCells` / `Find` / `FindNext` / `FindPrevious` / `Select` / `Activate`、`For Each`、書式（下記）。`Worksheet` の `Name` / `CodeName` / `Index` / `Visible` / `Cells` / `Range` / `Rows` / `Columns` / `UsedRange` / `Activate` / `Delete` / `Move` / `Copy`（同じブックの中）/ `Paste` / `Sort` / `AutoFilter` / `AutoFilterMode` / `FilterMode` / `ShowAllData` / `Evaluate`。`Worksheets.Add`、`Workbooks.Add` / `Open`、`Workbook.Save` / `SaveAs` / `Close`、`Names.Add`、`Application.Intersect` / `Union` / `Evaluate` / `ActiveSheet` / `ActiveCell` / `Selection` / `Calculation` / `Calculate` / `CutCopyMode`。`WorksheetFunction` はエンジンにある関数（約 490）をすべて呼べる。エラー値になる場合、`WorksheetFunction.X` はエラー 1004、`Application.X` はエラー値を返す。
+* **対応するメンバー:** `Range` の `Value` / `Value2` / `Formula` / `Formula2` / `FormulaR1C1` / `Text` / `NumberFormat` / `HasFormula`、`Cells` / `Item` / `Rows` / `Columns` / `Range` / `Offset` / `Resize` / `End` / `CurrentRegion` / `EntireRow` / `EntireColumn` / `Areas` / `Address` / `Count` / `Row` / `Column`、`ClearContents` / `Clear` / `ClearFormats` / `Copy` / `Cut` / `PasteSpecial` / `Insert` / `Delete` / `FillDown` / `FillRight` / `Sort` / `RemoveDuplicates` / `AutoFilter` / `AdvancedFilter` / `SpecialCells` / `Find`（ワイルドカード `*` / `?` / `~` も）/ `FindNext` / `FindPrevious` / `Select` / `Activate`、`For Each`、書式（下記）。`Worksheet` の `Name` / `CodeName` / `Index` / `Visible` / `Cells` / `Range` / `Rows` / `Columns` / `UsedRange` / `Activate` / `Delete` / `Move` / `Copy`（同じブックの中）/ `Paste` / `Sort` / `AutoFilter` / `AutoFilterMode` / `FilterMode` / `ShowAllData` / `Evaluate`。`Worksheets.Add`、`Workbooks.Add` / `Open`、`Workbook.Save` / `SaveAs` / `Close`、`Names.Add`、`Application.Intersect` / `Union` / `Evaluate` / `ActiveSheet` / `ActiveCell` / `Selection` / `Calculation` / `Calculate` / `CutCopyMode`。`WorksheetFunction` はエンジンにある関数（約 490）をすべて呼べる。エラー値になる場合、`WorksheetFunction.X` はエラー 1004、`Application.X` はエラー値を返す。
 * **複数の領域:** `Union`、`SpecialCells`、`Range("A1:B2,D4")` は複数の領域からなる範囲を返す。`Areas`・`Count`・`Address`・`For Each`・`EntireRow` / `EntireColumn`・`Offset` と、値・数式・書式の書き込み、`Clear`、`Delete`、`Copy`（行または列のそろった領域）は、すべての領域を対象にする。値の読み取りと `Rows` / `Columns` / `Resize` などは、Excel と同じく最初の領域だけを見る。
 * **セルの挿入・削除:** `Range.Insert` / `Range.Delete` は、行全体・列全体と、セル単位（`xlShiftDown` / `xlShiftToRight` / `xlShiftUp` / `xlShiftToLeft`。省略すると Excel と同じく範囲の形で決める）に対応する。Excel と同じく、セルと一緒に書式・結合セル・フィルター・入力規則と条件付き書式の範囲・テーブルが移動し、ブック全体の数式と名前の参照を付け替える（削除されたセルへの参照は `#REF!`）。挿入したセルは上または左のセルの書式を引き継ぐ（`CopyOrigin` が `xlFormatFromRightOrBelow` なら下または右）。Excel が拒否する操作（空でないセルをシートの外へ押し出す、配列数式・結合セル・テーブルを分断する）はエラー 1004。**変数に入れた `Range` は、Excel と違って挿入・削除に追従しない**（`rows(1).insert()` の後も、`const r = ws.range("A5")` の `r` は A5 のまま）。
 * **クリップボード:** 対応するのは、Excel の中での切り取り・コピー・貼り付けだけである（ほかのアプリケーションとの受け渡しはしない）。`Range.Copy` / `Range.Cut`（コピー先の有無とも）、`Worksheet.Paste`、`Range.PasteSpecial`（`xlPasteAll` / `xlPasteValues` / `xlPasteFormulas` / `xlPasteFormats` / `xlPasteValuesAndNumberFormats` / `xlPasteFormulasAndNumberFormats` / `xlPasteAllExceptBorders` / `xlPasteColumnWidths`、`Operation`、`SkipBlanks`、`Transpose`）、`Application.CutCopyMode`。
@@ -4097,6 +4191,65 @@ End Sub
   * RAS の `null` は `Null` ではない: `any` に入れると `Empty`、オブジェクト型では `Nothing` になる（§13.2）。`v == null` と `v ?? x` は、`Empty`・`Nothing`・`Null` のどれも値なしとして扱う（`RAS_IsNullish`）。
   * `dbNull` はオブジェクトではないので、`any` への代入は `Set` の判定（`RAS_Assign`）をせずに `v = Null` と出力する。`Null` を数値・文字列などの型の変数に入れると、VBA と同じく実行時エラー 94（Null の使い方が不正です）になる。テンプレート文字列・`+` での文字列化は空文字列（`RAS_Str`）。
 * **デバッグ実行（§14.10）:** `like` はランタイムが同じ規則で判定する。`dbNull` は `Empty`（`null`）とは別の専用の値で、`isNull(dbNull)` は `true`、`isEmpty(dbNull)` は `false`、`typeName(dbNull)` は `"Null"`、`varType(dbNull)` は `1`（`vbNull`）。`==` での比較は `false`（VBA では結果が `Null` になり、条件として偽）。Excel に接続した実行では COM に `Null`（`VT_NULL`）として渡し、ブックの代役ではセルへの代入を空のセルにする（Excel と同じ）。COM から受け取った `Null` は、これまでどおり `null`（`Empty`）として読む。
+
+### 15.4 文字列・配列・パス・ファイル・時間の計測（同梱のライブラリ）（v0.9で追加）
+
+#### 15.4.1 文字列
+
+拡張メソッド（`ras_text`。インポートなしで使える。§3.2.4）と、組み込みの `split` / `trim` の引数。
+
+| メンバー | 内容 |
+|---|---|
+| `s.width(): int` | 半角を 1、全角を 2 と数えた幅（Shift_JIS のバイト数と同じ。固定長のテキストの桁に使う） |
+| `s.leftWidth(n)` / `s.rightWidth(n)` | 先頭・末尾から幅 `n` に収まる部分（全角の文字の半分だけが収まるときは含めない） |
+| `s.midWidth(start, n = -1)` | 幅で数えた位置 `start`（0 から）から、幅 `n` に収まる部分（`n` を省くと末尾まで） |
+| `s.toValue(): any` | 内容に合う型の値: `"TRUE"` / `"FALSE"` は真偽値、数値（全角の数字・桁区切りも）は `double`、日付は `date`、それ以外は元の文字列 |
+| `s.countMatchChars(other): int` | 共通する文字の数（順序を問わず、同じ文字は両方にある数だけ） |
+| `s.longestCommonSubsequence(other): string` | 最長共通部分列 |
+| `s.split(re)` | 正規表現（`/\s*,\s*/`）に一致するところで区切る（`RAS_SplitRegExp`。`global` に関係なくすべて） |
+| `s.trim(chars)` / `trimStart(chars)` / `trimEnd(chars)` | 両端・先頭・末尾から `chars` に含まれる文字を取り除く（`RAS_TrimChars`。`"　 x 　".trim("　 ")`）。引数がなければ VBA の `Trim$` と同じく半角の空白だけ |
+
+* **幅:** 半角は ASCII の文字（`U+0000`〜`U+007E`）と半角カタカナ・句読点（`U+FF61`〜`U+FF9F`）。サロゲートペアは 2。
+* **`toValue`:** `StrConv(s, vbNarrow)` に `IsNumeric` / `IsDate` を当てて決める（日本語版 Windows の地域の設定で読む）。空の文字列は空の文字列のまま。
+
+#### 15.4.2 配列
+
+拡張メソッド（`ras_array`。インポートなしで使える）。
+
+* **`xs.unique(): T[]`:** 重複を取り除いた新しい配列（最初に現れた順。`includes` と同じく `==` で比べる）。
+* **`m.flat(): T[]`:** 2 次元配列を、行ごとに左から並べた 1 次元の配列にする（`range.toArray().flat()`）。
+
+#### 15.4.3 パス（`path`）
+
+`import * as path from "path";` で使う（`RAS_Path`）。パスの文字列だけを扱い、ファイルには触らない。区切りは `\` と `/` のどちらも受け付け、つなぐときは `\`。
+
+* **`path.join(...parts)`:** 間の区切りを 1 つにしてつなぐ（空の部分は飛ばす。`path.join("C:\\data", "2026", "売上.xlsx")`）。
+* **`path.basename(p, ext = "")` / `path.dirname(p)` / `path.extname(p)`:** 最後の部分（`ext` で終わるなら取り除く）、それを除いたフォルダー（区切りがなければ `"."`、`C:\売上.xlsx` なら `C:\`）、拡張子（`.` から。`.gitignore` は `""`）。末尾の区切りは無視する。
+* **`path.root(p)`:** ルート（`"C:\\"`、`"\\\\server\\share\\"`、`"\\"`、相対パスは `""`）。
+* **`path.sep`:** `"\\"`。
+
+#### 15.4.4 ファイルとフォルダー（`fs`）
+
+`import * as fs from "fs";` で使う（`RAS_Fs`。`Scripting.FileSystemObject` を 1 つ作って使い回す）。
+
+* **`fs.exists(p)` / `fs.isFile(p)` / `fs.isDirectory(p)`:** あるか / ファイルか / フォルダーか。
+* **`fs.list(dir, hidden = false): string[]`:** 直下のフォルダーとファイルのパス（フォルダーが先）。
+* **`fs.walk(dir, pattern = "*", directories = false, files = true, hidden = false): string[]`:** サブフォルダーも含めて、名前が `pattern` に一致するファイル（`directories` でフォルダーも）のパス。`pattern` はワイルドカード（`like` のパターン。大文字小文字を区別しない）か正規表現。
+* **隠れたもの:** `hidden` が `false`（既定）なら、隠しファイル・システムファイル（属性）、`.` で始まる名前、Office のロックファイル（`~$`）を除き、隠しフォルダーの中も探さない。
+* フォルダーがなければ `list` / `walk` は空の配列。
+
+#### 15.4.5 時間の計測（`console.time` / `timeLog` / `timeEnd`）
+
+```typescript
+console.time("集計");
+// …
+console.timeLog("集計");     // 集計: 125.0ms（続けて計る）
+console.timeEnd("集計");     // 集計: 310.0ms（終わる）
+```
+
+* ラベルを省くと `"default"`。`console.time` から経った時間を「ラベル: 12.3ms」の形でイミディエイト ウィンドウ（`Debug.Print`。デバッグ実行ではデバッグ コンソール）に書く。`timeEnd` はそのラベルを終わらせる。始めていないラベルは「Timer 'ラベル' does not exist」。
+* VBA はランタイムの `RAS_ConsoleTime` / `RAS_ConsoleTimeLog`（`Timer` で計る。分解能は数ミリ秒。0 時をまたいでも計れる）。
+
 
 ---
 

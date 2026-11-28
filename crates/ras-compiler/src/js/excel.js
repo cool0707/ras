@@ -1023,8 +1023,24 @@ module.exports = function createExcel(rt, addon, options) {
             const area = this.$at(r1, c1, r2, c2);
             const grid = area.$get(s.lookIn === XL.values ? "Text" : "Formula");
             const want = s.matchCase ? rt.cstr(s.what) : rt.cstr(s.what).toLowerCase();
+            // Excel's wildcards: `*` any characters, `?` one character, `~` before them the
+            // character itself. They never match an empty cell.
+            const wild = /[*?]/.test(want.replace(/~./g, ""));
+            let pattern = null;
+            if (wild) {
+                let body = "";
+                for (let i = 0; i < want.length; i++) {
+                    const ch = want[i];
+                    if (ch === "~" && i + 1 < want.length) body += want[++i].replace(/[\\^$.*+?()[\]{}|\/]/g, "\\$&");
+                    else if (ch === "*") body += "[\\s\\S]*";
+                    else if (ch === "?") body += "[\\s\\S]";
+                    else body += ch.replace(/[\\^$.*+?()[\]{}|\/]/g, "\\$&");
+                }
+                pattern = new RegExp(s.lookAt === XL.whole ? `^${body}$` : body);
+            }
             const hit = (text) => {
                 const t = s.matchCase ? String(text) : String(text).toLowerCase();
+                if (pattern) return t !== "" && pattern.test(t);
                 return s.lookAt === XL.whole ? t === want : want !== "" && t.includes(want);
             };
             // The cells in search order; the search starts after `after` (the first cell by default) and wraps.

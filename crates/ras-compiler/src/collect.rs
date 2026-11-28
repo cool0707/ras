@@ -145,6 +145,20 @@ pub fn collect(inputs: Vec<SourceInput>, config: Config) -> Program {
     for m in 0..c.prog.modules.len() {
         c.resolve_imports(m);
     }
+    // The extension methods of the bundled libraries (spec §3.2.4).
+    for m in 0..c.prog.modules.len() {
+        let md = &c.prog.modules[m];
+        if md.kind != ModuleKind::Std || !bundled_lib(&md.key).is_some_and(|l| l.2) {
+            continue;
+        }
+        let mut exts: Vec<FnId> = md
+            .fns
+            .iter()
+            .copied()
+            .filter(|&f| c.prog.fns[f].is_extension && c.prog.fns[f].exported)
+            .collect();
+        c.prog.bundled_ext.append(&mut exts);
+    }
     // The API of tests, where the module does not declare or import the name itself.
     for m in 0..c.prog.modules.len() {
         if c.prog.modules[m].is_test() {
@@ -316,6 +330,11 @@ impl Collector {
             }
             None if input.kind == ModuleKind::Std && input.key == DIALOG_MODULE => {
                 "RAS_Dialogs".to_string()
+            }
+            None if input.kind == ModuleKind::Std && bundled_lib(&input.key).is_some() => {
+                bundled_lib(&input.key)
+                    .map(|l| l.1.to_string())
+                    .unwrap_or_default()
             }
             None if input.kind == ModuleKind::Std
                 && COMPOSITES.iter().any(|c| c.module == input.key) =>
@@ -1154,6 +1173,19 @@ impl Collector {
         let id = self.prog.fns.len();
         let (name, host_name) = match kind {
             FnKind::Host { class } => self.host_names(m, &decl.name.text, class.is_none()),
+            // A function of a bundled library: `RAS_FindAll` (BUNDLED_LIBS).
+            FnKind::Free
+                if self.prog.modules[m].kind == ModuleKind::Std
+                    && bundled_lib(&self.prog.modules[m].key).is_some() =>
+            {
+                let n = &decl.name.text;
+                let mut cs = n.chars();
+                let up: String = cs
+                    .next()
+                    .map(|c| c.to_uppercase().chain(cs).collect())
+                    .unwrap_or_default();
+                (n.clone(), Some(format!("RAS_{up}")))
+            }
             _ => (decl.name.text.clone(), None),
         };
         self.prog.fns.push(FnDef {
@@ -2948,6 +2980,25 @@ pub fn struct_map_class(prog: &Program) -> Option<ClassId> {
 }
 
 pub const STRUCT_MAP_MODULE: &str = "ras_collections";
+
+/// The bundled libraries written in RAS whose functions are emitted as `RAS_<Name>` (the name a
+/// project would not use, and no member of Excel that VBA would re-case): key → VBA module.
+/// `implicit`: their exported extension methods are in scope in every module (spec §3.2.4);
+/// the others are imported by key (`import * as path from "path"`).
+pub const BUNDLED_LIBS: &[(&str, &str, bool)] = &[
+    ("ras_book", "RAS_Book", true),
+    ("ras_sheet", "RAS_Sheet", true),
+    ("ras_range", "RAS_Range", true),
+    ("ras_text", "RAS_Text", true),
+    ("ras_array", "RAS_Array", true),
+    ("path", "RAS_Path", false),
+    ("fs", "RAS_Fs", false),
+];
+
+/// The VBA module of a bundled library, by key.
+pub fn bundled_lib(key: &str) -> Option<&'static (&'static str, &'static str, bool)> {
+    BUNDLED_LIBS.iter().find(|l| l.0 == key)
+}
 
 /// The bundled form validation library (spec §14.11.12): `import { z, FormValidator } from "validation"`.
 pub const VALIDATION_MODULE: &str = "validation";

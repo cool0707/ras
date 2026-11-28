@@ -2053,3 +2053,95 @@ fn spec_3_5_accessors() {
         vec!["E0325"]
     );
 }
+
+#[test]
+fn spec_9_5_bundled_extension_methods() {
+    let src = r#"
+export function f(ws: Excel.Worksheet): int {
+    const hits = ws.findAll(/^合計/, visibleOnly: true);
+    const c = ws.range("A1").stepOffset(0, 1);
+    thisWorkbook.sheet("売上");
+    return hits.length + ws.columns(1).lastRow(skipBlank: true) + c.row;
+}
+"#;
+    let (_, out) = compile(&[("m", src)]);
+    let m = code(&out, "M");
+    assert_contains(
+        &m,
+        "hits = RAS_Sheet.RAS_FindAll(ws, RAS_RegExp(\"^合計\"), \"whole\", False, True, \"rows\")\n",
+    );
+    assert_contains(
+        &m,
+        "Set c = RAS_Range.RAS_StepOffset(ws.Range(\"A1\"), 0&, 1&, True)\n",
+    );
+    assert_contains(&m, "RAS_Book.RAS_Sheet ThisWorkbook, \"売上\"\n");
+    assert_contains(&m, "RAS_Range.RAS_LastRow(ws.Columns(1&), True)");
+    // Only what is used is emitted, into private modules of their own.
+    let range = code(&out, "RAS_Range");
+    assert_contains(&range, "Option Private Module\n");
+    assert_contains(&range, "Public Function RAS_Search(");
+    assert!(!range.contains("RAS_ReadTable"), "{range}");
+    assert!(!out.files.iter().any(|f| f.name == "RAS_Text"));
+
+    // The project's own extension method of the same name comes first, without a warning.
+    let own = r#"
+export function lastRow(this: Excel.Worksheet, col: int = 1): int {
+    return this.cells(this.rows.count, col).end(xlUp).row;
+}
+export function g(): int {
+    return Sheet1.lastRow();
+}
+"#;
+    let (prog, out) = compile(&[("m", own)]);
+    assert_contains(&code(&out, "M"), "g = lastRow(Sheet1, 1&)\n");
+    assert!(!out.files.iter().any(|f| f.name == "RAS_Sheet"));
+    assert!(
+        !prog
+            .diagnostics
+            .iter()
+            .any(|d| d.severity <= Severity::Warning),
+        "{:?}",
+        prog.diagnostics
+    );
+    // A local of a project named like a function of a library keeps its name.
+    let local =
+        "export function h(): string { const fso = 1; return `${fso}` + \"x\".trim(\"x\"); }\n";
+    let (_, out) = compile(&[("m", local)]);
+    let m = code(&out, "M");
+    assert_contains(&m, "Dim fso As Long\n");
+    assert_contains(&m, "RAS_TrimChars(\"x\", \"x\", 3&)");
+}
+
+#[test]
+fn spec_15_4_string_helpers_and_console_time() {
+    let src = r#"
+import * as path from "path";
+export function f(s: string): string {
+    console.time("load");
+    const parts = s.split(/\s*,\s*/);
+    console.timeEnd("load");
+    console.timeLog();
+    return path.join("C:\\data", parts[0]) + s.leftWidth(10) + s.trimEnd("　 ");
+}
+"#;
+    let (_, out) = compile(&[("m", src)]);
+    let m = code(&out, "M");
+    assert_contains(&m, "RAS_ConsoleTime \"load\"\n");
+    assert_contains(
+        &m,
+        "parts = RAS_SplitRegExp(s, RAS_RegExp(\"\\s*,\\s*\"))\n",
+    );
+    assert_contains(&m, "RAS_ConsoleTimeLog \"load\", True\n");
+    assert_contains(&m, "RAS_ConsoleTimeLog \"default\", False\n");
+    assert_contains(&m, "RAS_Path.RAS_Join(");
+    assert_contains(&m, "RAS_Text.RAS_LeftWidth(s, 10&)");
+    assert_contains(&m, "RAS_TrimChars(s, \"　 \", 2&)");
+    let rt = code(&out, "RAS_Runtime");
+    assert_contains(&rt, "Public Sub RAS_ConsoleTimeLog(");
+    assert_contains(&rt, "Public Function RAS_SplitRegExp(");
+    let errs = error_codes(&[(
+        "m",
+        "function g() { console.time(1); \"a\".split(1); \"a\".trim(1, 2); }\n",
+    )]);
+    assert_eq!(errs.len(), 3, "{errs:?}");
+}

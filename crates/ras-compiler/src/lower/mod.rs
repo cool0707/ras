@@ -666,6 +666,8 @@ impl<'p> Lowerer<'p> {
                 continue;
             }
             self.global_names.insert(m.vba_name.to_lowercase());
+            let bundled =
+                m.kind == ModuleKind::Std && crate::collect::bundled_lib(&m.key).is_some();
             for &f in &m.fns {
                 // Members of bundled classes (`keys`, `values`, `size` …) are not module-level names.
                 let member = matches!(
@@ -678,9 +680,19 @@ impl<'p> Lowerer<'p> {
                 if m.kind == ModuleKind::Std && member {
                     continue;
                 }
+                // A bundled library's functions are `RAS_<Name>` in VBA.
+                if bundled {
+                    self.global_names
+                        .insert(prog.fns[f].proc_ident().to_lowercase());
+                    continue;
+                }
                 self.global_names.insert(prog.fns[f].name.to_lowercase());
             }
             for &v in &m.vars {
+                // A bundled library's variables are private to its module.
+                if bundled && !prog.vars[v].exported {
+                    continue;
+                }
                 self.global_names.insert(prog.vars[v].name.to_lowercase());
             }
             for &c in &m.classes {

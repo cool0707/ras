@@ -1,4 +1,5 @@
 import { clamp, Counter } from "src/lib";
+import * as path from "path";
 
 enum Color { Red, Green = 5, Blue }
 interface Shape { area(): double; }
@@ -205,6 +206,15 @@ export function run() {
     const en: any = null;
     console.log("dbnull", isNull(dn), isNull(en), isEmpty(dn), isEmpty(en), dn == null, en == null, typeName(dn), varType(dn), dn ?? "d", isNull(dbNull), `[${dn}]`);
     // An event of a class (spec §12.2.2): the handlers of the fields that hold the object run.
+    // The bundled extension methods of strings and arrays, and `path` (spec §15.4).
+    const nums = new Array<int>(2, 2);
+    nums[0][1] = 1;
+    nums[1][0] = 2;
+    console.log("bundled", "ｶﾅ漢字abc".width(), "漢字abc".leftWidth(3), "abc漢字".rightWidth(5), "12漢字34".midWidth(2, 4), "12漢字34".midWidth(3),
+        "１，２００".toValue(), "true".toValue(), "abc".toValue(), "東京都港区".countMatchChars("港区東京"), "ABCBDAB".longestCommonSubsequence("BDCABA"),
+        ["a", "b", "a"].unique().join(""), nums.flat().join(""), "a1b22c".split(/\d+/).join("|"), "**x*".trim("*"), "**x*".trimStart("*"), "　x ".trimEnd("　 ").length,
+        path.join("C:\\data", "2026\\", "\\売上.xlsx"), path.basename("C:\\data\\売上.xlsx", ".xlsx"), path.dirname("C:\\売上.xlsx"), path.extname("a.b.xlsx"),
+        path.root("\\\\srv\\share\\x"), path.root("C:\\x"));
     const gong = new Bell();
     const near = new Listener(gong);
     const far = new Listener(new Bell());

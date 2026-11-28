@@ -262,6 +262,33 @@ export function sums(code: string): double {
 }
 ```
 
+Range・シート・ブック・文字列・配列には、同梱のライブラリの拡張メソッドがあります（インポートなしで使えます。仕様 §9.5・§15.4）。
+
+```typescript
+import * as path from "path";
+import * as fs from "fs";
+
+export function report() {
+    const ws = Sheet1;
+    const head = ws.find("コード");                       // 一致する最初のセル（全角半角・空白の違いは無視。なければ null）
+    if (head == null) return;
+    const totals = ws.findAll(/^合計/, visibleOnly: true); // 正規表現、表示されているセルだけ
+    const price = ws.findByHeaders("単価", "A-1");          // 列の見出しと行の見出しが交わるセル
+    const next = head.stepOffset(0, 1);                    // 結合セルは 1 つ、非表示の行・列は飛ばして 1 つ右
+    const last = ws.columns(1).lastRow(skipBlank: true);   // A 列の最終行（"" の数式は数えない。何もなければ 0）
+    const rows = head.readTable(["コード", /金額|売上/], untilBlank: true);   // 見出しで列を選んで読む（cellValue[][]）
+    ws.range("H1").writeTable(rows, ["コード", "金額"]);                     // 見出しの下に、列を選んで書く
+    const copy = thisWorkbook.copySheet(Sheet1, "5月");    // コピーして名前を付ける（元のすぐ後ろ）
+    const month = thisWorkbook.sheet(/^\d+月$/);            // 名前か正規表現でシート（なければ null）
+    console.time("読み込み");
+    for (const p of fs.walk(path.join(thisWorkbook.path, "data"), "*.csv")) {
+        debug.print(path.basename(p, ".csv"), "コード".width(), "ｺｰﾄﾞ".width());   // 幅（全角 2・半角 1）: 6 4
+    }
+    console.timeEnd("読み込み");                             // 読み込み: 12.3ms
+    debug.print(totals.length, price.row, next.address, last, copy.name, month == null, "a, b ,c".split(/\s*,\s*/).length, "　x　".trim("　"));
+}
+```
+
 シートと `ThisWorkbook` のコード（イベントなど）は、`objects/` のファイルに書きます。ファイルがそのシートのモジュール全体になります。
 
 ```typescript

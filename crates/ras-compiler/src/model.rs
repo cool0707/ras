@@ -532,7 +532,9 @@ impl FnDef {
     /// the VBA library (`names::module_ident`); a member of a class hides nothing outside it.
     pub fn proc_ident(&self) -> String {
         match self.kind {
-            FnKind::Free => crate::names::module_ident(&self.name),
+            FnKind::Free => {
+                crate::names::module_ident(self.host_name.as_deref().unwrap_or(&self.name))
+            }
             // The procedure that raises the event: the event itself has the name.
             _ if self.attrs.event => format!("RAS_Raise_{}", self.name),
             _ => crate::names::member_ident(&self.name),
@@ -1191,6 +1193,9 @@ pub struct Program {
     pub repairs: Vec<crate::diag::Fix>,
     pub opt_notes: Vec<(ModuleId, OptNote)>,
     pub config: crate::config::Config,
+    /// The exported extension methods of the bundled libraries of Excel and string helpers
+    /// (spec §3.2.4): in scope in every module, after the module's own and imported ones.
+    pub bundled_ext: Vec<FnId>,
     /// Host namespace whose declarations are being resolved (unqualified type names look there first).
     #[doc(hidden)]
     pub cur_namespace: Option<String>,
@@ -1204,6 +1209,12 @@ impl ModuleData {
 }
 
 impl Program {
+    /// `VBScript.RegExp` (a regular expression literal, spec §2.8).
+    pub fn is_regexp(&self, t: &Type) -> bool {
+        matches!(t, Type::Class(c, _) if self.classes[*c].name == "RegExp"
+            && self.modules[self.classes[*c].module].kind == ModuleKind::TypeDef)
+    }
+
     /// A test file (matching `[test] include`), as opposed to a helper module.
     pub fn is_test_file(&self, m: ModuleId) -> bool {
         self.modules[m].is_test()

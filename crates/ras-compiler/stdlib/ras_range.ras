@@ -1,0 +1,516 @@
+// Range の拡張メソッド（同梱のライブラリ。インポートしなくても使える。仕様 §9.5）。
+// 使われた関数だけが VBA のモジュール RAS_Range に出力される。
+
+/** 見出しなどの比較用: 全角を半角に、大文字を小文字にし、空白（全角の空白・改行も）を取り除く。 */
+export function loose(s: string): string {
+    const t: string = strConv(s, vbNarrow);
+    return t.toLowerCase().replaceAll(" ", "").replaceAll("\t", "").replaceAll("\r", "").replaceAll("\n", "").replaceAll("　", "");
+}
+
+/** 文字が `what`（文字列か正規表現）に一致するか。 */
+export function textMatches(text: string, what: any, partial: boolean, strict: boolean): boolean {
+    if (what instanceof VBScript.RegExp) {
+        if (what.test(text)) {
+            return true;
+        }
+        return !strict && what.test(strConv(text, vbNarrow));
+    }
+    const want: string = strict ? cStr(what) : loose(cStr(what));
+    const got = strict ? text : loose(text);
+    return partial ? got.includes(want) : got == want;
+}
+
+/** セル `cell`（値 `v`）が `what` に一致するか。 */
+function cellMatches(cell: Excel.Range, v: any, what: any, partial: boolean, strict: boolean): boolean {
+    const kind = varType(what);
+    if (kind == vbString || what instanceof VBScript.RegExp) {
+        if (varType(v) == vbString) {
+            return textMatches(v, what, partial, strict);
+        }
+        // Numbers and dates: as shown ("1,200", "2026/4/1") or as the plain value ("1200").
+        if (textMatches(cStr(v), what, partial, strict)) {
+            return true;
+        }
+        return textMatches(cStr(cell.text), what, partial, strict);
+    }
+    if (kind == vbBoolean) {
+        return varType(v) == vbBoolean && v == what;
+    }
+    if (varType(v) == vbString || varType(v) == vbBoolean) {
+        return false;
+    }
+    return cDbl(v) == cDbl(what);
+}
+
+/** 行か列が非表示（フィルターで隠れた行も）のセルか。 */
+function hiddenCell(cell: Excel.Range): boolean {
+    return cell.entireRow.hidden || cell.entireColumn.hidden;
+}
+
+/** `findAll` の本体。`limit` が 0 より大きければ、その数だけ見つけたところで止める。 */
+export function search(
+    range: Excel.Range,
+    what: any,
+    match: string,
+    strict: boolean,
+    visibleOnly: boolean,
+    order: string,
+    limit: int,
+): Excel.Range[] {
+    const found: Excel.Range[] = [];
+    if (match != "whole" && match != "partial") {
+        throw new Error(`match には "whole" か "partial" を指定してください（"${match}"）`);
+    }
+    if (order != "rows" && order != "columns") {
+        throw new Error(`order には "rows" か "columns" を指定してください（"${order}"）`);
+    }
+    const partial = match == "partial";
+    const used = intersect(range, range.worksheet.usedRange);
+    if (used == null) {
+        return found;
+    }
+    for (let ai = 1; ai <= used.areas.count; ai++) {
+        const area: Excel.Range = used.areas.item(ai);
+        const values = area.toArray();
+        const rows = values.rows;
+        const cols = values.cols;
+        const outer = order == "rows" ? rows : cols;
+        const inner = order == "rows" ? cols : rows;
+        for (let i = 0; i < outer; i++) {
+            for (let j = 0; j < inner; j++) {
+                const r = order == "rows" ? i : j;
+                const c = order == "rows" ? j : i;
+                const v = values[r][c];
+                if (isError(v)) {
+                    continue;
+                }
+                if (isEmpty(v)) {
+                    continue;
+                }
+                const cell = area.cells(r + 1, c + 1);
+                if (!cellMatches(cell, v, what, partial, strict)) {
+                    continue;
+                }
+                if (visibleOnly && hiddenCell(cell)) {
+                    continue;
+                }
+                found.push(cell);
+                if (limit > 0 && found.length >= limit) {
+                    return found;
+                }
+            }
+        }
+    }
+    return found;
+}
+
+/**
+ * 範囲の中で `what` に一致するすべてのセル（なければ空の配列）。値のあるセルだけを探し、結合セルは左上のセルとして 1 回だけ見つかる。
+ *
+ * - `what` が文字列: セルの文字と比べる。既定（`strict: false`）は全角と半角・大文字と小文字・空白（改行も）の違いを区別しない。
+ *   数値・日付のセルは、表示されている文字（`"1,200"`）でも値（`"1200"`）でも一致する
+ * - `what` が正規表現（`/^合計/`）: セルの文字に当てる（`strict: false` なら、全角を半角にした文字にも当てる）
+ * - `what` が数値・日付・真偽値: セルの値と比べる
+ * - `match`: `"whole"`（既定。セル全体）か `"partial"`（セルの一部）
+ * - `visibleOnly`: 非表示の行・列（フィルターで隠れた行も）のセルを探さない
+ * - `order`: `"rows"`（既定。行ごとに左から）か `"columns"`（列ごとに上から）
+ *
+ * 例: `Sheet1.columns(1).findAll("合計")`、`ws.range("A1:F20").findAll(/^\d+月$/, visibleOnly: true)`
+ */
+export function findAll(
+    this: Excel.Range,
+    what: any,
+    match: string = "whole",
+    strict: boolean = false,
+    visibleOnly: boolean = false,
+    order: string = "rows",
+): Excel.Range[] {
+    return search(this, what, match, strict, visibleOnly, order, 0);
+}
+
+/**
+ * 列の見出し `column` の列と、行の見出し `row` の行が交わるセル（見出しのどちらかが見つからなければ `null`）。
+ * 見出しは範囲の中から `findAll` と同じ比べ方で探し、最初に見つかったものを使う。
+ *
+ * 例: `ws.usedRange.findByHeaders("4月", "売上")` → 見出し「4月」の列で、見出し「売上」の行のセル
+ */
+export function findByHeaders(
+    this: Excel.Range,
+    column: any,
+    row: any,
+    strict: boolean = false,
+    visibleOnly: boolean = false,
+): Excel.Range {
+    const c = search(this, column, "whole", strict, visibleOnly, "rows", 1);
+    if (c.length == 0) {
+        return null;
+    }
+    const r = search(this, row, "whole", strict, visibleOnly, "columns", 1);
+    if (r.length == 0) {
+        return null;
+    }
+    return this.worksheet.cells(r[0].row, c[0].column);
+}
+
+/** 1 つ隣のセル（`down` 行・`right` 列。どちらかは 0）。結合セルはその端から数え、結合セルの左上のセルを返す。 */
+function stepCell(cell: Excel.Range, down: int, right: int, visibleOnly: boolean): Excel.Range {
+    let c = cell;
+    do {
+        const area = c.mergeArea;
+        if (down > 0) {
+            c = area.cells(area.rows.count, 1).offset(1, 0);
+        } else if (down < 0) {
+            c = area.cells(1, 1).offset(-1, 0);
+        } else if (right > 0) {
+            c = area.cells(1, area.columns.count).offset(0, 1);
+        } else {
+            c = area.cells(1, 1).offset(0, -1);
+        }
+        c = c.mergeArea.cells(1, 1);
+    } while (visibleOnly && hiddenCell(c));
+    return c;
+}
+
+/** 範囲を合わせる（`acc` が `null` なら `r`）。 */
+function unionOf(acc: Excel.Range, r: Excel.Range): Excel.Range {
+    return acc == null ? r : union(acc, r);
+}
+
+/**
+ * セルを 1 つずつたどって `rows` 行下・`columns` 列右（負の数で上・左）に動いたセル。結合セルは 1 つのセルとして数え
+ * （`A1:B1` が結合なら、A1 から 1 列右は C1）、行き着いた結合セルの左上のセルを返す。
+ * `visibleOnly`（既定 `true`）なら、非表示の行・列（フィルターで隠れた行も）を数えずに飛ばす。
+ * 範囲が複数のセルなら、各セルを動かしたものを合わせた範囲。シートの外に出ると実行時エラー 1004。
+ *
+ * 例: `ws.findAll("氏名")[0].stepOffset(0, 1).value` → 見出し「氏名」の右の（結合された）セルの値
+ */
+export function stepOffset(this: Excel.Range, rows: int = 0, columns: int = 0, visibleOnly: boolean = true): Excel.Range {
+    let out: Excel.Range = null;
+    for (const cell of this.cells) {
+        let c = cell;
+        for (let i = 0; i < Math.abs(columns); i++) {
+            c = stepCell(c, 0, columns > 0 ? 1 : -1, visibleOnly);
+        }
+        for (let i = 0; i < Math.abs(rows); i++) {
+            c = stepCell(c, rows > 0 ? 1 : -1, 0, visibleOnly);
+        }
+        if (rows == 0 && columns == 0) {
+            c = c.mergeArea.cells(1, 1);
+        }
+        out = unionOf(out, c);
+    }
+    return out;
+}
+
+/** 範囲の最後の領域の、最後のセル。 */
+function lastCellOf(r: Excel.Range): Excel.Range {
+    const a: Excel.Range = r.areas.item(r.areas.count);
+    return a.cells(a.cells.count);
+}
+
+/** 罫線が同じか（色・線の種類・太さ）。 */
+function sameBorder(a: Excel.Border, b: Excel.Border): boolean {
+    return sameValue(a.color, b.color) && sameValue(a.lineStyle, b.lineStyle) && sameValue(a.weight, b.weight);
+}
+
+/** 値が同じか（`null`（VBA の Null）どうしも同じ）。 */
+function sameValue(a: any, b: any): boolean {
+    if (isNull(a) || isNull(b)) {
+        return isNull(a) && isNull(b);
+    }
+    return a == b;
+}
+
+/**
+ * 範囲の左上のセルから、セルを 1 つずつたどって `rows` 行・`columns` 列にした範囲（結合セルは 1 つのセルとして数え、その左上のセルを含める）。
+ * `visibleOnly`（既定 `true`）なら非表示の行・列を数えない（返す範囲は飛ばした行・列を含まない複数の領域になる）。
+ * `withinBorders` なら、罫線の枠が続くところまでにする（右へは上・下の罫線が同じで、左の罫線が最初のセルの右の罫線と同じ間、
+ * 下へは左・右の罫線が同じで、上の罫線が最初の行の下の罫線と同じ間）。
+ *
+ * 例: `ws.findAll("明細")[0].stepOffset(1, 0).stepResize(5, 3)` → 見出しの下の 5 行 3 列（結合セルは 1 つと数える）
+ */
+export function stepResize(
+    this: Excel.Range,
+    rows: int = 1,
+    columns: int = 1,
+    visibleOnly: boolean = true,
+    withinBorders: boolean = false,
+): Excel.Range {
+    const first = this.cells(1, 1).mergeArea.cells(1, 1);
+    let line = first;
+    let cell = first;
+    for (let i = 1; i < columns; i++) {
+        cell = stepCell(cell, 0, 1, visibleOnly);
+        if (withinBorders) {
+            const fb = first.mergeArea.borders;
+            const nb = cell.mergeArea.borders;
+            if (!sameBorder(nb.item(xlEdgeLeft), fb.item(xlEdgeRight))
+                || !sameBorder(nb.item(xlEdgeTop), fb.item(xlEdgeTop))
+                || !sameBorder(nb.item(xlEdgeBottom), fb.item(xlEdgeBottom))) {
+                break;
+            }
+        }
+        line = union(line, cell);
+    }
+    let out = line;
+    let row = line;
+    for (let i = 1; i < rows; i++) {
+        let next: Excel.Range = null;
+        for (const c of row.cells) {
+            next = unionOf(next, stepCell(c, 1, 0, visibleOnly));
+        }
+        if (withinBorders) {
+            // The row below goes on while its top border is the first row's bottom border, and
+            // its left and right borders are those of the first row.
+            const lead = next.cells(1, 1).mergeArea.borders;
+            const tail = lastCellOf(next).mergeArea.borders;
+            const head = first.mergeArea.borders;
+            const end = lastCellOf(line).mergeArea.borders;
+            if (!sameBorder(lead.item(xlEdgeTop), head.item(xlEdgeBottom))
+                || !sameBorder(lead.item(xlEdgeLeft), head.item(xlEdgeLeft))
+                || !sameBorder(tail.item(xlEdgeRight), end.item(xlEdgeRight))) {
+                break;
+            }
+        }
+        out = union(out, next);
+        row = next;
+    }
+    return out;
+}
+
+/** 値が空か、空白（全角の空白も）だけか。 */
+function blankValue(v: cellValue): boolean {
+    if (isError(v)) {
+        return false;
+    }
+    if (isEmpty(v)) {
+        return true;
+    }
+    if (varType(v) != vbString) {
+        return false;
+    }
+    const s: string = v;
+    return s.replaceAll(" ", "").replaceAll("　", "").replaceAll("\t", "").replaceAll("\r", "").replaceAll("\n", "") == "";
+}
+
+/** `lastRow` / `lastColumn` の本体: 値か数式のある最後の行（`byRows`）・列の番号。なければ 0。 */
+function lastIndex(range: Excel.Range, byRows: boolean, skipBlank: boolean): int {
+    const scope = intersect(range, range.worksheet.usedRange);
+    if (scope == null) {
+        return 0;
+    }
+    let found: Excel.Range = null;
+    if (scope.countLarge == 1) {
+        // `Find` in a single cell searches the whole sheet.
+        if (scope.formula != "") {
+            found = scope;
+        }
+    } else {
+        found = scope.find("*", after: scope.cells(1, 1), lookIn: xlFormulas, lookAt: xlPart, searchOrder: byRows ? xlByRows : xlByColumns, searchDirection: xlPrevious);
+    }
+    if (found == null) {
+        return 0;
+    }
+    const area = found.mergeArea;
+    let last = byRows ? area.row + area.rows.count - 1 : area.column + area.columns.count - 1;
+    if (!skipBlank) {
+        return last;
+    }
+    const ws = scope.worksheet;
+    const top = scope.row;
+    const left = scope.column;
+    const bottom = byRows ? last : scope.row + scope.rows.count - 1;
+    const right = byRows ? scope.column + scope.columns.count - 1 : last;
+    const values = ws.range(top, left, bottom, right).toArray();
+    while (last >= (byRows ? top : left)) {
+        let blank = true;
+        if (byRows) {
+            for (let c = 0; c < values.cols; c++) {
+                if (!blankValue(values[last - top][c])) {
+                    blank = false;
+                    break;
+                }
+            }
+        } else {
+            for (let r = 0; r < values.rows; r++) {
+                if (!blankValue(values[r][last - left])) {
+                    blank = false;
+                    break;
+                }
+            }
+        }
+        if (!blank) {
+            return last;
+        }
+        last--;
+    }
+    return 0;
+}
+
+/**
+ * 範囲の中で値か数式のある最後の行の番号（なければ 0）。`ws.columns(1).lastRow()` で A 列の最終行
+ * （VBA の `Cells(Rows.Count, 1).End(xlUp).Row` と違い、非表示の行・フィルターで隠れた行も数え、何もない列は 0）。
+ * 値のある結合セルは、結合の最後の行まで数える。`skipBlank` なら、値が空か空白だけのセル（結果が `""` の数式も）を数えない。
+ *
+ * 例: `ws.columns(3).lastRow(skipBlank: true)` → 下まで入れた `=IF(A2="","",…)` の結果が `""` の行を数えない
+ */
+export function lastRow(this: Excel.Range, skipBlank: boolean = false): int {
+    return lastIndex(this, true, skipBlank);
+}
+
+/**
+ * 範囲の中で値か数式のある最後の列の番号（なければ 0）。`ws.rows(1).lastColumn()` で 1 行目の最終列。数え方は `lastRow` と同じ。
+ */
+export function lastColumn(this: Excel.Range, skipBlank: boolean = false): int {
+    return lastIndex(this, false, skipBlank);
+}
+
+/** 見出しのセルの値（空なら `""`、エラー値は表示の文字）。 */
+function headingText(v: cellValue, cell: Excel.Range): string {
+    if (isError(v)) {
+        return cStr(cell.text);
+    }
+    if (isEmpty(v)) {
+        return "";
+    }
+    return cStr(v);
+}
+
+/** 表の見出し（左上のセル `start` から右へ、空のセルの手前まで）。 */
+function headings(start: Excel.Range): string[] {
+    const out: string[] = [];
+    const ws = start.worksheet;
+    const lastCol = ws.rows(start.row).lastColumn();
+    if (lastCol < start.column) {
+        return out;
+    }
+    const values = ws.range(start.row, start.column, start.row, lastCol).toArray();
+    for (let c = 0; c < values.cols; c++) {
+        const h = headingText(values[0][c], ws.cells(start.row, start.column + c));
+        if (h.trim() == "") {
+            break;
+        }
+        out.push(h);
+    }
+    return out;
+}
+
+/** `pick` の各項目が表の何列目（0 から。`-1` は空の列）か。 */
+function pickColumns(heads: string[], pick: any[]): int[] {
+    const out: int[] = [];
+    if (pick.length == 0) {
+        for (let i = 0; i < heads.length; i++) {
+            out.push(i);
+        }
+        return out;
+    }
+    for (const p of pick) {
+        if (isNull(p) || isEmpty(p)) {
+            out.push(-1);
+            continue;
+        }
+        const kind = varType(p);
+        if (kind != vbString && !(p instanceof VBScript.RegExp)) {
+            out.push(cLng(p));
+            continue;
+        }
+        let at = -1;
+        for (let i = 0; i < heads.length; i++) {
+            if (textMatches(heads[i], p, false, false)) {
+                at = i;
+                break;
+            }
+        }
+        if (at < 0) {
+            const label = kind == vbString ? cStr(p) : `/${p.pattern}/`;
+            throw new Error(`見出し「${label}」が見つかりません（表の見出し: ${heads.join(", ")}）`);
+        }
+        out.push(at);
+    }
+    return out;
+}
+
+/**
+ * 見出しの行の左上のセル（このセル）から始まる表のデータを、2 次元配列（見出しの行は含まない。添字は 0 から）で読む。
+ * 表の列は、このセルから右へ見出しが続くところ（最初の空のセルの手前）まで。行は見出しの下から、表の列の最終行まで。
+ *
+ * - `pick`: 読む列と並び。見出しの文字列（全角と半角・大文字と小文字・空白の違いを区別しない）、正規表現（`/金額|売上/`）、
+ *   表の左端からの位置（`int`。0 から）、`null`（空の列）。省くと表のすべての列。見つからない見出しがあると例外（見出しの一覧を出す）
+ * - `untilBlank`: 表の列がすべて空の行を表の終わりとする（下にある合計・注記を読まない）
+ *
+ * 例: `ws.findAll("コード")[0].readTable(["コード", /金額/], untilBlank: true)`
+ */
+export function readTable(this: Excel.Range, pick: any[] = [], untilBlank: boolean = false): cellValue[][] {
+    const start = this.cells(1, 1);
+    const ws = start.worksheet;
+    const heads = headings(start);
+    const cols = pickColumns(heads, pick);
+    const top = start.row + 1;
+    let bottom = 0;
+    if (heads.length > 0) {
+        bottom = ws.range(top, start.column, ws.rows.count, start.column + heads.length - 1).lastRow();
+    }
+    if (bottom < top || heads.length == 0) {
+        return new Array<cellValue>(0, cols.length);
+    }
+    const block = ws.range(top, start.column, bottom, start.column + heads.length - 1).toArray();
+    let rows = block.rows;
+    if (untilBlank) {
+        for (let r = 0; r < block.rows; r++) {
+            let blank = true;
+            for (let c = 0; c < block.cols; c++) {
+                if (!blankValue(block[r][c])) {
+                    blank = false;
+                    break;
+                }
+            }
+            if (blank) {
+                rows = r;
+                break;
+            }
+        }
+    }
+    const out = new Array<cellValue>(rows, cols.length);
+    for (let r = 0; r < rows; r++) {
+        for (let j = 0; j < cols.length; j++) {
+            const c = cols[j];
+            if (c >= 0 && c < block.cols) {
+                out[r][j] = block[r][c];
+            } else if (c >= block.cols) {
+                out[r][j] = ws.cells(top + r, start.column + c).value;
+            }
+        }
+    }
+    return out;
+}
+
+/**
+ * 見出しの行の左上のセル（このセル）から始まる表に、見出しのすぐ下から `values` を書き込む。
+ * `pick` を指定すると、`values` の列を順に `pick` の列（`readTable` と同じ指定。`null` の列は書かない）に書き、ほかの列（数式の列など）はそのまま残す。
+ * 省くと、表の左端から `values` をそのまま書く。
+ *
+ * 例: `ws.range("A1").writeTable(rows, ["日付", "金額"])`
+ */
+export function writeTable<T>(this: Excel.Range, values: T[][], pick: any[] = []): void {
+    const start = this.cells(1, 1);
+    const ws = start.worksheet;
+    const top = start.row + 1;
+    if (values.rows == 0) {
+        return;
+    }
+    if (pick.length == 0) {
+        ws.cells(top, start.column).fromArray(values);
+        return;
+    }
+    const cols = pickColumns(headings(start), pick);
+    for (let j = 0; j < cols.length && j < values.cols; j++) {
+        if (cols[j] < 0) {
+            continue;
+        }
+        const column = new Array<T>(values.rows, 1);
+        for (let r = 0; r < values.rows; r++) {
+            column[r][0] = values[r][j];
+        }
+        ws.cells(top, start.column + cols[j]).fromArray(column);
+    }
+}

@@ -803,7 +803,7 @@ fn members_of(prog: &Program, m: ModuleId, ty: &Type) -> Vec<Completion> {
         Type::Ns(NsRef::Class(c)) => class_members(prog, *c, true, &mut out),
         Type::Ns(NsRef::Builtin(ns)) => match *ns {
             "Math" => builtin(intrinsics::MATH_MEMBERS, &mut out),
-            "console" => builtin(&["log"], &mut out),
+            "console" => builtin(&["log", "time", "timeLog", "timeEnd"], &mut out),
             "Platform" => builtin(&["is64bit", "isVBA7"], &mut out),
             _ => {}
         },
@@ -814,7 +814,7 @@ fn members_of(prog: &Program, m: ModuleId, ty: &Type) -> Vec<Completion> {
     }
     // Extension methods whose receiver type matches come after the members of the type.
     if ty.is_value() && !matches!(ty, Type::Any | Type::CellValue | Type::Object | Type::Error) {
-        for &f in &prog.modules[m].ext_methods {
+        for &f in prog.modules[m].ext_methods.iter().chain(&prog.bundled_ext) {
             let d = &prog.fns[f];
             let Some(p0) = d.params.first() else { continue };
             let fits = p0.ty == *ty
