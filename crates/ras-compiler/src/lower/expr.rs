@@ -560,7 +560,16 @@ impl<'p> Lowerer<'p> {
                 if !flags.is_empty() {
                     args.push(self.str_lit(&flags));
                 }
-                call("RAS_RegExp", args)
+                // One object for every evaluation when nothing can change it (spec §2.8).
+                let shared = self.info().shared_regex.contains(&e.id);
+                call(
+                    if shared {
+                        "RAS_SharedRegExp"
+                    } else {
+                        "RAS_RegExp"
+                    },
+                    args,
+                )
             }
             ExprKind::Template(parts) => {
                 let mut acc: Option<VExpr> = None;

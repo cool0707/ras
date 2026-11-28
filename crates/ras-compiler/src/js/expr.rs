@@ -260,7 +260,12 @@ impl<'p> Gen<'p> {
             },
             ExprKind::Str(s) => js_str(s),
             ExprKind::Regex(re) => format!(
-                "$rt.regExp({}, {})",
+                "$rt.{}({}, {})",
+                if self.info().shared_regex.contains(&e.id) {
+                    "sharedRegExp"
+                } else {
+                    "regExp"
+                },
                 js_str(&crate::regex::pattern_of(re)),
                 js_str(&re.object_flags())
             ),

@@ -881,6 +881,9 @@ pub struct TypeInfo {
     pub decl_globals: HashMap<u32, VarId>,
     /// Unqualified `Cells` / `Range` calls inside `ws.Range(...)` that get the receiver prepended (spec §13.4).
     pub auto_qualified: std::collections::HashSet<ExprId>,
+    /// Regular expression literals whose object nothing can change (spec §2.8): one object is
+    /// made for each and used again.
+    pub shared_regex: std::collections::HashSet<ExprId>,
     /// Calls with named arguments (spec §3.3) → their arguments in parameter order. A skipped
     /// parameter is an `undefined` expression; the values keep their ids.
     pub positional_args: HashMap<ExprId, Rc<[ast::Expr]>>,

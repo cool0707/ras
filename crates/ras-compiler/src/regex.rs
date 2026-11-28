@@ -105,14 +105,34 @@ fn wide_other_case(c: char) -> Option<char> {
     })
 }
 
+/// What must not follow half-width `base` for it to be a character of its own: the marks it
+/// makes another character with (`ｶ` + `ﾞ` is `ガ`, not `カ`).
+fn alone(base: char) -> &'static str {
+    if compose(base, SEMI_VOICED_MARK).is_some() {
+        "(?![ﾞﾟ])"
+    } else if compose(base, VOICED_MARK).is_some() {
+        "(?!ﾞ)"
+    } else {
+        ""
+    }
+}
+
+fn is_half_kana(c: char) -> bool {
+    matches!(c, '\u{FF61}'..='\u{FF9F}')
+}
+
 /// `c` outside a class, matching both of its forms.
 fn push_either(out: &mut String, c: char, ignore_case: bool) {
     if let Some((base, mark)) = decompose(c) {
         out.push_str(&format!("(?:{c}|{base}{mark})"));
     } else if let Some(other) = other_width(c) {
         // The half-width form first.
-        let half = matches!(c, ' '..='~' | '¥' | '\u{FF61}'..='\u{FF9F}');
+        let half = matches!(c, ' '..='~' | '¥') || is_half_kana(c);
         let (a, b) = if half { (c, other) } else { (other, c) };
+        if !alone(a).is_empty() {
+            out.push_str(&format!("(?:{b}|{a}{})", alone(a)));
+            return;
+        }
         out.push('[');
         push_in_class(out, a);
         push_in_class(out, b);
@@ -266,8 +286,28 @@ fn member(chars: &[char], i: usize) -> (Member, usize) {
     }
 }
 
-/// The other forms of the characters `lo..=hi`, as members of a class.
-fn other_widths_of_range(lo: char, hi: char, out: &mut String) {
+/// The katakana of a class, as full-width characters (`ｶ` is `カ`, and `ガ` stands for `ｶﾞ` too).
+#[derive(Default)]
+struct Kana(Vec<char>);
+
+impl Kana {
+    /// Takes `c` when it is katakana (or its punctuation) of either width.
+    fn add(&mut self, c: char) -> bool {
+        let wide = match half_kana_to_wide(c) {
+            Some(w) => w,
+            None if wide_kana_to_half(c).is_some() || decompose(c).is_some() => c,
+            None => return false,
+        };
+        if !self.0.contains(&wide) {
+            self.0.push(wide);
+        }
+        true
+    }
+}
+
+/// The other forms of the characters `lo..=hi`: into `body` as members of a class, katakana
+/// into `kana`.
+fn other_widths_of_range(lo: char, hi: char, body: &mut String, kana: &mut Kana) {
     let shifted = |offset: i64| {
         let at = |c: char| char::from_u32((c as i64 + offset) as u32);
         at(lo).zip(at(hi))
@@ -278,38 +318,54 @@ fn other_widths_of_range(lo: char, hi: char, out: &mut String) {
         _ => None,
     };
     if let Some((a, b)) = pair {
-        push_in_class(out, a);
-        out.push('-');
-        push_in_class(out, b);
+        push_in_class(body, a);
+        body.push('-');
+        push_in_class(body, b);
         return;
     }
     // Katakana is not in the same order in its two widths: one by one.
     if (hi as u32).saturating_sub(lo as u32) > 0x200 {
         return;
     }
-    let mut seen: Vec<char> = Vec::new();
     for c in lo..=hi {
-        let others: Vec<char> = match decompose(c) {
-            Some((base, mark)) => vec![base, mark],
-            None => other_width(c).into_iter().collect(),
-        };
-        for o in others {
-            if !seen.contains(&o) && !(lo..=hi).contains(&o) {
-                seen.push(o);
-                push_in_class(out, o);
-            }
+        if kana.add(c) {
+            continue;
+        }
+        if let Some(o) = other_width(c).filter(|o| !(lo..=hi).contains(o)) {
+            push_in_class(body, o);
         }
     }
 }
 
+/// One character as the classes count them: `ｶﾞ` is one. A half-width mark is not one by
+/// itself: there is no looking behind in `VBScript.RegExp` to tell the `ﾞ` of `ｶﾞ` from a
+/// stray one, and a negated class must not match half of a character it excludes.
+const ONE_CHARACTER: &str = "(?:[ｳｶ-ﾄﾊ-ﾎﾜｦ]ﾞ|[ﾊ-ﾎ]ﾟ|[^ﾞﾟ])";
+
+/// `[…]` around `members`, or the member itself when it is one katakana.
+fn bracket(members: &str) -> String {
+    let mut chars = members.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if is_half_kana(c) => members.to_string(),
+        _ => format!("[{members}]"),
+    }
+}
+
 /// The class that starts at `chars[start]` (its `[`), widened. Returns the index after it.
+///
+/// A class of other characters stays a class (`[a-z]` → `[a-zａ-ｚ]`). Katakana needs more,
+/// as `ｶﾞ` is two characters: `[ガ]` is `(?:ｶﾞ|[ガ])`, and the `ｶ` of `[カ]` does not match
+/// the one of `ｶﾞ` (`(?:ｶ(?!ﾞ)|[カ])`).
 fn class(chars: &[char], start: usize, ignore_case: bool, out: &mut String) -> usize {
-    out.push('[');
     let mut i = start + 1;
-    if chars.get(i) == Some(&'^') {
-        out.push('^');
+    let negated = chars.get(i) == Some(&'^');
+    if negated {
         i += 1;
     }
+    let mut body = String::new();
+    let mut kana = Kana::default();
+    // The ranges written out in `body`.
+    let mut ranges: Vec<(char, char)> = Vec::new();
     while i < chars.len() && chars[i] != ']' {
         let (lo, next) = member(chars, i);
         i = next;
@@ -317,46 +373,98 @@ fn class(chars: &[char], start: usize, ignore_case: bool, out: &mut String) -> u
         if chars.get(i) == Some(&'-') && chars.get(i + 1).is_some_and(|c| *c != ']') {
             let (hi, next) = member(chars, i + 1);
             i = next;
-            out.push_str(&lo.text);
-            out.push('-');
-            out.push_str(&hi.text);
-            if let (Some(a), Some(b)) = (lo.literal, hi.literal) {
-                if a <= b {
-                    other_widths_of_range(a, b, out);
+            match (lo.literal, hi.literal) {
+                (Some(a), Some(b)) if a <= b && is_half_kana(a) && is_half_kana(b) => {
+                    for c in a..=b {
+                        kana.add(c);
+                    }
+                }
+                (Some(a), Some(b)) if a <= b => {
+                    body.push_str(&format!("{}-{}", lo.text, hi.text));
+                    ranges.push((a, b));
+                    other_widths_of_range(a, b, &mut body, &mut kana);
                     // `a-c` with `i`: `Ａ-Ｃ` too.
                     let cased = wide_other_case(a).zip(wide_other_case(b));
                     if let Some((x, y)) = cased.filter(|(x, y)| ignore_case && x <= y) {
-                        out.push_str(&format!("{x}-{y}"));
+                        body.push_str(&format!("{x}-{y}"));
                     }
                 }
+                _ => body.push_str(&format!("{}-{}", lo.text, hi.text)),
             }
             continue;
         }
-        out.push_str(&lo.text);
         match (lo.text.as_str(), lo.literal) {
-            (_, Some(c)) => match decompose(c) {
-                Some((base, mark)) => {
-                    push_in_class(out, base);
-                    push_in_class(out, mark);
-                }
-                None => {
+            (_, Some(c)) => {
+                if !kana.add(c) {
+                    body.push_str(&lo.text);
                     if let Some(o) = other_width(c) {
-                        push_in_class(out, o);
+                        push_in_class(&mut body, o);
                     }
                     if let Some(o) = wide_other_case(c).filter(|_| ignore_case) {
-                        out.push(o);
+                        body.push(o);
                     }
                 }
-            },
-            ("\\d", _) => out.push_str(WIDE_DIGITS),
-            ("\\w", _) => out.push_str(WIDE_WORD),
-            ("\\s", _) => out.push_str("\\u3000"),
-            _ => {}
+            }
+            ("\\d", _) => body.push_str(&format!("\\d{WIDE_DIGITS}")),
+            ("\\w", _) => body.push_str(&format!("\\w{WIDE_WORD}")),
+            ("\\s", _) => body.push_str("\\s\\u3000"),
+            _ => body.push_str(&lo.text),
         }
     }
-    if i < chars.len() {
-        out.push(']');
-        i += 1;
+    if i >= chars.len() {
+        // Not closed: as it is, for the engine to report.
+        out.extend(&chars[start..]);
+        return chars.len();
+    }
+    i += 1;
+
+    // Katakana: the characters that match by themselves, the half-width letters that must
+    // not be followed by a mark, and the letters that take the mark `ﾞ` / `ﾟ`.
+    let mut singles = body;
+    let (mut voiceable, mut both, mut voiced, mut semi) =
+        (String::new(), String::new(), String::new(), String::new());
+    for &wide in &kana.0 {
+        if !ranges.iter().any(|(a, b)| (*a..=*b).contains(&wide)) {
+            singles.push(wide);
+        }
+        match decompose(wide) {
+            Some((base, VOICED_MARK)) => voiced.push(base),
+            Some((base, _)) => semi.push(base),
+            None => {
+                let Some(half) = wide_kana_to_half(wide) else {
+                    continue;
+                };
+                match alone(half) {
+                    "" => singles.push(half),
+                    "(?!ﾞ)" => voiceable.push(half),
+                    _ => both.push(half),
+                }
+            }
+        }
+    }
+    if voiceable.is_empty() && both.is_empty() && voiced.is_empty() && semi.is_empty() {
+        out.push_str(&format!("[{}{singles}]", if negated { "^" } else { "" }));
+        return i;
+    }
+    let mut alternatives: Vec<String> = Vec::new();
+    for (bases, after) in [
+        (&voiced, "ﾞ"),
+        (&semi, "ﾟ"),
+        (&voiceable, "(?!ﾞ)"),
+        (&both, "(?![ﾞﾟ])"),
+    ] {
+        if !bases.is_empty() {
+            alternatives.push(format!("{}{after}", bracket(bases)));
+        }
+    }
+    if !singles.is_empty() {
+        alternatives.push(format!("[{singles}]"));
+    }
+    let any = alternatives.join("|");
+    if negated {
+        out.push_str(&format!("(?:(?!{any}){ONE_CHARACTER})"));
+    } else {
+        out.push_str(&format!("(?:{any})"));
     }
     i
 }
@@ -388,13 +496,34 @@ mod tests {
 
     #[test]
     fn katakana() {
-        assert_eq!(fold_width("ｱカ"), "[ｱア][ｶカ]");
+        assert_eq!(fold_width("ｱア"), "[ｱア][ｱア]");
+        // `ｶ` alone is `カ`; with its mark it is `ガ`.
+        assert_eq!(fold_width("カｶ"), "(?:カ|ｶ(?!ﾞ))(?:カ|ｶ(?!ﾞ))");
+        assert_eq!(fold_width("ハ"), "(?:ハ|ﾊ(?![ﾞﾟ]))");
         assert_eq!(fold_width("ガ"), "(?:ガ|ｶﾞ)");
         assert_eq!(fold_width("ｶﾞﾊﾟ"), "(?:ガ|ｶﾞ)(?:パ|ﾊﾟ)");
         assert_eq!(fold_width("ヴｳﾞ"), "(?:ヴ|ｳﾞ)(?:ヴ|ｳﾞ)");
         // A mark that makes no letter stays a character of its own.
         assert_eq!(fold_width("ｱﾞ"), "[ｱア][ﾞ゛]");
         assert_eq!(fold_width("ー。"), "[ｰー][｡。]");
+    }
+
+    #[test]
+    fn katakana_in_classes() {
+        assert_eq!(fold_width("[ｱア・]"), "[アｱ・･]");
+        assert_eq!(fold_width("[ｱ-ｲ]x"), "[アｱイｲ][xｘ]");
+        // (ィ is between ア and イ.)
+        assert_eq!(fold_width("[ア-イ]"), "[ア-イｱｨｲ]");
+        assert_eq!(fold_width("[ｱ-ｳ]"), "(?:ｳ(?!ﾞ)|[アｱイｲウ])");
+        assert_eq!(fold_width("[ガｱ]"), "(?:ｶﾞ|[ガアｱ])");
+        assert_eq!(fold_width("[カa]"), "(?:ｶ(?!ﾞ)|[aａカ])");
+        assert_eq!(fold_width("[ハパ]"), "(?:ﾊﾟ|ﾊ(?![ﾞﾟ])|[ハパ])");
+        assert_eq!(fold_width("[カ-ギ]"), "(?:[ｶｷ]ﾞ|[ｶｷ](?!ﾞ)|[カ-ギ])");
+        assert_eq!(
+            fold_width("[^ガ]"),
+            "(?:(?!ｶﾞ|[ガ])(?:[ｳｶ-ﾄﾊ-ﾎﾜｦ]ﾞ|[ﾊ-ﾎ]ﾟ|[^ﾞﾟ]))"
+        );
+        assert_eq!(fold_width("[^ｱ]"), "[^アｱ]");
     }
 
     #[test]
@@ -432,13 +561,8 @@ mod tests {
             "[\\d０-９\\wＡ-Ｚａ-ｚ０-９＿\\s\\u3000_＿-－]"
         );
         assert_eq!(fold_width("[\\].]"), "[\\]］.．]");
-        assert_eq!(fold_width("[ガｱ]"), "[ガｶﾞｱア]");
-        // (ィ and ゥ are between ア and ウ.)
-        assert_eq!(fold_width("[ア-ウ]"), "[ア-ウｱｨｲｩｳ]");
-        assert_eq!(fold_width("[ｱ-ｳ]x"), "[ｱ-ｳアイウ][xｘ]");
-        assert_eq!(fold_width("[カ-ギ]"), "[カ-ギｶﾞｷ]");
         assert_eq!(fold_width("[\\x41-\\x5A]"), "[\\x41-\\x5A]");
         // Not closed: left as it is for the engine to report.
-        assert_eq!(fold_width("[ab"), "[aａbｂ");
+        assert_eq!(fold_width("[ab"), "[ab");
     }
 }
