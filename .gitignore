@@ -8,3 +8,4 @@ editors/vscode/*.vsix
 editors/vscode/bin
 /examples/*/build
 /tools/*/out
+/_site

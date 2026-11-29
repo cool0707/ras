@@ -1,0 +1,58 @@
+---
+title: テスト
+description: test/*.test.ras に vitest と同じ形で書くテストと、ras test のオプション。ブックの巻き戻し、ダイアログの置き換え。
+---
+
+テストは `test/` の `*.test.ras` に、vitest と同じ形で書きます。テストのファイルとヘルパー（`test/` の `.ras`）はブックには入りません。`ras test` は Excel を起動せず、[Excel 互換レイヤー](run.md#excel-互換レイヤー) で実行します。使える関数とマッチャは [テストの API](../api/test.md) にあります。
+
+```typescript
+// test/report.test.ras
+import { rebuildReport } from "src/report";
+
+describe("rebuildReport", () => {
+    beforeEach(() => useWorkbook("test/fixtures/sales.xlsx"));
+
+    test("D 列に数量の 2 倍を書く", () => {
+        rebuildReport();
+        expect(Sheet1.cells(2, 4).value).toBe(6);
+        expect(Sheet1.range("D2:D4").value).toEqual([[6], [10], [4]]);
+    });
+
+    test("確認で「いいえ」を選ぶと何もしない", () => {
+        const box = mockMsgBox(() => vbNo);
+        expect(msgBox("続けますか？", vbYesNo)).toBe(vbNo);
+        expect(box.calls.length).toBe(1);
+    });
+});
+```
+
+```typescript
+// src/report.ras
+export function rebuildReport() {
+    for (let r = 2; r <= 4; r++) {
+        const qty = Sheet1.cells(r, 2).value;
+        if (isError(qty)) continue;
+        Sheet1.cells(r, 4).value = qty as int * 2;
+    }
+}
+```
+
+## ras test
+
+```sh
+ras test                          # すべてのテストを実行
+ras test test/report.test.ras     # ファイル（またはフォルダー）を指定
+ras test -t "rebuildReport"       # 名前（describe > test）に含まれる文字列で絞る
+ras test --list                   # 実行せずに一覧を出す
+ras test --reporter json          # 結果を JSON Lines で出力（junit で JUnit XML）
+ras test --watch                  # 変更を監視して、影響するテストファイルを実行し直す
+ras test --ci                     # test.only と、置き換えていないダイアログをエラーにする
+```
+
+- ブックの状態はテストごとに、そのテストを囲む `beforeAll` を実行し終えた時点に戻ります。失敗したテストのブックは `build/test/workbooks/<テストファイル名>/` に保存します。
+- `describe` / `test` の名前は文字列リテラルで書きます。
+- 終了コードは、すべて成功なら 0、失敗があれば 1、コンパイル エラーなどで実行できなければ 2 です。`ras check` はテストのファイルも検査します。
+
+## テストの生成
+
+VS Code とプレイグラウンドでは、`src/` の `export` された関数の上の「テストを生成」で、その関数を呼んで戻り値を確かめるテストの雛形を `test/<モジュール>.test.ras` に追加できます。引数と期待値は型に合った仮の値になっているので、確かめたい値に書き換えます。
