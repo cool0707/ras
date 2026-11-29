@@ -58,6 +58,8 @@ struct FnCtx {
     /// Inside the arguments of `ws.Range(...)`: unqualified `Cells` / `Range` are auto-qualified.
     qualify_depth: usize,
     in_field_init: bool,
+    /// Variables the body assigns `dbNull` to (W0314).
+    db_null_names: HashSet<String>,
     /// Locals whose type is narrowed by `instanceof` / `typeof` here (innermost last).
     narrowed: Vec<(LocalId, Type)>,
     /// `x instanceof T` → the resolved `T`.
@@ -572,6 +574,41 @@ impl Checker<'_> {
         }
     }
 
+    /// W0314: `==` / `!=` where one side is, or may be, VBA's `Null` (`dbNull`). VBA's `=` with
+    /// `Null` is `Null`: false as the condition of an `if`, run-time error 94 when it is stored.
+    fn lint_db_null_comparison(&mut self, span: Span, lhs: &Expr, rhs: &Expr, a: &Type, b: &Type) {
+        // `x == null` is `RAS_IsNullish`, which takes `Null` too; a union compares with `RAS_UnionEq`.
+        if [a, b]
+            .iter()
+            .any(|t| matches!(t, Type::Null) || t.is_value_union())
+        {
+            return;
+        }
+        let what = ras_i18n::tr!(
+            "VBA の `=` / `<>` は `Null` と比べると結果も `Null` になり、`if` の条件では `==` も `!=` も偽、変数に入れたり `&&` / `||` で使ったりすると実行時エラー 94（Null の使い方が不正です）になります",
+            "VBA's `=` / `<>` with `Null` gives `Null`: as the condition of an `if`, `==` and `!=` are both false, and stored in a variable or used with `&&` / `||` it raises run-time error 94 (invalid use of Null)"
+        );
+        for e in [lhs, rhs] {
+            match &e.peel().kind {
+                ExprKind::Name(n)
+                    if n.text == "dbNull" && self.lookup_local("dbNull").is_none() =>
+                {
+                    self.warn(span, "W0314", ras_i18n::trf!("`dbNull`（VBA の `Null`）とは `==` / `!=` で比べられません。{what}。`isNull(x)` を使ってください", "`dbNull` (VBA's `Null`) cannot be compared with `==` / `!=`. {what}. Use `isNull(x)`."));
+                    return;
+                }
+                ExprKind::Name(n)
+                    if self.fx.db_null_names.contains(&n.text)
+                        && self.lookup_local(&n.text).is_some() =>
+                {
+                    let n = &n.text;
+                    self.warn(span, "W0314", ras_i18n::trf!("`{n}` には `dbNull`（VBA の `Null`）を入れています。{what}。`isNull({n})` で確かめてから比べてください", "`{n}` is assigned `dbNull` (VBA's `Null`). {what}. Check it with `isNull({n})` before comparing."));
+                    return;
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// W0313 (spec §2.6.6): a `cellValue` used where VBA raises a type mismatch (13) when it is
     /// an error value (`#N/A` ...). `what` says how it is used.
     fn warn_cell_value(&mut self, e: &Expr, t: &Type, what: &str) {
@@ -871,6 +908,7 @@ impl Checker<'_> {
                 self.coerce(d, &t, &pt);
             }
         }
+        self.fx.db_null_names = db_null_names(&body.stmts);
         self.stmts(&body.stmts);
         self.pop_scope();
         self.share_regexes(&body.stmts);
@@ -4714,6 +4752,7 @@ impl Checker<'_> {
                 let b = self.value(rhs, None);
                 if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
                     self.lint_typeof_name(lhs, rhs);
+                    self.lint_db_null_comparison(e.span, lhs, rhs, &a, &b);
                 }
                 self.binary_types(e.span, op, &a, &b, lhs, rhs)
             }
@@ -8555,3 +8594,46 @@ impl Checker<'_> {
 
 #[allow(dead_code)]
 fn _unused(_: Rc<()>) {}
+
+/// Names the statements assign `dbNull` to (`let x: any = dbNull`, `x = dbNull`), unless they
+/// also check them with `isNull(x)`.
+fn db_null_names(stmts: &[Stmt]) -> HashSet<String> {
+    let is_db_null = |e: &Expr| matches!(&e.peel().kind, ExprKind::Name(n) if n.text == "dbNull");
+    let mut out = HashSet::new();
+    let mut checked_names = HashSet::new();
+    let names = std::cell::RefCell::new(&mut out);
+    let checked = std::cell::RefCell::new(&mut checked_names);
+    crate::astutil::walk_stmts(
+        stmts,
+        &mut |s| {
+            if let StmtKind::Var(v) = &s.kind {
+                if v.init.as_ref().is_some_and(is_db_null) {
+                    names.borrow_mut().insert(v.name.text.clone());
+                }
+            }
+            true
+        },
+        &mut |e| {
+            if let ExprKind::Assign {
+                op: None,
+                target,
+                value,
+            } = &e.kind
+            {
+                if let (ExprKind::Name(n), true) = (&target.peel().kind, is_db_null(value)) {
+                    names.borrow_mut().insert(n.text.clone());
+                }
+            }
+            if let ExprKind::Call { callee, args, .. } = &e.kind {
+                if let (ExprKind::Name(f), [arg]) = (&callee.peel().kind, args.as_slice()) {
+                    if let (true, ExprKind::Name(n)) = (f.text == "isNull", &arg.peel().kind) {
+                        checked.borrow_mut().insert(n.text.clone());
+                    }
+                }
+            }
+            true
+        },
+    );
+    out.retain(|n| !checked_names.contains(n));
+    out
+}

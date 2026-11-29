@@ -325,7 +325,14 @@ impl<'p> Gen<'p> {
                 let v = self.expr(operand);
                 match op {
                     UnaryOp::Not => format!("(!{v})"),
-                    UnaryOp::Neg => format!("(-{v})"),
+                    // `-x` of the smallest integer overflows in VBA (error 6), as `x + 1` does.
+                    UnaryOp::Neg => match self.ty(e) {
+                        Type::Byte | Type::Short | Type::Int | Type::Enum(_) => {
+                            format!("$rt.i32(-{v})")
+                        }
+                        Type::Long | Type::Ptr => format!("$rt.i64(-{v})"),
+                        _ => format!("(-{v})"),
+                    },
                     UnaryOp::Plus => v,
                     UnaryOp::BitNot => format!("(~{v})"),
                     // A JavaScript number does not tell `Long` from `Double`: the static type does when
@@ -342,7 +349,7 @@ impl<'p> Gen<'p> {
             ExprKind::Binary { op, lhs, rhs } => self.binary(e, *op, lhs, rhs),
             ExprKind::Ternary { cond, then, els } => {
                 let ty = self.ty(e);
-                let c = self.expr(cond);
+                let c = self.cond(cond);
                 let t = self.coerce_store(then, &ty);
                 let f = self.coerce_store(els, &ty);
                 format!("({c} ? {t} : {f})")
@@ -878,6 +885,38 @@ impl<'p> Gen<'p> {
         }
     }
 
+    /// The condition of an `if` / `while` / `for` / `?:`. VBA's `=` / `<>` of run-time typed
+    /// values is `Null` when one of them is `Null` (`dbNull`), and `If Null` takes neither branch:
+    /// such a comparison there is false whether it is `==` or `!=` (`!(a == b)` is `a <> b`).
+    pub(crate) fn cond(&mut self, e: &Expr) -> String {
+        let (inner, negate) = match &e.peel().kind {
+            ExprKind::Unary {
+                op: UnaryOp::Not,
+                operand,
+            } => (&**operand, true),
+            _ => (e, false),
+        };
+        if let ExprKind::Binary {
+            op: op @ (BinaryOp::Eq | BinaryOp::Ne),
+            lhs,
+            rhs,
+        } = &inner.peel().kind
+        {
+            let (lt, rt) = (self.ty(lhs), self.ty(rhs));
+            if lt != Type::Null
+                && rt != Type::Null
+                && !lt.is_value_union()
+                && !rt.is_value_union()
+                && (is_dyn(&lt) || is_dyn(&rt))
+            {
+                let l = self.expr(lhs);
+                let r = self.expr(rhs);
+                return format!("$rt.eqCond({l}, {r}, {})", (*op == BinaryOp::Ne) != negate);
+            }
+        }
+        self.expr(e)
+    }
+
     fn arith(
         &mut self,
         op: BinaryOp,
@@ -988,7 +1027,9 @@ impl<'p> Gen<'p> {
                 if lt.is_value_union() || rt.is_value_union() {
                     format!("{}$rt.unionEq({l}, {r})", if negate { "!" } else { "" })
                 } else if is_dyn(&lt) || is_dyn(&rt) {
-                    format!("{}$rt.eq({l}, {r})", if negate { "!" } else { "" })
+                    // VBA's `=` with `Null` is `Null`: a Boolean cannot hold it (error 94). As the
+                    // condition of an `if` it is false instead (`Self::cond`).
+                    format!("{}$rt.eqValue({l}, {r})", if negate { "!" } else { "" })
                 } else if lt == Type::Date || rt == Type::Date {
                     format!("(+{l} {} +{r})", if negate { "!==" } else { "===" })
                 } else {
@@ -1520,8 +1561,8 @@ impl<'p> Gen<'p> {
                 format!("$rt.find({r}, {}, {z})", arg(0, "null"))
             }
             ArrFindIndex => format!("{r}.findIndex({argv})"),
-            ArrIndexOf => format!("{r}.indexOf({argv})"),
-            ArrIncludes => format!("{r}.includes({argv})"),
+            ArrIndexOf => format!("$rt.indexOf({r}, {argv})"),
+            ArrIncludes => format!("($rt.indexOf({r}, {argv}) >= 0)"),
             ArrJoin => format!("$rt.join({r}, {})", arg(0, "\",\"")),
             ArrSlice => format!("{r}.slice({argv})"),
             // Struct elements are values: the new array holds copies (as the VBA build does).

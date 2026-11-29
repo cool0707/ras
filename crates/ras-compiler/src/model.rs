@@ -532,9 +532,10 @@ impl FnDef {
     /// the VBA library (`names::module_ident`); a member of a class hides nothing outside it.
     pub fn proc_ident(&self) -> String {
         match self.kind {
-            FnKind::Free => {
-                crate::names::module_ident(self.host_name.as_deref().unwrap_or(&self.name))
-            }
+            FnKind::Free => match &self.host_name {
+                Some(h) => crate::names::library_ident(h),
+                None => crate::names::module_ident(&self.name),
+            },
             // The procedure that raises the event: the event itself has the name.
             _ if self.attrs.event => format!("RAS_Raise_{}", self.name),
             _ => crate::names::member_ident(&self.name),

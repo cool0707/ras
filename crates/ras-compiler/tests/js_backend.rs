@@ -2289,3 +2289,91 @@ XML の構文が正しくありません: </a> は <b> の終わりのタグで�
     );
     assert!(bytes("out.csv").starts_with(b"\x96\xbc\x91\x4f,"));
 }
+
+/// The debug run gives what VBA gives (checked in Excel with the adversarial tests).
+#[test]
+fn debug_run_matches_vba_on_edge_cases() {
+    let src = r#"class Box {
+    public id: int;
+    constructor(id: int) { this.id = id; }
+}
+function tryIt(f: () => string): string {
+    try {
+        return f();
+    } catch (e) {
+        return `error ${e.code}`;
+    }
+}
+export function run(): void {
+    const minVal: int = -2147483647 - 1;
+    debug.print(tryIt(() => `${-minVal}`));
+    debug.print(1e308 % 1e-10 > 0.0, 7.5 % 2.0, -7.5 % 2.0);
+    const xs: int[] = [3, 1, 2];
+    xs.sort((a, b) => -1);
+    debug.print(xs.join(","));
+    const keys: int[] = [2, 1, 1, 2, 1];
+    const seq: int[] = [0, 1, 2, 3, 4];
+    seq.sort((a, b) => keys[a] - keys[b]);
+    debug.print(seq.join(","));
+    const mixed: any[] = [null, 0, "", false, dbNull];
+    debug.print(mixed.indexOf(0), mixed.indexOf(""), mixed.indexOf(false), [10, 20, 10, 30].indexOf(10, -2));
+    const boxes: any[] = [new Box(1), 42];
+    boxes.reverse();
+    debug.print(`${boxes[0]}`);
+    debug.print(tryIt(() => chrW(0x1F600)));
+    debug.print(tryIt(() => `${round(1.5, 23)}`));
+    debug.print(tryIt(() => `${cDbl("1e309")}`), isNumeric("1e309"));
+    const u: int[] | int = [1, 2];
+    debug.print(u == u);
+}
+"#;
+    let files = [("main", src)];
+    let (_, out) = compile(&files);
+    if !has_node() {
+        return;
+    }
+    let p = Project::new("vba-edges", &files, &out);
+    let (stdout, stderr, ok) = p.run("Main.run", None);
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        stdout,
+        "error 6\ntrue 1.5 -1.5\n2,1,3\n1,2,4,0,3\n1 2 3 2\n42\nerror 5\nerror 5\nerror 6 false\nfalse\n"
+    );
+}
+
+/// `==` / `!=` with `dbNull` as VBA does it (checked in Excel): false as a condition, error 94 as a value.
+#[test]
+fn comparing_with_db_null_follows_vba() {
+    let src = r#"function stored(a: any, b: any): string {
+    try { const r = a == b; return `${r}`; } catch (e) { return `error ${e.code}`; }
+}
+function anded(a: any, b: any): string {
+    try { const c = true; const r = c && a == b; return `${r}`; } catch (e) { return `error ${e.code}`; }
+}
+export function run(): void {
+    let out = "";
+    const a: any = 1;
+    const b: any = dbNull;
+    if (a == b) out += "eq|"; else out += "not eq|";
+    if (a != b) out += "ne|"; else out += "not ne|";
+    if (!(a == b)) out += "!eq|"; else out += "not !eq|";
+    out += (a == b ? "t" : "f") + "|";
+    out += stored(a, b) + "|" + anded(a, b) + "|";
+    const x: any = 2;
+    out += stored(a, x) + "|" + (a != x ? "ne" : "eq");
+    debug.print(out);
+}
+"#;
+    let files = [("main", src)];
+    let (_, out) = compile(&files);
+    if !has_node() {
+        return;
+    }
+    let p = Project::new("db-null", &files, &out);
+    let (stdout, stderr, ok) = p.run("Main.run", None);
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        stdout,
+        "not eq|not ne|not !eq|f|error 94|error 94|false|ne\n"
+    );
+}

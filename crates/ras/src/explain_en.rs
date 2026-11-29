@@ -259,6 +259,12 @@ pub const EN: &[(&str, &str, &str, Option<&str>)] = &[
         Some("const v = ws.range(\"A1\").value;     // v: cellValue\nif (isError(v)) return;\nif (v == \"Done\") { ... }            // here v: any\n\nconst rows = Excel.errorToNull(ws.range(\"A1:C9\").toArray());   // any[][]"),
     ),
     (
+        "W0314",
+        "Comparing with `dbNull` (VBA's `Null`)",
+        "VBA's `=` / `<>` gives `Null` when one side is `Null`. As the condition of an `if` / `while` / `for` / `?:`, `==` and `!=` are then both false; stored in a variable, used with `&&` / `||` or returned, it raises run-time error 94 (invalid use of Null). The warning is given when one side is `dbNull` itself, or a variable the function assigns `dbNull` to. Check whether a value is `Null` with `isNull(v)` (a variable the same function checks with `isNull()` is not warned about).",
+        Some("let memo: any = rs.fields(\"memo\").value;\nif (isNull(memo)) memo = \"\";\nif (memo == \"Done\") { ... }"),
+    ),
+    (
         "W0401",
         "Unqualified Excel reference",
         "`range(...)`, `cells(...)`, `activeSheet` and the like written without a sheet or workbook work on whatever sheet and workbook are selected at the time (if the user has another sheet open, they write there). Name the sheet.",

@@ -199,8 +199,8 @@ mod tests {
         let cfg = Config::default();
         let rt = build(&used(&["RAS_Sort"]), &cfg, false);
         assert!(rt.module.contains("Sub RAS_Sort("));
-        assert!(rt.module.contains("Sub RAS_QSort("));
-        assert!(rt.module.contains("Sub RAS_Swap("));
+        assert!(rt.module.contains("Sub RAS_MergeSort("));
+        assert!(rt.module.contains("Function RAS_SortBefore("));
         assert!(rt.module.contains("Function RAS_Len("));
         assert!(!rt.module.contains("RAS_Yield"));
         assert!(rt.error_class.is_none());

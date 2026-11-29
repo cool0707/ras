@@ -1728,6 +1728,15 @@ impl Lower {
             }
             *flag = true;
         }
+        if let Some((ja, en)) = unsupported_regex_syntax(&lit.pattern) {
+            self.err(
+                span,
+                ras_i18n::trf!(
+                    "正規表現の{ja}は VBScript.RegExp では使えません（VBA で実行時エラー 5017 になります）",
+                    "VBScript.RegExp does not support {en} in a regular expression (run-time error 5017 in VBA)"
+                ),
+            );
+        }
         ExprKind::Regex(lit)
     }
 
@@ -1839,6 +1848,64 @@ fn float_literal(text: &str) -> ExprKind {
         text: digits,
         suffix,
     }
+}
+
+/// The first construct of a regular expression pattern that `VBScript.RegExp` does not have
+/// (JavaScript has it, so the debug run would accept it): lookbehind, named groups and their
+/// back references, Unicode properties, and any other `(?…` than `(?:`, `(?=` and `(?!`.
+fn unsupported_regex_syntax(pattern: &str) -> Option<(&'static str, &'static str)> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut i = 0;
+    let mut in_class = false;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => {
+                match chars.get(i + 1) {
+                    Some('p' | 'P') if chars.get(i + 2) == Some(&'{') => {
+                        return Some((
+                            "Unicode のプロパティ（`\\p{…}`）",
+                            "Unicode properties (`\\p{…}`)",
+                        ));
+                    }
+                    Some('k') if !in_class && chars.get(i + 2) == Some(&'<') => {
+                        return Some((
+                            "名前付きグループの参照（`\\k<…>`）",
+                            "back references to named groups (`\\k<…>`)",
+                        ));
+                    }
+                    _ => {}
+                }
+                i += 2;
+                continue;
+            }
+            '[' if !in_class => in_class = true,
+            ']' if in_class => in_class = false,
+            '(' if !in_class && chars.get(i + 1) == Some(&'?') => match chars.get(i + 2) {
+                Some(':' | '=' | '!') => {}
+                Some('<') => {
+                    return Some(match chars.get(i + 3) {
+                        Some('=' | '!') => (
+                            "後読み（`(?<=…)`・`(?<!…)`）",
+                            "lookbehind (`(?<=…)`, `(?<!…)`)",
+                        ),
+                        _ => (
+                            "名前付きグループ（`(?<名前>…)`）",
+                            "named groups (`(?<name>…)`)",
+                        ),
+                    })
+                }
+                _ => {
+                    return Some((
+                        "`(?` に続く構文（使えるのは `(?:…)`・`(?=…)`・`(?!…)`）",
+                        "this `(?` syntax (only `(?:…)`, `(?=…)` and `(?!…)` are available)",
+                    ))
+                }
+            },
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 #[cfg(test)]
