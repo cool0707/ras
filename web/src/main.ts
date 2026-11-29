@@ -74,6 +74,8 @@ let active = "";
 let openTabs: string[] = [];
 let sampleId = "";
 let workbook: Workbook;
+/** The name the workbook is downloaded with as .xlsm, as renamed in the explorer ("": the workbook's own). */
+let bookFileName = "";
 /** The workbook as the last run left it, and what it was before. */
 let lastRun: { before: Workbook; after: Workbook } | null = null;
 /** The book tab shows the workbook before the run (where it is edited), not the one after it. */
@@ -99,6 +101,25 @@ function newWorkbook(): Workbook {
     } finally {
         b.free();
     }
+}
+
+/** The workbook's name as `ras pack` saves it (a .xlsx becomes a .xlsm). */
+function xlsmName(name: string): string {
+    return name.replace(/\.xlsx$/i, ".xlsm");
+}
+
+/** The name the workbook is downloaded with (the row of the explorer). */
+function bookDownloadName(): string {
+    return bookFileName || xlsmName(workbook.name);
+}
+
+/** Why `name` cannot be the name of the downloaded workbook (undefined: it can). */
+function bookNameError(name: string): string | undefined {
+    if (/[\\/:*?"<>|]/.test(name)) return "ブックの名前に \\ / : * ? \" < > | は使えません";
+    if (!/\.xlsm$/i.test(name)) return "ダウンロードするブックはマクロ有効ブックのため、名前は .xlsm で終わる必要があります";
+    if (name.length <= 5) return "ブックの名前を入力してください";
+    if (files.some((f) => f.path.toLowerCase() === name.toLowerCase())) return `${name} はすでにあります`;
+    return undefined;
 }
 
 /** The code names of the sheets of the workbook (what `Sheet1` and objects/Sheet1.ras refer to). */
@@ -178,7 +199,7 @@ function fromBase64(text: string): Uint8Array {
 function save() {
     try {
         const book = workbook.bytes.length < 1_500_000 ? { name: workbook.name, data: toBase64(workbook.bytes) } : null;
-        localStorage.setItem(STORE, JSON.stringify({ files, active, open: openTabs, sample: sampleId, book }));
+        localStorage.setItem(STORE, JSON.stringify({ files, active, open: openTabs, sample: sampleId, book, bookFileName }));
     } catch {
         // Without storage the project lasts as long as the page.
     }
@@ -193,6 +214,7 @@ function restore(): boolean {
         openTabs = Array.isArray(saved.open) ? saved.open.filter((p: unknown) => typeof p === "string") : [];
         sampleId = saved.sample || "";
         if (saved.book) workbook = { name: saved.book.name, bytes: fromBase64(saved.book.data) };
+        bookFileName = typeof saved.bookFileName === "string" ? saved.bookFileName : "";
         return true;
     } catch {
         return false;
@@ -249,6 +271,7 @@ function newProject() {
     active = "src/main.ras";
     openTabs = [];
     workbook = newWorkbook();
+    bookFileName = "";
     lastRun = null;
     clearBookHistory();
     states.clear();
@@ -261,6 +284,7 @@ function loadSample(id: string) {
     active = files.find((f) => f.path.startsWith("src/"))?.path || files[0].path;
     openTabs = [];
     workbook = newWorkbook();
+    bookFileName = "";
     lastRun = null;
     clearBookHistory();
     states.clear();
@@ -1681,6 +1705,7 @@ async function readWorkbook(file: File) {
         return;
     }
     workbook = { name: file.name, bytes };
+    bookFileName = "";
     lastRun = null;
     clearBookHistory();
     setWorkbookPath(file.name);
@@ -1689,6 +1714,7 @@ async function readWorkbook(file: File) {
         openFile("ras.toml");
     }
     renderBook();
+    renderFiles();
     scheduleCompile(0);
     toast(`${file.name} を読み込みました。プログラムはこのブックで動きます（シート: ${sheetNames().join(", ")}）`);
 }
@@ -1709,8 +1735,9 @@ function packWorkbook(book: Workbook) {
     }
     try {
         const report = JSON.parse(packed.report) as { created: string[]; updated: string[]; removed: string[]; replaced: string[]; warnings: string[] };
-        download(packed.name, packed.bytes, "application/vnd.ms-excel.sheet.macroEnabled.12");
-        const parts = [`${packed.name} に VBA を書き込みました（作成 ${report.created.length} / 更新 ${report.updated.length} / 削除 ${report.removed.length}）`];
+        const name = bookDownloadName();
+        download(name, packed.bytes, "application/vnd.ms-excel.sheet.macroEnabled.12");
+        const parts = [`${name} に VBA を書き込みました（作成 ${report.created.length} / 更新 ${report.updated.length} / 削除 ${report.removed.length}）`];
         if (report.replaced.length) parts.push(`手書きの同名モジュールを置き換えました: ${report.replaced.join(", ")}`);
         toast(parts.join("。"));
     } finally {
@@ -1801,13 +1828,23 @@ const EXPLORER = "ras-playground:explorer-pane";
 function toggleExplorer(show = $("explorer").hidden) {
     $("explorer").hidden = !show;
     $("explorer-splitter").hidden = !show;
-    $("explorer-toggle").setAttribute("aria-pressed", String(show));
+    placeExplorerToggle(show);
     try {
         const saved = JSON.parse(localStorage.getItem(EXPLORER) || "{}");
         localStorage.setItem(EXPLORER, JSON.stringify({ ...saved, hidden: !show }));
     } catch {
         // Not kept without storage.
     }
+}
+
+/** The toggle of the explorer: in its head while it is shown, at the left of the editor's tabs while it is hidden. */
+function placeExplorerToggle(show: boolean) {
+    const toggle = $("explorer-toggle");
+    const focused = document.activeElement === toggle;
+    toggle.setAttribute("aria-pressed", String(show));
+    if (show) $("explorer").querySelector(".explorer-head")!.prepend(toggle);
+    else $("explorer-toggle-closed").append(toggle);
+    if (focused) toggle.focus();
 }
 
 /** The explorer's width (dragged on its edge) and whether it is shown. */
@@ -1837,7 +1874,7 @@ function setUpExplorerPane() {
     const show = saved.hidden === undefined ? window.innerWidth > 860 : !saved.hidden;
     pane.hidden = !show;
     splitter.hidden = !show;
-    $("explorer-toggle").setAttribute("aria-pressed", String(show));
+    placeExplorerToggle(show);
     $("explorer-toggle").onclick = () => toggleExplorer();
     splitter.addEventListener("pointerdown", (e) => {
         if (e.button !== 0) return;
@@ -1944,11 +1981,13 @@ async function main() {
     };
 
     editor = new EditorView({ parent: $("editor") });
+    // The workbook is a row of the explorer too: the .xlsm downloaded, named there.
+    const isBook = (path: string) => path === bookDownloadName();
     explorer = new Explorer($("tree"), {
-        files: () => files.map((f) => f.path),
+        files: () => [...files.map((f) => f.path), bookDownloadName()],
         active: () => active,
         errors: errorCounts,
-        open: (path) => openFile(path),
+        open: (path) => (isBook(path) ? showTab("book") : openFile(path)),
         create: createFile,
         moduleName: (folder) => {
             for (let i = 1; ; i++) {
@@ -1957,6 +1996,19 @@ async function main() {
             }
         },
         rename: (from, to) => {
+            if (isBook(from)) {
+                // A name without an extension is given .xlsm.
+                const name = /\.[^./]+$/.test(to) ? to : `${to}.xlsm`;
+                const why = bookNameError(name);
+                if (why) {
+                    toast(why);
+                    return false;
+                }
+                bookFileName = name === xlsmName(workbook.name) ? "" : name;
+                save();
+                renderFiles();
+                return true;
+            }
             const f = files.find((x) => x.path === from);
             return f ? renameFile(f, to) : false;
         },
@@ -1965,12 +2017,16 @@ async function main() {
             if (f) removeFile(f);
         },
         fixed: (path) =>
-            path === "ras.toml"
+            isBook(path)
+                ? { remove: "ブックは削除できません（新しいブックは「新規」で、別のブックは「ブックを読み込む」で）" }
+                : path === "ras.toml"
                 ? { rename: "ras.toml はプロジェクトの設定のため、名前の変更や削除はできません", remove: "ras.toml はプロジェクトの設定のため、名前の変更や削除はできません" }
                 : path.startsWith("forms/")
                   ? { rename: "フォームのファイルの名前は変えられません（フォーム名はファイル名と form.name で決まります）" }
                   : {},
         message: toast,
+        menu: (path) => (isBook(path) ? [{ label: ".xlsm でダウンロード", icon: "desktop-download", run: () => packWorkbook(lastRun && !showBefore ? lastRun.after : workbook) }] : []),
+        title: (path) => (isBook(path) ? `${path}（ブック ${workbook.name} に VBA を書き込んだマクロ有効ブック。この名前でダウンロードします）` : undefined),
     });
     for (const i of document.querySelectorAll<HTMLElement>(".ras-icon[data-icon]")) i.innerHTML = rasIcons[i.dataset.icon!]?.(`ras-icon-${i.dataset.icon}`) ?? "";
     $("explorer-new-module").onclick = () => explorer.newModule();

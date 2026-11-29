@@ -23,6 +23,10 @@ export interface ExplorerHooks {
     fixed(path: string): { rename?: string; remove?: string };
     /** A message for the user (the page's toast). */
     message(text: string): void;
+    /** More items of a file's context menu (after 開く). */
+    menu?(path: string): MenuItem[];
+    /** The tooltip of a file's row (its path when not given). */
+    title?(path: string): string | undefined;
 }
 
 interface Node {
@@ -68,6 +72,7 @@ function icon(path: string): string {
     if (path.endsWith(".test.ras")) return "beaker";
     if (path.endsWith(".d.ras")) return "symbol-interface";
     if (path.endsWith(".ras")) return "file-code";
+    if (/\.xls[xmb]?$/i.test(path)) return "table";
     return "file";
 }
 
@@ -230,7 +235,7 @@ export class Explorer {
                 row.setAttribute("aria-level", String(depth + 1));
                 row.dataset.path = n.path;
                 row.style.paddingLeft = `${6 + depth * 12}px`;
-                row.title = n.path;
+                row.title = (!n.folder && this.hooks.title?.(n.path)) || n.path;
                 row.tabIndex = n.path === this.focused ? 0 : -1;
                 const errs = errorsIn(n);
                 if (errs) row.classList.add("has-error");
@@ -336,6 +341,7 @@ export class Explorer {
         const fixed = this.hooks.fixed(n.path);
         return [
             { label: "開く", icon: icon(n.path), run: () => this.hooks.open(n.path) },
+            ...(this.hooks.menu?.(n.path) ?? []),
             { label: "新しいファイル…", icon: "new-file", run: () => this.newFile(parentOf(n.path) || "src") },
             { label: "名前の変更…", icon: "edit", key: "F2", disabled: !!fixed.rename, run: () => this.rename(n.path) },
             { label: "削除", icon: "trash", key: "Delete", disabled: !!fixed.remove, run: () => this.remove(n.path) },
@@ -514,7 +520,7 @@ export class Explorer {
     }
 }
 
-interface MenuItem {
+export interface MenuItem {
     label: string;
     icon: string;
     key?: string;
