@@ -74,18 +74,19 @@ Excel / VBA のメンバーとグローバルは、JavaScript の命名規則（
 <figure class="shot"><img src="images/form-designer.png" alt="ユーザーフォームのデザイナー。左のツールボックスからコントロールを置き、右のパネルでプロパティを編集する" width="887" height="470" loading="lazy"></figure>
 
 ```typescript
-// forms/frmEntry.ras — フォームのコード（イベントと入力チェック）
+// forms/frmEntry.ras — フォームのコード
 import * as z from "validation";
 
 const form = new z.FormValidator();
 
 function constructor() {
-    form.rule(this.txtName, z.string().required("名前を入力してください").max(20));
+    form.rule(this.txtName,
+        z.string().required("名前を入れてください").max(20));
 }
 
 @on("btnOK.Click")
 function ok() {
-    if (!form.validateAll()) return;    // エラーはコントロールの下に表示される
+    if (!form.validateAll()) return;  // 欄の下にエラーを表示
     this.close(this.txtName.text);
 }
 ```
@@ -95,22 +96,23 @@ function ok() {
 <p class="split-title">コードだけで組み立てる</p>
 
 ```typescript
-// src/settings.ras — デザインなしで、項目を並べたダイアログを作る
+// src/settings.ras — デザインなしで作るダイアログ
 import { Dialog, choose } from "dialog";
 import * as z from "validation";
 
 export function askExport() {
-    const d = new Dialog("エクスポート", "出力の設定を選んでください");
+    const d = new Dialog("エクスポート");
     const kind = d.select("形式", ["CSV", "TSV"]);
-    const file = d.file("出力先", dialogType: 2).required("出力先を選んでください");
-    const head = d.checkbox("見出しを出力する", true);
-    const memo = d.text("メモ", "", multiline: true).rule(z.string().max(200));
-    if (d.show() != 0) return;          // 0: OK、1: キャンセル、-1: ×
-    debug.print(kind.text, file.text, head.checked, memo.text);
+    const file = d.file("出力先", dialogType: 2)
+        .required("出力先を選んでください");
+    const memo = d.text("メモ").rule(z.string().max(200));
+    if (d.show() != 0) return;        // 0 が OK
+    debug.print(kind.text, file.text, memo.text);
 }
 
 export function confirmClear(): boolean {
-    return choose("入力をクリアしますか？", ["クリア", "キャンセル"], title: "確認", cancel: 1) == 0;
+    const buttons = ["クリア", "キャンセル"];
+    return choose("入力をクリアしますか？", buttons, cancel: 1) == 0;
 }
 ```
 
@@ -158,14 +160,15 @@ Sheet1:
 <div class="point"><h4>手引きと仕様</h4><p><code>ras init</code> がエージェント向けの手引き <code>AGENTS.md</code> を置きます。構文は <code>ras cheatsheet</code>、規則のすべては言語仕様と <code>llms.txt</code> で引けます。</p></div>
 <div class="point"><h4>型定義</h4><p>Excel・VBA・Office・MSForms のメンバーは型定義になっていて、存在しないメソッドや引数の誤りは <code>ras check</code> がその場で指摘します。もっともらしい誤りがブックまで届きません。</p></div>
 <div class="point"><h4>機械が読める CLI</h4><p>診断は <code>--message-format json</code> で 1 行 1 件の JSON に。<code>ras explain</code> がエラーの直し方を説明し、<code>ras check --fix</code> は機械的に直せる警告を直します。</p></div>
-<div class="point"><h4>結果を確かめる</h4><p><code>ras book dump</code> でシートの構成とセルを知ってから書き、<code>ras run</code> / <code>ras test</code> / <code>ras book diff</code> でセルの変化まで確かめます。</p></div>
 </div>
 
+エージェントは、ブックを推測せずに知り、書いたものを検査し、動かした結果のセルまで確かめられます。
+
 ```sh
-ras book dump --sheet Sheet1 --range A1:F20    # 1. ブックを知る
-ras check --message-format json                # 2. 書いたら検査する
-ras run Report.rebuildReport                   # 3. 動かして、変わったセルを見る
-ras test                                       # 4. テストで確かめる
+ras book dump --sheet Sheet1 --range A1:F20   # 1. ブックを知る
+ras check --message-format json               # 2. 検査する
+ras run Report.rebuildReport                  # 3. 動かす
+ras test                                      # 4. 確かめる
 ```
 
 <p class="more"><a href="guide/ai.md">AI エージェントと使う</a> ・ <a href="guide/cheatsheet.md">早見表</a> ・ <a href="guide/spec.md">言語仕様</a></p>
