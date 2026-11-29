@@ -35,7 +35,7 @@ pub struct SnapshotWarning {
     pub code: &'static str,
     /// Name of the control concerned; empty for the form.
     pub control: String,
-    /// Message in Japanese.
+    /// Message in the display language (`ras_i18n`).
     pub message: String,
 }
 
@@ -76,9 +76,10 @@ impl std::fmt::Display for SnapshotError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SnapshotError::Read(e) => write!(f, "{e}"),
-            SnapshotError::Inconsistent(m) => {
-                write!(f, "フォームのデザイナーのデータが矛盾しています（{m}）")
-            }
+            SnapshotError::Inconsistent(m) => f.write_str(&ras_i18n::trf!(
+                "フォームのデザイナーのデータが矛盾しています（{m}）",
+                "The designer data of the form is inconsistent ({m})"
+            )),
         }
     }
 }
@@ -473,22 +474,27 @@ fn color(value: i64) -> FormSpecColor {
 
 /// Whether a font of a control's TextProps is the one Excel stores for a new control,
 /// which generation writes when the FormSpec gives none.
-fn is_fresh_font(font: &reader::Font) -> bool {
-    font.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(crate::oforms::FRESH_FONT_NAME))
-        && font.size == Some(crate::oforms::FRESH_FONT_HEIGHT as f64 / 20.0)
-        && font.charset == Some(crate::oforms::FRESH_FONT_CHARSET)
-        && font.pitch_and_family == Some(crate::oforms::FRESH_FONT_PITCH)
+/// `fresh` is the one of the project's code page ([`crate::oforms::fresh_font`]).
+fn is_fresh_font(font: &reader::Font, fresh: crate::oforms::FreshFont) -> bool {
+    font.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(fresh.name))
+        && font.size == Some(fresh.height as f64 / 20.0)
+        && font.charset == Some(fresh.charset)
+        && font.pitch_and_family == Some(fresh.pitch)
         // The effects of a disabled control (its grayed text) are no style.
         && [font.bold, font.italic, font.underline, font.strike_through].iter().all(|v| *v != Some(true))
         && !font.weight_stored
 }
 
-fn project_typed_control(source: &Control, target: &mut FormSpecControl) {
+fn project_typed_control(
+    source: &Control,
+    target: &mut FormSpecControl,
+    fresh_font: crate::oforms::FreshFont,
+) {
     let control_type = target.control_type.clone();
     if let Ok(font) = control_font(source) {
         // Fresh in TextProps (a level keeps its own font).
         let fresh = (source.level.is_none() || source.multipage.is_some())
-            && font.as_ref().is_some_and(is_fresh_font);
+            && font.as_ref().is_some_and(|f| is_fresh_font(f, fresh_font));
         if has_property(&control_type, "font") && !fresh {
             target.font = spec_font(font);
         }
@@ -614,8 +620,12 @@ fn project_scalars(
     }
 }
 
-fn project_control(source: &Control, target: &mut FormSpecControl) {
-    project_typed_control(source, target);
+fn project_control(
+    source: &Control,
+    target: &mut FormSpecControl,
+    fresh_font: crate::oforms::FreshFont,
+) {
+    project_typed_control(source, target, fresh_font);
     let control_type = target.control_type.clone();
     let page = control_type == "Page";
     if let Some((left, top)) = source.site.position.filter(|_| !page) {
@@ -702,14 +712,17 @@ struct Projection {
     pictures: Vec<SnapshotPicture>,
     next_id: usize,
     unnamed: usize,
+    /// The font generation writes for a control without one (by the project's code page).
+    fresh_font: crate::oforms::FreshFont,
 }
 
 fn unsupported_warning(control: &str, unsupported: &[String]) -> SnapshotWarning {
     SnapshotWarning {
         code: "unsupported_properties",
         control: control.to_string(),
-        message: format!(
+        message: ras_i18n::trf!(
             "FormSpec で表せないプロパティがあります: {}（forms/ から書き戻すと既定値になります）",
+            "Properties that a FormSpec cannot express: {} (writing back from forms/ resets them to the defaults)",
             unsupported.join(", ")
         ),
     }
@@ -867,7 +880,10 @@ impl Projection {
                 Err(reason) => self.warnings.push(SnapshotWarning {
                     code: "unsupported_picture_resource",
                     control: control.name.clone(),
-                    message: format!("{field} の画像を取り出せませんでした（{reason}）"),
+                    message: ras_i18n::trf!(
+                        "{field} の画像を取り出せませんでした（{reason}）",
+                        "Could not extract the {field} picture ({reason})"
+                    ),
                 }),
             }
         }
@@ -884,14 +900,16 @@ impl Projection {
             let strip = match &source.multipage {
                 Some(multipage) => {
                     let Some(strip) = multipage.hidden.tab_strip.as_ref() else {
-                        return Err(inconsistent(format!(
+                        return Err(inconsistent(ras_i18n::trf!(
                             "MultiPage {:?} の内部 TabStrip を読めません",
+                            "Cannot read the inner TabStrip of the MultiPage {:?}",
                             source.name
                         )));
                     };
                     if !multipage.pages.is_empty() && strip.tabs.len() != multipage.pages.len() {
-                        return Err(inconsistent(format!(
+                        return Err(inconsistent(ras_i18n::trf!(
                             "MultiPage {:?} のタブ {} 個とページ {} 個が合いません",
+                            "The MultiPage {:?} has {} tabs but {} pages",
                             source.name,
                             strip.tabs.len(),
                             multipage.pages.len()
@@ -901,8 +919,9 @@ impl Projection {
                 }
                 None if source.kind == "MSForms.TabStrip" => {
                     let Some(strip) = source.tab_strip.as_ref() else {
-                        return Err(inconsistent(format!(
+                        return Err(inconsistent(ras_i18n::trf!(
                             "TabStrip {:?} のレコードがありません",
+                            "The TabStrip {:?} has no record",
                             source.name
                         )));
                     };
@@ -927,7 +946,7 @@ impl Projection {
                     code: "unnamed_control_placeholder",
                     control: control.name.clone(),
                     message:
-                        "名前のないコントロールに仮の名前を付けました。VBA の識別子に直してください"
+                        ras_i18n::tr!("名前のないコントロールに仮の名前を付けました。VBA の識別子に直してください", "Gave a temporary name to a control without a name. Change it to a VBA identifier")
                             .into(),
                 });
             }
@@ -942,19 +961,21 @@ impl Projection {
                     self.warnings.push(SnapshotWarning {
                         code: "unsupported_control_type",
                         control: control.name.clone(),
-                        message: format!(
+                        message: ras_i18n::trf!(
                             "コントロールの種類 {} は FormSpec で表せません（forms/ からは生成できません）",
+                            "A FormSpec cannot express the control type {} (it cannot be generated from forms/)",
                             source.kind
                         ),
                     });
                 }
             }
 
-            project_control(source, &mut control);
+            project_control(source, &mut control, self.fresh_font);
             if let Some(tabs) = page_tabs {
                 let Some(tab) = tabs.get(index) else {
-                    return Err(inconsistent(format!(
+                    return Err(inconsistent(ras_i18n::trf!(
                         "Page {:?} に対応するタブがありません",
+                        "The Page {:?} has no tab",
                         source.name
                     )));
                 };
@@ -1194,6 +1215,7 @@ pub fn snapshot(
         pictures: Vec::new(),
         next_id: 0,
         unnamed: 0,
+        fresh_font: crate::oforms::fresh_font(codepage),
     };
     let mut projected = vec![
         "Caption",
@@ -1241,7 +1263,10 @@ pub fn snapshot(
             Err(reason) => projection.warnings.push(SnapshotWarning {
                 code: "unsupported_picture_resource",
                 control: String::new(),
-                message: format!("フォームの {field} の画像を取り出せませんでした（{reason}）"),
+                message: ras_i18n::trf!(
+                    "フォームの {field} の画像を取り出せませんでした（{reason}）",
+                    "Could not extract the {field} picture of the form ({reason})"
+                ),
             }),
         }
     }

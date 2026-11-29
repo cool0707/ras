@@ -181,19 +181,26 @@ impl Prepared {
         let mut out = Vec::new();
         for item in &self.imported {
             let what = match item.kind {
-                ImportKind::Standard => "標準モジュール",
-                ImportKind::Document { workbook: false } => "シートモジュール",
-                ImportKind::Document { workbook: true } => "ブックのモジュール",
-                ImportKind::Form => "ユーザーフォーム",
-                ImportKind::Class => "クラスモジュール",
+                ImportKind::Standard => ras_i18n::tr!("標準モジュール", "standard module"),
+                ImportKind::Document { workbook: false } => {
+                    ras_i18n::tr!("シートモジュール", "sheet module")
+                }
+                ImportKind::Document { workbook: true } => {
+                    ras_i18n::tr!("ブックのモジュール", "workbook module")
+                }
+                ImportKind::Form => ras_i18n::tr!("ユーザーフォーム", "user form"),
+                ImportKind::Class => ras_i18n::tr!("クラスモジュール", "class module"),
             };
-            out.push(format!(
+            out.push(ras_i18n::trf!(
                 "ブックの{what} `{}` を {} に取り込みました",
-                item.name, item.path
+                "Imported the {what} `{}` of the workbook into {}",
+                item.name,
+                item.path
             ));
             if !item.kept.is_empty() {
-                out.push(format!(
+                out.push(ras_i18n::trf!(
                     "  RAS に変換できず、VBA のまま残したプロシージャ（`vba` ブロック）: {}",
+                    "  Procedures kept as VBA because they could not be converted to RAS (`vba` blocks): {}",
                     item.kept.join(", ")
                 ));
             }
@@ -201,30 +208,34 @@ impl Prepared {
                 out.push(format!("  {warning}"));
             }
             for (line, message) in &item.todos {
-                out.push(format!(
+                out.push(ras_i18n::trf!(
                     "  {}:{line}: VBA から RAS に変換できませんでした: {message}",
+                    "  {}:{line}: could not convert VBA to RAS: {message}",
                     item.path
                 ));
             }
         }
         for p in &self.pending {
-            out.push(format!(
+            out.push(ras_i18n::trf!(
                 "{} には変換できなかった行（`// TODO(VBA):`）が {} 行残っているため、ブックの `{}` は置き換えずにそのまま残しています。直して `// TODO(VBA):` の行を消すと、次の同期で置き換えます",
+                "{} still has {} lines that could not be converted (`// TODO(VBA):`), so `{}` in the workbook was left as it is. Fix them and remove the `// TODO(VBA):` lines to replace it on the next sync",
                 p.path, p.todos, p.name
             ));
         }
         for a in &self.appended {
-            out.push(format!(
+            out.push(ras_i18n::trf!(
                 "ブックの `{}` に VBE で足されたコード（{}）を {} に取り込みました",
+                "Imported the code added in the VBE to `{}` of the workbook ({}) into {}",
                 a.name,
-                a.names.join("、"),
+                a.names.join(ras_i18n::tr!("、", ", ")),
                 a.path
             ));
         }
         out.extend(self.skipped.iter().cloned());
         for (path, what) in &self.created {
-            out.push(format!(
-                "{what}のモジュールのファイル {path} を作成しました"
+            out.push(ras_i18n::trf!(
+                "{what}のモジュールのファイル {path} を作成しました",
+                "Created the file {path} for the module of {what}"
             ));
         }
         out
@@ -233,8 +244,9 @@ impl Prepared {
 
 /// The first line of a converted file: the marker, and what it means.
 fn header(name: &str) -> String {
-    format!(
-        "{IMPORT_MARKER}{name} — ブックの VBA から変換したファイルです。この行がある間は、同期のときにブックの手書きの `{name}` をこのファイルから生成したコードで置き換えます（`// TODO(VBA):` の行が残っている間は置き換えません）。\n\n"
+    ras_i18n::trf!(
+        "{IMPORT_MARKER}{name} — ブックの VBA から変換したファイルです。この行がある間は、同期のときにブックの手書きの `{name}` をこのファイルから生成したコードで置き換えます（`// TODO(VBA):` の行が残っている間は置き換えません）。\n\n",
+        "{IMPORT_MARKER}{name} — converted from the VBA of the workbook. While this line is here, each sync replaces the hand-written `{name}` in the workbook with the code generated from this file (not while `// TODO(VBA):` lines remain).\n\n"
     )
 }
 
@@ -544,7 +556,7 @@ pub fn prepare(root: &Path, book: &mut Book, codepage: u16) -> Result<Prepared, 
                 }
                 let ras_name = vba_module_name(&key);
                 if !ras_name.eq_ignore_ascii_case(&module.name) && taken(&ras_name) {
-                    prepared.skipped.push(format!("ブックの標準モジュール `{}` は、RAS のモジュール名 `{ras_name}` が既に使われているため取り込みませんでした", module.name));
+                    prepared.skipped.push(ras_i18n::trf!("ブックの標準モジュール `{}` は、RAS のモジュール名 `{ras_name}` が既に使われているため取り込みませんでした", "The standard module `{}` of the workbook was not imported: the RAS module name `{ras_name}` is already taken", module.name));
                     continue;
                 }
                 candidates.push(Candidate {
@@ -650,8 +662,9 @@ pub fn prepare(root: &Path, book: &mut Book, codepage: u16) -> Result<Prepared, 
                 let mut form = match (book.form)(name) {
                     Ok(form) => form,
                     Err(e) => {
-                        prepared.skipped.push(format!(
-                            "ブックのユーザーフォーム `{name}` を取り込めませんでした: {e}"
+                        prepared.skipped.push(ras_i18n::trf!(
+                            "ブックのユーザーフォーム `{name}` を取り込めませんでした: {e}",
+                            "Could not import the user form `{name}` of the workbook: {e}"
                         ));
                         continue;
                     }
@@ -663,8 +676,9 @@ pub fn prepare(root: &Path, book: &mut Book, codepage: u16) -> Result<Prepared, 
                         Ok(PullOutcome::Written(pulled)) => pulled,
                         Ok(PullOutcome::Exists(_)) => continue,
                         Err(e) => {
-                            prepared.skipped.push(format!(
-                                "ブックのユーザーフォーム `{name}` を取り込めませんでした: {e}"
+                            prepared.skipped.push(ras_i18n::trf!(
+                                "ブックのユーザーフォーム `{name}` を取り込めませんでした: {e}",
+                                "Could not import the user form `{name}` of the workbook: {e}"
                             ));
                             continue;
                         }
@@ -850,6 +864,8 @@ pub fn prepare(root: &Path, book: &mut Book, codepage: u16) -> Result<Prepared, 
 
 /// Start of the comment line above code that was added in the VBE and taken over.
 const ADDED_MARKER: &str = "// VBE で追加されたコードを取り込みました";
+/// [`ADDED_MARKER`] in English; either one tells that the code was taken over.
+const ADDED_MARKER_EN: &str = "// Imported the code added in the VBE";
 
 /// Appends the code a [`Diff`](crate::vbdiff::Diff) found added in the VBE to the RAS file
 /// `path` of its module `name`, converted to RAS, unless the file has it already (the comment
@@ -865,8 +881,10 @@ fn append_added(
     prepared: &mut Prepared,
 ) -> Result<usize, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let marker = format!("{ADDED_MARKER}（{}）", diff.added_hash());
-    if text.contains(&marker) {
+    let hash = diff.added_hash();
+    let marker_ja = format!("{ADDED_MARKER}（{hash}）");
+    let marker_en = format!("{ADDED_MARKER_EN} ({hash})");
+    if text.contains(&marker_ja) || text.contains(&marker_en) {
         return Ok(todo_count(&text));
     }
     let added = diff.added_code();
@@ -883,8 +901,13 @@ fn append_added(
         new_text.push('\n');
     }
     new_text.push_str(&format!(
-        "{marker}: {}\n{}",
-        diff.added_names().join("、"),
+        "{}: {}\n{}",
+        if ras_i18n::is_ja() {
+            &marker_ja
+        } else {
+            &marker_en
+        },
+        diff.added_names().join(ras_i18n::tr!("、", ", ")),
         converted.text
     ));
     std::fs::write(path, &new_text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -930,7 +953,7 @@ pub fn revert_appended(
         prepared
             .pending
             .retain(|p| !p.name.eq_ignore_ascii_case(&a.name));
-        prepared.skipped.push(format!("ブックの `{}` に VBE で足されたコード（{}）は、RAS に変換するとコンパイル エラーになるため取り込みませんでした（ドリフトとして残ります）", a.name, a.names.join("、")));
+        prepared.skipped.push(ras_i18n::trf!("ブックの `{}` に VBE で足されたコード（{}）は、RAS に変換するとコンパイル エラーになるため取り込みませんでした（ドリフトとして残ります）", "The code added in the VBE to `{}` of the workbook ({}) was not imported: converted to RAS it does not compile (it stays as drift)", a.name, a.names.join(ras_i18n::tr!("、", ", "))));
     }
     prepared.appended = kept;
     Ok(())
@@ -956,7 +979,7 @@ pub fn finish(prepared: &Prepared) -> Result<(), String> {
         } else {
             ""
         };
-        let comment = format!("// ブックの VBA（{name}）から変換したファイルです。元の VBA は vba/ に保存しています。");
+        let comment = ras_i18n::trf!("// ブックの VBA（{name}）から変換したファイルです。元の VBA は vba/ に保存しています。", "// Converted from the VBA of the workbook ({name}). The original VBA is saved in vba/.");
         std::fs::write(path, format!("{bom}{comment}{}", &body[first.len()..]))
             .map_err(|e| format!("{}: {e}", path.display()))?;
     }
@@ -1062,12 +1085,14 @@ pub struct Sheet {
 /// The text of a file [`sheet_files`] creates for the worksheet `sheet`, or the workbook when `None`.
 pub fn sheet_file_text(sheet: Option<&Sheet>, workbook_code_name: &str) -> String {
     match sheet {
-        Some(s) => format!(
+        Some(s) => ras_i18n::trf!(
             "// シート「{}」（コード名 {}）のモジュールです（同期のときに作成しました）。\n// このファイルに書いたコードが、ブックのシート {} のモジュールになります。\n// イベントは @on(\"Worksheet.<イベント名>\") を付けた関数で受け取ります。例:\n//\n//   @on(\"Worksheet.Change\")\n//   function onChange(target: Excel.Range) {{\n//       // セルの値が変わったとき。このシートは this で表します: this.range(\"A1\")\n//   }}\n",
+            "// The module of the sheet `{}` (code name {}), created by a sync.\n// The code in this file becomes the module of the sheet {} in the workbook.\n// Events are received by functions with @on(\"Worksheet.<event name>\"). For example:\n//\n//   @on(\"Worksheet.Change\")\n//   function onChange(target: Excel.Range) {{\n//       // When a cell value changes. The sheet is `this`: this.range(\"A1\")\n//   }}\n",
             s.name, s.code_name, s.code_name
         ),
-        None => format!(
-            "// ブック（{workbook_code_name}）のモジュールです（同期のときに作成しました）。\n// このファイルに書いたコードが、ブックのモジュール {workbook_code_name} になります。\n// イベントは @on(\"Workbook.<イベント名>\") を付けた関数で受け取ります。例:\n//\n//   @on(\"Workbook.Open\")\n//   function onOpen() {{\n//       // ブックを開いたとき。このブックは this で表します: this.name\n//   }}\n"
+        None => ras_i18n::trf!(
+            "// ブック（{workbook_code_name}）のモジュールです（同期のときに作成しました）。\n// このファイルに書いたコードが、ブックのモジュール {workbook_code_name} になります。\n// イベントは @on(\"Workbook.<イベント名>\") を付けた関数で受け取ります。例:\n//\n//   @on(\"Workbook.Open\")\n//   function onOpen() {{\n//       // ブックを開いたとき。このブックは this で表します: this.name\n//   }}\n",
+            "// The module of the workbook ({workbook_code_name}), created by a sync.\n// The code in this file becomes the module {workbook_code_name} of the workbook.\n// Events are received by functions with @on(\"Workbook.<event name>\"). For example:\n//\n//   @on(\"Workbook.Open\")\n//   function onOpen() {{\n//       // When the workbook is opened. The workbook is `this`: this.name\n//   }}\n"
         ),
     }
 }
@@ -1111,9 +1136,20 @@ pub fn sheet_files(
         let (file, what) = match sheet {
             Some(s) => (
                 s.code_name.as_str(),
-                format!("シート「{}」（{}）", s.name, s.code_name),
+                ras_i18n::trf!(
+                    "シート「{}」（{}）",
+                    "the sheet `{}` ({})",
+                    s.name,
+                    s.code_name
+                ),
             ),
-            None => ("ThisWorkbook", format!("ブック（{workbook_code_name}）")),
+            None => (
+                "ThisWorkbook",
+                ras_i18n::trf!(
+                    "ブック（{workbook_code_name}）",
+                    "the workbook ({workbook_code_name})"
+                ),
+            ),
         };
         if existing.iter().any(|name| same(name, file)) || (orphan && sheet.is_some()) {
             continue;
@@ -1152,7 +1188,7 @@ pub fn sheet_files(
                 }
             }
             let Some((from, diff)) = source else {
-                prepared.skipped.push(format!("{what}のモジュールには RAS が生成したコードがありますが、どのシートのファイルから生成されたものか分からないため、ファイルを作成していません（モジュールはそのまま残しています）"));
+                prepared.skipped.push(ras_i18n::trf!("{what}のモジュールには RAS が生成したコードがありますが、どのシートのファイルから生成されたものか分からないため、ファイルを作成していません（モジュールはそのまま残しています）", "The module of {what} has code generated by RAS, but it is unknown which sheet file it was generated from, so no file was created (the module is left as it is)"));
                 continue;
             };
             let from_path = ras_compiler::object_code_path(
@@ -1168,8 +1204,9 @@ pub fn sheet_files(
             std::fs::write(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
             prepared.created.push((
                 relative(root, &path),
-                format!(
+                ras_i18n::trf!(
                     "{what}（シート「{}」の複製。{} を写しました）",
+                    "{what} (a copy of the sheet `{}`; copied {})",
                     from.name,
                     relative(root, &from_path)
                 ),

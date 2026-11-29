@@ -42,11 +42,11 @@ impl std::fmt::Display for ReadError {
             (false, true) => format!("{}: ", self.storage),
             (false, false) => format!("{}/{}: ", self.storage, printable(&self.stream)),
         };
-        write!(
-            f,
+        f.write_str(&ras_i18n::trf!(
             "フォームのデザイナーのデータを読めません（{place}{}）",
+            "Cannot read the designer data of the form ({place}{})",
             self.detail
-        )
+        ))
     }
 }
 
@@ -79,9 +79,11 @@ impl<'a> Reader<'a> {
 
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
         if n > self.remaining() {
-            return Err(format!(
+            return Err(ras_i18n::trf!(
                 "{} バイト目から {n} バイトを読もうとして、範囲（{} バイト）を超えました",
-                self.pos, self.end
+                "Reading {n} bytes from byte {} goes past the end ({} bytes)",
+                self.pos,
+                self.end
             ));
         }
         let bytes = &self.data[self.pos..self.pos + n];
@@ -133,8 +135,9 @@ impl<'a> Reader<'a> {
         self.u32()?;
         let size = self.u32()? as usize;
         if size > self.remaining() {
-            return Err(format!(
+            return Err(ras_i18n::trf!(
                 "画像のサイズ {size} が残り {} バイトを超えています",
+                "The picture size {size} is over the remaining {} bytes",
                 self.remaining()
             ));
         }
@@ -150,7 +153,11 @@ fn stored_text(raw: &[u8], compressed: bool) -> Result<String> {
         return Ok(raw.iter().map(|b| *b as char).collect());
     }
     if raw.len() % 2 != 0 {
-        return Err(format!("UTF-16 文字列の長さ {} が奇数です", raw.len()));
+        return Err(ras_i18n::trf!(
+            "UTF-16 文字列の長さ {} が奇数です",
+            "The UTF-16 string length {} is odd",
+            raw.len()
+        ));
     }
     let units: Vec<u16> = raw
         .chunks_exact(2)
@@ -193,8 +200,9 @@ impl Record {
 /// Parses one record that ends at `limit`; returns it and the bytes consumed.
 fn parse_record(data: &[u8], spec: &'static RecordSpec, limit: usize) -> Result<(Record, usize)> {
     if limit > data.len() {
-        return Err(format!(
+        return Err(ras_i18n::trf!(
             "レコードの境界 {limit} がデータ（{} バイト）を超えています",
+            "The record boundary {limit} is past the data ({} bytes)",
             data.len()
         ));
     }
@@ -203,16 +211,18 @@ fn parse_record(data: &[u8], spec: &'static RecordSpec, limit: usize) -> Result<
     let minor = r.u8()?;
     let major = r.u8()?;
     if minor != 0 || major != spec.major {
-        return Err(format!(
+        return Err(ras_i18n::trf!(
             "{} のバージョン {major}.{minor} には対応していません",
+            "Version {major}.{minor} of {} is not supported",
             spec.type_name
         ));
     }
     let cb = r.u16()? as usize;
     let after_extra = 4 + cb;
     if after_extra > limit {
-        return Err(format!(
+        return Err(ras_i18n::trf!(
             "{} の長さ {cb} が境界 {limit} を超えています",
+            "The length {cb} of {} is past the boundary {limit}",
             spec.type_name
         ));
     }
@@ -265,7 +275,11 @@ fn parse_record(data: &[u8], spec: &'static RecordSpec, limit: usize) -> Result<
             ExtraKind::Array => {
                 let size = record.value(array_size_field(extra.name)).unwrap_or(0);
                 if size < 0 {
-                    return Err(format!("{} のサイズ {size} が不正です", extra.name));
+                    return Err(ras_i18n::trf!(
+                        "{} のサイズ {size} が不正です",
+                        "Invalid size {size} of {}",
+                        extra.name
+                    ));
                 }
                 record
                     .arrays
@@ -274,8 +288,9 @@ fn parse_record(data: &[u8], spec: &'static RecordSpec, limit: usize) -> Result<
         }
     }
     if r.pos != after_extra {
-        return Err(format!(
+        return Err(ras_i18n::trf!(
             "{} の長さが合いません（読んだのは {} バイト、記録は {cb} バイト）",
+            "The length of {} does not match (read {} bytes, recorded {cb} bytes)",
             spec.type_name,
             r.pos - 4
         ));
@@ -292,12 +307,17 @@ fn parse_record(data: &[u8], spec: &'static RecordSpec, limit: usize) -> Result<
     }
     if spec.text_props {
         if r.remaining() < 4 {
-            return Err(format!("{} に TextProps がありません", spec.type_name));
+            return Err(ras_i18n::trf!(
+                "{} に TextProps がありません",
+                "{} has no TextProps",
+                spec.type_name
+            ));
         }
         let nested = 4 + u16::from_le_bytes([data[r.pos + 2], data[r.pos + 3]]) as usize;
         if nested > r.remaining() {
-            return Err(format!(
+            return Err(ras_i18n::trf!(
                 "TextProps の長さ {nested} が残り {} バイトを超えています",
+                "The TextProps length {nested} is over the remaining {} bytes",
                 r.remaining()
             ));
         }
@@ -307,8 +327,9 @@ fn parse_record(data: &[u8], spec: &'static RecordSpec, limit: usize) -> Result<
     }
     if r.pos < limit {
         if !spec.raw_tail {
-            return Err(format!(
+            return Err(ras_i18n::trf!(
                 "{} の後ろに余分な {} バイトがあります",
+                "{} is followed by {} extra bytes",
                 spec.type_name,
                 limit - r.pos
             ));
@@ -356,14 +377,18 @@ fn parse_site(r: &mut Reader) -> Result<Site> {
     let start = r.pos;
     let version = r.u16()?;
     if version != 0 {
-        return Err(format!(
-            "OleSiteConcrete のバージョン {version} には対応していません"
+        return Err(ras_i18n::trf!(
+            "OleSiteConcrete のバージョン {version} には対応していません",
+            "Version {version} of OleSiteConcrete is not supported"
         ));
     }
     let cb = r.u16()? as usize;
     let end = start + 4 + cb;
     if end > r.end {
-        return Err(format!("サイトの長さ {cb} が境界を超えています"));
+        return Err(ras_i18n::trf!(
+            "サイトの長さ {cb} が境界を超えています",
+            "The site length {cb} is past the boundary"
+        ));
     }
     let mask = r.u32()?;
     let mut site = Site::default();
@@ -395,8 +420,9 @@ fn parse_site(r: &mut Reader) -> Result<Site> {
     }
     read_strings(r, &mut site, SITE_STRINGS_AFTER)?;
     if r.pos != end {
-        return Err(format!(
+        return Err(ras_i18n::trf!(
             "サイト {:?} の長さが合いません（{} バイト目まで読み、境界は {end}）",
+            "The length of site {:?} does not match (read up to byte {}, boundary {end})",
             site.strings.get("Name").cloned().unwrap_or_default(),
             r.pos
         ));
@@ -419,15 +445,17 @@ fn parse_site_data(data: &[u8], start: usize, class_table_stored: bool) -> Resul
     if class_table_stored {
         let count = r.u16()? as usize;
         if count > r.remaining() / 4 {
-            return Err(format!(
-                "クラス情報の数 {count} が残りのバイト数を超えています"
+            return Err(ras_i18n::trf!(
+                "クラス情報の数 {count} が残りのバイト数を超えています",
+                "The class info count {count} is over the remaining bytes"
             ));
         }
         for _ in 0..count {
             let version = r.u16()?;
             if version != 0 {
-                return Err(format!(
-                    "SiteClassInfo のバージョン {version} には対応していません"
+                return Err(ras_i18n::trf!(
+                    "SiteClassInfo のバージョン {version} には対応していません",
+                    "Version {version} of SiteClassInfo is not supported"
                 ));
             }
             let cb = r.u16()? as usize;
@@ -436,21 +464,24 @@ fn parse_site_data(data: &[u8], start: usize, class_table_stored: bool) -> Resul
     }
     let count = r.u32()? as usize;
     if count > MAX_SITES {
-        return Err(format!(
-            "サイト数 {count} が上限 {MAX_SITES} を超えています"
+        return Err(ras_i18n::trf!(
+            "サイト数 {count} が上限 {MAX_SITES} を超えています",
+            "The site count {count} is over the limit {MAX_SITES}"
         ));
     }
     let count_of_bytes = r.u32()? as usize;
     if count_of_bytes > r.remaining() {
-        return Err(format!(
+        return Err(ras_i18n::trf!(
             "CountOfBytes {count_of_bytes} が残り {} バイトを超えています",
+            "CountOfBytes {count_of_bytes} is over the remaining {} bytes",
             r.remaining()
         ));
     }
     let end = r.pos + count_of_bytes;
     if end != data.len() && !is_trailing_record(data, end) {
-        return Err(format!(
+        return Err(ras_i18n::trf!(
             "CountOfBytes の終端 {end} がストリームの終端 {} と合いません",
+            "The end {end} of CountOfBytes does not match the end of the stream {}",
             data.len()
         ));
     }
@@ -463,13 +494,18 @@ fn parse_site_data(data: &[u8], start: usize, class_table_stored: bool) -> Resul
         if type_or_count & 0x80 != 0 {
             run = (type_or_count & 0x7f) as usize;
             if run == 0 {
-                return Err("SiteDepthsAndTypes に長さ 0 の連続があります".into());
+                return Err(ras_i18n::tr!(
+                    "SiteDepthsAndTypes に長さ 0 の連続があります",
+                    "SiteDepthsAndTypes has a run of length 0"
+                )
+                .into());
             }
             r.u8()?;
         }
         if seen + run > count {
-            return Err(format!(
-                "SiteDepthsAndTypes が {count} 個を超えるサイトを数えています"
+            return Err(ras_i18n::trf!(
+                "SiteDepthsAndTypes が {count} 個を超えるサイトを数えています",
+                "SiteDepthsAndTypes counts more than {count} sites"
             ));
         }
         seen += run;
@@ -477,11 +513,15 @@ fn parse_site_data(data: &[u8], start: usize, class_table_stored: bool) -> Resul
     r.align(depth_start, 4)?;
     let mut sites = Vec::with_capacity(count);
     for index in 0..count {
-        sites.push(parse_site(&mut r).map_err(|e| format!("サイト {index}: {e}"))?);
+        sites.push(
+            parse_site(&mut r)
+                .map_err(|e| ras_i18n::trf!("サイト {index}: {e}", "Site {index}: {e}"))?,
+        );
     }
     if r.pos != end {
-        return Err(format!(
+        return Err(ras_i18n::trf!(
             "サイトの終端 {} が CountOfBytes の境界 {end} と合いません",
+            "The end of the sites {} does not match the CountOfBytes boundary {end}",
             r.pos
         ));
     }
@@ -495,8 +535,9 @@ fn read_font_blob(r: &mut Reader) -> Result<Vec<u8>> {
         GUID_STD_FONT => {
             let version = r.u8()?;
             if version != 1 {
-                return Err(format!(
-                    "StdFont のバージョン {version} には対応していません"
+                return Err(ras_i18n::trf!(
+                    "StdFont のバージョン {version} には対応していません",
+                    "Version {version} of StdFont is not supported"
                 ));
             }
             r.take(9)?;
@@ -508,7 +549,7 @@ fn read_font_blob(r: &mut Reader) -> Result<Vec<u8>> {
             let cb = r.u16()? as usize;
             r.take(cb)?;
         }
-        _ => return Err("フォントの GUID が不明です".into()),
+        _ => return Err(ras_i18n::tr!("フォントの GUID が不明です", "Unknown font GUID").into()),
     }
     Ok(r.data[start..r.pos].to_vec())
 }
@@ -698,7 +739,10 @@ fn decode_array(raw: &[u8]) -> Result<Vec<String>> {
     while offset < raw.len() {
         let start = offset;
         if raw.len() - offset < 4 {
-            return Err(format!("{offset} バイト目の文字数が途中で切れています"));
+            return Err(ras_i18n::trf!(
+                "{offset} バイト目の文字数が途中で切れています",
+                "The character count at byte {offset} is truncated"
+            ));
         }
         let packed = u32::from_le_bytes([
             raw[offset],
@@ -711,8 +755,9 @@ fn decode_array(raw: &[u8]) -> Result<Vec<String>> {
         let count = (packed & 0x7fff_ffff) as usize;
         let length = if compressed { count } else { count * 2 };
         if length > raw.len() - offset {
-            return Err(format!(
+            return Err(ras_i18n::trf!(
                 "文字列の {length} バイトが残り {} バイトを超えています",
+                "The {length} bytes of the string are over the remaining {} bytes",
                 raw.len() - offset
             ));
         }
@@ -720,7 +765,10 @@ fn decode_array(raw: &[u8]) -> Result<Vec<String>> {
         offset += length;
         let padding = (4 - (offset - start) % 4) % 4;
         if padding > raw.len() - offset {
-            return Err(format!("{offset} バイト目の詰め物が途中で切れています"));
+            return Err(ras_i18n::trf!(
+                "{offset} バイト目の詰め物が途中で切れています",
+                "The padding at byte {offset} is truncated"
+            ));
         }
         offset += padding;
     }
@@ -742,19 +790,28 @@ fn parse_tab_strip(record: &Record) -> Result<TabStripState> {
         let present = record.mask & (1u64 << bit) != 0;
         let raw = record.arrays.get(name);
         if present != raw.is_some() {
-            return Err(format!("TabStrip: {name} の有無がマスクと合いません"));
+            return Err(ras_i18n::trf!(
+                "TabStrip: {name} の有無がマスクと合いません",
+                "TabStrip: whether {name} is present does not match the mask"
+            ));
         }
         let size = record.value(array_size_field(name));
         match raw {
             None => {
                 if size.is_some_and(|s| s != 0) {
-                    return Err(format!("TabStrip: {name} が無いのにサイズがあります"));
+                    return Err(ras_i18n::trf!(
+                        "TabStrip: {name} が無いのにサイズがあります",
+                        "TabStrip: {name} has a size but is absent"
+                    ));
                 }
                 decoded.push(None);
             }
             Some(raw) => {
                 if size != Some(raw.len() as i64) {
-                    return Err(format!("TabStrip: {name} のサイズが合いません"));
+                    return Err(ras_i18n::trf!(
+                        "TabStrip: {name} のサイズが合いません",
+                        "TabStrip: the size of {name} does not match"
+                    ));
                 }
                 decoded.push(Some(
                     decode_array(raw).map_err(|e| format!("TabStrip {name}: {e}"))?,
@@ -765,8 +822,9 @@ fn parse_tab_strip(record: &Record) -> Result<TabStripState> {
     let count = decoded[0].as_ref().map_or(0, Vec::len);
     for (index, (_, name, _)) in arrays.iter().enumerate().skip(1) {
         if decoded[index].as_ref().is_some_and(|v| v.len() != count) {
-            return Err(format!(
-                "TabStrip: {name} の数がタブの数 {count} と合いません"
+            return Err(ras_i18n::trf!(
+                "TabStrip: {name} の数がタブの数 {count} と合いません",
+                "TabStrip: the number of {name} does not match the tab count {count}"
             ));
         }
     }
@@ -786,8 +844,9 @@ fn parse_tab_strip(record: &Record) -> Result<TabStripState> {
     }
     let selected_index = record.value("ListIndex").unwrap_or(-1);
     if selected_index < -1 || (!tabs.is_empty() && selected_index >= tabs.len() as i64) {
-        return Err(format!(
-            "TabStrip: ListIndex {selected_index} がタブの範囲外です"
+        return Err(ras_i18n::trf!(
+            "TabStrip: ListIndex {selected_index} がタブの範囲外です",
+            "TabStrip: ListIndex {selected_index} is out of the range of the tabs"
         ));
     }
     let data_count = if record.mask & (1 << 22) != 0 {
@@ -796,8 +855,9 @@ fn parse_tab_strip(record: &Record) -> Result<TabStripState> {
         0
     };
     if data_count > tabs.len() || data_count * 4 > record.tail.len() {
-        return Err(format!(
-            "TabStrip: TabData {data_count} がタブまたはデータの範囲を超えています"
+        return Err(ras_i18n::trf!(
+            "TabStrip: TabData {data_count} がタブまたはデータの範囲を超えています",
+            "TabStrip: TabData {data_count} is out of the range of the tabs or the data"
         ));
     }
     for (index, tab) in tabs.iter_mut().enumerate().take(data_count) {
@@ -885,14 +945,20 @@ impl<'a> State<'a> {
                 return self.fail(
                     storage,
                     "",
-                    format!("見慣れない子ストレージ {name:?} があります"),
+                    ras_i18n::trf!(
+                        "見慣れない子ストレージ {name:?} があります",
+                        "Unknown child storage {name:?}"
+                    ),
                 );
             };
             if children.insert(id, path.clone()).is_some() {
                 return self.fail(
                     storage,
                     "",
-                    format!("ID {id} の子ストレージが重複しています"),
+                    ras_i18n::trf!(
+                        "ID {id} の子ストレージが重複しています",
+                        "Duplicate child storage of ID {id}"
+                    ),
                 );
             }
         }
@@ -909,21 +975,40 @@ impl<'a> State<'a> {
             return self.fail(
                 storage,
                 "",
-                format!("入れ子が {MAX_NESTING_DEPTH} 段を超えています"),
+                ras_i18n::trf!(
+                    "入れ子が {MAX_NESTING_DEPTH} 段を超えています",
+                    "Nested deeper than {MAX_NESTING_DEPTH} levels"
+                ),
             );
         }
         let Some(f) = self.stream(storage, "f") else {
-            return self.fail(storage, "f", "ストリームがありません".into());
+            return self.fail(
+                storage,
+                "f",
+                ras_i18n::tr!("ストリームがありません", "Missing stream").into(),
+            );
         };
         let Some(o) = self.stream(storage, "o") else {
-            return self.fail(storage, "o", "ストリームがありません".into());
+            return self.fail(
+                storage,
+                "o",
+                ras_i18n::tr!("ストリームがありません", "Missing stream").into(),
+            );
         };
         if f.len() > MAX_STREAM_SIZE || o.len() > MAX_STREAM_SIZE {
-            return self.fail(storage, "", "ストリームが大きすぎます".into());
+            return self.fail(
+                storage,
+                "",
+                ras_i18n::tr!("ストリームが大きすぎます", "Stream too large").into(),
+            );
         }
         for required in ["\u{1}CompObj", "\u{3}VBFrame"] {
             if root && self.stream(storage, required).is_none() {
-                return self.fail(storage, required, "ストリームがありません".into());
+                return self.fail(
+                    storage,
+                    required,
+                    ras_i18n::tr!("ストリームがありません", "Missing stream").into(),
+                );
             }
         }
         if let Some(compobj) = self.stream(storage, "\u{1}CompObj") {
@@ -931,7 +1016,11 @@ impl<'a> State<'a> {
                 && compobj[..4] == 0xfffe_0001u32.to_le_bytes()
                 && compobj[4..8] == 0x0a03u32.to_le_bytes();
             if !ok {
-                return self.fail(storage, "\u{1}CompObj", "ヘッダーが不正です".into());
+                return self.fail(
+                    storage,
+                    "\u{1}CompObj",
+                    ras_i18n::tr!("ヘッダーが不正です", "invalid header").into(),
+                );
             }
         }
 
@@ -956,7 +1045,10 @@ impl<'a> State<'a> {
             return self.fail(
                 storage,
                 "f",
-                format!("サイトが {MAX_SITES} 個を超えています"),
+                ras_i18n::trf!(
+                    "サイトが {MAX_SITES} 個を超えています",
+                    "More than {MAX_SITES} sites"
+                ),
             );
         }
         let mut child_paths = self.child_storages(storage)?;
@@ -970,12 +1062,22 @@ impl<'a> State<'a> {
                 return self.fail(
                     storage,
                     "o",
-                    format!("サイト {name:?} のサイズ {size} がストリームを超えています"),
+                    ras_i18n::trf!(
+                        "サイト {name:?} のサイズ {size} がストリームを超えています",
+                        "The size {size} of site {name:?} is past the stream"
+                    ),
                 );
             }
             let id = site.values.get("ID").copied().unwrap_or(0) as i32;
             if !claimed.insert(id) {
-                return self.fail(storage, "f", format!("サイトの ID {id} が重複しています"));
+                return self.fail(
+                    storage,
+                    "f",
+                    ras_i18n::trf!(
+                        "サイトの ID {id} が重複しています",
+                        "Duplicate site ID {id}"
+                    ),
+                );
             }
             let class = site.values.get("ClsidCacheIndex").copied().unwrap_or(0) as u16;
             let mut control = Control {
@@ -996,13 +1098,16 @@ impl<'a> State<'a> {
             let container = is_container_class(class);
             match child {
                 Some(path) if !container => {
-                    return self.fail(storage, "f", format!("コンテナーではないサイト {name:?} が子ストレージ {path:?} を持っています"));
+                    return self.fail(storage, "f", ras_i18n::trf!("コンテナーではないサイト {name:?} が子ストレージ {path:?} を持っています", "The site {name:?}, not a container, has the child storage {path:?}"));
                 }
                 None if container => {
                     return self.fail(
                         storage,
                         "f",
-                        format!("コンテナーのサイト {name:?}（ID {id}）に子ストレージがありません"),
+                        ras_i18n::trf!(
+                            "コンテナーのサイト {name:?}（ID {id}）に子ストレージがありません",
+                            "The container site {name:?} (ID {id}) has no child storage"
+                        ),
                     );
                 }
                 Some(path) => {
@@ -1010,7 +1115,10 @@ impl<'a> State<'a> {
                         return self.fail(
                             storage,
                             "o",
-                            format!("コンテナーのサイト {name:?} にオブジェクト データがあります"),
+                            ras_i18n::trf!(
+                                "コンテナーのサイト {name:?} にオブジェクト データがあります",
+                                "The container site {name:?} has object data"
+                            ),
                         );
                     }
                     let (child_level, children) = self.level(&path, depth + 1, false)?;
@@ -1053,8 +1161,9 @@ impl<'a> State<'a> {
             return self.fail(
                 storage,
                 "o",
-                format!(
+                ras_i18n::trf!(
                     "サイトの合計 {offset} バイトがストリームの {} バイトと合いません",
+                    "The sites total {offset} bytes but the stream has {} bytes",
                     o.len()
                 ),
             );
@@ -1063,7 +1172,10 @@ impl<'a> State<'a> {
             return self.fail(
                 storage,
                 "",
-                format!("どのサイトにも属さない子ストレージ {path:?} があります"),
+                ras_i18n::trf!(
+                    "どのサイトにも属さない子ストレージ {path:?} があります",
+                    "The child storage {path:?} belongs to no site"
+                ),
             );
         }
         Ok((level, controls))
@@ -1072,12 +1184,17 @@ impl<'a> State<'a> {
 
 fn parse_form_stream(data: &[u8]) -> Result<(Level, Vec<Site>)> {
     if data.len() < 4 {
-        return Err("ヘッダーより短いストリームです".into());
+        return Err(ras_i18n::tr!(
+            "ヘッダーより短いストリームです",
+            "The stream is shorter than its header"
+        )
+        .into());
     }
     let form_end = 4 + u16::from_le_bytes([data[2], data[3]]) as usize;
     if form_end > data.len() {
-        return Err(format!(
+        return Err(ras_i18n::trf!(
             "フォーム レコードの長さがストリーム（{} バイト）を超えています",
+            "The form record length is past the stream ({} bytes)",
             data.len()
         ));
     }
@@ -1107,7 +1224,10 @@ fn parse_form_stream(data: &[u8]) -> Result<(Level, Vec<Site>)> {
     let sites = match parse_site_data(data, start, true) {
         Ok(sites) => sites,
         Err(stored) => parse_site_data(data, start, false).map_err(|omitted| {
-            format!("サイトの並びを読めません（クラス表あり: {stored} / クラス表なし: {omitted}）")
+            ras_i18n::trf!(
+                "サイトの並びを読めません（クラス表あり: {stored} / クラス表なし: {omitted}）",
+                "Cannot read the sites (with the class table: {stored} / without: {omitted})"
+            )
         })?,
     };
     Ok((level, sites))
@@ -1117,7 +1237,11 @@ fn parse_form_stream(data: &[u8]) -> Result<(Level, Vec<Site>)> {
 /// hidden TabStrip.
 fn bind_multi_page(control: &mut Control, x: Option<&[u8]>) -> Result<()> {
     let Some(raw) = x else {
-        return Err("MultiPage に x ストリームがありません".into());
+        return Err(ras_i18n::tr!(
+            "MultiPage に x ストリームがありません",
+            "The MultiPage has no x stream"
+        )
+        .into());
     };
     let mut hidden = None;
     let mut pages: Vec<Control> = Vec::new();
@@ -1125,25 +1249,47 @@ fn bind_multi_page(control: &mut Control, x: Option<&[u8]>) -> Result<()> {
         match child.class {
             18 => {
                 if hidden.is_some() || !child.name.is_empty() {
-                    return Err("MultiPage の内部 TabStrip が不正です".into());
+                    return Err(ras_i18n::tr!(
+                        "MultiPage の内部 TabStrip が不正です",
+                        "Invalid inner TabStrip of the MultiPage"
+                    )
+                    .into());
                 }
                 hidden = Some(child);
             }
             7 => pages.push(child),
-            _ => return Err("MultiPage に Page 以外のコントロールがあります".into()),
+            _ => {
+                return Err(ras_i18n::tr!(
+                    "MultiPage に Page 以外のコントロールがあります",
+                    "The MultiPage has a control that is not a Page"
+                )
+                .into())
+            }
         }
     }
     let Some(hidden) = hidden else {
-        return Err("MultiPage の内部 TabStrip がありません".into());
+        return Err(ras_i18n::tr!(
+            "MultiPage の内部 TabStrip がありません",
+            "The MultiPage has no inner TabStrip"
+        )
+        .into());
     };
     let mut offset = 0usize;
     let mut next_record = |spec: &'static RecordSpec| -> Result<Record> {
         if raw.len() - offset < 8 {
-            return Err(format!("{} が途中で切れています", spec.type_name));
+            return Err(ras_i18n::trf!(
+                "{} が途中で切れています",
+                "{} is truncated",
+                spec.type_name
+            ));
         }
         let end = offset + 4 + u16::from_le_bytes([raw[offset + 2], raw[offset + 3]]) as usize;
         if end > raw.len() {
-            return Err(format!("{} の境界が不正です", spec.type_name));
+            return Err(ras_i18n::trf!(
+                "{} の境界が不正です",
+                "Invalid boundary of {}",
+                spec.type_name
+            ));
         }
         let (record, _) = parse_record(&raw[offset..end], spec, end - offset)?;
         offset = end;
@@ -1157,22 +1303,31 @@ fn bind_multi_page(control: &mut Control, x: Option<&[u8]>) -> Result<()> {
         || properties.value("ID") != Some(hidden.id as i64)
         || raw.len() - offset != 4 * pages.len()
     {
-        return Err("MultiPage のページ数・内部 TabStrip の ID・長さが合いません".into());
+        return Err(ras_i18n::tr!(
+            "MultiPage のページ数・内部 TabStrip の ID・長さが合いません",
+            "The page count, inner TabStrip ID or length of the MultiPage do not match"
+        )
+        .into());
     }
     let mut ordered = Vec::with_capacity(pages.len());
     for index in 0..pages.len() {
         let at = offset + 4 * index;
         let id = i32::from_le_bytes([raw[at], raw[at + 1], raw[at + 2], raw[at + 3]]);
         let Some(position) = pages.iter().position(|p| p.id == id) else {
-            return Err(format!(
-                "MultiPage のページ ID {id} が重複しているか、ありません"
+            return Err(ras_i18n::trf!(
+                "MultiPage のページ ID {id} が重複しているか、ありません",
+                "The page ID {id} of the MultiPage is duplicate or missing"
             ));
         };
         ordered.push(pages.remove(position));
     }
     let tabs = hidden.tab_strip.as_ref().map(|s| s.tabs.len());
     if tabs.is_none() || (!ordered.is_empty() && tabs != Some(ordered.len())) {
-        return Err("MultiPage のタブとページの数が合いません".into());
+        return Err(ras_i18n::tr!(
+            "MultiPage のタブとページの数が合いません",
+            "The MultiPage has different numbers of tabs and pages"
+        )
+        .into());
     }
     control.multipage = Some(MultiPage {
         hidden: Box::new(hidden),

@@ -21,8 +21,13 @@ pub(crate) enum PersistError {
 impl std::fmt::Display for PersistError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PersistError::Invalid(m) => write!(f, "不正な値です: {m}"),
-            PersistError::Unsupported(m) => write!(f, "対応していない操作です: {m}"),
+            PersistError::Invalid(m) => {
+                f.write_str(&ras_i18n::trf!("不正な値です: {m}", "Invalid value: {m}"))
+            }
+            PersistError::Unsupported(m) => f.write_str(&ras_i18n::trf!(
+                "対応していない操作です: {m}",
+                "Unsupported operation: {m}"
+            )),
         }
     }
 }
@@ -52,13 +57,43 @@ pub(crate) const DISABLED_TEXT_EFFECTS: i64 = 0x2000 | CFE_AUTOCOLOR;
 /// OptionButton and ToggleButton (not a ListBox or TabStrip).
 pub(crate) const DISABLED_TEXT_CLASSES: &[u16] = &[17, 21, 23, 25, 26, 27, 28];
 
-/// The font the VBA editor (in Japanese) stores in the TextProps of every control it makes:
-/// MS UI Gothic 9pt, `SHIFTJIS_CHARSET`, `VARIABLE_PITCH`. Without one MSForms draws the
-/// text in a font of its own.
-pub(crate) const FRESH_FONT_NAME: &str = "MS UI Gothic";
-pub(crate) const FRESH_FONT_HEIGHT: i64 = 180;
-pub(crate) const FRESH_FONT_CHARSET: i64 = 128;
-pub(crate) const FRESH_FONT_PITCH: i64 = 2;
+/// The font MSForms stores in the TextProps of every control it makes. Without one MSForms
+/// draws the text in a font of its own. It depends on the language of the Office that makes
+/// the control: see [`fresh_font`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FreshFont {
+    pub name: &'static str,
+    /// In twips (1/20 pt).
+    pub height: i64,
+    pub charset: i64,
+    pub pitch: i64,
+}
+
+/// The fresh font of Japanese Office: MS UI Gothic 9pt, `SHIFTJIS_CHARSET`, `VARIABLE_PITCH`.
+pub(crate) const FRESH_FONT_JA: FreshFont = FreshFont {
+    name: "MS UI Gothic",
+    height: 180,
+    charset: 128,
+    pitch: 2,
+};
+/// The fresh font of English (and other non-Japanese) Office: Tahoma 8pt, `ANSI_CHARSET`,
+/// `VARIABLE_PITCH`.
+pub(crate) const FRESH_FONT_EN: FreshFont = FreshFont {
+    name: "Tahoma",
+    height: 160,
+    charset: 0,
+    pitch: 2,
+};
+
+/// The fresh font for a project of `codepage` (`target.codepage`): the one of Japanese Office
+/// for 932, else the one of English Office.
+pub(crate) fn fresh_font(codepage: u16) -> FreshFont {
+    if ras_i18n::target_is_japanese(codepage) {
+        FRESH_FONT_JA
+    } else {
+        FRESH_FONT_EN
+    }
+}
 /// The classes whose caption is centred when made (CommandButton, ToggleButton): Excel
 /// stores the PARAFORMAT center (3) for them.
 pub(crate) const CENTERED_CLASSES: &[u16] = &[17, 28];
@@ -68,12 +103,12 @@ pub(crate) const BUTTON_FACE: i64 = 0x8000_000F;
 pub(crate) const BUTTON_TEXT: i64 = 0x8000_0012;
 
 /// The TextProps of a new control of `class`, as Excel writes them.
-fn fresh_text_props(class: u16) -> Result<Record> {
+fn fresh_text_props(class: u16, font: FreshFont) -> Result<Record> {
     let mut text_props = Record::new(&TEXT_PROPS);
-    text_props.set("FontName", &PValue::Str(FRESH_FONT_NAME.into()))?;
-    text_props.set_int("FontHeight", FRESH_FONT_HEIGHT)?;
-    text_props.set_int("FontCharSet", FRESH_FONT_CHARSET)?;
-    text_props.set_int("FontPitchAndFamily", FRESH_FONT_PITCH)?;
+    text_props.set("FontName", &PValue::Str(font.name.into()))?;
+    text_props.set_int("FontHeight", font.height)?;
+    text_props.set_int("FontCharSet", font.charset)?;
+    text_props.set_int("FontPitchAndFamily", font.pitch)?;
     if CENTERED_CLASSES.contains(&class) {
         text_props.set_int("ParagraphAlign", 3)?;
     }
@@ -519,7 +554,7 @@ impl Stored {
 
 fn edited_string(text: &str) -> Result<Stored> {
     if text.len() > 3 * 65535 {
-        return invalid("文字列が長すぎます");
+        return invalid(ras_i18n::tr!("文字列が長すぎます", "String too long"));
     }
     if text.is_empty() {
         return Ok(Stored::default());
@@ -582,7 +617,10 @@ impl Record {
         // bit is set when the property has the value the flag stands for.
         if let Some((bit, flag, set)) = self.spec.flags.iter().find(|(_, n, _)| *n == name) {
             let PValue::Bool(on) = value else {
-                return invalid(format!("{name} は真偽値が必要です"));
+                return invalid(ras_i18n::trf!(
+                    "{name} は真偽値が必要です",
+                    "{name} needs a boolean"
+                ));
             };
             if i64::from(*on) == *set {
                 self.mask |= 1u64 << bit;
@@ -595,23 +633,26 @@ impl Record {
         }
         if let PValue::Pair(width, height) = value {
             let Some(extra) = self.spec.extra.iter().find(|x| x.name == name) else {
-                return unsupported(format!("プロパティ {name}"));
+                return unsupported(ras_i18n::trf!("プロパティ {name}", "property {name}"));
             };
             self.mask |= 1u64 << extra.bit;
             self.sizes.insert(extra.name, (*width, *height));
             return Ok(());
         }
         let Some(field) = self.spec.data.iter().find(|f| f.name == name) else {
-            return unsupported(format!("プロパティ {name}"));
+            return unsupported(ras_i18n::trf!("プロパティ {name}", "property {name}"));
         };
         match field.kind {
             FieldKind::Marker => {
                 // A picture or mouse icon (the font of a form is written by its level).
                 if name != "Picture" && name != "MouseIcon" {
-                    return unsupported(format!("リソース {name}"));
+                    return unsupported(ras_i18n::trf!("リソース {name}", "resource {name}"));
                 }
                 let PValue::Picture(raw) = value else {
-                    return invalid(format!("{name} は StdPicture のバイト列が必要です"));
+                    return invalid(ras_i18n::trf!(
+                        "{name} は StdPicture のバイト列が必要です",
+                        "{name} needs the bytes of a StdPicture"
+                    ));
                 };
                 crate::picture::decode(raw)
                     .map_err(|e| PersistError::Invalid(format!("{name}: {e}")))?;
@@ -620,7 +661,10 @@ impl Record {
             }
             FieldKind::StringLength => {
                 let PValue::Str(text) = value else {
-                    return invalid(format!("{name} は文字列が必要です"));
+                    return invalid(ras_i18n::trf!(
+                        "{name} は文字列が必要です",
+                        "{name} needs a string"
+                    ));
                 };
                 let stored = edited_string(text)?;
                 self.values.insert(field.name, stored.packed());
@@ -628,7 +672,10 @@ impl Record {
             }
             FieldKind::Unsigned | FieldKind::Signed => {
                 let PValue::Int(n) = value else {
-                    return invalid(format!("{name} は整数が必要です"));
+                    return invalid(ras_i18n::trf!(
+                        "{name} は整数が必要です",
+                        "{name} needs an integer"
+                    ));
                 };
                 let n = *n;
                 let bits = field.size as u32 * 8;
@@ -638,7 +685,10 @@ impl Record {
                     n >= 0 && (n as u64) < (1u64 << bits)
                 };
                 if !ok {
-                    return invalid(format!("{name} の値 {n} が範囲外です"));
+                    return invalid(ras_i18n::trf!(
+                        "{name} の値 {n} が範囲外です",
+                        "The value {n} of {name} is out of range"
+                    ));
                 }
                 self.values.insert(field.name, n);
             }
@@ -722,7 +772,7 @@ impl Record {
         }
         if spec.text_props {
             let Some(text_props) = &self.text_props else {
-                return invalid("TextProps がありません");
+                return invalid(ras_i18n::tr!("TextProps がありません", "No TextProps"));
             };
             b.extend_from_slice(&text_props.encode()?);
         }
@@ -739,7 +789,7 @@ fn pad(b: &mut Vec<u8>, size: usize) {
 fn finish_header(b: &mut [u8]) -> Result<()> {
     let cb = b.len() - 4;
     if cb > u16::MAX as usize {
-        return invalid("レコードが長すぎます");
+        return invalid(ras_i18n::tr!("レコードが長すぎます", "Record too long"));
     }
     b[2..4].copy_from_slice(&(cb as u16).to_le_bytes());
     Ok(())
@@ -1039,7 +1089,10 @@ fn generated_vbframe(
     codepage: u16,
 ) -> Result<Vec<u8>> {
     if caption.chars().any(char::is_control) {
-        return invalid("フォームの caption に制御文字は使えません");
+        return invalid(ras_i18n::tr!(
+            "フォームの caption に制御文字は使えません",
+            "The form caption must not contain control characters"
+        ));
     }
     let mut lines: Vec<(&str, String)> = vec![
         ("Caption", format!("\"{}\"", caption.replace('"', "\"\""))),
@@ -1051,7 +1104,10 @@ fn generated_vbframe(
     }
     for (key, value) in frame {
         if value.chars().any(char::is_control) {
-            return invalid(format!("フォームの {key} に制御文字は使えません"));
+            return invalid(ras_i18n::trf!(
+                "フォームの {key} に制御文字は使えません",
+                "The form {key} must not contain control characters"
+            ));
         }
         lines.push((key, value.clone()));
     }
@@ -1121,7 +1177,10 @@ fn set_tab_strip(record: &mut Record, state: &TabStripState) -> Result<()> {
         || (!tabs.is_empty() && index >= tabs.len() as i32)
         || (tabs.is_empty() && index >= 0)
     {
-        return invalid(format!("ListIndex {index} がタブの範囲外です"));
+        return invalid(ras_i18n::trf!(
+            "ListIndex {index} がタブの範囲外です",
+            "ListIndex {index} is out of the range of the tabs"
+        ));
     }
     type Getter = fn(&Tab) -> &str;
     let arrays: [(u8, &'static str, &'static str, Getter); 5] = [
@@ -1170,6 +1229,8 @@ struct Generation {
     levels: Vec<Level>,
     names: std::collections::HashSet<String>,
     next_id: i64,
+    /// The font of a new control's TextProps.
+    fresh_font: FreshFont,
 }
 
 /// Builds a new form from scratch (`oforms.NewForm`).
@@ -1180,10 +1241,13 @@ pub(crate) fn new_form(input: &Definition, codepage: u16) -> Result<Form> {
             .contains(['\\', '/', '\0', '\r', '\n', '"', '{', '}'])
         || input.name.eq_ignore_ascii_case("VBA")
     {
-        return invalid("フォーム名が不正です");
+        return invalid(ras_i18n::tr!("フォーム名が不正です", "Invalid form name"));
     }
     if input.size.0 < 0 || input.size.1 < 0 || input.controls.len() > i16::MAX as usize + 1 {
-        return invalid("サイズまたはコントロール数が不正です");
+        return invalid(ras_i18n::tr!(
+            "サイズまたはコントロール数が不正です",
+            "Invalid size or number of controls"
+        ));
     }
     let vbframe = generated_vbframe(
         &input.name,
@@ -1196,6 +1260,7 @@ pub(crate) fn new_form(input: &Definition, codepage: u16) -> Result<Form> {
         levels: Vec::new(),
         names: Default::default(),
         next_id: 1,
+        fresh_font: fresh_font(codepage),
     };
     let root = g.level(
         String::new(),
@@ -1228,7 +1293,10 @@ impl Generation {
         tabs: Option<TabStripState>,
     ) -> Result<usize> {
         if depth >= MAX_NESTING_DEPTH || controls.len() > i16::MAX as usize + 1 {
-            return invalid("入れ子またはコントロール数が上限を超えています");
+            return invalid(ras_i18n::tr!(
+                "入れ子またはコントロール数が上限を超えています",
+                "Nesting or number of controls over the limit"
+            ));
         }
         let first_id = self.next_id;
         let mut root = Record::new(&FORM);
@@ -1275,7 +1343,10 @@ impl Generation {
                 selected_index: if controls.is_empty() { -1 } else { 0 },
             });
             if tabs.tabs.len() != controls.len() {
-                return invalid("MultiPage のタブとページの数が一致しません");
+                return invalid(ras_i18n::tr!(
+                    "MultiPage のタブとページの数が一致しません",
+                    "The MultiPage has different numbers of tabs and pages"
+                ));
             }
             let orientation = match properties.get("TabOrientation") {
                 Some(PValue::Int(n)) => *n,
@@ -1284,7 +1355,10 @@ impl Generation {
             let (position, page_size) = generated_page_box(size, orientation);
             for (i, control) in controls.iter_mut().enumerate() {
                 if control.class != 7 {
-                    return invalid("MultiPage には Page しか入れられません");
+                    return invalid(ras_i18n::tr!(
+                        "MultiPage には Page しか入れられません",
+                        "A MultiPage can only contain Pages"
+                    ));
                 }
                 control.position = position;
                 control.size = page_size;
@@ -1352,7 +1426,11 @@ impl Generation {
                 || control.size.0 < 0
                 || control.size.1 < 0
             {
-                return invalid(format!("コントロール {:?} が不正です", control.name));
+                return invalid(ras_i18n::trf!(
+                    "コントロール {:?} が不正です",
+                    "Invalid control {:?}",
+                    control.name
+                ));
             }
             if !control.internal {
                 self.names.insert(lower);
@@ -1366,10 +1444,10 @@ impl Generation {
                 spec_for_class(control.class)
             };
             let Some(spec) = spec else {
-                return unsupported(format!("クラス {}", control.class));
+                return unsupported(ras_i18n::trf!("クラス {}", "class {}", control.class));
             };
             if control.class == 15 || (!container && !control.controls.is_empty()) {
-                return unsupported(format!("クラス {}", control.class));
+                return unsupported(ras_i18n::trf!("クラス {}", "class {}", control.class));
             }
             let mut record = Record::new(spec);
             if spec.extra.iter().any(|x| x.name == "Size") {
@@ -1400,7 +1478,8 @@ impl Generation {
                 }
             }
             if spec.text_props {
-                record.text_props = Some(Box::new(fresh_text_props(control.class)?));
+                record.text_props =
+                    Some(Box::new(fresh_text_props(control.class, self.fresh_font)?));
             }
             if FACE_COLORED_CLASSES.contains(&control.class) {
                 // The colors of a new CheckBox, OptionButton or ToggleButton; the record's
@@ -1425,12 +1504,16 @@ impl Generation {
                     continue;
                 }
                 record.set(name, value).map_err(|e| match e {
-                    PersistError::Invalid(m) => {
-                        PersistError::Invalid(format!("コントロール {:?}: {m}", control.name))
-                    }
-                    PersistError::Unsupported(m) => {
-                        PersistError::Unsupported(format!("コントロール {:?}: {m}", control.name))
-                    }
+                    PersistError::Invalid(m) => PersistError::Invalid(ras_i18n::trf!(
+                        "コントロール {:?}: {m}",
+                        "Control {:?}: {m}",
+                        control.name
+                    )),
+                    PersistError::Unsupported(m) => PersistError::Unsupported(ras_i18n::trf!(
+                        "コントロール {:?}: {m}",
+                        "Control {:?}: {m}",
+                        control.name
+                    )),
                 })?;
             }
             if let (Some(text_props), Some(PValue::Int(bits))) = (
@@ -1446,8 +1529,9 @@ impl Generation {
             if let Some(PValue::Str(text)) = control.properties.get("ColumnWidths") {
                 // The widths go to the MorphDataColumnInfo array after the TextProps.
                 let widths = crate::scalars::parse_column_widths(text).map_err(|e| {
-                    PersistError::Invalid(format!(
+                    PersistError::Invalid(ras_i18n::trf!(
                         "コントロール {:?}: columnWidths: {e}",
+                        "Control {:?}: columnWidths: {e}",
                         control.name
                     ))
                 })?;
@@ -1514,7 +1598,10 @@ impl Generation {
             ] {
                 if let Some(value) = control.properties.get(property) {
                     let PValue::Str(text) = value else {
-                        return invalid(format!("{property} は文字列が必要です"));
+                        return invalid(ras_i18n::trf!(
+                            "{property} は文字列が必要です",
+                            "{property} needs a string"
+                        ));
                     };
                     let stored = edited_string(text)?;
                     site.mask |= bit;
@@ -1556,7 +1643,10 @@ impl Generation {
         }
         pad(&mut depths, 4);
         if self.next_id > MAX_SITES_PER_FORM + 1 {
-            return invalid("コントロールの総数が上限を超えています");
+            return invalid(ras_i18n::tr!(
+                "コントロールの総数が上限を超えています",
+                "The total number of controls is over the limit"
+            ));
         }
         if class == 57 {
             self.levels[index].multipage = Some(MultiPageState {
@@ -1624,26 +1714,38 @@ pub(crate) struct Form {
 fn edit_text_font(record: &mut Record, font: &FontEdit) -> Result<()> {
     if let Some(name) = &font.name {
         if name.is_empty() {
-            return invalid("フォント名が空です");
+            return invalid(ras_i18n::tr!(
+                "フォント名が空です",
+                "The font name is empty"
+            ));
         }
         record.set("FontName", &PValue::Str(name.clone()))?;
     }
     if let Some(size) = font.size {
         let v = size * 20.0;
         if !v.is_finite() || v <= 0.0 || v > 4_294_967.0 || (v - v.round()).abs() > 1e-7 {
-            return invalid("フォントサイズは 0.05 ポイント単位の正の値にしてください");
+            return invalid(ras_i18n::tr!(
+                "フォントサイズは 0.05 ポイント単位の正の値にしてください",
+                "The font size must be positive, in steps of 0.05 points"
+            ));
         }
         record.set_int("FontHeight", v.round() as i64)?;
     }
     if let Some(charset) = font.charset {
         if !(0..=255).contains(&charset) {
-            return invalid("charset は 0〜255 にしてください");
+            return invalid(ras_i18n::tr!(
+                "charset は 0〜255 にしてください",
+                "charset must be 0 to 255"
+            ));
         }
         record.set_int("FontCharSet", charset)?;
     }
     if let Some(pitch) = font.pitch_and_family {
         if !(0..=255).contains(&pitch) {
-            return invalid("pitchAndFamily は 0〜255 にしてください");
+            return invalid(ras_i18n::tr!(
+                "pitchAndFamily は 0〜255 にしてください",
+                "pitchAndFamily must be 0 to 255"
+            ));
         }
         // 0 (DEFAULT_PITCH, FF_DONTCARE) is the file-format default: none is stored.
         if pitch == 0 {
@@ -1680,14 +1782,21 @@ impl Form {
             for (c, control) in level.controls.iter().enumerate() {
                 if control.name == name {
                     if found.is_some() {
-                        return invalid("コントロール名があいまいです");
+                        return invalid(ras_i18n::tr!(
+                            "コントロール名があいまいです",
+                            "Ambiguous control name"
+                        ));
                     }
                     found = Some((l, c));
                 }
             }
         }
-        found
-            .ok_or_else(|| PersistError::Invalid(format!("コントロール {name:?} が見つかりません")))
+        found.ok_or_else(|| {
+            PersistError::Invalid(ras_i18n::trf!(
+                "コントロール {name:?} が見つかりません",
+                "Control {name:?} not found"
+            ))
+        })
     }
 
     fn edit_level_font(&mut self, level: usize, font: &FontEdit) -> Result<()> {
@@ -1695,7 +1804,7 @@ impl Form {
         let mut text_props = Record::new(&TEXT_PROPS);
         if !level.font_raw.is_empty() {
             // Only fonts written by this module are edited (one edit per level).
-            return unsupported("フォントの再編集");
+            return unsupported(ras_i18n::tr!("フォントの再編集", "editing a font again"));
         }
         edit_text_font(&mut text_props, font)?;
         let mut raw = TEXT_PROPS_CLSID.to_vec();
@@ -1760,7 +1869,10 @@ impl Form {
                     return unsupported(property);
                 };
                 if !(1..=3).contains(value) {
-                    return invalid("textAlign は 1〜3 にしてください");
+                    return invalid(ras_i18n::tr!(
+                        "textAlign は 1〜3 にしてください",
+                        "textAlign must be 1 to 3"
+                    ));
                 }
                 // PARAFORMAT uses right = 2 / center = 3; MSForms the reverse. Left is the
                 // file-format default, which Excel leaves out.
@@ -1824,7 +1936,10 @@ impl Form {
                 sites.push(site.encode()?);
             }
             if object.len() > MAX_DESIGNER_STREAM_SIZE {
-                return invalid("o ストリームが大きすぎます");
+                return invalid(ras_i18n::tr!(
+                    "o ストリームが大きすぎます",
+                    "o stream too large"
+                ));
             }
             let mut f = level.record.encode()?;
             // FormStreamData: MouseIcon, Font, Picture.
@@ -1848,7 +1963,10 @@ impl Form {
             f[count_at..count_at + 4].copy_from_slice(&site_bytes.to_le_bytes());
             f.extend_from_slice(&level.trailing_raw);
             if f.len() > MAX_DESIGNER_STREAM_SIZE {
-                return invalid("f ストリームが大きすぎます");
+                return invalid(ras_i18n::tr!(
+                    "f ストリームが大きすぎます",
+                    "f stream too large"
+                ));
             }
             streams.insert(format!("{prefix}f"), f);
             streams.insert(format!("{prefix}o"), object);
@@ -1886,16 +2004,30 @@ fn set_checked(record: &mut Record, property: &str, value: i64, class: Option<u1
         return unsupported(property.to_string());
     };
     if value < 0 || (value as u64) >= (1u64 << (8 * field.size)) {
-        return invalid(format!("{property} の値 {value} が範囲外です"));
+        return invalid(ras_i18n::trf!(
+            "{property} の値 {value} が範囲外です",
+            "The value {value} of {property} is out of range"
+        ));
     }
     match property {
-        "BorderStyle" if value > 1 => return invalid("borderStyle は 0 か 1 にしてください"),
+        "BorderStyle" if value > 1 => {
+            return invalid(ras_i18n::tr!(
+                "borderStyle は 0 か 1 にしてください",
+                "borderStyle must be 0 or 1"
+            ))
+        }
         // An Image's picture, or the background of a Frame or Page.
         "PictureAlignment" if !matches!(class, Some(7 | 12 | 14)) || value > 4 => {
-            return invalid("pictureAlignment が不正です")
+            return invalid(ras_i18n::tr!(
+                "pictureAlignment が不正です",
+                "Invalid pictureAlignment"
+            ))
         }
         "PictureSizeMode" if !matches!(class, Some(7 | 12 | 14)) || !matches!(value, 0 | 1 | 3) => {
-            return invalid("pictureSizeMode が不正です")
+            return invalid(ras_i18n::tr!(
+                "pictureSizeMode が不正です",
+                "Invalid pictureSizeMode"
+            ))
         }
         _ => {}
     }

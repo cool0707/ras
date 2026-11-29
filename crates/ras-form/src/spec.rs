@@ -378,9 +378,11 @@ impl FormSpecColor {
     /// The OLE color value (`OLE_COLOR`).
     pub fn ole(&self) -> Result<u32, String> {
         let bad = || {
-            Err(format!(
+            Err(ras_i18n::trf!(
                 "色の指定 {} {:?} が不正です",
-                self.kind, self.value
+                "Invalid color {} {:?}",
+                self.kind,
+                self.value
             ))
         };
         match self.kind.as_str() {

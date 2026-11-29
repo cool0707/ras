@@ -159,8 +159,9 @@ pub fn parse(text: &str) -> Parsed {
                 issues: vec![Issue {
                     code: "UFY001".into(),
                     severity: Severity::Error,
-                    message: format!(
+                    message: ras_i18n::trf!(
                         "JSON として読めません（{} 行 {} 列）: {e}",
+                        "Cannot read as JSON (line {}, column {}): {e}",
                         e.line(),
                         e.column()
                     ),
@@ -179,7 +180,10 @@ pub fn parse(text: &str) -> Parsed {
             issues.push(Issue {
                 code: "UFV002".into(),
                 severity: Severity::Error,
-                message: format!("FormSpec として読めません: {e}"),
+                message: ras_i18n::trf!(
+                    "FormSpec として読めません: {e}",
+                    "Cannot read as a FormSpec: {e}"
+                ),
                 field: String::new(),
             });
             return Parsed { spec: None, issues };
