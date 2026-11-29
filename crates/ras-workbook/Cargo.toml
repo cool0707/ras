@@ -10,6 +10,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+ras-i18n.workspace = true
 # The fork xljs uses (the workspace's dependency).
 umya-spreadsheet = { workspace = true }
 # The formula engine of xljs (its vendor/gridcraft: GridCraft's engine with xljs's changes for

@@ -820,6 +820,7 @@ impl Server {
 
 /// Runs the language server on stdin / stdout until the client shuts it down.
 pub fn run_stdio() -> Res<()> {
+    ras_i18n::init();
     let (conn, io_threads) = Connection::stdio();
     run(&conn)?;
     drop(conn);
@@ -838,6 +839,11 @@ fn respond(conn: &Connection, id: RequestId, result: Value) -> Res<()> {
 
 pub fn run(conn: &Connection) -> Res<()> {
     let (id, params) = conn.initialize_start()?;
+    // The messages follow the editor's display language (`locale`, LSP 3.16), else the system's.
+    // (`run_stdio` has chosen from the system already.)
+    if let Some(locale) = params["locale"].as_str() {
+        ras_i18n::set_lang(ras_i18n::Lang::from_tag(locale));
+    }
     let root = params["workspaceFolders"][0]["uri"]
         .as_str()
         .or(params["rootUri"].as_str())

@@ -201,6 +201,7 @@ struct BuildArgs {
 }
 
 fn main() -> ExitCode {
+    ras_i18n::init();
     let cli = Cli::parse();
     JSON_MESSAGES.store(
         cli.message_format == MessageFormat::Json,

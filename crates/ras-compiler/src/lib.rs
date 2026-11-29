@@ -144,7 +144,8 @@ const STDLIB: &[(&str, ModuleKind, &str)] = &[
     ("xml", ModuleKind::Std, include_str!("../stdlib/xml.ras")),
 ];
 
-fn stdlib_inputs() -> Vec<SourceInput> {
+fn stdlib_inputs(codepage: u16) -> Vec<SourceInput> {
+    let japanese = ras_i18n::target_is_japanese(codepage);
     STDLIB
         .iter()
         .map(|(key, kind, text)| SourceInput {
@@ -152,14 +153,71 @@ fn stdlib_inputs() -> Vec<SourceInput> {
             rel_path: format!("<stdlib>/{key}.ras"),
             key: (*key).to_string(),
             kind: kind.clone(),
-            text: (*text).to_string(),
+            text: choose_text(text, japanese),
         })
         .collect()
 }
 
+/// The library's text with each `__l("日本語", "English")` replaced by one of its two strings:
+/// the Japanese when the project targets the Japanese code page, the English otherwise. This is
+/// how the libraries write what ends up in the workbook (the captions of the dialogs, the
+/// messages of their errors), which the user of the macro reads. The strings are `"…"` or
+/// `` `…` `` literals; the lines of the text stay where they are.
+fn choose_text(text: &str, japanese: bool) -> String {
+    const CALL: &str = "__l(";
+    fn literal(s: &str) -> Option<usize> {
+        let quote = s.chars().next().filter(|c| *c == '"' || *c == '`')?;
+        let mut escaped = false;
+        for (i, c) in s.char_indices().skip(1) {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == quote {
+                return Some(i + 1);
+            }
+        }
+        None
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(CALL) {
+        let preceded = rest[..at].chars().next_back();
+        out.push_str(&rest[..at]);
+        let after = &rest[at + CALL.len()..];
+        let parsed = (|| {
+            if preceded.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.') {
+                return None;
+            }
+            let a = after.trim_start();
+            let ja_len = literal(a)?;
+            let (ja, a2) = a.split_at(ja_len);
+            let a2 = a2.trim_start().strip_prefix(',')?.trim_start();
+            let en_len = literal(a2)?;
+            let (en, a3) = a2.split_at(en_len);
+            let a3 = a3.trim_start().strip_prefix(')')?;
+            let consumed = &after[..after.len() - a3.len()];
+            Some((ja, en, a3, consumed.matches('\n').count()))
+        })();
+        match parsed {
+            Some((ja, en, tail, newlines)) => {
+                out.push_str(if japanese { ja } else { en });
+                out.push_str(&"\n".repeat(newlines));
+                rest = tail;
+            }
+            None => {
+                out.push_str(CALL);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Parses, collects and type-checks a project. Never fails: problems are in `Program::diagnostics`.
 pub fn analyze(sources: Vec<SourceInput>, mut config: Config) -> Program {
-    let mut inputs = stdlib_inputs();
+    let mut inputs = stdlib_inputs(config.target.codepage);
     inputs.extend(sources);
     // A form with a composed control (a progress bar ...) needs code that attaches it
     // (spec §14.11.13), with or without a code-behind of its own.
@@ -638,4 +696,23 @@ pub fn compile_str(
     let prog = analyze(sources, config);
     let out = build(&prog, opts);
     (prog, out)
+}
+
+#[cfg(test)]
+mod choose_text_tests {
+    use super::choose_text;
+
+    #[test]
+    fn picks_one_of_the_two_strings() {
+        let src = "a = __l(\"中止\", \"Stop\");\nb = __l(`x ${y}「\\``,\n  `x ${y} \\``); c = f__l(\"1\", \"2\");";
+        assert_eq!(
+            choose_text(src, true),
+            "a = \"中止\";\nb = `x ${y}「\\``\n; c = f__l(\"1\", \"2\");"
+        );
+        assert_eq!(
+            choose_text(src, false),
+            "a = \"Stop\";\nb = `x ${y} \\``\n; c = f__l(\"1\", \"2\");"
+        );
+        assert_eq!(choose_text("__l(\"a\"", false), "__l(\"a\"");
+    }
 }

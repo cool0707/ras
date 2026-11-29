@@ -25,6 +25,15 @@ use ras_workbook::{book, diff, js, view};
 use serde_json::{Value as Json, json};
 use wasm_bindgen::prelude::*;
 
+/// Sets the language of the messages (diagnostics, hovers, errors) from a locale tag such as the
+/// browser's `navigator.language`: Japanese for `ja…`, English otherwise. Returns `"ja"` / `"en"`.
+#[wasm_bindgen]
+pub fn set_language(tag: &str) -> String {
+    let lang = ras_i18n::Lang::from_tag(tag);
+    ras_i18n::set_lang(lang);
+    lang.tag().to_string()
+}
+
 /// The directory the debug build is written to, relative to the project (as `ras run` does).
 const DEBUG_DIR: &str = "build/debug";
 

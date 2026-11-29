@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/ras-i18n",
     "crates/ras-syntax",
     "crates/ras-compiler",
     "crates/ras-ovba",
@@ -22,6 +23,7 @@ repository = "https://github.com/cool0707/ras"
 rust-version = "1.85"
 
 [workspace.dependencies]
+ras-i18n = { path = "crates/ras-i18n" }
 ras-syntax = { path = "crates/ras-syntax" }
 ras-compiler = { path = "crates/ras-compiler" }
 ras-ovba = { path = "crates/ras-ovba" }

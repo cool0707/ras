@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "Language server for RAS"
 
 [dependencies]
+ras-i18n.workspace = true
 ras-syntax.workspace = true
 ras-compiler.workspace = true
 ras-ovba.workspace = true

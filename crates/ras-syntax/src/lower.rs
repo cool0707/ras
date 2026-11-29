@@ -66,7 +66,94 @@ fn clean_doc(raw: &str) -> String {
     while lines.last().is_some_and(|l| l.is_empty()) {
         lines.pop();
     }
-    lines.join("\n")
+    localize_doc(&lines.join("\n"), ras_i18n::lang())
+}
+
+/// The doc comment in `lang`. A comment is written in Japanese and may give its English text
+/// after an `@en` tag, up to the next tag (`@see` …) or the end; the tags are common to both:
+///
+/// ```text
+/// /**
+///  * セルの値。
+///  * @en The value of the cell.
+///  * @see https://learn.microsoft.com/…
+///  */
+/// ```
+///
+/// Without `@en`, the Japanese text is used for English too.
+pub fn localize_doc(doc: &str, lang: ras_i18n::Lang) -> String {
+    #[derive(PartialEq)]
+    enum Part {
+        Ja,
+        En,
+        Tag,
+    }
+    let mut parts: Vec<(Part, &str)> = Vec::new();
+    let mut in_en = false;
+    for line in doc.lines() {
+        let t = line.trim_start();
+        if let Some(rest) = t
+            .strip_prefix("@en")
+            .filter(|r| r.is_empty() || r.starts_with(char::is_whitespace))
+        {
+            in_en = true;
+            parts.push((Part::En, rest.trim_start()));
+        } else if t.starts_with('@') {
+            in_en = false;
+            parts.push((Part::Tag, line));
+        } else {
+            parts.push((if in_en { Part::En } else { Part::Ja }, line));
+        }
+    }
+    let has_en = parts
+        .iter()
+        .any(|(p, l)| *p == Part::En && !l.trim().is_empty());
+    let skip = if lang == ras_i18n::Lang::En && has_en {
+        Part::Ja
+    } else {
+        Part::En
+    };
+    let mut out: Vec<&str> = parts
+        .into_iter()
+        .filter(|(p, _)| *p != skip)
+        .map(|(_, l)| l)
+        .collect();
+    while out.first().is_some_and(|l| l.trim().is_empty()) {
+        out.remove(0);
+    }
+    while out.last().is_some_and(|l| l.trim().is_empty()) {
+        out.pop();
+    }
+    // A blank line left between the text and the tags is kept; runs of them are not.
+    let mut joined: Vec<&str> = Vec::with_capacity(out.len());
+    for l in out {
+        if l.trim().is_empty() && joined.last().is_some_and(|p: &&str| p.trim().is_empty()) {
+            continue;
+        }
+        joined.push(l);
+    }
+    joined.join("\n")
+}
+
+#[cfg(test)]
+mod doc_tests {
+    use super::localize_doc;
+    use ras_i18n::Lang;
+
+    #[test]
+    fn english_text_after_the_en_tag() {
+        let doc = "セルの値。\n\n例: `x`\n@en The value of the cell.\n\nFor example `x`\n@see https://example.com";
+        assert_eq!(
+            localize_doc(doc, Lang::Ja),
+            "セルの値。\n\n例: `x`\n@see https://example.com"
+        );
+        assert_eq!(
+            localize_doc(doc, Lang::En),
+            "The value of the cell.\n\nFor example `x`\n@see https://example.com"
+        );
+        assert_eq!(localize_doc("値。\n@see u", Lang::En), "値。\n@see u");
+        assert_eq!(localize_doc("値。\n@en\nValue.", Lang::En), "Value.");
+    }
 }
 
 /// Decodes the body of a string / template chunk (handles `\n`, `\u{...}` …).

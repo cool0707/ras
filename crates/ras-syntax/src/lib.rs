@@ -9,7 +9,7 @@ mod parser;
 
 pub use format::format;
 pub use kind::{lex, RasLanguage, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, Token};
-pub use lower::{doc_comment, string_value, unescape, FORMULA_TAG};
+pub use lower::{doc_comment, localize_doc, string_value, unescape, FORMULA_TAG};
 pub use parser::SyntaxError;
 pub use rowan::{GreenNode, TextRange, TextSize};
 
