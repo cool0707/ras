@@ -977,61 +977,79 @@ pub(crate) fn described_site_flags(control_type: &str) -> i64 {
 pub(crate) fn to_raw(p: &Scalar, value: &Value) -> Result<i64, String> {
     let name = p.name;
     let raw = match p.kind {
-        Kind::Bool => i64::from(
-            value
-                .as_bool()
-                .ok_or(format!("{name} は真偽値にしてください"))?,
-        ),
+        Kind::Bool => i64::from(value.as_bool().ok_or(ras_i18n::trf!(
+            "{name} は真偽値にしてください",
+            "{name} must be a boolean"
+        ))?),
         Kind::Enum(allowed) => {
             let n = value.as_i64().filter(|n| allowed.contains(n));
-            n.ok_or(format!(
+            n.ok_or(ras_i18n::trf!(
                 "{name} は {} のいずれかにしてください",
+                "{name} must be one of {}",
                 allowed
                     .iter()
                     .map(i64::to_string)
                     .collect::<Vec<_>>()
-                    .join("、")
+                    .join(ras_i18n::tr!("、", ", "))
             ))?
         }
-        Kind::Int(lo, hi) => value
-            .as_i64()
-            .filter(|n| (lo..=hi).contains(n))
-            .ok_or(format!("{name} は {lo}〜{hi} の整数にしてください"))?,
+        Kind::Int(lo, hi) => {
+            value
+                .as_i64()
+                .filter(|n| (lo..=hi).contains(n))
+                .ok_or(ras_i18n::trf!(
+                    "{name} は {lo}〜{hi} の整数にしてください",
+                    "{name} must be an integer from {lo} to {hi}"
+                ))?
+        }
         Kind::Points(max) => {
             let n = value
                 .as_f64()
                 .filter(|n| n.is_finite() && (0.0..=max).contains(n))
-                .ok_or(format!(
-                    "{name} は 0〜{max} の数値（ポイント）にしてください"
+                .ok_or(ras_i18n::trf!(
+                    "{name} は 0〜{max} の数値（ポイント）にしてください",
+                    "{name} must be a number (points) from 0 to {max}"
                 ))?;
             (n * 2540.0 / 72.0).round() as i64
         }
         Kind::Char => {
-            let text = value
-                .as_str()
-                .ok_or(format!("{name} は文字列にしてください"))?;
+            let text = value.as_str().ok_or(ras_i18n::trf!(
+                "{name} は文字列にしてください",
+                "{name} must be a string"
+            ))?;
             let units: Vec<u16> = text.encode_utf16().collect();
             match units.as_slice() {
                 [] => 0,
                 [c] => i64::from(*c),
-                _ => return Err(format!("{name} は 1 文字にしてください")),
+                _ => {
+                    return Err(ras_i18n::trf!(
+                        "{name} は 1 文字にしてください",
+                        "{name} must be a single character"
+                    ))
+                }
             }
         }
         Kind::Color => {
-            let color: FormSpecColor = serde_json::from_value(value.clone())
-                .map_err(|_| format!("{name} は色（{{ kind, value }}）にしてください"))?;
+            let color: FormSpecColor = serde_json::from_value(value.clone()).map_err(|_| {
+                ras_i18n::trf!(
+                    "{name} は色（{{ kind, value }}）にしてください",
+                    "{name} must be a color ({{ kind, value }})"
+                )
+            })?;
             i64::from(color.ole()?)
         }
         Kind::Text => {
-            value
-                .as_str()
-                .ok_or(format!("{name} は文字列にしてください"))?;
+            value.as_str().ok_or(ras_i18n::trf!(
+                "{name} は文字列にしてください",
+                "{name} must be a string"
+            ))?;
             0
         }
         Kind::Widths => {
-            let text = value
-                .as_str()
-                .ok_or(format!("{name} は文字列にしてください"))?;
+            let text = value.as_str().ok_or(ras_i18n::trf!(
+                "{name} は文字列にしてください",
+                "{name} must be a string"
+            ))?;
             parse_column_widths(text).map_err(|e| format!("{name}: {e}"))?;
             0
         }
@@ -1092,7 +1110,7 @@ pub(crate) fn parse_column_widths(text: &str) -> Result<Vec<i32>, String> {
     }
     let entries: Vec<&str> = text.split(';').collect();
     if entries.len() > i16::MAX as usize {
-        return Err("列が多すぎます".into());
+        return Err(ras_i18n::tr!("列が多すぎます", "Too many columns").into());
     }
     entries
         .into_iter()
@@ -1106,15 +1124,19 @@ pub(crate) fn parse_column_widths(text: &str) -> Result<Vec<i32>, String> {
                 .find_map(|(unit, scale)| entry.strip_suffix(unit).map(|n| (n.trim(), scale)))
                 .unwrap_or((entry.as_str(), 2540.0 / 72.0));
             let value: f64 = number.parse().map_err(|_| {
-                format!("幅 {entry:?} は数値（pt、in、cm の単位を付けられます）にしてください")
+                ras_i18n::trf!(
+                    "幅 {entry:?} は数値（pt、in、cm の単位を付けられます）にしてください",
+                    "The width {entry:?} must be a number (with an optional unit: pt, in, cm)"
+                )
             })?;
             if value == -1.0 {
                 return Ok(-1);
             }
             let himetric = (value * per_unit).round();
             if !value.is_finite() || value < 0.0 || himetric > (TAB_SIZE * 10.0 * 2540.0 / 72.0) {
-                return Err(format!(
+                return Err(ras_i18n::trf!(
                     "幅 {entry:?} は 0〜{} pt にしてください",
+                    "The width {entry:?} must be 0 to {} pt",
                     TAB_SIZE * 10.0
                 ));
             }

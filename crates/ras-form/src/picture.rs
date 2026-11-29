@@ -136,8 +136,9 @@ fn u32le(data: &[u8], at: usize) -> u32 {
 
 fn check_dimensions(width: u64, height: u64) -> Result<(), String> {
     if width == 0 || height == 0 || width * height > MAX_PIXELS {
-        return Err(format!(
-            "画像の大きさ {width}x{height} が上限（{MAX_PIXELS} ピクセル）を超えているか、0 です"
+        return Err(ras_i18n::trf!(
+            "画像の大きさ {width}x{height} が上限（{MAX_PIXELS} ピクセル）を超えているか、0 です",
+            "The picture size {width}x{height} is over the limit ({MAX_PIXELS} pixels) or 0"
         ));
     }
     Ok(())
@@ -145,59 +146,92 @@ fn check_dimensions(width: u64, height: u64) -> Result<(), String> {
 
 fn inspect_bmp(data: &[u8]) -> Result<(u32, u32), String> {
     if data.len() < 54 {
-        return Err("BMP のヘッダーが途中で切れています".into());
+        return Err(ras_i18n::tr!(
+            "BMP のヘッダーが途中で切れています",
+            "The BMP header is truncated"
+        )
+        .into());
     }
     let declared = u32le(data, 2) as u64;
     let pixel_offset = u32le(data, 10) as u64;
     if u32le(data, 14) != 40 {
         return Err(
-            "BMP は 40 バイトの BITMAPINFOHEADER 形式だけに対応しています（ペイントなどで 24 ビット ビットマップとして保存し直してください）"
+            ras_i18n::tr!("BMP は 40 バイトの BITMAPINFOHEADER 形式だけに対応しています（ペイントなどで 24 ビット ビットマップとして保存し直してください）", "Only BMPs with the 40-byte BITMAPINFOHEADER are supported (save it again as a 24-bit bitmap, e.g. with Paint)")
                 .into(),
         );
     }
     let width = u32le(data, 18) as i32 as i64;
     let height = u32le(data, 22) as i32 as i64;
     if width <= 0 || height == 0 || height == i32::MIN as i64 {
-        return Err("BMP の幅・高さが不正です".into());
+        return Err(
+            ras_i18n::tr!("BMP の幅・高さが不正です", "Invalid BMP width or height").into(),
+        );
     }
     let (width, height) = (width as u64, height.unsigned_abs());
     check_dimensions(width, height)?;
     if u16le(data, 26) != 1 {
-        return Err("BMP のプレーン数が 1 ではありません".into());
+        return Err(ras_i18n::tr!(
+            "BMP のプレーン数が 1 ではありません",
+            "The BMP plane count is not 1"
+        )
+        .into());
     }
     let bits = u16le(data, 28) as u64;
     if bits != 24 && bits != 32 {
-        return Err(format!(
-            "BMP は 24 ビットか 32 ビットだけに対応しています（このファイルは {bits} ビット）"
+        return Err(ras_i18n::trf!(
+            "BMP は 24 ビットか 32 ビットだけに対応しています（このファイルは {bits} ビット）",
+            "Only 24-bit and 32-bit BMPs are supported (this file has {bits} bits)"
         ));
     }
     let compression = u32le(data, 30);
     if compression != 0 {
-        return Err(format!(
-            "BMP は無圧縮（BI_RGB）だけに対応しています（このファイルの圧縮形式は {compression}）"
+        return Err(ras_i18n::trf!(
+            "BMP は無圧縮（BI_RGB）だけに対応しています（このファイルの圧縮形式は {compression}）",
+            "Only uncompressed BMPs (BI_RGB) are supported (this file uses compression {compression})"
         ));
     }
     if pixel_offset < 54 || pixel_offset > data.len() as u64 {
-        return Err("BMP の画素データの位置がファイルの外を指しています".into());
+        return Err(ras_i18n::tr!(
+            "BMP の画素データの位置がファイルの外を指しています",
+            "The BMP pixel data offset points outside the file"
+        )
+        .into());
     }
     let row_bytes = (width * bits).div_ceil(32) * 4;
     let pixel_bytes = row_bytes * height;
     if pixel_offset + pixel_bytes > data.len() as u64 {
-        return Err("BMP の画素データが途中で切れています".into());
+        return Err(ras_i18n::tr!(
+            "BMP の画素データが途中で切れています",
+            "The BMP pixel data is truncated"
+        )
+        .into());
     }
     if declared != 0 && (declared > data.len() as u64 || declared < pixel_offset + pixel_bytes) {
-        return Err("BMP のヘッダーにあるファイル サイズが画素データと合いません".into());
+        return Err(ras_i18n::tr!(
+            "BMP のヘッダーにあるファイル サイズが画素データと合いません",
+            "The file size in the BMP header does not match the pixel data"
+        )
+        .into());
     }
     let image_size = u32le(data, 34) as u64;
     if image_size != 0 && image_size < pixel_bytes {
-        return Err("BMP のヘッダーにある画像サイズが画素データより小さくなっています".into());
+        return Err(ras_i18n::tr!(
+            "BMP のヘッダーにある画像サイズが画素データより小さくなっています",
+            "The image size in the BMP header is smaller than the pixel data"
+        )
+        .into());
     }
     Ok((width as u32, height as u32))
 }
 
 /// Walks the marker segments of a JPEG file up to the start of the scan.
 fn inspect_jpeg(data: &[u8]) -> Result<(u32, u32), String> {
-    let bad = |what: &str| format!("JPEG として読めません（{what}）");
+    let bad = |what: &str| {
+        ras_i18n::trf!(
+            "JPEG として読めません（{what}）",
+            "Cannot read as JPEG ({what})"
+        )
+    };
     let mut at = 2;
     let mut frame = None;
     loop {
@@ -206,19 +240,28 @@ fn inspect_jpeg(data: &[u8]) -> Result<(u32, u32), String> {
             at += 1;
         }
         if at + 4 > data.len() || data[at] != 0xff {
-            return Err(bad("マーカーが見つかりません"));
+            return Err(bad(ras_i18n::tr!(
+                "マーカーが見つかりません",
+                "marker not found"
+            )));
         }
         let marker = data[at + 1];
         let length = u16::from_be_bytes([data[at + 2], data[at + 3]]) as usize;
         if length < 2 || at + 2 + length > data.len() {
-            return Err(bad("セグメントが途中で切れています"));
+            return Err(bad(ras_i18n::tr!(
+                "セグメントが途中で切れています",
+                "truncated segment"
+            )));
         }
         let body = &data[at + 4..at + 2 + length];
         match marker {
             // SOF0–SOF15 without DHT (C4), JPG (C8) and DAC (CC).
             0xc0..=0xcf if !matches!(marker, 0xc4 | 0xc8 | 0xcc) => {
                 if body.len() < 6 {
-                    return Err(bad("フレーム ヘッダーが短すぎます"));
+                    return Err(bad(ras_i18n::tr!(
+                        "フレーム ヘッダーが短すぎます",
+                        "frame header too short"
+                    )));
                 }
                 let height = u16::from_be_bytes([body[1], body[2]]) as u32;
                 let width = u16::from_be_bytes([body[3], body[4]]) as u32;
@@ -226,16 +269,27 @@ fn inspect_jpeg(data: &[u8]) -> Result<(u32, u32), String> {
             }
             // SOS: the entropy-coded data follows.
             0xda => break,
-            0xd8 | 0xd9 => return Err(bad("マーカーの並びが不正です")),
+            0xd8 | 0xd9 => {
+                return Err(bad(ras_i18n::tr!(
+                    "マーカーの並びが不正です",
+                    "invalid marker order"
+                )))
+            }
             _ => {}
         }
         at += 2 + length;
     }
     let Some((width, height)) = frame else {
-        return Err(bad("フレーム ヘッダーがありません"));
+        return Err(bad(ras_i18n::tr!(
+            "フレーム ヘッダーがありません",
+            "no frame header"
+        )));
     };
     if !data[at..].windows(2).any(|w| w == [0xff, 0xd9]) {
-        return Err(bad("終了マーカーがありません"));
+        return Err(bad(ras_i18n::tr!(
+            "終了マーカーがありません",
+            "no end marker"
+        )));
     }
     check_dimensions(width as u64, height as u64)?;
     Ok((width, height))
@@ -244,25 +298,41 @@ fn inspect_jpeg(data: &[u8]) -> Result<(u32, u32), String> {
 /// Checks an icon or cursor file (`ICONDIR` and its entries); returns its kind and the size
 /// of its first image.
 fn inspect_icon(data: &[u8]) -> Result<(Format, u32, u32), String> {
-    let bad = |what: &str| format!("アイコン（ICO / CUR）として読めません（{what}）");
+    let bad = |what: &str| {
+        ras_i18n::trf!(
+            "アイコン（ICO / CUR）として読めません（{what}）",
+            "Cannot read as an icon (ICO / CUR) ({what})"
+        )
+    };
     if data.len() < 6 || u16le(data, 0) != 0 {
-        return Err(bad("ヘッダーが不正です"));
+        return Err(bad(ras_i18n::tr!("ヘッダーが不正です", "invalid header")));
     }
     let format = match u16le(data, 2) {
         1 => Format::Icon,
         2 => Format::Cursor,
-        _ => return Err(bad("種類がアイコンでもカーソルでもありません")),
+        _ => {
+            return Err(bad(ras_i18n::tr!(
+                "種類がアイコンでもカーソルでもありません",
+                "the type is neither icon nor cursor"
+            )))
+        }
     };
     let count = u16le(data, 4) as usize;
     if count == 0 || data.len() < 6 + count * 16 {
-        return Err(bad("画像の一覧が途中で切れています"));
+        return Err(bad(ras_i18n::tr!(
+            "画像の一覧が途中で切れています",
+            "the image directory is truncated"
+        )));
     }
     for entry in 0..count {
         let at = 6 + entry * 16;
         let size = u32le(data, at + 8) as u64;
         let offset = u32le(data, at + 12) as u64;
         if size == 0 || offset < (6 + count * 16) as u64 || offset + size > data.len() as u64 {
-            return Err(bad("画像のデータがファイルの外を指しています"));
+            return Err(bad(ras_i18n::tr!(
+                "画像のデータがファイルの外を指しています",
+                "the image data points outside the file"
+            )));
         }
     }
     let side = |b: u8| if b == 0 { 256 } else { b as u32 };
@@ -274,7 +344,10 @@ fn inspect_icon(data: &[u8]) -> Result<(Format, u32, u32), String> {
 pub fn inspect(data: &[u8]) -> Result<(Format, u32, u32), String> {
     if data.len() >= 4 && data[..2] == [0, 0] && matches!(data[2..4], [1, 0] | [2, 0]) {
         if data.len() > MAX_BYTES {
-            return Err(format!("画像は {MAX_BYTES} バイト以下にしてください"));
+            return Err(ras_i18n::trf!(
+                "画像は {MAX_BYTES} バイト以下にしてください",
+                "The picture must be at most {MAX_BYTES} bytes"
+            ));
         }
         return inspect_icon(data);
     }
@@ -284,8 +357,9 @@ pub fn inspect(data: &[u8]) -> Result<(Format, u32, u32), String> {
 /// Checks that `data` is a BMP or JPEG picture that can be stored in a form as it is.
 fn inspect_picture(data: &[u8]) -> Result<(Format, u32, u32), String> {
     if data.is_empty() || data.len() > MAX_BYTES {
-        return Err(format!(
-            "画像は 1 バイト以上 {MAX_BYTES} バイト以下にしてください"
+        return Err(ras_i18n::trf!(
+            "画像は 1 バイト以上 {MAX_BYTES} バイト以下にしてください",
+            "The picture must be 1 to {MAX_BYTES} bytes"
         ));
     }
     if data.starts_with(b"BM") {
@@ -296,7 +370,11 @@ fn inspect_picture(data: &[u8]) -> Result<(Format, u32, u32), String> {
         let (width, height) = inspect_jpeg(data)?;
         return Ok((Format::Jpeg, width, height));
     }
-    Err("画像の形式は BMP か JPEG にしてください".into())
+    Err(ras_i18n::tr!(
+        "画像の形式は BMP か JPEG にしてください",
+        "The picture format must be BMP or JPEG"
+    )
+    .into())
 }
 
 /// Resolves a project-root-relative picture path. The path must stay inside
@@ -315,7 +393,7 @@ pub fn resolve(root: &Path, path: &str) -> Result<PathBuf, String> {
             .any(|c| matches!(c, Component::Normal(_)));
     if !local {
         return Err(
-            "画像のパスは、プロジェクトのルートからの相対パスにしてください（`..` や絶対パスは使えません）"
+            ras_i18n::tr!("画像のパスは、プロジェクトのルートからの相対パスにしてください（`..` や絶対パスは使えません）", "The picture path must be relative to the project root (no `..` or absolute paths)")
                 .into(),
         );
     }
@@ -378,7 +456,7 @@ fn convertible(format: image::ImageFormat) -> Option<&'static str> {
 /// Decodes a picture MS-Forms cannot store and writes it as a 24-bit BMP.
 fn convert(data: &[u8], background: [u8; 3]) -> Result<Picture, String> {
     let unknown = || {
-        "画像の形式を判別できません（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO に対応しています）"
+        ras_i18n::tr!("画像の形式を判別できません（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO に対応しています）", "Unknown picture format (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO are supported)")
             .to_string()
     };
     let format = image::guess_format(data).map_err(|_| unknown())?;
@@ -390,12 +468,18 @@ fn convert(data: &[u8], background: [u8; 3]) -> Result<Picture, String> {
         reader.limits(limits);
         reader
     };
-    let unreadable = |e: image::ImageError| format!("{name} として読めません（{e}）");
+    let unreadable = |e: image::ImageError| {
+        ras_i18n::trf!(
+            "{name} として読めません（{e}）",
+            "Cannot read as {name} ({e})"
+        )
+    };
     let (width, height) = reader().into_dimensions().map_err(unreadable)?;
     check_dimensions(width as u64, height as u64)?;
     if bmp_size(width as u64, height as u64) > MAX_BYTES as u64 {
-        return Err(format!(
-            "{name} の画像（{width}x{height}）は、BMP に変換すると {MAX_BYTES} バイトを超えます。画像を小さくするか、JPEG にしてください"
+        return Err(ras_i18n::trf!(
+            "{name} の画像（{width}x{height}）は、BMP に変換すると {MAX_BYTES} バイトを超えます。画像を小さくするか、JPEG にしてください",
+            "The {name} picture ({width}x{height}) is over {MAX_BYTES} bytes as a BMP. Make it smaller or use JPEG"
         ));
     }
     // An animated GIF gives its first frame.
@@ -417,8 +501,9 @@ fn convert(data: &[u8], background: [u8; 3]) -> Result<Picture, String> {
 /// blended onto `background` (red, green, blue).
 pub fn prepare(data: &[u8], background: [u8; 3]) -> Result<Picture, String> {
     if data.is_empty() || data.len() > MAX_BYTES {
-        return Err(format!(
-            "画像は 1 バイト以上 {MAX_BYTES} バイト以下にしてください"
+        return Err(ras_i18n::trf!(
+            "画像は 1 バイト以上 {MAX_BYTES} バイト以下にしてください",
+            "The picture must be 1 to {MAX_BYTES} bytes"
         ));
     }
     if data.starts_with(&[0xff, 0xd8]) {
@@ -454,7 +539,8 @@ pub fn load(root: &Path, path: &str) -> Result<Picture, String> {
 /// Like [`load`], blending transparent pixels onto `background`.
 pub fn load_with(root: &Path, path: &str, background: [u8; 3]) -> Result<Picture, String> {
     let data = read_file(root, path)?;
-    prepare(&data, background).map_err(|e| format!("画像 {path:?}: {e}"))
+    prepare(&data, background)
+        .map_err(|e| ras_i18n::trf!("画像 {path:?}: {e}", "Picture {path:?}: {e}"))
 }
 
 /// The contents of the picture file at the project-root-relative `path`.
@@ -463,19 +549,36 @@ fn read_file(root: &Path, path: &str) -> Result<Vec<u8>, String> {
     // A link must not lead out of the project.
     if let (Ok(real_root), Ok(real_file)) = (root.canonicalize(), file.canonicalize()) {
         if !real_file.starts_with(&real_root) {
-            return Err(format!("画像 {path:?} はプロジェクトの外を指しています"));
+            return Err(ras_i18n::trf!(
+                "画像 {path:?} はプロジェクトの外を指しています",
+                "The picture {path:?} points outside the project"
+            ));
         }
     }
-    let meta = std::fs::metadata(&file).map_err(|e| format!("画像 {path:?} を開けません: {e}"))?;
+    let meta = std::fs::metadata(&file).map_err(|e| {
+        ras_i18n::trf!(
+            "画像 {path:?} を開けません: {e}",
+            "Cannot open the picture {path:?}: {e}"
+        )
+    })?;
     if !meta.is_file() {
-        return Err(format!("画像 {path:?} は通常のファイルではありません"));
-    }
-    if meta.len() == 0 || meta.len() > MAX_BYTES as u64 {
-        return Err(format!(
-            "画像 {path:?} は 1 バイト以上 {MAX_BYTES} バイト以下にしてください"
+        return Err(ras_i18n::trf!(
+            "画像 {path:?} は通常のファイルではありません",
+            "The picture {path:?} is not a regular file"
         ));
     }
-    std::fs::read(&file).map_err(|e| format!("画像 {path:?} を読めません: {e}"))
+    if meta.len() == 0 || meta.len() > MAX_BYTES as u64 {
+        return Err(ras_i18n::trf!(
+            "画像 {path:?} は 1 バイト以上 {MAX_BYTES} バイト以下にしてください",
+            "The picture {path:?} must be 1 to {MAX_BYTES} bytes"
+        ));
+    }
+    std::fs::read(&file).map_err(|e| {
+        ras_i18n::trf!(
+            "画像 {path:?} を読めません: {e}",
+            "Cannot read the picture {path:?}: {e}"
+        )
+    })
 }
 
 /// Turns the contents of an icon or cursor file into what is stored for a `MouseIcon`: the
@@ -483,7 +586,11 @@ fn read_file(root: &Path, path: &str) -> Result<Vec<u8>, String> {
 /// stored one), but nothing is converted.
 pub fn prepare_icon(data: &[u8]) -> Result<Picture, String> {
     let (format, width, height) = inspect(data).map_err(|_| {
-        "MouseIcon にはアイコン（.ico）かカーソル（.cur）のファイルを指定してください".to_string()
+        ras_i18n::tr!(
+            "MouseIcon にはアイコン（.ico）かカーソル（.cur）のファイルを指定してください",
+            "MouseIcon needs an icon (.ico) or cursor (.cur) file"
+        )
+        .to_string()
     })?;
     Ok(Picture {
         data: data.to_vec(),
@@ -497,7 +604,7 @@ pub fn prepare_icon(data: &[u8]) -> Result<Picture, String> {
 /// Reads the icon or cursor at the project-root-relative `path` for a `MouseIcon`.
 pub fn load_icon(root: &Path, path: &str) -> Result<Picture, String> {
     let data = read_file(root, path)?;
-    prepare_icon(&data).map_err(|e| format!("画像 {path:?}: {e}"))
+    prepare_icon(&data).map_err(|e| ras_i18n::trf!("画像 {path:?}: {e}", "Picture {path:?}: {e}"))
 }
 
 /// Wraps a stored picture (one that passes [`inspect`]) in the
@@ -515,16 +622,26 @@ pub fn encode(data: &[u8]) -> Result<Vec<u8>, String> {
 /// Unwraps a stored `StdPicture` payload.
 pub fn decode(raw: &[u8]) -> Result<Picture, String> {
     if raw.len() < 24 {
-        return Err("画像のデータが途中で切れています".into());
+        return Err(ras_i18n::tr!(
+            "画像のデータが途中で切れています",
+            "The picture data is truncated"
+        )
+        .into());
     }
     if raw[..16] != STD_PICTURE_CLSID {
-        return Err("StdPicture ではない画像です".into());
+        return Err(ras_i18n::tr!("StdPicture ではない画像です", "Not a StdPicture").into());
     }
     if u32le(raw, 16) != STD_PICTURE_TAG {
-        return Err("StdPicture の先頭が不正です".into());
+        return Err(
+            ras_i18n::tr!("StdPicture の先頭が不正です", "Invalid StdPicture header").into(),
+        );
     }
     if u32le(raw, 20) as usize != raw.len() - 24 {
-        return Err("StdPicture の長さがデータと合いません".into());
+        return Err(ras_i18n::tr!(
+            "StdPicture の長さがデータと合いません",
+            "The StdPicture length does not match the data"
+        )
+        .into());
     }
     let (format, width, height) = inspect(&raw[24..])?;
     Ok(Picture {

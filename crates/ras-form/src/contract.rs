@@ -25,15 +25,18 @@ impl ValueType {
     /// Name used in messages.
     pub fn label(self) -> &'static str {
         match self {
-            ValueType::String => "文字列",
-            ValueType::Number => "数値",
-            ValueType::Integer => "整数",
-            ValueType::Boolean => "真偽値",
-            ValueType::Any => "任意の値",
-            ValueType::StringArray => "文字列の配列",
-            ValueType::ListItems => "文字列か、文字列の配列（各列）の配列",
-            ValueType::Object => "オブジェクト",
-            ValueType::ObjectArray => "オブジェクトの配列",
+            ValueType::String => ras_i18n::tr!("文字列", "a string"),
+            ValueType::Number => ras_i18n::tr!("数値", "a number"),
+            ValueType::Integer => ras_i18n::tr!("整数", "an integer"),
+            ValueType::Boolean => ras_i18n::tr!("真偽値", "a boolean"),
+            ValueType::Any => ras_i18n::tr!("任意の値", "any value"),
+            ValueType::StringArray => ras_i18n::tr!("文字列の配列", "an array of strings"),
+            ValueType::ListItems => ras_i18n::tr!(
+                "文字列か、文字列の配列（各列）の配列",
+                "a string, or an array of arrays of strings (one per column)"
+            ),
+            ValueType::Object => ras_i18n::tr!("オブジェクト", "an object"),
+            ValueType::ObjectArray => ras_i18n::tr!("オブジェクトの配列", "an array of objects"),
         }
     }
 }
