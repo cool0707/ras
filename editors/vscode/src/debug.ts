@@ -307,28 +307,39 @@ class RasDebugConfigurationProvider implements vscode.DebugConfigurationProvider
 			formHosts.delete(id);
 		});
 
-		const dir = debugDir.replace(/\\/g, "/");
 		return {
-			type: "node",
-			request: "attach",
-			name: config.name,
+			...attachConfiguration(config.name, root, debugDir, ["ras-main.js"]),
 			address: "127.0.0.1",
 			port,
 			// The process waits at its first line until the breakpoints are in place.
 			continueOnAttach: !config.stopOnEntry,
-			sourceMaps: true,
-			outFiles: [`${dir}/**/*.js`],
-			resolveSourceMapLocations: [`${root.replace(/\\/g, "/")}/**`],
-			skipFiles: ["<node_internals>/**", `${dir}/ras-runtime.js`, `${dir}/ras-forms.js`, `${dir}/ras-excel.js`, `${dir}/ras-main.js`],
-			smartStep: true,
-			// COM objects show their properties and class instead of the addon's methods (runtime `debugProperties`).
-			customPropertiesGenerator: "function () { return typeof $rasDebugProperties === 'function' ? $rasDebugProperties(this) : this; }",
-			customDescriptionGenerator:
-				"function (fallback) { return typeof $rasDebugDescription === 'function' ? $rasDebugDescription(this, fallback) : fallback; }",
-			cwd: root,
 			__rasProcess: id,
 		};
 	}
+}
+
+/**
+ * The configuration of VS Code's JavaScript debugger attaching to a process that runs the
+ * JavaScript build in `outDir` (`build/debug/`, or `build/test/` for the tests): the `.ras`
+ * sources through the source maps, with the run time's own files skipped.
+ */
+export function attachConfiguration(name: string, root: string, outDir: string, mains: string[]): vscode.DebugConfiguration {
+	const dir = outDir.replace(/\\/g, "/");
+	return {
+		type: "node",
+		request: "attach",
+		name,
+		sourceMaps: true,
+		outFiles: [`${dir}/**/*.js`],
+		resolveSourceMapLocations: [`${root.replace(/\\/g, "/")}/**`],
+		skipFiles: ["<node_internals>/**", ...["ras-runtime.js", "ras-forms.js", "ras-excel.js", ...mains].map((file) => `${dir}/${file}`)],
+		smartStep: true,
+		// COM objects show their properties and class instead of the addon's methods (runtime `debugProperties`).
+		customPropertiesGenerator: "function () { return typeof $rasDebugProperties === 'function' ? $rasDebugProperties(this) : this; }",
+		customDescriptionGenerator:
+			"function (fallback) { return typeof $rasDebugDescription === 'function' ? $rasDebugDescription(this, fallback) : fallback; }",
+		cwd: root,
+	};
 }
 
 function errorText(error: unknown): string {
@@ -385,7 +396,7 @@ async function pickEntry(entries: string[], forms: string[]): Promise<string | u
  * §14.10.8): the `ras_book` addon, the runtime, and the environment of a debug run without COM.
  */
 export function standInRun(context: vscode.ExtensionContext): { runtime: string; env: NodeJS.ProcessEnv; book: string | undefined } {
-	const book = bookAddon(context, { type: DEBUG_TYPE, request: "launch", name: "" });
+	const book = bookAddon(context);
 	// RAS_LANG: the run time reports errors in the display language.
 	const env: NodeJS.ProcessEnv = { ...rasEnv(), ELECTRON_RUN_AS_NODE: "1" };
 	for (const key of ["NODE_OPTIONS", "VSCODE_INSPECTOR_OPTIONS", "RAS_COM_ADDON", "RAS_BOOK_ADDON", "RAS_ANSWERS", "RAS_RUN_REPORT", "RAS_MOCK_HOST", "RAS_ENTRY"]) {
@@ -418,7 +429,7 @@ function comAddon(context: vscode.ExtensionContext, config: RasDebugConfiguratio
  * The `ras_book` addon (the stand-in for Excel, spec §14.10.8): the setting, the one shipped
  * with the extension for this platform, or the one next to `ras`.
  */
-function bookAddon(context: vscode.ExtensionContext, config: RasDebugConfiguration): string | undefined {
+export function bookAddon(context: vscode.ExtensionContext, config: Pick<RasDebugConfiguration, "bookAddon"> = {}): string | undefined {
 	const explicit = config.bookAddon || setting("debug.bookAddon");
 	if (explicit) {
 		return path.resolve(explicit);

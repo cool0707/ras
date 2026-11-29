@@ -1137,6 +1137,64 @@ fn test_time_outs_only_and_what_test_files_may_hold() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `--inspect-brk` (debugging the tests): each test file waits for a debugger, and its
+/// inspector's address and process are reported; a process ended there fails its tests.
+#[test]
+fn test_waits_for_a_debugger_with_inspect_brk() {
+    if !has_node() {
+        return;
+    }
+    use std::io::{BufRead, BufReader};
+    let dir = project(
+        "test-inspect",
+        &mut sales(),
+        &[
+            ("src/report.ras", REPORT),
+            ("objects/Sheet1.ras", SHEET1),
+            (
+                "test/a.test.ras",
+                "test(\"a\", () => {\n    expect(1).toBe(1);\n});\n",
+            ),
+        ],
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ras"))
+        .args(["test", "--inspect-brk", "--reporter", "json"])
+        .current_dir(&dir)
+        .env_remove("RAS_NODE")
+        .env("RAS_LANG", "ja")
+        .env("RAS_BOOK_ADDON", addon())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("run ras");
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let inspector = lines
+        .by_ref()
+        .map_while(Result::ok)
+        .map(|l| serde_json::from_str::<serde_json::Value>(&l).unwrap())
+        .find(|e| e["type"] == "inspector")
+        .expect("the inspector is reported");
+    assert_eq!(inspector["file"], "test/a.test.ras");
+    assert!(
+        inspector["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("ws://127.0.0.1:"),
+        "{inspector}"
+    );
+    // Nobody attaches: the test file waits. Ending its process fails its tests.
+    let pid = inspector["pid"].as_u64().expect("the pid").to_string();
+    let killed = if cfg!(windows) {
+        Command::new("taskkill").args(["/F", "/PID", &pid]).status()
+    } else {
+        Command::new("kill").arg(&pid).status()
+    };
+    assert!(killed.unwrap().success());
+    let rest: Vec<String> = lines.map_while(Result::ok).collect();
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(2), "{rest:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn run_replaces_hand_written_vba_and_com_objects() {
     if !has_node() {

@@ -49,6 +49,25 @@ pub struct TestArgs {
     /// 失敗が N 件になったら打ち切る
     #[arg(long, value_name = "N", default_value_t = 0)]
     pub bail: u32,
+    /// テストファイルを実行する Node をインスペクター付きで起動し、デバッガーが接続するまで最初の行で止める（タイムアウトは無効になる）
+    #[arg(
+        long = "inspect-brk",
+        value_name = "[HOST:]PORT",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "127.0.0.1:0"
+    )]
+    pub inspect_brk: Option<String>,
+}
+
+/// The address of the inspector in what Node prints when it starts with `--inspect-brk`
+/// (`Debugger listening on ws://127.0.0.1:9229/<id>`).
+fn inspector_url(output: &str) -> Option<&str> {
+    let at = output.find("ws://")?;
+    let rest = &output[at..];
+    let end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
+    // Only a complete line: the id may still be being written.
+    rest[end..].starts_with(['\r', '\n']).then(|| &rest[..end])
 }
 
 /// The result of one test.
@@ -313,6 +332,7 @@ fn run_file(
     index: usize,
     bail_left: u32,
     on_result: &mut dyn FnMut(&TestResult),
+    on_inspector: &mut dyn FnMut(&str, u32),
 ) -> Result<FileRun, String> {
     let dir = s.root.join("build").join("test");
     let events = dir.join(format!(".events-{index}.jsonl"));
@@ -334,8 +354,11 @@ fn run_file(
     let out = std::fs::File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
     let err = out.try_clone().map_err(|e| e.to_string())?;
     let mut cmd = s.node.command();
-    cmd.arg("--enable-source-maps")
-        .arg(dir.join("ras-test-main.js"))
+    cmd.arg("--enable-source-maps");
+    if let Some(addr) = &s.args.inspect_brk {
+        cmd.arg(format!("--inspect-brk={addr}"));
+    }
+    cmd.arg(dir.join("ras-test-main.js"))
         .arg(file)
         .current_dir(s.root);
     cmd.env("RAS_BOOK_ADDON", s.addon)
@@ -364,6 +387,8 @@ fn run_file(
     let mut pending = String::new();
     let mut done = false;
     let mut timed_out = false;
+    // With `--inspect-brk`: the inspector's address, once Node has printed it.
+    let mut inspector_announced = s.args.inspect_brk.is_none();
     let mut read_events = |run: &mut FileRun,
                            current: &mut Option<(Vec<String>, u64, Instant, u64)>,
                            collected: &mut Vec<(Vec<String>, u64)>,
@@ -442,6 +467,16 @@ fn run_file(
         }
     };
     let status = loop {
+        if !inspector_announced {
+            if let Some(url) = std::fs::read_to_string(&log)
+                .ok()
+                .as_deref()
+                .and_then(inspector_url)
+            {
+                inspector_announced = true;
+                on_inspector(url, child.id());
+            }
+        }
         read_events(
             &mut run,
             &mut current,
@@ -461,7 +496,8 @@ fn run_file(
         }
         if let Some((_, _, started, limit)) = &current {
             // JavaScript cannot be stopped from inside: the process is ended (spec §14.12.4).
-            if started.elapsed() > Duration::from_millis(*limit) {
+            // Not while a debugger may hold it at a breakpoint.
+            if s.args.inspect_brk.is_none() && started.elapsed() > Duration::from_millis(*limit) {
                 timed_out = true;
                 let _ = child.kill();
                 let status = child.wait().map_err(|e| e.to_string())?;
@@ -692,12 +728,29 @@ fn run_once(
             Reporter::Json => println!("{}", r.json()),
             Reporter::Junit => {}
         };
+        let file = &f.file;
+        // The pid lets a debugger's client end a process it holds at a breakpoint (`ras test`
+        // itself waits for it).
+        let mut on_inspector = |url: &str, pid: u32| match reporter {
+            Reporter::Json => println!(
+                "{}",
+                json!({ "type": "inspector", "file": file, "url": url, "pid": pid })
+            ),
+            _ => eprintln!(
+                "{}",
+                trf!(
+                    "デバッガーの接続を待っています: {url}",
+                    "Waiting for the debugger: {url}"
+                )
+            ),
+        };
         let run = run_file(
             &session,
             &f.file,
             index,
             if args.bail > 0 { args.bail - failed } else { 0 },
             &mut on_result,
+            &mut on_inspector,
         )?;
         if let Some(message) = run.fatal {
             fatal = true;

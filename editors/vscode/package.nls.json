@@ -1,5 +1,5 @@
 {
-  "description": "Language support for RAS (a better VBA: a TypeScript-like syntax that transpiles to VBA). Provides syntax highlighting, a connection to the ras language server (`ras lsp`), debugging with breakpoints, and a user form designer.",
+  "description": "Language support for RAS (a better VBA: a TypeScript-like syntax that transpiles to VBA). Provides syntax highlighting, a connection to the ras language server (`ras lsp`), debugging with breakpoints, running tests in the Test Explorer, and a user form designer.",
   "capabilities.untrustedWorkspaces.description": "In an untrusted workspace only syntax highlighting is available. The language server (ras lsp) and debugging can be used once the workspace is trusted.",
   "semanticTokenModifiers.byref.description": "An argument passed by reference (byref)",
   "semanticTokenModifiers.extension.description": "Extension method",

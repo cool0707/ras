@@ -110,6 +110,7 @@ const EN: &[(&str, &str)] = &[
     ("実行せずにテストの一覧を出力する", "List the tests without running them"),
     ("出力の形式", "The output format"),
     ("変更を監視して、影響するテストファイルを実行し直す", "Watch for changes and run the affected test files again"),
+    ("テストファイルを実行する Node をインスペクター付きで起動し、デバッガーが接続するまで最初の行で止める（タイムアウトは無効になる）", "Start the Node that runs each test file with the inspector, and wait at its first line until a debugger attaches (the timeout is turned off)"),
     ("RAS 上ではなく、Excel に接続して実行する（未実装）", "Run connected to Excel instead of on RAS (not implemented)"),
     ("test.only と、置き換えていないダイアログをエラーにする", "Make test.only and dialogs that are not replaced errors"),
     ("テストファイルを 1 つずつ実行する（現状は常に 1 つずつ実行する）", "Run the test files one at a time (currently they always are)"),

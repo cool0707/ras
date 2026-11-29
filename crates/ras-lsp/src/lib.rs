@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use lsp_server::{
     Connection, ErrorCode, Message, Notification, Request, RequestId, Response, ResponseError,
 };
+use ras_compiler::collect::TEST_KEY_PREFIX;
 use ras_compiler::model::ModuleKind;
 use ras_compiler::testgen;
 use ras_compiler::{
@@ -95,7 +96,19 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 /// The project on disk, with the sheet code names of its workbook when the file can be read.
 fn load_project(root: &Path) -> Result<(Config, Vec<SourceInput>), String> {
-    let (mut config, sources) = ras_compiler::load_project(root)?;
+    with_workbook(root, ras_compiler::load_project(root)?)
+}
+
+/// [`load_project`] with the test files and the helpers of `test/` (spec §14.12.2), as
+/// `ras check` reads the project: what the editor shows.
+fn load_project_with_tests(root: &Path) -> Result<(Config, Vec<SourceInput>), String> {
+    with_workbook(root, ras_compiler::load_project_with_tests(root)?)
+}
+
+fn with_workbook(
+    root: &Path,
+    (mut config, sources): (Config, Vec<SourceInput>),
+) -> Result<(Config, Vec<SourceInput>), String> {
     if let Some(book) = config
         .project
         .workbook
@@ -106,6 +119,25 @@ fn load_project(root: &Path) -> Result<(Config, Vec<SourceInput>), String> {
         let _ = ras_sync::read_workbook(&mut config, root, &book);
     }
     Ok((config, sources))
+}
+
+/// The modules of what `build` built from `from` (the project without its tests) as the
+/// modules of `to` (the project with them), which the editor works with.
+fn remap_build(build: &mut BuildOutput, from: &Program, to: &Program) {
+    let map = |m: ModuleId| {
+        let md = &from.modules[m];
+        to.modules
+            .iter()
+            .position(|x| x.kind == md.kind && x.key == md.key)
+    };
+    for d in &mut build.diagnostics {
+        d.module = d.module.and_then(map);
+    }
+    let notes = std::mem::take(&mut build.notes);
+    build.notes = notes
+        .into_iter()
+        .filter_map(|(m, note)| Some((map(m)?, note)))
+        .collect();
 }
 
 struct Server {
@@ -137,9 +169,12 @@ impl Server {
         }
     }
 
-    /// Re-analyses the project with the open buffers overlaid.
+    /// Re-analyses the project with the open buffers overlaid. The tests are analysed with the
+    /// project (their diagnostics, completion, ...), and the VBA is built without them, as
+    /// `ras build` does: an error in a test does not keep the VBA from being built.
     fn analyze(&mut self) {
-        let (config, mut sources) = match self.root.as_ref().map(|r| load_project(r)) {
+        let (mut config, mut sources) = match self.root.as_ref().map(|r| load_project_with_tests(r))
+        {
             Some(Ok(x)) => x,
             _ => (Config::default(), Vec::new()),
         };
@@ -153,6 +188,29 @@ impl Server {
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
                     let is_typedef = name.ends_with(".d.ras");
+                    // A new test file, or a new helper of `test/`.
+                    if let Some(rel) = self
+                        .root
+                        .as_ref()
+                        .and_then(|r| path.strip_prefix(r).ok())
+                        .map(|p| p.to_string_lossy().replace('\\', "/"))
+                        .filter(|_| !is_typedef)
+                    {
+                        let is_test = config.test.is_test_file(&rel);
+                        if is_test || rel.starts_with("test/") {
+                            if is_test {
+                                config.test_files.push(rel.clone());
+                            }
+                            sources.push(SourceInput {
+                                path: path.clone(),
+                                key: format!("{TEST_KEY_PREFIX}{}", rel.trim_end_matches(".ras")),
+                                rel_path: rel,
+                                kind: ModuleKind::User,
+                                text: text.clone(),
+                            });
+                            continue;
+                        }
+                    }
                     // A new file of `objects/`: the module of a sheet (spec §12.2).
                     let objects = self
                         .root
@@ -186,8 +244,22 @@ impl Server {
                 }
             }
         }
+        let is_test =
+            |s: &SourceInput| s.kind == ModuleKind::User && s.key.starts_with(TEST_KEY_PREFIX);
+        let build_prog = sources.iter().any(is_test).then(|| {
+            let mut c = config.clone();
+            c.test_files.clear();
+            ras_compiler::analyze(sources.iter().filter(|s| !is_test(s)).cloned().collect(), c)
+        });
         let prog = ras_compiler::analyze(sources, config);
-        self.build = Some(ras_compiler::build(&prog, &BuildOptions::default()));
+        let mut build = ras_compiler::build(
+            build_prog.as_ref().unwrap_or(&prog),
+            &BuildOptions::default(),
+        );
+        if let Some(from) = &build_prog {
+            remap_build(&mut build, from, &prog);
+        }
+        self.build = Some(build);
         self.prog = Some(prog);
     }
 
@@ -220,6 +292,10 @@ impl Server {
     fn run_lenses(prog: &Program, m: ModuleId, uri: &str) -> Vec<Value> {
         let md = &prog.modules[m];
         let mut lenses = Vec::new();
+        // Tests run with `ras test` (the Test Explorer of the extension), not on their own.
+        if md.is_test() {
+            return lenses;
+        }
         // A form's code-behind: one pair at the top that shows the form (spec §14.10.7). Its
         // functions need the form loaded and are not started on their own.
         if let Some(form) = md.form.as_ref().filter(|_| md.is_form()) {
@@ -2088,6 +2164,96 @@ mod tests {
             Value::Null,
         )));
         handle.join().unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The test files are analysed with the project (the API of tests is known in them, spec
+    /// §14.12.2), but they are not built into the VBA, and an error in one does not stop the
+    /// VBA from being built.
+    #[test]
+    fn test_files_are_analysed_but_not_built() {
+        let dir = std::env::temp_dir().join(format!("ras-lsp-tests-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("test")).unwrap();
+        std::fs::write(dir.join("ras.toml"), "[project]\nname = \"T\"\n").unwrap();
+        std::fs::write(
+            dir.join("src").join("calc.ras"),
+            "export function twice(n: int): int {\n    return n * 2;\n}\n",
+        )
+        .unwrap();
+        let test_file = dir.join("test").join("calc.test.ras");
+        std::fs::write(
+            &test_file,
+            "import { twice } from \"src/calc\";\n\ndescribe(\"twice\", () => {\n    test(\"of 2\", () => {\n        expect(twice(2)).toBe(4);\n    });\n});\n",
+        )
+        .unwrap();
+        let mut server = Server {
+            root: Some(dir.clone()),
+            open: HashMap::new(),
+            prog: None,
+            build: None,
+            published: HashSet::new(),
+        };
+        let errors = |server: &Server| -> Vec<String> {
+            let prog = server.prog.as_ref().unwrap();
+            prog.diagnostics
+                .iter()
+                .filter(|d| d.is_error())
+                .map(|d| format!("{} {}", d.code, d.message))
+                .collect()
+        };
+
+        server.analyze();
+        assert_eq!(errors(&server), Vec::<String>::new());
+        let prog = server.prog.as_ref().unwrap();
+        let m = server
+            .module_for(&test_file)
+            .expect("the test file is a module");
+        assert!(prog.modules[m].is_test());
+        // No "Debug" lens: tests run with `ras test`.
+        assert!(Server::run_lenses(prog, m, "file:///t").is_empty());
+        let build = server.build.as_ref().unwrap();
+        assert!(
+            build.files.iter().any(|f| f.name == "Calc"),
+            "{:?}",
+            build.files.iter().map(|f| &f.name).collect::<Vec<_>>()
+        );
+        assert!(build.files.iter().all(|f| !f.code.contains("describe")));
+
+        // An error in the test (unsaved, in the editor) is reported, and the VBA is still built.
+        let broken = "test(\"bad\", () => {\n    const x: int = \"s\";\n});\n";
+        server.open.insert(
+            test_file.clone(),
+            (path_to_uri(&test_file), broken.to_string()),
+        );
+        server.analyze();
+        assert_eq!(errors(&server).len(), 1, "{:?}", errors(&server));
+        let prog = server.prog.as_ref().unwrap();
+        let d = prog.diagnostics.iter().find(|d| d.is_error()).unwrap();
+        assert_eq!(d.module, server.module_for(&test_file));
+        assert!(server
+            .build
+            .as_ref()
+            .unwrap()
+            .files
+            .iter()
+            .any(|f| f.name == "Calc"));
+
+        // A new test file that is not saved yet is a test file too.
+        let new_file = dir.join("test").join("new.test.ras");
+        server.open.clear();
+        server.open.insert(
+            new_file.clone(),
+            (
+                path_to_uri(&new_file),
+                "test(\"n\", () => {\n    expect(1).toBe(1);\n});\n".to_string(),
+            ),
+        );
+        server.analyze();
+        assert_eq!(errors(&server), Vec::<String>::new());
+        let m = server.module_for(&new_file).unwrap();
+        assert!(server.prog.as_ref().unwrap().is_test_file(m));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

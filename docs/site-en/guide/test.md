@@ -47,11 +47,16 @@ ras test --list                   # list without running
 ras test --reporter json          # print results as JSON Lines (junit for JUnit XML)
 ras test --watch                  # watch for changes and re-run the affected test files
 ras test --ci                     # make test.only and dialogs that were not replaced into errors
+ras test --inspect-brk            # stop each test file at its first line until a debugger attaches (no timeout)
 ```
 
 - For each test, the workbook state returns to what it was when the `beforeAll` hooks enclosing that test had finished. The workbook of a failed test is saved in `build/test/workbooks/<test file name>/`.
 - Write the names of `describe` / `test` as string literals.
 - The exit code is 0 if all tests pass, 1 if any fail, and 2 if the tests could not be run, for example because of compile errors. `ras check` also checks the test files.
+
+## Running in VS Code
+
+In the VS Code extension, the tests are shown in the **Test Explorer**, and ▷ runs all the tests, a file, a `describe` or a single test (▷ is also shown in the gutter next to each `describe` / `test` of a test file). It runs `ras test --reporter json` and shows the result of each test. A failed test shows its message on the line of the `expect`, and the difference between the expected and the actual value can be opened. "Debug Test" stops at breakpoints in the test files and in `src/`, where you can look at variables and step (VS Code's debugger attaches to `ras test --inspect-brk`).
 
 ## Generating tests
 
