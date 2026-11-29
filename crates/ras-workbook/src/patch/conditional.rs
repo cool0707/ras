@@ -107,8 +107,9 @@ impl Threshold {
     /// What is wrong with the value, among those `kinds` allows.
     fn check(&self, kinds: &[&str], what: &str) -> Result<()> {
         if !kinds.contains(&self.kind.as_str()) {
-            return Err(format!(
+            return Err(ras_i18n::trf!(
                 "{what}の種類 `{}` は指定できません（{}）",
+                "{what}: the type `{}` is not allowed ({})",
                 self.kind,
                 kinds.join(" / ")
             ));
@@ -116,16 +117,21 @@ impl Threshold {
         let v = self.value.trim();
         match self.kind.as_str() {
             "min" | "max" | "auto" => Ok(()),
-            "formula" if v.trim_start_matches('=').trim().is_empty() => {
-                Err(format!("{what}の数式がありません"))
-            }
+            "formula" if v.trim_start_matches('=').trim().is_empty() => Err(ras_i18n::trf!(
+                "{what}の数式がありません",
+                "{what}: the formula is missing"
+            )),
             "formula" => Ok(()),
             _ if v.starts_with('=') && v.len() > 1 => Ok(()),
             kind => match v.parse::<f64>() {
                 Ok(x) if x.is_finite() && (kind == "num" || (0.0..=100.0).contains(&x)) => Ok(()),
-                Ok(_) => Err(format!("{what}の値は 0〜100 で指定してください")),
-                Err(_) => Err(format!(
-                    "{what}の値 `{v}` は数値か、= で始まる数式で指定してください"
+                Ok(_) => Err(ras_i18n::trf!(
+                    "{what}の値は 0〜100 で指定してください",
+                    "{what}: the value must be 0 to 100"
+                )),
+                Err(_) => Err(ras_i18n::trf!(
+                    "{what}の値 `{v}` は数値か、= で始まる数式で指定してください",
+                    "{what}: the value `{v}` must be a number or a formula starting with ="
                 )),
             },
         }
@@ -353,8 +359,9 @@ impl CondRule {
     /// What is wrong with the rule, as the edit says it.
     pub(super) fn check(&self) -> Result<()> {
         if !KINDS.contains(&self.kind.as_str()) {
-            return Err(format!(
+            return Err(ras_i18n::trf!(
                 "条件付き書式の `type` `{}` は指定できません（{}）",
+                "The conditional format `type` `{}` is not allowed ({})",
                 self.kind,
                 KINDS.join(" / ")
             ));
@@ -362,8 +369,9 @@ impl CondRule {
         match self.kind.as_str() {
             "cellIs" => {
                 if !OPERATORS.contains(&self.operator.as_str()) {
-                    return Err(format!(
+                    return Err(ras_i18n::trf!(
                         "`operator` `{}` は指定できません（{}）",
+                        "`operator` `{}` is not allowed ({})",
                         self.operator,
                         OPERATORS.join(" / ")
                     ));
@@ -371,62 +379,86 @@ impl CondRule {
                 let two = matches!(self.operator.as_str(), "between" | "notBetween");
                 let n = if two { 2 } else { 1 };
                 if self.values.len() != n || self.values.iter().any(|v| v.trim().is_empty()) {
-                    return Err(format!("`values` には値を {n} つ指定してください"));
+                    return Err(ras_i18n::trf!(
+                        "`values` には値を {n} つ指定してください",
+                        "`values` needs {n} values"
+                    ));
                 }
             }
             "expression" => {
                 if self.values.len() != 1
                     || self.values[0].trim().trim_start_matches('=').is_empty()
                 {
-                    return Err("`formula` がありません".into());
+                    return Err(
+                        ras_i18n::tr!("`formula` がありません", "`formula` is missing").into(),
+                    );
                 }
             }
             "containsText" | "notContainsText" | "beginsWith" | "endsWith"
                 if self.text.is_empty() =>
             {
-                return Err("`text` がありません".into());
+                return Err(ras_i18n::tr!("`text` がありません", "`text` is missing").into());
             }
             "top10" => {
                 let max = if self.percent { 100 } else { 1000 };
                 if !(1..=max).contains(&self.rank) {
-                    return Err(format!("`rank` は 1〜{max} で指定してください"));
+                    return Err(ras_i18n::trf!(
+                        "`rank` は 1〜{max} で指定してください",
+                        "`rank` must be 1 to {max}"
+                    ));
                 }
             }
             "aboveAverage" if self.std_dev > 3 => {
-                return Err("`stdDev`（標準偏差）は 1〜3 で指定してください".into());
+                return Err(ras_i18n::tr!(
+                    "`stdDev`（標準偏差）は 1〜3 で指定してください",
+                    "`stdDev` (standard deviations) must be 1 to 3"
+                )
+                .into());
             }
             "timePeriod" if !PERIODS.contains(&self.period.as_str()) => {
-                return Err(format!(
+                return Err(ras_i18n::trf!(
                     "`period` `{}` は指定できません（{}）",
+                    "`period` `{}` is not allowed ({})",
                     self.period,
                     PERIODS.join(" / ")
                 ));
             }
             "dataBar" if self.colors.len() != 1 => {
-                return Err("データ バーの `colors` は 1 色です".into());
+                return Err(ras_i18n::tr!(
+                    "データ バーの `colors` は 1 色です",
+                    "`colors` of a data bar is 1 color"
+                )
+                .into());
             }
             "dataBar"
                 if !["", "context", "leftToRight", "rightToLeft"]
                     .contains(&self.direction.as_str()) =>
             {
-                return Err(format!(
+                return Err(ras_i18n::trf!(
                     "`direction` `{}` は指定できません（context / leftToRight / rightToLeft）",
+                    "`direction` `{}` is not allowed (context / leftToRight / rightToLeft)",
                     self.direction
                 ));
             }
             "dataBar" if !["", "automatic", "middle", "none"].contains(&self.axis.as_str()) => {
-                return Err(format!(
+                return Err(ras_i18n::trf!(
                     "`axis` `{}` は指定できません（automatic / middle / none）",
+                    "`axis` `{}` is not allowed (automatic / middle / none)",
                     self.axis
                 ));
             }
             "colorScale" if !(2..=3).contains(&self.colors.len()) => {
-                return Err("カラー スケールの `colors` は 2 色か 3 色です".into());
+                return Err(ras_i18n::tr!(
+                    "カラー スケールの `colors` は 2 色か 3 色です",
+                    "`colors` of a color scale is 2 or 3 colors"
+                )
+                .into());
             }
             "iconSet" if !ICON_SETS.iter().any(|(s, _)| *s == self.icons) => {
                 let all: Vec<&str> = ICON_SETS.iter().map(|(s, _)| *s).collect();
-                return Err(format!(
+                return Err(ras_i18n::trf!(
                     "アイコン セット `{}` は指定できません（{}）",
+                    "The icon set `{}` is not allowed ({})",
                     self.icons,
                     all.join(" / ")
                 ));
@@ -438,35 +470,39 @@ impl CondRule {
             match self.kind.as_str() {
                 "dataBar" => {
                     if t.len() != 2 {
-                        return Err("データ バーの `thresholds` は最小値と最大値の 2 つです".into());
+                        return Err(ras_i18n::tr!("データ バーの `thresholds` は最小値と最大値の 2 つです", "`thresholds` of a data bar are 2: the minimum and the maximum").into());
                     }
-                    t[0].check(BAR_LEAST, "最小値")?;
-                    t[1].check(BAR_GREATEST, "最大値")?;
+                    t[0].check(BAR_LEAST, ras_i18n::tr!("最小値", "Minimum"))?;
+                    t[1].check(BAR_GREATEST, ras_i18n::tr!("最大値", "Maximum"))?;
                 }
                 "colorScale" => {
                     if t.len() != self.colors.len() {
-                        return Err("カラー スケールの `thresholds` は色と同じ数です".into());
+                        return Err(ras_i18n::tr!("カラー スケールの `thresholds` は色と同じ数です", "`thresholds` of a color scale are as many as the colors").into());
                     }
-                    t[0].check(LEAST, "最小値")?;
+                    t[0].check(LEAST, ras_i18n::tr!("最小値", "Minimum"))?;
                     if t.len() == 3 {
-                        t[1].check(BETWEEN, "中間点")?;
+                        t[1].check(BETWEEN, ras_i18n::tr!("中間点", "Midpoint"))?;
                     }
-                    t[t.len() - 1].check(GREATEST, "最大値")?;
+                    t[t.len() - 1].check(GREATEST, ras_i18n::tr!("最大値", "Maximum"))?;
                 }
                 "iconSet" => {
                     let n = ICON_SETS.iter().find(|(s, _)| *s == self.icons).map_or(3, |(_, n)| *n);
                     if t.len() != n {
-                        return Err(format!("アイコン セット `{}` の `thresholds` は {n} つです", self.icons));
+                        return Err(ras_i18n::trf!("アイコン セット `{}` の `thresholds` は {n} つです", "`thresholds` of the icon set `{}` are {n}", self.icons));
                     }
                     for x in t {
-                        x.check(BETWEEN, "アイコンの値")?;
+                        x.check(BETWEEN, ras_i18n::tr!("アイコンの値", "Icon value"))?;
                     }
                 }
-                _ => return Err("`thresholds` はデータ バー・カラー スケール・アイコン セットだけに指定できます".into()),
+                _ => return Err(ras_i18n::tr!("`thresholds` はデータ バー・カラー スケール・アイコン セットだけに指定できます", "`thresholds` can be given only for data bars, color scales and icon sets").into()),
             }
         }
         if self.formats() && self.format.is_none() {
-            return Err("`format`（ルールが付ける書式）がありません".into());
+            return Err(ras_i18n::tr!(
+                "`format`（ルールが付ける書式）がありません",
+                "`format` (the format the rule applies) is missing"
+            )
+            .into());
         }
         Ok(())
     }
@@ -847,7 +883,10 @@ fn put_x14(doc: &str, root: &El, p: &str, els: &str, edits: &mut Edits) -> Resul
     };
     let text = &doc[list.span()];
     let base = list.open.start;
-    let tree = scan::tree(text, &[]).ok_or("シートの extLst を読み取れません")?;
+    let tree = scan::tree(text, &[]).ok_or(ras_i18n::tr!(
+        "シートの extLst を読み取れません",
+        "Cannot read the extLst of the sheet"
+    ))?;
     match tree
         .children
         .iter()
@@ -968,7 +1007,10 @@ const STYLE_ORDER: [&str; 11] = [
 
 /// The styles with the format `dxf` added to their `dxfs`, and its number.
 fn with_dxf(doc: &str, dxf: &str) -> Result<(String, u32)> {
-    let root = scan::tree(doc, &[]).ok_or("xl/styles.xml を読み取れません")?;
+    let root = scan::tree(doc, &[]).ok_or(ras_i18n::tr!(
+        "xl/styles.xml を読み取れません",
+        "Cannot read xl/styles.xml"
+    ))?;
     let p = scan::prefix(root.name);
     let dxf = if p.is_empty() {
         dxf.to_string()
@@ -1018,7 +1060,10 @@ fn with_dxf(doc: &str, dxf: &str) -> Result<(String, u32)> {
         }
     };
     let out = edits.apply(doc);
-    scan::tree(&out, &[]).ok_or("xl/styles.xml を書き換えられませんでした")?;
+    scan::tree(&out, &[]).ok_or(ras_i18n::tr!(
+        "xl/styles.xml を書き換えられませんでした",
+        "Could not rewrite xl/styles.xml"
+    ))?;
     Ok((out, id as u32))
 }
 
@@ -1044,12 +1089,16 @@ pub(super) fn conditional(
         return s.finish(Some(doc));
     };
     rule.check()?;
-    let first = on.first().ok_or("条件付き書式を付ける範囲がありません")?;
+    let first = on.first().ok_or(ras_i18n::tr!(
+        "条件付き書式を付ける範囲がありません",
+        "There is no range to put the conditional format on"
+    ))?;
     let dxf = match &rule.format {
         Some(f) if rule.formats() => {
-            let styles = s
-                .text("xl/styles.xml")?
-                .ok_or("ブックに xl/styles.xml がありません")?;
+            let styles = s.text("xl/styles.xml")?.ok_or(ras_i18n::tr!(
+                "ブックに xl/styles.xml がありません",
+                "The workbook has no xl/styles.xml"
+            ))?;
             let (styles, id) = with_dxf(&styles, &dxf_xml(f, &styles))?;
             s.put("xl/styles.xml", styles);
             Some(id)
@@ -1112,7 +1161,10 @@ fn clear(doc: &str, root: &El, on: &[RangeRef], edits: &mut Edits) -> Result<()>
     };
     let text = &doc[ext_list.span()];
     let base = ext_list.open.start;
-    let list = scan::tree(text, &[]).ok_or("シートの extLst を読み取れません")?;
+    let list = scan::tree(text, &[]).ok_or(ras_i18n::tr!(
+        "シートの extLst を読み取れません",
+        "Cannot read the extLst of the sheet"
+    ))?;
     let shift = |r: std::ops::Range<usize>| r.start + base..r.end + base;
     let mut exts_left = 0;
     for ext in list.children.iter().filter(|c| c.local() == "ext") {
@@ -1259,7 +1311,10 @@ fn find(doc: &str, root: &El) -> Result<Rules> {
     let text = &doc[list.span()];
     let base = list.open.start;
     let shift = |r: Range<usize>| r.start + base..r.end + base;
-    let tree = scan::tree(text, &[]).ok_or("シートの extLst を読み取れません")?;
+    let tree = scan::tree(text, &[]).ok_or(ras_i18n::tr!(
+        "シートの extLst を読み取れません",
+        "Cannot read the extLst of the sheet"
+    ))?;
     rules.ext_list = Some(list.span());
     for ext in tree.children.iter().filter(|c| c.local() == "ext") {
         rules.ext_count += 1;
@@ -1578,7 +1633,10 @@ fn describe(doc: &str, f: &Found, half: Option<&Found>, dxfs: &[Json]) -> Json {
 /// the grid's "ルールの管理" lists them (in priority order).
 pub(crate) fn rules_of(bytes: &[u8]) -> Result<HashMap<String, Vec<Json>>> {
     let mut pack = Pack::open(bytes)?;
-    let workbook = pack.text(WORKBOOK)?.ok_or("xl/workbook.xml がありません")?;
+    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
+        "xl/workbook.xml がありません",
+        "xl/workbook.xml is missing"
+    ))?;
     let parts = sheet_parts(&mut pack, &workbook)?;
     let dxfs = pack
         .text("xl/styles.xml")?
@@ -1642,17 +1700,31 @@ pub(super) fn manage(bytes: &[u8], sheet: &str, rules: &[Managed]) -> Result<Vec
         match &m.id {
             Some(id) => {
                 if !listed.iter().any(|f| &f.id == id) {
-                    return Err(format!("条件付き書式のルール `{id}` はありません"));
+                    return Err(ras_i18n::trf!(
+                        "条件付き書式のルール `{id}` はありません",
+                        "There is no conditional format rule `{id}`"
+                    ));
                 }
                 if !seen.insert(id.clone()) {
-                    return Err(format!("条件付き書式のルール `{id}` が 2 回あります"));
+                    return Err(ras_i18n::trf!(
+                        "条件付き書式のルール `{id}` が 2 回あります",
+                        "The conditional format rule `{id}` appears twice"
+                    ));
                 }
             }
             None if m.rule.is_none() => {
-                return Err("新しいルール（`id` の無いもの）には `type` がありません".into());
+                return Err(ras_i18n::tr!(
+                    "新しいルール（`id` の無いもの）には `type` がありません",
+                    "A new rule (one without `id`) has no `type`"
+                )
+                .into());
             }
             None if m.ranges.is_none() => {
-                return Err("新しいルールの `range` がありません".into());
+                return Err(ras_i18n::tr!(
+                    "新しいルールの `range` がありません",
+                    "A new rule has no `range`"
+                )
+                .into());
             }
             None => {}
         }
@@ -1660,7 +1732,11 @@ pub(super) fn manage(bytes: &[u8], sheet: &str, rules: &[Managed]) -> Result<Vec
             r.check()?;
         }
         if m.ranges.as_ref().is_some_and(Vec::is_empty) {
-            return Err("ルールの適用先がありません".into());
+            return Err(ras_i18n::tr!(
+                "ルールの適用先がありません",
+                "The rule applies to no range"
+            )
+            .into());
         }
     }
     let mut styles: Option<String> = None;
@@ -1703,9 +1779,10 @@ pub(super) fn manage(bytes: &[u8], sheet: &str, rules: &[Managed]) -> Result<Vec
                 Some(fmt) if rule.formats() => {
                     let doc = match styles.take() {
                         Some(d) => d,
-                        None => s
-                            .text("xl/styles.xml")?
-                            .ok_or("ブックに xl/styles.xml がありません")?,
+                        None => s.text("xl/styles.xml")?.ok_or(ras_i18n::tr!(
+                            "ブックに xl/styles.xml がありません",
+                            "The workbook has no xl/styles.xml"
+                        ))?,
                     };
                     let (doc, id) = with_dxf(&doc, &dxf_xml(fmt, &doc))?;
                     styles = Some(doc);

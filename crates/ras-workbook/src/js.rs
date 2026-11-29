@@ -31,7 +31,11 @@ pub fn sheet(b: &Book, i: u32) -> Result<usize> {
     if i < b.sheet_count() {
         Ok(i)
     } else {
-        Err("インデックスが有効範囲にありません".into())
+        Err(ras_i18n::tr!(
+            "インデックスが有効範囲にありません",
+            "Subscript out of range"
+        )
+        .into())
     }
 }
 
@@ -41,7 +45,10 @@ pub fn cell(row: f64, col: f64) -> Result<CellRef> {
         || row.fract() != 0.0
         || col.fract() != 0.0
     {
-        return Err(format!("セル ({row}, {col}) はシートの外です"));
+        return Err(ras_i18n::trf!(
+            "セル ({row}, {col}) はシートの外です",
+            "The cell ({row}, {col}) is outside the sheet"
+        ));
     }
     Ok(CellRef::new(row as u32 - 1, col as u32 - 1))
 }
@@ -83,10 +90,22 @@ pub fn from_json(v: &Json) -> Result<Val> {
                 Some("error") => Val::Err(n as i32),
                 // `Null` in a cell is an empty cell, as in Excel.
                 Some("nothing" | "null") | None => Val::Empty,
-                Some(_) => return Err("セルに入れられない値です".into()),
+                Some(_) => {
+                    return Err(ras_i18n::tr!(
+                        "セルに入れられない値です",
+                        "A value that cannot be put in a cell"
+                    )
+                    .into());
+                }
             }
         }
-        Json::Array(_) => return Err("セルに配列は入れられません".into()),
+        Json::Array(_) => {
+            return Err(ras_i18n::tr!(
+                "セルに配列は入れられません",
+                "An array cannot be put in a cell"
+            )
+            .into());
+        }
     })
 }
 
@@ -104,7 +123,11 @@ pub fn rows_from_json(rows: &Json) -> Result<Vec<Vec<Val>>> {
         Json::Array(r) if !r.is_empty() => {
             Ok(vec![r.iter().map(from_json).collect::<Result<Vec<_>>>()?])
         }
-        Json::Array(_) => Err("空の配列はセルに入れられません".into()),
+        Json::Array(_) => Err(ras_i18n::tr!(
+            "空の配列はセルに入れられません",
+            "An empty array cannot be put in a cell"
+        )
+        .into()),
         v => Ok(vec![vec![from_json(v)?]]),
     }
 }
@@ -153,7 +176,7 @@ pub fn range_json(v: &Json, sheet: bool) -> Result<Option<(usize, RangeRef)>> {
         (0, &n[..])
     };
     if n.len() != 4 {
-        return Err("範囲の指定が正しくありません".into());
+        return Err(ras_i18n::tr!("範囲の指定が正しくありません", "Invalid range").into());
     }
     Ok(Some((si, range(n[0], n[1], n[2], n[3])?)))
 }
@@ -172,7 +195,13 @@ pub fn criterion(v: &Json) -> Result<Option<FilterCriterion>> {
             .filter(|a| a.len() == 2)
             .map(|a| (text(&a[0]), text(&a[1])))
     };
-    let wrong = || "フィルターの条件が正しくありません".to_string();
+    let wrong = || {
+        ras_i18n::tr!(
+            "フィルターの条件が正しくありません",
+            "Invalid filter criteria"
+        )
+        .to_string()
+    };
     Ok(Some(match v.get("kind").and_then(Json::as_str) {
         Some("values") => FilterCriterion::Values {
             values: v
@@ -205,7 +234,7 @@ pub fn what(s: &str) -> Result<Read> {
         "FormulaR1C1" => Read::FormulaR1C1,
         "Text" => Read::Text,
         "NumberFormat" => Read::NumberFormat,
-        _ => return Err(format!("{s} は読めません")),
+        _ => return Err(ras_i18n::trf!("{s} は読めません", "Cannot read {s}")),
     })
 }
 
@@ -226,8 +255,10 @@ pub fn sort_keys(keys: &Json) -> Vec<SortKey> {
 }
 
 pub fn paste_of(what_: i32, op: i32, skip_blanks: bool, transpose: bool) -> Result<Paste> {
-    let what = PasteWhat::of(what_)
-        .ok_or("この形式の貼り付け（コメント・入力規則など）には対応していません")?;
+    let what = PasteWhat::of(what_).ok_or(ras_i18n::tr!(
+        "この形式の貼り付け（コメント・入力規則など）には対応していません",
+        "This kind of paste (comments, validation, etc.) is not supported"
+    ))?;
     Ok(Paste {
         what,
         op: PasteOp::of(op),
@@ -245,7 +276,13 @@ pub fn special(type_: i32, value: i32) -> Result<Special> {
         4 => Special::Blanks,
         11 => Special::LastCell,
         12 => Special::Visible,
-        _ => return Err("この種類の SpecialCells には対応していません".into()),
+        _ => {
+            return Err(ras_i18n::tr!(
+                "この種類の SpecialCells には対応していません",
+                "This kind of SpecialCells is not supported"
+            )
+            .into());
+        }
     })
 }
 
@@ -256,7 +293,11 @@ pub fn direction(direction: i32) -> Result<Dir> {
         -4121 => Dir::Down,
         -4159 => Dir::Left,
         -4161 => Dir::Right,
-        _ => return Err("End の方向が正しくありません".into()),
+        _ => {
+            return Err(
+                ras_i18n::tr!("End の方向が正しくありません", "Invalid End direction").into(),
+            );
+        }
     })
 }
 
@@ -509,10 +550,10 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
         }
         "setFilter" => {
             let i = sheet(b, a.u(0))?;
-            let field = a
-                .u(1)
-                .checked_sub(1)
-                .ok_or("AutoFilter の Field が正しくありません。")?;
+            let field = a.u(1).checked_sub(1).ok_or(ras_i18n::tr!(
+                "AutoFilter の Field が正しくありません。",
+                "Invalid AutoFilter Field."
+            ))?;
             b.set_filter(i, field, criterion(a.at(2))?)
                 .map(|()| Json::Null)
         }
@@ -672,7 +713,10 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             b.calculate();
             none
         }
-        _ => Err(format!("Book に {method} はありません")),
+        _ => Err(ras_i18n::trf!(
+            "Book に {method} はありません",
+            "Book has no {method}"
+        )),
     }
 }
 

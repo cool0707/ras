@@ -12,6 +12,9 @@ use crate::patch::Validation;
 /// What Excel says of a value a rule does not allow, when the rule has no message of its own.
 pub const REFUSED: &str =
     "この値は、このセルに定義されているデータ入力規則の制限を満たしていません。";
+/// [`REFUSED`] as English Excel says it.
+pub const REFUSED_EN: &str =
+    "This value doesn't match the data validation restrictions defined for this cell.";
 
 /// At most this many cells of a sheet are checked for "無効データのマーク".
 const CHECKED: usize = 20_000;
@@ -157,7 +160,12 @@ impl Book {
             let stops = rule.show_error && matches!(rule.error_style.as_str(), "" | "stop");
             if stops && !self.allowed(si, rule, at) {
                 let mut message = if rule.error.is_empty() {
-                    REFUSED.to_string()
+                    if ras_i18n::is_ja() {
+                        REFUSED
+                    } else {
+                        REFUSED_EN
+                    }
+                    .to_string()
                 } else {
                     rule.error.clone()
                 };

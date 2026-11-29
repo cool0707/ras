@@ -746,7 +746,7 @@ impl Book {
         }
         let (sizes, grid_lines) = {
             let Ok(ws) = self.file.sheet(si) else {
-                return Err("シートがありません".into());
+                return Err(ras_i18n::tr!("シートがありません", "No such sheet").into());
             };
             (Sizes::of(ws), super::sheet_view::grid_lines(ws))
         };
@@ -849,7 +849,7 @@ impl Book {
             .collect();
         {
             let Ok(ws) = self.file.sheet(si) else {
-                return Err("シートがありません".into());
+                return Err(ras_i18n::tr!("シートがありません", "No such sheet").into());
             };
             // The cells with a value, then those with only formats (a fill, a border).
             let plain = Style::default();
@@ -1250,7 +1250,7 @@ impl Book {
     /// from the file: [`crate::view::data`].)
     fn notes(&mut self, si: usize) -> Result<Vec<Json>> {
         let Ok(ws) = self.file.sheet(si) else {
-            return Err("シートがありません".into());
+            return Err(ras_i18n::tr!("シートがありません", "No such sheet").into());
         };
         let notes: Vec<Json> = ws
             .comments()

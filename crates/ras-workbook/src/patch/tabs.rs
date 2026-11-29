@@ -15,14 +15,20 @@ pub(super) fn edit(bytes: &[u8], edit: &SheetEdit) -> Result<Vec<u8>> {
         Ok((Some(out), _)) => Ok(out),
         Ok((None, _)) => Ok(bytes.to_vec()),
         Err(OvbaError::Sheet(e)) => Err(e.japanese()),
-        Err(e) => Err(format!("シートを変更できませんでした: {e}")),
+        Err(e) => Err(ras_i18n::trf!(
+            "シートを変更できませんでした: {e}",
+            "Could not change the sheet: {e}"
+        )),
     }
 }
 
 /// The file with the tab of the sheet `sheet` given the color `color` (`#RRGGBB`; None: none).
 pub(super) fn color(bytes: &[u8], sheet: &str, color: Option<&str>) -> Result<Vec<u8>> {
     let mut pack = Pack::open(bytes)?;
-    let workbook = pack.text(WORKBOOK)?.ok_or("xl/workbook.xml がありません")?;
+    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
+        "xl/workbook.xml がありません",
+        "xl/workbook.xml is missing"
+    ))?;
     let parts = sheet_parts(&mut pack, &workbook)?;
     let part = parts
         .get(sheet)
@@ -33,12 +39,12 @@ pub(super) fn color(bytes: &[u8], sheet: &str, color: Option<&str>) -> Result<Ve
                 .map(|(_, p)| p)
         })
         .and_then(|p| pack.find(p))
-        .ok_or_else(|| format!("シート `{sheet}` がありません"))?;
+        .ok_or_else(|| ras_i18n::trf!("シート `{sheet}` がありません", "No sheet `{sheet}`"))?;
     let doc = pack
         .text(&part)?
-        .ok_or_else(|| format!("{part} を読めません"))?;
+        .ok_or_else(|| ras_i18n::trf!("{part} を読めません", "Cannot read {part}"))?;
     let root = scan::tree(&doc, &["sheetData", "extLst"])
-        .ok_or_else(|| format!("{part} を読み取れません"))?;
+        .ok_or_else(|| ras_i18n::trf!("{part} を読み取れません", "Cannot read {part}"))?;
     let p = scan::prefix(root.name);
     let tab = color.map(|c| {
         format!(
@@ -89,10 +95,16 @@ pub(super) fn color_of(value: Option<&serde_json::Value>) -> Result<Option<Strin
             if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
                 Ok(Some(format!("#{}", hex.to_uppercase())))
             } else {
-                Err(format!("色 `{s}` は #RRGGBB で指定してください"))
+                Err(ras_i18n::trf!(
+                    "色 `{s}` は #RRGGBB で指定してください",
+                    "The color `{s}` must be #RRGGBB"
+                ))
             }
         }
-        Some(other) => Err(format!("色 `{other}` は #RRGGBB で指定してください")),
+        Some(other) => Err(ras_i18n::trf!(
+            "色 `{other}` は #RRGGBB で指定してください",
+            "The color `{other}` must be #RRGGBB"
+        )),
     }
 }
 
@@ -115,7 +127,7 @@ fn sheet_place(tags: &[(std::ops::Range<usize>, String)], sheet: &str) -> Result
             tags.iter()
                 .position(|(_, n)| n.to_lowercase() == sheet.to_lowercase())
         })
-        .ok_or_else(|| format!("シート `{sheet}` がありません"))
+        .ok_or_else(|| ras_i18n::trf!("シート `{sheet}` がありません", "No sheet `{sheet}`"))
 }
 
 /// Removes the attribute `name` of the start tag at `tag`.
@@ -139,7 +151,10 @@ fn hidden_at(workbook: &str, span: std::ops::Range<usize>) -> bool {
 /// place to the next visible one.
 pub(super) fn visible(bytes: &[u8], sheet: &str, show: bool) -> Result<Vec<u8>> {
     let mut pack = Pack::open(bytes)?;
-    let workbook = pack.text(WORKBOOK)?.ok_or("xl/workbook.xml がありません")?;
+    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
+        "xl/workbook.xml がありません",
+        "xl/workbook.xml is missing"
+    ))?;
     let tags = sheet_tags(&workbook);
     let at = sheet_place(&tags, sheet)?;
     let span = tags[at].0.clone();
@@ -160,7 +175,11 @@ pub(super) fn visible(bytes: &[u8], sheet: &str, show: bool) -> Result<Vec<u8>> 
             .map(|(i, _)| i)
             .collect::<Vec<_>>();
         if others.is_empty() {
-            return Err("ブックのすべてのシートを非表示にすることはできません。".into());
+            return Err(ras_i18n::tr!(
+                "ブックのすべてのシートを非表示にすることはできません。",
+                "A workbook must contain at least one visible worksheet."
+            )
+            .into());
         }
         scan::set_attr(&workbook, span, "state", "hidden", &mut edits);
         // The active sheet (and the first tab shown): the next visible one.
@@ -210,7 +229,10 @@ pub(super) fn visible(bytes: &[u8], sheet: &str, show: bool) -> Result<Vec<u8>> 
 /// active sheet, the first tab shown, the names of a sheet) following.
 pub(super) fn move_to(bytes: &[u8], sheet: &str, before: Option<&str>) -> Result<Vec<u8>> {
     let mut pack = Pack::open(bytes)?;
-    let workbook = pack.text(WORKBOOK)?.ok_or("xl/workbook.xml がありません")?;
+    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
+        "xl/workbook.xml がありません",
+        "xl/workbook.xml is missing"
+    ))?;
     let tags = sheet_tags(&workbook);
     let from = sheet_place(&tags, sheet)?;
     let n = tags.len();
@@ -311,7 +333,10 @@ pub enum Protect {
 /// writes it: the password's SHA-512 hash, salted, 100000 times.
 pub(super) fn protect(bytes: &[u8], sheet: &str, change: &Protect) -> Result<Vec<u8>> {
     let mut pack = Pack::open(bytes)?;
-    let workbook = pack.text(WORKBOOK)?.ok_or("xl/workbook.xml がありません")?;
+    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
+        "xl/workbook.xml がありません",
+        "xl/workbook.xml is missing"
+    ))?;
     let parts = sheet_parts(&mut pack, &workbook)?;
     let part = parts
         .get(sheet)
@@ -322,12 +347,12 @@ pub(super) fn protect(bytes: &[u8], sheet: &str, change: &Protect) -> Result<Vec
                 .map(|(_, p)| p)
         })
         .and_then(|p| pack.find(p))
-        .ok_or_else(|| format!("シート `{sheet}` がありません"))?;
+        .ok_or_else(|| ras_i18n::trf!("シート `{sheet}` がありません", "No sheet `{sheet}`"))?;
     let doc = pack
         .text(&part)?
-        .ok_or_else(|| format!("{part} を読めません"))?;
+        .ok_or_else(|| ras_i18n::trf!("{part} を読めません", "Cannot read {part}"))?;
     let root = scan::tree(&doc, &["sheetData", "extLst"])
-        .ok_or_else(|| format!("{part} を読み取れません"))?;
+        .ok_or_else(|| ras_i18n::trf!("{part} を読み取れません", "Cannot read {part}"))?;
     let p = scan::prefix(root.name);
     let old = root.child("sheetProtection");
     let mut edits = Edits::default();
@@ -337,13 +362,16 @@ pub(super) fn protect(bytes: &[u8], sheet: &str, change: &Protect) -> Result<Vec
                 return Ok(bytes.to_vec());
             };
             if !password_fits(&doc, old.open.clone(), password) {
-                return Err("入力したパスワードが間違っています。CapsLock キーの状態を確認し、大文字と小文字が正しく使われていることを確認してください。".into());
+                return Err(ras_i18n::tr!("入力したパスワードが間違っています。CapsLock キーの状態を確認し、大文字と小文字が正しく使われていることを確認してください。", "The password you supplied is not correct. Verify that the CAPS LOCK key is off and be sure to use the correct capitalization.").into());
             }
             edits.replace(old.span(), "");
         }
         Protect::On { password, allow } => {
             if let Some(bad) = allow.iter().find(|a| !ALLOWS.contains(&a.as_str())) {
-                return Err(format!("シートの保護で許可する操作 `{bad}` はありません"));
+                return Err(ras_i18n::trf!(
+                    "シートの保護で許可する操作 `{bad}` はありません",
+                    "There is no sheet protection permission `{bad}`"
+                ));
             }
             let mut xml = format!("<{p}sheetProtection");
             if !password.is_empty() {
@@ -379,7 +407,10 @@ pub(super) fn protect(bytes: &[u8], sheet: &str, change: &Protect) -> Result<Vec
                         .rev()
                         .find(|c| matches!(c.local(), "sheetData" | "sheetCalcPr"))
                     else {
-                        return Err(format!("{part} にセルがありません"));
+                        return Err(ras_i18n::trf!(
+                            "{part} にセルがありません",
+                            "{part} has no cells"
+                        ));
                     };
                     edits.replace(last.end..last.end, xml);
                 }
@@ -397,7 +428,10 @@ pub(crate) fn protections(
     bytes: &[u8],
 ) -> Result<std::collections::HashMap<String, serde_json::Value>> {
     let mut pack = Pack::open(bytes)?;
-    let workbook = pack.text(WORKBOOK)?.ok_or("xl/workbook.xml がありません")?;
+    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
+        "xl/workbook.xml がありません",
+        "xl/workbook.xml is missing"
+    ))?;
     let parts = sheet_parts(&mut pack, &workbook)?;
     let mut out = std::collections::HashMap::new();
     for (name, part) in parts {
@@ -442,7 +476,10 @@ pub(crate) fn protections(
 /// `showRowColHeaders="0"` on the first `sheetView`), by name.
 pub(crate) fn hidden_headings(bytes: &[u8]) -> Result<HashSet<String>> {
     let mut pack = Pack::open(bytes)?;
-    let workbook = pack.text(WORKBOOK)?.ok_or("xl/workbook.xml がありません")?;
+    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
+        "xl/workbook.xml がありません",
+        "xl/workbook.xml is missing"
+    ))?;
     let parts = sheet_parts(&mut pack, &workbook)?;
     let mut out = HashSet::new();
     for (name, part) in parts {

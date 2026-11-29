@@ -92,11 +92,12 @@ pub fn visible_name(v: i32) -> &'static str {
     }
 }
 
-fn rule_text(r: &RuleInfo, kinds: &[(&str, &str)]) -> String {
+/// `kinds`: (the kind, in Japanese, in English).
+fn rule_text(r: &RuleInfo, kinds: &[(&str, &str, &str)]) -> String {
     let kind = kinds
         .iter()
-        .find(|(k, _)| *k == r.kind)
-        .map(|(_, v)| *v)
+        .find(|(k, _, _)| *k == r.kind)
+        .map(|(_, ja, en)| if ras_i18n::is_ja() { *ja } else { *en })
         .unwrap_or(r.kind.as_str());
     let mut s = format!("{} {kind}", r.ranges);
     if !r.operator.is_empty() {
@@ -108,24 +109,24 @@ fn rule_text(r: &RuleInfo, kinds: &[(&str, &str)]) -> String {
     s
 }
 
-const VALIDATION_KINDS: &[(&str, &str)] = &[
-    ("list", "リスト"),
-    ("whole", "整数"),
-    ("decimal", "小数点数"),
-    ("date", "日付"),
-    ("time", "時刻"),
-    ("textLength", "文字列の長さ"),
-    ("custom", "数式"),
+const VALIDATION_KINDS: &[(&str, &str, &str)] = &[
+    ("list", "リスト", "list"),
+    ("whole", "整数", "whole number"),
+    ("decimal", "小数点数", "decimal"),
+    ("date", "日付", "date"),
+    ("time", "時刻", "time"),
+    ("textLength", "文字列の長さ", "text length"),
+    ("custom", "数式", "formula"),
 ];
-const CONDITIONAL_KINDS: &[(&str, &str)] = &[
-    ("cellIs", "セルの値"),
-    ("expression", "数式"),
-    ("colorScale", "カラー スケール"),
-    ("dataBar", "データ バー"),
-    ("iconSet", "アイコン セット"),
-    ("top10", "上位/下位"),
-    ("duplicateValues", "重複する値"),
-    ("uniqueValues", "一意の値"),
+const CONDITIONAL_KINDS: &[(&str, &str, &str)] = &[
+    ("cellIs", "セルの値", "cell value"),
+    ("expression", "数式", "formula"),
+    ("colorScale", "カラー スケール", "color scale"),
+    ("dataBar", "データ バー", "data bar"),
+    ("iconSet", "アイコン セット", "icon set"),
+    ("top10", "上位/下位", "top/bottom"),
+    ("duplicateValues", "重複する値", "duplicate values"),
+    ("uniqueValues", "一意の値", "unique values"),
 ];
 
 fn rule_json(r: &RuleInfo) -> Json {
@@ -159,33 +160,43 @@ fn sheet_json(s: &SheetInfo) -> Json {
 /// The lines about what is on a sheet besides its cells.
 fn sheet_extras(s: &SheetInfo, indent: &str, out: &mut String) {
     if !s.merged.is_empty() {
-        out.push_str(&format!("{indent}結合セル: {}\n", s.merged.join(", ")));
+        out.push_str(&ras_i18n::trf!(
+            "{indent}結合セル: {}\n",
+            "{indent}Merged cells: {}\n",
+            s.merged.join(", ")
+        ));
     }
     if let Some(f) = &s.filter {
-        out.push_str(&format!("{indent}フィルター: {f}\n"));
+        out.push_str(&ras_i18n::trf!(
+            "{indent}フィルター: {f}\n",
+            "{indent}Filter: {f}\n"
+        ));
     }
     for t in &s.tables {
-        out.push_str(&format!(
+        out.push_str(&ras_i18n::trf!(
             "{indent}テーブル: {} {}（列: {}{}）\n",
+            "{indent}Table: {} {} (columns: {}{})\n",
             t.name,
             t.range,
             t.columns.join(", "),
             if t.totals_row {
-                "、集計行あり"
+                ras_i18n::tr!("、集計行あり", ", with a totals row")
             } else {
                 ""
             }
         ));
     }
     for v in &s.validations {
-        out.push_str(&format!(
+        out.push_str(&ras_i18n::trf!(
             "{indent}入力規則: {}\n",
+            "{indent}Data validation: {}\n",
             rule_text(v, VALIDATION_KINDS)
         ));
     }
     for c in &s.conditional {
-        out.push_str(&format!(
+        out.push_str(&ras_i18n::trf!(
             "{indent}条件付き書式: {}\n",
+            "{indent}Conditional format: {}\n",
             rule_text(c, CONDITIONAL_KINDS)
         ));
     }
@@ -195,15 +206,19 @@ fn sheet_title(s: &SheetInfo) -> String {
     let mut t = s.name.clone();
     let mut notes = Vec::new();
     if let Some(c) = &s.code_name {
-        notes.push(format!("コード名 {c}"));
+        notes.push(ras_i18n::trf!("コード名 {c}", "code name {c}"));
     }
     match s.visible {
-        0 => notes.push("非表示".into()),
-        2 => notes.push("非表示（VeryHidden）".into()),
+        0 => notes.push(ras_i18n::tr!("非表示", "hidden").into()),
+        2 => notes.push(ras_i18n::tr!("非表示（VeryHidden）", "hidden (VeryHidden)").into()),
         _ => {}
     }
     if !notes.is_empty() {
-        t.push_str(&format!("（{}）", notes.join("、")));
+        t.push_str(&ras_i18n::trf!(
+            "（{}）",
+            " ({})",
+            notes.join(ras_i18n::tr!("、", ", "))
+        ));
     }
     t
 }
@@ -246,19 +261,20 @@ pub fn outline(book: &mut Book, file: &str, opts: &Options) -> Result<String, St
         format!("{file}\n")
     });
     out.push_str(if md {
-        "## シート\n\n"
+        ras_i18n::tr!("## シート\n\n", "## Sheets\n\n")
     } else {
-        "シート:\n"
+        ras_i18n::tr!("シート:\n", "Sheets:\n")
     });
     for (s, regions) in &sheets {
         let used = match s.used_range {
-            Some(r) => format!(
+            Some(r) => ras_i18n::trf!(
                 "使用範囲 {}、値のあるセル {} 個（うち数式 {} 個）",
+                "used range {}, {} cells with values ({} formulas)",
                 r.a1(),
                 s.cell_count,
                 s.formula_count
             ),
-            None => "空".to_string(),
+            None => ras_i18n::tr!("空", "empty").to_string(),
         };
         let (head, indent) = if md {
             (format!("- **{}** {used}\n", sheet_title(s)), "  - ")
@@ -272,7 +288,11 @@ pub fn outline(book: &mut Book, file: &str, opts: &Options) -> Result<String, St
         sheet_extras(s, indent, &mut out);
         for r in regions.iter().take(MAX_REGIONS) {
             let same = if r.count > 1 {
-                format!("（同じ形の数式 {} 個）", r.count)
+                ras_i18n::trf!(
+                    "（同じ形の数式 {} 個）",
+                    " ({} formulas of the same shape)",
+                    r.count
+                )
             } else {
                 String::new()
             };
@@ -281,17 +301,26 @@ pub fn outline(book: &mut Book, file: &str, opts: &Options) -> Result<String, St
             } else {
                 r.formula.clone()
             };
-            out.push_str(&format!("{indent}数式: {} {f}{same}\n", r.range.a1()));
+            out.push_str(&ras_i18n::trf!(
+                "{indent}数式: {} {f}{same}\n",
+                "{indent}Formula: {} {f}{same}\n",
+                r.range.a1()
+            ));
         }
         if regions.len() > MAX_REGIONS {
-            out.push_str(&format!(
+            out.push_str(&ras_i18n::trf!(
                 "{indent}数式: ほか {} 個のまとまり（--sheet で範囲を指定すると見られます）\n",
+                "{indent}Formulas: {} more groups (give a range with --sheet to see them)\n",
                 regions.len() - MAX_REGIONS
             ));
         }
     }
     if !names.is_empty() {
-        out.push_str(if md { "\n## 名前\n\n" } else { "名前:\n" });
+        out.push_str(if md {
+            ras_i18n::tr!("\n## 名前\n\n", "\n## Names\n\n")
+        } else {
+            ras_i18n::tr!("名前:\n", "Names:\n")
+        });
         for (name, s, f) in &names {
             let full = match scope(book, *s) {
                 Some(sheet) => format!("{sheet}!{name}"),
@@ -350,13 +379,18 @@ pub fn sheet(
                 format!("{}\n", serde_json::to_string_pretty(&o).unwrap_or_default())
             }
             Format::Csv => String::new(),
-            _ => format!("{}: 空のシートです\n", sheet_title(&info)),
+            _ => ras_i18n::trf!(
+                "{}: 空のシートです\n",
+                "{}: the sheet is empty\n",
+                sheet_title(&info)
+            ),
         });
     };
     let (r, truncated) = clip(whole, opts);
     let cells = book.cells(si, r)?;
-    let notice = format!(
+    let notice = ras_i18n::trf!(
         "{} 行 × {} 列のうち {} を出力しました。--range で範囲を指定するか、--all を付けると続きを見られます",
+        "Wrote {2} of {0} rows × {1} columns. Give a range with --range, or add --all, to see the rest",
         whole.height(),
         whole.width(),
         r.a1()
@@ -390,7 +424,7 @@ pub fn sheet(
             let mut out = format!("{}  {}\n", sheet_title(&info), r.a1());
             sheet_extras(&info, "", &mut out);
             if truncated {
-                out.push_str(&format!("（{notice}）\n"));
+                out.push_str(&ras_i18n::trf!("（{notice}）\n", "({notice})\n"));
             }
             for c in &cells {
                 let v = literal(book, c);
@@ -399,8 +433,9 @@ pub fn sheet(
                     None => format!("{}\t{v}", c.at.a1()),
                 };
                 if opts.formats && c.number_format != "General" {
-                    line.push_str(&format!(
+                    line.push_str(&ras_i18n::trf!(
                         "\t[{}] 表示 {}",
+                        "\t[{}] shown {}",
                         c.number_format,
                         serde_json::to_string(&c.text).unwrap_or_default()
                     ));
@@ -409,7 +444,10 @@ pub fn sheet(
                 out.push('\n');
             }
             if cells.is_empty() {
-                out.push_str("（値のあるセルはありません）\n");
+                out.push_str(ras_i18n::tr!(
+                    "（値のあるセルはありません）\n",
+                    "(no cells with values)\n"
+                ));
             }
             Ok(out)
         }

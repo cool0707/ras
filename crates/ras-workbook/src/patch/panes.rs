@@ -13,7 +13,10 @@ use super::{Pack, Result, WORKBOOK, sheet_parts};
 pub(super) fn freeze(bytes: &[u8], sheet: &str, at: Option<CellRef>) -> Result<Vec<u8>> {
     let at = at.filter(|a| a.row > 0 || a.col > 0);
     let mut pack = Pack::open(bytes)?;
-    let workbook = pack.text(WORKBOOK)?.ok_or("xl/workbook.xml がありません")?;
+    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
+        "xl/workbook.xml がありません",
+        "xl/workbook.xml is missing"
+    ))?;
     let parts = sheet_parts(&mut pack, &workbook)?;
     let part = parts
         .get(sheet)
@@ -24,12 +27,12 @@ pub(super) fn freeze(bytes: &[u8], sheet: &str, at: Option<CellRef>) -> Result<V
                 .map(|(_, p)| p)
         })
         .and_then(|p| pack.find(p))
-        .ok_or_else(|| format!("シート `{sheet}` がありません"))?;
+        .ok_or_else(|| ras_i18n::trf!("シート `{sheet}` がありません", "No sheet `{sheet}`"))?;
     let doc = pack
         .text(&part)?
-        .ok_or_else(|| format!("{part} を読めません"))?;
+        .ok_or_else(|| ras_i18n::trf!("{part} を読めません", "Cannot read {part}"))?;
     let root = scan::tree(&doc, &["sheetData", "extLst"])
-        .ok_or_else(|| format!("{part} を読み取れません"))?;
+        .ok_or_else(|| ras_i18n::trf!("{part} を読み取れません", "Cannot read {part}"))?;
     let p = scan::prefix(root.name);
     let pane = at.map(|a| pane_xml(p, a)).unwrap_or_default();
     let mut edits = Edits::default();

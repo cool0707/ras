@@ -722,7 +722,12 @@ fn store(
         return Ok(());
     }
     let new = edits.apply(doc);
-    scan::tree(&new, &[]).ok_or_else(|| format!("{part} を書き換えられませんでした"))?;
+    scan::tree(&new, &[]).ok_or_else(|| {
+        ras_i18n::trf!(
+            "{part} を書き換えられませんでした",
+            "Could not rewrite {part}"
+        )
+    })?;
     replace.insert(part.to_string(), new.into_bytes());
     Ok(())
 }
@@ -877,22 +882,26 @@ fn table(doc: &str, s: &Shift, edits: &mut Edits) -> Result<()> {
     };
     let name = root.attr(doc, "displayName").unwrap_or_default();
     let refused = |what: &str| {
-        Err(format!(
-            "テーブル `{name}` の{what}は、ファイルの書き換えでは行えません（Excel でブックを開いて行ってください）"
+        Err(ras_i18n::trf!(
+            "テーブル `{name}` の{what}は、ファイルの書き換えでは行えません（Excel でブックを開いて行ってください）",
+            "Table `{name}`: {what} cannot be done by rewriting the file (open the workbook in Excel to do it)"
         ))
     };
     let Some(new) = moved(old, s.edit) else {
-        return refused("削除");
+        return refused(ras_i18n::tr!("削除", "deletion"));
     };
     if new.width() != old.width() {
-        return refused("列の挿入・削除");
+        return refused(ras_i18n::tr!(
+            "列の挿入・削除",
+            "inserting or deleting columns"
+        ));
     }
     let headers = root.attr(doc, "headerRowCount").is_none_or(|v| v != "0");
     if headers && moved(RangeRef::cell(old.start), s.edit).is_none() {
-        return refused("見出しの行の削除");
+        return refused(ras_i18n::tr!("見出しの行の削除", "deleting the header row"));
     }
     if new.height() < 2 && headers {
-        return refused("すべての行の削除");
+        return refused(ras_i18n::tr!("すべての行の削除", "deleting all rows"));
     }
     if new != old {
         scan::set_attr(doc, root.open.clone(), "ref", &new.a1_plain(), edits);
@@ -942,7 +951,7 @@ pub(super) fn parts(
             let Some(to) = pack.find(&to) else { continue };
             let kind = kind.rsplit('/').next().unwrap_or("").to_string();
             if kind == "pivotTable" && own {
-                return Err("ピボットテーブルのあるシートでのセル・行・列の挿入と削除は、ファイルの書き換えでは行えません（Excel でブックを開いて行ってください）".into());
+                return Err(ras_i18n::tr!("ピボットテーブルのあるシートでのセル・行・列の挿入と削除は、ファイルの書き換えでは行えません（Excel でブックを開いて行ってください）", "Inserting and deleting cells, rows and columns on a sheet with a pivot table cannot be done by rewriting the file (open the workbook in Excel to do it)").into());
             }
             let wanted = match kind.as_str() {
                 "vmlDrawing" | "ctrlProp" => true,
@@ -1024,7 +1033,10 @@ pub(super) fn workbook(
     replace: &mut BTreeMap<String, Vec<u8>>,
     remove: &mut HashSet<String>,
 ) -> Result<()> {
-    let root = scan::tree(doc, &[]).ok_or("xl/workbook.xml を読み取れません")?;
+    let root = scan::tree(doc, &[]).ok_or(ras_i18n::tr!(
+        "xl/workbook.xml を読み取れません",
+        "Cannot read xl/workbook.xml"
+    ))?;
     let p = scan::prefix(root.name);
     let mut edits = Edits::default();
     // The name Excel keeps for the range of each sheet's filter.
