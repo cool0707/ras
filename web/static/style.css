@@ -3,6 +3,7 @@
     --panel: #ffffff;
     --text: #222222;
     --muted: #5f6368;
+    --link: #3c4043;
     --line: #e0e0e0;
     --accent: #e4501a;
     --accent-text: #ffffff;
@@ -23,6 +24,7 @@
         --panel: #1f1f1f;
         --text: #e6e6e6;
         --muted: #a0a0a0;
+        --link: #c8c8c8;
         --line: #363636;
         --accent: #f0743f;
         --accent-text: #1a0c05;
@@ -43,6 +45,7 @@
     --panel: #1f1f1f;
     --text: #e6e6e6;
     --muted: #a0a0a0;
+    --link: #c8c8c8;
     --line: #363636;
     --accent: #f0743f;
     --accent-text: #1a0c05;
@@ -154,20 +157,59 @@ button:disabled {
 .spacer {
     flex: 1;
 }
-.status {
-    color: var(--muted);
-    font-size: 13px;
+#sample {
+    max-width: 220px;
 }
-.status .e {
-    color: var(--error);
-}
-.status .w {
-    color: var(--warning);
+.links {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 14px;
 }
 .link {
-    color: var(--accent);
+    color: var(--link);
     text-decoration: none;
     font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+}
+.icon-link .codicon {
+    font-size: 20px;
+}
+.icon-link:hover {
+    color: var(--text);
+}
+/* The .xlsm downloaded: what a session ends with, on a gradient of orange to red across its two
+   halves (the main button and the arrow of the menu of the rest: sharing). */
+.split {
+    display: inline-flex;
+}
+.split > button:first-child {
+    border-radius: 6px 0 0 6px;
+}
+.split > button:last-child {
+    border-radius: 0 6px 6px 0;
+    border-left-color: rgba(255, 255, 255, 0.45);
+    padding: 4px 6px;
+}
+.split > button.primary:last-child {
+    border-left-color: color-mix(in srgb, var(--accent-text) 40%, transparent);
+}
+.download-split {
+    border-radius: 6px;
+    background: linear-gradient(100deg, #f5871f 0%, #e8541e 55%, #d0302a 100%);
+}
+.download-split:hover {
+    background: linear-gradient(100deg, #e57a14 0%, #d84816 55%, #bb2622 100%);
+}
+button.download {
+    background: transparent;
+    border-color: transparent;
+    color: #ffffff;
+    font-weight: 600;
+    text-shadow: 0 1px 1px rgba(0, 0, 0, 0.15);
 }
 .link:hover {
     text-decoration: underline;
@@ -380,6 +422,11 @@ button:disabled {
     font-size: 16px;
     color: var(--muted);
 }
+.menu-separator {
+    height: 1px;
+    margin: 4px 6px;
+    background: var(--line);
+}
 .menu-label {
     flex: 1;
     text-align: left;
@@ -505,8 +552,17 @@ body.splitting iframe {
     background: var(--error);
     color: #fff;
 }
+.count.w {
+    background: var(--warning);
+    color: #fff;
+}
 .count:empty {
     display: none;
+}
+.compile-time {
+    color: var(--muted);
+    font-size: 12px;
+    white-space: nowrap;
 }
 .subbar {
     display: flex;
@@ -876,10 +932,6 @@ body.splitting iframe {
     }
     .bar {
         padding: 8px 16px;
-    }
-    .status {
-        order: 10;
-        width: 100%;
     }
 }
 /* The playground's own icons (src/icons.ts): SVGs drawn like the codicons around them. */

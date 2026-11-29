@@ -20,6 +20,7 @@ import { isShapeMacro, macrosOf, moduleName, newMacroName, shapeHandlerText, sha
 import "@vscode/codicons/dist/codicon.css";
 import { codeBehindPath, type DesignerHooks, FormDesigner, openHandler } from "./designer";
 import { Explorer } from "./explorer";
+import { closeMenu, showMenu, type MenuItem } from "./menu";
 import { FormPanels } from "./forms";
 import { type Ask, type Item, rasCompletions } from "./complete";
 import { type Asks, type HoverInfo, rasHints, type SignatureInfo } from "./hover";
@@ -632,6 +633,76 @@ function formatActive() {
     if (out !== f.text) editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: out } });
 }
 
+/** The project's URL (without the book) copied, for 共有. */
+async function shareProject() {
+    const url = await shareUrl();
+    history.replaceState(null, "", url);
+    try {
+        await navigator.clipboard.writeText(url);
+        toast("このプロジェクトを開く URL をコピーしました（ブックは含みません）");
+    } catch {
+        toast("アドレスバーの URL でこのプロジェクトを開けます（ブックは含みません）");
+    }
+}
+
+/** The arrow of a split button: the menu of `items` under the button, closed by the arrow again. */
+function splitMenu(arrow: HTMLElement, items: () => (MenuItem | "-")[]) {
+    // (The press on the arrow not taken as a click outside the menu: the click closes it.)
+    arrow.addEventListener("pointerdown", (e) => e.stopPropagation());
+    arrow.onclick = () => {
+        if (arrow.getAttribute("aria-expanded") === "true") return closeMenu();
+        const r = arrow.parentElement!.getBoundingClientRect();
+        arrow.setAttribute("aria-expanded", "true");
+        showMenu(r.left, r.bottom + 4, items(), { escaped: () => arrow.focus(), closed: () => arrow.setAttribute("aria-expanded", "false") });
+    };
+}
+
+const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+
+/** The editor's context menu (in place of the browser's): the clipboard, select all and 整形. */
+function editorMenu(e: MouseEvent) {
+    e.preventDefault();
+    // Right-click outside the selection: the cursor put there first, as VS Code does.
+    const at = editor.posAtCoords({ x: e.clientX, y: e.clientY });
+    const sel = editor.state.selection.main;
+    if (at !== null && (at < sel.from || at > sel.to)) editor.dispatch({ selection: { anchor: at } });
+    const selected = () => editor.state.sliceDoc(editor.state.selection.main.from, editor.state.selection.main.to);
+    const readOnly = editor.state.readOnly;
+    const copy = async (cut: boolean) => {
+        try {
+            await navigator.clipboard.writeText(selected());
+            if (cut) editor.dispatch(editor.state.replaceSelection(""));
+        } catch {
+            toast(`コピーできません（${MOD}${cut ? "X" : "C"} を使ってください）`);
+        }
+        editor.focus();
+    };
+    const items: (MenuItem | "-")[] = [
+        { label: "切り取り", icon: "screen-cut", key: `${MOD}X`, disabled: sel.empty || readOnly, run: () => void copy(true) },
+        { label: "コピー", icon: "copy", key: `${MOD}C`, disabled: sel.empty, run: () => void copy(false) },
+        {
+            label: "貼り付け",
+            icon: "clippy",
+            key: `${MOD}V`,
+            disabled: readOnly,
+            run: async () => {
+                try {
+                    const text = await navigator.clipboard.readText();
+                    editor.dispatch(editor.state.replaceSelection(text));
+                } catch {
+                    toast(`貼り付けられません（${MOD}V を使ってください）`);
+                }
+                editor.focus();
+            },
+        },
+        "-",
+        { label: "すべて選択", icon: "selection", key: `${MOD}A`, run: () => (editor.dispatch({ selection: { anchor: 0, head: editor.state.doc.length } }), editor.focus()) },
+        "-",
+        { label: "ドキュメントの整形", icon: "list-flat", key: "Shift+Alt+F", disabled: !active.endsWith(".ras") || readOnly, run: () => (formatActive(), editor.focus()) },
+    ];
+    showMenu(e.clientX, e.clientY, items, { escaped: () => editor.focus() });
+}
+
 // ---------------------------------------------------------------------------- compiling
 
 let compileTimer = 0;
@@ -707,18 +778,12 @@ function runCompile() {
     }
     const errors = compiled.diagnostics.filter((d) => d.severity === "error").length;
     const warnings = compiled.diagnostics.filter((d) => d.severity === "warning").length;
-    const status = $("status");
-    status.innerHTML = "";
-    const e = document.createElement("span");
-    e.className = errors ? "e" : "";
-    e.textContent = `エラー ${errors}`;
-    const w = document.createElement("span");
-    w.className = warnings ? "w" : "";
-    w.textContent = `警告 ${warnings}`;
-    status.append(`コンパイル ${ms.toFixed(0)} ms · `, e, " · ", w);
+    // The time of the compile with the VBA made, the numbers of errors and warnings on the 問題 tab.
+    $("compile-time").textContent = `コンパイル ${ms.toFixed(0)} ms`;
     const count = $("problem-count");
     count.textContent = compiled.diagnostics.length ? String(compiled.diagnostics.length) : "";
-    count.className = `count${errors ? " e" : ""}`;
+    count.className = `count${errors ? " e" : warnings ? " w" : ""}`;
+    count.parentElement!.title = `エラー ${errors} · 警告 ${warnings}`;
     applyDiagnostics();
     renderVba();
     renderProblems();
@@ -813,6 +878,13 @@ function renderProblems() {
     }
 }
 
+function canRun(): boolean {
+    return running === null && !!compiled?.js && !!compiled.entries?.length;
+}
+function canTest(): boolean {
+    return running === null && !!compiled?.js && !!compiled.tests;
+}
+
 function renderEntries() {
     const select = $<HTMLSelectElement>("entry");
     const prev = select.value;
@@ -827,8 +899,8 @@ function renderEntries() {
     if (entries.includes(prev)) select.value = prev;
     const blocked = !compiled || !compiled.js;
     select.disabled = blocked || !entries.length;
-    $<HTMLButtonElement>("run").disabled = running !== null || blocked || !entries.length;
-    $<HTMLButtonElement>("test").disabled = running !== null || blocked || !compiled?.tests;
+    $<HTMLButtonElement>("run").disabled = !canRun();
+    $<HTMLButtonElement>("run-more").disabled = !canRun() && !canTest();
 }
 
 // ---------------------------------------------------------------------------- running
@@ -1957,6 +2029,11 @@ function projectOpened() {
     showTab("vba");
 }
 
+/** The value of the sample list's item that reads a book in instead of opening a sample. */
+const BOOK_FILE = "\0book-file";
+/** The value of the item that makes a new project. */
+const NEW_ITEM = "\0new";
+
 async function main() {
     void isolate();
     setUpSplitter();
@@ -1967,33 +2044,49 @@ async function main() {
     $("editor").innerHTML = "";
 
     const sample = $<HTMLSelectElement>("sample");
-    const blank = el("option", undefined, "サンプルを開く…");
+    // The list of where the project comes from: new, a sample, a book read in (rare: at the end).
+    const blank = el("option", undefined, "新規・サンプル…");
     blank.value = "";
-    sample.append(blank);
+    const fresh = el("option", undefined, "新しいプロジェクト");
+    fresh.value = NEW_ITEM;
+    fresh.title = "新しいプロジェクト（src/main.ras と空のブック）を作る";
+    const separator = () => Object.assign(el("option", undefined, "──────────"), { disabled: true });
+    sample.append(blank, fresh, separator());
     for (const s of samples) {
         const o = el("option", undefined, s.title);
         o.value = s.id;
         sample.append(o);
     }
+    const read = el("option", undefined, "ブック（.xlsx / .xlsm）を読み込む…");
+    read.value = BOOK_FILE;
+    read.title = ".xlsx / .xlsm を読み込んで、プログラムが動くブックにする";
+    sample.append(separator(), read);
     workbook = newWorkbook();
     if (!(await fromHash()) && !restore()) loadSample(samples[0].id);
     if (!files.some((f) => f.path === active)) active = files[0].path;
     sample.value = sampleId;
     sample.onchange = () => {
         if (!sample.value) return;
+        if (sample.value === BOOK_FILE) {
+            sample.value = sampleId;
+            $<HTMLInputElement>("book-file").click();
+            return;
+        }
+        if (sample.value === NEW_ITEM) {
+            sample.value = sampleId;
+            if (!confirm("新しいプロジェクトを作ると、いまのファイルとブックは置き換わります。作りますか？")) return;
+            newProject();
+            sample.value = "";
+            projectOpened();
+            toast("新しいプロジェクトを作りました（src/main.ras と空のブック Playground.xlsx）");
+            return;
+        }
         if (!confirm("サンプルを開くと、いまのファイルは置き換わります。開きますか？")) {
             sample.value = sampleId;
             return;
         }
         loadSample(sample.value);
         projectOpened();
-    };
-    $("new").onclick = () => {
-        if (!confirm("新しいプロジェクトを作ると、いまのファイルとブックは置き換わります。作りますか？")) return;
-        newProject();
-        sample.value = "";
-        projectOpened();
-        toast("新しいプロジェクトを作りました（src/main.ras と空のブック Playground.xlsx）");
     };
 
     editor = new EditorView({ parent: $("editor") });
@@ -2077,19 +2170,12 @@ async function main() {
         else download(f.fileName, encodeVba(f.file, codepage), "text/plain");
     };
     $("run").onclick = () => run("run");
-    $("test").onclick = () => run("test");
+    splitMenu($("run-more"), () => [
+        { label: "実行", icon: "play", key: `${MOD}Enter`, disabled: !canRun(), run: () => void run("run") },
+        { label: "テストを実行", icon: "beaker", disabled: !canTest(), run: () => void run("test") },
+    ]);
     $("stop").onclick = stopRun;
-    $("format").onclick = formatActive;
-    $("share").onclick = async () => {
-        const url = await shareUrl();
-        history.replaceState(null, "", url);
-        try {
-            await navigator.clipboard.writeText(url);
-            toast("このプロジェクトを開く URL をコピーしました（ブックは含みません）");
-        } catch {
-            toast("アドレスバーの URL でこのプロジェクトを開けます（ブックは含みません）");
-        }
-    };
+    editor.dom.addEventListener("contextmenu", editorMenu);
     $<HTMLInputElement>("book-file").onchange = (e) => {
         const input = e.target as HTMLInputElement;
         const f = input.files && input.files[0];
@@ -2109,6 +2195,10 @@ async function main() {
         if (m && typeof m === "object") bookMessage(m, frame);
     });
     $("book-download").onclick = () => packWorkbook(lastRun && !showBefore ? lastRun.after : workbook);
+    splitMenu($("book-download-more"), () => [
+        { label: ".xlsm でダウンロード", icon: "download-gift", run: () => $("book-download").click() },
+        { label: "共有用の URL をコピー", icon: "link", run: () => void shareProject() },
+    ]);
     document.addEventListener("keydown", (e) => {
         // Ctrl+B: the explorer shown or hidden, as the side bar of VS Code.
         if (e.key.toLowerCase() === "b" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
