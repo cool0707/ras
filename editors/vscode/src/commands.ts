@@ -285,7 +285,7 @@ async function pickMacro(server: RasServer): Promise<string | undefined> {
 		void vscode.window.showInformationMessage("実行できるマクロがありません。");
 		return undefined;
 	}
-	return vscode.window.showQuickPick(macros, { title: "RAS: マクロを実行", placeHolder: "実行するマクロを選択してください" });
+	return vscode.window.showQuickPick(macros, { title: "RAS: マクロを実行", placeHolder: "実行するマクロを選んでください" });
 }
 
 /** The RAS editor a command applies to: the one a menu was invoked on, else the active one. */

@@ -476,7 +476,7 @@ class RunSession {
 	private async spawn(context: vscode.ExtensionContext): Promise<void> {
 		const { runtime, env, book } = standInRun(context);
 		if (book === undefined) {
-			throw new Error("Excel の代わりにブックを読み書きするアドオン（ras_book.node）が見つからないため、実行モードにできません。設定 ras.debug.bookAddon で場所を指定できます。");
+			throw new Error("RAS 上で実行するときにブックを読み書きするためのファイルが見つからないため、実行モードにできません。設定 ras.debug.bookAddon で場所を指定できます。");
 		}
 		const debugDir = path.join(this.root, "build", "debug");
 		let forms: string[] = [];
@@ -912,7 +912,7 @@ async function openControlEvent(sheetFile: string, m: ObjectEvent): Promise<void
 		const items = [...events]
 			.sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
 			.map((e) => ({ label: e.name, description: `(${rasParams(e.signature)})`, detail: findHandler(text, m.object, e.name) ? "ハンドラーがあります" : undefined, event: e }));
-		const picked = await vscode.window.showQuickPick(items, { placeHolder: `${m.object} の開くイベントを選んでください` });
+		const picked = await vscode.window.showQuickPick(items, { placeHolder: `${m.object} のハンドラーを開くイベントを選んでください` });
 		event = picked?.event;
 	}
 	if (event === undefined) {
@@ -1116,7 +1116,7 @@ async function pickWorkbook(): Promise<string | undefined> {
 	files.sort((a, b) => time(b) - time(a));
 	const picked = await vscode.window.showQuickPick(
 		files.map((f) => ({ label: path.basename(f), description: vscode.workspace.asRelativePath(path.dirname(f)), file: f })),
-		{ placeHolder: "表示するブックを選択" },
+		{ placeHolder: "表示するブックを選んでください" },
 	);
 	return picked?.file;
 }

@@ -492,7 +492,7 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 		if (!descendants) return;
 		const names = ids.map((id) => document.controls.find((c) => c.id === id)?.name ?? id).join(", ");
 		const action = "削除";
-		const answer = await vscode.window.showWarningMessage(`「${names}」とその中の ${descendants} 個のコントロールを削除しますか?`, { modal: true }, action);
+		const answer = await vscode.window.showWarningMessage(`「${names}」とその中の ${descendants} 個のコントロールを削除しますか？`, { modal: true }, action);
 		return answer === action ? undefined : { code: "editCancelled", message: "削除を取り消しました。" };
 	}
 
@@ -507,7 +507,7 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 			const items = [...events]
 				.sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
 				.map((e) => ({ label: e.name, description: `(${rasParams(e.signature)})`, event: e }));
-			const picked = await vscode.window.showQuickPick(items, { placeHolder: "開くイベントを選んでください" });
+			const picked = await vscode.window.showQuickPick(items, { placeHolder: "ハンドラーを開くイベントを選んでください" });
 			event = picked?.event;
 		}
 		if (!event) return;

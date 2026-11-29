@@ -206,13 +206,13 @@ class RasDebugConfigurationProvider implements vscode.DebugConfigurationProvider
 		if (process.platform === "win32" && mode !== "standIn" && addon === undefined && !config.mockHost) {
 			void vscode.window.showWarningMessage(
 				book === undefined
-					? "RAS: Excel に接続するためのアドオン（ras_com.node）が見つかりません。Excel を操作する箇所でエラーになります。設定 ras.debug.comAddon で場所を指定できます。"
-					: "RAS: Excel に接続するためのアドオン（ras_com.node）が見つからないため、Excel を使わずにブックの代役（ras_book.node）で実行します。設定 ras.debug.comAddon で場所を指定できます。",
+					? "RAS: Excel に接続するためのファイルが見つかりません。Excel を操作する箇所でエラーになります。設定 ras.debug.comAddon で場所を指定できます。"
+					: "RAS: Excel に接続するためのファイルが見つからないため、Excel を使わずに RAS 上で実行します。設定 ras.debug.comAddon で場所を指定できます。",
 			);
 		}
 		if (addon === undefined && book === undefined && mode !== "excel" && !config.mockHost) {
 			void vscode.window.showWarningMessage(
-				"RAS: Excel の代わりにブックを読み書きするアドオン（ras_book.node）が見つかりません。Excel を操作する箇所でエラーになります。設定 ras.debug.bookAddon で場所を指定できます。",
+				"RAS: RAS 上で実行するときにブックを読み書きするためのファイルが見つかりません。Excel を操作する箇所でエラーになります。設定 ras.debug.bookAddon で場所を指定できます。",
 			);
 		}
 		const env: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
