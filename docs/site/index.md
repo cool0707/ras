@@ -6,8 +6,8 @@ description: TypeScript に似た構文で書き、VBA に変換して Excel で
 <div class="hero">
 <div class="hero-text">
 <div class="badges"><span class="badge strong">TypeScript ライクな構文</span><span class="badge">VBA（.bas / .cls）へ変換</span><span class="badge">Excel なしで実行・テスト</span></div>
-<h1 class="hero-title">Excel のマクロを、<br>TypeScript のように書く。</h1>
-<p class="lead">RAS は、TypeScript に似た構文から VBA へ変換する言語です。型チェック・補完・テスト・Excel なしの実行で、壊れにくいマクロを作れます。生成した VBA は速く、読めるコードです。</p>
+<h1 class="hero-title">Excel VBAのための、<br>もうひとつの言語。</h1>
+<p class="lead">RASは、TypeScriptライクな構文で開発し、Excel VBAコードにコンパイルするスクリプト言語です。</p>
 <div class="cta"><a class="button primary" href="/playground/">ブラウザで試す</a><a class="button" href="guide/first-steps.md">はじめての RAS</a><a class="button" href="guide/cheatsheet.md">早見表</a></div>
 </div>
 <img class="hero-logo" src="../../editors/vscode/images/icon.png" alt="">
