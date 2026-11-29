@@ -1727,7 +1727,7 @@ impl Collector {
                     m,
                     imp.source_span,
                     "E0120",
-                    format!("`vba:{rest}`（非管理 VBA モジュールの参照）にはまだ対応していません"),
+                    format!("`vba:{rest}`（RAS で管理していない VBA モジュールの参照）にはまだ対応していません"),
                 );
                 continue;
             } else {

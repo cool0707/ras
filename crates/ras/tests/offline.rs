@@ -1359,7 +1359,7 @@ fn check_warns_about_what_the_stand_in_lacks() {
     .unwrap();
     let (_, _, err) = ras(&dir, &["check"]);
     assert!(
-        err.contains("warning[W0510]: `addComment` は RAS 上の実行では `Range` にありません"),
+        err.contains("warning[W0510]: `addComment` は Excel 互換レイヤーの `Range` にありません"),
         "{err}"
     );
     let _ = std::fs::remove_dir_all(&dir);

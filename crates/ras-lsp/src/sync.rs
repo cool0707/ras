@@ -29,7 +29,7 @@ pub enum Job {
     Open { id: RequestId },
     /// "マクロを実行".
     Run { id: RequestId, name: String },
-    /// "Excelで実行" of a user form.
+    /// "Excel で実行" of a user form.
     ShowForm { id: RequestId, name: String },
     /// "シートを追加" / "複製" / "削除" / "名前を変更" (spec §14.16); `None`: the list of the sheets.
     Sheet {

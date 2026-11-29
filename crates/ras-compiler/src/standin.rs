@@ -113,14 +113,14 @@ impl Walker<'_> {
         let Some(m) = table().get(class) else { return };
         let lower = host.to_lowercase();
         if class == "Application" && lower == "run" {
-            return self.warn(span, "W0511", format!("`{shown}`（手書き VBA の実行）は Excel が必要です。ブックの代役では実行時エラー 445 になります（テストでは `mockRun`、`ras run` では `--replace-run` で置き換えられます）"));
+            return self.warn(span, "W0511", format!("`{shown}`（手書き VBA の実行）には Excel が必要です（RAS 上の実行では実行時エラー 445 になります）。テストでは `mockRun`、`ras run` では `--replace-run` で置き換えられます"));
         }
         if m.excel.contains(&lower) {
             return self.warn(
                 span,
                 "W0511",
                 format!(
-                    "`{shown}` は Excel が必要です。ブックの代役では実行時エラー 445 になります"
+                    "`{shown}` には Excel が必要です（RAS 上の実行では実行時エラー 445 になります）"
                 ),
             );
         }
@@ -128,11 +128,11 @@ impl Walker<'_> {
             && !(class == "Application" && self.functions.contains(&lower))
         {
             let what = if class == "VBA" {
-                "デバッグ実行のランタイムにありません（実行時エラー 445 になります）".to_string()
+                "RAS 上の実行では使えません（実行時エラー 445 になります）".to_string()
             } else {
-                format!("ブックの代役の `{class}` にありません（実行時エラー 438 になります）")
+                format!("Excel 互換レイヤーの `{class}` にありません（RAS 上の実行では実行時エラー 438 になります）")
             };
-            self.warn(span, "W0510", format!("`{shown}` は{what}"));
+            self.warn(span, "W0510", format!("`{shown}` は {what}"));
         }
     }
 
@@ -152,7 +152,7 @@ impl Walker<'_> {
                 _ if prog.modules[d.module].kind == ModuleKind::TypeDef
                     && !prog.modules[d.module].rel_path.starts_with("<stdlib>/") =>
                 {
-                    self.warn(span, "W0511", format!("`{}`（手書き VBA）は Excel が必要です。ブックの代役では実行時エラー 445 になります（テストでは `mockRun`、`ras run` では `--replace-run` で置き換えられます）", d.name));
+                    self.warn(span, "W0511", format!("`{}`（手書き VBA）には Excel が必要です（RAS 上の実行では実行時エラー 445 になります）。テストでは `mockRun`、`ras run` では `--replace-run` で置き換えられます", d.name));
                 }
                 _ => {}
             },
@@ -208,7 +208,7 @@ impl<'a> Visit<'a> for Walker<'_> {
                     (is_create, args.first().map(|a| &a.peel().kind))
                 {
                     if !CREATABLE.contains(&id.trim().to_lowercase().as_str()) {
-                        self.warn(callee.span, "W0512", format!("`createObject(\"{id}\")` は COM を使わない実行では作成できません（実行時エラー 429。テストでは `mockCreateObject`、`ras run` では `--replace-object` で置き換えられます）"));
+                        self.warn(callee.span, "W0512", format!("`createObject(\"{id}\")` は RAS 上の実行では作成できません（実行時エラー 429 になります）。テストでは `mockCreateObject`、`ras run` では `--replace-object` で置き換えられます"));
                     }
                 }
             }
@@ -221,7 +221,7 @@ impl<'a> Visit<'a> for Walker<'_> {
                         if !CREATABLE.contains(&id.to_lowercase().as_str())
                             && id != "VBA.Collection"
                         {
-                            self.warn(e.span, "W0512", format!("`new {id}()` は COM を使わない実行では作成できません（実行時エラー 429。テストでは `mockCreateObject`、`ras run` では `--replace-object` で置き換えられます）"));
+                            self.warn(e.span, "W0512", format!("`new {id}()` は RAS 上の実行では作成できません（実行時エラー 429 になります）。テストでは `mockCreateObject`、`ras run` では `--replace-object` で置き換えられます"));
                         }
                     }
                 }

@@ -336,7 +336,7 @@ impl Config {
         }
         if cfg.target.host != "excel" {
             return Err(format!(
-                "target.host = \"{}\" には対応していません（現状 \"excel\" のみ）",
+                "target.host = \"{}\" には対応していません（\"excel\" のみ）",
                 cfg.target.host
             ));
         }
