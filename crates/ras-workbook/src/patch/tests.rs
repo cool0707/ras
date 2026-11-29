@@ -3111,6 +3111,19 @@ fn activex_controls_put_on_a_sheet() {
         assert_eq!(st.write(), *bin, "{key}");
         assert_eq!(st.string("Caption").as_deref(), caption, "{key}");
         assert_eq!(st.size(), Some((2540, 847)), "{key}");
+        // Its colors as Excel puts it on a sheet (a check box, an option button and a label
+        // in the window's, not a user form's button face), stored or the record's defaults.
+        let record = if class == "MorphData" {
+            (0x8000_0008u32, 0x8000_0005u32)
+        } else {
+            (0x8000_0012, 0x8000_000F)
+        };
+        let color = |name: &str, default: u32| st.number(name).map_or(default, |v| v as u32);
+        assert_eq!(
+            (color("ForeColor", record.0), color("BackColor", record.1)),
+            crate::activex::default_colors(forms),
+            "{key}"
+        );
         let mut ax = umya_spreadsheet::drawingml::controls::ActiveX {
             class,
             ..Default::default()

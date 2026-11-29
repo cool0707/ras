@@ -31,6 +31,7 @@ import { versioned } from "./versioned";
 import { showTestLenses, testLenses } from "./testLens";
 import { rasIcons } from "./icons";
 import { moduleFileNameError, newModuleSource, vbaModuleName } from "../../editors/vscode/src/moduleNames";
+import { fallbackNewFont } from "../../editors/vscode/src/userForm/toolbox";
 
 interface ProjectFile {
     path: string;
@@ -1492,9 +1493,21 @@ function sheetMessage(m: SheetMessage, frame: Window) {
     if (file) removeFile(file);
 }
 
+/**
+ * The edits with the font of the ActiveX controls they put on the sheet: the one the form
+ * designer makes controls with (Yu Gothic UI 10pt), as the VS Code extension puts them with the
+ * system UI font at 10pt (not MS UI Gothic 9pt).
+ */
+function withActiveXFont(ops: unknown): unknown {
+    const puts = (o: unknown): o is Record<string, unknown> =>
+        typeof o === "object" && o !== null && (o as { op?: unknown }).op === "activeX" && (o as { font?: unknown }).font === undefined;
+    if (!Array.isArray(ops)) return puts(ops) ? { ...ops, font: { ...fallbackNewFont } } : ops;
+    return ops.map((o) => (puts(o) ? { ...o, font: { ...fallbackNewFont } } : o));
+}
+
 /** Applies edits to the workbook before the run, as a step to undo. */
 function editWorkbook(ops: unknown) {
-    const bytes = editBook(workbook.bytes, JSON.stringify(ops));
+    const bytes = editBook(workbook.bytes, JSON.stringify(withActiveXFont(ops)));
     if (!sameBytes(bytes, workbook.bytes)) {
         bookHistory.undo.push(workbook.bytes);
         if (bookHistory.undo.length > 50) bookHistory.undo.shift();
