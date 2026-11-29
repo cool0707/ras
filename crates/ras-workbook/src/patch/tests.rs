@@ -3131,9 +3131,10 @@ fn activex_controls_put_on_a_sheet() {
         umya_spreadsheet::drawingml::controls::read_activex_stream(&mut ax, &bin[16..]);
         assert_eq!(ax.caption.as_deref(), caption, "{key}");
         if matches!(class, "CommandButton" | "Label" | "MorphData") {
+            // (The test workbook's default font is Calibri: English Office's fresh font.)
             assert_eq!(
                 (ax.font.as_deref(), ax.size),
-                (Some("MS UI Gothic"), Some(9.0)),
+                (Some("Tahoma"), Some(8.0)),
                 "{key}"
             );
         }
@@ -4615,9 +4616,10 @@ fn new_controls_get_the_font_given() {
     let st = Stream::read("CommandButton", &parts(&out)["xl/activeX/activeX1.bin"]).unwrap();
     let font = st.font().unwrap();
     assert_eq!(font.string("FontName").as_deref(), Some("Yu Gothic UI"));
+    // (The character set not given: the workbook's language's, ANSI in this Calibri workbook.)
     assert_eq!(
         (font.number("FontHeight"), font.number("FontCharSet")),
-        (Some(200), Some(128))
+        (Some(200), Some(0))
     );
     // (A spin button has no font: it is made as before.)
     edit(
@@ -4717,4 +4719,98 @@ fn characters_of_a_cell_get_formats_of_their_own() {
         r#"<r><rPr><b/></rPr><t xml:space="preserve">1</t></r><r><t xml:space="preserve">2</t></r>"#
     ));
     assert!(parse_ops(&json!({ "op": "set", "sheet": "Data", "range": "A1", "text": "a", "runs": [{ "t": "a", "f": { "color": "red" } }] }), None).unwrap_err().contains("color"));
+}
+
+/// `BOOK` as Japanese Excel makes it: its default font 游ゴシック (Shift_JIS).
+fn japanese_book_bytes() -> Vec<u8> {
+    use std::io::Write as _;
+    let styles = part(BOOK, "xl/styles.xml").replacen(
+        "<name val=\"Calibri\"/><family val=\"2\"/>",
+        "<name val=\"游ゴシック\"/><family val=\"2\"/><charset val=\"128\"/>",
+        1,
+    );
+    let mut all = parts(BOOK);
+    all.insert("xl/styles.xml".into(), styles.into_bytes());
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in all {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&data).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn the_language_of_a_workbook_is_its_default_font() {
+    assert!(!japanese_book(BOOK));
+    assert!(japanese_book(&japanese_book_bytes()));
+    let styles = |font: &str| {
+        format!(
+            "<styleSheet><fonts count=\"1\"><font><sz val=\"11\"/>{font}</font></fonts></styleSheet>"
+        )
+    };
+    for (font, ja) in [
+        ("<name val=\"游ゴシック\"/><family val=\"2\"/>", true),
+        ("<name val=\"ＭＳ Ｐゴシック\"/>", true),
+        ("<name val=\"Yu Gothic\"/>", true),
+        ("<name val=\"Meiryo UI\"/>", true),
+        ("<name val=\"Arial\"/><charset val=\"128\"/>", true),
+        ("<name val=\"Aptos Narrow\"/>", false),
+        ("<name val=\"맑은 고딕\"/><charset val=\"129\"/>", false),
+        ("<name val=\"等线\"/><charset val=\"134\"/>", false),
+    ] {
+        assert_eq!(japanese_default_font(&styles(font)), ja, "{font}");
+    }
+    assert!(!japanese_default_font("<styleSheet/>"));
+}
+
+#[test]
+fn new_controls_and_notes_get_the_fonts_of_the_workbooks_language() {
+    use crate::activex::Stream;
+    let ja = japanese_book_bytes();
+    let on = |bytes: &[u8], json: &str| apply(bytes, &ops(json)).unwrap();
+    let font_of = |out: &[u8]| {
+        let st = Stream::read("CommandButton", &parts(out)["xl/activeX/activeX1.bin"]).unwrap();
+        let f = st.font().unwrap();
+        (
+            f.string("FontName"),
+            f.number("FontHeight"),
+            f.number("FontCharSet"),
+        )
+    };
+    let button = r#"{"op":"activeX","at":"H18"}"#;
+    assert_eq!(
+        font_of(&on(&ja, button)),
+        (Some("MS UI Gothic".into()), Some(180), Some(128))
+    );
+    assert_eq!(
+        font_of(&on(BOOK, button)),
+        (Some("Tahoma".into()), Some(160), Some(0))
+    );
+    // A form control's text.
+    let vml = |out: &[u8]| {
+        parts(out)
+            .iter()
+            .filter(|(n, _)| n.ends_with(".vml"))
+            .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
+            .collect::<String>()
+    };
+    let check = r#"{"op":"control","control":"checkBox","at":"B20"}"#;
+    assert!(vml(&on(&ja, check)).contains("<font face=\"ＭＳ Ｐゴシック\" size=\"220\""));
+    assert!(vml(&on(BOOK, check)).contains("<font face=\"Calibri\" size=\"220\""));
+    // A note.
+    let note = r#"{"op":"note","at":"A1","text":"x"}"#;
+    let comments = |out: &[u8]| {
+        parts(out)
+            .iter()
+            .filter(|(n, _)| n.contains("comments"))
+            .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
+            .collect::<String>()
+    };
+    assert!(comments(&on(&ja, note)).contains("<rFont val=\"MS P ゴシック\"/>"));
+    let en = comments(&on(BOOK, note));
+    assert!(
+        en.contains("<rFont val=\"Tahoma\"/>") && !en.contains("ゴシック"),
+        "{en}"
+    );
 }

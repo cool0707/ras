@@ -239,7 +239,8 @@ pub enum Op {
         place: Place,
         name: Option<String>,
         text: Option<String>,
-        /// Its font (None: MS UI Gothic 9pt, as the VBA editor makes a control).
+        /// Its font (None: MS UI Gothic 9pt, as the VBA editor makes a control; Tahoma 8pt in a
+        /// workbook that is not Japanese, [`japanese_book`]).
         font: Option<NewFont>,
     },
     /// The sheets changed from their tabs: one added, copied, removed or renamed (and its file
@@ -351,7 +352,8 @@ pub struct FormControl {
     pub page: Option<i64>,
     /// A scroll bar across.
     pub horizontal: bool,
-    /// The font of its text (None: ＭＳ Ｐゴシック 11pt).
+    /// The font of its text (None: ＭＳ Ｐゴシック 11pt; Calibri 11pt in a workbook that is not
+    /// Japanese, [`japanese_book`]).
     pub font: Option<NewFont>,
 }
 
@@ -1873,8 +1875,93 @@ fn cond_rule_of(o: &Json) -> Result<CondRule> {
     Ok(rule)
 }
 
-/// The workbook file `bytes` (.xlsx / .xlsm) with `ops` made, in order.
+thread_local! {
+    /// Whether the workbook being edited was made by Japanese Excel ([`japanese_book`]): the
+    /// default fonts of what an edit adds (controls, notes) follow it.
+    static JAPANESE_BOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Whether the workbook `apply` is editing is a Japanese one (true outside `apply`).
+pub(crate) fn editing_japanese_book() -> bool {
+    JAPANESE_BOOK.with(|j| j.get())
+}
+
+/// Whether the workbook was made by Japanese Excel, judged by its default font (the first font
+/// of its styles, which Excel takes from the language it is installed in): a Japanese face
+/// (游ゴシック, ＭＳ Ｐゴシック, メイリオ, … or their English names) or the Japanese character set
+/// (128). A workbook without styles, or with a font of another language (Calibri, Aptos,
+/// 맑은 고딕, 等线), is not.
+pub fn japanese_book(bytes: &[u8]) -> bool {
+    let Ok(mut pack) = Pack::open(bytes) else {
+        return false;
+    };
+    let Some(part) = pack.find("xl/styles.xml") else {
+        return false;
+    };
+    let Ok(Some(doc)) = pack.text(&part) else {
+        return false;
+    };
+    japanese_default_font(&doc)
+}
+
+/// [`japanese_book`] of the text of `xl/styles.xml`.
+fn japanese_default_font(styles: &str) -> bool {
+    let Some(fonts) = styles.find("<fonts").map(|i| &styles[i..]) else {
+        return false;
+    };
+    let Some(font) = fonts.find("<font").and_then(|i| {
+        // `<fonts …>` itself also starts with `<font`: the first element after it.
+        let rest = &fonts[i + 6..];
+        rest.find("<font").map(|j| &rest[j..])
+    }) else {
+        return false;
+    };
+    let font = &font[..font.find("</font>").unwrap_or(font.len())];
+    let attr = |tag: &str| {
+        let at = font.find(&format!("<{tag} "))?;
+        let rest = &font[at..];
+        let v = rest.find("val=\"")? + 5;
+        let end = rest[v..].find('"')? + v;
+        Some(rest[v..end].to_string())
+    };
+    if attr("charset").as_deref() == Some("128") {
+        return true;
+    }
+    let Some(name) = attr("name") else {
+        return false;
+    };
+    let lower = name.to_lowercase();
+    let kana = name
+        .chars()
+        .any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{ff01}'..='\u{ff5e}'));
+    kana || name.contains('游')
+        || [
+            "yu gothic",
+            "yu mincho",
+            "meiryo",
+            "ms gothic",
+            "ms pgothic",
+            "ms mincho",
+            "ms pmincho",
+            "ms ui gothic",
+            "biz ud",
+            "hiragino",
+        ]
+        .iter()
+        .any(|f| lower.starts_with(f))
+}
+
+/// The workbook file `bytes` (.xlsx / .xlsm) with `ops` made, in order. The default fonts of
+/// the controls and notes it adds are those of the workbook's language ([`japanese_book`]).
 pub fn apply(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
+    let japanese = japanese_book(bytes);
+    let before = JAPANESE_BOOK.with(|j| j.replace(japanese));
+    let out = apply_ops(bytes, ops);
+    JAPANESE_BOOK.with(|j| j.set(before));
+    out
+}
+
+fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
     let mut bytes = bytes.to_vec();
     // Edits that move no cells are made together; one that does (an insertion, a deletion) on
     // its own: where the cells of the file go is then one plain mapping.

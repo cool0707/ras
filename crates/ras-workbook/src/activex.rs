@@ -204,7 +204,18 @@ fn clsid_bytes(clsid: &str) -> Option<[u8; 16]> {
 
 /// The font the VBA editor (in Japanese) stores in every control it makes, as `ras-form`
 /// writes a new control's: MS UI Gothic 9pt (in twips), `SHIFTJIS_CHARSET`, `VARIABLE_PITCH`.
-const FRESH_FONT: (&str, i64, i64, i64) = ("MS UI Gothic", 180, 128, 2);
+const FRESH_FONT_JA: (&str, i64, i64, i64) = ("MS UI Gothic", 180, 128, 2);
+/// What it stores in English Office: Tahoma 8pt, `ANSI_CHARSET` (as `ras-form`'s).
+const FRESH_FONT_EN: (&str, i64, i64, i64) = ("Tahoma", 160, 0, 2);
+
+/// The font of a new control, by the language of the workbook being edited.
+fn fresh_font() -> (&'static str, i64, i64, i64) {
+    if crate::patch::editing_japanese_book() {
+        FRESH_FONT_JA
+    } else {
+        FRESH_FONT_EN
+    }
+}
 
 /// The data (a `.bin` part: the CLSID and the stream) of a new control of a Microsoft Forms
 /// type (`CommandButton`, `TextBox`, ...), as a control just put on a sheet: the
@@ -286,10 +297,10 @@ pub(crate) fn fresh(
             Some(f) => (
                 f.name.as_str(),
                 (f.size * 20.0).round() as i64,
-                f.charset.map_or(FRESH_FONT.2, i64::from),
-                FRESH_FONT.3,
+                f.charset.map_or(fresh_font().2, i64::from),
+                fresh_font().3,
             ),
-            None => FRESH_FONT,
+            None => fresh_font(),
         };
         font.set_string("FontName", name);
         font.set_number("FontHeight", height);
@@ -334,11 +345,15 @@ impl Stream {
     pub(crate) fn read(class: &str, data: &[u8]) -> Option<Stream> {
         let (fields, mask64, extra) = spec(class)?;
         let class = spec_class(class)?;
-        let (head, d) = if data.len() > 16 && data[16..].starts_with(&[0, 2]) {
-            (data[..16].to_vec(), &data[16..])
-        } else {
-            (Vec::new(), data)
-        };
+        // A control's data starts with its CLSID (16 bytes); a font (`TextProps`) has none, and
+        // its bytes 16.. can look like a record's start (an ANSI font: character set 0, then
+        // the pitch 2).
+        let (head, d) =
+            if class != "TextProps" && data.len() > 16 && data[16..].starts_with(&[0, 2]) {
+                (data[..16].to_vec(), &data[16..])
+            } else {
+                (Vec::new(), data)
+            };
         if d.len() < 8 || d[0] != 0 || d[1] != 2 {
             return None;
         }
@@ -614,7 +629,7 @@ impl Stream {
                 size: None,
                 rest: Vec::new(),
             };
-            let (name, height, charset, pitch) = FRESH_FONT;
+            let (name, height, charset, pitch) = fresh_font();
             font.set_string("FontName", name);
             font.set_number("FontHeight", height);
             font.set_number("FontCharSet", charset);
