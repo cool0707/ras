@@ -72,6 +72,11 @@ jobs:
         run: |
           npm ci
           node build.mjs --playground web/dist
+      # The links of README.md and the other Markdown as GitHub shows them (autolinks that take in
+      # the text after them, relative links and anchors, links to the site's pages).
+      - name: Check the links of the Markdown
+        working-directory: tools/docs
+        run: node check-links.mjs
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:

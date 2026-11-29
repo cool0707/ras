@@ -5,7 +5,8 @@
   "description": "Builds the reference site (GitHub Pages) from docs/site and the bundled definitions (crates/ras-compiler/stdlib)",
   "scripts": {
     "build": "node build.mjs",
-    "serve": "node build.mjs --serve"
+    "serve": "node build.mjs --serve",
+    "check-links": "node check-links.mjs"
   },
   "dependencies": {
     "highlight.js": "11.11.1",
