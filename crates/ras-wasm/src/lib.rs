@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 use ras_compiler::vba::VModuleKind;
 use ras_compiler::{BuildOptions, Config, ModuleKind, Severity, SourceInput};
+use ras_i18n::trf;
 use ras_workbook::{book, diff, js, view};
 use serde_json::{Value as Json, json};
 use wasm_bindgen::prelude::*;
@@ -131,8 +132,8 @@ struct Input {
 }
 
 fn read_input(input: &str) -> Result<Input, String> {
-    let input: Json =
-        serde_json::from_str(input).map_err(|e| format!("入力を読み取れません: {e}"))?;
+    let input: Json = serde_json::from_str(input)
+        .map_err(|e| trf!("入力を読み取れません: {e}", "Cannot read the input: {e}"))?;
     let mut config = Config::from_toml(input["toml"].as_str().unwrap_or_default())
         .map_err(|e| format!("ras.toml: {e}"))?;
     if let Some(sheets) = input["sheets"].as_array() {
@@ -464,7 +465,7 @@ fn generate_test_json(input: &str, path: &str, name: &str) -> Json {
                 .find(|&f| prog.fns[f].name == name)
         })
     else {
-        return json!({ "error": format!("{path} に関数 {name} がありません") });
+        return json!({ "error": trf!("{path} に関数 {name} がありません", "{path} has no function {name}") });
     };
     let test_path = ras_compiler::testgen::test_path(&prog.modules[prog.fns[f].module]);
     let existing = input["files"]
@@ -476,7 +477,7 @@ fn generate_test_json(input: &str, path: &str, name: &str) -> Json {
     match ras_compiler::testgen::generate(&prog, f, existing) {
         Some(g) => json!({ "path": g.path, "created": g.created, "text": g.text, "line": g.line }),
         None => {
-            json!({ "error": format!("{name} のテストは生成できません（テストを生成できるのは、src/ のモジュールで export された関数だけです）") })
+            json!({ "error": trf!("{name} のテストは生成できません（テストを生成できるのは、src/ のモジュールで export された関数だけです）", "Cannot generate a test for {name} (tests can only be generated for functions exported by modules of src/)") })
         }
     }
 }
@@ -618,8 +619,9 @@ pub fn pack_book(input: &str, bytes: &[u8], name: &str) -> Result<PackedBook, Js
             .filter(|p| p.severity == ras_form::Severity::Error)
             .map(ToString::to_string)
             .collect();
-        return Err(err(format!(
+        return Err(err(trf!(
             "ユーザーフォームにエラーがあるため書き込めません:\n{}",
+            "Cannot write: the user forms have errors:\n{}",
             text.join("\n")
         )));
     }
@@ -630,8 +632,9 @@ pub fn pack_book(input: &str, bytes: &[u8], name: &str) -> Result<PackedBook, Js
         .filter(|d| d.is_error())
         .collect();
     if !errors.is_empty() {
-        return Err(err(format!(
+        return Err(err(trf!(
             "エラーがあるため書き込めません:\n{}",
+            "Cannot write: there are errors:\n{}",
             ras_compiler::render_diagnostics(&prog, &prog.diagnostics)
         )));
     }
@@ -950,8 +953,12 @@ pub fn view_run_page(
 #[wasm_bindgen(js_name = editBook)]
 pub fn edit_book(bytes: &[u8], ops: &str) -> Result<Vec<u8>, JsError> {
     let first = open(bytes)?.sheet_name(0).map(str::to_string);
-    let json: Json =
-        serde_json::from_str(ops).map_err(|e| err(format!("編集の JSON を読み取れません: {e}")))?;
+    let json: Json = serde_json::from_str(ops).map_err(|e| {
+        err(trf!(
+            "編集の JSON を読み取れません: {e}",
+            "Cannot read the JSON of the edits: {e}"
+        ))
+    })?;
     let ops = ras_workbook::patch::parse_ops(&json, first.as_deref()).map_err(err)?;
     ras_workbook::patch::apply(bytes, &ops).map_err(err)
 }

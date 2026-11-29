@@ -6,6 +6,8 @@ use std::process::Command;
 fn ras(dir: &Path, args: &[&str]) -> (bool, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_ras"))
         .args(args)
+        // The messages the tests compare are the Japanese ones.
+        .env("RAS_LANG", "ja")
         .current_dir(dir)
         .output()
         .expect("run ras");

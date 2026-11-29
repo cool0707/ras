@@ -160,7 +160,32 @@ impl fmt::Display for SheetError {
 }
 
 impl SheetError {
-    /// What cannot be done, in Japanese (the editor's and the grid's messages).
+    /// What cannot be done, in the display language (the CLI's, the editor's and the grid's
+    /// messages).
+    pub fn message(&self) -> String {
+        if ras_i18n::is_ja() {
+            self.japanese()
+        } else {
+            self.english()
+        }
+    }
+
+    /// [`SheetError::message`] in English.
+    pub fn english(&self) -> String {
+        match self {
+            SheetError::NotFound(s) => format!("The workbook has no sheet \"{s}\""),
+            SheetError::NotAWorksheet(s) => format!("\"{s}\" is not a worksheet (chart sheets and the like cannot be handled)"),
+            SheetError::BadName(s) => format!("\"{s}\" cannot be the name of a sheet tab (up to 31 characters, without `: \\ / ? * [ ]`, and not starting or ending with `'`)"),
+            SheetError::NameTaken(s) => format!("A sheet named \"{s}\" already exists"),
+            SheetError::BadCodeName(s) => format!("`{s}` cannot be a code name (use up to 31 letters, digits and `_`, starting with a letter)"),
+            SheetError::CodeNameTaken(s) => format!("The name `{s}` is used by another sheet or module"),
+            SheetError::LastVisibleSheet => "It cannot be removed: there is no other visible sheet".into(),
+            SheetError::CannotCopy(what) => format!("This sheet cannot be copied by rewriting the workbook file (it has {}). Run it with the workbook open in Excel", what.join(", ")),
+            SheetError::Binary => "The sheets of a binary workbook (.xlsb) cannot be changed by rewriting the file. Run it with the workbook open in Excel".into(),
+        }
+    }
+
+    /// What cannot be done, in Japanese.
     pub fn japanese(&self) -> String {
         match self {
             SheetError::NotFound(s) => format!("ブックに「{s}」というシートがありません"),
@@ -509,7 +534,10 @@ pub fn sheet_references(book: &Path, sheet: &str) -> Result<Vec<String>, OvbaErr
                 && tag.local_name() == "definedName"
                 && rewrite_refs(&xml::unescape(&workbook[start..tag.start]), &name, None).is_some()
             {
-                out.push(format!("名前の定義 {defined_name}"));
+                out.push(ras_i18n::trf!(
+                    "名前の定義 {defined_name}",
+                    "defined name {defined_name}"
+                ));
             }
         }
         if tag.kind == TagKind::Open && tag.local_name() == "definedName" {

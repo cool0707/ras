@@ -55,30 +55,37 @@ pub enum OvbaError {
 
 impl fmt::Display for OvbaError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            OvbaError::Io(e) => write!(f, "ファイルの読み書きに失敗しました: {e}"),
-            OvbaError::Zip(e) => write!(f, "ブックのファイルを読み取れません: {e}"),
-            OvbaError::Cfb(e) => write!(f, "ブックの VBA プロジェクトを読み取れません: {e}"),
-            OvbaError::Format(m) => write!(f, "ブックの VBA プロジェクトの内容が正しくありません: {m}"),
-            OvbaError::Protected => {
-                write!(f, "VBA プロジェクトがパスワードで保護されているため、読み書きできません")
-            }
-            OvbaError::Locked => {
-                write!(f, "ブックが Excel で開かれているか、ほかのプログラムが使っています")
-            }
-            OvbaError::UnknownCodeName(n) => {
-                write!(f, "ブックに `{n}` というコード名のシート（またはブック）がありません")
-            }
-            OvbaError::UnsupportedFormat(m) => write!(f, "対応していない形式です: {m}"),
-            OvbaError::Verify(m) => write!(f, "書き込んだ内容を確かめたところ、正しく書き込めていませんでした: {m}"),
-            OvbaError::Encoding(m) => write!(f, "文字コードを変換できません: {m}"),
-            OvbaError::InvalidRequest(m) => write!(f, "指定が正しくありません: {m}"),
-            OvbaError::Sheet(e) => write!(f, "{e}"),
-            OvbaError::DuplicateProcedure { module, procedure } => write!(
-                f,
-                "ドキュメントモジュール `{module}` には手書きの `{procedure}` があり、RAS が生成するプロシージャと名前が重なります"
+        use ras_i18n::{tr, trf};
+        let text = match self {
+            OvbaError::Io(e) => trf!("ファイルの読み書きに失敗しました: {e}", "Reading or writing a file failed: {e}"),
+            OvbaError::Zip(e) => trf!("ブックのファイルを読み取れません: {e}", "Cannot read the workbook file: {e}"),
+            OvbaError::Cfb(e) => trf!("ブックの VBA プロジェクトを読み取れません: {e}", "Cannot read the VBA project of the workbook: {e}"),
+            OvbaError::Format(m) => trf!("ブックの VBA プロジェクトの内容が正しくありません: {m}", "The VBA project of the workbook is malformed: {m}"),
+            OvbaError::Protected => tr!(
+                "VBA プロジェクトがパスワードで保護されているため、読み書きできません",
+                "The VBA project is protected with a password, so it cannot be read or written"
+            )
+            .to_string(),
+            OvbaError::Locked => tr!(
+                "ブックが Excel で開かれているか、ほかのプログラムが使っています",
+                "The workbook is open in Excel or used by another program"
+            )
+            .to_string(),
+            OvbaError::UnknownCodeName(n) => trf!(
+                "ブックに `{n}` というコード名のシート（またはブック）がありません",
+                "The workbook has no sheet (or workbook) with the code name `{n}`"
             ),
-        }
+            OvbaError::UnsupportedFormat(m) => trf!("対応していない形式です: {m}", "Unsupported format: {m}"),
+            OvbaError::Verify(m) => trf!("書き込んだ内容を確かめたところ、正しく書き込めていませんでした: {m}", "Checking what was written showed it was not written correctly: {m}"),
+            OvbaError::Encoding(m) => trf!("文字コードを変換できません: {m}", "Cannot convert the character encoding: {m}"),
+            OvbaError::InvalidRequest(m) => trf!("指定が正しくありません: {m}", "Invalid request: {m}"),
+            OvbaError::Sheet(e) => e.message(),
+            OvbaError::DuplicateProcedure { module, procedure } => trf!(
+                "ドキュメントモジュール `{module}` には手書きの `{procedure}` があり、RAS が生成するプロシージャと名前が重なります",
+                "The document module `{module}` has a hand-written `{procedure}` whose name clashes with a procedure RAS generates"
+            ),
+        };
+        f.write_str(&text)
     }
 }
 

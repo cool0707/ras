@@ -1,0 +1,231 @@
+//! `ras --help` in English: the doc comments of the commands and options are Japanese; when
+//! the display language is English the built command tree is rewritten with [`EN`].
+
+use clap::builder::StyledStr;
+use clap::Command;
+
+/// The command tree with its help in the display language.
+pub fn localize(cmd: Command) -> Command {
+    if ras_i18n::is_ja() {
+        cmd
+    } else {
+        translate(cmd)
+    }
+}
+
+fn english(text: &StyledStr) -> Option<&'static str> {
+    let text = text.to_string();
+    EN.iter().find(|(ja, _)| *ja == text).map(|(_, en)| *en)
+}
+
+fn translate(mut cmd: Command) -> Command {
+    if let Some(en) = cmd.get_about().and_then(english) {
+        cmd = cmd.about(en);
+    }
+    if let Some(en) = cmd.get_long_about().and_then(english) {
+        cmd = cmd.long_about(en);
+    }
+    cmd = cmd.mut_args(|mut arg| {
+        if let Some(en) = arg.get_help().and_then(english) {
+            arg = arg.help(en);
+        }
+        if let Some(en) = arg.get_long_help().and_then(english) {
+            arg = arg.long_help(en);
+        }
+        arg
+    });
+    let names: Vec<String> = cmd
+        .get_subcommands()
+        .map(|s| s.get_name().to_string())
+        .collect();
+    for name in names {
+        cmd = cmd.mut_subcommand(name, translate);
+    }
+    cmd
+}
+
+/// (the Japanese of a doc comment, its English).
+const EN: &[(&str, &str)] = &[
+    // ras
+    ("RAS: TypeScript ライクな構文から VBA へトランスパイルする Better VBA", "RAS: a better VBA, transpiled to VBA from a TypeScript-like syntax"),
+    ("プロジェクトのルート（ras.toml のあるディレクトリ）。省略時はカレントディレクトリから上へ探す", "The root of the project (the directory with ras.toml). Searched upward from the current directory when omitted"),
+    ("診断（エラー・警告）の出力形式。json は 1 行 1 件の JSON（コード・重大度・メッセージ・範囲・修正内容）を標準出力に出す", "The format of the diagnostics (errors, warnings). json writes one JSON object per line (code, severity, message, range, fixes) to the standard output"),
+    ("ras.toml と雛形を生成する", "Create ras.toml and a project skeleton"),
+    ("作成先ディレクトリ", "The directory to create the project in"),
+    ("空のマクロ有効ブックも作成する（例: --workbook Book.xlsm）", "Also create an empty macro-enabled workbook (e.g. --workbook Book.xlsm)"),
+    ("型チェック・リントのみ行う", "Only type-check and lint"),
+    ("機械的に直せる警告（Excel / VBA のメンバー名の大文字小文字など）をソースに書き戻す", "Write the fixes of mechanically fixable warnings (the case of Excel / VBA member names and the like) back to the sources"),
+    ("stand-in: RAS 上の実行（ras run・ras test・Excel を使わないデバッグ実行）の Excel 互換レイヤーで使えないものも警告する", "stand-in: also warn about what the Excel stand-in of the runs on RAS (ras run, ras test, debugging without Excel) cannot do"),
+    ("VBA ファイルを build/ に出力する（--target js でデバッグ実行用のファイルを build/debug/ に出力する）", "Write the VBA files to build/ (--target js writes the debug build to build/debug/)"),
+    ("出力形式（vba: VBA モジュール / js: デバッグ実行用のファイルとソースマップ）", "The output (vba: VBA modules / js: the debug build and its source maps)"),
+    ("変更を監視して再ビルドする（ブックが Excel で開いていればライブ同期、閉じていればオフライン書き込みを行う）", "Watch for changes and rebuild (live sync when the workbook is open in Excel, offline write when it is closed)"),
+    ("Excel を起動せず、ブックファイル内の VBA プロジェクトを直接書き換える", "Write the VBA project inside the workbook file directly, without starting Excel"),
+    ("対象ブック（省略時は ras.toml の project.workbook）", "The workbook (project.workbook of ras.toml when omitted)"),
+    (".xlsx を .xlsm に変換して出力する（元ファイルは書き換えない）", "Convert an .xlsx to .xlsm (the original file is not changed)"),
+    ("出力先（省略時は対象ブックを置き換える）", "The output file (the workbook is replaced when omitted)"),
+    ("VBE 上で編集された RAS 管理モジュール（ドリフト）を上書きする", "Overwrite RAS-managed modules edited in the VBE (drift)"),
+    ("画面に表示しない Excel を起動して、その Excel から書き込む（未実装）", "Start a hidden Excel and write through it (not implemented)"),
+    ("Excel を起動せず、ブックファイルから VBA ソースを vba/ に取り出す", "Extract the VBA source from the workbook file into vba/, without starting Excel"),
+    ("ソースを整形する", "Format the sources"),
+    ("対象ファイル（省略時は src/ 以下のすべての .ras）", "The files (all .ras files under src/ when omitted)"),
+    ("書き換えず、整形が必要なファイルがあれば失敗する", "Do not rewrite; fail if any file needs formatting"),
+    ("ユーザーフォーム（forms/<Name>.form.json と forms/<Name>.ras）を扱う", "Work with user forms (forms/<Name>.form.json and forms/<Name>.ras)"),
+    ("関数を Excel を使わずに RAS 上で実行し、出力・エラー・変更されたセルを表示する", "Run a function on RAS without Excel and show its output, errors and changed cells"),
+    ("構文と Excel の操作の早見表（TypeScript との違い、型、関数、エラー処理、テスト、コマンド）を表示する", "Show the cheat sheet of the syntax and of working with Excel (differences from TypeScript, types, functions, error handling, tests, commands)"),
+    ("エラー・警告のコード（E0301 など）の説明、典型的な原因、直し方を表示する", "Explain an error or warning code (E0301 and so on): what it means, its usual causes and how to fix it"),
+    ("コード（省略するとコードの一覧）", "The code (the list of codes when omitted)"),
+    ("テスト（test/**/*.test.ras）を Excel を使わずに RAS 上で実行する", "Run the tests (test/**/*.test.ras) on RAS without Excel"),
+    ("ブックの中身をテキストで見る・比べる（Excel は不要）", "Look at and compare the contents of workbooks as text (no Excel needed)"),
+    ("シートの追加・複製・削除・名前の変更を、ブックと objects/ のファイルに一緒に行う", "Add, copy, remove and rename sheets, in the workbook and the files of objects/ together"),
+    ("LSP サーバとして起動する（VS Code 拡張から呼ばれる）", "Start as a language server (called by the VS Code extension)"),
+    ("Excel で開いているブックの VBA プロジェクトへ、モジュールとユーザーフォームを 1 回だけ反映する（ライブ同期。Windows のみ）", "Write the modules and user forms once into the VBA project of the workbook open in Excel (live sync; Windows only)"),
+    ("VBE 上で編集された RAS 管理モジュール（ドリフト）と、同名の手書きモジュール・VBE で作ったフォームを上書きする", "Overwrite RAS-managed modules edited in the VBE (drift), and hand-written modules and forms made in the VBE of the same name"),
+    ("Excel → ローカル方向に同期する（未実装）", "Sync from Excel to the local files (not implemented)"),
+    ("VBA プロジェクトへのアクセス許可と RASBridge のインストール（未実装）", "Allow access to the VBA project and install RASBridge (not implemented)"),
+    ("COM タイプライブラリから型定義（.d.ras）を生成する（未実装）", "Generate type definitions (.d.ras) from a COM type library (not implemented)"),
+    ("新しいユーザーフォームの雛形（forms/<Name>.form.json とコードビハインド forms/<Name>.ras）を作る", "Create a new user form (forms/<Name>.form.json and the code-behind forms/<Name>.ras)"),
+    ("フォーム名（VBA の識別子）", "The form name (a VBA identifier)"),
+    ("forms/ のユーザーフォームを検査する（ブックへの書き込みと同じ生成まで行う）", "Check the user forms of forms/ (as far as generating them as for writing the workbook)"),
+    ("ブックにあるユーザーフォームを forms/ に取り出す（デザイン・コード・Image の画像）", "Extract the user forms of the workbook into forms/ (design, code, pictures of Images)"),
+    ("取り出すフォーム名（省略時はブックのすべてのフォーム）", "The forms to extract (all forms of the workbook when omitted)"),
+    ("forms/ に既にあるファイルを置き換える", "Replace files that already exist in forms/"),
+    ("最適化レベル既定 2、行番号（Erl）なしでビルドする", "Build with optimization level 2 by default and without line numbers (Erl)"),
+    ("最適化レベル（0: 展開なし / 1: ループ内自動展開 / 2: 積極的）", "The optimization level (0: no inlining / 1: automatic inlining in loops / 2: aggressive)"),
+    ("生成 VBA に行番号を付ける / 付けない（既定は ras.toml の build.erl）", "Whether the generated VBA has line numbers (build.erl of ras.toml by default)"),
+    // ras run
+    ("実行する関数（`Module.proc`。モジュール名を省いた `proc` も、1 つに決まれば使える）", "The function to run (`Module.proc`; `proc` without the module name works when it is unambiguous)"),
+    ("実行できる関数の一覧を出力する", "List the functions that can be run"),
+    ("結果を JSON で出力する", "Write the result as JSON"),
+    ("msgBox の応答（vbYes など。複数指定すると表示された順に使う。指定がなければ vbOK）", "The answer to msgBox (vbYes and so on; several are used in the order shown; vbOK when not given)"),
+    ("inputBox の応答（複数指定すると表示された順に使う。指定がなければ既定値、既定値もなければキャンセル）", "The answer to inputBox (several are used in the order shown; when not given, the default value, or Cancel without one)"),
+    ("getOpenFilename の応答（ファイルのパス。false でキャンセル）", "The answer to getOpenFilename (a file path; false for Cancel)"),
+    ("getSaveAsFilename の応答（ファイルのパス。false でキャンセル）", "The answer to getSaveAsFilename (a file path; false for Cancel)"),
+    ("手書き VBA（application.run で呼ぶマクロ）を RAS の関数で置き換える（例: --replace-run Legacy=Mocks.legacy）", "Replace hand-written VBA (a macro called with application.run) with a RAS function (e.g. --replace-run Legacy=Mocks.legacy)"),
+    ("COM オブジェクト（createObject / new）を RAS のクラスで置き換える（例: --replace-object ADODB.Connection=Mocks.FakeConnection）", "Replace a COM object (createObject / new) with a RAS class (e.g. --replace-object ADODB.Connection=Mocks.FakeConnection)"),
+    ("実行後のブックをグリッドで表示する HTML（build/view/）を作る。変更されたセルを強調する", "Make an HTML page (build/view/) that shows the workbook after the run as a grid, with the changed cells highlighted"),
+    ("変更されたセルの差分を出力しない", "Do not print the changed cells"),
+    // ras test
+    ("実行するテストファイル（またはフォルダー）。省略時はすべてのテストファイル", "The test files (or folders) to run. All test files when omitted"),
+    ("フルネーム（describe > test）に指定した文字列を含むテストだけを実行する", "Run only the tests whose full name (describe > test) contains this text"),
+    ("実行せずにテストの一覧を出力する", "List the tests without running them"),
+    ("出力の形式", "The output format"),
+    ("変更を監視して、影響するテストファイルを実行し直す", "Watch for changes and run the affected test files again"),
+    ("RAS 上ではなく、Excel に接続して実行する（未実装）", "Run connected to Excel instead of on RAS (not implemented)"),
+    ("test.only と、置き換えていないダイアログをエラーにする", "Make test.only and dialogs that are not replaced errors"),
+    ("テストファイルを 1 つずつ実行する（現状は常に 1 つずつ実行する）", "Run the test files one at a time (currently they always are)"),
+    ("失敗が N 件になったら打ち切る", "Stop after N failures"),
+    // ras sheet
+    ("このシートの前に置く（コード名か見出しの名前）", "Put it before this sheet (a code name or a tab name)"),
+    ("このシートの後ろに置く（コード名か見出しの名前）", "Put it after this sheet (a code name or a tab name)"),
+    ("シートの一覧（見出しの名前・コード名・ファイル・表示状態）を表示する", "List the sheets (tab name, code name, file, visibility)"),
+    ("空のワークシートを追加し、objects/<コード名>.ras を作る", "Add an empty worksheet and create objects/<code name>.ras"),
+    ("見出しの名前", "The tab name"),
+    ("コード名（省略時は、空いている最初の Sheet<番号>）", "The code name (the first free Sheet<number> when omitted)"),
+    ("ワークシートを複製し、そのファイルも複製する", "Copy a worksheet, and its file too"),
+    ("複製するシート（コード名か見出しの名前）", "The sheet to copy (a code name or a tab name)"),
+    ("複製先の見出しの名前（省略時は「<元の名前> (2)」）", "The tab name of the copy (\"<original name> (2)\" when omitted)"),
+    ("複製先のコード名（省略時は、空いている最初の Sheet<番号>）", "The code name of the copy (the first free Sheet<number> when omitted)"),
+    ("ワークシートと、そのファイルを削除する", "Remove a worksheet and its file"),
+    ("削除するシート（コード名か見出しの名前）", "The sheet to remove (a code name or a tab name)"),
+    ("ファイルにコードがある・ほかから参照されている場合も削除する", "Remove it even if its file has code or it is referred to elsewhere"),
+    ("ワークシートの見出しの名前・コード名を変える（コード名を変えると、ファイル名とソースの参照も変える）", "Change the tab name or code name of a worksheet (a new code name also renames the file and updates the references in the sources)"),
+    ("名前を変えるシート（コード名か見出しの名前）", "The sheet to rename (a code name or a tab name)"),
+    ("新しい見出しの名前", "The new tab name"),
+    ("新しいコード名", "The new code name"),
+    // ras book
+    ("ブックの中身をテキストで出力する（シートの指定がなければ、シートの一覧・使用範囲・数式・名前・テーブル）", "Print the contents of a workbook as text (without a sheet: the sheets, used ranges, formulas, names and tables)"),
+    ("セルを出力するシート（シート名・コード名・1 から始まる番号。複数指定できる）", "The sheet whose cells to print (a sheet name, a code name, or a number from 1; can be repeated)"),
+    ("出力する範囲（例: A1:F20、Sheet1!A1:F20）。省略時はシートの使用範囲", "The range to print (e.g. A1:F20, Sheet1!A1:F20). The used range of the sheet when omitted"),
+    ("出力形式", "The output format"),
+    ("表示形式とセルの表示（Text）も出力する", "Also print the number formats and the displayed text of the cells (Text)"),
+    ("出力する行数の上限", "The maximum number of rows to print"),
+    ("出力する列数の上限", "The maximum number of columns to print"),
+    ("行数・列数の上限を付けずに出力する", "Print without the limits on rows and columns"),
+    ("ブックを Excel のようなグリッドで表示する HTML を作る（値・数式・主な書式・結合セル・フィルター・図形・画像・グラフ・コントロール。--diff で変更されたセルを強調）", "Make an HTML page that shows the workbook as a grid like Excel (values, formulas, the main formatting, merged cells, filters, shapes, pictures, charts, controls; --diff highlights the changed cells)"),
+    ("このブックからの変更を強調して表示する（例: 実行前のブック）", "Highlight the changes from this workbook (e.g. the workbook before a run)"),
+    ("出力する HTML ファイル（省略時は build/view/<ブック名>.html）", "The HTML file to write (build/view/<workbook name>.html when omitted)"),
+    ("HTML をファイルに書かず、標準出力に出す", "Write the HTML to the standard output instead of a file"),
+    ("作った HTML を既定のブラウザーで開く", "Open the HTML page in the default browser"),
+    ("行数・列数の上限（500 行 × 100 列）を付けずに表示する", "Show without the limits on rows and columns (500 rows × 100 columns)"),
+    ("表示するブックの名前（省略時はファイル名）", "The name of the workbook to show (the file name when omitted)"),
+    ("図形・画像・コントロールを読むブック（省略時は対象ブック）。実行で保存されたブックを、実行前のブックの図形と重ねて表示するときに指定する", "The workbook to read the shapes, pictures and controls from (the workbook itself when omitted). Used to show a workbook saved by a run with the shapes of the workbook before the run"),
+    ("最初に表示するシート（コード名かシート名。両方に当たるときはコード名。例: Sheet1）", "The sheet to show first (a code name or a sheet name; the code name when both match; e.g. Sheet1)"),
+    ("エディタのパネルで、セルの編集を受け付けるページにする（編集は `ras book edit` が行う）", "Make a page that accepts cell edits in the editor's panel (`ras book edit` makes the edits)"),
+    ("--editable のページを実行モード（操作でプログラムのイベントを起こす）で開く", "Open the --editable page in run mode (actions raise the program's events)"),
+    ("コントロールの状態（実行モードでプログラムが変えたもの。シート名ごとの JSON のファイル）", "The state of the controls (what the program changed in run mode; a JSON file keyed by sheet name)"),
+    ("ブックのセルを Excel と同じように編集して、ファイルに書き込む（入力・クリア・コピーと移動・セルと行と列の挿入と削除）", "Edit the cells of a workbook as in Excel and write the file (enter, clear, copy and move, insert and delete cells, rows and columns)"),
+    ("編集するシート（コード名・シート名・1 から始まる番号）。編集がシートを指定していないときに使う", "The sheet to edit (a code name, a sheet name or a number from 1). Used by edits that do not name a sheet"),
+    ("セルに入力する（例: --set B2=100、--set \"C2==B2*2\"、--set \"A1:A5=x\"）。複数指定できる", "Enter into cells (e.g. --set B2=100, --set \"C2==B2*2\", --set \"A1:A5=x\"). Can be repeated"),
+    ("セルの数式と値をクリアする（例: --clear A1:C3）。複数指定できる", "Clear the formulas and values of cells (e.g. --clear A1:C3). Can be repeated"),
+    ("行・列・セルを挿入する（例: --insert 3:4、--insert B:C、--insert B2:C3）。セルは --shift で動かす向きを指定する", "Insert rows, columns or cells (e.g. --insert 3:4, --insert B:C, --insert B2:C3). For cells, --shift gives the direction to shift"),
+    ("行・列・セルを削除する（例: --delete 3:4、--delete B:C、--delete B2:C3）", "Delete rows, columns or cells (e.g. --delete 3:4, --delete B:C, --delete B2:C3)"),
+    ("セルの挿入・削除で、ほかのセルを動かす向き（挿入: down / right、削除: up / left。既定は上下）", "The direction other cells shift when cells are inserted or deleted (insert: down / right, delete: up / left; vertical by default)"),
+    ("編集を JSON で指定する（1 つの編集か、その配列。例: '{\"op\":\"copy\",\"from\":\"A1:B2\",\"to\":\"D1\"}'）。複数指定できる", "Edits as JSON (one edit or an array of them; e.g. '{\"op\":\"copy\",\"from\":\"A1:B2\",\"to\":\"D1\"}'). Can be repeated"),
+    ("編集の JSON を読むファイル（`-` で標準入力）", "A file to read the JSON of the edits from (`-` for the standard input)"),
+    ("書き換えたブックを別のファイルに書く（元のブックは変えない）", "Write the edited workbook to another file (the original is not changed)"),
+    ("書き換えた後のブックのグリッド（`ras book view --stdout` と同じ HTML）を標準出力に出す", "Write the grid of the edited workbook (the HTML of `ras book view --stdout`) to the standard output"),
+    ("--view の HTML を、セルの編集を受け付けるページにする", "Make the HTML of --view a page that accepts cell edits"),
+    ("--view の HTML で、行数・列数の上限を付けずに表示する", "Show the HTML of --view without the limits on rows and columns"),
+    ("2 つのブックのセル（値・数式・表示形式）と構造（シート、行・列の挿入と削除の推定）の差分を出力する", "Print the differences between two workbooks: their cells (values, formulas, number formats) and structure (sheets, likely inserted and deleted rows and columns)"),
+    ("text 形式で出力するセルの数の上限", "The maximum number of cells printed in the text format"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    fn texts(cmd: &Command, out: &mut Vec<String>) {
+        let mut push = |s: Option<&StyledStr>| {
+            if let Some(s) = s {
+                out.push(s.to_string());
+            }
+        };
+        push(cmd.get_about());
+        push(cmd.get_long_about());
+        for arg in cmd.get_arguments() {
+            push(arg.get_help());
+            push(arg.get_long_help());
+        }
+        for sub in cmd.get_subcommands() {
+            texts(sub, out);
+        }
+    }
+
+    fn japanese(s: &str) -> bool {
+        s.chars().any(|c| {
+            matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}')
+        })
+    }
+
+    /// Every help text of the command tree has its English: a new option without one fails here.
+    #[test]
+    fn every_help_text_is_translated() {
+        let mut all = Vec::new();
+        texts(&crate::Cli::command(), &mut all);
+        let missing: Vec<&String> = all
+            .iter()
+            .filter(|s| japanese(s) && !EN.iter().any(|(ja, _)| ja == s))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "no English in help_en::EN for:\n{}",
+            missing
+                .iter()
+                .map(|s| format!("{s:?}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        for (ja, en) in EN {
+            assert!(!japanese(en), "the English of {ja:?} has Japanese");
+        }
+    }
+
+    #[test]
+    fn translation_reaches_every_text() {
+        let mut all = Vec::new();
+        texts(&translate(crate::Cli::command()), &mut all);
+        let left: Vec<&String> = all.iter().filter(|s| japanese(s)).collect();
+        assert!(left.is_empty(), "left in Japanese: {left:?}");
+    }
+}

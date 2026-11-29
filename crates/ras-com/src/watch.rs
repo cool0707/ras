@@ -33,6 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::dialog::{is_dialog_class, Action, Button, Dialog, Kind, Mode, LOG_PREFIX};
+use ras_i18n::{tr, trf};
 
 /// A call must have been outstanding this long before windows are looked at.
 const GRACE_MS: u64 = 300;
@@ -449,13 +450,13 @@ fn run() {
                 if !reset_done && now.saturating_sub(at) >= RETRY_MS {
                     reset_done = true;
                     if reset_break_mode(&pids) {
-                        eprintln!("{LOG_PREFIX}VBA が中断モードで止まっていたため、VBA プロジェクトをリセットしました（VBE の「リセット」）");
+                        eprintln!("{LOG_PREFIX}{}", tr!("VBA が中断モードで止まっていたため、VBA プロジェクトをリセットしました（VBE の「リセット」）", "VBA was stopped in break mode, so the VBA project was reset (\"Reset\" of the VBE)"));
                     }
                 }
             }
             if REJECTED.load(Ordering::SeqCst) && waited >= BUSY_HINT_MS && !hinted {
                 hinted = true;
-                eprintln!("{LOG_PREFIX}Excel が応答しません（セルの編集中か、メニューやダイアログが開いています）。Excel 側の操作を終えると続行します");
+                eprintln!("{LOG_PREFIX}{}", tr!("Excel が応答しません（セルの編集中か、メニューやダイアログが開いています）。Excel 側の操作を終えると続行します", "Excel does not respond (a cell is being edited, or a menu or dialog is open). It goes on once you finish what is being done in Excel"));
             }
             continue;
         }
@@ -496,7 +497,7 @@ fn run() {
                     }
                     if s.attempts >= MAX_ATTEMPTS {
                         s.gave_up = true;
-                        eprintln!("{LOG_PREFIX}Excel のダイアログを閉じられませんでした: {}  — Excel 側で応答してください", d.summary());
+                        eprintln!("{LOG_PREFIX}{}", trf!("Excel のダイアログを閉じられませんでした: {}  — Excel 側で応答してください", "Could not close the dialog of Excel: {}  — answer it in Excel", d.summary()));
                         continue;
                     }
                     s.attempts += 1;

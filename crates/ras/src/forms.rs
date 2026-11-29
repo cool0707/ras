@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use ras_form::workspace::{self, Built, PullOutcome};
+use ras_i18n::{tr, trf};
 
 /// Loads, validates and generates the forms of `forms/`. Returns their number and the result.
 /// `compiled`: the code the compiler generated for the `.ras` code-behinds (form name → code);
@@ -42,20 +43,25 @@ pub fn report(built: &Built) -> usize {
 /// `ras form new <Name>`.
 pub fn new_form(root: &Path, name: &str) -> Result<(PathBuf, PathBuf), String> {
     if !workspace::valid_form_name(name) {
-        return Err(format!("`{name}` はフォーム名に使えません（英字などで始まり、英数字と _ からなる 31 文字以内の名前にしてください）"));
+        return Err(trf!("`{name}` はフォーム名に使えません（英字などで始まり、英数字と _ からなる 31 文字以内の名前にしてください）", "`{name}` cannot be used as a form name (use a name of up to 31 characters that starts with a letter and has only letters, digits and _)"));
     }
     let dir = workspace::forms_dir(root);
     let spec_path = dir.join(format!("{name}.form.json"));
     let code_path = dir.join(format!("{name}.ras"));
     for path in [&spec_path, &code_path] {
         if path.exists() {
-            return Err(format!("{} は既に存在します", path.display()));
+            return Err(trf!(
+                "{} は既に存在します",
+                "{} already exists",
+                path.display()
+            ));
         }
     }
     if let Ok(existing) = workspace::load(root) {
         if let Some(other) = existing.iter().find(|f| f.name.eq_ignore_ascii_case(name)) {
-            return Err(format!(
+            return Err(trf!(
                 "{} があります（フォーム名は大文字小文字を区別しません）",
+                "{} exists (form names are case-insensitive)",
                 other.rel_path
             ));
         }
@@ -70,6 +76,20 @@ pub fn new_form(root: &Path, name: &str) -> Result<(PathBuf, PathBuf), String> {
 
 /// The code-behind of a new form: comments that show how handlers are written.
 pub fn new_code_behind(name: &str) -> String {
+    if !ras_i18n::is_ja() {
+        return format!(
+            "// The code-behind of the form {name}. `this` is the form; its controls are `this.<name>`.\n\
+             // Events are received by functions marked @on(\"<control name>.<event>\") (UserForm for the form itself).\n\
+             //\n\
+             // @on(\"UserForm.Initialize\")\n\
+             // function initialize() {{\n\
+             // }}\n\
+             //\n\
+             // The arguments of new {name}(...) are received by constructor; the value of this.close(value) is what showModal() returns.\n\
+             // function constructor(text: string) {{\n\
+             // }}\n"
+        );
+    }
     format!(
         "// フォーム {name} のコードビハインド。`this` がフォームで、コントロールは `this.<名前>` で参照します。\n\
          // イベントは @on(\"<コントロール名>.<イベント>\") を付けた関数で受け取ります（フォーム自身は UserForm）。\n\
@@ -95,7 +115,14 @@ fn relative(root: &Path, path: &Path) -> String {
 pub fn pull(root: &Path, book: &Path, names: &[String], force: bool) -> Result<ExitCode, String> {
     let at = |e: ras_ovba::OvbaError| format!("{}: {e}", book.display());
     let Some(project) = ras_ovba::unpack(book).map_err(at)?.project else {
-        println!("{} に VBA プロジェクトはありません", book.display());
+        println!(
+            "{}",
+            trf!(
+                "{} に VBA プロジェクトはありません",
+                "{} has no VBA project",
+                book.display()
+            )
+        );
         return Ok(ExitCode::SUCCESS);
     };
     let in_book = ras_ovba::unpack_user_forms(book).map_err(at)?;
@@ -113,11 +140,12 @@ pub fn pull(root: &Path, book: &Path, names: &[String], force: bool) -> Result<E
             Some(form) => selected.push(form),
             None => {
                 let known: Vec<&str> = in_book.iter().map(|f| f.name.as_str()).collect();
-                return Err(format!(
+                return Err(trf!(
                     "{} に `{name}` というユーザーフォームはありません（ブックのフォーム: {}）",
+                    "{} has no user form `{name}` (the forms of the workbook: {})",
                     book.display(),
                     if known.is_empty() {
-                        "なし".to_string()
+                        tr!("なし", "none").to_string()
                     } else {
                         known.join(", ")
                     }
@@ -126,7 +154,14 @@ pub fn pull(root: &Path, book: &Path, names: &[String], force: bool) -> Result<E
         }
     }
     if selected.is_empty() {
-        println!("{} にユーザーフォームはありません", book.display());
+        println!(
+            "{}",
+            trf!(
+                "{} にユーザーフォームはありません",
+                "{} has no user forms",
+                book.display()
+            )
+        );
         return Ok(ExitCode::SUCCESS);
     }
     let owner = book
@@ -135,8 +170,12 @@ pub fn pull(root: &Path, book: &Path, names: &[String], force: bool) -> Result<E
         .map(|n| book.with_file_name(format!("~${n}")));
     if owner.is_some_and(|o| o.exists()) {
         eprintln!(
-            "warning: {} は Excel で開かれています。最後に保存した時点のフォームを取り出します",
-            book.display()
+            "warning: {}",
+            trf!(
+                "{} は Excel で開かれています。最後に保存した時点のフォームを取り出します",
+                "{} is open in Excel; the forms are extracted as they were last saved",
+                book.display()
+            )
         );
     }
 
@@ -148,16 +187,20 @@ pub fn pull(root: &Path, book: &Path, names: &[String], force: bool) -> Result<E
                 let pictures = if pulled.pictures.is_empty() {
                     String::new()
                 } else {
-                    format!("、画像 {} 個", pulled.pictures.len())
+                    trf!("、画像 {} 個", ", {} image(s)", pulled.pictures.len())
                 };
                 if pulled.kept_code {
-                    println!("{}: {} を書き出しました{pictures}（コードビハインドは既存の {} を使います）", form.name, relative(root, &pulled.spec_path), relative(root, &pulled.code_path));
+                    println!("{}: {}", form.name, trf!("{} を書き出しました{pictures}（コードビハインドは既存の {} を使います）", "wrote {}{pictures} (the existing code-behind {} is used)", relative(root, &pulled.spec_path), relative(root, &pulled.code_path)));
                 } else {
                     println!(
-                        "{}: {} と {} を書き出しました{pictures}",
+                        "{}: {}",
                         form.name,
-                        relative(root, &pulled.spec_path),
-                        relative(root, &pulled.code_path)
+                        trf!(
+                            "{} と {} を書き出しました{pictures}",
+                            "wrote {} and {}{pictures}",
+                            relative(root, &pulled.spec_path),
+                            relative(root, &pulled.code_path)
+                        )
                     );
                 }
                 for warning in &pulled.warnings {
@@ -170,12 +213,16 @@ pub fn pull(root: &Path, book: &Path, names: &[String], force: bool) -> Result<E
                 }
                 for (line, message) in &pulled.todos {
                     eprintln!(
-                        "warning: {}:{line}: VBA から RAS に変換できませんでした: {message}",
-                        relative(root, &pulled.code_path)
+                        "warning: {}:{line}: {}",
+                        relative(root, &pulled.code_path),
+                        trf!(
+                            "VBA から RAS に変換できませんでした: {message}",
+                            "could not convert the VBA to RAS: {message}"
+                        )
                     );
                 }
                 if !pulled.todos.is_empty() {
-                    eprintln!("  変換できなかったコードは `// TODO(VBA):` のコメントとして残しています。RAS で書き直してください");
+                    eprintln!("  {}", tr!("変換できなかったコードは `// TODO(VBA):` のコメントとして残しています。RAS で書き直してください", "The code that could not be converted is left as `// TODO(VBA):` comments. Rewrite it in RAS"));
                 }
                 if !ras_ovba::is_generated_form(&form.code) {
                     hand_made.push(form.name.clone());
@@ -184,7 +231,7 @@ pub fn pull(root: &Path, book: &Path, names: &[String], force: bool) -> Result<E
             Ok(PullOutcome::Exists(files)) => {
                 skipped += 1;
                 let files: Vec<String> = files.iter().map(|f| relative(root, f)).collect();
-                eprintln!("{}: {} が既にあるため書き出していません（置き換えるには --force を付けてください）", form.name, files.join(" と "));
+                eprintln!("{}: {}", form.name, trf!("{} が既にあるため書き出していません（置き換えるには --force を付けてください）", "not written because {} already exist(s) (add --force to replace)", files.join(tr!(" と ", " and "))));
             }
             Err(message) => {
                 failed += 1;
@@ -192,11 +239,15 @@ pub fn pull(root: &Path, book: &Path, names: &[String], force: bool) -> Result<E
             }
         }
     }
-    println!("ユーザーフォーム {written} 個を forms/ に取り出しました（既存のためスキップ {skipped} 個、失敗 {failed} 個）");
+    println!("{}", trf!("ユーザーフォーム {written} 個を forms/ に取り出しました（既存のためスキップ {skipped} 個、失敗 {failed} 個）", "Extracted {written} user form(s) into forms/ ({skipped} skipped because they exist, {failed} failed)"));
     if !hand_made.is_empty() {
         println!(
-            "次のフォームは VBE で作られたものです: {}\n  forms/ の内容でブックのフォームを置き換えるには、`ras pack --overwrite`（開いたままなら `ras sync --overwrite`）を実行してください",
-            hand_made.join(", ")
+            "{}",
+            trf!(
+                "次のフォームは VBE で作られたものです: {}\n  forms/ の内容でブックのフォームを置き換えるには、`ras pack --overwrite`（開いたままなら `ras sync --overwrite`）を実行してください",
+                "These forms were made in the VBE: {}\n  To replace the forms of the workbook with the contents of forms/, run `ras pack --overwrite` (`ras sync --overwrite` while it is open)",
+                hand_made.join(", ")
+            )
         );
     }
     Ok(if failed > 0 {

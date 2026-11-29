@@ -6,6 +6,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use serde_json::{json, Value as Json};
 
+use ras_i18n::{tr, trf};
 use ras_workbook::diff;
 
 /// A program that runs JavaScript as Node does.
@@ -21,6 +22,8 @@ impl Node {
         if self.electron {
             c.env("ELECTRON_RUN_AS_NODE", "1");
         }
+        // The run time's messages (run-time errors, test results) in the language of ours.
+        c.env("RAS_LANG", ras_i18n::lang().tag());
         c
     }
 }
@@ -50,8 +53,9 @@ pub fn find_node() -> Result<Node, String> {
                 electron: true,
             });
         }
-        return Err(format!(
+        return Err(trf!(
             "RAS_NODE の {} を実行できません",
+            "cannot run {} of RAS_NODE",
             program.display()
         ));
     }
@@ -103,7 +107,7 @@ pub fn find_node() -> Result<Node, String> {
             });
         }
     }
-    Err("RAS 上で実行するには Node.js が必要です。Node.js をインストールして PATH を通すか、環境変数 RAS_NODE に node（または VS Code の実行ファイル）のパスを指定してください".into())
+    Err(tr!("RAS 上で実行するには Node.js が必要です。Node.js をインストールして PATH を通すか、環境変数 RAS_NODE に node（または VS Code の実行ファイル）のパスを指定してください", "Running on RAS needs Node.js. Install Node.js and add it to PATH, or set the environment variable RAS_NODE to the path of node (or of the VS Code executable)").into())
 }
 
 /// The `ras_book` addon: `RAS_BOOK_ADDON`, or `ras_book.node` next to this program. In a
@@ -114,8 +118,9 @@ pub fn find_book_addon() -> Result<PathBuf, String> {
         return if p.is_file() {
             Ok(p)
         } else {
-            Err(format!(
+            Err(trf!(
                 "RAS_BOOK_ADDON の {} が見つかりません",
+                "{} of RAS_BOOK_ADDON not found",
                 p.display()
             ))
         };
@@ -149,8 +154,9 @@ pub fn find_book_addon() -> Result<PathBuf, String> {
     if addon.is_file() {
         return Ok(addon);
     }
-    Err(format!(
+    Err(trf!(
         "Excel 互換レイヤーのファイル ras_book.node が {} にありません。配布物の ras_book.node を ras と同じフォルダーに置くか、環境変数 RAS_BOOK_ADDON でパスを指定してください",
+        "The Excel stand-in ras_book.node is not in {}. Put the ras_book.node of the distribution in the folder of ras, or set its path in the environment variable RAS_BOOK_ADDON",
         dir.display()
     ))
 }
@@ -186,7 +192,7 @@ pub fn msgbox_answer(text: &str) -> Result<i64, String> {
     if let Some((_, v)) = NAMES.iter().find(|(n, _)| *n == key) {
         return Ok(*v);
     }
-    lower.parse::<i64>().map_err(|_| format!("--msgbox `{text}` は指定できません（vbOK / vbCancel / vbAbort / vbRetry / vbIgnore / vbYes / vbNo か数値）"))
+    lower.parse::<i64>().map_err(|_| trf!("--msgbox `{text}` は指定できません（vbOK / vbCancel / vbAbort / vbRetry / vbIgnore / vbYes / vbNo か数値）", "--msgbox `{text}` is not valid (vbOK / vbCancel / vbAbort / vbRetry / vbIgnore / vbYes / vbNo or a number)"))
 }
 
 fn msgbox_name(v: i64) -> String {
@@ -259,13 +265,16 @@ pub fn run(root: &Path, out: &ras_compiler::JsOutput, args: &RunArgs) -> Result<
         Some(e) => e.clone(),
         None if out.entries.len() == 1 => out.entries[0].clone(),
         None if out.entries.is_empty() => {
-            return Err(
-                "実行できる関数がありません（引数なしの関数か、トップレベルの文が必要です）".into(),
-            )
+            return Err(tr!(
+            "実行できる関数がありません（引数なしの関数か、トップレベルの文が必要です）",
+            "No function to run (it needs a function without arguments, or top-level statements)"
+        )
+            .into())
         }
         None => {
-            return Err(format!(
+            return Err(trf!(
                 "実行する関数を指定してください（候補: {}）",
+                "Specify the function to run (candidates: {})",
                 out.entries.join(", ")
             ))
         }
@@ -286,8 +295,9 @@ pub fn run(root: &Path, out: &ras_compiler::JsOutput, args: &RunArgs) -> Result<
                 .split_once('=')
                 .filter(|(a, b)| !a.is_empty() && b.contains('.'))
                 .ok_or_else(|| {
-                    format!(
-                        "{option} `{item}` は `名前=モジュール名.関数名` の形で指定してください"
+                    trf!(
+                        "{option} `{item}` は `名前=モジュール名.関数名` の形で指定してください",
+                        "{option} `{item}`: write it as `name=Module.function`"
                     )
                 })?;
             out.insert(from.to_string(), json!(to));
@@ -316,7 +326,13 @@ pub fn run(root: &Path, out: &ras_compiler::JsOutput, args: &RunArgs) -> Result<
             .stderr(Stdio::piped());
     }
     // Without --json the program's output is shown as it runs.
-    let launch = |e: std::io::Error| format!("{} を起動できません: {e}", node.program.display());
+    let launch = |e: std::io::Error| {
+        trf!(
+            "{} を起動できません: {e}",
+            "cannot start {}: {e}",
+            node.program.display()
+        )
+    };
     let (status, stderr) = if args.json {
         let o = cmd.output().map_err(launch)?;
         (o.status, o.stderr)
@@ -329,12 +345,13 @@ pub fn run(root: &Path, out: &ras_compiler::JsOutput, args: &RunArgs) -> Result<
     let Some(mut report) = report else {
         // The process ended without reporting (it crashed, or the launcher failed).
         eprint!("{}", String::from_utf8_lossy(&stderr));
-        return Err(format!(
+        return Err(trf!(
             "実行が結果を残さずに終了しました（終了コード {}）",
+            "The run ended without a result (exit code {})",
             status
                 .code()
                 .map(|c| c.to_string())
-                .unwrap_or_else(|| "なし".into())
+                .unwrap_or_else(|| tr!("なし", "none").into())
         ));
     };
     let _ = std::fs::remove_file(&report_path);
@@ -378,11 +395,12 @@ pub fn run(root: &Path, out: &ras_compiler::JsOutput, args: &RunArgs) -> Result<
                 e.get("file").and_then(Json::as_str),
                 e.get("line").and_then(Json::as_i64),
             ) {
-                (Some(f), Some(l)) if l > 0 => format!("（{f}:{l}）"),
+                (Some(f), Some(l)) if l > 0 => trf!("（{f}:{l}）", " ({f}:{l})"),
                 _ => String::new(),
             };
             eprintln!(
-                "実行時エラー {}: {}{at}",
+                "{} {}: {}{at}",
+                tr!("実行時エラー", "Run-time error"),
                 e.get("code").and_then(Json::as_i64).unwrap_or(0),
                 e.get("description")
                     .and_then(Json::as_str)
@@ -415,16 +433,31 @@ pub fn run(root: &Path, out: &ras_compiler::JsOutput, args: &RunArgs) -> Result<
             })
             .unwrap_or(0);
         if unanswered > 0 {
-            println!("ダイアログ {unanswered} 個に既定の応答をしました（--msgbox {} / --inputbox <文字列> で応答を指定できます）", msgbox_name(6));
+            println!("{}", trf!("ダイアログ {unanswered} 個に既定の応答をしました（--msgbox {} / --inputbox <文字列> で応答を指定できます）", "Gave the default answer to {unanswered} dialog(s) (--msgbox {} / --inputbox <text> set the answers)", msgbox_name(6)));
         }
         for (source, file, d) in &diffs {
             match d {
-                Ok(d) if d.is_empty() => println!("{source} → {file}: セルの変更はありません"),
+                Ok(d) if d.is_empty() => println!(
+                    "{source} → {file}: {}",
+                    tr!("セルの変更はありません", "no cells changed")
+                ),
                 Ok(d) => {
-                    println!("変更されたセル（{source} → {file}）:");
+                    println!(
+                        "{}",
+                        trf!(
+                            "変更されたセル（{source} → {file}）:",
+                            "Changed cells ({source} → {file}):"
+                        )
+                    );
                     print!("{}", diff::text(d, MAX_CELLS));
                 }
-                Err(e) => eprintln!("warning: {file} の差分を取れませんでした: {e}"),
+                Err(e) => eprintln!(
+                    "warning: {}",
+                    trf!(
+                        "{file} の差分を取れませんでした: {e}",
+                        "could not compare {file}: {e}"
+                    )
+                ),
             }
         }
     }
@@ -445,10 +478,17 @@ pub fn run(root: &Path, out: &ras_compiler::JsOutput, args: &RunArgs) -> Result<
                 None,
             ) {
                 Ok(page) => println!(
-                    "グリッド表示: {}",
+                    "{}: {}",
+                    tr!("グリッド表示", "Grid view"),
                     page.strip_prefix(root).unwrap_or(&page).display()
                 ),
-                Err(e) => eprintln!("warning: {file} のグリッド表示を作れませんでした: {e}"),
+                Err(e) => eprintln!(
+                    "warning: {}",
+                    trf!(
+                        "{file} のグリッド表示を作れませんでした: {e}",
+                        "could not make the grid view of {file}: {e}"
+                    )
+                ),
             }
         }
     }

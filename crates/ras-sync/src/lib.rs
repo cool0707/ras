@@ -417,12 +417,31 @@ impl fmt::Display for SyncError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             SyncError::Unsupported => {
-                write!(f, "Excel とのライブ同期は Windows でのみ利用できます")
+                write!(
+                    f,
+                    "{}",
+                    ras_i18n::tr!(
+                        "Excel とのライブ同期は Windows でのみ利用できます",
+                        "The live sync with Excel is only available on Windows"
+                    )
+                )
             }
-            SyncError::NotOpen(book) => write!(f, "{} は Excel で開かれていません", book.display()),
+            SyncError::NotOpen(book) => write!(
+                f,
+                "{}",
+                ras_i18n::trf!(
+                    "{} は Excel で開かれていません",
+                    "{} is not open in Excel",
+                    book.display()
+                )
+            ),
             SyncError::Busy(why) => write!(
                 f,
-                "Excel が操作を受け付けられません（{why}）。Excel 側の操作を終えてください"
+                "{}",
+                ras_i18n::trf!(
+                    "Excel が操作を受け付けられません（{why}）。Excel 側の操作を終えてください",
+                    "Excel cannot take the change ({why}). Finish what is being done in Excel"
+                )
             ),
             SyncError::Failed(message) => write!(f, "{message}"),
         }

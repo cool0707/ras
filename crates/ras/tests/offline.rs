@@ -60,7 +60,11 @@ fn addon() -> &'static Path {
 /// Runs `ras`; returns the exit code, stdout and stderr.
 fn ras(dir: &Path, args: &[&str]) -> (i32, String, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ras"));
-    cmd.args(args).current_dir(dir).env_remove("RAS_NODE");
+    // The messages the tests compare are the Japanese ones.
+    cmd.args(args)
+        .current_dir(dir)
+        .env_remove("RAS_NODE")
+        .env("RAS_LANG", "ja");
     if args.first().is_some_and(|a| *a == "run" || *a == "test") {
         cmd.env("RAS_BOOK_ADDON", addon());
     }
@@ -1283,6 +1287,7 @@ fn stand_in_members_are_up_to_date() {
         .arg(repo.join("tools/standin/members.js"))
         .arg(dir.join("build/debug"))
         .env("RAS_BOOK_ADDON", addon())
+        .env("RAS_LANG", "ja")
         .output()
         .expect("node");
     assert!(
@@ -1530,6 +1535,7 @@ console.log($rasBookSnapshot(out));
     let run = Command::new("node")
         .arg(&script)
         .env("RAS_BOOK_ADDON", addon())
+        .env("RAS_LANG", "ja")
         .output()
         .expect("node");
     assert!(
@@ -1664,6 +1670,7 @@ function buttonClicked() {{
         .arg(dir.join("snap"))
         .current_dir(&dir)
         .env("RAS_BOOK_ADDON", addon())
+        .env("RAS_LANG", "ja")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -1847,6 +1854,7 @@ function spun() {
         .arg(dir.join("snap"))
         .current_dir(&dir)
         .env("RAS_BOOK_ADDON", addon())
+        .env("RAS_LANG", "ja")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
