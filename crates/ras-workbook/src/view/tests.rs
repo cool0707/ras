@@ -468,7 +468,7 @@ fn the_drawing_over_the_grid() {
     assert_eq!(objects[1]["ext"], json!([100.0, 100.0]));
     // The form button: its text and its macro.
     assert!(
-        html(2).contains("class=\"ctl button\"") && html(2).contains("ボタン 1"),
+        html(2).contains("class=\"ctl button form\"") && html(2).contains("ボタン 1"),
         "{}",
         html(2)
     );

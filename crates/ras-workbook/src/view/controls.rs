@@ -675,7 +675,7 @@ fn form_html(c: &Control, env: &Env, font: &(String, f64), items: &[String]) -> 
     let linked = c.linked_cell().and_then(|r| (env.value)(r));
     let html = match c.kind.as_str() {
         "Button" => format!(
-            "<div class=\"ctl button\" style=\"{}{}\"><span>{label}</span></div>",
+            "<div class=\"ctl button form\" style=\"{}{}\"><span>{label}</span></div>",
             flex(text.align, text.valign, ("center", "center")),
             text_css(&text, font)
         ),
@@ -693,7 +693,7 @@ fn form_html(c: &Control, env: &Env, font: &(String, f64), items: &[String]) -> 
                 _ => saved,
             };
             format!(
-                "<div class=\"ctl check{}\" style=\"{}{}\">{}<span class=\"label\">{label}</span></div>",
+                "<div class=\"ctl check form{}\" style=\"{}{}\">{}<span class=\"label\">{label}</span></div>",
                 if c.is_flat() { " flat" } else { "" },
                 flex(text.align, text.valign, ("left", "center")),
                 text_css(&text, font),
@@ -733,7 +733,7 @@ fn form_html(c: &Control, env: &Env, font: &(String, f64), items: &[String]) -> 
                     .map(|s| esc(s))
                     .unwrap_or_default();
                 format!(
-                    "<div class=\"ctl drop\" style=\"{css}\"><span class=\"value\">{shown}</span>{}</div>",
+                    "<div class=\"ctl drop form\" style=\"{css}\"><span class=\"value\">{shown}</span>{}</div>",
                     arrow("down")
                 )
             } else {

@@ -182,6 +182,7 @@ body.drawing #grid, body.drawing #grid * { cursor: crosshair !important; }
 /* Controls: buttons, check boxes and the like, as Windows draws them. */
 .ctl { position: absolute; inset: 0; display: flex; overflow: hidden; white-space: pre-wrap; line-height: 1.2; }
 .ctl.button { padding: 2px 4px; background: #f0f0f0; border: 1px solid; border-color: #e3e3e3 #696969 #696969 #e3e3e3; box-shadow: inset 1px 1px #fff, inset -1px -1px #a0a0a0; }
+.ctl.button.form { padding: 2px; }
 .ctl.button.down { border-color: #696969 #e3e3e3 #e3e3e3 #696969; box-shadow: inset 1px 1px #a0a0a0, inset -1px -1px #fff; background: #e5e5e5; }
 .ctl.check { gap: 4px; padding: 0 2px; }
 .ctl.check .box, .ctl.check .radio { flex: none; position: relative; width: 13px; height: 13px; align-self: center; background: #fff; border: 1px solid #333; color: #000; }
@@ -191,6 +192,11 @@ body.drawing #grid, body.drawing #grid * { cursor: crosshair !important; }
 .ctl.check .dot { position: absolute; inset: 3px; border-radius: 50%; background: #000; }
 .ctl.check .mixed { position: absolute; inset: 2px; background: #888; }
 .ctl.check .label { overflow: hidden; }
+/* A form check box's or option button's text, as Excel lays it out: lines as wide as the control
+   (less 2px) from after the box, running out on the right; only the whole lines that fit in its
+   height, centred. */
+.ctl.check.form { overflow: visible; }
+.ctl.check.form .label { flex: none; width: calc(100% + 2px); max-height: round(down, 100%, 1.2em); }
 .ctl.label { padding: 1px 2px; }
 .ctl.gbox { display: block; }
 .ctl.gbox .frame { position: absolute; left: 0; right: 0; bottom: 0; top: .6em; border: 1px solid #a0a0a0; box-shadow: inset 1px 1px #fff; }
@@ -205,8 +211,13 @@ body.drawing #grid, body.drawing #grid * { cursor: crosshair !important; }
 .ctl .btn { flex: none; display: flex; align-items: center; justify-content: center; min-width: 14px; min-height: 14px; background: #f0f0f0; border: 1px solid; border-color: #e3e3e3 #696969 #696969 #e3e3e3; }
 .ctl .btn svg { width: 10px; height: 10px; fill: #000; }
 .ctl.drop .btn { width: 17px; }
+/* A form combo box's button is as wide as the box is high, its arrow in scale (Excel). */
+.ctl.drop.form .btn { width: auto; aspect-ratio: 1; }
+.ctl.drop.form .btn svg { width: 50%; height: 50%; }
 .ctl.spin.v, .ctl.scroll.v { flex-direction: column; }
-.ctl.spin .btn { flex: 1; }
+.ctl.spin .btn { flex: 1; container-type: size; }
+/* A spin button's arrows grow with its buttons: half the shorter side wide (Excel). */
+.ctl.spin .btn svg { width: 83cqmin; height: 83cqmin; }
 .ctl.scroll { background: #f0f0f0; }
 .ctl.scroll.v .btn { height: 17px; }
 .ctl.scroll.h .btn { width: 17px; }

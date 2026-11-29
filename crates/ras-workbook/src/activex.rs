@@ -239,6 +239,12 @@ pub(crate) fn fresh(
         _ => 0x1b,
     };
     s.set_number("VariousPropertyBits", bits);
+    // A label on a sheet in the window colors, as Excel puts one (the record's defaults are the
+    // button's, a user form's).
+    if forms == "Label" {
+        s.set_number("BackColor", 0x8000_0005);
+        s.set_number("ForeColor", 0x8000_0008);
+    }
     if class == "MorphData" {
         // (A bit without data that MS-OFORMS reserves; a new control has it.)
         s.mask |= 1 << 31;
@@ -254,8 +260,10 @@ pub(crate) fn fresh(
                 s.set_number("MatchEntry", 0);
                 s.set_number("ScrollBars", 3);
             }
-            // The button face and text colors (the record's defaults are a text box's).
-            "CheckBox" | "OptionButton" | "ToggleButton" => {
+            // A toggle button in the button face and text colors (the record's defaults are a
+            // text box's). A check box and an option button keep them: Excel puts those on a
+            // sheet in the window colors (a user form's are the button's).
+            "ToggleButton" => {
                 s.set_number("BackColor", 0x8000_000F);
                 s.set_number("ForeColor", 0x8000_0012);
             }
@@ -543,10 +551,13 @@ fn default_bits(class: &str) -> i64 {
 }
 
 /// The colors (OLE_COLOR) a Microsoft Forms type has as Excel puts it on a sheet: (ForeColor,
-/// BackColor). A text, list or combo box: the window's; the others: the button face's.
+/// BackColor). A text, list or combo box, a check box, an option button and a label: the
+/// window's; the others (buttons, spin buttons, scroll bars): the button face's.
 pub(crate) fn default_colors(forms: &str) -> (u32, u32) {
     match forms {
-        "TextBox" | "ListBox" | "ComboBox" => (0x8000_0008, 0x8000_0005),
+        "TextBox" | "ListBox" | "ComboBox" | "CheckBox" | "OptionButton" | "Label" => {
+            (0x8000_0008, 0x8000_0005)
+        }
         _ => (0x8000_0012, 0x8000_000F),
     }
 }
