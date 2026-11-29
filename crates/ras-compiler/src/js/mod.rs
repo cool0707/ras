@@ -109,8 +109,11 @@ pub fn build_js(prog: &Program, source_prefix: &str) -> JsOutput {
         );
         module_files.push(file_name);
         if md.is_form() {
-            // A form is started by showing it (spec §14.10.7).
-            forms.push(format!("{}.show", md.vba_name));
+            // A form is started by showing it (spec §14.10.7); not the bundled form the dialogs
+            // fill (`RAS_Dialog`), which shows nothing of its own.
+            if md.rel_path != crate::DIALOG_FORM_PATH {
+                forms.push(format!("{}.show", md.vba_name));
+            }
         } else {
             macros.extend(g.macros.iter().map(|n| format!("{}.{n}", md.vba_name)));
             others.extend(

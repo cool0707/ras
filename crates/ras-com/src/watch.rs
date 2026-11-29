@@ -13,22 +13,26 @@ use std::time::{Duration, Instant};
 use napi::Result;
 use napi_derive::napi;
 use windows::core::BOOL;
+use windows::core::{Interface, GUID, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+    CoCreateInstance, CoInitializeEx, IDispatch, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+    DISPATCH_FLAGS, DISPATCH_METHOD, DISPATCH_PROPERTYGET, DISPPARAMS,
 };
+use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_ButtonControlTypeId,
-    UIA_TextControlTypeId,
+    AccessibleObjectFromWindow, CUIAutomation, IUIAutomation, TreeScope_Descendants,
+    UIA_ButtonControlTypeId, UIA_TextControlTypeId,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumWindows, GetClassNameW, GetDlgCtrlID, GetWindow, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindow, IsWindowVisible, PostMessageW, SendMessageTimeoutW,
-    SetForegroundWindow, BM_CLICK, GW_OWNER, SMTO_ABORTIFHUNG, WM_CLOSE, WM_COMMAND, WM_GETTEXT,
+    EnumChildWindows, EnumWindows, FindWindowExW, GetClassNameW, GetDlgCtrlID, GetWindow,
+    GetWindowTextW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, PostMessageW,
+    SendMessageTimeoutW, SetForegroundWindow, BM_CLICK, GW_OWNER, SMTO_ABORTIFHUNG, WM_CLOSE,
+    WM_COMMAND, WM_GETTEXT,
 };
 
-use crate::dialog::{is_dialog_class, Action, Button, Dialog, Mode, LOG_PREFIX};
+use crate::dialog::{is_dialog_class, Action, Button, Dialog, Kind, Mode, LOG_PREFIX};
 
 /// A call must have been outstanding this long before windows are looked at.
 const GRACE_MS: u64 = 300;
@@ -284,6 +288,113 @@ fn act(dialog: &Dialog, action: &Action, attempt: u32) {
     }
 }
 
+// ---------------------------------------------------------------------------- break mode
+
+/// `IDispatch` call by name, without the outstanding-call bookkeeping of `com::invoke` (this
+/// runs beside the call that is waiting).
+fn call(
+    disp: &IDispatch,
+    name: &str,
+    flags: DISPATCH_FLAGS,
+    args: &mut [VARIANT],
+) -> Option<VARIANT> {
+    let w = wide_name(name);
+    let names = [PCWSTR(w.as_ptr())];
+    let mut id = 0i32;
+    unsafe { disp.GetIDsOfNames(&GUID::zeroed(), names.as_ptr(), 1, 0x0409, &mut id) }.ok()?;
+    // Arguments are passed last to first.
+    args.reverse();
+    let params = DISPPARAMS {
+        rgvarg: if args.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            args.as_mut_ptr()
+        },
+        rgdispidNamedArgs: std::ptr::null_mut(),
+        cArgs: args.len() as u32,
+        cNamedArgs: 0,
+    };
+    let mut result = VARIANT::default();
+    unsafe {
+        disp.Invoke(
+            id,
+            &GUID::zeroed(),
+            0x0409,
+            flags,
+            &params,
+            Some(&mut result),
+            None,
+            None,
+        )
+    }
+    .ok()?;
+    Some(result)
+}
+
+fn object(v: VARIANT) -> Option<IDispatch> {
+    IDispatch::try_from(&v).ok()
+}
+
+fn wide_name(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+
+/// After a compile error, VBA stays in break mode and the call that raised the event never
+/// returns. Resets the VBA project of the Excel that `pids` run (the VBE's Run > Reset,
+/// control 228), as "End" does for a run-time error. True when it was reset.
+fn reset_break_mode(pids: &[u32]) -> bool {
+    let mut windows: Vec<HWND> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(
+            Some(collect),
+            LPARAM(&mut windows as *mut Vec<HWND> as isize),
+        );
+    }
+    let desk = wide_name("XLDESK");
+    let pane = wide_name("EXCEL7");
+    for main in windows
+        .into_iter()
+        .filter(|w| pids.contains(&process_of(*w)) && class_name(*w) == "XLMAIN")
+    {
+        let Ok(d) =
+            (unsafe { FindWindowExW(Some(main), None, PCWSTR(desk.as_ptr()), PCWSTR::null()) })
+        else {
+            continue;
+        };
+        let Ok(e) =
+            (unsafe { FindWindowExW(Some(d), None, PCWSTR(pane.as_ptr()), PCWSTR::null()) })
+        else {
+            continue;
+        };
+        let mut raw: *mut core::ffi::c_void = std::ptr::null_mut();
+        // OBJID_NATIVEOM: the object model's `Window` of the workbook pane.
+        if unsafe { AccessibleObjectFromWindow(e, 0xFFFF_FFF0, &IDispatch::IID, &mut raw) }.is_err()
+            || raw.is_null()
+        {
+            continue;
+        }
+        let window = unsafe { IDispatch::from_raw(raw) };
+        let reset = (|| {
+            let app = object(call(&window, "Application", DISPATCH_PROPERTYGET, &mut [])?)?;
+            let vbe = object(call(&app, "VBE", DISPATCH_PROPERTYGET, &mut [])?)?;
+            let bars = object(call(&vbe, "CommandBars", DISPATCH_PROPERTYGET, &mut [])?)?;
+            let mut find = [VARIANT::from(1i32), VARIANT::from(228i32)];
+            let control = object(call(&bars, "FindControl", DISPATCH_METHOD, &mut find)?)?;
+            // Enabled only while a project runs or is in break mode.
+            let enabled = call(&control, "Enabled", DISPATCH_PROPERTYGET, &mut [])?;
+            if !bool::try_from(&enabled).unwrap_or(false) {
+                return Some(false);
+            }
+            call(&control, "Execute", DISPATCH_METHOD, &mut [])?;
+            Some(true)
+        })();
+        if reset == Some(true) {
+            return true;
+        }
+    }
+    false
+}
+
 // ---------------------------------------------------------------------------- the watcher
 
 struct Seen {
@@ -302,6 +413,9 @@ fn run() {
     let mut seq = 0u64;
     let mut seen: Vec<Seen> = Vec::new();
     let mut hinted = false;
+    // When a VBE dialog (a compile error) was answered during this call, and whether VBA was reset since.
+    let mut vbe_answered: Option<u64> = None;
+    let mut reset_done = false;
     loop {
         std::thread::sleep(POLL);
         let since = CALL_SINCE.load(Ordering::SeqCst);
@@ -313,6 +427,8 @@ fn run() {
             seq = current;
             seen.clear();
             hinted = false;
+            vbe_answered = None;
+            reset_done = false;
         }
         let now = now_ms();
         let waited = (now + 1).saturating_sub(since);
@@ -329,6 +445,14 @@ fn run() {
             continue;
         }
         if dialogs.is_empty() {
+            if let Some(at) = vbe_answered {
+                if !reset_done && now.saturating_sub(at) >= RETRY_MS {
+                    reset_done = true;
+                    if reset_break_mode(&pids) {
+                        eprintln!("{LOG_PREFIX}VBA が中断モードで止まっていたため、VBA プロジェクトをリセットしました（VBE の「リセット」）");
+                    }
+                }
+            }
             if REJECTED.load(Ordering::SeqCst) && waited >= BUSY_HINT_MS && !hinted {
                 hinted = true;
                 eprintln!("{LOG_PREFIX}Excel が応答しません（セルの編集中か、メニューやダイアログが開いています）。Excel 側の操作を終えると続行します");
@@ -352,6 +476,9 @@ fn run() {
                     if mode == Mode::Dismiss {
                         eprintln!("{}", d.dismissed_report(&action));
                         act(d, &action, 1);
+                        if d.kind() == Kind::VbeMessage && action != Action::Leave {
+                            vbe_answered = Some(now);
+                        }
                     } else {
                         eprintln!("{}", d.report());
                         // Usually refused for a background process; the taskbar button flashes instead.

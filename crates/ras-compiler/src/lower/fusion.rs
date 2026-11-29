@@ -1156,10 +1156,16 @@ impl<'p> Lowerer<'p> {
                     }),
                 });
 
+        let this_vba = if body_uses_this {
+            self.pc.this_vba.clone()
+        } else {
+            None
+        };
         let saved = std::mem::take(&mut self.pc);
         let outer = saved.frames.last().unwrap();
         self.pc.emit_module = saved.emit_module;
         self.pc.in_closure = true;
+        self.pc.this_vba = this_vba.clone();
         self.pc.closure_span = Some(arrow.span);
         self.pc.exit_kw = "Function";
         self.pc.proc_name = "Apply".into();
@@ -1236,9 +1242,10 @@ impl<'p> Lowerer<'p> {
             self.out[ci].decls.push(format!("Public {field} As {vt}"));
         }
         if body_uses_this {
+            let ty = this_vba.as_deref().unwrap_or("Object");
             self.out[ci]
                 .decls
-                .push("Public Captured_Me As Object".into());
+                .push(format!("Public Captured_Me As {ty}"));
         }
         self.out[ci].procs.push(VProc {
             kind: ProcKind::Function,

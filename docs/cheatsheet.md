@@ -148,7 +148,7 @@ struct Point { x: int; y: int; label?: string; }
 enum Color { red, green = 5, blue }
 
 interface Shape {
-    area(): double;
+    area(): double;                   // メンバーの名前に _ は使えない（VBA で実装できない。E0342）
 }
 
 export class Rect implements Shape {

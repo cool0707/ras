@@ -396,7 +396,12 @@ function receive(message: unknown): void {
 									? await edit(what, (message as { ops?: unknown }).ops ?? [])
 									: await travel(what, type === "redo");
 			// (Another workbook may be shown by now.)
-			if (html !== undefined && panel !== undefined && shown === what) {
+			if (html !== undefined && panel !== undefined && shown === what && html === panel.webview.html) {
+				// An edit that changed nothing (an empty cell pasted onto an empty one) gives the
+				// same page, and setting the same HTML does not load it again: the page would wait
+				// for ever.
+				void panel.webview.postMessage({ type: "idle" });
+			} else if (html !== undefined && panel !== undefined && shown === what) {
 				panel.webview.html = html;
 			} else if (html === undefined && (type === "sheet" || type === "mode") && panel !== undefined && shown === what) {
 				// Nothing was done: the page takes edits again.
@@ -1216,8 +1221,15 @@ export function registerSheetView(context: vscode.ExtensionContext): vscode.Disp
 		trackSheetFiles(),
 		vscode.debug.registerDebugAdapterTrackerFactory("*", {
 			createDebugAdapterTracker(session) {
-				// The debug runs this extension started (js-debug's sessions inherit the configuration).
-				return session.configuration.__rasProcess === undefined ? undefined : new Follower(session);
+				// The debug runs this extension started. js-debug stops in a child session
+				// ("Remote Process [0]") whose configuration is its own: the attach configuration
+				// with `__rasProcess` is that of a parent.
+				for (let s: vscode.DebugSession | undefined = session; s !== undefined; s = s.parentSession) {
+					if (s.configuration.__rasProcess !== undefined) {
+						return new Follower(session);
+					}
+				}
+				return undefined;
 			},
 		}),
 	);

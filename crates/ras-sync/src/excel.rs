@@ -3,8 +3,9 @@
 use std::ffi::c_void;
 use std::path::Path;
 
+use windows::core::BOOL;
 use windows::core::{Interface, PCWSTR};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::Globalization::{
     MultiByteToWideChar, WideCharToMultiByte, CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS,
 };
@@ -13,7 +14,9 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Ole::GetActiveObject;
 use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetClassNameW, GetWindowThreadProcessId, SetForegroundWindow, SW_SHOWNORMAL,
+};
 
 use crate::disp::{init_com, wide, Arg, ComError, Obj};
 use crate::plan::{Component, Kind, VbProject};
@@ -521,6 +524,41 @@ impl Project {
     fn component(&self, name: &str) -> Result<Obj, ComError> {
         self.components.object("Item", &[Arg::Str(name)])
     }
+
+    /// Excel (this one) has a user form window, shown or hidden (`ThunderDFrame`).
+    fn has_form_window(&self) -> bool {
+        let Some(handle) = self.app.get("Hwnd", &[]).ok().and_then(|v| v.int()) else {
+            return true;
+        };
+        let mut pid = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(HWND(handle as isize as *mut c_void), Some(&mut pid));
+        }
+        if pid == 0 {
+            return true;
+        }
+        unsafe extern "system" fn visit(window: HWND, state: LPARAM) -> BOOL {
+            let (pid, found) = unsafe { &mut *(state.0 as *mut (u32, bool)) };
+            let mut owner = 0u32;
+            let mut class = [0u16; 32];
+            unsafe {
+                GetWindowThreadProcessId(window, Some(&mut owner));
+                let n = GetClassNameW(window, &mut class);
+                if owner == *pid
+                    && String::from_utf16_lossy(&class[..n.max(0) as usize]) == "ThunderDFrame"
+                {
+                    *found = true;
+                    return BOOL(0);
+                }
+            }
+            BOOL(1)
+        }
+        let mut state = (pid, false);
+        unsafe {
+            let _ = EnumWindows(Some(visit), LPARAM(&mut state as *mut (u32, bool) as isize));
+        }
+        state.1
+    }
 }
 
 /// Text in the ANSI code page of this Windows, which is what `VBComponents.Import` reads (spec §14.6).
@@ -749,7 +787,13 @@ impl VbProject for Project {
             }
         }
         // Loaded instances (a form closed with `Hide`, a modeless form) live in `VBA.UserForms`,
-        // which only code of the project sees: a temporary module unloads them.
+        // which only code of the project sees: a temporary module unloads them. Running it
+        // compiles the project, which shows a compile error and waits for ever when the code
+        // does not compile (a hand-written book being taken over): it is run only when Excel
+        // has a form window at all (a loaded form has one, shown or not).
+        if !self.has_form_window() {
+            return Ok(());
+        }
         if let Ok(stale) = self.component(UNLOAD_MODULE) {
             let _ = self.components.call("Remove", &[Arg::Obj(&stale)]);
         }

@@ -960,7 +960,11 @@ function init() {
     );
     assert!(diags.iter().all(|d| d.starts_with("I0641")), "{diags:?}");
     let lambda = file(&files, "RAS_Lambda_001");
-    assert!(lambda.contains("Public Captured_Me As Object"), "{lambda}");
+    // Typed, not `Object`: late binding cannot call the form's `Friend` members (`RAS_Close`).
+    assert!(
+        lambda.contains("Public Captured_Me As frmInput"),
+        "{lambda}"
+    );
     assert!(
         lambda.contains("Me.Captured_Me.bump")
             && lambda.contains("Me.Captured_Me.Caption = \"n=\" & CStr(Me.Captured_Me.count)"),

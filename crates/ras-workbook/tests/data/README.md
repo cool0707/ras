@@ -8,3 +8,7 @@ names, a chart, a table and a VBA project.
 It is made by `edit.py` with [XlsxWriter](https://github.com/jmcnamara/XlsxWriter) 3.2.9. Its VBA
 project is `xlsxwriter_vbaProject.bin` of `crates/ras-ovba/tests/fixtures` (BSD-2-Clause,
 Copyright (c) 2013-2026 John McNamara; the licence text is there, `LICENSE-XlsxWriter.txt`).
+
+`excel-smartart-object.xlsx` was saved by Excel 2021 (Japanese, Windows 11): a SmartArt process
+of three steps and a text file embedded as an icon (挿入 → オブジェクト → ファイルから, アイコンで
+表示). The author and the paths in the embedded package were replaced (`RAS`, `user0000`).

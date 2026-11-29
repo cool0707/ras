@@ -335,6 +335,11 @@ pub fn same_code(a: &str, b: &str) -> bool {
 fn drift_hash(code: &str) -> u32 {
     let mut out = String::with_capacity(code.len());
     for line in code.split("\r\n") {
+        // `Attribute` lines (the `VB_Description` of a procedure, written by `ras pack`) are in
+        // the file but never in the code pane the sync reads back.
+        if line.trim_start().starts_with("Attribute ") {
+            continue;
+        }
         let chars: Vec<char> = line.chars().collect();
         let mut i = 0;
         let mut in_string = false;
@@ -529,6 +534,11 @@ mod tests {
         let saved = "Private Const R As Double = 0.1\r\nSub A()\r\n    Err.Raise Err.Number, Err.source, \"Msg\"\r\n    x = RAS_NumStr(0.1 + 0.2) & RAS_NumStr(1E+20) & 7# & (v And &H3FFFFFFF)\r\nEnd Sub\r\n";
         let code = format!("' RAS-GENERATED hash={:08X}\r\n{saved}", drift_hash(body));
         assert_eq!(has_drifted(&code), Some(false));
+        // A procedure's `Attribute` line, written by `ras pack`, is not in the code pane.
+        let packed = "Sub A()\r\nAttribute A.VB_Description = \"Doc\"\r\n    x = 1\r\nEnd Sub\r\n";
+        let pane = "Sub A()\r\n    x = 1\r\nEnd Sub\r\n";
+        let read = format!("' RAS-GENERATED hash={:08X}\r\n{pane}", drift_hash(packed));
+        assert_eq!(has_drifted(&read), Some(false));
         // Real edits are still found: values, string contents, comments.
         assert_eq!(has_drifted(&code.replace("0.1\r\n", "0.2\r\n")), Some(true));
         assert_eq!(has_drifted(&code.replace("\"Msg\"", "\"msg\"")), Some(true));

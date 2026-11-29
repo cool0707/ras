@@ -177,7 +177,10 @@ function setWorkbookPath(name: string) {
     const f = files.find((x) => x.path === "ras.toml");
     if (!f) return;
     const line = `workbook = "${name.replace(/"/g, "")}"`;
-    if (/^\s*workbook\s*=.*$/m.test(f.text)) f.text = f.text.replace(/^\s*workbook\s*=.*$/m, line);
+    // (Within the line: `\s` would take the line break before it too, and a ras.toml with CRLF
+    // would be left with a lone CR, which TOML refuses.)
+    const old = /^[ \t]*workbook[ \t]*=[^\r\n]*/m;
+    if (old.test(f.text)) f.text = f.text.replace(old, line);
     else if (/^\[project\][^\n]*\n/m.test(f.text)) f.text = f.text.replace(/^\[project\][^\n]*\n/m, (h) => `${h}${line}\n`);
     else f.text = `[project]\n${line}\n${f.text}`;
     states.delete("ras.toml");

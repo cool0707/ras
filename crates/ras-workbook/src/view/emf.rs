@@ -566,21 +566,35 @@ impl Player {
         if off_dx > 0 && f.escapement == 0.0 {
             let step = if options & 0x2000 != 0 { 8 } else { 4 };
             let mut x = origin.0;
-            let mut list = Vec::new();
+            let mut starts = Vec::new();
             let mut units = 0usize;
             for ch in &chars {
-                list.push(n(self.dc.at((x, origin.1)).0));
+                starts.push(x);
                 // A character outside the BMP has two advances (one per UTF-16 unit).
                 for _ in 0..ch.len_utf16() {
                     x += rd.i32(at + off_dx + units * step);
                     units += 1;
                 }
             }
-            if list.len() > 1 {
-                xs = list.join(" ");
+            // Centred or right-aligned text: the reference point is the middle or the end of
+            // the whole run, so the characters start half or all of its width before it.
+            let width = x - origin.0;
+            let shift = match self.dc.text_align & 6 {
+                6 => width / 2.0,
+                2 => width,
+                _ => 0.0,
+            };
+            if starts.len() > 1 {
+                xs = starts
+                    .iter()
+                    .map(|&x| n(self.dc.at((x - shift, origin.1)).0))
+                    .collect::<Vec<_>>()
+                    .join(" ");
             }
         }
+        // (Characters placed one by one start where they are placed.)
         let anchor = match self.dc.text_align & 6 {
+            _ if !xs.is_empty() => "",
             6 => " text-anchor=\"middle\"",
             2 => " text-anchor=\"end\"",
             _ => "",
@@ -1278,18 +1292,19 @@ pub(crate) fn to_svg(data: &[u8]) -> Option<String> {
     if rd.u32(0) != 1 || rd.u32(40) != 0x464D_4520 {
         return None;
     }
-    // The bounds (device units, inclusive); else the frame (0.01 mm) at the reference device.
+    // The frame (0.01 mm) at the reference device: the picture as Office places it (the
+    // bounds hold only what is drawn, which leaves out a margin, and text measured otherwise).
+    // Else the bounds (device units, inclusive).
     let (l, t, r, b) = (rd.i32(8), rd.i32(12), rd.i32(16), rd.i32(20));
-    let (vx, vy, vw, vh) = if r > l && b > t {
-        (l, t, r - l + 1.0, b - t + 1.0)
-    } else {
-        let (fl, ft, fr, fb) = (rd.i32(24), rd.i32(28), rd.i32(32), rd.i32(36));
-        let (dx, dy, mx, my) = (rd.i32(72), rd.i32(76), rd.i32(80), rd.i32(84));
-        if !(mx > 0.0 && my > 0.0 && fr > fl && fb > ft) {
-            return None;
-        }
+    let (fl, ft, fr, fb) = (rd.i32(24), rd.i32(28), rd.i32(32), rd.i32(36));
+    let (dx, dy, mx, my) = (rd.i32(72), rd.i32(76), rd.i32(80), rd.i32(84));
+    let (vx, vy, vw, vh) = if mx > 0.0 && my > 0.0 && fr > fl && fb > ft {
         let (kx, ky) = (dx / mx / 100.0, dy / my / 100.0);
         (fl * kx, ft * ky, (fr - fl) * kx, (fb - ft) * ky)
+    } else if r > l && b > t {
+        (l, t, r - l + 1.0, b - t + 1.0)
+    } else {
+        return None;
     };
     let mut p = Player {
         dc: Dc::default(),

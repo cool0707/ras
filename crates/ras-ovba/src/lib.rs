@@ -72,7 +72,7 @@ pub use umya_spreadsheet::vba::{
     DocumentKind, DocumentSpec, FormFiles, ModuleKind, ProjectEdit, UserForm, VbaModule,
     VbaProjectInfo,
 };
-pub use workbook::{create_workbook, BookKind};
+pub use workbook::{create_workbook, create_workbook_with_font, BookKind, DefaultFont};
 
 use std::path::PathBuf;
 

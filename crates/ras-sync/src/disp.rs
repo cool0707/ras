@@ -28,6 +28,34 @@ const BUSY: [i32; 3] = [
 /// How long a call is retried while Excel is busy before the sync is put off.
 const BUSY_TIMEOUT_MS: u128 = 3_000;
 
+/// The DISPID of `name` in the type information of `disp`. A sheet or `ThisWorkbook` whose
+/// module has code answers `GetIDsOfNames` through VBA, which fails (error 40036,
+/// `0x800A9C64`) while the project does not compile; the members of Excel's own type library
+/// are still there to be called by their DISPID.
+fn type_info_dispid(disp: &IDispatch, name: &str) -> Option<i32> {
+    // VBA's type information has no `GetIDsOfNames` (E_NOTIMPL): look through its functions.
+    let info = unsafe { disp.GetTypeInfo(0, LCID) }.ok()?;
+    let attr = unsafe { info.GetTypeAttr() }.ok()?;
+    let count = unsafe { (*attr).cFuncs };
+    unsafe { info.ReleaseTypeAttr(attr) };
+    for i in 0..count as u32 {
+        let Ok(desc) = (unsafe { info.GetFuncDesc(i) }) else {
+            continue;
+        };
+        let id = unsafe { (*desc).memid };
+        unsafe { info.ReleaseFuncDesc(desc) };
+        let mut names = [BSTR::new()];
+        let mut found = 0u32;
+        if unsafe { info.GetNames(id, &mut names, &mut found) }.is_ok()
+            && found > 0
+            && names[0].to_string().eq_ignore_ascii_case(name)
+        {
+            return Some(id);
+        }
+    }
+    None
+}
+
 /// A failed call. `number` is the VBA error number when the callee raised one.
 #[derive(Debug, Clone)]
 pub struct ComError {
@@ -241,14 +269,15 @@ impl Obj {
         let w = wide(name);
         let names = [PCWSTR(w.as_ptr())];
         let mut id = 0i32;
-        unsafe {
+        if let Err(e) = unsafe {
             self.0
                 .GetIDsOfNames(&GUID::zeroed(), names.as_ptr(), 1, LCID, &mut id)
+        } {
+            id = type_info_dispid(&self.0, name).ok_or_else(|| ComError {
+                description: format!("{name}: {} (0x{:08X})", e.message(), e.code().0 as u32),
+                ..ComError::from(e)
+            })?;
         }
-        .map_err(|e| ComError {
-            description: format!("{name}: {}", e.message()),
-            ..ComError::from(e)
-        })?;
         // Arguments are passed last to first; the vector owns them for the duration of the call.
         let mut rg: Vec<Value> = args.iter().rev().map(Arg::to_value).collect();
         let mut named = DISPID_PROPERTYPUT;

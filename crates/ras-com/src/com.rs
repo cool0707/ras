@@ -497,9 +497,39 @@ fn dispid(disp: &IDispatch, name: &str) -> Result<i32> {
     let w = wide(name);
     let names = [PCWSTR(w.as_ptr())];
     let mut id = 0i32;
-    unsafe { disp.GetIDsOfNames(&GUID::zeroed(), names.as_ptr(), 1, LCID, &mut id) }
-        .map_err(|e| hresult_error(e.code(), name))?;
+    if let Err(e) = unsafe { disp.GetIDsOfNames(&GUID::zeroed(), names.as_ptr(), 1, LCID, &mut id) }
+    {
+        return type_info_dispid(disp, name).ok_or_else(|| hresult_error(e.code(), name));
+    }
     Ok(id)
+}
+
+/// The DISPID of `name` in the type information of `disp`. A sheet or `ThisWorkbook` whose
+/// module has code answers `GetIDsOfNames` through VBA, which fails (error 40036,
+/// `0x800A9C64`) while the project does not compile; the members of Excel's own type library
+/// are still there to be called by their DISPID.
+fn type_info_dispid(disp: &IDispatch, name: &str) -> Option<i32> {
+    // VBA's type information has no `GetIDsOfNames` (E_NOTIMPL): look through its functions.
+    let info = unsafe { disp.GetTypeInfo(0, LCID) }.ok()?;
+    let attr = unsafe { info.GetTypeAttr() }.ok()?;
+    let count = unsafe { (*attr).cFuncs };
+    unsafe { info.ReleaseTypeAttr(attr) };
+    for i in 0..count as u32 {
+        let Ok(desc) = (unsafe { info.GetFuncDesc(i) }) else {
+            continue;
+        };
+        let id = unsafe { (*desc).memid };
+        unsafe { info.ReleaseFuncDesc(desc) };
+        let mut names = [BSTR::new()];
+        let mut found = 0u32;
+        if unsafe { info.GetNames(id, &mut names, &mut found) }.is_ok()
+            && found > 0
+            && names[0].to_string().eq_ignore_ascii_case(name)
+        {
+            return Some(id);
+        }
+    }
+    None
 }
 
 /// `Invoke` with the arguments in call order. Retries while Excel rejects the call because it is busy.

@@ -267,8 +267,9 @@ pub fn run(root: &Path, command: &SheetCommand) -> Result<ExitCode, String> {
         }
         Err(Failure::Error(message)) => {
             if json {
+                // (As without --json: 1 is for a removal refused, 2 for what could not be done.)
                 println!("{}", serde_json::json!({ "ok": false, "error": message }));
-                Ok(ExitCode::from(1))
+                Ok(ExitCode::from(2))
             } else {
                 Err(message)
             }

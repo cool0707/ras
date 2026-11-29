@@ -152,6 +152,15 @@ fn plain_label(text: &str) -> String {
 }
 
 /// Whether a window of this class is a dialog at all.
+/// A space between `Excel の` and a word in Latin letters: `Excel の VBA の…`.
+fn spaced(what: &str) -> String {
+    if what.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+        format!(" {what}")
+    } else {
+        what.to_string()
+    }
+}
+
 pub fn is_dialog_class(class: &str) -> bool {
     class == "#32770"
         || class.eq_ignore_ascii_case("NUIDialog")
@@ -260,7 +269,7 @@ impl Dialog {
     pub fn report(&self) -> String {
         format!(
             "{LOG_PREFIX}Excel が{}を表示して応答を待っています: {}  — Excel 側で応答してください",
-            self.what(),
+            spaced(self.what()),
             self.summary()
         )
     }
@@ -268,9 +277,9 @@ impl Dialog {
     /// The line printed when `Mode::Dismiss` has answered (or could not answer) the dialog.
     pub fn dismissed_report(&self, action: &Action) -> String {
         match action {
-            Action::Click(i) => format!("{LOG_PREFIX}Excel の{}を「{}」で閉じました: {}", self.what(), self.buttons[*i].label(), self.summary()),
-            Action::Close => format!("{LOG_PREFIX}Excel の{}を閉じました: {}", self.what(), self.summary()),
-            Action::Leave => format!("{LOG_PREFIX}Excel が{}を表示して応答を待っています（自動では閉じられません）: {}  — Excel 側で応答してください", self.what(), self.summary()),
+            Action::Click(i) => format!("{LOG_PREFIX}Excel の{}を「{}」で閉じました: {}", spaced(self.what()), self.buttons[*i].label(), self.summary()),
+            Action::Close => format!("{LOG_PREFIX}Excel の{}を閉じました: {}", spaced(self.what()), self.summary()),
+            Action::Leave => format!("{LOG_PREFIX}Excel が{}を表示して応答を待っています（自動では閉じられません）: {}  — Excel 側で応答してください", spaced(self.what()), self.summary()),
         }
     }
 }
@@ -360,7 +369,7 @@ mod tests {
         assert_eq!(ja.dismissal(), Action::Click(1));
         assert_eq!(ja.summary(), "「Microsoft Visual Basic」 実行時エラー '9': / インデックスが有効範囲にありません。 [継続] [終了] [デバッグ] [ヘルプ]");
         assert!(ja.report().starts_with(
-            "[ras] Excel がVBA の実行時エラーのダイアログを表示して応答を待っています: "
+            "[ras] Excel が VBA の実行時エラーのダイアログを表示して応答を待っています: "
         ));
         assert!(ja
             .dismissed_report(&Action::Click(1))

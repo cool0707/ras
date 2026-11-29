@@ -1085,10 +1085,16 @@ fn hyperlinks_are_followed_with_their_event() {
     let (stdout, stderr, ok) = p.run("Main.edit");
     assert!(ok, "{stderr}\n{stdout}");
     // The empty cell of a link added shows its address; the link of A1 changed and moved to A2
-    // with its row; B6 and C6 had none left.
+    // with its row; B6 and C6 had none left. `clearHyperlinks` raises `Change` (as Excel does).
     assert_eq!(
         lines(&stdout),
-        vec!["Change C6", "Change 1:1", "after 1 A2 ヒント", "error 9"]
+        vec![
+            "Change C6",
+            "Change C6",
+            "Change 1:1",
+            "after 1 A2 ヒント",
+            "error 9"
+        ]
     );
     let links = p.saved().hyperlinks(0, rng("A1:Z100")).unwrap();
     assert_eq!(links.len(), 1);

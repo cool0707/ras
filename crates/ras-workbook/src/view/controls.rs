@@ -28,6 +28,11 @@ pub(crate) struct Controls {
     /// The items of the list and combo boxes, by name, as the stand-in for Excel has them
     /// (`state`): drawn in place of those of the file.
     lists: std::collections::HashMap<String, Vec<String>>,
+    /// An embedded object's program (`progId`) and data part, by its shape.
+    ole: std::collections::HashMap<u32, (String, Option<String>)>,
+    /// An embedded object's fill and line, from its shape in the drawing (CSS: the fill, and
+    /// the border drawn over the picture).
+    frames: std::collections::HashMap<u32, (String, String)>,
     /// The text boxes of the form controls (by their shapes): 余白 自動, the insets (points).
     boxes: std::collections::HashMap<u32, (bool, [f64; 4])>,
 }
@@ -142,6 +147,28 @@ impl Controls {
                 );
             }
         }
+        // The embedded objects: their program and data, for the name shown without a picture.
+        let mut ole = std::collections::HashMap::new();
+        if let Some(root) = parts.sheet_element(sheet_part, "oleObjects") {
+            let mut found = Vec::new();
+            root.find_all("oleObject", &mut found);
+            for o in found {
+                let Some(id) = o.attr("shapeId").and_then(spid_number) else {
+                    continue;
+                };
+                let part = o
+                    .attr("id")
+                    .and_then(|r| rels.get(r))
+                    .map(|(_, p)| p.clone());
+                let entry = ole.entry(id).or_insert((String::new(), None));
+                if entry.0.is_empty() {
+                    entry.0 = o.attr("progId").unwrap_or("").to_string();
+                }
+                if entry.1.is_none() {
+                    entry.1 = part;
+                }
+            }
+        }
         // The text boxes of the form controls' VML shapes: 余白 自動 (`o:insetmode`), and their
         // insets (points).
         let mut boxes = std::collections::HashMap::new();
@@ -177,6 +204,8 @@ impl Controls {
             font: font.clone(),
             activex,
             lists: std::collections::HashMap::new(),
+            ole,
+            frames: std::collections::HashMap::new(),
         }
     }
 
@@ -329,6 +358,9 @@ impl Controls {
         }
         if let Some(sp) = mirror {
             self.list[i].apply_mirror(sp, &ctx.theme);
+            if self.list[i].kind == "Pict" {
+                self.frames.insert(id, object_frame(sp));
+            }
         }
         self.draw(i, env, ctx)
     }
@@ -378,8 +410,32 @@ impl Controls {
             Some(ax) => {
                 picture().unwrap_or_else(|| activex_html(c, ax, &settings, &self.font, items))
             }
-            // An embedded object: its picture.
-            None if c.kind == "Pict" => picture()?,
+            // An embedded object: its picture (Excel's drawing of its icon or content), on the
+            // object's fill and under its line; without one it can draw, a file's icon.
+            None if c.kind == "Pict" => {
+                let drawable = |p: &String| {
+                    let data = ctx.parts.bytes(p)?;
+                    let emf = p.to_ascii_lowercase().ends_with(".emf");
+                    let ok = if emf {
+                        super::emf::to_svg(data).is_some()
+                    } else {
+                        super::drawing::image_mime(p).is_some()
+                    };
+                    ok.then(|| super::drawing::picture_of(ctx, p, data, ""))
+                };
+                let body = c.image.as_ref().and_then(drawable).unwrap_or_else(|| {
+                    let (prog, part) = self.ole.get(&c.shape_id).cloned().unwrap_or_default();
+                    let label = part
+                        .and_then(|p| ctx.parts.bytes(&format!("{p}#label")))
+                        .map(|b| String::from_utf8_lossy(b).into_owned())
+                        .unwrap_or_else(|| object_name(&prog));
+                    file_icon_html(ctx, &label)
+                });
+                let (fill, line) = self.frames.get(&c.shape_id).cloned().unwrap_or_default();
+                format!(
+                    "<div style=\"position:absolute;inset:0;{fill}\">{body}<div style=\"position:absolute;inset:0;box-sizing:border-box;{line}\"></div></div>"
+                )
+            }
             None => form_html(c, env, &self.font, items)?,
         };
         // A form control's settings, and its text where it shows one.
@@ -561,6 +617,75 @@ impl Controls {
 }
 
 /// The CSS of a text's font (what it does not say: `default`'s name and size).
+/// An embedded object's fill and line from its shape in the drawing (`spPr`): CSS for the box
+/// behind the picture and for the border over it. Excel gives a new object a white fill and a
+/// black 0.75 pt line.
+fn object_frame(sp: &Node) -> (String, String) {
+    let Some(pr) = sp.child("spPr") else {
+        return Default::default();
+    };
+    let rgb = |n: &Node| {
+        n.child("srgbClr")
+            .and_then(|c| c.attr("val"))
+            .map(|v| format!("#{v}"))
+    };
+    let fill = pr
+        .child("solidFill")
+        .and_then(rgb)
+        .map(|c| format!("background:{c};"))
+        .unwrap_or_default();
+    let line = pr
+        .child("ln")
+        .filter(|ln| ln.child("noFill").is_none())
+        .and_then(|ln| {
+            let color = ln.child("solidFill").and_then(rgb)?;
+            let width = ln
+                .attr("w")
+                .and_then(|w| w.parse::<f64>().ok())
+                .unwrap_or(9525.0)
+                / 12700.0;
+            Some(format!("border:{}pt solid {color};", n(width)))
+        })
+        .unwrap_or_default();
+    (fill, line)
+}
+
+/// The name of an object's program as Excel shows it under an icon it has no picture of:
+/// `Word.Document.12` -> `Word.Document`, `Package` -> `パッケージ`.
+fn object_name(prog: &str) -> String {
+    if prog.is_empty() || prog.eq_ignore_ascii_case("Package") {
+        return "パッケージ".into();
+    }
+    let parts: Vec<&str> = prog.split('.').collect();
+    match parts.as_slice() {
+        [a, b, v] if v.chars().all(|c| c.is_ascii_digit()) => format!("{a}.{b}"),
+        _ => prog.to_string(),
+    }
+}
+
+/// A file's icon with its name under it, laid out as Excel's pictures of icons are (51 × 53:
+/// the icon 32 × 32 at the top, the name centred under it): for an embedded object whose
+/// picture cannot be drawn (the page cannot know which icon the PC gives that kind of file).
+fn file_icon_html(ctx: &Ctx, label: &str) -> String {
+    let svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 51 53\" preserveAspectRatio=\"none\">\
+         <path d=\"M15.5 1.5h14l8 8v21h-22z\" fill=\"#fff\" stroke=\"#5f6b7a\"/>\
+         <path d=\"M29.5 1.5v8h8\" fill=\"#e8ebef\" stroke=\"#5f6b7a\"/>\
+         <path d=\"M19.5 15.5h14M19.5 19.5h14M19.5 23.5h10\" stroke=\"#9aa5b1\"/>\
+         <text x=\"25.5\" y=\"33\" text-anchor=\"middle\" dominant-baseline=\"text-before-edge\" \
+         style=\"font-family:'Yu Gothic UI','Yu Gothic',Meiryo,sans-serif;font-size:12px\">{}</text></svg>",
+        esc(label)
+    );
+    let i = ctx.images.borrow_mut().add(
+        &format!("ole-icon:{label}"),
+        svg.as_bytes(),
+        "image/svg+xml",
+    );
+    format!(
+        "<img alt=\"\" data-img=\"{i}\" style=\"position:absolute;inset:0;width:100%;height:100%\">"
+    )
+}
+
 fn text_css(t: &Text, default: &(String, f64)) -> String {
     let mut css = format!(
         "font-family:{};font-size:{}pt;",

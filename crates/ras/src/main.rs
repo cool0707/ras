@@ -1119,6 +1119,39 @@ fn cmd_unpack(root: &Path, book: Option<&Path>) -> Result<ExitCode, String> {
 const AGENTS_TEMPLATE: &str = include_str!("../templates/AGENTS.md");
 const CHEATSHEET: &str = include_str!("../../../docs/cheatsheet.md");
 
+/// The language of this PC's user interface (`ja-JP`, `en-US`, ...; empty when unknown): on
+/// Windows its display language, elsewhere `LC_ALL` / `LC_MESSAGES` / `LANG`.
+fn system_language() -> String {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetUserDefaultUILanguage() -> u16;
+        }
+        // SAFETY: no arguments; returns the language identifier of the user's UI language.
+        let id = unsafe { GetUserDefaultUILanguage() };
+        let (primary, sub) = (id & 0x3FF, id >> 10);
+        match primary {
+            0x11 => "ja-JP",
+            0x12 => "ko-KR",
+            0x04 if sub == 0x01 || sub == 0x03 || sub == 0x05 => "zh-TW",
+            0x04 => "zh-CN",
+            0x09 => "en-US",
+            _ => "",
+        }
+        .to_string()
+    }
+    #[cfg(not(windows))]
+    {
+        ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .iter()
+            .filter_map(|k| std::env::var(k).ok())
+            .find(|v| !v.is_empty() && v != "C" && v != "POSIX")
+            .map(|v| v.split('.').next().unwrap_or("").replace('_', "-"))
+            .unwrap_or_default()
+    }
+}
+
 fn cmd_init(dir: &Path, workbook: Option<&str>) -> Result<ExitCode, String> {
     let toml_path = dir.join("ras.toml");
     if toml_path.exists() {
@@ -1170,8 +1203,14 @@ fn cmd_init(dir: &Path, workbook: Option<&str>) -> Result<ExitCode, String> {
             } else {
                 ras_ovba::BookKind::Xlsm
             };
-            std::fs::write(&path, ras_ovba::create_workbook(kind, &["Sheet1"]))
-                .map_err(|e| e.to_string())?;
+            // In the font Excel gives a new workbook in the language of this PC (游ゴシック in
+            // Japanese): the column widths are measured with it.
+            let font = ras_ovba::DefaultFont::for_language(&system_language());
+            std::fs::write(
+                &path,
+                ras_ovba::create_workbook_with_font(kind, &["Sheet1"], &font),
+            )
+            .map_err(|e| e.to_string())?;
         }
     }
     println!(

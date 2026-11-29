@@ -1055,6 +1055,24 @@ impl Checker<'_> {
             };
             let env = self.prog.class_env(*i, iargs);
             let idef = self.prog.classes[*i].clone();
+            // VBA cannot implement a member whose name has `_` (`Implements` takes the procedure
+            // `I_do_it` apart at the wrong underscore): reserved words get one too (`print_`).
+            let members = idef
+                .methods
+                .iter()
+                .map(|&m| self.prog.fns[m].name.clone())
+                .chain(idef.fields.iter().map(|f| f.name.clone()));
+            for name in members.collect::<Vec<_>>() {
+                let vba = crate::names::member_ident(&name);
+                if vba.contains('_') {
+                    let why = if name.contains('_') {
+                        "名前に `_` を含む".to_string()
+                    } else {
+                        format!("VBA の予約語と同じ名前の（VBA では `{vba}` になる）")
+                    };
+                    self.err(class.name_span, "E0342", format!("インターフェイス `{}` のメンバー `{name}` は、{why}ため、VBA のクラスで実装できません。インターフェイスのメンバーの名前を変えてください", idef.name));
+                }
+            }
             for &m in &idef.methods {
                 let want = self.prog.fns[m].clone();
                 let found = class.methods.iter().copied().find(|&f| {
