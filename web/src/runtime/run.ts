@@ -5,6 +5,7 @@
 import { Buffer } from "buffer";
 import * as path from "path-browserify";
 import { MemFs } from "./memfs";
+import { lang, t } from "../i18n";
 import { NodeWorld, formatConsole } from "./node";
 
 /** The `Book` class of the wasm module (crates/ras-wasm/src/lib.rs). */
@@ -127,7 +128,7 @@ function askingHooks(hooks: Record<string, unknown>, ask: Ask, say: (text: strin
                             : ask({ kind: "inputBox", prompt: String(args[0]), title: args[1] === undefined ? null : String(args[1]), default: args[2] === undefined || args[2] === null ? null : String(args[2]) });
                     if (answer === undefined) return given ? given(...args) : undefined;
                     if (name === "msgBox") say(`[MsgBox] ${args[0]} → ${BUTTON_NAMES[answer as number] || answer}`);
-                    else say(`[InputBox] ${args[0]} → ${answer === false ? "（キャンセル）" : answer}`);
+                    else say(`[InputBox] ${args[0]} → ${answer === false ? t("（キャンセル）", "(cancelled)") : answer}`);
                     return answer;
                 };
             },
@@ -186,7 +187,8 @@ function prepare(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "stdout" 
     };
     const reportFile = "/tmp/ras-run-report.json";
     const eventsFile = "/tmp/ras-test-events.jsonl";
-    const env: Record<string, string> = { RAS_BOOK_ADDON: "ras_book", RAS_DIALOGS: "off" };
+    // RAS_LANG: the run time's messages in the display language (as `ras run` passes it to Node).
+    const env: Record<string, string> = { RAS_BOOK_ADDON: "ras_book", RAS_DIALOGS: "off", RAS_LANG: lang };
     let argv: string[];
     let script: string;
     if (job.kind === "run") {
@@ -357,7 +359,7 @@ export class ServeSession {
     /** Hands the program a request; gives its answer, with the workbook when it changed. */
     request(m: Record<string, unknown>): { reply: ServeReply; snapshot: ServeSnapshot | null } {
         const ended = (description: string): { reply: ServeReply; snapshot: null } => ({ reply: { id: 0, ok: false, error: { code: 0, description, file: null, line: 0 } }, snapshot: null });
-        if (this.exited !== null) return ended(`プログラムが終了しました（終了コード ${this.exited}）。`);
+        if (this.exited !== null) return ended(t(`プログラムが終了しました（終了コード ${this.exited}）。`, `The program ended (exit code ${this.exited}).`));
         this.reply = null;
         const code = printing(this.print, () =>
             this.world.guard(() => {
@@ -366,9 +368,9 @@ export class ServeSession {
         );
         if (code !== undefined) {
             this.exited = this.world.finish(code);
-            if (this.reply === null) return ended(`プログラムが終了しました（終了コード ${this.exited}）。`);
+            if (this.reply === null) return ended(t(`プログラムが終了しました（終了コード ${this.exited}）。`, `The program ended (exit code ${this.exited}).`));
         }
-        const reply = this.reply ?? { id: 0, ok: false, error: { code: 0, description: "プログラムから応答がありませんでした。", file: null, line: 0 } };
+        const reply = this.reply ?? { id: 0, ok: false, error: { code: 0, description: t("プログラムから応答がありませんでした。", "The program did not answer."), file: null, line: 0 } };
         return { reply, snapshot: this.snapshot(reply) };
     }
 

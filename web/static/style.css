@@ -1,4 +1,7 @@
 :root {
+    /* The UI's fonts by the page's language (<html lang>, set from the display language): Japanese
+       fonts early for Japanese, the Latin system fonts first for English. */
+    --ui-font: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
     --bg: #f6f6f6;
     --panel: #ffffff;
     --text: #222222;
@@ -17,6 +20,9 @@
     --ok: #107c41;
     --shadow: 0 8px 30px rgba(0, 0, 0, 0.18);
     color-scheme: light;
+}
+:root:lang(en) {
+    --ui-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
@@ -74,7 +80,7 @@ body {
     flex-direction: column;
     background: var(--bg);
     color: var(--text);
-    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+    font: 14px/1.5 var(--ui-font);
 }
 .sr {
     position: absolute;

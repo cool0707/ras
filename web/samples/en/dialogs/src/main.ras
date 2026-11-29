@@ -1,0 +1,24 @@
+// msgBox and inputBox are shown as dialogs in the browser.
+
+export function ask() {
+    const name = inputBox("What is your name?", "RAS", "Guest");
+    if (name == "") {
+        msgBox("Cancelled");
+        return;
+    }
+    const answer = msgBox(`${name}, write to cell A1?`, vbYesNo + vbQuestion, "Confirm");
+    if (answer == vbYes) {
+        Sheet1.range("A1").value = `Hello, ${name}`;
+        debug.print("Written");
+    } else {
+        debug.print("Not written");
+    }
+}
+
+/** A run-time error is shown with the RAS file and line number. */
+export function oops() {
+    const xs: int[] = [1, 2, 3];
+    for (let i = 0; i <= xs.length; i++) {
+        debug.print(xs[i]);
+    }
+}

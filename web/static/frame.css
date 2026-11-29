@@ -51,6 +51,10 @@
     --vscode-menu-separatorBackground: #e0e0e0;
     color-scheme: light;
 }
+/* English pages: the Latin system fonts first, the Japanese ones only as fallbacks. */
+:root:lang(en) {
+    --vscode-font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
+}
 @media (prefers-color-scheme: dark) {
     :root {
         --vscode-foreground: #e6e6e6;

@@ -4,14 +4,18 @@
 // Dialogs: when the page is cross-origin isolated (see sw.js), the worker waits on a shared
 // buffer while the page shows the dialog; otherwise they get the answers `ras run` gives.
 
-import init, { Book } from "../pkg/ras_wasm.js";
+import init, { Book, set_language as setLanguage } from "../pkg/ras_wasm.js";
+import { setLang } from "./i18n";
 import { runJob, ServeSession, type Ask, type Dialog, type FormChannel, type RunJob, type ServeReply, type ServeSnapshot, type WasmBookClass } from "./runtime/run";
 
-/** `shared`: the dialogs' answers; `forms`: what the user does on the forms (both as `asker` lays them out). */
+/**
+ * `shared`: the dialogs' answers; `forms`: what the user does on the forms (both as `asker` lays
+ * them out); `lang`: the page's display language ("ja" / "en").
+ */
 export type ToWorker =
-    | { type: "run"; module: WebAssembly.Module; job: RunJob; shared: SharedArrayBuffer | null; forms: SharedArrayBuffer | null }
+    | { type: "run"; module: WebAssembly.Module; job: RunJob; shared: SharedArrayBuffer | null; forms: SharedArrayBuffer | null; lang: string }
     /** The run mode of the book tab: the program started (`ras-main.js --serve`), then its `start` request. */
-    | { type: "serve"; module: WebAssembly.Module; job: RunJob; shared: SharedArrayBuffer | null; forms: SharedArrayBuffer | null }
+    | { type: "serve"; module: WebAssembly.Module; job: RunJob; shared: SharedArrayBuffer | null; forms: SharedArrayBuffer | null; lang: string }
     /** What was done on the sheet in run mode (`$rt.serve`'s requests). */
     | { type: "request"; id: number; request: Record<string, unknown> };
 export type FromWorker =
@@ -67,6 +71,18 @@ function formChannel(shared: SharedArrayBuffer): FormChannel {
 
 let session: ServeSession | null = null;
 
+/**
+ * The wasm module started, in the page's language: the run time's messages (`globalThis.RAS_LANG`,
+ * which crates/ras-compiler/src/js reads), the stand-in's and this worker's own.
+ */
+async function start(m: { module: WebAssembly.Module; lang: string }) {
+    const lang = m.lang === "ja" ? "ja" : "en";
+    (globalThis as { RAS_LANG?: string }).RAS_LANG = lang;
+    setLang(lang);
+    await init({ module_or_path: m.module });
+    setLanguage(lang);
+}
+
 function reply(id: number, request: Record<string, unknown>) {
     const r = session!.request(request);
     post({ type: "reply", id, ...r, exited: session!.exited !== null }, r.snapshot ? [r.snapshot.bytes.buffer] : []);
@@ -84,7 +100,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     }
     if (m.type === "serve") {
         try {
-            await init({ module_or_path: m.module });
+            await start(m);
             const output = (stream: "stdout" | "stderr", text: string) => post({ type: "output", stream, text });
             session = new ServeSession(Book as unknown as WasmBookClass, m.job, output, m.shared ? asker(m.shared) : undefined, m.forms ? formChannel(m.forms) : undefined);
             reply(0, { op: "start" });
@@ -95,7 +111,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     }
     if (m.type !== "run") return;
     try {
-        await init({ module_or_path: m.module });
+        await start(m);
         const started = performance.now();
         const result = runJob(
             Book as unknown as WasmBookClass,

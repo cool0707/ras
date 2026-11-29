@@ -7,6 +7,7 @@
 import { applyUpdate, initialState, px } from "../../editors/vscode/src/formRunner/protocol";
 import type { FormState, PanelMessage, RuntimeMessage, UserAction } from "../../editors/vscode/src/formRunner/protocol";
 import { versioned } from "./versioned";
+import { t, withLang } from "./i18n";
 
 interface Panel {
     frame: HTMLIFrameElement;
@@ -117,8 +118,8 @@ export class FormPanels {
         const box = document.createElement("div");
         box.className = "form-box";
         const frame = document.createElement("iframe");
-        frame.title = `フォーム ${state.name}`;
-        frame.src = versioned("runner.html");
+        frame.title = t(`フォーム ${state.name}`, `Form ${state.name}`);
+        frame.src = withLang(versioned("runner.html"));
         box.append(frame);
         // Forms shown later are on top of the earlier ones, a little to the lower right.
         const n = this.panels.size;

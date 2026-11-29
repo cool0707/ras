@@ -19,6 +19,13 @@ html, body { background: transparent; overflow: hidden; }
 // The VS Code extension's webview in a frame of the playground: what it posts to VS Code goes
 // to the page (designer.ts / forms.ts), which answers with postMessage as VS Code does.
 (() => {
+    // The display language is the page's (designer.ts / forms.ts put `?lang=ja|en` on the frame's URL).
+    const asked = new URLSearchParams(location.search).get("lang");
+    const tag = asked || (navigator.languages && navigator.languages[0]) || navigator.language || "";
+    const lang = /^ja\b/i.test(tag) ? "ja" : "en";
+    document.documentElement.lang = lang;
+    window.RAS_LANG = lang;
+    if (lang === "en") document.title = "RAS Form";
     let state;
     window.acquireVsCodeApi = () => ({
         postMessage: (message) => parent.postMessage({ rasFrame: message }, "*"),
