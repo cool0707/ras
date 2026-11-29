@@ -1828,13 +1828,23 @@ const EXPLORER = "ras-playground:explorer-pane";
 function toggleExplorer(show = $("explorer").hidden) {
     $("explorer").hidden = !show;
     $("explorer-splitter").hidden = !show;
-    $("explorer-toggle").setAttribute("aria-pressed", String(show));
+    placeExplorerToggle(show);
     try {
         const saved = JSON.parse(localStorage.getItem(EXPLORER) || "{}");
         localStorage.setItem(EXPLORER, JSON.stringify({ ...saved, hidden: !show }));
     } catch {
         // Not kept without storage.
     }
+}
+
+/** The toggle of the explorer: in its head while it is shown, at the left of the editor's tabs while it is hidden. */
+function placeExplorerToggle(show: boolean) {
+    const toggle = $("explorer-toggle");
+    const focused = document.activeElement === toggle;
+    toggle.setAttribute("aria-pressed", String(show));
+    if (show) $("explorer").querySelector(".explorer-head")!.prepend(toggle);
+    else $("explorer-toggle-closed").append(toggle);
+    if (focused) toggle.focus();
 }
 
 /** The explorer's width (dragged on its edge) and whether it is shown. */
@@ -1864,7 +1874,7 @@ function setUpExplorerPane() {
     const show = saved.hidden === undefined ? window.innerWidth > 860 : !saved.hidden;
     pane.hidden = !show;
     splitter.hidden = !show;
-    $("explorer-toggle").setAttribute("aria-pressed", String(show));
+    placeExplorerToggle(show);
     $("explorer-toggle").onclick = () => toggleExplorer();
     splitter.addEventListener("pointerdown", (e) => {
         if (e.button !== 0) return;

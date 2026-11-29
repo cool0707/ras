@@ -314,6 +314,30 @@ button:disabled {
     padding: 1px 4px;
     outline: none;
 }
+/* The explorer's toggle: at the left of the explorer's head while it is shown, of the editor's
+   tabs while it is hidden (main.ts moves it). */
+.explorer-head .explorer-toggle {
+    margin: 0 4px 0 -6px;
+}
+.editor-head {
+    display: flex;
+    align-items: stretch;
+    border-bottom: 1px solid var(--line);
+    flex: none;
+}
+.editor-head .tabs {
+    flex: 1;
+    min-width: 0;
+    border-bottom: 0;
+}
+.explorer-toggle-slot {
+    display: flex;
+    align-items: center;
+    padding-left: 6px;
+}
+.explorer-toggle-slot:empty {
+    display: none;
+}
 .icon-button {
     min-height: 30px;
     padding: 4px 6px;
