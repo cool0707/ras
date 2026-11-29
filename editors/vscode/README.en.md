@@ -22,7 +22,7 @@ When `ras` is not found, an error message is shown; its [Open Settings] button l
 - The sync status in the status bar
 - Debugging with breakpoints (stepping, variables and watch expressions, stopping on exceptions). User forms are shown and run in a VS Code panel
 - A user form designer (visual editing of `forms/*.form.json`)
-- Running tests and showing their results in the Test Explorer (`ras test`)
+- Running and debugging tests and showing their results in the Test Explorer (`ras test`)
 - Display language: the extension, the language server and the `ras` processes it starts use Japanese when VS Code's display language is Japanese, and English otherwise
 
 ## Commands
@@ -197,11 +197,12 @@ On Mac and Linux, and on Windows without Excel, the program reads the workbook o
 The tests in `test/**/*.test.ras` (`[test] include` in `ras.toml` changes where) are shown in VS Code's **Test Explorer** (the flask icon in the Activity Bar), as a tree of test files → `describe` → `test`. The list comes from `ras test --list`, which reads it from the syntax without running the tests. Saving, adding or deleting a `.ras` file or `ras.toml` reads the list again.
 
 - **Running**: ▷ in the Test Explorer runs all the tests, a test file, a `describe` or a single test. In the editor of a test file, ▷ is also shown in the gutter next to each `describe` / `test`. The command "Test: Run Test at Cursor" works too.
+- **Debugging**: "Debug Test" in the Test Explorer or in the gutter's context menu debugs the tests. They stop at breakpoints in the test files and in the `.ras` files of `src/`, with variables, watch expressions and stepping. A debug session starts for each test file and closes when its tests have finished. While stopped, the tests do not time out. The results are shown as for a normal run.
 - **Results**: passed, failed and skipped tests (`test.skip` / `test.todo` included) are marked in the Test Explorer and in the gutter. A failed test shows its message on the line of the failed `expect`, and for `toBe` / `toEqual` and the like the difference between the expected and the actual value can be opened. The output of `debug.print` is shown next to the line that printed it and in the Test Results panel. The message also gives where the workbook of a failed test was saved (`build/test/workbooks/`).
 - As with `ras test`, the tests run on the Excel stand-in, without starting Excel (the run target in the status bar does not change that). The Node.js that comes with VS Code is used, so no separate installation is needed. The file that reads and writes workbooks (`ras_book.node`) is looked for as for debugging: the setting `ras.debug.bookAddon`, the one shipped with the extension, then the folder of the `ras` executable.
 - Unsaved files are saved before running. With compile errors the tests do not run, and the errors are shown as the result of the tests.
 - The cases of a `test.each` decided at run time (whose table is not an array literal) are shown under their template once they have run.
-- ■ in the Test Results panel stops the run.
+- ■ in the Test Results panel stops the run (while debugging, it also ends the tests held at a breakpoint).
 
 ## Settings
 

@@ -307,28 +307,39 @@ class RasDebugConfigurationProvider implements vscode.DebugConfigurationProvider
 			formHosts.delete(id);
 		});
 
-		const dir = debugDir.replace(/\\/g, "/");
 		return {
-			type: "node",
-			request: "attach",
-			name: config.name,
+			...attachConfiguration(config.name, root, debugDir, ["ras-main.js"]),
 			address: "127.0.0.1",
 			port,
 			// The process waits at its first line until the breakpoints are in place.
 			continueOnAttach: !config.stopOnEntry,
-			sourceMaps: true,
-			outFiles: [`${dir}/**/*.js`],
-			resolveSourceMapLocations: [`${root.replace(/\\/g, "/")}/**`],
-			skipFiles: ["<node_internals>/**", `${dir}/ras-runtime.js`, `${dir}/ras-forms.js`, `${dir}/ras-excel.js`, `${dir}/ras-main.js`],
-			smartStep: true,
-			// COM objects show their properties and class instead of the addon's methods (runtime `debugProperties`).
-			customPropertiesGenerator: "function () { return typeof $rasDebugProperties === 'function' ? $rasDebugProperties(this) : this; }",
-			customDescriptionGenerator:
-				"function (fallback) { return typeof $rasDebugDescription === 'function' ? $rasDebugDescription(this, fallback) : fallback; }",
-			cwd: root,
 			__rasProcess: id,
 		};
 	}
+}
+
+/**
+ * The configuration of VS Code's JavaScript debugger attaching to a process that runs the
+ * JavaScript build in `outDir` (`build/debug/`, or `build/test/` for the tests): the `.ras`
+ * sources through the source maps, with the run time's own files skipped.
+ */
+export function attachConfiguration(name: string, root: string, outDir: string, mains: string[]): vscode.DebugConfiguration {
+	const dir = outDir.replace(/\\/g, "/");
+	return {
+		type: "node",
+		request: "attach",
+		name,
+		sourceMaps: true,
+		outFiles: [`${dir}/**/*.js`],
+		resolveSourceMapLocations: [`${root.replace(/\\/g, "/")}/**`],
+		skipFiles: ["<node_internals>/**", ...["ras-runtime.js", "ras-forms.js", "ras-excel.js", ...mains].map((file) => `${dir}/${file}`)],
+		smartStep: true,
+		// COM objects show their properties and class instead of the addon's methods (runtime `debugProperties`).
+		customPropertiesGenerator: "function () { return typeof $rasDebugProperties === 'function' ? $rasDebugProperties(this) : this; }",
+		customDescriptionGenerator:
+			"function (fallback) { return typeof $rasDebugDescription === 'function' ? $rasDebugDescription(this, fallback) : fallback; }",
+		cwd: root,
+	};
 }
 
 function errorText(error: unknown): string {

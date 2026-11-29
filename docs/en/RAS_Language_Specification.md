@@ -3731,6 +3731,7 @@ ras test --watch                  # watch for changes and re-run the affected te
 | `--ci` | Makes `test.only` and dialogs that are not replaced into errors |
 | `--sequence` | Runs test files one at a time |
 | `--bail <n>` | Aborts when the number of failures reaches `n` |
+| `--inspect-brk[=[<host>:]<port>]` | Starts the Node that runs each test file with the inspector (`127.0.0.1:0` by default) and stops it at its first line until a debugger attaches. The timeout is turned off. The inspector's address is given by an event `{ "type": "inspector", "file", "url", "pid" }` with `--reporter json`, and on the standard error otherwise. Used by the debugging of tests in the VS Code extension (§14.12.10) |
 
 * **Exit code:** 0 if everything succeeds (including skipped and todo), 1 if there are failures, 2 if the tests could not be run, for example because of a compile error.
 * **Compilation:** Before the tests, the same checks as `ras check` are performed, and if there are errors the tests are not run. The same applies to type errors in test files.

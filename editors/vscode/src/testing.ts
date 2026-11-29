@@ -10,7 +10,7 @@ import * as cp from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { bookAddon } from "./debug";
+import { attachConfiguration, bookAddon } from "./debug";
 import { isJa, rasEnv, t } from "./l10n";
 import { findServerExecutable } from "./serverPath";
 import { failureLines, inScope, LineSplitter, nameFilter, parseEvent, parseList } from "./testResults";
@@ -197,7 +197,7 @@ export function registerTesting(context: vscode.ExtensionContext): { disposable:
 		await discoverAll();
 	};
 
-	const runHandler = async (request: vscode.TestRunRequest, token: vscode.CancellationToken) => {
+	const runHandler = async (request: vscode.TestRunRequest, token: vscode.CancellationToken, debug = false) => {
 		if (!vscode.workspace.isTrusted) {
 			void vscode.window.showInformationMessage(t("ワークスペースを信頼するまで、テストは実行できません。", "The tests cannot run until the workspace is trusted."));
 			return;
@@ -211,15 +211,19 @@ export function registerTesting(context: vscode.ExtensionContext): { disposable:
 				if (token.isCancellationRequested) {
 					break;
 				}
-				await runJob(job, run, excluded, token);
+				await runJob(job, run, excluded, token, debug);
 			}
 		} finally {
 			run.end();
 		}
 	};
 
-	/** Runs one `ras test` process and reports its results to `run`. */
-	const runJob = async (job: Job, run: vscode.TestRun, excluded: Set<string>, token: vscode.CancellationToken) => {
+	/**
+	 * Runs one `ras test` process and reports its results to `run`. With `debug`, each test file
+	 * waits at its first line (`--inspect-brk`) until VS Code's JavaScript debugger has attached
+	 * and put the breakpoints of the `.ras` files in place.
+	 */
+	const runJob = async (job: Job, run: vscode.TestRun, excluded: Set<string>, token: vscode.CancellationToken, debug: boolean) => {
 		const exe = findServerExecutable(setting("path"), job.root);
 		const leaves = job.items.flatMap((item) => leafTests(item, excluded));
 		if (exe === undefined) {
@@ -233,6 +237,12 @@ export function registerTesting(context: vscode.ExtensionContext): { disposable:
 		if (job.scope !== undefined && job.scope.length > 0) {
 			args.push("-t", nameFilter(job.scope));
 		}
+		if (debug) {
+			args.push("--inspect-brk");
+		}
+		/** The processes of test files held by the debugger, and their debug sessions. */
+		const debugged = new Set<number>();
+		const sessions = new Set<vscode.DebugSession>();
 		const env: NodeJS.ProcessEnv = rasEnv();
 		delete env.NODE_OPTIONS;
 		delete env.VSCODE_INSPECTOR_OPTIONS;
@@ -275,8 +285,39 @@ export function registerTesting(context: vscode.ExtensionContext): { disposable:
 					}
 					break;
 				}
+				case "inspector":
+					if (debug) {
+						debugged.add(event.pid);
+						void attach(event.file, event.url, event.pid);
+					}
+					break;
 				case "summary":
 					break;
+			}
+		};
+
+		const attach = async (file: string, url: string, pid: number) => {
+			const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(job.root));
+			const config: vscode.DebugConfiguration = {
+				...attachConfiguration(`RAS: ${file}`, job.root, path.join(job.root, "build", "test"), ["ras-test.js", "ras-test-main.js"]),
+				websocketAddress: url,
+				// The test file waits at its first line until the breakpoints are in place.
+				continueOnAttach: true,
+				__rasTestProcess: pid,
+			};
+			// `testRun` (VS Code 1.91+) shows the session as part of the run; older versions ignore it.
+			const options = { testRun: run } as vscode.DebugSessionOptions;
+			const listener = vscode.debug.onDidStartDebugSession((session) => {
+				if (session.configuration.__rasTestProcess === pid) sessions.add(session);
+			});
+			try {
+				const started = await vscode.debug.startDebugging(folder, config, options);
+				if (!started) {
+					// Nobody will attach: the test file would wait for ever.
+					killProcess(pid);
+				}
+			} finally {
+				listener.dispose();
 			}
 		};
 
@@ -341,7 +382,12 @@ export function registerTesting(context: vscode.ExtensionContext): { disposable:
 				resolve(null);
 				return;
 			}
-			const cancel = token.onCancellationRequested(() => child.kill());
+			const cancel = token.onCancellationRequested(() => {
+				// `ras test` waits for the test file's process, which the debugger may hold.
+				for (const pid of debugged) killProcess(pid);
+				for (const session of sessions) void vscode.debug.stopDebugging(session);
+				child.kill();
+			});
 			const lines = new LineSplitter((line) => {
 				const event = parseEvent(line);
 				if (event !== undefined) {
@@ -459,9 +505,11 @@ export function registerTesting(context: vscode.ExtensionContext): { disposable:
 		return [...whole.values(), ...single];
 	};
 
-	const runProfile = controller.createRunProfile(t("実行", "Run"), vscode.TestRunProfileKind.Run, runHandler, true);
+	const runProfile = controller.createRunProfile(t("実行", "Run"), vscode.TestRunProfileKind.Run, (request, token) => runHandler(request, token), true);
+	const debugProfile = controller.createRunProfile(t("デバッグ", "Debug"), vscode.TestRunProfileKind.Debug, (request, token) => runHandler(request, token, true), true);
 	disposables.push(
 		runProfile,
+		debugProfile,
 		vscode.workspace.onDidGrantWorkspaceTrust(() => {
 			if (watching) void discoverAll();
 		}),
@@ -507,6 +555,15 @@ function collect(items: vscode.TestItemCollection): vscode.TestItem[] {
 	const out: vscode.TestItem[] = [];
 	items.forEach((item) => out.push(item));
 	return out;
+}
+
+/** Ends a process that may already have ended. */
+function killProcess(pid: number): void {
+	try {
+		process.kill(pid);
+	} catch {
+		// It has ended.
+	}
 }
 
 function isInside(file: string, root: string): boolean {

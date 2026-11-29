@@ -56,6 +56,8 @@ export type TestEvent =
 			workbook?: string | string[];
 	  }
 	| { type: "error"; file: string; message: string }
+	/** With `--inspect-brk`: the test file's process waits for a debugger at `url`. */
+	| { type: "inspector"; file: string; url: string; pid: number }
 	| { type: "summary"; tests: number; passed: number; failed: number; skipped: number; todo: number; durationMs: number };
 
 /** The files of `ras test --list --reporter json`; undefined when the text is not that. */
