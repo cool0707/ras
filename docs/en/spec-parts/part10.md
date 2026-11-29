@@ -408,3 +408,210 @@ A `/** */` written immediately before a declaration is treated as that declarati
 | (body) | The summary. The first paragraph is shown as the summary in the completion list, and the full text in quick info. Markdown can be used |
 | `@param name description` | Describes an argument. Shown as the description of that argument in parameter info |
 | `@returns description` | Describes the return value |
+| `@template T description` | Describes a generic type parameter (§2.4) |
+| `@throws description` | Errors that may be raised |
+| `@example` | A usage example (shown as a code block) |
+| `@remarks` | Additional notes |
+| `@deprecated description` | Deprecated. Shows a strikethrough and a warning at use sites |
+| `@see` / `{@link name}` | A link to a related item. In quick info, `{@link}` becomes a link that jumps to the definition |
+| `@since` | The version in which it was added |
+| `@property` | Only for members with arguments in type definitions (`.d.ras`). Indicates that the member is a property with arguments rather than a method, and allows assignment to the call form (`listBox.selected(i) = true`, `ws.cells(1, 2) = v`) (§3.6.3) |
+| `@emitAs name` | Only for properties in type definitions (`.d.ras`). In generated code, refers to the property `name` instead of this property. Used when there is a successor property that returns the same value and works in more cases (`Range.Count` → `CountLarge`, because `count` gives an error for ranges larger than the Long limit, such as `cells` of a whole sheet). The source keeps the original name (`count`) |
+
+* JSDoc type annotations (the `{string}` of `@param {string} x`) are ignored. The type annotations in the code are authoritative for types.
+* A warning is given when the name in `@param` does not match the actual argument name.
+* The warning for an `export`ed declaration without a documentation comment is disabled by default (enable it with `[lint] require-docs = true` in `ras.toml`).
+
+#### 16.1.3 Output to VBA
+
+* The summary of a function's or class's documentation comment is emitted as a `'` comment immediately before the declaration in the generated VBA (characters that the code page cannot represent are converted by the rules in §13.7).
+* For a `Public` procedure, `Attribute <name>.VB_Description = "<summary>"` is emitted so that the description also appears in the VBE's Object Browser. However, `AddFromString` in live sync (§14.6) does not accept `Attribute` lines, so it is not emitted in live sync. It is emitted when going through `Import` and in offline writing (§14.9).
+* Ordinary comments (`//`, `/* */`) are emitted as `'` comments at positions that the source map can map (`[build] keep-comments` in `ras.toml`; default `true`).
+
+### 16.2 IntelliSense features
+
+`ras lsp` provides the equivalent of VS Code's IntelliSense as standard LSP features.
+
+| Feature | LSP method | Description |
+|---|---|---|
+| Member list (completion) | `textDocument/completion`, `completionItem/resolve` | After a `.`, shows the members of the receiver's type (RAS classes, COM types such as Excel, the built-in members of arrays and strings, and the array methods of collections (§4.4)) and the extension methods that apply. Members of COM types and globals are shown in camelCase (§15.3.1). At positions other than after a `.`, shows the variables, functions, types, keywords, and snippets in scope. Inside an argument list, also shows the names of named arguments (§16.2.1) |
+| Quick info (hover) | `textDocument/hover` | Shows the signature in RAS syntax, the JSDoc (summary, arguments, return value, example), and the inferred type |
+| Parameter info | `textDocument/signatureHelp` | Triggered by `(` and `,`; highlights the signature and the current argument, and shows the `@param` description of that argument. It is also shown for members added by RAS (`extend`; §9.4.1). For members that RAS gives an extra calling form (`range` of a sheet; §9.4.2), that form is shown as another signature (overload), and the one that fits the arguments is selected (3 or more arguments, or a first argument that is a number) |
+| Excel formulas | Completion, hover, parameter info | Inside a `` fx`…` `` formula, shows completion, signatures, and descriptions of Excel worksheet functions (§2.7) |
+| Go to definition / Go to type definition | `textDocument/definition`, `typeDefinition` | Also goes to the original definition for generics and extension methods |
+| Find references | `textDocument/references` | |
+| Rename | `textDocument/rename`, `prepareRename` | Rejected if the new name collides with another name differing only in case (§13.6) or is a VBA reserved word |
+| Symbol list | `textDocument/documentSymbol`, `workspace/symbol` | Outline view and symbol search |
+| Inlay hints | `textDocument/inlayHint` | The inferred types, the inferred type arguments of generics, and `byref` arguments at the call site (shown as `byref`) |
+| Semantic tokens | `textDocument/semanticTokens` | Colors `byref` arguments, extension methods, COM members, and so on, which the TextMate grammar cannot distinguish |
+| Diagnostics | `textDocument/publishDiagnostics` | The linter rules of §6, and compile errors at sync time (§14.6) |
+| Code actions | `textDocument/codeAction` | Quick fixes (rewrite host names written in VBA spelling to camelCase (§15.3.1; at that spot only / throughout the file; also responds to `source.fixAll` on save), add the `import` for a function or extension method that is not imported, replace a literal passed to a `byref` argument with a temporary variable, add `as` to a narrowing conversion, etc.) |
+| CodeLens | `textDocument/codeLens` | The state of optimizations applied (inlining, bulk transfer, loop fusion, `DoEvents` insertion), "Show generated VBA", "Run in Excel" and "Debug run" for functions that can be started on their own, and "Run in Excel" and "Debug run" at the top of a form's code-behind (§14.10.7, §14.11.8) |
+| Formatting | `textDocument/formatting`, `rangeFormatting` | The same as `ras fmt`. However, before formatting, the same fixes as `ras check --fix` (§6 rule 14) are applied |
+| Folding | `textDocument/foldingRange` | |
+
+#### 16.2.1 Member list details
+
+* **Order:** The type's members are shown first, then extension methods. Extension methods get an icon and an "(extension)" label.
+* **Candidates that are not imported:** The `export`ed functions and extension methods of modules in the project that are not yet imported are also offered, and committing one adds the `import` statement automatically.
+* **`any` / `object` types:** They have no static type, so no member list is shown (a hint says that this will be late binding).
+* **Enum constants:** Constants of COM enums such as `xlUp` are shown first at argument positions where the expected type is the enum.
+* **Named arguments:** In the argument list of a function, method, constructor, extension method, or Excel / VBA member that has a declaration, when the cursor is at the start of an argument (right after `(` or `,`), the names of the arguments not yet specified are shown at the top of the list in the form `name:`, and committing inserts `name: ` (§3.3). Arguments passed by position, arguments passed by name, rest parameters, and the `this` argument of an extension method are excluded. After a named argument, only argument names are shown. The list is also opened by typing `(` and `,` (in that case, only argument names are shown).
+* **Lazy loading of documentation:** At the list stage, only names and types are returned; the JSDoc body is returned by `completionItem/resolve`.
+
+#### 16.2.2 Quick info details
+
+* Functions: the signature in RAS syntax, the JSDoc, whether it is `inline`, and whether it was selected for automatic inlining.
+* Variables: the inferred type. The emitted VBA type is also shown (for example, `int` → `Long`).
+* Extension method calls: the defining module and the call form emitted to VBA (for example, `StrUtil.isBlank(name)`).
+* Generics: the inferred type arguments and the emitted implementation name (for example, `maxOf__Long`).
+* Members of COM types: the type library's help string and a link to Microsoft's reference (`@see`). The VBA spelling is also shown (for example, `// VBA: Worksheet.Cells`).
+
+#### 16.2.3 Type definitions for Excel and others
+
+* The bundled Excel / Office / VBA standard type definitions (`.d.ras`, §15.3) carry JSDoc. The JSDoc content is generated by `ras typegen`, which takes in the type library's help strings and member argument names and adds `@see` links to Microsoft's reference pages. The text of the reference itself is not bundled (for licensing reasons).
+* The same rules apply to type definitions for ADODB and others generated with `ras typegen`.
+
+#### 16.2.4 Responsiveness
+
+* So that completion works even on incomplete code while typing, the parser performs error recovery and always builds a syntax tree (lossless CST) (§17.1).
+* Analysis is incremental computation (`salsa` in §17.1) and recomputes only the changed files and their dependents.
+* Goal: responses to completion, hover, and parameter info within 50 ms in a 100,000-line project (a target value).
+* The optimizations (§8 to §10) are not run on IntelliSense's response path. The optimization results for CodeLens are computed in the background and updated when done.
+
+#### 16.2.5 Find references and rename details
+
+* **Targets:** Functions, methods, accessors, extension methods, `declare` functions; classes, interfaces, structs, enums, type aliases; fields, struct fields, enum values; module-level variables and constants; local variables and arguments (including lambda arguments). It can be started both from the declaration and from a use site.
+* **What counts as a reference:** Names and members in expressions; type names in type annotations, `new`, `as`, `implements`, etc.; `import { name }`; argument names of named arguments; keys of struct object literals; and function names in `@onError(function)` / `@fallback(function)`. A rename also rewrites `@param name` in the documentation comment of an argument. The shorthand `{ x }` of an object literal is rewritten to `{ y: x }` (renaming the field) / `{ x: y }` (renaming the variable).
+* **Renamed together:** A getter and setter; an interface member and the same-named members of the classes that implement it (including further implementations).
+* **Aliases at import:** A rename cannot be started from a use of `b` in `import { a as b }` (renaming from the original declaration gives `import { a2 as b }`, and uses of `b` stay as they are).
+* **What cannot be renamed:** Declarations in type definitions (`.d.ras`) and in the bundled libraries (Excel / VBA names); form controls (change them in `forms/<name>.form.json`); `declare` functions without `@alias` (the DLL's function name); constructors; `this`; fields of anonymous object types and tuples.
+* **New names that are rejected:** A name that is not an identifier; a RAS keyword or basic type name; a VBA reserved word (§13.6); a name starting with `RAS_`; a name that differs from another identifier in the project only in case (§13.6, §6 rule 6); a name already declared in the same scope; and a name that after the change would hide another declaration or be hidden by one (a name that the module uses as an Excel / VBA global, the same name as a local variable of a function where it is used, etc.). When rejected, the reason is shown and nothing is rewritten.
+
+#### 16.2.6 Semantic tokens
+
+* The token types are the LSP-standard `namespace` / `type` / `class` / `enum` / `interface` / `struct` / `typeParameter` / `parameter` / `variable` / `property` / `enumMember` / `function` / `method`. The modifiers are the standard `declaration` / `readonly` / `static` / `defaultLibrary` (names from the bundled type definitions: Excel / VBA members and globals) / `deprecated` (declarations with `@deprecated` in the JSDoc), plus RAS's own `byref` (an argument passed by reference) / `extension` (an extension method).
+* An extension method called with `.` gets `extension` on `method`. The VS Code extension has default settings that show `byref` underlined and `deprecated` struck through.
+
+#### 16.2.7 Candidates that are not imported
+
+* The candidates are names `export`ed by other modules of the project (excluding form code-behind) that are not yet in the scope of the current module. Extension methods are offered after a `.`, and only those that apply to the receiver's type.
+* The `import` added on commit goes at the end of the list of names if there is already an `import { … }` from the same module; otherwise on the line after the last `import` (or at the top of the file if there is no `import`), using a path from the project folder (`src/util`, `src/lib/str`; §12.1.3).
+* By the same rules, a quick fix that adds an `import` is offered for the errors "name not found" (functions, variables, classes, enums), "type not found", and a member not found as an extension method.
+
+---
+
+## 17. Reference implementations and libraries used
+
+Selection policy: it can be bundled into a single static binary; the license is permissive, such as MIT / Apache-2.0; and maintenance is ongoing. GPL implementations are used only as design references, and their code is not reused. The version and license of each library are checked when it is adopted.
+
+### 17.1 The compiler itself (Rust)
+
+| Purpose | Choice | Reason / notes |
+|---|---|---|
+| Lexing | `logos` | Generates a fast lexer |
+| Syntax tree | `rowan` | rust-analyzer's lossless CST. It preserves whitespace and comments, so it suits the formatter, the LSP, and retrieving JSDoc |
+| Incremental computation | `salsa` | Query-based incremental computation used in rust-analyzer. The basis of the LSP's responsiveness (§16.2.4) |
+| Parsing | Hand-written recursive descent | References: `oxc_parser` (a fast TS parser written in Rust; handling of the TS grammar), Biome's JS/TS parser (error recovery on a `rowan`-style CST), and rust-analyzer's parser (building trees with an event-based approach). RAS has its own syntax such as `byref` / `inline`, so an existing TS parser is not reused |
+| Position conversion | `line-index` | From rust-analyzer. Converts between byte positions and the LSP's UTF-16 positions |
+| JSDoc parsing | In-house | Reference: oxc's JSDoc parsing implementation |
+| Formatter | In-house (intermediate representation + printer approach) | References: Biome's `biome_formatter` and Prettier's design |
+| CLI error display | `annotate-snippets` | Error display with source in the same format as rustc |
+| CLI arguments | `clap` | |
+| Configuration files | `toml`, `serde` | `ras.toml` |
+| File watching | `notify`, `notify-debouncer-full` | `ras watch` |
+| Parallelism | `rayon` | Parallel code generation per module |
+| Code page conversion | `encoding_rs` | Conversion to CP932 (`Shift_JIS`, equivalent to Windows-31J) and others, and detection of characters that cannot be represented (§13.7) |
+| CRC32 | `crc32fast` | The same CRC-32 as the Bridge side's `RtlComputeCrc32`; used to check content hashes (§14.6) |
+| Testing | `insta` (snapshots), `proptest`, `cargo-fuzz` | Snapshot tests of RAS → VBA output, and fuzzing of the parser |
+
+### 17.2 LSP
+
+| Purpose | Choice | Reason / notes |
+|---|---|---|
+| LSP transport layer | `lsp-server` + `lsp-types` | rust-analyzer's synchronous LSP foundation. It lets us control the thread design combined with `salsa` ourselves |
+| Alternative | `tower-lsp-server` | An asynchronous (tokio) high-level framework (a community fork of the original `tower-lsp`). An alternative if `lsp-server` turns out to be too much to implement |
+
+### 17.3 Offline writing (§14.9)
+
+No Rust library that can **write** `vbaProject.bin` was found (`ovba` is read-only), so we built our own. Reading and writing `vbaProject.bin` (CFB, MS-OVBA, module sources, and the designer storage of user forms) is shared with xljs and lives in the `vba` module of the umya-spreadsheet fork (`umya_spreadsheet::vba`). What remains in `crates/ras-ovba` is the byte-preserving manipulation of OPC packages (`pack` / `unpack`, adding, copying, deleting, and renaming sheets, creating an empty workbook, and reading `.xlsb`) and the RAS-specific parts (the markers of the managed region, and detecting generated forms).
+
+| Purpose | Choice / reference | Notes |
+|---|---|---|
+| Reading and writing OPC (zip) | `zip` | Unchanged entries are raw-copied without recompression |
+| Reading and writing compound files (CFB) | `cfb` | Storage and stream operations for `vbaProject.bin` |
+| MS-OVBA compression and decompression | In-house (`vba::compression` in the umya-spreadsheet fork) | References: Kavod.Vba.Compression (C#, MIT), NetOfficeFw/VbaCompression (C#), Beakerboy/MS-OVBA-Compression (Python) |
+| Procedure for generating `vbaProject.bin` | In-house (`vba` in the umya-spreadsheet fork) | References: Beakerboy/vbaProject-Compiler (Python; generates `vbaProject.bin` from source), NetOfficeFw/vbamc (C#; a compiler that generates `vbaProject.bin`) |
+| For read verification and tests | `ovba` (Rust, read-only) | Used for cross-checking by re-reading the written `vbaProject.bin` with another implementation (§14.9.3; the tests of `vba` in the umya-spreadsheet fork and the tests of `crates/ras-ovba`). The VBA reading part of `calamine` is also a reference |
+| Verification tool | oletools (`olevba`, Python) | Analyzes the output files in CI and checks that the source and the `dir` stream are consistent |
+| OPC part layout | Reference: XlsxWriter's `add_vba_project` | How to write `[Content_Types].xml` and the relationships |
+| User forms (§14.11) | Port of `internal/vba/userforms` from xlflow (Go, MIT) | FormSpec, validation, generation and reading of MS-OFORMS designer storage, and images (`StdPicture`). No compatibility with xlflow is kept (`kind` is only `ras.userform`) |
+| Specifications | [MS-OVBA], [MS-CFB], [MS-VBAL], [MS-OFORMS] | Primary sources. The implementation treats them as authoritative |
+
+### 17.4 Windows integration (live sync §14.1–14.8, `ras typegen`)
+
+| Purpose | Choice / reference | Notes |
+|---|---|---|
+| Win32 API and COM | `windows` | Shared memory (`CreateFileMappingW`), ROT (`GetRunningObjectTable`), `IDispatch`, `ITypeLib` / `ITypeInfo` (`ras typegen`) |
+| `IDispatch` calls | Thin in-house wrapper | The `windows` crate has only low-level APIs, so calls by name (`GetIDsOfNames` → `Invoke`) and `VARIANT` conversion are written in-house |
+| VBE manipulation and sync approach | References: Ariawase's `vbac.wsf` (VBA export/import), Rubberduck (C#, GPL-3) | Rubberduck is GPL, so it is a design reference only |
+
+### 17.5 References for language design and static analysis
+
+| Reference | Purpose |
+|---|---|
+| [MS-VBAL] (VBA language specification) | Primary source for the semantics of the output VBA (evaluation order, type conversion, default members, etc.) |
+| Rubberduck's list of inspections | Checking the coverage of VBA pitfalls (§13) and linter rules (design reference only) |
+| twinBASIC | Design reference for extending a VBA-compatible language (generics, etc.) (commercial; reference only) |
+| TypeScript / C# language specifications | Syntax (TS), and the semantics of numeric types, extension methods, and generics (C#) |
+
+### 17.6 VS Code extension
+
+| Purpose | Choice | Notes |
+|---|---|---|
+| LSP client | `vscode-languageclient` | Only launches `ras lsp --stdio` (§7.4) |
+| TextMate grammar | Derived from microsoft/TypeScript-TmLanguage | Adds `byref` / `byval` / `inline` / `noinline` / `resume` and numeric literal suffixes |
+| Bundling and packaging | `esbuild`, `@vscode/vsce` | |
+
+---
+
+## 18. Open issues
+
+None at present.
+
+### Decided (v0.3)
+
+* The implementation language is Rust (§7.2).
+* Excel for Mac is out of scope (§1).
+* Offline writing is supported from the first release (§14.9).
+* 2-D arrays that come from a Range are 0-based, and are rebased with zero copy (§9.2.1).
+
+### Decided (v0.4)
+
+* Numeric types are C#-style (`short` / `int` / `long` / `float` / `double`). `number` is removed (§2).
+* C#-style extension methods are supported (§3.2).
+
+### Decided (v0.5)
+
+* `DoEvents` is inserted automatically, with thinning, in long-running loops (§10.4).
+* Access / Word are not supported for the time being (§1).
+
+### Decided (v0.6)
+
+* Generics are emitted as separate functions and classes for each type argument used in the project (§2.4).
+
+### Decided (v0.8)
+
+* The basic container for data is a struct that is converted to a `Type`. Object literals, tuples, and destructuring are provided as struct syntax, and a `Map` whose values are structs is replaced by a class by the compiler (§2.5).
+
+### Decided (v0.9)
+
+* Excel / VBA / Office members and globals are referenced in camelCase, and the generated VBA uses the type library's spelling. The VBA spelling is also accepted, but gives a warning and can be rewritten automatically (§15.3.1).
+* Array methods on host collections are expanded into `For Each`, and the result is returned as an array (§4.4).
+* The code-behind of a user form is written in RAS (`forms/<Name>.ras`) and compiled into the form's code module. Events are received with `@on("<control>.<event>")`, and `this` represents the form. `ras form pull` converts the VBA code to RAS (§14.11.2, §14.11.6).
+* Sync (live sync and `ras pack`) converts the workbook's hand-written standard modules, sheet / `ThisWorkbook` code, and forms made in the VBE to RAS and imports them, and replaces whatever could be converted completely with RAS-generated code (§14.7.1). The approach of moving to RAS management is implemented before the approach of syncing unmanaged modules two-way in `vba/` (§14.7).
+* Tests are written in vitest style (`describe` / `test` / `expect`) in `test/*.test.ras`, separate from the main code. The annotation (`@test`) approach is not adopted. `describe` / `test` are allowed only at top level and inside `describe`, and their names are string literals so that they can be enumerated without running. The default run target is the Excel stand-in, and for each test the workbook is returned to the state after `beforeAll` (§14.12).
+* RAS files and VBA modules correspond one to one (§12.1.1). The code of sheets and `ThisWorkbook` is written in `<code name>.ras` and `ThisWorkbook.ras` under `objects/`, which corresponds to "Microsoft Excel Objects" in the VBE, and the whole document module is generated from that file. Events are received with `@on("Worksheet.<event>")` / `@on("Workbook.<event>")`, and `this` represents the sheet (workbook). Anything VBA cannot place in a document module is an error (§12.2). `<code name>Events.ras` and the RAS-managed region were removed. As before, a file can contain multiple classes, and a class module is generated for each class.
+* Events of ActiveX controls on a sheet are received with `@on("<control name>.<event>")` in that sheet's file (§12.2.1). No syntax corresponding to `WithEvents` is provided; a variable or field that has an `@on("<variable name>.<event>")` handler is emitted as `WithEvents` (§12.2.2).
+* When a RAS-generated module is edited in the VBE, it is compared with the last-written code per procedure, and added procedures are imported into the RAS file. Rewriting or deleting generated code is treated as drift (§14.7.3).
+* Adding, duplicating, deleting, and renaming sheets is not done by creating or deleting files in `objects/`, but with commands that change the workbook and the files together (`ras sheet`, the VS Code commands). This is because the heading name and position can be specified, and a sheet is never created by a typo in a file name (§14.16). The code of a sheet duplicated in Excel is not deleted; sync duplicates the source file (§14.7.2).
