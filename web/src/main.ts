@@ -572,7 +572,7 @@ function templateOf(path: string): string {
  */
 function moduleNameError(path: string): string | undefined {
     const stem = path.slice(path.lastIndexOf("/") + 1).replace(/\.ras$/i, "");
-    const error = moduleFileNameError(stem);
+    const error = moduleFileNameError(stem, lang === "ja");
     if (error) return error;
     if (files.some((f) => f.path.toLowerCase() === path.toLowerCase())) return t(`${path} はもうあります`, `${path} already exists`);
     const vbaName = vbaModuleName(stem);
@@ -594,7 +594,7 @@ function createFile(typed: string, module = false): boolean {
             return false;
         }
         const stem = path.slice(path.lastIndexOf("/") + 1, -".ras".length);
-        files.push({ path, text: newModuleSource(vbaModuleName(stem)) });
+        files.push({ path, text: newModuleSource(vbaModuleName(stem), lang === "ja") });
         openFile(path);
         scheduleCompile(0);
         return true;
