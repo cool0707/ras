@@ -1,7 +1,7 @@
 {
   "name": "ras-vscode",
   "displayName": "RAS",
-  "description": "RAS（TypeScript ライクな構文から VBA へトランスパイルする Better VBA 言語）の言語サポート。シンタックスハイライト、ras 言語サーバー（ras lsp）への接続、ブレークポイントを使ったデバッグ実行、ユーザーフォーム デザイナーを提供します。",
+  "description": "%description%",
   "version": "0.1.0",
   "publisher": "cool0707",
   "icon": "images/icon.png",
@@ -44,7 +44,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "信頼されていないワークスペースではシンタックスハイライトのみ有効です。言語サーバー（ras lsp）とデバッグ実行はワークスペースを信頼するまで使えません。",
+      "description": "%capabilities.untrustedWorkspaces.description%",
       "restrictedConfigurations": [
         "ras.path",
         "ras.server.extraArgs",
@@ -96,11 +96,11 @@
     "semanticTokenModifiers": [
       {
         "id": "byref",
-        "description": "参照渡し（byref）の引数"
+        "description": "%semanticTokenModifiers.byref.description%"
       },
       {
         "id": "extension",
-        "description": "拡張メソッド"
+        "description": "%semanticTokenModifiers.extension.description%"
       }
     ],
     "configurationDefaults": {
@@ -125,7 +125,7 @@
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "markdownDescription": "`ras` 実行ファイルのパス。空の場合は環境変数 `PATH` から `ras`（Windows では `ras.exe`）を検索します。変更すると言語サーバーを再起動します。"
+          "markdownDescription": "%config.path.description%"
         },
         "ras.server.extraArgs": {
           "type": "array",
@@ -134,7 +134,7 @@
           },
           "default": [],
           "scope": "machine-overridable",
-          "markdownDescription": "言語サーバーの起動時に `ras lsp --stdio` の後ろへ追加する引数。変更すると言語サーバーを再起動します。"
+          "markdownDescription": "%config.server.extraArgs.description%"
         },
         "ras.trace.server": {
           "type": "string",
@@ -144,37 +144,37 @@
             "verbose"
           ],
           "enumDescriptions": [
-            "記録しない",
-            "メッセージの種類のみ記録する",
-            "メッセージの内容まで記録する"
+            "%config.trace.server.off%",
+            "%config.trace.server.messages%",
+            "%config.trace.server.verbose%"
           ],
           "default": "off",
           "scope": "window",
-          "markdownDescription": "VS Code と言語サーバーの間の LSP 通信を「出力」パネル（RAS Language Server）に記録します。"
+          "markdownDescription": "%config.trace.server.description%"
         },
         "ras.codeLens.run": {
           "type": "boolean",
           "default": true,
           "scope": "resource",
-          "markdownDescription": "単独で起動できる関数の上と、ユーザーフォームのコード（`forms/<名前>.ras`）の先頭に「Excel で実行」（Windows のみ）と「デバッグ実行」の CodeLens を表示します。"
+          "markdownDescription": "%config.codeLens.run.description%"
         },
         "ras.codeLens.generateTest": {
           "type": "boolean",
           "default": true,
           "scope": "resource",
-          "markdownDescription": "`src/` のモジュールの `export` された関数の上に「テストを生成」の CodeLens を表示します。押すと、テストの雛形を `test/<モジュール>.test.ras` に追加して開きます。"
+          "markdownDescription": "%config.codeLens.generateTest.description%"
         },
         "ras.debug.runtimeExecutable": {
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "markdownDescription": "デバッグ実行に使う Node.js のパス。空の場合は VS Code に同梱のものを使います（Node.js のインストールは不要です）。"
+          "markdownDescription": "%config.debug.runtimeExecutable.description%"
         },
         "ras.debug.comAddon": {
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "markdownDescription": "デバッグ実行で Excel に接続するためのファイル（`ras_com.node`）のパス。空の場合は拡張機能に同梱のもの、無ければ `ras` 実行ファイルと同じフォルダーのものを使います。"
+          "markdownDescription": "%config.debug.comAddon.description%"
         },
         "ras.debug.excel": {
           "type": "string",
@@ -185,18 +185,18 @@
           ],
           "default": "auto",
           "markdownEnumDescriptions": [
-            "Windows では Excel（COM）に接続して実行し、それ以外（macOS・Linux）や Excel に接続するためのファイルが無い場合は、Excel を使わずに RAS 上で実行します。",
-            "Excel（COM）にだけ接続します。",
-            "Windows でも Excel を使わず、`ras.toml` の `workbook` のブックを読み込んで RAS 上で実行します。変更後のブックは `build/debug/workbooks/` に保存します。"
+            "%config.debug.excel.auto%",
+            "%config.debug.excel.excel%",
+            "%config.debug.excel.standIn%"
           ],
           "scope": "resource",
-          "markdownDescription": "デバッグ実行で、プログラムが操作する Excel。`launch.json` の `excel` で構成ごとに上書きできます。"
+          "markdownDescription": "%config.debug.excel.description%"
         },
         "ras.debug.bookAddon": {
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "markdownDescription": "RAS 上で実行するときにブックを読み書きするためのファイル（`ras_book.node`）のパス。空の場合は拡張機能に同梱のもの、無ければ `ras` 実行ファイルと同じフォルダーのものを使います。"
+          "markdownDescription": "%config.debug.bookAddon.description%"
         },
         "ras.debug.dialogs": {
           "type": "string",
@@ -207,11 +207,11 @@
           ],
           "default": "notify",
           "markdownEnumDescriptions": [
-            "ダイアログの内容を通知し、ダイアログを前面に出します。応答は Excel 側で行います。",
-            "ダイアログの内容を通知し、キャンセルに相当するボタンで閉じます（VBA の実行時エラーは「終了」）。人が見ていない実行向けです。",
-            "ダイアログを監視しません。"
+            "%debug.dialogs.notify%",
+            "%debug.dialogs.dismiss%",
+            "%debug.dialogs.off%"
           ],
-          "markdownDescription": "デバッグ実行中、プログラムが Excel の応答を待っている間に Excel がダイアログ（手書き VBA の実行時エラー・コンパイル エラー・確認メッセージなど）を表示したときの扱い。`launch.json` の `dialogs` で構成ごとに上書きできます。"
+          "markdownDescription": "%config.debug.dialogs.description%"
         },
         "ras.debug.sheetView": {
           "type": "string",
@@ -221,108 +221,108 @@
           ],
           "default": "onStop",
           "markdownEnumDescriptions": [
-            "ブレークポイントやステップ実行で止まるたびに、そのときのシートをパネルに表示し、前回から変わったセルを強調します。",
-            "表示しません。"
+            "%config.debug.sheetView.onStop%",
+            "%config.debug.sheetView.off%"
           ],
-          "markdownDescription": "RAS 上で実行するデバッグ実行で、一時停止中にシートプレビューを表示するかどうか。"
+          "markdownDescription": "%config.debug.sheetView.description%"
         }
       }
     },
     "commands": [
       {
         "command": "ras.project.new",
-        "title": "新しいプロジェクトを作成",
+        "title": "%command.project.new%",
         "category": "RAS",
         "icon": "$(new-folder)"
       },
       {
         "command": "ras.client.showGeneratedVba",
-        "title": "生成 VBA を表示",
+        "title": "%command.showGeneratedVba%",
         "category": "RAS",
         "icon": "$(open-preview)"
       },
       {
         "command": "ras.client.syncNow",
-        "title": "今すぐ同期",
+        "title": "%command.syncNow%",
         "category": "RAS"
       },
       {
         "command": "ras.client.openInExcel",
-        "title": "Excel で開く",
+        "title": "%command.openInExcel%",
         "category": "RAS"
       },
       {
         "command": "ras.client.runMacro",
-        "title": "マクロを実行",
+        "title": "%command.runMacro%",
         "category": "RAS"
       },
       {
         "command": "ras.client.showForm",
-        "title": "フォームを Excel で実行",
+        "title": "%command.showForm%",
         "category": "RAS",
         "icon": "$(play)"
       },
       {
         "command": "ras.client.generateTest",
-        "title": "テストを生成",
+        "title": "%command.generateTest%",
         "category": "RAS",
         "icon": "$(beaker)"
       },
       {
         "command": "ras.userForm.debug",
-        "title": "フォームをデバッグ実行",
+        "title": "%command.userForm.debug%",
         "category": "RAS",
         "icon": "$(debug-alt)"
       },
       {
         "command": "ras.book.show",
-        "title": "ブックをシートプレビューで表示",
+        "title": "%command.book.show%",
         "category": "RAS"
       },
       {
         "command": "ras.sheet.show",
-        "title": "シートプレビューを表示",
+        "title": "%command.sheet.show%",
         "category": "RAS",
         "icon": "$(table)"
       },
       {
         "command": "ras.sheet.add",
-        "title": "シートを追加",
+        "title": "%command.sheet.add%",
         "category": "RAS",
         "icon": "$(add)"
       },
       {
         "command": "ras.sheet.copy",
-        "title": "シートを複製",
+        "title": "%command.sheet.copy%",
         "category": "RAS",
         "icon": "$(copy)"
       },
       {
         "command": "ras.sheet.remove",
-        "title": "シートを削除",
+        "title": "%command.sheet.remove%",
         "category": "RAS",
         "icon": "$(trash)"
       },
       {
         "command": "ras.sheet.rename",
-        "title": "シートの名前を変更",
+        "title": "%command.sheet.rename%",
         "category": "RAS",
         "icon": "$(edit)"
       },
       {
         "command": "ras.restartServer",
-        "title": "言語サーバーを再起動",
+        "title": "%command.restartServer%",
         "category": "RAS"
       },
       {
         "command": "ras.debug.start",
-        "title": "デバッグを開始",
+        "title": "%command.debug.start%",
         "category": "RAS",
         "icon": "$(debug-alt)"
       },
       {
         "command": "ras.module.new",
-        "title": "新しい標準モジュール",
+        "title": "%command.module.new%",
         "category": "RAS",
         "icon": {
           "light": "./images/icons/new-module-light.svg",
@@ -331,7 +331,7 @@
       },
       {
         "command": "ras.userForm.new",
-        "title": "新しいユーザーフォーム",
+        "title": "%command.userForm.new%",
         "category": "RAS",
         "icon": {
           "light": "./images/icons/new-form-light.svg",
@@ -340,13 +340,13 @@
       },
       {
         "command": "ras.userForm.openDesigner",
-        "title": "デザイナーで開く",
+        "title": "%command.userForm.openDesigner%",
         "category": "RAS",
         "icon": "$(layout)"
       },
       {
         "command": "ras.userForm.openSource",
-        "title": "JSON を開く",
+        "title": "%command.userForm.openSource%",
         "category": "RAS",
         "icon": "$(json)"
       }
@@ -548,7 +548,7 @@
     "viewsWelcome": [
       {
         "view": "explorer",
-        "contents": "Excel ブックと RAS のソースを入れたプロジェクトを作成できます。\n[新しい RAS プロジェクトを作成](command:ras.project.new)",
+        "contents": "%viewsWelcome.explorer%",
         "when": "workbenchState == empty"
       }
     ],
@@ -569,28 +569,28 @@
             "properties": {
               "entry": {
                 "type": "string",
-                "markdownDescription": "実行する関数。`モジュール名.関数名`（例: `Report.rebuildReport`）または関数名のみ。省略すると起動時に選びます。"
+                "markdownDescription": "%launch.entry%"
               },
               "project": {
                 "type": "string",
-                "markdownDescription": "`ras.toml` のあるフォルダー。省略時はワークスペースフォルダー。"
+                "markdownDescription": "%launch.project%"
               },
               "stopOnEntry": {
                 "type": "boolean",
                 "default": false,
-                "markdownDescription": "プログラムの先頭で停止します。"
+                "markdownDescription": "%launch.stopOnEntry%"
               },
               "runtimeExecutable": {
                 "type": "string",
-                "markdownDescription": "プログラムを実行する Node.js のパス。省略時は VS Code に同梱のものを使います。"
+                "markdownDescription": "%launch.runtimeExecutable%"
               },
               "comAddon": {
                 "type": "string",
-                "markdownDescription": "Excel に接続するためのファイル（`ras_com.node`）のパス。省略時は拡張機能に同梱のものを使います。"
+                "markdownDescription": "%launch.comAddon%"
               },
               "mockHost": {
                 "type": "string",
-                "markdownDescription": "Excel の無い環境でのテスト用に、Excel の代わりに接続するファイルのパス。"
+                "markdownDescription": "%launch.mockHost%"
               },
               "excel": {
                 "type": "string",
@@ -601,19 +601,19 @@
                 ],
                 "default": "auto",
                 "markdownEnumDescriptions": [
-                  "Windows では Excel（COM）に接続して実行し、それ以外では Excel を使わずに RAS 上で実行します。",
-                  "Excel（COM）にだけ接続します。",
-                  "Excel を使わず、`ras.toml` の `workbook` のブックを読み込んで RAS 上で実行します。"
+                  "%launch.excel.auto%",
+                  "%config.debug.excel.excel%",
+                  "%launch.excel.standIn%"
                 ],
-                "markdownDescription": "プログラムが操作する Excel。省略時は設定 `ras.debug.excel`。"
+                "markdownDescription": "%launch.excel%"
               },
               "bookAddon": {
                 "type": "string",
-                "markdownDescription": "RAS 上で実行するときにブックを読み書きするためのファイル（`ras_book.node`）のパス。省略時は拡張機能に同梱のものを使います。"
+                "markdownDescription": "%launch.bookAddon%"
               },
               "answers": {
                 "type": "object",
-                "markdownDescription": "プログラムが表示するダイアログの応答と、手書き VBA・COM オブジェクトの置き換え（`ras run` のオプションと同じ）。指定のないダイアログは、これまでどおりに表示・応答します。",
+                "markdownDescription": "%launch.answers%",
                 "properties": {
                   "msgBox": {
                     "type": "array",
@@ -623,14 +623,14 @@
                         "number"
                       ]
                     },
-                    "markdownDescription": "`msgBox` の応答（`\"vbYes\"` など）。表示された順に使います。"
+                    "markdownDescription": "%launch.answers.msgBox%"
                   },
                   "inputBox": {
                     "type": "array",
                     "items": {
                       "type": "string"
                     },
-                    "markdownDescription": "`inputBox` の応答。表示された順に使います。"
+                    "markdownDescription": "%launch.answers.inputBox%"
                   },
                   "openFile": {
                     "type": "array",
@@ -640,7 +640,7 @@
                         "boolean"
                       ]
                     },
-                    "markdownDescription": "`getOpenFilename` の応答（ファイルのパス。`false` でキャンセル）。"
+                    "markdownDescription": "%launch.answers.openFile%"
                   },
                   "saveFile": {
                     "type": "array",
@@ -650,21 +650,21 @@
                         "boolean"
                       ]
                     },
-                    "markdownDescription": "`getSaveAsFilename` の応答（ファイルのパス。`false` でキャンセル）。"
+                    "markdownDescription": "%launch.answers.saveFile%"
                   },
                   "run": {
                     "type": "object",
                     "additionalProperties": {
                       "type": "string"
                     },
-                    "markdownDescription": "`application.run` で呼ぶ手書き VBA の置き換え。マクロ名 → `モジュール名.関数名`（例: `{ \"Legacy\": \"Mocks.legacy\" }`）。"
+                    "markdownDescription": "%launch.answers.run%"
                   },
                   "createObject": {
                     "type": "object",
                     "additionalProperties": {
                       "type": "string"
                     },
-                    "markdownDescription": "`createObject` / `new` で作る COM オブジェクトの置き換え。ProgID → `モジュール名.クラス名`。"
+                    "markdownDescription": "%launch.answers.createObject%"
                   }
                 }
               },
@@ -677,11 +677,11 @@
                 ],
                 "default": "notify",
                 "markdownEnumDescriptions": [
-                  "ダイアログの内容を通知し、ダイアログを前面に出します。応答は Excel 側で行います。",
-                  "ダイアログの内容を通知し、キャンセルに相当するボタンで閉じます（VBA の実行時エラーは「終了」）。人が見ていない実行向けです。",
-                  "ダイアログを監視しません。"
+                  "%debug.dialogs.notify%",
+                  "%debug.dialogs.dismiss%",
+                  "%debug.dialogs.off%"
                 ],
-                "markdownDescription": "プログラムが Excel の応答を待っている間に、Excel がダイアログ（手書き VBA の実行時エラー・コンパイル エラー・確認メッセージなど）を表示したときの扱い。"
+                "markdownDescription": "%launch.dialogs%"
               }
             }
           }
@@ -690,13 +690,13 @@
           {
             "type": "ras",
             "request": "launch",
-            "name": "RAS: デバッグ"
+            "name": "%launch.initialConfiguration.name%"
           }
         ],
         "configurationSnippets": [
           {
-            "label": "RAS: 関数をデバッグ",
-            "description": "RAS の関数を VS Code 上でデバッグ実行します（Excel の操作は実際の Excel に対して行われます）。",
+            "label": "%launch.snippet.label%",
+            "description": "%launch.snippet.description%",
             "body": {
               "type": "ras",
               "request": "launch",
@@ -710,7 +710,7 @@
     "customEditors": [
       {
         "viewType": "ras.userFormDesigner",
-        "displayName": "RAS ユーザーフォーム デザイナー",
+        "displayName": "%customEditor.userFormDesigner%",
         "selector": [
           {
             "filenamePattern": "**/forms/*.form.json"

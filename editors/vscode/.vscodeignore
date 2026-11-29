@@ -4,6 +4,8 @@
 **
 
 !package.json
+!package.nls.json
+!package.nls.ja.json
 !README.md
 !LICENSE
 !images/icon.png
