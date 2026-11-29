@@ -20,7 +20,7 @@ const ROOT = path.resolve(import.meta.dirname, "../..");
 const SITE_URL = "https://cool0707.github.io/ras/";
 const siteArg = process.argv.indexOf("--site");
 const SITE_DIR = path.resolve(ROOT, siteArg > 0 ? process.argv[siteArg + 1] : "_site");
-const SKIP = new Set(["node_modules", "target", ".git", "_site", "dist", "pkg"]);
+const SKIP = new Set(["node_modules", "target", ".git", "_site", "dist", "pkg", ".claude"]);
 
 const rel = (f) => path.relative(ROOT, f).split(path.sep).join("/");
 const problems = [];
