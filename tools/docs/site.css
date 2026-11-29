@@ -53,8 +53,8 @@ header.top {
   display: flex; align-items: center; gap: 16px; padding: 0 16px;
   background: var(--bg); border-bottom: 1px solid var(--border);
 }
-.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 18px; color: var(--fg); }
-.brand img { width: 28px; height: 28px; }
+.brand { flex: none; display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 18px; color: var(--fg); }
+.brand img { flex: none; width: 28px; height: 28px; }
 .gh { margin-left: auto; color: var(--fg-soft); white-space: nowrap; }
 .gh2 { color: var(--fg-soft); }
 .menu { display: none; background: none; border: 1px solid var(--border); border-radius: 6px; color: var(--fg); font-size: 18px; padding: 2px 10px; cursor: pointer; }
@@ -154,6 +154,30 @@ figure.shot figcaption { margin-top: 8px; font-size: 14px; color: var(--fg-soft)
 .card { border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; background: var(--bg); }
 main .card h3 { margin: 0 0 6px; font-size: 16px; }
 .card p { margin: 0; font-size: 14px; color: var(--fg-soft); }
+
+/* "RAS でできること" on the top page: numbered sections. */
+main { counter-reset: feature; }
+section.feature { margin: 28px 0 44px; padding-top: 28px; border-top: 1px solid var(--border); }
+section.feature:first-of-type { border-top: 0; padding-top: 4px; }
+main section.feature h3 { counter-increment: feature; margin: 0 0 10px; font-size: clamp(21px, 2.6vw, 28px); line-height: 1.35; letter-spacing: -0.01em; }
+main section.feature h3::before {
+  content: counter(feature, decimal-leading-zero); display: block; margin-bottom: 4px;
+  font: 700 13px/1 var(--mono); letter-spacing: 0.08em; color: var(--accent);
+}
+.feature-lead { font-size: 16px; color: var(--fg-soft); max-width: 46em; margin: 0 0 18px; }
+.points { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 0 16px; }
+.point { border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; background: var(--bg-soft); }
+main .point h4 { margin: 0 0 4px; font-size: 15px; }
+.point p { margin: 0; font-size: 14px; line-height: 1.7; color: var(--fg-soft); }
+.split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; margin: 0 0 12px; }
+.split-col > pre { margin: 0; }
+.split-title { margin: 0 0 8px; font-weight: 700; font-size: 15px; }
+.split figure.shot { margin: 0 0 12px; }
+.split figure.shot img { width: 100%; }
+@media (max-width: 1000px) { .split { grid-template-columns: minmax(0, 1fr); } .points { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .points { grid-template-columns: minmax(0, 1fr); } }
+.note { font-size: 13.5px; color: var(--fg-soft); border-left: 3px solid var(--accent); padding: 2px 0 2px 12px; margin: 12px 0; }
+.more { font-size: 14px; margin: 12px 0 0; }
 
 /* highlight.js */
 .hljs-keyword, .hljs-built_in, .hljs-literal { color: #cf222e; }
