@@ -46,7 +46,10 @@ pub(super) fn built_in_id(code: &str) -> Option<u32> {
 /// link, added as Excel adds it where they have none (the standard font underlined, in the
 /// theme's colour of links), and the number of its format among the styles' (`xfId`).
 pub(super) fn with_hyperlink_style(doc: &str) -> Result<(String, u32)> {
-    let root = scan::tree(doc, &[]).ok_or("xl/styles.xml を読み取れません")?;
+    let root = scan::tree(doc, &[]).ok_or(ras_i18n::tr!(
+        "xl/styles.xml を読み取れません",
+        "Cannot read xl/styles.xml"
+    ))?;
     let named = root.child("cellStyles");
     if let Some(id) = named
         .iter()
@@ -57,9 +60,14 @@ pub(super) fn with_hyperlink_style(doc: &str) -> Result<(String, u32)> {
         return Ok((doc.to_string(), id));
     }
     if !scan::prefix(root.name).is_empty() {
-        return Err("このブックのスタイル（名前空間の接頭辞つき）には、ハイパーリンクのスタイルを追加できません".into());
+        return Err(ras_i18n::tr!("このブックのスタイル（名前空間の接頭辞つき）には、ハイパーリンクのスタイルを追加できません", "A hyperlink style cannot be added to the styles of this workbook (they have a namespace prefix)").into());
     }
-    let missing = |what: &str| format!("xl/styles.xml に {what} がありません");
+    let missing = |what: &str| {
+        ras_i18n::trf!(
+            "xl/styles.xml に {what} がありません",
+            "xl/styles.xml has no {what}"
+        )
+    };
     let fonts = root.child("fonts").filter(|f| f.end != f.open.end);
     let fonts = fonts.ok_or_else(|| missing("fonts"))?;
     let style_xfs = root.child("cellStyleXfs").filter(|f| f.end != f.open.end);
@@ -116,7 +124,10 @@ pub(super) fn with_hyperlink_style(doc: &str) -> Result<(String, u32)> {
         }
     }
     let out = edits.apply(doc);
-    scan::tree(&out, &[]).ok_or("xl/styles.xml を書き換えられませんでした")?;
+    scan::tree(&out, &[]).ok_or(ras_i18n::tr!(
+        "xl/styles.xml を書き換えられませんでした",
+        "Could not rewrite xl/styles.xml"
+    ))?;
     Ok((out, xf_id as u32))
 }
 
@@ -144,7 +155,12 @@ struct Written {
 /// written, and its styles are read back as text.
 fn written(styles: &[&umya_spreadsheet::Style]) -> Result<Vec<Written>> {
     use std::io::Read as _;
-    let failed = |what: &str| format!("書式を書き出せませんでした（{what}）");
+    let failed = |what: &str| {
+        ras_i18n::trf!(
+            "書式を書き出せませんでした（{what}）",
+            "Could not write the format ({what})"
+        )
+    };
     let mut book = umya_spreadsheet::new_file();
     let sheet = book.sheet_mut(0).map_err(|e| failed(&e.to_string()))?;
     for (i, style) in styles.iter().enumerate() {
@@ -265,10 +281,12 @@ impl<'a> Pool<'a> {
         if self.added.is_empty() {
             return Ok(());
         }
-        let el = self
-            .el
-            .filter(|el| el.end != el.open.end)
-            .ok_or_else(|| format!("xl/styles.xml に {name} がありません"))?;
+        let el = self.el.filter(|el| el.end != el.open.end).ok_or_else(|| {
+            ras_i18n::trf!(
+                "xl/styles.xml に {name} がありません",
+                "xl/styles.xml has no {name}"
+            )
+        })?;
         edits.insert(el.inner.end, self.added.concat());
         if el.attr(doc, "count").is_some() {
             scan::set_attr(
@@ -292,7 +310,10 @@ pub(super) fn with_formats(
     new: &[NewXf],
     styles: &Styles,
 ) -> Result<(String, Vec<(usize, u32)>)> {
-    let root = scan::tree(doc, &[]).ok_or("xl/styles.xml を読み取れません")?;
+    let root = scan::tree(doc, &[]).ok_or(ras_i18n::tr!(
+        "xl/styles.xml を読み取れません",
+        "Cannot read xl/styles.xml"
+    ))?;
     let p = scan::prefix(root.name);
     let mut edits = Edits::default();
     // The number formats written in the file, and the ids to give new ones.
@@ -319,9 +340,10 @@ pub(super) fn with_formats(
         codes.push((id, code.to_string()));
         id
     };
-    let cell_xfs = root
-        .child("cellXfs")
-        .ok_or("xl/styles.xml にセルの書式（cellXfs）がありません")?;
+    let cell_xfs = root.child("cellXfs").ok_or(ras_i18n::tr!(
+        "xl/styles.xml にセルの書式（cellXfs）がありません",
+        "xl/styles.xml has no cell formats (cellXfs)"
+    ))?;
     let xfs: Vec<&scan::El> = cell_xfs
         .children
         .iter()
@@ -335,9 +357,11 @@ pub(super) fn with_formats(
         })
         .collect();
     if !fresh.is_empty() && !p.is_empty() {
-        return Err(
-            "このブックのスタイル（名前空間の接頭辞つき）には、書式を追加できません".into(),
-        );
+        return Err(ras_i18n::tr!(
+            "このブックのスタイル（名前空間の接頭辞つき）には、書式を追加できません",
+            "Formats cannot be added to the styles of this workbook (they have a namespace prefix)"
+        )
+        .into());
     }
     let mut fresh = if fresh.is_empty() {
         Vec::new()
@@ -377,7 +401,10 @@ pub(super) fn with_formats(
                 }
             }
             NewXf::Fresh(style) => {
-                let w = fresh.next().ok_or("書式を書き出せませんでした")?;
+                let w = fresh.next().ok_or(ras_i18n::tr!(
+                    "書式を書き出せませんでした",
+                    "Could not write the format"
+                ))?;
                 // Its cell style (ハイパーリンク, ...), when the styles have it.
                 let xf_id = styles
                     .get(*style)
@@ -413,7 +440,11 @@ pub(super) fn with_formats(
         }
     }
     if cell_xfs.end == cell_xfs.open.end {
-        return Err("xl/styles.xml のセルの書式（cellXfs）が空です".into());
+        return Err(ras_i18n::tr!(
+            "xl/styles.xml のセルの書式（cellXfs）が空です",
+            "The cell formats (cellXfs) of xl/styles.xml are empty"
+        )
+        .into());
     }
     fonts.write(doc, "fonts", &mut edits)?;
     fills.write(doc, "fills", &mut edits)?;
@@ -461,7 +492,10 @@ pub(super) fn with_formats(
         }
     }
     let out = edits.apply(doc);
-    scan::tree(&out, &[]).ok_or("xl/styles.xml を書き換えられませんでした")?;
+    scan::tree(&out, &[]).ok_or(ras_i18n::tr!(
+        "xl/styles.xml を書き換えられませんでした",
+        "Could not rewrite xl/styles.xml"
+    ))?;
     Ok((out, found))
 }
 

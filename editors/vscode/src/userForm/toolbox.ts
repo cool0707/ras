@@ -2,6 +2,7 @@
    Copyright (c) 2026 harumiWeb. See THIRD_PARTY_NOTICES.md. */
 import type { ColorValue, DesignerDocument, FontValue, SpecControl } from "./protocol";
 import { gridSize, isDesignerFrame, isDesignerPage, parentBounds, stableDelta } from "./geometry";
+import type { Language } from "./i18n";
 
 // Shared by rendering fallback and Toolbox creation. Dimensions are points,
 // matching the pure-Go compiler's built-in generation defaults.
@@ -66,8 +67,24 @@ export function containerBackColor(
 
 /** The size new forms and controls are made with, in points. */
 export const newFontSize = 10;
-/** The UI font of Japanese Windows 10 and later, when the system's cannot be looked up. */
-export const fallbackNewFont: Readonly<FontValue> = { name: "Yu Gothic UI", size: newFontSize };
+/**
+ * The font new forms and controls are made with when the system's UI font cannot be looked
+ * up: the UI font of Windows 10 and later for the content language (the project's code page).
+ */
+export function fallbackNewFontFor(language: Language): Readonly<FontValue> {
+  return { name: language === "ja" ? "Yu Gothic UI" : "Segoe UI", size: newFontSize };
+}
+/** The Japanese fallback font (`fallbackNewFontFor("ja")`). */
+export const fallbackNewFont: Readonly<FontValue> = fallbackNewFontFor("ja");
+/**
+ * The font MSForms gives a control that has none: MS UI Gothic 9pt on Japanese Office,
+ * Tahoma 8pt on English Office (by the content language).
+ */
+export function msFormsDefaultFont(language: Language): { name: string; size: number; charset: number } {
+  return language === "ja"
+    ? { name: "MS UI Gothic", size: 9, charset: 128 }
+    : { name: "Tahoma", size: 8, charset: 0 };
+}
 /** Controls without a Font property. */
 const fontless: ReadonlySet<ToolboxType> = new Set(["SpinButton", "ScrollBar", "Image"]);
 
@@ -148,7 +165,8 @@ export function createControl(
     // As in the VBA editor, a new control takes the form's font; a form without one
     // gives the system UI font instead of MSForms' MS UI Gothic 9pt.
     if (!fontless.has(type)) {
-      const font = document.font ?? document.newControlFont ?? fallbackNewFont;
+      const font =
+        document.font ?? document.newControlFont ?? fallbackNewFontFor(document.contentLanguage ?? "ja");
       control.font = Object.fromEntries(
         Object.entries(font).filter(([, v]) => v !== null && v !== undefined),
       ) as FontValue;

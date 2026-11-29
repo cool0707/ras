@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "UserForm specifications (forms/*.form.json): validation and generation of the MS-OFORMS designer storage (ported from xlflow)"
 
 [dependencies]
+ras-i18n.workspace = true
 ras-ovba = { workspace = true }
 # Form code-behinds are RAS: `pull` converts the VBA of a form (`vba2ras`).
 ras-compiler = { workspace = true }

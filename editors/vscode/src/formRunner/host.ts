@@ -1,6 +1,9 @@
 import { randomBytes } from "node:crypto";
 import * as net from "node:net";
 import * as vscode from "vscode";
+import { displayLanguage, setDisplayLanguage, t } from "../userForm/i18n";
+import type { Language } from "../userForm/i18n";
+import { projectContentLanguage } from "../userForm/projectLanguage";
 import { applyUpdate, initialState, LineReader } from "./protocol";
 import type { FormState, PanelMessage, RuntimeMessage, UserAction } from "./protocol";
 
@@ -16,10 +19,20 @@ export class FormHost implements vscode.Disposable {
 	private readonly forms = new Map<number, FormPanel>();
 	private disposed = false;
 
-	private constructor(private readonly resources: vscode.Uri) {}
+	private constructor(
+		private readonly resources: vscode.Uri,
+		/** The project's content language (its code page): the font of a control without one. */
+		readonly contentLanguage: Language,
+	) {}
 
-	static async start(context: vscode.ExtensionContext): Promise<FormHost> {
-		const host = new FormHost(vscode.Uri.joinPath(context.extensionUri, "dist", "webview"));
+	/**
+	 * `projectRoot` is the folder with the project's ras.toml, whose code page decides the font
+	 * the panels draw a control without one in; without it, the display language does.
+	 */
+	static async start(context: vscode.ExtensionContext, projectRoot?: string): Promise<FormHost> {
+		setDisplayLanguage(vscode.env.language);
+		const content = (projectRoot === undefined ? undefined : await projectContentLanguage(projectRoot)) ?? displayLanguage();
+		const host = new FormHost(vscode.Uri.joinPath(context.extensionUri, "dist", "webview"), content);
 		await new Promise<void>((resolve, reject) => {
 			host.server.once("error", reject);
 			host.server.listen(0, "127.0.0.1", () => resolve());
@@ -67,7 +80,7 @@ export class FormHost implements vscode.Disposable {
 			case "show": {
 				let form = this.forms.get(msg.id);
 				if (form === undefined) {
-					form = new FormPanel(this, msg.id, this.resources);
+					form = new FormPanel(this, msg.id, this.resources, this.contentLanguage);
 					this.forms.set(msg.id, form);
 				}
 				form.show(initialState(msg));
@@ -119,6 +132,7 @@ class FormPanel {
 		private readonly host: FormHost,
 		private readonly id: number,
 		private readonly resources: vscode.Uri,
+		private readonly contentLanguage: Language,
 	) {}
 
 	show(state: FormState): void {
@@ -174,7 +188,10 @@ class FormPanel {
 		panel.webview.html = runnerHtml(panel.webview, this.resources);
 		this.panel = panel;
 		this.ready = false;
-		this.pending = [{ type: "state", state: this.state }];
+		this.pending = [
+			{ type: "language", language: displayLanguage(), contentLanguage: this.contentLanguage },
+			{ type: "state", state: this.state },
+		];
 		panel.webview.onDidReceiveMessage((message: { type?: string; action?: UserAction }) => {
 			if (message.type === "ready") {
 				this.ready = true;
@@ -200,16 +217,16 @@ class FormPanel {
 
 function title(state: FormState): string {
 	const caption = typeof state.form.Caption === "string" && state.form.Caption !== "" ? state.form.Caption : state.name;
-	return `${caption}（${state.name}）`;
+	return t(`${caption}（${state.name}）`, `${caption} (${state.name})`);
 }
 
 function runnerHtml(webview: vscode.Webview, resources: vscode.Uri): string {
 	const nonce = randomBytes(24).toString("hex");
 	const script = webview.asWebviewUri(vscode.Uri.joinPath(resources, "formRunner.js"));
 	const style = webview.asWebviewUri(vscode.Uri.joinPath(resources, "formRunner.css"));
-	return `<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8">
+	return `<!DOCTYPE html><html lang="${displayLanguage()}"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src ${webview.cspSource}; img-src ${webview.cspSource} data:;">
-<link rel="stylesheet" href="${style}"><title>RAS フォーム</title></head>
+<link rel="stylesheet" href="${style}"><title>${t("RAS フォーム", "RAS form")}</title></head>
 <body><div id="app"></div><script nonce="${nonce}" src="${script}"></script></body></html>`;
 }

@@ -310,24 +310,58 @@ pub const ENTRIES: &[Entry] = &[
     e("W1410", "RAS 上の実行で動かないもの", "`declare` した DLL の関数など、RAS 上の実行（デバッグ実行・`ras run`・`ras test`）では使えないものを使っています。VBA にビルドして Excel で動かす分には問題ありませんが、RAS 上の実行では呼び出した時点で実行時エラー 445 になります。"),
 ];
 
+// `EN`: the English of the entries (a file of its own, included so that the wasm build, which
+// takes this file by its path, gets it too).
+include!("explain_en.rs");
+
 pub fn find(code: &str) -> Option<&'static Entry> {
     let code = code.trim().to_uppercase();
     ENTRIES.iter().find(|e| e.code == code)
 }
 
+/// The English (title, explanation, example) of an entry.
+fn english(entry: &Entry) -> (&'static str, &'static str, &'static str) {
+    match EN.iter().find(|e| e.0 == entry.code) {
+        Some(&(_, title, body, example)) => (title, body, example.unwrap_or(entry.example)),
+        None => (entry.title, entry.body, entry.example),
+    }
+}
+
+/// The title, the explanation and the example of an entry in the display language.
+fn localized(entry: &Entry) -> (&'static str, &'static str, &'static str) {
+    if ras_i18n::is_ja() {
+        (entry.title, entry.body, entry.example)
+    } else {
+        english(entry)
+    }
+}
+
 pub fn text(entry: &Entry) -> String {
+    let (title, body, example) = localized(entry);
+    if !ras_i18n::is_ja() {
+        let kind = if entry.code.starts_with('W') {
+            "warning"
+        } else {
+            "error"
+        };
+        let mut out = format!("{} — {title} ({kind})\n\n{body}\n", entry.code);
+        if !example.is_empty() {
+            out.push_str("\nExample:\n");
+            for line in example.lines() {
+                out.push_str(&format!("    {line}\n"));
+            }
+        }
+        return out;
+    }
     let kind = if entry.code.starts_with('W') {
         "警告"
     } else {
         "エラー"
     };
-    let mut out = format!(
-        "{} — {}（{kind}）\n\n{}\n",
-        entry.code, entry.title, entry.body
-    );
-    if !entry.example.is_empty() {
+    let mut out = format!("{} — {title}（{kind}）\n\n{body}\n", entry.code);
+    if !example.is_empty() {
         out.push_str("\n例:\n");
-        for line in entry.example.lines() {
+        for line in example.lines() {
             out.push_str(&format!("    {line}\n"));
         }
     }
@@ -338,7 +372,7 @@ pub fn text(entry: &Entry) -> String {
 pub fn list() -> String {
     ENTRIES
         .iter()
-        .map(|e| format!("{}  {}\n", e.code, e.title))
+        .map(|e| format!("{}  {}\n", e.code, localized(e).0))
         .collect()
 }
 
@@ -367,6 +401,33 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn every_entry_is_translated() {
+        let japanese = |s: &str| {
+            s.chars()
+                .any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}'))
+        };
+        for e in ENTRIES {
+            let n = EN.iter().filter(|x| x.0 == e.code).count();
+            assert_eq!(n, 1, "{}: {n} English entries", e.code);
+            let (title, body, example) = english(e);
+            for s in [title, body, example] {
+                assert!(
+                    !japanese(s),
+                    "{}: the English text has Japanese: {s}",
+                    e.code
+                );
+            }
+        }
+        for x in EN {
+            assert!(
+                find(x.0).is_some(),
+                "{} is translated but not explained",
+                x.0
+            );
         }
     }
 

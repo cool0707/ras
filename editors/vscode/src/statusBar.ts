@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { t } from "./l10n";
 import type { ServerState } from "./server";
 
 /** Params of the `ras/syncStatus` notification (spec §7.4: 接続先ブック・未同期件数・ドリフト警告). */
@@ -23,9 +24,9 @@ export class SyncStatusBar implements vscode.Disposable {
 	private canCreateProject = false;
 
 	constructor() {
-		this.item.name = "RAS 同期状態";
-		this.openItem.name = "RAS: Excel で開く";
-		this.openItem.text = "$(link-external) Excel で開く";
+		this.item.name = t("RAS 同期状態", "RAS Sync Status");
+		this.openItem.name = t("RAS: Excel で開く", "RAS: Open in Excel");
+		this.openItem.text = t("$(link-external) Excel で開く", "$(link-external) Open in Excel");
 		this.openItem.command = "ras.client.openInExcel";
 		this.render();
 	}
@@ -66,8 +67,8 @@ export class SyncStatusBar implements vscode.Disposable {
 		if (!this.serverWanted && this.serverState === "stopped") {
 			this.openItem.hide();
 			if (this.canCreateProject) {
-				item.text = "$(new-folder) RAS プロジェクトを作成";
-				item.tooltip = "このフォルダーに、Excel ブックと RAS のソースを入れたプロジェクトを作成します。";
+				item.text = t("$(new-folder) RAS プロジェクトを作成", "$(new-folder) Create RAS Project");
+				item.tooltip = t("このフォルダーに、Excel ブックと RAS のソースを入れたプロジェクトを作成します。", "Creates a project with an Excel workbook and RAS sources in this folder.");
 				item.command = "ras.project.new";
 				item.show();
 			} else {
@@ -78,7 +79,9 @@ export class SyncStatusBar implements vscode.Disposable {
 		item.show();
 		const showOpen = process.platform === "win32" && this.serverState === "running" && !this.status?.connected;
 		if (showOpen) {
-			this.openItem.tooltip = this.status?.workbook ? `${this.status.workbook} を Excel で開いて同期します` : "対象のブックを Excel で開いて同期します";
+			this.openItem.tooltip = this.status?.workbook
+				? t(`${this.status.workbook} を Excel で開いて同期します`, `Open ${this.status.workbook} in Excel and sync`)
+				: t("対象のブックを Excel で開いて同期します", "Open the workbook in Excel and sync");
 			this.openItem.show();
 		} else {
 			this.openItem.hide();
@@ -86,8 +89,10 @@ export class SyncStatusBar implements vscode.Disposable {
 
 		if (this.serverState !== "running") {
 			const starting = this.serverState === "starting";
-			item.text = starting ? "$(loading~spin) RAS: 起動中" : "$(circle-slash) RAS: 停止中";
-			item.tooltip = starting ? "RAS 言語サーバーを起動しています…" : "RAS 言語サーバーは起動していません。クリックすると再起動します。";
+			item.text = starting ? t("$(loading~spin) RAS: 起動中", "$(loading~spin) RAS: Starting") : t("$(circle-slash) RAS: 停止中", "$(circle-slash) RAS: Stopped");
+			item.tooltip = starting
+				? t("RAS 言語サーバーを起動しています…", "Starting the RAS language server…")
+				: t("RAS 言語サーバーは起動していません。クリックすると再起動します。", "The RAS language server is not running. Click to restart it.");
 			item.command = starting ? undefined : "ras.restartServer";
 			return;
 		}
@@ -96,28 +101,40 @@ export class SyncStatusBar implements vscode.Disposable {
 		const tooltip = new vscode.MarkdownString();
 		let text: string;
 		if (status?.connected) {
-			text = `$(sync) RAS: ${status.workbook ? baseName(status.workbook) : "接続済み"}`;
-			tooltip.appendMarkdown("**RAS 同期: 接続済み**");
+			text = `$(sync) RAS: ${status.workbook ? baseName(status.workbook) : t("接続済み", "Connected")}`;
+			tooltip.appendMarkdown(t("**RAS 同期: 接続済み**", "**RAS sync: connected**"));
 		} else {
-			text = "$(debug-disconnect) RAS: 未接続";
-			tooltip.appendMarkdown("**RAS 同期: 未接続**");
+			text = t("$(debug-disconnect) RAS: 未接続", "$(debug-disconnect) RAS: Not connected");
+			tooltip.appendMarkdown(t("**RAS 同期: 未接続**", "**RAS sync: not connected**"));
 		}
 		if (status?.workbook) {
-			tooltip.appendMarkdown("\n\nブック: ").appendText(status.workbook);
+			tooltip.appendMarkdown(t("\n\nブック: ", "\n\nWorkbook: ")).appendText(status.workbook);
 		}
 		if (status && status.pending > 0) {
 			text += ` $(arrow-up)${status.pending}`;
-			tooltip.appendMarkdown(`\n\n未同期: ${status.pending} 件`);
+			tooltip.appendMarkdown(t(`\n\n未同期: ${status.pending} 件`, `\n\nNot synced: ${status.pending}`));
 		}
 		if (status && status.drift > 0) {
 			text += ` $(warning)${status.drift}`;
 			item.backgroundColor = new vscode.ThemeColor("statusBarItem.warningBackground");
-			tooltip.appendMarkdown(`\n\n**ドリフト警告: ${status.drift} 件** — Excel（VBE）側で編集された RAS 管理モジュールがあります。`);
+			tooltip.appendMarkdown(
+				t(
+					`\n\n**ドリフト警告: ${status.drift} 件** — Excel（VBE）側で編集された RAS 管理モジュールがあります。`,
+					`\n\n**Drift warnings: ${status.drift}** — modules managed by RAS were edited in Excel (VBE).`,
+				),
+			);
 		}
 		if (status?.message) {
 			tooltip.appendMarkdown("\n\n").appendText(status.message);
 		}
-		tooltip.appendMarkdown(status?.connected ? "\n\nクリックすると今すぐ同期します。" : "\n\nクリックすると、ブックファイルへ直接書き込みます（オフライン。ブックを閉じている必要があります）。");
+		tooltip.appendMarkdown(
+			status?.connected
+				? t("\n\nクリックすると今すぐ同期します。", "\n\nClick to sync now.")
+				: t(
+						"\n\nクリックすると、ブックファイルへ直接書き込みます（オフライン。ブックを閉じている必要があります）。",
+						"\n\nClick to write straight to the workbook file (offline; the workbook must be closed).",
+					),
+		);
 
 		item.text = text;
 		item.tooltip = tooltip;

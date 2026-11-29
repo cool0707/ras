@@ -9,21 +9,43 @@ import * as fs from "fs";
  * 要素は `name`・`attributes`・`children` を持ち、ほかは `value` に中身を持つ。`xml.parse` / `xml.element` で作る。
  *
  * 名前で探すメソッド（`element` / `elements` / `descendants`）は、接頭辞（`ns:`）のない名前を指定すると、接頭辞を除いた名前でも一致する（`"item"` は `<ns:item>` にも一致する）。
+ * @en An XML node. `type` is one of `"element"`, `"text"`, `"cdata"` (a CDATA section) and `"comment"`.
+ * Elements have `name`, `attributes` and `children`; the others hold their content in `value`. Create nodes with `xml.parse` / `xml.element`.
+ *
+ * The methods that search by name (`element` / `elements` / `descendants`) match a name without a prefix (`ns:`) also against names with their prefix removed (`"item"` also matches `<ns:item>`).
  */
 export class XmlNode {
-    /** `"element"`・`"text"`・`"cdata"`・`"comment"`。 */
+    /**
+     * `"element"`・`"text"`・`"cdata"`・`"comment"`。
+     * @en `"element"`, `"text"`, `"cdata"` or `"comment"`.
+     */
     type: string = "element";
-    /** 要素の名前（接頭辞があれば `ns:item` の形）。要素でなければ `""`。 */
+    /**
+     * 要素の名前（接頭辞があれば `ns:item` の形）。要素でなければ `""`。
+     * @en The element's name (in the form `ns:item` when it has a prefix). `""` for nodes that are not elements.
+     */
     name: string = "";
-    /** 文字列・CDATA・コメントの中身（要素では使わない）。 */
+    /**
+     * 文字列・CDATA・コメントの中身（要素では使わない）。
+     * @en The content of a text, CDATA or comment node (not used for elements).
+     */
     value: string = "";
-    /** 要素の属性（名前 → 値。書かれた順）。 */
+    /**
+     * 要素の属性（名前 → 値。書かれた順）。
+     * @en The element's attributes (name → value, in the order written).
+     */
     attributes: Map<string, string> = new Map<string, string>();
-    /** 子の節（`size` まで。足りなくなると倍にする）。 */
+    /**
+     * 子の節（`size` まで。足りなくなると倍にする）。
+     * @en The child nodes (up to `size`; doubled when full).
+     */
     private kids: XmlNode[] = [];
     private size: int = 0;
 
-    /** 子を足す。 */
+    /**
+     * 子を足す。
+     * @en Adds a child.
+     */
     private addKid(node: XmlNode): void {
         if (this.size >= this.kids.length) {
             const bigger = new Array<XmlNode>(this.kids.length * 2 + 4);
@@ -40,12 +62,18 @@ export class XmlNode {
      * 要素の子の節（書かれた順。配列は写しで、書き換えても節は変わらない。足すときは `addElement` / `append`、除くときは `remove`）。
      *
      * 例: `for (const c of node.children) { if (c.isElement) … }`
+     * @en The element's child nodes (in the order written; the array is a copy, so changing it does not change the node. Add with `addElement` / `append`, remove with `remove`).
+     *
+     * Example: `for (const c of node.children) { if (c.isElement) … }`
      */
     get children(): XmlNode[] {
         return this.kids[..this.size];
     }
 
-    /** 子の節の数。 */
+    /**
+     * 子の節の数。
+     * @en Number of child nodes.
+     */
     get childCount(): int {
         return this.size;
     }
@@ -54,6 +82,9 @@ export class XmlNode {
      * 属性の値（ないときは `fallback`。既定 `""`）。
      *
      * 例: `item.attr("id")`
+     * @en The value of the attribute (`fallback` if absent; default `""`).
+     *
+     * Example: `item.attr("id")`
      */
     attr(name: string, fallback: string = ""): string {
         if (!this.attributes.has(name)) {
@@ -62,7 +93,10 @@ export class XmlNode {
         return this.attributes.get(name);
     }
 
-    /** 属性があるか。 */
+    /**
+     * 属性があるか。
+     * @en Whether the attribute exists.
+     */
     hasAttr(name: string): boolean {
         return this.attributes.has(name);
     }
@@ -71,13 +105,19 @@ export class XmlNode {
      * 属性を設定する（なければ足す）。この節を返す（続けて呼べる）。
      *
      * 例: `node.setAttr("id", "A-1").setAttr("count", `${n}`)`
+     * @en Sets the attribute (adding it if absent). Returns this node (so calls can be chained).
+     *
+     * Example: `node.setAttr("id", "A-1").setAttr("count", `${n}`)`
      */
     setAttr(name: string, value: string): XmlNode {
         this.attributes.set(name, value);
         return this;
     }
 
-    /** 属性を取り除く（なければ何もしない）。 */
+    /**
+     * 属性を取り除く（なければ何もしない）。
+     * @en Removes the attribute (does nothing if absent).
+     */
     removeAttr(name: string): void {
         if (this.attributes.has(name)) {
             this.attributes.delete(name);
@@ -89,6 +129,10 @@ export class XmlNode {
      * 代入すると、子をその文字列 1 つにする（要素のとき）。
      *
      * 例: `const price = cDbl(item.element("price").text);`
+     * @en All the text inside (the text and CDATA of the descendants joined; for text, CDATA and comment nodes, their `value`).
+     * Assigning to it replaces the children with that one text (for elements).
+     *
+     * Example: `const price = cDbl(item.element("price").text);`
      */
     get text(): string {
         if (this.type != "element") {
@@ -114,7 +158,10 @@ export class XmlNode {
         }
     }
 
-    /** 要素か。 */
+    /**
+     * 要素か。
+     * @en Whether the node is an element.
+     */
     get isElement(): boolean {
         return this.type == "element";
     }
@@ -123,6 +170,9 @@ export class XmlNode {
      * 子の要素（`path` を指定すると、その名前のもの）。`path` は `/` でつなげて孫以下も指定できる（`"order/item"`）。`"*"` はどの名前にも一致する。
      *
      * 例: `for (const item of root.elements("item")) { … }`
+     * @en The child elements (with `path`, those with that name). `path` can name deeper levels joined with `/` (`"order/item"`). `"*"` matches any name.
+     *
+     * Example: `for (const item of root.elements("item")) { … }`
      */
     elements(path: string = "*"): XmlNode[] {
         let found: XmlNode[] = [this];
@@ -147,6 +197,9 @@ export class XmlNode {
      * 最初の子の要素（`path` は `elements` と同じ）。ないときは `null`。
      *
      * 例: `const name = root.element("customer/name");`、`if (node.element("memo") != null) { … }`
+     * @en The first child element (`path` as in `elements`), or `null` if none.
+     *
+     * Example: `const name = root.element("customer/name");`, `if (node.element("memo") != null) { … }`
      */
     element(path: string): XmlNode {
         const found = this.elements(path);
@@ -160,6 +213,9 @@ export class XmlNode {
      * 最初の子の要素の文字列（`element(path).text`）。要素がないときは `fallback`（既定 `""`）。
      *
      * 例: `const name = order.childText("customer/name");`
+     * @en The text of the first child element (`element(path).text`). `fallback` (default `""`) if there is no such element.
+     *
+     * Example: `const name = order.childText("customer/name");`
      */
     childText(path: string, fallback: string = ""): string {
         const e = this.element(path);
@@ -173,6 +229,9 @@ export class XmlNode {
      * 子孫（子・孫…）の要素で、名前が `name` のもの（既定 `"*"`: すべて）。文書の順に並ぶ。
      *
      * 例: `root.descendants("item").length`
+     * @en The descendant elements (children, grandchildren, …) named `name` (default `"*"`: all), in document order.
+     *
+     * Example: `root.descendants("item").length`
      */
     descendants(name: string = "*"): XmlNode[] {
         found = [];
@@ -187,6 +246,9 @@ export class XmlNode {
      * 子の要素を足し、足した要素を返す。`text` を指定すると、その文字列を中身にする。
      *
      * 例: `const item = root.addElement("item"); item.addElement("name", "りんご");`
+     * @en Adds a child element and returns it. With `text`, that text becomes its content.
+     *
+     * Example: `const item = root.addElement("item"); item.addElement("name", "apple");`
      */
     addElement(name: string, text: string = ""): XmlNode {
         const e = element(name, text);
@@ -194,25 +256,37 @@ export class XmlNode {
         return e;
     }
 
-    /** 文字列を子として足す。この節を返す。 */
+    /**
+     * 文字列を子として足す。この節を返す。
+     * @en Adds a text as a child. Returns this node.
+     */
     addText(text: string): XmlNode {
         this.addKid(newNode("text", "", text));
         return this;
     }
 
-    /** CDATA セクションを子として足す。この節を返す。 */
+    /**
+     * CDATA セクションを子として足す。この節を返す。
+     * @en Adds a CDATA section as a child. Returns this node.
+     */
     addCData(text: string): XmlNode {
         this.addKid(newNode("cdata", "", text));
         return this;
     }
 
-    /** コメントを子として足す。この節を返す。 */
+    /**
+     * コメントを子として足す。この節を返す。
+     * @en Adds a comment as a child. Returns this node.
+     */
     addComment(text: string): XmlNode {
         this.addKid(newNode("comment", "", text));
         return this;
     }
 
-    /** 節（`xml.element` で作ったもの、ほかの文書の節）を子として足す。この節を返す。 */
+    /**
+     * 節（`xml.element` で作ったもの、ほかの文書の節）を子として足す。この節を返す。
+     * @en Adds a node (one made with `xml.element`, or a node of another document) as a child. Returns this node.
+     */
     append(node: XmlNode): XmlNode {
         this.addKid(node);
         return this;
@@ -222,6 +296,9 @@ export class XmlNode {
      * 子の節を取り除く（同じ節が 2 つあれば最初のもの）。取り除いたら `true`。
      *
      * 例: `root.remove(root.element("draft"))`
+     * @en Removes a child node (the first one if the same node appears twice). `true` if it was removed.
+     *
+     * Example: `root.remove(root.element("draft"))`
      */
     remove(node: XmlNode): boolean {
         for (let i = 0; i < this.size; i++) {
@@ -238,7 +315,10 @@ export class XmlNode {
     }
 }
 
-/** 名前が一致するか: `"*"` はすべて、接頭辞のない名前は接頭辞を除いた名前とも比べる。 */
+/**
+ * 名前が一致するか: `"*"` はすべて、接頭辞のない名前は接頭辞を除いた名前とも比べる。
+ * @en Whether the name matches: `"*"` matches everything, and a name without a prefix is also compared with the name without its prefix.
+ */
 function nameMatches(name: string, want: string): boolean {
     if (want == "*" || name == want) {
         return true;
@@ -250,11 +330,17 @@ function nameMatches(name: string, want: string): boolean {
     return colon >= 0 && name.substring(colon + 1) == want;
 }
 
-/** `descendants` が見つけた要素（`foundCount` まで。配列は値なので、引数で渡すとコピーになるため）。 */
+/**
+ * `descendants` が見つけた要素（`foundCount` まで。配列は値なので、引数で渡すとコピーになるため）。
+ * @en The elements `descendants` has found (up to `foundCount`; arrays are values, so passing one as an argument would copy it).
+ */
 let found: XmlNode[] = [];
 let foundCount = 0;
 
-/** `descendants` の本体: `node` の子孫で名前が一致する要素を、文書の順に `found` に足す。 */
+/**
+ * `descendants` の本体: `node` の子孫で名前が一致する要素を、文書の順に `found` に足す。
+ * @en The body of `descendants`: appends the descendants of `node` with a matching name to `found`, in document order.
+ */
 function collect(node: XmlNode, name: string): void {
     for (const c of node.children) {
         if (c.type == "element") {
@@ -274,7 +360,10 @@ function collect(node: XmlNode, name: string): void {
     }
 }
 
-/** 節を作る。 */
+/**
+ * 節を作る。
+ * @en Creates a node.
+ */
 function newNode(kind: string, name: string, value: string): XmlNode {
     const n = new XmlNode();
     n.type = kind;
@@ -287,6 +376,9 @@ function newNode(kind: string, name: string, value: string): XmlNode {
  * 要素を作る（`text` を指定すると、その文字列を中身にする）。新しい文書の根や、あとで `append` する要素に使う。
  *
  * 例: `const root = xml.element("orders"); root.addElement("order").setAttr("id", "1");`
+ * @en Creates an element (with `text`, that text becomes its content). Use it for the root of a new document or for elements to `append` later.
+ *
+ * Example: `const root = xml.element("orders"); root.addElement("order").setAttr("id", "1");`
  */
 export function element(name: string, text: string = ""): XmlNode {
     const e = newNode("element", name, "");
@@ -298,19 +390,28 @@ export function element(name: string, text: string = ""): XmlNode {
 
 // ---------------------------------------------------------------------------- 読み込み
 
-/** 読んでいる XML の文字列と、次に読む位置（0 から）。 */
+/**
+ * 読んでいる XML の文字列と、次に読む位置（0 から）。
+ * @en The XML string being read and the position to read next (from 0).
+ */
 let src = "";
 let at = 0;
 
-/** 構文の誤り: 位置（行と列）を付けたエラー。 */
+/**
+ * 構文の誤り: 位置（行と列）を付けたエラー。
+ * @en A syntax error: an error with the position (line and column).
+ */
 function fail(what: string): void {
     const before = src.substring(0, at);
     const line = before.split("\n").length;
     const column = at - (before.lastIndexOf("\n") + 1) + 1;
-    throw new Error(`XML の構文が正しくありません: ${what}（${line} 行 ${column} 列）`);
+    throw new Error(__l(`XML の構文が正しくありません: ${what}（${line} 行 ${column} 列）`, `Invalid XML syntax: ${what} (line ${line}, column ${column})`));
 }
 
-/** 空白か。 */
+/**
+ * 空白か。
+ * @en Whether the character is whitespace.
+ */
 function isSpace(c: string): boolean {
     return c == " " || c == "\t" || c == "\r" || c == "\n";
 }
@@ -321,18 +422,24 @@ function skipSpace(): void {
     }
 }
 
-/** `s` まで読み飛ばし、`s` の後ろに進む（見つからなければエラー）。飛ばした部分を返す。 */
+/**
+ * `s` まで読み飛ばし、`s` の後ろに進む（見つからなければエラー）。飛ばした部分を返す。
+ * @en Skips up to `s` and moves past it (an error if not found). Returns the skipped part.
+ */
 function readUntil(s: string, what: string): string {
     const end = src.indexOf(s, at);
     if (end < 0) {
-        fail(`${what}が閉じられていません`);
+        fail(__l(`${what}が閉じられていません`, `Unclosed ${what}`));
     }
     const body = src.substring(at, end);
     at = end + s.length;
     return body;
 }
 
-/** 名前（要素・属性）。 */
+/**
+ * 名前（要素・属性）。
+ * @en A name (of an element or attribute).
+ */
 function readName(): string {
     const start = at;
     while (at < src.length) {
@@ -343,12 +450,15 @@ function readName(): string {
         at++;
     }
     if (at == start) {
-        fail("名前がありません");
+        fail(__l("名前がありません", "Missing name"));
     }
     return src.substring(start, at);
 }
 
-/** 文字参照の数値（`&#…;` の `…`）。数でないとき・Unicode の範囲（`0x10FFFF`）を超えるときは -1。 */
+/**
+ * 文字参照の数値（`&#…;` の `…`）。数でないとき・Unicode の範囲（`0x10FFFF`）を超えるときは -1。
+ * @en The number of a character reference (the `…` of `&#…;`). -1 when it is not a number or exceeds the Unicode range (`0x10FFFF`).
+ */
 function charCode(ref: string): int {
     let v = 0;
     if (ref.startsWith("x") || ref.startsWith("X")) {
@@ -377,7 +487,10 @@ function charCode(ref: string): int {
     return ref.length > 0 ? v : -1;
 }
 
-/** 1 つの文字（UTF-16 のサロゲートペアも）。 */
+/**
+ * 1 つの文字（UTF-16 のサロゲートペアも）。
+ * @en One character (including a UTF-16 surrogate pair).
+ */
 function codePoint(code: int): string {
     if (code < 0x10000) {
         return chrW(code);
@@ -386,7 +499,10 @@ function codePoint(code: int): string {
     return chrW(0xD800 + (c >> 10)) + chrW(0xDC00 + (c & 0x3FF));
 }
 
-/** 実体参照（`&lt;`・`&#38;` など）を文字に戻す。知らない参照はそのまま。 */
+/**
+ * 実体参照（`&lt;`・`&#38;` など）を文字に戻す。知らない参照はそのまま。
+ * @en Turns entity references (`&lt;`, `&#38;` and so on) back into characters. Unknown references are left as they are.
+ */
 function unescape(s: string): string {
     if (!s.includes("&")) {
         return s;
@@ -442,7 +558,10 @@ function unescape(s: string): string {
     return parts.join("");
 }
 
-/** `<!DOCTYPE …>` を読み飛ばす（内部サブセット `[ … ]` も）。 */
+/**
+ * `<!DOCTYPE …>` を読み飛ばす（内部サブセット `[ … ]` も）。
+ * @en Skips `<!DOCTYPE …>` (including an internal subset `[ … ]`).
+ */
 function skipDoctype(): void {
     let depth = 0;
     while (at < src.length) {
@@ -459,10 +578,13 @@ function skipDoctype(): void {
             at = end < 0 ? src.length : end + 1;
         }
     }
-    fail("<!DOCTYPE が閉じられていません");
+    fail(__l("<!DOCTYPE が閉じられていません", "Unclosed <!DOCTYPE"));
 }
 
-/** 要素（`<` の位置から）。子も読む。 */
+/**
+ * 要素（`<` の位置から）。子も読む。
+ * @en An element (from the position of the `<`), including its children.
+ */
 function readElement(): XmlNode {
     at++;
     const e = newNode("element", readName(), "");
@@ -470,12 +592,12 @@ function readElement(): XmlNode {
     while (true) {
         skipSpace();
         if (at >= src.length) {
-            fail(`<${e.name}> が閉じられていません`);
+            fail(__l(`<${e.name}> が閉じられていません`, `<${e.name}> is not closed`));
         }
         const c = src.charAt(at);
         if (c == "/") {
             if (src.charAt(at + 1) != ">") {
-                fail("/ の後ろに > がありません");
+                fail(__l("/ の後ろに > がありません", "Missing > after /"));
             }
             at += 2;
             return e;
@@ -487,22 +609,22 @@ function readElement(): XmlNode {
         const name = readName();
         skipSpace();
         if (src.charAt(at) != "=") {
-            fail(`属性 ${name} の後ろに = がありません`);
+            fail(__l(`属性 ${name} の後ろに = がありません`, `Missing = after attribute ${name}`));
         }
         at++;
         skipSpace();
         const q = src.charAt(at);
         if (q != "\"" && q != "'") {
-            fail(`属性 ${name} の値は " か ' で囲んでください`);
+            fail(__l(`属性 ${name} の値は " か ' で囲んでください`, `The value of attribute ${name} must be enclosed in " or '`));
         }
         at++;
-        const value = readUntil(q, `属性 ${name} の値`);
+        const value = readUntil(q, __l(`属性 ${name} の値`, `value of attribute ${name}`));
         e.attributes.set(name, unescape(value));
     }
     // Contents, up to the end tag.
     while (true) {
         if (at >= src.length) {
-            fail(`</${e.name}> がありません`);
+            fail(__l(`</${e.name}> がありません`, `Missing </${e.name}>`));
         }
         const lt = src.indexOf("<", at);
         const textEnd = lt < 0 ? src.length : lt;
@@ -518,24 +640,24 @@ function readElement(): XmlNode {
             at += 2;
             const name = readName();
             if (name != e.name) {
-                fail(`</${name}> は <${e.name}> の終わりのタグではありません`);
+                fail(__l(`</${name}> は <${e.name}> の終わりのタグではありません`, `</${name}> is not the end tag of <${e.name}>`));
             }
             skipSpace();
             if (src.charAt(at) != ">") {
-                fail(`</${name} の後ろに > がありません`);
+                fail(__l(`</${name} の後ろに > がありません`, `Missing > after </${name}`));
             }
             at++;
             return e;
         }
         if (src.substring(at, at + 4) == "<!--") {
             at += 4;
-            e.addComment(readUntil("-->", "コメント"));
+            e.addComment(readUntil("-->", __l("コメント", "comment")));
         } else if (src.substring(at, at + 9) == "<![CDATA[") {
             at += 9;
-            e.addCData(readUntil("]]>", "CDATA セクション"));
+            e.addCData(readUntil("]]>", __l("CDATA セクション", "CDATA section")));
         } else if (src.substring(at, at + 2) == "<?") {
             at += 2;
-            readUntil("?>", "処理命令");
+            readUntil("?>", __l("処理命令", "processing instruction"));
         } else {
             e.append(readElement());
         }
@@ -547,6 +669,10 @@ function readElement(): XmlNode {
  * 実体参照（`&lt;`・`&amp;`・`&#x3042;` など）は文字に戻す。空白（改行・字下げ）だけの文字列の節は捨てる。構文が正しくなければ、位置（行と列）を付けたエラー。
  *
  * 例: `const root = xml.parse(text);`、`for (const item of root.elements("item")) debug.print(item.attr("id"), item.childText("name"));`
+ * @en Parses an XML string and returns the root element. The XML declaration, `<!DOCTYPE>`, processing instructions (`<?…?>`) and comments outside the root are skipped.
+ * Entity references (`&lt;`, `&amp;`, `&#x3042;` and so on) are turned into characters. Text nodes of only whitespace (line breaks, indentation) are dropped. Invalid syntax raises an error with the position (line and column).
+ *
+ * Example: `const root = xml.parse(text);`, `for (const item of root.elements("item")) debug.print(item.attr("id"), item.childText("name"));`
  */
 export function parse(text: string): XmlNode {
     src = text;
@@ -561,33 +687,36 @@ export function parse(text: string): XmlNode {
             break;
         }
         if (src.charAt(at) != "<") {
-            fail(root == null ? "XML の文書は < で始めてください" : "根の要素の後ろに文字があります");
+            fail(root == null ? __l("XML の文書は < で始めてください", "An XML document must start with <") : __l("根の要素の後ろに文字があります", "Text after the root element"));
         }
         if (src.substring(at, at + 2) == "<?") {
             at += 2;
-            readUntil("?>", "XML 宣言・処理命令");
+            readUntil("?>", __l("XML 宣言・処理命令", "XML declaration or processing instruction"));
         } else if (src.substring(at, at + 4) == "<!--") {
             at += 4;
-            readUntil("-->", "コメント");
+            readUntil("-->", __l("コメント", "comment"));
         } else if (src.substring(at, at + 9).toUpperCase() == "<!DOCTYPE") {
             at += 9;
             skipDoctype();
         } else if (root != null) {
-            fail("根の要素は 1 つにしてください");
+            fail(__l("根の要素は 1 つにしてください", "There must be only one root element"));
         } else {
             root = readElement();
         }
     }
     src = "";
     if (root == null) {
-        throw new Error("XML の構文が正しくありません: 要素がありません");
+        throw new Error(__l("XML の構文が正しくありません: 要素がありません", "Invalid XML syntax: no element"));
     }
     return root;
 }
 
 // ---------------------------------------------------------------------------- 書き出し
 
-/** 書き出している XML の部分（`used` まで。足りなくなると倍にする）。 */
+/**
+ * 書き出している XML の部分（`used` まで。足りなくなると倍にする）。
+ * @en The parts of the XML being written (up to `used`; doubled when full).
+ */
 let out: string[] = [];
 let used = 0;
 
@@ -603,7 +732,10 @@ function put(s: string): void {
     used++;
 }
 
-/** 文字列の `&`・`<`・`>` を実体参照にする（属性の値では `"` と改行・タブも）。 */
+/**
+ * 文字列の `&`・`<`・`>` を実体参照にする（属性の値では `"` と改行・タブも）。
+ * @en Turns `&`, `<` and `>` in the string into entity references (in attribute values also `"`, line breaks and tabs).
+ */
 function escape(s: string, attribute: boolean): string {
     let t = s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
     if (attribute) {
@@ -612,7 +744,10 @@ function escape(s: string, attribute: boolean): string {
     return t;
 }
 
-/** 節を書き出す。`indent` が 0 なら改行しない。`flat` は文字列の混ざった要素の中（字下げしない）。 */
+/**
+ * 節を書き出す。`indent` が 0 なら改行しない。`flat` は文字列の混ざった要素の中（字下げしない）。
+ * @en Writes a node. No line breaks when `indent` is 0. `flat` means inside an element with mixed text (no indentation).
+ */
 function emit(n: XmlNode, indent: int, depth: int, flat: boolean): void {
     const pad = !flat && indent > 0;
     if (pad && depth > 0) {
@@ -655,7 +790,10 @@ function emit(n: XmlNode, indent: int, depth: int, flat: boolean): void {
     put("</" + n.name + ">");
 }
 
-/** XML 宣言の `encoding` に書く名前。 */
+/**
+ * XML 宣言の `encoding` に書く名前。
+ * @en The name written in the `encoding` of the XML declaration.
+ */
 function declaredEncoding(encoding: string): string {
     switch (fs.encodingName(encoding)) {
         case "auto":
@@ -681,6 +819,10 @@ function declaredEncoding(encoding: string): string {
  * `declaration: true` なら、先頭に XML 宣言（`<?xml version="1.0" encoding="UTF-8"?>`。`encoding` の名前で）を付ける。
  *
  * 例: `const text = xml.stringify(root);`、`xml.stringify(node, 0)`
+ * @en Converts a node to an XML string. `indent` is the number of spaces of indentation (default 2; no line breaks when 0). Elements with mixed text are not indented inside (so that the text does not change).
+ * With `declaration: true`, an XML declaration (`<?xml version="1.0" encoding="UTF-8"?>`, with the name of `encoding`) is put at the start.
+ *
+ * Example: `const text = xml.stringify(root);`, `xml.stringify(node, 0)`
  */
 export function stringify(node: XmlNode, indent: int = 2, declaration: boolean = false, encoding: string = "utf8"): string {
     out = new Array<string>(256);
@@ -699,7 +841,10 @@ export function stringify(node: XmlNode, indent: int = 2, declaration: boolean =
 
 // ---------------------------------------------------------------------------- ファイル
 
-/** XML 宣言の `encoding`（なければ `""`）。 */
+/**
+ * XML 宣言の `encoding`（なければ `""`）。
+ * @en The `encoding` of the XML declaration (`""` if none).
+ */
 function encodingInDeclaration(text: string): string {
     const head = text.substring(0, 200);
     if (!head.trimStart().startsWith("<?xml")) {
@@ -717,6 +862,10 @@ function encodingInDeclaration(text: string): string {
  * UTF-8 として正しいか、の順で文字コードを決める。ほかの値は `fs.readText` と同じ。
  *
  * 例: `const root = xml.read("C:\\data\\orders.xml");`
+ * @en Reads an XML file and returns the root element (as `parse`). When `encoding` is `"auto"` (default), the encoding is decided by the BOM, the `encoding` of the XML declaration (`Shift_JIS` and so on),
+ * and whether the bytes are valid UTF-8, in that order. Other values are as in `fs.readText`.
+ *
+ * Example: `const root = xml.read("C:\\data\\orders.xml");`
  */
 export function read(p: string, encoding: string = "auto"): XmlNode {
     let text = fs.readText(p, encoding);
@@ -738,6 +887,10 @@ export function read(p: string, encoding: string = "auto"): XmlNode {
  * `indent` は `stringify` と同じ（既定 2）。
  *
  * 例: `xml.write("orders.xml", root)`、`xml.write(path, root, encoding: "shift_jis")`
+ * @en Writes a node to an XML file, with an XML declaration at the start (with the name of `encoding`). `encoding` is as in `fs.writeText` (default `"utf8"`: UTF-8 without a BOM).
+ * `indent` is as in `stringify` (default 2).
+ *
+ * Example: `xml.write("orders.xml", root)`, `xml.write(path, root, encoding: "shift_jis")`
  */
 export function write(p: string, node: XmlNode, indent: int = 2, encoding: string = "utf8"): void {
     fs.writeText(p, stringify(node, indent, true, encoding) + (indent > 0 ? "\r\n" : ""), encoding);

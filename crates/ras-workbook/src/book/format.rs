@@ -102,8 +102,8 @@ fn num(v: &Val) -> Result<f64> {
         Val::Text(s) => s
             .trim()
             .parse()
-            .map_err(|_| "型が一致しません。".to_string()),
-        Val::Err(_) => Err("型が一致しません。".into()),
+            .map_err(|_| ras_i18n::tr!("型が一致しません。", "Type mismatch.").to_string()),
+        Val::Err(_) => Err(ras_i18n::tr!("型が一致しません。", "Type mismatch.").into()),
     }
 }
 
@@ -292,7 +292,7 @@ impl Book {
         let whole_cols = r.is_full_cols();
         let whole_rows = r.is_full_rows() && !whole_cols;
         if !whole_cols && !whole_rows && r.count() > 5_000_000 {
-            return Err("範囲が大きすぎます".into());
+            return Err(ras_i18n::tr!("範囲が大きすぎます", "The range is too large").into());
         }
         let cells: Vec<CellRef> = if whole_cols || whole_rows {
             let mut cells: Vec<CellRef> = self
@@ -487,7 +487,12 @@ impl Book {
             "formulahidden" => {
                 Val::Bool(style.protection().cloned().is_some_and(|mut p| p.hidden()))
             }
-            _ => return Err(format!("書式 {prop} には対応していません")),
+            _ => {
+                return Err(ras_i18n::trf!(
+                    "書式 {prop} には対応していません",
+                    "The format {prop} is not supported"
+                ));
+            }
         })
     }
 
@@ -668,7 +673,13 @@ impl Book {
                     -4170 => 180,
                     x if (0..=90).contains(&x) => x as u32,
                     x if (-90..0).contains(&x) => (90 - x) as u32,
-                    _ => return Err("Orientation の値が正しくありません。".into()),
+                    _ => {
+                        return Err(ras_i18n::tr!(
+                            "Orientation の値が正しくありません。",
+                            "Invalid Orientation value."
+                        )
+                        .into());
+                    }
                 });
             }
             // XlReadingOrder: xlContext, xlLTR, xlRTL.
@@ -681,7 +692,12 @@ impl Book {
                 }),
             "locked" => style.protection_mut().set_locked(flag(v)?),
             "formulahidden" => style.protection_mut().set_hidden(flag(v)?),
-            _ => return Err(format!("書式 {prop} には対応していません")),
+            _ => {
+                return Err(ras_i18n::trf!(
+                    "書式 {prop} には対応していません",
+                    "The format {prop} is not supported"
+                ));
+            }
         }
         Ok(())
     }
@@ -735,7 +751,13 @@ impl Book {
             "2" | "-4152" => vec![(r, Side::Right)],
             "3" | "-4160" => vec![(r, Side::Top)],
             "4" | "-4107" => vec![(r, Side::Bottom)],
-            _ => return Err("Borders のインデックスが正しくありません。".into()),
+            _ => {
+                return Err(ras_i18n::tr!(
+                    "Borders のインデックスが正しくありません。",
+                    "Invalid Borders index."
+                )
+                .into());
+            }
         })
     }
 
@@ -754,7 +776,12 @@ impl Book {
                 }
                 _ => NONE,
             },
-            _ => return Err(format!("罫線の {what} には対応していません")),
+            _ => {
+                return Err(ras_i18n::trf!(
+                    "罫線の {what} には対応していません",
+                    "The border {what} is not supported"
+                ));
+            }
         }))
     }
 
@@ -805,7 +832,12 @@ impl Book {
                     }));
                 }
             }
-            _ => return Err(format!("罫線の {what} には対応していません")),
+            _ => {
+                return Err(ras_i18n::trf!(
+                    "罫線の {what} には対応していません",
+                    "The border {what} is not supported"
+                ));
+            }
         }
         Ok(())
     }
@@ -865,8 +897,10 @@ impl Book {
             }
             _ => {
                 if let Some(rest) = prop.strip_prefix("borders.") {
-                    let (index, what) =
-                        rest.split_once('.').ok_or("罫線の指定が正しくありません")?;
+                    let (index, what) = rest.split_once('.').ok_or(ras_i18n::tr!(
+                        "罫線の指定が正しくありません",
+                        "Invalid border specification"
+                    ))?;
                     for (cells, side) in Self::border_parts(r, index)? {
                         for style in self.styles_of(si, cells) {
                             values.push(self.border_prop(border(&style, side), what)?);
@@ -893,7 +927,11 @@ impl Book {
             "columnwidth" => {
                 let w = num(v)?;
                 if !(0.0..=255.0).contains(&w) {
-                    return Err("Range クラスの ColumnWidth プロパティを設定できません。".into());
+                    return Err(ras_i18n::tr!(
+                        "Range クラスの ColumnWidth プロパティを設定できません。",
+                        "Unable to set the ColumnWidth property of the Range class."
+                    )
+                    .into());
                 }
                 let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
                 if r.width() == MAX_COLS {
@@ -912,7 +950,11 @@ impl Book {
             "rowheight" => {
                 let h = num(v)?;
                 if !(0.0..=409.5).contains(&h) {
-                    return Err("Range クラスの RowHeight プロパティを設定できません。".into());
+                    return Err(ras_i18n::tr!(
+                        "Range クラスの RowHeight プロパティを設定できません。",
+                        "Unable to set the RowHeight property of the Range class."
+                    )
+                    .into());
                 }
                 let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
                 if r.height() == MAX_ROWS {
@@ -941,8 +983,10 @@ impl Book {
             }
             _ => {
                 if let Some(rest) = prop.strip_prefix("borders.") {
-                    let (index, what) =
-                        rest.split_once('.').ok_or("罫線の指定が正しくありません")?;
+                    let (index, what) = rest.split_once('.').ok_or(ras_i18n::tr!(
+                        "罫線の指定が正しくありません",
+                        "Invalid border specification"
+                    ))?;
                     let what = what.to_string();
                     for (cells, side) in Self::border_parts(r, index)? {
                         // Checked on a scratch border first: `restyle` cannot fail half way.
@@ -1024,7 +1068,11 @@ impl Book {
     pub fn set_standard_width(&mut self, si: usize, chars: f64) -> Result<()> {
         self.check_sheet(si)?;
         if !(0.0..=255.0).contains(&chars) {
-            return Err("Worksheet クラスの StandardWidth プロパティを設定できません。".into());
+            return Err(ras_i18n::tr!(
+                "Worksheet クラスの StandardWidth プロパティを設定できません。",
+                "Unable to set the StandardWidth property of the Worksheet class."
+            )
+            .into());
         }
         let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
         ws.sheet_format_properties_mut()

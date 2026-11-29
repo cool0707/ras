@@ -328,15 +328,17 @@ impl Config {
             ),
         ] {
             if !allowed.contains(&value.as_str()) {
-                return Err(format!(
+                return Err(ras_i18n::trf!(
                     "test.{key} = \"{value}\" は指定できません（{}）",
+                    "test.{key} = \"{value}\" is not allowed (use {})",
                     allowed.join(" / ")
                 ));
             }
         }
         if cfg.target.host != "excel" {
-            return Err(format!(
+            return Err(ras_i18n::trf!(
                 "target.host = \"{}\" には対応していません（\"excel\" のみ）",
+                "target.host = \"{}\" is not supported (only \"excel\")",
                 cfg.target.host
             ));
         }

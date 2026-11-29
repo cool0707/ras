@@ -13,6 +13,7 @@ use windows::Win32::System::Variant::{
 };
 
 use crate::SyncError;
+use ras_i18n::{tr, trf};
 
 /// VBA always calls with English (United States); other locales make Excel reinterpret names and values.
 const LCID: u32 = 0x0409;
@@ -73,9 +74,19 @@ impl ComError {
 impl From<ComError> for SyncError {
     fn from(e: ComError) -> SyncError {
         if e.is_busy() {
-            SyncError::Busy("セルの編集中か、ダイアログが開いています".into())
+            SyncError::Busy(
+                tr!(
+                    "セルの編集中か、ダイアログが開いています",
+                    "a cell is being edited, or a dialog is open"
+                )
+                .into(),
+            )
         } else {
-            SyncError::Failed(format!("Excel の呼び出しに失敗しました: {}", e.description))
+            SyncError::Failed(trf!(
+                "Excel の呼び出しに失敗しました: {}",
+                "A call to Excel failed: {}",
+                e.description
+            ))
         }
     }
 }
@@ -223,7 +234,10 @@ impl Obj {
         self.get(name, args)?.object().ok_or_else(|| ComError {
             hr: 0,
             number: 91,
-            description: format!("`{name}` はオブジェクトを返しませんでした"),
+            description: trf!(
+                "`{name}` はオブジェクトを返しませんでした",
+                "`{name}` did not return an object"
+            ),
         })
     }
 
@@ -354,8 +368,11 @@ impl Obj {
                 return Err(ComError {
                     hr: BUSY[0],
                     number: 0,
-                    description: "Excel が応答しません（セルの編集中か、ダイアログが開いています）"
-                        .into(),
+                    description: tr!(
+                        "Excel が応答しません（セルの編集中か、ダイアログが開いています）",
+                        "Excel does not respond (a cell is being edited, or a dialog is open)"
+                    )
+                    .into(),
                 });
             }
             std::thread::sleep(std::time::Duration::from_millis(delay));

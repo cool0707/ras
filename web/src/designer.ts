@@ -9,12 +9,13 @@ import { applyToSpec, copyControls, EditError } from "../../editors/vscode/src/u
 import { bodyIndent, eventsForType, eventTarget, findHandler, handlerText, rasParams } from "../../editors/vscode/src/userForm/events";
 import type { EventDescriptor } from "../../editors/vscode/src/userForm/events";
 import { designerDocument } from "../../editors/vscode/src/userForm/model";
-import { designerStrings, isWebviewMessage } from "../../editors/vscode/src/userForm/protocol";
+import { designerStringsFor, isWebviewMessage } from "../../editors/vscode/src/userForm/protocol";
 import type { ClipboardSnapshot, DesignerDocument, DesignerError, HostMessage, SemanticOperation, WebviewMessage } from "../../editors/vscode/src/userForm/protocol";
 import type { ParsedSpec } from "../../editors/vscode/src/userForm/spec";
 import { flattenControls, parseSpec, previewDocument, problems, propertyGrid } from "../../editors/vscode/src/userForm/spec";
 import { subtreeIds } from "../../editors/vscode/src/userForm/toolbox";
 import { versioned } from "./versioned";
+import { contentLanguage, lang, t, withLang } from "./i18n";
 
 /** What the Designer needs from the page. */
 export interface DesignerHooks {
@@ -38,7 +39,7 @@ interface ClipboardContent {
     controls: { id: string; type: string }[];
 }
 
-const stale = (): DesignerError => ({ code: "staleDocument", message: "ドキュメントが変更されました。更新後のフォームで操作し直してください。" });
+const stale = (): DesignerError => ({ code: "staleDocument", message: t("ドキュメントが変更されました。更新後のフォームで操作し直してください。", "The document has changed. Try again on the updated form.") });
 
 export class FormDesigner {
     /** The form shown (its `.form.json`), or "" when the Designer is hidden. */
@@ -78,7 +79,7 @@ export class FormDesigner {
         this.path = path;
         this.version++;
         if (!this.frame.src) {
-            this.frame.src = versioned("designer.html");
+            this.frame.src = withLang(versioned("designer.html"));
         } else if (this.ready) {
             // A Designer that showed another form starts over (its selection and history are that form's).
             this.ready = false;
@@ -119,7 +120,7 @@ export class FormDesigner {
         this.send({
             type: "editResult",
             requestId: request.requestId,
-            error: { code: "editFailed", message: "この操作を処理できませんでした。ページを再読み込みしてください。" },
+            error: { code: "editFailed", message: t("この操作を処理できませんでした。ページを再読み込みしてください。", "Could not process this operation. Reload the page.") },
         });
     }
 
@@ -139,14 +140,16 @@ export class FormDesigner {
         const text = this.hooks.text(this.path);
         if (text === undefined) return;
         const version = this.version;
-        const parsed = parseSpec(text);
+        // The defaults of what the designer makes (fonts, captions) follow the project's code page.
+        const content = contentLanguage(this.hooks.text("ras.toml"));
+        const parsed = parseSpec(text, content);
         if (!parsed.ok) {
             this.latest = undefined;
             this.send({ type: "invalidDocument", version, error: { code: "invalidSpec", message: parsed.message } });
             return;
         }
         const preview = previewDocument(parsed.spec);
-        const designer = designerDocument(preview, problems(parsed.spec), true);
+        const designer = designerDocument(preview, problems(parsed.spec), true, content);
         this.latest = { version, spec: parsed.spec, document: designer };
         this.send({
             type: "document",
@@ -248,7 +251,7 @@ export class FormDesigner {
                 }
                 case "paste": {
                     const content = this.clipboard;
-                    if (!content) return { error: { code: "clipboardEmpty", message: "クリップボードが空です。" } };
+                    if (!content) return { error: { code: "clipboardEmpty", message: t("クリップボードが空です。", "The clipboard is empty.") } };
                     const key = JSON.stringify([this.path, message.parentId]);
                     const times = this.repetitions.get(key) ?? 0;
                     const result = pasteInto(content, message.parentId, 8 * (times + 1));
@@ -270,9 +273,9 @@ export class FormDesigner {
     /** Opens (or appends) the handler of an event in the code-behind (forms/<Name>.ras). */
     private async openEvent(targetId: string | undefined, choose: boolean): Promise<void> {
         const document = this.latest?.document;
-        if (!document) throw new Error("フォームを読み込めていません。");
+        if (!document) throw new Error(t("フォームを読み込めていません。", "The form is not loaded."));
         const target = eventTarget(document.controls, targetId);
-        if (!target) throw new Error("このコントロールのイベントは扱えません（カスタム コントロールのハンドラーは手で書いてください）。");
+        if (!target) throw new Error(t("このコントロールのイベントは扱えません（カスタム コントロールのハンドラーは手で書いてください）。", "The events of this control are not supported (write handlers of custom controls by hand)."));
         const events = eventsForType(target.type, target.objectName);
         const code = codeBehindPath(this.path);
         let event: EventDescriptor | undefined = events.find((e) => e.isDefault) ?? events[0];
@@ -280,8 +283,8 @@ export class FormDesigner {
             const sorted = [...events].sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
             const text = this.hooks.text(code) ?? "";
             const i = await this.hooks.pick(
-                `${target.objectName} の開くイベント`,
-                sorted.map((e) => ({ label: e.name, description: `(${rasParams(e.signature)})`, detail: findHandler(text, target.objectName, e.name) ? "ハンドラーがあります" : undefined })),
+                t(`${target.objectName} の開くイベント`, `Event of ${target.objectName} to open`),
+                sorted.map((e) => ({ label: e.name, description: `(${rasParams(e.signature)})`, detail: findHandler(text, target.objectName, e.name) ? t("ハンドラーがあります", "Has a handler") : undefined })),
             );
             event = i === undefined ? undefined : sorted[i];
         }
@@ -294,7 +297,7 @@ export class FormDesigner {
         switch (message.type) {
             case "ready":
                 this.ready = true;
-                this.send({ type: "localization", strings: designerStrings });
+                this.send({ type: "localization", strings: designerStringsFor(lang), language: lang });
                 this.update();
                 return;
             case "openText":
@@ -315,7 +318,7 @@ export class FormDesigner {
                 this.send({
                     type: "pictureSelection",
                     requestId: message.requestId,
-                    error: { code: "pictureUnavailable", message: "プレイグラウンドでは画像を設定できません（VS Code の拡張機能で設定してください）。" },
+                    error: { code: "pictureUnavailable", message: t("プレイグラウンドでは画像を設定できません（VS Code の拡張機能で設定してください）。", "Pictures cannot be set in the playground (set them with the VS Code extension).") },
                 });
                 return;
             case "pictureCancel":
@@ -330,12 +333,12 @@ export class FormDesigner {
                 }
                 return;
             case "pictureCommit":
-                reply(message.requestId, { error: { code: "pictureUnavailable", message: "プレイグラウンドでは画像を設定できません。" } });
+                reply(message.requestId, { error: { code: "pictureUnavailable", message: t("プレイグラウンドでは画像を設定できません。", "Pictures cannot be set in the playground.") } });
                 return;
             case "clipboard":
             case "edit": {
                 if (this.busy) {
-                    reply(message.requestId, { error: { code: "busy", message: "前の操作を処理しています。" } });
+                    reply(message.requestId, { error: { code: "busy", message: t("前の操作を処理しています。", "Still processing the previous operation.") } });
                     return;
                 }
                 this.busy = true;
@@ -362,7 +365,7 @@ function confirmDeletion(document: DesignerDocument, operations: SemanticOperati
     const descendants = deleted.size - ids.length;
     if (!descendants) return undefined;
     const names = ids.map((id) => document.controls.find((c) => c.id === id)?.name ?? id).join(", ");
-    return confirm(`「${names}」とその中の ${descendants} 個のコントロールを削除しますか?`) ? undefined : { code: "editCancelled", message: "削除を取り消しました。" };
+    return confirm(t(`「${names}」とその中の ${descendants} 個のコントロールを削除しますか?`, `Delete "${names}" and the ${descendants} control(s) in it?`)) ? undefined : { code: "editCancelled", message: t("削除を取り消しました。", "Deletion cancelled.") };
 }
 
 /** Opens the `@on("<object>.<event>")` handler of a file, appended when there is none. */

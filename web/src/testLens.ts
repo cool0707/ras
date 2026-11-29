@@ -3,6 +3,7 @@
 
 import { type Extension, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
+import { t } from "./i18n";
 
 /** A function of the file: its name and the line (from 0) of its declaration. */
 export interface TestLens {
@@ -31,11 +32,11 @@ class LensWidget extends WidgetType {
         div.style.paddingLeft = `${this.indent.length}ch`;
         const a = document.createElement("button");
         a.type = "button";
-        a.title = `${this.lens.name} のテストの雛形を test/ に追加して開きます`;
+        a.title = t(`${this.lens.name} のテストの雛形を test/ に追加して開きます`, `Adds a test template for ${this.lens.name} to test/ and opens it`);
         const icon = document.createElement("i");
         icon.className = "codicon codicon-beaker";
         icon.setAttribute("aria-hidden", "true");
-        a.append(icon, " テストを生成");
+        a.append(icon, t(" テストを生成", " Generate test"));
         a.onmousedown = (e) => e.preventDefault();
         a.onclick = (e) => {
             e.preventDefault();

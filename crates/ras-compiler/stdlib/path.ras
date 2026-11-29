@@ -2,20 +2,32 @@
 // ファイルには触らない（存在を確かめない）。区切りは `\` と `/` のどちらも受け付け、つなぐときは `\` を使う。
 // 使われた関数だけが VBA のモジュール RAS_Path に出力される。
 
-/** パスの区切り（Windows の `\`）。 */
+/**
+ * パスの区切り（Windows の `\`）。
+ * @en The path separator (Windows' `\`).
+ */
 export const sep = "\\";
 
-/** 区切りの文字か。 */
+/**
+ * 区切りの文字か。
+ * @en Whether the character is a separator.
+ */
 function isSep(c: string): boolean {
     return c == "\\" || c == "/";
 }
 
-/** 最後の区切りの位置（なければ -1）。 */
+/**
+ * 最後の区切りの位置（なければ -1）。
+ * @en Position of the last separator (-1 if none).
+ */
 function lastSep(p: string): int {
     return Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/"));
 }
 
-/** 末尾の区切りを取り除く（ルート `C:\`・`\` はそのまま）。 */
+/**
+ * 末尾の区切りを取り除く（ルート `C:\`・`\` はそのまま）。
+ * @en Removes a trailing separator (a root `C:\` or `\` is left as is).
+ */
 function trimSep(p: string): string {
     let s = p;
     while (s.length > 1 && isSep(s.charAt(s.length - 1)) && !(s.length == 3 && s.charAt(1) == ":")) {
@@ -28,6 +40,9 @@ function trimSep(p: string): string {
  * パスをつなぐ（間の区切りは 1 つにする。空の部分は飛ばす）。数値なども文字列にしてつなぐ。
  *
  * 例: `path.join("C:\\data", "2026", "売上.xlsx")` → `"C:\\data\\2026\\売上.xlsx"`
+ * @en Joins paths (with one separator between parts; empty parts are skipped). Numbers and other values are converted to strings.
+ *
+ * Example: `path.join("C:\\data", "2026", "sales.xlsx")` → `"C:\\data\\2026\\sales.xlsx"`
  */
 export function join(...parts: any[]): string {
     let out = "";
@@ -51,6 +66,9 @@ export function join(...parts: any[]): string {
  * パスの最後の部分（ファイル名・フォルダー名。末尾の区切りは無視する）。`ext` を渡すと、名前がそれで終わるときに取り除く。
  *
  * 例: `path.basename("C:\\data\\売上.xlsx")` → `"売上.xlsx"`、`path.basename("C:\\data\\売上.xlsx", ".xlsx")` → `"売上"`
+ * @en The last part of the path (a file or folder name; a trailing separator is ignored). With `ext`, it is removed when the name ends with it.
+ *
+ * Example: `path.basename("C:\\data\\sales.xlsx")` → `"sales.xlsx"`, `path.basename("C:\\data\\sales.xlsx", ".xlsx")` → `"sales"`
  */
 export function basename(p: string, ext: string = ""): string {
     const s = trimSep(p);
@@ -65,6 +83,9 @@ export function basename(p: string, ext: string = ""): string {
  * パスの最後の部分を除いたフォルダーのパス（区切りがなければ `"."`）。
  *
  * 例: `path.dirname("C:\\data\\売上.xlsx")` → `"C:\\data"`、`path.dirname("C:\\売上.xlsx")` → `"C:\\"`
+ * @en The folder path without the last part (`"."` when there is no separator).
+ *
+ * Example: `path.dirname("C:\\data\\sales.xlsx")` → `"C:\\data"`, `path.dirname("C:\\sales.xlsx")` → `"C:\\"`
  */
 export function dirname(p: string): string {
     const s = trimSep(p);
@@ -82,6 +103,9 @@ export function dirname(p: string): string {
  * 最後の部分の拡張子（`.` から。なければ `""`）。
  *
  * 例: `path.extname("売上.2026.xlsx")` → `".xlsx"`、`path.extname(".gitignore")` → `""`
+ * @en The extension of the last part (from the `.`; `""` if none).
+ *
+ * Example: `path.extname("sales.2026.xlsx")` → `".xlsx"`, `path.extname(".gitignore")` → `""`
  */
 export function extname(p: string): string {
     const name = basename(p);
@@ -93,6 +117,9 @@ export function extname(p: string): string {
  * パスのルート（ドライブの `"C:\\"`、ネットワークの `"\\\\server\\share\\"`、`\` で始まるなら `"\\"`、相対パスなら `""`）。
  *
  * 例: `path.root("C:\\data\\売上.xlsx")` → `"C:\\"`
+ * @en The root of the path (`"C:\\"` for a drive, `"\\\\server\\share\\"` for a network path, `"\\"` when it starts with `\`, `""` for a relative path).
+ *
+ * Example: `path.root("C:\\data\\sales.xlsx")` → `"C:\\"`
  */
 export function root(p: string): string {
     if (p.length >= 2 && p.charAt(1) == ":") {

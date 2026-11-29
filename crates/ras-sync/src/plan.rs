@@ -8,6 +8,7 @@ use ras_compiler::emit::{has_drifted, same_code, OutputFile};
 use ras_compiler::vba::VModuleKind;
 
 use crate::SyncError;
+use ras_i18n::trf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -115,8 +116,9 @@ impl Report {
     }
 
     pub fn summary(&self) -> String {
-        format!(
+        trf!(
             "作成 {} / 更新 {} / 削除 {} / 変更なし {}",
+            "created {} / updated {} / removed {} / unchanged {}",
             self.created.len(),
             self.updated.len(),
             self.removed.len(),
@@ -395,7 +397,7 @@ pub fn apply(
     // Document modules are written as a whole from their files (spec §12.2, §14.6).
     for f in files.iter().filter(|f| f.kind == VModuleKind::Document) {
         if find(&f.name).filter(|c| c.kind == Kind::Document).is_none() {
-            return Err(SyncError::Failed(format!("ブックに `{}` というコード名のシート（またはブック）がありません。Excel 側でシートを追加するか、objects/ のファイル名を直してください", f.name)));
+            return Err(SyncError::Failed(trf!("ブックに `{}` というコード名のシート（またはブック）がありません。Excel 側でシートを追加するか、objects/ のファイル名を直してください", "The workbook has no sheet (or workbook) with the code name `{}`. Add the sheet in Excel, or correct the file name in objects/", f.name)));
         }
     }
     for doc in existing.iter().filter(|c| c.kind == Kind::Document) {
@@ -439,7 +441,7 @@ pub fn apply(
             continue;
         };
         if !matches!(c.kind, Kind::Standard | Kind::Class) {
-            return Err(SyncError::Failed(format!("`{}` という名前は、ブックのシートやフォームがすでに使っています。RAS 側のファイル名を変えてください", c.name)));
+            return Err(SyncError::Failed(trf!("`{}` という名前は、ブックのシートやフォームがすでに使っています。RAS 側のファイル名を変えてください", "The name `{}` is already used by a sheet or form of the workbook. Rename the RAS file", c.name)));
         }
         match has_drifted(&c.code) {
             None if has_code(&c.code) && !opts.overwrite && !opts.adopts(&c.name) => {
@@ -469,8 +471,9 @@ pub fn apply(
         }
     }
     if !hand_written.is_empty() {
-        return Err(SyncError::Failed(format!(
+        return Err(SyncError::Failed(trf!(
             "ブックには RAS が生成したものではない同名のモジュールがあります: {}\n  このまま同期すると手書きのコードが失われます。VBE でモジュール名を変えるか、RAS 側のファイル名を変えてください。置き換えてよい場合は上書きを指定してください",
+            "The workbook has modules of the same name that RAS did not generate: {}\n  Syncing now would lose the hand-written code. Rename the modules in the VBE, or rename the RAS files. To replace them, ask for an overwrite",
             hand_written.join(", ")
         )));
     }
@@ -479,14 +482,14 @@ pub fn apply(
     let mut set_aside: Vec<Component> = existing.clone();
     for form in forms.forms.iter().filter(|f| !opts.is_pending(&f.name)) {
         if files.iter().any(|f| same_name(&f.name, &form.name)) {
-            return Err(SyncError::Failed(format!("ユーザーフォーム `{}` と同じ名前の RAS モジュールがあります。どちらかの名前を変えてください", form.name)));
+            return Err(SyncError::Failed(trf!("ユーザーフォーム `{}` と同じ名前の RAS モジュールがあります。どちらかの名前を変えてください", "A RAS module has the same name as the user form `{}`. Rename one of them", form.name)));
         }
         let Some(c) = find(&form.name) else {
             ops.push(Op::CreateForm(form));
             continue;
         };
         if c.kind != Kind::Form {
-            return Err(SyncError::Failed(format!("ブックには `{}` という名前のフォームではないモジュールがあります。フォーム名を変えてください", c.name)));
+            return Err(SyncError::Failed(trf!("ブックには `{}` という名前のフォームではないモジュールがあります。フォーム名を変えてください", "The workbook has a module named `{}` that is not a form. Rename the form", c.name)));
         }
         let (old, new) = (form_marker(&c.code), form_marker(&form.code));
         match old {
@@ -515,8 +518,9 @@ pub fn apply(
         }
     }
     if !hand_made.is_empty() {
-        return Err(SyncError::Failed(format!(
+        return Err(SyncError::Failed(trf!(
             "ブックには forms/ から生成したものではない同名のユーザーフォームがあります: {}\n  このまま同期すると VBE で作ったフォームとそのコードが失われます。フォーム名を変えるか、`ras form pull` で forms/ に取り出してください。置き換えてよい場合は上書きを指定してください",
+            "The workbook has user forms of the same name that were not generated from forms/: {}\n  Syncing now would lose the forms made in the VBE and their code. Rename the forms, or extract them into forms/ with `ras form pull`. To replace them, ask for an overwrite",
             hand_made.join(", ")
         )));
     }
@@ -561,8 +565,9 @@ pub fn apply(
 
     let export = |form: &ras_ovba::UserForm| {
         ras_ovba::export_user_form(form, forms.codepage).map_err(|e| {
-            SyncError::Failed(format!(
+            SyncError::Failed(trf!(
                 "ユーザーフォーム `{}` を書き出せません: {e}",
+                "Cannot export the user form `{}`: {e}",
                 form.name
             ))
         })
@@ -627,7 +632,7 @@ pub fn apply(
             .filter(|name| project.remove(name).is_err())
             .collect();
         if !stuck.is_empty() {
-            return Err(SyncError::Failed(format!("フォームは更新しましたが、置き換え前のフォームを削除できませんでした。VBE で削除してください: {}", stuck.join(", "))));
+            return Err(SyncError::Failed(trf!("フォームは更新しましたが、置き換え前のフォームを削除できませんでした。VBE で削除してください: {}", "The forms were updated, but the forms they replaced could not be removed. Remove them in the VBE: {}", stuck.join(", "))));
         }
         return Ok(report);
     };
@@ -635,11 +640,13 @@ pub fn apply(
     Err(match error {
         // Nothing to add: the caller retries later.
         SyncError::Busy(_) if not_restored.is_empty() => error,
-        e if not_restored.is_empty() => {
-            SyncError::Failed(format!("{e}（書き込み済みのモジュールは元に戻しました）"))
-        }
-        e => SyncError::Failed(format!(
+        e if not_restored.is_empty() => SyncError::Failed(trf!(
+            "{e}（書き込み済みのモジュールは元に戻しました）",
+            "{e} (the modules already written were put back)"
+        )),
+        e => SyncError::Failed(trf!(
             "{e}（元に戻せなかったモジュール: {}）",
+            "{e} (modules that could not be put back: {})",
             not_restored.join(", ")
         )),
     })

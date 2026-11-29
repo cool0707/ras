@@ -11,190 +11,234 @@
 declare namespace Scripting {
     /**
      * `openTextFile` / `openAsTextStream` でファイルを開く目的。
+     * @en What a file is opened for with `openTextFile` / `openAsTextStream`.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/opentextfile-method
      */
     enum IOMode {
-        /** 読み取り。 */
+        /**
+         * 読み取り。
+         * @en Reading.
+         */
         forReading = 1,
-        /** 書き込み（内容は上書きされる）。 */
+        /**
+         * 書き込み（内容は上書きされる）。
+         * @en Writing (the content is overwritten).
+         */
         forWriting = 2,
-        /** 末尾への追記。 */
+        /**
+         * 末尾への追記。
+         * @en Appending to the end.
+         */
         forAppending = 8
     }
 
     /**
      * テキスト ファイルの文字コード。`tristateFalse` は ANSI（日本語 Windows では Shift_JIS）、`tristateTrue` は Unicode（UTF-16）。
+     * @en The encoding of a text file. `tristateFalse` is ANSI (Shift_JIS on Japanese Windows), `tristateTrue` is Unicode (UTF-16).
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/opentextfile-method
      */
     enum Tristate {
         tristateTrue = -1,
         tristateFalse = 0,
-        /** システムの既定（ANSI）。 */
+        /**
+         * システムの既定（ANSI）。
+         * @en The system default (ANSI).
+         */
         tristateUseDefault = -2
     }
 
     /**
      * `getSpecialFolder` で取得するフォルダー。
+     * @en The folder to get with `getSpecialFolder`.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/getspecialfolder-method
      */
     enum SpecialFolderConst {
         windowsFolder = 0,
         systemFolder = 1,
-        /** 一時ファイル用のフォルダー（TMP）。 */
+        /**
+         * 一時ファイル用のフォルダー（TMP）。
+         * @en The folder for temporary files (TMP).
+         */
         temporaryFolder = 2
     }
 
     /**
      * ファイル・フォルダーを操作する。`new Scripting.FileSystemObject()` で作成する。
+     * @en Works with files and folders. Create one with `new Scripting.FileSystemObject()`.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/filesystemobject-object
      */
     interface FileSystemObject {
         /**
          * パスの末尾に名前をつなぐ（区切り文字は必要なときだけ入る）。
+         * @en Appends a name to the end of a path (a separator is inserted only when needed).
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/buildpath-method
          */
         BuildPath(path: string, name: string): string;
 
         /**
          * ファイルをコピーする。コピー元の最後の部分にはワイルドカード（`*` `?`）を使える。
+         * @en Copies files. The last part of the source can contain wildcards (`*` `?`).
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/copyfile-method
          */
         CopyFile(source: string, destination: string, overWriteFiles?: boolean): void;
 
         /**
          * フォルダーを中身ごとコピーする。
+         * @en Copies a folder with its contents.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/copyfolder-method
          */
         CopyFolder(source: string, destination: string, overWriteFiles?: boolean): void;
 
         /**
          * フォルダーを作成する。既にあるとエラー 58。
+         * @en Creates a folder. Error 58 if it already exists.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/createfolder-method
          */
         CreateFolder(path: string): Folder;
 
         /**
          * テキスト ファイルを作成して開く。`unicode` が `true` なら UTF-16、既定は ANSI。
+         * @en Creates and opens a text file. UTF-16 when `unicode` is `true`; ANSI by default.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/createtextfile-method
          */
         CreateTextFile(fileName: string, overwrite?: boolean, unicode?: boolean): TextStream;
 
         /**
          * ファイルを削除する。最後の部分にはワイルドカードを使える。1 つも無いとエラー 53。
+         * @en Deletes files. The last part can contain wildcards. Error 53 if none exist.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/deletefile-method
          */
         DeleteFile(fileSpec: string, force?: boolean): void;
 
         /**
          * フォルダーを中身ごと削除する。
+         * @en Deletes a folder with its contents.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/deletefolder-method
          */
         DeleteFolder(folderSpec: string, force?: boolean): void;
 
         /**
          * ドライブがあるかどうか。
+         * @en Whether the drive exists.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/driveexists-method
          */
         DriveExists(driveSpec: string): boolean;
 
         /**
          * ファイルがあるかどうか。
+         * @en Whether the file exists.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/fileexists-method
          */
         FileExists(fileSpec: string): boolean;
 
         /**
          * フォルダーがあるかどうか。
+         * @en Whether the folder exists.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/folderexists-method
          */
         FolderExists(folderSpec: string): boolean;
 
         /**
          * 絶対パスに直す。
+         * @en Converts to an absolute path.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/getabsolutepathname-method
          */
         GetAbsolutePathName(path: string): string;
 
         /**
          * パスの最後の部分から拡張子を除いた名前。
+         * @en The last part of the path without its extension.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/getbasename-method
          */
         GetBaseName(path: string): string;
 
         /**
          * パスのドライブ名（`C:`）。
+         * @en The drive name of the path (`C:`).
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/getdrivename-method
          */
         GetDriveName(path: string): string;
 
         /**
          * パスの最後の部分の拡張子（`.` は含まない）。
+         * @en The extension of the last part of the path (without the `.`).
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/getextensionname-method
          */
         GetExtensionName(path: string): string;
 
         /**
          * ファイルを表す `File` を返す。無いとエラー 53。
+         * @en Returns a `File` for the file. Error 53 if it does not exist.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/getfile-method
          */
         GetFile(filePath: string): File;
 
         /**
          * パスの最後の部分（ファイル名）。
+         * @en The last part of the path (the file name).
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/getfilename-method-visual-basic-for-applications
          */
         GetFileName(path: string): string;
 
         /**
          * フォルダーを表す `Folder` を返す。無いとエラー 76。
+         * @en Returns a `Folder` for the folder. Error 76 if it does not exist.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/getfolder-method
          */
         GetFolder(folderPath: string): Folder;
 
         /**
          * パスの最後の部分を除いた、親フォルダーのパス。
+         * @en The path of the parent folder (the path without its last part).
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/getparentfoldername-method
          */
         GetParentFolderName(path: string): string;
 
         /**
          * Windows・システム・一時ファイル用のフォルダーを返す。
+         * @en Returns the Windows, system or temporary folder.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/getspecialfolder-method
          */
         GetSpecialFolder(specialFolder: SpecialFolderConst): Folder;
 
         /**
          * 一時ファイル用の、重ならない名前（`rad1A2B3.tmp`）を作る。ファイルは作らない。
+         * @en Makes a unique name for a temporary file (`rad1A2B3.tmp`). No file is created.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/gettempname-method
          */
         GetTempName(): string;
 
         /**
          * ファイルを移動する（名前の変更にも使う）。
+         * @en Moves files (also used to rename).
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/movefile-method
          */
         MoveFile(source: string, destination: string): void;
 
         /**
          * フォルダーを移動する（名前の変更にも使う）。
+         * @en Moves a folder (also used to rename).
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/movefolder-method
          */
         MoveFolder(source: string, destination: string): void;
 
         /**
          * テキスト ファイルを開く。`create` が `true` なら、無いときに作成する。
+         * @en Opens a text file. When `create` is `true`, it is created if it does not exist.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/opentextfile-method
          */
         OpenTextFile(fileName: string, ioMode?: IOMode, create?: boolean, format?: Tristate): TextStream;
 
         /**
          * ドライブの一覧。
+         * @en The list of drives.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/drives-property
          */
         readonly Drives: object;
 
         /**
          * ドライブを表すオブジェクトを返す。
+         * @en Returns an object for the drive.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/getdrive-method
          */
         GetDrive(driveSpec: string): object;
@@ -202,54 +246,95 @@ declare namespace Scripting {
 
     /**
      * ファイル。`FileSystemObject.getFile` やフォルダーの `files` で取得する。
+     * @en A file. Get one with `FileSystemObject.getFile` or a folder's `files`.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/file-object
      */
     interface File {
-        /** ファイル名。代入すると名前を変更する。 */
+        /**
+         * ファイル名。代入すると名前を変更する。
+         * @en The file name. Assigning to it renames the file.
+         */
         Name: string;
-        /** フル パス。 */
+        /**
+         * フル パス。
+         * @en The full path.
+         */
         readonly Path: string;
-        /** 短い形式（8.3）のファイル名。 */
+        /**
+         * 短い形式（8.3）のファイル名。
+         * @en The short (8.3) file name.
+         */
         readonly ShortName: string;
-        /** 短い形式（8.3）のパス。 */
+        /**
+         * 短い形式（8.3）のパス。
+         * @en The short (8.3) path.
+         */
         readonly ShortPath: string;
-        /** 親フォルダー。 */
+        /**
+         * 親フォルダー。
+         * @en The parent folder.
+         */
         readonly ParentFolder: Folder;
-        /** ドライブ。 */
+        /**
+         * ドライブ。
+         * @en The drive.
+         */
         readonly Drive: object;
-        /** サイズ（バイト）。 */
+        /**
+         * サイズ（バイト）。
+         * @en The size (bytes).
+         */
         readonly Size: any;
-        /** ファイルの種類の説明（`テキスト ドキュメント` など）。 */
+        /**
+         * ファイルの種類の説明（`テキスト ドキュメント` など）。
+         * @en A description of the file type (`Text Document` and so on).
+         */
         readonly Type: string;
-        /** 属性（`vbReadOnly`・`vbHidden` などの組み合わせ）。 */
+        /**
+         * 属性（`vbReadOnly`・`vbHidden` などの組み合わせ）。
+         * @en The attributes (a combination of `vbReadOnly`, `vbHidden` and so on).
+         */
         Attributes: int;
-        /** 作成日時。 */
+        /**
+         * 作成日時。
+         * @en When it was created.
+         */
         readonly DateCreated: date;
-        /** 最終アクセス日時。 */
+        /**
+         * 最終アクセス日時。
+         * @en When it was last accessed.
+         */
         readonly DateLastAccessed: date;
-        /** 最終更新日時。 */
+        /**
+         * 最終更新日時。
+         * @en When it was last modified.
+         */
         readonly DateLastModified: date;
 
         /**
          * コピーする。
+         * @en Copies it.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/copy-method-visual-basic-for-applications
          */
         Copy(destination: string, overWriteFiles?: boolean): void;
 
         /**
          * 移動する。
+         * @en Moves it.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/move-method-filesystemobject-object
          */
         Move(destination: string): void;
 
         /**
          * 削除する。
+         * @en Deletes it.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/delete-method-visual-basic-for-applications
          */
         Delete(force?: boolean): void;
 
         /**
          * テキスト ファイルとして開く。
+         * @en Opens it as a text file.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/openastextstream-method
          */
         OpenAsTextStream(ioMode?: IOMode, format?: Tristate): TextStream;
@@ -257,73 +342,133 @@ declare namespace Scripting {
 
     /**
      * フォルダーの中のファイルの集まり。`for...of` で列挙でき、ファイル名で取り出せる。
+     * @en The files in a folder. Can be enumerated with `for...of` and indexed by file name.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/files-collection
      */
     interface Files {
-        /** ファイル名で取り出す（既定メンバー）。 */
+        /**
+         * ファイル名で取り出す（既定メンバー）。
+         * @en Gets a file by name (default member).
+         */
         (key: any): File;
-        /** ファイル名で取り出す。 */
+        /**
+         * ファイル名で取り出す。
+         * @en Gets a file by name.
+         */
         Item(key: any): File;
-        /** ファイルの数。 */
+        /**
+         * ファイルの数。
+         * @en The number of files.
+         */
         readonly Count: int;
     }
 
     /**
      * フォルダー。`FileSystemObject.getFolder` などで取得する。
+     * @en A folder. Get one with `FileSystemObject.getFolder` and so on.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/folder-object
      */
     interface Folder {
-        /** フォルダー名。代入すると名前を変更する。 */
+        /**
+         * フォルダー名。代入すると名前を変更する。
+         * @en The folder name. Assigning to it renames the folder.
+         */
         Name: string;
-        /** フル パス。 */
+        /**
+         * フル パス。
+         * @en The full path.
+         */
         readonly Path: string;
-        /** 短い形式（8.3）のフォルダー名。 */
+        /**
+         * 短い形式（8.3）のフォルダー名。
+         * @en The short (8.3) folder name.
+         */
         readonly ShortName: string;
-        /** 短い形式（8.3）のパス。 */
+        /**
+         * 短い形式（8.3）のパス。
+         * @en The short (8.3) path.
+         */
         readonly ShortPath: string;
-        /** 親フォルダー。ルート フォルダーでは `null`。 */
+        /**
+         * 親フォルダー。ルート フォルダーでは `null`。
+         * @en The parent folder. `null` for a root folder.
+         */
         readonly ParentFolder: Folder;
-        /** ドライブ。 */
+        /**
+         * ドライブ。
+         * @en The drive.
+         */
         readonly Drive: object;
-        /** ルート フォルダーかどうか。 */
+        /**
+         * ルート フォルダーかどうか。
+         * @en Whether it is a root folder.
+         */
         readonly IsRootFolder: boolean;
-        /** 中のファイルとサブフォルダーをすべて合わせたサイズ（バイト）。 */
+        /**
+         * 中のファイルとサブフォルダーをすべて合わせたサイズ（バイト）。
+         * @en The total size of all the files and subfolders inside (bytes).
+         */
         readonly Size: any;
-        /** フォルダーの種類の説明。 */
+        /**
+         * フォルダーの種類の説明。
+         * @en A description of the folder type.
+         */
         readonly Type: string;
-        /** 属性（`vbDirectory` などの組み合わせ）。 */
+        /**
+         * 属性（`vbDirectory` などの組み合わせ）。
+         * @en The attributes (a combination of `vbDirectory` and so on).
+         */
         Attributes: int;
-        /** 作成日時。 */
+        /**
+         * 作成日時。
+         * @en When it was created.
+         */
         readonly DateCreated: date;
-        /** 最終アクセス日時。 */
+        /**
+         * 最終アクセス日時。
+         * @en When it was last accessed.
+         */
         readonly DateLastAccessed: date;
-        /** 最終更新日時。 */
+        /**
+         * 最終更新日時。
+         * @en When it was last modified.
+         */
         readonly DateLastModified: date;
-        /** 中のファイル。 */
+        /**
+         * 中のファイル。
+         * @en The files inside.
+         */
         readonly Files: Files;
-        /** サブフォルダー。 */
+        /**
+         * サブフォルダー。
+         * @en The subfolders.
+         */
         readonly SubFolders: Folders;
 
         /**
          * 中身ごとコピーする。
+         * @en Copies it with its contents.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/copy-method-visual-basic-for-applications
          */
         Copy(destination: string, overWriteFiles?: boolean): void;
 
         /**
          * 移動する。
+         * @en Moves it.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/move-method-filesystemobject-object
          */
         Move(destination: string): void;
 
         /**
          * 中身ごと削除する。
+         * @en Deletes it with its contents.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/delete-method-visual-basic-for-applications
          */
         Delete(force?: boolean): void;
 
         /**
          * このフォルダーにテキスト ファイルを作成して開く。
+         * @en Creates and opens a text file in this folder.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/createtextfile-method
          */
         CreateTextFile(fileName: string, overwrite?: boolean, unicode?: boolean): TextStream;
@@ -331,18 +476,29 @@ declare namespace Scripting {
 
     /**
      * フォルダーの中のサブフォルダーの集まり。`for...of` で列挙でき、フォルダー名で取り出せる。
+     * @en The subfolders of a folder. Can be enumerated with `for...of` and indexed by folder name.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/folders-collection
      */
     interface Folders {
-        /** フォルダー名で取り出す（既定メンバー）。 */
+        /**
+         * フォルダー名で取り出す（既定メンバー）。
+         * @en Gets a folder by name (default member).
+         */
         (key: any): Folder;
-        /** フォルダー名で取り出す。 */
+        /**
+         * フォルダー名で取り出す。
+         * @en Gets a folder by name.
+         */
         Item(key: any): Folder;
-        /** サブフォルダーの数。 */
+        /**
+         * サブフォルダーの数。
+         * @en The number of subfolders.
+         */
         readonly Count: int;
 
         /**
          * サブフォルダーを作成する。
+         * @en Creates a subfolder.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/folders-collection
          */
         Add(name: string): Folder;
@@ -350,68 +506,90 @@ declare namespace Scripting {
 
     /**
      * 開いているテキスト ファイル。順に読むか、順に書く。
+     * @en An open text file, read or written sequentially.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/textstream-object
      */
     interface TextStream {
-        /** 行の終わり（改行の直前）にいるかどうか。 */
+        /**
+         * 行の終わり（改行の直前）にいるかどうか。
+         * @en Whether the position is at the end of a line (just before a line break).
+         */
         readonly AtEndOfLine: boolean;
-        /** ファイルの終わりにいるかどうか。 */
+        /**
+         * ファイルの終わりにいるかどうか。
+         * @en Whether the position is at the end of the file.
+         */
         readonly AtEndOfStream: boolean;
-        /** 現在の桁（1 始まり）。 */
+        /**
+         * 現在の桁（1 始まり）。
+         * @en The current column (1-based).
+         */
         readonly Column: int;
-        /** 現在の行（1 始まり）。 */
+        /**
+         * 現在の行（1 始まり）。
+         * @en The current line (1-based).
+         */
         readonly Line: int;
 
         /**
          * 閉じる。書き込んだ内容はここでファイルに確定する。
+         * @en Closes it. What was written is committed to the file here.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/close-method-textstream-object
          */
         Close(): void;
 
         /**
          * 指定した文字数を読む。
+         * @en Reads the given number of characters.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/read-method
          */
         Read(characters: int): string;
 
         /**
          * 残りをすべて読む。
+         * @en Reads all the rest.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/readall-method
          */
         ReadAll(): string;
 
         /**
          * 1 行読む（改行は含まない）。
+         * @en Reads one line (without the line break).
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/readline-method
          */
         ReadLine(): string;
 
         /**
          * 指定した文字数を読み飛ばす。
+         * @en Skips the given number of characters.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/skip-method
          */
         Skip(characters: int): void;
 
         /**
          * 1 行読み飛ばす。
+         * @en Skips one line.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/skipline-method
          */
         SkipLine(): void;
 
         /**
          * 文字列を書く（改行は付かない）。
+         * @en Writes a string (no line break is added).
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/write-method
          */
         Write(text: string): void;
 
         /**
          * 空の行を書く。
+         * @en Writes empty lines.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/writeblanklines-method
          */
         WriteBlankLines(lines: int): void;
 
         /**
          * 文字列と改行（CRLF）を書く。
+         * @en Writes a string and a line break (CRLF).
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/writeline-method
          */
         WriteLine(text?: string): void;
@@ -420,50 +598,72 @@ declare namespace Scripting {
     /**
      * キーと値の組を保持する辞書。RAS では通常 `Map<K, V>` を使う（同じ `Scripting.Dictionary` に変換される）。
      * この型は、`CreateObject("Scripting.Dictionary")` をそのまま使う既存のコードのためにある。`for...of` はキーを列挙する。
+     * @en A dictionary holding key-value pairs. In RAS you normally use `Map<K, V>` (converted to the same `Scripting.Dictionary`).
+     * This type exists for existing code that uses `CreateObject("Scripting.Dictionary")` directly. `for...of` enumerates the keys.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/dictionary-object
      */
     interface Dictionary {
-        /** キーの値を返す（既定メンバー）。無いキーを読むと、空の値でそのキーが追加される。`d[key] = value` で設定する。 @property */
+        /**
+         * キーの値を返す（既定メンバー）。無いキーを読むと、空の値でそのキーが追加される。`d[key] = value` で設定する。
+         * @en Returns the value for the key (default member). Reading a missing key adds it with an empty value. Set with `d[key] = value`.
+         * @property
+         */
         (key: any): any;
-        /** キーの値を返す。 @property */
+        /**
+         * キーの値を返す。
+         * @en Returns the value for the key.
+         * @property
+         */
         Item(key: any): any;
-        /** 組の数。 */
+        /**
+         * 組の数。
+         * @en The number of pairs.
+         */
         readonly Count: int;
-        /** キーの比べ方（`vbBinaryCompare` / `vbTextCompare`）。空のときだけ変更できる。 */
+        /**
+         * キーの比べ方（`vbBinaryCompare` / `vbTextCompare`）。空のときだけ変更できる。
+         * @en How keys are compared (`vbBinaryCompare` / `vbTextCompare`). Can only be changed while empty.
+         */
         CompareMode: VBA.VbCompareMethod;
 
         /**
          * 組を追加する。キーが既にあるとエラー 457。
+         * @en Adds a pair. Error 457 if the key already exists.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/add-method-dictionary
          */
         Add(key: any, item: any): void;
 
         /**
          * キーがあるかどうか。
+         * @en Whether the key exists.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/exists-method
          */
         Exists(key: any): boolean;
 
         /**
          * 値の配列（0 始まり）を返す。
+         * @en Returns an array of the values (0-based).
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/items-method
          */
         Items(): any[];
 
         /**
          * キーの配列（0 始まり）を返す。
+         * @en Returns an array of the keys (0-based).
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/keys-method
          */
         Keys(): any[];
 
         /**
          * 組を削除する。キーが無いとエラー 32811。
+         * @en Removes a pair. Error 32811 if the key does not exist.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/remove-method-dictionary-object
          */
         Remove(key: any): void;
 
         /**
          * すべての組を削除する。
+         * @en Removes every pair.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/removeall-method
          */
         RemoveAll(): void;
@@ -473,57 +673,118 @@ declare namespace Scripting {
 declare namespace VBScript {
     /**
      * 正規表現。`new VBScript.RegExp()` で作成する。
+     * @en A regular expression. Create one with `new VBScript.RegExp()`.
      * @see https://learn.microsoft.com/previous-versions/windows/internet-explorer/ie-developer/scripting-articles/yab2dx62(v=vs.84)
      */
     interface RegExp {
-        /** 正規表現のパターン。 */
+        /**
+         * 正規表現のパターン。
+         * @en The pattern of the regular expression.
+         */
         Pattern: string;
-        /** 文字列全体から、一致するものをすべて探すかどうか（既定は最初の 1 つ）。 */
+        /**
+         * 文字列全体から、一致するものをすべて探すかどうか（既定は最初の 1 つ）。
+         * @en Whether to find every match in the whole string (by default only the first).
+         */
         Global: boolean;
-        /** 大文字と小文字を区別しないかどうか。 */
+        /**
+         * 大文字と小文字を区別しないかどうか。
+         * @en Whether case is ignored.
+         */
         IgnoreCase: boolean;
-        /** `^` と `$` を各行の先頭と末尾にも一致させるかどうか。 */
+        /**
+         * `^` と `$` を各行の先頭と末尾にも一致させるかどうか。
+         * @en Whether `^` and `$` also match at the start and end of each line.
+         */
         Multiline: boolean;
 
-        /** パターンに一致する部分があるかどうか。 */
+        /**
+         * パターンに一致する部分があるかどうか。
+         * @en Whether some part matches the pattern.
+         */
         Test(sourceString: string): boolean;
 
-        /** 一致した部分の集まりを返す。 */
+        /**
+         * 一致した部分の集まりを返す。
+         * @en Returns the matches.
+         */
         Execute(sourceString: string): MatchCollection;
 
-        /** 一致した部分を置き換えた文字列を返す。置き換える文字列では `$1`・`$&` などを使える。 */
+        /**
+         * 一致した部分を置き換えた文字列を返す。置き換える文字列では `$1`・`$&` などを使える。
+         * @en Returns the string with the matches replaced. The replacement can use `$1`, `$&` and so on.
+         */
         Replace(sourceString: string, replaceVar: any): string;
     }
 
-    /** `RegExp.execute` が返す、一致した部分の集まり（0 始まり）。`for...of` で列挙できる。 */
+    /**
+     * `RegExp.execute` が返す、一致した部分の集まり（0 始まり）。`for...of` で列挙できる。
+     * @en The matches returned by `RegExp.execute` (0-based). Can be enumerated with `for...of`.
+     */
     interface MatchCollection {
-        /** 番号（0 始まり）で取り出す（既定メンバー）。 */
+        /**
+         * 番号（0 始まり）で取り出す（既定メンバー）。
+         * @en Gets a match by number (0-based) (default member).
+         */
         (index: int): Match;
-        /** 番号（0 始まり）で取り出す。 */
+        /**
+         * 番号（0 始まり）で取り出す。
+         * @en Gets a match by number (0-based).
+         */
         Item(index: int): Match;
-        /** 一致した部分の数。 */
+        /**
+         * 一致した部分の数。
+         * @en The number of matches.
+         */
         readonly Count: int;
     }
 
-    /** パターンに一致した 1 つの部分。 */
+    /**
+     * パターンに一致した 1 つの部分。
+     * @en One part that matched the pattern.
+     */
     interface Match {
-        /** 一致した文字列。 */
+        /**
+         * 一致した文字列。
+         * @en The matched string.
+         */
         readonly Value: string;
-        /** 元の文字列の中の位置（0 始まり）。 */
+        /**
+         * 元の文字列の中の位置（0 始まり）。
+         * @en The position in the original string (0-based).
+         */
         readonly FirstIndex: int;
-        /** 一致した文字列の長さ。 */
+        /**
+         * 一致した文字列の長さ。
+         * @en The length of the matched string.
+         */
         readonly Length: int;
-        /** パターンの `( )` に一致した部分。 */
+        /**
+         * パターンの `( )` に一致した部分。
+         * @en The parts that matched the `( )` of the pattern.
+         */
         readonly SubMatches: SubMatches;
     }
 
-    /** パターンの `( )` に一致した文字列の集まり（0 始まり）。一致しなかった `( )` は空（`Empty`）。 */
+    /**
+     * パターンの `( )` に一致した文字列の集まり（0 始まり）。一致しなかった `( )` は空（`Empty`）。
+     * @en The strings that matched the `( )` of the pattern (0-based). A `( )` that did not match is empty (`Empty`).
+     */
     interface SubMatches {
-        /** 番号（0 始まり）で取り出す（既定メンバー）。 */
+        /**
+         * 番号（0 始まり）で取り出す（既定メンバー）。
+         * @en Gets one by number (0-based) (default member).
+         */
         (index: int): any;
-        /** 番号（0 始まり）で取り出す。 */
+        /**
+         * 番号（0 始まり）で取り出す。
+         * @en Gets one by number (0-based).
+         */
         Item(index: int): any;
-        /** `( )` の数。 */
+        /**
+         * `( )` の数。
+         * @en The number of `( )`.
+         */
         readonly Count: int;
     }
 }
@@ -534,54 +795,86 @@ declare namespace VBScript {
 declare namespace ADODB {
     /**
      * Stream の中身の種類（`type`）。
+     * @en The kind of content of a Stream (`type`).
      * @see https://learn.microsoft.com/sql/ado/reference/ado-api/streamtypeenum
      */
     enum StreamTypeEnum {
-        /** バイト列。 */
+        /**
+         * バイト列。
+         * @en Bytes.
+         */
         adTypeBinary = 1,
-        /** テキスト（`charset` の文字コード）。 */
+        /**
+         * テキスト（`charset` の文字コード）。
+         * @en Text (in the encoding of `charset`).
+         */
         adTypeText = 2
     }
 
     /**
      * `saveToFile` で、ファイルがあるときの扱い。
+     * @en What `saveToFile` does when the file exists.
      * @see https://learn.microsoft.com/sql/ado/reference/ado-api/saveoptionsenum
      */
     enum SaveOptionsEnum {
-        /** ファイルがなければ作る（あればエラー）。 */
+        /**
+         * ファイルがなければ作る（あればエラー）。
+         * @en Creates the file if it does not exist (an error if it does).
+         */
         adSaveCreateNotExist = 1,
-        /** 上書きする。 */
+        /**
+         * 上書きする。
+         * @en Overwrites it.
+         */
         adSaveCreateOverWrite = 2
     }
 
     /**
      * `readText` で読む量。
+     * @en How much `readText` reads.
      * @see https://learn.microsoft.com/sql/ado/reference/ado-api/streamreadenum
      */
     enum StreamReadEnum {
-        /** 残りをすべて。 */
+        /**
+         * 残りをすべて。
+         * @en All the rest.
+         */
         adReadAll = -1,
-        /** 1 行（`lineSeparator` まで）。 */
+        /**
+         * 1 行（`lineSeparator` まで）。
+         * @en One line (up to `lineSeparator`).
+         */
         adReadLine = -2
     }
 
     /**
      * `writeText` で、改行を付けるか。
+     * @en Whether `writeText` adds a line break.
      * @see https://learn.microsoft.com/sql/ado/reference/ado-api/streamwriteenum
      */
     enum StreamWriteEnum {
-        /** 文字列だけ。 */
+        /**
+         * 文字列だけ。
+         * @en The string only.
+         */
         adWriteChar = 0,
-        /** 文字列と改行（`lineSeparator`）。 */
+        /**
+         * 文字列と改行（`lineSeparator`）。
+         * @en The string and a line break (`lineSeparator`).
+         */
         adWriteLine = 1
     }
 
     /**
      * 行の区切り（`lineSeparator`）。
+     * @en The line separator (`lineSeparator`).
      * @see https://learn.microsoft.com/sql/ado/reference/ado-api/lineseparatorsenum
      */
     enum LineSeparatorEnum {
-        /** CR LF（既定）。 */
+        /**
+         * CR LF（既定）。
+         * @en CR LF (default).
+         */
         adCRLF = -1,
         /** LF。 */
         adLF = 10,
@@ -593,92 +886,128 @@ declare namespace ADODB {
      * バイト列・テキストを読み書きするメモリー上のストリーム。`new ADODB.Stream()` で作成し、`open()` してから使う。
      * テキストの文字コードは `charset`（`"utf-8"`、`"shift_jis"`、`"unicode"`（UTF-16 LE）、`"unicodeFFFE"`（UTF-16 BE）、`"euc-jp"`、`"iso-2022-jp"` など）。
      * `"utf-8"` と `"unicode"` で書くと、先頭に BOM が付く。
+     * @en An in-memory stream for reading and writing bytes and text. Create one with `new ADODB.Stream()` and `open()` it before use.
+     * The encoding of text is `charset` (`"utf-8"`, `"shift_jis"`, `"unicode"` (UTF-16 LE), `"unicodeFFFE"` (UTF-16 BE), `"euc-jp"`, `"iso-2022-jp"` and so on).
+     * Writing with `"utf-8"` and `"unicode"` puts a BOM at the start.
      * @see https://learn.microsoft.com/sql/ado/reference/ado-api/stream-object-ado
      */
     interface Stream {
-        /** 中身の種類（`adTypeBinary` / `adTypeText`）。変えられるのは `position` が 0 のときだけ。 */
+        /**
+         * 中身の種類（`adTypeBinary` / `adTypeText`）。変えられるのは `position` が 0 のときだけ。
+         * @en The kind of content (`adTypeBinary` / `adTypeText`). Can only be changed when `position` is 0.
+         */
         Type: StreamTypeEnum;
-        /** テキストの文字コード（既定 `"unicode"`）。変えられるのは `position` が 0 のときだけ。 */
+        /**
+         * テキストの文字コード（既定 `"unicode"`）。変えられるのは `position` が 0 のときだけ。
+         * @en The encoding of text (default `"unicode"`). Can only be changed when `position` is 0.
+         */
         Charset: string;
-        /** 現在の位置（バイト。0 始まり）。 */
+        /**
+         * 現在の位置（バイト。0 始まり）。
+         * @en The current position (bytes, 0-based).
+         */
         Position: int;
-        /** 大きさ（バイト）。 */
+        /**
+         * 大きさ（バイト）。
+         * @en The size (bytes).
+         */
         readonly Size: int;
-        /** 終わりにいるかどうか。 */
+        /**
+         * 終わりにいるかどうか。
+         * @en Whether the position is at the end.
+         */
         readonly EOS: boolean;
-        /** `readText(adReadLine)` / `writeText(…, adWriteLine)` の行の区切り。 */
+        /**
+         * `readText(adReadLine)` / `writeText(…, adWriteLine)` の行の区切り。
+         * @en The line separator of `readText(adReadLine)` / `writeText(…, adWriteLine)`.
+         */
         LineSeparator: LineSeparatorEnum;
-        /** 開いているか（1）、閉じているか（0）。 */
+        /**
+         * 開いているか（1）、閉じているか（0）。
+         * @en Whether it is open (1) or closed (0).
+         */
         readonly State: int;
 
         /**
          * 開く（空のストリームになる）。
+         * @en Opens it (as an empty stream).
          * @see https://learn.microsoft.com/sql/ado/reference/ado-api/open-method-ado-stream
          */
         Open(): void;
 
         /**
          * 閉じる。
+         * @en Closes it.
          * @see https://learn.microsoft.com/sql/ado/reference/ado-api/close-method-ado
          */
         Close(): void;
 
         /**
          * ファイルの内容を読み込む（中身が置き換わり、`position` は 0 になる）。
+         * @en Loads the contents of a file (replacing the content; `position` becomes 0).
          * @see https://learn.microsoft.com/sql/ado/reference/ado-api/loadfromfile-method-ado
          */
         LoadFromFile(fileName: string): void;
 
         /**
          * 中身をすべてファイルに書く。
+         * @en Writes all the content to a file.
          * @see https://learn.microsoft.com/sql/ado/reference/ado-api/savetofile-method
          */
         SaveToFile(fileName: string, options?: SaveOptionsEnum): void;
 
         /**
          * テキストを読む（`adTypeText` のとき）。既定は残りすべて。
+         * @en Reads text (with `adTypeText`). All the rest by default.
          * @see https://learn.microsoft.com/sql/ado/reference/ado-api/readtext-method
          */
         ReadText(numChars?: int): string;
 
         /**
          * テキストを書く（`adTypeText` のとき）。
+         * @en Writes text (with `adTypeText`).
          * @see https://learn.microsoft.com/sql/ado/reference/ado-api/writetext-method
          */
         WriteText(data: string, options?: StreamWriteEnum): void;
 
         /**
          * バイト列を読む（`adTypeBinary` のとき。`Byte` の配列）。既定は残りすべて。
+         * @en Reads bytes (with `adTypeBinary`; an array of `Byte`). All the rest by default.
          * @see https://learn.microsoft.com/sql/ado/reference/ado-api/read-method
          */
         Read(numBytes?: int): any;
 
         /**
          * バイト列（`Byte` の配列）を書く（`adTypeBinary` のとき）。
+         * @en Writes bytes (an array of `Byte`) (with `adTypeBinary`).
          * @see https://learn.microsoft.com/sql/ado/reference/ado-api/write-method
          */
         Write(buffer: any): void;
 
         /**
          * 現在の位置から（`numChars` 文字・バイトだけ。既定は残りすべて）を、別のストリームの現在の位置へ写す。
+         * @en Copies from the current position (only `numChars` characters or bytes; all the rest by default) to the current position of another stream.
          * @see https://learn.microsoft.com/sql/ado/reference/ado-api/copyto-method-ado
          */
         CopyTo(destStream: Stream, numChars?: int): void;
 
         /**
          * 現在の位置を終わりにする（後ろを切り捨てる）。
+         * @en Makes the current position the end (truncating what follows).
          * @see https://learn.microsoft.com/sql/ado/reference/ado-api/seteos-method
          */
         SetEOS(): void;
 
         /**
          * 1 行読み飛ばす。
+         * @en Skips one line.
          * @see https://learn.microsoft.com/sql/ado/reference/ado-api/skipline-method
          */
         SkipLine(): void;
 
         /**
          * バッファーの内容を確定する。
+         * @en Commits the content of the buffer.
          * @see https://learn.microsoft.com/sql/ado/reference/ado-api/flush-method-ado
          */
         Flush(): void;

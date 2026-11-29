@@ -22,7 +22,10 @@ pub(super) fn assign(
 ) -> Result<Vec<u8>> {
     let value = format!("[0]!{name}");
     let mut pack = Pack::open(bytes)?;
-    let workbook = pack.text(WORKBOOK)?.ok_or("xl/workbook.xml がありません")?;
+    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
+        "xl/workbook.xml がありません",
+        "xl/workbook.xml is missing"
+    ))?;
     let parts = sheet_parts(&mut pack, &workbook)?;
     let sheet_part = parts
         .get(sheet)
@@ -33,7 +36,7 @@ pub(super) fn assign(
                 .map(|(_, p)| p)
         })
         .cloned()
-        .ok_or_else(|| format!("シート `{sheet}` がありません"))?;
+        .ok_or_else(|| ras_i18n::trf!("シート `{sheet}` がありません", "No sheet `{sheet}`"))?;
     let rels = pack.rels(&sheet_part)?;
     let mut replace: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     // The shapes of the form controls named so (their VML shapes: `_x0000_s1025`).
@@ -112,8 +115,9 @@ pub(super) fn assign(
     }
 
     if !found {
-        return Err(format!(
+        return Err(ras_i18n::trf!(
             "シート `{sheet}` に、マクロを登録できるオブジェクト `{}` がありません",
+            "The sheet `{sheet}` has no object `{}` that a macro can be assigned to",
             if object.is_empty() {
                 shape.map(|s| format!("_x0000_s{s}")).unwrap_or_default()
             } else {
@@ -126,7 +130,7 @@ pub(super) fn assign(
 
 fn entry(pack: &Pack, part: &str) -> Result<String> {
     pack.find(part)
-        .ok_or_else(|| format!("{part} がありません"))
+        .ok_or_else(|| ras_i18n::trf!("{part} がありません", "{part} is missing"))
 }
 
 /// The objects of a drawing named `object`, in groups too.

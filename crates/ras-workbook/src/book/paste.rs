@@ -234,7 +234,11 @@ impl Book {
         let (h, w) = (from.height() as i64, from.width() as i64);
         let (th, tw) = if p.transpose { (w, h) } else { (h, w) };
         let Some(end) = to.offset(th - 1, tw - 1) else {
-            return Err("貼り付け先がシートの外です".into());
+            return Err(ras_i18n::tr!(
+                "貼り付け先がシートの外です",
+                "The paste area is outside the sheet"
+            )
+            .into());
         };
         let target = RangeRef::new(to, end);
         // Where a cell of the source goes.
@@ -564,7 +568,11 @@ impl Book {
         self.check_sheet(si)?;
         self.check_sheet(ti)?;
         let Some(end) = to.offset(from.height() as i64 - 1, from.width() as i64 - 1) else {
-            return Err("貼り付け先がシートの外です".into());
+            return Err(ras_i18n::tr!(
+                "貼り付け先がシートの外です",
+                "The paste area is outside the sheet"
+            )
+            .into());
         };
         let target = RangeRef::new(to, end);
         if si == ti && from == target {

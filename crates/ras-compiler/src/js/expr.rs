@@ -1182,7 +1182,13 @@ impl<'p> Gen<'p> {
                                 | "QueryPerformanceFrequency"
                         );
                     if !emulated {
-                        let _ = self.unsupported(e.span, "`declare` 関数（DLL 呼び出し）");
+                        let _ = self.unsupported(
+                            e.span,
+                            ras_i18n::tr!(
+                                "`declare` 関数（DLL 呼び出し）",
+                                "A `declare` function (a DLL call)"
+                            ),
+                        );
                     }
                 }
                 let target = self.fn_ref(f);

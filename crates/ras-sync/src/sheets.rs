@@ -11,6 +11,7 @@ use ras_compiler::refs::{self, Target};
 use ras_ovba::{SheetEdit, SheetError};
 
 use crate::{Session, SyncError};
+use ras_i18n::{tr, trf};
 
 /// A sheet of the workbook and its file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,13 +79,14 @@ fn relative(root: &Path, path: &Path) -> String {
 fn workbook(root: &Path) -> Result<(ras_compiler::Config, PathBuf), String> {
     let (config, _) = ras_compiler::load_project(root)?;
     let Some(book) = config.project.workbook.as_ref().map(|w| root.join(w)) else {
-        return Err(
-            "対象のブックが指定されていません。ras.toml の project.workbook で指定してください"
-                .into(),
-        );
+        return Err(tr!(
+            "対象のブックが指定されていません。ras.toml の project.workbook で指定してください",
+            "No workbook specified. Specify it with project.workbook in ras.toml"
+        )
+        .into());
     };
     if !book.is_file() {
-        return Err(format!("{} が見つかりません", book.display()));
+        return Err(trf!("{} が見つかりません", "{} not found", book.display()));
     }
     Ok((config, book))
 }
@@ -105,7 +107,7 @@ fn reach(book: &Path) -> Result<Reach, String> {
                 .and_then(|n| n.to_str())
                 .map(|n| book.with_file_name(format!("~${n}")));
             if owner.is_some_and(|o| o.exists()) {
-                return Err(format!("{} は Excel で開かれていますが、Excel に接続できません（Excel で開いたブックのシートの操作は Windows でのみ行えます）。ブックを閉じてから実行してください", book.display()));
+                return Err(trf!("{} は Excel で開かれていますが、Excel に接続できません（Excel で開いたブックのシートの操作は Windows でのみ行えます）。ブックを閉じてから実行してください", "{} is open in Excel, but Excel cannot be reached (the sheets of a workbook open in Excel can only be changed on Windows). Close the workbook and run again", book.display()));
             }
             Ok(Reach::File)
         }
@@ -165,12 +167,12 @@ pub fn list(root: &Path) -> Result<(Vec<Row>, bool), String> {
 }
 
 fn find<'a>(sheets: &'a [Row], wanted: &str) -> Result<&'a Row, String> {
-    sheets.iter().find(|s| same(&s.code_name, wanted)).or_else(|| sheets.iter().find(|s| same(&s.name, wanted))).ok_or_else(|| format!("ブックに「{wanted}」というシートがありません（シートはコード名か見出しの名前で指定します。`ras sheet list` で確かめられます）"))
+    sheets.iter().find(|s| same(&s.code_name, wanted)).or_else(|| sheets.iter().find(|s| same(&s.name, wanted))).ok_or_else(|| trf!("ブックに「{wanted}」というシートがありません（シートはコード名か見出しの名前で指定します。`ras sheet list` で確かめられます）", "the workbook has no sheet \"{wanted}\" (a sheet is given by its code name or its tab name; check with `ras sheet list`)"))
 }
 
 /// The message for what [`ras_ovba::edit_sheets`] refused.
 fn refusal(e: &SheetError) -> String {
-    e.japanese()
+    e.message()
 }
 
 /// The names of the modules of the project (other than the files of `objects/`).
@@ -284,8 +286,9 @@ fn edit_book(
             };
             ras_ovba::edit_sheets(&request).map_err(|e| match e {
                 ras_ovba::OvbaError::Sheet(e) => refusal(&e),
-                ras_ovba::OvbaError::Locked => format!(
+                ras_ovba::OvbaError::Locked => trf!(
                     "{} は Excel で開かれているため、ファイルを書き換えられません",
+                    "{} is open in Excel, so the file cannot be changed",
                     book.display()
                 ),
                 other => format!("{}: {other}", book.display()),
@@ -334,7 +337,7 @@ pub fn apply(root: &Path, edit: &SheetEdit, force: bool) -> Result<Outcome, Fail
         if !but.is_some_and(|b| same(&b.code_name, code_name))
             && object_file(root, code_name).is_some()
         {
-            return Err(format!("objects/{code_name}.ras が既にあります（どのシートにも対応していないファイルです）。ファイルを消すか名前を変えてから実行してください"));
+            return Err(trf!("objects/{code_name}.ras が既にあります（どのシートにも対応していないファイルです）。ファイルを消すか名前を変えてから実行してください", "objects/{code_name}.ras already exists (a file of no sheet). Delete or rename it and run again"));
         }
         Ok(())
     };
@@ -399,8 +402,9 @@ pub fn apply(root: &Path, edit: &SheetEdit, force: bool) -> Result<Outcome, Fail
                 .and_then(|f| std::fs::read_to_string(f).ok())
                 .is_some_and(|text| ras_form::import::ras_has_code(&text))
             {
-                reasons.push(format!(
+                reasons.push(trf!(
                     "objects/{}.ras にコードがあります（ファイルも削除されます）",
+                    "objects/{}.ras has code (the file is removed too)",
                     row.code_name
                 ));
             }
@@ -411,13 +415,13 @@ pub fn apply(root: &Path, edit: &SheetEdit, force: bool) -> Result<Outcome, Fail
                 .map(|(path, line, _)| format!("{path}:{line}"))
                 .collect();
             if !in_sources.is_empty() {
-                reasons.push(format!("プロジェクトのソースに `{}` への参照があります（削除するとコンパイル エラーになります）: {}", row.code_name, in_sources.join("、")));
+                reasons.push(trf!("プロジェクトのソースに `{}` への参照があります（削除するとコンパイル エラーになります）: {}", "the sources of the project refer to `{}` (removing it makes compile errors): {}", row.code_name, in_sources.join(tr!("、", ", "))));
             }
             // The formulas of the workbook, as it was saved last.
             if let Ok(cells) = ras_ovba::sheet_references(&book, &row.code_name) {
                 if !cells.is_empty() {
                     let shown: Vec<&str> = cells.iter().take(10).map(String::as_str).collect();
-                    reasons.push(format!("ブックの数式・名前の定義に、シート「{}」への参照があります（削除すると #REF! になります）: {}{}", row.name, shown.join("、"), if cells.len() > shown.len() { format!(" ほか {} 件", cells.len() - shown.len()) } else { String::new() }));
+                    reasons.push(trf!("ブックの数式・名前の定義に、シート「{}」への参照があります（削除すると #REF! になります）: {}{}", "formulas or defined names of the workbook refer to sheet \"{}\" (removing it makes them #REF!): {}{}", row.name, shown.join(tr!("、", ", ")), if cells.len() > shown.len() { trf!(" ほか {} 件", " and {} more", cells.len() - shown.len()) } else { String::new() }));
                 }
             }
             if !reasons.is_empty() && !force {
@@ -438,7 +442,7 @@ pub fn apply(root: &Path, edit: &SheetEdit, force: bool) -> Result<Outcome, Fail
             outcome.action = "rename";
             let row = find(&sheets, sheet)?.clone();
             if name.is_none() && code_name.is_none() {
-                return Err(Failure::Error("新しい名前を指定してください（`--name <見出しの名前>`、`--code-name <コード名>`）".into()));
+                return Err(Failure::Error(tr!("新しい名前を指定してください（`--name <見出しの名前>`、`--code-name <コード名>`）", "Give the new name (`--name <tab name>`, `--code-name <code name>`)").into()));
             }
             if let Some(n) = name {
                 check_name(n, Some(&row))?;
@@ -550,7 +554,7 @@ pub fn apply(root: &Path, edit: &SheetEdit, force: bool) -> Result<Outcome, Fail
                 if *old_name != report.name {
                     let mentions = tab_name_mentions(root, old_name);
                     if !mentions.is_empty() {
-                        outcome.warnings.push(format!("ソースに、シートを見出しの名前「{old_name}」で指している箇所があります（書き換えていません。コード名 `{}` で参照すれば、見出しの名前を変えても影響を受けません）: {}", report.code_name, mentions.join("、")));
+                        outcome.warnings.push(trf!("ソースに、シートを見出しの名前「{old_name}」で指している箇所があります（書き換えていません。コード名 `{}` で参照すれば、見出しの名前を変えても影響を受けません）: {}", "the sources refer to the sheet by its tab name \"{old_name}\" (not rewritten; referring to it by its code name `{}` is not affected by changes of the tab name): {}", report.code_name, mentions.join(tr!("、", ", "))));
                     }
                 }
             }
@@ -564,9 +568,15 @@ pub fn apply(root: &Path, edit: &SheetEdit, force: bool) -> Result<Outcome, Fail
             None => false,
         };
         return Err(Failure::Error(if undone {
-            format!("{message}（ブックは元に戻しました）")
+            trf!(
+                "{message}（ブックは元に戻しました）",
+                "{message} (the workbook was put back as it was)"
+            )
         } else {
-            format!("{message}（ブックのシートは変更済みです）")
+            trf!(
+                "{message}（ブックのシートは変更済みです）",
+                "{message} (the sheets of the workbook have been changed)"
+            )
         }));
     }
     if let Reach::Live(session) = &mut reach {
@@ -577,7 +587,7 @@ pub fn apply(root: &Path, edit: &SheetEdit, force: bool) -> Result<Outcome, Fail
                 &now.into_iter().map(|s| s.code_name).collect::<Vec<_>>(),
             );
         }
-        outcome.warnings.push("Excel で開いているブックを変更しました。ブックを保存するまで、ブックのファイルには反映されません".into());
+        outcome.warnings.push(tr!("Excel で開いているブックを変更しました。ブックを保存するまで、ブックのファイルには反映されません", "Changed the workbook open in Excel. The workbook file does not have the change until the workbook is saved").into());
     }
     Ok(outcome)
 }

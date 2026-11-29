@@ -11,7 +11,10 @@
 // 入力コントロールの `Exit`（入力の確定）と `Change` をその `commit` / `edit` につなぐ。規則のある
 // コントロールは、確定した時点で検証し、エラーをコントロールの下のラベルに表示する。
 
-/** 規則の 1 つ（`ValidationSchema` が持つ）。 */
+/**
+ * 規則の 1 つ（`ValidationSchema` が持つ）。
+ * @en One rule (held by a `ValidationSchema`).
+ */
 export class RAS_ValidationCheck {
     /** "min" / "max" / "length" / "regex" / "email" / "oneOf" / "refine"。 */
     kind: string = "";
@@ -29,67 +32,106 @@ export class RAS_ValidationCheck {
  * 値はコントロールの文字列（`TextBox` / `ComboBox` / `ListBox` は `text`、`CheckBox` などは
  * チェックされていれば `"true"`）で検証する。空欄（空白だけを含む）のときは、`required()` 以外の規則は
  * 調べない（必須でない欄は空のままでよい）。
+ * @en Validation rules for an input value (zod-style). Create one with `z.string()` / `z.int()` and so on, and chain rules
+ * like `required()` and `max(20)` (every method returns the same schema).
+ *
+ * The value validated is the control's text (`text` for `TextBox` / `ComboBox` / `ListBox`; for `CheckBox` and the like,
+ * `"true"` when checked). When the field is blank (including only whitespace), no rule other than `required()`
+ * is checked (a field that is not required may be left empty).
  */
 export class ValidationSchema {
     /** "string" / "int" / "number" / "date" / "boolean"。 */
     type: string = "string";
-    /** 型の検査（`z.int()` の整数など）に通らないときのメッセージ。空なら既定のメッセージ。 */
+    /**
+     * 型の検査（`z.int()` の整数など）に通らないときのメッセージ。空なら既定のメッセージ。
+     * @en The message shown when the type check (an integer for `z.int()` and so on) fails. The default message when empty.
+     */
     typeMessage: string = "";
     private needed: boolean = false;
     private neededMessage: string = "";
     private trims: boolean = true;
     private checks: RAS_ValidationCheck[] = [];
 
-    /** 入力を必須にする（`boolean` ではチェックを必須にする）。 */
+    /**
+     * 入力を必須にする（`boolean` ではチェックを必須にする）。
+     * @en Makes the input required (for `boolean`, the box must be checked).
+     */
     required(message: string = ""): ValidationSchema {
         this.needed = true;
         this.neededMessage = message;
         return this;
     }
 
-    /** 入力を任意にする（`required()` を取り消す）。 */
+    /**
+     * 入力を任意にする（`required()` を取り消す）。
+     * @en Makes the input optional (undoes `required()`).
+     */
     optional(): ValidationSchema {
         this.needed = false;
         return this;
     }
 
-    /** 前後の空白を取り除かずに検証する（既定では取り除いてから検証する）。 */
+    /**
+     * 前後の空白を取り除かずに検証する（既定では取り除いてから検証する）。
+     * @en Validates without removing surrounding whitespace (by default it is removed before validation).
+     */
     noTrim(): ValidationSchema {
         this.trims = false;
         return this;
     }
 
-    /** 最小値（`string` では文字数、`int` / `number` では値、`date` では日付のシリアル値）。 */
+    /**
+     * 最小値（`string` では文字数、`int` / `number` では値、`date` では日付のシリアル値）。
+     * @en Minimum (the number of characters for `string`, the value for `int` / `number`, the date's serial value for `date`).
+     */
     min(value: double, message: string = ""): ValidationSchema {
         return this.add("min", value, "", message);
     }
 
-    /** 最大値（`string` では文字数、`int` / `number` では値、`date` では日付のシリアル値）。 */
+    /**
+     * 最大値（`string` では文字数、`int` / `number` では値、`date` では日付のシリアル値）。
+     * @en Maximum (the number of characters for `string`, the value for `int` / `number`, the date's serial value for `date`).
+     */
     max(value: double, message: string = ""): ValidationSchema {
         return this.add("max", value, "", message);
     }
 
-    /** 文字数がちょうど `n`。 */
+    /**
+     * 文字数がちょうど `n`。
+     * @en The number of characters is exactly `n`.
+     */
     length(n: int, message: string = ""): ValidationSchema {
         return this.add("length", n, "", message);
     }
 
-    /** 0 より大きい。 */
+    /**
+     * 0 より大きい。
+     * @en Greater than 0.
+     */
     positive(message: string = ""): ValidationSchema {
         return this.add("gt", 0.0, "", message);
     }
 
-    /** 0 以上。 */
+    /**
+     * 0 以上。
+     * @en 0 or greater.
+     */
     nonnegative(message: string = ""): ValidationSchema {
         return this.add("min", 0.0, "", message);
     }
 
-    /** 正規表現（`VBScript.RegExp` の構文）に一致する。 */
+    /**
+     * 正規表現（`VBScript.RegExp` の構文）に一致する。
+     * @en Matches the regular expression (`VBScript.RegExp` syntax).
+     */
     regex(pattern: string, message: string = ""): ValidationSchema {
         return this.add("regex", 0.0, pattern, message);
     }
 
-    /** メールアドレスの形式。 */
+    /**
+     * メールアドレスの形式。
+     * @en The format of an email address.
+     */
     email(message: string = ""): ValidationSchema {
         return this.add(
             "email",
@@ -99,7 +141,10 @@ export class ValidationSchema {
         );
     }
 
-    /** 値が `values` のどれか。 */
+    /**
+     * 値が `values` のどれか。
+     * @en The value is one of `values`.
+     */
     oneOf(values: string[], message: string = ""): ValidationSchema {
         const c = new RAS_ValidationCheck();
         c.kind = "oneOf";
@@ -109,7 +154,10 @@ export class ValidationSchema {
         return this;
     }
 
-    /** 独自の検査。`fn` が `false` を返すと `message` をエラーにする。ほかのコントロールの値も参照できる。 */
+    /**
+     * 独自の検査。`fn` が `false` を返すと `message` をエラーにする。ほかのコントロールの値も参照できる。
+     * @en A custom check. When `fn` returns `false`, `message` becomes the error. The values of other controls can be used.
+     */
     refine(fn: (value: string) => boolean, message: string): ValidationSchema {
         const c = new RAS_ValidationCheck();
         c.kind = "refine";
@@ -129,18 +177,21 @@ export class ValidationSchema {
         return this;
     }
 
-    /** 値を検証し、エラーのメッセージを返す（エラーがなければ `""`）。 */
+    /**
+     * 値を検証し、エラーのメッセージを返す（エラーがなければ `""`）。
+     * @en Validates the value and returns the error message (`""` if there is no error).
+     */
     check(value: string): string {
         const v = this.trims ? value.trim() : value;
         if (this.type == "boolean") {
             if (this.needed && v != "true") {
-                return this.neededMessage != "" ? this.neededMessage : "チェックしてください";
+                return this.neededMessage != "" ? this.neededMessage : __l("チェックしてください", "Check this box");
             }
             return this.runChecks(v, 0.0);
         }
         if (v == "") {
             if (this.needed) {
-                return this.neededMessage != "" ? this.neededMessage : "入力してください";
+                return this.neededMessage != "" ? this.neededMessage : __l("入力してください", "Enter a value");
             }
             return "";
         }
@@ -167,9 +218,9 @@ export class ValidationSchema {
 
     private typeError(): string {
         if (this.typeMessage != "") return this.typeMessage;
-        if (this.type == "int") return "整数で入力してください";
-        if (this.type == "date") return "日付で入力してください";
-        return "数値で入力してください";
+        if (this.type == "int") return __l("整数で入力してください", "Enter an integer");
+        if (this.type == "date") return __l("日付で入力してください", "Enter a date");
+        return __l("数値で入力してください", "Enter a number");
     }
 
     private runChecks(v: string, num: double): string {
@@ -179,27 +230,27 @@ export class ValidationSchema {
             let fallback = "";
             if (c.kind == "min") {
                 ok = num >= c.num;
-                fallback = isText ? `${c.num} 文字以上で入力してください` : `${this.show(c.num)} 以上で入力してください`;
+                fallback = isText ? __l(`${c.num} 文字以上で入力してください`, `Enter at least ${c.num} characters`) : __l(`${this.show(c.num)} 以上で入力してください`, `Enter ${this.show(c.num)} or more`);
             } else if (c.kind == "max") {
                 ok = num <= c.num;
-                fallback = isText ? `${c.num} 文字以内で入力してください` : `${this.show(c.num)} 以下で入力してください`;
+                fallback = isText ? __l(`${c.num} 文字以内で入力してください`, `Enter at most ${c.num} characters`) : __l(`${this.show(c.num)} 以下で入力してください`, `Enter ${this.show(c.num)} or less`);
             } else if (c.kind == "gt") {
                 ok = num > c.num;
-                fallback = `${this.show(c.num)} より大きい値を入力してください`;
+                fallback = __l(`${this.show(c.num)} より大きい値を入力してください`, `Enter a value greater than ${this.show(c.num)}`);
             } else if (c.kind == "length") {
                 ok = v.length == c.num;
-                fallback = `${c.num} 文字で入力してください`;
+                fallback = __l(`${c.num} 文字で入力してください`, `Enter exactly ${c.num} characters`);
             } else if (c.kind == "regex" || c.kind == "email") {
                 const re = new VBScript.RegExp();
                 re.pattern = c.text;
                 ok = re.test(v);
-                fallback = c.kind == "email" ? "メールアドレスの形式で入力してください" : "形式が正しくありません";
+                fallback = c.kind == "email" ? __l("メールアドレスの形式で入力してください", "Enter an email address") : __l("形式が正しくありません", "Invalid format");
             } else if (c.kind == "oneOf") {
                 ok = c.items.includes(v);
-                fallback = "一覧から選択してください";
+                fallback = __l("一覧から選択してください", "Select an item from the list");
             } else if (c.kind == "refine") {
                 ok = c.fn(v);
-                fallback = "正しくありません";
+                fallback = __l("正しくありません", "Invalid value");
             }
             if (!ok) {
                 return c.message != "" ? c.message : fallback;
@@ -208,34 +259,52 @@ export class ValidationSchema {
         return "";
     }
 
-    /** `min` / `max` の値の表示（日付はその日付）。 */
+    /**
+     * `min` / `max` の値の表示（日付はその日付）。
+     * @en How a `min` / `max` value is shown (dates as the date).
+     */
     private show(n: double): string {
         if (this.type == "date") return `${cDate(n)}`;
         return `${n}`;
     }
 }
 
-/** 文字列の値のスキーマ。 */
+/**
+ * 文字列の値のスキーマ。
+ * @en A schema for string values.
+ */
 export function string(message: string = ""): ValidationSchema {
     return schemaOf("string", message);
 }
 
-/** 整数の値のスキーマ。整数でない入力は `message`（省略時は「整数で入力してください」）のエラー。 */
+/**
+ * 整数の値のスキーマ。整数でない入力は `message`（省略時は「整数で入力してください」）のエラー。
+ * @en A schema for integer values. Input that is not an integer is the error `message` (when omitted, "Enter an integer").
+ */
 export function int(message: string = ""): ValidationSchema {
     return schemaOf("int", message);
 }
 
-/** 数値のスキーマ。数値でない入力は `message` のエラー。 */
+/**
+ * 数値のスキーマ。数値でない入力は `message` のエラー。
+ * @en A schema for numbers. Input that is not a number is the error `message`.
+ */
 export function number(message: string = ""): ValidationSchema {
     return schemaOf("number", message);
 }
 
-/** 日付のスキーマ。日付でない入力は `message` のエラー。`min` / `max` には日付（`dateSerial(…)` など）を渡せる。 */
+/**
+ * 日付のスキーマ。日付でない入力は `message` のエラー。`min` / `max` には日付（`dateSerial(…)` など）を渡せる。
+ * @en A schema for dates. Input that is not a date is the error `message`. `min` / `max` accept dates (`dateSerial(…)` and so on).
+ */
 export function date(message: string = ""): ValidationSchema {
     return schemaOf("date", message);
 }
 
-/** チェック ボックスなどのオン / オフのスキーマ。`required()` でチェックを必須にする。 */
+/**
+ * チェック ボックスなどのオン / オフのスキーマ。`required()` でチェックを必須にする。
+ * @en A schema for on / off controls such as check boxes. `required()` makes checking the box required.
+ */
 export function boolean(): ValidationSchema {
     return schemaOf("boolean", "");
 }
@@ -247,12 +316,18 @@ function schemaOf(type: string, message: string): ValidationSchema {
     return s;
 }
 
-/** 規則を付けたコントロール 1 つ分の状態。 */
+/**
+ * 規則を付けたコントロール 1 つ分の状態。
+ * @en The state of one control with rules.
+ */
 export class RAS_ValidationField {
     control: MSForms.Control = null;
     schema: ValidationSchema = null;
     label: MSForms.Label = null;
-    /** 一度確定した（以後は入力のたびに検証し直す）。 */
+    /**
+     * 一度確定した（以後は入力のたびに検証し直す）。
+     * @en It has been committed once (from then on it is validated again on every change).
+     */
     touched: boolean = false;
     error: string = "";
 }
@@ -265,10 +340,20 @@ export class RAS_ValidationField {
  *
  * エラーを表示するラベルは、コントロールと同じコンテナーにある `<コントロール名>Error`
  * （`txtName` なら `txtNameError`）を使い、無ければコントロールの直下に作る（背景は透明）。
+ * @en Validation of a form's input. Put one in a module variable of the form's code-behind
+ * (`const form = new FormValidator();`), and controls with rules are validated when their input is committed (`Exit`),
+ * with errors shown in a label below the control. Once a control has been committed, it is validated again
+ * on every change (`Change`), so the error disappears as soon as it is fixed.
+ *
+ * The label that shows the error is `<control name>Error` in the same container as the control
+ * (`txtNameError` for `txtName`); if there is none, one is created right below the control (with a transparent background).
  */
 export class FormValidator {
     private fields: Map<string, RAS_ValidationField> = new Map<string, RAS_ValidationField>();
-    /** エラーの文字色。 */
+    /**
+     * エラーの文字色。
+     * @en The text color of errors.
+     */
     errorColor: int = 0x0000CC;
 
     /**
@@ -280,6 +365,14 @@ export class FormValidator {
      * 省略すると `<コントロール名>Error` のラベルを使い、無ければコントロールの下に作る。
      * 呼び直すときに省略すると、それまでのラベルを使い続ける。別のラベルを渡すと、それまでの
      * ラベルのエラーを消して新しいラベルに表示し直す。
+     * @en Sets the rules for a control (replacing existing ones). To change the rules based on earlier input,
+     * call it again in the same way.
+     *
+     * Pass a label of your own as `errorLabel` to show the error there (its position, color and font are
+     * kept: `form.rule(this.txtTel, z.string(), errorLabel: this.lblTelMessage)`).
+     * When omitted, the label `<control name>Error` is used, or created below the control if there is none.
+     * When omitted on a later call, the label used so far is kept. When a different label is passed, the error in
+     * the previous label is cleared and shown again in the new one.
      */
     rule(control: MSForms.Control, schema: ValidationSchema, errorLabel: MSForms.Label = null): void {
         const key = control.name.toLowerCase();
@@ -308,7 +401,10 @@ export class FormValidator {
         }
     }
 
-    /** コントロールの規則を外し、表示しているエラーを消す。 */
+    /**
+     * コントロールの規則を外し、表示しているエラーを消す。
+     * @en Removes the control's rules and clears the error shown.
+     */
     remove(control: MSForms.Control): void {
         const key = control.name.toLowerCase();
         if (!this.fields.has(key)) return;
@@ -317,12 +413,18 @@ export class FormValidator {
         this.fields.delete(key);
     }
 
-    /** コントロールに規則があるか。 */
+    /**
+     * コントロールに規則があるか。
+     * @en Whether the control has rules.
+     */
     has(control: MSForms.Control): boolean {
         return this.fields.has(control.name.toLowerCase());
     }
 
-    /** コントロールを検証してエラーを表示し、エラーがなければ `true` を返す。 */
+    /**
+     * コントロールを検証してエラーを表示し、エラーがなければ `true` を返す。
+     * @en Validates the control, shows the error and returns `true` if there is no error.
+     */
     validate(control: MSForms.Control): boolean {
         const key = control.name.toLowerCase();
         if (!this.fields.has(key)) return true;
@@ -335,6 +437,9 @@ export class FormValidator {
      * 規則のあるすべてのコントロールを検証してエラーを表示し、すべて正しければ `true` を返す
      * （送信ボタンで呼ぶ）。`focus` が `true` なら、最初（規則を付けた順）のエラーのコントロールに
      * フォーカスを移す。非表示・無効のコントロールは検証しない。
+     * @en Validates every control with rules, shows the errors and returns `true` if all are valid
+     * (call it from the submit button). When `focus` is `true`, the focus moves to the first control with an error
+     * (in the order the rules were set). Hidden and disabled controls are not validated.
      */
     validateAll(focus: boolean = true): boolean {
         let first: MSForms.Control = null;
@@ -360,7 +465,10 @@ export class FormValidator {
         return false;
     }
 
-    /** エラーを表示せずに、すべて正しいかを調べる。 */
+    /**
+     * エラーを表示せずに、すべて正しいかを調べる。
+     * @en Checks whether everything is valid without showing errors.
+     */
     isValid(): boolean {
         for (const key of this.fields.keys()) {
             const f = this.fields.get(key);
@@ -371,7 +479,10 @@ export class FormValidator {
         return true;
     }
 
-    /** 表示しているエラー（無ければ `""`）。 */
+    /**
+     * 表示しているエラー（無ければ `""`）。
+     * @en The error shown (`""` if none).
+     */
     error(control: MSForms.Control): string {
         const key = control.name.toLowerCase();
         if (!this.fields.has(key)) return "";
@@ -381,6 +492,8 @@ export class FormValidator {
     /**
      * エラーを直接表示する（`""` で消す）。サーバーの応答など、規則で書けない検査の結果に使う。
      * 規則が無いコントロールにも表示できる。
+     * @en Shows an error directly (`""` clears it). Use it for the result of checks that rules cannot express, such as a server's response.
+     * It can also be shown for controls without rules.
      */
     setError(control: MSForms.Control, message: string): void {
         const key = control.name.toLowerCase();
@@ -396,7 +509,10 @@ export class FormValidator {
         this.display(f, message);
     }
 
-    /** すべてのエラーを消し、確定していない状態に戻す（規則はそのまま）。 */
+    /**
+     * すべてのエラーを消し、確定していない状態に戻す（規則はそのまま）。
+     * @en Clears every error and returns to the uncommitted state (the rules are kept).
+     */
     reset(): void {
         for (const key of this.fields.keys()) {
             const f = this.fields.get(key);
@@ -405,7 +521,10 @@ export class FormValidator {
         }
     }
 
-    /** 入力の確定（コントロールの `Exit`）。コンパイラが生成するイベント プロシージャから呼ばれる。 */
+    /**
+     * 入力の確定（コントロールの `Exit`）。コンパイラが生成するイベント プロシージャから呼ばれる。
+     * @en Commits the input (the control's `Exit`). Called from the event procedures the compiler generates.
+     */
     commit(control: MSForms.Control): void {
         const key = control.name.toLowerCase();
         if (!this.fields.has(key)) return;
@@ -418,6 +537,9 @@ export class FormValidator {
      * 入力の変更（コントロールの `Change`）。確定済みのコントロールと、変更がそのまま確定になる
      * コントロール（`CheckBox`・`OptionButton`・`ToggleButton`・`ListBox`）を検証し直す。
      * コンパイラが生成するイベント プロシージャから呼ばれる。
+     * @en A change of the input (the control's `Change`). Validates again the controls already committed and the controls whose
+     * changes are commits at once (`CheckBox`, `OptionButton`, `ToggleButton`, `ListBox`).
+     * Called from the event procedures the compiler generates.
      */
     edit(control: MSForms.Control): void {
         const key = control.name.toLowerCase();
@@ -436,6 +558,9 @@ export class FormValidator {
      * コンテナー（`Frame` / `MultiPage`）からフォーカスが出たとき、中でフォーカスを持っていた
      * コントロールを確定する（MSForms はフレームの中のコントロールの `Exit` を、フォーカスがフレームの
      * 外へ出るときには起こさないため）。コンパイラが生成するイベント プロシージャから呼ばれる。
+     * @en When the focus leaves a container (`Frame` / `MultiPage`), commits the control inside that had the focus
+     * (MSForms does not raise `Exit` for a control inside a frame when the focus moves out of the frame).
+     * Called from the event procedures the compiler generates.
      */
     commitActive(container: MSForms.Control): void {
         const c: any = container;
@@ -474,7 +599,10 @@ export class FormValidator {
         f.label.visible = message != "";
     }
 
-    /** `<コントロール名>Error` のラベル。無ければコントロールの直下に作る。 */
+    /**
+     * `<コントロール名>Error` のラベル。無ければコントロールの直下に作る。
+     * @en The label `<control name>Error`, created right below the control if there is none.
+     */
     private labelFor(control: MSForms.Control): MSForms.Label {
         const name = `${control.name}Error`;
         const container: any = control.parent;
@@ -507,7 +635,10 @@ export class FormValidator {
     }
 }
 
-/** 表示されていて、操作できるコントロールか。 */
+/**
+ * 表示されていて、操作できるコントロールか。
+ * @en Whether the control is visible and can be operated.
+ */
 function active(control: MSForms.Control): boolean {
     if (!control.visible) return false;
     const c: any = control;
@@ -520,7 +651,10 @@ function active(control: MSForms.Control): boolean {
     return enabled;
 }
 
-/** 検証する値（コントロールの文字列）。 */
+/**
+ * 検証する値（コントロールの文字列）。
+ * @en The value validated (the control's text).
+ */
 function valueOf(control: MSForms.Control): string {
     const c: any = control;
     const t = typeName(control);

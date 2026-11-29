@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use ras_i18n::{tr, trf};
 use ras_workbook::book::Book;
 use ras_workbook::{diff, dump, patch, view, RangeRef};
 
@@ -149,14 +150,14 @@ pub fn open(path: &Path) -> Result<Book, String> {
 /// (`Book::open_saved`).
 fn open_as(path: &Path, volatile: bool) -> Result<Book, String> {
     if !path.is_file() {
-        return Err(format!("{} が見つかりません", path.display()));
+        return Err(trf!("{} が見つかりません", "{} not found", path.display()));
     }
     let ext = path
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
     if matches!(ext.as_str(), "xls" | "xlsb") {
-        return Err(format!("{}: .{ext} は読み取れません（.xlsx / .xlsm / .xltx / .xltm / .xlam に保存し直してください）", path.display()));
+        return Err(trf!("{}: .{ext} は読み取れません（.xlsx / .xlsm / .xltx / .xltm / .xlam に保存し直してください）", "{}: .{ext} cannot be read (save it again as .xlsx / .xlsm / .xltx / .xltm / .xlam)", path.display()));
     }
     if volatile {
         Book::open(path)
@@ -213,15 +214,22 @@ pub fn dump(
             sheets = vec![s];
         }
         area = Some(RangeRef::parse(&r.replace('$', "")).ok_or_else(|| {
-            format!("範囲 `{r}` を読み取れません（A1:F20 のように指定してください）")
+            trf!(
+                "範囲 `{r}` を読み取れません（A1:F20 のように指定してください）",
+                "cannot read the range `{r}` (write it like A1:F20)"
+            )
         })?);
         if sheets.is_empty() {
-            return Err("--range には --sheet でシートを指定するか、Sheet1!A1:F20 のようにシート名を付けてください".into());
+            return Err(tr!("--range には --sheet でシートを指定するか、Sheet1!A1:F20 のようにシート名を付けてください", "--range needs a sheet: give it with --sheet, or prefix the sheet name, like Sheet1!A1:F20").into());
         }
     }
     if sheets.is_empty() {
         if matches!(format, DumpFormat::Csv) {
-            return Err("csv 形式は --sheet でシートを指定したときに使えます".into());
+            return Err(tr!(
+                "csv 形式は --sheet でシートを指定したときに使えます",
+                "the csv format needs a sheet given with --sheet"
+            )
+            .into());
         }
         print!("{}", dump::outline(&mut book, &name, &opts)?);
         return Ok(ExitCode::SUCCESS);
@@ -232,8 +240,9 @@ pub fn dump(
             let all: Vec<String> = (0..book.sheet_count())
                 .filter_map(|i| book.sheet_name(i).map(str::to_string))
                 .collect();
-            format!(
+            trf!(
                 "シート `{key}` が見つかりません（シート: {}）",
+                "sheet `{key}` not found (sheets: {})",
                 all.join(", ")
             )
         })?;
@@ -308,10 +317,13 @@ pub fn view_page(
     // each time the page is drawn again (after a shape is changed, as in Excel).
     let mut book = open_as(file, !editable)?;
     let focus = match sheet {
-        Some(wanted) => Some(
-            sheet_named(&book, wanted)
-                .ok_or_else(|| format!("{}: シート `{wanted}` がありません", file.display()))?,
-        ),
+        Some(wanted) => Some(sheet_named(&book, wanted).ok_or_else(|| {
+            trf!(
+                "{}: シート `{wanted}` がありません",
+                "{}: no sheet `{wanted}`",
+                file.display()
+            )
+        })?),
         None => None,
     };
     let name = title.map(str::to_string).unwrap_or_else(|| {
@@ -323,7 +335,7 @@ pub fn view_page(
         // (Compared with a snapshot of itself, it is "the last time".)
         Some(b) => Some((
             if title.is_some() {
-                "前回".to_string()
+                tr!("前回", "last time").to_string()
             } else {
                 b.file_name()
                     .map(|n| n.to_string_lossy().to_string())
@@ -441,8 +453,9 @@ fn edit_ops(args: &EditArgs) -> Result<Vec<patch::Op>, String> {
     let mut list: Vec<serde_json::Value> = Vec::new();
     for entry in args.set {
         let (range, text) = entry.split_once('=').ok_or_else(|| {
-            format!(
-                "--set `{entry}`: `B2=100` のように、範囲と入力する内容を `=` で区切ってください"
+            trf!(
+                "--set `{entry}`: `B2=100` のように、範囲と入力する内容を `=` で区切ってください",
+                "--set `{entry}`: separate the range and what to enter with `=`, like `B2=100`"
             )
         })?;
         list.push(json!({ "op": "set", "range": range.trim(), "text": text }));
@@ -463,26 +476,35 @@ fn edit_ops(args: &EditArgs) -> Result<Vec<patch::Op>, String> {
     if let Some(file) = args.ops_file {
         texts.push(if file.as_os_str() == "-" {
             let mut text = String::new();
-            std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
-                .map_err(|e| format!("標準入力を読めません: {e}"))?;
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map_err(|e| {
+                trf!(
+                    "標準入力を読めません: {e}",
+                    "cannot read the standard input: {e}"
+                )
+            })?;
             text
         } else {
             std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?
         });
     }
     for text in texts {
-        let value: serde_json::Value = serde_json::from_str(&text)
-            .map_err(|e| format!("編集の JSON を読み取れません: {e}"))?;
+        let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+            trf!(
+                "編集の JSON を読み取れません: {e}",
+                "cannot read the JSON of the edits: {e}"
+            )
+        })?;
         match value {
             serde_json::Value::Array(items) => list.extend(items),
             other => list.push(other),
         }
     }
     if list.is_empty() {
-        return Err(
-            "編集が指定されていません（--set / --clear / --insert / --delete / --op / --ops-file）"
-                .into(),
-        );
+        return Err(tr!(
+            "編集が指定されていません（--set / --clear / --insert / --delete / --op / --ops-file）",
+            "no edits given (--set / --clear / --insert / --delete / --op / --ops-file)"
+        )
+        .into());
     }
     patch::parse_ops(&serde_json::Value::Array(list), args.sheet)
 }
@@ -515,8 +537,9 @@ fn edit_file(
     edit_args.sheet = sheet.as_deref();
     let ops = edit_ops(&edit_args)?;
     let locked = || {
-        format!(
+        trf!(
             "{} は Excel で開かれているため、ファイルを書き換えられません（Excel でブックを閉じてから行ってください）",
+            "{} is open in Excel, so the file cannot be changed (close the workbook in Excel first)",
             file.display()
         )
     };
@@ -555,9 +578,13 @@ pub fn open_in_browser(path: &Path) -> Result<(), String> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    cmd.spawn()
-        .map(|_| ())
-        .map_err(|e| format!("{} を開けませんでした: {e}", path.display()))
+    cmd.spawn().map(|_| ()).map_err(|e| {
+        trf!(
+            "{} を開けませんでした: {e}",
+            "could not open {}: {e}",
+            path.display()
+        )
+    })
 }
 
 #[cfg(test)]

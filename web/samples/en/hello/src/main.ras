@@ -1,0 +1,44 @@
+// Welcome to the RAS playground.
+//
+// - The VBA generated from this code is shown on the right under "VBA" (it changes as you type).
+// - ▶ Run at the top runs it in the browser, without Excel. The results appear under "Run results" and "Workbook".
+// - To add a file, press "New file" in the explorer on the left (src/ holds standard modules, test/*.test.ras the tests).
+
+/** A row of sales. */
+struct Sale {
+    item: string;
+    price: int;
+    qty: int;
+}
+
+/** Writes the table and the total with a formula. */
+export function makeReport() {
+    const ws = Sheet1;
+    const sales: Sale[] = [
+        { item: "Apples", price: 120, qty: 3 },
+        { item: "Oranges", price: 80, qty: 10 },
+        { item: "Grapes", price: 450, qty: 2 },
+    ];
+    ws.range("A1:D1").value = ["Item", "Price", "Qty", "Amount"];
+    let r = 2;
+    for (const s of sales) {
+        ws.cells(r, 1).value = s.item;
+        ws.cells(r, 2).value = s.price;
+        ws.cells(r, 3).value = s.qty;
+        ws.cells(r, 4).formula = `=B${r}*C${r}`;
+        r++;
+    }
+    ws.cells(r, 3).value = "Total";
+    ws.cells(r, 4).formula = `=SUM(D2:D${r - 1})`;
+    ws.range("A1:D1").font.bold = true;
+    debug.print(`Total: ${ws.cells(r, 4).value} (${sales.length} items)`);
+}
+
+/** The sum of 1 to n. Checked by the tests (test/main.test.ras). */
+export function sumTo(n: int): int {
+    let total = 0;
+    for (let i = 1; i <= n; i++) {
+        total += i;
+    }
+    return total;
+}

@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use ras_i18n::tr;
 use ras_ovba::{Place, SheetEdit};
 use ras_sync::sheets::{self, Failure, Outcome};
 
@@ -109,6 +110,9 @@ pub fn outcome_json(outcome: &Outcome) -> serde_json::Value {
 }
 
 fn describe(outcome: &Outcome) -> String {
+    if !ras_i18n::is_ja() {
+        return describe_en(outcome);
+    }
     let sheet = format!(
         "シート「{}」（コード名 {}）",
         outcome.name, outcome.code_name
@@ -155,6 +159,53 @@ fn describe(outcome: &Outcome) -> String {
     lines.join("\n")
 }
 
+fn describe_en(outcome: &Outcome) -> String {
+    let sheet = format!(
+        "sheet \"{}\" (code name {})",
+        outcome.name, outcome.code_name
+    );
+    let mut lines = vec![match outcome.action {
+        "add" => format!("Added {sheet}"),
+        "copy" => format!(
+            "Created {sheet} as a copy of sheet \"{}\"",
+            outcome
+                .before
+                .as_ref()
+                .map(|b| b.0.as_str())
+                .unwrap_or_default()
+        ),
+        "remove" => format!("Removed {sheet}"),
+        _ => match &outcome.before {
+            Some((name, code_name)) => {
+                format!("Renamed sheet \"{name}\" (code name {code_name}) to {sheet}")
+            }
+            None => format!("Renamed {sheet}"),
+        },
+    }];
+    for file in &outcome.created {
+        lines.push(format!("  created: {file}"));
+    }
+    for file in &outcome.removed {
+        lines.push(format!("  removed: {file}"));
+    }
+    for (from, to) in &outcome.renamed {
+        lines.push(format!("  renamed: {from} → {to}"));
+    }
+    if outcome.references > 0 {
+        lines.push(format!(
+            "  updated {} reference(s) in the sources",
+            outcome.references
+        ));
+    }
+    if outcome.formulas > 0 {
+        lines.push(format!(
+            "  updated {} formula(s) and defined name(s) of the workbook",
+            outcome.formulas
+        ));
+    }
+    lines.join("\n")
+}
+
 pub fn run(root: &Path, command: &SheetCommand) -> Result<ExitCode, String> {
     let (edit, force, json) = match command {
         SheetCommand::List { json } => {
@@ -164,28 +215,43 @@ pub fn run(root: &Path, command: &SheetCommand) -> Result<ExitCode, String> {
                 println!("{}", serde_json::json!({ "live": live, "sheets": list }));
             } else {
                 if live {
-                    println!("（Excel で開いているブックのシートです）");
+                    println!(
+                        "{}",
+                        tr!(
+                            "（Excel で開いているブックのシートです）",
+                            "(the sheets of the workbook open in Excel)"
+                        )
+                    );
                 }
                 for (i, r) in rows.iter().enumerate() {
                     let mut notes = Vec::new();
                     if !r.worksheet {
-                        notes.push("ワークシート以外".to_string());
+                        notes.push(tr!("ワークシート以外", "not a worksheet").to_string());
                     }
                     if !r.visible {
-                        notes.push("非表示".to_string());
+                        notes.push(tr!("非表示", "hidden").to_string());
                     }
                     let notes = if notes.is_empty() {
                         String::new()
                     } else {
-                        format!("  [{}]", notes.join("・"))
+                        format!("  [{}]", notes.join(tr!("・", ", ")))
                     };
-                    println!(
-                        "{:>3}. {}（コード名 {}）  {}{notes}",
-                        i + 1,
-                        r.name,
-                        r.code_name,
-                        r.file.as_deref().unwrap_or("ファイルなし")
-                    );
+                    let file = r.file.as_deref().unwrap_or(tr!("ファイルなし", "no file"));
+                    if ras_i18n::is_ja() {
+                        println!(
+                            "{:>3}. {}（コード名 {}）  {file}{notes}",
+                            i + 1,
+                            r.name,
+                            r.code_name,
+                        );
+                    } else {
+                        println!(
+                            "{:>3}. {} (code name {})  {file}{notes}",
+                            i + 1,
+                            r.name,
+                            r.code_name,
+                        );
+                    }
                 }
             }
             return Ok(ExitCode::SUCCESS);
@@ -258,7 +324,7 @@ pub fn run(root: &Path, command: &SheetCommand) -> Result<ExitCode, String> {
             if json {
                 println!("{}", serde_json::json!({ "ok": false, "refused": reasons }));
             } else {
-                eprintln!("error: シートを削除していません。次の理由があります（それでも削除するには --force を付けてください）:");
+                eprintln!("error: {}", tr!("シートを削除していません。次の理由があります（それでも削除するには --force を付けてください）:", "the sheet was not removed, for these reasons (add --force to remove it anyway):"));
                 for reason in &reasons {
                     eprintln!("  - {reason}");
                 }

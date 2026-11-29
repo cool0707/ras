@@ -1,0 +1,9 @@
+[project]
+name = "Hello"
+workbook = "Hello.xlsx"
+
+[target]
+codepage = 1252
+
+[build]
+opt-level = 1

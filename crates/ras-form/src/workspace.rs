@@ -76,7 +76,7 @@ pub fn loaded(dir: &Path, file_name: &str, text: String) -> LoadedForm {
             parsed.issues.push(Issue {
                 code: "UFV003".into(),
                 severity: Severity::Error,
-                message: format!("form.name {:?} がファイル名 {file_name} と一致しません。ファイル名は <form.name>.form.json にしてください。", spec.form.name),
+                message: ras_i18n::trf!("form.name {:?} がファイル名 {file_name} と一致しません。ファイル名は <form.name>.form.json にしてください。", "form.name {:?} does not match the file name {file_name}. Name the file <form.name>.form.json.", spec.form.name),
                 field: "form.name".into(),
             });
         }
@@ -90,6 +90,27 @@ pub fn loaded(dir: &Path, file_name: &str, text: String) -> LoadedForm {
     }
 }
 
+/// The issues of a parsed form for a project of `codepage`. [`crate::parse`] checks the height of
+/// the edit fields (UFV022) against the default font of Japanese Office; another code page's
+/// Office makes controls with another font.
+fn issues_for(parsed: &crate::Parsed, codepage: u16) -> Vec<Issue> {
+    let Some(spec) = parsed
+        .spec
+        .as_ref()
+        .filter(|_| !ras_i18n::target_is_japanese(codepage))
+    else {
+        return parsed.issues.clone();
+    };
+    let mut issues: Vec<Issue> = parsed
+        .issues
+        .iter()
+        .filter(|i| i.code != "UFV022")
+        .cloned()
+        .collect();
+    issues.extend(crate::validate::edit_height_issues(spec, codepage));
+    issues
+}
+
 /// Something wrong with a form, pointing into its `.form.json` file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
@@ -101,7 +122,7 @@ pub struct Problem {
     pub severity: Severity,
     /// `UFVnnn`, `userform_generation_...` or `userform_code`.
     pub code: String,
-    /// Message in Japanese.
+    /// Message in the display language (`ras_i18n`).
     pub message: String,
 }
 
@@ -175,7 +196,7 @@ pub fn build(
     // code (the project uses the dialogs).
     let bundled = bundled_dialog(forms, compiled);
     for form in forms.iter().chain(bundled.iter()) {
-        for issue in &form.parsed.issues {
+        for issue in &issues_for(&form.parsed, codepage) {
             built.problems.push(problem(
                 form,
                 issue.severity,
@@ -327,7 +348,10 @@ pub fn pull_with(
 ) -> Result<PullOutcome, String> {
     let name = &form.name;
     if name.is_empty() || name.contains(['/', '\\', ':', '\0']) || name.starts_with('.') {
-        return Err(format!("フォーム名 {name:?} はファイル名に使えません"));
+        return Err(ras_i18n::trf!(
+            "フォーム名 {name:?} はファイル名に使えません",
+            "The form name {name:?} cannot be used as a file name"
+        ));
     }
     let dir = forms_dir(root);
     let spec_path = dir.join(format!("{name}.form.json"));
@@ -343,12 +367,13 @@ pub fn pull_with(
         }
     }
     if form.streams.is_empty() {
-        return Err(format!(
-            "フォーム `{name}` のデザイナーのデータがブックにありません"
+        return Err(ras_i18n::trf!(
+            "フォーム `{name}` のデザイナーのデータがブックにありません",
+            "The workbook has no designer data for the form `{name}`"
         ));
     }
     let snapshot = crate::snapshot(name, &form.streams, &form.storages, codepage)
-        .map_err(|e| format!("フォーム `{name}`: {e}"))?;
+        .map_err(|e| ras_i18n::trf!("フォーム `{name}`: {e}", "Form `{name}`: {e}"))?;
     let mut spec = snapshot.spec;
     spec.warnings = None;
 
@@ -470,8 +495,9 @@ pub fn pull_with(
                 let file = root.join(&rel);
                 let same = std::fs::read(&file).is_ok_and(|existing| existing == *data);
                 if file.exists() && !same && !force {
-                    return Err(format!(
+                    return Err(ras_i18n::trf!(
                         "{} は既に存在し、内容がブックの画像と異なります（置き換えるには --force を付けてください）",
+                        "{} already exists and differs from the picture in the workbook (add --force to replace it)",
                         file.display()
                     ));
                 }

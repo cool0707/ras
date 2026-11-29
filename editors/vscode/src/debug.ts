@@ -4,6 +4,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { hoverExpression } from "./debugHover";
 import { FormHost } from "./formRunner/host";
+import { rasEnv, t } from "./l10n";
 import { findServerExecutable } from "./serverPath";
 
 // Debugging (spec §14.10). `ras build --target js` turns the project into JavaScript with
@@ -90,7 +91,7 @@ export function registerDebugging(context: vscode.ExtensionContext): vscode.Disp
 		vscode.commands.registerCommand("ras.debug.start", async (arg?: unknown) => {
 			const { entry, uri } = startArgument(arg);
 			const folder = (uri && vscode.workspace.getWorkspaceFolder(uri)) ?? projectFolder(undefined);
-			const config: RasDebugConfiguration = { type: DEBUG_TYPE, request: "launch", name: entry ? `RAS: ${entry}` : "RAS: デバッグ" };
+			const config: RasDebugConfiguration = { type: DEBUG_TYPE, request: "launch", name: entry ? `RAS: ${entry}` : t("RAS: デバッグ", "RAS: Debug") };
 			if (entry) {
 				config.entry = entry;
 			}
@@ -151,7 +152,7 @@ class RasDebugConfigurationProvider implements vscode.DebugConfigurationProvider
 	constructor(private readonly context: vscode.ExtensionContext) {}
 
 	provideDebugConfigurations(): vscode.DebugConfiguration[] {
-		return [{ type: DEBUG_TYPE, request: "launch", name: "RAS: デバッグ" }];
+		return [{ type: DEBUG_TYPE, request: "launch", name: t("RAS: デバッグ", "RAS: Debug") }];
 	}
 
 	// The configuration is replaced by one of type `node` here, in the first resolution
@@ -168,27 +169,27 @@ class RasDebugConfigurationProvider implements vscode.DebugConfigurationProvider
 			}
 			return await this.resolve(folder, config);
 		} catch (error) {
-			void vscode.window.showErrorMessage(`RAS: デバッグを開始できません。${error instanceof Error ? error.message : String(error)}`);
+			void vscode.window.showErrorMessage(t(`RAS: デバッグを開始できません。${errorText(error)}`, `RAS: Cannot start debugging. ${errorText(error)}`));
 			return undefined;
 		}
 	}
 
 	private async resolve(folder: vscode.WorkspaceFolder | undefined, config: RasDebugConfiguration): Promise<vscode.DebugConfiguration | undefined> {
 		if (!vscode.workspace.isTrusted) {
-			throw new Error("ワークスペースを信頼するまで、プログラムは実行できません。");
+			throw new Error(t("ワークスペースを信頼するまで、プログラムは実行できません。", "The program cannot run until the workspace is trusted."));
 		}
 		// F5 without a launch.json arrives as an empty configuration.
 		if (!config.type) {
 			config.type = DEBUG_TYPE;
 			config.request = "launch";
-			config.name = "RAS: デバッグ";
+			config.name = t("RAS: デバッグ", "RAS: Debug");
 		}
 		const base = projectFolder(folder)?.uri.fsPath;
 		const activeFile = vscode.window.activeTextEditor?.document.uri;
 		const start = config.project ? path.resolve(base ?? process.cwd(), config.project) : activeFile?.scheme === "file" ? path.dirname(activeFile.fsPath) : base;
 		const root = (start && findProjectRoot(start)) ?? (base && findProjectRoot(base));
 		if (root === undefined) {
-			throw new Error("ras.toml が見つかりません。RAS プロジェクトのフォルダーを開いてください。");
+			throw new Error(t("ras.toml が見つかりません。RAS プロジェクトのフォルダーを開いてください。", "ras.toml was not found. Open the folder of a RAS project."));
 		}
 
 		await vscode.workspace.saveAll(false);
@@ -206,16 +207,26 @@ class RasDebugConfigurationProvider implements vscode.DebugConfigurationProvider
 		if (process.platform === "win32" && mode !== "standIn" && addon === undefined && !config.mockHost) {
 			void vscode.window.showWarningMessage(
 				book === undefined
-					? "RAS: Excel に接続するためのファイルが見つかりません。Excel を操作する箇所でエラーになります。設定 ras.debug.comAddon で場所を指定できます。"
-					: "RAS: Excel に接続するためのファイルが見つからないため、Excel を使わずに RAS 上で実行します。設定 ras.debug.comAddon で場所を指定できます。",
+					? t(
+							"RAS: Excel に接続するためのファイルが見つかりません。Excel を操作する箇所でエラーになります。設定 ras.debug.comAddon で場所を指定できます。",
+							"RAS: The file that connects to Excel was not found. Code that works on Excel will fail. Its location can be set with the setting ras.debug.comAddon.",
+						)
+					: t(
+							"RAS: Excel に接続するためのファイルが見つからないため、Excel を使わずに RAS 上で実行します。設定 ras.debug.comAddon で場所を指定できます。",
+							"RAS: The file that connects to Excel was not found, so the program runs on RAS, without Excel. Its location can be set with the setting ras.debug.comAddon.",
+						),
 			);
 		}
 		if (addon === undefined && book === undefined && mode !== "excel" && !config.mockHost) {
 			void vscode.window.showWarningMessage(
-				"RAS: RAS 上で実行するときにブックを読み書きするためのファイルが見つかりません。Excel を操作する箇所でエラーになります。設定 ras.debug.bookAddon で場所を指定できます。",
+				t(
+					"RAS: RAS 上で実行するときにブックを読み書きするためのファイルが見つかりません。Excel を操作する箇所でエラーになります。設定 ras.debug.bookAddon で場所を指定できます。",
+					"RAS: The file that reads and writes workbooks when running on RAS was not found. Code that works on Excel will fail. Its location can be set with the setting ras.debug.bookAddon.",
+				),
 			);
 		}
-		const env: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
+		// RAS_LANG: the run time reports errors in the display language.
+		const env: NodeJS.ProcessEnv = { ...rasEnv(), ELECTRON_RUN_AS_NODE: "1" };
 		// Left over from VS Code's own processes; they must not reach the debuggee.
 		delete env.NODE_OPTIONS;
 		delete env.VSCODE_INSPECTOR_OPTIONS;
@@ -249,7 +260,7 @@ class RasDebugConfigurationProvider implements vscode.DebugConfigurationProvider
 			env.RAS_DIALOGS = dialogs;
 		}
 		// The forms are drawn in panels of VS Code; the program connects to them when it shows one.
-		const formHost = (manifest.forms ?? []).length > 0 ? await FormHost.start(this.context) : undefined;
+		const formHost = (manifest.forms ?? []).length > 0 ? await FormHost.start(this.context, root) : undefined;
 		if (formHost !== undefined) {
 			env.RAS_FORM_HOST = String(formHost.port);
 		}
@@ -267,7 +278,7 @@ class RasDebugConfigurationProvider implements vscode.DebugConfigurationProvider
 				text.split(/\r?\n/).forEach(notifyDialog);
 			});
 			child.on("exit", (code) => {
-				out.appendLine(`（終了コード ${code ?? "?"}）`);
+				out.appendLine(t(`（終了コード ${code ?? "?"}）`, `(exit code ${code ?? "?"})`));
 				formHost?.dispose();
 			});
 			out.show(true);
@@ -317,6 +328,10 @@ class RasDebugConfigurationProvider implements vscode.DebugConfigurationProvider
 	}
 }
 
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
 function setting(name: string): string {
 	return (vscode.workspace.getConfiguration("ras").get<string>(name) ?? "").trim();
 }
@@ -324,7 +339,7 @@ function setting(name: string): string {
 function rasExecutable(root: string): string {
 	const exe = findServerExecutable(setting("path"), root);
 	if (exe === undefined) {
-		throw new Error("ras 実行ファイルが見つかりません。設定 ras.path を確認してください。");
+		throw new Error(t("ras 実行ファイルが見つかりません。設定 ras.path を確認してください。", "The ras executable was not found. Check the setting ras.path."));
 	}
 	return exe;
 }
@@ -333,14 +348,14 @@ function rasExecutable(root: string): string {
 export function build(root: string): Promise<void> {
 	const exe = rasExecutable(root);
 	return new Promise((resolve, reject) => {
-		cp.execFile(exe, ["--project", root, "build", "--target", "js"], { cwd: root, windowsHide: true }, (error, stdout, stderr) => {
+		cp.execFile(exe, ["--project", root, "build", "--target", "js"], { cwd: root, windowsHide: true, env: rasEnv() }, (error, stdout, stderr) => {
 			const out = channel();
 			if (stderr.trim() !== "") {
 				out.appendLine(stderr.trimEnd());
 			}
 			if (error) {
 				out.show(true);
-				reject(new Error("ビルドに失敗しました（「出力」パネルの RAS Debug を確認してください）。"));
+				reject(new Error(t("ビルドに失敗しました（「出力」パネルの RAS Debug を確認してください）。", "The build failed (see RAS Debug in the Output panel).")));
 			} else {
 				out.appendLine(stdout.trimEnd());
 				resolve();
@@ -351,14 +366,14 @@ export function build(root: string): Promise<void> {
 
 async function pickEntry(entries: string[], forms: string[]): Promise<string | undefined> {
 	if (entries.length === 0) {
-		throw new Error("実行できる関数がありません。引数なしの関数か、トップレベルの文が必要です。");
+		throw new Error(t("実行できる関数がありません。引数なしの関数か、トップレベルの文が必要です。", "There is no function to run. A function without arguments, or top-level statements, is needed."));
 	}
 	if (entries.length === 1) {
 		return entries[0];
 	}
 	const isForm = (entry: string) => forms.some((form) => entry.toLowerCase() === `${form.toLowerCase()}.show`);
-	const items = entries.map((entry) => ({ label: entry, description: isForm(entry) ? "ユーザーフォームを表示" : undefined }));
-	const picked = await vscode.window.showQuickPick(items, { title: "RAS: デバッグする関数", placeHolder: "実行する関数かフォームを選んでください" });
+	const items = entries.map((entry) => ({ label: entry, description: isForm(entry) ? t("ユーザーフォームを表示", "Shows the user form") : undefined }));
+	const picked = await vscode.window.showQuickPick(items, { title: t("RAS: デバッグする関数", "RAS: Function to Debug"), placeHolder: t("実行する関数かフォームを選んでください", "Choose the function or form to run") });
 	return picked?.label;
 }
 
@@ -368,7 +383,8 @@ async function pickEntry(entries: string[], forms: string[]): Promise<string | u
  */
 export function standInRun(context: vscode.ExtensionContext): { runtime: string; env: NodeJS.ProcessEnv; book: string | undefined } {
 	const book = bookAddon(context, { type: DEBUG_TYPE, request: "launch", name: "" });
-	const env: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
+	// RAS_LANG: the run time reports errors in the display language.
+	const env: NodeJS.ProcessEnv = { ...rasEnv(), ELECTRON_RUN_AS_NODE: "1" };
 	for (const key of ["NODE_OPTIONS", "VSCODE_INSPECTOR_OPTIONS", "RAS_COM_ADDON", "RAS_BOOK_ADDON", "RAS_ANSWERS", "RAS_RUN_REPORT", "RAS_MOCK_HOST", "RAS_ENTRY"]) {
 		delete env[key];
 	}
@@ -422,7 +438,7 @@ function notifyDialog(line: string): void {
 		return;
 	}
 	const message = `RAS: ${match[1]}`;
-	if (/閉じました/.test(match[1])) {
+	if (/閉じました|closed/i.test(match[1])) {
 		void vscode.window.showInformationMessage(message);
 	} else {
 		void vscode.window.showWarningMessage(message);
@@ -436,7 +452,7 @@ function inspectorPort(child: cp.ChildProcess, out: vscode.OutputChannel): Promi
 	return new Promise((resolve, reject) => {
 		let pending = "";
 		let found = false;
-		const timer = setTimeout(() => fail(new Error("デバッグ対象のプロセスが応答しません。")), 15000);
+		const timer = setTimeout(() => fail(new Error(t("デバッグ対象のプロセスが応答しません。", "The process being debugged does not respond."))), 15000);
 		const fail = (error: Error) => {
 			clearTimeout(timer);
 			if (!found) {
@@ -444,8 +460,8 @@ function inspectorPort(child: cp.ChildProcess, out: vscode.OutputChannel): Promi
 				reject(error);
 			}
 		};
-		child.on("error", (error) => fail(new Error(`プロセスを起動できません: ${error.message}`)));
-		child.on("exit", (code) => fail(new Error(`プロセスが終了しました（終了コード ${code ?? "?"}）。${pending.trim()}`)));
+		child.on("error", (error) => fail(new Error(t(`プロセスを起動できません: ${error.message}`, `Cannot start the process: ${error.message}`))));
+		child.on("exit", (code) => fail(new Error(t(`プロセスが終了しました（終了コード ${code ?? "?"}）。${pending.trim()}`, `The process exited (exit code ${code ?? "?"}). ${pending.trim()}`))));
 		child.stdout?.on("data", (data: Buffer) => out.append(data.toString()));
 		child.stderr?.on("data", (data: Buffer) => {
 			pending += data.toString();

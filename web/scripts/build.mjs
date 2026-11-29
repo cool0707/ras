@@ -45,12 +45,19 @@ function project(dir) {
     return files;
 }
 
+// Each sample in Japanese (web/samples/<id>) and, for the English page, in English
+// (web/samples/en/<id>: the same program with English comments and strings, code page 1252).
+// A sample without an English version is the Japanese one on both pages.
+const sample = (id, dir, title, titleEn) => {
+    const en = join(web, "samples", "en", id);
+    return { id, title, files: project(dir), en: { title: titleEn, files: existsSync(en) ? project(en) : project(dir) } };
+};
 const samples = [
     // The title begins with the project's name, which is also the workbook's (Hello.xlsx).
-    { id: "hello", title: "Hello（はじめての RAS：表と数式・テスト）", files: project(join(web, "samples", "hello")) },
-    { id: "dialogs", title: "Dialogs（ダイアログと実行時エラー）", files: project(join(web, "samples", "dialogs")) },
-    { id: "forms", title: "Forms（ユーザーフォームとシートのコントロール）", files: project(join(web, "samples", "forms")) },
-    { id: "sales-report", title: "SalesReport（examples/sales-report）", files: project(join(root, "examples", "sales-report")) },
+    sample("hello", join(web, "samples", "hello"), "Hello（はじめての RAS：表と数式・テスト）", "Hello (your first RAS: a table, formulas, tests)"),
+    sample("dialogs", join(web, "samples", "dialogs"), "Dialogs（ダイアログと実行時エラー）", "Dialogs (dialogs and run-time errors)"),
+    sample("forms", join(web, "samples", "forms"), "Forms（ユーザーフォームとシートのコントロール）", "Forms (user forms and controls on sheets)"),
+    sample("sales-report", join(root, "examples", "sales-report"), "SalesReport（examples/sales-report）", "SalesReport (examples/sales-report, in Japanese)"),
 ];
 
 const samplesPlugin = {

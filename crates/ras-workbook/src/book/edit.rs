@@ -186,7 +186,9 @@ impl Book {
             .edit_lines(&name, &line, &mut |host, text| {
                 adjusted(host, text, &name, &edit)
             })
-            .map_err(|e| format!("セルを移動できません（{e}）"))?;
+            .map_err(|e| {
+                ras_i18n::trf!("セルを移動できません（{e}）", "Cannot move the cells ({e})")
+            })?;
         if insert {
             self.format_inserted(
                 si,
@@ -234,7 +236,11 @@ impl Book {
                 .iter_range(tail)
                 .any(|(_, c)| c.formula.is_some() || !c.value.is_empty())
             {
-                return Err("空でないセルをワークシートの外に押し出すことはできません。".into());
+                return Err(ras_i18n::tr!(
+                    "空でないセルをワークシートの外に押し出すことはできません。",
+                    "Cannot shift nonblank cells off the worksheet."
+                )
+                .into());
             }
         }
         let (at, end) = match axis {
@@ -269,7 +275,11 @@ impl Book {
                 continue;
             };
             if apart(&area) {
-                return Err("配列の一部を変更することはできません。".into());
+                return Err(ras_i18n::tr!(
+                    "配列の一部を変更することはできません。",
+                    "You cannot change part of an array."
+                )
+                .into());
             }
         }
         if !whole {
@@ -278,7 +288,11 @@ impl Book {
                 .iter()
                 .any(|m| m.intersects(&reach) && !reach.contains_range(m))
             {
-                return Err("この操作は結合したセルには行えません。".into());
+                return Err(ras_i18n::tr!(
+                    "この操作は結合したセルには行えません。",
+                    "This operation cannot be done on merged cells."
+                )
+                .into());
             }
             if sh
                 .tables
@@ -286,7 +300,7 @@ impl Book {
                 .any(|t| t.range.intersects(&reach) && !reach.contains_range(&t.range))
             {
                 return Err(
-                    "テーブル内のセルを移動しようとしているため、この操作は実行できません。".into(),
+                    ras_i18n::tr!("テーブル内のセルを移動しようとしているため、この操作は実行できません。", "This operation is not allowed. The operation is attempting to shift cells in a table on your worksheet.").into(),
                 );
             }
         }

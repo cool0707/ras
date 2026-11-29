@@ -64,6 +64,15 @@ fn what(s: &str) -> Result<Read> {
     js::what(s).map_err(err)
 }
 
+/// Chooses the language of the messages from the environment (`RAS_LANG`, which the run time
+/// is started with, or the system's), once.
+fn init_lang() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        ras_i18n::init();
+    });
+}
+
 /// A workbook the program works on instead of one open in Excel.
 #[napi(js_name = "Book")]
 pub struct JsBook {
@@ -77,6 +86,7 @@ impl JsBook {
     /// Opens an `.xlsx` / `.xlsm` file.
     #[napi(factory)]
     pub fn open(path: String) -> Result<JsBook> {
+        init_lang();
         Ok(JsBook {
             inner: book::Book::open(Path::new(&path)).map_err(err)?,
         })
@@ -86,6 +96,7 @@ impl JsBook {
     /// to what it was before a test this way (spec §14.12.5).
     #[napi(factory)]
     pub fn from_bytes(data: napi::bindgen_prelude::Buffer) -> Result<JsBook> {
+        init_lang();
         Ok(JsBook {
             inner: book::Book::open_bytes(&data).map_err(err)?,
         })
@@ -95,6 +106,7 @@ impl JsBook {
     /// controls: what they are and hold), for the stand-in's objects of the controls.
     #[napi]
     pub fn controls(path: String, sheets: Vec<String>) -> Result<Json> {
+        init_lang();
         let data = std::fs::read(&path).map_err(|e| err(format!("{path}: {e}")))?;
         Ok(ras_workbook::view::controls_state(&data, &sheets))
     }
@@ -109,6 +121,7 @@ impl JsBook {
     /// A new workbook with one sheet.
     #[napi(factory)]
     pub fn create() -> JsBook {
+        init_lang();
         JsBook {
             inner: book::Book::new_book(),
         }
@@ -410,9 +423,12 @@ impl JsBook {
     #[napi]
     pub fn set_filter(&mut self, i: u32, field: u32, c: Json) -> Result<()> {
         let i = sheet(&self.inner, i)?;
-        let field = field
-            .checked_sub(1)
-            .ok_or_else(|| err("AutoFilter の Field が正しくありません。"))?;
+        let field = field.checked_sub(1).ok_or_else(|| {
+            err(ras_i18n::tr!(
+                "AutoFilter の Field が正しくありません。",
+                "Invalid AutoFilter Field."
+            ))
+        })?;
         self.inner.set_filter(i, field, criterion(&c)?).map_err(err)
     }
 

@@ -1,5 +1,43 @@
 //! Diagnostics of `ras_form::parse`.
 
+#[test]
+fn the_least_edit_height_follows_the_default_font_of_the_code_page() {
+    let text = doc(
+        r#"{"name":"F"}"#,
+        r#"[{"id":"t","name":"t","type":"TextBox","height":14}]"#,
+    );
+    let warned = |codepage: u16| -> Vec<String> {
+        let form =
+            ras_form::workspace::loaded(std::path::Path::new("forms"), "F.form.json", text.clone());
+        ras_form::workspace::build(
+            &[form],
+            std::path::Path::new("/nonexistent"),
+            codepage,
+            &Default::default(),
+        )
+        .problems
+        .into_iter()
+        .filter(|p| p.code == "UFV022")
+        .map(|p| p.message)
+        .collect()
+    };
+    // 9pt MS UI Gothic needs 13.5pt; 8pt Tahoma (English Office) needs 14.25pt.
+    assert!(warned(932).is_empty());
+    let english = warned(1252);
+    assert_eq!(english.len(), 1, "{english:?}");
+    assert!(english[0].contains("14.25"), "{english:?}");
+    // A font written in the spec is the same in every code page.
+    let tahoma = doc(
+        r#"{"name":"F"}"#,
+        r#"[{"id":"t","name":"t","type":"TextBox","height":14,"font":{"name":"Tahoma","size":8}}]"#,
+    );
+    let parsed = ras_form::parse(&tahoma);
+    assert_eq!(
+        parsed.issues.iter().filter(|i| i.code == "UFV022").count(),
+        1
+    );
+}
+
 fn codes(text: &str) -> Vec<String> {
     ras_form::parse(text)
         .issues

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use ras_compiler::testing::{self, Mode, TestFile, TestNode};
 use ras_compiler::Program;
+use ras_i18n::{tr, trf};
 use serde_json::{json, Value as Json};
 
 use crate::run::{find_book_addon, find_node, write_js, Node};
@@ -121,7 +122,7 @@ fn failure_lines(f: &Json) -> Vec<String> {
         ),
         "timeout" => f["description"]
             .as_str()
-            .unwrap_or("タイムアウトしました")
+            .unwrap_or(tr!("タイムアウトしました", "timed out"))
             .to_string(),
         "hook" => {
             let what = match (
@@ -129,18 +130,20 @@ fn failure_lines(f: &Json) -> Vec<String> {
                 f["description"].as_str(),
                 f["message"].as_str(),
             ) {
-                (Some(c), Some(d), _) => format!("実行時エラー {c}: {d}"),
+                (Some(c), Some(d), _) => trf!("実行時エラー {c}: {d}", "run-time error {c}: {d}"),
                 (_, _, Some(m)) => m.to_string(),
                 _ => String::new(),
             };
-            format!(
+            trf!(
                 "{} が失敗しました: {what}",
-                f["hook"].as_str().unwrap_or("フック")
+                "{} failed: {what}",
+                f["hook"].as_str().unwrap_or(tr!("フック", "hook"))
             )
         }
         _ => match f["code"].as_i64() {
-            Some(c) => format!(
+            Some(c) => trf!(
                 "実行時エラー {c}: {}",
+                "Run-time error {c}: {}",
                 f["description"].as_str().unwrap_or_default()
             ),
             None => f["description"].as_str().unwrap_or_default().to_string(),
@@ -255,12 +258,15 @@ fn print_tree(nodes: &[TestNode], depth: usize) {
     for n in nodes {
         let note = match n.mode {
             Mode::Run => "",
-            Mode::Skip => "（skip）",
-            Mode::Only => "（only）",
-            Mode::Todo => "（todo）",
+            Mode::Skip => tr!("（skip）", " (skip)"),
+            Mode::Only => tr!("（only）", " (only)"),
+            Mode::Todo => tr!("（todo）", " (todo)"),
         };
         let each = if n.template {
-            "（each: 実行時にケースが決まります）"
+            tr!(
+                "（each: 実行時にケースが決まります）",
+                " (each: the cases are decided at run time)"
+            )
         } else {
             ""
         };
@@ -339,9 +345,13 @@ fn run_file(
         .env_remove("RAS_MOCK_HOST")
         .env_remove("RAS_RUN_REPORT");
     cmd.stdin(Stdio::null()).stdout(out).stderr(err);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("{} を起動できません: {e}", s.node.program.display()))?;
+    let mut child = cmd.spawn().map_err(|e| {
+        trf!(
+            "{} を起動できません: {e}",
+            "cannot start {}: {e}",
+            s.node.program.display()
+        )
+    })?;
 
     let mut run = FileRun {
         results: Vec::new(),
@@ -421,7 +431,7 @@ fn run_file(
                 }
                 "fatal" => {
                     let at = match (e["file"].as_str(), e["line"].as_u64()) {
-                        (Some(f), Some(l)) if l > 0 => format!("（{f}:{l}）"),
+                        (Some(f), Some(l)) if l > 0 => trf!("（{f}:{l}）", " ({f}:{l})"),
                         _ => String::new(),
                     };
                     run.fatal = Some(format!("{}{at}", e["message"].as_str().unwrap_or_default()));
@@ -489,18 +499,25 @@ fn run_file(
         let code = status
             .code()
             .map(|c| c.to_string())
-            .unwrap_or_else(|| "なし".into());
+            .unwrap_or_else(|| tr!("なし", "none").into());
         let why = if timed_out {
-            "タイムアウトでテストファイルの実行を打ち切ったため、実行されませんでした".to_string()
+            tr!(
+                "タイムアウトでテストファイルの実行を打ち切ったため、実行されませんでした",
+                "not run: the test file was stopped by the timeout"
+            )
+            .to_string()
         } else {
-            format!("テストの実行が途中で終了したため、実行されませんでした（終了コード {code}）")
+            trf!(
+                "テストの実行が途中で終了したため、実行されませんでした（終了コード {code}）",
+                "not run: the test run ended early (exit code {code})"
+            )
         };
         if let Some((name, line, started, limit)) = current.take() {
             reported.insert(name.clone());
             let failure = if timed_out {
-                json!({ "kind": "timeout", "description": format!("{limit} ミリ秒以内に終わりませんでした（タイムアウト）") })
+                json!({ "kind": "timeout", "description": trf!("{limit} ミリ秒以内に終わりませんでした（タイムアウト）", "did not finish within {limit} ms (timeout)") })
             } else {
-                json!({ "kind": "error", "description": format!("テストの実行中にプロセスが終了しました（終了コード {code}）") })
+                json!({ "kind": "error", "description": trf!("テストの実行中にプロセスが終了しました（終了コード {code}）", "the process ended while the test was running (exit code {code})") })
             };
             push(name, line, failure, started.elapsed().as_millis() as u64);
         }
@@ -513,8 +530,9 @@ fn run_file(
                 .into_iter()
                 .rev()
                 .collect();
-            run.fatal = Some(format!(
+            run.fatal = Some(trf!(
                 "テストを実行できませんでした（終了コード {code}）\n{}",
+                "could not run the tests (exit code {code})\n{}",
                 tail.join("\n")
             ));
         }
@@ -570,7 +588,7 @@ fn select<'a>(
                     .any(|c| root_abs.join(&f.file) == *c || root_abs.join(&f.file).starts_with(c))
             })
         {
-            return Err(format!("{} にテストファイルがありません（テストファイルは ras.toml の [test] include に一致する .ras ファイルです）", g.display()));
+            return Err(trf!("{} にテストファイルがありません（テストファイルは ras.toml の [test] include に一致する .ras ファイルです）", "no test files in {} (test files are the .ras files that match [test] include in ras.toml)", g.display()));
         }
     }
     Ok(out)
@@ -592,8 +610,8 @@ fn print_result(r: &TestResult) {
         String::new()
     };
     let note = match r.status.as_str() {
-        "skipped" => "（スキップ）",
-        "todo" => "（未実装）",
+        "skipped" => tr!("（スキップ）", " (skipped)"),
+        "todo" => tr!("（未実装）", " (todo)"),
         _ => "",
     };
     println!("  {} {}{note}{time}", status_mark(&r.status), r.full_name());
@@ -610,9 +628,10 @@ fn print_result(r: &TestResult) {
             }
         }
         match &r.workbook {
-            Some(Json::String(w)) => println!("      ブック: {w}"),
+            Some(Json::String(w)) => println!("      {}: {w}", tr!("ブック", "workbook")),
             Some(Json::Array(ws)) => println!(
-                "      ブック: {}",
+                "      {}: {}",
+                tr!("ブック", "workbooks"),
                 ws.iter()
                     .filter_map(Json::as_str)
                     .collect::<Vec<_>>()
@@ -622,7 +641,7 @@ fn print_result(r: &TestResult) {
         }
     }
     for w in &r.warnings {
-        println!("      警告: {w}");
+        println!("      {}: {w}", tr!("警告", "warning"));
     }
 }
 
@@ -637,13 +656,13 @@ fn run_once(
 ) -> Result<u8, String> {
     if args.ci {
         if let Some(f) = files.iter().find(|f| f.has_only()) {
-            return Err(format!("{}: `only` の付いたテストがあります（--ci では `test.only` / `describe.only` を使えません）", f.file));
+            return Err(trf!("{}: `only` の付いたテストがあります（--ci では `test.only` / `describe.only` を使えません）", "{}: a test is marked `only` (`test.only` / `describe.only` cannot be used with --ci)", f.file));
         }
     }
     let out = ras_compiler::build_js(prog, "../../");
     if out.diagnostics.iter().any(|d| d.is_error()) {
         let errors = crate::report(prog, &out.diagnostics, false);
-        return Err(format!("{errors} 件のエラーがあります"));
+        return Err(crate::errors_found(errors));
     }
     write_js(&root.join("build").join("test"), &out.files)?;
     let session = Session {
@@ -691,7 +710,10 @@ fn run_once(
             }
         }
         if args.reporter == Reporter::Pretty && run.results.is_empty() {
-            println!("  （実行するテストはありません）");
+            println!(
+                "  {}",
+                tr!("（実行するテストはありません）", "(no tests to run)")
+            );
         }
         results.extend(run.results);
     }
@@ -705,17 +727,32 @@ fn run_once(
     let seconds = started.elapsed().as_secs_f64();
     match args.reporter {
         Reporter::Pretty => {
-            let mut parts = vec![format!("成功 {passed}")];
-            for (n, label) in [(failed, "失敗"), (skipped, "スキップ"), (todo, "未実装")] {
-                if n > 0 {
-                    parts.push(format!("{label} {n}"));
+            if !ras_i18n::is_ja() {
+                let mut parts = vec![format!("{passed} passed")];
+                for (n, label) in [(failed, "failed"), (skipped, "skipped"), (todo, "todo")] {
+                    if n > 0 {
+                        parts.push(format!("{n} {label}"));
+                    }
                 }
+                println!(
+                    "\n{} test(s): {} ({seconds:.2} s)",
+                    results.len(),
+                    parts.join(", ")
+                );
+            } else {
+                let mut parts = vec![format!("成功 {passed}")];
+                for (n, label) in [(failed, "失敗"), (skipped, "スキップ"), (todo, "未実装")]
+                {
+                    if n > 0 {
+                        parts.push(format!("{label} {n}"));
+                    }
+                }
+                println!(
+                    "\nテスト {} 件: {}（{seconds:.2} 秒）",
+                    results.len(),
+                    parts.join("、")
+                );
             }
-            println!(
-                "\nテスト {} 件: {}（{seconds:.2} 秒）",
-                results.len(),
-                parts.join("、")
-            );
         }
         Reporter::Json => println!(
             "{}",
@@ -772,7 +809,7 @@ pub fn cmd(root: &Path, args: &TestArgs) -> Result<ExitCode, String> {
         let prog = crate::analyze_with_tests(root)?;
         let errors = crate::report(&prog, &prog.diagnostics, false);
         if errors > 0 {
-            eprintln!("{errors} 件のエラーがあります");
+            eprintln!("{}", crate::errors_found(errors));
             return Ok(None);
         }
         Ok(Some(prog))
@@ -787,10 +824,10 @@ pub fn cmd(root: &Path, args: &TestArgs) -> Result<ExitCode, String> {
         return Ok(ExitCode::SUCCESS);
     }
     if args.excel || prog.config.test.excel == "com" {
-        return Err("Excel に接続してテストを実行すること（--excel、[test] excel = \"com\"）にはまだ対応していません。RAS 上で実行するには、--excel を外してください".into());
+        return Err(tr!("Excel に接続してテストを実行すること（--excel、[test] excel = \"com\"）にはまだ対応していません。RAS 上で実行するには、--excel を外してください", "Running the tests connected to Excel (--excel, [test] excel = \"com\") is not supported yet. To run them on RAS, remove --excel").into());
     }
     if files.is_empty() {
-        println!("テストファイルがありません（test/**/*.test.ras に置きます。場所は ras.toml の [test] include で変えられます）");
+        println!("{}", tr!("テストファイルがありません（test/**/*.test.ras に置きます。場所は ras.toml の [test] include で変えられます）", "No test files (they go in test/**/*.test.ras; [test] include in ras.toml changes where)"));
         return Ok(ExitCode::SUCCESS);
     }
     let node = find_node()?;
@@ -816,7 +853,13 @@ pub fn cmd(root: &Path, args: &TestArgs) -> Result<ExitCode, String> {
                 .map_err(|e| e.to_string())?;
         }
     }
-    println!("変更を監視しています（Ctrl+C で終了）");
+    println!(
+        "{}",
+        tr!(
+            "変更を監視しています（Ctrl+C で終了）",
+            "Watching for changes (Ctrl+C to stop)"
+        )
+    );
     while let Ok(first) = rx.recv() {
         // Debounce: editors write files in several steps.
         let mut changed: HashSet<PathBuf> = HashSet::new();

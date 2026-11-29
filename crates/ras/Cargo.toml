@@ -12,6 +12,7 @@ name = "ras"
 path = "src/main.rs"
 
 [dependencies]
+ras-i18n.workspace = true
 ras-syntax.workspace = true
 ras-compiler.workspace = true
 ras-ovba.workspace = true

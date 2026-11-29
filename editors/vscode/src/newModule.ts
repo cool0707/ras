@@ -3,6 +3,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { isJa, t } from "./l10n";
 import { projectRoot } from "./userForm/commands";
 import { moduleFileNameError, newModuleSource, vbaModuleName } from "./moduleNames";
 
@@ -56,32 +57,35 @@ function nextName(dir: string, taken: Set<string>): string {
 }
 
 async function newModule(resource?: vscode.Uri): Promise<void> {
-	const root = await projectRoot(resource, "モジュールを作成するプロジェクトを選んでください");
+	const root = await projectRoot(resource, t("モジュールを作成するプロジェクトを選んでください", "Choose the project to create the module in"));
 	if (!root) {
-		void vscode.window.showErrorMessage("フォルダーを開いてから標準モジュールを作成してください。");
+		void vscode.window.showErrorMessage(t("フォルダーを開いてから標準モジュールを作成してください。", "Open a folder before creating a standard module."));
 		return;
 	}
 	const dir = targetFolder(root, resource);
 	const taken = existingModuleNames(root);
 	const name = await vscode.window.showInputBox({
-		title: "新しい標準モジュール",
-		prompt: `${dir} に作成する .ras ファイルの名前（VBA のモジュール名はファイル名から決まります）`,
+		title: t("新しい標準モジュール", "New Standard Module"),
+		prompt: t(
+			`${dir} に作成する .ras ファイルの名前（VBA のモジュール名はファイル名から決まります）`,
+			`The name of the .ras file to create in ${dir} (the VBA module name follows from the file name)`,
+		),
 		value: nextName(dir, taken),
 		validateInput: (value) => {
 			const stem = value.trim().replace(/\.ras$/i, "");
-			const error = moduleFileNameError(stem);
+			const error = moduleFileNameError(stem, isJa);
 			if (error) return error;
-			if (fs.existsSync(path.join(dir, `${stem}.ras`))) return "同じ名前のファイルがすでにあります。";
+			if (fs.existsSync(path.join(dir, `${stem}.ras`))) return t("同じ名前のファイルがすでにあります。", "A file with the same name already exists.");
 			const vbaName = vbaModuleName(stem);
-			if (taken.has(vbaName.toLowerCase())) return `VBA のモジュール名 ${vbaName} は、ほかのモジュールかフォームが使っています。`;
-			return { message: `VBA のモジュール名: ${vbaName}`, severity: vscode.InputBoxValidationSeverity.Info };
+			if (taken.has(vbaName.toLowerCase())) return t(`VBA のモジュール名 ${vbaName} は、ほかのモジュールかフォームが使っています。`, `The VBA module name ${vbaName} is used by another module or form.`);
+			return { message: t(`VBA のモジュール名: ${vbaName}`, `VBA module name: ${vbaName}`), severity: vscode.InputBoxValidationSeverity.Info };
 		},
 	});
 	if (name === undefined) return;
 	const stem = name.trim().replace(/\.ras$/i, "");
 	const file = vscode.Uri.file(path.join(dir, `${stem}.ras`));
 	await vscode.workspace.fs.createDirectory(vscode.Uri.file(dir));
-	await vscode.workspace.fs.writeFile(file, Buffer.from(newModuleSource(vbaModuleName(stem)), "utf8"));
+	await vscode.workspace.fs.writeFile(file, Buffer.from(newModuleSource(vbaModuleName(stem), isJa), "utf8"));
 	const editor = await vscode.window.showTextDocument(file);
 	const end = editor.document.lineAt(editor.document.lineCount - 1).range.end;
 	editor.selection = new vscode.Selection(end, end);
@@ -90,7 +94,12 @@ async function newModule(resource?: vscode.Uri): Promise<void> {
 export function registerModuleCommands(): vscode.Disposable {
 	return vscode.commands.registerCommand("ras.module.new", (resource?: unknown) =>
 		newModule(resource instanceof vscode.Uri ? resource : undefined).catch((error) =>
-			vscode.window.showErrorMessage(`標準モジュールを作成できませんでした: ${error instanceof Error ? error.message : String(error)}`),
+			vscode.window.showErrorMessage(
+				t(
+					`標準モジュールを作成できませんでした: ${error instanceof Error ? error.message : String(error)}`,
+					`Could not create the standard module: ${error instanceof Error ? error.message : String(error)}`,
+				),
+			),
 		),
 	);
 }

@@ -13,6 +13,7 @@ crate-type = ["cdylib"]
 path = "src/lib.rs"
 
 [dependencies]
+ras-i18n.workspace = true
 napi = { version = "2", default-features = false, features = ["napi6"] }
 napi-derive = "2"
 

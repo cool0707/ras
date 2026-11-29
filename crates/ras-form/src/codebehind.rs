@@ -198,8 +198,9 @@ fn init_procedure_with(
             }
             for line in lines {
                 if line.chars().count() > MAX_LINE {
-                    return Err(format!(
+                    return Err(ras_i18n::trf!(
                         "{} の list の項目が長すぎます（1 項目・1 列は VBA の 1 行に収まる長さにしてください）",
+                        "The list items of {} are too long (each item and column must fit on one VBA line)",
                         control.name
                     ));
                 }
@@ -298,8 +299,9 @@ pub fn compose(
 ) -> Result<String, String> {
     let code = code.replace("\r\n", "\n").replace('\r', "\n");
     if code.lines().any(|l| l.trim() == RAS_BEGIN_MARKER) {
-        return Err(format!(
-            "コードビハインドに `{RAS_BEGIN_MARKER}` の行があります。この行は RAS が生成するコードの目印なので、書かないでください"
+        return Err(ras_i18n::trf!(
+            "コードビハインドに `{RAS_BEGIN_MARKER}` の行があります。この行は RAS が生成するコードの目印なので、書かないでください",
+            "The code-behind has a `{RAS_BEGIN_MARKER}` line. Do not write it: it marks the code RAS generates"
         ));
     }
     let resize = crate::anchor::resize_procedure(spec);
@@ -308,14 +310,16 @@ pub fn compose(
     };
     let names = ras_ovba::procedure_names(&code);
     if names.iter().any(|n| n.eq_ignore_ascii_case(INIT_PROCEDURE)) {
-        return Err(format!(
-            "コードビハインドに `{INIT_PROCEDURE}` があります。この名前は list の項目を設定するために RAS が生成するプロシージャが使います"
+        return Err(ras_i18n::trf!(
+            "コードビハインドに `{INIT_PROCEDURE}` があります。この名前は list の項目を設定するために RAS が生成するプロシージャが使います",
+            "The code-behind has `{INIT_PROCEDURE}`. The name is taken by the procedure RAS generates to set the list items"
         ));
     }
     let resize_name = crate::anchor::RESIZE_PROCEDURE;
     if resize.is_some() && names.iter().any(|n| n.eq_ignore_ascii_case(resize_name)) {
-        return Err(format!(
-            "コードビハインドに `{resize_name}` があります。この名前はアンカー（anchor）を設定したコントロールを動かし、フォームのサイズを最小・最大の範囲に収めるために RAS が生成するプロシージャが使います"
+        return Err(ras_i18n::trf!(
+            "コードビハインドに `{resize_name}` があります。この名前はアンカー（anchor）を設定したコントロールを動かし、フォームのサイズを最小・最大の範囲に収めるために RAS が生成するプロシージャが使います",
+            "The code-behind has `{resize_name}`. The name is taken by the procedure RAS generates to move the anchored controls and keep the form within its minimum and maximum size"
         ));
     }
     let mut lines: Vec<String> = code.lines().map(str::to_string).collect();
@@ -347,8 +351,9 @@ pub fn compose(
             crate::placeholder::CLICK_PROCEDURE,
         ] {
             if names.iter().any(|n| n.eq_ignore_ascii_case(reserved)) {
-                return Err(format!(
-                    "コードビハインドに `{reserved}` があります。この名前はテキスト ボックスのプレースホルダー（placeholder）を表示するために RAS が生成するプロシージャが使います"
+                return Err(ras_i18n::trf!(
+                    "コードビハインドに `{reserved}` があります。この名前はテキスト ボックスのプレースホルダー（placeholder）を表示するために RAS が生成するプロシージャが使います",
+                    "The code-behind has `{reserved}`. The name is taken by the procedure RAS generates to show the text box placeholders"
                 ));
             }
         }

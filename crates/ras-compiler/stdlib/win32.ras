@@ -2,34 +2,70 @@
 // 実際に使われた宣言だけが出力される。
 
 declare module "kernel32" {
-    /** 指定したミリ秒だけ現在のスレッドを停止する。 */
+    /**
+     * 指定したミリ秒だけ現在のスレッドを停止する。
+     * @en Suspends the current thread for the given number of milliseconds.
+     */
     export function Sleep(dwMilliseconds: int): void;
-    /** システム起動からの経過ミリ秒（約 49.7 日で折り返す）。 */
+    /**
+     * システム起動からの経過ミリ秒（約 49.7 日で折り返す）。
+     * @en Milliseconds since the system started (wraps around after about 49.7 days).
+     */
     export function GetTickCount(): int;
-    /** システム起動からの経過ミリ秒（64bit。64bit Office 専用）。 */
+    /**
+     * システム起動からの経過ミリ秒（64bit。64bit Office 専用）。
+     * @en Milliseconds since the system started (64-bit; 64-bit Office only).
+     */
     export function GetTickCount64(): long;
-    /** 現在のプロセス ID。 */
+    /**
+     * 現在のプロセス ID。
+     * @en The current process ID.
+     */
     export function GetCurrentProcessId(): int;
-    /** メモリブロックをコピーする（RtlMoveMemory）。 */
+    /**
+     * メモリブロックをコピーする（RtlMoveMemory）。
+     * @en Copies a block of memory (RtlMoveMemory).
+     */
     @alias("RtlMoveMemory")
     export function CopyMemory(byref destination: any, byref source: any, length: ptr): void;
-    /** 高分解能カウンタの現在値。 */
+    /**
+     * 高分解能カウンタの現在値。
+     * @en Current value of the high-resolution performance counter.
+     */
     export function QueryPerformanceCounter(byref lpPerformanceCount: currency): int;
-    /** 高分解能カウンタの周波数。 */
+    /**
+     * 高分解能カウンタの周波数。
+     * @en Frequency of the high-resolution performance counter.
+     */
     export function QueryPerformanceFrequency(byref lpFrequency: currency): int;
 }
 
 declare module "user32" {
-    /** 最前面のウィンドウのハンドル。 */
+    /**
+     * 最前面のウィンドウのハンドル。
+     * @en Handle of the foreground window.
+     */
     export function GetForegroundWindow(): ptr;
-    /** ウィンドウのタイトルを取得する。 */
+    /**
+     * ウィンドウのタイトルを取得する。
+     * @en Gets the title of a window.
+     */
     @alias("GetWindowTextW")
     export function GetWindowText(hWnd: ptr, lpString: wstr, nMaxCount: int): int;
-    /** クラス名・ウィンドウ名からウィンドウを探す。 */
+    /**
+     * クラス名・ウィンドウ名からウィンドウを探す。
+     * @en Finds a window by class name and window name.
+     */
     @alias("FindWindowW")
     export function FindWindow(lpClassName: wstr, lpWindowName: wstr): ptr;
-    /** ウィンドウを最前面にする。 */
+    /**
+     * ウィンドウを最前面にする。
+     * @en Brings a window to the foreground.
+     */
     export function SetForegroundWindow(hWnd: ptr): int;
-    /** キーの状態を取得する。 */
+    /**
+     * キーの状態を取得する。
+     * @en Gets the state of a key.
+     */
     export function GetAsyncKeyState(vKey: int): short;
 }

@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "Offline pack / unpack of the VBA project of Excel workbooks: the package around vbaProject.bin, which umya-spreadsheet's vba module reads and writes"
 
 [dependencies]
+ras-i18n.workspace = true
 # The VBA project itself (umya_spreadsheet::vba): the fork that xljs uses too.
 umya-spreadsheet = { workspace = true }
 zip = { workspace = true }

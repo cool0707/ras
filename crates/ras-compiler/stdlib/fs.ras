@@ -4,7 +4,10 @@
 
 let shared: Scripting.FileSystemObject = null;
 
-/** FileSystemObject（最初に使うときに 1 つ作る）。 */
+/**
+ * FileSystemObject（最初に使うときに 1 つ作る）。
+ * @en The FileSystemObject (one is created on first use).
+ */
 function fso(): Scripting.FileSystemObject {
     if (shared == null) {
         shared = new Scripting.FileSystemObject();
@@ -12,12 +15,18 @@ function fso(): Scripting.FileSystemObject {
     return shared;
 }
 
-/** 隠しファイル・システムファイル（Windows の属性）、`.` で始まる名前、Office のロックファイル（`~$`）か。 */
+/**
+ * 隠しファイル・システムファイル（Windows の属性）、`.` で始まる名前、Office のロックファイル（`~$`）か。
+ * @en Whether the item is a hidden or system file (Windows attributes), has a name starting with `.`, or is an Office lock file (`~$`).
+ */
 function hiddenItem(name: string, attributes: int): boolean {
     return (attributes & 6) != 0 || name.startsWith(".") || name.startsWith("~$");
 }
 
-/** 名前がパターンに一致するか: 文字列はワイルドカード（`*.xlsx`。大文字と小文字を区別しない）、正規表現はそのまま。 */
+/**
+ * 名前がパターンに一致するか: 文字列はワイルドカード（`*.xlsx`。大文字と小文字を区別しない）、正規表現はそのまま。
+ * @en Whether the name matches the pattern: a string is a wildcard (`*.xlsx`, case-insensitive), a regular expression is used as is.
+ */
 function nameMatches(name: string, pattern: any): boolean {
     if (pattern instanceof VBScript.RegExp) {
         return pattern.test(name);
@@ -29,17 +38,26 @@ function nameMatches(name: string, pattern: any): boolean {
  * ファイルかフォルダーがあるか。
  *
  * 例: `if (!fs.exists(path)) throw new Error("ありません: " + path);`
+ * @en Whether a file or folder exists.
+ *
+ * Example: `if (!fs.exists(path)) throw new Error("Not found: " + path);`
  */
 export function exists(p: string): boolean {
     return fso().fileExists(p) || fso().folderExists(p);
 }
 
-/** ファイルがあるか（フォルダーなら `false`）。 */
+/**
+ * ファイルがあるか（フォルダーなら `false`）。
+ * @en Whether a file exists (`false` for a folder).
+ */
 export function isFile(p: string): boolean {
     return fso().fileExists(p);
 }
 
-/** フォルダーがあるか（ファイルなら `false`）。 */
+/**
+ * フォルダーがあるか（ファイルなら `false`）。
+ * @en Whether a folder exists (`false` for a file).
+ */
 export function isDirectory(p: string): boolean {
     return fso().folderExists(p);
 }
@@ -49,6 +67,10 @@ export function isDirectory(p: string): boolean {
  * フォルダーがなければ空の配列。
  *
  * 例: `fs.list("C:\\data").filter(p => p.endsWith(".csv"))`
+ * @en Paths of the folders and files directly in the folder (folders first). By default hidden files, system files, names starting with `.` and lock files starting with `~$` are left out (`hidden: true` includes them).
+ * An empty array when the folder does not exist.
+ *
+ * Example: `fs.list("C:\\data").filter(p => p.endsWith(".csv"))`
  */
 export function list(dir: string, hidden: boolean = false): string[] {
     const out: string[] = [];
@@ -69,10 +91,16 @@ export function list(dir: string, hidden: boolean = false): string[] {
     return out;
 }
 
-/** `walk` が見つけたパス（配列は値なので、引数で渡すとコピーになるため）。 */
+/**
+ * `walk` が見つけたパス（配列は値なので、引数で渡すとコピーになるため）。
+ * @en The paths `walk` has found (arrays are values, so passing one as an argument would copy it).
+ */
 let walked: string[] = [];
 
-/** `walk` の本体。 */
+/**
+ * `walk` の本体。
+ * @en The body of `walk`.
+ */
 function walkInto(dir: string, pattern: any, directories: boolean, files: boolean, hidden: boolean): void {
     const folder = fso().getFolder(dir);
     if (files) {
@@ -100,6 +128,12 @@ function walkInto(dir: string, pattern: any, directories: boolean, files: boolea
  * 隠しフォルダーの中も探さない（`hidden: true` で含める）。フォルダーがなければ空の配列。
  *
  * 例: `fs.walk("C:\\data", "*.csv")`、`fs.walk(dir, /^\d{4}$/, directories: true, files: false)`
+ * @en Paths of the files in the folder (including subfolders) whose names match `pattern`.
+ * `pattern` is a wildcard (`"*.xlsx"`, case-insensitive) or a regular expression (`/^sales_\d+\.csv$/i`).
+ * `directories: true` also returns folders, and `files: false` returns no files. By default hidden files, system files, names starting with `.` and lock files starting with `~$` are left out,
+ * and hidden folders are not searched (`hidden: true` includes them). An empty array when the folder does not exist.
+ *
+ * Example: `fs.walk("C:\\data", "*.csv")`, `fs.walk(dir, /^\d{4}$/, directories: true, files: false)`
  */
 export function walk(dir: string, pattern: any = "*", directories: boolean = false, files: boolean = true, hidden: boolean = false): string[] {
     const out: string[] = [];
@@ -120,6 +154,10 @@ export function walk(dir: string, pattern: any = "*", directories: boolean = fal
  * ほかの名前は小文字にしてそのまま返す（`ADODB.Stream` の `charset` に渡す）。
  *
  * 例: `fs.encodingName("Shift_JIS")` → `"cp932"`、`fs.encodingName("UTF-8")` → `"utf8"`
+ * @en Normalizes an encoding name: `"auto"`, `"utf8"`, `"utf8bom"`, `"cp932"` (Shift_JIS), `"eucjp"`, `"iso2022jp"`, `"utf16le"`, `"utf16be"`.
+ * Other names are returned in lowercase as they are (passed to the `charset` of `ADODB.Stream`).
+ *
+ * Example: `fs.encodingName("Shift_JIS")` → `"cp932"`, `fs.encodingName("UTF-8")` → `"utf8"`
  */
 export function encodingName(name: string): string {
     const s = name.trim().toLowerCase().replaceAll("_", "-");
@@ -167,7 +205,10 @@ export function encodingName(name: string): string {
     }
 }
 
-/** `ADODB.Stream` の `charset` の名前。 */
+/**
+ * `ADODB.Stream` の `charset` の名前。
+ * @en The `charset` name for `ADODB.Stream`.
+ */
 function charsetOf(key: string): string {
     switch (key) {
         case "utf8":
@@ -188,7 +229,10 @@ function charsetOf(key: string): string {
     }
 }
 
-/** 先頭の BOM のバイト数（UTF-8 は 3、UTF-16 は 2。なければ 0）。 */
+/**
+ * 先頭の BOM のバイト数（UTF-8 は 3、UTF-16 は 2。なければ 0）。
+ * @en Number of bytes of a leading BOM (3 for UTF-8, 2 for UTF-16, 0 if none).
+ */
 function bomLength(byref b: byte[]): int {
     const n = b.length;
     if (n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) {
@@ -200,7 +244,10 @@ function bomLength(byref b: byte[]): int {
     return 0;
 }
 
-/** UTF-8 として正しいバイト列か（途中で切れた文字・長すぎる表現・サロゲートは正しくない）。 */
+/**
+ * UTF-8 として正しいバイト列か（途中で切れた文字・長すぎる表現・サロゲートは正しくない）。
+ * @en Whether the bytes are valid UTF-8 (truncated characters, overlong forms and surrogates are invalid).
+ */
 function validUtf8(byref b: byte[]): boolean {
     const n = b.length;
     let i = 0;
@@ -237,7 +284,10 @@ function validUtf8(byref b: byte[]): boolean {
     return true;
 }
 
-/** バイト列の文字コード: BOM があればそれ、なければ UTF-8 として正しければ `"utf8"`、ほかは `"cp932"`。 */
+/**
+ * バイト列の文字コード: BOM があればそれ、なければ UTF-8 として正しければ `"utf8"`、ほかは `"cp932"`。
+ * @en The encoding of the bytes: the BOM's if there is one, otherwise `"utf8"` if they are valid UTF-8, else `"cp932"`.
+ */
 function detectBytes(byref b: byte[]): string {
     const n = b.length;
     if (n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) {
@@ -252,10 +302,13 @@ function detectBytes(byref b: byte[]): string {
     return validUtf8(b) ? "utf8" : "cp932";
 }
 
-/** ファイルの内容を読み込んだバイナリのストリーム（ファイルがなければエラー 53）。 */
+/**
+ * ファイルの内容を読み込んだバイナリのストリーム（ファイルがなければエラー 53）。
+ * @en A binary stream with the file's contents loaded (error 53 if the file does not exist).
+ */
 function loadFile(p: string): ADODB.Stream {
     if (!fso().fileExists(p)) {
-        err.raise(53, "RAS", `ファイルが見つかりません: ${p}`);
+        err.raise(53, "RAS", __l(`ファイルが見つかりません: ${p}`, `File not found: ${p}`));
     }
     const st = new ADODB.Stream();
     st.type = adTypeBinary;
@@ -264,7 +317,10 @@ function loadFile(p: string): ADODB.Stream {
     return st;
 }
 
-/** ストリームの中身すべて（`Byte` の配列。空なら空の配列）。位置は先頭に戻す。 */
+/**
+ * ストリームの中身すべて（`Byte` の配列。空なら空の配列）。位置は先頭に戻す。
+ * @en The whole content of the stream (an array of `Byte`; an empty array if empty). The position is moved back to the start.
+ */
 function allBytes(st: ADODB.Stream): byte[] {
     let b: byte[] = [];
     st.position = 0;
@@ -280,6 +336,10 @@ function allBytes(st: ADODB.Stream): byte[] {
  * それ以外は `"cp932"`（Shift_JIS）。
  *
  * 例: `if (fs.detectEncoding(path) == "cp932") { … }`
+ * @en Guesses the encoding of a file: `"utf8bom"` / `"utf16le"` / `"utf16be"` if there is a BOM, otherwise `"utf8"` if it is valid UTF-8 (including ASCII-only and empty files),
+ * otherwise `"cp932"` (Shift_JIS).
+ *
+ * Example: `if (fs.detectEncoding(path) == "cp932") { … }`
  */
 export function detectEncoding(p: string): string {
     const st = loadFile(p);
@@ -294,6 +354,11 @@ export function detectEncoding(p: string): string {
  * 先頭の BOM は取り除く。改行はファイルのまま（行に分けるなら `readLines`）。ファイルがなければエラー 53。
  *
  * 例: `const text = fs.readText("C:\\data\\売上.csv");`、`fs.readText(path, "shift_jis")`
+ * @en Reads a text file. `encoding` is `"auto"` (default; decided by the BOM and by whether the bytes are valid UTF-8, falling back to Shift_JIS),
+ * `"utf8"` (with or without a BOM), `"cp932"` (also `"shift_jis"`, `"sjis"`), `"eucjp"`, `"iso2022jp"`, `"utf16le"`, `"utf16be"` and so on.
+ * A leading BOM is removed. Line breaks are kept as in the file (use `readLines` to split into lines). Error 53 if the file does not exist.
+ *
+ * Example: `const text = fs.readText("C:\\data\\sales.csv");`, `fs.readText(path, "shift_jis")`
  */
 export function readText(p: string, encoding: string = "auto"): string {
     const st = loadFile(p);
@@ -331,6 +396,11 @@ export function readText(p: string, encoding: string = "auto"): string {
  * `"utf16le"` / `"utf16be"`（BOM 付き）など。足すときは BOM を書かない。表せない文字は `?` になる。
  *
  * 例: `fs.writeText("out.txt", text)`、`fs.writeText(path, line + "\r\n", "shift_jis", append: true)`
+ * @en Writes a text file (the file is recreated; with `append: true` the text is appended). Line breaks are written as in `text`.
+ * `encoding` is `"utf8"` (default; no BOM), `"utf8bom"` (with a BOM; for CSV files opened in Excel), `"cp932"` (also `"shift_jis"`, `"sjis"`), `"eucjp"`, `"iso2022jp"`,
+ * `"utf16le"` / `"utf16be"` (with a BOM) and so on. No BOM is written when appending. Characters that cannot be represented become `?`.
+ *
+ * Example: `fs.writeText("out.txt", text)`, `fs.writeText(path, line + "\r\n", "shift_jis", append: true)`
  */
 export function writeText(p: string, text: string, encoding: string = "utf8", append: boolean = false): void {
     let key = encodingName(encoding);
@@ -370,6 +440,10 @@ export function writeText(p: string, text: string, encoding: string = "utf8", ap
  * `encoding` は `readText` と同じ（既定 `"auto"`）。
  *
  * 例: `for (const line of fs.readLines(path)) { … }`
+ * @en Reads a text file into an array of lines (line breaks can be CR LF, LF or CR and are not included; there is no empty line after the last line break).
+ * `encoding` is as in `readText` (default `"auto"`).
+ *
+ * Example: `for (const line of fs.readLines(path)) { … }`
  */
 export function readLines(p: string, encoding: string = "auto"): string[] {
     const text = readText(p, encoding);
@@ -387,6 +461,9 @@ export function readLines(p: string, encoding: string = "auto"): string[] {
  * 行の配列をテキスト ファイルに書く（各行の後ろに `newline`（既定 CR LF）を付ける）。`encoding` と `append` は `writeText` と同じ（既定 `"utf8"`）。
  *
  * 例: `fs.writeLines("names.txt", names, "shift_jis")`
+ * @en Writes an array of lines to a text file (each line is followed by `newline`, default CR LF). `encoding` and `append` are as in `writeText` (default `"utf8"`).
+ *
+ * Example: `fs.writeLines("names.txt", names, "shift_jis")`
  */
 export function writeLines(p: string, lines: string[], encoding: string = "utf8", newline: string = "\r\n", append: boolean = false): void {
     let text = "";

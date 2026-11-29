@@ -11,6 +11,12 @@
 // worker thread owns the socket and hands each line over through a MessagePort, while this
 // thread blocks in `Atomics.wait` (in short slices, so that the debugger can still pause it).
 "use strict";
+
+// The display language of messages: Japanese unless RAS_LANG (set by whoever runs this file,
+// `globalThis.RAS_LANG` in the browser) names another language.
+const rasJa = () => String(globalThis.RAS_LANG ?? (typeof process !== "undefined" && process.env ? process.env.RAS_LANG : undefined) ?? "ja").startsWith("ja");
+/** A message in the display language. */
+const L = (ja, en) => (rasJa() ? ja : en);
 const fs = require("fs");
 const path = require("path");
 
@@ -114,7 +120,9 @@ module.exports = function install(rt) {
     class Font {
         constructor(owner, spec) {
             this.$owner = owner;
-            this.$s = { Name: "MS UI Gothic", Size: 9, Bold: false, Italic: false, Underline: false, Strikethrough: false };
+            // A fresh MSForms control's font: MS UI Gothic 9pt on Japanese Office, Tahoma 8pt on English Office.
+            const ja = typeof rt.contentJa !== "function" || rt.contentJa();
+            this.$s = { Name: ja ? "MS UI Gothic" : "Tahoma", Size: ja ? 9 : 8, Bold: false, Italic: false, Underline: false, Strikethrough: false };
             if (spec && typeof spec === "object") {
                 if (typeof spec.name === "string") this.$s.Name = spec.name;
                 if (typeof spec.size === "number") this.$s.Size = spec.size;
@@ -524,7 +532,7 @@ module.exports = function install(rt) {
             try {
                 v = rt.get(rt.call(rt.global("Application"), "Range", [source]), "Value");
             } catch (e) {
-                console.error(`[ras] ${this.$form.$name}.${this.$s.Name}: ControlSource \`${source}\` を読めませんでした（${(e && e.message) || e}）`);
+                console.error(`[ras] ${this.$form.$name}.${this.$s.Name}: ` + L(`ControlSource \`${source}\` を読めませんでした（${(e && e.message) || e}）`, `could not read ControlSource \`${source}\` (${(e && e.message) || e})`));
                 return;
             }
             const k = this.$kind;
@@ -544,7 +552,7 @@ module.exports = function install(rt) {
             try {
                 rt.put(rt.call(rt.global("Application"), "Range", [source]), "Value", this.Value);
             } catch (e) {
-                console.error(`[ras] ${this.$form.$name}.${this.$s.Name}: ControlSource \`${source}\` に書き込めませんでした（${(e && e.message) || e}）`);
+                console.error(`[ras] ${this.$form.$name}.${this.$s.Name}: ` + L(`ControlSource \`${source}\` に書き込めませんでした（${(e && e.message) || e}）`, `could not write ControlSource \`${source}\` (${(e && e.message) || e})`));
             }
         }
         $rowSource(source) {
@@ -554,7 +562,7 @@ module.exports = function install(rt) {
                 const rows = Array.isArray(v) ? v : [[v]];
                 this.$list = rows.map((r) => (Array.isArray(r) ? r : [r]).map((x) => (x === null || x === undefined ? "" : x)));
             } catch (e) {
-                console.error(`[ras] ${this.$form.$name}.${this.$s.Name}: RowSource \`${source}\` を読めませんでした（${(e && e.message) || e}）`);
+                console.error(`[ras] ${this.$form.$name}.${this.$s.Name}: ` + L(`RowSource \`${source}\` を読めませんでした（${(e && e.message) || e}）`, `could not read RowSource \`${source}\` (${(e && e.message) || e})`));
             }
         }
         $needList() {
@@ -694,7 +702,7 @@ module.exports = function install(rt) {
             return this.$parent ? this.$parent.$children.indexOf(this) : 0;
         }
         set Index(_v) {
-            rt.unsupported("Page.Index の変更");
+            rt.unsupported(L("Page.Index の変更", "Changing Page.Index"));
         }
 
         get Picture() {
@@ -814,7 +822,7 @@ module.exports = function install(rt) {
                 try {
                     spec = JSON.parse(fs.readFileSync(file, "utf8").replace(/^﻿/, ""));
                 } catch (e) {
-                    throw new RasError(`フォーム ${name} のデザイン（${def.spec}）を読めません: ${(e && e.message) || e}`, 75, "RAS");
+                    throw new RasError(L(`フォーム ${name} のデザイン（${def.spec}）を読めません: ${(e && e.message) || e}`, `Cannot read the design of form ${name} (${def.spec}): ${(e && e.message) || e}`), 75, "RAS");
                 }
             }
             const f = spec.form || {};
@@ -1431,8 +1439,8 @@ module.exports = function install(rt) {
      */
     function reportError(form, where, err) {
         const e = rt.caught(err);
-        const at = e.rasFile ? `（${e.rasFile}:${e.rasLine}）` : "";
-        const text = `${where}: 実行時エラー ${e.code}: ${e.description}${at}`;
+        const at = e.rasFile ? L(`（${e.rasFile}:${e.rasLine}）`, ` (${e.rasFile}:${e.rasLine})`) : "";
+        const text = `${where}: ${L("実行時エラー", "run-time error")} ${e.code}: ${e.description}${at}`;
         console.error(`[ras] ${text}`);
         try {
             host().send({ t: "error", id: form.$id, message: text });
@@ -1460,7 +1468,7 @@ module.exports = function install(rt) {
         }
         const port = Number(process.env.RAS_FORM_HOST);
         if (!port) {
-            throw new RasError("ユーザーフォームを表示できません。フォームは VS Code の RAS 拡張機能のデバッグ実行（F5、CodeLens の「デバッグ実行」）でだけ表示できます", 429, "RAS");
+            throw new RasError(L("ユーザーフォームを表示できません。フォームは VS Code の RAS 拡張機能のデバッグ実行（F5、CodeLens の「デバッグ実行」）でだけ表示できます", "Cannot show the user form. Forms can only be shown in a debug run of the RAS extension for VS Code (F5, or \"Debug\" in the CodeLens)"), 429, "RAS");
         }
         channel = connectHost(port);
         return channel;
@@ -1512,7 +1520,7 @@ parentPort.on("message", (line) => socket.write(line + "\\n"));
         const first = next(10000);
         if (!first || first.t !== "connected") {
             worker.terminate();
-            throw new RasError(`フォームを表示する VS Code に接続できません（127.0.0.1:${port}${first && first.message ? `、${first.message}` : ""}）`, 429, "RAS");
+            throw new RasError(L(`フォームを表示する VS Code に接続できません（127.0.0.1:${port}${first && first.message ? `、${first.message}` : ""}）`, `Cannot connect to the VS Code that shows the forms (127.0.0.1:${port}${first && first.message ? `, ${first.message}` : ""})`), 429, "RAS");
         }
         process.on("exit", () => void worker.terminate());
         return {

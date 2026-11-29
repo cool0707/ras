@@ -17,6 +17,7 @@ use ras_compiler::{
     hints, query, refs, BuildOptions, BuildOutput, Config, Diagnostic, ModuleId, Program, Severity,
     SourceInput,
 };
+use ras_i18n::{tr, trf};
 use serde_json::{json, Value};
 
 mod sync;
@@ -228,10 +229,10 @@ impl Server {
             let range = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } });
             let name = &md.vba_name;
             if cfg!(windows) {
-                lenses.push(json!({ "range": range, "command": { "title": "$(play) Excel で実行", "tooltip": format!("{name} を Excel で表示します（ブックへ同期してから表示）"), "command": "ras.client.showForm", "arguments": [name] } }));
+                lenses.push(json!({ "range": range, "command": { "title": tr!("$(play) Excel で実行", "$(play) Run in Excel"), "tooltip": trf!("{name} を Excel で表示します（ブックへ同期してから表示）", "Show {name} in Excel (after syncing the workbook)"), "command": "ras.client.showForm", "arguments": [name] } }));
             }
             let entry = format!("{name}.show");
-            lenses.push(json!({ "range": range, "command": { "title": "$(debug-alt) デバッグ実行", "tooltip": format!("{name} を表示してデバッグ実行します（フォームは VS Code に表示されます）"), "command": "ras.debug.start", "arguments": [{ "entry": entry, "uri": uri }] } }));
+            lenses.push(json!({ "range": range, "command": { "title": tr!("$(debug-alt) デバッグ実行", "$(debug-alt) Debug"), "tooltip": trf!("{name} を表示してデバッグ実行します（フォームは VS Code に表示されます）", "Show {name} and debug it (the form is shown in VS Code)"), "command": "ras.debug.start", "arguments": [{ "entry": entry, "uri": uri }] } }));
             return lenses;
         }
         for &f in &md.fns {
@@ -246,10 +247,10 @@ impl Server {
             let range = Self::range(prog, m, ras_syntax::TextRange::empty(decl.span.start()));
             if cfg!(windows) && d.is_macro_entry() {
                 let name = format!("{}.{}", md.vba_name, d.proc_ident());
-                lenses.push(json!({ "range": range, "command": { "title": "$(play) Excel で実行", "tooltip": format!("{name} を Excel で実行します（ブックへ同期してから実行）"), "command": "ras.client.runMacro", "arguments": [name] } }));
+                lenses.push(json!({ "range": range, "command": { "title": tr!("$(play) Excel で実行", "$(play) Run in Excel"), "tooltip": trf!("{name} を Excel で実行します（ブックへ同期してから実行）", "Run {name} in Excel (after syncing the workbook)"), "command": "ras.client.runMacro", "arguments": [name] } }));
             }
             let entry = format!("{}.{}", md.vba_name, d.name);
-            lenses.push(json!({ "range": range, "command": { "title": "$(debug-alt) デバッグ実行", "tooltip": format!("{entry} をデバッグ実行します"), "command": "ras.debug.start", "arguments": [{ "entry": entry, "uri": uri }] } }));
+            lenses.push(json!({ "range": range, "command": { "title": tr!("$(debug-alt) デバッグ実行", "$(debug-alt) Debug"), "tooltip": trf!("{entry} をデバッグ実行します", "Debug {entry}"), "command": "ras.debug.start", "arguments": [{ "entry": entry, "uri": uri }] } }));
         }
         lenses
     }
@@ -575,7 +576,7 @@ impl Server {
                 };
                 fn conv(prog: &Program, m: ModuleId, s: &query::Symbol) -> Value {
                     json!({
-                        "name": if s.name.is_empty() { "(無名)" } else { &s.name }, "kind": s.kind, "detail": s.detail,
+                        "name": if s.name.is_empty() { tr!("(無名)", "(anonymous)") } else { &s.name }, "kind": s.kind, "detail": s.detail,
                         "range": Server::range(prog, m, s.span.cover(s.name_span)), "selectionRange": Server::range(prog, m, s.name_span),
                         "children": s.children.iter().map(|c| conv(prog, m, c)).collect::<Vec<_>>(),
                     })
@@ -629,7 +630,7 @@ impl Server {
                         let decl = d.decl.as_ref()?;
                         let range = Self::range(prog, m, ras_syntax::TextRange::empty(decl.span.start()));
                         let path = testgen::test_path(&prog.modules[m]);
-                        Some(json!({ "range": range, "command": { "title": "$(beaker) テストを生成", "tooltip": format!("{} のテストの雛形を {path} に追加します", d.name), "command": "ras.client.generateTest", "arguments": [{ "uri": uri, "name": d.name }] } }))
+                        Some(json!({ "range": range, "command": { "title": tr!("$(beaker) テストを生成", "$(beaker) Generate a test"), "tooltip": trf!("{} のテストの雛形を {path} に追加します", "Add a test skeleton for {} to {path}", d.name), "command": "ras.client.generateTest", "arguments": [{ "uri": uri, "name": d.name }] } }))
                     }));
                 }
                 lenses.extend(
@@ -667,11 +668,11 @@ impl Server {
                 let mut actions: Vec<Value> = fixes
                     .iter()
                     .filter(|f| u32::from(f.span.start()) <= to && from <= u32::from(f.span.end()))
-                    .map(|f| json!({ "title": format!("`{}` に修正", f.replacement), "kind": "quickfix", "isPreferred": true, "edit": { "changes": { uri: [edit(f)] } } }))
+                    .map(|f| json!({ "title": trf!("`{}` に修正", "Change to `{}`", f.replacement), "kind": "quickfix", "isPreferred": true, "edit": { "changes": { uri: [edit(f)] } } }))
                     .collect();
                 if !actions.is_empty() && fixes.len() > 1 {
                     let all: Vec<Value> = fixes.iter().map(|f| edit(f)).collect();
-                    actions.push(json!({ "title": format!("このファイルの同種の警告をすべて修正（{} 箇所）", all.len()), "kind": "quickfix", "edit": { "changes": { uri: all } } }));
+                    actions.push(json!({ "title": trf!("このファイルの同種の警告をすべて修正（{} 箇所）", "Fix all warnings of this kind in this file ({} places)", all.len()), "kind": "quickfix", "edit": { "changes": { uri: all } } }));
                 }
                 // `source.fixAll` (run on save through `editor.codeActionsOnSave`) applies every mechanical fix of the file.
                 let only: Vec<&str> = p["context"]["only"]
@@ -686,7 +687,7 @@ impl Server {
                         return json!([]);
                     }
                     let all: Vec<Value> = fixes.iter().map(|f| edit(f)).collect();
-                    return json!([{ "title": format!("機械的に直せる警告をすべて修正（{} 箇所）", all.len()), "kind": "source.fixAll.ras", "edit": { "changes": { uri: all } } }]);
+                    return json!([{ "title": trf!("機械的に直せる警告をすべて修正（{} 箇所）", "Fix all mechanically fixable warnings ({} places)", all.len()), "kind": "source.fixAll.ras", "edit": { "changes": { uri: all } } }]);
                 }
                 // Names used without their `import`.
                 for fix in query::import_fixes(prog, m, from, to) {
@@ -820,6 +821,7 @@ impl Server {
 
 /// Runs the language server on stdin / stdout until the client shuts it down.
 pub fn run_stdio() -> Res<()> {
+    ras_i18n::init();
     let (conn, io_threads) = Connection::stdio();
     run(&conn)?;
     drop(conn);
@@ -838,6 +840,11 @@ fn respond(conn: &Connection, id: RequestId, result: Value) -> Res<()> {
 
 pub fn run(conn: &Connection) -> Res<()> {
     let (id, params) = conn.initialize_start()?;
+    // The messages follow the editor's display language (`locale`, LSP 3.16), else the system's.
+    // (`run_stdio` has chosen from the system already.)
+    if let Some(locale) = params["locale"].as_str() {
+        ras_i18n::set_lang(ras_i18n::Lang::from_tag(locale));
+    }
     let root = params["workspaceFolders"][0]["uri"]
         .as_str()
         .or(params["rootUri"].as_str())

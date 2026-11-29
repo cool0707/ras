@@ -20,6 +20,19 @@ pub const ID_HELP: i32 = 9;
 /// Start of every line the watcher prints; the VS Code extension turns such lines into notifications.
 pub const LOG_PREFIX: &str = "[ras] ";
 
+/// Takes the display language from the environment (`RAS_LANG`, which `ras` and the editor
+/// set for the run time they start) the first time a message is made. (Not in unit tests: they
+/// see the default, Japanese.)
+pub fn init_lang() {
+    #[cfg(not(test))]
+    {
+        static INIT: std::sync::Once = std::sync::Once::new();
+        INIT.call_once(|| {
+            ras_i18n::init();
+        });
+    }
+}
+
 /// What to do with a dialog that blocks a call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -239,7 +252,7 @@ impl Dialog {
     /// `「title」 text [button] [button]` on one line.
     pub fn summary(&self) -> String {
         let one_line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-        let mut out = format!("「{}」", one_line(&self.title));
+        let mut out = ras_i18n::trf!("「{}」", "\"{}\"", one_line(&self.title));
         let texts: Vec<String> = self
             .texts
             .iter()
@@ -257,16 +270,31 @@ impl Dialog {
     }
 
     fn what(&self) -> &'static str {
+        use ras_i18n::tr;
         match self.kind() {
-            Kind::RuntimeError => "VBA の実行時エラーのダイアログ",
-            Kind::VbeMessage => "VBE のダイアログ（コンパイル エラーなど）",
-            Kind::Input => "入力ダイアログ",
-            Kind::Message | Kind::Other => "ダイアログ",
+            Kind::RuntimeError => tr!(
+                "VBA の実行時エラーのダイアログ",
+                "VBA run-time error dialog"
+            ),
+            Kind::VbeMessage => tr!(
+                "VBE のダイアログ（コンパイル エラーなど）",
+                "VBE dialog (a compile error or the like)"
+            ),
+            Kind::Input => tr!("入力ダイアログ", "input dialog"),
+            Kind::Message | Kind::Other => tr!("ダイアログ", "dialog"),
         }
     }
 
     /// The line printed when the dialog is found while a call is waiting.
     pub fn report(&self) -> String {
+        init_lang();
+        if !ras_i18n::is_ja() {
+            return format!(
+                "{LOG_PREFIX}Excel shows its {} and waits for an answer: {}  — answer it in Excel",
+                self.what(),
+                self.summary()
+            );
+        }
         format!(
             "{LOG_PREFIX}Excel が{}を表示して応答を待っています: {}  — Excel 側で応答してください",
             spaced(self.what()),
@@ -276,6 +304,14 @@ impl Dialog {
 
     /// The line printed when `Mode::Dismiss` has answered (or could not answer) the dialog.
     pub fn dismissed_report(&self, action: &Action) -> String {
+        init_lang();
+        if !ras_i18n::is_ja() {
+            return match action {
+                Action::Click(i) => format!("{LOG_PREFIX}Excel {} closed with \"{}\": {}", self.what(), self.buttons[*i].label(), self.summary()),
+                Action::Close => format!("{LOG_PREFIX}Excel {} closed: {}", self.what(), self.summary()),
+                Action::Leave => format!("{LOG_PREFIX}Excel shows its {} and waits for an answer (it cannot be answered automatically): {}  — answer it in Excel", self.what(), self.summary()),
+            };
+        }
         match action {
             Action::Click(i) => format!("{LOG_PREFIX}Excel の{}を「{}」で閉じました: {}", spaced(self.what()), self.buttons[*i].label(), self.summary()),
             Action::Close => format!("{LOG_PREFIX}Excel の{}を閉じました: {}", spaced(self.what()), self.summary()),

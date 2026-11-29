@@ -254,7 +254,11 @@ impl Diff {
             .map(|p| p.name.clone())
             .collect();
         if !self.added_declarations.is_empty() {
-            names.push(format!("宣言 {} 件", self.added_declarations.len()));
+            names.push(ras_i18n::trf!(
+                "宣言 {} 件",
+                "{} declarations",
+                self.added_declarations.len()
+            ));
         }
         names
     }

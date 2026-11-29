@@ -26,7 +26,7 @@ impl Side {
     /// The cell as text: its value, with its formula before it.
     pub fn shown(&self) -> String {
         match &self.formula {
-            Some(f) => format!("{f}（{}）", self.value),
+            Some(f) => ras_i18n::trf!("{f}（{}）", "{f} ({})", self.value),
             None => self.value.clone(),
         }
     }
@@ -383,14 +383,24 @@ fn col_name(col: u32) -> String {
 
 fn lines_text(columns: bool, inserted: bool, at: u32, count: u32) -> String {
     let span = match (columns, count) {
-        (false, 1) => format!("行 {}", at + 1),
-        (false, _) => format!("行 {}〜{}", at + 1, at + count),
-        (true, 1) => format!("列 {}", col_name(at)),
-        (true, _) => format!("列 {}〜{}", col_name(at), col_name(at + count - 1)),
+        (false, 1) => ras_i18n::trf!("行 {}", "Row {}", at + 1),
+        (false, _) => ras_i18n::trf!("行 {}〜{}", "Rows {}–{}", at + 1, at + count),
+        (true, 1) => ras_i18n::trf!("列 {}", "Column {}", col_name(at)),
+        (true, _) => ras_i18n::trf!(
+            "列 {}〜{}",
+            "Columns {}–{}",
+            col_name(at),
+            col_name(at + count - 1)
+        ),
     };
-    format!(
+    ras_i18n::trf!(
         "{span} を{}（推定）",
-        if inserted { "挿入" } else { "削除" }
+        "{span} {} (inferred)",
+        if inserted {
+            ras_i18n::tr!("挿入", "inserted")
+        } else {
+            ras_i18n::tr!("削除", "deleted")
+        }
     )
 }
 
@@ -399,10 +409,17 @@ pub fn structure_lines(d: &Diff) -> Vec<String> {
     d.structure
         .iter()
         .map(|s| match s {
-            Structure::SheetAdded(n) => format!("+ シート「{n}」を追加"),
-            Structure::SheetRemoved(n) => format!("- シート「{n}」を削除"),
+            Structure::SheetAdded(n) => {
+                ras_i18n::trf!("+ シート「{n}」を追加", "+ Sheet \"{n}\" added")
+            }
+            Structure::SheetRemoved(n) => {
+                ras_i18n::trf!("- シート「{n}」を削除", "- Sheet \"{n}\" deleted")
+            }
             Structure::SheetRenamed { from, to } => {
-                format!("~ シート「{from}」の名前を「{to}」に変更")
+                ras_i18n::trf!(
+                    "~ シート「{from}」の名前を「{to}」に変更",
+                    "~ Sheet \"{from}\" renamed to \"{to}\""
+                )
             }
             Structure::Lines {
                 sheet,
@@ -421,7 +438,7 @@ pub fn structure_lines(d: &Diff) -> Vec<String> {
 /// The changes as text; `max_cells`: the changed cells written at most.
 pub fn text(d: &Diff, max_cells: usize) -> String {
     if d.is_empty() {
-        return "差分はありません\n".into();
+        return ras_i18n::tr!("差分はありません\n", "No differences\n").into();
     }
     let mut out: String = structure_lines(d).into_iter().map(|l| l + "\n").collect();
     let mut sheet = "";
@@ -433,39 +450,51 @@ pub fn text(d: &Diff, max_cells: usize) -> String {
         let side = |s: &Option<Side>| {
             s.as_ref()
                 .map(Side::shown)
-                .unwrap_or_else(|| "（空）".into())
+                .unwrap_or_else(|| ras_i18n::tr!("（空）", "(empty)").into())
         };
         let mut line = format!("  {}\t{} → {}", c.at.a1(), side(&c.before), side(&c.after));
         if let (Some(x), Some(y)) = (&c.before, &c.after) {
             if x.number_format != y.number_format {
-                line.push_str(&format!(
+                line.push_str(&ras_i18n::trf!(
                     "\t表示形式 {} → {}",
-                    x.number_format, y.number_format
+                    "\tnumber format {} → {}",
+                    x.number_format,
+                    y.number_format
                 ));
             }
         } else if let Some(y) = c.after.as_ref().filter(|y| y.number_format != "General") {
-            line.push_str(&format!("\t表示形式 {}", y.number_format));
+            line.push_str(&ras_i18n::trf!(
+                "\t表示形式 {}",
+                "\tnumber format {}",
+                y.number_format
+            ));
         }
         out.push_str(&line);
         out.push('\n');
     }
     if d.cells.len() > max_cells {
-        out.push_str(&format!("  …ほか {} 個のセル\n", d.cells.len() - max_cells));
+        out.push_str(&ras_i18n::trf!(
+            "  …ほか {} 個のセル\n",
+            "  … {} more cells\n",
+            d.cells.len() - max_cells
+        ));
     }
     for n in &d.names {
         out.push_str(&match (&n.before, &n.after) {
-            (None, Some(a)) => format!("+ 名前 {} {a}\n", n.name),
-            (Some(b), None) => format!("- 名前 {} {b}\n", n.name),
-            (b, a) => format!(
+            (None, Some(a)) => ras_i18n::trf!("+ 名前 {} {a}\n", "+ Name {} {a}\n", n.name),
+            (Some(b), None) => ras_i18n::trf!("- 名前 {} {b}\n", "- Name {} {b}\n", n.name),
+            (b, a) => ras_i18n::trf!(
                 "~ 名前 {} {} → {}\n",
+                "~ Name {} {} → {}\n",
                 n.name,
                 b.clone().unwrap_or_default(),
                 a.clone().unwrap_or_default()
             ),
         });
     }
-    out.push_str(&format!(
+    out.push_str(&ras_i18n::trf!(
         "差分 {} 件（構造 {}、セル {}、名前 {}）\n",
+        "{} differences (structure {}, cells {}, names {})\n",
         d.total(),
         d.structure.len(),
         d.cells.len(),

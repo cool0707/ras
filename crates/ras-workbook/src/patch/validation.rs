@@ -127,8 +127,9 @@ impl Validation {
             if v.is_empty() || list.contains(&v) {
                 Ok(())
             } else {
-                Err(format!(
+                Err(ras_i18n::trf!(
                     "{what} `{v}` は指定できません（{}）",
+                    "{what} `{v}` is not allowed ({})",
                     list.iter()
                         .filter(|x| !x.is_empty())
                         .copied()
@@ -137,35 +138,86 @@ impl Validation {
                 ))
             }
         };
-        one_of("入力規則の種類", &self.kind, KINDS)?;
-        one_of("入力規則の `operator`", &self.operator, OPERATORS)?;
-        one_of("エラー メッセージのスタイル", &self.error_style, STYLES)?;
-        one_of("日本語入力", &self.ime, IMES)?;
+        one_of(
+            ras_i18n::tr!("入力規則の種類", "The validation type"),
+            &self.kind,
+            KINDS,
+        )?;
+        one_of(
+            ras_i18n::tr!("入力規則の `operator`", "The validation `operator`"),
+            &self.operator,
+            OPERATORS,
+        )?;
+        one_of(
+            ras_i18n::tr!("エラー メッセージのスタイル", "The error message style"),
+            &self.error_style,
+            STYLES,
+        )?;
+        one_of(ras_i18n::tr!("日本語入力", "The IME mode"), &self.ime, IMES)?;
         if !self.kind.is_empty() && self.formula1.is_empty() {
             return Err(match self.kind.as_str() {
-                "list" => "リストの元の値を入力してください（`formula1`）".into(),
-                "custom" => "数式を入力してください（`formula1`）".into(),
-                _ => "値を入力してください（`formula1`）".into(),
+                "list" => ras_i18n::tr!(
+                    "リストの元の値を入力してください（`formula1`）",
+                    "Enter the source of the list (`formula1`)"
+                )
+                .into(),
+                "custom" => ras_i18n::tr!(
+                    "数式を入力してください（`formula1`）",
+                    "Enter a formula (`formula1`)"
+                )
+                .into(),
+                _ => ras_i18n::tr!(
+                    "値を入力してください（`formula1`）",
+                    "Enter a value (`formula1`)"
+                )
+                .into(),
             });
         }
         if self.two() && self.formula2.is_empty() {
-            return Err("最大値を入力してください（`formula2`）".into());
+            return Err(ras_i18n::tr!(
+                "最大値を入力してください（`formula2`）",
+                "Enter the maximum (`formula2`)"
+            )
+            .into());
         }
         // (Excel's dialog takes 255 characters of a list's values.)
         if self.kind == "list"
             && self.formula1.starts_with('"')
             && self.formula1.chars().count() > 257
         {
-            return Err("リストの元の値は 255 文字までです".into());
+            return Err(ras_i18n::tr!(
+                "リストの元の値は 255 文字までです",
+                "The source of a list is at most 255 characters"
+            )
+            .into());
         }
         for (what, v, max) in [
-            ("入力時メッセージのタイトル", &self.prompt_title, 32),
-            ("入力時メッセージ", &self.prompt, 255),
-            ("エラー メッセージのタイトル", &self.error_title, 32),
-            ("エラー メッセージ", &self.error, 225),
+            (
+                ras_i18n::tr!("入力時メッセージのタイトル", "The input message title"),
+                &self.prompt_title,
+                32,
+            ),
+            (
+                ras_i18n::tr!("入力時メッセージ", "The input message"),
+                &self.prompt,
+                255,
+            ),
+            (
+                ras_i18n::tr!("エラー メッセージのタイトル", "The error message title"),
+                &self.error_title,
+                32,
+            ),
+            (
+                ras_i18n::tr!("エラー メッセージ", "The error message"),
+                &self.error,
+                225,
+            ),
         ] {
             if v.chars().count() > max {
-                return Err(format!("{what}は {max} 文字までです"));
+                return Err(ras_i18n::trf!(
+                    "{what}は {max} 文字までです",
+                    "{what} is at most {max} characters"
+                ));
             }
         }
         Ok(())
@@ -352,7 +404,10 @@ fn cleared(refs: &str, clear: &[RangeRef]) -> Option<Vec<RangeRef>> {
 /// The input rules of the sheets, by name: those of the sheet first, then those of Excel 2010.
 pub(crate) fn rules_of(bytes: &[u8]) -> Result<HashMap<String, Vec<Validation>>> {
     let mut pack = Pack::open(bytes)?;
-    let workbook = pack.text(WORKBOOK)?.ok_or("xl/workbook.xml がありません")?;
+    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
+        "xl/workbook.xml がありません",
+        "xl/workbook.xml is missing"
+    ))?;
     let parts = sheet_parts(&mut pack, &workbook)?;
     let mut out = HashMap::new();
     for (name, part) in parts {
@@ -495,7 +550,10 @@ fn clear_x14(doc: &str, root: &El, on: &[RangeRef], edits: &mut Edits) -> Result
     };
     let text = &doc[ext_list.span()];
     let base = ext_list.open.start;
-    let list = scan::tree(text, &[]).ok_or("シートの extLst を読み取れません")?;
+    let list = scan::tree(text, &[]).ok_or(ras_i18n::tr!(
+        "シートの extLst を読み取れません",
+        "Cannot read the extLst of the sheet"
+    ))?;
     let shift = |r: std::ops::Range<usize>| r.start + base..r.end + base;
     let mut exts_left = 0;
     for ext in list.children.iter().filter(|c| c.local() == "ext") {

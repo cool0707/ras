@@ -16,6 +16,7 @@ test = false
 doctest = false
 
 [dependencies]
+ras-i18n.workspace = true
 ras-workbook = { path = "../ras-workbook" }
 napi = { version = "2", default-features = false, features = ["napi6", "serde-json"] }
 napi-derive = "2"

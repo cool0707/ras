@@ -31,6 +31,7 @@ use napi::{
     Status, ValueType,
 };
 use napi_derive::napi;
+use ras_i18n::{tr, trf};
 use windows::core::{Interface, BSTR, GUID, HRESULT, PCWSTR};
 use windows::Win32::Foundation::VARIANT_BOOL;
 use windows::Win32::System::Com::{
@@ -147,14 +148,17 @@ fn vba_number(hr: i32) -> i32 {
 /// VBA error number of a failed call that did not raise an exception of its own.
 fn hresult_error(hr: HRESULT, what: &str) -> Error {
     if hr.0 == RPC_E_CALL_REJECTED || hr.0 == RPC_E_SERVERCALL_RETRYLATER {
-        let mut message = String::from("Excel が応答しません（セルの編集中か、ダイアログが開いています）。Excel 側の操作を終えてからもう一度実行してください");
+        let mut message = String::from(tr!("Excel が応答しません（セルの編集中か、ダイアログが開いています）。Excel 側の操作を終えてからもう一度実行してください", "Excel does not respond (a cell is being edited, or a dialog is open). Finish what is being done in Excel and run again"));
         if let Some(dialogs) = crate::watch::open_dialog_summary() {
-            message.push_str(&format!("。開いているダイアログ: {dialogs}"));
+            message.push_str(&trf!(
+                "。開いているダイアログ: {dialogs}",
+                ". Open dialogs: {dialogs}"
+            ));
         }
         return com_error(hr.0, "RAS", &message);
     }
     if SERVER_GONE.contains(&hr.0) {
-        return com_error(hr.0, "RAS", "Excel との接続が切れました（Excel が終了したか、応答しなくなって強制終了されました）。デバッグをやり直してください");
+        return com_error(hr.0, "RAS", tr!("Excel との接続が切れました（Excel が終了したか、応答しなくなって強制終了されました）。デバッグをやり直してください", "The connection to Excel was lost (Excel quit, or it stopped responding and was ended). Start debugging again"));
     }
     let number = vba_number(hr.0);
     let detail = hr.message();
@@ -174,6 +178,8 @@ fn win(e: windows::core::Error) -> Error {
 }
 
 fn init_com() {
+    // Every object comes through here first: the messages are in the display language from then on.
+    crate::dialog::init_lang();
     thread_local! {
         static INIT: () = unsafe {
             // The host process may already have initialised COM in another mode: that is fine.
@@ -301,11 +307,20 @@ fn to_variant(env: Env, value: JsUnknown) -> Result<Var> {
                 return Err(com_error(
                     13,
                     "RAS",
-                    "この値は Excel に渡せません（RAS のクラスや Map は COM の値に変換できません）",
+                    tr!("この値は Excel に渡せません（RAS のクラスや Map は COM の値に変換できません）", "This value cannot be passed to Excel (RAS classes and Maps cannot be converted to COM values)"),
                 ));
             }
         }
-        _ => return Err(com_error(13, "RAS", "この値は Excel に渡せません")),
+        _ => {
+            return Err(com_error(
+                13,
+                "RAS",
+                tr!(
+                    "この値は Excel に渡せません",
+                    "This value cannot be passed to Excel"
+                ),
+            ))
+        }
     })
 }
 
@@ -339,7 +354,11 @@ fn array_to_variant(env: Env, arr: &JsObject) -> Result<Var> {
     }
     let psa = unsafe { SafeArrayCreate(VT_VARIANT, bounds.len() as u32, bounds.as_ptr()) };
     if psa.is_null() {
-        return Err(com_error(7, "RAS", "配列を確保できません"));
+        return Err(com_error(
+            7,
+            "RAS",
+            tr!("配列を確保できません", "Cannot allocate the array"),
+        ));
     }
     // Owned by the VARIANT from here on (VariantClear destroys it).
     let out = Var::with(VARENUM(VT_ARRAY.0 | VT_VARIANT.0), |v| unsafe {
@@ -359,7 +378,10 @@ fn array_to_variant(env: Env, arr: &JsObject) -> Result<Var> {
                     return Err(com_error(
                         13,
                         "RAS",
-                        "2 次元配列の各行は配列でなければなりません",
+                        tr!(
+                            "2 次元配列の各行は配列でなければなりません",
+                            "Each row of a 2-D array must be an array"
+                        ),
                     ));
                 }
                 let row = unsafe { item.cast::<JsObject>() };
@@ -444,7 +466,14 @@ fn array_to_js(env: Env, psa: *mut SAFEARRAY) -> Result<JsUnknown> {
     unsafe {
         let dims = SafeArrayGetDim(psa);
         if dims == 0 || dims > 2 {
-            return Err(com_error(13, "RAS", "3 次元以上の配列は扱えません"));
+            return Err(com_error(
+                13,
+                "RAS",
+                tr!(
+                    "3 次元以上の配列は扱えません",
+                    "Arrays of 3 or more dimensions are not supported"
+                ),
+            ));
         }
         let elem_vt = SafeArrayGetVartype(psa).map_err(win)?;
         let element = |index: &[i32]| -> Result<JsUnknown> {
@@ -723,7 +752,16 @@ impl ComObject {
                 _ => None,
             }
         }
-        .ok_or_else(|| com_error(438, "RAS", "このオブジェクトは列挙できません"))?;
+        .ok_or_else(|| {
+            com_error(
+                438,
+                "RAS",
+                tr!(
+                    "このオブジェクトは列挙できません",
+                    "This object cannot be enumerated"
+                ),
+            )
+        })?;
         let mut out = Vec::new();
         loop {
             let mut item = [VARIANT::default()];
@@ -759,8 +797,16 @@ impl ComObject {
             if let Some(name) = class_of_interface(&info) {
                 return Ok(name);
             }
-            let name = type_info_name(&info)
-                .ok_or_else(|| com_error(438, "RAS", "型の名前を取得できません"))?;
+            let name = type_info_name(&info).ok_or_else(|| {
+                com_error(
+                    438,
+                    "RAS",
+                    tr!(
+                        "型の名前を取得できません",
+                        "Cannot get the name of the type"
+                    ),
+                )
+            })?;
             Ok(name.strip_prefix('_').unwrap_or(&name).to_string())
         }
     }
@@ -983,7 +1029,10 @@ fn clsid(prog_id: &str) -> Result<GUID> {
         com_error(
             429,
             "RAS",
-            &format!("`{prog_id}` というクラスは登録されていません"),
+            &trf!(
+                "`{prog_id}` というクラスは登録されていません",
+                "The class `{prog_id}` is not registered"
+            ),
         )
     })
 }
@@ -994,11 +1043,22 @@ pub fn get_active_object(prog_id: String) -> Result<ComObject> {
     init_com();
     let id = clsid(&prog_id)?;
     let mut unknown = None;
-    unsafe { GetActiveObject(&id, None, &mut unknown) }
-        .map_err(|_| com_error(429, "RAS", &format!("{prog_id} は起動していません")))?;
+    unsafe { GetActiveObject(&id, None, &mut unknown) }.map_err(|_| {
+        com_error(
+            429,
+            "RAS",
+            &trf!("{prog_id} は起動していません", "{prog_id} is not running"),
+        )
+    })?;
     let ptr = unknown
         .and_then(|u| u.cast::<IDispatch>().ok())
-        .ok_or_else(|| com_error(429, "RAS", &format!("{prog_id} に接続できません")))?;
+        .ok_or_else(|| {
+            com_error(
+                429,
+                "RAS",
+                &trf!("{prog_id} に接続できません", "Cannot connect to {prog_id}"),
+            )
+        })?;
     Ok(ComObject { ptr })
 }
 
@@ -1050,8 +1110,9 @@ pub fn shell_open(path: String) -> Result<()> {
         return Err(com_error(
             429,
             "RAS",
-            &format!(
-                "{path} を開けませんでした（Excel がインストールされているか確認してください）"
+            &trf!(
+                "{path} を開けませんでした（Excel がインストールされているか確認してください）",
+                "Could not open {path} (check that Excel is installed)"
             ),
         ));
     }

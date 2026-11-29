@@ -21,6 +21,8 @@ import type { PropertyContract } from "./contract";
 import type { JsonValue } from "./jsonSource";
 import { formatJson } from "./jsonSource";
 import { minimumEditHeight } from "./editHeight";
+import { t } from "./i18n";
+import type { Language } from "./i18n";
 import { anchorLayout, formatAnchor, isDefaultAnchor, parseAnchor } from "./anchor";
 import type { AnchorItem } from "./anchor";
 import { gridSize } from "./geometry";
@@ -63,8 +65,8 @@ class Model {
 	}
 	record(id: string): ControlRecord {
 		const record = this.records.find((r) => r.control.id === id);
-		if (!record) fail("UFE004", "コントロールが見つかりません。");
-		if (typeof record!.raw.id !== "string") fail("UFE005", "id が明示されていないコントロールは編集できません。");
+		if (!record) fail("UFE004", t("コントロールが見つかりません。", "The control was not found"));
+		if (typeof record!.raw.id !== "string") fail("UFE005", t("id が明示されていないコントロールは編集できません。", "A control without an explicit id cannot be edited"));
 		return record!;
 	}
 	find(id: string | undefined): ControlRecord | undefined {
@@ -183,7 +185,7 @@ function requiredSize(model: Model, record: ControlRecord): [number, number] {
 
 function checkGeometry(model: Model, g: Geometry): string | undefined {
 	const [rw, rh] = requiredSize(model, g.record);
-	if (!(g.width >= 1 && g.height >= 1) || g.width + tolerance < rw || g.height + tolerance < rh) return "コントロールのサイズがデザイナーの最小値を下回ります。";
+	if (!(g.width >= 1 && g.height >= 1) || g.width + tolerance < rw || g.height + tolerance < rh) return t("コントロールのサイズがデザイナーの最小値を下回ります。", "The control is smaller than the designer's minimum size");
 	if (
 		!Number.isFinite(g.left) ||
 		!Number.isFinite(g.top) ||
@@ -194,7 +196,7 @@ function checkGeometry(model: Model, g: Geometry): string | undefined {
 		g.left + g.width > g.parentWidth + tolerance ||
 		g.top + g.height > g.parentHeight + tolerance
 	)
-		return "親コンテナーの内側に収まりません。";
+		return t("親コンテナーの内側に収まりません。", "It does not fit inside the parent container");
 	return undefined;
 }
 
@@ -269,16 +271,16 @@ function followAnchors(model: Model, id: string, before: [number, number]) {
 // ---------------------------------------------------------------------------
 
 function checkValue(field: string, contract: PropertyContract, value: unknown) {
-	if (value === undefined) fail("UFE003", "プロパティの値がありません。");
+	if (value === undefined) fail("UFE003", t("プロパティの値がありません。", "The property has no value"));
 	if (value === null) {
-		if (contract.required) fail("UFE003", "必須のプロパティに null は設定できません。");
+		if (contract.required) fail("UFE003", t("必須のプロパティに null は設定できません。", "A required property cannot be set to null"));
 		return;
 	}
 	if (contract.editor === "font" || contract.editor === "color" || contract.editor === "picture") {
-		if (!isObject(value)) fail("UFE003", "このプロパティにはオブジェクトを指定します。");
+		if (!isObject(value)) fail("UFE003", t("このプロパティにはオブジェクトを指定します。", "This property takes an object"));
 		for (const [name, member] of Object.entries(value as JsonObject)) {
 			const child = contract.children?.[name];
-			if (!child) fail("UFE003", `${field} に ${name} という項目はありません。`);
+			if (!child) fail("UFE003", t(`${field} に ${name} という項目はありません。`, `${field} has no item named ${name}`));
 			if (member === null) continue;
 			const ok =
 				child!.valueType === "string"
@@ -286,19 +288,19 @@ function checkValue(field: string, contract: PropertyContract, value: unknown) {
 					: child!.valueType === "boolean"
 						? typeof member === "boolean"
 						: typeof member === "number" && Number.isFinite(member) && (child!.valueType !== "integer" || Number.isInteger(member));
-			if (!ok) fail("UFE003", `${field}.${name} の値の型が正しくありません。`);
+			if (!ok) fail("UFE003", t(`${field}.${name} の値の型が正しくありません。`, `The value of ${field}.${name} has the wrong type`));
 		}
 		for (const [name, child] of Object.entries(contract.children ?? {}))
-			if (child.required && !Object.hasOwn(value as JsonObject, name)) fail("UFE003", `${field}.${name} は必須です。`);
+			if (child.required && !Object.hasOwn(value as JsonObject, name)) fail("UFE003", t(`${field}.${name} は必須です。`, `${field}.${name} is required`));
 		return;
 	}
 	if (contract.valueType === "listItems") {
 		const item = (v: unknown) => typeof v === "string" || (Array.isArray(v) && v.every((column) => typeof column === "string"));
-		if (!Array.isArray(value) || !value.every(item)) fail("UFE003", `${field} には文字列か、文字列の配列（各列）の配列を指定します。`);
+		if (!Array.isArray(value) || !value.every(item)) fail("UFE003", t(`${field} には文字列か、文字列の配列（各列）の配列を指定します。`, `${field} takes an array of strings or of string arrays (columns)`));
 		return;
 	}
 	if (contract.valueType === "stringArray") {
-		if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) fail("UFE003", `${field} には文字列の配列を指定します。`);
+		if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) fail("UFE003", t(`${field} には文字列の配列を指定します。`, `${field} takes an array of strings`));
 		return;
 	}
 	const ok =
@@ -309,8 +311,8 @@ function checkValue(field: string, contract: PropertyContract, value: unknown) {
 				: contract.valueType === "boolean"
 					? typeof value === "boolean"
 					: typeof value === "number" && Number.isFinite(value) && (contract.valueType !== "integer" || Number.isInteger(value));
-	if (!ok) fail("UFE003", `${field} の値の型が正しくありません。`);
-	if (contract.allowedValues?.length && !contract.allowedValues.includes(String(value))) fail("UFE003", `${field} は ${contract.allowedValues.join(", ")} のいずれかです。`);
+	if (!ok) fail("UFE003", t(`${field} の値の型が正しくありません。`, `The value of ${field} has the wrong type`));
+	if (contract.allowedValues?.length && !contract.allowedValues.includes(String(value))) fail("UFE003", t(`${field} は ${contract.allowedValues.join(", ")} のいずれかです。`, `${field} is one of ${contract.allowedValues.join(", ")}`));
 }
 
 const legacyNames: Record<string, string> = {
@@ -329,7 +331,7 @@ function setProperty(owner: JsonObject, field: string, contract: PropertyContrac
 	if (contract.editor === "anchor") {
 		// The default (top,left) is written as an absent field; others in their canonical form.
 		const anchor = parseAnchor(value);
-		if (!anchor) fail("UFE003", `${field} には top・bottom・left・right をカンマで区切ったものか none を指定します。`);
+		if (!anchor) fail("UFE003", t(`${field} には top・bottom・left・right をカンマで区切ったものか none を指定します。`, `${field} takes top, bottom, left and right separated by commas, or none`));
 		for (const key of Object.keys(owner)) if (key.toLowerCase() === "anchor") delete owner[key];
 		if (!isDefaultAnchor(anchor!)) owner[field] = formatAnchor(anchor!);
 		return;
@@ -388,7 +390,7 @@ function reorder(model: Model, id: string, target: number) {
 	const record = model.record(id);
 	const siblings = model.children(record.control.parentId ?? "", record.control.type.toLowerCase() === "page" ? "Page" : undefined);
 	const from = siblings.indexOf(record);
-	if (target < 0 || target >= siblings.length) fail("UFE003", "並べ替え先のインデックスが範囲外です。");
+	if (target < 0 || target >= siblings.length) fail("UFE003", t("並べ替え先のインデックスが範囲外です。", "The target index is out of range"));
 	if (from === target) return;
 	siblings.splice(from, 1);
 	siblings.splice(target, 0, record);
@@ -409,16 +411,16 @@ function removeSubtree(model: Model, id: string, cascade: boolean) {
 				changed = true;
 			}
 	}
-	if (remove.size > 1 && !cascade) fail("UFE007", "このコントロールには子コントロールがあります。");
+	if (remove.size > 1 && !cascade) fail("UFE007", t("このコントロールには子コントロールがあります。", "This control has child controls"));
 	for (const record of [...model.records].reverse()) if (remove.has(record.control.id)) model.removeRaw(record.raw);
 	model.reindex();
 }
 
 function pageTarget(model: Model, id: string) {
 	const page = model.record(id);
-	if (page.control.type.toLowerCase() !== "page") fail("UFE004", "Page が見つかりません。");
+	if (page.control.type.toLowerCase() !== "page") fail("UFE004", t("Page が見つかりません。", "The Page was not found"));
 	const owner = model.find(page.control.parentId);
-	if (!owner || owner.control.type.toLowerCase() !== "multipage") fail("UFE005", "Page の親が MultiPage ではありません。");
+	if (!owner || owner.control.type.toLowerCase() !== "multipage") fail("UFE005", t("Page の親が MultiPage ではありません。", "The parent of the Page is not a MultiPage"));
 	const pages = model.children(owner!.control.id, "Page");
 	return { page, owner: owner!, pages, index: pages.indexOf(page) };
 }
@@ -435,7 +437,7 @@ function applyOne(model: Model, op: SemanticOperation) {
 				return;
 			}
 			const record = model.record(op.controlId);
-			if (record.control.type.toLowerCase() === "page") fail("UFE005", "Page の位置とサイズは MultiPage から決まります。");
+			if (record.control.type.toLowerCase() === "page") fail("UFE005", t("Page の位置とサイズは MultiPage から決まります。", "The position and size of a Page come from its MultiPage"));
 			const before = insideSize(model, op.controlId);
 			for (const key of ["left", "top", "width", "height"] as const) if (op[key] !== undefined) record.raw[key] = op[key]!;
 			if (isContainer(record)) followAnchors(model, op.controlId, before);
@@ -452,7 +454,7 @@ function applyOne(model: Model, op: SemanticOperation) {
 		}
 		case "setFormProperty": {
 			const contract = editableFormProperties()[op.field];
-			if (!contract) fail("UFE005", `${op.field} はデザイナーで編集できるプロパティではありません。`);
+			if (!contract) fail("UFE005", t(`${op.field} はデザイナーで編集できるプロパティではありません。`, `${op.field} is not a property the designer can edit`));
 			const before = insideSize(model, "");
 			setProperty(model.form, op.field, contract!, op.value as JsonValue);
 			const [width, height] = fitFormSize(model);
@@ -462,7 +464,7 @@ function applyOne(model: Model, op: SemanticOperation) {
 		case "setControlProperty": {
 			const record = model.record(op.controlId);
 			const contract = editableControlProperties(record.control.type, record.control.progId)[op.field];
-			if (!contract) fail("UFE005", `${op.field} はこのコントロールで編集できるプロパティではありません。`);
+			if (!contract) fail("UFE005", t(`${op.field} はこのコントロールで編集できるプロパティではありません。`, `${op.field} is not a property that can be edited on this control`));
 			const before = insideSize(model, op.controlId);
 			setProperty(record.raw, op.field, contract!, op.value as JsonValue);
 			if ((op.field === "width" || op.field === "height") && isContainer(record)) followAnchors(model, op.controlId, before);
@@ -470,15 +472,15 @@ function applyOne(model: Model, op: SemanticOperation) {
 		}
 		case "addControl": {
 			const control = op.control;
-			if (!control.id || !control.name || !control.type) fail("UFE003", "追加するコントロールには id・name・type が必要です。");
-			if (model.find(control.id)) fail("UFE008", "同じ ID のコントロールがすでにあります。");
+			if (!control.id || !control.name || !control.type) fail("UFE003", t("追加するコントロールには id・name・type が必要です。", "A control to add needs id, name and type"));
+			if (model.find(control.id)) fail("UFE008", t("同じ ID のコントロールがすでにあります。", "A control with the same ID already exists"));
 			model.append(newControlObject(control as unknown as Record<string, unknown>, controlKeyOrder));
 			model.reindex();
 			return;
 		}
 		case "removeControl": {
 			const record = model.record(op.controlId);
-			if (record.control.type.toLowerCase() === "page") fail("UFE005", "Page はページの一覧から削除してください。");
+			if (record.control.type.toLowerCase() === "page") fail("UFE005", t("Page はページの一覧から削除してください。", "Delete a Page from the list of pages"));
 			removeSubtree(model, op.controlId, op.cascade);
 			return;
 		}
@@ -487,10 +489,10 @@ function applyOne(model: Model, op: SemanticOperation) {
 			if (op.parentId) {
 				const parent = model.record(op.parentId);
 				const type = parent.control.type.toLowerCase();
-				if (type !== "frame" && type !== "page") fail("UFE005", "このコンテナーには配置できません。");
+				if (type !== "frame" && type !== "page") fail("UFE005", t("このコンテナーには配置できません。", "It cannot be placed in this container"));
 				let ancestor: ControlRecord | undefined = parent;
 				while (ancestor) {
-					if (ancestor === record) fail("UFE005", "コントロールを自分自身の中には移動できません。");
+					if (ancestor === record) fail("UFE005", t("コントロールを自分自身の中には移動できません。", "A control cannot be moved into itself"));
 					ancestor = model.find(ancestor.control.parentId);
 				}
 			}
@@ -510,8 +512,8 @@ function applyOne(model: Model, op: SemanticOperation) {
 		case "addPage": {
 			const control = op.control;
 			const owner = model.record(control.parentId!);
-			if (owner.control.type.toLowerCase() !== "multipage") fail("UFE005", "Page は MultiPage にだけ追加できます。");
-			if (model.find(control.id)) fail("UFE008", "同じ ID のコントロールがすでにあります。");
+			if (owner.control.type.toLowerCase() !== "multipage") fail("UFE005", t("Page は MultiPage にだけ追加できます。", "A Page can only be added to a MultiPage"));
+			if (model.find(control.id)) fail("UFE008", t("同じ ID のコントロールがすでにあります。", "A control with the same ID already exists"));
 			const pages = model.children(owner.control.id, "Page");
 			const zIndex = pages.length ? pages[pages.length - 1].control.zIndex + 1 : 0;
 			model.append(newControlObject({ ...control, zIndex }, controlKeyOrder));
@@ -529,7 +531,7 @@ function applyOne(model: Model, op: SemanticOperation) {
 		}
 		case "reorderPage": {
 			const { owner, pages, index } = pageTarget(model, op.controlId);
-			if (op.index < 0 || op.index >= pages.length) fail("UFE003", "ページのインデックスが範囲外です。");
+			if (op.index < 0 || op.index >= pages.length) fail("UFE003", t("ページのインデックスが範囲外です。", "The page index is out of range"));
 			const selected = selectedAfterReorder(owner.raw.selectedIndex, index, op.index);
 			if (selected !== undefined) owner.raw.selectedIndex = selected;
 			reorder(model, op.controlId, op.index);
@@ -548,16 +550,16 @@ function applyOne(model: Model, op: SemanticOperation) {
 
 function applyTab(model: Model, op: Extract<SemanticOperation, { type: "addTab" | "removeTab" | "reorderTab" | "setTabProperty" }>) {
 	const record = model.record(op.controlId);
-	if (record.control.type.toLowerCase() !== "tabstrip") fail("UFE005", "タブの操作は TabStrip にだけ行えます。");
+	if (record.control.type.toLowerCase() !== "tabstrip") fail("UFE005", t("タブの操作は TabStrip にだけ行えます。", "Tab operations are only for a TabStrip"));
 	const raw = record.raw;
-	if (raw.tabs !== undefined && raw.tabs !== null && !Array.isArray(raw.tabs)) fail("UFE005", "tabs は配列でなければなりません。");
+	if (raw.tabs !== undefined && raw.tabs !== null && !Array.isArray(raw.tabs)) fail("UFE005", t("tabs は配列でなければなりません。", "tabs must be an array"));
 	const tabs = Array.isArray(raw.tabs) ? raw.tabs : undefined;
 	const count = tabs?.length ?? 0;
 	if (op.type === "addTab") {
 		const tab: JsonObject = {};
 		for (const [key, value] of Object.entries(op.tab as SpecTab)) {
 			const contract = editableTabProperties()[key];
-			if (!contract) fail("UFE003", `タブに ${key} という項目はありません。`);
+			if (!contract) fail("UFE003", t(`タブに ${key} という項目はありません。`, `A tab has no item named ${key}`));
 			checkValue(key, contract!, value);
 			tab[key] = value as JsonValue;
 		}
@@ -567,24 +569,24 @@ function applyTab(model: Model, op: Extract<SemanticOperation, { type: "addTab" 
 		if (selected !== undefined) raw.selectedIndex = selected;
 		return;
 	}
-	if (!tabs) return fail("UFE004", "tabs 配列がありません。");
-	if (op.index < 0 || op.index >= count) fail("UFE003", "タブのインデックスが範囲外です。");
+	if (!tabs) return fail("UFE004", t("tabs 配列がありません。", "There is no tabs array"));
+	if (op.index < 0 || op.index >= count) fail("UFE003", t("タブのインデックスが範囲外です。", "The tab index is out of range"));
 	if (op.type === "removeTab") {
 		const selected = selectedAfterRemove(raw.selectedIndex, op.index, count);
 		if (selected !== undefined) raw.selectedIndex = selected;
 		tabs.splice(op.index, 1);
 	} else if (op.type === "reorderTab") {
-		if (op.toIndex < 0 || op.toIndex >= count) fail("UFE003", "タブのインデックスが範囲外です。");
+		if (op.toIndex < 0 || op.toIndex >= count) fail("UFE003", t("タブのインデックスが範囲外です。", "The tab index is out of range"));
 		const selected = selectedAfterReorder(raw.selectedIndex, op.index, op.toIndex);
 		if (selected !== undefined) raw.selectedIndex = selected;
 		const [moved] = tabs.splice(op.index, 1);
 		tabs.splice(op.toIndex, 0, moved);
 	} else {
 		const contract = editableTabProperties()[op.field];
-		if (!contract) fail("UFE005", `タブの ${op.field} は編集できません。`);
+		if (!contract) fail("UFE005", t(`タブの ${op.field} は編集できません。`, `${op.field} of a tab cannot be edited`));
 		checkValue(op.field, contract!, op.value);
 		const tab = tabs[op.index];
-		if (!isObject(tab)) fail("UFE005", "タブがオブジェクトではありません。");
+		if (!isObject(tab)) fail("UFE005", t("タブがオブジェクトではありません。", "The tab is not an object"));
 		(tab as JsonObject)[op.field] = op.value as JsonValue;
 	}
 }
@@ -595,10 +597,10 @@ function selected(model: Model, ids: string[]): Geometry[] {
 	let parentId: string | undefined;
 	const states = ids.map((id, index) => {
 		const record = model.record(id);
-		if (record.control.type.toLowerCase() === "page" || !isBuiltIn(record)) fail("UFE005", "Page やカスタム コントロールは対象にできません。");
+		if (record.control.type.toLowerCase() === "page" || !isBuiltIn(record)) fail("UFE005", t("Page やカスタム コントロールは対象にできません。", "Pages and custom controls cannot be used here"));
 		const parent = record.control.parentId ?? "";
 		if (index === 0) parentId = parent;
-		else if (parent !== parentId) fail("UFE005", "同じ親を持つコントロールを選択してください。");
+		else if (parent !== parentId) fail("UFE005", t("同じ親を持つコントロールを選択してください。", "Select controls with the same parent"));
 		return geometry(model, record);
 	});
 	checkProductivityParent(model, parentId ?? "");
@@ -608,9 +610,9 @@ function selected(model: Model, ids: string[]): Geometry[] {
 function checkProductivityParent(model: Model, parentId: string) {
 	if (!parentId) return;
 	const parent = model.find(parentId);
-	if (!parent) return fail("UFE004", "親コントロールが見つかりません。");
+	if (!parent) return fail("UFE004", t("親コントロールが見つかりません。", "The parent control was not found"));
 	const type = parent.control.type.toLowerCase();
-	if (!isBuiltIn(parent) || (type !== "frame" && type !== "page")) fail("UFE005", "フォーム・Frame・Page の直下のコントロールを選択してください。");
+	if (!isBuiltIn(parent) || (type !== "frame" && type !== "page")) fail("UFE005", t("フォーム・Frame・Page の直下のコントロールを選択してください。", "Select controls directly on the form, a Frame or a Page"));
 }
 
 function applyProductivity(model: Model, op: SemanticOperation) {
@@ -625,13 +627,13 @@ function applyProductivity(model: Model, op: SemanticOperation) {
 			op.moves.slice(1).forEach((move, i) => {
 				const s = states[i + 1];
 				if (Math.abs(stable(move.left - s.left) - dl) > tolerance || Math.abs(stable(move.top - s.top) - dt) > tolerance)
-					fail("UFE003", "選択したコントロールは同じ量だけ移動しなければなりません。");
+					fail("UFE003", t("選択したコントロールは同じ量だけ移動しなければなりません。", "The selected controls must move by the same amount"));
 			});
 			let [minL, maxL, minT, maxT] = [-Infinity, Infinity, -Infinity, Infinity];
 			for (const s of states) {
-				if (!(s.width >= 1 && s.height >= 1) || s.width > s.parentWidth || s.height > s.parentHeight) fail("UFE003", "親コンテナーに収まらないコントロールがあります。");
+				if (!(s.width >= 1 && s.height >= 1) || s.width > s.parentWidth || s.height > s.parentHeight) fail("UFE003", t("親コンテナーに収まらないコントロールがあります。", "A control does not fit in its parent container"));
 				if (s.left < 0 || s.top < 0 || s.left + s.width > s.parentWidth || s.top + s.height > s.parentHeight)
-					fail("UFE003", "すでに親コンテナーからはみ出しているコントロールがあります。");
+					fail("UFE003", t("すでに親コンテナーからはみ出しているコントロールがあります。", "A control already extends outside its parent container"));
 				minL = Math.max(minL, -s.left);
 				maxL = Math.min(maxL, s.parentWidth - s.left - s.width);
 				minT = Math.max(minT, -s.top);
@@ -649,7 +651,7 @@ function applyProductivity(model: Model, op: SemanticOperation) {
 		case "alignControls": {
 			const states = selected(model, op.controlIds);
 			const anchor = states.find((s) => s.record.control.id === op.anchorId);
-			if (!anchor) return fail("UFE003", "基準のコントロールが選択に含まれていません。");
+			if (!anchor) return fail("UFE003", t("基準のコントロールが選択に含まれていません。", "The reference control is not in the selection"));
 			for (const s of states) {
 				if (s === anchor) continue;
 				const [oldLeft, oldTop] = [s.left, s.top];
@@ -681,7 +683,7 @@ function applyProductivity(model: Model, op: SemanticOperation) {
 			const last = ordered[ordered.length - 1];
 			const total = ordered.reduce((sum, s) => sum + size(s), 0);
 			let gap = (pos(last) + size(last) - first - total) / (ordered.length - 1);
-			if (gap < -tolerance) fail("UFE003", "重ならずに並べる余白がありません。");
+			if (gap < -tolerance) fail("UFE003", t("重ならずに並べる余白がありません。", "There is no room to arrange them without overlapping"));
 			gap = Math.max(0, gap);
 			let preceding = 0;
 			ordered.forEach((s, index) => {
@@ -700,7 +702,7 @@ function applyProductivity(model: Model, op: SemanticOperation) {
 		case "sameSizeControls": {
 			const states = selected(model, op.controlIds);
 			const anchor = states.find((s) => s.record.control.id === op.anchorId);
-			if (!anchor) return fail("UFE003", "基準のコントロールが選択に含まれていません。");
+			if (!anchor) return fail("UFE003", t("基準のコントロールが選択に含まれていません。", "The reference control is not in the selection"));
 			const [w, h] = [anchor.width, anchor.height];
 			for (const s of states) {
 				if (op.dimension !== "height") s.width = w;
@@ -817,7 +819,7 @@ function applyProductivity(model: Model, op: SemanticOperation) {
 				(r) => (r.control.parentId ?? "") === op.parentId && r.control.type.toLowerCase() !== "page" && editableControlProperties(r.control.type, r.control.progId).tabIndex,
 			);
 			if (eligible.length !== op.controlIds.length || !op.controlIds.every((id) => eligible.some((r) => r.control.id === id)))
-				fail("UFE003", "タブ順にはこの親の直下のコントロールをちょうど一度ずつ含めてください。");
+				fail("UFE003", t("タブ順にはこの親の直下のコントロールをちょうど一度ずつ含めてください。", "The tab order must contain each control directly under this parent exactly once"));
 			op.controlIds.forEach((id, index) => {
 				model.record(id).raw.tabIndex = index;
 			});
@@ -827,7 +829,7 @@ function applyProductivity(model: Model, op: SemanticOperation) {
 			paste(model, op);
 			return;
 	}
-	fail("UFE003", "未対応の操作です。");
+	fail("UFE003", t("未対応の操作です。", "Unsupported operation"));
 }
 
 // --- clipboard (spec/edit/clipboard.go) -------------------------------------
@@ -837,7 +839,7 @@ export function copyControls(text: string, controlIds: string[]): { snapshot: Cl
 	const parsed = parseSpec(text);
 	if (!parsed.ok) return fail("UFE002", parsed.message);
 	const model = new Model(structuredClone(parsed.spec.root));
-	if (!controlIds.length) fail("UFE003", "コピーするコントロールを選択してください。");
+	if (!controlIds.length) fail("UFE003", t("コピーするコントロールを選択してください。", "Select the controls to copy"));
 	const states = selected(model, controlIds);
 	const parentId = states[0].record.control.parentId ?? "";
 	const roots = model.children(parentId).filter((r) => controlIds.includes(r.control.id));
@@ -846,7 +848,7 @@ export function copyControls(text: string, controlIds: string[]): { snapshot: Cl
 		changed = false;
 		for (const r of model.records)
 			if (r.control.parentId && included.has(r.control.parentId) && !included.has(r.control.id)) {
-				if (!isBuiltIn(r) && r.control.type.toLowerCase() !== "page") fail("UFE005", "カスタム コントロールはコピーできません。");
+				if (!isBuiltIn(r) && r.control.type.toLowerCase() !== "page") fail("UFE005", t("カスタム コントロールはコピーできません。", "Custom controls cannot be copied"));
 				included.add(r.control.id);
 				changed = true;
 			}
@@ -873,17 +875,17 @@ function paste(model: Model, op: Extract<SemanticOperation, { type: "pasteContro
 	try {
 		copied = JSON.parse(op.snapshot.text) as JsonObject;
 	} catch {
-		return fail("UFE003", "クリップボードの内容が正しくありません。");
+		return fail("UFE003", t("クリップボードの内容が正しくありません。", "The clipboard contents are not valid"));
 	}
 	const source = new Model(copied);
 	const roots = new Set(op.snapshot.controlIds);
 	if (op.parentId) checkProductivityParent(model, op.parentId);
 	const allocation = new Map(op.allocations.map((a) => [a.sourceId, a]));
-	if (allocation.size !== source.records.length) fail("UFE003", "貼り付けるコントロールの割り当てが不足しています。");
+	if (allocation.size !== source.records.length) fail("UFE003", t("貼り付けるコントロールの割り当てが不足しています。", "Not every pasted control has an allocation"));
 	const names = new Set([String(model.form.name), ...model.records.map((r) => r.control.name)].map((n) => n.toLowerCase()));
 	const ids = new Set(model.records.map((r) => r.control.id));
 	for (const a of op.allocations) {
-		if (ids.has(a.id) || names.has(a.name.toLowerCase())) fail("UFE008", "貼り付けるコントロールの ID か名前が既存のものと重複しています。");
+		if (ids.has(a.id) || names.has(a.name.toLowerCase())) fail("UFE008", t("貼り付けるコントロールの ID か名前が既存のものと重複しています。", "The ID or name of a pasted control duplicates an existing one"));
 		ids.add(a.id);
 		names.add(a.name.toLowerCase());
 	}
@@ -892,7 +894,7 @@ function paste(model: Model, op: Extract<SemanticOperation, { type: "pasteContro
 	let [minL, maxL, minT, maxT] = [-Infinity, Infinity, -Infinity, Infinity];
 	const desired = new Map<string, { left: number; top: number }>();
 	for (const s of rootStates) {
-		if (!(s.width >= 1 && s.height >= 1) || s.width > parentWidth || s.height > parentHeight) fail("UFE003", "貼り付け先に収まらないコントロールがあります。");
+		if (!(s.width >= 1 && s.height >= 1) || s.width > parentWidth || s.height > parentHeight) fail("UFE003", t("貼り付け先に収まらないコントロールがあります。", "A control does not fit where it is pasted"));
 		const left = s.left + op.offset.left;
 		const top = s.top + op.offset.top;
 		desired.set(s.record.control.id, { left, top });
@@ -901,7 +903,7 @@ function paste(model: Model, op: Extract<SemanticOperation, { type: "pasteContro
 		minT = Math.max(minT, -top);
 		maxT = Math.min(maxT, parentHeight - top - s.height);
 	}
-	if (minL > maxL || minT > maxT) fail("UFE003", "貼り付けるコントロールが貼り付け先に収まりません。");
+	if (minL > maxL || minT > maxT) fail("UFE003", t("貼り付けるコントロールが貼り付け先に収まりません。", "The pasted controls do not fit where they are pasted"));
 	const dl = Math.max(minL, Math.min(0, maxL));
 	const dt = Math.max(minT, Math.min(0, maxT));
 	let maxZ = Math.max(-1, ...model.children(op.parentId).map((r) => r.control.zIndex));
@@ -909,7 +911,7 @@ function paste(model: Model, op: Extract<SemanticOperation, { type: "pasteContro
 	const rootZ = new Map(rootOrder.map((r) => [r.control.id, ++maxZ]));
 	for (const r of source.records) {
 		const a = allocation.get(r.control.id);
-		if (!a) return fail("UFE003", "貼り付けるコントロールの割り当てが不足しています。");
+		if (!a) return fail("UFE003", t("貼り付けるコントロールの割り当てが不足しています。", "Not every pasted control has an allocation"));
 		const raw = structuredClone(r.raw);
 		delete raw.controls;
 		raw.id = a.id;
@@ -924,7 +926,7 @@ function paste(model: Model, op: Extract<SemanticOperation, { type: "pasteContro
 			raw.zIndex = rootZ.get(r.control.id)!;
 		} else {
 			const parent = allocation.get(r.control.parentId ?? "");
-			if (!parent) return fail("UFE003", "クリップボードの親子関係が正しくありません。");
+			if (!parent) return fail("UFE003", t("クリップボードの親子関係が正しくありません。", "The parent-child structure on the clipboard is not valid"));
 			raw.parentId = parent.id;
 		}
 		const ordered = newControlObject(raw as Record<string, unknown>, controlKeyOrder);
@@ -945,8 +947,8 @@ export interface ApplyResult {
  * Applies a transaction. The edit is rejected when it introduces a validation
  * error that the original document did not have; nothing is changed then.
  */
-export function applyOperations(text: string, operations: SemanticOperation[]): ApplyResult {
-	const parsed = parseSpec(text);
+export function applyOperations(text: string, operations: SemanticOperation[], contentLanguage?: Language): ApplyResult {
+	const parsed = parseSpec(text, contentLanguage);
 	if (!parsed.ok) return fail("UFE002", parsed.message);
 	return applyToSpec(parsed.spec, operations);
 }
@@ -964,11 +966,11 @@ const sizing = (raw: JsonObject) => JSON.stringify([raw.height ?? null, fontOf(r
  * raised to the height its font needs, so that MSForms does not clip the text.
  * Controls the edit left alone keep what was written.
  */
-function fitEditHeights(model: Model, before: Map<string, string>) {
+function fitEditHeights(model: Model, before: Map<string, string>, language: Language) {
 	for (const record of model.records) {
 		const { raw, control } = record;
 		if (before.get(control.id) === sizing(raw)) continue;
-		const minimum = minimumEditHeight(control.type, fontOf(raw), multiLineOf(raw));
+		const minimum = minimumEditHeight(control.type, fontOf(raw), multiLineOf(raw), language);
 		if (minimum === undefined) continue;
 		const height = typeof raw.height === "number" ? raw.height : defaults[control.type.toLowerCase()]?.[1];
 		if (height !== undefined && height < minimum) raw.height = minimum;
@@ -980,8 +982,8 @@ export function applyToSpec(spec: ParsedSpec, operations: SemanticOperation[]): 
 	const model = new Model(structuredClone(spec.root));
 	const sized = new Map(model.records.map((r) => [r.control.id, sizing(r.raw)]));
 	for (const op of operations) applyOne(model, op);
-	fitEditHeights(model, sized);
-	const after = validateSpec(model.root).filter((i) => i.severity === "error" && !before.has(`${i.code}\0${i.field}`));
+	fitEditHeights(model, sized, spec.contentLanguage ?? "ja");
+	const after = validateSpec(model.root, spec.contentLanguage).filter((i) => i.severity === "error" && !before.has(`${i.code}\0${i.field}`));
 	if (after.length) fail(after[0].code, after[0].message);
 	const result: ApplyResult = { text: formatJson(model.root, spec.text) };
 	const last = operations[operations.length - 1];

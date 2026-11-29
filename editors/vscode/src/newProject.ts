@@ -6,9 +6,10 @@ import * as cp from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { isJa, rasEnv, t } from "./l10n";
 import { errorMessage } from "./server";
 import { findServerExecutable } from "./serverPath";
-import { isNewProjectFolder, projectBookName, setWorkbook, workbookFileNameError, WORKBOOK_EXTENSIONS } from "./newProjectFiles";
+import { isNewProjectFolder, localizeInitMain, localizeInitToml, projectBookName, setWorkbook, workbookFileNameError, WORKBOOK_EXTENSIONS } from "./newProjectFiles";
 
 /** globalState: a project created for a folder that the window is reopened on, to open its files after the reload. */
 const PENDING_OPEN = "ras.newProject.pendingOpen";
@@ -30,7 +31,7 @@ function runRas(exe: string, args: string[], cwd: string): Promise<RunResult> {
 	const channel = (output ??= vscode.window.createOutputChannel("RAS"));
 	channel.appendLine(`> ras ${args.join(" ")}`);
 	return new Promise((resolve) =>
-		cp.execFile(exe, args, { cwd, windowsHide: true }, (error, stdout, stderr) => {
+		cp.execFile(exe, args, { cwd, windowsHide: true, env: rasEnv() }, (error, stdout, stderr) => {
 			for (const text of [stdout, stderr]) {
 				if (text.trim() !== "") channel.appendLine(text.trimEnd());
 			}
@@ -58,16 +59,16 @@ async function targetFolder(resource: vscode.Uri | undefined): Promise<string | 
 	if (folders.length > 1) {
 		const picked = await vscode.window.showQuickPick(
 			folders.map((f) => ({ label: f.name, description: f.uri.fsPath, root: f.uri.fsPath })),
-			{ title: "新しい RAS プロジェクト", placeHolder: "プロジェクトを作成するフォルダーを選んでください" },
+			{ title: t("新しい RAS プロジェクト", "New RAS Project"), placeHolder: t("プロジェクトを作成するフォルダーを選んでください", "Choose the folder to create the project in") },
 		);
 		return picked?.root;
 	}
 	const picked = await vscode.window.showOpenDialog({
-		title: "新しい RAS プロジェクトを作成するフォルダー",
+		title: t("新しい RAS プロジェクトを作成するフォルダー", "Folder for the New RAS Project"),
 		canSelectFiles: false,
 		canSelectFolders: true,
 		canSelectMany: false,
-		openLabel: "ここに作成",
+		openLabel: t("ここに作成", "Create Here"),
 	});
 	return picked?.[0]?.fsPath;
 }
@@ -90,18 +91,18 @@ type BookChoice = { kind: "new" } | { kind: "existing"; file: string };
 async function chooseBook(root: string): Promise<BookChoice | undefined> {
 	type Item = vscode.QuickPickItem & { choice?: BookChoice; browse?: boolean };
 	const items: Item[] = [
-		{ label: "$(new-file) 新しい空のブックを作成", description: ".xlsm", choice: { kind: "new" } },
-		...workbooksIn(root).map((name): Item => ({ label: `$(file) ${name}`, description: "このフォルダーのブックを使う", choice: { kind: "existing", file: path.join(root, name) } })),
-		{ label: "$(folder-opened) ほかの場所のブックを取り込む…", description: "フォルダーへコピーして使う", browse: true },
+		{ label: t("$(new-file) 新しい空のブックを作成", "$(new-file) Create a new empty workbook"), description: ".xlsm", choice: { kind: "new" } },
+		...workbooksIn(root).map((name): Item => ({ label: `$(file) ${name}`, description: t("このフォルダーのブックを使う", "Use this workbook in the folder"), choice: { kind: "existing", file: path.join(root, name) } })),
+		{ label: t("$(folder-opened) ほかの場所のブックを取り込む…", "$(folder-opened) Import a workbook from elsewhere…"), description: t("フォルダーへコピーして使う", "Copied into the folder"), browse: true },
 	];
-	const picked = await vscode.window.showQuickPick(items, { title: "新しい RAS プロジェクト: ブック", placeHolder: "プロジェクトで使うブックを選んでください" });
+	const picked = await vscode.window.showQuickPick(items, { title: t("新しい RAS プロジェクト: ブック", "New RAS Project: Workbook"), placeHolder: t("プロジェクトで使うブックを選んでください", "Choose the workbook for the project") });
 	if (!picked) return undefined;
 	if (!picked.browse) return picked.choice;
 	const files = await vscode.window.showOpenDialog({
-		title: "取り込むブック",
+		title: t("取り込むブック", "Workbook to Import"),
 		canSelectMany: false,
-		openLabel: "取り込む",
-		filters: { "Excel ブック": WORKBOOK_EXTENSIONS.map((e) => e.slice(1)) },
+		openLabel: t("取り込む", "Import"),
+		filters: { [t("Excel ブック", "Excel Workbooks")]: WORKBOOK_EXTENSIONS.map((e) => e.slice(1)) },
 	});
 	const file = files?.[0]?.fsPath;
 	return file === undefined ? undefined : { kind: "existing", file };
@@ -109,13 +110,13 @@ async function chooseBook(root: string): Promise<BookChoice | undefined> {
 
 async function askNewBookName(root: string): Promise<string | undefined> {
 	const name = await vscode.window.showInputBox({
-		title: "新しい RAS プロジェクト: ブックの名前",
-		prompt: `${root} に作成するマクロ有効ブックの名前`,
+		title: t("新しい RAS プロジェクト: ブックの名前", "New RAS Project: Workbook Name"),
+		prompt: t(`${root} に作成するマクロ有効ブックの名前`, `The name of the macro-enabled workbook to create in ${root}`),
 		value: projectBookName(path.basename(root)),
 		valueSelection: [0, projectBookName(path.basename(root)).length - ".xlsm".length],
 		validateInput: (value) => {
 			const file = withBookExtension(value.trim());
-			return workbookFileNameError(file) ?? (fs.existsSync(path.join(root, file)) ? "同じ名前のファイルがすでにあります。" : undefined);
+			return workbookFileNameError(file, isJa) ?? (fs.existsSync(path.join(root, file)) ? t("同じ名前のファイルがすでにあります。", "A file with the same name already exists.") : undefined);
 		},
 	});
 	return name === undefined ? undefined : withBookExtension(name.trim());
@@ -127,13 +128,13 @@ function withBookExtension(name: string): string {
 
 async function newProject(resource: vscode.Uri | undefined): Promise<void> {
 	if (!vscode.workspace.isTrusted) {
-		void vscode.window.showErrorMessage("RAS: ワークスペースを信頼してからプロジェクトを作成してください。");
+		void vscode.window.showErrorMessage(t("RAS: ワークスペースを信頼してからプロジェクトを作成してください。", "RAS: Trust the workspace before creating a project."));
 		return;
 	}
 	const root = await targetFolder(resource);
 	if (root === undefined) return;
 	if (fs.existsSync(path.join(root, "ras.toml"))) {
-		void vscode.window.showErrorMessage(`RAS: ${root} にはすでに ras.toml があります。`);
+		void vscode.window.showErrorMessage(t(`RAS: ${root} にはすでに ras.toml があります。`, `RAS: ${root} already has a ras.toml.`));
 		return;
 	}
 	const choice = await chooseBook(root);
@@ -143,14 +144,18 @@ async function newProject(resource: vscode.Uri | undefined): Promise<void> {
 
 	const exe = findServerExecutable((vscode.workspace.getConfiguration("ras").get<string>("path") ?? "").trim(), root);
 	if (exe === undefined) {
-		const openSettings = "設定を開く";
-		if ((await vscode.window.showErrorMessage("RAS: ras 実行ファイルが見つかりません。ras をインストールするか、設定 ras.path に実行ファイルのパスを指定してください。", openSettings)) === openSettings) {
+		const openSettings = t("設定を開く", "Open Settings");
+		const message = t(
+			"RAS: ras 実行ファイルが見つかりません。ras をインストールするか、設定 ras.path に実行ファイルのパスを指定してください。",
+			"RAS: The ras executable was not found. Install ras, or set `ras.path` to the path of the executable.",
+		);
+		if ((await vscode.window.showErrorMessage(message, openSettings)) === openSettings) {
 			await vscode.commands.executeCommand("workbench.action.openSettings", "ras.path");
 		}
 		return;
 	}
 
-	const book = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "RAS: プロジェクトを作成しています…" }, () =>
+	const book = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: t("RAS: プロジェクトを作成しています…", "RAS: Creating the project…") }, () =>
 		createProject(exe, root, choice, newBook),
 	);
 	if (book === undefined) return;
@@ -163,7 +168,7 @@ async function newProject(resource: vscode.Uri | undefined): Promise<void> {
  * warning only: the project is there.
  */
 async function createProject(exe: string, root: string, choice: BookChoice, newBook: string | undefined): Promise<string | undefined> {
-	const showOutput = "出力を表示";
+	const showOutput = t("出力を表示", "Show Output");
 	const fail = async (message: string) => {
 		if ((await vscode.window.showErrorMessage(`RAS: ${message}`, showOutput)) === showOutput) output?.show(true);
 		return undefined;
@@ -176,7 +181,7 @@ async function createProject(exe: string, root: string, choice: BookChoice, newB
 		const name = path.basename(choice.file);
 		const inRoot = path.join(root, name);
 		if (path.resolve(path.dirname(choice.file)).toLowerCase() !== path.resolve(root).toLowerCase()) {
-			if (fs.existsSync(inRoot)) return fail(`${root} には同じ名前のファイル ${name} がすでにあります。`);
+			if (fs.existsSync(inRoot)) return fail(t(`${root} には同じ名前のファイル ${name} がすでにあります。`, `${root} already has a file named ${name}.`));
 			await fs.promises.copyFile(choice.file, inRoot);
 			copied = true;
 		}
@@ -187,26 +192,38 @@ async function createProject(exe: string, root: string, choice: BookChoice, newB
 	const book = newBook ?? (convert ? `${path.basename(source!, path.extname(source!))}.xlsm` : source!);
 	if (convert && fs.existsSync(path.join(root, book))) {
 		if (copied) await fs.promises.rm(path.join(root, source!), { force: true });
-		return fail(`${book} がすでにあるため、${source} をマクロ有効ブックに変換できません。`);
+		return fail(t(`${book} がすでにあるため、${source} をマクロ有効ブックに変換できません。`, `${source} cannot be converted to a macro-enabled workbook because ${book} already exists.`));
 	}
 
 	// ras.toml, src/main.ras, AGENTS.md, .gitignore (and the new empty workbook).
 	const init = await runRas(exe, ["init", root, ...(convert ? [] : ["--workbook", book])], root);
 	if (!init.ok) {
 		if (copied) await fs.promises.rm(path.join(root, source!), { force: true });
-		return fail(failure(init, "プロジェクトを作成できませんでした。"));
+		return fail(failure(init, t("プロジェクトを作成できませんでした。", "Could not create the project.")));
 	}
-	if (convert) {
-		const toml = path.join(root, "ras.toml");
-		await fs.promises.writeFile(toml, setWorkbook(await fs.promises.readFile(toml, "utf8"), book), "utf8");
+	// An English UI gets an English project: code page 1252 and the comments of the sample in English
+	// (in case `ras init` wrote the Japanese ones).
+	const toml = path.join(root, "ras.toml");
+	if (convert || !isJa) {
+		const text = await fs.promises.readFile(toml, "utf8");
+		const updated = localizeInitToml(convert ? setWorkbook(text, book) : text, isJa);
+		if (updated !== text) await fs.promises.writeFile(toml, updated, "utf8");
+	}
+	const main = path.join(root, "src", "main.ras");
+	if (!isJa && fs.existsSync(main)) {
+		const text = await fs.promises.readFile(main, "utf8");
+		const updated = localizeInitMain(text, isJa);
+		if (updated !== text) await fs.promises.writeFile(main, updated, "utf8");
 	}
 
 	// The sample code into the workbook; an existing workbook's own VBA is taken over into the project.
 	const pack = await runRas(exe, ["--project", root, "pack", ...(convert ? [source!, "--convert"] : [])], root);
 	if (convert && copied) await fs.promises.rm(path.join(root, source!), { force: true });
 	if (!pack.ok) {
-		if (convert) return fail(failure(pack, `${source} をマクロ有効ブックに変換できませんでした。`));
-		void vscode.window.showWarningMessage(`RAS: プロジェクトは作成しましたが、ブックへの書き込みに失敗しました: ${failure(pack, "ビルド エラーがあります。")}`, showOutput).then((c) => {
+		if (convert) return fail(failure(pack, t(`${source} をマクロ有効ブックに変換できませんでした。`, `Could not convert ${source} to a macro-enabled workbook.`)));
+		const reason = failure(pack, t("ビルド エラーがあります。", "There are build errors."));
+		const message = t(`RAS: プロジェクトは作成しましたが、ブックへの書き込みに失敗しました: ${reason}`, `RAS: The project was created, but writing to the workbook failed: ${reason}`);
+		void vscode.window.showWarningMessage(message, showOutput).then((c) => {
 			if (c === showOutput) output?.show(true);
 		});
 	}
@@ -236,9 +253,9 @@ async function showCreated(root: string, book: string): Promise<void> {
 	if (fs.existsSync(main)) await vscode.window.showTextDocument(vscode.Uri.file(main), { preview: false });
 	const bookPath = path.join(root, book);
 	if (fs.existsSync(bookPath)) await vscode.commands.executeCommand("ras.book.show", vscode.Uri.file(bookPath));
-	const openInExcel = "Excel で開く";
+	const openInExcel = t("Excel で開く", "Open in Excel");
 	const actions = process.platform === "win32" ? [openInExcel] : [];
-	void vscode.window.showInformationMessage(`RAS: プロジェクトを作成しました（ブック: ${book}）。`, ...actions).then((choice) => {
+	void vscode.window.showInformationMessage(t(`RAS: プロジェクトを作成しました（ブック: ${book}）。`, `RAS: Created the project (workbook: ${book}).`), ...actions).then((choice) => {
 		if (choice === openInExcel) void vscode.commands.executeCommand("ras.client.openInExcel");
 	});
 }
@@ -307,7 +324,7 @@ export function registerProjectCommands(extensionContext: vscode.ExtensionContex
 		trackNewProjectContext(onCanCreate),
 		vscode.commands.registerCommand("ras.project.new", (resource?: unknown) =>
 			newProject(resource instanceof vscode.Uri ? resource : undefined).catch((error) =>
-				vscode.window.showErrorMessage(`RAS: プロジェクトを作成できませんでした: ${errorMessage(error)}`),
+				vscode.window.showErrorMessage(t(`RAS: プロジェクトを作成できませんでした: ${errorMessage(error)}`, `RAS: Could not create the project: ${errorMessage(error)}`)),
 			),
 		),
 	);

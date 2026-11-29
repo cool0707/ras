@@ -4,7 +4,10 @@ import { RAS_DialogHost } from "dialog";
 
 let host: RAS_DialogHost = null;
 
-/** フォームを使うダイアログ（null で離す）。 */
+/**
+ * フォームを使うダイアログ（null で離す）。
+ * @en The dialog that uses the form (`null` detaches it).
+ */
 export function RAS_Host(h: RAS_DialogHost) {
     host = h;
 }

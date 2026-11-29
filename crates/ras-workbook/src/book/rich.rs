@@ -181,15 +181,19 @@ pub fn runs_json(runs: &[RichRun]) -> Json {
 
 /// The runs of an edit (as [`runs_json`] gives them).
 pub fn runs_from_json(j: &Json) -> Result<Vec<RichRun>> {
-    let list = j
-        .as_array()
-        .ok_or("`runs` は `{ t, f }` の配列で指定してください")?;
+    let list = j.as_array().ok_or(ras_i18n::tr!(
+        "`runs` は `{ t, f }` の配列で指定してください",
+        "`runs` must be an array of `{ t, f }`"
+    ))?;
     let mut out: Vec<RichRun> = Vec::new();
     for r in list {
         let text = r
             .get("t")
             .and_then(Json::as_str)
-            .ok_or("`runs` の要素には文字列 `t` を指定してください")?
+            .ok_or(ras_i18n::tr!(
+                "`runs` の要素には文字列 `t` を指定してください",
+                "Each element of `runs` needs a string `t`"
+            ))?
             .to_string();
         let font = match r.get("f") {
             None | Some(Json::Null) => None,
@@ -201,8 +205,9 @@ pub fn runs_from_json(j: &Json) -> Result<Vec<RichRun>> {
                     Some(c) => {
                         let hex = c.trim_start_matches('#');
                         if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-                            return Err(format!(
-                                "`runs` の `color` の `{c}` は #RRGGBB ではありません"
+                            return Err(ras_i18n::trf!(
+                                "`runs` の `color` の `{c}` は #RRGGBB ではありません",
+                                "`color` `{c}` of `runs` is not #RRGGBB"
                             ));
                         }
                         Some(hex.to_ascii_uppercase())
@@ -213,8 +218,9 @@ pub fn runs_from_json(j: &Json) -> Result<Vec<RichRun>> {
                     && !["single", "double", "singleAccounting", "doubleAccounting"]
                         .contains(&u.as_str())
                 {
-                    return Err(format!(
-                        "`runs` の `u` の `{u}` は指定できません（single / double / singleAccounting / doubleAccounting）"
+                    return Err(ras_i18n::trf!(
+                        "`runs` の `u` の `{u}` は指定できません（single / double / singleAccounting / doubleAccounting）",
+                        "`u` `{u}` of `runs` is not allowed (single / double / singleAccounting / doubleAccounting)"
                     ));
                 }
                 let va = s("va").filter(|v| v != "baseline");
@@ -222,13 +228,18 @@ pub fn runs_from_json(j: &Json) -> Result<Vec<RichRun>> {
                     && v != "superscript"
                     && v != "subscript"
                 {
-                    return Err(format!(
-                        "`runs` の `va` の `{v}` は指定できません（superscript / subscript）"
+                    return Err(ras_i18n::trf!(
+                        "`runs` の `va` の `{v}` は指定できません（superscript / subscript）",
+                        "`va` `{v}` of `runs` is not allowed (superscript / subscript)"
                     ));
                 }
                 let size = f.get("size").and_then(Json::as_f64);
                 if size.is_some_and(|s| !(1.0..=409.0).contains(&s)) {
-                    return Err("`runs` の `size` は 1〜409 で指定してください".into());
+                    return Err(ras_i18n::tr!(
+                        "`runs` の `size` は 1〜409 で指定してください",
+                        "`size` of `runs` must be 1 to 409"
+                    )
+                    .into());
                 }
                 let name = s("name")
                     .map(|n| n.trim().to_string())
@@ -247,7 +258,13 @@ pub fn runs_from_json(j: &Json) -> Result<Vec<RichRun>> {
                     scheme: None,
                 })
             }
-            Some(_) => return Err("`runs` の `f` はオブジェクトで指定してください".into()),
+            Some(_) => {
+                return Err(ras_i18n::tr!(
+                    "`runs` の `f` はオブジェクトで指定してください",
+                    "`f` of `runs` must be an object"
+                )
+                .into());
+            }
         };
         if text.is_empty() {
             continue;

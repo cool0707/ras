@@ -21,6 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::disp::{init_com, wide, Arg, ComError, Obj};
 use crate::plan::{Component, Kind, VbProject};
 use crate::SyncError;
+use ras_i18n::{tr, trf};
 
 /// `vbext_ComponentType`.
 const CT_STANDARD: i32 = 1;
@@ -57,13 +58,33 @@ pub struct Book {
 /// The workbook registered under `path` in the Running Object Table, in any Excel instance.
 fn find_in_rot(path: &str) -> Result<Option<Obj>, SyncError> {
     unsafe {
-        let rot = GetRunningObjectTable(0)
-            .map_err(|e| failed("実行中の Excel の一覧を取得できません", e))?;
-        let monikers = rot
-            .EnumRunning()
-            .map_err(|e| failed("実行中の Excel の一覧を取得できません", e))?;
-        let ctx =
-            CreateBindCtx(0).map_err(|e| failed("実行中の Excel の一覧を取得できません", e))?;
+        let rot = GetRunningObjectTable(0).map_err(|e| {
+            failed(
+                tr!(
+                    "実行中の Excel の一覧を取得できません",
+                    "Cannot get the list of running Excel instances"
+                ),
+                e,
+            )
+        })?;
+        let monikers = rot.EnumRunning().map_err(|e| {
+            failed(
+                tr!(
+                    "実行中の Excel の一覧を取得できません",
+                    "Cannot get the list of running Excel instances"
+                ),
+                e,
+            )
+        })?;
+        let ctx = CreateBindCtx(0).map_err(|e| {
+            failed(
+                tr!(
+                    "実行中の Excel の一覧を取得できません",
+                    "Cannot get the list of running Excel instances"
+                ),
+                e,
+            )
+        })?;
         loop {
             let mut item: [Option<IMoniker>; 1] = [None];
             let mut fetched = 0u32;
@@ -129,8 +150,9 @@ pub fn find(path: &Path) -> Result<Option<Book>, SyncError> {
 pub fn open(path: &Path) -> Result<Book, SyncError> {
     init_com();
     if !path.is_file() {
-        return Err(SyncError::Failed(format!(
+        return Err(SyncError::Failed(trf!(
             "{} が見つかりません",
+            "{} not found",
             path.display()
         )));
     }
@@ -147,8 +169,9 @@ pub fn open(path: &Path) -> Result<Book, SyncError> {
         )
     };
     if instance.0 as usize <= 32 {
-        return Err(SyncError::Failed(format!(
+        return Err(SyncError::Failed(trf!(
             "{} を開けませんでした（Excel がインストールされているか確認してください）",
+            "Could not open {} (check that Excel is installed)",
             path.display()
         )));
     }
@@ -159,7 +182,7 @@ pub fn open(path: &Path) -> Result<Book, SyncError> {
             return Ok(book);
         }
     }
-    Err(SyncError::Failed(format!("{} が Excel で開かれたことを確認できませんでした（保護ビューで開いた場合は「編集を有効にする」を押してください）", path.display())))
+    Err(SyncError::Failed(trf!("{} が Excel で開かれたことを確認できませんでした（保護ビューで開いた場合は「編集を有効にする」を押してください）", "Could not confirm that Excel opened {} (if it opened in Protected View, click \"Enable Editing\")", path.display())))
 }
 
 impl Book {
@@ -177,19 +200,30 @@ impl Book {
             if e.is_busy() {
                 return SyncError::from(e);
             }
-            SyncError::Failed(format!(
+            SyncError::Failed(trf!(
                 "VBA プロジェクトにアクセスできません。Excel の［ファイル］→［オプション］→［トラスト センター］→［トラスト センターの設定］→［マクロの設定］で「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」を有効にしてください。有効になっている場合は、プログラムから起動された Excel（以前のバージョンの RAS のデバッグ実行が起動したものなど）の可能性があります。Excel を終了し、ブックを開き直してください（{}）",
+                "Cannot access the VBA project. In Excel, turn on \"Trust access to the VBA project object model\" in File > Options > Trust Center > Trust Center Settings > Macro Settings. If it is on, this may be an Excel started by a program (such as one started by the debugging of an earlier version of RAS): quit Excel and open the workbook again ({})",
                 e.description
             ))
         })?;
         if project.get("Protection", &[])?.int() == Some(PP_LOCKED) {
             return Err(SyncError::Failed(
-                "VBA プロジェクトがパスワードで保護されているため、同期できません".into(),
+                tr!(
+                    "VBA プロジェクトがパスワードで保護されているため、同期できません",
+                    "Cannot sync: the VBA project is protected with a password"
+                )
+                .into(),
             ));
         }
         // Rewriting code under a running or halted macro resets its state or crashes it (spec §14.6).
         if project.get("Mode", &[])?.int() != Some(VM_DESIGN) {
-            return Err(SyncError::Busy("マクロの実行中か、中断モードです".into()));
+            return Err(SyncError::Busy(
+                tr!(
+                    "マクロの実行中か、中断モードです",
+                    "a macro is running or in break mode"
+                )
+                .into(),
+            ));
         }
         let book = self.workbook.get("Name", &[])?.string();
         Ok(Project {
@@ -257,8 +291,9 @@ impl Book {
                 return Ok(component);
             }
         }
-        Err(SyncError::Failed(format!(
-            "シート「{name}」のモジュールが VBA プロジェクトに見つかりません"
+        Err(SyncError::Failed(trf!(
+            "シート「{name}」のモジュールが VBA プロジェクトに見つかりません",
+            "The module of sheet \"{name}\" is not in the VBA project"
         )))
     }
 
@@ -294,7 +329,10 @@ impl Book {
                 .position(|s| same(&s.code_name, wanted))
                 .or_else(|| sheets.iter().position(|s| same(&s.name, wanted)))
                 .ok_or_else(|| {
-                    SyncError::Failed(format!("ブックに「{wanted}」というシートがありません"))
+                    SyncError::Failed(trf!(
+                        "ブックに「{wanted}」というシートがありません",
+                        "The workbook has no sheet \"{wanted}\""
+                    ))
                 })
         };
         // The new sheet gets its names; when that fails, it goes again.
@@ -370,7 +408,9 @@ impl Book {
                         .map(|v| v.string())
                         .is_ok_and(|v| v == *tab)
                 }) {
-                    return Err(SyncError::Failed("シートを複製できませんでした".into()));
+                    return Err(SyncError::Failed(
+                        tr!("シートを複製できませんでした", "Could not copy the sheet").into(),
+                    ));
                 }
                 (report.name, report.code_name) =
                     finish(copy, name.as_deref(), code_name.as_deref())?;
@@ -380,7 +420,7 @@ impl Book {
                 let index = find(sheet)?;
                 self.delete_sheet(&objects[index].0)?;
                 if self.worksheet_objects()?.len() >= objects.len() {
-                    return Err(SyncError::Failed(format!("シート「{}」を削除できませんでした（表示されているシートがほかに無い場合、Excel は削除しません）", sheets[index].name)));
+                    return Err(SyncError::Failed(trf!("シート「{}」を削除できませんでした（表示されているシートがほかに無い場合、Excel は削除しません）", "Could not remove sheet \"{}\" (Excel does not remove the last visible sheet)", sheets[index].name)));
                 }
                 report.name = sheets[index].name.clone();
                 report.code_name = sheets[index].code_name.clone();
@@ -430,8 +470,9 @@ impl Book {
                 if e.is_busy() {
                     SyncError::from(e)
                 } else {
-                    SyncError::Failed(format!(
+                    SyncError::Failed(trf!(
                         "マクロ `{name}` を実行できませんでした: {}",
+                        "Could not run the macro `{name}`: {}",
                         e.description
                     ))
                 }
@@ -452,8 +493,9 @@ impl Book {
                 if e.is_busy() {
                     SyncError::from(e)
                 } else {
-                    SyncError::Failed(format!(
+                    SyncError::Failed(trf!(
                         "ユーザーフォーム `{name}` を表示できませんでした: {}",
+                        "Could not show the user form `{name}`: {}",
                         e.description
                     ))
                 }
@@ -478,8 +520,9 @@ fn excel_refused(e: ComError) -> SyncError {
     if e.is_busy() {
         SyncError::from(e)
     } else {
-        SyncError::Failed(format!(
+        SyncError::Failed(trf!(
             "Excel が操作を受け付けませんでした: {}",
+            "Excel did not accept the operation: {}",
             e.description
         ))
     }
@@ -622,8 +665,9 @@ impl Project {
                     if e.is_busy() {
                         SyncError::from(e)
                     } else {
-                        SyncError::Failed(format!(
+                        SyncError::Failed(trf!(
                             "ユーザーフォーム `{name}` を書き出せませんでした: {}",
+                            "Could not export the user form `{name}`: {}",
                             e.description
                         ))
                     }
@@ -634,8 +678,9 @@ impl Project {
             let frx = std::fs::read(&frx_path)
                 .map_err(|e| SyncError::Failed(format!("{}: {e}", frx_path.display())))?;
             ras_ovba::import_user_form(&from_ansi(&text), &frx, codepage).map_err(|e| {
-                SyncError::Failed(format!(
-                    "ユーザーフォーム `{name}` を読み取れませんでした: {e}"
+                SyncError::Failed(trf!(
+                    "ユーザーフォーム `{name}` を読み取れませんでした: {e}",
+                    "Could not read the user form `{name}`: {e}"
                 ))
             })
         })();
@@ -700,8 +745,9 @@ impl VbProject for Project {
         )?;
         if let Err(e) = component.put("Name", Arg::Str(name)) {
             let _ = self.components.call("Remove", &[Arg::Obj(&component)]);
-            return Err(SyncError::Failed(format!(
+            return Err(SyncError::Failed(trf!(
                 "モジュール `{name}` を作成できませんでした: {}",
+                "Could not create the module `{name}`: {}",
                 e.description
             )));
         }
@@ -726,8 +772,9 @@ impl VbProject for Project {
         if actual != name {
             // A component of that name was still there, so the VBE numbered the new one.
             let _ = self.components.call("Remove", &[Arg::Obj(&component)]);
-            return Err(SyncError::Failed(format!(
-                "クラス `{name}` を取り込めませんでした（`{actual}` という名前になりました）"
+            return Err(SyncError::Failed(trf!(
+                "クラス `{name}` を取り込めませんでした（`{actual}` という名前になりました）",
+                "Could not import the class `{name}` (it was named `{actual}`)"
             )));
         }
         Ok(())
@@ -753,8 +800,9 @@ impl VbProject for Project {
             if e.is_busy() {
                 SyncError::from(e)
             } else {
-                SyncError::Failed(format!(
+                SyncError::Failed(trf!(
                     "ユーザーフォーム `{name}` を取り込めませんでした: {}",
+                    "Could not import the user form `{name}`: {}",
                     e.description
                 ))
             }
@@ -764,7 +812,7 @@ impl VbProject for Project {
         if actual != name || !is_form {
             // A component of that name was still there (the VBE numbered the new one), or the files were not taken as a form.
             let _ = self.components.call("Remove", &[Arg::Obj(&component)]);
-            return Err(SyncError::Failed(format!("ユーザーフォーム `{name}` を取り込めませんでした（`{actual}` という{}になりました）", if is_form { "名前" } else { "フォームではないモジュール" })));
+            return Err(SyncError::Failed(trf!("ユーザーフォーム `{name}` を取り込めませんでした（`{actual}` という{}になりました）", "Could not import the user form `{name}` (it became {} `{actual}`)", if is_form { tr!("名前", "the form named") } else { tr!("フォームではないモジュール", "a module that is not a form,") })));
         }
         Ok(())
     }
@@ -813,8 +861,9 @@ impl VbProject for Project {
                     if e.is_busy() {
                         SyncError::from(e)
                     } else {
-                        SyncError::Failed(format!(
+                        SyncError::Failed(trf!(
                             "読み込まれているユーザーフォームを閉じられませんでした: {}",
+                            "Could not close the loaded user forms: {}",
                             e.description
                         ))
                     }
@@ -824,8 +873,9 @@ impl VbProject for Project {
         let _ = self.components.call("Remove", &[Arg::Obj(&module)]);
         match result? {
             0 => Ok(()),
-            _ => Err(SyncError::Failed(format!(
+            _ => Err(SyncError::Failed(trf!(
                 "ユーザーフォーム {} が読み込まれたままで閉じられないため、更新できません（QueryClose で閉じるのを取り消していないか確認してください。フォームを閉じると同期します）",
+                "Cannot update the user forms {}: they are loaded and cannot be closed (check that QueryClose does not cancel the close; the sync happens once the forms are closed)",
                 names.join(", ")
             ))),
         }
@@ -838,8 +888,9 @@ impl VbProject for Project {
                 if e.is_busy() {
                     SyncError::from(e)
                 } else {
-                    SyncError::Failed(format!(
+                    SyncError::Failed(trf!(
                         "`{name}` の名前を変更できませんでした: {}",
+                        "Could not rename `{name}`: {}",
                         e.description
                     ))
                 }

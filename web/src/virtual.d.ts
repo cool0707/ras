@@ -1,5 +1,7 @@
 declare module "virtual:samples" {
-    const samples: { id: string; title: string; files: { path: string; text: string }[] }[];
+    type Files = { path: string; text: string }[];
+    /** `title` / `files`: the Japanese sample; `en`: the English one (scripts/build.mjs). */
+    const samples: { id: string; title: string; files: Files; en: { title: string; files: Files } }[];
     export default samples;
 }
 

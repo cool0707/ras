@@ -4,19 +4,40 @@
  * `catch (e)` で受け取るエラー情報。
  *
  * `throw new Error("...")` で作成し、`throw e;` で再送出できる。
+ * @en Error information received by `catch (e)`.
+ *
+ * Create one with `throw new Error("...")` and rethrow it with `throw e;`.
  */
 interface RAS_Error {
-    /** エラー番号（VBA の `Err.Number`）。 */
+    /**
+     * エラー番号（VBA の `Err.Number`）。
+     * @en Error number (VBA's `Err.Number`).
+     */
     code: int;
-    /** エラーの説明（VBA の `Err.Description`）。 */
+    /**
+     * エラーの説明（VBA の `Err.Description`）。
+     * @en Description of the error (VBA's `Err.Description`).
+     */
     description: string;
-    /** `description` と同じ。 */
+    /**
+     * `description` と同じ。
+     * @en Same as `description`.
+     */
     readonly message: string;
-    /** エラーの発生元（VBA の `Err.Source`）。 */
+    /**
+     * エラーの発生元（VBA の `Err.Source`）。
+     * @en Source of the error (VBA's `Err.Source`).
+     */
     source: string;
-    /** エラーが発生した RAS ソースファイル。 */
+    /**
+     * エラーが発生した RAS ソースファイル。
+     * @en The RAS source file where the error occurred.
+     */
     rasFile: string;
-    /** エラーが発生した RAS ソースの行番号（行番号付与が無効な場合は 0）。 */
+    /**
+     * エラーが発生した RAS ソースの行番号（行番号付与が無効な場合は 0）。
+     * @en Line number in the RAS source where the error occurred (0 when line numbering is off).
+     */
     rasLine: int;
 }
 
@@ -24,8 +45,14 @@ interface RAS_Error {
  * `on` / `addEventListener` で付けたイベントハンドラ。
  *
  * `off()` で外す。フォームのコードビハインドで付けたものは、フォームが閉じると自動で外れる。
+ * @en An event handler attached with `on` / `addEventListener`.
+ *
+ * Remove it with `off()`. Handlers attached in a form's code-behind are removed automatically when the form closes.
  */
 interface RAS_Listener {
-    /** イベントハンドラを外す。外したあとは呼ばれない（何度呼んでもよい）。 */
+    /**
+     * イベントハンドラを外す。外したあとは呼ばれない（何度呼んでもよい）。
+     * @en Removes the event handler. It is not called afterwards (calling this more than once is fine).
+     */
     off(): void;
 }

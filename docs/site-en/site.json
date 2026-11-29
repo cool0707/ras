@@ -1,0 +1,14 @@
+{
+  "sections": {
+    "はじめに": "Getting started",
+    "言語とプロジェクト": "Language and projects",
+    "Excel との連携": "Working with Excel",
+    "ユーザーフォーム": "User forms",
+    "実行・テスト・デバッグ": "Run, test and debug",
+    "ブックのツール": "Workbook tools",
+    "VS Code と CLI": "VS Code and the CLI",
+    "同梱のライブラリ": "Bundled libraries",
+    "型定義（Excel・VBA）": "Type definitions (Excel, VBA)",
+    "プロジェクトについて": "About the project"
+  }
+}
