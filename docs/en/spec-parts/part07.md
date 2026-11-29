@@ -526,3 +526,262 @@ frmUpload.pbUpload.value = 0;
       Set pbUpload = New ProgressBar
       pbUpload.RAS_Attach Me, "pbUpload"
       …
+  ```
+
+* **Accent color:** If `barColor` is omitted, the workbook is written with the system color `highlight` (the Windows default highlight color; `#0078D7` on Windows 10 / 11), and when the form is loaded it is changed to the accent color in the Windows settings (the registry value `HKCU\Software\Microsoft\Windows\DWM\AccentColor`). In environments where it cannot be read, it stays `highlight`. The designer draws it with the CSS system color `AccentColor` (`#0078D7` in browsers that do not support it).
+* **Debug runs:** The form panel (§14.10.7) draws it as the same four labels as when writing, and operates it with the same class. The accent color is not read (it is drawn with `highlight`).
+* **Designer:** `ProgressBar` is in the "Standard" section of the toolbox. It is drawn on the canvas with the same layout as when written, can be moved and resized like other controls, and the properties in the table above can be edited in the property grid.
+
+#### 14.11.14 File and folder picker (`FilePicker`) (added in v0.9)
+
+A pair of a text box for entering a path and a button attached to its right. Pressing the button shows `Application.FileDialog` and puts the chosen path in the box. You can also type or paste directly into the box. The dialog's properties have the same names and values as `FileDialog`, and can be written in the design or in code.
+
+```
+[C:\Users\me\Documents\report.xlsx            ][...]
+```
+
+```json
+{ "id": "fp", "name": "fpBook", "type": "FilePicker", "left": 12, "top": 12, "width": 240,
+  "title": "Select a workbook", "filters": [{ "description": "Excel workbooks", "extensions": "*.xlsx; *.xlsm" }] }
+```
+
+```typescript
+// forms/frmImport.ras
+@on("fpBook.Change")                       // box event (typing, pasting, or choosing with the button)
+function changed() {
+    this.btnOK.enabled = this.fpBook.path != "";
+}
+
+@on("btnOK.Click")
+function ok() {
+    this.close(this.fpBook.path);           // the (first) path in the box
+}
+
+// Show the dialog from code: an array of the chosen paths. Cancel gives an empty array
+export function chooseFolder(): string[] {
+    this.fpBook.dialogType = 4;             // msoFileDialogFolderPicker
+    return this.fpBook.browse();
+}
+```
+
+* **Design properties:** The common properties (`left` / `top` / `width` / `height` / `tabIndex` / `enabled` / `visible` / `tag` / `controlTipText`) and the following. The default size is 200×18 points. When the height is too small for the font, it is `UFV022` (warning), as with `TextBox`.
+
+  | Property | Meaning | If omitted |
+  |---|---|---|
+  | `text` | The path in the box | `""` |
+  | `dialogType` | The kind of dialog (`msoFileDialogType`; 1: Open, 2: SaveAs, 3: FilePicker, 4: FolderPicker) | 3 |
+  | `title` / `buttonName` | The dialog's title and the text of its confirm button | The dialog default |
+  | `allowMultiSelect` | Allows choosing multiple files (`dialogType` 1 and 3) | `false` |
+  | `initialFileName` | The location where the dialog opens when the box is empty | `""` |
+  | `initialView` | The dialog's view style (`msoFileDialogView`; 0 is the dialog default) | 0 |
+  | `filters` | File types: `[{ "description": "Excel workbooks", "extensions": "*.xlsx; *.xlsm" }]` (`dialogType` 1 and 3) | The dialog default |
+  | `filterIndex` | The file type selected first (from 1) | 1 |
+  | `buttonCaption` / `buttonWidth` | The button's text and width (points) | `...` / 24 |
+  | `locked` | Prevents editing the box directly (it can still be chosen with the button) | `false` |
+  | `foreColor` / `backColor` / `font` | The box's colors and font (`font` is also used for the button) | The `TextBox` default |
+
+  The validation result code is `UFV025` (`dialogType` is not 1 to 4, the shape of `filters` is wrong or it is written for `dialogType` 2 or 4, `filterIndex` is outside the range of `filters`, `allowMultiSelect` is written for `dialogType` 2 or 4, `buttonWidth` is 0 or less, or one of the part names below is the same as another control).
+
+* **Writing:** `ras pack` / `ras sync` write it as a text box `<name>_Text` (whose width is the total minus the button's width) and a button `<name>_Button` touching its right edge (with `TakeFocusOnClick` set to `False`, so focus stays in the box when it is pressed). The dialog settings are held in the button's `Tag` (`RAS.FilePicker|type=3|multi=0|title=…|filters=Excel workbooks,*.xlsx%3B *.xlsm`; `% | = ; ,` in values are written as `%25` and so on). Controls with the part names cannot be placed on the form (`UFV025`). `ras form pull` turns these two back into a `FilePicker` when importing.
+
+* **Operating it from code:** `this.<name>` in the form (`frmImport.<name>` from other modules) is an object of the bundled class `FilePicker` (`crates/ras-compiler/stdlib/filepicker.ras`).
+
+  | Member | Meaning |
+  |---|---|
+  | `browse()` | Shows the dialog, puts the chosen paths in the box, and returns them as a `string[]`. On cancel, it leaves the box unchanged and returns an empty array (`length` is 0). If the box has a path, the dialog opens at that location (for FolderPicker, with a trailing `\` added so it opens inside that folder) |
+  | `paths` | The array of paths in the box (read-only). Split by `;` and line breaks, with surrounding whitespace and the `"` at both ends (added by Explorer's "Copy as path") removed. An empty box gives an empty array |
+  | `path` | The first path in the box (`""` if none). Assigning sets the box to that path |
+  | `text` | The string in the box itself. Multiple paths are separated by `; ` |
+  | `dialogType` / `title` / `buttonName` / `allowMultiSelect` / `initialFileName` / `initialView` / `filterIndex` | Dialog settings (the properties of the same name on `FileDialog`). They start from the design values |
+  | `addFilter(description, extensions)` / `clearFilters()` | Adds a file type / removes all of them |
+  | `buttonCaption` / `buttonWidth` / `locked` / `visible` / `enabled` / `left` / `top` / `width` / `height` / `tag` / `controlTipText` / `setFocus()` | Same as a control (`tag` is the box's `Tag`) |
+
+  * When focus leaves the box after a path is pasted (`Exit`), the text is tidied by the same rules as `paths` and rewritten separated by `; ` (`"C:\a b\x.xlsx"` becomes `C:\a b\x.xlsx`).
+  * `;` can be used in Windows file names, but in the box it is treated as a separator.
+  * From VBA, the return value of `browse()` is `String()`, and on cancel it is an array with no elements (unallocated) (calling `UBound` in hand-written VBA gives error 9). From hand-written VBA, check `fpBook.Path` (on cancel it stays as it was before choosing), or wrap `UBound` after `Browse` in error handling.
+
+* **Events:** `@on("<name>.<event>")` receives events of the box (`TextBox`) (`Change`, `Exit`, `KeyDown`, and so on; the generated event procedure is `fpBook_Text_Change`). The button's `Click` and the box's `Exit` are passed to the class from event procedures the compiler generates, before the form code's handlers (`fpBook_Button_Click` → `fpBook.RAS_Click`). `Change` also occurs when a path is chosen with the button or assigned to `path` and so on.
+* **Generated VBA:** As with the progress bar (§14.11.13), `Public fpBook As FilePicker` is declared in the form's code module and connected to the parts in `UserForm_Initialize`. The class module `FilePicker` and the standard module `RAS_FilePicker` are output only when a picker is placed.
+* **Debug runs:** The form panel (§14.10.7) draws it as the same box and button as when writing, and operates it with the same class. In runs without Excel, `Show` of `Application.FileDialog` responds the same as `getOpenFilename` (`getSaveAsFilename` for SaveAs) (`ras run --open-file`, `mockGetOpenFilename` in tests; multiple paths as an array, cancel as `false`). With no response, `FileDialog` gives an error saying Excel is required.
+* **Designer:** `FilePicker` is in the "Standard" section of the toolbox. It can be moved and resized like other controls. `filters` cannot be edited in the property grid (write it in JSON).
+
+#### 14.11.15 Dialogs built in code (`dialog`) (added in v0.9)
+
+Dialogs that only let the user pick a button, dialogs with several input fields plus OK / Cancel, and progress bars showing how far a process has come are built from code alone, without creating a form design (`forms/`). The library is the bundled module `dialog` written in RAS (`crates/ras-compiler/stdlib/dialog.ras`).
+
+```typescript
+import { Dialog, choose, Progress } from "dialog";
+import * as z from "validation";
+
+// A dialog with arbitrary buttons: the number of the button pressed (from 0). × and Esc give -1
+export function confirmSave() {
+    switch (choose("Save changes?", ["Commit changes", "Commit as new name", "Cancel"], title: "Save", cancel: 2)) {
+        case 0: save(); break;
+        case 1: saveAs(); break;
+        default: return;                                  // cancel or ×
+    }
+}
+
+// A dialog with input fields (the default buttons are OK and Cancel)
+export function exportSheet() {
+    const d = new Dialog("Export", "Choose the output settings");
+    const kind = d.select("Format", ["CSV", "TSV", "Fixed length"]);
+    const file = d.file("Output file", dialogType: 2).addFilter("CSV", "*.csv").required("Please choose an output file");
+    const head = d.checkbox("Include headings", true);
+    const eol = d.radio("Line ending", ["CRLF", "LF"]);
+    const sheets = d.list("Sheets", worksheets.map(s => s.name), multi: true);
+    const memo = d.text("Memo", "", multiline: true).rule(z.string().max(200));
+    d.onChange((f) => { eol.enabled = kind.index != 2; });   // change items while shown
+    if (d.show() != 0) return;                               // 0: OK
+    writeFile(file.text, kind.index, head.checked, eol.text, sheets.selected, memo.text);
+}
+
+// A modeless progress bar (shown as soon as it is created; the cancel button or × sets cancelled)
+export function rebuild() {
+    const last = Sheet1.cells(Sheet1.rows.count, 1).end(xlUp).row;
+    const p = new Progress("Calculating", max: last);
+    for (let r = 1; r <= last; r++) {
+        if (p.cancelled) break;
+        p.value = r;
+        p.message = `Row ${r} / ${last}`;
+        work(r);
+    }
+    p.close();
+}
+```
+
+* **How it works:** `import`ing the module `dialog` adds to the project an empty form with no controls, `RAS_Dialog` (a bundled design and code-behind), and `ras pack` / `ras sync` write it to the workbook together with the other forms. Each time one is shown, `Dialog` / `Progress` creates an instance with `new RAS_Dialog()`, lays out controls with `controls.add`, and connects events with `on` (§12.2.3). It is unloaded when closed. `RAS_Dialog` does not appear in `forms/`, and `ras form pull` (with no name given) does not extract it either. A form with the same name cannot be placed in the project (if you do, that one is used and the dialogs do not work).
+* **`choose(message, buttons, title?, cancel = -1, enter = 0)`:** Places `buttons` right-aligned under `message` and returns the number of the button pressed. `cancel` is the button pressed by Esc (the return value is then -1), and `enter` is the button pressed by Enter (MSForms `Cancel` / `Default`). If the title is omitted, it is `Microsoft Excel`.
+* **`new Dialog(title?, message?)`:** Items are laid out in a single column from the top, in the order the item-adding methods are called (the heading goes above the field). `message` is the description above the items.
+
+  | Method | Item | Value |
+  |---|---|---|
+  | `text(label, value?, multiline = false, rows = 4)` | Text box (Enter inserts a line break if multiline) | `text` |
+  | `password(label, value?)` | A text box that hides input with `*` | `text` |
+  | `select(label, items, index = 0)` | A drop-down list (no typing) | `index`, `text` |
+  | `combo(label, items, value?)` | A combo box that also allows typing | `text`, `index` |
+  | `list(label, items, multi = false, rows = 5)` | A list box. With `multi`, a check box per item (scrolls if there are more than the visible rows) | `index`, `text`, `selected` (`string[]`), `isPicked(i)` / `pick(i, on)` |
+  | `radio(label, items, index = 0)` | Option buttons | `index`, `text` |
+  | `checkbox(caption, checked = false)` | A check box | `checked` |
+  | `file(label, path?, dialogType = 3, title?)` / `folder(label, path?, title?)` | A file or folder picker (the `FilePicker` of §14.11.14; `dialogType` is the kind of `Application.FileDialog`) | `text` (the path) |
+  | `label(text)` | Text only | `text` |
+
+  * Every method returns an item (`DialogField`). Values can be set before `show()`, and can still be read after `show()` returns (after it closes). Calling `show()` on the same `Dialog` again starts from the values at the previous close.
+  * Other members of `DialogField`: `enabled`, `rule(schema)` (a `validation` schema; §14.11.12), `required(message?)` (`z.string().required(message)`; for `checkbox`, it makes checking mandatory), `addFilter(description, extensions)` (`file`), `hint(text)` (a tooltip), `error` (the error being shown), and `control` (the control being displayed; `null` if closed).
+  * `buttons(captions, cancel = -1, enter = 0)` replaces the buttons (the default is OK and Cancel, with Cancel on Esc). `width` (the inner width; default 300 points), `title`, and `message` can also be changed before showing.
+  * **`show()`:** Shows it modally and returns the number of the button pressed. × and Esc (the `cancel` button) give -1. Any other button validates all items that have rules; if there are errors, they are shown below the field (in the row reserved for items with rules), focus moves to the field of the first error, and the dialog does not close. An item that has been validated once is re-validated on every later change. `ok()` is `show() == 0`.
+  * **`onChange((f) => …)`:** Called whenever an item's value changes (`f` is the changed item). Reading and writing item values and `enabled` in the handler is reflected in the controls being shown. **`onSubmit((d) => …)`:** Called after rule validation for any button other than cancel; if it returns `false`, the dialog does not close. **`close(result = -1)`:** Closes from within a handler.
+* **`new Progress(caption?, max = 100, title?, cancelable = true, width = 300)`:** Shows modelessly and returns immediately. It lays out a bar (the `ProgressBar` of §14.11.13; colors and so on can be changed through `progressBar`), one line below it (`message`), and, if `cancelable`, a "Cancel" button.
+  * `value`, `min`, `max`, `caption`, `message`, `step(by = 1)`, `cancelled` (the cancel button or × was pressed; when pressed, it shows "Cancelling…" and is disabled), and `close()` (may be called any number of times; after closing, `value` still returns the last value).
+  * × sets `cancelled` to `true` without closing the form (closing is done by `close()`). When the value is changed and when `cancelled` is read, if at least 0.1 seconds have passed since the last redraw (immediately when `max` is reached), it redraws with `Repaint` and `DoEvents` and accepts button operations.
+* **Generated VBA:** The standard module `RAS_Dialogs`; the class modules `Dialog`, `DialogField`, `Progress`, and `RAS_DialogHost`; the parts used (`ProgressBar`, `FilePicker`, `ValidationSchema`, and so on); the `on` classes (`RAS_On_CommandButton_Click` and so on); and the form `RAS_Dialog`. Only the handling of `×` is done by the code of `RAS_Dialog` (`UserForm_QueryClose`).
+* **Debug runs:** They are shown in the form panel (§14.10.7) and can be operated. A modeless form draws changes each time `DoEvents` is called while it is shown, and accepts panel operations on the spot (it does not wait). In tests and `ras run` without Excel, showing is error 429, as with other forms.
+* **Limitations:** Layout is a single column only, and item sizes are estimated from the number of characters (MS UI Gothic 9pt). Items can be added or removed only before showing. A multi-select list is a series of check boxes, not a list box (because RAS cannot assign to `ListBox.Selected(i)`).
+
+#### 14.11.16 Anchors (`anchor`)
+
+Specifies the edges at which a control keeps its distance when the parent (form, `Frame`, `MultiPage`) is resized, with the same idea as the Windows Forms `Anchor`. MSForms has no such property, so the generated code moves the controls in `UserForm_Resize`.
+
+```json
+{ "id": "ok", "name": "btnOK", "type": "CommandButton", "left": 150, "top": 140, "anchor": "bottom,right" },
+{ "id": "note", "name": "txtNote", "type": "TextBox", "left": 8, "top": 8, "width": 220, "height": 120, "anchor": "top,bottom,left,right" }
+```
+
+* **Values:** A string of `top`, `bottom`, `left`, and `right` separated by commas (or spaces or `|`; case-insensitive; the same edge cannot be written twice), or `none`, which anchors to no edge. If omitted, it is `top,left` (does not move). The designer writes lowercase values in the order `top,bottom,left,right`, and setting `top,left` removes `anchor`. Any other value is an error (`UFV026`). It cannot be written on `Page` (whose size is determined by `MultiPage`) or `ProgressBar` (`UFV005`).
+* **How it moves:** When the parent's inner width changes by `dw` and its height by `dh`: horizontally, if both `left` and `right` are set, the width grows by `dw` (never below 0); with only `right`, it moves `dw` to the right; with neither, it moves `dw / 2` (staying centered); with only `left`, it does not move. Vertically, the same applies with `top` and `bottom`. A `Frame` or `MultiPage` whose width (height) grows or shrinks passes the same amount to the controls inside it (for `MultiPage`, the controls of its pages). For `FilePicker` (§14.11.14), when both left and right are set, the text box grows and the button moves right.
+* **Generated VBA:** If any control has an anchor, `RAS_FormResize` is generated in the managed area and called from `UserForm_Resize` (if the code-behind has a `UserForm_Resize`, one line `RAS_FormResize '--- RAS ---` is inserted at its start; if not, a `UserForm_Resize` that only calls it is also generated). It changes the `Left`, `Top`, `Width`, and `Height` of controls by the difference in the inner size (`InsideWidth` / `InsideHeight`) from last time. It does not move anything before and after `RAS_FormInit` (§14.11.5) adjusts the form size to the display scaling (§14.11.10) (`RAS_FormResize 1` / `RAS_FormResize 2`). It acts when `Width` / `Height` is changed in code and when the user resizes a form that is `resizable` (§14.11.17).
+  ```vb
+  Private Sub RAS_FormResize(Optional ByVal mode As Long)
+      Static w As Single, h As Single, ready As Boolean
+      Dim dw As Single, dh As Single
+      If mode = 1 Then ready = False: Exit Sub
+      If mode = 2 Then w = Me.InsideWidth: h = Me.InsideHeight: ready = True: Exit Sub
+      If Not ready Then Exit Sub
+      dw = Me.InsideWidth - w: dh = Me.InsideHeight - h
+      If dw = 0 And dh = 0 Then Exit Sub
+      w = Me.InsideWidth: h = Me.InsideHeight
+      With Me.btnOK
+          .Left = .Left + dw
+          .Top = .Top + dh
+      End With
+      With Me.txtNote
+          If .Width + dw > 0 Then .Width = .Width + dw Else .Width = 0
+          If .Height + dh > 0 Then .Height = .Height + dh Else .Height = 0
+      End With
+  End Sub
+  ```
+* `RAS_FormResize` becomes a name that cannot be used in the code-behind. The designer storage has no anchors, so `ras form pull` carries over the `anchor` from the existing `.form.json` to controls of the same name.
+* **Debug runs:** When the form's `width` / `height` is changed, controls are moved by the same rules, and then the `UserForm.Resize` handler is called.
+* **Designer:** In the property grid's Anchor (Layout), click the bars of the cross-shaped diagram, as in Visual Studio, to choose edges. When the size of the form, a `Frame`, or a `MultiPage` is changed (including the preview while dragging), controls move by the same rules. The form cannot be made smaller than the size at which a control anchored to fixed edges would stick out or a control that stretches and shrinks would fall below 1pt.
+
+#### 14.11.17 Resizing forms (`resizable`, minimum / maximum size)
+
+Lets the user resize the form by dragging its border, and sets the range of the inner size. They correspond to `FormBorderStyle.Sizable`, `MinimumSize`, and `MaximumSize` of Windows Forms. MSForms has none of these, so they are not written to the designer storage; the generated code handles them. Combined with anchors (§14.11.16), controls follow the user's resizing.
+
+```json
+"form": {
+  "name": "frmNote", "width": 240, "height": 180,
+  "resizable": true, "minimumWidth": 200, "minimumHeight": 150, "maximumWidth": 480
+}
+```
+
+* **Values:** `resizable` is a boolean (default `false`). `minimumWidth`, `minimumHeight`, `maximumWidth`, and `maximumHeight` are in points of the inner size (`InsideWidth` / `InsideHeight`), like `width` / `height`, and 0 or greater (`UFV016`). 0 or omitted means no limit. It is an error when the minimum is greater than the maximum, or when `width` / `height` (240 / 180 if omitted) is outside the range (`UFV027`).
+* **Resizing:** For a `resizable` form, `RAS_FormInit` (§14.11.5) calls the runtime's `RAS_FormSizable Me`, which adds a resizing border (`WS_THICKFRAME`) to the window through the Windows API, and then adjusts the inner size (§14.11.10). The runtime (`RAS_Runtime`) includes `RAS_FormSizable` and its `Declare`s (`IUnknown_GetWindow` in `shlwapi`; `GetWindowLongW`, `SetWindowLongW`, and `SetWindowPos` in `user32`) only when the project has a `resizable` form. In environments where the Windows API is unavailable (Excel for Mac), it does nothing.
+  ```vb
+  Private Sub RAS_FormInit()
+      RAS_FormSizable Me
+      If Abs(Me.InsideWidth - 240) >= 1 Then Me.Width = Me.Width + 240 - Me.InsideWidth
+      If Abs(Me.InsideHeight - 180) >= 1 Then Me.Height = Me.Height + 180 - Me.InsideHeight
+  End Sub
+  ```
+* **Minimum and maximum:** If any is specified, `RAS_FormResize` (§14.11.16) is generated and called from `UserForm_Resize`; it returns an out-of-range size to the nearer end of the range and then moves the anchored controls. It acts both on the user's resizing and when `Width` / `Height` is changed in code (even if the form is not `resizable`). `UserForm_Resize` does nothing while it is restoring the size (`busy`). Windows are in pixels, so differences under 1pt are not restored. While dragging, an out-of-range size may be shown for a moment (because window messages are not intercepted (subclassed)).
+  ```vb
+  Private Sub RAS_FormResize(Optional ByVal mode As Long)
+      Static w As Single, h As Single, ready As Boolean, busy As Boolean
+      Dim dw As Single, dh As Single
+      If mode = 1 Then ready = False: Exit Sub
+      If mode = 2 Then w = Me.InsideWidth: h = Me.InsideHeight: ready = True: Exit Sub
+      If Not ready Then Exit Sub
+      If busy Then Exit Sub
+      busy = True
+      If 200 - Me.InsideWidth >= 1 Then Me.Width = Me.Width + 200 - Me.InsideWidth
+      If Me.InsideWidth - 480 >= 1 Then Me.Width = Me.Width + 480 - Me.InsideWidth
+      If 150 - Me.InsideHeight >= 1 Then Me.Height = Me.Height + 150 - Me.InsideHeight
+      busy = False
+      dw = Me.InsideWidth - w: dh = Me.InsideHeight - h
+      If dw = 0 And dh = 0 Then Exit Sub
+      w = Me.InsideWidth: h = Me.InsideHeight
+  End Sub
+  ```
+* `ras form pull` carries over `resizable` and the minimum and maximum from the existing `.form.json`.
+* **Debug runs:** A `resizable` form can be resized by dragging the panel's right edge, bottom edge, or bottom-right corner. Including when `width` / `height` is changed in code, the size is brought within the range, then the anchored controls are moved and the `UserForm.Resize` handler is called.
+* **Designer:** Resizable, MinimumWidth, MinimumHeight, MaximumWidth, and MaximumHeight in the property grid's Layout. The form's size stays within the range whether changed by dragging or by entering Width / Height, and setting a minimum or maximum that puts the form out of range also changes the form size to it (the same as Visual Studio).
+
+#### 14.11.18 Placeholder (`placeholder`)
+
+While a `TextBox` is empty and does not have focus, a gray hint is shown over the box (equivalent to HTML's `placeholder`). MSForms has none, so when writing, a label overlaid on the box is added, and the generated code switches it between shown and hidden.
+
+```json
+{ "id": "name", "name": "txtName", "type": "TextBox", "left": 12, "top": 12, "width": 160, "height": 18, "placeholder": "Enter a name" }
+```
+
+* **Values:** A string. An empty string or omission means no placeholder. It can be written only on `TextBox`.
+* **Writing:** A label `<name>_Placeholder` is added immediately behind the box (in front in z-order). The label is overlaid inside the box (3pt from the edge), with a transparent background, the text color `grayText`, the same font and `textAlign` as the box, `wordWrap` equal to the box's `multiLine`, `mousePointer` 3 (`fmMousePointerIBeam`), and `Tag` `RAS.Placeholder`. If the box has `text` / `value`, it is written hidden. This name cannot be given to other controls (`UFV028`). `ras form pull` turns a label whose `Tag` is `RAS.Placeholder` back into the `placeholder` of the same-named box with the same parent.
+* **Generated VBA:** `RAS_Placeholder` (show / hide) and `RAS_PlaceholderClick` are generated in the managed area and called from the following event procedures. If the code-behind has the same event procedure, a `… '--- RAS ---` line is inserted at its start (if not, one that only makes the call is generated).
+  * `MouseUp` of the label: hides the label and calls `SetFocus` on the box (does nothing if the box is disabled).
+  * `Enter` of the box: hides it. `Exit`: shows it if the box is empty. `Change`: shows it when the box is empty and has no focus (when `text` is changed in code).
+  * `Enter` / `Exit` of a `Frame` / `MultiPage` containing the box: MSForms does not raise `Enter` / `Exit` of the controls inside when focus enters or leaves a `Frame` / `MultiPage`, so the display is decided again then.
+  * `UserForm_Activate`: hides the one for the box that has focus at the time of display.
+  ```vb
+  Private Sub txtName_Enter()
+      RAS_Placeholder Me.txtName, Me.txtName_Placeholder, 1
+  End Sub
+
+  Private Sub txtName_Placeholder_MouseUp(ByVal Button As Integer, ByVal Shift As Integer, ByVal X As Single, ByVal Y As Single)
+      RAS_PlaceholderClick Me.txtName, Me.txtName_Placeholder
+  End Sub
+  ```
+  The label is aligned with the box's position when shown, and with anchors (§14.11.16) it moves together with the box. When the box's `Visible` is changed in code, it is brought into line the next time the display is decided again (`Change`, focus in and out).
+* **Debug runs:** The label is not created; the panel overlays the same hint on the box (an I-beam pointer, and releasing the button focuses the box).
+* **Designer:** Placeholder in the property grid's Appearance. For an empty box, the canvas also shows the hint in gray.
+
