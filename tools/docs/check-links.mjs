@@ -5,8 +5,10 @@
 //   - a relative link must name a file of the repository, and its `#anchor` a heading of the
 //     Markdown file (GitHub's heading ids);
 //   - a link to the published site (https://cool0707.github.io/ras/…) must name a page of the
-//     built site, and its `#anchor` an id of that page.
-// (The pages of docs/site are checked by build.mjs, as the site shows them.)
+//     built site, and its `#anchor` an id of that page; a link to the English site
+//     (https://cool0707.github.io/ras/en/…) a page of the English site (_site/en/).
+// The English Markdown (README.en.md, docs/en/, any other *.en.md) is checked like the rest.
+// (The relative links of docs/site and docs/site-en are checked by build.mjs, as the site shows them.)
 //
 //   node check-links.mjs [--site dir]
 
@@ -84,7 +86,7 @@ function checkSiteUrl(where, url) {
   const [p, hash] = url.slice(SITE_URL.length).split("#");
   if (p.startsWith("playground/")) return;
   let file = path.join(SITE_DIR, decodeURI(p) || "index.html");
-  if (p.endsWith("/")) file = path.join(file, "index.html");
+  if (p.endsWith("/") || (fs.existsSync(file) && fs.statSync(file).isDirectory())) file = path.join(file, "index.html");
   else if (!path.extname(file)) file += ".html";
   if (!fs.existsSync(file)) return problem(where, `サイトにページがない: ${url}`);
   if (!hash) return;
@@ -99,7 +101,7 @@ let count = 0;
 for (const file of files) {
   const raw = fs.readFileSync(file, "utf8");
   const text = withoutCode(raw);
-  const inSite = rel(file).startsWith("docs/site/");
+  const inSite = /^docs\/site(-en)?\//.test(rel(file));
 
   // Bare URLs (autolinks) that take in the text after them.
   const bare = text.replace(/\]\([^)\s]*\)|<https?:[^>\s]*>|="[^"]*"|='[^']*'/g, (m) => " ".repeat(m.length));
