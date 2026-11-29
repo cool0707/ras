@@ -1,6 +1,7 @@
 // Name and ID allocation for pasted controls (xlflow's clipboard.ts pasteOperation).
 // Ported from xlflow (https://github.com/harumiWeb/xlflow), MIT License, Copyright (c) 2026 harumiWeb.
 
+import { t } from "./i18n";
 import { randomUUID } from "node:crypto";
 import { EditError } from "./engine";
 import type { DesignerDocument } from "./protocol";
@@ -14,7 +15,7 @@ export function pasteAllocations(content: { controls: readonly { id: string; typ
 		const prefix =
 			controlMetadata.find((m) => m.type.toLowerCase() === control.type.toLowerCase())?.type ??
 			(control.type.toLowerCase() === "page" ? "Page" : undefined);
-		if (!prefix) throw new EditError("unsupportedCopy", "カスタム コントロールはコピーできません。");
+		if (!prefix) throw new EditError("unsupportedCopy", t("カスタム コントロールはコピーできません。", "Custom controls cannot be copied"));
 		let suffix = 1;
 		while (names.has(`${prefix}${suffix}`.toLowerCase())) suffix++;
 		const name = `${prefix}${suffix}`;

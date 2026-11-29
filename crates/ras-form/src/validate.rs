@@ -32,7 +32,7 @@ pub struct Issue {
     pub code: String,
     /// Error or warning.
     pub severity: Severity,
-    /// Message in Japanese.
+    /// Message in the display language (`ras_i18n`).
     pub message: String,
     /// JSON path of the offending field (`controls[2].caption`), empty for
     /// the document.
@@ -114,12 +114,15 @@ fn validate_object(root: &Map<String, Value>, props: &Props, path: &str) -> Vec<
         let field = join(path, key);
         let Some(prop) = lookup(props, key) else {
             if path == "form" && key.eq_ignore_ascii_case("build") {
-                issues.push(error("UFV001", "form.build は廃止されました。form.caption / form.width / form.height を使ってください。".into(), &field));
+                issues.push(error("UFV001", ras_i18n::tr!("form.build は廃止されました。form.caption / form.width / form.height を使ってください。", "form.build is no longer supported. Use form.caption / form.width / form.height.").into(), &field));
                 continue;
             }
             issues.push(error(
                 "UFV001",
-                format!("{field} は UserForm の仕様にないフィールドです。"),
+                ras_i18n::trf!(
+                    "{field} は UserForm の仕様にないフィールドです。",
+                    "{field} is not a field of the UserForm specification"
+                ),
                 &field,
             ));
             continue;
@@ -127,7 +130,11 @@ fn validate_object(root: &Map<String, Value>, props: &Props, path: &str) -> Vec<
         if !matches_type(value, prop.value_type) {
             issues.push(error(
                 "UFV002",
-                format!("{field} は{}にしてください。", prop.value_type.label()),
+                ras_i18n::trf!(
+                    "{field} は{}にしてください。",
+                    "{field} must be {}",
+                    prop.value_type.label()
+                ),
                 &field,
             ));
             continue;
@@ -138,8 +145,9 @@ fn validate_object(root: &Map<String, Value>, props: &Props, path: &str) -> Vec<
         {
             issues.push(error(
                 "UFV003",
-                format!(
+                ras_i18n::trf!(
                     "{field} は次のいずれかにしてください: {}。",
+                    "{field} must be one of: {}",
                     prop.allowed.join(", ")
                 ),
                 &field,
@@ -153,13 +161,15 @@ fn validate_object(root: &Map<String, Value>, props: &Props, path: &str) -> Vec<
                 "UFV013",
                 Severity::Warning,
                 match prop.support {
-                    Support::BestEffort => format!(
-                        "{field} は Excel で同じにならないことがあります。生成したフォームを Excel で確かめてください。"
+                    Support::BestEffort => ras_i18n::trf!(
+                        "{field} は Excel で同じにならないことがあります。生成したフォームを Excel で確かめてください。",
+                        "{field} may not come out the same in Excel. Check the generated form in Excel."
                     ),
-                    Support::ObservedOnly => format!(
-                        "{field} はブックから読み取った値の記録で、フォームの生成では再現されないことがあります。"
+                    Support::ObservedOnly => ras_i18n::trf!(
+                        "{field} はブックから読み取った値の記録で、フォームの生成では再現されないことがあります。",
+                        "{field} records a value read from the workbook; generating the form may not reproduce it"
                     ),
-                    _ => format!("{field} の内容は検査されません。"),
+                    _ => ras_i18n::trf!("{field} の内容は検査されません。", "The content of {field} is not checked"),
                 },
                 &field,
             ));
@@ -176,13 +186,20 @@ fn validate_object(root: &Map<String, Value>, props: &Props, path: &str) -> Vec<
 }
 
 fn required_issue(field: &str) -> Issue {
-    error("UFV004", format!("{field} は必須です。"), field)
+    error(
+        "UFV004",
+        ras_i18n::trf!("{field} は必須です。", "{field} is required"),
+        field,
+    )
 }
 
 fn invalid_property_issue(field: &str, control_type: &str) -> Issue {
     error(
         "UFV005",
-        format!("{field} はコントロールの種類 {control_type} では使えません。"),
+        ras_i18n::trf!(
+            "{field} はコントロールの種類 {control_type} では使えません。",
+            "{field} cannot be used with the control type {control_type}"
+        ),
         field,
     )
 }
@@ -190,7 +207,10 @@ fn invalid_property_issue(field: &str, control_type: &str) -> Issue {
 fn selected_index_issue(field: &str) -> Issue {
     error(
         "UFV020",
-        format!("{field} は -1 か、範囲内の 0 から始まる番号にしてください。"),
+        ras_i18n::trf!(
+            "{field} は -1 か、範囲内の 0 から始まる番号にしてください。",
+            "{field} must be -1 or a 0-based index in range"
+        ),
         field,
     )
 }
@@ -198,7 +218,10 @@ fn selected_index_issue(field: &str) -> Issue {
 fn dimension_issue(field: &str) -> Issue {
     error(
         "UFV016",
-        format!("{field} は有限で 0 以上、HIMETRIC に変換できる範囲の値にしてください。"),
+        ras_i18n::trf!(
+            "{field} は有限で 0 以上、HIMETRIC に変換できる範囲の値にしてください。",
+            "{field} must be finite, 0 or more, and in the range that converts to HIMETRIC"
+        ),
         field,
     )
 }
@@ -231,7 +254,11 @@ pub(crate) fn validate_raw(root: &Value) -> Vec<Issue> {
     let Some(root) = root.as_object() else {
         return vec![error(
             "UFV002",
-            "UserForm の仕様はオブジェクトにしてください。".into(),
+            ras_i18n::tr!(
+                "UserForm の仕様はオブジェクトにしてください。",
+                "The UserForm specification must be an object"
+            )
+            .into(),
             "",
         )];
     };
@@ -345,7 +372,10 @@ fn validate_raw_controls(
         let Some(control) = item.as_object() else {
             issues.push(error(
                 "UFV002",
-                format!("{item_path} はオブジェクトにしてください。"),
+                ras_i18n::trf!(
+                    "{item_path} はオブジェクトにしてください。",
+                    "{item_path} must be an object"
+                ),
                 &item_path,
             ));
             continue;
@@ -398,7 +428,7 @@ fn validate_raw_controls(
             issues.push(issue(
                 "UFV013",
                 Severity::Warning,
-                format!("{item_path}.controls は旧形式の入れ子構造です。parentId を使った平らな controls にしてください。"),
+                ras_i18n::trf!("{item_path}.controls は旧形式の入れ子構造です。parentId を使った平らな controls にしてください。", "{item_path}.controls is the old nested structure. Use flat controls with parentId."),
                 &format!("{item_path}.controls"),
             ));
             validate_raw_controls(
@@ -442,8 +472,9 @@ fn mark_unsupported(issues: &mut [Issue], control_type: &str) {
             continue;
         }
         issue.code = "UFV005".into();
-        issue.message = format!(
+        issue.message = ras_i18n::trf!(
             "{} はコントロールの種類 {control_type} では使えません。",
+            "{} cannot be used with the control type {control_type}",
             issue.field
         );
     }
@@ -466,7 +497,7 @@ fn placeholder_issue(path: &str) -> Issue {
     issue(
         "UFV015",
         Severity::Warning,
-        format!("{path} は種類を復元できなかったコントロールの、スナップショット専用のプレースホルダーです。"),
+        ras_i18n::trf!("{path} は種類を復元できなかったコントロールの、スナップショット専用のプレースホルダーです。", "{path} is a snapshot-only placeholder for a control whose type could not be restored"),
         &format!("{path}.type"),
     )
 }
@@ -508,7 +539,7 @@ fn validate_raw_control_properties(
             if crate::anchor::takes_anchor(control_type) && crate::anchor::parse(text).is_none() {
                 issues.push(error(
                     "UFV026",
-                    format!("{path}.anchor {text:?} はアンカーの指定ではありません（top・bottom・left・right をカンマで区切って並べるか、none を書いてください）。"),
+                    ras_i18n::trf!("{path}.anchor {text:?} はアンカーの指定ではありません（top・bottom・left・right をカンマで区切って並べるか、none を書いてください）。", "{path}.anchor {text:?} is not an anchor (list top, bottom, left, right separated by commas, or write none)"),
                     &format!("{path}.anchor"),
                 ));
             }
@@ -519,8 +550,9 @@ fn validate_raw_control_properties(
             if !by_prog_id.name.eq_ignore_ascii_case(control_type.trim()) {
                 issues.push(error(
                     "UFV012",
-                    format!(
+                    ras_i18n::trf!(
                         "{path}.progId {prog_id:?} は {} 用で、{control_type} 用ではありません。",
+                        "{path}.progId {prog_id:?} is for {}, not for {control_type}",
                         by_prog_id.name
                     ),
                     &format!("{path}.progId"),
@@ -542,8 +574,9 @@ fn validate_raw_control_properties(
         } else if prog_id.trim().is_empty() {
             issues.push(error(
                 "UFV006",
-                format!(
-                    "{path}.type {control_type:?} は組み込みのコントロールの種類ではありません。"
+                ras_i18n::trf!(
+                    "{path}.type {control_type:?} は組み込みのコントロールの種類ではありません。",
+                    "{path}.type {control_type:?} is not a built-in control type"
                 ),
                 &format!("{path}.type"),
             ));
@@ -551,7 +584,7 @@ fn validate_raw_control_properties(
             issues.push(issue(
                 "UFV014",
                 Severity::Warning,
-                format!("{path} はカスタムコントロール {control_type:?}（ProgID {prog_id:?}）で、内容は検査されません。"),
+                ras_i18n::trf!("{path} はカスタムコントロール {control_type:?}（ProgID {prog_id:?}）で、内容は検査されません。", "{path} is the custom control {control_type:?} (ProgID {prog_id:?}); its content is not checked"),
                 &format!("{path}.progId"),
             ));
         }
@@ -567,7 +600,10 @@ fn validate_raw_picture(value: &Value, control_type: &str, takes: bool, path: &s
     let Some(object) = value.as_object() else {
         return vec![error(
             "UFV005",
-            format!("{path} はオブジェクトにしてください。"),
+            ras_i18n::trf!(
+                "{path} はオブジェクトにしてください。",
+                "{path} must be an object"
+            ),
             path,
         )];
     };
@@ -578,7 +614,10 @@ fn validate_raw_picture(value: &Value, control_type: &str, takes: bool, path: &s
         if name != "path" && name != "remove" {
             issues.push(error(
                 "UFV001",
-                format!("{path}.{key} は画像の指定にないフィールドです。"),
+                ras_i18n::trf!(
+                    "{path}.{key} は画像の指定にないフィールドです。",
+                    "{path}.{key} is not a field of a picture"
+                ),
                 &format!("{path}.{key}"),
             ));
             continue;
@@ -586,7 +625,7 @@ fn validate_raw_picture(value: &Value, control_type: &str, takes: bool, path: &s
         if fields.contains_key(&name) {
             issues.push(error(
                 "UFV001",
-                format!("{path}.{key} が重複しています。"),
+                ras_i18n::trf!("{path}.{key} が重複しています。", "Duplicate {path}.{key}"),
                 &format!("{path}.{key}"),
             ));
             continue;
@@ -596,14 +635,20 @@ fn validate_raw_picture(value: &Value, control_type: &str, takes: bool, path: &s
     match (fields.get("path"), fields.get("remove")) {
         (Some(_), Some(_)) => issues.push(error(
             "UFV005",
-            format!("{path} には path と remove のどちらか一方だけを書いてください。"),
+            ras_i18n::trf!(
+                "{path} には path と remove のどちらか一方だけを書いてください。",
+                "{path} must have only one of path and remove"
+            ),
             path,
         )),
         (Some(p), None) => {
             if p.as_str().is_none_or(|s| s.trim().is_empty()) {
                 issues.push(error(
                     "UFV005",
-                    format!("{path}.path は空でない文字列にしてください。"),
+                    ras_i18n::trf!(
+                        "{path}.path は空でない文字列にしてください。",
+                        "{path}.path must be a non-empty string"
+                    ),
                     &format!("{path}.path"),
                 ));
             }
@@ -612,14 +657,20 @@ fn validate_raw_picture(value: &Value, control_type: &str, takes: bool, path: &s
             if r.as_bool() != Some(true) {
                 issues.push(error(
                     "UFV005",
-                    format!("{path}.remove は true にしてください。"),
+                    ras_i18n::trf!(
+                        "{path}.remove は true にしてください。",
+                        "{path}.remove must be true"
+                    ),
                     &format!("{path}.remove"),
                 ));
             }
         }
         (None, None) => issues.push(error(
             "UFV005",
-            format!("{path} には path か remove: true を書いてください。"),
+            ras_i18n::trf!(
+                "{path} には path か remove: true を書いてください。",
+                "{path} needs path or remove: true"
+            ),
             path,
         )),
     }
@@ -696,8 +747,9 @@ fn validate_raw_tabs(value: &Value, path: &str) -> Vec<Issue> {
             let field = format!("{item_path}.name");
             issues.push(error(
                 "UFV019",
-                format!(
-                    "{field} はタブ名 {first:?} と重複しています（大文字小文字は区別しません）。"
+                ras_i18n::trf!(
+                    "{field} はタブ名 {first:?} と重複しています（大文字小文字は区別しません）。",
+                    "{field} duplicates the tab name {first:?} (case-insensitive)"
                 ),
                 &field,
             ));
@@ -745,11 +797,11 @@ fn parent_issue(field: &str, parent: (&str, &str, &str), child_type: &str) -> Is
     let (parent_id, parent_name, parent_type) = parent;
     let parent_contract = contract::control_type(parent_type);
     if parent_contract.is_some_and(|c| !c.container) {
-        return error("UFV011", format!("{field} {parent_id:?} はコンテナーではないコントロール {parent_name:?} を指しています。"), field);
+        return error("UFV011", ras_i18n::trf!("{field} {parent_id:?} はコンテナーではないコントロール {parent_name:?} を指しています。", "{field} {parent_id:?} points to {parent_name:?}, which is not a container"), field);
     }
     error(
         "UFV011",
-        format!("{field} の親 {parent_name:?} には {child_type} を入れられません（MultiPage には Page だけ、Page は MultiPage の中だけに置けます）。"),
+        ras_i18n::trf!("{field} の親 {parent_name:?} には {child_type} を入れられません（MultiPage には Page だけ、Page は MultiPage の中だけに置けます）。", "The parent {parent_name:?} of {field} cannot contain a {child_type} (a MultiPage holds only Pages, and a Page goes only in a MultiPage)"),
         field,
     )
 }
@@ -773,9 +825,12 @@ fn validate_raw_structure(controls: &[RawRef]) -> Vec<Issue> {
         if let Some(existing) = ids.get(control.id.as_str()) {
             issues.push(error(
                 "UFV007",
-                format!(
+                ras_i18n::trf!(
                     "{}.id {:?} が重複しています（最初の定義は {}.id）。",
-                    control.path, control.id, existing.path
+                    "Duplicate {}.id {:?} (first defined at {}.id)",
+                    control.path,
+                    control.id,
+                    existing.path
                 ),
                 &format!("{}.id", control.path),
             ));
@@ -796,7 +851,10 @@ fn validate_raw_structure(controls: &[RawRef]) -> Vec<Issue> {
         if !control.id.is_empty() && control.parent_id == control.id {
             issues.push(error(
                 "UFV009",
-                format!("{field} が自分自身を指しています。"),
+                ras_i18n::trf!(
+                    "{field} が自分自身を指しています。",
+                    "{field} points to itself"
+                ),
                 &field,
             ));
             continue;
@@ -804,7 +862,11 @@ fn validate_raw_structure(controls: &[RawRef]) -> Vec<Issue> {
         let Some(parent) = ids.get(control.parent_id.as_str()) else {
             issues.push(error(
                 "UFV008",
-                format!("{field} {:?} が見つかりません。", control.parent_id),
+                ras_i18n::trf!(
+                    "{field} {:?} が見つかりません。",
+                    "{field} {:?} not found",
+                    control.parent_id
+                ),
                 &field,
             ));
             continue;
@@ -866,7 +928,10 @@ fn validate_raw_structure(controls: &[RawRef]) -> Vec<Issue> {
 fn page_parent_issue(field: &str) -> Issue {
     error(
         "UFV011",
-        format!("{field} は Page に必須です。Page は MultiPage の中に置いてください。"),
+        ras_i18n::trf!(
+            "{field} は Page に必須です。Page は MultiPage の中に置いてください。",
+            "{field} is required for a Page. Put the Page in a MultiPage."
+        ),
         field,
     )
 }
@@ -896,7 +961,11 @@ fn cycle_issues(
                     .unwrap_or_else(|| "controls".into());
                 issues.push(error(
                     "UFV010",
-                    format!("{:?} の parentId をたどると循環しています。", cycle[0]),
+                    ras_i18n::trf!(
+                        "{:?} の parentId をたどると循環しています。",
+                        "Following the parentId of {:?} leads to a cycle",
+                        cycle[0]
+                    ),
                     &field,
                 ));
                 break;
@@ -922,7 +991,11 @@ fn validate_font(font: Option<&FormSpecFont>, path: &str) -> Vec<Issue> {
         if !size.is_finite() || size <= 0.0 || size > 3276.75 {
             issues.push(appearance_issue(
                 &format!("{path}.size"),
-                "フォントサイズは 0 より大きく 3276.75 ポイント以下にしてください。".into(),
+                ras_i18n::tr!(
+                    "フォントサイズは 0 より大きく 3276.75 ポイント以下にしてください。",
+                    "The font size must be over 0 and at most 3276.75 points"
+                )
+                .into(),
             ));
         }
     }
@@ -933,7 +1006,10 @@ fn validate_font(font: Option<&FormSpecFont>, path: &str) -> Vec<Issue> {
         if value.is_some_and(|v| !(0..=255).contains(&v)) {
             issues.push(appearance_issue(
                 &format!("{path}.{name}"),
-                format!("{name} は 0〜255 の整数にしてください。"),
+                ras_i18n::trf!(
+                    "{name} は 0〜255 の整数にしてください。",
+                    "{name} must be an integer from 0 to 255"
+                ),
             ));
         }
     }
@@ -941,7 +1017,11 @@ fn validate_font(font: Option<&FormSpecFont>, path: &str) -> Vec<Issue> {
         if name.len() > 255 || name.contains('\0') {
             issues.push(appearance_issue(
                 &format!("{path}.name"),
-                "フォント名は 255 バイト以下で、NUL を含めないでください。".into(),
+                ras_i18n::tr!(
+                    "フォント名は 255 バイト以下で、NUL を含めないでください。",
+                    "The font name must be at most 255 bytes, without NUL"
+                )
+                .into(),
             ));
         }
     }
@@ -960,7 +1040,10 @@ fn size_limit_issues(form: &FormSpecForm) -> Vec<Issue> {
         if min > 0.0 && max > 0.0 && min > max {
             issues.push(error(
                 "UFV027",
-                format!("form.minimum{axis} は form.maximum{axis} 以下にしてください。"),
+                ras_i18n::trf!(
+                    "form.minimum{axis} は form.maximum{axis} 以下にしてください。",
+                    "form.minimum{axis} must be at most form.maximum{axis}"
+                ),
                 &format!("form.minimum{axis}"),
             ));
             continue;
@@ -970,13 +1053,19 @@ fn size_limit_issues(form: &FormSpecForm) -> Vec<Issue> {
         if min > 0.0 && size < min {
             issues.push(error(
                 "UFV027",
-                format!("form.{field} {size} が form.minimum{axis} {min} より小さくなっています。"),
+                ras_i18n::trf!(
+                    "form.{field} {size} が form.minimum{axis} {min} より小さくなっています。",
+                    "form.{field} {size} is smaller than form.minimum{axis} {min}"
+                ),
                 &format!("form.{field}"),
             ));
         } else if max > 0.0 && size > max {
             issues.push(error(
                 "UFV027",
-                format!("form.{field} {size} が form.maximum{axis} {max} より大きくなっています。"),
+                ras_i18n::trf!(
+                    "form.{field} {size} が form.maximum{axis} {max} より大きくなっています。",
+                    "form.{field} {size} is larger than form.maximum{axis} {max}"
+                ),
                 &format!("form.{field}"),
             ));
         }
@@ -999,7 +1088,11 @@ fn validate_typed_form(form: &FormSpecForm) -> Vec<Issue> {
     if form.border_style.is_some_and(|b| !(0..=1).contains(&b)) {
         issues.push(appearance_issue(
             "form.borderStyle",
-            "borderStyle は 0 か 1 にしてください。".into(),
+            ras_i18n::tr!(
+                "borderStyle は 0 か 1 にしてください。",
+                "borderStyle must be 0 or 1"
+            )
+            .into(),
         ));
     }
     // The plain properties of the form (scalars.rs).
@@ -1009,13 +1102,16 @@ fn validate_typed_form(form: &FormSpecForm) -> Vec<Issue> {
         };
         let field = format!("form.{name}");
         if let Err(message) = scalars::to_raw(p, value) {
-            issues.push(appearance_issue(&field, format!("{message}。")));
+            issues.push(appearance_issue(
+                &field,
+                ras_i18n::trf!("{message}。", "{message}"),
+            ));
         } else if let (scalars::Store::Frame(_), Some(text)) = (p.store, value.as_str()) {
             // A line of the designer block: [MS-OVBA] allows 130 characters in quotes.
             if text.chars().any(char::is_control) || text.chars().count() > 130 {
                 issues.push(appearance_issue(
                     &field,
-                    format!("{name} は制御文字を含まない 130 文字以内の文字列にしてください。"),
+                    ras_i18n::trf!("{name} は制御文字を含まない 130 文字以内の文字列にしてください。", "{name} must be a string of at most 130 characters without control characters"),
                 ));
             }
         }
@@ -1069,7 +1165,10 @@ fn validate_scalars(control: &FormSpecControl, path: &str) -> Vec<Issue> {
             continue;
         };
         if let Err(message) = scalars::to_raw(p, value) {
-            issues.push(appearance_issue(&field, format!("{message}。")));
+            issues.push(appearance_issue(
+                &field,
+                ras_i18n::trf!("{message}。", "{message}"),
+            ));
         }
         if let Some(legacy) = control
             .properties
@@ -1079,7 +1178,11 @@ fn validate_scalars(control: &FormSpecControl, path: &str) -> Vec<Issue> {
             if !legacy_equal(name, value, legacy) {
                 issues.push(appearance_issue(
                     &field,
-                    "型付きのプロパティと properties の値が食い違っています。".into(),
+                    ras_i18n::tr!(
+                        "型付きのプロパティと properties の値が食い違っています。",
+                        "The typed property and the value in properties differ"
+                    )
+                    .into(),
                 ));
             }
         }
@@ -1094,7 +1197,7 @@ fn validate_scalars(control: &FormSpecControl, path: &str) -> Vec<Issue> {
         // MSForms refuses AddItem on a list that comes from cells.
         issues.push(appearance_issue(
             &format!("{path}.list"),
-            "rowSource を指定したコントロールには list を書けません（項目はセル範囲から読み込まれます）。".into(),
+            ras_i18n::tr!("rowSource を指定したコントロールには list を書けません（項目はセル範囲から読み込まれます）。", "A control with rowSource cannot have a list (its items are read from the cell range)").into(),
         ));
     }
     if builtin && matches!(control.control_type.as_str(), "SpinButton" | "ScrollBar") {
@@ -1111,7 +1214,10 @@ fn validate_scalars(control: &FormSpecControl, path: &str) -> Vec<Issue> {
             if v < lo || v > hi {
                 issues.push(appearance_issue(
                     &format!("{path}.value"),
-                    format!("value は min と max の間（{lo}〜{hi}）にしてください。"),
+                    ras_i18n::trf!(
+                        "value は min と max の間（{lo}〜{hi}）にしてください。",
+                        "value must be between min and max ({lo} to {hi})"
+                    ),
                 ));
             }
         }
@@ -1180,7 +1286,11 @@ fn validate_typed_control(control: &FormSpecControl, path: &str) -> Vec<Issue> {
         if !prop.allowed.is_empty() && !prop.allowed.contains(&value_text(&value).as_str()) {
             issues.push(appearance_issue(
                 &field,
-                "値がプロパティの選択肢の範囲外です。".into(),
+                ras_i18n::tr!(
+                    "値がプロパティの選択肢の範囲外です。",
+                    "The value is not one of the property\'s choices"
+                )
+                .into(),
             ));
         }
         if name == "foreColor" || name == "backColor" {
@@ -1198,7 +1308,11 @@ fn validate_typed_control(control: &FormSpecControl, path: &str) -> Vec<Issue> {
             if !legacy_equal(name, &value, legacy) {
                 issues.push(appearance_issue(
                     &field,
-                    "型付きのプロパティと properties の値が食い違っています。".into(),
+                    ras_i18n::tr!(
+                        "型付きのプロパティと properties の値が食い違っています。",
+                        "The typed property and the value in properties differ"
+                    )
+                    .into(),
                 ));
             }
         }
@@ -1222,7 +1336,10 @@ fn validate_tabs(tabs: &[FormSpecTab], path: &str) -> Vec<Issue> {
         {
             issues.push(error(
                 "UFV019",
-                format!("{field} はタブ名 {first:?} と重複しています。"),
+                ras_i18n::trf!(
+                    "{field} はタブ名 {first:?} と重複しています。",
+                    "{field} duplicates the tab name {first:?}"
+                ),
                 &field,
             ));
             continue;
@@ -1250,8 +1367,9 @@ fn validate_selected_index(
 /// The least height of a single-line TextBox / ComboBox for its font, in points
 /// (`editHeight.ts` of the VS Code extension computes the same). MSForms does not
 /// grow an edit field to its font: a lower one clips the text and leaves parts of
-/// glyphs and of the caret as stray lines along the edge.
-fn minimum_edit_height(control: &FormSpecControl) -> Option<f64> {
+/// glyphs and of the caret as stray lines along the edge. Without a font the control has
+/// `fresh`, the font generation writes (by the project's code page).
+fn minimum_edit_height(control: &FormSpecControl, fresh: crate::oforms::FreshFont) -> Option<f64> {
     if !matches!(
         control.control_type.to_lowercase().as_str(),
         "textbox" | "combobox" | "filepicker"
@@ -1272,10 +1390,13 @@ fn minimum_edit_height(control: &FormSpecControl) -> Option<f64> {
     let name = font
         .name
         .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| "MS UI Gothic".into())
+        .unwrap_or_else(|| fresh.name.into())
         .trim()
         .to_lowercase();
-    let size = font.size.filter(|s| *s > 0.0).unwrap_or(9.0);
+    let size = font
+        .size
+        .filter(|s| *s > 0.0)
+        .unwrap_or(fresh.height as f64 / 20.0);
     // Line height (ascent + descent) per point of size.
     let starts = |prefixes: &[&str]| prefixes.iter().any(|p| name.starts_with(p));
     let has = |parts: &[&str]| parts.iter().any(|p| name.contains(p));
@@ -1314,12 +1435,46 @@ fn edge_issue(border_style: Option<i64>, effect: Option<&Value>, path: &str) -> 
         issue(
             "UFV023",
             Severity::Warning,
-            format!(
-                "{path}.specialEffect（{effect}）は borderStyle 1（Single）と同時には使えません。MSForms は縁を 1 つしか描かず、Excel では一方を設定するともう一方が戻ります。borderStyle を優先し、平面として書き込みます。"
+            ras_i18n::trf!(
+                "{path}.specialEffect（{effect}）は borderStyle 1（Single）と同時には使えません。MSForms は縁を 1 つしか描かず、Excel では一方を設定するともう一方が戻ります。borderStyle を優先し、平面として書き込みます。",
+                "{path}.specialEffect ({effect}) cannot be used together with borderStyle 1 (Single). MSForms draws only one edge, and in Excel setting one resets the other. borderStyle wins and the control is written flat."
             ),
             &format!("{path}.specialEffect"),
         )
     })
+}
+
+/// UFV022: a single-line edit field lower than its font needs.
+fn edit_height_issue(
+    control: &FormSpecControl,
+    path: &str,
+    fresh: crate::oforms::FreshFont,
+) -> Option<Issue> {
+    let minimum = minimum_edit_height(control, fresh)?;
+    let height = control.height?;
+    (height < minimum).then(|| {
+        issue(
+            "UFV022",
+            Severity::Warning,
+            ras_i18n::trf!(
+                "{path}.height（{height} pt）はフォントに対して低すぎます。Excel では文字が欠け、端に線が残ります。{minimum} pt 以上にしてください。",
+                "{path}.height ({height} pt) is too low for the font. Excel clips the text and leaves lines along the edge. Make it at least {minimum} pt."
+            ),
+            &format!("{path}.height"),
+        )
+    })
+}
+
+/// The UFV022 warnings of `spec` (as [`crate::parse`] normalised it) for a project of
+/// `codepage`: a control without a font has the default font of that code page's Office.
+/// [`crate::parse`] gives the ones of the Japanese code page (932).
+pub(crate) fn edit_height_issues(spec: &FormSpec, codepage: u16) -> Vec<Issue> {
+    let fresh = crate::oforms::fresh_font(codepage);
+    spec.controls
+        .iter()
+        .enumerate()
+        .filter_map(|(i, control)| edit_height_issue(control, &format!("controls[{i}]"), fresh))
+        .collect()
 }
 
 fn validate_control(control: &FormSpecControl, path: &str) -> Vec<Issue> {
@@ -1330,18 +1485,13 @@ fn validate_control(control: &FormSpecControl, path: &str) -> Vec<Issue> {
         control.scalar("specialEffect"),
         path,
     ));
-    if let (Some(minimum), Some(height)) = (minimum_edit_height(control), control.height) {
-        if height < minimum {
-            issues.push(issue(
-                "UFV022",
-                Severity::Warning,
-                format!(
-                    "{path}.height（{height} pt）はフォントに対して低すぎます。Excel では文字が欠け、端に線が残ります。{minimum} pt 以上にしてください。"
-                ),
-                &format!("{path}.height"),
-            ));
-        }
-    }
+    // Checked for Japanese Office here; `edit_height_issues` checks a project of another code
+    // page.
+    issues.extend(edit_height_issue(
+        control,
+        path,
+        crate::oforms::FRESH_FONT_JA,
+    ));
     if control.id.trim().is_empty() {
         issues.push(required_issue(&format!("{path}.id")));
     }
@@ -1359,8 +1509,9 @@ fn validate_control(control: &FormSpecControl, path: &str) -> Vec<Issue> {
     {
         issues.push(error(
             "UFV006",
-            format!(
+            ras_i18n::trf!(
                 "{path}: コントロールの種類 {:?} には対応していません。",
+                "{path}: the control type {:?} is not supported",
                 control.control_type
             ),
             &format!("{path}.type"),
@@ -1371,9 +1522,12 @@ fn validate_control(control: &FormSpecControl, path: &str) -> Vec<Issue> {
             if !t.name.eq_ignore_ascii_case(control.control_type.trim()) {
                 issues.push(error(
                     "UFV012",
-                    format!(
+                    ras_i18n::trf!(
                         "{path}.progId {:?} は {} 用で、{} 用ではありません。",
-                        control.prog_id, t.name, control.control_type
+                        "{path}.progId {:?} is for {}, not for {}",
+                        control.prog_id,
+                        t.name,
+                        control.control_type
                     ),
                     &format!("{path}.progId"),
                 ));
@@ -1441,7 +1595,11 @@ fn validate_control(control: &FormSpecControl, path: &str) -> Vec<Issue> {
             if !(1..=10).contains(&item.columns().len()) {
                 issues.push(appearance_issue(
                     &format!("{path}.list[{index}]"),
-                    "list の項目の列は 1〜10 個にしてください。".into(),
+                    ras_i18n::tr!(
+                        "list の項目の列は 1〜10 個にしてください。",
+                        "A list item must have 1 to 10 columns"
+                    )
+                    .into(),
                 ));
             }
         }
@@ -1463,21 +1621,29 @@ pub(crate) fn validate_strict(spec: &FormSpec) -> Vec<Issue> {
     if spec.schema_version != 1 {
         issues.push(error(
             "UFV003",
-            "schemaVersion は 1 にしてください。".into(),
+            ras_i18n::tr!(
+                "schemaVersion は 1 にしてください。",
+                "schemaVersion must be 1"
+            )
+            .into(),
             "schemaVersion",
         ));
     }
     if spec.kind != KIND {
         issues.push(error(
             "UFV003",
-            format!("kind は {KIND:?} にしてください。"),
+            ras_i18n::trf!("kind は {KIND:?} にしてください。", "kind must be {KIND:?}"),
             "kind",
         ));
     }
     if spec.basis.trim() != "designer" {
         issues.push(error(
             "UFV003",
-            "basis は \"designer\" にしてください。".into(),
+            ras_i18n::tr!(
+                "basis は \"designer\" にしてください。",
+                "basis must be \"designer\""
+            )
+            .into(),
             "basis",
         ));
     }
@@ -1506,7 +1672,11 @@ pub(crate) fn validate_strict(spec: &FormSpec) -> Vec<Issue> {
         if by_id.contains_key(control.id.as_str()) {
             issues.push(error(
                 "UFV007",
-                format!("{path}.id {:?} が重複しています。", control.id),
+                ras_i18n::trf!(
+                    "{path}.id {:?} が重複しています。",
+                    "Duplicate {path}.id {:?}",
+                    control.id
+                ),
                 &format!("{path}.id"),
             ));
             continue;
@@ -1533,7 +1703,10 @@ pub(crate) fn validate_strict(spec: &FormSpec) -> Vec<Issue> {
         if control.parent_id == control.id {
             issues.push(error(
                 "UFV009",
-                format!("{field} が自分自身を指しています。"),
+                ras_i18n::trf!(
+                    "{field} が自分自身を指しています。",
+                    "{field} points to itself"
+                ),
                 &field,
             ));
             continue;
@@ -1541,7 +1714,11 @@ pub(crate) fn validate_strict(spec: &FormSpec) -> Vec<Issue> {
         let Some(parent) = by_id.get(control.parent_id.as_str()) else {
             issues.push(error(
                 "UFV008",
-                format!("{field} {:?} が見つかりません。", control.parent_id),
+                ras_i18n::trf!(
+                    "{field} {:?} が見つかりません。",
+                    "{field} {:?} not found",
+                    control.parent_id
+                ),
                 &field,
             ));
             continue;
@@ -1602,7 +1779,7 @@ fn placeholder_issues(spec: &FormSpec) -> Vec<Issue> {
         {
             issues.push(error(
                 "UFV028",
-                format!("controls[{j}].name {label:?} は、{} のプレースホルダーを表示するラベルの名前と同じです。別の名前にしてください。", control.name),
+                ras_i18n::trf!("controls[{j}].name {label:?} は、{} のプレースホルダーを表示するラベルの名前と同じです。別の名前にしてください。", "controls[{j}].name {label:?} is the name of the label that shows the placeholder of {}. Use another name.", control.name),
                 &format!("controls[{j}].name"),
             ));
         }
@@ -1625,7 +1802,7 @@ fn picker_issues(spec: &FormSpec) -> Vec<Issue> {
         if !(1..=4).contains(&settings.dialog_type) {
             issues.push(issue(
                 format!("{path}.dialogType"),
-                format!("{path}.dialogType は 1（Open）・2（SaveAs）・3（FilePicker）・4（FolderPicker）のどれかにしてください。"),
+                ras_i18n::trf!("{path}.dialogType は 1（Open）・2（SaveAs）・3（FilePicker）・4（FolderPicker）のどれかにしてください。", "{path}.dialogType must be 1 (Open), 2 (SaveAs), 3 (FilePicker) or 4 (FolderPicker)"),
             ));
         }
         let opens = matches!(settings.dialog_type, 1 | 3);
@@ -1633,11 +1810,11 @@ fn picker_issues(spec: &FormSpec) -> Vec<Issue> {
             match picker::filters(value) {
                 None => issues.push(issue(
                     format!("{path}.filters"),
-                    format!("{path}.filters は {{ \"description\": 説明, \"extensions\": \"*.xlsx; *.xlsm\" }} の配列にしてください。"),
+                    ras_i18n::trf!("{path}.filters は {{ \"description\": 説明, \"extensions\": \"*.xlsx; *.xlsm\" }} の配列にしてください。", "{path}.filters must be an array of {{ \"description\": description, \"extensions\": \"*.xlsx; *.xlsm\" }}"),
                 )),
                 Some(list) if !list.is_empty() && !opens => issues.push(issue(
                     format!("{path}.filters"),
-                    format!("{path}.filters は dialogType 1（Open）と 3（FilePicker）でだけ使えます。"),
+                    ras_i18n::trf!("{path}.filters は dialogType 1（Open）と 3（FilePicker）でだけ使えます。", "{path}.filters can only be used with dialogType 1 (Open) and 3 (FilePicker)"),
                 )),
                 Some(_) => {}
             }
@@ -1648,8 +1825,9 @@ fn picker_issues(spec: &FormSpec) -> Vec<Issue> {
         {
             issues.push(issue(
                 format!("{path}.filterIndex"),
-                format!(
+                ras_i18n::trf!(
                     "{path}.filterIndex は 1 から filters の数（{}）までにしてください。",
+                    "{path}.filterIndex must be 1 to the number of filters ({})",
                     count.max(1)
                 ),
             ));
@@ -1657,7 +1835,7 @@ fn picker_issues(spec: &FormSpec) -> Vec<Issue> {
         if settings.multi && !opens {
             issues.push(issue(
                 format!("{path}.allowMultiSelect"),
-                format!("{path}.allowMultiSelect は dialogType 1（Open）と 3（FilePicker）でだけ使えます。"),
+                ras_i18n::trf!("{path}.allowMultiSelect は dialogType 1（Open）と 3（FilePicker）でだけ使えます。", "{path}.allowMultiSelect can only be used with dialogType 1 (Open) and 3 (FilePicker)"),
             ));
         }
         if control
@@ -1667,7 +1845,10 @@ fn picker_issues(spec: &FormSpec) -> Vec<Issue> {
         {
             issues.push(issue(
                 format!("{path}.buttonWidth"),
-                format!("{path}.buttonWidth は 0 より大きくしてください。"),
+                ras_i18n::trf!(
+                    "{path}.buttonWidth は 0 より大きくしてください。",
+                    "{path}.buttonWidth must be greater than 0"
+                ),
             ));
         }
         for suffix in picker::PARTS {
@@ -1680,7 +1861,7 @@ fn picker_issues(spec: &FormSpec) -> Vec<Issue> {
             {
                 issues.push(issue(
                     format!("controls[{j}].name"),
-                    format!("controls[{j}].name {part:?} は、ファイルの選択欄 {} を書き込むコントロールの名前と同じです。別の名前にしてください。", control.name),
+                    ras_i18n::trf!("controls[{j}].name {part:?} は、ファイルの選択欄 {} を書き込むコントロールの名前と同じです。別の名前にしてください。", "controls[{j}].name {part:?} is the name of a control the file picker {} is written as. Use another name.", control.name),
                 ));
             }
         }
@@ -1703,14 +1884,19 @@ fn progress_issues(spec: &FormSpec) -> Vec<Issue> {
         if settings.max <= settings.min {
             issues.push(issue(
                 format!("{path}.max"),
-                format!("{path}.max は min より大きくしてください。"),
+                ras_i18n::trf!(
+                    "{path}.max は min より大きくしてください。",
+                    "{path}.max must be greater than min"
+                ),
             ));
         } else if settings.value < settings.min || settings.value > settings.max {
             issues.push(issue(
                 format!("{path}.value"),
-                format!(
+                ras_i18n::trf!(
                     "{path}.value は min と max の間（{}〜{}）にしてください。",
-                    settings.min, settings.max
+                    "{path}.value must be between min and max ({} to {})",
+                    settings.min,
+                    settings.max
                 ),
             ));
         }
@@ -1721,7 +1907,10 @@ fn progress_issues(spec: &FormSpec) -> Vec<Issue> {
         {
             issues.push(issue(
                 format!("{path}.barHeight"),
-                format!("{path}.barHeight は 0 より大きくしてください。"),
+                ras_i18n::trf!(
+                    "{path}.barHeight は 0 より大きくしてください。",
+                    "{path}.barHeight must be greater than 0"
+                ),
             ));
         }
         for name in ["barColor", "trackColor", "valueColor"] {
@@ -1731,14 +1920,17 @@ fn progress_issues(spec: &FormSpec) -> Vec<Issue> {
             let bad = match serde_json::from_value::<FormSpecColor>(value.clone()) {
                 Ok(color) => color.ole().err(),
                 Err(_) => Some(
-                    "色は { \"kind\": \"rgb\", \"value\": \"#RRGGBB\" } の形で書いてください"
-                        .into(),
+                    ras_i18n::tr!(
+                        "色は { \"kind\": \"rgb\", \"value\": \"#RRGGBB\" } の形で書いてください",
+                        "A color is written as { \"kind\": \"rgb\", \"value\": \"#RRGGBB\" }"
+                    )
+                    .into(),
                 ),
             };
             if let Some(message) = bad {
                 issues.push(issue(
                     format!("{path}.{name}"),
-                    format!("{path}.{name}: {message}。"),
+                    ras_i18n::trf!("{path}.{name}: {message}。", "{path}.{name}: {message}"),
                 ));
             }
         }
@@ -1752,7 +1944,7 @@ fn progress_issues(spec: &FormSpec) -> Vec<Issue> {
             {
                 issues.push(issue(
                     format!("controls[{j}].name"),
-                    format!("controls[{j}].name {part:?} は、プログレスバー {} を書き込むラベルの名前と同じです。別の名前にしてください。", control.name),
+                    ras_i18n::trf!("controls[{j}].name {part:?} は、プログレスバー {} を書き込むラベルの名前と同じです。別の名前にしてください。", "controls[{j}].name {part:?} is the name of a label the progress bar {} is written as. Use another name.", control.name),
                 ));
             }
         }

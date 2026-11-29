@@ -4,14 +4,20 @@
 
 import * as fs from "fs";
 
-/** 区切り文字を確かめる（1 文字）。 */
+/**
+ * 区切り文字を確かめる（1 文字）。
+ * @en Checks the delimiter (one character).
+ */
 function checkDelimiter(delimiter: string): void {
     if (delimiter.length != 1 || delimiter == "\"" || delimiter == "\r" || delimiter == "\n") {
-        throw new Error(`CSV の区切り文字は、引用符と改行以外の 1 文字にしてください（"${delimiter}"）`);
+        throw new Error(__l(`CSV の区切り文字は、引用符と改行以外の 1 文字にしてください（"${delimiter}"）`, `The CSV delimiter must be one character other than a quote or line break ("${delimiter}")`));
     }
 }
 
-/** 日付と時刻（`2026/4/1`、`2026-04-01 9:30`、`2026/04/01 09:30:15`）なら、その日付。違えば `null`。 */
+/**
+ * 日付と時刻（`2026/4/1`、`2026-04-01 9:30`、`2026/04/01 09:30:15`）なら、その日付。違えば `null`。
+ * @en The date when `s` is a date and time (`2026/4/1`, `2026-04-01 9:30`, `2026/04/01 09:30:15`), otherwise `null`.
+ */
 function parseDate(s: string): any {
     if (!/^\d{4}[\/-]\d{1,2}[\/-]\d{1,2}( \d{1,2}:\d{2}(:\d{2})?)?$/.test(s)) {
         return null;
@@ -47,6 +53,11 @@ function parseDate(s: string): any {
  * 先頭が 0 の数字（`"0123"`。コード）と 16 桁以上の数字は文字列のまま。
  *
  * 例: `csv.castValue("1,200")` → 1200、`csv.castValue("2026/4/1")` → 日付、`csv.castValue("007")` → `"007"`
+ * @en Converts one CSV value to a value of the type that fits its content (`cast` of `parse`). An empty value is `null`, `TRUE` / `FALSE` (any case) is a boolean,
+ * a number (including digit grouping like `1,234`) is an `int` (integers up to 9 digits) or a `double`, a date (`2026/4/1`, `2026-04-01 09:30`) is a `date`, anything else stays a string.
+ * Numbers with a leading 0 (`"0123"`, codes) and numbers of 16 or more digits stay strings.
+ *
+ * Example: `csv.castValue("1,200")` → 1200, `csv.castValue("2026/4/1")` → a date, `csv.castValue("007")` → `"007"`
  */
 export function castValue(s: string): any {
     if (s == "") {
@@ -88,6 +99,13 @@ export function castValue(s: string): any {
  * `comment` はその文字列で始まる行を飛ばす（`"#"` など）。先頭の BOM は取り除く。
  *
  * 例: `const rows = csv.parse(text);`、`csv.parse(text, delimiter: "\t", cast: true)`
+ * @en Parses a CSV string into a 2-D array (rows × columns). Values are strings; with `cast: true` they are converted to numbers, dates and booleans by `castValue` (empty values become `null`).
+ * A value enclosed in quotes (`"`) can contain the delimiter, line breaks and `""` (one quote). Line breaks can be CR LF, LF or CR.
+ * Rows with fewer columns are padded with `""` (`null` with `cast: true`).
+ * `delimiter` is the delimiter (default `","`; `"\t"` for tab-separated), `trim` removes surrounding whitespace from values, `skipEmptyLines` skips empty lines (default `true`),
+ * `comment` skips lines starting with that string (such as `"#"`). A leading BOM is removed.
+ *
+ * Example: `const rows = csv.parse(text);`, `csv.parse(text, delimiter: "\t", cast: true)`
  */
 export function parse(text: string, delimiter: string = ",", cast: boolean = false, trim: boolean = false, skipEmptyLines: boolean = true, comment: string = ""): any[][] {
     checkDelimiter(delimiter);
@@ -192,7 +210,10 @@ export function parse(text: string, delimiter: string = ",", cast: boolean = fal
     return out;
 }
 
-/** セルのエラー値の表示（`#N/A` など）。 */
+/**
+ * セルのエラー値の表示（`#N/A` など）。
+ * @en How a cell error value is shown (`#N/A` and so on).
+ */
 function errorText(v: any): string {
     const code = /^Error\s*/.replace(cStr(v), "");
     switch (code) {
@@ -215,7 +236,10 @@ function errorText(v: any): string {
     }
 }
 
-/** 日付を `2026/04/01`（時刻があれば `2026/04/01 09:30:00`）の形にする。 */
+/**
+ * 日付を `2026/04/01`（時刻があれば `2026/04/01 09:30:00`）の形にする。
+ * @en Formats a date as `2026/04/01` (`2026/04/01 09:30:00` when it has a time).
+ */
 function dateText(d: date): string {
     const ymd = `${year(d)}/${`${month(d)}`.padStart(2, "0")}/${`${day(d)}`.padStart(2, "0")}`;
     if (hour(d) == 0 && minute(d) == 0 && second(d) == 0) {
@@ -229,6 +253,10 @@ function dateText(d: date): string {
  * セルのエラー値は `#N/A` など。区切り文字・引用符・改行を含む値（`quoteAll: true` ならすべて）は引用符で囲み、中の引用符は `""` にする。
  *
  * 例: `csv.formatValue("a,b")` → `"\"a,b\""`
+ * @en Converts one value to a CSV value string (used by `stringify`). `null` is empty, booleans are `TRUE` / `FALSE`, dates are `2026/04/01` (`2026/04/01 09:30:00` when they have a time),
+ * cell error values are `#N/A` and so on. Values containing the delimiter, quotes or line breaks (every value with `quoteAll: true`) are enclosed in quotes, with quotes inside doubled to `""`.
+ *
+ * Example: `csv.formatValue("a,b")` → `"\"a,b\""`
  */
 export function formatValue(v: any, delimiter: string = ",", quoteAll: boolean = false): string {
     let s = "";
@@ -254,6 +282,10 @@ export function formatValue(v: any, delimiter: string = ",", quoteAll: boolean =
  * 値の書き方は `formatValue`（`null` は空、真偽値は `TRUE` / `FALSE`、日付は `2026/04/01`）。
  *
  * 例: `const text = csv.stringify(Sheet1.usedRange.toArray());`、`csv.stringify(rows, delimiter: "\t")`
+ * @en Converts a 2-D array (rows × columns, such as `range.toArray()`) to a CSV string. Each row is followed by `newline` (default CR LF).
+ * Values are written as by `formatValue` (`null` is empty, booleans are `TRUE` / `FALSE`, dates are `2026/04/01`).
+ *
+ * Example: `const text = csv.stringify(Sheet1.usedRange.toArray());`, `csv.stringify(rows, delimiter: "\t")`
  */
 export function stringify<T>(rows: T[][], delimiter: string = ",", newline: string = "\r\n", quoteAll: boolean = false): string {
     checkDelimiter(delimiter);
@@ -278,6 +310,10 @@ export function stringify<T>(rows: T[][], delimiter: string = ",", newline: stri
  * ほかの引数は `parse` と同じ。
  *
  * 例: `const rows = csv.read("C:\\data\\売上.csv", cast: true);`、`csv.read(path, "shift_jis")`
+ * @en Reads a CSV file into a 2-D array (rows × columns). `encoding` is as in `fs.readText` (default `"auto"`: detects BOM, UTF-8 and Shift_JIS).
+ * The other arguments are as in `parse`.
+ *
+ * Example: `const rows = csv.read("C:\\data\\sales.csv", cast: true);`, `csv.read(path, "shift_jis")`
  */
 export function read(p: string, encoding: string = "auto", delimiter: string = ",", cast: boolean = false, trim: boolean = false, skipEmptyLines: boolean = true, comment: string = ""): any[][] {
     return parse(fs.readText(p, encoding), delimiter, cast, trim, skipEmptyLines, comment);
@@ -288,6 +324,10 @@ export function read(p: string, encoding: string = "auto", delimiter: string = "
  * Shift_JIS にするなら `"shift_jis"`。`append: true` なら末尾に足す。ほかの引数は `stringify` と同じ。
  *
  * 例: `csv.write("out.csv", Sheet1.range("A1").currentRegion.toArray())`、`csv.write(path, rows, "shift_jis")`
+ * @en Writes a 2-D array (rows × columns) to a CSV file. `encoding` is as in `fs.writeText`; the default is `"utf8bom"` (UTF-8 with a BOM, which Excel opens without garbled text).
+ * Use `"shift_jis"` for Shift_JIS. With `append: true` the text is appended. The other arguments are as in `stringify`.
+ *
+ * Example: `csv.write("out.csv", Sheet1.range("A1").currentRegion.toArray())`, `csv.write(path, rows, "shift_jis")`
  */
 export function write<T>(p: string, rows: T[][], encoding: string = "utf8bom", delimiter: string = ",", newline: string = "\r\n", quoteAll: boolean = false, append: boolean = false): void {
     fs.writeText(p, stringify(rows, delimiter, newline, quoteAll), encoding, append);

@@ -101,7 +101,7 @@ pub fn data_with(
             let side = |s: &Option<diff::Side>| {
                 s.as_ref()
                     .map(diff::Side::shown)
-                    .unwrap_or_else(|| "（空）".into())
+                    .unwrap_or_else(|| ras_i18n::tr!("（空）", "(empty)").into())
             };
             let list = by_sheet.entry(c.sheet.clone()).or_insert_with(|| json!([]));
             if let Some(list) = list.as_array_mut() {
@@ -353,10 +353,18 @@ pub fn page(data: &Json) -> String {
         .replace("</", "<\\/")
         .replace("<!--", "<\\!--");
     let title = escape(data["file"].as_str().unwrap_or("workbook"));
+    // The display language: view.js shows its UI in it (`<html lang>`), and the CSS picks the UI
+    // fonts by it.
+    let lang = ras_i18n::lang().tag();
+    let name_label = ras_i18n::tr!("名前ボックス", "Name Box");
+    let name_tip = ras_i18n::tr!(
+        "セル番地や名前を入力して Enter で移動します（Ctrl+G でジャンプ）",
+        "Type a cell address or a name and press Enter to go there (Ctrl+G to jump)"
+    );
     format!(
-        "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title}</title>\n<style>\n{CSS}</style>\n</head>\n<body>\n\
+        "<!doctype html>\n<html lang=\"{lang}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title}</title>\n<style>\n{CSS}</style>\n</head>\n<body>\n\
          <div id=\"ribbon\"></div>\n\
-         <div id=\"bar\"><input id=\"name\" type=\"text\" list=\"names\" autocomplete=\"off\" spellcheck=\"false\" aria-label=\"名前ボックス\" title=\"セル番地や名前を入力して Enter で移動します（Ctrl+G でジャンプ）\"><datalist id=\"names\"></datalist><span id=\"fxlabel\" aria-hidden=\"true\">fx</span><div id=\"fx\"></div></div>\n\
+         <div id=\"bar\"><input id=\"name\" type=\"text\" list=\"names\" autocomplete=\"off\" spellcheck=\"false\" aria-label=\"{name_label}\" title=\"{name_tip}\"><datalist id=\"names\"></datalist><span id=\"fxlabel\" aria-hidden=\"true\">fx</span><div id=\"fx\"></div></div>\n\
          <div id=\"main\"><div id=\"grid\"></div><div id=\"side\"></div></div>\n\
          <div id=\"note\" hidden></div>\n<div id=\"tabs\"></div>\n<div id=\"status\"><span id=\"mode\"></span><span id=\"summary\"></span><span id=\"stats\"></span><span id=\"zoom\"></span></div>\n\
          <script>window.DATA = {embedded};</script>\n<script>\n{CHART_JS}</script>\n<script>\n{JS}</script>\n</body>\n</html>\n"

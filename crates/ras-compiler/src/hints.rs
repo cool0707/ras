@@ -43,7 +43,8 @@ impl Hints<'_> {
         {
             return;
         }
-        let tooltip = vba_type(ty).map(|v| format!("推論された型（VBA: {v}）"));
+        let tooltip = vba_type(ty)
+            .map(|v| ras_i18n::trf!("推論された型（VBA: {v}）", "Inferred type (VBA: {v})"));
         self.out.push(InlayHint {
             offset: name.span.end().into(),
             label: format!(": {}", self.prog.show(ty)),
@@ -149,7 +150,9 @@ impl<'a> Visit<'a> for Hints<'_> {
                         kind: hint_kind::TYPE,
                         pad_left: false,
                         pad_right: false,
-                        tooltip: Some("推論された型引数".into()),
+                        tooltip: Some(
+                            ras_i18n::tr!("推論された型引数", "Inferred type arguments").into(),
+                        ),
                     });
                 }
                 self.byref_hints(e, f, skip, args);
@@ -180,7 +183,9 @@ impl<'a> Visit<'a> for Hints<'_> {
                         kind: hint_kind::TYPE,
                         pad_left: false,
                         pad_right: false,
-                        tooltip: Some("推論された型引数".into()),
+                        tooltip: Some(
+                            ras_i18n::tr!("推論された型引数", "Inferred type arguments").into(),
+                        ),
                     });
                 }
                 if let Some(f) = prog.classes[c].ctor {
@@ -205,8 +210,9 @@ impl Hints<'_> {
                 && !a.span.is_empty()
                 && !matches!(a.kind, ExprKind::Undefined)
             {
-                let tooltip = format!(
+                let tooltip = ras_i18n::trf!(
                     "`{}` は参照渡し（byref）です。呼び出し先で書き換えられることがあります",
+                    "`{}` is passed by reference (byref); the callee may change it",
                     p.name
                 );
                 self.out.push(InlayHint {

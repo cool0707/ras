@@ -34,6 +34,7 @@ import * as vscode from "vscode";
 import { build as buildJs, channel as runOutput, standInRun } from "./debug";
 import { FormHost } from "./formRunner/host";
 import type { SheetResult } from "./sheetCommands";
+import { rasEnv, t } from "./l10n";
 import { sheetOfRasFile } from "./sheetFile";
 import { findServerExecutable } from "./serverPath";
 import { isShapeMacro, macrosOf, moduleName, newMacroName, shapeHandlerText, shapeMacro, sheetControlEvents } from "./sheetEvents";
@@ -89,7 +90,7 @@ function projectWorkbook(root: string): string | undefined {
 function page(root: string | undefined, file: string, before: string | undefined, title: string | undefined, drawings?: string, sheet?: string, editable = false, run = false, controls?: string): Promise<string> {
 	const exe = findServerExecutable(setting("path"), root ?? path.dirname(file));
 	if (exe === undefined) {
-		return Promise.reject(new Error("ras 実行ファイルが見つかりません。設定 ras.path を確認してください。"));
+		return Promise.reject(new Error(t("ras 実行ファイルが見つかりません。設定 ras.path を確認してください。", "The ras executable was not found. Check the setting ras.path.")));
 	}
 	const args = ["book", "view", file, "--stdout"];
 	if (before !== undefined) {
@@ -116,10 +117,13 @@ function page(root: string | undefined, file: string, before: string | undefined
 	return ras(exe, args, root ?? path.dirname(file));
 }
 
-/** Runs `ras` and gives its standard output; `input` goes to its standard input. */
+/**
+ * Runs `ras` and gives its standard output; `input` goes to its standard input. RAS_LANG makes the
+ * page of `ras book view` (its UI, `<html lang>` and fonts) and the messages follow the display language.
+ */
 function ras(exe: string, args: string[], cwd: string, input?: string): Promise<string> {
 	return new Promise((resolve, reject) => {
-		const child = cp.execFile(exe, args, { cwd, windowsHide: true, maxBuffer: 256 * 1024 * 1024 }, (error, stdout, stderr) => {
+		const child = cp.execFile(exe, args, { cwd, windowsHide: true, maxBuffer: 256 * 1024 * 1024, env: rasEnv() }, (error, stdout, stderr) => {
 			if (error) {
 				// (`ras` writes "error: ..." for people reading a terminal.)
 				reject(new Error(stderr.trim().replace(/^error:\s*/, "") || error.message));
@@ -223,7 +227,7 @@ function writeBack(file: string, bytes: Buffer): void {
 function executable(what: Shown): string {
 	const exe = findServerExecutable(setting("path"), what.root ?? path.dirname(what.file));
 	if (exe === undefined) {
-		throw new Error("ras 実行ファイルが見つかりません。設定 ras.path を確認してください。");
+		throw new Error(t("ras 実行ファイルが見つかりません。設定 ras.path を確認してください。", "The ras executable was not found. Check the setting ras.path."));
 	}
 	return exe;
 }
@@ -274,7 +278,7 @@ async function travel(what: Shown, redo: boolean): Promise<string> {
 	const [from, to] = redo ? [history.redo, history.undo] : [history.undo, history.redo];
 	const bytes = from.pop();
 	if (bytes === undefined) {
-		throw new Error(redo ? "やり直す操作はありません。" : "元に戻す操作はありません。");
+		throw new Error(redo ? t("やり直す操作はありません。", "There is nothing to redo.") : t("元に戻す操作はありません。", "There is nothing to undo."));
 	}
 	try {
 		const current = fs.readFileSync(what.file);
@@ -282,7 +286,13 @@ async function travel(what: Shown, redo: boolean): Promise<string> {
 		to.push(current);
 	} catch (error) {
 		from.push(bytes);
-		throw new Error(`${path.basename(what.file)} を書き換えられませんでした（Excel で開いている場合は閉じてください）: ${error instanceof Error ? error.message : String(error)}`);
+		const reason = error instanceof Error ? error.message : String(error);
+		throw new Error(
+			t(
+				`${path.basename(what.file)} を書き換えられませんでした（Excel で開いている場合は閉じてください）: ${reason}`,
+				`Could not write ${path.basename(what.file)} (close it if it is open in Excel): ${reason}`,
+			),
+		);
 	}
 	trim(history);
 	history.stamp = stampOf(what.file);
@@ -378,10 +388,10 @@ function receive(message: unknown): void {
 		}
 		try {
 			if (!what.editable) {
-				throw new Error("このブックは、この表示では編集できません。");
+				throw new Error(t("このブックは、この表示では編集できません。", "This workbook cannot be edited in this view."));
 			}
 			if (what.run !== undefined && type !== "mode" && type !== "run") {
-				throw new Error("実行モードでは編集できません。リボンの右端のスイッチで「編集」モードに切り替えてください。");
+				throw new Error(t("実行モードでは編集できません。リボンの右端のスイッチで「編集」モードに切り替えてください。", "The workbook cannot be edited in run mode. Switch to edit mode with the switch at the right end of the ribbon."));
 			}
 			const html =
 				type === "mode"
@@ -481,7 +491,12 @@ class RunSession {
 	private async spawn(context: vscode.ExtensionContext): Promise<void> {
 		const { runtime, env, book } = standInRun(context);
 		if (book === undefined) {
-			throw new Error("RAS 上で実行するときにブックを読み書きするためのファイルが見つからないため、実行モードにできません。設定 ras.debug.bookAddon で場所を指定できます。");
+			throw new Error(
+				t(
+					"RAS 上で実行するときにブックを読み書きするためのファイルが見つからないため、実行モードにできません。設定 ras.debug.bookAddon で場所を指定できます。",
+					"Run mode is not available: the file that reads and writes workbooks when running on RAS was not found. Its location can be set with the setting ras.debug.bookAddon.",
+				),
+			);
 		}
 		const debugDir = path.join(this.root, "build", "debug");
 		let forms: string[] = [];
@@ -492,11 +507,11 @@ class RunSession {
 		}
 		// The forms the handlers show are drawn in panels, as in a debug run.
 		if (forms.length > 0) {
-			this.formHost = await FormHost.start(context);
+			this.formHost = await FormHost.start(context, this.root);
 			env.RAS_FORM_HOST = String(this.formHost.port);
 		}
 		const out = runOutput();
-		out.appendLine("> 実行モード（シートプレビュー）");
+		out.appendLine(t("> 実行モード（シートプレビュー）", "> Run mode (sheet preview)"));
 		const child = cp.spawn(runtime, ["--enable-source-maps", path.join(debugDir, "ras-main.js"), "--serve", this.dir], { cwd: this.root, env, windowsHide: true });
 		this.child = child;
 		let pending = "";
@@ -512,11 +527,11 @@ class RunSession {
 		child.stderr?.setEncoding("utf8");
 		child.stderr?.on("data", (chunk: string) => out.append(chunk));
 		child.stdin?.on("error", () => undefined);
-		child.on("error", (error) => out.appendLine(`[ras] 実行モードのプロセスを起動できません: ${error.message}`));
+		child.on("error", (error) => out.appendLine(t(`[ras] 実行モードのプロセスを起動できません: ${error.message}`, `[ras] Cannot start the process of run mode: ${error.message}`)));
 		child.on("exit", (code) => {
 			this.child = undefined;
 			for (const done of this.waiting.values()) {
-				done({ id: 0, ok: false, error: { code: 0, description: `プログラムが終了しました（終了コード ${code ?? "?"}）。`, file: null, line: 0 } });
+				done({ id: 0, ok: false, error: { code: 0, description: t(`プログラムが終了しました（終了コード ${code ?? "?"}）。`, `The program exited (exit code ${code ?? "?"}).`), file: null, line: 0 } });
 			}
 			this.waiting.clear();
 			this.formHost?.dispose();
@@ -555,7 +570,7 @@ class RunSession {
 	request(m: Record<string, unknown>): Promise<RunReply> {
 		const stdin = this.child?.stdin;
 		if (stdin === null || stdin === undefined || !stdin.writable) {
-			return Promise.resolve({ id: 0, ok: false, error: { code: 0, description: "実行モードのプログラムは終了しています。", file: null, line: 0 } });
+			return Promise.resolve({ id: 0, ok: false, error: { code: 0, description: t("実行モードのプログラムは終了しています。", "The program of run mode has exited."), file: null, line: 0 } });
 		}
 		const id = this.next++;
 		return new Promise((resolve) => {
@@ -600,15 +615,15 @@ class RunSession {
 
 /** What the program reported: the error that ended a request, those of the handlers. */
 function reportRun(reply: RunReply): void {
-	const at = (file: string | null, line: number) => (file ? `（${file}:${line}）` : "");
+	const at = (file: string | null, line: number) => (file ? t(`（${file}:${line}）`, ` (${file}:${line})`) : "");
 	if (!reply.ok && reply.error !== undefined) {
-		void vscode.window.showErrorMessage(`RAS: 実行時エラー ${reply.error.code ? `${reply.error.code}: ` : ""}${reply.error.description}${at(reply.error.file, reply.error.line)}`);
+		void vscode.window.showErrorMessage(`RAS: ${t("実行時エラー", "Run-time error")} ${reply.error.code ? `${reply.error.code}: ` : ""}${reply.error.description}${at(reply.error.file, reply.error.line)}`);
 	}
 	for (const e of reply.errors ?? []) {
-		void vscode.window.showErrorMessage(`RAS: ${e.handler}: 実行時エラー ${e.code}: ${e.description}${at(e.file, e.line)}`);
+		void vscode.window.showErrorMessage(`RAS: ${e.handler}: ${t("実行時エラー", "Run-time error")} ${e.code}: ${e.description}${at(e.file, e.line)}`);
 	}
 	if (reply.snapshotError !== undefined) {
-		runOutput().appendLine(`[ras] ブックを書き出せませんでした: ${reply.snapshotError}`);
+		runOutput().appendLine(t(`[ras] ブックを書き出せませんでした: ${reply.snapshotError}`, `[ras] Could not write out the workbook: ${reply.snapshotError}`));
 	}
 }
 
@@ -616,7 +631,7 @@ function reportRun(reply: RunReply): void {
 async function runPage(what: Shown, session: RunSession): Promise<string> {
 	const file = session.snapshot();
 	if (file === undefined) {
-		throw new Error("実行中のブックを読み取れませんでした。");
+		throw new Error(t("実行中のブックを読み取れませんでした。", "Could not read the workbook of the running program."));
 	}
 	// The controls as the program has them (their values, captions, items).
 	const controls = path.join(session.dir, "controls.json");
@@ -630,18 +645,18 @@ async function switchMode(what: Shown, run: boolean): Promise<string | undefined
 			return undefined;
 		}
 		if (sheetFolder(what) === undefined || what.root === undefined) {
-			throw new Error("実行モードは、ras.toml の project.workbook のブックで使えます。");
+			throw new Error(t("実行モードは、ras.toml の project.workbook のブックで使えます。", "Run mode is available on the workbook of project.workbook in ras.toml."));
 		}
 		if (!vscode.workspace.isTrusted) {
-			throw new Error("ワークスペースを信頼するまで、プログラムは実行できません。");
+			throw new Error(t("ワークスペースを信頼するまで、プログラムは実行できません。", "The program cannot run until the workspace is trusted."));
 		}
 		if (extensionContext === undefined) {
-			throw new Error("拡張機能の準備ができていません。");
+			throw new Error(t("拡張機能の準備ができていません。", "The extension is not ready."));
 		}
 		const context = extensionContext;
 		const root = what.root;
 		await vscode.workspace.saveAll(false);
-		const session = await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: "RAS: 実行モードを開始しています…" }, () => RunSession.start(context, root));
+		const session = await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: t("RAS: 実行モードを開始しています…", "RAS: Starting run mode…") }, () => RunSession.start(context, root));
 		const reply = await session.request({ op: "start" });
 		reportRun(reply);
 		if (!reply.ok) {
@@ -657,7 +672,12 @@ async function switchMode(what: Shown, run: boolean): Promise<string | undefined
 				return;
 			}
 			what.run = undefined;
-			void vscode.window.showWarningMessage(`RAS: 実行モードのプログラムが終了しました（終了コード ${code ?? "?"}）。編集モードに戻ります。`);
+			void vscode.window.showWarningMessage(
+				t(
+					`RAS: 実行モードのプログラムが終了しました（終了コード ${code ?? "?"}）。編集モードに戻ります。`,
+					`RAS: The program of run mode exited (exit code ${code ?? "?"}). Back to edit mode.`,
+				),
+			);
 			queue = queue
 				.then(async () => {
 					if (panel !== undefined && shown === what) {
@@ -674,7 +694,12 @@ async function switchMode(what: Shown, run: boolean): Promise<string | undefined
 	}
 	what.run = undefined;
 	await session.stop();
-	runOutput().appendLine("（実行モードを終了しました。プログラムが変えたブックは build/debug/workbooks/ に保存されます）");
+	runOutput().appendLine(
+		t(
+			"（実行モードを終了しました。プログラムが変えたブックは build/debug/workbooks/ に保存されます）",
+			"(Run mode ended. The workbooks the program changed are saved in build/debug/workbooks/.)",
+		),
+	);
 	// The page shows the sheet it showed last.
 	what.sheet = undefined;
 	return page(what.root, what.file, undefined, undefined, undefined, undefined, true);
@@ -684,7 +709,7 @@ async function switchMode(what: Shown, run: boolean): Promise<string | undefined
 async function runEvent(what: Shown, m: RunMessage): Promise<string | undefined> {
 	const session = what.run;
 	if (session === undefined) {
-		throw new Error("実行モードではありません。");
+		throw new Error(t("実行モードではありません。", "Not in run mode."));
 	}
 	const { type: _type, id, ...request } = m;
 	const reply = await session.request(request);
@@ -732,8 +757,12 @@ async function sheetAction(what: Shown, m: SheetMessage): Promise<string | undef
 	const color = typeof m.color === "string" && m.color !== "" ? m.color : undefined;
 	if (sheetFolder(what) === undefined) {
 		if (m.action === "remove") {
-			const remove = "削除する";
-			const choice = await vscode.window.showWarningMessage(`シート「${m.sheet}」を ${path.basename(what.file)} から削除します。`, { modal: true }, remove);
+			const remove = t("削除する", "Delete");
+			const choice = await vscode.window.showWarningMessage(
+				t(`シート「${m.sheet}」を ${path.basename(what.file)} から削除します。`, `The sheet "${m.sheet}" will be deleted from ${path.basename(what.file)}.`),
+				{ modal: true },
+				remove,
+			);
 			if (choice !== remove) {
 				return undefined;
 			}
@@ -753,7 +782,7 @@ async function sheetAction(what: Shown, m: SheetMessage): Promise<string | undef
 	let html: string | undefined;
 	if (m.action === "add" && color !== undefined && result.name !== undefined) {
 		if (result.live === true) {
-			void vscode.window.showWarningMessage("RAS: Excel で開いているブックのシート見出しの色は、Excel で設定してください。");
+			void vscode.window.showWarningMessage(t("RAS: Excel で開いているブックのシート見出しの色は、Excel で設定してください。", "RAS: Set the tab color of a sheet of a workbook open in Excel in Excel."));
 		} else {
 			html = await edit(now, [{ op: "tabColor", sheet: result.name, color }]);
 		}
@@ -892,10 +921,10 @@ function bodyLineOf(code: vscode.TextDocument, name: string): number | undefined
 async function openObjectEvent(what: Shown, m: ObjectEvent): Promise<string | undefined> {
 	const folder = sheetFolder(what);
 	if (folder === undefined || what.root === undefined) {
-		throw new Error("イベントは、ras.toml の project.workbook のブックで追加できます。");
+		throw new Error(t("イベントは、ras.toml の project.workbook のブックで追加できます。", "Events can be added on the workbook of project.workbook in ras.toml."));
 	}
 	if (!m.codeName) {
-		throw new Error(`シート ${m.sheet} のコード名が分かりません。`);
+		throw new Error(t(`シート ${m.sheet} のコード名が分かりません。`, `The code name of the sheet ${m.sheet} is unknown.`));
 	}
 	const sheetFile = path.join(folder, `${m.codeName}.ras`);
 	if (m.activex !== undefined) {
@@ -909,15 +938,20 @@ async function openObjectEvent(what: Shown, m: ObjectEvent): Promise<string | un
 async function openControlEvent(sheetFile: string, m: ObjectEvent): Promise<void> {
 	const events = m.activex && m.object ? sheetControlEvents(m.activex, m.object) : [];
 	if (events.length === 0) {
-		throw new Error(`${m.object || "このコントロール"} は Microsoft Forms 2.0 のコントロールではないため、イベントを選べません。ハンドラー（@on("${m.object || "<名前>"}.<イベント>")）は、VBE が作るイベント プロシージャの宣言どおりの引数で手で書いてください。`);
+		throw new Error(
+			t(
+				`${m.object || "このコントロール"} は Microsoft Forms 2.0 のコントロールではないため、イベントを選べません。ハンドラー（@on("${m.object || "<名前>"}.<イベント>")）は、VBE が作るイベント プロシージャの宣言どおりの引数で手で書いてください。`,
+				`${m.object || "This control"} is not a Microsoft Forms 2.0 control, so its events cannot be chosen. Write the handler (@on("${m.object || "<name>"}.<event>")) by hand, with the arguments of the event procedure the VBE declares.`,
+			),
+		);
 	}
 	let event: EventDescriptor | undefined = events.find((e) => e.isDefault) ?? events[0];
 	if (m.choose) {
 		const text = await textOf(sheetFile);
 		const items = [...events]
 			.sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
-			.map((e) => ({ label: e.name, description: `(${rasParams(e.signature)})`, detail: findHandler(text, m.object, e.name) ? "ハンドラーがあります" : undefined, event: e }));
-		const picked = await vscode.window.showQuickPick(items, { placeHolder: `${m.object} のハンドラーを開くイベントを選んでください` });
+			.map((e) => ({ label: e.name, description: `(${rasParams(e.signature)})`, detail: findHandler(text, m.object, e.name) ? t("ハンドラーがあります", "Has a handler") : undefined, event: e }));
+		const picked = await vscode.window.showQuickPick(items, { placeHolder: t(`${m.object} のハンドラーを開くイベントを選んでください`, `Choose the event of ${m.object} whose handler to open`) });
 		event = picked?.event;
 	}
 	if (event === undefined) {
@@ -956,8 +990,8 @@ async function findMacro(root: string, macro: string): Promise<{ file: string; n
  * (`OnAction`); or the macro assigned to it, or one chosen from the RAS files.
  */
 async function assignMacro(what: Shown, root: string, sheetFile: string, m: ObjectEvent): Promise<string | undefined> {
-	const label = m.object || "このコントロール";
-	const ev = m.eventName ?? "クリック";
+	const label = m.object || t("このコントロール", "this control");
+	const ev = m.eventName ?? t("クリック", "Click");
 	const open = async (file: string, name: string) => {
 		const code = await documentOf(file);
 		await reveal(code, bodyLineOf(code, name) ?? 0);
@@ -980,7 +1014,12 @@ async function assignMacro(what: Shown, root: string, sheetFile: string, m: Obje
 	if (!m.choose && m.macro && !generated) {
 		const found = await findMacro(root, m.macro);
 		if (found === undefined) {
-			throw new Error(`${label} の${ev}イベントに登録された ${m.macro} は、プロジェクトの RAS のファイルにありません（ブックの VBA だけにある関数かもしれません）。`);
+			throw new Error(
+				t(
+					`${label} の${ev}イベントに登録された ${m.macro} は、プロジェクトの RAS のファイルにありません（ブックの VBA だけにある関数かもしれません）。`,
+					`${m.macro}, assigned to the ${ev} event of ${label}, is not in the RAS files of the project (it may be a function in the VBA of the workbook only).`,
+				),
+			);
 		}
 		await open(found.file, found.name);
 		return undefined;
@@ -1000,11 +1039,12 @@ async function assignMacro(what: Shown, root: string, sheetFile: string, m: Obje
 						{
 							label: `$(symbol-event) @on("${m.object}.Click")`,
 							description: path.basename(sheetFile),
-							detail: findHandler(await textOf(sheetFile), m.object, "Click") ? `ハンドラーがあります${generated ? "（登録されています）" : ""}` : "ハンドラーを追加します",
+							detail: findHandler(await textOf(sheetFile), m.object, "Click") ? t(`ハンドラーがあります${generated ? "（登録されています）" : ""}`, `Has a handler${generated ? " (assigned)" : ""}`)
+								: t("ハンドラーを追加します", "Adds a handler"),
 							handler: true,
 						},
 					]
-				: [{ label: `$(add) 新しい関数: ${m.codeName}.${fresh}`, description: path.basename(sheetFile), target: chosen, create: true }];
+				: [{ label: t(`$(add) 新しい関数: ${m.codeName}.${fresh}`, `$(add) New function: ${m.codeName}.${fresh}`), description: path.basename(sheetFile), target: chosen, create: true }];
 		for (const f of await macroFiles(root)) {
 			const macros = macrosOf(await textOf(f.file));
 			if (macros.length > 0) {
@@ -1012,10 +1052,10 @@ async function assignMacro(what: Shown, root: string, sheetFile: string, m: Obje
 			}
 			for (const x of macros) {
 				const full = `${f.module}.${x.name}`;
-				items.push({ label: full, description: vscode.workspace.asRelativePath(f.file), detail: m.macro.replace(/^.*!/, "").toLowerCase() === full.toLowerCase() ? "登録されています" : undefined, target: { file: f.file, module: f.module, name: x.name } });
+				items.push({ label: full, description: vscode.workspace.asRelativePath(f.file), detail: m.macro.replace(/^.*!/, "").toLowerCase() === full.toLowerCase() ? t("登録されています", "Assigned") : undefined, target: { file: f.file, module: f.module, name: x.name } });
 			}
 		}
-		const picked = await vscode.window.showQuickPick(items, { placeHolder: `${label} の${ev}イベントに登録するハンドラー・関数を選んでください` });
+		const picked = await vscode.window.showQuickPick(items, { placeHolder: t(`${label} の${ev}イベントに登録するハンドラー・関数を選んでください`, `Choose the handler or function to assign to the ${ev} event of ${label}`) });
 		if (picked?.handler) {
 			return handler();
 		}
@@ -1049,9 +1089,10 @@ export async function showWorkbook(file: string): Promise<void> {
 	try {
 		// A workbook a run saved is shown with what the run changed; the others are edited in place.
 		const editable = before === undefined && !saved;
-		show(await page(root, file, before, undefined, before, undefined, editable), `シートプレビュー: ${path.basename(file)}`, true, { root, file, editable });
+		show(await page(root, file, before, undefined, before, undefined, editable), `${t("シートプレビュー", "Sheet Preview")}: ${path.basename(file)}`, true, { root, file, editable });
 	} catch (error) {
-		void vscode.window.showErrorMessage(`RAS: ${path.basename(file)} を表示できませんでした: ${error instanceof Error ? error.message : String(error)}`);
+		const reason = error instanceof Error ? error.message : String(error);
+		void vscode.window.showErrorMessage(t(`RAS: ${path.basename(file)} を表示できませんでした: ${reason}`, `RAS: Could not show ${path.basename(file)}: ${reason}`));
 	}
 }
 
@@ -1060,19 +1101,25 @@ export async function showSheetOf(uri: vscode.Uri): Promise<void> {
 	const file = uri.fsPath;
 	const sheet = sheetOfRasFile(file);
 	if (sheet === undefined) {
-		void vscode.window.showInformationMessage(`RAS: ${path.basename(file)} はワークシートのファイルではありません（シートのファイルは objects/Sheet1.ras のように、objects/ にシートのコード名で置きます）。`);
+		void vscode.window.showInformationMessage(
+			t(
+				`RAS: ${path.basename(file)} はワークシートのファイルではありません（シートのファイルは objects/Sheet1.ras のように、objects/ にシートのコード名で置きます）。`,
+				`RAS: ${path.basename(file)} is not the file of a worksheet (a sheet's file is in objects/, named after the sheet's code name, like objects/Sheet1.ras).`,
+			),
+		);
 		return;
 	}
 	const root = projectRoot(file);
 	const book = root === undefined ? undefined : projectWorkbook(root);
 	if (root === undefined || book === undefined || !fs.existsSync(book)) {
-		void vscode.window.showErrorMessage("RAS: ras.toml の project.workbook のブックが見つかりません。");
+		void vscode.window.showErrorMessage(t("RAS: ras.toml の project.workbook のブックが見つかりません。", "RAS: The workbook of project.workbook in ras.toml was not found."));
 		return;
 	}
 	try {
-		show(await page(root, book, undefined, undefined, undefined, sheet, true), `シートプレビュー: ${sheet}（${path.basename(book)}）`, true, { root, file: book, sheet, editable: true });
+		show(await page(root, book, undefined, undefined, undefined, sheet, true), t(`シートプレビュー: ${sheet}（${path.basename(book)}）`, `Sheet Preview: ${sheet} (${path.basename(book)})`), true, { root, file: book, sheet, editable: true });
 	} catch (error) {
-		void vscode.window.showErrorMessage(`RAS: シート ${sheet} を表示できませんでした: ${error instanceof Error ? error.message : String(error)}`);
+		const reason = error instanceof Error ? error.message : String(error);
+		void vscode.window.showErrorMessage(t(`RAS: シート ${sheet} を表示できませんでした: ${reason}`, `RAS: Could not show the sheet ${sheet}: ${reason}`));
 	}
 }
 
@@ -1107,7 +1154,7 @@ async function pickWorkbook(): Promise<string | undefined> {
 	const found = await vscode.workspace.findFiles("**/*.{xlsx,xlsm}", "**/{node_modules,.git}/**", 200);
 	const files = found.map((u) => u.fsPath).filter((f) => !path.basename(f).startsWith("~$"));
 	if (files.length === 0) {
-		void vscode.window.showInformationMessage("RAS: ワークスペースにブック（.xlsx / .xlsm）がありません。");
+		void vscode.window.showInformationMessage(t("RAS: ワークスペースにブック（.xlsx / .xlsm）がありません。", "RAS: There are no workbooks (.xlsx / .xlsm) in the workspace."));
 		return undefined;
 	}
 	const time = (f: string): number => {
@@ -1121,7 +1168,7 @@ async function pickWorkbook(): Promise<string | undefined> {
 	files.sort((a, b) => time(b) - time(a));
 	const picked = await vscode.window.showQuickPick(
 		files.map((f) => ({ label: path.basename(f), description: vscode.workspace.asRelativePath(path.dirname(f)), file: f })),
-		{ placeHolder: "表示するブックを選んでください" },
+		{ placeHolder: t("表示するブックを選んでください", "Choose the workbook to show") },
 	);
 	return picked?.file;
 }
@@ -1184,7 +1231,7 @@ class Follower implements vscode.DebugAdapterTracker {
 			const before = fs.existsSync(last) ? last : book.source !== null && fs.existsSync(book.source) ? book.source : undefined;
 			const source = book.source !== null && fs.existsSync(book.source) ? book.source : undefined;
 			const html = await page(root, path.join(current, book.file), before, book.name, source);
-			show(html, `シートプレビュー: ${book.name}（デバッグ中）`, false, undefined);
+			show(html, t(`シートプレビュー: ${book.name}（デバッグ中）`, `Sheet Preview: ${book.name} (debugging)`), false, undefined);
 			this.shown = key;
 		} catch {
 			// The program went on, or the session ended, before the answer: nothing to show.

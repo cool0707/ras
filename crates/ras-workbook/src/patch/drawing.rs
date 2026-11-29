@@ -118,9 +118,9 @@ pub(super) fn sizes_of(bytes: &[u8], sheet: &str) -> Result<Sizes> {
     let book = Book::open_bytes(bytes)?;
     let si = book
         .find_sheet(sheet)
-        .ok_or_else(|| format!("シート `{sheet}` がありません"))?;
+        .ok_or_else(|| ras_i18n::trf!("シート `{sheet}` がありません", "No sheet `{sheet}`"))?;
     book.sizes(si)
-        .ok_or_else(|| format!("シート `{sheet}` がありません"))
+        .ok_or_else(|| ras_i18n::trf!("シート `{sheet}` がありません", "No sheet `{sheet}`"))
 }
 
 // ---------------------------------------------------------------------------- the drawing
@@ -146,7 +146,7 @@ pub(super) fn drawing_of(s: &mut Sheet, make: bool) -> Result<Option<Drawing>> {
     if let Some(part) = found {
         let doc = s
             .text(&part)?
-            .ok_or_else(|| format!("{part} がありません"))?;
+            .ok_or_else(|| ras_i18n::trf!("{part} がありません", "{part} is missing"))?;
         return Ok(Some(Drawing {
             part,
             doc,
@@ -193,7 +193,10 @@ pub(super) fn ns_prefix(doc: &str, root: &El, ns: &str) -> Option<String> {
 /// The drawing with a new anchor (`make` writes it with the drawing's prefix for the
 /// spreadsheet drawing and `a:` for DrawingML, and the id its object gets) at its end.
 fn append(doc: &str, make: impl FnOnce(&str, &str, u32) -> String) -> Result<String> {
-    let root = scan::tree(doc, &[]).ok_or("描画のパートを読み取れません")?;
+    let root = scan::tree(doc, &[]).ok_or(ras_i18n::tr!(
+        "描画のパートを読み取れません",
+        "Cannot read the drawing part"
+    ))?;
     let x = ns_prefix(doc, &root, XDR_NS).unwrap_or_else(|| scan::prefix(root.name).to_string());
     // `a:` declared on the anchor where the root does not have it so.
     let a_decl = if ns_prefix(doc, &root, A_NS).as_deref() == Some("a:") {
@@ -275,13 +278,18 @@ pub(super) fn shape(
         .iter()
         .find(|(k, _)| *k == kind)
         .map(|(_, n)| *n)
-        .ok_or_else(|| format!("図形 `{kind}` はありません"))?;
+        .ok_or_else(|| {
+            ras_i18n::trf!("図形 `{kind}` はありません", "There is no shape `{kind}`")
+        })?;
     let sizes = sizes_of(bytes, sheet)?;
     let line = matches!(kind, "line" | "arrow");
     let own = shape_size(kind);
     let (x0, y0, x1, y1) = box_of(&sizes, place, own);
     let mut s = Sheet::open(bytes, sheet)?;
-    let d = drawing_of(&mut s, true)?.ok_or("描画のパートを作れません")?;
+    let d = drawing_of(&mut s, true)?.ok_or(ras_i18n::tr!(
+        "描画のパートを作れません",
+        "Cannot create the drawing part"
+    ))?;
     let doc = append(&d.doc, |x, a_decl, id| {
         let name = scan::escape(&format!("{base} {}", id - 1));
         let flips = format!(
@@ -428,15 +436,24 @@ pub(super) fn picture_info(data: &[u8]) -> Option<(&'static str, &'static str, (
 /// (its own size where the place gives none), as Excel's 挿入 > 画像 puts one: moving with its
 /// cells, not sized with them.
 pub(super) fn picture(bytes: &[u8], sheet: &str, place: &Place, data: &[u8]) -> Result<Vec<u8>> {
-    let (ext, mime, own) = picture_info(data)
-        .ok_or("画像の形式が読み取れません（PNG・JPEG・GIF・BMP の画像を指定してください）")?;
+    let (ext, mime, own) = picture_info(data).ok_or(ras_i18n::tr!(
+        "画像の形式が読み取れません（PNG・JPEG・GIF・BMP の画像を指定してください）",
+        "Cannot read the format of the picture (give a PNG, JPEG, GIF or BMP picture)"
+    ))?;
     if own.0 <= 0.0 || own.1 <= 0.0 {
-        return Err("画像の大きさが読み取れません".into());
+        return Err(ras_i18n::tr!(
+            "画像の大きさが読み取れません",
+            "Cannot read the size of the picture"
+        )
+        .into());
     }
     let sizes = sizes_of(bytes, sheet)?;
     let (x0, y0, x1, y1) = box_of(&sizes, place, own);
     let mut s = Sheet::open(bytes, sheet)?;
-    let d = drawing_of(&mut s, true)?.ok_or("描画のパートを作れません")?;
+    let d = drawing_of(&mut s, true)?.ok_or(ras_i18n::tr!(
+        "描画のパートを作れません",
+        "Cannot create the drawing part"
+    ))?;
     let media = s.free("xl/media/image", &format!(".{ext}"));
     s.put_bytes(&media, data.to_vec());
     s.content_type(None, Some(ext), mime)?;
@@ -474,7 +491,13 @@ pub(super) fn base64_decode(text: &str) -> Result<Vec<u8>> {
             b'/' | b'_' => 63,
             b'=' => break,
             b' ' | b'\n' | b'\r' | b'\t' => continue,
-            _ => return Err("`data` は base64 で指定してください".into()),
+            _ => {
+                return Err(ras_i18n::tr!(
+                    "`data` は base64 で指定してください",
+                    "`data` must be base64"
+                )
+                .into());
+            }
         };
         acc = acc << 6 | v as u32;
         bits += 6;
@@ -652,8 +675,9 @@ pub(super) fn object(
             || change.inset.is_some()
             || change.inset_auto.is_some();
         if *change != mine {
-            return Err(format!(
+            return Err(ras_i18n::trf!(
                 "`{}` はコントロールのため、塗りつぶし・線・回転・重なり順は変えられません",
+                "`{}` is a control, so its fill, line, rotation and order cannot be changed",
                 if name.is_empty() {
                     format!("_x0000_s{id}")
                 } else {
@@ -678,8 +702,9 @@ pub(super) fn object(
         return Ok(out);
     }
     if control_only {
-        return Err(format!(
-            "`{name}` はフォーム コントロールではないため、リンクするセル・値などはありません"
+        return Err(ras_i18n::trf!(
+            "`{name}` はフォーム コントロールではないため、リンクするセル・値などはありません",
+            "`{name}` is not a form control, so it has no linked cell, value, etc."
         ));
     }
     if change.control_format.is_some()
@@ -688,26 +713,36 @@ pub(super) fn object(
         || change.text_valign.is_some()
         || change.inset_auto.is_some()
     {
-        return Err(format!(
-            "`{name}` はコントロールではないため、ここではフォント・文字の色・背景の色・配置・代替テキストなどは変えられません"
+        return Err(ras_i18n::trf!(
+            "`{name}` はコントロールではないため、ここではフォント・文字の色・背景の色・配置・代替テキストなどは変えられません",
+            "`{name}` is not a control, so its font, text color, background color, alignment, alternative text, etc. cannot be changed here"
         ));
     }
     if name.is_empty() {
-        return Err(format!(
+        return Err(ras_i18n::trf!(
             "シート `{sheet}` にコントロール `_x0000_s{}` がありません",
+            "The sheet `{sheet}` has no control `_x0000_s{}`",
             change.shape.unwrap_or_default()
         ));
     }
     let sizes = sizes_of(bytes, sheet)?;
     let mut s = Sheet::open(bytes, sheet)?;
-    let missing = || format!("シート `{sheet}` に図形・画像 `{name}` がありません");
+    let missing = || {
+        ras_i18n::trf!(
+            "シート `{sheet}` に図形・画像 `{name}` がありません",
+            "The sheet `{sheet}` has no shape or picture `{name}`"
+        )
+    };
     let d = drawing_of(&mut s, false)?.ok_or_else(missing)?;
     let mut doc = d.doc.clone();
 
     // One pass after another, each on the drawing the one before wrote: an edit of a pass may
     // span what another changes (the text of the object moved, its shape properties).
     for pass in 0..5 {
-        let root = scan::tree(&doc, &[]).ok_or("描画のパートを読み取れません")?;
+        let root = scan::tree(&doc, &[]).ok_or(ras_i18n::tr!(
+            "描画のパートを読み取れません",
+            "Cannot read the drawing part"
+        ))?;
         let all = units(&root);
         let at = all
             .iter()
@@ -720,8 +755,9 @@ pub(super) fn object(
         let unit = &all[at];
         // A form or ActiveX control is drawn from the sheet's controls and its VML shape too.
         if unit.anchors.iter().any(|a| first(a, "compatExt").is_some()) {
-            return Err(format!(
-                "`{name}` はコントロールのため、ここでは変更・削除できません（Excel で行ってください）"
+            return Err(ras_i18n::trf!(
+                "`{name}` はコントロールのため、ここでは変更・削除できません（Excel で行ってください）",
+                "`{name}` is a control, so it cannot be changed or deleted here (do it in Excel)"
             ));
         }
         let mut edits = Edits::default();
@@ -741,7 +777,12 @@ pub(super) fn object(
                         let rot = object_of(a).map_or(0.0, |o| rot_of(&doc, o));
                         let now = anchor_box(&doc, &sizes, a)
                             .map(|b| turn_box(b, rot))
-                            .ok_or_else(|| format!("`{name}` の位置を読み取れません"))?;
+                            .ok_or_else(|| {
+                                ras_i18n::trf!(
+                                    "`{name}` の位置を読み取れません",
+                                    "Cannot read the position of `{name}`"
+                                )
+                            })?;
                         let own = (now.2 - now.0, now.3 - now.1);
                         let new = box_of(&sizes, place, own);
                         write_anchor(&doc, a, &sizes, turn_box(new, rot), &mut edits);
@@ -755,8 +796,7 @@ pub(super) fn object(
                 if let Some(text) = &change.text {
                     for a in &unit.anchors {
                         let obj = object_of(a).filter(|o| o.local() == "sp").ok_or_else(|| {
-                format!(
-                    "`{name}` には文字を入れられません（図形・テキスト ボックスに入れられます）"
+                ras_i18n::trf!("`{name}` には文字を入れられません（図形・テキスト ボックスに入れられます）", "`{name}` cannot hold text (shapes and text boxes can)"
                 )
             })?;
                         set_text(&doc, obj, text, &mut edits);
@@ -787,8 +827,12 @@ pub(super) fn object(
                     if a.local() == "twoCellAnchor" {
                         continue;
                     }
-                    let b = anchor_box(&doc, &sizes, a)
-                        .ok_or_else(|| format!("`{name}` の位置を読み取れません"))?;
+                    let b = anchor_box(&doc, &sizes, a).ok_or_else(|| {
+                        ras_i18n::trf!(
+                            "`{name}` の位置を読み取れません",
+                            "Cannot read the position of `{name}`"
+                        )
+                    })?;
                     let x = scan::prefix(a.name);
                     let rest: String = a
                         .children
@@ -951,34 +995,44 @@ fn style(
         return Ok(());
     }
     if adjust.is_some() && kind != "sp" && kind != "cxnSp" {
-        return Err(format!(
-            "`{name}` は図形ではないため、調整ハンドル（`adjust`）はありません"
+        return Err(ras_i18n::trf!(
+            "`{name}` は図形ではないため、調整ハンドル（`adjust`）はありません",
+            "`{name}` is not a shape, so it has no adjustment handles (`adjust`)"
         ));
     }
     if kind == "graphicFrame" {
-        return Err(format!(
-            "`{name}` はグラフのため、ここでは書式・回転を変えられません（Excel で行ってください）"
+        return Err(ras_i18n::trf!(
+            "`{name}` はグラフのため、ここでは書式・回転を変えられません（Excel で行ってください）",
+            "`{name}` is a chart, so its format and rotation cannot be changed here (do it in Excel)"
         ));
     }
     if fx && kind == "grpSp" {
-        return Err(format!(
-            "`{name}` はグループのため、効果を変えられません（グループの中の図形ごとに Excel で行ってください）"
+        return Err(ras_i18n::trf!(
+            "`{name}` はグループのため、効果を変えられません（グループの中の図形ごとに Excel で行ってください）",
+            "`{name}` is a group, so its effects cannot be changed (do it in Excel for each shape in the group)"
         ));
     }
     if (fill.is_some() || line) && kind == "grpSp" {
-        return Err(format!(
-            "`{name}` はグループのため、塗りつぶし・線を変えられません（グループの中の図形ごとに Excel で行ってください）"
+        return Err(ras_i18n::trf!(
+            "`{name}` はグループのため、塗りつぶし・線を変えられません（グループの中の図形ごとに Excel で行ってください）",
+            "`{name}` is a group, so its fill and line cannot be changed (do it in Excel for each shape in the group)"
         ));
     }
     if fill.is_some() && kind == "cxnSp" {
-        return Err(format!("`{name}` は線のため、塗りつぶしはありません"));
+        return Err(ras_i18n::trf!(
+            "`{name}` は線のため、塗りつぶしはありません",
+            "`{name}` is a line, so it has no fill"
+        ));
     }
     let Some(props) = obj
         .children
         .iter()
         .find(|c| c.local() == "spPr" || c.local() == "grpSpPr")
     else {
-        return Err(format!("`{name}` の書式を読み取れません"));
+        return Err(ras_i18n::trf!(
+            "`{name}` の書式を読み取れません",
+            "Cannot read the format of `{name}`"
+        ));
     };
     // The prefix of DrawingML: as its children have it, as the drawing declares it, or `a:`
     // declared where it is written.
@@ -1003,17 +1057,25 @@ fn style(
     let mut changed = false;
     if let Some(adjust) = adjust {
         let Some(i) = kids.iter().position(|k| k.0 == "prstGeom") else {
-            return Err(format!(
-                "`{name}` は既定の図形（prstGeom）ではないため、調整ハンドルはありません"
+            return Err(ras_i18n::trf!(
+                "`{name}` は既定の図形（prstGeom）ではないため、調整ハンドルはありません",
+                "`{name}` is not a preset shape (prstGeom), so it has no adjustment handles"
             ));
         };
-        kids[i].1 = with_adjust(&kids[i].1, adjust)
-            .ok_or_else(|| format!("`{name}` の形状（prstGeom）を読み取れません"))?;
+        kids[i].1 = with_adjust(&kids[i].1, adjust).ok_or_else(|| {
+            ras_i18n::trf!(
+                "`{name}` の形状（prstGeom）を読み取れません",
+                "Cannot read the geometry (prstGeom) of `{name}`"
+            )
+        })?;
         changed = true;
     }
     if turn {
         let Some(i) = kids.iter().position(|k| k.0 == "xfrm") else {
-            return Err(format!("`{name}` の位置と大きさ（xfrm）を読み取れません"));
+            return Err(ras_i18n::trf!(
+                "`{name}` の位置と大きさ（xfrm）を読み取れません",
+                "Cannot read the position and size (xfrm) of `{name}`"
+            ));
         };
         let mut attrs: Vec<(&str, Option<String>)> = Vec::new();
         if let Some(deg) = change.rotation {
@@ -1047,7 +1109,10 @@ fn style(
                     Some(w) => with_attrs(&kids[i].1, &[("w", Some(w.clone()))]),
                     None => kids[i].1.clone(),
                 };
-                let ln_el = scan::tree(&ln, &[]).ok_or("線の書式を読み取れません")?;
+                let ln_el = scan::tree(&ln, &[]).ok_or(ras_i18n::tr!(
+                    "線の書式を読み取れません",
+                    "Cannot read the line format"
+                ))?;
                 let mut inner: Vec<String> = ln_el
                     .children
                     .iter()
@@ -1136,7 +1201,7 @@ fn properties(
     }
     if let Some(on) = change.lock_text {
         let obj = object_of(a).filter(|o| o.local() == "sp").ok_or_else(|| {
-            format!("`{name}` には文字がないため、テキストのロックはありません（図形・テキスト ボックスにあります）")
+            ras_i18n::trf!("`{name}` には文字がないため、テキストのロックはありません（図形・テキスト ボックスにあります）", "`{name}` has no text, so it has no text locking (shapes and text boxes have it)")
         })?;
         edits.replace(
             obj.open.clone(),
@@ -1256,15 +1321,19 @@ fn effects(
     name: &str,
 ) -> Result<()> {
     if kids.iter().any(|k| k.0 == "effectDag") {
-        return Err(format!(
-            "`{name}` の効果は組み合わせ（effectDag）で書かれているため、ここでは変えられません（Excel で行ってください）"
+        return Err(ras_i18n::trf!(
+            "`{name}` の効果は組み合わせ（effectDag）で書かれているため、ここでは変えられません（Excel で行ってください）",
+            "The effects of `{name}` are written as a combination (effectDag), so they cannot be changed here (do it in Excel)"
         ));
     }
     let at = kids.iter().position(|k| k.0 == "effectLst");
     let (mut list, open, close, p) = match at {
         Some(i) => {
             let text = &kids[i].1;
-            let el = scan::tree(text, &[]).ok_or("効果の書式を読み取れません")?;
+            let el = scan::tree(text, &[]).ok_or(ras_i18n::tr!(
+                "効果の書式を読み取れません",
+                "Cannot read the effect format"
+            ))?;
             let list: Vec<(String, String)> = el
                 .children
                 .iter()
@@ -1297,8 +1366,13 @@ fn effects(
             }
             (None, None) => {}
             (Some(e), i) => {
-                let new = effect_xml(kind, i.map(|i| list[i].1.as_str()), e, &p)
-                    .ok_or_else(|| format!("`{name}` の効果（{kind}）を読み取れません"))?;
+                let new =
+                    effect_xml(kind, i.map(|i| list[i].1.as_str()), e, &p).ok_or_else(|| {
+                        ras_i18n::trf!(
+                            "`{name}` の効果（{kind}）を読み取れません",
+                            "Cannot read the effect ({kind}) of `{name}`"
+                        )
+                    })?;
                 match i {
                     Some(i) => list[i].1 = new,
                     None => list.push((kind.to_string(), new)),
@@ -1436,8 +1510,9 @@ fn text_box(
         return Ok(());
     }
     if obj.local() != "sp" {
-        return Err(format!(
-            "`{name}` には文字がないため、テキスト ボックスの設定はありません（図形・テキスト ボックスにあります）"
+        return Err(ras_i18n::trf!(
+            "`{name}` には文字がないため、テキスト ボックスの設定はありません（図形・テキスト ボックスにあります）",
+            "`{name}` has no text, so it has no text box settings (shapes and text boxes have them)"
         ));
     }
     let emu = |pt: f64| Some(((pt * 12700.0).round() as i64).to_string());
@@ -1458,7 +1533,10 @@ fn text_box(
     match obj.child("txBody") {
         Some(body) => {
             let Some(pr) = body.child("bodyPr") else {
-                return Err(format!("`{name}` の文字の書式（bodyPr）を読み取れません"));
+                return Err(ras_i18n::trf!(
+                    "`{name}` の文字の書式（bodyPr）を読み取れません",
+                    "Cannot read the text format (bodyPr) of `{name}`"
+                ));
             };
             edits.replace(pr.span(), with_attrs(&doc[pr.span()], &attrs));
         }

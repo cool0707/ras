@@ -413,19 +413,30 @@ impl Collector {
                     sheet
                 };
                 if let Some(doc) = document {
-                    let msg = format!(
-                        "VBA モジュール名 `{}` が{}と重複します。{}のコードは `objects/{doc}.ras` に書きます（`src/` のファイルは標準モジュールになります）",
-                        self.prog.modules[m].vba_name,
-                        if doc == "ThisWorkbook" { "ブックのモジュール `ThisWorkbook` ".to_string() } else { format!("シートのコード名 `{doc}` ") },
-                        if doc == "ThisWorkbook" { "ブック" } else { "シート" }
-                    );
+                    let name = &self.prog.modules[m].vba_name;
+                    let msg = if ras_i18n::is_ja() {
+                        format!(
+                            "VBA モジュール名 `{}` が{}と重複します。{}のコードは `objects/{doc}.ras` に書きます（`src/` のファイルは標準モジュールになります）",
+                            name,
+                            if doc == "ThisWorkbook" { "ブックのモジュール `ThisWorkbook` ".to_string() } else { format!("シートのコード名 `{doc}` ") },
+                            if doc == "ThisWorkbook" { "ブック" } else { "シート" }
+                        )
+                    } else {
+                        format!(
+                            "The VBA module name `{}` collides with {}. The code of the {} goes in `objects/{doc}.ras` (files in `src/` become standard modules)",
+                            name,
+                            if doc == "ThisWorkbook" { "the workbook module `ThisWorkbook`".to_string() } else { format!("the sheet code name `{doc}`") },
+                            if doc == "ThisWorkbook" { "workbook" } else { "sheet" }
+                        )
+                    };
                     self.err(m, Span::default(), "E0102", msg);
                     continue;
                 }
             }
             if let Some(&other) = seen.get(&lower) {
-                let msg = format!(
+                let msg = ras_i18n::trf!(
                     "VBA モジュール名 `{}` が `{}` と重複します（VBA のモジュール名は大文字小文字を区別せず、プロジェクト内で一意である必要があります）",
+                    "The VBA module name `{}` collides with `{}` (VBA module names are case-insensitive and must be unique within the project)",
                     self.prog.modules[m].vba_name, self.prog.modules[other].rel_path
                 );
                 self.err(m, Span::default(), "E0102", msg);
@@ -474,7 +485,11 @@ impl Collector {
                 module,
                 name.span,
                 "E0101",
-                format!("`{}` は既に宣言されています", name.text),
+                ras_i18n::trf!(
+                    "`{}` は既に宣言されています",
+                    "`{}` is already declared",
+                    name.text
+                ),
             );
         }
     }
@@ -523,11 +538,16 @@ impl Collector {
         for item in &ast.items {
             let (span, what) = match item {
                 Item::Stmt(s) if !matches!(s.kind, ast::StmtKind::Empty | ast::StmtKind::Error) => {
-                    (s.span, "トップレベルの文")
+                    (
+                        s.span,
+                        ras_i18n::tr!("トップレベルの文", "top-level statements"),
+                    )
                 }
-                Item::Class(c) => (c.name.span, "クラス"),
-                Item::Interface(i) => (i.name.span, "インターフェイス"),
-                Item::Struct(s) => (s.name.span, "構造体"),
+                Item::Class(c) => (c.name.span, ras_i18n::tr!("クラス", "classes")),
+                Item::Interface(i) => {
+                    (i.name.span, ras_i18n::tr!("インターフェイス", "interfaces"))
+                }
+                Item::Struct(s) => (s.name.span, ras_i18n::tr!("構造体", "structs")),
                 Item::DeclareModule(d) => (d.span, "`declare module`"),
                 // A form's `export let` is a `Public` variable of the form (see `add_form_vars`).
                 Item::Var(v)
@@ -535,23 +555,33 @@ impl Collector {
                 {
                     continue
                 }
-                Item::Var(v) if v.exported && kind == ObjectKind::Form => {
-                    (v.name.span, "`export` した定数")
-                }
-                Item::Var(v) if v.exported => (v.name.span, "`export` した変数"),
-                Item::Enum(e) if e.exported => (e.name.span, "`export` した列挙型"),
-                Item::TypeAlias(a) if a.exported => (a.name.span, "`export` した型エイリアス"),
+                Item::Var(v) if v.exported && kind == ObjectKind::Form => (
+                    v.name.span,
+                    ras_i18n::tr!("`export` した定数", "exported constants"),
+                ),
+                Item::Var(v) if v.exported => (
+                    v.name.span,
+                    ras_i18n::tr!("`export` した変数", "exported variables"),
+                ),
+                Item::Enum(e) if e.exported => (
+                    e.name.span,
+                    ras_i18n::tr!("`export` した列挙型", "exported enums"),
+                ),
+                Item::TypeAlias(a) if a.exported => (
+                    a.name.span,
+                    ras_i18n::tr!("`export` した型エイリアス", "exported type aliases"),
+                ),
                 _ => continue,
             };
             if kind == ObjectKind::Form {
-                self.err(m, span, "E0630", format!("フォームのコードビハインドには{what}を書けません（関数・変数・定数・列挙型だけを書けます。共有するものは src/ のモジュールに置いてください）"));
+                self.err(m, span, "E0630", ras_i18n::trf!("フォームのコードビハインドには{what}を書けません（関数・変数・定数・列挙型だけを書けます。共有するものは src/ のモジュールに置いてください）", "A form's code-behind cannot contain {what} (only functions, variables, constants and enums are allowed; put shared code in a module under src/)"));
             } else {
                 let file = if kind == ObjectKind::Workbook {
-                    "`ThisWorkbook` のファイル"
+                    ras_i18n::tr!("`ThisWorkbook` のファイル", "The `ThisWorkbook` file")
                 } else {
-                    "シートのファイル"
+                    ras_i18n::tr!("シートのファイル", "A sheet's file")
                 };
-                self.err(m, span, "E0650", format!("{file}には{what}を書けません（VBA のドキュメントモジュールに置けないためです。関数・変数・定数・列挙型だけを書けます。共有するものは src/ のモジュールに置いてください）"));
+                self.err(m, span, "E0650", ras_i18n::trf!("{file}には{what}を書けません（VBA のドキュメントモジュールに置けないためです。関数・変数・定数・列挙型だけを書けます。共有するものは src/ のモジュールに置いてください）", "{file} cannot contain {what}, because a VBA document module cannot hold them. Only functions, variables, constants and enums are allowed; put shared code in a module under src/"));
             }
         }
     }
@@ -584,7 +614,7 @@ impl Collector {
                         .iter()
                         .any(|&f| self.prog.fns[f].name.eq_ignore_ascii_case(&d.name));
                 if taken {
-                    self.err(m, d.name_span, "E0101", format!("`{}` はフォームのコントロールか公開する関数と同じ名前です（`export` する変数には別の名前を付けてください）", d.name));
+                    self.err(m, d.name_span, "E0101", ras_i18n::trf!("`{}` はフォームのコントロールか公開する関数と同じ名前です（`export` する変数には別の名前を付けてください）", "`{}` has the same name as a control of the form or a public function (give the exported variable another name)", d.name));
                     continue;
                 }
                 // Written from outside the module, which the checker of this module does not see.
@@ -635,7 +665,7 @@ impl Collector {
                 continue;
             }
             let Some(decl) = form.decl else {
-                let msg = format!("フォーム `{}` のデザイン（forms/{}.form.json）が見つかりません。`ras form new` で作るか、ブックから `ras form pull` で取り出してください", self.prog.modules[m].vba_name, self.prog.modules[m].vba_name);
+                let msg = ras_i18n::trf!("フォーム `{}` のデザイン（forms/{}.form.json）が見つかりません。`ras form new` で作るか、ブックから `ras form pull` で取り出してください", "The design of the form `{}` (forms/{}.form.json) was not found. Create it with `ras form new` or extract it from the workbook with `ras form pull`.", self.prog.modules[m].vba_name, self.prog.modules[m].vba_name);
                 self.err(m, Span::default(), "E0631", msg);
                 continue;
             };
@@ -648,9 +678,11 @@ impl Collector {
                 &ident,
                 ClassKind::Host,
                 true,
-                Some(format!(
+                Some(ras_i18n::trf!(
                     "ユーザーフォーム `{}`（forms/{}.form.json）。",
-                    decl.name, decl.name
+                    "The user form `{}` (forms/{}.form.json).",
+                    decl.name,
+                    decl.name
                 )),
                 &Target::Global,
             );
@@ -687,7 +719,12 @@ impl Collector {
                     is_static: false,
                     readonly: true,
                     init: None,
-                    doc: Some(format!("{}（{}）", control.control_type, control.name)),
+                    doc: Some(ras_i18n::trf!(
+                        "{}（{}）",
+                        "{} ({})",
+                        control.control_type,
+                        control.name
+                    )),
                     span: Span::default(),
                 });
             }
@@ -715,14 +752,17 @@ impl Collector {
                 let d = self.prog.fns[f].clone();
                 let span = d.name_span;
                 if d.exported {
-                    self.err(m, span, "E0633", "フォームの `constructor` は `export` せずに書いてください（`new フォーム名(...)` で呼ばれます）");
+                    self.err(m, span, "E0633", ras_i18n::tr!("フォームの `constructor` は `export` せずに書いてください（`new フォーム名(...)` で呼ばれます）", "Do not `export` a form's `constructor` (it is called by `new FormName(...)`)"));
                 }
                 if !d.type_params.is_empty() {
                     self.err(
                         m,
                         span,
                         "E0633",
-                        "フォームの `constructor` に型パラメーターは付けられません",
+                        ras_i18n::tr!(
+                            "フォームの `constructor` に型パラメーターは付けられません",
+                            "A form's `constructor` cannot have type parameters"
+                        ),
                     );
                 }
                 if d.decl.as_ref().is_some_and(|x| x.ret.is_some()) {
@@ -730,7 +770,10 @@ impl Collector {
                         m,
                         span,
                         "E0633",
-                        "フォームの `constructor` に戻り値の型は書けません",
+                        ras_i18n::tr!(
+                            "フォームの `constructor` に戻り値の型は書けません",
+                            "A form's `constructor` cannot have a return type"
+                        ),
                     );
                 }
             }
@@ -751,8 +794,9 @@ impl Collector {
                 declared: true,
                 init: None,
                 const_value: None,
-                doc: Some(format!(
+                doc: Some(ras_i18n::trf!(
                     "ユーザーフォーム `{}` の既定のインスタンス。",
+                    "The default instance of the user form `{}`.",
                     decl.name
                 )),
                 name_span: Span::default(),
@@ -760,8 +804,9 @@ impl Collector {
                 reassigned: false,
             });
             if self.prog.globals.contains_key(&decl.name) {
-                let msg = format!(
+                let msg = ras_i18n::trf!(
                     "フォーム名 `{}` は既に宣言されている名前と重複します",
+                    "The form name `{}` collides with a name already declared",
                     decl.name
                 );
                 self.err(m, Span::default(), "E0101", msg);
@@ -794,8 +839,9 @@ impl Collector {
                     .iter()
                     .any(|n| n.to_lowercase() == decl.name.to_lowercase())
             {
-                let msg = format!(
+                let msg = ras_i18n::trf!(
                     "`{}`: ブックにコード名 `{}` のワークシートがありません。コード名は、シートの見出しの名前ではなく、VBE のプロジェクトに表示される名前です（ブックのシート: {}）。シートのコード名を変えたときは、ファイル名も変えてください",
+                    "`{}`: the workbook has no worksheet with the code name `{}`. The code name is the name shown in the VBE project, not the name on the sheet tab (sheets in the workbook: {}). When you change a sheet's code name, rename the file too.",
                     self.prog.modules[m].rel_path,
                     decl.name,
                     known.join(", ")
@@ -808,11 +854,17 @@ impl Collector {
             _ => None,
         };
         let doc = if workbook {
-            "ブックのモジュール（objects/ThisWorkbook.ras）。".to_string()
+            ras_i18n::tr!(
+                "ブックのモジュール（objects/ThisWorkbook.ras）。",
+                "The workbook module (objects/ThisWorkbook.ras).",
+            )
+            .to_string()
         } else {
-            format!(
+            ras_i18n::trf!(
                 "シート `{}` のモジュール（objects/{}.ras）。",
-                decl.name, decl.name
+                "The module of the sheet `{}` (objects/{}.ras).",
+                decl.name,
+                decl.name
             )
         };
         let ident = ast::Ident {
@@ -854,8 +906,9 @@ impl Collector {
                 is_static: false,
                 readonly: true,
                 init: None,
-                doc: Some(format!(
+                doc: Some(ras_i18n::trf!(
                     "シートの上のコントロール {}（{}）",
+                    "The control {} on the sheet ({})",
                     control.name,
                     if control.control_type.is_empty() {
                         "ActiveX"
@@ -893,8 +946,9 @@ impl Collector {
         match self.prog.globals.get(&global).cloned() {
             Some(Sym::Var(v)) => self.prog.vars[v].ty = Type::Class(id, Vec::new()),
             Some(_) => {
-                let msg = format!(
+                let msg = ras_i18n::trf!(
                     "シートのコード名 `{}` は既に宣言されている名前と重複します",
+                    "The sheet code name `{}` collides with a name already declared",
                     decl.name
                 );
                 self.err(m, Span::default(), "E0101", msg);
@@ -989,9 +1043,9 @@ impl Collector {
                     .or_insert_with(|| f.name.clone());
             }
             let what = if doc.kind == ObjectKind::Workbook {
-                "ブック"
+                ras_i18n::tr!("ブック", "workbook")
             } else {
-                "シート"
+                ras_i18n::tr!("シート", "sheet")
             };
             let mut bad: Vec<(Span, String, String)> = Vec::new();
             for &f in &self.prog.modules[m].fns {
@@ -1011,7 +1065,7 @@ impl Collector {
                 }
             }
             for (span, name, member) in bad {
-                self.err(m, span, "E0651", format!("`{name}` は{what}のメンバー `{member}` と同じ名前です。別の名前にしてください（`{}.{member}` や `this.{member}` がどちらを指すか決まらなくなります）", doc.decl.as_ref().map(|d| d.name.as_str()).unwrap_or("this")));
+                self.err(m, span, "E0651", ras_i18n::trf!("`{name}` は{what}のメンバー `{member}` と同じ名前です。別の名前にしてください（`{}.{member}` や `this.{member}` がどちらを指すか決まらなくなります）", "`{name}` has the same name as the {what} member `{member}`. Use a different name (otherwise it is ambiguous what `{}.{member}` and `this.{member}` refer to)", doc.decl.as_ref().map(|d| d.name.as_str()).unwrap_or("this")));
             }
         }
     }
@@ -1089,7 +1143,7 @@ impl Collector {
             self.prog.fns[id].ret = Some(Type::Void);
             self.prog.modules[m].main_fn = Some(id);
             if self.prog.modules[m].scope.contains_key("Main") {
-                self.err(m, span, "E0103", "トップレベルの文は `Main` という Sub にまとめられますが、`Main` は既に宣言されています");
+                self.err(m, span, "E0103", ras_i18n::tr!("トップレベルの文は `Main` という Sub にまとめられますが、`Main` は既に宣言されています", "Top-level statements are gathered into a Sub named `Main`, but `Main` is already declared"));
             } else {
                 self.register(m, &target, &name, Sym::Fn(id), true);
             }
@@ -1265,7 +1319,15 @@ impl Collector {
             self.var_ns.insert(id, ns.clone());
         }
         if v.kind == ast::VarKind::Using {
-            self.err(m, v.span, "E0104", "`using` は関数の中でのみ使えます");
+            self.err(
+                m,
+                v.span,
+                "E0104",
+                ras_i18n::tr!(
+                    "`using` は関数の中でのみ使えます",
+                    "`using` is only allowed inside a function"
+                ),
+            );
         }
         let reg_name = self.host_ident(m, target, &v.name);
         self.register(m, target, &reg_name, Sym::Var(id), v.exported);
@@ -1280,7 +1342,12 @@ impl Collector {
                     FnKind::Free
                 };
                 if f.body.is_none() && !(is_typedef || f.declared) {
-                    self.err(m, f.name.span, "E0105", "関数の本体がありません");
+                    self.err(
+                        m,
+                        f.name.span,
+                        "E0105",
+                        ras_i18n::tr!("関数の本体がありません", "The function has no body"),
+                    );
                 }
                 let id = self.alloc_fn(m, Rc::new(f.clone()), kind, None, Visibility::Public);
                 let reg_name = self.host_ident(m, target, &f.name);
@@ -1290,11 +1357,16 @@ impl Collector {
                 let f = &a.func;
                 // A property of a type definition is `name: T`; one with parameters `name(i): T`.
                 if is_typedef || !matches!(target, Target::Module(_)) {
-                    self.err(m, f.name.span, "E0155", "型定義にアクセサー（`get` / `set`）は書けません（プロパティは `name: T`、引数のあるプロパティは `name(index: K): T` と書きます）");
+                    self.err(m, f.name.span, "E0155", ras_i18n::tr!("型定義にアクセサー（`get` / `set`）は書けません（プロパティは `name: T`、引数のあるプロパティは `name(index: K): T` と書きます）", "Type definitions cannot contain accessors (`get` / `set`); write a property as `name: T`, and a property with arguments as `name(index: K): T`"));
                     return;
                 }
                 if f.body.is_none() {
-                    self.err(m, f.name.span, "E0105", "アクセサーの本体がありません");
+                    self.err(
+                        m,
+                        f.name.span,
+                        "E0105",
+                        ras_i18n::tr!("アクセサーの本体がありません", "The accessor has no body"),
+                    );
                 }
                 let id = self.alloc_fn(
                     m,
@@ -1327,7 +1399,11 @@ impl Collector {
                             m,
                             d.span,
                             "W0110",
-                            format!("不明なクラスデコレータ `@{}` は無視されます", d.name.text),
+                            ras_i18n::trf!(
+                                "不明なクラスデコレータ `@{}` は無視されます",
+                                "Unknown class decorator `@{}` is ignored",
+                                d.name.text
+                            ),
                         );
                     }
                 }
@@ -1356,7 +1432,10 @@ impl Collector {
                                     m,
                                     f.name.span,
                                     "E0106",
-                                    "コンストラクタは 1 つだけ宣言できます",
+                                    ras_i18n::tr!(
+                                        "コンストラクタは 1 つだけ宣言できます",
+                                        "Only one constructor can be declared"
+                                    ),
                                 );
                             }
                             self.prog.classes[id].ctor = Some(fid);
@@ -1466,7 +1545,10 @@ impl Collector {
                                     m,
                                     expr.span,
                                     "E0107",
-                                    "列挙値は int（32bit）の範囲に収まる必要があります",
+                                    ras_i18n::tr!(
+                                        "列挙値は int（32bit）の範囲に収まる必要があります",
+                                        "An enum value must fit in an int (32-bit)"
+                                    ),
                                 );
                                 0
                             }
@@ -1475,7 +1557,10 @@ impl Collector {
                                     m,
                                     expr.span,
                                     "E0107",
-                                    "列挙値は整数の定数式である必要があります",
+                                    ras_i18n::tr!(
+                                        "列挙値は整数の定数式である必要があります",
+                                        "An enum value must be an integer constant expression"
+                                    ),
                                 );
                                 next
                             }
@@ -1516,7 +1601,11 @@ impl Collector {
                                 m,
                                 mem.name.span,
                                 "E0101",
-                                format!("`{}` は既に宣言されています", mem.name.text),
+                                ras_i18n::trf!(
+                                    "`{}` は既に宣言されています",
+                                    "`{}` is already declared",
+                                    mem.name.text
+                                ),
                             );
                         }
                     }
@@ -1544,7 +1633,10 @@ impl Collector {
                         m,
                         a.name.span,
                         "E0108",
-                        "ジェネリックな型エイリアスには対応していません",
+                        ras_i18n::tr!(
+                            "ジェネリックな型エイリアスには対応していません",
+                            "Generic type aliases are not supported"
+                        ),
                     );
                 }
                 self.register(m, target, &a.name, Sym::Alias(Type::Error), a.exported);
@@ -1579,7 +1671,10 @@ impl Collector {
                         m,
                         ns.name.span,
                         "E0109",
-                        "`namespace` は型定義ファイル（.d.ras）でのみ使えます",
+                        ras_i18n::tr!(
+                            "`namespace` は型定義ファイル（.d.ras）でのみ使えます",
+                            "`namespace` is only allowed in type definition files (.d.ras)"
+                        ),
                     );
                     return;
                 }
@@ -1606,14 +1701,20 @@ impl Collector {
                         m,
                         raw.span,
                         "E0109",
-                        "`vba` のブロックは型定義ファイル（.d.ras）には書けません",
+                        ras_i18n::tr!(
+                            "`vba` のブロックは型定義ファイル（.d.ras）には書けません",
+                            "`vba` blocks are not allowed in type definition files (.d.ras)"
+                        ),
                     );
                 } else if raw.text.contains('`') {
                     self.err(
                         m,
                         raw.span,
                         "E0109",
-                        "`vba` のブロックに `` ` `` は書けません",
+                        ras_i18n::tr!(
+                            "`vba` のブロックに `` ` `` は書けません",
+                            "A `vba` block cannot contain `` ` ``"
+                        ),
                     );
                 } else {
                     self.prog.modules[m].raw_vba.push(raw.text.clone());
@@ -1684,7 +1785,13 @@ impl Collector {
                 declared: true,
                 init: None,
                 const_value: None,
-                doc: Some("ブックのシート（コード名）。".into()),
+                doc: Some(
+                    ras_i18n::tr!(
+                        "ブックのシート（コード名）。",
+                        "A sheet of the workbook (code name)."
+                    )
+                    .into(),
+                ),
                 name_span: Span::default(),
                 used_outside_main: false,
                 reassigned: false,
@@ -1727,7 +1834,7 @@ impl Collector {
                     m,
                     imp.source_span,
                     "E0120",
-                    format!("`vba:{rest}`（RAS で管理していない VBA モジュールの参照）にはまだ対応していません"),
+                    ras_i18n::trf!("`vba:{rest}`（RAS で管理していない VBA モジュールの参照）にはまだ対応していません", "`vba:{rest}` (a reference to a VBA module not managed by RAS) is not supported yet"),
                 );
                 continue;
             } else {
@@ -1740,19 +1847,20 @@ impl Collector {
                     import_by_root(&self.prog, &imp.source)
                 };
                 if test_side.is_some_and(|t| self.prog.modules[t].is_test()) {
-                    self.err(m, imp.source_span, "E0701", format!("`{}` はテスト側のファイルです。`src/` / `forms/` のモジュールからテストのファイルは `import` できません", imp.source));
+                    self.err(m, imp.source_span, "E0701", ras_i18n::trf!("`{}` はテスト側のファイルです。`src/` / `forms/` のモジュールからテストのファイルは `import` できません", "`{}` is a test file. Modules in `src/` / `forms/` cannot `import` test files.", imp.source));
                 } else {
                     self.err(
                         m,
                         imp.source_span,
                         "E0121",
                         match import_by_root(&self.prog, &format!("src/{}", imp.source)) {
-                            Some(t) if !imp.source.starts_with('.') => format!(
+                            Some(t) if !imp.source.starts_with('.') => ras_i18n::trf!(
                                 "モジュール `{}` が見つかりません。`import` のパスはプロジェクトのフォルダーから書きます（`\"{}\"`）",
+                                "Module `{}` not found. Write `import` paths from the project folder (`\"{}\"`)",
                                 imp.source,
                                 root_import_path(&self.prog, t)
                             ),
-                            _ => format!("モジュール `{}` が見つかりません", imp.source),
+                            _ => ras_i18n::trf!("モジュール `{}` が見つかりません", "Module `{}` not found", imp.source),
                         },
                     );
                 }
@@ -1764,8 +1872,8 @@ impl Collector {
                 let name = self.prog.modules[t].vba_name.clone();
                 let msg = match form.kind {
                     ObjectKind::Form if self.prog.modules[m].is_test() => None,
-                    ObjectKind::Form => Some(format!("フォームのファイルは `import` できません。`{name}.show()` のようにフォームの名前で使います")),
-                    _ => Some(format!("シート・`ThisWorkbook` のファイルは `import` できません。`export function` は `{name}.foo()` のようにコード名で呼びます")),
+                    ObjectKind::Form => Some(ras_i18n::trf!("フォームのファイルは `import` できません。`{name}.show()` のようにフォームの名前で使います", "Form files cannot be imported. Use the form by its name, as in `{name}.show()`.")),
+                    _ => Some(ras_i18n::trf!("シート・`ThisWorkbook` のファイルは `import` できません。`export function` は `{name}.foo()` のようにコード名で呼びます", "Sheet and `ThisWorkbook` files cannot be imported. Call an `export function` through the code name, as in `{name}.foo()`.")),
                 };
                 if let Some(msg) = msg {
                     self.err(m, imp.source_span, "E0124", msg);
@@ -1780,9 +1888,9 @@ impl Collector {
                 // The test side is no global: it is imported like a library.
                 let msg = if md.kind == ModuleKind::Std || md.is_test() {
                     let alias = path.rsplit('/').next().unwrap_or(&path).to_string();
-                    format!("この `import` は何も取り込みません。`import * as {alias} from \"{path}\"` か `import {{ … }} from \"{path}\"` と書きます")
+                    ras_i18n::trf!("この `import` は何も取り込みません。`import * as {alias} from \"{path}\"` か `import {{ … }} from \"{path}\"` と書きます", "This `import` imports nothing. Write `import * as {alias} from \"{path}\"` or `import {{ … }} from \"{path}\"`.")
                 } else {
-                    format!("この `import` は何も取り込みません。`src/` のモジュールは `import` なしで `{}.foo()` のようにモジュール名で呼べます（名前を取り込むときは `import {{ … }} from \"{path}\"`）", md.vba_name)
+                    ras_i18n::trf!("この `import` は何も取り込みません。`src/` のモジュールは `import` なしで `{}.foo()` のようにモジュール名で呼べます（名前を取り込むときは `import {{ … }} from \"{path}\"`）", "This `import` imports nothing. Modules in `src/` can be called by the module name without `import`, as in `{}.foo()` (to import names, write `import {{ … }} from \"{path}\"`).", md.vba_name)
                 };
                 self.warn(m, imp.span, "W0122", msg);
             }
@@ -1792,7 +1900,7 @@ impl Collector {
                     m,
                     imp.source_span,
                     "W0121",
-                    format!("`import` のパスは、プロジェクトのフォルダーからのパスで書きます（`\"{path}\"`）。相対パスは廃止しました"),
+                    ras_i18n::trf!("`import` のパスは、プロジェクトのフォルダーからのパスで書きます（`\"{path}\"`）。相対パスは廃止しました", "Write `import` paths from the project folder (`\"{path}\"`). Relative paths are no longer supported."),
                 );
                 self.prog.fixes.push(crate::diag::Fix {
                     module: m,
@@ -1806,7 +1914,10 @@ impl Collector {
                     m,
                     imp.source_span,
                     "E0122",
-                    "自分自身はインポートできません",
+                    ras_i18n::tr!(
+                        "自分自身はインポートできません",
+                        "A module cannot import itself"
+                    ),
                 );
                 continue;
             }
@@ -1844,7 +1955,7 @@ impl Collector {
                     }
                     None => {
                         let hint = if self.prog.modules[t].scope.contains_key(&n.name.text) {
-                            "（`export` されていません）"
+                            ras_i18n::tr!("（`export` されていません）", " (it is not exported)")
                         } else {
                             ""
                         };
@@ -1852,9 +1963,11 @@ impl Collector {
                             m,
                             n.name.span,
                             "E0123",
-                            format!(
+                            ras_i18n::trf!(
                                 "モジュール `{}` に `{}` はありません{hint}",
-                                imp.source, n.name.text
+                                "Module `{}` has no `{}`{hint}",
+                                imp.source,
+                                n.name.text
                             ),
                         );
                     }
@@ -1911,7 +2024,7 @@ impl Collector {
                         self.prog.classes[id].type_params[i].default = Some(ty);
                     }
                     None if seen_default => {
-                        self.err(m, tp.name.span, "E0171", format!("既定の型引数を持つ型パラメータの後の `{}` にも既定の型引数が必要です", tp.name.text));
+                        self.err(m, tp.name.span, "E0171", ras_i18n::trf!("既定の型引数を持つ型パラメータの後の `{}` にも既定の型引数が必要です", "`{}` follows a type parameter with a default, so it needs a default type argument too", tp.name.text));
                     }
                     None => {}
                 }
@@ -1959,7 +2072,15 @@ impl Collector {
                 let ty = match &f.ty {
                     Some(t) => resolve_type(&mut self.prog, m, &[], t),
                     None => {
-                        self.err(m, f.span, "E0130", "構造体のフィールドには型注釈が必要です");
+                        self.err(
+                            m,
+                            f.span,
+                            "E0130",
+                            ras_i18n::tr!(
+                                "構造体のフィールドには型注釈が必要です",
+                                "A struct field needs a type annotation"
+                            ),
+                        );
                         Type::Error
                     }
                 };
@@ -1981,10 +2102,21 @@ impl Collector {
                     m,
                     decl.name.span,
                     "E0131",
-                    "`declare` された変数には型注釈が必要です",
+                    ras_i18n::tr!(
+                        "`declare` された変数には型注釈が必要です",
+                        "A `declare`d variable needs a type annotation"
+                    ),
                 );
             } else if decl.init.is_none() {
-                self.err(m, decl.name.span, "E0132", "型注釈か初期化式が必要です");
+                self.err(
+                    m,
+                    decl.name.span,
+                    "E0132",
+                    ras_i18n::tr!(
+                        "型注釈か初期化式が必要です",
+                        "A type annotation or an initializer is required"
+                    ),
+                );
             } else {
                 // Inferred from the initializer by the checker.
                 self.prog.vars[id].ty = Type::Void;
@@ -1993,7 +2125,15 @@ impl Collector {
                 && decl.init.is_none()
                 && !self.prog.vars[id].declared
             {
-                self.err(m, decl.name.span, "E0133", "`const` には初期化式が必要です");
+                self.err(
+                    m,
+                    decl.name.span,
+                    "E0133",
+                    ras_i18n::tr!(
+                        "`const` には初期化式が必要です",
+                        "`const` requires an initializer"
+                    ),
+                );
             }
         }
     }
@@ -2058,7 +2198,11 @@ impl Collector {
                     m,
                     tp.name.span,
                     "E0101",
-                    format!("型パラメータ `{}` は既に宣言されています", tp.name.text),
+                    ras_i18n::trf!(
+                        "型パラメータ `{}` は既に宣言されています",
+                        "The type parameter `{}` is already declared",
+                        tp.name.text
+                    ),
                 );
             }
             out.push(TypeParamDef {
@@ -2077,7 +2221,7 @@ impl Collector {
             ClassAst::Class(c) => {
                 let tps = self.class_type_params(id, m, &c.type_params);
                 if let Some(ext) = &c.extends {
-                    self.err(m, ext.span(), "E0140", "クラスの継承（`extends`）にはまだ対応していません。インターフェイス（`implements`）か委譲を使ってください");
+                    self.err(m, ext.span(), "E0140", ras_i18n::tr!("クラスの継承（`extends`）にはまだ対応していません。インターフェイス（`implements`）か委譲を使ってください", "Class inheritance (`extends`) is not supported yet. Use an interface (`implements`) or delegation."));
                 }
                 let mut implements = Vec::new();
                 for t in &c.implements {
@@ -2091,7 +2235,10 @@ impl Collector {
                             m,
                             t.span(),
                             "E0141",
-                            "`implements` にはインターフェイスを指定してください",
+                            ras_i18n::tr!(
+                                "`implements` にはインターフェイスを指定してください",
+                                "`implements` takes an interface"
+                            ),
                         ),
                     }
                 }
@@ -2106,7 +2253,15 @@ impl Collector {
                         // Inferred from the initializer by the checker.
                         None if f.init.is_some() => Type::Void,
                         None => {
-                            self.err(m, f.name.span, "E0132", "型注釈か初期化式が必要です");
+                            self.err(
+                                m,
+                                f.name.span,
+                                "E0132",
+                                ras_i18n::tr!(
+                                    "型注釈か初期化式が必要です",
+                                    "A type annotation or an initializer is required"
+                                ),
+                            );
                             Type::Error
                         }
                     };
@@ -2115,7 +2270,11 @@ impl Collector {
                             m,
                             f.name.span,
                             "E0101",
-                            format!("`{}` は既に宣言されています", f.name.text),
+                            ras_i18n::trf!(
+                                "`{}` は既に宣言されています",
+                                "`{}` is already declared",
+                                f.name.text
+                            ),
                         );
                     }
                     fields.push(FieldDef {
@@ -2178,7 +2337,7 @@ impl Collector {
             .unwrap_or_default();
         let own = self.type_params(m, &outer, &decl.type_params);
         for tp in decl.type_params.iter().filter(|tp| tp.default.is_some()) {
-            self.err(m, tp.name.span, "E0171", "既定の型引数はクラスとインターフェイスの型パラメータにだけ書けます（関数の型引数は引数の型から推論されます）");
+            self.err(m, tp.name.span, "E0171", ras_i18n::tr!("既定の型引数はクラスとインターフェイスの型パラメータにだけ書けます（関数の型引数は引数の型から推論されます）", "Default type arguments are only allowed on type parameters of classes and interfaces (a function's type arguments are inferred from its argument types)"));
         }
         let scope: Vec<TypeParamDef> = outer.iter().chain(own.iter()).cloned().collect();
         let kind = self.prog.fns[id].kind.clone();
@@ -2194,20 +2353,35 @@ impl Collector {
                         m,
                         p.name.span,
                         "E0150",
-                        format!("引数 `{}` には型注釈が必要です", p.name.text),
+                        ras_i18n::trf!(
+                            "引数 `{}` には型注釈が必要です",
+                            "The argument `{}` needs a type annotation",
+                            p.name.text
+                        ),
                     );
                     Type::Error
                 }
             };
             if p.is_this && i != 0 {
-                self.err(m, p.name.span, "E0151", "`this` は第1引数にのみ書けます");
+                self.err(
+                    m,
+                    p.name.span,
+                    "E0151",
+                    ras_i18n::tr!(
+                        "`this` は第1引数にのみ書けます",
+                        "`this` is only allowed as the first argument"
+                    ),
+                );
             }
             if p.is_this && class.is_some() {
                 self.err(
                     m,
                     p.name.span,
                     "E0151",
-                    "クラスのメソッドには `this` 引数を書けません",
+                    ras_i18n::tr!(
+                        "クラスのメソッドには `this` 引数を書けません",
+                        "A class method cannot have a `this` argument"
+                    ),
                 );
             }
             if p.rest {
@@ -2220,17 +2394,29 @@ impl Collector {
                         | FnKind::Host { .. }
                 );
                 let problem = if !allowed {
-                    Some("可変長引数（`...`）は、関数・クラスのメソッド・コンストラクタにだけ書けます")
+                    Some(ras_i18n::tr!("可変長引数（`...`）は、関数・クラスのメソッド・コンストラクタにだけ書けます", "Rest arguments (`...`) are only allowed on functions, class methods and constructors"))
                 } else if i + 1 != decl.params.len() {
-                    Some("可変長引数（`...`）は最後の引数にだけ書けます")
+                    Some(ras_i18n::tr!(
+                        "可変長引数（`...`）は最後の引数にだけ書けます",
+                        "A rest argument (`...`) must be the last argument"
+                    ))
                 } else if p.is_this {
-                    Some("`this` 引数は可変長引数（`...`）にできません")
+                    Some(ras_i18n::tr!(
+                        "`this` 引数は可変長引数（`...`）にできません",
+                        "The `this` argument cannot be a rest argument (`...`)"
+                    ))
                 } else if p.mode == PassMode::ByRef {
-                    Some("可変長引数（`...`）に `byref` は付けられません")
+                    Some(ras_i18n::tr!(
+                        "可変長引数（`...`）に `byref` は付けられません",
+                        "A rest argument (`...`) cannot be `byref`"
+                    ))
                 } else if p.optional || p.default.is_some() {
-                    Some("可変長引数（`...`）に `?` や既定値は書けません（渡されなければ空の配列になります）")
+                    Some(ras_i18n::tr!("可変長引数（`...`）に `?` や既定値は書けません（渡されなければ空の配列になります）", "A rest argument (`...`) cannot have `?` or a default value (it is an empty array when nothing is passed)"))
                 } else if !is_host && ty != Type::Array(Box::new(Type::Any)) && !ty.is_error() {
-                    Some("可変長引数（`...`）の型は `any[]` にしてください")
+                    Some(ras_i18n::tr!(
+                        "可変長引数（`...`）の型は `any[]` にしてください",
+                        "The type of a rest argument (`...`) must be `any[]`"
+                    ))
                 } else {
                     None
                 };
@@ -2269,7 +2455,7 @@ impl Collector {
         let is_event = self.prog.fns[id].attrs.event;
         if is_event {
             let problem = if decl.body.is_some() {
-                Some("本体は書けません（`event Changed(index: int);` のように宣言だけを書きます）")
+                Some(ras_i18n::tr!("本体は書けません（`event Changed(index: int);` のように宣言だけを書きます）", "cannot have a body (write only the declaration, as in `event Changed(index: int);`)"))
             } else if matches!(
                 kind,
                 FnKind::Method {
@@ -2277,22 +2463,34 @@ impl Collector {
                     ..
                 }
             ) {
-                Some("`static` にはできません")
+                Some(ras_i18n::tr!(
+                    "`static` にはできません",
+                    "Cannot be `static`"
+                ))
             } else if !own.is_empty() || !outer.is_empty() {
-                Some("ジェネリックにはできません（ジェネリック クラスにも書けません）")
+                Some(ras_i18n::tr!(
+                    "ジェネリックにはできません（ジェネリック クラスにも書けません）",
+                    "cannot be generic (nor be declared in a generic class)"
+                ))
             } else if decl
                 .ret
                 .as_ref()
                 .is_some_and(|t| resolve_type(&mut self.prog, m, &scope, t) != Type::Void)
             {
-                Some("戻り値は書けません")
+                Some(ras_i18n::tr!(
+                    "戻り値は書けません",
+                    "cannot have a return value"
+                ))
             } else if params
                 .iter()
                 .any(|p| p.optional || p.default.is_some() || p.rest)
             {
-                Some("省略可能な引数や可変長引数は書けません")
+                Some(ras_i18n::tr!(
+                    "省略可能な引数や可変長引数は書けません",
+                    "cannot have optional or rest arguments"
+                ))
             } else if self.prog.fns[id].vis != Visibility::Public {
-                Some("`private`・`protected` にはできません（受け取る側から見えるように、イベントは公開されます）")
+                Some(ras_i18n::tr!("`private`・`protected` にはできません（受け取る側から見えるように、イベントは公開されます）", "Cannot be `private` or `protected` (events are public so that their handlers can see them)"))
             } else {
                 None
             };
@@ -2301,7 +2499,7 @@ impl Collector {
                     m,
                     decl.name.span,
                     "E0619",
-                    format!("イベント `{}`: {p}", decl.name.text),
+                    ras_i18n::trf!("イベント `{}`: {p}", "Event `{}` {p}", decl.name.text),
                 );
             }
         }
@@ -2320,7 +2518,10 @@ impl Collector {
                     m,
                     a.name.span,
                     "E0153",
-                    "省略可能な引数の後に必須の引数は置けません",
+                    ras_i18n::tr!(
+                        "省略可能な引数の後に必須の引数は置けません",
+                        "A required argument cannot follow an optional argument"
+                    ),
                 );
             }
             seen_optional |= opt;
@@ -2329,7 +2530,10 @@ impl Collector {
                     m,
                     a.name.span,
                     "E0154",
-                    "`byref` 引数は省略可能にできません",
+                    ras_i18n::tr!(
+                        "`byref` 引数は省略可能にできません",
+                        "A `byref` argument cannot be optional"
+                    ),
                 );
             }
         }
@@ -2358,11 +2562,11 @@ impl Collector {
             ];
             for (name, set) in bad {
                 if set {
-                    self.err(m, decl.name.span, "E0650", format!("シート・`ThisWorkbook` のファイルの関数に `@{name}` は付けられません（標準モジュールに置かなければ働きません。src/ のモジュールに置いてください）"));
+                    self.err(m, decl.name.span, "E0650", ras_i18n::trf!("シート・`ThisWorkbook` のファイルの関数に `@{name}` は付けられません（標準モジュールに置かなければ働きません。src/ のモジュールに置いてください）", "Functions in sheet and `ThisWorkbook` files cannot have `@{name}` (it only works in a standard module; put the function in a module under src/)"));
                 }
             }
             if decl.params.first().is_some_and(|p| p.is_this) {
-                self.err(m, decl.name.span, "E0650", "シート・`ThisWorkbook` のファイルでは拡張メソッドを宣言できません（src/ のモジュールに置いてください）");
+                self.err(m, decl.name.span, "E0650", ras_i18n::tr!("シート・`ThisWorkbook` のファイルでは拡張メソッドを宣言できません（src/ のモジュールに置いてください）", "Extension methods cannot be declared in sheet and `ThisWorkbook` files (put them in a module under src/)"));
             }
         } else if self.prog.modules[m].form.is_some()
             && matches!(kind, FnKind::Free | FnKind::ModInit)
@@ -2376,11 +2580,11 @@ impl Collector {
             ];
             for (name, set) in bad {
                 if set {
-                    self.err(m, decl.name.span, "E0632", format!("フォームのコードビハインドの関数に `@{name}` は付けられません（src/ のモジュールに置いてください）"));
+                    self.err(m, decl.name.span, "E0632", ras_i18n::trf!("フォームのコードビハインドの関数に `@{name}` は付けられません（src/ のモジュールに置いてください）", "Functions in a form's code-behind cannot have `@{name}` (put the function in a module under src/)"));
                 }
             }
             if decl.params.first().is_some_and(|p| p.is_this) {
-                self.err(m, decl.name.span, "E0632", "フォームのコードビハインドでは拡張メソッドを宣言できません（src/ のモジュールに置いてください）");
+                self.err(m, decl.name.span, "E0632", ras_i18n::tr!("フォームのコードビハインドでは拡張メソッドを宣言できません（src/ のモジュールに置いてください）", "Extension methods cannot be declared in a form's code-behind (put them in a module under src/)"));
             }
         }
         let f = &mut self.prog.fns[id];
@@ -2406,18 +2610,32 @@ impl Collector {
                 m,
                 span,
                 "E0155",
-                "アクセサーに型パラメーターは付けられません",
+                ras_i18n::tr!(
+                    "アクセサーに型パラメーターは付けられません",
+                    "An accessor cannot have type parameters"
+                ),
             );
         }
         if decl.params.first().is_some_and(|p| p.is_this) {
-            self.err(m, span, "E0155", "アクセサーは拡張メソッドにできません");
+            self.err(
+                m,
+                span,
+                "E0155",
+                ras_i18n::tr!(
+                    "アクセサーは拡張メソッドにできません",
+                    "An accessor cannot be an extension method"
+                ),
+            );
         }
         if decl.params.iter().any(|p| p.mode == PassMode::ByRef) {
             self.err(
                 m,
                 span,
                 "E0155",
-                "アクセサーの引数に `byref` は付けられません",
+                ras_i18n::tr!(
+                    "アクセサーの引数に `byref` は付けられません",
+                    "An accessor's arguments cannot be `byref`"
+                ),
             );
         }
         for d in &decl.decorators {
@@ -2429,8 +2647,9 @@ impl Collector {
                     m,
                     d.span,
                     "E0155",
-                    format!(
+                    ras_i18n::trf!(
                         "アクセサーに `@{}` は付けられません（関数に付けてください）",
+                        "An accessor cannot have `@{}` (put it on a function)",
                         d.name.text
                     ),
                 );
@@ -2440,17 +2659,25 @@ impl Collector {
             return;
         }
         match decl.params.last() {
-            None => self.err(m, span, "E0155", "setter には、代入された値を受け取る引数が必要です（`set name(value: T)`。引数のあるプロパティでは最後の引数が値です）"),
+            None => self.err(m, span, "E0155", ras_i18n::tr!("setter には、代入された値を受け取る引数が必要です（`set name(value: T)`。引数のあるプロパティでは最後の引数が値です）", "A setter needs an argument that receives the assigned value (`set name(value: T)`; for a property with arguments, the last argument is the value)")),
             Some(p) if p.optional || p.default.is_some() => self.err(
                 m,
                 p.name.span,
                 "E0155",
-                "setter の最後の引数（代入された値）は省略可能にできません",
+                ras_i18n::tr!("setter の最後の引数（代入された値）は省略可能にできません", "The last argument of a setter (the assigned value) cannot be optional"),
             ),
             Some(_) => {}
         }
         if decl.ret.is_some() {
-            self.err(m, span, "E0155", "setter に戻り値の型は書けません");
+            self.err(
+                m,
+                span,
+                "E0155",
+                ras_i18n::tr!(
+                    "setter に戻り値の型は書けません",
+                    "A setter cannot have a return type"
+                ),
+            );
         }
     }
 
@@ -2479,7 +2706,10 @@ impl Collector {
                             m,
                             d.span,
                             "E0160",
-                            "`@alias` は `declare module` 内の関数にのみ使えます",
+                            ras_i18n::tr!(
+                                "`@alias` は `declare module` 内の関数にのみ使えます",
+                                "`@alias` is only allowed on functions inside `declare module`"
+                            ),
                         );
                     }
                 }
@@ -2489,7 +2719,10 @@ impl Collector {
                         m,
                         d.span,
                         "E0160",
-                        "`@onError(handler)` にはハンドラ関数名を指定してください",
+                        ras_i18n::tr!(
+                            "`@onError(handler)` にはハンドラ関数名を指定してください",
+                            "`@onError(handler)` takes the name of a handler function"
+                        ),
                     ),
                 },
                 "fallback" => match str_arg(0) {
@@ -2498,7 +2731,10 @@ impl Collector {
                         m,
                         d.span,
                         "E0160",
-                        "`@fallback(fn)` には代替関数名を指定してください",
+                        ras_i18n::tr!(
+                            "`@fallback(fn)` には代替関数名を指定してください",
+                            "`@fallback(fn)` takes the name of a fallback function"
+                        ),
                     ),
                 },
                 "on" => {
@@ -2507,12 +2743,15 @@ impl Collector {
                             m,
                             d.span,
                             "E0161",
-                            "`@on(\"対象.イベント\")` の形式で指定してください",
+                            ras_i18n::tr!(
+                                "`@on(\"対象.イベント\")` の形式で指定してください",
+                                "Write it as `@on(\"Target.Event\")`"
+                            ),
                         );
                         continue;
                     };
                     let Some((target, event)) = spec.split_once('.') else {
-                        self.err(m, d.span, "E0161", format!("`@on(\"{spec}\")`: `対象.イベント`（例: `Workbook.Open`, `Worksheet.Change`）の形式で指定してください"));
+                        self.err(m, d.span, "E0161", ras_i18n::trf!("`@on(\"{spec}\")`: `対象.イベント`（例: `Workbook.Open`, `Worksheet.Change`）の形式で指定してください", "`@on(\"{spec}\")`: write it as `Target.Event` (for example `Workbook.Open`, `Worksheet.Change`)"));
                         continue;
                     };
                     let mut reentrant = false;
@@ -2524,8 +2763,9 @@ impl Collector {
                                     m,
                                     p.key.span,
                                     "W0110",
-                                    format!(
+                                    ras_i18n::trf!(
                                         "`@on` の不明なオプション `{}` は無視されます",
+                                        "Unknown `@on` option `{}` is ignored",
                                         p.key.text
                                     ),
                                 ),
@@ -2543,12 +2783,15 @@ impl Collector {
                     m,
                     d.span,
                     "W0110",
-                    format!("不明なデコレータ `@{other}` は無視されます"),
+                    ras_i18n::trf!(
+                        "不明なデコレータ `@{other}` は無視されます",
+                        "Unknown decorator `@{other}` is ignored"
+                    ),
                 ),
             }
         }
         if (a.macro_entry || !a.on_events.is_empty() || a.init) && !decl.type_params.is_empty() {
-            self.err(m, decl.name.span, "E0162", "ジェネリック関数はマクロ入口・`@on`・`@init` の対象にできません。具体型の関数で包んでください");
+            self.err(m, decl.name.span, "E0162", ras_i18n::tr!("ジェネリック関数はマクロ入口・`@on`・`@init` の対象にできません。具体型の関数で包んでください", "A generic function cannot be a macro entry point or the target of `@on` / `@init`. Wrap it in a function with concrete types."));
         }
         a
     }
@@ -2633,7 +2876,7 @@ fn resolve_type_inner(
             if inner.is_array() && inner.has_struct() {
                 errors.push((
                     *span,
-                    "構造体の 2 次元配列には対応していません。1 次元配列（`T[]`）を使ってください"
+                    ras_i18n::tr!("構造体の 2 次元配列には対応していません。1 次元配列（`T[]`）を使ってください", "Two-dimensional arrays of structs are not supported. Use a one-dimensional array (`T[]`).")
                         .into(),
                 ));
                 return Type::Error;
@@ -2648,7 +2891,11 @@ fn resolve_type_inner(
             if tys.len() < 2 {
                 errors.push((
                     *span,
-                    "タプル型には 2 つ以上の要素が必要です（`[int, string]`）".into(),
+                    ras_i18n::tr!(
+                        "タプル型には 2 つ以上の要素が必要です（`[int, string]`）",
+                        "A tuple type needs at least two elements (`[int, string]`)"
+                    )
+                    .into(),
                 ));
                 return Type::Error;
             }
@@ -2670,21 +2917,39 @@ fn resolve_type_inner(
                 let ty = match &f.ty {
                     Some(t) => resolve_type_inner(prog, m, tps, t, errors),
                     None => {
-                        errors.push((f.span, "フィールドには型注釈が必要です".into()));
+                        errors.push((
+                            f.span,
+                            ras_i18n::tr!(
+                                "フィールドには型注釈が必要です",
+                                "A field needs a type annotation"
+                            )
+                            .into(),
+                        ));
                         Type::Error
                     }
                 };
                 if out.iter().any(|o| o.0.eq_ignore_ascii_case(&f.name.text)) {
                     errors.push((
                         f.name.span,
-                        format!("フィールド `{}` が重複しています", f.name.text),
+                        ras_i18n::trf!(
+                            "フィールド `{}` が重複しています",
+                            "Duplicate field `{}`",
+                            f.name.text
+                        ),
                     ));
                     continue;
                 }
                 out.push((f.name.text.clone(), ty, f.optional));
             }
             if out.is_empty() {
-                errors.push((*span, "フィールドのないオブジェクト型は使えません".into()));
+                errors.push((
+                    *span,
+                    ras_i18n::tr!(
+                        "フィールドのないオブジェクト型は使えません",
+                        "An object type without fields is not allowed"
+                    )
+                    .into(),
+                ));
                 return Type::Error;
             }
             anon_struct(prog, m, StructKind::Object, out, *span, errors)
@@ -2697,7 +2962,7 @@ fn resolve_type_inner(
                     Type::Any | Type::CellValue | Type::Error | Type::Param(_)
                 ))
             {
-                errors.push((*span, format!("`{} | null` は使えません。`null` を持てるのはオブジェクト型と `any` のみです", prog.show(&ty))));
+                errors.push((*span, ras_i18n::trf!("`{} | null` は使えません。`null` を持てるのはオブジェクト型と `any` のみです", "`{} | null` is not allowed. Only object types and `any` can hold `null`.", prog.show(&ty))));
             }
             ty
         }
@@ -2711,11 +2976,11 @@ fn resolve_type_inner(
                 let ty = resolve_type_inner(prog, m, tps, el, errors);
                 let shown = prog.show(&ty);
                 let bad = match &ty {
-                    Type::Void => Some("`void` はユニオン型に含められません".to_string()),
-                    Type::Ns(_) => Some(format!("`{shown}` は型ではありません")),
-                    Type::Param(_) => Some(format!("型パラメータ `{shown}` はユニオン型に含められません")),
-                    Type::WStr | Type::AStr => Some(format!("`{shown}` は `declare` の引数にだけ使えます")),
-                    t if t.has_struct() => Some(format!("構造体 `{shown}` はユニオン型に含められません（ユニオン型の値は Variant / Object に格納されます）")),
+                    Type::Void => Some(ras_i18n::tr!("`void` はユニオン型に含められません", "`void` cannot be part of a union type").to_string()),
+                    Type::Ns(_) => Some(ras_i18n::trf!("`{shown}` は型ではありません", "`{shown}` is not a type")),
+                    Type::Param(_) => Some(ras_i18n::trf!("型パラメータ `{shown}` はユニオン型に含められません", "The type parameter `{shown}` cannot be part of a union type")),
+                    Type::WStr | Type::AStr => Some(ras_i18n::trf!("`{shown}` は `declare` の引数にだけ使えます", "`{shown}` is only allowed for arguments of `declare`")),
+                    t if t.has_struct() => Some(ras_i18n::trf!("構造体 `{shown}` はユニオン型に含められません（ユニオン型の値は Variant / Object に格納されます）", "The struct `{shown}` cannot be part of a union type (union values are stored in a Variant / Object)")),
                     _ => None,
                 };
                 if let Some(msg) = bad {
@@ -2727,7 +2992,7 @@ fn resolve_type_inner(
             let ty = Type::union(members);
             if *nullable && !(ty.is_object() || ty.is_mixed_union() || ty.is_any() || ty.is_error())
             {
-                errors.push((*span, format!("`{} | null` は使えません。`null` を持てるのはオブジェクト型を含む型と `any` のみです", prog.show(&ty))));
+                errors.push((*span, ras_i18n::trf!("`{} | null` は使えません。`null` を持てるのはオブジェクト型を含む型と `any` のみです", "`{} | null` is not allowed. Only types that include an object type, and `any`, can hold `null`.", prog.show(&ty))));
             }
             ty
         }
@@ -2737,7 +3002,14 @@ fn resolve_type_inner(
                 .map(|p| match &p.ty {
                     Some(t) => resolve_type_inner(prog, m, tps, t, errors),
                     None => {
-                        errors.push((p.span, "関数型の引数には型注釈が必要です".into()));
+                        errors.push((
+                            p.span,
+                            ras_i18n::tr!(
+                                "関数型の引数には型注釈が必要です",
+                                "The arguments of a function type need type annotations"
+                            )
+                            .into(),
+                        ));
                         Type::Error
                     }
                 })
@@ -2754,7 +3026,13 @@ fn resolve_type_inner(
                 let name = path[0].text.as_str();
                 if let Some(p) = primitive(name) {
                     if !resolved.is_empty() {
-                        errors.push((*span, format!("`{name}` は型引数を取りません")));
+                        errors.push((
+                            *span,
+                            ras_i18n::trf!(
+                                "`{name}` は型引数を取りません",
+                                "`{name}` takes no type arguments"
+                            ),
+                        ));
                     }
                     return p;
                 }
@@ -2765,25 +3043,49 @@ fn resolve_type_inner(
                     "number" => {
                         errors.push((
                             *span,
-                            "`number` 型はありません。`int` または `double` を使ってください"
-                                .into(),
+                            ras_i18n::tr!(
+                                "`number` 型はありません。`int` または `double` を使ってください",
+                                "There is no `number` type. Use `int` or `double`."
+                            )
+                            .into(),
                         ));
                         return Type::Error;
                     }
                     "Array" => {
                         if resolved.len() != 1 {
-                            errors.push((*span, "`Array<T>` の型引数は 1 つです".into()));
+                            errors.push((
+                                *span,
+                                ras_i18n::tr!(
+                                    "`Array<T>` の型引数は 1 つです",
+                                    "`Array<T>` takes one type argument"
+                                )
+                                .into(),
+                            ));
                             return Type::Error;
                         }
                         return Type::Array(Box::new(resolved[0].clone()));
                     }
                     "Map" => {
                         if resolved.len() != 2 {
-                            errors.push((*span, "`Map<K, V>` の型引数は 2 つです".into()));
+                            errors.push((
+                                *span,
+                                ras_i18n::tr!(
+                                    "`Map<K, V>` の型引数は 2 つです",
+                                    "`Map<K, V>` takes two type arguments"
+                                )
+                                .into(),
+                            ));
                             return Type::Error;
                         }
                         if resolved[1].is_array() && resolved[1].has_struct() {
-                            errors.push((*span, "構造体の配列は `Map` の値にできません".into()));
+                            errors.push((
+                                *span,
+                                ras_i18n::tr!(
+                                    "構造体の配列は `Map` の値にできません",
+                                    "An array of structs cannot be a `Map` value"
+                                )
+                                .into(),
+                            ));
                             return Type::Error;
                         }
                         // Structs cannot live in a Dictionary (a Variant): such a map is a generated
@@ -2797,7 +3099,7 @@ fn resolve_type_inner(
                         );
                     }
                     "Comparable" | "Numeric" | "ObjectType" => {
-                        errors.push((*span, format!("`{name}` は型パラメータの制約（`T extends {name}`）としてのみ使えます")));
+                        errors.push((*span, ras_i18n::trf!("`{name}` は型パラメータの制約（`T extends {name}`）としてのみ使えます", "`{name}` can only be used as a type parameter constraint (`T extends {name}`)")));
                         return Type::Error;
                     }
                     _ => {}
@@ -2852,8 +3154,9 @@ fn resolve_type_inner(
                     if resolved.len() != expected {
                         errors.push((
                             *span,
-                            format!(
+                            ras_i18n::trf!(
                                 "`{display}` の型引数は {expected} 個です（{} 個指定されています）",
+                                "`{display}` takes {expected} type arguments ({} given)",
                                 resolved.len()
                             ),
                         ));
@@ -2869,11 +3172,23 @@ fn resolve_type_inner(
                     prog.vars[v].ty.clone()
                 }
                 Some(_) => {
-                    errors.push((*span, format!("`{display}` は型ではありません")));
+                    errors.push((
+                        *span,
+                        ras_i18n::trf!(
+                            "`{display}` は型ではありません",
+                            "`{display}` is not a type"
+                        ),
+                    ));
                     Type::Error
                 }
                 None => {
-                    errors.push((*span, format!("型 `{display}` が見つかりません")));
+                    errors.push((
+                        *span,
+                        ras_i18n::trf!(
+                            "型 `{display}` が見つかりません",
+                            "Type `{display}` not found"
+                        ),
+                    ));
                     Type::Error
                 }
             }
@@ -3110,7 +3425,7 @@ fn anon_struct(
         return Type::Error;
     }
     if fields.iter().any(|f| f.1.contains_param()) {
-        errors.push((span, "型パラメータを含むタプル・オブジェクト型は使えません。`struct` を宣言するか、具体的な型で書いてください".into()));
+        errors.push((span, ras_i18n::tr!("型パラメータを含むタプル・オブジェクト型は使えません。`struct` を宣言するか、具体的な型で書いてください", "Tuple and object types containing type parameters are not allowed. Declare a `struct` or use concrete types.").into()));
         return Type::Error;
     }
     if let Some(bad) = fields
@@ -3119,7 +3434,11 @@ fn anon_struct(
     {
         errors.push((
             span,
-            format!("`{}` はフィールドの型にできません", prog.show(&bad.1)),
+            ras_i18n::trf!(
+                "`{}` はフィールドの型にできません",
+                "`{}` cannot be the type of a field",
+                prog.show(&bad.1)
+            ),
         ));
         return Type::Error;
     }

@@ -21,16 +21,24 @@ export function vbaModuleName(stem: string): string {
 	return [...out].slice(0, 31).join("");
 }
 
-/** A file name usable for a module (without `.ras`). */
-export function moduleFileNameError(name: string): string | undefined {
-	if (name === "") return "名前を入力してください。";
-	if (!/^[A-Za-z0-9_-]+$/.test(name)) return "英数字と _ - だけからなる名前を入力してください。";
-	if (vbaModuleName(name).toLowerCase() === "vba") return "この名前は使えません。";
+/** A file name usable for a module (without `.ras`); `ja`: the message in Japanese. */
+export function moduleFileNameError(name: string, ja = true): string | undefined {
+	if (name === "") return ja ? "名前を入力してください。" : "Enter a name.";
+	if (!/^[A-Za-z0-9_-]+$/.test(name)) return ja ? "英数字と _ - だけからなる名前を入力してください。" : "Enter a name made of letters, digits, _ and - only.";
+	if (vbaModuleName(name).toLowerCase() === "vba") return ja ? "この名前は使えません。" : "This name cannot be used.";
 	return undefined;
 }
 
-/** The text of a new standard module. */
-export function newModuleSource(vbaName: string): string {
+/** The text of a new standard module; `ja`: its comments in Japanese. */
+export function newModuleSource(vbaName: string, ja = true): string {
+	if (!ja) {
+		return [
+			`// Standard module ${vbaName}. Functions marked \`export\` can be called from other modules.`,
+			"// An `export`ed function without arguments or a return value can be run as an Excel macro.",
+			"",
+			"",
+		].join("\n");
+	}
 	return [
 		`// 標準モジュール ${vbaName}。\`export\` した関数はほかのモジュールから呼び出せます。`,
 		"// 引数なし・戻り値なしで `export` した関数は、Excel のマクロとして実行できます。",

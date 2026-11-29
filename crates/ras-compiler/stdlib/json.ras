@@ -7,23 +7,32 @@ import * as fs from "fs";
 
 // ---------------------------------------------------------------------------- 読み込み
 
-/** 読んでいる JSON の文字列と、次に読む位置（0 から）。 */
+/**
+ * 読んでいる JSON の文字列と、次に読む位置（0 から）。
+ * @en The JSON string being read and the position to read next (from 0).
+ */
 let src = "";
 let at = 0;
 
-/** 構文の誤り: 位置（行と列）を付けたエラー。 */
+/**
+ * 構文の誤り: 位置（行と列）を付けたエラー。
+ * @en A syntax error: an error with the position (line and column).
+ */
 function fail(what: string): void {
     const before = src.substring(0, at);
     const line = before.split("\n").length;
     const column = at - (before.lastIndexOf("\n") + 1) + 1;
     let near = src.substring(at, at + 20);
     if (near == "") {
-        near = "（終わり）";
+        near = __l("（終わり）", "(end)");
     }
-    throw new Error(`JSON の構文が正しくありません: ${what}（${line} 行 ${column} 列、「${near}」）`);
+    throw new Error(__l(`JSON の構文が正しくありません: ${what}（${line} 行 ${column} 列、「${near}」）`, `Invalid JSON syntax: ${what} (line ${line}, column ${column}, "${near}")`));
 }
 
-/** 空白（スペース・タブ・改行）を読み飛ばす。 */
+/**
+ * 空白（スペース・タブ・改行）を読み飛ばす。
+ * @en Skips whitespace (spaces, tabs, line breaks).
+ */
 function skipSpace(): void {
     while (at < src.length) {
         const c = src.charAt(at);
@@ -34,20 +43,26 @@ function skipSpace(): void {
     }
 }
 
-/** 16 進数の 4 桁の値（`\u` の後ろ）。 */
+/**
+ * 16 進数の 4 桁の値（`\u` の後ろ）。
+ * @en The value of 4 hexadecimal digits (after `\u`).
+ */
 function hex4(s: string): int {
     let v = 0;
     for (let i = 0; i < s.length; i++) {
         const d = "0123456789abcdef".indexOf(s.charAt(i).toLowerCase());
         if (d < 0) {
-            fail("\\u の後ろは 16 進数の 4 桁にしてください");
+            fail(__l("\\u の後ろは 16 進数の 4 桁にしてください", "\\u must be followed by 4 hexadecimal digits"));
         }
         v = v * 16 + d;
     }
     return v;
 }
 
-/** 文字列（`"` の位置から）。 */
+/**
+ * 文字列（`"` の位置から）。
+ * @en A string (from the position of the `"`).
+ */
 function readString(): string {
     at++;
     const parts: string[] = [];
@@ -65,7 +80,7 @@ function readString(): string {
         }
         at = end;
         if (at >= src.length) {
-            fail("文字列が \" で閉じられていません");
+            fail(__l("文字列が \" で閉じられていません", "The string is not closed with \""));
         }
         const c = src.charAt(at);
         if (c == "\"") {
@@ -73,7 +88,7 @@ function readString(): string {
             return parts.join("");
         }
         if (c != "\\") {
-            fail("文字列の中に改行・制御文字はそのまま書けません（\\n などにします）");
+            fail(__l("文字列の中に改行・制御文字はそのまま書けません（\\n などにします）", "Line breaks and control characters cannot appear as is in a string (use \\n and so on)"));
         }
         const e = src.charAt(at + 1);
         at += 2;
@@ -108,12 +123,15 @@ function readString(): string {
                 break;
             default:
                 at -= 2;
-                fail(`\\${e} は文字列のエスケープにありません`);
+                fail(__l(`\\${e} は文字列のエスケープにありません`, `\\${e} is not a string escape`));
         }
     }
 }
 
-/** 数値: 整数で 9 桁までは `int`、ほかは `double`。 */
+/**
+ * 数値: 整数で 9 桁までは `int`、ほかは `double`。
+ * @en A number: an `int` for integers up to 9 digits, otherwise a `double`.
+ */
 function readNumber(): any {
     const start = at;
     while (at < src.length && "+-0123456789.eE".includes(src.charAt(at))) {
@@ -122,7 +140,7 @@ function readNumber(): any {
     const s = src.substring(start, at);
     if (!/^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(s)) {
         at = start;
-        fail("数値が正しくありません");
+        fail(__l("数値が正しくありません", "Invalid number"));
     }
     if (!/[.eE]/.test(s) && s.replace("-", "").length <= 9) {
         return cLng(s);
@@ -130,19 +148,25 @@ function readNumber(): any {
     return val(s);
 }
 
-/** 決まった語（`true`・`false`・`null`）。 */
+/**
+ * 決まった語（`true`・`false`・`null`）。
+ * @en A fixed word (`true`, `false`, `null`).
+ */
 function readWord(word: string): void {
     if (src.substring(at, at + word.length) != word) {
-        fail("値が正しくありません（文字列は \" で囲みます）");
+        fail(__l("値が正しくありません（文字列は \" で囲みます）", "Invalid value (strings are enclosed in \")"));
     }
     at += word.length;
 }
 
-/** 値を 1 つ。 */
+/**
+ * 値を 1 つ。
+ * @en One value.
+ */
 function readValue(): any {
     skipSpace();
     if (at >= src.length) {
-        fail("値がありません");
+        fail(__l("値がありません", "Missing value"));
     }
     const c = src.charAt(at);
     if (c == "{") {
@@ -156,12 +180,12 @@ function readValue(): any {
         while (true) {
             skipSpace();
             if (src.charAt(at) != "\"") {
-                fail("オブジェクトのキーは \" で囲んだ文字列にしてください");
+                fail(__l("オブジェクトのキーは \" で囲んだ文字列にしてください", "An object key must be a string enclosed in \""));
             }
             const key = readString();
             skipSpace();
             if (src.charAt(at) != ":") {
-                fail("キーの後ろに : がありません");
+                fail(__l("キーの後ろに : がありません", "Missing : after the key"));
             }
             at++;
             obj.set(key, readValue());
@@ -173,7 +197,7 @@ function readValue(): any {
             }
             if (next != ",") {
                 at--;
-                fail("オブジェクトの値の後ろに , か } がありません");
+                fail(__l("オブジェクトの値の後ろに , か } がありません", "Missing , or } after an object value"));
             }
         }
     }
@@ -195,7 +219,7 @@ function readValue(): any {
             }
             if (next != ",") {
                 at--;
-                fail("配列の値の後ろに , か ] がありません");
+                fail(__l("配列の値の後ろに , か ] がありません", "Missing , or ] after an array value"));
             }
         }
     }
@@ -223,6 +247,11 @@ function readValue(): any {
  * 取り出すときは `as` で型を付けるか（`v as Map<string, any>`）、`json.get(v, "items[0].name")` を使う。
  *
  * 例: `const order = json.parse(text) as Map<string, any>;`、`const items = order.get("items") as any[];`
+ * @en Parses a JSON string into a value. Objects become `Map<string, any>` (keeping the key order), arrays `any[]` (0-based),
+ * numbers `int` (integers up to 9 digits) or `double`, strings and booleans stay as they are, and `null` is `null`. Invalid syntax raises an error with the position (line and column).
+ * To take values out, give them a type with `as` (`v as Map<string, any>`) or use `json.get(v, "items[0].name")`.
+ *
+ * Example: `const order = json.parse(text) as Map<string, any>;`, `const items = order.get("items") as any[];`
  */
 export function parse(text: string): any {
     src = text;
@@ -233,7 +262,7 @@ export function parse(text: string): any {
     const v = readValue();
     skipSpace();
     if (at < src.length) {
-        fail("値の後ろに余分なものがあります");
+        fail(__l("値の後ろに余分なものがあります", "Unexpected text after the value"));
     }
     src = "";
     return v;
@@ -241,7 +270,10 @@ export function parse(text: string): any {
 
 // ---------------------------------------------------------------------------- 書き出し
 
-/** 文字列を JSON の文字列（`"…"`）にする。 */
+/**
+ * 文字列を JSON の文字列（`"…"`）にする。
+ * @en Converts a string to a JSON string (`"…"`).
+ */
 function quote(s: string): string {
     if (!/["\\\u0000-\u001f  ]/.test(s)) {
         return "\"" + s + "\"";
@@ -270,7 +302,10 @@ function quote(s: string): string {
     return parts.join("");
 }
 
-/** 日付を `2026-04-01`（時刻があれば `2026-04-01T09:30:00`）の形にする。 */
+/**
+ * 日付を `2026-04-01`（時刻があれば `2026-04-01T09:30:00`）の形にする。
+ * @en Formats a date as `2026-04-01` (`2026-04-01T09:30:00` when it has a time).
+ */
 function dateText(d: date): string {
     const ymd = `${year(d)}-${`${month(d)}`.padStart(2, "0")}-${`${day(d)}`.padStart(2, "0")}`;
     if (hour(d) == 0 && minute(d) == 0 && second(d) == 0) {
@@ -279,7 +314,10 @@ function dateText(d: date): string {
     return `${ymd}T${`${hour(d)}`.padStart(2, "0")}:${`${minute(d)}`.padStart(2, "0")}:${`${second(d)}`.padStart(2, "0")}`;
 }
 
-/** 2 次元の VBA の配列か（`range.toArray()`・`range.value`・`redim` の 2 次元。配列の配列は違う）。 */
+/**
+ * 2 次元の VBA の配列か（`range.toArray()`・`range.value`・`redim` の 2 次元。配列の配列は違う）。
+ * @en Whether the value is a 2-D VBA array (`range.toArray()`, `range.value`, a 2-D `redim`; an array of arrays is not).
+ */
 function isTable(v: any): boolean {
     try {
         const cols = uBound(v, 2);
@@ -296,7 +334,10 @@ function isTable(v: any): boolean {
     }
 }
 
-/** 3 次元以上の VBA の配列か（JSON にできない。`redim` で作ったもの）。 */
+/**
+ * 3 次元以上の VBA の配列か（JSON にできない。`redim` で作ったもの）。
+ * @en Whether the value is a VBA array of 3 or more dimensions (cannot be JSON; made with `redim`).
+ */
 function hasThirdDimension(v: any): boolean {
     try {
         const n = uBound(v, 3);
@@ -306,7 +347,10 @@ function hasThirdDimension(v: any): boolean {
     }
 }
 
-/** 配列が空か（大きさのない配列も）。 */
+/**
+ * 配列が空か（大きさのない配列も）。
+ * @en Whether the array is empty (including an array without bounds).
+ */
 function isEmptyArray(v: any): boolean {
     try {
         return uBound(v) < lBound(v);
@@ -315,7 +359,10 @@ function isEmptyArray(v: any): boolean {
     }
 }
 
-/** 改行と字下げ（`indent` が 0 なら空）。 */
+/**
+ * 改行と字下げ（`indent` が 0 なら空）。
+ * @en A line break and indentation (empty when `indent` is 0).
+ */
 function breakAt(indent: int, depth: int): string {
     if (indent <= 0) {
         return "";
@@ -323,11 +370,17 @@ function breakAt(indent: int, depth: int): string {
     return "\n" + " ".repeat(indent * depth);
 }
 
-/** 書き出している JSON の部分（`used` まで。足りなくなると倍にする）。 */
+/**
+ * 書き出している JSON の部分（`used` まで。足りなくなると倍にする）。
+ * @en The parts of the JSON being written (up to `used`; doubled when full).
+ */
 let out: string[] = [];
 let used = 0;
 
-/** 書き出す JSON に `s` を足す。 */
+/**
+ * 書き出す JSON に `s` を足す。
+ * @en Appends `s` to the JSON being written.
+ */
 function put(s: string): void {
     if (used >= out.length) {
         const bigger = new Array<string>(out.length * 2 + 16);
@@ -340,7 +393,10 @@ function put(s: string): void {
     used++;
 }
 
-/** 値を JSON にして `out` に足す。 */
+/**
+ * 値を JSON にして `out` に足す。
+ * @en Converts a value to JSON and appends it to `out`.
+ */
 function emit(v: any, indent: int, depth: int): void {
     if (isError(v)) {
         put("null");
@@ -382,11 +438,11 @@ function emit(v: any, indent: int, depth: int): void {
             emit(items, indent, depth);
             return;
         }
-        throw new Error(`JSON にできない値です（${kind}）。Map<string, any>・配列・文字列・数値・真偽値・日付・null にしてください`);
+        throw new Error(__l(`JSON にできない値です（${kind}）。Map<string, any>・配列・文字列・数値・真偽値・日付・null にしてください`, `This value cannot be converted to JSON (${kind}). Use Map<string, any>, arrays, strings, numbers, booleans, dates or null`));
     }
     if (isArray(v)) {
         if (hasThirdDimension(v)) {
-            throw new Error("3 次元以上の配列は JSON にできません。配列の配列か 2 次元の配列にしてください");
+            throw new Error(__l("3 次元以上の配列は JSON にできません。配列の配列か 2 次元の配列にしてください", "Arrays of 3 or more dimensions cannot be converted to JSON. Use an array of arrays or a 2-D array"));
         }
         if (isEmptyArray(v)) {
             put("[]");
@@ -442,6 +498,11 @@ function emit(v: any, indent: int, depth: int): void {
  * `indent` に字下げの空白の数（`2` など）を指定すると、改行して字下げする（既定 0: 1 行）。構造体・クラスのインスタンスと 3 次元以上の配列は JSON にできない（エラー）。
  *
  * 例: `json.stringify(order)`、`json.stringify(Sheet1.range("A1:C3").toArray(), 2)`
+ * @en Converts a value to a JSON string. `Map<string, any>` (and `Scripting.Dictionary`) becomes an object, arrays (and `Collection`) become arrays,
+ * 2-D arrays (such as `range.toArray()`) become arrays of row arrays, dates become `"2026-04-01"` (`"2026-04-01T09:30:00"` when they have a time), and `null` and cell error values become `null`.
+ * With `indent` set to a number of spaces (`2` and so on), the output is broken into indented lines (default 0: one line). Struct and class instances and arrays of 3 or more dimensions cannot be converted (an error).
+ *
+ * Example: `json.stringify(order)`, `json.stringify(Sheet1.range("A1:C3").toArray(), 2)`
  */
 export function stringify(value: any, indent: int = 0): string {
     out = new Array<string>(256);
@@ -458,6 +519,9 @@ export function stringify(value: any, indent: int = 0): string {
  * JSON のオブジェクト（`Map<string, any>` / `Scripting.Dictionary`）か。`parse` の値がオブジェクトか配列かを確かめるのに使う（配列は `isArray(v)`）。
  *
  * 例: `if (json.isMap(v)) { const m = v as Map<string, any>; … }`
+ * @en Whether the value is a JSON object (`Map<string, any>` / `Scripting.Dictionary`). Used to check whether a value from `parse` is an object or an array (for arrays, `isArray(v)`).
+ *
+ * Example: `if (json.isMap(v)) { const m = v as Map<string, any>; … }`
  */
 export function isMap(v: any): boolean {
     return typeName(v) == "Dictionary";
@@ -468,6 +532,10 @@ export function isMap(v: any): boolean {
  * 2 次元配列（`range.toArray()` など）は行と列の 2 つの添字で指定する（`"[1][2]"`）。範囲の外の添字・3 次元以上の配列は `null`。空の `path` は `value` そのもの。
  *
  * 例: `json.get(order, "customer.name")`、`json.get(order, "items[1].price") ?? 0`
+ * @en The value at `path` (`null` if there is none). `path` joins keys with `.`, and array elements are given as `[0]` or `.0` (`"items[0].name"`, `"a.b.c"`).
+ * For 2-D arrays (such as `range.toArray()`), give two indexes, row and column (`"[1][2]"`). Out-of-range indexes and arrays of 3 or more dimensions give `null`. An empty `path` gives `value` itself.
+ *
+ * Example: `json.get(order, "customer.name")`, `json.get(order, "items[1].price") ?? 0`
  */
 export function get(value: any, path: string): any {
     let cur: any = value;
@@ -517,7 +585,10 @@ export function get(value: any, path: string): any {
     return cur;
 }
 
-/** `path` の添字（数字だけの文字列）。`int` に収まらないときは -1（どの配列の範囲にも入らない）。 */
+/**
+ * `path` の添字（数字だけの文字列）。`int` に収まらないときは -1（どの配列の範囲にも入らない）。
+ * @en An index in `path` (a string of digits only). -1 when it does not fit in an `int` (outside the range of any array).
+ */
 function index(key: string): int {
     const d = val(key);
     if (d > 2147483647.0) {
@@ -532,6 +603,9 @@ function index(key: string): int {
  * JSON ファイルを読む（`parse` と同じ値になる）。`encoding` は `fs.readText` と同じ（既定 `"auto"`: BOM・UTF-8・Shift_JIS を判定）。
  *
  * 例: `const settings = json.read(path.join(thisWorkbook.path, "settings.json")) as Map<string, any>;`
+ * @en Reads a JSON file (giving the same value as `parse`). `encoding` is as in `fs.readText` (default `"auto"`: detects BOM, UTF-8 and Shift_JIS).
+ *
+ * Example: `const settings = json.read(path.join(thisWorkbook.path, "settings.json")) as Map<string, any>;`
  */
 export function read(p: string, encoding: string = "auto"): any {
     return parse(fs.readText(p, encoding));
@@ -541,6 +615,9 @@ export function read(p: string, encoding: string = "auto"): any {
  * 値を JSON ファイルに書く（`stringify` と同じ形。`indent` の既定は 2）。`encoding` は `fs.writeText` と同じ（既定 `"utf8"`: BOM なしの UTF-8）。
  *
  * 例: `json.write("settings.json", settings)`
+ * @en Writes a value to a JSON file (in the form of `stringify`; `indent` defaults to 2). `encoding` is as in `fs.writeText` (default `"utf8"`: UTF-8 without a BOM).
+ *
+ * Example: `json.write("settings.json", settings)`
  */
 export function write(p: string, value: any, indent: int = 2, encoding: string = "utf8"): void {
     fs.writeText(p, stringify(value, indent) + "\n", encoding);

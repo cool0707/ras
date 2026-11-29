@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RAS Playground</title>
-<meta name="description" content="TypeScript に似た構文の RAS を、ブラウザの中で VBA に変換し、Excel なしで実行・テストします。">
+<meta name="description" content="TypeScript に似た構文の RAS を、ブラウザの中で VBA に変換し、Excel なしで実行・テストします。" data-i18n-content="Write RAS, a TypeScript-like language, compile it to VBA in the browser, and run and test it without Excel.">
 <link rel="icon" type="image/png" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="stylesheet" href="app.css">
@@ -14,64 +14,64 @@
 <header class="bar">
   <div class="brand"><img class="logo" src="icon.png" alt="" width="26" height="26"><span>RAS Playground</span></div>
   <label class="field">
-    <span class="sr">新規・サンプル</span>
-    <select id="sample" title="新しいプロジェクトを作る・サンプルを開く・ブックを読み込む"></select>
+    <span class="sr" data-i18n="New / samples">新規・サンプル</span>
+    <select id="sample" title="新しいプロジェクトを作る・サンプルを開く・ブックを読み込む" data-i18n-title="Make a new project, open a sample, or read a workbook"></select>
   </label>
   <div class="group">
-    <label class="field"><span class="sr">実行する関数</span><select id="entry" title="実行する関数"></select></label>
-    <div class="split" role="group" aria-label="実行">
-      <button id="run" class="primary" title="選んだ関数を実行する（Ctrl+Enter）"><span aria-hidden="true">▶</span> 実行</button>
-      <button id="run-more" class="primary" title="実行・テスト" aria-label="実行・テスト" aria-haspopup="menu" aria-expanded="false"><i class="codicon codicon-chevron-down" aria-hidden="true"></i></button>
+    <label class="field"><span class="sr" data-i18n="Function to run">実行する関数</span><select id="entry" title="実行する関数" data-i18n-title="Function to run"></select></label>
+    <div class="split" role="group" aria-label="実行" data-i18n-aria-label="Run">
+      <button id="run" class="primary" title="選んだ関数を実行する（Ctrl+Enter）" data-i18n-title="Run the selected function (Ctrl+Enter)" data-i18n="Run"><span aria-hidden="true">▶</span> 実行</button>
+      <button id="run-more" class="primary" title="実行・テスト" aria-label="実行・テスト" data-i18n-title="Run / test" data-i18n-aria-label="Run / test" aria-haspopup="menu" aria-expanded="false"><i class="codicon codicon-chevron-down" aria-hidden="true"></i></button>
     </div>
-    <button id="stop" hidden title="実行を止める">■ 停止</button>
+    <button id="stop" hidden title="実行を止める" data-i18n-title="Stop the run" data-i18n="■ Stop">■ 停止</button>
   </div>
-  <div class="split download-split" role="group" aria-label=".xlsm でダウンロード">
-    <button id="book-download" class="download" title="ブックタブで表示しているブック（実行後のものがあればそれ）に VBA を書き込み、マクロ有効ブック（.xlsm）として保存する"><i class="ras-icon" data-icon="download-gift" aria-hidden="true"></i>.xlsm でダウンロード</button>
-    <button id="book-download-more" class="download" title="その他の保存・共有" aria-label="その他の保存・共有" aria-haspopup="menu" aria-expanded="false"><i class="codicon codicon-chevron-down" aria-hidden="true"></i></button>
+  <div class="split download-split" role="group" aria-label=".xlsm でダウンロード" data-i18n-aria-label="Download as .xlsm">
+    <button id="book-download" class="download" title="ブックタブで表示しているブック（実行後のものがあればそれ）に VBA を書き込み、マクロ有効ブック（.xlsm）として保存する" data-i18n-title="Write the VBA into the workbook shown on the Workbook tab (the one after the run, if any) and save it as a macro-enabled workbook (.xlsm)" data-i18n="Download as .xlsm"><i class="ras-icon" data-icon="download-gift" aria-hidden="true"></i>.xlsm でダウンロード</button>
+    <button id="book-download-more" class="download" title="その他の保存・共有" aria-label="その他の保存・共有" data-i18n-title="More ways to save and share" data-i18n-aria-label="More ways to save and share" aria-haspopup="menu" aria-expanded="false"><i class="codicon codicon-chevron-down" aria-hidden="true"></i></button>
   </div>
   <input id="book-file" type="file" accept=".xlsx,.xlsm" hidden>
-  <nav class="links" aria-label="関連ページ">
-    <a class="link" href="../" target="_blank" rel="noopener" title="RAS のリファレンス（ガイド・ライブラリ・型定義）"><i class="codicon codicon-book" aria-hidden="true"></i>リファレンス</a>
-    <a class="link icon-link" href="https://github.com/cool0707/ras" target="_blank" rel="noopener" title="GitHub のリポジトリ" aria-label="GitHub"><i class="codicon codicon-github" aria-hidden="true"></i></a>
+  <nav class="links" aria-label="関連ページ" data-i18n-aria-label="Related pages">
+    <a class="link" href="../" target="_blank" rel="noopener" title="RAS のリファレンス（ガイド・ライブラリ・型定義）" data-i18n-title="The RAS reference (guides, libraries, type definitions)" data-i18n="Reference"><i class="codicon codicon-book" aria-hidden="true"></i>リファレンス</a>
+    <a class="link icon-link" href="https://github.com/cool0707/ras" target="_blank" rel="noopener" title="GitHub のリポジトリ" data-i18n-title="The GitHub repository" aria-label="GitHub"><i class="codicon codicon-github" aria-hidden="true"></i></a>
   </nav>
 </header>
 <div class="workbench">
-<aside id="explorer" class="explorer" aria-label="エクスプローラー">
+<aside id="explorer" class="explorer" aria-label="エクスプローラー" data-i18n-aria-label="Explorer">
   <div class="explorer-head">
-    <button id="explorer-toggle" class="tree-action explorer-toggle" title="エクスプローラーの表示・非表示（Ctrl+B）" aria-label="エクスプローラー" aria-controls="explorer"><i class="codicon codicon-files" aria-hidden="true"></i></button>
-    <span class="explorer-title">エクスプローラー</span>
-    <button id="explorer-new-module" class="tree-action" title="新しい標準モジュール（src/〜.ras）" aria-label="新しい標準モジュール"><i class="ras-icon" data-icon="new-module" aria-hidden="true"></i></button>
-    <button id="explorer-new-file" class="tree-action" title="新しいファイル（src/〜.ras、objects/Sheet1.ras、test/〜.test.ras、types/〜.d.ras）" aria-label="新しいファイル"><i class="codicon codicon-new-file" aria-hidden="true"></i></button>
-    <button id="explorer-new-form" class="tree-action" title="新しいフォーム（forms/&lt;名前&gt;.form.json とコードビハインド forms/&lt;名前&gt;.ras）" aria-label="新しいフォーム"><i class="ras-icon" data-icon="new-form" aria-hidden="true"></i></button>
-    <button id="explorer-collapse" class="tree-action" title="フォルダーをすべて折りたたむ" aria-label="フォルダーをすべて折りたたむ"><i class="codicon codicon-collapse-all" aria-hidden="true"></i></button>
+    <button id="explorer-toggle" class="tree-action explorer-toggle" title="エクスプローラーの表示・非表示（Ctrl+B）" aria-label="エクスプローラー" data-i18n-title="Show or hide the explorer (Ctrl+B)" data-i18n-aria-label="Explorer" aria-controls="explorer"><i class="codicon codicon-files" aria-hidden="true"></i></button>
+    <span class="explorer-title" data-i18n="Explorer">エクスプローラー</span>
+    <button id="explorer-new-module" class="tree-action" title="新しい標準モジュール（src/〜.ras）" aria-label="新しい標準モジュール" data-i18n-title="New standard module (src/….ras)" data-i18n-aria-label="New standard module"><i class="ras-icon" data-icon="new-module" aria-hidden="true"></i></button>
+    <button id="explorer-new-file" class="tree-action" title="新しいファイル（src/〜.ras、objects/Sheet1.ras、test/〜.test.ras、types/〜.d.ras）" aria-label="新しいファイル" data-i18n-title="New file (src/….ras, objects/Sheet1.ras, test/….test.ras, types/….d.ras)" data-i18n-aria-label="New file"><i class="codicon codicon-new-file" aria-hidden="true"></i></button>
+    <button id="explorer-new-form" class="tree-action" title="新しいフォーム（forms/&lt;名前&gt;.form.json とコードビハインド forms/&lt;名前&gt;.ras）" aria-label="新しいフォーム" data-i18n-title="New form (forms/&lt;name&gt;.form.json and its code-behind forms/&lt;name&gt;.ras)" data-i18n-aria-label="New form"><i class="ras-icon" data-icon="new-form" aria-hidden="true"></i></button>
+    <button id="explorer-collapse" class="tree-action" title="フォルダーをすべて折りたたむ" aria-label="フォルダーをすべて折りたたむ" data-i18n-title="Collapse all folders" data-i18n-aria-label="Collapse all folders"><i class="codicon codicon-collapse-all" aria-hidden="true"></i></button>
   </div>
   <div id="tree" class="tree" tabindex="-1"></div>
 </aside>
-<div id="explorer-splitter" class="splitter" role="separator" aria-orientation="vertical" aria-label="エクスプローラーの幅（ドラッグ、または左右キーで変える。ダブルクリックで元の幅に戻す）" tabindex="0"></div>
+<div id="explorer-splitter" class="splitter" role="separator" aria-orientation="vertical" aria-label="エクスプローラーの幅（ドラッグ、または左右キーで変える。ダブルクリックで元の幅に戻す）" data-i18n-aria-label="Explorer width (drag or use the left and right keys; double-click to reset)" tabindex="0"></div>
 <main class="panes">
-  <section class="pane editor-pane" aria-label="ソース">
+  <section class="pane editor-pane" aria-label="ソース" data-i18n-aria-label="Source">
     <div class="editor-head">
       <span id="explorer-toggle-closed" class="explorer-toggle-slot"></span>
-      <nav class="tabs" id="files" aria-label="ファイル"></nav>
+      <nav class="tabs" id="files" aria-label="ファイル" data-i18n-aria-label="Files"></nav>
     </div>
     <div id="editor" class="editor"></div>
-    <div id="editor-empty" class="editor-empty" hidden><p>開いているファイルはありません。</p><p>エクスプローラー（Ctrl+B）からファイルを開いてください。</p></div>
-    <iframe id="designer" class="designer" title="ユーザーフォーム デザイナー" hidden></iframe>
+    <div id="editor-empty" class="editor-empty" hidden><p data-i18n="No files are open.">開いているファイルはありません。</p><p data-i18n="Open a file from the explorer (Ctrl+B).">エクスプローラー（Ctrl+B）からファイルを開いてください。</p></div>
+    <iframe id="designer" class="designer" title="ユーザーフォーム デザイナー" data-i18n-title="User form designer" hidden></iframe>
   </section>
-  <div id="splitter" class="splitter" role="separator" aria-orientation="vertical" aria-label="ソースと出力の境界（ドラッグ、または左右キーで動かす。ダブルクリックで半分に戻す）" tabindex="0"></div>
-  <section class="pane out-pane" aria-label="出力">
+  <div id="splitter" class="splitter" role="separator" aria-orientation="vertical" aria-label="ソースと出力の境界（ドラッグ、または左右キーで動かす。ダブルクリックで半分に戻す）" data-i18n-aria-label="Border between the source and the output (drag or use the left and right keys; double-click to split in half)" tabindex="0"></div>
+  <section class="pane out-pane" aria-label="出力" data-i18n-aria-label="Output">
     <nav class="tabs" role="tablist">
       <button role="tab" data-tab="vba" aria-selected="true">VBA</button>
-      <button role="tab" data-tab="problems">問題 <span id="problem-count" class="count"></span></button>
-      <button role="tab" data-tab="output">実行結果</button>
-      <button role="tab" data-tab="book">ブック</button>
+      <button role="tab" data-tab="problems" data-i18n="Problems">問題 <span id="problem-count" class="count"></span></button>
+      <button role="tab" data-tab="output" data-i18n="Run results">実行結果</button>
+      <button role="tab" data-tab="book" data-i18n="Workbook">ブック</button>
     </nav>
     <div class="tab-body" data-body="vba">
       <div class="subbar">
-        <select id="vba-module" title="モジュール"></select>
+        <select id="vba-module" title="モジュール" data-i18n-title="Module"></select>
         <span class="spacer"></span>
         <span id="compile-time" class="compile-time"></span>
-        <button id="vba-download" title="このモジュールを VBE で読み込めるファイル（.bas / .cls）として保存する">このモジュールを保存</button>
+        <button id="vba-download" title="このモジュールを VBE で読み込めるファイル（.bas / .cls）として保存する" data-i18n-title="Save this module as a file the VBE can import (.bas / .cls)" data-i18n="Save this module">このモジュールを保存</button>
       </div>
       <div id="vba" class="editor"></div>
     </div>
@@ -80,15 +80,15 @@
       <pre id="explain" class="explain" hidden></pre>
     </div>
     <div class="tab-body" data-body="output" hidden>
-      <div id="output" class="output"><p class="hint">▶ 実行 で関数を、その右の ▼ の「テストを実行」で test/*.test.ras を、Excel を使わずに RAS 上で実行します。</p></div>
+      <div id="output" class="output"><p class="hint" data-i18n="▶ Run runs a function, and “Run tests” in the ▼ next to it runs test/*.test.ras, on RAS without Excel.">▶ 実行 で関数を、その右の ▼ の「テストを実行」で test/*.test.ras を、Excel を使わずに RAS 上で実行します。</p></div>
     </div>
     <div class="tab-body" data-body="book" hidden>
       <div class="subbar">
-        <span id="book-which" class="seg" role="group" aria-label="表示するブック" hidden><button data-which="before" title="実行前のブック（編集できます）">実行前</button><button data-which="after" title="実行後のブック（変更されたセルに印が付きます）">実行後</button></span>
+        <span id="book-which" class="seg" role="group" aria-label="表示するブック" data-i18n-aria-label="Workbook to show" hidden><button data-which="before" title="実行前のブック（編集できます）" data-i18n-title="The workbook before the run (editable)" data-i18n="Before">実行前</button><button data-which="after" title="実行後のブック（変更されたセルに印が付きます）" data-i18n-title="The workbook after the run (changed cells are marked)" data-i18n="After">実行後</button></span>
         <span id="book-name" class="book-name"></span>
         <span class="spacer"></span>
       </div>
-      <div id="book-frames" class="book-frames"><iframe id="book" class="book" title="ブック" allow="local-fonts"></iframe></div>
+      <div id="book-frames" class="book-frames"><iframe id="book" class="book" title="ブック" data-i18n-title="Workbook" allow="local-fonts"></iframe></div>
     </div>
   </section>
 </main>
@@ -105,7 +105,7 @@
   <form method="dialog">
     <h2 id="picker-title"></h2>
     <div id="picker-list" class="picker-list"></div>
-    <div class="dialog-buttons"><button value="cancel">キャンセル</button></div>
+    <div class="dialog-buttons"><button value="cancel" data-i18n="Cancel">キャンセル</button></div>
   </form>
 </dialog>
 <div id="toast" class="toast" role="alert" hidden></div>

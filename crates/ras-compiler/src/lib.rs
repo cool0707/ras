@@ -291,7 +291,10 @@ fn add_dialog(inputs: &mut Vec<SourceInput>, config: &mut Config) {
         rel_path: format!("<stdlib>/{DIALOG_MODULE}.ras"),
         key: DIALOG_MODULE.to_string(),
         kind: ModuleKind::Std,
-        text: include_str!("../stdlib/dialog.ras").to_string(),
+        text: choose_text(
+            include_str!("../stdlib/dialog.ras"),
+            ras_i18n::target_is_japanese(config.target.codepage),
+        ),
     });
     if !config
         .forms
@@ -448,8 +451,9 @@ pub fn load_project(root: &Path) -> Result<(Config, Vec<SourceInput>), String> {
             Config::from_toml(&text).map_err(|e| format!("{}: {e}", toml_path.display()))?
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(format!(
+            return Err(ras_i18n::trf!(
                 "{} が見つかりません。`ras init` でプロジェクトを作成してください",
+                "{} not found. Create a project with `ras init`",
                 toml_path.display()
             ));
         }

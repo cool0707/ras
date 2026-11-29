@@ -1,7 +1,11 @@
 import * as vscode from "vscode";
+import { t } from "./l10n";
 
 const SCHEME = "ras-vba";
-const PLACEHOLDER = "' 生成 VBA を表示するには、RAS ファイルで「RAS: 生成 VBA を表示」を実行してください。\n";
+const PLACEHOLDER = t(
+	"' 生成 VBA を表示するには、RAS ファイルで「RAS: 生成 VBA を表示」を実行してください。\n",
+	"' To see the generated VBA, run \"RAS: Show Generated VBA\" in a RAS file.\n",
+);
 
 /** Result of the server command `ras.showGeneratedVba`. */
 export interface GeneratedVba {

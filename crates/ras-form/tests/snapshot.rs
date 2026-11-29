@@ -1151,3 +1151,30 @@ fn pictures_and_mouse_icons_of_controls_and_the_form_go_round() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&pulled_root);
 }
+
+#[test]
+fn a_new_control_gets_the_font_of_the_office_of_the_code_page() {
+    let text = r#"{"schemaVersion":1,"kind":"ras.userform","basis":"designer","form":{"name":"F"},"controls":[{"id":"t","name":"txt","type":"TextBox"}]}"#;
+    let spec = ras_form::parse(text).spec.unwrap();
+    let japanese = ras_form::compile(&spec, 932).unwrap();
+    let english = ras_form::compile(&spec, 1252).unwrap();
+    assert_ne!(japanese.streams, english.streams);
+    let font = |designer: &ras_form::Designer, codepage: u16| {
+        let snapshot =
+            ras_form::snapshot("F", &designer.streams, &designer.storages, codepage).unwrap();
+        snapshot.spec.controls[0]
+            .font
+            .as_ref()
+            .map(|f| (f.name.clone().unwrap(), f.size.unwrap(), f.charset.unwrap()))
+    };
+    // Read back in its own code page, the font is the default one again: no font.
+    assert_eq!(font(&japanese, 932), None);
+    assert_eq!(font(&english, 1252), None);
+    // Japanese Office: MS UI Gothic 9pt, SHIFTJIS_CHARSET; English Office: Tahoma 8pt,
+    // ANSI_CHARSET.
+    assert_eq!(
+        font(&japanese, 1252),
+        Some(("MS UI Gothic".into(), 9.0, 128))
+    );
+    assert_eq!(font(&english, 932), Some(("Tahoma".into(), 8.0, 0)));
+}

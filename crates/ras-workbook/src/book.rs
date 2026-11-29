@@ -748,8 +748,13 @@ impl Book {
     /// The workbook as Excel opens it: the formulas that change on their own (RAND, NOW, ...)
     /// calculated again.
     pub fn open(path: &Path) -> Result<Book> {
-        let file = umya_spreadsheet::reader::xlsx::read(path)
-            .map_err(|e| format!("{} を開けません（{e}）", path.display()))?;
+        let file = umya_spreadsheet::reader::xlsx::read(path).map_err(|e| {
+            ras_i18n::trf!(
+                "{} を開けません（{e}）",
+                "Cannot open {} ({e})",
+                path.display()
+            )
+        })?;
         let mut book = Book::from_file(file, true);
         book.own_formats = std::fs::read(path)
             .map(|d| own_formats(&d))
@@ -766,8 +771,13 @@ impl Book {
     /// again after an edit of it: Excel calculates them when cells are entered (the edit wrote
     /// them so), not when a shape or its text is changed.
     pub fn open_saved(path: &Path) -> Result<Book> {
-        let file = umya_spreadsheet::reader::xlsx::read(path)
-            .map_err(|e| format!("{} を開けません（{e}）", path.display()))?;
+        let file = umya_spreadsheet::reader::xlsx::read(path).map_err(|e| {
+            ras_i18n::trf!(
+                "{} を開けません（{e}）",
+                "Cannot open {} ({e})",
+                path.display()
+            )
+        })?;
         let mut book = Book::from_file(file, false);
         book.own_formats = std::fs::read(path)
             .map(|d| own_formats(&d))
@@ -777,8 +787,13 @@ impl Book {
 
     /// `open_bytes`, or (`volatile` false) `open_saved`.
     pub fn open_bytes_as(data: &[u8], volatile: bool) -> Result<Book> {
-        let file = umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(data), true)
-            .map_err(|e| format!("ブックを開けません（{e}）"))?;
+        let file =
+            umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(data), true).map_err(|e| {
+                ras_i18n::trf!(
+                    "ブックを開けません（{e}）",
+                    "Cannot open the workbook ({e})"
+                )
+            })?;
         let mut book = Book::from_file(file, volatile);
         book.own_formats = own_formats(data);
         Ok(book)
@@ -1059,7 +1074,11 @@ impl Book {
         if si < self.model.sheets.len() {
             Ok(())
         } else {
-            Err("インデックスが有効範囲にありません".into())
+            Err(ras_i18n::tr!(
+                "インデックスが有効範囲にありません",
+                "Subscript out of range"
+            )
+            .into())
         }
     }
 
@@ -1112,7 +1131,11 @@ impl Book {
                 .count()
                 == 0
         {
-            return Err("ブックのすべてのシートを非表示にすることはできません".into());
+            return Err(ras_i18n::tr!(
+                "ブックのすべてのシートを非表示にすることはできません",
+                "A workbook must contain at least one visible worksheet"
+            )
+            .into());
         }
         if let Ok(ws) = self.file.sheet_mut(si) {
             ws.set_sheet_state(state.to_string());
@@ -1130,12 +1153,18 @@ impl Book {
         if old == name {
             return Ok(());
         }
-        self.model
-            .check_sheet_name(name, Some(si))
-            .map_err(|e| format!("シート名 \"{name}\" は使えません（{e}）"))?;
-        self.file
-            .set_sheet_name(si, name)
-            .map_err(|e| format!("シート名 \"{name}\" は使えません（{e}）"))?;
+        self.model.check_sheet_name(name, Some(si)).map_err(|e| {
+            ras_i18n::trf!(
+                "シート名 \"{name}\" は使えません（{e}）",
+                "The sheet name \"{name}\" cannot be used ({e})"
+            )
+        })?;
+        self.file.set_sheet_name(si, name).map_err(|e| {
+            ras_i18n::trf!(
+                "シート名 \"{name}\" は使えません（{e}）",
+                "The sheet name \"{name}\" cannot be used ({e})"
+            )
+        })?;
         if let Some(sh) = self.model.sheet_mut(si) {
             sh.name = name.to_string();
         }
@@ -1148,9 +1177,12 @@ impl Book {
         let at = at.min(self.sheet_count());
         let name = match name {
             Some(n) => {
-                self.model
-                    .check_sheet_name(n, None)
-                    .map_err(|e| format!("シート名 \"{n}\" は使えません（{e}）"))?;
+                self.model.check_sheet_name(n, None).map_err(|e| {
+                    ras_i18n::trf!(
+                        "シート名 \"{n}\" は使えません（{e}）",
+                        "The sheet name \"{n}\" cannot be used ({e})"
+                    )
+                })?;
                 n.to_string()
             }
             None => {
@@ -1179,10 +1211,12 @@ impl Book {
                 i += 1;
             }
         };
-        let ws = self
-            .file
-            .new_sheet(name.clone())
-            .map_err(|e| format!("シートを追加できません（{e}）"))?;
+        let ws = self.file.new_sheet(name.clone()).map_err(|e| {
+            ras_i18n::trf!(
+                "シートを追加できません（{e}）",
+                "Cannot add the sheet ({e})"
+            )
+        })?;
         ws.set_code_name(code);
         let last = self.file.sheet_collection().len() - 1;
         self.file.sheet_collection_mut()[at..=last].rotate_right(1);
@@ -1194,13 +1228,20 @@ impl Book {
     pub fn delete_sheet(&mut self, si: usize) -> Result<()> {
         self.check_sheet(si)?;
         if self.sheet_count() == 1 {
-            return Err("ブックには少なくとも 1 枚のシートが必要です".into());
+            return Err(ras_i18n::tr!(
+                "ブックには少なくとも 1 枚のシートが必要です",
+                "A workbook must contain at least one sheet"
+            )
+            .into());
         }
         let order: Vec<String> = self.model.sheets.iter().map(|s| s.name.clone()).collect();
         let name = order[si].clone();
-        self.file
-            .remove_sheet(si)
-            .map_err(|e| format!("シートを削除できません（{e}）"))?;
+        self.file.remove_sheet(si).map_err(|e| {
+            ras_i18n::trf!(
+                "シートを削除できません（{e}）",
+                "Cannot delete the sheet ({e})"
+            )
+        })?;
         self.model.sheets.remove(si);
         for n in &mut self.model.names {
             n.scope = match n.scope {
@@ -1246,10 +1287,12 @@ impl Book {
                 .find(|n| !used.contains(&n.to_lowercase()))
                 .unwrap_or_default()
         };
-        let ws = self
-            .file
-            .copy_sheet(si, &name, at)
-            .map_err(|e| format!("シートをコピーできません（{e}）"))?;
+        let ws = self.file.copy_sheet(si, &name, at).map_err(|e| {
+            ras_i18n::trf!(
+                "シートをコピーできません（{e}）",
+                "Cannot copy the sheet ({e})"
+            )
+        })?;
         ws.set_code_name(code);
         let mut copy: gm::Sheet = self.model.sheet(si).cloned().expect("checked");
         copy.name = name;
@@ -1390,7 +1433,10 @@ impl Book {
         let body = formula.trim();
         let body = body.strip_prefix('=').unwrap_or(body).to_string();
         if name.is_empty() || name.contains([' ', '!', '"']) || CellRef::parse(name).is_some() {
-            return Err(format!("名前 \"{name}\" は使えません"));
+            return Err(ras_i18n::trf!(
+                "名前 \"{name}\" は使えません",
+                "The name \"{name}\" cannot be used"
+            ));
         }
         self.model
             .names
@@ -1503,7 +1549,7 @@ impl Book {
     pub fn get(&mut self, si: usize, r: RangeRef, what: Read) -> Result<Vec<Vec<Val>>> {
         self.check_sheet(si)?;
         if r.count() > 50_000_000 {
-            return Err("範囲が大きすぎます".into());
+            return Err(ras_i18n::tr!("範囲が大きすぎます", "The range is too large").into());
         }
         self.flush();
         let mut out = Vec::with_capacity(r.height() as usize);
@@ -1814,7 +1860,11 @@ impl Book {
     fn put_formula(&mut self, si: usize, at: CellRef, body: &str, dynamic: bool) -> Result<()> {
         let body = fmla::from_file(body.trim());
         if let Err(e) = gridcraft_formula::parse(&body) {
-            return Err(format!("数式 \"={body}\" を読めません（{}）", e.msg));
+            return Err(ras_i18n::trf!(
+                "数式 \"={body}\" を読めません（{}）",
+                "Cannot read the formula \"={body}\" ({})",
+                e.msg
+            ));
         }
         let mut formula = gm::Formula::new(&body);
         formula.dynamic = dynamic;
@@ -2139,7 +2189,11 @@ impl Book {
             .and_then(|()| std::fs::rename(&tmp, &path))
             .map_err(|e| {
                 let _ = std::fs::remove_file(&tmp);
-                format!("{} に保存できません（{e}）", path.display())
+                ras_i18n::trf!(
+                    "{} に保存できません（{e}）",
+                    "Cannot save to {} ({e})",
+                    path.display()
+                )
             })?;
         Ok(path)
     }
@@ -2173,7 +2227,13 @@ impl Book {
         let mut buf = Vec::new();
         let written = umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf);
         self.widths_back(kept);
-        written.map_err(|e| format!("{} に保存できません（{e}）", path.display()))?;
+        written.map_err(|e| {
+            ras_i18n::trf!(
+                "{} に保存できません（{e}）",
+                "Cannot save to {} ({e})",
+                path.display()
+            )
+        })?;
         Ok((path, buf))
     }
 
@@ -2227,7 +2287,7 @@ impl Book {
         let kept = self.widths_for_file();
         let written = umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf);
         self.widths_back(kept);
-        written.map_err(|e| format!("保存できません（{e}）"))?;
+        written.map_err(|e| ras_i18n::trf!("保存できません（{e}）", "Cannot save ({e})"))?;
         Ok(buf)
     }
 

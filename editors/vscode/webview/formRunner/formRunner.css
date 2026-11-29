@@ -79,6 +79,7 @@ body {
 	padding-left: 10px;
 	background: #fff;
 	color: #000;
+	/* Windows' caption font: by the content language (<html data-content-lang>, the project's code page). */
 	font-family: "Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif;
 	font-size: 12px;
 	user-select: none;
@@ -110,8 +111,18 @@ body {
 	position: relative;
 	box-sizing: border-box;
 	overflow: hidden;
+	/* MSForms' font for a form without one: MS UI Gothic 9pt (Japanese Office), Tahoma 8pt (English). */
 	font-family: "MS UI Gothic", "Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif;
 	font-size: 9pt;
+}
+
+:root[data-content-lang="en"] .form-title {
+	font-family: "Segoe UI", "Yu Gothic UI", "Meiryo UI", sans-serif;
+}
+
+:root[data-content-lang="en"] .form-client {
+	font-family: Tahoma, "Segoe UI", "Yu Gothic UI", "Meiryo UI", sans-serif;
+	font-size: 8pt;
 }
 
 .form-surface {

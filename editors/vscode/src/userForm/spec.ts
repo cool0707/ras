@@ -23,6 +23,8 @@ import {
 } from "./contract";
 import type { PropertyContract, ValueType } from "./contract";
 import { minimumEditHeight } from "./editHeight";
+import { t } from "./i18n";
+import type { Language } from "./i18n";
 import { parseAnchor } from "./anchor";
 import type { JsonNode, JsonValue } from "./jsonSource";
 import { JsonSyntaxError, nodeAtPath, offsetToPosition, parseJson } from "./jsonSource";
@@ -67,29 +69,36 @@ export interface ParsedSpec {
 	form: JsonObject;
 	records: ControlRecord[];
 	issues: ValidationIssue[];
+	/** The content language (the project's code page): MSForms' font for a control without one. Omitted: Japanese. */
+	contentLanguage?: Language;
 }
 
 export type ParseResult = { ok: true; spec: ParsedSpec } | { ok: false; message: string; offset?: number };
 
-/** Parses the source and checks just enough shape for the Designer to render it. */
-export function parseSpec(text: string): ParseResult {
+/**
+ * Parses the source and checks just enough shape for the Designer to render it.
+ * `contentLanguage` is the project's (its code page); omitted, Japanese.
+ */
+export function parseSpec(text: string, contentLanguage?: Language): ParseResult {
 	let parsed: { value: JsonValue; node: JsonNode };
 	try {
 		parsed = parseJson(text);
 	} catch (error) {
 		if (error instanceof JsonSyntaxError) {
 			const at = offsetToPosition(text, error.offset);
-			return { ok: false, message: `JSON の構文エラー（${at.line + 1} 行 ${at.character + 1} 列）: ${error.message}`, offset: error.offset };
+			return { ok: false, message: t(`JSON の構文エラー（${at.line + 1} 行 ${at.character + 1} 列）: ${error.message}`, `JSON syntax error (line ${at.line + 1}, column ${at.character + 1}): ${error.message}`), offset: error.offset };
 		}
 		throw error;
 	}
 	const root = parsed.value;
-	if (!isObject(root)) return { ok: false, message: "FormSpec のルートはオブジェクトでなければなりません。" };
-	if (!isObject(root.form)) return { ok: false, message: "form オブジェクトがありません。" };
-	if (typeof root.form.name !== "string" || !root.form.name.trim()) return { ok: false, message: "form.name がありません。" };
-	if (!Array.isArray(root.controls)) return { ok: false, message: "controls 配列がありません。" };
+	if (!isObject(root)) return { ok: false, message: t("FormSpec のルートはオブジェクトでなければなりません。", "The root of a FormSpec must be an object") };
+	if (!isObject(root.form)) return { ok: false, message: t("form オブジェクトがありません。", "There is no form object") };
+	if (typeof root.form.name !== "string" || !root.form.name.trim()) return { ok: false, message: t("form.name がありません。", "There is no form.name") };
+	if (!Array.isArray(root.controls)) return { ok: false, message: t("controls 配列がありません。", "There is no controls array") };
 	const records = flattenControls(root.controls);
-	return { ok: true, spec: { text, root, node: parsed.node, form: root.form, records, issues: validateSpec(root) } };
+	const spec: ParsedSpec = { text, root, node: parsed.node, form: root.form, records, issues: validateSpec(root, contentLanguage) };
+	if (contentLanguage) spec.contentLanguage = contentLanguage;
+	return { ok: true, spec };
 }
 
 /** Flattens legacy nested `controls`, fills IDs and zIndex like NormalizeFormSpec. */
@@ -223,17 +232,18 @@ function valueMatchesType(value: unknown, type: ValueType): boolean {
 	}
 }
 
-const typeLabel: Record<ValueType, string> = {
-	string: "文字列",
-	number: "数値",
-	integer: "整数",
-	boolean: "真偽値",
-	any: "任意の値",
-	stringArray: "文字列の配列",
-	listItems: "文字列か、文字列の配列（各列）の配列",
-	object: "オブジェクト",
-	objectArray: "オブジェクトの配列",
+const typeLabels: Record<ValueType, [string, string]> = {
+	string: ["文字列", "a string"],
+	number: ["数値", "a number"],
+	integer: ["整数", "an integer"],
+	boolean: ["真偽値", "a boolean"],
+	any: ["任意の値", "any value"],
+	stringArray: ["文字列の配列", "an array of strings"],
+	listItems: ["文字列か、文字列の配列（各列）の配列", "an array of strings or of string arrays (columns)"],
+	object: ["オブジェクト", "an object"],
+	objectArray: ["オブジェクトの配列", "an array of objects"],
 };
+const typeLabel = (type: ValueType) => t(...typeLabels[type]);
 
 const join = (base: string, key: string) => (base ? `${base}.${key}` : key);
 
@@ -255,9 +265,9 @@ function edgeIssues(root: JsonObject, path: string): ValidationIssue[] {
 		issue(
 			"UFV023",
 			"warning",
-			`${path}.specialEffect（${effect}）は borderStyle 1（Single）と同時には使えません。MSForms は縁を 1 つしか描かず、Excel では一方を設定するともう一方が戻ります。`,
+			t(`${path}.specialEffect（${effect}）は borderStyle 1（Single）と同時には使えません。MSForms は縁を 1 つしか描かず、Excel では一方を設定するともう一方が戻ります。`, `${path}.specialEffect (${effect}) cannot be used together with borderStyle 1 (Single). MSForms draws only one edge, and Excel puts one back when the other is set.`),
 			`${path}.specialEffect`,
-			"borderStyle を優先し、平面として書き込みます。立体にするなら borderStyle を 0 にしてください。",
+			t("borderStyle を優先し、平面として書き込みます。立体にするなら borderStyle を 0 にしてください。", "borderStyle wins and the form is written flat. For a 3D effect, set borderStyle to 0."),
 		),
 	];
 }
@@ -265,11 +275,11 @@ function edgeIssues(root: JsonObject, path: string): ValidationIssue[] {
 function supportMessage(field: string, level: string): string {
 	switch (level) {
 		case "best-effort":
-			return `${field} は Excel で同じにならないことがあります。生成したフォームを Excel で確かめてください。`;
+			return t(`${field} は Excel で同じにならないことがあります。生成したフォームを Excel で確かめてください。`, `${field} may not look the same in Excel. Check the generated form in Excel.`);
 		case "observed-only":
-			return `${field} はブックから読み取った値の記録で、フォームの生成では再現されないことがあります。`;
+			return t(`${field} はブックから読み取った値の記録で、フォームの生成では再現されないことがあります。`, `${field} records a value read from the workbook and may not be reproduced when the form is generated.`);
 	}
-	return `${field} の内容は検査されません。`;
+	return t(`${field} の内容は検査されません。`, `The contents of ${field} are not checked.`);
 }
 
 function validateObject(root: JsonObject, properties: Record<string, PropertyContract>, path: string): ValidationIssue[] {
@@ -280,26 +290,26 @@ function validateObject(root: JsonObject, properties: Record<string, PropertyCon
 		const contract = lookupProperty(properties, key);
 		if (!contract) {
 			if (path === "form" && key.toLowerCase() === "build") {
-				issues.push(issue("UFV001", "error", "form.build はスキーマから削除されました。", field, "form.build.caption は form.caption に、clientWidth/clientHeight は form.width/form.height に移してください。"));
+				issues.push(issue("UFV001", "error", t("form.build はスキーマから削除されました。", "form.build has been removed from the schema"), field, t("form.build.caption は form.caption に、clientWidth/clientHeight は form.width/form.height に移してください。", "Move form.build.caption to form.caption, and clientWidth/clientHeight to form.width/form.height.")));
 				continue;
 			}
-			issues.push(issue("UFV001", "error", `${field} は FormSpec で定義されていない項目です。`, field, "項目を削除するか、カスタムの値は properties の下に移してください。"));
+			issues.push(issue("UFV001", "error", t(`${field} は FormSpec で定義されていない項目です。`, `${field} is not defined by FormSpec`), field, t("項目を削除するか、カスタムの値は properties の下に移してください。", "Remove the item, or move custom values under properties.")));
 			continue;
 		}
 		if (!valueMatchesType(value, contract.valueType)) {
-			issues.push(issue("UFV002", "error", `${field} は${typeLabel[contract.valueType]}でなければなりません。`, field));
+			issues.push(issue("UFV002", "error", t(`${field} は${typeLabel(contract.valueType)}でなければなりません。`, `${field} must be ${typeLabel(contract.valueType)}`), field));
 			continue;
 		}
 		if (value !== null && contract.allowedValues?.length && !contract.allowedValues.includes(String(value)))
-			issues.push(issue("UFV003", "error", `${field} は次のいずれかでなければなりません: ${contract.allowedValues.join(", ")}`, field));
+			issues.push(issue("UFV003", "error", t(`${field} は次のいずれかでなければなりません: ${contract.allowedValues.join(", ")}`, `${field} must be one of: ${contract.allowedValues.join(", ")}`), field));
 		if (typeof value === "number" && ((contract.minimum !== undefined && value < contract.minimum) || (contract.maximum !== undefined && value > contract.maximum)))
-			issues.push(issue("UFV021", "error", `${field} は ${contract.minimum}〜${contract.maximum} でなければなりません。`, field));
+			issues.push(issue("UFV021", "error", t(`${field} は ${contract.minimum}〜${contract.maximum} でなければなりません。`, `${field} must be between ${contract.minimum} and ${contract.maximum}`), field));
 		if (value !== null && contract.children && isObject(value)) issues.push(...validateObject(value, contract.children, field));
 		if (contract.support !== "supported" && contract.support !== "snapshot-only")
 			issues.push(issue("UFV013", "warning", supportMessage(field, contract.support), field));
 	}
 	for (const key of Object.keys(properties).sort()) {
-		if (properties[key].required && !lookupRaw(root, key)[1]) issues.push(issue("UFV004", "error", `${join(path, key)} は必須です。`, join(path, key)));
+		if (properties[key].required && !lookupRaw(root, key)[1]) issues.push(issue("UFV004", "error", t(`${join(path, key)} は必須です。`, `${join(path, key)} is required`), join(path, key)));
 	}
 	return issues;
 }
@@ -316,13 +326,13 @@ function validateSizeLimits(form: JsonObject): ValidationIssue[] {
 		["Height", form.height, limits.minHeight, limits.maxHeight],
 	] as const) {
 		if (min > 0 && max > 0 && min > max) {
-			issues.push(issue("UFV027", "error", `form.minimum${axis} は form.maximum${axis} 以下にしてください。`, `form.minimum${axis}`));
+			issues.push(issue("UFV027", "error", t(`form.minimum${axis} は form.maximum${axis} 以下にしてください。`, `form.minimum${axis} must not be greater than form.maximum${axis}`), `form.minimum${axis}`));
 			continue;
 		}
 		const field = axis.toLowerCase();
 		const value = typeof size === "number" ? size : axis === "Width" ? 240 : 180;
-		if (min > 0 && value < min) issues.push(issue("UFV027", "error", `form.${field} ${value} が form.minimum${axis} ${min} より小さくなっています。`, `form.${field}`));
-		else if (max > 0 && value > max) issues.push(issue("UFV027", "error", `form.${field} ${value} が form.maximum${axis} ${max} より大きくなっています。`, `form.${field}`));
+		if (min > 0 && value < min) issues.push(issue("UFV027", "error", t(`form.${field} ${value} が form.minimum${axis} ${min} より小さくなっています。`, `form.${field} ${value} is less than form.minimum${axis} ${min}`), `form.${field}`));
+		else if (max > 0 && value > max) issues.push(issue("UFV027", "error", t(`form.${field} ${value} が form.maximum${axis} ${max} より大きくなっています。`, `form.${field} ${value} is greater than form.maximum${axis} ${max}`), `form.${field}`));
 	}
 	return issues;
 }
@@ -345,7 +355,7 @@ function validateFormDimensions(form: JsonObject): ValidationIssue[] {
 	const check = (object: JsonObject, key: string, path: string) => {
 		const [value, present] = lookupRaw(object, key);
 		if (present && isNumber(value) && !validFormDimension(value as number))
-			issues.push(issue("UFV016", "error", `${path} は 0 以上の有限の値で、HIMETRIC に変換できる範囲でなければなりません。`, path));
+			issues.push(issue("UFV016", "error", t(`${path} は 0 以上の有限の値で、HIMETRIC に変換できる範囲でなければなりません。`, `${path} must be a finite value of 0 or more, within the range that converts to HIMETRIC`), path));
 	};
 	for (const key of ["width", "height", "minimumWidth", "minimumHeight", "maximumWidth", "maximumHeight"]) check(form, key, `form.${key}`);
 	const [observed] = lookupRaw(form, "observed");
@@ -359,13 +369,13 @@ function validateFont(font: unknown, path: string): ValidationIssue[] {
 	const issues: ValidationIssue[] = [];
 	const size = font.size;
 	if (typeof size === "number" && !(size > 0 && size <= 3276.75))
-		issues.push(issue("UFV021", "error", "フォント サイズは 0 より大きく 3276.75 ポイント以下でなければなりません。", `${path}.size`));
+		issues.push(issue("UFV021", "error", t("フォント サイズは 0 より大きく 3276.75 ポイント以下でなければなりません。", "The font size must be greater than 0 and at most 3276.75 points"), `${path}.size`));
 	const charset = font.charset;
 	if (typeof charset === "number" && !(charset >= 0 && charset <= 255))
-		issues.push(issue("UFV021", "error", "フォントの charset は 0〜255 の整数でなければなりません。", `${path}.charset`));
+		issues.push(issue("UFV021", "error", t("フォントの charset は 0〜255 の整数でなければなりません。", "The font charset must be an integer from 0 to 255"), `${path}.charset`));
 	const name = font.name;
 	if (typeof name === "string" && (new TextEncoder().encode(name).length > 255 || name.includes("\0")))
-		issues.push(issue("UFV021", "error", "フォント名は 255 バイト以下で、NUL を含めることはできません。", `${path}.name`));
+		issues.push(issue("UFV021", "error", t("フォント名は 255 バイト以下で、NUL を含めることはできません。", "The font name must be at most 255 bytes and cannot contain NUL"), `${path}.name`));
 	return issues;
 }
 
@@ -382,7 +392,7 @@ function validateTyped(object: JsonObject, path: string, properties: Record<stri
 			if (object[name] === undefined || object[name] === null) continue;
 			const [legacy, present] = lookupRaw(object.properties, name);
 			if (present && !legacyEqual(name, object[name], legacy))
-				issues.push(issue("UFV021", "error", "型付きのプロパティと properties の値が矛盾しています。", `${path}.${name}`));
+				issues.push(issue("UFV021", "error", t("型付きのプロパティと properties の値が矛盾しています。", "The typed property and the value in properties disagree"), `${path}.${name}`));
 		}
 	}
 	return issues;
@@ -433,7 +443,7 @@ function validateControls(items: JsonValue, path: string, inherited: string): [R
 	items.forEach((item, index) => {
 		const itemPath = `${path}[${index}]`;
 		if (!isObject(item)) {
-			issues.push(issue("UFV002", "error", `${itemPath} はオブジェクトでなければなりません。`, itemPath));
+			issues.push(issue("UFV002", "error", t(`${itemPath} はオブジェクトでなければなりません。`, `${itemPath} must be an object`), itemPath));
 			return;
 		}
 		const [r, i] = validateControl(item, itemPath, inherited);
@@ -466,7 +476,7 @@ function validateControl(control: JsonObject, path: string, inherited: string): 
 	if (isObject(control.observed)) issues.push(...validateObservedControl(control.observed, type, progId, `${path}.observed`));
 	if (control.controls !== undefined) {
 		ref.childrenKnown = true;
-		issues.push(issue("UFV013", "warning", `${path}.controls は旧形式の入れ子のコントロール構造です。`, `${path}.controls`, "parentId を使ったフラットな controls 配列を使ってください。"));
+		issues.push(issue("UFV013", "warning", t(`${path}.controls は旧形式の入れ子のコントロール構造です。`, `${path}.controls is the old nested control structure`), `${path}.controls`, t("parentId を使ったフラットな controls 配列を使ってください。", "Use a flat controls array with parentId.")));
 		const [childRefs, childIssues] = validateControls(control.controls, `${path}.controls`, ref.id);
 		refs.push(...childRefs);
 		issues.push(...childIssues);
@@ -494,8 +504,8 @@ function markUnsupported(issues: ValidationIssue[], type: string) {
 		const name = item.field.slice(item.field.lastIndexOf(".") + 1);
 		if (!knownControlPropertyName(name)) continue;
 		item.code = "UFV005";
-		item.message = `${item.field} はコントロールの種類 ${type} では使えません。`;
-		item.suggestion = "プロパティを削除するか、それを持つ種類のコントロールを使ってください。";
+		item.message = t(`${item.field} はコントロールの種類 ${type} では使えません。`, `${item.field} cannot be used with the control type ${type}`);
+		item.suggestion = t("プロパティを削除するか、それを持つ種類のコントロールを使ってください。", "Remove the property, or use a control type that has it.");
 	}
 }
 
@@ -519,27 +529,27 @@ function validateControlProperties(control: JsonObject, type: string, progId: st
 			const contract = allowed[name];
 			const value = control[name];
 			if (contract && value !== undefined && value !== null && contract.allowedValues && !contract.allowedValues.includes(String(value)))
-				issues.push(issue("UFV021", "error", "値がプロパティの列挙範囲の外にあります。", `${path}.${name}`));
+				issues.push(issue("UFV021", "error", t("値がプロパティの列挙範囲の外にあります。", "The value is outside the property's enumeration"), `${path}.${name}`));
 		}
 		if (typeof control.passwordChar === "string" && control.passwordChar.length > 1)
-			issues.push(issue("UFV021", "error", "passwordChar は 1 文字にしてください。", `${path}.passwordChar`));
+			issues.push(issue("UFV021", "error", t("passwordChar は 1 文字にしてください。", "passwordChar must be a single character"), `${path}.passwordChar`));
 		// AddItem and List(row, column) fill at most 10 columns of a list not bound to cells.
 		if (Array.isArray(control.list))
 			control.list.forEach((item, index) => {
 				if (Array.isArray(item) && (item.length < 1 || item.length > 10))
-					issues.push(issue("UFV021", "error", "list の項目の列は 1〜10 個にしてください。", `${path}.list[${index}]`));
+					issues.push(issue("UFV021", "error", t("list の項目の列は 1〜10 個にしてください。", "A list item must have 1 to 10 columns"), `${path}.list[${index}]`));
 			});
 		if (typeof control.columnWidths === "string" && control.columnWidths.trim() && !/^\s*(-1|[\d.]+\s*(pt|in|cm)?)?\s*(;\s*(-1|[\d.]+\s*(pt|in|cm)?)?\s*)*$/i.test(control.columnWidths))
-			issues.push(issue("UFV021", "error", "columnWidths は ; で区切った幅（pt、in、cm の単位を付けられます）にしてください。", `${path}.columnWidths`));
+			issues.push(issue("UFV021", "error", t("columnWidths は ; で区切った幅（pt、in、cm の単位を付けられます）にしてください。", "columnWidths must be widths separated by ; (units pt, in and cm are allowed)"), `${path}.columnWidths`));
 		// MSForms refuses AddItem on a list that comes from cells.
 		if (typeof control.rowSource === "string" && control.rowSource && Array.isArray(control.list) && control.list.length > 0)
-			issues.push(issue("UFV021", "error", "rowSource を指定したコントロールには list を書けません（項目はセル範囲から読み込まれます）。", `${path}.list`));
+			issues.push(issue("UFV021", "error", t("rowSource を指定したコントロールには list を書けません（項目はセル範囲から読み込まれます）。", "A control with rowSource cannot have list (its items are read from the cell range)"), `${path}.list`));
 		if ((type === "SpinButton" || type === "ScrollBar") && typeof control.value === "number") {
 			const min = typeof control.min === "number" ? control.min : 0;
 			const max = typeof control.max === "number" ? control.max : type === "SpinButton" ? 100 : 32767;
 			const [lo, hi] = [Math.min(min, max), Math.max(min, max)];
 			if (control.value < lo || control.value > hi)
-				issues.push(issue("UFV021", "error", `value は min と max の間（${lo}〜${hi}）にしてください。`, `${path}.value`));
+				issues.push(issue("UFV021", "error", t(`value は min と max の間（${lo}〜${hi}）にしてください。`, `value must be between min and max (${lo} to ${hi})`), `${path}.value`));
 		}
 		if (type === "ProgressBar") issues.push(...progressIssues(control, path));
 		if (type === "FilePicker") issues.push(...pickerIssues(control, path));
@@ -550,58 +560,58 @@ function validateControlProperties(control: JsonObject, type: string, progId: st
 				issue(
 					"UFV026",
 					"error",
-					`${path}.anchor "${anchor}" はアンカーの指定ではありません。`,
+					t(`${path}.anchor "${anchor}" はアンカーの指定ではありません。`, `${path}.anchor "${anchor}" is not an anchor`),
 					`${path}.anchor`,
-					"top・bottom・left・right をカンマで区切って並べるか、none を書いてください（例: \"top,left,right\"）。",
+					t("top・bottom・left・right をカンマで区切って並べるか、none を書いてください（例: \"top,left,right\"）。", "List top, bottom, left and right separated by commas, or write none (for example \"top,left,right\")."),
 				),
 			);
 		const font = control.font ?? (isObject(control.properties) ? control.properties.font : undefined);
 		const multiLine = control.multiLine === true || (isObject(control.properties) && control.properties.multiLine === true);
-		const minimum = minimumEditHeight(type, font, multiLine);
+		const minimum = minimumEditHeight(type, font, multiLine, validationLanguage);
 		if (minimum !== undefined && typeof control.height === "number" && control.height < minimum)
 			issues.push(
 				issue(
 					"UFV022",
 					"warning",
-					`${path}.height（${control.height} pt）はフォントに対して低すぎます。Excel では文字が欠け、端に線が残ります。`,
+					t(`${path}.height（${control.height} pt）はフォントに対して低すぎます。Excel では文字が欠け、端に線が残ります。`, `${path}.height (${control.height} pt) is too low for the font. In Excel the text is clipped and stray lines are left along the edge.`),
 					`${path}.height`,
-					`${minimum} pt 以上にしてください（デザイナーでフォントやサイズを変えると自動で調整されます）。`,
+					t(`${minimum} pt 以上にしてください（デザイナーでフォントやサイズを変えると自動で調整されます）。`, `Make it ${minimum} pt or more (the designer adjusts it when you change the font or size there).`),
 				),
 			);
 	}
 	if (type && progId) {
 		const byProgId = lookupControlContractByProgId(progId);
 		if (byProgId && byProgId.type.toLowerCase() !== type.toLowerCase())
-			issues.push(issue("UFV012", "error", `${path}.progId "${progId}" は ${byProgId.type} 用で、${type} 用ではありません。`, `${path}.progId`, "type に合う ProgID を使うか、type を ProgID に合わせてください。"));
+			issues.push(issue("UFV012", "error", t(`${path}.progId "${progId}" は ${byProgId.type} 用で、${type} 用ではありません。`, `${path}.progId "${progId}" is for ${byProgId.type}, not for ${type}`), `${path}.progId`, t("type に合う ProgID を使うか、type を ProgID に合わせてください。", "Use a ProgID that matches type, or change type to match the ProgID.")));
 	}
 	if (type && !builtIn) {
 		const unsupported = control.unsupported;
 		if (type.toLowerCase() === "control" && !progId && Array.isArray(unsupported) && unsupported.includes("controlType"))
-			issues.push(issue("UFV015", "warning", `${path} は種類を復元できなかったコントロールのスナップショット用の代替です。`, `${path}.type`));
+			issues.push(issue("UFV015", "warning", t(`${path} は種類を復元できなかったコントロールのスナップショット用の代替です。`, `${path} is a snapshot stand-in for a control whose type could not be restored`), `${path}.type`));
 		else if (!progId)
-			issues.push(issue("UFV006", "error", `${path}.type "${type}" は対応する組み込みコントロールの種類ではありません。`, `${path}.type`, "組み込みの種類を使うか、カスタムの progId を指定してください。"));
+			issues.push(issue("UFV006", "error", t(`${path}.type "${type}" は対応する組み込みコントロールの種類ではありません。`, `${path}.type "${type}" is not a supported built-in control type`), `${path}.type`, t("組み込みの種類を使うか、カスタムの progId を指定してください。", "Use a built-in type, or give a custom progId.")));
 		else if (!lookupControlContractByProgId(progId))
-			issues.push(issue("UFV014", "warning", `${path} はカスタム コントロール "${type}"（ProgID "${progId}"）で、内容を検証できません。`, `${path}.progId`));
+			issues.push(issue("UFV014", "warning", t(`${path} はカスタム コントロール "${type}"（ProgID "${progId}"）で、内容を検証できません。`, `${path} is the custom control "${type}" (ProgID "${progId}"); its contents cannot be validated`), `${path}.progId`));
 	}
 	return issues;
 }
 
 /** A picture action (`picture`, `mouseIcon`) of a control that `takes` it, or of the form. */
 function validatePicture(value: JsonValue, type: string, path: string, takes: boolean): ValidationIssue[] {
-	if (!takes) return [issue("UFV005", "error", `${path} はコントロールの種類 ${type} では使えません。`, path)];
-	if (!isObject(value)) return [issue("UFV005", "error", `${path} はオブジェクトでなければなりません。`, path, "{ \"path\": ... } または { \"remove\": true } を使ってください。")];
+	if (!takes) return [issue("UFV005", "error", t(`${path} はコントロールの種類 ${type} では使えません。`, `${path} cannot be used with the control type ${type}`), path)];
+	if (!isObject(value)) return [issue("UFV005", "error", t(`${path} はオブジェクトでなければなりません。`, `${path} must be an object`), path, t("{ \"path\": ... } または { \"remove\": true } を使ってください。", "Use { \"path\": ... } or { \"remove\": true }."))];
 	const issues: ValidationIssue[] = [];
 	const keys = Object.keys(value).map((k) => k.trim().toLowerCase());
 	for (const key of Object.keys(value))
-		if (!["path", "remove"].includes(key.trim().toLowerCase())) issues.push(issue("UFV001", "error", `${path}.${key} は画像の指定では定義されていない項目です。`, `${path}.${key}`));
+		if (!["path", "remove"].includes(key.trim().toLowerCase())) issues.push(issue("UFV001", "error", t(`${path}.${key} は画像の指定では定義されていない項目です。`, `${path}.${key} is not defined for a picture`), `${path}.${key}`));
 	const hasPath = keys.includes("path");
 	const hasRemove = keys.includes("remove");
-	if (hasPath && hasRemove) issues.push(issue("UFV005", "error", `${path} には path と remove のどちらか一方だけを指定します。`, path));
+	if (hasPath && hasRemove) issues.push(issue("UFV005", "error", t(`${path} には path と remove のどちらか一方だけを指定します。`, `${path} takes either path or remove, not both`), path));
 	else if (hasPath) {
-		if (typeof value.path !== "string" || !value.path.trim()) issues.push(issue("UFV005", "error", `${path}.path は空でない文字列でなければなりません。`, `${path}.path`));
+		if (typeof value.path !== "string" || !value.path.trim()) issues.push(issue("UFV005", "error", t(`${path}.path は空でない文字列でなければなりません。`, `${path}.path must be a non-empty string`), `${path}.path`));
 	} else if (hasRemove) {
-		if (value.remove !== true) issues.push(issue("UFV005", "error", `${path}.remove は true でなければなりません。`, `${path}.remove`));
-	} else issues.push(issue("UFV005", "error", `${path} には path または remove: true が必要です。`, path));
+		if (value.remove !== true) issues.push(issue("UFV005", "error", t(`${path}.remove は true でなければなりません。`, `${path}.remove must be true`), `${path}.remove`));
+	} else issues.push(issue("UFV005", "error", t(`${path} には path または remove: true が必要です。`, `${path} needs path or remove: true`), path));
 	return issues;
 }
 
@@ -617,7 +627,7 @@ function validateTabs(value: JsonValue, path: string): ValidationIssue[] {
 		if (!name) return;
 		const first = seen.find((s) => s.toLowerCase() === name.toLowerCase());
 		if (first) {
-			issues.push(issue("UFV019", "error", `${itemPath}.name はこの TabStrip の前のタブ名 "${first}" と重複しています。`, `${itemPath}.name`, "TabStrip 内で大文字小文字を区別せず一意な名前を使ってください。"));
+			issues.push(issue("UFV019", "error", t(`${itemPath}.name はこの TabStrip の前のタブ名 "${first}" と重複しています。`, `${itemPath}.name duplicates the earlier tab name "${first}" of this TabStrip`), `${itemPath}.name`, t("TabStrip 内で大文字小文字を区別せず一意な名前を使ってください。", "Use names that are unique in the TabStrip, ignoring case.")));
 			return;
 		}
 		seen.push(name);
@@ -645,7 +655,7 @@ function validateSelectedIndex(values: JsonObject, type: string, path: string): 
 }
 
 const selectedIndexIssue = (field: string) =>
-	issue("UFV020", "error", `${field} は -1 か、有効な 0 から始まるインデックスでなければなりません。`, field, "選択なしは -1、それ以外はコレクションの範囲内のインデックスを使ってください。");
+	issue("UFV020", "error", t(`${field} は -1 か、有効な 0 から始まるインデックスでなければなりません。`, `${field} must be -1 or a valid zero-based index`), field, t("選択なしは -1、それ以外はコレクションの範囲内のインデックスを使ってください。", "Use -1 for no selection, otherwise an index within the collection."));
 
 function validateObservedControl(observed: JsonObject, type: string, progId: string, path: string): ValidationIssue[] {
 	const allowed: Record<string, PropertyContract> = {};
@@ -679,14 +689,14 @@ function progressIssues(control: JsonObject, path: string): ValidationIssue[] {
 	const min = num(control.min, 0);
 	const max = num(control.max, 100);
 	const value = num(control.value, 0);
-	if (max <= min) return [issue("UFV024", "error", `${path}.max は min より大きくしてください。`, `${path}.max`)];
+	if (max <= min) return [issue("UFV024", "error", t(`${path}.max は min より大きくしてください。`, `${path}.max must be greater than min`), `${path}.max`)];
 	const issues: ValidationIssue[] = [];
-	if (value < min || value > max) issues.push(issue("UFV024", "error", `${path}.value は min と max の間（${min}〜${max}）にしてください。`, `${path}.value`));
+	if (value < min || value > max) issues.push(issue("UFV024", "error", t(`${path}.value は min と max の間（${min}〜${max}）にしてください。`, `${path}.value must be between min and max (${min} to ${max})`), `${path}.value`));
 	for (const name of ["barColor", "trackColor", "valueColor"]) {
 		const error = control[name] === undefined || control[name] === null ? undefined : colorError(control[name]);
 		if (error) issues.push(issue("UFV024", "error", error, `${path}.${name}`));
 	}
-	if (typeof control.barHeight === "number" && control.barHeight <= 0) issues.push(issue("UFV024", "error", `${path}.barHeight は 0 より大きくしてください。`, `${path}.barHeight`));
+	if (typeof control.barHeight === "number" && control.barHeight <= 0) issues.push(issue("UFV024", "error", t(`${path}.barHeight は 0 より大きくしてください。`, `${path}.barHeight must be greater than 0`), `${path}.barHeight`));
 	return issues;
 }
 
@@ -704,18 +714,18 @@ function pickerIssues(control: JsonObject, path: string): ValidationIssue[] {
 	let count = 0;
 	if (filters !== undefined && filters !== null) {
 		const ok = Array.isArray(filters) && filters.every((f) => isObject(f) && typeof f.description === "string" && typeof f.extensions === "string");
-		if (!ok) issues.push(issue("UFV025", "error", `${path}.filters は { "description": 説明, "extensions": "*.xlsx; *.xlsm" } の配列にしてください。`, `${path}.filters`));
+		if (!ok) issues.push(issue("UFV025", "error", t(`${path}.filters は { "description": 説明, "extensions": "*.xlsx; *.xlsm" } の配列にしてください。`, `${path}.filters must be an array of { "description": description, "extensions": "*.xlsx; *.xlsm" }`), `${path}.filters`));
 		else {
 			count = (filters as JsonValue[]).length;
-			if (count > 0 && !opens) issues.push(issue("UFV025", "error", `${path}.filters は dialogType 1（Open）と 3（FilePicker）でだけ使えます。`, `${path}.filters`));
+			if (count > 0 && !opens) issues.push(issue("UFV025", "error", t(`${path}.filters は dialogType 1（Open）と 3（FilePicker）でだけ使えます。`, `${path}.filters can only be used with dialogType 1 (Open) and 3 (FilePicker)`), `${path}.filters`));
 		}
 	}
 	if (typeof control.filterIndex === "number" && (control.filterIndex < 1 || control.filterIndex > Math.max(count, 1)))
-		issues.push(issue("UFV025", "error", `${path}.filterIndex は 1 から filters の数（${Math.max(count, 1)}）までにしてください。`, `${path}.filterIndex`));
+		issues.push(issue("UFV025", "error", t(`${path}.filterIndex は 1 から filters の数（${Math.max(count, 1)}）までにしてください。`, `${path}.filterIndex must be from 1 to the number of filters (${Math.max(count, 1)})`), `${path}.filterIndex`));
 	if (control.allowMultiSelect === true && !opens)
-		issues.push(issue("UFV025", "error", `${path}.allowMultiSelect は dialogType 1（Open）と 3（FilePicker）でだけ使えます。`, `${path}.allowMultiSelect`));
+		issues.push(issue("UFV025", "error", t(`${path}.allowMultiSelect は dialogType 1（Open）と 3（FilePicker）でだけ使えます。`, `${path}.allowMultiSelect can only be used with dialogType 1 (Open) and 3 (FilePicker)`), `${path}.allowMultiSelect`));
 	if (typeof control.buttonWidth === "number" && control.buttonWidth <= 0)
-		issues.push(issue("UFV025", "error", `${path}.buttonWidth は 0 より大きくしてください。`, `${path}.buttonWidth`));
+		issues.push(issue("UFV025", "error", t(`${path}.buttonWidth は 0 より大きくしてください。`, `${path}.buttonWidth must be greater than 0`), `${path}.buttonWidth`));
 	return issues;
 }
 
@@ -725,27 +735,27 @@ function validateStructure(controls: RawRef[]): ValidationIssue[] {
 		for (const suffix of PICKER_PARTS) {
 			const part = `${picker.name}${suffix}`.toLowerCase();
 			for (const other of controls.filter((c) => c.name.toLowerCase() === part))
-				issues.push(issue("UFV025", "error", `${other.path}.name "${other.name}" は、ファイルの選択欄 ${picker.name} を書き込むコントロールの名前と同じです。別の名前にしてください。`, `${other.path}.name`));
+				issues.push(issue("UFV025", "error", t(`${other.path}.name "${other.name}" は、ファイルの選択欄 ${picker.name} を書き込むコントロールの名前と同じです。別の名前にしてください。`, `${other.path}.name "${other.name}" is the name of a control the file picker ${picker.name} is written as. Use another name.`), `${other.path}.name`));
 		}
 	// The label of a TextBox's placeholder (crates/ras-form/src/placeholder.rs).
 	for (const box of controls.filter((c) => c.placeholder && c.name)) {
 		const label = `${box.name}${PLACEHOLDER_SUFFIX}`.toLowerCase();
 		for (const other of controls.filter((c) => c.name.toLowerCase() === label))
-			issues.push(issue("UFV028", "error", `${other.path}.name "${other.name}" は、${box.name} のプレースホルダーを表示するラベルの名前と同じです。別の名前にしてください。`, `${other.path}.name`));
+			issues.push(issue("UFV028", "error", t(`${other.path}.name "${other.name}" は、${box.name} のプレースホルダーを表示するラベルの名前と同じです。別の名前にしてください。`, `${other.path}.name "${other.name}" is the name of the label that shows the placeholder of ${box.name}. Use another name.`), `${other.path}.name`));
 	}
 	// The names of the labels of a progress bar belong to it.
 	for (const bar of controls.filter((c) => c.type.trim().toLowerCase() === "progressbar" && c.name))
 		for (const suffix of PROGRESS_PARTS) {
 			const part = `${bar.name}${suffix}`.toLowerCase();
 			for (const other of controls.filter((c) => c.name.toLowerCase() === part))
-				issues.push(issue("UFV024", "error", `${other.path}.name "${other.name}" は、プログレスバー ${bar.name} を書き込むラベルの名前と同じです。別の名前にしてください。`, `${other.path}.name`));
+				issues.push(issue("UFV024", "error", t(`${other.path}.name "${other.name}" は、プログレスバー ${bar.name} を書き込むラベルの名前と同じです。別の名前にしてください。`, `${other.path}.name "${other.name}" is the name of a label the progress bar ${bar.name} is written as. Use another name.`), `${other.path}.name`));
 		}
 	const ids = new Map<string, RawRef>();
 	for (const control of controls) {
 		if (!control.id) continue;
 		const existing = ids.get(control.id);
 		if (existing) {
-			issues.push(issue("UFV007", "error", `${control.path}.id "${control.id}" が重複しています（最初は ${existing.path}.id）。`, `${control.path}.id`, "コントロールごとに一意の id を使ってください。"));
+			issues.push(issue("UFV007", "error", t(`${control.path}.id "${control.id}" が重複しています（最初は ${existing.path}.id）。`, `${control.path}.id "${control.id}" is a duplicate (first at ${existing.path}.id)`), `${control.path}.id`, t("コントロールごとに一意の id を使ってください。", "Use a unique id for each control.")));
 			continue;
 		}
 		ids.set(control.id, control);
@@ -756,24 +766,24 @@ function validateStructure(controls: RawRef[]): ValidationIssue[] {
 		const field = `${control.path}.parentId`;
 		if (!control.parentId) {
 			if (control.type.toLowerCase() === "page")
-				issues.push(issue("UFV011", "error", `${field} は Page に必須です。Page は MultiPage に属さなければなりません。`, field, "parentId に親の MultiPage を指定してください。"));
+				issues.push(issue("UFV011", "error", t(`${field} は Page に必須です。Page は MultiPage に属さなければなりません。`, `${field} is required for a Page. A Page must belong to a MultiPage.`), field, t("parentId に親の MultiPage を指定してください。", "Set parentId to the parent MultiPage.")));
 			continue;
 		}
 		if (control.id && control.parentId === control.id) {
-			issues.push(issue("UFV009", "error", `${field} が自分自身を参照しています。`, field));
+			issues.push(issue("UFV009", "error", t(`${field} が自分自身を参照しています。`, `${field} refers to itself`), field));
 			continue;
 		}
 		const parent = ids.get(control.parentId);
 		if (!parent) {
-			issues.push(issue("UFV008", "error", `${field} "${control.parentId}" が見つかりません。`, field, "既存のコンテナー コントロールの id を指定してください。"));
+			issues.push(issue("UFV008", "error", t(`${field} "${control.parentId}" が見つかりません。`, `${field} "${control.parentId}" was not found`), field, t("既存のコンテナー コントロールの id を指定してください。", "Give the id of an existing container control.")));
 			continue;
 		}
 		if (parentAllowsChild(parent, control) === false) {
 			const contract = (parent.progId && lookupControlContractByProgId(parent.progId)) || lookupControlContract(parent.type);
 			issues.push(
 				contract && !contract.canContainChildren
-					? issue("UFV011", "error", `${field} "${parent.id}" はコンテナーではないコントロール "${parent.name}" を参照しています。`, field)
-					: issue("UFV011", "error", `${field} の親 "${parent.name}" は ${control.type} を含められません。`, field, "MultiPage には Page だけを、Page は MultiPage の下にだけ置けます。"),
+					? issue("UFV011", "error", t(`${field} "${parent.id}" はコンテナーではないコントロール "${parent.name}" を参照しています。`, `${field} "${parent.id}" refers to "${parent.name}", which is not a container`), field)
+					: issue("UFV011", "error", t(`${field} の親 "${parent.name}" は ${control.type} を含められません。`, `The parent "${parent.name}" of ${field} cannot contain a ${control.type}`), field, t("MultiPage には Page だけを、Page は MultiPage の下にだけ置けます。", "A MultiPage holds only Pages, and a Page goes only under a MultiPage.")),
 			);
 		}
 		if (control.id) {
@@ -806,7 +816,7 @@ function validateStructure(controls: RawRef[]): ValidationIssue[] {
 			if (start !== undefined) {
 				const cycle = path.slice(start);
 				cycle.forEach((c) => reported.add(c));
-				issues.push(issue("UFV010", "error", `"${cycle[0]}" の parentId の連鎖が循環しています。`, fieldById.get(cycle[0]) ?? "controls"));
+				issues.push(issue("UFV010", "error", t(`"${cycle[0]}" の parentId の連鎖が循環しています。`, `The parentId chain of "${cycle[0]}" is circular`), fieldById.get(cycle[0]) ?? "controls"));
 				break;
 			}
 			if (reported.has(current)) break;
@@ -837,7 +847,20 @@ function validateCapturedWarnings(value: JsonValue | undefined): ValidationIssue
 	return issues;
 }
 
-export function validateSpec(root: JsonObject): ValidationIssue[] {
+/** The content language of the spec being validated (set by validateSpec). */
+let validationLanguage: Language = "ja";
+
+export function validateSpec(root: JsonObject, contentLanguage: Language = "ja"): ValidationIssue[] {
+	const outer = validationLanguage;
+	validationLanguage = contentLanguage;
+	try {
+		return validateSpecIn(root);
+	} finally {
+		validationLanguage = outer;
+	}
+}
+
+function validateSpecIn(root: JsonObject): ValidationIssue[] {
 	const issues = validateObject(root, documentProperties, "");
 	const form = root.form;
 	if (isObject(form)) {
@@ -853,7 +876,7 @@ export function validateSpec(root: JsonObject): ValidationIssue[] {
 		}
 		// The Tag of the designer block: [MS-OVBA] allows 130 characters in quotes, on one line.
 		if (typeof form.tag === "string" && (/[\u0000-\u001f\u007f]/.test(form.tag) || [...form.tag].length > 130))
-			issues.push(issue("UFV021", "error", "tag は制御文字を含まない 130 文字以内の文字列にしてください。", "form.tag"));
+			issues.push(issue("UFV021", "error", t("tag は制御文字を含まない 130 文字以内の文字列にしてください。", "tag must be a string of at most 130 characters without control characters"), "form.tag"));
 	}
 	if (root.controls !== undefined) {
 		const [refs, controlIssues] = validateControls(root.controls, "controls", "");

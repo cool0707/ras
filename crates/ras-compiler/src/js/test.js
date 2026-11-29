@@ -6,6 +6,12 @@
 // each as one line of JSON. The workbook is put back before every test to what it was after
 // the `beforeAll` hooks around the test (spec §14.12.5).
 "use strict";
+
+// The display language of messages: Japanese unless RAS_LANG (set by whoever runs this file,
+// `globalThis.RAS_LANG` in the browser) names another language.
+const rasJa = () => String(globalThis.RAS_LANG ?? (typeof process !== "undefined" && process.env ? process.env.RAS_LANG : undefined) ?? "ja").startsWith("ja");
+/** A message in the display language. */
+const L = (ja, en) => (rasJa() ? ja : en);
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -42,7 +48,7 @@ module.exports = function createTest(rt) {
     }
 
     function declare(what) {
-        if (started) throw rt.makeError(`\`${what}\` はテストの本体やフックの中では呼べません（テストファイルのトップレベルか \`describe\` の本体に書いてください）`, 5);
+        if (started) throw rt.makeError(L(`\`${what}\` はテストの本体やフックの中では呼べません（テストファイルのトップレベルか \`describe\` の本体に書いてください）`, `\`${what}\` cannot be called in a test's body or a hook (write it at the top level of the test file or in the body of \`describe\`)`), 5);
     }
     function addSuite(name, body, mode, args) {
         declare("describe");
@@ -139,7 +145,7 @@ module.exports = function createTest(rt) {
     /** The first place two values differ, as text (arrays and structs). */
     function difference(a, b, at) {
         if (Array.isArray(a) && Array.isArray(b)) {
-            if (a.length !== b.length) return `${at || "配列"} の長さ: 期待値 ${b.length}、実際の値 ${a.length}`;
+            if (a.length !== b.length) return L(`${at || "配列"} の長さ: 期待値 ${b.length}、実際の値 ${a.length}`, `length of ${at || "the array"}: expected ${b.length}, actual ${a.length}`);
             for (let i = 0; i < a.length; i++) {
                 const d = difference(a[i], b[i], `${at || ""}[${i}]`);
                 if (d) return d;
@@ -154,7 +160,7 @@ module.exports = function createTest(rt) {
             return null;
         }
         if (deepEqual(a, b)) return null;
-        return at ? `${at}: 期待値 ${show(b)}、実際の値 ${show(a)}` : null;
+        return at ? L(`${at}: 期待値 ${show(b)}、実際の値 ${show(a)}`, `${at}: expected ${show(b)}, actual ${show(a)}`) : null;
     }
 
     // ------------------------------------------------------------------------ expect
@@ -230,7 +236,7 @@ module.exports = function createTest(rt) {
         const check = (matcher, pass, expected, detail) => {
             if (pass !== negated) return;
             const exp = expected === undefined ? undefined : negated ? `not ${expected}` : expected;
-            const text = exp === undefined ? `expect(${show(actual)}).${negated ? "not." : ""}${matcher}() が成り立ちません` : `期待値 ${exp}、実際の値 ${show(actual)}`;
+            const text = exp === undefined ? L(`expect(${show(actual)}).${negated ? "not." : ""}${matcher}() が成り立ちません`, `expect(${show(actual)}).${negated ? "not." : ""}${matcher}() does not hold`) : L(`期待値 ${exp}、実際の値 ${show(actual)}`, `expected ${exp}, actual ${show(actual)}`);
             fail(matcher, negated, text, exp === undefined ? null : exp, show(actual), negated ? null : detail);
         };
         const order = (matcher, test) => (expected) => {
@@ -247,7 +253,7 @@ module.exports = function createTest(rt) {
             toBeCloseTo(expected, digits) {
                 const d = digits === undefined || digits === null ? 2 : digits;
                 const ok = typeof actual === "number" && Math.abs(actual - expected) < Math.pow(10, -d) / 2;
-                check("toBeCloseTo", ok, `${show(expected)}（小数第 ${d} 位まで）`);
+                check("toBeCloseTo", ok, L(`${show(expected)}（小数第 ${d} 位まで）`, `${show(expected)} (to ${d} decimal places)`));
             },
             toBeGreaterThan: order("toBeGreaterThan", (c) => c > 0),
             toBeGreaterThanOrEqual: order("toBeGreaterThanOrEqual", (c) => c >= 0),
@@ -259,20 +265,20 @@ module.exports = function createTest(rt) {
             toBeNothing: () => check("toBeNothing", actual === null || actual === undefined || actual === rt.Nothing),
             toContain(item) {
                 const ok = typeof actual === "string" ? actual.includes(rt.cstr(item)) : Array.isArray(actual) ? actual.some((x) => deepEqual(x, item)) : false;
-                check("toContain", ok, `${show(item)} を含む`);
+                check("toContain", ok, L(`${show(item)} を含む`, `containing ${show(item)}`));
             },
-            toHaveLength: (n) => check("toHaveLength", length(actual) === n, `長さ ${n}（実際の長さ ${length(actual)}）`),
+            toHaveLength: (n) => check("toHaveLength", length(actual) === n, L(`長さ ${n}（実際の長さ ${length(actual)}）`, `length ${n} (actual length ${length(actual)})`)),
             toMatch(pattern) {
                 let ok = false;
                 try {
                     ok = typeof actual === "string" && new RegExp(String(pattern)).test(actual);
                 } catch (e) {
-                    throw rt.makeError(`正規表現 ${JSON.stringify(pattern)} を解釈できません（${e.message}）`, 5017);
+                    throw rt.makeError(L(`正規表現 ${JSON.stringify(pattern)} を解釈できません（${e.message}）`, `Cannot parse the regular expression ${JSON.stringify(pattern)} (${e.message})`), 5017);
                 }
-                check("toMatch", ok, `/${pattern}/ に一致`);
+                check("toMatch", ok, L(`/${pattern}/ に一致`, `matching /${pattern}/`));
             },
             toThrow(expected) {
-                if (typeof actual !== "function") throw rt.makeError("`toThrow` は `expect(() => ...)` のように、引数なしのラムダに対して使います", 5);
+                if (typeof actual !== "function") throw rt.makeError(L("`toThrow` は `expect(() => ...)` のように、引数なしのラムダに対して使います", "Use `toThrow` on a lambda without parameters, as in `expect(() => ...)`"), 5);
                 let thrown = null;
                 try {
                     actual();
@@ -281,17 +287,18 @@ module.exports = function createTest(rt) {
                     thrown = rt.caught(e);
                 }
                 let ok = thrown !== null;
-                let want = "エラー";
+                let want = L("エラー", "an error");
                 if (typeof expected === "number") {
                     ok = ok && thrown.code === expected;
-                    want = `エラー ${expected}`;
+                    want = L(`エラー ${expected}`, `error ${expected}`);
                 } else if (typeof expected === "string") {
                     ok = ok && String(thrown.description).includes(expected);
-                    want = `説明に ${JSON.stringify(expected)} を含むエラー`;
+                    want = L(`説明に ${JSON.stringify(expected)} を含むエラー`, `an error whose description contains ${JSON.stringify(expected)}`);
                 }
                 if (ok === negated) {
-                    const got = thrown === null ? "エラーは起きませんでした" : `エラー ${thrown.code}: ${thrown.description}`;
-                    fail("toThrow", negated, `期待値 ${negated ? "エラーなし" : want}、実際は ${got}`, negated ? "エラーなし" : want, got, null);
+                    const got = thrown === null ? L("エラーは起きませんでした", "no error was raised") : L(`エラー ${thrown.code}: ${thrown.description}`, `error ${thrown.code}: ${thrown.description}`);
+                    const none = L("エラーなし", "no error");
+                    fail("toThrow", negated, L(`期待値 ${negated ? none : want}、実際は ${got}`, `expected ${negated ? none : want}, actual: ${got}`), negated ? none : want, got, null);
                 }
             },
         };
@@ -347,7 +354,7 @@ module.exports = function createTest(rt) {
     let options = { ci: false, eventErrors: "fail" };
     /** A dialog no test replaced: answered as the debug run does, and told (spec §14.12.6). */
     function unreplaced(what, prompt) {
-        const text = `${what}（${JSON.stringify(prompt)}）は置き換えられていません。既定の応答をしました（mock${what.charAt(0).toUpperCase()}${what.slice(1)} で応答を指定できます）`;
+        const text = L(`${what}（${JSON.stringify(prompt)}）は置き換えられていません。既定の応答をしました（mock${what.charAt(0).toUpperCase()}${what.slice(1)} で応答を指定できます）`, `${what} (${JSON.stringify(prompt)}) is not replaced; it got the default answer (give the answer with mock${what.charAt(0).toUpperCase()}${what.slice(1)})`);
         warn(text);
         if (options.ci && running !== null && running.failure === null) running.failure = { kind: "error", code: 445, description: text, location: position(new Error().stack) };
     }
@@ -401,13 +408,13 @@ module.exports = function createTest(rt) {
         return m.handler ? m.handler() : null;
     };
     h.eventError = (e, handler) => {
-        const text = `${handler.target}.${handler.event}: 実行時エラー ${e.code}: ${e.description}`;
+        const text = `${handler.target}.${handler.event}: ${L("実行時エラー", "run-time error")} ${e.code}: ${e.description}`;
         if (options.eventErrors === "ignore" || running === null) {
             warn(text);
             return;
         }
         if (running.failure === null) {
-            running.failure = { kind: "error", code: e.code, description: `イベント ハンドラー ${handler.target}.${handler.event} のエラー: ${e.description}`, location: e.rasFile ? { file: e.rasFile, line: e.rasLine, column: 0 } : null };
+            running.failure = { kind: "error", code: e.code, description: L(`イベント ハンドラー ${handler.target}.${handler.event} のエラー: ${e.description}`, `error in event handler ${handler.target}.${handler.event}: ${e.description}`), location: e.rasFile ? { file: e.rasFile, line: e.rasLine, column: 0 } : null };
         }
     };
 
@@ -415,7 +422,7 @@ module.exports = function createTest(rt) {
 
     function useWorkbook(file) {
         const host = rt.host();
-        if (host === null || typeof host.useWorkbook !== "function") throw rt.makeError("useWorkbook は RAS 上で実行するテストでだけ使えます", 445);
+        if (host === null || typeof host.useWorkbook !== "function") throw rt.makeError(L("useWorkbook は RAS 上で実行するテストでだけ使えます", "useWorkbook can only be used in tests that run on RAS"), 445);
         return host.useWorkbook(path.resolve(projectRoot(), rt.cstr(file)));
     }
     function tempDir() {

@@ -7,6 +7,7 @@ import { Buffer } from "buffer";
 import * as pathModule from "path-browserify";
 import { SourceMapConsumer } from "source-map-js";
 import { MemFs } from "./memfs";
+import { t } from "../i18n";
 
 /** V8's frames (`Error.prepareStackTrace`). */
 interface CallSite {
@@ -194,7 +195,7 @@ export class NodeWorld {
                     get(_t, prop) {
                         if (prop === "__esModule" || typeof prop === "symbol") return undefined;
                         return () => {
-                            throw new Error(`${name}.${String(prop)} はプレイグラウンドでは使えません`);
+                            throw new Error(t(`${name}.${String(prop)} はプレイグラウンドでは使えません`, `${name}.${String(prop)} is not available in the playground`));
                         };
                     },
                 },

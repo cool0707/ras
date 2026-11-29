@@ -24,6 +24,12 @@
 //                              notify (default; report it and bring it to the front),
 //                              dismiss (answer it with its cancelling button; unattended runs), off.
 "use strict";
+
+// The display language of messages: Japanese unless RAS_LANG (set by whoever runs this file,
+// `globalThis.RAS_LANG` in the browser) names another language.
+const rasJa = () => String(globalThis.RAS_LANG ?? (typeof process !== "undefined" && process.env ? process.env.RAS_LANG : undefined) ?? "ja").startsWith("ja");
+/** A message in the display language. */
+const L = (ja, en) => (rasJa() ? ja : en);
 const path = require("path");
 const $rt = require("./ras-runtime.js");
 
@@ -39,7 +45,7 @@ function givenAnswers() {
         const a = JSON.parse(process.env.RAS_ANSWERS);
         return a !== null && typeof a === "object" ? a : null;
     } catch {
-        console.error("[ras] RAS_ANSWERS を JSON として読み取れませんでした。ダイアログには既定の応答をします");
+        console.error(L("[ras] RAS_ANSWERS を JSON として読み取れませんでした。ダイアログには既定の応答をします", "[ras] Could not read RAS_ANSWERS as JSON. Dialogs get their default answers"));
         return null;
     }
 }
@@ -51,7 +57,7 @@ function exported(spec, what) {
     const exports = file === undefined ? null : require(manifest.modules[file]);
     const key = exports === null ? undefined : Object.keys(exports).find((k) => k.toLowerCase() === String(name).toLowerCase());
     if (key === undefined || typeof exports[key] !== "function") {
-        throw $rt.makeError(`${what} の置き換え \`${spec}\` が見つかりません（\`モジュール名.関数名\` / \`モジュール名.クラス名\` の形で、プロジェクトの関数・クラスを指定します）`, 5);
+        throw $rt.makeError(L(`${what} の置き換え \`${spec}\` が見つかりません（\`モジュール名.関数名\` / \`モジュール名.クラス名\` の形で、プロジェクトの関数・クラスを指定します）`, `The replacement \`${spec}\` of ${what} was not found (name a function or class of the project as \`module.function\` / \`module.Class\`)`), 5);
     }
     return exports[key];
 }
@@ -80,19 +86,19 @@ function answering(answers, record, say) {
         if (given === undefined && record === null) return undefined;
         const answer = given !== undefined ? given : defaultValue === undefined ? false : defaultValue;
         told({ kind: "inputBox", prompt, title: title === undefined ? null : title, default: defaultValue === undefined ? null : defaultValue, answer, answered: given !== undefined });
-        say(`[InputBox] ${prompt} → ${answer === false ? "（キャンセル）" : answer}`);
+        say(`[InputBox] ${prompt} → ${answer === false ? L("（キャンセル）", "(cancelled)") : answer}`);
         return answer;
     };
     const fileDialog = (kind, key, option, what) => () => {
         const given = next(key);
         if (given === undefined && record === null) return undefined;
         told({ kind, prompt: null, answer: given === undefined ? null : given, answered: given !== undefined });
-        if (given === undefined) throw $rt.makeError(`${what}の応答がありません。ras run の ${option} <パス> で指定してください（キャンセルは ${option} false）`, 445);
+        if (given === undefined) throw $rt.makeError(L(`${what}の応答がありません。ras run の ${option} <パス> で指定してください（キャンセルは ${option} false）`, `${what} has no answer. Give one with ${option} <path> of ras run (${option} false to cancel)`), 445);
         say(`[${kind}] → ${given}`);
         return given === "false" || given === false ? false : given;
     };
-    h.getOpenFilename = fileDialog("getOpenFilename", "openfile", "--open-file", "ファイルを開くダイアログ（GetOpenFilename）");
-    h.getSaveAsFilename = fileDialog("getSaveAsFilename", "savefile", "--save-file", "名前を付けて保存ダイアログ（GetSaveAsFilename）");
+    h.getOpenFilename = fileDialog("getOpenFilename", "openfile", "--open-file", L("ファイルを開くダイアログ（GetOpenFilename）", "The open file dialog (GetOpenFilename)"));
+    h.getSaveAsFilename = fileDialog("getSaveAsFilename", "savefile", "--save-file", L("名前を付けて保存ダイアログ（GetSaveAsFilename）", "The save as dialog (GetSaveAsFilename)"));
     const lower = (o) => new Map(Object.entries(o || {}).map(([k, v]) => [k.toLowerCase(), v]));
     const runs = lower(answers.run);
     const objects = lower(answers.createObject);
@@ -101,14 +107,14 @@ function answering(answers, record, say) {
             const key = String(name).toLowerCase();
             const spec = runs.get(key) || runs.get(key.slice(key.lastIndexOf("!") + 1));
             if (spec === undefined) return undefined;
-            return { value: exported(spec, `手書き VBA \`${name}\``)(...args) };
+            return { value: exported(spec, L(`手書き VBA \`${name}\``, `hand-written VBA \`${name}\``))(...args) };
         };
     }
     if (objects.size > 0) {
         h.createObject = (progId) => {
             const spec = objects.get(String(progId).toLowerCase());
             if (spec === undefined) return undefined;
-            const made = exported(spec, `COM オブジェクト \`${progId}\``);
+            const made = exported(spec, L(`COM オブジェクト \`${progId}\``, `COM object \`${progId}\``));
             // A class of the program, or a function that returns the object.
             return /^class\s/.test(Function.prototype.toString.call(made)) ? new made() : made();
         };
@@ -140,14 +146,14 @@ function reporting(file) {
     };
     h.eventError = (e, handler) => {
         report.eventErrors.push({ handler: `${handler.target}.${handler.event}`, code: e.code, description: e.description, file: e.rasFile || null, line: e.rasLine || 0 });
-        console.error(`[ras] ${handler.target}.${handler.event}: 実行時エラー ${e.code}: ${e.description}${e.rasFile ? `（${e.rasFile}:${e.rasLine}）` : ""}`);
+        console.error(`[ras] ${handler.target}.${handler.event}: ${L("実行時エラー", "run-time error")} ${e.code}: ${e.description}${e.rasFile ? L(`（${e.rasFile}:${e.rasLine}）`, ` (${e.rasFile}:${e.rasLine})`) : ""}`);
     };
     // After the run time's own handler, which saves the workbooks the program changed.
     process.on("exit", () => {
         try {
             fs.writeFileSync(file, JSON.stringify(report));
         } catch (e) {
-            console.error(`[ras] 実行結果を ${file} に書き込めませんでした: ${(e && e.message) || e}`);
+            console.error(L(`[ras] 実行結果を ${file} に書き込めませんでした: ${(e && e.message) || e}`, `[ras] Could not write the run's result to ${file}: ${(e && e.message) || e}`));
         }
     });
     return report;
@@ -161,7 +167,7 @@ function main(argv) {
     const serving = argv[0] === "--serve";
     const entry = serving ? null : argv[0] || process.env.RAS_ENTRY || manifest.entries[0];
     if (!entry && !serving) {
-        console.error("実行できる関数がありません（引数なしの関数か、トップレベルの文が必要です）");
+        console.error(L("実行できる関数がありません（引数なしの関数か、トップレベルの文が必要です）", "There is no function to run (a function without parameters or top-level statements are needed)"));
         process.exitCode = 2;
         return;
     }

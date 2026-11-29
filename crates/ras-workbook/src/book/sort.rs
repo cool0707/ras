@@ -315,7 +315,9 @@ impl Book {
                     return Ok(Vec::new());
                 };
                 if r.count() > 5_000_000 {
-                    return Err("範囲が大きすぎます".into());
+                    return Err(
+                        ras_i18n::tr!("範囲が大きすぎます", "The range is too large").into(),
+                    );
                 }
                 areas(r.iter().filter(|at| !self.filled(si, *at)))
             }
@@ -470,9 +472,11 @@ impl Book {
         };
         let sh = self.model.sheet(si).expect("checked");
         if sh.merges.iter().any(|m| m.intersects(&r)) {
-            return Err(
-                "この操作を行うには、すべての結合セルを同じサイズにする必要があります。".into(),
-            );
+            return Err(ras_i18n::tr!(
+                "この操作を行うには、すべての結合セルを同じサイズにする必要があります。",
+                "To do this, all the merged cells need to be the same size."
+            )
+            .into());
         }
         if sh.cells.iter_range(r).any(|(at, c)| {
             c.formula
@@ -480,7 +484,11 @@ impl Book {
                 .and_then(|f| f.array)
                 .is_some_and(|a| !a.is_single() && a.start == at)
         }) {
-            return Err("配列の一部を変更することはできません。".into());
+            return Err(ras_i18n::tr!(
+                "配列の一部を変更することはできません。",
+                "You cannot change part of an array."
+            )
+            .into());
         }
         let lines: Vec<u32> = if across {
             (r.start.col..=r.end.col)
@@ -615,10 +623,18 @@ impl Book {
     ) -> Result<()> {
         self.check_sheet(si)?;
         let Some(f) = self.model.sheet_mut(si).and_then(|s| s.autofilter.as_mut()) else {
-            return Err("オートフィルターが設定されていません。".into());
+            return Err(ras_i18n::tr!(
+                "オートフィルターが設定されていません。",
+                "No AutoFilter is set."
+            )
+            .into());
         };
         if offset >= f.range.width() {
-            return Err("AutoFilter の Field がフィルターの範囲の外です。".into());
+            return Err(ras_i18n::tr!(
+                "AutoFilter の Field がフィルターの範囲の外です。",
+                "The AutoFilter Field is outside the range of the filter."
+            )
+            .into());
         }
         f.criteria.retain(|(c, _)| *c != offset);
         if let Some(c) = criterion {
@@ -848,7 +864,7 @@ impl Book {
                         continue;
                     }
                     let Some(col) = columns[i] else {
-                        return Err("AdvancedFilter の検索条件範囲の見出しが、リストの見出しにありません（数式による条件には対応していません）。".into());
+                        return Err(ras_i18n::tr!("AdvancedFilter の検索条件範囲の見出しが、リストの見出しにありません（数式による条件には対応していません）。", "A heading of the AdvancedFilter criteria range is not among the headings of the list (criteria by formula are not supported).").into());
                     };
                     let (op, val) = split_criterion(&text);
                     tests.push((col, op.to_string(), val.to_string()));
@@ -912,7 +928,7 @@ impl Book {
             for name in named.iter().filter(|n| !n.is_empty()) {
                 let Some(i) = heads.iter().position(|h| h == name) else {
                     return Err(
-                        "AdvancedFilter の抽出範囲の見出しが、リストの見出しにありません。".into(),
+                        ras_i18n::tr!("AdvancedFilter の抽出範囲の見出しが、リストの見出しにありません。", "A heading of the AdvancedFilter extract range is not among the headings of the list.").into(),
                     );
                 };
                 out.push(list.start.col + i as u32);

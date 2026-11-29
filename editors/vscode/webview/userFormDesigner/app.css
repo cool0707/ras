@@ -29,6 +29,8 @@
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
   --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
   --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
+  /* The UI font by the display language (<html lang>): Japanese fonts first for Japanese,
+     the Latin system UI fonts first (Japanese ones as late fallbacks) for English. */
   --font: 13px/1.4 "Yu Gothic UI", "Meiryo UI", "Segoe UI", system-ui, sans-serif;
   --mono: Consolas, "Cascadia Mono", Menlo, monospace;
   --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%233f3f46' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
@@ -37,6 +39,19 @@
   --chev-left: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M10 4l-4 4 4 4' fill='none' stroke='%233f3f46' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --chev-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23a1a1aa' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   color-scheme: light;
+}
+:root:lang(en) {
+  --font:
+    13px/1.4 system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    "Helvetica Neue",
+    Arial,
+    "Yu Gothic UI",
+    "Meiryo UI",
+    "Hiragino Sans",
+    sans-serif;
 }
 html,
 body,
@@ -203,6 +218,29 @@ header {
     "Meiryo UI",
     "Segoe UI",
     sans-serif;
+  --ms-font-family: "MS UI Gothic", "Yu Gothic UI", "Meiryo UI", sans-serif;
+  /* The title bar of the form's window (Windows' caption font). */
+  --ms-title-font:
+    12px "Yu Gothic UI",
+    "Meiryo UI",
+    "Segoe UI",
+    sans-serif;
+}
+/* A project for English Office (target code page other than 932, <html data-content-lang>):
+   MSForms gives a control without a font Tahoma 8pt, and English Windows' captions are Segoe UI. */
+:root[data-content-lang="en"] {
+  --ms-font:
+    8pt Tahoma,
+    "Segoe UI",
+    "Yu Gothic UI",
+    "Meiryo UI",
+    sans-serif;
+  --ms-font-family: Tahoma, "Segoe UI", "Yu Gothic UI", "Meiryo UI", sans-serif;
+  --ms-title-font:
+    12px "Segoe UI",
+    "Yu Gothic UI",
+    "Meiryo UI",
+    sans-serif;
 }
 .form-shell {
   display: inline-block;
@@ -217,11 +255,7 @@ header {
   padding-left: 10px;
   background: #fff;
   color: #000;
-  font:
-    12px "Yu Gothic UI",
-    "Meiryo UI",
-    "Segoe UI",
-    sans-serif;
+  font: var(--ms-title-font);
 }
 .form-title-text {
   flex: 1;
@@ -2459,7 +2493,7 @@ body.vscode-high-contrast-light button {
   width: 44px;
   height: 44px;
   border-radius: 8px;
-  font-family: "MS UI Gothic", "Yu Gothic UI", "Meiryo UI", sans-serif;
+  font-family: var(--ms-font-family);
   font-size: 14px;
   font-weight: 600;
   box-shadow: inset 0 0 0 1px rgb(128 128 128 / 45%);

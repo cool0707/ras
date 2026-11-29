@@ -15,12 +15,16 @@
     --chev-right: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6 4l4 4-4 4' fill='none' stroke='%233f3f46' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     --chev-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23a1a1aa' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
+/* The UI's font by the page's language (`<html lang>`): Japanese UI fonts first in Japanese; in
+   English, the system's Latin UI font first, Japanese fonts only for the characters it lacks. */
+:root { --ui-font: "Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif; }
+:root:lang(en) { --ui-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Yu Gothic UI", "Meiryo UI", "Hiragino Sans", sans-serif; }
 * { box-sizing: border-box; }
 /* (Elements hidden stay hidden whatever their display.) */
 [hidden] { display: none !important; }
 /* The editor's panel pads the body (VS Code's default styles of webviews): the page fills it. */
 html, body { height: 100%; margin: 0; padding: 0; }
-body { display: flex; flex-direction: column; background: #fff; color: #000; font: 13px/1.3 "Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif; }
+body { display: flex; flex-direction: column; background: #fff; color: #000; font: 13px/1.3 var(--ui-font); }
 #bar { display: flex; min-height: 25px; border-bottom: 1px solid var(--line); }
 #name { flex: none; width: 110px; margin: 0; padding: 3px 6px; border: 0; border-right: 1px solid var(--line); border-radius: 0; background: #fff; color: #000; font: inherit; text-align: left; outline: 0; }
 #name:focus { box-shadow: inset 0 0 0 1px var(--accent); }
@@ -416,11 +420,12 @@ body.busy #ribbon .rmode { opacity: .6; }
 body.run-mode .obj, body.run-mode .obj.movable { cursor: pointer; }
 body.run-mode .obj.control.pressed { filter: brightness(.9); }
 /* Run mode: the text typed into a control, the items of its list (under it). */
-.runask { position: fixed; z-index: 40; display: flex; flex-direction: column; max-height: 240px; overflow-y: auto; padding: 4px; background: #fff; border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-md); color: var(--fg); font: 13px "Yu Gothic UI", "Meiryo UI", sans-serif; }
+.runask { position: fixed; z-index: 40; display: flex; flex-direction: column; max-height: 240px; overflow-y: auto; padding: 4px; background: #fff; border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-md); color: var(--fg); font: 13px var(--ui-font); }
 .runask input { flex: none; }
 .runask button { padding: 4px 8px; border: 0; border-radius: var(--r-sm); background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
 .runask button:hover, .runask button.on { background: var(--hover); }
 #mode.running::before { content: "▶ 実行モード"; margin-right: 10px; padding: 0 6px; border-radius: 3px; background: #1e7d32; color: #fff; }
+:root:lang(en) #mode.running::before { content: "▶ Run mode"; }
 #ribbon .rbtn.large .lbl { font-size: 12px; white-space: pre-line; }
 #ribbon .rbtn .caret { margin: 0 -2px; }
 #ribbon .rbtn.large .lbl .caret { margin: 0 0 0 2px; vertical-align: -3px; }
@@ -507,7 +512,7 @@ table.ns th { cursor: row-resize; }
 .guide.v { width: 1px; }
 .guide.h { height: 1px; }
 /* The size while a column or row is sized, as Excel's tip: 幅: 8.38 (72 ピクセル). */
-.sizetip { position: fixed; z-index: 16; padding: 1px 4px; background: #fff; border: 1px solid #767676; color: #000; font: 12px "Yu Gothic UI", "Meiryo UI", sans-serif; white-space: nowrap; pointer-events: none; box-shadow: 1px 1px 2px rgba(0, 0, 0, .2); }
+.sizetip { position: fixed; z-index: 16; padding: 1px 4px; background: #fff; border: 1px solid #767676; color: #000; font: 12px var(--ui-font); white-space: nowrap; pointer-events: none; box-shadow: 1px 1px 2px rgba(0, 0, 0, .2); }
 .filltip { border-radius: 4px; }
 .probe { position: absolute; left: 0; top: 0; visibility: hidden; padding: 0 3px; overflow-wrap: anywhere; }
 /* The fill handle and the cells it is drawn out over. */
@@ -533,14 +538,14 @@ td.hasnote { position: relative; }
 td.haserr { position: relative; }
 td .errmark { position: absolute; top: 0; left: 0; width: 0; height: 0; border-style: solid; border-width: 6px 6px 0 0; border-color: #008000 transparent transparent transparent; pointer-events: none; }
 td .notemark { position: absolute; top: 0; right: 0; width: 0; height: 0; border-style: solid; border-width: 0 6px 6px 0; border-color: transparent #d00 transparent transparent; pointer-events: none; }
-.notebox { position: fixed; z-index: 12; max-width: 260px; padding: 4px 6px; background: #ffffe1; border: 1px solid #767676; box-shadow: 2px 2px 4px rgba(0, 0, 0, .25); color: #000; font: 9pt "Yu Gothic UI", "Meiryo UI", sans-serif; white-space: pre-wrap; pointer-events: none; }
+.notebox { position: fixed; z-index: 12; max-width: 260px; padding: 4px 6px; background: #ffffe1; border: 1px solid #767676; box-shadow: 2px 2px 4px rgba(0, 0, 0, .25); color: #000; font: 9pt var(--ui-font); white-space: pre-wrap; pointer-events: none; }
 .notebox b { display: block; }
 
 /* Lists of input rules: the button beside the active cell, the message under it, the list. */
 .dropbtn { position: absolute; width: 17px; height: 17px; display: flex; align-items: center; justify-content: center; background: #fff; border: 1px solid var(--input); border-radius: 2px; pointer-events: auto; cursor: default; }
 .dropbtn:hover { background: var(--hover); }
 .dropbtn .chev { width: 12px; height: 12px; background-size: 14px; }
-.promptbox { position: absolute; width: max-content; max-width: 240px; padding: 4px 6px; background: #ffffe1; border: 1px solid #767676; color: #000; font: 9pt "Yu Gothic UI", "Meiryo UI", sans-serif; white-space: pre-wrap; }
+.promptbox { position: absolute; width: max-content; max-width: 240px; padding: 4px 6px; background: #ffffe1; border: 1px solid #767676; color: #000; font: 9pt var(--ui-font); white-space: pre-wrap; }
 .promptbox b { display: block; }
 .menu.listpop { min-width: 120px; max-height: 240px; overflow: auto; }
 .menu.listpop button { padding: 4px 8px; }

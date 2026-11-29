@@ -423,9 +423,12 @@ impl JsBook {
     #[napi]
     pub fn set_filter(&mut self, i: u32, field: u32, c: Json) -> Result<()> {
         let i = sheet(&self.inner, i)?;
-        let field = field
-            .checked_sub(1)
-            .ok_or_else(|| err("AutoFilter の Field が正しくありません。"))?;
+        let field = field.checked_sub(1).ok_or_else(|| {
+            err(ras_i18n::tr!(
+                "AutoFilter の Field が正しくありません。",
+                "Invalid AutoFilter Field."
+            ))
+        })?;
         self.inner.set_filter(i, field, criterion(&c)?).map_err(err)
     }
 

@@ -5,6 +5,7 @@
 
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { t } from "./l10n";
 import { errorMessage } from "./server";
 import type { RasServer } from "./server";
 import { sheetOfRasFile } from "./sheetFile";
@@ -38,7 +39,7 @@ export interface SheetResult {
 }
 
 function asResult(value: unknown): SheetResult {
-	return typeof value === "object" && value !== null && typeof (value as { ok?: unknown }).ok === "boolean" ? (value as SheetResult) : { ok: false, message: "言語サーバーから想定外の応答が返されました。" };
+	return typeof value === "object" && value !== null && typeof (value as { ok?: unknown }).ok === "boolean" ? (value as SheetResult) : { ok: false, message: t("言語サーバーから想定外の応答が返されました。", "The language server returned an unexpected response.") };
 }
 
 /**
@@ -79,9 +80,9 @@ async function execute(server: RasServer, title: string, args: Record<string, un
 }
 
 async function listSheets(server: RasServer): Promise<SheetRow[] | undefined> {
-	const result = await execute(server, "RAS: シートを読み込んでいます…", { action: "list" });
+	const result = await execute(server, t("RAS: シートを読み込んでいます…", "RAS: Reading the sheets…"), { action: "list" });
 	if (!result.ok) {
-		void vscode.window.showErrorMessage(`RAS: ${result.message ?? "シートの一覧を取得できませんでした。"}`);
+		void vscode.window.showErrorMessage(`RAS: ${result.message ?? t("シートの一覧を取得できませんでした。", "Could not get the list of sheets.")}`);
 		return undefined;
 	}
 	return (result.sheets ?? []).filter((s) => s.worksheet);
@@ -99,8 +100,8 @@ async function pickSheet(server: RasServer, arg: unknown, placeHolder: string): 
 		return { sheet: wanted, row: sheets.find((s) => s.codeName.toLowerCase() === lower) ?? sheets.find((s) => s.name.toLowerCase() === lower) };
 	}
 	const picked = await vscode.window.showQuickPick(
-		sheets.map((s) => ({ label: s.name, description: `コード名 ${s.codeName}`, detail: s.file ?? undefined, row: s })),
-		{ title: "RAS: シート", placeHolder },
+		sheets.map((s) => ({ label: s.name, description: t(`コード名 ${s.codeName}`, `code name ${s.codeName}`), detail: s.file ?? undefined, row: s })),
+		{ title: t("RAS: シート", "RAS: Sheets"), placeHolder },
 	);
 	return picked === undefined ? undefined : { sheet: picked.row.codeName, row: picked.row };
 }
@@ -109,10 +110,13 @@ const NAME_RULE = /[:\\/?*[\]]/;
 
 function validateName(value: string, required: boolean): string | undefined {
 	if (value === "") {
-		return required ? "見出しの名前を入力してください。" : undefined;
+		return required ? t("見出しの名前を入力してください。", "Enter the name on the sheet tab.") : undefined;
 	}
 	if ([...value].length > 31 || NAME_RULE.test(value) || value.startsWith("'") || value.endsWith("'")) {
-		return "31 文字までで、: \\ / ? * [ ] は使えません（前後を ' にもできません）。";
+		return t(
+			"31 文字までで、: \\ / ? * [ ] は使えません（前後を ' にもできません）。",
+			"Up to 31 characters, without : \\ / ? * [ ] (and not starting or ending with ').",
+		);
 	}
 	return undefined;
 }
@@ -121,23 +125,23 @@ function validateCodeName(value: string): string | undefined {
 	if (value === "") {
 		return undefined;
 	}
-	return /^\p{L}[\p{L}\p{N}_]*$/u.test(value) && [...value].length <= 31 ? undefined : "文字で始まり、文字・数字・_ だけの 31 文字までの名前にしてください。";
+	return /^\p{L}[\p{L}\p{N}_]*$/u.test(value) && [...value].length <= 31 ? undefined : t("文字で始まり、文字・数字・_ だけの 31 文字までの名前にしてください。", "Use a name of up to 31 characters that starts with a letter and has only letters, digits and _.");
 }
 
 /** Tells what was done, opens the file of a new sheet and shows the warnings. */
 async function report(root: string | undefined, result: SheetResult, done: string): Promise<void> {
 	if (!result.ok) {
-		void vscode.window.showErrorMessage(`RAS: ${result.message ?? "シートを変更できませんでした。"}`);
+		void vscode.window.showErrorMessage(`RAS: ${result.message ?? t("シートを変更できませんでした。", "Could not change the sheet.")}`);
 		return;
 	}
 	const details: string[] = [];
 	if ((result.references ?? 0) > 0) {
-		details.push(`ソースの参照を ${result.references} 箇所書き換えました`);
+		details.push(t(`ソースの参照を ${result.references} 箇所書き換えました`, `rewrote ${result.references} references in the sources`));
 	}
 	if ((result.formulas ?? 0) > 0) {
-		details.push(`ブックの数式・名前の定義を ${result.formulas} 箇所書き換えました`);
+		details.push(t(`ブックの数式・名前の定義を ${result.formulas} 箇所書き換えました`, `rewrote ${result.formulas} formulas and defined names in the workbook`));
 	}
-	void vscode.window.showInformationMessage(`RAS: ${done}${details.length > 0 ? `（${details.join("、")}）` : ""}`);
+	void vscode.window.showInformationMessage(t(`RAS: ${done}${details.length > 0 ? `（${details.join("、")}）` : ""}`, `RAS: ${done}${details.length > 0 ? ` (${details.join("; ")})` : ""}`));
 	for (const warning of result.warnings ?? []) {
 		void vscode.window.showWarningMessage(`RAS: ${warning}`);
 	}
@@ -153,88 +157,104 @@ async function report(root: string | undefined, result: SheetResult, done: strin
 
 /** The project a command is about: that of the file it was invoked on, else of the active editor. */
 function rootOf(arg: unknown): Promise<string | undefined> {
-	return projectRoot(arg instanceof vscode.Uri ? arg : undefined, "プロジェクトを選んでください");
+	return projectRoot(arg instanceof vscode.Uri ? arg : undefined, t("プロジェクトを選んでください", "Choose a project"));
 }
 
 async function addSheet(server: RasServer, arg: unknown): Promise<SheetResult | undefined> {
 	const grid = fromGrid(arg);
-	const name = grid?.name ?? (await vscode.window.showInputBox({ title: "RAS: シートを追加", prompt: "見出しの名前", validateInput: (v) => validateName(v.trim(), true) }));
+	const name = grid?.name ?? (await vscode.window.showInputBox({ title: t("RAS: シートを追加", "RAS: Add Sheet"), prompt: t("見出しの名前", "Name on the sheet tab"), validateInput: (v) => validateName(v.trim(), true) }));
 	if (name === undefined) {
 		return undefined;
 	}
-	const codeName = grid !== undefined ? (grid.codeName ?? "") : await vscode.window.showInputBox({ title: "RAS: シートを追加", prompt: "コード名（空欄なら Sheet<番号> を自動で付けます）", validateInput: (v) => validateCodeName(v.trim()) });
+	const codeName = grid !== undefined ? (grid.codeName ?? "") : await vscode.window.showInputBox({
+				title: t("RAS: シートを追加", "RAS: Add Sheet"),
+				prompt: t("コード名（空欄なら Sheet<番号> を自動で付けます）", "Code name (empty: Sheet<number> is given automatically)"),
+				 validateInput: (v) => validateCodeName(v.trim()) });
 	if (codeName === undefined) {
 		return undefined;
 	}
 	// On a sheet's file (or tab): right after that sheet. Else at the end.
 	const after = sheetOfArgument(arg);
-	const result = await execute(server, "RAS: シートを追加しています…", { action: "add", name: name.trim(), codeName: codeName.trim(), after });
-	await report(await rootOf(arg), result, `シート「${result.name}」（コード名 ${result.codeName}）を追加しました。`);
+	const result = await execute(server, t("RAS: シートを追加しています…", "RAS: Adding the sheet…"), { action: "add", name: name.trim(), codeName: codeName.trim(), after });
+	await report(await rootOf(arg), result, t(`シート「${result.name}」（コード名 ${result.codeName}）を追加しました。`, `Added the sheet "${result.name}" (code name ${result.codeName}).`));
 	return result;
 }
 
 async function copySheet(server: RasServer, arg: unknown): Promise<SheetResult | undefined> {
-	const target = await pickSheet(server, arg, "複製するシートを選んでください");
+	const target = await pickSheet(server, arg, t("複製するシートを選んでください", "Choose the sheet to copy"));
 	if (target === undefined) {
 		return undefined;
 	}
 	// From the grid's tab ("コピーを作成"): named as Excel names a copy.
 	const grid = fromGrid(arg);
-	const name = grid !== undefined ? "" : await vscode.window.showInputBox({ title: "RAS: シートを複製", prompt: "複製先の見出しの名前（空欄なら「<元の名前> (2)」）", validateInput: (v) => validateName(v.trim(), false) });
+	const name = grid !== undefined ? "" : await vscode.window.showInputBox({
+				title: t("RAS: シートを複製", "RAS: Copy Sheet"),
+				prompt: t("複製先の見出しの名前（空欄なら「<元の名前> (2)」）", "Name on the tab of the copy (empty: \"<original name> (2)\")"),
+				 validateInput: (v) => validateName(v.trim(), false) });
 	if (name === undefined) {
 		return undefined;
 	}
-	const codeName = grid !== undefined ? "" : await vscode.window.showInputBox({ title: "RAS: シートを複製", prompt: "複製先のコード名（空欄なら Sheet<番号> を自動で付けます）", validateInput: (v) => validateCodeName(v.trim()) });
+	const codeName = grid !== undefined ? "" : await vscode.window.showInputBox({
+				title: t("RAS: シートを複製", "RAS: Copy Sheet"),
+				prompt: t("複製先のコード名（空欄なら Sheet<番号> を自動で付けます）", "Code name of the copy (empty: Sheet<number> is given automatically)"),
+				 validateInput: (v) => validateCodeName(v.trim()) });
 	if (codeName === undefined) {
 		return undefined;
 	}
-	const result = await execute(server, "RAS: シートを複製しています…", { action: "copy", sheet: target.sheet, name: name.trim(), codeName: codeName.trim(), before: grid?.before, after: grid?.after });
-	await report(await rootOf(arg), result, `シート「${result.name}」（コード名 ${result.codeName}）を複製して作りました。`);
+	const result = await execute(server, t("RAS: シートを複製しています…", "RAS: Copying the sheet…"), { action: "copy", sheet: target.sheet, name: name.trim(), codeName: codeName.trim(), before: grid?.before, after: grid?.after });
+	await report(await rootOf(arg), result, t(`シート「${result.name}」（コード名 ${result.codeName}）を複製して作りました。`, `Made the sheet "${result.name}" (code name ${result.codeName}) as a copy.`));
 	return result;
 }
 
 async function removeSheet(server: RasServer, arg: unknown, sheetName?: string): Promise<SheetResult | undefined> {
-	const target = sheetName !== undefined ? { sheet: sheetName, row: undefined } : await pickSheet(server, arg, "削除するシートを選んでください");
+	const target = sheetName !== undefined ? { sheet: sheetName, row: undefined } : await pickSheet(server, arg, t("削除するシートを選んでください", "Choose the sheet to delete"));
 	if (target === undefined) {
 		return undefined;
 	}
-	const shown = target.row !== undefined ? `「${target.row.name}」（コード名 ${target.row.codeName}）` : `「${target.sheet}」`;
-	const remove = "削除する";
+	const shown =
+		target.row !== undefined
+			? t(`「${target.row.name}」（コード名 ${target.row.codeName}）`, ` "${target.row.name}" (code name ${target.row.codeName})`)
+			: t(`「${target.sheet}」`, ` "${target.sheet}"`);
+	const remove = t("削除する", "Delete");
 	if (sheetName === undefined) {
-		const choice = await vscode.window.showWarningMessage(`シート${shown}を、ブックから削除します。objects/ のファイルも削除します。`, { modal: true }, remove);
+		const choice = await vscode.window.showWarningMessage(
+			t(`シート${shown}を、ブックから削除します。objects/ のファイルも削除します。`, `The sheet${shown} will be deleted from the workbook, together with its file in objects/.`),
+			{ modal: true },
+			remove,
+		);
 		if (choice !== remove) {
 			return undefined;
 		}
 	}
-	let result = await execute(server, "RAS: シートを削除しています…", { action: "remove", sheet: target.sheet });
+	let result = await execute(server, t("RAS: シートを削除しています…", "RAS: Deleting the sheet…"), { action: "remove", sheet: target.sheet });
 	if (!result.ok && result.refused !== undefined) {
 		// Something refers to the sheet, or its file has code: the user decides (spec §14.16).
-		const choice = await vscode.window.showWarningMessage(`シート${shown}を削除すると、次のものが失われます。`, { modal: true, detail: result.refused.map((r) => `・${r}`).join("\n") }, remove);
+		const choice = await vscode.window.showWarningMessage(t(`シート${shown}を削除すると、次のものが失われます。`, `Deleting the sheet${shown} loses the following.`), { modal: true, detail: result.refused.map((r) => `・${r}`).join("\n") }, remove);
 		if (choice !== remove) {
 			return undefined;
 		}
-		result = await execute(server, "RAS: シートを削除しています…", { action: "remove", sheet: target.sheet, force: true });
+		result = await execute(server, t("RAS: シートを削除しています…", "RAS: Deleting the sheet…"), { action: "remove", sheet: target.sheet, force: true });
 	}
-	await report(await rootOf(arg), result, `シート${shown}を削除しました。`);
+	await report(await rootOf(arg), result, t(`シート${shown}を削除しました。`, `Deleted the sheet${shown}.`));
 	return result;
 }
 
 async function renameSheet(server: RasServer, arg: unknown): Promise<SheetResult | undefined> {
-	const target = await pickSheet(server, arg, "名前を変えるシートを選んでください");
+	const target = await pickSheet(server, arg, t("名前を変えるシートを選んでください", "Choose the sheet to rename"));
 	if (target === undefined) {
 		return undefined;
 	}
 	// From the grid's tab (its name edited there): the tab's name only.
 	const grid = fromGrid(arg);
-	const name = grid?.name ?? (await vscode.window.showInputBox({ title: "RAS: シートの名前を変更", prompt: "見出しの名前", value: target.row?.name ?? "", validateInput: (v) => validateName(v.trim(), true) }));
+	const name = grid?.name ?? (await vscode.window.showInputBox({ title: t("RAS: シートの名前を変更", "RAS: Rename Sheet"), prompt: t("見出しの名前", "Name on the sheet tab"), value: target.row?.name ?? "", validateInput: (v) => validateName(v.trim(), true) }));
 	if (name === undefined) {
 		return undefined;
 	}
 	const codeName = grid !== undefined ? (target.row?.codeName ?? "") : await vscode.window.showInputBox({
-		title: "RAS: シートの名前を変更",
-		prompt: "コード名（変えると、objects/ のファイル名とソースの参照も変えます）",
+		title: t("RAS: シートの名前を変更", "RAS: Rename Sheet"),
+		prompt: t("コード名（変えると、objects/ のファイル名とソースの参照も変えます）", "Code name (changing it also renames the file in objects/ and the references in the sources)"),
 		value: target.row?.codeName ?? "",
-		validateInput: (v) => (v.trim() === "" ? "コード名を入力してください。" : validateCodeName(v.trim())),
+		validateInput: (v) => (v.trim() === "" ? t("コード名を入力してください。", "Enter a code name.") : validateCodeName(v.trim())),
 	});
 	if (codeName === undefined) {
 		return undefined;
@@ -246,8 +266,8 @@ async function renameSheet(server: RasServer, arg: unknown): Promise<SheetResult
 	}
 	// The files are saved first: the references in the sources are rewritten on disk.
 	await vscode.workspace.saveAll(false);
-	const result = await execute(server, "RAS: シートの名前を変えています…", { action: "rename", sheet: target.sheet, name: newName, codeName: newCodeName });
-	await report(await rootOf(arg), result, `シートの名前を「${result.name}」（コード名 ${result.codeName}）に変えました。`);
+	const result = await execute(server, t("RAS: シートの名前を変えています…", "RAS: Renaming the sheet…"), { action: "rename", sheet: target.sheet, name: newName, codeName: newCodeName });
+	await report(await rootOf(arg), result, t(`シートの名前を「${result.name}」（コード名 ${result.codeName}）に変えました。`, `Renamed the sheet to "${result.name}" (code name ${result.codeName}).`));
 	return result;
 }
 
@@ -258,8 +278,15 @@ async function onRenamed(server: RasServer, event: vscode.FileRenameEvent): Prom
 		if (from === undefined || to === undefined || from.toLowerCase() === to.toLowerCase() || validateCodeName(to) !== undefined) {
 			continue;
 		}
-		const rename = "コード名も変える";
-		const choice = await vscode.window.showInformationMessage(`objects/${from}.ras の名前を ${to}.ras に変えました。ブックのシートのコード名も ${from} から ${to} に変えますか？（ソースの参照も書き換えます）`, rename, "変えない");
+		const rename = t("コード名も変える", "Change the Code Name");
+		const choice = await vscode.window.showInformationMessage(
+			t(
+				`objects/${from}.ras の名前を ${to}.ras に変えました。ブックのシートのコード名も ${from} から ${to} に変えますか？（ソースの参照も書き換えます）`,
+				`objects/${from}.ras was renamed to ${to}.ras. Change the code name of the sheet in the workbook from ${from} to ${to} too? (The references in the sources are rewritten as well.)`,
+			),
+			rename,
+			t("変えない", "Keep It"),
+		);
 		if (choice !== rename) {
 			continue;
 		}
@@ -267,10 +294,10 @@ async function onRenamed(server: RasServer, event: vscode.FileRenameEvent): Prom
 			// The command renames the file itself, with the references: back to the old name first.
 			await vscode.workspace.saveAll(false);
 			await vscode.workspace.fs.rename(newUri, oldUri, { overwrite: false });
-			const result = await execute(server, "RAS: シートのコード名を変えています…", { action: "rename", sheet: from, codeName: to });
-			await report(await rootOf(oldUri), result, `シートのコード名を ${from} から ${to} に変えました。`);
+			const result = await execute(server, t("RAS: シートのコード名を変えています…", "RAS: Changing the code name of the sheet…"), { action: "rename", sheet: from, codeName: to });
+			await report(await rootOf(oldUri), result, t(`シートのコード名を ${from} から ${to} に変えました。`, `Changed the code name of the sheet from ${from} to ${to}.`));
 		} catch (error) {
-			void vscode.window.showErrorMessage(`RAS: シートのコード名を変えられませんでした: ${errorMessage(error)}`);
+			void vscode.window.showErrorMessage(t(`RAS: シートのコード名を変えられませんでした: ${errorMessage(error)}`, `RAS: Could not change the code name of the sheet: ${errorMessage(error)}`));
 		}
 	}
 }
@@ -282,13 +309,20 @@ async function onDeleted(server: RasServer, event: vscode.FileDeleteEvent): Prom
 		if (sheet === undefined) {
 			continue;
 		}
-		const remove = "シートも削除する";
-		const choice = await vscode.window.showInformationMessage(`objects/${sheet}.ras を削除しました。ブックのシート ${sheet} も削除しますか？（削除しなければ、次の同期でファイルを作り直します）`, remove, "削除しない");
+		const remove = t("シートも削除する", "Delete the Sheet");
+		const choice = await vscode.window.showInformationMessage(
+			t(
+				`objects/${sheet}.ras を削除しました。ブックのシート ${sheet} も削除しますか？（削除しなければ、次の同期でファイルを作り直します）`,
+				`objects/${sheet}.ras was deleted. Delete the sheet ${sheet} from the workbook too? (If not, the next sync makes the file again.)`,
+			),
+			remove,
+			t("削除しない", "Keep It"),
+		);
 		if (choice === remove) {
 			try {
 				await removeSheet(server, uri, sheet);
 			} catch (error) {
-				void vscode.window.showErrorMessage(`RAS: シートを削除できませんでした: ${errorMessage(error)}`);
+				void vscode.window.showErrorMessage(t(`RAS: シートを削除できませんでした: ${errorMessage(error)}`, `RAS: Could not delete the sheet: ${errorMessage(error)}`));
 			}
 		}
 	}
@@ -301,15 +335,15 @@ export function registerSheetCommands(server: RasServer): vscode.Disposable {
 			try {
 				return await run(arg);
 			} catch (error) {
-				void vscode.window.showErrorMessage(`RAS「${title}」に失敗しました: ${errorMessage(error)}`);
+				void vscode.window.showErrorMessage(t(`RAS「${title}」に失敗しました: ${errorMessage(error)}`, `RAS: '${title}' failed: ${errorMessage(error)}`));
 				return undefined;
 			}
 		});
 	return vscode.Disposable.from(
-		command("ras.sheet.add", "シートを追加", (arg) => addSheet(server, arg)),
-		command("ras.sheet.copy", "シートを複製", (arg) => copySheet(server, arg)),
-		command("ras.sheet.remove", "シートを削除", (arg) => removeSheet(server, arg)),
-		command("ras.sheet.rename", "シートの名前を変更", (arg) => renameSheet(server, arg)),
+		command("ras.sheet.add", t("シートを追加", "Add Sheet"), (arg) => addSheet(server, arg)),
+		command("ras.sheet.copy", t("シートを複製", "Copy Sheet"), (arg) => copySheet(server, arg)),
+		command("ras.sheet.remove", t("シートを削除", "Delete Sheet"), (arg) => removeSheet(server, arg)),
+		command("ras.sheet.rename", t("シートの名前を変更", "Rename Sheet"), (arg) => renameSheet(server, arg)),
 		vscode.workspace.onDidRenameFiles((event) => void onRenamed(server, event)),
 		vscode.workspace.onDidDeleteFiles((event) => void onDeleted(server, event)),
 	);

@@ -27,7 +27,7 @@ pub struct CompileError {
     pub control: String,
     /// JSON path of the field concerned (may be empty).
     pub property: String,
-    /// Message in Japanese.
+    /// Message in the display language (`ras_i18n`).
     pub reason: String,
 }
 
@@ -106,11 +106,15 @@ pub(crate) fn client_points(points: f64) -> f64 {
 /// Points → HIMETRIC.
 pub(crate) fn himetric(points: f64, property: &str) -> Result<i32, String> {
     if !points.is_finite() || ((property == "width" || property == "height") && points < 0.0) {
-        return Err("座標・サイズが不正です".into());
+        return Err(ras_i18n::tr!("座標・サイズが不正です", "Invalid position or size").into());
     }
     let h = (points * 2540.0 / 72.0).round();
     if h < i32::MIN as f64 || h > i32::MAX as f64 {
-        return Err("座標・サイズが HIMETRIC の範囲を超えています".into());
+        return Err(ras_i18n::tr!(
+            "座標・サイズが HIMETRIC の範囲を超えています",
+            "The position or size is out of the HIMETRIC range"
+        )
+        .into());
     }
     Ok(h as i32)
 }
@@ -128,17 +132,26 @@ fn valid_generation_name(name: &str) -> bool {
 /// `ValidateWritableComponentIdentity` for the form name.
 fn validate_component_name(name: &str, codepage: u16) -> Result<(), String> {
     if name.is_empty() {
-        return Err("フォーム名が空です".into());
+        return Err(ras_i18n::tr!("フォーム名が空です", "The form name is empty").into());
     }
     if name.contains(['\0', '\r', '\n']) {
-        return Err(format!("フォーム名 {name:?} に NUL や改行は使えません"));
+        return Err(ras_i18n::trf!(
+            "フォーム名 {name:?} に NUL や改行は使えません",
+            "The form name {name:?} must not contain NUL or line breaks"
+        ));
     }
     ras_ovba::encode_text(codepage, name).map_err(|e| e.to_string())?;
     if name.encode_utf16().count() > 31 {
-        return Err(format!("フォーム名 {name:?} が長すぎます（31 文字まで）"));
+        return Err(ras_i18n::trf!(
+            "フォーム名 {name:?} が長すぎます（31 文字まで）",
+            "The form name {name:?} is too long (31 characters at most)"
+        ));
     }
     if name.eq_ignore_ascii_case("dir") || name.eq_ignore_ascii_case("_VBA_PROJECT") {
-        return Err(format!("フォーム名 {name:?} は予約されています"));
+        return Err(ras_i18n::trf!(
+            "フォーム名 {name:?} は予約されています",
+            "The form name {name:?} is reserved"
+        ));
     }
     Ok(())
 }
@@ -161,28 +174,45 @@ fn number(value: &Value) -> Option<f64> {
 fn convert_value(kind: &str, property: &str, value: &Value) -> Result<Converted, String> {
     match property {
         "left" | "top" | "width" | "height" => {
-            let v = number(value).ok_or("座標・サイズが不正です")?;
+            let v = number(value).ok_or(ras_i18n::tr!(
+                "座標・サイズが不正です",
+                "Invalid position or size"
+            ))?;
             Ok(Converted::Geometry(himetric(v, property)?))
         }
         "tabIndex" => match value.as_i64() {
             Some(v) if (0..=i16::MAX as i64).contains(&v) => Ok(Converted::TabIndex(v as i16)),
-            _ => Err("tabIndex は 0〜32767 にしてください".into()),
+            _ => Err(ras_i18n::tr!(
+                "tabIndex は 0〜32767 にしてください",
+                "tabIndex must be 0 to 32767"
+            )
+            .into()),
         },
         "value" | "text" => {
             if kind.eq_ignore_ascii_case("CheckBox") || kind.eq_ignore_ascii_case("OptionButton") {
                 return toggle_state(value)
                     .map(|stored| Converted::Str(stored.into()))
                     .ok_or_else(|| {
-                        "オンオフの状態は真偽値、0 / 1 / -1、\"Null\" のいずれかにしてください"
-                            .into()
+                        ras_i18n::tr!(
+                            "オンオフの状態は真偽値、0 / 1 / -1、\"Null\" のいずれかにしてください",
+                            "The on/off state must be a boolean, 0 / 1 / -1, or \"Null\""
+                        )
+                        .into()
                     });
             }
             match value {
                 Value::String(s) => Ok(Converted::Str(s.clone())),
-                _ => Err("text / value はこのコントロールでは文字列にしてください".into()),
+                _ => Err(ras_i18n::tr!(
+                    "text / value はこのコントロールでは文字列にしてください",
+                    "text / value must be a string for this control"
+                )
+                .into()),
             }
         }
-        _ => Err(format!("{property} は変換できません")),
+        _ => Err(ras_i18n::trf!(
+            "{property} は変換できません",
+            "{property} cannot be converted"
+        )),
     }
 }
 
@@ -216,19 +246,31 @@ fn bag_value(kind: &str, key: &str, value: &Value) -> Result<Converted, String> 
     match key {
         "tag" | "controltiptext" | "groupname" | "caption" | "accelerator" => match value {
             Value::String(s) => Ok(Converted::Str(s.clone())),
-            _ => Err("文字列にしてください".into()),
+            _ => Err(ras_i18n::tr!("文字列にしてください", "Must be a string").into()),
         },
         "backcolor" | "forecolor" | "bordercolor" | "borderstyle" | "maxlength" => {
             let v = number(value)
                 .filter(|v| v.is_finite() && v.trunc() == *v && *v >= 0.0 && *v <= u32::MAX as f64);
             let Some(v) = v else {
-                return Err("32 ビットの符号なし整数にしてください".into());
+                return Err(ras_i18n::tr!(
+                    "32 ビットの符号なし整数にしてください",
+                    "Must be a 32-bit unsigned integer"
+                )
+                .into());
             };
             if key == "borderstyle" && v > 1.0 {
-                return Err("borderStyle は 0 か 1 にしてください".into());
+                return Err(ras_i18n::tr!(
+                    "borderStyle は 0 か 1 にしてください",
+                    "borderStyle must be 0 or 1"
+                )
+                .into());
             }
             if key == "maxlength" && v > i32::MAX as f64 {
-                return Err("maxLength が Excel の範囲を超えています".into());
+                return Err(ras_i18n::tr!(
+                    "maxLength が Excel の範囲を超えています",
+                    "maxLength is out of the Excel range"
+                )
+                .into());
             }
             Ok(Converted::Int(v as i64))
         }
@@ -236,22 +278,34 @@ fn bag_value(kind: &str, key: &str, value: &Value) -> Result<Converted, String> 
             let v = number(value)
                 .filter(|v| v.is_finite() && v.trunc() == *v && (0.0..=4.0).contains(v));
             let Some(v) = v else {
-                return Err(format!("{key} は対応範囲の整数にしてください"));
+                return Err(ras_i18n::trf!(
+                    "{key} は対応範囲の整数にしてください",
+                    "{key} must be an integer in the supported range"
+                ));
             };
             if key == "picturesizemode" && v != 0.0 && v != 1.0 && v != 3.0 {
-                return Err("pictureSizeMode は 0、1、3 のいずれかにしてください".into());
+                return Err(ras_i18n::tr!(
+                    "pictureSizeMode は 0、1、3 のいずれかにしてください",
+                    "pictureSizeMode must be 0, 1 or 3"
+                )
+                .into());
             }
             Ok(Converted::Int(v as i64))
         }
         "enabled" | "visible" => value
             .as_bool()
             .map(Converted::Bool)
-            .ok_or_else(|| "真偽値にしてください".into()),
+            .ok_or_else(|| ras_i18n::tr!("真偽値にしてください", "Must be a boolean").into()),
         "tabindex" => {
             let v =
                 number(value).filter(|v| v.trunc() == *v && (0.0..=i16::MAX as f64).contains(v));
-            v.map(|v| Converted::TabIndex(v as i16))
-                .ok_or_else(|| "tabIndex は 0〜32767 にしてください".into())
+            v.map(|v| Converted::TabIndex(v as i16)).ok_or_else(|| {
+                ras_i18n::tr!(
+                    "tabIndex は 0〜32767 にしてください",
+                    "tabIndex must be 0 to 32767"
+                )
+                .into()
+            })
         }
         _ => convert_value(kind, key, value),
     }
@@ -260,7 +314,11 @@ fn bag_value(kind: &str, key: &str, value: &Value) -> Result<Converted, String> 
 /// `generationValue`.
 fn generation_value(kind: &str, key: &str, value: &Value) -> Result<Converted, String> {
     if value.is_null() {
-        return Err("null による既定値への戻しには対応していません".into());
+        return Err(ras_i18n::tr!(
+            "null による既定値への戻しには対応していません",
+            "Resetting to the default with null is not supported"
+        )
+        .into());
     }
     if key == "tabindex" {
         return if value.is_i64() || value.is_u64() {
@@ -276,9 +334,9 @@ fn generation_value(kind: &str, key: &str, value: &Value) -> Result<Converted, S
         let v = number(value).filter(|v| {
             v.is_finite() && v.trunc() == *v && (i32::MIN as f64..=i32::MAX as f64).contains(v)
         });
-        return v
-            .map(|v| Converted::Int(v as i64))
-            .ok_or_else(|| "value は整数にしてください".into());
+        return v.map(|v| Converted::Int(v as i64)).ok_or_else(|| {
+            ras_i18n::tr!("value は整数にしてください", "value must be an integer").into()
+        });
     }
     if (key == "value" || key == "text") && kind.eq_ignore_ascii_case("ToggleButton") {
         return convert_value("CheckBox", key, value);
@@ -354,7 +412,11 @@ fn control_definition(
         return Err(failure(
             UNSUPPORTED,
             "type",
-            "このコントロールの種類は生成できません".into(),
+            ras_i18n::tr!(
+                "このコントロールの種類は生成できません",
+                "This control type cannot be generated"
+            )
+            .into(),
         ));
     };
     let built_in =
@@ -364,14 +426,18 @@ fn control_definition(
         return Err(failure(
             UNSUPPORTED,
             "progId",
-            "カスタム ProgID のコントロールは生成できません".into(),
+            ras_i18n::tr!(
+                "カスタム ProgID のコントロールは生成できません",
+                "Controls with a custom ProgID cannot be generated"
+            )
+            .into(),
         ));
     }
     if !valid_generation_name(&control.name) {
         return Err(failure(
             INVALID,
             "name",
-            "VBA の識別子にしてください".into(),
+            ras_i18n::tr!("VBA の識別子にしてください", "Must be a VBA identifier").into(),
         ));
     }
     for (field, given) in [
@@ -387,7 +453,11 @@ fn control_definition(
             return Err(failure(
                 UNSUPPORTED,
                 field,
-                "既存の画像を保持したままの生成には対応していません".into(),
+                ras_i18n::tr!(
+                    "既存の画像を保持したままの生成には対応していません",
+                    "Generating while keeping an existing picture is not supported"
+                )
+                .into(),
             ));
         }
     }
@@ -401,11 +471,19 @@ fn control_definition(
         return Err(failure(
             UNSUPPORTED,
             "",
-            "list / selectedIndex は ComboBox と ListBox でだけ使えます".into(),
+            ras_i18n::tr!(
+                "list / selectedIndex は ComboBox と ListBox でだけ使えます",
+                "list / selectedIndex can only be used with ComboBox and ListBox"
+            )
+            .into(),
         ));
     }
     if tab_index > i16::MAX as usize {
-        return Err(failure(INVALID, "", "コントロールが多すぎます".into()));
+        return Err(failure(
+            INVALID,
+            "",
+            ras_i18n::tr!("コントロールが多すぎます", "Too many controls").into(),
+        ));
     }
     // Merge the property bag with the typed fields (`propertyMap`).
     let mut props: BTreeMap<String, Value> = BTreeMap::new();
@@ -418,7 +496,10 @@ fn control_definition(
                 return Err(failure(
                     CONFLICT,
                     "properties",
-                    format!("プロパティ {key:?} が重複しています"),
+                    ras_i18n::trf!(
+                        "プロパティ {key:?} が重複しています",
+                        "Duplicate property {key:?}"
+                    ),
                 ));
             }
             props.insert(name, bag[key].clone());
@@ -452,7 +533,11 @@ fn control_definition(
                 return Err(failure(
                     CONFLICT,
                     key,
-                    "プロパティの別名同士で値が食い違っています".into(),
+                    ras_i18n::tr!(
+                        "プロパティの別名同士で値が食い違っています",
+                        "Aliases of a property have different values"
+                    )
+                    .into(),
                 ));
             }
         }
@@ -468,7 +553,11 @@ fn control_definition(
             return Err(failure(
                 UNSUPPORTED,
                 &format!("properties.{key}"),
-                "このコントロールでは使えないプロパティです".into(),
+                ras_i18n::tr!(
+                    "このコントロールでは使えないプロパティです",
+                    "This property cannot be used with this control"
+                )
+                .into(),
             ));
         };
         let converted = generation_value(kind, key, value).map_err(|e| failure(INVALID, key, e))?;
@@ -480,7 +569,11 @@ fn control_definition(
                 return Err(failure(
                     CONFLICT,
                     "",
-                    "text と value の値が食い違っています".into(),
+                    ras_i18n::tr!(
+                        "text と value の値が食い違っています",
+                        "text and value have different values"
+                    )
+                    .into(),
                 ));
             }
         }
@@ -510,7 +603,11 @@ fn control_definition(
         return Err(failure(
             UNSUPPORTED,
             "geometry",
-            "Page の位置とサイズは MultiPage から決まります".into(),
+            ras_i18n::tr!(
+                "Page の位置とサイズは MultiPage から決まります",
+                "The position and size of a Page come from its MultiPage"
+            )
+            .into(),
         ));
     }
     if class == 18 {
@@ -543,7 +640,10 @@ fn control_definition(
                 return Err(failure(
                     INVALID,
                     name,
-                    format!("{other:?} はこのプロパティに使えません"),
+                    ras_i18n::trf!(
+                        "{other:?} はこのプロパティに使えません",
+                        "{other:?} cannot be used for this property"
+                    ),
                 ))
             }
         }
@@ -667,8 +767,9 @@ fn control_definition(
                 return Err(failure(
                     INVALID,
                     "value",
-                    format!(
+                    ras_i18n::trf!(
                         "value は min と max の間（{}〜{}）にしてください",
+                        "value must be between min and max ({} to {})",
                         min.min(max),
                         min.max(max)
                     ),
@@ -712,12 +813,23 @@ fn picture_action(
         .and_then(Value::as_str)
         .filter(|p| !p.trim().is_empty())
     else {
-        return Err((path_field, "画像ファイルのパスを指定してください".into()));
+        return Err((
+            path_field,
+            ras_i18n::tr!(
+                "画像ファイルのパスを指定してください",
+                "Specify the path of the picture file"
+            )
+            .into(),
+        ));
     };
     let Some(root) = root else {
         return Err((
             path_field,
-            "プロジェクトのルートが分からないため、画像を読めません".into(),
+            ras_i18n::tr!(
+                "プロジェクトのルートが分からないため、画像を読めません",
+                "Cannot read the picture: the project root is unknown"
+            )
+            .into(),
         ));
     };
     let picture = if field == "mouseIcon" {
@@ -733,7 +845,11 @@ fn picture_action(
 
 fn generation_tabs(tabs: &[FormSpecTab], index: Option<i64>) -> Result<TabStripState, String> {
     if index.is_some_and(|i| i < -1 || i > i32::MAX as i64) {
-        return Err("selectedIndex が int32 の範囲を超えています".into());
+        return Err(ras_i18n::tr!(
+            "selectedIndex が int32 の範囲を超えています",
+            "selectedIndex is out of the int32 range"
+        )
+        .into());
     }
     let mut state = TabStripState {
         tabs: Vec::new(),
@@ -773,7 +889,11 @@ fn generation_tabs(tabs: &[FormSpecTab], index: Option<i64>) -> Result<TabStripS
     let n = tabs.len() as i32;
     let s = state.selected_index;
     if s < -1 || (n == 0 && s != -1) || (n > 0 && (s < 0 || s >= n)) {
-        return Err("selectedIndex がタブの範囲外です".into());
+        return Err(ras_i18n::tr!(
+            "selectedIndex がタブの範囲外です",
+            "selectedIndex is out of the range of the tabs"
+        )
+        .into());
     }
     Ok(state)
 }
@@ -950,7 +1070,10 @@ pub(crate) fn compile_new(
             INVALID,
             "",
             "coordinateSystem",
-            "points か parent-relative にしてください",
+            ras_i18n::tr!(
+                "points か parent-relative にしてください",
+                "Must be points or parent-relative"
+            ),
         ));
     }
     validate_component_name(form_name, codepage).map_err(|e| fail(INVALID, "", "form.name", e))?;
@@ -973,7 +1096,12 @@ pub(crate) fn compile_new(
         .clone()
         .unwrap_or_else(|| form_name.clone());
     if !valid_generation_name(form_name) {
-        return Err(fail(INVALID, "", "form.name", "VBA の識別子にしてください"));
+        return Err(fail(
+            INVALID,
+            "",
+            "form.name",
+            ras_i18n::tr!("VBA の識別子にしてください", "Must be a VBA identifier"),
+        ));
     }
     let mut promoted = spec.clone();
     for control in &mut promoted.controls {
@@ -1037,7 +1165,10 @@ pub(crate) fn compile_new(
                         UNSUPPORTED,
                         &control.name,
                         &format!("{path}.controls"),
-                        "このコントロールには子コントロールを入れられません",
+                        ras_i18n::tr!(
+                            "このコントロールには子コントロールを入れられません",
+                            "This control cannot contain controls"
+                        ),
                     ));
                 }
                 if depth + 1 >= oforms::MAX_NESTING_DEPTH {
@@ -1045,7 +1176,7 @@ pub(crate) fn compile_new(
                         INVALID,
                         &control.name,
                         &format!("{path}.controls"),
-                        "入れ子が深すぎます",
+                        ras_i18n::tr!("入れ子が深すぎます", "Nested too deeply"),
                     ));
                 }
                 item.controls = build(&control.id, depth + 1, children, original_index, root)?;
@@ -1061,7 +1192,10 @@ pub(crate) fn compile_new(
                             INVALID,
                             &control.name,
                             &format!("{path}.selectedIndex"),
-                            "selectedIndex が int32 の範囲を超えています",
+                            ras_i18n::tr!(
+                                "selectedIndex が int32 の範囲を超えています",
+                                "selectedIndex is out of the int32 range"
+                            ),
                         ));
                     }
                     state.selected_index = index as i32;
@@ -1099,7 +1233,10 @@ pub(crate) fn compile_new(
                         INVALID,
                         &control.name,
                         &format!("{path}.selectedIndex"),
-                        "selectedIndex が Page の範囲外です",
+                        ras_i18n::tr!(
+                            "selectedIndex が Page の範囲外です",
+                            "selectedIndex is out of the range of the pages"
+                        ),
                     ));
                 }
                 item.tabs = Some(state);
@@ -1107,7 +1244,12 @@ pub(crate) fn compile_new(
             if control.control_type.eq_ignore_ascii_case("Frame")
                 && depth + 1 >= oforms::MAX_NESTING_DEPTH
             {
-                return Err(fail(INVALID, &control.name, &path, "入れ子が深すぎます"));
+                return Err(fail(
+                    INVALID,
+                    &control.name,
+                    &path,
+                    ras_i18n::tr!("入れ子が深すぎます", "Nested too deeply"),
+                ));
             }
             result.push(item);
         }

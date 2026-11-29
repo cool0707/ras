@@ -782,13 +782,14 @@ fn chart_html(
         (!s.trim().is_empty()).then(|| s.trim().to_string())
     });
     let what = if chart.is_some() || data.attr("uri").is_some_and(|u| u.contains("chart")) {
-        "このグラフ"
+        ras_i18n::tr!("このグラフ", "This chart")
     } else {
-        "この図表"
+        ras_i18n::tr!("この図表", "This diagram")
     };
     let title = title.unwrap_or_else(|| name.to_string());
-    let html = format!(
+    let html = ras_i18n::trf!(
         "<div class=\"chartnote\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M3 21h18M6 18V11M11 18V6M16 18v-9M21 18v-4\"/></svg><b>{}</b><span>{what}の種類は表示できません</span></div>",
+        "<div class=\"chartnote\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M3 21h18M6 18V11M11 18V6M16 18v-9M21 18v-4\"/></svg><b>{}</b><span>{what}: this type cannot be shown</span></div>",
         esc(&title)
     );
     (html, None)
@@ -1076,8 +1077,9 @@ pub(crate) fn picture_of(ctx: &Ctx, part: &str, data: &[u8], style: &str) -> Str
     }
     let Some(mime) = image_mime(part) else {
         let kind = part.rsplit('.').next().unwrap_or("").to_ascii_uppercase();
-        return format!(
+        return ras_i18n::trf!(
             "<div class=\"noimage\">表示できない形式の画像（{}）</div>",
+            "<div class=\"noimage\">A picture in a format that cannot be shown ({})</div>",
             esc(&kind)
         );
     };

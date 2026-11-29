@@ -130,7 +130,7 @@ pub fn signature(prog: &Program, f: FnId) -> String {
         _ => "function ",
     });
     s.push_str(if d.name.is_empty() {
-        "(既定メンバー)"
+        ras_i18n::tr!("(既定メンバー)", "(default member)")
     } else {
         &d.name
     });
@@ -183,10 +183,12 @@ fn param_text(prog: &Program, d: &FnDef, p: &ParamDef) -> String {
 /// The signature of a member the compiler adds (spec §9.4), for hover and parameter information.
 pub struct BuiltinSig {
     pub name: &'static str,
-    /// Per parameter: its text in the label, its name, its description.
-    pub params: &'static [(&'static str, &'static str, &'static str)],
+    /// Per parameter: its text in the label, its name, its description (Japanese, English).
+    pub params: &'static [(&'static str, &'static str, &'static str, &'static str)],
     pub ret: &'static str,
-    pub doc: &'static str,
+    /// The description in Japanese and in English.
+    pub doc_ja: &'static str,
+    pub doc_en: &'static str,
     /// Whether the parameters can be given by name (spec §3.3).
     pub named: bool,
     /// A property: read without `()` (no parameters).
@@ -194,6 +196,25 @@ pub struct BuiltinSig {
 }
 
 impl BuiltinSig {
+    /// The description, in the display language.
+    pub fn doc(&self) -> &'static str {
+        if ras_i18n::is_ja() {
+            self.doc_ja
+        } else {
+            self.doc_en
+        }
+    }
+
+    /// The description of parameter `i`, in the display language.
+    pub fn param_doc(&self, i: usize) -> &'static str {
+        let p = &self.params[i];
+        if ras_i18n::is_ja() {
+            p.2
+        } else {
+            p.3
+        }
+    }
+
     pub fn label(&self) -> String {
         if self.property {
             return format!("{}: {}", self.name, self.ret);
@@ -207,13 +228,14 @@ impl BuiltinSig {
 pub const RANGE_EXTEND_SIG: BuiltinSig = BuiltinSig {
     name: "extend",
     params: &[
-        ("up?: int", "up", "上に足す行数（負の数で縮める。省略は 0）"),
-        ("down?: int", "down", "下に足す行数（負の数で縮める。省略は 0）"),
-        ("left?: int", "left", "左に足す列数（負の数で縮める。省略は 0）"),
-        ("right?: int", "right", "右に足す列数（負の数で縮める。省略は 0）"),
+        ("up?: int", "up", "上に足す行数（負の数で縮める。省略は 0）", "Rows to add above (a negative number shrinks; default 0)"),
+        ("down?: int", "down", "下に足す行数（負の数で縮める。省略は 0）", "Rows to add below (a negative number shrinks; default 0)"),
+        ("left?: int", "left", "左に足す列数（負の数で縮める。省略は 0）", "Columns to add on the left (a negative number shrinks; default 0)"),
+        ("right?: int", "right", "右に足す列数（負の数で縮める。省略は 0）", "Columns to add on the right (a negative number shrinks; default 0)"),
     ],
     ret: "Excel.Range",
-    doc: "範囲の上・下・左・右に行・列を足した範囲を返す（元の範囲は変えない）。名前付き引数でも書ける。シートの端を越える・大きさが 0 以下になると実行時エラー 1004。\n\n例: `range(\"B3:C3\").extend(down: 2)` → B3:C5、`extend(1, 1, 1, 1)` → A2:D4",
+    doc_en: "Returns the range with rows and columns added above, below, left and right (the original range is unchanged). The arguments can be given by name. Going past the sheet's edge or a size of 0 or less raises run-time error 1004.\n\nExample: `range(\"B3:C3\").extend(down: 2)` → B3:C5, `extend(1, 1, 1, 1)` → A2:D4",
+    doc_ja: "範囲の上・下・左・右に行・列を足した範囲を返す（元の範囲は変えない）。名前付き引数でも書ける。シートの端を越える・大きさが 0 以下になると実行時エラー 1004。\n\n例: `range(\"B3:C3\").extend(down: 2)` → B3:C5、`extend(1, 1, 1, 1)` → A2:D4",
     named: true,
     property: false,
 };
@@ -223,7 +245,8 @@ pub const RANGE_LAST_CELL_SIG: BuiltinSig = BuiltinSig {
     name: "lastCell",
     params: &[],
     ret: "Excel.Range",
-    doc: "範囲の右下のセル（最後の行・最後の列のセル）を返す（RAS の拡張。読み取り専用）。複数の領域があるときは 1 つ目の領域の右下。\n\n例: `ws.usedRange.lastCell.row` → 使われている最後の行、`range(\"B3:D9\").lastCell` → D9",
+    doc_en: "Returns the bottom-right cell of the range (the cell in its last row and last column; a RAS extension, read-only). With several areas, the bottom-right of the first area.\n\nExample: `ws.usedRange.lastCell.row` → the last used row, `range(\"B3:D9\").lastCell` → D9",
+    doc_ja: "範囲の右下のセル（最後の行・最後の列のセル）を返す（RAS の拡張。読み取り専用）。複数の領域があるときは 1 つ目の領域の右下。\n\n例: `ws.usedRange.lastCell.row` → 使われている最後の行、`range(\"B3:D9\").lastCell` → D9",
     named: false,
     property: true,
 };
@@ -232,13 +255,14 @@ pub const RANGE_LAST_CELL_SIG: BuiltinSig = BuiltinSig {
 pub const SHEET_RANGE_SIG: BuiltinSig = BuiltinSig {
     name: "range",
     params: &[
-        ("top: int", "top", "上の行の番号"),
-        ("left: int", "left", "左の列の番号"),
-        ("bottom: int", "bottom", "下の行の番号"),
-        ("right: int", "right", "右の列の番号"),
+        ("top: int", "top", "上の行の番号", "The number of the top row"),
+        ("left: int", "left", "左の列の番号", "The number of the left column"),
+        ("bottom: int", "bottom", "下の行の番号", "The number of the bottom row"),
+        ("right: int", "right", "右の列の番号", "The number of the right column"),
     ],
     ret: "Excel.Range",
-    doc: "(top, left) のセルから (bottom, right) のセルまでの範囲を返す（RAS の拡張。VBA では `Range(Cells(top, left), Cells(bottom, right))`）。\n\n例: `Sheet1.range(2, 4, 8, 9)` → D2:I8",
+    doc_en: "Returns the range from cell (top, left) to cell (bottom, right) (a RAS extension; in VBA `Range(Cells(top, left), Cells(bottom, right))`).\n\nExample: `Sheet1.range(2, 4, 8, 9)` → D2:I8",
+    doc_ja: "(top, left) のセルから (bottom, right) のセルまでの範囲を返す（RAS の拡張。VBA では `Range(Cells(top, left), Cells(bottom, right))`）。\n\n例: `Sheet1.range(2, 4, 8, 9)` → D2:I8",
     named: false,
     property: false,
 };
@@ -263,13 +287,14 @@ fn extra_sigs(prog: &Program, f: FnId) -> &'static [BuiltinSig] {
 
 /// A hover of `sig`: its label, then its description and parameters.
 fn builtin_hover(sig: &BuiltinSig, vba: Option<&str>) -> String {
-    let mut code = format!("(組み込み) {}", sig.label());
+    let mut code = ras_i18n::trf!("(組み込み) {}", "(built-in) {}", sig.label());
     if let Some(v) = vba {
         code.push_str("\n// VBA: ");
         code.push_str(v);
     }
-    let mut doc = sig.doc.to_string();
-    for (_, n, d) in sig.params {
+    let mut doc = sig.doc().to_string();
+    for (i, (_, n, ..)) in sig.params.iter().enumerate() {
+        let d = sig.param_doc(i);
         doc.push_str(&format!("\n\n*@param* `{n}` — {d}"));
     }
     code_block(&code, Some(&doc))
@@ -303,15 +328,18 @@ fn describe_res(prog: &Program, m: ModuleId, offset: u32, res: &Res, ty: &Type) 
             let d = prog.fns[f].locals.get(*l)?;
             let kw = match d.kind {
                 LocalKind::Const | LocalKind::Iter => "const",
-                LocalKind::Param | LocalKind::LambdaParam | LocalKind::This => "(引数)",
+                LocalKind::Param | LocalKind::LambdaParam | LocalKind::This => {
+                    ras_i18n::tr!("(引数)", "(parameter)")
+                }
                 _ => "let",
             };
             // A narrowed local (spec §2.6.4) is still stored in its declared type.
             let head = format!("{kw} {}", d.name);
             match vba_type(&d.ty) {
                 Some(v) if *ty != d.ty => code_block(
-                    &format!(
+                    &ras_i18n::trf!(
                         "{head}: {}\n// VBA: {v}（宣言は `{}`。ここでは型が絞り込まれています）",
+                        "{head}: {}\n// VBA: {v} (declared as `{}`; narrowed here)",
                         prog.show(ty),
                         prog.show(&d.ty)
                     ),
@@ -342,7 +370,7 @@ fn describe_res(prog: &Program, m: ModuleId, offset: u32, res: &Res, ty: &Type) 
                     for x in extra_sigs(prog, *f) {
                         code.push('\n');
                         code.push_str(&x.label());
-                        doc.push_str(&format!("\n\n`{}`: {}", x.label(), x.doc));
+                        doc.push_str(&format!("\n\n`{}`: {}", x.label(), x.doc()));
                     }
                     code_block(
                         &format!("{code}\n// VBA: {}.{host}", prog.classes[c].name),
@@ -360,8 +388,9 @@ fn describe_res(prog: &Program, m: ModuleId, offset: u32, res: &Res, ty: &Type) 
             let d = &prog.fns[*f];
             let md = &prog.modules[d.module];
             code_block(
-                &format!(
+                &ras_i18n::trf!(
                     "{}\n// 拡張メソッド（{}）→ VBA: {}.{}(…)",
+                    "{}\n// extension method ({}) → VBA: {}.{}(…)",
                     signature(prog, *f),
                     md.key,
                     md.vba_name,
@@ -373,13 +402,23 @@ fn describe_res(prog: &Program, m: ModuleId, offset: u32, res: &Res, ty: &Type) 
         Res::Property { get, set } => {
             let f = get.or(*set)?;
             code_block(
-                &format!("(プロパティ) {}: {}", prog.fns[f].name, prog.show(ty)),
+                &ras_i18n::trf!(
+                    "(プロパティ) {}: {}",
+                    "(property) {}: {}",
+                    prog.fns[f].name,
+                    prog.show(ty)
+                ),
                 prog.fns[f].doc.as_deref(),
             )
         }
         Res::Field(c, i) => {
             let fl = &prog.classes[*c].fields[*i];
-            let head = format!("(プロパティ) {}.{}", prog.class_display(*c), fl.name);
+            let head = ras_i18n::trf!(
+                "(プロパティ) {}.{}",
+                "(property) {}.{}",
+                prog.class_display(*c),
+                fl.name
+            );
             match &fl.host_name {
                 Some(_) => code_block(
                     &format!(
@@ -427,7 +466,7 @@ fn describe_res(prog: &Program, m: ModuleId, offset: u32, res: &Res, ty: &Type) 
             None,
         ),
         Res::Namespace(n) => code_block(&format!("namespace {n}"), None),
-        Res::Builtin(n) => code_block(&format!("(組み込み) {n}"), None),
+        Res::Builtin(n) => code_block(&ras_i18n::trf!("(組み込み) {n}", "(built-in) {n}"), None),
         Res::Intrinsic(i) => match intrinsic_sig(*i) {
             Some(sig) => builtin_hover(
                 sig,
@@ -436,11 +475,17 @@ fn describe_res(prog: &Program, m: ModuleId, offset: u32, res: &Res, ty: &Type) 
                     _ => "RAS_RangeExtend(…)",
                 }),
             ),
-            None => code_block(&format!("(組み込み): {}", prog.show(ty)), None),
+            None => code_block(
+                &ras_i18n::trf!("(組み込み): {}", "(built-in): {}", prog.show(ty)),
+                None,
+            ),
         },
         Res::Dynamic => code_block(
-            "(遅延バインディング): any",
-            Some("静的な型が無いため、実行時に解決されます。"),
+            ras_i18n::tr!("(遅延バインディング): any", "(late bound): any"),
+            Some(ras_i18n::tr!(
+                "静的な型が無いため、実行時に解決されます。",
+                "It has no static type, so it is resolved at run time."
+            )),
         ),
     })
 }
@@ -498,7 +543,10 @@ pub fn hover(prog: &Program, m: ModuleId, offset: u32) -> Option<Hover> {
     let markdown = match md.info.res.get(&target.id) {
         Some(res) => describe_res(prog, m, offset, res, &ty)?,
         None if ty.is_error() => return None,
-        None => code_block(&with_vba(prog, "(式)", &ty), None),
+        None => code_block(
+            &with_vba(prog, ras_i18n::tr!("(式)", "(expression)"), &ty),
+            None,
+        ),
     };
     Some(Hover { span, markdown })
 }
@@ -638,7 +686,9 @@ fn sym_item(prog: &Program, name: &str, sym: &Sym, sort: u8) -> Option<Completio
             sort,
         ),
         Sym::Namespace(n) => item(name, kind::MODULE, format!("namespace {n}"), None, sort),
-        Sym::Struct(_) | Sym::Alias(_) => item(name, kind::CLASS, "型", None, sort),
+        Sym::Struct(_) | Sym::Alias(_) => {
+            item(name, kind::CLASS, ras_i18n::tr!("型", "type"), None, sort)
+        }
     })
 }
 
@@ -681,7 +731,11 @@ fn class_members(prog: &Program, c: ClassId, statics: bool, out: &mut Vec<Comple
         let mut detail = signature(prog, m);
         let extra = extra_sigs(prog, m);
         if !extra.is_empty() {
-            detail.push_str(&format!("（+{} 個のオーバーロード）", extra.len()));
+            detail.push_str(&ras_i18n::trf!(
+                "（+{} 個のオーバーロード）",
+                " (+{} overloads)",
+                extra.len()
+            ));
         }
         out.push(item(&fd.name, k, detail, fd.doc.as_ref(), 0));
     }
@@ -696,11 +750,17 @@ fn members_of(prog: &Program, m: ModuleId, ty: &Type) -> Vec<Completion> {
     let mut out = Vec::new();
     let builtin = |names: &[&str], out: &mut Vec<Completion>| {
         for n in names {
-            out.push(item(n, kind::METHOD, "(組み込み)", None, 0));
+            out.push(item(
+                n,
+                kind::METHOD,
+                ras_i18n::tr!("(組み込み)", "(built-in)"),
+                None,
+                0,
+            ));
         }
     };
     let builtin_sig = |sig: &BuiltinSig, out: &mut Vec<Completion>| {
-        let doc = sig.doc.to_string();
+        let doc = sig.doc().to_string();
         let k = if sig.property {
             kind::PROPERTY
         } else {
@@ -736,13 +796,13 @@ fn members_of(prog: &Program, m: ModuleId, ty: &Type) -> Vec<Completion> {
             // A user form (spec §14.11.9): `showModal()` anywhere, `close` in its code-behind.
             if let Some(fm) = prog.form_module_of(*c) {
                 if !out.iter().any(|o| o.label == "showModal") {
-                    out.push(item("showModal", kind::METHOD, "(組み込み) showModal(): モーダルで表示し、this.close(値) の値を返す（閉じたフォームはアンロードする）", None, 0));
+                    out.push(item("showModal", kind::METHOD, ras_i18n::tr!("(組み込み) showModal(): モーダルで表示し、this.close(値) の値を返す（閉じたフォームはアンロードする）", "(built-in) showModal(): shows the form modally and returns the value of this.close(value) (the closed form is unloaded)"), None, 0));
                 }
                 if fm == m && !out.iter().any(|o| o.label == "close") {
                     out.push(item(
                         "close",
                         kind::METHOD,
-                        "(組み込み) close(値?): フォームを閉じ、showModal() に値を返す",
+                        ras_i18n::tr!("(組み込み) close(値?): フォームを閉じ、showModal() に値を返す", "(built-in) close(value?): closes the form and returns the value to showModal()"),
                         None,
                         0,
                     ));
@@ -752,7 +812,7 @@ fn members_of(prog: &Program, m: ModuleId, ty: &Type) -> Vec<Completion> {
             if crate::lower::listen_target(prog, *c).is_some() {
                 for n in intrinsics::EVENT_MEMBERS {
                     if !out.iter().any(|o| o.label == *n) {
-                        out.push(item(n, kind::METHOD, "(組み込み・イベントハンドラを付ける) on(\"<イベント>\", ハンドラ): RAS_Listener", None, 0));
+                        out.push(item(n, kind::METHOD, ras_i18n::tr!("(組み込み・イベントハンドラを付ける) on(\"<イベント>\", ハンドラ): RAS_Listener", "(built-in, attaches an event handler) on(\"<event>\", handler): RAS_Listener"), None, 0));
                     }
                 }
             }
@@ -760,7 +820,13 @@ fn members_of(prog: &Program, m: ModuleId, ty: &Type) -> Vec<Completion> {
             if prog.collection_elem(ty).is_some() {
                 for n in intrinsics::COLLECTION_MEMBERS {
                     if !out.iter().any(|o| o.label == *n) {
-                        out.push(item(n, kind::METHOD, "(組み込み・コレクション)", None, 0));
+                        out.push(item(
+                            n,
+                            kind::METHOD,
+                            ras_i18n::tr!("(組み込み・コレクション)", "(built-in, collection)"),
+                            None,
+                            0,
+                        ));
                     }
                 }
             }
@@ -824,7 +890,7 @@ fn members_of(prog: &Program, m: ModuleId, ty: &Type) -> Vec<Completion> {
                 out.push(item(
                     &d.name,
                     kind::METHOD,
-                    format!("(拡張) {}", signature(prog, f)),
+                    ras_i18n::trf!("(拡張) {}", "(extension) {}", signature(prog, f)),
                     d.doc.as_ref(),
                     1,
                 ));
@@ -848,8 +914,9 @@ fn members_of(prog: &Program, m: ModuleId, ty: &Type) -> Vec<Completion> {
                 let mut c = item(
                     name,
                     kind::METHOD,
-                    format!(
+                    ras_i18n::trf!(
                         "(拡張) {}  — \"{source}\" からインポート",
+                        "(extension) {}  — import from \"{source}\"",
                         signature(prog, *f)
                     ),
                     d.doc.as_ref(),
@@ -963,10 +1030,15 @@ pub fn import_fixes(prog: &Program, m: ModuleId, from: u32, to: u32) -> Vec<Impo
                 && !t.is_empty()
         };
         let name = match d.code {
-            "E0170" if d.message.starts_with("型 `") => written
-                .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-                .next()
-                .unwrap_or(""),
+            // "型 `X` が見つかりません" / "Type `X` not found" (collect.rs `resolve_type_inner`).
+            "E0170"
+                if d.message.starts_with("型 `") || d.message.starts_with("Type `") =>
+            {
+                written
+                    .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+                    .next()
+                    .unwrap_or("")
+            }
             "E0201" => written,
             "E0202" => written,
             _ => continue,
@@ -996,8 +1068,9 @@ pub fn import_fixes(prog: &Program, m: ModuleId, from: u32, to: u32) -> Vec<Impo
             let Some((span, text)) = import_edit(prog, m, t, name) else {
                 continue;
             };
-            let title = format!(
+            let title = ras_i18n::trf!(
                 "\"{}\" から `{name}` をインポート",
+                "Import `{name}` from \"{}\"",
                 import_source(prog, m, t)
             );
             if !out.iter().any(|o| o.title == title) {
@@ -1201,7 +1274,7 @@ fn named_arg_items(prog: &Program, m: ModuleId, p: usize) -> Option<(Vec<Complet
     let (f, skip) = match callee_at(prog, m, paren as u32)? {
         Callee::Fn(f, skip) => (f, skip),
         Callee::Builtin(sig) if sig.named => {
-            for (i, (text, n, _)) in sig.params.iter().enumerate() {
+            for (i, (text, n, ..)) in sig.params.iter().enumerate() {
                 if i < positional || names.contains(n) {
                     continue;
                 }
@@ -1209,7 +1282,7 @@ fn named_arg_items(prog: &Program, m: ModuleId, p: usize) -> Option<(Vec<Complet
                 out.push(Completion {
                     label: format!("{n}:"),
                     kind: kind::VARIABLE,
-                    detail: format!("{ty}（省略可）"),
+                    detail: ras_i18n::trf!("{ty}（省略可）", "{ty} (optional)"),
                     doc: Some(code_block(&sig.label(), None)),
                     sort: 0,
                     insert: Some(format!("{n}: ")),
@@ -1239,7 +1312,7 @@ fn named_arg_items(prog: &Program, m: ModuleId, p: usize) -> Option<(Vec<Complet
         }
         let mut detail = prog.show(&pd.ty);
         if pd.optional || pd.default.is_some() {
-            detail.push_str("（省略可）");
+            detail.push_str(ras_i18n::tr!("（省略可）", " (optional)"));
         }
         out.push(Completion {
             label: format!("{}:", pd.name),
@@ -1381,13 +1454,13 @@ fn builtin_signature(sig: &BuiltinSig, current: &str, before: &[&str]) -> Signat
     let utf16 = |s: &str| s.encode_utf16().count() as u32;
     let mut label = format!("{}(", sig.name);
     let mut params = Vec::new();
-    for (i, (text, _, doc)) in sig.params.iter().enumerate() {
+    for (i, (text, ..)) in sig.params.iter().enumerate() {
         if i > 0 {
             label.push_str(", ");
         }
         let start = utf16(&label);
         label.push_str(text);
-        params.push(((start, utf16(&label)), Some(doc.to_string())));
+        params.push(((start, utf16(&label)), Some(sig.param_doc(i).to_string())));
     }
     label.push_str("): ");
     label.push_str(sig.ret);
@@ -1400,7 +1473,7 @@ fn builtin_signature(sig: &BuiltinSig, current: &str, before: &[&str]) -> Signat
     };
     Signature {
         label,
-        doc: Some(sig.doc.to_string()),
+        doc: Some(sig.doc().to_string()),
         params,
         active: active.map(|a| a as u32),
     }
@@ -1418,7 +1491,7 @@ fn fn_signature(prog: &Program, f: FnId, skip: usize, current: &str, before: &[&
             label.push_str(&prog.class_display(class));
         }
         _ => label.push_str(if d.name.is_empty() {
-            "(既定メンバー)"
+            ras_i18n::tr!("(既定メンバー)", "(default member)")
         } else {
             &d.name
         }),
@@ -1468,8 +1541,9 @@ fn fn_signature(prog: &Program, f: FnId, skip: usize, current: &str, before: &[&
     if skip == 1 {
         let recv = prog.show(&d.params[0].ty);
         let md = &prog.modules[d.module];
-        doc = format!(
+        doc = ras_i18n::trf!(
             "（拡張メソッド: `{recv}` に対する `{}` の関数）\n\n{doc}",
+            "(extension method: a function of `{}` on `{recv}`)\n\n{doc}",
             md.key
         )
         .trim_end()
@@ -1628,8 +1702,9 @@ pub fn completions(prog: &Program, m: ModuleId, offset: u32) -> Vec<Completion> 
             continue;
         }
         if let Some(mut c) = sym_item(prog, name, sym, 3) {
-            c.detail = format!(
+            c.detail = ras_i18n::trf!(
                 "{}  — \"{}\" からインポート",
+                "{}  — import from \"{}\"",
                 c.detail,
                 import_source(prog, m, t)
             );
@@ -1642,10 +1717,22 @@ pub fn completions(prog: &Program, m: ModuleId, offset: u32) -> Vec<Completion> 
         out.push(item(ns, kind::MODULE, format!("namespace {ns}"), None, 2));
     }
     for ns in intrinsics::BUILTIN_NAMESPACES {
-        out.push(item(ns, kind::MODULE, "(組み込み)", None, 2));
+        out.push(item(
+            ns,
+            kind::MODULE,
+            ras_i18n::tr!("(組み込み)", "(built-in)"),
+            None,
+            2,
+        ));
     }
     for f in intrinsics::GLOBAL_FNS {
-        out.push(item(f, kind::FUNCTION, "(組み込み)", None, 2));
+        out.push(item(
+            f,
+            kind::FUNCTION,
+            ras_i18n::tr!("(組み込み)", "(built-in)"),
+            None,
+            2,
+        ));
     }
     for k in KEYWORDS
         .iter()
@@ -1664,7 +1751,13 @@ fn formula_item(c: formula::FormulaCompletion) -> Completion {
         doc.push_str("\n\n");
         doc.push_str(&f.description);
     }
-    let mut it = item(&f.name, kind::FUNCTION, "Excel の関数", Some(&doc), 0);
+    let mut it = item(
+        &f.name,
+        kind::FUNCTION,
+        ras_i18n::tr!("Excel の関数", "Excel function"),
+        Some(&doc),
+        0,
+    );
     it.insert = Some(format!("{}(", f.name));
     it.range = Some(Span::new(
         (c.replace.0 as u32).into(),

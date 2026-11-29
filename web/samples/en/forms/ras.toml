@@ -1,0 +1,9 @@
+[project]
+name = "Forms"
+workbook = "Forms.xlsx"
+
+[target]
+codepage = 1252
+
+[build]
+opt-level = 1

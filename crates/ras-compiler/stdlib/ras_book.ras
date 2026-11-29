@@ -10,6 +10,12 @@ import { loose } from "ras_range";
  * - 正規表現: 名前が一致する最初のシート（全角を半角にした名前にも当てる）
  *
  * 例: `ThisWorkbook.sheet(/^\d+年\d+月$/)` → 「2026年4月」のようなシートの最初の 1 つ
+ * @en Returns a worksheet by name or regular expression (`null` if none).
+ *
+ * - String: the sheet with that name. If there is none, names are compared ignoring full-width/half-width, case and whitespace differences, and the sheet is returned if exactly one matches
+ * - Regular expression: the first sheet whose name matches (also tried on the name with full-width characters made half-width)
+ *
+ * Example: `ThisWorkbook.sheet(/^\d{4}-\d{2}$/)` → the first sheet named like "2026-04"
  */
 export function sheet(this: Excel.Workbook, name: any): Excel.Worksheet {
     if (name instanceof VBScript.RegExp) {
@@ -44,6 +50,12 @@ export function sheet(this: Excel.Workbook, name: any): Excel.Worksheet {
  * コピーしたシートを削除してエラーにする。
  *
  * 例: `const next = ThisWorkbook.copySheet(Sheet1, "5月");`
+ * @en Copies the sheet and returns the copy (Excel's "Move or Copy" with "Create a copy").
+ * The copy is placed before `before` or after `after`. When both are omitted, it goes right after the original in the same workbook, or at the end of another workbook.
+ * When `name` is omitted, the copy keeps the name Excel gives it ("Sales (2)"). When the name cannot be set (a sheet with that name exists, for example),
+ * the copy is deleted and an error is raised.
+ *
+ * Example: `const next = ThisWorkbook.copySheet(Sheet1, "May");`
  */
 export function copySheet(
     this: Excel.Workbook,
@@ -78,7 +90,10 @@ export function copySheet(
     return copied;
 }
 
-/** パスの最後の部分（ファイル名）。 */
+/**
+ * パスの最後の部分（ファイル名）。
+ * @en The last part of the path (the file name).
+ */
 function leafName(path: string): string {
     const at = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
     return path.substring(at + 1);
@@ -89,6 +104,10 @@ function leafName(path: string): string {
  * Excel は同じ名前のブックを 2 つ開けないので、名前で決まる。
  *
  * 例: `const book = workbooks.opened("売上.xlsx"); if (book != null) book.close(false);`
+ * @en The open workbook whose file name equals the last part of `path` ("sales.xlsx" for `"C:\\data\\sales.xlsx"`), or `null` if none.
+ * Excel cannot open two workbooks with the same name, so the name identifies it.
+ *
+ * Example: `const book = workbooks.opened("sales.xlsx"); if (book != null) book.close(false);`
  */
 export function opened(this: Excel.Workbooks, path: string): Excel.Workbook {
     const want = leafName(path).toLowerCase();
@@ -104,6 +123,9 @@ export function opened(this: Excel.Workbooks, path: string): Excel.Workbook {
  * `path` のブックを返す。すでに開いていればそのブック（`opened`）、開いていなければ開く（`workbooks.open`。`readOnly`・`updateLinks` はそのとき使う）。
  *
  * 例: `const src = workbooks.ensureOpen(path, readOnly: true);`
+ * @en Returns the workbook at `path`: the open one if it is already open (`opened`), otherwise opens it (`workbooks.open`, using `readOnly` and `updateLinks`).
+ *
+ * Example: `const src = workbooks.ensureOpen(path, readOnly: true);`
  */
 export function ensureOpen(this: Excel.Workbooks, path: string, readOnly: boolean = false, updateLinks: int = 0): Excel.Workbook {
     const b = this.opened(path);
@@ -111,7 +133,7 @@ export function ensureOpen(this: Excel.Workbooks, path: string, readOnly: boolea
         return b;
     }
     if (path == "") {
-        throw new Error("開くブックのパスが空です");
+        throw new Error(__l("開くブックのパスが空です", "The path of the workbook to open is empty"));
     }
     return this.open(path, updateLinks: updateLinks, readOnly: readOnly);
 }

@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { CloseAction, ExecuteCommandRequest, LanguageClient, State } from "vscode-languageclient/node";
 import type { ErrorHandler, LanguageClientOptions, ServerOptions } from "vscode-languageclient/node";
+import { rasEnv, t } from "./l10n";
 import { findServerExecutable } from "./serverPath";
 
 export type ServerState = "stopped" | "starting" | "running";
@@ -17,7 +18,7 @@ const GENERATE_TEST_LENS_COMMAND = "ras.client.generateTest";
 /** Thrown by {@link RasServer.execute} when there is no server to talk to. */
 export class ServerNotRunningError extends Error {
 	constructor() {
-		super("RAS 言語サーバーが起動していません。");
+		super(t("RAS 言語サーバーが起動していません。", "The RAS language server is not running."));
 		this.name = "ServerNotRunningError";
 	}
 }
@@ -119,8 +120,11 @@ export class RasServer implements vscode.Disposable {
 		if (!command) {
 			void this.reportStartFailure(
 				configuredPath === ""
-					? "ras 実行ファイルが PATH に見つかりません。ras をインストールするか、設定 ras.path に実行ファイルのパスを指定してください。"
-					: `設定 ras.path の実行ファイルが見つかりません: ${configuredPath}`,
+					? t(
+							"ras 実行ファイルが PATH に見つかりません。ras をインストールするか、設定 ras.path に実行ファイルのパスを指定してください。",
+							"The ras executable was not found on PATH. Install ras, or set `ras.path` to the path of the executable.",
+						)
+					: t(`設定 ras.path の実行ファイルが見つかりません: ${configuredPath}`, `The executable of the setting ras.path was not found: ${configuredPath}`),
 				false,
 			);
 			return;
@@ -131,6 +135,9 @@ export class RasServer implements vscode.Disposable {
 		const serverOptions: ServerOptions = {
 			command,
 			args: ["lsp", "--stdio", ...extraArgs],
+			// The server also takes the language from the `locale` of `initialize` (vscode-languageclient
+			// sends VS Code's display language); RAS_LANG covers what it prints before that.
+			options: { env: rasEnv() },
 		};
 		let started = false;
 		let defaultErrorHandler: ErrorHandler | undefined;
@@ -177,7 +184,7 @@ export class RasServer implements vscode.Disposable {
 		});
 
 		this.client = client;
-		let failure = "サーバープロセスが起動中に終了しました。";
+		let failure = t("サーバープロセスが起動中に終了しました。", "The server process exited while starting.");
 		try {
 			await client.start();
 		} catch (error) {
@@ -191,7 +198,10 @@ export class RasServer implements vscode.Disposable {
 		}
 		this.client = undefined;
 		this.setState("stopped");
-		void this.reportStartFailure(`RAS 言語サーバーを起動できませんでした（${command}）: ${failure}`, true);
+		void this.reportStartFailure(
+			t(`RAS 言語サーバーを起動できませんでした（${command}）: ${failure}`, `Could not start the RAS language server (${command}): ${failure}`),
+			true,
+		);
 	}
 
 	private async doStop(): Promise<void> {
@@ -217,8 +227,8 @@ export class RasServer implements vscode.Disposable {
 	}
 
 	private async reportStartFailure(message: string, offerOutput: boolean): Promise<void> {
-		const openSettings = "設定を開く";
-		const showOutput = "出力を表示";
+		const openSettings = t("設定を開く", "Open Settings");
+		const showOutput = t("出力を表示", "Show Output");
 		const choice = await vscode.window.showErrorMessage(message, ...(offerOutput ? [openSettings, showOutput] : [openSettings]));
 		if (choice === openSettings) {
 			await vscode.commands.executeCommand("workbench.action.openSettings", "ras.path");

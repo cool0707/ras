@@ -84,7 +84,10 @@ impl<'p> Lowerer<'p> {
             ast::Span::at(s.span.start(), 3.into()),
             false,
             "bulk",
-            format!("セルアクセスを一括転送に変換しません: {why}"),
+            ras_i18n::trf!(
+                "セルアクセスを一括転送に変換しません: {why}",
+                "Cell accesses are not converted to a bulk transfer: {why}"
+            ),
         );
         None
     }
@@ -248,7 +251,7 @@ impl<'p> Lowerer<'p> {
         };
         let outer = match self.for_shape(init, cond.as_ref(), update, body) {
             Some(sh) if ok_shape(&sh) => sh,
-            _ => return self.refuse_bulk(s, "ループが `for (let r = a; r <= b; r++)` の形ではないか、範囲がループ内で変化します"),
+            _ => return self.refuse_bulk(s, ras_i18n::tr!("ループが `for (let r = a; r <= b; r++)` の形ではないか、範囲がループ内で変化します", "the loop is not of the form `for (let r = a; r <= b; r++)`, or its range changes inside the loop")),
         };
         let mut loops = vec![LoopInfo {
             local: outer.local,
@@ -313,15 +316,27 @@ impl<'p> Lowerer<'p> {
             let sheet_name = match (&sheet.peel().kind, info.res.get(&sheet.peel().id)) {
                 (ExprKind::Name(id), Some(Res::Local(l))) if !self.modifies_local(s, *l) => id.text.clone(),
                 (ExprKind::Name(id), Some(Res::Global(v))) if self.prog.vars[*v].declared || self.prog.vars[*v].is_const => id.text.clone(),
-                _ => return self.refuse_bulk(s, "対象シートがループ内で不変と判定できません（`const` 変数かコード名を使ってください）"),
+                _ => return self.refuse_bulk(s, ras_i18n::tr!("対象シートがループ内で不変と判定できません（`const` 変数かコード名を使ってください）", "the sheet cannot be proven unchanged in the loop (use a `const` variable or the code name)")),
             };
             if compound_targets.contains(&e.id) {
-                return self.refuse_bulk(s, "同じセルを読んで書き戻しています（`+=` / `++`）");
+                return self.refuse_bulk(
+                    s,
+                    ras_i18n::tr!(
+                        "同じセルを読んで書き戻しています（`+=` / `++`）",
+                        "the same cell is read and written back (`+=` / `++`)"
+                    ),
+                );
             }
             // Condition 2: indices are `induction variable ± constant` or invariant.
             let (Some(row), Some(col)) = (self.affine(r, &loops, s), self.affine(c, &loops, s))
             else {
-                return self.refuse_bulk(s, "行・列の添字が「誘導変数 ± 定数」の形ではありません");
+                return self.refuse_bulk(
+                    s,
+                    ras_i18n::tr!(
+                        "行・列の添字が「誘導変数 ± 定数」の形ではありません",
+                        "a row or column index is not of the form `induction variable ± constant`"
+                    ),
+                );
             };
             if let ExprKind::Member { object, .. } = &e.kind {
                 cells_calls.insert(object.peel().id);
@@ -367,10 +382,16 @@ impl<'p> Lowerer<'p> {
                 true
             });
             if other_use {
-                return self.refuse_bulk(s, "ループ内で同じシートに対する他の操作があります");
+                return self.refuse_bulk(
+                    s,
+                    ras_i18n::tr!(
+                        "ループ内で同じシートに対する他の操作があります",
+                        "the loop does other things with the same sheet"
+                    ),
+                );
             }
             if unknown_call {
-                return self.refuse_bulk(s, "ループ内にシートへ触れうる関数呼び出しがあります（`@bulk` を付けると無視して変換します）");
+                return self.refuse_bulk(s, ras_i18n::tr!("ループ内にシートへ触れうる関数呼び出しがあります（`@bulk` を付けると無視して変換します）", "the loop calls a function that may touch the sheet (add `@bulk` to convert anyway)"));
             }
         }
         // Condition 6: no reading back of written sheets.
@@ -383,7 +404,13 @@ impl<'p> Lowerer<'p> {
             .iter()
             .any(|a| !a.write && written.contains(a.sheet.as_str()))
         {
-            return self.refuse_bulk(s, "書き込むシートを同じループ内で読み出しています");
+            return self.refuse_bulk(
+                s,
+                ras_i18n::tr!(
+                    "書き込むシートを同じループ内で読み出しています",
+                    "the sheet written to is also read in the same loop"
+                ),
+            );
         }
         let has_write = !written.is_empty();
         if has_write {
@@ -399,14 +426,17 @@ impl<'p> Lowerer<'p> {
             }) {
                 return self.refuse_bulk(
                     s,
-                    "書き込みループに途中脱出（break / continue / return / throw）があります",
+                    ras_i18n::tr!(
+                        "書き込みループに途中脱出（break / continue / return / throw）があります",
+                        "the writing loop can exit early (break / continue / return / throw)"
+                    ),
                 );
             }
             if accesses
                 .iter()
                 .any(|a| a.write && !unconditional.contains(&a.id))
             {
-                return self.refuse_bulk(s, "条件付きの書き込みがあります（矩形内の全セルに無条件で書き込む必要があります）");
+                return self.refuse_bulk(s, ras_i18n::tr!("条件付きの書き込みがあります（矩形内の全セルに無条件で書き込む必要があります）", "a write is conditional (every cell of the rectangle must be written unconditionally)"));
             }
         }
 
@@ -441,7 +471,7 @@ impl<'p> Lowerer<'p> {
                 if idxs.iter().any(|&i| get(&accesses[i]).0 != first_axis) {
                     return self.refuse_bulk(
                         s,
-                        "同じシートへのアクセスで行・列の添字の形が揃っていません",
+                        ras_i18n::tr!("同じシートへのアクセスで行・列の添字の形が揃っていません", "the accesses to the same sheet do not use the same form of row and column indexes"),
                     );
                 }
                 let offs: Vec<i64> = idxs.iter().map(|&i| get(&accesses[i]).1).collect();
@@ -453,11 +483,20 @@ impl<'p> Lowerer<'p> {
                         _ => (kmin..=kmax).all(|k| offs.contains(&k)),
                     };
                     if !covered {
-                        return self.refuse_bulk(s, "書き込みが矩形領域の全セルを覆っていません");
+                        return self.refuse_bulk(
+                            s,
+                            ras_i18n::tr!(
+                                "書き込みが矩形領域の全セルを覆っていません",
+                                "the writes do not cover every cell of the rectangle"
+                            ),
+                        );
                     }
                 }
                 if kmax - kmin > 16_384 {
-                    return self.refuse_bulk(s, "対象範囲が広すぎます");
+                    return self.refuse_bulk(
+                        s,
+                        ras_i18n::tr!("対象範囲が広すぎます", "the range is too large"),
+                    );
                 }
                 axes.push(AxisPlan {
                     axis: first_axis,
@@ -629,6 +668,6 @@ impl<'p> Lowerer<'p> {
         }
         let reads = plan.groups.iter().filter(|g| !g.write).count();
         let writes = plan.groups.len() - reads;
-        self.note(ast::Span::at(s.span.start(), 3.into()), true, "bulk", format!("セルアクセスを Range ⇔ 配列の一括転送に変換しました（読み込み {reads} 件、書き込み {writes} 件）"));
+        self.note(ast::Span::at(s.span.start(), 3.into()), true, "bulk", ras_i18n::trf!("セルアクセスを Range ⇔ 配列の一括転送に変換しました（読み込み {reads} 件、書き込み {writes} 件）", "Converted cell accesses to a bulk Range ⇔ array transfer ({reads} reads, {writes} writes)"));
     }
 }

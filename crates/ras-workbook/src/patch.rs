@@ -522,9 +522,12 @@ fn range_of(o: &Json, key: &str) -> Result<RangeRef> {
     let text = o
         .get(key)
         .and_then(Json::as_str)
-        .ok_or_else(|| format!("`{key}` がありません"))?;
+        .ok_or_else(|| ras_i18n::trf!("`{key}` がありません", "`{key}` is missing"))?;
     RangeRef::parse(&text.replace('$', "")).ok_or_else(|| {
-        format!("範囲 `{text}` を読み取れません（A1:B2、3:5、B:D のように指定してください）")
+        ras_i18n::trf!(
+            "範囲 `{text}` を読み取れません（A1:B2、3:5、B:D のように指定してください）",
+            "Cannot read the range `{text}` (write it like A1:B2, 3:5 or B:D)"
+        )
     })
 }
 
@@ -541,8 +544,9 @@ fn lines_of(o: &Json) -> Result<(RangeRef, bool)> {
         range.is_full_rows()
     };
     if !whole {
-        return Err(format!(
-            "範囲 `{text}` は、行（3:5）か列（B:D）で指定してください"
+        return Err(ras_i18n::trf!(
+            "範囲 `{text}` は、行（3:5）か列（B:D）で指定してください",
+            "The range `{text}` must be rows (3:5) or columns (B:D)"
         ));
     }
     Ok((range, columns))
@@ -553,9 +557,13 @@ fn column_of(o: &Json, key: &str) -> Result<u32> {
     let text = o
         .get(key)
         .and_then(Json::as_str)
-        .ok_or_else(|| format!("`{key}` がありません"))?;
-    gridcraft_core::addr::letters_to_col(&text.trim().to_ascii_uppercase())
-        .ok_or_else(|| format!("列 `{text}` を読み取れません（B のように指定してください）"))
+        .ok_or_else(|| ras_i18n::trf!("`{key}` がありません", "`{key}` is missing"))?;
+    gridcraft_core::addr::letters_to_col(&text.trim().to_ascii_uppercase()).ok_or_else(|| {
+        ras_i18n::trf!(
+            "列 `{text}` を読み取れません（B のように指定してください）",
+            "Cannot read the column `{text}` (write it like B)"
+        )
+    })
 }
 
 /// What a column of the filter shows: `values` (and `blanks`), `criteria` (one or two
@@ -572,16 +580,29 @@ fn criterion_of(o: &Json) -> Result<crate::book::FilterCriterion> {
             let pair = v.as_array().filter(|p| p.len() == 2);
             let (op, value) = pair
                 .map(|p| (text(&p[0]), text(&p[1])))
-                .ok_or("`criteria` は [演算子, 値] の配列です（例: [[\">=\", \"100\"]]）")?;
+                .ok_or(ras_i18n::tr!(
+                    "`criteria` は [演算子, 値] の配列です（例: [[\">=\", \"100\"]]）",
+                    "`criteria` is an array of [operator, value] (e.g. [[\">=\", \"100\"]])"
+                ))?;
             if !["=", "<>", ">", ">=", "<", "<="].contains(&op.as_str()) {
-                return Err(format!("演算子 `{op}` は指定できません（= <> > >= < <=）"));
+                return Err(ras_i18n::trf!(
+                    "演算子 `{op}` は指定できません（= <> > >= < <=）",
+                    "The operator `{op}` is not allowed (= <> > >= < <=)"
+                ));
             }
             Ok((op, value))
         };
-        let a = test(list.first().ok_or("`criteria` が空です")?)?;
+        let a = test(
+            list.first()
+                .ok_or(ras_i18n::tr!("`criteria` が空です", "`criteria` is empty"))?,
+        )?;
         let b = list.get(1).map(test).transpose()?;
         if list.len() > 2 {
-            return Err("`criteria` は 2 つまでです".into());
+            return Err(ras_i18n::tr!(
+                "`criteria` は 2 つまでです",
+                "`criteria` has at most 2 entries"
+            )
+            .into());
         }
         return Ok(C::Custom {
             a,
@@ -595,8 +616,9 @@ fn criterion_of(o: &Json) -> Result<crate::book::FilterCriterion> {
             let count = n
                 .as_u64()
                 .filter(|n| (1..=if percent { 100 } else { 500 }).contains(n))
-                .ok_or(format!(
-                    "`{key}` は 1〜500 の数（`percent` なら 1〜100）です"
+                .ok_or(ras_i18n::trf!(
+                    "`{key}` は 1〜500 の数（`percent` なら 1〜100）です",
+                    "`{key}` is a number from 1 to 500 (1 to 100 with `percent`)"
                 ))?;
             return Ok(C::Top10 {
                 bottom,
@@ -609,7 +631,10 @@ fn criterion_of(o: &Json) -> Result<crate::book::FilterCriterion> {
         values: o
             .get("values")
             .and_then(Json::as_array)
-            .ok_or("`values`・`criteria`・`top`・`bottom` のどれかを指定してください")?
+            .ok_or(ras_i18n::tr!(
+                "`values`・`criteria`・`top`・`bottom` のどれかを指定してください",
+                "Give one of `values`, `criteria`, `top` or `bottom`"
+            ))?
             .iter()
             .map(text)
             .collect(),
@@ -628,7 +653,11 @@ fn place_of(o: &Json) -> Result<Option<Place>> {
     }
     let at = range_of(o, "at")?;
     if !at.is_single() {
-        return Err("`at` はセル 1 つで指定してください（範囲に合わせるときは `range`）".into());
+        return Err(ras_i18n::tr!(
+            "`at` はセル 1 つで指定してください（範囲に合わせるときは `range`）",
+            "`at` must be a single cell (use `range` to fit a range)"
+        )
+        .into());
     }
     let number = |key: &str, min: f64| -> Result<Option<f64>> {
         match o.get(key) {
@@ -638,8 +667,9 @@ fn place_of(o: &Json) -> Result<Option<Place>> {
                 .filter(|x| x.is_finite() && *x >= min && *x <= drawing::MAX_SIZE)
                 .map(Some)
                 .ok_or_else(|| {
-                    format!(
+                    ras_i18n::trf!(
                         "`{key}` は {min} 以上 {} 以下の数（ピクセル）です",
+                        "`{key}` is a number from {min} to {} (pixels)",
                         drawing::MAX_SIZE
                     )
                 }),
@@ -667,8 +697,9 @@ fn reference_of(o: &Json, key: &str) -> Result<Option<String>> {
     };
     let cells = r.rsplit_once('!').map_or(r.as_str(), |(_, c)| c);
     if RangeRef::parse(&cells.replace('$', "")).is_none() || r.contains('"') {
-        return Err(format!(
-            "`{key}` `{r}` はセル参照で指定してください（$B$2、Sheet2!$A$1:$A$5 など）"
+        return Err(ras_i18n::trf!(
+            "`{key}` `{r}` はセル参照で指定してください（$B$2、Sheet2!$A$1:$A$5 など）",
+            "`{key}` `{r}` must be a cell reference ($B$2, Sheet2!$A$1:$A$5, etc.)"
         ));
     }
     Ok(Some(r))
@@ -683,7 +714,12 @@ fn int_of(o: &Json, key: &str) -> Result<Option<i64>> {
             .as_i64()
             .filter(|n| i32::try_from(*n).is_ok())
             .map(Some)
-            .ok_or_else(|| format!("`{key}` は整数で指定してください")),
+            .ok_or_else(|| {
+                ras_i18n::trf!(
+                    "`{key}` は整数で指定してください",
+                    "`{key}` must be an integer"
+                )
+            }),
     }
 }
 
@@ -694,10 +730,11 @@ fn new_font_of(o: &Json) -> Result<Option<NewFont>> {
         None | Some(Json::Null) => return Ok(None),
         Some(Json::Object(m)) => m,
         Some(_) => {
-            return Err(
-                "`font` は {\"name\": \"Yu Gothic UI\", \"size\": 10} のように指定してください"
-                    .into(),
-            );
+            return Err(ras_i18n::tr!(
+                "`font` は {\"name\": \"Yu Gothic UI\", \"size\": 10} のように指定してください",
+                "Write `font` like {\"name\": \"Segoe UI\", \"size\": 10}"
+            )
+            .into());
         }
     };
     let mut font = NewFont {
@@ -713,29 +750,42 @@ fn new_font_of(o: &Json) -> Result<Option<NewFont>> {
                     .map(str::trim)
                     .filter(|n| !n.is_empty() && n.chars().count() <= 31);
                 font.name = n
-                    .ok_or("`font` の `name` はフォントの名前（31 文字まで）で指定してください")?
+                    .ok_or(ras_i18n::tr!(
+                        "`font` の `name` はフォントの名前（31 文字まで）で指定してください",
+                        "`name` of `font` must be a font name (up to 31 characters)"
+                    ))?
                     .to_string();
             }
             "size" => {
                 let x = v
                     .as_f64()
                     .filter(|x| x.is_finite() && (1.0..=409.0).contains(x));
-                font.size = x.ok_or("`font` の `size` は 1〜409（ポイント）で指定してください")?;
+                font.size = x.ok_or(ras_i18n::tr!(
+                    "`font` の `size` は 1〜409（ポイント）で指定してください",
+                    "`size` of `font` must be 1 to 409 (points)"
+                ))?;
             }
             "charset" => {
                 let c = v.as_u64().and_then(|c| u8::try_from(c).ok());
-                font.charset =
-                    Some(c.ok_or("`font` の `charset` は 0〜255 の整数で指定してください")?);
+                font.charset = Some(c.ok_or(ras_i18n::tr!(
+                    "`font` の `charset` は 0〜255 の整数で指定してください",
+                    "`charset` of `font` must be an integer from 0 to 255"
+                ))?);
             }
             _ => {
-                return Err(format!(
-                    "`font` の `{k}` は指定できません（name / size / charset）"
+                return Err(ras_i18n::trf!(
+                    "`font` の `{k}` は指定できません（name / size / charset）",
+                    "`{k}` of `font` is not allowed (name / size / charset)"
                 ));
             }
         }
     }
     if font.name.is_empty() || font.size == 0.0 {
-        return Err("`font` には `name` と `size` を指定してください".into());
+        return Err(ras_i18n::tr!(
+            "`font` には `name` と `size` を指定してください",
+            "`font` needs `name` and `size`"
+        )
+        .into());
     }
     Ok(Some(font))
 }
@@ -749,28 +799,31 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
     };
     let mut out = Vec::new();
     for o in list {
-        let kind = o
-            .get("op")
-            .and_then(Json::as_str)
-            .ok_or("編集の `op` がありません")?;
+        let kind = o.get("op").and_then(Json::as_str).ok_or(ras_i18n::tr!(
+            "編集の `op` がありません",
+            "The edit has no `op`"
+        ))?;
         let text = |key: &str| o.get(key).and_then(Json::as_str).map(str::to_string);
         let sheet = text("sheet")
             .or_else(|| sheet.map(str::to_string))
-            .ok_or("シートが指定されていません（`sheet`）")?;
+            .ok_or(ras_i18n::tr!(
+                "シートが指定されていません（`sheet`）",
+                "No sheet is given (`sheet`)"
+            ))?;
         let from_sheet = text("fromSheet").unwrap_or_else(|| sheet.clone());
         let shift = text("shift").unwrap_or_default();
         out.push(match kind {
             "set" => Op::Set {
                 sheet,
                 range: range_of(o, "range")?,
-                text: text("text").ok_or("`text` がありません")?,
+                text: text("text").ok_or(ras_i18n::tr!("`text` がありません", "`text` is missing"))?,
             },
             "values" => {
                 let at = range_of(o, "at")?.start;
                 let rows = o
                     .get("rows")
                     .and_then(Json::as_array)
-                    .ok_or("`rows` がありません")?
+                    .ok_or(ras_i18n::tr!("`rows` がありません", "`rows` is missing"))?
                     .iter()
                     .map(|row| {
                         row.as_array()
@@ -784,7 +837,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                                     })
                                     .collect()
                             })
-                            .ok_or("`rows` は行の配列の配列です")
+                            .ok_or(ras_i18n::tr!("`rows` は行の配列の配列です", "`rows` is an array of arrays of rows"))
                     })
                     .collect::<std::result::Result<Vec<Vec<String>>, _>>()?;
                 Op::Values { sheet, at, rows }
@@ -804,7 +857,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     match shift.as_str() {
                         "" | "down" | "up" => false,
                         "right" | "left" => true,
-                        other => return Err(format!("`shift` の `{other}` は指定できません")),
+                        other => return Err(ras_i18n::trf!("`shift` の `{other}` は指定できません", "`shift` `{other}` is not allowed")),
                     }
                 };
                 if kind == "insert" {
@@ -842,7 +895,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                         "valuesAndNumberFormats" => PasteWhat::ValuesAndNumberFormats,
                         "formats" => PasteWhat::Formats,
                         "columnWidths" => PasteWhat::ColumnWidths,
-                        other => return Err(format!("`paste` の `{other}` は指定できません（all / allExceptBorders / formulas / formulasAndNumberFormats / values / valuesAndNumberFormats / formats / columnWidths）")),
+                        other => return Err(ras_i18n::trf!("`paste` の `{other}` は指定できません（all / allExceptBorders / formulas / formulasAndNumberFormats / values / valuesAndNumberFormats / formats / columnWidths）", "`paste` `{other}` is not allowed (all / allExceptBorders / formulas / formulasAndNumberFormats / values / valuesAndNumberFormats / formats / columnWidths)")),
                     },
                     op: match text("operation").as_deref().unwrap_or("none") {
                         "none" => PasteOp::None,
@@ -850,7 +903,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                         "subtract" => PasteOp::Subtract,
                         "multiply" => PasteOp::Multiply,
                         "divide" => PasteOp::Divide,
-                        other => return Err(format!("`operation` の `{other}` は指定できません（none / add / subtract / multiply / divide）")),
+                        other => return Err(ras_i18n::trf!("`operation` の `{other}` は指定できません（none / add / subtract / multiply / divide）", "`operation` `{other}` is not allowed (none / add / subtract / multiply / divide)")),
                     },
                     skip_blanks: o.get("skipBlanks").and_then(Json::as_bool).unwrap_or(false),
                     transpose: o.get("transpose").and_then(Json::as_bool).unwrap_or(false),
@@ -868,7 +921,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 right: match text("dir").as_deref() {
                     None | Some("down") => false,
                     Some("right") => true,
-                    Some(other) => return Err(format!("`dir` の `{other}` は指定できません")),
+                    Some(other) => return Err(ras_i18n::trf!("`dir` の `{other}` は指定できません", "`dir` `{other}` is not allowed")),
                 },
             },
             "format" => Op::Format {
@@ -877,7 +930,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 set: o
                     .get("set")
                     .and_then(Json::as_object)
-                    .ok_or("`set` がありません")?
+                    .ok_or(ras_i18n::tr!("`set` がありません", "`set` is missing"))?
                     .iter()
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect(),
@@ -896,7 +949,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                         .get("px")
                         .and_then(Json::as_f64)
                         .filter(|px| (0.0..=4000.0).contains(px))
-                        .ok_or("`px` がありません")?,
+                        .ok_or(ras_i18n::tr!("`px` がありません", "`px` is missing"))?,
                 }
             }
             "fit" => Op::Fit {
@@ -904,16 +957,16 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 rows: o
                     .get("rows")
                     .and_then(Json::as_array)
-                    .ok_or("`rows` がありません")?
+                    .ok_or(ras_i18n::tr!("`rows` がありません", "`rows` is missing"))?
                     .iter()
                     .map(|x| match x.as_array().map(Vec::as_slice) {
                         Some([r, px]) => match (r.as_u64(), px.as_f64()) {
                             (Some(r), Some(px)) if r < MAX_ROWS as u64 && (1.0..=545.0).contains(&px) => {
                                 Ok((r as u32, px))
                             }
-                            _ => Err("`rows` は [行（0 から）, ピクセル] の配列で指定してください".to_string()),
+                            _ => Err(ras_i18n::tr!("`rows` は [行（0 から）, ピクセル] の配列で指定してください", "`rows` must be an array of [row (from 0), pixels]").to_string()),
                         },
-                        _ => Err("`rows` は [行（0 から）, ピクセル] の配列で指定してください".to_string()),
+                        _ => Err(ras_i18n::tr!("`rows` は [行（0 から）, ピクセル] の配列で指定してください", "`rows` must be an array of [row (from 0), pixels]").to_string()),
                     })
                     .collect::<Result<_>>()?,
             },
@@ -939,7 +992,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     // `keys`: [{ "by": "B", "desc": true }, ...] (Excel takes 64 at most).
                     Some(list) => {
                         if list.is_empty() || list.len() > 64 {
-                            return Err("`keys` には 1〜64 個の列を指定してください".into());
+                            return Err(ras_i18n::tr!("`keys` には 1〜64 個の列を指定してください", "`keys` must have 1 to 64 columns").into());
                         }
                         list.iter()
                             .map(|k| {
@@ -986,7 +1039,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                         .split('.')
                         .all(|p| !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || c == '_'));
                 if !fine {
-                    return Err(format!("マクロの名前 `{name}` は指定できません（Module1.macro1 のように指定してください）"));
+                    return Err(ras_i18n::trf!("マクロの名前 `{name}` は指定できません（Module1.macro1 のように指定してください）", "The macro name `{name}` is not allowed (write it like Module1.macro1)"));
                 }
                 let object = text("object").unwrap_or_default();
                 let shape = o
@@ -994,7 +1047,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     .and_then(Json::as_u64)
                     .and_then(|n| u32::try_from(n).ok());
                 if object.is_empty() && shape.is_none() {
-                    return Err("`object`（オブジェクトの名前）か `shape` がありません".into());
+                    return Err(ras_i18n::tr!("`object`（オブジェクトの名前）か `shape` がありません", "`object` (the name of the object) or `shape` is missing").into());
                 }
                 Op::Macro {
                     sheet,
@@ -1010,7 +1063,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 } else {
                     let at = range_of(o, "at")?;
                     if !at.is_single() {
-                        return Err("`at` はセル 1 つで指定してください（B2 なら 1 行目と A 列を固定します）".into());
+                        return Err(ras_i18n::tr!("`at` はセル 1 つで指定してください（B2 なら 1 行目と A 列を固定します）", "`at` must be a single cell (B2 freezes row 1 and column A)").into());
                     }
                     Some(at.start)
                 },
@@ -1024,10 +1077,10 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     let (target, location) = match (text("url"), text("to")) {
                         (Some(url), None) if !url.trim().is_empty() => (url.trim().to_string(), false),
                         (None, Some(to)) if !to.trim().is_empty() => (to.trim().trim_start_matches('#').to_string(), true),
-                        _ => return Err("リンク先を `url`（Web ページ・ファイル）か `to`（ブック内の場所: Sheet2!A1、名前）のどちらか一方で指定してください".into()),
+                        _ => return Err(ras_i18n::tr!("リンク先を `url`（Web ページ・ファイル）か `to`（ブック内の場所: Sheet2!A1、名前）のどちらか一方で指定してください", "Give the link target either as `url` (a web page or file) or as `to` (a place in the workbook: Sheet2!A1, a name), not both").into()),
                     };
                     if target.chars().count() > 2079 {
-                        return Err("リンク先が長すぎます（2079 文字まで）".into());
+                        return Err(ras_i18n::tr!("リンク先が長すぎます（2079 文字まで）", "The link target is too long (at most 2079 characters)").into());
                     }
                     Some(Link {
                         target,
@@ -1040,7 +1093,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
             "note" => {
                 let at = range_of(o, "at")?;
                 if !at.is_single() {
-                    return Err("`at` はセル 1 つで指定してください".into());
+                    return Err(ras_i18n::tr!("`at` はセル 1 つで指定してください", "`at` must be a single cell").into());
                 }
                 Op::Note {
                     sheet,
@@ -1048,7 +1101,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     text: if o.get("off").and_then(Json::as_bool).unwrap_or(false) {
                         None
                     } else {
-                        Some(text("text").ok_or("`text` がありません（メモを削除するときは `off`）")?)
+                        Some(text("text").ok_or(ras_i18n::tr!("`text` がありません（メモを削除するときは `off`）", "`text` is missing (use `off` to delete the note)"))?)
                     },
                     author: text("author").unwrap_or_default(),
                 }
@@ -1063,13 +1116,13 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 let kind = text("shape").unwrap_or_else(|| "rect".to_string());
                 if !drawing::SHAPES.iter().any(|(k, _)| *k == kind) {
                     let all: Vec<&str> = drawing::SHAPES.iter().map(|(k, _)| *k).collect();
-                    return Err(format!("図形 `{kind}` はありません（{}）", all.join(" / ")));
+                    return Err(ras_i18n::trf!("図形 `{kind}` はありません（{}）", "There is no shape `{kind}` ({})", all.join(" / ")));
                 }
                 let flag = |key: &str| o.get(key).and_then(Json::as_bool).unwrap_or(false);
                 Op::Shape {
                     sheet,
                     kind,
-                    place: place_of(o)?.ok_or("図形の位置 `at`（セル）か `range` がありません")?,
+                    place: place_of(o)?.ok_or(ras_i18n::tr!("図形の位置 `at`（セル）か `range` がありません", "The position of the shape, `at` (a cell) or `range`, is missing"))?,
                     text: text("text").unwrap_or_default(),
                     flip: (flag("flipH"), flag("flipV")),
                 }
@@ -1078,14 +1131,14 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 let data = match (text("data"), text("file")) {
                     (Some(data), None) => drawing::base64_decode(&data)?,
                     (None, Some(file)) => std::fs::read(&file).map_err(|e| format!("{file}: {e}"))?,
-                    _ => return Err("画像を `data`（base64）か `file`（ファイルのパス）のどちらか一方で指定してください".into()),
+                    _ => return Err(ras_i18n::tr!("画像を `data`（base64）か `file`（ファイルのパス）のどちらか一方で指定してください", "Give the picture either as `data` (base64) or as `file` (a file path), not both").into()),
                 };
                 if data.len() > 64 << 20 {
-                    return Err("画像が大きすぎます（64 MB まで）".into());
+                    return Err(ras_i18n::tr!("画像が大きすぎます（64 MB まで）", "The picture is too large (at most 64 MB)").into());
                 }
                 Op::Picture {
                     sheet,
-                    place: place_of(o)?.ok_or("画像の位置 `at`（セル）か `range` がありません")?,
+                    place: place_of(o)?.ok_or(ras_i18n::tr!("画像の位置 `at`（セル）か `range` がありません", "The position of the picture, `at` (a cell) or `range`, is missing"))?,
                     data,
                 }
             }
@@ -1093,7 +1146,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 let shape = o.get("shape").and_then(Json::as_u64).and_then(|n| u32::try_from(n).ok());
                 let name = text("name").filter(|n| !n.is_empty()).unwrap_or_default();
                 if name.is_empty() && shape.is_none() {
-                    return Err("`name`（図形・画像・コントロールの名前）か `shape`（コントロールのシェイプ番号）がありません".into());
+                    return Err(ras_i18n::tr!("`name`（図形・画像・コントロールの名前）か `shape`（コントロールのシェイプ番号）がありません", "`name` (the name of a shape, picture or control) or `shape` (the shape number of a control) is missing").into());
                 }
                 // A color "#RRGGBB", or null for none.
                 let color = |key: &str| -> Result<Option<Option<String>>> {
@@ -1103,7 +1156,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                         Some(v) => {
                             let c = v.as_str().unwrap_or("").trim().trim_start_matches('#');
                             if c.len() != 6 || !c.bytes().all(|b| b.is_ascii_hexdigit()) {
-                                return Err(format!("`{key}` は \"#RRGGBB\" か null（なし）で指定してください"));
+                                return Err(ras_i18n::trf!("`{key}` は \"#RRGGBB\" か null（なし）で指定してください", "`{key}` must be \"#RRGGBB\" or null (none)"));
                             }
                             Ok(Some(Some(c.to_ascii_uppercase())))
                         }
@@ -1116,12 +1169,12 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                             .as_f64()
                             .filter(|x| x.is_finite() && x.abs() <= max)
                             .map(Some)
-                            .ok_or_else(|| format!("`{key}` は数で指定してください")),
+                            .ok_or_else(|| ras_i18n::trf!("`{key}` は数で指定してください", "`{key}` must be a number")),
                     }
                 };
                 let line_width = number("lineWidth", 1584.0)?;
                 if line_width.is_some_and(|w| w < 0.0) {
-                    return Err("`lineWidth` は 0〜1584（ポイント）で指定してください".into());
+                    return Err(ras_i18n::tr!("`lineWidth` は 0〜1584（ポイント）で指定してください", "`lineWidth` must be 0 to 1584 (points)").into());
                 }
                 let adjust = match o.get("adjust") {
                     None | Some(Json::Null) => None,
@@ -1129,17 +1182,17 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                         let mut list = Vec::new();
                         for (k, v) in m {
                             if !(k.len() <= 32 && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
-                                return Err(format!("`adjust` の `{k}` は調整値の名前（adj、adj1 など）ではありません"));
+                                return Err(ras_i18n::trf!("`adjust` の `{k}` は調整値の名前（adj、adj1 など）ではありません", "`{k}` of `adjust` is not the name of an adjustment value (adj, adj1, etc.)"));
                             }
                             let v = v
                                 .as_f64()
                                 .filter(|x| x.is_finite() && x.abs() <= 2_147_483_647.0)
-                                .ok_or_else(|| format!("`adjust` の `{k}` は数で指定してください"))?;
+                                .ok_or_else(|| ras_i18n::trf!("`adjust` の `{k}` は数で指定してください", "`{k}` of `adjust` must be a number"))?;
                             list.push((k.clone(), v.round() as i64));
                         }
                         Some(list)
                     }
-                    Some(_) => return Err("`adjust` は調整値の名前と値（{\"adj\": 25000} など）で指定してください".into()),
+                    Some(_) => return Err(ras_i18n::tr!("`adjust` は調整値の名前と値（{\"adj\": 25000} など）で指定してください", "`adjust` takes names of adjustment values and their values ({\"adj\": 25000}, etc.)").into()),
                 };
                 let order = match text("order").as_deref() {
                     None => None,
@@ -1147,12 +1200,12 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     Some("forward") => Some(Order::Forward),
                     Some("backward") => Some(Order::Backward),
                     Some("back") => Some(Order::Back),
-                    Some(other) => return Err(format!("`order` `{other}` は指定できません（front / forward / backward / back）")),
+                    Some(other) => return Err(ras_i18n::trf!("`order` `{other}` は指定できません（front / forward / backward / back）", "`order` `{other}` is not allowed (front / forward / backward / back)")),
                 };
                 let text_anchor = match text("textAnchor").as_deref() {
                     None => None,
                     Some(a @ ("t" | "ctr" | "b")) => Some(a.to_string()),
-                    Some(other) => return Err(format!("`textAnchor` `{other}` は指定できません（t / ctr / b）")),
+                    Some(other) => return Err(ras_i18n::trf!("`textAnchor` `{other}` は指定できません（t / ctr / b）", "`textAnchor` `{other}` is not allowed (t / ctr / b)")),
                 };
                 let inset = match o.get("inset") {
                     None | Some(Json::Null) => None,
@@ -1162,16 +1215,16 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                             let i = ["left", "top", "right", "bottom"]
                                 .iter()
                                 .position(|x| x == k)
-                                .ok_or_else(|| format!("`inset` の `{k}` は指定できません（left / top / right / bottom）"))?;
+                                .ok_or_else(|| ras_i18n::trf!("`inset` の `{k}` は指定できません（left / top / right / bottom）", "`{k}` of `inset` is not allowed (left / top / right / bottom)"))?;
                             four[i] = Some(
                                 v.as_f64()
                                     .filter(|x| x.is_finite() && (0.0..=1584.0).contains(x))
-                                    .ok_or_else(|| format!("`inset` の `{k}` は 0〜1584（ポイント）で指定してください"))?,
+                                    .ok_or_else(|| ras_i18n::trf!("`inset` の `{k}` は 0〜1584（ポイント）で指定してください", "`{k}` of `inset` must be 0 to 1584 (points)"))?,
                             );
                         }
                         four.iter().any(Option::is_some).then_some(four)
                     }
-                    Some(_) => return Err("`inset` は {\"left\": 7.2, \"top\": 3.6} のように指定してください（ポイント）".into()),
+                    Some(_) => return Err(ras_i18n::tr!("`inset` は {\"left\": 7.2, \"top\": 3.6} のように指定してください（ポイント）", "Write `inset` like {\"left\": 7.2, \"top\": 3.6} (points)").into()),
                 };
                 // An effect: null for none, or its values (each kind those it has).
                 let effect = |key: &str, keys: &[&str]| -> Result<Option<Option<Effect>>> {
@@ -1179,17 +1232,17 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                         None => return Ok(None),
                         Some(Json::Null) => return Ok(Some(None)),
                         Some(Json::Object(m)) => m,
-                        Some(_) => return Err(format!("`{key}` は null（なし）か {{{}}} のうち変えるもので指定してください", keys.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(", "))),
+                        Some(_) => return Err(ras_i18n::trf!("`{key}` は null（なし）か {{{}}} のうち変えるもので指定してください", "`{key}` must be null (none) or the ones of {{{}}} to change", keys.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(", "))),
                     };
                     let mut e = Effect::default();
                     for (k, v) in m {
                         if !keys.contains(&k.as_str()) {
-                            return Err(format!("`{key}` の `{k}` は指定できません（{}）", keys.join(" / ")));
+                            return Err(ras_i18n::trf!("`{key}` の `{k}` は指定できません（{}）", "`{k}` of `{key}` is not allowed ({})", keys.join(" / ")));
                         }
                         if k == "color" {
                             let c = v.as_str().unwrap_or("").trim().trim_start_matches('#');
                             if c.len() != 6 || !c.bytes().all(|b| b.is_ascii_hexdigit()) {
-                                return Err(format!("`{key}` の `color` は \"#RRGGBB\" で指定してください"));
+                                return Err(ras_i18n::trf!("`{key}` の `color` は \"#RRGGBB\" で指定してください", "`color` of `{key}` must be \"#RRGGBB\""));
                             }
                             e.color = Some(c.to_ascii_uppercase());
                             continue;
@@ -1197,15 +1250,15 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                         let (max, unit) = match k.as_str() {
                             "transparency" => (100.0, "%"),
                             "size" if key == "reflection" => (100.0, "%"),
-                            "size" => (150.0, "ポイント"),
+                            "size" => (150.0, ras_i18n::tr!("ポイント", "points")),
                             "angle" => (360.0, "°"),
-                            "blur" | "distance" => (200.0, "ポイント"),
+                            "blur" | "distance" => (200.0, ras_i18n::tr!("ポイント", "points")),
                             _ => unreachable!(),
                         };
                         let x = v
                             .as_f64()
                             .filter(|x| x.is_finite() && (0.0..=max).contains(x))
-                            .ok_or_else(|| format!("`{key}` の `{k}` は 0〜{max}（{unit}）で指定してください"))?;
+                            .ok_or_else(|| ras_i18n::trf!("`{key}` の `{k}` は 0〜{max}（{unit}）で指定してください", "`{k}` of `{key}` must be 0 to {max} ({unit})"))?;
                         *match k.as_str() {
                             "transparency" => &mut e.transparency,
                             "size" => &mut e.size,
@@ -1219,13 +1272,13 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 let placement = match text("placement").as_deref() {
                     None => None,
                     Some(p @ ("twoCell" | "oneCell" | "absolute")) => Some(p.to_string()),
-                    Some(other) => return Err(format!("`placement` `{other}` は指定できません（twoCell / oneCell / absolute）")),
+                    Some(other) => return Err(ras_i18n::trf!("`placement` `{other}` は指定できません（twoCell / oneCell / absolute）", "`placement` `{other}` is not allowed (twoCell / oneCell / absolute)")),
                 };
                 // An ActiveX control's font and properties.
                 let font = match o.get("font") {
                     None | Some(Json::Null) => None,
                     Some(Json::Object(m)) => Some(m),
-                    Some(_) => return Err("`font` は {\"name\": \"游ゴシック\", \"size\": 11, \"bold\": true} のように指定してください".into()),
+                    Some(_) => return Err(ras_i18n::tr!("`font` は {\"name\": \"游ゴシック\", \"size\": 11, \"bold\": true} のように指定してください", "Write `font` like {\"name\": \"Calibri\", \"size\": 11, \"bold\": true}").into()),
                 };
                 let mut format = ControlFormat::default();
                 if let Some(m) = font {
@@ -1233,14 +1286,14 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                         match k.as_str() {
                             "name" => {
                                 let n = v.as_str().map(str::trim).filter(|n| !n.is_empty() && n.chars().count() <= 31);
-                                format.font_name = Some(n.ok_or("`font` の `name` はフォントの名前（31 文字まで）で指定してください")?.to_string());
+                                format.font_name = Some(n.ok_or(ras_i18n::tr!("`font` の `name` はフォントの名前（31 文字まで）で指定してください", "`name` of `font` must be a font name (up to 31 characters)"))?.to_string());
                             }
                             "size" => {
                                 let x = v.as_f64().filter(|x| x.is_finite() && (1.0..=409.0).contains(x));
-                                format.font_size = Some(x.ok_or("`font` の `size` は 1〜409（ポイント）で指定してください")?);
+                                format.font_size = Some(x.ok_or(ras_i18n::tr!("`font` の `size` は 1〜409（ポイント）で指定してください", "`size` of `font` must be 1 to 409 (points)"))?);
                             }
                             "bold" | "italic" | "underline" | "strike" => {
-                                let on = v.as_bool().ok_or_else(|| format!("`font` の `{k}` は true か false で指定してください"))?;
+                                let on = v.as_bool().ok_or_else(|| ras_i18n::trf!("`font` の `{k}` は true か false で指定してください", "`{k}` of `font` must be true or false"))?;
                                 *match k.as_str() {
                                     "bold" => &mut format.bold,
                                     "italic" => &mut format.italic,
@@ -1248,7 +1301,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                                     _ => &mut format.strike,
                                 } = Some(on);
                             }
-                            _ => return Err(format!("`font` の `{k}` は指定できません（name / size / bold / italic / underline / strike）")),
+                            _ => return Err(ras_i18n::trf!("`font` の `{k}` は指定できません（name / size / bold / italic / underline / strike）", "`{k}` of `font` is not allowed (name / size / bold / italic / underline / strike)")),
                         }
                     }
                 }
@@ -1258,7 +1311,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     None => None,
                     Some("opaque") => Some(true),
                     Some("transparent") => Some(false),
-                    Some(other) => return Err(format!("`backStyle` `{other}` は指定できません（opaque / transparent）")),
+                    Some(other) => return Err(ras_i18n::trf!("`backStyle` `{other}` は指定できません（opaque / transparent）", "`backStyle` `{other}` is not allowed (opaque / transparent)")),
                 };
                 format.enabled = o.get("enabled").and_then(Json::as_bool);
                 format.word_wrap = o.get("wordWrap").and_then(Json::as_bool);
@@ -1267,7 +1320,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     shape,
                     alt_text: match o.get("altText") {
                         None => None,
-                        Some(v) => Some(v.as_str().map(str::to_string).ok_or("`altText` は文字列で指定してください")?),
+                        Some(v) => Some(v.as_str().map(str::to_string).ok_or(ras_i18n::tr!("`altText` は文字列で指定してください", "`altText` must be a string"))?),
                     },
                     control_format: (format != ControlFormat::default()).then_some(format),
                     placement,
@@ -1281,12 +1334,12 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     text_align: match text("textAlign").as_deref() {
                         None => None,
                         Some(a @ ("left" | "center" | "right" | "justify" | "distributed")) => Some(a.to_string()),
-                        Some(other) => return Err(format!("`textAlign` `{other}` は指定できません（left / center / right / justify / distributed）")),
+                        Some(other) => return Err(ras_i18n::trf!("`textAlign` `{other}` は指定できません（left / center / right / justify / distributed）", "`textAlign` `{other}` is not allowed (left / center / right / justify / distributed)")),
                     },
                     text_valign: match text("textVAlign").as_deref() {
                         None => None,
                         Some(a @ ("top" | "center" | "bottom" | "justify" | "distributed")) => Some(a.to_string()),
-                        Some(other) => return Err(format!("`textVAlign` `{other}` は指定できません（top / center / bottom / justify / distributed）")),
+                        Some(other) => return Err(ras_i18n::trf!("`textVAlign` `{other}` は指定できません（top / center / bottom / justify / distributed）", "`textVAlign` `{other}` is not allowed (top / center / bottom / justify / distributed)")),
                     },
                     inset_auto: o.get("insetAuto").and_then(Json::as_bool),
                     text_wrap: o.get("textWrap").and_then(Json::as_bool),
@@ -1322,7 +1375,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     page: int_of(o, "page")?,
                 };
                 if change == (ObjectChange { shape, ..Default::default() }) {
-                    return Err("`at`・`range`（移動・サイズの変更）、`text`、`textAnchor`・`textWrap`・`inset`、`textAlign`・`textVAlign`・`insetAuto`、`fill`、`line`、`lineWidth`、`shadow`・`glow`・`reflection`、`placement`・`print`・`locked`・`lockText`、`altText`、`rotation`、`flipH`・`flipV`、`adjust`、`order`、`delete`、コントロールの `link`・`items`・`checked`・`selected`・`value`・`min`・`max`・`step`・`page`、ActiveX コントロールの `font`・`foreColor`・`backColor`・`backStyle`・`enabled`・`wordWrap`・`autoSize` のどれかを指定してください".into());
+                    return Err(ras_i18n::tr!("`at`・`range`（移動・サイズの変更）、`text`、`textAnchor`・`textWrap`・`inset`、`textAlign`・`textVAlign`・`insetAuto`、`fill`、`line`、`lineWidth`、`shadow`・`glow`・`reflection`、`placement`・`print`・`locked`・`lockText`、`altText`、`rotation`、`flipH`・`flipV`、`adjust`、`order`、`delete`、コントロールの `link`・`items`・`checked`・`selected`・`value`・`min`・`max`・`step`・`page`、ActiveX コントロールの `font`・`foreColor`・`backColor`・`backStyle`・`enabled`・`wordWrap`・`autoSize` のどれかを指定してください", "Give one of `at`, `range` (move, resize), `text`, `textAnchor`, `textWrap`, `inset`, `textAlign`, `textVAlign`, `insetAuto`, `fill`, `line`, `lineWidth`, `shadow`, `glow`, `reflection`, `placement`, `print`, `locked`, `lockText`, `altText`, `rotation`, `flipH`, `flipV`, `adjust`, `order`, `delete`, a control\'s `link`, `items`, `checked`, `selected`, `value`, `min`, `max`, `step`, `page`, or an ActiveX control\'s `font`, `foreColor`, `backColor`, `backStyle`, `enabled`, `wordWrap`, `autoSize`").into());
                 }
                 Op::Object { sheet, name, change: Box::new(change) }
             }
@@ -1330,25 +1383,25 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 let kind = text("control").unwrap_or_else(|| "button".to_string());
                 if !controls::KINDS.iter().any(|k| k.key == kind) {
                     let all: Vec<&str> = controls::KINDS.iter().map(|k| k.key).collect();
-                    return Err(format!("コントロール `{kind}` はありません（{}）", all.join(" / ")));
+                    return Err(ras_i18n::trf!("コントロール `{kind}` はありません（{}）", "There is no control `{kind}` ({})", all.join(" / ")));
                 }
                 let macro_name = text("macro").filter(|m| !m.is_empty());
                 if let Some(m) = &macro_name
                     && !m.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || c == '_'))
                 {
-                    return Err(format!("マクロの名前 `{m}` は指定できません（Module1.macro1 のように指定してください）"));
+                    return Err(ras_i18n::trf!("マクロの名前 `{m}` は指定できません（Module1.macro1 のように指定してください）", "The macro name `{m}` is not allowed (write it like Module1.macro1)"));
                 }
                 let reference = |key: &str| reference_of(o, key);
                 let int = |key: &str| -> Result<Option<i64>> {
                     let n = int_of(o, key)?;
                     if n.is_some_and(|n| !(0..=30000).contains(&n)) {
-                        return Err(format!("`{key}` は 0〜30000 の整数で指定してください"));
+                        return Err(ras_i18n::trf!("`{key}` は 0〜30000 の整数で指定してください", "`{key}` must be an integer from 0 to 30000"));
                     }
                     Ok(n)
                 };
                 let control = FormControl {
                     kind,
-                    place: place_of(o)?.ok_or("コントロールの位置 `at`（セル）か `range` がありません")?,
+                    place: place_of(o)?.ok_or(ras_i18n::tr!("コントロールの位置 `at`（セル）か `range` がありません", "The position of the control, `at` (a cell) or `range`, is missing"))?,
                     text: text("text"),
                     macro_name,
                     link: reference("link")?,
@@ -1365,7 +1418,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 if let (Some(a), Some(b)) = (control.min, control.max)
                     && a > b
                 {
-                    return Err("`min` は `max` 以下にしてください".into());
+                    return Err(ras_i18n::tr!("`min` は `max` 以下にしてください", "`min` must not be greater than `max`").into());
                 }
                 Op::Control { sheet, control }
             }
@@ -1373,7 +1426,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 let control = text("control").unwrap_or_else(|| "commandButton".to_string());
                 if !controls::ACTIVEX_KINDS.iter().any(|k| k.key == control) {
                     let all: Vec<&str> = controls::ACTIVEX_KINDS.iter().map(|k| k.key).collect();
-                    return Err(format!("ActiveX コントロール `{control}` はありません（{}）", all.join(" / ")));
+                    return Err(ras_i18n::trf!("ActiveX コントロール `{control}` はありません（{}）", "There is no ActiveX control `{control}` ({})", all.join(" / ")));
                 }
                 // A name VBA can refer to (`Sheet1.CommandButton1`).
                 let name = text("name").filter(|n| !n.is_empty());
@@ -1382,16 +1435,16 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                         || !n.starts_with(char::is_alphabetic)
                         || !n.chars().all(|c| c.is_alphanumeric() || c == '_'))
                 {
-                    return Err(format!("名前 `{n}` は指定できません（文字で始まり、文字・数字・_ だけの 40 文字までの名前にしてください）"));
+                    return Err(ras_i18n::trf!("名前 `{n}` は指定できません（文字で始まり、文字・数字・_ だけの 40 文字までの名前にしてください）", "The name `{n}` is not allowed (it must start with a letter and have only letters, digits and _, up to 40 characters)"));
                 }
                 let text = text("text");
                 if text.is_some() && !controls::activex_text(&control) {
-                    return Err(format!("ActiveX コントロール `{control}` には文字を指定できません"));
+                    return Err(ras_i18n::trf!("ActiveX コントロール `{control}` には文字を指定できません", "The ActiveX control `{control}` cannot have text"));
                 }
                 Op::ActiveX {
                     sheet,
                     control,
-                    place: place_of(o)?.ok_or("コントロールの位置 `at`（セル）か `range` がありません")?,
+                    place: place_of(o)?.ok_or(ras_i18n::tr!("コントロールの位置 `at`（セル）か `range` がありません", "The position of the control, `at` (a cell) or `range`, is missing"))?,
                     name,
                     text,
                     font: new_font_of(o)?,
@@ -1402,7 +1455,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 let given = |key: &str| text(key).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
                 let edit = match text("action").unwrap_or_default().as_str() {
                     "add" => ras_ovba::SheetEdit::Add {
-                        name: given("name").ok_or("新しいシートの名前 `name` がありません")?,
+                        name: given("name").ok_or(ras_i18n::tr!("新しいシートの名前 `name` がありません", "The name of the new sheet, `name`, is missing"))?,
                         code_name: given("codeName"),
                         place: ras_ovba::Place::After(sheet.clone()),
                     },
@@ -1423,7 +1476,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                         name: given("name"),
                         code_name: given("codeName"),
                     },
-                    other => return Err(format!("シートの操作 `{other}` はありません（add / copy / remove / rename）")),
+                    other => return Err(ras_i18n::trf!("シートの操作 `{other}` はありません（add / copy / remove / rename）", "There is no sheet operation `{other}` (add / copy / remove / rename)")),
                 };
                 Op::Sheet { edit }
             }
@@ -1433,7 +1486,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
             },
             "sheetVisible" => Op::SheetVisible {
                 sheet,
-                visible: o.get("visible").and_then(Json::as_bool).ok_or("`visible` がありません")?,
+                visible: o.get("visible").and_then(Json::as_bool).ok_or(ras_i18n::tr!("`visible` がありません", "`visible` is missing"))?,
             },
             "moveSheet" => Op::MoveSheet {
                 sheet,
@@ -1450,9 +1503,9 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                                 None | Some(Json::Null) => vec!["selectLockedCells".into(), "selectUnlockedCells".into()],
                                 Some(Json::Array(list)) => list
                                     .iter()
-                                    .map(|a| a.as_str().map(str::to_string).ok_or("`allow` は文字列の配列で指定してください"))
+                                    .map(|a| a.as_str().map(str::to_string).ok_or(ras_i18n::tr!("`allow` は文字列の配列で指定してください", "`allow` must be an array of strings")))
                                     .collect::<std::result::Result<_, _>>()?,
-                                Some(_) => return Err("`allow` は文字列の配列で指定してください".into()),
+                                Some(_) => return Err(ras_i18n::tr!("`allow` は文字列の配列で指定してください", "`allow` must be an array of strings").into()),
                             },
                         }
                     } else {
@@ -1466,7 +1519,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     .get("width")
                     .and_then(Json::as_f64)
                     .filter(|w| (0.0..=255.0).contains(w))
-                    .ok_or("`width`（0 から 255 の文字数）がありません")?,
+                    .ok_or(ras_i18n::tr!("`width`（0 から 255 の文字数）がありません", "`width` (0 to 255 characters) is missing"))?,
             },
             "conditional" => {
                 let ranges = match o.get("range").and_then(Json::as_str) {
@@ -1474,11 +1527,11 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     None if o.get("clear").and_then(Json::as_bool).unwrap_or(false) => {
                         vec![RangeRef::new(CellRef::new(0, 0), CellRef::new(MAX_ROWS - 1, MAX_COLS - 1))]
                     }
-                    None => return Err("`range` がありません".into()),
+                    None => return Err(ras_i18n::tr!("`range` がありません", "`range` is missing").into()),
                     Some(text) => areas_of(text)?,
                 };
                 if ranges.is_empty() {
-                    return Err("`range` がありません".into());
+                    return Err(ras_i18n::tr!("`range` がありません", "`range` is missing").into());
                 }
                 Op::Conditional {
                     sheet,
@@ -1492,7 +1545,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
             }
             "name" => {
                 let scope_of = |v: Option<&Json>| v.and_then(Json::as_str).filter(|s| !s.is_empty()).map(str::to_string);
-                let name = text("name").ok_or("`name`（名前）がありません")?;
+                let name = text("name").ok_or(ras_i18n::tr!("`name`（名前）がありません", "`name` (the name) is missing"))?;
                 Op::Name {
                     change: if o.get("delete").and_then(Json::as_bool).unwrap_or(false) {
                         NameChange::Delete { name, scope: scope_of(o.get("scope")) }
@@ -1500,7 +1553,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                         let old = match o.get("old") {
                             None | Some(Json::Null) => None,
                             Some(old) => Some((
-                                old.get("name").and_then(Json::as_str).ok_or("`old.name` がありません")?.to_string(),
+                                old.get("name").and_then(Json::as_str).ok_or(ras_i18n::tr!("`old.name` がありません", "`old.name` is missing"))?.to_string(),
                                 scope_of(old.get("scope")),
                             )),
                         };
@@ -1509,7 +1562,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                             new: NameDef {
                                 name,
                                 scope: scope_of(o.get("scope")),
-                                refers: text("ref").ok_or("`ref`（参照範囲）がありません")?,
+                                refers: text("ref").ok_or(ras_i18n::tr!("`ref`（参照範囲）がありません", "`ref` (the range it refers to) is missing"))?,
                                 comment: text("comment").unwrap_or_default(),
                             },
                         }
@@ -1521,7 +1574,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 rules: o
                     .get("rules")
                     .and_then(Json::as_array)
-                    .ok_or("`rules`（ルールの配列）がありません")?
+                    .ok_or(ras_i18n::tr!("`rules`（ルールの配列）がありません", "`rules` (an array of rules) is missing"))?
                     .iter()
                     .map(|r| {
                         Ok(Managed {
@@ -1539,11 +1592,11 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     None if clear => {
                         vec![RangeRef::new(CellRef::new(0, 0), CellRef::new(MAX_ROWS - 1, MAX_COLS - 1))]
                     }
-                    None => return Err("`range` がありません".into()),
+                    None => return Err(ras_i18n::tr!("`range` がありません", "`range` is missing").into()),
                     Some(text) => areas_of(text)?,
                 };
                 if ranges.is_empty() {
-                    return Err("`range` がありません".into());
+                    return Err(ras_i18n::tr!("`range` がありません", "`range` is missing").into());
                 }
                 Op::Validation {
                     sheet,
@@ -1555,7 +1608,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 sheet,
                 range: range_of(o, "range")?,
             },
-            other => return Err(format!("編集 `{other}` はありません（set / values / clear / insert / delete / copy / move / fill / autofill / pasteSpecial / format / clearFormats / size / hide / merge / unmerge / sort / filter / filterBy / macro / freeze / link / note / table / shape / picture / object / control / activeX / sheet / tabColor / conditional / conditionalRules / validation / validate）")),
+            other => return Err(ras_i18n::trf!("編集 `{other}` はありません（set / values / clear / insert / delete / copy / move / fill / autofill / pasteSpecial / format / clearFormats / size / hide / merge / unmerge / sort / filter / filterBy / macro / freeze / link / note / table / shape / picture / object / control / activeX / sheet / tabColor / conditional / conditionalRules / validation / validate）", "There is no edit `{other}` (set / values / clear / insert / delete / copy / move / fill / autofill / pasteSpecial / format / clearFormats / size / hide / merge / unmerge / sort / filter / filterBy / macro / freeze / link / note / table / shape / picture / object / control / activeX / sheet / tabColor / conditional / conditionalRules / validation / validate)")),
         });
         // The characters' formats of the text typed.
         if kind == "set"
@@ -1579,7 +1632,10 @@ fn areas_of(text: &str) -> Result<Vec<RangeRef>> {
         .filter(|r| !r.trim().is_empty())
         .map(|r| {
             RangeRef::parse(&r.replace('$', "")).ok_or_else(|| {
-                format!("範囲 `{r}` を読み取れません（A1:B5 C2:C9 のように指定してください）")
+                ras_i18n::trf!(
+                    "範囲 `{r}` を読み取れません（A1:B5 C2:C9 のように指定してください）",
+                    "Cannot read the range `{r}` (write it like A1:B5 C2:C9)"
+                )
             })
         })
         .collect()
@@ -1589,7 +1645,10 @@ fn areas_of(text: &str) -> Result<Vec<RangeRef>> {
 fn hex_color(v: &Json, key: &str) -> Result<String> {
     let c = v.as_str().unwrap_or("").trim().trim_start_matches('#');
     if c.len() != 6 || !c.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(format!("`{key}` の色は \"#RRGGBB\" で指定してください"));
+        return Err(ras_i18n::trf!(
+            "`{key}` の色は \"#RRGGBB\" で指定してください",
+            "The color of `{key}` must be \"#RRGGBB\""
+        ));
     }
     Ok(c.to_ascii_uppercase())
 }
@@ -1604,7 +1663,10 @@ fn hex_color(v: &Json, key: &str) -> Result<String> {
 fn cond_rule_of(o: &Json) -> Result<CondRule> {
     let text = |key: &str| o.get(key).and_then(Json::as_str).map(str::to_string);
     let flag = |key: &str| o.get(key).and_then(Json::as_bool).unwrap_or(false);
-    let kind = text("type").ok_or("条件付き書式の `type` がありません")?;
+    let kind = text("type").ok_or(ras_i18n::tr!(
+        "条件付き書式の `type` がありません",
+        "The conditional format has no `type`"
+    ))?;
     let mut values: Vec<String> = match o.get("values") {
         None | Some(Json::Null) => Vec::new(),
         Some(Json::Array(list)) => list
@@ -1634,8 +1696,9 @@ fn cond_rule_of(o: &Json) -> Result<CondRule> {
                 match f.get(key) {
                     None | Some(Json::Null) => Ok(None),
                     Some(Json::Bool(b)) => Ok(Some(*b)),
-                    Some(_) => Err(format!(
-                        "`format` の `{key}` は true か false で指定してください"
+                    Some(_) => Err(ras_i18n::trf!(
+                        "`format` の `{key}` は true か false で指定してください",
+                        "`{key}` of `format` must be true or false"
                     )),
                 }
             };
@@ -1643,9 +1706,10 @@ fn cond_rule_of(o: &Json) -> Result<CondRule> {
                 match f.get(key) {
                     None | Some(Json::Null) => Ok(None),
                     Some(Json::String(v)) if list.contains(&v.as_str()) => Ok(Some(v.clone())),
-                    Some(_) => Err(format!(
+                    Some(_) => Err(ras_i18n::trf!(
                         "`format` の `{key}` は {} のどれかで指定してください",
-                        list.join("・")
+                        "`{key}` of `format` must be one of {}",
+                        list.join(ras_i18n::tr!("・", ", "))
                     )),
                 }
             };
@@ -1662,9 +1726,11 @@ fn cond_rule_of(o: &Json) -> Result<CondRule> {
                 None | Some(Json::Null) => None,
                 Some(Json::String(c)) if !c.trim().is_empty() => Some(c.clone()),
                 Some(_) => {
-                    return Err(
-                        "`format` の `numberFormat` は表示形式のコードで指定してください".into(),
-                    );
+                    return Err(ras_i18n::tr!(
+                        "`format` の `numberFormat` は表示形式のコードで指定してください",
+                        "`numberFormat` of `format` must be a number format code"
+                    )
+                    .into());
                 }
             };
             // `border`: a thin line of a color around the cells; `borders`: each side's.
@@ -1679,7 +1745,7 @@ fn cond_rule_of(o: &Json) -> Result<CondRule> {
                         let i = conditional::COND_SIDES
                             .iter()
                             .position(|s| s == key)
-                            .ok_or_else(|| format!("`borders` の `{key}` は left・right・top・bottom のどれかにしてください"))?;
+                            .ok_or_else(|| ras_i18n::trf!("`borders` の `{key}` は left・right・top・bottom のどれかにしてください", "`{key}` of `borders` must be one of left, right, top, bottom"))?;
                         sides[i] = match line {
                             Json::Null | Json::Bool(false) => None,
                             Json::String(style) => Some((style.clone(), None)),
@@ -1690,19 +1756,18 @@ fn cond_rule_of(o: &Json) -> Result<CondRule> {
                                     Some(c) => Some(hex_color(c, "borders")?),
                                 },
                             )),
-                            _ => return Err("`borders` の各辺は { \"style\": \"thin\", \"color\": \"#RRGGBB\" } で指定してください".into()),
+                            _ => return Err(ras_i18n::tr!("`borders` の各辺は { \"style\": \"thin\", \"color\": \"#RRGGBB\" } で指定してください", "Write each side of `borders` as { \"style\": \"thin\", \"color\": \"#RRGGBB\" }").into()),
                         };
                         if let Some((style, _)) = &sides[i]
                             && !conditional::COND_LINES.contains(&style.as_str())
                         {
-                            return Err(format!(
-                                "`borders` の線のスタイルは {} のどれかで指定してください",
-                                conditional::COND_LINES.join("・")
+                            return Err(ras_i18n::trf!("`borders` の線のスタイルは {} のどれかで指定してください", "The line style of `borders` must be one of {}",
+                                conditional::COND_LINES.join(ras_i18n::tr!("・", ", "))
                             ));
                         }
                     }
                 }
-                Some(_) => return Err("`borders` は { \"left\": { \"style\": \"thin\", \"color\": \"#RRGGBB\" }, ... } で指定してください".into()),
+                Some(_) => return Err(ras_i18n::tr!("`borders` は { \"left\": { \"style\": \"thin\", \"color\": \"#RRGGBB\" }, ... } で指定してください", "Write `borders` like { \"left\": { \"style\": \"thin\", \"color\": \"#RRGGBB\" }, ... }").into()),
             }
             let format = CondFormat {
                 number_format,
@@ -1717,7 +1782,7 @@ fn cond_rule_of(o: &Json) -> Result<CondRule> {
                 sides,
             };
             if format == CondFormat::default() {
-                return Err("`format` に書式（numberFormat・color・bold・italic・underline・strike・fill・pattern・patternColor・border・borders）を指定してください".into());
+                return Err(ras_i18n::tr!("`format` に書式（numberFormat・color・bold・italic・underline・strike・fill・pattern・patternColor・border・borders）を指定してください", "Give `format` some formatting (numberFormat, color, bold, italic, underline, strike, fill, pattern, patternColor, border, borders)").into());
             }
             Some(Box::new(format))
         }
@@ -1786,7 +1851,7 @@ fn cond_rule_of(o: &Json) -> Result<CondRule> {
                     let kind = t
                         .get("type")
                         .and_then(Json::as_str)
-                        .ok_or("`thresholds` の要素は { \"type\": \"num\", \"value\": 10 } のように指定してください")?;
+                        .ok_or(ras_i18n::tr!("`thresholds` の要素は { \"type\": \"num\", \"value\": 10 } のように指定してください", "Write each element of `thresholds` like { \"type\": \"num\", \"value\": 10 }"))?;
                     let value = match t.get("value") {
                         None | Some(Json::Null) => String::new(),
                         Some(Json::String(v)) => v.clone(),
@@ -1799,7 +1864,7 @@ fn cond_rule_of(o: &Json) -> Result<CondRule> {
                     })
                 })
                 .collect::<Result<_>>()?,
-            Some(_) => return Err("`thresholds` は配列で指定してください".into()),
+            Some(_) => return Err(ras_i18n::tr!("`thresholds` は配列で指定してください", "`thresholds` must be an array").into()),
         },
         format,
         stop: flag("stop"),
@@ -1958,12 +2023,13 @@ fn with_cell_styles(bytes: &[u8], ops: &[Op]) -> Result<Option<(Vec<u8>, Vec<Op>
     let mut link_xf = 0;
     if ops.iter().any(|op| gives(op, Some("Hyperlink"))) {
         let mut pack = Pack::open(&bytes)?;
-        let part = pack
-            .find("xl/styles.xml")
-            .ok_or("ブックに xl/styles.xml がありません")?;
+        let part = pack.find("xl/styles.xml").ok_or(ras_i18n::tr!(
+            "ブックに xl/styles.xml がありません",
+            "The workbook has no xl/styles.xml"
+        ))?;
         let doc = pack
             .text(&part)?
-            .ok_or_else(|| format!("{part} を読めません"))?;
+            .ok_or_else(|| ras_i18n::trf!("{part} を読めません", "Cannot read {part}"))?;
         let (doc, xf_id) = styles::with_hyperlink_style(&doc)?;
         link_xf = xf_id;
         bytes = pack.rewrite(&BTreeMap::from([(part, doc.into_bytes())]), &HashSet::new())?;
@@ -1979,8 +2045,9 @@ fn with_cell_styles(bytes: &[u8], ops: &[Op]) -> Result<Option<(Vec<u8>, Vec<Op>
                     Some("Hyperlink") => ("hyperlinkXf", link_xf),
                     Some("Normal") => ("normalXf", 0),
                     _ => {
-                        return Err(format!(
-                            "書式 `style` の値 {value} は指定できません（Hyperlink か Normal です）"
+                        return Err(ras_i18n::trf!(
+                            "書式 `style` の値 {value} は指定できません（Hyperlink か Normal です）",
+                            "The value {value} of the format `style` is not allowed (it is Hyperlink or Normal)"
                         ));
                     }
                 };
@@ -2013,19 +2080,26 @@ fn edit_of(range: RangeRef, across: bool, insert: bool) -> Edit {
 
 fn sheet_index(book: &Book, name: &str) -> Result<usize> {
     book.find_sheet(name)
-        .ok_or_else(|| format!("シート `{name}` がありません"))
+        .ok_or_else(|| ras_i18n::trf!("シート `{name}` がありません", "No sheet `{name}`"))
 }
 
 fn sized(at: CellRef, height: u32, width: u32) -> Result<RangeRef> {
     at.offset(height as i64 - 1, width as i64 - 1)
         .map(|end| RangeRef::new(at, end))
-        .ok_or_else(|| "貼り付け先がシートの外です".to_string())
+        .ok_or_else(|| {
+            ras_i18n::tr!(
+                "貼り付け先がシートの外です",
+                "The paste area is outside the sheet"
+            )
+            .to_string()
+        })
 }
 
 fn limit(cells: u64) -> Result<()> {
     if cells > MAX_CELLS {
-        return Err(format!(
-            "範囲が大きすぎます（一度に書き込めるのは {MAX_CELLS} セルまでです）"
+        return Err(ras_i18n::trf!(
+            "範囲が大きすぎます（一度に書き込めるのは {MAX_CELLS} セルまでです）",
+            "The range is too large (at most {MAX_CELLS} cells can be written at once)"
         ));
     }
     Ok(())
@@ -2058,7 +2132,9 @@ fn paste(
     };
     let target = sized(to.start, h * rows, w * cols)?;
     if u64::from(rows) * u64::from(cols) > 10_000 {
-        return Err("貼り付け先が大きすぎます".into());
+        return Err(
+            ras_i18n::tr!("貼り付け先が大きすぎます", "The paste area is too large").into(),
+        );
     }
     for r in 0..rows {
         for c in 0..cols {
@@ -2087,7 +2163,12 @@ fn colour(text: &str) -> Result<f64> {
     let rgb = u32::from_str_radix(hex, 16)
         .ok()
         .filter(|_| hex.len() == 6)
-        .ok_or_else(|| format!("色 `{text}` を読み取れません（#RRGGBB で指定してください）"))?;
+        .ok_or_else(|| {
+            ras_i18n::trf!(
+                "色 `{text}` を読み取れません（#RRGGBB で指定してください）",
+                "Cannot read the color `{text}` (write it as #RRGGBB)"
+            )
+        })?;
     Ok(f64::from(
         ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | (rgb >> 16),
     ))
@@ -2118,7 +2199,12 @@ fn border_line(name: &str) -> Option<(f64, f64)> {
 /// One format of the toolbar given to the cells of `range`.
 fn format(book: &mut Book, si: usize, range: RangeRef, key: &str, value: &Json) -> Result<()> {
     const NONE: f64 = -4142.0;
-    let wrong = || format!("書式 `{key}` の値 {value} は指定できません");
+    let wrong = || {
+        ras_i18n::trf!(
+            "書式 `{key}` の値 {value} は指定できません",
+            "The value {value} of the format `{key}` is not allowed"
+        )
+    };
     let flag = || value.as_bool().map(Val::Bool).ok_or_else(wrong);
     let text = || value.as_str().ok_or_else(wrong);
     let mut set = |prop: &str, v: Val| book.set_format(si, range, prop, &v);
@@ -2387,7 +2473,10 @@ fn format(book: &mut Book, si: usize, range: RangeRef, key: &str, value: &Json) 
             }
             Ok(())
         }
-        _ => Err(format!("書式 `{key}` はありません")),
+        _ => Err(ras_i18n::trf!(
+            "書式 `{key}` はありません",
+            "There is no format `{key}`"
+        )),
     }
 }
 
@@ -2416,12 +2505,20 @@ fn numbered(text: &str) -> Option<(&str, i64, usize, &str)> {
 fn autofill(book: &mut Book, si: usize, from: RangeRef, to: RangeRef) -> Result<()> {
     use crate::book::Read;
     if !to.contains_range(&from) || to == from {
-        return Err("オートフィルの範囲が正しくありません".into());
+        return Err(ras_i18n::tr!(
+            "オートフィルの範囲が正しくありません",
+            "Invalid autofill range"
+        )
+        .into());
     }
     let down = to.start.col == from.start.col && to.end.col == from.end.col;
     let across = to.start.row == from.start.row && to.end.row == from.end.row;
     if down == across {
-        return Err("オートフィルは、上下か左右のどちらかにだけ行えます".into());
+        return Err(ras_i18n::tr!(
+            "オートフィルは、上下か左右のどちらかにだけ行えます",
+            "Autofill works only up/down or left/right"
+        )
+        .into());
     }
     limit(to.count())?;
     // Along the fill: `n` lines of the source, the lines of `to` at -before..n+after.
@@ -2770,7 +2867,7 @@ fn run(
                 .iter()
                 .any(|(by, _)| !(rows.start.col..=rows.end.col).contains(by))
             {
-                return Err("並べ替えの列が、並べ替える範囲の外です".into());
+                return Err(ras_i18n::tr!("並べ替えの列が、並べ替える範囲の外です", "The sort column is outside the range to sort").into());
             }
             if header.unwrap_or_else(|| book.guess_header(si, rows)) {
                 if rows.height() < 2 {
@@ -2806,13 +2903,13 @@ fn run(
         } => {
             let si = sheet_index(book, sheet)?;
             let Some((range, _)) = book.auto_filter(si) else {
-                return Err("オートフィルターが設定されていません。".into());
+                return Err(ras_i18n::tr!("オートフィルターが設定されていません。", "No AutoFilter is set.").into());
             };
             let Some(offset) = column
                 .checked_sub(range.start.col)
                 .filter(|o| *o < range.width())
             else {
-                return Err("フィルターの範囲の外の列です".into());
+                return Err(ras_i18n::tr!("フィルターの範囲の外の列です", "The column is outside the range of the filter").into());
             };
             book.set_filter(si, offset, show.clone())?;
         }
@@ -2944,7 +3041,10 @@ fn verify(bytes: &[u8], want: &Snapshot) -> Result<()> {
     let mut styles = Styles::default();
     let got = Book::open_bytes(bytes)
         .map_err(|e| {
-            format!("書き換えたブックを読み戻せませんでした（{e}）。ファイルは変更していません")
+            ras_i18n::trf!(
+                "書き換えたブックを読み戻せませんでした（{e}）。ファイルは変更していません",
+                "Could not read back the rewritten workbook ({e}). The file was not changed"
+            )
         })?
         .snapshot(&mut styles, &[]);
     let blank = CellState {
@@ -2979,8 +3079,9 @@ fn verify(bytes: &[u8], want: &Snapshot) -> Result<()> {
     }
     wrong.sort();
     wrong.truncate(5);
-    Err(format!(
+    Err(ras_i18n::trf!(
         "書き換えたブックのセルが編集の結果と一致しませんでした（{}）。ファイルは変更していません",
+        "The cells of the rewritten workbook did not match the result of the edits ({}). The file was not changed",
         wrong.join(", ")
     ))
 }
@@ -2995,8 +3096,12 @@ pub(crate) struct Pack<'a> {
 
 impl<'a> Pack<'a> {
     fn open(bytes: &'a [u8]) -> Result<Pack<'a>> {
-        let zip = zip::ZipArchive::new(Cursor::new(bytes))
-            .map_err(|e| format!("ブックを開けません（{e}）"))?;
+        let zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| {
+            ras_i18n::trf!(
+                "ブックを開けません（{e}）",
+                "Cannot open the workbook ({e})"
+            )
+        })?;
         let names = (0..zip.len())
             .map(|i| zip.name_for_index(i).unwrap_or("").to_string())
             .collect();
@@ -3029,9 +3134,12 @@ impl<'a> Pack<'a> {
         let mut data = Vec::with_capacity(file.size().min(1 << 28) as usize);
         file.read_to_end(&mut data)
             .map_err(|e| format!("{name}: {e}"))?;
-        String::from_utf8(data)
-            .map(Some)
-            .map_err(|_| format!("{name} は UTF-8 ではないため、書き換えられません"))
+        String::from_utf8(data).map(Some).map_err(|_| {
+            ras_i18n::trf!(
+                "{name} は UTF-8 ではないため、書き換えられません",
+                "{name} is not UTF-8, so it cannot be rewritten"
+            )
+        })
     }
 
     /// A part's bytes.
@@ -3082,7 +3190,12 @@ impl<'a> Pack<'a> {
         remove: &HashSet<String>,
     ) -> Result<Vec<u8>> {
         use zip::write::SimpleFileOptions;
-        let failed = |e: zip::result::ZipError| format!("ブックを書き出せません（{e}）");
+        let failed = |e: zip::result::ZipError| {
+            ras_i18n::trf!(
+                "ブックを書き出せません（{e}）",
+                "Cannot write the workbook ({e})"
+            )
+        };
         let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
         writer.set_raw_comment(self.zip.comment().to_vec().into_boxed_slice());
         for index in 0..self.zip.len() {
@@ -3108,9 +3221,12 @@ impl<'a> Pack<'a> {
                 options
             };
             writer.start_file(name.as_str(), options).map_err(failed)?;
-            writer
-                .write_all(data)
-                .map_err(|e| format!("ブックを書き出せません（{e}）"))?;
+            writer.write_all(data).map_err(|e| {
+                ras_i18n::trf!(
+                    "ブックを書き出せません（{e}）",
+                    "Cannot write the workbook ({e})"
+                )
+            })?;
         }
         for (name, data) in replace {
             if self.names.contains(name) {
@@ -3119,9 +3235,12 @@ impl<'a> Pack<'a> {
             let options =
                 SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
             writer.start_file(name.as_str(), options).map_err(failed)?;
-            writer
-                .write_all(data)
-                .map_err(|e| format!("ブックを書き出せません（{e}）"))?;
+            writer.write_all(data).map_err(|e| {
+                ras_i18n::trf!(
+                    "ブックを書き出せません（{e}）",
+                    "Cannot write the workbook ({e})"
+                )
+            })?;
         }
         Ok(writer.finish().map_err(failed)?.into_inner())
     }
@@ -3596,15 +3715,19 @@ fn rewrite_sheet(
     }
     if data.unread {
         return if cells_changed || merges_changed || layout_changed {
-            Err(format!(
+            Err(ras_i18n::trf!(
                 "シート `{}` のセルを読み取れないため、書き換えられません",
+                "Cannot read the cells of the sheet `{}`, so it cannot be rewritten",
                 a.name
             ))
         } else {
             Ok(None)
         };
     }
-    let root = scan::tree(doc, &["sheetData"]).ok_or("シートの XML を読み取れません")?;
+    let root = scan::tree(doc, &["sheetData"]).ok_or(ras_i18n::tr!(
+        "シートの XML を読み取れません",
+        "Cannot read the XML of the sheet"
+    ))?;
     let mut edits = Edits::default();
     let p = data.prefix.as_str();
 
@@ -3654,8 +3777,9 @@ fn rewrite_sheet(
                                 || doc[cell.span.clone()].contains(&format!("{tag} "))
                         })
                     {
-                        return Err(format!(
+                        return Err(ras_i18n::trf!(
                             "シート `{}` のセル {} を読み取れていないため、書き換えられません（Excel で保存し直すと編集できることがあります）",
+                            "The cell {1} of the sheet `{0}` could not be read, so it cannot be rewritten (saving it again in Excel may make it editable)",
                             a.name,
                             cell.at.a1()
                         ));
@@ -3802,9 +3926,10 @@ fn rewrite_sheet(
                 _ => out.push_str(&format!("<{p}row r=\"{}\"{attrs}/>", r + 1)),
             }
         }
-        let sheet_data = root
-            .child("sheetData")
-            .ok_or("シートの XML に sheetData がありません")?;
+        let sheet_data = root.child("sheetData").ok_or(ras_i18n::tr!(
+            "シートの XML に sheetData がありません",
+            "The XML of the sheet has no sheetData"
+        ))?;
         edits.replace(
             sheet_data.span(),
             if out.is_empty() {
@@ -3907,12 +4032,17 @@ fn write(
     moved: Option<(usize, &Edit)>,
 ) -> Result<Vec<u8>> {
     if before.sheets.len() != after.sheets.len() {
-        return Err("シートの数が変わる編集は行えません".into());
+        return Err(ras_i18n::tr!(
+            "シートの数が変わる編集は行えません",
+            "Edits that change the number of sheets are not possible"
+        )
+        .into());
     }
     let mut pack = Pack::open(bytes)?;
-    let workbook = pack
-        .text(WORKBOOK)?
-        .ok_or("ブックに xl/workbook.xml がありません")?;
+    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
+        "ブックに xl/workbook.xml がありません",
+        "The workbook has no xl/workbook.xml"
+    ))?;
     let parts = sheet_parts(&mut pack, &workbook)?;
     let dynamic = metadata::DynamicCm::of(&mut pack)?;
     let mut docs: Vec<(String, String, SheetData)> = Vec::new();
@@ -3920,10 +4050,16 @@ fn write(
         let part = parts
             .get(&sheet.name)
             .and_then(|p| pack.find(p))
-            .ok_or_else(|| format!("シート `{}` のパートが見つかりません", sheet.name))?;
+            .ok_or_else(|| {
+                ras_i18n::trf!(
+                    "シート `{}` のパートが見つかりません",
+                    "The part of the sheet `{}` was not found",
+                    sheet.name
+                )
+            })?;
         let doc = pack
             .text(&part)?
-            .ok_or_else(|| format!("{part} を読めません"))?;
+            .ok_or_else(|| ras_i18n::trf!("{part} を読めません", "Cannot read {part}"))?;
         let data = read_sheet_data(&doc).unwrap_or(SheetData {
             unread: true,
             ..Default::default()
@@ -4001,8 +4137,12 @@ fn write(
                 plain,
                 &dynamic,
             )? {
-                scan::tree(&new, &["sheetData"])
-                    .ok_or_else(|| format!("{part} を書き換えられませんでした"))?;
+                scan::tree(&new, &["sheetData"]).ok_or_else(|| {
+                    ras_i18n::trf!(
+                        "{part} を書き換えられませんでした",
+                        "Could not rewrite {part}"
+                    )
+                })?;
                 replace.insert(part.clone(), new.into_bytes());
                 touched = true;
             }
@@ -4011,7 +4151,11 @@ fn write(
             break;
         }
         let (Some(part), Some(doc)) = (&style_part, &style_doc) else {
-            return Err("ブックに xl/styles.xml がありません".into());
+            return Err(ras_i18n::tr!(
+                "ブックに xl/styles.xml がありません",
+                "The workbook has no xl/styles.xml"
+            )
+            .into());
         };
         let (new, found) = styles::with_formats(doc, &formats.new, styles)?;
         if found.is_empty() || pass == 1 {
