@@ -164,6 +164,24 @@
           "scope": "resource",
           "markdownDescription": "%config.codeLens.generateTest.description%"
         },
+        "ras.run.target": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "standIn",
+            "excelCom",
+            "excel"
+          ],
+          "default": "auto",
+          "markdownEnumDescriptions": [
+            "%config.run.target.auto%",
+            "%config.run.target.standIn%",
+            "%config.run.target.excelCom%",
+            "%config.run.target.excel%"
+          ],
+          "scope": "window",
+          "markdownDescription": "%config.run.target.description%"
+        },
         "ras.debug.runtimeExecutable": {
           "type": "string",
           "default": "",
@@ -315,6 +333,17 @@
         "category": "RAS"
       },
       {
+        "command": "ras.run.start",
+        "title": "%command.run.start%",
+        "category": "RAS",
+        "icon": "$(play)"
+      },
+      {
+        "command": "ras.run.selectTarget",
+        "title": "%command.run.selectTarget%",
+        "category": "RAS"
+      },
+      {
         "command": "ras.debug.start",
         "title": "%command.debug.start%",
         "category": "RAS",
@@ -392,6 +421,10 @@
         {
           "command": "ras.sheet.rename",
           "when": "ras.projectOpen"
+        },
+        {
+          "command": "ras.run.start",
+          "when": "ras.projectOpen"
         }
       ],
       "editor/title": [
@@ -403,6 +436,11 @@
         {
           "command": "ras.sheet.show",
           "when": "resourcePath in ras.sheetFiles",
+          "group": "navigation"
+        },
+        {
+          "command": "ras.run.start",
+          "when": "editorLangId == ras && !inDebugMode",
           "group": "navigation"
         },
         {

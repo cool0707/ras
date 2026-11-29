@@ -4,6 +4,7 @@ import { registerDebugging } from "./debug";
 import { GeneratedVbaView } from "./generatedVba";
 import { registerModuleCommands } from "./newModule";
 import { registerProjectCommands } from "./newProject";
+import { registerRunTarget } from "./runTarget";
 import { RasServer } from "./server";
 import { registerSheetView } from "./sheetView";
 import { registerSheetCommands } from "./sheetCommands";
@@ -23,14 +24,19 @@ export function activate(context: vscode.ExtensionContext): void {
 	const rasServer = new RasServer();
 	const statusBar = new SyncStatusBar();
 	const vbaView = new GeneratedVbaView();
+	const runTarget = registerRunTarget(() => rasServer.refreshCodeLenses());
 	server = rasServer;
-	onServerWanted = () => statusBar.setServerWanted(true);
+	onServerWanted = () => {
+		statusBar.setServerWanted(true);
+		runTarget.show();
+	};
 
 	// rasServer is not a subscription: VS Code disposes subscriptions without
 	// waiting for deactivate(), and the server needs its output channel until
 	// the shutdown handshake has finished.
 	context.subscriptions.push(
 		statusBar,
+		runTarget.disposable,
 		vbaView,
 		rasServer.onDidChangeState((state) => statusBar.setServerState(state)),
 		rasServer.onDidReceiveSyncStatus((params) => statusBar.setSyncStatus(params)),

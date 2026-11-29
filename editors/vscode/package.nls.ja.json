@@ -67,5 +67,12 @@
   "launch.initialConfiguration.name": "RAS: デバッグ",
   "launch.snippet.label": "RAS: 関数をデバッグ",
   "launch.snippet.description": "RAS の関数を VS Code 上でデバッグ実行します（Excel の操作は実際の Excel に対して行われます）。",
-  "customEditor.userFormDesigner": "RAS ユーザーフォーム デザイナー"
+  "customEditor.userFormDesigner": "RAS ユーザーフォーム デザイナー",
+  "config.run.target.auto": "Windows では Excel（VBA）、それ以外（macOS・Linux）では Excel 互換レイヤー。",
+  "config.run.target.standIn": "Excel 互換レイヤー: Excel を使わず、`ras.toml` の `workbook` のブックを読み込んで RAS 上で実行します。デバッグ実行も同じです。",
+  "config.run.target.excelCom": "Excel（COM）: JavaScript に変換したプログラムが、COM で実際の Excel を操作します。デバッグ実行も同じです。Windows のみ。",
+  "config.run.target.excel": "Excel（VBA）: 生成した VBA をブックへ同期し、Excel の中で実行します。デバッグ実行は `ras.debug.excel` に従います。Windows のみ。",
+  "config.run.target.description": "「実行」（関数の上の CodeLens、エディターのタイトルバーの ▶ ボタン）で関数を実行する先。ステータスバーから切り替えられます。Excel 互換レイヤーと Excel（COM）では「デバッグ実行」も同じ先で実行します（`launch.json` の `excel` があればそちらが優先）。",
+  "command.run.start": "実行",
+  "command.run.selectTarget": "実行先を切り替え"
 }

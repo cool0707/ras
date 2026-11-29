@@ -85,6 +85,18 @@ In the sheet preview of the project's workbook, the switch at the right end of t
 - `debug.print` goes to RAS Debug in the Output panel, and `msgBox` is shown as a notification. Errors in handlers are shown as notifications.
 - After changing the sources, switch to run mode again to rebuild.
 
+## Switching the run target
+
+The ▶ item in the status bar (or **RAS: Switch Run Target**) chooses where "Run" runs a function, out of three. The choice is saved in the workspace setting `ras.run.target`.
+
+| Target | "Run" | "Debug" |
+|---|---|---|
+| Excel stand-in | The program built to JavaScript runs on RAS without Excel (it reads `workbook` of `ras.toml`; the changed workbook is saved in `build/debug/workbooks/`) | The Excel stand-in too |
+| Excel (COM) | The program built to JavaScript works on the real Excel over COM (Windows only) | Excel (COM) too |
+| Excel (VBA) | The generated VBA is synced to the workbook and runs inside Excel (Windows only; the former "Run in Excel") | Follows the setting `ras.debug.excel` |
+
+The ▶ CodeLens above functions and the ▶ button of the editor title bar run on the chosen target. A `launch.json` configuration with `excel` keeps its own value.
+
 ## Debugging
 
 Put a breakpoint in a `.ras` file and press F5: the project is built, you choose the function to run, and debugging starts.
@@ -187,6 +199,7 @@ On Mac and Linux, and on Windows without Excel, the program reads the workbook o
 | `ras.server.extraArgs` | `[]` | Arguments added after `ras lsp --stdio` when the language server starts. Changing them restarts the language server. |
 | `ras.trace.server` | `"off"` | Logs the traffic between VS Code and the language server to "RAS Language Server" in the Output panel (`off` / `messages` / `verbose`). |
 | `ras.codeLens.run` | `true` | Shows the "Run in Excel" (Windows only) and "Debug" CodeLens above the functions that can be started on their own. |
+| `ras.run.target` | `auto` | Where "Run" runs. `auto` (`excel` on Windows, `standIn` elsewhere) / `standIn` (the Excel stand-in) / `excelCom` (Excel over COM) / `excel` (the VBA in Excel). With `standIn` and `excelCom`, debugging runs there too. Switched from the status bar. |
 | `ras.debug.runtimeExecutable` | `""` | Path of the Node.js used for debugging. When empty, the runtime that comes with VS Code is used. |
 | `ras.debug.comAddon` | `""` | Path of the addon that connects to Excel (`ras_com.node`). When empty, the one shipped with the extension is used, else the one in the folder of `ras`. |
 | `ras.debug.excel` | `auto` | The Excel the program works on while debugging. `auto` (Excel on Windows, the Excel stand-in elsewhere) / `excel` / `standIn` (the stand-in, on Windows too). |

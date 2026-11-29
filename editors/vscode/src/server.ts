@@ -1,7 +1,8 @@
 import * as vscode from "vscode";
-import { CloseAction, ExecuteCommandRequest, LanguageClient, State } from "vscode-languageclient/node";
+import { CloseAction, CodeLensRequest, ExecuteCommandRequest, LanguageClient, State } from "vscode-languageclient/node";
 import type { ErrorHandler, LanguageClientOptions, ServerOptions } from "vscode-languageclient/node";
 import { rasEnv, t } from "./l10n";
+import { adjustRunLenses, RUN_COMMAND } from "./runTarget";
 import { findServerExecutable } from "./serverPath";
 
 export type ServerState = "stopped" | "starting" | "running";
@@ -10,7 +11,7 @@ export type ServerState = "stopped" | "starting" | "running";
 const SYNC_STATUS_NOTIFICATION = "ras/syncStatus";
 
 /** Commands of the run / debug lenses the server puts above functions that can be started. */
-const RUN_LENS_COMMANDS = new Set(["ras.client.runMacro", "ras.client.showForm", "ras.debug.start"]);
+const RUN_LENS_COMMANDS = new Set(["ras.client.runMacro", "ras.client.showForm", "ras.debug.start", RUN_COMMAND]);
 
 /** Command of the lens that generates a test of a function (spec §14.12.10). */
 const GENERATE_TEST_LENS_COMMAND = "ras.client.generateTest";
@@ -66,6 +67,16 @@ export class RasServer implements vscode.Disposable {
 	}
 
 	/** Sends `workspace/executeCommand` to the server and returns its result. */
+	/** Asks VS Code for the lenses again (they depend on the run target as well). */
+	refreshCodeLenses(): void {
+		const feature = this.client?.getFeature(CodeLensRequest.method);
+		for (const document of vscode.workspace.textDocuments) {
+			if (document.languageId === "ras") {
+				feature?.getProvider(document)?.onDidChangeCodeLensEmitter.fire();
+			}
+		}
+	}
+
 	async execute(command: string, args: unknown[] = []): Promise<unknown> {
 		const client = this.client;
 		if (!client || client.state === State.Stopped) {
@@ -155,7 +166,7 @@ export class RasServer implements vscode.Disposable {
 					const config = vscode.workspace.getConfiguration("ras", document);
 					const run = config.get<boolean>("codeLens.run", true);
 					const test = config.get<boolean>("codeLens.generateTest", true);
-					return lenses.filter((lens) => {
+					return adjustRunLenses(lenses).filter((lens) => {
 						const command = lens.command?.command ?? "";
 						return (run || !RUN_LENS_COMMANDS.has(command)) && (test || command !== GENERATE_TEST_LENS_COMMAND);
 					});
