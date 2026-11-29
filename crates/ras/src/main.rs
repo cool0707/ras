@@ -642,8 +642,12 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
         .into_iter()
         .filter(|f| !pending(&f.name))
         .collect();
-    let files: Vec<&ras_compiler::OutputFile> =
-        out.files.iter().filter(|f| !pending(&f.name)).collect();
+    let files: Vec<ras_compiler::OutputFile> = out
+        .files
+        .iter()
+        .filter(|f| !pending(&f.name))
+        .map(|f| ras_sync::plan::without_pending_inits(f, &opts))
+        .collect();
 
     // Modules that RAS generated earlier but that no longer exist are removed; hand-edited ones are reported (spec §14.7).
     let existing = ras_ovba::unpack(&book).map_err(|e| format!("{}: {e}", book.display()))?;

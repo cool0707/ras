@@ -414,6 +414,43 @@ pub fn is_reserved(name: &str) -> bool {
         .is_ok()
 }
 
+/// Hidden members of `Worksheet` / `Workbook` (Excel 5 events and drawing collections) that the
+/// bundled type definitions leave out: a procedure of the sheet's (the workbook's) module of
+/// such a name does not compile.
+pub fn is_hidden_document_member(name: &str, workbook: bool) -> bool {
+    const WORKBOOK: &[&str] = &["onsave", "onsheetactivate", "onsheetdeactivate"];
+    const WORKSHEET: &[&str] = &[
+        "arcs",
+        "buttons",
+        "checkboxes",
+        "dialogframes",
+        "drawingobjects",
+        "drawings",
+        "dropdowns",
+        "editboxes",
+        "groupboxes",
+        "groupobjects",
+        "labels",
+        "lines",
+        "listboxes",
+        "oncalculate",
+        "ondata",
+        "ondoubleclick",
+        "onentry",
+        "onsheetactivate",
+        "onsheetdeactivate",
+        "optionbuttons",
+        "ovals",
+        "pictures",
+        "rectangles",
+        "scrollbars",
+        "spinners",
+        "textboxes",
+    ];
+    let lower = name.to_ascii_lowercase();
+    if workbook { WORKBOOK } else { WORKSHEET }.contains(&lower.as_str())
+}
+
 pub fn is_builtin(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     BUILTIN.contains(&lower.as_str())

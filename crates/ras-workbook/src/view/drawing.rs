@@ -218,6 +218,10 @@ pub(crate) fn font_family(name: &str) -> String {
         out.push(',');
         out.push_str(&css_string(alias));
     }
+    // (Aptos, which a browser does not have: see `font_family` of the cells.)
+    if name.starts_with("Aptos") {
+        out.push_str(",Corbel,Calibri");
+    }
     if name.contains("明朝") || name.contains("Mincho") {
         out.push_str(",\"Yu Mincho\",serif");
     } else {

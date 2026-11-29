@@ -97,10 +97,13 @@ fn style_format_code(style: &umya_spreadsheet::Style) -> String {
 
 /// The number format of a style as a Japanese Excel shows it: a built-in format as Japanese
 /// Excel has it (`local_builtin`), the others as `local_format` spells them.
-fn style_shown_code(style: &umya_spreadsheet::Style) -> String {
+/// `own`: the ids the file's `<numFmts>` defines, which Excel shows as the file has them
+/// (`"$"#,##0.00_);[Red]\("$"#,##0.00\)` for id 8 of a workbook made in the United States).
+fn style_shown_code(style: &umya_spreadsheet::Style, own: &HashSet<u32>) -> String {
     if let Some(code) = style
         .number_format()
         .map(|f| f.number_format_id())
+        .filter(|id| !own.contains(id))
         .and_then(local_builtin)
     {
         return code.to_string();
@@ -110,6 +113,34 @@ fn style_shown_code(style: &umya_spreadsheet::Style) -> String {
         return code;
     }
     local_format(&code).to_string()
+}
+
+/// The ids of the number formats in the `<numFmts>` of the file's `xl/styles.xml` (not those of
+/// the conditional formats' `<dxf>`s).
+fn own_formats(data: &[u8]) -> HashSet<u32> {
+    use std::io::Read;
+    let mut xml = String::new();
+    let read = zip::ZipArchive::new(Cursor::new(data))
+        .ok()
+        .and_then(|mut z| {
+            z.by_name("xl/styles.xml")
+                .ok()
+                .and_then(|mut f| f.read_to_string(&mut xml).ok())
+        });
+    if read.is_none() {
+        return HashSet::new();
+    }
+    let Some(start) = xml.find("<numFmts") else {
+        return HashSet::new();
+    };
+    let end = xml[start..]
+        .find("</numFmts>")
+        .map_or(xml.len(), |e| start + e);
+    xml[start..end]
+        .split("numFmtId=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next()?.parse().ok())
+        .collect()
 }
 
 /// The built-in number formats (a `numFmtId` without a `numFmt` of the file) whose code a
@@ -700,6 +731,8 @@ pub struct Book {
     /// The sheets (by their id in the model) whose rows `Range.AdvancedFilter` hid in place,
     /// with the rows of the list.
     advanced: HashMap<u64, RangeRef>,
+    /// The built-in number format ids the file defines itself (see `style_shown_code`).
+    own_formats: HashSet<u32>,
 }
 
 impl Book {
@@ -717,7 +750,11 @@ impl Book {
     pub fn open(path: &Path) -> Result<Book> {
         let file = umya_spreadsheet::reader::xlsx::read(path)
             .map_err(|e| format!("{} を開けません（{e}）", path.display()))?;
-        Ok(Book::from_file(file, true))
+        let mut book = Book::from_file(file, true);
+        book.own_formats = std::fs::read(path)
+            .map(|d| own_formats(&d))
+            .unwrap_or_default();
+        Ok(book)
     }
 
     pub fn open_bytes(data: &[u8]) -> Result<Book> {
@@ -731,14 +768,20 @@ impl Book {
     pub fn open_saved(path: &Path) -> Result<Book> {
         let file = umya_spreadsheet::reader::xlsx::read(path)
             .map_err(|e| format!("{} を開けません（{e}）", path.display()))?;
-        Ok(Book::from_file(file, false))
+        let mut book = Book::from_file(file, false);
+        book.own_formats = std::fs::read(path)
+            .map(|d| own_formats(&d))
+            .unwrap_or_default();
+        Ok(book)
     }
 
     /// `open_bytes`, or (`volatile` false) `open_saved`.
     pub fn open_bytes_as(data: &[u8], volatile: bool) -> Result<Book> {
         let file = umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(data), true)
             .map_err(|e| format!("ブックを開けません（{e}）"))?;
-        Ok(Book::from_file(file, volatile))
+        let mut book = Book::from_file(file, volatile);
+        book.own_formats = own_formats(data);
+        Ok(book)
     }
 
     fn from_file(mut file: umya_spreadsheet::Workbook, volatile: bool) -> Book {
@@ -824,6 +867,7 @@ impl Book {
             formats: HashMap::new(),
             manual: false,
             advanced: HashMap::new(),
+            own_formats: HashSet::new(),
         };
         let mut legacy: Vec<Vec<CellRef>> = vec![Vec::new(); book.model.sheets.len()];
         let mut fresh = Vec::new();
@@ -1428,8 +1472,8 @@ impl Book {
             return "General".into();
         };
         match ws.cell(coord(at)) {
-            Some(c) => style_shown_code(c.style()),
-            None => style_shown_code(&self.style_at(si, at)),
+            Some(c) => style_shown_code(c.style(), &self.own_formats),
+            None => style_shown_code(&self.style_at(si, at), &self.own_formats),
         }
     }
 

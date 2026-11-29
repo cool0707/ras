@@ -147,7 +147,8 @@ fn a_sheets_file_is_its_whole_module() {
     );
     assert!(code.contains("Private Sub Worksheet_BeforeDoubleClick(ByVal Target As Range, ByRef Cancel As Boolean)"), "{code}");
     assert!(code.contains("onChange Target"), "{code}");
-    assert!(code.contains("onDoubleClick Target, Cancel"), "{code}");
+    // (`onDoubleClick` is a hidden member of `Worksheet`: the procedure has another name.)
+    assert!(code.contains("onDoubleClick_ Target, Cancel"), "{code}");
     assert!(
         code.contains("Private Sub onChange(ByVal target As Range)"),
         "{code}"

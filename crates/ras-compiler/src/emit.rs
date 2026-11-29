@@ -265,6 +265,34 @@ fn finish(
     }
 }
 
+/// `file` with the lines of its code (after the hash line) that `drop` selects left out, and
+/// the hash recomputed: the calls of `RAS_InitAll` to modules the sync does not write.
+pub fn without_lines(file: &OutputFile, drop: impl Fn(&str) -> bool) -> OutputFile {
+    let hashed = file.code.starts_with("' RAS-GENERATED hash=");
+    let body_start = if hashed {
+        file.code.find("\r\n").map_or(file.code.len(), |i| i + 2)
+    } else {
+        0
+    };
+    let body: String = file.code[body_start..]
+        .split_inclusive("\r\n")
+        .filter(|l| !drop(l.trim_end_matches("\r\n")))
+        .collect();
+    let hash = drift_hash(&body);
+    let code = if hashed {
+        format!("' RAS-GENERATED hash={hash:08X}\r\n{body}")
+    } else {
+        body
+    };
+    let header_len = file.full_text.len().saturating_sub(file.code.len());
+    OutputFile {
+        full_text: format!("{}{code}", &file.full_text[..header_len]),
+        code,
+        hash,
+        ..file.clone()
+    }
+}
+
 /// Reads the hash recorded in the first line of generated code (`' RAS-GENERATED hash=XXXXXXXX`).
 pub fn recorded_hash(code: &str) -> Option<u32> {
     let first = code

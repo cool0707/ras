@@ -800,3 +800,105 @@ fn a_class_with_events_converts() {
         assert!(c.text.contains(want), "missing `{want}` in\n{}", c.text);
     }
 }
+
+/// A `Workbook_Open` that RAS cannot express stays VBA under another name, called by the
+/// generated open (spec §12.3); a handler named like a hidden member of the workbook
+/// (`OnSheetActivate`) gets another VBA name.
+#[test]
+fn a_workbook_open_with_resume_stays_vba() {
+    let vba = "Private Sub Workbook_Open()\n    On Error GoTo Failed\n    Debug.Print 1\nDone:\n    Exit Sub\nFailed:\n    Resume Done\nEnd Sub\n\nPrivate Sub Workbook_SheetActivate(ByVal Sh As Object)\n    Debug.Print Sh.Name\nEnd Sub\n";
+    let target = Target::Document {
+        code_name: "ThisWorkbook",
+        workbook: true,
+        controls: &[],
+    };
+    let m = ras_compiler::vba2ras::convert_keeping(vba, &target, &[], &[]);
+    println!("{}", m.text);
+    assert!(m.todos.is_empty(), "{:?}", m.todos);
+    for want in [
+        "Private Sub Workbook_Open_VBA()",
+        "declare function Workbook_Open_VBA(): void;",
+        "@on(\"Workbook.Open\")\nfunction onOpen() {\n    Workbook_Open_VBA();\n}",
+    ] {
+        assert!(m.text.contains(want), "{want}:\n{}", m.text);
+    }
+    let (diags, files) = compile(&[("objects/ThisWorkbook", &m.text)]);
+    assert!(diags.is_empty(), "{diags:?}");
+    let wb = code(&files, "ThisWorkbook");
+    assert!(wb.contains("Private Sub Workbook_Open_VBA()"), "{wb}");
+    assert!(
+        wb.contains("Private Sub onSheetActivate_(ByVal Sh As Object)"),
+        "{wb}"
+    );
+    assert!(!wb.contains("Sub onSheetActivate("), "{wb}");
+}
+
+/// A `Type` is a `struct`; one with an array of fixed size stays VBA with the code that uses
+/// it, and so does an array of fixed size of the module.
+#[test]
+fn types_and_fixed_arrays_of_a_module() {
+    let vba = "Private Type Cols\n    id As Long ' the id\n    name As Long\nEnd Type\n\nPrivate Type Hist\n    months(1 To 12) As Double\nEnd Type\n\nPrivate mIds(1 To 8) As String\n\nPrivate Sub Load(ByRef c As Cols)\n    c.id = 1\nEnd Sub\n\nPublic Function First() As Long\n    Dim c As Cols\n    Load c\n    First = c.id\nEnd Function\n\nPrivate Sub Fill(ByRef h As Hist)\n    h.months(1) = 2\nEnd Sub\n\nPublic Sub Note(ByVal i As Long)\n    mIds(i) = \"x\"\nEnd Sub\n";
+    let m = ras_compiler::vba2ras::convert_keeping(vba, &Target::Standard, &[], &[]);
+    println!("{}", m.text);
+    assert!(m.todos.is_empty(), "{:?}", m.todos);
+    assert_eq!(m.raw, ["Fill", "Note"]);
+    for want in [
+        "struct Cols {\n    id: int; // the id\n    name: int;\n}",
+        "vba`\nPrivate Type Hist\n",
+        "vba`\nPrivate mIds(1 To 8) As String\n`;",
+        "function Load(c: Cols) {",
+        "declare function Fill(byref h: any): void;",
+    ] {
+        assert!(m.text.contains(want), "{want}:\n{}", m.text);
+    }
+    let (diags, files) = compile(&[("Mod1", &m.text)]);
+    assert!(diags.is_empty(), "{diags:?}");
+    let vba_out = code(&files, "Mod1");
+    assert!(vba_out.contains("Type Cols\n    id As Long"), "{vba_out}");
+    assert!(
+        vba_out.contains("Private mIds(1 To 8) As String"),
+        "{vba_out}"
+    );
+}
+
+/// `(attrs And vbDirectory) = vbDirectory`: the `And` is bitwise, and the comparison is of the
+/// numbers (not of a Boolean made -1).
+#[test]
+fn a_bitwise_and_compared_with_a_number() {
+    let vba = "Public Function IsDir(ByVal attrs As Long) As Boolean\n    IsDir = (attrs And vbDirectory) = vbDirectory\nEnd Function\n\nPublic Sub Report(ByVal procName As String, Optional ByVal ws As Worksheet = Nothing)\n    Debug.Print procName\nEnd Sub\n";
+    let m = ras_compiler::vba2ras::convert_keeping(vba, &Target::Standard, &[], &[]);
+    // The repairs the take-over makes (`ras_sync::repair_imported`), until there are none.
+    let mut text = m.text.clone();
+    for _ in 0..8 {
+        let source = SourceInput {
+            path: PathBuf::from("src/Mod1.ras"),
+            rel_path: "src/Mod1.ras".into(),
+            key: "Mod1".into(),
+            kind: ModuleKind::User,
+            text: text.clone(),
+        };
+        let prog = analyze(vec![source], Config::default());
+        let md = prog.modules.iter().find(|md| md.key == "Mod1").unwrap();
+        let fixes: Vec<&ras_compiler::Fix> =
+            prog.repairs.iter().filter(|f| f.module == md.id).collect();
+        let fixed = ras_compiler::apply_fixes(&md.text, &fixes);
+        if fixed == text {
+            break;
+        }
+        text = fixed;
+    }
+    println!("{text}");
+    assert!(
+        text.contains("return (attrs & vbDirectory) == vbDirectory;"),
+        "{text}"
+    );
+    let (diags, files) = compile(&[("Mod1", &text)]);
+    assert!(diags.is_empty(), "{diags:?}");
+    let out = code(&files, "Mod1");
+    println!("{out}");
+    assert!(!out.contains("? -1"), "{out}");
+    assert!(
+        out.contains("Optional ByVal ws As Worksheet = Nothing"),
+        "{out}"
+    );
+}

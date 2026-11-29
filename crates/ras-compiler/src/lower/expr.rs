@@ -111,6 +111,8 @@ pub(crate) fn literal_default(d: &Expr, ty: &Type) -> Option<String> {
         ExprKind::Bool(b) => Some(if *b { "True".into() } else { "False".into() }),
         // `dbNull`: VBA's `Null` (`Optional ByVal headers As Variant = Null`).
         ExprKind::Name(n) if n.text == "dbNull" && matches!(ty, Type::Any) => Some("Null".into()),
+        // `ws: Excel.Worksheet = null`: `Optional ByVal ws As Worksheet = Nothing`.
+        ExprKind::Null if ty.is_object() => Some("Nothing".into()),
         _ => None,
     }
 }

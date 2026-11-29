@@ -438,6 +438,30 @@ pub(crate) fn protections(
     Ok(out)
 }
 
+/// The sheets of the file that do not show their row and column headings (表示 > 見出し off:
+/// `showRowColHeaders="0"` on the first `sheetView`), by name.
+pub(crate) fn hidden_headings(bytes: &[u8]) -> Result<HashSet<String>> {
+    let mut pack = Pack::open(bytes)?;
+    let workbook = pack.text(WORKBOOK)?.ok_or("xl/workbook.xml がありません")?;
+    let parts = sheet_parts(&mut pack, &workbook)?;
+    let mut out = HashSet::new();
+    for (name, part) in parts {
+        let Some(doc) = pack.find(&part).and_then(|p| pack.text(&p).ok().flatten()) else {
+            continue;
+        };
+        let Some(tag) = scan::tags(&doc, 0).find(|t| !t.is_close() && t.local() == "sheetView")
+        else {
+            continue;
+        };
+        if scan::attr(&doc, tag.start..tag.end, "showRowColHeaders")
+            .is_some_and(|v| v == "0" || v == "false")
+        {
+            out.insert(name);
+        }
+    }
+    Ok(out)
+}
+
 /// The password is the one the sheet was protected with (any, when it has none).
 fn password_fits(doc: &str, tag: std::ops::Range<usize>, password: &str) -> bool {
     let attr = |k: &str| scan::attr(doc, tag.clone(), k).filter(|v| !v.is_empty());

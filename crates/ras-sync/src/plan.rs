@@ -348,6 +348,19 @@ fn undo(project: &mut dyn VbProject, journal: Vec<Undo>) -> Vec<String> {
     failed
 }
 
+/// `f`, or for `RAS_Glue`, without the calls of `RAS_InitAll` to the modules a pending take-over
+/// leaves as they are in the workbook (their hand-written code has no `RAS_ModInit`).
+pub fn without_pending_inits(f: &OutputFile, opts: &SyncOptions) -> OutputFile {
+    if f.name != "RAS_Glue" || opts.pending.is_empty() {
+        return f.clone();
+    }
+    ras_compiler::emit::without_lines(f, |line| {
+        line.trim()
+            .strip_suffix(".RAS_ModInit")
+            .is_some_and(|m| opts.is_pending(m))
+    })
+}
+
 /// Brings the project in line with the generated modules.
 ///
 /// Nothing is written when a check fails. When a write fails half-way, the modules already
@@ -371,7 +384,7 @@ pub fn apply(
     let files: Vec<OutputFile> = files
         .iter()
         .filter(|f| f.kind != VModuleKind::Form && !opts.is_pending(&f.name))
-        .cloned()
+        .map(|f| without_pending_inits(f, opts))
         .collect();
     let files = &files[..];
     let existing = project.components()?;

@@ -112,6 +112,14 @@ pub fn data_with(
         }
         json!({ "before": before, "structure": diff::structure_lines(d), "changes": by_sheet })
     });
+    // The sheets that hide their row and column headings (表示 > 見出し).
+    if let Some(hidden) = source.and_then(|b| crate::patch::hidden_headings(b).ok()) {
+        for sheet in &mut sheets {
+            if hidden.contains(sheet["name"].as_str().unwrap_or_default()) {
+                sheet["headings"] = json!(false);
+            }
+        }
+    }
     // The sheets protected (シートの保護), as the file has them.
     if let Some(mut list) = source.and_then(|b| crate::patch::protections(b).ok()) {
         for sheet in &mut sheets {
