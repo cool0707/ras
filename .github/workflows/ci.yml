@@ -104,8 +104,11 @@ jobs:
             os: windows-latest
             target: aarch64-pc-windows-msvc
             exe: ras.exe
+          # Not ubuntu-latest: the binary needs the GLIBC of the runner it is built on
+          # (24.04 = 2.39), so building on 22.04 keeps it to 2.35 (Debian 12, Ubuntu 22.04).
           - name: linux-x64
-            os: ubuntu-latest
+            os: ubuntu-22.04
+            max-glibc: "2.35"
             target: x86_64-unknown-linux-gnu
             exe: ras
           - name: macos-arm64
@@ -148,6 +151,20 @@ jobs:
             fi
           done
           test -f dist/ras_book.node
+      # Fails when a binary needs a newer GLIBC than the matrix allows (e.g. after a runner change).
+      - name: Check GLIBC requirement
+        if: matrix.max-glibc
+        shell: bash
+        run: |
+          for f in dist/${{ matrix.exe }} dist/ras_book.node; do
+            need=$(objdump -T "$f" | grep -oE 'GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?' | sed 's/GLIBC_//' | sort -uV | tail -1)
+            echo "$f: GLIBC $need"
+            top=$(printf '%s\n%s\n' "$need" "${{ matrix.max-glibc }}" | sort -V | tail -1)
+            if [ "$top" != "${{ matrix.max-glibc }}" ]; then
+              echo "::error::$f needs GLIBC $need (> ${{ matrix.max-glibc }})"
+              exit 1
+            fi
+          done
       # Drives real COM objects (Scripting.Dictionary, WScript.Shell) through the addon.
       - name: Smoke-test ras_com
         if: matrix.name == 'windows-x64'
