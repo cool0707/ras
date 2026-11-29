@@ -26,7 +26,8 @@ import { initialControlOperations } from "../../src/userForm/collections";
 import { createControl, controlMetadata } from "../../src/userForm/toolbox";
 import type { ToolboxType } from "../../src/userForm/toolbox";
 import type { PropertyDraftStore, PropertyReply } from "./PropertyGrid";
-import { designerStrings } from "../../src/userForm/protocol";
+import { designerStringsFor } from "../../src/userForm/protocol";
+import { applyContentLanguage, applyLanguage, initialLanguage } from "./language";
 import "@vscode/codicons/dist/codicon.css";
 import "./app.css";
 import { Icon } from "./Icon";
@@ -61,6 +62,8 @@ interface ViewState {
   smartGuides?: boolean;
 }
 const bridge = acquireVsCodeApi();
+const startLanguage = initialLanguage();
+applyContentLanguage(undefined);
 const mergeViewState = (next: ViewState) => bridge.setState({ ...bridge.getState(), ...next });
 const PROPERTIES_MIN = 220;
 const PROPERTIES_DEFAULT = 300;
@@ -68,7 +71,7 @@ const PROPERTIES_DEFAULT = 300;
 const propertiesMax = (workspace: HTMLElement | null) =>
   Math.max(PROPERTIES_MIN, (workspace?.clientWidth ?? 1200) - 160 - 240);
 export function App() {
-  const [strings, setStrings] = useState(designerStrings);
+  const [strings, setStrings] = useState(() => designerStringsFor(startLanguage));
   const [document, setDocument] = useState<DesignerDocument>();
   const [error, setError] = useState<string>();
   const [editError, setEditError] = useState<string>();
@@ -160,8 +163,12 @@ export function App() {
           saving: message.saving,
           error: message.error,
         });
-      if (message.type === "localization") setStrings(message.strings);
+      if (message.type === "localization") {
+        if (message.language) applyLanguage(message.language);
+        setStrings(message.strings);
+      }
       if (message.type === "document") {
+        applyContentLanguage(message.document.contentLanguage);
         if (pendingEvent.current && message.version !== pendingEvent.current.version) {
           pendingEvent.current = undefined;
           setEventPending(false);

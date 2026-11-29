@@ -1,0 +1,58 @@
+---
+title: Testing
+description: Tests written in test/*.test.ras in the same style as vitest, and the options of ras test. Rolling back the workbook and replacing dialogs.
+---
+
+Tests are written in `*.test.ras` files under `test/`, in the same style as vitest (spec §14.12). The test files and helpers (the `.ras` files in `test/`) are not included in the workbook. `ras test` does not start Excel; it runs on the [Excel stand-in](run.md#excel-stand-in). The functions and matchers you can use are in the [test API](../api/test.md).
+
+```typescript
+// test/report.test.ras
+import { rebuildReport } from "src/report";
+
+describe("rebuildReport", () => {
+    beforeEach(() => useWorkbook("test/fixtures/sales.xlsx"));
+
+    test("writes twice the quantity in column D", () => {
+        rebuildReport();
+        expect(Sheet1.cells(2, 4).value).toBe(6);
+        expect(Sheet1.range("D2:D4").value).toEqual([[6], [10], [4]]);
+    });
+
+    test("does nothing when you choose No at the confirmation", () => {
+        const box = mockMsgBox(() => vbNo);
+        expect(msgBox("Continue?", vbYesNo)).toBe(vbNo);
+        expect(box.calls.length).toBe(1);
+    });
+});
+```
+
+```typescript
+// src/report.ras
+export function rebuildReport() {
+    for (let r = 2; r <= 4; r++) {
+        const qty = Sheet1.cells(r, 2).value;
+        if (isError(qty)) continue;
+        Sheet1.cells(r, 4).value = qty as int * 2;
+    }
+}
+```
+
+## ras test
+
+```sh
+ras test                          # run all tests
+ras test test/report.test.ras     # specify a file (or folder)
+ras test -t "rebuildReport"       # filter by a string contained in the name (describe > test)
+ras test --list                   # list without running
+ras test --reporter json          # print results as JSON Lines (junit for JUnit XML)
+ras test --watch                  # watch for changes and re-run the affected test files
+ras test --ci                     # make test.only and dialogs that were not replaced into errors
+```
+
+- For each test, the workbook state returns to what it was when the `beforeAll` hooks enclosing that test had finished. The workbook of a failed test is saved in `build/test/workbooks/<test file name>/`.
+- Write the names of `describe` / `test` as string literals.
+- The exit code is 0 if all tests pass, 1 if any fail, and 2 if the tests could not be run, for example because of compile errors. `ras check` also checks the test files.
+
+## Generating tests
+
+In VS Code and the playground, "Generate test" above an `export`ed function in `src/` adds, to `test/<module>.test.ras`, a skeleton test that calls that function and checks its return value. The arguments and expected value are placeholders that fit the types, so rewrite them to the values you want to check.

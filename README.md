@@ -2,6 +2,8 @@
 
 # RAS
 
+**日本語** | [English](README.en.md)
+
 TypeScript に似た構文で書き、VBA に変換して Excel で動かす言語です。型チェック・テスト・Excel なしの実行で、Excel マクロの開発を VS Code とコマンドラインで行えます。
 
 **[▶ ブラウザで試す（プレイグラウンド）](https://cool0707.github.io/ras/playground/)** ・ [リファレンス](https://cool0707.github.io/ras/) ・ [はじめての RAS](https://cool0707.github.io/ras/guide/first-steps-vscode.html) ・ [早見表](https://cool0707.github.io/ras/guide/cheatsheet.html)

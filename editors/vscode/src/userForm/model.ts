@@ -1,5 +1,6 @@
 /* Ported from xlflow (https://github.com/harumiWeb/xlflow), MIT License,
    Copyright (c) 2026 harumiWeb. See THIRD_PARTY_NOTICES.md. */
+import type { Language } from "./i18n";
 import type { DesignerDocument, DesignerProblem, PreviewDocument } from "./protocol";
 import { controlDefaults } from "./toolbox";
 
@@ -15,11 +16,14 @@ export function designerDocument(
   spec: PreviewDocument,
   warnings: DesignerProblem[] = [],
   eventEditable = false,
+  /** The project's content language (its code page); omitted, Japanese. */
+  contentLanguage?: Language,
 ): DesignerDocument {
   const form = spec.form;
   const width = form.width;
   const height = form.height;
   return {
+    ...(contentLanguage ? { contentLanguage } : {}),
     font: form.font,
     foreColor: form.foreColor,
     backColor: form.backColor,

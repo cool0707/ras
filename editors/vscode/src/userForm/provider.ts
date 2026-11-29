@@ -32,7 +32,10 @@ import {
 	resolvePicturePath,
 	writePictureAsset,
 } from "./pictures";
-import { designerStrings, isWebviewMessage } from "./protocol";
+import { designerStringsFor, isWebviewMessage } from "./protocol";
+import { displayLanguage, setDisplayLanguage, t } from "./i18n";
+import type { Language } from "./i18n";
+import { projectContentLanguage } from "./projectLanguage";
 import type { ClipboardSnapshot, DesignerDocument, DesignerError, HostMessage, PictureField, SemanticOperation, WebviewMessage } from "./protocol";
 import { editableControlProperties } from "./contract";
 import type { ParsedSpec } from "./spec";
@@ -98,6 +101,7 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 	constructor(private readonly extensionUri: vscode.Uri) {}
 
 	static register(context: vscode.ExtensionContext): vscode.Disposable {
+		setDisplayLanguage(vscode.env.language);
 		const provider = new UserFormDesignerProvider(context.extensionUri);
 		return vscode.Disposable.from(
 			provider,
@@ -130,6 +134,12 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 		/** The picture picked in the open editor dialog; it is copied and referenced on OK. */
 		let staged: { token: string; controlId: string; field: PictureField; source: string; data: Uint8Array } | undefined;
 		let pickGeneration = 0;
+		/**
+		 * The content language (the project's code page): new controls' fallback font and the
+		 * font of a control without one. Until ras.toml is read, and for a form outside a
+		 * project, the display language.
+		 */
+		let contentLanguage: Language = displayLanguage();
 		const send = (message: HostMessage) => {
 			if (ready) void panel.webview.postMessage(message);
 		};
@@ -140,7 +150,7 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 		};
 		const update = () => {
 			const version = document.version;
-			const parsed = parseSpec(document.getText());
+			const parsed = parseSpec(document.getText(), contentLanguage);
 			if (!parsed.ok) {
 				latest = undefined;
 				send({ type: "invalidDocument", version, error: { code: "invalidSpec", message: parsed.message } });
@@ -157,8 +167,8 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 				if (dataUri) preview.controls[index].picturePreview = dataUri;
 			});
 			if (pictures?.form) preview.form.picturePreview = pictures.form;
-			const designer = designerDocument(preview, [...problems(spec), ...problems(spec, pictures?.issues ?? [])], true);
-			const font = knownSystemUiFont();
+			const designer = designerDocument(preview, [...problems(spec), ...problems(spec, pictures?.issues ?? [])], true, contentLanguage);
+			const font = knownSystemUiFont(contentLanguage);
 			if (font) designer.newControlFont = font;
 			latest = { version, spec, document: designer };
 			send({
@@ -203,7 +213,7 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 				refreshing = false;
 			}
 		};
-		const stale = (): DesignerError => ({ code: "staleDocument", message: "ドキュメントが変更されました。更新後のフォームで操作し直してください。" });
+		const stale = (): DesignerError => ({ code: "staleDocument", message: t("ドキュメントが変更されました。更新後のフォームで操作し直してください。", "The document has changed. Try again on the updated form.") });
 		const current = (version: number) => (latest && latest.version === version && document.version === version ? latest : undefined);
 
 		const writeText = async (text: string): Promise<boolean> => {
@@ -231,7 +241,7 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 					await beforeWrite();
 					if (document.version !== version) return { error: stale() };
 				}
-				if (!(await writeText(result.text))) return { error: { code: "editFailed", message: "フォームを書き換えられませんでした。" } };
+				if (!(await writeText(result.text))) return { error: { code: "editFailed", message: t("フォームを書き換えられませんでした。", "Could not update the form.") } };
 				return result.selectionIds ? { selectionIds: result.selectionIds } : {};
 			} catch (error) {
 				if (error instanceof EditError) return { error: error.toDesignerError() };
@@ -255,7 +265,7 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 		/** Shows the open dialog and stages the chosen file. Nothing is written to the project yet. */
 		const pickPicture = async (message: Extract<WebviewMessage, { type: "picturePick" }>): Promise<Extract<HostMessage, { type: "pictureSelection" }>> => {
 			const reply = { type: "pictureSelection" as const, requestId: message.requestId };
-			if (!specFile) return { ...reply, error: { code: "pictureUnavailable", message: "画像は、ファイルとして保存されたフォームでだけ設定できます。" } };
+			if (!specFile) return { ...reply, error: { code: "pictureUnavailable", message: t("画像は、ファイルとして保存されたフォームでだけ設定できます。", "Pictures can only be set on a form saved as a file.") } };
 			if (!takesPicture(message.version, message.controlId, message.field)) return { ...reply, error: stale() };
 			const icon = message.field === "mouseIcon";
 			const generation = ++pickGeneration;
@@ -266,13 +276,13 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 					canSelectFolders: false,
 					canSelectMany: false,
 					defaultUri: vscode.Uri.file(root),
-					title: icon ? "マウス アイコン（アイコン / カーソル）を選択" : message.controlId ? "コントロールの画像を選択" : "フォームの画像を選択",
-					openLabel: "選択",
-					filters: icon ? { "アイコン / カーソル": ICON_EXTENSIONS } : { 画像: PICTURE_EXTENSIONS },
+					title: icon ? t("マウス アイコン（アイコン / カーソル）を選択", "Choose a mouse icon (icon / cursor)") : message.controlId ? t("コントロールの画像を選択", "Choose the control's picture") : t("フォームの画像を選択", "Choose the form's picture"),
+					openLabel: t("選択", "Select"),
+					filters: icon ? { [t("アイコン / カーソル", "Icons / cursors")]: ICON_EXTENSIONS } : { [t("画像", "Pictures")]: PICTURE_EXTENSIONS },
 				});
 				const uri = picked?.[0];
 				if (!uri) return reply;
-				if (uri.scheme !== "file") throw new PictureError("このコンピューター上の画像ファイルを選んでください。");
+				if (uri.scheme !== "file") throw new PictureError(t("このコンピューター上の画像ファイルを選んでください。", "Choose a picture file on this computer."));
 				const { data, info } = await readPictureFile(uri.fsPath, icon);
 				const plan = await planPictureAsset(root, uri.fsPath, data);
 				// The editor was closed, or another file was picked, while this one was read.
@@ -297,7 +307,7 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 		const commitPicture = async (message: Extract<WebviewMessage, { type: "pictureCommit" }>): Promise<{ error?: DesignerError }> => {
 			const picture = staged;
 			if (!specFile || !picture || picture.token !== message.token || picture.controlId !== message.controlId || picture.field !== message.field)
-				return { error: { code: "pictureUnavailable", message: "画像の選択が無効になりました。もう一度選んでください。" } };
+				return { error: { code: "pictureUnavailable", message: t("画像の選択が無効になりました。もう一度選んでください。", "The picture selection is no longer valid. Choose it again.") } };
 			if (!takesPicture(message.version, message.controlId, message.field)) return { error: stale() };
 			let created: string | undefined;
 			try {
@@ -314,7 +324,7 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 						try {
 							await writePictureAsset(plan, picture.data);
 						} catch (error) {
-							throw new EditError("pictureUnavailable", `画像を ${ASSET_FOLDER} にコピーできませんでした: ${error instanceof Error ? error.message : String(error)}`);
+							throw new EditError("pictureUnavailable", t(`画像を ${ASSET_FOLDER} にコピーできませんでした: ${error instanceof Error ? error.message : String(error)}`, `Could not copy the picture to ${ASSET_FOLDER}: ${error instanceof Error ? error.message : String(error)}`));
 						}
 						created = plan.copyTo;
 						// Have the preview ready when the edit redraws the canvas.
@@ -347,7 +357,7 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 				};
 				const pasteInto = async (content: ClipboardContent, parentId: string, offset: number) => {
 					if (content.hasPicturePaths && content.projectKey !== key)
-						return { error: { code: "crossProjectPicture", message: "画像のパスを持つコントロールは同じプロジェクト内にだけ貼り付けられます。" } };
+						return { error: { code: "crossProjectPicture", message: t("画像のパスを持つコントロールは同じプロジェクト内にだけ貼り付けられます。", "Controls with picture paths can only be pasted within the same project.") } };
 					const op: SemanticOperation = {
 						type: "pasteControls",
 						snapshot: content.snapshot,
@@ -369,7 +379,7 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 					}
 					case "paste": {
 						const content = this.clipboard.read();
-						if (!content) return { error: { code: "clipboardEmpty", message: "クリップボードが空です。" } };
+						if (!content) return { error: { code: "clipboardEmpty", message: t("クリップボードが空です。", "The clipboard is empty.") } };
 						const pasteKey = JSON.stringify([document.uri.toString(), message.parentId]);
 						const result = await pasteInto(content, message.parentId, this.clipboard.nextOffset(pasteKey));
 						if (!result.error) this.clipboard.pasted(pasteKey);
@@ -409,7 +419,7 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 				switch (message.type) {
 					case "ready":
 						ready = true;
-						send({ type: "localization", strings: designerStrings });
+						send({ type: "localization", strings: designerStringsFor(displayLanguage()), language: displayLanguage() });
 						sendState();
 						update();
 						return;
@@ -451,7 +461,7 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 					case "clipboard":
 					case "edit": {
 						if (busy) {
-							reply(message.requestId, { error: { code: "busy", message: "前の操作を処理しています。" } });
+							reply(message.requestId, { error: { code: "busy", message: t("前の操作を処理しています。", "The previous operation is still being processed.") } });
 							return;
 						}
 						busy = true;
@@ -472,6 +482,16 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 			subscriptions.forEach((s) => s.dispose());
 		});
 		update();
+		if (specFile)
+			void findProjectRoot(specFile)
+				.then(projectContentLanguage)
+				.then((language) => {
+					if (language && language !== contentLanguage && !disposed) {
+						contentLanguage = language;
+						update();
+					}
+				})
+				.catch(() => undefined);
 		// The system UI font is looked up once; the document is sent again with it.
 		if (!knownSystemUiFont())
 			void systemUiFont().then(() => {
@@ -491,23 +511,23 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 		const descendants = deleted.size - ids.length;
 		if (!descendants) return;
 		const names = ids.map((id) => document.controls.find((c) => c.id === id)?.name ?? id).join(", ");
-		const action = "削除";
-		const answer = await vscode.window.showWarningMessage(`「${names}」とその中の ${descendants} 個のコントロールを削除しますか？`, { modal: true }, action);
-		return answer === action ? undefined : { code: "editCancelled", message: "削除を取り消しました。" };
+		const action = t("削除", "Delete");
+		const answer = await vscode.window.showWarningMessage(t(`「${names}」とその中の ${descendants} 個のコントロールを削除しますか？`, `Delete "${names}" and the ${descendants} control(s) in it?`), { modal: true }, action);
+		return answer === action ? undefined : { code: "editCancelled", message: t("削除を取り消しました。", "The deletion was cancelled.") };
 	}
 
 	/** Opens (or appends) the handler of an event in the code-behind (forms/<Name>.ras). */
 	private async openEvent(spec: vscode.TextDocument, document: DesignerDocument | undefined, targetId: string | undefined, choose: boolean) {
-		if (!document) throw new Error("フォームを読み込めていません。");
+		if (!document) throw new Error(t("フォームを読み込めていません。", "The form has not been loaded."));
 		const target = eventTarget(document.controls, targetId);
-		if (!target) throw new Error("このコントロールのイベントは扱えません（カスタム コントロールのハンドラーは手で書いてください）。");
+		if (!target) throw new Error(t("このコントロールのイベントは扱えません（カスタム コントロールのハンドラーは手で書いてください）。", "The events of this control are not supported (write handlers of custom controls by hand)."));
 		const events = eventsForType(target.type, target.objectName);
 		let event: EventDescriptor | undefined = events.find((e) => e.isDefault) ?? events[0];
 		if (choose) {
 			const items = [...events]
 				.sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
 				.map((e) => ({ label: e.name, description: `(${rasParams(e.signature)})`, event: e }));
-			const picked = await vscode.window.showQuickPick(items, { placeHolder: "ハンドラーを開くイベントを選んでください" });
+			const picked = await vscode.window.showQuickPick(items, { placeHolder: t("ハンドラーを開くイベントを選んでください", "Choose the event whose handler to open") });
 			event = picked?.event;
 		}
 		if (!event) return;
@@ -545,9 +565,9 @@ export function designerHtml(webview: vscode.Webview, resources: vscode.Uri): st
 	const nonce = randomBytes(24).toString("hex");
 	const script = webview.asWebviewUri(vscode.Uri.joinPath(resources, "userFormDesigner.js"));
 	const style = webview.asWebviewUri(vscode.Uri.joinPath(resources, "userFormDesigner.css"));
-	return `<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8">
+	return `<!DOCTYPE html><html lang="${displayLanguage()}"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src ${webview.cspSource}; font-src ${webview.cspSource}; img-src ${webview.cspSource} data:;">
-<link rel="stylesheet" href="${style}"><title>${designerStrings.header}</title></head>
+<link rel="stylesheet" href="${style}"><title>${designerStringsFor(displayLanguage()).header}</title></head>
 <body><div id="app"></div><script nonce="${nonce}" src="${script}"></script></body></html>`;
 }

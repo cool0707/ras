@@ -6,6 +6,8 @@
 // and forwards what the user does there. Nothing here imports `vscode`, so that the panel
 // (a browser bundle) and the tests can use it.
 
+import type { Language } from "../userForm/i18n";
+
 /** Property values of a control or the form, by their VBA names (`Caption`, `Text`, `BackColor` …). */
 export type ControlState = Record<string, unknown> & { Font?: FontState };
 
@@ -65,6 +67,13 @@ export type UserAction =
 
 /** What the extension posts to the panel. */
 export type PanelMessage =
+	/**
+	 * The panel's languages, posted before the first state: `language` the display language
+	 * (the panel's own text), `contentLanguage` the project's (its code page), which decides the
+	 * font of a control that has none (MS UI Gothic 9pt / Tahoma 8pt). Without it, both are
+	 * the `<html lang>` of the panel's page.
+	 */
+	| { type: "language"; language: Language; contentLanguage: Language }
 	| { type: "state"; state: FormState; focus?: string }
 	| { type: "error"; message: string }
 	| { type: "blocked" }
