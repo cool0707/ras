@@ -560,7 +560,9 @@ fn a_storage_that_is_not_a_designer_is_refused() {
     let error =
         ras_form::snapshot("MutationForm", &source.streams, &source.storages, 932).unwrap_err();
     assert!(
-        error.to_string().contains("デザイナストレージを読めません"),
+        error
+            .to_string()
+            .contains("フォームのデザイナーのデータを読めません"),
         "{error}"
     );
 

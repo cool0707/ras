@@ -344,7 +344,7 @@ pub fn pull_with(
     }
     if form.streams.is_empty() {
         return Err(format!(
-            "フォーム `{name}` のデザイナストレージがブックにありません"
+            "フォーム `{name}` のデザイナーのデータがブックにありません"
         ));
     }
     let snapshot = crate::snapshot(name, &form.streams, &form.storages, codepage)

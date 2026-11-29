@@ -509,7 +509,9 @@ impl<'p> Gen<'p> {
             self.diags.push(Diagnostic {
                 severity: Severity::Warning,
                 code: "W1410",
-                message: format!("{what} はデバッグ実行（JavaScript ランタイム）では動作しません。実行時にエラーになります"),
+                message: format!(
+                    "{what} は RAS 上の実行では使えません（呼び出すと実行時エラー 445 になります）"
+                ),
                 module: Some(self.module),
                 span,
             });

@@ -467,7 +467,7 @@ fn generate_test_json(input: &str, path: &str, name: &str) -> Json {
     match ras_compiler::testgen::generate(&prog, f, existing) {
         Some(g) => json!({ "path": g.path, "created": g.created, "text": g.text, "line": g.line }),
         None => {
-            json!({ "error": format!("{name} のテストは生成できません（src/ のモジュールの export された関数だけです）") })
+            json!({ "error": format!("{name} のテストは生成できません（テストを生成できるのは、src/ のモジュールで export された関数だけです）") })
         }
     }
 }

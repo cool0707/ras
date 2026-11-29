@@ -262,16 +262,14 @@ function edgeIssues(root: JsonObject, path: string): ValidationIssue[] {
 	];
 }
 
-function supportSuggestion(level: string): string | undefined {
+function supportMessage(field: string, level: string): string {
 	switch (level) {
 		case "best-effort":
-			return "ベストエフォートの項目です。生成されたフォームを Excel で確認してください。";
+			return `${field} は Excel で同じにならないことがあります。生成したフォームを Excel で確かめてください。`;
 		case "observed-only":
-			return "観測値として扱われ、ビルドでの再現は保証されません。";
-		case "custom/unchecked":
-			return "カスタム コントロールは受け付けますが、種類固有の内容は検証できません。";
+			return `${field} はブックから読み取った値の記録で、フォームの生成では再現されないことがあります。`;
 	}
-	return undefined;
+	return `${field} の内容は検査されません。`;
 }
 
 function validateObject(root: JsonObject, properties: Record<string, PropertyContract>, path: string): ValidationIssue[] {
@@ -298,7 +296,7 @@ function validateObject(root: JsonObject, properties: Record<string, PropertyCon
 			issues.push(issue("UFV021", "error", `${field} は ${contract.minimum}〜${contract.maximum} でなければなりません。`, field));
 		if (value !== null && contract.children && isObject(value)) issues.push(...validateObject(value, contract.children, field));
 		if (contract.support !== "supported" && contract.support !== "snapshot-only")
-			issues.push(issue("UFV013", "warning", `${field} のサポートは ${contract.support} です。`, field, supportSuggestion(contract.support)));
+			issues.push(issue("UFV013", "warning", supportMessage(field, contract.support), field));
 	}
 	for (const key of Object.keys(properties).sort()) {
 		if (properties[key].required && !lookupRaw(root, key)[1]) issues.push(issue("UFV004", "error", `${join(path, key)} は必須です。`, join(path, key)));

@@ -77,7 +77,7 @@ impl std::fmt::Display for SnapshotError {
         match self {
             SnapshotError::Read(e) => write!(f, "{e}"),
             SnapshotError::Inconsistent(m) => {
-                write!(f, "デザイナストレージの内容が矛盾しています（{m}）")
+                write!(f, "フォームのデザイナーのデータが矛盾しています（{m}）")
             }
         }
     }

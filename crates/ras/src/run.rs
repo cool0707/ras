@@ -107,7 +107,7 @@ pub fn find_node() -> Result<Node, String> {
             });
         }
     }
-    Err("JavaScript のランタイムが見つかりません。Node.js をインストールして PATH を通すか、環境変数 RAS_NODE に node（または VS Code の実行ファイル）のパスを指定してください".into())
+    Err("RAS 上で実行するには Node.js が必要です。Node.js をインストールして PATH を通すか、環境変数 RAS_NODE に node（または VS Code の実行ファイル）のパスを指定してください".into())
 }
 
 /// The `ras_book` addon: `RAS_BOOK_ADDON`, or `ras_book.node` next to this program. In a
@@ -154,7 +154,7 @@ pub fn find_book_addon() -> Result<PathBuf, String> {
         return Ok(addon);
     }
     Err(format!(
-        "ブックの代役のアドオン ras_book.node が {} にありません。配布物の ras_book.node を ras と同じフォルダーに置くか、環境変数 RAS_BOOK_ADDON でパスを指定してください",
+        "Excel 互換レイヤーのファイル ras_book.node が {} にありません。配布物の ras_book.node を ras と同じフォルダーに置くか、環境変数 RAS_BOOK_ADDON でパスを指定してください",
         dir.display()
     ))
 }

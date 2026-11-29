@@ -121,7 +121,7 @@ module.exports = function createExcel(rt, addon, options) {
     }
 
     function needsExcel(what) {
-        throw new RasError(`${what} は Excel が必要です。Excel のないデバッグ実行（ブックの代役）では使えません`, 445, "RAS");
+        throw new RasError(`${what} には Excel が必要です（RAS 上の実行では使えません）`, 445, "RAS");
     }
     /** Runs a call of the addon; its errors become Excel's run-time error 1004. */
     function book(f) {
@@ -1757,7 +1757,7 @@ module.exports = function createExcel(rt, addon, options) {
             return;
         }
         const where = subAddress ? `${address}#${subAddress}` : address;
-        rt.note(`リンク先 ${where} を開きます（Excel のないデバッグ実行では開きません）`);
+        rt.note(`リンク先 ${where} を開きます（RAS 上の実行では実際には開きません）`);
     }
     /**
      * `Hyperlinks`: of a sheet (`range` null), or of the cells of a range. Its items are those of
@@ -2252,7 +2252,7 @@ module.exports = function createExcel(rt, addon, options) {
             return 0;
         }
         get OperatingSystem() {
-            return `${process.platform} (Excel の代役)`;
+            return `${process.platform} (RAS)`;
         }
         get PathSeparator() {
             return path.sep;
@@ -2498,18 +2498,18 @@ module.exports = function createExcel(rt, addon, options) {
         if (project !== null) return project;
         const file = options.workbook ? path.resolve(root, options.workbook) : null;
         if (file !== null) {
-            if (!fs.existsSync(file)) throw new RasError(`ブック ${file} が見つかりません（ras.toml の project.workbook）`, 1004, "RAS");
+            if (!fs.existsSync(file)) throw new RasError(`ras.toml の project.workbook のブック ${file} が見つかりません`, 1004, "RAS");
             const handle = book(() => Book.open(file));
             // Excel takes its calculation mode from the first workbook it opens.
             const manual = handle.savedManual();
             if (manual) app.$state.Calculation = XL.manual;
             project = new Workbook(handle, file, true);
             app.$sources.push(file);
-            rt.note(`Excel を使わずに実行します。${path.basename(file)} を読み込み、数式は GridCraft の計算エンジンで計算します`);
-            if (manual) rt.note("このブックは計算方法が手動で保存されています。数式は Calculate を呼ぶまで計算し直しません（Application.Calculation）");
+            rt.note(`Excel を使わずに RAS 上で実行します（ブック: ${path.basename(file)}）`);
+            if (manual) rt.note("このブックは計算方法が「手動」で保存されているため、数式は Calculate を呼ぶまで再計算しません（Application.Calculation）");
         } else {
             project = new Workbook(Book.create(), null, true);
-            rt.note("Excel を使わずに実行します。ras.toml に workbook がないため、空のブックで実行します");
+            rt.note("Excel を使わずに RAS 上で実行します（ras.toml に workbook がないため、空のブックで実行します）");
         }
         app.$books.unshift(project);
         if (app.$activeBook === null) app.$activeBook = project;
@@ -2532,7 +2532,7 @@ module.exports = function createExcel(rt, addon, options) {
     }
 
     function runMacro(name) {
-        throw new RasError(`手書きの VBA（${name}）は、Excel のないデバッグ実行では実行できません`, 445, "RAS");
+        throw new RasError(`手書きの VBA（${name}）は RAS 上の実行では呼び出せません`, 445, "RAS");
     }
 
     /** Saves the workbooks the program changed (when it ends). */
@@ -3423,7 +3423,7 @@ module.exports = function createExcel(rt, addon, options) {
             const all = this.$all;
             if (typeof index === "string") {
                 const hit = all.find((c) => sameName(c.Name, index));
-                if (hit === undefined) fail(`Shapes("${index}")（Excel のないデバッグ実行で読めるのはコントロールだけです）`);
+                if (hit === undefined) fail(`Shapes("${index}")（RAS 上の実行で読めるのはコントロールだけです）`);
                 return hit;
             }
             const i = Math.floor(rt.cnum(index));

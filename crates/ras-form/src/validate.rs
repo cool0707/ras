@@ -152,7 +152,15 @@ fn validate_object(root: &Map<String, Value>, props: &Props, path: &str) -> Vec<
             issues.push(issue(
                 "UFV013",
                 Severity::Warning,
-                format!("{field} のサポートレベルは {} です。", prop.support.label()),
+                match prop.support {
+                    Support::BestEffort => format!(
+                        "{field} は Excel で同じにならないことがあります。生成したフォームを Excel で確かめてください。"
+                    ),
+                    Support::ObservedOnly => format!(
+                        "{field} はブックから読み取った値の記録で、フォームの生成では再現されないことがあります。"
+                    ),
+                    _ => format!("{field} の内容は検査されません。"),
+                },
                 &field,
             ));
         }

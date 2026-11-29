@@ -194,7 +194,7 @@ export class NodeWorld {
                     get(_t, prop) {
                         if (prop === "__esModule" || typeof prop === "symbol") return undefined;
                         return () => {
-                            throw new Error(`${name}.${String(prop)} はブラウザでは使えません`);
+                            throw new Error(`${name}.${String(prop)} はプレイグラウンドでは使えません`);
                         };
                     },
                 },

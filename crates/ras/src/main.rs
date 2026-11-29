@@ -57,15 +57,15 @@ enum Command {
         /// 機械的に直せる警告（Excel / VBA のメンバー名の大文字小文字など）をソースに書き戻す
         #[arg(long)]
         fix: bool,
-        /// stand-in: Excel を使わない実行（ras run・ras test・Excel のないデバッグ実行）のブックの代役で使えないものも警告する
+        /// stand-in: RAS 上の実行（ras run・ras test・Excel を使わないデバッグ実行）の Excel 互換レイヤーで使えないものも警告する
         #[arg(long, value_enum, value_name = "TARGET")]
         target: Option<CheckTarget>,
     },
-    /// VBA ファイルを build/ に出力する（--target js でデバッグ用の JavaScript を build/debug/ に出力する）
+    /// VBA ファイルを build/ に出力する（--target js でデバッグ実行用のファイルを build/debug/ に出力する）
     Build {
         #[command(flatten)]
         build: BuildArgs,
-        /// 出力形式（vba: VBA モジュール / js: デバッグ実行用の JavaScript とソースマップ）
+        /// 出力形式（vba: VBA モジュール / js: デバッグ実行用のファイルとソースマップ）
         #[arg(long, value_enum, default_value_t = Target::Vba)]
         target: Target,
     },
@@ -86,7 +86,7 @@ enum Command {
         /// VBE 上で編集された RAS 管理モジュール（ドリフト）を上書きする
         #[arg(long)]
         overwrite: bool,
-        /// 不可視の Excel 経由で書き込む（未実装）
+        /// 画面に表示しない Excel を起動して、その Excel から書き込む（未実装）
         #[arg(long)]
         via_excel: bool,
     },
@@ -108,7 +108,7 @@ enum Command {
         #[command(subcommand)]
         action: FormCommand,
     },
-    /// 関数を Excel なしで実行する（デバッグ実行と同じ JavaScript ランタイムとブックの代役。出力・エラー・変更されたセルを表示する）
+    /// 関数を Excel を使わずに RAS 上で実行し、出力・エラー・変更されたセルを表示する
     Run(run::RunArgs),
     /// 構文と Excel の操作の早見表（TypeScript との違い、型、関数、エラー処理、テスト、コマンド）を表示する
     Cheatsheet,
@@ -117,7 +117,7 @@ enum Command {
         /// コード（省略するとコードの一覧）
         code: Option<String>,
     },
-    /// テスト（test/**/*.test.ras）を Excel なしで実行する
+    /// テスト（test/**/*.test.ras）を Excel を使わずに RAS 上で実行する
     Test(test::TestArgs),
     /// ブックの中身をテキストで見る・比べる（Excel は不要）
     Book {
@@ -177,7 +177,7 @@ enum FormCommand {
 enum CheckTarget {
     /// Excel で動かす VBA（既定）
     Excel,
-    /// ブックの代役
+    /// RAS 上の実行（ras run・ras test・Excel を使わないデバッグ実行）の Excel 互換レイヤー
     StandIn,
 }
 
@@ -534,7 +534,7 @@ fn cmd_build_js(root: &Path, args: &BuildArgs) -> Result<ExitCode, String> {
     };
     let dir = root.join("build").join("debug");
     println!(
-        "デバッグ用の JavaScript を {} に出力しました（実行できる関数: {}）",
+        "デバッグ実行用のファイルを {} に出力しました（実行できる関数: {}）",
         dir.display(),
         if out.entries.is_empty() {
             "なし".to_string()

@@ -97,7 +97,7 @@
 
 ## シートプレビューの実行モード
 
-プロジェクトのブックのシートプレビューでは、リボンのタブの右端のスイッチで「編集」と「実行」を切り替えられます（仕様 §14.10.10）。実行モードではプロジェクトをビルドしてブックの代役で実行し、シートでの操作がイベントを起こします（Excel でデザインモードを外した状態）。ステータスバーの左に「▶ 実行モード」と表示します。
+プロジェクトのブックのシートプレビューでは、リボンのタブの右端のスイッチで「編集」と「実行」を切り替えられます（仕様 §14.10.10）。実行モードではプロジェクトをビルドしてExcel 互換レイヤーで実行し、シートでの操作がイベントを起こします（Excel でデザインモードを外した状態）。ステータスバーの左に「▶ 実行モード」と表示します。
 
 | 操作 | 起こすイベント |
 |---|---|
@@ -186,14 +186,14 @@ describe("sumTo", () => {
 | `project` | `ras.toml` のあるフォルダー。省略時はワークスペースフォルダー。 |
 | `stopOnEntry` | プログラムの先頭で停止します。 |
 | `dialogs` | プログラムが Excel の応答を待っている間に Excel がダイアログを出したときの扱い。`notify`（既定。内容を通知してダイアログを前面に出す）/ `dismiss`（通知したうえでキャンセルに相当するボタンで閉じる。VBA の実行時エラーは「終了」）/ `off`。 |
-| `excel` | プログラムが操作する Excel。`auto`（既定。Windows では Excel、Mac・Linux ではブックの代役）/ `excel`（Excel だけ）/ `standIn`（Windows でもブックの代役）。省略時は設定 `ras.debug.excel`。 |
-| `runtimeExecutable` / `comAddon` / `bookAddon` / `mockHost` | 実行に使う Node.js、Excel 接続用アドオン、ブックの代役のアドオン、Excel の代役モジュールを差し替えます（通常は不要）。 |
+| `excel` | プログラムが操作する Excel。`auto`（既定。Windows では Excel、Mac・Linux ではExcel 互換レイヤー）/ `excel`（Excel だけ）/ `standIn`（Windows でもExcel 互換レイヤー）。省略時は設定 `ras.debug.excel`。 |
+| `runtimeExecutable` / `comAddon` / `bookAddon` / `mockHost` | 実行に使う Node.js、Excel 接続用アドオン、Excel 互換レイヤーのアドオン、Excel 互換レイヤーモジュールを差し替えます（通常は不要）。 |
 
 デバッグは VBA 上ではなく、プログラムを JavaScript に変換して VS Code 同梱のランタイムで実行します。Excel の操作は、同梱のアドオン（`ras_com.node`、Windows 専用）を通じて実際の Excel に対して行われます。
 
 Mac・Linux や Excel の無い Windows では、Excel の代わりに `ras.toml` の `workbook` のブックを読み込み、そのセルを読み書きして実行します（同梱のアドオン `ras_book.node`）。
 
-- 数式は xljs と同じ GridCraft の計算エンジンで計算し、セルを書き換えると Excel の自動計算と同じく計算し直します。
+- 数式は Excel 互換レイヤーが計算し、セルを書き換えると Excel の自動計算と同じく計算し直します。
 - プログラムが変更したブックは、終了時に `build/debug/workbooks/` に保存します。元のブックは書き換えません。
 - セルの挿入・削除、切り取り・コピー・貼り付け（Excel の中だけ。ほかのアプリケーションとは受け渡ししません）、並べ替え・フィルターに対応しています。
 - フォント・色・罫線・列幅などの書式はブックに保存します（画面が無いので描画はしません）。
@@ -218,8 +218,8 @@ Mac・Linux や Excel の無い Windows では、Excel の代わりに `ras.toml
 | `ras.codeLens.run` | `true` | 単独で起動できる関数の上に「Excelで実行」（Windows のみ）と「デバッグ実行」の CodeLens を表示します。 |
 | `ras.debug.runtimeExecutable` | `""` | デバッグ実行に使う Node.js のパス。空の場合は VS Code 同梱のランタイムを使います。 |
 | `ras.debug.comAddon` | `""` | Excel 接続用アドオン（`ras_com.node`）のパス。空の場合は拡張機能に同梱のもの、無ければ `ras` と同じフォルダーのものを使います。 |
-| `ras.debug.excel` | `auto` | デバッグ実行でプログラムが操作する Excel。`auto`（Windows では Excel、それ以外ではブックの代役）/ `excel` / `standIn`（Windows でもブックの代役）。 |
-| `ras.debug.bookAddon` | `""` | ブックの代役のアドオン（`ras_book.node`）のパス。空の場合は拡張機能に同梱のもの、無ければ `ras` と同じフォルダーのものを使います。 |
+| `ras.debug.excel` | `auto` | デバッグ実行でプログラムが操作する Excel。`auto`（Windows では Excel、それ以外ではExcel 互換レイヤー）/ `excel` / `standIn`（Windows でもExcel 互換レイヤー）。 |
+| `ras.debug.bookAddon` | `""` | Excel 互換レイヤーのアドオン（`ras_book.node`）のパス。空の場合は拡張機能に同梱のもの、無ければ `ras` と同じフォルダーのものを使います。 |
 | `ras.debug.dialogs` | `notify` | Excel がダイアログを出して応答を待っているときの扱い（`notify` / `dismiss` / `off`）。`launch.json` の `dialogs` で構成ごとに上書きできます。 |
 
 RAS ファイルでは、言語サーバーによるセマンティックハイライト（`editor.semanticHighlighting.enabled`）を既定で有効にしています。

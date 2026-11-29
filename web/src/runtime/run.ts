@@ -368,7 +368,7 @@ export class ServeSession {
             this.exited = this.world.finish(code);
             if (this.reply === null) return ended(`プログラムが終了しました（終了コード ${this.exited}）。`);
         }
-        const reply = this.reply ?? { id: 0, ok: false, error: { code: 0, description: "プログラムが答えませんでした。", file: null, line: 0 } };
+        const reply = this.reply ?? { id: 0, ok: false, error: { code: 0, description: "プログラムから応答がありませんでした。", file: null, line: 0 } };
         return { reply, snapshot: this.snapshot(reply) };
     }
 

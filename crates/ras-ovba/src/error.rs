@@ -56,27 +56,27 @@ pub enum OvbaError {
 impl fmt::Display for OvbaError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            OvbaError::Io(e) => write!(f, "I/O error: {e}"),
-            OvbaError::Zip(e) => write!(f, "zip container error: {e}"),
-            OvbaError::Cfb(e) => write!(f, "compound file error: {e}"),
-            OvbaError::Format(m) => write!(f, "invalid VBA project data: {m}"),
+            OvbaError::Io(e) => write!(f, "ファイルの読み書きに失敗しました: {e}"),
+            OvbaError::Zip(e) => write!(f, "ブックのファイルを読み取れません: {e}"),
+            OvbaError::Cfb(e) => write!(f, "ブックの VBA プロジェクトを読み取れません: {e}"),
+            OvbaError::Format(m) => write!(f, "ブックの VBA プロジェクトの内容が正しくありません: {m}"),
             OvbaError::Protected => {
-                write!(f, "the VBA project is password protected (locked for viewing)")
+                write!(f, "VBA プロジェクトがパスワードで保護されているため、読み書きできません")
             }
             OvbaError::Locked => {
-                write!(f, "the workbook is open in Excel or locked by another process")
+                write!(f, "ブックが Excel で開かれているか、ほかのプログラムが使っています")
             }
             OvbaError::UnknownCodeName(n) => {
-                write!(f, "the workbook has no sheet or workbook with code name `{n}`")
+                write!(f, "ブックに `{n}` というコード名のシート（またはブック）がありません")
             }
-            OvbaError::UnsupportedFormat(m) => write!(f, "unsupported: {m}"),
-            OvbaError::Verify(m) => write!(f, "verification after writing failed: {m}"),
-            OvbaError::Encoding(m) => write!(f, "code page error: {m}"),
-            OvbaError::InvalidRequest(m) => write!(f, "invalid request: {m}"),
+            OvbaError::UnsupportedFormat(m) => write!(f, "対応していない形式です: {m}"),
+            OvbaError::Verify(m) => write!(f, "書き込んだ内容を確かめたところ、正しく書き込めていませんでした: {m}"),
+            OvbaError::Encoding(m) => write!(f, "文字コードを変換できません: {m}"),
+            OvbaError::InvalidRequest(m) => write!(f, "指定が正しくありません: {m}"),
             OvbaError::Sheet(e) => write!(f, "{e}"),
             OvbaError::DuplicateProcedure { module, procedure } => write!(
                 f,
-                "the document module `{module}` already has a hand-written procedure `{procedure}`; the generated code defines it too (VBA: ambiguous name)"
+                "ドキュメントモジュール `{module}` には手書きの `{procedure}` があり、RAS が生成するプロシージャと名前が重なります"
             ),
         }
     }

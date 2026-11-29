@@ -156,7 +156,7 @@
           "type": "boolean",
           "default": true,
           "scope": "resource",
-          "markdownDescription": "単独で起動できる関数の上と、ユーザーフォームのコード（`forms/<名前>.ras`）の先頭に「Excelで実行」（Windows のみ）と「デバッグ実行」の CodeLens を表示します。"
+          "markdownDescription": "単独で起動できる関数の上と、ユーザーフォームのコード（`forms/<名前>.ras`）の先頭に「Excel で実行」（Windows のみ）と「デバッグ実行」の CodeLens を表示します。"
         },
         "ras.codeLens.generateTest": {
           "type": "boolean",
@@ -168,13 +168,13 @@
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "markdownDescription": "デバッグ実行に使う Node.js のパス。空の場合は VS Code に同梱のランタイムを使います（Node.js のインストールは不要です）。"
+          "markdownDescription": "デバッグ実行に使う Node.js のパス。空の場合は VS Code に同梱のものを使います（Node.js のインストールは不要です）。"
         },
         "ras.debug.comAddon": {
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "markdownDescription": "デバッグ実行時に Excel へ接続するアドオン（`ras_com.node`）のパス。空の場合は拡張機能に同梱のもの、無ければ `ras` 実行ファイルと同じフォルダーのものを使います。"
+          "markdownDescription": "デバッグ実行で Excel に接続するためのファイル（`ras_com.node`）のパス。空の場合は拡張機能に同梱のもの、無ければ `ras` 実行ファイルと同じフォルダーのものを使います。"
         },
         "ras.debug.excel": {
           "type": "string",
@@ -185,9 +185,9 @@
           ],
           "default": "auto",
           "markdownEnumDescriptions": [
-            "Windows では Excel（COM）に接続し、それ以外（macOS・Linux）や Excel 接続用アドオンが無い場合は、ブックの代役で実行します。",
+            "Windows では Excel（COM）に接続して実行し、それ以外（macOS・Linux）や Excel に接続するためのファイルが無い場合は、Excel を使わずに RAS 上で実行します。",
             "Excel（COM）にだけ接続します。",
-            "Excel を使わず、`ras.toml` の `workbook` のブックを読み込んだ代役で実行します（Windows でも）。数式は GridCraft の計算エンジンで計算し、変更後のブックは `build/debug/workbooks/` に保存します。"
+            "Windows でも Excel を使わず、`ras.toml` の `workbook` のブックを読み込んで RAS 上で実行します。変更後のブックは `build/debug/workbooks/` に保存します。"
           ],
           "scope": "resource",
           "markdownDescription": "デバッグ実行で、プログラムが操作する Excel。`launch.json` の `excel` で構成ごとに上書きできます。"
@@ -196,7 +196,7 @@
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "markdownDescription": "Excel を使わないデバッグ実行でブックを読み書きするアドオン（`ras_book.node`）のパス。空の場合は拡張機能に同梱のもの、無ければ `ras` 実行ファイルと同じフォルダーのものを使います。"
+          "markdownDescription": "RAS 上で実行するときにブックを読み書きするためのファイル（`ras_book.node`）のパス。空の場合は拡張機能に同梱のもの、無ければ `ras` 実行ファイルと同じフォルダーのものを使います。"
         },
         "ras.debug.dialogs": {
           "type": "string",
@@ -224,7 +224,7 @@
             "ブレークポイントやステップ実行で止まるたびに、そのときのシートをパネルに表示し、前回から変わったセルを強調します。",
             "表示しません。"
           ],
-          "markdownDescription": "Excel を使わないデバッグ実行（ブックの代役）で、一時停止中にシートプレビューを表示するかどうか。"
+          "markdownDescription": "RAS 上で実行するデバッグ実行で、一時停止中にシートプレビューを表示するかどうか。"
         }
       }
     },
@@ -582,15 +582,15 @@
               },
               "runtimeExecutable": {
                 "type": "string",
-                "markdownDescription": "プログラムを実行する Node.js のパス。省略時は VS Code に同梱のランタイムを使います。"
+                "markdownDescription": "プログラムを実行する Node.js のパス。省略時は VS Code に同梱のものを使います。"
               },
               "comAddon": {
                 "type": "string",
-                "markdownDescription": "Excel に接続するアドオン（`ras_com.node`）のパス。省略時は拡張機能に同梱のものを使います。"
+                "markdownDescription": "Excel に接続するためのファイル（`ras_com.node`）のパス。省略時は拡張機能に同梱のものを使います。"
               },
               "mockHost": {
                 "type": "string",
-                "markdownDescription": "Excel の代わりに使う JavaScript モジュールのパス（Excel の無い環境でのテスト用）。"
+                "markdownDescription": "Excel の無い環境でのテスト用に、Excel の代わりに接続するファイルのパス。"
               },
               "excel": {
                 "type": "string",
@@ -601,15 +601,15 @@
                 ],
                 "default": "auto",
                 "markdownEnumDescriptions": [
-                  "Windows では Excel（COM）に接続し、それ以外ではブックの代役で実行します。",
+                  "Windows では Excel（COM）に接続して実行し、それ以外では Excel を使わずに RAS 上で実行します。",
                   "Excel（COM）にだけ接続します。",
-                  "Excel を使わず、`ras.toml` の `workbook` のブックを読み込んだ代役で実行します。"
+                  "Excel を使わず、`ras.toml` の `workbook` のブックを読み込んで RAS 上で実行します。"
                 ],
                 "markdownDescription": "プログラムが操作する Excel。省略時は設定 `ras.debug.excel`。"
               },
               "bookAddon": {
                 "type": "string",
-                "markdownDescription": "Excel を使わないときにブックを読み書きするアドオン（`ras_book.node`）のパス。省略時は拡張機能に同梱のものを使います。"
+                "markdownDescription": "RAS 上で実行するときにブックを読み書きするためのファイル（`ras_book.node`）のパス。省略時は拡張機能に同梱のものを使います。"
               },
               "answers": {
                 "type": "object",

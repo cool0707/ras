@@ -222,7 +222,7 @@ fn host_access_goes_through_the_run_time() {
     let (_, stderr, ok) = p.run("Report.rebuildReport", None);
     assert!(!ok);
     assert!(
-        stderr.contains("ras_com") && stderr.contains("report.ras:6"),
+        stderr.contains("Excel への接続が必要") && stderr.contains("report.ras:6"),
         "{stderr}"
     );
 }
