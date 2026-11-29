@@ -47,3 +47,5 @@ description: ras のコマンドの一覧（init・check・build・pack・sync�
 ras check --message-format json
 ras explain E0320
 ```
+
+`ras setup`・`ras typegen`・`ras pack --via-excel`・`ras sync --pull` は未実装です（実行するとその旨を表示して終了します）。コマンドごとの実装状況は [実装状況と検証](status.md#コマンド) にあります。

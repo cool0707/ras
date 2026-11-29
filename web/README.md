@@ -1,8 +1,8 @@
 # RAS Playground
 
 RAS をブラウザで書いて VBA に変換し、Excel なしで実行・テストするページです。GitHub Pages
-（https://cool0707.github.io/ras/playground/）で公開しています。
-サイトの最上位（https://cool0707.github.io/ras/）はリファレンス（`docs/site`、`tools/docs` が作る）です。
+（[cool0707.github.io/ras/playground/](https://cool0707.github.io/ras/playground/)）で公開しています。
+サイトの最上位（[cool0707.github.io/ras/](https://cool0707.github.io/ras/)）はリファレンス（`docs/site`、[tools/docs](../tools/docs/README.md) が作る）です。
 
 ## しくみ
 

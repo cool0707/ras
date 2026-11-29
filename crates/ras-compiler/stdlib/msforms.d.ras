@@ -23,7 +23,6 @@ declare function Unload(object: any): void;
 
 /**
  * 画像ファイルを読み込む。`Image` の `picture` などに設定する。
- * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/loadpicture-function
  */
 declare function LoadPicture(fileName?: any): object;
 
@@ -66,7 +65,6 @@ declare namespace MSForms {
 
     /**
      * イベントの引数で受け取る真偽値。`value` に `true` を代入すると処理を取り消す（`Cancel`）。
-     * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/returnboolean-object
      */
     interface ReturnBoolean {
         /** 値。 */
@@ -75,7 +73,6 @@ declare namespace MSForms {
 
     /**
      * イベントの引数で受け取る整数。`KeyPress` の `KeyAscii` などで、書き換えると入力された文字やキーが変わる。
-     * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/returninteger-object
      */
     interface ReturnInteger {
         /** 値。 */
@@ -84,7 +81,6 @@ declare namespace MSForms {
 
     /**
      * イベントの引数で受け取る実数。
-     * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/returnsingle-object
      */
     interface ReturnSingle {
         /** 値。 */
@@ -93,7 +89,6 @@ declare namespace MSForms {
 
     /**
      * イベントの引数で受け取る文字列。
-     * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/returnstring-object
      */
     interface ReturnString {
         /** 値。 */
@@ -102,7 +97,6 @@ declare namespace MSForms {
 
     /**
      * ドラッグ アンド ドロップの効果。
-     * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/returneffect-object
      */
     interface ReturnEffect {
         /** 値。 */
@@ -132,7 +126,6 @@ declare namespace MSForms {
 
     /**
      * フォームやフレームに置かれたコントロールに共通するメンバー（位置・大きさ・表示など）。
-     * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/control-object
      */
     interface Control {
         /** コントロールの名前。 */
@@ -646,7 +639,7 @@ declare namespace MSForms {
 
     /**
      * マルチページのページの集まり。
-     * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/pages-collection
+     * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/pages-collection-microsoft-forms
      */
     interface Pages {
         /** 名前または番号（0 始まり）でページを返す（既定メンバー）。 */
@@ -709,7 +702,7 @@ declare namespace MSForms {
 
     /**
      * タブ ストリップのタブの集まり。
-     * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/tabs-collection
+     * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/tabs-collection-microsoft-forms
      */
     interface Tabs {
         /** 名前または番号（0 始まり）でタブを返す（既定メンバー）。 */
