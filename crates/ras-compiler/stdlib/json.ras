@@ -296,6 +296,16 @@ function isTable(v: any): boolean {
     }
 }
 
+/** 3 次元以上の VBA の配列か（JSON にできない。`redim` で作ったもの）。 */
+function hasThirdDimension(v: any): boolean {
+    try {
+        const n = uBound(v, 3);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 /** 配列が空か（大きさのない配列も）。 */
 function isEmptyArray(v: any): boolean {
     try {
@@ -375,6 +385,9 @@ function emit(v: any, indent: int, depth: int): void {
         throw new Error(`JSON にできない値です（${kind}）。Map<string, any>・配列・文字列・数値・真偽値・日付・null にしてください`);
     }
     if (isArray(v)) {
+        if (hasThirdDimension(v)) {
+            throw new Error("3 次元以上の配列は JSON にできません。配列の配列か 2 次元の配列にしてください");
+        }
         if (isEmptyArray(v)) {
             put("[]");
             return;
@@ -426,7 +439,7 @@ function emit(v: any, indent: int, depth: int): void {
 /**
  * 値を JSON の文字列にする。`Map<string, any>`（`Scripting.Dictionary` も）はオブジェクト、配列（`Collection` も）は配列、
  * 2 次元配列（`range.toArray()` など）は行の配列の配列、日付は `"2026-04-01"`（時刻があれば `"2026-04-01T09:30:00"`）、`null` とセルのエラー値は `null`。
- * `indent` に字下げの空白の数（`2` など）を指定すると、改行して字下げする（既定 0: 1 行）。構造体・クラスのインスタンスは JSON にできない（エラー）。
+ * `indent` に字下げの空白の数（`2` など）を指定すると、改行して字下げする（既定 0: 1 行）。構造体・クラスのインスタンスと 3 次元以上の配列は JSON にできない（エラー）。
  *
  * 例: `json.stringify(order)`、`json.stringify(Sheet1.range("A1:C3").toArray(), 2)`
  */
@@ -452,14 +465,17 @@ export function isMap(v: any): boolean {
 
 /**
  * `path` の位置の値（ないときは `null`）。`path` はキーを `.` でつなぎ、配列の要素は `[0]` か `.0` で指定する（`"items[0].name"`、`"a.b.c"`）。
- * 空の `path` は `value` そのもの。
+ * 2 次元配列（`range.toArray()` など）は行と列の 2 つの添字で指定する（`"[1][2]"`）。範囲の外の添字・3 次元以上の配列は `null`。空の `path` は `value` そのもの。
  *
  * 例: `json.get(order, "customer.name")`、`json.get(order, "items[1].price") ?? 0`
  */
 export function get(value: any, path: string): any {
     let cur: any = value;
     const keys = path.replaceAll("[", ".").replaceAll("]", "").split(".");
-    for (const key of keys) {
+    let k = 0;
+    while (k < keys.length) {
+        const key = keys[k];
+        k++;
         if (key == "") {
             continue;
         }
@@ -470,16 +486,44 @@ export function get(value: any, path: string): any {
             }
             cur = m.get(key);
         } else if (isArray(cur) && /^\d+$/.test(key)) {
-            const i = cLng(key);
-            if (isEmptyArray(cur) || i < lBound(cur) || i > uBound(cur)) {
+            if (isEmptyArray(cur) || hasThirdDimension(cur)) {
                 return null;
             }
-            cur = cur[i];
+            const i = index(key);
+            if (i < lBound(cur) || i > uBound(cur)) {
+                return null;
+            }
+            if (isTable(cur)) {
+                // A 2-dimensional array (`range.toArray()`) takes the row and the column: `[1][2]`.
+                while (k < keys.length && keys[k] == "") {
+                    k++;
+                }
+                if (k >= keys.length || !/^\d+$/.test(keys[k])) {
+                    return null;
+                }
+                const j = index(keys[k]);
+                k++;
+                if (j < lBound(cur, 2) || j > uBound(cur, 2)) {
+                    return null;
+                }
+                cur = cur[i, j];
+            } else {
+                cur = cur[i];
+            }
         } else {
             return null;
         }
     }
     return cur;
+}
+
+/** `path` の添字（数字だけの文字列）。`int` に収まらないときは -1（どの配列の範囲にも入らない）。 */
+function index(key: string): int {
+    const d = val(key);
+    if (d > 2147483647.0) {
+        return -1;
+    }
+    return d as int;
 }
 
 // ---------------------------------------------------------------------------- ファイル

@@ -2209,6 +2209,17 @@ export function run() {
     table[1][0] = dateSerial(2026, 4, 1);
     table[1][1] = dateSerial(2026, 4, 1) + timeSerial(9, 30, 0);
     console.log(json.stringify(table));
+    // Out of the range or of the shape: `null` / a clear error instead of errors 6 and 9.
+    let cube: any;
+    redim(cube, 0, 1, 0, 1, 0, 1);
+    let cubeError = "";
+    try {
+        json.stringify(cube);
+    } catch (e) {
+        cubeError = e.description;
+    }
+    console.log("json-get", json.get(table, "[1][0]"), json.get(table, "1.1") == table[1][1], json.get(table, "[2][0]") == null,
+        json.get(v, "items[999999999999]") == null, json.get(cube, "[0][0][0]") == null, cubeError);
     console.log(json.stringify(json.parse("{\"a\":[1,{\"b\":2}]}"), 2).replaceAll("\n", "/"));
     json.write("out.json", v);
     console.log("json-back", json.stringify(json.read("out.json")) == json.stringify(v));
@@ -2229,6 +2240,7 @@ export function run() {
     console.log(fs.readText("out.xml", "sjis").replaceAll("\r\n", "/").replaceAll("\n", "/"));
     fs.writeText("decl.xml", "<?xml version=\"1.0\" encoding=\"Shift_JIS\"?><a>ｶﾅ</a>", "shift_jis");
     console.log("xml-back", xml.read("out.xml").element("item").attr("q"), xml.read("decl.xml").text, doc.remove(doc.element("item")), doc.childCount);
+    console.log("xml-ref", xml.parse("<a>&#9999999999;|&#x110000;|&#x10FFFF;</a>").text.length);
     try {
         xml.parse("<a>\n<b></a>");
     } catch (e) {
@@ -2255,6 +2267,7 @@ csv-back a,\"b\" 2026/04/01 TRUE p;q/
 json true 山田 4 aあ 3 true
 {\"name\":\"山田\",\"n\":3,\"x\":1.5,\"ok\":true,\"none\":null,\"items\":[1,\"aあ\",{\"k\":[]},[2,[3]]]}
 [[\"a\",1],[\"2026-04-01\",\"2026-04-01T09:30:00\"]]
+json-get 2026/04/01 true true true true 3 次元以上の配列は JSON にできません。配列の配列か 2 次元の配列にしてください
 {/  \"a\": [/    1,/    {/      \"b\": 2/    }/  ]/}
 json-back true
 JSON の構文が正しくありません: キーの後ろに : がありません（2 行 6 列、「2}」）
@@ -2262,6 +2275,7 @@ xml r 1 - 2 2 3 a & b xyあ <b> true
 <r xmlns:ns=\"urn:x\" v=\"1\">/  <item id=\"1\">/    <name>a &amp; b</name>/    <memo><![CDATA[<b>]]></memo>/  </item>/  <ns:item id=\"2\">/    <name>x<i>y</i>あ</name>/  </ns:item>/  <!-- c -->/</r>
 <?xml version=\"1.0\" encoding=\"Shift_JIS\"?>/<data>/  <item q=\"&quot;x&quot;\">1 &lt; 2</item>/  <!--note-->/  <empty/>/</data>/
 xml-back \"x\" ｶﾅ true 2
+xml-ref 27
 XML の構文が正しくありません: </a> は <b> の終わりのタグではありません（2 行 7 列）
 ";
     assert_eq!(stdout, expected, "{stderr}");
