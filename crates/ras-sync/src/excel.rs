@@ -54,12 +54,13 @@ pub struct Book {
 /// The workbook registered under `path` in the Running Object Table, in any Excel instance.
 fn find_in_rot(path: &str) -> Result<Option<Obj>, SyncError> {
     unsafe {
-        let rot =
-            GetRunningObjectTable(0).map_err(|e| failed("Running Object Table を開けません", e))?;
+        let rot = GetRunningObjectTable(0)
+            .map_err(|e| failed("実行中の Excel の一覧を取得できません", e))?;
         let monikers = rot
             .EnumRunning()
-            .map_err(|e| failed("Running Object Table を列挙できません", e))?;
-        let ctx = CreateBindCtx(0).map_err(|e| failed("CreateBindCtx", e))?;
+            .map_err(|e| failed("実行中の Excel の一覧を取得できません", e))?;
+        let ctx =
+            CreateBindCtx(0).map_err(|e| failed("実行中の Excel の一覧を取得できません", e))?;
         loop {
             let mut item: [Option<IMoniker>; 1] = [None];
             let mut fetched = 0u32;

@@ -36,7 +36,7 @@ pub struct TestArgs {
     /// 変更を監視して、影響するテストファイルを実行し直す
     #[arg(long)]
     pub watch: bool,
-    /// ブックの代役ではなく実際の Excel に対して実行する（未実装）
+    /// RAS 上ではなく、Excel に接続して実行する（未実装）
     #[arg(long)]
     pub excel: bool,
     /// test.only と、置き換えていないダイアログをエラーにする
@@ -787,7 +787,7 @@ pub fn cmd(root: &Path, args: &TestArgs) -> Result<ExitCode, String> {
         return Ok(ExitCode::SUCCESS);
     }
     if args.excel || prog.config.test.excel == "com" {
-        return Err("実際の Excel に対するテストの実行（--excel、[test] excel = \"com\"）にはまだ対応していません。ブックの代役で実行するには、--excel を外してください".into());
+        return Err("Excel に接続してテストを実行すること（--excel、[test] excel = \"com\"）にはまだ対応していません。RAS 上で実行するには、--excel を外してください".into());
     }
     if files.is_empty() {
         println!("テストファイルがありません（test/**/*.test.ras に置きます。場所は ras.toml の [test] include で変えられます）");
