@@ -1,0 +1,28 @@
+[
+    { "op": "sheet", "action": "rename", "sheet": "Sheet1", "name": "Order" },
+    { "op": "sheet", "action": "add", "sheet": "Order", "name": "Products", "codeName": "Sheet2" },
+    { "op": "values", "sheet": "Products", "at": "A1", "rows": [["Item", "Price"], ["Apples", "120"], ["Oranges", "80"], ["Grapes", "450"], ["Peaches", "300"], ["Melon", "1200"]] },
+    { "op": "format", "sheet": "Products", "range": "A1:B1", "set": { "bold": true, "fill": "#DDEBF7", "border": "all" } },
+    { "op": "format", "sheet": "Products", "range": "A2:B6", "set": { "border": "all" } },
+    { "op": "format", "sheet": "Products", "range": "B2:B6", "set": { "numberFormat": "#,##0" } },
+    { "op": "set", "sheet": "Products", "range": "D1", "text": "Add a row to this table, and it is in the list of items of the \"Order\" sheet when run mode starts again." },
+
+    { "op": "set", "sheet": "Order", "range": "A1", "text": "Enter an order" },
+    { "op": "format", "sheet": "Order", "range": "A1", "set": { "bold": true, "fontSize": 14 } },
+    { "op": "values", "sheet": "Order", "at": "A3", "rows": [["Item"], [""], ["Qty"], [""], ["Tax"]] },
+    { "op": "set", "sheet": "Order", "range": "B5", "text": "1" },
+    { "op": "format", "sheet": "Order", "range": "B5", "set": { "border": "all", "align": "center" } },
+    { "op": "activeX", "sheet": "Order", "control": "comboBox", "name": "cboItem", "range": "B3:C3" },
+    { "op": "activeX", "sheet": "Order", "control": "spinButton", "name": "spnQty", "at": "C5", "width": 16, "height": 18 },
+    { "op": "activeX", "sheet": "Order", "control": "checkBox", "name": "chkTax", "range": "B7:C7", "text": "Tax included (10%)" },
+    { "op": "activeX", "sheet": "Order", "control": "commandButton", "name": "btnAdd", "range": "E3:F4", "text": "Add a line" },
+    { "op": "control", "sheet": "Order", "control": "button", "range": "E5:F6", "text": "Clear the lines", "macro": "Sheet1.clearLines" },
+    { "op": "control", "sheet": "Order", "control": "button", "range": "E7:F8", "text": "Show the summary", "macro": "Summary.showSummary" },
+    { "op": "values", "sheet": "Order", "at": "A8", "rows": [["Total", "=SUM(E11:E200)", "Lines", "=COUNTA(A11:A200)"]] },
+    { "op": "format", "sheet": "Order", "range": "A8:D8", "set": { "bold": true } },
+    { "op": "format", "sheet": "Order", "range": "B8", "set": { "numberFormat": "#,##0" } },
+    { "op": "values", "sheet": "Order", "at": "A10", "rows": [["Item", "Price", "Qty", "Tax", "Amount", "Added"]] },
+    { "op": "format", "sheet": "Order", "range": "A10:F10", "set": { "bold": true, "fill": "#DDEBF7", "border": "all" } },
+    { "op": "size", "sheet": "Order", "range": "F:F", "px": 130 },
+    { "op": "shape", "sheet": "Order", "shape": "textBox", "range": "A20:F28", "text": "Switch the right end of the ribbon to \"▶ Run\" mode first.\n- Choose an item: its price is shown (cboItem.Change)\n- The spin button sets the quantity (spnQty.Change)\n- [Add a line] (btnAdd.Click)\n- Change the quantity of a line: its amount is computed again (Worksheet.Change)\n- Select a line: shown in the status bar (SelectionChange); double-click it to delete it (BeforeDoubleClick)\nThe code is in objects/Sheet1.ras and objects/ThisWorkbook.ras." }
+]

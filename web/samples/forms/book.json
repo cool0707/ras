@@ -1,0 +1,8 @@
+[
+    { "op": "control", "sheet": "Sheet1", "control": "button", "range": "A1:B2", "text": "会員を登録…", "macro": "Members.register" },
+    { "op": "control", "sheet": "Sheet1", "control": "button", "range": "C1:D2", "text": "一覧を消す", "macro": "Members.clearMembers" },
+    { "op": "set", "sheet": "Sheet1", "range": "A3", "text": "リボンの右端を「▶ 実行」モードにして［会員を登録…］を押すと、フォームが開きます。" },
+    { "op": "format", "sheet": "Sheet1", "range": "A3", "set": { "color": "#595959" } },
+    { "op": "size", "sheet": "Sheet1", "range": "B:B", "px": 180 },
+    { "op": "size", "sheet": "Sheet1", "range": "E:E", "px": 160 }
+]

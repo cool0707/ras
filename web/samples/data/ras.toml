@@ -1,0 +1,6 @@
+[project]
+name = "DataTools"
+workbook = "DataTools.xlsx"
+
+[build]
+opt-level = 1

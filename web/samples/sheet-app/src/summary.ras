@@ -1,0 +1,20 @@
+// ［集計を表示］ボタンのマクロ（Summary.showSummary）。
+
+/** 明細を商品ごとに合計して、msgBox で表示する。 */
+export function showSummary() {
+    const ws = Sheet1;
+    const last = ws.lastRow();                       // 値のある最後の行（同梱の拡張メソッド）
+    if (last <= 10) {
+        msgBox("明細がありません。［明細に追加］で足してください。", vbInformation, "集計");
+        return;
+    }
+    // 商品 → 合計金額。Map はキーの順（最初に足した順）を保ちます。
+    const totals = new Map<string, int>();
+    for (let r = 11; r <= last; r++) {
+        const item = `${ws.cells(r, 1).value}`;
+        const amount = Excel.errorToNull(ws.cells(r, 5).value) ?? 0;
+        totals.set(item, (totals.has(item) ? totals.get(item) : 0) + amount as int);
+    }
+    const lines = totals.keys().map(k => `${k}: ${format(totals.get(k), "#,##0")} 円`);
+    msgBox(`${lines.join("\n")}\n\n合計 ${format(Excel.errorToNull(ws.range("B8").value), "#,##0")} 円`, vbInformation, "集計");
+}

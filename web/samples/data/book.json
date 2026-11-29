@@ -1,0 +1,11 @@
+[
+    { "op": "sheet", "action": "rename", "sheet": "Sheet1", "name": "売上" },
+    { "op": "sheet", "action": "add", "sheet": "売上", "name": "集計", "codeName": "Sheet2" },
+    { "op": "control", "sheet": "売上", "control": "button", "range": "G1:H2", "text": "CSV を読み込む", "macro": "Data.importCsv" },
+    { "op": "control", "sheet": "売上", "control": "button", "range": "G3:H4", "text": "コードを確かめる", "macro": "Data.checkCodes" },
+    { "op": "control", "sheet": "売上", "control": "button", "range": "G5:H6", "text": "店舗ごとに集計", "macro": "Data.summarize" },
+    { "op": "control", "sheet": "売上", "control": "button", "range": "G7:H8", "text": "JSON で出力", "macro": "Data.exportJson" },
+    { "op": "size", "sheet": "売上", "range": "A:A", "px": 90 },
+    { "op": "size", "sheet": "集計", "range": "D:D", "px": 220 },
+    { "op": "shape", "sheet": "売上", "shape": "textBox", "range": "A14:F22", "text": "リボンの右端を「▶ 実行」モードにして、上から順にボタンを押してください。\n① CSV を解析してこのシートに書く（csv）\n② 商品コードを正規表現で確かめる\n③ 見出しで列を選んで読み、店舗ごとに「集計」シートへ（下の見出しで開く）（readTable / writeTable・Map）\n④ 集計を JSON にして「実行結果」タブへ（json）\nコードは src/data.ras と src/totals.ras、テストは test/totals.test.ras です。" }
+]

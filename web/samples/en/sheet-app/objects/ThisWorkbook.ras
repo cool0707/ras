@@ -1,0 +1,6 @@
+// The workbook's module. Workbook.Open is raised when run mode starts (in Excel, when the workbook opens).
+
+@on("Workbook.Open")
+function opened() {
+    Sheet1.setUp();
+}

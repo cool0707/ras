@@ -241,6 +241,13 @@ fn compile_json(input: &str) -> Json {
         .map(|d| (&prog, d))
         .chain(out.diagnostics.iter().map(|d| (built, d)))
         .chain(js.iter().flat_map(|j| &j.diagnostics).map(|d| (&prog, d)))
+        // (The warnings of the bundled libraries are not the project's to fix: `ras check` does
+        // not show them either.)
+        .filter(|(p, d)| {
+            d.is_error()
+                || d.module
+                    .is_none_or(|m| !p.modules[m].rel_path.starts_with("<stdlib>/"))
+        })
         .collect();
     let at = |p: &ras_compiler::Program, d: &ras_compiler::Diagnostic| {
         d.module
@@ -966,6 +973,22 @@ pub fn edit_book(bytes: &[u8], ops: &str) -> Result<Vec<u8>, JsError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leaves_out_the_warnings_of_the_bundled_libraries() {
+        // The dialog library warns of members its type definitions lack: not the project's.
+        let out: Json = serde_json::from_str(&compile(
+            &json!({
+                "files": [{ "path": "src/main.ras", "text": "import { choose } from \"dialog\";\nexport function f() {\n    debug.print(choose(\"x\", [\"a\", \"b\"]));\n}\n" }],
+                "toml": "[project]\nname = \"P\"\n",
+                "sheets": ["Sheet1"],
+                "js": true,
+            })
+            .to_string(),
+        ))
+        .unwrap();
+        assert_eq!(out["diagnostics"], json!([]), "{out}");
+    }
 
     #[test]
     fn compiles_a_project_in_memory() {

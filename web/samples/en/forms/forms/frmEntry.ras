@@ -1,26 +1,29 @@
 // The code-behind of the form frmEntry. `this` is the form; its controls are `this.<name>`.
+import * as z from "validation";
+import { Member } from "src/members";
 
-@on("UserForm.Initialize")
-function initialize() {
-    for (const n of [1, 2, 3, 5, 10]) this.cboQty.addItem(n);
-    this.cboQty.listIndex = 0;
-}
+// A FormValidator in a module variable is wired to the boxes' Exit (input committed) and Change by itself.
+const form = new z.FormValidator();
 
-@on("txtName.Change")
-function nameChanged() {
-    this.btnOK.enabled = this.txtName.text != "";
+/** The argument of new frmEntry("Standard"). */
+function constructor(plan: string) {
+    for (const p of ["Lite", "Standard", "Premium"]) this.cboPlan.addItem(p);
+    this.cboPlan.text = plan;
+    this.txtSeats.text = "1";
+    form.rule(this.txtName, z.string().required("Enter a name").max(20, "Up to 20 characters"));
+    form.rule(this.txtMail, z.string().required("Enter a mail address").email("This is not a mail address"));
+    form.rule(this.cboPlan, z.string().oneOf(["Lite", "Standard", "Premium"], "Choose one of the list"));
+    form.rule(this.txtSeats, z.int("Enter a whole number").min(1, "At least 1").max(50, "Up to 50"));
 }
 
 @on("btnOK.Click")
 function ok() {
-    const ws = Sheet1;
-    const r = ws.cells(ws.rows.count, 1).end(xlUp).row + 1;
-    ws.cells(r, 1).value = this.txtName.text;
-    ws.cells(r, 2).value = int(this.cboQty.value);
-    unload(this);
+    // Checks every box; with an error, the focus moves to the first box in error.
+    if (!form.validateAll()) return;
+    this.close(new Member(this.txtName.text.trim(), this.txtMail.text.trim(), this.cboPlan.text, int(this.txtSeats.text), this.txtNote.text));   // what showModal() returns
 }
 
 @on("btnCancel.Click")
 function cancel() {
-    unload(this);
+    this.close();         // no value: showModal() returns the default (null)
 }

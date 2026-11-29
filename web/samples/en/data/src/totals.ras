@@ -1,0 +1,47 @@
+// The computing of the totals. It uses no sheet, so the tests (test/totals.test.ras) check it.
+
+/** The totals of a store. */
+export struct StoreTotal {
+    store: string;
+    count: int;
+    amount: int;
+    /** The items sold (no duplicates, in the order sold). */
+    items: string[];
+}
+
+/**
+ * Totals rows of [store, item, amount] (the 2-D array of readTable or csv.parse) by store, the largest amount first.
+ * Generic, so that it takes the cells' values (cellValue[][] of readTable) as well as any[][] (csv.parse).
+ * A Map whose values are structs becomes an array of the structs and a map of keys → indexes.
+ */
+export function byStore<T>(rows: T[][]): StoreTotal[] {
+    const map = new Map<string, StoreTotal>();
+    for (let i = 0; i < rows.length; i++) {
+        const store = `${Excel.errorToNull(rows[i][0])}`;
+        const item = `${Excel.errorToNull(rows[i][1])}`;
+        const amount = Excel.errorToNull(rows[i][2]);
+        if (!isNumeric(amount)) continue;
+        if (!map.has(store)) map.set(store, { store, count: 0, amount: 0, items: [] });
+        const t = map.get(store);
+        t.count++;
+        t.amount += amount as int;
+        t.items.push(item);
+        map.set(store, t);
+    }
+    // The largest amount first (an array of structs cannot be sorted: each one is moved up as it is added).
+    const list: StoreTotal[] = [];
+    for (const t of map.values()) {
+        list.push({ store: t.store, count: t.count, amount: t.amount, items: t.items.unique() });
+        for (let j = list.length - 1; j > 0 && list[j - 1].amount < list[j].amount; j--) {
+            const [a, b] = [list[j - 1], list[j]];
+            list[j - 1] = b;
+            list[j] = a;
+        }
+    }
+    return list;
+}
+
+/** The names of the first n stores (the range [..n] takes them from the start). */
+export function topStores(totals: StoreTotal[], n: int): string[] {
+    return totals.map(t => t.store)[..Math.min(n, totals.length)];
+}

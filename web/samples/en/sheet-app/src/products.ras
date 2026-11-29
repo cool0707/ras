@@ -1,0 +1,33 @@
+// The products (the "Products" sheet, code name Sheet2) and the amounts. The sheet's file (objects/Sheet1.ras) uses them.
+
+/** A row of the products. */
+export struct Product {
+    name: string;
+    price: int;
+}
+
+/**
+ * Reads the table of the "Products" sheet. readTable picks the columns by their headings, so the
+ * table reads the same when its columns are moved (untilBlank: an empty row ends the table).
+ */
+export function loadProducts(): Product[] {
+    const rows = Sheet2.range("A1").readTable(["Item", "Price"], untilBlank: true);
+    const list: Product[] = [];
+    for (let i = 0; i < rows.length; i++) {
+        const name = Excel.errorToNull(rows[i][0]);
+        const price = Excel.errorToNull(rows[i][1]);
+        if (isNumeric(price)) list.push({ name: `${name}`, price: price as int });
+    }
+    return list;
+}
+
+/** The price of an item (-1 when there is none). */
+export function priceOf(products: Product[], name: string): int {
+    const i = products.findIndex(p => p.name == name);
+    return i < 0 ? -1 : products[i].price;
+}
+
+/** The amount of a line. With the tax, 10% is added and the fraction dropped (/ of two integers drops it). */
+export function amountOf(price: int, qty: int, taxIncluded: boolean = false): int {
+    return taxIncluded ? price * qty * 110 / 100 : price * qty;
+}

@@ -1,0 +1,11 @@
+[
+    { "op": "control", "sheet": "Sheet1", "control": "button", "range": "D2:E3", "text": "Ask your name", "macro": "Main.ask" },
+    { "op": "control", "sheet": "Sheet1", "control": "button", "range": "D4:E5", "text": "Choose a button", "macro": "Main.pickColor" },
+    { "op": "control", "sheet": "Sheet1", "control": "button", "range": "D6:E7", "text": "Input dialog", "macro": "Main.editProfile" },
+    { "op": "control", "sheet": "Sheet1", "control": "button", "range": "D12:E13", "text": "Show the progress", "macro": "Main.countUp" },
+    { "op": "control", "sheet": "Sheet1", "control": "button", "range": "D15:E16", "text": "Run-time error", "macro": "Main.oops" },
+    { "op": "values", "sheet": "Sheet1", "at": "A2", "rows": [["inputBox"], [""], ["choose"], [""], ["Dialog"], [""], [""], [""], [""], [""], ["Progress"]] },
+    { "op": "format", "sheet": "Sheet1", "range": "A2:A12", "set": { "bold": true } },
+    { "op": "size", "sheet": "Sheet1", "range": "B:B", "px": 160 },
+    { "op": "shape", "sheet": "Sheet1", "shape": "textBox", "range": "A18:E24", "text": "Switch the right end of the ribbon to \"▶ Run\" mode and press the buttons. The dialogs open over this page, and your answers go into column B.\nThe code is src/main.ras (msgBox, inputBox, and choose, Dialog and Progress of the dialog library)." }
+]

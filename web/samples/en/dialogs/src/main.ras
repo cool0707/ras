@@ -1,21 +1,65 @@
-// msgBox and inputBox are shown as dialogs in the browser.
+// A sample of dialogs. The buttons of the sheet run each macro (switch the right end of the ribbon to "▶ Run" mode).
+// msgBox, inputBox and the dialogs the dialog library builds from code alone (no form design needed)
+// are shown over this page in the browser.
+import { choose, Dialog, Progress } from "dialog";
+import * as z from "validation";
 
+/** [Ask your name]: inputBox and msgBox. */
 export function ask() {
     const name = inputBox("What is your name?", "RAS", "Guest");
     if (name == "") {
         msgBox("Cancelled");
         return;
     }
-    const answer = msgBox(`${name}, write to cell A1?`, vbYesNo + vbQuestion, "Confirm");
+    const answer = msgBox(`${name}, write into cell B2?`, vbYesNo + vbQuestion, "Confirm");
     if (answer == vbYes) {
-        Sheet1.range("A1").value = `Hello, ${name}`;
+        Sheet1.range("B2").value = `Hello, ${name}`;
         debug.print("Written");
     } else {
         debug.print("Not written");
     }
 }
 
-/** A run-time error is shown with the RAS file and line number. */
+/** [Choose a button]: choose, with any buttons. The number of the button pressed (from 0; × gives -1, Esc the cancel button). */
+export function pickColor() {
+    const colors = ["red", "green", "blue"];
+    const i = choose("Which color to fill B4 with?", ["Red", "Green", "Blue", "None"], title: "Color", cancel: 3);
+    if (i < 0 || i == 3) return;            // [None] or ×
+    const rgbs = [rgb(255, 199, 206), rgb(198, 239, 206), rgb(189, 215, 238)];
+    Sheet1.range("B4").interior.color = rgbs[i];
+    Sheet1.range("B4").value = `Filled with ${colors[i]}`;
+}
+
+/** [Input dialog]: boxes in a Dialog, checked by rules. The errors are shown under the boxes until OK can be pressed. */
+export function editProfile() {
+    const d = new Dialog("Profile", "Written from B6 down");
+    const name = d.text("Name", "Taro Yamada").required("Enter a name");
+    const age = d.text("Age", "30").rule(z.int("Enter a whole number").min(0).max(120, "Up to 120"));
+    const kind = d.radio("Kind", ["Person", "Company"]);
+    const news = d.checkbox("Send me news", true);
+    const memo = d.text("Notes", "", multiline: true).rule(z.string().max(100, "Up to 100 characters"));
+    if (d.show() != 0) return;                 // 0: OK, 1: Cancel, -1: ×
+    const row: any[] = [name.text, int(age.text), kind.text, news.checked ? "News" : "No news", memo.text];
+    for (const i of 0..row.length) Sheet1.cells(6 + i, 2).value = row[i];   // from B6 down, one by one
+}
+
+/** [Show the progress]: a modeless progress bar. Its Cancel button or × makes it cancelled. */
+export function countUp() {
+    const n = 1000;
+    const p = new Progress("Counting", max: n, title: "Progress");
+    let done = 0;
+    for (let i = 1; i <= n; i++) {
+        if (p.cancelled) break;
+        Sheet1.range("B12").value = i;               // some work
+        p.value = i;
+        p.message = `${i} / ${n}`;
+        done = i;
+    }
+    p.close();
+    msgBox(done == n ? "Done" : `Cancelled after ${done}`, vbInformation, "Progress");
+}
+
+/** [Run-time error]: an error is shown with its file and line of RAS (on the workbook's page and under "Run results"). */
 export function oops() {
     const xs: int[] = [1, 2, 3];
     for (let i = 0; i <= xs.length; i++) {

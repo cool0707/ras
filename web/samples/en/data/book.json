@@ -1,0 +1,11 @@
+[
+    { "op": "sheet", "action": "rename", "sheet": "Sheet1", "name": "Sales" },
+    { "op": "sheet", "action": "add", "sheet": "Sales", "name": "Summary", "codeName": "Sheet2" },
+    { "op": "control", "sheet": "Sales", "control": "button", "range": "G1:H2", "text": "Read the CSV", "macro": "Data.importCsv" },
+    { "op": "control", "sheet": "Sales", "control": "button", "range": "G3:H4", "text": "Check the codes", "macro": "Data.checkCodes" },
+    { "op": "control", "sheet": "Sales", "control": "button", "range": "G5:H6", "text": "Total by store", "macro": "Data.summarize" },
+    { "op": "control", "sheet": "Sales", "control": "button", "range": "G7:H8", "text": "Write JSON", "macro": "Data.exportJson" },
+    { "op": "size", "sheet": "Sales", "range": "A:A", "px": 90 },
+    { "op": "size", "sheet": "Summary", "range": "D:D", "px": 220 },
+    { "op": "shape", "sheet": "Sales", "shape": "textBox", "range": "A14:F22", "text": "Switch the right end of the ribbon to \"▶ Run\" mode and press the buttons from the top.\n1. Parse the CSV and write it on this sheet (csv)\n2. Check the item codes with a regular expression\n3. Read the columns by their headings and total by store into the \"Summary\" sheet (its tab below) (readTable / writeTable, Map)\n4. The totals as JSON under the \"Run results\" tab (json)\nThe code is src/data.ras and src/totals.ras; the tests are test/totals.test.ras." }
+]

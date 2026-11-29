@@ -1,0 +1,22 @@
+// Functions that compute can be checked without a sheet ("Run tests" in the ▼ of ▶ Run).
+import { amountOf, priceOf, Product } from "src/products";
+
+describe("amountOf", () => {
+    test("without the tax: price × quantity", () => {
+        expect(amountOf(120, 3)).toBe(360);
+    });
+    test("with the tax: 10% added, the fraction dropped", () => {
+        expect(amountOf(80, 3, taxIncluded: true)).toBe(264);
+        expect(amountOf(99, 1, taxIncluded: true)).toBe(108);
+    });
+});
+
+describe("priceOf", () => {
+    const list: Product[] = [{ name: "Apples", price: 120 }, { name: "Oranges", price: 80 }];
+    test("found by its name", () => {
+        expect(priceOf(list, "Oranges")).toBe(80);
+    });
+    test("-1 when there is none", () => {
+        expect(priceOf(list, "Peaches")).toBe(-1);
+    });
+});

@@ -7,6 +7,19 @@ description: インストールせずに、ブラウザで RAS を書いて VBA 
 
 インストールせずに RAS を書いて動かせるページです。コンパイラーと Excel 互換レイヤーを WebAssembly にしたもので、すべてブラウザの中で動きます（ソースもブックも外へ送りません）。
 
+## サンプル
+
+上の「新規・サンプル…」から開きます。どのサンプルもブックにマクロを登録したボタン・コントロールがあり、「ブック」タブのリボンの右端を「▶ 実行」モードにすると、シートのボタンを押してマクロを実行できます（VS Code の[シートプレビュー](vscode.md)の実行モードと同じ。仕様 §14.10.10）。
+
+| サンプル | 内容 |
+|---|---|
+| Hello | 構造体の配列から表と数式を書くマクロと、そのボタン。`test/` のテスト |
+| OrderSheet | ActiveX コントロール（コンボ ボックス・スピン ボタン・チェック ボックス・コマンド ボタン）とシートのイベント（`Change`・`SelectionChange`・`BeforeDoubleClick`）、`Workbook.Open` で作る注文表。見出しで列を選んで読む `readTable`、`Map` での集計 |
+| Forms | ユーザーフォーム: 入力のバリデーション（`validation`）、プレースホルダー、サイズ変更（`resizable`）とアンカー、`new` の引数と `showModal()` の戻り値 |
+| Dialogs | `msgBox`・`inputBox` と、コードだけで作るダイアログ（`choose`・`Dialog`・`Progress`）、実行時エラーの表示 |
+| DataTools | CSV の解析（`csv`）、正規表現のリテラル、`readTable` / `writeTable`、`Map` での集計、JSON（`json`）、テスト |
+| SalesReport | `examples/sales-report` |
+
 ## できること
 
 - 書いたそばから VBA に変換して表示し、エラー・警告をエディタに出します（「問題」でコードを選ぶと `ras explain` の説明を表示）。

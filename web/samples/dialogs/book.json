@@ -1,0 +1,11 @@
+[
+    { "op": "control", "sheet": "Sheet1", "control": "button", "range": "D2:E3", "text": "名前を聞く", "macro": "Main.ask" },
+    { "op": "control", "sheet": "Sheet1", "control": "button", "range": "D4:E5", "text": "ボタンを選ぶ", "macro": "Main.pickColor" },
+    { "op": "control", "sheet": "Sheet1", "control": "button", "range": "D6:E7", "text": "入力ダイアログ", "macro": "Main.editProfile" },
+    { "op": "control", "sheet": "Sheet1", "control": "button", "range": "D12:E13", "text": "進み具合を表示", "macro": "Main.countUp" },
+    { "op": "control", "sheet": "Sheet1", "control": "button", "range": "D15:E16", "text": "実行時エラー", "macro": "Main.oops" },
+    { "op": "values", "sheet": "Sheet1", "at": "A2", "rows": [["inputBox"], [""], ["choose"], [""], ["Dialog"], [""], [""], [""], [""], [""], ["Progress"]] },
+    { "op": "format", "sheet": "Sheet1", "range": "A2:A12", "set": { "bold": true } },
+    { "op": "size", "sheet": "Sheet1", "range": "B:B", "px": 160 },
+    { "op": "shape", "sheet": "Sheet1", "shape": "textBox", "range": "A18:E24", "text": "リボンの右端を「▶ 実行」モードにして、ボタンを押してください。ダイアログはこのページの上に開き、答えた結果が B 列に入ります。\nコードは src/main.ras です（msgBox・inputBox と、dialog ライブラリの choose・Dialog・Progress）。" }
+]

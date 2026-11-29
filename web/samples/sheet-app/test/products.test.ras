@@ -1,0 +1,22 @@
+// 計算の関数はシートなしで確かめられます（▶ 実行 の ▼ の「テストを実行」）。
+import { amountOf, priceOf, Product } from "src/products";
+
+describe("amountOf", () => {
+    test("税抜きは単価 × 数量", () => {
+        expect(amountOf(120, 3)).toBe(360);
+    });
+    test("税込みは 10% を足して切り捨て", () => {
+        expect(amountOf(80, 3, taxIncluded: true)).toBe(264);
+        expect(amountOf(99, 1, taxIncluded: true)).toBe(108);
+    });
+});
+
+describe("priceOf", () => {
+    const list: Product[] = [{ name: "りんご", price: 120 }, { name: "みかん", price: 80 }];
+    test("名前で探す", () => {
+        expect(priceOf(list, "みかん")).toBe(80);
+    });
+    test("無ければ -1", () => {
+        expect(priceOf(list, "もも")).toBe(-1);
+    });
+});
