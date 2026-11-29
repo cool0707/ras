@@ -44,7 +44,7 @@ impl std::fmt::Display for ReadError {
         };
         write!(
             f,
-            "デザイナストレージを読めません（{place}{}）",
+            "フォームのデザイナーのデータを読めません（{place}{}）",
             self.detail
         )
     }

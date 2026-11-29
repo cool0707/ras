@@ -1063,11 +1063,11 @@ pub struct Sheet {
 pub fn sheet_file_text(sheet: Option<&Sheet>, workbook_code_name: &str) -> String {
     match sheet {
         Some(s) => format!(
-            "// シート「{}」（コード名 {}）のモジュールです（同期のときに作成しました）。\n// このファイルに書いたコードが、ブックのシート {} のモジュールになります（仕様 §12.2）。\n// イベントは @on(\"Worksheet.<イベント名>\") を付けた関数で受け取ります。例:\n//\n//   @on(\"Worksheet.Change\")\n//   function onChange(target: Excel.Range) {{\n//       // セルの値が変わったとき。このシートは this で表します: this.range(\"A1\")\n//   }}\n",
+            "// シート「{}」（コード名 {}）のモジュールです（同期のときに作成しました）。\n// このファイルに書いたコードが、ブックのシート {} のモジュールになります。\n// イベントは @on(\"Worksheet.<イベント名>\") を付けた関数で受け取ります。例:\n//\n//   @on(\"Worksheet.Change\")\n//   function onChange(target: Excel.Range) {{\n//       // セルの値が変わったとき。このシートは this で表します: this.range(\"A1\")\n//   }}\n",
             s.name, s.code_name, s.code_name
         ),
         None => format!(
-            "// ブック（{workbook_code_name}）のモジュールです（同期のときに作成しました）。\n// このファイルに書いたコードが、ブックのモジュール {workbook_code_name} になります（仕様 §12.2）。\n// イベントは @on(\"Workbook.<イベント名>\") を付けた関数で受け取ります。例:\n//\n//   @on(\"Workbook.Open\")\n//   function onOpen() {{\n//       // ブックを開いたとき。このブックは this で表します: this.name\n//   }}\n"
+            "// ブック（{workbook_code_name}）のモジュールです（同期のときに作成しました）。\n// このファイルに書いたコードが、ブックのモジュール {workbook_code_name} になります。\n// イベントは @on(\"Workbook.<イベント名>\") を付けた関数で受け取ります。例:\n//\n//   @on(\"Workbook.Open\")\n//   function onOpen() {{\n//       // ブックを開いたとき。このブックは this で表します: this.name\n//   }}\n"
         ),
     }
 }
