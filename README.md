@@ -4,7 +4,7 @@
 
 TypeScript に似た構文で書き、VBA に変換して Excel で動かす言語です。型チェック・テスト・Excel なしの実行で、Excel マクロの開発を VS Code とコマンドラインで行えます。
 
-**[▶ ブラウザで試す（プレイグラウンド）](https://cool0707.github.io/ras/playground/)** ・ [リファレンス](https://cool0707.github.io/ras/) ・ [はじめての RAS](https://cool0707.github.io/ras/guide/first-steps.html) ・ [早見表](https://cool0707.github.io/ras/guide/cheatsheet.html)
+**[▶ ブラウザで試す（プレイグラウンド）](https://cool0707.github.io/ras/playground/)** ・ [リファレンス](https://cool0707.github.io/ras/) ・ [はじめての RAS](https://cool0707.github.io/ras/guide/first-steps-vscode.html) ・ [早見表](https://cool0707.github.io/ras/guide/cheatsheet.html)
 
 ## RAS とは
 
@@ -100,7 +100,7 @@ Excel / VBA のメンバーは JavaScript の命名規則（camelCase）で書�
 2. ページ下部の **Artifacts** から、`ras-windows-x64` などの環境に合ったものと、VS Code 拡張の `ras-vscode` をダウンロードする
 3. `ras` を PATH の通った場所に置き（または VS Code の設定 `ras.path` で指定）、拡張は「拡張機能」ビューの `…` →「VSIX からのインストール」で入れる
 
-成果物の一覧と、`ras run` / `ras test` に必要なもの（Node.js と `ras_book.node`）は [はじめての RAS](https://cool0707.github.io/ras/guide/first-steps.html#ダウンロード) にあります。
+成果物の一覧と、`ras run` / `ras test` に必要なもの（Node.js と `ras_book.node`）は [はじめての RAS（コマンドライン）](https://cool0707.github.io/ras/guide/first-steps-cli.html#ダウンロード) にあります。
 
 ## クイックスタート
 
@@ -112,13 +112,13 @@ ras run Main.hello                        # Excel なしで実行し、出力・
 ras pack                                  # Excel を起動せずに、Book.xlsm へ VBA を書き込む
 ```
 
-Book.xlsm を Excel で開き、［開発］→［マクロ］から実行します。VS Code では、空のフォルダーを開いてエクスプローラーの［新しい RAS プロジェクトを作成］から同じことができます。続きは [はじめての RAS](https://cool0707.github.io/ras/guide/first-steps.html) と、サンプルプロジェクト [examples/sales-report](examples/sales-report) を参照してください。
+Book.xlsm を Excel で開き、［開発］→［マクロ］から実行します。VS Code では、空のフォルダーを開いてエクスプローラーの［新しい RAS プロジェクトを作成］から同じことができます。続きは [はじめての RAS（コマンドライン）](https://cool0707.github.io/ras/guide/first-steps-cli.html)・[はじめての RAS（VS Code）](https://cool0707.github.io/ras/guide/first-steps-vscode.html) と、サンプルプロジェクト [examples/sales-report](examples/sales-report) を参照してください。
 
 ## ドキュメント
 
 | 知りたいこと | ページ |
 |---|---|
-| 最初の一歩 | [はじめての RAS](https://cool0707.github.io/ras/guide/first-steps.html)・[プレイグラウンド](https://cool0707.github.io/ras/guide/playground.html)・[早見表](https://cool0707.github.io/ras/guide/cheatsheet.html) |
+| 最初の一歩 | [はじめての RAS（VS Code）](https://cool0707.github.io/ras/guide/first-steps-vscode.html)・[はじめての RAS（コマンドライン）](https://cool0707.github.io/ras/guide/first-steps-cli.html)・[プレイグラウンド](https://cool0707.github.io/ras/guide/playground.html)・[早見表](https://cool0707.github.io/ras/guide/cheatsheet.html) |
 | 言語 | [プロジェクトの構成](https://cool0707.github.io/ras/guide/project.html)・[言語仕様](https://cool0707.github.io/ras/guide/spec.html)（[Markdown](docs/RAS_Language_Specification.md)） |
 | Excel との連携 | [同期と取り込み](https://cool0707.github.io/ras/guide/sync.html)・[シートとブックのコード](https://cool0707.github.io/ras/guide/sheets.html) |
 | ユーザーフォーム | [ユーザーフォーム](https://cool0707.github.io/ras/guide/forms.html)・[ダイアログ](https://cool0707.github.io/ras/api/dialog.html)・[入力のバリデーション](https://cool0707.github.io/ras/api/validation.html) |

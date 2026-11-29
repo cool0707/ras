@@ -2,7 +2,7 @@
   "nav": [
     {
       "title": "はじめに",
-      "pages": ["index", "guide/first-steps", "guide/playground", "guide/cheatsheet"]
+      "pages": ["index", "guide/first-steps-vscode", "guide/first-steps-cli", "guide/playground", "guide/cheatsheet"]
     },
     {
       "title": "言語とプロジェクト",

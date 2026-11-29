@@ -145,7 +145,7 @@ main figure.shot { margin: 16px 0 24px; }
 main figure.shot img { display: block; height: auto; border: 1px solid var(--border); border-radius: 8px; }
 main figure.shot figcaption { margin-top: 8px; font-size: 14px; color: var(--fg-soft); }
 
-/* A screenshot in a guide (guide/first-steps.md). */
+/* A screenshot in a guide (guide/first-steps-vscode.md). */
 figure.shot { margin: 16px 0 20px; }
 figure.shot img { display: block; height: auto; border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.10); }
 figure.shot figcaption { margin-top: 8px; font-size: 14px; color: var(--fg-soft); }

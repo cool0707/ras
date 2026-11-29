@@ -8,7 +8,7 @@ description: TypeScript に似た構文で書き、VBA に変換して Excel で
 <div class="badges"><span class="badge strong">TypeScript ライクな構文</span><span class="badge">VBA（.bas / .cls）へ変換</span><span class="badge">Excel なしで実行・テスト</span></div>
 <h1 class="hero-title">Excel VBAのための、<br>もうひとつの言語。</h1>
 <p class="lead">RASは、TypeScriptライクな構文で開発し、Excel VBAコードにコンパイルするスクリプト言語です。</p>
-<div class="cta"><a class="button primary" href="/playground/">ブラウザで試す</a><a class="button" href="guide/first-steps.md">はじめての RAS</a><a class="button" href="guide/cheatsheet.md">早見表</a></div>
+<div class="cta"><a class="button primary" href="/playground/">ブラウザで試す</a><a class="button" href="guide/first-steps-vscode.md">はじめての RAS</a><a class="button" href="guide/cheatsheet.md">早見表</a></div>
 </div>
 <img class="hero-logo" src="../../editors/vscode/images/icon.png" alt="">
 </div>
@@ -34,7 +34,8 @@ Excel / VBA のメンバーとグローバルは、JavaScript の命名規則（
 
 <div class="cards">
 <div class="card"><h3><a href="/playground/">プレイグラウンド</a></h3><p>インストールせずに、ブラウザで RAS を書いて VBA に変換し、Excel なしで実行・テストできます。.xlsm でダウンロードも。</p></div>
-<div class="card"><h3><a href="guide/first-steps.md">はじめての RAS</a></h3><p>ras と VS Code 拡張を入れて、プロジェクトを作り、ブックにマクロを書き込むまで。</p></div>
+<div class="card"><h3><a href="guide/first-steps-vscode.md">はじめての RAS（VS Code）</a></h3><p>VS Code 拡張を入れて、画面の操作でプロジェクトを作り、デバッグ実行してブックに書き込むまで。</p></div>
+<div class="card"><h3><a href="guide/first-steps-cli.md">はじめての RAS（コマンドライン）</a></h3><p><code>ras init</code>・<code>ras check</code>・<code>ras run</code>・<code>ras pack</code> で、プロジェクトを作ってブックに書き込むまで。</p></div>
 <div class="card"><h3><a href="guide/cheatsheet.md">早見表</a></h3><p>TypeScript との違い、型、構文、Excel の操作、テスト、コマンドを 1 ページで。</p></div>
 <div class="card"><h3><a href="guide/run.md">Excel なしで動かす</a></h3><p><code>ras run</code>・<code>ras test</code>・<code>ras book</code> で、Mac・Linux・CI でも「書く → 動かす → 確かめる」。</p></div>
 <div class="card"><h3><a href="api/range.md">同梱のライブラリ</a></h3><p>Range の拡張メソッド、fs・csv・json・xml、コードで組み立てるダイアログ、入力のバリデーション。</p></div>
@@ -58,7 +59,7 @@ Excel / VBA のメンバーとグローバルは、JavaScript の命名規則（
 <div class="point"><h4>既存の VBA から</h4><p>ブックにある手書きの VBA やユーザーフォームは、RAS に変換して取り込めます。変換できなかった行はコメントで残し、警告で知らせます。</p></div>
 </div>
 
-<p class="more"><a href="guide/first-steps.md">はじめての RAS</a> ・ <a href="guide/test.md">テスト</a> ・ <a href="guide/debug.md">デバッグ</a> ・ <a href="guide/sync.md">Excel との同期と取り込み</a></p>
+<p class="more"><a href="guide/first-steps-vscode.md">はじめての RAS（VS Code）</a> ・ <a href="guide/first-steps-cli.md">はじめての RAS（コマンドライン）</a> ・ <a href="guide/test.md">テスト</a> ・ <a href="guide/debug.md">デバッグ</a> ・ <a href="guide/sync.md">Excel との同期と取り込み</a></p>
 
 </section>
 
