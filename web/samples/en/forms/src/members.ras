@@ -1,0 +1,51 @@
+// A sample of user forms. The [Register a member...] button of the sheet calls register, which shows the form over this page.
+//
+// - Open forms/frmEntry.form.json for the Designer. You can add and move controls; double-click one
+//   to add a handler of its event to forms/frmEntry.ras.
+// - The form's border can be dragged to resize it (resizable). The notes box and the buttons follow it (anchor).
+// - Each box is checked against its rules (the validation library) when its input is committed, with the error under it.
+
+/** A member entered on the form. showModal() of frmEntry returns it. */
+export class Member {
+    name: string;
+    mail: string;
+    plan: string;
+    seats: int;
+    note: string;
+    constructor(name: string, mail: string, plan: string, seats: int, note: string) {
+        this.name = name;
+        this.mail = mail;
+        this.plan = plan;
+        this.seats = seats;
+        this.note = note;
+    }
+}
+
+/** The headings of the members' table, and their row. */
+const HEADERS = ["Name", "Mail", "Plan", "Seats", "Notes", "Added"];
+const TOP = 5;
+
+/** The macro of the [Register a member...] button: opens the form and, on OK, adds the member at the end of the table. */
+export function register() {
+    const ws = Sheet1;
+    if (Excel.errorToNull(ws.cells(TOP, 1).value) == null) {
+        ws.range(TOP, 1, TOP, 6).value = HEADERS;
+        ws.range(TOP, 1, TOP, 6).font.bold = true;
+    }
+    // new makes an instance of the form, passing its constructor the default plan. Cancel or × gives null.
+    const m = new frmEntry("Standard").showModal();
+    if (m == null) {
+        debug.print("Cancelled");
+        return;
+    }
+    const r = ws.lastRow() + 1;
+    const row: any[] = [m.name, m.mail, m.plan, m.seats, m.note, date()];
+    ws.range(r, 1, r, 6).value = row;
+    ws.cells(r, 6).numberFormat = "yyyy-mm-dd";
+    debug.print(`Registered ${m.name} (member ${r - TOP})`);
+}
+
+/** The macro of the [Clear the list] button. */
+export function clearMembers() {
+    Sheet1.cells(TOP, 1).currentRegion.clear();
+}

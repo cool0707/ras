@@ -1,7 +1,9 @@
 declare module "virtual:samples" {
     type Files = { path: string; text: string }[];
-    /** `title` / `files`: the Japanese sample; `en`: the English one (scripts/build.mjs). */
-    const samples: { id: string; title: string; files: Files; en: { title: string; files: Files } }[];
+    /** The edits (`editBook`) that make the sample's workbook from a new one; null: an empty workbook. */
+    type BookOps = unknown[] | null;
+    /** `title` / `files` / `book`: the Japanese sample; `en`: the English one (scripts/build.mjs). */
+    const samples: { id: string; title: string; files: Files; book: BookOps; en: { title: string; files: Files; book: BookOps } }[];
     export default samples;
 }
 

@@ -1,0 +1,33 @@
+// 商品マスタ（「商品」シート、コード名 Sheet2）と金額の計算。シートのファイル（objects/Sheet1.ras）から使います。
+
+/** 商品マスタの 1 行。 */
+export struct Product {
+    name: string;
+    price: int;
+}
+
+/**
+ * 「商品」シートの表を読む。readTable は見出しで列を選ぶので、列の順が変わっても読めます
+ * （untilBlank: 空の行で表を終える）。
+ */
+export function loadProducts(): Product[] {
+    const rows = Sheet2.range("A1").readTable(["商品", "単価"], untilBlank: true);
+    const list: Product[] = [];
+    for (let i = 0; i < rows.length; i++) {
+        const name = Excel.errorToNull(rows[i][0]);
+        const price = Excel.errorToNull(rows[i][1]);
+        if (isNumeric(price)) list.push({ name: `${name}`, price: price as int });
+    }
+    return list;
+}
+
+/** 商品名の単価（見つからなければ -1）。 */
+export function priceOf(products: Product[], name: string): int {
+    const i = products.findIndex(p => p.name == name);
+    return i < 0 ? -1 : products[i].price;
+}
+
+/** 明細の金額。税込みは 10% を足して 1 円未満を切り捨てる（整数どうしの / は切り捨ての割り算）。 */
+export function amountOf(price: int, qty: int, taxIncluded: boolean = false): int {
+    return taxIncluded ? price * qty * 110 / 100 : price * qty;
+}

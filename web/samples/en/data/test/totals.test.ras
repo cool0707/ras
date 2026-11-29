@@ -1,0 +1,23 @@
+// "Run tests" in the ▼ next to ▶ Run runs them.
+import * as csv from "csv";
+import { byStore, topStores } from "src/totals";
+
+describe("byStore", () => {
+    // The tests' table is written as CSV and parsed (an array literal cannot make a 2-D array).
+    const rows = csv.parse("Shibuya,Apples,360\nShinjuku,Oranges,800\nShibuya,Grapes,900\nShibuya,Apples,120\nIkebukuro,Peaches,-", cast: true);
+    test("totals the lines and amounts by store, the largest first", () => {
+        const totals = byStore(rows);
+        expect(totals.length).toBe(2);
+        expect(totals[0].store).toBe("Shibuya");
+        expect(totals[0].count).toBe(3);
+        expect(totals[0].amount).toBe(1380);
+        expect(totals[1].store).toBe("Shinjuku");
+    });
+    test("the items without duplicates", () => {
+        expect(byStore(rows)[0].items.join(",")).toBe("Apples,Grapes");
+    });
+    test("topStores", () => {
+        expect(topStores(byStore(rows), 1).join(",")).toBe("Shibuya");
+        expect(topStores(byStore(rows), 5).length).toBe(2);
+    });
+});

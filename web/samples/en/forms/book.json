@@ -1,0 +1,8 @@
+[
+    { "op": "control", "sheet": "Sheet1", "control": "button", "range": "A1:B2", "text": "Register a member...", "macro": "Members.register" },
+    { "op": "control", "sheet": "Sheet1", "control": "button", "range": "C1:D2", "text": "Clear the list", "macro": "Members.clearMembers" },
+    { "op": "set", "sheet": "Sheet1", "range": "A3", "text": "In \"▶ Run\" mode (the right end of the ribbon), press [Register a member...]: the form opens." },
+    { "op": "format", "sheet": "Sheet1", "range": "A3", "set": { "color": "#595959" } },
+    { "op": "size", "sheet": "Sheet1", "range": "B:B", "px": 180 },
+    { "op": "size", "sheet": "Sheet1", "range": "E:E", "px": 160 }
+]

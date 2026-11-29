@@ -1,0 +1,6 @@
+[project]
+name = "OrderSheet"
+workbook = "OrderSheet.xlsx"
+
+[build]
+opt-level = 1

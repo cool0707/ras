@@ -1,0 +1,23 @@
+// ▶ 実行 の右の ▼ の「テストを実行」で実行します。
+import * as csv from "csv";
+import { byStore, topStores } from "src/totals";
+
+describe("byStore", () => {
+    // テストの表は CSV で書いて解析します（2 次元配列は配列リテラルでは作れないため）。
+    const rows = csv.parse("渋谷,りんご,360\n新宿,みかん,800\n渋谷,ぶどう,900\n渋谷,りんご,120\n池袋,もも,—", cast: true);
+    test("店舗ごとに件数と金額を合計し、金額の多い順に並べる", () => {
+        const totals = byStore(rows);
+        expect(totals.length).toBe(2);
+        expect(totals[0].store).toBe("渋谷");
+        expect(totals[0].count).toBe(3);
+        expect(totals[0].amount).toBe(1380);
+        expect(totals[1].store).toBe("新宿");
+    });
+    test("商品は重複なし", () => {
+        expect(byStore(rows)[0].items.join(",")).toBe("りんご,ぶどう");
+    });
+    test("topStores", () => {
+        expect(topStores(byStore(rows), 1).join(",")).toBe("渋谷");
+        expect(topStores(byStore(rows), 5).length).toBe(2);
+    });
+});

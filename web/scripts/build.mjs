@@ -45,18 +45,31 @@ function project(dir) {
     return files;
 }
 
+/**
+ * The workbook a sample opens with: the edits of its book.json (`ras book edit --ops-file`) made
+ * on a new workbook, its sheets and the buttons and controls that run its macros. Null: an empty
+ * workbook.
+ */
+function bookOps(dir) {
+    const p = join(dir, "book.json");
+    return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : null;
+}
+
 // Each sample in Japanese (web/samples/<id>) and, for the English page, in English
 // (web/samples/en/<id>: the same program with English comments and strings, code page 1252).
 // A sample without an English version is the Japanese one on both pages.
 const sample = (id, dir, title, titleEn) => {
     const en = join(web, "samples", "en", id);
-    return { id, title, files: project(dir), en: { title: titleEn, files: existsSync(en) ? project(en) : project(dir) } };
+    const enDir = existsSync(en) ? en : dir;
+    return { id, title, files: project(dir), book: bookOps(dir), en: { title: titleEn, files: project(enDir), book: bookOps(enDir) } };
 };
 const samples = [
     // The title begins with the project's name, which is also the workbook's (Hello.xlsx).
-    sample("hello", join(web, "samples", "hello"), "Hello（はじめての RAS：表と数式・テスト）", "Hello (your first RAS: a table, formulas, tests)"),
-    sample("dialogs", join(web, "samples", "dialogs"), "Dialogs（ダイアログと実行時エラー）", "Dialogs (dialogs and run-time errors)"),
-    sample("forms", join(web, "samples", "forms"), "Forms（ユーザーフォームとシートのコントロール）", "Forms (user forms and controls on sheets)"),
+    sample("hello", join(web, "samples", "hello"), "Hello（はじめての RAS：表と数式・シートのボタン・テスト）", "Hello (your first RAS: a table, formulas, buttons on the sheet, tests)"),
+    sample("sheet-app", join(web, "samples", "sheet-app"), "OrderSheet（ActiveX コントロールとシートのイベントで作る注文表）", "OrderSheet (an order sheet of ActiveX controls and the sheet's events)"),
+    sample("forms", join(web, "samples", "forms"), "Forms（ユーザーフォーム：入力の検証・サイズ変更・戻り値）", "Forms (a user form: validation, resizing, its return value)"),
+    sample("dialogs", join(web, "samples", "dialogs"), "Dialogs（msgBox・inputBox とコードで作るダイアログ・実行時エラー）", "Dialogs (msgBox, inputBox, dialogs built from code, run-time errors)"),
+    sample("data", join(web, "samples", "data"), "DataTools（CSV・正規表現・表の読み書き・Map・JSON）", "DataTools (CSV, regular expressions, tables, Map, JSON)"),
     sample("sales-report", join(root, "examples", "sales-report"), "SalesReport（examples/sales-report）", "SalesReport (examples/sales-report, in Japanese)"),
 ];
 

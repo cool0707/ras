@@ -1,0 +1,6 @@
+// ブックのモジュール。実行モードを始めると（Excel ではブックを開くと）Workbook.Open が起きます。
+
+@on("Workbook.Open")
+function opened() {
+    Sheet1.setUp();
+}

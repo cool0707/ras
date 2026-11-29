@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { Book, compile, initSync, set_language } from "../pkg/ras_wasm.js";
 import { lang, setLang, t } from "../src/i18n";
 import { type RunResult, runJob, type WasmBookClass } from "../src/runtime/run";
+import { build as buildSample, sample } from "./sampleHarness";
+import * as scenarios from "./sampleScenarios";
 
 const web = join(fileURLToPath(import.meta.url), "..", "..");
 initSync({ module: readFileSync(join(web, "pkg", "ras_wasm_bg.wasm")) });
@@ -57,7 +59,11 @@ test("every Japanese sample has an English one with the same files, in code page
         assert.deepEqual(english.files.map((f) => f.path).sort(), ja.files.map((f) => f.path).sort(), name);
         assert.match(english.toml, /^codepage = 1252$/m, name);
         for (const f of english.files) assert.doesNotMatch(f.text, /[぀-ヿ一-鿿]/, `${name}/${f.path}`);
-        const { out } = build(en(name));
+        // The workbook made for it (its sheets, buttons and notes) too.
+        assert.equal(existsSync(join(en(name), "book.json")), existsSync(join(web, "samples", name, "book.json")), `${name}/book.json`);
+        if (existsSync(join(en(name), "book.json"))) assert.doesNotMatch(readFileSync(join(en(name), "book.json"), "utf8"), /[぀-ヿ一-鿿]/, `${name}/book.json`);
+        // (With the sheets and controls of its workbook.)
+        const out = buildSample(sample(en(name)));
         assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), [], name);
     }
 });
@@ -68,7 +74,7 @@ test("runs the English samples", () => {
     assert.match(printed(hello), /Total: 2060 \(3 items\)/);
     const tests = run(en("hello"), "test", "test/main.test.ras");
     const results = tests.events.filter((e) => (e as { type: string }).type === "test") as { status: string }[];
-    assert.equal(results.length, 3);
+    assert.equal(results.length, 4);
     assert.ok(results.every((r) => r.status === "passed"), JSON.stringify(results));
     const asked = run(en("dialogs"), "run", "Main.ask", (d) => (d.kind === "inputBox" ? "Smith" : 6));
     assert.match(printed(asked), /Written/);
@@ -76,3 +82,11 @@ test("runs the English samples", () => {
     const cancelled = run(en("dialogs"), "run", "Main.ask", (d) => (d.kind === "inputBox" ? false : 1));
     assert.match(printed(cancelled), /\[InputBox\] What is your name\? → \(cancelled\)/);
 });
+
+// The same as the Japanese samples (samples.test.ts), in English.
+test("each English sample compiles, and its buttons run its macros", () => scenarios.compilesWithItsButtons("en"));
+test("Hello in English", () => scenarios.hello("en"));
+test("OrderSheet in English", () => scenarios.sheetApp("en"));
+test("Forms in English", () => scenarios.forms("en"));
+test("Dialogs in English", () => scenarios.dialogs("en"));
+test("DataTools in English", () => scenarios.data("en"));

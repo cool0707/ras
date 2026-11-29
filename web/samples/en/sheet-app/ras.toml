@@ -1,0 +1,9 @@
+[project]
+name = "OrderSheet"
+workbook = "OrderSheet.xlsx"
+
+[target]
+codepage = 1252
+
+[build]
+opt-level = 1

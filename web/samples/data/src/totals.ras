@@ -1,0 +1,47 @@
+// 集計の計算。シートを使わないので、テスト（test/totals.test.ras）で確かめられます。
+
+/** 店舗ごとの合計。 */
+export struct StoreTotal {
+    store: string;
+    count: int;
+    amount: int;
+    /** 売れた商品（重複なし、売れた順）。 */
+    items: string[];
+}
+
+/**
+ * [店舗, 商品, 金額] の行（readTable や csv.parse の 2 次元配列）を店舗ごとに合計し、金額の多い順に並べる。
+ * セルの値（readTable の cellValue[][]）でも any[][]（csv.parse）でも渡せるよう、ジェネリックにしています。
+ * 値が構造体の Map は、構造体の配列とキー → 添字の対応に変換されます。
+ */
+export function byStore<T>(rows: T[][]): StoreTotal[] {
+    const map = new Map<string, StoreTotal>();
+    for (let i = 0; i < rows.length; i++) {
+        const store = `${Excel.errorToNull(rows[i][0])}`;
+        const item = `${Excel.errorToNull(rows[i][1])}`;
+        const amount = Excel.errorToNull(rows[i][2]);
+        if (!isNumeric(amount)) continue;
+        if (!map.has(store)) map.set(store, { store, count: 0, amount: 0, items: [] });
+        const t = map.get(store);
+        t.count++;
+        t.amount += amount as int;
+        t.items.push(item);
+        map.set(store, t);
+    }
+    // 金額の多い順に並べる（構造体の配列は sort できないので、足しながら前へ送ります）。
+    const list: StoreTotal[] = [];
+    for (const t of map.values()) {
+        list.push({ store: t.store, count: t.count, amount: t.amount, items: t.items.unique() });
+        for (let j = list.length - 1; j > 0 && list[j - 1].amount < list[j].amount; j--) {
+            const [a, b] = [list[j - 1], list[j]];
+            list[j - 1] = b;
+            list[j] = a;
+        }
+    }
+    return list;
+}
+
+/** 上位 n 件の店舗名（範囲 [..n] で先頭から取り出す）。 */
+export function topStores(totals: StoreTotal[], n: int): string[] {
+    return totals.map(t => t.store)[..Math.min(n, totals.length)];
+}

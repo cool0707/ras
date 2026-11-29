@@ -59,7 +59,7 @@ test("compiles the sample to VBA without the tests", () => {
     assert.ok(names.includes("Main.bas"), names.join());
     assert.ok(!names.some((n: string) => n.startsWith("T_")), names.join());
     assert.ok(out.tests);
-    assert.deepEqual(out.entries, ["Main.makeReport"]);
+    assert.deepEqual(out.entries, ["Main.makeReport", "Main.clearReport"]);
 });
 
 test("reports errors at their positions, with the explanation of the code", () => {
@@ -89,7 +89,7 @@ test("runs a function on the stand-in and reports the cells it changed", () => {
 test("runs the tests of a test file", () => {
     const { r } = run(hello, "test", "test/main.test.ras");
     const results = r.events.filter((e) => (e as { type: string }).type === "test") as { status: string; name: string[] }[];
-    assert.equal(results.length, 3);
+    assert.equal(results.length, 4);
     assert.ok(results.every((t) => t.status === "passed"), JSON.stringify(results));
     assert.equal(r.exitCode, 0);
 });
@@ -98,7 +98,7 @@ test("generates the skeleton of a test, which compiles and runs", () => {
     const { files, toml, out } = build(hello);
     assert.deepEqual(
         out.testTargets.map((t: { path: string; name: string; testPath: string }) => [t.path, t.name, t.testPath]),
-        [["src/main.ras", "makeReport", "test/main.test.ras"], ["src/main.ras", "sumTo", "test/main.test.ras"]],
+        [["src/main.ras", "makeReport", "test/main.test.ras"], ["src/main.ras", "clearReport", "test/main.test.ras"], ["src/main.ras", "sumTo", "test/main.test.ras"]],
     );
     const input = (fs: { path: string; text: string }[]) => JSON.stringify({ files: fs, toml, sheets: ["Sheet1"], js: true });
     // Into the test file of the sample: at the end of its describe("sumTo").
@@ -133,7 +133,7 @@ test("asks the dialogs, and reports a run-time error at its line of RAS", () => 
     const error = (failed.report as { error: { code: number; file: string; line: number } }).error;
     assert.equal(error.code, 9);
     assert.equal(error.file, "src/main.ras");
-    assert.equal(error.line, 22);
+    assert.equal(error.line, 66);
 });
 
 test("writes the VBA into a workbook (.xlsx → .xlsm)", async () => {

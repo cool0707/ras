@@ -7,6 +7,19 @@ description: A page for writing RAS in the browser without installing anything, 
 
 A page where you can write and run RAS without installing anything. The compiler and the Excel stand-in are compiled to WebAssembly and everything runs inside the browser (neither source nor workbooks are sent anywhere).
 
+## Samples
+
+Open them from "New / samples…" at the top. Each sample's workbook has buttons and controls with its macros assigned: switch the right end of the "Workbook" tab's ribbon to "▶ Run" mode and press the buttons on the sheet to run the macros (the same as [the run mode of the sheet preview](vscode.md); spec §14.10.10).
+
+| Sample | What it shows |
+|---|---|
+| Hello | A macro that writes a table and formulas from an array of structs, with its buttons. Tests in `test/` |
+| OrderSheet | An order sheet of ActiveX controls (a combo box, a spin button, a check box, a command button) and the sheet's events (`Change`, `SelectionChange`, `BeforeDoubleClick`) and `Workbook.Open`. `readTable` reading columns by their headings, totals with a `Map` |
+| Forms | A user form: input validation (`validation`), placeholders, resizing (`resizable`) with anchors, the arguments of `new` and the value of `showModal()` |
+| Dialogs | `msgBox`, `inputBox`, dialogs built from code alone (`choose`, `Dialog`, `Progress`), how a run-time error is shown |
+| DataTools | Parsing CSV (`csv`), regular expression literals, `readTable` / `writeTable`, totals with a `Map`, JSON (`json`), tests |
+| SalesReport | `examples/sales-report` (in Japanese) |
+
 ## What you can do
 
 - It converts what you write to VBA as you type and shows it, and shows errors and warnings in the editor (choose a code in "Problems" to see its `ras explain` description).

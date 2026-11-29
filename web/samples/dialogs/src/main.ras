@@ -1,21 +1,65 @@
-// msgBox と inputBox は、ブラウザの中でダイアログとして表示されます。
+// ダイアログのサンプル。シートのボタンから、それぞれのマクロを実行します（リボンの右端を「▶ 実行」モードに）。
+// msgBox・inputBox と、dialog ライブラリでコードだけで作るダイアログ（フォームのデザインは要りません）は、
+// ブラウザの中ではこのページの上に表示されます。
+import { choose, Dialog, Progress } from "dialog";
+import * as z from "validation";
 
+/** ［名前を聞く］: inputBox と msgBox。 */
 export function ask() {
     const name = inputBox("お名前は？", "RAS", "ゲスト");
     if (name == "") {
         msgBox("キャンセルしました");
         return;
     }
-    const answer = msgBox(`${name} さん、セル A1 に書き込みますか？`, vbYesNo + vbQuestion, "確認");
+    const answer = msgBox(`${name} さん、セル B2 に書き込みますか？`, vbYesNo + vbQuestion, "確認");
     if (answer == vbYes) {
-        Sheet1.range("A1").value = `こんにちは、${name} さん`;
+        Sheet1.range("B2").value = `こんにちは、${name} さん`;
         debug.print("書き込みました");
     } else {
         debug.print("書き込みませんでした");
     }
 }
 
-/** 実行時エラーは、RAS のファイルと行番号つきで表示されます。 */
+/** ［ボタンを選ぶ］: 好きなボタンを並べた choose。押したボタンの番号（0 から。× は -1、Esc は cancel のボタン）。 */
+export function pickColor() {
+    const colors = ["赤", "緑", "青"];
+    const i = choose("B4 を何色で塗りますか？", ["赤", "緑", "青", "やめる"], title: "色", cancel: 3);
+    if (i < 0 || i == 3) return;            // ［やめる］か ×
+    const rgbs = [rgb(255, 199, 206), rgb(198, 239, 206), rgb(189, 215, 238)];
+    Sheet1.range("B4").interior.color = rgbs[i];
+    Sheet1.range("B4").value = `${colors[i]}で塗りました`;
+}
+
+/** ［入力ダイアログ］: Dialog に入力欄を並べ、規則で確かめる。OK を押すまでエラーを欄の下に表示します。 */
+export function editProfile() {
+    const d = new Dialog("プロフィール", "B6 から下に書き込みます");
+    const name = d.text("名前", "山田 太郎").required("名前を入力してください");
+    const age = d.text("年齢", "30").rule(z.int("整数を入力してください").min(0).max(120, "120 までです"));
+    const kind = d.radio("区分", ["個人", "法人"]);
+    const news = d.checkbox("お知らせを受け取る", true);
+    const memo = d.text("メモ", "", multiline: true).rule(z.string().max(100, "100 文字までです"));
+    if (d.show() != 0) return;                 // 0: OK、1: キャンセル、-1: ×
+    const row: any[] = [name.text, int(age.text), kind.text, news.checked ? "受け取る" : "受け取らない", memo.text];
+    for (const i of 0..row.length) Sheet1.cells(6 + i, 2).value = row[i];   // B6 から下へ 1 つずつ
+}
+
+/** ［進み具合を表示］: モードレスのプログレスバー。中止ボタンか × で cancelled になります。 */
+export function countUp() {
+    const n = 1000;
+    const p = new Progress("集計中", max: n, title: "進み具合");
+    let done = 0;
+    for (let i = 1; i <= n; i++) {
+        if (p.cancelled) break;
+        Sheet1.range("B12").value = i;               // 何かの処理
+        p.value = i;
+        p.message = `${i} / ${n} 件`;
+        done = i;
+    }
+    p.close();
+    msgBox(done == n ? "終わりました" : `${done} 件で中止しました`, vbInformation, "進み具合");
+}
+
+/** ［実行時エラー］: エラーは RAS のファイルと行番号つきで表示されます（ブックの画面と「実行結果」）。 */
 export function oops() {
     const xs: int[] = [1, 2, 3];
     for (let i = 0; i <= xs.length; i++) {

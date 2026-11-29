@@ -1,0 +1,51 @@
+// ユーザーフォームのサンプル。シートの［会員を登録…］ボタンが register を呼び、フォームをこのページの上に表示します。
+//
+// ・forms/frmEntry.form.json を開くとデザイナーになります。コントロールを足したり動かしたりでき、
+//   ダブルクリックすると、そのイベントのハンドラーを forms/frmEntry.ras に追加します。
+// ・フォームは枠をドラッグして大きさを変えられます（resizable）。メモ欄とボタンはアンカー（anchor）で付いてきます。
+// ・入力欄は、確定したときに規則（validation ライブラリ）で確かめ、エラーを欄の下に表示します。
+
+/** フォームで入力した会員。frmEntry の showModal() が返します。 */
+export class Member {
+    name: string;
+    mail: string;
+    plan: string;
+    seats: int;
+    note: string;
+    constructor(name: string, mail: string, plan: string, seats: int, note: string) {
+        this.name = name;
+        this.mail = mail;
+        this.plan = plan;
+        this.seats = seats;
+        this.note = note;
+    }
+}
+
+/** 会員の表の見出しと、その行。 */
+const HEADERS = ["名前", "メール", "プラン", "席数", "メモ", "登録日"];
+const TOP = 5;
+
+/** ［会員を登録…］ボタンのマクロ。フォームを開き、OK なら表の末尾に足す。 */
+export function register() {
+    const ws = Sheet1;
+    if (Excel.errorToNull(ws.cells(TOP, 1).value) == null) {
+        ws.range(TOP, 1, TOP, 6).value = HEADERS;
+        ws.range(TOP, 1, TOP, 6).font.bold = true;
+    }
+    // new でフォームのインスタンスを作り、constructor に既定のプランを渡す。キャンセル・× なら null。
+    const m = new frmEntry("スタンダード").showModal();
+    if (m == null) {
+        debug.print("キャンセルしました");
+        return;
+    }
+    const r = ws.lastRow() + 1;
+    const row: any[] = [m.name, m.mail, m.plan, m.seats, m.note, date()];
+    ws.range(r, 1, r, 6).value = row;
+    ws.cells(r, 6).numberFormat = "yyyy/mm/dd";
+    debug.print(`${m.name} さんを登録しました（${r - TOP} 件目）`);
+}
+
+/** ［一覧を消す］ボタンのマクロ。 */
+export function clearMembers() {
+    Sheet1.cells(TOP, 1).currentRegion.clear();
+}

@@ -1,7 +1,10 @@
 // RAS プレイグラウンドへようこそ。
 //
 // ・右の「VBA」に、このコードから生成された VBA が表示されます（書き換えるとすぐ変わります）。
-// ・上の ▶ 実行 で、Excel を使わずにブラウザの中で実行します。結果は「実行結果」と「ブック」に出ます。
+// ・右の「ブック」タブのシートには、マクロを登録したボタンがあります。リボンの右端を「▶ 実行」
+//   モードにしてボタンを押すと、Excel を使わずにブラウザの中でマクロが動きます。
+// ・上の ▶ 実行 でも関数を選んで実行できます。結果は「実行結果」と「ブック」に出ます。
+// ・その右の ▼ の「テストを実行」で test/main.test.ras のテストを実行します。
 // ・ファイルを足すときは左のエクスプローラーの「新しいファイル」を押します（src/ が標準モジュール、test/*.test.ras がテスト）。
 
 /** 売上の 1 行。 */
@@ -11,17 +14,18 @@ struct Sale {
     qty: int;
 }
 
-/** 表を書いて、税込みの合計を数式で出す。 */
+const SALES: Sale[] = [
+    { item: "りんご", price: 120, qty: 3 },
+    { item: "みかん", price: 80, qty: 10 },
+    { item: "ぶどう", price: 450, qty: 2 },
+];
+
+/** ［レポートを作成］ボタンのマクロ。表を書いて、合計を数式で出す。 */
 export function makeReport() {
     const ws = Sheet1;
-    const sales: Sale[] = [
-        { item: "りんご", price: 120, qty: 3 },
-        { item: "みかん", price: 80, qty: 10 },
-        { item: "ぶどう", price: 450, qty: 2 },
-    ];
     ws.range("A1:D1").value = ["品名", "単価", "数量", "金額"];
     let r = 2;
-    for (const s of sales) {
+    for (const s of SALES) {
         ws.cells(r, 1).value = s.item;
         ws.cells(r, 2).value = s.price;
         ws.cells(r, 3).value = s.qty;
@@ -30,8 +34,18 @@ export function makeReport() {
     }
     ws.cells(r, 3).value = "合計";
     ws.cells(r, 4).formula = `=SUM(D2:D${r - 1})`;
+    // 見出しと金額の書式。範囲は行・列の番号でも書けます（ws.range(2, 4, r, 4) は D2:D5）。
     ws.range("A1:D1").font.bold = true;
-    debug.print(`合計: ${ws.cells(r, 4).value} 円（${sales.length} 品）`);
+    ws.range("A1:D1").interior.color = rgb(221, 235, 247);
+    ws.range(2, 4, r, 4).numberFormat = "#,##0";
+    ws.cells(r, 4).font.bold = true;
+    debug.print(`合計: ${ws.cells(r, 4).value} 円（${SALES.length} 品）`);
+}
+
+/** ［クリア］ボタンのマクロ。表を消す（ボタンは残ります）。 */
+export function clearReport() {
+    Sheet1.range("A1").currentRegion.clear();
+    debug.print("クリアしました");
 }
 
 /** 1 から n までの和。テスト（test/main.test.ras）で確かめています。 */

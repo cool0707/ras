@@ -1,7 +1,10 @@
 // Welcome to the RAS playground.
 //
 // - The VBA generated from this code is shown on the right under "VBA" (it changes as you type).
-// - ▶ Run at the top runs it in the browser, without Excel. The results appear under "Run results" and "Workbook".
+// - The sheet on the "Workbook" tab has buttons with macros assigned. Switch the right end of its ribbon
+//   to "▶ Run" mode and press a button: the macro runs in the browser, without Excel.
+// - ▶ Run at the top also runs a function you choose. The results appear under "Run results" and "Workbook".
+// - "Run tests" in the ▼ next to it runs the tests of test/main.test.ras.
 // - To add a file, press "New file" in the explorer on the left (src/ holds standard modules, test/*.test.ras the tests).
 
 /** A row of sales. */
@@ -11,17 +14,18 @@ struct Sale {
     qty: int;
 }
 
-/** Writes the table and the total with a formula. */
+const SALES: Sale[] = [
+    { item: "Apples", price: 120, qty: 3 },
+    { item: "Oranges", price: 80, qty: 10 },
+    { item: "Grapes", price: 450, qty: 2 },
+];
+
+/** The macro of the [Make report] button: writes a table and the total as formulas. */
 export function makeReport() {
     const ws = Sheet1;
-    const sales: Sale[] = [
-        { item: "Apples", price: 120, qty: 3 },
-        { item: "Oranges", price: 80, qty: 10 },
-        { item: "Grapes", price: 450, qty: 2 },
-    ];
     ws.range("A1:D1").value = ["Item", "Price", "Qty", "Amount"];
     let r = 2;
-    for (const s of sales) {
+    for (const s of SALES) {
         ws.cells(r, 1).value = s.item;
         ws.cells(r, 2).value = s.price;
         ws.cells(r, 3).value = s.qty;
@@ -30,11 +34,21 @@ export function makeReport() {
     }
     ws.cells(r, 3).value = "Total";
     ws.cells(r, 4).formula = `=SUM(D2:D${r - 1})`;
+    // The formats of the headings and the amounts. A range can be given by row and column numbers too (ws.range(2, 4, r, 4) is D2:D5).
     ws.range("A1:D1").font.bold = true;
-    debug.print(`Total: ${ws.cells(r, 4).value} (${sales.length} items)`);
+    ws.range("A1:D1").interior.color = rgb(221, 235, 247);
+    ws.range(2, 4, r, 4).numberFormat = "#,##0";
+    ws.cells(r, 4).font.bold = true;
+    debug.print(`Total: ${ws.cells(r, 4).value} (${SALES.length} items)`);
 }
 
-/** The sum of 1 to n. Checked by the tests (test/main.test.ras). */
+/** The macro of the [Clear] button: clears the table (the buttons stay). */
+export function clearReport() {
+    Sheet1.range("A1").currentRegion.clear();
+    debug.print("Cleared");
+}
+
+/** The sum of 1 to n. The tests (test/main.test.ras) check it. */
 export function sumTo(n: int): int {
     let total = 0;
     for (let i = 1; i <= n; i++) {

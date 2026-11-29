@@ -4,71 +4,26 @@
   "basis": "designer",
   "form": {
     "name": "frmEntry",
-    "caption": "登録",
-    "width": 260,
-    "height": 150
+    "caption": "会員の登録",
+    "width": 300,
+    "height": 268,
+    "resizable": true,
+    "minimumWidth": 300,
+    "minimumHeight": 268,
+    "maximumWidth": 600
   },
   "controls": [
-    {
-      "id": "lblName",
-      "name": "lblName",
-      "type": "Label",
-      "caption": "名前",
-      "left": 12,
-      "top": 14,
-      "width": 40,
-      "height": 14
-    },
-    {
-      "id": "txtName",
-      "name": "txtName",
-      "type": "TextBox",
-      "left": 60,
-      "top": 12,
-      "width": 170,
-      "height": 18
-    },
-    {
-      "id": "lblQty",
-      "name": "lblQty",
-      "type": "Label",
-      "caption": "数量",
-      "left": 12,
-      "top": 44,
-      "width": 40,
-      "height": 14
-    },
-    {
-      "id": "cboQty",
-      "name": "cboQty",
-      "type": "ComboBox",
-      "left": 60,
-      "top": 42,
-      "width": 80,
-      "height": 18
-    },
-    {
-      "id": "btnOK",
-      "name": "btnOK",
-      "type": "CommandButton",
-      "caption": "登録",
-      "left": 84,
-      "top": 84,
-      "width": 72,
-      "height": 24,
-      "enabled": false,
-      "default": true
-    },
-    {
-      "id": "btnCancel",
-      "name": "btnCancel",
-      "type": "CommandButton",
-      "caption": "キャンセル",
-      "left": 162,
-      "top": 84,
-      "width": 72,
-      "height": 24,
-      "cancel": true
-    }
+    { "id": "lblName", "name": "lblName", "type": "Label", "caption": "名前", "left": 12, "top": 14, "width": 54, "height": 14 },
+    { "id": "txtName", "name": "txtName", "type": "TextBox", "left": 72, "top": 12, "width": 216, "height": 18, "placeholder": "例: 山田 太郎", "anchor": "top,left,right" },
+    { "id": "lblMail", "name": "lblMail", "type": "Label", "caption": "メール", "left": 12, "top": 46, "width": 54, "height": 14 },
+    { "id": "txtMail", "name": "txtMail", "type": "TextBox", "left": 72, "top": 44, "width": 216, "height": 18, "placeholder": "name@example.com", "anchor": "top,left,right" },
+    { "id": "lblPlan", "name": "lblPlan", "type": "Label", "caption": "プラン", "left": 12, "top": 78, "width": 54, "height": 14 },
+    { "id": "cboPlan", "name": "cboPlan", "type": "ComboBox", "left": 72, "top": 76, "width": 110, "height": 18 },
+    { "id": "lblSeats", "name": "lblSeats", "type": "Label", "caption": "席数", "left": 12, "top": 110, "width": 54, "height": 14 },
+    { "id": "txtSeats", "name": "txtSeats", "type": "TextBox", "left": 72, "top": 108, "width": 50, "height": 18 },
+    { "id": "lblNote", "name": "lblNote", "type": "Label", "caption": "メモ", "left": 12, "top": 142, "width": 54, "height": 14 },
+    { "id": "txtNote", "name": "txtNote", "type": "TextBox", "left": 72, "top": 140, "width": 216, "height": 76, "multiLine": true, "placeholder": "枠をドラッグしてフォームを広げると、この欄も広がります", "anchor": "top,bottom,left,right" },
+    { "id": "btnOK", "name": "btnOK", "type": "CommandButton", "caption": "登録", "left": 138, "top": 232, "width": 72, "height": 24, "default": true, "anchor": "bottom,right" },
+    { "id": "btnCancel", "name": "btnCancel", "type": "CommandButton", "caption": "キャンセル", "left": 216, "top": 232, "width": 72, "height": 24, "cancel": true, "anchor": "bottom,right" }
   ]
 }

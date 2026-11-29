@@ -1,26 +1,29 @@
 // フォーム frmEntry のコードビハインド。`this` がフォームで、コントロールは `this.<名前>` で参照します。
+import * as z from "validation";
+import { Member } from "src/members";
 
-@on("UserForm.Initialize")
-function initialize() {
-    for (const n of [1, 2, 3, 5, 10]) this.cboQty.addItem(n);
-    this.cboQty.listIndex = 0;
-}
+// モジュール変数に置いた FormValidator には、入力欄の Exit（確定）と Change が自動でつながります。
+const form = new z.FormValidator();
 
-@on("txtName.Change")
-function nameChanged() {
-    this.btnOK.enabled = this.txtName.text != "";
+/** new frmEntry("スタンダード") の引数。 */
+function constructor(plan: string) {
+    for (const p of ["ライト", "スタンダード", "プレミアム"]) this.cboPlan.addItem(p);
+    this.cboPlan.text = plan;
+    this.txtSeats.text = "1";
+    form.rule(this.txtName, z.string().required("名前を入力してください").max(20, "20 文字までです"));
+    form.rule(this.txtMail, z.string().required("メールを入力してください").email("メールの形ではありません"));
+    form.rule(this.cboPlan, z.string().oneOf(["ライト", "スタンダード", "プレミアム"], "一覧から選んでください"));
+    form.rule(this.txtSeats, z.int("整数を入力してください").min(1, "1 以上です").max(50, "50 までです"));
 }
 
 @on("btnOK.Click")
 function ok() {
-    const ws = Sheet1;
-    const r = ws.cells(ws.rows.count, 1).end(xlUp).row + 1;
-    ws.cells(r, 1).value = this.txtName.text;
-    ws.cells(r, 2).value = int(this.cboQty.value);
-    unload(this);
+    // すべての欄を確かめ、エラーがあれば最初の欄にフォーカスを移す。
+    if (!form.validateAll()) return;
+    this.close(new Member(this.txtName.text.trim(), this.txtMail.text.trim(), this.cboPlan.text, int(this.txtSeats.text), this.txtNote.text));   // showModal() がこの値を返す
 }
 
 @on("btnCancel.Click")
 function cancel() {
-    unload(this);
+    this.close();         // 値なし: showModal() は既定値（null）を返す
 }

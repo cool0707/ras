@@ -1,0 +1,20 @@
+// The macro of the [Show the summary] button (Summary.showSummary).
+
+/** Totals the lines by item and shows them with msgBox. */
+export function showSummary() {
+    const ws = Sheet1;
+    const last = ws.lastRow();                       // the last row with a value (a bundled extension method)
+    if (last <= 10) {
+        msgBox("There are no lines. Add some with [Add a line].", vbInformation, "Summary");
+        return;
+    }
+    // Item → total amount. A Map keeps its keys in order (the order they were first set).
+    const totals = new Map<string, int>();
+    for (let r = 11; r <= last; r++) {
+        const item = `${ws.cells(r, 1).value}`;
+        const amount = Excel.errorToNull(ws.cells(r, 5).value) ?? 0;
+        totals.set(item, (totals.has(item) ? totals.get(item) : 0) + amount as int);
+    }
+    const lines = totals.keys().map(k => `${k}: ${format(totals.get(k), "#,##0")}`);
+    msgBox(`${lines.join("\n")}\n\nTotal ${format(Excel.errorToNull(ws.range("B8").value), "#,##0")}`, vbInformation, "Summary");
+}

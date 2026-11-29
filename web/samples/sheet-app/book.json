@@ -1,0 +1,28 @@
+[
+    { "op": "sheet", "action": "rename", "sheet": "Sheet1", "name": "注文" },
+    { "op": "sheet", "action": "add", "sheet": "注文", "name": "商品", "codeName": "Sheet2" },
+    { "op": "values", "sheet": "商品", "at": "A1", "rows": [["商品", "単価"], ["りんご", "120"], ["みかん", "80"], ["ぶどう", "450"], ["もも", "300"], ["メロン", "1200"]] },
+    { "op": "format", "sheet": "商品", "range": "A1:B1", "set": { "bold": true, "fill": "#DDEBF7", "border": "all" } },
+    { "op": "format", "sheet": "商品", "range": "A2:B6", "set": { "border": "all" } },
+    { "op": "format", "sheet": "商品", "range": "B2:B6", "set": { "numberFormat": "#,##0" } },
+    { "op": "set", "sheet": "商品", "range": "D1", "text": "この表に行を足すと、実行モードを始め直したときに「注文」シートの商品の一覧に入ります。" },
+
+    { "op": "set", "sheet": "注文", "range": "A1", "text": "注文の入力" },
+    { "op": "format", "sheet": "注文", "range": "A1", "set": { "bold": true, "fontSize": 14 } },
+    { "op": "values", "sheet": "注文", "at": "A3", "rows": [["商品"], [""], ["数量"], [""], ["税"]] },
+    { "op": "set", "sheet": "注文", "range": "B5", "text": "1" },
+    { "op": "format", "sheet": "注文", "range": "B5", "set": { "border": "all", "align": "center" } },
+    { "op": "activeX", "sheet": "注文", "control": "comboBox", "name": "cboItem", "range": "B3:C3" },
+    { "op": "activeX", "sheet": "注文", "control": "spinButton", "name": "spnQty", "at": "C5", "width": 16, "height": 18 },
+    { "op": "activeX", "sheet": "注文", "control": "checkBox", "name": "chkTax", "range": "B7:C7", "text": "税込み（10%）" },
+    { "op": "activeX", "sheet": "注文", "control": "commandButton", "name": "btnAdd", "range": "E3:F4", "text": "明細に追加" },
+    { "op": "control", "sheet": "注文", "control": "button", "range": "E5:F6", "text": "明細をクリア", "macro": "Sheet1.clearLines" },
+    { "op": "control", "sheet": "注文", "control": "button", "range": "E7:F8", "text": "集計を表示", "macro": "Summary.showSummary" },
+    { "op": "values", "sheet": "注文", "at": "A8", "rows": [["合計", "=SUM(E11:E200)", "件数", "=COUNTA(A11:A200)"]] },
+    { "op": "format", "sheet": "注文", "range": "A8:D8", "set": { "bold": true } },
+    { "op": "format", "sheet": "注文", "range": "B8", "set": { "numberFormat": "#,##0" } },
+    { "op": "values", "sheet": "注文", "at": "A10", "rows": [["商品", "単価", "数量", "税", "金額", "登録日時"]] },
+    { "op": "format", "sheet": "注文", "range": "A10:F10", "set": { "bold": true, "fill": "#DDEBF7", "border": "all" } },
+    { "op": "size", "sheet": "注文", "range": "F:F", "px": 130 },
+    { "op": "shape", "sheet": "注文", "shape": "textBox", "range": "A20:F28", "text": "リボンの右端を「▶ 実行」モードにしてから操作します。\n・商品を選ぶと単価を表示（cboItem.Change）\n・スピン ボタンで数量（spnQty.Change）\n・［明細に追加］（btnAdd.Click）\n・明細の数量のセルを書き換えると金額を計算し直す（Worksheet.Change）\n・明細の行を選ぶとステータスに表示（SelectionChange）、ダブルクリックで削除（BeforeDoubleClick）\nコードは objects/Sheet1.ras と objects/ThisWorkbook.ras です。" }
+]

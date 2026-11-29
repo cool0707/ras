@@ -294,6 +294,9 @@ function loadSample(id: string) {
     active = files.find((f) => f.path.startsWith("src/"))?.path || files[0].path;
     openTabs = [];
     workbook = newWorkbook();
+    // Its sheets, and the buttons and controls on them that run its macros (book.json).
+    const ops = lang === "ja" ? s.book : s.en.book;
+    if (ops) workbook = { name: workbook.name, bytes: editBook(workbook.bytes, JSON.stringify(withActiveXFont(ops))) };
     bookFileName = "";
     lastRun = null;
     clearBookHistory();
@@ -2060,11 +2063,13 @@ function projectOpened() {
     const a = active;
     active = "";
     openFile(a);
-    $("output").replaceChildren(el("p", "hint", t("▶ 実行 で関数を、その右の ▼ の「テストを実行」で test/*.test.ras を、Excel を使わずに RAS 上で実行します。", "▶ Run runs a function, and “Run tests” in the ▼ next to it runs test/*.test.ras, on RAS without Excel.")));
+    $("output").replaceChildren(el("p", "hint", t("▶ 実行 で関数を、その右の ▼ の「テストを実行」で test/*.test.ras を、Excel を使わずに RAS 上で実行します。ブックタブのリボンの右端を「▶ 実行」モードにすると、シートのボタン・コントロールからマクロを実行できます。", "▶ Run runs a function, and “Run tests” in the ▼ next to it runs test/*.test.ras, on RAS without Excel. Switch the right end of the Workbook tab's ribbon to “▶ Run” mode to run the macros from the buttons and controls on the sheets.")));
     renderBook();
     runCompile();
     save();
-    showTab("vba");
+    // A sample whose workbook has the buttons that run it opens on it.
+    const s = samples.find((x) => x.id === sampleId);
+    showTab(s && (lang === "ja" ? s.book : s.en.book) ? "book" : "vba");
 }
 
 /** The value of the sample list's item that reads a book in instead of opening a sample. */

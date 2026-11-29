@@ -1,0 +1,5 @@
+[
+    { "op": "control", "sheet": "Sheet1", "control": "button", "range": "F2:G3", "text": "Make report", "macro": "Main.makeReport" },
+    { "op": "control", "sheet": "Sheet1", "control": "button", "range": "F5:G6", "text": "Clear", "macro": "Main.clearReport" },
+    { "op": "shape", "sheet": "Sheet1", "shape": "textBox", "range": "A8:E13", "text": "Switch the right end of the ribbon to \"▶ Run\" mode and press the buttons. The macros (makeReport and clearReport of src/main.ras) run without Excel.\nIn \"✎ Edit\" mode, right-click a button to change the macro assigned to it." }
+]

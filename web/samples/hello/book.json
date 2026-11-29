@@ -1,0 +1,5 @@
+[
+    { "op": "control", "sheet": "Sheet1", "control": "button", "range": "F2:G3", "text": "レポートを作成", "macro": "Main.makeReport" },
+    { "op": "control", "sheet": "Sheet1", "control": "button", "range": "F5:G6", "text": "クリア", "macro": "Main.clearReport" },
+    { "op": "shape", "sheet": "Sheet1", "shape": "textBox", "range": "A8:E13", "text": "リボンの右端を「▶ 実行」モードにして、ボタンを押してください。マクロ（src/main.ras の makeReport・clearReport）が Excel なしで動きます。\n「✎ 編集」モードでは、ボタンを右クリックして登録するマクロを変えられます。" }
+]

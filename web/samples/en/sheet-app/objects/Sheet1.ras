@@ -1,0 +1,99 @@
+// The module of the "Order" sheet (code name Sheet1). This file is the whole of the sheet's module.
+// The events of the ActiveX controls on the sheet (cboItem, spnQty, chkTax, btnAdd) are received with
+// @on("<name>.<event>"), those of the sheet itself with @on("Worksheet.<event>"). this is the sheet.
+import { amountOf, loadProducts, priceOf, Product } from "src/products";
+
+/** The row of the lines' headings. */
+const HEADER = 10;
+let products: Product[] = [];
+
+/** Puts the items into the combo box (from Workbook.Open of ThisWorkbook). */
+export function setUp() {
+    products = loadProducts();
+    this.cboItem.clear();
+    for (const p of products) this.cboItem.addItem(p.name);
+    this.spnQty.min = 1;
+    this.spnQty.max = 99;
+    this.spnQty.value = this.quantity();
+    this.range("C3").value = "";
+    status(`Read ${products.length} items`);
+}
+
+/** The quantity entered (B5). */
+export function quantity(): int {
+    const v = Excel.errorToNull(this.range("B5").value);
+    return isNumeric(v) ? v as int : 1;
+}
+
+@on("cboItem.Change")
+function itemChanged() {
+    const price = priceOf(products, this.cboItem.text);
+    this.range("D3").value = price < 0 ? "" : `Price ${format(price, "#,##0")}`;
+}
+
+/** The spin button's value changed (its up or down arrow clicked). */
+@on("spnQty.Change")
+function quantityChanged() {
+    this.range("B5").value = this.spnQty.value;
+}
+
+@on("btnAdd.Click")
+function add() {
+    const name = this.cboItem.text;
+    const price = priceOf(products, name);
+    if (price < 0) {
+        msgBox("Choose an item", vbExclamation, "Add a line");
+        return;
+    }
+    const r = Math.max(this.lastRow(), HEADER) + 1;
+    const tax = this.chkTax.value;
+    const line: any[] = [name, price, this.quantity(), tax ? "Incl." : "Excl.", amountOf(price, this.quantity(), tax), now()];
+    this.range(r, 1, r, 6).value = line;
+    this.range(r, 1, r, 6).borders.lineStyle = xlContinuous;
+    this.range(r, 2, r, 3).numberFormat = "#,##0";
+    this.cells(r, 5).numberFormat = "#,##0";
+    this.cells(r, 6).numberFormat = "yyyy/mm/dd hh:mm";
+    status(`Added ${name} × ${this.quantity()}`);
+}
+
+/** The macro of the [Clear the lines] button (Sheet1.clearLines). */
+export function clearLines() {
+    const last = this.lastRow();
+    if (last <= HEADER) return;
+    if (msgBox(`Delete ${last - HEADER} lines?`, vbYesNo + vbQuestion, "Clear the lines") != vbYes) return;
+    this.range(HEADER + 1, 1, last, 6).delete(xlShiftUp);
+}
+
+/** A line's quantity changed: its amount is computed again. */
+@on("Worksheet.Change")
+function changed(target: Excel.Range) {
+    const last = Math.max(this.lastRow(), HEADER + 1);
+    const qty = application.intersect(target, this.range(HEADER + 1, 3, last, 3));
+    if (qty == null) return;
+    for (const c of qty.cells) {
+        const n = Excel.errorToNull(c.value);
+        const price = Excel.errorToNull(c.offset(0, -1).value);
+        c.interior.colorIndex = isNumeric(n) && n > 0 ? xlColorIndexNone : 3;
+        if (isNumeric(n) && isNumeric(price)) c.offset(0, 2).value = amountOf(price as int, n as int, taxIncluded: Excel.errorToNull(c.offset(0, 1).value) == "Incl.");
+    }
+}
+
+/** A line selected: shown in the status bar. */
+@on("Worksheet.SelectionChange")
+function selected(target: Excel.Range) {
+    const r = target.row;
+    if (r <= HEADER || r > this.lastRow() || target.rows.count > 1) return;
+    const [item, qty, amount] = [Excel.errorToNull(this.cells(r, 1).value), Excel.errorToNull(this.cells(r, 3).value), Excel.errorToNull(this.cells(r, 5).value)];
+    status(`Line ${r - HEADER}: ${item} × ${qty} = ${format(amount, "#,##0")} (double-click to delete)`);
+}
+
+/** A line double-clicked: deleted once confirmed. Returning false cancels Excel's editing of the cell. */
+@on("Worksheet.BeforeDoubleClick")
+function doubleClicked(target: Excel.Range): boolean {
+    const r = target.row;
+    if (r <= HEADER || r > this.lastRow()) return true;
+    if (msgBox(`Delete the line of ${this.cells(r, 1).value}?`, vbYesNo + vbQuestion, "Delete a line") == vbYes) {
+        this.rows(r).delete();
+    }
+    return false;
+}
