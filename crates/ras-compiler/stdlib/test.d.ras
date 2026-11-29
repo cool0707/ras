@@ -2,106 +2,220 @@
 // `import` なしで使える。`ras test` が JavaScript ランタイムとブックの代役で実行する（VBA には出力しない）。
 
 declare namespace RasTest {
-    /** `expect(actual)` の判定。失敗するとテストを止める（`try` / `catch` では捕捉されない）。 */
+    /**
+     * `expect(actual)` の判定。失敗するとテストを止める（`try` / `catch` では捕捉されない）。
+     * @en The assertions of `expect(actual)`. A failure stops the test (it is not caught by `try` / `catch`).
+     */
     interface Matchers<T> {
-        /** 判定を逆にする。 */
+        /**
+         * 判定を逆にする。
+         * @en Negates the assertion.
+         */
         readonly not: Matchers<T>;
-        /** RAS の `==` と同じ比較（オブジェクトは同一性）。 */
+        /**
+         * RAS の `==` と同じ比較（オブジェクトは同一性）。
+         * @en The same comparison as RAS's `==` (objects by identity).
+         */
         toBe(expected: T): void;
-        /** 配列・構造体・タプル・`Map` を要素ごとに比較する。 */
+        /**
+         * 配列・構造体・タプル・`Map` を要素ごとに比較する。
+         * @en Compares arrays, structs, tuples and `Map`s element by element.
+         */
         toEqual(expected: any): void;
-        /** 差の絶対値が `10 ^ -digits / 2` 未満（`digits` の既定は 2）。 */
+        /**
+         * 差の絶対値が `10 ^ -digits / 2` 未満（`digits` の既定は 2）。
+         * @en The absolute difference is less than `10 ^ -digits / 2` (`digits` defaults to 2).
+         */
         toBeCloseTo(expected: double, digits?: int): void;
         toBeGreaterThan(expected: any): void;
         toBeGreaterThanOrEqual(expected: any): void;
         toBeLessThan(expected: any): void;
         toBeLessThanOrEqual(expected: any): void;
-        /** RAS の条件式と同じ判定で真。 */
+        /**
+         * RAS の条件式と同じ判定で真。
+         * @en True by the same rules as RAS conditions.
+         */
         toBeTruthy(): void;
         toBeFalsy(): void;
-        /** `Empty`（空のセルの値）。 */
+        /**
+         * `Empty`（空のセルの値）。
+         * @en `Empty` (the value of an empty cell).
+         */
         toBeEmpty(): void;
         /** `Nothing`。 */
         toBeNothing(): void;
-        /** 配列の要素、または文字列の部分文字列。 */
+        /**
+         * 配列の要素、または文字列の部分文字列。
+         * @en An element of the array, or a substring of the string.
+         */
         toContain(item: any): void;
-        /** 配列・文字列の長さ。 */
+        /**
+         * 配列・文字列の長さ。
+         * @en The length of the array or string.
+         */
         toHaveLength(n: int): void;
-        /** 文字列が正規表現（`VBScript.RegExp` の構文）に一致する。 */
+        /**
+         * 文字列が正規表現（`VBScript.RegExp` の構文）に一致する。
+         * @en The string matches the regular expression (`VBScript.RegExp` syntax).
+         */
         toMatch(pattern: string): void;
-        /** `actual` は引数なしのラムダ。実行してエラーが起きれば成功。整数ならエラー番号、文字列なら説明に含まれる文字列で絞る。 */
+        /**
+         * `actual` は引数なしのラムダ。実行してエラーが起きれば成功。整数ならエラー番号、文字列なら説明に含まれる文字列で絞る。
+         * @en `actual` is a lambda without arguments. Passes if running it raises an error. An integer narrows it to that error number, a string to errors whose description contains it.
+         */
         toThrow(expected?: any): void;
     }
 
-    /** `test.each(table)` / `describe.each(table)` の戻り値。 */
+    /**
+     * `test.each(table)` / `describe.each(table)` の戻り値。
+     * @en The return value of `test.each(table)` / `describe.each(table)`.
+     */
     interface EachFn {
-        /** 表の行ごとにテストを作る。名前には `%s` `%i` `%d` `%f` `%%` と `$フィールド名` を書ける。 */
+        /**
+         * 表の行ごとにテストを作る。名前には `%s` `%i` `%d` `%f` `%%` と `$フィールド名` を書ける。
+         * @en Creates a test for each row of the table. The name can contain `%s` `%i` `%d` `%f` `%%` and `$fieldName`.
+         */
         (name: string, body: any, options?: any): void;
     }
 
     interface TestFn {
-        /** テストを宣言する。`options` は `{ timeout: ミリ秒 }`。 */
+        /**
+         * テストを宣言する。`options` は `{ timeout: ミリ秒 }`。
+         * @en Declares a test. `options` is `{ timeout: milliseconds }`.
+         */
         (name: string, body: () => void, options?: any): void;
-        /** 実行しない（結果は「スキップ」）。 */
+        /**
+         * 実行しない（結果は「スキップ」）。
+         * @en Not run (the result is "skipped").
+         */
         skip(name: string, body?: () => void, options?: any): void;
-        /** そのファイルで `only` の付いたものだけを実行する。 */
+        /**
+         * そのファイルで `only` の付いたものだけを実行する。
+         * @en Only the tests marked `only` in the file are run.
+         */
         only(name: string, body: () => void, options?: any): void;
-        /** 本体のない予定のテスト（結果は「未実装」）。 */
+        /**
+         * 本体のない予定のテスト（結果は「未実装」）。
+         * @en A planned test without a body (the result is "todo").
+         */
         todo(name: string): void;
-        /** 表の行ごとにテストを作る。 */
+        /**
+         * 表の行ごとにテストを作る。
+         * @en Creates a test for each row of the table.
+         */
         each(table: any): EachFn;
     }
 
     interface DescribeFn {
-        /** テストをまとめる。入れ子にできる。 */
+        /**
+         * テストをまとめる。入れ子にできる。
+         * @en Groups tests. Can be nested.
+         */
         (name: string, body: () => void): void;
         skip(name: string, body: () => void): void;
         only(name: string, body: () => void): void;
         each(table: any): EachFn;
     }
 
-    /** 置き換えた関数の呼び出しの記録。 */
+    /**
+     * 置き換えた関数の呼び出しの記録。
+     * @en The record of calls to a replaced function.
+     */
     interface Mock {
-        /** 呼び出しごとの引数（`calls[0].prompt` など。`mockRun` は `calls[0].args`）。 */
+        /**
+         * 呼び出しごとの引数（`calls[0].prompt` など。`mockRun` は `calls[0].args`）。
+         * @en The arguments of each call (`calls[0].prompt` and so on; `calls[0].args` for `mockRun`).
+         */
         readonly calls: any[];
     }
 }
 
-/** テストをまとめる。テストの名前は `describe` の名前と ` > ` でつないだものになる。 */
+/**
+ * テストをまとめる。テストの名前は `describe` の名前と ` > ` でつないだものになる。
+ * @en Groups tests. A test's name is the `describe` names and its own joined with ` > `.
+ */
 declare const describe: RasTest.DescribeFn;
-/** テストを宣言する。`body` は引数なしのラムダ。 */
+/**
+ * テストを宣言する。`body` は引数なしのラムダ。
+ * @en Declares a test. `body` is a lambda without arguments.
+ */
 declare const test: RasTest.TestFn;
-/** `test` と同じ。 */
+/**
+ * `test` と同じ。
+ * @en Same as `test`.
+ */
 declare const it: RasTest.TestFn;
 
-/** その `describe`（トップレベルならファイル）の最初のテストの前に 1 回実行する。 */
+/**
+ * その `describe`（トップレベルならファイル）の最初のテストの前に 1 回実行する。
+ * @en Runs once before the first test of the `describe` (of the file at the top level).
+ */
 declare function beforeAll(fn: () => void): void;
-/** その `describe` の最後のテストの後に 1 回実行する。 */
+/**
+ * その `describe` の最後のテストの後に 1 回実行する。
+ * @en Runs once after the last test of the `describe`.
+ */
 declare function afterAll(fn: () => void): void;
-/** その `describe` の中の各テストの前に実行する。 */
+/**
+ * その `describe` の中の各テストの前に実行する。
+ * @en Runs before each test in the `describe`.
+ */
 declare function beforeEach(fn: () => void): void;
-/** その `describe` の中の各テストの後に実行する。 */
+/**
+ * その `describe` の中の各テストの後に実行する。
+ * @en Runs after each test in the `describe`.
+ */
 declare function afterEach(fn: () => void): void;
 
-/** 値を判定する。`expect(actual).toBe(expected)`。 */
+/**
+ * 値を判定する。`expect(actual).toBe(expected)`。
+ * @en Checks a value. `expect(actual).toBe(expected)`.
+ */
 declare function expect<T>(actual: T): RasTest.Matchers<T>;
 
-/** プロジェクトのブックを、`path`（プロジェクトのルート基準）のブックの内容に置き換える。元のファイルは書き換えない。 */
+/**
+ * プロジェクトのブックを、`path`（プロジェクトのルート基準）のブックの内容に置き換える。元のファイルは書き換えない。
+ * @en Replaces the project's workbook with the contents of the workbook at `path` (relative to the project root). The original file is not changed.
+ */
 declare function useWorkbook(path: string): Excel.Workbook;
-/** テストごとに作り、テストの終了後に削除する空のフォルダー。 */
+/**
+ * テストごとに作り、テストの終了後に削除する空のフォルダー。
+ * @en An empty folder created for each test and deleted after the test ends.
+ */
 declare function tempDir(): string;
-/** そのテストの中で `debug.print` が出力した行。 */
+/**
+ * そのテストの中で `debug.print` が出力した行。
+ * @en The lines `debug.print` printed during the test.
+ */
 declare function printed(): string[];
 
-/** `msgBox` の代わりに `handler(prompt, buttons, title)` を呼び、その戻り値を返す。省略時は `vbOK`。 */
+/**
+ * `msgBox` の代わりに `handler(prompt, buttons, title)` を呼び、その戻り値を返す。省略時は `vbOK`。
+ * @en Calls `handler(prompt, buttons, title)` instead of `msgBox` and returns its return value. `vbOK` when omitted.
+ */
 declare function mockMsgBox(handler?: (prompt: string, buttons: int, title: string) => int): RasTest.Mock;
-/** `inputBox` と `application.inputBox` の代わりに `handler(prompt, title, defaultValue)` を呼ぶ。 */
+/**
+ * `inputBox` と `application.inputBox` の代わりに `handler(prompt, title, defaultValue)` を呼ぶ。
+ * @en Calls `handler(prompt, title, defaultValue)` instead of `inputBox` and `application.inputBox`.
+ */
 declare function mockInputBox(handler?: (prompt: string, title: string, defaultValue: any) => any): RasTest.Mock;
-/** `getOpenFilename` の代わりに `handler()` を呼ぶ（キャンセルは `false` を返す）。 */
+/**
+ * `getOpenFilename` の代わりに `handler()` を呼ぶ（キャンセルは `false` を返す）。
+ * @en Calls `handler()` instead of `getOpenFilename` (return `false` for cancel).
+ */
 declare function mockGetOpenFilename(handler?: () => any): RasTest.Mock;
-/** `getSaveAsFilename` の代わりに `handler()` を呼ぶ（キャンセルは `false` を返す）。 */
+/**
+ * `getSaveAsFilename` の代わりに `handler()` を呼ぶ（キャンセルは `false` を返す）。
+ * @en Calls `handler()` instead of `getSaveAsFilename` (return `false` for cancel).
+ */
 declare function mockGetSaveAsFilename(handler?: () => any): RasTest.Mock;
-/** `application.run(macroName, ...)`（手書き VBA の呼び出し）の代わりに `handler(...args)` を呼ぶ。 */
+/**
+ * `application.run(macroName, ...)`（手書き VBA の呼び出し）の代わりに `handler(...args)` を呼ぶ。
+ * @en Calls `handler(...args)` instead of `application.run(macroName, ...)` (a call to hand-written VBA).
+ */
 declare function mockRun(macroName: string, handler?: any): RasTest.Mock;
-/** `createObject(progId)` / `new` で、`factory()` の返すオブジェクトを使う。 */
+/**
+ * `createObject(progId)` / `new` で、`factory()` の返すオブジェクトを使う。
+ * @en `createObject(progId)` / `new` use the object `factory()` returns.
+ */
 declare function mockCreateObject(progId: string, factory: any): RasTest.Mock;

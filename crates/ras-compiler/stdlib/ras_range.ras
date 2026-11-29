@@ -1,13 +1,19 @@
 // Range の拡張メソッド（同梱のライブラリ。インポートしなくても使える。仕様 §9.5）。
 // 使われた関数だけが VBA のモジュール RAS_Range に出力される。
 
-/** 見出しなどの比較用: 全角を半角に、大文字を小文字にし、空白（全角の空白・改行も）を取り除く。 */
+/**
+ * 見出しなどの比較用: 全角を半角に、大文字を小文字にし、空白（全角の空白・改行も）を取り除く。
+ * @en For comparing headings and the like: makes full-width characters half-width and uppercase lowercase, and removes whitespace (including full-width spaces and line breaks).
+ */
 export function loose(s: string): string {
     const t: string = strConv(s, vbNarrow);
     return t.toLowerCase().replaceAll(" ", "").replaceAll("\t", "").replaceAll("\r", "").replaceAll("\n", "").replaceAll("　", "");
 }
 
-/** 文字が `what`（文字列か正規表現）に一致するか。 */
+/**
+ * 文字が `what`（文字列か正規表現）に一致するか。
+ * @en Whether the text matches `what` (a string or a regular expression).
+ */
 export function textMatches(text: string, what: any, partial: boolean, strict: boolean): boolean {
     if (what instanceof VBScript.RegExp) {
         if (what.test(text)) {
@@ -20,7 +26,10 @@ export function textMatches(text: string, what: any, partial: boolean, strict: b
     return partial ? got.includes(want) : got == want;
 }
 
-/** セル `cell`（値 `v`）が `what` に一致するか。 */
+/**
+ * セル `cell`（値 `v`）が `what` に一致するか。
+ * @en Whether the cell `cell` (with value `v`) matches `what`.
+ */
 function cellMatches(cell: Excel.Range, v: any, what: any, partial: boolean, strict: boolean): boolean {
     const kind = varType(what);
     if (kind == vbString || what instanceof VBScript.RegExp) {
@@ -42,12 +51,18 @@ function cellMatches(cell: Excel.Range, v: any, what: any, partial: boolean, str
     return cDbl(v) == cDbl(what);
 }
 
-/** 行か列が非表示（フィルターで隠れた行も）のセルか。 */
+/**
+ * 行か列が非表示（フィルターで隠れた行も）のセルか。
+ * @en Whether the cell's row or column is hidden (including rows hidden by a filter).
+ */
 function hiddenCell(cell: Excel.Range): boolean {
     return cell.entireRow.hidden || cell.entireColumn.hidden;
 }
 
-/** `findAll` の本体。`limit` が 0 より大きければ、その数だけ見つけたところで止める。 */
+/**
+ * `findAll` の本体。`limit` が 0 より大きければ、その数だけ見つけたところで止める。
+ * @en The body of `findAll`. When `limit` is greater than 0, it stops after finding that many.
+ */
 export function search(
     range: Excel.Range,
     what: any,
@@ -59,10 +74,10 @@ export function search(
 ): Excel.Range[] {
     const found: Excel.Range[] = [];
     if (match != "whole" && match != "partial") {
-        throw new Error(`match には "whole" か "partial" を指定してください（"${match}"）`);
+        throw new Error(__l(`match には "whole" か "partial" を指定してください（"${match}"）`, `match must be "whole" or "partial" ("${match}")`));
     }
     if (order != "rows" && order != "columns") {
-        throw new Error(`order には "rows" か "columns" を指定してください（"${order}"）`);
+        throw new Error(__l(`order には "rows" か "columns" を指定してください（"${order}"）`, `order must be "rows" or "columns" ("${order}")`));
     }
     const partial = match == "partial";
     const used = intersect(range, range.worksheet.usedRange);
@@ -116,6 +131,17 @@ export function search(
  * - `order`: `"rows"`（既定。行ごとに左から）か `"columns"`（列ごとに上から）
  *
  * 例: `Sheet1.columns(1).findAll("合計")`、`ws.range("A1:F20").findAll(/^\d+月$/, visibleOnly: true)`
+ * @en Every cell in the range that matches `what` (an empty array if none). Only cells with values are searched, and a merged cell is found once, as its top-left cell.
+ *
+ * - `what` is a string: compared with the cell's text. By default (`strict: false`), full-width/half-width, case and whitespace (including line break) differences are ignored.
+ *   Number and date cells match both the text shown (`"1,200"`) and the value (`"1200"`)
+ * - `what` is a regular expression (`/^Total/`): tried on the cell's text (with `strict: false`, also on the text with full-width characters made half-width)
+ * - `what` is a number, date or boolean: compared with the cell's value
+ * - `match`: `"whole"` (default; the whole cell) or `"partial"` (part of the cell)
+ * - `visibleOnly`: cells in hidden rows and columns (including rows hidden by a filter) are not searched
+ * - `order`: `"rows"` (default; row by row from the left) or `"columns"` (column by column from the top)
+ *
+ * Example: `Sheet1.columns(1).findAll("Total")`, `ws.range("A1:F20").findAll(/^Q\d$/, visibleOnly: true)`
  */
 export function findAll(
     this: Excel.Range,
@@ -133,6 +159,10 @@ export function findAll(
  * 見出しは範囲の中から `findAll` と同じ比べ方で探し、最初に見つかったものを使う。
  *
  * 例: `ws.usedRange.findByHeaders("4月", "売上")` → 見出し「4月」の列で、見出し「売上」の行のセル
+ * @en The cell where the column headed `column` meets the row headed `row` (`null` if either heading is not found).
+ * Headings are searched in the range with the same matching as `findAll`, and the first found is used.
+ *
+ * Example: `ws.usedRange.findByHeaders("April", "Sales")` → the cell in the column headed "April" and the row headed "Sales"
  */
 export function findByHeaders(
     this: Excel.Range,
@@ -152,7 +182,10 @@ export function findByHeaders(
     return this.worksheet.cells(r[0].row, c[0].column);
 }
 
-/** 1 つ隣のセル（`down` 行・`right` 列。どちらかは 0）。結合セルはその端から数え、結合セルの左上のセルを返す。 */
+/**
+ * 1 つ隣のセル（`down` 行・`right` 列。どちらかは 0）。結合セルはその端から数え、結合セルの左上のセルを返す。
+ * @en The adjacent cell (`down` rows, `right` columns; one of them is 0). A merged cell is counted from its edge, and the top-left cell of a merged cell is returned.
+ */
 function stepCell(cell: Excel.Range, down: int, right: int, visibleOnly: boolean): Excel.Range {
     let c = cell;
     do {
@@ -171,7 +204,10 @@ function stepCell(cell: Excel.Range, down: int, right: int, visibleOnly: boolean
     return c;
 }
 
-/** 範囲を合わせる（`acc` が `null` なら `r`）。 */
+/**
+ * 範囲を合わせる（`acc` が `null` なら `r`）。
+ * @en Combines ranges (`r` when `acc` is `null`).
+ */
 function unionOf(acc: Excel.Range, r: Excel.Range): Excel.Range {
     return acc == null ? r : union(acc, r);
 }
@@ -183,6 +219,12 @@ function unionOf(acc: Excel.Range, r: Excel.Range): Excel.Range {
  * 範囲が複数のセルなら、各セルを動かしたものを合わせた範囲。シートの外に出ると実行時エラー 1004。
  *
  * 例: `ws.findAll("氏名")[0].stepOffset(0, 1).value` → 見出し「氏名」の右の（結合された）セルの値
+ * @en The cell reached by moving cell by cell `rows` rows down and `columns` columns right (negative numbers for up and left). A merged cell counts as one cell
+ * (if `A1:B1` is merged, one column right of A1 is C1), and the top-left cell of the merged cell reached is returned.
+ * With `visibleOnly` (default `true`), hidden rows and columns (including rows hidden by a filter) are skipped without counting.
+ * For a range of several cells, the union of each cell moved. A run-time error 1004 when it goes off the sheet.
+ *
+ * Example: `ws.findAll("Name")[0].stepOffset(0, 1).value` → the value of the (merged) cell to the right of the heading "Name"
  */
 export function stepOffset(this: Excel.Range, rows: int = 0, columns: int = 0, visibleOnly: boolean = true): Excel.Range {
     let out: Excel.Range = null;
@@ -202,18 +244,27 @@ export function stepOffset(this: Excel.Range, rows: int = 0, columns: int = 0, v
     return out;
 }
 
-/** 範囲の最後の領域の、最後のセル。 */
+/**
+ * 範囲の最後の領域の、最後のセル。
+ * @en The last cell of the last area of the range.
+ */
 function lastCellOf(r: Excel.Range): Excel.Range {
     const a: Excel.Range = r.areas.item(r.areas.count);
     return a.cells(a.cells.count);
 }
 
-/** 罫線が同じか（色・線の種類・太さ）。 */
+/**
+ * 罫線が同じか（色・線の種類・太さ）。
+ * @en Whether the borders are the same (color, line style and weight).
+ */
 function sameBorder(a: Excel.Border, b: Excel.Border): boolean {
     return sameValue(a.color, b.color) && sameValue(a.lineStyle, b.lineStyle) && sameValue(a.weight, b.weight);
 }
 
-/** 値が同じか（`null`（VBA の Null）どうしも同じ）。 */
+/**
+ * 値が同じか（`null`（VBA の Null）どうしも同じ）。
+ * @en Whether the values are the same (`null` (VBA's Null) equals `null`).
+ */
 function sameValue(a: any, b: any): boolean {
     if (isNull(a) || isNull(b)) {
         return isNull(a) && isNull(b);
@@ -228,6 +279,12 @@ function sameValue(a: any, b: any): boolean {
  * 下へは左・右の罫線が同じで、上の罫線が最初の行の下の罫線と同じ間）。
  *
  * 例: `ws.findAll("明細")[0].stepOffset(1, 0).stepResize(5, 3)` → 見出しの下の 5 行 3 列（結合セルは 1 つと数える）
+ * @en The range of `rows` rows and `columns` columns counted cell by cell from the top-left cell of the range (a merged cell counts as one cell and its top-left cell is included).
+ * With `visibleOnly` (default `true`), hidden rows and columns are not counted (the range returned has several areas, without the skipped rows and columns).
+ * With `withinBorders`, the range extends only as far as the border frame continues (to the right while the top and bottom borders are the same and the left border equals the right border of the first cell;
+ * downward while the left and right borders are the same and the top border equals the bottom border of the first row).
+ *
+ * Example: `ws.findAll("Details")[0].stepOffset(1, 0).stepResize(5, 3)` → the 5 rows and 3 columns below the heading (a merged cell counts as one)
  */
 export function stepResize(
     this: Excel.Range,
@@ -278,7 +335,10 @@ export function stepResize(
     return out;
 }
 
-/** 値が空か、空白（全角の空白も）だけか。 */
+/**
+ * 値が空か、空白（全角の空白も）だけか。
+ * @en Whether the value is empty or only whitespace (including full-width spaces).
+ */
 function blankValue(v: cellValue): boolean {
     if (isError(v)) {
         return false;
@@ -293,7 +353,10 @@ function blankValue(v: cellValue): boolean {
     return s.replaceAll(" ", "").replaceAll("　", "").replaceAll("\t", "").replaceAll("\r", "").replaceAll("\n", "") == "";
 }
 
-/** `lastRow` / `lastColumn` の本体: 値か数式のある最後の行（`byRows`）・列の番号。なければ 0。 */
+/**
+ * `lastRow` / `lastColumn` の本体: 値か数式のある最後の行（`byRows`）・列の番号。なければ 0。
+ * @en The body of `lastRow` / `lastColumn`: the number of the last row (`byRows`) or column with a value or formula, or 0 if none.
+ */
 function lastIndex(range: Excel.Range, byRows: boolean, skipBlank: boolean): int {
     const scope = intersect(range, range.worksheet.usedRange);
     if (scope == null) {
@@ -353,6 +416,11 @@ function lastIndex(range: Excel.Range, byRows: boolean, skipBlank: boolean): int
  * 値のある結合セルは、結合の最後の行まで数える。`skipBlank` なら、値が空か空白だけのセル（結果が `""` の数式も）を数えない。
  *
  * 例: `ws.columns(3).lastRow(skipBlank: true)` → 下まで入れた `=IF(A2="","",…)` の結果が `""` の行を数えない
+ * @en Number of the last row in the range that has a value or formula (0 if none). `ws.columns(1).lastRow()` gives the last row of column A
+ * (unlike VBA's `Cells(Rows.Count, 1).End(xlUp).Row`, hidden and filtered-out rows are counted, and an empty column gives 0).
+ * A merged cell with a value counts up to the last row of the merge. With `skipBlank`, cells that are empty or only whitespace (including formulas whose result is `""`) are not counted.
+ *
+ * Example: `ws.columns(3).lastRow(skipBlank: true)` → rows where a filled-down `=IF(A2="","",…)` gives `""` are not counted
  */
 export function lastRow(this: Excel.Range, skipBlank: boolean = false): int {
     return lastIndex(this, true, skipBlank);
@@ -360,12 +428,16 @@ export function lastRow(this: Excel.Range, skipBlank: boolean = false): int {
 
 /**
  * 範囲の中で値か数式のある最後の列の番号（なければ 0）。`ws.rows(1).lastColumn()` で 1 行目の最終列。数え方は `lastRow` と同じ。
+ * @en Number of the last column in the range that has a value or formula (0 if none). `ws.rows(1).lastColumn()` gives the last column of row 1. Counted as in `lastRow`.
  */
 export function lastColumn(this: Excel.Range, skipBlank: boolean = false): int {
     return lastIndex(this, false, skipBlank);
 }
 
-/** 見出しのセルの値（空なら `""`、エラー値は表示の文字）。 */
+/**
+ * 見出しのセルの値（空なら `""`、エラー値は表示の文字）。
+ * @en The value of a heading cell (`""` if empty; the text shown for error values).
+ */
 function headingText(v: cellValue, cell: Excel.Range): string {
     if (isError(v)) {
         return cStr(cell.text);
@@ -376,7 +448,10 @@ function headingText(v: cellValue, cell: Excel.Range): string {
     return cStr(v);
 }
 
-/** 表の見出し（左上のセル `start` から右へ、空のセルの手前まで）。 */
+/**
+ * 表の見出し（左上のセル `start` から右へ、空のセルの手前まで）。
+ * @en The headings of the table (from the top-left cell `start` to the right, up to the first empty cell).
+ */
 function headings(start: Excel.Range): string[] {
     const out: string[] = [];
     const ws = start.worksheet;
@@ -395,7 +470,10 @@ function headings(start: Excel.Range): string[] {
     return out;
 }
 
-/** `pick` の各項目が表の何列目（0 から。`-1` は空の列）か。 */
+/**
+ * `pick` の各項目が表の何列目（0 から。`-1` は空の列）か。
+ * @en Which column of the table (from 0; `-1` for an empty column) each item of `pick` is.
+ */
 function pickColumns(heads: string[], pick: any[]): int[] {
     const out: int[] = [];
     if (pick.length == 0) {
@@ -423,7 +501,7 @@ function pickColumns(heads: string[], pick: any[]): int[] {
         }
         if (at < 0) {
             const label = kind == vbString ? cStr(p) : `/${p.pattern}/`;
-            throw new Error(`見出し「${label}」が見つかりません（表の見出し: ${heads.join(", ")}）`);
+            throw new Error(__l(`見出し「${label}」が見つかりません（表の見出し: ${heads.join(", ")}）`, `Heading "${label}" not found (headings of the table: ${heads.join(", ")})`));
         }
         out.push(at);
     }
@@ -439,6 +517,14 @@ function pickColumns(heads: string[], pick: any[]): int[] {
  * - `untilBlank`: 表の列がすべて空の行を表の終わりとする（下にある合計・注記を読まない）
  *
  * 例: `ws.findAll("コード")[0].readTable(["コード", /金額/], untilBlank: true)`
+ * @en Reads the data of the table starting at the top-left cell of the heading row (this cell) into a 2-D array (without the heading row; indexes from 0).
+ * The table's columns extend right from this cell as far as the headings continue (up to the first empty cell). The rows go from below the headings to the last row of the table's columns.
+ *
+ * - `pick`: the columns to read and their order. Heading strings (ignoring full-width/half-width, case and whitespace differences), regular expressions (`/Amount|Sales/`),
+ *   positions from the left edge of the table (`int`, from 0), `null` (an empty column). When omitted, every column of the table. A heading that is not found raises an exception (listing the headings)
+ * - `untilBlank`: a row whose table columns are all empty ends the table (totals and notes below are not read)
+ *
+ * Example: `ws.findAll("Code")[0].readTable(["Code", /Amount/], untilBlank: true)`
  */
 export function readTable(this: Excel.Range, pick: any[] = [], untilBlank: boolean = false): cellValue[][] {
     const start = this.cells(1, 1);
@@ -490,6 +576,11 @@ export function readTable(this: Excel.Range, pick: any[] = [], untilBlank: boole
  * 省くと、表の左端から `values` をそのまま書く。
  *
  * 例: `ws.range("A1").writeTable(rows, ["日付", "金額"])`
+ * @en Writes `values` into the table starting at the top-left cell of the heading row (this cell), from right below the headings.
+ * With `pick`, the columns of `values` are written in order to the columns of `pick` (given as in `readTable`; `null` columns are not written), leaving the other columns (formula columns and so on) as they are.
+ * When omitted, `values` is written as is from the left edge of the table.
+ *
+ * Example: `ws.range("A1").writeTable(rows, ["Date", "Amount"])`
  */
 export function writeTable<T>(this: Excel.Range, values: T[][], pick: any[] = []): void {
     const start = this.cells(1, 1);

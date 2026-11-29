@@ -12,53 +12,62 @@
 declare namespace VBA {
     /**
      * 直前に発生した実行時エラーの情報を保持する。
+     * @en Holds information about the most recent run-time error.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/err-object
      */
     interface ErrObject {
         /**
          * エラー番号。0 ならエラーなし。
+         * @en The error number. 0 means no error.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/number-property-visual-basic-for-applications
          */
         Number: int;
 
         /**
          * エラーの説明。
+         * @en The description of the error.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/description-property-visual-basic-for-applications
          */
         Description: string;
 
         /**
          * エラーを発生させたオブジェクトまたはアプリケーションの名前。
+         * @en The name of the object or application that raised the error.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/source-property-visual-basic-for-applications
          */
         Source: string;
 
         /**
          * エラーに対応するヘルプ ファイルのパス。
+         * @en The path of the help file for the error.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/helpfile-property
          */
         HelpFile: string;
 
         /**
          * ヘルプ ファイル内のトピックのコンテキスト ID。
+         * @en The context ID of the topic in the help file.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/helpcontext-property-visual-basic-for-applications
          */
         HelpContext: int;
 
         /**
          * 直前の DLL 呼び出しで設定されたシステム エラー コード。
+         * @en The system error code set by the last DLL call.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/lastdllerror-property
          */
         readonly LastDllError: int;
 
         /**
          * 実行時エラーを発生させる。
+         * @en Raises a run-time error.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/raise-method
          */
         Raise(number: int, source?: any, description?: any, helpFile?: any, helpContext?: any): void;
 
         /**
          * エラー情報をすべて消去する。
+         * @en Clears all the error information.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/clear-method-visual-basic-for-applications
          */
         Clear(): void;
@@ -66,35 +75,41 @@ declare namespace VBA {
 
     /**
      * 順序付きの項目の集まり。インデックスは 1 始まりで、キー文字列でも参照できる。
+     * @en An ordered collection of items. Indexes are 1-based, and items can also be looked up by key string.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/collection-object
      */
     interface Collection {
         /**
          * インデックスまたはキーで項目を返す（既定メンバー）。
+         * @en Returns an item by index or key (default member).
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/item-method-visual-basic-for-applications
          */
         (index: any): any;
 
         /**
          * インデックスまたはキーで項目を返す。
+         * @en Returns an item by index or key.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/item-method-visual-basic-for-applications
          */
         Item(index: any): any;
 
         /**
          * 項目の数。
+         * @en The number of items.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/count-property-visual-basic-for-applications
          */
         Count(): int;
 
         /**
          * 項目を追加する。`before` / `after` で挿入位置を指定できる。
+         * @en Adds an item. `before` / `after` give the position to insert at.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/add-method-visual-basic-for-applications
          */
         Add(item: any, key?: any, before?: any, after?: any): void;
 
         /**
          * インデックスまたはキーで項目を削除する。
+         * @en Removes an item by index or key.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/remove-method-visual-basic-for-applications
          */
         Remove(index: any): void;
@@ -102,17 +117,20 @@ declare namespace VBA {
 
     /**
      * イミディエイト ウィンドウへの出力とアサーションを行う。
+     * @en Writes to the Immediate window and makes assertions.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/debug-object
      */
     interface DebugObject {
         /**
          * イミディエイト ウィンドウに値を出力する。
+         * @en Writes values to the Immediate window.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/print-method
          */
         Print(arg1?: cellValue, arg2?: cellValue, arg3?: cellValue, arg4?: cellValue, arg5?: cellValue, arg6?: cellValue, arg7?: cellValue, arg8?: cellValue): void;
 
         /**
          * 条件が偽のとき、開発中の実行を中断する。
+         * @en When the condition is false, suspends execution during development.
          * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/assert-method
          */
         Assert(cond: boolean): void;
@@ -124,6 +142,7 @@ declare namespace VBA {
 
     /**
      * MsgBox に表示するボタン・アイコン・既定ボタンなどを指定する（加算して組み合わせる）。
+     * @en Specifies the buttons, icon, default button and so on of a MsgBox (combined by adding).
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/msgbox-constants
      */
     enum VbMsgBoxStyle {
@@ -151,6 +170,7 @@ declare namespace VBA {
 
     /**
      * キーボードのキーを表すコード（`KeyDown` / `KeyUp` イベントの `KeyCode`）。
+     * @en Codes for keyboard keys (the `KeyCode` of `KeyDown` / `KeyUp` events).
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/keycode-constants
      */
     enum KeyCodeConstants {
@@ -257,6 +277,7 @@ declare namespace VBA {
 
     /**
      * MsgBox で押されたボタンを表す。
+     * @en The button pressed in a MsgBox.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/msgbox-constants
      */
     enum VbMsgBoxResult {
@@ -271,6 +292,7 @@ declare namespace VBA {
 
     /**
      * 文字列比較の方法を指定する。
+     * @en Specifies how strings are compared.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/comparison-constants
      */
     enum VbCompareMethod {
@@ -281,6 +303,7 @@ declare namespace VBA {
 
     /**
      * VarType が返すデータ型の種類を表す。
+     * @en The kinds of data type VarType returns.
      * @see https://learn.microsoft.com/office/vba/language/concepts/getting-started/vartype-constants
      */
     enum VbVarType {
@@ -307,6 +330,7 @@ declare namespace VBA {
 
     /**
      * 曜日、または週の最初の曜日を指定する。
+     * @en Specifies a day of the week, or the first day of the week.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/date-constants
      */
     enum VbDayOfWeek {
@@ -322,6 +346,7 @@ declare namespace VBA {
 
     /**
      * 年の第 1 週の決め方を指定する。
+     * @en Specifies how the first week of the year is determined.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/date-constants
      */
     enum VbFirstWeekOfYear {
@@ -333,6 +358,7 @@ declare namespace VBA {
 
     /**
      * StrConv で行う文字種の変換を指定する（加算して組み合わせられる）。
+     * @en Specifies the character conversion StrConv performs (can be combined by adding).
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/strconv-constants
      */
     enum VbStrConv {
@@ -349,6 +375,7 @@ declare namespace VBA {
 
     /**
      * ファイルやフォルダーの属性を表す（加算して組み合わせる）。
+     * @en Attributes of files and folders (combined by adding).
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/dir-getattr-and-setattr-constants
      */
     enum VbFileAttribute {
@@ -364,6 +391,7 @@ declare namespace VBA {
 
     /**
      * Shell で起動するプログラムのウィンドウの表示方法を指定する。
+     * @en Specifies how the window of a program started by Shell is shown.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/shell-constants
      */
     enum VbAppWinStyle {
@@ -377,6 +405,7 @@ declare namespace VBA {
 
     /**
      * CallByName で呼び出すプロシージャの種類を指定する。
+     * @en Specifies the kind of procedure CallByName calls.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/calltype-constants
      */
     enum VbCallType {
@@ -388,6 +417,7 @@ declare namespace VBA {
 
     /**
      * FormatDateTime の書式を指定する。
+     * @en Specifies the format of FormatDateTime.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/date-format-constants
      */
     enum VbDateTimeFormat {
@@ -400,6 +430,7 @@ declare namespace VBA {
 
     /**
      * 真 / 偽 / 既定値の 3 状態を表す。
+     * @en Three states: true, false and the default.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/tristate-constants
      */
     enum VbTriState {
@@ -410,6 +441,7 @@ declare namespace VBA {
 
     /**
      * 基本色の RGB 値。
+     * @en RGB values of the basic colors.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/color-constants
      */
     enum ColorConstants {
@@ -425,6 +457,7 @@ declare namespace VBA {
 
     /**
      * 使用する暦を指定する。
+     * @en Specifies the calendar to use.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/calendar-constants
      */
     enum VbCalendar {
@@ -439,50 +472,95 @@ declare namespace VBA {
 declare namespace FileIO {
     /**
      * `fileOpen` でファイルを開くモード（VBA の `Open … For <モード>`）。値は `fileAttr(n, 1)` の戻り値と同じ。
+     * @en The mode in which `fileOpen` opens a file (VBA's `Open … For <mode>`). The values equal the return values of `fileAttr(n, 1)`.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/open-statement
      */
     enum OpenMode {
-        /** 読み取り（`For Input`）。ファイルが無ければエラー 53。 */
+        /**
+         * 読み取り（`For Input`）。ファイルが無ければエラー 53。
+         * @en Reading (`For Input`). Error 53 if the file does not exist.
+         */
         forInput = 1,
-        /** 書き込み（`For Output`）。ファイルは作り直される。 */
+        /**
+         * 書き込み（`For Output`）。ファイルは作り直される。
+         * @en Writing (`For Output`). The file is recreated.
+         */
         forOutput = 2,
-        /** 固定長のレコード単位の読み書き（`For Random`）。 */
+        /**
+         * 固定長のレコード単位の読み書き（`For Random`）。
+         * @en Reading and writing fixed-length records (`For Random`).
+         */
         forRandom = 4,
-        /** 末尾への追記（`For Append`）。 */
+        /**
+         * 末尾への追記（`For Append`）。
+         * @en Appending to the end (`For Append`).
+         */
         forAppend = 8,
-        /** バイト単位の読み書き（`For Binary`）。 */
+        /**
+         * バイト単位の読み書き（`For Binary`）。
+         * @en Reading and writing bytes (`For Binary`).
+         */
         forBinary = 32
     }
 
     /**
      * `fileOpen` で許可する操作（VBA の `Open … Access <操作>`）。
+     * @en The operations `fileOpen` allows (VBA's `Open … Access <access>`).
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/open-statement
      */
     enum OpenAccess {
-        /** 指定しない（モードの既定）。 */
+        /**
+         * 指定しない（モードの既定）。
+         * @en Not specified (the mode's default).
+         */
         accessDefault = -1,
-        /** 読み取りのみ（`Access Read`）。 */
+        /**
+         * 読み取りのみ（`Access Read`）。
+         * @en Read only (`Access Read`).
+         */
         accessRead = 1,
-        /** 書き込みのみ（`Access Write`）。 */
+        /**
+         * 書き込みのみ（`Access Write`）。
+         * @en Write only (`Access Write`).
+         */
         accessWrite = 2,
-        /** 読み書き（`Access Read Write`）。 */
+        /**
+         * 読み書き（`Access Read Write`）。
+         * @en Read and write (`Access Read Write`).
+         */
         accessReadWrite = 3
     }
 
     /**
      * `fileOpen` で開いているファイルに、ほかのプロセスから許可する操作（VBA の `Open … <ロック>`）。
+     * @en The operations other processes may perform on a file opened with `fileOpen` (VBA's `Open … <lock>`).
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/open-statement
      */
     enum OpenShare {
-        /** 指定しない（`Lock` 句なし）。 */
+        /**
+         * 指定しない（`Lock` 句なし）。
+         * @en Not specified (no `Lock` clause).
+         */
         lockDefault = -1,
-        /** 読み書きとも禁止（`Lock Read Write`）。 */
+        /**
+         * 読み書きとも禁止（`Lock Read Write`）。
+         * @en Both reading and writing are denied (`Lock Read Write`).
+         */
         lockReadWrite = 0,
-        /** 書き込みを禁止（`Lock Write`）。 */
+        /**
+         * 書き込みを禁止（`Lock Write`）。
+         * @en Writing is denied (`Lock Write`).
+         */
         lockWrite = 1,
-        /** 読み取りを禁止（`Lock Read`）。 */
+        /**
+         * 読み取りを禁止（`Lock Read`）。
+         * @en Reading is denied (`Lock Read`).
+         */
         lockRead = 2,
-        /** 禁止しない（`Shared`）。 */
+        /**
+         * 禁止しない（`Shared`）。
+         * @en Nothing is denied (`Shared`).
+         */
         lockShared = 3
     }
 }
@@ -493,78 +571,91 @@ declare namespace FileIO {
 
 /**
  * 直前に発生した実行時エラーの情報。
+ * @en Information about the most recent run-time error.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/err-object
  */
 declare const Err: VBA.ErrObject;
 
 /**
  * イミディエイト ウィンドウへの出力（`Debug.Print`）とアサーション。
+ * @en Writing to the Immediate window (`Debug.Print`) and assertions.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/debug-object
  */
 declare const Debug: VBA.DebugObject;
 
 /**
  * 復帰と改行（CR + LF）。
+ * @en Carriage return and line feed (CR + LF).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/miscellaneous-constants
  */
 declare const vbCrLf: string;
 
 /**
  * 復帰文字（CR）。
+ * @en The carriage return character (CR).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/miscellaneous-constants
  */
 declare const vbCr: string;
 
 /**
  * 改行文字（LF）。
+ * @en The line feed character (LF).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/miscellaneous-constants
  */
 declare const vbLf: string;
 
 /**
  * タブ文字。
+ * @en The tab character.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/miscellaneous-constants
  */
 declare const vbTab: string;
 
 /**
  * 値が 0 の文字列ポインター。空文字列 "" とは異なり、DLL 関数に NULL を渡すときに使う。
+ * @en A string pointer with the value 0. Unlike the empty string "", it is used to pass NULL to DLL functions.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/miscellaneous-constants
  */
 declare const vbNullString: string;
 
 /**
  * 文字コード 0 の文字。
+ * @en The character with code 0.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/miscellaneous-constants
  */
 declare const vbNullChar: string;
 
 /**
  * 実行環境に応じた改行文字（Windows では CR + LF）。
+ * @en The line break of the platform (CR + LF on Windows).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/miscellaneous-constants
  */
 declare const vbNewLine: string;
 
 /**
  * バックスペース文字。
+ * @en The backspace character.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/miscellaneous-constants
  */
 declare const vbBack: string;
 
 /**
  * フォーム フィード文字。
+ * @en The form feed character.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/miscellaneous-constants
  */
 declare const vbFormFeed: string;
 
 /**
  * 垂直タブ文字。
+ * @en The vertical tab character.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/miscellaneous-constants
  */
 declare const vbVerticalTab: string;
 
 /**
  * ユーザー定義エラー番号の基準値（-2147221504）。独自のエラー番号はこれに加算して作る。
+ * @en The base of user-defined error numbers (-2147221504). Make your own error numbers by adding to it.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/miscellaneous-constants
  */
 declare const vbObjectError: int;
@@ -575,6 +666,11 @@ declare const vbObjectError: int;
  *
  * RAS の `null` は、`any` に入れると `Empty`、オブジェクトでは `Nothing` になる（`Null` ではない）。
  * `v == null` と `v ?? x` は、`Empty`・`Nothing`・`Null` のどれも「値なし」として扱う。
+ * @en VBA's `Null` (the value meaning there is no valid data). Use it to put `Null` into database fields or control values
+ * and to return `Null`. Check for it with `isNull(v)`.
+ *
+ * RAS's `null` becomes `Empty` when stored in `any` and `Nothing` for objects (not `Null`).
+ * `v == null` and `v ?? x` treat `Empty`, `Nothing` and `Null` all as "no value".
  * @emitAs Null
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/null-keyword
  */
@@ -586,114 +682,133 @@ declare const dbNull: any;
 
 /**
  * メッセージ ボックスを表示し、押されたボタンを返す。
+ * @en Shows a message box and returns the button pressed.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/msgbox-function
  */
 declare function MsgBox(prompt: any, buttons?: VBA.VbMsgBoxStyle, title?: any, helpFile?: any, context?: any): VBA.VbMsgBoxResult;
 
 /**
  * 入力ダイアログを表示し、入力された文字列を返す。キャンセル時は空文字列。
+ * @en Shows an input dialog and returns the text entered. An empty string when canceled.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/inputbox-function
  */
 declare function InputBox(prompt: any, title?: any, defaultValue?: any, xPos?: any, yPos?: any, helpFile?: any, context?: any): string;
 
 /**
  * ProgID を指定して COM オブジェクトを生成する。
+ * @en Creates a COM object from its ProgID.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/createobject-function
  */
 declare function CreateObject(className: string, serverName?: string): object;
 
 /**
  * ファイルから、または実行中のインスタンスから COM オブジェクトを取得する。
+ * @en Gets a COM object from a file or from a running instance.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/getobject-function
  */
 declare function GetObject(pathName?: any, className?: any): object;
 
 /**
  * プログラムを起動し、そのタスク ID を返す。終了は待たない。
+ * @en Starts a program and returns its task ID. Does not wait for it to finish.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/shell-function
  */
 declare function Shell(pathName: any, windowStyle?: VBA.VbAppWinStyle): double;
 
 /**
  * 環境変数の値を返す。
+ * @en Returns the value of an environment variable.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/environ-function
  */
 declare function Environ(expression: any): string;
 
 /**
  * アプリケーション起動時のコマンド ラインの引数部分を返す。
+ * @en Returns the argument part of the command line the application was started with.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/command-function
  */
 declare function Command(): string;
 
 /**
  * OS に制御を渡して、溜まっているイベントを処理させる。
+ * @en Yields to the OS so that pending events are processed.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/doevents-function
  */
 declare function DoEvents(): int;
 
 /**
  * 午前 0 時からの経過秒数を返す。
+ * @en Returns the number of seconds since midnight.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/timer-function
  */
 declare function Timer(): float;
 
 /**
  * ビープ音を鳴らす。
+ * @en Sounds a beep.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/beep-statement
  */
 declare function Beep(): void;
 
 /**
  * 指定したタイトルのアプリケーション ウィンドウをアクティブにする。
+ * @en Activates the application window with the given title.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/appactivate-statement
  */
 declare function AppActivate(title: any, wait?: any): void;
 
 /**
  * アクティブなウィンドウへキー操作を送る。
+ * @en Sends keystrokes to the active window.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/sendkeys-statement
  */
 declare function SendKeys(str: string, wait?: any): void;
 
 /**
  * レジストリのアプリケーション用領域に設定値を保存する。
+ * @en Saves a setting in the application's area of the registry.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/savesetting-statement
  */
 declare function SaveSetting(appName: string, section: string, key: string, setting: string): void;
 
 /**
  * レジストリのアプリケーション用領域から設定値を読み出す。
+ * @en Reads a setting from the application's area of the registry.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/getsetting-function
  */
 declare function GetSetting(appName: string, section: string, key: string, defaultValue?: any): string;
 
 /**
  * レジストリのアプリケーション用領域からセクションまたはキーを削除する。
+ * @en Deletes a section or key from the application's area of the registry.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/deletesetting-statement
  */
 declare function DeleteSetting(appName: string, section?: any, key?: any): void;
 
 /**
  * オブジェクトのプロパティやメソッドを、名前の文字列で指定して呼び出す。
+ * @en Calls a property or method of an object given by its name as a string.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/callbyname-function
  */
 declare function CallByName(obj: object, procName: string, callType: VBA.VbCallType, arg1?: any, arg2?: any, arg3?: any, arg4?: any, arg5?: any, arg6?: any, arg7?: any, arg8?: any): any;
 
 /**
  * 条件が真なら 2 番目、偽なら 3 番目の引数を返す。両方の引数が常に評価される。
+ * @en Returns the second argument if the condition is true, the third if false. Both arguments are always evaluated.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/iif-function
  */
 declare function IIf(expression: any, truePart: any, falsePart: any): any;
 
 /**
  * インデックス（1 始まり）に対応する引数を返す。
+ * @en Returns the argument for the index (1-based).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/choose-function
  */
 declare function Choose(index: float, choice1?: any, choice2?: any, choice3?: any, choice4?: any, choice5?: any, choice6?: any, choice7?: any, choice8?: any, choice9?: any, choice10?: any): any;
 
 /**
  * 「条件, 値」の組を順に調べ、最初に真になった条件に対応する値を返す。
+ * @en Checks "condition, value" pairs in order and returns the value for the first true condition.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/switch-function
  */
 declare function Switch(arg1?: any, arg2?: any, arg3?: any, arg4?: any, arg5?: any, arg6?: any, arg7?: any, arg8?: any, arg9?: any, arg10?: any): any;
@@ -704,78 +819,91 @@ declare function Switch(arg1?: any, arg2?: any, arg3?: any, arg4?: any, arg5?: a
 
 /**
  * 数値として評価できるかどうかを返す。
+ * @en Returns whether the value can be evaluated as a number.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/isnumeric-function
  */
 declare function IsNumeric(expression: cellValue): boolean;
 
 /**
  * 日付として評価できるかどうかを返す。
+ * @en Returns whether the value can be evaluated as a date.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/isdate-function
  */
 declare function IsDate(expression: cellValue): boolean;
 
 /**
  * Variant が未初期化（Empty）かどうかを返す。
+ * @en Returns whether a Variant is uninitialized (Empty).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/isempty-function
  */
 declare function IsEmpty(expression: cellValue): boolean;
 
 /**
  * 値が Null かどうかを返す。
+ * @en Returns whether the value is Null.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/isnull-function
  */
 declare function IsNull(expression: cellValue): boolean;
 
 /**
  * オブジェクトを参照しているかどうかを返す。
+ * @en Returns whether the value refers to an object.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/isobject-function
  */
 declare function IsObject(expression: cellValue): boolean;
 
 /**
  * 配列かどうかを返す。
+ * @en Returns whether the value is an array.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/isarray-function
  */
 declare function IsArray(varName: cellValue): boolean;
 
 /**
  * エラー値かどうかを返す。
+ * @en Returns whether the value is an error value.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/iserror-function
  */
 declare function IsError(expression: cellValue): boolean;
 
 /**
  * 省略可能な Variant 引数が省略されたかどうかを返す。
+ * @en Returns whether an optional Variant argument was omitted.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/ismissing-function
  */
 declare function IsMissing(argName: cellValue): boolean;
 
 /**
  * 変数の型名を文字列で返す。
+ * @en Returns the type name of a variable as a string.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/typename-function
  */
 declare function TypeName(varName: cellValue): string;
 
 /**
  * 変数のデータ型を表す値を返す。
+ * @en Returns a value representing the data type of a variable.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/vartype-function
  */
 declare function VarType(varName: cellValue): VBA.VbVarType;
 
 /**
  * 引数を要素とする Variant 配列を作る。
+ * @en Creates a Variant array of the arguments.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/array-function
  */
 declare function Array(...args: any[]): any;
 
 /**
  * 配列の指定した次元の最小の添字を返す。
+ * @en Returns the lowest index of the given dimension of an array.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/lbound-function
  */
 declare function LBound(arr: any, dimension?: int): int;
 
 /**
  * 配列の指定した次元の最大の添字を返す。空の配列では実行時エラーになる。
+ * @en Returns the highest index of the given dimension of an array. A run-time error for an empty array.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/ubound-function
  */
 declare function UBound(arr: any, dimension?: int): int;
@@ -786,30 +914,35 @@ declare function UBound(arr: any, dimension?: int): int;
 
 /**
  * 文字列の文字数、または変数の格納に必要なバイト数を返す。
+ * @en Returns the number of characters of a string, or the number of bytes needed to store a variable.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/len-function
  */
 declare function Len(s: any): int;
 
 /**
  * 文字列のバイト数を返す。
+ * @en Returns the number of bytes of a string.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/len-function
  */
 declare function LenB(s: any): int;
 
 /**
  * 文字列の左端から指定した文字数を返す。
+ * @en Returns the given number of characters from the left of a string.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/left-function
  */
 declare function Left(s: string, length: int): string;
 
 /**
  * 文字列の右端から指定した文字数を返す。
+ * @en Returns the given number of characters from the right of a string.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/right-function
  */
 declare function Right(s: string, length: int): string;
 
 /**
  * 文字列の指定位置（1 始まり）から指定した文字数を返す。
+ * @en Returns the given number of characters from the given position (1-based) of a string.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/mid-function
  */
 declare function Mid(s: string, start: int, length?: int): string;
@@ -818,174 +951,205 @@ declare function Mid(s: string, start: int, length?: int): string;
  * 文字列 `string1` の中で `string2` が最初に現れる位置（1 始まり、なければ 0）を返す。
  * VBA では先頭の `start` を省略できるが、この宣言は (start, string1, string2, compare) の順の 1 形式のみ。
  * コンパイラは 4 つの引数をすべて出力する。
+ * @en Returns the position (1-based; 0 if not found) where `string2` first appears in `string1`.
+ * VBA allows omitting the leading `start`, but this declaration has only the one form (start, string1, string2, compare).
+ * The compiler emits all four arguments.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/instr-function
  */
 declare function InStr(start: any, string1?: any, string2?: any, compare?: VBA.VbCompareMethod): int;
 
 /**
  * 文字列の末尾側から検索し、見つかった位置（1 始まり、なければ 0）を返す。
+ * @en Searches from the end of the string and returns the position found (1-based; 0 if not found).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/instrrev-function
  */
 declare function InStrRev(stringCheck: string, stringMatch: string, start?: int, compare?: VBA.VbCompareMethod): int;
 
 /**
  * 文字列中の部分文字列を別の文字列に置き換える。
+ * @en Replaces substrings in a string with another string.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/replace-function
  */
 declare function Replace(expression: string, find: string, replace: string, start?: int, count?: int, compare?: VBA.VbCompareMethod): string;
 
 /**
  * 前後の空白を取り除く。
+ * @en Removes leading and trailing spaces.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/ltrim-rtrim-and-trim-functions
  */
 declare function Trim(s: string): string;
 
 /**
  * 先頭の空白を取り除く。
+ * @en Removes leading spaces.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/ltrim-rtrim-and-trim-functions
  */
 declare function LTrim(s: string): string;
 
 /**
  * 末尾の空白を取り除く。
+ * @en Removes trailing spaces.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/ltrim-rtrim-and-trim-functions
  */
 declare function RTrim(s: string): string;
 
 /**
  * 大文字に変換する。
+ * @en Converts to uppercase.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/ucase-function
  */
 declare function UCase(s: string): string;
 
 /**
  * 小文字に変換する。
+ * @en Converts to lowercase.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/lcase-function
  */
 declare function LCase(s: string): string;
 
 /**
  * 2 つの文字列を比較し、-1 / 0 / 1 を返す。
+ * @en Compares two strings and returns -1 / 0 / 1.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/strcomp-function
  */
 declare function StrComp(string1: any, string2: any, compare?: VBA.VbCompareMethod): int;
 
 /**
  * 文字種（大文字 / 小文字、全角 / 半角、ひらがな / カタカナ、Unicode）を変換する。
+ * @en Converts character types (uppercase / lowercase, full-width / half-width, hiragana / katakana, Unicode).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/strconv-function
  */
 declare function StrConv(str: any, conversion: VBA.VbStrConv, localeId?: int): any;
 
 /**
  * 文字の並びを逆順にした文字列を返す。
+ * @en Returns the string with its characters in reverse order.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/strreverse-function
  */
 declare function StrReverse(expression: string): string;
 
 /**
  * 指定した数の空白からなる文字列を返す。
+ * @en Returns a string of the given number of spaces.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/space-function
  */
 declare function Space(number: int): string;
 
 /**
  * 指定した文字を指定回数だけ繰り返した文字列を返す。
+ * @en Returns a string of the given character repeated the given number of times.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/string-function
  */
 declare function String(number: int, character: any): string;
 
 /**
  * 区切り文字で分割した文字列の配列（0 始まり）を返す。
+ * @en Returns an array (0-based) of the strings split at the delimiter.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/split-function
  */
 declare function Split(expression: string, delimiter?: any, limit?: int, compare?: VBA.VbCompareMethod): string[];
 
 /**
  * 配列の要素を区切り文字でつないだ文字列を返す。
+ * @en Returns a string of the elements of the array joined with the delimiter.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/join-function
  */
 declare function Join(sourceArray: any, delimiter?: any): string;
 
 /**
  * 文字列配列から、指定した文字列を含む（または含まない）要素だけを取り出す。
+ * @en Returns only the elements of a string array that contain (or do not contain) the given string.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/filter-function
  */
 declare function Filter(sourceArray: any, match: string, include?: boolean, compare?: VBA.VbCompareMethod): string[];
 
 /**
  * 先頭文字の文字コード（ANSI / シフト JIS）を返す。
+ * @en Returns the character code (ANSI / Shift_JIS) of the first character.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/asc-function
  */
 declare function Asc(s: string): int;
 
 /**
  * 先頭文字の Unicode コードを返す。
+ * @en Returns the Unicode code of the first character.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/asc-function
  */
 declare function AscW(s: string): int;
 
 /**
  * 文字コード（ANSI / シフト JIS）に対応する文字を返す。
+ * @en Returns the character for a character code (ANSI / Shift_JIS).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/chr-function
  */
 declare function Chr(charCode: int): string;
 
 /**
  * Unicode コードに対応する文字を返す。
+ * @en Returns the character for a Unicode code.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/chr-function
  */
 declare function ChrW(charCode: int): string;
 
 /**
  * 数値を 16 進表記の文字列にする。
+ * @en Converts a number to a hexadecimal string.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/hex-function
  */
 declare function Hex(number: any): string;
 
 /**
  * 数値を 8 進表記の文字列にする。
+ * @en Converts a number to an octal string.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/oct-function
  */
 declare function Oct(number: any): string;
 
 /**
  * 数値を文字列にする。正の数の先頭には符号用の空白が付く。
+ * @en Converts a number to a string. Positive numbers get a leading space for the sign.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/str-function
  */
 declare function Str(number: any): string;
 
 /**
  * 文字列の先頭にある数字部分を数値にする。
+ * @en Converts the leading digits of a string to a number.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/val-function
  */
 declare function Val(s: string): double;
 
 /**
  * 値を書式指定に従って文字列にする。
+ * @en Formats a value as a string according to a format.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/format-function-visual-basic-for-applications
  */
 declare function Format(expression: any, format?: any, firstDayOfWeek?: VBA.VbDayOfWeek, firstWeekOfYear?: VBA.VbFirstWeekOfYear): string;
 
 /**
  * 数値を、桁区切りや小数点以下の桁数を指定して文字列にする。
+ * @en Formats a number as a string with the given digit grouping and number of decimal places.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/formatnumber-function
  */
 declare function FormatNumber(expression: any, numDigitsAfterDecimal?: int, includeLeadingDigit?: VBA.VbTriState, useParensForNegativeNumbers?: VBA.VbTriState, groupDigits?: VBA.VbTriState): string;
 
 /**
  * 数値を通貨形式の文字列にする。
+ * @en Formats a number as a currency string.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/formatcurrency-function
  */
 declare function FormatCurrency(expression: any, numDigitsAfterDecimal?: int, includeLeadingDigit?: VBA.VbTriState, useParensForNegativeNumbers?: VBA.VbTriState, groupDigits?: VBA.VbTriState): string;
 
 /**
  * 数値をパーセント形式の文字列にする。
+ * @en Formats a number as a percentage string.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/formatpercent-function
  */
 declare function FormatPercent(expression: any, numDigitsAfterDecimal?: int, includeLeadingDigit?: VBA.VbTriState, useParensForNegativeNumbers?: VBA.VbTriState, groupDigits?: VBA.VbTriState): string;
 
 /**
  * 日付や時刻を、定義済みの書式で文字列にする。
+ * @en Formats a date or time as a string in a predefined format.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/formatdatetime-function
  */
 declare function FormatDateTime(expression: any, namedFormat?: VBA.VbDateTimeFormat): string;
@@ -996,84 +1160,98 @@ declare function FormatDateTime(expression: any, namedFormat?: VBA.VbDateTimeFor
 
 /**
  * String に変換する。
+ * @en Converts to String.
  * @see https://learn.microsoft.com/office/vba/language/concepts/getting-started/type-conversion-functions
  */
 declare function CStr(expression: any): string;
 
 /**
  * Long（RAS の `int`）に変換する。小数部は偶数丸めされる。
+ * @en Converts to Long (RAS's `int`). The fraction is rounded to even.
  * @see https://learn.microsoft.com/office/vba/language/concepts/getting-started/type-conversion-functions
  */
 declare function CLng(expression: any): int;
 
 /**
  * Integer（RAS の `short`）に変換する。小数部は偶数丸めされる。
+ * @en Converts to Integer (RAS's `short`). The fraction is rounded to even.
  * @see https://learn.microsoft.com/office/vba/language/concepts/getting-started/type-conversion-functions
  */
 declare function CInt(expression: any): short;
 
 /**
  * Double に変換する。
+ * @en Converts to Double.
  * @see https://learn.microsoft.com/office/vba/language/concepts/getting-started/type-conversion-functions
  */
 declare function CDbl(expression: any): double;
 
 /**
  * Single（RAS の `float`）に変換する。
+ * @en Converts to Single (RAS's `float`).
  * @see https://learn.microsoft.com/office/vba/language/concepts/getting-started/type-conversion-functions
  */
 declare function CSng(expression: any): float;
 
 /**
  * Boolean に変換する。
+ * @en Converts to Boolean.
  * @see https://learn.microsoft.com/office/vba/language/concepts/getting-started/type-conversion-functions
  */
 declare function CBool(expression: any): boolean;
 
 /**
  * Date に変換する。
+ * @en Converts to Date.
  * @see https://learn.microsoft.com/office/vba/language/concepts/getting-started/type-conversion-functions
  */
 declare function CDate(expression: any): date;
 
 /**
  * Currency に変換する。
+ * @en Converts to Currency.
  * @see https://learn.microsoft.com/office/vba/language/concepts/getting-started/type-conversion-functions
  */
 declare function CCur(expression: any): currency;
 
 /**
  * Decimal に変換する。
+ * @en Converts to Decimal.
  * @see https://learn.microsoft.com/office/vba/language/concepts/getting-started/type-conversion-functions
  */
 declare function CDec(expression: any): decimal;
 
 /**
  * Byte に変換する。
+ * @en Converts to Byte.
  * @see https://learn.microsoft.com/office/vba/language/concepts/getting-started/type-conversion-functions
  */
 declare function CByte(expression: any): byte;
 
 /**
  * Variant に変換する。
+ * @en Converts to Variant.
  * @see https://learn.microsoft.com/office/vba/language/concepts/getting-started/type-conversion-functions
  */
 declare function CVar(expression: any): any;
 
 /**
  * LongLong（RAS の `long`）に変換する。64bit 版 Office のみ。
+ * @en Converts to LongLong (RAS's `long`). 64-bit Office only.
  * @see https://learn.microsoft.com/office/vba/language/concepts/getting-started/type-conversion-functions
  */
 declare function CLngLng(expression: any): long;
 
 /**
  * LongPtr（RAS の `ptr`）に変換する。
+ * @en Converts to LongPtr (RAS's `ptr`).
  * @see https://learn.microsoft.com/office/vba/language/concepts/getting-started/type-conversion-functions
  */
 declare function CLngPtr(expression: any): ptr;
 
 /**
  * 指定したエラー番号を持つエラー値（Variant）を返す。
+ * @en Returns an error value (Variant) with the given error number.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/cverr-function
  */
 declare function CVErr(expression: any): cellValue;
@@ -1084,96 +1262,112 @@ declare function CVErr(expression: any): cellValue;
 
 /**
  * 絶対値を返す。
+ * @en Returns the absolute value.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/abs-function
  */
 declare function Abs(number: any): any;
 
 /**
  * 符号を -1 / 0 / 1 で返す。
+ * @en Returns the sign as -1 / 0 / 1.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/sgn-function
  */
 declare function Sgn(number: any): int;
 
 /**
  * 平方根を返す。
+ * @en Returns the square root.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/sqr-function
  */
 declare function Sqr(number: double): double;
 
 /**
  * 小数部を取り除いた整数部分を返す。負の数ではより小さい整数になる。
+ * @en Returns the integer part without the fraction. For negative numbers, the next lower integer.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/int-fix-functions
  */
 declare function Int(number: any): any;
 
 /**
  * 小数部を取り除いた整数部分を返す。負の数では 0 に近い整数になる。
+ * @en Returns the integer part without the fraction. For negative numbers, the integer closer to 0.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/int-fix-functions
  */
 declare function Fix(number: any): any;
 
 /**
  * 指定した小数桁数に丸める。端数がちょうど 5 のときは偶数側に丸める（銀行丸め）。
+ * @en Rounds to the given number of decimal places. An exact half is rounded to even (banker's rounding).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/round-function
  */
 declare function Round(number: any, numDigitsAfterDecimal?: int): any;
 
 /**
  * e のべき乗を返す。
+ * @en Returns e raised to a power.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/exp-function
  */
 declare function Exp(number: double): double;
 
 /**
  * 自然対数を返す。
+ * @en Returns the natural logarithm.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/log-function
  */
 declare function Log(number: double): double;
 
 /**
  * サイン（正弦）を返す。角度はラジアン。
+ * @en Returns the sine. The angle is in radians.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/sin-function
  */
 declare function Sin(number: double): double;
 
 /**
  * コサイン（余弦）を返す。角度はラジアン。
+ * @en Returns the cosine. The angle is in radians.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/cos-function
  */
 declare function Cos(number: double): double;
 
 /**
  * タンジェント（正接）を返す。角度はラジアン。
+ * @en Returns the tangent. The angle is in radians.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/tan-function
  */
 declare function Tan(number: double): double;
 
 /**
  * アークタンジェント（逆正接）をラジアンで返す。
+ * @en Returns the arctangent in radians.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/atn-function
  */
 declare function Atn(number: double): double;
 
 /**
  * 0 以上 1 未満の乱数を返す。
+ * @en Returns a random number from 0 up to (but not including) 1.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/rnd-function
  */
 declare function Rnd(number?: any): float;
 
 /**
  * 乱数ジェネレーターを初期化する。
+ * @en Initializes the random number generator.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/randomize-statement
  */
 declare function Randomize(number?: any): void;
 
 /**
  * 赤・緑・青の各成分（0 ～ 255）から RGB 値を作る。
+ * @en Makes an RGB value from red, green and blue components (0 to 255).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/rgb-function
  */
 declare function RGB(red: int, green: int, blue: int): int;
 
 /**
  * 色番号（0 ～ 15）に対応する RGB 値を返す。
+ * @en Returns the RGB value for a color number (0 to 15).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/qbcolor-function
  */
 declare function QBColor(color: int): int;
@@ -1184,114 +1378,133 @@ declare function QBColor(color: int): int;
 
 /**
  * 現在の日付と時刻を返す。
+ * @en Returns the current date and time.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/now-function
  */
 declare function Now(): date;
 
 /**
  * 現在の日付を返す。
+ * @en Returns the current date.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/date-function
  */
 declare function Date(): date;
 
 /**
  * 現在の時刻を返す。
+ * @en Returns the current time.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/time-function
  */
 declare function Time(): date;
 
 /**
  * 年・月・日から日付を作る。
+ * @en Makes a date from a year, month and day.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/dateserial-function
  */
 declare function DateSerial(year: int, month: int, day: int): date;
 
 /**
  * 時・分・秒から時刻を作る。
+ * @en Makes a time from hours, minutes and seconds.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/timeserial-function
  */
 declare function TimeSerial(hour: int, minute: int, second: int): date;
 
 /**
  * 日付を表す文字列を日付に変換する。
+ * @en Converts a string representing a date to a date.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/datevalue-function
  */
 declare function DateValue(dateString: string): date;
 
 /**
  * 時刻を表す文字列を時刻に変換する。
+ * @en Converts a string representing a time to a time.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/timevalue-function
  */
 declare function TimeValue(timeString: string): date;
 
 /**
  * 日付に、指定した単位の時間間隔を加えた日付を返す。
+ * @en Returns the date with a time interval of the given unit added.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/dateadd-function
  */
 declare function DateAdd(interval: string, number: double, dateValue: any): date;
 
 /**
  * 2 つの日付の間隔を、指定した単位で数えて返す。
+ * @en Returns the interval between two dates, counted in the given unit.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/datediff-function
  */
 declare function DateDiff(interval: string, date1: any, date2: any, firstDayOfWeek?: VBA.VbDayOfWeek, firstWeekOfYear?: VBA.VbFirstWeekOfYear): int;
 
 /**
  * 日付から、指定した単位（年・四半期・週など）の値を取り出す。
+ * @en Returns the value of the given unit (year, quarter, week and so on) of a date.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/datepart-function
  */
 declare function DatePart(interval: string, dateValue: any, firstDayOfWeek?: VBA.VbDayOfWeek, firstWeekOfYear?: VBA.VbFirstWeekOfYear): int;
 
 /**
  * 日付の年を返す。
+ * @en Returns the year of a date.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/year-function
  */
 declare function Year(dateValue: any): int;
 
 /**
  * 日付の月（1 ～ 12）を返す。
+ * @en Returns the month of a date (1 to 12).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/month-function
  */
 declare function Month(dateValue: any): int;
 
 /**
  * 日付の日（1 ～ 31）を返す。
+ * @en Returns the day of a date (1 to 31).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/day-function
  */
 declare function Day(dateValue: any): int;
 
 /**
  * 時刻の時（0 ～ 23）を返す。
+ * @en Returns the hour of a time (0 to 23).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/hour-function
  */
 declare function Hour(timeValue: any): int;
 
 /**
  * 時刻の分（0 ～ 59）を返す。
+ * @en Returns the minute of a time (0 to 59).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/minute-function
  */
 declare function Minute(timeValue: any): int;
 
 /**
  * 時刻の秒（0 ～ 59）を返す。
+ * @en Returns the second of a time (0 to 59).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/second-function
  */
 declare function Second(timeValue: any): int;
 
 /**
  * 日付の曜日を番号（既定では日曜が 1）で返す。
+ * @en Returns the day of the week of a date as a number (Sunday is 1 by default).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/weekday-function
  */
 declare function Weekday(dateValue: any, firstDayOfWeek?: VBA.VbDayOfWeek): int;
 
 /**
  * 曜日番号に対応する曜日名を返す。
+ * @en Returns the name of the day of the week for a weekday number.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/weekdayname-function
  */
 declare function WeekdayName(weekday: int, abbreviate?: boolean, firstDayOfWeek?: VBA.VbDayOfWeek): string;
 
 /**
  * 月番号に対応する月名を返す。
+ * @en Returns the name of the month for a month number.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/monthname-function
  */
 declare function MonthName(month: int, abbreviate?: boolean): string;
@@ -1302,102 +1515,119 @@ declare function MonthName(month: int, abbreviate?: boolean): string;
 
 /**
  * パターンや属性に一致するファイル名を返す。引数なしで呼ぶと次の一致を返し、なくなると空文字列を返す。
+ * @en Returns a file name matching the pattern and attributes. Called without arguments, it returns the next match, and an empty string when there are no more.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/dir-function
  */
 declare function Dir(pathName?: any, attributes?: VBA.VbFileAttribute): string;
 
 /**
  * ファイルを削除する。ワイルドカードを使える。
+ * @en Deletes files. Wildcards can be used.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/kill-statement
  */
 declare function Kill(pathName: any): void;
 
 /**
  * ファイルをコピーする。
+ * @en Copies a file.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/filecopy-statement
  */
 declare function FileCopy(source: string, destination: string): void;
 
 /**
  * ファイルのサイズ（バイト）を返す。
+ * @en Returns the size of a file (bytes).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/filelen-function
  */
 declare function FileLen(pathName: string): int;
 
 /**
  * ファイルの作成日時または最終更新日時を返す。
+ * @en Returns when a file was created or last modified.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/filedatetime-function
  */
 declare function FileDateTime(pathName: string): date;
 
 /**
  * ファイルやフォルダーの属性を返す。
+ * @en Returns the attributes of a file or folder.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/getattr-function
  */
 declare function GetAttr(pathName: string): VBA.VbFileAttribute;
 
 /**
  * ファイルの属性を設定する。
+ * @en Sets the attributes of a file.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/setattr-statement
  */
 declare function SetAttr(pathName: string, attributes: VBA.VbFileAttribute): void;
 
 /**
  * フォルダーを作成する。
+ * @en Creates a folder.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/mkdir-statement
  */
 declare function MkDir(path: string): void;
 
 /**
  * 空のフォルダーを削除する。
+ * @en Deletes an empty folder.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/rmdir-statement
  */
 declare function RmDir(path: string): void;
 
 /**
  * カレント フォルダーを変更する。
+ * @en Changes the current folder.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/chdir-statement
  */
 declare function ChDir(path: string): void;
 
 /**
  * カレント ドライブを変更する。
+ * @en Changes the current drive.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/chdrive-statement
  */
 declare function ChDrive(drive: string): void;
 
 /**
  * カレント フォルダーのパスを返す。
+ * @en Returns the path of the current folder.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/curdir-function
  */
 declare function CurDir(drive?: any): string;
 
 /**
  * 次に使用できるファイル番号を返す。
+ * @en Returns the next available file number.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/freefile-function
  */
 declare function FreeFile(rangeNumber?: any): int;
 
 /**
  * 開いているファイルの終端に達したかどうかを返す。
+ * @en Returns whether the end of an open file has been reached.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/eof-function
  */
 declare function EOF(fileNumber: int): boolean;
 
 /**
  * 開いているファイルのサイズ（バイト）を返す。
+ * @en Returns the size of an open file (bytes).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/lof-function
  */
 declare function LOF(fileNumber: int): int;
 
 /**
  * 開いているファイルの現在の位置を返す（`forRandom` は最後に読み書きしたレコード番号、`forBinary` は最後に読み書きしたバイトの位置、テキストのモードはバイト位置 ÷ 128）。
+ * @en Returns the current position in an open file (for `forRandom`, the number of the last record read or written; for `forBinary`, the position of the last byte read or written; for text modes, the byte position ÷ 128).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/loc-function
  */
 declare function Loc(fileNumber: int): int;
 
 /**
  * 開いているファイルのモード（`returnType` が 1 のとき。`FileIO.OpenMode` の値）を返す。
+ * @en Returns the mode of an open file (when `returnType` is 1; a value of `FileIO.OpenMode`).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/fileattr-function
  */
 declare function FileAttr(fileNumber: int, returnType?: int): int;
@@ -1408,18 +1638,21 @@ declare function FileAttr(fileNumber: int, returnType?: int): int;
 
 /**
  * オブジェクトのインターフェイス ポインターを返す。
+ * @en Returns the interface pointer of an object.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/longptr-data-type
  */
 declare function ObjPtr(obj: any): ptr;
 
 /**
  * 文字列バッファー（BSTR）のアドレスを返す。
+ * @en Returns the address of a string buffer (BSTR).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/longptr-data-type
  */
 declare function StrPtr(s: string): ptr;
 
 /**
  * 変数のアドレスを返す。
+ * @en Returns the address of a variable.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/longptr-data-type
  */
 declare function VarPtr(v: any): ptr;

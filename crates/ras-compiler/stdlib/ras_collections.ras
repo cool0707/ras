@@ -7,6 +7,9 @@
  * 値が構造体の `Map<K, V>`。
  *
  * 値は 1 本の構造体配列に連続して置かれ、キーから添字を引いて参照する。
+ * @en A `Map<K, V>` whose values are structs.
+ *
+ * The values are stored contiguously in one struct array and looked up by index from the key.
  */
 export class RAS_StructMap<K, V> {
     private slotOf: Map<K, int> = new Map<K, int>();
@@ -14,17 +17,26 @@ export class RAS_StructMap<K, V> {
     private freeSlots: int[] = [];
     private usedCount: int = 0;
 
-    /** 登録されている要素数。 */
+    /**
+     * 登録されている要素数。
+     * @en Number of entries.
+     */
     get size(): int {
         return this.slotOf.size;
     }
 
-    /** キーが登録されているか。 */
+    /**
+     * キーが登録されているか。
+     * @en Whether the key is present.
+     */
     has(key: K): boolean {
         return this.slotOf.has(key);
     }
 
-    /** キーの値（コピー）。登録されていなければ、全フィールドが既定値の構造体。 */
+    /**
+     * キーの値（コピー）。登録されていなければ、全フィールドが既定値の構造体。
+     * @en The value for the key (a copy). If the key is not present, a struct with every field at its default value.
+     */
     get(key: K): V {
         let v: V;
         if (this.slotOf.has(key)) {
@@ -33,7 +45,10 @@ export class RAS_StructMap<K, V> {
         return v;
     }
 
-    /** キーに値を登録する（既にあれば置き換える）。 */
+    /**
+     * キーに値を登録する（既にあれば置き換える）。
+     * @en Sets the value for the key (replacing an existing one).
+     */
     set(key: K, value: V): void {
         if (this.slotOf.has(key)) {
             this.slots[this.slotOf.get(key)] = value;
@@ -56,7 +71,10 @@ export class RAS_StructMap<K, V> {
         this.slotOf.set(key, slot);
     }
 
-    /** キーを削除する。 */
+    /**
+     * キーを削除する。
+     * @en Deletes the key.
+     */
     delete(key: K): void {
         if (this.slotOf.has(key)) {
             this.freeSlots.push(this.slotOf.get(key));
@@ -64,12 +82,18 @@ export class RAS_StructMap<K, V> {
         }
     }
 
-    /** 登録順のキー。 */
+    /**
+     * 登録順のキー。
+     * @en The keys in insertion order.
+     */
     keys(): K[] {
         return this.slotOf.keys();
     }
 
-    /** 登録順の値（コピー）。 */
+    /**
+     * 登録順の値（コピー）。
+     * @en The values in insertion order (copies).
+     */
     values(): V[] {
         let out: V[] = [];
         for (const k of this.slotOf.keys()) {
@@ -78,7 +102,10 @@ export class RAS_StructMap<K, V> {
         return out;
     }
 
-    /** すべて削除する。 */
+    /**
+     * すべて削除する。
+     * @en Deletes everything.
+     */
     clear(): void {
         this.slotOf.clear();
         this.slots = [];

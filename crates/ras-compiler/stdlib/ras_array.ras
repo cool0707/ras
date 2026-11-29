@@ -5,6 +5,9 @@
  * 重複を取り除いた新しい配列（最初に現れた順。元の配列は変えない）。要素は `==` で比べる（`includes` と同じ）。
  *
  * 例: `["a", "b", "a"].unique()` → `["a", "b"]`、`ws.columns(1).toColumn()` の値の一覧に
+ * @en A new array without duplicates (in order of first appearance; the original array is unchanged). Elements are compared with `==` (as in `includes`).
+ *
+ * Example: `["a", "b", "a"].unique()` → `["a", "b"]`; for the list of values of `ws.columns(1).toColumn()`
  */
 export function unique<T>(this: T[]): T[] {
     const out: T[] = [];
@@ -20,6 +23,9 @@ export function unique<T>(this: T[]): T[] {
  * 2 次元配列を、行ごとに左から並べた 1 次元の配列にする（元の配列は変えない）。
  *
  * 例: `ws.range("A1:C3").toArray().flat()` → 9 個の値
+ * @en Flattens a 2-D array into a 1-D array, row by row from the left (the original array is unchanged).
+ *
+ * Example: `ws.range("A1:C3").toArray().flat()` → 9 values
  */
 export function flat<T>(this: T[][]): T[] {
     const out: T[] = [];

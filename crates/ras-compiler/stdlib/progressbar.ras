@@ -8,9 +8,15 @@
 // ラベルの配置は ras-form の `progress.rs`（書き込み）と js/forms.js の `progressParts`（デバッグ実行）と
 // 同じにする。
 
-/** 文字とバーの間隔（ポイント）。 */
+/**
+ * 文字とバーの間隔（ポイント）。
+ * @en Gap between the text and the bar (points).
+ */
 const RAS_PB_GAP = 3.0;
-/** 割合を表示するラベルの幅（ポイント）。 */
+/**
+ * 割合を表示するラベルの幅（ポイント）。
+ * @en Width of the label that shows the percentage (points).
+ */
 const RAS_PB_VALUE_WIDTH = 36.0;
 
 /**
@@ -19,6 +25,11 @@ const RAS_PB_VALUE_WIDTH = 36.0;
  *
  * 上の行に `caption`（左）と割合（右。`showValue`）を、下にバーを表示する。バーの色（`barColor`）を
  * デザインで指定しなければ、フォームを読み込んだときに Windows のアクセント カラーにする。
+ * @en A progress bar. A form's `ProgressBar` control (`this.pbUpload`) is an object of this class,
+ * operated by reading and writing its properties like any other control.
+ *
+ * The top line shows `caption` (left) and the percentage (right; `showValue`), and the bar is below. If the bar color (`barColor`)
+ * is not set in the design, it is set to the Windows accent color when the form is loaded.
  */
 export class ProgressBar {
     private track: MSForms.Label = null;
@@ -39,6 +50,8 @@ export class ProgressBar {
     /**
      * フォームのラベル `<name>_Track` などにつなぐ。コンパイラがフォームの `Initialize` で呼ぶので、
      * 自分で呼ぶ必要はない。
+     * @en Attaches the bar to the form's labels `<name>_Track` and so on. The compiler calls it in the form's `Initialize`, so
+     * you do not need to call it yourself.
      */
     RAS_Attach(form: any, name: string): void {
         const controls: any = form.controls;
@@ -70,7 +83,10 @@ export class ProgressBar {
         }
     }
 
-    /** 現在の値（`min` から `max` まで。範囲の外の値は端として表示する）。 */
+    /**
+     * 現在の値（`min` から `max` まで。範囲の外の値は端として表示する）。
+     * @en The current value (from `min` to `max`; values out of range are shown at the ends).
+     */
     get value(): double {
         return this.current;
     }
@@ -79,7 +95,10 @@ export class ProgressBar {
         this.layout();
     }
 
-    /** 最小値（既定は 0）。 */
+    /**
+     * 最小値（既定は 0）。
+     * @en The minimum value (default 0).
+     */
     get min(): double {
         return this.low;
     }
@@ -88,7 +107,10 @@ export class ProgressBar {
         this.layout();
     }
 
-    /** 最大値（既定は 100）。 */
+    /**
+     * 最大値（既定は 100）。
+     * @en The maximum value (default 100).
+     */
     get max(): double {
         return this.high;
     }
@@ -97,7 +119,10 @@ export class ProgressBar {
         this.layout();
     }
 
-    /** 進み具合（0 から 1 まで）。 */
+    /**
+     * 進み具合（0 から 1 まで）。
+     * @en The progress (from 0 to 1).
+     */
     get fraction(): double {
         if (this.high <= this.low) return 0.0;
         const f = (this.current - this.low) / (this.high - this.low);
@@ -106,12 +131,18 @@ export class ProgressBar {
         return f;
     }
 
-    /** 右端に表示する割合の文字列（`"56%"`）。 */
+    /**
+     * 右端に表示する割合の文字列（`"56%"`）。
+     * @en The percentage text shown at the right end (`"56%"`).
+     */
     get text(): string {
         return `${Math.floor(this.fraction * 100.0 + 0.5)}%`;
     }
 
-    /** 左上に表示する文字列。 */
+    /**
+     * 左上に表示する文字列。
+     * @en The text shown at the top left.
+     */
     get caption(): string {
         return this.captionLabel.caption;
     }
@@ -119,7 +150,10 @@ export class ProgressBar {
         this.captionLabel.caption = v;
     }
 
-    /** 割合（`text`）を右端に表示するか。 */
+    /**
+     * 割合（`text`）を右端に表示するか。
+     * @en Whether the percentage (`text`) is shown at the right end.
+     */
     get showValue(): boolean {
         return this.shows;
     }
@@ -128,7 +162,10 @@ export class ProgressBar {
         this.layout();
     }
 
-    /** バーの色。 */
+    /**
+     * バーの色。
+     * @en The color of the bar.
+     */
     get barColor(): int {
         return this.bar.backColor;
     }
@@ -136,7 +173,10 @@ export class ProgressBar {
         this.bar.backColor = v;
     }
 
-    /** バーの下地の色。 */
+    /**
+     * バーの下地の色。
+     * @en The color of the bar's background track.
+     */
     get trackColor(): int {
         return this.track.backColor;
     }
@@ -144,7 +184,10 @@ export class ProgressBar {
         this.track.backColor = v;
     }
 
-    /** `caption` の文字色。 */
+    /**
+     * `caption` の文字色。
+     * @en The text color of `caption`.
+     */
     get foreColor(): int {
         return this.captionLabel.foreColor;
     }
@@ -152,7 +195,10 @@ export class ProgressBar {
         this.captionLabel.foreColor = v;
     }
 
-    /** 割合の文字色。 */
+    /**
+     * 割合の文字色。
+     * @en The text color of the percentage.
+     */
     get valueColor(): int {
         return this.valueLabel.foreColor;
     }
@@ -160,7 +206,10 @@ export class ProgressBar {
         this.valueLabel.foreColor = v;
     }
 
-    /** バーの太さ（ポイント）。 */
+    /**
+     * バーの太さ（ポイント）。
+     * @en The thickness of the bar (points).
+     */
     get barHeight(): double {
         return this.thickness;
     }
@@ -169,7 +218,10 @@ export class ProgressBar {
         this.layout();
     }
 
-    /** 表示するか。 */
+    /**
+     * 表示するか。
+     * @en Whether it is shown.
+     */
     get visible(): boolean {
         return this.shown;
     }
@@ -178,7 +230,10 @@ export class ProgressBar {
         this.layout();
     }
 
-    /** 文字を淡色で表示しないか（`false` で淡色）。 */
+    /**
+     * 文字を淡色で表示しないか（`false` で淡色）。
+     * @en Whether the text is shown normally rather than dimmed (`false` dims it).
+     */
     get enabled(): boolean {
         return this.captionLabel.enabled;
     }
@@ -189,7 +244,10 @@ export class ProgressBar {
         this.valueLabel.enabled = v;
     }
 
-    /** 左端の位置（ポイント）。 */
+    /**
+     * 左端の位置（ポイント）。
+     * @en Position of the left edge (points).
+     */
     get left(): double {
         return this.x;
     }
@@ -198,7 +256,10 @@ export class ProgressBar {
         this.layout();
     }
 
-    /** 上端の位置（ポイント）。 */
+    /**
+     * 上端の位置（ポイント）。
+     * @en Position of the top edge (points).
+     */
     get top(): double {
         return this.y;
     }
@@ -207,7 +268,10 @@ export class ProgressBar {
         this.layout();
     }
 
-    /** 幅（ポイント）。 */
+    /**
+     * 幅（ポイント）。
+     * @en Width (points).
+     */
     get width(): double {
         return this.w;
     }
@@ -216,7 +280,10 @@ export class ProgressBar {
         this.layout();
     }
 
-    /** 高さ（ポイント。文字の行とバーを合わせた高さ）。 */
+    /**
+     * 高さ（ポイント。文字の行とバーを合わせた高さ）。
+     * @en Height (points; the text line and the bar together).
+     */
     get height(): double {
         return this.h;
     }
@@ -225,7 +292,10 @@ export class ProgressBar {
         this.layout();
     }
 
-    /** 任意の文字列（`caption` のラベルの `Tag`）。 */
+    /**
+     * 任意の文字列（`caption` のラベルの `Tag`）。
+     * @en Any string (the `Tag` of the `caption` label).
+     */
     get tag(): string {
         return this.captionLabel.tag;
     }
@@ -233,7 +303,10 @@ export class ProgressBar {
         this.captionLabel.tag = v;
     }
 
-    /** マウスを重ねたときに表示するヒント。 */
+    /**
+     * マウスを重ねたときに表示するヒント。
+     * @en The tip shown when the mouse hovers over it.
+     */
     get controlTipText(): string {
         return this.captionLabel.controlTipText;
     }
@@ -244,7 +317,10 @@ export class ProgressBar {
         this.valueLabel.controlTipText = v;
     }
 
-    /** ラベルを並べ直す。 */
+    /**
+     * ラベルを並べ直す。
+     * @en Lays out the labels again.
+     */
     private layout(): void {
         if (this.track == null) return;
         let thick = this.thickness;
@@ -269,7 +345,10 @@ export class ProgressBar {
     }
 }
 
-/** ラベルを置く（幅と高さは 1 ピクセル以上）。 */
+/**
+ * ラベルを置く（幅と高さは 1 ピクセル以上）。
+ * @en Places a label (width and height at least 1 pixel).
+ */
 function place(label: MSForms.Label, left: double, top: double, width: double, height: double): void {
     label.left = left as float;
     label.top = top as float;
@@ -277,7 +356,10 @@ function place(label: MSForms.Label, left: double, top: double, width: double, h
     label.height = Math.max(height, 0.75) as float;
 }
 
-/** Windows のアクセント カラー（VBA の色の値）。分からなければ -1。 */
+/**
+ * Windows のアクセント カラー（VBA の色の値）。分からなければ -1。
+ * @en The Windows accent color (a VBA color value), or -1 if unknown.
+ */
 function accentColor(): int {
     let color = -1;
     try {

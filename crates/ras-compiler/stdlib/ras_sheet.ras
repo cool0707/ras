@@ -8,6 +8,10 @@ import { search } from "ras_range";
  * （文字列は全角と半角・大文字と小文字・空白の違いを区別しない、正規表現 `/^合計/`、数値・日付・真偽値）。
  *
  * 例: `Sheet1.find("氏名").stepOffset(0, 1).value` → 見出し「氏名」（「氏　名」でも）の右のセルの値
+ * @en The first cell in the sheet that matches `what` (searched among cells with values; `null` if none). Matching and arguments are as in `range.findAll`
+ * (strings ignore full-width/half-width, case and whitespace differences; regular expressions like `/^Total/`; numbers, dates and booleans).
+ *
+ * Example: `Sheet1.find("Name").stepOffset(0, 1).value` → the value of the cell to the right of the heading "Name"
  */
 export function find(
     this: Excel.Worksheet,
@@ -21,7 +25,10 @@ export function find(
     return found.length == 0 ? null : found[0];
 }
 
-/** シートで `what` に一致するすべてのセル（`order` の順。既定は行ごとに左から）。比べ方と引数は `range.findAll` と同じ。 */
+/**
+ * シートで `what` に一致するすべてのセル（`order` の順。既定は行ごとに左から）。比べ方と引数は `range.findAll` と同じ。
+ * @en Every cell in the sheet that matches `what` (in `order`; by default row by row from the left). Matching and arguments are as in `range.findAll`.
+ */
 export function findAll(
     this: Excel.Worksheet,
     what: any,
@@ -37,6 +44,9 @@ export function findAll(
  * 列の見出し `column` の列と、行の見出し `row` の行が交わるセル（どちらかが見つからなければ `null`）。`range.findByHeaders` をシート全体で行う。
  *
  * 例: `Sheet1.findByHeaders("4月", "売上").value`
+ * @en The cell where the column headed `column` meets the row headed `row` (`null` if either is not found). `range.findByHeaders` over the whole sheet.
+ *
+ * Example: `Sheet1.findByHeaders("April", "Sales").value`
  */
 export function findByHeaders(
     this: Excel.Worksheet,
@@ -51,12 +61,17 @@ export function findByHeaders(
 /**
  * シートで値か数式のある最後の行の番号（空のシートは 0）。非表示の行・フィルターで隠れた行も数える。
  * 列ごとの最終行は `ws.columns(1).lastRow()`。`skipBlank` なら、値が空か空白だけのセル（結果が `""` の数式も）を数えない。
+ * @en Number of the last row in the sheet that has a value or formula (0 for an empty sheet). Hidden and filtered-out rows are counted.
+ * For the last row of a column, use `ws.columns(1).lastRow()`. With `skipBlank`, cells that are empty or only whitespace (including formulas whose result is `""`) are not counted.
  */
 export function lastRow(this: Excel.Worksheet, skipBlank: boolean = false): int {
     return this.usedRange.lastRow(skipBlank);
 }
 
-/** シートで値か数式のある最後の列の番号（空のシートは 0）。行ごとの最終列は `ws.rows(1).lastColumn()`。数え方は `lastRow` と同じ。 */
+/**
+ * シートで値か数式のある最後の列の番号（空のシートは 0）。行ごとの最終列は `ws.rows(1).lastColumn()`。数え方は `lastRow` と同じ。
+ * @en Number of the last column in the sheet that has a value or formula (0 for an empty sheet). For the last column of a row, use `ws.rows(1).lastColumn()`. Counted as in `lastRow`.
+ */
 export function lastColumn(this: Excel.Worksheet, skipBlank: boolean = false): int {
     return this.usedRange.lastColumn(skipBlank);
 }

@@ -1,7 +1,10 @@
 // 文字列の拡張メソッド（同梱のライブラリ。インポートしなくても使える。仕様 §15.4.1）。
 // 使われた関数だけが VBA のモジュール RAS_Text に出力される。
 
-/** 文字の幅（半角 1・全角 2）。サロゲートペアは前半で 2 と数える。 */
+/**
+ * 文字の幅（半角 1・全角 2）。サロゲートペアは前半で 2 と数える。
+ * @en Width of a character (1 for half-width, 2 for full-width). A surrogate pair counts 2 on its first half.
+ */
 function charWidth(code: int): int {
     if ((code >= 0 && code <= 0x7E) || (code >= 0xFF61 && code <= 0xFF9F)) {
         return 1;
@@ -17,6 +20,10 @@ function charWidth(code: int): int {
  * 半角は ASCII の文字と半角カタカナ（`ｱ`・`ﾞ`・`｡` など）。
  *
  * 例: `"ｶﾅ漢字abc".width()` → 9
+ * @en Width of the string counting half-width characters as 1 and full-width characters as 2 (same as the Shift_JIS byte count; used for column widths of fixed-length text).
+ * Half-width characters are ASCII characters and half-width katakana (`ｱ`, `ﾞ`, `｡` and so on).
+ *
+ * Example: `"ｶﾅ漢字abc".width()` → 9
  */
 export function width(this: string): int {
     let w = 0;
@@ -30,6 +37,9 @@ export function width(this: string): int {
  * 先頭から幅（半角 1・全角 2）`n` に収まる部分。全角の文字の半分だけが収まるときは、その文字を含めない。
  *
  * 例: `"漢字abc".leftWidth(3)` → `"漢"`、`"abc".leftWidth(5)` → `"abc"`
+ * @en The leading part that fits in width `n` (half-width 1, full-width 2). A full-width character of which only half would fit is not included.
+ *
+ * Example: `"漢字abc".leftWidth(3)` → `"漢"`, `"abc".leftWidth(5)` → `"abc"`
  */
 export function leftWidth(this: string, n: int): string {
     let w = 0;
@@ -53,6 +63,9 @@ export function leftWidth(this: string, n: int): string {
  * 末尾から幅（半角 1・全角 2）`n` に収まる部分。全角の文字の半分だけが収まるときは、その文字を含めない。
  *
  * 例: `"abc漢字".rightWidth(5)` → `"c漢字"`
+ * @en The trailing part that fits in width `n` (half-width 1, full-width 2). A full-width character of which only half would fit is not included.
+ *
+ * Example: `"abc漢字".rightWidth(5)` → `"c漢字"`
  */
 export function rightWidth(this: string, n: int): string {
     let w = 0;
@@ -78,6 +91,10 @@ export function rightWidth(this: string, n: int): string {
  * `start` の位置に全角の文字の後半が掛かるときは、その文字を含めない。
  *
  * 例: `"12漢字34".midWidth(2, 4)` → `"漢字"`、`"12漢字34".midWidth(3)` → `"字34"`
+ * @en The part that fits in width `n` starting at width position `start` (from 0; half-width 1, full-width 2), to the end when `n` is omitted.
+ * A full-width character whose second half lies at `start` is not included.
+ *
+ * Example: `"12漢字34".midWidth(2, 4)` → `"漢字"`, `"12漢字34".midWidth(3)` → `"字34"`
  */
 export function midWidth(this: string, start: int, n: int = -1): string {
     let w = 0;
@@ -102,6 +119,11 @@ export function midWidth(this: string, start: int, n: int = -1): string {
  * 日付として読めるもの（`"2026/4/1"`）は `date`、それ以外はそのままの文字列。
  *
  * 例: `"１，２００".toValue()` → 1200、`"2026/4/1".toValue()` → 日付、`"abc".toValue()` → `"abc"`
+ * @en Converts the string to a value of the type that fits its content (for values read from CSV or text files and so on).
+ * `"TRUE"` / `"FALSE"` (any case) become booleans, anything readable as a number (including full-width digits and digit grouping) becomes a `double`,
+ * anything readable as a date (`"2026/4/1"`) becomes a `date`, and anything else stays the same string.
+ *
+ * Example: `"１，２００".toValue()` → 1200, `"2026/4/1".toValue()` → a date, `"abc".toValue()` → `"abc"`
  */
 export function toValue(this: string): any {
     const s: string = strConv(this, vbNarrow);
@@ -129,6 +151,10 @@ export function toValue(this: string): any {
  * 表記の揺れた名前どうしの近さを測るのに使う。
  *
  * 例: `"東京都港区".countMatchChars("港区東京")` → 4
+ * @en Number of characters the two strings have in common (in any order; a character is counted as many times as it appears in both).
+ * Used to measure how close two inconsistently written names are.
+ *
+ * Example: `"Main Street".countMatchChars("Street Main")` → 11
  */
 export function countMatchChars(this: string, other: string): int {
     const used = new Array<boolean>(other.length);
@@ -154,6 +180,9 @@ export function countMatchChars(this: string, other: string): int {
  * 2 つの文字列の最長共通部分列（両方に同じ順で現れる、最も長い文字の並び。間に別の文字があってもよい）。
  *
  * 例: `"ABCBDAB".longestCommonSubsequence("BDCABA")` → `"BDAB"`
+ * @en The longest common subsequence of the two strings (the longest sequence of characters that appears in both in the same order, possibly with other characters in between).
+ *
+ * Example: `"ABCBDAB".longestCommonSubsequence("BDCABA")` → `"BDAB"`
  */
 export function longestCommonSubsequence(this: string, other: string): string {
     const n = this.length;
