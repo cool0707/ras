@@ -291,7 +291,10 @@ fn add_dialog(inputs: &mut Vec<SourceInput>, config: &mut Config) {
         rel_path: format!("<stdlib>/{DIALOG_MODULE}.ras"),
         key: DIALOG_MODULE.to_string(),
         kind: ModuleKind::Std,
-        text: include_str!("../stdlib/dialog.ras").to_string(),
+        text: choose_text(
+            include_str!("../stdlib/dialog.ras"),
+            ras_i18n::target_is_japanese(config.target.codepage),
+        ),
     });
     if !config
         .forms

@@ -11,496 +11,1060 @@
 
 /**
  * ユーザーフォームを読み込む（表示はしない）。
+ * @en Loads a user form (without showing it).
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/load-statement
  */
 declare function Load(object: any): void;
 
 /**
  * ユーザーフォームを閉じてメモリから破棄する。`unload(this)` でフォーム自身を閉じる。
+ * @en Closes a user form and removes it from memory. `unload(this)` closes the form itself.
  * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/unload-statement
  */
 declare function Unload(object: any): void;
 
 /**
  * 画像ファイルを読み込む。`Image` の `picture` などに設定する。
+ * @en Loads an image file. Assign it to `picture` of an `Image` and so on.
  */
 declare function LoadPicture(fileName?: any): object;
 
-/** `show` の引数: モーダルで表示する。 */
+/**
+ * `show` の引数: モーダルで表示する。
+ * @en Argument of `show`: shows the form modally.
+ */
 declare const vbModal: int;
-/** `show` の引数: モードレスで表示する。 */
+/**
+ * `show` の引数: モードレスで表示する。
+ * @en Argument of `show`: shows the form modelessly.
+ */
 declare const vbModeless: int;
-/** `QueryClose` の `CloseMode`: タイトル バーの閉じるボタンで閉じた。 */
+/**
+ * `QueryClose` の `CloseMode`: タイトル バーの閉じるボタンで閉じた。
+ * @en `CloseMode` of `QueryClose`: closed with the close button on the title bar.
+ */
 declare const vbFormControlMenu: int;
-/** `QueryClose` の `CloseMode`: コードの `unload` で閉じた。 */
+/**
+ * `QueryClose` の `CloseMode`: コードの `unload` で閉じた。
+ * @en `CloseMode` of `QueryClose`: closed by `unload` in code.
+ */
 declare const vbFormCode: int;
-/** `QueryClose` の `CloseMode`: Windows の終了で閉じた。 */
+/**
+ * `QueryClose` の `CloseMode`: Windows の終了で閉じた。
+ * @en `CloseMode` of `QueryClose`: closed because Windows is shutting down.
+ */
 declare const vbAppWindows: int;
-/** `QueryClose` の `CloseMode`: タスク マネージャーで閉じた。 */
+/**
+ * `QueryClose` の `CloseMode`: タスク マネージャーで閉じた。
+ * @en `CloseMode` of `QueryClose`: closed by the Task Manager.
+ */
 declare const vbAppTaskManager: int;
 
 declare namespace MSForms {
     /**
      * フォントの設定（stdole の StdFont）。
+     * @en Font settings (stdole's StdFont).
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/font-object-microsoft-forms
      */
     interface StdFont {
-        /** フォント名。 */
+        /**
+         * フォント名。
+         * @en The font name.
+         */
         Name: string;
-        /** フォントサイズ（ポイント）。 */
+        /**
+         * フォントサイズ（ポイント）。
+         * @en The font size (points).
+         */
         Size: currency;
-        /** 太字。 */
+        /**
+         * 太字。
+         * @en Bold.
+         */
         Bold: boolean;
-        /** 斜体。 */
+        /**
+         * 斜体。
+         * @en Italic.
+         */
         Italic: boolean;
-        /** 下線。 */
+        /**
+         * 下線。
+         * @en Underline.
+         */
         Underline: boolean;
-        /** 取り消し線。 */
+        /**
+         * 取り消し線。
+         * @en Strikethrough.
+         */
         Strikethrough: boolean;
-        /** 文字の太さ（400 が標準、700 が太字）。 */
+        /**
+         * 文字の太さ（400 が標準、700 が太字）。
+         * @en The weight of the text (400 is normal, 700 is bold).
+         */
         Weight: short;
-        /** 文字セット。 */
+        /**
+         * 文字セット。
+         * @en The character set.
+         */
         Charset: short;
     }
 
     /**
      * イベントの引数で受け取る真偽値。`value` に `true` を代入すると処理を取り消す（`Cancel`）。
+     * @en A boolean received as an event argument. Assigning `true` to `value` cancels the action (`Cancel`).
      */
     interface ReturnBoolean {
-        /** 値。 */
+        /**
+         * 値。
+         * @en The value.
+         */
         Value: boolean;
     }
 
     /**
      * イベントの引数で受け取る整数。`KeyPress` の `KeyAscii` などで、書き換えると入力された文字やキーが変わる。
+     * @en An integer received as an event argument. For `KeyAscii` of `KeyPress` and the like, changing it changes the character or key entered.
      */
     interface ReturnInteger {
-        /** 値。 */
+        /**
+         * 値。
+         * @en The value.
+         */
         Value: short;
     }
 
     /**
      * イベントの引数で受け取る実数。
+     * @en A real number received as an event argument.
      */
     interface ReturnSingle {
-        /** 値。 */
+        /**
+         * 値。
+         * @en The value.
+         */
         Value: float;
     }
 
     /**
      * イベントの引数で受け取る文字列。
+     * @en A string received as an event argument.
      */
     interface ReturnString {
-        /** 値。 */
+        /**
+         * 値。
+         * @en The value.
+         */
         Value: string;
     }
 
     /**
      * ドラッグ アンド ドロップの効果。
+     * @en The effect of a drag and drop.
      */
     interface ReturnEffect {
-        /** 値。 */
+        /**
+         * 値。
+         * @en The value.
+         */
         Value: fmDropEffect;
     }
 
     /**
      * クリップボードやドラッグ アンド ドロップで受け渡すデータ。
+     * @en Data passed through the clipboard or by drag and drop.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/dataobject-object
      */
     interface DataObject {
-        /** データを文字列で取り出す。 */
+        /**
+         * データを文字列で取り出す。
+         * @en Gets the data as a string.
+         */
         GetText(format?: any): string;
-        /** 文字列のデータを設定する。 */
+        /**
+         * 文字列のデータを設定する。
+         * @en Sets string data.
+         */
         SetText(text: string, format?: any): void;
-        /** 指定した形式のデータがあるかどうか。 */
+        /**
+         * 指定した形式のデータがあるかどうか。
+         * @en Whether there is data in the given format.
+         */
         GetFormat(format: any): boolean;
-        /** クリップボードの内容を読み込む。 */
+        /**
+         * クリップボードの内容を読み込む。
+         * @en Reads the content of the clipboard.
+         */
         GetFromClipboard(): void;
-        /** 内容をクリップボードに書き込む。 */
+        /**
+         * 内容をクリップボードに書き込む。
+         * @en Writes the content to the clipboard.
+         */
         PutInClipboard(): void;
-        /** ドラッグ アンド ドロップを開始する。 */
+        /**
+         * ドラッグ アンド ドロップを開始する。
+         * @en Starts a drag and drop.
+         */
         StartDrag(effect?: any): fmDropEffect;
-        /** データを消去する。 */
+        /**
+         * データを消去する。
+         * @en Clears the data.
+         */
         Clear(): void;
     }
 
     /**
      * フォームやフレームに置かれたコントロールに共通するメンバー（位置・大きさ・表示など）。
+     * @en The members common to controls placed on a form or frame (position, size, visibility and so on).
      */
     interface Control {
-        /** コントロールの名前。 */
+        /**
+         * コントロールの名前。
+         * @en The name of the control.
+         */
         Name: string;
-        /** 親コンテナー内の左端の位置（ポイント）。 */
+        /**
+         * 親コンテナー内の左端の位置（ポイント）。
+         * @en Position of the left edge in the parent container (points).
+         */
         Left: float;
-        /** 親コンテナー内の上端の位置（ポイント）。 */
+        /**
+         * 親コンテナー内の上端の位置（ポイント）。
+         * @en Position of the top edge in the parent container (points).
+         */
         Top: float;
-        /** 幅（ポイント）。 */
+        /**
+         * 幅（ポイント）。
+         * @en Width (points).
+         */
         Width: float;
-        /** 高さ（ポイント）。 */
+        /**
+         * 高さ（ポイント）。
+         * @en Height (points).
+         */
         Height: float;
-        /** 表示するかどうか。 */
+        /**
+         * 表示するかどうか。
+         * @en Whether it is shown.
+         */
         Visible: boolean;
-        /** 任意の文字列を保持する。 */
+        /**
+         * 任意の文字列を保持する。
+         * @en Holds any string.
+         */
         Tag: string;
-        /** マウスを重ねたときに表示するヒント。 */
+        /**
+         * マウスを重ねたときに表示するヒント。
+         * @en The tip shown when the mouse hovers over it.
+         */
         ControlTipText: string;
-        /** Tab キーで移動する順番（0 始まり）。 */
+        /**
+         * Tab キーで移動する順番（0 始まり）。
+         * @en The order in which the Tab key moves through controls (0-based).
+         */
         TabIndex: short;
-        /** Tab キーでフォーカスを受け取るかどうか。 */
+        /**
+         * Tab キーでフォーカスを受け取るかどうか。
+         * @en Whether it receives the focus with the Tab key.
+         */
         TabStop: boolean;
-        /** コントロールを含む親（フォーム、フレームなど）。 */
+        /**
+         * コントロールを含む親（フォーム、フレームなど）。
+         * @en The parent that contains the control (a form, a frame and so on).
+         */
         readonly Parent: object;
-        /** コントロールそのもの（拡張メンバーを除いたオブジェクト）。 */
+        /**
+         * コントロールそのもの（拡張メンバーを除いたオブジェクト）。
+         * @en The control itself (the object without the extended members).
+         */
         readonly Object: object;
-        /** ヘルプのコンテキスト ID。 */
+        /**
+         * ヘルプのコンテキスト ID。
+         * @en The help context ID.
+         */
         HelpContextID: int;
-        /** フォーカスを移す。 */
+        /**
+         * フォーカスを移す。
+         * @en Moves the focus to it.
+         */
         SetFocus(): void;
-        /** 位置と大きさを変える。 */
+        /**
+         * 位置と大きさを変える。
+         * @en Changes its position and size.
+         */
         Move(left?: any, top?: any, width?: any, height?: any, layout?: any): void;
-        /** 重なり順を変える。 */
+        /**
+         * 重なり順を変える。
+         * @en Changes the z-order.
+         */
         ZOrder(zPosition?: any): void;
     }
 
     /**
      * コントロールの集まり（`this.controls`）。
+     * @en A collection of controls (`this.controls`).
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/controls-collection-microsoft-forms
      */
     interface Controls {
-        /** 名前または番号（0 始まり）でコントロールを返す（既定メンバー）。 */
+        /**
+         * 名前または番号（0 始まり）でコントロールを返す（既定メンバー）。
+         * @en Returns a control by name or number (0-based) (default member).
+         */
         (index: any): Control;
-        /** 名前または番号（0 始まり）でコントロールを返す。 */
+        /**
+         * 名前または番号（0 始まり）でコントロールを返す。
+         * @en Returns a control by name or number (0-based).
+         */
         Item(index: any): Control;
-        /** コントロールの数。 */
+        /**
+         * コントロールの数。
+         * @en The number of controls.
+         */
         readonly Count: int;
-        /** コントロールを追加する（`"Forms.TextBox.1"` などの ProgID を指定する）。 */
+        /**
+         * コントロールを追加する（`"Forms.TextBox.1"` などの ProgID を指定する）。
+         * @en Adds a control (give a ProgID such as `"Forms.TextBox.1"`).
+         */
         Add(progId: string, name?: any, visible?: any): Control;
-        /** コントロールを削除する（実行時に追加したものだけ）。 */
+        /**
+         * コントロールを削除する（実行時に追加したものだけ）。
+         * @en Removes a control (only ones added at run time).
+         */
         Remove(index: any): void;
-        /** 実行時に追加したコントロールをすべて削除する。 */
+        /**
+         * 実行時に追加したコントロールをすべて削除する。
+         * @en Removes every control added at run time.
+         */
         Clear(): void;
     }
 
     /**
      * ユーザーフォーム。フォームのコードビハインドでは `this` がこの型（とフォームのコントロール）を持つ。
+     * @en A user form. In a form's code-behind, `this` has this type (and the form's controls).
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/userform-object
      */
     interface UserForm {
-        /** フォームを表示する。`modal` に `vbModeless`（0）を指定するとモードレス。 */
+        /**
+         * フォームを表示する。`modal` に `vbModeless`（0）を指定するとモードレス。
+         * @en Shows the form. Passing `vbModeless` (0) as `modal` shows it modelessly.
+         */
         Show(modal?: any): void;
-        /** フォームを非表示にする（破棄はしない）。 */
+        /**
+         * フォームを非表示にする（破棄はしない）。
+         * @en Hides the form (without unloading it).
+         */
         Hide(): void;
-        /** タイトル バーの文字列。 */
+        /**
+         * タイトル バーの文字列。
+         * @en The text of the title bar.
+         */
         Caption: string;
-        /** フォーム上のコントロール。 */
+        /**
+         * フォーム上のコントロール。
+         * @en The controls on the form.
+         */
         readonly Controls: Controls;
-        /** フォーカスを持つコントロール。 */
+        /**
+         * フォーカスを持つコントロール。
+         * @en The control that has the focus.
+         */
         readonly ActiveControl: Control;
-        /** 名前。 */
+        /**
+         * 名前。
+         * @en The name.
+         */
         Name: string;
-        /** 左端の位置（ポイント）。 */
+        /**
+         * 左端の位置（ポイント）。
+         * @en Position of the left edge (points).
+         */
         Left: float;
-        /** 上端の位置（ポイント）。 */
+        /**
+         * 上端の位置（ポイント）。
+         * @en Position of the top edge (points).
+         */
         Top: float;
-        /** 幅（ポイント）。 */
+        /**
+         * 幅（ポイント）。
+         * @en Width (points).
+         */
         Width: float;
-        /** 高さ（ポイント）。 */
+        /**
+         * 高さ（ポイント）。
+         * @en Height (points).
+         */
         Height: float;
-        /** クライアント領域の幅（ポイント）。 */
+        /**
+         * クライアント領域の幅（ポイント）。
+         * @en Width of the client area (points).
+         */
         readonly InsideWidth: float;
-        /** クライアント領域の高さ（ポイント）。 */
+        /**
+         * クライアント領域の高さ（ポイント）。
+         * @en Height of the client area (points).
+         */
         readonly InsideHeight: float;
-        /** 表示する位置（0: 手動、1: オーナーの中央、2: 画面の中央、3: Windows の既定）。 */
+        /**
+         * 表示する位置（0: 手動、1: オーナーの中央、2: 画面の中央、3: Windows の既定）。
+         * @en Where it is shown (0: manual, 1: center of the owner, 2: center of the screen, 3: Windows default).
+         */
         StartUpPosition: int;
-        /** 背景色。 */
+        /**
+         * 背景色。
+         * @en The background color.
+         */
         BackColor: int;
-        /** 文字色。 */
+        /**
+         * 文字色。
+         * @en The text color.
+         */
         ForeColor: int;
-        /** 枠線の色。 */
+        /**
+         * 枠線の色。
+         * @en The border color.
+         */
         BorderColor: int;
-        /** コントロールを操作できるかどうか。 */
+        /**
+         * コントロールを操作できるかどうか。
+         * @en Whether the controls can be operated.
+         */
         Enabled: boolean;
-        /** 任意の文字列を保持する。 */
+        /**
+         * 任意の文字列を保持する。
+         * @en Holds any string.
+         */
         Tag: string;
-        /** フォント。 */
+        /**
+         * フォント。
+         * @en The font.
+         */
         readonly Font: StdFont;
-        /** 拡大率（パーセント）。 */
+        /**
+         * 拡大率（パーセント）。
+         * @en The zoom (percent).
+         */
         Zoom: short;
-        /** スクロール バーの表示。 */
+        /**
+         * スクロール バーの表示。
+         * @en Which scroll bars are shown.
+         */
         ScrollBars: fmScrollBars;
-        /** スクロール領域の幅（ポイント）。 */
+        /**
+         * スクロール領域の幅（ポイント）。
+         * @en Width of the scrollable area (points).
+         */
         ScrollWidth: float;
-        /** スクロール領域の高さ（ポイント）。 */
+        /**
+         * スクロール領域の高さ（ポイント）。
+         * @en Height of the scrollable area (points).
+         */
         ScrollHeight: float;
-        /** 水平方向のスクロール位置。 */
+        /**
+         * 水平方向のスクロール位置。
+         * @en The horizontal scroll position.
+         */
         ScrollLeft: float;
-        /** 垂直方向のスクロール位置。 */
+        /**
+         * 垂直方向のスクロール位置。
+         * @en The vertical scroll position.
+         */
         ScrollTop: float;
-        /** 表示を更新する。 */
+        /**
+         * 表示を更新する。
+         * @en Refreshes the display.
+         */
         Repaint(): void;
-        /** 位置と大きさを変える。 */
+        /**
+         * 位置と大きさを変える。
+         * @en Changes its position and size.
+         */
         Move(left?: any, top?: any, width?: any, height?: any, layout?: any): void;
-        /** フォームを印刷する。 */
+        /**
+         * フォームを印刷する。
+         * @en Prints the form.
+         */
         PrintForm(): void;
-        /** 直前の操作を取り消す。 */
+        /**
+         * 直前の操作を取り消す。
+         * @en Undoes the last action.
+         */
         UndoAction(): void;
-        /** 取り消した操作をやり直す。 */
+        /**
+         * 取り消した操作をやり直す。
+         * @en Redoes the undone action.
+         */
         RedoAction(): void;
-        /** 指定した位置へスクロールする。 */
+        /**
+         * 指定した位置へスクロールする。
+         * @en Scrolls to the given position.
+         */
         Scroll(actionX?: any, actionY?: any): void;
     }
 
     /**
      * ラベル。
+     * @en A label.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/label-control
      */
     interface Label extends Control {
-        /** 表示する文字列。 */
+        /**
+         * 表示する文字列。
+         * @en The text shown.
+         */
         Caption: string;
-        /** 文字の配置。 */
+        /**
+         * 文字の配置。
+         * @en The text alignment.
+         */
         TextAlign: fmTextAlign;
-        /** 折り返して表示するかどうか。 */
+        /**
+         * 折り返して表示するかどうか。
+         * @en Whether the text wraps.
+         */
         WordWrap: boolean;
-        /** 文字に合わせて大きさを変えるかどうか。 */
+        /**
+         * 文字に合わせて大きさを変えるかどうか。
+         * @en Whether its size is adjusted to fit the text.
+         */
         AutoSize: boolean;
-        /** 背景色。 */
+        /**
+         * 背景色。
+         * @en The background color.
+         */
         BackColor: int;
-        /** 文字色。 */
+        /**
+         * 文字色。
+         * @en The text color.
+         */
         ForeColor: int;
-        /** 背景を透明にするかどうか（0: 透明、1: 不透明）。 */
+        /**
+         * 背景を透明にするかどうか（0: 透明、1: 不透明）。
+         * @en Whether the background is transparent (0: transparent, 1: opaque).
+         */
         BackStyle: fmBackStyle;
-        /** 枠線の種類。 */
+        /**
+         * 枠線の種類。
+         * @en The kind of border.
+         */
         BorderStyle: fmBorderStyle;
-        /** 操作できるかどうか。 */
+        /**
+         * 操作できるかどうか。
+         * @en Whether it can be operated.
+         */
         Enabled: boolean;
-        /** フォント。 */
+        /**
+         * フォント。
+         * @en The font.
+         */
         readonly Font: StdFont;
-        /** アクセス キー。 */
+        /**
+         * アクセス キー。
+         * @en The access key.
+         */
         Accelerator: string;
     }
 
     /**
      * テキスト ボックス。
+     * @en A text box.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/textbox-control
      */
     interface TextBox extends Control {
-        /** 入力されている文字列。 */
+        /**
+         * 入力されている文字列。
+         * @en The text entered.
+         */
         Text: string;
-        /** 値（`Text` と同じ内容）。 */
+        /**
+         * 値（`Text` と同じ内容）。
+         * @en The value (the same content as `Text`).
+         */
         Value: any;
-        /** 入力できる最大の文字数（0 は無制限）。 */
+        /**
+         * 入力できる最大の文字数（0 は無制限）。
+         * @en The maximum number of characters that can be entered (0 for no limit).
+         */
         MaxLength: int;
-        /** 複数行を入力できるかどうか。 */
+        /**
+         * 複数行を入力できるかどうか。
+         * @en Whether several lines can be entered.
+         */
         MultiLine: boolean;
-        /** 入力した文字の代わりに表示する文字（パスワード入力）。 */
+        /**
+         * 入力した文字の代わりに表示する文字（パスワード入力）。
+         * @en The character shown in place of the characters entered (password input).
+         */
         PasswordChar: string;
-        /** 文字列を変更できないようにするかどうか。 */
+        /**
+         * 文字列を変更できないようにするかどうか。
+         * @en Whether the text is prevented from being changed.
+         */
         Locked: boolean;
-        /** 操作できるかどうか。 */
+        /**
+         * 操作できるかどうか。
+         * @en Whether it can be operated.
+         */
         Enabled: boolean;
-        /** 選択範囲の開始位置（0 始まり）。 */
+        /**
+         * 選択範囲の開始位置（0 始まり）。
+         * @en The start of the selection (0-based).
+         */
         SelStart: int;
-        /** 選択範囲の長さ。 */
+        /**
+         * 選択範囲の長さ。
+         * @en The length of the selection.
+         */
         SelLength: int;
-        /** 選択されている文字列。 */
+        /**
+         * 選択されている文字列。
+         * @en The selected text.
+         */
         SelText: string;
-        /** 文字列の長さ。 */
+        /**
+         * 文字列の長さ。
+         * @en The length of the text.
+         */
         readonly TextLength: int;
-        /** 文字の配置。 */
+        /**
+         * 文字の配置。
+         * @en The text alignment.
+         */
         TextAlign: fmTextAlign;
-        /** 折り返して表示するかどうか。 */
+        /**
+         * 折り返して表示するかどうか。
+         * @en Whether the text wraps.
+         */
         WordWrap: boolean;
-        /** Enter キーで改行を入力できるかどうか。 */
+        /**
+         * Enter キーで改行を入力できるかどうか。
+         * @en Whether the Enter key enters a line break.
+         */
         EnterKeyBehavior: boolean;
-        /** Tab キーでタブ文字を入力できるかどうか。 */
+        /**
+         * Tab キーでタブ文字を入力できるかどうか。
+         * @en Whether the Tab key enters a tab character.
+         */
         TabKeyBehavior: boolean;
-        /** スクロール バーの表示。 */
+        /**
+         * スクロール バーの表示。
+         * @en Which scroll bars are shown.
+         */
         ScrollBars: fmScrollBars;
-        /** IME の入力モード。 */
+        /**
+         * IME の入力モード。
+         * @en The IME input mode.
+         */
         IMEMode: fmIMEMode;
-        /** 背景色。 */
+        /**
+         * 背景色。
+         * @en The background color.
+         */
         BackColor: int;
-        /** 文字色。 */
+        /**
+         * 文字色。
+         * @en The text color.
+         */
         ForeColor: int;
-        /** 枠線の種類。 */
+        /**
+         * 枠線の種類。
+         * @en The kind of border.
+         */
         BorderStyle: fmBorderStyle;
-        /** フォント。 */
+        /**
+         * フォント。
+         * @en The font.
+         */
         readonly Font: StdFont;
-        /** 行数。 */
+        /**
+         * 行数。
+         * @en The number of lines.
+         */
         readonly LineCount: int;
-        /** 現在の行（0 始まり）。 */
+        /**
+         * 現在の行（0 始まり）。
+         * @en The current line (0-based).
+         */
         CurLine: int;
-        /** 選択範囲をクリップボードにコピーする。 */
+        /**
+         * 選択範囲をクリップボードにコピーする。
+         * @en Copies the selection to the clipboard.
+         */
         Copy(): void;
-        /** 選択範囲を切り取る。 */
+        /**
+         * 選択範囲を切り取る。
+         * @en Cuts the selection.
+         */
         Cut(): void;
-        /** クリップボードの内容を貼り付ける。 */
+        /**
+         * クリップボードの内容を貼り付ける。
+         * @en Pastes the content of the clipboard.
+         */
         Paste(): void;
     }
 
     /**
      * リストを持つコントロール（ComboBox / ListBox）に共通するメンバー。
+     * @en The members common to controls with a list (ComboBox / ListBox).
      */
     interface ListControl extends Control {
-        /** 項目を追加する。`index` を省略すると末尾に追加する。 */
+        /**
+         * 項目を追加する。`index` を省略すると末尾に追加する。
+         * @en Adds an item. When `index` is omitted, it is added at the end.
+         */
         AddItem(item?: any, index?: any): void;
-        /** 項目を削除する（番号は 0 始まり）。 */
+        /**
+         * 項目を削除する（番号は 0 始まり）。
+         * @en Removes an item (numbers are 0-based).
+         */
         RemoveItem(index: any): void;
-        /** 項目をすべて削除する。 */
+        /**
+         * 項目をすべて削除する。
+         * @en Removes every item.
+         */
         Clear(): void;
-        /** 項目の値を返す。引数を省略すると全項目を 2 次元配列で返す。 @property */
+        /**
+         * 項目の値を返す。引数を省略すると全項目を 2 次元配列で返す。
+         * @en Returns the value of an item. Without arguments, returns all items as a 2-D array.
+         * @property
+         */
         List(index?: any, column?: any): any;
-        /** 列の値を返す。 @property */
+        /**
+         * 列の値を返す。
+         * @en Returns the value of a column.
+         * @property
+         */
         Column(column?: any, index?: any): any;
-        /** 項目の数。 */
+        /**
+         * 項目の数。
+         * @en The number of items.
+         */
         readonly ListCount: int;
-        /** 選択されている項目の番号（0 始まり、未選択は -1）。 */
+        /**
+         * 選択されている項目の番号（0 始まり、未選択は -1）。
+         * @en The number of the selected item (0-based; -1 when none is selected).
+         */
         ListIndex: int;
-        /** 先頭に表示されている項目の番号。 */
+        /**
+         * 先頭に表示されている項目の番号。
+         * @en The number of the item shown at the top.
+         */
         TopIndex: int;
-        /** 値。 */
+        /**
+         * 値。
+         * @en The value.
+         */
         Value: any;
-        /** 選択されている項目の文字列。 */
+        /**
+         * 選択されている項目の文字列。
+         * @en The text of the selected item.
+         */
         Text: string;
-        /** 列の数。 */
+        /**
+         * 列の数。
+         * @en The number of columns.
+         */
         ColumnCount: int;
-        /** 列の幅（`"50 pt;80 pt"` の形式）。 */
+        /**
+         * 列の幅（`"50 pt;80 pt"` の形式）。
+         * @en The widths of the columns (in the form `"50 pt;80 pt"`).
+         */
         ColumnWidths: string;
-        /** 列見出しを表示するかどうか。 */
+        /**
+         * 列見出しを表示するかどうか。
+         * @en Whether column headings are shown.
+         */
         ColumnHeads: boolean;
-        /** `Value` に使う列（1 始まり）。 */
+        /**
+         * `Value` に使う列（1 始まり）。
+         * @en The column used for `Value` (1-based).
+         */
         BoundColumn: any;
-        /** `Text` に使う列（0 始まり）。 */
+        /**
+         * `Text` に使う列（0 始まり）。
+         * @en The column used for `Text` (0-based).
+         */
         TextColumn: any;
-        /** 項目の参照元のセル範囲（`"Sheet1!A1:A10"`）。 */
+        /**
+         * 項目の参照元のセル範囲（`"Sheet1!A1:A10"`）。
+         * @en The cell range the items come from (`"Sheet1!A1:A10"`).
+         */
         RowSource: string;
-        /** 値を連動させるセル（`"Sheet1!B1"`）。 */
+        /**
+         * 値を連動させるセル（`"Sheet1!B1"`）。
+         * @en The cell linked to the value (`"Sheet1!B1"`).
+         */
         ControlSource: string;
-        /** 操作できるかどうか。 */
+        /**
+         * 操作できるかどうか。
+         * @en Whether it can be operated.
+         */
         Enabled: boolean;
-        /** 値を変更できないようにするかどうか。 */
+        /**
+         * 値を変更できないようにするかどうか。
+         * @en Whether the value is prevented from being changed.
+         */
         Locked: boolean;
-        /** 背景色。 */
+        /**
+         * 背景色。
+         * @en The background color.
+         */
         BackColor: int;
-        /** 文字色。 */
+        /**
+         * 文字色。
+         * @en The text color.
+         */
         ForeColor: int;
-        /** フォント。 */
+        /**
+         * フォント。
+         * @en The font.
+         */
         readonly Font: StdFont;
-        /** 文字の配置。 */
+        /**
+         * 文字の配置。
+         * @en The text alignment.
+         */
         TextAlign: fmTextAlign;
     }
 
     /**
      * コンボ ボックス。
+     * @en A combo box.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/combobox-control
      */
     interface ComboBox extends ListControl {
-        /** 一覧からだけ選べるようにするか（`fmStyleDropDownList`）、入力もできるようにするか。 */
+        /**
+         * 一覧からだけ選べるようにするか（`fmStyleDropDownList`）、入力もできるようにするか。
+         * @en Whether only items from the list can be chosen (`fmStyleDropDownList`) or typing is also allowed.
+         */
         Style: fmStyle;
-        /** 入力した値が一覧に無いときに受け付けないかどうか。 */
+        /**
+         * 入力した値が一覧に無いときに受け付けないかどうか。
+         * @en Whether a typed value not in the list is rejected.
+         */
         MatchRequired: boolean;
-        /** 入力に合わせて一覧から補完する方法。 */
+        /**
+         * 入力に合わせて一覧から補完する方法。
+         * @en How the list completes the input as you type.
+         */
         MatchEntry: fmMatchEntry;
-        /** 一覧に一度に表示する行数。 */
+        /**
+         * 一覧に一度に表示する行数。
+         * @en The number of rows shown in the list at once.
+         */
         ListRows: int;
-        /** 一覧の幅。 */
+        /**
+         * 一覧の幅。
+         * @en The width of the list.
+         */
         ListWidth: any;
-        /** 入力できる最大の文字数。 */
+        /**
+         * 入力できる最大の文字数。
+         * @en The maximum number of characters that can be entered.
+         */
         MaxLength: int;
-        /** 選択範囲の開始位置。 */
+        /**
+         * 選択範囲の開始位置。
+         * @en The start of the selection.
+         */
         SelStart: int;
-        /** 選択範囲の長さ。 */
+        /**
+         * 選択範囲の長さ。
+         * @en The length of the selection.
+         */
         SelLength: int;
-        /** 選択されている文字列。 */
+        /**
+         * 選択されている文字列。
+         * @en The selected text.
+         */
         SelText: string;
-        /** 文字列の長さ。 */
+        /**
+         * 文字列の長さ。
+         * @en The length of the text.
+         */
         readonly TextLength: int;
-        /** 一覧を表示する。 */
+        /**
+         * 一覧を表示する。
+         * @en Shows the list.
+         */
         DropDown(): void;
-        /** 選択範囲をクリップボードにコピーする。 */
+        /**
+         * 選択範囲をクリップボードにコピーする。
+         * @en Copies the selection to the clipboard.
+         */
         Copy(): void;
-        /** 選択範囲を切り取る。 */
+        /**
+         * 選択範囲を切り取る。
+         * @en Cuts the selection.
+         */
         Cut(): void;
-        /** クリップボードの内容を貼り付ける。 */
+        /**
+         * クリップボードの内容を貼り付ける。
+         * @en Pastes the content of the clipboard.
+         */
         Paste(): void;
     }
 
     /**
      * リスト ボックス。
+     * @en A list box.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/listbox-control
      */
     interface ListBox extends ListControl {
-        /** 複数の項目を選べるかどうか。 */
+        /**
+         * 複数の項目を選べるかどうか。
+         * @en Whether several items can be selected.
+         */
         MultiSelect: fmMultiSelect;
-        /** 項目が選択されているかどうか（番号は 0 始まり）。 @property */
+        /**
+         * 項目が選択されているかどうか（番号は 0 始まり）。
+         * @en Whether the item is selected (numbers are 0-based).
+         * @property
+         */
         Selected(index: any): boolean;
-        /** 項目の表示方法（チェック ボックスなど）。 */
+        /**
+         * 項目の表示方法（チェック ボックスなど）。
+         * @en How items are shown (with check boxes and so on).
+         */
         ListStyle: fmListStyle;
-        /** 高さを項目の高さの整数倍に揃えるかどうか。 */
+        /**
+         * 高さを項目の高さの整数倍に揃えるかどうか。
+         * @en Whether the height is a whole multiple of the item height.
+         */
         IntegralHeight: boolean;
-        /** 入力に合わせて項目を選ぶ方法。 */
+        /**
+         * 入力に合わせて項目を選ぶ方法。
+         * @en How items are selected as you type.
+         */
         MatchEntry: fmMatchEntry;
     }
 
     /**
      * コマンド ボタン。
+     * @en A command button.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/commandbutton-control
      */
     interface CommandButton extends Control {
-        /** 表示する文字列。 */
+        /**
+         * 表示する文字列。
+         * @en The text shown.
+         */
         Caption: string;
-        /** Enter キーで押されるボタンにするかどうか。 */
+        /**
+         * Enter キーで押されるボタンにするかどうか。
+         * @en Whether it is the button pressed by the Enter key.
+         */
         Default: boolean;
-        /** Esc キーで押されるボタンにするかどうか。 */
+        /**
+         * Esc キーで押されるボタンにするかどうか。
+         * @en Whether it is the button pressed by the Esc key.
+         */
         Cancel: boolean;
-        /** 操作できるかどうか。 */
+        /**
+         * 操作できるかどうか。
+         * @en Whether it can be operated.
+         */
         Enabled: boolean;
-        /** 押したときにフォーカスを受け取るかどうか。 */
+        /**
+         * 押したときにフォーカスを受け取るかどうか。
+         * @en Whether it takes the focus when clicked.
+         */
         TakeFocusOnClick: boolean;
-        /** アクセス キー。 */
+        /**
+         * アクセス キー。
+         * @en The access key.
+         */
         Accelerator: string;
-        /** 背景色。 */
+        /**
+         * 背景色。
+         * @en The background color.
+         */
         BackColor: int;
-        /** 文字色。 */
+        /**
+         * 文字色。
+         * @en The text color.
+         */
         ForeColor: int;
-        /** 折り返して表示するかどうか。 */
+        /**
+         * 折り返して表示するかどうか。
+         * @en Whether the text wraps.
+         */
         WordWrap: boolean;
-        /** 文字に合わせて大きさを変えるかどうか。 */
+        /**
+         * 文字に合わせて大きさを変えるかどうか。
+         * @en Whether its size is adjusted to fit the text.
+         */
         AutoSize: boolean;
-        /** フォント。 */
+        /**
+         * フォント。
+         * @en The font.
+         */
         readonly Font: StdFont;
     }
 
     /**
      * オンとオフを持つコントロール（CheckBox / OptionButton / ToggleButton）に共通するメンバー。
+     * @en The members common to on / off controls (CheckBox / OptionButton / ToggleButton).
      */
     interface ToggleControl extends Control {
-        /** 値（`true` / `false`、3 状態のときは `null`）。 */
+        /**
+         * 値（`true` / `false`、3 状態のときは `null`）。
+         * @en The value (`true` / `false`; `null` for the third state).
+         */
         Value: any;
-        /** 表示する文字列。 */
+        /**
+         * 表示する文字列。
+         * @en The text shown.
+         */
         Caption: string;
-        /** 3 つの状態を持たせるかどうか。 */
+        /**
+         * 3 つの状態を持たせるかどうか。
+         * @en Whether it has three states.
+         */
         TripleState: boolean;
-        /** 操作できるかどうか。 */
+        /**
+         * 操作できるかどうか。
+         * @en Whether it can be operated.
+         */
         Enabled: boolean;
-        /** 値を変更できないようにするかどうか。 */
+        /**
+         * 値を変更できないようにするかどうか。
+         * @en Whether the value is prevented from being changed.
+         */
         Locked: boolean;
-        /** アクセス キー。 */
+        /**
+         * アクセス キー。
+         * @en The access key.
+         */
         Accelerator: string;
-        /** 背景色。 */
+        /**
+         * 背景色。
+         * @en The background color.
+         */
         BackColor: int;
-        /** 文字色。 */
+        /**
+         * 文字色。
+         * @en The text color.
+         */
         ForeColor: int;
-        /** 値を連動させるセル（`"Sheet1!B1"`）。 */
+        /**
+         * 値を連動させるセル（`"Sheet1!B1"`）。
+         * @en The cell linked to the value (`"Sheet1!B1"`).
+         */
         ControlSource: string;
-        /** 折り返して表示するかどうか。 */
+        /**
+         * 折り返して表示するかどうか。
+         * @en Whether the text wraps.
+         */
         WordWrap: boolean;
-        /** フォント。 */
+        /**
+         * フォント。
+         * @en The font.
+         */
         readonly Font: StdFont;
     }
 
     /**
      * チェック ボックス。
+     * @en A check box.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/checkbox-control
      */
     interface CheckBox extends ToggleControl {
@@ -508,15 +1072,20 @@ declare namespace MSForms {
 
     /**
      * オプション ボタン。
+     * @en An option button.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/optionbutton-control
      */
     interface OptionButton extends ToggleControl {
-        /** 同時に 1 つだけ選べるボタンのグループ名。 */
+        /**
+         * 同時に 1 つだけ選べるボタンのグループ名。
+         * @en The name of the group of buttons of which only one can be selected at a time.
+         */
         GroupName: string;
     }
 
     /**
      * トグル ボタン。
+     * @en A toggle button.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/togglebutton-control
      */
     interface ToggleButton extends ToggleControl {
@@ -524,226 +1093,462 @@ declare namespace MSForms {
 
     /**
      * スピン ボタン。
+     * @en A spin button.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/spinbutton-control
      */
     interface SpinButton extends Control {
-        /** 値。 */
+        /**
+         * 値。
+         * @en The value.
+         */
         Value: int;
-        /** 最小値。 */
+        /**
+         * 最小値。
+         * @en The minimum value.
+         */
         Min: int;
-        /** 最大値。 */
+        /**
+         * 最大値。
+         * @en The maximum value.
+         */
         Max: int;
-        /** 1 回の操作で変わる量。 */
+        /**
+         * 1 回の操作で変わる量。
+         * @en The amount changed by one click.
+         */
         SmallChange: int;
-        /** 向き。 */
+        /**
+         * 向き。
+         * @en The orientation.
+         */
         Orientation: fmOrientation;
-        /** 操作できるかどうか。 */
+        /**
+         * 操作できるかどうか。
+         * @en Whether it can be operated.
+         */
         Enabled: boolean;
-        /** 値を連動させるセル（`"Sheet1!B1"`）。 */
+        /**
+         * 値を連動させるセル（`"Sheet1!B1"`）。
+         * @en The cell linked to the value (`"Sheet1!B1"`).
+         */
         ControlSource: string;
     }
 
     /**
      * スクロール バー。
+     * @en A scroll bar.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/scrollbar-control
      */
     interface ScrollBar extends Control {
-        /** 値。 */
+        /**
+         * 値。
+         * @en The value.
+         */
         Value: int;
-        /** 最小値。 */
+        /**
+         * 最小値。
+         * @en The minimum value.
+         */
         Min: int;
-        /** 最大値。 */
+        /**
+         * 最大値。
+         * @en The maximum value.
+         */
         Max: int;
-        /** 矢印を押したときに変わる量。 */
+        /**
+         * 矢印を押したときに変わる量。
+         * @en The amount changed by clicking an arrow.
+         */
         SmallChange: int;
-        /** つまみの外側を押したときに変わる量。 */
+        /**
+         * つまみの外側を押したときに変わる量。
+         * @en The amount changed by clicking outside the thumb.
+         */
         LargeChange: int;
-        /** 向き。 */
+        /**
+         * 向き。
+         * @en The orientation.
+         */
         Orientation: fmOrientation;
-        /** 操作できるかどうか。 */
+        /**
+         * 操作できるかどうか。
+         * @en Whether it can be operated.
+         */
         Enabled: boolean;
-        /** 値を連動させるセル（`"Sheet1!B1"`）。 */
+        /**
+         * 値を連動させるセル（`"Sheet1!B1"`）。
+         * @en The cell linked to the value (`"Sheet1!B1"`).
+         */
         ControlSource: string;
     }
 
     /**
      * イメージ。
+     * @en An image.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/image-control
      */
     interface Image extends Control {
-        /** 表示する画像（`loadPicture` で読み込む）。 */
+        /**
+         * 表示する画像（`loadPicture` で読み込む）。
+         * @en The picture shown (loaded with `loadPicture`).
+         */
         Picture: object;
-        /** 画像の大きさの合わせ方。 */
+        /**
+         * 画像の大きさの合わせ方。
+         * @en How the picture is sized.
+         */
         PictureSizeMode: fmPictureSizeMode;
-        /** 画像の配置。 */
+        /**
+         * 画像の配置。
+         * @en The alignment of the picture.
+         */
         PictureAlignment: fmPictureAlignment;
-        /** 画像を並べて表示するかどうか。 */
+        /**
+         * 画像を並べて表示するかどうか。
+         * @en Whether the picture is tiled.
+         */
         PictureTiling: boolean;
-        /** 画像に合わせて大きさを変えるかどうか。 */
+        /**
+         * 画像に合わせて大きさを変えるかどうか。
+         * @en Whether its size is adjusted to fit the picture.
+         */
         AutoSize: boolean;
-        /** 背景色。 */
+        /**
+         * 背景色。
+         * @en The background color.
+         */
         BackColor: int;
-        /** 枠線の種類。 */
+        /**
+         * 枠線の種類。
+         * @en The kind of border.
+         */
         BorderStyle: fmBorderStyle;
-        /** 操作できるかどうか。 */
+        /**
+         * 操作できるかどうか。
+         * @en Whether it can be operated.
+         */
         Enabled: boolean;
     }
 
     /**
      * フレーム。
+     * @en A frame.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/frame-control
      */
     interface Frame extends Control {
-        /** 見出しの文字列。 */
+        /**
+         * 見出しの文字列。
+         * @en The text of the heading.
+         */
         Caption: string;
-        /** フレーム上のコントロール。 */
+        /**
+         * フレーム上のコントロール。
+         * @en The controls in the frame.
+         */
         readonly Controls: Controls;
-        /** フォーカスを持つコントロール。 */
+        /**
+         * フォーカスを持つコントロール。
+         * @en The control that has the focus.
+         */
         readonly ActiveControl: Control;
-        /** 操作できるかどうか。 */
+        /**
+         * 操作できるかどうか。
+         * @en Whether it can be operated.
+         */
         Enabled: boolean;
-        /** 背景色。 */
+        /**
+         * 背景色。
+         * @en The background color.
+         */
         BackColor: int;
-        /** 文字色。 */
+        /**
+         * 文字色。
+         * @en The text color.
+         */
         ForeColor: int;
-        /** スクロール バーの表示。 */
+        /**
+         * スクロール バーの表示。
+         * @en Which scroll bars are shown.
+         */
         ScrollBars: fmScrollBars;
-        /** フォント。 */
+        /**
+         * フォント。
+         * @en The font.
+         */
         readonly Font: StdFont;
-        /** 表示を更新する。 */
+        /**
+         * 表示を更新する。
+         * @en Refreshes the display.
+         */
         Repaint(): void;
     }
 
     /**
      * マルチページのページ。
+     * @en A page of a multi-page.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/page-object
      */
     interface Page {
-        /** タブに表示する文字列。 */
+        /**
+         * タブに表示する文字列。
+         * @en The text shown on the tab.
+         */
         Caption: string;
-        /** 名前。 */
+        /**
+         * 名前。
+         * @en The name.
+         */
         Name: string;
-        /** ページ上のコントロール。 */
+        /**
+         * ページ上のコントロール。
+         * @en The controls on the page.
+         */
         readonly Controls: Controls;
-        /** 番号（0 始まり）。 */
+        /**
+         * 番号（0 始まり）。
+         * @en The number (0-based).
+         */
         Index: int;
-        /** 表示するかどうか。 */
+        /**
+         * 表示するかどうか。
+         * @en Whether it is shown.
+         */
         Visible: boolean;
-        /** 操作できるかどうか。 */
+        /**
+         * 操作できるかどうか。
+         * @en Whether it can be operated.
+         */
         Enabled: boolean;
-        /** 任意の文字列を保持する。 */
+        /**
+         * 任意の文字列を保持する。
+         * @en Holds any string.
+         */
         Tag: string;
-        /** マウスを重ねたときに表示するヒント。 */
+        /**
+         * マウスを重ねたときに表示するヒント。
+         * @en The tip shown when the mouse hovers over it.
+         */
         ControlTipText: string;
     }
 
     /**
      * マルチページのページの集まり。
+     * @en The pages of a multi-page.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/pages-collection-microsoft-forms
      */
     interface Pages {
-        /** 名前または番号（0 始まり）でページを返す（既定メンバー）。 */
+        /**
+         * 名前または番号（0 始まり）でページを返す（既定メンバー）。
+         * @en Returns a page by name or number (0-based) (default member).
+         */
         (index: any): Page;
-        /** 名前または番号（0 始まり）でページを返す。 */
+        /**
+         * 名前または番号（0 始まり）でページを返す。
+         * @en Returns a page by name or number (0-based).
+         */
         Item(index: any): Page;
-        /** ページの数。 */
+        /**
+         * ページの数。
+         * @en The number of pages.
+         */
         readonly Count: int;
-        /** ページを追加する。 */
+        /**
+         * ページを追加する。
+         * @en Adds a page.
+         */
         Add(name?: any, caption?: any, index?: any): Page;
-        /** ページを削除する。 */
+        /**
+         * ページを削除する。
+         * @en Removes a page.
+         */
         Remove(index: any): void;
-        /** ページをすべて削除する。 */
+        /**
+         * ページをすべて削除する。
+         * @en Removes every page.
+         */
         Clear(): void;
     }
 
     /**
      * マルチページ。
+     * @en A multi-page.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/multipage-control
      */
     interface MultiPage extends Control {
-        /** ページ。 */
+        /**
+         * ページ。
+         * @en The pages.
+         */
         readonly Pages: Pages;
-        /** 選択されているページの番号（0 始まり）。 */
+        /**
+         * 選択されているページの番号（0 始まり）。
+         * @en The number of the selected page (0-based).
+         */
         Value: int;
-        /** 選択されているページ。 */
+        /**
+         * 選択されているページ。
+         * @en The selected page.
+         */
         readonly SelectedItem: Page;
-        /** タブの位置。 */
+        /**
+         * タブの位置。
+         * @en The position of the tabs.
+         */
         TabOrientation: fmTabOrientation;
-        /** タブの表示方法。 */
+        /**
+         * タブの表示方法。
+         * @en How the tabs are shown.
+         */
         Style: fmTabStyle;
-        /** 複数行にタブを並べるかどうか。 */
+        /**
+         * 複数行にタブを並べるかどうか。
+         * @en Whether tabs are arranged in several rows.
+         */
         MultiRow: boolean;
-        /** 操作できるかどうか。 */
+        /**
+         * 操作できるかどうか。
+         * @en Whether it can be operated.
+         */
         Enabled: boolean;
-        /** フォント。 */
+        /**
+         * フォント。
+         * @en The font.
+         */
         readonly Font: StdFont;
     }
 
     /**
      * タブ ストリップのタブ。
+     * @en A tab of a tab strip.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/tab-object
      */
     interface Tab {
-        /** 表示する文字列。 */
+        /**
+         * 表示する文字列。
+         * @en The text shown.
+         */
         Caption: string;
-        /** 名前。 */
+        /**
+         * 名前。
+         * @en The name.
+         */
         Name: string;
-        /** 番号（0 始まり）。 */
+        /**
+         * 番号（0 始まり）。
+         * @en The number (0-based).
+         */
         Index: int;
-        /** 表示するかどうか。 */
+        /**
+         * 表示するかどうか。
+         * @en Whether it is shown.
+         */
         Visible: boolean;
-        /** 操作できるかどうか。 */
+        /**
+         * 操作できるかどうか。
+         * @en Whether it can be operated.
+         */
         Enabled: boolean;
-        /** 任意の文字列を保持する。 */
+        /**
+         * 任意の文字列を保持する。
+         * @en Holds any string.
+         */
         Tag: string;
-        /** マウスを重ねたときに表示するヒント。 */
+        /**
+         * マウスを重ねたときに表示するヒント。
+         * @en The tip shown when the mouse hovers over it.
+         */
         ControlTipText: string;
     }
 
     /**
      * タブ ストリップのタブの集まり。
+     * @en The tabs of a tab strip.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/tabs-collection-microsoft-forms
      */
     interface Tabs {
-        /** 名前または番号（0 始まり）でタブを返す（既定メンバー）。 */
+        /**
+         * 名前または番号（0 始まり）でタブを返す（既定メンバー）。
+         * @en Returns a tab by name or number (0-based) (default member).
+         */
         (index: any): Tab;
-        /** 名前または番号（0 始まり）でタブを返す。 */
+        /**
+         * 名前または番号（0 始まり）でタブを返す。
+         * @en Returns a tab by name or number (0-based).
+         */
         Item(index: any): Tab;
-        /** タブの数。 */
+        /**
+         * タブの数。
+         * @en The number of tabs.
+         */
         readonly Count: int;
-        /** タブを追加する。 */
+        /**
+         * タブを追加する。
+         * @en Adds a tab.
+         */
         Add(name?: any, caption?: any, index?: any): Tab;
-        /** タブを削除する。 */
+        /**
+         * タブを削除する。
+         * @en Removes a tab.
+         */
         Remove(index: any): void;
-        /** タブをすべて削除する。 */
+        /**
+         * タブをすべて削除する。
+         * @en Removes every tab.
+         */
         Clear(): void;
     }
 
     /**
      * タブ ストリップ。
+     * @en A tab strip.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/tabstrip-control
      */
     interface TabStrip extends Control {
-        /** タブ。 */
+        /**
+         * タブ。
+         * @en The tabs.
+         */
         readonly Tabs: Tabs;
-        /** 選択されているタブの番号（0 始まり）。 */
+        /**
+         * 選択されているタブの番号（0 始まり）。
+         * @en The number of the selected tab (0-based).
+         */
         Value: int;
-        /** 選択されているタブ。 */
+        /**
+         * 選択されているタブ。
+         * @en The selected tab.
+         */
         readonly SelectedItem: Tab;
-        /** タブの位置。 */
+        /**
+         * タブの位置。
+         * @en The position of the tabs.
+         */
         TabOrientation: fmTabOrientation;
-        /** タブの表示方法。 */
+        /**
+         * タブの表示方法。
+         * @en How the tabs are shown.
+         */
         Style: fmTabStyle;
-        /** 複数行にタブを並べるかどうか。 */
+        /**
+         * 複数行にタブを並べるかどうか。
+         * @en Whether tabs are arranged in several rows.
+         */
         MultiRow: boolean;
-        /** 操作できるかどうか。 */
+        /**
+         * 操作できるかどうか。
+         * @en Whether it can be operated.
+         */
         Enabled: boolean;
-        /** フォント。 */
+        /**
+         * フォント。
+         * @en The font.
+         */
         readonly Font: StdFont;
     }
 
     /**
      * コントロールの立体表示の種類を表す。
+     * @en The kind of 3-D appearance of a control.
      * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/specialeffect-property
      */
     enum fmSpecialEffect {
@@ -754,26 +1559,38 @@ declare namespace MSForms {
         fmSpecialEffectBump = 6
     }
 
-    /** 文字の配置。 */
+    /**
+     * 文字の配置。
+     * @en The text alignment.
+     */
     enum fmTextAlign {
         fmTextAlignLeft = 1,
         fmTextAlignCenter = 2,
         fmTextAlignRight = 3
     }
 
-    /** 背景の表示方法。 */
+    /**
+     * 背景の表示方法。
+     * @en How the background is shown.
+     */
     enum fmBackStyle {
         fmBackStyleTransparent = 0,
         fmBackStyleOpaque = 1
     }
 
-    /** 枠線の種類。 */
+    /**
+     * 枠線の種類。
+     * @en The kind of border.
+     */
     enum fmBorderStyle {
         fmBorderStyleNone = 0,
         fmBorderStyleSingle = 1
     }
 
-    /** スクロール バーの表示。 */
+    /**
+     * スクロール バーの表示。
+     * @en Which scroll bars are shown.
+     */
     enum fmScrollBars {
         fmScrollBarsNone = 0,
         fmScrollBarsHorizontal = 1,
@@ -781,47 +1598,68 @@ declare namespace MSForms {
         fmScrollBarsBoth = 3
     }
 
-    /** ComboBox の種類。 */
+    /**
+     * ComboBox の種類。
+     * @en The kind of ComboBox.
+     */
     enum fmStyle {
         fmStyleDropDownCombo = 0,
         fmStyleDropDownList = 2
     }
 
-    /** 入力に合わせた項目の選び方。 */
+    /**
+     * 入力に合わせた項目の選び方。
+     * @en How items are selected as you type.
+     */
     enum fmMatchEntry {
         fmMatchEntryFirstLetter = 0,
         fmMatchEntryComplete = 1,
         fmMatchEntryNone = 2
     }
 
-    /** ListBox の複数選択。 */
+    /**
+     * ListBox の複数選択。
+     * @en Multiple selection of a ListBox.
+     */
     enum fmMultiSelect {
         fmMultiSelectSingle = 0,
         fmMultiSelectMulti = 1,
         fmMultiSelectExtended = 2
     }
 
-    /** ListBox の項目の表示方法。 */
+    /**
+     * ListBox の項目の表示方法。
+     * @en How the items of a ListBox are shown.
+     */
     enum fmListStyle {
         fmListStylePlain = 0,
         fmListStyleOption = 1
     }
 
-    /** 向き。 */
+    /**
+     * 向き。
+     * @en The orientation.
+     */
     enum fmOrientation {
         fmOrientationAuto = -1,
         fmOrientationVertical = 0,
         fmOrientationHorizontal = 1
     }
 
-    /** 画像の大きさの合わせ方。 */
+    /**
+     * 画像の大きさの合わせ方。
+     * @en How a picture is sized.
+     */
     enum fmPictureSizeMode {
         fmPictureSizeModeClip = 0,
         fmPictureSizeModeStretch = 1,
         fmPictureSizeModeZoom = 3
     }
 
-    /** 画像の配置。 */
+    /**
+     * 画像の配置。
+     * @en The alignment of a picture.
+     */
     enum fmPictureAlignment {
         fmPictureAlignmentTopLeft = 0,
         fmPictureAlignmentTopRight = 1,
@@ -830,7 +1668,10 @@ declare namespace MSForms {
         fmPictureAlignmentBottomRight = 4
     }
 
-    /** タブの位置。 */
+    /**
+     * タブの位置。
+     * @en The position of the tabs.
+     */
     enum fmTabOrientation {
         fmTabOrientationTop = 0,
         fmTabOrientationBottom = 1,
@@ -838,14 +1679,20 @@ declare namespace MSForms {
         fmTabOrientationRight = 3
     }
 
-    /** タブの表示方法。 */
+    /**
+     * タブの表示方法。
+     * @en How the tabs are shown.
+     */
     enum fmTabStyle {
         fmTabStyleTabs = 0,
         fmTabStyleButtons = 1,
         fmTabStyleNone = 2
     }
 
-    /** IME の入力モード。 */
+    /**
+     * IME の入力モード。
+     * @en The IME input mode.
+     */
     enum fmIMEMode {
         fmIMEModeNoControl = 0,
         fmIMEModeOn = 1,
@@ -862,7 +1709,10 @@ declare namespace MSForms {
         fmIMEModeHanzi = 12
     }
 
-    /** ドラッグ アンド ドロップの効果。 */
+    /**
+     * ドラッグ アンド ドロップの効果。
+     * @en The effect of a drag and drop.
+     */
     enum fmDropEffect {
         fmDropEffectNone = 0,
         fmDropEffectCopy = 1,
@@ -870,14 +1720,20 @@ declare namespace MSForms {
         fmDropEffectCopyOrMove = 3
     }
 
-    /** ドラッグの状態。 */
+    /**
+     * ドラッグの状態。
+     * @en The state of a drag.
+     */
     enum fmDragState {
         fmDragStateEnter = 0,
         fmDragStateLeave = 1,
         fmDragStateOver = 2
     }
 
-    /** ドロップ・貼り付けの操作。 */
+    /**
+     * ドロップ・貼り付けの操作。
+     * @en The action of a drop or paste.
+     */
     enum fmAction {
         fmActionCut = 0,
         fmActionCopy = 1,
@@ -885,7 +1741,10 @@ declare namespace MSForms {
         fmActionDragDrop = 3
     }
 
-    /** スクロールの操作。 */
+    /**
+     * スクロールの操作。
+     * @en The scroll action.
+     */
     enum fmScrollAction {
         fmScrollActionNoChange = 0,
         fmScrollActionLineUp = 1,

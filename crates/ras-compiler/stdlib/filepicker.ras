@@ -8,7 +8,10 @@
 //
 // 部品の配置は ras-form の `picker.rs`（書き込み）と js/forms.js の `pickerParts`（デバッグ実行）と同じにする。
 
-/** 複数のパスを欄に並べるときの区切り。 */
+/**
+ * 複数のパスを欄に並べるときの区切り。
+ * @en The separator used when several paths are listed in the field.
+ */
 const RAS_FP_SEPARATOR = "; ";
 
 /**
@@ -18,6 +21,12 @@ const RAS_FP_SEPARATOR = "; ";
  * ダイアログの設定（`dialogType`・`title`・`filters` など）は `Application.FileDialog` と同じ意味で、
  * デザインで指定した値から始まる。欄には直接入力・貼り付けもできる（エクスプローラーの「パスのコピー」で
  * 付く `"` は読むときに外す）。
+ * @en A file or folder selection field. A form's `FilePicker` control (`this.fpInput`) is an object of this
+ * class, operated by reading and writing its properties like any other control.
+ *
+ * The dialog settings (`dialogType`, `title`, `filters` and so on) mean the same as in `Application.FileDialog`
+ * and start from the values set in the design. Paths can also be typed or pasted into the field (the `"` added
+ * by Explorer's "Copy as path" is removed when reading).
  */
 export class FilePicker {
     private box: MSForms.TextBox = null;
@@ -29,24 +38,47 @@ export class FilePicker {
     private h: double = 0.0;
     private bw: double = 24.0;
 
-    /** ダイアログの種類（`msoFileDialogOpen` 1・`SaveAs` 2・`FilePicker` 3・`FolderPicker` 4）。既定は 3。 */
+    /**
+     * ダイアログの種類（`msoFileDialogOpen` 1・`SaveAs` 2・`FilePicker` 3・`FolderPicker` 4）。既定は 3。
+     * @en The kind of dialog (`msoFileDialogOpen` 1, `SaveAs` 2, `FilePicker` 3, `FolderPicker` 4). Default 3.
+     */
     dialogType: int = 3;
-    /** ダイアログのタイトル（`""` は既定のタイトル）。 */
+    /**
+     * ダイアログのタイトル（`""` は既定のタイトル）。
+     * @en The title of the dialog (`""` for the default title).
+     */
     title: string = "";
-    /** ダイアログの決定ボタンの文字（`""` は既定）。 */
+    /**
+     * ダイアログの決定ボタンの文字（`""` は既定）。
+     * @en The text of the dialog's OK button (`""` for the default).
+     */
     buttonName: string = "";
-    /** 複数のファイルを選べるか（`dialogType` 1・3 のとき）。 */
+    /**
+     * 複数のファイルを選べるか（`dialogType` 1・3 のとき）。
+     * @en Whether several files can be selected (when `dialogType` is 1 or 3).
+     */
     allowMultiSelect: boolean = false;
-    /** 欄が空のときにダイアログが最初に開く場所（ファイル名・フォルダー）。 */
+    /**
+     * 欄が空のときにダイアログが最初に開く場所（ファイル名・フォルダー）。
+     * @en Where the dialog first opens when the field is empty (a file name or folder).
+     */
     initialFileName: string = "";
-    /** ダイアログの表示形式（`msoFileDialogView…`。0 は既定のまま）。 */
+    /**
+     * ダイアログの表示形式（`msoFileDialogView…`。0 は既定のまま）。
+     * @en The view of the dialog (`msoFileDialogView…`; 0 keeps the default).
+     */
     initialView: int = 0;
-    /** 最初に選ばれているファイルの種類（1 から）。 */
+    /**
+     * 最初に選ばれているファイルの種類（1 から）。
+     * @en The file type selected first (from 1).
+     */
     filterIndex: int = 1;
 
     /**
      * フォームの部品 `<name>_Text`・`<name>_Button` につなぐ。コンパイラがフォームの `Initialize` で呼ぶので、
      * 自分で呼ぶ必要はない。
+     * @en Attaches the picker to the form's parts `<name>_Text` and `<name>_Button`. The compiler calls it in the form's `Initialize`, so
+     * you do not need to call it yourself.
      */
     RAS_Attach(form: any, name: string): void {
         const controls: any = form.controls;
@@ -78,12 +110,18 @@ export class FilePicker {
         this.w = this.button.left + this.button.width - this.box.left;
     }
 
-    /** ボタンが押されたとき。コンパイラが生成するイベント プロシージャから呼ばれる。 */
+    /**
+     * ボタンが押されたとき。コンパイラが生成するイベント プロシージャから呼ばれる。
+     * @en When the button is clicked. Called from the event procedures the compiler generates.
+     */
     RAS_Click(): void {
         this.browse();
     }
 
-    /** 欄からフォーカスが離れたとき（貼り付けたパスの `"` を外す）。コンパイラが生成するイベント プロシージャから呼ばれる。 */
+    /**
+     * 欄からフォーカスが離れたとき（貼り付けたパスの `"` を外す）。コンパイラが生成するイベント プロシージャから呼ばれる。
+     * @en When the focus leaves the field (removes the `"` around a pasted path). Called from the event procedures the compiler generates.
+     */
     RAS_Exit(): void {
         const shown = this.paths.join(RAS_FP_SEPARATOR);
         if (shown != this.box.text) this.box.text = shown;
@@ -92,6 +130,8 @@ export class FilePicker {
     /**
      * ダイアログを表示し、選んだパスを欄に入れて返す。キャンセルしたときは欄を変えず、空の配列を返す。
      * 欄にパスがあれば、ダイアログはその場所から開く。
+     * @en Shows the dialog, puts the selected paths into the field and returns them. When canceled, the field is unchanged and an empty array is returned.
+     * When the field has a path, the dialog opens at that location.
      */
     browse(): string[] {
         const chosen: string[] = [];
@@ -125,18 +165,27 @@ export class FilePicker {
         return chosen;
     }
 
-    /** ファイルの種類を足す（`addFilter("Excel ブック", "*.xlsx; *.xlsm")`）。`dialogType` 1・3 で使う。 */
+    /**
+     * ファイルの種類を足す（`addFilter("Excel ブック", "*.xlsx; *.xlsm")`）。`dialogType` 1・3 で使う。
+     * @en Adds a file type (`addFilter("Excel workbooks", "*.xlsx; *.xlsm")`). Used with `dialogType` 1 and 3.
+     */
     addFilter(description: string, extensions: string): void {
         this.filterList.push(description);
         this.filterList.push(extensions);
     }
 
-    /** ファイルの種類をすべて外す（ダイアログの既定に戻す）。 */
+    /**
+     * ファイルの種類をすべて外す（ダイアログの既定に戻す）。
+     * @en Removes every file type (back to the dialog's default).
+     */
     clearFilters(): void {
         this.filterList = [];
     }
 
-    /** 欄の文字列（パス。複数なら `; ` 区切り）。 */
+    /**
+     * 欄の文字列（パス。複数なら `; ` 区切り）。
+     * @en The text of the field (the path; separated by `; ` when there are several).
+     */
     get text(): string {
         return this.box.text;
     }
@@ -144,7 +193,10 @@ export class FilePicker {
         this.box.text = v;
     }
 
-    /** 欄のパスの配列（`;` か改行で区切り、前後の空白と `"` を外したもの。空欄なら空の配列）。 */
+    /**
+     * 欄のパスの配列（`;` か改行で区切り、前後の空白と `"` を外したもの。空欄なら空の配列）。
+     * @en The paths in the field as an array (split at `;` or line breaks, with surrounding whitespace and `"` removed; an empty array when the field is empty).
+     */
     get paths(): string[] {
         const out: string[] = [];
         const text = this.box.text.replaceAll("\r\n", ";").replaceAll("\n", ";").replaceAll("\r", ";");
@@ -158,7 +210,10 @@ export class FilePicker {
         return out;
     }
 
-    /** 欄の最初のパス（無ければ `""`）。代入すると欄をそのパスにする。 */
+    /**
+     * 欄の最初のパス（無ければ `""`）。代入すると欄をそのパスにする。
+     * @en The first path in the field (`""` if none). Assigning to it sets the field to that path.
+     */
     get path(): string {
         const all = this.paths;
         if (all.length == 0) return "";
@@ -168,7 +223,10 @@ export class FilePicker {
         this.box.text = v;
     }
 
-    /** ボタンの文字（既定は `...`）。 */
+    /**
+     * ボタンの文字（既定は `...`）。
+     * @en The text of the button (default `...`).
+     */
     get buttonCaption(): string {
         return this.button.caption;
     }
@@ -176,7 +234,10 @@ export class FilePicker {
         this.button.caption = v;
     }
 
-    /** ボタンの幅（ポイント）。 */
+    /**
+     * ボタンの幅（ポイント）。
+     * @en The width of the button (points).
+     */
     get buttonWidth(): double {
         return this.bw;
     }
@@ -185,7 +246,10 @@ export class FilePicker {
         this.layout();
     }
 
-    /** 表示するか。 */
+    /**
+     * 表示するか。
+     * @en Whether it is shown.
+     */
     get visible(): boolean {
         return this.box.visible;
     }
@@ -194,7 +258,10 @@ export class FilePicker {
         this.button.visible = v;
     }
 
-    /** 操作できるか。 */
+    /**
+     * 操作できるか。
+     * @en Whether it can be operated.
+     */
     get enabled(): boolean {
         return this.box.enabled;
     }
@@ -203,7 +270,10 @@ export class FilePicker {
         this.button.enabled = v;
     }
 
-    /** 欄を直接編集できないようにするか（ボタンでは選べる）。 */
+    /**
+     * 欄を直接編集できないようにするか（ボタンでは選べる）。
+     * @en Whether direct editing of the field is prevented (the button can still be used to select).
+     */
     get locked(): boolean {
         return this.box.locked;
     }
@@ -211,7 +281,10 @@ export class FilePicker {
         this.box.locked = v;
     }
 
-    /** 左端の位置（ポイント）。 */
+    /**
+     * 左端の位置（ポイント）。
+     * @en Position of the left edge (points).
+     */
     get left(): double {
         return this.x;
     }
@@ -220,7 +293,10 @@ export class FilePicker {
         this.layout();
     }
 
-    /** 上端の位置（ポイント）。 */
+    /**
+     * 上端の位置（ポイント）。
+     * @en Position of the top edge (points).
+     */
     get top(): double {
         return this.y;
     }
@@ -229,7 +305,10 @@ export class FilePicker {
         this.layout();
     }
 
-    /** 幅（ポイント。ボタンを含む）。 */
+    /**
+     * 幅（ポイント。ボタンを含む）。
+     * @en Width (points, including the button).
+     */
     get width(): double {
         return this.w;
     }
@@ -238,7 +317,10 @@ export class FilePicker {
         this.layout();
     }
 
-    /** 高さ（ポイント）。 */
+    /**
+     * 高さ（ポイント）。
+     * @en Height (points).
+     */
     get height(): double {
         return this.h;
     }
@@ -247,7 +329,10 @@ export class FilePicker {
         this.layout();
     }
 
-    /** 任意の文字列（欄の `Tag`）。 */
+    /**
+     * 任意の文字列（欄の `Tag`）。
+     * @en Any string (the field's `Tag`).
+     */
     get tag(): string {
         return this.box.tag;
     }
@@ -255,7 +340,10 @@ export class FilePicker {
         this.box.tag = v;
     }
 
-    /** マウスを重ねたときに表示するヒント。 */
+    /**
+     * マウスを重ねたときに表示するヒント。
+     * @en The tip shown when the mouse hovers over it.
+     */
     get controlTipText(): string {
         return this.box.controlTipText;
     }
@@ -264,12 +352,18 @@ export class FilePicker {
         this.button.controlTipText = v;
     }
 
-    /** 欄にフォーカスを移す。 */
+    /**
+     * 欄にフォーカスを移す。
+     * @en Moves the focus to the field.
+     */
     setFocus(): void {
         this.box.setFocus();
     }
 
-    /** 欄とボタンを並べ直す。 */
+    /**
+     * 欄とボタンを並べ直す。
+     * @en Lays out the field and the button again.
+     */
     private layout(): void {
         if (this.box == null) return;
         let bw = this.bw;
@@ -287,7 +381,10 @@ export class FilePicker {
     }
 }
 
-/** `Tag` に書いた値を戻す（`%25`・`%7C`・`%3D`・`%3B`・`%2C` を `%`・`|`・`=`・`;`・`,` に）。 */
+/**
+ * `Tag` に書いた値を戻す（`%25`・`%7C`・`%3D`・`%3B`・`%2C` を `%`・`|`・`=`・`;`・`,` に）。
+ * @en Decodes a value written in `Tag` (`%25`, `%7C`, `%3D`, `%3B`, `%2C` to `%`, `|`, `=`, `;`, `,`).
+ */
 function unescape(text: string): string {
     return text
         .replaceAll("%7C", "|")

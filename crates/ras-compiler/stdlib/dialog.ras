@@ -22,23 +22,47 @@ import { ValidationSchema, string as zstring } from "validation";
 import { ProgressBar } from "progressbar";
 import { FilePicker } from "filepicker";
 
-/** タイトルを省略したときのタイトル（`msgBox` と同じ）。 */
+/**
+ * タイトルを省略したときのタイトル（`msgBox` と同じ）。
+ * @en The title used when the title is omitted (as in `msgBox`).
+ */
 const RAS_DLG_TITLE = "Microsoft Excel";
-/** 外側の余白（ポイント）。 */
+/**
+ * 外側の余白（ポイント）。
+ * @en Outer margin (points).
+ */
 const RAS_DLG_PAD = 12.0;
-/** 項目の間隔。 */
+/**
+ * 項目の間隔。
+ * @en Spacing between items.
+ */
 const RAS_DLG_GAP = 8.0;
-/** ラベルの 1 行の高さ。 */
+/**
+ * ラベルの 1 行の高さ。
+ * @en Height of one line of a label.
+ */
 const RAS_DLG_LINE = 12.0;
-/** 1 行の入力欄の高さ。 */
+/**
+ * 1 行の入力欄の高さ。
+ * @en Height of a one-line input field.
+ */
 const RAS_DLG_ROW = 18.0;
-/** ボタンの高さ・最小の幅。 */
+/**
+ * ボタンの高さ・最小の幅。
+ * @en Height and minimum width of a button.
+ */
 const RAS_DLG_BUTTON_HEIGHT = 24.0;
 const RAS_DLG_BUTTON_WIDTH = 72.0;
 
-/** ダイアログのウィンドウから呼ばれるもの（`RAS_Dialog` のコードが使う）。 */
+/**
+ * ダイアログのウィンドウから呼ばれるもの（`RAS_Dialog` のコードが使う）。
+ * @en What the dialog's window calls (used by the code of `RAS_Dialog`).
+ */
 export interface RAS_DialogHost {
-    /** タイトル バーの × が押されたとき。 */
+    /**
+     * タイトル バーの × が押されたとき。
+     * @en When the × on the title bar is clicked.
+     */
     rasCloseBox(): void;
 }
 
@@ -47,24 +71,52 @@ export interface RAS_DialogHost {
  *
  * 値は `show()` の前に設定でき、`show()` の後（ダイアログが閉じた後）に読める。表示中（`onChange` の
  * ハンドラの中など）に読み書きすると、画面のコントロールを読み書きする。
+ * @en One item of a dialog. Returned by `text()`, `select()`, `checkbox()` and so on of `Dialog`.
+ *
+ * Values can be set before `show()` and read after `show()` (after the dialog has closed). Reading or writing while it is shown
+ * (in an `onChange` handler, for example) reads or writes the control on the screen.
  */
 export class DialogField {
-    /** 項目の種類（"text"・"password"・"select"・"combo"・"list"・"radio"・"checkbox"・"file"・"label"）。 */
+    /**
+     * 項目の種類（"text"・"password"・"select"・"combo"・"list"・"radio"・"checkbox"・"file"・"label"）。
+     * @en The kind of item ("text", "password", "select", "combo", "list", "radio", "checkbox", "file", "label").
+     */
     kind: string = "";
-    /** 見出し（`checkbox` ではチェック ボックスの文字）。 */
+    /**
+     * 見出し（`checkbox` ではチェック ボックスの文字）。
+     * @en The label (for `checkbox`, the text of the check box).
+     */
     label: string = "";
-    /** 選択肢（`select`・`combo`・`list`・`radio`）。 */
+    /**
+     * 選択肢（`select`・`combo`・`list`・`radio`）。
+     * @en The choices (`select`, `combo`, `list`, `radio`).
+     */
     items: string[] = [];
-    /** 複数行（`text`）・複数選択（`list`）。 */
+    /**
+     * 複数行（`text`）・複数選択（`list`）。
+     * @en Multiple lines (`text`) or multiple selection (`list`).
+     */
     multi: boolean = false;
-    /** 表示する行数（`list`、複数行の `text`）。 */
+    /**
+     * 表示する行数（`list`、複数行の `text`）。
+     * @en Number of rows shown (`list`, multi-line `text`).
+     */
     rows: int = 1;
-    /** 入力の規則（`rule()` / `required()` で付ける）。 */
+    /**
+     * 入力の規則（`rule()` / `required()` で付ける）。
+     * @en The input rules (set with `rule()` / `required()`).
+     */
     schema: ValidationSchema = null;
-    /** ファイルの選択欄の設定（`file`）。 */
+    /**
+     * ファイルの選択欄の設定（`file`）。
+     * @en The settings of the file selection field (`file`).
+     */
     dialogType: int = 3;
     title: string = "";
-    /** 入力欄にツールチップとして表示する説明。 */
+    /**
+     * 入力欄にツールチップとして表示する説明。
+     * @en A description shown as a tooltip on the input field.
+     */
     tip: string = "";
 
     private textValue: string = "";
@@ -76,20 +128,41 @@ export class DialogField {
     private filterNames: string[] = [];
     private filterExts: string[] = [];
 
-    /** 表示中のコントロール（表示していないときは null）。 */
+    /**
+     * 表示中のコントロール（表示していないときは null）。
+     * @en The control shown (null when not shown).
+     */
     control: MSForms.Control = null;
-    /** `radio` の選択肢のボタン。 */
+    /**
+     * `radio` の選択肢のボタン。
+     * @en The option buttons of a `radio`.
+     */
     private options: MSForms.OptionButton[] = [];
-    /** 複数選択の `list` の項目のチェック ボックス。 */
+    /**
+     * 複数選択の `list` の項目のチェック ボックス。
+     * @en The check boxes of the items of a multi-select `list`.
+     */
     private checks: MSForms.CheckBox[] = [];
-    /** `file` の選択欄。 */
+    /**
+     * `file` の選択欄。
+     * @en The selection field of a `file`.
+     */
     private picker: FilePicker = null;
-    /** エラーを表示するラベル（規則のある項目だけ）。 */
+    /**
+     * エラーを表示するラベル（規則のある項目だけ）。
+     * @en The label that shows errors (only for items with rules).
+     */
     private errorLabel: MSForms.Label = null;
-    /** 一度入力を確定したか（それからは変更のたびに検証する）。 */
+    /**
+     * 一度入力を確定したか（それからは変更のたびに検証する）。
+     * @en Whether the input has been committed once (from then on it is validated on every change).
+     */
     touched: boolean = false;
 
-    /** 入力した文字列。`select` / `combo` / `list` / `radio` では選んだ項目の文字列、`file` ではパス。 */
+    /**
+     * 入力した文字列。`select` / `combo` / `list` / `radio` では選んだ項目の文字列、`file` ではパス。
+     * @en The text entered. For `select` / `combo` / `list` / `radio`, the text of the selected item; for `file`, the path.
+     */
     get text(): string {
         if (this.control == null) return this.textValue;
         if (this.kind == "radio") {
@@ -116,7 +189,10 @@ export class DialogField {
         else (this.control as any).text = v;
     }
 
-    /** 選んだ項目の番号（0 から。選んでいなければ -1）。`select`・`combo`・`list`・`radio`。 */
+    /**
+     * 選んだ項目の番号（0 から。選んでいなければ -1）。`select`・`combo`・`list`・`radio`。
+     * @en The number of the selected item (from 0; -1 if none). `select`, `combo`, `list`, `radio`.
+     */
     get index(): int {
         if (this.control == null || !this.isChoice()) return this.indexValue;
         if (this.kind == "radio") {
@@ -148,12 +224,18 @@ export class DialogField {
         }
     }
 
-    /** 選択肢から選ぶ項目か。 */
+    /**
+     * 選択肢から選ぶ項目か。
+     * @en Whether the item is chosen from choices.
+     */
     private isChoice(): boolean {
         return this.kind == "select" || this.kind == "combo" || this.kind == "list" || this.kind == "radio";
     }
 
-    /** チェックされているか（`checkbox`）。 */
+    /**
+     * チェックされているか（`checkbox`）。
+     * @en Whether it is checked (`checkbox`).
+     */
     get checked(): boolean {
         if (this.control == null) return this.checkedValue;
         return (this.control as MSForms.CheckBox).value == true;
@@ -163,7 +245,10 @@ export class DialogField {
         if (this.control != null) (this.control as MSForms.CheckBox).value = v;
     }
 
-    /** 選んだ項目の文字列（複数選択の `list`。ほかの項目では `text` を 1 つ持つ配列か空の配列）。 */
+    /**
+     * 選んだ項目の文字列（複数選択の `list`。ほかの項目では `text` を 1 つ持つ配列か空の配列）。
+     * @en The texts of the selected items (multi-select `list`; for other items, an array holding `text` or an empty array).
+     */
     get selected(): string[] {
         const out: string[] = [];
         if (this.kind == "list" && this.multi) {
@@ -177,7 +262,10 @@ export class DialogField {
         return out;
     }
 
-    /** `list` の `i` 番目の項目を選んでいるか。 */
+    /**
+     * `list` の `i` 番目の項目を選んでいるか。
+     * @en Whether item `i` of the `list` is selected.
+     */
     isPicked(i: int): boolean {
         if (i < 0 || i >= this.items.length) return false;
         if (this.control == null) {
@@ -188,7 +276,10 @@ export class DialogField {
         return (this.control as MSForms.ListBox).selected(i);
     }
 
-    /** `list` の `i` 番目の項目を選ぶ（`false` で外す）。複数選択でなければ、ほかの選択は外れる。 */
+    /**
+     * `list` の `i` 番目の項目を選ぶ（`false` で外す）。複数選択でなければ、ほかの選択は外れる。
+     * @en Selects item `i` of the `list` (`false` deselects it). Without multiple selection, other selections are cleared.
+     */
     pick(i: int, on: boolean = true): DialogField {
         if (i < 0 || i >= this.items.length) return this;
         if (!this.multi) {
@@ -201,7 +292,10 @@ export class DialogField {
         return this;
     }
 
-    /** 入力できるか。 */
+    /**
+     * 入力できるか。
+     * @en Whether input is allowed.
+     */
     get enabled(): boolean {
         return this.able;
     }
@@ -219,18 +313,27 @@ export class DialogField {
         }
     }
 
-    /** 表示しているエラー（無ければ `""`）。 */
+    /**
+     * 表示しているエラー（無ければ `""`）。
+     * @en The error shown (`""` if none).
+     */
     get error(): string {
         return this.message;
     }
 
-    /** 入力の規則を付ける（`validation` の `z.string()` などで作る）。OK などのボタンで検証する。 */
+    /**
+     * 入力の規則を付ける（`validation` の `z.string()` などで作る）。OK などのボタンで検証する。
+     * @en Sets the input rules (made with `z.string()` and so on of `validation`). Validated by OK and the other buttons.
+     */
     rule(schema: ValidationSchema): DialogField {
         this.schema = schema;
         return this;
     }
 
-    /** 入力を必須にする（`checkbox` ではチェックを必須にする）。 */
+    /**
+     * 入力を必須にする（`checkbox` ではチェックを必須にする）。
+     * @en Makes the input required (for `checkbox`, the box must be checked).
+     */
     required(message: string = ""): DialogField {
         if (this.schema == null) {
             const s = zstring();
@@ -241,27 +344,39 @@ export class DialogField {
         return this;
     }
 
-    /** ファイルの種類を足す（`file`。`addFilter("Excel ブック", "*.xlsx; *.xlsm")`）。 */
+    /**
+     * ファイルの種類を足す（`file`。`addFilter("Excel ブック", "*.xlsx; *.xlsm")`）。
+     * @en Adds a file type (`file`; `addFilter("Excel workbooks", "*.xlsx; *.xlsm")`).
+     */
     addFilter(description: string, extensions: string): DialogField {
         this.filterNames.push(description);
         this.filterExts.push(extensions);
         return this;
     }
 
-    /** 入力欄の説明（ツールチップ）。 */
+    /**
+     * 入力欄の説明（ツールチップ）。
+     * @en A description of the input field (tooltip).
+     */
     hint(text: string): DialogField {
         this.tip = text;
         return this;
     }
 
-    /** 検証する文字列（`checkbox` はチェックされていれば `"true"`）。 */
+    /**
+     * 検証する文字列（`checkbox` はチェックされていれば `"true"`）。
+     * @en The text validated (`"true"` for a checked `checkbox`).
+     */
     RAS_Value(): string {
         if (this.kind == "checkbox") return this.checked ? "true" : "";
         if (this.kind == "list" && this.multi) return this.selected.join(";");
         return this.text;
     }
 
-    /** 規則で検証してエラーを表示する。正しければ true。 */
+    /**
+     * 規則で検証してエラーを表示する。正しければ true。
+     * @en Validates by the rules and shows the error. True if valid.
+     */
     RAS_Validate(): boolean {
         if (this.schema == null) return true;
         let msg = "";
@@ -270,7 +385,10 @@ export class DialogField {
         return msg == "";
     }
 
-    /** エラーを表示する（`""` で消す）。 */
+    /**
+     * エラーを表示する（`""` で消す）。
+     * @en Shows an error (`""` clears it).
+     */
     RAS_ShowError(msg: string): void {
         this.message = msg;
         if (this.errorLabel == null) return;
@@ -278,7 +396,10 @@ export class DialogField {
         this.errorLabel.visible = msg != "";
     }
 
-    /** 入力欄にフォーカスを移す。 */
+    /**
+     * 入力欄にフォーカスを移す。
+     * @en Moves the focus to the input field.
+     */
     RAS_Focus(): void {
         if (this.control == null) return;
         try {
@@ -296,7 +417,10 @@ export class DialogField {
         }
     }
 
-    /** フォームにコントロールを作って置き、その下端を返す。 */
+    /**
+     * フォームにコントロールを作って置き、その下端を返す。
+     * @en Creates and places the controls on the form and returns their bottom edge.
+     */
     RAS_Build(form: RAS_Dialog, n: int, x: double, top: double, width: double): double {
         const controls: MSForms.Controls = form.controls;
         const name = `f${n}`;
@@ -437,12 +561,18 @@ export class DialogField {
         return y;
     }
 
-    /** ファイルの選択欄のボタンが押されたとき。 */
+    /**
+     * ファイルの選択欄のボタンが押されたとき。
+     * @en When the button of the file selection field is clicked.
+     */
     RAS_Browse(): void {
         if (this.picker != null) this.picker.RAS_Click();
     }
 
-    /** 表示を終える: 値をコントロールから取っておき、コントロールを離す。 */
+    /**
+     * 表示を終える: 値をコントロールから取っておき、コントロールを離す。
+     * @en Ends the display: keeps the values from the controls and lets go of the controls.
+     */
     RAS_Detach(): void {
         if (this.control == null) return;
         if (this.kind == "list" && this.multi) {
@@ -466,7 +596,10 @@ export class DialogField {
         this.checkedValue = c;
     }
 
-    /** 選択肢を置き換える（`select`・`combo`・`list`・`radio` で、表示する前に）。 */
+    /**
+     * 選択肢を置き換える（`select`・`combo`・`list`・`radio` で、表示する前に）。
+     * @en Replaces the choices (for `select`, `combo`, `list`, `radio`, before showing).
+     */
     RAS_Init(kind: string, label: string, items: string[]): void {
         this.kind = kind;
         this.label = label;
@@ -486,23 +619,58 @@ export class DialogField {
  * if (d.show() != 0) return;             // OK 以外（キャンセル・×）
  * exportTo(file.text, kind.index, head.checked);
  * ```
+ * @en A dialog built in code. Items are stacked from the top in the order the methods that add them (`text`, `select`, `checkbox` and so on) are called,
+ * with the buttons right-aligned below. `show()` shows it modally and returns the number of the button pressed.
+ *
+ * ```typescript
+ * const d = new Dialog("Export", "Choose the output settings");
+ * const kind = d.select("Format", ["CSV", "TSV"]);
+ * const file = d.file("Destination", dialogType: 2).required("Choose a destination");
+ * const head = d.checkbox("Write headings", true);
+ * if (d.show() != 0) return;             // not OK (Cancel, ×)
+ * exportTo(file.text, kind.index, head.checked);
+ * ```
  */
 export class Dialog implements RAS_DialogHost {
-    /** タイトル バーの文字列。 */
+    /**
+     * タイトル バーの文字列。
+     * @en The text of the title bar.
+     */
     title: string = "";
-    /** 項目の上に表示する説明（`""` なら表示しない）。 */
+    /**
+     * 項目の上に表示する説明（`""` なら表示しない）。
+     * @en A description shown above the items (not shown when `""`).
+     */
     message: string = "";
-    /** 内側の幅（ポイント）。 */
+    /**
+     * 内側の幅（ポイント）。
+     * @en The inner width (points).
+     */
     width: double = 300.0;
-    /** Enter で押すボタンの番号（-1 なら無し）。 */
+    /**
+     * Enter で押すボタンの番号（-1 なら無し）。
+     * @en The number of the button pressed by Enter (-1 for none).
+     */
     defaultButton: int = 0;
-    /** Esc で押すボタンの番号（-1 なら無し。× と同じく -1 を返す）。このボタンは入力を検証しない。 */
+    /**
+     * Esc で押すボタンの番号（-1 なら無し。× と同じく -1 を返す）。このボタンは入力を検証しない。
+     * @en The number of the button pressed by Esc (-1 for none; like ×, it returns -1). This button does not validate the input.
+     */
     cancelButton: int = 1;
-    /** 項目。 */
+    /**
+     * 項目。
+     * @en The items.
+     */
     fields: DialogField[] = [];
-    /** ボタンの文字列。 */
-    captions: string[] = ["OK", "キャンセル"];
-    /** 最後に押されたボタン（`show()` の戻り値）。 */
+    /**
+     * ボタンの文字列。
+     * @en The texts of the buttons.
+     */
+    captions: string[] = ["OK", __l("キャンセル", "Cancel")];
+    /**
+     * 最後に押されたボタン（`show()` の戻り値）。
+     * @en The button pressed last (the return value of `show()`).
+     */
     result: int = -1;
 
     private form: RAS_Dialog = null;
@@ -516,7 +684,10 @@ export class Dialog implements RAS_DialogHost {
         this.message = message;
     }
 
-    /** 1 行の入力欄（`multiline` なら複数行で、`rows` 行の高さ）。 */
+    /**
+     * 1 行の入力欄（`multiline` なら複数行で、`rows` 行の高さ）。
+     * @en A one-line input field (with `multiline`, several lines, `rows` lines high).
+     */
     text(label: string, value: string = "", multiline: boolean = false, rows: int = 4): DialogField {
         const f = this.add("text", label, []);
         f.text = value;
@@ -525,28 +696,40 @@ export class Dialog implements RAS_DialogHost {
         return f;
     }
 
-    /** パスワードの入力欄（`*` で表示する）。 */
+    /**
+     * パスワードの入力欄（`*` で表示する）。
+     * @en A password field (shown as `*`).
+     */
     password(label: string, value: string = ""): DialogField {
         const f = this.add("password", label, []);
         f.text = value;
         return f;
     }
 
-    /** 選択肢から 1 つを選ぶドロップダウン（入力はできない）。`index` は最初に選んでおく番号。 */
+    /**
+     * 選択肢から 1 つを選ぶドロップダウン（入力はできない）。`index` は最初に選んでおく番号。
+     * @en A drop-down to choose one of the choices (no typing). `index` is the number selected at first.
+     */
     select(label: string, items: string[], index: int = 0): DialogField {
         const f = this.add("select", label, items);
         f.index = index;
         return f;
     }
 
-    /** 選択肢から選ぶか、入力するコンボ ボックス。 */
+    /**
+     * 選択肢から選ぶか、入力するコンボ ボックス。
+     * @en A combo box to choose from the choices or type.
+     */
     combo(label: string, items: string[], value: string = ""): DialogField {
         const f = this.add("combo", label, items);
         f.text = value;
         return f;
     }
 
-    /** リスト ボックス（`multi` なら複数選択で、項目ごとのチェック ボックスで表示する）。`rows` は見える行数。 */
+    /**
+     * リスト ボックス（`multi` なら複数選択で、項目ごとのチェック ボックスで表示する）。`rows` は見える行数。
+     * @en A list box (with `multi`, multiple selection shown with a check box per item). `rows` is the number of visible rows.
+     */
     list(label: string, items: string[], multi: boolean = false, rows: int = 5): DialogField {
         const f = this.add("list", label, items);
         f.multi = multi;
@@ -555,14 +738,20 @@ export class Dialog implements RAS_DialogHost {
         return f;
     }
 
-    /** オプション ボタン（ラジオ ボタン）で 1 つを選ぶ。 */
+    /**
+     * オプション ボタン（ラジオ ボタン）で 1 つを選ぶ。
+     * @en Choose one with option buttons (radio buttons).
+     */
     radio(label: string, items: string[], index: int = 0): DialogField {
         const f = this.add("radio", label, items);
         f.index = index;
         return f;
     }
 
-    /** チェック ボックス。 */
+    /**
+     * チェック ボックス。
+     * @en A check box.
+     */
     checkbox(caption: string, checked: boolean = false): DialogField {
         const f = this.add("checkbox", caption, []);
         f.checked = checked;
@@ -572,6 +761,8 @@ export class Dialog implements RAS_DialogHost {
     /**
      * ファイル・フォルダーの選択欄（欄と「...」ボタン）。`dialogType` は `Application.FileDialog` の種類
      * （1: 開く、2: 名前を付けて保存、3: ファイルの選択（既定）、4: フォルダーの選択）。
+     * @en A file or folder selection field (a field and a "..." button). `dialogType` is the kind of `Application.FileDialog`
+     * (1: open, 2: save as, 3: file picker (default), 4: folder picker).
      */
     file(label: string, path: string = "", dialogType: int = 3, title: string = ""): DialogField {
         const f = this.add("file", label, []);
@@ -581,12 +772,18 @@ export class Dialog implements RAS_DialogHost {
         return f;
     }
 
-    /** フォルダーの選択欄（`file(label, path, 4)` と同じ）。 */
+    /**
+     * フォルダーの選択欄（`file(label, path, 4)` と同じ）。
+     * @en A folder selection field (same as `file(label, path, 4)`).
+     */
     folder(label: string, path: string = "", title: string = ""): DialogField {
         return this.file(label, path, 4, title);
     }
 
-    /** 文字列（説明など）。 */
+    /**
+     * 文字列（説明など）。
+     * @en A text (a description and so on).
+     */
     label(text: string): DialogField {
         const f = this.add("label", "", []);
         f.text = text;
@@ -596,6 +793,8 @@ export class Dialog implements RAS_DialogHost {
     /**
      * ボタンを置き換える（既定は OK・キャンセル）。`cancel` は Esc で押すボタンの番号（-1 なら無し）、
      * `enter` は Enter で押すボタンの番号。
+     * @en Replaces the buttons (default OK and Cancel). `cancel` is the number of the button pressed by Esc (-1 for none),
+     * `enter` the number of the button pressed by Enter.
      */
     buttons(captions: string[], cancel: int = -1, enter: int = 0): Dialog {
         this.captions = captions;
@@ -604,7 +803,10 @@ export class Dialog implements RAS_DialogHost {
         return this;
     }
 
-    /** 項目の値が変わるたびに呼ぶ関数（ほかの項目の `enabled` を変えるなど）。 */
+    /**
+     * 項目の値が変わるたびに呼ぶ関数（ほかの項目の `enabled` を変えるなど）。
+     * @en A function called every time the value of an item changes (to change `enabled` of other items, for example).
+     */
     onChange(handler: (f: DialogField) => void): Dialog {
         this.changed = handler;
         return this;
@@ -613,6 +815,8 @@ export class Dialog implements RAS_DialogHost {
     /**
      * キャンセル以外のボタンが押されたときに呼ぶ検査（規則の検証の後）。`false` を返すと閉じない
      * （項目の `RAS_ShowError` は使わず、`msgBox` などで知らせる）。
+     * @en A check called when a button other than cancel is pressed (after the rules are validated). Returning `false` keeps the dialog open
+     * (report the problem with `msgBox` or the like rather than the items' `RAS_ShowError`).
      */
     onSubmit(check: (d: Dialog) => boolean): Dialog {
         this.checker = check;
@@ -623,6 +827,9 @@ export class Dialog implements RAS_DialogHost {
      * モーダルに表示し、閉じるまで待って、押したボタンの番号（0 から）を返す。タイトル バーの ×
      * と Esc（キャンセルのボタン）は -1 を返す。キャンセル以外のボタンは、規則（`rule` / `required`）の
      * ある項目を検証し、エラーがあれば閉じない。
+     * @en Shows the dialog modally, waits until it closes and returns the number of the button pressed (from 0). The × on the title bar
+     * and Esc (the cancel button) return -1. Buttons other than cancel validate the items with rules (`rule` / `required`)
+     * and do not close the dialog if there are errors.
      */
     show(): int {
         this.result = -1;
@@ -638,12 +845,18 @@ export class Dialog implements RAS_DialogHost {
         return this.result;
     }
 
-    /** OK（最初のボタン）で閉じたか（`show() == 0`）。 */
+    /**
+     * OK（最初のボタン）で閉じたか（`show() == 0`）。
+     * @en Whether it was closed with OK (the first button) (`show() == 0`).
+     */
     ok(): boolean {
         return this.show() == 0;
     }
 
-    /** 表示中なら閉じる（`show()` は `result` を返す）。 */
+    /**
+     * 表示中なら閉じる（`show()` は `result` を返す）。
+     * @en Closes it if it is shown (`show()` returns `result`).
+     */
     close(result: int = -1): void {
         this.result = result;
         if (this.form != null) this.form.hide();
@@ -653,7 +866,10 @@ export class Dialog implements RAS_DialogHost {
         this.close(-1);
     }
 
-    /** ボタンが押されたとき。 */
+    /**
+     * ボタンが押されたとき。
+     * @en When a button is pressed.
+     */
     RAS_Press(i: int): void {
         if (this.busy) return;
         if (i == this.cancelButton) {
@@ -677,7 +893,10 @@ export class Dialog implements RAS_DialogHost {
         this.close(i);
     }
 
-    /** 項目の値が変わったとき。 */
+    /**
+     * 項目の値が変わったとき。
+     * @en When the value of an item changes.
+     */
     RAS_Changed(fld: DialogField): void {
         if (this.busy || this.form == null) return;
         this.busy = true;
@@ -689,7 +908,10 @@ export class Dialog implements RAS_DialogHost {
         }
     }
 
-    /** 項目を足す。 */
+    /**
+     * 項目を足す。
+     * @en Adds an item.
+     */
     private add(kind: string, label: string, items: string[]): DialogField {
         const f = new DialogField();
         f.RAS_Init(kind, label, items);
@@ -697,7 +919,10 @@ export class Dialog implements RAS_DialogHost {
         return f;
     }
 
-    /** コントロールを並べ、イベントをつなぐ。 */
+    /**
+     * コントロールを並べ、イベントをつなぐ。
+     * @en Lays out the controls and wires their events.
+     */
     private build(): void {
         const form = this.form;
         const w = this.width;
@@ -746,7 +971,10 @@ export class Dialog implements RAS_DialogHost {
         if (this.fields.length > 0) this.fields[0].RAS_Focus();
     }
 
-    /** 項目のコントロールの変更を受け取る。 */
+    /**
+     * 項目のコントロールの変更を受け取る。
+     * @en Receives the changes of an item's controls.
+     */
     private wire(fld: DialogField): void {
         const c = fld.control;
         if (c == null) return;
@@ -777,7 +1005,10 @@ export class Dialog implements RAS_DialogHost {
         }
     }
 
-    /** 表示を終える: 値を取っておき、イベントを外し、フォームを閉じる。 */
+    /**
+     * 表示を終える: 値を取っておき、イベントを外し、フォームを閉じる。
+     * @en Ends the display: keeps the values, removes the events and closes the form.
+     */
     private finish(): void {
         for (const l of this.listeners) l.off();
         this.listeners = [];
@@ -802,6 +1033,16 @@ export class Dialog implements RAS_DialogHost {
  *     default: return;                  // キャンセル・×（-1）
  * }
  * ```
+ * @en Shows a dialog with buttons and returns the number of the button pressed (from 0). × and Esc give -1.
+ * `cancel` is the number of the button pressed by Esc (-1: Esc does nothing), `enter` the number of the button pressed by Enter.
+ *
+ * ```typescript
+ * switch (choose("Save the changes?", ["Save", "Save as", "Cancel"], cancel: 2)) {
+ *     case 0: save(); break;
+ *     case 1: saveAs(); break;
+ *     default: return;                  // Cancel, × (-1)
+ * }
+ * ```
  */
 export function choose(message: string, buttons: string[], title: string = "", cancel: int = -1, enter: int = 0): int {
     const d = new Dialog(title, message);
@@ -822,6 +1063,18 @@ export function choose(message: string, buttons: string[], title: string = "", c
  * }
  * p.close();
  * ```
+ * @en A progress bar shown modelessly. It is shown as soon as it is created; advance `value` while the work goes on.
+ * When the "Cancel" button (`cancelable`) or × is clicked, `cancelled` becomes `true`. Close it with `close()`.
+ *
+ * ```typescript
+ * const p = new Progress("Totaling", max: last);
+ * for (let r = 1; r <= last; r++) {
+ *     if (p.cancelled) break;
+ *     p.value = r;
+ *     p.message = `${r} / ${last} rows`;
+ * }
+ * p.close();
+ * ```
  */
 export class Progress implements RAS_DialogHost {
     private form: RAS_Dialog = null;
@@ -831,7 +1084,10 @@ export class Progress implements RAS_DialogHost {
     private listener: RAS_Listener = null;
     private stopped: boolean = false;
     private last: double = -1.0;
-    /** 閉じたときの値（閉じた後の `value`）。 */
+    /**
+     * 閉じたときの値（閉じた後の `value`）。
+     * @en The value when it was closed (`value` after closing).
+     */
     private kept: double = 0.0;
 
     constructor(caption: string = "", max: double = 100.0, title: string = "", cancelable: boolean = true, width: double = 300.0) {
@@ -873,7 +1129,7 @@ export class Progress implements RAS_DialogHost {
         if (cancelable) {
             const b = controls.add("Forms.CommandButton.1", "btnCancel", true) as MSForms.CommandButton;
             RAS_Place(b, x + width - RAS_DLG_BUTTON_WIDTH, y, RAS_DLG_BUTTON_WIDTH, RAS_DLG_BUTTON_HEIGHT);
-            b.caption = "中止";
+            b.caption = __l("中止", "Cancel");
             b.cancel = true;
             this.stop = b;
             this.listener = b.on("Click", () => this.rasCloseBox());
@@ -886,7 +1142,10 @@ export class Progress implements RAS_DialogHost {
         this.refresh(true);
     }
 
-    /** 現在の値（`min` から `max` まで）。 */
+    /**
+     * 現在の値（`min` から `max` まで）。
+     * @en The current value (from `min` to `max`).
+     */
     get value(): double {
         return this.bar == null ? this.kept : this.bar.value;
     }
@@ -896,7 +1155,10 @@ export class Progress implements RAS_DialogHost {
         this.refresh(v >= this.bar.max);
     }
 
-    /** 最小値（既定は 0）。 */
+    /**
+     * 最小値（既定は 0）。
+     * @en The minimum value (default 0).
+     */
     get min(): double {
         return this.bar == null ? 0.0 : this.bar.min;
     }
@@ -904,7 +1166,10 @@ export class Progress implements RAS_DialogHost {
         if (this.bar != null) this.bar.min = v;
     }
 
-    /** 最大値（既定は 100）。 */
+    /**
+     * 最大値（既定は 100）。
+     * @en The maximum value (default 100).
+     */
     get max(): double {
         return this.bar == null ? 0.0 : this.bar.max;
     }
@@ -912,7 +1177,10 @@ export class Progress implements RAS_DialogHost {
         if (this.bar != null) this.bar.max = v;
     }
 
-    /** バーの上に表示する文字列。 */
+    /**
+     * バーの上に表示する文字列。
+     * @en The text shown above the bar.
+     */
     get caption(): string {
         return this.bar == null ? "" : this.bar.caption;
     }
@@ -922,7 +1190,10 @@ export class Progress implements RAS_DialogHost {
         this.refresh(false);
     }
 
-    /** バーの下に表示する文字列（処理中の項目など）。 */
+    /**
+     * バーの下に表示する文字列（処理中の項目など）。
+     * @en The text shown below the bar (the item being processed and so on).
+     */
     get message(): string {
         return this.note == null ? "" : this.note.caption;
     }
@@ -932,23 +1203,35 @@ export class Progress implements RAS_DialogHost {
         this.refresh(false);
     }
 
-    /** 中止のボタンか × が押されたか。 */
+    /**
+     * 中止のボタンか × が押されたか。
+     * @en Whether the cancel button or × was clicked.
+     */
     get cancelled(): boolean {
         this.refresh(false);
         return this.stopped;
     }
 
-    /** 値を `by` だけ進める。 */
+    /**
+     * 値を `by` だけ進める。
+     * @en Advances the value by `by`.
+     */
     step(by: double = 1.0): void {
         this.value = this.value + by;
     }
 
-    /** バーの部品（色などを変える）。 */
+    /**
+     * バーの部品（色などを変える）。
+     * @en The bar part (to change its colors and so on).
+     */
     get progressBar(): ProgressBar {
         return this.bar;
     }
 
-    /** 閉じる（何度呼んでもよい）。 */
+    /**
+     * 閉じる（何度呼んでもよい）。
+     * @en Closes it (calling this more than once is fine).
+     */
     close(): void {
         if (this.listener != null) this.listener.off();
         this.listener = null;
@@ -967,12 +1250,15 @@ export class Progress implements RAS_DialogHost {
     rasCloseBox(): void {
         this.stopped = true;
         if (this.stop != null) {
-            this.stop.caption = "中止中…";
+            this.stop.caption = __l("中止中…", "Canceling…");
             this.stop.enabled = false;
         }
     }
 
-    /** 画面を描き直し、ボタンの操作を受け取る（0.1 秒に 1 回まで。`now` ならすぐ）。 */
+    /**
+     * 画面を描き直し、ボタンの操作を受け取る（0.1 秒に 1 回まで。`now` ならすぐ）。
+     * @en Redraws the screen and receives button clicks (at most once every 0.1 seconds; at once when `now`).
+     */
     private refresh(now: boolean): void {
         if (this.form == null) return;
         const t = timer();
@@ -983,7 +1269,10 @@ export class Progress implements RAS_DialogHost {
     }
 }
 
-/** コントロールを置く（幅と高さは 1 ピクセル以上）。 */
+/**
+ * コントロールを置く（幅と高さは 1 ピクセル以上）。
+ * @en Places a control (width and height at least 1 pixel).
+ */
 function RAS_Place(c: any, left: double, top: double, width: double, height: double): void {
     c.left = left as float;
     c.top = top as float;
@@ -991,13 +1280,19 @@ function RAS_Place(c: any, left: double, top: double, width: double, height: dou
     c.height = Math.max(height, 0.75) as float;
 }
 
-/** フォームの内側の大きさを合わせる。 */
+/**
+ * フォームの内側の大きさを合わせる。
+ * @en Fits the inner size of the form.
+ */
 function RAS_Size(form: RAS_Dialog, width: double, height: double): void {
     form.width = (form.width + width - form.insideWidth) as float;
     form.height = (form.height + height - form.insideHeight) as float;
 }
 
-/** 文字列の幅の目安（MS UI Gothic 9pt。全角は 9pt、半角は 5pt）。 */
+/**
+ * 文字列の幅の目安（MS UI Gothic 9pt。全角は 9pt、半角は 5pt）。
+ * @en An estimate of the width of the text (MS UI Gothic 9pt: 9pt for full-width, 5pt for half-width).
+ */
 function RAS_TextWidth(s: string): double {
     let w = 0.0;
     for (let i = 0; i < s.length; i++) {
@@ -1006,7 +1301,10 @@ function RAS_TextWidth(s: string): double {
     return w;
 }
 
-/** 幅 `width` で折り返したときの文字列の高さの目安。 */
+/**
+ * 幅 `width` で折り返したときの文字列の高さの目安。
+ * @en An estimate of the height of the text wrapped at width `width`.
+ */
 function RAS_TextHeight(s: string, width: double): double {
     let lines = 0;
     for (const line of s.split("\n")) {

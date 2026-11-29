@@ -10,71 +10,83 @@
 declare namespace Office {
     /**
      * ファイルやフォルダーを選択する標準ダイアログを表す。`Application.FileDialog` で取得する。
+     * @en A standard dialog for selecting files or folders. Get it with `Application.FileDialog`.
      * @see https://learn.microsoft.com/office/vba/api/office.filedialog
      */
     interface FileDialog {
         /**
          * ダイアログを表示する。操作ボタンが押されたら -1、キャンセルされたら 0 を返す。
+         * @en Shows the dialog. Returns -1 when the action button is clicked and 0 when canceled.
          * @see https://learn.microsoft.com/office/vba/api/office.filedialog.show
          */
         Show(): int;
 
         /**
          * [開く] / [名前を付けて保存] ダイアログで、選択されたファイルに対する操作を実行する。
+         * @en In an Open / Save As dialog, performs the action on the selected files.
          * @see https://learn.microsoft.com/office/vba/api/office.filedialog.execute
          */
         Execute(): void;
 
         /**
          * ユーザーが選択したパスのコレクション。
+         * @en The collection of paths the user selected.
          * @see https://learn.microsoft.com/office/vba/api/office.filedialog.selecteditems
          */
         readonly SelectedItems: FileDialogSelectedItems;
 
         /**
          * ファイルの種類のフィルターのコレクション。
+         * @en The collection of file type filters.
          * @see https://learn.microsoft.com/office/vba/api/office.filedialog.filters
          */
         readonly Filters: FileDialogFilters;
 
         /**
          * 最初に選択しておくフィルターの番号（1 始まり）。
+         * @en The number of the filter selected at first (1-based).
          * @see https://learn.microsoft.com/office/vba/api/office.filedialog.filterindex
          */
         FilterIndex: int;
 
         /**
          * ダイアログのタイトル。
+         * @en The title of the dialog.
          * @see https://learn.microsoft.com/office/vba/api/office.filedialog.title
          */
         Title: string;
 
         /**
          * 操作ボタンに表示する文字列。
+         * @en The text shown on the action button.
          * @see https://learn.microsoft.com/office/vba/api/office.filedialog.buttonname
          */
         ButtonName: string;
 
         /**
          * 複数のファイルを選択できるようにするかどうか。
+         * @en Whether several files can be selected.
          * @see https://learn.microsoft.com/office/vba/api/office.filedialog.allowmultiselect
          */
         AllowMultiSelect: boolean;
 
         /**
          * 最初に表示するフォルダーまたはファイル名。
+         * @en The folder or file name shown at first.
          * @see https://learn.microsoft.com/office/vba/api/office.filedialog.initialfilename
          */
         InitialFileName: string;
 
         /**
          * ファイル一覧の最初の表示方法。
+         * @en The initial view of the file list.
          * @see https://learn.microsoft.com/office/vba/api/office.filedialog.initialview
          */
         InitialView: MsoFileDialogView;
 
         /**
          * ダイアログの種類。
+         * @en The kind of dialog.
          * @see https://learn.microsoft.com/office/vba/api/office.filedialog.dialogtype
          */
         readonly DialogType: MsoFileDialogType;
@@ -87,23 +99,27 @@ declare namespace Office {
 
     /**
      * FileDialog で選択されたパスのコレクション。
+     * @en The collection of paths selected in a FileDialog.
      * @see https://learn.microsoft.com/office/vba/api/office.filedialogselecteditems
      */
     interface FileDialogSelectedItems {
         /**
          * インデックス（1 始まり）で選択されたパスを返す（既定メンバー）。
+         * @en Returns a selected path by index (1-based) (default member).
          * @see https://learn.microsoft.com/office/vba/api/office.filedialogselecteditems.item
          */
         (index: int): string;
 
         /**
          * インデックス（1 始まり）で選択されたパスを返す。
+         * @en Returns a selected path by index (1-based).
          * @see https://learn.microsoft.com/office/vba/api/office.filedialogselecteditems.item
          */
         Item(index: int): string;
 
         /**
          * 選択されたパスの数。
+         * @en The number of selected paths.
          * @see https://learn.microsoft.com/office/vba/api/office.filedialogselecteditems.count
          */
         readonly Count: int;
@@ -115,41 +131,48 @@ declare namespace Office {
 
     /**
      * FileDialog のファイルの種類フィルターのコレクション。
+     * @en The collection of file type filters of a FileDialog.
      * @see https://learn.microsoft.com/office/vba/api/office.filedialogfilters
      */
     interface FileDialogFilters {
         /**
          * インデックス（1 始まり）でフィルターを返す（既定メンバー）。
+         * @en Returns a filter by index (1-based) (default member).
          * @see https://learn.microsoft.com/office/vba/api/office.filedialogfilters.item
          */
         (index: int): FileDialogFilter;
 
         /**
          * インデックス（1 始まり）でフィルターを返す。
+         * @en Returns a filter by index (1-based).
          * @see https://learn.microsoft.com/office/vba/api/office.filedialogfilters.item
          */
         Item(index: int): FileDialogFilter;
 
         /**
          * フィルターの数。
+         * @en The number of filters.
          * @see https://learn.microsoft.com/office/vba/api/office.filedialogfilters.count
          */
         readonly Count: int;
 
         /**
          * フィルターを追加する。拡張子は "*.xlsx; *.xlsm" の形式で指定する。
+         * @en Adds a filter. Give the extensions in the form "*.xlsx; *.xlsm".
          * @see https://learn.microsoft.com/office/vba/api/office.filedialogfilters.add
          */
         Add(description: string, extensions: string, position?: any): FileDialogFilter;
 
         /**
          * すべてのフィルターを削除する。
+         * @en Deletes every filter.
          * @see https://learn.microsoft.com/office/vba/api/office.filedialogfilters.clear
          */
         Clear(): void;
 
         /**
          * フィルターを 1 つ削除する。
+         * @en Deletes one filter.
          * @see https://learn.microsoft.com/office/vba/api/office.filedialogfilters.delete
          */
         Delete(filter?: any): void;
@@ -161,17 +184,20 @@ declare namespace Office {
 
     /**
      * FileDialog のファイルの種類フィルター 1 つを表す。
+     * @en One file type filter of a FileDialog.
      * @see https://learn.microsoft.com/office/vba/api/office.filedialogfilter
      */
     interface FileDialogFilter {
         /**
          * フィルターの説明文。
+         * @en The description of the filter.
          * @see https://learn.microsoft.com/office/vba/api/office.filedialogfilter.description
          */
         readonly Description: string;
 
         /**
          * 対象の拡張子（"*.xlsx; *.xlsm" の形式）。
+         * @en The extensions it covers (in the form "*.xlsx; *.xlsm").
          * @see https://learn.microsoft.com/office/vba/api/office.filedialogfilter.extensions
          */
         readonly Extensions: string;
@@ -183,41 +209,48 @@ declare namespace Office {
 
     /**
      * リボン UI を表す。リボン XML の onLoad コールバックで受け取り、表示の更新に使う。
+     * @en The ribbon UI. Received in the onLoad callback of the ribbon XML and used to refresh the display.
      * @see https://learn.microsoft.com/office/vba/api/office.iribbonui
      */
     interface IRibbonUI {
         /**
          * カスタム リボン全体のコールバックを再評価させる。
+         * @en Makes every callback of the custom ribbon be evaluated again.
          * @see https://learn.microsoft.com/office/vba/api/office.iribbonui.invalidate
          */
         Invalidate(): void;
 
         /**
          * 指定した ID のコントロールだけを再評価させる。
+         * @en Makes only the control with the given ID be evaluated again.
          * @see https://learn.microsoft.com/office/vba/api/office.iribbonui.invalidatecontrol
          */
         InvalidateControl(controlId: string): void;
 
         /**
          * 指定した ID の組み込みコントロールを再評価させる。
+         * @en Makes the built-in control with the given ID be evaluated again.
          * @see https://learn.microsoft.com/office/vba/api/office.iribbonui.invalidatecontrolmso
          */
         InvalidateControlMso(controlId: string): void;
 
         /**
          * 指定した ID のカスタム タブをアクティブにする。
+         * @en Activates the custom tab with the given ID.
          * @see https://learn.microsoft.com/office/vba/api/office.iribbonui.activatetab
          */
         ActivateTab(controlId: string): void;
 
         /**
          * 指定した ID の組み込みタブをアクティブにする。
+         * @en Activates the built-in tab with the given ID.
          * @see https://learn.microsoft.com/office/vba/api/office.iribbonui.activatetabmso
          */
         ActivateTabMso(controlId: string): void;
 
         /**
          * 名前空間付きの ID で指定したカスタム タブをアクティブにする。
+         * @en Activates the custom tab given by a namespace-qualified ID.
          * @see https://learn.microsoft.com/office/vba/api/office.iribbonui.activatetabq
          */
         ActivateTabQ(controlId: string, namespace: string): void;
@@ -225,23 +258,27 @@ declare namespace Office {
 
     /**
      * リボンのコールバックに渡される、操作されたコントロールを表す。
+     * @en The control that was operated, passed to ribbon callbacks.
      * @see https://learn.microsoft.com/office/vba/api/office.iribboncontrol
      */
     interface IRibbonControl {
         /**
          * リボン XML で指定したコントロールの ID。
+         * @en The ID of the control given in the ribbon XML.
          * @see https://learn.microsoft.com/office/vba/api/office.iribboncontrol.id
          */
         readonly Id: string;
 
         /**
          * リボン XML で指定した tag 属性の値。
+         * @en The value of the tag attribute given in the ribbon XML.
          * @see https://learn.microsoft.com/office/vba/api/office.iribboncontrol.tag
          */
         readonly Tag: string;
 
         /**
          * コントロールがあるウィンドウを表すオブジェクト。
+         * @en An object representing the window that has the control.
          * @see https://learn.microsoft.com/office/vba/api/office.iribboncontrol.context
          */
         readonly Context: object;
@@ -253,6 +290,7 @@ declare namespace Office {
 
     /**
      * FileDialog の種類を指定する。
+     * @en Specifies the kind of FileDialog.
      * @see https://learn.microsoft.com/office/vba/api/office.msofiledialogtype
      */
     enum MsoFileDialogType {
@@ -264,6 +302,7 @@ declare namespace Office {
 
     /**
      * FileDialog のファイル一覧の表示方法を指定する。
+     * @en Specifies the view of a FileDialog's file list.
      * @see https://learn.microsoft.com/office/vba/api/office.msofiledialogview
      */
     enum MsoFileDialogView {
@@ -280,6 +319,7 @@ declare namespace Office {
 
     /**
      * 真 / 偽に加えて「混在」などを表せる 3 状態の値。
+     * @en A three-state value that can express "mixed" and so on besides true / false.
      * @see https://learn.microsoft.com/office/vba/api/office.msotristate
      */
     enum MsoTriState {
@@ -292,6 +332,7 @@ declare namespace Office {
 
     /**
      * プログラムからファイルを開くときのマクロ セキュリティを指定する。
+     * @en Specifies the macro security used when opening files from a program.
      * @see https://learn.microsoft.com/office/vba/api/office.msoautomationsecurity
      */
     enum MsoAutomationSecurity {
@@ -302,6 +343,7 @@ declare namespace Office {
 
     /**
      * 図形の塗りつぶしの種類を表す。
+     * @en The kind of fill of a shape.
      * @see https://learn.microsoft.com/office/vba/api/office.msofilltype
      */
     enum MsoFillType {
@@ -316,6 +358,7 @@ declare namespace Office {
 
     /**
      * 図形の種類を表す。
+     * @en The kind of shape.
      * @see https://learn.microsoft.com/office/vba/api/office.msoshapetype
      */
     enum MsoShapeType {
@@ -355,6 +398,7 @@ declare namespace Office {
 
     /**
      * オートシェイプの形を指定する（よく使うもののみ）。
+     * @en Specifies the shape of an AutoShape (common ones only).
      * @see https://learn.microsoft.com/office/vba/api/office.msoautoshapetype
      */
     enum MsoAutoShapeType {
@@ -396,6 +440,7 @@ declare namespace Office {
 
     /**
      * 図形内の文字列の向きを指定する。
+     * @en Specifies the orientation of text in a shape.
      * @see https://learn.microsoft.com/office/vba/api/office.msotextorientation
      */
     enum MsoTextOrientation {
@@ -410,6 +455,7 @@ declare namespace Office {
 
     /**
      * 図形の重なり順の移動方法を指定する。
+     * @en Specifies how to move a shape in the z-order.
      * @see https://learn.microsoft.com/office/vba/api/office.msozordercmd
      */
     enum MsoZOrderCmd {
