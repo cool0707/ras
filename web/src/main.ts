@@ -715,7 +715,9 @@ function runCompile() {
     const w = document.createElement("span");
     w.className = warnings ? "w" : "";
     w.textContent = `警告 ${warnings}`;
-    status.append(`コンパイル ${ms.toFixed(0)} ms · `, e, " · ", w);
+    // The errors first: when the bar is short of room, the time is what is cut (the whole in the title).
+    status.append(e, " · ", w, ` · コンパイル ${ms.toFixed(0)} ms`);
+    status.title = status.textContent ?? "";
     const count = $("problem-count");
     count.textContent = compiled.diagnostics.length ? String(compiled.diagnostics.length) : "";
     count.className = `count${errors ? " e" : ""}`;
@@ -1957,6 +1959,9 @@ function projectOpened() {
     showTab("vba");
 }
 
+/** The value of the sample list's item that reads a book in instead of opening a sample. */
+const BOOK_FILE = "\0book-file";
+
 async function main() {
     void isolate();
     setUpSplitter();
@@ -1975,12 +1980,24 @@ async function main() {
         o.value = s.id;
         sample.append(o);
     }
+    // Reading a book in is rare: the last item of the list, under a line, opening the file picker.
+    const line = el("option", undefined, "──────────");
+    line.disabled = true;
+    const read = el("option", undefined, "ブック（.xlsx / .xlsm）を読み込む…");
+    read.value = BOOK_FILE;
+    read.title = ".xlsx / .xlsm を読み込んで、プログラムが動くブックにする";
+    sample.append(line, read);
     workbook = newWorkbook();
     if (!(await fromHash()) && !restore()) loadSample(samples[0].id);
     if (!files.some((f) => f.path === active)) active = files[0].path;
     sample.value = sampleId;
     sample.onchange = () => {
         if (!sample.value) return;
+        if (sample.value === BOOK_FILE) {
+            sample.value = sampleId;
+            $<HTMLInputElement>("book-file").click();
+            return;
+        }
         if (!confirm("サンプルを開くと、いまのファイルは置き換わります。開きますか？")) {
             sample.value = sampleId;
             return;

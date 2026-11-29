@@ -25,16 +25,16 @@
     <button id="stop" hidden title="実行を止める">■ 停止</button>
   </div>
   <div class="group">
-    <label class="button" title=".xlsx / .xlsm を読み込んで、プログラムが動くブックにする">ブックを読み込む<input id="book-file" type="file" accept=".xlsx,.xlsm" hidden></label>
-    <button id="book-download" title="ブックタブで表示しているブック（実行後のものがあればそれ）に VBA を書き込み、マクロ有効ブック（.xlsm）として保存する">.xlsm でダウンロード</button>
-  </div>
-  <div class="group">
     <button id="format" title="このファイルを整形する（Shift+Alt+F）">整形</button>
     <button id="share" title="このプロジェクトを開く URL をコピーする">共有</button>
   </div>
-  <span class="spacer"></span>
+  <button id="book-download" class="download" title="ブックタブで表示しているブック（実行後のものがあればそれ）に VBA を書き込み、マクロ有効ブック（.xlsm）として保存する"><i class="ras-icon" data-icon="download-gift" aria-hidden="true"></i>.xlsm でダウンロード</button>
+  <input id="book-file" type="file" accept=".xlsx,.xlsm" hidden>
   <span id="status" class="status" role="status"></span>
-  <a class="link" href="../" target="_blank" rel="noopener">ドキュメント</a>
+  <nav class="links" aria-label="関連ページ">
+    <a class="link" href="../" target="_blank" rel="noopener" title="RAS のリファレンス（ガイド・ライブラリ・型定義）"><i class="codicon codicon-book" aria-hidden="true"></i>リファレンス</a>
+    <a class="link" href="https://github.com/cool0707/ras" target="_blank" rel="noopener" title="GitHub のリポジトリ"><i class="codicon codicon-github" aria-hidden="true"></i>GitHub</a>
+  </nav>
 </header>
 <div class="workbench">
 <aside id="explorer" class="explorer" aria-label="エクスプローラー">

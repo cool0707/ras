@@ -154,9 +154,21 @@ button:disabled {
 .spacer {
     flex: 1;
 }
+#sample {
+    max-width: 220px;
+}
+/* The rest of the bar's line (the spacer before the links), cut short rather than wrapping them. */
+.bar .status {
+    flex: 1 1 0;
+    text-align: right;
+}
 .status {
     color: var(--muted);
     font-size: 13px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .status .e {
     color: var(--error);
@@ -164,10 +176,30 @@ button:disabled {
 .status .w {
     color: var(--warning);
 }
+.links {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
 .link {
     color: var(--accent);
     text-decoration: none;
     font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+}
+/* The .xlsm downloaded: what a session ends with, in the green of Excel. */
+button.download {
+    background: #107c41;
+    border-color: #107c41;
+    color: #ffffff;
+    font-weight: 600;
+}
+button.download:hover {
+    border-color: var(--text);
 }
 .link:hover {
     text-decoration: underline;
@@ -877,9 +909,10 @@ body.splitting iframe {
     .bar {
         padding: 8px 16px;
     }
-    .status {
+    .bar .status {
         order: 10;
-        width: 100%;
+        flex-basis: 100%;
+        text-align: left;
     }
 }
 /* The playground's own icons (src/icons.ts): SVGs drawn like the codicons around them. */
