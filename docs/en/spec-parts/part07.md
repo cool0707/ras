@@ -267,3 +267,262 @@ function cancel() {
     this.close();                        // no value: showModal() returns the type's default ("")
 }
 
+// src/main.ras
+export function ask() {
+    const name = new frmInput("Yamada", 10).showModal();   // name: string
+    if (name == "") return;                                // cancelled or closed with the × button
+    msgBox(`Hello, ${name}`);
+}
+```
+
+* **`new FormName(arguments)`:** Creates a new instance of the form. After the module variables are initialized and the `Initialize` handler runs, the code-behind's `function constructor(...)` is called with the arguments. `constructor` is not `export`ed and is written without type parameters or a return type (`E0633`). Default argument values and named arguments work as in ordinary functions. For a form with no `constructor`, write `new FormName()` with no arguments (passing arguments is `E0402`). Each instance has its own module variables (separate from the default instance too).
+* **The form type:** The form name is both the default instance and a type name, so you can write `const f: frmInput = new frmInput("x");` and `function edit(f: frmInput)`.
+* **`showModal()`:** Shows the form modally, waits until it is closed, and returns the value passed to `this.close(value)`. When it returns, the form has been unloaded (`Terminate` occurs). If the form is closed other than through `close` (the title bar `×`, or `this.close()` with no value), it returns the default value of the return type (`""`, `0`, `false`, `null`, and so on). It can also be used on the default instance (`frmInput.showModal()`).
+* **The return type:** Determined from the types of the values of all `this.close(value)` calls in the code-behind (as with function return type inference, differing types give `E0302`; align them with `as`). If no `close` passes a value, it is `void`. Structs cannot be passed (`E0636`). The return value of `showModal()` cannot be used from within the same form's code-behind (`E0634`).
+* **`this.close(value?)`:** Can only be written inside the code-behind (`E0635`). A form shown with `showModal()` is hidden and control returns to `showModal()`; any other form (one shown with `show()`) is unloaded (the same as `unload(this)`).
+* **`unload(this)`:** Writing `unload(this)` in the code-behind of a form that uses `showModal()` / `this.close()` gives a warning (`W0631`). Referencing a module variable of an unloaded form makes VBA load the form again (`Initialize` occurs), so the return value of `showModal()` cannot be guaranteed. Close with `this.close(value)` / `this.close()`.
+* **The `×` button:** A form shown with `showModal()` is hidden, not unloaded, by the `×` button (unless the `QueryClose` handler cancels it), and control returns to `showModal()` (because referencing a member of an unloaded form makes VBA load the form again).
+* **Generated VBA:** The following is generated in the code module of a form that uses `showModal()` / `close`. `new` becomes the factory function `New_<form name>` in the generated module `RAS_Glue` (`constructor` is output as `Friend Sub RAS_Construct`).
+
+  ```vb
+  ' frmInput
+  Private RAS_Result As String
+  Private RAS_Modal As Boolean
+
+  Friend Sub RAS_Construct(ByVal name_ As String, Optional ByVal limit As Long = 20&)
+      ...
+  End Sub
+
+  Friend Function RAS_ShowModal() As String
+      RAS_Modal = True
+      Me.Show vbModal
+      RAS_Modal = False
+      RAS_ShowModal = RAS_Result
+      Unload Me
+  End Function
+
+  Friend Sub RAS_Close(ByVal ras_value As String)
+      RAS_Result = ras_value
+      If RAS_Modal Then Me.Hide Else Unload Me
+  End Sub
+
+  Private Sub UserForm_QueryClose(ByRef Cancel As Integer, ByRef CloseMode As Integer)
+      ...(the QueryClose handler)
+      If RAS_Modal And Cancel = 0 And CloseMode = vbFormControlMenu Then Cancel = 1: Me.Hide
+  End Sub
+
+  ' RAS_Glue
+  Public Function New_frmInput(ByVal name_ As String, ByVal limit As Long) As frmInput
+      Set New_frmInput = New frmInput
+      New_frmInput.RAS_Construct name_, limit
+  End Function
+
+  ' Caller
+  name_ = RAS_Glue.New_frmInput("Yamada", 10&).RAS_ShowModal()
+  ```
+
+* When `ras form pull` converts the code of a form written by RAS, it turns these back into `function constructor` and `this.close(...)`.
+* The same works in debug runs (§14.10.7).
+
+#### 14.11.10 Display scaling (DPI)
+
+When the Windows display scaling is other than 100% (125%, 150%, and so on), VBA creates the form's window from the design size, but the sizes of the title bar and border are not scaled in proportion to points. The inside of the form therefore becomes smaller (or larger) than the design, so controls at the right and bottom edges are clipped or extra margin appears. In forms written by RAS, when the form is loaded (`RAS_FormInit`, called at the start of `UserForm_Initialize`; §14.11.5), the inner size (`InsideWidth` / `InsideHeight`) is adjusted to match `form.width` / `form.height`.
+
+```vb
+Private Sub RAS_FormInit()
+    If Abs(Me.InsideWidth - 240) >= 1 Then Me.Width = Me.Width + 240 - Me.InsideWidth
+    If Abs(Me.InsideHeight - 180) >= 1 Then Me.Height = Me.Height + 180 - Me.InsideHeight
+    ...(the list items)
+End Sub
+```
+
+* The display zoom itself (text and controls growing to match the display scaling) is not changed.
+* Differences under 1 point (pixel rounding) are not corrected. At 100% display, nothing is done.
+* The value is the size rounded to 96 DPI pixels, as when writing (§14.11.1; 340pt becomes 339.75pt).
+* If the code-behind's `Initialize` handler changes `this.width` or similar, that takes priority (`RAS_FormInit` runs before the handler).
+
+#### 14.11.11 Limitations
+
+* Custom ActiveX controls cannot be generated (it is an error).
+* Editing a form's design or code in the VBE is not reflected in `forms/` automatically. The design can be imported with `ras form pull --force`. Unless it is imported, the next time `forms/` is changed and written, it is replaced with the contents of `forms/` (drift detection is not performed).
+* In the code-behind, `@on("<control name>.<event>")` can handle only events of built-in controls. To attach the same handler to multiple controls (an array of controls), use `on` (§12.2.3).
+* Importing forms during live sync (`VBComponents.Import`) cannot be tested automatically in an environment without Excel. The structure of the `.frx` is checked against files written by Excel (`crates/ras-form/tests/project.rs`).
+
+#### 14.11.12 Input validation (`validation`) (added in v0.9)
+
+Form input is validated with rules built zod-style, and errors are shown in a label under each control. As in modern web input forms, a control is validated when its input is committed (focus leaves it), and once committed it is re-validated on each subsequent edit (so the error disappears as soon as it is fixed). The library is the bundled module `validation` written in RAS (`crates/ras-compiler/stdlib/validation.ras`), output only when used.
+
+```typescript
+// forms/frmOrder.ras
+import * as z from "validation";
+
+const form = new z.FormValidator();       // placed in a module variable, so control events are connected
+
+function constructor() {
+    form.rule(this.txtName, z.string().required("Please enter a name").max(20));
+    form.rule(this.txtAge, z.int().min(0).max(150));
+    form.rule(this.txtMail, z.string().email());
+    form.rule(this.chkAgree, z.boolean().required("Agreement is required"));
+}
+
+// Change the rules depending on earlier input: rule / remove can be called again at any time
+@on("cboKind.Change")
+function kindChanged() {
+    if (this.cboKind.text == "Corporate") {
+        form.rule(this.txtCorp, z.string().required("Please enter the company name"));
+    } else {
+        form.remove(this.txtCorp);
+    }
+}
+
+@on("btnOK.Click")
+function ok() {
+    if (!form.validateAll()) return;      // validates everything, shows errors, and moves focus to the first error
+    this.close(this.txtName.text);
+}
+```
+
+* **Schemas (`ValidationSchema`):** Create one with `z.string()` / `z.int()` / `z.number()` / `z.date()` / `z.boolean()` and chain rule methods (each returns the same schema). A message passed to `int` / `number` / `date` becomes the error for input that does not match the type (`"abc"`).
+
+  | Method | Rule | Default message |
+  |---|---|---|
+  | `required(msg?)` | Not empty (blank-only counts as empty). For `boolean`, it is checked | Please enter a value / Please check the box |
+  | `optional()` | Cancels `required()` | |
+  | `min(n, msg?)` / `max(n, msg?)` | For `string`, the number of characters; for `int` / `number`, the value; for `date`, the date (serial value; `cDbl(dateSerial(…))`) is at least / at most `n` | Enter at least `n` characters… / Enter a value of at least `n`… |
+  | `length(n, msg?)` | The number of characters is exactly `n` | Enter exactly `n` characters |
+  | `positive(msg?)` / `nonnegative(msg?)` | Greater than 0 / 0 or greater | |
+  | `regex(pattern, msg?)` | Matches the regular expression (`VBScript.RegExp` syntax) | The format is not valid |
+  | `email(msg?)` | Email address format | Enter an email address |
+  | `oneOf(values, msg?)` | One of `values` (`string[]`) | Select from the list |
+  | `refine(fn, msg)` | `fn(value)` is `true`. It can also refer to the values of other controls (`this.txtA.text`) | |
+  | `noTrim()` | Validates without trimming leading and trailing whitespace (by default it is trimmed) | |
+  | `check(value)` | Validates a string and returns the error message (`""` if none) (usable outside forms too) | |
+
+  * Values are validated as the control's string. For `TextBox` / `ComboBox` / `ListBox` it is `text`; for `CheckBox` / `OptionButton` / `ToggleButton` it is `"true"` if checked (`""` for `Null`).
+  * When the field is empty, no rules other than `required()` are checked (a non-required field may stay empty). Rules are checked in the order written, and the message of the first one that fails is shown.
+
+* **`FormValidator`:**
+
+  | Member | Behavior |
+  |---|---|
+  | `rule(control, schema, errorLabel?)` | Attaches a rule to a control (replacing any existing one). For a control that has already been committed, the display is refreshed at once with the new rule |
+  | `remove(control)` | Removes the rule and clears the error being shown |
+  | `has(control)` | Whether it has a rule |
+  | `validate(control)` | Validates one control and shows the result; `true` if valid |
+  | `validateAll(focus = true)` | Validates all controls that have rules and shows the results; `true` if all are valid. If `focus`, moves focus to the control of the first error (in the order rules were attached). Hidden and disabled (`enabled == false`) controls are not validated, and their errors are cleared |
+  | `isValid()` | Returns whether everything is valid, without changing the display |
+  | `error(control)` | The error being shown (`""` if none) |
+  | `setError(control, msg)` | Shows an error directly (`""` clears it). Use it for the results of checks that rules cannot express |
+  | `reset()` | Clears all errors and returns to the uncommitted state (rules are kept) |
+  | `errorColor` | Text color of the labels it creates (default `0x0000CC`, red) |
+  | `commit(control)` / `edit(control)` / `commitActive(container)` | Called from the event procedures the compiler generates (see below) |
+
+* **The label that shows the error:** If you pass a label you prepared yourself as the third argument of `rule`, `errorLabel`, the error is shown there (`form.rule(this.txtTel, z.string().regex("^[0-9-]+$"), errorLabel: this.lblTelMessage)`; it can be written as a named argument (§3.3)). The label you pass keeps its position, color, and font as they are; only `caption` and `visible` are changed. If you call `rule` again with a different label, the error on the previous label is cleared and shown on the new one. If you call it again with the label omitted, the previous label continues to be used.
+  If `errorLabel` is omitted, `<control name>Error` (`txtNameError` for `txtName`) in the same container as the control (form, `Frame`, or `Page`) is used. A label placed in the design keeps its position, color, and font; only `caption` and `visible` are changed. If there is none, it is created the first time an error is shown, with `controls.add("Forms.Label.1", "<control name>Error")`: directly below the control (`top` = the control's bottom edge + 1pt, `left` / `width` the same as the control, height 1.5 times the font + 2pt), with a transparent background (`fmBackStyleTransparent`), the text color `errorColor`, and the same font as the control. Leave room in the design for the label that will be created. When there is no error, the label is hidden.
+* **Connection to events:** When the type of a module variable in the form's code-behind is `FormValidator`, the compiler generates the following event procedures for the form's controls (calling them after any `@on` handler). `Exit` of an `MSForms` control cannot be received with `WithEvents` (§12.2.3), so the compiler generates it. While the variable is `null`, nothing happens.
+
+  | Control | Event | What it calls |
+  |---|---|---|
+  | `TextBox` / `ComboBox` / `ListBox` / `CheckBox` / `OptionButton` / `ToggleButton` | `Exit` (input committed) | `commit`: marks it committed and validates |
+  | Same as above | `Change` | `edit`: re-validates a committed control. For `CheckBox` / `OptionButton` / `ToggleButton` / `ListBox`, a change is itself a commit |
+  | `Frame` / `MultiPage` | `Exit` | `commitActive`: commits the control inside that had focus (because MSForms does not raise `Exit` for the controls inside when focus leaves the frame) |
+
+  ```vb
+  Private form As FormValidator
+
+  Private Sub txtName_Exit(ByVal Cancel As MSForms.ReturnBoolean)
+      On Error GoTo RAS_OnError
+      If Not form Is Nothing Then form.commit Me.txtName
+      Exit Sub
+  RAS_OnError:
+      RAS_EventError "frmOrder.txtName_Exit", Err.Number, Err.Source, Err.Description
+  End Sub
+  ```
+
+* **When to attach rules:** Normally in `constructor` (or the `Initialize` handler). When rules change depending on earlier input, call `rule` / `remove` in a handler such as the control's `Change`. If you read other controls' values inside a `refine` function, validation uses their values at that moment on every commit.
+* **Generated VBA:** Outputs the standard module `RAS_Validation` (functions that create schemas such as `z.string()`) and the class modules `FormValidator`, `ValidationSchema`, `RAS_ValidationField`, and `RAS_ValidationCheck`. The `refine` function becomes an escaping arrow function (§4.3).
+* **Debug runs:** The same works in form debug runs (§14.10.7). The runtime supports `Controls.Add` (`"Forms.<type>.1"`) and `Controls.Remove` for controls added that way, and draws the added controls in the panel.
+* Placing a `FormValidator` in a variable of a module in `src/` does not connect events (in that case, call `commit` and so on yourself).
+* When the form is closed with the `×` button, `Exit` does not occur (no validation).
+
+#### 14.11.13 Progress bar (`ProgressBar`) (added in v0.9)
+
+A progress bar combining a label, a percentage, and a bar is placed in the design like a built-in control and operated through properties. MSForms has no progress bar (the Windows common control one is an ActiveX control that is not necessarily present on every PC), so RAS builds one by combining MSForms labels.
+
+```
+Upload progress                                    56%
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━──────────────────────
+```
+
+```json
+{ "id": "pb", "name": "pbUpload", "type": "ProgressBar", "caption": "Upload progress", "value": 56,
+  "left": 12, "top": 12, "width": 240, "height": 24 }
+```
+
+```typescript
+// forms/frmUpload.ras
+@on("btnStart.Click")
+function start() {
+    this.pbUpload.caption = "Uploading";
+    for (let i = 0; i < files.length; i++) {
+        upload(files[i]);
+        this.pbUpload.value = (i + 1) * 100 / files.length;
+    }
+}
+
+// Can be referenced from other modules too, like a control
+frmUpload.pbUpload.value = 0;
+```
+
+* **Design properties:** The common properties (`left` / `top` / `width` / `height` / `enabled` / `visible` / `tag` / `controlTipText`; there is no `tabIndex`) and the following. The default size is 200×24 points.
+
+  | Property | Meaning | If omitted |
+  |---|---|---|
+  | `caption` | The text shown at the upper left | `""` |
+  | `value` | The current value (between `min` and `max`) | 0 |
+  | `min` / `max` | The range of values (`max` is greater than `min`) | 0 / 100 |
+  | `showValue` | Show the percentage (`56%`) at the upper right | `true` |
+  | `barHeight` | The thickness of the bar (points) | 4.5 (6 pixels) |
+  | `barColor` | The color of the bar | The Windows accent color (see below) |
+  | `trackColor` | The color of the bar's background | `#E5E5E5` |
+  | `foreColor` / `font` | The text color and font of `caption` (`font` is also used for the percentage) | The label default |
+  | `valueColor` | The text color of the percentage | `grayText` |
+
+  The validation result code is `UFV024` (`max` is not greater than `min`, `value` is out of range, `barHeight` is 0 or less, an invalid color specification, or one of the label names below is the same as another control).
+
+* **Writing:** `ras pack` / `ras sync` write a progress bar as four labels stacked at the same position.
+
+  | Label | Position | Contents |
+  |---|---|---|
+  | `<name>_Track` | The bottom edge. Height `barHeight`, the full width | The background (`trackColor`). Its `Tag` holds settings that a label cannot express (`RAS.ProgressBar\|min=0\|max=100\|value=56\|showValue=1\|accent=1`) |
+  | `<name>_Bar` | Same as `_Track`. The width is the percentage (rounded to pixels) | The bar (`barColor`). Hidden when the value is at or below `min` |
+  | `<name>_Caption` | The top edge. The height is the total minus the bar and a 3pt gap; the width is the total minus the 36pt for the percentage | `caption` (transparent background) |
+  | `<name>_Value` | The upper right. Width 36pt | The percentage (right-aligned, transparent background; hidden if `showValue` is `false`) |
+
+  The label names are fixed as `<name>_Track` and so on, so a control with these names cannot be placed on the form (`UFV024`). `ras form pull` turns the four labels whose `_Track` `Tag` starts with `RAS.ProgressBar` back into a progress bar when importing.
+
+* **Operating it from code:** `this.<name>` in the form (`frmUpload.<name>` from other modules) is an object of the bundled class `ProgressBar` (`crates/ras-compiler/stdlib/progressbar.ras`, written in RAS).
+
+  | Member | Meaning |
+  |---|---|
+  | `value` / `min` / `max` | The value and range (`double`). Values outside the range can be set, and the bar stops at the end |
+  | `fraction` / `text` | The progress (0 to 1; read-only) and the string shown at the upper right (`"56%"`; rounded) |
+  | `caption` / `showValue` | The upper-left text, and whether the percentage is shown |
+  | `barColor` / `trackColor` / `foreColor` / `valueColor` | Colors (VBA color values, such as `rgb(0, 120, 215)`) |
+  | `barHeight` | The thickness of the bar (points) |
+  | `left` / `top` / `width` / `height` | Position and size (points). Changing them rearranges the labels |
+  | `visible` / `enabled` / `tag` / `controlTipText` | Same as a control (`tag` is the `Tag` of `_Caption`) |
+
+  There are no events (`@on("pbUpload.Click")` is an error).
+
+* **Generated VBA:** `Public pbUpload As ProgressBar` is declared in the form's code module and connected to the labels at the start of `UserForm_Initialize` (after `RAS_FormInit` and before the code-behind's handlers). A code module for this is output even for forms with no code-behind. The class module `ProgressBar` and the standard module `RAS_ProgressBar` are output only when a progress bar is placed. It can also be used from hand-written VBA, as in `frmUpload.pbUpload.Value = 56`.
+
+  ```vb
+  Public pbUpload As ProgressBar
+
+  Private Sub UserForm_Initialize()
+      RAS_FormInit '--- RAS ---
+      On Error GoTo RAS_OnError
+      Set pbUpload = New ProgressBar
+      pbUpload.RAS_Attach Me, "pbUpload"
+      …

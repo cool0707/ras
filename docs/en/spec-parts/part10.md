@@ -208,3 +208,203 @@ Extension methods (`ras_text`; usable without an import. §3.2.4) and the argume
 | `s.toValue(): any` | A value of the type that fits the content: `"TRUE"` / `"FALSE"` become a boolean, a number (including full-width digits and digit separators) becomes a `double`, a date becomes a `date`, and anything else stays the original string |
 | `s.countMatchChars(other): int` | The number of shared characters (regardless of order; a character counts as many times as it occurs in both) |
 | `s.longestCommonSubsequence(other): string` | The longest common subsequence |
+| `s.split(re)` | Splits at the places that match a regular expression (`/\s*,\s*/`) (`RAS_SplitRegExp`; always all matches, regardless of `global`) |
+| `s.trim(chars)` / `trimStart(chars)` / `trimEnd(chars)` | Removes the characters contained in `chars` from both ends / the start / the end (`RAS_TrimChars`; `"　 x 　".trim("　 ")`). With no argument, only half-width spaces, as with VBA's `Trim$` |
+
+* **Width:** Half-width characters are ASCII characters (`U+0000` to `U+007E`) and half-width katakana and punctuation (`U+FF61` to `U+FF9F`). A surrogate pair counts as 2.
+* **`toValue`:** Decided by applying `IsNumeric` / `IsDate` to `StrConv(s, vbNarrow)` (read with the regional settings of Japanese Windows). An empty string stays an empty string.
+
+#### 15.4.2 Arrays
+
+Extension methods (`ras_array`; usable without an import).
+
+* **`xs.unique(): T[]`:** A new array with duplicates removed (in order of first appearance; compared with `==`, as `includes` does).
+* **`m.flat(): T[]`:** Turns a 2-D array into a 1-D array, laid out row by row from the left (`range.toArray().flat()`).
+
+#### 15.4.3 Paths (`path`)
+
+Used with `import * as path from "path";` (`RAS_Path`). It handles path strings only and does not touch files. Both `\` and `/` are accepted as separators; when joining, `\` is used.
+
+* **`path.join(...parts)`:** Joins with a single separator between parts (empty parts are skipped; `path.join("C:\\data", "2026", "sales.xlsx")`).
+* **`path.basename(p, ext = "")` / `path.dirname(p)` / `path.extname(p)`:** The last part (with `ext` removed if it ends with it), the folder without it (`"."` if there is no separator; `C:\` for `C:\sales.xlsx`), and the extension (from the `.`; `.gitignore` gives `""`). A trailing separator is ignored.
+* **`path.root(p)`:** The root (`"C:\\"`, `"\\\\server\\share\\"`, `"\\"`; `""` for a relative path).
+* **`path.sep`:** `"\\"`.
+
+#### 15.4.4 Files and folders (`fs`)
+
+Used with `import * as fs from "fs";` (`RAS_Fs`; creates one `Scripting.FileSystemObject` and reuses it).
+
+* **`fs.exists(p)` / `fs.isFile(p)` / `fs.isDirectory(p)`:** Whether it exists / is a file / is a folder.
+* **`fs.list(dir, hidden = false): string[]`:** The paths of the folders and files directly under it (folders first).
+* **`fs.walk(dir, pattern = "*", directories = false, files = true, hidden = false): string[]`:** The paths of the files (and of folders with `directories`) whose names match `pattern`, including subfolders. `pattern` is a wildcard (a `like` pattern; case-insensitive) or a regular expression.
+* **Hidden items:** When `hidden` is `false` (the default), hidden and system files (attributes), names that start with `.`, and Office lock files (`~$`) are excluded, and the inside of hidden folders is not searched.
+* If the folder does not exist, `list` / `walk` return an empty array.
+
+**Reading and writing text files with a specified character encoding:** The `TextStream` of `Scripting.FileSystemObject` and the `Open` statement (§15.3.2) handle only ANSI (Shift_JIS on Japanese Windows) or UTF-16, so reading and writing is done with `ADODB.Stream` (§15.3).
+
+```typescript
+import * as fs from "fs";
+
+export function convert(src: string, dest: string) {
+    const text = fs.readText(src);                        // detect the encoding and read (BOM → UTF-8 → Shift_JIS)
+    fs.writeText(dest, text, "shift_jis");                // write as Shift_JIS
+    fs.writeText(dest + ".txt", text, "utf8bom");         // UTF-8 with BOM
+    fs.writeText(dest + ".log", "appended\r\n", append: true); // append to the end (no BOM is written)
+    for (const line of fs.readLines(src, "utf8")) {      // array of lines (line breaks are CR LF, LF, or CR)
+        debug.print(line);
+    }
+    debug.print(fs.detectEncoding(src));                  // "utf8bom" / "utf8" / "cp932" / "utf16le" / "utf16be"
+}
+```
+
+* **`fs.readText(p, encoding = "auto"): string`:** Reads the whole file. A leading BOM is removed, and line breaks stay as in the file. If the file does not exist, error 53.
+* **`fs.writeText(p, text, encoding = "utf8", append = false)`:** Recreates the file and writes (with `append`, appends to the end; no BOM is written when appending). Line breaks stay as in `text`. Characters that cannot be represented become `?`.
+* **`fs.readLines(p, encoding = "auto"): string[]` / `fs.writeLines(p, lines, encoding = "utf8", newline = "\r\n", append = false)`:** Read and write as an array of lines. `readLines` splits at CR LF, LF, or CR, and does not include the empty line after the last line break. `writeLines` adds `newline` after each line.
+* **`fs.detectEncoding(p): string`:** `"utf8bom"` / `"utf16le"` / `"utf16be"` if there is a BOM; otherwise `"utf8"` if the bytes are valid UTF-8 (including ASCII-only and empty files); otherwise `"cp932"`.
+* **`fs.encodingName(name): string`:** Normalizes an encoding name to the canonical name (see the table below). Other names are returned in lowercase.
+* **Encoding names** (case-insensitive; `_` and `-` are not distinguished; the names are the same as xljs's `encoding`):
+
+  | Name | Aliases | When reading | When writing |
+  |---|---|---|---|
+  | `"auto"` | `""` | Decided by the BOM and by whether the bytes are valid UTF-8; if neither applies, Shift_JIS | Same as `"utf8"` |
+  | `"utf8"` | `"utf-8"` | A BOM may or may not be present | No BOM |
+  | `"utf8bom"` | `"utf-8-bom"`, `"utf-8-sig"`, etc. | Same as `"utf8"` | With BOM |
+  | `"cp932"` | `"shift_jis"`, `"sjis"`, `"windows-31j"`, `"ms932"`, etc. | Shift_JIS (CP932, including Windows extension characters) | Same |
+  | `"eucjp"` | `"euc-jp"` | EUC-JP | Same |
+  | `"iso2022jp"` | `"iso-2022-jp"`, `"jis"` | JIS (ISO-2022-JP) | Same |
+  | `"utf16le"` | `"utf-16"`, `"unicode"` | UTF-16 LE (a BOM may or may not be present) | With BOM |
+  | `"utf16be"` | `"utf-16be"`, `"unicodeFFFE"` | UTF-16 BE (same) | With BOM |
+
+  Other names are passed as is to the `charset` of `ADODB.Stream` (`"big5"`, `"iso-8859-1"`, etc.; names found under `MIME\Database\Charset` in the Windows registry).
+* **VBA:** Emitted to `RAS_ReadText` and others in `RAS_Fs`. The file is read into a binary `ADODB.Stream`, the BOM and whether the bytes are valid UTF-8 are checked using a `Byte` array, and then it is read with a text stream whose `charset` is set. When writing, what was written to a text stream is turned into binary, and it is saved without the BOM that ADO adds (`SaveToFile` overwrites; with `append`, the new text is added after the file's existing content and then saved).
+
+#### 15.4.5 CSV (`csv`)
+
+Used with `import * as csv from "csv";` (`RAS_Csv`). Tables are passed as 2-D arrays (rows × columns; the same form as `range.toArray()` / `range.fromArray()`. §9.2.1).
+
+```typescript
+import * as csv from "csv";
+
+export function importSales(src: string) {
+    const rows = csv.read(src, cast: true);                    // detects the encoding; converts to numbers, dates, TRUE/FALSE
+    Sheet1.range("A1").fromArray(rows);
+    const data = Sheet1.range("A1").currentRegion.toArray();
+    csv.write(src + ".out.csv", data);                         // UTF-8 with BOM (no garbled text when opened in Excel)
+    csv.write(src + ".sjis.csv", data, "shift_jis");
+    const tsv = csv.stringify(data, delimiter: "\t");          // tab-separated string
+    const back = csv.parse(tsv, delimiter: "\t");              // any[][]
+    debug.print(back.rows, back.cols);
+}
+```
+
+* **`csv.parse(text, delimiter = ",", cast = false, trim = false, skipEmptyLines = true, comment = ""): any[][]`:** Turns a CSV string into a 2-D array. A value enclosed in quotes (`"`) can contain the delimiter, line breaks, and `""` (a single quote). Characters between a closing quote and the next delimiter are appended to the value as they are. Line breaks may be CR LF, LF, or CR. In rows with fewer columns than the others, the missing columns are filled with `""` (`null` with `cast`). `trim` removes whitespace around values, `skipEmptyLines` skips empty lines, and `comment` (such as `"#"`) skips lines that start with that string. A leading BOM (`U+FEFF`) is removed. The delimiter is a single character other than a quote or a line break.
+* **`cast` (`csv.castValue(s)`):** An empty value becomes `null`; `TRUE` / `FALSE` (case-insensitive) become a boolean; a number (including thousands separators such as `1,234`, and exponents) becomes an `int` (no decimal point or exponent, up to 9 digits) or a `double`; a date (`2026/4/1`, `2026-04-01`, `2026/4/1 9:30`, `2026/04/01 09:30:15`) becomes a `date`; anything else stays a string. Digit strings with a leading 0 (`007`; codes) and digit strings of 16 or more digits stay strings so that their digits do not change. Quoted values are converted too (as when opened in Excel).
+* **`csv.stringify(rows: T[][], delimiter = ",", newline = "\r\n", quoteAll = false): string`:** Turns a 2-D array into CSV. `newline` is added after each row (an empty array gives `""`). Values are written with `csv.formatValue(v, delimiter, quoteAll)`: `null` is empty, booleans are `TRUE` / `FALSE`, dates are `2026/04/01` (`2026/04/01 09:30:00` if there is a time), cell error values are `#N/A` and so on, and anything else is the same as `${v}`. Values that contain the delimiter, a quote, or a line break (all values with `quoteAll`) are enclosed in quotes, and quotes inside become `""`.
+* **`csv.read(p, encoding = "auto", …)` / `csv.write(p, rows, encoding = "utf8bom", …, append = false)`:** Reads a file and `parse`s it / `stringify`s and writes it. Encoding names are those in §15.4.4. The default for writing is UTF-8 with BOM (no garbled text when Excel opens the file by double-click); for the same Shift_JIS as Excel's "CSV (Comma delimited)", use `"shift_jis"`.
+
+#### 15.4.6 JSON (`json`)
+
+Used with `import * as json from "json";` (`RAS_Json`).
+
+```typescript
+import * as json from "json";
+
+export function loadSettings(p: string): string {
+    const v = json.read(p);                                    // detects the encoding
+    if (!json.isMap(v)) return "";
+    const settings = v as Map<string, any>;                    // an object is a Map<string, any>
+    const items = settings.get("items") as any[];              // an array is an any[] (0-based)
+    debug.print(items.length, json.get(v, "items[0].name"), json.get(v, "owner.mail") ?? "(none)");
+    settings.set("updated", now());
+    json.write(p, settings);                                   // indent 2, UTF-8 without BOM
+    return json.stringify(settings);                           // single-line JSON
+}
+```
+
+* **`json.parse(text): any`:** Values map as follows: an object → `Map<string, any>` (`Scripting.Dictionary`; keeps key order; if the same key appears twice, the later one wins), an array → `any[]` (0-based), a number → `int` (no decimal point or exponent, up to 9 digits) or `double`, a string (including escapes such as `\uXXXX`) and a boolean stay as they are, and `null` → `null` (`Empty`). A syntax error is an error with the line, column, and the character at that position (the same number as `throw new Error(…)`). A leading BOM is skipped.
+* **Getting values out:** A value is `any`, so give it a type with `as Map<string, any>` / `as any[]` before use (`instanceof` cannot narrow to `Map`, so check for an object with `json.isMap(v)` and for an array with `isArray(v)`). `json.get(v, path)` returns the value at the position where keys are joined with `.` and array elements are written as `[0]` or `.0` (`null` if anything on the way is missing; `json.get(v, "items[1].price") ?? 0`). A 2-D array (such as `range.toArray()`) is addressed with two indexes, row and column (`json.get(table, "[1][2]")`). An out-of-range index (including one that does not fit in an `int`) and arrays of 3 or more dimensions give `null`.
+* **`json.stringify(value, indent = 0): string`:** A `Map<K, V>` and a `Scripting.Dictionary` become an object (keys are converted to strings); arrays (1-D, arrays of arrays, and `Collection`) become an array; a 2-D array (`T[][]`, `range.toArray()`, the `range.value` of multiple cells, a 2-D `redim`) becomes an array of arrays of rows; strings, numbers, and booleans stay as they are; a date becomes `"2026-04-01"` (`"2026-04-01T09:30:00"` if there is a time; in local time, with no time zone offset); and `null`, `dbNull`, `Nothing`, and cell error values become `null`. Specifying a number of spaces in `indent` adds line breaks and indentation. Other objects, such as structs and class instances, are an error (naming the type). Strings escape `"`, `\`, control characters, and `U+2028`/`U+2029`, and Japanese and similar text is written as is.
+* **`json.read(p, encoding = "auto"): any` / `json.write(p, value, indent = 2, encoding = "utf8")`:** Reads a file and `parse`s it / `stringify`s and writes it (with a line break at the end).
+* **VBA:** Reading is recursive descent, and strings are extracted by jumping to the delimiter with `InStr`. Writing collects partial strings into an array (doubling it when it runs out) and `Join`s them at the end (so long JSON does not get slow from repeated `&`).
+
+#### 15.4.7 XML (`xml`)
+
+Used with `import * as xml from "xml";` (`RAS_Xml`). It does not use MSXML; RAS parses and writes the XML itself (so debug runs and tests give the same results). A document is represented as a tree of `xml.XmlNode`.
+
+```typescript
+import * as xml from "xml";
+
+export function readOrders(p: string) {
+    const root = xml.read(p);                                    // the root element; the encoding is decided by the BOM and the XML declaration
+    for (const order of root.elements("order")) {               // child elements
+        debug.print(order.attr("id"), order.childText("customer/name"), order.element("total").text);
+    }
+    debug.print(root.descendants("item").length);               // descendant elements
+
+    const doc = xml.element("orders");                           // a new document
+    const o = doc.addElement("order").setAttr("id", "A-1");
+    o.addElement("name", "apples & oranges");                    // & and the like become &amp; when written
+    o.addComment("memo");
+    xml.write(p + ".out.xml", doc);                              // <?xml version="1.0" encoding="UTF-8"?> and indent 2
+    debug.print(xml.stringify(doc, 0));                          // single line
+}
+```
+
+* **`XmlNode`:** `type` (`"element"`, `"text"`, `"cdata"`, `"comment"`); for an element, `name` (`ns:item` if there is a prefix), `attributes` (`Map<string, string>`; in the order written), `children` (a copy of the array of child nodes), and `childCount`; for text, CDATA, and comments, `value`; and `isElement`.
+  * **Attributes:** `attr(name, fallback = "")`, `hasAttr(name)`, `setAttr(name, value)` (returns this node), `removeAttr(name)`.
+  * **Text:** `text` is the descendants' text and CDATA joined together (comments are not included; for a node that is not an element, `value`). Assigning to it replaces the children with that one string. `childText(path, fallback = "")` is `element(path).text` (`fallback` if there is no such element).
+  * **Searching:** `elements(path = "*")` is an array of child elements, and `element(path)` is the first of them (`null` if none). `path` can be joined with `/` to specify grandchildren and below (`"order/item"`). `descendants(name = "*")` returns the descendant elements in document order. `"*"` matches any name, and a name without a prefix is also compared with the names with their prefixes removed (`"item"` also matches `<ns:item>`; namespace URIs are not examined).
+  * **Modifying:** `addElement(name, text = "")` (returns the added element), `addText(text)`, `addCData(text)`, `addComment(text)`, `append(node)` (these return this node), and `remove(node)` (`true` if it was removed).
+* **`xml.element(name, text = ""): XmlNode`:** Creates an element (the root of a new document, or an element to `append` later).
+* **`xml.parse(text): XmlNode`:** Parses and returns the root element. The XML declaration, `<!DOCTYPE>` (including the internal subset), processing instructions, and comments outside the root are skipped. The entity references `&lt;` `&gt;` `&amp;` `&quot;` `&apos;` and the character references `&#…;` / `&#x…;` are turned back into characters (other entity references, and character references beyond the Unicode range (`0x10FFFF`), are left as they are). Text nodes that consist only of whitespace (line breaks and indentation) are discarded. Errors such as a mismatched end tag are errors with the line and column.
+* **`xml.stringify(node, indent = 2, declaration = false, encoding = "utf8"): string`:** Writes out. `indent` is the number of indentation spaces (0 means no line breaks). Inside an element that has text or CDATA as children, no indentation is added so that the text does not change (`<name>a<b>b</b>c</name>` is one line). An element with no children is `<a/>`. `&` `<` `>` in text, and `"`, line breaks, and tabs in attribute values, are turned into references. With `declaration`, an XML declaration is added at the start (`encoding` is the name for `encoding`: `UTF-8`, `Shift_JIS`, `EUC-JP`, `ISO-2022-JP`, `UTF-16`).
+* **`xml.read(p, encoding = "auto"): XmlNode`:** With `encoding` `"auto"`, the encoding is decided in this order: the BOM, the `encoding` of the XML declaration (`Shift_JIS`, etc.), and whether the bytes are valid UTF-8.
+* **`xml.write(p, node, indent = 2, encoding = "utf8")`:** Writes with an XML declaration.
+* **VBA:** `XmlNode` is a class module (children are held in an array whose capacity doubles, and `children` returns a copy of it), and the functions are emitted to `RAS_Xml`.
+
+#### 15.4.8 Timing (`console.time` / `timeLog` / `timeEnd`)
+
+```typescript
+console.time("Totals");
+// …
+console.timeLog("Totals");     // Totals: 125.0ms (keeps timing)
+console.timeEnd("Totals");     // Totals: 310.0ms (ends)
+```
+
+* If the label is omitted, it is `"default"`. The time elapsed since `console.time` is written in the form "label: 12.3ms" to the Immediate window (`Debug.Print`; the debug console in debug runs). `timeEnd` ends that label. For a label that was not started: "Timer 'label' does not exist".
+* In VBA, the runtime's `RAS_ConsoleTime` / `RAS_ConsoleTimeLog` are used (measured with `Timer`; resolution of a few milliseconds; it works across midnight).
+
+
+---
+
+## 16. Editor support (IntelliSense) and documentation comments
+
+### 16.1 Documentation comments (JSDoc style)
+
+Documentation comments use the JSDoc style (`/** ... */`).
+
+```typescript
+/**
+ * Returns the last row of the given column.
+ *
+ * Returns `1` for an empty column.
+ * @param col Column number (1-based; matches Excel's column numbers)
+ * @returns The row number of the last row
+ * @example
+ * const last = Sheet1.lastRow(2);
+ * @see {@link firstEmptyRow}
+ */
+export function lastRow(this: Excel.Worksheet, col: int = 1): int { ... }
+```
+
+#### 16.1.1 Targets
+
+A `/** */` written immediately before a declaration is treated as that declaration's documentation. The declarations are functions, extension methods, classes, class members, interfaces, module-level `const` / `let`, external functions declared with `declare`, and declarations in type definitions (`.d.ras`).
+
+#### 16.1.2 Supported tags
+
+| Tag | Purpose |
+|---|---|
+| (body) | The summary. The first paragraph is shown as the summary in the completion list, and the full text in quick info. Markdown can be used |
+| `@param name description` | Describes an argument. Shown as the description of that argument in parameter info |
+| `@returns description` | Describes the return value |
