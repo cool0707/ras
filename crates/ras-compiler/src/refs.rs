@@ -789,28 +789,33 @@ fn renamable(prog: &Program, t: &Target) -> Result<(), String> {
     let name = t.name(prog);
     let md = &prog.modules[t.module(prog)];
     if md.kind != ModuleKind::User || md.path.starts_with("<stdlib>") {
-        return Err(format!("`{name}` は型定義（.d.ras）または同梱のライブラリで宣言されているため、名前を変更できません"));
+        return Err(ras_i18n::trf!("`{name}` は型定義（.d.ras）または同梱のライブラリで宣言されているため、名前を変更できません","`{name}` is declared in type definitions (.d.ras) or a bundled library, so it cannot be renamed"));
     }
     match t {
         Target::Fn(f) => {
             let d = &prog.fns[*f];
             match &d.kind {
-                FnKind::Main | FnKind::ModInit | FnKind::Ctor { .. } => return Err("この名前は変更できません".into()),
-                FnKind::Declare { alias: None, .. } => return Err(format!("`{name}` は DLL の関数名です。`@alias(\"{name}\")` を付けると RAS での名前を変更できます")),
+                FnKind::Main | FnKind::ModInit | FnKind::Ctor { .. } => return Err(ras_i18n::tr!("この名前は変更できません", "This name cannot be changed").into()),
+                FnKind::Declare { alias: None, .. } => return Err(ras_i18n::trf!("`{name}` は DLL の関数名です。`@alias(\"{name}\")` を付けると RAS での名前を変更できます","`{name}` is the name of a DLL function. Add `@alias(\"{name}\")` to change its name in RAS")),
                 FnKind::Method { class, .. } | FnKind::Getter { class, .. } | FnKind::Setter { class, .. } | FnKind::Abstract { class } if prog.classes[*class].kind == ClassKind::Host => {
-                    return Err(format!("`{name}` は型定義のメンバーのため、名前を変更できません"));
+                    return Err(ras_i18n::trf!("`{name}` は型定義のメンバーのため、名前を変更できません","`{name}` is a member of type definitions, so it cannot be renamed"));
                 }
                 _ => {}
             }
             if d.host_name.is_some() {
-                return Err(format!(
-                    "`{name}` は型定義のメンバーのため、名前を変更できません"
+                return Err(ras_i18n::trf!(
+                    "`{name}` は型定義のメンバーのため、名前を変更できません",
+                    "`{name}` is a member of type definitions, so it cannot be renamed"
                 ));
             }
         }
         Target::Local { func, local } => {
             if prog.fns[*func].locals[*local].kind == LocalKind::This {
-                return Err("`this` の名前は変更できません".into());
+                return Err(ras_i18n::tr!(
+                    "`this` の名前は変更できません",
+                    "`this` cannot be renamed"
+                )
+                .into());
             }
         }
         Target::Field(c, _) if prog.classes[*c].kind == ClassKind::Host => {
@@ -820,37 +825,53 @@ fn renamable(prog: &Program, t: &Target) -> Result<(), String> {
                 .filter(|f| f.class == Some(*c))
                 .map(|f| f.kind);
             return Err(if object == Some(ObjectKind::Form) {
-                format!("`{name}` はフォームのコントロールです。名前はデザイナー（forms/{}.form.json）で変更してください", md.vba_name)
+                ras_i18n::trf!("`{name}` はフォームのコントロールです。名前はデザイナー（forms/{}.form.json）で変更してください","`{name}` is a control of a form. Rename it in the designer (forms/{}.form.json)", md.vba_name)
             } else if object.is_some() {
-                format!("`{name}` はシートの上のコントロールです。名前は Excel で変更してください")
+                ras_i18n::trf!(
+                    "`{name}` はシートの上のコントロールです。名前は Excel で変更してください",
+                    "`{name}` is a control on a sheet. Rename it in Excel"
+                )
             } else {
-                format!("`{name}` は型定義のメンバーのため、名前を変更できません")
+                ras_i18n::trf!(
+                    "`{name}` は型定義のメンバーのため、名前を変更できません",
+                    "`{name}` is a member of type definitions, so it cannot be renamed"
+                )
             });
         }
         Target::Class(c) if prog.classes[*c].kind == ClassKind::Host => {
-            return Err(format!(
-                "`{name}` はフォームまたは型定義の型のため、名前を変更できません"
+            return Err(ras_i18n::trf!(
+                "`{name}` はフォームまたは型定義の型のため、名前を変更できません",
+                "`{name}` is a form or a type of type definitions, so it cannot be renamed"
             ))
         }
         Target::Global(v) if prog.vars[*v].declared || prog.vars[*v].host_name.is_some() => {
-            return Err(format!(
-                "`{name}` は型定義の名前のため、名前を変更できません"
+            return Err(ras_i18n::trf!(
+                "`{name}` は型定義の名前のため、名前を変更できません",
+                "`{name}` is a name of type definitions, so it cannot be renamed"
             ))
         }
         Target::Enum(e) | Target::EnumMember(e, _) if prog.enums[*e].host => {
-            return Err(format!(
-                "`{name}` は型定義の列挙型のため、名前を変更できません"
+            return Err(ras_i18n::trf!(
+                "`{name}` は型定義の列挙型のため、名前を変更できません",
+                "`{name}` is an enum of type definitions, so it cannot be renamed"
             ))
         }
         Target::Struct(s) | Target::StructField(s, _)
             if prog.structs[*s].kind != StructKind::Named =>
         {
-            return Err("無名の型のフィールドは名前を変更できません".into())
+            return Err(ras_i18n::tr!(
+                "無名の型のフィールドは名前を変更できません",
+                "Fields of anonymous types cannot be renamed"
+            )
+            .into())
         }
         _ => {}
     }
     if t.decl_span(prog).is_empty() {
-        return Err(format!("`{name}` は名前を変更できません"));
+        return Err(ras_i18n::trf!(
+            "`{name}` は名前を変更できません",
+            "`{name}` cannot be renamed"
+        ));
     }
     Ok(())
 }
@@ -858,7 +879,11 @@ fn renamable(prog: &Program, t: &Target) -> Result<(), String> {
 /// The span and current name of the declaration named at `offset`, or why it cannot be renamed.
 pub fn prepare_rename(prog: &Program, m: ModuleId, offset: u32) -> Result<(Span, String), String> {
     let Some((t, span)) = target_at(prog, m, offset) else {
-        return Err("名前を変更できるシンボルではありません".into());
+        return Err(ras_i18n::tr!(
+            "名前を変更できるシンボルではありません",
+            "This is not a symbol that can be renamed"
+        )
+        .into());
     };
     let name = t.name(prog).to_string();
     let written = prog.modules[m]
@@ -866,7 +891,7 @@ pub fn prepare_rename(prog: &Program, m: ModuleId, offset: u32) -> Result<(Span,
         .get(usize::from(span.start())..usize::from(span.end()))
         .unwrap_or("");
     if !written.is_empty() && written != name && !is_quoted(written, &name) {
-        return Err(format!("`{written}` はインポート時の別名です。元の名前 `{name}` の宣言から名前を変更してください"));
+        return Err(ras_i18n::trf!("`{written}` はインポート時の別名です。元の名前 `{name}` の宣言から名前を変更してください","`{written}` is an alias given at import. Rename it from the declaration of the original name `{name}`"));
     }
     for r in related(prog, &t) {
         renamable(prog, &r)?;
@@ -1033,7 +1058,10 @@ fn check_new_name(
         .collect();
     let whole = toks.len() == 1 && toks[0].start == 0 && toks[0].end as usize == new.len();
     if !whole || !(toks[0].kind == SyntaxKind::IDENT || toks[0].kind.is_keyword()) {
-        return Err(format!("`{new}` は識別子として使えません"));
+        return Err(ras_i18n::trf!(
+            "`{new}` は識別子として使えません",
+            "`{new}` is not a valid identifier"
+        ));
     }
     if toks[0].kind.is_keyword()
         || names::is_ras_keyword(new)
@@ -1041,17 +1069,22 @@ fn check_new_name(
         || PRIMITIVE_NAMES.contains(&new)
         || BUILTIN_TYPE_NAMES.contains(&new)
     {
-        return Err(format!(
-            "`{new}` は RAS のキーワードまたは組み込みの型名のため使えません"
+        return Err(ras_i18n::trf!(
+            "`{new}` は RAS のキーワードまたは組み込みの型名のため使えません",
+            "`{new}` cannot be used: it is a RAS keyword or a built-in type name"
         ));
     }
     if names::is_reserved(new) {
-        return Err(format!("`{new}` は VBA の予約語のため使えません"));
+        return Err(ras_i18n::trf!(
+            "`{new}` は VBA の予約語のため使えません",
+            "`{new}` cannot be used: it is a VBA reserved word"
+        ));
     }
     let lower = new.to_lowercase();
     if lower.starts_with("ras$") || lower.starts_with("ras_") {
-        return Err(format!(
-            "`{new}`: `RAS_` で始まる名前はコンパイラが生成するコードのために予約されています"
+        return Err(ras_i18n::trf!(
+            "`{new}`: `RAS_` で始まる名前はコンパイラが生成するコードのために予約されています",
+            "`{new}`: names that start with `RAS_` are reserved for the code the compiler generates"
         ));
     }
     // Identifiers that differ only by case collide in VBA (spec §13.6).
@@ -1064,7 +1097,7 @@ fn check_new_name(
             && name != new
             && name.to_lowercase() == lower
         {
-            return Err(format!("`{new}` は `{name}` と大文字小文字だけが異なります。VBA は大文字小文字を区別しないため使えません"));
+            return Err(ras_i18n::trf!("`{new}` は `{name}` と大文字小文字だけが異なります。VBA は大文字小文字を区別しないため使えません","`{new}` differs from `{name}` only in case. VBA is case-insensitive, so it cannot be used"));
         }
     }
     let primary = &targets[0];
@@ -1072,8 +1105,9 @@ fn check_new_name(
         Target::Local { func, .. } => {
             let d = &prog.fns[*func];
             if d.locals.iter().any(|l| l.name == new) {
-                return Err(format!(
+                return Err(ras_i18n::trf!(
                     "`{new}` は `{}` の中で既に使われています",
+                    "`{new}` is already used in `{}`",
                     fn_label(prog, *func)
                 ));
             }
@@ -1082,8 +1116,9 @@ fn check_new_name(
                 (_, Some(decl)) => Some((u32::from(decl.span.start()), u32::from(decl.span.end()))),
             };
             if name_used(prog, d.module, new, within) {
-                return Err(format!(
+                return Err(ras_i18n::trf!(
                     "`{new}` は `{}` の中で別のものを指す名前として使われているため使えません",
+                    "`{new}` cannot be used: it already names something else in `{}`",
                     fn_label(prog, *func)
                 ));
             }
@@ -1096,8 +1131,9 @@ fn check_new_name(
                 let has =
                     prog.find_field(c, new).is_some() || !prog.find_methods(c, new).is_empty();
                 if has {
-                    return Err(format!(
+                    return Err(ras_i18n::trf!(
                         "`{}` には既に `{new}` があります",
+                        "`{}` already has `{new}`",
                         prog.class_display(c)
                     ));
                 }
@@ -1105,16 +1141,18 @@ fn check_new_name(
         }
         Target::EnumMember(e, _) => {
             if prog.enums[*e].members.iter().any(|x| x.name == new) {
-                return Err(format!(
+                return Err(ras_i18n::trf!(
                     "列挙型 `{}` には既に `{new}` があります",
+                    "enum `{}` already has `{new}`",
                     prog.enums[*e].name
                 ));
             }
         }
         Target::StructField(s, _) => {
             if prog.structs[*s].fields.iter().any(|f| f.0 == new) {
-                return Err(format!(
+                return Err(ras_i18n::trf!(
                     "構造体 `{}` には既に `{new}` があります",
+                    "struct `{}` already has `{new}`",
                     prog.structs[*s].name
                 ));
             }
@@ -1143,31 +1181,33 @@ fn check_new_name(
             if let Some(c) = prog.modules[home].form.as_ref().and_then(|f| f.class) {
                 if prog.find_field(c, new).is_some() || !prog.find_methods(c, new).is_empty() {
                     let what = if prog.modules[home].is_form() {
-                        "フォーム"
+                        ras_i18n::tr!("フォーム", "form")
                     } else {
-                        "シート・ブック"
+                        ras_i18n::tr!("シート・ブック", "sheet or workbook")
                     };
-                    return Err(format!("`{new}` は{what} `{}` のコントロールまたはメンバーと同じ名前のため使えません", prog.class_display(c)));
+                    return Err(ras_i18n::trf!("`{new}` は{what} `{}` のコントロールまたはメンバーと同じ名前のため使えません","`{new}` cannot be used: it is the name of a control or member of {what} `{}`", prog.class_display(c)));
                 }
             }
             for &m in &affected {
                 let md = &prog.modules[m];
                 if md.scope.contains_key(new) {
-                    return Err(format!(
+                    return Err(ras_i18n::trf!(
                         "`{new}` はモジュール `{}` で既に宣言されています",
+                        "`{new}` is already declared in module `{}`",
                         md.rel_path
                     ));
                 }
                 if name_used(prog, m, new, None) {
-                    return Err(format!("`{new}` はモジュール `{}` で別のもの（Excel / VBA の名前など）を指して使われているため使えません", md.rel_path));
+                    return Err(ras_i18n::trf!("`{new}` はモジュール `{}` で別のもの（Excel / VBA の名前など）を指して使われているため使えません","`{new}` cannot be used: it names something else (an Excel / VBA name etc.) in module `{}`", md.rel_path));
                 }
             }
             // A local of the same name would hide the declaration at a use.
             for r in refs.iter().filter(|r| !r.decl) {
                 if let Some(f) = fn_at(prog, r.module, r.span.start().into()) {
                     if prog.fns[f].locals.iter().any(|l| l.name == new) {
-                        return Err(format!(
+                        return Err(ras_i18n::trf!(
                             "`{new}` は `{}` のローカル変数と重なるため使えません",
+                            "`{new}` cannot be used: it clashes with a local variable of `{}`",
                             fn_label(prog, f)
                         ));
                     }
@@ -1196,7 +1236,11 @@ fn related_class(prog: &Program, t: &Target) -> Option<ClassId> {
 fn fn_label(prog: &Program, f: FnId) -> String {
     let d = &prog.fns[f];
     match d.kind {
-        FnKind::Main | FnKind::ModInit => format!("モジュール {}", prog.modules[d.module].rel_path),
+        FnKind::Main | FnKind::ModInit => ras_i18n::trf!(
+            "モジュール {}",
+            "module {}",
+            prog.modules[d.module].rel_path
+        ),
         _ => d.name.clone(),
     }
 }
@@ -1204,7 +1248,10 @@ fn fn_label(prog: &Program, f: FnId) -> String {
 /// The edits that rename the declaration named at `offset` to `new`, or why it cannot be renamed.
 pub fn rename(prog: &Program, m: ModuleId, offset: u32, new: &str) -> Result<Vec<Edit>, String> {
     let (_, old) = prepare_rename(prog, m, offset)?;
-    let (t, _) = target_at(prog, m, offset).ok_or("名前を変更できるシンボルではありません")?;
+    let (t, _) = target_at(prog, m, offset).ok_or(ras_i18n::tr!(
+        "名前を変更できるシンボルではありません",
+        "This is not a symbol that can be renamed"
+    ))?;
     let targets = related(prog, &t);
     if new == old {
         return Ok(Vec::new());

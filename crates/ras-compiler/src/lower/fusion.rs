@@ -657,8 +657,9 @@ impl<'p> Lowerer<'p> {
                     e.span,
                     true,
                     "fusion",
-                    format!(
+                    ras_i18n::trf!(
                         "配列メソッドの連鎖（{} 段）を 1 本のループに融合しました",
+                        "Fused a chain of array methods ({} stages) into one loop",
                         stages.len()
                     ),
                 );
@@ -1054,7 +1055,15 @@ impl<'p> Lowerer<'p> {
         self.fused_loop(&src, &idx, |lw, cur, cur_ty| {
             lw.run_stages(&stages, &cbs, 0, cur, cur_ty, &idx, &plan, &term)
         });
-        self.note(e.span, true, "fusion", "コールバックをループに展開しました");
+        self.note(
+            e.span,
+            true,
+            "fusion",
+            ras_i18n::tr!(
+                "コールバックをループに展開しました",
+                "Expanded the callback into the loop"
+            ),
+        );
         if want {
             Some(result.unwrap_or_else(|| lit("Empty")))
         } else {
@@ -1101,7 +1110,10 @@ impl<'p> Lowerer<'p> {
             self.err(
                 e.span,
                 "E0395",
-                "変数に入れる・引数として渡すアロー関数では、構造体を引数・戻り値にしたり外側の構造体変数を参照したりできません（クラスに変換されるためです）。配列メソッドの引数に直接書くか、通常の関数にしてください",
+                ras_i18n::tr!(
+                    "変数に入れる・引数として渡すアロー関数では、構造体を引数・戻り値にしたり外側の構造体変数を参照したりできません（クラスに変換されるためです）。配列メソッドの引数に直接書くか、通常の関数にしてください",
+                    "An arrow function stored in a variable or passed as an argument cannot take or return a struct or refer to an outer struct variable (it is converted to a class). Write it directly as an array method's argument, or make it an ordinary function"
+                ),
             );
         }
         // Constants of a script's `Main` that became locals are copied into the closure as well.
@@ -1218,7 +1230,7 @@ impl<'p> Lowerer<'p> {
             }
             ArrowBody::Block(b) => {
                 if needs_handler(&b.stmts) {
-                    self.err(arrow.span, "E0640", "変数に代入される・引数として渡されるアロー関数の中では `try` / `using` を使えません。通常の関数に切り出してください");
+                    self.err(arrow.span, "E0640", ras_i18n::tr!("変数に代入される・引数として渡されるアロー関数の中では `try` / `using` を使えません。通常の関数に切り出してください", "`try` / `using` cannot be used in an arrow function assigned to a variable or passed as an argument. Move it into an ordinary function"));
                 }
                 self.stmts(&b.stmts, true);
             }
@@ -1277,7 +1289,7 @@ impl<'p> Lowerer<'p> {
         if self.quiet_closures {
             return t;
         }
-        self.diag(Severity::Info, self.src_module(), arrow.span, "I0641", format!("このアロー関数はクラス（{cname}）に変換されるため、呼び出しが遅くなります。配列メソッドの引数に直接書くとループに展開されます"));
+        self.diag(Severity::Info, self.src_module(), arrow.span, "I0641", ras_i18n::trf!("このアロー関数はクラス（{cname}）に変換されるため、呼び出しが遅くなります。配列メソッドの引数に直接書くとループに展開されます", "This arrow function is converted to a class ({cname}), which makes calls slower. Written directly as an array method's argument, it is expanded into the loop"));
         t
     }
 }

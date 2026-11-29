@@ -337,7 +337,10 @@ impl<'p> Lowerer<'p> {
             ast::Span::at(s.span.start(), 3.into()),
             true,
             "doevents",
-            "DoEvents を自動挿入しました（間引き付き）",
+            ras_i18n::tr!(
+                "DoEvents を自動挿入しました（間引き付き）",
+                "Inserted DoEvents automatically (throttled)"
+            ),
         );
         vec![
             assign(name(counter.clone()), name(counter.clone()).plus(1)),
@@ -1232,7 +1235,10 @@ impl<'p> Lowerer<'p> {
                     self.err(
                         c.span,
                         "E0620",
-                        "`default` は `switch` の最後に書いてください",
+                        ras_i18n::tr!(
+                            "`default` は `switch` の最後に書いてください",
+                            "`default` must be the last case of `switch`"
+                        ),
                     );
                 }
                 default = Some(b);

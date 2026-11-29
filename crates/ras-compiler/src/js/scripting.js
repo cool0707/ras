@@ -12,11 +12,17 @@
 // * errors have VBA's numbers (53 file not found, 76 path not found, 58 file exists, ...).
 "use strict";
 
+// The display language of messages: Japanese unless RAS_LANG (set by whoever runs this file,
+// `globalThis.RAS_LANG` in the browser) names another language.
+const rasJa = () => String(globalThis.RAS_LANG ?? (typeof process !== "undefined" && process.env ? process.env.RAS_LANG : undefined) ?? "ja").startsWith("ja");
+/** A message in the display language. */
+const L = (ja, en) => (rasJa() ? ja : en);
+
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const MESSAGES = {
+const MESSAGES_JA = {
     5: "プロシージャの呼び出し、または引数が不正です。",
     9: "インデックスが有効範囲にありません。",
     52: "ファイル名または番号が不正です。",
@@ -43,14 +49,43 @@ const MESSAGES = {
     3219: "この操作は、このコンテキストでは許可されていません。",
     3704: "オブジェクトが閉じている場合は、操作は許可されません。",
 };
+const MESSAGES_EN = {
+    5: "Invalid procedure call or argument",
+    9: "Subscript out of range",
+    52: "Bad file name or number",
+    53: "File not found",
+    54: "Bad file mode",
+    55: "File already open",
+    58: "File already exists",
+    59: "Bad record length",
+    62: "Input past end of file",
+    63: "Bad record number",
+    67: "Too many files",
+    70: "Permission denied",
+    75: "Path/File access error",
+    76: "Path not found",
+    457: "This key is already associated with an element of this collection",
+    5017: "Syntax error in regular expression",
+    5018: "Unexpected quantifier",
+    5019: "Expected ']' in regular expression",
+    5020: "Expected ')' in regular expression",
+    32811: "Element not found",
+    3001: "Arguments are of the wrong type, are out of acceptable range, or are in conflict with one another",
+    3002: "File could not be opened",
+    3004: "Write to file failed",
+    3219: "Operation is not allowed in this context",
+    3704: "Operation is not allowed when the object is closed",
+};
+/** The messages of the errors, in the display language. */
+const MESSAGES = new Proxy(MESSAGES_JA, { get: (t, k) => (rasJa() ? MESSAGES_JA : MESSAGES_EN)[k] });
 const WINDOWS = process.platform === "win32";
 
 module.exports = function createScripting(rt) {
     const { RasError } = rt;
 
     function fail(code, detail) {
-        const text = MESSAGES[code] || "実行時エラー";
-        throw new RasError(detail ? `${text}（${detail}）` : text, code, "RAS");
+        const text = MESSAGES[code] || L("実行時エラー", "Run-time error");
+        throw new RasError(detail ? L(`${text}（${detail}）`, `${text} (${detail})`) : text, code, "RAS");
     }
     function opt(v) {
         return v === undefined || v === null || (typeof v === "object" && v.$t === "nothing") ? undefined : v;
@@ -365,7 +400,7 @@ module.exports = function createScripting(rt) {
         }
         get Type() {
             const ext = path.extname(this.$path).slice(1).toUpperCase();
-            return ext === "" ? "ファイル" : `${ext} ファイル`;
+            return ext === "" ? L("ファイル", "File") : L(`${ext} ファイル`, `${ext} File`);
         }
         Copy(destination, overWriteFiles) {
             copyFile(this.$path, target(this.$path, destination, false), flag(overWriteFiles, true));
@@ -443,7 +478,7 @@ module.exports = function createScripting(rt) {
             return attempt(() => total(this.$path), this.$path);
         }
         get Type() {
-            return "ファイル フォルダー";
+            return L("ファイル フォルダー", "File folder");
         }
         get Files() {
             return entries(this, false);
@@ -941,7 +976,7 @@ module.exports = function createScripting(rt) {
             this.$pos = end;
         }
         $text() {
-            if (this.$type !== 2) fail(3219, "テキスト");
+            if (this.$type !== 2) fail(3219, L("テキスト", "text"));
             return charsetOf(this.$charset);
         }
         WriteText(data, options) {
@@ -1030,11 +1065,11 @@ module.exports = function createScripting(rt) {
     }
     function opened(n) {
         const f = table.get(fileNumber(n));
-        if (f === undefined) fail(52, `#${rt.cstr(n)} は開かれていません`);
+        if (f === undefined) fail(52, L(`#${rt.cstr(n)} は開かれていません`, `#${rt.cstr(n)} is not open`));
         return f;
     }
     function needMode(f, modes) {
-        if (!modes.includes(f.mode)) fail(54, `${MODE_NAMES[f.mode]} で開いたファイル`);
+        if (!modes.includes(f.mode)) fail(54, L(`${MODE_NAMES[f.mode]} で開いたファイル`, `a file opened for ${MODE_NAMES[f.mode]}`));
     }
     function flush(f) {
         attempt(() => fs.writeFileSync(f.path, f.data), f.path);
@@ -1154,7 +1189,7 @@ module.exports = function createScripting(rt) {
             return Buffer.concat([len, bytes]);
         }
         const size = SIZES[kind];
-        if (size === undefined) return rt.unsupported("Put # / Get # での Variant・オブジェクトの読み書き");
+        if (size === undefined) return rt.unsupported(L("Put # / Get # での Variant・オブジェクトの読み書き", "Reading and writing Variants and objects with Put # / Get #"));
         const b = Buffer.alloc(size);
         switch (kind) {
             case "u8": b.writeUInt8(rt.cint(v, 0, 255)); break;
@@ -1195,7 +1230,7 @@ module.exports = function createScripting(rt) {
             return { value: ansi.decode(take(n)), at };
         }
         const size = SIZES[kind];
-        if (size === undefined) return { value: rt.unsupported("Put # / Get # での Variant・オブジェクトの読み書き"), at };
+        if (size === undefined) return { value: rt.unsupported(L("Put # / Get # での Variant・オブジェクトの読み書き", "Reading and writing Variants and objects with Put # / Get #")), at };
         const b = take(size);
         let value;
         switch (kind) {
@@ -1320,7 +1355,7 @@ module.exports = function createScripting(rt) {
         get(n, target, kind, rec) {
             const f = opened(n);
             needMode(f, [4, 32]);
-            if (f.access === 2) fail(75, `#${n} は書き込み専用です`);
+            if (f.access === 2) fail(75, L(`#${n} は書き込み専用です`, `#${n} is write-only`));
             let at = placeAt(f, rec);
             const start = at;
             const random = f.mode === 4;
@@ -1345,7 +1380,7 @@ module.exports = function createScripting(rt) {
         put(n, value, kind, rec) {
             const f = opened(n);
             needMode(f, [4, 32]);
-            if (f.access === 1) fail(75, `#${n} は読み取り専用です`);
+            if (f.access === 1) fail(75, L(`#${n} は読み取り専用です`, `#${n} is read-only`));
             const start = placeAt(f, rec);
             const random = f.mode === 4;
             let bytes;

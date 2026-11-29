@@ -204,7 +204,7 @@ fn finish(
         let (line, bad) = sanitize_line(raw, codepage);
         if let (Some(ch), false) = (bad, reported_char) {
             reported_char = true;
-            error(diags, "E0901", format!("モジュール `{}`: 識別子に文字 `{ch}`（U+{:04X}）が含まれていますが、コードページ {codepage} では表現できません", m.name, ch as u32));
+            error(diags, "E0901", ras_i18n::trf!("モジュール `{}`: 識別子に文字 `{ch}`（U+{:04X}）が含まれていますが、コードページ {codepage} では表現できません", "module `{}`: an identifier contains the character `{ch}` (U+{:04X}), which code page {codepage} cannot represent", m.name, ch as u32));
         }
         let first_out = lines.len() as u32 + 1 + offset;
         for mp in mappings.iter().filter(|mp| mp.0 == i as u32 + 1) {
@@ -213,7 +213,7 @@ fn finish(
         match split_long_line(&line) {
             Some(parts) => lines.extend(parts),
             None => {
-                error(diags, "E0902", format!("モジュール `{}`: 1 行が長すぎて分割できません（VBA の行継続は 24 個まで）。式を複数の文に分けてください", m.name));
+                error(diags, "E0902", ras_i18n::trf!("モジュール `{}`: 1 行が長すぎて分割できません（VBA の行継続は 24 個まで）。式を複数の文に分けてください", "module `{}`: a line is too long to split (VBA allows at most 24 line continuations). Split the expression into several statements", m.name));
                 lines.push(line.clone());
             }
         }
@@ -240,7 +240,7 @@ fn finish(
         {
             if let Some((_, head)) = proc_start.take() {
                 if proc_bytes > MAX_PROC_BYTES {
-                    error(diags, "E0903", format!("モジュール `{}`: プロシージャ `{head}` が大きすぎます（約 {proc_bytes} バイト。VBA の上限は 64KB）。関数を分割してください", m.name));
+                    error(diags, "E0903", ras_i18n::trf!("モジュール `{}`: プロシージャ `{head}` が大きすぎます（約 {proc_bytes} バイト。VBA の上限は 64KB）。関数を分割してください", "module `{}`: procedure `{head}` is too large (about {proc_bytes} bytes; VBA's limit is 64KB). Split the function", m.name));
                 }
             }
         }

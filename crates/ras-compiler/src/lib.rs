@@ -451,8 +451,9 @@ pub fn load_project(root: &Path) -> Result<(Config, Vec<SourceInput>), String> {
             Config::from_toml(&text).map_err(|e| format!("{}: {e}", toml_path.display()))?
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(format!(
+            return Err(ras_i18n::trf!(
                 "{} が見つかりません。`ras init` でプロジェクトを作成してください",
+                "{} not found. Create a project with `ras init`",
                 toml_path.display()
             ));
         }

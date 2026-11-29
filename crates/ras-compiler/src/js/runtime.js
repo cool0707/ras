@@ -6,10 +6,16 @@
 // stand-in of `ras-excel.js` over the `ras_book` addon where there is no Excel).
 "use strict";
 
+// The display language of messages: Japanese unless RAS_LANG (set by whoever runs this file,
+// `globalThis.RAS_LANG` in the browser) names another language.
+const rasJa = () => String(globalThis.RAS_LANG ?? (typeof process !== "undefined" && process.env ? process.env.RAS_LANG : undefined) ?? "ja").startsWith("ja");
+/** A message in the display language. */
+const L = (ja, en) => (rasJa() ? ja : en);
+
 // ---------------------------------------------------------------------------- errors
 
 const VB_OBJECT_ERROR = -2147221504;
-const MESSAGES = {
+const MESSAGES_JA = {
     5: "プロシージャの呼び出し、または引数が不正です。",
     6: "オーバーフローしました。",
     9: "インデックスが有効範囲にありません。",
@@ -31,6 +37,30 @@ const MESSAGES = {
     438: "オブジェクトは、このプロパティまたはメソッドをサポートしていません。",
     2110: "フォーカスを移動できません。",
 };
+const MESSAGES_EN = {
+    5: "Invalid procedure call or argument",
+    6: "Overflow",
+    9: "Subscript out of range",
+    11: "Division by zero",
+    13: "Type mismatch",
+    53: "File not found",
+    75: "Path/File access error",
+    28: "Out of stack space",
+    91: "Object variable or With block variable not set",
+    92: "For loop not initialized",
+    93: "Invalid pattern string",
+    94: "Invalid use of Null",
+    361: "Can't load or unload this object",
+    380: "Invalid property value",
+    381: "Invalid property array index",
+    400: "Form already displayed; can't show modally",
+    401: "Can't show non-modal form when modal form is displayed",
+    424: "Object required",
+    438: "Object doesn't support this property or method",
+    2110: "Can't move focus to the control",
+};
+/** The messages of VBA's run-time errors, in the display language. */
+const MESSAGES = new Proxy(MESSAGES_JA, { get: (t, k) => (rasJa() ? MESSAGES_JA : MESSAGES_EN)[k] });
 
 /** The value of `catch (e)`: mirrors the VBA class `RAS_Error`. */
 class RasError extends Error {
@@ -106,7 +136,7 @@ function settle(err) {
 }
 
 function raise(code, detail) {
-    const text = MESSAGES[code] || "実行時エラー";
+    const text = MESSAGES[code] || L("実行時エラー", "Run-time error");
     throw new RasError(detail ? `${text} (${detail})` : text, code, "RAS");
 }
 
@@ -115,7 +145,7 @@ function makeError(message, code) {
 }
 
 function unsupported(what) {
-    throw new RasError(`${what} は RAS 上の実行では使えません`, 445, "RAS");
+    throw new RasError(L(`${what} は RAS 上の実行では使えません`, `${what} is not available when running on RAS`), 445, "RAS");
 }
 
 /** Finds the RAS source position of the first frame of a stack trace. */
@@ -882,6 +912,10 @@ let bookAddon = null; // the `ras_book` addon: the workbook of the stand-in for 
 let excelHost = null; // the stand-in itself (`ras-excel.js`), made when the program first uses Excel
 let noExcel = false; // the COM addon is there but Excel is not installed: the stand-in is used
 let config = { manifest: {}, root: "." };
+/** Whether text that ends up in the workbook (defaults like a new control's font) is Japanese: the project targets code page 932. */
+function contentJa() {
+    return (config.manifest.codepage ?? 932) === 932;
+}
 /**
  * What the one who runs the program (`ras run`, `ras test`) takes over: `print(line)` for
  * `debug.print`; the dialogs `msgBox(prompt, buttons, title)`, `inputBox(prompt, title, default)`,
@@ -912,7 +946,7 @@ function configure(options) {
         bookAddon = require(options.book);
     }
     if (options.dialogs && !DIALOG_MODES.includes(String(options.dialogs).toLowerCase())) {
-        console.error(`[ras] ダイアログの扱い \`${options.dialogs}\` は指定できません（${DIALOG_MODES.join(" / ")}）。notify として扱います`);
+        console.error(L(`[ras] ダイアログの扱い \`${options.dialogs}\` は指定できません（${DIALOG_MODES.join(" / ")}）。notify として扱います`, `[ras] dialog handling \`${options.dialogs}\` is not allowed (use ${DIALOG_MODES.join(" / ")}); using notify`));
         config.dialogs = "notify";
     }
 }
@@ -940,7 +974,7 @@ function comError(e) {
     if (at < 0) return e;
     try {
         const info = JSON.parse(text.slice(at + 6));
-        const err = new RasError(info.description || MESSAGES[info.number] || "オートメーション エラーです。", info.number, info.source || config.manifest.project || "RAS");
+        const err = new RasError(info.description || MESSAGES[info.number] || L("オートメーション エラーです。", "Automation error"), info.number, info.source || config.manifest.project || "RAS");
         adoptStack(err, e);
         return err;
     } catch {
@@ -975,8 +1009,8 @@ function needCom(what) {
     if (com === null) {
         throw new RasError(
             bookAddon !== null
-                ? `${what} には Excel が必要です（RAS 上の実行では使えません）`
-                : `${what} には Excel への接続が必要ですが、Excel に接続できる環境ではありません。VS Code の RAS のデバッグ構成から実行してください`,
+                ? L(`${what} には Excel が必要です（RAS 上の実行では使えません）`, `${what} needs Excel (not available when running on RAS)`)
+                : L(`${what} には Excel への接続が必要ですが、Excel に接続できる環境ではありません。VS Code の RAS のデバッグ構成から実行してください`, `${what} needs a connection to Excel, but Excel cannot be reached from here. Run it from the RAS debug configuration of VS Code`),
             429,
             "RAS",
         );
@@ -997,7 +1031,7 @@ function excelInstalled() {
 /** Connects to the Excel instance that has the project's workbook open (spec §14.3). */
 function connect() {
     if (app !== null || noExcel) return;
-    needCom("Excel の操作");
+    needCom(L("Excel の操作", "Working with Excel"));
     // Windows without Excel: the stand-in, when it is there (spec §14.10.8).
     if (bookAddon !== null && mock === null && !excelInstalled()) {
         noExcel = true;
@@ -1034,7 +1068,7 @@ function connect() {
             book = openBook(file);
         } else {
             book = app.get("ActiveWorkbook", []);
-            if (book === null) throw new RasError("Excel でブックが開かれていません。ras.toml の project.workbook にブックを指定するか、対象のブックを開いてください", 424, "RAS");
+            if (book === null) throw new RasError(L("Excel でブックが開かれていません。ras.toml の project.workbook にブックを指定するか、対象のブックを開いてください", "No workbook is open in Excel. Set the workbook in project.workbook of ras.toml, or open the workbook"), 424, "RAS");
         }
     });
 }
@@ -1055,7 +1089,7 @@ function watchDialogs() {
 
 /** Opens `file` with the shell and waits until Excel has registered it (spec §14.3). */
 function openByShell(file) {
-    if (!require("fs").existsSync(file)) throw new RasError(`${file} が見つかりません`, 53, "RAS");
+    if (!require("fs").existsSync(file)) throw new RasError(L(`${file} が見つかりません`, `${file} not found`), 53, "RAS");
     com.shellOpen(file);
     const start = Date.now();
     for (;;) {
@@ -1063,7 +1097,7 @@ function openByShell(file) {
         const found = com.findWorkbook(file) || openByName(file);
         if (found) return found;
         if (Date.now() - start >= 60000) {
-            throw new RasError(`${file} が Excel で開かれたことを確認できませんでした（保護ビューで開いた場合は「編集を有効にする」を押してから実行し直してください）`, 1004, "RAS");
+            throw new RasError(L(`${file} が Excel で開かれたことを確認できませんでした（保護ビューで開いた場合は「編集を有効にする」を押してから実行し直してください）`, `Could not confirm that Excel opened ${file} (if it opened in Protected View, click "Enable Editing" and run again)`), 1004, "RAS");
         }
     }
 }
@@ -1097,7 +1131,7 @@ function openBook(file) {
     const full = String(open.get("FullName", []));
     const norm = (p) => p.replace(/\//g, "\\").toLowerCase();
     if (norm(full) === norm(file) || /^https?:\/\//i.test(full)) return open;
-    throw new RasError(`Excel で同じ名前の別のブック（${full}）が開かれているため、${file} を開けません。どちらかを閉じてから実行してください`, 1004, "RAS");
+    throw new RasError(L(`Excel で同じ名前の別のブック（${full}）が開かれているため、${file} を開けません。どちらかを閉じてから実行してください`, `Cannot open ${file}: another workbook with the same name (${full}) is open in Excel. Close one of them and run again`), 1004, "RAS");
 }
 
 function application() {
@@ -1366,7 +1400,7 @@ function createObject(progId) {
         const made = scripting().create(progId);
         if (made !== undefined) return made;
         throw new RasError(
-            `CreateObject("${progId}") は RAS 上の実行では作成できません（作成できるのは ${scripting().names.join(" / ")}）`,
+            L(`CreateObject("${progId}") は RAS 上の実行では作成できません（作成できるのは ${scripting().names.join(" / ")}）`, `CreateObject("${progId}") cannot be created when running on RAS (available: ${scripting().names.join(" / ")})`),
             429,
             "RAS",
         );
@@ -1580,7 +1614,7 @@ const vbaErr = {
         this.Source = "";
     },
     Raise(number, source, description) {
-        throw new RasError(description === undefined ? MESSAGES[number] || "アプリケーション定義またはオブジェクト定義のエラーです。" : description, number, source);
+        throw new RasError(description === undefined ? MESSAGES[number] || L("アプリケーション定義またはオブジェクト定義のエラーです。", "Application-defined or object-defined error") : description, number, source);
     },
 };
 
@@ -2049,7 +2083,7 @@ const DECLARES = {
 /** `declare` (DLL) functions: only a few are emulated. */
 function declare(lib, name) {
     const key = `${lib.toLowerCase().replace(/\.dll$/, "")}.${name}`;
-    return DECLARES[key] || (() => unsupported(`declare 関数 ${lib}!${name}`));
+    return DECLARES[key] || (() => unsupported(L(`declare 関数 ${lib}!${name}`, `Declare function ${lib}!${name}`)));
 }
 
 // ---------------------------------------------------------------------------- project
@@ -2197,7 +2231,7 @@ function findEntry(entry) {
     const all = entries();
     const hit = all.find((e) => e.toLowerCase() === lower) || all.filter((e) => e.split(".")[1].toLowerCase() === lower);
     const name = Array.isArray(hit) ? (hit.length === 1 ? hit[0] : null) : hit;
-    if (!name) throw new RasError(`実行する関数 \`${entry}\` が見つかりません（候補: ${all.join(", ") || "なし"}）`, 35, "RAS");
+    if (!name) throw new RasError(L(`実行する関数 \`${entry}\` が見つかりません（候補: ${all.join(", ") || "なし"}）`, `Function to run \`${entry}\` not found (candidates: ${all.join(", ") || "none"})`), 35, "RAS");
     const [m, f] = name.split(".");
     if (!modules.has(m)) return () => call(global(m), "Show", []);
     return modules.get(m).entries[f];
@@ -2244,13 +2278,13 @@ function serve(dir) {
     const host = stand();
     const answer = (m) => process.stdout.write(`${SERVE_MARK}${JSON.stringify(m)}\n`);
     if (host === null) {
-        answer({ id: 0, ok: false, error: { code: 0, description: "RAS 上でブックを開けないため、実行モードにできません" } });
+        answer({ id: 0, ok: false, error: { code: 0, description: L("RAS 上でブックを開けないため、実行モードにできません", "Cannot enter run mode: the workbook cannot be opened on RAS") } });
         return;
     }
     let errors = [];
     hooks.eventError = (e, h) => {
         errors.push({ handler: `${h.target}.${h.event}`, code: e.code, description: e.description, file: e.rasFile || null, line: e.rasLine || 0 });
-        console.error(`[ras] ${h.target}.${h.event}: 実行時エラー ${e.code}: ${e.description}${e.rasFile ? `（${e.rasFile}:${e.rasLine}）` : ""}`);
+        console.error(`[ras] ${h.target}.${h.event}: ${L("実行時エラー", "run-time error")} ${e.code}: ${e.description}${e.rasFile ? L(`（${e.rasFile}:${e.rasLine}）`, ` (${e.rasFile}:${e.rasLine})`) : ""}`);
     };
     const controlHandlers = (codeName, object, event) => {
         const m = modules.get(codeName) || [...modules.entries()].find(([k]) => k.toLowerCase() === String(codeName).toLowerCase())?.[1];
@@ -2292,7 +2326,7 @@ function serve(dir) {
         }
         if (list.length === 0) {
             if (form) return;
-            throw new RasError(`${object || "この図形"} にはマクロも @on("${object}.Click") のハンドラーもありません`, 0, "RAS");
+            throw new RasError(L(`${object || "この図形"} にはマクロも @on("${object}.Click") のハンドラーもありません`, `${object || "This shape"} has no macro and no @on("${object}.Click") handler`), 0, "RAS");
         }
         for (const h of list) call(h, []);
     };
@@ -2333,7 +2367,7 @@ function serve(dir) {
         const reply = { id: m.id, ok: true };
         try {
             const op = ops[m.op];
-            if (op === undefined) throw new RasError(`要求 ${m.op} は扱えません`, 5, "RAS");
+            if (op === undefined) throw new RasError(L(`要求 ${m.op} は扱えません`, `Request ${m.op} is not supported`), 5, "RAS");
             ensureInit();
             Object.assign(reply, op(m) || {});
             if (formsApi !== null) formsApi.idle();
@@ -2511,7 +2545,7 @@ module.exports = {
     date, clone, i32, i64, idiv, imod, div, fmod, pow, sqrt, log, post, round, bankersRound, numStr, toFixed, val,
     cnum, cint, clng, toInt, toLong, cbool, cdate, cstr, str, dyn, cmp, eq, unionEq, errorToNull,
     consoleTime, consoleTimeLog, trim, trimChars, repeat, replace, split, splitRe, charCode, ix, ixEnd, charEnd, range, step, cols, transpose, pop, find, join, sort, newArray, mapGet, mapSet,
-    configure, hooks, note, standIn: stand, global, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, newHost, regExp, sharedRegExp, runMacro,
+    configure, contentJa, hooks, note, standIn: stand, global, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, newHost, regExp, sharedRegExp, runMacro,
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,
     vba, declare, module: module_, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, run, serve, form, newForm,

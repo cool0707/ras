@@ -586,13 +586,19 @@ impl Gen<'_> {
         let ret = d.ret_ty();
         let has_args = !decls.is_empty();
         let name = if ret == Type::Void {
-            format!("{} を実行する", d.name)
+            ras_i18n::trf!("{} を実行する", "runs {}", d.name)
         } else {
-            format!("{} の戻り値", d.name)
+            ras_i18n::trf!("{} の戻り値", "the return value of {}", d.name)
         };
         lines.push(format!("test({}, () => {{", quote(&name)));
         if has_args {
-            lines.push("    // 準備: 引数の値を書き換える".into());
+            lines.push(
+                ras_i18n::tr!(
+                    "    // 準備: 引数の値を書き換える",
+                    "    // Arrange: change the arguments' values"
+                )
+                .into(),
+            );
             for decl in decls {
                 lines.push(format!("    {decl}"));
             }
@@ -602,16 +608,29 @@ impl Gen<'_> {
             Type::Void => {
                 lines.push(format!("    {call};"));
                 lines.push(String::new());
-                lines.push("    // 確認: 実行した後の状態（セルの値など）を確かめる。例:".into());
+                lines.push(
+                    ras_i18n::tr!(
+                        "    // 確認: 実行した後の状態（セルの値など）を確かめる。例:",
+                        "    // Assert: check the state after the run (cell values etc.). For example:"
+                    )
+                    .into(),
+                );
                 let sheet = sheet_expr(self.prog);
-                lines.push(format!(
-                    "    // expect({sheet}.range(\"A1\").value).toBe(\"期待する値\");"
+                lines.push(ras_i18n::trf!(
+                    "    // expect({sheet}.range(\"A1\").value).toBe(\"期待する値\");",
+                    "    // expect({sheet}.range(\"A1\").value).toBe(\"expected value\");"
                 ));
             }
             t => {
                 lines.push(format!("    const actual = {call};"));
                 lines.push(String::new());
-                lines.push("    // 確認: 期待する値に書き換える".into());
+                lines.push(
+                    ras_i18n::tr!(
+                        "    // 確認: 期待する値に書き換える",
+                        "    // Assert: change this to the expected value"
+                    )
+                    .into(),
+                );
                 let check = match t {
                     Type::Array(_) | Type::Struct(_) | Type::Map(..) => {
                         let t = t.clone();
@@ -638,7 +657,10 @@ impl Gen<'_> {
         if has_args {
             lines.push(format!(
                 "test.todo({});",
-                quote("境界の値（0・空の文字列・最大の値など）")
+                quote(ras_i18n::tr!(
+                    "境界の値（0・空の文字列・最大の値など）",
+                    "boundary values (0, the empty string, the largest value etc.)"
+                ))
             ));
         }
         lines

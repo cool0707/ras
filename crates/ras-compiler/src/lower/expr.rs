@@ -1938,7 +1938,11 @@ impl<'p> Lowerer<'p> {
                     span,
                     false,
                     "inline",
-                    format!("`{}` はインライン展開されません: {why}", def.name),
+                    ras_i18n::trf!(
+                        "`{}` はインライン展開されません: {why}",
+                        "`{}` is not inlined: {why}",
+                        def.name
+                    ),
                 );
             }
             false
@@ -1946,7 +1950,7 @@ impl<'p> Lowerer<'p> {
         if !def.inline_blockers.is_empty() || needs_handler(&body.stmts) {
             return refuse(
                 self,
-                "`try` / `using` を含むため、展開するとエラー状態が呼び出し元に漏れます",
+                ras_i18n::tr!("`try` / `using` を含むため、展開するとエラー状態が呼び出し元に漏れます", "it contains `try` / `using`, so inlining it would leak the error state into the caller"),
             );
         }
         // Private members of another module are not visible from the expansion site (spec §8.2).
@@ -1955,7 +1959,10 @@ impl<'p> Lowerer<'p> {
         if self.pc.in_closure && prog.modules[def.module].form.is_some() {
             return refuse(
                 self,
-                "フォーム・シートのファイルの関数は、アロー関数の中には展開しません",
+                ras_i18n::tr!(
+                    "フォーム・シートのファイルの関数は、アロー関数の中には展開しません",
+                    "functions of form and sheet files are not inlined into arrow functions"
+                ),
             );
         }
         if cross {
@@ -1969,13 +1976,19 @@ impl<'p> Lowerer<'p> {
                 .iter()
                 .any(|&v| !prog.vars[v].exported && !prog.vars[v].declared);
             if private_fn || private_var {
-                return refuse(self, "別モジュールの非公開の関数・変数を参照しています");
+                return refuse(
+                    self,
+                    ras_i18n::tr!(
+                        "別モジュールの非公開の関数・変数を参照しています",
+                        "it refers to private functions or variables of another module"
+                    ),
+                );
             }
         }
         if self.pc.stmt_count > 3000 {
             return refuse(
                 self,
-                "呼び出し元プロシージャが大きくなりすぎるため打ち切りました（VBA の 64KB 制限）",
+                ras_i18n::tr!("呼び出し元プロシージャが大きくなりすぎるため打ち切りました（VBA の 64KB 制限）", "stopped because the calling procedure would get too large (VBA's 64KB limit)"),
             );
         }
         if explicit {
@@ -1989,8 +2002,9 @@ impl<'p> Lowerer<'p> {
         if def.cost > threshold {
             return refuse(
                 self,
-                &format!(
+                &ras_i18n::trf!(
                     "本体のコスト {} が閾値 {threshold} を超えています",
+                    "the body's cost {} exceeds the threshold {threshold}",
                     def.cost
                 ),
             );
@@ -2149,7 +2163,7 @@ impl<'p> Lowerer<'p> {
             e.span,
             true,
             "inline",
-            format!("`{}` をインライン展開しました", def.name),
+            ras_i18n::trf!("`{}` をインライン展開しました", "Inlined `{}`", def.name),
         );
         if want {
             Some(ret_var.map(VExpr::Name).unwrap_or_else(|| lit("Empty")))
@@ -2546,7 +2560,7 @@ impl<'p> Lowerer<'p> {
                     });
                     self.store(&arr.index(vec![n]), &elem_ty, v, &vt);
                     if self.pc.loop_depth > 0 {
-                        self.note(e.span, false, "push", "このループ内の `push` は 1 要素ごとに `ReDim Preserve` します（配列がループ内で他の用途にも使われているため、容量倍増方式にできません）");
+                        self.note(e.span, false, "push", ras_i18n::tr!("このループ内の `push` は 1 要素ごとに `ReDim Preserve` します（配列がループ内で他の用途にも使われているため、容量倍増方式にできません）", "this `push` in a loop does a `ReDim Preserve` per element (the array is used for other things in the loop, so its capacity cannot be doubled)"));
                     }
                 }
                 return None;
@@ -2924,7 +2938,7 @@ impl<'p> Lowerer<'p> {
                 bin("Like", v.next().unwrap(), v.next().unwrap())
             }
             FastMode => {
-                self.diag(Severity::Warning, self.src_module(), e.span, "W0630", "`fastMode()` は `using _ = fastMode();` の形で使ってください（このままでは何も行われません）");
+                self.diag(Severity::Warning, self.src_module(), e.span, "W0630", ras_i18n::tr!("`fastMode()` は `using _ = fastMode();` の形で使ってください（このままでは何も行われません）", "use `fastMode()` as `using _ = fastMode();` (as written it does nothing)"));
                 long(fast_mode_mask(e))
             }
             SuspendScreen => return stmt(self, "RAS_Suspend", vec![long(1)]),

@@ -251,11 +251,14 @@ impl Walker<'_> {
 
     fn not_allowed(&mut self, span: Span, top: bool) {
         let place = if top {
-            "テストファイルのトップレベル"
+            ras_i18n::tr!(
+                "テストファイルのトップレベル",
+                "The top level of a test file"
+            )
         } else {
-            "`describe` の本体"
+            ras_i18n::tr!("`describe` の本体", "The body of `describe`")
         };
-        self.err(span, "E0702", format!("{place}に書けるのは、`const` / `let` の宣言と `describe` / `test` / フックの呼び出しだけです。準備の処理は `beforeAll` / `beforeEach` かテストの本体に書いてください"));
+        self.err(span, "E0702", ras_i18n::trf!("{place}に書けるのは、`const` / `let` の宣言と `describe` / `test` / フックの呼び出しだけです。準備の処理は `beforeAll` / `beforeEach` かテストの本体に書いてください", "{place} can only contain `const` / `let` declarations and calls of `describe` / `test` / hooks. Put set-up code in `beforeAll` / `beforeEach` or in a test's body"));
     }
 
     fn expr(&mut self, e: &Expr, span: Span, top: bool, out: &mut Vec<TestNode>) {
@@ -276,7 +279,7 @@ impl Walker<'_> {
         let name = match args.first().map(|a| &a.peel().kind) {
             Some(ExprKind::Str(s)) => s.clone(),
             Some(_) => {
-                self.err(args[0].span, "E0703", format!("`{what}` の名前は文字列リテラルで書いてください（実行せずにテストを列挙するため、テンプレート文字列や変数は使えません）"));
+                self.err(args[0].span, "E0703", ras_i18n::trf!("`{what}` の名前は文字列リテラルで書いてください（実行せずにテストを列挙するため、テンプレート文字列や変数は使えません）", "write the name of `{what}` as a string literal (tests are listed without running them, so template strings and variables cannot be used)"));
                 return;
             }
             None => return,
@@ -296,7 +299,10 @@ impl Walker<'_> {
                 Some(_) => self.err(
                     args[1].span,
                     "E0702",
-                    "`describe` の本体はラムダ（`() => { ... }`）で書いてください",
+                    ras_i18n::tr!(
+                        "`describe` の本体はラムダ（`() => { ... }`）で書いてください",
+                        "write the body of `describe` as a lambda (`() => { ... }`)"
+                    ),
                 ),
                 None => {}
             }
@@ -349,7 +355,7 @@ fn walk(prog: &Program, m: ModuleId) -> (TestFile, Vec<Diagnostic>) {
                         d.name.text.as_str(),
                         "macro" | "init" | "udf" | "on" | "ribbon"
                     ) {
-                        w.err(d.span, "E0704", format!("テストファイルには `@{}` を書けません（テストはブックに入りません）", d.name.text));
+                        w.err(d.span, "E0704", ras_i18n::trf!("テストファイルには `@{}` を書けません（テストはブックに入りません）", "`@{}` cannot be used in a test file (tests do not go into the workbook)", d.name.text));
                     }
                 }
             }
