@@ -4,6 +4,7 @@
 
 TypeScript ライクな構文から VBA（`.bas` / `.cls`）へトランスパイルする Better VBA 言語。
 
+- リファレンス（ガイド・同梱のライブラリと型定義の API）: **https://cool0707.github.io/ras/**（原稿は [docs/site](docs/site)、作り方は [tools/docs](tools/docs/README.md)）
 - 言語仕様: [docs/RAS_Language_Specification.md](docs/RAS_Language_Specification.md)
 - 今後実装する機能: [docs/ROADMAP.md](docs/ROADMAP.md)
 - 対象: Windows 版 Excel（Office 2007 以降、32bit / 64bit）
@@ -33,7 +34,7 @@ Excel / VBA のメンバーとグローバルは、JavaScript の命名規則（
 
 ## ブラウザで試す（プレイグラウンド）
 
-**https://cool0707.github.io/ras/** で、インストールせずに RAS を書いて動かせます。コンパイラーとExcel 互換レイヤーを WebAssembly にしたもので、すべてブラウザの中で動きます（ソースもブックも外へ送りません）。
+**https://cool0707.github.io/ras/playground/** で、インストールせずに RAS を書いて動かせます。コンパイラーとExcel 互換レイヤーを WebAssembly にしたもので、すべてブラウザの中で動きます（ソースもブックも外へ送りません）。
 
 - 書いたそばから VBA に変換して表示し、エラー・警告をエディタに出します（「問題」でコードを選ぶと `ras explain` の説明を表示）。
 - 入力中に候補を補完します（VS Code 拡張と同じコンパイラーの補完。`.` の後のメンバー、スコープ内の名前、ほかのモジュールの `export`（選ぶと `import` を追加）、`(`・`,` の後の名前付き引数の引数名、`fx` の数式の中の Excel の関数。Ctrl+Space でも開きます）。

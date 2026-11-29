@@ -1,7 +1,8 @@
 # RAS Playground
 
 RAS をブラウザで書いて VBA に変換し、Excel なしで実行・テストするページです。GitHub Pages
-（https://cool0707.github.io/ras/）で公開しています。
+（https://cool0707.github.io/ras/playground/）で公開しています。
+サイトの最上位（https://cool0707.github.io/ras/）はリファレンス（`docs/site`、`tools/docs` が作る）です。
 
 ## しくみ
 
@@ -42,4 +43,5 @@ npm run build         # web/dist/ を作る（GitHub Pages に置くもの）
 ```
 
 `.github/workflows/pages.yml` が、すべての push と pull request でビルドとテストを行い、`main` では GitHub Pages に公開します。
+`web/dist/` はリファレンスのサイト（`tools/docs`）の `playground/` に入ります（`node tools/docs/build.mjs --playground web/dist`）。ページは相対パスでファイルを読むので、置く場所に依りません。
 初めて公開するときは、リポジトリの Settings → Pages の Source を「GitHub Actions」にしてください。

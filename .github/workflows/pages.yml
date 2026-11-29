@@ -1,7 +1,9 @@
-name: Playground
+name: Pages
 
-# The playground (web/): the compiler and the stand-in for Excel built to WebAssembly, published
-# to GitHub Pages from main. Pull requests and other branches build and test it without publishing.
+# GitHub Pages, published from main: the reference site (docs/site, built by tools/docs) at the
+# top and the playground (web/: the compiler and the stand-in for Excel built to WebAssembly) in
+# playground/. The site's code examples are compiled with the playground's WebAssembly. Pull
+# requests and other branches build and test both without publishing.
 on:
   push:
   pull_request:
@@ -11,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: playground-${{ github.ref }}
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -46,7 +48,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: |
+            web/package-lock.json
+            tools/docs/package-lock.json
       - name: Install
         working-directory: web
         run: npm ci
@@ -62,10 +66,16 @@ jobs:
       - name: Build
         working-directory: web
         run: npm run build
+      # The reference site, with the playground in playground/ (_site/).
+      - name: Build and check the reference site
+        working-directory: tools/docs
+        run: |
+          npm ci
+          node build.mjs --playground web/dist
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
-          path: web/dist
+          path: _site
 
   deploy:
     name: Deploy

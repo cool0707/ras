@@ -39,5 +39,6 @@ RAS のコードを書く・直すときは、まず早見表を読む。エラ�
 
 ## その他
 
+- [リファレンス（ガイド・同梱のライブラリと型定義の API）](https://cool0707.github.io/ras/)・[プレイグラウンド](https://cool0707.github.io/ras/playground/)
 - [今後実装する機能](docs/ROADMAP.md)
 - [サンプルプロジェクト](examples/sales-report)

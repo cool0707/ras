@@ -1,0 +1,73 @@
+{
+  "nav": [
+    {
+      "title": "はじめに",
+      "pages": ["index", "guide/first-steps", "guide/playground", "guide/cheatsheet"]
+    },
+    {
+      "title": "ガイド",
+      "pages": [
+        "guide/project",
+        "guide/sheets",
+        "guide/forms",
+        "guide/run",
+        "guide/test",
+        "guide/book",
+        "guide/debug",
+        "guide/sync",
+        "guide/commands",
+        "guide/ai",
+        "guide/spec"
+      ]
+    },
+    {
+      "title": "同梱のライブラリ",
+      "pages": [
+        "api/text",
+        "api/array",
+        "api/range",
+        "api/path",
+        "api/fs",
+        "api/csv",
+        "api/json",
+        "api/xml",
+        "api/dialog",
+        "api/validation",
+        "api/form-controls",
+        "api/win32",
+        "api/errors",
+        "api/test"
+      ]
+    },
+    {
+      "title": "型定義（Excel・VBA）",
+      "pages": ["types/excel", "types/vba", "types/office", "types/msforms", "types/scripting"]
+    }
+  ],
+  "aliases": {
+    "range": "Excel.Range",
+    "cell": "Excel.Range",
+    "target": "Excel.Range",
+    "ws": "Excel.Worksheet",
+    "sheet": "Excel.Worksheet",
+    "wb": "Excel.Workbook",
+    "book": "Excel.Workbook",
+    "workbooks": "Excel.Workbooks",
+    "worksheets": "Excel.Sheets",
+    "s": "string",
+    "xs": "Array",
+    "fs": "module:fs",
+    "path": "module:path",
+    "csv": "module:csv",
+    "json": "module:json",
+    "xml": "module:xml",
+    "z": "module:validation",
+    "d": "dialog.Dialog",
+    "p": "dialog.Progress",
+    "e": "RAS_Error",
+    "node": "xml.XmlNode",
+    "form": "validation.FormValidator"
+  },
+  "internal": ["ras_range.loose", "ras_range.textMatches", "ras_range.search"],
+  "hidden": ["dialog_form.ras", "ras_collections.ras"]
+}

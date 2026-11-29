@@ -1,0 +1,90 @@
+---
+title: プロジェクトの構成
+description: RAS のプロジェクトのフォルダー、ras.toml、ファイルと VBA のモジュールの対応、import。
+---
+
+## フォルダー
+
+```
+myproject/
+  ras.toml
+  src/            *.ras（標準モジュール。ファイルごとに 1 つ）
+  objects/        シート・ThisWorkbook のモジュール（<コード名>.ras、ThisWorkbook.ras）
+  forms/          ユーザーフォームのデザイン（*.form.json）とコードビハインド（*.ras）
+  types/          追加の型定義（*.d.ras）
+  test/           テスト（*.test.ras）とテスト用のヘルパー・フィクスチャ。ブックには入らない
+  vba/            ブックから取り出した手書きの VBA
+  build/          生成物（.bas / .cls / .rasmap、デバッグ実行・テストの JavaScript、実行結果のブック、バックアップ）
+```
+
+`build/` の中のファイルは `ras build` / `ras run` / `ras test` が作り直すので、直接編集しません。
+
+## ファイルとモジュール
+
+RAS のファイルと VBA のモジュールは一対一に対応します。
+
+| ファイル | VBA のモジュール |
+|---|---|
+| `src/main.ras` | 標準モジュール `Main`（ファイル名から。`mod_util.ras` → `ModUtil`） |
+| `class` の宣言（どのファイルでも） | クラスごとのクラス モジュール（`<クラス名>.cls`。1 つのファイルに複数書ける） |
+| `objects/Sheet1.ras` | コード名 `Sheet1` のシートのモジュール（[シートとブックのコード](sheets.md)） |
+| `objects/ThisWorkbook.ras` | `ThisWorkbook` |
+| `forms/frmInput.ras` と `forms/frmInput.form.json` | ユーザーフォーム `frmInput`（[ユーザーフォーム](forms.md)） |
+| 同梱のライブラリ | 使ったときだけ `RAS_Range`・`RAS_Fs` など |
+
+関数・変数・コードの無い `.ras` ファイルからは、VBA のモジュールを生成しません。
+
+## import
+
+ほかのモジュールの `export` は、プロジェクトのフォルダーからのパスで `import` します。`src/` の標準モジュールは、シートのコード名と同じく `import` なしでモジュール名でも呼べます（`Main.hello()`）。
+
+```typescript
+// src/report.ras
+import { formatYen } from "src/util";
+import * as fs from "fs";                    // 同梱のライブラリ
+
+export function writeReport(p: string) {
+    fs.writeText(p, formatYen(1200));
+}
+```
+
+```typescript
+// src/util.ras
+export function formatYen(n: int): string {
+    return format(n, "#,##0") + " 円";
+}
+```
+
+同梱のライブラリは `import * as fs from "fs"`（`path`・`csv`・`json`・`xml`）、`import { Dialog } from "dialog"` のように取り込みます。Range・シート・ブック・文字列・配列の拡張メソッドはインポートしなくても使えます。
+
+## ras.toml
+
+```toml
+[project]
+name = "SalesReport"
+workbook = "SalesReport.xlsm"   # 書き込み先・Excel なしの実行に使うブック
+
+[build]
+opt-level = 1           # 0: 展開なし / 1: ループ内自動展開 / 2: 積極的
+erl = true              # 行番号付与（エラーの .ras の位置）
+
+[pack]
+backup-generations = 5
+
+[sync]
+pull-unmanaged = true   # 同期・ras pack のときに、ブックの手書きの VBA を RAS に変換して取り込む
+sheet-files = true      # 同期のときに、ファイルの無いシート・ThisWorkbook に objects/ のファイルを作成する
+
+[lint]
+stand-in = false        # true: Excel なしの実行で使えない API を常に警告する
+
+[test]
+include = ["test/**/*.test.ras"]
+timeout-ms = 10000
+```
+
+すべての項目は [言語仕様](spec.md) の §15.2 にあります。
+
+## 型定義の追加（types/）
+
+`ras.toml` の `workbook` を指定しないときのシートのコード名や、手書きの VBA・外部のライブラリの型は、`types/*.d.ras` に宣言します（[examples/sales-report](../../../examples/sales-report) の `types/sheets.d.ras`）。同梱の型定義は [型定義（Excel・VBA）](../types/excel.md) にあります。
