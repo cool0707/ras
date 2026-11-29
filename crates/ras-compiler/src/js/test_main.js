@@ -7,6 +7,12 @@
 //              RAS_TEST_EVENTS = path of the file the results are appended to, one JSON object a line,
 //              RAS_TEST_OPTIONS = JSON: { filter, ci, bail, saveWorkbooks, workbooksDir, timeoutMs }.
 "use strict";
+
+// The display language of messages: Japanese unless RAS_LANG (set by whoever runs this file,
+// `globalThis.RAS_LANG` in the browser) names another language.
+const rasJa = () => String(globalThis.RAS_LANG ?? (typeof process !== "undefined" && process.env ? process.env.RAS_LANG : undefined) ?? "ja").startsWith("ja");
+/** A message in the display language. */
+const L = (ja, en) => (rasJa() ? ja : en);
 const fs = require("fs");
 const path = require("path");
 const $rt = require("./ras-runtime.js");
@@ -20,7 +26,7 @@ function main(argv) {
     const wanted = String(argv[0] || "").split(path.sep).join("/");
     const file = manifest.tests.find((t) => t.file === wanted);
     if (!file) {
-        console.error(`テストファイル ${wanted} が見つかりません`);
+        console.error(L(`テストファイル ${wanted} が見つかりません`, `Test file ${wanted} not found`));
         process.exitCode = 2;
         return;
     }
@@ -53,7 +59,7 @@ function main(argv) {
         if (typeof loaded.Main === "function") loaded.Main();
     } catch (err) {
         const e = $rt.caught(err);
-        emit({ type: "fatal", message: `テストの読み込み中にエラーが起きました: ${e.description}`, code: e.code, file: e.rasFile || null, line: e.rasLine || 0 });
+        emit({ type: "fatal", message: L(`テストの読み込み中にエラーが起きました: ${e.description}`, `An error occurred while loading the tests: ${e.description}`), code: e.code, file: e.rasFile || null, line: e.rasLine || 0 });
         process.exitCode = 2;
         return;
     }

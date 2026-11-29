@@ -767,8 +767,9 @@ impl<'p> Lowerer<'p> {
                     d.module,
                     d.name_span,
                     "W0501",
-                    format!(
+                    ras_i18n::trf!(
                         "ジェネリック関数 `{}` から {n} 個の実装が出力されます（閾値 {limit}）",
+                        "generic function `{}` is emitted as {n} instances (threshold {limit})",
                         d.name
                     ),
                 );
@@ -785,8 +786,9 @@ impl<'p> Lowerer<'p> {
                     f.module,
                     f.name_span,
                     "I0502",
-                    format!(
+                    ras_i18n::trf!(
                         "ジェネリック関数 `{}` は一度も呼ばれていないため、何も出力されません",
+                        "generic function `{}` is never called, so nothing is emitted for it",
                         f.name
                     ),
                 );
@@ -1204,7 +1206,7 @@ impl<'p> Lowerer<'p> {
                 // A form's `export let` (spec §14.11.2): VBA has no `Public` arrays and
                 // structures in an object module.
                 if d.exported && prog.modules[m].form.is_some() && (arr || d.ty.has_struct()) {
-                    self.diag(Severity::Error, m, d.name_span, "E0643", format!("フォームの変数 `{}` は `export` できません（VBA はフォームのモジュールの配列・構造体を公開できないためです）。関数を通して読み書きしてください", d.name));
+                    self.diag(Severity::Error, m, d.name_span, "E0643", ras_i18n::trf!("フォームの変数 `{}` は `export` できません（VBA はフォームのモジュールの配列・構造体を公開できないためです）。関数を通して読み書きしてください","variable `{}` of a form cannot be `export`ed (VBA cannot make arrays and structs of a form's module public). Read and write it through functions", d.name));
                 }
                 if self.with_events.contains(&EventSource::Var(v)) {
                     // Its object's events are handled (spec §12.2.2).
@@ -1245,7 +1247,10 @@ impl<'p> Lowerer<'p> {
                         m,
                         Span::default(),
                         "E0603",
-                        "3 次元以上の配列には対応していません（`T[][]` までです）",
+                        ras_i18n::tr!(
+                            "3 次元以上の配列には対応していません（`T[][]` までです）",
+                            "arrays of three or more dimensions are not supported (up to `T[][]`)"
+                        ),
                     );
                 }
                 // Arrays of `any` live in a plain Variant so that Range data is never copied (spec §9.2.1).
@@ -1428,7 +1433,7 @@ impl<'p> Lowerer<'p> {
             };
             // A recursion whose type arguments keep growing (`f<T>` calling `f<T[]>`) never ends (spec §2.4.1).
             if count == 257 {
-                self.diag(Severity::Error, def.module, def.name_span, "E0602", format!("ジェネリック関数 `{}` の展開が終わりません（呼び出しのたびに型引数が大きくなる再帰は使えません）", def.name));
+                self.diag(Severity::Error, def.module, def.name_span, "E0602", ras_i18n::trf!("ジェネリック関数 `{}` の展開が終わりません（呼び出しのたびに型引数が大きくなる再帰は使えません）","the instantiation of generic function `{}` does not terminate (recursion whose type arguments grow with each call is not allowed)", def.name));
             }
             if count <= 256 {
                 self.fn_queue.push((f, targs.to_vec()));
@@ -1491,7 +1496,7 @@ impl<'p> Lowerer<'p> {
             if self.vtype(&ty).1 || ty.has_struct() {
                 let m = self.src_module();
                 let span = self.pc.closure_span.unwrap_or_default();
-                self.diag(Severity::Error, m, span, "E0642", format!("アロー関数の中から、フォーム・シートのファイルの配列・構造体の変数 `{}` は参照できません（アロー関数は別のクラスになり、VBA はオブジェクト モジュールの配列・構造体を公開できないためです）。アロー関数の外で値を取り出すか、関数を通して読み書きしてください", d.name));
+                self.diag(Severity::Error, m, span, "E0642", ras_i18n::trf!("アロー関数の中から、フォーム・シートのファイルの配列・構造体の変数 `{}` は参照できません（アロー関数は別のクラスになり、VBA はオブジェクト モジュールの配列・構造体を公開できないためです）。アロー関数の外で値を取り出すか、関数を通して読み書きしてください","an arrow function cannot refer to array or struct variable `{}` of a form or sheet file (the arrow function becomes a separate class, and VBA cannot make arrays and structs of an object module public). Read the value outside the arrow function, or read and write it through functions", d.name));
             }
         }
         if !d.exported {
@@ -2269,7 +2274,7 @@ impl<'p> Lowerer<'p> {
         for &m in &def.methods {
             let d = &prog.fns[m];
             if d.is_generic() {
-                self.diag(Severity::Error, d.module, d.name_span, "E0601", "クラスのジェネリックメソッドにはまだ対応していません。モジュールのジェネリック関数（拡張メソッド）を使ってください");
+                self.diag(Severity::Error, d.module, d.name_span, "E0601", ras_i18n::tr!("クラスのジェネリックメソッドにはまだ対応していません。モジュールのジェネリック関数（拡張メソッド）を使ってください", "generic methods of classes are not supported yet. Use a generic function of a module (an extension method)"));
                 continue;
             }
             // An event (spec §12.2.2): VBA's `Event`, and the procedure that raises it.
@@ -2584,7 +2589,7 @@ impl<'p> Lowerer<'p> {
             }
             for ev in &f.attrs.on_events {
                 if let Some(EventSource::Var(v)) = prog.event_source(f.id, &ev.target) {
-                    self.diag(Severity::Error, f.module, ev.span, "E0610", format!("`@on(\"{}.{}\")`: 標準モジュールの変数 `{}` のイベントは受け取れません（VBA の `WithEvents` は、標準モジュールに置けません）。変数とハンドラを、クラスのフィールドとメソッドにするか、`objects/` のシート・`ThisWorkbook` のファイルに移してください", ev.target, ev.event, prog.vars[v].name));
+                    self.diag(Severity::Error, f.module, ev.span, "E0610", ras_i18n::trf!("`@on(\"{}.{}\")`: 標準モジュールの変数 `{}` のイベントは受け取れません（VBA の `WithEvents` は、標準モジュールに置けません）。変数とハンドラを、クラスのフィールドとメソッドにするか、`objects/` のシート・`ThisWorkbook` のファイルに移してください","`@on(\"{}.{}\")`: the events of variable `{}` of a standard module cannot be received (VBA's `WithEvents` cannot be used in a standard module). Make the variable and the handler a field and a method of a class, or move them to a sheet's or `ThisWorkbook`'s file in `objects/`", ev.target, ev.event, prog.vars[v].name));
                     continue;
                 }
                 let wb = ev.target.eq_ignore_ascii_case("Workbook")
@@ -2592,7 +2597,11 @@ impl<'p> Lowerer<'p> {
                 let file = if wb {
                     "objects/ThisWorkbook.ras".to_string()
                 } else if ev.target.eq_ignore_ascii_case("Worksheet") {
-                    "objects/<シートのコード名>.ras".to_string()
+                    ras_i18n::tr!(
+                        "objects/<シートのコード名>.ras",
+                        "objects/<sheet code name>.ras"
+                    )
+                    .to_string()
                 } else {
                     format!("objects/{}.ras", ev.target)
                 };
@@ -2601,7 +2610,7 @@ impl<'p> Lowerer<'p> {
                 } else {
                     format!("Worksheet.{}", ev.event)
                 };
-                self.diag(Severity::Error, f.module, ev.span, "E0610", format!("`@on(\"{}.{}\")`: イベントハンドラは、そのイベントを起こすシート・ブックのファイルに書きます。`{file}` に `@on(\"{on}\")` として書いてください（`src/` のファイルは標準モジュールで、イベントを受け取れません）", ev.target, ev.event));
+                self.diag(Severity::Error, f.module, ev.span, "E0610", ras_i18n::trf!("`@on(\"{}.{}\")`: イベントハンドラは、そのイベントを起こすシート・ブックのファイルに書きます。`{file}` に `@on(\"{on}\")` として書いてください（`src/` のファイルは標準モジュールで、イベントを受け取れません）","`@on(\"{}.{}\")`: an event handler goes in the file of the sheet or workbook that raises the event. Write it in `{file}` as `@on(\"{on}\")` (files in `src/` are standard modules and cannot receive events)", ev.target, ev.event));
             }
         }
         // (module, object, event procedure) → handlers in declaration order
@@ -2635,9 +2644,9 @@ impl<'p> Lowerer<'p> {
                         || (!is_wb && ev.target.eq_ignore_ascii_case("ThisWorkbook"))
                     {
                         let msg = if is_wb {
-                            format!("`@on(\"{}.{}\")`: シートのイベントは、そのシートのファイル（`objects/<シートのコード名>.ras`）に書きます。すべてのシートのイベントをブックで受け取るには `@on(\"Workbook.Sheet{}\")` を使います", ev.target, ev.event, ev.event)
+                            ras_i18n::trf!("`@on(\"{}.{}\")`: シートのイベントは、そのシートのファイル（`objects/<シートのコード名>.ras`）に書きます。すべてのシートのイベントをブックで受け取るには `@on(\"Workbook.Sheet{}\")` を使います","`@on(\"{}.{}\")`: a sheet's events go in the sheet's file (`objects/<sheet code name>.ras`). To receive the events of all sheets in the workbook, use `@on(\"Workbook.Sheet{}\")`", ev.target, ev.event, ev.event)
                         } else {
-                            format!("`@on(\"{}.{}\")`: ブックのイベントは `objects/ThisWorkbook.ras` に書きます", ev.target, ev.event)
+                            ras_i18n::trf!("`@on(\"{}.{}\")`: ブックのイベントは `objects/ThisWorkbook.ras` に書きます","`@on(\"{}.{}\")`: the workbook's events go in `objects/ThisWorkbook.ras`", ev.target, ev.event)
                         };
                         self.diag(Severity::Error, m, ev.span, "E0610", msg);
                         continue;
@@ -2661,9 +2670,12 @@ impl<'p> Lowerer<'p> {
                                         m,
                                         ev.span,
                                         "E0611",
-                                        format!(
+                                        ras_i18n::trf!(
                                             "`@on(\"{}.{}\")`: イベント `{}` には対応していません",
-                                            ev.target, ev.event, ev.event
+                                            "`@on(\"{}.{}\")`: event `{}` is not supported",
+                                            ev.target,
+                                            ev.event,
+                                            ev.event
                                         ),
                                     );
                                     continue;
@@ -2703,25 +2715,38 @@ impl<'p> Lowerer<'p> {
                                 None => {
                                     let known = sheet_control_events(&control.control_type);
                                     let hint = if known.is_empty() {
-                                        format!("{} のイベントは扱えません", control.control_type)
+                                        ras_i18n::trf!(
+                                            "{} のイベントは扱えません",
+                                            "the events of {} are not supported",
+                                            control.control_type
+                                        )
                                     } else {
-                                        format!("使えるイベント: {}", known.join(", "))
+                                        ras_i18n::trf!(
+                                            "使えるイベント: {}",
+                                            "available events: {}",
+                                            known.join(", ")
+                                        )
                                     };
-                                    self.diag(Severity::Error, m, ev.span, "E0611", format!("`@on(\"{}.{}\")`: {} にイベント `{}` はありません（{hint}）", ev.target, ev.event, control.name, ev.event));
+                                    self.diag(Severity::Error, m, ev.span, "E0611", ras_i18n::trf!("`@on(\"{}.{}\")`: {} にイベント `{}` はありません（{hint}）","`@on(\"{}.{}\")`: {} has no event `{}` ({hint})", ev.target, ev.event, control.name, ev.event));
                                     continue;
                                 }
                             }
                         } else {
                             let what = if is_wb {
-                                "ブック".to_string()
+                                ras_i18n::tr!("ブック", "the workbook").to_string()
                             } else {
-                                format!("シート `{}` ", md.vba_name)
+                                ras_i18n::trf!("シート `{}` ", "sheet `{}`", md.vba_name)
                             };
-                            self.diag(Severity::Error, m, ev.span, "E0613", format!("`@on(\"{}.{}\")`: {what}にコントロール `{}` がありません（{}自身のイベントは `{own}.イベント`）", ev.target, ev.event, ev.target, if is_wb { "ブック" } else { "シート" }));
+                            let whose = if is_wb {
+                                ras_i18n::tr!("ブック", "the workbook's")
+                            } else {
+                                ras_i18n::tr!("シート", "the sheet's")
+                            };
+                            self.diag(Severity::Error, m, ev.span, "E0613", ras_i18n::trf!("`@on(\"{}.{}\")`: {what}にコントロール `{}` がありません（{}自身のイベントは `{own}.イベント`）", "`@on(\"{}.{}\")`: {what} has no control `{}` ({} own events are `{own}.<event>`)", ev.target, ev.event, ev.target, whose));
                             continue;
                         };
                     if d.params.len() > params.len() {
-                        self.diag(Severity::Error, m, ev.span, "E0612", format!("イベント `{object}_{event}` の引数は {} 個ですが、ハンドラ `{}` は {} 個受け取ります", params.len(), d.name, d.params.len()));
+                        self.diag(Severity::Error, m, ev.span, "E0612", ras_i18n::trf!("イベント `{object}_{event}` の引数は {} 個ですが、ハンドラ `{}` は {} 個受け取ります","event `{object}_{event}` has {} arguments, but handler `{}` takes {}", params.len(), d.name, d.params.len()));
                         continue;
                     }
                     match table
@@ -2817,7 +2842,7 @@ impl<'p> Lowerer<'p> {
                 for &f in &prog.modules[t.module].fns {
                     let d = &prog.fns[f];
                     if d.proc_ident().eq_ignore_ascii_case(&proc_name) {
-                        self.diag(Severity::Error, t.module, d.name_span, "E0614", format!("関数 `{}` の名前はイベント プロシージャ `{proc_name}` と同じです。別の名前にしてください（`@on(\"{}.{}\")` で受け取ります）", d.name, t.object, t.event));
+                        self.diag(Severity::Error, t.module, d.name_span, "E0614", ras_i18n::trf!("関数 `{}` の名前はイベント プロシージャ `{proc_name}` と同じです。別の名前にしてください（`@on(\"{}.{}\")` で受け取ります）","function `{}` has the same name as event procedure `{proc_name}`. Rename it (receive the event with `@on(\"{}.{}\")`)", d.name, t.object, t.event));
                     }
                 }
             }
@@ -3082,9 +3107,12 @@ impl<'p> Lowerer<'p> {
                             continue;
                         }
                         let problem = if d.is_const {
-                            Some("`const` にはできません（代入したオブジェクトのイベントを受け取るため、`let` で宣言します）")
+                            Some(ras_i18n::tr!("`const` にはできません（代入したオブジェクトのイベントを受け取るため、`let` で宣言します）", "it cannot be `const` (declare it with `let`: the events of the object assigned to it are received)"))
                         } else if d.exported {
-                            Some("`export` できません")
+                            Some(ras_i18n::tr!(
+                                "`export` できません",
+                                "it cannot be `export`ed"
+                            ))
                         } else {
                             None
                         };
@@ -3093,7 +3121,10 @@ impl<'p> Lowerer<'p> {
                     EventSource::Field(c, i) => {
                         let fld = &prog.classes[c].fields[i];
                         let problem = if !prog.classes[c].type_params.is_empty() {
-                            Some("ジェネリック クラスのフィールドにはできません")
+                            Some(ras_i18n::tr!(
+                                "ジェネリック クラスのフィールドにはできません",
+                                "it cannot be a field of a generic class"
+                            ))
                         } else {
                             None
                         };
@@ -3102,7 +3133,7 @@ impl<'p> Lowerer<'p> {
                 };
                 let problem = match problem {
                     Some(p) => Some(p.to_string()),
-                    None if self.event_class(&ty).is_none() => Some(format!("型 `{}` のイベントは受け取れません（`Excel.Application`・`Excel.Workbook`・`Excel.Worksheet`・`MSForms.CommandButton` のように、イベントを持つクラスの型を 1 つだけ書きます。`object`・`any`・ユニオン型・配列・`event` を宣言していないクラスは使えません）", prog.show(&ty))),
+                    None if self.event_class(&ty).is_none() => Some(ras_i18n::trf!("型 `{}` のイベントは受け取れません（`Excel.Application`・`Excel.Workbook`・`Excel.Worksheet`・`MSForms.CommandButton` のように、イベントを持つクラスの型を 1 つだけ書きます。`object`・`any`・ユニオン型・配列・`event` を宣言していないクラスは使えません）","the events of type `{}` cannot be received (write exactly one class type that has events, such as `Excel.Application`, `Excel.Workbook`, `Excel.Worksheet` or `MSForms.CommandButton`; `object`, `any`, union types, arrays and classes that declare no `event` cannot be used)", prog.show(&ty))),
                     None => None,
                 };
                 match problem {
@@ -3111,9 +3142,11 @@ impl<'p> Lowerer<'p> {
                         f.module,
                         ev.span,
                         "E0615",
-                        format!(
+                        ras_i18n::trf!(
                             "`@on(\"{}.{}\")`: `{name}` のイベントは受け取れません: {p}",
-                            ev.target, ev.event
+                            "`@on(\"{}.{}\")`: the events of `{name}` cannot be received: {p}",
+                            ev.target,
+                            ev.event
                         ),
                     ),
                     None => {
@@ -3185,7 +3218,7 @@ impl<'p> Lowerer<'p> {
                     {
                         Some(e) => e,
                         None => {
-                            self.diag(Severity::Error, d.module, ev.span, "E0611", format!("`@on(\"{}.{}\")`: `{}` にイベント `{}` はありません（または対応していません）", ev.target, ev.event, prog.class_display(class), ev.event));
+                            self.diag(Severity::Error, d.module, ev.span, "E0611", ras_i18n::trf!("`@on(\"{}.{}\")`: `{}` にイベント `{}` はありません（または対応していません）","`@on(\"{}.{}\")`: `{}` has no event `{}` (or it is not supported)", ev.target, ev.event, prog.class_display(class), ev.event));
                             continue;
                         }
                     },
@@ -3204,7 +3237,7 @@ impl<'p> Lowerer<'p> {
                     }
                 };
                 if d.params.len() > params.len() {
-                    self.diag(Severity::Error, d.module, ev.span, "E0612", format!("イベント `{object}_{event}` の引数は {} 個ですが、ハンドラ `{}` は {} 個受け取ります", params.len(), d.name, d.params.len()));
+                    self.diag(Severity::Error, d.module, ev.span, "E0612", ras_i18n::trf!("イベント `{object}_{event}` の引数は {} 個ですが、ハンドラ `{}` は {} 個受け取ります","event `{object}_{event}` has {} arguments, but handler `{}` takes {}", params.len(), d.name, d.params.len()));
                     continue;
                 }
                 match table
@@ -3226,7 +3259,7 @@ impl<'p> Lowerer<'p> {
             for &f in fns {
                 let d = &prog.fns[f];
                 if d.proc_ident().eq_ignore_ascii_case(&proc_name) {
-                    self.diag(Severity::Error, d.module, d.name_span, "E0614", format!("関数 `{}` の名前はイベント プロシージャ `{proc_name}` と同じです。別の名前にしてください（`@on(\"{}.{}\")` で受け取ります）", d.name, t.object, t.event));
+                    self.diag(Severity::Error, d.module, d.name_span, "E0614", ras_i18n::trf!("関数 `{}` の名前はイベント プロシージャ `{proc_name}` と同じです。別の名前にしてください（`@on(\"{}.{}\")` で受け取ります）","function `{}` has the same name as event procedure `{proc_name}`. Rename it (receive the event with `@on(\"{}.{}\")`)", d.name, t.object, t.event));
                 }
             }
             let mut calls = Vec::new();
@@ -3552,7 +3585,7 @@ impl<'p> Lowerer<'p> {
                         })
                 };
                 let Some((host_type, object)) = host_type else {
-                    self.diag(Severity::Error, m, ev.span, "E0613", format!("`@on(\"{}.{}\")`: フォーム `{}` にコントロール `{}` がありません（フォーム自身のイベントは `UserForm.イベント`）", ev.target, ev.event, decl.name, ev.target));
+                    self.diag(Severity::Error, m, ev.span, "E0613", ras_i18n::trf!("`@on(\"{}.{}\")`: フォーム `{}` にコントロール `{}` がありません（フォーム自身のイベントは `UserForm.イベント`）","`@on(\"{}.{}\")`: form `{}` has no control `{}` (the form's own events are `UserForm.<event>`)", ev.target, ev.event, decl.name, ev.target));
                     continue;
                 };
                 let Some(def) = crate::userform::find_event(&host_type, &ev.event) else {
@@ -3562,27 +3595,42 @@ impl<'p> Lowerer<'p> {
                         .collect();
                     let hint = if known.is_empty() {
                         if host_type.eq_ignore_ascii_case("Page") {
-                            "ページのイベントは親の MultiPage で受け取ります".to_string()
+                            ras_i18n::tr!(
+                                "ページのイベントは親の MultiPage で受け取ります",
+                                "a page's events are received by its parent MultiPage"
+                            )
+                            .to_string()
                         } else {
-                            format!("{host_type} のイベントは扱えません")
+                            ras_i18n::trf!(
+                                "{host_type} のイベントは扱えません",
+                                "the events of {host_type} are not supported"
+                            )
                         }
                     } else {
-                        format!("使えるイベント: {}", known.join(", "))
+                        ras_i18n::trf!(
+                            "使えるイベント: {}",
+                            "available events: {}",
+                            known.join(", ")
+                        )
                     };
                     self.diag(
                         Severity::Error,
                         m,
                         ev.span,
                         "E0611",
-                        format!(
+                        ras_i18n::trf!(
                             "`@on(\"{}.{}\")`: {} にイベント `{}` はありません（{hint}）",
-                            ev.target, ev.event, object, ev.event
+                            "`@on(\"{}.{}\")`: {} has no event `{}` ({hint})",
+                            ev.target,
+                            ev.event,
+                            object,
+                            ev.event
                         ),
                     );
                     continue;
                 };
                 if d.params.len() > def.params.len() {
-                    self.diag(Severity::Error, m, ev.span, "E0612", format!("イベント `{object}_{}` の引数は {} 個（{}）ですが、ハンドラ `{}` は {} 個受け取ります", def.name, def.params.len(), def.ras_params(), d.name, d.params.len()));
+                    self.diag(Severity::Error, m, ev.span, "E0612", ras_i18n::trf!("イベント `{object}_{}` の引数は {} 個（{}）ですが、ハンドラ `{}` は {} 個受け取ります","event `{object}_{}` has {} arguments ({}), but handler `{}` takes {}", def.name, def.params.len(), def.ras_params(), d.name, d.params.len()));
                     continue;
                 }
                 let key = (object, def);
@@ -3718,7 +3766,7 @@ impl<'p> Lowerer<'p> {
             for &f in &md.fns {
                 let d = &prog.fns[f];
                 if d.proc_ident().eq_ignore_ascii_case(&proc_name) {
-                    self.diag(Severity::Error, m, d.name_span, "E0614", format!("関数 `{}` の名前はイベント プロシージャ `{proc_name}` と同じです。別の名前にしてください（`@on(\"{object}.{}\")` で受け取ります）", d.name, def.name));
+                    self.diag(Severity::Error, m, d.name_span, "E0614", ras_i18n::trf!("関数 `{}` の名前はイベント プロシージャ `{proc_name}` と同じです。別の名前にしてください（`@on(\"{object}.{}\")` で受け取ります）","function `{}` has the same name as event procedure `{proc_name}`. Rename it (receive the event with `@on(\"{object}.{}\")`)", d.name, def.name));
                 }
             }
             let mut body = Vec::new();

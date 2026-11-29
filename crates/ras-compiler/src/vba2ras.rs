@@ -1024,7 +1024,7 @@ impl<'a> Parser<'a> {
         if self.eat_op(op) {
             Ok(())
         } else {
-            Err(format!("`{op}` がありません"))
+            Err(ras_i18n::trf!("`{op}` がありません", "`{op}` is missing"))
         }
     }
 
@@ -1061,7 +1061,7 @@ impl<'a> Parser<'a> {
         match self.bump() {
             Some(Tok::Word(w, s)) => Ok((w.clone(), *s)),
             Some(Tok::Bracketed(w)) => Ok((w.clone(), None)),
-            _ => Err("名前がありません".into()),
+            _ => Err(ras_i18n::tr!("名前がありません", "a name is missing").into()),
         }
     }
 
@@ -1073,7 +1073,7 @@ impl<'a> Parser<'a> {
                 items.push(Item::Todo {
                     from: start,
                     to: start,
-                    reason: "読み取れない行です".into(),
+                    reason: ras_i18n::tr!("読み取れない行です", "cannot read this line").into(),
                 });
                 self.next_line();
                 continue;
@@ -1149,8 +1149,11 @@ impl<'a> Parser<'a> {
                     items.push(Item::Todo {
                         from: start,
                         to: start,
-                        reason: "Option Base には対応していません（RAS の配列は 0 始まりです）"
-                            .into(),
+                        reason: ras_i18n::tr!(
+                            "Option Base には対応していません（RAS の配列は 0 始まりです）",
+                            "Option Base is not supported (RAS arrays start at 0)"
+                        )
+                        .into(),
                     });
                 }
                 self.next_line();
@@ -1189,7 +1192,11 @@ impl<'a> Parser<'a> {
                 items.push(Item::Todo {
                     from: start,
                     to: start,
-                    reason: "Implements には対応していません".into(),
+                    reason: ras_i18n::tr!(
+                        "Implements には対応していません",
+                        "Implements is not supported"
+                    )
+                    .into(),
                 });
                 self.next_line();
                 continue;
@@ -1237,7 +1244,7 @@ impl<'a> Parser<'a> {
         let mut fields = Vec::new();
         loop {
             if self.at_end() {
-                return Err("End Type がありません".into());
+                return Err(ras_i18n::tr!("End Type がありません", "End Type is missing").into());
             }
             if self.toks().is_empty() {
                 self.next_line();
@@ -1333,10 +1340,18 @@ impl<'a> Parser<'a> {
                 "get" => "Get".into(),
                 "let" => "Let".into(),
                 "set" => "Set".into(),
-                _ => return Err("Property の種類が不明です".into()),
+                _ => {
+                    return Err(ras_i18n::tr!(
+                        "Property の種類が不明です",
+                        "unknown kind of Property"
+                    )
+                    .into())
+                }
             }
         } else {
-            return Err("プロシージャを読めません".into());
+            return Err(
+                ras_i18n::tr!("プロシージャを読めません", "cannot read the procedure").into(),
+            );
         };
         let (name, suffix) = self.ident()?;
         let mut params = Vec::new();
@@ -1359,7 +1374,11 @@ impl<'a> Parser<'a> {
             }
         }
         if !self.at_stmt_end() {
-            return Err("プロシージャの宣言を読めません".into());
+            return Err(ras_i18n::tr!(
+                "プロシージャの宣言を読めません",
+                "cannot read the procedure's declaration"
+            )
+            .into());
         }
         self.finish_stmt();
         let end_kw = match kind.as_str() {
@@ -1369,7 +1388,10 @@ impl<'a> Parser<'a> {
         };
         let body = self.block(&|p| p.starts_with(&["End", end_kw]))?;
         if self.at_end() {
-            return Err(format!("End {end_kw} がありません"));
+            return Err(ras_i18n::trf!(
+                "End {end_kw} がありません",
+                "End {end_kw} is missing"
+            ));
         }
         let end = self.li;
         self.finish_stmt();
@@ -1401,7 +1423,7 @@ impl<'a> Parser<'a> {
             self.ti += 1;
         }
         if !self.eat_kw("Declare") {
-            return Err("Declare を読めません".into());
+            return Err(ras_i18n::tr!("Declare を読めません", "cannot read Declare").into());
         }
         self.eat_kw("PtrSafe");
         let kind = if self.eat_kw("Function") {
@@ -1409,11 +1431,11 @@ impl<'a> Parser<'a> {
         } else if self.eat_kw("Sub") {
             "Sub"
         } else {
-            return Err("Declare を読めません".into());
+            return Err(ras_i18n::tr!("Declare を読めません", "cannot read Declare").into());
         };
         let (name, suffix) = self.ident()?;
         if !self.eat_kw("Lib") {
-            return Err("Declare の Lib がありません".into());
+            return Err(ras_i18n::tr!("Declare の Lib がありません", "Declare has no Lib").into());
         }
         self.bump();
         if self.eat_kw("Alias") {
@@ -1439,7 +1461,7 @@ impl<'a> Parser<'a> {
             }
         }
         if !self.at_stmt_end() {
-            return Err("Declare を読めません".into());
+            return Err(ras_i18n::tr!("Declare を読めません", "cannot read Declare").into());
         }
         Ok(Proc {
             kind: kind.into(),
@@ -1466,7 +1488,7 @@ impl<'a> Parser<'a> {
             self.ti += 1;
         }
         if !self.eat_kw("Event") {
-            return Err("Event を読めません".into());
+            return Err(ras_i18n::tr!("Event を読めません", "cannot read Event").into());
         }
         let (name, suffix) = self.ident()?;
         let mut params = Vec::new();
@@ -1480,7 +1502,7 @@ impl<'a> Parser<'a> {
             }
         }
         if !self.at_stmt_end() {
-            return Err("Event を読めません".into());
+            return Err(ras_i18n::tr!("Event を読めません", "cannot read Event").into());
         }
         Ok(Proc {
             kind: "Sub".into(),
@@ -1540,7 +1562,8 @@ impl<'a> Parser<'a> {
     fn enumeration(&mut self, vis: Option<&str>) -> PResult<Item> {
         let line = self.li;
         while !self.eat_kw("Enum") {
-            self.bump().ok_or("Enum を読めません")?;
+            self.bump()
+                .ok_or(ras_i18n::tr!("Enum を読めません", "cannot read Enum"))?;
         }
         let (name, _) = self.ident()?;
         self.next_line();
@@ -1561,7 +1584,7 @@ impl<'a> Parser<'a> {
             self.next_line();
         }
         if self.at_end() {
-            return Err("End Enum がありません".into());
+            return Err(ras_i18n::tr!("End Enum がありません", "End Enum is missing").into());
         }
         self.next_line();
         Ok(Item::Enum {
@@ -1583,7 +1606,9 @@ impl<'a> Parser<'a> {
                 if self.lines[self.li].bad {
                     let line = &self.lines[self.li];
                     out.push(Stmt {
-                        kind: StmtKind::Todo("読み取れない行です".into()),
+                        kind: StmtKind::Todo(
+                            ras_i18n::tr!("読み取れない行です", "cannot read this line").into(),
+                        ),
                         line: self.li,
                         comment: None,
                         blank_before: line.blank_before,
@@ -1729,7 +1754,7 @@ impl<'a> Parser<'a> {
             self.end_of_stmt()?;
             let body = self.block(&|p| p.starts_with(&["Loop"]))?;
             if self.at_end() {
-                return Err("Loop がありません".into());
+                return Err(ras_i18n::tr!("Loop がありません", "Loop is missing").into());
             }
             self.ti += 1;
             let post = self.loop_cond()?;
@@ -1742,7 +1767,7 @@ impl<'a> Parser<'a> {
             self.end_of_stmt()?;
             let body = self.block(&|p| p.starts_with(&["Wend"]))?;
             if self.at_end() {
-                return Err("Wend がありません".into());
+                return Err(ras_i18n::tr!("Wend がありません", "Wend is missing").into());
             }
             self.ti += 1;
             self.end_of_stmt()?;
@@ -1758,7 +1783,7 @@ impl<'a> Parser<'a> {
             self.end_of_stmt()?;
             let body = self.block(&|p| p.starts_with(&["End", "With"]))?;
             if self.at_end() {
-                return Err("End With がありません".into());
+                return Err(ras_i18n::tr!("End With がありません", "End With is missing").into());
             }
             self.ti += 2;
             self.end_of_stmt()?;
@@ -1781,7 +1806,13 @@ impl<'a> Parser<'a> {
                     let target = match self.bump() {
                         Some(Tok::Num(n, _)) => n.clone(),
                         Some(Tok::Word(w, _)) => w.clone(),
-                        _ => return Err("On Error GoTo の飛び先がありません".into()),
+                        _ => {
+                            return Err(ras_i18n::tr!(
+                                "On Error GoTo の飛び先がありません",
+                                "On Error GoTo has no target"
+                            )
+                            .into())
+                        }
                     };
                     self.end_of_stmt()?;
                     return Ok(if target == "0" {
@@ -1791,7 +1822,11 @@ impl<'a> Parser<'a> {
                     });
                 }
             }
-            return Err("On … GoTo / GoSub には対応していません".into());
+            return Err(ras_i18n::tr!(
+                "On … GoTo / GoSub には対応していません",
+                "On … GoTo / GoSub is not supported"
+            )
+            .into());
         }
         if kw("GoTo") {
             if let Some(Tok::Word(label, _)) = self.peek_at(1).cloned() {
@@ -1801,7 +1836,11 @@ impl<'a> Parser<'a> {
             }
         }
         if kw("GoTo") || kw("GoSub") || kw("Return") || kw("Resume") {
-            return Err(format!("{} には対応していません", head_word(&head)));
+            return Err(ras_i18n::trf!(
+                "{} には対応していません",
+                "{} is not supported",
+                head_word(&head)
+            ));
         }
         if kw("ReDim") {
             self.ti += 1;
@@ -1840,7 +1879,11 @@ impl<'a> Parser<'a> {
             return Ok(StmtKind::Erase(vars));
         }
         if kw("Stop") || kw("End") && self.peek_at(1).is_none_or(|t| *t == Tok::Colon) {
-            return Err(format!("{} には対応していません", head_word(&head)));
+            return Err(ras_i18n::trf!(
+                "{} には対応していません",
+                "{} is not supported",
+                head_word(&head)
+            ));
         }
         // `RaiseEvent Changed(1)`: a call of the class's `event Changed(index: int);`.
         if kw("RaiseEvent") {
@@ -1850,7 +1893,11 @@ impl<'a> Parser<'a> {
             return Ok(StmtKind::Call(e));
         }
         if kw("LSet") || kw("RSet") {
-            return Err(format!("{} には対応していません", head_word(&head)));
+            return Err(ras_i18n::trf!(
+                "{} には対応していません",
+                "{} is not supported",
+                head_word(&head)
+            ));
         }
         if let Some(k) = self.file_statement()? {
             return Ok(k);
@@ -1980,7 +2027,9 @@ impl<'a> Parser<'a> {
                 self.ti += 1;
                 let path = self.expr()?;
                 if !self.eat_kw("For") {
-                    return Err("Open … For を読めません".into());
+                    return Err(
+                        ras_i18n::tr!("Open … For を読めません", "cannot read Open … For").into(),
+                    );
                 }
                 let (mode, _) = self.ident()?;
                 let mode = match mode.to_ascii_lowercase().as_str() {
@@ -1989,7 +2038,12 @@ impl<'a> Parser<'a> {
                     "append" => "forAppend",
                     "binary" => "forBinary",
                     "random" => "forRandom",
-                    _ => return Err(format!("Open のモード `{mode}` を読めません")),
+                    _ => {
+                        return Err(ras_i18n::trf!(
+                            "Open のモード `{mode}` を読めません",
+                            "cannot read the Open mode `{mode}`"
+                        ))
+                    }
                 };
                 let mut access = None;
                 if self.eat_kw("Access") {
@@ -2002,7 +2056,11 @@ impl<'a> Parser<'a> {
                     } else if self.eat_kw("Write") {
                         "accessWrite"
                     } else {
-                        return Err("Open … Access を読めません".into());
+                        return Err(ras_i18n::tr!(
+                            "Open … Access を読めません",
+                            "cannot read Open … Access"
+                        )
+                        .into());
                     });
                 }
                 let mut share = None;
@@ -2018,11 +2076,17 @@ impl<'a> Parser<'a> {
                     } else if self.eat_kw("Write") {
                         "lockWrite"
                     } else {
-                        return Err("Open … Lock を読めません".into());
+                        return Err(ras_i18n::tr!(
+                            "Open … Lock を読めません",
+                            "cannot read Open … Lock"
+                        )
+                        .into());
                     });
                 }
                 if !self.eat_kw("As") {
-                    return Err("Open … As を読めません".into());
+                    return Err(
+                        ras_i18n::tr!("Open … As を読めません", "cannot read Open … As").into(),
+                    );
                 }
                 let n = self.file_number()?;
                 let len = if self.eat_kw("Len") {
@@ -2064,7 +2128,9 @@ impl<'a> Parser<'a> {
                 self.ti += 1;
                 let from = self.expr()?;
                 if !self.eat_kw("As") {
-                    return Err("Name … As を読めません".into());
+                    return Err(
+                        ras_i18n::tr!("Name … As を読めません", "cannot read Name … As").into(),
+                    );
                 }
                 let to = self.expr()?;
                 file(vec![FileArg::Value(from), FileArg::Value(to)], "rename")
@@ -2084,7 +2150,7 @@ impl<'a> Parser<'a> {
                             .peek()
                             .is_some_and(|t| t.is_op(",") || t.is_kw("Spc") || t.is_kw("Tab"))
                         {
-                            return Err("Print # の `,`（次のタブ位置）・Spc・Tab には対応していません（`;` で区切るか、文字列を組み立ててください）".into());
+                            return Err(ras_i18n::tr!("Print # の `,`（次のタブ位置）・Spc・Tab には対応していません（`;` で区切るか、文字列を組み立ててください）", "`,` (next tab position), Spc and Tab in Print # are not supported (separate with `;` or build the string)").into());
                         }
                         args.push(FileArg::Value(self.expr()?));
                         newline = true;
@@ -2213,7 +2279,11 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
         if !self.at_stmt_end() {
-            return Err("文の終わりを読めません".into());
+            return Err(ras_i18n::tr!(
+                "文の終わりを読めません",
+                "cannot read the end of the statement"
+            )
+            .into());
         }
         self.finish_stmt();
         Ok(())
@@ -2233,7 +2303,7 @@ impl<'a> Parser<'a> {
         self.ti += 1;
         let cond = self.expr()?;
         if !self.eat_kw("Then") {
-            return Err("Then がありません".into());
+            return Err(ras_i18n::tr!("Then がありません", "Then is missing").into());
         }
         if !self.at_stmt_end() || self.peek() == Some(&Tok::Colon) && self.peek_at(1).is_some() {
             // Single-line If: `If c Then a: b Else d`
@@ -2268,12 +2338,12 @@ impl<'a> Parser<'a> {
         arms.push((cond, body));
         loop {
             if self.at_end() {
-                return Err("End If がありません".into());
+                return Err(ras_i18n::tr!("End If がありません", "End If is missing").into());
             }
             if self.eat_kw("ElseIf") {
                 let c = self.expr()?;
                 if !self.eat_kw("Then") {
-                    return Err("Then がありません".into());
+                    return Err(ras_i18n::tr!("Then がありません", "Then is missing").into());
                 }
                 self.end_of_stmt()?;
                 let body = self.block(&stop)?;
@@ -2319,7 +2389,9 @@ impl<'a> Parser<'a> {
     fn select_stmt(&mut self) -> PResult<StmtKind> {
         self.ti += 1;
         if !self.eat_kw("Case") {
-            return Err("Select Case を読めません".into());
+            return Err(
+                ras_i18n::tr!("Select Case を読めません", "cannot read Select Case").into(),
+            );
         }
         let subject = self.expr()?;
         self.end_of_stmt()?;
@@ -2330,7 +2402,9 @@ impl<'a> Parser<'a> {
         let mut els = None;
         loop {
             if self.at_end() {
-                return Err("End Select がありません".into());
+                return Err(
+                    ras_i18n::tr!("End Select がありません", "End Select is missing").into(),
+                );
             }
             if self.starts_with(&["End", "Select"]) {
                 self.ti += 2;
@@ -2355,7 +2429,13 @@ impl<'a> Parser<'a> {
                         Some(Tok::Op(op)) if ["=", "<>", "<", ">", "<=", ">="].contains(op) => {
                             op.to_string()
                         }
-                        _ => return Err("Case Is の比較演算子を読めません".into()),
+                        _ => {
+                            return Err(ras_i18n::tr!(
+                                "Case Is の比較演算子を読めません",
+                                "cannot read the comparison operator of Case Is"
+                            )
+                            .into())
+                        }
                     };
                     items.push(CaseItem::Is(op, self.expr()?));
                 } else {
@@ -2391,7 +2471,11 @@ impl<'a> Parser<'a> {
         if self.eat_kw("Each") {
             let (var, _) = self.ident()?;
             if !self.eat_kw("In") {
-                return Err("For Each … In を読めません".into());
+                return Err(ras_i18n::tr!(
+                    "For Each … In を読めません",
+                    "cannot read For Each … In"
+                )
+                .into());
             }
             let coll = self.expr()?;
             self.end_of_stmt()?;
@@ -2402,7 +2486,7 @@ impl<'a> Parser<'a> {
         self.expect_op("=")?;
         let from = self.expr()?;
         if !self.eat_kw("To") {
-            return Err("For … To を読めません".into());
+            return Err(ras_i18n::tr!("For … To を読めません", "cannot read For … To").into());
         }
         let to = self.expr()?;
         let step = if self.eat_kw("Step") {
@@ -2428,7 +2512,7 @@ impl<'a> Parser<'a> {
             return Ok(body);
         }
         if self.at_end() {
-            return Err("Next がありません".into());
+            return Err(ras_i18n::tr!("Next がありません", "Next is missing").into());
         }
         self.ti += 1;
         let mut names: usize = 0;
@@ -2639,7 +2723,11 @@ impl<'a> Parser<'a> {
             });
         }
         if self.eat_kw("ByVal") {
-            return Err("引数の ByVal には対応していません".into());
+            return Err(ras_i18n::tr!(
+                "引数の ByVal には対応していません",
+                "ByVal on this argument is not supported"
+            )
+            .into());
         }
         Ok(Arg {
             name: None,
@@ -2649,7 +2737,7 @@ impl<'a> Parser<'a> {
 
     fn primary(&mut self) -> PResult<Expr> {
         let Some(t) = self.bump().cloned() else {
-            return Err("式がありません".into());
+            return Err(ras_i18n::tr!("式がありません", "an expression is missing").into());
         };
         Ok(match t {
             Tok::Num(n, f) => Expr::Num(n, f),
@@ -2673,21 +2761,41 @@ impl<'a> Parser<'a> {
                 "typeof" => {
                     let e = self.postfix()?;
                     if !self.eat_kw("Is") {
-                        return Err("TypeOf … Is を読めません".into());
+                        return Err(ras_i18n::tr!(
+                            "TypeOf … Is を読めません",
+                            "cannot read TypeOf … Is"
+                        )
+                        .into());
                     }
                     let _ = (e, self.type_name()?);
                     Expr::TypeOf
                 }
-                "addressof" => return Err("AddressOf には対応していません".into()),
+                "addressof" => {
+                    return Err(ras_i18n::tr!(
+                        "AddressOf には対応していません",
+                        "AddressOf is not supported"
+                    )
+                    .into())
+                }
                 _ if is_keyword(&w) && !is_name_keyword(&w) => {
-                    return Err(format!("`{w}` を式として読めません"));
+                    return Err(ras_i18n::trf!(
+                        "`{w}` を式として読めません",
+                        "cannot read `{w}` as an expression"
+                    ));
                 }
                 _ => Expr::Ident(w, s),
             },
             // A file number among the arguments (`Input(5, #1)`).
             Tok::Op("#") => return self.primary(),
-            Tok::Op(op) => return Err(format!("`{op}` を式として読めません")),
-            Tok::Colon => return Err("式がありません".into()),
+            Tok::Op(op) => {
+                return Err(ras_i18n::trf!(
+                    "`{op}` を式として読めません",
+                    "cannot read `{op}` as an expression"
+                ))
+            }
+            Tok::Colon => {
+                return Err(ras_i18n::tr!("式がありません", "an expression is missing").into())
+            }
         })
     }
 }
@@ -3686,7 +3794,14 @@ impl<'a> Emitter<'a> {
                         let name = Self::user_ident(&p.name);
                         self.line(format!("event {name}({});", params.join(", ")));
                     } else {
-                        self.todo(p.line, p.line, "Event はクラス モジュールにだけ書けます");
+                        self.todo(
+                            p.line,
+                            p.line,
+                            ras_i18n::tr!(
+                                "Event はクラス モジュールにだけ書けます",
+                                "Event can only be declared in a class module"
+                            ),
+                        );
                     }
                 }
                 Item::Declare { line, signature } => {
@@ -3703,7 +3818,7 @@ impl<'a> Emitter<'a> {
                                 self.declare_line(p);
                             }
                         }
-                        None => self.todo(*line, *line, "Declare には対応していません。src/ のモジュールに `declare module` で宣言してください"),
+                        None => self.todo(*line, *line, ras_i18n::tr!("Declare には対応していません。src/ のモジュールに `declare module` で宣言してください", "Declare is not supported. Declare it with `declare module` in a module in src/")),
                     }
                 }
                 Item::Enum {
@@ -3718,13 +3833,13 @@ impl<'a> Emitter<'a> {
                     let export = match self.target {
                         Target::Form(_) => {
                             if *public {
-                                self.todo(*line, *line, "Public な列挙型はフォームのコードビハインドで公開できません（フォームの中だけで使います）");
+                                self.todo(*line, *line, ras_i18n::tr!("Public な列挙型はフォームのコードビハインドで公開できません（フォームの中だけで使います）", "a Public enum cannot be public in a form's code-behind (it is used only in the form)"));
                             }
                             ""
                         }
                         Target::Document { .. } => {
                             if *public {
-                                self.todo(*line, *line, "Public な列挙型はシート・ThisWorkbook のファイルで公開できません（このファイルの中だけで使います。ほかのモジュールでも使うなら src/ のモジュールに移してください）");
+                                self.todo(*line, *line, ras_i18n::tr!("Public な列挙型はシート・ThisWorkbook のファイルで公開できません（このファイルの中だけで使います。ほかのモジュールでも使うなら src/ のモジュールに移してください）", "a Public enum cannot be public in a sheet's or ThisWorkbook's file (it is used only in this file; to use it from other modules, move it to a module in src/)"));
                             }
                             ""
                         }
@@ -3960,8 +4075,8 @@ impl<'a> Emitter<'a> {
                 .filter(|_| self.fallback && !matches!(self.target, Target::Class { .. }))
             {
                 Some(text) => self.raw_block(&text),
-                None if matches!(self.target, Target::Standard | Target::Class { .. }) => self.todo(from, to, "大きさを指定した配列のフィールドがあるユーザー定義型（Type）には対応していません"),
-                None => self.todo(from, to, "ユーザー定義型（Type）には対応していません。src/ のモジュールに struct として宣言してください"),
+                None if matches!(self.target, Target::Standard | Target::Class { .. }) => self.todo(from, to, ras_i18n::tr!("大きさを指定した配列のフィールドがあるユーザー定義型（Type）には対応していません", "user-defined types (Type) with a fixed-size array field are not supported")),
+                None => self.todo(from, to, ras_i18n::tr!("ユーザー定義型（Type）には対応していません。src/ のモジュールに struct として宣言してください", "user-defined types (Type) are not supported. Declare it as a struct in a module in src/")),
             }
             return;
         }
@@ -4061,7 +4176,7 @@ impl<'a> Emitter<'a> {
                 }
                 let form = !matches!(self.target, Target::Standard);
                 if public && matches!(self.target, Target::Document { .. }) {
-                    self.todo(s.line, s.line, "Public 変数はシート・ThisWorkbook のファイルで公開できません（このファイルの中だけの変数にしました。外から使うときは export した関数で受け渡してください）");
+                    self.todo(s.line, s.line, ras_i18n::tr!("Public 変数はシート・ThisWorkbook のファイルで公開できません（このファイルの中だけの変数にしました。外から使うときは export した関数で受け渡してください）", "a Public variable cannot be public in a sheet's or ThisWorkbook's file (made it a variable of this file only; to use it from outside, pass it through exported functions)"));
                 }
                 let start = self.out.len();
                 self.var_decls(vars, s);
@@ -4074,9 +4189,9 @@ impl<'a> Emitter<'a> {
                 let public = is_public_decl(&self.lines[s.line]);
                 let form = !matches!(self.target, Target::Standard);
                 if public && matches!(self.target, Target::Document { .. }) {
-                    self.todo(s.line, s.line, "Public 定数はシート・ThisWorkbook のファイルで公開できません（このファイルの中だけの定数にしました。ほかのモジュールでも使うなら src/ のモジュールに移してください）");
+                    self.todo(s.line, s.line, ras_i18n::tr!("Public 定数はシート・ThisWorkbook のファイルで公開できません（このファイルの中だけの定数にしました。ほかのモジュールでも使うなら src/ のモジュールに移してください）", "a Public constant cannot be public in a sheet's or ThisWorkbook's file (made it a constant of this file only; to use it from other modules, move it to a module in src/)"));
                 } else if public && form {
-                    self.todo(s.line, s.line, "Public 定数はフォームのコードビハインドで公開できません（フォームの中だけの定数にしました）");
+                    self.todo(s.line, s.line, ras_i18n::tr!("Public 定数はフォームのコードビハインドで公開できません（フォームの中だけの定数にしました）", "a Public constant cannot be public in a form's code-behind (made it a constant of the form only)"));
                 }
                 let start = self.out.len();
                 self.const_decls(vars, s);
@@ -4090,7 +4205,14 @@ impl<'a> Emitter<'a> {
                 }
             }
             StmtKind::Todo(reason) => self.todo(s.line, s.line, reason),
-            _ => self.todo(s.line, s.line, "モジュールレベルの文には対応していません"),
+            _ => self.todo(
+                s.line,
+                s.line,
+                ras_i18n::tr!(
+                    "モジュールレベルの文には対応していません",
+                    "module-level statements are not supported"
+                ),
+            ),
         }
     }
 
@@ -4139,7 +4261,7 @@ impl<'a> Emitter<'a> {
                 self.line(format!("let {name}: {ty} = new {ty}();{comment}"));
             } else if let Some(dims) = v.dims.as_ref().filter(|d| !d.is_empty()) {
                 if self.indent == self.base_indent {
-                    self.todo(s.line, s.line, "モジュールレベルの大きさを指定した配列には対応していません（使う前に redim で大きさを決めてください）");
+                    self.todo(s.line, s.line, ras_i18n::tr!("モジュールレベルの大きさを指定した配列には対応していません（使う前に redim で大きさを決めてください）", "module-level arrays with a size are not supported (set the size with redim before use)"));
                     self.line(format!("let {name}: {ty}{empty};{comment}"));
                 } else {
                     match self.bounds(dims) {
@@ -4440,7 +4562,7 @@ impl<'a> Emitter<'a> {
         self.result_used = false;
         let event = self.event_of(&p.name);
         if self.unsupported_event(&p.name) {
-            self.todo(p.line, p.line, "RAS が対応していないイベントのプロシージャです（ふつうの関数にしました。イベントでは呼ばれません）");
+            self.todo(p.line, p.line, ras_i18n::tr!("RAS が対応していないイベントのプロシージャです（ふつうの関数にしました。イベントでは呼ばれません）", "a procedure of an event RAS does not support (made it an ordinary function; it is not called by the event)"));
         }
         // `Static` variables keep their values between calls: variables of the module, named
         // after the procedure.
@@ -4586,7 +4708,7 @@ impl<'a> Emitter<'a> {
                 };
                 let constructor = class && p.name.eq_ignore_ascii_case("Class_Initialize");
                 if class && p.name.eq_ignore_ascii_case("Class_Terminate") {
-                    self.todo(p.line, p.line, "Class_Terminate には対応していません（ふつうのメソッドにしました。オブジェクトが破棄されるときには呼ばれません）");
+                    self.todo(p.line, p.line, ras_i18n::tr!("Class_Terminate には対応していません（ふつうのメソッドにしました。オブジェクトが破棄されるときには呼ばれません）", "Class_Terminate is not supported (made it an ordinary method; it is not called when the object is destroyed)"));
                 }
                 let ret = if p.kind == "Function" || p.kind == "Get" {
                     let t = self.ras_type(p.ret.as_ref(), p.suffix, p.ret_array);
@@ -4752,7 +4874,7 @@ impl<'a> Emitter<'a> {
                 if self.jump_labels.contains(&label.to_lowercase()) {
                     self.line(format!("break to{};{tail}", Self::user_ident(label)));
                 } else {
-                    self.todo(s.line, s.line, "GoTo には対応していません");
+                    self.todo(s.line, s.line, ras_i18n::tr!("GoTo には対応していません", "GoTo is not supported"));
                 }
             }
             StmtKind::File { func, args, result } => {
@@ -5001,7 +5123,7 @@ impl<'a> Emitter<'a> {
                     (_, Some(_)) => match cond(self, post) {
                         Ok(c) => {
                             if pre.is_some() {
-                                self.todo(s.line, s.line, "Do と Loop の両方に条件がある繰り返しは、Loop 側の条件だけにしました");
+                                self.todo(s.line, s.line, ras_i18n::tr!("Do と Loop の両方に条件がある繰り返しは、Loop 側の条件だけにしました", "a loop with conditions on both Do and Loop was given only the Loop condition"));
                             }
                             self.line(format!("do {{{tail}"));
                             self.indent += 1;
@@ -5051,16 +5173,16 @@ impl<'a> Emitter<'a> {
                     self.line(format!("break;{tail}"));
                 }
                 "do" => self.line(format!("break;{tail}")),
-                _ => self.todo(s.line, s.line, "この Exit には対応していません"),
+                _ => self.todo(s.line, s.line, ras_i18n::tr!("この Exit には対応していません", "this Exit is not supported")),
             },
             // Line numbers (`Erl`, also what RAS writes) are dropped.
             StmtKind::Label(l) if l.chars().all(|c| c.is_ascii_digit()) => {}
-            StmtKind::Label(_) => self.todo(s.line, s.line, "行ラベルには対応していません"),
+            StmtKind::Label(_) => self.todo(s.line, s.line, ras_i18n::tr!("行ラベルには対応していません", "line labels are not supported")),
             StmtKind::OnErrorResumeNext | StmtKind::OnErrorGoTo0 | StmtKind::OnErrorGoTo(_) => self
                 .todo(
                     s.line,
                     s.line,
-                    "この位置の On Error には対応していません（try / catch に書き換えてください）",
+                    ras_i18n::tr!("この位置の On Error には対応していません（try / catch に書き換えてください）", "On Error at this position is not supported (rewrite it with try / catch)"),
                 ),
         }
     }
@@ -5393,7 +5515,11 @@ impl<'a> Emitter<'a> {
                 let (t, _) = self.expr(e)?;
                 Ok(format!("{t}()"))
             }
-            _ => Err("この文には対応していません".into()),
+            _ => Err(ras_i18n::tr!(
+                "この文には対応していません",
+                "this statement is not supported"
+            )
+            .into()),
         }
     }
 
@@ -5496,8 +5622,9 @@ impl<'a> Emitter<'a> {
             Expr::Str(s) => (ras_string(s), PRIMARY),
             Expr::Formula(f) => (formula_string(f), PRIMARY),
             Expr::Date(d) => {
-                return Err(format!(
-                    "日付リテラル #{d}# には対応していません（dateSerial などで書いてください）"
+                return Err(ras_i18n::trf!(
+                    "日付リテラル #{d}# には対応していません（dateSerial などで書いてください）",
+                    "date literal #{d}# is not supported (write it with dateSerial or similar)"
                 ))
             }
             Expr::Bool(b) => ((if *b { "true" } else { "false" }).into(), PRIMARY),
@@ -5507,11 +5634,23 @@ impl<'a> Emitter<'a> {
             Expr::Null => ("dbNull".into(), PRIMARY),
             Expr::Me => match self.self_ref() {
                 Some(me) => (me, PRIMARY),
-                None => return Err("標準モジュールの Me には対応していません".into()),
+                None => {
+                    return Err(ras_i18n::tr!(
+                        "標準モジュールの Me には対応していません",
+                        "Me in a standard module is not supported"
+                    )
+                    .into())
+                }
             },
             Expr::Ident(name, _) => (self.name_ref(name, false), PRIMARY),
             Expr::Member(obj, name) => (self.member(obj.as_deref(), name, false)?, PRIMARY),
-            Expr::Bang => return Err("`!` によるメンバー参照には対応していません".into()),
+            Expr::Bang => {
+                return Err(ras_i18n::tr!(
+                    "`!` によるメンバー参照には対応していません",
+                    "member access with `!` is not supported"
+                )
+                .into())
+            }
             Expr::Call(callee, args) => (self.call(callee, args)?, PRIMARY),
             Expr::Paren(inner) => {
                 let (t, _) = self.expr(inner)?;
@@ -5520,11 +5659,20 @@ impl<'a> Emitter<'a> {
             Expr::New(t) => {
                 let ty = self.type_of(t);
                 if ty == "object" {
-                    return Err(format!("New {t} には対応していません"));
+                    return Err(ras_i18n::trf!(
+                        "New {t} には対応していません",
+                        "New {t} is not supported"
+                    ));
                 }
                 (format!("new {ty}()"), PRIMARY)
             }
-            Expr::TypeOf => return Err("TypeOf … Is には対応していません".into()),
+            Expr::TypeOf => {
+                return Err(ras_i18n::tr!(
+                    "TypeOf … Is には対応していません",
+                    "TypeOf … Is is not supported"
+                )
+                .into())
+            }
             Expr::Unary(op, inner) => match *op {
                 "-" => (format!("-{}", self.operand(inner, UNARY)?), UNARY),
                 // `Not Not a` of an array: whether it has been dimensioned.
@@ -5702,7 +5850,12 @@ impl<'a> Emitter<'a> {
                     ),
                     PRIMARY,
                 ),
-                _ => return Err(format!("{op} 演算子には対応していません")),
+                _ => {
+                    return Err(ras_i18n::trf!(
+                        "{op} 演算子には対応していません",
+                        "the {op} operator is not supported"
+                    ))
+                }
             },
         })
     }
@@ -5874,7 +6027,12 @@ impl<'a> Emitter<'a> {
             Some(o) => Some(self.expr(o)?.0),
             None => match self.with_stack.last() {
                 Some(w) => Some(w.clone()),
-                None => return Err(format!("With の外の .{name} には対応していません")),
+                None => {
+                    return Err(ras_i18n::trf!(
+                        "With の外の .{name} には対応していません",
+                        ".{name} outside With is not supported"
+                    ))
+                }
             },
         };
         let receiver = receiver.unwrap_or_default();
@@ -6028,7 +6186,10 @@ impl<'a> Emitter<'a> {
                 let value = |cv: &mut Self, i: usize| -> Result<String, String> {
                     match args.get(i).and_then(|a| a.value.as_ref()) {
                         Some(v) => Ok(cv.value_expr(v)?.0),
-                        None => Err(format!("{name} の引数がありません")),
+                        None => Err(ras_i18n::trf!(
+                            "{name} の引数がありません",
+                            "{name} has no arguments"
+                        )),
                     }
                 };
                 match lower.as_str() {
@@ -6037,7 +6198,13 @@ impl<'a> Emitter<'a> {
                         return Ok(format!("inputString({n}, {count})"));
                     }
                     "seek" if args.len() == 1 => return Ok(format!("seek({})", value(self, 0)?)),
-                    "inputb" => return Err("InputB には対応していません".into()),
+                    "inputb" => {
+                        return Err(ras_i18n::tr!(
+                            "InputB には対応していません",
+                            "InputB is not supported"
+                        )
+                        .into())
+                    }
                     _ => {}
                 }
             }
@@ -6322,7 +6489,10 @@ fn restructure(stmts: &[Stmt]) -> Vec<Stmt> {
                     .map(|p| i + 1 + p)
                 else {
                     out.push(Stmt {
-                        kind: StmtKind::Todo(format!("On Error GoTo {label} の飛び先がありません")),
+                        kind: StmtKind::Todo(ras_i18n::trf!(
+                            "On Error GoTo {label} の飛び先がありません",
+                            "the target of On Error GoTo {label} is missing"
+                        )),
                         ..s.clone()
                     });
                     i += 1;
@@ -6343,7 +6513,7 @@ fn restructure(stmts: &[Stmt]) -> Vec<Stmt> {
                 for h in handler.iter_mut() {
                     if let StmtKind::Todo(reason) = &h.kind {
                         if reason.starts_with("Resume") {
-                            h.kind = StmtKind::Todo("エラー処理の Resume には対応していません（catch の後に処理が続きます）".into());
+                            h.kind = StmtKind::Todo(ras_i18n::tr!("エラー処理の Resume には対応していません（catch の後に処理が続きます）", "Resume in an error handler is not supported (execution continues after the catch)").into());
                         }
                     }
                 }

@@ -14,6 +14,12 @@
 // under build/debug/workbooks/ when it ends; the project's own workbook is never overwritten.
 "use strict";
 
+// The display language of messages: Japanese unless RAS_LANG (set by whoever runs this file,
+// `globalThis.RAS_LANG` in the browser) names another language.
+const rasJa = () => String(globalThis.RAS_LANG ?? (typeof process !== "undefined" && process.env ? process.env.RAS_LANG : undefined) ?? "ja").startsWith("ja");
+/** A message in the display language. */
+const L = (ja, en) => (rasJa() ? ja : en);
+
 const fs = require("fs");
 const path = require("path");
 
@@ -51,7 +57,9 @@ module.exports = function createExcel(rt, addon, options) {
     // ------------------------------------------------------------------------ errors and values
 
     function fail(detail, code) {
-        const text = detail ? `アプリケーション定義またはオブジェクト定義のエラーです。（${detail}）` : "アプリケーション定義またはオブジェクト定義のエラーです。";
+        const text = rasJa()
+            ? detail ? `アプリケーション定義またはオブジェクト定義のエラーです。（${detail}）` : "アプリケーション定義またはオブジェクト定義のエラーです。"
+            : detail ? `Application-defined or object-defined error (${detail})` : "Application-defined or object-defined error";
         throw new RasError(text, code || 1004, "Microsoft Excel");
     }
     /**
@@ -106,7 +114,7 @@ module.exports = function createExcel(rt, addon, options) {
             const hook = save ? hooks.getSaveAsFilename : hooks.getOpenFilename;
             const filter = this.$filters.map((f) => `${f.Description},${f.Extensions}`).join(",");
             const r = hook ? (save ? hook(this.InitialFileName, filter, this.FilterIndex, this.Title) : hook(filter, this.FilterIndex, this.Title, undefined, this.AllowMultiSelect)) : undefined;
-            if (r === undefined) return needsExcel("ファイル ダイアログ（FileDialog）");
+            if (r === undefined) return needsExcel(L("ファイル ダイアログ（FileDialog）", "The file dialog (FileDialog)"));
             if (r === false || r === "false") {
                 this.$selected = [];
                 return 0;
@@ -117,11 +125,11 @@ module.exports = function createExcel(rt, addon, options) {
         Execute() {}
     }
     function raiseIndex() {
-        throw new RasError("インデックスが有効範囲にありません。", 9, "RAS");
+        throw new RasError(L("インデックスが有効範囲にありません。", "Subscript out of range"), 9, "RAS");
     }
 
     function needsExcel(what) {
-        throw new RasError(`${what} には Excel が必要です（RAS 上の実行では使えません）`, 445, "RAS");
+        throw new RasError(L(`${what} には Excel が必要です（RAS 上の実行では使えません）`, `${what} needs Excel (not available when running on RAS)`), 445, "RAS");
     }
     /** Runs a call of the addon; its errors become Excel's run-time error 1004. */
     function book(f) {
@@ -170,7 +178,7 @@ module.exports = function createExcel(rt, addon, options) {
             const t = c.trim().toUpperCase();
             if (/^[A-Z]{1,3}$/.test(t)) return [...t].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
             if (t !== "" && !Number.isNaN(Number(t))) return Number(t);
-            fail(`列 "${c}"`);
+            fail(L(`列 "${c}"`, `column "${c}"`));
         }
         return rt.cnum(c);
     }
@@ -265,9 +273,9 @@ module.exports = function createExcel(rt, addon, options) {
     }
     function failed(err, h) {
         const e = rt.caught(err);
-        const at = e.rasFile ? `（${e.rasFile}:${e.rasLine}）` : "";
+        const at = e.rasFile ? L(`（${e.rasFile}:${e.rasLine}）`, ` (${e.rasFile}:${e.rasLine})`) : "";
         if (hooks.eventError) hooks.eventError(e, h);
-        else console.error(`[ras] ${h.target}.${h.event}: 実行時エラー ${e.code}: ${e.description}${at}`);
+        else console.error(`[ras] ${h.target}.${h.event}: ${L("実行時エラー", "run-time error")} ${e.code}: ${e.description}${at}`);
     }
     /** An event of a sheet of the project's workbook, and the workbook's event for it. */
     function sheetEvent(sheet, event, args) {
@@ -376,7 +384,7 @@ module.exports = function createExcel(rt, addon, options) {
         if (list.length === 1) return { parts: [{ r: first, dr: 0, dc: 0 }], h: first.$height, w: first.$width };
         const down = list.every((a) => a.$c1 === first.$c1 && a.$c2 === first.$c2);
         const across = list.every((a) => a.$r1 === first.$r1 && a.$r2 === first.$r2);
-        if (!down && !across) fail("そのコマンドは複数の選択範囲に対して実行できません。");
+        if (!down && !across) fail(L("そのコマンドは複数の選択範囲に対して実行できません。", "This command cannot be used on multiple selections"));
         const parts = [];
         let at = 0;
         for (const r of list.slice().sort((a, b) => (down ? a.$r1 - b.$r1 : a.$c1 - b.$c1))) {
@@ -387,7 +395,7 @@ module.exports = function createExcel(rt, addon, options) {
     }
     /** Cells of another workbook: their values or formulas, and their number formats. */
     function pasteAcross(part, sheet, row, col, o) {
-        if (o.transpose || o.op !== XL.none) fail("別のブックへの、行と列の入れ替えや演算を伴う貼り付けには対応していません");
+        if (o.transpose || o.op !== XL.none) fail(L("別のブックへの、行と列の入れ替えや演算を伴う貼り付けには対応していません", "pasting into another workbook with transposing or an operation is not supported"));
         if (o.what === XL.pasteFormats || o.what === XL.pasteColumnWidths) return;
         const target = new Range(sheet, row, col, row + part.$height - 1, col + part.$width - 1);
         const values = o.what === XL.values || o.what === 12;
@@ -409,7 +417,7 @@ module.exports = function createExcel(rt, addon, options) {
         // A destination that is a multiple of what is pasted is filled with copies of it.
         const tiled = d.$height % bh === 0 && d.$width % bw === 0;
         const [down, across] = tiled ? [d.$height / bh, d.$width / bw] : [1, 1];
-        if (d.$r1 + down * bh - 1 > MAX_ROWS || d.$c1 + across * bw - 1 > MAX_COLS) fail("貼り付け先がシートの外です");
+        if (d.$r1 + down * bh - 1 > MAX_ROWS || d.$c1 + across * bw - 1 > MAX_COLS) fail(L("貼り付け先がシートの外です", "the destination is outside the sheet"));
         const same = src.$sheet.$wb === d.$sheet.$wb;
         d.$sheet.$wb.$changed();
         for (let ty = 0; ty < down; ty++) {
@@ -429,7 +437,7 @@ module.exports = function createExcel(rt, addon, options) {
     }
     /** Moves cut cells to `dest`; returns where they are. */
     function moveCells(src, dest) {
-        if (src.$rest.length) fail("そのコマンドは複数の選択範囲に対して実行できません。");
+        if (src.$rest.length) fail(L("そのコマンドは複数の選択範囲に対して実行できません。", "This command cannot be used on multiple selections"));
         const d = dest.$single();
         const moved = d.$at(d.$r1, d.$c1, d.$r1 + src.$height - 1, d.$c1 + src.$width - 1);
         src.$sheet.$wb.$changed();
@@ -451,7 +459,7 @@ module.exports = function createExcel(rt, addon, options) {
         const s = opt(shift);
         if (s !== undefined) {
             const n = rt.cnum(s);
-            if (n !== right && n !== down) fail("Shift の値が正しくありません");
+            if (n !== right && n !== down) fail(L("Shift の値が正しくありません", "invalid Shift value"));
             return n === right;
         }
         if (r.$isRows()) return false;
@@ -470,7 +478,7 @@ module.exports = function createExcel(rt, addon, options) {
 
     class Range {
         constructor(sheet, r1, c1, r2, c2, mode) {
-            if (!(r1 >= 1 && c1 >= 1 && r2 <= MAX_ROWS && c2 <= MAX_COLS && r1 <= r2 && c1 <= c2)) fail("範囲がシートの外です");
+            if (!(r1 >= 1 && c1 >= 1 && r2 <= MAX_ROWS && c2 <= MAX_COLS && r1 <= r2 && c1 <= c2)) fail(L("範囲がシートの外です", "the range is outside the sheet"));
             this.$sheet = sheet;
             this.$r1 = r1;
             this.$c1 = c1;
@@ -678,7 +686,7 @@ module.exports = function createExcel(rt, addon, options) {
         Resize(rowSize, columnSize) {
             const h = number(rowSize, this.$height);
             const w = number(columnSize, this.$width);
-            if (!(h >= 1 && w >= 1)) fail("Resize の大きさ");
+            if (!(h >= 1 && w >= 1)) fail(L("Resize の大きさ", "the size of Resize"));
             return this.$at(this.$r1, this.$c1, this.$r1 + h - 1, this.$c1 + w - 1);
         }
         End(direction) {
@@ -809,7 +817,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         Cut(destination) {
             const dest = opt(destination);
-            if (this.$rest.length) fail("そのコマンドは複数の選択範囲に対して実行できません。");
+            if (this.$rest.length) fail(L("そのコマンドは複数の選択範囲に対して実行できません。", "This command cannot be used on multiple selections"));
             if (dest === undefined) {
                 clip = { range: this, cut: true };
                 return true;
@@ -819,7 +827,7 @@ module.exports = function createExcel(rt, addon, options) {
             return true;
         }
         PasteSpecial(paste, operation, skipBlanks, transpose) {
-            if (clip === null || clip.cut) throw new RasError("Range クラスの PasteSpecial メソッドが失敗しました。", 1004, "Microsoft Excel");
+            if (clip === null || clip.cut) throw new RasError(L("Range クラスの PasteSpecial メソッドが失敗しました。", "PasteSpecial method of Range class failed"), 1004, "Microsoft Excel");
             const pasted = pasteCells(clip.range, this, { what: number(paste, XL.pasteAll), op: number(operation, XL.none), skipBlanks: flag(skipBlanks, false), transpose: flag(transpose, false) });
             app.$select(pasted);
             return true;
@@ -852,7 +860,7 @@ module.exports = function createExcel(rt, addon, options) {
         /** `Insert` while cells are cut or copied: they are inserted here ("Insert Copied Cells"). */
         $insertClip(shift) {
             const src = clip.range;
-            if (src.$rest.length || src.$sheet.$wb !== this.$sheet.$wb) fail("コピーした範囲は、ここには挿入できません");
+            if (src.$rest.length || src.$sheet.$wb !== this.$sheet.$wb) fail(L("コピーした範囲は、ここには挿入できません", "the copied range cannot be inserted here"));
             const rows = src.$isRows();
             const cols = src.$isCols();
             const at = this.$at(rows || cols ? (cols ? 1 : this.$r1) : this.$r1, rows ? 1 : this.$c1);
@@ -923,7 +931,7 @@ module.exports = function createExcel(rt, addon, options) {
             }
             const picked = opt(columns);
             const offsets = picked === undefined ? Array.from({ length: r.$width }, (_, k) => k + 1) : (Array.isArray(picked) ? picked : [picked]).map((c) => rt.cnum(c));
-            if (offsets.some((c) => !(c >= 1 && c <= r.$width))) fail("RemoveDuplicates の Columns");
+            if (offsets.some((c) => !(c >= 1 && c <= r.$width))) fail(L("RemoveDuplicates の Columns", "Columns of RemoveDuplicates"));
             r.$write((a, b, i) => b.removeDuplicates(i, ...a.$bounds(), offsets.map((c) => first + c - 1)));
             return true;
         }
@@ -957,7 +965,7 @@ module.exports = function createExcel(rt, addon, options) {
                 const c2 = opt(criteria2);
                 criterion = { kind: "custom", a: comparison(c1), b: c2 === undefined ? null : comparison(c2), and: op !== 2 };
             } else if (op > 7) {
-                fail("色やアイコンによるフィルターには対応していません");
+                fail(L("色やアイコンによるフィルターには対応していません", "filtering by color or icon is not supported"));
             }
             book(() => b.setFilter(i, f, criterion));
             calculated(sheet.$wb, false);
@@ -969,12 +977,12 @@ module.exports = function createExcel(rt, addon, options) {
                 const x = opt(r);
                 if (x === undefined) return null;
                 if (!(x instanceof Range)) rt.raise(13);
-                if (x.$sheet.$wb !== this.$sheet.$wb) fail("別のブックの範囲");
+                if (x.$sheet.$wb !== this.$sheet.$wb) fail(L("別のブックの範囲", "a range of another workbook"));
                 return [x.$i, ...x.$bounds()];
             };
             const criteria = where(criteriaRange);
             const copy = rt.cnum(action) === XL.filterCopy ? where(copyToRange) : null;
-            if (rt.cnum(action) === XL.filterCopy && copy === null) fail("AdvancedFilter の CopyToRange");
+            if (rt.cnum(action) === XL.filterCopy && copy === null) fail(L("AdvancedFilter の CopyToRange", "CopyToRange of AdvancedFilter"));
             clip = null;
             this.$sheet.$wb.$changed();
             book(() => this.$book.advancedFilter(this.$i, ...list.$bounds(), criteria, copy, flag(unique, false)));
@@ -987,7 +995,7 @@ module.exports = function createExcel(rt, addon, options) {
             const r = this.Count === 1 && t !== XL.cellTypeVisible && t !== XL.cellTypeLastCell ? this.$sheet.UsedRange : this.$single();
             const found = [];
             for (const a of t === XL.cellTypeVisible ? this.$list() : [r]) found.push(...book(() => a.$book.specialCells(a.$i, ...a.$bounds(), t, number(value, 23))));
-            if (found.length === 0) throw new RasError("該当するセルが見つかりません。", 1004, "Microsoft Excel");
+            if (found.length === 0) throw new RasError(L("該当するセルが見つかりません。", "No cells were found."), 1004, "Microsoft Excel");
             return Range.$of(this.$sheet, found);
         }
 
@@ -1134,7 +1142,7 @@ module.exports = function createExcel(rt, addon, options) {
         $lines() {
             if (this.$isRows()) return [false, (a) => [a.$r1, a.$r2]];
             if (this.$isCols()) return [true, (a) => [a.$c1, a.$c2]];
-            return fail("Hidden は行全体または列全体に使います（EntireRow / EntireColumn）");
+            return fail(L("Hidden は行全体または列全体に使います（EntireRow / EntireColumn）", "Hidden is for entire rows or columns (EntireRow / EntireColumn)"));
         }
         get Hidden() {
             const [columns, span] = this.$lines();
@@ -1161,10 +1169,10 @@ module.exports = function createExcel(rt, addon, options) {
                     return self.Address(false, false, XL.a1, true);
                 },
                 get value() {
-                    return self.Count > 10000 ? `<${self.Count} セル>` : self.Value;
+                    return self.Count > 10000 ? L(`<${self.Count} セル>`, `<${self.Count} cells>`) : self.Value;
                 },
                 get formula() {
-                    return self.Count > 10000 ? `<${self.Count} セル>` : self.Formula;
+                    return self.Count > 10000 ? L(`<${self.Count} セル>`, `<${self.Count} cells>`) : self.Formula;
                 },
                 get numberFormat() {
                     return self.Count > 10000 ? null : self.NumberFormat;
@@ -1209,7 +1217,7 @@ module.exports = function createExcel(rt, addon, options) {
             const fields = this.$fields;
             const add = (key, sortOn, order) => {
                 if (!(opt(key) instanceof Range)) rt.raise(13);
-                if (number(sortOn, 0) !== 0) fail("値以外（色・アイコン）による並べ替えには対応していません");
+                if (number(sortOn, 0) !== 0) fail(L("値以外（色・アイコン）による並べ替えには対応していません", "sorting by anything but values (colors, icons) is not supported"));
                 const field = { $typeName: "SortField", Key: key, Order: number(order, 1), SortOn: 0 };
                 fields.push(field);
                 return field;
@@ -1238,7 +1246,7 @@ module.exports = function createExcel(rt, addon, options) {
             this.$range = range;
         }
         Apply() {
-            if (this.$range === null) fail("並べ替える範囲が設定されていません（SetRange）");
+            if (this.$range === null) fail(L("並べ替える範囲が設定されていません（SetRange）", "no range to sort is set (SetRange)"));
             const keys = this.$fields.map((f) => ({ key: f.Key, descending: rt.cnum(f.Order) === XL.descending }));
             this.$range.$sort(keys, rt.cnum(this.Header), rt.cbool(this.MatchCase), rt.cnum(this.Orientation) === XL.leftToRight);
         }
@@ -1256,7 +1264,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         $index() {
             const i = this.$wb.$sheets.indexOf(this);
-            if (i < 0) rt.raise(424, "削除されたシート");
+            if (i < 0) rt.raise(424, L("削除されたシート", "a deleted sheet"));
             return i;
         }
         get $info() {
@@ -1304,25 +1312,25 @@ module.exports = function createExcel(rt, addon, options) {
         $range(cell1, cell2) {
             const one = (c) => {
                 if (c instanceof Range) {
-                    if (c.$sheet !== this) fail("別のシートのセル");
+                    if (c.$sheet !== this) fail(L("別のシートのセル", "a cell of another sheet"));
                     return c;
                 }
                 const text = rt.cstr(c);
                 // "A1:B2,D4": several areas.
                 if (text.includes(",") && !text.includes("(")) {
                     const parts = text.split(",").map((t) => one(t.trim()));
-                    if (parts.some((p) => p.$sheet !== parts[0].$sheet)) fail("別のシートのセル");
+                    if (parts.some((p) => p.$sheet !== parts[0].$sheet)) fail(L("別のシートのセル", "a cell of another sheet"));
                     return Range.$of(parts[0].$sheet, parts.map((p) => p.$bounds()));
                 }
                 const hit = book(() => this.$wb.$book.resolve(this.$index(), text));
-                if (hit === null) fail(`範囲 "${text}"`);
+                if (hit === null) fail(L(`範囲 "${text}"`, `range "${text}"`));
                 const [si, r1, c1, r2, c2] = hit;
                 return new Range(this.$wb.$sheets[si], r1, c1, r2, c2);
             };
             const a = one(cell1);
             if (opt(cell2) === undefined) return a;
             const b = one(cell2);
-            if (a.$sheet !== b.$sheet) fail("別のシートのセル");
+            if (a.$sheet !== b.$sheet) fail(L("別のシートのセル", "a cell of another sheet"));
             return new Range(a.$sheet, Math.min(a.$r1, b.$r1), Math.min(a.$c1, b.$c1), Math.max(a.$r2, b.$r2), Math.max(a.$c2, b.$c2));
         }
         Range(cell1, cell2) {
@@ -1410,9 +1418,9 @@ module.exports = function createExcel(rt, addon, options) {
             const from = this.$index();
             const b = opt(before);
             const a = opt(after);
-            if (b === undefined && a === undefined) return needsExcel("移動先のない Worksheet.Move（新しいブックへの移動）");
+            if (b === undefined && a === undefined) return needsExcel(L("移動先のない Worksheet.Move（新しいブックへの移動）", "Worksheet.Move without a destination (moving to a new workbook)"));
             const target = b !== undefined ? b : a;
-            if (!(target instanceof Worksheet) || target.$wb !== this.$wb) return needsExcel("別のブックへの Worksheet.Move");
+            if (!(target instanceof Worksheet) || target.$wb !== this.$wb) return needsExcel(L("別のブックへの Worksheet.Move", "Worksheet.Move to another workbook"));
             let to = target.$index() + (b !== undefined ? 0 : 1);
             if (to > from) to -= 1;
             const active = this.$wb.$sheets[this.$wb.$active];
@@ -1425,10 +1433,10 @@ module.exports = function createExcel(rt, addon, options) {
         Copy(before, after) {
             const b = opt(before);
             const a = opt(after);
-            if (b === undefined && a === undefined) return needsExcel("コピー先のない Worksheet.Copy（新しいブックへのコピー）");
+            if (b === undefined && a === undefined) return needsExcel(L("コピー先のない Worksheet.Copy（新しいブックへのコピー）", "Worksheet.Copy without a destination (copying to a new workbook)"));
             const target = b !== undefined ? b : a;
             const wb = this.$wb;
-            if (!(target instanceof Worksheet) || target.$wb !== wb) return needsExcel("別のブックへの Worksheet.Copy");
+            if (!(target instanceof Worksheet) || target.$wb !== wb) return needsExcel(L("別のブックへの Worksheet.Copy", "Worksheet.Copy to another workbook"));
             const at = target.$index() + (b !== undefined ? 0 : 1);
             const active = wb.$sheets[wb.$active];
             wb.$changed();
@@ -1455,7 +1463,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         /** `Paste`: what was cut or copied, on `destination` (the selection without one). */
         Paste(destination) {
-            if (clip === null) throw new RasError("Worksheet クラスの Paste メソッドが失敗しました。", 1004, "Microsoft Excel");
+            if (clip === null) throw new RasError(L("Worksheet クラスの Paste メソッドが失敗しました。", "Paste method of Worksheet class failed"), 1004, "Microsoft Excel");
             let dest = opt(destination);
             // On the selection, what is pasted is selected; a destination leaves the selection.
             const selects = dest === undefined;
@@ -1463,7 +1471,7 @@ module.exports = function createExcel(rt, addon, options) {
                 this.Activate();
                 dest = app.Selection;
             }
-            if (!(dest instanceof Range) || dest.$sheet !== this) fail("貼り付け先がこのシートの範囲ではありません");
+            if (!(dest instanceof Range) || dest.$sheet !== this) fail(L("貼り付け先がこのシートの範囲ではありません", "the destination is not a range of this sheet"));
             let pasted;
             if (clip.cut) {
                 pasted = moveCells(clip.range, dest);
@@ -1482,7 +1490,7 @@ module.exports = function createExcel(rt, addon, options) {
             return book(() => this.$wb.$book.autoFilter(this.$index())) !== null;
         }
         set AutoFilterMode(v) {
-            if (rt.cbool(v)) fail("AutoFilterMode に設定できるのは False だけです");
+            if (rt.cbool(v)) fail(L("AutoFilterMode に設定できるのは False だけです", "AutoFilterMode can only be set to False"));
             this.$wb.$changed();
             book(() => this.$wb.$book.setAutoFilter(this.$index(), null));
             calculated(this.$wb, false);
@@ -1491,7 +1499,7 @@ module.exports = function createExcel(rt, addon, options) {
             return book(() => this.$wb.$book.filterMode(this.$index()));
         }
         ShowAllData() {
-            if (!this.FilterMode) throw new RasError("Worksheet クラスの ShowAllData メソッドが失敗しました。", 1004, "Microsoft Excel");
+            if (!this.FilterMode) throw new RasError(L("Worksheet クラスの ShowAllData メソッドが失敗しました。", "ShowAllData method of Worksheet class failed"), 1004, "Microsoft Excel");
             this.$wb.$changed();
             book(() => this.$wb.$book.showAll(this.$index()));
             calculated(this.$wb, false);
@@ -1662,7 +1670,7 @@ module.exports = function createExcel(rt, addon, options) {
         get $entry() {
             const i = this.$sheet.$index();
             const list = book(() => this.$sheet.$wb.$book.hyperlinks(i, this.$row, this.$col, this.$row, this.$col));
-            if (!list.length) rt.raise(424, "ハイパーリンク");
+            if (!list.length) rt.raise(424, L("ハイパーリンク", "hyperlink"));
             return list[0];
         }
         $set(address, subAddress, tip) {
@@ -1756,12 +1764,12 @@ module.exports = function createExcel(rt, addon, options) {
         const own = address === "" || sameName(path.basename(address), wb.$name);
         if (own && subAddress) {
             const target = evaluate(sheet, subAddress.replace(/^#/, ""));
-            if (!(target instanceof Range)) fail(`参照が正しくありません（${subAddress}）`);
+            if (!(target instanceof Range)) fail(L(`参照が正しくありません（${subAddress}）`, `invalid reference (${subAddress})`));
             target.Select();
             return;
         }
         const where = subAddress ? `${address}#${subAddress}` : address;
-        rt.note(`リンク先 ${where} を開きます（RAS 上の実行では実際には開きません）`);
+        rt.note(L(`リンク先 ${where} を開きます（RAS 上の実行では実際には開きません）`, `Opening the link target ${where} (not actually opened when running on RAS)`));
     }
     /**
      * `Hyperlinks`: of a sheet (`range` null), or of the cells of a range. Its items are those of
@@ -1804,12 +1812,12 @@ module.exports = function createExcel(rt, addon, options) {
          * a link.
          */
         Add(anchor, address, subAddress, screenTip, textToDisplay) {
-            if (!(anchor instanceof Range)) fail("Anchor はセル範囲を指定してください（図形のハイパーリンクは使えません）");
+            if (!(anchor instanceof Range)) fail(L("Anchor はセル範囲を指定してください（図形のハイパーリンクは使えません）", "Anchor must be a range of cells (hyperlinks of shapes are not supported)"));
             const cell = anchor.$at(anchor.$r1, anchor.$c1);
             const sheet = cell.$sheet;
             const addr = rt.cstr(opt(address) ?? "");
             const sub = rt.cstr(opt(subAddress) ?? "");
-            if (addr === "" && sub === "") fail("Address か SubAddress を指定してください");
+            if (addr === "" && sub === "") fail(L("Address か SubAddress を指定してください", "give Address or SubAddress"));
             sheet.$wb.$changed();
             book(() => sheet.$wb.$book.setHyperlink(sheet.$index(), cell.$r1, cell.$c1, addr, sub, rt.cstr(opt(screenTip) ?? "")));
             if (opt(textToDisplay) !== undefined) cell.Value = rt.cstr(textToDisplay);
@@ -1861,7 +1869,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         get RefersToRange() {
             const hit = book(() => this.$wb.$book.resolve(Math.max(0, this.$scope), this.$name));
-            if (hit === null) fail(`名前 ${this.$name} はセル範囲ではありません`);
+            if (hit === null) fail(L(`名前 ${this.$name} はセル範囲ではありません`, `name ${this.$name} is not a range of cells`));
             return new Range(this.$wb.$sheets[hit[0]], hit[1], hit[2], hit[3], hit[4]);
         }
         Delete() {
@@ -1894,7 +1902,7 @@ module.exports = function createExcel(rt, addon, options) {
             const all = this.$all;
             if (typeof index === "string") {
                 const found = all.find((n) => sameName(n.Name, index) || sameName(n.$name, index));
-                if (found === undefined) fail(`名前 ${index}`);
+                if (found === undefined) fail(L(`名前 ${index}`, `name ${index}`));
                 return found;
             }
             const i = rt.cnum(index);
@@ -1909,7 +1917,7 @@ module.exports = function createExcel(rt, addon, options) {
             if (bang > 0) {
                 const sheetName = text.slice(0, bang).replace(/^'(.*)'$/, "$1").replace(/''/g, "'");
                 scope = this.$wb.$sheets.findIndex((s) => sameName(s.Name, sheetName));
-                if (scope < 0) fail(`シート ${sheetName}`);
+                if (scope < 0) fail(L(`シート ${sheetName}`, `sheet ${sheetName}`));
                 bare = text.slice(bang + 1);
             }
             this.$wb.$changed();
@@ -1985,7 +1993,7 @@ module.exports = function createExcel(rt, addon, options) {
             let sub = rt.cstr(opt(subAddress) ?? "");
             if (addr.startsWith("#")) [addr, sub] = ["", addr.slice(1)];
             const sheet = this.ActiveSheet || this.$sheets[0];
-            if (!sheet) fail("シートがありません");
+            if (!sheet) fail(L("シートがありません", "there is no sheet"));
             follow(sheet, addr, sub);
         }
         get CodeName() {
@@ -2094,8 +2102,12 @@ module.exports = function createExcel(rt, addon, options) {
         if (hooks.saved) hooks.saved({ name: wb.$name, file: rel, source: wb.$file ? path.relative(root, wb.$file).split(path.sep).join("/") : null, project: wb.$project });
         if (!saved.has(target)) {
             saved.add(target);
-            const why = asked ? "保存の指示により、" : "変更された";
-            rt.note(`${why}ブック ${wb.$name} を ${rel} に保存しました（元のファイルは書き換えません）`);
+            if (rasJa()) {
+                const why = asked ? "保存の指示により、" : "変更された";
+                rt.note(`${why}ブック ${wb.$name} を ${rel} に保存しました（元のファイルは書き換えません）`);
+            } else {
+                rt.note(`Saved the ${asked ? "" : "changed "}workbook ${wb.$name} to ${rel}${asked ? " as the program asked" : ""} (the original file is not overwritten)`);
+            }
         }
     }
 
@@ -2131,7 +2143,7 @@ module.exports = function createExcel(rt, addon, options) {
                 open.Activate();
                 return open;
             }
-            if (!fs.existsSync(file)) throw new RasError(`'${file}' が見つかりません。`, 1004, "Microsoft Excel");
+            if (!fs.existsSync(file)) throw new RasError(L(`'${file}' が見つかりません。`, `'${file}' could not be found.`), 1004, "Microsoft Excel");
             const wb = new Workbook(book(() => Book.open(file)), file, false);
             app.$sources.push(file);
             app.$books.push(wb);
@@ -2185,7 +2197,7 @@ module.exports = function createExcel(rt, addon, options) {
         const sheet = first ? first.$sheet : activeSheet();
         const formula = `${name.toUpperCase()}(${used.map((a) => literal(a, sheet.$wb)).join(",")})`;
         const v = fromBook(book(() => sheet.$wb.$book.evaluate(sheet.$index(), formula)));
-        if (raising && v instanceof CVErr) throw new RasError(`WorksheetFunction クラスの ${name} プロパティを取得できません。`, 1004, "Microsoft Excel");
+        if (raising && v instanceof CVErr) throw new RasError(L(`WorksheetFunction クラスの ${name} プロパティを取得できません。`, `Unable to get the ${name} property of the WorksheetFunction class`), 1004, "Microsoft Excel");
         return v;
     }
     function functionMembers(target, raising) {
@@ -2213,12 +2225,12 @@ module.exports = function createExcel(rt, addon, options) {
     // ------------------------------------------------------------------------ Application
 
     function activeBook() {
-        if (!app.$activeBook) throw new RasError("開いているブックがありません。", 91, "RAS");
+        if (!app.$activeBook) throw new RasError(L("開いているブックがありません。", "No workbook is open."), 91, "RAS");
         return app.$activeBook;
     }
     function activeSheet() {
         const s = activeBook().ActiveSheet;
-        if (s === null) throw new RasError("アクティブなシートがありません。", 91, "RAS");
+        if (s === null) throw new RasError(L("アクティブなシートがありません。", "There is no active sheet."), 91, "RAS");
         return s;
     }
 
@@ -2350,7 +2362,7 @@ module.exports = function createExcel(rt, addon, options) {
         Intersect(...ranges) {
             const rs = ranges.map(opt).filter((r) => r !== undefined);
             if (rs.length < 2 || rs.some((r) => !(r instanceof Range))) rt.raise(13);
-            if (rs.some((r) => r.$sheet !== rs[0].$sheet)) fail("別のシートの範囲");
+            if (rs.some((r) => r.$sheet !== rs[0].$sheet)) fail(L("別のシートの範囲", "a range of another sheet"));
             // The cells every range has: area by area.
             let boxes = rs[0].$list().map((a) => a.$bounds());
             for (const r of rs.slice(1)) {
@@ -2368,7 +2380,7 @@ module.exports = function createExcel(rt, addon, options) {
         Union(...ranges) {
             const rs = ranges.map(opt).filter((r) => r !== undefined);
             if (rs.length === 0 || rs.some((r) => !(r instanceof Range))) rt.raise(13);
-            if (rs.some((r) => r.$sheet !== rs[0].$sheet)) fail("別のシートの範囲");
+            if (rs.some((r) => r.$sheet !== rs[0].$sheet)) fail(L("別のシートの範囲", "a range of another sheet"));
             const areas = rs.flatMap((r) => r.$list());
             const box = [Math.min(...areas.map((r) => r.$r1)), Math.min(...areas.map((r) => r.$c1)), Math.max(...areas.map((r) => r.$r2)), Math.max(...areas.map((r) => r.$c2))];
             // One area when the ranges fill a rectangle; otherwise the areas in the order they
@@ -2438,7 +2450,7 @@ module.exports = function createExcel(rt, addon, options) {
                 const r = hooks.inputBox(rt.cstr(prompt), opt(title) === undefined ? undefined : rt.cstr(title), d);
                 if (r !== undefined) return r;
             }
-            console.log(`[InputBox] ${rt.cstr(prompt)} → ${d === undefined ? "（キャンセル）" : rt.cstr(d)}`);
+            console.log(`[InputBox] ${rt.cstr(prompt)} → ${d === undefined ? L("（キャンセル）", "(cancelled)") : rt.cstr(d)}`);
             return d === undefined ? false : d;
         }
         GetOpenFilename(...args) {
@@ -2446,14 +2458,14 @@ module.exports = function createExcel(rt, addon, options) {
                 const r = hooks.getOpenFilename(...args.map(opt));
                 if (r !== undefined) return r;
             }
-            return needsExcel("ファイルを開くダイアログ（GetOpenFilename）");
+            return needsExcel(L("ファイルを開くダイアログ（GetOpenFilename）", "The open file dialog (GetOpenFilename)"));
         }
         GetSaveAsFilename(...args) {
             if (hooks.getSaveAsFilename) {
                 const r = hooks.getSaveAsFilename(...args.map(opt));
                 if (r !== undefined) return r;
             }
-            return needsExcel("名前を付けて保存ダイアログ（GetSaveAsFilename）");
+            return needsExcel(L("名前を付けて保存ダイアログ（GetSaveAsFilename）", "The save as dialog (GetSaveAsFilename)"));
         }
         FileDialog(type) {
             return new FileDialog(rt.toInt(type));
@@ -2502,18 +2514,18 @@ module.exports = function createExcel(rt, addon, options) {
         if (project !== null) return project;
         const file = options.workbook ? path.resolve(root, options.workbook) : null;
         if (file !== null) {
-            if (!fs.existsSync(file)) throw new RasError(`ras.toml の project.workbook のブック ${file} が見つかりません`, 1004, "RAS");
+            if (!fs.existsSync(file)) throw new RasError(L(`ras.toml の project.workbook のブック ${file} が見つかりません`, `The workbook ${file} of project.workbook in ras.toml was not found`), 1004, "RAS");
             const handle = book(() => Book.open(file));
             // Excel takes its calculation mode from the first workbook it opens.
             const manual = handle.savedManual();
             if (manual) app.$state.Calculation = XL.manual;
             project = new Workbook(handle, file, true);
             app.$sources.push(file);
-            rt.note(`Excel を使わずに RAS 上で実行します（ブック: ${path.basename(file)}）`);
-            if (manual) rt.note("このブックは計算方法が「手動」で保存されているため、数式は Calculate を呼ぶまで再計算しません（Application.Calculation）");
+            rt.note(L(`Excel を使わずに RAS 上で実行します（ブック: ${path.basename(file)}）`, `Running on RAS without Excel (workbook: ${path.basename(file)})`));
+            if (manual) rt.note(L("このブックは計算方法が「手動」で保存されているため、数式は Calculate を呼ぶまで再計算しません（Application.Calculation）", "This workbook was saved with manual calculation, so formulas are not recalculated until Calculate is called (Application.Calculation)"));
         } else {
             project = new Workbook(Book.create(), null, true);
-            rt.note("Excel を使わずに RAS 上で実行します（ras.toml に workbook がないため、空のブックで実行します）");
+            rt.note(L("Excel を使わずに RAS 上で実行します（ras.toml に workbook がないため、空のブックで実行します）", "Running on RAS without Excel (ras.toml has no workbook, so an empty workbook is used)"));
         }
         app.$books.unshift(project);
         if (app.$activeBook === null) app.$activeBook = project;
@@ -2536,7 +2548,7 @@ module.exports = function createExcel(rt, addon, options) {
     }
 
     function runMacro(name) {
-        throw new RasError(`手書きの VBA（${name}）は RAS 上の実行では呼び出せません`, 445, "RAS");
+        throw new RasError(L(`手書きの VBA（${name}）は RAS 上の実行では呼び出せません`, `Hand-written VBA (${name}) cannot be called when running on RAS`), 445, "RAS");
     }
 
     /** Saves the workbooks the program changed (when it ends). */
@@ -2547,7 +2559,7 @@ module.exports = function createExcel(rt, addon, options) {
                 saveCopy(wb, false);
                 wb.$dirty = false;
             } catch (e) {
-                console.error(`[ras] ${wb.$name} を保存できませんでした: ${(e && e.message) || e}`);
+                console.error(L(`[ras] ${wb.$name} を保存できませんでした: ${(e && e.message) || e}`, `[ras] Could not save ${wb.$name}: ${(e && e.message) || e}`));
             }
         }
     }
@@ -2635,7 +2647,7 @@ module.exports = function createExcel(rt, addon, options) {
      */
     function useWorkbook(file) {
         const wb = projectBook();
-        if (!fs.existsSync(file)) throw new RasError(`'${file}' が見つかりません。`, 1004, "Microsoft Excel");
+        if (!fs.existsSync(file)) throw new RasError(L(`'${file}' が見つかりません。`, `'${file}' could not be found.`), 1004, "Microsoft Excel");
         const codeNames = wb.$codeNames !== null ? wb.$codeNames : wb.$sheets.map((_, i) => wb.$codeName(i));
         const handle = book(() => Book.open(file));
         wb.$book = handle;
@@ -2916,16 +2928,16 @@ module.exports = function createExcel(rt, addon, options) {
             this.$group = rt.cstr(v);
         }
         get Left() {
-            return rt.unsupported("シートのコントロールの位置と大きさ（Left）");
+            return rt.unsupported(L("シートのコントロールの位置と大きさ（Left）", "The position and size of a sheet's controls (Left)"));
         }
         get Top() {
-            return rt.unsupported("シートのコントロールの位置と大きさ（Top）");
+            return rt.unsupported(L("シートのコントロールの位置と大きさ（Top）", "The position and size of a sheet's controls (Top)"));
         }
         get Width() {
-            return rt.unsupported("シートのコントロールの位置と大きさ（Width）");
+            return rt.unsupported(L("シートのコントロールの位置と大きさ（Width）", "The position and size of a sheet's controls (Width)"));
         }
         get Height() {
-            return rt.unsupported("シートのコントロールの位置と大きさ（Height）");
+            return rt.unsupported(L("シートのコントロールの位置と大きさ（Height）", "The position and size of a sheet's controls (Height)"));
         }
         // ---- a spin button, a scroll bar
         get Min() {
@@ -3332,7 +3344,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         AddItem(text, index) {
             const c = this.$c;
-            if (c.$fill) fail("ListFillRange のあるコントロールへの AddItem");
+            if (c.$fill) fail(L("ListFillRange のあるコントロールへの AddItem", "AddItem on a control with a ListFillRange"));
             if (c.$items === null) c.$items = [];
             const t = rt.cstr(text);
             if (opt(index) === undefined) c.$items.push(t);
@@ -3427,7 +3439,7 @@ module.exports = function createExcel(rt, addon, options) {
             const all = this.$all;
             if (typeof index === "string") {
                 const hit = all.find((c) => sameName(c.Name, index));
-                if (hit === undefined) fail(`Shapes("${index}")（RAS 上の実行で読めるのはコントロールだけです）`);
+                if (hit === undefined) fail(L(`Shapes("${index}")（RAS 上の実行で読めるのはコントロールだけです）`, `Shapes("${index}") (only controls can be read when running on RAS)`));
                 return hit;
             }
             const i = Math.floor(rt.cnum(index));
@@ -3461,7 +3473,7 @@ module.exports = function createExcel(rt, addon, options) {
     function userSheet(name) {
         const wb = projectBook();
         const sheet = wb.$sheets.find((s) => sameName(s.Name, rt.cstr(name)));
-        if (sheet === undefined) throw new RasError(`シート ${name} がありません`, 9, "RAS");
+        if (sheet === undefined) throw new RasError(L(`シート ${name} がありません`, `There is no sheet ${name}`), 9, "RAS");
         return sheet;
     }
     const user = {
