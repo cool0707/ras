@@ -2293,3 +2293,90 @@ export function f(): int {
     // Inside the class the backing array is used as it is.
     assert_contains(&bag, "ReDim Preserve f_items(");
 }
+
+/// What the generated VBA did wrong in Excel although the debug run passed (adversarial tests).
+#[test]
+fn vba_traps_found_in_excel() {
+    let (_, out) = compile(&[(
+        "Main",
+        r#"export function RAS_Len(): int { return 1; }
+export function store(): any {
+    const m = new Map<string, any>();
+    const v: any = 5;
+    m.set("k", v);
+    return m;
+}
+export function walk(value: any): any {
+    let cur: any = value;
+    cur = cur[0];
+    return cur;
+}
+export function list(): any[] {
+    const xs: any[] = [];
+    xs.push(1);
+    let ys: any[];
+    ys.push(2);
+    return xs;
+}
+"#,
+    )]);
+    let vba = code(&out, "Main");
+    // A second public `RAS_Len` would make every call of the runtime's ambiguous.
+    assert_contains(&vba, "Public Function RAS_Len_() As Long");
+    // `m(k)` is the Dictionary's property: passed by reference the value would be lost.
+    assert!(!vba.contains("RAS_Assign m("), "{vba}");
+    // `cur = cur(0)` with the element passed by reference locks the array (error 10).
+    assert!(!vba.contains("RAS_Assign cur, cur(0)"), "{vba}");
+    // `ReDim Preserve` of `push` fails on Empty (error 13).
+    assert_contains(&vba, "    xs = Array()\n");
+    assert_contains(&vba, "    ys = Array()\n");
+    // VBScript.RegExp has no lookbehind or named groups: an error, not a run-time error 5017.
+    for re in [
+        r"/(?<=a)b/",
+        r"/(?<!a)b/",
+        r"/(?<y>\d)/",
+        r"/\p{L}/",
+        r"/(?i)a/",
+    ] {
+        let src = format!("export function f(s: string): boolean {{ return {re}.test(s); }}\n");
+        assert_eq!(error_codes(&[("Main", &src)]), vec!["E0001"], "{re}");
+    }
+    let (_, out) = compile(&[(
+        "Main",
+        r"export function f(s: string): boolean { return /(?:a)(?=b)(?!c)[(?<]\(?<x/.test(s); }",
+    )]);
+    assert!(!out.files.is_empty());
+}
+
+/// W0314: `==` / `!=` with VBA's `Null` (`dbNull`) is `Null` (error 94 when stored).
+#[test]
+fn comparing_with_db_null_is_warned() {
+    let warned = |src: &str| -> usize {
+        let (prog, _) = compile(&[("Main", src)]);
+        prog.diagnostics
+            .iter()
+            .filter(|d| d.code == "W0314")
+            .count()
+    };
+    assert_eq!(
+        warned("export function f(a: any): boolean { return a == dbNull; }\n"),
+        1
+    );
+    assert_eq!(
+        warned("export function f(a: any): boolean { let b: any = 1; if (a == 2) b = dbNull; return a != b; }\n"),
+        1
+    );
+    // Checked with `isNull`, compared with `null` (RAS_IsNullish), or never Null: no warning.
+    assert_eq!(
+        warned("export function f(a: any): boolean { let b: any = dbNull; if (isNull(b)) return false; return a == b; }\n"),
+        0
+    );
+    assert_eq!(
+        warned("export function f(a: any): boolean { return a == null; }\n"),
+        0
+    );
+    assert_eq!(
+        warned("export function f(a: any, b: any): boolean { return a == b; }\n"),
+        0
+    );
+}

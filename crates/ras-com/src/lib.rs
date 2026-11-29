@@ -8,7 +8,11 @@
 
 pub mod dialog;
 
+// The test build of the crate has no Node exports (`#[napi]` registers them only in the addon),
+// so what only Node calls looks unused there (clippy on Windows: `--all-targets`).
 #[cfg(windows)]
+#[cfg_attr(test, allow(dead_code))]
 mod com;
 #[cfg(windows)]
+#[cfg_attr(test, allow(dead_code))]
 mod watch;

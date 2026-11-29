@@ -207,8 +207,27 @@ Public Function RAS_LetValue(ByRef source As Variant) As Variant
 End Function
 '@@ proc RAS_FMod
 ' Remainder for real numbers; the sign follows the dividend (VBA's Mod rounds its operands first).
+' Exact, like C's fmod and JavaScript's %: b times a power of two is taken away while it fits
+' (each subtraction is exact), so a / b is never computed and cannot overflow (1E+308 % 1E-10).
 Public Function RAS_FMod(ByVal a As Double, ByVal b As Double) As Double
-    RAS_FMod = a - b * Fix(a / b)
+    Dim r As Double
+    Dim d As Double
+    Dim t As Double
+    If b = 0# Then Err.Raise 11
+    r = Abs(a)
+    d = Abs(b)
+    If r >= d Then
+        t = d
+        Do While t <= r / 2#
+            t = t * 2#
+        Loop
+        Do While t >= d
+            If r >= t Then r = r - t
+            t = t / 2#
+        Loop
+    End If
+    If a < 0# Then r = -r
+    RAS_FMod = r
 End Function
 '@@ proc RAS_Round
 ' Rounds half away from zero (VBA's Round is banker's rounding, spec 13.2).
@@ -262,9 +281,14 @@ Public Function RAS_BoolStr(ByVal b As Boolean) As String
     End If
 End Function
 '@@ proc RAS_Str
-' String form of a value whose type is only known at run time.
+' String form of a value whose type is only known at run time. An object or an array (which CStr
+' cannot convert) gives its type name; null (Nothing as well as Empty) gives "".
 Public Function RAS_Str(ByRef v As Variant) As String
     If IsObject(v) Then
+        If Not v Is Nothing Then RAS_Str = TypeName(v)
+        Exit Function
+    End If
+    If IsArray(v) Then
         RAS_Str = TypeName(v)
         Exit Function
     End If
@@ -457,23 +481,20 @@ Public Function RAS_StepCount(ByVal n As Long, ByVal k As Long) As Long
     RAS_StepCount = (n + k - 1&) \ k
 End Function
 '@@ proc RAS_IndexOf
+' xs.indexOf(x, from) / includes: elements are compared as `==` on a union value (RAS_UnionEq), so
+' that null is not 0 or "", and an error value (#N/A) is not a type mismatch. A negative `from`
+' counts from the end, as in JavaScript.
 Public Function RAS_IndexOf(ByRef arr As Variant, ByRef x As Variant, Optional ByVal fromIndex As Long = 0&) As Long
     Dim i As Long
+    Dim n As Long
     RAS_IndexOf = -1&
+    n = RAS_Len(arr)
+    If fromIndex < 0& Then fromIndex = fromIndex + n
     If fromIndex < 0& Then fromIndex = 0&
-    For i = fromIndex To RAS_Len(arr) - 1&
-        If IsObject(arr(i)) Then
-            If IsObject(x) Then
-                If arr(i) Is x Then
-                    RAS_IndexOf = i
-                    Exit Function
-                End If
-            End If
-        ElseIf Not IsObject(x) Then
-            If arr(i) = x Then
-                RAS_IndexOf = i
-                Exit Function
-            End If
+    For i = fromIndex To n - 1&
+        If RAS_UnionEq(arr(i), x) Then
+            RAS_IndexOf = i
+            Exit Function
         End If
     Next i
 End Function
@@ -491,79 +512,71 @@ Public Function RAS_Join(ByRef arr As Variant, ByVal sep As String) As String
     RAS_Join = Join(parts, sep)
 End Function
 '@@ proc RAS_Swap
+' Swaps two elements; either may be an object (Set) or a value.
 Private Sub RAS_Swap(ByRef arr As Variant, ByVal i As Long, ByVal j As Long)
     Dim t As Variant
-    If IsObject(arr(i)) Then
-        Set t = arr(i)
-        Set arr(i) = arr(j)
-        Set arr(j) = t
-    Else
-        t = arr(i)
-        arr(i) = arr(j)
-        arr(j) = t
-    End If
+    If IsObject(arr(i)) Then Set t = arr(i) Else t = arr(i)
+    If IsObject(arr(j)) Then Set arr(i) = arr(j) Else arr(i) = arr(j)
+    If IsObject(t) Then Set arr(j) = t Else arr(j) = t
 End Sub
-'@@ proc RAS_Sort RAS_QSort
-' In-place ascending sort (quicksort).
+'@@ proc RAS_Sort RAS_SortBy RAS_MergeSort
+' In-place sort, ascending or with a comparison closure (negative / zero / positive). A merge sort:
+' stable, like JavaScript's sort, and it never reads outside the array even when the closure is
+' inconsistent (`() => -1`). The debug run (runtime.js `sort`) uses the same algorithm.
 Public Sub RAS_Sort(ByRef arr As Variant)
-    If RAS_Len(arr) > 1& Then RAS_QSort arr, 0&, UBound(arr)
+    Dim buf As Variant
+    If RAS_Len(arr) < 2& Then Exit Sub
+    buf = arr
+    RAS_MergeSort arr, buf, 0&, UBound(arr), Nothing
 End Sub
 
-Private Sub RAS_QSort(ByRef arr As Variant, ByVal lo As Long, ByVal hi As Long)
-    Dim i As Long
-    Dim j As Long
-    Dim p As Variant
-    i = lo
-    j = hi
-    p = arr((lo + hi) \ 2&)
-    Do While i <= j
-        Do While arr(i) < p
-            i = i + 1&
-        Loop
-        Do While arr(j) > p
-            j = j - 1&
-        Loop
-        If i <= j Then
-            RAS_Swap arr, i, j
-            i = i + 1&
-            j = j - 1&
-        End If
-    Loop
-    If lo < j Then RAS_QSort arr, lo, j
-    If i < hi Then RAS_QSort arr, i, hi
-End Sub
-'@@ proc RAS_SortBy RAS_QSortBy
-' In-place sort with a comparison closure (negative / zero / positive).
 Public Sub RAS_SortBy(ByRef arr As Variant, ByVal cmp As Object)
-    If RAS_Len(arr) > 1& Then RAS_QSortBy arr, 0&, UBound(arr), cmp
+    Dim buf As Variant
+    If RAS_Len(arr) < 2& Then Exit Sub
+    buf = arr
+    RAS_MergeSort arr, buf, 0&, UBound(arr), cmp
 End Sub
 
-Private Sub RAS_QSortBy(ByRef arr As Variant, ByVal lo As Long, ByVal hi As Long, ByVal cmp As Object)
+' Whether b goes before a (only then does the merge take the right half's element first).
+Private Function RAS_SortBefore(ByRef b As Variant, ByRef a As Variant, ByVal cmp As Object) As Boolean
+    If cmp Is Nothing Then
+        RAS_SortBefore = (b < a)
+    Else
+        RAS_SortBefore = (cmp.Apply(b, a) < 0)
+    End If
+End Function
+
+Private Sub RAS_MergeSort(ByRef arr As Variant, ByRef buf As Variant, ByVal lo As Long, ByVal hi As Long, ByVal cmp As Object)
+    Dim m As Long
     Dim i As Long
     Dim j As Long
-    Dim p As Variant
+    Dim k As Long
+    If hi <= lo Then Exit Sub
+    m = (lo + hi) \ 2&
+    RAS_MergeSort arr, buf, lo, m, cmp
+    RAS_MergeSort arr, buf, m + 1&, hi, cmp
+    If Not RAS_SortBefore(arr(m + 1&), arr(m), cmp) Then Exit Sub
+    For i = lo To m
+        If IsObject(arr(i)) Then Set buf(i) = arr(i) Else buf(i) = arr(i)
+    Next i
     i = lo
-    j = hi
-    If IsObject(arr((lo + hi) \ 2&)) Then
-        Set p = arr((lo + hi) \ 2&)
-    Else
-        p = arr((lo + hi) \ 2&)
-    End If
-    Do While i <= j
-        Do While cmp.Apply(arr(i), p) < 0
+    j = m + 1&
+    k = lo
+    Do While i <= m And j <= hi
+        If RAS_SortBefore(arr(j), buf(i), cmp) Then
+            If IsObject(arr(j)) Then Set arr(k) = arr(j) Else arr(k) = arr(j)
+            j = j + 1&
+        Else
+            If IsObject(buf(i)) Then Set arr(k) = buf(i) Else arr(k) = buf(i)
             i = i + 1&
-        Loop
-        Do While cmp.Apply(arr(j), p) > 0
-            j = j - 1&
-        Loop
-        If i <= j Then
-            RAS_Swap arr, i, j
-            i = i + 1&
-            j = j - 1&
         End If
+        k = k + 1&
     Loop
-    If lo < j Then RAS_QSortBy arr, lo, j, cmp
-    If i < hi Then RAS_QSortBy arr, i, hi, cmp
+    Do While i <= m
+        If IsObject(buf(i)) Then Set arr(k) = buf(i) Else arr(k) = buf(i)
+        i = i + 1&
+        k = k + 1&
+    Loop
 End Sub
 '@@ proc RAS_Reverse
 Public Sub RAS_Reverse(ByRef arr As Variant)

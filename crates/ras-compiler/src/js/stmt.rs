@@ -57,7 +57,7 @@ impl<'p> Gen<'p> {
                 self.w("}");
             }
             StmtKind::If { cond, then, els } => {
-                let c = self.expr(cond);
+                let c = self.cond(cond);
                 self.wm(s.span, format!("if ({c}) {{"));
                 self.body(then);
                 let mut next = els.as_deref();
@@ -65,7 +65,7 @@ impl<'p> Gen<'p> {
                 while let Some(e) = next {
                     match &e.kind {
                         StmtKind::If { cond, then, els } => {
-                            let c = self.expr(cond);
+                            let c = self.cond(cond);
                             self.wm(e.span, format!("}} else if ({c}) {{"));
                             self.body(then);
                             next = els.as_deref();
@@ -250,7 +250,7 @@ impl<'p> Gen<'p> {
             Some(StmtKind::Expr(e)) => self.effect(e.peel()),
             _ => String::new(),
         };
-        let c = cond.as_ref().map(|c| self.expr(c)).unwrap_or_default();
+        let c = cond.as_ref().map(|c| self.cond(c)).unwrap_or_default();
         let u: Vec<String> = update.iter().map(|x| self.effect(x.peel())).collect();
         self.wm(
             s.span,
@@ -340,7 +340,7 @@ impl<'p> Gen<'p> {
     }
 
     fn while_stmt(&mut self, s: &Stmt, cond: &Expr, body: &Stmt, label: &str) {
-        let c = self.expr(cond);
+        let c = self.cond(cond);
         self.wm(s.span, format!("{label}while ({c}) {{"));
         self.body(body);
         self.w("}");
@@ -349,7 +349,7 @@ impl<'p> Gen<'p> {
     fn do_while_stmt(&mut self, s: &Stmt, body: &Stmt, cond: &Expr, label: &str) {
         self.wm(s.span, format!("{label}do {{"));
         self.body(body);
-        let c = self.expr(cond);
+        let c = self.cond(cond);
         self.wm(cond.span, format!("}} while ({c});"));
     }
 

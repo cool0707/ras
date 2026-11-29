@@ -286,6 +286,9 @@ impl<'p> Lowerer<'p> {
             None if self.pc.loop_depth > 0 || self.frame().inl.is_some() => {
                 self.reset_var(&VExpr::Name(n), &ty)
             }
+            // An array that lives in a Variant (`any[]`) starts as an empty array, not Empty
+            // (`ReDim Preserve` of `push` fails on Empty).
+            None if ty.is_array() && !self.vtype(&ty).1 => self.reset_var(&VExpr::Name(n), &ty),
             None => {}
         }
     }
@@ -1154,7 +1157,7 @@ impl<'p> Lowerer<'p> {
             let clear = if is_typed_array {
                 VStmt::Erase(name(arr.clone()))
             } else {
-                assign(name(arr.clone()), lit("Empty"))
+                assign(name(arr.clone()), call("Array", vec![]))
             };
             self.emit(VStmt::If {
                 cond: bin("=", name(len.clone()), long(0)),

@@ -454,9 +454,10 @@ function div(a, b) {
     if (b === 0) raise(a === 0 ? 6 : 11);
     return a / b;
 }
+/** The exact remainder (`RAS_FMod` computes the same without dividing). */
 function fmod(a, b) {
     if (b === 0) raise(11);
-    return a - b * Math.trunc(a / b);
+    return a % b;
 }
 function pow(a, b) {
     const r = Math.pow(a, b);
@@ -531,7 +532,9 @@ function val(s) {
     const oct = /^&[oO]?([0-7]+)/.exec(t);
     if (oct) return parseInt(oct[1], 8) | 0;
     const m = /^[+-]?(\d+\.?\d*|\.\d+)([eEdD][+-]?\d+)?/.exec(t);
-    return m ? Number(m[0].replace(/[dD]/, "e")) : 0;
+    const n = m ? Number(m[0].replace(/[dD]/, "e")) : 0;
+    if (!Number.isFinite(n)) raise(6);
+    return n;
 }
 
 /** Implicit conversion of a run-time typed value to a number (`Variant` → `Double`). */
@@ -547,6 +550,8 @@ function cnum(v) {
             const hex = /^&[hH]([0-9a-fA-F]+)$/.exec(t);
             const n = hex ? parseInt(hex[1], 16) | 0 : Number(t);
             if (Number.isNaN(n)) raise(13, v);
+            // Beyond the range of a Double ("1e309"): VBA overflows.
+            if (!Number.isFinite(n)) raise(6);
             return n;
         }
         case "undefined":
@@ -698,6 +703,16 @@ function eq(a, b) {
     if (!isPlainValue(a) || !isPlainValue(b)) return a === b || (isCom(a) && isCom(b) && a.isSame(b)) || (a != null && typeof a.$same === "function" && a.$same(b));
     return cmp(a, b) === 0;
 }
+/** `==` of run-time typed values as a value: VBA's `=` with `Null` is `Null`, which a Boolean cannot hold (error 94). */
+function eqValue(a, b) {
+    if (a === Null || b === Null) raise(94);
+    return eq(a, b);
+}
+/** `==` / `!=` as the condition of an `if` / `while` / `?:`: with `Null`, VBA takes neither branch. */
+function eqCond(a, b, negate) {
+    if (a === Null || b === Null) return false;
+    return negate ? !eq(a, b) : eq(a, b);
+}
 /** The kind of a value for `==` on a union (`RAS_ValueKind`): 0 number, 1 string, 2 boolean, 3 date, 4 empty, 5 error value. */
 function valueKind(v) {
     if (isNullish(v)) return 4;
@@ -709,6 +724,8 @@ function valueKind(v) {
 }
 /** `==` on a union value (`RAS_UnionEq`, spec §2.6.2): values of different kinds are not equal. */
 function unionEq(a, b) {
+    // Arrays cannot be compared (E0396): an array in a union is never equal, even to itself.
+    if (Array.isArray(a) || Array.isArray(b) || a instanceof VbArray || b instanceof VbArray) return false;
     if (!isPlainValue(a) && !(a instanceof CVErr)) return eq(a, b);
     if (!isPlainValue(b) && !(b instanceof CVErr)) return false;
     const k = valueKind(a);
@@ -884,11 +901,35 @@ function find(a, f, zero) {
     const r = a.find(f);
     return r === undefined ? zero : r;
 }
+/** `xs.indexOf(x, from)` (`RAS_IndexOf`): elements are compared as `==` on a union value. */
+function indexOf(a, x, from) {
+    const n = a.length;
+    let i = from === undefined ? 0 : from < 0 ? Math.max(n + from, 0) : from;
+    for (; i < n; i++) if (unionEq(a[i], x)) return i;
+    return -1;
+}
 function join(a, sep) {
     return a.map(str).join(sep);
 }
+/** `RAS_Sort` / `RAS_SortBy`: the same stable merge sort, so that an inconsistent comparison gives the same order. */
 function sort(a, compare) {
-    return a.sort(compare ? (x, y) => +compare(x, y) : cmp);
+    const before = compare ? (y, x) => +compare(y, x) < 0 : (y, x) => cmp(y, x) < 0;
+    const buf = a.slice();
+    const mergeSort = (lo, hi) => {
+        if (hi <= lo) return;
+        const m = Math.floor((lo + hi) / 2);
+        mergeSort(lo, m);
+        mergeSort(m + 1, hi);
+        if (!before(a[m + 1], a[m])) return;
+        for (let i = lo; i <= m; i++) buf[i] = a[i];
+        let i = lo;
+        let j = m + 1;
+        let k = lo;
+        while (i <= m && j <= hi) a[k++] = before(a[j], buf[i]) ? a[j++] : buf[i++];
+        while (i <= m) a[k++] = buf[i++];
+    };
+    mergeSort(0, a.length - 1);
+    return a;
 }
 function newArray(zero, sizes) {
     const [n, m] = sizes;
@@ -1973,7 +2014,11 @@ const vbaImpl = {
         return s.charCodeAt(0);
     },
     Chr: (n) => String.fromCharCode(n),
-    ChrW: (n) => String.fromCharCode(n & 0xffff),
+    ChrW: (n) => {
+        // VBA takes -32768..65535 (a negative code is the same unit as code + 65536).
+        if (!(n >= -32768 && n <= 65535)) raise(5);
+        return String.fromCharCode(n & 0xffff);
+    },
     Hex: (n) => (cint(n) >>> 0).toString(16).toUpperCase(),
     Oct: (n) => (cint(n) >>> 0).toString(8),
     Str: (n) => (cnum(n) >= 0 ? " " : "") + numStr(cnum(n)).replace(/^(-?)0\./, "$1."),
@@ -2002,7 +2047,11 @@ const vbaImpl = {
     Sqr: sqrt,
     Int: (x) => Math.floor(cnum(x)),
     Fix: (x) => Math.trunc(cnum(x)),
-    Round: (x, digits) => bankersRound(cnum(x), digits || 0),
+    Round: (x, digits) => {
+        // VBA's Round takes 0..22 digits.
+        if (!(digits === undefined || (digits >= 0 && digits <= 22))) raise(5);
+        return bankersRound(cnum(x), digits || 0);
+    },
     Exp: Math.exp,
     Log: log,
     Sin: Math.sin,
@@ -2542,7 +2591,7 @@ process.on("exit", () => {
 module.exports = {
     RasError, RDate, CVErr, Struct, Collection, Nothing, Null, isNullish, coalesce, like, letValue, VbArray,
     raise, makeError, unsupported, caught, based, redim, erase, byVal,
-    date, clone, i32, i64, idiv, imod, div, fmod, pow, sqrt, log, post, round, bankersRound, numStr, toFixed, val,
+    date, clone, eqCond, eqValue, i32, i64, idiv, imod, div, fmod, indexOf, pow, sqrt, log, post, round, bankersRound, numStr, toFixed, val,
     cnum, cint, clng, toInt, toLong, cbool, cdate, cstr, str, dyn, cmp, eq, unionEq, errorToNull,
     consoleTime, consoleTimeLog, trim, trimChars, repeat, replace, split, splitRe, charCode, ix, ixEnd, charEnd, range, step, cols, transpose, pop, find, join, sort, newArray, mapGet, mapSet,
     configure, contentJa, hooks, note, standIn: stand, global, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, newHost, regExp, sharedRegExp, runMacro,

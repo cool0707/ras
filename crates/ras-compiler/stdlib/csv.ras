@@ -82,7 +82,12 @@ export function castValue(s: string): any {
         if (!/[.eE]/.test(plain) && digits.length <= 9) {
             return cLng(plain);
         }
-        return val(plain);
+        // Beyond the range of a Double ("1e309"): kept as the text, as a value that is not a number is.
+        try {
+            return val(plain);
+        } catch {
+            return s;
+        }
     }
     const d = parseDate(s);
     if (d != null) {

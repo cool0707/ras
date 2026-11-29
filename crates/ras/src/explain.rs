@@ -289,6 +289,12 @@ pub const ENTRIES: &[Entry] = &[
         "const v = ws.range(\"A1\").value;     // v: cellValue\nif (isError(v)) return;\nif (v == \"済\") { ... }              // ここでは v: any\n\nconst rows = Excel.errorToNull(ws.range(\"A1:C9\").toArray());   // any[][]",
     ),
     x(
+        "W0314",
+        "`dbNull`（VBA の `Null`）との比較",
+        "VBA の `=` / `<>` は、片方が `Null` だと結果も `Null` になります。`if` / `while` / `for` / `?:` の条件では `==` も `!=` も偽になり、変数に入れたり `&&` / `||` で使ったり返したりすると、実行時エラー 94（Null の使い方が不正です）になります。片方が `dbNull` そのもの、または関数の中で `dbNull` を入れている変数のときに警告します。値が `Null` かどうかは `isNull(v)` で確かめてください（同じ関数で `isNull()` で確かめている変数には警告しません）。",
+        "let memo: any = rs.fields(\"memo\").value;\nif (isNull(memo)) memo = \"\";\nif (memo == \"済\") { ... }",
+    ),
+    x(
         "W0401",
         "修飾されていない Excel の参照",
         "`range(...)`・`cells(...)`・`activeSheet` などをシートやブックを付けずに書くと、そのとき選択されているシート・ブックに対して動きます（ユーザーが別のシートを開いていると、そこに書き込みます）。シートを明示してください。",

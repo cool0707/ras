@@ -336,6 +336,17 @@ impl<'p> Lowerer<'p> {
                 }
                 _ => false,
             };
+            // `cur = cur(i)`: an element of the array passed by reference locks the array that the
+            // assignment replaces (error 10).
+            let root = match target {
+                VExpr::Name(n) => Some(n.clone()),
+                VExpr::Call(f, _) => match &**f {
+                    VExpr::Name(n) => Some(n.clone()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let direct = direct && !root.is_some_and(|n| mentions(&value, &n));
             if direct {
                 self.emit(call_stmt("RAS_Assign", vec![target.clone(), value]));
             } else {
@@ -412,7 +423,9 @@ impl<'p> Lowerer<'p> {
         if self.vtype(ty).1 {
             self.emit(VStmt::Erase(target.clone()));
         } else {
-            self.emit(assign(target.clone(), lit("Empty")));
+            // An array that lives in a Variant (`any[]`): an empty array, not Empty, so that
+            // `ReDim Preserve` (`push`) works on it (on Empty it is a type mismatch).
+            self.emit(assign(target.clone(), call("Array", vec![])));
         }
     }
 
@@ -2815,12 +2828,11 @@ impl<'p> Lowerer<'p> {
                     _ => Type::Any,
                 };
                 let at = self.ty(&args[1]);
-                self.store(
-                    &ops[0].clone().index(vec![ops[1].clone()]),
-                    &vty,
-                    ops[2].clone(),
-                    &at,
-                );
+                // `d(key)` is the Dictionary's Item property: passed by reference, the value would
+                // go into a copy (and the key would be added with Empty).
+                let element = ops[0].clone().index(vec![ops[1].clone()]);
+                self.pc.dynamic_elements.insert(element.print());
+                self.store(&element, &vty, ops[2].clone(), &at);
                 return None;
             }
             MapHas => {

@@ -636,8 +636,21 @@ const VBA_GLOBALS: &[&str] = &[
 ];
 
 /// Identifier for a module-level procedure or variable: as `member_ident`, and a name of the
-/// VBA library gets a trailing underscore too (`left` → `left_`), so that it hides nothing.
+/// VBA library gets a trailing underscore too (`left` → `left_`), so that it hides nothing. So does
+/// a name that starts with `RAS_` (`RAS_Len` → `RAS_Len_`): the runtime's public procedures have
+/// such names, and a second public `RAS_Len` makes every call of it ambiguous (a compile error).
 pub fn module_ident(name: &str) -> String {
+    let base = library_ident(name);
+    if base.to_ascii_lowercase().starts_with("ras_") {
+        format!("{base}_")
+    } else {
+        base
+    }
+}
+
+/// `module_ident` without the rule for `RAS_`: for the names that the runtime and the bundled
+/// libraries give their own procedures (`RAS_CsvParse`).
+pub fn library_ident(name: &str) -> String {
     let base = member_ident(name);
     if VBA_GLOBALS.contains(&base.to_ascii_lowercase().as_str()) {
         format!("{base}_")
