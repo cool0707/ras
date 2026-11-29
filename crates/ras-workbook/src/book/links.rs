@@ -94,12 +94,16 @@ impl Book {
     ) -> Result<()> {
         self.check_sheet(si)?;
         if address.is_empty() && sub_address.is_empty() {
-            return Err("ハイパーリンクのアドレスがありません".into());
+            return Err(ras_i18n::tr!(
+                "ハイパーリンクのアドレスがありません",
+                "The hyperlink has no address"
+            )
+            .into());
         }
         let ws = self
             .file
             .sheet_mut(si)
-            .map_err(|_| "シートがありません".to_string())?;
+            .map_err(|_| ras_i18n::tr!("シートがありません", "No such sheet").to_string())?;
         let h = ws.cell_mut(coord(at)).hyperlink_mut();
         if address.is_empty() {
             h.set_url(sub_address);

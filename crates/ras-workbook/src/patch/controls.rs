@@ -236,7 +236,10 @@ pub(super) fn find(
     }
     // The mirror in the drawing.
     if let Some(d) = drawing_of(&mut s, false)? {
-        let droot = scan::tree(&d.doc, &[]).ok_or("描画のパートを読み取れません")?;
+        let droot = scan::tree(&d.doc, &[]).ok_or(ras_i18n::tr!(
+            "描画のパートを読み取れません",
+            "Cannot read the drawing part"
+        ))?;
         for u in units(&droot) {
             for a in &u.anchors {
                 if name_of(&d.doc, a).as_deref() == Some(name)
@@ -352,9 +355,11 @@ pub(super) fn change(
         .as_ref()
         .is_some_and(|r| r.1.ends_with("/control"));
     if sdoc.contains(&format!("shapeId=\"{id}\"")) && entry.is_none() {
-        return Err(
-            "埋め込みオブジェクトは、ここでは移動・削除できません（Excel で行ってください）".into(),
-        );
+        return Err(ras_i18n::tr!(
+            "埋め込みオブジェクトは、ここでは移動・削除できません（Excel で行ってください）",
+            "Embedded objects cannot be moved or deleted here (do it in Excel)"
+        )
+        .into());
     }
 
     // Its VML shape.
@@ -363,9 +368,12 @@ pub(super) fn change(
         Some(p) => s.text(p)?,
         None => None,
     };
-    let vml_root = vml_doc
-        .as_deref()
-        .map(|d| scan::tree(d, &[]).ok_or("VML の描画を読み取れません（Excel で行ってください）"));
+    let vml_root = vml_doc.as_deref().map(|d| {
+        scan::tree(d, &[]).ok_or(ras_i18n::tr!(
+            "VML の描画を読み取れません（Excel で行ってください）",
+            "Cannot read the VML drawing (do it in Excel)"
+        ))
+    });
     let vml_root = vml_root.transpose()?;
     let shape = vml_root.as_ref().and_then(|r| {
         let mut all = Vec::new();
@@ -374,14 +382,18 @@ pub(super) fn change(
         all.into_iter().find(|x| spid_of(doc, x) == Some(id))
     });
     if entry.is_none() && shape.is_none() {
-        return Err(format!(
-            "シート `{sheet}` にコントロール `{spid}` がありません"
+        return Err(ras_i18n::trf!(
+            "シート `{sheet}` にコントロール `{spid}` がありません",
+            "The sheet `{sheet}` has no control `{spid}`"
         ));
     }
     if let (Some(sh), Some(doc)) = (shape, vml_doc.as_deref()) {
         let t = object_type(doc, sh);
         if t == "Note" || (t == "Pict" && !activex) {
-            return Err(format!("`{spid}` はフォーム コントロールではありません"));
+            return Err(ras_i18n::trf!(
+                "`{spid}` はフォーム コントロールではありません",
+                "`{spid}` is not a form control"
+            ));
         }
     }
 
@@ -432,7 +444,12 @@ pub(super) fn change(
             );
         }
     } else if let Some(place) = place {
-        let now = now.ok_or_else(|| format!("`{spid}` の位置を読み取れません"))?;
+        let now = now.ok_or_else(|| {
+            ras_i18n::trf!(
+                "`{spid}` の位置を読み取れません",
+                "Cannot read the position of `{spid}`"
+            )
+        })?;
         let b = box_of(&sizes, place, (now.2 - now.0, now.3 - now.1));
         let b = (
             b.0.max(0.0),
@@ -507,8 +524,9 @@ pub(super) fn activex_part(
 ) -> Result<(String, &'static str, u8, String, Option<String>)> {
     let doc = s
         .text(part)?
-        .ok_or_else(|| format!("{part} がありません"))?;
-    let root = scan::tree(&doc, &[]).ok_or_else(|| format!("{part} を読み取れません"))?;
+        .ok_or_else(|| ras_i18n::trf!("{part} がありません", "{part} is missing"))?;
+    let root = scan::tree(&doc, &[])
+        .ok_or_else(|| ras_i18n::trf!("{part} を読み取れません", "Cannot read {part}"))?;
     let attr = |local: &str| -> Option<String> {
         scan::attrs(&doc, root.open.clone())
             .into_iter()
@@ -565,16 +583,16 @@ fn has(object: &str, what: &str) -> bool {
 /// What a kind of form control is called in a message.
 fn kind_name(object: &str) -> &'static str {
     match object {
-        "Button" => "ボタン",
-        "Checkbox" => "チェック ボックス",
-        "Radio" => "オプション ボタン",
-        "Label" => "ラベル",
-        "GBox" => "グループ ボックス",
-        "List" => "リスト ボックス",
-        "Drop" => "コンボ ボックス",
-        "Spin" => "スピン ボタン",
-        "Scroll" => "スクロール バー",
-        _ => "このコントロール",
+        "Button" => ras_i18n::tr!("ボタン", "The button"),
+        "Checkbox" => ras_i18n::tr!("チェック ボックス", "The check box"),
+        "Radio" => ras_i18n::tr!("オプション ボタン", "The option button"),
+        "Label" => ras_i18n::tr!("ラベル", "The label"),
+        "GBox" => ras_i18n::tr!("グループ ボックス", "The group box"),
+        "List" => ras_i18n::tr!("リスト ボックス", "The list box"),
+        "Drop" => ras_i18n::tr!("コンボ ボックス", "The combo box"),
+        "Spin" => ras_i18n::tr!("スピン ボタン", "The spin button"),
+        "Scroll" => ras_i18n::tr!("スクロール バー", "The scroll bar"),
+        _ => ras_i18n::tr!("このコントロール", "This control"),
     }
 }
 
@@ -625,9 +643,10 @@ pub(super) fn configure(
         None => None,
     };
     let vroot = match vml_doc.as_deref() {
-        Some(d) => {
-            Some(scan::tree(d, &[]).ok_or("VML の描画を読み取れません（Excel で行ってください）")?)
-        }
+        Some(d) => Some(scan::tree(d, &[]).ok_or(ras_i18n::tr!(
+            "VML の描画を読み取れません（Excel で行ってください）",
+            "Cannot read the VML drawing (do it in Excel)"
+        ))?),
         None => None,
     };
     let shape = vroot.as_ref().and_then(|r| {
@@ -658,12 +677,16 @@ pub(super) fn configure(
             .unwrap_or_default(),
     };
     if object.is_empty() {
-        return Err(format!(
-            "シート `{sheet}` にコントロール `{spid}` がありません"
+        return Err(ras_i18n::trf!(
+            "シート `{sheet}` にコントロール `{spid}` がありません",
+            "The sheet `{sheet}` has no control `{spid}`"
         ));
     }
     if matches!(object.as_str(), "Pict" | "Note") {
-        return Err(format!("`{spid}` はフォーム コントロールではありません"));
+        return Err(ras_i18n::trf!(
+            "`{spid}` はフォーム コントロールではありません",
+            "`{spid}` is not a form control"
+        ));
     }
 
     // A form control's numbers: 0 to 30000, as Excel takes them.
@@ -676,31 +699,60 @@ pub(super) fn configure(
         ("page", change.page),
     ] {
         if n.is_some_and(|n| !(0..=30000).contains(&n)) {
-            return Err(format!("`{key}` は 0〜30000 の整数で指定してください"));
+            return Err(ras_i18n::trf!(
+                "`{key}` は 0〜30000 の整数で指定してください",
+                "`{key}` must be an integer from 0 to 30000"
+            ));
         }
     }
 
     // What the kind has.
     let kind = kind_name(&object);
     let asked = [
-        ("text", change.text.is_some(), "文字"),
-        ("link", change.link.is_some(), "リンクするセル"),
-        ("items", change.items.is_some(), "入力範囲（items）"),
-        ("checked", change.checked.is_some(), "チェックの状態"),
-        ("selected", change.selected.is_some(), "選択している項目"),
+        ("text", change.text.is_some(), ras_i18n::tr!("文字", "text")),
+        (
+            "link",
+            change.link.is_some(),
+            ras_i18n::tr!("リンクするセル", "linked cell"),
+        ),
+        (
+            "items",
+            change.items.is_some(),
+            ras_i18n::tr!("入力範囲（items）", "input range (items)"),
+        ),
+        (
+            "checked",
+            change.checked.is_some(),
+            ras_i18n::tr!("チェックの状態", "checked state"),
+        ),
+        (
+            "selected",
+            change.selected.is_some(),
+            ras_i18n::tr!("選択している項目", "selected item"),
+        ),
         (
             "value",
             change.value.is_some()
                 || change.min.is_some()
                 || change.max.is_some()
                 || change.step.is_some(),
-            "値・最小値・最大値・変化の増分",
+            ras_i18n::tr!(
+                "値・最小値・最大値・変化の増分",
+                "value, minimum, maximum and step"
+            ),
         ),
-        ("page", change.page.is_some(), "ページ単位の変化"),
+        (
+            "page",
+            change.page.is_some(),
+            ras_i18n::tr!("ページ単位の変化", "page change"),
+        ),
     ];
     for (what, on, label) in asked {
         if on && !has(&object, what) {
-            return Err(format!("{kind}には{label}がありません"));
+            return Err(ras_i18n::trf!(
+                "{kind}には{label}がありません",
+                "{kind} has no {label}"
+            ));
         }
     }
     // Its format: a button's font, 配置 and 余白 (Excel's コントロールの書式設定 has them for a
@@ -715,21 +767,21 @@ pub(super) fn configure(
         || fmt.fore_color.is_some();
     let button = object == "Button";
     for (on, ok, label) in [
-        (font_asked, button, "フォント"),
+        (font_asked, button, ras_i18n::tr!("フォント", "font")),
         (
             change.text_align.is_some() || change.text_valign.is_some(),
             button,
-            "文字の配置",
+            ras_i18n::tr!("文字の配置", "text alignment"),
         ),
         (
             change.inset.is_some() || change.inset_auto.is_some(),
             button,
-            "余白",
+            ras_i18n::tr!("余白", "margins"),
         ),
         (
             change.lock_text.is_some(),
             has(&object, "text"),
-            "文字列のロック",
+            ras_i18n::tr!("文字列のロック", "text locking"),
         ),
         (
             fmt.back_color.is_some()
@@ -738,11 +790,17 @@ pub(super) fn configure(
                 || fmt.word_wrap.is_some()
                 || fmt.auto_size.is_some(),
             false,
-            "背景の色・BackStyle・Enabled・WordWrap・AutoSize（ActiveX コントロールのプロパティ）",
+            ras_i18n::tr!(
+                "背景の色・BackStyle・Enabled・WordWrap・AutoSize（ActiveX コントロールのプロパティ）",
+                "background color, BackStyle, Enabled, WordWrap, AutoSize (properties of ActiveX controls)"
+            ),
         ),
     ] {
         if on && !ok {
-            return Err(format!("{kind}には{label}がありません"));
+            return Err(ras_i18n::trf!(
+                "{kind}には{label}がありません",
+                "{kind} has no {label}"
+            ));
         }
     }
 
@@ -764,19 +822,25 @@ pub(super) fn configure(
         let min = change.min.unwrap_or_else(|| now("min", "Min", 0));
         let max = change.max.unwrap_or_else(|| now("max", "Max", 100));
         if min > max {
-            return Err(format!(
-                "最小値（{min}）は最大値（{max}）以下にしてください"
+            return Err(ras_i18n::trf!(
+                "最小値（{min}）は最大値（{max}）以下にしてください",
+                "The minimum ({min}) must not be greater than the maximum ({max})"
             ));
         }
         let value = change.value.unwrap_or_else(|| now("val", "Val", min));
         if change.value.is_some() && !(min..=max).contains(&value) {
-            return Err(format!(
-                "現在値（{value}）は最小値（{min}）から最大値（{max}）の間にしてください"
+            return Err(ras_i18n::trf!(
+                "現在値（{value}）は最小値（{min}）から最大値（{max}）の間にしてください",
+                "The current value ({value}) must be between the minimum ({min}) and the maximum ({max})"
             ));
         }
         let step = change.step.unwrap_or_else(|| now("inc", "Inc", 1));
         if step < 1 {
-            return Err("変化の増分は 1 以上にしてください".into());
+            return Err(ras_i18n::tr!(
+                "変化の増分は 1 以上にしてください",
+                "The step must be 1 or more"
+            )
+            .into());
         }
         numbers.push(("val", "Val", value.clamp(min, max)));
         numbers.push(("min", "Min", min));
@@ -784,7 +848,11 @@ pub(super) fn configure(
         numbers.push(("inc", "Inc", step));
         if let Some(page) = change.page {
             if page < 1 {
-                return Err("ページ単位の変化は 1 以上にしてください".into());
+                return Err(ras_i18n::tr!(
+                    "ページ単位の変化は 1 以上にしてください",
+                    "The page change must be 1 or more"
+                )
+                .into());
             }
             numbers.push(("page", "Page", page));
         }
@@ -815,9 +883,15 @@ pub(super) fn configure(
         });
         if sel > count {
             return Err(if count == 0 {
-                format!("{kind}に入力範囲が無いため、項目を選べません")
+                ras_i18n::trf!(
+                    "{kind}に入力範囲が無いため、項目を選べません",
+                    "{kind} has no input range, so no item can be selected"
+                )
             } else {
-                format!("選択する項目は 0（なし）から {count} までにしてください")
+                ras_i18n::trf!(
+                    "選択する項目は 0（なし）から {count} までにしてください",
+                    "The selected item must be from 0 (none) to {count}"
+                )
             });
         }
         set.push(("sel", "Sel", Some(sel.to_string())));
@@ -982,7 +1056,10 @@ pub(super) fn configure(
     if let Some(text) = &change.text
         && let Some(d) = drawing_of(&mut s, false)?
     {
-        let droot = scan::tree(&d.doc, &[]).ok_or("描画のパートを読み取れません")?;
+        let droot = scan::tree(&d.doc, &[]).ok_or(ras_i18n::tr!(
+            "描画のパートを読み取れません",
+            "Cannot read the drawing part"
+        ))?;
         let mut edits = Edits::default();
         for u in units(&droot) {
             for a in &u.anchors {
@@ -1007,7 +1084,10 @@ pub(super) fn configure(
         || change.inset_auto.is_some())
         && let Some(d) = drawing_of(&mut s, false)?
     {
-        let droot = scan::tree(&d.doc, &[]).ok_or("描画のパートを読み取れません")?;
+        let droot = scan::tree(&d.doc, &[]).ok_or(ras_i18n::tr!(
+            "描画のパートを読み取れません",
+            "Cannot read the drawing part"
+        ))?;
         let mut edits = Edits::default();
         for u in units(&droot) {
             for a in &u.anchors {
@@ -1071,9 +1151,11 @@ fn sheet_settings(
                 // (Its VML shape has them too.)
                 continue;
             }
-            return Err(
-                "このコントロールの設定（controlPr）がありません（Excel で行ってください）".into(),
-            );
+            return Err(ras_i18n::tr!(
+                "このコントロールの設定（controlPr）がありません（Excel で行ってください）",
+                "This control has no settings (controlPr) (do it in Excel)"
+            )
+            .into());
         };
         put_attr(sdoc, pr.open.clone(), attr, value.as_deref(), edits);
     }
@@ -1475,39 +1557,57 @@ fn configure_activex(
     let (ocx, class, display, persistence, bin) = activex_part(&mut s, part)?;
     let forms = crate::activex::forms_type(class, display);
     if forms.is_empty() {
-        return Err("この ActiveX コントロールは、ここでは変更できません（Microsoft Forms 2.0 のコントロールではありません。Excel で行ってください）".into());
+        return Err(ras_i18n::tr!("この ActiveX コントロールは、ここでは変更できません（Microsoft Forms 2.0 のコントロールではありません。Excel で行ってください）", "This ActiveX control cannot be changed here (it is not a Microsoft Forms 2.0 control; do it in Excel)").into());
     }
     let asked = [
-        ("text", change.text.is_some(), "文字"),
-        ("checked", change.checked.is_some(), "オン／オフ"),
+        ("text", change.text.is_some(), ras_i18n::tr!("文字", "text")),
+        (
+            "checked",
+            change.checked.is_some(),
+            ras_i18n::tr!("オン／オフ", "on/off"),
+        ),
         (
             "link",
             change.link.is_some(),
-            "リンクするセル（LinkedCell）",
+            ras_i18n::tr!("リンクするセル（LinkedCell）", "linked cell (LinkedCell)"),
         ),
-        ("items", change.items.is_some(), "入力範囲（ListFillRange）"),
+        (
+            "items",
+            change.items.is_some(),
+            ras_i18n::tr!("入力範囲（ListFillRange）", "input range (ListFillRange)"),
+        ),
         (
             "value",
             change.value.is_some()
                 || change.min.is_some()
                 || change.max.is_some()
                 || change.step.is_some(),
-            "値・最小値・最大値・変化の増分",
+            ras_i18n::tr!(
+                "値・最小値・最大値・変化の増分",
+                "value, minimum, maximum and step"
+            ),
         ),
         (
             "page",
             change.page.is_some(),
-            "ページ単位の変化（LargeChange）",
+            ras_i18n::tr!(
+                "ページ単位の変化（LargeChange）",
+                "page change (LargeChange)"
+            ),
         ),
     ];
     for (what, on, label) in asked {
         if on && !activex_has(forms, what) {
-            return Err(format!("{forms} には{label}がありません"));
+            return Err(ras_i18n::trf!(
+                "{forms} には{label}がありません",
+                "{forms} has no {label}"
+            ));
         }
     }
     if change.selected.is_some() {
-        return Err(format!(
-            "ActiveX の {forms} では、選択する項目を `text`（値）で指定してください"
+        return Err(ras_i18n::trf!(
+            "ActiveX の {forms} では、選択する項目を `text`（値）で指定してください",
+            "For an ActiveX {forms}, give the item to select as `text` (its value)"
         ));
     }
     if change.lock_text.is_some()
@@ -1516,8 +1616,9 @@ fn configure_activex(
         || change.inset.is_some()
         || change.inset_auto.is_some()
     {
-        return Err(format!(
-            "ActiveX の {forms} の文字列のロック・文字の配置・余白は、ここでは変えられません（フォーム コントロールのボタンにあります）"
+        return Err(ras_i18n::trf!(
+            "ActiveX の {forms} の文字列のロック・文字の配置・余白は、ここでは変えられません（フォーム コントロールのボタンにあります）",
+            "The text locking, text alignment and margins of an ActiveX {forms} cannot be changed here (form control buttons have them)"
         ));
     }
     let fmt = change.control_format.clone().unwrap_or_default();
@@ -1529,21 +1630,35 @@ fn configure_activex(
         || fmt.strike.is_some();
     let bar = matches!(forms, "SpinButton" | "ScrollBar");
     for (on, without, label) in [
-        (font_asked, bar, "フォント（Font）"),
-        (fmt.opaque.is_some(), bar, "背景のスタイル（BackStyle）"),
+        (
+            font_asked,
+            bar,
+            ras_i18n::tr!("フォント（Font）", "font (Font)"),
+        ),
+        (
+            fmt.opaque.is_some(),
+            bar,
+            ras_i18n::tr!(
+                "背景のスタイル（BackStyle）",
+                "background style (BackStyle)"
+            ),
+        ),
         (
             fmt.word_wrap.is_some(),
             bar || matches!(forms, "ListBox" | "ComboBox"),
-            "折り返し（WordWrap）",
+            ras_i18n::tr!("折り返し（WordWrap）", "word wrap (WordWrap)"),
         ),
         (
             fmt.auto_size.is_some(),
             bar || forms == "ListBox",
-            "自動サイズ（AutoSize）",
+            ras_i18n::tr!("自動サイズ（AutoSize）", "auto size (AutoSize)"),
         ),
     ] {
         if on && without {
-            return Err(format!("{forms} には{label}がありません"));
+            return Err(ras_i18n::trf!(
+                "{forms} には{label}がありません",
+                "{forms} has no {label}"
+            ));
         }
     }
 
@@ -1564,9 +1679,11 @@ fn configure_activex(
     // Its data as it is: a stream, or properties in the part.
     let mut stream = match (persistence.as_str(), &bin) {
         (p, Some(b)) if is_stream(p) => {
-            let data = s.bytes(b)?.ok_or_else(|| format!("{b} がありません"))?;
+            let data = s
+                .bytes(b)?
+                .ok_or_else(|| ras_i18n::trf!("{b} がありません", "{b} is missing"))?;
             Some(crate::activex::Stream::read(class, &data).ok_or(
-                "この ActiveX コントロールの保存データを読み取れません（Excel で行ってください）",
+                ras_i18n::tr!("この ActiveX コントロールの保存データを読み取れません（Excel で行ってください）", "Cannot read the saved data of this ActiveX control (do it in Excel)"),
             )?)
         }
         _ => None,
@@ -1601,19 +1718,25 @@ fn configure_activex(
             .max
             .unwrap_or_else(|| now("Max", if forms == "ScrollBar" { 32767 } else { 100 }));
         if min > max {
-            return Err(format!(
-                "最小値（{min}）は最大値（{max}）以下にしてください"
+            return Err(ras_i18n::trf!(
+                "最小値（{min}）は最大値（{max}）以下にしてください",
+                "The minimum ({min}) must not be greater than the maximum ({max})"
             ));
         }
         let value = change.value.unwrap_or_else(|| now("Position", min));
         if change.value.is_some() && !(min..=max).contains(&value) {
-            return Err(format!(
-                "現在値（{value}）は最小値（{min}）から最大値（{max}）の間にしてください"
+            return Err(ras_i18n::trf!(
+                "現在値（{value}）は最小値（{min}）から最大値（{max}）の間にしてください",
+                "The current value ({value}) must be between the minimum ({min}) and the maximum ({max})"
             ));
         }
         let step = change.step.unwrap_or_else(|| now("SmallChange", 1));
         if step < 1 || change.page.is_some_and(|p| p < 1) {
-            return Err("変化の増分は 1 以上にしてください".into());
+            return Err(ras_i18n::tr!(
+                "変化の増分は 1 以上にしてください",
+                "The step must be 1 or more"
+            )
+            .into());
         }
         props.push(("Min", min.to_string()));
         props.push(("Max", max.to_string()));
@@ -1626,8 +1749,9 @@ fn configure_activex(
 
     if change.control_format.is_some() {
         let Some(st) = &mut stream else {
-            return Err(format!(
-                "この ActiveX コントロールの保存データ（{persistence}）のフォント・色・プロパティは、ここでは変更できません（Excel で行ってください）"
+            return Err(ras_i18n::trf!(
+                "この ActiveX コントロールの保存データ（{persistence}）のフォント・色・プロパティは、ここでは変更できません（Excel で行ってください）",
+                "The font, colors and properties of this ActiveX control\'s saved data ({persistence}) cannot be changed here (do it in Excel)"
             ));
         };
         use crate::activex::{
@@ -1684,10 +1808,11 @@ fn configure_activex(
                 }
             })
         {
-            return Err(
-                "この ActiveX コントロールのフォントを読み取れません（Excel で行ってください）"
-                    .into(),
-            );
+            return Err(ras_i18n::tr!(
+                "この ActiveX コントロールのフォントを読み取れません（Excel で行ってください）",
+                "Cannot read the font of this ActiveX control (do it in Excel)"
+            )
+            .into());
         }
     }
 
@@ -1706,8 +1831,9 @@ fn configure_activex(
                 }
             }
             (None, "persistPropertyBag") => {
-                let root =
-                    scan::tree(&ocx, &[]).ok_or_else(|| format!("{part} を読み取れません"))?;
+                let root = scan::tree(&ocx, &[]).ok_or_else(|| {
+                    ras_i18n::trf!("{part} を読み取れません", "Cannot read {part}")
+                })?;
                 let p = scan::prefix(root.name).to_string();
                 let mut edits = Edits::default();
                 for (name, v) in &props {
@@ -1737,8 +1863,9 @@ fn configure_activex(
                 s.put(part, edits.apply(&ocx));
             }
             _ => {
-                return Err(format!(
-                    "この ActiveX コントロールの保存データ（{persistence}）は、ここでは変更できません（Excel で行ってください）"
+                return Err(ras_i18n::trf!(
+                    "この ActiveX コントロールの保存データ（{persistence}）は、ここでは変更できません（Excel で行ってください）",
+                    "The saved data ({persistence}) of this ActiveX control cannot be changed here (do it in Excel)"
                 ));
             }
         }
@@ -1759,7 +1886,7 @@ fn configure_activex(
     ] {
         let Some(value) = value else { continue };
         let Some(pr) = pr else {
-            return Err("この ActiveX コントロールの設定（controlPr）がありません（Excel で行ってください）".into());
+            return Err(ras_i18n::tr!("この ActiveX コントロールの設定（controlPr）がありません（Excel で行ってください）", "This ActiveX control has no settings (controlPr) (do it in Excel)").into());
         };
         put_attr(
             &sdoc,
@@ -1839,8 +1966,10 @@ fn placed(
     if let Some(part) = vml_part(s, root, sdoc)?
         && let Some(doc) = s.text(&part)?
     {
-        let vroot =
-            scan::tree(&doc, &[]).ok_or("VML の描画を読み取れません（Excel で行ってください）")?;
+        let vroot = scan::tree(&doc, &[]).ok_or(ras_i18n::tr!(
+            "VML の描画を読み取れません（Excel で行ってください）",
+            "Cannot read the VML drawing (do it in Excel)"
+        ))?;
         let mut all = Vec::new();
         vml_shapes(&vroot, &mut all);
         if let Some(data) = all
@@ -1871,10 +2000,11 @@ fn placed(
             }
             let at = data.open.end;
             if data.open.end == data.end {
-                return Err(
-                    "この ActiveX コントロールの VML を読み取れません（Excel で行ってください）"
-                        .into(),
-                );
+                return Err(ras_i18n::tr!(
+                    "この ActiveX コントロールの VML を読み取れません（Excel で行ってください）",
+                    "Cannot read the VML of this ActiveX control (do it in Excel)"
+                )
+                .into());
             }
             let mut head = String::new();
             match change.placement.as_deref() {
@@ -1904,7 +2034,10 @@ fn placed(
     // Its mirror in the drawing: its anchor's `editAs`, its `clientData`'s `fPrintsWithSheet`
     // and `fLocksWithSheet`, its `fLocksText` ("0" when off).
     if let Some(d) = drawing_of(s, false)? {
-        let droot = scan::tree(&d.doc, &[]).ok_or("描画のパートを読み取れません")?;
+        let droot = scan::tree(&d.doc, &[]).ok_or(ras_i18n::tr!(
+            "描画のパートを読み取れません",
+            "Cannot read the drawing part"
+        ))?;
         let spid = format!("_x0000_s{id}");
         let mut edits = Edits::default();
         let off = |on: bool| (!on).then(|| "0".to_string());
@@ -2052,7 +2185,10 @@ fn finish(
     }
     // The mirror in the drawing.
     if let Some(d) = drawing_of(&mut s, false)? {
-        let droot = scan::tree(&d.doc, &[]).ok_or("描画のパートを読み取れません")?;
+        let droot = scan::tree(&d.doc, &[]).ok_or(ras_i18n::tr!(
+            "描画のパートを読み取れません",
+            "Cannot read the drawing part"
+        ))?;
         let mut edits = Edits::default();
         for u in units(&droot) {
             let mine = u.anchors.iter().any(|a| {
@@ -2294,10 +2430,13 @@ fn mirror_xml(
 /// when the sheet has none), and where the sheet keeps its controls as Excel 2010 does, its
 /// entry, its properties and its mirror. Returns the file and the control's name.
 pub(super) fn add(bytes: &[u8], sheet: &str, c: &FormControl) -> Result<Vec<u8>> {
-    let k = KINDS
-        .iter()
-        .find(|k| k.key == c.kind)
-        .ok_or_else(|| format!("コントロール `{}` はありません", c.kind))?;
+    let k = KINDS.iter().find(|k| k.key == c.kind).ok_or_else(|| {
+        ras_i18n::trf!(
+            "コントロール `{}` はありません",
+            "There is no control `{}`",
+            c.kind
+        )
+    })?;
     let sizes = sizes_of(bytes, sheet)?;
     let b = box_of(&sizes, &c.place, k.size);
     let b = (b.0, b.1, b.2.max(b.0 + 1.0), b.3.max(b.1 + 1.0));
@@ -2324,11 +2463,17 @@ pub(super) fn add(bytes: &[u8], sheet: &str, c: &FormControl) -> Result<Vec<u8>>
         let rid = s.add_rel("ctrlProp", &relative(&s.part.clone(), &part), false)?;
 
         // Its mirror in the drawing (made when the sheet has none).
-        let d = drawing_of(&mut s, true)?.ok_or("描画のパートを作れません")?;
+        let d = drawing_of(&mut s, true)?.ok_or(ras_i18n::tr!(
+            "描画のパートを作れません",
+            "Cannot create the drawing part"
+        ))?;
         if let Some(doc) = d.sheet_doc {
             s.doc = doc;
         }
-        let droot = scan::tree(&d.doc, &[]).ok_or("描画のパートを読み取れません")?;
+        let droot = scan::tree(&d.doc, &[]).ok_or(ras_i18n::tr!(
+            "描画のパートを読み取れません",
+            "Cannot read the drawing part"
+        ))?;
         let x = ns_prefix(&d.doc, &droot, XDR_NS)
             .unwrap_or_else(|| scan::prefix(droot.name).to_string());
         let a_decl = if ns_prefix(&d.doc, &droot, A_NS).as_deref() == Some("a:") {
@@ -2411,7 +2556,7 @@ fn new_shape(s: &mut Sheet) -> Result<NewShape> {
         Some(part) => {
             let doc = s
                 .text(&part)?
-                .ok_or_else(|| format!("{part} がありません"))?;
+                .ok_or_else(|| ras_i18n::trf!("{part} がありません", "{part} is missing"))?;
             (part, doc)
         }
         None => {
@@ -2445,8 +2590,10 @@ fn new_shape(s: &mut Sheet) -> Result<NewShape> {
             (part, doc)
         }
     };
-    let vroot =
-        scan::tree(&vml_doc, &[]).ok_or("VML の描画を読み取れません（Excel で行ってください）")?;
+    let vroot = scan::tree(&vml_doc, &[]).ok_or(ras_i18n::tr!(
+        "VML の描画を読み取れません（Excel で行ってください）",
+        "Cannot read the VML drawing (do it in Excel)"
+    ))?;
     let mut shapes = Vec::new();
     vml_shapes(&vroot, &mut shapes);
 
@@ -2476,7 +2623,11 @@ fn new_shape(s: &mut Sheet) -> Result<NewShape> {
         .max()
         .map_or(low + 1, |n| n + 1);
     if id > high {
-        return Err("このシートの VML の描画には、これ以上コントロールを追加できません".into());
+        return Err(ras_i18n::tr!(
+            "このシートの VML の描画には、これ以上コントロールを追加できません",
+            "No more controls can be added to the VML drawing of this sheet"
+        )
+        .into());
     }
     let (z, at) = (shapes.len() + 1, vroot.inner.end);
     Ok(NewShape {
@@ -2718,7 +2869,12 @@ pub(super) fn add_activex(
     let k = ACTIVEX_KINDS
         .iter()
         .find(|k| k.key == kind)
-        .ok_or_else(|| format!("ActiveX コントロール `{kind}` はありません"))?;
+        .ok_or_else(|| {
+            ras_i18n::trf!(
+                "ActiveX コントロール `{kind}` はありません",
+                "There is no ActiveX control `{kind}`"
+            )
+        })?;
     let sizes = sizes_of(bytes, sheet)?;
     let b = box_of(&sizes, place, k.size);
     let b = (b.0, b.1, b.2.max(b.0 + 1.0), b.3.max(b.1 + 1.0));
@@ -2733,8 +2889,9 @@ pub(super) fn add_activex(
     let name = match name {
         Some(name) => {
             if taken.contains(&name.to_lowercase()) {
-                return Err(format!(
-                    "シート `{sheet}` には、もう `{name}` という名前のオブジェクトがあります"
+                return Err(ras_i18n::trf!(
+                    "シート `{sheet}` には、もう `{name}` という名前のオブジェクトがあります",
+                    "The sheet `{sheet}` already has an object named `{name}`"
                 ));
             }
             name.to_string()
@@ -2754,7 +2911,10 @@ pub(super) fn add_activex(
         .unwrap_or(1);
     let part = format!("xl/activeX/activeX{number}.xml");
     let bin = format!("xl/activeX/activeX{number}.bin");
-    let clsid = crate::activex::clsid_of(k.forms).ok_or("ActiveX コントロールの種類が不明です")?;
+    let clsid = crate::activex::clsid_of(k.forms).ok_or(ras_i18n::tr!(
+        "ActiveX コントロールの種類が不明です",
+        "Unknown kind of ActiveX control"
+    ))?;
     s.put(
         &part,
         format!(
@@ -2782,7 +2942,10 @@ pub(super) fn add_activex(
         (himetric(b.2 - b.0), himetric(b.3 - b.1)),
         font,
     )
-    .ok_or("ActiveX コントロールのデータを作れません")?;
+    .ok_or(ras_i18n::tr!(
+        "ActiveX コントロールのデータを作れません",
+        "Cannot create the data of the ActiveX control"
+    ))?;
     s.put_bytes(&bin, data);
     s.content_type(Some(&part), None, ACTIVEX_TYPE)?;
     bin_content_type(&mut s, &bin)?;
@@ -2822,9 +2985,10 @@ pub(super) fn add_activex(
 /// The content type of an ActiveX control's data: the files' `bin` (`Default`) when they have
 /// none, else (an `.xlsm` whose `bin` is its VBA project's) its own (`Override`).
 fn bin_content_type(s: &mut Sheet, bin: &str) -> Result<()> {
-    let doc = s
-        .text("[Content_Types].xml")?
-        .ok_or("[Content_Types].xml がありません")?;
+    let doc = s.text("[Content_Types].xml")?.ok_or(ras_i18n::tr!(
+        "[Content_Types].xml がありません",
+        "[Content_Types].xml is missing"
+    ))?;
     let default = scan::tags(&doc, 0)
         .filter(|t| !t.is_close() && t.local() == "Default")
         .find(|t| {

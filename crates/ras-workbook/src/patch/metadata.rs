@@ -86,7 +86,10 @@ impl DynamicCm {
             .map(|n| format!("rId{n}"))
             .find(|id| !used.contains(id))
             .unwrap_or_default();
-        let rels_root = scan::tree(&rels, &[]).ok_or("workbook.xml.rels を読み取れません")?;
+        let rels_root = scan::tree(&rels, &[]).ok_or(ras_i18n::tr!(
+            "workbook.xml.rels を読み取れません",
+            "Cannot read workbook.xml.rels"
+        ))?;
         let p = scan::prefix(rels_root.name);
         let mut edits = Edits::default();
         edits.insert(
@@ -94,7 +97,10 @@ impl DynamicCm {
             format!("<{p}Relationship Id=\"{id}\" Type=\"{REL_TYPE}\" Target=\"metadata.xml\"/>"),
         );
         replace.insert(rels_name, edits.apply(&rels).into_bytes());
-        let types_root = scan::tree(&types, &[]).ok_or("[Content_Types].xml を読み取れません")?;
+        let types_root = scan::tree(&types, &[]).ok_or(ras_i18n::tr!(
+            "[Content_Types].xml を読み取れません",
+            "Cannot read [Content_Types].xml"
+        ))?;
         let p = scan::prefix(types_root.name);
         let mut edits = Edits::default();
         edits.insert(

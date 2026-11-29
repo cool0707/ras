@@ -75,7 +75,10 @@ pub(super) struct Sheet<'a> {
 impl<'a> Sheet<'a> {
     pub(super) fn open(bytes: &'a [u8], sheet: &str) -> Result<Sheet<'a>> {
         let mut pack = Pack::open(bytes)?;
-        let workbook = pack.text(WORKBOOK)?.ok_or("xl/workbook.xml がありません")?;
+        let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
+            "xl/workbook.xml がありません",
+            "xl/workbook.xml is missing"
+        ))?;
         let parts = sheet_parts(&mut pack, &workbook)?;
         let part = parts
             .get(sheet)
@@ -86,10 +89,10 @@ impl<'a> Sheet<'a> {
                     .map(|(_, p)| p)
             })
             .and_then(|p| pack.find(p))
-            .ok_or_else(|| format!("シート `{sheet}` がありません"))?;
+            .ok_or_else(|| ras_i18n::trf!("シート `{sheet}` がありません", "No sheet `{sheet}`"))?;
         let doc = pack
             .text(&part)?
-            .ok_or_else(|| format!("{part} を読めません"))?;
+            .ok_or_else(|| ras_i18n::trf!("{part} を読めません", "Cannot read {part}"))?;
         Ok(Sheet {
             pack,
             part,
@@ -185,7 +188,8 @@ impl<'a> Sheet<'a> {
             .map(|n| format!("rId{n}"))
             .find(|id| !used.contains(id))
             .unwrap_or_default();
-        let root = scan::tree(&doc, &[]).ok_or_else(|| format!("{part} を読み取れません"))?;
+        let root = scan::tree(&doc, &[])
+            .ok_or_else(|| ras_i18n::trf!("{part} を読み取れません", "Cannot read {part}"))?;
         let p = scan::prefix(root.name);
         let mode = if external {
             " TargetMode=\"External\""
@@ -283,10 +287,14 @@ impl<'a> Sheet<'a> {
         ext: Option<&str>,
         kind: &str,
     ) -> Result<()> {
-        let doc = self
-            .text(CONTENT_TYPES)?
-            .ok_or("[Content_Types].xml がありません")?;
-        let root = scan::tree(&doc, &[]).ok_or("[Content_Types].xml を読み取れません")?;
+        let doc = self.text(CONTENT_TYPES)?.ok_or(ras_i18n::tr!(
+            "[Content_Types].xml がありません",
+            "[Content_Types].xml is missing"
+        ))?;
+        let root = scan::tree(&doc, &[]).ok_or(ras_i18n::tr!(
+            "[Content_Types].xml を読み取れません",
+            "Cannot read [Content_Types].xml"
+        ))?;
         let p = scan::prefix(root.name);
         let entry = match (part, ext) {
             (Some(part), _) => {
@@ -370,7 +378,8 @@ pub(super) fn relative(from_part: &str, to: &str) -> String {
 
 /// The sheet's tree (its cells not read).
 pub(super) fn tree<'d>(doc: &'d str, part: &str) -> Result<El<'d>> {
-    scan::tree(doc, &["sheetData", "extLst"]).ok_or_else(|| format!("{part} を読み取れません"))
+    scan::tree(doc, &["sheetData", "extLst"])
+        .ok_or_else(|| ras_i18n::trf!("{part} を読み取れません", "Cannot read {part}"))
 }
 
 /// `r:id="rId1"` for an element of the sheet `doc` (declaring the relationships' namespace
@@ -432,7 +441,11 @@ pub(super) fn link(
     link: Option<&Link>,
 ) -> Result<Vec<u8>> {
     if range.count() > 1_000_000 {
-        return Err("リンクを付ける範囲が大きすぎます".into());
+        return Err(ras_i18n::tr!(
+            "リンクを付ける範囲が大きすぎます",
+            "The range to link is too large"
+        )
+        .into());
     }
     let mut s = Sheet::open(bytes, sheet)?;
     let sdoc = s.doc.clone();
@@ -521,8 +534,9 @@ pub(super) fn note(
     for (_, kind, part, _) in rels.iter().filter(|r| r.1.ends_with("/threadedComment")) {
         if let Some(doc) = s.text(part)? {
             if doc.contains(&format!("ref=\"{a1}\"")) {
-                return Err(format!(
-                    "{a1} にはスレッド形式のコメントがあります。Excel で編集してください（{kind}）"
+                return Err(ras_i18n::trf!(
+                    "{a1} にはスレッド形式のコメントがあります。Excel で編集してください（{kind}）",
+                    "{a1} has a threaded comment. Edit it in Excel ({kind})"
                 ));
             }
         }
@@ -542,9 +556,9 @@ pub(super) fn note(
         Some(part) => {
             let doc = s
                 .text(part)?
-                .ok_or_else(|| format!("{part} がありません"))?;
+                .ok_or_else(|| ras_i18n::trf!("{part} がありません", "{part} is missing"))?;
             let (doc, had) = comment_edit(&doc, &a1, text, author)
-                .ok_or_else(|| format!("{part} を読み取れません"))?;
+                .ok_or_else(|| ras_i18n::trf!("{part} を読み取れません", "Cannot read {part}"))?;
             s.put(part, doc);
             had
         }
@@ -582,7 +596,7 @@ pub(super) fn note(
         Some(part) => {
             let doc = s
                 .text(&part)?
-                .ok_or_else(|| format!("{part} がありません"))?;
+                .ok_or_else(|| ras_i18n::trf!("{part} がありません", "{part} is missing"))?;
             if let Some(doc) = vml_edit(&doc, at, text.is_some(), &sizes) {
                 s.put(&part, doc);
             }
@@ -837,23 +851,33 @@ pub(super) fn table_cells(
         range = info
             .used_range
             .and_then(|u| u.intersection(&range))
-            .ok_or("テーブルにするデータがありません")?;
+            .ok_or(ras_i18n::tr!(
+                "テーブルにするデータがありません",
+                "There is no data to make a table of"
+            ))?;
     }
     if range.width() > 16_384 || range.count() > 10_000_000 {
-        return Err("テーブルにする範囲が大きすぎます".into());
+        return Err(ras_i18n::tr!(
+            "テーブルにする範囲が大きすぎます",
+            "The range to make a table of is too large"
+        )
+        .into());
     }
     for t in &info.tables {
         if RangeRef::parse(&t.range).is_some_and(|r| r.intersects(&range)) {
-            return Err(format!(
+            return Err(ras_i18n::trf!(
                 "テーブルは重ねられません（{} の範囲 {} と重なります）",
-                t.name, t.range
+                "Tables cannot overlap (it overlaps the range {1} of {0})",
+                t.name,
+                t.range
             ));
         }
     }
     for m in &info.merged {
         if RangeRef::parse(&m.replace('$', "")).is_some_and(|r| r.intersects(&range)) {
-            return Err(format!(
-                "結合したセル（{m}）を含む範囲はテーブルにできません。結合を解除してください"
+            return Err(ras_i18n::trf!(
+                "結合したセル（{m}）を含む範囲はテーブルにできません。結合を解除してください",
+                "A range with merged cells ({m}) cannot be made a table. Unmerge them"
             ));
         }
     }
@@ -888,7 +912,11 @@ pub(super) fn table_cells(
             .collect()
     } else {
         if range.end.row + 1 >= super::MAX_ROWS {
-            return Err("見出しの行を挿入できません（シートの最後の行にデータがあります）".into());
+            return Err(ras_i18n::tr!(
+                "見出しの行を挿入できません（シートの最後の行にデータがあります）",
+                "Cannot insert the header row (the last row of the sheet has data)"
+            )
+            .into());
         }
         ops.push(Op::Insert {
             sheet: name.clone(),
@@ -914,7 +942,11 @@ pub(super) fn table_cells(
     if range.height() == 1 {
         // Only headings: a row for the data under them.
         if range.end.row + 1 >= super::MAX_ROWS {
-            return Err("テーブルにはデータの行が必要です".into());
+            return Err(ras_i18n::tr!(
+                "テーブルにはデータの行が必要です",
+                "A table needs a data row"
+            )
+            .into());
         }
         range = RangeRef::new(range.start, CellRef::new(range.end.row + 1, range.end.col));
     }
@@ -1009,12 +1041,16 @@ pub(super) fn table(
         Some(n) => {
             let n = n.trim();
             if !table_name_ok(n) {
-                return Err(format!(
-                    "テーブル名 `{n}` は使えません（先頭は文字か _、ほかは文字・数字・_・. で、セルの番地と同じものは使えません）"
+                return Err(ras_i18n::trf!(
+                    "テーブル名 `{n}` は使えません（先頭は文字か _、ほかは文字・数字・_・. で、セルの番地と同じものは使えません）",
+                    "The table name `{n}` cannot be used (it starts with a letter or _, the rest are letters, digits, _ and ., and it cannot be a cell address)"
                 ));
             }
             if taken.contains(&n.to_lowercase()) {
-                return Err(format!("名前 `{n}` は既に使われています"));
+                return Err(ras_i18n::trf!(
+                    "名前 `{n}` は既に使われています",
+                    "The name `{n}` is already used"
+                ));
             }
             n.to_string()
         }

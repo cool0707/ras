@@ -44,8 +44,14 @@ pub(super) fn name_ok(name: &str) -> bool {
 /// out): { name, sheet (of a sheet's own), ref (without `=`), comment }.
 pub(crate) fn names_of(bytes: &[u8]) -> Result<Vec<Json>> {
     let mut pack = Pack::open(bytes)?;
-    let doc = pack.text(WORKBOOK)?.ok_or("xl/workbook.xml がありません")?;
-    let root = scan::tree(&doc, &[]).ok_or("xl/workbook.xml を読み取れません")?;
+    let doc = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
+        "xl/workbook.xml がありません",
+        "xl/workbook.xml is missing"
+    ))?;
+    let root = scan::tree(&doc, &[]).ok_or(ras_i18n::tr!(
+        "xl/workbook.xml を読み取れません",
+        "Cannot read xl/workbook.xml"
+    ))?;
     let sheets = sheet_names(&doc, &root);
     let mut out = Vec::new();
     let Some(names) = root.child("definedNames") else {
@@ -91,8 +97,14 @@ fn scope_of(doc: &str, el: &scan::El) -> Option<usize> {
 /// The file with the names changed as `change` says.
 pub(super) fn change(bytes: &[u8], change: &NameChange) -> Result<Vec<u8>> {
     let mut pack = Pack::open(bytes)?;
-    let doc = pack.text(WORKBOOK)?.ok_or("xl/workbook.xml がありません")?;
-    let root = scan::tree(&doc, &[]).ok_or("xl/workbook.xml を読み取れません")?;
+    let doc = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
+        "xl/workbook.xml がありません",
+        "xl/workbook.xml is missing"
+    ))?;
+    let root = scan::tree(&doc, &[]).ok_or(ras_i18n::tr!(
+        "xl/workbook.xml を読み取れません",
+        "Cannot read xl/workbook.xml"
+    ))?;
     let p = scan::prefix(root.name);
     let sheets = sheet_names(&doc, &root);
     let index = |scope: &Option<String>| -> Result<Option<usize>> {
@@ -102,7 +114,7 @@ pub(super) fn change(bytes: &[u8], change: &NameChange) -> Result<Vec<u8>> {
                 .iter()
                 .position(|n| n.to_lowercase() == s.to_lowercase())
                 .map(Some)
-                .ok_or_else(|| format!("シート `{s}` がありません")),
+                .ok_or_else(|| ras_i18n::trf!("シート `{s}` がありません", "No sheet `{s}`")),
         }
     };
     let list: Vec<&scan::El> = root
@@ -124,8 +136,9 @@ pub(super) fn change(bytes: &[u8], change: &NameChange) -> Result<Vec<u8>> {
     let mut edits = Edits::default();
     match change {
         NameChange::Delete { name, scope } => {
-            let el =
-                find(name, index(scope)?).ok_or_else(|| format!("名前 `{name}` がありません"))?;
+            let el = find(name, index(scope)?).ok_or_else(|| {
+                ras_i18n::trf!("名前 `{name}` がありません", "There is no name `{name}`")
+            })?;
             match root.child("definedNames") {
                 // The last one: the list with it.
                 Some(names) if list.len() == 1 => edits.replace(names.span(), ""),
@@ -135,20 +148,24 @@ pub(super) fn change(bytes: &[u8], change: &NameChange) -> Result<Vec<u8>> {
         NameChange::Define { old, new } => {
             let name = new.name.trim();
             if !name_ok(name) {
-                return Err(format!(
-                    "名前 `{name}` は使えません（先頭は文字か _ か \\、ほかは文字・数字・_・.・\\ で、セルの番地と同じものは使えません）"
+                return Err(ras_i18n::trf!(
+                    "名前 `{name}` は使えません（先頭は文字か _ か \\、ほかは文字・数字・_・.・\\ で、セルの番地と同じものは使えません）",
+                    "The name `{name}` cannot be used (it starts with a letter, _ or \\, the rest are letters, digits, _, . and \\, and it cannot be a cell address)"
                 ));
             }
             let body = new.refers.trim();
             let body = body.strip_prefix('=').unwrap_or(body).trim();
             if body.is_empty() || gridcraft_formula::parse(body).is_err() {
-                return Err(format!("参照範囲 `={body}` が正しくありません"));
+                return Err(ras_i18n::trf!(
+                    "参照範囲 `={body}` が正しくありません",
+                    "The reference `={body}` is invalid"
+                ));
             }
             let text = gridcraft_xlsx_formulas::fmla::text_to_file(body);
             let was = match old {
-                Some((n, s)) => {
-                    Some(find(n, index(s)?).ok_or_else(|| format!("名前 `{n}` がありません"))?)
-                }
+                Some((n, s)) => Some(find(n, index(s)?).ok_or_else(|| {
+                    ras_i18n::trf!("名前 `{n}` がありません", "There is no name `{n}`")
+                })?),
                 None => None,
             };
             let scope = match was {
@@ -158,13 +175,15 @@ pub(super) fn change(bytes: &[u8], change: &NameChange) -> Result<Vec<u8>> {
             if let Some(other) = find(name, scope)
                 && was.is_none_or(|w| w.open != other.open)
             {
-                return Err(format!(
-                    "名前 `{name}` は既に存在します。一意の名前を入力してください"
+                return Err(ras_i18n::trf!(
+                    "名前 `{name}` は既に存在します。一意の名前を入力してください",
+                    "The name `{name}` already exists. Enter a unique name"
                 ));
             }
             if tables_of(&mut pack)?.contains(&name.to_lowercase()) {
-                return Err(format!(
-                    "名前 `{name}` は既にテーブルの名前に使われています"
+                return Err(ras_i18n::trf!(
+                    "名前 `{name}` は既にテーブルの名前に使われています",
+                    "The name `{name}` is already used by a table"
                 ));
             }
             match was {
@@ -209,7 +228,10 @@ pub(super) fn change(bytes: &[u8], change: &NameChange) -> Result<Vec<u8>> {
                                 .iter()
                                 .rev()
                                 .find(|c| BEFORE.contains(&c.local()))
-                                .ok_or("xl/workbook.xml に sheets がありません")?;
+                                .ok_or(ras_i18n::tr!(
+                                    "xl/workbook.xml に sheets がありません",
+                                    "xl/workbook.xml has no sheets"
+                                ))?;
                             edits.insert(
                                 last.end,
                                 format!("<{p}definedNames>{added}</{p}definedNames>"),
