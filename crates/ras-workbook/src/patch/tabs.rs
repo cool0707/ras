@@ -14,7 +14,7 @@ pub(super) fn edit(bytes: &[u8], edit: &SheetEdit) -> Result<Vec<u8>> {
     match ras_ovba::edit_sheet_bytes(bytes.to_vec(), edit) {
         Ok((Some(out), _)) => Ok(out),
         Ok((None, _)) => Ok(bytes.to_vec()),
-        Err(OvbaError::Sheet(e)) => Err(e.japanese()),
+        Err(OvbaError::Sheet(e)) => Err(e.message()),
         Err(e) => Err(ras_i18n::trf!(
             "シートを変更できませんでした: {e}",
             "Could not change the sheet: {e}"

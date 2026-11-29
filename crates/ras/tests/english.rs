@@ -62,6 +62,12 @@ fn init_check_and_explain_in_english() {
     assert!(!japanese(&toml), "{toml}");
     let main = std::fs::read_to_string(dir.join("src/main.ras")).unwrap();
     assert!(!japanese(&main), "{main}");
+    let agents = std::fs::read_to_string(dir.join("AGENTS.md")).unwrap();
+    assert!(agents.starts_with("# Guide for AI agents"), "{agents}");
+
+    let (ok, text) = ras_en(&dir, &["cheatsheet"]);
+    assert!(ok, "{text}");
+    assert!(!text.is_empty() && !text.contains("早見表"), "{text}");
 
     let (ok, text) = ras_en(&dir, &["check"]);
     assert!(ok, "{text}");

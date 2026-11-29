@@ -1031,14 +1031,10 @@ pub fn import_fixes(prog: &Program, m: ModuleId, from: u32, to: u32) -> Vec<Impo
         };
         let name = match d.code {
             // "型 `X` が見つかりません" / "Type `X` not found" (collect.rs `resolve_type_inner`).
-            "E0170"
-                if d.message.starts_with("型 `") || d.message.starts_with("Type `") =>
-            {
-                written
-                    .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-                    .next()
-                    .unwrap_or("")
-            }
+            "E0170" if d.message.starts_with("型 `") || d.message.starts_with("Type `") => written
+                .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+                .next()
+                .unwrap_or(""),
             "E0201" => written,
             "E0202" => written,
             _ => continue,

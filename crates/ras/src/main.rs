@@ -1207,7 +1207,9 @@ fn cmd_unpack(root: &Path, book: Option<&Path>) -> Result<ExitCode, String> {
 }
 
 const AGENTS_TEMPLATE: &str = include_str!("../templates/AGENTS.md");
+const AGENTS_TEMPLATE_EN: &str = include_str!("../templates/AGENTS.en.md");
 const CHEATSHEET: &str = include_str!("../../../docs/cheatsheet.md");
+const CHEATSHEET_EN: &str = include_str!("../../../docs/en/cheatsheet.md");
 
 /// The language of this PC's user interface (`ja-JP`, `en-US`, ...; empty when unknown): on
 /// Windows its display language, elsewhere `LC_ALL` / `LC_MESSAGES` / `LANG`.
@@ -1296,7 +1298,15 @@ fn cmd_init(dir: &Path, workbook: Option<&str>) -> Result<ExitCode, String> {
     // What an AI agent working in the project reads first (the work flow, the rules, what cannot be used).
     let agents = dir.join("AGENTS.md");
     if !agents.exists() {
-        std::fs::write(&agents, AGENTS_TEMPLATE).map_err(|e| e.to_string())?;
+        std::fs::write(
+            &agents,
+            if ras_i18n::is_ja() {
+                AGENTS_TEMPLATE
+            } else {
+                AGENTS_TEMPLATE_EN
+            },
+        )
+        .map_err(|e| e.to_string())?;
     }
     let gitignore = dir.join(".gitignore");
     if !gitignore.exists() {
@@ -1566,7 +1576,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Cheatsheet => {
-            print!("{CHEATSHEET}");
+            print!("{}", if ras_i18n::is_ja() { CHEATSHEET } else { CHEATSHEET_EN });
             Ok(ExitCode::SUCCESS)
         }
         Command::Explain { code: None } => {
