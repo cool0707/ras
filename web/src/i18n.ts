@@ -4,6 +4,8 @@
 //
 // Outside a page (Node, the tests) it is Japanese, as the compiler's is until `set_language`.
 
+import { contentLanguageOf, setDisplayLanguage, targetCodepage } from "../../editors/vscode/src/userForm/i18n";
+
 export type Lang = "ja" | "en";
 
 const tagLang = (tag: string | null | undefined): Lang | null => (tag ? (/^ja\b/i.test(tag.trim()) ? "ja" : "en") : null);
@@ -23,11 +25,17 @@ function detect(): Lang {
 
 /** The display language. */
 export let lang: Lang = detect();
+// The modules of the VS Code extension the page uses (the form designer's engine) speak it too.
+setDisplayLanguage(lang);
 
 /** Sets the display language (the worker: the page's). */
 export function setLang(l: string) {
     lang = tagLang(l) ?? "ja";
+    setDisplayLanguage(lang);
 }
+
+/** The content language of a project (its ras.toml's code page: 932 Japanese, others English). */
+export const contentLanguage = (rasToml: string | undefined): Lang => contentLanguageOf(targetCodepage(rasToml ?? ""));
 
 /** Whether the display language is Japanese. */
 export const isJa = () => lang === "ja";

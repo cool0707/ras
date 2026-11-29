@@ -7,7 +7,7 @@
 import { applyUpdate, initialState, px } from "../../editors/vscode/src/formRunner/protocol";
 import type { FormState, PanelMessage, RuntimeMessage, UserAction } from "../../editors/vscode/src/formRunner/protocol";
 import { versioned } from "./versioned";
-import { t, withLang } from "./i18n";
+import { contentLanguage, lang, t, withLang } from "./i18n";
 
 interface Panel {
     frame: HTMLIFrameElement;
@@ -24,8 +24,14 @@ export class FormPanels {
     private waiting = false;
     private readonly layer: HTMLElement;
 
-    /** `answer` hands the run what the user did (it is waiting for it). */
-    constructor(private readonly answer: (action: unknown) => void) {
+    /**
+     * `answer` hands the run what the user did (it is waiting for it); `rasToml`: the project's
+     * ras.toml (its code page is the forms' content language).
+     */
+    constructor(
+        private readonly answer: (action: unknown) => void,
+        private readonly rasToml: () => string | undefined = () => undefined,
+    ) {
         this.layer = document.createElement("div");
         this.layer.className = "form-layer";
         this.layer.hidden = true;
@@ -126,7 +132,9 @@ export class FormPanels {
         box.style.transform = `translate(${n * 24}px, ${n * 24}px)`;
         this.layer.append(box);
         this.layer.hidden = false;
-        const p: Panel = { frame, box, state, ready: false, pending: [{ type: "state", state }] };
+        // The languages first: the frame's texts (display) and the defaults of the form (content).
+        const language: PanelMessage = { type: "language", language: lang, contentLanguage: contentLanguage(this.rasToml()) };
+        const p: Panel = { frame, box, state, ready: false, pending: [language, { type: "state", state }] };
         this.panels.set(id, p);
         this.layout(p);
     }

@@ -29,11 +29,11 @@ import type { Dialog, RunJob, RunResult, ServeReply } from "./runtime/run";
 import samples from "virtual:samples";
 import type { FromWorker, ToWorker } from "./worker";
 import { versioned } from "./versioned";
-import { lang, t, translatePage } from "./i18n";
+import { contentLanguage, lang, t, translatePage } from "./i18n";
 import { showTestLenses, testLenses } from "./testLens";
 import { rasIcons } from "./icons";
 import { moduleFileNameError, newModuleSource, vbaModuleName } from "../../editors/vscode/src/moduleNames";
-import { fallbackNewFont } from "../../editors/vscode/src/userForm/toolbox";
+import { fallbackNewFontFor } from "../../editors/vscode/src/userForm/toolbox";
 
 interface ProjectFile {
     path: string;
@@ -1058,7 +1058,7 @@ async function run(kind: "run" | "test") {
             const shared = typeof SharedArrayBuffer !== "undefined" && crossOriginIsolated ? new SharedArrayBuffer(8 + 65536) : null;
             // The forms the run shows are drawn here; what the user does on them is handed back.
             const forms = kind === "run" && shared ? new SharedArrayBuffer(8 + 65536) : null;
-            if (forms) formPanels = new FormPanels((action) => answer(forms, action));
+            if (forms) formPanels = new FormPanels((action) => answer(forms, action), toml);
             worker.onmessage = async (e: MessageEvent<FromWorker>) => {
                 const m = e.data;
                 if (m.type === "output") {
@@ -1442,7 +1442,7 @@ async function switchBookMode(on: boolean, frame: Window) {
     out.append(head, console_);
     const shared = typeof SharedArrayBuffer !== "undefined" && crossOriginIsolated ? new SharedArrayBuffer(8 + 65536) : null;
     const forms = shared ? new SharedArrayBuffer(8 + 65536) : null;
-    if (forms) formPanels = new FormPanels((action) => answer(forms, action));
+    if (forms) formPanels = new FormPanels((action) => answer(forms, action), toml);
     const worker = new Worker(versioned("worker.js"), { type: "module" });
     const session: BookRun = { id: ++bookRunIds, worker, workbook, bytes: workbook.bytes, controls: null, sheet: null, waiting: new Map(), next: 1, report: [], console: console_ };
     const started = new Promise<Extract<FromWorker, { type: "reply" }>>((resolve, reject) => {
@@ -1602,8 +1602,10 @@ function sheetMessage(m: SheetMessage, frame: Window) {
 function withActiveXFont(ops: unknown): unknown {
     const puts = (o: unknown): o is Record<string, unknown> =>
         typeof o === "object" && o !== null && (o as { op?: unknown }).op === "activeX" && (o as { font?: unknown }).font === undefined;
-    if (!Array.isArray(ops)) return puts(ops) ? { ...ops, font: { ...fallbackNewFont } } : ops;
-    return ops.map((o) => (puts(o) ? { ...o, font: { ...fallbackNewFont } } : o));
+    // (The font of the project's content language: its code page's.)
+    const font = fallbackNewFontFor(contentLanguage(toml()));
+    if (!Array.isArray(ops)) return puts(ops) ? { ...ops, font: { ...font } } : ops;
+    return ops.map((o) => (puts(o) ? { ...o, font: { ...font } } : o));
 }
 
 /** Applies edits to the workbook before the run, as a step to undo. */

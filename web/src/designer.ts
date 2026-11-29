@@ -9,13 +9,13 @@ import { applyToSpec, copyControls, EditError } from "../../editors/vscode/src/u
 import { bodyIndent, eventsForType, eventTarget, findHandler, handlerText, rasParams } from "../../editors/vscode/src/userForm/events";
 import type { EventDescriptor } from "../../editors/vscode/src/userForm/events";
 import { designerDocument } from "../../editors/vscode/src/userForm/model";
-import { designerStrings, isWebviewMessage } from "../../editors/vscode/src/userForm/protocol";
+import { designerStringsFor, isWebviewMessage } from "../../editors/vscode/src/userForm/protocol";
 import type { ClipboardSnapshot, DesignerDocument, DesignerError, HostMessage, SemanticOperation, WebviewMessage } from "../../editors/vscode/src/userForm/protocol";
 import type { ParsedSpec } from "../../editors/vscode/src/userForm/spec";
 import { flattenControls, parseSpec, previewDocument, problems, propertyGrid } from "../../editors/vscode/src/userForm/spec";
 import { subtreeIds } from "../../editors/vscode/src/userForm/toolbox";
 import { versioned } from "./versioned";
-import { t, withLang } from "./i18n";
+import { contentLanguage, lang, t, withLang } from "./i18n";
 
 /** What the Designer needs from the page. */
 export interface DesignerHooks {
@@ -140,14 +140,16 @@ export class FormDesigner {
         const text = this.hooks.text(this.path);
         if (text === undefined) return;
         const version = this.version;
-        const parsed = parseSpec(text);
+        // The defaults of what the designer makes (fonts, captions) follow the project's code page.
+        const content = contentLanguage(this.hooks.text("ras.toml"));
+        const parsed = parseSpec(text, content);
         if (!parsed.ok) {
             this.latest = undefined;
             this.send({ type: "invalidDocument", version, error: { code: "invalidSpec", message: parsed.message } });
             return;
         }
         const preview = previewDocument(parsed.spec);
-        const designer = designerDocument(preview, problems(parsed.spec), true);
+        const designer = designerDocument(preview, problems(parsed.spec), true, content);
         this.latest = { version, spec: parsed.spec, document: designer };
         this.send({
             type: "document",
@@ -295,7 +297,7 @@ export class FormDesigner {
         switch (message.type) {
             case "ready":
                 this.ready = true;
-                this.send({ type: "localization", strings: designerStrings });
+                this.send({ type: "localization", strings: designerStringsFor(lang), language: lang });
                 this.update();
                 return;
             case "openText":
