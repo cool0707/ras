@@ -3,7 +3,7 @@ title: Excel なしで動かす
 description: ras run で関数を Excel なしで実行し、出力・ダイアログ・実行時エラー・変更されたセルを確かめる。Excel 互換レイヤーの範囲。
 ---
 
-Mac・Linux や Excel の無い Windows、CI、AI エージェントの作業では、`ras` だけで「書く → 動かす → 確かめる」を回せます。どれも Excel を起動せず、`ras.toml` の `workbook` を読み込んだ **Excel 互換レイヤー** に対して実行し、元のブックは書き換えません。
+Mac・Linux や Excel の無い Windows、CI、AI エージェントの作業では、`ras` だけで「書く → 動かす → 確かめる」を回せます。どれも Excel を起動せず、`ras.toml` の `workbook` を読み込んだ **Excel 互換レイヤー**（仕様 §14.10.8。VS Code の Excel を使わないデバッグ実行と同じもの）に対して実行し、元のブックは書き換えません。
 
 ## ras run
 
@@ -29,14 +29,14 @@ Sheet1:
 
 - 応答を指定しなかった `msgBox` は `vbOK`、`inputBox` は既定値（無ければキャンセル）で応答します。
 - `application.run` で呼ぶ手書き VBA と、互換レイヤーに無い COM オブジェクトは、プロジェクトの関数・クラスで置き換えられます（`--replace-run Legacy=Mocks.legacy`、`--replace-object ADODB.Connection=Mocks.FakeConnection`）。
-- 終了コードは、正常に終われば 0、実行時エラーで終われば 1、実行できなければ 2 です。
+- 終了コードは、正常に終われば 0、実行時エラーで終われば 1、実行できなければ 2 です（仕様 §14.13）。
 
 ## Excel 互換レイヤー
 
 Excel の代わりにブックのファイルを読み込み、そのセルを読み書きします。`ras run`・`ras test`・プレイグラウンド・VS Code の Excel を使わないデバッグ実行で同じものを使います。
 
 - 数式は xljs と同じ GridCraft の計算エンジンで計算し、セルを書き換えると Excel の自動計算と同じく再計算します。
-- セルの挿入・削除、切り取り・コピー・貼り付け、並べ替え・フィルター、書式（保存します）、ハイパーリンク、手動計算に対応し、プログラムの操作で起きるブック・シートのイベントは `@on` のハンドラを呼び出します。
+- セルの挿入・削除、切り取り・コピー・貼り付け、並べ替え・フィルター、書式（保存します。描画はしません）、ハイパーリンク（`Follow` で `FollowHyperlink` のハンドラも呼びます）、手動計算に対応し、プログラムの操作で起きるブック・シートのイベントは `@on` のハンドラを呼び出します。
 - `Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp` も使えます（ほかの COM オブジェクトは作れません）。
 - 手書きの VBA の呼び出し、ファイルの選択ダイアログ、`Application.OnTime` など、Excel そのものが必要な操作はエラーになります。
 

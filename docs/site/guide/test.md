@@ -3,7 +3,7 @@ title: テスト
 description: test/*.test.ras に vitest と同じ形で書くテストと、ras test のオプション。ブックの巻き戻し、ダイアログの置き換え。
 ---
 
-テストは `test/` の `*.test.ras` に、vitest と同じ形で書きます。テストのファイルとヘルパー（`test/` の `.ras`）はブックには入りません。`ras test` は Excel を起動せず、[Excel 互換レイヤー](run.md#excel-互換レイヤー) で実行します。使える関数とマッチャは [テストの API](../api/test.md) にあります。
+テストは `test/` の `*.test.ras` に、vitest と同じ形で書きます（仕様 §14.12）。テストのファイルとヘルパー（`test/` の `.ras`）はブックには入りません。`ras test` は Excel を起動せず、[Excel 互換レイヤー](run.md#excel-互換レイヤー) で実行します。使える関数とマッチャは [テストの API](../api/test.md) にあります。
 
 ```typescript
 // test/report.test.ras

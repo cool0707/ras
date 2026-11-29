@@ -38,6 +38,8 @@ myproject/
   Book.xlsm       マクロを書き込むブック
 ```
 
+空のブックの「標準」のフォントは、Excel が新しいブックに使うものを、この PC の表示言語に合わせて選びます（日本語なら 游ゴシック 11、韓国語は 맑은 고딕、中国語（簡体字）は 等线、中国語（繁体字）は 新細明體 12、それ以外は Calibri 11）。
+
 ## マクロを書く
 
 `src/main.ras` に関数を書きます。`export` した引数のない関数が、Excel の「マクロ」ダイアログから実行できるマクロになります。
@@ -55,13 +57,14 @@ export function squares() {
 ```
 
 - シートはコード名（`Sheet1`）で参照します。
-- Excel のメンバーとグローバルは camelCase（`cells`・`value`・`msgBox`）で書きます。
+- Excel のメンバーとグローバルは camelCase（`cells`・`value`・`msgBox`）で書きます。VBA には本来の綴り（`Cells`・`Value`・`MsgBox`）で出力されます。VBA の綴りのままでも動きますが警告になり、`ras check --fix` で一括して書き換えられます（仕様 §15.3.1）。
 - 型の書き方、TypeScript と違うところは [早見表](cheatsheet.md) にまとまっています。
 
 ## 確かめて、動かす
 
 ```sh
 ras check                      # 型チェックとリント
+ras check --fix                # 機械的に直せる警告（VBA の綴りの名前など）をソースに書き戻す
 ras run Main.squares           # Excel なしで実行し、変更されたセルを表示する
 ```
 
@@ -78,7 +81,9 @@ ras pack                       # Excel を起動せず、Book.xlsm の VBA プ�
 ## 次に読むもの
 
 - [早見表](cheatsheet.md): 構文と Excel の操作
-- [コマンド](commands.md): `ras` のコマンドの一覧
 - [シートとブックのコード](sheets.md): イベント（`Worksheet.Change` など）の受け取り方
 - [テスト](test.md): `test/*.test.ras` のテスト
 - [同梱のライブラリ](../api/range.md): Range の拡張メソッド、ファイル・CSV・JSON
+- [VS Code 拡張](vscode.md): コマンド・設定・シートプレビュー・デザイナー
+- [コマンド](commands.md): `ras` のコマンドの一覧
+- サンプルプロジェクト: [examples/sales-report](../../../examples/sales-report)（`ras --project examples/sales-report build`）

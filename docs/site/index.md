@@ -147,7 +147,7 @@ Sheet1:
 
 <p class="note">互換レイヤーが対応するのは Excel の機能の一部です。手書き VBA の呼び出しや <code>Application.OnTime</code> など、Excel そのものが必要な操作は動きません。使っている API が対応しているかは <code>ras check --target stand-in</code> で実行の前に分かります。</p>
 
-<p class="more"><a href="guide/run.md">Excel なしで動かす</a> ・ <a href="guide/book.md">ブックを見る・比べる・編集する</a> ・ <a href="/playground/">プレイグラウンド</a></p>
+<p class="more"><a href="guide/run.md">Excel なしで動かす</a> ・ <a href="guide/book.md">ブックを見る・比べる</a> ・ <a href="guide/book-edit.md">ブックを編集する</a> ・ <a href="/playground/">プレイグラウンド</a></p>
 
 </section>
 
