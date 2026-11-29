@@ -1,13 +1,13 @@
 ---
-title: はじめての RAS
-description: ras と VS Code 拡張を入れて、プロジェクトを作り、ブックにマクロを書き込んで動かすまで。
+title: はじめての RAS（コマンドライン）
+description: ras をコマンドラインで使って、プロジェクトを作り、マクロを書いて確かめ、ブックに書き込むまで。
 ---
 
-インストールせずに試すなら、[プレイグラウンド](playground.md) をブラウザで開くのが早道です。ここでは、手元のパソコンで RAS のプロジェクトを作り、Excel のブックにマクロを書き込むまでを説明します。
+インストールせずに試すなら、[プレイグラウンド](playground.md) をブラウザで開くのが早道です。ここでは、手元のパソコンのコマンドラインで RAS のプロジェクトを作り、Excel のブックにマクロを書き込むまでを説明します。VS Code の画面の操作で進める手順は [はじめての RAS（VS Code）](first-steps-vscode.md) にあります。
 
 ## ダウンロード
 
-ビルド済みの `ras` と VS Code 拡張は、GitHub Actions の成果物として取得できます。
+ビルド済みの `ras` は、GitHub Actions の成果物として取得できます。
 
 1. [リポジトリ](https://github.com/cool0707/ras) の **Actions** タブで、ワークフロー **CI** の成功した実行を開く
 2. ページ下部の **Artifacts** からダウンロードする
@@ -18,17 +18,10 @@ description: ras と VS Code 拡張を入れて、プロジェクトを作り、
 | `ras-windows-arm64` | `ras.exe`、`ras_com.node`、`ras_book.node`（Windows arm64） |
 | `ras-linux-x64` | `ras` と `ras_book.node`（Linux x64。ビルド・チェック・オフライン書き込み・Excel を使わないデバッグ用） |
 | `ras-macos-arm64` | `ras` と `ras_book.node`（macOS arm64。同上） |
-| `ras-vscode` | VS Code 拡張（`.vsix`） |
 
-`ras` は依存ランタイムのない単一バイナリです。PATH の通った場所に置くか、VS Code の設定 `ras.path` で場所を指定します。`ras run` と `ras test` は、プログラムを JavaScript に変換して実行するため、Node.js（PATH の `node`。無ければ VS Code の実行ファイルを使います）と、`ras` と同じフォルダーに置いた `ras_book.node` が必要です。
-
-VS Code 拡張は「拡張機能」ビューの `…` → 「VSIX からのインストール」で入れられます。
+`ras` は依存ランタイムのない単一バイナリです。PATH の通った場所に置きます。`ras run` と `ras test` は、プログラムを JavaScript に変換して実行するため、Node.js（PATH の `node`。無ければ VS Code の実行ファイルを使います）と、`ras` と同じフォルダーに置いた `ras_book.node` が必要です。
 
 ## プロジェクトを作る
-
-VS Code では、空のフォルダーを開いてエクスプローラーの［新しい RAS プロジェクトを作成］（コマンドパレットの「RAS: 新しいプロジェクトを作成」）で、プロジェクトとブックを作成して開けます。ブックは、新しい空のマクロ有効ブック、フォルダーにあるブック、ほかの場所のブックから選べます。
-
-コマンドラインでは `ras init` です。
 
 ```sh
 ras init myproject --workbook Book.xlsm   # ras.toml・src/main.ras・空のマクロ有効ブックを作成
@@ -80,11 +73,12 @@ ras run Main.squares           # Excel なしで実行し、変更されたセ�
 ras pack                       # Excel を起動せず、Book.xlsm の VBA プロジェクトへ直接書き込む
 ```
 
-ブックを Excel で開き、［開発］→［マクロ］から `squares` を実行します。`ras pack` はブックが Excel で開かれていると書き込みません（閉じてから実行してください）。Windows では、Excel で開いたままのブックに `ras sync`（VS Code では保存のたびに自動）で反映できます（[Excel との同期](sync.md)）。
+ブックを Excel で開き、［開発］→［マクロ］から `squares` を実行します。`ras pack` はブックが Excel で開かれていると書き込みません（閉じてから実行してください）。Windows では、Excel で開いたままのブックに `ras sync` で反映できます。`ras watch` は変更を監視して再ビルドし、ブックが閉じていれば書き込みも行います（[Excel との同期](sync.md)）。
 
 ## 次に読むもの
 
 - [早見表](cheatsheet.md): 構文と Excel の操作
+- [コマンド](commands.md): `ras` のコマンドの一覧
 - [シートとブックのコード](sheets.md): イベント（`Worksheet.Change` など）の受け取り方
 - [テスト](test.md): `test/*.test.ras` のテスト
 - [同梱のライブラリ](../api/range.md): Range の拡張メソッド、ファイル・CSV・JSON
