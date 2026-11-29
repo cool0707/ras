@@ -655,8 +655,16 @@ fn comment_xml(p: &str, a1: &str, author: usize, text: &str) -> String {
 
 fn comment_text(p: &str, text: &str) -> String {
     format!(
-        "<{p}text><{p}r><{p}rPr><{p}sz val=\"9\"/><{p}color indexed=\"81\"/><{p}rFont val=\"MS P ゴシック\"/><{p}family val=\"3\"/><{p}charset val=\"128\"/></{p}rPr><{p}t xml:space=\"preserve\">{}</{p}t></{p}r></{p}text>",
-        scan::escape(&text.replace("\r\n", "\n"))
+        "<{p}text><{p}r><{p}rPr><{p}sz val=\"9\"/><{p}color indexed=\"81\"/>{font}</{p}rPr><{p}t xml:space=\"preserve\">{}</{p}t></{p}r></{p}text>",
+        scan::escape(&text.replace("\r\n", "\n")),
+        // The note font of Japanese Excel (MS P ゴシック 9pt), else of English Excel (Tahoma 9pt).
+        font = if crate::patch::editing_japanese_book() {
+            format!(
+                "<{p}rFont val=\"MS P ゴシック\"/><{p}family val=\"3\"/><{p}charset val=\"128\"/>"
+            )
+        } else {
+            format!("<{p}rFont val=\"Tahoma\"/><{p}family val=\"2\"/>")
+        }
     )
 }
 

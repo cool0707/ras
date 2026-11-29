@@ -29,7 +29,15 @@ const CTRL_PROP_TYPE: &str = "application/vnd.ms-excel.controlproperties+xml";
 const VML_TYPE: &str = "application/vnd.openxmlformats-officedocument.vmlDrawing";
 /// The VML shape type of form controls.
 const CONTROL_SHAPETYPE: &str = "<v:shapetype id=\"_x0000_t201\" coordsize=\"21600,21600\" o:spt=\"201\" path=\"m,l,21600r21600,l21600,xe\"><v:stroke joinstyle=\"miter\"/><v:path shadowok=\"f\" o:extrusionok=\"f\" strokeok=\"f\" fillok=\"f\" o:connecttype=\"rect\"/><o:lock v:ext=\"edit\" shapetype=\"t\"/></v:shapetype>";
-const FONT: &str = "ＭＳ Ｐゴシック";
+/// The face of a form control's text when none is given: Japanese Excel's ＭＳ Ｐゴシック, else
+/// Calibri (both 11pt), by the language of the workbook being edited.
+fn default_face() -> &'static str {
+    if crate::patch::editing_japanese_book() {
+        "ＭＳ Ｐゴシック"
+    } else {
+        "Calibri"
+    }
+}
 
 /// A kind of form control: its key in the edit, its `ObjectType` in VML and in its properties,
 /// the name Excel gives a new one (followed by its number), its size when it is put with a
@@ -1277,7 +1285,7 @@ fn vml_box_styled(doc: &str, tb: &El, text: Option<&str>, st: &BoxStyle) -> Stri
         .face
         .clone()
         .or_else(|| attr("face"))
-        .unwrap_or_else(|| FONT.to_string());
+        .unwrap_or_else(|| default_face().to_string());
     let size = st
         .size
         .map(|p| (p * 20.0).round() as i64)
@@ -2144,7 +2152,10 @@ fn vml_box_text(doc: &str, tb: &El, text: &str) -> String {
                 "</div>".to_string(),
             ),
             Some((
-                format!("<font face=\"{FONT}\" size=\"220\" color=\"#000000\">"),
+                format!(
+                    "<font face=\"{}\" size=\"220\" color=\"#000000\">",
+                    default_face()
+                ),
                 "</font>".to_string(),
             )),
         ),
@@ -2229,9 +2240,10 @@ fn finish(
 
 // ---------------------------------------------------------------------------- put on a sheet
 
-/// The face and the size (points) of a new control's text: `font`, else ＭＳ Ｐゴシック 11pt.
+/// The face and the size (points) of a new control's text: `font`, else ＭＳ Ｐゴシック 11pt
+/// (Calibri 11pt in a workbook that is not Japanese).
 fn face_of(font: Option<&NewFont>) -> (&str, f64) {
-    font.map_or((FONT, 11.0), |f| (f.name.as_str(), f.size))
+    font.map_or((default_face(), 11.0), |f| (f.name.as_str(), f.size))
 }
 
 /// The text of a control as VML writes it in its text box, in `font` (None: ＭＳ Ｐゴシック 11pt).
