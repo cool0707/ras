@@ -4,6 +4,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { hoverExpression } from "./debugHover";
 import { FormHost } from "./formRunner/host";
+import { debugExcelMode } from "./runTarget";
 import { rasEnv, t } from "./l10n";
 import { findServerExecutable } from "./serverPath";
 
@@ -88,7 +89,8 @@ export function registerDebugging(context: vscode.ExtensionContext): vscode.Disp
 			}
 		}),
 		// The debug lens above a function passes `{ entry, uri }`; the palette and the title bar pass nothing.
-		vscode.commands.registerCommand("ras.debug.start", async (arg?: unknown) => {
+		// `ras.run.start` passes `{ noDebug: true }` second, to run the same way without the debugger.
+		vscode.commands.registerCommand("ras.debug.start", async (arg?: unknown, options?: { noDebug?: boolean }) => {
 			const { entry, uri } = startArgument(arg);
 			const folder = (uri && vscode.workspace.getWorkspaceFolder(uri)) ?? projectFolder(undefined);
 			const config: RasDebugConfiguration = { type: DEBUG_TYPE, request: "launch", name: entry ? `RAS: ${entry}` : t("RAS: デバッグ", "RAS: Debug") };
@@ -98,7 +100,7 @@ export function registerDebugging(context: vscode.ExtensionContext): vscode.Disp
 			if (uri?.scheme === "file") {
 				config.project = path.dirname(uri.fsPath);
 			}
-			await vscode.debug.startDebugging(folder, config);
+			await vscode.debug.startDebugging(folder, config, { noDebug: options?.noDebug === true });
 		}),
 		new vscode.Disposable(() => {
 			for (const child of running.values()) {
@@ -201,7 +203,8 @@ class RasDebugConfigurationProvider implements vscode.DebugConfigurationProvider
 			return undefined;
 		}
 
-		const mode = config.excel || setting("debug.excel") || "auto";
+		// launch.json, then the run target of the status bar (`ras.run.target`), then the setting.
+		const mode = config.excel || debugExcelMode() || setting("debug.excel") || "auto";
 		const addon = mode === "standIn" ? undefined : comAddon(this.context, config);
 		const book = mode === "excel" ? undefined : bookAddon(this.context, config);
 		if (process.platform === "win32" && mode !== "standIn" && addon === undefined && !config.mockHost) {

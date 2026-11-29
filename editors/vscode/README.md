@@ -85,6 +85,18 @@
 - `debug.print` は「出力」パネルの RAS Debug に、`msgBox` は通知に表示します。ハンドラーのエラーは通知に表示します。
 - ソースを変えたときは、実行モードに切り替え直すとビルドし直します。
 
+## 実行先の切り替え
+
+ステータスバーの ▶ の項目（または［RAS: 実行先を切り替え］）で、関数を「実行」する先を次の 3 つから選べます。選んだ値はワークスペースの設定 `ras.run.target` に保存します。
+
+| 実行先 | 「実行」 | 「デバッグ実行」 |
+|---|---|---|
+| Excel 互換レイヤー | JavaScript に変換したプログラムを、Excel を使わずに RAS 上で実行します（`ras.toml` の `workbook` を読み込み、変更後のブックは `build/debug/workbooks/` に保存） | 同じく Excel 互換レイヤー |
+| Excel (COM) | JavaScript に変換したプログラムが、COM で実際の Excel を操作します（Windows のみ） | 同じく Excel (COM) |
+| Excel (VBA) | 生成した VBA をブックへ同期し、Excel の中で実行します（Windows のみ。従来の「Excel で実行」） | 設定 `ras.debug.excel` に従います |
+
+関数の上の CodeLens の ▶ と、エディターのタイトルバーの ▶ ボタンが選んだ実行先で実行します。`launch.json` の `excel` を指定した構成では、そちらが優先します。
+
 ## デバッグ
 
 `.ras` ファイルにブレークポイントを置いて F5 を押すと、プロジェクトをビルドし、実行する関数を選んでデバッグを開始します。
@@ -185,6 +197,7 @@ Mac・Linux や Excel の無い Windows では、Excel の代わりに `ras.toml
 | `ras.server.extraArgs` | `[]` | 言語サーバーの起動時に `ras lsp --stdio` の後ろへ追加する引数。変更すると言語サーバーを再起動します。 |
 | `ras.trace.server` | `"off"` | VS Code と言語サーバーの間の通信を「出力」パネルの「RAS Language Server」に記録します（`off` / `messages` / `verbose`）。 |
 | `ras.codeLens.run` | `true` | 単独で起動できる関数の上に「Excelで実行」（Windows のみ）と「デバッグ実行」の CodeLens を表示します。 |
+| `ras.run.target` | `auto` | 「実行」の実行先。`auto`（Windows では `excel`、それ以外では `standIn`）/ `standIn`（Excel 互換レイヤー）/ `excelCom`（Excel を COM で操作）/ `excel`（VBA を Excel で実行）。`standIn` と `excelCom` ではデバッグ実行も同じ先で行います。ステータスバーから切り替えられます。 |
 | `ras.debug.runtimeExecutable` | `""` | デバッグ実行に使う Node.js のパス。空の場合は VS Code 同梱のランタイムを使います。 |
 | `ras.debug.comAddon` | `""` | Excel 接続用アドオン（`ras_com.node`）のパス。空の場合は拡張機能に同梱のもの、無ければ `ras` と同じフォルダーのものを使います。 |
 | `ras.debug.excel` | `auto` | デバッグ実行でプログラムが操作する Excel。`auto`（Windows では Excel、それ以外ではExcel 互換レイヤー）/ `excel` / `standIn`（Windows でもExcel 互換レイヤー）。 |
