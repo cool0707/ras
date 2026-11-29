@@ -645,6 +645,18 @@ async function shareProject() {
     }
 }
 
+/** The arrow of a split button: the menu of `items` under the button, closed by the arrow again. */
+function splitMenu(arrow: HTMLElement, items: () => (MenuItem | "-")[]) {
+    // (The press on the arrow not taken as a click outside the menu: the click closes it.)
+    arrow.addEventListener("pointerdown", (e) => e.stopPropagation());
+    arrow.onclick = () => {
+        if (arrow.getAttribute("aria-expanded") === "true") return closeMenu();
+        const r = arrow.parentElement!.getBoundingClientRect();
+        arrow.setAttribute("aria-expanded", "true");
+        showMenu(r.left, r.bottom + 4, items(), { escaped: () => arrow.focus(), closed: () => arrow.setAttribute("aria-expanded", "false") });
+    };
+}
+
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 
 /** The editor's context menu (in place of the browser's): the clipboard, select all and 整形. */
@@ -766,20 +778,12 @@ function runCompile() {
     }
     const errors = compiled.diagnostics.filter((d) => d.severity === "error").length;
     const warnings = compiled.diagnostics.filter((d) => d.severity === "warning").length;
-    const status = $("status");
-    status.innerHTML = "";
-    const e = document.createElement("span");
-    e.className = errors ? "e" : "";
-    e.textContent = `エラー ${errors}`;
-    const w = document.createElement("span");
-    w.className = warnings ? "w" : "";
-    w.textContent = `警告 ${warnings}`;
-    // The errors first: when the bar is short of room, the time is what is cut (the whole in the title).
-    status.append(e, " · ", w, ` · コンパイル ${ms.toFixed(0)} ms`);
-    status.title = status.textContent ?? "";
+    // The time of the compile with the VBA made, the numbers of errors and warnings on the 問題 tab.
+    $("compile-time").textContent = `コンパイル ${ms.toFixed(0)} ms`;
     const count = $("problem-count");
     count.textContent = compiled.diagnostics.length ? String(compiled.diagnostics.length) : "";
-    count.className = `count${errors ? " e" : ""}`;
+    count.className = `count${errors ? " e" : warnings ? " w" : ""}`;
+    count.parentElement!.title = `エラー ${errors} · 警告 ${warnings}`;
     applyDiagnostics();
     renderVba();
     renderProblems();
@@ -874,6 +878,13 @@ function renderProblems() {
     }
 }
 
+function canRun(): boolean {
+    return running === null && !!compiled?.js && !!compiled.entries?.length;
+}
+function canTest(): boolean {
+    return running === null && !!compiled?.js && !!compiled.tests;
+}
+
 function renderEntries() {
     const select = $<HTMLSelectElement>("entry");
     const prev = select.value;
@@ -888,8 +899,8 @@ function renderEntries() {
     if (entries.includes(prev)) select.value = prev;
     const blocked = !compiled || !compiled.js;
     select.disabled = blocked || !entries.length;
-    $<HTMLButtonElement>("run").disabled = running !== null || blocked || !entries.length;
-    $<HTMLButtonElement>("test").disabled = running !== null || blocked || !compiled?.tests;
+    $<HTMLButtonElement>("run").disabled = !canRun();
+    $<HTMLButtonElement>("run-more").disabled = !canRun() && !canTest();
 }
 
 // ---------------------------------------------------------------------------- running
@@ -2020,6 +2031,8 @@ function projectOpened() {
 
 /** The value of the sample list's item that reads a book in instead of opening a sample. */
 const BOOK_FILE = "\0book-file";
+/** The value of the item that makes a new project. */
+const NEW_ITEM = "\0new";
 
 async function main() {
     void isolate();
@@ -2031,21 +2044,23 @@ async function main() {
     $("editor").innerHTML = "";
 
     const sample = $<HTMLSelectElement>("sample");
-    const blank = el("option", undefined, "サンプルを開く…");
+    // The list of where the project comes from: new, a sample, a book read in (rare: at the end).
+    const blank = el("option", undefined, "新規・サンプル…");
     blank.value = "";
-    sample.append(blank);
+    const fresh = el("option", undefined, "新しいプロジェクト");
+    fresh.value = NEW_ITEM;
+    fresh.title = "新しいプロジェクト（src/main.ras と空のブック）を作る";
+    const separator = () => Object.assign(el("option", undefined, "──────────"), { disabled: true });
+    sample.append(blank, fresh, separator());
     for (const s of samples) {
         const o = el("option", undefined, s.title);
         o.value = s.id;
         sample.append(o);
     }
-    // Reading a book in is rare: the last item of the list, under a line, opening the file picker.
-    const line = el("option", undefined, "──────────");
-    line.disabled = true;
     const read = el("option", undefined, "ブック（.xlsx / .xlsm）を読み込む…");
     read.value = BOOK_FILE;
     read.title = ".xlsx / .xlsm を読み込んで、プログラムが動くブックにする";
-    sample.append(line, read);
+    sample.append(separator(), read);
     workbook = newWorkbook();
     if (!(await fromHash()) && !restore()) loadSample(samples[0].id);
     if (!files.some((f) => f.path === active)) active = files[0].path;
@@ -2057,19 +2072,21 @@ async function main() {
             $<HTMLInputElement>("book-file").click();
             return;
         }
+        if (sample.value === NEW_ITEM) {
+            sample.value = sampleId;
+            if (!confirm("新しいプロジェクトを作ると、いまのファイルとブックは置き換わります。作りますか？")) return;
+            newProject();
+            sample.value = "";
+            projectOpened();
+            toast("新しいプロジェクトを作りました（src/main.ras と空のブック Playground.xlsx）");
+            return;
+        }
         if (!confirm("サンプルを開くと、いまのファイルは置き換わります。開きますか？")) {
             sample.value = sampleId;
             return;
         }
         loadSample(sample.value);
         projectOpened();
-    };
-    $("new").onclick = () => {
-        if (!confirm("新しいプロジェクトを作ると、いまのファイルとブックは置き換わります。作りますか？")) return;
-        newProject();
-        sample.value = "";
-        projectOpened();
-        toast("新しいプロジェクトを作りました（src/main.ras と空のブック Playground.xlsx）");
     };
 
     editor = new EditorView({ parent: $("editor") });
@@ -2153,7 +2170,10 @@ async function main() {
         else download(f.fileName, encodeVba(f.file, codepage), "text/plain");
     };
     $("run").onclick = () => run("run");
-    $("test").onclick = () => run("test");
+    splitMenu($("run-more"), () => [
+        { label: "実行", icon: "play", key: `${MOD}Enter`, disabled: !canRun(), run: () => void run("run") },
+        { label: "テストを実行", icon: "beaker", disabled: !canTest(), run: () => void run("test") },
+    ]);
     $("stop").onclick = stopRun;
     editor.dom.addEventListener("contextmenu", editorMenu);
     $<HTMLInputElement>("book-file").onchange = (e) => {
@@ -2175,23 +2195,10 @@ async function main() {
         if (m && typeof m === "object") bookMessage(m, frame);
     });
     $("book-download").onclick = () => packWorkbook(lastRun && !showBefore ? lastRun.after : workbook);
-    const more = $("book-download-more");
-    // The arrow pressed again closes its menu (the press not taken as a click outside it).
-    more.addEventListener("pointerdown", (e) => e.stopPropagation());
-    more.onclick = () => {
-        if (more.getAttribute("aria-expanded") === "true") return closeMenu();
-        const r = more.parentElement!.getBoundingClientRect();
-        more.setAttribute("aria-expanded", "true");
-        showMenu(
-            r.left,
-            r.bottom + 4,
-            [
-                { label: ".xlsm でダウンロード", icon: "download-gift", run: () => $("book-download").click() },
-                { label: "共有用の URL をコピー", icon: "link", run: () => void shareProject() },
-            ],
-            { escaped: () => more.focus(), closed: () => more.setAttribute("aria-expanded", "false") },
-        );
-    };
+    splitMenu($("book-download-more"), () => [
+        { label: ".xlsm でダウンロード", icon: "download-gift", run: () => $("book-download").click() },
+        { label: "共有用の URL をコピー", icon: "link", run: () => void shareProject() },
+    ]);
     document.addEventListener("keydown", (e) => {
         // Ctrl+B: the explorer shown or hidden, as the side bar of VS Code.
         if (e.key.toLowerCase() === "b" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {

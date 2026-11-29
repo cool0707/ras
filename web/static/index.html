@@ -13,15 +13,16 @@
 <body>
 <header class="bar">
   <div class="brand"><img class="logo" src="icon.png" alt="" width="26" height="26"><span>RAS Playground</span></div>
-  <button id="new" title="新しいプロジェクト（src/main.ras と空のブック）を作る">新規</button>
   <label class="field">
-    <span class="sr">サンプル</span>
-    <select id="sample" title="サンプルを開く"></select>
+    <span class="sr">新規・サンプル</span>
+    <select id="sample" title="新しいプロジェクトを作る・サンプルを開く・ブックを読み込む"></select>
   </label>
   <div class="group">
     <label class="field"><span class="sr">実行する関数</span><select id="entry" title="実行する関数"></select></label>
-    <button id="run" class="primary" title="選んだ関数を実行する（Ctrl+Enter）"><span aria-hidden="true">▶</span> 実行</button>
-    <button id="test" title="test/*.test.ras のテストを実行する">テスト</button>
+    <div class="split" role="group" aria-label="実行">
+      <button id="run" class="primary" title="選んだ関数を実行する（Ctrl+Enter）"><span aria-hidden="true">▶</span> 実行</button>
+      <button id="run-more" class="primary" title="実行・テスト" aria-label="実行・テスト" aria-haspopup="menu" aria-expanded="false"><i class="codicon codicon-chevron-down" aria-hidden="true"></i></button>
+    </div>
     <button id="stop" hidden title="実行を止める">■ 停止</button>
   </div>
   <div class="split" role="group" aria-label=".xlsm でダウンロード">
@@ -29,7 +30,6 @@
     <button id="book-download-more" class="download" title="その他の保存・共有" aria-label="その他の保存・共有" aria-haspopup="menu" aria-expanded="false"><i class="codicon codicon-chevron-down" aria-hidden="true"></i></button>
   </div>
   <input id="book-file" type="file" accept=".xlsx,.xlsm" hidden>
-  <span id="status" class="status" role="status"></span>
   <nav class="links" aria-label="関連ページ">
     <a class="link" href="../" target="_blank" rel="noopener" title="RAS のリファレンス（ガイド・ライブラリ・型定義）"><i class="codicon codicon-book" aria-hidden="true"></i>リファレンス</a>
     <a class="link icon-link" href="https://github.com/cool0707/ras" target="_blank" rel="noopener" title="GitHub のリポジトリ" aria-label="GitHub"><i class="codicon codicon-github" aria-hidden="true"></i></a>
@@ -70,6 +70,7 @@
       <div class="subbar">
         <select id="vba-module" title="モジュール"></select>
         <span class="spacer"></span>
+        <span id="compile-time" class="compile-time"></span>
         <button id="vba-download" title="このモジュールを VBE で読み込めるファイル（.bas / .cls）として保存する">このモジュールを保存</button>
       </div>
       <div id="vba" class="editor"></div>
@@ -79,7 +80,7 @@
       <pre id="explain" class="explain" hidden></pre>
     </div>
     <div class="tab-body" data-body="output" hidden>
-      <div id="output" class="output"><p class="hint">▶ 実行 で関数を、テスト で test/*.test.ras を、Excel を使わずに RAS 上で実行します。</p></div>
+      <div id="output" class="output"><p class="hint">▶ 実行 で関数を、その右の ▼ の「テストを実行」で test/*.test.ras を、Excel を使わずに RAS 上で実行します。</p></div>
     </div>
     <div class="tab-body" data-body="book" hidden>
       <div class="subbar">
