@@ -422,7 +422,7 @@ impl fmt::Display for SyncError {
             SyncError::NotOpen(book) => write!(f, "{} は Excel で開かれていません", book.display()),
             SyncError::Busy(why) => write!(
                 f,
-                "Excel が同期を受け付けられません（{why}）。Excel 側の操作が終わると同期します"
+                "Excel が操作を受け付けられません（{why}）。Excel 側の操作を終えてください"
             ),
             SyncError::Failed(message) => write!(f, "{message}"),
         }

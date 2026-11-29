@@ -54,6 +54,13 @@ fn int_lit(value: i128, ty: &Type, hex: bool) -> VExpr {
         return lit("(-2147483647& - 1&)");
     }
     if hex && value >= 0 {
+        // As the VBE stores it: above &HFFFF the literal is a Long without the `&` (`&HFFFFFF&`
+        // reads back as `&HFFFFFF`, and the module would look edited: spec §14.7).
+        let suffix = if suffix == "&" && value > 0xFFFF {
+            ""
+        } else {
+            suffix
+        };
         return lit(format!("&H{value:X}{suffix}"));
     }
     lit(format!("{value}{suffix}"))
@@ -3421,6 +3428,8 @@ mod tests {
             "(-2147483647& - 1&)"
         );
         assert_eq!(int_lit(255, &Type::Int, true).print(), "&HFF&");
+        assert_eq!(int_lit(0xFFFF, &Type::Int, true).print(), "&HFFFF&");
+        assert_eq!(int_lit(0x10000, &Type::Int, true).print(), "&H10000");
         assert_eq!(int_lit(123, &Type::Long, false).print(), "123^");
     }
 }

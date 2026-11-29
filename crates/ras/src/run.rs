@@ -42,12 +42,8 @@ fn runs(program: &Path, electron: bool) -> bool {
 pub fn find_node() -> Result<Node, String> {
     if let Some(p) = std::env::var_os("RAS_NODE").filter(|p| !p.is_empty()) {
         let program = PathBuf::from(p);
-        if runs(&program, false) {
-            return Ok(Node {
-                program,
-                electron: false,
-            });
-        }
+        // With `ELECTRON_RUN_AS_NODE` (Node ignores it): without it, VS Code's executable
+        // opens a window and `--version` waits for it to be closed.
         if runs(&program, true) {
             return Ok(Node {
                 program,

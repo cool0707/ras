@@ -39,7 +39,7 @@ const RAS_DLG_BUTTON_WIDTH = 72.0;
 /** ダイアログのウィンドウから呼ばれるもの（`RAS_Dialog` のコードが使う）。 */
 export interface RAS_DialogHost {
     /** タイトル バーの × が押されたとき。 */
-    RAS_CloseBox(): void;
+    rasCloseBox(): void;
 }
 
 /**
@@ -649,7 +649,7 @@ export class Dialog implements RAS_DialogHost {
         if (this.form != null) this.form.hide();
     }
 
-    RAS_CloseBox(): void {
+    rasCloseBox(): void {
         this.close(-1);
     }
 
@@ -876,7 +876,7 @@ export class Progress implements RAS_DialogHost {
             b.caption = "中止";
             b.cancel = true;
             this.stop = b;
-            this.listener = b.on("Click", () => this.RAS_CloseBox());
+            this.listener = b.on("Click", () => this.rasCloseBox());
             y += RAS_DLG_BUTTON_HEIGHT + RAS_DLG_PAD;
         } else {
             y += RAS_DLG_PAD - RAS_DLG_GAP;
@@ -964,7 +964,7 @@ export class Progress implements RAS_DialogHost {
         }
     }
 
-    RAS_CloseBox(): void {
+    rasCloseBox(): void {
         this.stopped = true;
         if (this.stop != null) {
             this.stop.caption = "中止中…";

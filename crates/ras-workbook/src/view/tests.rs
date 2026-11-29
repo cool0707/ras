@@ -956,3 +956,90 @@ fn the_ranges_formulas_spill_into() {
         std::fs::write(out, super::page(&data)).unwrap();
     }
 }
+
+/// A workbook Excel 2021 (Japanese) saved: SmartArt (a process of three steps) and a text file
+/// embedded as an icon (`Package`). Excel saves the SmartArt's frame with a 0 × 0 size.
+const EXCEL_OBJECTS: &[u8] = include_bytes!("../../tests/data/excel-smartart-object.xlsx");
+
+fn image_of(data: &Json, html: &str) -> String {
+    use base64::Engine as _;
+    let i: usize = html
+        .split("data-img=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let url = data["images"][i].as_str().unwrap();
+    let b64 = url.split(',').nth(1).unwrap();
+    String::from_utf8(
+        base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn smartart_and_an_embedded_file_saved_by_excel() {
+    let data = view_of(EXCEL_OBJECTS);
+    let objects = data["sheets"][0]["objects"].as_array().unwrap();
+    let flow = objects
+        .iter()
+        .find(|o| o["name"] == "flow")
+        .expect("the SmartArt");
+    let html = flow["html"].as_str().unwrap();
+    // The shapes Excel keeps drawn for it, with their texts.
+    for step in ["受付", "確認", "承認"] {
+        assert!(html.contains(step), "{html}");
+    }
+    assert!(!html.contains("表示できません"), "{html}");
+    // The object: on its white fill, under its black 0.75 pt line, as Excel draws it.
+    let object = objects
+        .iter()
+        .find(|o| o["html"].as_str().is_some_and(|h| h.contains("border:")))
+        .expect("the embedded object (drawn in its frame)");
+    let html = object["html"].as_str().unwrap();
+    assert!(html.contains("background:#FFFFFF"), "{html}");
+    assert!(html.contains("border:0.75pt solid #000000"), "{html}");
+    // Its picture (EMF): the whole frame, and the name centred under the icon, not from it.
+    let svg = image_of(&data, html);
+    assert!(svg.contains("viewBox=\"0 0 "), "{svg}");
+    let x: f64 = svg
+        .split("<text x=\"")
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(x < 15.0, "the name starts left of the middle (26): {svg}");
+    assert!(!svg.contains("text-anchor"), "{svg}");
+}
+
+#[test]
+fn an_embedded_file_without_a_picture_shows_an_icon_and_its_name() {
+    let parts: Vec<(String, Vec<u8>)> = parts_of(EXCEL_OBJECTS)
+        .into_iter()
+        .map(|(n, d)| {
+            if n == "xl/media/image1.emf" {
+                (n, b"not a picture".to_vec())
+            } else {
+                (n, d)
+            }
+        })
+        .collect();
+    let bytes = zip_of(parts);
+    let data = view_of(&bytes);
+    let objects = data["sheets"][0]["objects"].as_array().unwrap();
+    let object = objects
+        .iter()
+        .find(|o| o["html"].as_str().is_some_and(|h| h.contains("border:")))
+        .expect("the embedded object (drawn in its frame)");
+    let svg = image_of(&data, object["html"].as_str().unwrap());
+    // The name of the file in the package, under a file's icon.
+    assert!(svg.contains(">note.txt</text>"), "{svg}");
+}

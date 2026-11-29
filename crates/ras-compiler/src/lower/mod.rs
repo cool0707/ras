@@ -109,6 +109,10 @@ pub(crate) struct TryCtx {
 pub(crate) struct ProcCtx {
     pub emit_module: ModuleId,
     pub in_class: bool,
+    /// The VBA type of `this` (the class, or the form / sheet / `ThisWorkbook` module), when
+    /// there is one: a closure keeps `this` in a field of that type, so that it can call the
+    /// `Friend` members (a form's `RAS_Close`), which late binding cannot reach.
+    pub this_vba: Option<String>,
     /// Lower-cased names already used in this procedure.
     pub names: HashSet<String>,
     pub locals: Vec<(String, String, bool)>,
@@ -1783,9 +1787,14 @@ impl<'p> Lowerer<'p> {
         let decl = def.decl.clone()?;
         let body = decl.body.as_ref()?;
         let md = &prog.modules[def.module];
+        let this_vba = match &class {
+            Some((c, args)) => Some(self.class_name(*c, args)),
+            None => md.form.is_some().then(|| md.vba_name.clone()),
+        };
         let saved = std::mem::take(&mut self.pc);
         self.pc.emit_module = def.module;
         self.pc.in_class = class.is_some();
+        self.pc.this_vba = this_vba;
         self.pc.blocks.push(Vec::new());
         self.pc.names.insert(name.to_lowercase());
         if let Some((c, _)) = &class {
@@ -2188,6 +2197,7 @@ impl<'p> Lowerer<'p> {
             let saved = std::mem::take(&mut self.pc);
             self.pc.emit_module = def.module;
             self.pc.in_class = !is_static;
+            self.pc.this_vba = (!is_static).then(|| name.clone());
             self.pc.blocks.push(Vec::new());
             self.pc.exit_kw = "Sub";
             self.pc.frames.push(Frame {

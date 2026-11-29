@@ -778,6 +778,8 @@ module.exports = function createExcel(rt, addon, options) {
         }
         ClearContents() {
             this.$write((a, b, i) => b.clear(i, ...a.$bounds(), false));
+            // (Excel takes the hyperlinks away with the contents; the look of the cells stays.)
+            for (const a of this.$list()) book(() => this.$book.removeHyperlinks(this.$i, ...a.$bounds()));
         }
         Clear() {
             this.$write((a, b, i) => b.clear(i, ...a.$bounds(), true));
@@ -1086,6 +1088,8 @@ module.exports = function createExcel(rt, addon, options) {
         /** The hyperlinks taken away; the look of the cells stays. */
         ClearHyperlinks() {
             unlinkCells(this, false);
+            // Excel raises `Change` for the cells, as when their contents are cleared.
+            changed(this);
         }
 
         // ---- formats: kept in the workbook, not drawn

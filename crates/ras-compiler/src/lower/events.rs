@@ -316,6 +316,7 @@ impl<'p> Lowerer<'p> {
     /// closure was created in.
     fn fn_closure(&mut self, f: FnId, argc: usize) -> VExpr {
         let def = &self.prog.fns[f];
+        let def_module = def.module;
         let home = &self.prog.modules[def.module];
         self.lambda_n += 1;
         let cname = format!("RAS_Lambda_{:03}", self.lambda_n);
@@ -369,9 +370,11 @@ impl<'p> Lowerer<'p> {
         let src_path = self.prog.modules[self.src_module()].rel_path.clone();
         self.out[ci].sources.push(src_path);
         if me.is_some() {
+            // Typed: the function may be `Friend`, which late binding cannot call.
+            let ty = self.prog.modules[def_module].vba_name.clone();
             self.out[ci]
                 .decls
-                .push("Public Captured_Me As Object".into());
+                .push(format!("Public Captured_Me As {ty}"));
         }
         self.out[ci].procs.push(VProc {
             kind: ProcKind::Function,

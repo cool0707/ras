@@ -71,6 +71,13 @@ impl Parts {
             if keep && let Some(b) = read_part(&mut zr, name) {
                 files.insert(name.clone(), b);
             }
+            // An embedded object: only the name it shows (a package's file), not its data.
+            if name.starts_with("xl/embeddings/")
+                && name.to_ascii_lowercase().ends_with(".bin")
+                && let Some(label) = read_part(&mut zr, name).and_then(|b| package_label(&b))
+            {
+                files.insert(format!("{name}#label"), label.into_bytes());
+            }
         }
         // The controls of the sheets that have any (`<controls>` of the sheet's XML).
         let sheets: Vec<String> = names
@@ -130,6 +137,58 @@ impl Package for Parts {
 
 /// The text of the first element `name` (with any prefix) of an XML document, to its first end
 /// (the elements read so are not nested in their own kind).
+/// The name an embedded package (`Package`: a file embedded as it is) shows under its icon:
+/// the label of its `\x01Ole10Native` stream (its Unicode form when it has one). None for other
+/// objects and for what cannot be read.
+pub(crate) fn package_label(data: &[u8]) -> Option<String> {
+    use std::io::Read as _;
+    let mut file = cfb::CompoundFile::open(Cursor::new(data)).ok()?;
+    let mut s = Vec::new();
+    file.open_stream("/\u{1}Ole10Native")
+        .ok()?
+        .read_to_end(&mut s)
+        .ok()?;
+    let u32_at = |i: usize| -> Option<usize> {
+        Some(u32::from_le_bytes(s.get(i..i + 4)?.try_into().ok()?) as usize)
+    };
+    // Size, type (2), then the label, the path (both ANSI, NUL-terminated), a reserved value,
+    // the temporary path (length, ANSI), the data (length, bytes); then, in newer files, the
+    // temporary path, the label and the path again in UTF-16 (each a length in characters).
+    let mut i = 6;
+    let cstr = |i: &mut usize| -> Option<Vec<u8>> {
+        let end = s.get(*i..)?.iter().position(|&b| b == 0)?;
+        let v = s[*i..*i + end].to_vec();
+        *i += end + 1;
+        Some(v)
+    };
+    let ansi = cstr(&mut i)?;
+    let _path = cstr(&mut i)?;
+    i += 4;
+    let temp = u32_at(i)?;
+    i += 4 + temp;
+    let size = u32_at(i)?;
+    i += 4 + size;
+    let wide = |i: &mut usize| -> Option<String> {
+        let n = u32_at(*i)?;
+        let bytes = s.get(*i + 4..*i + 4 + n * 2)?;
+        *i += 4 + n * 2;
+        let units: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        Some(String::from_utf16_lossy(&units))
+    };
+    let unicode = wide(&mut i).and_then(|_| wide(&mut i));
+    match unicode.filter(|l| !l.is_empty()) {
+        Some(label) => Some(label),
+        // The ANSI label is in the code page of the PC that embedded it: only ASCII is sure.
+        None => ansi
+            .is_ascii()
+            .then(|| String::from_utf8_lossy(&ansi).into_owned())
+            .filter(|l| !l.is_empty()),
+    }
+}
+
 fn element_text(xml: &str, name: &str) -> Option<String> {
     let open = xml.match_indices(name).map(|(i, _)| i).find(|&i| {
         let lt = xml[..i].rfind('<').unwrap_or(0);
@@ -759,7 +818,8 @@ fn diagram_html(ctx: &Ctx, frame: &Node, size: Option<(f64, f64)>) -> Option<Str
         })?;
     let tree = ctx.parts.xml(&drawing)?;
     let tree = tree.find("spTree")?;
-    // The frame's size in the diagram's coordinates (pt): its xfrm, else its box.
+    // The frame's size in the diagram's coordinates (pt): its xfrm, else its box. (Excel saves
+    // the xfrm of a frame in a sheet as 0 × 0: the anchor gives the size.)
     let ext = frame
         .child("xfrm")
         .and_then(|x| x.child("ext"))
@@ -768,7 +828,8 @@ fn diagram_html(ctx: &Ctx, frame: &Node, size: Option<(f64, f64)>) -> Option<Str
                 e.attr("cx")?.parse::<f64>().ok()? / EMU_PT,
                 e.attr("cy")?.parse::<f64>().ok()? / EMU_PT,
             ))
-        });
+        })
+        .filter(|&(cx, cy)| cx > 0.0 && cy > 0.0);
     let (w, h) = size.or(ext)?;
     let (fw, fh) = ext.unwrap_or((w, h));
     if fw <= 0.0 || fh <= 0.0 {
@@ -809,12 +870,24 @@ fn diagram_html(ctx: &Ctx, frame: &Node, size: Option<(f64, f64)>) -> Option<Str
                             name: "noFill".into(),
                             ..Default::default()
                         },
+                        Node {
+                            name: "ln".into(),
+                            children: vec![Node {
+                                name: "noFill".into(),
+                                ..Default::default()
+                            }],
+                            ..Default::default()
+                        },
                     ],
                     ..Default::default()
                 };
+                // The style too: the color of the text is its `fontRef` (white on accent1).
+                let mut children = vec![props];
+                children.extend(c.child("style").cloned());
+                children.push(body.clone());
                 put(&Node {
                     name: "sp".into(),
-                    children: vec![props, body.clone()],
+                    children,
                     ..Default::default()
                 });
             }

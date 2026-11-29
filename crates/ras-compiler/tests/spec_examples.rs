@@ -1257,6 +1257,30 @@ export function demo(): double {
         )]),
         vec!["E0340"]
     );
+    // VBA cannot implement a member with `_` in its VBA name.
+    assert_eq!(
+        error_codes(&[(
+            "m",
+            "interface A { do_it(): void; print(): void; }
+class B implements A { do_it(): void {} print(): void {} }
+"
+        )]),
+        vec!["E0342", "E0342"]
+    );
+    let (_, out) = compile_with(
+        &[(
+            "m",
+            "interface A_B { run(): void; }
+class B implements A_B { run(): void {} }
+",
+        )],
+        config(),
+    );
+    assert_contains(
+        &code(&out, "B"),
+        "Private Sub A_B_run()
+",
+    );
 }
 
 #[test]

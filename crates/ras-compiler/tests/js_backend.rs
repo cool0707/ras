@@ -1726,7 +1726,8 @@ export function run() {
 fn dialogs_built_in_code_run_in_the_debug_run() {
     let (prog, out) = compile(&[("main", DIALOG_MAIN)]);
     assert!(prog.modules.iter().any(|m| m.vba_name == "RAS_Dialog"));
-    assert_eq!(out.entries, vec!["Main.run", "RAS_Dialog.show"]);
+    // The bundled form is not one to start a debug run with.
+    assert_eq!(out.entries, vec!["Main.run"]);
     if !has_node() {
         return;
     }
