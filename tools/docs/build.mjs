@@ -1,6 +1,9 @@
 // Builds the reference site (GitHub Pages) into _site/:
 //   - the pages are the Markdown of docs/site (front matter: title, description,
 //     api, source), listed in docs/site/site.json;
+//   - the English site (_site/en/) has the same pages from docs/site-en (same paths; the
+//     section titles of the nav in docs/site-en/site.json). A page not translated yet shows
+//     the Japanese page with a notice (a warning, not an error);
 //   - the API entries (signatures and doc comments) come from the bundled type
 //     definitions and libraries (crates/ras-compiler/stdlib): a page lists in `api`
 //     the groups (a library `fs`, a namespace `Excel`, the globals of a file
@@ -23,6 +26,8 @@ import hljs from "highlight.js";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const SITE = path.join(ROOT, "docs/site");
+const SITE_EN = path.join(ROOT, "docs/site-en");
+const SITE_URL = "https://cool0707.github.io/ras/";
 const STDLIB = path.join(ROOT, "crates/ras-compiler/stdlib");
 const REPO = "https://github.com/cool0707/ras";
 const args = process.argv.slice(2);
@@ -34,10 +39,118 @@ const OUT = path.resolve(ROOT, typeof opt("--out") === "string" ? opt("--out") :
 
 const problems = [];
 const problem = (where, msg) => problems.push(`${where}: ${msg}`);
+const warnings = [];
+const warning = (where, msg) => warnings.push(`${where}: ${msg}`);
 const rel = (p) => path.relative(ROOT, p).split(path.sep).join("/");
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 const { nav, aliases, internal = [], hidden = [] } = JSON.parse(fs.readFileSync(path.join(SITE, "site.json"), "utf8"));
+// The English site's own settings: the nav's section titles by their Japanese titles (the order
+// of the pages, aliases, internal and hidden are those of docs/site/site.json).
+const siteEn = fs.existsSync(path.join(SITE_EN, "site.json")) ? JSON.parse(fs.readFileSync(path.join(SITE_EN, "site.json"), "utf8")) : {};
+const sectionsEn = siteEn.sections ?? {};
+for (const k of Object.keys(sectionsEn)) {
+  if (!nav.some((s) => s.title === k)) problem("docs/site-en/site.json", `sections: 「${k}」は docs/site/site.json の nav にない`);
+}
+
+// ------------------------------------------------------------------ the two languages
+
+/** The texts the build puts on the pages, by language. */
+const STR = {
+  ja: {
+    kind: { interface: "インターフェイス", class: "クラス", enum: "列挙型", type: "型", function: "関数", extension: "拡張メソッド", const: "定数", global: "グローバル" },
+    extensionOf: (t) => `拡張メソッド（${t}）`,
+    reference: "リファレンス",
+    returns: "戻り値",
+    deprecated: "非推奨",
+    example: "例:",
+    property: "引数のあるプロパティです（`x(…) = 値` と代入できます）。",
+    msRef: "Microsoft のリファレンス",
+    see: "参照",
+    member: "メンバー",
+    constant: "定数",
+    page: "ページ",
+    menu: "メニュー",
+    searchPlaceholder: "API・ページを検索（/）",
+    search: "検索",
+    playground: "プレイグラウンド",
+    navLabel: "目次",
+    toc: "このページの内容",
+    edit: "このページを編集",
+    homeTitle: "RAS リファレンス",
+    other: "English",
+    otherLabel: "English version",
+    untranslated: "",
+  },
+  en: {
+    kind: { interface: "Interface", class: "Class", enum: "Enum", type: "Type", function: "Function", extension: "Extension method", const: "Constant", global: "Global" },
+    extensionOf: (t) => `Extension method (${t})`,
+    reference: "Reference",
+    returns: "Returns",
+    deprecated: "Deprecated",
+    example: "Example:",
+    property: "A property with arguments (it can be assigned to: `x(…) = value`).",
+    msRef: "Microsoft reference",
+    see: "See",
+    member: "Member",
+    constant: "Constant",
+    page: "Page",
+    menu: "Menu",
+    searchPlaceholder: "Search the API and pages (/)",
+    search: "Search",
+    playground: "Playground",
+    navLabel: "Contents",
+    toc: "On this page",
+    edit: "Edit this page",
+    homeTitle: "RAS Reference",
+    other: "日本語",
+    otherLabel: "日本語版",
+    untranslated: "This page has not been translated yet. The Japanese text is shown.",
+  },
+};
+
+/**
+ * The language being built: code, the Markdown's directory, the output's prefix ("" or "en/"),
+ * its texts and its pages.
+ */
+const LANGS = {
+  ja: { code: "ja", dir: SITE, prefix: "", t: STR.ja, pages: new Map() },
+  en: { code: "en", dir: SITE_EN, prefix: "en/", t: STR.en, pages: new Map() },
+};
+let L = LANGS.ja;
+
+/**
+ * A doc comment in one language (crates/ras-syntax/src/lower.rs: localize_doc): the Japanese
+ * text, then `@en` and the English text up to the next `@tag` line; the tags are shared. In
+ * English, the English text (the Japanese when there is none); in Japanese, the Japanese text.
+ */
+function localizeDoc(doc, lang) {
+  const parts = [];
+  let inEn = false;
+  for (const line of doc.split(/\r?\n/)) {
+    const t = line.replace(/^\s+/, "");
+    const en = /^@en(?=\s|$)/.test(t);
+    if (en) {
+      inEn = true;
+      parts.push(["en", t.slice(3).replace(/^\s+/, "")]);
+    } else if (t.startsWith("@")) {
+      inEn = false;
+      parts.push(["tag", line]);
+    } else parts.push([inEn ? "en" : "ja", line]);
+  }
+  const hasEn = parts.some(([p, l]) => p === "en" && l.trim());
+  const skip = lang === "en" && hasEn ? "ja" : "en";
+  const out = parts.filter(([p]) => p !== skip).map(([, l]) => l);
+  while (out.length && !out[0].trim()) out.shift();
+  while (out.length && !out[out.length - 1].trim()) out.pop();
+  // A blank line left between the text and the tags is kept; runs of them are not.
+  const joined = [];
+  for (const l of out) {
+    if (!l.trim() && joined.length && !joined[joined.length - 1].trim()) continue;
+    joined.push(l);
+  }
+  return joined.join("\n");
+}
 
 // ------------------------------------------------------------------ the bundled definitions
 
@@ -139,17 +252,6 @@ function membersOf(node, sf, { host, cls }) {
   }
   return out;
 }
-
-const KIND = {
-  interface: "インターフェイス",
-  class: "クラス",
-  enum: "列挙型",
-  type: "型",
-  function: "関数",
-  extension: "拡張メソッド",
-  const: "定数",
-  global: "グローバル",
-};
 
 /** A declaration as a unit: an entry of a page. */
 function unitOf(st, sf, { id, group, host, file }) {
@@ -280,29 +382,66 @@ function walk(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
 }
 
-const pages = new Map(); // "api/fs" -> page
+/** A page's Markdown: [meta, body, srcFile], or null when the file (or its `source:`) is missing. */
+function readPage(file) {
+  if (!fs.existsSync(file)) return null;
+  let [meta, body] = frontMatter(fs.readFileSync(file, "utf8"));
+  let srcFile = file;
+  if (meta.source) {
+    // The body is another Markdown file of the repository (docs/cheatsheet.md).
+    srcFile = path.resolve(path.dirname(file), meta.source);
+    if (!fs.existsSync(srcFile)) return null;
+    body = frontMatter(fs.readFileSync(srcFile, "utf8"))[1].replace(/^# .*\n+/, "");
+  }
+  return [meta, body, srcFile];
+}
+const apiOf = (meta) => (meta.api ? meta.api.split(",").map((s) => s.trim()).filter(Boolean) : []);
+
+const pages = LANGS.ja.pages; // "api/fs" -> page (the Japanese site)
 for (const sec of nav) {
   for (const p of sec.pages) {
     const file = path.join(SITE, p + ".md");
-    if (!fs.existsSync(file)) {
-      problem("docs/site/site.json", `${p}.md がない`);
+    const r = readPage(file);
+    if (!r) {
+      problem("docs/site/site.json", `${p}.md（か、その source:）がない`);
       continue;
     }
-    let [meta, body] = frontMatter(fs.readFileSync(file, "utf8"));
-    let srcFile = file;
-    if (meta.source) {
-      // The body is another Markdown file of the repository (docs/cheatsheet.md).
-      srcFile = path.resolve(path.dirname(file), meta.source);
-      body = frontMatter(fs.readFileSync(srcFile, "utf8"))[1].replace(/^# .*\n+/, "");
-    }
-    const api = meta.api ? meta.api.split(",").map((s) => s.trim()).filter(Boolean) : [];
-    pages.set(p, { path: p, file, srcFile, title: meta.title ?? p, description: meta.description ?? "", api, body, section: sec.title, check: meta.check !== "false" });
+    const [meta, body, srcFile] = r;
+    pages.set(p, { path: p, out: p, file, srcFile, title: meta.title ?? p, description: meta.description ?? "", api: apiOf(meta), body, section: sec.title, check: meta.check !== "false" });
   }
 }
 for (const f of walk(SITE)) {
   if (!f.endsWith(".md")) continue;
   const p = rel(f).replace(/^docs\/site\//, "").replace(/\.md$/, "");
   if (!pages.has(p)) problem(rel(f), "site.json の nav にない");
+}
+
+// The English pages: docs/site-en/<path>.md, or the Japanese page with a notice.
+for (const sec of nav) {
+  if (!(sec.title in sectionsEn)) warning("docs/site-en/site.json", `sections に「${sec.title}」の英語の題がない（日本語のまま）`);
+  for (const p of sec.pages) {
+    const ja = pages.get(p);
+    if (!ja) continue;
+    const file = path.join(SITE_EN, p + ".md");
+    const r = readPage(file);
+    const page = { path: p, out: "en/" + p, file, jaFile: ja.file, jaSrcFile: ja.srcFile, section: sectionsEn[sec.title] ?? sec.title };
+    if (!r) {
+      warning(rel(file), fs.existsSync(file) ? "source: のファイルがない。日本語のページを表示する" : "まだ翻訳されていない。日本語のページを表示する");
+      Object.assign(page, { srcFile: ja.srcFile, title: ja.title, description: ja.description, api: ja.api, body: ja.body, check: ja.check, fallback: true });
+    } else {
+      const [meta, body, srcFile] = r;
+      Object.assign(page, { srcFile, title: meta.title ?? p, description: meta.description ?? "", api: apiOf(meta), body, check: meta.check !== "false" });
+      if (page.api.join(",") !== ja.api.join(",")) problem(rel(file), `api: が日本語のページ（${ja.api.join(", ")}）と違う`);
+    }
+    LANGS.en.pages.set(p, page);
+  }
+}
+if (fs.existsSync(SITE_EN)) {
+  for (const f of walk(SITE_EN)) {
+    if (!f.endsWith(".md")) continue;
+    const p = rel(f).replace(/^docs\/site-en\//, "").replace(/\.md$/, "");
+    if (!pages.has(p)) problem(rel(f), "日本語のページ（docs/site）がない。docs/site/site.json の nav にない");
+  }
 }
 
 /** Where each unit is documented: id -> page path ("api/fs"). */
@@ -340,7 +479,7 @@ function pageHref(from, to) {
 function unitHref(u, from, member) {
   const p = unitPage.get(u.id);
   if (!p) return null;
-  return `${pageHref(from, p)}#${encodeURIComponent(member ? `${u.id}.${member}` : u.id).replace(/%2E/g, ".")}`;
+  return `${pageHref(from, L.prefix + p)}#${encodeURIComponent(member ? `${u.id}.${member}` : u.id).replace(/%2E/g, ".")}`;
 }
 
 /** The unit of a variable's type (`range` → Excel.Range by the aliases of site.json, or a global). */
@@ -406,6 +545,7 @@ function linkTypes(code, from, self) {
 }
 
 function renderDoc(doc, from) {
+  doc = localizeDoc(doc, L.code);
   if (!doc) return "";
   const body = [];
   const params = [];
@@ -418,11 +558,11 @@ function renderDoc(doc, from) {
       const m = /^(\w+)\s*(?:-\s*)?(.*)$/.exec(t[2]);
       params.push(m ? `- \`${m[1]}\`: ${m[2]}` : `- ${t[2]}`);
     } else if (t && t[1] === "see") sees.push(t[2]);
-    else if (t && ["returns", "return"].includes(t[1])) body.push(`\n戻り値: ${t[2]}`);
-    else if (t && t[1] === "deprecated") body.push(`\n**非推奨**: ${t[2]}`);
-    else if (t && t[1] === "example") body.push("\n例:");
+    else if (t && ["returns", "return"].includes(t[1])) body.push(`\n${L.t.returns}: ${t[2]}`);
+    else if (t && t[1] === "deprecated") body.push(`\n**${L.t.deprecated}**: ${t[2]}`);
+    else if (t && t[1] === "example") body.push("\n" + L.t.example);
     // An argument-taking property: a call can be assigned to (`ws.cells(1, 2) = v`, spec §3.6.3).
-    else if (t && t[1] === "property") body.push("\n引数のあるプロパティです（`x(…) = 値` と代入できます）。");
+    else if (t && t[1] === "property") body.push("\n" + L.t.property);
     else if (t && t[1] === "emitAs") continue;
     else body.push(l);
   }
@@ -432,7 +572,7 @@ function renderDoc(doc, from) {
   let html = md(text, { from, check: false });
   for (const s of sees) {
     const url = /^(https?:\/\/\S+)/.exec(s)?.[1];
-    html += url ? `<p class="vba"><a href="${esc(url)}">Microsoft のリファレンス</a></p>` : `<p class="vba">参照: ${esc(s)}</p>`;
+    html += url ? `<p class="vba"><a href="${esc(url)}">${L.t.msRef}</a></p>` : `<p class="vba">${L.t.see}: ${esc(s)}</p>`;
   }
   return html;
 }
@@ -440,7 +580,7 @@ function renderDoc(doc, from) {
 /** One declaration as an entry of its page. */
 function renderUnit(u, from) {
   const out = [];
-  const label = u.kind === "extension" ? `${KIND.extension}（${u.extends}）` : KIND[u.kind];
+  const label = u.kind === "extension" ? L.t.extensionOf(u.extends) : L.t.kind[u.kind];
   out.push(`<section class="api" id="${esc(u.id)}">`);
   out.push(`<h3 class="api-name"><span class="kind">${esc(label)}</span> <a class="self" href="#${esc(u.id)}">${esc(u.title)}</a></h3>`);
   if (u.heads.length) out.push(`<pre class="sig">${u.heads.map((h) => linkTypes(h, from, u.id)).join("\n")}</pre>`);
@@ -482,7 +622,7 @@ const copied = new Set();
 const linkChecks = []; // [where, fromPage, targetPage, anchor]
 
 /** Markdown to HTML. from: the page path the HTML is for; src: the file the Markdown is in (for relative links). */
-function md(text, { from, src = SITE + "/" + from + ".md", toc = null } = {}) {
+function md(text, { from, src = path.join(L.dir, from.slice(L.prefix.length) + ".md"), toc = null } = {}) {
   const ids = new Set();
   const marked = new Marked({
     gfm: true,
@@ -514,26 +654,38 @@ function md(text, { from, src = SITE + "/" + from + ".md", toc = null } = {}) {
   return autolink(marked.parse(text), from);
 }
 
+/** `/playground/#code=…` → `/playground/?lang=en#code=…` (the playground in English). */
+function playgroundEn(href) {
+  const i = href.indexOf("#");
+  const [p, hash] = i < 0 ? [href, ""] : [href.slice(0, i), href.slice(i)];
+  if (/[?&]lang=/.test(p)) return href;
+  return p + (p.includes("?") ? "&" : "?") + "lang=en" + hash;
+}
+
 /** Links of the Markdown: other pages of the site, the playground, files of the repository (to GitHub), images (copied). */
 function fixHref(href, from, src, image = false) {
   if (/^([a-z]+:|#|\/\/)/i.test(href)) return href;
   const base = path.posix.relative(path.posix.dirname(from), ".") || ".";
-  // `/playground/` (with `#code=…`): the playground published next to the site.
-  if (href.startsWith("/playground/")) return base + href;
+  // `/playground/` (with `#code=…`): the playground published next to the site (from the
+  // English pages with `?lang=en`).
+  if (href.startsWith("/playground/")) return base + (L.code === "en" ? playgroundEn(href) : href);
   const [p, hash] = href.split("#");
-  const abs = path.resolve(path.dirname(src), decodeURI(p));
-  const r = rel(abs);
-  if (r.startsWith("..")) {
+  let abs = path.resolve(path.dirname(src), decodeURI(p));
+  if (rel(abs).startsWith("..")) {
     problem(rel(src), `リンク先がリポジトリの外: ${href}`);
     return href;
   }
-  // A page of the site, by its file or by the file it shows (source:).
-  for (const pg of pages.values()) {
-    if (abs === pg.file || abs === pg.srcFile) {
-      linkChecks.push([rel(src), from, pg.path, hash]);
-      return pageHref(from, pg.path) + (hash ? "#" + hash : "");
+  // A page of the site, by its file or by the file it shows (source:); in English also by the
+  // Japanese page's files (the links of a page shown untranslated).
+  for (const pg of L.pages.values()) {
+    if ([pg.file, pg.srcFile, pg.jaFile, pg.jaSrcFile].includes(abs)) {
+      linkChecks.push([rel(src), from, pg.out, hash, L.pages.get(from.slice(L.prefix.length))?.fallback]);
+      return pageHref(from, pg.out) + (hash ? "#" + hash : "");
     }
   }
+  // The English pages name the images (and other files) of docs/site by the same relative paths.
+  if (L.code === "en" && !fs.existsSync(abs) && abs.startsWith(SITE_EN + path.sep)) abs = path.join(SITE, path.relative(SITE_EN, abs));
+  const r = rel(abs);
   if (!fs.existsSync(abs)) problem(rel(src), `リンク先がない: ${href}`);
   if (image) {
     const dest = "files/" + r;
@@ -594,7 +746,8 @@ async function checkCode() {
   const { compile, initSync } = await import(pkg);
   initSync({ module: fs.readFileSync(path.join(ROOT, "web/pkg/ras_wasm_bg.wasm")) });
   let count = 0;
-  for (const file of new Set([...pages.values()].filter((p) => p.check).map((p) => p.srcFile))) {
+  const all = [...LANGS.ja.pages.values(), ...LANGS.en.pages.values()];
+  for (const file of new Set(all.filter((p) => p.check).map((p) => p.srcFile))) {
     const blocks = codeBlocks(file);
     count += blocks.length;
     const files = [];
@@ -652,56 +805,94 @@ const CSS_VER = ver(CSS);
 const JS_VER = ver(JS);
 const ICON = "editors/vscode/images/icon.png";
 
+/** The published URL of a page of a language (`index` is the directory). */
+const pageUrl = (lang, p) => SITE_URL + LANGS[lang].prefix + (p === "index" ? "" : p + ".html");
+
+/**
+ * The language a visitor gets: the one they chose with the switch (localStorage `ras-lang`), or
+ * else Japanese when the browser's first language is Japanese and English otherwise. A page in
+ * the other language goes to its counterpart, in the browser only (crawlers are left alone).
+ */
+function langRedirect(lang, other, home) {
+  const code = `(function () {
+  try {
+    if (/bot|crawl|spider|slurp|lighthouse/i.test(navigator.userAgent)${home && lang === "ja" ? " || /^#code=/.test(location.hash)" : ""}) return;
+    var chosen = null;
+    try { chosen = localStorage.getItem("ras-lang"); } catch (e) {}
+    var first = (navigator.languages && navigator.languages[0]) || navigator.language || "";
+    var want = chosen === "ja" || chosen === "en" ? chosen : /^ja\\b/i.test(first) ? "ja" : "en";
+    if (want !== ${JSON.stringify(lang)}) location.replace(${JSON.stringify(other)} + location.hash);
+  } catch (e) {}
+})();`;
+  return `<script>${code}</script>\n`;
+}
+
 function layout(pg, content, toc) {
-  const to = (p) => pageHref(pg.path, p);
+  const t = L.t;
+  const to = (p) => pageHref(pg.out, L.prefix + p);
   const navHtml = nav
     .map(
       (sec) =>
-        `<h2>${esc(sec.title)}</h2><ul>${sec.pages
-          .filter((p) => pages.has(p))
-          .map((p) => `<li${p === pg.path ? ' class="current"' : ""}><a href="${to(p)}">${esc(pages.get(p).title)}</a></li>`)
+        `<h2>${esc(L.code === "en" ? sectionsEn[sec.title] ?? sec.title : sec.title)}</h2><ul>${sec.pages
+          .filter((p) => L.pages.has(p))
+          .map((p) => `<li${p === pg.path ? ' class="current"' : ""}><a href="${to(p)}">${esc(L.pages.get(p).title)}</a></li>`)
           .join("")}</ul>`,
     )
     .join("");
   const tocHtml = toc.length
-    ? `<nav class="toc" aria-label="このページの内容"><h2>このページの内容</h2><ul>${toc
-        .map((t) => `<li class="d${t.depth}"><a href="#${esc(t.id)}">${t.html}</a></li>`)
+    ? `<nav class="toc" aria-label="${esc(t.toc)}"><h2>${esc(t.toc)}</h2><ul>${toc
+        .map((x) => `<li class="d${x.depth}"><a href="#${esc(x.id)}">${x.html}</a></li>`)
         .join("")}</ul></nav>`
     : "";
-  const base = path.posix.relative(path.posix.dirname(pg.path), ".") || ".";
+  // root: the top of the site (the files, the playground); base: the top of this language's pages.
+  const root = path.posix.relative(path.posix.dirname(pg.out), ".") || ".";
+  const base = path.posix.relative(path.posix.dirname(pg.out), L.prefix || ".") || ".";
   const home = pg.path === "index";
-  const title = home ? "RAS リファレンス" : `${pg.title} - RAS`;
+  const title = home ? t.homeTitle : `${pg.title} - RAS`;
+  const otherLang = L.code === "ja" ? "en" : "ja";
+  const otherOut = LANGS[otherLang].prefix + pg.path;
+  const otherHref = home ? path.posix.relative(path.posix.dirname(pg.out), LANGS[otherLang].prefix || ".") + "/" : pageHref(pg.out, otherOut);
   // Old links to the playground (https://cool0707.github.io/ras/#code=…) open it at its new place.
-  const redirect = home ? `<script>if (/^#code=/.test(location.hash)) location.replace("playground/" + location.hash);</script>\n` : "";
+  const redirect = home && L.code === "ja" ? `<script>if (/^#code=/.test(location.hash)) location.replace("playground/" + location.hash);</script>\n` : "";
+  const alternates = [
+    `<link rel="alternate" hreflang="ja" href="${pageUrl("ja", pg.path)}">`,
+    `<link rel="alternate" hreflang="en" href="${pageUrl("en", pg.path)}">`,
+    `<link rel="alternate" hreflang="x-default" href="${pageUrl("en", pg.path)}">`,
+  ].join("\n");
+  const notice = pg.fallback ? `<p class="note untranslated">${esc(t.untranslated)}</p>\n` : "";
+  const body = pg.fallback ? `<div lang="ja">\n${content}\n</div>` : content;
   return `<!doctype html>
-<html lang="ja">
+<html lang="${L.code}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-${redirect}<title>${esc(title)}</title>
+${redirect}${langRedirect(L.code, otherHref, home)}<title>${esc(title)}</title>
 ${pg.description ? `<meta name="description" content="${esc(pg.description)}">` : ""}
-<link rel="icon" href="${base}/files/${ICON}">
-<link rel="stylesheet" href="${base}/site.css?v=${CSS_VER}">
+<link rel="canonical" href="${pageUrl(L.code, pg.path)}">
+${alternates}
+<link rel="icon" href="${root}/files/${ICON}">
+<link rel="stylesheet" href="${root}/site.css?v=${CSS_VER}">
 </head>
 <body${home ? ' class="home"' : ""}>
 <header class="top">
-  <button class="menu" aria-label="メニュー" aria-expanded="false">☰</button>
-  <a class="brand" href="${to("index")}"><img src="${base}/files/${ICON}" alt=""><span>RAS</span></a>
-  <div class="search"><input type="search" placeholder="API・ページを検索（/）" aria-label="検索" autocomplete="off"><ul class="results" hidden></ul></div>
-  <a class="gh" href="${base}/playground/">プレイグラウンド</a>
+  <button class="menu" aria-label="${esc(t.menu)}" aria-expanded="false">☰</button>
+  <a class="brand" href="${to("index")}"><img src="${root}/files/${ICON}" alt=""><span>RAS</span></a>
+  <div class="search"><input type="search" placeholder="${esc(t.searchPlaceholder)}" aria-label="${esc(t.search)}" autocomplete="off"><ul class="results" hidden></ul></div>
+  <a class="gh" href="${root}/playground/${L.code === "en" ? "?lang=en" : ""}">${esc(t.playground)}</a>
+  <a class="lang-switch" href="${otherHref}" hreflang="${otherLang}" lang="${otherLang}" data-lang="${otherLang}" title="${esc(t.otherLabel)}">${esc(t.other)}</a>
   <a class="gh2" href="${REPO}">GitHub</a>
 </header>
 <div class="wrap">
-<nav class="side" aria-label="目次">${navHtml}</nav>
+<nav class="side" aria-label="${esc(t.navLabel)}">${navHtml}</nav>
 <main>
-${home ? "" : `<p class="crumb">${esc(pg.section)}</p>\n<h1>${esc(pg.title)}</h1>\n`}${content}
-<footer><a href="${REPO}/edit/main/${rel(pg.srcFile)}">このページを編集</a></footer>
+${home ? "" : `<p class="crumb">${esc(pg.section)}</p>\n<h1>${esc(pg.title)}</h1>\n`}${notice}${body}
+<footer><a href="${REPO}/edit/main/${rel(pg.srcFile)}">${esc(t.edit)}</a></footer>
 </main>
 ${tocHtml}
 </div>
 <script>window.RAS_BASE = ${JSON.stringify(base)};</script>
 <script src="${base}/search.js"></script>
-<script src="${base}/site.js?v=${JS_VER}"></script>
+<script src="${root}/site.js?v=${JS_VER}"></script>
 </body>
 </html>
 `;
@@ -734,57 +925,70 @@ if (typeof playground === "string") {
   else fs.cpSync(dir, path.join(OUT, "playground"), { recursive: true });
 }
 
-const search = [];
-const pageIds = new Map();
-for (const pg of pages.values()) {
-  const toc = [];
-  const parts = pg.body.split(/^<!-- api -->$/m);
-  let content = md(parts[0], { from: pg.path, src: pg.srcFile, toc });
-  let apiHtml = "";
-  if (pg.units.length) {
-    toc.push({ depth: 2, id: "api", html: "リファレンス" });
-    // Many entries (the Excel object model): only the types in the outline.
-    const many = pg.units.length > 40;
-    for (const u of pg.units) if (!many || ["interface", "class"].includes(u.kind)) toc.push({ depth: 3, id: u.id, html: esc(u.title) });
-    apiHtml = `<h2 id="api"><a class="self" href="#api">リファレンス</a></h2>\n` + pg.units.map((u) => renderUnit(u, pg.path)).join("\n");
-    for (const u of pg.units) {
-      search.push({ t: u.title, k: KIND[u.kind], u: `${pg.path}.html#${u.id}` });
-      if (u.vba) search.push({ t: u.vba, k: `VBA → ${u.title}`, u: `${pg.path}.html#${u.id}` });
-      for (const m of u.members.values()) {
-        if (["()", "new", "[]"].includes(m.name)) continue;
-        search.push({ t: `${u.title}.${m.name}`, k: u.kind === "enum" ? "定数" : "メンバー", u: `${pg.path}.html#${u.id}.${m.name}` });
-        if (u.kind === "enum") search.push({ t: m.name, k: u.title, u: `${pg.path}.html#${u.id}.${m.name}` });
+const pageIds = new Map(); // output path ("en/api/fs") -> ids
+for (const lang of Object.values(LANGS)) {
+  L = lang;
+  const t = L.t;
+  const search = [];
+  for (const pg of L.pages.values()) {
+    const pgUnits = pages.get(pg.path).units;
+    const toc = [];
+    const parts = pg.body.split(/^<!-- api -->$/m);
+    let content = md(parts[0], { from: pg.out, src: pg.srcFile, toc });
+    let apiHtml = "";
+    if (pgUnits.length) {
+      toc.push({ depth: 2, id: "api", html: esc(t.reference) });
+      // Many entries (the Excel object model): only the types in the outline.
+      const many = pgUnits.length > 40;
+      for (const u of pgUnits) if (!many || ["interface", "class"].includes(u.kind)) toc.push({ depth: 3, id: u.id, html: esc(u.title) });
+      apiHtml = `<h2 id="api"><a class="self" href="#api">${esc(t.reference)}</a></h2>\n` + pgUnits.map((u) => renderUnit(u, pg.out)).join("\n");
+      for (const u of pgUnits) {
+        search.push({ t: u.title, k: t.kind[u.kind], u: `${pg.path}.html#${u.id}` });
+        if (u.vba) search.push({ t: u.vba, k: `VBA → ${u.title}`, u: `${pg.path}.html#${u.id}` });
+        for (const m of u.members.values()) {
+          if (["()", "new", "[]"].includes(m.name)) continue;
+          search.push({ t: `${u.title}.${m.name}`, k: u.kind === "enum" ? t.constant : t.member, u: `${pg.path}.html#${u.id}.${m.name}` });
+          if (u.kind === "enum") search.push({ t: m.name, k: u.title, u: `${pg.path}.html#${u.id}.${m.name}` });
+        }
       }
     }
+    if (parts.length > 1) {
+      // Headings after the marker come after the entries in the outline.
+      const rest = [];
+      content += apiHtml + md(parts[1], { from: pg.out, src: pg.srcFile, toc: rest });
+      toc.push(...rest);
+    } else content += apiHtml;
+    search.push({ t: pg.title, k: t.page, u: `${pg.path}.html` });
+    for (const h of toc) if (h.id !== "api" && !units.has(h.id)) search.push({ t: h.html.replace(/<[^>]+>/g, ""), k: pg.title, u: `${pg.path}.html#${h.id}` });
+    const html = layout(pg, content, toc);
+    pageIds.set(pg.out, new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&"))));
+    const dest = path.join(OUT, pg.out + ".html");
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, html);
   }
-  if (parts.length > 1) {
-    // Headings after the marker come after the entries in the outline.
-    const rest = [];
-    content += apiHtml + md(parts[1], { from: pg.path, src: pg.srcFile, toc: rest });
-    toc.push(...rest);
-  } else content += apiHtml;
-  search.push({ t: pg.title, k: "ページ", u: `${pg.path}.html` });
-  for (const h of toc) if (h.id !== "api" && !units.has(h.id)) search.push({ t: h.html.replace(/<[^>]+>/g, ""), k: pg.title, u: `${pg.path}.html#${h.id}` });
-  const html = layout(pg, content, toc);
-  pageIds.set(pg.path, new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&"))));
-  const dest = path.join(OUT, pg.path + ".html");
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.writeFileSync(dest, html);
+  fs.mkdirSync(path.join(OUT, L.prefix), { recursive: true });
+  fs.writeFileSync(path.join(OUT, L.prefix, "search.js"), `window.RAS_SEARCH = ${JSON.stringify(search)};\n`);
 }
-fs.writeFileSync(path.join(OUT, "search.js"), `window.RAS_SEARCH = ${JSON.stringify(search)};\n`);
 
-for (const [where, , to, hash] of linkChecks) {
-  if (hash && !pageIds.get(to)?.has(decodeURIComponent(hash))) problem(where, `${to} に #${hash} がない`);
+for (const [where, , to, hash, fromUntranslated] of linkChecks) {
+  if (!hash || pageIds.get(to)?.has(decodeURIComponent(hash))) continue;
+  // A Japanese page shown in English links with the Japanese headings' anchors (and the
+  // English pages link to the English headings of a page not translated yet).
+  const toUntranslated = to.startsWith("en/") && LANGS.en.pages.get(to.slice(3))?.fallback;
+  if (fromUntranslated || toUntranslated) warning(where, `（英語のサイトで、翻訳されていないページ）${to} に #${hash} がない`);
+  else problem(where, `${to} に #${hash} がない`);
 }
 
 const nblocks = await checkCode();
 
+if (warnings.length) console.warn([...new Set(warnings)].map((w) => "warning: " + w).join("\n"));
 if (problems.length) {
-  console.error(problems.map((p) => "error: " + p).join("\n"));
-  console.error(`\n${problems.length} 件の問題があります`);
+  console.error([...new Set(problems)].map((p) => "error: " + p).join("\n"));
+  console.error(`\n${new Set(problems).size} 件の問題があります`);
   process.exit(1);
 }
-console.log(`${pages.size} ページ、API ${units.size} 件、コード例 ${nblocks} 個を検査 → ${rel(OUT)}/`);
+const translated = [...LANGS.en.pages.values()].filter((p) => !p.fallback).length;
+console.log(`${pages.size} ページ（英語 ${translated} ページ）、API ${units.size} 件、コード例 ${nblocks} 個を検査 → ${rel(OUT)}/`);
 
 if (opt("--serve")) {
   const port = typeof opt("--serve") === "string" ? Number(opt("--serve")) : 8080;

@@ -1,5 +1,5 @@
-// Search over the pages, headings and API entries (search.js), the menu on
-// narrow screens and the current heading in the outline.
+// Search over the pages, headings and API entries (search.js, one per language), the
+// language switch, the menu on narrow screens and the current heading in the outline.
 (() => {
   const base = window.RAS_BASE || ".";
   const index = window.RAS_SEARCH || [];
@@ -62,6 +62,18 @@
   document.addEventListener("keydown", (e) => {
     if (e.key === "/" && document.activeElement !== input) e.preventDefault(), input.focus();
   });
+
+  // The language switch: the language chosen stays (the pages do not move to the browser's
+  // language any more; see the script in each page's head).
+  for (const a of document.querySelectorAll("a.lang-switch")) {
+    a.addEventListener("click", () => {
+      try {
+        localStorage.setItem("ras-lang", a.dataset.lang);
+      } catch (e) {}
+      // The same place on the other page (the API entries have the same ids).
+      a.hash = location.hash;
+    });
+  }
 
   const menu = document.querySelector(".menu");
   menu.addEventListener("click", () => {
