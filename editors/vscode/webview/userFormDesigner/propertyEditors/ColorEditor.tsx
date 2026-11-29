@@ -1,5 +1,6 @@
 /* Ported from xlflow (https://github.com/harumiWeb/xlflow), MIT License,
    Copyright (c) 2026 harumiWeb. See THIRD_PARTY_NOTICES.md. */
+import { t } from "../language";
 import type { EditorDescriptor } from "./types";
 import { colorStyle, systemColorTable } from "./appearance";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
@@ -260,10 +261,10 @@ export function ColorEditor({
               ))}
             </div>
             <div class="color-custom">
-              <label class="color-custom-picker" title="カスタム カラー">
+              <label class="color-custom-picker" title={t("カスタム カラー", "Custom color")}>
                 <input
                   type="color"
-                  aria-label="カスタム カラー"
+                  aria-label={t("カスタム カラー", "Custom color")}
                   disabled={disabled}
                   value={rgbHex && /^#[\dA-F]{6}$/.test(rgbHex) ? rgbHex.toLowerCase() : "#000000"}
                   onInput={(event) =>
@@ -297,8 +298,8 @@ export function ColorEditor({
             <input
               class="color-system-filter"
               type="search"
-              placeholder="システム カラーを検索"
-              aria-label="システム カラーを検索"
+              placeholder={t("システム カラーを検索", "Search system colors")}
+              aria-label={t("システム カラーを検索", "Search system colors")}
               disabled={disabled}
               value={filter}
               onInput={(event) => setFilter(event.currentTarget.value)}
@@ -335,14 +336,14 @@ export function ColorEditor({
                 );
               })}
               {visibleSystem.length === 0 && (
-                <p class="notice">該当するシステム カラーはありません。</p>
+                <p class="notice">{t("該当するシステム カラーはありません。", "No matching system colors.")}</p>
               )}
             </div>
           </>
         )}
         {tab === "ole" && (
           <label class="property-editor-field" for={`${id}-ole`}>
-            <span>OLE 値</span>
+            <span>{t("OLE 値", "OLE value")}</span>
             <input
               id={`${id}-ole`}
               type="text"
@@ -358,9 +359,9 @@ export function ColorEditor({
         )}
       </div>
       <div class="color-compare" aria-live="polite">
-        <Swatch value={original} unset={unset} caption="変更前" />
+        <Swatch value={original} unset={unset} caption={t("変更前", "Before")} />
         <Icon name="arrow-right" />
-        <Swatch value={value} unset={unset} caption="変更後" />
+        <Swatch value={value} unset={unset} caption={t("変更後", "After")} />
       </div>
     </div>
   );

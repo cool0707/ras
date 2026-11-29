@@ -5,75 +5,81 @@ import { fontStyle } from "./appearance";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { validNumericInput } from "./numeric";
 import { Icon } from "../Icon";
+import { contentLanguage, t } from "../language";
+import type { Language } from "../../../src/userForm/i18n";
 
 // Suggestions only: any name may be typed. Each is drawn in itself, so a font
-// the machine lacks shows in the fallback face.
-const families: { group: string; names: string[] }[] = [
-  {
-    group: "日本語",
-    names: [
-      "MS UI Gothic",
-      "MS Gothic",
-      "MS PGothic",
-      "MS Mincho",
-      "MS PMincho",
-      "Meiryo",
-      "Meiryo UI",
-      "Yu Gothic",
-      "Yu Gothic UI",
-      "Yu Mincho",
-      "BIZ UDGothic",
-      "BIZ UDPGothic",
-    ],
-  },
-  {
-    group: "欧文",
-    names: [
-      "Segoe UI",
-      "Tahoma",
-      "Arial",
-      "Calibri",
-      "Verdana",
-      "Times New Roman",
-      "Georgia",
-      "Consolas",
-      "Courier New",
-    ],
-  },
+// the machine lacks shows in the fallback face. The fonts of the content language
+// (the project's code page) come first.
+const japaneseFamilies = [
+  "MS UI Gothic",
+  "MS Gothic",
+  "MS PGothic",
+  "MS Mincho",
+  "MS PMincho",
+  "Meiryo",
+  "Meiryo UI",
+  "Yu Gothic",
+  "Yu Gothic UI",
+  "Yu Mincho",
+  "BIZ UDGothic",
+  "BIZ UDPGothic",
 ];
+const latinFamilies = [
+  "Segoe UI",
+  "Tahoma",
+  "Arial",
+  "Calibri",
+  "Verdana",
+  "Times New Roman",
+  "Georgia",
+  "Consolas",
+  "Courier New",
+];
+function fontFamilies(language: Language): { group: string; names: string[] }[] {
+  const japanese = { group: t("日本語", "Japanese"), names: japaneseFamilies };
+  // English Office's MSForms default (Tahoma) first.
+  const latin = {
+    group: t("欧文", "Latin"),
+    names: language === "ja" ? latinFamilies : ["Tahoma", ...latinFamilies.filter((name) => name !== "Tahoma")],
+  };
+  return language === "ja" ? [japanese, latin] : [latin, japanese];
+}
 const sizes = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
-// Windows character sets (LOGFONT lfCharSet), the "文字セット" of the font dialog.
-const charsets: [number, string][] = [
-  [0, "欧文 (ANSI)"],
-  [1, "既定 (DEFAULT)"],
-  [2, "記号 (SYMBOL)"],
-  [128, "日本語 (SHIFTJIS)"],
-  [129, "韓国語 (HANGUL)"],
-  [134, "簡体中国語 (GB2312)"],
-  [136, "繁体中国語 (BIG5)"],
-  [161, "ギリシャ語"],
-  [162, "トルコ語"],
-  [163, "ベトナム語"],
-  [177, "ヘブライ語"],
-  [178, "アラビア語"],
-  [186, "バルト言語"],
-  [204, "キリル (RUSSIAN)"],
-  [222, "タイ語"],
-  [238, "中央ヨーロッパ"],
-  [255, "OEM"],
+// Windows character sets (LOGFONT lfCharSet), the "文字セット" (Script) of the font dialog.
+const charsetLabels: [number, string, string][] = [
+  [0, "欧文 (ANSI)", "Western (ANSI)"],
+  [1, "既定 (DEFAULT)", "Default (DEFAULT)"],
+  [2, "記号 (SYMBOL)", "Symbol (SYMBOL)"],
+  [128, "日本語 (SHIFTJIS)", "Japanese (SHIFTJIS)"],
+  [129, "韓国語 (HANGUL)", "Korean (HANGUL)"],
+  [134, "簡体中国語 (GB2312)", "Simplified Chinese (GB2312)"],
+  [136, "繁体中国語 (BIG5)", "Traditional Chinese (BIG5)"],
+  [161, "ギリシャ語", "Greek"],
+  [162, "トルコ語", "Turkish"],
+  [163, "ベトナム語", "Vietnamese"],
+  [177, "ヘブライ語", "Hebrew"],
+  [178, "アラビア語", "Arabic"],
+  [186, "バルト言語", "Baltic"],
+  [204, "キリル (RUSSIAN)", "Cyrillic (RUSSIAN)"],
+  [222, "タイ語", "Thai"],
+  [238, "中央ヨーロッパ", "Central European"],
+  [255, "OEM", "OEM"],
 ];
-const styleToggles: { field: string; label: string; glyph: string; css: string }[] = [
-  { field: "bold", label: "太字", glyph: "B", css: "font-weight:700" },
-  { field: "italic", label: "斜体", glyph: "I", css: "font-style:italic" },
-  { field: "underline", label: "下線", glyph: "U", css: "text-decoration:underline" },
-  { field: "strikeThrough", label: "取り消し線", glyph: "S", css: "text-decoration:line-through" },
+const charsetList = (): [number, string][] => charsetLabels.map(([n, ja, en]) => [n, t(ja, en)]);
+const styleToggleLabels: { field: string; label: [string, string]; glyph: string; css: string }[] = [
+  { field: "bold", label: ["太字", "Bold"], glyph: "B", css: "font-weight:700" },
+  { field: "italic", label: ["斜体", "Italic"], glyph: "I", css: "font-style:italic" },
+  { field: "underline", label: ["下線", "Underline"], glyph: "U", css: "text-decoration:underline" },
+  { field: "strikeThrough", label: ["取り消し線", "Strikethrough"], glyph: "S", css: "text-decoration:line-through" },
 ];
+const styleToggleList = () => styleToggleLabels.map((toggle) => ({ ...toggle, label: t(...toggle.label) }));
 const known = new Set([
   "name",
   "size",
   "charset",
   "pitchAndFamily",
-  ...styleToggles.map((t) => t.field),
+  ...styleToggleLabels.map((toggle) => toggle.field),
 ]);
 
 interface Props {
@@ -86,6 +92,9 @@ interface Props {
 }
 export function FontEditor({ descriptor, value, disabled, unset, sample, onChange }: Props) {
   const id = useId();
+  const families = fontFamilies(contentLanguage());
+  const charsets = charsetList();
+  const styleToggles = styleToggleList();
   const children = descriptor.children ?? [];
   const child = (field: string) => children.find((item) => item.field === field);
   const name = typeof value.name === "string" ? value.name : "";
@@ -102,7 +111,7 @@ export function FontEditor({ descriptor, value, disabled, unset, sample, onChang
   const needle = filter.trim().toLowerCase();
   const listed = families.flatMap((family) => family.names);
   const groups = [
-    ...(name && !listed.includes(name) ? [{ group: "現在", names: [name] }] : []),
+    ...(name && !listed.includes(name) ? [{ group: t("現在", "Current"), names: [name] }] : []),
     ...families,
   ]
     .map((family) => ({
@@ -130,7 +139,7 @@ export function FontEditor({ descriptor, value, disabled, unset, sample, onChang
               id={`${id}-name`}
               class="font-family-input"
               type="text"
-              aria-label="フォント名"
+              aria-label={t("フォント名", "Font name")}
               placeholder={value.name === null ? "null" : unset}
               disabled={disabled}
               spellcheck={false}
@@ -141,7 +150,7 @@ export function FontEditor({ descriptor, value, disabled, unset, sample, onChang
               }}
               onFocus={(event) => event.currentTarget.select()}
             />
-            <div ref={list} class="font-family-list" role="listbox" aria-label="フォント名">
+            <div ref={list} class="font-family-list" role="listbox" aria-label={t("フォント名", "Font name")}>
               {groups.map((family) => (
                 <div role="group" aria-label={family.group}>
                   <div class="font-family-group">{family.group}</div>
@@ -164,7 +173,9 @@ export function FontEditor({ descriptor, value, disabled, unset, sample, onChang
                 </div>
               ))}
               {groups.length === 0 && (
-                <p class="notice font-family-empty">一覧にないフォント名をそのまま使います。</p>
+                <p class="notice font-family-empty">
+                  {t("一覧にないフォント名をそのまま使います。", "A font name not in the list is used as it is.")}
+                </p>
               )}
             </div>
           </div>
@@ -173,7 +184,7 @@ export function FontEditor({ descriptor, value, disabled, unset, sample, onChang
           {sizeDescriptor && (
             <div class="font-section">
               <label class="font-section-title" for={`${id}-size`}>
-                サイズ
+                {t("サイズ", "Size")}
               </label>
               <SizeCombo
                 id={`${id}-size`}
@@ -190,8 +201,8 @@ export function FontEditor({ descriptor, value, disabled, unset, sample, onChang
           )}
           {styleToggles.some((toggle) => child(toggle.field)) && (
             <div class="font-section">
-              <span class="font-section-title">スタイル</span>
-              <div class="font-style-toggles" role="group" aria-label="スタイル">
+              <span class="font-section-title">{t("スタイル", "Style")}</span>
+              <div class="font-style-toggles" role="group" aria-label={t("スタイル", "Style")}>
                 {styleToggles
                   .filter((toggle) => child(toggle.field))
                   .map((toggle) => (
@@ -219,7 +230,7 @@ export function FontEditor({ descriptor, value, disabled, unset, sample, onChang
           contentEditable={!disabled}
           spellcheck={false}
           data-handles-enter
-          aria-label="サンプル（編集できます）"
+          aria-label={t("サンプル（編集できます）", "Sample (editable)")}
         >
           {sample}
         </div>
@@ -231,11 +242,11 @@ export function FontEditor({ descriptor, value, disabled, unset, sample, onChang
       </div>
       {(charsetDescriptor || pitchDescriptor || extra.length > 0) && (
         <details class="font-advanced">
-          <summary>詳細設定</summary>
+          <summary>{t("詳細設定", "Advanced")}</summary>
           <div class="property-editor-fields">
             {charsetDescriptor && (
               <label class="property-editor-field" for={`${id}-charset`}>
-                <span>文字セット</span>
+                <span>{t("文字セット", "Script")}</span>
                 <select
                   id={`${id}-charset`}
                   disabled={disabled}
@@ -260,7 +271,7 @@ export function FontEditor({ descriptor, value, disabled, unset, sample, onChang
             )}
             {pitchDescriptor && (
               <label class="property-editor-field" for={`${id}-pitch`}>
-                <span>ピッチとファミリ</span>
+                <span>{t("ピッチとファミリ", "Pitch and family")}</span>
                 <input
                   id={`${id}-pitch`}
                   type="text"
@@ -297,8 +308,10 @@ export function FontEditor({ descriptor, value, disabled, unset, sample, onChang
             ))}
           </div>
           <p class="notice font-advanced-note">
-            文字セットは VBE のフォント ダイアログの「文字セット」と同じ Font.Charset
-            です。通常はフォントに合わせて自動で決まるため、変更する必要はありません。
+            {t(
+              "文字セットは VBE のフォント ダイアログの「文字セット」と同じ Font.Charset です。通常はフォントに合わせて自動で決まるため、変更する必要はありません。",
+              "Script is Font.Charset, the same as Script in the VBE's font dialog. It normally follows the font, so there is no need to change it.",
+            )}
           </p>
         </details>
       )}
@@ -385,7 +398,7 @@ function SizeCombo(props: {
           type="button"
           class="font-size-toggle"
           tabIndex={-1}
-          aria-label="サイズの一覧"
+          aria-label={t("サイズの一覧", "Sizes")}
           aria-expanded={open}
           aria-controls={listId}
           disabled={props.disabled}
@@ -405,7 +418,7 @@ function SizeCombo(props: {
           id={listId}
           class="font-size-list"
           role="listbox"
-          aria-label="サイズ"
+          aria-label={t("サイズ", "Size")}
           onMouseDown={(event) => event.preventDefault()}
         >
           {sizes.map((size, index) => (

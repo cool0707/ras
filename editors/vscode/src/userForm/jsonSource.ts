@@ -5,6 +5,8 @@
 // Part of the UserForm Designer ported from xlflow
 // (https://github.com/harumiWeb/xlflow, MIT License, Copyright (c) 2026 harumiWeb).
 
+import { t } from "./i18n";
+
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
 export interface JsonNode {
@@ -49,14 +51,14 @@ export function parseJson(text: string): { value: JsonValue; node: JsonNode } {
 			for (;;) {
 				space();
 				const keyStart = pos;
-				if (text[pos] !== '"') fail("オブジェクトのキーが必要です");
+				if (text[pos] !== '"') fail(t("オブジェクトのキーが必要です", "expected an object key"));
 				const key = string();
 				if (members.has(key)) {
 					pos = keyStart;
-					fail(`キー "${key}" が重複しています`);
+					fail(t(`キー "${key}" が重複しています`, `duplicate key "${key}"`));
 				}
 				space();
-				if (text[pos] !== ":") fail("':' が必要です");
+				if (text[pos] !== ":") fail(t("':' が必要です", "expected ':'"));
 				pos++;
 				const member = value();
 				member.node.keyStart = keyStart;
@@ -71,7 +73,7 @@ export function parseJson(text: string): { value: JsonValue; node: JsonNode } {
 					pos++;
 					return { value: result, node: { start, end: pos, members } };
 				}
-				fail("',' または '}' が必要です");
+				fail(t("',' または '}' が必要です", "expected ',' or '}'"));
 			}
 		}
 		if (ch === "[") {
@@ -96,12 +98,12 @@ export function parseJson(text: string): { value: JsonValue; node: JsonNode } {
 					pos++;
 					return { value: result, node: { start, end: pos, elements } };
 				}
-				fail("',' または ']' が必要です");
+				fail(t("',' または ']' が必要です", "expected ',' or ']'"));
 			}
 		}
 		if (ch === '"') return { value: string(), node: { start, end: pos } };
 		const literal = /^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(text.slice(pos, pos + 64));
-		if (!literal) return fail("値が必要です");
+		if (!literal) return fail(t("値が必要です", "expected a value"));
 		pos += literal[0].length;
 		const word = literal[0];
 		const parsed: JsonValue = word === "true" ? true : word === "false" ? false : word === "null" ? null : Number(word);
@@ -112,21 +114,21 @@ export function parseJson(text: string): { value: JsonValue; node: JsonNode } {
 		pos++;
 		while (pos < text.length && text[pos] !== '"') {
 			if (text[pos] === "\\") pos++;
-			else if (text.charCodeAt(pos) < 0x20) fail("文字列に制御文字があります");
+			else if (text.charCodeAt(pos) < 0x20) fail(t("文字列に制御文字があります", "control character in a string"));
 			pos++;
 		}
-		if (pos >= text.length) fail("文字列が閉じていません");
+		if (pos >= text.length) fail(t("文字列が閉じていません", "unterminated string"));
 		pos++;
 		try {
 			return JSON.parse(text.slice(start, pos)) as string;
 		} catch {
 			pos = start;
-			return fail("文字列のエスケープが正しくありません");
+			return fail(t("文字列のエスケープが正しくありません", "invalid escape in a string"));
 		}
 	};
 	const result = value();
 	space();
-	if (pos < text.length) fail("余分な文字があります");
+	if (pos < text.length) fail(t("余分な文字があります", "unexpected characters"));
 	return result;
 }
 

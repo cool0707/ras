@@ -5,6 +5,9 @@
 // as stray lines along the edge. The Designer raises such a height (see engine.ts)
 // and validation warns about one written by hand.
 
+import type { Language } from "./i18n";
+import { msFormsDefaultFont } from "./toolbox";
+
 /** Line height (ascent + descent) per point of size, for fonts common in Excel forms. */
 const lineFactors: [RegExp, number][] = [
 	[/^(ms|ｍｓ)\s*(ui\s*)?(p\s*)?(gothic|ゴシック|mincho|明朝)/i, 1.0],
@@ -19,8 +22,6 @@ const lineFactors: [RegExp, number][] = [
 	[/^verdana/i, 1.22],
 ];
 
-/** The font the run time and Excel's Japanese forms use when none is written. */
-const defaultFont = { name: "MS UI Gothic", size: 9 };
 
 /** The sunken edge (2px each side) and the field's inner margin (1px each side), in points. */
 const chrome = 4.5;
@@ -30,9 +31,13 @@ const isEditField = (type: string) => ["textbox", "combobox", "filepicker"].incl
 /** Points rounded up to whole pixels at 96 DPI (0.75 pt), as Excel stores them. */
 const toPixels = (points: number) => Math.ceil(points / 0.75 - 1e-9) * 0.75;
 
-/** The least height of a single-line TextBox / ComboBox with `font`, or undefined for other controls. */
-export function minimumEditHeight(type: string, font: unknown, multiLine = false): number | undefined {
+/**
+ * The least height of a single-line TextBox / ComboBox with `font`, or undefined for other
+ * controls. A font that is not written is MSForms' default for the content language.
+ */
+export function minimumEditHeight(type: string, font: unknown, multiLine = false, language: Language = "ja"): number | undefined {
 	if (!isEditField(type) || multiLine) return undefined;
+	const defaultFont = msFormsDefaultFont(language);
 	const f = typeof font === "object" && font !== null ? (font as { name?: unknown; size?: unknown }) : {};
 	const name = typeof f.name === "string" && f.name.trim() ? f.name.trim() : defaultFont.name;
 	const size = typeof f.size === "number" && f.size > 0 ? f.size : defaultFont.size;

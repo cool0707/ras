@@ -5,6 +5,9 @@ import "./formRunner.css";
 import { contentInsets, cursorOf, oleToCss, px } from "../../src/formRunner/protocol";
 import { columnLayout, textColumnIndex } from "../../src/userForm/listItems";
 import { backgroundPicture, picturePositionLayout } from "../../src/userForm/pictureLayout";
+import { setDisplayLanguage, t } from "../../src/userForm/i18n";
+import type { Language } from "../../src/userForm/i18n";
+import { msFormsDefaultFont } from "../../src/userForm/toolbox";
 import type { ControlSnapshot, ControlState, FontState, FormState, PanelMessage, UserAction } from "../../src/formRunner/protocol";
 
 declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
@@ -21,6 +24,21 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, p
 	return node;
 }
 
+// ------------------------------------------------------------------ languages
+
+// The display language (the panel's own text) and the content language (the project's code
+// page: the font of a control without one) start as the page's `<html lang>`; the host's
+// `language` message sets them.
+let contentLanguage: Language = setDisplayLanguage(document.documentElement.lang);
+
+function applyLanguages(display: string, content: Language): void {
+	document.documentElement.lang = setDisplayLanguage(display);
+	contentLanguage = content;
+	document.documentElement.dataset.contentLang = content;
+	closeButton.title = t("閉じる", "Close");
+	note.textContent = t("デバッグ実行中のフォームです（RAS）。操作はフォームのコードで処理されます。", "A form of a debug run (RAS). What you do is handled by the form's code.");
+}
+
 // ------------------------------------------------------------------ the window
 
 const app = document.getElementById("app") as HTMLElement;
@@ -29,7 +47,6 @@ const titleBar = el("div", "form-title", frame);
 const titleText = el("span", "form-caption", titleBar);
 const closeButton = el("button", "form-close", titleBar);
 closeButton.type = "button";
-closeButton.title = "閉じる";
 closeButton.textContent = "✕";
 closeButton.addEventListener("click", () => send({ t: "close" }));
 const client = el("div", "form-client", frame);
@@ -92,7 +109,7 @@ for (const edge of ["e", "s", "se"] as const) {
 }
 const banners = el("div", "banners", app);
 const note = el("div", "note", app);
-note.textContent = "デバッグ実行中のフォームです（RAS）。操作はフォームのコードで処理されます。";
+applyLanguages(document.documentElement.lang, contentLanguage);
 
 function showBanner(text: string, kind: "error" | "info"): void {
 	const banner = el("div", `banner ${kind}`, banners);
@@ -100,7 +117,7 @@ function showBanner(text: string, kind: "error" | "info"): void {
 	const dismiss = el("button", "banner-close", banner);
 	dismiss.type = "button";
 	dismiss.textContent = "✕";
-	dismiss.title = "閉じる";
+	dismiss.title = t("閉じる", "Close");
 	dismiss.addEventListener("click", () => banner.remove());
 	while (banners.children.length > 3) banners.firstElementChild?.remove();
 	if (kind === "info") setTimeout(() => banner.remove(), 2500);
@@ -148,8 +165,10 @@ const num = (v: unknown, fallback = 0) => (typeof v === "number" && Number.isFin
 
 function fontCss(node: HTMLElement, font: FontState | undefined): void {
 	if (!font) return;
-	node.style.fontFamily = `${JSON.stringify(font.Name ?? "MS UI Gothic")}, "Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif`;
-	node.style.fontSize = `${num(font.Size, 9)}pt`;
+	const fallback = msFormsDefaultFont(contentLanguage);
+	const stack = contentLanguage === "ja" ? `"Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif` : `"Segoe UI", "Yu Gothic UI", "Meiryo UI", sans-serif`;
+	node.style.fontFamily = `${JSON.stringify(font.Name ?? fallback.name)}, ${stack}`;
+	node.style.fontSize = `${num(font.Size, fallback.size)}pt`;
 	node.style.fontWeight = font.Bold ? "bold" : "normal";
 	node.style.fontStyle = font.Italic ? "italic" : "normal";
 	node.style.textDecoration = [font.Underline ? "underline" : "", font.Strikethrough ? "line-through" : ""].filter(Boolean).join(" ") || "none";
@@ -719,6 +738,10 @@ document.addEventListener("keydown", (e) => {
 window.addEventListener("message", (event: MessageEvent<PanelMessage>) => {
 	const message = event.data;
 	switch (message.type) {
+		case "language":
+			applyLanguages(message.language, message.contentLanguage);
+			if (state) render(state, undefined);
+			break;
 		case "state":
 			render(message.state, message.focus);
 			break;
@@ -726,10 +749,10 @@ window.addEventListener("message", (event: MessageEvent<PanelMessage>) => {
 			showBanner(message.message, "error");
 			break;
 		case "blocked":
-			showBanner("モーダル フォームが表示されている間は、ほかのフォームは操作できません。", "info");
+			showBanner(t("モーダル フォームが表示されている間は、ほかのフォームは操作できません。", "Other forms cannot be used while a modal form is shown."), "info");
 			break;
 		case "ended":
-			showBanner("プログラムは終了しました。", "info");
+			showBanner(t("プログラムは終了しました。", "The program has ended."), "info");
 			break;
 	}
 });
