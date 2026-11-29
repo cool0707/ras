@@ -385,7 +385,7 @@ async function pickEntry(entries: string[], forms: string[]): Promise<string | u
  * §14.10.8): the `ras_book` addon, the runtime, and the environment of a debug run without COM.
  */
 export function standInRun(context: vscode.ExtensionContext): { runtime: string; env: NodeJS.ProcessEnv; book: string | undefined } {
-	const book = bookAddon(context, { type: DEBUG_TYPE, request: "launch", name: "" });
+	const book = bookAddon(context);
 	// RAS_LANG: the run time reports errors in the display language.
 	const env: NodeJS.ProcessEnv = { ...rasEnv(), ELECTRON_RUN_AS_NODE: "1" };
 	for (const key of ["NODE_OPTIONS", "VSCODE_INSPECTOR_OPTIONS", "RAS_COM_ADDON", "RAS_BOOK_ADDON", "RAS_ANSWERS", "RAS_RUN_REPORT", "RAS_MOCK_HOST", "RAS_ENTRY"]) {
@@ -418,7 +418,7 @@ function comAddon(context: vscode.ExtensionContext, config: RasDebugConfiguratio
  * The `ras_book` addon (the stand-in for Excel, spec §14.10.8): the setting, the one shipped
  * with the extension for this platform, or the one next to `ras`.
  */
-function bookAddon(context: vscode.ExtensionContext, config: RasDebugConfiguration): string | undefined {
+export function bookAddon(context: vscode.ExtensionContext, config: Pick<RasDebugConfiguration, "bookAddon"> = {}): string | undefined {
 	const explicit = config.bookAddon || setting("debug.bookAddon");
 	if (explicit) {
 		return path.resolve(explicit);

@@ -1,0 +1,156 @@
+// What `ras test --list --reporter json` and `ras test --reporter json` print (spec §14.12), read
+// for the Test Explorer (`testing.ts`). Kept free of `vscode` so that it can be tested on its own.
+
+/** A `describe` or a `test` of `ras test --list --reporter json`. */
+export interface ListedNode {
+	type: "describe" | "test";
+	name: string;
+	line: number;
+	column: number;
+	mode?: "skip" | "only" | "todo";
+	/** `test.each` whose cases are decided at run time. */
+	each?: boolean;
+	children?: ListedNode[];
+}
+
+/** A test file of `ras test --list --reporter json`. */
+export interface ListedFile {
+	/** Relative to the project root, with `/`. */
+	file: string;
+	tests: ListedNode[];
+}
+
+/** Where a failure happened (`file` relative to the project root, unless it lies outside of it). */
+export interface FailureLocation {
+	file: string;
+	line: number;
+	column?: number;
+}
+
+/** The `failure` of a test result. */
+export interface Failure {
+	kind?: "expect" | "error" | "timeout" | "hook";
+	matcher?: string;
+	message?: string;
+	expected?: string | null;
+	actual?: string | null;
+	code?: number;
+	description?: string;
+	hook?: string;
+	location?: FailureLocation | null;
+}
+
+/** One line of `ras test --reporter json`. */
+export type TestEvent =
+	| { type: "file"; file: string }
+	| {
+			type: "test";
+			file: string;
+			name: string[];
+			line: number;
+			status: "passed" | "failed" | "skipped" | "todo";
+			durationMs?: number;
+			failure?: Failure;
+			printed?: string[];
+			warnings?: string[];
+			workbook?: string | string[];
+	  }
+	| { type: "error"; file: string; message: string }
+	| { type: "summary"; tests: number; passed: number; failed: number; skipped: number; todo: number; durationMs: number };
+
+/** The files of `ras test --list --reporter json`; undefined when the text is not that. */
+export function parseList(text: string): ListedFile[] | undefined {
+	try {
+		const value = JSON.parse(text) as { files?: unknown };
+		if (typeof value !== "object" || value === null || !Array.isArray(value.files)) {
+			return undefined;
+		}
+		return value.files.filter((f): f is ListedFile => typeof f === "object" && f !== null && typeof f.file === "string" && Array.isArray(f.tests));
+	} catch {
+		return undefined;
+	}
+}
+
+/** One line of `ras test --reporter json`; undefined for anything else. */
+export function parseEvent(line: string): TestEvent | undefined {
+	const text = line.trim();
+	if (!text.startsWith("{")) {
+		return undefined;
+	}
+	try {
+		const value = JSON.parse(text) as { type?: unknown };
+		return typeof value === "object" && value !== null && typeof value.type === "string" ? (value as TestEvent) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Splits a stream into lines: feed it the chunks, it calls `onLine` with each complete line. */
+export class LineSplitter {
+	private pending = "";
+
+	constructor(private readonly onLine: (line: string) => void) {}
+
+	push(chunk: string): void {
+		this.pending += chunk;
+		let at: number;
+		while ((at = this.pending.indexOf("\n")) >= 0) {
+			const line = this.pending.slice(0, at).replace(/\r$/, "");
+			this.pending = this.pending.slice(at + 1);
+			this.onLine(line);
+		}
+	}
+
+	end(): void {
+		if (this.pending !== "") {
+			const line = this.pending;
+			this.pending = "";
+			this.onLine(line);
+		}
+	}
+}
+
+/**
+ * The lines of a failure as `ras test` prints them, the location excepted (the Test Explorer
+ * shows it as a link). `ja` picks the language of the words added here.
+ */
+export function failureLines(failure: Failure, ja: boolean): string[] {
+	const L = (j: string, e: string) => (ja ? j : e);
+	let head: string;
+	switch (failure.kind) {
+		case "expect":
+			head = `${failure.matcher ?? "expect"}: ${failure.message ?? ""}`;
+			break;
+		case "timeout":
+			head = failure.description ?? L("タイムアウトしました", "timed out");
+			break;
+		case "hook": {
+			const what =
+				failure.code !== undefined && failure.description !== undefined
+					? L(`実行時エラー ${failure.code}: ${failure.description}`, `run-time error ${failure.code}: ${failure.description}`)
+					: (failure.message ?? "");
+			const hook = failure.hook ?? L("フック", "hook");
+			head = L(`${hook} が失敗しました: ${what}`, `${hook} failed: ${what}`);
+			break;
+		}
+		default:
+			head =
+				failure.code !== undefined && failure.code !== null
+					? L(`実行時エラー ${failure.code}: ${failure.description ?? ""}`, `Run-time error ${failure.code}: ${failure.description ?? ""}`)
+					: (failure.description ?? "");
+	}
+	return head.split(/\r?\n/);
+}
+
+/** The value `-t` takes to select the test or the `describe` of `names` (`ras test` joins them with ` > `). */
+export function nameFilter(names: readonly string[]): string {
+	return names.join(" > ");
+}
+
+/**
+ * Whether the result of `result` belongs to what was asked for with `scope`: the test itself, or
+ * a test inside the `describe` (`-t` matches substrings, so it can select more than was asked for).
+ */
+export function inScope(scope: readonly string[], result: readonly string[]): boolean {
+	return scope.length <= result.length && scope.every((name, i) => result[i] === name);
+}

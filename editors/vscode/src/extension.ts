@@ -8,6 +8,7 @@ import { registerRunTarget } from "./runTarget";
 import { RasServer } from "./server";
 import { registerSheetView } from "./sheetView";
 import { registerSheetCommands } from "./sheetCommands";
+import { registerTesting } from "./testing";
 import { SyncStatusBar } from "./statusBar";
 import { registerUserFormCommands } from "./userForm/commands";
 import { UserFormDesignerProvider } from "./userForm/provider";
@@ -15,6 +16,7 @@ import { UserFormDesignerProvider } from "./userForm/provider";
 // The extension is deliberately thin (spec §7.4): it contributes the grammar,
 // starts `ras lsp --stdio`, forwards four commands to it and mirrors the sync
 // status it reports. All language intelligence lives in the server.
+// The tests (spec §14.12) are listed and run in the Test Explorer through `ras test`.
 // Debugging (spec §14.10) builds with `ras build --target js` and hands the
 // resulting Node process to VS Code's built-in JavaScript debugger.
 
@@ -25,10 +27,12 @@ export function activate(context: vscode.ExtensionContext): void {
 	const statusBar = new SyncStatusBar();
 	const vbaView = new GeneratedVbaView();
 	const runTarget = registerRunTarget(() => rasServer.refreshCodeLenses());
+	const testing = registerTesting(context);
 	server = rasServer;
 	onServerWanted = () => {
 		statusBar.setServerWanted(true);
 		runTarget.show();
+		testing.discover();
 	};
 
 	// rasServer is not a subscription: VS Code disposes subscriptions without
@@ -37,6 +41,7 @@ export function activate(context: vscode.ExtensionContext): void {
 	context.subscriptions.push(
 		statusBar,
 		runTarget.disposable,
+		testing.disposable,
 		vbaView,
 		rasServer.onDidChangeState((state) => statusBar.setServerState(state)),
 		rasServer.onDidReceiveSyncStatus((params) => statusBar.setSyncStatus(params)),

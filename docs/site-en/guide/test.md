@@ -53,6 +53,10 @@ ras test --ci                     # make test.only and dialogs that were not rep
 - Write the names of `describe` / `test` as string literals.
 - The exit code is 0 if all tests pass, 1 if any fail, and 2 if the tests could not be run, for example because of compile errors. `ras check` also checks the test files.
 
+## Running in VS Code
+
+In the VS Code extension, the tests are shown in the **Test Explorer**, and ▷ runs all the tests, a file, a `describe` or a single test (▷ is also shown in the gutter next to each `describe` / `test` of a test file). It runs `ras test --reporter json` and shows the result of each test. A failed test shows its message on the line of the `expect`, and the difference between the expected and the actual value can be opened.
+
 ## Generating tests
 
 In VS Code and the playground, "Generate test" above an `export`ed function in `src/` adds, to `test/<module>.test.ras`, a skeleton test that calls that function and checks its return value. The arguments and expected value are placeholders that fit the types, so rewrite them to the values you want to check.

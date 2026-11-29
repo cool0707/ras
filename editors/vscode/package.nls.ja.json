@@ -1,5 +1,5 @@
 {
-  "description": "RAS（TypeScript ライクな構文から VBA へトランスパイルする Better VBA 言語）の言語サポート。シンタックスハイライト、ras 言語サーバー（ras lsp）への接続、ブレークポイントを使ったデバッグ実行、ユーザーフォーム デザイナーを提供します。",
+  "description": "RAS（TypeScript ライクな構文から VBA へトランスパイルする Better VBA 言語）の言語サポート。シンタックスハイライト、ras 言語サーバー（ras lsp）への接続、ブレークポイントを使ったデバッグ実行、テスト エクスプローラーでのテストの実行、ユーザーフォーム デザイナーを提供します。",
   "capabilities.untrustedWorkspaces.description": "信頼されていないワークスペースではシンタックスハイライトのみ有効です。言語サーバー（ras lsp）とデバッグ実行はワークスペースを信頼するまで使えません。",
   "semanticTokenModifiers.byref.description": "参照渡し（byref）の引数",
   "semanticTokenModifiers.extension.description": "拡張メソッド",
