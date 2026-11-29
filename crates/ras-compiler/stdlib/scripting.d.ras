@@ -343,7 +343,7 @@ declare namespace Scripting {
 
         /**
          * サブフォルダーを作成する。
-         * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/add-method-folders
+         * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/folders-collection
          */
         Add(name: string): Folder;
     }
@@ -458,7 +458,7 @@ declare namespace Scripting {
 
         /**
          * 組を削除する。キーが無いとエラー 32811。
-         * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/remove-method-dictionary
+         * @see https://learn.microsoft.com/office/vba/language/reference/user-interface-help/remove-method-dictionary-object
          */
         Remove(key: any): void;
 

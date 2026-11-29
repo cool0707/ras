@@ -1,6 +1,6 @@
 # 今後実装する機能（優先度順）
 
-Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロを開発するのに足りないものを、AI エージェントと人間の両方の観点から優先度順に並べる。仕様の節番号は [RAS_Language_Specification.md](RAS_Language_Specification.md) のもの。実装済みのものは README の「実装状況」を参照。
+Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロを開発するのに足りないものを、AI エージェントと人間の両方の観点から優先度順に並べる。仕様の節番号は [RAS_Language_Specification.md](RAS_Language_Specification.md) のもの。実装済みのものは [実装状況](site/guide/status.md) を参照。
 
 | 優先度 | 意味 |
 |---|---|
@@ -27,11 +27,11 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 12 | P2 | API・型定義を CLI で引く（`ras doc`） | AI | 未着手 |
 | 13 | P2 | ロケール・数値精度の違いの警告 | 人間 | 未着手 |
 | 14 | P3 | 入力用ブックの生成（`ras book new --from`） | AI・人間 | 未着手 |
-| 15 | P3 | 残っている仕様の実装 | 人間 | 一部（README の「実装状況」） |
+| 15 | P3 | 残っている仕様の実装 | 人間 | 一部（[実装状況](site/guide/status.md)） |
 
 ## P0
 
-P0 の 3 つは実装済み。使い方は README の「Excel なしで動かす・確かめる（CLI）」、残っているものは下の各項目と README の「実装状況」を参照。
+P0 の 3 つは実装済み。使い方は [Excel なしで動かす](site/guide/run.md)・[テスト](site/guide/test.md)・[ブックを見る・比べる](site/guide/book.md)、残っているものは下の各項目と [実装状況](site/guide/status.md) を参照。
 
 ### 1. テスト（`ras test`）
 
@@ -76,7 +76,7 @@ ras book diff before.xlsm build/debug/workbooks/Book.xlsm # セルの差分
 
 ## P1
 
-P1 の 5 つは実装済み。残っているものは各項目の「残り」と README の「実装状況」を参照。
+P1 の 5 つは実装済み。残っているものは各項目の「残り」と [実装状況](site/guide/status.md) を参照。
 
 ### 4. 機械可読の診断とエラーの説明
 
@@ -173,10 +173,9 @@ Mac・Linux で作ったものを本物の Excel で確かめる手段。現状�
 
 ### 11. 互換レイヤーと Excel の互換性の突き合わせ
 
-README の「検証状況」のとおり、互換レイヤーの計算結果・イベントの順序・コピーが解除される操作・保存したブックの書式とフィルターは、Excel の実機と突き合わせていない。
+互換レイヤーの計算結果・イベントの順序・コピーが解除される操作・保存したブックの書式とフィルターは、`tools/standin-check` で Excel 2021 の実機と突き合わせ済み（同じシナリオを互換レイヤー・COM 経由のデバッグ実行・Excel の中の VBA で実行して、出力と実行後のブックを比べる）。合わせたものと残っている違いは [検証状況](site/guide/status.md#検証状況) にある。
 
-* 同じ RAS のプログラムを互換レイヤーと Excel（`--excel`）で実行し、結果のブックを 3 の `diff` で比べるテストの仕組みを `tools/excel-check` に加える。
-* メンバーごとの対応状況（対応・一部・未対応、既知の違い）の一覧を生成して公開する。5 の情報と同じものから作る。
+* 残り: メンバーごとの対応状況（対応・一部・未対応、既知の違い）の一覧を生成して公開する。5 の情報と同じものから作る。
 
 ### 12. API・型定義を CLI で引く（`ras doc`）
 
@@ -202,7 +201,7 @@ ras book new test/fixtures/sales.xlsx --sheet Sheet1=data/sales.csv --sheet Shee
 
 ### 15. 残っている仕様の実装
 
-README の「実装状況」で未実装・一部としているもののうち、Excel の無い環境での開発に関わるもの。
+[実装状況](site/guide/status.md) で未実装・一部としているもののうち、Excel の無い環境での開発に関わるもの。
 
 * `ras typegen` と `vba:` インポート（§15.3、§14.7）: 参照設定のライブラリ（ADODB など）の型。タイプ ライブラリは Windows でしか読めないため、生成した `.d.ras` をリポジトリに置いて共有する運用にする。
 * `vba/` の非管理モジュールのブックへの書き戻し（§14.9）。

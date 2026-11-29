@@ -5,43 +5,40 @@
       "pages": ["index", "guide/first-steps", "guide/playground", "guide/cheatsheet"]
     },
     {
-      "title": "ガイド",
-      "pages": [
-        "guide/project",
-        "guide/sheets",
-        "guide/forms",
-        "guide/run",
-        "guide/test",
-        "guide/book",
-        "guide/debug",
-        "guide/sync",
-        "guide/commands",
-        "guide/ai",
-        "guide/spec"
-      ]
+      "title": "言語とプロジェクト",
+      "pages": ["guide/project", "guide/spec"]
+    },
+    {
+      "title": "Excel との連携",
+      "pages": ["guide/sync", "guide/sheets"]
+    },
+    {
+      "title": "ユーザーフォーム",
+      "pages": ["guide/forms", "api/dialog", "api/validation", "api/form-controls"]
+    },
+    {
+      "title": "実行・テスト・デバッグ",
+      "pages": ["guide/run", "guide/test", "guide/debug"]
+    },
+    {
+      "title": "ブックのツール",
+      "pages": ["guide/book", "guide/book-edit"]
+    },
+    {
+      "title": "VS Code と CLI",
+      "pages": ["guide/vscode", "guide/commands", "guide/ai"]
     },
     {
       "title": "同梱のライブラリ",
-      "pages": [
-        "api/text",
-        "api/array",
-        "api/range",
-        "api/path",
-        "api/fs",
-        "api/csv",
-        "api/json",
-        "api/xml",
-        "api/dialog",
-        "api/validation",
-        "api/form-controls",
-        "api/win32",
-        "api/errors",
-        "api/test"
-      ]
+      "pages": ["api/text", "api/array", "api/range", "api/path", "api/fs", "api/csv", "api/json", "api/xml", "api/win32", "api/errors", "api/test"]
     },
     {
       "title": "型定義（Excel・VBA）",
       "pages": ["types/excel", "types/vba", "types/office", "types/msforms", "types/scripting"]
+    },
+    {
+      "title": "プロジェクトについて",
+      "pages": ["guide/status"]
     }
   ],
   "aliases": {

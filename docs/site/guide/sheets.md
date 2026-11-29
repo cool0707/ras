@@ -3,7 +3,7 @@ title: シートとブックのコード
 description: objects/ のファイルに書くシート・ThisWorkbook のコードと、イベントの受け取り方（@on・on / addEventListener）、ras sheet。
 ---
 
-`src/` のファイルは標準モジュールに、プロジェクト直下の `objects/` のファイルは、シートと `ThisWorkbook` のモジュール（VBE の「Microsoft Excel Objects」）になります。ファイルがそのモジュール全体になります。
+`src/` のファイルは標準モジュールに、プロジェクト直下の `objects/` のファイルは、シートと `ThisWorkbook` のモジュール（VBE の「Microsoft Excel Objects」）になります。RAS のファイルと VBA のモジュールは一対一に対応し（仕様 §12.1.1）、ファイルがそのモジュール全体になります（仕様 §12.2）。
 
 ```typescript
 // objects/Sheet1.ras（コード名 Sheet1 のシートのモジュール）
@@ -25,7 +25,7 @@ export function clearInput() {
 
 ## 実行時に付けるイベントハンドラ
 
-同じ処理を多くのコントロールに付ける、条件で付け外しするときは、どのファイルからでも `対象.on("イベント", ハンドラ)` で付けます（`addEventListener` も同じ）。戻り値の `off()` で外します（[RAS_Listener](../api/errors.md)）。
+同じ処理を多くのコントロールに付ける、条件で付け外しするときは、どのファイルからでも `対象.on("イベント", ハンドラ)` で付けます（`addEventListener` も同じ）。戻り値の `off()` で外します（[RAS_Listener](../api/errors.md)。仕様 §12.2.3）。シートのファイルでは、シートの上のコントロールに `this.CommandButton1.on("Click", ...)` とも書けます。
 
 ```typescript
 // src/watch.ras
@@ -43,7 +43,7 @@ export function startWatch() {
 
 ## シートの追加・複製・削除・名前の変更
 
-`objects/` のファイルを直接作ったり消したりせず、`ras sheet`（VS Code では「RAS: シートを追加」など）で、ブックのシートとファイルを一緒に変えます。
+`objects/` のファイルを直接作ったり消したりせず、`ras sheet`（VS Code では「RAS: シートを追加」など）で、ブックのシートとファイルを一緒に変えます（仕様 §14.16）。
 
 ```sh
 ras sheet list                                   # シートの一覧（見出しの名前・コード名・ファイル）
@@ -55,4 +55,4 @@ ras sheet remove Sheet3                          # コードや参照がある�
 
 ブックが閉じていればブックのファイルを書き換え、Excel で開いていれば Excel を操作します（Windows のみ）。
 
-同期（`ras sync`、`ras watch`、VS Code）では、ブックの各シートと `ThisWorkbook` について、ファイル `objects/Sheet1.ras` / `objects/ThisWorkbook.ras` が無ければ作成します（`ras.toml` の `[sync]` `sheet-files = false` で止められます）。作成されるファイルは書き方の例のコメントだけで、コードを書くまではブックのモジュールを変えません。
+同期（`ras sync`、`ras watch`、VS Code）では、ブックの各シートと `ThisWorkbook` について、ファイル `objects/Sheet1.ras` / `objects/ThisWorkbook.ras` が無ければ作成します（仕様 §14.7.2。`ras.toml` の `[sync]` `sheet-files = false` で止められます）。作成されるファイルは書き方の例のコメントだけで、コードを書くまではブックのモジュールを変えません。

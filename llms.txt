@@ -8,7 +8,9 @@ RAS のコードを書く・直すときは、まず早見表を読む。エラ�
 
 - [早見表](docs/cheatsheet.md): TypeScript との違い、型、構文、Excel の操作、テスト、コマンド（`ras cheatsheet` でも表示できる。コード例はすべて `ras check` を通る）
 - [AI エージェント向けの手引き](crates/ras/templates/AGENTS.md): 作業の手順（`ras book dump` → `ras check` → `ras run` / `ras test` → `ras book diff`）、書き方の決まり、使えないもの（`ras init` がプロジェクトに `AGENTS.md` として置く）
-- [README](README.md): 使い方、Excel なしで動かす・確かめるコマンド、実装状況
+- [README](README.md): 概要とクイックスタート
+- [コマンド](docs/site/guide/commands.md)・[Excel なしで動かす](docs/site/guide/run.md)・[テスト](docs/site/guide/test.md)・[ブックを見る・比べる](docs/site/guide/book.md)・[ブックを編集する](docs/site/guide/book-edit.md): Excel なしで動かす・確かめるコマンド
+- [実装状況と検証](docs/site/guide/status.md): 実装されているもの・いないもの
 
 ## 仕様書の節（docs/RAS_Language_Specification.md）
 
