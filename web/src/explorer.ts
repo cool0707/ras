@@ -2,7 +2,9 @@
 // Files are opened, created, renamed and deleted from it (in place, in the tree), with the mouse,
 // a context menu or the keyboard (↑↓ ←→ Enter, F2, Delete).
 
-import { rasIcons } from "./icons";
+import { codicon, showMenu, type MenuItem } from "./menu";
+
+export type { MenuItem };
 
 export interface ExplorerHooks {
     /** The project's files (their paths). */
@@ -81,30 +83,12 @@ function parentOf(path: string): string {
     return i < 0 ? "" : path.slice(0, i);
 }
 
-let iconCount = 0;
-
-/** A codicon, or one of the playground's own icons (icons.ts). */
-function codicon(name: string): HTMLElement {
-    const own = rasIcons[name];
-    if (own) {
-        const i = document.createElement("i");
-        i.className = "ras-icon";
-        i.setAttribute("aria-hidden", "true");
-        i.innerHTML = own(`ras-icon-${++iconCount}`);
-        return i;
-    }
-    const i = document.createElement("i");
-    i.className = `codicon codicon-${name}`;
-    i.setAttribute("aria-hidden", "true");
-    return i;
-}
 
 export class Explorer {
     private collapsed = new Set<string>();
     /** The row with the keyboard focus (a file or folder path). */
     private focused = "";
     private editing: Editing | null = null;
-    private menu: HTMLElement | null = null;
     /** While the tree is drawn again (the input it removes is not left for that). */
     private rendering = false;
 
@@ -130,10 +114,6 @@ export class Explorer {
                 { label: "新しいフォーム…", icon: "new-form", run: () => this.newFile("forms") },
             ]);
         });
-        document.addEventListener("pointerdown", (e) => {
-            if (this.menu && !this.menu.contains(e.target as globalThis.Node)) this.closeMenu();
-        });
-        window.addEventListener("blur", () => this.closeMenu());
     }
 
     /** A new file typed in `folder` (the folder of the focused row when not given). */
@@ -479,53 +459,8 @@ export class Explorer {
     }
 
     private showMenu(x: number, y: number, items: MenuItem[]) {
-        this.closeMenu();
-        const menu = el("div", "menu");
-        menu.setAttribute("role", "menu");
-        for (const it of items) {
-            const b = document.createElement("button");
-            b.className = "menu-item";
-            b.setAttribute("role", "menuitem");
-            b.disabled = !!it.disabled;
-            b.append(codicon(it.icon), el("span", "menu-label", it.label));
-            if (it.key) b.append(el("span", "menu-key", it.key));
-            b.onclick = () => {
-                this.closeMenu();
-                it.run();
-            };
-            menu.append(b);
-        }
-        menu.addEventListener("keydown", (e) => {
-            const all = [...menu.querySelectorAll<HTMLButtonElement>(".menu-item:not(:disabled)")];
-            const at = all.indexOf(document.activeElement as HTMLButtonElement);
-            if (e.key === "Escape") {
-                this.closeMenu();
-                this.row(this.focused)?.focus();
-            } else if (e.key === "ArrowDown") all[(at + 1) % all.length]?.focus();
-            else if (e.key === "ArrowUp") all[(at - 1 + all.length) % all.length]?.focus();
-            else return;
-            e.preventDefault();
-        });
-        document.body.append(menu);
-        const r = menu.getBoundingClientRect();
-        menu.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
-        menu.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
-        this.menu = menu;
-        menu.querySelector<HTMLButtonElement>(".menu-item:not(:disabled)")?.focus();
+        showMenu(x, y, items, { escaped: () => this.row(this.focused)?.focus() });
     }
-
-    private closeMenu() {
-        this.menu?.remove();
-        this.menu = null;
-    }
-}
-
-export interface MenuItem {
-    label: string;
-    icon: string;
-    key?: string;
-    disabled?: boolean;
-    run(): void;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {

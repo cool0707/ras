@@ -3,6 +3,7 @@
     --panel: #ffffff;
     --text: #222222;
     --muted: #5f6368;
+    --link: #3c4043;
     --line: #e0e0e0;
     --accent: #e4501a;
     --accent-text: #ffffff;
@@ -23,6 +24,7 @@
         --panel: #1f1f1f;
         --text: #e6e6e6;
         --muted: #a0a0a0;
+        --link: #c8c8c8;
         --line: #363636;
         --accent: #f0743f;
         --accent-text: #1a0c05;
@@ -43,6 +45,7 @@
     --panel: #1f1f1f;
     --text: #e6e6e6;
     --muted: #a0a0a0;
+    --link: #c8c8c8;
     --line: #363636;
     --accent: #f0743f;
     --accent-text: #1a0c05;
@@ -183,7 +186,7 @@ button:disabled {
     gap: 14px;
 }
 .link {
-    color: var(--accent);
+    color: var(--link);
     text-decoration: none;
     font-size: 13px;
     display: inline-flex;
@@ -191,7 +194,25 @@ button:disabled {
     gap: 4px;
     white-space: nowrap;
 }
-/* The .xlsm downloaded: what a session ends with, in the green of Excel. */
+.icon-link .codicon {
+    font-size: 20px;
+}
+.icon-link:hover {
+    color: var(--text);
+}
+/* The .xlsm downloaded: what a session ends with, in the green of Excel; its arrow, the menu of
+   the rest (sharing). */
+.split {
+    display: inline-flex;
+}
+.split > button:first-child {
+    border-radius: 6px 0 0 6px;
+}
+.split > button:last-child {
+    border-radius: 0 6px 6px 0;
+    border-left-color: rgba(255, 255, 255, 0.45);
+    padding: 4px 6px;
+}
 button.download {
     background: #107c41;
     border-color: #107c41;
@@ -199,7 +220,7 @@ button.download {
     font-weight: 600;
 }
 button.download:hover {
-    border-color: var(--text);
+    background: #0c6634;
 }
 .link:hover {
     text-decoration: underline;
@@ -411,6 +432,11 @@ button.download:hover {
 .menu-item .codicon {
     font-size: 16px;
     color: var(--muted);
+}
+.menu-separator {
+    height: 1px;
+    margin: 4px 6px;
+    background: var(--line);
 }
 .menu-label {
     flex: 1;

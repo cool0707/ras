@@ -20,6 +20,7 @@ import { isShapeMacro, macrosOf, moduleName, newMacroName, shapeHandlerText, sha
 import "@vscode/codicons/dist/codicon.css";
 import { codeBehindPath, type DesignerHooks, FormDesigner, openHandler } from "./designer";
 import { Explorer } from "./explorer";
+import { closeMenu, showMenu, type MenuItem } from "./menu";
 import { FormPanels } from "./forms";
 import { type Ask, type Item, rasCompletions } from "./complete";
 import { type Asks, type HoverInfo, rasHints, type SignatureInfo } from "./hover";
@@ -630,6 +631,64 @@ function formatActive() {
         return;
     }
     if (out !== f.text) editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: out } });
+}
+
+/** The project's URL (without the book) copied, for 共有. */
+async function shareProject() {
+    const url = await shareUrl();
+    history.replaceState(null, "", url);
+    try {
+        await navigator.clipboard.writeText(url);
+        toast("このプロジェクトを開く URL をコピーしました（ブックは含みません）");
+    } catch {
+        toast("アドレスバーの URL でこのプロジェクトを開けます（ブックは含みません）");
+    }
+}
+
+const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+
+/** The editor's context menu (in place of the browser's): the clipboard, select all and 整形. */
+function editorMenu(e: MouseEvent) {
+    e.preventDefault();
+    // Right-click outside the selection: the cursor put there first, as VS Code does.
+    const at = editor.posAtCoords({ x: e.clientX, y: e.clientY });
+    const sel = editor.state.selection.main;
+    if (at !== null && (at < sel.from || at > sel.to)) editor.dispatch({ selection: { anchor: at } });
+    const selected = () => editor.state.sliceDoc(editor.state.selection.main.from, editor.state.selection.main.to);
+    const readOnly = editor.state.readOnly;
+    const copy = async (cut: boolean) => {
+        try {
+            await navigator.clipboard.writeText(selected());
+            if (cut) editor.dispatch(editor.state.replaceSelection(""));
+        } catch {
+            toast(`コピーできません（${MOD}${cut ? "X" : "C"} を使ってください）`);
+        }
+        editor.focus();
+    };
+    const items: (MenuItem | "-")[] = [
+        { label: "切り取り", icon: "screen-cut", key: `${MOD}X`, disabled: sel.empty || readOnly, run: () => void copy(true) },
+        { label: "コピー", icon: "copy", key: `${MOD}C`, disabled: sel.empty, run: () => void copy(false) },
+        {
+            label: "貼り付け",
+            icon: "clippy",
+            key: `${MOD}V`,
+            disabled: readOnly,
+            run: async () => {
+                try {
+                    const text = await navigator.clipboard.readText();
+                    editor.dispatch(editor.state.replaceSelection(text));
+                } catch {
+                    toast(`貼り付けられません（${MOD}V を使ってください）`);
+                }
+                editor.focus();
+            },
+        },
+        "-",
+        { label: "すべて選択", icon: "selection", key: `${MOD}A`, run: () => (editor.dispatch({ selection: { anchor: 0, head: editor.state.doc.length } }), editor.focus()) },
+        "-",
+        { label: "ドキュメントの整形", icon: "list-flat", key: "Shift+Alt+F", disabled: !active.endsWith(".ras") || readOnly, run: () => (formatActive(), editor.focus()) },
+    ];
+    showMenu(e.clientX, e.clientY, items, { escaped: () => editor.focus() });
 }
 
 // ---------------------------------------------------------------------------- compiling
@@ -2096,17 +2155,7 @@ async function main() {
     $("run").onclick = () => run("run");
     $("test").onclick = () => run("test");
     $("stop").onclick = stopRun;
-    $("format").onclick = formatActive;
-    $("share").onclick = async () => {
-        const url = await shareUrl();
-        history.replaceState(null, "", url);
-        try {
-            await navigator.clipboard.writeText(url);
-            toast("このプロジェクトを開く URL をコピーしました（ブックは含みません）");
-        } catch {
-            toast("アドレスバーの URL でこのプロジェクトを開けます（ブックは含みません）");
-        }
-    };
+    editor.dom.addEventListener("contextmenu", editorMenu);
     $<HTMLInputElement>("book-file").onchange = (e) => {
         const input = e.target as HTMLInputElement;
         const f = input.files && input.files[0];
@@ -2126,6 +2175,23 @@ async function main() {
         if (m && typeof m === "object") bookMessage(m, frame);
     });
     $("book-download").onclick = () => packWorkbook(lastRun && !showBefore ? lastRun.after : workbook);
+    const more = $("book-download-more");
+    // The arrow pressed again closes its menu (the press not taken as a click outside it).
+    more.addEventListener("pointerdown", (e) => e.stopPropagation());
+    more.onclick = () => {
+        if (more.getAttribute("aria-expanded") === "true") return closeMenu();
+        const r = more.parentElement!.getBoundingClientRect();
+        more.setAttribute("aria-expanded", "true");
+        showMenu(
+            r.left,
+            r.bottom + 4,
+            [
+                { label: ".xlsm でダウンロード", icon: "download-gift", run: () => $("book-download").click() },
+                { label: "共有用の URL をコピー", icon: "link", run: () => void shareProject() },
+            ],
+            { escaped: () => more.focus(), closed: () => more.setAttribute("aria-expanded", "false") },
+        );
+    };
     document.addEventListener("keydown", (e) => {
         // Ctrl+B: the explorer shown or hidden, as the side bar of VS Code.
         if (e.key.toLowerCase() === "b" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
