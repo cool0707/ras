@@ -206,7 +206,7 @@ impl<'a> Parser<'a> {
         if self.eat(kind) {
             true
         } else {
-            self.error(format!("{what} が必要です"));
+            self.error(ras_i18n::trf!("{what} が必要です", "Expected {what}"));
             false
         }
     }
@@ -228,7 +228,7 @@ impl<'a> Parser<'a> {
         if self.at(R_BRACE) || self.at(EOF) || self.newline_before(0) {
             return;
         }
-        self.error("`;` が必要です");
+        self.error(ras_i18n::tr!("`;` が必要です", "Expected `;`"));
     }
 
     // ------------------------------------------------------------------
@@ -334,7 +334,10 @@ impl<'a> Parser<'a> {
         self.builder.start_node(SOURCE_FILE.into());
         self.expr();
         while !self.at(EOF) {
-            self.error("式の終わりが必要です");
+            self.error(ras_i18n::tr!(
+                "式の終わりが必要です",
+                "Expected the end of the expression"
+            ));
             self.bump_error();
         }
         self.eat_trivia();
@@ -418,7 +421,10 @@ impl<'a> Parser<'a> {
         if decorators > 0 {
             self.decorators();
         }
-        self.error("`export` / `declare` の後には宣言が必要です");
+        self.error(ras_i18n::tr!(
+            "`export` / `declare` の後には宣言が必要です",
+            "Expected a declaration after `export` / `declare`"
+        ));
         for _ in 0..count {
             self.bump();
         }
@@ -432,7 +438,10 @@ impl<'a> Parser<'a> {
             if self.nth_is_name(0) {
                 self.bump();
             } else {
-                self.error("デコレータ名が必要です");
+                self.error(ras_i18n::tr!(
+                    "デコレータ名が必要です",
+                    "Expected a decorator name"
+                ));
             }
             while self.at(DOT) && self.nth(1) == IDENT {
                 self.bump();
@@ -451,15 +460,16 @@ impl<'a> Parser<'a> {
             self.bump();
             self.finish();
         } else if self.nth(0).is_keyword() {
-            self.error(format!(
+            self.error(ras_i18n::trf!(
                 "`{}` は予約語のため名前に使えません",
+                "`{}` is a reserved word and cannot be used as a name",
                 self.nth_text(0)
             ));
             self.start(NAME);
             self.bump();
             self.finish();
         } else {
-            self.error("識別子が必要です");
+            self.error(ras_i18n::tr!("識別子が必要です", "Expected an identifier"));
         }
     }
 
@@ -470,7 +480,10 @@ impl<'a> Parser<'a> {
             self.bump();
             self.finish();
         } else {
-            self.error("メンバー名が必要です");
+            self.error(ras_i18n::tr!(
+                "メンバー名が必要です",
+                "Expected a member name"
+            ));
         }
     }
 
@@ -483,7 +496,7 @@ impl<'a> Parser<'a> {
             if self.at_word("as") {
                 self.bump();
             } else {
-                self.error("`as` が必要です");
+                self.error(ras_i18n::tr!("`as` が必要です", "Expected `as`"));
             }
             self.name();
             self.finish();
@@ -504,15 +517,18 @@ impl<'a> Parser<'a> {
             }
             self.expect(R_BRACE, "`}`");
         } else if self.at(IDENT) && !self.at_word("from") {
-            self.error("default import には対応していません。`import { 名前 } from \"...\"` を使ってください");
+            self.error(ras_i18n::tr!("default import には対応していません。`import { 名前 } from \"...\"` を使ってください", "Default imports are not supported. Use `import { name } from \"...\"`."));
             self.bump_error();
         }
         if self.at_word("from") {
             self.bump();
         } else if !self.at(STRING_LIT) {
-            self.error("`from` が必要です");
+            self.error(ras_i18n::tr!("`from` が必要です", "Expected `from`"));
         }
-        self.expect(STRING_LIT, "モジュール名の文字列");
+        self.expect(
+            STRING_LIT,
+            ras_i18n::tr!("モジュール名の文字列", "a module name string"),
+        );
         self.semi();
         self.finish();
     }
@@ -606,7 +622,7 @@ impl<'a> Parser<'a> {
                 let before = self.spos;
                 self.param();
                 if self.spos == before {
-                    self.error("引数が必要です");
+                    self.error(ras_i18n::tr!("引数が必要です", "Expected an argument"));
                     if self.at(L_BRACE) {
                         break;
                     }
@@ -722,7 +738,10 @@ impl<'a> Parser<'a> {
         } else if self.nth_is_name(k) {
             FIELD_DECL
         } else {
-            self.error("クラスメンバーが必要です");
+            self.error(ras_i18n::tr!(
+                "クラスメンバーが必要です",
+                "Expected a class member"
+            ));
             self.bump_error();
             return;
         };
@@ -860,7 +879,10 @@ impl<'a> Parser<'a> {
         let readonly = self.at_word("readonly") && self.nth_is_name(1);
         let k = usize::from(readonly);
         if !self.nth_is_name(k) {
-            self.error("メンバーの宣言が必要です");
+            self.error(ras_i18n::tr!(
+                "メンバーの宣言が必要です",
+                "Expected a member declaration"
+            ));
             self.bump_error();
             return;
         }
@@ -949,7 +971,10 @@ impl<'a> Parser<'a> {
                     self.fn_decl();
                 } else if self.eat(SEMI) {
                 } else {
-                    self.error("`declare module` の中には `function` 宣言のみ書けます");
+                    self.error(ras_i18n::tr!(
+                        "`declare module` の中には `function` 宣言のみ書けます",
+                        "Only `function` declarations are allowed inside `declare module`"
+                    ));
                     self.bump_error();
                 }
             }
@@ -1026,12 +1051,12 @@ impl<'a> Parser<'a> {
                     self.name();
                 } else {
                     self.error(
-                        "変数名が必要です（分割代入の入れ子・既定値・`...` には対応していません）",
+                        ras_i18n::tr!("変数名が必要です（分割代入の入れ子・既定値・`...` には対応していません）", "Expected a variable name (nested destructuring, default values and `...` are not supported)"),
                     );
                 }
             } else {
                 self.error(
-                    "変数名が必要です（分割代入の入れ子・既定値・`...` には対応していません）",
+                    ras_i18n::tr!("変数名が必要です（分割代入の入れ子・既定値・`...` には対応していません）", "Expected a variable name (nested destructuring, default values and `...` are not supported)"),
                 );
             }
             self.finish();
@@ -1124,7 +1149,10 @@ impl<'a> Parser<'a> {
                         continue;
                     }
                     if !self.nth_is_name(0) {
-                        self.error("フィールド名が必要です");
+                        self.error(ras_i18n::tr!(
+                            "フィールド名が必要です",
+                            "Expected a field name"
+                        ));
                         break;
                     }
                     self.start(PROP_SIG);
@@ -1138,7 +1166,7 @@ impl<'a> Parser<'a> {
                 self.expect(R_BRACE, "`}`");
                 self.finish();
             }
-            _ => self.error("型が必要です"),
+            _ => self.error(ras_i18n::tr!("型が必要です", "Expected a type")),
         }
     }
 
@@ -1183,7 +1211,10 @@ impl<'a> Parser<'a> {
             }
             FUNCTION_KW | INLINE_KW | NOINLINE_KW => return self.fn_decl(),
             _ if k > 0 => {
-                self.error("デコレータは関数・クラス・ループの前にのみ書けます");
+                self.error(ras_i18n::tr!(
+                    "デコレータは関数・クラス・ループの前にのみ書けます",
+                    "Decorators are only allowed before functions, classes and loops"
+                ));
                 self.start(ERROR);
                 self.decorators();
                 self.finish();
@@ -1291,7 +1322,10 @@ impl<'a> Parser<'a> {
                 self.finish();
             }
             CLASS_KW | INTERFACE_KW | ENUM_KW | IMPORT_KW | EXPORT_KW => {
-                self.error("この宣言はモジュールの最上位にのみ書けます");
+                self.error(ras_i18n::tr!(
+                    "この宣言はモジュールの最上位にのみ書けます",
+                    "This declaration is only allowed at the top level of a module"
+                ));
                 match self.nth(0) {
                     CLASS_KW => self.class_decl(),
                     INTERFACE_KW => self.interface_decl(),
@@ -1358,7 +1392,10 @@ impl<'a> Parser<'a> {
                 self.ty();
             }
             if self.at(IN_KW) {
-                self.error("`for...in` には対応していません。`for...of` を使ってください");
+                self.error(ras_i18n::tr!(
+                    "`for...in` には対応していません。`for...of` を使ってください",
+                    "`for...in` is not supported. Use `for...of`."
+                ));
             }
             self.bump(); // of / in
             self.range_or_expr();
@@ -1412,7 +1449,10 @@ impl<'a> Parser<'a> {
         if self.expect(L_BRACE, "`{`") {
             while !self.at(R_BRACE) && !self.at(EOF) {
                 if !matches!(self.nth(0), CASE_KW | DEFAULT_KW) {
-                    self.error("`case` または `default` が必要です");
+                    self.error(ras_i18n::tr!(
+                        "`case` または `default` が必要です",
+                        "Expected `case` or `default`"
+                    ));
                     self.bump_error();
                     continue;
                 }
@@ -1647,7 +1687,10 @@ impl<'a> Parser<'a> {
                     if self.nth_is_name(0) {
                         self.bump();
                     } else {
-                        self.error("メンバー名が必要です");
+                        self.error(ras_i18n::tr!(
+                            "メンバー名が必要です",
+                            "Expected a member name"
+                        ));
                     }
                     self.finish();
                 }
@@ -1711,7 +1754,10 @@ impl<'a> Parser<'a> {
         while !self.at(R_PAREN) && !self.at(EOF) {
             let before = self.spos;
             if self.at(DOT3) {
-                self.error("スプレッド引数には対応していません");
+                self.error(ras_i18n::tr!(
+                    "スプレッド引数には対応していません",
+                    "Spread arguments are not supported"
+                ));
                 self.bump();
             }
             if self.nth_is_name(0) && self.nth(1) == COLON {
@@ -1776,7 +1822,10 @@ impl<'a> Parser<'a> {
                 self.bump();
                 while !self.at(R_BRACE) && !self.at(EOF) {
                     if !(self.nth_is_name(0) || self.at(STRING_LIT)) {
-                        self.error("プロパティ名が必要です");
+                        self.error(ras_i18n::tr!(
+                            "プロパティ名が必要です",
+                            "Expected a property name"
+                        ));
                         break;
                     }
                     self.start(OBJECT_PROP);
@@ -1799,7 +1848,7 @@ impl<'a> Parser<'a> {
                 if self.at(IDENT) {
                     self.bump();
                 } else {
-                    self.error("クラス名が必要です");
+                    self.error(ras_i18n::tr!("クラス名が必要です", "Expected a class name"));
                 }
                 while self.at(DOT) && self.nth(1) == IDENT {
                     self.bump();
@@ -1815,18 +1864,22 @@ impl<'a> Parser<'a> {
                 self.finish();
             }
             FUNCTION_KW => {
-                self.error(
+                self.error(ras_i18n::tr!(
                     "`function` 式には対応していません。アロー関数 `(x) => ...` を使ってください",
-                );
+                    "`function` expressions are not supported. Use an arrow function `(x) => ...`."
+                ));
                 self.start(ERROR);
                 self.finish();
             }
             ERROR_TOKEN => {
-                self.error("解釈できない文字です");
+                self.error(ras_i18n::tr!(
+                    "解釈できない文字です",
+                    "Unexpected character"
+                ));
                 self.bump_error();
             }
             _ => {
-                self.error("式が必要です");
+                self.error(ras_i18n::tr!("式が必要です", "Expected an expression"));
                 self.start(ERROR);
                 self.finish();
             }
