@@ -33,7 +33,7 @@ Excel / VBA のメンバーとグローバルは、JavaScript の命名規則（
 
 ## ブラウザで試す（プレイグラウンド）
 
-**https://cool0707.github.io/ras/** で、インストールせずに RAS を書いて動かせます。コンパイラーとブックの代役を WebAssembly にしたもので、すべてブラウザの中で動きます（ソースもブックも外へ送りません）。
+**https://cool0707.github.io/ras/** で、インストールせずに RAS を書いて動かせます。コンパイラーとExcel 互換レイヤーを WebAssembly にしたもので、すべてブラウザの中で動きます（ソースもブックも外へ送りません）。
 
 - 書いたそばから VBA に変換して表示し、エラー・警告をエディタに出します（「問題」でコードを選ぶと `ras explain` の説明を表示）。
 - 入力中に候補を補完します（VS Code 拡張と同じコンパイラーの補完。`.` の後のメンバー、スコープ内の名前、ほかのモジュールの `export`（選ぶと `import` を追加）、`(`・`,` の後の名前付き引数の引数名、`fx` の数式の中の Excel の関数。Ctrl+Space でも開きます）。
@@ -188,7 +188,7 @@ function leave(cancel: MSForms.ReturnBoolean) {
 
 ## Excel なしで動かす・確かめる（CLI）
 
-Mac・Linux や Excel の無い Windows、CI、AI エージェントの作業では、`ras` だけで「書く → 動かす → 確かめる」を回せます。どれも Excel を起動せず、`ras.toml` の `workbook` を読み込んだブックの代役（下の「デバッグ」と同じもの）に対して実行し、元のブックは書き換えません。
+Mac・Linux や Excel の無い Windows、CI、AI エージェントの作業では、`ras` だけで「書く → 動かす → 確かめる」を回せます。どれも Excel を起動せず、`ras.toml` の `workbook` を読み込んだExcel 互換レイヤー（下の「デバッグ」と同じもの）に対して実行し、元のブックは書き換えません。
 
 ### 実行（`ras run`）
 
@@ -211,7 +211,7 @@ Sheet1:
 差分 3 件（構造 0、セル 3、名前 0）
 ```
 
-`application.run` で呼ぶ手書き VBA と、代役に無い COM オブジェクトは、プロジェクトの関数・クラスで置き換えられます（`--replace-run Legacy=Mocks.legacy`、`--replace-object ADODB.Connection=Mocks.FakeConnection`）。`--view` を付けると、実行後のブックをグリッドで表示する HTML（下の `ras book view`）も作ります。
+`application.run` で呼ぶ手書き VBA と、互換レイヤーに無い COM オブジェクトは、プロジェクトの関数・クラスで置き換えられます（`--replace-run Legacy=Mocks.legacy`、`--replace-object ADODB.Connection=Mocks.FakeConnection`）。`--view` を付けると、実行後のブックをグリッドで表示する HTML（下の `ras book view`）も作ります。
 
 応答を指定しなかった `msgBox` は `vbOK`、`inputBox` は既定値（無ければキャンセル）で応答します。終了コードは、正常に終われば 0、実行時エラーで終われば 1、実行できなければ 2 です（仕様 §14.13）。
 
@@ -375,11 +375,11 @@ ras book edit Book.xlsm --set A1=x -o build/edited.xlsm                 # 別の
 ```sh
 ras check --message-format json           # 診断を 1 行 1 件の JSON で出力（build / pack / run / test でも同じ）
 ras explain E0320                         # コードの説明、典型的な原因、直し方
-ras check --target stand-in               # Excel なしの実行で使えない API（代役に無いメンバーなど）も警告する
+ras check --target stand-in               # Excel なしの実行で使えない API（互換レイヤーに無いメンバーなど）も警告する
 ras cheatsheet                            # 構文の早見表
 ```
 
-- `ras check --target stand-in` は、ブックの代役に無いメンバー（W0510）、Excel が必要な操作（W0511）、作れない COM オブジェクト（W0512）を、実行する前に警告します。`ras.toml` の `[lint]` に `stand-in = true` と書くと、常に警告します。
+- `ras check --target stand-in` は、Excel 互換レイヤーに無いメンバー（W0510）、Excel が必要な操作（W0511）、作れない COM オブジェクト（W0512）を、実行する前に警告します。`ras.toml` の `[lint]` に `stand-in = true` と書くと、常に警告します。
 - `ras init` は、AI エージェント向けの手引き `AGENTS.md`（作業の手順、書き方の決まり、使えないもの）もプロジェクトに作ります。早見表は [docs/cheatsheet.md](docs/cheatsheet.md)、仕様書の節の一覧は [llms.txt](llms.txt) にあります。
 
 ## デバッグ
@@ -437,13 +437,13 @@ VS Code 拡張を入れた状態で `.ras` ファイルにブレークポイン�
 | §13 VBA の罠の回避 | 一部 | `Collection` ラッパ、`Range.Find` ラッパ、文字列で指定される名前の存在確認、一時変数の再利用は未実装 |
 | §14.1〜14.8 ライブ同期 | 一部 | Excel で開いているブックへ、保存のたびに反映する（`ras sync`、`ras watch`、VS Code の言語サーバー。Windows のみ）。ras が COM 経由で VBE のコードモジュールを直接書き換える方式で、共有メモリと RASBridge.xlam（§14.2、§14.4、§14.5）は使わない。適用規則（§14.6）のうち差分適用・ドキュメントモジュール全体の書き換え・属性付きクラスの `Import`・失敗時の巻き戻し・実行中／中断モード中の保留と、ドリフト検出（§14.7）は実装。ブックの手書きの標準モジュール・シート / `ThisWorkbook` のコード・フォームを RAS に変換して取り込み、RAS 管理に移す処理（§14.7.1）は実装。RAS が生成したモジュールに VBE で足したプロシージャ・宣言を RAS のファイルに取り込む処理（§14.7.3。書き込んだコードを `build/sync/` に保存して比べる）、Excel で複製したシートにコピー元のファイルを複製する処理（§14.7.2）も実装。適用後のコンパイル確認（`sync.compileCheck`）、Excel → ローカル方向（`--pull`、非管理モジュールの双方向同期）、クラスモジュールの取り込み、既存クラスの属性変更、`ras setup` は未実装 |
 | §14.9 オフライン書き込み・読み出し | 実装済み | 再署名は未実装。`vba/` の非管理モジュールをブックへ書き戻す処理は未実装（取り出しのみ。ユーザーフォームは `forms/` で扱う） |
-| §14.10 デバッグ実行（JavaScript ランタイム） | 実装済み | ユーザーフォーム（§14.10.7）は VS Code のパネルに表示する。キー入力・マウス・ドラッグのイベント、`ControlSource` は未対応。Excel への接続（`ras_com.node`）は Excel 2021（64bit）の実機で確認済み。ダイアログの監視（§14.10.6）は Excel の無い Windows 上の CI でメッセージ ボックスを相手に確認しており、Excel の実機では未確認。CI では Excel の無い Windows 上で `Scripting.Dictionary` 等を使って COM 呼び出しを確認している。Excel の無い環境でのブックの代役（§14.10.8、`ras_book.node`）は、RAS のプログラムを Node で動かしてセル・数式・保存結果を確かめる自動テスト（Linux / Windows）で確認しているが、VS Code 上での確認はまだ。Excel との突き合わせは `tools/standin-check` で行う（下の「検証状況」）。セルの挿入・削除、切り取り・コピー・貼り付け、並べ替え・フィルター、書式の保存、手動計算、ブック・シートのイベントも同じ自動テストで確認しており、イベントの順序、コピーが解除される操作、保存したブックを Excel で開いたときの書式は、Excel の実機と突き合わせて合わせた。`super` 呼び出しを伴う継承は対象外 |
+| §14.10 デバッグ実行（JavaScript ランタイム） | 実装済み | ユーザーフォーム（§14.10.7）は VS Code のパネルに表示する。キー入力・マウス・ドラッグのイベント、`ControlSource` は未対応。Excel への接続（`ras_com.node`）は Excel 2021（64bit）の実機で確認済み。ダイアログの監視（§14.10.6）は Excel の無い Windows 上の CI でメッセージ ボックスを相手に確認しており、Excel の実機では未確認。CI では Excel の無い Windows 上で `Scripting.Dictionary` 等を使って COM 呼び出しを確認している。Excel の無い環境でのExcel 互換レイヤー（§14.10.8、`ras_book.node`）は、RAS のプログラムを Node で動かしてセル・数式・保存結果を確かめる自動テスト（Linux / Windows）で確認しているが、VS Code 上での確認はまだ。Excel との突き合わせは `tools/standin-check` で行う（下の「検証状況」）。セルの挿入・削除、切り取り・コピー・貼り付け、並べ替え・フィルター、書式の保存、手動計算、ブック・シートのイベントも同じ自動テストで確認しており、イベントの順序、コピーが解除される操作、保存したブックを Excel で開いたときの書式は、Excel の実機と突き合わせて合わせた。`super` 呼び出しを伴う継承は対象外 |
 | §14.11 ユーザーフォーム（`forms/`） | 実装済み | FormSpec からの生成（`Image` の画像、`ComboBox` / `ListBox` の項目を含む）、ブックからの取り出し（`ras form pull`）、ライブ同期、Excel での実行（§14.11.8）。カスタム ActiveX コントロールの生成、VBE での編集の検出（ドリフト）は未実装 |
-| §14.12 テスト（`ras test`） | 一部 | テストの列挙（`--list`）、実行、`expect`、フック、ブックの巻き戻し、`useWorkbook` / `tempDir` / `printed`、置き換え（`mock*`）、タイムアウト、`--reporter pretty / json / junit`、`-t`、`--ci`、`--bail`、`--watch`、失敗したテストのブックの保存、`[test]` の設定は実装。実際の Excel での実行（`--excel`、`[test] excel = "com"`）、エディタの連携（§14.12.10。CodeLens・テスト エクスプローラー、言語サーバーでのテストファイルの型チェックと補完）は未実装。テストファイルは 1 つずつ実行する（並行しない）。`-t` で選ばれなかったテストは結果に出さない。`toBeEmpty` と `toBeNothing` は、ブックの代役では `Empty` と `Nothing` をどちらも成功にする（ランタイムが区別しないため）。`expect` の型は `toBe` の期待値だけを検査する |
-| §14.13 CLI からの実行（`ras run`） | 実装済み | ブックの代役でだけ実行する（実際の Excel に対する実行は VS Code のデバッグ実行を使う）。ユーザーフォームの表示はエラーになる |
+| §14.12 テスト（`ras test`） | 一部 | テストの列挙（`--list`）、実行、`expect`、フック、ブックの巻き戻し、`useWorkbook` / `tempDir` / `printed`、置き換え（`mock*`）、タイムアウト、`--reporter pretty / json / junit`、`-t`、`--ci`、`--bail`、`--watch`、失敗したテストのブックの保存、`[test]` の設定は実装。実際の Excel での実行（`--excel`、`[test] excel = "com"`）、エディタの連携（§14.12.10。CodeLens・テスト エクスプローラー、言語サーバーでのテストファイルの型チェックと補完）は未実装。テストファイルは 1 つずつ実行する（並行しない）。`-t` で選ばれなかったテストは結果に出さない。`toBeEmpty` と `toBeNothing` は、Excel 互換レイヤーでは `Empty` と `Nothing` をどちらも成功にする（ランタイムが区別しないため）。`expect` の型は `toBe` の期待値だけを検査する |
+| §14.13 CLI からの実行（`ras run`） | 実装済み | Excel 互換レイヤーでだけ実行する（実際の Excel に対する実行は VS Code のデバッグ実行を使う）。ユーザーフォームの表示はエラーになる |
 | §14.16 シートの追加・複製・削除・名前の変更（`ras sheet`） | 一部 | ブックのファイルを直接書き換える操作（`.xlsx` / `.xlsm`。`.xlsb` は不可）と、VS Code のコマンドは実装済み。Excel で開いているブックに対する操作は、Windows 専用のコードを書いたが、実際の Excel での確認はまだ行っていない |
 | §14.14 ブックの中身を見る・比べる・編集する（`ras book dump` / `diff` / `view` / `edit`） | 実装済み | 行・列の挿入・削除の推定は、ひとまとまりの挿入・削除だけ（複数箇所は、セルの差分として出る）。`dump` / `diff` は書式（フォント・色・罫線）を扱わない。`view` は条件付き書式のうちカラースケールとデータバーだけを描き、テーブルのスタイル・斜線を描かない。列幅は既定のフォントを日本語のフォント（11pt）とみなして計算する |
-| §14.15 機械可読の診断・エラーの説明・代役で使えない API の警告 | 一部 | `--message-format json`、`ras explain`（すべてのコード）、`ras check --target stand-in`（W0510〜W0512）は実装。診断の「関連する位置」は、コンパイラが持っていないため出力しない。ユーザーフォームの検査の結果は JSON にならない。代役で使えるかどうかを言語サーバーのクイック情報に表示することは未実装 |
+| §14.15 機械可読の診断・エラーの説明・互換レイヤーで使えない API の警告 | 一部 | `--message-format json`、`ras explain`（すべてのコード）、`ras check --target stand-in`（W0510〜W0512）は実装。診断の「関連する位置」は、コンパイラが持っていないため出力しない。ユーザーフォームの検査の結果は JSON にならない。互換レイヤーで使えるかどうかを言語サーバーのクイック情報に表示することは未実装 |
 | §15 プロジェクト構成・`ras.toml`・同梱の型定義 | 一部 | Excel / VBA / Office の型定義を同梱し、メンバーとグローバルを camelCase で参照する（§15.3.1）。`Scripting`（`FileSystemObject`・`Dictionary`）と `VBScript.RegExp` の型定義も同梱し、VBA には遅延バインディングで出力する（§15.3）。`ras typegen` と `vba:` インポートは未実装 |
 | §16.1 JSDoc | 実装済み | 生成 VBA へのコメント・`VB_Description` 出力、`@param` 名の検査 |
 | §16.2 IntelliSense（LSP） | 一部 | 診断・補完（名前付き引数の引数名、未インポートの候補と `import` の自動追加を含む）・ホバー・パラメーター情報・定義へ移動・型定義へ移動・参照の検索・強調表示・名前の変更・シンボル一覧（ファイル・ワークスペース）・インレイヒント・セマンティックトークン・折りたたみ・整形・CodeLens（最適化の通知、関数ごとの「Excelで実行」「デバッグ実行」）・「生成 VBA を表示」と、クイックフィックス（VBA の綴りの名前を直す、未インポートの名前の `import` を追加する）は実装。`completionItem/resolve`（JSDoc の遅延読み込み）、範囲の整形、その他のコードアクション（`byref` 引数へのリテラル渡しの一時変数化・縮小変換への `as` 追加）、`@deprecated` の使用箇所の警告は未実装 |
@@ -475,10 +475,10 @@ VS Code 拡張を入れた状態で `.ras` ファイルにブレークポイン�
   - 「Excelで実行」（`RAS_ShowForm`、§14.11.8）は実機の Excel では未検証です。
 - 既存のブックの取り込み（§14.7.1）: `ras pack` での取り込みと置き換えは自動テストで確認しています。ライブ同期での取り込み（COM でのコードの読み取り、`VBComponent.Export` で書き出したフォームの読み取り）は実機の Excel では未検証です。`.frm` / `.frx` の読み取りは、Excel が保存したフォームを書き出して読み直すと同じデザインになることを自動テストで確認しています。
 - デバッグ実行のダイアログ監視は、Excel / VBE の実際のダイアログ（実行時エラー、コンパイル エラー、Office 独自のダイアログ）では未検証です。判定規則は [xlflow](https://github.com/harumiWeb/xlflow) が実機で確立したもの（ボタンをコントロール ID とアクセスキーで識別する、実行時エラーは「終了」で閉じる、など）に合わせています。
-- ブックの代役（§14.10.8）は、`tools/standin-check` で Excel 2021（64bit、日本語）と突き合わせています（手動。自動テストと同じシナリオを代役・COM 経由のデバッグ実行・Excel の中の VBA で実行して、出力と実行後のブックを比べる）。合わせたもの: コピーが解除される操作、貼り付け後の選択範囲、数式が参照先から引き継ぐ表示形式、日付の表示形式（`NumberFormat` は `m/d/yyyy`、表示と `NumberFormatLocal` は `yyyy/m/d`）、保存したブックの列幅、`Union` のまとめ方、シートを削除するときの `Deactivate`、追加したシートの名前、`VBScript.RegExp` のエラー番号と `TypeName`。残っている違い:
+- Excel 互換レイヤー（§14.10.8）は、`tools/standin-check` で Excel 2021（64bit、日本語）と突き合わせています（手動。自動テストと同じシナリオを互換レイヤー・COM 経由のデバッグ実行・Excel の中の VBA で実行して、出力と実行後のブックを比べる）。合わせたもの: コピーが解除される操作、貼り付け後の選択範囲、数式が参照先から引き継ぐ表示形式、日付の表示形式（`NumberFormat` は `m/d/yyyy`、表示と `NumberFormatLocal` は `yyyy/m/d`）、保存したブックの列幅、`Union` のまとめ方、シートを削除するときの `Deactivate`、追加したシートの名前、`VBScript.RegExp` のエラー番号と `TypeName`。残っている違い:
   - セルの数値の `typeName` は整数なら `Long` になる（VBA は `Double`）。空のセルと `Dictionary` に無いキーは、COM 経由では `Nothing` になる（VBA は `Empty`）。ランタイムが `Empty` と `Nothing` を区別しないため。
   - 列幅に収まらない数値・日付の `.text` は `#####` にならない。`Interior.ThemeColor` は `null` を返す。
-  - VBE で開いたことのないブックに追加したシートの `codeName` は、Excel では空文字列（代役は `Sheet2` など）。
+  - VBE で開いたことのないブックに追加したシートの `codeName` は、Excel では空文字列（互換レイヤーは `Sheet2` など）。
   - `Hyperlink.Follow` で `FollowHyperlink` を起こすこと、`Clear` がハイパーリンクも消すこと、`Hyperlinks.Add` / `Delete` の下線と色は、まだ Excel と突き合わせていません（`tools/standin-check` の `events.links`）。
   - COM 経由のデバッグ実行では、閉じていない `TextStream` が変数の寿命で解放されないため、そのファイルのあるフォルダーの削除がエラー 70 になることがある（VBA では参照がなくなった時点で閉じる）。
 - 初期化の入口（§12.3）は、Excel 2021 の実機で次を確認しています（手動）: ブックをマクロの中で開いてすぐ閉じても、Excel がブックを開き直さないこと（`Application.OnTime` で遅延していた版では開き直し、セキュリティの通知で止まった）。保護ビューで開いて編集を有効にしたとき（`ProtectedViewWindow.Edit`）、`@on("Workbook.Open")` のハンドラが `Workbook_Activate` で呼ばれ、`Range.Select` などが成功すること（`Workbook_Open` から直接呼ぶ手書きのブックではエラー 1004 になる）。リボンから「編集を有効にする」を押す操作と、「コンテンツの有効化」の後の動作は未確認です。
@@ -504,9 +504,9 @@ cd web && npm ci && npm run wasm && npm test && npm run serve   # プレイグ�
 | `crates/ras-ovba` | ブックのファイルの VBA プロジェクトの pack / unpack（OPC パッケージの編集、シートの追加・削除、ユーザーフォームの取り出し）。`vbaProject.bin` そのものの読み書き・MS-OVBA 圧縮は umya-spreadsheet のフォークの `vba` モジュール（xljs と共用）で、その型と関数をここから使えるようにしている |
 | `crates/ras-lsp` | 言語サーバ |
 | `crates/ras` | CLI |
-| `crates/ras-workbook` | ブックの代役のブック（umya-spreadsheet と GridCraft の計算エンジン）、`ras book dump` / `diff` / `view`、`ras book edit`（`patch`: 編集をブックのファイルに書き戻す） |
-| `crates/ras-book` | ブックの代役を Node に渡すアドオン（`ras_book.node`） |
-| `crates/ras-wasm` | コンパイラーとブックの代役の WebAssembly 版（プレイグラウンド用） |
+| `crates/ras-workbook` | Excel 互換レイヤーのブック（umya-spreadsheet と GridCraft の計算エンジン）、`ras book dump` / `diff` / `view`、`ras book edit`（`patch`: 編集をブックのファイルに書き戻す） |
+| `crates/ras-book` | Excel 互換レイヤーを Node に渡すアドオン（`ras_book.node`） |
+| `crates/ras-wasm` | コンパイラーとExcel 互換レイヤーの WebAssembly 版（プレイグラウンド用） |
 | `editors/vscode` | VS Code 拡張 |
 | `web` | プレイグラウンド（GitHub Pages） |
 | `vendor/gridcraft-core` | wasm でビルドできるようにした xljs の `gridcraft-core`（[README](vendor/gridcraft-core/README.md)） |

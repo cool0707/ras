@@ -10,7 +10,7 @@
 4. **動かす**: `ras run Module.func`。`debug.print` の出力、実行時エラー（番号・説明・`.ras` の位置）、変更されたセルの差分が出る。ダイアログの応答は `--msgbox vbYes --inputbox "..."`。
 5. **確かめる**: `ras test`（`test/*.test.ras`）。実行結果のブックは `ras book diff 元のブック build/debug/workbooks/ブック名` で比べる。人に見せるときは `ras run ... --view` / `ras book view`（グリッド表示の HTML）。
 
-`ras run` と `ras test` は Excel の代わりに `ras.toml` の `workbook` を読み込んだ「ブックの代役」で動きます。元のブックは書き換えません。代役に無い機能を使っていないかは `ras check --target stand-in` で分かります。
+`ras run` と `ras test` は Excel の代わりに `ras.toml` の `workbook` を読み込んだ「Excel 互換レイヤー」で動きます。元のブックは書き換えません。互換レイヤーに無い機能を使っていないかは `ras check --target stand-in` で分かります。
 
 ## 書き方の決まり
 
