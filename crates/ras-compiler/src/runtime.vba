@@ -575,9 +575,16 @@ Public Sub RAS_Reverse(ByRef arr As Variant)
     Next i
 End Sub
 '@@ proc RAS_MapGet
-' Dictionary lookup that does not add the key when it is missing.
+' Dictionary lookup that does not add the key when it is missing. An object (a Map<string, any> holding
+' a Dictionary, as json.parse makes) needs Set: a plain assignment would read its default member.
 Public Function RAS_MapGet(ByVal d As Object, ByRef k As Variant) As Variant
-    If d.Exists(k) Then RAS_MapGet = d.Item(k)
+    If d.Exists(k) Then
+        If IsObject(d.Item(k)) Then
+            Set RAS_MapGet = d.Item(k)
+        Else
+            RAS_MapGet = d.Item(k)
+        End If
+    End If
 End Function
 '@@ proc RAS_MapGetObj
 Public Function RAS_MapGetObj(ByVal d As Object, ByRef k As Variant) As Object

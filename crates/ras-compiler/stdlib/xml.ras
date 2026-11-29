@@ -348,7 +348,7 @@ function readName(): string {
     return src.substring(start, at);
 }
 
-/** 文字参照の数値（`&#…;` の `…`）。 */
+/** 文字参照の数値（`&#…;` の `…`）。数でないとき・Unicode の範囲（`0x10FFFF`）を超えるときは -1。 */
 function charCode(ref: string): int {
     let v = 0;
     if (ref.startsWith("x") || ref.startsWith("X")) {
@@ -358,6 +358,9 @@ function charCode(ref: string): int {
                 return -1;
             }
             v = v * 16 + d;
+            if (v > 0x10FFFF) {
+                return -1;
+            }
         }
         return ref.length > 1 ? v : -1;
     }
@@ -367,6 +370,9 @@ function charCode(ref: string): int {
             return -1;
         }
         v = v * 10 + d;
+        if (v > 0x10FFFF) {
+            return -1;
+        }
     }
     return ref.length > 0 ? v : -1;
 }

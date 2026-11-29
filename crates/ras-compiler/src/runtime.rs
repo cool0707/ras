@@ -207,6 +207,13 @@ mod tests {
     }
 
     #[test]
+    fn map_get_sets_an_object() {
+        // `Map<string, any>.get` of a nested Dictionary (json.get) must not read its default member.
+        let rt = build(&used(&["RAS_MapGet"]), &Config::default(), false);
+        assert!(rt.module.contains("Set RAS_MapGet = d.Item(k)"));
+    }
+
+    #[test]
     fn yield_pulls_in_declares_and_state() {
         let cfg = Config::default();
         let rt = build(&used(&["RAS_Yield", "ras_yieldMask"]), &cfg, false);

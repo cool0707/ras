@@ -4333,7 +4333,7 @@ export function loadSettings(p: string): string {
 ```
 
 * **`json.parse(text): any`:** 値の対応は、オブジェクト → `Map<string, any>`（`Scripting.Dictionary`。キーの順を保つ。同じキーが 2 度あれば後のもの）、配列 → `any[]`（0 始まり）、数値 → `int`（小数点・指数がなく 9 桁まで）か `double`、文字列（`\uXXXX` などのエスケープも）・真偽値はそのまま、`null` → `null`（`Empty`）。構文の誤りは、行と列と、その位置の文字を付けたエラー（`throw new Error(…)` と同じ番号）。先頭の BOM は飛ばす。
-* **取り出し:** 値は `any` なので、`as Map<string, any>` / `as any[]` で型を付けて使う（`instanceof` では `Map` を絞り込めないため、オブジェクトかどうかは `json.isMap(v)`、配列かどうかは `isArray(v)` で確かめる）。`json.get(v, path)` は、キーを `.` でつなげ、配列の要素を `[0]` か `.0` で書いた位置の値を返す（途中が無ければ `null`。`json.get(v, "items[1].price") ?? 0`）。
+* **取り出し:** 値は `any` なので、`as Map<string, any>` / `as any[]` で型を付けて使う（`instanceof` では `Map` を絞り込めないため、オブジェクトかどうかは `json.isMap(v)`、配列かどうかは `isArray(v)` で確かめる）。`json.get(v, path)` は、キーを `.` でつなげ、配列の要素を `[0]` か `.0` で書いた位置の値を返す（途中が無ければ `null`。`json.get(v, "items[1].price") ?? 0`）。2 次元配列（`range.toArray()` など）は行と列の 2 つの添字で指定する（`json.get(table, "[1][2]")`）。範囲の外の添字（`int` に収まらないものも）と 3 次元以上の配列は `null`。
 * **`json.stringify(value, indent = 0): string`:** `Map<K, V>` と `Scripting.Dictionary` はオブジェクト（キーは文字列にする）、配列（1 次元・配列の配列・`Collection`）は配列、2 次元配列（`T[][]`・`range.toArray()`・複数セルの `range.value`・`redim` の 2 次元）は行の配列の配列、文字列・数値・真偽値はそのまま、日付は `"2026-04-01"`（時刻があれば `"2026-04-01T09:30:00"`。ローカルの時刻で、時差は付けない）、`null`・`dbNull`・`Nothing`・セルのエラー値は `null`。`indent` に空白の数を指定すると、改行して字下げする。構造体・クラスのインスタンスなど、ほかのオブジェクトはエラー（型名を示す）。文字列は `"`・`\`・制御文字・`U+2028`/`U+2029` をエスケープし、日本語などはそのまま書く。
 * **`json.read(p, encoding = "auto"): any` / `json.write(p, value, indent = 2, encoding = "utf8")`:** ファイルを読んで `parse` する / `stringify` して書く（末尾に改行を付ける）。
 * **VBA:** 読み込みは再帰下降で、文字列は `InStr` で区切りまで飛ばして取り出す。書き出しは、部分の文字列を配列（足りなくなると倍にする）にためて最後に `Join` する（長い JSON でも `&` の繰り返しで遅くならない）。
@@ -4367,7 +4367,7 @@ export function readOrders(p: string) {
   * **探す:** `elements(path = "*")` は子の要素の配列、`element(path)` はその最初（無ければ `null`）。`path` は `/` でつないで孫以下も指定できる（`"order/item"`）。`descendants(name = "*")` は子孫の要素を文書の順に返す。`"*"` はどの名前にも一致し、接頭辞の無い名前は接頭辞を除いた名前とも比べる（`"item"` は `<ns:item>` にも一致する。名前空間の URI は見ない）。
   * **変える:** `addElement(name, text = "")`（足した要素を返す）、`addText(text)`・`addCData(text)`・`addComment(text)`・`append(node)`（この節を返す）、`remove(node)`（取り除いたら `true`）。
 * **`xml.element(name, text = ""): XmlNode`:** 要素を作る（新しい文書の根、あとで `append` する要素）。
-* **`xml.parse(text): XmlNode`:** 解析して根の要素を返す。XML 宣言・`<!DOCTYPE>`（内部サブセットも）・処理命令・根の外のコメントは読み飛ばす。実体参照 `&lt;` `&gt;` `&amp;` `&quot;` `&apos;` と文字参照 `&#…;` / `&#x…;` は文字に戻す（ほかの実体参照はそのまま残す）。空白（改行・字下げ）だけの文字列の節は捨てる。終わりのタグが合わないなどの誤りは、行と列を付けたエラー。
+* **`xml.parse(text): XmlNode`:** 解析して根の要素を返す。XML 宣言・`<!DOCTYPE>`（内部サブセットも）・処理命令・根の外のコメントは読み飛ばす。実体参照 `&lt;` `&gt;` `&amp;` `&quot;` `&apos;` と文字参照 `&#…;` / `&#x…;` は文字に戻す（ほかの実体参照と、Unicode の範囲（`0x10FFFF`）を超える文字参照はそのまま残す）。空白（改行・字下げ）だけの文字列の節は捨てる。終わりのタグが合わないなどの誤りは、行と列を付けたエラー。
 * **`xml.stringify(node, indent = 2, declaration = false, encoding = "utf8"): string`:** 書き出す。`indent` は字下げの空白の数（0 なら改行しない）。文字列・CDATA を子に持つ要素の中は、文字列が変わらないように字下げしない（`<name>a<b>b</b>c</name>` は 1 行）。子の無い要素は `<a/>`。文字列の `&` `<` `>`、属性の値の `"` と改行・タブは参照にする。`declaration` なら先頭に XML 宣言（`encoding` は `encoding` の名前: `UTF-8`・`Shift_JIS`・`EUC-JP`・`ISO-2022-JP`・`UTF-16`）を付ける。
 * **`xml.read(p, encoding = "auto"): XmlNode`:** `encoding` が `"auto"` なら、BOM、XML 宣言の `encoding`（`Shift_JIS` など）、UTF-8 として正しいか、の順に文字コードを決める。
 * **`xml.write(p, node, indent = 2, encoding = "utf8")`:** XML 宣言を付けて書く。
