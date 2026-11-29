@@ -407,7 +407,7 @@ module.exports = function createTest(rt) {
             return;
         }
         if (running.failure === null) {
-            running.failure = { kind: "error", code: e.code, description: `イベント ハンドラ ${handler.target}.${handler.event} のエラー: ${e.description}`, location: e.rasFile ? { file: e.rasFile, line: e.rasLine, column: 0 } : null };
+            running.failure = { kind: "error", code: e.code, description: `イベント ハンドラー ${handler.target}.${handler.event} のエラー: ${e.description}`, location: e.rasFile ? { file: e.rasFile, line: e.rasLine, column: 0 } : null };
         }
     };
 
@@ -415,7 +415,7 @@ module.exports = function createTest(rt) {
 
     function useWorkbook(file) {
         const host = rt.host();
-        if (host === null || typeof host.useWorkbook !== "function") throw rt.makeError("useWorkbook はブックの代役でだけ使えます", 445);
+        if (host === null || typeof host.useWorkbook !== "function") throw rt.makeError("useWorkbook は RAS 上で実行するテストでだけ使えます", 445);
         return host.useWorkbook(path.resolve(projectRoot(), rt.cstr(file)));
     }
     function tempDir() {

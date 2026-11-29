@@ -334,7 +334,7 @@ fn what_needs_excel_says_so() {
     assert_eq!(
         lines(&stdout),
         vec![
-            "445: 手書きの VBA（手書きのマクロ）は、Excel のないデバッグ実行では実行できません",
+            "445: 手書きの VBA（手書きのマクロ）は RAS 上の実行では呼び出せません",
             "1004: WorksheetFunction クラスの VLookup プロパティを取得できません。",
             "Error",
         ]
@@ -1049,7 +1049,7 @@ fn hyperlinks_are_followed_with_their_event() {
     );
     assert!(
         stdout.contains(
-            "[ras] リンク先 https://example.com/a を開きます（Excel のないデバッグ実行では開きません）"
+            "[ras] リンク先 https://example.com/a を開きます（RAS 上の実行では実際には開きません）"
         ),
         "{stdout}"
     );

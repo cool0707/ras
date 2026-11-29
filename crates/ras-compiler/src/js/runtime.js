@@ -115,7 +115,7 @@ function makeError(message, code) {
 }
 
 function unsupported(what) {
-    throw new RasError(`${what} はデバッグ実行（JavaScript ランタイム）では動作しません`, 445, "RAS");
+    throw new RasError(`${what} は RAS 上の実行では使えません`, 445, "RAS");
 }
 
 /** Finds the RAS source position of the first frame of a stack trace. */
@@ -975,8 +975,8 @@ function needCom(what) {
     if (com === null) {
         throw new RasError(
             bookAddon !== null
-                ? `${what} には Excel が必要です。Excel のないデバッグ実行（ブックの代役）では使えません`
-                : `${what} には Excel への接続が必要ですが、COM アドオン（ras_com）もブックの代役（ras_book）も読み込まれていません。VS Code の RAS デバッグ構成から実行してください`,
+                ? `${what} には Excel が必要です（RAS 上の実行では使えません）`
+                : `${what} には Excel への接続が必要ですが、Excel に接続できる環境ではありません。VS Code の RAS のデバッグ構成から実行してください`,
             429,
             "RAS",
         );
@@ -1366,7 +1366,7 @@ function createObject(progId) {
         const made = scripting().create(progId);
         if (made !== undefined) return made;
         throw new RasError(
-            `CreateObject("${progId}") は Windows の COM オブジェクトのため、COM を使わないデバッグ実行では作成できません（作成できるのは ${scripting().names.join(" / ")}）`,
+            `CreateObject("${progId}") は RAS 上の実行では作成できません（作成できるのは ${scripting().names.join(" / ")}）`,
             429,
             "RAS",
         );
@@ -2244,7 +2244,7 @@ function serve(dir) {
     const host = stand();
     const answer = (m) => process.stdout.write(`${SERVE_MARK}${JSON.stringify(m)}\n`);
     if (host === null) {
-        answer({ id: 0, ok: false, error: { code: 0, description: "ブックの代役（ras_book.node）が見つからないため、実行モードにできません" } });
+        answer({ id: 0, ok: false, error: { code: 0, description: "RAS 上でブックを開けないため、実行モードにできません" } });
         return;
     }
     let errors = [];

@@ -760,7 +760,7 @@ function renderVba() {
     }
     let text: string;
     if (!list.length) {
-        text = compiled && compiled.diagnostics.some((d) => d.severity === "error") ? "' エラーがあるため VBA を生成していません（「問題」を参照）" : "' 生成されたモジュールはありません";
+        text = compiled && compiled.diagnostics.some((d) => d.severity === "error") ? "' エラーがあるため VBA を生成していません（「問題」タブを見てください）" : "' 生成されたモジュールはありません";
         select.disabled = true;
     } else {
         select.disabled = false;
@@ -1003,7 +1003,7 @@ async function run(kind: "run" | "test") {
             worker.onerror = (e) => {
                 worker.terminate();
                 formPanels.end();
-                out.append(el("pre", "err", `ワーカーのエラー: ${e.message}`));
+                out.append(el("pre", "err", `予期しないエラーで実行が止まりました: ${e.message}`));
                 resolve(null);
             };
             worker.postMessage({ type: "run", module: wasmModule, job, shared, forms } satisfies ToWorker);
@@ -1053,7 +1053,7 @@ function runFiles(): RunJob["files"] {
  * did not serve it, as after a hard reload or with the DevTools' "Disable cache"), and how to be.
  */
 function notIsolatedHint(): HTMLElement {
-    const box = el("div", "result ng", "このページはいまクロスオリジン分離されていないため、ユーザーフォームを表示できません（MsgBox / InputBox も既定の応答になります）。スーパーリロードや開発者ツールの「キャッシュを無効にする」の後に起こります。");
+    const box = el("div", "result ng", "いまはユーザーフォームを表示できず、MsgBox / InputBox にも既定の応答をします。強制再読み込みや開発者ツールの「キャッシュを無効にする」の後に起こることがあります。ページを再読み込みしてください。");
     const reload = el("button", undefined, "再読み込み");
     reload.onclick = () => location.reload();
     box.append(" ", reload);
@@ -1092,7 +1092,7 @@ function showRunResult(r: RunResult, ms: number, head: HTMLElement, before: Work
         out.append(box);
     }
     const unanswered = report ? report.dialogs.filter((d) => !d.answered).length : 0;
-    if (unanswered && !crossOriginIsolated) out.append(el("p", "hint", `ダイアログ ${unanswered} 個に既定の応答をしました（このブラウザでは、実行中にダイアログを表示できません）`));
+    if (unanswered && !crossOriginIsolated) out.append(el("p", "hint", `ダイアログ ${unanswered} 個に既定の応答をしました（いまは実行中にダイアログを表示できません。ページを再読み込みすると表示できます）`));
     // The workbook the program saved (the project's workbook, changed).
     const saved = report?.workbooks.find((w) => w.source && workbookPath() && w.source === workbookPath()) || report?.workbooks[0];
     const file = saved && r.saved.find((s) => s.path === saved.file);
@@ -1369,7 +1369,7 @@ async function switchBookMode(on: boolean, frame: Window) {
             }
         };
         worker.onerror = (e) => {
-            reject(new Error(`ワーカーのエラー: ${e.message}`));
+            reject(new Error(`予期しないエラーで実行が止まりました: ${e.message}`));
             if (bookRun === session) endBookRun(`実行モードのプログラムが止まりました: ${e.message}`);
         };
     });
@@ -1947,7 +1947,7 @@ function projectOpened() {
     const a = active;
     active = "";
     openFile(a);
-    $("output").innerHTML = '<p class="hint">▶ 実行 で関数を、テスト で test/*.test.ras を、Excel を使わずにブラウザの中で動かします。</p>';
+    $("output").innerHTML = '<p class="hint">▶ 実行 で関数を、テスト で test/*.test.ras を、Excel を使わずに RAS 上で実行します。</p>';
     renderBook();
     runCompile();
     save();

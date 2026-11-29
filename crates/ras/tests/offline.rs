@@ -1359,7 +1359,7 @@ fn check_warns_about_what_the_stand_in_lacks() {
     .unwrap();
     let (_, _, err) = ras(&dir, &["check"]);
     assert!(
-        err.contains("warning[W0510]: `addComment` はブックの代役の `Range` にありません"),
+        err.contains("warning[W0510]: `addComment` は RAS 上の実行では `Range` にありません"),
         "{err}"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -1688,7 +1688,7 @@ function buttonClicked() {{
     for line in stdout.lines() {
         match line.strip_prefix("\u{1e}RAS ") {
             Some(json) => replies.push(serde_json::from_str::<serde_json::Value>(json).unwrap()),
-            // (Not what the run time notes: `[ras] Excel を使わずに実行します…`.)
+            // (Not what the run time notes: `[ras] Excel を使わずに RAS 上で実行します…`.)
             None if !line.starts_with("[ras]") => printed.push(line.to_string()),
             None => {}
         }
