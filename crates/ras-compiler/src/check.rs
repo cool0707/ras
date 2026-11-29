@@ -95,6 +95,9 @@ pub(crate) struct Checker<'a> {
     in_progress: HashSet<FnId>,
     /// Type of the condition checked last (`Self::cond`).
     cond_type: Type,
+    /// `a && b` repaired to `a & b` (`Self::repair_bitwise`), by module: its value is a number,
+    /// which no other repair of the expression knows yet.
+    bitwise: HashSet<(ModuleId, Span)>,
 }
 
 /// How a name or member can be used.
@@ -126,6 +129,7 @@ pub fn check(prog: &mut Program) {
         fx: FnCtx::default(),
         in_progress: HashSet::new(),
         cond_type: Type::Error,
+        bitwise: HashSet::new(),
     };
     for f in 0..ck.prog.fns.len() {
         if matches!(ck.prog.fns[f].kind, FnKind::Main | FnKind::ModInit) {
@@ -276,7 +280,7 @@ impl Checker<'_> {
     /// booleans.
     fn repair_conversion(&mut self, e: &Expr, from: &Type, to: &Type) {
         // (Not twice: a cast that does not help stays an error.)
-        if matches!(e.peel().kind, ExprKind::As { .. }) {
+        if matches!(e.peel().kind, ExprKind::As { .. }) || self.repaired_bitwise(e) {
             return;
         }
         if let Some(member) = self.default_value_member(from) {
@@ -4365,6 +4369,10 @@ impl Checker<'_> {
     /// `True` compared with a number is -1.
     fn repair_comparison(&mut self, a: &Type, b: &Type, lhs: &Expr, rhs: &Expr) {
         for (t, e, other) in [(a, lhs, b), (b, rhs, a)] {
+            if self.repaired_bitwise(e) {
+                // (Compared as the number it becomes.)
+                continue;
+            }
             if let Some(member) = self.default_value_member(t) {
                 if !other.is_object() && *other != Type::Null {
                     self.repair(
@@ -4385,6 +4393,21 @@ impl Checker<'_> {
                     format!("({} ? -1 : 0)", self.source_operand(e)),
                 );
             }
+        }
+    }
+
+    /// `e` is an `a && b` that [`Self::repair_bitwise`] makes `a & b`: once that is done, it is a
+    /// number, and what it needs then is seen in the next round.
+    fn repaired_bitwise(&self, e: &Expr) -> bool {
+        match &e.peel().kind {
+            ExprKind::Binary {
+                op: BinaryOp::And | BinaryOp::Or,
+                lhs,
+                rhs,
+            } => self
+                .bitwise
+                .contains(&(self.module, Span::new(lhs.span.start(), rhs.span.end()))),
+            _ => false,
         }
     }
 
@@ -4419,6 +4442,8 @@ impl Checker<'_> {
         }
         self.prog.repairs.truncate(mark);
         self.repair(gap, "E0303", text.replace(logical, bitwise));
+        self.bitwise
+            .insert((self.module, Span::new(lhs.span.start(), rhs.span.end())));
     }
 
     /// `typeof x == "string"`: RAS's `typeof` is VBA's `TypeName` (`"String"`, `"Long"`, `"Worksheet"` ...).

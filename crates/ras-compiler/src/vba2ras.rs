@@ -87,6 +87,8 @@ pub struct PublicName {
     pub property: bool,
     /// A class (the class module itself).
     pub class: bool,
+    /// A `Type` (a `struct`).
+    pub structure: bool,
 }
 
 /// Converts a module of VBA (its code pane, without `Attribute` lines). Names that the
@@ -141,6 +143,7 @@ pub fn public_names(vba: &str, target: &Target) -> Vec<PublicName> {
         members: Vec::new(),
         property: false,
         class: false,
+        structure: false,
     };
     for item in &items {
         match item {
@@ -176,6 +179,20 @@ pub fn public_names(vba: &str, target: &Target) -> Vec<PublicName> {
                 members: members.iter().map(|(m, _, _)| m.clone()).collect(),
                 ..name(enum_name, enum_name.clone())
             }),
+            // (One kept as VBA is no name of RAS.)
+            Item::Type {
+                name: type_name,
+                public: true,
+                fields,
+                ..
+            } if matches!(target, Target::Standard)
+                && !fields.iter().any(|(v, _)| fixed_array(v)) =>
+            {
+                out.push(PublicName {
+                    structure: true,
+                    ..name(type_name, type_name.clone())
+                })
+            }
             _ => {}
         }
     }
@@ -530,6 +547,25 @@ fn lex(code: &str) -> Result<Vec<Tok>, ()> {
 }
 
 /// Splits a physical line into code and comment (`'` or `Rem` outside strings).
+/// A variable declared as an array of fixed size (`a(1 To 8)`).
+fn fixed_array(v: &VarDecl) -> bool {
+    v.dims.as_ref().is_some_and(|d| !d.is_empty())
+}
+
+/// `line` with the first whole-word `word` (any case) replaced by `with`.
+fn replace_word(line: &str, word: &str, with: &str) -> String {
+    let lower = line.to_lowercase();
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_';
+    for (i, _) in lower.match_indices(&word.to_lowercase()) {
+        let before = line[..i].chars().next_back();
+        let after = line[i + word.len()..].chars().next();
+        if !before.is_some_and(is_ident) && !after.is_some_and(is_ident) {
+            return format!("{}{with}{}", &line[..i], &line[i + word.len()..]);
+        }
+    }
+    line.to_string()
+}
+
 fn split_comment(line: &str) -> (String, Option<String>) {
     let mut in_str = false;
     for (i, ch) in line.char_indices() {
@@ -898,6 +934,15 @@ enum Item {
     },
     /// `Public Event Changed(ByVal Index As Long)` of a class.
     Event(Proc),
+    /// `[Public|Private] Type Name … End Type` (lines `from` to `to`): its fields, each with
+    /// the comment at the end of its line.
+    Type {
+        name: String,
+        public: bool,
+        fields: Vec<(VarDecl, Option<String>)>,
+        from: usize,
+        to: usize,
+    },
     /// Lines kept as a TODO (from, to inclusive), with the reason.
     Todo {
         from: usize,
@@ -1081,8 +1126,21 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if kw("Type") {
-                let to = self.skip_to("End", "Type", start);
-                items.push(Item::Todo { from: start, to, reason: "ユーザー定義型（Type）には対応していません。src/ のモジュールに struct として宣言してください".into() });
+                // (A `Type` without `Private` is public.)
+                let public = !vis
+                    .as_deref()
+                    .is_some_and(|v| v.eq_ignore_ascii_case("private"));
+                match self.user_type(j + 1, start, public) {
+                    Ok(item) => items.push(item),
+                    Err(reason) => {
+                        let to = self.skip_to("End", "Type", start);
+                        items.push(Item::Todo {
+                            from: start,
+                            to,
+                            reason,
+                        });
+                    }
+                }
                 continue;
             }
             if kw("Option") {
@@ -1168,6 +1226,52 @@ impl<'a> Parser<'a> {
             }
         }
         self.lines.len().saturating_sub(1)
+    }
+
+    /// `Type Name` (the name at token `at` of line `from`), its fields and `End Type`.
+    fn user_type(&mut self, at: usize, from: usize, public: bool) -> PResult<Item> {
+        self.li = from;
+        self.ti = at;
+        let (name, _) = self.ident()?;
+        self.end_of_stmt()?;
+        let mut fields = Vec::new();
+        loop {
+            if self.at_end() {
+                return Err("End Type がありません".into());
+            }
+            if self.toks().is_empty() {
+                self.next_line();
+                continue;
+            }
+            if self.starts_with(&["End", "Type"]) {
+                let to = self.li;
+                self.next_line();
+                return Ok(Item::Type {
+                    name,
+                    public,
+                    fields,
+                    from,
+                    to,
+                });
+            }
+            let comment = self.lines[self.li].comment.clone();
+            let (field, suffix) = self.ident()?;
+            let mut v = VarDecl {
+                name: field,
+                suffix,
+                ty: None,
+                dims: None,
+                value: None,
+            };
+            if self.eat_op("(") {
+                v.dims = Some(self.bounds()?);
+            }
+            if self.eat_kw("As") {
+                v.ty = Some(self.type_name()?);
+            }
+            self.end_of_stmt()?;
+            fields.push((v, comment));
+        }
     }
 
     fn skip_to_end_of_proc(&mut self, from: usize) -> usize {
@@ -2756,6 +2860,10 @@ struct Emitter<'a> {
     /// Names (lower-cased) of the `Declare`d functions of the module: a procedure that calls
     /// one stays VBA (the types of its arguments are the API's business).
     api: HashSet<String>,
+    /// `Type`s kept as VBA (lower-cased): `any` where code that RAS declares takes them.
+    raw_types: HashSet<String>,
+    /// `Type`s of the module that are `struct`s: lower-cased → as declared.
+    structs: HashMap<String, String>,
     /// The procedures kept as VBA.
     raw: Vec<String>,
     /// The names (lower-cased) a `declare function` was written for.
@@ -2820,6 +2928,8 @@ impl<'a> Emitter<'a> {
             array_dims: HashMap::new(),
             array_vars: HashSet::new(),
             api: HashSet::new(),
+            raw_types: HashSet::new(),
+            structs: HashMap::new(),
             raw: Vec::new(),
             declared: HashSet::new(),
             spans: Vec::new(),
@@ -3054,11 +3164,22 @@ impl<'a> Emitter<'a> {
             match base.as_str() {
                 "int" | "short" | "byte" | "long" | "float" | "double" | "currency" | "string"
                 | "boolean" | "date" => format!("{base}[]"),
+                // (An array of a `Type` cannot be kept in a Variant.)
+                _ if self.is_struct(&base) => format!("{base}[]"),
                 _ => "any".into(),
             }
         } else {
             base
         }
+    }
+
+    /// `ty` is a `struct` of this module or of a peer.
+    fn is_struct(&self, ty: &str) -> bool {
+        self.structs.values().any(|s| s == ty)
+            || self
+                .peers
+                .iter()
+                .any(|p| p.names.iter().any(|n| n.structure && n.ras == ty))
     }
 
     /// The type of the array `name`, with the number of dimensions its `Dim` / `ReDim` give it
@@ -3101,6 +3222,22 @@ impl<'a> Emitter<'a> {
                 let short = lower.rsplit('.').next().unwrap_or(&lower).to_string();
                 if let Some(e) = self.enums.get(&short) {
                     return e.clone();
+                }
+                if let Some(s) = self.structs.get(&short) {
+                    return s.clone();
+                }
+                // A public `Type` of another module that is converted too.
+                if let Some((peer, name)) = self.peers.iter().find_map(|p| {
+                    p.names
+                        .iter()
+                        .find(|n| n.structure && n.vba.to_lowercase() == short)
+                        .map(|n| (p, n))
+                }) {
+                    self.imports
+                        .entry(peer.key.clone())
+                        .or_default()
+                        .insert(name.ras.clone());
+                    return name.ras.clone();
                 }
                 // The class of this file, a class or a form of the project.
                 if matches!(self.target, Target::Class { name } if name.to_lowercase() == short) {
@@ -3259,6 +3396,14 @@ impl<'a> Emitter<'a> {
                 }) => {
                     let field = matches!(self.target, Target::Class { .. })
                         && matches!(item, Item::Stmt(s) if matches!(s.kind, StmtKind::Dim { .. }));
+                    // (Kept as VBA by `module_stmt`.)
+                    if self.fallback && !field && vars.iter().any(fixed_array) {
+                        for v in vars {
+                            self.api.insert(v.name.to_lowercase());
+                            self.taken.insert(Self::user_ident(&v.name).to_lowercase());
+                        }
+                        continue;
+                    }
                     for v in vars {
                         let ty = self.ras_type(v.ty.as_ref(), v.suffix, v.dims.is_some());
                         if v.dims.is_some() {
@@ -3282,6 +3427,22 @@ impl<'a> Emitter<'a> {
                 } => {
                     self.api.insert(p.name.to_lowercase());
                     self.taken.insert(p.name.to_lowercase());
+                }
+                // A `Type` with an array of fixed size stays VBA, and so does the code that
+                // uses it (spec §14.7.4); so does one of a sheet, the workbook or a form, whose
+                // files cannot have a `struct`.
+                Item::Type { name, fields, .. } => {
+                    self.taken.insert(name.to_lowercase());
+                    if !fields.iter().any(|(v, _)| fixed_array(v))
+                        && matches!(self.target, Target::Standard | Target::Class { .. })
+                    {
+                        self.structs.insert(name.to_lowercase(), name.clone());
+                    } else {
+                        self.raw_types.insert(name.to_lowercase());
+                        if self.fallback && !matches!(self.target, Target::Class { .. }) {
+                            self.api.insert(name.to_lowercase());
+                        }
+                    }
                 }
                 Item::Enum { name, members, .. } => {
                     self.enums.insert(name.to_lowercase(), name.clone());
@@ -3472,16 +3633,36 @@ impl<'a> Emitter<'a> {
                     let keep = self.todos.len() > mark.1
                         || calls_api
                         || self.keep.contains(&p.name.to_lowercase());
+                    // (`Workbook_Open` is generated: it starts the project, spec §12.3. One that
+                    // stays VBA is renamed, and the `Workbook.Open` handler calls it.)
+                    let open = matches!(self.target, Target::Document { workbook: true, .. })
+                        && p.name.eq_ignore_ascii_case("Workbook_Open");
                     let raw = (keep
                         && self.fallback
                         && !matches!(self.target, Target::Class { .. })
-                        && !matches!(p.kind.as_str(), "Get" | "Let" | "Set")
-                        // (`Workbook_Open` is generated: it starts the project, spec §12.3.)
-                        && !(matches!(self.target, Target::Document { workbook: true, .. })
-                            && p.name.eq_ignore_ascii_case("Workbook_Open")))
+                        && !matches!(p.kind.as_str(), "Get" | "Let" | "Set"))
                     .then(|| self.raw_text(p.line, p.end))
                     .flatten();
-                    if let Some(text) = raw {
+                    if let (Some(text), true) = (&raw, open) {
+                        self.out.truncate(mark.0);
+                        self.todos.truncate(mark.1);
+                        (self.imports, self.taken) = saved;
+                        let renamed = self.fresh("Workbook_Open_VBA");
+                        let (head, rest) = text.split_once('\n').unwrap_or((text.as_str(), ""));
+                        let head = replace_word(head, "Workbook_Open", &renamed);
+                        self.raw_block(&format!("{head}\n{rest}"));
+                        self.line(format!("declare function {renamed}(): void;"));
+                        self.blank();
+                        let handler = match self.procs.get(&p.name.to_lowercase()) {
+                            Some(info) => info.name.clone(),
+                            None => self.fresh("onOpen"),
+                        };
+                        self.line("@on(\"Workbook.Open\")");
+                        self.line(format!("function {handler}() {{"));
+                        self.line(format!("    {renamed}();"));
+                        self.line("}");
+                        self.raw.push(p.name.clone());
+                    } else if let Some(text) = raw {
                         self.out.truncate(mark.0);
                         self.todos.truncate(mark.1);
                         (self.imports, self.taken) = saved;
@@ -3573,6 +3754,18 @@ impl<'a> Emitter<'a> {
                         self.blank();
                     }
                     self.todo(*from, *to, reason);
+                }
+                Item::Type {
+                    name,
+                    public,
+                    fields,
+                    from,
+                    to,
+                } => {
+                    if !first {
+                        self.blank();
+                    }
+                    self.user_type(name, *public, fields, *from, *to);
                 }
             }
             first = false;
@@ -3752,6 +3945,44 @@ impl<'a> Emitter<'a> {
 
     /// The declaration of a procedure that stays VBA, for the RAS code that calls it.
     /// The parameters of a declaration without a body (`declare function`, `event`).
+    /// A `Type`: a `struct`; one with an array of fixed size stays VBA (a `vba` block).
+    fn user_type(
+        &mut self,
+        name: &str,
+        public: bool,
+        fields: &[(VarDecl, Option<String>)],
+        from: usize,
+        to: usize,
+    ) {
+        if self.raw_types.contains(&name.to_lowercase()) {
+            match self
+                .raw_text(from, to)
+                .filter(|_| self.fallback && !matches!(self.target, Target::Class { .. }))
+            {
+                Some(text) => self.raw_block(&text),
+                None if matches!(self.target, Target::Standard | Target::Class { .. }) => self.todo(from, to, "大きさを指定した配列のフィールドがあるユーザー定義型（Type）には対応していません"),
+                None => self.todo(from, to, "ユーザー定義型（Type）には対応していません。src/ のモジュールに struct として宣言してください"),
+            }
+            return;
+        }
+        let export = match self.target {
+            Target::Standard if public => "export ",
+            _ => "",
+        };
+        self.line(format!("{export}struct {name} {{"));
+        self.indent += 1;
+        for (v, comment) in fields {
+            let ty = self.ras_type(v.ty.as_ref(), v.suffix, v.dims.is_some());
+            let comment = comment
+                .as_ref()
+                .map(|c| format!(" // {}", c.trim()))
+                .unwrap_or_default();
+            self.line(format!("{}: {ty};{comment}", Self::user_ident(&v.name)));
+        }
+        self.indent -= 1;
+        self.line("}");
+    }
+
     fn declared_params(&mut self, p: &Proc) -> Vec<String> {
         let mut params = Vec::new();
         for prm in &p.params {
@@ -3760,7 +3991,10 @@ impl<'a> Emitter<'a> {
                 params.push(format!("...{name}: any[]"));
                 continue;
             }
-            let ty = self.ras_type(prm.ty.as_ref(), prm.suffix, prm.array);
+            let ty = match &prm.ty {
+                Some(t) if self.raw_types.contains(&t.name.to_lowercase()) => "any".to_string(),
+                _ => self.ras_type(prm.ty.as_ref(), prm.suffix, prm.array),
+            };
             let optional = if prm.optional || prm.default.is_some() {
                 "?"
             } else {
@@ -3817,6 +4051,13 @@ impl<'a> Emitter<'a> {
                         }
                     }
                     return;
+                }
+                // An array of fixed size stays VBA, with the code that uses it (spec §14.7.4).
+                if self.fallback && vars.iter().any(fixed_array) {
+                    if let Some(text) = self.raw_text(s.line, s.line) {
+                        self.raw_block(&text);
+                        return;
+                    }
                 }
                 let form = !matches!(self.target, Target::Standard);
                 if public && matches!(self.target, Target::Document { .. }) {

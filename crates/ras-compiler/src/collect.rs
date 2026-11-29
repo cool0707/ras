@@ -1187,6 +1187,19 @@ impl Collector {
                 let prefix = bundled_lib(&self.prog.modules[m].key).map_or("", |l| l.3);
                 (n.clone(), Some(format!("RAS_{prefix}{up}")))
             }
+            // A procedure of a sheet's or the workbook's module named like a hidden member of
+            // the object ("このメンバー識別子は既にオブジェクト モジュールの中に存在しています").
+            FnKind::Free
+                if self.prog.modules[m].form.as_ref().is_some_and(|f| {
+                    crate::names::is_hidden_document_member(
+                        &decl.name.text,
+                        f.kind == ObjectKind::Workbook,
+                    ) && f.kind != ObjectKind::Form
+                }) =>
+            {
+                let n = &decl.name.text;
+                (n.clone(), Some(format!("{n}_")))
+            }
             _ => (decl.name.text.clone(), None),
         };
         self.prog.fns.push(FnDef {

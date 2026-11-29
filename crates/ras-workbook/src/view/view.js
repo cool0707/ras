@@ -327,6 +327,8 @@
         const quote = (s) => `'${s.replace(/['\\;"]/g, "")}'`;
         let out = quote(name);
         if (FONT_ALIASES[name]) out += `,${quote(FONT_ALIASES[name])}`;
+        // (Aptos, which a browser does not have: Corbel is about as wide; see font_family in Rust.)
+        if (/^Aptos/.test(name)) out += ",Corbel,Calibri";
         return out + (/明朝|Mincho/.test(name) ? ",'Yu Mincho',serif" : ",'Yu Gothic',Meiryo,sans-serif");
     }
     // The workbook's font: that of the cells without one of their own.
@@ -418,10 +420,16 @@
     }
     // A row not given a height: as tall as the tallest font of its cells (merged cells left out,
     // as Excel), or the default height without cells.
+    // Every cell of the merged ranges: Excel fits a row's height to none of them.
+    function mergedCells(sheet) {
+        const out = new Set();
+        for (const [r1, c1, r2, c2] of sheet.merges) for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) out.add(r * KEY + c);
+        return out;
+    }
     function fitHeight(sheet, r) {
         if (!sheet.fits) {
             const fits = (sheet.fits = new Map());
-            const merged = new Set(sheet.merges.map(([r1, c1]) => r1 * KEY + c1));
+            const merged = mergedCells(sheet);
             const take = (row, css, runs) => fits.set(row, Math.max(fits.get(row) || 0, fitOfRuns(sheet, css, runs)));
             for (const cell of sheet.cells) if (!merged.has(cell.r * KEY + cell.c)) take(cell.r, cell.s ? sheet.styles[cell.s] : "", cell.rt);
             for (const [row, s] of Object.entries(sheet.rowStyles || {})) take(+row, sheet.styles[s]);
@@ -437,7 +445,7 @@
             if (!cells.has(cell.r)) cells.set(cell.r, []);
             cells.get(cell.r).push(cell);
         }
-        const merged = new Set(sheet.merges.map(([r1, c1]) => r1 * KEY + c1));
+        const merged = mergedCells(sheet);
         const last = Math.max(sheet.rows, view ? view.nrows : 0) - 1;
         const rows = new Set();
         for (const a of areaList) for (let r = a.r1; r <= Math.min(a.r2, last); r++) rows.add(r);
@@ -469,11 +477,16 @@
     // digits, the others (and General when nothing fits) as #### across the cell.
     const measurer = document.createElement("canvas").getContext("2d");
     const fonts = new Map(); // sheet and style -> the CSS font of its cells
+    // The font of a computed style as the `font` shorthand (which reads "" from a cell:
+    // `font-variant-emoji` is not one of the shorthand's values).
+    function cssFont(style) {
+        return `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    }
     function textWidth(td, cell, text) {
         const k = `${current.name}\u0000${cell.s || 0}`;
         let font = fonts.get(k);
         if (font === undefined) {
-            font = getComputedStyle(td).font;
+            font = cssFont(getComputedStyle(td));
             fonts.set(k, font);
         }
         measurer.font = font;
@@ -594,6 +607,9 @@
         table.style.font = `${bookFont(sheet).size}pt ${bookFont(sheet).css}`;
         table.style.lineHeight = `${lineOf("")}px`;
         if (sheet.gridLines === false) table.classList.add("nogrid");
+        // 表示 > 見出し off: no row and column headers, as Excel draws the sheet then.
+        const noHeads = sheet.headings === false;
+        if (noHeads) table.classList.add("noheads");
         const group = el("colgroup");
         const corner = group.appendChild(el("col"));
         table.appendChild(group);
@@ -700,13 +716,23 @@
                     td.classList.add("fml");
                 }
                 if (shown !== undefined) {
-                    // Text runs over the empty cells to its right, as in Excel.
+                    // Text runs over the empty cells to its right (right-aligned text, to its
+                    // left), as in Excel: a cell with a format but no value does not stop it.
                     const next = v.cols[i + 1] !== undefined ? v.cols[i + 1] : c + 1;
+                    const prev = i > 0 ? v.cols[i - 1] : c - 1;
+                    const filled = (k) => {
+                        const x = cells.get(k);
+                        return !!x && x.t !== undefined && x.t !== "";
+                    };
                     const text = cell.k === "string" || (formulas && cell.f);
                     // (A heading of the filter keeps its text by its button.)
                     const head = (filter && filter[0] && filter[1] && r === filter[0][0] && c >= filter[0][1] && c <= filter[1][1]) || tableButtons.has(key);
-                    if (text && !head && !/pre-wrap|--shrink|--rot/.test(td.style.cssText) && (!/text-align/.test(td.style.cssText) || (formulas && cell.f)) && !cells.has(r * KEY + next) && !span.has(key)) {
+                    const plain = text && !head && !/pre-wrap|--shrink|--rot/.test(td.style.cssText) && !span.has(key);
+                    if (plain && (!/text-align/.test(td.style.cssText) || (formulas && cell.f)) && !filled(r * KEY + next)) {
                         td.classList.add("ov");
+                        td.appendChild(el("div", "ovt")).appendChild(putText(el("span"), shown, cell, td));
+                    } else if (plain && !formulas && /text-align:\s*right/.test(td.style.cssText) && prev >= 0 && !filled(r * KEY + prev)) {
+                        td.classList.add("ov", "ovl");
                         td.appendChild(el("div", "ovt")).appendChild(putText(el("span"), shown, cell, td));
                     } else if (/pre-wrap/.test(td.style.cssText)) {
                         // Wrapped text is cut at the row's height (a table row would grow to it),
@@ -853,7 +879,7 @@
         function sizeHead() {
             const digits = String(v.nrows).length;
             const was = v.head;
-            v.head = 28 + 8 * Math.max(0, digits - 3);
+            v.head = noHeads ? 0 : 28 + 8 * Math.max(0, digits - 3);
             corner.style.width = `${v.head}px`;
             table.style.width = `${v.head + v.width}px`;
             // The frozen columns stay right of the row headers.
@@ -861,7 +887,7 @@
         }
 
         // The frozen rows and columns: where each starts (hidden ones take no room).
-        for (let r = 0, y = HEAD_H; r < fr; r++) {
+        for (let r = 0, y = noHeads ? 0 : HEAD_H; r < fr; r++) {
             v.tops[r] = y;
             y += Math.max(0, height(sheet, r));
         }
@@ -928,22 +954,37 @@
         for (const [r, tr] of v.rows) {
             for (const td of tr.querySelectorAll("td.ov")) {
                 const c = td.c;
+                const left = td.classList.contains("ovl");
                 let room = width(sheet, c) - 6;
                 const over = [];
-                for (let n = c + 1; n < Math.min(sheet.maxCols, c + 60) && !cells.has(r * KEY + n); n++) {
+                const step = left ? -1 : 1;
+                for (let n = c + step; n >= 0 && n < Math.min(sheet.maxCols, c + 60) && n > c - 60 && !cells.has(r * KEY + n); n += step) {
                     room += width(sheet, n);
                     over.push(n);
                 }
                 const div = td.firstChild;
                 div.style.width = `${Math.max(0, room)}px`;
-                runs.push({ r, c, td, span: div.firstChild, over });
+                // (Right-aligned: the box reaches out to the left, its text at the cell's right.)
+                if (left) div.style.marginLeft = `${-Math.max(0, room - (width(sheet, c) - 6))}px`;
+                runs.push({ r, c, td, span: div.firstChild, over, left });
             }
         }
         // Read every width, then mark the cells.
         for (const run of runs) run.text = run.span.offsetWidth;
-        for (const { r, c, td, text, over } of runs) {
+        for (const { r, c, td, text, over, left } of runs) {
             let reach = width(sheet, c) - 3;
             if (text <= reach) continue;
+            if (left) {
+                // The gridlines right of the cells it runs over to the left.
+                for (const n of over) {
+                    v.noRight.add(r * KEY + n);
+                    const cell = v.trs.get(r) && Array.from(v.trs.get(r).children).find((x) => x.c === n);
+                    if (cell) cell.classList.add("nogr");
+                    reach += width(sheet, n);
+                    if (text <= reach) break;
+                }
+                continue;
+            }
             td.classList.add("nogr");
             v.noRight.add(r * KEY + c);
             for (const n of over) {
@@ -2225,7 +2266,7 @@
         view.selbox.classList.remove("overx", "overy");
         if (!on) return;
         const style = activeTd ? getComputedStyle(activeTd) : null;
-        if (style) box.style.font = style.font;
+        if (style) box.style.font = cssFont(style);
         if (style && rich) box.style.color = style.color;
         // As wide and as tall as what is typed, the cell at least.
         box.style.width = `${b.w + 1}px`;
@@ -6624,7 +6665,9 @@
     // The CSS of a cell: its own format, or (empty, without one) its row's or column's.
     function cssOf(sheet, r, c, cell) {
         if (cell) return (cell.s && sheet.styles[cell.s]) || "";
-        const s = sheet.rowStyles && sheet.rowStyles[r] !== undefined ? sheet.rowStyles[r] : sheet.colStyles && sheet.colStyles[c];
+        let s = sheet.rowStyles && sheet.rowStyles[r] !== undefined ? sheet.rowStyles[r] : sheet.colStyles && sheet.colStyles[c];
+        // (Else the Normal style's fill.)
+        if (s === undefined && sheet.baseStyle) s = sheet.baseStyle;
         return (s !== undefined && sheet.styles[s]) || "";
     }
     const STATE = {
@@ -10215,7 +10258,7 @@
             for (const [, tr] of v.rows) {
                 for (const td of tr.children) {
                     if (td.c !== edge.index || td.colSpan > 1 || !td.cell || !td.textContent) continue;
-                    ctx.font = getComputedStyle(td).font;
+                    ctx.font = cssFont(getComputedStyle(td));
                     for (const line of td.textContent.split("\n")) px = Math.max(px, ctx.measureText(line).width);
                 }
             }

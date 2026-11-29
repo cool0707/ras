@@ -60,6 +60,11 @@ fn font_family(name: &str) -> String {
         out.push(',');
         out.push_str(&quote(alias));
     }
+    // Aptos, Office's font since 2023, comes from the cloud with Office: a browser does not
+    // have it. Segoe UI is as wide (Yu Gothic's letters are wider, and its `\` is a `¥`).
+    if name.starts_with("Aptos") {
+        out.push_str(",Corbel,Calibri");
+    }
     out.push_str(if name.contains("明朝") || name.contains("Mincho") {
         ",'Yu Mincho',serif"
     } else {
@@ -791,13 +796,14 @@ impl Book {
         let mut formats: Vec<Json> = vec![base.clone()];
         let mut format_index: HashMap<String, usize> = HashMap::new();
         format_index.insert(base.to_string(), 0);
+        let own_formats = self.own_formats.clone();
         let mut intern_format = |st: &Style| -> usize {
             let mut j = style_json(st, &theme);
             // The number format (and as Japanese Excel shows it, when not the same): what the
             // pane's 表示形式 shows for an empty cell, whose value does not say it.
             let n = super::style_format_code(st);
             if n != "General" {
-                let shown = super::style_shown_code(st);
+                let shown = super::style_shown_code(st, &own_formats);
                 if shown != n {
                     j["sn"] = json!(shown);
                 }
@@ -993,6 +999,15 @@ impl Book {
                 }
             }
         }
+        // The fill of the Normal style: the cells without a format of their own, their row's or
+        // their column's have it (a workbook whose Normal style is filled white shows no
+        // gridlines).
+        let base_style = self.file.normal_style().fill().and_then(|fill| {
+            let mut st = Style::default();
+            st.set_fill(fill.clone());
+            let css = style_css(&st, &theme, "empty");
+            (!css.is_empty()).then(|| intern(css))
+        });
         // What is typed into the cells (the formula bar): dates and numbers as values, not as shown.
         for (cell, c) in out_cells
             .iter_mut()
@@ -1193,6 +1208,7 @@ impl Book {
             "rowHeights": row_h,
             "rowStyles": row_styles,
             "colStyles": col_styles,
+            "baseStyle": base_style,
             "rowFormats": row_formats,
             "colFormats": col_formats,
             "customRows": sizes.custom.iter().take(20_000).collect::<Vec<_>>(),

@@ -54,8 +54,13 @@ td {
     padding: 0 3px; overflow: hidden; white-space: nowrap; vertical-align: bottom;
     background-image: linear-gradient(var(--grid), var(--grid)), linear-gradient(var(--grid), var(--grid));
     background-size: 1px 100%, 100% 1px; background-position: right top, left bottom; background-repeat: no-repeat;
+    /* Excel draws emoji in cells in one color, the text's (in shapes, in their colors). The
+       digits stand on the line (Corbel, Aptos's stand-in, has old-style ones). */
+    font-variant-emoji: text; font-variant-numeric: lining-nums;
 }
 table.nogrid td { background-image: none; }
+table.noheads thead tr { visibility: collapse; }
+table.noheads th { border: 0; font-size: 0; }
 td .wr { overflow: hidden; }
 td .rot { display: inline-block; white-space: nowrap; }
 /* Data bars of conditional formats: under the value, over the cell's fill. */
@@ -70,6 +75,8 @@ td .cfaxis { position: absolute; top: 0; bottom: 0; border-left: 1px dashed #000
 /* Text that runs over the empty cells to its right: their gridlines are under it. */
 td.ov { overflow: visible; }
 td.ov .ovt { overflow: hidden; white-space: nowrap; pointer-events: none; }
+/* (In the frozen rows, over the frozen cells next to it, which are drawn over one another.) */
+td.frz.ov { z-index: 3; }
 /* A pattern fill (--fill): drawn 1px over the cells above and left, over the gridlines there as
    Excel does, and so from a cell to the next with no seam (its tiles all start at the table's
    corner: --px and --py, alignPatterns in view.js). */
@@ -123,7 +130,7 @@ td.fml { font-family: Consolas, "MS Gothic", monospace; font-size: 10pt; color: 
 .refbox.pointing { border-style: dashed; animation: ants .6s steps(2) infinite; }
 
 /* The objects of the sheet's drawing, over the cells and under the headers. */
-.objs { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.objs { position: absolute; left: 0; top: 0; width: 0; height: 0; font-variant-numeric: lining-nums; }
 .obj { position: absolute; z-index: 1; cursor: default; font: 11pt "Yu Gothic", Meiryo, sans-serif; line-height: 1.2; }
 .obj.on { outline: 1px solid var(--accent); outline-offset: 1px; box-shadow: 0 0 0 3px rgba(228, 80, 26, .25); }
 .obj img { display: block; }

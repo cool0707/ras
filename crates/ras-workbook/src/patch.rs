@@ -41,7 +41,7 @@ pub use conditional::{CondFormat, CondRule, Managed, Threshold};
 pub(crate) use names::names_of;
 pub use names::{NameChange, NameDef};
 use scan::Edits;
-pub(crate) use tabs::protections;
+pub(crate) use tabs::{hidden_headings, protections};
 pub use validation::Validation;
 pub(crate) use validation::rules_of as validation_rules;
 
