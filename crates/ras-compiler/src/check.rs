@@ -579,16 +579,19 @@ impl Checker<'_> {
             return;
         }
         let shown = cell_value_label(e);
-        self.warn(e.span, "W0313", format!("`{shown}` は `cellValue`（セルのエラー値 `#N/A` などのことがある値）です。そのまま{what}と、エラー値のとき実行時エラー（型が一致しません）になります。`isError()` で確かめて絞り込むか、`Excel.errorToNull()` で `any` にしてください"));
+        self.warn(e.span, "W0313", ras_i18n::trf!("`{shown}` は `cellValue`（セルのエラー値 `#N/A` などのことがある値）です。そのまま{what}と、エラー値のとき実行時エラー（型が一致しません）になります。`isError()` で確かめて絞り込むか、`Excel.errorToNull()` で `any` にしてください", "`{shown}` is a `cellValue` (it may hold a cell error value such as `#N/A`), so {what} without a check raises a run-time error (type mismatch) when it holds an error value. Narrow it with `isError()`, or make it `any` with `Excel.errorToNull()`."));
     }
 
     /// Reports an error unless a value of type `from` (expression `e`) can be stored into `to`.
     fn coerce(&mut self, e: &Expr, from: &Type, to: &Type) {
         if *from == Type::CellValue && !matches!(to, Type::CellValue | Type::Error) {
             let what = if *to == Type::Any {
-                "`any` の変数・引数に入れる"
+                ras_i18n::tr!(
+                    "`any` の変数・引数に入れる",
+                    "storing it in an `any` variable or argument"
+                )
             } else {
-                "型を変換する"
+                ras_i18n::tr!("型を変換する", "converting it")
             };
             self.warn_cell_value(e, from, what);
         }
@@ -608,18 +611,23 @@ impl Checker<'_> {
             }
         }
         let hint = if from.is_numeric() && to.is_numeric() {
-            format!(
+            ras_i18n::trf!(
                 "（縮小変換です。`as {}` で明示的に変換してください）",
+                " (a narrowing conversion; convert explicitly with `as {}`)",
                 self.show(to)
             )
         } else if matches!(to, Type::Str)
             && (from.is_numeric() || matches!(from, Type::Bool | Type::Date))
         {
-            "（`.toString()` かテンプレート文字列 `${x}` で文字列に変換してください）".to_string()
+            ras_i18n::tr!(
+                "（`.toString()` かテンプレート文字列 `${x}` で文字列に変換してください）",
+                " (convert it to a string with `.toString()` or a template string `${x}`)"
+            )
+            .to_string()
         } else if from.has_struct() && (to.is_any() || *to == Type::Object) {
-            "（構造体は `any` に入れられません。フィールドを個別に渡すか、参照が必要なら `class` を使ってください）".to_string()
+            ras_i18n::tr!("（構造体は `any` に入れられません。フィールドを個別に渡すか、参照が必要なら `class` を使ってください）", " (a struct cannot be stored in `any`; pass the fields one by one, or use a `class` if you need a reference)").to_string()
         } else if matches!((from, to), (Type::Struct(_), Type::Struct(_))) {
-            "（別の構造体型です。リテラルなら `const p: T = { ... }` のように型注釈を付け、そうでなければフィールドを個別に代入してください）".to_string()
+            ras_i18n::tr!("（別の構造体型です。リテラルなら `const p: T = { ... }` のように型注釈を付け、そうでなければフィールドを個別に代入してください）", " (a different struct type; for a literal, add a type annotation as in `const p: T = { ... }`, otherwise assign the fields one by one)").to_string()
         } else {
             String::new()
         };
@@ -627,8 +635,9 @@ impl Checker<'_> {
         self.err(
             e.span,
             "E0301",
-            format!(
+            ras_i18n::trf!(
                 "型 `{}` を `{}` に代入できません{hint}",
+                "Type `{}` is not assignable to `{}`{hint}",
                 self.show(from),
                 self.show(to)
             ),
@@ -653,15 +662,21 @@ impl Checker<'_> {
             return false;
         }
         let what = if to.is_object() {
-            "実行時エラー（型が一致しません）になります"
+            ras_i18n::tr!(
+                "実行時エラー（型が一致しません）になります",
+                "a run-time error (type mismatch) occurs"
+            )
         } else {
-            "VBA の暗黙の型変換になり、変換できなければ実行時エラーになります"
+            ras_i18n::tr!(
+                "VBA の暗黙の型変換になり、変換できなければ実行時エラーになります",
+                "VBA converts it implicitly, with a run-time error if it cannot"
+            )
         };
         let (shown_from, shown_to) = (self.show(from), self.show(to));
         self.warn(
             span,
             "W0306",
-            format!("`{shown_from}` を `{shown_to}` として扱います。値が `{}` のときは{what}（`instanceof` / `typeof` で絞り込むか、`as {shown_to}` で変換してください）", rest.join("` / `")),
+            ras_i18n::trf!("`{shown_from}` を `{shown_to}` として扱います。値が `{}` のときは{what}（`instanceof` / `typeof` で絞り込むか、`as {shown_to}` で変換してください）", "`{shown_from}` is treated as `{shown_to}`. When the value is `{}`, {what} (narrow it with `instanceof` / `typeof`, or convert it with `as {shown_to}`)", rest.join("` / `")),
         );
         true
     }
@@ -681,8 +696,9 @@ impl Checker<'_> {
                     && !matches!(t, Type::Null | Type::WStr | Type::AStr)
             };
             let hint = if unionable(a) && unionable(b) {
-                format!(
+                ras_i18n::trf!(
                     "（どちらの型も受けるには `{}` のようにユニオン型の型注釈を付けてください）",
+                    " (to accept both types, add a union type annotation such as `{}`)",
                     self.show(&Type::union([a.clone(), b.clone()]))
                 )
             } else {
@@ -691,8 +707,9 @@ impl Checker<'_> {
             self.err(
                 span,
                 "E0302",
-                format!(
+                ras_i18n::trf!(
                     "型が一致しません: `{}` と `{}`{hint}",
+                    "Mismatched types: `{}` and `{}`{hint}",
                     self.show(a),
                     self.show(b)
                 ),
@@ -735,7 +752,11 @@ impl Checker<'_> {
             self.err(
                 name.span,
                 "E0101",
-                format!("`{}` はこのスコープで既に宣言されています", name.text),
+                ras_i18n::trf!(
+                    "`{}` はこのスコープで既に宣言されています",
+                    "`{}` is already declared in this scope",
+                    name.text
+                ),
             );
         }
         if let Some(s) = self.fx.scopes.last_mut() {
@@ -833,7 +854,11 @@ impl Checker<'_> {
                 self.err(
                     p.name.span,
                     "E0101",
-                    format!("引数 `{}` が重複しています", p.name.text),
+                    ras_i18n::trf!(
+                        "引数 `{}` が重複しています",
+                        "Duplicate argument `{}`",
+                        p.name.text
+                    ),
                 );
             }
             let offset = u32::from(p.name.span.start());
@@ -862,8 +887,9 @@ impl Checker<'_> {
             self.warn(
                 def.name_span,
                 "W0310",
-                format!(
+                ras_i18n::trf!(
                     "`{}`: 値を返さずに終了する経路があります（その場合は型の既定値が返ります）",
+                    "`{}`: some paths end without returning a value (they return the default value of the type)",
                     def.name
                 ),
             );
@@ -872,11 +898,11 @@ impl Checker<'_> {
             let l = &self.fx.locals[local];
             if l.reassigned && l.kind != LocalKind::Const {
                 let name = l.name.clone();
-                self.err(span, "E0320", format!("アロー関数から参照できるのは再代入されない変数だけです（`{name}` は再代入されています）"));
+                self.err(span, "E0320", ras_i18n::trf!("アロー関数から参照できるのは再代入されない変数だけです（`{name}` は再代入されています）", "An arrow function can only refer to variables that are not reassigned (`{name}` is reassigned)"));
             }
         }
         for (_, span) in std::mem::take(&mut self.fx.row_views) {
-            self.err(span, "E0321", "2次元配列は `a[行][列]` の形で要素を参照してください（行だけを取り出すことはできません）");
+            self.err(span, "E0321", ras_i18n::tr!("2次元配列は `a[行][列]` の形で要素を参照してください（行だけを取り出すことはできません）", "Refer to an element of a 2-D array as `a[row][column]` (a row cannot be taken out on its own)"));
         }
         let fx = std::mem::replace(&mut self.fx, saved_fx);
         let d = &mut self.prog.fns[f];
@@ -900,7 +926,10 @@ impl Checker<'_> {
                 self.err(
                     span,
                     "E0330",
-                    format!("再帰する関数 `{name}` には戻り値の型注釈が必要です"),
+                    ras_i18n::trf!(
+                        "再帰する関数 `{name}` には戻り値の型注釈が必要です",
+                        "The recursive function `{name}` needs a return type annotation"
+                    ),
                 );
                 return Type::Error;
             }
@@ -922,7 +951,7 @@ impl Checker<'_> {
             }
             if self.prog.vars[v].ty == Type::Void {
                 let name = self.prog.vars[v].name.clone();
-                self.err(span, "E0331", format!("`{name}` の型を推論できません（初期化より前に参照されています）。型注釈を付けてください"));
+                self.err(span, "E0331", ras_i18n::trf!("`{name}` の型を推論できません（初期化より前に参照されています）。型注釈を付けてください", "Cannot infer the type of `{name}` (it is referred to before it is initialized). Add a type annotation."));
                 self.prog.vars[v].ty = Type::Error;
             }
         }
@@ -954,7 +983,7 @@ impl Checker<'_> {
                         && omittable(a) == omittable(b)
                 });
             if !same {
-                self.err(set.name_span, "E0155", format!("`{}` の getter と setter で、引数の数・型・省略できるかどうかが一致していません（setter の引数は、getter の引数の後ろに、代入された値を受け取る引数を 1 つ足したものです）", set.name));
+                self.err(set.name_span, "E0155", ras_i18n::trf!("`{}` の getter と setter で、引数の数・型・省略できるかどうかが一致していません（setter の引数は、getter の引数の後ろに、代入された値を受け取る引数を 1 つ足したものです）", "The getter and setter of `{}` differ in the number, types or optionality of their arguments (the setter takes the getter's arguments followed by one argument that receives the assigned value)", set.name));
                 continue;
             }
             let Some(value) = set.params.last() else {
@@ -965,8 +994,9 @@ impl Checker<'_> {
                 self.err(
                     value.span,
                     "E0155",
-                    format!(
+                    ras_i18n::trf!(
                         "`{}` の getter の型（`{}`）と setter の値の型（`{}`）が一致していません",
+                        "The type of the getter of `{}` (`{}`) does not match the value type of its setter (`{}`)",
                         set.name,
                         self.show(&ret),
                         self.show(&value.ty)
@@ -1001,7 +1031,10 @@ impl Checker<'_> {
                         self.err(
                             init.span,
                             "E0132",
-                            "`null` で初期化するフィールドには型注釈が必要です",
+                            ras_i18n::tr!(
+                                "`null` で初期化するフィールドには型注釈が必要です",
+                                "A field initialized with `null` needs a type annotation"
+                            ),
                         );
                     }
                     self.prog.classes[c].fields[i].ty =
@@ -1021,7 +1054,7 @@ impl Checker<'_> {
             ClassKind::Class => {
                 for f in &class.fields {
                     if f.ty.has_struct() && f.vis == ast::Visibility::Public && !f.is_static {
-                        self.err(f.span, "E0394", format!("構造体型のフィールド `{}` は `private` にしてください（VBA のクラスは構造体のフィールドを公開できません。メソッドで受け渡してください）", f.name));
+                        self.err(f.span, "E0394", ras_i18n::trf!("構造体型のフィールド `{}` は `private` にしてください（VBA のクラスは構造体のフィールドを公開できません。メソッドで受け渡してください）", "Make the struct field `{}` `private` (a VBA class cannot expose a struct field; pass it through methods)", f.name));
                     }
                 }
             }
@@ -1030,12 +1063,12 @@ impl Checker<'_> {
                     let d = &self.prog.fns[m];
                     if d.params.iter().any(|p| p.ty.has_struct()) || d.ret_ty().has_struct() {
                         let (span, name) = (d.name_span, d.name.clone());
-                        self.err(span, "E0394", format!("インターフェイスのメソッド `{name}` の引数・戻り値に構造体は使えません（VBA の制限です）"));
+                        self.err(span, "E0394", ras_i18n::trf!("インターフェイスのメソッド `{name}` の引数・戻り値に構造体は使えません（VBA の制限です）", "The arguments and return value of the interface method `{name}` cannot be structs (a VBA limitation)"));
                     }
                 }
                 for f in &class.fields {
                     if f.ty.has_struct() {
-                        self.err(f.span, "E0394", format!("インターフェイスのフィールド `{}` に構造体は使えません（VBA の制限です）", f.name));
+                        self.err(f.span, "E0394", ras_i18n::trf!("インターフェイスのフィールド `{}` に構造体は使えません（VBA の制限です）", "The interface field `{}` cannot be a struct (a VBA limitation)", f.name));
                     }
                 }
             }
@@ -1066,11 +1099,14 @@ impl Checker<'_> {
                 let vba = crate::names::member_ident(&name);
                 if vba.contains('_') {
                     let why = if name.contains('_') {
-                        "名前に `_` を含む".to_string()
+                        ras_i18n::tr!("名前に `_` を含む", "its name contains `_`").to_string()
                     } else {
-                        format!("VBA の予約語と同じ名前の（VBA では `{vba}` になる）")
+                        ras_i18n::trf!(
+                            "VBA の予約語と同じ名前の（VBA では `{vba}` になる）",
+                            "its name is a VBA reserved word (it becomes `{vba}` in VBA)"
+                        )
                     };
-                    self.err(class.name_span, "E0342", format!("インターフェイス `{}` のメンバー `{name}` は、{why}ため、VBA のクラスで実装できません。インターフェイスのメンバーの名前を変えてください", idef.name));
+                    self.err(class.name_span, "E0342", ras_i18n::trf!("インターフェイス `{}` のメンバー `{name}` は、{why}ため、VBA のクラスで実装できません。インターフェイスのメンバーの名前を変えてください", "The member `{name}` of the interface `{}` cannot be implemented by a VBA class because {why}. Rename the interface member.", idef.name));
                 }
             }
             for &m in &idef.methods {
@@ -1087,17 +1123,17 @@ impl Checker<'_> {
                         )
                 });
                 match found {
-                    None => self.err(class.name_span, "E0340", format!("クラス `{}` はインターフェイス `{}` のメソッド `{}` を実装していません", class.name, idef.name, want.name)),
+                    None => self.err(class.name_span, "E0340", ras_i18n::trf!("クラス `{}` はインターフェイス `{}` のメソッド `{}` を実装していません", "The class `{0}` does not implement the method `{2}` of the interface `{1}`", class.name, idef.name, want.name)),
                     Some(f) => {
                         let have = self.prog.fns[f].clone();
                         let same = have.params.len() == want.params.len()
                             && have.params.iter().zip(want.params.iter()).all(|(a, b)| a.ty == b.ty.subst(&env) && a.mode == b.mode)
                             && have.ret_ty() == want.ret_ty().subst(&env);
                         if !same {
-                            self.err(have.name_span, "E0341", format!("`{}` のシグネチャがインターフェイス `{}` と一致しません", have.name, idef.name));
+                            self.err(have.name_span, "E0341", ras_i18n::trf!("`{}` のシグネチャがインターフェイス `{}` と一致しません", "The signature of `{}` does not match the interface `{}`", have.name, idef.name));
                         }
                         if have.vis != Visibility::Public {
-                            self.err(have.name_span, "E0341", format!("インターフェイスを実装するメソッド `{}` は public である必要があります", have.name));
+                            self.err(have.name_span, "E0341", ras_i18n::trf!("インターフェイスを実装するメソッド `{}` は public である必要があります", "The method `{}` implements an interface, so it must be public", have.name));
                         }
                     }
                 }
@@ -1112,7 +1148,7 @@ impl Checker<'_> {
                         && matches!(self.prog.fns[f].kind, FnKind::Getter { .. })
                 });
                 if !ok {
-                    self.err(class.name_span, "E0340", format!("クラス `{}` はインターフェイス `{}` のプロパティ `{}` を実装していません", class.name, idef.name, field.name));
+                    self.err(class.name_span, "E0340", ras_i18n::trf!("クラス `{}` はインターフェイス `{}` のプロパティ `{}` を実装していません", "The class `{0}` does not implement the property `{2}` of the interface `{1}`", class.name, idef.name, field.name));
                 }
             }
         }
@@ -1487,7 +1523,11 @@ impl Checker<'_> {
     fn cond(&mut self, e: &Expr) {
         let t = self.value(e, Some(&Type::Bool));
         self.cond_type = t.clone();
-        self.warn_cell_value(e, &t, "条件に使う");
+        self.warn_cell_value(
+            e,
+            &t,
+            ras_i18n::tr!("条件に使う", "using it as a condition"),
+        );
         if !matches!(t, Type::Bool | Type::Any | Type::CellValue | Type::Error) {
             // VBA: a number is true unless it is 0; a Range stands for its value.
             if self.is_numeric(&t) || matches!(t, Type::Enum(_)) {
@@ -1499,7 +1539,7 @@ impl Checker<'_> {
                     format!("{}.{member}", self.source_operand(e)),
                 );
             }
-            self.err(e.span, "E0303", format!("条件式は `boolean` である必要があります（`{}` です）。比較演算子で明示してください", self.show(&t)));
+            self.err(e.span, "E0303", ras_i18n::trf!("条件式は `boolean` である必要があります（`{}` です）。比較演算子で明示してください", "A condition must be `boolean` (this is `{}`). Use a comparison operator.", self.show(&t)));
         }
     }
 
@@ -1512,7 +1552,11 @@ impl Checker<'_> {
                 self.warn(
                     d.span,
                     "W0110",
-                    format!("不明なループデコレータ `@{}` は無視されます", d.name.text),
+                    ras_i18n::trf!(
+                        "不明なループデコレータ `@{}` は無視されます",
+                        "Unknown loop decorator `@{}` is ignored",
+                        d.name.text
+                    ),
                 );
             }
         }
@@ -1534,7 +1578,14 @@ impl Checker<'_> {
                         | ExprKind::Error
                 );
                 if !effectful && !t.is_error() {
-                    self.warn(e.span, "W0311", "この式の値は使われていません");
+                    self.warn(
+                        e.span,
+                        "W0311",
+                        ras_i18n::tr!(
+                            "この式の値は使われていません",
+                            "The value of this expression is unused"
+                        ),
+                    );
                 }
             }
             StmtKind::Block(b) => self.block(b),
@@ -1599,7 +1650,7 @@ impl Checker<'_> {
                 let elem = match &it {
                     _ if matches!(iter.kind, ExprKind::Range { .. }) => self.range_iter(iter),
                     Type::Array(_) if it.dims() == 2 => {
-                        self.err(iter.span, "E0304", "2次元配列は `for...of` で列挙できません。添字の `for` を使ってください");
+                        self.err(iter.span, "E0304", ras_i18n::tr!("2次元配列は `for...of` で列挙できません。添字の `for` を使ってください", "A 2-D array cannot be iterated with `for...of`. Use a `for` loop over the indexes."));
                         Type::Error
                     }
                     Type::Array(e) => (**e).clone(),
@@ -1619,14 +1670,20 @@ impl Checker<'_> {
                     other => {
                         let shown = self.show(other);
                         let hint = if matches!(other, Type::Map(..)) {
-                            "（`map.keys()` を列挙してください）"
+                            ras_i18n::tr!(
+                                "（`map.keys()` を列挙してください）",
+                                " (iterate over `map.keys()`)"
+                            )
                         } else {
                             ""
                         };
                         self.err(
                             iter.span,
                             "E0304",
-                            format!("`{shown}` は `for...of` で列挙できません{hint}"),
+                            ras_i18n::trf!(
+                                "`{shown}` は `for...of` で列挙できません{hint}",
+                                "`{shown}` cannot be iterated with `for...of`{hint}"
+                            ),
                         );
                         Type::Error
                     }
@@ -1641,8 +1698,9 @@ impl Checker<'_> {
                             self.err(
                                 t.span(),
                                 "E0301",
-                                format!(
+                                ras_i18n::trf!(
                                     "要素の型 `{}` を `{}` に代入できません",
+                                    "The element type `{}` is not assignable to `{}`",
                                     self.show(&elem),
                                     self.show(&declared)
                                 ),
@@ -1689,7 +1747,11 @@ impl Checker<'_> {
             }
             StmtKind::Switch { disc, cases } => {
                 let dt = self.value(disc, None);
-                self.warn_cell_value(disc, &dt, "`switch` で比べる");
+                self.warn_cell_value(
+                    disc,
+                    &dt,
+                    ras_i18n::tr!("`switch` で比べる", "comparing it in `switch`"),
+                );
                 self.fx.switch_depth += 1;
                 let mut seen_default = false;
                 for c in cases {
@@ -1697,12 +1759,19 @@ impl Checker<'_> {
                         Some(t) => {
                             let tt = self.value(t, Some(&dt));
                             if !self.comparable(&dt, &tt, true) {
-                                self.err(t.span, "E0305", format!("`case` の値（`{}`）を `switch` の値（`{}`）と比較できません", self.show(&tt), self.show(&dt)));
+                                self.err(t.span, "E0305", ras_i18n::trf!("`case` の値（`{}`）を `switch` の値（`{}`）と比較できません", "The `case` value (`{}`) cannot be compared with the `switch` value (`{}`)", self.show(&tt), self.show(&dt)));
                             }
                         }
                         None => {
                             if seen_default {
-                                self.err(c.span, "E0306", "`default` は 1 つだけ書けます");
+                                self.err(
+                                    c.span,
+                                    "E0306",
+                                    ras_i18n::tr!(
+                                        "`default` は 1 つだけ書けます",
+                                        "Only one `default` is allowed"
+                                    ),
+                                );
                             }
                             seen_default = true;
                         }
@@ -1722,21 +1791,27 @@ impl Checker<'_> {
                             self.err(
                                 c.span,
                                 "E0350",
-                                "`resume;` を書いた `catch` ブロックには他の文を書けません",
+                                ras_i18n::tr!("`resume;` を書いた `catch` ブロックには他の文を書けません", "A `catch` block with `resume;` cannot contain other statements"),
                             );
                         }
                         if c.param.is_some() {
                             self.err(
                                 c.span,
                                 "E0350",
-                                "`catch { resume; }` ではエラー変数を受け取れません",
+                                ras_i18n::tr!(
+                                    "`catch { resume; }` ではエラー変数を受け取れません",
+                                    "`catch { resume; }` cannot take an error variable"
+                                ),
                             );
                         }
                         if t.finally.is_some() {
                             self.err(
                                 c.span,
                                 "E0350",
-                                "`catch { resume; }` に `finally` は付けられません",
+                                ras_i18n::tr!(
+                                    "`catch { resume; }` に `finally` は付けられません",
+                                    "`catch { resume; }` cannot have `finally`"
+                                ),
                             );
                         }
                         self.fx.blockers.push("resume");
@@ -1760,7 +1835,7 @@ impl Checker<'_> {
                 if !(t == err_ty
                     || matches!(t, Type::Str | Type::Any | Type::CellValue | Type::Error))
                 {
-                    self.err(e.span, "E0351", "`throw` できるのは `new Error(\"...\")`・`catch` で受け取ったエラー・文字列のいずれかです");
+                    self.err(e.span, "E0351", ras_i18n::tr!("`throw` できるのは `new Error(\"...\")`・`catch` で受け取ったエラー・文字列のいずれかです", "`throw` takes `new Error(\"...\")`, an error caught by `catch`, or a string"));
                 }
             }
             StmtKind::Return(value) => {
@@ -1795,7 +1870,7 @@ impl Checker<'_> {
                             self.err(
                                 v.span,
                                 "E0307",
-                                "戻り値のない関数（`void`）から値は返せません",
+                                ras_i18n::tr!("戻り値のない関数（`void`）から値は返せません", "A function without a return value (`void`) cannot return a value"),
                             );
                         }
                     }
@@ -1808,7 +1883,11 @@ impl Checker<'_> {
                             self.err(
                                 s.span,
                                 "E0307",
-                                format!("`{}` 型の値を返す必要があります", self.show(&d)),
+                                ras_i18n::trf!(
+                                    "`{}` 型の値を返す必要があります",
+                                    "A value of type `{}` must be returned",
+                                    self.show(&d)
+                                ),
                             );
                         }
                     }
@@ -1821,7 +1900,7 @@ impl Checker<'_> {
                                     self.err(
                                         v.span,
                                         "E0308",
-                                        "`null` を返す関数には戻り値の型注釈が必要です",
+                                        ras_i18n::tr!("`null` を返す関数には戻り値の型注釈が必要です", "A function that returns `null` needs a return type annotation"),
                                     );
                                     Type::Error
                                 } else {
@@ -1843,7 +1922,10 @@ impl Checker<'_> {
                     self.err(
                         s.span,
                         "E0309",
-                        "アロー関数の中から外側のループを `break` できません",
+                        ras_i18n::tr!(
+                            "アロー関数の中から外側のループを `break` できません",
+                            "Cannot `break` out of an enclosing loop from inside an arrow function"
+                        ),
                     );
                 } else if let Some(l) = label {
                     if !self
@@ -1855,14 +1937,21 @@ impl Checker<'_> {
                         self.err(
                             l.span,
                             "E0309",
-                            format!("ラベル `{}` の付いたループがありません", l.text),
+                            ras_i18n::trf!(
+                                "ラベル `{}` の付いたループがありません",
+                                "No loop has the label `{}`",
+                                l.text
+                            ),
                         );
                     }
                 } else if self.fx.loops.is_empty() && self.fx.switch_depth == 0 {
                     self.err(
                         s.span,
                         "E0309",
-                        "`break` はループか `switch` の中でのみ使えます",
+                        ras_i18n::tr!(
+                            "`break` はループか `switch` の中でのみ使えます",
+                            "`break` is only allowed inside a loop or `switch`"
+                        ),
                     );
                 }
             }
@@ -1871,7 +1960,10 @@ impl Checker<'_> {
                     self.err(
                         s.span,
                         "E0309",
-                        "アロー関数の中から外側のループを `continue` できません",
+                        ras_i18n::tr!(
+                            "アロー関数の中から外側のループを `continue` できません",
+                            "Cannot `continue` an enclosing loop from inside an arrow function"
+                        ),
                     );
                 } else if let Some(l) = label {
                     if !self
@@ -1883,11 +1975,22 @@ impl Checker<'_> {
                         self.err(
                             l.span,
                             "E0309",
-                            format!("ラベル `{}` の付いたループがありません", l.text),
+                            ras_i18n::trf!(
+                                "ラベル `{}` の付いたループがありません",
+                                "No loop has the label `{}`",
+                                l.text
+                            ),
                         );
                     }
                 } else if self.fx.loops.is_empty() {
-                    self.err(s.span, "E0309", "`continue` はループの中でのみ使えます");
+                    self.err(
+                        s.span,
+                        "E0309",
+                        ras_i18n::tr!(
+                            "`continue` はループの中でのみ使えます",
+                            "`continue` is only allowed inside a loop"
+                        ),
+                    );
                 }
             }
             StmtKind::Labeled { label, body } => {
@@ -1899,7 +2002,14 @@ impl Checker<'_> {
                         | StmtKind::DoWhile { .. }
                 );
                 if !is_loop {
-                    self.err(label.span, "E0309", "ラベルはループにのみ付けられます");
+                    self.err(
+                        label.span,
+                        "E0309",
+                        ras_i18n::tr!(
+                            "ラベルはループにのみ付けられます",
+                            "Only loops can have labels"
+                        ),
+                    );
                     self.stmt(body);
                     return;
                 }
@@ -1912,7 +2022,11 @@ impl Checker<'_> {
                     self.err(
                         label.span,
                         "E0101",
-                        format!("ラベル `{}` は既に使われています", label.text),
+                        ras_i18n::trf!(
+                            "ラベル `{}` は既に使われています",
+                            "The label `{}` is already used",
+                            label.text
+                        ),
                     );
                 }
                 // The loop statement pushes its own (unlabelled) entry; label it afterwards.
@@ -1922,11 +2036,14 @@ impl Checker<'_> {
                 self.err(
                     s.span,
                     "E0350",
-                    "`resume;` は `catch { resume; }` の形でのみ使えます",
+                    ras_i18n::tr!(
+                        "`resume;` は `catch { resume; }` の形でのみ使えます",
+                        "`resume;` is only allowed in the form `catch { resume; }`"
+                    ),
                 );
             }
             StmtKind::Fn(f) => {
-                self.err(f.name.span, "E0352", "関数の中に関数は宣言できません。アロー関数を変数に代入するか、モジュールの最上位に宣言してください");
+                self.err(f.name.span, "E0352", ras_i18n::tr!("関数の中に関数は宣言できません。アロー関数を変数に代入するか、モジュールの最上位に宣言してください", "Functions cannot be declared inside a function. Assign an arrow function to a variable, or declare it at the top level of the module."));
             }
         }
     }
@@ -1953,7 +2070,14 @@ impl Checker<'_> {
             v.ty.as_ref()
                 .map(|t| resolve_type(self.prog, self.module, &tps, t));
         if declared == Some(Type::Void) {
-            self.err(v.span, "E0360", "`void` 型の変数は宣言できません");
+            self.err(
+                v.span,
+                "E0360",
+                ras_i18n::tr!(
+                    "`void` 型の変数は宣言できません",
+                    "A variable of type `void` cannot be declared"
+                ),
+            );
         }
         // Top-level variables of the module are globals initialised inside Main / the module initializer.
         let offset = u32::from(v.name.span.start());
@@ -1984,20 +2108,37 @@ impl Checker<'_> {
                 self.err(
                     v.name.span,
                     "E0132",
-                    "`null` で初期化する変数には型注釈が必要です",
+                    ras_i18n::tr!(
+                        "`null` で初期化する変数には型注釈が必要です",
+                        "A variable initialized with `null` needs a type annotation"
+                    ),
                 );
                 Type::Error
             }
             (None, Some(t)) => t,
             (None, None) => {
                 if global.is_none() {
-                    self.err(v.name.span, "E0132", "型注釈か初期化式が必要です");
+                    self.err(
+                        v.name.span,
+                        "E0132",
+                        ras_i18n::tr!(
+                            "型注釈か初期化式が必要です",
+                            "A type annotation or an initializer is required"
+                        ),
+                    );
                 }
                 Type::Error
             }
         };
         if v.kind == ast::VarKind::Const && v.init.is_none() && global.is_none() {
-            self.err(v.name.span, "E0133", "`const` には初期化式が必要です");
+            self.err(
+                v.name.span,
+                "E0133",
+                ras_i18n::tr!(
+                    "`const` には初期化式が必要です",
+                    "`const` requires an initializer"
+                ),
+            );
         }
         if v.kind == ast::VarKind::Using {
             let ok = match &ty {
@@ -2012,7 +2153,7 @@ impl Checker<'_> {
                 _ => false,
             };
             if !ok {
-                self.err(v.span, "E0361", "`using` で束縛できるのは `dispose()` メソッドを持つオブジェクトか `fastMode()` です");
+                self.err(v.span, "E0361", ras_i18n::tr!("`using` で束縛できるのは `dispose()` メソッドを持つオブジェクトか `fastMode()` です", "`using` can only bind an object with a `dispose()` method, or `fastMode()`"));
             }
         }
         match global {
@@ -2109,14 +2250,24 @@ impl Checker<'_> {
         let t = self.expr(e, expect);
         match &t {
             Type::Void => {
-                self.err(e.span, "E0370", "この式は値を返しません（`void`）");
+                self.err(
+                    e.span,
+                    "E0370",
+                    ras_i18n::tr!(
+                        "この式は値を返しません（`void`）",
+                        "This expression has no value (`void`)"
+                    ),
+                );
                 Type::Error
             }
             Type::Ns(_) => {
                 self.err(
                     e.span,
                     "E0370",
-                    "ここには値が必要です（モジュール・名前空間・型は値として使えません）",
+                    ras_i18n::tr!(
+                        "ここには値が必要です（モジュール・名前空間・型は値として使えません）",
+                        "A value is required here (modules, namespaces and types are not values)"
+                    ),
                 );
                 Type::Error
             }
@@ -2183,7 +2334,7 @@ impl Checker<'_> {
             ExprKind::Error => Type::Error,
             // Only reachable where the parser allows them but the context does not (spec §4.5).
             ExprKind::FromEnd(x) => {
-                self.err(e.span, "E0386", "`^`（末尾からの位置）は、配列・文字列の添字か範囲の端にそのまま書いてください（`xs[^1]`、`xs[..^1]`。式は `xs[^(i + 1)]` のように括弧で囲みます）");
+                self.err(e.span, "E0386", ras_i18n::tr!("`^`（末尾からの位置）は、配列・文字列の添字か範囲の端にそのまま書いてください（`xs[^1]`、`xs[..^1]`。式は `xs[^(i + 1)]` のように括弧で囲みます）", "Write `^` (a position from the end) directly in an array or string index or at the end of a range (`xs[^1]`, `xs[..^1]`; put an expression in parentheses, as in `xs[^(i + 1)]`)"));
                 self.value(x, None);
                 Type::Error
             }
@@ -2191,7 +2342,10 @@ impl Checker<'_> {
                 self.err(
                     e.span,
                     "E0417",
-                    "複数の添字（`v[i, j]`）は、`any` の値の添字にだけ書けます",
+                    ras_i18n::tr!(
+                        "複数の添字（`v[i, j]`）は、`any` の値の添字にだけ書けます",
+                        "Multiple indexes (`v[i, j]`) are only allowed on `any` values"
+                    ),
                 );
                 for x in subs {
                     self.value(x, None);
@@ -2202,7 +2356,7 @@ impl Checker<'_> {
                 self.err(
                     e.span,
                     "E0386",
-                    "範囲（`..`）は配列・文字列の添字と `for...of` でだけ使えます",
+                    ras_i18n::tr!("範囲（`..`）は配列・文字列の添字と `for...of` でだけ使えます", "Ranges (`..`) are only allowed in array and string indexes and in `for...of`"),
                 );
                 for x in [start, end].into_iter().flatten() {
                     self.value(x, None);
@@ -2215,7 +2369,10 @@ impl Checker<'_> {
                         self.err(
                             e.span,
                             "E0380",
-                            "整数リテラルが `long` の範囲を超えています",
+                            ras_i18n::tr!(
+                                "整数リテラルが `long` の範囲を超えています",
+                                "Integer literal is out of the range of `long`"
+                            ),
                         );
                     }
                     Type::Long
@@ -2227,7 +2384,10 @@ impl Checker<'_> {
                     self.err(
                         e.span,
                         "E0380",
-                        "整数リテラルが `long` の範囲を超えています",
+                        ras_i18n::tr!(
+                            "整数リテラルが `long` の範囲を超えています",
+                            "Integer literal is out of the range of `long`"
+                        ),
                     );
                     Type::Error
                 }
@@ -2255,7 +2415,11 @@ impl Checker<'_> {
                             self.err(
                                 x.span,
                                 "E0381",
-                                format!("`{}` は文字列に埋め込めません", self.show(&t)),
+                                ras_i18n::trf!(
+                                    "`{}` は文字列に埋め込めません",
+                                    "`{}` cannot be embedded in a string",
+                                    self.show(&t)
+                                ),
                             );
                         }
                     }
@@ -2273,9 +2437,11 @@ impl Checker<'_> {
                     self.err(
                         e.span,
                         "E0382",
-                        format!(
+                        ras_i18n::trf!(
                             "プロパティ `{}` には引数が必要です（`{}(...)` と書きます）",
-                            id.text, id.text
+                            "The property `{}` takes arguments (write `{}(...)`)",
+                            id.text,
+                            id.text
                         ),
                     );
                     Type::Error
@@ -2289,7 +2455,7 @@ impl Checker<'_> {
                         // Host functions without required arguments read like properties (`Now`, `Cells`).
                         def.ret_ty()
                     } else {
-                        self.err(e.span, "E0382", format!("関数 `{}` を値として使うことはできません。呼び出すか、アロー関数 `(x) => {}(x)` で包んでください", id.text, id.text));
+                        self.err(e.span, "E0382", ras_i18n::trf!("関数 `{}` を値として使うことはできません。呼び出すか、アロー関数 `(x) => {}(x)` で包んでください", "The function `{}` cannot be used as a value. Call it, or wrap it in an arrow function `(x) => {}(x)`.", id.text, id.text));
                         Type::Error
                     }
                 }
@@ -2300,7 +2466,11 @@ impl Checker<'_> {
                         self.err(
                             e.span,
                             "E0382",
-                            format!("組み込み関数 `{}` は呼び出して使ってください", id.text),
+                            ras_i18n::trf!(
+                                "組み込み関数 `{}` は呼び出して使ってください",
+                                "The built-in function `{}` must be called",
+                                id.text
+                            ),
                         );
                         Type::Error
                     }
@@ -2326,7 +2496,7 @@ impl Checker<'_> {
                         Type::Class(c, args)
                     }
                     _ => {
-                        self.err(e.span, "E0383", "`this` はクラスのインスタンスメソッド、拡張メソッド、フォームのコードビハインドの中でのみ使えます");
+                        self.err(e.span, "E0383", ras_i18n::tr!("`this` はクラスのインスタンスメソッド、拡張メソッド、フォームのコードビハインドの中でのみ使えます", "`this` is only allowed in instance methods of classes, extension methods and a form's code-behind"));
                         Type::Error
                     }
                 }
@@ -2335,7 +2505,10 @@ impl Checker<'_> {
                 self.err(
                     e.span,
                     "E0140",
-                    "`super` には対応していません（クラスの継承は未対応です）",
+                    ras_i18n::tr!(
+                        "`super` には対応していません（クラスの継承は未対応です）",
+                        "`super` is not supported (class inheritance is not supported)"
+                    ),
                 );
                 Type::Error
             }
@@ -2350,8 +2523,9 @@ impl Checker<'_> {
                     self.err(
                         e.span,
                         "E0392",
-                        format!(
+                        ras_i18n::trf!(
                             "`{}` には {} 個の要素が必要です（{} 個あります）",
+                            "`{}` needs {} elements ({} given)",
                             self.show(&Type::Struct(*s)),
                             fields.len(),
                             items.len()
@@ -2376,7 +2550,7 @@ impl Checker<'_> {
                 };
                 if let Some(Type::Array(el)) = expect {
                     if matches!(**el, Type::Array(_)) && !items.is_empty() {
-                        self.err(e.span, "E0384", "2次元配列は配列リテラルでは作れません。`new Array<T>(行数, 列数)` を使ってください");
+                        self.err(e.span, "E0384", ras_i18n::tr!("2次元配列は配列リテラルでは作れません。`new Array<T>(行数, 列数)` を使ってください", "A 2-D array cannot be created with an array literal. Use `new Array<T>(rows, columns)`."));
                     }
                 }
                 let mut elem: Option<Type> = elem_expect.clone();
@@ -2397,7 +2571,7 @@ impl Checker<'_> {
                         Some(t @ Type::Array(_)) => t.clone(),
                         Some(t @ (Type::Any | Type::CellValue)) => Type::array(t.clone()),
                         _ => {
-                            self.err(e.span, "E0385", "配列リテラルの要素の型を決められません。`let a: int[] = []` のように型注釈を付けてください");
+                            self.err(e.span, "E0385", ras_i18n::tr!("配列リテラルの要素の型を決められません。`let a: int[] = []` のように型注釈を付けてください", "Cannot determine the element type of the array literal. Add a type annotation, as in `let a: int[] = []`."));
                             Type::Error
                         }
                     },
@@ -2410,9 +2584,9 @@ impl Checker<'_> {
                 let t = self.value(operand, None);
                 if *op != UnaryOp::TypeOf {
                     let what = if *op == UnaryOp::Not {
-                        "条件に使う"
+                        ras_i18n::tr!("条件に使う", "using it as a condition")
                     } else {
-                        "演算に使う"
+                        ras_i18n::tr!("演算に使う", "using it in arithmetic")
                     };
                     self.warn_cell_value(operand, &t, what);
                 }
@@ -2429,8 +2603,9 @@ impl Checker<'_> {
                             self.err(
                                 operand.span,
                                 "E0303",
-                                format!(
+                                ras_i18n::trf!(
                                     "`!` は `boolean` にのみ使えます（`{}` です）",
+                                    "`!` only applies to `boolean` (this is `{}`)",
                                     self.show(&t)
                                 ),
                             );
@@ -2442,7 +2617,11 @@ impl Checker<'_> {
                             self.err(
                                 operand.span,
                                 "E0387",
-                                format!("数値が必要です（`{}` です）", self.show(&t)),
+                                ras_i18n::trf!(
+                                    "数値が必要です（`{}` です）",
+                                    "Expected a number (this is `{}`)",
+                                    self.show(&t)
+                                ),
                             );
                             return Type::Error;
                         }
@@ -2473,7 +2652,14 @@ impl Checker<'_> {
                                 Type::Any | Type::CellValue | Type::Error | Type::Enum(_)
                             ))
                         {
-                            self.err(operand.span, "E0387", "`~` は整数にのみ使えます");
+                            self.err(
+                                operand.span,
+                                "E0387",
+                                ras_i18n::tr!(
+                                    "`~` は整数にのみ使えます",
+                                    "`~` only applies to integers"
+                                ),
+                            );
                             return Type::Error;
                         }
                         match t {
@@ -2486,13 +2672,18 @@ impl Checker<'_> {
             }
             ExprKind::IncDec { operand, .. } => {
                 let t = self.lvalue(operand, true);
-                self.warn_cell_value(operand, &t, "演算に使う");
+                self.warn_cell_value(
+                    operand,
+                    &t,
+                    ras_i18n::tr!("演算に使う", "using it in arithmetic"),
+                );
                 if !self.is_numeric(&t) {
                     self.err(
                         operand.span,
                         "E0387",
-                        format!(
+                        ras_i18n::trf!(
                             "`++` / `--` は数値にのみ使えます（`{}` です）",
+                            "`++` / `--` only apply to numbers (this is `{}`)",
                             self.show(&t)
                         ),
                     );
@@ -2513,7 +2704,7 @@ impl Checker<'_> {
                             && vt != Type::Null
                             && self.prog.default_member_target(info, target).is_some()
                         {
-                            self.err(value.span, "E0325", format!("ここにオブジェクト（`{}`）は代入できません（セル範囲を返すプロパティへの代入は、その `value` への代入になります。値を代入してください）", self.show(&vt)));
+                            self.err(value.span, "E0325", ras_i18n::trf!("ここにオブジェクト（`{}`）は代入できません（セル範囲を返すプロパティへの代入は、その `value` への代入になります。値を代入してください）", "An object (`{}`) cannot be assigned here (assigning to a property that returns a cell range assigns to its `value`; assign a value)", self.show(&vt)));
                         } else {
                             self.coerce(value, &vt, &tt);
                         }
@@ -2525,8 +2716,9 @@ impl Checker<'_> {
                             self.err(
                                 e.span,
                                 "E0301",
-                                format!(
+                                ras_i18n::trf!(
                                     "`{}=` の結果（`{}`）を `{}` に代入できません",
+                                    "The result of `{}=` (`{}`) is not assignable to `{}`",
                                     op.symbol(),
                                     self.show(&rt),
                                     self.show(&tt)
@@ -2564,7 +2756,7 @@ impl Checker<'_> {
             } => self.call(e, callee, type_args, args, expect),
             ExprKind::New { ty, args } => self.new_expr(e, ty, args),
             ExprKind::NamedArg { value, .. } => {
-                self.err(e.span, "E0411", "名前付き引数は、宣言された関数・メソッド・コンストラクタの呼び出しにだけ書けます");
+                self.err(e.span, "E0411", ras_i18n::tr!("名前付き引数は、宣言された関数・メソッド・コンストラクタの呼び出しにだけ書けます", "Named arguments are only allowed in calls of declared functions, methods and constructors"));
                 self.expr(value, None);
                 Type::Error
             }
@@ -2574,7 +2766,7 @@ impl Checker<'_> {
                 optional,
             } => {
                 if *optional {
-                    self.err(e.span, "E0388", "オプショナルチェーン（`?.`）には対応していません。`!= null` で判定してください");
+                    self.err(e.span, "E0388", ras_i18n::tr!("オプショナルチェーン（`?.`）には対応していません。`!= null` で判定してください", "Optional chaining (`?.`) is not supported. Test with `!= null`."));
                 }
                 let ot = self.expr(object, None);
                 match self.member_access(e, object, &ot, name) {
@@ -2586,9 +2778,11 @@ impl Checker<'_> {
                         self.err(
                             name.span,
                             "E0382",
-                            format!(
+                            ras_i18n::trf!(
                                 "プロパティ `{}` には引数が必要です（`{}(...)` と書きます）",
-                                name.text, name.text
+                                "The property `{}` takes arguments (write `{}(...)`)",
+                                name.text,
+                                name.text
                             ),
                         );
                         Type::Error
@@ -2612,8 +2806,9 @@ impl Checker<'_> {
                             self.err(
                                 name.span,
                                 "E0382",
-                                format!(
+                                ras_i18n::trf!(
                                     "メソッド `{}` は呼び出して使ってください（`()` が必要です）",
+                                    "The method `{}` must be called (it needs `()`)",
                                     name.text
                                 ),
                             );
@@ -2627,8 +2822,9 @@ impl Checker<'_> {
                             self.err(
                                 name.span,
                                 "E0382",
-                                format!(
+                                ras_i18n::trf!(
                                     "メソッド `{}` は呼び出して使ってください（`()` が必要です）",
+                                    "The method `{}` must be called (it needs `()`)",
                                     name.text
                                 ),
                             );
@@ -2650,7 +2846,11 @@ impl Checker<'_> {
                 match &ot {
                     Type::Array(el) => {
                         let it = self.value(index, Some(&Type::Int));
-                        self.warn_cell_value(index, &it, "添字に使う");
+                        self.warn_cell_value(
+                            index,
+                            &it,
+                            ras_i18n::tr!("添字に使う", "using it as an index"),
+                        );
                         if !(it.is_integer()
                             || matches!(
                                 it,
@@ -2660,8 +2860,9 @@ impl Checker<'_> {
                             self.err(
                                 index.span,
                                 "E0389",
-                                format!(
+                                ras_i18n::trf!(
                                     "配列の添字は整数である必要があります（`{}` です）",
+                                    "An array index must be an integer (this is `{}`)",
                                     self.show(&it)
                                 ),
                             );
@@ -2675,14 +2876,21 @@ impl Checker<'_> {
                     }
                     Type::Str => {
                         let it = self.value(index, Some(&Type::Int));
-                        self.warn_cell_value(index, &it, "添字に使う");
+                        self.warn_cell_value(
+                            index,
+                            &it,
+                            ras_i18n::tr!("添字に使う", "using it as an index"),
+                        );
                         if !(it.is_integer()
                             || matches!(it, Type::Any | Type::CellValue | Type::Error))
                         {
                             self.err(
                                 index.span,
                                 "E0389",
-                                "文字列の添字は整数である必要があります",
+                                ras_i18n::tr!(
+                                    "文字列の添字は整数である必要があります",
+                                    "A string index must be an integer"
+                                ),
                             );
                         }
                         Type::Str
@@ -2706,7 +2914,10 @@ impl Checker<'_> {
                                 self.err(
                                     index.span,
                                     "E0389",
-                                    format!("`{shown}` の要素は {n} 個です"),
+                                    ras_i18n::trf!(
+                                        "`{shown}` の要素は {n} 個です",
+                                        "`{shown}` has {n} elements"
+                                    ),
                                 );
                                 Type::Error
                             }
@@ -2714,7 +2925,10 @@ impl Checker<'_> {
                                 self.err(
                                     index.span,
                                     "E0389",
-                                    "タプルの添字は整数リテラル（`t[0]`）で書いてください",
+                                    ras_i18n::tr!(
+                                        "タプルの添字は整数リテラル（`t[0]`）で書いてください",
+                                        "Index a tuple with an integer literal (`t[0]`)"
+                                    ),
                                 );
                                 Type::Error
                             }
@@ -2735,13 +2949,21 @@ impl Checker<'_> {
                     }
                     Type::Any | Type::Object => {
                         let it = self.value(index, None);
-                        self.warn_cell_value(index, &it, "添字に使う");
+                        self.warn_cell_value(
+                            index,
+                            &it,
+                            ras_i18n::tr!("添字に使う", "using it as an index"),
+                        );
                         Type::Any
                     }
                     // The elements of a cell value (a 2-D array) may be error values.
                     Type::CellValue => {
                         let it = self.value(index, None);
-                        self.warn_cell_value(index, &it, "添字に使う");
+                        self.warn_cell_value(
+                            index,
+                            &it,
+                            ras_i18n::tr!("添字に使う", "using it as an index"),
+                        );
                         Type::CellValue
                     }
                     Type::Error => {
@@ -2751,7 +2973,14 @@ impl Checker<'_> {
                     other => {
                         let shown = self.show(other);
                         self.value(index, None);
-                        self.err(e.span, "E0389", format!("`{shown}` は添字で参照できません"));
+                        self.err(
+                            e.span,
+                            "E0389",
+                            ras_i18n::trf!(
+                                "`{shown}` は添字で参照できません",
+                                "`{shown}` cannot be indexed"
+                            ),
+                        );
                         Type::Error
                     }
                 }
@@ -2762,14 +2991,19 @@ impl Checker<'_> {
                 let from = self.value(expr, Some(&target));
                 // `v as any` says the value is wanted as it is; any other type converts it.
                 if !target.is_any() {
-                    self.warn_cell_value(expr, &from, "型を変換する");
+                    self.warn_cell_value(
+                        expr,
+                        &from,
+                        ras_i18n::tr!("型を変換する", "converting it"),
+                    );
                 }
                 if !self.castable(&from, &target) {
                     self.err(
                         e.span,
                         "E0390",
-                        format!(
+                        ras_i18n::trf!(
                             "`{}` を `{}` に変換できません",
+                            "Cannot convert `{}` to `{}`",
                             self.show(&from),
                             self.show(&target)
                         ),
@@ -2789,14 +3023,20 @@ impl Checker<'_> {
                     self.err(
                         expr.span,
                         "E0391",
-                        "`instanceof` の左辺はオブジェクトである必要があります",
+                        ras_i18n::tr!(
+                            "`instanceof` の左辺はオブジェクトである必要があります",
+                            "The left side of `instanceof` must be an object"
+                        ),
                     );
                 }
                 if !matches!(target, Type::Class(..) | Type::Error) {
                     self.err(
                         ty.span(),
                         "E0391",
-                        "`instanceof` の右辺はクラスかインターフェイスである必要があります",
+                        ras_i18n::tr!(
+                            "`instanceof` の右辺はクラスかインターフェイスである必要があります",
+                            "The right side of `instanceof` must be a class or an interface"
+                        ),
                     );
                 }
                 Type::Bool
@@ -2821,13 +3061,24 @@ impl Checker<'_> {
                 self.err(
                     p.key.span,
                     "E0392",
-                    format!("フィールド `{}` が重複しています", p.key.text),
+                    ras_i18n::trf!(
+                        "フィールド `{}` が重複しています",
+                        "Duplicate field `{}`",
+                        p.key.text
+                    ),
                 );
                 ok = false;
             }
         }
         if props.is_empty() {
-            self.err(e.span, "E0392", "空のオブジェクトリテラルは使えません");
+            self.err(
+                e.span,
+                "E0392",
+                ras_i18n::tr!(
+                    "空のオブジェクトリテラルは使えません",
+                    "Empty object literals are not allowed"
+                ),
+            );
             return Type::Error;
         }
         let target = match expect {
@@ -2848,8 +3099,9 @@ impl Checker<'_> {
                             self.err(
                                 p.key.span,
                                 "E0202",
-                                format!(
+                                ras_i18n::trf!(
                                     "`{}` にフィールド `{}` はありません",
+                                    "`{}` has no field `{}`",
                                     self.show(&Type::Struct(s)),
                                     p.key.text
                                 ),
@@ -2865,7 +3117,7 @@ impl Checker<'_> {
                     .map(|(f, _)| format!("`{}`", f.0))
                     .collect();
                 if !missing.is_empty() {
-                    self.err(e.span, "E0392", format!("フィールド {} がありません（省略できるのは `name?: T` と宣言したフィールドだけです）", missing.join("、")));
+                    self.err(e.span, "E0392", ras_i18n::trf!("フィールド {} がありません（省略できるのは `name?: T` と宣言したフィールドだけです）", "Missing fields {} (only fields declared as `name?: T` can be omitted)", missing.join(ras_i18n::tr!("、", ", "))));
                 }
                 Type::Struct(s)
             }
@@ -2875,12 +3127,12 @@ impl Checker<'_> {
                     let t = self.value(&p.value, None);
                     match &t {
                         Type::Null => {
-                            self.err(p.value.span, "E0392", "`null` のフィールドの型を決められません。`struct` を宣言して型注釈を付けてください");
+                            self.err(p.value.span, "E0392", ras_i18n::tr!("`null` のフィールドの型を決められません。`struct` を宣言して型注釈を付けてください", "Cannot determine the type of a `null` field. Declare a `struct` and add a type annotation."));
                             ok = false;
                         }
                         Type::Error => ok = false,
                         t if t.contains_param() => {
-                            self.err(p.value.span, "E0392", "型パラメータを含む値は無名のオブジェクトにできません。`struct` を宣言してください");
+                            self.err(p.value.span, "E0392", ras_i18n::tr!("型パラメータを含む値は無名のオブジェクトにできません。`struct` を宣言してください", "A value containing type parameters cannot be an anonymous object. Declare a `struct`."));
                             ok = false;
                         }
                         _ => {}
@@ -3018,7 +3270,11 @@ impl Checker<'_> {
                 self.err(
                     e.span,
                     "E0370",
-                    format!("`{}` は型です。値として使うことはできません", id.text),
+                    ras_i18n::trf!(
+                        "`{}` は型です。値として使うことはできません",
+                        "`{}` is a type and cannot be used as a value",
+                        id.text
+                    ),
                 );
                 Access::Error
             }
@@ -3060,13 +3316,20 @@ impl Checker<'_> {
                     self.err(
                         e.span,
                         "E0201",
-                        "`Error` は `throw new Error(\"...\")` の形で使ってください",
+                        ras_i18n::tr!(
+                            "`Error` は `throw new Error(\"...\")` の形で使ってください",
+                            "Use `Error` in the form `throw new Error(\"...\")`"
+                        ),
                     );
                 } else if !id.text.is_empty() {
                     self.err(
                         e.span,
                         "E0201",
-                        format!("名前 `{}` が見つかりません", id.text),
+                        ras_i18n::trf!(
+                            "名前 `{}` が見つかりません",
+                            "Cannot find the name `{}`",
+                            id.text
+                        ),
                     );
                 }
                 Access::Error
@@ -3141,7 +3404,10 @@ impl Checker<'_> {
             self.err(
                 e.span,
                 "E0326",
-                format!("`{name}` には getter がないため、値を読み取れません"),
+                ras_i18n::trf!(
+                    "`{name}` には getter がないため、値を読み取れません",
+                    "`{name}` has no getter, so its value cannot be read"
+                ),
             );
         }
     }
@@ -3162,7 +3428,7 @@ impl Checker<'_> {
     }
 
     fn warn_host_case(&mut self, written: &Ident, js: &str) {
-        self.warn(written.span, "W0304", format!("`{}` は RAS では `{js}` と書きます（Excel / VBA のメンバーは camelCase で参照します）", written.text));
+        self.warn(written.span, "W0304", ras_i18n::trf!("`{}` は RAS では `{js}` と書きます（Excel / VBA のメンバーは camelCase で参照します）", "`{}` is written `{js}` in RAS (Excel / VBA members are referred to in camelCase)", written.text));
         self.prog.fixes.push(crate::diag::Fix {
             module: self.module,
             span: written.span,
@@ -3209,14 +3475,17 @@ impl Checker<'_> {
                 if self.fx.qualify_depth > 0 && matches!(name, "Range" | "Cells") {
                     self.info().auto_qualified.insert(e.id);
                 } else {
-                    self.warn(e.span, "W0401", format!("修飾されていない `{shown}` はアクティブなシート／ブックに依存します。`ws.{shown}` のようにシートを明示してください"));
+                    self.warn(e.span, "W0401", ras_i18n::trf!("修飾されていない `{shown}` はアクティブなシート／ブックに依存します。`ws.{shown}` のようにシートを明示してください", "An unqualified `{shown}` depends on the active sheet / workbook. Name the sheet explicitly, as in `ws.{shown}`."));
                 }
             }
             "Selection" => self.diag(
                 Severity::Info,
                 e.span,
                 "I0402",
-                format!("`{shown}` への依存は遅く不安定です。対象の Range を直接操作してください"),
+                ras_i18n::trf!(
+                    "`{shown}` への依存は遅く不安定です。対象の Range を直接操作してください",
+                    "Relying on `{shown}` is slow and fragile. Work on the target Range directly."
+                ),
             ),
             _ => {}
         }
@@ -3238,8 +3507,9 @@ impl Checker<'_> {
                     self.err(
                         name.span,
                         "E0392",
-                        format!(
+                        ras_i18n::trf!(
                             "`{}` は private なのでクラスの外からは参照できません",
+                            "`{}` is private and cannot be accessed outside the class",
                             name.text
                         ),
                     );
@@ -3294,8 +3564,9 @@ impl Checker<'_> {
                 self.err(
                     name.span,
                     "E0392",
-                    format!(
+                    ras_i18n::trf!(
                         "`{}` は private なのでクラスの外からは参照できません",
+                        "`{}` is private and cannot be accessed outside the class",
                         name.text
                     ),
                 );
@@ -3385,8 +3656,9 @@ impl Checker<'_> {
                     self.err(
                         name.span,
                         "E0393",
-                        format!(
+                        ras_i18n::trf!(
                             "拡張メソッド `{}` の候補が複数あり、どれを呼ぶか決められません",
+                            "The extension method `{}` has several candidates, so it is ambiguous which one to call",
                             name.text
                         ),
                     );
@@ -3446,8 +3718,9 @@ impl Checker<'_> {
                         self.err(
                             name.span,
                             "E0123",
-                            format!(
+                            ras_i18n::trf!(
                                 "モジュール `{key}` に `export` された `{}` はありません",
+                                "Module `{key}` has no exported `{}`",
                                 name.text
                             ),
                         );
@@ -3514,7 +3787,11 @@ impl Checker<'_> {
                         self.err(
                             name.span,
                             "E0202",
-                            format!("名前空間 `{ns}` に `{}` はありません", name.text),
+                            ras_i18n::trf!(
+                                "名前空間 `{ns}` に `{}` はありません",
+                                "Namespace `{ns}` has no `{}`",
+                                name.text
+                            ),
                         );
                         Access::Error
                     }
@@ -3534,7 +3811,11 @@ impl Checker<'_> {
                     self.err(
                         name.span,
                         "E0202",
-                        format!("列挙型 `{ename}` に `{}` はありません", name.text),
+                        ras_i18n::trf!(
+                            "列挙型 `{ename}` に `{}` はありません",
+                            "Enum `{ename}` has no `{}`",
+                            name.text
+                        ),
                     );
                     Access::Error
                 }
@@ -3546,8 +3827,9 @@ impl Checker<'_> {
                     self.err(
                         name.span,
                         "E0202",
-                        format!(
+                        ras_i18n::trf!(
                             "クラス `{cname}` に static メンバー `{}` はありません",
+                            "Class `{cname}` has no static member `{}`",
                             name.text
                         ),
                     );
@@ -3563,7 +3845,11 @@ impl Checker<'_> {
                     self.err(
                         name.span,
                         "E0202",
-                        format!("`{ns}` に `{}` はありません", name.text),
+                        ras_i18n::trf!(
+                            "`{ns}` に `{}` はありません",
+                            "`{ns}` has no `{}`",
+                            name.text
+                        ),
                     );
                     Access::Error
                 }
@@ -3611,22 +3897,22 @@ impl Checker<'_> {
                     .map(|f| f.kind);
                 if object == Some(ObjectKind::Form) {
                     let shown = self.prog.class_display(*c);
-                    self.err(name.span, "E0202", format!("フォーム `{shown}` にコントロールやメンバー `{}` はありません（コントロールは forms/{shown}.form.json に、公開する関数は export して書きます）", name.text));
+                    self.err(name.span, "E0202", ras_i18n::trf!("フォーム `{shown}` にコントロールやメンバー `{}` はありません（コントロールは forms/{shown}.form.json に、公開する関数は export して書きます）", "Form `{shown}` has no control or member `{}` (controls go in forms/{shown}.form.json; write public functions with `export`)", name.text));
                     Access::Error
                 } else if object.is_some() && self.knows_document_members(def.module) {
                     // A sheet's members are all known too: those of the worksheet, the controls
                     // on it and the exports of its file (spec §12.2).
                     let shown = self.prog.class_display(*c);
                     let what = if object == Some(ObjectKind::Workbook) {
-                        "ブック".to_string()
+                        ras_i18n::tr!("ブック", "The workbook").to_string()
                     } else {
-                        format!("シート `{shown}` ")
+                        ras_i18n::trf!("シート `{shown}` ", "The sheet `{shown}`")
                     };
-                    self.err(name.span, "E0202", format!("{what}にメンバーやコントロール `{}` はありません（公開する関数は objects/{shown}.ras に export して書きます。Excel で足したコントロールは、ブックを保存すると使えます）", name.text));
+                    self.err(name.span, "E0202", ras_i18n::trf!("{what}にメンバーやコントロール `{}` はありません（公開する関数は objects/{shown}.ras に export して書きます。Excel で足したコントロールは、ブックを保存すると使えます）", "{what} has no member or control `{}` (write public functions with `export` in objects/{shown}.ras; controls added in Excel become available once the workbook is saved)", name.text));
                     Access::Error
                 } else if def.kind == ClassKind::Host {
                     let shown = self.prog.class_display(*c);
-                    self.warn(name.span, "W0301", format!("`{shown}` の型定義に `{}` はありません。遅延バインディングとして扱います", name.text));
+                    self.warn(name.span, "W0301", ras_i18n::trf!("`{shown}` の型定義に `{}` はありません。遅延バインディングとして扱います", "The type definitions of `{shown}` have no `{}`; it is treated as late-bound", name.text));
                     self.set_res(e.id, Res::Dynamic);
                     Access::Dynamic
                 } else {
@@ -3634,7 +3920,11 @@ impl Checker<'_> {
                     self.err(
                         name.span,
                         "E0202",
-                        format!("`{shown}` にメンバー `{}` はありません", name.text),
+                        ras_i18n::trf!(
+                            "`{shown}` にメンバー `{}` はありません",
+                            "`{shown}` has no member `{}`",
+                            name.text
+                        ),
                     );
                     Access::Error
                 }
@@ -3654,7 +3944,11 @@ impl Checker<'_> {
                     self.err(
                         name.span,
                         "E0202",
-                        format!("構造体にフィールド `{}` はありません", name.text),
+                        ras_i18n::trf!(
+                            "構造体にフィールド `{}` はありません",
+                            "The struct has no field `{}`",
+                            name.text
+                        ),
                     );
                     Access::Error
                 }
@@ -3666,7 +3960,7 @@ impl Checker<'_> {
                     .iter()
                     .any(|&f| self.prog.fns[f].name == name.text);
                 if has_ext {
-                    self.warn(name.span, "W0302", format!("レシーバが `{}` 型のため、拡張メソッド `{}` は使われず遅延バインディングの呼び出しになります", self.show(ot), name.text));
+                    self.warn(name.span, "W0302", ras_i18n::trf!("レシーバが `{}` 型のため、拡張メソッド `{}` は使われず遅延バインディングの呼び出しになります", "The receiver has type `{}`, so the extension method `{}` is not used and the call is late-bound", self.show(ot), name.text));
                 }
                 self.set_res(e.id, Res::Dynamic);
                 Access::Dynamic
@@ -3680,7 +3974,7 @@ impl Checker<'_> {
                 if let Some(a) = self.ext_access(e, ot, name) {
                     return a;
                 }
-                self.err(name.span, "E0202", format!("型パラメータ `{p}` にメンバー `{}` はありません（`{p} extends インターフェイス` で制約を付けてください）", name.text));
+                self.err(name.span, "E0202", ras_i18n::trf!("型パラメータ `{p}` にメンバー `{}` はありません（`{p} extends インターフェイス` で制約を付けてください）", "The type parameter `{p}` has no member `{}` (add a constraint with `{p} extends SomeInterface`)", name.text));
                 Access::Error
             }
             _ => {
@@ -3708,7 +4002,7 @@ impl Checker<'_> {
                 };
                 if let Some(a) = self.ext_access(e, ot, name) {
                     if builtin.is_some() {
-                        self.warn(name.span, "W0303", format!("ユーザー定義の拡張メソッド `{}` が標準ライブラリの同名メソッドより優先されます", name.text));
+                        self.warn(name.span, "W0303", ras_i18n::trf!("ユーザー定義の拡張メソッド `{}` が標準ライブラリの同名メソッドより優先されます", "The user-defined extension method `{}` takes precedence over the standard library method of the same name", name.text));
                     }
                     return a;
                 }
@@ -3722,8 +4016,9 @@ impl Checker<'_> {
                         self.err(
                             name.span,
                             "E0202",
-                            format!(
+                            ras_i18n::trf!(
                                 "`{}` にメンバー `{}` はありません",
+                                "`{}` has no member `{}`",
                                 self.show(ot),
                                 name.text
                             ),
@@ -3841,7 +4136,7 @@ impl Checker<'_> {
             if let Some(a) = self.ext_access(e, ot, name) {
                 return a;
             }
-            self.err(name.span, "E0202", format!("ユニオン型 `{shown}` のメンバー `{}` は参照できません。`instanceof` / `typeof` で型を絞り込んでください", name.text));
+            self.err(name.span, "E0202", ras_i18n::trf!("ユニオン型 `{shown}` のメンバー `{}` は参照できません。`instanceof` / `typeof` で型を絞り込んでください", "The member `{}` of the union type `{shown}` cannot be accessed. Narrow the type with `instanceof` / `typeof`.", name.text));
             return Access::Error;
         }
         let mut found = Vec::new();
@@ -3889,8 +4184,9 @@ impl Checker<'_> {
                 self.warn(
                     name.span,
                     "W0301",
-                    format!(
+                    ras_i18n::trf!(
                         "`{}` の型定義に `{}` はありません。遅延バインディングとして扱います",
+                        "The type definitions of `{}` have no `{}`; it is treated as late-bound",
                         names.join("` / `"),
                         name.text
                     ),
@@ -3903,13 +4199,13 @@ impl Checker<'_> {
                 self.warn(
                     name.span,
                     "W0305",
-                    format!("`{}` は `{}` にないため、値が `{}` のときは実行時エラーになります（ユニオン型 `{shown}` のうち一部の型のメンバーです。`instanceof` で型を絞り込んでください）", name.text, names.join("` / `"), names.join("` / `")),
+                    ras_i18n::trf!("`{}` は `{}` にないため、値が `{}` のときは実行時エラーになります（ユニオン型 `{shown}` のうち一部の型のメンバーです。`instanceof` で型を絞り込んでください）", "`{}` is not a member of `{}`, so a run-time error occurs when the value is `{}` (it is a member of only some types of the union type `{shown}`; narrow the type with `instanceof`)", name.text, names.join("` / `"), names.join("` / `")),
                 );
             } else {
                 self.err(
                 name.span,
                 "E0202",
-                    format!("`{}` に `{}` はありません（ユニオン型 `{shown}` では、すべての型に共通するメンバーだけを参照できます。`instanceof` で型を絞り込んでください）", names.join("` / `"), name.text),
+                    ras_i18n::trf!("`{}` に `{}` はありません（ユニオン型 `{shown}` では、すべての型に共通するメンバーだけを参照できます。`instanceof` で型を絞り込んでください）", "`{}` has no `{}` (on the union type `{shown}` only members common to all its types can be accessed; narrow the type with `instanceof`)", names.join("` / `"), name.text),
                 );
                 return Access::Error;
             }
@@ -3923,8 +4219,9 @@ impl Checker<'_> {
                 self.err(
                     name.span,
                     "E0392",
-                    format!(
+                    ras_i18n::trf!(
                         "`{}` は private なのでクラスの外からは参照できません",
+                        "`{}` is private and cannot be accessed outside the class",
                         name.text
                     ),
                 );
@@ -3955,7 +4252,7 @@ impl Checker<'_> {
                     .iter()
                     .any(|t| matches!(t, Type::Void | Type::Ns(_)) || t.has_struct()) =>
                 {
-                    self.err(name.span, "E0202", format!("`{}` の型が型ごとに異なるため、ユニオン型 `{shown}` からは参照できません", name.text));
+                    self.err(name.span, "E0202", ras_i18n::trf!("`{}` の型が型ごとに異なるため、ユニオン型 `{shown}` からは参照できません", "The type of `{}` differs between the types, so it cannot be accessed on the union type `{shown}`", name.text));
                     return Access::Error;
                 }
                 None => Type::union(tys),
@@ -3979,7 +4276,7 @@ impl Checker<'_> {
                 .iter()
                 .any(|(f, _)| !self.prog.fns[*f].type_params.is_empty())
             {
-                self.err(name.span, "E0202", format!("ジェネリックなメソッド `{}` はユニオン型 `{shown}` からは呼び出せません。`instanceof` で型を絞り込んでください", name.text));
+                self.err(name.span, "E0202", ras_i18n::trf!("ジェネリックなメソッド `{}` はユニオン型 `{shown}` からは呼び出せません。`instanceof` で型を絞り込んでください", "The generic method `{}` cannot be called on the union type `{shown}`. Narrow the type with `instanceof`.", name.text));
                 return Access::Error;
             }
             // The signature with the fewest parameters checks the call; the others are compared with it.
@@ -3998,7 +4295,7 @@ impl Checker<'_> {
                 recv: Recv::Instance,
             };
         }
-        self.err(name.span, "E0202", format!("`{}` は型によってプロパティとメソッドが異なるため、ユニオン型 `{shown}` からは参照できません", name.text));
+        self.err(name.span, "E0202", ras_i18n::trf!("`{}` は型によってプロパティとメソッドが異なるため、ユニオン型 `{shown}` からは参照できません", "`{}` is a property in some types and a method in others, so it cannot be accessed on the union type `{shown}`", name.text));
         Access::Error
     }
 
@@ -4048,13 +4345,13 @@ impl Checker<'_> {
             let (min, max) = (d.required_params(), d.params.len());
             if args.len() < min || (args.len() > max && !rest) {
                 let count = if rest {
-                    format!("{min} 個以上")
+                    ras_i18n::trf!("{min} 個以上", "at least {min}")
                 } else if min == max {
-                    format!("{min} 個")
+                    ras_i18n::trf!("{min} 個", "{min}")
                 } else {
-                    format!("{min}〜{max} 個")
+                    ras_i18n::trf!("{min}〜{max} 個", "{min} to {max}")
                 };
-                self.err(call.span, "E0402", format!("`{owner}.{name}` の引数は {count}です（ユニオン型のすべての型で呼び出せる必要があります）"));
+                self.err(call.span, "E0402", ras_i18n::trf!("`{owner}.{name}` の引数は {count}です（ユニオン型のすべての型で呼び出せる必要があります）", "`{owner}.{name}` takes {count} arguments here (it must be callable on every type of the union)"));
                 continue;
             }
             if named {
@@ -4065,7 +4362,7 @@ impl Checker<'_> {
                         _ => false,
                     });
                     if !same {
-                        self.err(call.span, "E0411", format!("`{owner}.{name}` とは引数の名前・順序が異なるため、名前付き引数は使えません"));
+                        self.err(call.span, "E0411", ras_i18n::trf!("`{owner}.{name}` とは引数の名前・順序が異なるため、名前付き引数は使えません", "The argument names or order differ from `{owner}.{name}`, so named arguments cannot be used"));
                         continue;
                     }
                 }
@@ -4093,7 +4390,7 @@ impl Checker<'_> {
                     self.assignable(&at, &want)
                 };
                 if !ok {
-                    self.err(a.span, "E0301", format!("`{owner}.{name}` の引数 `{}` には `{}` 型が必要です（`{}` は渡せません）", p.name, self.show(&want), self.show(&at)));
+                    self.err(a.span, "E0301", ras_i18n::trf!("`{owner}.{name}` の引数 `{}` には `{}` 型が必要です（`{}` は渡せません）", "The argument `{}` of `{owner}.{name}` requires type `{}` (`{}` cannot be passed)", p.name, self.show(&want), self.show(&at)));
                 }
             }
         }
@@ -4112,7 +4409,7 @@ impl Checker<'_> {
                 set: Some(_),
             }) = self.info().res.get(&inner.id)
             {
-                self.err(target.span, "E0326", "このプロパティには getter がないため、`+=` や `++` は使えません（値を読み取れません）");
+                self.err(target.span, "E0326", ras_i18n::tr!("このプロパティには getter がないため、`+=` や `++` は使えません（値を読み取れません）", "This property has no getter, so `+=` and `++` cannot be used (its value cannot be read)"));
             }
         }
         match &inner.kind {
@@ -4125,16 +4422,16 @@ impl Checker<'_> {
                             self.lookup_local(&id.text).map(|x| x.1).unwrap_or_default(),
                         );
                         if !crossed.is_empty() {
-                            self.err(target.span, "E0322", format!("アロー関数の中から外側の変数 `{}` は書き換えられません。`for...of` を使ってください", id.text));
+                            self.err(target.span, "E0322", ras_i18n::trf!("アロー関数の中から外側の変数 `{}` は書き換えられません。`for...of` を使ってください", "The outer variable `{}` cannot be modified from inside an arrow function. Use `for...of`.", id.text));
                         }
                         match kind {
                             LocalKind::Const | LocalKind::Using | LocalKind::Catch => {
-                                self.err(target.span, "E0323", format!("`{}` は `const` のため再代入できません", id.text))
+                                self.err(target.span, "E0323", ras_i18n::trf!("`{}` は `const` のため再代入できません", "`{}` is `const` and cannot be reassigned", id.text))
                             }
                             LocalKind::Param if matches!(self.fx.locals[l].ty, Type::Array(_)) && !self.fx.locals[l].byref => self.err(
                                 target.span,
                                 "E0324",
-                                format!("配列の引数 `{}` への再代入は呼び出し元の配列も置き換えます。`byref` を明示するか、ローカル変数にコピーしてください", id.text),
+                                ras_i18n::trf!("配列の引数 `{}` への再代入は呼び出し元の配列も置き換えます。`byref` を明示するか、ローカル変数にコピーしてください", "Reassigning the array argument `{}` also replaces the caller's array. Mark it `byref` explicitly, or copy it to a local variable.", id.text),
                             ),
                             _ => {}
                         }
@@ -4146,7 +4443,11 @@ impl Checker<'_> {
                             self.err(
                                 target.span,
                                 "E0323",
-                                format!("`{}` は再代入できません", id.text),
+                                ras_i18n::trf!(
+                                    "`{}` は再代入できません",
+                                    "`{}` cannot be reassigned",
+                                    id.text
+                                ),
                             );
                         }
                         // (The handler of an event keeps its state there: spec §12.2.3.)
@@ -4154,8 +4455,9 @@ impl Checker<'_> {
                             self.err(
                                 target.span,
                                 "E0322",
-                                format!(
+                                ras_i18n::trf!(
                                     "アロー関数の中からモジュール変数 `{}` は書き換えられません",
+                                    "The module variable `{}` cannot be modified from inside an arrow function",
                                     id.text
                                 ),
                             );
@@ -4166,12 +4468,18 @@ impl Checker<'_> {
                     Some(Res::Property { set: None, .. }) => self.err(
                         target.span,
                         "E0323",
-                        format!("`{}` には setter がありません", id.text),
+                        ras_i18n::trf!(
+                            "`{}` には setter がありません",
+                            "`{}` has no setter",
+                            id.text
+                        ),
                     ),
                     Some(Res::Property { .. }) => {}
-                    Some(_) if !t.is_error() => {
-                        self.err(target.span, "E0325", "ここには代入できません")
-                    }
+                    Some(_) if !t.is_error() => self.err(
+                        target.span,
+                        "E0325",
+                        ras_i18n::tr!("ここには代入できません", "Cannot assign here"),
+                    ),
                     _ => {}
                 }
             }
@@ -4180,7 +4488,10 @@ impl Checker<'_> {
                 _ => self.err(
                     target.span,
                     "E0325",
-                    "`this` に代入するには `byref this: T` と宣言してください",
+                    ras_i18n::tr!(
+                        "`this` に代入するには `byref this: T` と宣言してください",
+                        "To assign to `this`, declare it as `byref this: T`"
+                    ),
                 ),
             },
             ExprKind::Member { name, object, .. } => {
@@ -4195,20 +4506,21 @@ impl Checker<'_> {
                     through_struct = true;
                 }
                 if through_struct && matches!(root.kind, ExprKind::Call { .. }) {
-                    self.err(target.span, "E0325", "関数やメソッドが返した構造体はコピーなので、フィールドに代入しても元は変わりません。変数に受けて書き換え、必要なら設定し直してください");
+                    self.err(target.span, "E0325", ras_i18n::tr!("関数やメソッドが返した構造体はコピーなので、フィールドに代入しても元は変わりません。変数に受けて書き換え、必要なら設定し直してください", "A struct returned by a function or method is a copy, so assigning to its fields does not change the original. Store it in a variable, modify that, and set it back if needed."));
                 }
                 if let Some((writable, same)) = self.fx.union_props.get(&inner.id).cloned() {
                     if !writable {
                         self.err(
                             name.span,
                             "E0323",
-                            format!(
+                            ras_i18n::trf!(
                                 "`{}` はユニオン型のいずれかの型で読み取り専用です",
+                                "`{}` is read-only in one of the types of the union",
                                 name.text
                             ),
                         );
                     } else if same.is_none() {
-                        self.err(name.span, "E0325", format!("`{}` の型がユニオン型の型ごとに異なるため代入できません。`instanceof` で型を絞り込んでください", name.text));
+                        self.err(name.span, "E0325", ras_i18n::trf!("`{}` の型がユニオン型の型ごとに異なるため代入できません。`instanceof` で型を絞り込んでください", "The type of `{}` differs between the types of the union, so it cannot be assigned. Narrow the type with `instanceof`.", name.text));
                     }
                     return t;
                 }
@@ -4224,14 +4536,22 @@ impl Checker<'_> {
                             self.err(
                                 name.span,
                                 "E0323",
-                                format!("`{}` は読み取り専用です", name.text),
+                                ras_i18n::trf!(
+                                    "`{}` は読み取り専用です",
+                                    "`{}` is read-only",
+                                    name.text
+                                ),
                             );
                         }
                     }
                     Some(Res::Property { set: None, .. }) => self.err(
                         name.span,
                         "E0323",
-                        format!("`{}` には setter がありません", name.text),
+                        ras_i18n::trf!(
+                            "`{}` には setter がありません",
+                            "`{}` has no setter",
+                            name.text
+                        ),
                     ),
                     Some(Res::Property { .. } | Res::Dynamic | Res::Global(_)) => {}
                     // A host property whose parameters are all omitted (`listBox.list = rows`).
@@ -4241,9 +4561,11 @@ impl Checker<'_> {
                     {
                         return self.host_property_value(target, &t);
                     }
-                    Some(_) if !t.is_error() => {
-                        self.err(target.span, "E0325", "ここには代入できません")
-                    }
+                    Some(_) if !t.is_error() => self.err(
+                        target.span,
+                        "E0325",
+                        ras_i18n::tr!("ここには代入できません", "Cannot assign here"),
+                    ),
                     _ => {}
                 }
             }
@@ -4267,11 +4589,11 @@ impl Checker<'_> {
                     Some(CallTarget::Host(f) | CallTarget::DefaultMember(f)) if !t.is_error() => {
                         let name = self.prog.fns[f].name.clone();
                         let shown = if name.is_empty() {
-                            "既定メンバー".to_string()
+                            ras_i18n::tr!("既定メンバー", "the default member").to_string()
                         } else {
                             format!("`{name}`")
                         };
-                        self.err(target.span, "E0325", format!("ここには代入できません（{shown} は、型定義で引数のあるプロパティ（`@property`）とされていません。メソッドの結果には代入できません）"));
+                        self.err(target.span, "E0325", ras_i18n::trf!("ここには代入できません（{shown} は、型定義で引数のあるプロパティ（`@property`）とされていません。メソッドの結果には代入できません）", "Cannot assign here ({shown} is not declared as a property with arguments (`@property`) in the type definitions, and the result of a method cannot be assigned to)"));
                     }
                     _ => {
                         if !t.is_error() {
@@ -4281,7 +4603,11 @@ impl Checker<'_> {
                                 let fixed = format!("{}.{member}", self.source(target.span));
                                 self.repair(target.span, "E0325", fixed);
                             }
-                            self.err(target.span, "E0325", "ここには代入できません");
+                            self.err(
+                                target.span,
+                                "E0325",
+                                ras_i18n::tr!("ここには代入できません", "Cannot assign here"),
+                            );
                         }
                     }
                 }
@@ -4292,13 +4618,19 @@ impl Checker<'_> {
                     self.err(
                         target.span,
                         "E0386",
-                        "範囲（`a[1..3]`）には代入できません。要素ごとに代入してください",
+                        ras_i18n::tr!(
+                            "範囲（`a[1..3]`）には代入できません。要素ごとに代入してください",
+                            "Cannot assign to a range (`a[1..3]`). Assign each element."
+                        ),
                     );
                 } else if ot == Type::Str {
                     self.err(
                         target.span,
                         "E0325",
-                        "文字列の 1 文字を書き換えることはできません",
+                        ras_i18n::tr!(
+                            "文字列の 1 文字を書き換えることはできません",
+                            "A single character of a string cannot be modified"
+                        ),
                     );
                 }
                 // Writing an element of a captured array from a lambda mutates outer state.
@@ -4308,8 +4640,9 @@ impl Checker<'_> {
                             self.err(
                                 target.span,
                                 "E0322",
-                                format!(
+                                ras_i18n::trf!(
                                     "アロー関数の中から外側の配列 `{}` は書き換えられません",
+                                    "The outer array `{}` cannot be modified from inside an arrow function",
                                     id.text
                                 ),
                             );
@@ -4321,7 +4654,11 @@ impl Checker<'_> {
             ExprKind::Error => {}
             _ => {
                 if !t.is_error() {
-                    self.err(target.span, "E0325", "ここには代入できません");
+                    self.err(
+                        target.span,
+                        "E0325",
+                        ras_i18n::tr!("ここには代入できません", "Cannot assign here"),
+                    );
                 }
             }
         }
@@ -4336,7 +4673,7 @@ impl Checker<'_> {
             return v;
         }
         if t.is_object() && !t.is_error() {
-            self.err(target.span, "E0325", format!("ここには代入できません（`{}` を返すプロパティです。代入するメンバーを書いてください）", self.show(t)));
+            self.err(target.span, "E0325", ras_i18n::trf!("ここには代入できません（`{}` を返すプロパティです。代入するメンバーを書いてください）", "Cannot assign here (it is a property that returns `{}`; write the member to assign to)", self.show(t)));
             return Type::Error;
         }
         t.clone()
@@ -4359,7 +4696,7 @@ impl Checker<'_> {
                 let a = self.value(lhs, None);
                 let b = self.value(rhs, Some(&a));
                 if !(a.is_object() || matches!(a, Type::Any | Type::CellValue | Type::Error)) {
-                    self.err(lhs.span, "E0394", format!("`??` の左辺はオブジェクト型か `any` である必要があります（`{}` は null になりません）", self.show(&a)));
+                    self.err(lhs.span, "E0394", ras_i18n::trf!("`??` の左辺はオブジェクト型か `any` である必要があります（`{}` は null になりません）", "The left side of `??` must be an object type or `any` (`{}` is never null)", self.show(&a)));
                     return Type::Error;
                 }
                 // An error value is not null: it stays (spec §2.6.6).
@@ -4485,14 +4822,17 @@ impl Checker<'_> {
         };
         let hint = match other.as_str() {
             "string" => "\"String\"",
-            "number" => "\"Long\" / \"Double\" など",
+            "number" => ras_i18n::tr!("\"Long\" / \"Double\" など", "\"Long\" / \"Double\" etc."),
             "boolean" => "\"Boolean\"",
-            "object" => "\"Object\" かクラス名（`instanceof` を使うと型が絞り込まれます）",
+            "object" => ras_i18n::tr!(
+                "\"Object\" かクラス名（`instanceof` を使うと型が絞り込まれます）",
+                "\"Object\" or a class name (`instanceof` narrows the type)"
+            ),
             "undefined" => "\"Empty\"",
-            "function" | "bigint" | "symbol" => "VBA の型名",
+            "function" | "bigint" | "symbol" => ras_i18n::tr!("VBA の型名", "a VBA type name"),
             _ => return,
         };
-        self.warn(lit.span, "W0312", format!("`typeof` は VBA の `TypeName` と同じ型名を返すため、`\"{other}\"` とは一致しません。{hint} と比較してください"));
+        self.warn(lit.span, "W0312", ras_i18n::trf!("`typeof` は VBA の `TypeName` と同じ型名を返すため、`\"{other}\"` とは一致しません。{hint} と比較してください", "`typeof` returns the type names of VBA's `TypeName`, so it never equals `\"{other}\"`. Compare it with {hint}."));
     }
 
     fn binary_types(
@@ -4509,9 +4849,9 @@ impl Checker<'_> {
             matches!(op, BinaryOp::Eq | BinaryOp::Ne) && (*a == Type::Null || *b == Type::Null);
         if !null_check {
             let what = if op.is_comparison() {
-                "比較する"
+                ras_i18n::tr!("比較する", "comparing it")
             } else {
-                "演算に使う"
+                ras_i18n::tr!("演算に使う", "using it in arithmetic")
             };
             self.warn_cell_value(lhs, a, what);
             self.warn_cell_value(rhs, b, what);
@@ -4539,7 +4879,11 @@ impl Checker<'_> {
                     self.err(
                         span,
                         "E0381",
-                        format!("`{}` は文字列と連結できません", self.show(other)),
+                        ras_i18n::trf!(
+                            "`{}` は文字列と連結できません",
+                            "`{}` cannot be concatenated with a string",
+                            self.show(other)
+                        ),
                     );
                 }
                 Type::Str
@@ -4551,8 +4895,9 @@ impl Checker<'_> {
                     self.err(
                         span,
                         "E0387",
-                        format!(
+                        ras_i18n::trf!(
                             "演算子 `{}` は `{}` と `{}` には使えません",
+                            "The operator `{}` cannot be applied to `{}` and `{}`",
                             op.symbol(),
                             self.show(a),
                             self.show(b)
@@ -4572,8 +4917,9 @@ impl Checker<'_> {
                         self.err(
                             span,
                             "E0395",
-                            format!(
+                            ras_i18n::trf!(
                                 "`{}` と `{}` の混在した演算には明示的な型変換（`as`）が必要です",
+                                "An operation mixing `{}` and `{}` needs an explicit conversion (`as`)",
                                 self.show(a),
                                 self.show(b)
                             ),
@@ -4584,7 +4930,11 @@ impl Checker<'_> {
             }
             BinaryOp::Pow => {
                 if !self.is_numeric(a) || !self.is_numeric(b) {
-                    self.err(span, "E0387", "`**` は数値にのみ使えます");
+                    self.err(
+                        span,
+                        "E0387",
+                        ras_i18n::tr!("`**` は数値にのみ使えます", "`**` only applies to numbers"),
+                    );
                 }
                 Type::Double
             }
@@ -4594,7 +4944,12 @@ impl Checker<'_> {
                     self.err(
                         span,
                         "E0396",
-                        format!("`{}` と `{}` は比較できません", self.show(a), self.show(b)),
+                        ras_i18n::trf!(
+                            "`{}` と `{}` は比較できません",
+                            "`{}` and `{}` cannot be compared",
+                            self.show(a),
+                            self.show(b)
+                        ),
                     );
                 }
                 Type::Bool
@@ -4605,8 +4960,9 @@ impl Checker<'_> {
                     self.err(
                         span,
                         "E0396",
-                        format!(
+                        ras_i18n::trf!(
                             "`{}` と `{}` は大小比較できません",
+                            "`{}` and `{}` cannot be ordered",
                             self.show(a),
                             self.show(b)
                         ),
@@ -4626,7 +4982,11 @@ impl Checker<'_> {
                     self.err(
                         span,
                         "E0387",
-                        format!("ビット演算子 `{}` は整数にのみ使えます", op.symbol()),
+                        ras_i18n::trf!(
+                            "ビット演算子 `{}` は整数にのみ使えます",
+                            "The bitwise operator `{}` only applies to integers",
+                            op.symbol()
+                        ),
                     );
                     return Type::Error;
                 }
@@ -4660,7 +5020,14 @@ impl Checker<'_> {
             BinaryOp::Sub => a.checked_sub(b),
             BinaryOp::Mul => a.checked_mul(b),
             BinaryOp::Div | BinaryOp::Rem if b == 0 => {
-                self.err(span, "E0397", "定数式でのゼロ除算です");
+                self.err(
+                    span,
+                    "E0397",
+                    ras_i18n::tr!(
+                        "定数式でのゼロ除算です",
+                        "Division by zero in a constant expression"
+                    ),
+                );
                 return;
             }
             _ => return,
@@ -4672,7 +5039,7 @@ impl Checker<'_> {
             _ => true,
         };
         if !fits {
-            self.err(span, "E0397", format!("定数式が `{}` の範囲を超えます（オーバーフロー）。片方を `long`（`123L`）か `double` にしてください", self.show(ty)));
+            self.err(span, "E0397", ras_i18n::trf!("定数式が `{}` の範囲を超えます（オーバーフロー）。片方を `long`（`123L`）か `double` にしてください", "The constant expression overflows `{}`. Make one operand `long` (`123L`) or `double`.", self.show(ty)));
         }
     }
 
@@ -4680,7 +5047,7 @@ impl Checker<'_> {
 
     fn arrow(&mut self, e: &Expr, arrow: &ast::ArrowFn, expect: Option<&Type>) -> Type {
         if self.fx.in_field_init {
-            self.err(e.span, "E0398", "フィールドの初期化式ではアロー関数を使えません。コンストラクタで初期化してください");
+            self.err(e.span, "E0398", ras_i18n::tr!("フィールドの初期化式ではアロー関数を使えません。コンストラクタで初期化してください", "Arrow functions are not allowed in field initializers. Initialize the field in the constructor."));
         }
         let expected = match expect {
             Some(Type::Func(f)) => Some((**f).clone()),
@@ -4709,19 +5076,26 @@ impl Checker<'_> {
                     }
                     Some(t) if !t.contains_param() => t.clone(),
                     _ => {
-                        self.err(p.name.span, "E0150", format!("引数 `{}` の型を推論できません。`({}: 型) => ...` のように型注釈を付けてください", p.name.text, p.name.text));
+                        self.err(p.name.span, "E0150", ras_i18n::trf!("引数 `{}` の型を推論できません。`({}: 型) => ...` のように型注釈を付けてください", "Cannot infer the type of the argument `{}`. Add a type annotation, as in `({}: Type) => ...`.", p.name.text, p.name.text));
                         Type::Error
                     }
                 },
             };
             if p.mode == PassMode::ByRef {
-                self.err(p.span, "E0399", "アロー関数の引数に `byref` は使えません");
+                self.err(
+                    p.span,
+                    "E0399",
+                    ras_i18n::tr!(
+                        "アロー関数の引数に `byref` は使えません",
+                        "Arrow function arguments cannot be `byref`"
+                    ),
+                );
             }
             if p.rest {
                 self.err(
                     p.span,
                     "E0152",
-                    "可変長引数（`...`）は、関数・クラスのメソッド・コンストラクタにだけ書けます",
+                    ras_i18n::tr!("可変長引数（`...`）は、関数・クラスのメソッド・コンストラクタにだけ書けます", "Rest arguments (`...`) are only allowed on functions, class methods and constructors"),
                 );
             }
             let l = self.declare_local(&p.name, ty.clone(), LocalKind::LambdaParam);
@@ -4733,7 +5107,11 @@ impl Checker<'_> {
                 self.err(
                     arrow.span,
                     "E0400",
-                    format!("アロー関数の引数が多すぎます（最大 {} 個）", f.params.len()),
+                    ras_i18n::trf!(
+                        "アロー関数の引数が多すぎます（最大 {} 個）",
+                        "The arrow function has too many arguments (at most {})",
+                        f.params.len()
+                    ),
                 );
             }
         }
@@ -4761,7 +5139,14 @@ impl Checker<'_> {
                 match &expected_ret {
                     Some(want) if *want != Type::Void => {
                         if t == Type::Void {
-                            self.err(body.span, "E0370", "この式は値を返しません（`void`）");
+                            self.err(
+                                body.span,
+                                "E0370",
+                                ras_i18n::tr!(
+                                    "この式は値を返しません（`void`）",
+                                    "This expression has no value (`void`)"
+                                ),
+                            );
                         } else {
                             self.coerce(body, &t, want);
                         }
@@ -4770,7 +5155,11 @@ impl Checker<'_> {
                     Some(want) => want.clone(),
                     None => {
                         if matches!(t, Type::Ns(_)) {
-                            self.err(body.span, "E0370", "ここには値が必要です");
+                            self.err(
+                                body.span,
+                                "E0370",
+                                ras_i18n::tr!("ここには値が必要です", "A value is required here"),
+                            );
                             Type::Error
                         } else {
                             t
@@ -4829,7 +5218,10 @@ impl Checker<'_> {
                     self.err(
                         c.span,
                         "E0388",
-                        "オプショナルチェーン（`?.`）には対応していません",
+                        ras_i18n::tr!(
+                            "オプショナルチェーン（`?.`）には対応していません",
+                            "Optional chaining (`?.`) is not supported"
+                        ),
                     );
                 }
                 let ot = self.expr(object, None);
@@ -4848,7 +5240,10 @@ impl Checker<'_> {
             self.err(
                 e.span,
                 "E0401",
-                "型引数はジェネリック関数の呼び出しにのみ指定できます",
+                ras_i18n::tr!(
+                    "型引数はジェネリック関数の呼び出しにのみ指定できます",
+                    "Type arguments are only allowed in calls of generic functions"
+                ),
             );
         }
         let positional;
@@ -4897,7 +5292,7 @@ impl Checker<'_> {
                 (None, None) if matches!(access, Access::Dynamic) => args,
                 (None, None) => {
                     if !matches!(access, Access::Error | Access::Value(Type::Error)) {
-                        self.err(e.span, "E0411", "名前付き引数は、宣言された関数・メソッド・コンストラクタの呼び出しにだけ書けます");
+                        self.err(e.span, "E0411", ras_i18n::tr!("名前付き引数は、宣言された関数・メソッド・コンストラクタの呼び出しにだけ書けます", "Named arguments are only allowed in calls of declared functions, methods and constructors"));
                     }
                     for a in args {
                         self.expr(named_value(a), None);
@@ -4939,7 +5334,10 @@ impl Checker<'_> {
                 self.err(
                     e.span,
                     "E0382",
-                    format!("`{name}` はプロパティです。`()` を付けずに使ってください"),
+                    ras_i18n::trf!(
+                        "`{name}` はプロパティです。`()` を付けずに使ってください",
+                        "`{name}` is a property. Use it without `()`."
+                    ),
                 );
                 for a in args {
                     self.expr(a, None);
@@ -5042,8 +5440,9 @@ impl Checker<'_> {
                         self.err(
                             e.span,
                             "E0402",
-                            format!(
+                            ras_i18n::trf!(
                                 "引数の数が合いません（{} 個必要ですが {} 個渡されています）",
+                                "Wrong number of arguments ({} expected, {} given)",
                                 ft.params.len(),
                                 args.len()
                             ),
@@ -5099,8 +5498,9 @@ impl Checker<'_> {
                     self.err(
                         e.span,
                         "E0403",
-                        format!(
-                            "クラスのインスタンスを作るには `new {name}(...)` と書いてください"
+                        ras_i18n::trf!(
+                            "クラスのインスタンスを作るには `new {name}(...)` と書いてください",
+                            "To create an instance of the class, write `new {name}(...)`"
                         ),
                     );
                     Type::Error
@@ -5116,7 +5516,11 @@ impl Checker<'_> {
                     for a in args {
                         self.expr(a, None);
                     }
-                    self.err(callee.span, "E0403", format!("`{shown}` は呼び出せません"));
+                    self.err(
+                        callee.span,
+                        "E0403",
+                        ras_i18n::trf!("`{shown}` は呼び出せません", "`{shown}` is not callable"),
+                    );
                     Type::Error
                 }
             },
@@ -5151,14 +5555,20 @@ impl Checker<'_> {
             self.err(
                 callee.span,
                 "E0326",
-                format!("`{name}` には getter がないため、値を読み取れません"),
+                ras_i18n::trf!(
+                    "`{name}` には getter がないため、値を読み取れません",
+                    "`{name}` has no getter, so its value cannot be read"
+                ),
             );
         }
         if writes && set.is_none() {
             self.err(
                 callee.span,
                 "E0323",
-                format!("`{name}` には setter がありません"),
+                ras_i18n::trf!(
+                    "`{name}` には setter がありません",
+                    "`{name}` has no setter"
+                ),
             );
         }
         let chosen = if writes { set.or(get) } else { get.or(set) };
@@ -5201,8 +5611,9 @@ impl Checker<'_> {
                     Severity::Info,
                     name.span,
                     "I0402",
-                    format!(
+                    ras_i18n::trf!(
                         "`.{}` は遅く不安定です。対象のオブジェクトを直接操作してください",
+                        "`.{}` is slow and fragile. Work on the target object directly.",
                         name.text
                     ),
                 );
@@ -5227,8 +5638,9 @@ impl Checker<'_> {
                 self.err(
                     call.span,
                     "E0401",
-                    format!(
+                    ras_i18n::trf!(
                         "`{}` の型引数は {} 個です（{} 個指定されています）",
+                        "`{}` takes {} type arguments ({} given)",
                         def.name,
                         tparams.len(),
                         explicit.len()
@@ -5247,7 +5659,12 @@ impl Checker<'_> {
             let p0 = &params[0];
             self.unify(&p0.ty, rty, &mut env, &tparams);
             if p0.mode == PassMode::ByRef {
-                self.byref_arg(robj, rty, &p0.ty.subst(&env), "レシーバ");
+                self.byref_arg(
+                    robj,
+                    rty,
+                    &p0.ty.subst(&env),
+                    ras_i18n::tr!("レシーバ", "the receiver"),
+                );
             }
             params = &params[1..];
         }
@@ -5262,22 +5679,23 @@ impl Checker<'_> {
             .count();
         if args.len() < required || (args.len() > params.len() && rest.is_none()) {
             let want = if rest.is_some() {
-                format!("{required} 個以上")
+                ras_i18n::trf!("{required} 個以上", "at least {required}")
             } else if required == params.len() {
-                format!("{required} 個")
+                ras_i18n::trf!("{required} 個", "{required}")
             } else {
-                format!("{required}〜{} 個", params.len())
+                ras_i18n::trf!("{required}〜{} 個", "{required} to {}", params.len())
             };
             let shown = if def.name.is_empty() {
-                "既定メンバー".to_string()
+                ras_i18n::tr!("既定メンバー", "the default member").to_string()
             } else {
                 format!("`{}`", def.name)
             };
             self.err(
                 call.span,
                 "E0402",
-                format!(
+                ras_i18n::trf!(
                     "{shown} の引数の数が合いません（{want}必要ですが {} 個渡されています）",
+                    "Wrong number of arguments for {shown} ({want} expected, {} given)",
                     args.len()
                 ),
             );
@@ -5337,8 +5755,9 @@ impl Checker<'_> {
                         self.err(
                             call.span,
                             "E0404",
-                            format!(
+                            ras_i18n::trf!(
                                 "型引数 `{} = {}` は制約 `{c}` を満たしません",
+                                "The type argument `{} = {}` does not satisfy the constraint `{c}`",
                                 tp.name,
                                 self.show(t)
                             ),
@@ -5352,7 +5771,7 @@ impl Checker<'_> {
                     targs.push(Type::Any);
                 }
                 None => {
-                    self.err(call.span, "E0405", format!("`{}` の型引数 `{}` を推論できません。`{}<型>(...)` のように明示してください", def.name, tp.name, def.name));
+                    self.err(call.span, "E0405", ras_i18n::trf!("`{}` の型引数 `{}` を推論できません。`{}<型>(...)` のように明示してください", "Cannot infer the type argument `{1}` of `{0}`. Specify it explicitly, as in `{2}<Type>(...)`.", def.name, tp.name, def.name));
                     env.insert(tp.name.clone(), Type::Error);
                     targs.push(Type::Error);
                 }
@@ -5364,8 +5783,9 @@ impl Checker<'_> {
                 self.err(
                     robj.span,
                     "E0301",
-                    format!(
+                    ras_i18n::trf!(
                         "レシーバの型 `{}` は `{}` ではありません",
+                        "The receiver type `{}` is not `{}`",
                         self.show(rty),
                         self.show(&want)
                     ),
@@ -5378,11 +5798,16 @@ impl Checker<'_> {
             };
             let want = p.ty.subst(&env);
             if p.mode == PassMode::ByRef {
-                self.byref_arg(a, at, &want, &format!("`byref` 引数 `{}`", p.name));
+                self.byref_arg(
+                    a,
+                    at,
+                    &want,
+                    &ras_i18n::trf!("`byref` 引数 `{}`", "the `byref` argument `{}`", p.name),
+                );
             } else if matches!(want, Type::Array(_)) && matches!(at, Type::Array(_)) {
                 // VBA passes arrays by reference: the element types must match exactly.
                 if *at != want && !at.is_error() && !want.is_error() {
-                    self.err(a.span, "E0301", format!("配列 `{}` を `{}` の引数に渡せません（要素の型が一致している必要があります）", self.show(at), self.show(&want)));
+                    self.err(a.span, "E0301", ras_i18n::trf!("配列 `{}` を `{}` の引数に渡せません（要素の型が一致している必要があります）", "The array `{}` cannot be passed as an argument of type `{}` (the element types must match)", self.show(at), self.show(&want)));
                 }
             } else {
                 self.coerce(a, at, &want);
@@ -5479,19 +5904,19 @@ impl Checker<'_> {
             self.err(
                 a.span,
                 "E0406",
-                format!("{what} にはリテラルや式ではなく変数を渡してください（参照渡しです）"),
+                ras_i18n::trf!("{what} にはリテラルや式ではなく変数を渡してください（参照渡しです）", "Pass a variable, not a literal or an expression, as {what} (it is passed by reference)"),
             );
             return;
         }
         if let Some(l) = self.guarded_local(a) {
             if self.local_ty(l) != self.fx.locals[l].ty {
                 let name = self.fx.locals[l].name.clone();
-                self.err(a.span, "E0415", format!("型が絞り込まれている `{name}` は {what} に渡せません（参照渡しで書き換えられると絞り込みが成り立たなくなります）。別の変数に代入して渡してください"));
+                self.err(a.span, "E0415", ras_i18n::trf!("型が絞り込まれている `{name}` は {what} に渡せません（参照渡しで書き換えられると絞り込みが成り立たなくなります）。別の変数に代入して渡してください", "`{name}`, whose type is narrowed, cannot be passed as {what} (an assignment through the reference would break the narrowing). Assign it to another variable and pass that."));
                 return;
             }
         }
         if at != want && !at.is_error() && !want.is_error() && !want.is_any() {
-            self.err(a.span, "E0407", format!("{what} には `{}` 型の変数が必要です（`{}` は渡せません。参照渡しでは型が完全に一致している必要があります）", self.show(want), self.show(at)));
+            self.err(a.span, "E0407", ras_i18n::trf!("{what} には `{}` 型の変数が必要です（`{}` は渡せません。参照渡しでは型が完全に一致している必要があります）", "A variable of type `{}` is required for {what} (`{}` cannot be passed: passing by reference requires exactly the same type)", self.show(want), self.show(at)));
         }
         // The callee may assign through the reference.
         if let ExprKind::Name(id) = &inner.kind {
@@ -5505,11 +5930,15 @@ impl Checker<'_> {
                         self.err(
                             a.span,
                             "E0323",
-                            format!("`const` の `{}` は `byref` 引数に渡せません", id.text),
+                            ras_i18n::trf!(
+                                "`const` の `{}` は `byref` 引数に渡せません",
+                                "The `const` `{}` cannot be passed to a `byref` argument",
+                                id.text
+                            ),
                         );
                     }
                     if !crossed.is_empty() {
-                        self.err(a.span, "E0322", format!("アロー関数の中から外側の変数 `{}` を `byref` で渡すことはできません", id.text));
+                        self.err(a.span, "E0322", ras_i18n::trf!("アロー関数の中から外側の変数 `{}` を `byref` で渡すことはできません", "The outer variable `{}` cannot be passed `byref` from inside an arrow function", id.text));
                     }
                     self.fx.locals[l].reassigned = true;
                 }
@@ -5518,7 +5947,11 @@ impl Checker<'_> {
                         self.err(
                             a.span,
                             "E0323",
-                            format!("`const` の `{}` は `byref` 引数に渡せません", id.text),
+                            ras_i18n::trf!(
+                                "`const` の `{}` は `byref` 引数に渡せません",
+                                "The `const` `{}` cannot be passed to a `byref` argument",
+                                id.text
+                            ),
                         );
                     }
                     self.prog.vars[v].reassigned = true;
@@ -5556,7 +5989,7 @@ impl Checker<'_> {
             },
             None => {
                 if !matches!(resolved, Some(Type::Error)) {
-                    self.err(e.span, "E0411", "名前付き引数は、宣言された関数・メソッド・コンストラクタの呼び出しにだけ書けます");
+                    self.err(e.span, "E0411", ras_i18n::tr!("名前付き引数は、宣言された関数・メソッド・コンストラクタの呼び出しにだけ書けます", "Named arguments are only allowed in calls of declared functions, methods and constructors"));
                 }
                 let values: Vec<Expr> = args.iter().map(|a| named_value(a).clone()).collect();
                 self.new_expr_inner(e, ty, &values);
@@ -5587,7 +6020,7 @@ impl Checker<'_> {
             })
             .collect();
         let shown = if def.name.is_empty() {
-            "既定メンバー".to_string()
+            ras_i18n::tr!("既定メンバー", "The default member").to_string()
         } else {
             format!("`{}`", def.name)
         };
@@ -5617,7 +6050,10 @@ impl Checker<'_> {
                     self.err(
                         a.span,
                         "E0413",
-                        "名前付き引数の後ろに、名前のない引数は書けません",
+                        ras_i18n::tr!(
+                            "名前付き引数の後ろに、名前のない引数は書けません",
+                            "Unnamed arguments cannot follow named arguments"
+                        ),
                     );
                     ok = false;
                 } else {
@@ -5633,7 +6069,11 @@ impl Checker<'_> {
                     self.err(
                         name.span,
                         "E0412",
-                        format!("可変長引数 `...{}` には名前を付けて渡せません", name.text),
+                        ras_i18n::trf!(
+                            "可変長引数 `...{}` には名前を付けて渡せません",
+                            "The rest argument `...{}` cannot be passed by name",
+                            name.text
+                        ),
                     );
                     ok = false;
                 }
@@ -5643,7 +6083,11 @@ impl Checker<'_> {
                         self.err(
                             name.span,
                             "E0413",
-                            format!("引数 `{}` が二重に指定されています", name.text),
+                            ras_i18n::trf!(
+                                "引数 `{}` が二重に指定されています",
+                                "The argument `{}` is specified twice",
+                                name.text
+                            ),
                         );
                         ok = false;
                     } else {
@@ -5655,19 +6099,25 @@ impl Checker<'_> {
                         .iter()
                         .find(|p| p.name.eq_ignore_ascii_case(&name.text))
                     {
-                        Some(p) => format!(
+                        Some(p) => ras_i18n::trf!(
                             "{shown} に引数 `{}` はありません。`{}` ではありませんか",
-                            name.text, p.name
+                            "{shown} has no argument `{}`. Did you mean `{}`?",
+                            name.text,
+                            p.name
                         ),
-                        None if params.is_empty() => format!("{shown} は引数を取りません"),
+                        None if params.is_empty() => ras_i18n::trf!(
+                            "{shown} は引数を取りません",
+                            "{shown} takes no arguments"
+                        ),
                         None => {
                             let list = params
                                 .iter()
                                 .map(|p| format!("`{}`", p.name))
                                 .collect::<Vec<_>>()
                                 .join(", ");
-                            format!(
+                            ras_i18n::trf!(
                                 "{shown} に引数 `{}` はありません（引数: {list}）",
+                                "{shown} has no argument `{}` (arguments: {list})",
                                 name.text
                             )
                         }
@@ -5688,8 +6138,9 @@ impl Checker<'_> {
                 self.err(
                     call.span,
                     "E0414",
-                    format!(
+                    ras_i18n::trf!(
                         "{shown} の必須の引数 {} が指定されていません",
+                        "{shown} is missing the required arguments {}",
                         missing.join(", ")
                     ),
                 );
@@ -5731,7 +6182,10 @@ impl Checker<'_> {
                             self.err(
                                 e.span,
                                 "E0402",
-                                "`new Error(message, code?)` の形で使ってください",
+                                ras_i18n::tr!(
+                                    "`new Error(message, code?)` の形で使ってください",
+                                    "Use it in the form `new Error(message, code?)`"
+                                ),
                             );
                         }
                         for (i, a) in args.iter().enumerate() {
@@ -5751,20 +6205,30 @@ impl Checker<'_> {
                                 self.err(
                                     e.span,
                                     "E0401",
-                                    "`new Array<T>(長さ)` のように要素の型を指定してください",
+                                    ras_i18n::tr!(
+                                        "`new Array<T>(長さ)` のように要素の型を指定してください",
+                                        "Specify the element type, as in `new Array<T>(length)`"
+                                    ),
                                 );
                                 Type::Error
                             }
                         };
                         if args.is_empty() || args.len() > 2 {
-                            self.err(e.span, "E0402", "`new Array<T>(長さ)` または `new Array<T>(行数, 列数)` の形で使ってください");
+                            self.err(e.span, "E0402", ras_i18n::tr!("`new Array<T>(長さ)` または `new Array<T>(行数, 列数)` の形で使ってください", "Use it in the form `new Array<T>(length)` or `new Array<T>(rows, columns)`"));
                         }
                         for a in args {
                             let t = self.value(a, Some(&Type::Int));
                             if !(t.is_integer()
                                 || matches!(t, Type::Any | Type::CellValue | Type::Error))
                             {
-                                self.err(a.span, "E0389", "配列の長さは整数である必要があります");
+                                self.err(
+                                    a.span,
+                                    "E0389",
+                                    ras_i18n::tr!(
+                                        "配列の長さは整数である必要があります",
+                                        "The length of an array must be an integer"
+                                    ),
+                                );
                             }
                         }
                         return if args.len() == 2 {
@@ -5779,14 +6243,24 @@ impl Checker<'_> {
                             self.err(
                                 e.span,
                                 "E0401",
-                                "`new Map<K, V>()` のようにキーと値の型を指定してください",
+                                ras_i18n::tr!(
+                                    "`new Map<K, V>()` のようにキーと値の型を指定してください",
+                                    "Specify the key and value types, as in `new Map<K, V>()`"
+                                ),
                             );
                             return Type::Error;
                         }
                         let k = resolve_type(self.prog, self.module, &tps, &targs[0]);
                         let v = resolve_type(self.prog, self.module, &tps, &targs[1]);
                         if !args.is_empty() {
-                            self.err(e.span, "E0402", "`new Map<K, V>()` は引数を取りません");
+                            self.err(
+                                e.span,
+                                "E0402",
+                                ras_i18n::tr!(
+                                    "`new Map<K, V>()` は引数を取りません",
+                                    "`new Map<K, V>()` takes no arguments"
+                                ),
+                            );
                         }
                         if !(k.is_numeric()
                             || matches!(
@@ -5802,7 +6276,10 @@ impl Checker<'_> {
                             self.err(
                                 targs[0].span(),
                                 "E0408",
-                                "`Map` のキーには数値・文字列・日付のいずれかを使ってください",
+                                ras_i18n::tr!(
+                                    "`Map` のキーには数値・文字列・日付のいずれかを使ってください",
+                                    "The keys of a `Map` must be numbers, strings or dates"
+                                ),
                             );
                         }
                         // A map of structs is an instance of the bundled class (see `resolve_type`).
@@ -5835,7 +6312,11 @@ impl Checker<'_> {
                         self.err(
                             e.span,
                             "E0409",
-                            format!("インターフェイス `{}` のインスタンスは作れません", def.name),
+                            ras_i18n::trf!(
+                                "インターフェイス `{}` のインスタンスは作れません",
+                                "Cannot create an instance of the interface `{}`",
+                                def.name
+                            ),
                         );
                     }
                     ClassKind::Host if self.prog.form_module_of(*c).is_some() => {
@@ -5848,8 +6329,9 @@ impl Checker<'_> {
                             self.err(
                                 e.span,
                                 "E0409",
-                                format!(
+                                ras_i18n::trf!(
                                     "`{}` は `new` で作成できません",
+                                    "`{}` cannot be created with `new`",
                                     self.prog.class_display(*c)
                                 ),
                             );
@@ -5881,8 +6363,9 @@ impl Checker<'_> {
                             self.err(
                                 e.span,
                                 "E0402",
-                                format!(
+                                ras_i18n::trf!(
                                     "クラス `{}` にはコンストラクタがないため、引数は渡せません",
+                                    "The class `{}` has no constructor, so no arguments can be passed",
                                     def.name
                                 ),
                             );
@@ -5915,7 +6398,10 @@ impl Checker<'_> {
                 self.err(
                     e.span,
                     "E0409",
-                    format!("`{shown}` は `new` で作成できません"),
+                    ras_i18n::trf!(
+                        "`{shown}` は `new` で作成できません",
+                        "`{shown}` cannot be created with `new`"
+                    ),
                 );
                 Type::Error
             }
@@ -5940,7 +6426,7 @@ impl Checker<'_> {
                     self.err(
                         e.span,
                         "E0402",
-                        format!("フォーム `{name}` には `constructor` がないため、引数は渡せません（forms/{name}.ras に `function constructor(...)` を書きます）"),
+                        ras_i18n::trf!("フォーム `{name}` には `constructor` がないため、引数は渡せません（forms/{name}.ras に `function constructor(...)` を書きます）", "The form `{name}` has no `constructor`, so no arguments can be passed (write `function constructor(...)` in forms/{name}.ras)"),
                     );
                 }
                 for a in args {
@@ -5986,7 +6472,7 @@ impl Checker<'_> {
         }
         if incomplete {
             let name = self.prog.modules[m].vba_name.clone();
-            self.err(call.span, "E0634", format!("フォーム `{name}` のコードビハインドの中では、同じフォームの `showModal()` の戻り値の型を決められません（`this.close(...)` を調べ終わっていないため）。別のモジュールの関数から呼んでください"));
+            self.err(call.span, "E0634", ras_i18n::trf!("フォーム `{name}` のコードビハインドの中では、同じフォームの `showModal()` の戻り値の型を決められません（`this.close(...)` を調べ終わっていないため）。別のモジュールの関数から呼んでください", "Inside the code-behind of the form `{name}`, the return type of the same form's `showModal()` cannot be determined (its `this.close(...)` calls have not all been checked yet). Call it from a function in another module."));
             return Type::Error;
         }
         self.prog.modules[m]
@@ -6008,7 +6494,7 @@ impl Checker<'_> {
         let own = m == Some(self.module)
             && recv_expr.is_some_and(|r| matches!(r.peel().kind, ExprKind::This));
         if !own {
-            self.err(call.span, "E0635", "`close` はフォームのコードビハインドの中で `this.close(値)` と書きます（ほかのモジュールからは閉じられません。値を返すフォームは `showModal()` で表示します）");
+            self.err(call.span, "E0635", ras_i18n::tr!("`close` はフォームのコードビハインドの中で `this.close(値)` と書きます（ほかのモジュールからは閉じられません。値を返すフォームは `showModal()` で表示します）", "Write `close` as `this.close(value)` in a form's code-behind (a form cannot be closed from other modules; show a form that returns a value with `showModal()`)"));
             for a in args {
                 self.expr(a, None);
             }
@@ -6030,11 +6516,14 @@ impl Checker<'_> {
                     self.err(
                         a.span,
                         "E0307",
-                        "`close` に渡す値がありません（値を返さない関数の呼び出しです）",
+                        ras_i18n::tr!(
+                            "`close` に渡す値がありません（値を返さない関数の呼び出しです）",
+                            "No value is passed to `close` (the call returns no value)"
+                        ),
                     );
                     Type::Error
                 } else if t.has_struct() {
-                    self.err(a.span, "E0636", "`close` に構造体は渡せません（クラスのインスタンスか、ユニオン型・配列などにしてください）");
+                    self.err(a.span, "E0636", ras_i18n::tr!("`close` に構造体は渡せません（クラスのインスタンスか、ユニオン型・配列などにしてください）", "A struct cannot be passed to `close` (use a class instance, a union type, an array or similar)"));
                     Type::Error
                 } else {
                     match prev.clone() {
@@ -6042,7 +6531,7 @@ impl Checker<'_> {
                             self.unify_branches(a.span, &p, &t)
                         }
                         _ if t == Type::Null => {
-                            self.err(a.span, "E0308", "`this.close(null)` だけでは戻り値の型が決まりません。`null as Excel.Range` のように型を付けてください");
+                            self.err(a.span, "E0308", ras_i18n::tr!("`this.close(null)` だけでは戻り値の型が決まりません。`null as Excel.Range` のように型を付けてください", "`this.close(null)` alone does not determine the return type. Give it a type, as in `null as Excel.Range`."));
                             Type::Error
                         }
                         _ => t,
@@ -6069,8 +6558,9 @@ impl Checker<'_> {
             self.err(
                 call.span,
                 "E0402",
-                format!(
+                ras_i18n::trf!(
                     "引数の数が合いません（{want} 個必要ですが {} 個渡されています）",
+                    "Wrong number of arguments ({want} expected, {} given)",
                     args.len()
                 ),
             );
@@ -6086,7 +6576,7 @@ impl Checker<'_> {
     /// An end of a range, or the operand of `^`: an integer.
     fn range_bound(&mut self, x: &Expr) -> Type {
         let it = self.value(x, Some(&Type::Int));
-        self.warn_cell_value(x, &it, "添字に使う");
+        self.warn_cell_value(x, &it, ras_i18n::tr!("添字に使う", "using it as an index"));
         if !(it.is_integer()
             || matches!(
                 it,
@@ -6096,8 +6586,9 @@ impl Checker<'_> {
             self.err(
                 x.span,
                 "E0389",
-                format!(
+                ras_i18n::trf!(
                     "範囲の端・`^` の位置は整数である必要があります（`{}` です）",
+                    "The ends of a range and `^` positions must be integers (this is `{}`)",
                     self.show(&it)
                 ),
             );
@@ -6113,7 +6604,10 @@ impl Checker<'_> {
                 self.err(
                     index.span,
                     "E0386",
-                    "2次元配列は範囲（`..`）で切り出せません",
+                    ras_i18n::tr!(
+                        "2次元配列は範囲（`..`）で切り出せません",
+                        "A 2-D array cannot be sliced with a range (`..`)"
+                    ),
                 );
                 false
             }
@@ -6124,7 +6618,7 @@ impl Checker<'_> {
                 self.err(
                     index.span,
                     "E0386",
-                    format!("`{shown}` は範囲（`..`）・末尾からの位置（`^`）で参照できません（配列と文字列だけです）"),
+                    ras_i18n::trf!("`{shown}` は範囲（`..`）・末尾からの位置（`^`）で参照できません（配列と文字列だけです）", "`{shown}` cannot be indexed with a range (`..`) or a position from the end (`^`) (only arrays and strings can)"),
                 );
                 false
             }
@@ -6182,7 +6676,10 @@ impl Checker<'_> {
                 self.err(
                     b.span,
                     "E0386",
-                    "`for...of` の範囲に `^`（末尾からの位置）は使えません",
+                    ras_i18n::tr!(
+                        "`for...of` の範囲に `^`（末尾からの位置）は使えません",
+                        "`^` (a position from the end) is not allowed in a `for...of` range"
+                    ),
                 );
                 self.value(x, None);
                 continue;
@@ -6195,7 +6692,10 @@ impl Checker<'_> {
             self.err(
                 iter.span,
                 "E0386",
-                "`for...of` の範囲には終わりを書いてください（`0..n`）",
+                ras_i18n::tr!(
+                    "`for...of` の範囲には終わりを書いてください（`0..n`）",
+                    "A `for...of` range needs an end (`0..n`)"
+                ),
             );
         }
         if let Some(t) = self.info().expr_types.get_mut(iter.id as usize) {
@@ -6238,7 +6738,11 @@ impl Checker<'_> {
                     self.err(
                         a.span,
                         "E0400",
-                        format!("コールバックの引数が多すぎます（最大 {} 個）", params.len()),
+                        ras_i18n::trf!(
+                            "コールバックの引数が多すぎます（最大 {} 個）",
+                            "The callback has too many arguments (at most {})",
+                            params.len()
+                        ),
                     );
                 }
                 for (have, want) in f.params.iter().zip(params.iter()) {
@@ -6246,8 +6750,9 @@ impl Checker<'_> {
                         self.err(
                             a.span,
                             "E0301",
-                            format!(
+                            ras_i18n::trf!(
                                 "コールバックの引数の型 `{}` に `{}` を渡せません",
+                                "Cannot pass `{1}` to the callback argument of type `{0}`",
                                 self.show(have),
                                 self.show(want)
                             ),
@@ -6259,8 +6764,9 @@ impl Checker<'_> {
                         self.err(
                             a.span,
                             "E0301",
-                            format!(
+                            ras_i18n::trf!(
                                 "コールバックは `{}` を返す必要があります（`{}` を返しています）",
+                                "The callback must return `{}` (it returns `{}`)",
                                 self.show(r),
                                 self.show(&f.ret)
                             ),
@@ -6275,7 +6781,10 @@ impl Checker<'_> {
                 self.err(
                     a.span,
                     "E0301",
-                    format!("ここには関数が必要です（`{shown}` です）"),
+                    ras_i18n::trf!(
+                        "ここには関数が必要です（`{shown}` です）",
+                        "A function is required here (this is `{shown}`)"
+                    ),
                 );
                 Type::Error
             }
@@ -6401,7 +6910,7 @@ impl Checker<'_> {
         };
         self.expr(&args[0], Some(&Type::Str));
         let Some(event) = event else {
-            self.err(args[0].span, "E0616", "`on` のイベントの名前は、文字列リテラルで書きます（`on(\"Click\", …)`。イベントごとに受け取るクラスを生成するため、実行時に決まる名前は使えません）");
+            self.err(args[0].span, "E0616", ras_i18n::tr!("`on` のイベントの名前は、文字列リテラルで書きます（`on(\"Click\", …)`。イベントごとに受け取るクラスを生成するため、実行時に決まる名前は使えません）", "Write the event name of `on` as a string literal (`on(\"Click\", …)`); a class is generated for each event, so a name decided at run time cannot be used"));
             self.skip_handler(&args[1]);
             return Type::Error;
         };
@@ -6488,21 +6997,24 @@ impl Checker<'_> {
             None => {
                 let def = &self.prog.classes[class];
                 let hint = if self.prog.modules[def.module].is_form() {
-                    "フォーム自身のイベントは、コードビハインドの `@on(\"UserForm.<イベント>\")` で受け取ります".to_string()
+                    ras_i18n::tr!("フォーム自身のイベントは、コードビハインドの `@on(\"UserForm.<イベント>\")` で受け取ります", "Handle the form's own events with `@on(\"UserForm.<Event>\")` in its code-behind.").to_string()
                 } else {
-                    "`on` を使えるのは、イベントを持つオブジェクト（`MSForms.CommandButton` などのコントロール、`Excel.Application`・`Excel.Workbook`・`Excel.Worksheet`・`Excel.Chart`・`Excel.QueryTable`）と、`onAction` を持つオブジェクト（`Excel.Shape`）です".to_string()
+                    ras_i18n::tr!("`on` を使えるのは、イベントを持つオブジェクト（`MSForms.CommandButton` などのコントロール、`Excel.Application`・`Excel.Workbook`・`Excel.Worksheet`・`Excel.Chart`・`Excel.QueryTable`）と、`onAction` を持つオブジェクト（`Excel.Shape`）です", "`on` works on objects with events (controls such as `MSForms.CommandButton`, `Excel.Application`, `Excel.Workbook`, `Excel.Worksheet`, `Excel.Chart`, `Excel.QueryTable`) and on objects with `onAction` (`Excel.Shape`).").to_string()
                 };
                 self.err(
                     call.span,
                     "E0616",
-                    format!("`{shown}` にイベントハンドラは付けられません。{hint}"),
+                    ras_i18n::trf!(
+                        "`{shown}` にイベントハンドラは付けられません。{hint}",
+                        "`{shown}` cannot have event handlers. {hint}"
+                    ),
                 );
                 self.skip_handler(&args[1]);
                 Type::Error
             }
             Some(crate::lower::ListenTarget::OnAction) => {
                 if !event.eq_ignore_ascii_case("Click") {
-                    self.err(args[0].span, "E0611", format!("`{shown}` で受け取れるイベントは `Click` だけです（`OnAction` に登録したマクロが、クリックされたときに呼ばれます）"));
+                    self.err(args[0].span, "E0611", ras_i18n::trf!("`{shown}` で受け取れるイベントは `Click` だけです（`OnAction` に登録したマクロが、クリックされたときに呼ばれます）", "`{shown}` only has the `Click` event (the macro registered in `OnAction` is called when it is clicked)"));
                 }
                 match self.function_name(&args[1]) {
                     Some(f) => {
@@ -6514,7 +7026,7 @@ impl Checker<'_> {
                             || home.is_test()
                         {
                             let name = d.name.clone();
-                            self.err(args[1].span, "E0617", format!("関数 `{name}` は `OnAction` に登録できません。登録できるのは、Excel がマクロとして呼べる関数（`src/` か `objects/` のファイルの、引数も戻り値もない `export function`、または `@macro` を付けた関数）です"));
+                            self.err(args[1].span, "E0617", ras_i18n::trf!("関数 `{name}` は `OnAction` に登録できません。登録できるのは、Excel がマクロとして呼べる関数（`src/` か `objects/` のファイルの、引数も戻り値もない `export function`、または `@macro` を付けた関数）です", "The function `{name}` cannot be registered in `OnAction`. Only functions Excel can call as macros can be registered (an `export function` without arguments or return value in a file under `src/` or `objects/`, or a function with `@macro`)."));
                         }
                         let sig = Type::Func(Box::new(FuncType {
                             params: Vec::new(),
@@ -6535,7 +7047,7 @@ impl Checker<'_> {
                     }
                     None => {
                         self.skip_handler(&args[1]);
-                        self.err(args[1].span, "E0617", format!("`{shown}` の `on` には、マクロにできる関数の名前を渡します（`shape.on(\"Click\", refresh)`）。Excel はマクロの名前をブックに保存するので、アロー関数や変数に入れた関数は登録できません"));
+                        self.err(args[1].span, "E0617", ras_i18n::trf!("`{shown}` の `on` には、マクロにできる関数の名前を渡します（`shape.on(\"Click\", refresh)`）。Excel はマクロの名前をブックに保存するので、アロー関数や変数に入れた関数は登録できません", "The `on` of `{shown}` takes the name of a function that can be a macro (`shape.on(\"Click\", refresh)`). Excel saves the macro name in the workbook, so arrow functions and functions stored in variables cannot be registered."));
                     }
                 }
                 Type::Void
@@ -6551,10 +7063,11 @@ impl Checker<'_> {
                         .any(|x| x.eq_ignore_ascii_case(&event))
                         && self.prog.classes[event_class].namespace.as_deref() == Some("MSForms");
                     let hint = if form_only {
-                        format!("`{event}` はフォームが起こすイベントで、`on` では受け取れません。コードビハインドの `@on(\"<コントロール名>.{event}\")` で受け取ります")
+                        ras_i18n::trf!("`{event}` はフォームが起こすイベントで、`on` では受け取れません。コードビハインドの `@on(\"<コントロール名>.{event}\")` で受け取ります", "`{event}` is raised by the form and cannot be handled with `on`; handle it with `@on(\"<ControlName>.{event}\")` in the code-behind")
                     } else {
-                        format!(
+                        ras_i18n::trf!(
                             "使えるイベント: {}",
+                            "available events: {}",
                             events
                                 .iter()
                                 .map(|e| e.0.as_str())
@@ -6565,7 +7078,10 @@ impl Checker<'_> {
                     self.err(
                         args[0].span,
                         "E0611",
-                        format!("`{shown}` にイベント `{event}` はありません（{hint}）"),
+                        ras_i18n::trf!(
+                            "`{shown}` にイベント `{event}` はありません（{hint}）",
+                            "`{shown}` has no event `{event}` ({hint})"
+                        ),
                     );
                     self.skip_handler(&args[1]);
                     return if each { Type::Void } else { listener };
@@ -6603,15 +7119,15 @@ impl Checker<'_> {
                         let test = self.prog.modules[d.module].is_test()
                             && !self.prog.modules[self.module].is_test();
                         if generic || test {
-                            self.err(args[1].span, "E0617", format!("関数 `{fname}` はイベントハンドラにできません（ジェネリック関数・テストの関数は使えません）"));
+                            self.err(args[1].span, "E0617", ras_i18n::trf!("関数 `{fname}` はイベントハンドラにできません（ジェネリック関数・テストの関数は使えません）", "The function `{fname}` cannot be an event handler (generic functions and test functions cannot be used)"));
                         } else if have.len() > limit {
-                            self.err(args[1].span, "E0612", format!("イベント `{name}` のハンドラに渡される引数は {limit} 個ですが、ハンドラ `{fname}` は {} 個受け取ります", have.len()));
+                            self.err(args[1].span, "E0612", ras_i18n::trf!("イベント `{name}` のハンドラに渡される引数は {limit} 個ですが、ハンドラ `{fname}` は {} 個受け取ります", "The handler of the event `{name}` receives {limit} arguments, but the handler `{fname}` takes {}", have.len()));
                         } else {
                             for (i, (ty, byref)) in have.iter().enumerate() {
                                 if *byref {
-                                    self.err(args[1].span, "E0617", format!("`on` に渡す関数 `{fname}` の引数に `byref` は使えません（イベントの引数は値で渡されます。取り消すには `false` を返します）"));
+                                    self.err(args[1].span, "E0617", ras_i18n::trf!("`on` に渡す関数 `{fname}` の引数に `byref` は使えません（イベントの引数は値で渡されます。取り消すには `false` を返します）", "The arguments of the function `{fname}` passed to `on` cannot be `byref` (event arguments are passed by value; return `false` to cancel)"));
                                 } else if !self.assignable(&param_types[i], ty) {
-                                    self.err(args[1].span, "E0301", format!("イベント `{name}` の {} 番目の引数 `{}` を、ハンドラ `{fname}` の引数 `{}` に渡せません", i + 1, self.show(&param_types[i]), self.show(ty)));
+                                    self.err(args[1].span, "E0301", ras_i18n::trf!("イベント `{name}` の {} 番目の引数 `{}` を、ハンドラ `{fname}` の引数 `{}` に渡せません", "Argument {} of the event `{name}` (`{}`) cannot be passed to the argument of the handler `{fname}` (`{}`)", i + 1, self.show(&param_types[i]), self.show(ty)));
                                 }
                             }
                         }
@@ -6633,7 +7149,7 @@ impl Checker<'_> {
                         // (Said once, in the words of events.)
                         if let ExprKind::Arrow(arrow) = &args[1].peel().kind {
                             if arrow.params.len() > limit {
-                                self.err(args[1].span, "E0612", format!("イベント `{name}` のハンドラに渡される引数は {limit} 個ですが、ハンドラは {} 個受け取ります", arrow.params.len()));
+                                self.err(args[1].span, "E0612", ras_i18n::trf!("イベント `{name}` のハンドラに渡される引数は {limit} 個ですが、ハンドラは {} 個受け取ります", "The handler of the event `{name}` receives {limit} arguments, but the handler takes {}", arrow.params.len()));
                                 self.skip_handler(&args[1]);
                                 return listener;
                             }
@@ -6686,14 +7202,14 @@ impl Checker<'_> {
                 intr,
                 ArrIndexOf | ArrIncludes | ArrJoin | ArrSort | ArrReverse
             ) {
-                self.err(call.span, "E0393", "構造体の配列では `indexOf` / `includes` / `join` / `sort` / `reverse` を使えません。ループか `findIndex` などのコールバック付きメソッドを使ってください");
+                self.err(call.span, "E0393", ras_i18n::tr!("構造体の配列では `indexOf` / `includes` / `join` / `sort` / `reverse` を使えません。ループか `findIndex` などのコールバック付きメソッドを使ってください", "`indexOf` / `includes` / `join` / `sort` / `reverse` cannot be used on arrays of structs. Use a loop or a method with a callback such as `findIndex`."));
                 for a in args {
                     self.expr(a, None);
                 }
                 return Type::Error;
             }
             if intr.takes_lambda() && args.first().is_some_and(|a| !is_lambda(a)) {
-                self.err(args[0].span, "E0393", "構造体の配列のコールバックには、アロー関数を直接書いてください（変数に入れた関数は使えません）");
+                self.err(args[0].span, "E0393", ras_i18n::tr!("構造体の配列のコールバックには、アロー関数を直接書いてください（変数に入れた関数は使えません）", "Write an arrow function directly as the callback of an array of structs (a function stored in a variable cannot be used)"));
             }
         }
         // Mutating array methods need an assignable receiver.
@@ -6727,7 +7243,10 @@ impl Checker<'_> {
                     self.err(
                         args[0].span,
                         "E0370",
-                        "`map` のコールバックは値を返す必要があります",
+                        ras_i18n::tr!(
+                            "`map` のコールバックは値を返す必要があります",
+                            "The callback of `map` must return a value"
+                        ),
                     );
                     return Type::Error;
                 }
@@ -6798,7 +7317,10 @@ impl Checker<'_> {
                     self.err(
                         call.span,
                         "E0381",
-                        "`join` は数値・文字列などの配列にのみ使えます",
+                        ras_i18n::tr!(
+                            "`join` は数値・文字列などの配列にのみ使えます",
+                            "`join` only works on arrays of numbers, strings and similar"
+                        ),
                     );
                 }
                 Type::Str
@@ -6818,7 +7340,7 @@ impl Checker<'_> {
                             self.err(
                                 args[0].span,
                                 "E0386",
-                                "`step` の間隔は 1 以上にしてください（逆順は `toReversed()`）",
+                                ras_i18n::tr!("`step` の間隔は 1 以上にしてください（逆順は `toReversed()`）", "The `step` interval must be 1 or more (for reverse order use `toReversed()`)"),
                             );
                         }
                     }
@@ -6843,7 +7365,7 @@ impl Checker<'_> {
                         Some(Type::Double),
                     );
                 } else if !self.satisfies(&elem, &Constraint::Comparable) {
-                    self.err(call.span, "E0404", "この配列の要素は大小比較できません。`sort((a, b) => ...)` のように比較関数を渡してください");
+                    self.err(call.span, "E0404", ras_i18n::tr!("この配列の要素は大小比較できません。`sort((a, b) => ...)` のように比較関数を渡してください", "The elements of this array cannot be ordered. Pass a comparison function, as in `sort((a, b) => ...)`."));
                 }
                 Type::Void
             }
@@ -6858,7 +7380,10 @@ impl Checker<'_> {
                         self.err(
                             args[0].span,
                             "E0301",
-                            "`concat` には同じ要素型の配列を渡してください",
+                            ras_i18n::tr!(
+                                "`concat` には同じ要素型の配列を渡してください",
+                                "Pass an array of the same element type to `concat`"
+                            ),
                         );
                     }
                 }
@@ -6993,7 +7518,11 @@ impl Checker<'_> {
                 }
                 let t = self.value(&args[0], None);
                 if !self.is_numeric(&t) {
-                    self.err(args[0].span, "E0387", "数値が必要です");
+                    self.err(
+                        args[0].span,
+                        "E0387",
+                        ras_i18n::tr!("数値が必要です", "Expected a number"),
+                    );
                     return Type::Error;
                 }
                 match t {
@@ -7024,7 +7553,14 @@ impl Checker<'_> {
             }
             MathMin | MathMax => {
                 if args.len() < 2 {
-                    self.err(call.span, "E0402", "2 つ以上の引数が必要です");
+                    self.err(
+                        call.span,
+                        "E0402",
+                        ras_i18n::tr!(
+                            "2 つ以上の引数が必要です",
+                            "At least two arguments are required"
+                        ),
+                    );
                     for a in args {
                         self.expr(a, None);
                     }
@@ -7034,7 +7570,11 @@ impl Checker<'_> {
                 for a in args {
                     let t = self.value(a, None);
                     if !self.is_numeric(&t) && !matches!(t, Type::Date) {
-                        self.err(a.span, "E0387", "数値が必要です");
+                        self.err(
+                            a.span,
+                            "E0387",
+                            ras_i18n::tr!("数値が必要です", "Expected a number"),
+                        );
                         continue;
                     }
                     ty = Some(match ty {
@@ -7045,7 +7585,7 @@ impl Checker<'_> {
                                 self.err(
                                     a.span,
                                     "E0395",
-                                    "型の混在した比較には明示的な型変換（`as`）が必要です",
+                                    ras_i18n::tr!("型の混在した比較には明示的な型変換（`as`）が必要です", "A comparison of mixed types needs an explicit conversion (`as`)"),
                                 );
                                 Type::Error
                             }
@@ -7084,7 +7624,11 @@ impl Checker<'_> {
                         self.err(
                             args[0].span,
                             "E0381",
-                            format!("`{}` は文字列に変換できません", self.show(&t)),
+                            ras_i18n::trf!(
+                                "`{}` は文字列に変換できません",
+                                "`{}` cannot be converted to a string",
+                                self.show(&t)
+                            ),
                         );
                     }
                 }
@@ -7097,8 +7641,9 @@ impl Checker<'_> {
                         self.err(
                             a.span,
                             "E0301",
-                            format!(
+                            ras_i18n::trf!(
                                 "`{}` はそのまま出力できません。フィールドを個別に渡してください",
+                                "`{}` cannot be output as is. Pass the fields one by one.",
                                 self.show(&t)
                             ),
                         );
@@ -7159,14 +7704,14 @@ impl Checker<'_> {
                                 for p in props {
                                     let known = matches!(p.key.text.as_str(), "screen" | "events" | "calc" | "alerts" | "statusBar" | "cursor" | "interactive");
                                     if !known {
-                                        self.err(p.key.span, "E0410", format!("`fastMode` に `{}` というオプションはありません（screen / events / calc / alerts / statusBar / cursor / interactive）", p.key.text));
+                                        self.err(p.key.span, "E0410", ras_i18n::trf!("`fastMode` に `{}` というオプションはありません（screen / events / calc / alerts / statusBar / cursor / interactive）", "`fastMode` has no option `{}` (screen / events / calc / alerts / statusBar / cursor / interactive)", p.key.text));
                                     }
                                     if !matches!(p.value.kind, ExprKind::Bool(_)) {
-                                        self.err(p.value.span, "E0410", "`fastMode` のオプションには `true` か `false` を直接書いてください");
+                                        self.err(p.value.span, "E0410", ras_i18n::tr!("`fastMode` のオプションには `true` か `false` を直接書いてください", "Write `true` or `false` directly for `fastMode` options"));
                                     }
                                 }
                             }
-                            _ => self.err(a.span, "E0410", "`fastMode({ calc: false })` のようにオブジェクトリテラルで指定してください"),
+                            _ => self.err(a.span, "E0410", ras_i18n::tr!("`fastMode({ calc: false })` のようにオブジェクトリテラルで指定してください", "Pass an object literal, as in `fastMode({ calc: false })`")),
                         }
                     }
                 }
@@ -7247,7 +7792,10 @@ impl Checker<'_> {
                         self.err(
                             args[0].span,
                             "E0301",
-                            "`fromArray` には配列を渡してください",
+                            ras_i18n::tr!(
+                                "`fromArray` には配列を渡してください",
+                                "Pass an array to `fromArray`"
+                            ),
                         );
                     }
                 }
@@ -7282,8 +7830,9 @@ impl Checker<'_> {
                     self.err(
                         recv.span,
                         "E0322",
-                        format!(
+                        ras_i18n::trf!(
                             "アロー関数の中から外側の配列 `{}` は書き換えられません",
+                            "The outer array `{}` cannot be modified from inside an arrow function",
                             id.text
                         ),
                     );
@@ -7300,7 +7849,10 @@ impl Checker<'_> {
             self.err(
                 recv.span,
                 "E0325",
-                "配列を書き換えるメソッドは、変数かフィールドに対して呼んでください",
+                ras_i18n::tr!(
+                    "配列を書き換えるメソッドは、変数かフィールドに対して呼んでください",
+                    "Call methods that modify an array on a variable or a field"
+                ),
             );
         }
     }
@@ -7359,7 +7911,7 @@ impl Checker<'_> {
             crate::astutil::visit_module(&ast, &mut finder);
             self.module = m;
             for span in finder.spans {
-                self.warn(span, "W0631", "`showModal()` で表示するフォームを `unload(this)` で閉じると、`showModal()` の戻り値は保証されません（VBA はアンロードしたフォームの変数を参照すると読み込み直します）。`this.close(値)` / `this.close()` で閉じてください");
+                self.warn(span, "W0631", ras_i18n::tr!("`showModal()` で表示するフォームを `unload(this)` で閉じると、`showModal()` の戻り値は保証されません（VBA はアンロードしたフォームの変数を参照すると読み込み直します）。`this.close(値)` / `this.close()` で閉じてください", "If a form shown with `showModal()` is closed with `unload(this)`, the return value of `showModal()` is not guaranteed (VBA reloads an unloaded form when its variables are accessed). Close it with `this.close(value)` / `this.close()`."));
             }
         }
     }
@@ -7386,7 +7938,7 @@ impl Checker<'_> {
                 let d = &self.prog.fns[f];
                 let (m, span, name) = (d.module, d.name_span, d.name.clone());
                 self.module = m;
-                self.err(span, "E0420", format!("`inline` 関数 `{name}` は（直接または間接に）再帰しているため展開できません"));
+                self.err(span, "E0420", ras_i18n::trf!("`inline` 関数 `{name}` は（直接または間接に）再帰しているため展開できません", "The `inline` function `{name}` is (directly or indirectly) recursive, so it cannot be inlined"));
             }
         }
     }
@@ -7441,7 +7993,7 @@ impl Checker<'_> {
                     if reported.insert(format!("{lower}/{name}")) {
                         self.module = m;
                         let first = first.clone();
-                        self.err(span, "E0430", format!("`{name}` と `{first}` は大文字小文字だけが異なります。VBA は大文字小文字を区別しないため共存できません"));
+                        self.err(span, "E0430", ras_i18n::trf!("`{name}` と `{first}` は大文字小文字だけが異なります。VBA は大文字小文字を区別しないため共存できません", "`{name}` and `{first}` differ only in case. VBA is case-insensitive, so they cannot coexist."));
                     }
                 }
                 Some(_) => {}
@@ -7478,7 +8030,7 @@ impl Checker<'_> {
                         let pname = rest.split_whitespace().next().unwrap_or("");
                         if !pname.is_empty() && !params.iter().any(|p| p == pname) {
                             self.module = m;
-                            self.warn(span, "W0440", format!("`@param {pname}`: `{name}` に `{pname}` という引数はありません"));
+                            self.warn(span, "W0440", ras_i18n::trf!("`@param {pname}`: `{name}` に `{pname}` という引数はありません", "`@param {pname}`: `{name}` has no argument named `{pname}`"));
                         }
                     }
                 }
@@ -7487,7 +8039,10 @@ impl Checker<'_> {
                     self.warn(
                         span,
                         "W0441",
-                        format!("`export` された `{name}` にドキュメントコメントがありません"),
+                        ras_i18n::trf!(
+                            "`export` された `{name}` にドキュメントコメントがありません",
+                            "The exported `{name}` has no doc comment"
+                        ),
                     );
                 }
                 None => {}
@@ -7670,7 +8225,7 @@ impl Checker<'_> {
     fn subscripts_index(&mut self, e: &Expr, ot: &Type, index: &Expr, subs: &[Expr]) -> Type {
         for x in subs {
             let it = self.value(x, None);
-            self.warn_cell_value(x, &it, "添字に使う");
+            self.warn_cell_value(x, &it, ras_i18n::tr!("添字に使う", "using it as an index"));
         }
         if let Some(t) = self.info().expr_types.get_mut(index.id as usize) {
             *t = Type::Any;
@@ -7684,14 +8239,17 @@ impl Checker<'_> {
                 let shown = self.show(other);
                 let hint = match other {
                     Type::Array(el) if matches!(**el, Type::Array(_)) => {
-                        "。2 次元配列の要素は `a[r][c]` と書きます"
+                        ras_i18n::tr!(
+                            "。2 次元配列の要素は `a[r][c]` と書きます",
+                            "; write an element of a 2-D array as `a[r][c]`"
+                        )
                     }
                     _ => "",
                 };
                 self.err(
                     e.span,
                     "E0417",
-                    format!("複数の添字（`v[i, j]`）は `any` の値（VBA の多次元配列）にだけ使えます（`{shown}` には使えません{hint}）"),
+                    ras_i18n::trf!("複数の添字（`v[i, j]`）は `any` の値（VBA の多次元配列）にだけ使えます（`{shown}` には使えません{hint}）", "Multiple indexes (`v[i, j]`) are only allowed on `any` values (VBA multi-dimensional arrays), not on `{shown}`{hint}"),
                 );
                 Type::Error
             }
@@ -7710,7 +8268,7 @@ impl Checker<'_> {
             self.err(
                 call.span,
                 "E0418",
-                format!("`{name}` の 1 番目の引数には、`any` の変数（ローカル変数・引数・モジュール変数・クラスのフィールド）を書いてください"),
+                ras_i18n::trf!("`{name}` の 1 番目の引数には、`any` の変数（ローカル変数・引数・モジュール変数・クラスのフィールド）を書いてください", "The first argument of `{name}` must be an `any` variable (a local variable, argument, module variable or class field)"),
             );
             return Type::Void;
         };
@@ -7744,26 +8302,26 @@ impl Checker<'_> {
                 self.err(
                     target.span,
                     "E0418",
-                    format!("`{name}` の 1 番目の引数には、変数（ローカル変数・引数・モジュール変数・クラスのフィールド）を書いてください"),
+                    ras_i18n::trf!("`{name}` の 1 番目の引数には、変数（ローカル変数・引数・モジュール変数・クラスのフィールド）を書いてください", "The first argument of `{name}` must be a variable (a local variable, argument, module variable or class field)"),
                 );
             } else if intr != Intr::Erase && args.len() > 1 && (args.len() - 1) != dims * 2 {
                 self.err(
                     call.span,
                     "E0418",
-                    format!("`{}` は {dims} 次元の配列です。添字の範囲を {dims} 次元ぶん（下限と上限の 2 つずつ）書いてください", self.show(&t)),
+                    ras_i18n::trf!("`{}` は {dims} 次元の配列です。添字の範囲を {dims} 次元ぶん（下限と上限の 2 つずつ）書いてください", "`{}` is a {dims}-dimensional array. Give index bounds for all {dims} dimensions (a lower and an upper bound for each).", self.show(&t)),
                 );
             }
         } else if !is_var {
             self.err(
                 target.span,
                 "E0418",
-                format!("`{name}` の 1 番目の引数には、`any` の変数（ローカル変数・引数・モジュール変数・クラスのフィールド）を書いてください"),
+                ras_i18n::trf!("`{name}` の 1 番目の引数には、`any` の変数（ローカル変数・引数・モジュール変数・クラスのフィールド）を書いてください", "The first argument of `{name}` must be an `any` variable (a local variable, argument, module variable or class field)"),
             );
         } else if !matches!(t, Type::Any | Type::Error) {
             self.err(
                 target.span,
                 "E0418",
-                format!("`{name}` は `any` の変数（VBA の `Variant` に入れた配列）にだけ使えます（`{}` には使えません）", self.show(&t)),
+                ras_i18n::trf!("`{name}` は `any` の変数（VBA の `Variant` に入れた配列）にだけ使えます（`{}` には使えません）", "`{name}` only works on `any` variables (arrays stored in a VBA `Variant`), not on `{}`", self.show(&t)),
             );
         }
         let bounds = &args[1..];
@@ -7780,10 +8338,17 @@ impl Checker<'_> {
             self.err(
                 call.span,
                 "E0418",
-                format!("`{name}` の添字の範囲は、次元ごとに下限と上限の 2 つずつ書いてください（`{name}(a, 1, n)` は `ReDim a(1 To n)`、`{name}(a, 1, rows, 0, cols - 1)` は 2 次元）"),
+                ras_i18n::trf!("`{name}` の添字の範囲は、次元ごとに下限と上限の 2 つずつ書いてください（`{name}(a, 1, n)` は `ReDim a(1 To n)`、`{name}(a, 1, rows, 0, cols - 1)` は 2 次元）", "Give the index bounds of `{name}` as a lower and an upper bound for each dimension (`{name}(a, 1, n)` is `ReDim a(1 To n)`; `{name}(a, 1, rows, 0, cols - 1)` is 2-D)"),
             );
         } else if bounds.len() > 120 {
-            self.err(call.span, "E0418", format!("`{name}` の次元は 60 までです"));
+            self.err(
+                call.span,
+                "E0418",
+                ras_i18n::trf!(
+                    "`{name}` の次元は 60 までです",
+                    "`{name}` supports at most 60 dimensions"
+                ),
+            );
         }
         Type::Void
     }
@@ -7824,21 +8389,21 @@ impl Checker<'_> {
                     args,
                     2,
                     "OpenMode",
-                    "モード",
+                    ras_i18n::tr!("モード", "mode"),
                     "forInput / forOutput / forAppend / forBinary / forRandom",
                 );
                 self.file_const(
                     args,
                     3,
                     "OpenAccess",
-                    "アクセス",
+                    ras_i18n::tr!("アクセス", "access"),
                     "accessRead / accessWrite / accessReadWrite / accessDefault",
                 );
                 self.file_const(
                     args,
                     4,
                     "OpenShare",
-                    "ロック",
+                    ras_i18n::tr!("ロック", "lock"),
                     "lockShared / lockRead / lockWrite / lockReadWrite / lockDefault",
                 );
                 self.arg(args, 5, &Type::Int);
@@ -7876,7 +8441,7 @@ impl Checker<'_> {
                         self.err(
                             a.span,
                             "E0381",
-                            format!("`{name}` に `{}` の値は書き込めません（数値・文字列・真偽値・日付を渡してください）", self.show(&t)),
+                            ras_i18n::trf!("`{name}` に `{}` の値は書き込めません（数値・文字列・真偽値・日付を渡してください）", "`{name}` cannot write a `{}` value (pass a number, string, boolean or date)", self.show(&t)),
                         );
                     }
                 }
@@ -7887,12 +8452,17 @@ impl Checker<'_> {
                 for a in &args[1..] {
                     let t = self.value(a, None);
                     if self.stringifiable(&t) {
-                        self.byref_arg(a, &t, &t, "`input` の読み込み先");
+                        self.byref_arg(
+                            a,
+                            &t,
+                            &t,
+                            ras_i18n::tr!("`input` の読み込み先", "the target of `input`"),
+                        );
                     } else {
                         self.err(
                             a.span,
                             "E0381",
-                            format!("`input` で `{}` の変数には読み込めません（数値・文字列・真偽値・日付の変数を渡してください）", self.show(&t)),
+                            ras_i18n::trf!("`input` で `{}` の変数には読み込めません（数値・文字列・真偽値・日付の変数を渡してください）", "`input` cannot read into a `{}` variable (pass a number, string, boolean or date variable)", self.show(&t)),
                         );
                     }
                 }
@@ -7914,10 +8484,15 @@ impl Checker<'_> {
                     self.err(
                         a.span,
                         "E0381",
-                        format!("`{name}` で `{}` は読み書きできません（数値・文字列・真偽値・日付の変数か、その 1 次元配列を渡してください）", self.show(&t)),
+                        ras_i18n::trf!("`{name}` で `{}` は読み書きできません（数値・文字列・真偽値・日付の変数か、その 1 次元配列を渡してください）", "`{name}` cannot read or write `{}` (pass a number, string, boolean or date variable, or a one-dimensional array of them)", self.show(&t)),
                     );
                 } else if intr == FileGet && !t.is_array() {
-                    self.byref_arg(a, &t, &t, "`fileGet` の読み込み先");
+                    self.byref_arg(
+                        a,
+                        &t,
+                        &t,
+                        ras_i18n::tr!("`fileGet` の読み込み先", "the target of `fileGet`"),
+                    );
                 } else if intr == FileGet {
                     // An array is filled in place (as many elements as it has).
                     self.lvalue_array(a);
@@ -7948,7 +8523,10 @@ impl Checker<'_> {
             self.err(
                 a.span,
                 "E0406",
-                "`fileGet` の読み込み先にはリテラルや式ではなく変数を渡してください",
+                ras_i18n::tr!(
+                    "`fileGet` の読み込み先にはリテラルや式ではなく変数を渡してください",
+                    "Pass a variable, not a literal or an expression, as the target of `fileGet`"
+                ),
             );
         }
     }
@@ -7969,7 +8547,7 @@ impl Checker<'_> {
             self.err(
                 a.span,
                 "E0416",
-                format!("`fileOpen` の{what}には定数（{names}）を直接書いてください（VBA の `Open` 文のキーワードになるため、変数や式は渡せません）"),
+                ras_i18n::trf!("`fileOpen` の{what}には定数（{names}）を直接書いてください（VBA の `Open` 文のキーワードになるため、変数や式は渡せません）", "Write a constant ({names}) directly as the {what} of `fileOpen` (it becomes a keyword of VBA's `Open` statement, so variables and expressions cannot be passed)"),
             );
         }
     }

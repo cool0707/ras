@@ -135,27 +135,6 @@ pub fn localize_doc(doc: &str, lang: ras_i18n::Lang) -> String {
     joined.join("\n")
 }
 
-#[cfg(test)]
-mod doc_tests {
-    use super::localize_doc;
-    use ras_i18n::Lang;
-
-    #[test]
-    fn english_text_after_the_en_tag() {
-        let doc = "セルの値。\n\n例: `x`\n@en The value of the cell.\n\nFor example `x`\n@see https://example.com";
-        assert_eq!(
-            localize_doc(doc, Lang::Ja),
-            "セルの値。\n\n例: `x`\n@see https://example.com"
-        );
-        assert_eq!(
-            localize_doc(doc, Lang::En),
-            "The value of the cell.\n\nFor example `x`\n@see https://example.com"
-        );
-        assert_eq!(localize_doc("値。\n@see u", Lang::En), "値。\n@see u");
-        assert_eq!(localize_doc("値。\n@en\nValue.", Lang::En), "Value.");
-    }
-}
-
 /// Decodes the body of a string / template chunk (handles `\n`, `\u{...}` …).
 pub fn unescape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -748,10 +727,22 @@ impl Lower {
                 .find(|c| matches!(c.kind(), OBJECT_PATTERN | ARRAY_PATTERN))
             {
                 if kind == VarKind::Using || declared {
-                    self.err(self.nspan(&pat), "ここでは分割代入を使えません");
+                    self.err(
+                        self.nspan(&pat),
+                        ras_i18n::tr!(
+                            "ここでは分割代入を使えません",
+                            "Destructuring is not allowed here"
+                        ),
+                    );
                 }
                 let Some(init) = init else {
-                    self.err(self.nspan(&pat), "分割代入には初期化式が必要です");
+                    self.err(
+                        self.nspan(&pat),
+                        ras_i18n::tr!(
+                            "分割代入には初期化式が必要です",
+                            "Destructuring requires an initializer"
+                        ),
+                    );
                     continue;
                 };
                 // `const { a, b } = e;` → `const t = e; const a = t.a; const b = t.b;`
@@ -1418,7 +1409,13 @@ impl Lower {
                     "<<" => BinaryOp::Shl,
                     ">>" => BinaryOp::Shr,
                     other => {
-                        self.err(span, format!("演算子 `{other}` には対応していません"));
+                        self.err(
+                            span,
+                            ras_i18n::trf!(
+                                "演算子 `{other}` には対応していません",
+                                "The operator `{other}` is not supported"
+                            ),
+                        );
                         return ExprKind::Error;
                     }
                 };
@@ -1595,7 +1592,10 @@ impl Lower {
                 hex: is_hex || is_bin,
             },
             Err(_) => {
-                self.err(span, "整数リテラルが大きすぎます");
+                self.err(
+                    span,
+                    ras_i18n::tr!("整数リテラルが大きすぎます", "Integer literal is too large"),
+                );
                 ExprKind::Int {
                     value: 0,
                     suffix,
@@ -1610,7 +1610,10 @@ impl Lower {
         if letters.is_empty() || !letters.chars().all(|c| c.is_ascii_alphabetic()) {
             self.err(
                 span,
-                "列番号のリテラルは `0c` の後ろに列の文字だけを書いてください（`0cA`、`0cAA`）",
+                ras_i18n::tr!(
+                    "列番号のリテラルは `0c` の後ろに列の文字だけを書いてください（`0cA`、`0cAA`）",
+                    "A column literal takes only column letters after `0c` (`0cA`, `0cAA`)"
+                ),
             );
             return ExprKind::Int {
                 value: 0,
@@ -1626,7 +1629,13 @@ impl Lower {
             }
         }
         if value > MAX_COLUMN {
-            self.err(span, "列番号のリテラルは `0cXFD`（16384）までです");
+            self.err(
+                span,
+                ras_i18n::tr!(
+                    "列番号のリテラルは `0cXFD`（16384）までです",
+                    "A column literal can be at most `0cXFD` (16384)"
+                ),
+            );
             value = 0;
         }
         ExprKind::Int {
@@ -1655,7 +1664,13 @@ impl Lower {
             if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
                 // find the matching brace
                 let Some(j) = crate::kind::template_expr_end(bytes, i + 2) else {
-                    self.err(span, "テンプレート文字列の `${` が閉じられていません");
+                    self.err(
+                        span,
+                        ras_i18n::tr!(
+                            "テンプレート文字列の `${` が閉じられていません",
+                            "Unclosed `${` in template string"
+                        ),
+                    );
                     break;
                 };
                 if !chunk.is_empty() {
@@ -1697,13 +1712,19 @@ impl Lower {
                 _ => {
                     self.err(
                         span,
-                        format!("正規表現のフラグ `{c}` には対応していません（使えるのは `g`・`i`・`m`・`w`）"),
+                        ras_i18n::trf!("正規表現のフラグ `{c}` には対応していません（使えるのは `g`・`i`・`m`・`w`）", "Unsupported regex flag `{c}` (allowed: `g`, `i`, `m`, `w`)"),
                     );
                     continue;
                 }
             };
             if *flag {
-                self.err(span, format!("正規表現のフラグ `{c}` が重複しています"));
+                self.err(
+                    span,
+                    ras_i18n::trf!(
+                        "正規表現のフラグ `{c}` が重複しています",
+                        "Duplicate regex flag `{c}`"
+                    ),
+                );
             }
             *flag = true;
         }
@@ -1745,7 +1766,7 @@ impl Lower {
             _ => {
                 self.err(
                     tag.span,
-                    format!("タグ付きテンプレートのタグは `{FORMULA_TAG}` だけです（`` {FORMULA_TAG}`SUM(A1:A3)` `` は `evaluate(\"SUM(A1:A3)\")`）"),
+                    ras_i18n::trf!("タグ付きテンプレートのタグは `{FORMULA_TAG}` だけです（`` {FORMULA_TAG}`SUM(A1:A3)` `` は `evaluate(\"SUM(A1:A3)\")`）", "The only template tag is `{FORMULA_TAG}` (`` {FORMULA_TAG}`SUM(A1:A3)` `` means `evaluate(\"SUM(A1:A3)\")`)"),
                 );
                 return ExprKind::Error;
             }
@@ -1817,5 +1838,26 @@ fn float_literal(text: &str) -> ExprKind {
     ExprKind::Float {
         text: digits,
         suffix,
+    }
+}
+
+#[cfg(test)]
+mod doc_tests {
+    use super::localize_doc;
+    use ras_i18n::Lang;
+
+    #[test]
+    fn english_text_after_the_en_tag() {
+        let doc = "セルの値。\n\n例: `x`\n@en The value of the cell.\n\nFor example `x`\n@see https://example.com";
+        assert_eq!(
+            localize_doc(doc, Lang::Ja),
+            "セルの値。\n\n例: `x`\n@see https://example.com"
+        );
+        assert_eq!(
+            localize_doc(doc, Lang::En),
+            "The value of the cell.\n\nFor example `x`\n@see https://example.com"
+        );
+        assert_eq!(localize_doc("値。\n@see u", Lang::En), "値。\n@see u");
+        assert_eq!(localize_doc("値。\n@en\nValue.", Lang::En), "Value.");
     }
 }
