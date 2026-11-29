@@ -5,6 +5,7 @@
 // Ported from xlflow (https://github.com/harumiWeb/xlflow),
 // MIT License, Copyright (c) 2026 harumiWeb.
 
+import { t } from "./i18n";
 import type { PropertyDescriptor } from "./protocol";
 
 export type ValueType = "string" | "number" | "integer" | "boolean" | "any" | "stringArray" | "listItems" | "object" | "objectArray";
@@ -505,7 +506,7 @@ export const systemColors: Record<string, number> = {
 
 /** Validates a `{ kind, value }` color; returns an error message or undefined. */
 export function colorError(value: unknown): string | undefined {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return "色は { kind, value } のオブジェクトで指定します。";
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return t("色は { kind, value } のオブジェクトで指定します。", "A color is an object { kind, value }");
 	const { kind, value: text } = value as { kind?: unknown; value?: unknown };
 	if (kind === "rgb" && typeof text === "string" && /^#[0-9A-Fa-f]{6}$/.test(text)) return;
 	if (kind === "system" && typeof text === "string" && Object.hasOwn(systemColors, text)) return;

@@ -2,6 +2,7 @@
 // checks of the compiler that need no decoder), project asset paths, and previews for the
 // Designer canvas. This module does not depend on VS Code.
 
+import { t } from "./i18n";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ParsedSpec, ValidationIssue } from "./spec";
@@ -39,64 +40,64 @@ export const PICTURE_EXTENSIONS = ["bmp", "jpg", "jpeg", "png", "gif", "webp", "
 /** File name extensions offered for a `mouseIcon`: icons and cursors, stored as they are. */
 export const ICON_EXTENSIONS = ["ico", "cur"];
 
-const sizeMessage = "画像ファイルは 1 バイト以上 16 MiB 以下でなければなりません。";
+const sizeMessage = () => t("画像ファイルは 1 バイト以上 16 MiB 以下でなければなりません。", "A picture file must be from 1 byte to 16 MiB");
 
 function checkDimensions(width: number, height: number) {
 	if (width * height > MAX_PICTURE_PIXELS)
-		throw new PictureError(`画像の大きさ（${width} × ${height}）が上限の 16,000,000 ピクセルを超えています。`);
+		throw new PictureError(t(`画像の大きさ（${width} × ${height}）が上限の 16,000,000 ピクセルを超えています。`, `The picture (${width} × ${height}) exceeds the limit of 16,000,000 pixels`));
 }
 
 /** The check of a BMP that MS Forms can store unchanged. */
 function inspectBmp(data: Uint8Array, view: DataView): PictureInfo {
-	if (data.length < 54) throw new PictureError("BMP のヘッダーが途中で切れています。");
-	if (view.getUint32(14, true) !== 40) throw new PictureError("BITMAPINFOHEADER（40 バイトのヘッダー）を持つ BMP だけを使えます。");
+	if (data.length < 54) throw new PictureError(t("BMP のヘッダーが途中で切れています。", "The BMP header is truncated"));
+	if (view.getUint32(14, true) !== 40) throw new PictureError(t("BITMAPINFOHEADER（40 バイトのヘッダー）を持つ BMP だけを使えます。", "Only BMPs with a BITMAPINFOHEADER (a 40-byte header) can be used"));
 	const width = view.getInt32(18, true);
 	const signedHeight = view.getInt32(22, true);
-	if (width <= 0 || signedHeight === 0 || signedHeight === -0x80000000) throw new PictureError("BMP の幅と高さが正しくありません。");
+	if (width <= 0 || signedHeight === 0 || signedHeight === -0x80000000) throw new PictureError(t("BMP の幅と高さが正しくありません。", "The width and height of the BMP are not valid"));
 	const height = Math.abs(signedHeight);
 	checkDimensions(width, height);
-	if (view.getUint16(26, true) !== 1) throw new PictureError("BMP のプレーン数は 1 でなければなりません。");
+	if (view.getUint16(26, true) !== 1) throw new PictureError(t("BMP のプレーン数は 1 でなければなりません。", "The BMP must have 1 plane"));
 	const bits = view.getUint16(28, true);
-	if (bits !== 24 && bits !== 32) throw new PictureError(`24 ビットまたは 32 ビットの BMP だけを使えます（この画像は ${bits} ビットです）。`);
-	if (view.getUint32(30, true) !== 0) throw new PictureError("無圧縮（BI_RGB）の BMP だけを使えます。");
+	if (bits !== 24 && bits !== 32) throw new PictureError(t(`24 ビットまたは 32 ビットの BMP だけを使えます（この画像は ${bits} ビットです）。`, `Only 24-bit or 32-bit BMPs can be used (this picture is ${bits}-bit)`));
+	if (view.getUint32(30, true) !== 0) throw new PictureError(t("無圧縮（BI_RGB）の BMP だけを使えます。", "Only uncompressed (BI_RGB) BMPs can be used"));
 	const pixelOffset = view.getUint32(10, true);
 	const pixelBytes = Math.floor((width * bits + 31) / 32) * 4 * height;
-	if (pixelOffset < 54 || pixelOffset + pixelBytes > data.length) throw new PictureError("BMP のピクセル データがファイルに収まっていません。");
+	if (pixelOffset < 54 || pixelOffset + pixelBytes > data.length) throw new PictureError(t("BMP のピクセル データがファイルに収まっていません。", "The BMP pixel data does not fit in the file"));
 	// The sizes the header declares may be 0 (unknown) but must not contradict the pixel data.
 	const declaredSize = view.getUint32(2, true);
 	if (declaredSize !== 0 && (declaredSize > data.length || declaredSize < pixelOffset + pixelBytes))
-		throw new PictureError("BMP のヘッダーにあるファイル サイズがピクセル データと合いません。");
+		throw new PictureError(t("BMP のヘッダーにあるファイル サイズがピクセル データと合いません。", "The file size in the BMP header does not match the pixel data"));
 	const imageSize = view.getUint32(34, true);
-	if (imageSize !== 0 && imageSize < pixelBytes) throw new PictureError("BMP のヘッダーにある画像サイズがピクセル データより小さくなっています。");
+	if (imageSize !== 0 && imageSize < pixelBytes) throw new PictureError(t("BMP のヘッダーにある画像サイズがピクセル データより小さくなっています。", "The image size in the BMP header is smaller than the pixel data"));
 	return { format: "bmp", width, height, converted: false };
 }
 
 /** Walks the marker segments up to the start of the scan; the image data itself is not decoded. */
 function inspectJpeg(data: Uint8Array, view: DataView): PictureInfo {
-	const broken = (what: string) => new PictureError(`JPEG として読めません（${what}）。`);
+	const broken = (what: string) => new PictureError(t(`JPEG として読めません（${what}）。`, `Cannot read it as a JPEG (${what})`));
 	let at = 2;
 	let frame: { width: number; height: number } | undefined;
 	for (;;) {
 		// Fill bytes (0xFF) may precede a marker.
 		while (at + 1 < data.length && data[at] === 0xff && data[at + 1] === 0xff) at++;
-		if (at + 4 > data.length || data[at] !== 0xff) throw broken("マーカーが見つかりません");
+		if (at + 4 > data.length || data[at] !== 0xff) throw broken(t("マーカーが見つかりません", "marker not found"));
 		const marker = data[at + 1];
 		const length = view.getUint16(at + 2, false);
-		if (length < 2 || at + 2 + length > data.length) throw broken("セグメントが途中で切れています");
+		if (length < 2 || at + 2 + length > data.length) throw broken(t("セグメントが途中で切れています", "truncated segment"));
 		if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
 			// A frame header (SOFn): precision, height, width.
-			if (length < 8) throw broken("フレーム ヘッダーが短すぎます");
+			if (length < 8) throw broken(t("フレーム ヘッダーが短すぎます", "frame header too short"));
 			frame = { height: view.getUint16(at + 5, false), width: view.getUint16(at + 7, false) };
 		} else if (marker === 0xda) break;
-		else if (marker === 0xd8 || marker === 0xd9) throw broken("マーカーの並びが正しくありません");
+		else if (marker === 0xd8 || marker === 0xd9) throw broken(t("マーカーの並びが正しくありません", "markers out of order"));
 		at += 2 + length;
 	}
-	if (!frame) throw broken("フレーム ヘッダーがありません");
+	if (!frame) throw broken(t("フレーム ヘッダーがありません", "no frame header"));
 	// The scan must be closed by an end-of-image marker.
 	let closed = false;
 	for (let i = at; i + 1 < data.length && !closed; i++) closed = data[i] === 0xff && data[i + 1] === 0xd9;
-	if (!closed) throw broken("終了マーカーがありません");
-	if (frame.width === 0 || frame.height === 0) throw new PictureError("JPEG の幅と高さが正しくありません。");
+	if (!closed) throw broken(t("終了マーカーがありません", "no end marker"));
+	if (frame.width === 0 || frame.height === 0) throw new PictureError(t("JPEG の幅と高さが正しくありません。", "The width and height of the JPEG are not valid"));
 	checkDimensions(frame.width, frame.height);
 	return { format: "jpeg", ...frame, converted: false };
 }
@@ -109,9 +110,9 @@ export function convertedBmpBytes(width: number, height: number): number {
 /** A picture that is converted; its size is only known where the header is trivial to read. */
 function converted(format: PictureFormat, width?: number, height?: number): PictureInfo {
 	if (width === undefined || height === undefined) return { format, converted: true };
-	if (width === 0 || height === 0) throw new PictureError("画像の幅と高さが正しくありません。");
+	if (width === 0 || height === 0) throw new PictureError(t("画像の幅と高さが正しくありません。", "The width and height of the picture are not valid"));
 	if (convertedBmpBytes(width, height) > MAX_PICTURE_BYTES)
-		throw new PictureError(`画像が大きすぎます（${width} × ${height}）。24 ビットの BMP に変換すると 16 MiB を超えます。`);
+		throw new PictureError(t(`画像が大きすぎます（${width} × ${height}）。24 ビットの BMP に変換すると 16 MiB を超えます。`, `The picture is too large (${width} × ${height}). As a 24-bit BMP it would exceed 16 MiB.`));
 	return { format, width, height, converted: true };
 }
 
@@ -125,7 +126,7 @@ const ascii = (text: string) => [...text].map((ch) => ch.charCodeAt(0));
  * Damaged image data is left for the compiler to report.
  */
 export function inspectPicture(data: Uint8Array): PictureInfo {
-	if (data.length < 1 || data.length > MAX_PICTURE_BYTES) throw new PictureError(sizeMessage);
+	if (data.length < 1 || data.length > MAX_PICTURE_BYTES) throw new PictureError(sizeMessage());
 	const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
 	if (startsWith(data, ascii("BM"))) {
 		try {
@@ -151,7 +152,7 @@ export function inspectPicture(data: Uint8Array): PictureInfo {
 	if (startsWith(data, ascii("RIFF")) && startsWith(data, ascii("WEBP"), 8)) return converted("webp");
 	if (startsWith(data, [0x49, 0x49, 0x2a, 0x00]) || startsWith(data, [0x4d, 0x4d, 0x00, 0x2a])) return converted("tiff");
 	if (startsWith(data, [0x00, 0x00, 0x01, 0x00])) return converted("ico");
-	throw new PictureError(`画像の形式を判別できません（${FORMAT_LIST} に対応しています）。`);
+	throw new PictureError(t(`画像の形式を判別できません（${FORMAT_LIST} に対応しています）。`, `Cannot tell the picture's format (${FORMAT_LIST} are supported)`));
 }
 
 /**
@@ -159,16 +160,16 @@ export function inspectPicture(data: Uint8Array): PictureInfo {
  * MS Forms holds unchanged is taken too; nothing is converted.
  */
 export function inspectIcon(data: Uint8Array): PictureInfo {
-	if (data.length < 1 || data.length > MAX_PICTURE_BYTES) throw new PictureError(sizeMessage);
+	if (data.length < 1 || data.length > MAX_PICTURE_BYTES) throw new PictureError(sizeMessage());
 	const icon = startsWith(data, [0x00, 0x00, 0x01, 0x00]);
 	if (icon || startsWith(data, [0x00, 0x00, 0x02, 0x00])) {
 		const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
 		const count = data.length >= 6 ? view.getUint16(4, true) : 0;
-		if (count === 0 || data.length < 6 + count * 16) throw new PictureError("アイコン（ICO / CUR）として読めません（画像の一覧が途中で切れています）。");
+		if (count === 0 || data.length < 6 + count * 16) throw new PictureError(t("アイコン（ICO / CUR）として読めません（画像の一覧が途中で切れています）。", "Cannot read it as an icon (ICO / CUR): the image directory is truncated"));
 		for (let entry = 0; entry < count; entry++) {
 			const size = view.getUint32(6 + entry * 16 + 8, true);
 			const offset = view.getUint32(6 + entry * 16 + 12, true);
-			if (size === 0 || offset < 6 + count * 16 || offset + size > data.length) throw new PictureError("アイコン（ICO / CUR）として読めません（画像のデータがファイルの外を指しています）。");
+			if (size === 0 || offset < 6 + count * 16 || offset + size > data.length) throw new PictureError(t("アイコン（ICO / CUR）として読めません（画像のデータがファイルの外を指しています）。", "Cannot read it as an icon (ICO / CUR): image data points outside the file"));
 		}
 		const side = (b: number) => (b === 0 ? 256 : b);
 		return { format: icon ? "ico" : "cur", width: side(data[6]), height: side(data[7]), converted: false };
@@ -181,7 +182,7 @@ export function inspectIcon(data: Uint8Array): PictureInfo {
 		}
 	})();
 	if (info && !info.converted) return info;
-	throw new PictureError("MouseIcon にはアイコン（.ico）かカーソル（.cur）のファイルを指定してください。");
+	throw new PictureError(t("MouseIcon にはアイコン（.ico）かカーソル（.cur）のファイルを指定してください。", "MouseIcon takes an icon (.ico) or cursor (.cur) file"));
 }
 
 const mimeTypes: Record<PictureFormat, string> = {
@@ -208,12 +209,12 @@ export async function readPictureFile(file: string, icon = false): Promise<{ dat
 	try {
 		handle = await fs.open(file, "r");
 	} catch {
-		throw new PictureError("画像ファイルが見つからないか、開けません。");
+		throw new PictureError(t("画像ファイルが見つからないか、開けません。", "The picture file was not found or cannot be opened"));
 	}
 	try {
 		const stat = await handle.stat();
-		if (!stat.isFile()) throw new PictureError("画像ファイルが見つからないか、開けません。");
-		if (stat.size < 1 || stat.size > MAX_PICTURE_BYTES) throw new PictureError(sizeMessage);
+		if (!stat.isFile()) throw new PictureError(t("画像ファイルが見つからないか、開けません。", "The picture file was not found or cannot be opened"));
+		if (stat.size < 1 || stat.size > MAX_PICTURE_BYTES) throw new PictureError(sizeMessage());
 		// One spare byte reveals a file that grew after stat().
 		const buffer = Buffer.alloc(stat.size + 1);
 		let length = 0;
@@ -223,12 +224,12 @@ export async function readPictureFile(file: string, icon = false): Promise<{ dat
 			length += bytesRead;
 			if (length === buffer.length) break;
 		}
-		if (length !== stat.size) throw new PictureError("画像ファイルが読み取り中に変更されました。もう一度選んでください。");
+		if (length !== stat.size) throw new PictureError(t("画像ファイルが読み取り中に変更されました。もう一度選んでください。", "The picture file changed while it was being read. Choose it again."));
 		const data = buffer.subarray(0, length);
 		return { data, info: icon ? inspectIcon(data) : inspectPicture(data) };
 	} catch (error) {
 		if (error instanceof PictureError) throw error;
-		throw new PictureError("画像ファイルを読み取れません。");
+		throw new PictureError(t("画像ファイルを読み取れません。", "Cannot read the picture file"));
 	} finally {
 		await handle.close();
 	}
@@ -297,7 +298,7 @@ async function sameContent(file: string, data: Uint8Array): Promise<boolean> {
 /** Refuses a plan whose path the compiler would not read back as the same file (e.g. a `:` in the name). */
 function usable(root: string, plan: PictureAssetPlan): PictureAssetPlan {
 	if (plan.relativePath.includes("\\") || resolvePicturePath(root, plan.relativePath) === undefined)
-		throw new PictureError(`"${plan.relativePath}" は画像のパスとして使えません。ファイル名やフォルダー名に : や \\ を含めないでください。`);
+		throw new PictureError(t(`"${plan.relativePath}" は画像のパスとして使えません。ファイル名やフォルダー名に : や \\ を含めないでください。`, `"${plan.relativePath}" cannot be used as a picture path. File and folder names must not contain : or \\.`));
 	return plan;
 }
 
@@ -324,7 +325,7 @@ export async function planPictureAsset(root: string, source: string, data: Uint8
 		if (existing === undefined) return usable(root, { relativePath: `${ASSET_FOLDER}/${candidate}`, copyTo: path.join(assets, candidate) });
 		if (await sameContent(path.join(assets, existing), data)) return usable(root, { relativePath: `${ASSET_FOLDER}/${existing}` });
 	}
-	throw new PictureError(`${ASSET_FOLDER} に同じ名前のファイルが多すぎます。ファイル名を変えてください。`);
+	throw new PictureError(t(`${ASSET_FOLDER} に同じ名前のファイルが多すぎます。ファイル名を変えてください。`, `Too many files with the same name in ${ASSET_FOLDER}. Rename the file.`));
 }
 
 /** Performs the copy of a plan. Never overwrites: fails when the target appeared meanwhile. */
@@ -380,7 +381,7 @@ export class PicturePreviews {
 		try {
 			// Like the compiler, do not follow a link out of the project.
 			const [realRoot, realFile] = await Promise.all([root, file].map((p) => fs.realpath(p).catch(() => undefined)));
-			if (realRoot && realFile && projectRelativePath(realRoot, realFile) === undefined) throw new PictureError("リンクの先がプロジェクトの外にあります。");
+			if (realRoot && realFile && projectRelativePath(realRoot, realFile) === undefined) throw new PictureError(t("リンクの先がプロジェクトの外にあります。", "The link points outside the project"));
 			const { data } = await readPictureFile(file, true).catch(() => readPictureFile(file));
 			const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 			let iconProblem: string | undefined;
@@ -472,12 +473,12 @@ export function picturePreviewState(spec: ParsedSpec, root: string, previews: Pi
 	for (const { index, property, field, picturePath } of picturePaths(spec)) {
 		const file = resolvePicturePath(root, picturePath);
 		if (!file) {
-			warn(field, `${field} "${picturePath}" はプロジェクト ルートからの相対パスではありません（.. や絶対パスは使えません）。`, "ras.toml のあるフォルダーからの相対パスを / 区切りで指定してください。");
+			warn(field, t(`${field} "${picturePath}" はプロジェクト ルートからの相対パスではありません（.. や絶対パスは使えません）。`, `${field} "${picturePath}" is not a path relative to the project root (.. and absolute paths are not allowed)`), t("ras.toml のあるフォルダーからの相対パスを / 区切りで指定してください。", "Give a path relative to the folder with ras.toml, separated by /."));
 			continue;
 		}
 		const preview = previews.get(file);
 		const problem = property === "mouseIcon" ? preview?.iconProblem : preview?.problem;
-		if (problem) warn(field, `${field} "${picturePath}" を${property === "mouseIcon" ? "マウス アイコン" : "画像"}として使えません: ${problem}`, property === "mouseIcon" ? "ICO / CUR のファイルを指定してください。" : `${FORMAT_LIST} のファイルを指定してください。`);
+		if (problem) warn(field, t(`${field} "${picturePath}" を${property === "mouseIcon" ? "マウス アイコン" : "画像"}として使えません: ${problem}`, `${field} "${picturePath}" cannot be used as ${property === "mouseIcon" ? "a mouse icon" : "a picture"}: ${problem}`), property === "mouseIcon" ? t("ICO / CUR のファイルを指定してください。", "Give an ICO / CUR file.") : t(`${FORMAT_LIST} のファイルを指定してください。`, `Give a ${FORMAT_LIST} file.`));
 		// A mouse icon is not drawn on the canvas.
 		if (property === "mouseIcon" || !preview?.dataUri) continue;
 		if (!counted.has(file)) {
