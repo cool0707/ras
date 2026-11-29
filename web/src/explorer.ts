@@ -3,6 +3,7 @@
 // a context menu or the keyboard (↑↓ ←→ Enter, F2, Delete).
 
 import { codicon, showMenu, type MenuItem } from "./menu";
+import { t } from "./i18n";
 
 export type { MenuItem };
 
@@ -109,9 +110,9 @@ export class Explorer {
             if (e.target !== el) return;
             e.preventDefault();
             this.showMenu(e.clientX, e.clientY, [
-                { label: "新しい標準モジュール…", icon: "new-module", run: () => this.newModule() },
-                { label: "新しいファイル…", icon: "new-file", run: () => this.newFile("src") },
-                { label: "新しいフォーム…", icon: "new-form", run: () => this.newFile("forms") },
+                { label: t("新しい標準モジュール…", "New Standard Module…"), icon: "new-module", run: () => this.newModule() },
+                { label: t("新しいファイル…", "New File…"), icon: "new-file", run: () => this.newFile("src") },
+                { label: t("新しいフォーム…", "New Form…"), icon: "new-form", run: () => this.newFile("forms") },
             ]);
         });
     }
@@ -155,7 +156,7 @@ export class Explorer {
             this.hooks.message(why);
             return;
         }
-        if (!confirm(`${path} を削除しますか？`)) return;
+        if (!confirm(t(`${path} を削除しますか？`, `Delete ${path}?`))) return;
         this.hooks.remove(path);
     }
 
@@ -232,16 +233,16 @@ export class Explorer {
                 row.append(el("span", "tree-name", n.name));
                 if (errs) {
                     const badge = el("span", "tree-badge", n.folder ? "●" : String(errs));
-                    badge.title = `エラー ${errs} 件`;
+                    badge.title = t(`エラー ${errs} 件`, `${errs} error(s)`);
                     row.append(badge);
                 }
                 const actions = el("span", "tree-actions");
                 if (n.folder) {
-                    actions.append(this.action("new-file", n.path.split("/")[0] === "forms" ? "新しいフォーム" : "新しいファイル", () => this.newFile(n.path)));
+                    actions.append(this.action("new-file", n.path.split("/")[0] === "forms" ? t("新しいフォーム", "New Form") : t("新しいファイル", "New File"), () => this.newFile(n.path)));
                 } else {
                     const fixed = this.hooks.fixed(n.path);
-                    if (!fixed.rename) actions.append(this.action("edit", "名前の変更（F2）", () => this.rename(n.path)));
-                    if (!fixed.remove) actions.append(this.action("trash", "削除（Delete）", () => this.remove(n.path)));
+                    if (!fixed.rename) actions.append(this.action("edit", t("名前の変更（F2）", "Rename (F2)"), () => this.rename(n.path)));
+                    if (!fixed.remove) actions.append(this.action("trash", t("削除（Delete）", "Delete (Delete)"), () => this.remove(n.path)));
                 }
                 row.append(actions);
                 row.onclick = () => {
@@ -312,20 +313,20 @@ export class Explorer {
             const forms = n.path.split("/")[0] === "forms";
             const src = n.path === "src" || n.path.startsWith("src/");
             return [
-                ...(src ? [{ label: "新しい標準モジュール…", icon: "new-module", run: () => this.newModule(n.path) }] : []),
-                { label: forms ? "新しいフォーム…" : "新しいファイル…", icon: forms ? "new-form" : "new-file", run: () => this.newFile(n.path) },
-                { label: this.collapsed.has(n.path) ? "展開" : "折りたたむ", icon: this.collapsed.has(n.path) ? "expand-all" : "collapse-all", run: () => this.toggle(n.path) },
-                { label: "パスのコピー", icon: "copy", run: () => void navigator.clipboard?.writeText(n.path) },
+                ...(src ? [{ label: t("新しい標準モジュール…", "New Standard Module…"), icon: "new-module", run: () => this.newModule(n.path) }] : []),
+                { label: forms ? t("新しいフォーム…", "New Form…") : t("新しいファイル…", "New File…"), icon: forms ? "new-form" : "new-file", run: () => this.newFile(n.path) },
+                { label: this.collapsed.has(n.path) ? t("展開", "Expand") : t("折りたたむ", "Collapse"), icon: this.collapsed.has(n.path) ? "expand-all" : "collapse-all", run: () => this.toggle(n.path) },
+                { label: t("パスのコピー", "Copy Path"), icon: "copy", run: () => void navigator.clipboard?.writeText(n.path) },
             ];
         }
         const fixed = this.hooks.fixed(n.path);
         return [
-            { label: "開く", icon: icon(n.path), run: () => this.hooks.open(n.path) },
+            { label: t("開く", "Open"), icon: icon(n.path), run: () => this.hooks.open(n.path) },
             ...(this.hooks.menu?.(n.path) ?? []),
-            { label: "新しいファイル…", icon: "new-file", run: () => this.newFile(parentOf(n.path) || "src") },
-            { label: "名前の変更…", icon: "edit", key: "F2", disabled: !!fixed.rename, run: () => this.rename(n.path) },
-            { label: "削除", icon: "trash", key: "Delete", disabled: !!fixed.remove, run: () => this.remove(n.path) },
-            { label: "パスのコピー", icon: "copy", run: () => void navigator.clipboard?.writeText(n.path) },
+            { label: t("新しいファイル…", "New File…"), icon: "new-file", run: () => this.newFile(parentOf(n.path) || "src") },
+            { label: t("名前の変更…", "Rename…"), icon: "edit", key: "F2", disabled: !!fixed.rename, run: () => this.rename(n.path) },
+            { label: t("削除", "Delete"), icon: "trash", key: "Delete", disabled: !!fixed.remove, run: () => this.remove(n.path) },
+            { label: t("パスのコピー", "Copy Path"), icon: "copy", run: () => void navigator.clipboard?.writeText(n.path) },
         ];
     }
 
@@ -353,8 +354,15 @@ export class Explorer {
         input.className = "tree-input";
         input.value = name;
         input.spellcheck = false;
-        input.setAttribute("aria-label", editing.kind === "rename" ? `${editing.path} の新しい名前` : editing.module ? `${folder} に追加する標準モジュールの名前` : `${folder || "ルート"} に追加するファイルの名前`);
-        input.placeholder = folder.split("/")[0] === "forms" ? "フォームの名前" : folder.split("/")[0] === "test" ? "〜.test.ras" : "〜.ras";
+        input.setAttribute(
+            "aria-label",
+            editing.kind === "rename"
+                ? t(`${editing.path} の新しい名前`, `New name of ${editing.path}`)
+                : editing.module
+                  ? t(`${folder} に追加する標準モジュールの名前`, `Name of the standard module to add to ${folder}`)
+                  : t(`${folder || "ルート"} に追加するファイルの名前`, `Name of the file to add to ${folder || "the root"}`),
+        );
+        input.placeholder = folder.split("/")[0] === "forms" ? t("フォームの名前", "Form name") : folder.split("/")[0] === "test" ? "〜.test.ras" : "〜.ras";
         let done = false;
         const finish = (commit: boolean) => {
             if (done) return;

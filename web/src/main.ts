@@ -12,7 +12,7 @@ import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import init, { Analysis, Book, compile, diffText, editBook, encodeVba, explain, format, generateTest, newFormSpec, packBook, sheetControls, viewPage, viewRunPage } from "../pkg/ras_wasm.js";
+import init, { Analysis, Book, compile, diffText, editBook, encodeVba, explain, format, generateTest, newFormSpec, packBook, set_language as setLanguage, sheetControls, viewPage, viewRunPage } from "../pkg/ras_wasm.js";
 import type { EventDescriptor } from "../../editors/vscode/src/userForm/events";
 import { bodyIndent, findHandler } from "../../editors/vscode/src/userForm/events";
 import type { RuntimeMessage } from "../../editors/vscode/src/formRunner/protocol";
@@ -29,10 +29,11 @@ import type { Dialog, RunJob, RunResult, ServeReply } from "./runtime/run";
 import samples from "virtual:samples";
 import type { FromWorker, ToWorker } from "./worker";
 import { versioned } from "./versioned";
+import { contentLanguage, lang, t, translatePage } from "./i18n";
 import { showTestLenses, testLenses } from "./testLens";
 import { rasIcons } from "./icons";
 import { moduleFileNameError, newModuleSource, vbaModuleName } from "../../editors/vscode/src/moduleNames";
-import { fallbackNewFont } from "../../editors/vscode/src/userForm/toolbox";
+import { fallbackNewFontFor } from "../../editors/vscode/src/userForm/toolbox";
 
 interface ProjectFile {
     path: string;
@@ -117,10 +118,10 @@ function bookDownloadName(): string {
 
 /** Why `name` cannot be the name of the downloaded workbook (undefined: it can). */
 function bookNameError(name: string): string | undefined {
-    if (/[\\/:*?"<>|]/.test(name)) return "ブックの名前に \\ / : * ? \" < > | は使えません";
-    if (!/\.xlsm$/i.test(name)) return "ダウンロードするブックはマクロ有効ブックのため、名前は .xlsm で終わる必要があります";
-    if (name.length <= 5) return "ブックの名前を入力してください";
-    if (files.some((f) => f.path.toLowerCase() === name.toLowerCase())) return `${name} はすでにあります`;
+    if (/[\\/:*?"<>|]/.test(name)) return t("ブックの名前に \\ / : * ? \" < > | は使えません", "A workbook name cannot contain \\ / : * ? \" < > |");
+    if (!/\.xlsm$/i.test(name)) return t("ダウンロードするブックはマクロ有効ブックのため、名前は .xlsm で終わる必要があります", "The downloaded workbook is macro-enabled, so its name must end with .xlsm");
+    if (name.length <= 5) return t("ブックの名前を入力してください", "Enter a name for the workbook");
+    if (files.some((f) => f.path.toLowerCase() === name.toLowerCase())) return t(`${name} はすでにあります`, `${name} already exists`);
     return undefined;
 }
 
@@ -256,17 +257,21 @@ async function fromHash(): Promise<boolean> {
         sampleId = "";
         return files.length > 0;
     } catch {
-        toast("URL のプロジェクトを読み取れませんでした");
+        toast(t("URL のプロジェクトを読み取れませんでした", "Could not read the project in the URL"));
         return false;
     }
 }
 
-/** A new project, as `ras init --workbook Playground.xlsx` makes it: ras.toml, src/main.ras and an empty workbook. */
+/**
+ * A new project, as `ras init --workbook Playground.xlsx` makes it: ras.toml, src/main.ras and an
+ * empty workbook. For the English page its comment is English and its code page 1252 (the text
+ * the program writes into the workbook, such as the bundled dialogs' captions, in English).
+ */
 const NEW_PROJECT: ProjectFile[] = [
-    { path: "ras.toml", text: '[project]\nname = "Playground"\nworkbook = "Playground.xlsx"\n\n[build]\nopt-level = 1\n' },
+    { path: "ras.toml", text: `[project]\nname = "Playground"\nworkbook = "Playground.xlsx"\n\n${lang === "ja" ? "" : "[target]\ncodepage = 1252\n\n"}[build]\nopt-level = 1\n` },
     {
         path: "src/main.ras",
-        text: "/**\n * サンプルのマクロ。Excel の「マクロ」ダイアログから `hello` を実行できる。\n */\nexport function hello() {\n    const names = [\"RAS\", \"VBA\"];\n    const greeting = names.map(n => `Hello, ${n}!`).join(\"\\n\");\n    msgBox(greeting);\n}\n",
+        text: t("/**\n * サンプルのマクロ。Excel の「マクロ」ダイアログから `hello` を実行できる。\n */\n", "/**\n * A sample macro. You can run `hello` from the Macros dialog of Excel.\n */\n") + "export function hello() {\n    const names = [\"RAS\", \"VBA\"];\n    const greeting = names.map(n => `Hello, ${n}!`).join(\"\\n\");\n    msgBox(greeting);\n}\n",
     },
 ];
 
@@ -284,7 +289,7 @@ function newProject() {
 
 function loadSample(id: string) {
     const s = samples.find((x) => x.id === id) || samples[0];
-    files = s.files.map((f) => ({ ...f }));
+    files = (lang === "ja" ? s.files : s.en.files).map((f) => ({ ...f }));
     sampleId = s.id;
     active = files.find((f) => f.path.startsWith("src/"))?.path || files[0].path;
     openTabs = [];
@@ -474,7 +479,7 @@ function renderTabs() {
         const b = document.createElement("button");
         b.className = `file${errors.has(f.path) ? " has-error" : ""}`;
         b.setAttribute("aria-selected", String(f.path === active));
-        b.title = f.path === "ras.toml" ? "プロジェクトの設定" : isForm(f.path) ? `${f.path}（フォーム。開いているときにもう一度クリックすると、デザイナーと JSON を切り替えます）` : f.path;
+        b.title = f.path === "ras.toml" ? t("プロジェクトの設定", "Project settings") : isForm(f.path) ? t(`${f.path}（フォーム。開いているときにもう一度クリックすると、デザイナーと JSON を切り替えます）`, `${f.path} (form; click again while it is open to switch between the designer and the JSON)`) : f.path;
         const name = f.path.slice(f.path.lastIndexOf("/") + 1);
         b.append(name);
         // The folder, when another tab has the same name (src/main.ras and objects/main.ras).
@@ -486,8 +491,8 @@ function renderTabs() {
         }
         const x = document.createElement("span");
         x.className = "x codicon codicon-close";
-        x.title = "閉じる";
-        x.setAttribute("aria-label", `${f.path} を閉じる`);
+        x.title = t("閉じる", "Close");
+        x.setAttribute("aria-label", t(`${f.path} を閉じる`, `Close ${f.path}`));
         x.onclick = (e) => {
             e.stopPropagation();
             closeTab(f.path);
@@ -516,18 +521,21 @@ function renderTabs() {
 function addForm(name: string): boolean {
     const taken = (n: string) => files.some((f) => f.path.toLowerCase().startsWith(`forms/${n.toLowerCase()}.`));
     if (!/^[A-Za-z][A-Za-z0-9_]{0,30}$/.test(name)) {
-        toast(`${name} はフォーム名に使えません（英字で始まり、英数字と _ からなる 31 文字以内の名前にしてください）`);
+        toast(t(`${name} はフォーム名に使えません（英字で始まり、英数字と _ からなる 31 文字以内の名前にしてください）`, `${name} cannot be a form name (use up to 31 letters, digits and _, starting with a letter)`));
         return false;
     }
     if (taken(name)) {
-        toast(`フォーム ${name} はもうあります（フォーム名は大文字小文字を区別しません）`);
+        toast(t(`フォーム ${name} はもうあります（フォーム名は大文字小文字を区別しません）`, `The form ${name} already exists (form names are case-insensitive)`));
         return false;
     }
     const spec = `forms/${name}.form.json`;
     files.push({ path: spec, text: newFormSpec(name) });
     files.push({
         path: `forms/${name}.ras`,
-        text: `// フォーム ${name} のコードビハインド。\`this\` がフォームで、コントロールは \`this.<名前>\` で参照します。\n// イベントは @on("<コントロール名>.<イベント>") を付けた関数で受け取ります（フォーム自身は UserForm）。\n// デザイナーでコントロールをダブルクリックすると、そのイベントのハンドラーをここに追加します。\n// 表示するには、ほかのモジュールから ${name}.show() を呼びます（「実行」の ${name}.show でも表示できます）。\n`,
+        text: t(
+            `// フォーム ${name} のコードビハインド。\`this\` がフォームで、コントロールは \`this.<名前>\` で参照します。\n// イベントは @on("<コントロール名>.<イベント>") を付けた関数で受け取ります（フォーム自身は UserForm）。\n// デザイナーでコントロールをダブルクリックすると、そのイベントのハンドラーをここに追加します。\n// 表示するには、ほかのモジュールから ${name}.show() を呼びます（「実行」の ${name}.show でも表示できます）。\n`,
+            `// The code-behind of the form ${name}. \`this\` is the form; its controls are \`this.<name>\`.\n// Events are received by functions with @on("<control name>.<event>") (the form itself is UserForm).\n// Double-clicking a control in the designer adds a handler of its event here.\n// To show the form, call ${name}.show() from another module (or choose ${name}.show for Run).\n`,
+        ),
     });
     openFile(spec);
     scheduleCompile(0);
@@ -537,11 +545,11 @@ function addForm(name: string): boolean {
 function validPath(p: string): string | null {
     const path = p.trim().replace(/\\/g, "/").replace(/^\/+/, "");
     if (!/^(src|objects|test|types)\/[^/].*\.ras$/.test(path)) {
-        toast("src/・objects/・test/・types/ の下の .ras ファイルにしてください（例: src/util.ras）");
+        toast(t("src/・objects/・test/・types/ の下の .ras ファイルにしてください（例: src/util.ras）", "Use a .ras file under src/, objects/, test/ or types/ (e.g. src/util.ras)"));
         return null;
     }
     if (files.some((f) => f.path.toLowerCase() === path.toLowerCase())) {
-        toast(`${path} はもうあります`);
+        toast(t(`${path} はもうあります`, `${path} already exists`));
         return null;
     }
     return path;
@@ -566,14 +574,14 @@ function moduleNameError(path: string): string | undefined {
     const stem = path.slice(path.lastIndexOf("/") + 1).replace(/\.ras$/i, "");
     const error = moduleFileNameError(stem);
     if (error) return error;
-    if (files.some((f) => f.path.toLowerCase() === path.toLowerCase())) return `${path} はもうあります`;
+    if (files.some((f) => f.path.toLowerCase() === path.toLowerCase())) return t(`${path} はもうあります`, `${path} already exists`);
     const vbaName = vbaModuleName(stem);
     const taken = files.some((f) => {
         const m = /^src\/(?:.*\/)?([^/]+)\.ras$/i.exec(f.path) ?? /^forms\/([^/]+)\.form\.json$/i.exec(f.path);
         if (!m || f.path.endsWith(".d.ras")) return false;
         return (f.path.startsWith("forms/") ? m[1] : vbaModuleName(m[1])).toLowerCase() === vbaName.toLowerCase();
     });
-    return taken ? `VBA のモジュール名 ${vbaName} は、ほかのモジュールかフォームが使っています` : undefined;
+    return taken ? t(`VBA のモジュール名 ${vbaName} は、ほかのモジュールかフォームが使っています`, `The VBA module name ${vbaName} is used by another module or form`) : undefined;
 }
 
 /** A file named in the explorer: a .ras file, a standard module (`module`), or a form (its name typed in forms/). */
@@ -627,7 +635,7 @@ function formatActive() {
     if (!f || !f.path.endsWith(".ras")) return;
     const out = format(f.text);
     if (out === undefined) {
-        toast("構文エラーがあるため整形できません");
+        toast(t("構文エラーがあるため整形できません", "Cannot format: the file has syntax errors"));
         return;
     }
     if (out !== f.text) editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: out } });
@@ -639,9 +647,9 @@ async function shareProject() {
     history.replaceState(null, "", url);
     try {
         await navigator.clipboard.writeText(url);
-        toast("このプロジェクトを開く URL をコピーしました（ブックは含みません）");
+        toast(t("このプロジェクトを開く URL をコピーしました（ブックは含みません）", "Copied the URL that opens this project (without the workbook)"));
     } catch {
-        toast("アドレスバーの URL でこのプロジェクトを開けます（ブックは含みません）");
+        toast(t("アドレスバーの URL でこのプロジェクトを開けます（ブックは含みません）", "The URL in the address bar opens this project (without the workbook)"));
     }
 }
 
@@ -673,15 +681,15 @@ function editorMenu(e: MouseEvent) {
             await navigator.clipboard.writeText(selected());
             if (cut) editor.dispatch(editor.state.replaceSelection(""));
         } catch {
-            toast(`コピーできません（${MOD}${cut ? "X" : "C"} を使ってください）`);
+            toast(t(`コピーできません（${MOD}${cut ? "X" : "C"} を使ってください）`, `Cannot copy (use ${MOD}${cut ? "X" : "C"})`));
         }
         editor.focus();
     };
     const items: (MenuItem | "-")[] = [
-        { label: "切り取り", icon: "screen-cut", key: `${MOD}X`, disabled: sel.empty || readOnly, run: () => void copy(true) },
-        { label: "コピー", icon: "copy", key: `${MOD}C`, disabled: sel.empty, run: () => void copy(false) },
+        { label: t("切り取り", "Cut"), icon: "screen-cut", key: `${MOD}X`, disabled: sel.empty || readOnly, run: () => void copy(true) },
+        { label: t("コピー", "Copy"), icon: "copy", key: `${MOD}C`, disabled: sel.empty, run: () => void copy(false) },
         {
-            label: "貼り付け",
+            label: t("貼り付け", "Paste"),
             icon: "clippy",
             key: `${MOD}V`,
             disabled: readOnly,
@@ -690,15 +698,15 @@ function editorMenu(e: MouseEvent) {
                     const text = await navigator.clipboard.readText();
                     editor.dispatch(editor.state.replaceSelection(text));
                 } catch {
-                    toast(`貼り付けられません（${MOD}V を使ってください）`);
+                    toast(t(`貼り付けられません（${MOD}V を使ってください）`, `Cannot paste (use ${MOD}V)`));
                 }
                 editor.focus();
             },
         },
         "-",
-        { label: "すべて選択", icon: "selection", key: `${MOD}A`, run: () => (editor.dispatch({ selection: { anchor: 0, head: editor.state.doc.length } }), editor.focus()) },
+        { label: t("すべて選択", "Select All"), icon: "selection", key: `${MOD}A`, run: () => (editor.dispatch({ selection: { anchor: 0, head: editor.state.doc.length } }), editor.focus()) },
         "-",
-        { label: "ドキュメントの整形", icon: "list-flat", key: "Shift+Alt+F", disabled: !active.endsWith(".ras") || readOnly, run: () => (formatActive(), editor.focus()) },
+        { label: t("ドキュメントの整形", "Format Document"), icon: "list-flat", key: "Shift+Alt+F", disabled: !active.endsWith(".ras") || readOnly, run: () => (formatActive(), editor.focus()) },
     ];
     showMenu(e.clientX, e.clientY, items, { escaped: () => editor.focus() });
 }
@@ -765,7 +773,7 @@ function generateTestOf(path: string, name: string) {
     states.delete(r.path);
     openFile(r.path, { line: r.line, col: 4 });
     scheduleCompile(0);
-    toast(r.created ? `${r.path} を作成して ${name} のテストを追加しました` : `${r.path} に ${name} のテストを追加しました`);
+    toast(r.created ? t(`${r.path} を作成して ${name} のテストを追加しました`, `Created ${r.path} with a test of ${name}`) : t(`${r.path} に ${name} のテストを追加しました`, `Added a test of ${name} to ${r.path}`));
 }
 
 function runCompile() {
@@ -779,11 +787,11 @@ function runCompile() {
     const errors = compiled.diagnostics.filter((d) => d.severity === "error").length;
     const warnings = compiled.diagnostics.filter((d) => d.severity === "warning").length;
     // The time of the compile with the VBA made, the numbers of errors and warnings on the 問題 tab.
-    $("compile-time").textContent = `コンパイル ${ms.toFixed(0)} ms`;
+    $("compile-time").textContent = t(`コンパイル ${ms.toFixed(0)} ms`, `Compiled in ${ms.toFixed(0)} ms`);
     const count = $("problem-count");
     count.textContent = compiled.diagnostics.length ? String(compiled.diagnostics.length) : "";
     count.className = `count${errors ? " e" : warnings ? " w" : ""}`;
-    count.parentElement!.title = `エラー ${errors} · 警告 ${warnings}`;
+    count.parentElement!.title = t(`エラー ${errors} · 警告 ${warnings}`, `Errors ${errors} · Warnings ${warnings}`);
     applyDiagnostics();
     renderVba();
     renderProblems();
@@ -828,7 +836,7 @@ function renderVba() {
     }
     let text: string;
     if (!list.length) {
-        text = compiled && compiled.diagnostics.some((d) => d.severity === "error") ? "' エラーがあるため VBA を生成していません（「問題」タブを見てください）" : "' 生成されたモジュールはありません";
+        text = compiled && compiled.diagnostics.some((d) => d.severity === "error") ? t("' エラーがあるため VBA を生成していません（「問題」タブを見てください）", "' No VBA was generated because of errors (see the Problems tab)") : t("' 生成されたモジュールはありません", "' No modules were generated");
         select.disabled = true;
     } else {
         select.disabled = false;
@@ -847,12 +855,12 @@ function renderProblems() {
     if (!list.length) {
         const li = document.createElement("li");
         li.className = "empty";
-        li.textContent = "問題はありません";
+        li.textContent = t("問題はありません", "No problems");
         ul.append(li);
         $("explain").hidden = true;
         return;
     }
-    const names: Record<string, string> = { error: "エラー", warning: "警告", info: "情報", hint: "ヒント" };
+    const names: Record<string, string> = lang === "ja" ? { error: "エラー", warning: "警告", info: "情報", hint: "ヒント" } : { error: "Error", warning: "Warning", info: "Info", hint: "Hint" };
     for (const d of list) {
         const li = document.createElement("li");
         li.className = d.severity;
@@ -944,13 +952,16 @@ function showDialog(d: Dialog): Promise<number | string | false> {
         };
         if (d.kind === "msgBox") {
             input.hidden = true;
+            // The buttons' captions are those of the display language, as Windows shows them.
+            const [cancelText, abortText, retryText, ignoreText, yesText, noText] =
+                lang === "ja" ? ["キャンセル", "中止", "再試行", "無視", "はい", "いいえ"] : ["Cancel", "Abort", "Retry", "Ignore", "Yes", "No"];
             const sets: [string, number][][] = [
                 [["OK", 1]],
-                [["OK", 1], ["キャンセル", 2]],
-                [["中止", 3], ["再試行", 4], ["無視", 5]],
-                [["はい", 6], ["いいえ", 7], ["キャンセル", 2]],
-                [["はい", 6], ["いいえ", 7]],
-                [["再試行", 4], ["キャンセル", 2]],
+                [["OK", 1], [cancelText, 2]],
+                [[abortText, 3], [retryText, 4], [ignoreText, 5]],
+                [[yesText, 6], [noText, 7], [cancelText, 2]],
+                [[yesText, 6], [noText, 7]],
+                [[retryText, 4], [cancelText, 2]],
             ];
             const set = sets[d.buttons & 7] || sets[0];
             const def = Math.min((d.buttons >> 8) & 3, set.length - 1);
@@ -967,7 +978,7 @@ function showDialog(d: Dialog): Promise<number | string | false> {
             setTimeout(() => input.select(), 0);
             const ok = add("OK", () => input.value, false);
             ok.classList.add("primary");
-            add("キャンセル", () => false, false);
+            add(t("キャンセル", "Cancel"), () => false, false);
             input.onkeydown = (e) => {
                 if (e.key === "Enter") {
                     e.preventDefault();
@@ -1010,7 +1021,7 @@ function stopRun() {
     $("stop").hidden = true;
     renderEntries();
     const out = $("output");
-    out.append(el("pre", "err", "実行を止めました"));
+    out.append(el("pre", "err", t("実行を止めました", "Stopped the run")));
 }
 
 async function run(kind: "run" | "test") {
@@ -1021,7 +1032,7 @@ async function run(kind: "run" | "test") {
     if (kind === "run" && !entry) return;
     if (kind === "test" && !testFiles.length) return;
     // (The forms and dialogs are the run's now: the run mode of the book tab ends.)
-    if (bookRun) endBookRun("実行モードを終了しました。");
+    if (bookRun) endBookRun(t("実行モードを終了しました。", "Left run mode."));
     showTab("output");
     const out = $("output");
     out.textContent = "";
@@ -1034,7 +1045,7 @@ async function run(kind: "run" | "test") {
     let passed = 0;
     const startedAll = performance.now();
     for (const target of targets) {
-        const head = el("div", "result", kind === "run" ? `${target} を実行中…` : `${target}`);
+        const head = el("div", "result", kind === "run" ? t(`${target} を実行中…`, `Running ${target}…`) : `${target}`);
         out.append(head);
         const console_ = el("pre");
         const tests = el("ul", "tests");
@@ -1047,7 +1058,7 @@ async function run(kind: "run" | "test") {
             const shared = typeof SharedArrayBuffer !== "undefined" && crossOriginIsolated ? new SharedArrayBuffer(8 + 65536) : null;
             // The forms the run shows are drawn here; what the user does on them is handed back.
             const forms = kind === "run" && shared ? new SharedArrayBuffer(8 + 65536) : null;
-            if (forms) formPanels = new FormPanels((action) => answer(forms, action));
+            if (forms) formPanels = new FormPanels((action) => answer(forms, action), toml);
             worker.onmessage = async (e: MessageEvent<FromWorker>) => {
                 const m = e.data;
                 if (m.type === "output") {
@@ -1078,29 +1089,29 @@ async function run(kind: "run" | "test") {
             worker.onerror = (e) => {
                 worker.terminate();
                 formPanels.end();
-                out.append(el("pre", "err", `予期しないエラーで実行が止まりました: ${e.message}`));
+                out.append(el("pre", "err", t(`予期しないエラーで実行が止まりました: ${e.message}`, `The run stopped with an unexpected error: ${e.message}`)));
                 resolve(null);
             };
-            worker.postMessage({ type: "run", module: wasmModule, job, shared, forms } satisfies ToWorker);
+            worker.postMessage({ type: "run", module: wasmModule, job, shared, forms, lang } satisfies ToWorker);
             if (!shared && kind === "run") {
                 // (Without SharedArrayBuffer the dialogs get the answers `ras run` gives.)
             }
         });
         if (running === null) {
             // Stopped.
-            head.textContent = `${target}: 止めました`;
+            head.textContent = t(`${target}: 止めました`, `${target}: stopped`);
             break;
         }
         running = null;
         if (!result) {
             failures++;
-            head.textContent = `${target}: 実行できませんでした`;
+            head.textContent = t(`${target}: 実行できませんでした`, `${target}: could not run`);
             head.className = "result ng";
             continue;
         }
         if (kind === "run") {
             showRunResult(result.result, result.ms, head, before);
-            if (!crossOriginIsolated && out.textContent?.includes("ユーザーフォームを表示できません")) out.prepend(notIsolatedHint());
+            if (!crossOriginIsolated && /ユーザーフォームを表示できません|can(?:not|'t) show (?:the )?user ?forms?/i.test(out.textContent ?? "")) out.prepend(notIsolatedHint());
         } else {
             const r = showTestResult(result.result, tests, head);
             failures += r.failed;
@@ -1110,7 +1121,12 @@ async function run(kind: "run" | "test") {
     $("stop").hidden = true;
     renderEntries();
     if (kind === "test" && running === null) {
-        const sum = el("div", `result ${failures ? "ng" : "ok"}`, `${failures ? "失敗あり" : "すべて成功"}: 成功 ${passed}、失敗 ${failures}（${((performance.now() - startedAll) / 1000).toFixed(2)} 秒）`);
+        const secs = ((performance.now() - startedAll) / 1000).toFixed(2);
+        const sum = el(
+            "div",
+            `result ${failures ? "ng" : "ok"}`,
+            t(`${failures ? "失敗あり" : "すべて成功"}: 成功 ${passed}、失敗 ${failures}（${secs} 秒）`, `${failures ? "Some failed" : "All passed"}: ${passed} passed, ${failures} failed (${secs} s)`),
+        );
         out.prepend(sum);
     }
 }
@@ -1128,8 +1144,15 @@ function runFiles(): RunJob["files"] {
  * did not serve it, as after a hard reload or with the DevTools' "Disable cache"), and how to be.
  */
 function notIsolatedHint(): HTMLElement {
-    const box = el("div", "result ng", "いまはユーザーフォームを表示できず、MsgBox / InputBox にも既定の応答をします。強制再読み込みや開発者ツールの「キャッシュを無効にする」の後に起こることがあります。ページを再読み込みしてください。");
-    const reload = el("button", undefined, "再読み込み");
+    const box = el(
+        "div",
+        "result ng",
+        t(
+            "いまはユーザーフォームを表示できず、MsgBox / InputBox にも既定の応答をします。強制再読み込みや開発者ツールの「キャッシュを無効にする」の後に起こることがあります。ページを再読み込みしてください。",
+            "User forms cannot be shown now, and MsgBox / InputBox get the default answers. This can happen after a hard reload or with “Disable cache” in the developer tools. Reload the page.",
+        ),
+    );
+    const reload = el("button", undefined, t("再読み込み", "Reload"));
     reload.onclick = () => location.reload();
     box.append(" ", reload);
     return box;
@@ -1154,12 +1177,14 @@ function showRunResult(r: RunResult, ms: number, head: HTMLElement, before: Work
     const report = r.report as Report | null;
     const ok = r.exitCode === 0 && (!report || report.ok);
     head.className = `result ${ok ? "ok" : "ng"}`;
-    head.textContent = `${report ? (report as unknown as { entry: string }).entry : ""}: ${ok ? "正常に終了しました" : "エラーで終了しました"}（${(ms / 1000).toFixed(2)} 秒）`;
+    const entry = report ? (report as unknown as { entry: string }).entry : "";
+    const secs = (ms / 1000).toFixed(2);
+    head.textContent = t(`${entry}: ${ok ? "正常に終了しました" : "エラーで終了しました"}（${secs} 秒）`, `${entry}: ${ok ? "finished" : "ended with an error"} (${secs} s)`);
     if (report && report.error) {
         const e = report.error;
         const box = el("pre", "err");
-        box.append(`実行時エラー ${e.code}: ${e.description}`);
-        if (e.file) box.append("（", rasLink(e.file, e.line), "）");
+        box.append(t(`実行時エラー ${e.code}: ${e.description}`, `Run-time error ${e.code}: ${e.description}`));
+        if (e.file) box.append(t("（", " ("), rasLink(e.file, e.line), t("）", ")"));
         const frames = String(e.stack || "")
             .split("\n")
             .filter((l) => /^\s+at /.test(l));
@@ -1167,7 +1192,7 @@ function showRunResult(r: RunResult, ms: number, head: HTMLElement, before: Work
         out.append(box);
     }
     const unanswered = report ? report.dialogs.filter((d) => !d.answered).length : 0;
-    if (unanswered && !crossOriginIsolated) out.append(el("p", "hint", `ダイアログ ${unanswered} 個に既定の応答をしました（いまは実行中にダイアログを表示できません。ページを再読み込みすると表示できます）`));
+    if (unanswered && !crossOriginIsolated) out.append(el("p", "hint", t(`ダイアログ ${unanswered} 個に既定の応答をしました（いまは実行中にダイアログを表示できません。ページを再読み込みすると表示できます）`, `Gave the default answer to ${unanswered} dialog(s) (dialogs cannot be shown during a run now; reload the page to show them)`)));
     // The workbook the program saved (the project's workbook, changed).
     const saved = report?.workbooks.find((w) => w.source && workbookPath() && w.source === workbookPath()) || report?.workbooks[0];
     const file = saved && r.saved.find((s) => s.path === saved.file);
@@ -1175,15 +1200,15 @@ function showRunResult(r: RunResult, ms: number, head: HTMLElement, before: Work
         const after: Workbook = { name: saved.name, bytes: file.data };
         lastRun = { before, after };
         showBefore = false;
-        out.append(el("h3", undefined, `変更されたセル（${before.name} → 実行後）`));
+        out.append(el("h3", undefined, t(`変更されたセル（${before.name} → 実行後）`, `Changed cells (${before.name} → after the run)`)));
         let text = "";
         try {
             text = diffText(before.bytes, after.bytes, 200);
         } catch (e) {
-            text = `差分を取れませんでした: ${(e as Error).message}`;
+            text = t(`差分を取れませんでした: ${(e as Error).message}`, `Could not compare the workbooks: ${(e as Error).message}`);
         }
-        out.append(el("pre", undefined, text || "セルの変更はありません"));
-        const view = el("a", undefined, "ブックで見る →");
+        out.append(el("pre", undefined, text || t("セルの変更はありません", "No cells changed")));
+        const view = el("a", undefined, t("ブックで見る →", "Show in the workbook →"));
         view.onclick = () => showTab("book");
         out.append(view);
     } else {
@@ -1216,8 +1241,8 @@ function showTestResult(r: RunResult, list: HTMLElement, head: HTMLElement): { p
             const f = e.failure;
             if (f) {
                 const box = el("div", "failure");
-                box.append(f.message || `実行時エラー ${f.code}: ${f.description}`);
-                if (f.location) box.append("（", rasLink(f.location.file, f.location.line), "）");
+                box.append(f.message || t(`実行時エラー ${f.code}: ${f.description}`, `Run-time error ${f.code}: ${f.description}`));
+                if (f.location) box.append(t("（", " ("), rasLink(f.location.file, f.location.line), t("）", ")"));
                 li.append(box);
             }
         }
@@ -1233,15 +1258,15 @@ function showTestResult(r: RunResult, list: HTMLElement, head: HTMLElement): { p
 
 function renderBook() {
     // (Another workbook than the one the run mode started with: the run mode ends.)
-    if (bookRun && bookRun.workbook !== workbook) endBookRun("ブックが変わったため、実行モードを終了しました。", false);
+    if (bookRun && bookRun.workbook !== workbook) endBookRun(t("ブックが変わったため、実行モードを終了しました。", "Left run mode because the workbook changed."), false);
     const after = lastRun && !showBefore ? lastRun : null;
     $("book-which").hidden = !lastRun;
     for (const b of document.querySelectorAll<HTMLButtonElement>("#book-which button")) b.setAttribute("aria-pressed", String((b.dataset.which === "after") === !!after));
     $("book-name").textContent = after
-        ? `${after.after.name}（実行後。変更されたセルに印が付きます。編集は「実行前」で）`
+        ? t(`${after.after.name}（実行後。変更されたセルに印が付きます。編集は「実行前」で）`, `${after.after.name} (after the run; changed cells are marked. Edit it under “Before”)`)
         : bookRun
-          ? `${workbook.name}（実行モード。シートでの操作がプログラムのイベントを起こします。ブックは変わりません）`
-          : `${workbook.name}（実行前。編集すると、プログラムはこのブックで動きます）`;
+          ? t(`${workbook.name}（実行モード。シートでの操作がプログラムのイベントを起こします。ブックは変わりません）`, `${workbook.name} (run mode: what you do on the sheet raises the program's events; the workbook does not change)`)
+          : t(`${workbook.name}（実行前。編集すると、プログラムはこのブックで動きます）`, `${workbook.name} (before the run; edit it and the program runs on it)`);
     let html: string;
     try {
         if (bookRun && !after) {
@@ -1249,9 +1274,9 @@ function renderBook() {
             return;
         }
         // The workbook before the run is edited on the page: it posts its edits here (bookMessage).
-        html = after ? viewPage(after.after.bytes, after.after.name, after.before.bytes, "実行前", false) : viewPage(workbook.bytes, workbook.name, undefined, "", true);
+        html = after ? viewPage(after.after.bytes, after.after.name, after.before.bytes, t("実行前", "Before"), false) : viewPage(workbook.bytes, workbook.name, undefined, "", true);
     } catch (e) {
-        html = `<p style="font-family:sans-serif">ブックを表示できません: ${String((e as Error).message).replace(/</g, "&lt;")}</p>`;
+        html = `<p style="font-family:sans-serif">${t("ブックを表示できません", "Cannot show the workbook")}: ${String((e as Error).message).replace(/</g, "&lt;")}</p>`;
     }
     showBookPage(html);
 }
@@ -1339,7 +1364,7 @@ function bookMessage(m: { type?: string; ops?: unknown; url?: string }, frame: W
         return;
     }
     if (bookRun) {
-        fail("実行モードでは編集できません。リボンの右端のスイッチで「編集」モードに切り替えてください。");
+        fail(t("実行モードでは編集できません。リボンの右端のスイッチで「編集」モードに切り替えてください。", "You cannot edit in run mode. Switch to edit mode with the switch at the right end of the ribbon."));
         return;
     }
     if (m.type === "event") {
@@ -1350,7 +1375,7 @@ function bookMessage(m: { type?: string; ops?: unknown; url?: string }, frame: W
         const [from, to] = m.type === "redo" ? [bookHistory.redo, bookHistory.undo] : [bookHistory.undo, bookHistory.redo];
         const bytes = from.pop();
         if (!bytes) {
-            fail(m.type === "redo" ? "やり直す操作はありません。" : "元に戻す操作はありません。");
+            fail(m.type === "redo" ? t("やり直す操作はありません。", "Nothing to redo.") : t("元に戻す操作はありません。", "Nothing to undo."));
             return;
         }
         to.push(workbook.bytes);
@@ -1402,22 +1427,22 @@ let bookRunIds = 0;
 async function switchBookMode(on: boolean, frame: Window) {
     const idle = () => frame.postMessage({ type: "idle" }, "*");
     if (!on) {
-        if (bookRun) endBookRun("実行モードを終了しました（プログラムが変えたブックは残りません）。");
+        if (bookRun) endBookRun(t("実行モードを終了しました（プログラムが変えたブックは残りません）。", "Left run mode (the changes the program made to the workbook are not kept)."));
         else idle();
         return;
     }
     if (bookRun) return idle();
-    if (running) throw new Error("プログラムの実行中は、実行モードにできません。");
-    if (!compiled || !compiled.js) throw new Error("コンパイルエラーがあるため、実行モードにできません（「問題」タブを見てください）。");
-    if (!workbookPath()) throw new Error("実行モードは、ras.toml の project.workbook のブックで使えます。");
+    if (running) throw new Error(t("プログラムの実行中は、実行モードにできません。", "Cannot enter run mode while a program is running."));
+    if (!compiled || !compiled.js) throw new Error(t("コンパイルエラーがあるため、実行モードにできません（「問題」タブを見てください）。", "Cannot enter run mode because of compile errors (see the Problems tab)."));
+    if (!workbookPath()) throw new Error(t("実行モードは、ras.toml の project.workbook のブックで使えます。", "Run mode works on the workbook of project.workbook in ras.toml."));
     const out = $("output");
     out.textContent = "";
-    const head = el("div", "result", "実行モード（ブック）を開始しています…");
+    const head = el("div", "result", t("実行モード（ブック）を開始しています…", "Starting run mode (workbook)…"));
     const console_ = el("pre");
     out.append(head, console_);
     const shared = typeof SharedArrayBuffer !== "undefined" && crossOriginIsolated ? new SharedArrayBuffer(8 + 65536) : null;
     const forms = shared ? new SharedArrayBuffer(8 + 65536) : null;
-    if (forms) formPanels = new FormPanels((action) => answer(forms, action));
+    if (forms) formPanels = new FormPanels((action) => answer(forms, action), toml);
     const worker = new Worker(versioned("worker.js"), { type: "module" });
     const session: BookRun = { id: ++bookRunIds, worker, workbook, bytes: workbook.bytes, controls: null, sheet: null, waiting: new Map(), next: 1, report: [], console: console_ };
     const started = new Promise<Extract<FromWorker, { type: "reply" }>>((resolve, reject) => {
@@ -1440,22 +1465,22 @@ async function switchBookMode(on: boolean, frame: Window) {
                 done?.(m);
             } else if (m.type === "failed") {
                 reject(new Error(m.message));
-                if (bookRun === session) endBookRun(`実行モードのプログラムが止まりました: ${m.message}`);
+                if (bookRun === session) endBookRun(t(`実行モードのプログラムが止まりました: ${m.message}`, `The program in run mode stopped: ${m.message}`));
             }
         };
         worker.onerror = (e) => {
-            reject(new Error(`予期しないエラーで実行が止まりました: ${e.message}`));
-            if (bookRun === session) endBookRun(`実行モードのプログラムが止まりました: ${e.message}`);
+            reject(new Error(t(`予期しないエラーで実行が止まりました: ${e.message}`, `The run stopped with an unexpected error: ${e.message}`)));
+            if (bookRun === session) endBookRun(t(`実行モードのプログラムが止まりました: ${e.message}`, `The program in run mode stopped: ${e.message}`));
         };
     });
-    worker.postMessage({ type: "serve", module: wasmModule, job: { kind: "serve", js: compiled.js, files: runFiles(), target: "" }, shared, forms } satisfies ToWorker);
+    worker.postMessage({ type: "serve", module: wasmModule, job: { kind: "serve", js: compiled.js, files: runFiles(), target: "" }, shared, forms, lang } satisfies ToWorker);
     let r: Extract<FromWorker, { type: "reply" }>;
     try {
         r = await started;
     } catch (e) {
         worker.terminate();
         formPanels.end();
-        head.textContent = "実行モードにできませんでした";
+        head.textContent = t("実行モードにできませんでした", "Could not enter run mode");
         head.className = "result ng";
         throw e;
     }
@@ -1463,11 +1488,11 @@ async function switchBookMode(on: boolean, frame: Window) {
     if (!r.reply.ok || r.exited) {
         worker.terminate();
         formPanels.end();
-        head.textContent = "実行モードにできませんでした";
+        head.textContent = t("実行モードにできませんでした", "Could not enter run mode");
         head.className = "result ng";
-        throw new Error(errors.join("\n") || "プログラムが終了しました。");
+        throw new Error(errors.join("\n") || t("プログラムが終了しました。", "The program ended."));
     }
-    head.textContent = "実行モード（ブック）: シートでの操作がプログラムのイベントを起こします";
+    head.textContent = t("実行モード（ブック）: シートでの操作がプログラムのイベントを起こします", "Run mode (workbook): what you do on the sheet raises the program's events");
     head.className = "result ok";
     if (r.snapshot) {
         session.bytes = r.snapshot.bytes;
@@ -1487,11 +1512,12 @@ async function switchBookMode(on: boolean, frame: Window) {
 
 /** What the program reported: the error that ended a request, those of its handlers. */
 function runReport(reply: ServeReply): string[] {
-    const at = (file: string | null, line: number) => (file ? `（${file}:${line}）` : "");
+    const at = (file: string | null, line: number) => (file ? t(`（${file}:${line}）`, ` (${file}:${line})`) : "");
+    const runError = t("実行時エラー", "Run-time error");
     const list: string[] = [];
-    if (!reply.ok && reply.error) list.push(`実行時エラー ${reply.error.code ? `${reply.error.code}: ` : ""}${reply.error.description}${at(reply.error.file, reply.error.line)}`);
-    for (const e of reply.errors ?? []) list.push(`${e.handler}: 実行時エラー ${e.code}: ${e.description}${at(e.file, e.line)}`);
-    if (reply.snapshotError) list.push(`ブックを書き出せませんでした: ${reply.snapshotError}`);
+    if (!reply.ok && reply.error) list.push(`${runError} ${reply.error.code ? `${reply.error.code}: ` : ""}${reply.error.description}${at(reply.error.file, reply.error.line)}`);
+    for (const e of reply.errors ?? []) list.push(`${e.handler}: ${runError} ${e.code}: ${e.description}${at(e.file, e.line)}`);
+    if (reply.snapshotError) list.push(t(`ブックを書き出せませんでした: ${reply.snapshotError}`, `Could not write out the workbook: ${reply.snapshotError}`));
     // (The 実行結果 tab has them as the program printed them.)
     return list;
 }
@@ -1499,7 +1525,7 @@ function runReport(reply: ServeReply): string[] {
 /** What was done on the sheet in run mode: its events raised, the page drawn again when the workbook changed. */
 async function bookRunEvent(m: { id: number; [key: string]: unknown }, frame: Window) {
     const session = bookRun;
-    if (!session) throw new Error("実行モードではありません。");
+    if (!session) throw new Error(t("実行モードではありません。", "Not in run mode."));
     const { type: _type, id, ...request } = m;
     const n = session.next++;
     const r = await new Promise<Extract<FromWorker, { type: "reply" }>>((resolve) => {
@@ -1509,7 +1535,7 @@ async function bookRunEvent(m: { id: number; [key: string]: unknown }, frame: Wi
     if (bookRun !== session) return;
     const errors = runReport(r.reply);
     if (r.exited) {
-        endBookRun(`実行モードのプログラムが終了しました。編集モードに戻ります。${errors.length ? `\n${errors.join("\n")}` : ""}`);
+        endBookRun(`${t("実行モードのプログラムが終了しました。編集モードに戻ります。", "The program in run mode ended. Back to edit mode.")}${errors.length ? `\n${errors.join("\n")}` : ""}`);
         return;
     }
     const sheet = r.reply.where?.sheet ?? session.sheet;
@@ -1553,7 +1579,7 @@ interface SheetMessage {
 function sheetMessage(m: SheetMessage, frame: Window) {
     // A removed sheet's file in objects/ goes with it.
     const file = m.action === "remove" && m.codeName ? files.find((f) => f.path.toLowerCase() === `objects/${m.codeName}.ras`.toLowerCase()) : undefined;
-    if (m.action === "remove" && !confirm(`シート「${m.sheet}」を削除しますか？${file ? `（${file.path} も削除します）` : ""}`)) {
+    if (m.action === "remove" && !confirm(t(`シート「${m.sheet}」を削除しますか？${file ? `（${file.path} も削除します）` : ""}`, `Delete the sheet "${m.sheet}"?${file ? ` (${file.path} is deleted too)` : ""}`))) {
         frame.postMessage({ type: "idle" }, "*");
         return;
     }
@@ -1576,8 +1602,10 @@ function sheetMessage(m: SheetMessage, frame: Window) {
 function withActiveXFont(ops: unknown): unknown {
     const puts = (o: unknown): o is Record<string, unknown> =>
         typeof o === "object" && o !== null && (o as { op?: unknown }).op === "activeX" && (o as { font?: unknown }).font === undefined;
-    if (!Array.isArray(ops)) return puts(ops) ? { ...ops, font: { ...fallbackNewFont } } : ops;
-    return ops.map((o) => (puts(o) ? { ...o, font: { ...fallbackNewFont } } : o));
+    // (The font of the project's content language: its code page's.)
+    const font = fallbackNewFontFor(contentLanguage(toml()));
+    if (!Array.isArray(ops)) return puts(ops) ? { ...ops, font: { ...font } } : ops;
+    return ops.map((o) => (puts(o) ? { ...o, font: { ...font } } : o));
 }
 
 /** Applies edits to the workbook before the run, as a step to undo. */
@@ -1634,18 +1662,23 @@ function bodyLineOf(text: string, name: string): number {
 
 /** Opens (or adds) the handler of an event of an object of the sheet, or its macro. */
 async function objectEvent(m: ObjectEvent) {
-    if (!m.codeName) throw new Error(`シート ${m.sheet} のコード名が分かりません。`);
+    if (!m.codeName) throw new Error(t(`シート ${m.sheet} のコード名が分かりません。`, `The code name of the sheet ${m.sheet} is unknown.`));
     const file = sheetFile(m.codeName);
     if (m.activex !== undefined) {
         // An ActiveX control: `@on("CommandButton1.Click")` in the sheet's file (spec §12.2.1).
         const events = m.activex && m.object ? sheetControlEvents(m.activex, m.object) : [];
         if (!events.length) {
-            throw new Error(`${m.object || "このコントロール"} は Microsoft Forms 2.0 のコントロールではないため、イベントを選べません。ハンドラー（@on("${m.object || "<名前>"}.<イベント>")）は、VBE が作るイベント プロシージャの宣言どおりの引数で手で書いてください。`);
+            throw new Error(
+                t(
+                    `${m.object || "このコントロール"} は Microsoft Forms 2.0 のコントロールではないため、イベントを選べません。ハンドラー（@on("${m.object || "<名前>"}.<イベント>")）は、VBE が作るイベント プロシージャの宣言どおりの引数で手で書いてください。`,
+                    `${m.object || "This control"} is not a Microsoft Forms 2.0 control, so its events cannot be listed. Write the handler (@on("${m.object || "<name>"}.<event>")) by hand, with the arguments of the event procedure the VBE declares.`,
+                ),
+            );
         }
         let event: EventDescriptor | undefined = events.find((e) => e.isDefault) ?? events[0];
         if (m.choose) {
             const sorted = [...events].sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
-            const i = await pick(`${m.object} の開くイベント`, sorted.map((e) => ({ label: e.name })));
+            const i = await pick(t(`${m.object} の開くイベント`, `Event of ${m.object} to open`), sorted.map((e) => ({ label: e.name })));
             event = i === undefined ? undefined : sorted[i];
         }
         if (event) openHandler(hooks, file, m.object, event);
@@ -1653,8 +1686,8 @@ async function objectEvent(m: ObjectEvent) {
     }
     // A shape or a form control: its `@on("<name>.Click")` handler in the sheet's file, whose
     // generated macro (`Sheet1.ボタン1_click`) it runs (`OnAction`); or another macro.
-    const label = m.object || "このコントロール";
-    const ev = m.eventName ?? "クリック";
+    const label = m.object || t("このコントロール", "this control");
+    const ev = m.eventName ?? t("クリック", "Click");
     const assign = (full: string) => {
         if (full.toLowerCase() !== m.macro.replace(/^.*!/, "").toLowerCase()) editWorkbook([{ op: "macro", sheet: m.sheet, object: m.object, shape: m.shape, macro: full }]);
     };
@@ -1673,7 +1706,7 @@ async function objectEvent(m: ObjectEvent) {
         const dot = bare.lastIndexOf(".");
         const [module, name] = dot < 0 ? [undefined, bare] : [bare.slice(0, dot), bare.slice(dot + 1)];
         const found = macroFiles().find((f) => (module === undefined || f.module.toLowerCase() === module.toLowerCase()) && macrosOf(hooks.text(f.file) ?? "").some((x) => x.name.toLowerCase() === name.toLowerCase()));
-        if (!found) throw new Error(`${label} の${ev}イベントに登録された ${m.macro} は、プロジェクトの RAS のファイルにありません（ブックの VBA だけにある関数かもしれません）。`);
+        if (!found) throw new Error(t(`${label} の${ev}イベントに登録された ${m.macro} は、プロジェクトの RAS のファイルにありません（ブックの VBA だけにある関数かもしれません）。`, `${m.macro}, assigned to the ${ev} event of ${label}, is not in the project's RAS files (it may be a function only in the workbook's VBA).`));
         hooks.openCode(found.file, bodyLineOf(hooks.text(found.file) ?? "", name));
         return;
     }
@@ -1692,17 +1725,17 @@ async function objectEvent(m: ObjectEvent) {
                       create: false,
                       label: `@on("${m.object}.Click")`,
                       description: file,
-                      detail: findHandler(hooks.text(file) ?? "", m.object, "Click") ? `ハンドラーがあります${generated ? "（登録されています）" : ""}` : "ハンドラーを追加します",
+                      detail: findHandler(hooks.text(file) ?? "", m.object, "Click") ? t(`ハンドラーがあります${generated ? "（登録されています）" : ""}`, `Has a handler${generated ? " (assigned)" : ""}`) : t("ハンドラーを追加します", "Adds a handler"),
                   },
               ]
-            : [{ target, create: true, label: `＋ 新しい関数: ${m.codeName}.${fresh}`, description: file }];
+            : [{ target, create: true, label: t(`＋ 新しい関数: ${m.codeName}.${fresh}`, `+ New function: ${m.codeName}.${fresh}`), description: file }];
         for (const f of macroFiles()) {
             for (const x of macrosOf(hooks.text(f.file) ?? "")) {
                 const full = `${f.module}.${x.name}`;
-                choices.push({ target: { file: f.file, module: f.module, name: x.name }, create: false, label: full, description: f.file, detail: m.macro.replace(/^.*!/, "").toLowerCase() === full.toLowerCase() ? "登録されています" : undefined });
+                choices.push({ target: { file: f.file, module: f.module, name: x.name }, create: false, label: full, description: f.file, detail: m.macro.replace(/^.*!/, "").toLowerCase() === full.toLowerCase() ? t("登録されています", "Assigned") : undefined });
             }
         }
-        const i = await pick(`${label} の${ev}イベントに登録するハンドラー・関数`, choices);
+        const i = await pick(t(`${label} の${ev}イベントに登録するハンドラー・関数`, `Handler or function to assign to the ${ev} event of ${label}`), choices);
         if (i === undefined) return;
         if (choices[i].handler) {
             handler();
@@ -1789,7 +1822,7 @@ async function readWorkbook(file: File) {
     try {
         Book.fromBytes(bytes).free();
     } catch (e) {
-        toast(`ブックを読み込めません: ${(e as Error).message}`);
+        toast(t(`ブックを読み込めません: ${(e as Error).message}`, `Cannot read the workbook: ${(e as Error).message}`));
         return;
     }
     workbook = { name: file.name, bytes };
@@ -1804,7 +1837,7 @@ async function readWorkbook(file: File) {
     renderBook();
     renderFiles();
     scheduleCompile(0);
-    toast(`${file.name} を読み込みました。プログラムはこのブックで動きます（シート: ${sheetNames().join(", ")}）`);
+    toast(t(`${file.name} を読み込みました。プログラムはこのブックで動きます（シート: ${sheetNames().join(", ")}）`, `Read ${file.name}. The program runs on this workbook (sheets: ${sheetNames().join(", ")})`));
 }
 
 /**
@@ -1825,9 +1858,14 @@ function packWorkbook(book: Workbook) {
         const report = JSON.parse(packed.report) as { created: string[]; updated: string[]; removed: string[]; replaced: string[]; warnings: string[] };
         const name = bookDownloadName();
         download(name, packed.bytes, "application/vnd.ms-excel.sheet.macroEnabled.12");
-        const parts = [`${name} に VBA を書き込みました（作成 ${report.created.length} / 更新 ${report.updated.length} / 削除 ${report.removed.length}）`];
-        if (report.replaced.length) parts.push(`手書きの同名モジュールを置き換えました: ${report.replaced.join(", ")}`);
-        toast(parts.join("。"));
+        const parts = [
+            t(
+                `${name} に VBA を書き込みました（作成 ${report.created.length} / 更新 ${report.updated.length} / 削除 ${report.removed.length}）`,
+                `Wrote the VBA into ${name} (created ${report.created.length} / updated ${report.updated.length} / removed ${report.removed.length})`,
+            ),
+        ];
+        if (report.replaced.length) parts.push(t(`手書きの同名モジュールを置き換えました: ${report.replaced.join(", ")}`, `Replaced hand-written modules of the same name: ${report.replaced.join(", ")}`));
+        toast(parts.join(t("。", ". ")));
     } finally {
         packed.free();
     }
@@ -2022,7 +2060,7 @@ function projectOpened() {
     const a = active;
     active = "";
     openFile(a);
-    $("output").innerHTML = '<p class="hint">▶ 実行 で関数を、テスト で test/*.test.ras を、Excel を使わずに RAS 上で実行します。</p>';
+    $("output").replaceChildren(el("p", "hint", t("▶ 実行 で関数を、その右の ▼ の「テストを実行」で test/*.test.ras を、Excel を使わずに RAS 上で実行します。", "▶ Run runs a function, and “Run tests” in the ▼ next to it runs test/*.test.ras, on RAS without Excel.")));
     renderBook();
     runCompile();
     save();
@@ -2035,31 +2073,35 @@ const BOOK_FILE = "\0book-file";
 const NEW_ITEM = "\0new";
 
 async function main() {
+    translatePage();
+    if (lang !== "ja") document.title = "RAS Playground";
     void isolate();
     setUpSplitter();
-    $("editor").innerHTML = '<div class="loading">コンパイラーを読み込んでいます…</div>';
+    $("editor").replaceChildren(el("div", "loading", t("コンパイラーを読み込んでいます…", "Loading the compiler…")));
     const response = fetch(versioned("ras_wasm_bg.wasm"));
     wasmModule = await (WebAssembly.compileStreaming ? WebAssembly.compileStreaming(response) : response.then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)));
     await init({ module_or_path: wasmModule });
+    // The compiler's diagnostics, hovers and explanations, and the workbook's page, in the page's language.
+    setLanguage(lang);
     $("editor").innerHTML = "";
 
     const sample = $<HTMLSelectElement>("sample");
     // The list of where the project comes from: new, a sample, a book read in (rare: at the end).
-    const blank = el("option", undefined, "新規・サンプル…");
+    const blank = el("option", undefined, t("新規・サンプル…", "New / samples…"));
     blank.value = "";
-    const fresh = el("option", undefined, "新しいプロジェクト");
+    const fresh = el("option", undefined, t("新しいプロジェクト", "New project"));
     fresh.value = NEW_ITEM;
-    fresh.title = "新しいプロジェクト（src/main.ras と空のブック）を作る";
+    fresh.title = t("新しいプロジェクト（src/main.ras と空のブック）を作る", "Make a new project (src/main.ras and an empty workbook)");
     const separator = () => Object.assign(el("option", undefined, "──────────"), { disabled: true });
     sample.append(blank, fresh, separator());
     for (const s of samples) {
-        const o = el("option", undefined, s.title);
+        const o = el("option", undefined, lang === "ja" ? s.title : s.en.title);
         o.value = s.id;
         sample.append(o);
     }
-    const read = el("option", undefined, "ブック（.xlsx / .xlsm）を読み込む…");
+    const read = el("option", undefined, t("ブック（.xlsx / .xlsm）を読み込む…", "Read a workbook (.xlsx / .xlsm)…"));
     read.value = BOOK_FILE;
-    read.title = ".xlsx / .xlsm を読み込んで、プログラムが動くブックにする";
+    read.title = t(".xlsx / .xlsm を読み込んで、プログラムが動くブックにする", "Read an .xlsx / .xlsm file as the workbook the program runs on");
     sample.append(separator(), read);
     workbook = newWorkbook();
     if (!(await fromHash()) && !restore()) loadSample(samples[0].id);
@@ -2074,14 +2116,14 @@ async function main() {
         }
         if (sample.value === NEW_ITEM) {
             sample.value = sampleId;
-            if (!confirm("新しいプロジェクトを作ると、いまのファイルとブックは置き換わります。作りますか？")) return;
+            if (!confirm(t("新しいプロジェクトを作ると、いまのファイルとブックは置き換わります。作りますか？", "A new project replaces the current files and workbook. Make one?"))) return;
             newProject();
             sample.value = "";
             projectOpened();
-            toast("新しいプロジェクトを作りました（src/main.ras と空のブック Playground.xlsx）");
+            toast(t("新しいプロジェクトを作りました（src/main.ras と空のブック Playground.xlsx）", "Made a new project (src/main.ras and an empty workbook Playground.xlsx)"));
             return;
         }
-        if (!confirm("サンプルを開くと、いまのファイルは置き換わります。開きますか？")) {
+        if (!confirm(t("サンプルを開くと、いまのファイルは置き換わります。開きますか？", "Opening a sample replaces the current files. Open it?"))) {
             sample.value = sampleId;
             return;
         }
@@ -2127,15 +2169,15 @@ async function main() {
         },
         fixed: (path) =>
             isBook(path)
-                ? { remove: "ブックは削除できません（新しいブックは「新規」で、別のブックは「ブックを読み込む」で）" }
+                ? { remove: t("ブックは削除できません（新しいブックは「新規」で、別のブックは「ブックを読み込む」で）", "The workbook cannot be deleted (use “New project” for a new one, “Read a workbook” for another)") }
                 : path === "ras.toml"
-                ? { rename: "ras.toml はプロジェクトの設定のため、名前の変更や削除はできません", remove: "ras.toml はプロジェクトの設定のため、名前の変更や削除はできません" }
+                ? { rename: t("ras.toml はプロジェクトの設定のため、名前の変更や削除はできません", "ras.toml is the project settings: it cannot be renamed or deleted"), remove: t("ras.toml はプロジェクトの設定のため、名前の変更や削除はできません", "ras.toml is the project settings: it cannot be renamed or deleted") }
                 : path.startsWith("forms/")
-                  ? { rename: "フォームのファイルの名前は変えられません（フォーム名はファイル名と form.name で決まります）" }
+                  ? { rename: t("フォームのファイルの名前は変えられません（フォーム名はファイル名と form.name で決まります）", "A form's files cannot be renamed (the form's name is given by the file name and form.name)") }
                   : {},
         message: toast,
-        menu: (path) => (isBook(path) ? [{ label: ".xlsm でダウンロード", icon: "desktop-download", run: () => packWorkbook(lastRun && !showBefore ? lastRun.after : workbook) }] : []),
-        title: (path) => (isBook(path) ? `${path}（ブック ${workbook.name} に VBA を書き込んだマクロ有効ブック。この名前でダウンロードします）` : undefined),
+        menu: (path) => (isBook(path) ? [{ label: t(".xlsm でダウンロード", "Download as .xlsm"), icon: "desktop-download", run: () => packWorkbook(lastRun && !showBefore ? lastRun.after : workbook) }] : []),
+        title: (path) => (isBook(path) ? t(`${path}（ブック ${workbook.name} に VBA を書き込んだマクロ有効ブック。この名前でダウンロードします）`, `${path} (the macro-enabled workbook: ${workbook.name} with the VBA written into it; downloaded with this name)`) : undefined),
     });
     for (const i of document.querySelectorAll<HTMLElement>(".ras-icon[data-icon]")) i.innerHTML = rasIcons[i.dataset.icon!]?.(`ras-icon-${i.dataset.icon}`) ?? "";
     $("explorer-new-module").onclick = () => explorer.newModule();
@@ -2154,7 +2196,7 @@ async function main() {
     openFile(first);
     runCompile();
 
-    for (const t of document.querySelectorAll<HTMLButtonElement>('[role="tab"]')) t.onclick = () => showTab(t.dataset.tab!);
+    for (const tab of document.querySelectorAll<HTMLButtonElement>('[role="tab"]')) tab.onclick = () => showTab(tab.dataset.tab!);
     $<HTMLSelectElement>("vba-module").onchange = (e) => {
         vbaSelected = (e.target as HTMLSelectElement).value;
         renderVba();
@@ -2171,8 +2213,8 @@ async function main() {
     };
     $("run").onclick = () => run("run");
     splitMenu($("run-more"), () => [
-        { label: "実行", icon: "play", key: `${MOD}Enter`, disabled: !canRun(), run: () => void run("run") },
-        { label: "テストを実行", icon: "beaker", disabled: !canTest(), run: () => void run("test") },
+        { label: t("実行", "Run"), icon: "play", key: `${MOD}Enter`, disabled: !canRun(), run: () => void run("run") },
+        { label: t("テストを実行", "Run Tests"), icon: "beaker", disabled: !canTest(), run: () => void run("test") },
     ]);
     $("stop").onclick = stopRun;
     editor.dom.addEventListener("contextmenu", editorMenu);
@@ -2196,8 +2238,8 @@ async function main() {
     });
     $("book-download").onclick = () => packWorkbook(lastRun && !showBefore ? lastRun.after : workbook);
     splitMenu($("book-download-more"), () => [
-        { label: ".xlsm でダウンロード", icon: "download-gift", run: () => $("book-download").click() },
-        { label: "共有用の URL をコピー", icon: "link", run: () => void shareProject() },
+        { label: t(".xlsm でダウンロード", "Download as .xlsm"), icon: "download-gift", run: () => $("book-download").click() },
+        { label: t("共有用の URL をコピー", "Copy Link to Share"), icon: "link", run: () => void shareProject() },
     ]);
     document.addEventListener("keydown", (e) => {
         // Ctrl+B: the explorer shown or hidden, as the side bar of VS Code.
@@ -2215,7 +2257,7 @@ async function main() {
 
 main().catch((e) => {
     document.body.innerHTML = "";
-    const p = el("pre", undefined, `プレイグラウンドを起動できませんでした。\n\n${(e && e.stack) || e}`);
+    const p = el("pre", undefined, `${t("プレイグラウンドを起動できませんでした。", "Could not start the playground.")}\n\n${(e && e.stack) || e}`);
     p.style.padding = "16px";
     document.body.append(p);
 });

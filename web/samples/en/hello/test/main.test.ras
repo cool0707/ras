@@ -1,0 +1,19 @@
+// "Run tests" runs the tests, written as with vitest.
+import { makeReport, sumTo } from "src/main";
+
+describe("sumTo", () => {
+    test("the sum of 1 to 10 is 55", () => {
+        expect(sumTo(10)).toBe(55);
+    });
+    test("0 for 0", () => {
+        expect(sumTo(0)).toBe(0);
+    });
+});
+
+describe("makeReport", () => {
+    test("writes a SUM formula in the total row", () => {
+        makeReport();
+        expect(Sheet1.range("D5").formula).toBe("=SUM(D2:D4)");
+        expect(Sheet1.range("D5").value).toBe(2060);
+    });
+});

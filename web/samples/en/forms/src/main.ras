@@ -1,0 +1,14 @@
+// A user form sample. Choose `Main.register` and press ▶ Run: the form is shown on this page.
+//
+// - Open forms/frmEntry.form.json to get the designer. You can add and move controls;
+//   double-clicking one adds a handler of its event to forms/frmEntry.ras.
+// - On the "Workbook" tab you can put controls such as buttons on the sheet (Insert → Controls).
+//   "Open default event" and "Assign new macro" on the right-click menu add a handler to objects/Sheet1.ras.
+
+/** Adds the name and quantity entered on the form to the end of the table on Sheet1. */
+export function register() {
+    const ws = Sheet1;
+    if (ws.range("A1").value == "") ws.range("A1:B1").value = ["Name", "Qty"];
+    frmEntry.show();
+    debug.print(`${ws.cells(ws.rows.count, 1).end(xlUp).row - 1} rows`);
+}

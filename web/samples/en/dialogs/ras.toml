@@ -1,0 +1,9 @@
+[project]
+name = "Dialogs"
+workbook = "Dialogs.xlsx"
+
+[target]
+codepage = 1252
+
+[build]
+opt-level = 1

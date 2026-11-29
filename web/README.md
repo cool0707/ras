@@ -18,10 +18,21 @@ RAS をブラウザで書いて VBA に変換し、Excel なしで実行・テ�
 | `src/worker.ts` | 実行用の Web Worker。止まらないプログラムでもページは固まらず、「停止」で終了します |
 | `src/runtime/` | ブラウザの中の小さな Node.js（`fs` はメモリ上、`require`、`process`）。`ras build --target js` が出力したデバッグ用の JavaScript（`ras-main.js` / `ras-test-main.js` とランタイム）を、CLI と同じものをそのまま動かします。`ras_book` アドオンの代わりは wasm の `Book` です。各モジュールの Source Map は `.ras` の本文を入れた `data:` URL にして付け直し（`inlineSourceMap`）、ブラウザの開発者ツールで `.ras` のままデバッグできるようにします（仕様 §14.10.10） |
 | `static/sw.js` | GitHub Pages ではヘッダーを付けられないため、Service Worker で COOP / COEP を付けて `SharedArrayBuffer` を使えるようにします。実行中の `msgBox` / `inputBox` は、Worker が `Atomics.wait` で待つ間にページがダイアログを表示して答えます（使えないブラウザでは `ras run` と同じ既定の応答） |
-| `samples/` | サンプル（`examples/sales-report` も含めます） |
+| `samples/` | サンプル（`examples/sales-report` も含めます）。`samples/en/<名前>/` は英語版（同じプログラムで、コメント・文字列・キャプションが英語、`ras.toml` の `codepage = 1252`） |
+| `src/i18n.ts` | 表示言語（下の「言語」） |
 | `static/designer.html`・`runner.html`・`frame.css` | VS Code 拡張の Webview をフレームで動かすページ。`acquireVsCodeApi` を親のページへの `postMessage` にし、VS Code のテーマの色（`--vscode-*`）をプレイグラウンドの色にします |
 
 `ras_book` アドオン（`crates/ras-book`）とブラウザの `Book` は、どちらも `ras_workbook::js` で値を変換します。アドオンにメソッドを足したら、`ras_workbook::js::call` にも足してください（`cargo test -p ras-workbook` が確かめます）。
+
+## 言語
+
+画面の言語は、ブラウザの言語（`navigator.languages[0] ?? navigator.language`）が `ja` で始まれば日本語、それ以外は英語です。
+URL に `?lang=ja` / `?lang=en` を付けると、それに従います（英語のリファレンスからは `?lang=en` 付きでリンクします）。
+
+- `src/i18n.ts` の `lang` と `t("日本語", "English")` で文字列を選びます。`static/index.html` の文字列は日本語のまま書き、英語を `data-i18n`（本文）・`data-i18n-title`・`data-i18n-aria-label` などの属性に書きます（起動時に `translatePage()` が置き換えます）。`<html lang>` も設定し、`style.css` / `frame.css` のフォントは `:root:lang(en)` で英語向け（欧文のシステムフォントが先）になります
+- wasm を読み込むところ（ページと Worker）では `set_language(lang)` を呼び、コンパイラーの診断・ホバー・説明とブックタブのページを同じ言語にします。Worker ではプログラムを動かす前に `globalThis.RAS_LANG`（と `process.env.RAS_LANG`）を設定し、ランタイムのメッセージも同じ言語にします
+- フォーム デザイナーとフォームのフレーム（`designer.html` / `runner.html`）には `?lang=` を付けて開き、`<html lang>` と `window.RAS_LANG` を設定します
+- サンプルと「新しいプロジェクト」は、英語のときは英語版（`codepage = 1252`。ブックに入るダイアログなどの文言が英語になります）を開きます。英語版のない `examples/sales-report` は日本語のままです
 
 ## 開発
 
