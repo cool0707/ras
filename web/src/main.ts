@@ -31,7 +31,7 @@ import type { FromWorker, ToWorker } from "./worker";
 import { versioned } from "./versioned";
 import { contentLanguage, lang, t, translatePage } from "./i18n";
 import { gutterTests, showTestGutter, testGutter, type TestNode, type TestOutcome } from "./testGutter";
-import { showTestLenses, testLenses } from "./testLens";
+import { type CodeLens, codeLenses, showCodeLenses } from "./codeLens";
 import { rasIcons } from "./icons";
 import { moduleFileNameError, newModuleSource, vbaModuleName } from "../../editors/vscode/src/moduleNames";
 import { fallbackNewFontFor } from "../../editors/vscode/src/userForm/toolbox";
@@ -58,6 +58,7 @@ interface Compiled {
     entries: string[];
     /** The functions "テストを生成" is shown above (`line` from 0) and their test files. */
     testTargets: { path: string; name: string; line: number; testPath: string }[];
+    runTargets: { path: string; name: string; line: number }[];
     /** The tests of the test files (as `ras test --list`). */
     testList: { path: string; nodes: TestNode[] }[];
     tests: boolean;
@@ -392,8 +393,8 @@ function editorState(f: ProjectFile): EditorState {
 let editor: EditorView;
 let vbaView: EditorView;
 
-/** "テストを生成" above the exported functions of src/ (spec §14.12.10). */
-const lenses = testLenses((name) => generateTestOf(active, name));
+/** "実行" / "デバッグ実行" and "テストを生成" above the functions (spec §14.10.10, §14.12.10). */
+const lenses = codeLenses();
 
 /** The buttons at the left of the line numbers of a test file that run its tests. */
 const testButtons = testGutter((filter) => void run("test", { path: active, filter }));
@@ -777,6 +778,50 @@ const asks: Asks & { completions: Ask } = {
     signature: (line, col) => JSON.parse(analysis().signatureHelp(active, line, col)) as SignatureInfo | null,
 };
 
+/** The lenses of the file in the editor: the run and debug run of its entry points, and "テストを生成". */
+function showLenses() {
+    if (!editor || !compiled) return;
+    const lenses: CodeLens[] = [];
+    for (const r of (compiled.runTargets || []).filter((x) => x.path === active)) {
+        lenses.push({
+            line: r.line,
+            buttons: [
+                { icon: "play", label: t("実行", "Run"), title: t(`${r.name} を実行します`, `Run ${r.name}`), run: () => runEntry(r.name, false) },
+                { icon: "debug-alt", label: t("デバッグ実行", "Debug"), title: t(`${r.name} をデバッグ実行します（ブラウザの開発者ツール）`, `Debug ${r.name} (with the browser's developer tools)`), run: () => runEntry(r.name, true) },
+            ],
+        });
+    }
+    for (const x of (compiled.testTargets || []).filter((x) => x.path === active)) {
+        lenses.push({
+            line: x.line,
+            buttons: [
+                {
+                    icon: "beaker",
+                    label: t("テストを生成", "Generate test"),
+                    title: t(`${x.name} のテストの雛形を test/ に追加して開きます`, `Adds a test template for ${x.name} to test/ and opens it`),
+                    run: () => generateTestOf(x.path, x.name),
+                },
+            ],
+        });
+    }
+    showCodeLenses(editor, lenses);
+}
+
+/** "実行" / "デバッグ実行" of a lens: selects the function as the entry point and runs it. */
+function runEntry(name: string, debug: boolean) {
+    if (running) {
+        toast(t("実行中です。終わるか「停止」してから実行してください", "A run is in progress. Wait for it to end, or stop it, first"));
+        return;
+    }
+    if (!compiled?.js || !compiled.entries?.includes(name)) {
+        toast(t("エラーがあるため実行できません。「問題」のエラーを直してください", "Cannot run because of errors. Fix the errors in Problems"));
+        return;
+    }
+    $<HTMLSelectElement>("entry").value = name;
+    if (debug) void debugRun();
+    else void run("run");
+}
+
 /**
  * Adds the skeleton of a test of the function `name` of the file `path` to its test file
  * (`test/<module>.test.ras`, created when there is none) and opens it at the test.
@@ -839,7 +884,7 @@ function applyDiagnostics() {
             return { from, to, severity: d.severity === "hint" ? "hint" : d.severity, message: `${d.message} [${d.code}]`, source: "ras" };
         });
     editor.dispatch(setDiagnostics(editor.state, list));
-    showTestLenses(editor, (compiled.testTargets || []).filter((t) => t.path === active));
+    showLenses();
     refreshTestGutter();
 }
 
