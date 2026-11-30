@@ -113,7 +113,7 @@ fn severity(s: Severity) -> &'static str {
 /// controls on them (as [`sheet_controls`] reads them; without it they are unknown).
 ///
 /// Returns JSON: `{ diagnostics: [{ path, line, col, endLine, endCol, severity, code, message }],
-/// vba: [{ name, fileName, text, file }], js: [{ path, text }] | null, entries, macros, tests, error }`,
+/// vba: [{ name, fileName, text, file }], js: [{ path, text }] | null, entries, runTargets, macros, tests, error }`,
 /// lines and columns from 0 (columns in UTF-16 code units). `js` is the debug build, laid out as
 /// `build/debug` (the paths are relative to it).
 #[wasm_bindgen]
@@ -301,6 +301,22 @@ fn compile_json(input: &str) -> Json {
             Some(json!({ "path": md.rel_path, "name": d.name, "line": line, "testPath": ras_compiler::testgen::test_path(md) }))
         })
         .collect();
+    // The functions the editor offers "実行" / "デバッグ実行" for: the entry points of the run
+    // (as the run / debug lenses of the language server, spec §14.10.10).
+    let fns = &prog.fns;
+    let run_targets: Vec<Json> = prog
+        .modules
+        .iter()
+        .filter(|md| !md.is_test() && !md.is_form() && !md.rel_path.starts_with("<stdlib>/"))
+        .flat_map(|md| md.fns.iter().map(move |&f| (md, &fns[f])))
+        .filter(|(_, d)| d.is_debug_entry())
+        .filter_map(|(md, d)| {
+            let decl = d.decl.as_ref().filter(|x| x.body.is_some())?;
+            let (line, _) = md.line_col_utf16(u32::from(decl.span.start()));
+            let entry = format!("{}.{}", md.vba_name, d.name);
+            Some(json!({ "path": md.rel_path, "name": entry, "line": line }))
+        })
+        .collect();
     // The tests of the test files, for the editor's buttons that run them (as `ras test --list`).
     let test_list: Vec<Json> = ras_compiler::testing::list(&prog)
         .iter()
@@ -309,6 +325,7 @@ fn compile_json(input: &str) -> Json {
     json!({
         "diagnostics": diagnostics,
         "testTargets": test_targets,
+        "runTargets": run_targets,
         "testList": test_list,
         "vba": vba,
         "js": js_files,

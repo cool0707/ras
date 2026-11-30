@@ -94,6 +94,18 @@ test("runs the tests of a test file", () => {
     assert.equal(r.exitCode, 0);
 });
 
+test("puts the run / debug lenses above the entry points", () => {
+    const { out } = build(hello);
+    const targets = out.runTargets as { path: string; name: string; line: number }[];
+    assert.ok(targets.length > 0);
+    // The entry points of the run, and nothing of the tests or the bundled library.
+    assert.deepEqual([...new Set(targets.map((t) => t.name))].sort(), [...out.entries].sort());
+    assert.ok(targets.every((t) => !t.path.startsWith("test/") && !t.path.startsWith("<stdlib>/")));
+    // On the line of the declaration.
+    const file = (build(hello).files as { path: string; text: string }[]).find((f) => f.path === targets[0].path)!;
+    assert.match(file.text.split("\n")[targets[0].line], new RegExp(`function ${targets[0].name.split(".").pop()}\\b|^@`));
+});
+
 test("generates the skeleton of a test, which compiles and runs", () => {
     const { files, toml, out } = build(hello);
     assert.deepEqual(
