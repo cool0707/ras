@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import { CloseAction, CodeLensRequest, ExecuteCommandRequest, LanguageClient, State } from "vscode-languageclient/node";
 import type { ErrorHandler, LanguageClientOptions, ServerOptions } from "vscode-languageclient/node";
 import { rasEnv, t } from "./l10n";
+import { isRasLanguage, RAS_LANGUAGES } from "./languages";
 import { adjustRunLenses, RUN_COMMAND } from "./runTarget";
 import { findServerExecutable } from "./serverPath";
 
@@ -71,7 +72,7 @@ export class RasServer implements vscode.Disposable {
 	refreshCodeLenses(): void {
 		const feature = this.client?.getFeature(CodeLensRequest.method);
 		for (const document of vscode.workspace.textDocuments) {
-			if (document.languageId === "ras") {
+			if (isRasLanguage(document.languageId)) {
 				feature?.getProvider(document)?.onDidChangeCodeLensEmitter.fire();
 			}
 		}
@@ -153,7 +154,7 @@ export class RasServer implements vscode.Disposable {
 		let started = false;
 		let defaultErrorHandler: ErrorHandler | undefined;
 		const clientOptions: LanguageClientOptions = {
-			documentSelector: [{ language: "ras" }],
+			documentSelector: RAS_LANGUAGES.map((language) => ({ language })),
 			synchronize: { fileEvents: this.watchers },
 			outputChannel: this.output,
 			middleware: {

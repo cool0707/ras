@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { registerCommands } from "./commands";
 import { registerDebugging } from "./debug";
+import { isRasLanguage } from "./languages";
 import { GeneratedVbaView } from "./generatedVba";
 import { registerModuleCommands } from "./newModule";
 import { registerProjectCommands } from "./newProject";
@@ -55,7 +56,7 @@ export function activate(context: vscode.ExtensionContext): void {
 		registerProjectCommands(context, (can) => statusBar.setCanCreateProject(can)),
 		trackProjectContext(startServer),
 		vscode.workspace.onDidOpenTextDocument((document) => {
-			if (document.languageId === "ras") startServer();
+			if (isRasLanguage(document.languageId)) startServer();
 		}),
 		vscode.workspace.onDidChangeConfiguration((event) => {
 			if (serverWanted && (event.affectsConfiguration("ras.path") || event.affectsConfiguration("ras.server.extraArgs"))) {
@@ -69,7 +70,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
 	// The extension also activates in folders without a project (for "New RAS project" in the
 	// Explorer): the server starts once there is a ras.toml or a .ras file is opened.
-	if (vscode.workspace.textDocuments.some((document) => document.languageId === "ras")) startServer();
+	if (vscode.workspace.textDocuments.some((document) => isRasLanguage(document.languageId))) startServer();
 }
 
 /** Whether the language server is to run: a project or a .ras file was seen. */

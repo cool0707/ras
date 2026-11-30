@@ -32,6 +32,7 @@
   "main": "./dist/extension.js",
   "activationEvents": [
     "onLanguage:ras",
+    "onLanguage:ras-test",
     "workspaceContains:ras.toml",
     "onDebugResolve:ras",
     "onDebugInitialConfigurations",
@@ -66,14 +67,48 @@
         ],
         "configuration": "./language-configuration.json",
         "icon": {
-          "light": "./images/ras-file.png",
-          "dark": "./images/ras-file.png"
+          "light": "./images/files/ras.svg",
+          "dark": "./images/files/ras.svg"
+        }
+      },
+      {
+        "id": "ras-test",
+        "aliases": [
+          "RAS Test"
+        ],
+        "filenamePatterns": [
+          "*.test.ras"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./images/files/ras-test-light.svg",
+          "dark": "./images/files/ras-test.svg"
         }
       }
     ],
     "grammars": [
       {
         "language": "ras",
+        "scopeName": "source.ras",
+        "path": "./syntaxes/ras.tmLanguage.json",
+        "unbalancedBracketScopes": [
+          "keyword.operator.relational",
+          "storage.type.function.arrow",
+          "keyword.operator.bitwise.shift",
+          "meta.brace.angle",
+          "punctuation.definition.tag",
+          "keyword.operator.assignment.compound.bitwise.ras"
+        ],
+        "tokenTypes": {
+          "punctuation.definition.template-expression": "other",
+          "entity.name.type.instance.jsdoc": "other",
+          "entity.name.function.tagged-template": "other",
+          "meta.import string.quoted": "other",
+          "variable.other.jsdoc": "other"
+        }
+      },
+      {
+        "language": "ras-test",
         "scopeName": "source.ras",
         "path": "./syntaxes/ras.tmLanguage.json",
         "unbalancedBracketScopes": [
@@ -107,12 +142,21 @@
       "[ras]": {
         "editor.semanticHighlighting.enabled": true
       },
+      "[ras-test]": {
+        "editor.semanticHighlighting.enabled": true
+      },
       "editor.semanticTokenColorCustomizations": {
         "rules": {
           "*.byref:ras": {
             "underline": true
           },
           "*.deprecated:ras": {
+            "strikethrough": true
+          },
+          "*.byref:ras-test": {
+            "underline": true
+          },
+          "*.deprecated:ras-test": {
             "strikethrough": true
           }
         }
@@ -387,7 +431,7 @@
       "commandPalette": [
         {
           "command": "ras.client.showGeneratedVba",
-          "when": "editorLangId == ras"
+          "when": "editorLangId =~ /^ras(-test)?$/"
         },
         {
           "command": "ras.userForm.openDesigner",
@@ -403,11 +447,11 @@
         },
         {
           "command": "ras.client.generateTest",
-          "when": "editorLangId == ras"
+          "when": "editorLangId =~ /^ras(-test)?$/"
         },
         {
           "command": "ras.sheet.show",
-          "when": "editorLangId == ras"
+          "when": "editorLangId =~ /^ras(-test)?$/"
         },
         {
           "command": "ras.sheet.add",
@@ -433,7 +477,7 @@
       "editor/title": [
         {
           "command": "ras.client.showGeneratedVba",
-          "when": "editorLangId == ras",
+          "when": "editorLangId =~ /^ras(-test)?$/",
           "group": "navigation"
         },
         {
@@ -443,12 +487,12 @@
         },
         {
           "command": "ras.run.start",
-          "when": "editorLangId == ras && !inDebugMode",
+          "when": "editorLangId =~ /^ras(-test)?$/ && !inDebugMode",
           "group": "navigation"
         },
         {
           "command": "ras.debug.start",
-          "when": "editorLangId == ras && !inDebugMode",
+          "when": "editorLangId =~ /^ras(-test)?$/ && !inDebugMode",
           "group": "navigation"
         },
         {
@@ -475,7 +519,7 @@
       "editor/context": [
         {
           "command": "ras.client.showGeneratedVba",
-          "when": "editorLangId == ras",
+          "when": "editorLangId =~ /^ras(-test)?$/",
           "group": "navigation@90"
         },
         {
@@ -485,7 +529,7 @@
         },
         {
           "command": "ras.client.generateTest",
-          "when": "editorLangId == ras",
+          "when": "editorLangId =~ /^ras(-test)?$/",
           "group": "navigation@92"
         },
         {
@@ -601,6 +645,9 @@
     "breakpoints": [
       {
         "language": "ras"
+      },
+      {
+        "language": "ras-test"
       }
     ],
     "debuggers": [
@@ -608,7 +655,8 @@
         "type": "ras",
         "label": "RAS",
         "languages": [
-          "ras"
+          "ras",
+          "ras-test"
         ],
         "configurationAttributes": {
           "launch": {

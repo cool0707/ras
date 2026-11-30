@@ -9,7 +9,7 @@
 !README.md
 !LICENSE
 !images/icon.png
-!images/ras-file.png
+!images/files/*.svg
 !images/icons/*.svg
 !THIRD_PARTY_NOTICES.md
 !language-configuration.json
