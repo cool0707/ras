@@ -1096,6 +1096,36 @@ export async function showWorkbook(file: string): Promise<void> {
 	}
 }
 
+/**
+ * After a run on the stand-in for Excel (run or debug run) ended: the workbook it saved under
+ * build/debug/workbooks/ (the project's first), with what the run changed marked. Nothing when
+ * the run changed no workbook, the panel is in run mode, or the setting `ras.debug.sheetView` is off.
+ */
+export async function showRunResult(root: string, since: number): Promise<void> {
+	if (setting("debug.sheetView") === "off" || shown?.run !== undefined) {
+		return;
+	}
+	const dir = path.join(root, "build", "debug", "workbooks");
+	let saved: { file: string; mtime: number }[];
+	try {
+		saved = fs
+			.readdirSync(dir, { withFileTypes: true })
+			.filter((e) => e.isFile() && !e.name.startsWith("~$"))
+			.map((e) => ({ file: path.join(dir, e.name), mtime: fs.statSync(path.join(dir, e.name)).mtimeMs }))
+			// (A little slack for file systems that keep times coarsely.)
+			.filter((f) => f.mtime >= since - 2000)
+			.sort((a, b) => b.mtime - a.mtime);
+	} catch {
+		return;
+	}
+	const project = projectWorkbook(root);
+	const name = project === undefined ? undefined : path.parse(project).name.toLowerCase();
+	const file = saved.find((f) => path.parse(f.file).name.toLowerCase() === name) ?? saved[0];
+	if (file !== undefined) {
+		await showWorkbook(file.file);
+	}
+}
+
 /** Shows the project's workbook at the worksheet the RAS file `uri` is the module of. */
 export async function showSheetOf(uri: vscode.Uri): Promise<void> {
 	const file = uri.fsPath;
