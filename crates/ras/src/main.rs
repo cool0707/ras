@@ -254,7 +254,9 @@ fn no_book_in_config() -> &'static str {
 
 fn find_root(explicit: Option<&Path>) -> Result<PathBuf, String> {
     if let Some(p) = explicit {
-        return Ok(p.to_path_buf());
+        // Absolute: the commands that run a program in the project's folder (`ras run`,
+        // `ras test`) give it paths of the project too, which a relative one would get wrong.
+        return std::path::absolute(p).map_err(|e| format!("{}: {e}", p.display()));
     }
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let mut dir: &Path = &cwd;
