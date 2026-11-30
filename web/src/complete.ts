@@ -1,9 +1,10 @@
 // Completion of RAS in the playground's editor: the compiler's (crates/ras-wasm `Analysis`), which
 // is what the language server offers in VS Code (spec §16.2) — the members of the type before a
 // `.`, the names in scope, the exports of modules not imported yet (accepting one adds the
-// `import`), and the names of the arguments of a call.
+// `import`), the names of the arguments of a call, the decorators after `@` and the events of
+// `@on("…")` / `x.on("…")`.
 
-import { type Completion, type CompletionContext, type CompletionResult, type CompletionSource, pickedCompletion } from "@codemirror/autocomplete";
+import { type Completion, type CompletionContext, type CompletionResult, type CompletionSource, pickedCompletion, startCompletion } from "@codemirror/autocomplete";
 import type { EditorView } from "@codemirror/view";
 import type { Text } from "@codemirror/state";
 
@@ -26,6 +27,8 @@ export interface Item {
     sort: number;
     /** Inserted instead of the label. */
     insert: string | null;
+    /** `insert` puts the cursor at its `$0`, where the list is opened again (`@on("|")`). */
+    snippet?: boolean;
     /** What the item replaces, when that is not the word at the cursor. */
     range?: Range;
     /** The edit that imports the name. */
@@ -109,7 +112,14 @@ function option(item: Item, doc: Text): Completion {
         const markdown = item.doc;
         c.info = () => renderDoc(markdown, document);
     }
-    if (item.range || item.import) {
+    if (item.snippet) {
+        const at = text.indexOf("$0");
+        const insert = text.replace("$0", "");
+        c.apply = (view: EditorView, picked: Completion, from: number, to: number) => {
+            view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + at }, userEvent: "input.complete", annotations: pickedCompletion.of(picked) });
+            startCompletion(view);
+        };
+    } else if (item.range || item.import) {
         // Positions of the text the items were computed for: the items are asked for again
         // when it changes (see `validFor`), except for the word at the cursor.
         const range = item.range && { from: offset(doc, item.range.line, item.range.col) };
@@ -143,7 +153,8 @@ export function rasCompletions(ask: Ask): CompletionSource {
         if (/^[0-9]/.test(word)) return null;
         // Typing `(` or `,` only offers the names of the arguments (spec §3.3).
         const namedOnly = !word && !context.explicit && (prev === "(" || prev === ",");
-        if (!word && !context.explicit && prev !== "." && !namedOnly) return null;
+        // `@` opens the decorators, a quote the events of `@on("…")` / `x.on("…")`.
+        if (!word && !context.explicit && !namedOnly && !(prev === "." || prev === "@" || prev === '"' || prev === "'")) return null;
         if (prev === "." && /(?:^|[^\p{L}\p{N}_$])[0-9]+\.$/u.test(before.slice(0, from))) return null;
         let items: Item[];
         try {

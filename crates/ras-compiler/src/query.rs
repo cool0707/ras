@@ -611,6 +611,9 @@ pub struct Completion {
     pub range: Option<Span>,
     /// Shows the signature once the item is accepted (a function of a formula).
     pub parameter_hints: bool,
+    /// `insert` is a snippet: `$0` is where the cursor goes, and the list is opened again there
+    /// (`@on("|")`).
+    pub snippet: bool,
 }
 
 fn item(
@@ -631,6 +634,7 @@ fn item(
         import: None,
         range: None,
         parameter_hints: false,
+        snippet: false,
     }
 }
 
@@ -1286,6 +1290,7 @@ fn named_arg_items(prog: &Program, m: ModuleId, p: usize) -> Option<(Vec<Complet
                     import: None,
                     range: None,
                     parameter_hints: false,
+                    snippet: false,
                 });
             }
             return Some((out, !names.is_empty()));
@@ -1321,6 +1326,7 @@ fn named_arg_items(prog: &Program, m: ModuleId, p: usize) -> Option<(Vec<Complet
             import: None,
             range: None,
             parameter_hints: false,
+            snippet: false,
         });
     }
     Some((out, !names.is_empty()))
@@ -1634,25 +1640,19 @@ pub fn completions(prog: &Program, m: ModuleId, offset: u32) -> Vec<Completion> 
     if let Some(list) = formula::completions(text, offset) {
         return list.into_iter().map(formula_item).collect();
     }
+    // In a string: only the event of `@on("…")` / `x.on("…")` (spec §12.2).
+    if let Some(start) = string_start(text, offset) {
+        return event_completions(prog, m, start, offset);
+    }
+    if in_comment(text, offset) {
+        return Vec::new();
+    }
     let p = ident_start(text, offset);
+    if text[..p].ends_with('@') {
+        return decorator_completions(prog, m, p - 1, offset);
+    }
     if text[..p].ends_with('.') {
-        let dot = (p - 1) as u32;
-        // The receiver is the largest expression that ends right at the dot.
-        let mut recv: Option<&Expr> = None;
-        walk_module(&md.ast, &mut |e| {
-            // The member access being written is not the receiver; its object is. `obj.`
-            // parses as one with an empty name (error recovery), or with the name that
-            // follows: the word being typed, or the first word of the next line.
-            let written = matches!(&e.kind, ExprKind::Member { name, .. }
-                if name.text.is_empty() || u32::from(name.span.start()) > dot);
-            if u32::from(e.span.end()) == dot
-                && !written
-                && recv.is_none_or(|r| e.span.len() >= r.span.len())
-            {
-                recv = Some(e);
-            }
-        });
-        return match recv {
+        return match receiver_at(md, p - 1) {
             Some(e) => members_of(prog, m, &md.info.ty(e.id)),
             None => Vec::new(),
         };
@@ -1737,6 +1737,477 @@ pub fn completions(prog: &Program, m: ModuleId, offset: u32) -> Vec<Completion> 
         out.push(item(k, kind::KEYWORD, "", None, 4));
     }
     out
+}
+
+/// The receiver of the member access whose `.` is at `dot`: the largest expression that ends
+/// right at the dot.
+fn receiver_at(md: &ModuleData, dot: usize) -> Option<&Expr> {
+    let dot = dot as u32;
+    let mut recv: Option<&Expr> = None;
+    walk_module(&md.ast, &mut |e| {
+        // The member access being written is not the receiver; its object is. `obj.`
+        // parses as one with an empty name (error recovery), or with the name that
+        // follows: the word being typed, or the first word of the next line.
+        let written = matches!(&e.kind, ExprKind::Member { name, .. }
+            if name.text.is_empty() || u32::from(name.span.start()) > dot);
+        if u32::from(e.span.end()) == dot
+            && !written
+            && recv.is_none_or(|r| e.span.len() >= r.span.len())
+        {
+            recv = Some(e);
+        }
+    });
+    recv
+}
+
+/// The start of the text of the string literal `offset` is in (after its opening quote), from
+/// the line `offset` is on. `None` outside one, in a template literal and in a `//` comment.
+fn string_start(text: &str, offset: usize) -> Option<usize> {
+    let line_start = text[..offset].rfind('\n').map_or(0, |n| n + 1);
+    let bytes = text.as_bytes();
+    let mut open: Option<(u8, usize)> = None;
+    let mut i = line_start;
+    while i < offset {
+        let b = bytes[i];
+        match open {
+            Some((q, _)) if b == b'\\' && q != b'`' => i += 1,
+            Some((q, _)) if b == q => open = None,
+            Some(_) => {}
+            None => match b {
+                b'"' | b'\'' | b'`' => open = Some((b, i + 1)),
+                b'/' if bytes.get(i + 1) == Some(&b'/') => return None,
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    match open {
+        Some((q, start)) if q != b'`' && !in_comment(text, start) => Some(start),
+        _ => None,
+    }
+}
+
+/// `offset` is in a comment.
+fn in_comment(text: &str, offset: usize) -> bool {
+    use ras_syntax::SyntaxKind;
+    ras_syntax::lex(text).iter().any(|t| {
+        let (s, e) = (t.start as usize, t.end as usize);
+        match t.kind {
+            SyntaxKind::LINE_COMMENT => s < offset && offset <= e,
+            SyntaxKind::BLOCK_COMMENT => s < offset && offset < e,
+            _ => false,
+        }
+    })
+}
+
+/// What a decorator being written is put on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DecoratorPlace {
+    Function,
+    /// A function of `declare module`.
+    Declare,
+    Class,
+    Loop,
+}
+
+/// The decorator names offered after `@` (spec §12, §10): name, description, arguments.
+fn decorator_list(
+    place: DecoratorPlace,
+) -> Vec<(&'static str, &'static str, Option<&'static str>)> {
+    use ras_i18n::tr;
+    match place {
+        DecoratorPlace::Function => vec![
+            ("on", tr!("イベントハンドラにする（`@on(\"Worksheet.Change\")`）", "Makes it an event handler (`@on(\"Worksheet.Change\")`)"), Some("(\"$0\")")),
+            ("macro", tr!("マクロ入口にする（Excel のマクロ一覧・ボタンから呼べる）", "Makes it a macro entry point (callable from Excel's macro list and buttons)"), None),
+            ("fast", tr!("関数全体に `fastMode()` を適用する（画面更新・自動計算・イベントを止める）", "Applies `fastMode()` to the whole function (stops screen updating, calculation and events)"), None),
+            ("init", tr!("VBA プロジェクトの状態ごとに 1 回だけ実行する初期化関数にする", "Makes it an initializer run once per state of the VBA project"), None),
+            ("udf", tr!("セルの数式から呼べるワークシート関数（UDF）にする", "Makes it a worksheet function (UDF) callable from cell formulas"), None),
+            ("ribbon", tr!("リボンのコールバックにする", "Makes it a ribbon callback"), None),
+            ("silent", tr!("エラーのダイアログを表示しない", "Does not show the error dialog"), None),
+            ("onError", tr!("最上位のエラー処理を関数に差し替える（`@onError(handler)`）", "Replaces the top-level error handling with a function (`@onError(handler)`)"), Some("($0)")),
+            ("reentrant", tr!("実行中でも別のマクロ入口から呼べるようにする（再入防止をしない）", "Allows it to run while another macro is running (no reentrancy guard)"), None),
+            ("nocancel", tr!("Esc キーでの中断を無効にする", "Disables interruption by the Esc key"), None),
+            ("doevents", tr!("ループに `DoEvents` を挿入する", "Inserts `DoEvents` in loops"), None),
+            ("nodoevents", tr!("ループに `DoEvents` を挿入しない", "Does not insert `DoEvents` in loops"), None),
+        ],
+        DecoratorPlace::Declare => vec![
+            ("alias", tr!("DLL の関数名（`@alias(\"GetWindowTextW\")`）", "The name of the function in the DLL (`@alias(\"GetWindowTextW\")`)"), Some("(\"$0\")")),
+            ("fallback", tr!("32 bit 環境で代わりに呼ぶ関数（`@fallback(fn)`）", "The function called instead in 32-bit Excel (`@fallback(fn)`)"), Some("($0)")),
+        ],
+        DecoratorPlace::Class => vec![(
+            "predeclared",
+            tr!("既定のインスタンスを持つクラスにする（`VB_PredeclaredId`）", "Gives the class a default instance (`VB_PredeclaredId`)"),
+            None,
+        )],
+        DecoratorPlace::Loop => vec![
+            ("bulk", tr!("セルとの一括転送に変換する（副作用の判定を無視する）", "Converts it to a bulk transfer with the cells (ignoring the side-effect analysis)"), None),
+            ("nobulk", tr!("一括転送に変換しない", "Does not convert it to a bulk transfer"), None),
+            ("doevents", tr!("`DoEvents` を挿入する", "Inserts `DoEvents`"), None),
+            ("nodoevents", tr!("`DoEvents` を挿入しない", "Does not insert `DoEvents`"), None),
+        ],
+    }
+}
+
+/// Skips the decorators `text` starts with (`@fast @on("…")`).
+fn skip_decorators(mut text: &str) -> &str {
+    loop {
+        text = text.trim_start();
+        let Some(rest) = text.strip_prefix('@') else {
+            return text;
+        };
+        let rest = rest.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '$');
+        text = rest;
+        if !rest.trim_start().starts_with('(') {
+            continue;
+        }
+        let rest = rest.trim_start();
+        let mut depth = 0usize;
+        let mut quote: Option<char> = None;
+        let mut end = rest.len();
+        let mut chars = rest.char_indices();
+        while let Some((i, c)) = chars.next() {
+            match quote {
+                Some(_) if c == '\\' => {
+                    chars.next();
+                }
+                Some(q) if c == q => quote = None,
+                Some(_) => {}
+                None => match c {
+                    '"' | '\'' => quote = Some(c),
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = i + 1;
+                            break;
+                        }
+                    }
+                    '\n' if depth == 0 => break,
+                    _ => {}
+                },
+            }
+        }
+        text = &rest[end..];
+    }
+}
+
+/// Decorator names after the `@` at `at` (`offset` is the end of the word being typed).
+fn decorator_completions(prog: &Program, m: ModuleId, at: usize, offset: usize) -> Vec<Completion> {
+    let md = &prog.modules[m];
+    let text: &str = &md.text;
+    // `@` starts a line (after other decorators): not an `@param` of a comment.
+    let line_start = text[..at].rfind('\n').map_or(0, |n| n + 1);
+    let before = text[line_start..at].trim();
+    if !before.is_empty() && !before.starts_with('@') {
+        return Vec::new();
+    }
+    let word_end = offset
+        + text[offset..]
+            .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+            .unwrap_or(text.len() - offset);
+    let at32 = at as u32;
+    let inside = |s: Span| u32::from(s.start()) <= at32 && at32 < u32::from(s.end());
+    let in_declare = md
+        .ast
+        .items
+        .iter()
+        .any(|it| matches!(it, Item::DeclareModule(d) if inside(d.span)));
+    let in_body = md.fns.iter().any(|&f| {
+        prog.fns[f]
+            .decl
+            .as_ref()
+            .and_then(|d| d.body.as_ref())
+            .is_some_and(|b| inside(b.span))
+    });
+    // What follows the decorators: the declaration or the loop they are put on.
+    let rest = skip_decorators(&text[word_end..]);
+    let mut place = None;
+    let mut words = rest
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .filter(|w| !w.is_empty());
+    let first_char = rest.chars().next();
+    if first_char.is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$') {
+        for w in words.by_ref().take(6) {
+            match w {
+                "export" | "async" | "public" | "private" | "protected" | "static" | "abstract"
+                | "declare" | "inline" | "override" | "readonly" => continue,
+                "class" => place = Some(DecoratorPlace::Class),
+                "for" | "while" | "do" => place = Some(DecoratorPlace::Loop),
+                "function" | "get" | "set" | "constructor" => {
+                    place = Some(DecoratorPlace::Function)
+                }
+                _ if in_body => place = Some(DecoratorPlace::Loop),
+                _ => place = Some(DecoratorPlace::Function),
+            }
+            break;
+        }
+    }
+    let place = if in_declare {
+        DecoratorPlace::Declare
+    } else {
+        place.unwrap_or(if in_body {
+            DecoratorPlace::Loop
+        } else {
+            DecoratorPlace::Function
+        })
+    };
+    // Not in a test file (E0704) nor in a form's code-behind (spec §14.11).
+    let excluded: &[&str] = if prog.is_test_file(m) {
+        &["macro", "init", "udf", "on", "ribbon"]
+    } else if md.is_form() {
+        &["macro", "init", "udf", "ribbon"]
+    } else {
+        &[]
+    };
+    decorator_list(place)
+        .into_iter()
+        .filter(|(n, ..)| !excluded.contains(n))
+        .map(|(name, doc, args)| {
+            let mut it = item(name, kind::KEYWORD, doc, None, 0);
+            if let Some(args) = args {
+                it.insert = Some(format!("{name}{args}"));
+                it.snippet = true;
+            }
+            it
+        })
+        .collect()
+}
+
+/// `(Target: Range, Cancel: Boolean)` of an event's parameters.
+fn event_params_text<'a>(params: impl IntoIterator<Item = (&'a str, &'a str, bool)>) -> String {
+    let list: Vec<String> = params
+        .into_iter()
+        .map(|(n, t, byref)| {
+            let t = t.strip_prefix("MSForms.").unwrap_or(t);
+            if byref {
+                format!("byref {n}: {t}")
+            } else {
+                format!("{n}: {t}")
+            }
+        })
+        .collect();
+    format!("({})", list.join(", "))
+}
+
+/// The events of an object of `class` (`x.on("…")` and `@on("<variable>.…")`): name and
+/// parameters text. `None` when it has none that RAS knows.
+fn class_events(prog: &Program, class: ClassId) -> Option<Vec<(String, String)>> {
+    use crate::lower::{listen_target, ListenTarget};
+    let def = &prog.classes[class];
+    // A class of the project that declares events (`event Changed();`).
+    if def.kind == ClassKind::Class {
+        let own: Vec<(String, String)> = def
+            .methods
+            .iter()
+            .filter(|&&f| prog.fns[f].attrs.event)
+            .map(|&f| {
+                let sig = signature(prog, f);
+                let params = sig
+                    .find('(')
+                    .and_then(|a| sig.rfind(')').map(|b| sig[a..=b].to_string()))
+                    .unwrap_or_default();
+                (prog.fns[f].name.clone(), params)
+            })
+            .collect();
+        return (!own.is_empty()).then_some(own);
+    }
+    // `MSForms.Control`: any control, the events that controls have.
+    if def.namespace.as_deref() == Some("MSForms") && def.name == "Control" {
+        let mut names: Vec<(String, String)> = Vec::new();
+        for s in prog.namespaces.get("MSForms")?.values() {
+            let Sym::Class(c) = s else { continue };
+            if let Some(ListenTarget::Events(_, events)) = listen_target(prog, *c) {
+                for (n, _) in events {
+                    if !names.iter().any(|x| x.0.eq_ignore_ascii_case(&n)) {
+                        names.push((n, String::new()));
+                    }
+                }
+            }
+        }
+        names.sort();
+        return Some(names);
+    }
+    match listen_target(prog, class)? {
+        ListenTarget::Events(_, events) => Some(
+            events
+                .iter()
+                .map(|(n, ps)| {
+                    (
+                        n.clone(),
+                        event_params_text(ps.iter().map(|p| (p.0.as_str(), p.1.as_str(), p.2))),
+                    )
+                })
+                .collect(),
+        ),
+        ListenTarget::OnAction => Some(vec![("Click".to_string(), String::new())]),
+    }
+}
+
+/// The class whose events `x.on(…)` on a value of type `t` attaches a handler to: the members'
+/// for an array or a collection of objects (spec §12.2.3).
+fn on_receiver_class(prog: &Program, t: &Type) -> Option<ClassId> {
+    use crate::lower::listen_target;
+    match t {
+        Type::Array(_) if t.dims() == 1 => match t.elem() {
+            Some(Type::Class(c, _)) => Some(*c),
+            _ => None,
+        },
+        Type::Class(c, _) => match prog.collection_elem(t) {
+            Some(Type::Class(e, _))
+                if listen_target(prog, *c).is_none()
+                    && ((prog.classes[e].namespace.as_deref() == Some("MSForms")
+                        && prog.classes[e].name == "Control")
+                        || listen_target(prog, e).is_some()) =>
+            {
+                Some(e)
+            }
+            _ => Some(*c),
+        },
+        _ => None,
+    }
+}
+
+/// The class of the object a variable or field of type `t` holds, when its events can be
+/// received (`WithEvents`).
+fn event_var_class(t: &Type) -> Option<ClassId> {
+    match t {
+        Type::Class(c, args) if args.is_empty() => Some(*c),
+        Type::Union(ts) => ts.iter().find_map(|t| match t {
+            Type::Class(c, args) if args.is_empty() => Some(*c),
+            _ => None,
+        }),
+        _ => None,
+    }
+}
+
+/// The `target.Event` names `@on("…")` takes in the module `m` at `offset` (spec §12.2):
+/// (target, event, parameters text).
+fn on_targets(prog: &Program, m: ModuleId, offset: usize) -> Vec<(String, String, String)> {
+    let md = &prog.modules[m];
+    let mut out: Vec<(String, String, String)> = Vec::new();
+    let add_class = |out: &mut Vec<(String, String, String)>, target: &str, class: ClassId| {
+        for (e, p) in class_events(prog, class).unwrap_or_default() {
+            out.push((target.to_string(), e, p));
+        }
+    };
+    // In a class: the fields that hold objects with events (spec §12.2.2).
+    let at = offset as u32;
+    for &c in &md.classes {
+        let def = &prog.classes[c];
+        let in_class = md.ast.items.iter().any(|it| match it {
+            Item::Class(cd) => {
+                cd.name.text == def.name
+                    && u32::from(cd.span.start()) <= at
+                    && at < u32::from(cd.span.end())
+            }
+            _ => false,
+        });
+        if !in_class {
+            continue;
+        }
+        for f in def.fields.iter().filter(|f| !f.is_static) {
+            if let Some(ec) = event_var_class(&f.ty) {
+                add_class(&mut out, &f.name, ec);
+            }
+        }
+        return out;
+    }
+    let Some(form) = &md.form else {
+        return out;
+    };
+    let ctrl_params = |ps: &[crate::userform::EventParam]| {
+        event_params_text(
+            ps.iter()
+                .map(|p| (p.name.as_str(), p.vba_type.as_str(), p.byref)),
+        )
+    };
+    match form.kind {
+        ObjectKind::Workbook => {
+            for (e, ps) in crate::lower::document_events(true) {
+                out.push(("Workbook".into(), e.into(), event_params_text(ps)));
+            }
+        }
+        ObjectKind::Sheet => {
+            for (e, ps) in crate::lower::document_events(false) {
+                out.push(("Worksheet".into(), e.into(), event_params_text(ps)));
+            }
+            for c in form.decl.iter().flat_map(|d| &d.controls) {
+                for e in crate::lower::sheet_control_events(&c.control_type) {
+                    let params = crate::lower::sheet_control_event(&c.control_type, &e)
+                        .map(|(_, ps)| {
+                            event_params_text(ps.iter().map(|p| (p.0.as_str(), p.1.as_str(), p.2)))
+                        })
+                        .unwrap_or_default();
+                    out.push((c.name.clone(), e, params));
+                }
+            }
+        }
+        ObjectKind::Form => {
+            for e in crate::userform::events_of("UserForm") {
+                out.push(("UserForm".into(), e.name.clone(), ctrl_params(&e.params)));
+            }
+            for c in form.decl.iter().flat_map(|d| &d.controls) {
+                let host = crate::collect::composite(&c.control_type)
+                    .and_then(|k| k.events)
+                    .map_or(c.control_type.as_str(), |x| x.1);
+                for e in crate::userform::events_of(host) {
+                    out.push((c.name.clone(), e.name.clone(), ctrl_params(&e.params)));
+                }
+            }
+        }
+    }
+    // The module's variables that hold objects with events (spec §12.2.2).
+    for &v in &md.vars {
+        let d = &prog.vars[v];
+        if d.declared || d.module != m {
+            continue;
+        }
+        if let Some(ec) = event_var_class(&d.ty) {
+            add_class(&mut out, &d.name, ec);
+        }
+    }
+    out
+}
+
+/// The event names offered in the string that starts at `start` (`offset`: the cursor): the
+/// `"Target.Event"` of `@on("…")`, the `"Event"` of `x.on("…")` / `x.addEventListener("…")`.
+fn event_completions(prog: &Program, m: ModuleId, start: usize, offset: usize) -> Vec<Completion> {
+    let md = &prog.modules[m];
+    let text: &str = &md.text;
+    let call = text[..start - 1].trim_end();
+    let Some(call) = call.strip_suffix('(') else {
+        return Vec::new();
+    };
+    let call = call.trim_end();
+    let name_start = ident_start(call, call.len());
+    let name = &call[name_start..];
+    let before = &call[..name_start];
+    let range = Some(Span::new((start as u32).into(), (offset as u32).into()));
+    let mk = |label: String, detail: String| {
+        let mut it = item(&label, kind::ENUM_MEMBER, detail, None, 0);
+        it.range = range;
+        it
+    };
+    if name == "on" && before.ends_with('@') {
+        return on_targets(prog, m, start)
+            .into_iter()
+            .map(|(t, e, p)| mk(format!("{t}.{e}"), p))
+            .collect();
+    }
+    if !intrinsics::EVENT_MEMBERS.contains(&name) || !before.ends_with('.') {
+        return Vec::new();
+    }
+    let Some(recv) = receiver_at(md, before.len() - 1) else {
+        return Vec::new();
+    };
+    let Some(class) = on_receiver_class(prog, &md.info.ty(recv.id)) else {
+        return Vec::new();
+    };
+    class_events(prog, class)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(e, p)| mk(e, p))
+        .collect()
 }
 
 /// A worksheet function offered in a formula: `NAME(` replacing the word written so far.

@@ -263,10 +263,26 @@ pub(crate) fn document_event(target_is_workbook: bool, event: &str) -> Option<&'
         .filter(|e| event_params(target_is_workbook, e).is_some())
 }
 
+/// The events of the workbook or of a sheet that `@on` handles, with their parameters (name,
+/// VBA type, by reference).
+pub(crate) fn document_events(
+    target_is_workbook: bool,
+) -> Vec<(&'static str, Vec<(&'static str, &'static str, bool)>)> {
+    let names = if target_is_workbook {
+        WORKBOOK_EVENTS
+    } else {
+        SHEET_EVENTS
+    };
+    names
+        .iter()
+        .filter_map(|n| Some((*n, event_params(target_is_workbook, n)?)))
+        .collect()
+}
+
 /// The events of a control on a sheet (spec §12.2.1): those of the control on a form, without
 /// what a form raises (`Enter`, `Exit`, `BeforeUpdate`, `AfterUpdate`) and with what a sheet
 /// raises (`GotFocus`, `LostFocus`).
-fn sheet_control_events(control_type: &str) -> Vec<String> {
+pub(crate) fn sheet_control_events(control_type: &str) -> Vec<String> {
     let mut names: Vec<String> = crate::userform::events_of(control_type)
         .iter()
         .map(|e| e.name.clone())

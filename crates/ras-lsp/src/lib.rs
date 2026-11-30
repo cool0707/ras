@@ -492,6 +492,11 @@ impl Server {
                         if c.parameter_hints {
                             v["command"] = json!({ "title": "", "command": "editor.action.triggerParameterHints" });
                         }
+                        // `@on("$0")`: the cursor in the quotes, and the list of the events.
+                        if c.snippet {
+                            v["insertTextFormat"] = json!(2);
+                            v["command"] = json!({ "title": "", "command": "editor.action.triggerSuggest" });
+                        }
                         if let Some((span, text)) = c.import {
                             v["additionalTextEdits"] = json!([{ "range": Self::range(prog, m, span), "newText": text }]);
                         }
@@ -932,7 +937,7 @@ pub fn run(conn: &Connection) -> Res<()> {
             "capabilities": {
                 "textDocumentSync": 1,
                 "hoverProvider": true,
-                "completionProvider": { "triggerCharacters": [".", "(", ","] },
+                "completionProvider": { "triggerCharacters": [".", "(", ",", "@", "\"", "'"] },
                 "definitionProvider": true,
                 "typeDefinitionProvider": true,
                 "referencesProvider": true,
