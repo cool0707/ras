@@ -36,7 +36,7 @@ export function registerCommands(server: RasServer, vbaView: GeneratedVbaView): 
 
 	return vscode.Disposable.from(
 		command("ras.client.showGeneratedVba", t("生成 VBA を表示", "Show Generated VBA"), (resource) => showGeneratedVba(server, vbaView, resource)),
-		command("ras.client.syncNow", t("今すぐ同期", "Sync Now"), () => syncNow(server)),
+		command("ras.client.syncNow", t("ブックと同期", "Sync with Workbook"), () => syncNow(server)),
 		command("ras.client.openInExcel", t("Excel で開く", "Open in Excel"), async () => {
 			const result = await withProgress(t("RAS: Excel で開いています…", "RAS: Opening in Excel…"), () => server.execute(SERVER_COMMANDS.openInExcel));
 			showResult(result, t("Excel で開きました。", "Opened in Excel."), t("Excel で開けませんでした。", "Could not open in Excel."));

@@ -212,7 +212,7 @@ pub struct SyncCfg {
     pub compile_check: bool,
     pub shared_memory_mb: u32,
     pub pull_unmanaged: bool,
-    /// Live sync creates `objects/<CodeName>.ras` for each sheet (and `ThisWorkbook`) that has
+    /// Sync and `ras pack` create `objects/<CodeName>.ras` for each sheet (and `ThisWorkbook`) that has
     /// no file yet (spec §14.7.2).
     pub sheet_files: bool,
 }

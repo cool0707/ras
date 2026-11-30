@@ -55,4 +55,4 @@ ras sheet remove Sheet3                          # コードや参照がある�
 
 ブックが閉じていればブックのファイルを書き換え、Excel で開いていれば Excel を操作します（Windows のみ）。
 
-同期（`ras sync`、`ras watch`、VS Code）では、ブックの各シートと `ThisWorkbook` について、ファイル `objects/Sheet1.ras` / `objects/ThisWorkbook.ras` が無ければ作成します（仕様 §14.7.2。`ras.toml` の `[sync]` `sheet-files = false` で止められます）。作成されるファイルは書き方の例のコメントだけで、コードを書くまではブックのモジュールを変えません。
+同期（`ras sync`、`ras watch`、VS Code）と `ras pack`（VS Code でプロジェクトを作成したときを含みます）では、ブックの各シートと `ThisWorkbook` について、ファイル `objects/Sheet1.ras` / `objects/ThisWorkbook.ras` が無ければ作成します（仕様 §14.7.2。`ras.toml` の `[sync]` `sheet-files = false` で止められます）。作成されるファイルは書き方の例のコメントだけで、コードを書くまではブックのモジュールを変えません。

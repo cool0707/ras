@@ -8,7 +8,7 @@ description: ras pack（Excel を起動せずに書き込む）・ras sync（開
 | コマンド | 内容 |
 |---|---|
 | `ras pack` | Excel を起動せず、ブックの VBA プロジェクトへ直接書き込む。ブックが Excel で開かれていると書き込まない |
-| `ras sync` | Excel で開いているブックへ反映する（Windows のみ）。VS Code では保存のたびに自動で、「RAS: 今すぐ同期」でも |
+| `ras sync` | Excel で開いているブックへ反映する（Windows のみ）。VS Code では保存のたびに自動で、「RAS: ブックと同期」でも |
 | `ras watch` | 変更を監視して再ビルドする（ブックが閉じていれば pack も行う） |
 | `ras unpack` | ブック内の手書き VBA を `vba/` に取り出す |
 | `ras build` | `build/` に `.bas` / `.cls` / `.rasmap` を出力する（手で VBE にインポートするとき） |

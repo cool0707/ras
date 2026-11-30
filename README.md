@@ -114,7 +114,7 @@ ras run Main.hello                        # Excel なしで実行し、出力・
 ras pack                                  # Excel を起動せずに、Book.xlsm へ VBA を書き込む
 ```
 
-Book.xlsm を Excel で開き、［開発］→［マクロ］から実行します。VS Code では、空のフォルダーを開いてエクスプローラーの［新しい RAS プロジェクトを作成］から同じことができます。続きは [はじめての RAS（コマンドライン）](https://cool0707.github.io/ras/guide/first-steps-cli.html)・[はじめての RAS（VS Code）](https://cool0707.github.io/ras/guide/first-steps-vscode.html) と、サンプルプロジェクト [examples/sales-report](examples/sales-report) を参照してください。
+Book.xlsm を Excel で開き、［開発］→［マクロ］から実行します。VS Code では、空のフォルダーを開いてエクスプローラーの［RAS プロジェクトを作成］から同じことができます。続きは [はじめての RAS（コマンドライン）](https://cool0707.github.io/ras/guide/first-steps-cli.html)・[はじめての RAS（VS Code）](https://cool0707.github.io/ras/guide/first-steps-vscode.html) と、サンプルプロジェクト [examples/sales-report](examples/sales-report) を参照してください。
 
 ## ドキュメント
 
