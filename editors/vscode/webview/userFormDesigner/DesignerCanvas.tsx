@@ -53,6 +53,7 @@ import type { Bounds, Geometry, Point, ResizeHandle, DropTarget } from "../../sr
 import { describeGuides, snapToGuides } from "../../src/userForm/guides";
 import type { Guide } from "../../src/userForm/guides";
 import { appearanceStyle, borderClass, colorStyle } from "./propertyEditors/appearance";
+import { TOOLBOX_DRAG_TYPE } from "./Toolbox";
 const px = (points: number) => `${pointsToPixels(points)}px`;
 
 /** The rectangle around controls (siblings: in their container's coordinates). */
@@ -1058,6 +1059,73 @@ export function DesignerCanvas({
       },
     );
   };
+  /**
+   * Where a new control goes for a pointer at a client position: the container under it (the
+   * form when controls cannot be put in containers) and the point in that container.
+   * Undefined when the pointer is not over the form.
+   */
+  const placementTarget = (clientX: number, clientY: number) => {
+    const form = canvas.current?.querySelector<HTMLElement>(".form");
+    if (!form) return undefined;
+    const rect = form.getBoundingClientRect();
+    const point = {
+      left: pixelsToPoints(clientX - rect.left, zoom),
+      top: pixelsToPoints(clientY - rect.top, zoom),
+    };
+    const target: DropTarget | undefined = parentEditable
+      ? dropTarget(document, point, new Set(), pageEditable)
+      : point.left >= 0 &&
+          point.top >= 0 &&
+          point.left <= document.width &&
+          point.top <= document.height
+        ? { parentId: "", origin: { left: 0, top: 0 }, bounds: document }
+        : undefined;
+    const valid =
+      !!target &&
+      (!placementSize ||
+        (placementSize.width <= target.bounds.width &&
+          placementSize.height <= target.bounds.height));
+    return { target, point, valid };
+  };
+  /** A control dragged from the Toolbox, while the canvas accepts it. */
+  const toolboxDrag = (event: JSX.TargetedDragEvent<HTMLDivElement>) =>
+    placing && !busy && !!event.dataTransfer?.types.includes(TOOLBOX_DRAG_TYPE);
+  const dragOver = (event: JSX.TargetedDragEvent<HTMLDivElement>) => {
+    if (!toolboxDrag(event)) return;
+    const found = placementTarget(event.clientX, event.clientY);
+    if (found?.target) setDestination({ target: found.target, valid: found.valid });
+    else setDestination(undefined);
+    setNotice(found?.target && !found.valid ? invalidDrop : undefined);
+    if (!found?.valid) {
+      event.dataTransfer!.dropEffect = "none";
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer!.dropEffect = "copy";
+  };
+  const dragLeave = (event: JSX.TargetedDragEvent<HTMLDivElement>) => {
+    const next = event.relatedTarget as Node | null;
+    if (next && event.currentTarget.contains(next)) return;
+    setDestination(undefined);
+    setNotice(undefined);
+  };
+  const drop = (event: JSX.TargetedDragEvent<HTMLDivElement>) => {
+    if (!toolboxDrag(event)) return;
+    event.preventDefault();
+    setDestination(undefined);
+    setNotice(undefined);
+    const found = placementTarget(event.clientX, event.clientY);
+    if (!found?.target || !found.valid) {
+      setNotice(invalidDrop);
+      return;
+    }
+    canvas.current?.focus({ preventScroll: true });
+    onPlace?.(
+      found.point.left - found.target.origin.left,
+      found.point.top - found.target.origin.top,
+      found.target.parentId || undefined,
+    );
+  };
   const pointerDown = (event: JSX.TargetedPointerEvent<HTMLDivElement>) => {
     if (
       event.button !== 0 ||
@@ -1579,6 +1647,9 @@ export function DesignerCanvas({
         tabIndex={0}
         aria-label={document.name}
         onPointerDown={pointerDown}
+        onDragOver={dragOver}
+        onDragLeave={dragLeave}
+        onDrop={drop}
         onDblClick={openEventOnDoubleClick}
         onContextMenu={contextMenu}
         onPointerMove={(event) => {
@@ -1590,25 +1661,10 @@ export function DesignerCanvas({
             return;
           }
           if (placing && parentEditable && !busy) {
-            const form = canvas.current?.querySelector<HTMLElement>(".form");
-            if (form) {
-              const rect = form.getBoundingClientRect();
-              const target = dropTarget(
-                document,
-                {
-                  left: pixelsToPoints(event.clientX - rect.left, zoom),
-                  top: pixelsToPoints(event.clientY - rect.top, zoom),
-                },
-                new Set(),
-                pageEditable,
-              );
-              const valid =
-                !!target &&
-                (!placementSize ||
-                  (placementSize.width <= target.bounds.width &&
-                    placementSize.height <= target.bounds.height));
-              setDestination({ target, valid });
-              setNotice(valid ? undefined : invalidDrop);
+            const found = placementTarget(event.clientX, event.clientY);
+            if (found) {
+              setDestination({ target: found.target, valid: found.valid });
+              setNotice(found.valid ? undefined : invalidDrop);
             }
           }
           const activeMarquee = marquee.current;

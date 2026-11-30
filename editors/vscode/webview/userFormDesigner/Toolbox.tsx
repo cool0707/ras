@@ -5,6 +5,9 @@ import { controlMetadata } from "../../src/userForm/toolbox";
 import type { ToolboxType } from "../../src/userForm/toolbox";
 import type { DesignerStrings } from "../../src/userForm/protocol";
 
+/** The drag data type of a control dragged from the Toolbox onto the canvas. */
+export const TOOLBOX_DRAG_TYPE = "application/x-ras-userform-control";
+
 export function Toolbox({
   selected,
   disabled,
@@ -13,6 +16,8 @@ export function Toolbox({
   tabEditable = false,
   strings,
   onSelect,
+  onDragStart,
+  onDragEnd,
 }: {
   selected?: ToolboxType;
   disabled: boolean;
@@ -21,6 +26,10 @@ export function Toolbox({
   tabEditable?: boolean;
   strings: DesignerStrings;
   onSelect: (type?: ToolboxType) => void;
+  /** A control is dragged from the Toolbox (it is placed where it is dropped). */
+  onDragStart?: (type: ToolboxType) => void;
+  /** The drag ended; `dropped` is false when it was cancelled or dropped elsewhere. */
+  onDragEnd?: (dropped: boolean) => void;
 }) {
   return (
     <aside
@@ -52,24 +61,40 @@ export function Toolbox({
                 ["Frame", "MultiPage", "TabStrip"].includes(control.type) ===
                 (group === "containers"),
             )
-            .map((control) => (
-              <button
-                type="button"
-                key={control.type}
-                data-toolbox-type={control.type}
-                title={control.type}
-                aria-pressed={selected === control.type}
-                disabled={
-                  disabled ||
-                  (control.type === "MultiPage" && !pageEditable) ||
-                  (control.type === "TabStrip" && !tabEditable)
-                }
-                onClick={() => onSelect(control.type)}
-              >
-                <ControlIcon name={control.type} />
-                <span class="toolbox-label">{control.type}</span>
-              </button>
-            ))}
+            .map((control) => {
+              const unavailable =
+                disabled ||
+                (control.type === "MultiPage" && !pageEditable) ||
+                (control.type === "TabStrip" && !tabEditable);
+              return (
+                <button
+                  type="button"
+                  key={control.type}
+                  data-toolbox-type={control.type}
+                  title={control.type}
+                  aria-pressed={selected === control.type}
+                  disabled={unavailable}
+                  draggable={!unavailable}
+                  onClick={() => onSelect(control.type)}
+                  onDragStart={(event) => {
+                    if (unavailable || !event.dataTransfer) {
+                      event.preventDefault();
+                      return;
+                    }
+                    event.dataTransfer.setData(TOOLBOX_DRAG_TYPE, control.type);
+                    event.dataTransfer.setData("text/plain", control.type);
+                    event.dataTransfer.effectAllowed = "copy";
+                    onDragStart?.(control.type);
+                  }}
+                  onDragEnd={(event) =>
+                    onDragEnd?.(event.dataTransfer?.dropEffect !== "none")
+                  }
+                >
+                  <ControlIcon name={control.type} />
+                  <span class="toolbox-label">{control.type}</span>
+                </button>
+              );
+            })}
         </section>
       ))}
       {disabled && <p class="notice">{strings.structuralReadOnly}</p>}

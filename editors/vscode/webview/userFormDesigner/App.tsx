@@ -90,6 +90,8 @@ export function App() {
   const [productivityEditable, setProductivityEditable] = useState(false);
   const [activePages, setActivePages] = useState<ActivePages>({});
   const [tool, setTool] = useState<ToolboxType>();
+  // The tool chosen before a control was dragged from the Toolbox, restored if the drag is cancelled.
+  const toolBeforeDrag = useRef<{ tool?: ToolboxType }>();
   const [propertyGrid, setPropertyGrid] = useState<PropertyGridData>();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const selectedId = selectedIds.at(-1);
@@ -904,6 +906,20 @@ export function App() {
                   window.document
                     .querySelector<HTMLElement>(".designer-viewport")
                     ?.focus({ preventScroll: true });
+                }}
+                onDragStart={(next) => {
+                  toolBeforeDrag.current = { tool };
+                  setTool(next);
+                }}
+                onDragEnd={(dropped) => {
+                  const before = toolBeforeDrag.current;
+                  toolBeforeDrag.current = undefined;
+                  if (!before) return;
+                  if (dropped)
+                    window.document
+                      .querySelector<HTMLElement>(".designer-viewport")
+                      ?.focus({ preventScroll: true });
+                  else setTool(before.tool);
                 }}
               />
             </div>
