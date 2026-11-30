@@ -3310,8 +3310,9 @@ impl<'a> Emitter<'a> {
         let lower = lower.strip_prefix("vba.").unwrap_or(&lower).to_string();
         match lower.as_str() {
             "long" => "int".into(),
-            // VBA's 16-bit Integer overflows at 32767; `int` keeps the code working (event
-            // parameters keep `short`, their declaration must match).
+            // VBA's 16-bit Integer overflows at 32767; `int` keeps the code working (the
+            // parameters of event procedures and of their handlers keep `short`, their
+            // declaration must match).
             "integer" if self.exact_integer => "short".into(),
             "integer" => "int".into(),
             "byte" => "byte".into(),
@@ -4598,10 +4599,13 @@ impl<'a> Emitter<'a> {
                 .insert(v.name.to_lowercase(), VarInfo { name, ty });
         }
         let assigned = assigned_names(&p.body);
+        // The handler of an event procedure RAS generated takes the event's arguments as well.
+        let exact = (event.is_some() && !matches!(self.target, Target::Standard))
+            || self.handlers.contains_key(&p.name.to_lowercase());
         let mut params = Vec::new();
         for prm in &p.params {
             let name = Self::user_ident(&prm.name);
-            self.exact_integer = event.is_some() && !matches!(self.target, Target::Standard);
+            self.exact_integer = exact;
             let ty = self.ras_type(prm.ty.as_ref(), prm.suffix, prm.array || prm.paramarray);
             let ty = self.dimensioned(ty, &prm.name);
             self.exact_integer = false;

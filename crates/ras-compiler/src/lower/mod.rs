@@ -529,6 +529,52 @@ pub(crate) fn listen_target(prog: &Program, class: ClassId) -> Option<ListenTarg
     None
 }
 
+/// The parameters of the `@on` handler `d` that cannot take the arguments of the event
+/// procedure `proc_name` (parameters: name, VBA type, by reference), with the message. The
+/// event procedure passes its own parameters on: a `byref` one must be of the argument's type
+/// (VBA's "ByRef argument type mismatch"; `any` and `Object` take any object), another must be
+/// one the argument can be given to, as with `on` (spec §12.2.1).
+fn handler_param_errors(
+    prog: &Program,
+    d: &FnDef,
+    proc_name: &str,
+    params: &[(String, String, bool)],
+) -> Vec<(Span, String)> {
+    let mut errors = Vec::new();
+    for (p, (name, vba, byref)) in d.params.iter().zip(params) {
+        let event = crate::check::event_param_type(prog, vba);
+        // A type RAS does not know (a class of another library): as the handler declares it.
+        if event.is_any() || p.ty.is_error() {
+            continue;
+        }
+        let shown = prog.show(&event);
+        let have = prog.show(&p.ty);
+        let fname = &d.name;
+        let pname = &p.name;
+        if p.mode == PassMode::ByRef {
+            let same = match (&event, &p.ty) {
+                (Type::Class(a, _), Type::Class(b, _)) => a == b,
+                (e, Type::Object) => e.is_object(),
+                (e, h) => e == h || h.is_any(),
+            };
+            if !same {
+                errors.push((p.span, ras_i18n::trf!("イベント `{proc_name}` の引数 `{name}` は `{shown}` です。`byref` で受け取るハンドラ `{fname}` の引数 `{pname}` も `{shown}` にしてください（今は `{have}`）", "Argument `{name}` of the event `{proc_name}` is `{shown}`; the argument `{pname}` of the handler `{fname}`, received `byref`, must be `{shown}` too (it is `{have}`)")));
+            }
+        } else if !crate::check::assignable_in(prog, &event, &p.ty, false, &|_| Constraint::None) {
+            let hint = if *byref {
+                ras_i18n::trf!(
+                    "。書き換えて返すには `byref {pname}: {shown}` と宣言します",
+                    ". To change it, declare `byref {pname}: {shown}`"
+                )
+            } else {
+                String::new()
+            };
+            errors.push((p.span, ras_i18n::trf!("イベント `{proc_name}` の引数 `{name}`（`{shown}`）を、ハンドラ `{fname}` の引数 `{pname}`（`{have}`）に渡せません{hint}", "Argument `{name}` of the event `{proc_name}` (`{shown}`) cannot be passed to the argument `{pname}` of the handler `{fname}` (`{have}`){hint}")));
+        }
+    }
+    errors
+}
+
 /// An event of the workbook or of a sheet with its parameters (name, VBA type, by reference).
 fn document_event_sig(
     target_is_workbook: bool,
@@ -2765,6 +2811,14 @@ impl<'p> Lowerer<'p> {
                         self.diag(Severity::Error, m, ev.span, "E0612", ras_i18n::trf!("イベント `{object}_{event}` の引数は {} 個ですが、ハンドラ `{}` は {} 個受け取ります","event `{object}_{event}` has {} arguments, but handler `{}` takes {}", params.len(), d.name, d.params.len()));
                         continue;
                     }
+                    let errors =
+                        handler_param_errors(prog, d, &format!("{object}_{event}"), &params);
+                    if !errors.is_empty() {
+                        for (span, message) in errors {
+                            self.diag(Severity::Error, d.module, span, "E0301", message);
+                        }
+                        continue;
+                    }
                     match table
                         .iter_mut()
                         .find(|t| t.module == m && t.object == object && t.event == event)
@@ -3256,6 +3310,13 @@ impl<'p> Lowerer<'p> {
                     self.diag(Severity::Error, d.module, ev.span, "E0612", ras_i18n::trf!("イベント `{object}_{event}` の引数は {} 個ですが、ハンドラ `{}` は {} 個受け取ります","event `{object}_{event}` has {} arguments, but handler `{}` takes {}", params.len(), d.name, d.params.len()));
                     continue;
                 }
+                let errors = handler_param_errors(prog, d, &format!("{object}_{event}"), &params);
+                if !errors.is_empty() {
+                    for (span, message) in errors {
+                        self.diag(Severity::Error, d.module, span, "E0301", message);
+                    }
+                    continue;
+                }
                 match table
                     .iter_mut()
                     .find(|t| t.object.eq_ignore_ascii_case(&object) && t.event == event)
@@ -3647,6 +3708,19 @@ impl<'p> Lowerer<'p> {
                 };
                 if d.params.len() > def.params.len() {
                     self.diag(Severity::Error, m, ev.span, "E0612", ras_i18n::trf!("イベント `{object}_{}` の引数は {} 個（{}）ですが、ハンドラ `{}` は {} 個受け取ります","event `{object}_{}` has {} arguments ({}), but handler `{}` takes {}", def.name, def.params.len(), def.ras_params(), d.name, d.params.len()));
+                    continue;
+                }
+                let params: Vec<(String, String, bool)> = def
+                    .params
+                    .iter()
+                    .map(|p| (p.name.clone(), p.vba_type.clone(), p.byref))
+                    .collect();
+                let errors =
+                    handler_param_errors(prog, d, &format!("{object}_{}", def.name), &params);
+                if !errors.is_empty() {
+                    for (span, message) in errors {
+                        self.diag(Severity::Error, m, span, "E0301", message);
+                    }
                     continue;
                 }
                 let key = (object, def);
