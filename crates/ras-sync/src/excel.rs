@@ -460,6 +460,15 @@ impl Book {
         Ok(report)
     }
 
+    /// Writes a copy of the open workbook, as it is in Excel, to `path` (`SaveCopyAs`): the
+    /// workbook itself stays as it is, unsaved changes and all.
+    pub fn save_copy(&self, path: &std::path::Path) -> Result<(), SyncError> {
+        self.workbook
+            .call("SaveCopyAs", &[Arg::Str(&path.to_string_lossy())])
+            .map(|_| ())
+            .map_err(excel_refused)
+    }
+
     /// `Application.Run` with the workbook-qualified name (spec §14.5); returns when the macro ends.
     pub fn run(&self, name: &str) -> Result<(), SyncError> {
         let book = self.workbook.get("Name", &[])?.string();

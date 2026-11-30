@@ -13392,14 +13392,15 @@
         $("tabs").appendChild(b);
     }
     if (editable) {
-        // Excel's ⊕ right after the last tab (kept in view while the tabs scroll).
+        // Excel's ⊕ right after the last tab (kept in view while the tabs scroll): the new sheet
+        // goes at the right end of the tabs ("挿入…" of a tab's menu puts it after that tab).
         const add = $("tabs").appendChild(el("button", "addsheet"));
         add.type = "button";
         add.title = T("新しいシート", "New sheet");
         add.setAttribute("aria-label", T("新しいシート", "New sheet"));
         add.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.5v7M4.5 8h7"/></svg>';
         add.addEventListener("click", () => {
-            const after = (view && view.sheet) || data.sheets[data.sheets.length - 1];
+            const after = data.sheets[data.sheets.length - 1];
             if (after) askNewSheet(after);
         });
     }

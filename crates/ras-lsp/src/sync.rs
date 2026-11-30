@@ -38,6 +38,8 @@ pub enum Job {
         edit: Option<ras_ovba::SheetEdit>,
         force: bool,
     },
+    /// The project's workbook as it is in Excel, for the sheet panel (`{ action: "snapshot" }`).
+    SheetSnapshot { id: RequestId },
 }
 
 /// The sheet command of `workspace/executeCommand` arguments: `{ action, sheet, name, codeName,
@@ -113,6 +115,16 @@ pub fn run_sheet_command(root: &Path, edit: Option<&ras_ovba::SheetEdit>, force:
         Err(ras_sync::sheets::Failure::Error(message)) => {
             json!({ "ok": false, "message": message })
         }
+    }
+}
+
+/// `{ ok: true, live: true, file }`: the workbook open in Excel, copied to `file`;
+/// `{ ok: true, live: false }`: it is not open in Excel; `{ ok: false, message }`.
+pub fn run_sheet_snapshot(root: &Path) -> Value {
+    match ras_sync::sheets::snapshot(root) {
+        Ok(Some(file)) => json!({ "ok": true, "live": true, "file": file }),
+        Ok(None) => json!({ "ok": true, "live": false }),
+        Err(message) => json!({ "ok": false, "message": message }),
     }
 }
 
@@ -458,6 +470,13 @@ impl Worker {
                     };
                     self.respond(id, result);
                 }
+                Job::SheetSnapshot { id } => {
+                    let result = match self.root.clone() {
+                        Some(root) => run_sheet_snapshot(&root),
+                        None => json!({ "ok": false, "message": open_project_folder() }),
+                    };
+                    self.respond(id, result);
+                }
                 Job::ShowForm { id, name } => {
                     // The form must be the one in the sources: sync first.
                     let result = match self
@@ -743,6 +762,11 @@ mod sheet_tests {
         assert_eq!(result["created"][0], "objects/Sheet2.ras");
         assert!(root.join("objects/Sheet2.ras").is_file());
         let list = run_sheet_command(&root, None, false);
+        // Not open in Excel: the panel draws the file as it is.
+        assert_eq!(
+            run_sheet_snapshot(&root),
+            json!({ "ok": true, "live": false })
+        );
         assert_eq!(list["sheets"].as_array().map(Vec::len), Some(2), "{list}");
         assert_eq!(list["sheets"][1]["file"], "objects/Sheet2.ras");
         // A refusal says why.

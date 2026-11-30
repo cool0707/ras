@@ -166,6 +166,23 @@ pub fn list(root: &Path) -> Result<(Vec<Row>, bool), String> {
     Ok((rows, matches!(reach, Reach::Live(_))))
 }
 
+/// The project's workbook as it is in Excel, when it is open there: a copy written to
+/// `build/live/` (`SaveCopyAs`; the workbook in Excel is not saved). `None`: it is not open in
+/// Excel, and the file is the workbook as it is.
+pub fn snapshot(root: &Path) -> Result<Option<PathBuf>, String> {
+    let (_, book) = workbook(root)?;
+    let Reach::Live(mut session) = reach(&book)? else {
+        return Ok(None);
+    };
+    let dir = root.join("build").join("live");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let copy = std::path::absolute(&dir)
+        .unwrap_or(dir)
+        .join(book.file_name().unwrap_or_default());
+    session.save_copy(&copy).map_err(|e| e.to_string())?;
+    Ok(Some(copy))
+}
+
 fn find<'a>(sheets: &'a [Row], wanted: &str) -> Result<&'a Row, String> {
     sheets.iter().find(|s| same(&s.code_name, wanted)).or_else(|| sheets.iter().find(|s| same(&s.name, wanted))).ok_or_else(|| trf!("ブックに「{wanted}」というシートがありません（シートはコード名か見出しの名前で指定します。`ras sheet list` で確かめられます）", "the workbook has no sheet \"{wanted}\" (a sheet is given by its code name or its tab name; check with `ras sheet list`)"))
 }
