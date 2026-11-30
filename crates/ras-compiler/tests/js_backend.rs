@@ -72,6 +72,15 @@ impl Project {
 
     /// Runs an entry point; returns (stdout, stderr, success).
     fn run(&self, entry: &str, mock: Option<&Path>) -> (String, String, bool) {
+        self.run_with(entry, mock, &[])
+    }
+
+    fn run_with(
+        &self,
+        entry: &str,
+        mock: Option<&Path>,
+        env: &[(&str, &str)],
+    ) -> (String, String, bool) {
         let mut cmd = Command::new("node");
         cmd.arg("--enable-source-maps")
             .arg(self.0.join("build").join("debug").join("ras-main.js"))
@@ -81,6 +90,8 @@ impl Project {
         if let Some(m) = mock {
             cmd.env("RAS_MOCK_HOST", m);
         }
+        cmd.env_remove("RAS_BREAK_ON_ENTRY")
+            .envs(env.iter().copied());
         let o = cmd.output().expect("node");
         (
             String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n"),
@@ -290,7 +301,12 @@ fn debugger_statements_pause_the_debug_run() {
         .find(|f| f.rel_path == "m.js")
         .unwrap()
         .text;
-    assert_eq!(js.matches("debugger;").count(), 2, "{js}");
+    // (Besides the pause of the debug run at the entry point's first statement.)
+    let written = js
+        .lines()
+        .filter(|l| l.contains("debugger;") && !l.contains("breakOnEntry"))
+        .count();
+    assert_eq!(written, 2, "{js}");
     if !has_node() {
         return;
     }
@@ -299,6 +315,74 @@ fn debugger_statements_pause_the_debug_run() {
     let (stdout, stderr, ok) = p.run("run", None);
     assert!(ok, "{stderr}");
     assert_eq!(stdout, "1\n");
+}
+
+/// The original line (1-based) of each generated line's first segment in a source map.
+fn mapped_lines(mappings: &str) -> Vec<Option<i64>> {
+    const B64: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut line = 0i64;
+    let mut out = Vec::new();
+    for group in mappings.split(';') {
+        let mut first = None;
+        for seg in group.split(',').filter(|s| !s.is_empty()) {
+            let (mut fields, mut v, mut shift) = (Vec::new(), 0i64, 0);
+            for c in seg.chars() {
+                let d = B64.find(c).unwrap() as i64;
+                v += (d & 31) << shift;
+                if d & 32 != 0 {
+                    shift += 5;
+                } else {
+                    fields.push(if v & 1 == 1 { -(v >> 1) } else { v >> 1 });
+                    (v, shift) = (0, 0);
+                }
+            }
+            if fields.len() > 2 {
+                line += fields[2];
+                first.get_or_insert(line + 1);
+            }
+        }
+        out.push(first);
+    }
+    out
+}
+
+#[test]
+fn entry_points_pause_at_their_first_statement_in_the_debug_run() {
+    let src = "function helper(n: int): int {\n    return n + 1;\n}\nexport function run() {\n    // comment\n    let n = helper(1);\n    console.log(n);\n}\n@fast\nexport function quick() {\n    console.log(\"q\");\n}\nexport function empty() {\n}\n";
+    let files = [("m", src)];
+    let (_, out) = compile(&files);
+    let file = |name: &str| &out.files.iter().find(|f| f.rel_path == name).unwrap().text;
+    let js = file("m.js");
+    const PAUSE: &str = "if ($rt.breakOnEntry) { $rt.breakOnEntry = false; debugger; }";
+    // In the entry points only (not in `helper`, which has a parameter), before their first statement.
+    assert_eq!(js.matches(PAUSE).count(), 3, "{js}");
+    let lines: Vec<&str> = js.lines().collect();
+    let at: Vec<usize> = (0..lines.len())
+        .filter(|&i| lines[i].contains(PAUSE))
+        .collect();
+    assert!(
+        lines[at[0] + 1].trim_start().starts_with("let n = "),
+        "{js}"
+    );
+    assert!(
+        lines[at[1] - 1].trim() == "try {" && lines[at[1] - 2].contains("$rt.suspend(63)"),
+        "{js}"
+    );
+    // Mapped to the line of the first statement (an empty body: the function's own line).
+    let map: serde_json::Value = serde_json::from_str(file("m.js.map")).unwrap();
+    let mapped = mapped_lines(map["mappings"].as_str().unwrap());
+    assert_eq!(
+        at.iter().map(|&i| mapped[i]).collect::<Vec<_>>(),
+        [Some(6), Some(11), Some(13)]
+    );
+    if !has_node() {
+        return;
+    }
+    // Without a debugger attached, the pause does nothing.
+    let p = Project::new("break-on-entry", &files, &out);
+    let (stdout, stderr, ok) = p.run_with("M.run", None, &[("RAS_BREAK_ON_ENTRY", "1")]);
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout, "2\n");
 }
 
 #[test]

@@ -168,7 +168,7 @@ With a `launch.json`, use the configuration type `ras`.
 |---|---|
 | `entry` | The function to run (`ModuleName.functionName` or just the function name). When omitted, it is chosen at start. |
 | `project` | The folder with `ras.toml`. Defaults to the workspace folder. |
-| `stopOnEntry` | Stops at the start of the program. |
+| `stopOnEntry` | Stops at the first line of the entry point function (in its .ras file). |
 | `dialogs` | What happens when Excel shows a dialog while the program waits for Excel. `notify` (default: reports the dialog and brings it to the front) / `dismiss` (reports it and closes it with the button that amounts to Cancel; `End` for a VBA run-time error) / `off`. |
 | `excel` | The Excel the program works on. `auto` (default: Excel on Windows, the Excel stand-in on Mac and Linux) / `excel` (Excel only) / `standIn` (the Excel stand-in, on Windows too). Defaults to the setting `ras.debug.excel`. |
 | `runtimeExecutable` / `comAddon` / `bookAddon` / `mockHost` | Replace the Node.js that runs the program, the addon that connects to Excel, the addon of the Excel stand-in, or the Excel stand-in module (not normally needed). |

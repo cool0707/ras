@@ -20,6 +20,8 @@
 //                              it is used without RAS_RUN_REPORT too (the debug run of the editor),
 //                              RAS_RUN_QUIET = 1 to print nothing but what the run time reports.
 //              RAS_WORKBOOKS = where the workbooks the program changed are saved (default build/debug/workbooks).
+//              RAS_BREAK_ON_ENTRY = 1 to pause at the first statement of the entry point while a
+//                              debugger is attached (the debug runs of the editor and of the playground).
 //              RAS_DIALOGS   = what to do when Excel shows a dialog while a call waits for it:
 //                              notify (default; report it and bring it to the front),
 //                              dismiss (answer it with its cancelling button; unattended runs), off.
@@ -180,6 +182,7 @@ function main(argv) {
         workbooksDir: process.env.RAS_WORKBOOKS || null,
         mock: process.env.RAS_MOCK_HOST ? path.resolve(process.env.RAS_MOCK_HOST) : null,
     });
+    const options = { breakOnEntry: process.env.RAS_BREAK_ON_ENTRY === "1" };
     const report = process.env.RAS_RUN_REPORT && !serving ? reporting(process.env.RAS_RUN_REPORT) : null;
     for (const m of modules) require(m);
     if (serving) {
@@ -194,12 +197,12 @@ function main(argv) {
         if (answers !== null) answering(answers, null, (text) => console.log(text));
         // Errors are deliberately not caught here: the debugger stops on them as uncaught
         // exceptions, at the RAS statement that raised.
-        $rt.run(entry);
+        $rt.run(entry, options);
         return;
     }
     report.entry = entry;
     try {
-        $rt.run(entry);
+        $rt.run(entry, options);
     } catch (err) {
         const e = $rt.caught(err);
         report.ok = false;

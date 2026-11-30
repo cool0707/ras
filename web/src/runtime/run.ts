@@ -83,7 +83,7 @@ export interface RunJob {
     answers?: unknown;
     /** `ras test`'s filter of test names. */
     filter?: string;
-    /** `run`: the debug run, which pauses before the entry point while DevTools is open. */
+    /** `run`: the debug run, which pauses at the entry point's first statement while DevTools is open. */
     debug?: boolean;
 }
 
@@ -168,56 +168,6 @@ function allowWaiting() {
     }) as typeof Atomics.wait;
 }
 
-/** The run time's registry of the program's modules (`$rt.module`, which each module calls). */
-interface RuntimeModules {
-    module(name: string, definition: { entries?: Record<string, (...a: unknown[]) => unknown> }): void;
-}
-
-/**
- * The debug run: the entry point the run time starts (it calls the one chosen through the
- * modules' `entries`) first pauses on a `debugger;` while DevTools is open, before any statement
- * of the program. The pause is in a script of its own whose comment tells what to do next.
- */
-function pauseBeforeEntry(rt: RuntimeModules, target: string) {
-    const lines =
-        lang === "ja"
-            ? [
-                  `// RAS プレイグラウンドのデバッグ実行: ${target} を始める前で止まっています。`,
-                  "//",
-                  "// ・ステップイン（F11）で、その関数の .ras に入ります。",
-                  "// ・ブレークポイントを置くときは、左の「ページ」の worker.js > project > src から .ras を開き、",
-                  "//   行番号をクリックしてから、再開（F8）します。ブレークポイントは次の実行でも効きます。",
-              ]
-            : [
-                  `// RAS playground debug run: paused before ${target} starts.`,
-                  "//",
-                  "// - Step into (F11) to enter the function in its .ras file.",
-                  "// - To set breakpoints, open the .ras files under worker.js > project > src in the Page tree",
-                  "//   on the left, click their line numbers, then resume (F8). Breakpoints stay for the next runs.",
-              ];
-    const body = [
-        "(function () {",
-        "    let pending = true;",
-        "    return (f) => function () {",
-        "        if (pending) {",
-        "            pending = false;",
-        ...lines.map((l) => `            ${l}`),
-        "            debugger;",
-        "        }",
-        "        return f.apply(this, arguments);",
-        "    };",
-        "})()",
-        "//# sourceURL=ras://playground/debug-run.js",
-    ].join("\n");
-    const wrap = (0, eval)(body) as (f: (...a: unknown[]) => unknown) => (...a: unknown[]) => unknown;
-    const register = rt.module;
-    rt.module = (name, definition) => {
-        const entries = definition.entries;
-        if (entries) for (const k of Object.keys(entries)) entries[k] = wrap(entries[k]);
-        register(name, definition);
-    };
-}
-
 let waiting = false;
 
 /** The program's world: the project in a `MemFs`, `ras-main.js` (or `ras-test-main.js`) to run. */
@@ -248,6 +198,8 @@ function prepare(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "stdout" 
         argv = [script, job.target];
         env.RAS_RUN_REPORT = reportFile;
         if (job.answers) env.RAS_ANSWERS = JSON.stringify(job.answers);
+        // The debug run: the `debugger;` at the first statement of the entry point (in its .ras).
+        if (job.debug) env.RAS_BREAK_ON_ENTRY = "1";
     } else if (job.kind === "serve") {
         script = `${DEBUG_DIR}/ras-main.js`;
         argv = [script, "--serve", SERVE_DIR];
@@ -262,7 +214,6 @@ function prepare(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "stdout" 
         const hooks = (exports as { hooks: Record<string, unknown> }).hooks;
         if (ask) askingHooks(hooks, ask, (text) => out("stdout", `${text}\n`));
         if (forms) hooks.formHost = forms;
-        if (job.kind === "run" && job.debug) pauseBeforeEntry(exports as RuntimeModules, job.target);
     };
     const world = new NodeWorld({ fs, out, env, argv, extra: { ras_book: bookAddon(Book, fs) }, loaded });
     return { fs, world, script, output, out, reportFile, eventsFile };

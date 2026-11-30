@@ -1096,7 +1096,7 @@ function stopRun() {
 
 /**
  * The debug run: the browser's DevTools debug the run (spec §14.10.10). Asks for them to be
- * opened first; while they are open, the run pauses before the selected function starts.
+ * opened first; while they are open, the run pauses at the selected function's first statement.
  */
 async function debugRun() {
     if (running || !canRun()) return;
@@ -1107,10 +1107,10 @@ async function debugRun() {
         prompt: t(
             `ブラウザの開発者ツール（F12、または Ctrl+Shift+I。Mac は Cmd+Option+I）を開いてから OK を押してください。
 
-開発者ツールが開いていれば、${entry} を始める前に一時停止します。そこからステップイン（F11）で .ras に入れ、「ソース」の worker.js > project > src の .ras にブレークポイントを置けます。開いていなければ、ふつうに実行します。`,
+開発者ツールが開いていれば、${entry} の最初の行（.ras）で一時停止します。止まっている間に .ras の行番号をクリックするとブレークポイントを置けます（ほかの .ras は「ソース」の worker.js > project > src にあります）。開いていなければ、ふつうに実行します。`,
             `Open the browser's developer tools (F12, or Ctrl+Shift+I; Cmd+Option+I on a Mac), then press OK.
 
-With the developer tools open, the run pauses before ${entry} starts. Step into (F11) to enter the .ras file, or set breakpoints in the .ras files under worker.js > project > src in Sources. Without them, the run goes on as usual.`,
+With the developer tools open, the run pauses at the first line of ${entry} in its .ras file. While paused, click line numbers to set breakpoints (the other .ras files are under worker.js > project > src in Sources). Without them, the run goes on as usual.`,
         ),
         buttons: 1,
     });

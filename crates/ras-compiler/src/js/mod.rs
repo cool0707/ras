@@ -713,7 +713,10 @@ impl<'p> Gen<'p> {
             if decl.body.is_none() {
                 continue;
             }
-            self.emit_fn(f, "function ", &fn_js_name(d));
+            // The debug run pauses at the first statement of the entry it starts (spec §14.10.9).
+            let entry =
+                d.is_debug_entry() && !md.is_form() && !md.rel_path.starts_with("<stdlib>/");
+            self.emit_fn(f, "function ", &fn_js_name(d), entry);
             if matches!(d.kind, FnKind::ModInit) {
                 continue;
             }
@@ -1235,8 +1238,10 @@ impl<'p> Gen<'p> {
         out.join(", ")
     }
 
-    /// Emits `prefix name(params) { body }` for function `f`.
-    fn emit_fn(&mut self, f: FnId, prefix: &str, name: &str) {
+    /// Emits `prefix name(params) { body }` for function `f`. `entry`: a function the debug run
+    /// can start, which first pauses on a `debugger;` mapped to its first statement while the run
+    /// time's `breakOnEntry` is set (spec §14.10.9), so the debugger shows the pause in the `.ras`.
+    fn emit_fn(&mut self, f: FnId, prefix: &str, name: &str, entry: bool) {
         let prog = self.prog;
         let def = &prog.fns[f];
         let Some(decl) = def.decl.clone() else { return };
@@ -1254,6 +1259,13 @@ impl<'p> Gen<'p> {
             self.w("$rt.suspend(63);");
             self.w("try {");
             self.indent += 1;
+        }
+        if entry {
+            let at = body.stmts.first().map_or(def.name_span, |s| s.span);
+            self.wm(
+                at,
+                "if ($rt.breakOnEntry) { $rt.breakOnEntry = false; debugger; }",
+            );
         }
         self.stmts(&body.stmts);
         if def.attrs.fast {
@@ -1402,12 +1414,12 @@ impl<'p> Gen<'p> {
                         (false, true) => "set ",
                     };
                     let prefix = format!("{}{keyword}", if is_static { "static " } else { "" });
-                    self.emit_fn(f, &prefix, &name);
+                    self.emit_fn(f, &prefix, &name, false);
                     continue;
                 }
                 _ => continue,
             };
-            self.emit_fn(f, &prefix, &d.name);
+            self.emit_fn(f, &prefix, &d.name, false);
         }
         self.indent -= 1;
         self.w("}");
