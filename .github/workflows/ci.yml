@@ -259,8 +259,9 @@ jobs:
           mkdir "$RUNNER_TEMP/release"
           cd "$RUNNER_TEMP/artifacts"
           for name in windows-x64 windows-arm64 linux-x64 macos-arm64; do
-            # zip keeps the executable bit of ras on Linux and macOS.
-            (cd "ras-$name" && chmod +x ras 2>/dev/null; zip -r "$RUNNER_TEMP/release/ras-$GITHUB_REF_NAME-$name.zip" .)
+            # The artifacts lose the executable bit of ras (Linux and macOS); zip keeps the one set here.
+            if [ -f "ras-$name/ras" ]; then chmod +x "ras-$name/ras"; fi
+            (cd "ras-$name" && zip -r "$RUNNER_TEMP/release/ras-$GITHUB_REF_NAME-$name.zip" .)
           done
           cp ras-vscode/*.vsix "$RUNNER_TEMP/release/"
           ls -l "$RUNNER_TEMP/release"
