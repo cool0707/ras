@@ -7,6 +7,7 @@ import { showRunResult } from "./sheetView";
 import { FormHost } from "./formRunner/host";
 import { debugExcelMode } from "./runTarget";
 import { rasEnv, t } from "./l10n";
+import { RAS_LANGUAGES } from "./languages";
 import { findServerExecutable } from "./serverPath";
 
 // Debugging (spec §14.10). `ras build --target js` turns the project into JavaScript with
@@ -67,7 +68,7 @@ export function channel(): vscode.OutputChannel {
 export function registerDebugging(context: vscode.ExtensionContext): vscode.Disposable {
 	return vscode.Disposable.from(
 		vscode.debug.registerDebugConfigurationProvider(DEBUG_TYPE, new RasDebugConfigurationProvider(context)),
-		vscode.languages.registerEvaluatableExpressionProvider("ras", {
+		vscode.languages.registerEvaluatableExpressionProvider([...RAS_LANGUAGES], {
 			provideEvaluatableExpression(document, position) {
 				const hover = hoverExpression(document.lineAt(position.line).text, position.character);
 				if (hover === undefined) {

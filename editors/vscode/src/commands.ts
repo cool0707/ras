@@ -4,6 +4,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { isGeneratedVba } from "./generatedVba";
 import { rasEnv, t } from "./l10n";
+import { isRasLanguage } from "./languages";
 import type { GeneratedVbaView } from "./generatedVba";
 import { errorMessage, ServerNotRunningError } from "./server";
 import type { RasServer } from "./server";
@@ -313,7 +314,7 @@ function findRasEditor(resource: unknown): vscode.TextEditor | undefined {
 	const candidates = resource instanceof vscode.Uri
 		? [active, ...vscode.window.visibleTextEditors].filter((editor) => editor?.document.uri.toString() === resource.toString())
 		: [active];
-	return candidates.find((editor) => editor?.document.languageId === "ras");
+	return candidates.find((editor) => editor !== undefined && isRasLanguage(editor.document.languageId));
 }
 
 /** Shows the `{ ok, message }` result of a server command. */
