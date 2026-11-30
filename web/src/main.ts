@@ -1049,8 +1049,34 @@ function stopRun() {
     out.append(el("pre", "err", t("実行を止めました", "Stopped the run")));
 }
 
-/** `only`: (the tests) the tests of one file whose names have `filter` (a button of its gutter). */
-async function run(kind: "run" | "test", only?: { path: string; filter: string }) {
+/**
+ * The debug run: the browser's DevTools debug the run (spec §14.10.10). Asks for them to be
+ * opened first; while they are open, the run pauses before the selected function starts.
+ */
+async function debugRun() {
+    if (running || !canRun()) return;
+    const entry = $<HTMLSelectElement>("entry").value;
+    const answer = await showDialog({
+        kind: "msgBox",
+        title: t("デバッグ実行", "Debug Run"),
+        prompt: t(
+            `ブラウザの開発者ツール（F12、または Ctrl+Shift+I。Mac は Cmd+Option+I）を開いてから OK を押してください。
+
+開発者ツールが開いていれば、${entry} を始める前に一時停止します。そこからステップイン（F11）で .ras に入れ、「ソース」の worker.js > project > src の .ras にブレークポイントを置けます。開いていなければ、ふつうに実行します。`,
+            `Open the browser's developer tools (F12, or Ctrl+Shift+I; Cmd+Option+I on a Mac), then press OK.
+
+With the developer tools open, the run pauses before ${entry} starts. Step into (F11) to enter the .ras file, or set breakpoints in the .ras files under worker.js > project > src in Sources. Without them, the run goes on as usual.`,
+        ),
+        buttons: 1,
+    });
+    if (answer === 1) await run("run", undefined, true);
+}
+
+/**
+ * `only`: (the tests) the tests of one file whose names have `filter` (a button of its gutter).
+ * `debug`: (a run) the debug run (`debugRun`).
+ */
+async function run(kind: "run" | "test", only?: { path: string; filter: string }, debug = false) {
     if (running || !compiled || !compiled.js) return;
     if (only && !compiled.tests) return;
     const js = compiled.js;
@@ -1072,12 +1098,12 @@ async function run(kind: "run" | "test", only?: { path: string; filter: string }
     let passed = 0;
     const startedAll = performance.now();
     for (const target of targets) {
-        const head = el("div", "result", kind === "run" ? t(`${target} を実行中…`, `Running ${target}…`) : only?.filter ? `${target}（${only.filter}）` : `${target}`);
+        const head = el("div", "result", kind === "run" ? (debug ? t(`${target} をデバッグ実行中…（開発者ツールが開いていれば、一時停止しています）`, `Debugging ${target}… (paused, if the developer tools are open)`) : t(`${target} を実行中…`, `Running ${target}…`)) : only?.filter ? `${target}（${only.filter}）` : `${target}`);
         out.append(head);
         const console_ = el("pre");
         const tests = el("ul", "tests");
         if (kind === "test") out.append(tests);
-        const job: RunJob = { kind, js, files: projectFiles, target, filter: only?.filter };
+        const job: RunJob = { kind, js, files: projectFiles, target, filter: only?.filter, debug };
         if (kind === "test") {
             testRunning = { path: target, filter: only?.filter ?? "" };
             refreshTestGutter();
@@ -2272,6 +2298,7 @@ async function main() {
     $("run").onclick = () => run("run");
     splitMenu($("run-more"), () => [
         { label: t("実行", "Run"), icon: "play", key: `${MOD}Enter`, disabled: !canRun(), run: () => void run("run") },
+        { label: t("デバッグ実行（開発者ツール）", "Debug Run (Developer Tools)"), icon: "debug-alt", disabled: !canRun(), run: () => void debugRun() },
         { label: t("テストを実行", "Run Tests"), icon: "beaker", disabled: !canTest(), run: () => void run("test") },
     ]);
     $("stop").onclick = stopRun;
