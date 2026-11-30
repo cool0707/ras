@@ -141,6 +141,18 @@ a.button { display: inline-flex; align-items: center; padding: 9px 18px; border-
 a.button:hover { text-decoration: none; border-color: var(--accent); }
 a.button.primary { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
 a.button.primary:hover { filter: brightness(1.08); }
+/* The link to the latest release: a flowing gradient border with a soft glow that slowly pulses. */
+a.button.release { gap: 8px; border: 1px solid transparent; color: var(--accent);
+  background: linear-gradient(120deg, color-mix(in srgb, #f59e0b 8%, var(--bg)), color-mix(in srgb, #ec4899 8%, var(--bg))) padding-box, linear-gradient(120deg, #f59e0b, #f97316, #ec4899, #f97316, #f59e0b) border-box;
+  background-size: 100% 100%, 300% 100%;
+  box-shadow: -6px 0 18px rgb(236 72 153 / 0.22), 6px 2px 18px rgb(245 158 11 / 0.28);
+  animation: release-flow 6s linear infinite, release-glow 3s ease-in-out infinite; }
+a.button.release:hover { border-color: transparent; box-shadow: -6px 0 22px rgb(236 72 153 / 0.4), 6px 2px 22px rgb(245 158 11 / 0.5); }
+.release-icon { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font-size: 12px; color: #fff;
+  background: linear-gradient(135deg, #f59e0b, #ec4899); }
+@keyframes release-flow { to { background-position: 0 0, 300% 0; } }
+@keyframes release-glow { 50% { box-shadow: -8px 0 24px rgb(236 72 153 / 0.38), 8px 2px 24px rgb(245 158 11 / 0.45); } }
+@media (prefers-reduced-motion: reduce) { a.button.release { animation: none; } }
 
 
 .gallery { margin: 16px 0; }
