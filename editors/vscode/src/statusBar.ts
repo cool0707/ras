@@ -129,7 +129,7 @@ export class SyncStatusBar implements vscode.Disposable {
 		}
 		tooltip.appendMarkdown(
 			status?.connected
-				? t("\n\nクリックすると今すぐ同期します。", "\n\nClick to sync now.")
+				? t("\n\nクリックするとブックと同期します。", "\n\nClick to sync with the workbook.")
 				: t(
 						"\n\nクリックすると、ブックファイルへ直接書き込みます（オフライン。ブックを閉じている必要があります）。",
 						"\n\nClick to write straight to the workbook file (offline; the workbook must be closed).",

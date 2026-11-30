@@ -8,7 +8,7 @@ description: ras pack (write without launching Excel), ras sync (apply to an ope
 | Command | Description |
 |---|---|
 | `ras pack` | Writes directly into the workbook's VBA project without launching Excel. Does not write if the workbook is open in Excel |
-| `ras sync` | Applies changes to the workbook open in Excel (Windows only). In VS Code it runs automatically on every save, and also with "RAS: Sync Now" |
+| `ras sync` | Applies changes to the workbook open in Excel (Windows only). In VS Code it runs automatically on every save, and also with "RAS: Sync with Workbook" |
 | `ras watch` | Watches for changes and rebuilds (also runs pack when the workbook is closed) |
 | `ras unpack` | Extracts handwritten VBA in the workbook into `vba/` |
 | `ras build` | Outputs `.bas` / `.cls` / `.rasmap` to `build/` (for importing into the VBE by hand) |

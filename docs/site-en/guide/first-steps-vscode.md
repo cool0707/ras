@@ -30,7 +30,7 @@ Put `ras` (`ras.exe` on Windows) somewhere on your PATH, or search for `ras.path
 
 ## Create a project
 
-Choose **File** → **Open Folder…** and open an empty folder. **Create RAS Project** appears in the status bar; click it. (The **Create New Project** button on the folder-name row in the Explorer and "RAS: Create New Project" in the Command Palette (Ctrl+Shift+P) do the same thing.)
+Choose **File** → **Open Folder…** and open an empty folder. **Create RAS Project** appears in the status bar; click it. (The **Create RAS Project** button (the RAS logo) on the folder-name row in the Explorer and "Create RAS Project" in the Command Palette (Ctrl+Shift+P) do the same thing.)
 
 <figure class="shot"><img src="../images/vscode/empty-folder.png" alt="VS Code with an empty folder open. &quot;Create RAS Project&quot; is in the status bar at the lower left" width="480" height="600" loading="lazy"><figcaption>When you open an empty folder, **Create RAS Project** appears in the status bar.</figcaption></figure>
 
@@ -110,9 +110,9 @@ On Windows, **Run in Excel** also appears above functions. It syncs to the workb
 
 **On Windows, when the workbook is open in Excel**, every time you save a `.ras` file the change is applied automatically to the open workbook. **RAS: workbook name** in the status bar shows the sync state. If the workbook is not open, you can open it and sync with **Open in Excel** in the status bar ("RAS: Open in Excel" in the Command Palette).
 
-**When the workbook is not open** (including on Mac and Linux), "RAS: Sync Now" in the Command Palette writes directly to the workbook file without launching Excel.
+**When the workbook is not open** (including on Mac and Linux), the **Sync with Workbook** button on the folder-name row in the Explorer ("RAS: Sync with Workbook" in the Command Palette) writes directly to the workbook file without launching Excel.
 
-<figure class="shot"><img src="../images/vscode/sync-now.png" alt="After running &quot;RAS: Sync Now&quot;. A notification at the lower right: &quot;RAS: Wrote to …/myproject.xlsm&quot;" width="1280" height="800" loading="lazy"></figure>
+<figure class="shot"><img src="../images/vscode/sync-now.png" alt="After running &quot;RAS: Sync with Workbook&quot;. A notification at the lower right: &quot;RAS: Wrote to …/myproject.xlsm&quot;" width="1280" height="800" loading="lazy"></figure>
 
 After writing, open the workbook in Excel and run `squares` from **Developer** → **Macros**. On Windows you can also choose a macro from the list with "RAS: Run Macro" in the Command Palette and run it in Excel. If a module was edited in the VBE on the Excel side, you are asked whether to overwrite it ([Syncing with Excel](sync.md)).
 

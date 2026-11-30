@@ -254,7 +254,9 @@ fn no_book_in_config() -> &'static str {
 
 fn find_root(explicit: Option<&Path>) -> Result<PathBuf, String> {
     if let Some(p) = explicit {
-        return Ok(p.to_path_buf());
+        // Absolute: the commands that run a program in the project's folder (`ras run`,
+        // `ras test`) give it paths of the project too, which a relative one would get wrong.
+        return std::path::absolute(p).map_err(|e| format!("{}: {e}", p.display()));
     }
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let mut dir: &Path = &cwd;
@@ -677,8 +679,12 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
         ));
     }
     // The hand-written VBA of the workbook is taken over into the project first (spec §14.7.1).
-    let prepared = if cfg.sync.pull_unmanaged && p.output.is_none() && !is_open_in_excel(&book) {
-        take_over_offline(root, &book, cfg.target.codepage)?
+    // The sheets without a file get one (spec §14.7.2).
+    let prepared = if (cfg.sync.pull_unmanaged || cfg.sync.sheet_files)
+        && p.output.is_none()
+        && !is_open_in_excel(&book)
+    {
+        take_over_offline(root, &book, cfg.target.codepage, &cfg.sync)?
     } else {
         ras_sync::Prepared::default()
     };
@@ -1052,21 +1058,21 @@ fn cmd_sync(root: &Path, args: &BuildArgs, overwrite: bool) -> Result<ExitCode, 
     }
 }
 
-/// Takes over the hand-written VBA of the workbook file `book` into the project (spec §14.7.1),
-/// as the live sync does with the open workbook.
+/// Takes over the hand-written VBA of the workbook file `book` into the project (spec §14.7.1)
+/// and creates the files of the sheets that have none (spec §14.7.2), as the live sync does
+/// with the open workbook.
 fn take_over_offline(
     root: &Path,
     book: &Path,
     codepage: u16,
+    sync: &ras_compiler::config::SyncCfg,
 ) -> Result<ras_sync::Prepared, String> {
     let at = |e: ras_ovba::OvbaError| format!("{}: {e}", book.display());
     let unpacked = ras_ovba::unpack(book).map_err(at)?;
-    let Some(project) = unpacked.project else {
-        return Ok(ras_sync::Prepared::default());
-    };
-    let modules: Vec<ras_form::import::BookModule> = project
-        .modules
+    let modules: Vec<ras_form::import::BookModule> = unpacked
+        .project
         .iter()
+        .flat_map(|project| &project.modules)
         .map(|m| ras_form::import::BookModule {
             name: m.name.clone(),
             kind: m.kind,
@@ -1094,15 +1100,39 @@ fn take_over_offline(
     let sheet_controls = ras_sync::sheet_controls(book).unwrap_or_default();
     let mut written = ras_sync::Written::new(root);
     let mut written = |name: &str| written.code(name);
-    let mut taken = ras_form::import::Book {
-        modules: &modules,
-        workbook_code_name: &unpacked.code_names.workbook,
-        sheet_controls: &sheet_controls,
-        form: &mut form,
-        written: &mut written,
-    };
-    let mut prepared = ras_form::import::prepare(root, &mut taken, codepage)?;
-    ras_sync::repair_imported(root, &mut prepared, Some(book))?;
+    let mut prepared = ras_sync::Prepared::default();
+    if sync.pull_unmanaged && unpacked.project.is_some() {
+        let mut taken = ras_form::import::Book {
+            modules: &modules,
+            workbook_code_name: &unpacked.code_names.workbook,
+            sheet_controls: &sheet_controls,
+            form: &mut form,
+            written: &mut written,
+        };
+        prepared = ras_form::import::prepare(root, &mut taken, codepage)?;
+        ras_sync::repair_imported(root, &mut prepared, Some(book))?;
+    }
+    if sync.sheet_files {
+        let sheets: Vec<ras_form::import::Sheet> = ras_ovba::workbook_sheets(book)
+            .map_err(at)?
+            .into_iter()
+            .filter(|s| s.worksheet)
+            .map(|s| ras_form::import::Sheet {
+                code_name: s.code_name,
+                name: s.name,
+            })
+            .collect();
+        // A copied sheet gets a copy of its source's file: the modules tell which it is.
+        let none = Vec::new();
+        let mut taken = ras_form::import::Book {
+            modules: if sync.pull_unmanaged { &modules } else { &none },
+            workbook_code_name: &unpacked.code_names.workbook,
+            sheet_controls: &sheet_controls,
+            form: &mut form,
+            written: &mut written,
+        };
+        ras_form::import::sheet_files(root, &sheets, &mut taken, &mut prepared)?;
+    }
     // Code added in the VBE that does not compile as RAS goes back out of the file (spec §14.7.3).
     ras_sync::settle_appended(root, &mut prepared)?;
     Ok(prepared)

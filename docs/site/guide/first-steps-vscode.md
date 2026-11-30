@@ -30,7 +30,7 @@ description: VS Code 拡張を入れて、画面の操作だけでプロジェ�
 
 ## プロジェクトを作る
 
-［ファイル］→［フォルダーを開く…］で空のフォルダーを開きます。ステータスバーに［RAS プロジェクトを作成］が表示されるので、クリックします（エクスプローラーのフォルダー名の行にある［新しいプロジェクトを作成］のボタン、コマンドパレット（Ctrl+Shift+P）の「RAS: 新しいプロジェクトを作成」でも同じです）。
+［ファイル］→［フォルダーを開く…］で空のフォルダーを開きます。ステータスバーに［RAS プロジェクトを作成］が表示されるので、クリックします（エクスプローラーのフォルダー名の行にある［RAS プロジェクトを作成］のボタン（RAS のロゴ）、コマンドパレット（Ctrl+Shift+P）の「RAS プロジェクトを作成」でも同じです）。
 
 <figure class="shot"><img src="../images/vscode/empty-folder.png" alt="空のフォルダーを開いた VS Code。左下のステータスバーに「RAS プロジェクトを作成」がある" width="480" height="600" loading="lazy"><figcaption>空のフォルダーを開くと、ステータスバーに［RAS プロジェクトを作成］が出ます。</figcaption></figure>
 
@@ -110,9 +110,9 @@ Windows では、関数の上に［Excel で実行］も出ます。ブックへ
 
 **Windows でブックを Excel で開いているとき**は、`.ras` を保存するたびに、開いているブックへ自動で反映します。ステータスバーの［RAS: ブック名］が同期の状態です。ブックを開いていなければ、ステータスバーの［Excel で開く］（コマンドパレットの「RAS: Excel で開く」）で開いて同期できます。
 
-**ブックを開いていないとき**（Mac・Linux を含む）は、コマンドパレットの「RAS: 今すぐ同期」で、Excel を起動せずにブックのファイルへ直接書き込みます。
+**ブックを開いていないとき**（Mac・Linux を含む）は、エクスプローラーのフォルダー名の行にある［ブックと同期］のボタン（コマンドパレットの「RAS: ブックと同期」）で、Excel を起動せずにブックのファイルへ直接書き込みます。
 
-<figure class="shot"><img src="../images/vscode/sync-now.png" alt="「RAS: 今すぐ同期」を実行したところ。右下に「RAS: …/myproject.xlsm に書き込みました」の通知" width="1280" height="800" loading="lazy"></figure>
+<figure class="shot"><img src="../images/vscode/sync-now.png" alt="「RAS: ブックと同期」を実行したところ。右下に「RAS: …/myproject.xlsm に書き込みました」の通知" width="1280" height="800" loading="lazy"></figure>
 
 書き込んだら、ブックを Excel で開いて［開発］→［マクロ］から `squares` を実行します。Windows ではコマンドパレットの「RAS: マクロを実行」で、一覧から選んで Excel 上で実行することもできます。Excel 側の VBE で編集したモジュールがあるときは、上書きするかを確認します（[Excel との同期](sync.md)）。
 

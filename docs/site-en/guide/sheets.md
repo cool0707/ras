@@ -55,4 +55,4 @@ ras sheet remove Sheet3                          # stops with the reason if ther
 
 If the workbook is closed, it rewrites the workbook file; if it is open in Excel, it operates Excel (Windows only).
 
-On sync (`ras sync`, `ras watch`, VS Code), for each sheet and `ThisWorkbook` in the workbook, the file `objects/Sheet1.ras` / `objects/ThisWorkbook.ras` is created if it does not exist (spec §14.7.2. It can be turned off with `[sync]` `sheet-files = false` in `ras.toml`). The created file contains only comments with examples of how to write, and does not change the workbook's module until you write code.
+On sync (`ras sync`, `ras watch`, VS Code) and `ras pack` (including when VS Code creates a project), for each sheet and `ThisWorkbook` in the workbook, the file `objects/Sheet1.ras` / `objects/ThisWorkbook.ras` is created if it does not exist (spec §14.7.2. It can be turned off with `[sync]` `sheet-files = false` in `ras.toml`). The created file contains only comments with examples of how to write, and does not change the workbook's module until you write code.

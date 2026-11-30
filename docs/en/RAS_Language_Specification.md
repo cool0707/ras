@@ -1151,7 +1151,7 @@ It validates in real time in the editor and emits `Diagnostic`s.
 ### 7.4 Responsibilities of the VS Code extension (minimal)
 
 * It only launches the binary given by the `ras.path` setting (searched for on PATH when unset) and connects to it as an LSP client.
-* All commands are delegated to the LSP's `workspace/executeCommand`: "Show generated VBA", "Sync now", "Add sheet", "Copy sheet", "Delete sheet", "Rename sheet" (§14.16), "Open in Excel", "Run macro", "Run form in Excel".
+* All commands are delegated to the LSP's `workspace/executeCommand`: "Show generated VBA", "Sync with workbook", "Add sheet", "Copy sheet", "Delete sheet", "Rename sheet" (§14.16), "Open in Excel", "Run macro", "Run form in Excel".
 * The status bar shows the sync state (target workbook, number of unsynced items, drift warnings).
 * IntelliSense (member lists, quick info, parameter info, etc.) is all provided by the LSP server side (`ras lsp`), and the extension has no implementation of its own (§16).
 
@@ -2286,7 +2286,7 @@ Live sync (`ras sync`, `ras watch`, the VS Code language server) and `ras pack` 
 
 #### 14.7.2 Creating a file for each sheet
 
-Live sync (`ras sync`, `ras watch`, the VS Code language server) creates, for each worksheet of the workbook and for `ThisWorkbook`, the module's file `objects/<code name>.ras` (`objects/Sheet1.ras`) / `objects/ThisWorkbook.ras` (§12.2) if it does not exist. This runs after the import of §14.7.1. It can be disabled with `[sync] sheet-files = false` in `ras.toml`.
+Sync (`ras sync`, `ras watch`, the VS Code language server) and `ras pack` create, for each worksheet of the workbook and for `ThisWorkbook`, the module's file `objects/<code name>.ras` (`objects/Sheet1.ras`) / `objects/ThisWorkbook.ras` (§12.2) if it does not exist. This runs after the import of §14.7.1. It can be disabled with `[sync] sheet-files = false` in `ras.toml`.
 
 ```typescript
 // This is the module of the sheet "Sales" (code name Sheet1) (created during sync).
@@ -2305,12 +2305,12 @@ Live sync (`ras sync`, `ras watch`, the VS Code language server) creates, for ea
   * **Duplication:** `objects/<source code name>.ras` is copied as `objects/<target code name>.ras` without changing its content. The sheet itself is written as `this`, so the copied file works as the code of the target sheet. Places that write the source's code name (`Sheet1.range(...)`) are not rewritten (they continue to point to the source sheet).
   * **Code added in the VBE after duplication:** If something was added compared with the source's code, it is imported into the copied file by the rules of §14.7.3. If something from the source's code was rewritten or deleted, the file is copied and then the module is treated as drift (§14.7).
   * **Source unknown:** A module that matches no sheet's code (a sheet duplicated from another workbook, a sheet whose source file has been deleted, etc.) gets no file created, the module is left as is, and it is shown in the sync result.
-  * With `sheet-files = false` and in `ras pack`, no duplication is done either. The module is left as is and shown in the result.
+  * With `sheet-files = false`, no duplication is done either. The module is left as is and shown in the result.
   * A sheet duplicated by a macro at run time does not go through sync, so it runs with the duplicated code as is (`this` points to that sheet). If you sync after saving that workbook, the file is created by the rules above.
 * A file is not created in these cases: a file with the same name exists; or `objects/` has a file that corresponds to no sheet (it is regarded as a sheet whose code name was changed, so nothing is created, and the `E0610` message points out that the file name should be changed).
 * Chart sheets are not covered.
 * A file deleted while its sheet remains is re-created at the next sync (a comment-only file; generated code remaining in the module is removed by the rule of §14.6). If it is not wanted, set `sheet-files = false`. To delete a sheet itself, use `ras sheet remove` (§14.16).
-* `ras pack` does not create files.
+* `ras pack` creates them by the same rules (not when the workbook is open in Excel or when `--output` is specified).
 
 #### 14.7.3 Importing code added in the VBE
 

@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { hoverExpression } from "./debugHover";
+import { showRunResult } from "./sheetView";
 import { FormHost } from "./formRunner/host";
 import { debugExcelMode } from "./runTarget";
 import { rasEnv, t } from "./l10n";
@@ -267,6 +268,12 @@ class RasDebugConfigurationProvider implements vscode.DebugConfigurationProvider
 		if (formHost !== undefined) {
 			env.RAS_FORM_HOST = String(formHost.port);
 		}
+		// On the stand-in for Excel, the workbooks the run changed are shown when it ends.
+		const standIn = addon === undefined && book !== undefined && !config.mockHost;
+		const started = Date.now();
+		const showResult = () => {
+			if (standIn) void showRunResult(root, started).catch(() => undefined);
+		};
 		const runtime = config.runtimeExecutable || setting("debug.runtimeExecutable") || process.execPath;
 		const main = path.join(debugDir, "ras-main.js");
 		const out = channel();
@@ -283,6 +290,7 @@ class RasDebugConfigurationProvider implements vscode.DebugConfigurationProvider
 			child.on("exit", (code) => {
 				out.appendLine(t(`（終了コード ${code ?? "?"}）`, `(exit code ${code ?? "?"})`));
 				formHost?.dispose();
+				showResult();
 			});
 			out.show(true);
 			return undefined;
@@ -305,6 +313,7 @@ class RasDebugConfigurationProvider implements vscode.DebugConfigurationProvider
 			running.delete(id);
 			formHosts.get(id)?.dispose();
 			formHosts.delete(id);
+			showResult();
 		});
 
 		return {

@@ -250,8 +250,10 @@
       {
         "command": "ras.project.new",
         "title": "%command.project.new%",
-        "category": "RAS",
-        "icon": "$(new-folder)"
+        "icon": {
+          "light": "./images/icons/new-project-light.svg",
+          "dark": "./images/icons/new-project-dark.svg"
+        }
       },
       {
         "command": "ras.client.showGeneratedVba",
@@ -262,7 +264,8 @@
       {
         "command": "ras.client.syncNow",
         "title": "%command.syncNow%",
-        "category": "RAS"
+        "category": "RAS",
+        "icon": "$(sync)"
       },
       {
         "command": "ras.client.openInExcel",
@@ -558,6 +561,11 @@
           "command": "ras.userForm.new",
           "when": "view == workbench.explorer.fileView && ras.projectOpen",
           "group": "navigation@-1"
+        },
+        {
+          "command": "ras.client.syncNow",
+          "when": "view == workbench.explorer.fileView && ras.projectOpen",
+          "group": "navigation@0"
         }
       ],
       "editor/title/context": [
