@@ -16,6 +16,7 @@ cd web && npm ci && npm run wasm && npm test && npm run serve   # プレイグ�
 
 - リファレンスサイト（GitHub Pages）の作り方とページの書き方: [tools/docs/README.md](tools/docs/README.md)
 - 英語のドキュメント: サイトのページは `docs/site-en/`（`docs/site/` と同じパス、[英語のサイト](https://cool0707.github.io/ras/en/)）、早見表・言語仕様は `docs/en/`、README は `README.en.md`。日本語のページを変えたら英語のページも合わせて直します（まだ英語のないページは、サイトでは日本語のまま表示され、ビルドは警告を出す）。同梱の定義のドキュメントコメントは、日本語の後に `@en` と英語を書きます
+- 言語仕様の変更履歴: リリースするまでは書きません（冒頭の「〜からの変更」や見出しの「（v0.9で追加）」のような印も付けない）。仕様は現在の内容だけを書き、変更履歴はリリースしたときにそのリリースでの変更として記録します
 - プレイグラウンドの開発: [web/README.md](web/README.md)
 - 実際の Excel と突き合わせるスクリプト（Windows と Excel が必要）: [tools/README.md](tools/README.md)
 - 実装状況と検証の状況: [docs/site/guide/status.md](docs/site/guide/status.md)（[サイト](https://cool0707.github.io/ras/guide/status.html)）

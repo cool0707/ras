@@ -1,78 +1,5 @@
 # RAS Language Specification (Draft v0.9)
 
-> Changes from v0.8
-> * Members and globals of Excel / VBA / Office are referenced with JavaScript naming conventions (camelCase): `ws.cells(r, 1).value`, `msgBox(...)`. The generated VBA uses the spelling from the type library (§15.3.1)
-> * Host collections such as `worksheets` support the same `filter` / `map` / `forEach` etc. as arrays (§4.4)
-> * Added the literal `0cAA` (= 27), which writes an Excel column number as column letters (§2.2)
-> * Added C#-style ranges `xs[1..^1]`, from-the-end indexes `xs[^1]`, and `for (const i of 0..n)`. Added the array methods `step(n)` and `toReversed()` (§4.5)
-> * `ras check --fix` and the editor quick fix rewrite names written with VBA spelling (§7.3, §16.2)
-> * Added named arguments `f(a: 123, c: "abc")` (§3.3). The editor completes argument names (§16.2.1)
-> * Added `range.extend(up, down, left, right)`, which returns a range with rows and columns added on each side (§9.4.1)
-> * A sheet's `range` can also be called with four row/column numbers (`ws.range(2, 4, 8, 9)` = D2:I8) (§9.4.2)
-> * Added the property `range.lastCell`, which returns the bottom-right cell of a range (`ws.usedRange.lastCell`; §9.4.3)
-> * Added extension methods for Range, sheets, and workbooks as the RAS standard library (usable without an import; §3.2.4, §9.5): the search methods `find` / `findAll` / `findByHeaders`, `stepOffset` / `stepResize`, which traverse while taking merged cells and hidden rows and columns into account, `lastRow` / `lastColumn`, `readTable` / `writeTable`, which read and write tables selecting columns by heading, `book.sheet`, which returns a sheet by name or regular expression, `book.copySheet`, and `workbooks.opened` / `ensureOpen`
-> * Added string extension methods (width `width` / `leftWidth` / `rightWidth` / `midWidth`, `toValue`, `countMatchChars`, `longestCommonSubsequence`), regular-expression separators for `split`, `trim(chars)`, array `unique()` / `flat()`, the `path` / `fs` libraries, and `console.time` / `timeLog` / `timeEnd` (§15.4)
-> * Added reading and writing of text files with a specified encoding (`fs.readText` / `writeText` / `readLines` / `writeLines` / `detectEncoding`; UTF-8 (with or without BOM), Shift_JIS, EUC-JP, JIS, UTF-16), and parsing and writing of CSV, JSON, and XML (the `csv` / `json` / `xml` libraries). Bundled type definitions for `ADODB.Stream` (§15.3, §15.4.4 to §15.4.7)
-> * Added `` fx`SUM(A1:A10)` ``, the counterpart of VBA's `[A1]` and `[SUM(A1:A10)]` (shorthand for `Evaluate`; §2.7). The contents are colored as an Excel formula, and worksheet functions are completed
-> * Added regular expression literals `/abc/i` (which create a `VBScript.RegExp`). The flags are `g`, `i`, `m`, and `w`, which does not distinguish half-width from full-width (§2.8)
-> * Added debug execution of user forms (§14.10.7) and execution in Excel (§14.11.8)
-> * Specified the targets of find-references and rename and the names they reject, the kinds of semantic tokens, and the insertion position of not-yet-imported completion candidates (§16.2.5 to §16.2.7)
-> * Added union types `A | B` and type narrowing with `instanceof` / `typeof` (§2.6). Among the members of the bundled type definitions that returned Object / Variant, those whose value type is determined were changed to union types (`activeSheet` and `sheets(1)` are `Excel.Worksheet | Excel.Chart`, `getOpenFilename()` is `string | boolean | any[]`, and so on) (§2.6.5)
-> * Type parameters of classes and interfaces can now have a default type argument `T = type` (§2.4.1)
-> * Added tests (`ras test`). Written in vitest style (`describe` / `test` / `expect`) in `*.test.ras` files under `test/`, and run without starting Excel using the Excel stand-in (§14.10.8) (§14.12)
-> * The "Generate test" action of the editor (VS Code extension and playground) adds a test skeleton for a function to `test/` (§14.12.10)
-> * Standard modules in `src/` can be referenced by module name without `import`, like sheet code names (`Main.hoge()`; §12.1.2)
-> * `import "validation";`, which imports no names, is now a warning (`W0122`; §12.1.3)
-> * `import` paths are written as paths from the project folder in every file (`import { hoge } from "src/main"`; §12.1.3). File-relative paths (`./main`, `../src/main`) are removed (warning `W0121`; rewritten by `ras check --fix`)
-> * RAS files and VBA modules now correspond one to one (§12.1.1). Code for sheets and `ThisWorkbook` is written in `objects/<code name>.ras` and `objects/ThisWorkbook.ras`, and that file becomes the entire document module (§12.2). Events of ActiveX controls on a sheet (§12.2.1) and `WithEvents` events (§12.2.2) can be received with `@on`. Procedures added in the VBE are imported into the RAS file (§14.7.3). Removed: the way of writing sheet event handlers (`@on("Sheet1.Change")`) in any file, `<code name>Events.ras`, and the RAS-managed region of document modules
-> * Added `on` / `addEventListener`, which attach event handlers at run time (§12.2.3). For controls, sheets, workbooks, and `Application`, a class holding a `WithEvents` variable is generated and attached. For shapes, the macro name is set in `OnAction`. Arrow functions in form and sheet files now correctly refer to `this` and to that file's functions and variables (§4.1)
-> * Added form input validation (zod-style schemas and `FormValidator`, which validate when input is committed and show the error in a label below the control) as `validation` of the RAS standard library (§14.11.12)
-> * Added the progress bar `ProgressBar` to form controls (caption, ratio, bar. It is written as a combination of labels and operated through a bundled class with `value` and so on. The default bar color is the Windows accent color) (§14.11.13)
-> * Added the file / folder picker `FilePicker` to form controls (a text box and a button. The button shows `Application.FileDialog`, and `browse()` returns an array of the selected paths (an empty array on cancel). Paths can also be pasted) (§14.11.14). `Application.FileDialog` in execution without Excel can now respond, like `getOpenFilename`
-> * Added dialogs assembled in code without creating a form design (`choose` with arbitrary buttons, `Dialog`, which lays out input fields, and the modeless progress bar `Progress`) (§14.11.15). Controls are laid out at run time on the bundled empty form `RAS_Dialog`. `DoEvents` in debug execution now receives operations on the displayed form
-> * `any` holding a VBA array can now be handled with the same subscripts as VBA (§4.6). Multiple subscripts `v[i, j]`, and `redim(a, 1, n, 1, 3)` / `redimPreserve` / `erase` (`ReDim` / `ReDim Preserve` / `Erase`)
-* Added the `debugger;` statement, which pauses debug execution (§14.10.9). The VBA build outputs nothing. In the playground, you can debug by placing breakpoints in `.ras` files in the browser's developer tools (§14.10.10)
-> * Added `ras sheet` and the VS Code commands, which add, duplicate, delete, and rename sheets in the workbook and in the `objects/` files together (§14.16). For a sheet duplicated in Excel, sync duplicates the source file (§14.7.2)
-> * Added the anchor `anchor` to form controls (§14.11.16). When the form size changes, the generated `UserForm_Resize` code moves and stretches controls according to the specified edges. The designer selects it with a cross-shaped diagram like Visual Studio's, and it also follows form resizing. The designer toolbar gains snap to grid, snap size to grid, spacing (equalize, widen, narrow, remove), and center
-> * Added `resizable` to forms (the user can change the size by dragging the border) and the minimum and maximum inner sizes `minimumWidth`, `minimumHeight`, `maximumWidth`, `maximumHeight` (§14.11.17). The generated code adds a border with the Windows API and restores the size to the range in `UserForm_Resize`. Forms in debug execution can also be resized by dragging the border, and resizing a form in the designer also stays within the range
-> * Import of hand-written VBA from a workbook (§14.7.1) now works on real workbooks. Class modules are imported as `class`. After conversion, the result of type checking is used to rewrite (numeric conditions, the default member of `Range`, bitwise `And` / `Or` / `Not`, implicit type conversions), and anything that cannot be written in RAS, or a procedure that still does not compile after conversion, is imported as is as a `vba` block (§14.7.4). Added the `` vba`…` `` block, `letValue`, and `dynamicArray` for this. A template string can now be written inside `${…}` of a template string.
-> * Top-level `get` / `set` in module, sheet, and form files can now declare properties of that module (VBA `Property Get` / `Let` / `Set`). Accessors, including those of classes, can take arguments (`get item(key: string): T` / `set item(key: string, value: T)`, assigned as `obj.item("k") = v`). Members of `object` / `any`, and Excel / VBA members marked `@property` in the type definitions (`listBox.selected(i)`, `ws.cells(r, c)`, and so on), can also be assigned to in call form (§3.6)
-> * Added the placeholder `placeholder` to `TextBox` (§14.11.18). It is written as a label overlaid on the box and shown in gray while the box is empty and has no focus. Releasing the mouse button over the label hides it and moves focus to the box, and it is shown again when editing ends with the box empty
-> * Made `implements` an error for an interface that has a member whose name contains `_` (including reserved words that get a trailing `_`) (`E0342`; VBA's `Implements` cannot implement such members. §12.1.1)
-
-> Changes from v0.7
-> * Made structs (`struct`) the basic container for data, and added object literals, anonymous object types, tuples, and destructuring (§2.5)
-> * A `Map<K, V>` whose value is a struct is automatically converted to a class that holds an array of structs and a key-to-index mapping (§2.5.6)
-
-> Changes from v0.6
-> * Added editor support (IntelliSense: member lists, quick info, parameter info, etc.) and documentation comments (JSDoc style) (§16)
-> * Selected the reference implementation and the libraries to adopt (§17). Replaced "Main crates (planned)" in §7.2 with §17
-> * Moved open issues to §18
-
-> Changes from v0.5
-> * Added generics. A separate function or class is emitted for each type argument actually used in the project (§2.4)
-
-> Changes from v0.4
-> * Added automatic insertion of `DoEvents` into long-running loops (with throttling) (§10.4). Accompanying this, added macro re-entry prevention and interruption with the Esc key (§12.4)
-> * Limited the target host to Excel (Access / Word are not supported for the time being) (§1)
-
-> Changes from v0.3
-> * Removed the `number` type and changed the numeric types to the C#-style `short` / `int` / `long` / `float` / `double` (§2.1 to 2.3)
-> * Added C#-style extension methods (§3.2)
-
-> Changes from v0.2
-> * Fixed Rust as the implementation language (§7.2)
-> * Fixed that Excel for Mac is out of scope (§1)
-> * Offline writing, which writes directly to `.xlsm` etc. without starting Excel, is supported from the first release (§14.9)
-> * Unified Range ⇔ 2D array subscripts to start at 0 (§9)
-
-> Main additions and changes from v0.1
-> * Changed the §7 toolchain to a "single binary `ras` + thin VS Code extension" configuration
-> * Changed the §2 type mapping to prioritize performance (variables whose type is determined are emitted with concrete types, not `Variant`)
-> * Changed the §4 lambda expressions to "inline expansion first; generate a class only when they escape"
-> * Added to §5 the conversion rules for `finally` / `using` / `throw` and for multiple `try` in one procedure
-> * New: §8 optimization (`inline`, automatic expansion), §9 automatic bulk conversion between Range and 2D arrays, §10 application state control, §11 `declare` (32/64-bit), §12 automatic boilerplate generation, §13 automatic avoidance of VBA pitfalls, §14 Excel sync (live / offline), §15 project structure, §16 open issues
-
 ---
 
 ## 1. Design philosophy and basic policy
@@ -91,7 +18,7 @@
 
 * **Variable and constant declarations:** Use `let` (reassignable) and `const` (not reassignable).
 
-### 2.1 Basic data types and their VBA counterparts (changed in v0.4)
+### 2.1 Basic data types and their VBA counterparts
 
 The TypeScript `number` type does not exist (writing `number` produces an error saying to use `int` or `double`). The numeric types follow C# names.
 
@@ -203,11 +130,11 @@ For a class, one class module is emitted per type argument, such as `Stack__Rang
   
   A type argument that does not satisfy the constraint is an error at compile time.
 * **No infinite expansion:** Recursion in which the type argument grows with each call (such as calling `f<T[]>` inside `f<T>`) is an error.
-* **Default type arguments (added in v0.9):** A type parameter of a class or interface can have a default type argument written as `T = type`. A type written with the type arguments omitted becomes that type argument (`Sheets` in `interface Sheets<T = Worksheet | Chart>` is `Sheets<Worksheet | Chart>`). Type parameters after one with a default type argument also need default type arguments (`E0171`). They cannot be written on type parameters of functions (the type arguments are inferred from the arguments).
+* **Default type arguments:** A type parameter of a class or interface can have a default type argument written as `T = type`. A type written with the type arguments omitted becomes that type argument (`Sheets` in `interface Sheets<T = Worksheet | Chart>` is `Sheets<Worksheet | Chart>`). Type parameters after one with a default type argument also need default type arguments (`E0171`). They cannot be written on type parameters of functions (the type arguments are inferred from the arguments).
 * **Code size warning:** A warning is issued when the number of implementations emitted from one generic definition exceeds the threshold (default 16). The size limits of procedures and modules after expansion are checked by the rules in §13.8.
 * **Lambdas:** Lambdas that are turned into classes inside a generic function (§4.1) are also emitted as separate classes for each combination of type arguments.
 
-### 2.5 Structs, object literals, tuples, and destructuring (added in v0.8)
+### 2.5 Structs, object literals, tuples, and destructuring
 
 Containers that group multiple values are converted to VBA's `Type` (user-defined type). In a `Type`, the position of each field is determined at compile time, and neither memory allocation nor reference counting occurs on creation, so it is lighter than a class (which creates a COM object for each `New`) or a `Scripting.Dictionary` (late binding and hash lookup). In an array, the elements are laid out in a contiguous area.
 
@@ -334,7 +261,7 @@ A VBA `Type` cannot be converted to a `Variant` and cannot appear in the public 
 
 Use a `class` when you want to share references, hold `null`, or put it in `any`.
 
-### 2.6 Union types (added in v0.9)
+### 2.6 Union types
 
 A type whose value is one of several types is written `A | B`. Unlike `any`, only operations common to all members can be used; anything else is used after narrowing the type with a type guard (§2.6.4).
 
@@ -484,7 +411,7 @@ function lookup(code: string) {          // the return value is inferred as cell
 }
 ```
 
-### 2.7 Excel formulas (`` fx`…` ``) (added in v0.9)
+### 2.7 Excel formulas (`` fx`…` ``)
 
 The counterpart of VBA's `[A1]` and `[SUM(A1:A10)]` (shorthand for `Evaluate`) is a template literal with the tag `fx`. `[…]` is not used because it cannot be distinguished from an array literal.
 
@@ -501,7 +428,7 @@ ws.range("B1").value = fx`TODAY()`;
 * **Conversion from VBA (§14.7.1):** `[A1]`, `[$B$2]`, `[Sheet1!A1:B2]`, and `[SUM(A1:A3)]` in expressions become `` fx`…` ``. A bracketed name consisting only of an identifier (`[name]`, such as `[_Default]`) stays as a name.
 * **Editor (§16.2):** The contents of the formula are colored as an Excel formula (functions, cell references, sheet names, strings, numbers, error values, `TRUE` / `FALSE`, operators; inside `${…}` it is RAS). Completion shows Excel worksheet functions (about 520 in the calculation engine of the Excel stand-in; it inserts `NAME(`), and shows parameter info inside the `(` of a function and the signature and description on hovering over a function name. Nothing is shown inside formula strings or cell references. The list of functions (`crates/ras-compiler/stdlib/formula_functions.json`) is generated from the stand-in's engine, and an automated test checks that they match.
 
-### 2.8 Regular expression literals (`/…/`) (added in v0.9)
+### 2.8 Regular expression literals (`/…/`)
 
 Writing `/pattern/flags` creates a `VBScript.RegExp` (§15.3) with that pattern and those flags set.
 
@@ -635,7 +562,7 @@ const last = Sheet1.lastRow();
   * **Output:** only the functions that are used (and the functions they call) are emitted, into one module per library (`RAS_Range`, `RAS_Sheet`, `RAS_Book`, `RAS_Text`, `RAS_Array`; `Option Private Module`). The VBA procedure name is `RAS_` followed by the name with its first letter capitalized (`ws.findAll(…)` → `RAS_Sheet.RAS_FindAll(ws, …)`). This is so that no procedure is created with the same spelling as an Excel member (`Find`), which would make the VBE rewrite the case of `.Find` throughout the project. `path` / `fs` / `csv` / `json` / `xml` (§15.4.3 to §15.4.7) are modules of the RAS standard library that you use via `import`, and they are emitted into `RAS_Path`, `RAS_Fs`, `RAS_Csv`, `RAS_Json` and `RAS_Xml`. To distinguish functions of the same name in two libraries, the procedure names of `csv` / `json` / `xml` include the library name (`csv.parse` → `RAS_Csv.RAS_CsvParse`, `json.parse` → `RAS_Json.RAS_JsonParse`). The `XmlNode` of `xml` becomes the class module `XmlNode`.
   * **Debug run (§14.10):** the same RAS code is converted to JavaScript and run. In a debug run without Excel, it works on the members of the Excel stand-in (§14.10.8).
 
-### 3.3 Named arguments (added in v0.9)
+### 3.3 Named arguments
 
 An argument can be passed in the form `argumentName: value`. Use it to skip over optional arguments (those with a default value or with `?`) and specify only a later argument.
 
@@ -672,7 +599,7 @@ Writing `undefined` in the middle of a positional argument list means that optio
 
 **Passing an omitted argument through as is:** if you write an optional argument of type `any` (`tip?: any`, with no default value) as is in an argument of an Excel / VBA member or of a late-bound call, then when it was omitted (the value is `Empty`) it is also omitted at the destination (`sheet.hyperlinks.add(cell, "", screenTip: tip)`). This lets you relay an optional argument to a member that cannot accept `Empty` as a value. The output is `RAS_Opt(tip)`. When passed to a RAS function, it is passed as an ordinary value (`Empty`).
 
-### 3.5 Variadic arguments (`...rest: any[]`) (added in v0.9)
+### 3.5 Variadic arguments (`...rest: any[]`)
 
 Declaring the last argument as `...name: any[]` receives all arguments passed from that position onward as an array, in any number (VBA's `ParamArray`).
 
@@ -713,7 +640,7 @@ Public Function demo() As String
 End Function
 ```
 
-### 3.6 Accessors (properties: `get` / `set`) (added in v0.9)
+### 3.6 Accessors (properties: `get` / `set`)
 
 `get name(): T { ... }` (getter) and `set name(value: T) { ... }` (setter) declare a property. They become the VBA `Property Get` / `Property Let` / `Property Set` procedures. They exist so that `Property` procedures found in hand-written VBA can be written in RAS without changing the public name or shape. They can be written in two places.
 
@@ -850,7 +777,7 @@ Anonymous functions are specialized for operating on arrays and collections (`ma
   * `indexOf(x, from)` / `includes(x, from)` compare elements as `==` on a union (`RAS_UnionEq`, §2.6.2): values of different kinds are not equal (`null` is not equal to `0` or `""`), and an error value (`#N/A` and the like) does not raise a run-time error. A negative `from` counts from the end, as in JavaScript.
 * **Empty arrays of `any[]`:** An `any[]` lives in a `Variant` (§9.2.1). `[]` and a declaration without an initial value become an empty array (`Array()`), because `ReDim Preserve` of `push` on `Empty` is run-time error 13.
 
-### 4.1 Transpilation specification (changed in v0.2)
+### 4.1 Transpilation specification
 
 Lambda expressions are converted with the following priority.
 
@@ -911,7 +838,7 @@ Public Function Apply(ByVal x As Variant) As Variant
 End Function
 ```
 
-### 4.4 Host collections (added in v0.9)
+### 4.4 Host collections
 
 Host (COM) collections such as `worksheets` / `workbooks` / `ws.shapes` / `Excel.Range` can also have their members processed with the same notation as arrays.
 
@@ -957,7 +884,7 @@ ElseIf ras_n <= UBound(names_) Then
 End If
 ```
 
-### 4.5 Ranges and positions from the end (`..` / `^`) (added in v0.9)
+### 4.5 Ranges and positions from the end (`..` / `^`)
 
 With the same notation as C#, you can take part of an array or string and refer to positions counted from the end.
 
@@ -1028,7 +955,7 @@ Private Sub report(ByRef xs() As Long, ByVal s As String)
 End Sub
 ```
 
-### 4.6 VBA arrays held in `any` (multiple indexes, `redim` / `redimPreserve` / `erase`) (added in v0.9)
+### 4.6 VBA arrays held in `any` (multiple indexes, `redim` / `redimPreserve` / `erase`)
 
 RAS arrays (`T[]` / `T[][]`) are 0-based, and RAS manages their size (§13.3). Hand-written VBA, on the other hand, puts arrays into a `Variant` and uses them with arbitrary lower bounds and multiple dimensions (`ReDim a(1 To n, 1 To 3)`, `v(i, j)` after `v = Range("A1:C10").Value`, `LBound(v, 2)`). So that such code can be written as it is, there is a notation for handling an array held in `any` (VBA's `Variant`) with the same indexes as VBA. For newly written code, use typed arrays (`T[]`) and `range.toArray()`.
 
@@ -1157,13 +1084,13 @@ It validates in real time in the editor and emits `Diagnostic`s.
 11. **(Added) Characters that cannot be represented in the code page:** information that they were escaped automatically (§13.7).
 12. **(Added) Predicted violation of VBA structural limits:** the 64 KB procedure limit, the 24 line-continuation limit, etc. (§13.8).
 13. **(Added) Visualization of optimizations:** places where inline expansion, bulk transfer and loop fusion were applied or could not be applied are shown with a Hint and CodeLens (with the reason).
-14. **(Added in v0.9) Spelling of host names:** writing Excel / VBA / Office members and globals in the VBA spelling (`ws.Cells`, `MsgBox`) gives a warning (`W0304`). The meaning does not change, and `ras check --fix` and the quick fix rewrite them to camelCase (§15.3.1).
-15. **(Added in v0.9) `typeof` comparison:** comparing with a JavaScript type name, as in `typeof x == "string"`, gives a warning (`W0312`). `typeof` returns the same name as VBA's `TypeName` (§2.6.4).
+14. ** Spelling of host names:** writing Excel / VBA / Office members and globals in the VBA spelling (`ws.Cells`, `MsgBox`) gives a warning (`W0304`). The meaning does not change, and `ras check --fix` and the quick fix rewrite them to camelCase (§15.3.1).
+15. ** `typeof` comparison:** comparing with a JavaScript type name, as in `typeof x == "string"`, gives a warning (`W0312`). `typeof` returns the same name as VBA's `TypeName` (§2.6.4).
 16. **(Added) Use of a cell value (`cellValue`):** using a `cellValue` value, which may be an error value (such as `#N/A`), in a comparison, an operation, a condition, a type conversion, or an assignment to something other than `cellValue` without narrowing it with `isError()` or the like gives a warning (`W0313`). This is because VBA raises run-time error 13 (type mismatch) only when the value is an error value (§2.6.6).
 
 ---
 
-## 7. Toolchain architecture (changed in v0.2)
+## 7. Toolchain architecture
 
 ### 7.1 Overall structure
 
@@ -1196,7 +1123,7 @@ It validates in real time in the editor and emits `Diagnostic`s.
   * A single binary with no runtime dependency is easy to produce (Windows x64 / arm64, and Linux / macOS built from the same source for CI).
   * The Win32 APIs needed for sync (`CreateFileMappingW`, event objects) and COM (obtaining Excel through the ROT, `IDispatch` calls) can be handled directly with the `windows` crate.
   * Responsiveness of the LSP, which assumes incremental analysis.
-* **Parser:** a hand-written recursive descent parser (emphasizing error recovery and, for the LSP, position information and subtree reuse). The Chevrotain proposal of v0.1 is not adopted.
+* **Parser:** a hand-written recursive descent parser (emphasizing error recovery and, for the LSP, position information and subtree reuse).
 * **Libraries adopted and reference implementations:** see §17.
 * **Platforms:** distribution targets Windows (x64 / arm64). Live sync (§14.1 to 14.8) is Windows-only. Build, check, LSP and offline writing (§14.9) depend on neither Excel nor Win32, so they also run on Linux for CI.
 
@@ -1442,7 +1369,7 @@ Sheet1.range("B3:D9").lastCell;                   // D9
 * **Transpilation:** Calls the runtime's `RAS_LastCell(rng)` (`rng.Cells(rng.Rows.Count, rng.Columns.Count)`). The range expression is evaluated only once.
 * **Editor:** Shown as a property in completion and hover.
 
-### 9.5 Extension methods for Range, sheet, and workbook (RAS standard library) (added in v0.9)
+### 9.5 Extension methods for Range, sheet, and workbook (RAS standard library)
 
 Frequently written Excel macro tasks — finding a table's headings, following merged cells as a single cell, counting the last row, and reading and writing a table by selecting columns by heading — are provided as extension methods of the RAS standard library (§3.2.4; usable without an import). Names and arguments match the APIs of xljs (`cool0707/xljs`) that do the same thing (`sheet.find` / `findAll`, `lastRow`, `pick` / `untilBlank` of `toRowObjects`, `book.sheet`, `book.copySheet`).
 
@@ -1733,7 +1660,7 @@ The following is added to every module automatically. Users do not write it.
 
 No standard module is generated from a file that has no meaningful code (a file with only comments, blank lines and `import`s, which generates no functions, variables, constants, types or the like). Such a file is not included in the output of `ras build`, nor in what sync and `ras pack` write to the workbook. A module generated earlier is removed by sync as one that is no longer generated. Files for sheets and `ThisWorkbook` (§12.2) are treated as "modules with no code" when they have no code, because the module itself cannot be deleted (code generated earlier is cleared by sync; §14.6).
 
-#### 12.1.1 Correspondence between files and modules (added in v0.9)
+#### 12.1.1 Correspondence between files and modules
 
 RAS files and VBA modules correspond one to one, so that you can tell from the name alone which module of the workbook a file's code goes into, and which file the code of a workbook module came from.
 
@@ -1744,7 +1671,7 @@ RAS files and VBA modules correspond one to one, so that you can tell from the n
 | `objects/ThisWorkbook.ras` | The workbook module (`ThisWorkbook`) | §12.2 |
 | `forms/<form name>.ras` | The code module of that user form | §14.11.2 |
 
-* **A file's code is written only to its corresponding module.** Code written in one file is never written into another file's module. The pre-v0.9 approach, where a sheet event handler could be written in any file (`@on("Sheet1.Change")`), has been abolished (§12.2).
+* **A file's code is written only to its corresponding module.** Code written in one file is never written into another file's module.
 * **A module's code is generated only from its corresponding file.** The whole module is generated from that file; RAS does not manage just part of the code in a workbook. The RAS-managed region of document modules has been abolished (§14.6). The only exception is boilerplate code that the compiler adds (the initialization call added to `ThisWorkbook` (§12.3), and a form's `RAS_FormInit` (§14.11.5)).
 * **Module name:** Determined from the file name (without directory and extension). The first character, and the character after each `_` / `-` / `.` / space, is capitalized, and these separators are removed (`report.ras` → `Report`, `mod_util.ras` → `ModUtil`). A name that starts with a digit gets `Mod` prepended, and names are limited to 31 characters. A name that equals a VBA reserved word gets a trailing `_`. If the file declares a class with the same name (`class Equipment` in `Equipment.ras`), the class module takes that name, so the standard module gets a trailing `_` (`Equipment_`). Files in `objects/` keep their names: the file name (without extension) is the sheet's code name as is (`ThisWorkbook`). If a name determined this way collides, ignoring case, with the name of another file, sheet or form, it is an error (`src/Sheet1.ras` is an error because it collides with the sheet whose code name is `Sheet1`; write the sheet's code in `objects/Sheet1.ras`).
 * **Modules without a file:** The following modules are generated by the compiler and have no corresponding `.ras` file.
@@ -1792,7 +1719,7 @@ import { z } from "validation";               // the RAS standard library has no
 * **`import` that brings in no names:** `import "validation";` (`import {} from "validation"`) brings in no names and so does nothing (a RAS module has no code that runs on `import`; there is nothing equivalent to TypeScript's side-effect `import`). It is treated as a forgotten part and gives warning `W0122`, which shows the forms `import * as validation from "validation"` / `import { … } from "validation"`. For a `src/` module, it shows that the module can be called by module name without `import` (§12.1.2).
 * The `import`s written by the editor's completion (§16.2.7), test generation (§14.12.10) and conversion from VBA (§14.7.1) also use this path form.
 
-### 12.2 Sheet and `ThisWorkbook` files (document modules) (changed in v0.9)
+### 12.2 Sheet and `ThisWorkbook` files (document modules)
 
 The code of worksheet and `ThisWorkbook` modules (document modules) is written in `objects/<sheet code name>.ras` and `objects/ThisWorkbook.ras` (`objects/` is the directory corresponding to "Microsoft Excel Objects" in the VBE Project Explorer, placed directly under the project alongside `src/` and `forms/`). The compiler emits such a file not as a standard module but as **the entire code of that document module**. Document modules cannot be imported as files even in the VBE, so sync (§14.6) and `ras pack` (§14.9) write directly into the code module. This is the same form as a form's code-behind (§14.11.2).
 
@@ -1862,7 +1789,7 @@ function onAnySheetChange(sh: object, target: Excel.Range) { ... }
 * **Files with no code:** A file with only comments (as left when created in §14.7.2) and a sheet with no file are treated as "modules with no code" (§12.1).
 * In debug runs (§14.10) and tests (§14.12) too, `this` represents that sheet (workbook). A debug run without Excel calls handlers in response to the program's operations (§14.10.8).
 
-#### 12.2.1 ActiveX controls on a sheet (added in v0.9)
+#### 12.2.1 ActiveX controls on a sheet
 
 An ActiveX control placed on a sheet (command button, combo box, etc.) is a member of that sheet's module in VBA, and its events are received in the sheet's module. In RAS too, you write this in that sheet's file.
 
@@ -1903,7 +1830,7 @@ function keyDown(keyCode: MSForms.ReturnInteger, shift: short) {
   * If the name is not an ActiveX control of the sheet and the event is `Click`, it is treated as a shape (the list of shapes is not read from the workbook). List and combo boxes (selection) and spin buttons and scroll bars (change) are also `Click`. A name that is not a valid VBA name (`Button 1`) is treated as a shape even in a project that does not specify a workbook. The handler receives no arguments (`E0612`).
 * **Debug runs:** In a debug run connected to Excel (§14.10.3), `this.<control name>` operates the actual control. Events raised by Excel cannot be received (§14.10.5). In a debug run without Excel (§14.10.8) and in tests, controls cannot be used (referencing one gives error 438; it is subject to the warning in §14.15).
 
-#### 12.2.2 Events received with `WithEvents` (added in v0.9)
+#### 12.2.2 Events received with `WithEvents`
 
 Events of an object held in a variable (VBA's `WithEvents`) are received with `@on("<variable name>.<event>")`, writing the variable's name. There is no notation corresponding to `WithEvents`; the compiler declares a variable that has an `@on` handler with `WithEvents`.
 
@@ -1980,7 +1907,7 @@ function onRang(times: int, byref heard: int) { heard += times; }
 * **Running without Excel:** `ras run` / `ras test` call handlers by the same rules.
 * **Importing VBA (§14.7.1):** `Public Event …` in a class module becomes `event …;`, and `RaiseEvent name(…)` becomes `this.name(…)`. A class's `Private WithEvents x As …` and `x_event` procedures become a field and a method with `@on("x.event")`.
 
-#### 12.2.3 Event handlers attached at run time (`on` / `addEventListener`) (added in v0.9)
+#### 12.2.3 Event handlers attached at run time (`on` / `addEventListener`)
 
 `@on` decides the correspondence between handler and event at compile time. When it must be decided at run time (attaching the same handling to all text boxes of a form, attaching and detaching depending on conditions, attaching to objects created at run time), call the object's `on`. It corresponds to the DOM's `addEventListener` and jQuery's `on`.
 
@@ -2318,7 +2245,7 @@ Offset  Size  Contents
 
 > **Implementation note (current version):** Two-way sync of unmanaged modules (saving to `vba/` and detecting changes) and the `vba:` import are not implemented. Instead, on every sync, the workbook's hand-written VBA is converted to RAS, imported into the project, and moved under RAS management (§14.7.1).
 
-#### 14.7.1 Importing hand-written VBA (moving to RAS management) (added in v0.9)
+#### 14.7.1 Importing hand-written VBA (moving to RAS management)
 
 Live sync (`ras sync`, `ras watch`, the VS Code language server) and `ras pack` read the workbook's VBA project before writing, convert the hand-written code that RAS does not yet manage into RAS, and import it into the project. This feature moves an existing workbook as is into a RAS project, and can be disabled with `[sync] pull-unmanaged = false` in `ras.toml`.
 
@@ -2385,7 +2312,7 @@ Live sync (`ras sync`, `ras watch`, the VS Code language server) creates, for ea
 * A file deleted while its sheet remains is re-created at the next sync (a comment-only file; generated code remaining in the module is removed by the rule of §14.6). If it is not wanted, set `sheet-files = false`. To delete a sheet itself, use `ras sheet remove` (§14.16).
 * `ras pack` does not create files.
 
-#### 14.7.3 Importing code added in the VBE (added in v0.9)
+#### 14.7.3 Importing code added in the VBE
 
 When a module that RAS generated (one with a `RAS-GENERATED` line) is edited in the VBE, sync compares the generated code with the current module and imports **what was added** into the RAS file. This is to bring edits such as adding a sheet event procedure in the VBE (choosing from the object and procedure lists) or appending a procedure to a standard module back into the RAS file.
 
@@ -2407,7 +2334,7 @@ When a module that RAS generated (one with a `RAS-GENERATED` line) is edited in 
 * **Writing:** The module is rewritten with the code generated from the file after the import (no overwrite option needed). For a module in which drift remains, only the added items are imported and nothing is written to the module (it waits for the drift choice; choosing "overwrite with RAS" rewrites it with the code generated from the file after the import).
 * The sync result shows the names of the imported procedures and the files they were appended to.
 
-#### 14.7.4 Blocks written as VBA (`vba`), and type-based rewriting in import (added in v0.9)
+#### 14.7.4 Blocks written as VBA (`vba`), and type-based rewriting in import
 
 **`vba` blocks:** Writing `` vba`…` `` at the top level of a file outputs the VBA inside the backticks as is into that file's module. It is for keeping, inside the project, VBA that cannot be written in RAS (`As Any` in `Declare`, conditional compilation, a backward `GoTo`, etc.).
 
@@ -2514,8 +2441,8 @@ Without starting Excel, ras reads and writes the VBA project inside the workbook
 * **Password-protected projects:** If the project is protected (`DPB`), both writing and reading are errors.
 * **Leftover owner files:** Lock detection also looks for the owner file (`~$Book.xlsm`). If Excel terminates abnormally, this file remains and the workbook keeps being judged "open" even though it is not, so the error message points out the file to delete.
 * **Never silently replace hand-written modules:** If the workbook has a standard module, class, or form with the same name that RAS did not generate (it has no `RAS-GENERATED` line), or if the module of a sheet or `ThisWorkbook` whose file has code contains hand-written code (§14.6), it is an error and nothing is written (name comparison is case-insensitive). `--overwrite` allows the replacement.
-* **Detect in advance compile errors that only the VBE would find:** Offline writing does not compile, so kinds of mistakes that would only be found in a VBE dialog after opening the workbook are checked before writing. Because document modules are generated as a whole (§14.6), the duplication of names between a RAS-generated event procedure and a hand-written procedure ("Ambiguous name detected"), which existed in v0.9 and earlier, does not occur.
-* **`Option` statements of document modules:** Because the whole module is generated, `Option Explicit` / `Option Compare Binary` are output at the beginning, as with other modules (§12.2). In v0.9 and earlier they were not output, so as not to collide with the `Option` statements of hand-written code.
+* **Detect in advance compile errors that only the VBE would find:** Offline writing does not compile, so kinds of mistakes that would only be found in a VBE dialog after opening the workbook are checked before writing.
+* **`Option` statements of document modules:** Because the whole module is generated, `Option Explicit` / `Option Compare Binary` are output at the beginning, as with other modules (§12.2).
 
 #### 14.9.4 Offline reading (`ras unpack`)
 
@@ -2627,7 +2554,7 @@ Responses that `dismiss` chooses:
 
 Buttons are pressed with `BM_CLICK`, and if the dialog does not close, it retries with a `WM_COMMAND` notification (up to 3 times). It does not give responses that involve entering a value and continuing (such as typing into an `InputBox`). As a result of closing the dialog, the original call may return with an error (such as error 1004 for a canceled operation).
 
-#### 14.10.7 User forms (added in v0.9)
+#### 14.10.7 User forms
 
 A form's code-behind (§14.11.2) is also a target of debug execution. The debug execution process cannot receive Excel's form events, so the form is not displayed in Excel but **in a VS Code panel**. The code-behind runs as JavaScript like other modules, and breakpoints, stepping, and variable inspection are available. Excel operations (reading and writing cells and so on) are still performed against the real Excel.
 
@@ -2723,7 +2650,7 @@ So that programs that operate Excel can be debugged even in environments where E
 * **Saving:** The project's workbook and files opened with `Workbooks.Open` are not overwritten. A workbook the program changed is saved to `build/debug/workbooks/<workbook name>` at exit (and on `Save` / `SaveAs` to an opened file), and this is shown in the debug console. Saving is done with umya-spreadsheet. The VBA project (including its signature), ActiveX controls, form controls, charts, SmartArt, PivotTables, slicers, and the like are kept, but what umya-spreadsheet does not have (the VML of form controls; "What is missing" in the fork's `FORK.md`) is dropped. A workbook without macros is saved as `.xlsx`.
 * **Input:** `InputBox` returns the default value (or cancel if there is no default value) and shows this in the debug console. `MsgBox` shows in the debug console and returns `vbOK`, as when COM is unavailable.
 
-#### 14.10.9 Pausing (`debugger` statement) (added in v0.9)
+#### 14.10.9 Pausing (`debugger` statement)
 
 `debugger;` is a statement that pauses execution at that position if a debugger is attached (the same as TypeScript / JavaScript). It is used to stop where a breakpoint cannot be placed or is hard to place (right after starting a run in the playground, module initialization, tests).
 
@@ -2741,7 +2668,7 @@ export function rebuild() {
 * **VBA build:** Nothing is emitted (and no line number for `Erl` is assigned). VBA's `Stop` is not emitted. This is so that the VBE does not open and stop in the user's Excel, leaving no effect on the distributed workbook. It also does not affect the conditions for applying loop fusion and bulk transfer (§8 to §9).
 * **Conversion from VBA (`ras vba2ras`):** VBA's `Stop` is still not supported, as before (an error saying it is not converted).
 
-#### 14.10.10 Debugging in the playground (browser developer tools) (added in v0.9)
+#### 14.10.10 Debugging in the playground (browser developer tools)
 
 The playground (`web/`) runs the output of `ras build --target js` (§14.10.2) in a Web Worker. For the debugger it uses the browser's developer tools (such as Chrome / Edge DevTools) as is, and the playground itself has no debugger (the same policy as §14.10.1).
 
@@ -3013,7 +2940,7 @@ When the workbook is open in Excel, forms are applied in the same sync as the mo
 * Editing a form's design or code directly in the VBE does not change the marker line, so the edit stays until `forms/` next changes (drift detection is not performed). To keep design edits made in the VBE, save the workbook and import them into `forms/` with `ras form pull --force` (code edits are not imported; §14.11.6).
 * Nothing is written while a macro is running or in break mode (§14.6). Re-importing a form resets that form's instances and the project's state.
 
-#### 14.11.8 Running in Excel (added in v0.9)
+#### 14.11.8 Running in Excel
 
 "Run in Excel" in VS Code (the CodeLens at the top of a form's code-behind, the button in the designer's title bar, and the command "Run Form in Excel"; Windows only) syncs to the workbook (§14.11.7) and then shows the form in Excel itself.
 
@@ -3130,7 +3057,7 @@ End Sub
 * In the code-behind, `@on("<control name>.<event>")` can handle only events of built-in controls. To attach the same handler to multiple controls (an array of controls), use `on` (§12.2.3).
 * Importing forms during live sync (`VBComponents.Import`) cannot be tested automatically in an environment without Excel. The structure of the `.frx` is checked against files written by Excel (`crates/ras-form/tests/project.rs`).
 
-#### 14.11.12 Input validation (`validation`) (added in v0.9)
+#### 14.11.12 Input validation (`validation`)
 
 Form input is validated with rules built zod-style, and errors are shown in a label under each control. As in modern web input forms, a control is validated when its input is committed (focus leaves it), and once committed it is re-validated on each subsequent edit (so the error disappears as soon as it is fixed). The library is the bundled module `validation` written in RAS (`crates/ras-compiler/stdlib/validation.ras`), output only when used.
 
@@ -3227,7 +3154,7 @@ function ok() {
 * Placing a `FormValidator` in a variable of a module in `src/` does not connect events (in that case, call `commit` and so on yourself).
 * When the form is closed with the `×` button, `Exit` does not occur (no validation).
 
-#### 14.11.13 Progress bar (`ProgressBar`) (added in v0.9)
+#### 14.11.13 Progress bar (`ProgressBar`)
 
 A progress bar combining a label, a percentage, and a bar is placed in the design like a built-in control and operated through properties. MSForms has no progress bar (the Windows common control one is an ActiveX control that is not necessarily present on every PC), so RAS builds one by combining MSForms labels.
 
@@ -3314,7 +3241,7 @@ frmUpload.pbUpload.value = 0;
 * **Debug runs:** The form panel (§14.10.7) draws it as the same four labels as when writing, and operates it with the same class. The accent color is not read (it is drawn with `highlight`).
 * **Designer:** `ProgressBar` is in the "Standard" section of the toolbox. It is drawn on the canvas with the same layout as when written, can be moved and resized like other controls, and the properties in the table above can be edited in the property grid.
 
-#### 14.11.14 File and folder picker (`FilePicker`) (added in v0.9)
+#### 14.11.14 File and folder picker (`FilePicker`)
 
 A pair of a text box for entering a path and a button attached to its right. Pressing the button shows `Application.FileDialog` and puts the chosen path in the box. You can also type or paste directly into the box. The dialog's properties have the same names and values as `FileDialog`, and can be written in the design or in code.
 
@@ -3387,7 +3314,7 @@ export function chooseFolder(): string[] {
 * **Debug runs:** The form panel (§14.10.7) draws it as the same box and button as when writing, and operates it with the same class. In runs without Excel, `Show` of `Application.FileDialog` responds the same as `getOpenFilename` (`getSaveAsFilename` for SaveAs) (`ras run --open-file`, `mockGetOpenFilename` in tests; multiple paths as an array, cancel as `false`). With no response, `FileDialog` gives an error saying Excel is required.
 * **Designer:** `FilePicker` is in the "Standard" section of the toolbox. It can be moved and resized like other controls. `filters` cannot be edited in the property grid (write it in JSON).
 
-#### 14.11.15 Dialogs built in code (`dialog`) (added in v0.9)
+#### 14.11.15 Dialogs built in code (`dialog`)
 
 Dialogs that only let the user pick a button, dialogs with several input fields plus OK / Cancel, and progress bars showing how far a process has come are built from code alone, without creating a form design (`forms/`). The library is the bundled module `dialog` written in RAS (`crates/ras-compiler/stdlib/dialog.ras`).
 
@@ -3567,7 +3494,7 @@ While a `TextBox` is empty and does not have focus, a gray hint is shown over th
 * **Debug runs:** The label is not created; the panel overlays the same hint on the box (an I-beam pointer, and releasing the button focuses the box).
 * **Designer:** Placeholder in the property grid's Appearance. For an empty box, the canvas also shows the hint in gray.
 
-### 14.12 Testing (`ras test`) (added in v0.9)
+### 14.12 Testing (`ras test`)
 
 Test RAS programs automatically without launching Excel. Tests are written in the same form as vitest / Jest (`describe` / `test` / `expect`) and run on the same JavaScript runtime as debug runs (§14.10) with the Excel stand-in (§14.10.8). The goal is identical results on Mac, Linux, Windows without Excel, and CI.
 
@@ -3965,7 +3892,7 @@ ras book edit Book.xlsm --op '{"op":"copy","sheet":"Sheet1","from":"A1:B2","to":
 
   The list of members the stand-in has (`crates/ras-compiler/stdlib/standin.json`) is generated from the stand-in's implementation by `tools/standin/members.js`, and automated tests verify that it matches the implementation. Only references to members whose type is known are checked (members of `any` / `object`, members of union-typed values, and members of objects not in the table above, such as `Font` / `Interior` / `Borders`, are not checked). Cases that are unusable depending on argument values (such as copying a sheet to another workbook) are not checked either.
 
-### 14.16 Adding, duplicating, deleting, and renaming sheets (`ras sheet`) (added in v0.9)
+### 14.16 Adding, duplicating, deleting, and renaming sheets (`ras sheet`)
 
 Lets you add, duplicate, delete, and rename sheets from VS Code and the CLI without operating Excel. A sheet and its file (`objects/<code name>.ras`; §12.2) correspond one to one, so the commands change **the workbook's sheet and the file in `objects/` together**.
 
@@ -4077,7 +4004,7 @@ timeout-ms = 10000
 
 * Type definitions for the Excel object model (`Excel.Range`, `Excel.Worksheet`, etc.) and for the Office and VBA standard functions are bundled.
 * Other COM libraries (ADODB, etc.) are generated from their type libraries with `ras typegen`. Code that uses the generated types is emitted with late binding (`Object` + `CreateObject`) by default, to avoid depending on references (`@earlyBinding` switches to early binding).
-* **Scripting Runtime and VBScript regular expressions (added in v0.9):** Type definitions for `Scripting` (`FileSystemObject`, `File`, `Folder`, `Files`, `Folders`, `TextStream`, `Dictionary`) and `VBScript` (`RegExp`, `MatchCollection`, `Match`, `SubMatches`) are also bundled. Neither library is in the references, so **the generated VBA uses late binding** (variables are `Object`; no reference is needed).
+* **Scripting Runtime and VBScript regular expressions:** Type definitions for `Scripting` (`FileSystemObject`, `File`, `Folder`, `Files`, `Folders`, `TextStream`, `Dictionary`) and `VBScript` (`RegExp`, `MatchCollection`, `Match`, `SubMatches`) are also bundled. Neither library is in the references, so **the generated VBA uses late binding** (variables are `Object`; no reference is needed).
   * **Creating:** Write `new Scripting.FileSystemObject()` / `new Scripting.Dictionary()` / `new VBScript.RegExp()`. A regular expression can also be created with a literal such as `/abc/i` (§2.8). They are emitted to VBA as `CreateObject("Scripting.FileSystemObject")` and so on. Other types (`File`, `TextStream`, etc.) cannot be created with `new`.
   * **Type of `createObject`:** A `createObject` call that passes one of these 3 ProgIDs as a string literal, such as `createObject("Scripting.FileSystemObject")`, has that type instead of `object` (case-insensitive). Member completion and type checking work. When the ProgID is passed in a variable, or for any other ProgID, the type is `object` as before.
   * **Enum values:** `forReading` / `forWriting` / `forAppending` (`IOMode`), `tristateTrue` / `tristateFalse` / `tristateUseDefault` (`Tristate`), and `windowsFolder` / `systemFolder` / `temporaryFolder` (`SpecialFolderConst`) are available. Without the reference, VBA has no such constants, so they are emitted to VBA as numbers (`fso.openTextFile(path, forReading)` becomes `fso.OpenTextFile(path, 1&)`). For attributes (`attributes`) and compare methods (`compareMode`), use the VBA constants (`vbReadOnly`, `vbTextCompare`, etc.).
@@ -4085,9 +4012,9 @@ timeout-ms = 10000
   * **Dictionaries:** For a key-value dictionary, normally use `Map<K, V>` (§13.3). The `Scripting.Dictionary` type exists for existing code that uses `CreateObject("Scripting.Dictionary")` as is (values are `any`; set with `d[key] = value`, read with `d(key)` / `d.item(key)`).
   * **Importing hand-written VBA (§14.7.1):** `Dim fso As New FileSystemObject`, `As Dictionary`, `New RegExp`, `ForReading`, etc. are converted to these types and enum values.
   * See §14.10.5 for how debug runs handle them.
-* **ADO Stream (added in v0.9):** Type definitions for `ADODB` (`Stream` and the enums `StreamTypeEnum`, `SaveOptionsEnum`, `StreamReadEnum`, `StreamWriteEnum`, `LineSeparatorEnum`) are also bundled. It is used to read and write text with a specified character encoding (set `charset` to `"utf-8"`, `"shift_jis"`, etc.). As with `Scripting`, it uses late binding, and is created with `new ADODB.Stream()` / `createObject("ADODB.Stream")` (which has that type). Enum values (`adTypeBinary`, `adTypeText`, `adSaveCreateOverWrite`, `adReadLine`, etc.) are emitted as numbers. The RAS standard library's `fs.readText` / `fs.writeText` (§15.4.4) use it, so normally use those instead.
+* **ADO Stream:** Type definitions for `ADODB` (`Stream` and the enums `StreamTypeEnum`, `SaveOptionsEnum`, `StreamReadEnum`, `StreamWriteEnum`, `LineSeparatorEnum`) are also bundled. It is used to read and write text with a specified character encoding (set `charset` to `"utf-8"`, `"shift_jis"`, etc.). As with `Scripting`, it uses late binding, and is created with `new ADODB.Stream()` / `createObject("ADODB.Stream")` (which has that type). Enum values (`adTypeBinary`, `adTypeText`, `adSaveCreateOverWrite`, `adReadLine`, etc.) are emitted as numbers. The RAS standard library's `fs.readText` / `fs.writeText` (§15.4.4) use it, so normally use those instead.
 
-#### 15.3.1 Name spelling (added in v0.9)
+#### 15.3.1 Name spelling
 
 The Excel / VBA / Office type libraries define member names in PascalCase (`Cells`, `ScreenUpdating`). In RAS source, they are referenced as follows, to match JavaScript naming conventions. Completion, quick info, and diagnostic messages also show this spelling.
 
@@ -4105,7 +4032,7 @@ The Excel / VBA / Office type libraries define member names in PascalCase (`Cell
 * **Names declared by the project stay as they are:** Sheet code names (`Sheet1`) and names declared in `types/*.d.ras` are referenced as written and emitted as is. Only names in the bundled type definitions are converted.
 * **Writing the bundled type definitions:** The `.d.ras` files themselves are written in the type library's spelling (the same form as the output of `ras typegen`). The element type of a collection is expressed with a type argument (`interface Sheets<T>`). A host type used without type arguments gets its default type argument if it has one (`Excel.Sheets` is `Excel.Sheets<Excel.Worksheet | Excel.Chart>`; §2.6.5), and otherwise its elements are `object`. Even for members that the type library declares as returning Object / Variant, when the value's type is known it is written as a union type (§2.6.5).
 
-#### 15.3.2 File operations that use file numbers (added in v0.9)
+#### 15.3.2 File operations that use file numbers
 
 VBA's `Open` / `Close` / `Print #` / `Write #` / `Input #` / `Line Input #` / `Get` / `Put` / `Seek` / `Lock` / `Unlock` / `Width #` / `Name` / `Reset` are statements with their own syntax and cannot be called as functions. In RAS, they are written as built-in functions. Names and argument order follow VB.NET's `Microsoft.VisualBasic.FileSystem`, which turned the same statements into functions (`FileOpen`, `PrintLine`, `LineInput`, etc.). The generated VBA contains the original statements.
 
@@ -4176,7 +4103,7 @@ export function readLines(path: string): string[] {
 * **Debug runs:** In debug runs, tests, and the playground, which have no Excel, the runtime (`ras-scripting.js`) keeps a table of file numbers and reads and writes in the same formats as VBA on Japanese Windows (text is ANSI (Shift_JIS) with CR LF, the `Write #` format, the byte sequences of `Get` / `Put`, and the string length of `forRandom` (2 bytes)). Errors also use the VBA numbers (52 bad file name or number, 53 file not found, 54 bad file mode, 55 file already open, 59 bad record length, 62 input past end of file, 63 bad record number, 67 too many files, 75 path/file access error). `lock` / `unlock` only check that the file is open and do not lock. `Variant` and objects with `Get` / `Put` are not supported (error 445).
 * **Importing hand-written VBA (§14.7.1):** These statements are converted to the functions above (`Open p For Input As #1` → `fileOpen(1, p, forInput)`, `Line Input #1, s` → `s = lineInput(1)`, `Input(5, #1)` → `inputString(1, 5)`). The `,` of `Print #` (next tab position) and `Spc` / `Tab` are not converted (left as TODO).
 
-#### 15.3.3 The `Like` operator and `Null` (`like` / `dbNull`) (added in v0.9)
+#### 15.3.3 The `Like` operator and `Null` (`like` / `dbNull`)
 
 VBA's `Like` operator and `Null` are keywords, neither functions nor variables. In RAS, they are written as the built-in function `like` and the constant `dbNull`.
 
@@ -4213,7 +4140,7 @@ End Sub
   * **Comparing with `==` / `!=`:** `==` / `!=` of `any` values becomes VBA's `=` / `<>`. When one side is `Null`, so is the result: as the very condition of an `if` / `while` / `for` / `?:`, `==` and `!=` are both false (the branch for false is taken); stored in a variable, used with `&&` / `||` or returned, it is run-time error 94. Comparing `dbNull` itself, or a variable the function assigns `dbNull` to (except one the same function checks with `isNull()`), with `==` / `!=` is a warning (`W0314`). Check with `isNull(v)`.
 * **Debug runs (§14.10):** The runtime evaluates `like` by the same rules. `dbNull` is a dedicated value distinct from `Empty` (`null`): `isNull(dbNull)` is `true`, `isEmpty(dbNull)` is `false`, `typeName(dbNull)` is `"Null"`, and `varType(dbNull)` is `1` (`vbNull`). `==` / `!=` behave as in VBA: false as the very condition, run-time error 94 as a value (`$rt.eqCond` / `$rt.eqValue`). In a run connected to Excel, it is passed to COM as `Null` (`VT_NULL`); the Excel stand-in makes assigning it to a cell an empty cell (as Excel does). A `Null` received from COM is still read as `null` (`Empty`), as before.
 
-### 15.4 Strings, arrays, paths, files, CSV, JSON, XML, and timing (RAS standard library) (added in v0.9)
+### 15.4 Strings, arrays, paths, files, CSV, JSON, XML, and timing (RAS standard library)
 
 #### 15.4.1 Strings
 
@@ -4598,39 +4525,24 @@ No Rust library that can **write** `vbaProject.bin` was found (`ovba` is read-on
 
 None at present.
 
-### Decided (v0.3)
+### Decided
 
 * The implementation language is Rust (§7.2).
 * Excel for Mac is out of scope (§1).
 * Offline writing is supported from the first release (§14.9).
 * 2-D arrays that come from a Range are 0-based, and are rebased with zero copy (§9.2.1).
-
-### Decided (v0.4)
-
 * Numeric types are C#-style (`short` / `int` / `long` / `float` / `double`). `number` is removed (§2).
 * C#-style extension methods are supported (§3.2).
-
-### Decided (v0.5)
-
 * `DoEvents` is inserted automatically, with thinning, in long-running loops (§10.4).
 * Access / Word are not supported for the time being (§1).
-
-### Decided (v0.6)
-
 * Generics are emitted as separate functions and classes for each type argument used in the project (§2.4).
-
-### Decided (v0.8)
-
 * The basic container for data is a struct that is converted to a `Type`. Object literals, tuples, and destructuring are provided as struct syntax, and a `Map` whose values are structs is replaced by a class by the compiler (§2.5).
-
-### Decided (v0.9)
-
 * Excel / VBA / Office members and globals are referenced in camelCase, and the generated VBA uses the type library's spelling. The VBA spelling is also accepted, but gives a warning and can be rewritten automatically (§15.3.1).
 * Array methods on host collections are expanded into `For Each`, and the result is returned as an array (§4.4).
 * The code-behind of a user form is written in RAS (`forms/<Name>.ras`) and compiled into the form's code module. Events are received with `@on("<control>.<event>")`, and `this` represents the form. `ras form pull` converts the VBA code to RAS (§14.11.2, §14.11.6).
 * Sync (live sync and `ras pack`) converts the workbook's hand-written standard modules, sheet / `ThisWorkbook` code, and forms made in the VBE to RAS and imports them, and replaces whatever could be converted completely with RAS-generated code (§14.7.1). The approach of moving to RAS management is implemented before the approach of syncing unmanaged modules two-way in `vba/` (§14.7).
 * Tests are written in vitest style (`describe` / `test` / `expect`) in `test/*.test.ras`, separate from the main code. The annotation (`@test`) approach is not adopted. `describe` / `test` are allowed only at top level and inside `describe`, and their names are string literals so that they can be enumerated without running. The default run target is the Excel stand-in, and for each test the workbook is returned to the state after `beforeAll` (§14.12).
-* RAS files and VBA modules correspond one to one (§12.1.1). The code of sheets and `ThisWorkbook` is written in `<code name>.ras` and `ThisWorkbook.ras` under `objects/`, which corresponds to "Microsoft Excel Objects" in the VBE, and the whole document module is generated from that file. Events are received with `@on("Worksheet.<event>")` / `@on("Workbook.<event>")`, and `this` represents the sheet (workbook). Anything VBA cannot place in a document module is an error (§12.2). `<code name>Events.ras` and the RAS-managed region were removed. As before, a file can contain multiple classes, and a class module is generated for each class.
+* RAS files and VBA modules correspond one to one (§12.1.1). The code of sheets and `ThisWorkbook` is written in `<code name>.ras` and `ThisWorkbook.ras` under `objects/`, which corresponds to "Microsoft Excel Objects" in the VBE, and the whole document module is generated from that file. Events are received with `@on("Worksheet.<event>")` / `@on("Workbook.<event>")`, and `this` represents the sheet (workbook). Anything VBA cannot place in a document module is an error (§12.2). As before, a file can contain multiple classes, and a class module is generated for each class.
 * Events of ActiveX controls on a sheet are received with `@on("<control name>.<event>")` in that sheet's file (§12.2.1). No syntax corresponding to `WithEvents` is provided; a variable or field that has an `@on("<variable name>.<event>")` handler is emitted as `WithEvents` (§12.2.2).
 * When a RAS-generated module is edited in the VBE, it is compared with the last-written code per procedure, and added procedures are imported into the RAS file. Rewriting or deleting generated code is treated as drift (§14.7.3).
 * Adding, duplicating, deleting, and renaming sheets is not done by creating or deleting files in `objects/`, but with commands that change the workbook and the files together (`ras sheet`, the VS Code commands). This is because the heading name and position can be specified, and a sheet is never created by a typo in a file name (§14.16). The code of a sheet duplicated in Excel is not deleted; sync duplicates the source file (§14.7.2).
