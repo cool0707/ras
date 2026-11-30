@@ -2286,7 +2286,12 @@ function findEntry(entry) {
     return modules.get(m).entries[f];
 }
 /** Runs an entry point (`Module.proc`, or just `proc` when it is unambiguous). */
-function run(entry) {
+/**
+ * Runs the entry point `entry` (`Module.proc`). `breakOnEntry`: the debug run, which pauses at
+ * the entry's first statement while a debugger is attached (the `debugger;` the debug build
+ * puts in each entry point checks `$rt.breakOnEntry`; only the first one called pauses).
+ */
+function run(entry, { breakOnEntry = false } = {}) {
     // Report an error that escapes the entry point with its RAS frames only. The debugger
     // still stops on it as an uncaught exception before this runs.
     process.on("uncaughtException", (e) => {
@@ -2295,7 +2300,13 @@ function run(entry) {
     });
     const f = findEntry(entry);
     ensureInit();
-    const result = f();
+    module.exports.breakOnEntry = breakOnEntry;
+    let result;
+    try {
+        result = f();
+    } finally {
+        module.exports.breakOnEntry = false;
+    }
     if (formsApi !== null) formsApi.idle();
     return result;
 }
@@ -2598,6 +2609,8 @@ module.exports = {
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,
     vba, declare, module: module_, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, run, serve, form, newForm,
+    // Set by `run` for the debug run: the next entry point called pauses at its first statement.
+    breakOnEntry: false,
 };
 Object.defineProperty(module.exports, "msforms", { get: () => forms().msforms, enumerable: true });
 // The API of test files (spec §14.12), there only in the build of `ras test`.

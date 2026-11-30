@@ -166,7 +166,7 @@ describe("sumTo", () => {
 |---|---|
 | `entry` | 実行する関数（`モジュール名.関数名` または関数名のみ）。省略すると起動時に選びます。 |
 | `project` | `ras.toml` のあるフォルダー。省略時はワークスペースフォルダー。 |
-| `stopOnEntry` | プログラムの先頭で停止します。 |
+| `stopOnEntry` | エントリポイントの関数の最初の行（.ras）で停止します。 |
 | `dialogs` | プログラムが Excel の応答を待っている間に Excel がダイアログを出したときの扱い。`notify`（既定。内容を通知してダイアログを前面に出す）/ `dismiss`（通知したうえでキャンセルに相当するボタンで閉じる。VBA の実行時エラーは「終了」）/ `off`。 |
 | `excel` | プログラムが操作する Excel。`auto`（既定。Windows では Excel、Mac・Linux ではExcel 互換レイヤー）/ `excel`（Excel だけ）/ `standIn`（Windows でもExcel 互換レイヤー）。省略時は設定 `ras.debug.excel`。 |
 | `runtimeExecutable` / `comAddon` / `bookAddon` / `mockHost` | 実行に使う Node.js、Excel 接続用アドオン、Excel 互換レイヤーのアドオン、Excel 互換レイヤーモジュールを差し替えます（通常は不要）。 |

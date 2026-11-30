@@ -48,7 +48,7 @@
   "viewsWelcome.explorer": "Excel ブックと RAS のソースを入れたプロジェクトを作成できます。\n[RAS プロジェクトを作成](command:ras.project.new)",
   "launch.entry": "実行する関数。`モジュール名.関数名`（例: `Report.rebuildReport`）または関数名のみ。省略すると起動時に選びます。",
   "launch.project": "`ras.toml` のあるフォルダー。省略時はワークスペースフォルダー。",
-  "launch.stopOnEntry": "プログラムの先頭で停止します。",
+  "launch.stopOnEntry": "エントリポイントの関数の最初の行（.ras）で停止します。",
   "launch.runtimeExecutable": "プログラムを実行する Node.js のパス。省略時は VS Code に同梱のものを使います。",
   "launch.comAddon": "Excel に接続するためのファイル（`ras_com.node`）のパス。省略時は拡張機能に同梱のものを使います。",
   "launch.mockHost": "Excel の無い環境でのテスト用に、Excel の代わりに接続するファイルのパス。",

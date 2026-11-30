@@ -297,6 +297,11 @@ class RasDebugConfigurationProvider implements vscode.DebugConfigurationProvider
 			return undefined;
 		}
 
+		// `stopOnEntry`: the program pauses at the first statement of the entry point, in its .ras
+		// (the `debugger;` the debug build puts there, spec §14.10.9).
+		if (config.stopOnEntry) {
+			env.RAS_BREAK_ON_ENTRY = "1";
+		}
 		const child = cp.spawn(runtime, ["--enable-source-maps", "--inspect-brk=127.0.0.1:0", main, entry], { cwd: root, env });
 		let port: number;
 		try {
@@ -322,7 +327,7 @@ class RasDebugConfigurationProvider implements vscode.DebugConfigurationProvider
 			address: "127.0.0.1",
 			port,
 			// The process waits at its first line until the breakpoints are in place.
-			continueOnAttach: !config.stopOnEntry,
+			continueOnAttach: true,
 			__rasProcess: id,
 		};
 	}
