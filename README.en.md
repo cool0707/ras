@@ -87,7 +87,7 @@ Excel / VBA members are written with JavaScript naming conventions (camelCase), 
 | **Debugging** | Breakpoints and stepping in VS Code, running against real Excel or the stand-in (see [Debugging](https://cool0707.github.io/ras/en/guide/debug.html)) |
 | **User forms** | Forms built in the designer with RAS code-behind, dialogs built from code alone, input validation (see [User forms](https://cool0707.github.io/ras/en/guide/forms.html) and [Dialogs](https://cool0707.github.io/ras/en/api/dialog.html)) |
 | **Workbook tools** | Inspect, compare, and show workbooks in a grid, and edit them with the same operations as Excel (see [Viewing and comparing workbooks](https://cool0707.github.io/ras/en/guide/book.html) and [Editing workbooks](https://cool0707.github.io/ras/en/guide/book-edit.html)) |
-| **Bundled libraries** | Range extension methods, files, CSV, JSON, XML, strings, and arrays (see the [libraries](https://cool0707.github.io/ras/en/api/range.html)) |
+| **RAS standard library** | Range extension methods, files, CSV, JSON, XML, strings, and arrays (see the [libraries](https://cool0707.github.io/ras/en/api/range.html)) |
 | **For AI agents** | The `AGENTS.md` guide, JSON diagnostics, `ras explain` (see [Using it with AI agents](https://cool0707.github.io/ras/en/guide/ai.html)) |
 
 ## Try it in the browser
@@ -127,7 +127,7 @@ Open Book.xlsm in Excel and run the macro from Developer → Macros. In VS Code,
 | Running, testing, debugging | [Running without Excel](https://cool0707.github.io/ras/en/guide/run.html) ・ [Testing](https://cool0707.github.io/ras/en/guide/test.html) ・ [Debugging](https://cool0707.github.io/ras/en/guide/debug.html) |
 | Workbook tools | [View and compare](https://cool0707.github.io/ras/en/guide/book.html) ・ [Edit](https://cool0707.github.io/ras/en/guide/book-edit.html) |
 | Tools | [VS Code extension](https://cool0707.github.io/ras/en/guide/vscode.html) ・ [Commands](https://cool0707.github.io/ras/en/guide/commands.html) ・ [Using it with AI agents](https://cool0707.github.io/ras/en/guide/ai.html) |
-| API | [Bundled libraries](https://cool0707.github.io/ras/en/api/range.html) ・ [Excel and VBA type definitions](https://cool0707.github.io/ras/en/types/excel.html) |
+| API | [RAS standard library](https://cool0707.github.io/ras/en/api/range.html) ・ [Excel and VBA type definitions](https://cool0707.github.io/ras/en/types/excel.html) |
 | Status and plans | [Implementation status and verification](https://cool0707.github.io/ras/en/guide/status.html) ・ [Planned features](docs/ROADMAP.md) |
 
 The sources of the reference are in [docs/site-en](docs/site-en). For developing RAS itself, see [CONTRIBUTING.md](CONTRIBUTING.md).

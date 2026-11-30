@@ -87,7 +87,7 @@ Excel / VBA のメンバーは JavaScript の命名規則（camelCase）で書�
 | **デバッグ** | VS Code でブレークポイント・ステップ実行。実際の Excel か互換レイヤーに対して動かす（[デバッグ](https://cool0707.github.io/ras/guide/debug.html)） |
 | **ユーザーフォーム** | デザイナーで作るフォームと RAS のコードビハインド、コードだけで作るダイアログ、入力のバリデーション（[ユーザーフォーム](https://cool0707.github.io/ras/guide/forms.html)・[ダイアログ](https://cool0707.github.io/ras/api/dialog.html)） |
 | **ブックのツール** | ブックの中身を見る・比べる・グリッドで表示する・Excel と同じ操作で編集する（[ブックを見る・比べる](https://cool0707.github.io/ras/guide/book.html)・[ブックを編集する](https://cool0707.github.io/ras/guide/book-edit.html)） |
-| **同梱のライブラリ** | Range の拡張メソッド、ファイル・CSV・JSON・XML、文字列・配列（[ライブラリ](https://cool0707.github.io/ras/api/range.html)） |
+| **RAS標準ライブラリ** | Range の拡張メソッド、ファイル・CSV・JSON・XML、文字列・配列（[ライブラリ](https://cool0707.github.io/ras/api/range.html)） |
 | **AI エージェント向け** | 手引き `AGENTS.md`、JSON の診断、`ras explain`（[AI エージェントと使う](https://cool0707.github.io/ras/guide/ai.html)） |
 
 ## ブラウザで試す
@@ -127,7 +127,7 @@ Book.xlsm を Excel で開き、［開発］→［マクロ］から実行しま
 | 実行・テスト・デバッグ | [Excel なしで動かす](https://cool0707.github.io/ras/guide/run.html)・[テスト](https://cool0707.github.io/ras/guide/test.html)・[デバッグ](https://cool0707.github.io/ras/guide/debug.html) |
 | ブックのツール | [見る・比べる](https://cool0707.github.io/ras/guide/book.html)・[編集する](https://cool0707.github.io/ras/guide/book-edit.html) |
 | ツール | [VS Code 拡張](https://cool0707.github.io/ras/guide/vscode.html)・[コマンド](https://cool0707.github.io/ras/guide/commands.html)・[AI エージェントと使う](https://cool0707.github.io/ras/guide/ai.html) |
-| API | [同梱のライブラリ](https://cool0707.github.io/ras/api/range.html)・[Excel・VBA の型定義](https://cool0707.github.io/ras/types/excel.html) |
+| API | [RAS標準ライブラリ](https://cool0707.github.io/ras/api/range.html)・[Excel・VBA の型定義](https://cool0707.github.io/ras/types/excel.html) |
 | 現状と予定 | [実装状況と検証](https://cool0707.github.io/ras/guide/status.html)・[今後実装する機能](docs/ROADMAP.md) |
 
 リファレンスの原稿は [docs/site](docs/site) にあります。RAS 自体の開発については [CONTRIBUTING.md](CONTRIBUTING.md) を参照してください。

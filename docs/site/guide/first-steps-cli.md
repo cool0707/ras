@@ -83,7 +83,7 @@ ras pack                       # Excel を起動せず、Book.xlsm の VBA プ�
 - [早見表](cheatsheet.md): 構文と Excel の操作
 - [シートとブックのコード](sheets.md): イベント（`Worksheet.Change` など）の受け取り方
 - [テスト](test.md): `test/*.test.ras` のテスト
-- [同梱のライブラリ](../api/range.md): Range の拡張メソッド、ファイル・CSV・JSON
+- [RAS標準ライブラリ](../api/range.md): Range の拡張メソッド、ファイル・CSV・JSON
 - [VS Code 拡張](vscode.md): コマンド・設定・シートプレビュー・デザイナー
 - [コマンド](commands.md): `ras` のコマンドの一覧
 - サンプルプロジェクト: [examples/sales-report](../../../examples/sales-report)（`ras --project examples/sales-report build`）

@@ -4,7 +4,7 @@ description: XML の解析と書き出し。文書を XmlNode の木で表しま
 api: xml
 ---
 
-XML を読み書きする同梱のライブラリです。MSXML を使わず RAS で解析・書き出しするので、Excel なしの実行・テストでも同じ結果になります。文書は `XmlNode`（要素・文字列・CDATA・コメント）の木で表します。関数は VBA のモジュール `RAS_Xml` に、`XmlNode` はクラス モジュールに出力されます。
+XML を読み書きする RAS標準ライブラリです。MSXML を使わず RAS で解析・書き出しするので、Excel なしの実行・テストでも同じ結果になります。文書は `XmlNode`（要素・文字列・CDATA・コメント）の木で表します。関数は VBA のモジュール `RAS_Xml` に、`XmlNode` はクラス モジュールに出力されます。
 
 ```typescript
 import * as xml from "xml";

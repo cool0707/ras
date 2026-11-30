@@ -54,7 +54,7 @@ pub const ENTRIES: &[Entry] = &[
     x(
         "E0121",
         "モジュールが見つからない",
-        "`import` の `from` に書いたモジュールがありません。パスは、どのファイルからでもプロジェクトのフォルダー（`ras.toml` のあるフォルダー）から書き、拡張子 `.ras` は書きません（`\"src/lib/str\"`、テストの補助の `\"test/helper\"`）。同梱のライブラリは `\"win32\"` のようにパスなしで書きます。`src/` のモジュールは、`import` しなくても `Str.padLeft(...)` のようにモジュール名で呼べます。",
+        "`import` の `from` に書いたモジュールがありません。パスは、どのファイルからでもプロジェクトのフォルダー（`ras.toml` のあるフォルダー）から書き、拡張子 `.ras` は書きません（`\"src/lib/str\"`、テストの補助の `\"test/helper\"`）。RAS標準ライブラリは `\"win32\"` のようにパスなしで書きます。`src/` のモジュールは、`import` しなくても `Str.padLeft(...)` のようにモジュール名で呼べます。",
         "// src/report.ras から src/lib/str.ras を使う\nimport { padLeft } from \"src/lib/str\";",
     ),
     e("E0122", "自分自身のインポート", "モジュールが自分自身を `import` しています。同じファイルの中の宣言は、`import` なしで使えます。"),
@@ -260,7 +260,7 @@ pub const ENTRIES: &[Entry] = &[
     x(
         "W0122",
         "何も取り込まない `import`",
-        "`import \"validation\";`（`import {} from \"validation\"`）は、名前を何も取り込まないので何もしません（RAS のモジュールには、`import` したときに動くコードがありません）。同梱のライブラリは、名前空間として取り込むか（`import * as z from \"validation\"`）、使う名前を書いて取り込みます（`import { FormValidator } from \"validation\"`）。`src/` のモジュールは `import` しなくても `Main.hoge()` のようにモジュール名で呼べるので、この行は消してかまいません。",
+        "`import \"validation\";`（`import {} from \"validation\"`）は、名前を何も取り込まないので何もしません（RAS のモジュールには、`import` したときに動くコードがありません）。RAS標準ライブラリは、名前空間として取り込むか（`import * as z from \"validation\"`）、使う名前を書いて取り込みます（`import { FormValidator } from \"validation\"`）。`src/` のモジュールは `import` しなくても `Main.hoge()` のようにモジュール名で呼べるので、この行は消してかまいません。",
         "import \"validation\";                 // 警告\nimport * as z from \"validation\";       // OK: z.string()",
     ),
     x(

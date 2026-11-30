@@ -1,4 +1,4 @@
-// ファイルとフォルダー（同梱のライブラリ。`import * as fs from "fs";` で使う。仕様 §15.4.4）。
+// ファイルとフォルダー（RAS標準ライブラリ。`import * as fs from "fs";` で使う。仕様 §15.4.4）。
 // `Scripting.FileSystemObject` を使い、文字コードを指定した読み書きには `ADODB.Stream` を使う。
 // 使われた関数だけが VBA のモジュール RAS_Fs に出力される。
 

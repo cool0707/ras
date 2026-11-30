@@ -4,7 +4,7 @@ description: Manipulate path strings (join, file name, folder, extension).
 api: path
 ---
 
-A bundled library that deals only with path strings. It never touches files (it does not check whether they exist). Both `\` and `/` are accepted as separators, and `\` is used when joining. It is emitted into the VBA module `RAS_Path`.
+The RAS standard library module that deals only with path strings. It never touches files (it does not check whether they exist). Both `\` and `/` are accepted as separators, and `\` is used when joining. It is emitted into the VBA module `RAS_Path`.
 
 ```typescript
 import * as path from "path";

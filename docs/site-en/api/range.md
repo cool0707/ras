@@ -4,7 +4,7 @@ description: Extension methods for Range, Worksheet and Workbook (find, navigate
 api: ras_range, ras_sheet, ras_book
 ---
 
-These are extension methods added to Excel's `Range`, `Worksheet`, `Workbook` and `Workbooks` (the bundled libraries `ras_range` / `ras_sheet` / `ras_book`). You can use them without importing anything. Only the methods you use are emitted into the VBA modules `RAS_Range`, `RAS_Sheet` and `RAS_Book`. Excel's own members (`cells`, `end`, `currentRegion`, etc.) are in the [Excel type definitions](../types/excel.md).
+These are extension methods added to Excel's `Range`, `Worksheet`, `Workbook` and `Workbooks` (`ras_range` / `ras_sheet` / `ras_book` of the RAS standard library). You can use them without importing anything. Only the methods you use are emitted into the VBA modules `RAS_Range`, `RAS_Sheet` and `RAS_Book`. Excel's own members (`cells`, `end`, `currentRegion`, etc.) are in the [Excel type definitions](../types/excel.md).
 
 ```typescript
 export function salesTotal(): double {

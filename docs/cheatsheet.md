@@ -262,7 +262,7 @@ export function sums(code: string): double {
 }
 ```
 
-Range・シート・ブック・文字列・配列には、同梱のライブラリの拡張メソッドがあります（インポートなしで使えます。仕様 §9.5・§15.4）。
+Range・シート・ブック・文字列・配列には、RAS標準ライブラリの拡張メソッドがあります（インポートなしで使えます。仕様 §9.5・§15.4）。
 
 ```typescript
 import * as path from "path";

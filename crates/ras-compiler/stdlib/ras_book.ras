@@ -1,4 +1,4 @@
-// Workbook・Workbooks の拡張メソッド（同梱のライブラリ。インポートしなくても使える。仕様 §9.5）。
+// Workbook・Workbooks の拡張メソッド（RAS標準ライブラリ。インポートしなくても使える。仕様 §9.5）。
 // 使われた関数だけが VBA のモジュール RAS_Book に出力される。
 
 import { loose } from "ras_range";

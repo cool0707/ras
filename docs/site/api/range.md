@@ -4,7 +4,7 @@ description: Range・Worksheet・Workbook の拡張メソッド（探す・た�
 api: ras_range, ras_sheet, ras_book
 ---
 
-Excel の `Range`・`Worksheet`・`Workbook`・`Workbooks` に足される拡張メソッドです（同梱のライブラリ `ras_range` / `ras_sheet` / `ras_book`）。インポートしなくても使えます。使ったメソッドだけが VBA のモジュール `RAS_Range`・`RAS_Sheet`・`RAS_Book` に出力されます。Excel 自身のメンバー（`cells`・`end`・`currentRegion` など）は [Excel の型定義](../types/excel.md) にあります。
+Excel の `Range`・`Worksheet`・`Workbook`・`Workbooks` に足される拡張メソッドです（RAS標準ライブラリの `ras_range` / `ras_sheet` / `ras_book`）。インポートしなくても使えます。使ったメソッドだけが VBA のモジュール `RAS_Range`・`RAS_Sheet`・`RAS_Book` に出力されます。Excel 自身のメンバー（`cells`・`end`・`currentRegion` など）は [Excel の型定義](../types/excel.md) にあります。
 
 ```typescript
 export function salesTotal(): double {

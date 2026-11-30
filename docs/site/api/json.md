@@ -4,7 +4,7 @@ description: JSON の解析と書き出し。オブジェクトは Map<string, a
 api: json
 ---
 
-JSON を読み書きする同梱のライブラリです。オブジェクトは `Map<string, any>`（`Scripting.Dictionary`。キーの順を保つ）、配列は `any[]`（0 始まり）、文字列・数値（`int` / `double`）・真偽値はそのまま、`null` は `null`（`Empty`）で表します。VBA のモジュール `RAS_Json` に出力されます。
+JSON を読み書きする RAS標準ライブラリです。オブジェクトは `Map<string, any>`（`Scripting.Dictionary`。キーの順を保つ）、配列は `any[]`（0 始まり）、文字列・数値（`int` / `double`）・真偽値はそのまま、`null` は `null`（`Empty`）で表します。VBA のモジュール `RAS_Json` に出力されます。
 
 ```typescript
 import * as json from "json";

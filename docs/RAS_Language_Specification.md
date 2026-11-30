@@ -10,7 +10,7 @@
 > * 上下左右に行・列を足した範囲を返す `range.extend(up, down, left, right)` を追加（§9.4.1）
 > * シートの `range` を行・列の番号 4 つ（`ws.range(2, 4, 8, 9)` = D2:I8）でも呼べるようにした（§9.4.2）
 > * 範囲の右下のセルを返すプロパティ `range.lastCell` を追加（`ws.usedRange.lastCell`。§9.4.3）
-> * Range・シート・ブックの拡張メソッドを同梱のライブラリとして追加（インポートなしで使える。§3.2.4、§9.5）: 探す `find` / `findAll` / `findByHeaders`、結合セル・非表示の行と列を考えてたどる `stepOffset` / `stepResize`、最終行・最終列 `lastRow` / `lastColumn`、見出しで列を選ぶ表の読み書き `readTable` / `writeTable`、名前・正規表現でシートを返す `book.sheet`、`book.copySheet`、`workbooks.opened` / `ensureOpen`
+> * Range・シート・ブックの拡張メソッドを RAS標準ライブラリとして追加（インポートなしで使える。§3.2.4、§9.5）: 探す `find` / `findAll` / `findByHeaders`、結合セル・非表示の行と列を考えてたどる `stepOffset` / `stepResize`、最終行・最終列 `lastRow` / `lastColumn`、見出しで列を選ぶ表の読み書き `readTable` / `writeTable`、名前・正規表現でシートを返す `book.sheet`、`book.copySheet`、`workbooks.opened` / `ensureOpen`
 > * 文字列の拡張メソッド（幅 `width` / `leftWidth` / `rightWidth` / `midWidth`、`toValue`、`countMatchChars`、`longestCommonSubsequence`）、`split` の正規表現での区切り、`trim(chars)`、配列の `unique()` / `flat()`、`path` / `fs` のライブラリ、`console.time` / `timeLog` / `timeEnd` を追加（§15.4）
 > * 文字コードを指定したテキスト ファイルの読み書き（`fs.readText` / `writeText` / `readLines` / `writeLines` / `detectEncoding`。UTF-8（BOM の有無）・Shift_JIS・EUC-JP・JIS・UTF-16）と、CSV・JSON・XML の解析と書き出し（`csv` / `json` / `xml` のライブラリ）を追加。`ADODB.Stream` の型定義を同梱した（§15.3、§15.4.4〜§15.4.7）
 > * VBA の `[A1]`・`[SUM(A1:A10)]`（`Evaluate` の省略形）に当たる `` fx`SUM(A1:A10)` `` を追加（§2.7）。数式の中は Excel の数式として色分けし、ワークシート関数を補完する
@@ -26,7 +26,7 @@
 > * `import` のパスは、どのファイルからもプロジェクトのフォルダーからのパスで書く（`import { hoge } from "src/main"`。§12.1.3）。ファイルからの相対パス（`./main`、`../src/main`）は廃止した（警告 `W0121`。`ras check --fix` で書き換える）
 > * RAS のファイルと VBA のモジュールを一対一に対応させる（§12.1.1）。シート・`ThisWorkbook` のコードは `objects/<コード名>.ras`・`objects/ThisWorkbook.ras` に書き、そのファイルがドキュメントモジュール全体になる（§12.2）。シートの上の ActiveX コントロールのイベント（§12.2.1）と `WithEvents` のイベント（§12.2.2）を `@on` で受け取れる。VBE で足したプロシージャは RAS のファイルに取り込む（§14.7.3）。シートのイベントハンドラ（`@on("Sheet1.Change")`）をどのファイルにも書ける方式、`<コード名>Events.ras`、ドキュメントモジュールの RAS 管理領域は廃止した
 > * イベントハンドラを実行時に付ける `on` / `addEventListener` を追加（§12.2.3）。コントロール・シート・ブック・`Application` には、`WithEvents` の変数を持つクラスを生成して付ける。図形には `OnAction` にマクロの名前を設定する。フォーム・シートのファイルのアロー関数が、`this` とそのファイルの関数・変数を正しく参照するようにした（§4.1）
-> * フォームの入力のバリデーション（zod 風のスキーマと `FormValidator`。入力の確定時に検証し、エラーをコントロールの下のラベルに表示する）を同梱のライブラリ `validation` として追加（§14.11.12）
+> * フォームの入力のバリデーション（zod 風のスキーマと `FormValidator`。入力の確定時に検証し、エラーをコントロールの下のラベルに表示する）を RAS標準ライブラリの `validation` として追加（§14.11.12）
 > * フォームのコントロールにプログレスバー `ProgressBar`（キャプション・割合・バー。ラベルを組み合わせて書き込み、同梱のクラスで `value` などを操作する。バーの色の既定は Windows のアクセント カラー）を追加（§14.11.13）
 > * フォームのコントロールにファイル・フォルダーの選択欄 `FilePicker`（テキスト ボックスとボタン。ボタンで `Application.FileDialog` を表示し、`browse()` は選んだパスの配列（キャンセルは空の配列）を返す。パスは貼り付けもできる）を追加（§14.11.14）。Excel のない実行の `Application.FileDialog` を、`getOpenFilename` と同じく応答できるようにした
 > * フォームのデザインを作らずにコードで組み立てるダイアログ（任意のボタンの `choose`、入力欄を並べる `Dialog`、モードレスのプログレスバー `Progress`）を追加（§14.11.15）。同梱の空のフォーム `RAS_Dialog` に実行時にコントロールを並べる。デバッグ実行の `DoEvents` で、表示中のフォームの操作を受け取るようにした
@@ -630,9 +630,9 @@ const last = Sheet1.lastRow();
 
 * `map` / `filter` / `forEach` / `reduce` 等の配列メソッド、文字列メソッド（`trim`, `padLeft`, `startsWith` 等）、Range 用の `toArray` / `fromArray`（§9.4）は、標準ライブラリの拡張メソッドとして定義する。ユーザー定義の拡張メソッドと同じ仕組みで解決され、§4 のループ融合はこれらに対するコンパイラ組み込みの最適化として行う。
 * 標準ライブラリの拡張メソッドは暗黙にインポートされる。ユーザー定義の同名・同シグネチャの拡張メソッドがスコープにある場合はユーザー定義が優先する（警告を出す）。
-* **同梱のライブラリ（RAS で書いたもの）:** Range・シート・ブック（§9.5）と文字列・配列（§15.4.1、§15.4.2）の拡張メソッドは、コンパイラに同梱した RAS のモジュール（`crates/ras-compiler/stdlib/ras_range.ras` などの `ras_range` / `ras_sheet` / `ras_book` / `ras_text` / `ras_array`）に書いてある。`export` された拡張メソッドは、どのモジュールでもインポートなしで使える。
-  * **優先順位:** 型のメンバー（Excel の `Range.Find` など）が最も優先で、次にモジュール自身とインポートした拡張メソッド、最後に同梱のライブラリの拡張メソッド。プロジェクトが同じ名前の拡張メソッド（`lastRow(this: Excel.Worksheet)` など）を持っていれば、警告なしにそちらを呼ぶ。
-  * **出力:** 使った関数（とそれが呼ぶ関数）だけを、ライブラリごとのモジュール（`RAS_Range`・`RAS_Sheet`・`RAS_Book`・`RAS_Text`・`RAS_Array`。`Option Private Module`）に出力する。VBA の手続き名は `RAS_` の後に名前の先頭を大文字にしたもの（`ws.findAll(…)` → `RAS_Sheet.RAS_FindAll(ws, …)`）。Excel のメンバーと同じ綴りの手続き（`Find`）を作って、VBE がプロジェクト全体の `.Find` の大文字小文字を書き換えることがないようにするため。`path` / `fs` / `csv` / `json` / `xml`（§15.4.3〜§15.4.7）は `import` して使う同梱のライブラリで、`RAS_Path`・`RAS_Fs`・`RAS_Csv`・`RAS_Json`・`RAS_Xml` に出力する。2 つのライブラリにある同じ名前の関数を区別するため、`csv` / `json` / `xml` の手続き名にはライブラリの名前を挟む（`csv.parse` → `RAS_Csv.RAS_CsvParse`、`json.parse` → `RAS_Json.RAS_JsonParse`）。`xml` の `XmlNode` はクラス モジュール `XmlNode` になる。
+* **RAS標準ライブラリ（RAS で書いたもの）:** Range・シート・ブック（§9.5）と文字列・配列（§15.4.1、§15.4.2）の拡張メソッドは、コンパイラに同梱した RAS のモジュール（`crates/ras-compiler/stdlib/ras_range.ras` などの `ras_range` / `ras_sheet` / `ras_book` / `ras_text` / `ras_array`）に書いてある。`export` された拡張メソッドは、どのモジュールでもインポートなしで使える。
+  * **優先順位:** 型のメンバー（Excel の `Range.Find` など）が最も優先で、次にモジュール自身とインポートした拡張メソッド、最後に RAS標準ライブラリの拡張メソッド。プロジェクトが同じ名前の拡張メソッド（`lastRow(this: Excel.Worksheet)` など）を持っていれば、警告なしにそちらを呼ぶ。
+  * **出力:** 使った関数（とそれが呼ぶ関数）だけを、ライブラリごとのモジュール（`RAS_Range`・`RAS_Sheet`・`RAS_Book`・`RAS_Text`・`RAS_Array`。`Option Private Module`）に出力する。VBA の手続き名は `RAS_` の後に名前の先頭を大文字にしたもの（`ws.findAll(…)` → `RAS_Sheet.RAS_FindAll(ws, …)`）。Excel のメンバーと同じ綴りの手続き（`Find`）を作って、VBE がプロジェクト全体の `.Find` の大文字小文字を書き換えることがないようにするため。`path` / `fs` / `csv` / `json` / `xml`（§15.4.3〜§15.4.7）は `import` して使う RAS標準ライブラリで、`RAS_Path`・`RAS_Fs`・`RAS_Csv`・`RAS_Json`・`RAS_Xml` に出力する。2 つのライブラリにある同じ名前の関数を区別するため、`csv` / `json` / `xml` の手続き名にはライブラリの名前を挟む（`csv.parse` → `RAS_Csv.RAS_CsvParse`、`json.parse` → `RAS_Json.RAS_JsonParse`）。`xml` の `XmlNode` はクラス モジュール `XmlNode` になる。
   * **デバッグ実行（§14.10）:** 同じ RAS のコードを JavaScript に変換して実行する。Excel のないデバッグ実行では、Excel 互換レイヤーのメンバー（§14.10.8）で動く。
 
 ### 3.3 名前付き引数（v0.9で追加）
@@ -1442,9 +1442,9 @@ Sheet1.range("B3:D9").lastCell;                   // D9
 * **トランスパイル仕様:** ランタイムの `RAS_LastCell(rng)`（`rng.Cells(rng.Rows.Count, rng.Columns.Count)`）を呼ぶ。範囲の式は 1 回だけ評価する。
 * **エディタ:** 補完・ホバーにプロパティとして表示する。
 
-### 9.5 Range・シート・ブックの拡張メソッド（同梱のライブラリ）（v0.9で追加）
+### 9.5 Range・シート・ブックの拡張メソッド（RAS標準ライブラリ）（v0.9で追加）
 
-表の見出しを探す、結合セルを 1 つのセルとしてたどる、最終行を数える、見出しで列を選んで表を読み書きするといった、Excel のマクロでよく書く処理を、同梱のライブラリの拡張メソッドとして用意する（§3.2.4。インポートなしで使える）。名前と引数は xljs（`cool0707/xljs`）の同じ働きの API（`sheet.find` / `findAll`、`lastRow`、`toRowObjects` の `pick` / `untilBlank`、`book.sheet`、`book.copySheet`）に合わせている。
+表の見出しを探す、結合セルを 1 つのセルとしてたどる、最終行を数える、見出しで列を選んで表を読み書きするといった、Excel のマクロでよく書く処理を、RAS標準ライブラリの拡張メソッドとして用意する（§3.2.4。インポートなしで使える）。名前と引数は xljs（`cool0707/xljs`）の同じ働きの API（`sheet.find` / `findAll`、`lastRow`、`toRowObjects` の `pick` / `untilBlank`、`book.sheet`、`book.copySheet`）に合わせている。
 
 | メンバー | 内容 |
 |---|---|
@@ -1783,10 +1783,10 @@ export function baz() {
 ```typescript
 import { padLeft } from "src/lib/str";        // src/lib/str.ras
 import { setupBook } from "test/helper";      // test/helper.ras（テスト側のファイルからだけ）
-import { z } from "validation";               // 同梱のライブラリはパスなし
+import { z } from "validation";               // RAS標準ライブラリはパスなし
 ```
 
-* **`/` を含むパス** はプロジェクトのファイル、**`/` を含まない名前**（`"validation"`、`"win32"`）は同梱のライブラリを指す。`"main"` のようにパスなしで書いた名前が `src/` のファイルの名前のときは、`E0121` のメッセージで `"src/main"` を示す。
+* **`/` を含むパス** はプロジェクトのファイル、**`/` を含まない名前**（`"validation"`、`"win32"`）は RAS標準ライブラリを指す。`"main"` のようにパスなしで書いた名前が `src/` のファイルの名前のときは、`E0121` のメッセージで `"src/main"` を示す。
 * **`import` できるファイル:** `src/` のファイル。テスト側のファイル（§14.12）は、テスト側からだけ `import` できる（`E0701`）。シート・`ThisWorkbook` のファイル（`objects/`）は `import` できず、フォームのファイル（`forms/`）はテストからだけ `import` できる（`E0124`。どちらもどこからでも名前で使える: `Sheet1.clearInput()`、`frmInput.show()`）。
 * **相対パス（廃止）:** `./` / `../` で始まるパスは、そのファイルからの相対パスとして読み替えて動くが、警告 `W0121` を出す。`ras check --fix` とエディタのクイックフィックスで、プロジェクトのフォルダーからのパスに書き換える（`objects/Sheet1.ras` の `"../src/main"` → `"src/main"`）。以前の、`objects/` / `forms/` のファイルを `src/` にあるものとした解決（`"../main"`）も、同じく警告にして読み替える。
 * **名前を取り込まない `import`:** `import "validation";`（`import {} from "validation"`）は、名前を何も取り込まないので何もしない（RAS のモジュールには、`import` したときに動くコードが無い。TypeScript の副作用のための `import` に当たるものは無い）。書き忘れとみなして警告 `W0122` を出し、`import * as validation from "validation"` / `import { … } from "validation"` の形を示す。`src/` のモジュールでは、`import` なしでモジュール名で呼べること（§12.1.2）を示す。
@@ -4084,7 +4084,7 @@ timeout-ms = 10000
   * **辞書:** キーと値の辞書には、通常は `Map<K, V>`（§13.3）を使う。`Scripting.Dictionary` 型は、`CreateObject("Scripting.Dictionary")` をそのまま使う既存のコードのためにある（値は `any`。`d[key] = value` で設定し、`d(key)` / `d.item(key)` で読む）。
   * **手書き VBA の取り込み（§14.7.1）:** `Dim fso As New FileSystemObject`、`As Dictionary`、`New RegExp`、`ForReading` などは、これらの型と列挙値に変換する。
   * デバッグ実行での扱いは §14.10.5。
-* **ADO の Stream（v0.9で追加）:** `ADODB`（`Stream` と列挙型 `StreamTypeEnum`・`SaveOptionsEnum`・`StreamReadEnum`・`StreamWriteEnum`・`LineSeparatorEnum`）の型定義も同梱する。文字コードを指定してテキストを読み書きする（`charset` に `"utf-8"`・`"shift_jis"` などを設定する）のに使う。`Scripting` と同じく遅延バインディングで、`new ADODB.Stream()` / `createObject("ADODB.Stream")`（その型になる）で作る。列挙値（`adTypeBinary`・`adTypeText`・`adSaveCreateOverWrite`・`adReadLine` など）は数値で出力する。同梱のライブラリの `fs.readText` / `fs.writeText`（§15.4.4）はこれを使っているので、ふつうはそちらを使う。
+* **ADO の Stream（v0.9で追加）:** `ADODB`（`Stream` と列挙型 `StreamTypeEnum`・`SaveOptionsEnum`・`StreamReadEnum`・`StreamWriteEnum`・`LineSeparatorEnum`）の型定義も同梱する。文字コードを指定してテキストを読み書きする（`charset` に `"utf-8"`・`"shift_jis"` などを設定する）のに使う。`Scripting` と同じく遅延バインディングで、`new ADODB.Stream()` / `createObject("ADODB.Stream")`（その型になる）で作る。列挙値（`adTypeBinary`・`adTypeText`・`adSaveCreateOverWrite`・`adReadLine` など）は数値で出力する。RAS標準ライブラリの `fs.readText` / `fs.writeText`（§15.4.4）はこれを使っているので、ふつうはそちらを使う。
 
 #### 15.3.1 名前の綴り（v0.9で追加）
 
@@ -4212,7 +4212,7 @@ End Sub
   * **`==` / `!=` での比較:** `any` どうしの `==` / `!=` は VBA の `=` / `<>` になる。片方が `Null` だと結果も `Null` で、`if` / `while` / `for` / `?:` の条件そのものなら `==` も `!=` も偽（どちらの分岐にも入らない側になる）、変数に入れる・`&&` / `||` で使う・返すと実行時エラー 94 になる。片方が `dbNull` そのもの、または関数の中で `dbNull` を入れている変数（同じ関数で `isNull()` で確かめている変数は除く）を `==` / `!=` で比べると警告（`W0314`）。`isNull(v)` で確かめる。
 * **デバッグ実行（§14.10）:** `like` はランタイムが同じ規則で判定する。`dbNull` は `Empty`（`null`）とは別の専用の値で、`isNull(dbNull)` は `true`、`isEmpty(dbNull)` は `false`、`typeName(dbNull)` は `"Null"`、`varType(dbNull)` は `1`（`vbNull`）。`==` / `!=` は VBA と同じく、条件そのものなら偽、値として使うと実行時エラー 94（`$rt.eqCond` / `$rt.eqValue`）。Excel に接続した実行では COM に `Null`（`VT_NULL`）として渡し、Excel 互換レイヤーではセルへの代入を空のセルにする（Excel と同じ）。COM から受け取った `Null` は、これまでどおり `null`（`Empty`）として読む。
 
-### 15.4 文字列・配列・パス・ファイル・CSV・JSON・XML・時間の計測（同梱のライブラリ）（v0.9で追加）
+### 15.4 文字列・配列・パス・ファイル・CSV・JSON・XML・時間の計測（RAS標準ライブラリ）（v0.9で追加）
 
 #### 15.4.1 文字列
 
@@ -4503,7 +4503,7 @@ VS Code の IntelliSense に相当する機能を、LSP の標準機能として
 * **参照に含めるもの:** 式中の名前とメンバー、型注釈・`new`・`as`・`implements` 等の型名、`import { 名前 }`、名前付き引数の引数名、構造体のオブジェクトリテラルのキー、`@onError(関数)` / `@fallback(関数)` の関数名。名前の変更では、引数のドキュメントコメントの `@param 名前` も書き換える。オブジェクトリテラルの省略形 `{ x }` は `{ y: x }`（フィールドの変更）/ `{ x: y }`（変数の変更）に書き換える。
 * **まとめて変わるもの:** getter と setter、インターフェイスのメンバーとそれを実装するクラスの同名のメンバー（その先の実装も含む）。
 * **インポート時の別名:** `import { a as b }` の `b` の使用箇所からは名前の変更を起動できない（元の宣言から変更すると `import { a2 as b }` になり、`b` の使用箇所はそのまま）。
-* **名前を変更できないもの:** 型定義（`.d.ras`）と同梱のライブラリの宣言（Excel / VBA の名前）、フォームのコントロール（`forms/<名前>.form.json` で変更する）、`@alias` の無い `declare` 関数（DLL の関数名）、コンストラクタ、`this`、無名のオブジェクト型・タプルのフィールド。
+* **名前を変更できないもの:** 型定義（`.d.ras`）と RAS標準ライブラリの宣言（Excel / VBA の名前）、フォームのコントロール（`forms/<名前>.form.json` で変更する）、`@alias` の無い `declare` 関数（DLL の関数名）、コンストラクタ、`this`、無名のオブジェクト型・タプルのフィールド。
 * **拒否する新しい名前:** 識別子でないもの、RAS のキーワード・基本型名、VBA の予約語（§13.6）、`RAS_` で始まる名前、プロジェクト内の他の識別子と大文字小文字だけが異なる名前（§13.6、§6 ルール 6）、同じ範囲で既に宣言されている名前、変更後に別の宣言を隠す・別の宣言に隠される名前（モジュールで Excel / VBA のグローバルとして使っている名前、使用箇所の関数のローカル変数と同じ名前など）。拒否した場合は理由を表示し、何も書き換えない。
 
 #### 16.2.6 セマンティックトークン

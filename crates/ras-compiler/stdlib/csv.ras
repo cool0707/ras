@@ -1,4 +1,4 @@
-// CSV（同梱のライブラリ。`import * as csv from "csv";` で使う。仕様 §15.4.5）。
+// CSV（RAS標準ライブラリ。`import * as csv from "csv";` で使う。仕様 §15.4.5）。
 // 表は 2 次元配列（`any[][]`。`range.fromArray` / `range.toArray` と同じ形）で受け渡す。
 // 使われた関数だけが VBA のモジュール RAS_Csv に出力される。
 

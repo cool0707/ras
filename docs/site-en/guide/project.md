@@ -30,7 +30,7 @@ RAS files and VBA modules correspond one to one.
 | `objects/Sheet1.ras` | The module of the sheet with code name `Sheet1` ([Sheet and workbook code](sheets.md)) |
 | `objects/ThisWorkbook.ras` | `ThisWorkbook` |
 | `forms/frmInput.ras` and `forms/frmInput.form.json` | User form `frmInput` ([User forms](forms.md)) |
-| Bundled libraries | `RAS_Range`, `RAS_Fs`, etc., only when used |
+| RAS standard library | `RAS_Range`, `RAS_Fs`, etc., only when used |
 
 No VBA module is generated from a `.ras` file that has no functions, variables, or code.
 
@@ -41,7 +41,7 @@ No VBA module is generated from a `.ras` file that has no functions, variables, 
 ```typescript
 // src/report.ras
 import { formatYen } from "src/util";
-import * as fs from "fs";                    // Bundled library
+import * as fs from "fs";                    // RAS standard library
 
 export function writeReport(p: string) {
     fs.writeText(p, formatYen(1200));
@@ -55,7 +55,7 @@ export function formatYen(n: int): string {
 }
 ```
 
-Bundled libraries are imported like `import * as fs from "fs"` (`path`, `csv`, `json`, `xml`) and `import { Dialog } from "dialog"`. Extension methods for Range, sheets, workbooks, strings, and arrays can be used without importing.
+Modules of the RAS standard library are imported like `import * as fs from "fs"` (`path`, `csv`, `json`, `xml`) and `import { Dialog } from "dialog"`. Extension methods for Range, sheets, workbooks, strings, and arrays can be used without importing.
 
 ## ras.toml
 

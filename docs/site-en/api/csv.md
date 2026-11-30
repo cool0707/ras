@@ -4,7 +4,7 @@ description: Parse and write CSV. Tables are passed as 2-D arrays (the same shap
 api: csv
 ---
 
-A bundled library for reading and writing CSV. Tables are passed as 2-D arrays (rows × columns; the same shape as `range.toArray()` / `range.fromArray()`). It is emitted into the VBA module `RAS_Csv`.
+The RAS standard library module for reading and writing CSV. Tables are passed as 2-D arrays (rows × columns; the same shape as `range.toArray()` / `range.fromArray()`). It is emitted into the VBA module `RAS_Csv`.
 
 ```typescript
 import * as csv from "csv";

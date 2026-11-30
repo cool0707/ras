@@ -8,5 +8,5 @@ Microsoft Scripting Runtime（`FileSystemObject`・`Dictionary`）、VBScript �
 
 - 正規表現はリテラル `/^\d+$/i` でも書けます（`VBScript.RegExp` になります）。
 - `Map<K, V>` は `Scripting.Dictionary` 相当です。
-- ファイルの読み書きには、同梱のライブラリ [fs](../api/fs.md) が使えます（文字コードの指定も）。
+- ファイルの読み書きには、RAS標準ライブラリの [fs](../api/fs.md) が使えます（文字コードの指定も）。
 - Excel なしの実行でも、`Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp` は使えます。

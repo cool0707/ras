@@ -789,7 +789,7 @@ fn renamable(prog: &Program, t: &Target) -> Result<(), String> {
     let name = t.name(prog);
     let md = &prog.modules[t.module(prog)];
     if md.kind != ModuleKind::User || md.path.starts_with("<stdlib>") {
-        return Err(ras_i18n::trf!("`{name}` は型定義（.d.ras）または同梱のライブラリで宣言されているため、名前を変更できません","`{name}` is declared in type definitions (.d.ras) or a bundled library, so it cannot be renamed"));
+        return Err(ras_i18n::trf!("`{name}` は型定義（.d.ras）または RAS標準ライブラリで宣言されているため、名前を変更できません","`{name}` is declared in type definitions (.d.ras) or the RAS standard library, so it cannot be renamed"));
     }
     match t {
         Target::Fn(f) => {

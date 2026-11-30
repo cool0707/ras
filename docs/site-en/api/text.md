@@ -4,7 +4,7 @@ description: String extension methods (width, conversion to values, common chara
 api: ras_text
 ---
 
-These are string extension methods (the bundled library `ras_text`). You can call them from any module without importing anything, as in `s.width()`. Only the methods you use are emitted into the VBA module `RAS_Text`.
+These are string extension methods (`ras_text` of the RAS standard library). You can call them from any module without importing anything, as in `s.width()`. Only the methods you use are emitted into the VBA module `RAS_Text`.
 
 ```typescript
 export function fixedWidth(name: string, price: int): string {

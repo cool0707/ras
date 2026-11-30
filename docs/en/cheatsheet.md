@@ -262,7 +262,7 @@ export function sums(code: string): double {
 }
 ```
 
-Ranges, sheets, workbooks, strings, and arrays have extension methods from the bundled libraries (usable without an import; spec §9.5 and §15.4).
+Ranges, sheets, workbooks, strings, and arrays have extension methods from the RAS standard library (usable without an import; spec §9.5 and §15.4).
 
 ```typescript
 import * as path from "path";

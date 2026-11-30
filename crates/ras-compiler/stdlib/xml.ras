@@ -1,4 +1,4 @@
-// XML（同梱のライブラリ。`import * as xml from "xml";` で使う。仕様 §15.4.7）。
+// XML（RAS標準ライブラリ。`import * as xml from "xml";` で使う。仕様 §15.4.7）。
 // 文書を `XmlNode`（要素・文字列・CDATA・コメント）の木で表す。MSXML を使わず、RAS で解析・書き出しする。
 // 使われた関数だけが VBA のモジュール RAS_Xml に出力される（`XmlNode` はクラス モジュール）。
 

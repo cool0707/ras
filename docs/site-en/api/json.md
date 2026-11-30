@@ -4,7 +4,7 @@ description: Parse and write JSON. Objects are represented as Map<string, any> a
 api: json
 ---
 
-A bundled library for reading and writing JSON. An object is represented as `Map<string, any>` (a `Scripting.Dictionary` that keeps key order), an array as `any[]` (0-based), strings, numbers (`int` / `double`) and booleans as themselves, and `null` as `null` (`Empty`). It is emitted into the VBA module `RAS_Json`.
+The RAS standard library module for reading and writing JSON. An object is represented as `Map<string, any>` (a `Scripting.Dictionary` that keeps key order), an array as `any[]` (0-based), strings, numbers (`int` / `double`) and booleans as themselves, and `null` as `null` (`Empty`). It is emitted into the VBA module `RAS_Json`.
 
 ```typescript
 import * as json from "json";
