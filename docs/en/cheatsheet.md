@@ -13,7 +13,7 @@ RAS is a language with TypeScript-like syntax that compiles to VBA (`.bas` / `.c
 - There is no `undefined`, `?.`, spread (`...`), `async` / `await`, class inheritance (`extends` / `super`), or `function` inside a function (`...` can only be written in a variadic parameter declaration `...rest: any[]`).
 - Excel / VBA members and globals are written in camelCase (`ws.cells(1, 1).value`, `msgBox(...)`, `xlUp`). The VBA spelling (`Cells`) gives a warning, and `ras check --fix` corrects it.
 - Names cannot differ only by case (because VBA does not distinguish case; a type `Shape` and a variable `shape` cannot be used together).
-- A cell value (`range.value`) is a `cellValue` (an `any` that may hold an error value such as `#N/A`). Check it with `isError()` (`if (isError(v)) continue;`) or pass it through `Excel.errorToNull(v)` to get an `any`. Comparing, calculating with, or converting it directly gives warning W0313 (it becomes a run-time error when the value is an error). Storing it in a typed variable converts it at run time (an empty cell → `0` / `""`).
+- A cell value (`range.value`) is a `cellValue` (an `any` that may hold an error value such as `#N/A`). Check it with `isError()` (`if (isError(v)) continue;`) or pass it through `Excel.errorToNull(v)` to remove error values before using it. Comparing, calculating with, or converting it directly gives warning W0313 (it becomes a run-time error when the value is an error). Storing it in a typed variable converts it at run time (an empty cell → `0` / `""`).
 - VBA's `[A1]` and `[SUM(A1:A10)]` (`Evaluate`) are written `` fx`SUM(A1:A10)` `` (`[...]` is an array).
 - Regular expressions can be written as literals like `/^\d+$/` (they become `VBScript.RegExp`; `re.test(s)` / `re.execute(s)` / `re.replace(s, "…")`). The flags are `g`, `i`, `m`, and `w`, which ignores the difference between half-width and full-width characters (`/ｶﾞｲﾄﾞ\d/w` also matches `ガイド１`).
 - VBA's `s Like "A*"` is written `like(s, "A*")`, and `Null` is written `dbNull` (check with `isNull(v)`). RAS's `null` is not `Null`: it is `Empty` for `any` and `Nothing` for objects.
@@ -410,7 +410,7 @@ function ok() {
 
 Even when the display scale (DPI) is not 100%, the inner size of the form matches the design (adjusted on load).
 
-You can also build a dialog from code alone, without making a form design (`import … from "dialog"`; spec §14.11.15).
+Without the form designer, you can also build and show a dialog from code alone (`import … from "dialog"`; spec §14.11.15).
 
 ```typescript
 import { Dialog, choose, Progress } from "dialog";
@@ -465,7 +465,7 @@ There are also `input(n, a, b)` (`Input #`), `inputString(n, charCount)`, `fileG
 
 ## Files, CSV, JSON, and XML with a specified encoding (`fs` / `csv` / `json` / `xml`)
 
-`Open` and `TextStream` only handle Shift_JIS (ANSI) or UTF-16. Read and write UTF-8 (with or without BOM), Shift_JIS, EUC-JP, and so on with `fs.readText` / `fs.writeText` (they use `ADODB.Stream`). CSV, JSON, and XML are parsed and written by the bundled libraries (spec §15.4.4 to §15.4.7).
+`Open` and `TextStream` only handle Shift_JIS (ANSI) or UTF-16. Read and write UTF-8 (with or without BOM), Shift_JIS, EUC-JP, and so on with `fs.readText` / `fs.writeText` (they use `ADODB.Stream`). CSV, JSON, and XML are parsed and written by the standard libraries (spec §15.4.4 to §15.4.7).
 
 ```typescript
 import * as fs from "fs";
@@ -502,7 +502,7 @@ export function formats(dir: string) {
 
 ## VBA arrays (arrays held in `any`, `ReDim`)
 
-To work with arrays using the same indexes as hand-written VBA (1-based, multi-dimensional), hold them in an `any` variable (spec §4.6). In new code, use `T[]` and `range.toArray()`.
+To work with arrays using the same indexes as hand-written VBA (1-based, multi-dimensional), hold them in a variable of type `any` (spec §4.6). In new code, use `T[]` and `range.toArray()`.
 
 ```typescript
 export function table(rows: int): any {
@@ -569,10 +569,10 @@ describe("fill", () => {
 });
 ```
 
-- The workbook is restored for each test. To try a different workbook, use `useWorkbook("test/fixtures/x.xlsx")`.
+- The state of the workbook is restored for each test. To try a different workbook, use `useWorkbook("test/fixtures/x.xlsx")`.
 - Call functions in `src/` by module name as `Module.f()`, or use them with `import { f } from "src/module";` (only `export`ed ones; the path is from the project folder).
 
-## Commands (those that work without Excel)
+## Commands (usable without Excel)
 
 | Command | Description |
 |---|---|
