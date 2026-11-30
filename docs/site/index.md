@@ -1,13 +1,13 @@
 ---
 title: RAS
-description: TypeScript に似た構文で書き、VBA に変換して Excel で動かす言語 RAS のリファレンス。型チェック・テスト・Excel なしの実行つきで Excel のマクロを開発できます。
+description: RAS のリファレンス。型チェック・テスト・Excel なしで Excel のマクロを開発できます。
 ---
 
 <div class="hero">
 <div class="hero-text">
 <div class="badges"><span class="badge strong">TypeScript ライクな構文</span><span class="badge">VBA（.bas / .cls）へ変換</span><span class="badge">Excel なしで実行・テスト</span></div>
 <h1 class="hero-title">Excel VBAのための<br>もうひとつの言語</h1>
-<p class="lead">RASは、TypeScriptライクな構文で開発し、Excel VBAコードにコンパイルするスクリプト言語です。</p>
+<p class="lead">RASは、TypeScriptライクな構文で記述し、Excel VBAコードにコンパイルするスクリプト言語です。</p>
 <div class="cta"><a class="button primary" href="/playground/">ブラウザで試す</a><a class="button" href="guide/first-steps-vscode.md">はじめての RAS</a><a class="button" href="guide/cheatsheet.md">早見表</a></div>
 </div>
 <img class="hero-logo" src="../../editors/vscode/images/icon.png" alt="">
