@@ -279,11 +279,11 @@ describe("FormSpec editing", () => {
 	it("raises a TextBox to the height its font needs, but only where the edit touched", () => {
 		const low = { id: "t0", name: "Untouched", type: "TextBox", left: 8, top: 60, width: 120, height: 12 };
 		let text = form([{ id: "t1", name: "TextBox1", type: "TextBox", left: 8, top: 8, width: 120, height: 18 }, low]);
-		// 9pt MS UI Gothic fits in 18pt; 16pt Meiryo UI needs 16 × 1.33 + 4.5 = 25.78 → 26.25pt (35 px).
+		// 9pt MS UI Gothic fits in 18pt; 16pt Meiryo UI needs 16 × 1.33 + 5.25 = 26.53 → 27pt (36 px).
 		text = apply(text, { type: "setControlProperty", controlId: "t1", field: "font", value: { name: "Meiryo UI", size: 16 } });
-		assert.equal(control(text, "t1").height, 26.25);
+		assert.equal(control(text, "t1").height, 27);
 		text = apply(text, { type: "resizeControl", controlId: "t1", width: 120, height: 10 });
-		assert.equal(control(text, "t1").height, 26.25);
+		assert.equal(control(text, "t1").height, 27);
 		text = apply(text, { type: "resizeControl", controlId: "t1", width: 120, height: 40 });
 		assert.equal(control(text, "t1").height, 40);
 		// A control the edit did not touch keeps its height; validation warns about it.

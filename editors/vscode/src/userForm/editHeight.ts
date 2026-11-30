@@ -23,8 +23,12 @@ const lineFactors: [RegExp, number][] = [
 ];
 
 
-/** The sunken edge (2px each side) and the field's inner margin (1px each side), in points. */
-const chrome = 4.5;
+/**
+ * The sunken edge (2px each side), the field's inner margin (1px each side) and one more
+ * pixel, in points. Without that pixel Excel takes the line for overflowing while text is
+ * being typed (IME composition) and draws a stray line along the bottom edge.
+ */
+const chrome = 5.25;
 
 const isEditField = (type: string) => ["textbox", "combobox", "filepicker"].includes(type.toLowerCase());
 

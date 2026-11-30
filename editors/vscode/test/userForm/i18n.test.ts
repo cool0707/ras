@@ -75,9 +75,9 @@ describe("default fonts", () => {
 	it("of MSForms decide the height an edit field needs", () => {
 		assert.deepEqual(msFormsDefaultFont("ja"), { name: "MS UI Gothic", size: 9, charset: 128 });
 		assert.deepEqual(msFormsDefaultFont("en"), { name: "Tahoma", size: 8, charset: 0 });
-		assert.equal(minimumEditHeight("TextBox", undefined), 13.5);
-		assert.equal(minimumEditHeight("TextBox", undefined, false, "en"), 14.25);
-		const box = { id: "t", name: "t", type: "TextBox", left: 0, top: 0, width: 60, height: 14 };
+		assert.equal(minimumEditHeight("TextBox", undefined), 14.25);
+		assert.equal(minimumEditHeight("TextBox", undefined, false, "en"), 15);
+		const box = { id: "t", name: "t", type: "TextBox", left: 0, top: 0, width: 60, height: 14.25 };
 		const warned = (language?: "ja" | "en") => {
 			const parsed = parseSpec(formatJson({ ...newFormSpec("Main"), controls: [box] }), language);
 			assert.ok(parsed.ok);

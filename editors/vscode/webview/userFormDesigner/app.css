@@ -1,7 +1,8 @@
 /* Ported from xlflow (https://github.com/harumiWeb/xlflow), MIT License,
    Copyright (c) 2026 harumiWeb. See THIRD_PARTY_NOTICES.md. */
 /* The Designer's own UI (not the form, drawn as MSForms draws it): the tokens of the sheet view's
-   (crates/ras-workbook/src/view/view.css), as shadcn/ui's, whatever the editor's theme. Spaces and
+   (crates/ras-workbook/src/view/view.css), as shadcn/ui's, light or dark as the editor's theme
+   (the system's where the page is not in VS Code: the playground). Spaces and
    sizes are multiples of 4px; a control is 28px high; corners: 4px for the small (an item of a
    list or a menu, a swatch), 6px for a control, 8px for what holds them (a dialog, a menu). Every
    ▾ is the same chevron (14px, dark gray); the button that does it is the accent. */
@@ -22,6 +23,13 @@
   --primary-hover: #c9461a;
   --primary-fg: #fff;
   --icon: #3f3f46;
+  --surface: #fff;
+  --raised: #fff;
+  --active: #e4e4e7;
+  --warn-fg: #b45309;
+  --hint-fg: #2563eb;
+  --error-bg: #fef2f2;
+  --knob: #a1a1aa;
   --ring: rgba(228, 80, 26, 0.25);
   --r-sm: 4px;
   --r-md: 6px;
@@ -39,6 +47,78 @@
   --chev-left: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M10 4l-4 4 4 4' fill='none' stroke='%233f3f46' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --chev-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23a1a1aa' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   color-scheme: light;
+}
+/* A dark theme darkens the Designer's UI; the form stays as MSForms draws it (.form-shell). */
+body.vscode-dark,
+body.vscode-high-contrast:not(.vscode-high-contrast-light) {
+  --accent: #f0743f;
+  --accent-tint: #4a2617;
+  --accent-ink: #ffb38f;
+  --fg: #e4e4e7;
+  --muted-fg: #a1a1aa;
+  --border: #3f3f46;
+  --input: #52525b;
+  --muted: #27272a;
+  --hover: #2f2f33;
+  --selected: #3b2419;
+  --panel: #252526;
+  --danger: #f87171;
+  --primary-hover: #f38a5c;
+  --primary-fg: #1a0c05;
+  --icon: #d4d4d8;
+  --surface: #1f1f1f;
+  --raised: #3a3a3e;
+  --active: #3f3f46;
+  --warn-fg: #e3b341;
+  --hint-fg: #79a8ff;
+  --error-bg: #3a1d1a;
+  --knob: #71717a;
+  --ring: rgba(240, 116, 63, 0.35);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4), 0 2px 4px -2px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.5), 0 4px 6px -4px rgba(0, 0, 0, 0.5);
+  --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23d4d4d8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --chev-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 10l4-4 4 4' fill='none' stroke='%23d4d4d8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --chev-right: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6 4l4 4-4 4' fill='none' stroke='%23d4d4d8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --chev-left: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M10 4l-4 4 4 4' fill='none' stroke='%23d4d4d8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --chev-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%2371717a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  body:not(.vscode-light):not(.vscode-dark):not(.vscode-high-contrast):not(.vscode-high-contrast-light) {
+    --accent: #f0743f;
+    --accent-tint: #4a2617;
+    --accent-ink: #ffb38f;
+    --fg: #e4e4e7;
+    --muted-fg: #a1a1aa;
+    --border: #3f3f46;
+    --input: #52525b;
+    --muted: #27272a;
+    --hover: #2f2f33;
+    --selected: #3b2419;
+    --panel: #252526;
+    --danger: #f87171;
+    --primary-hover: #f38a5c;
+    --primary-fg: #1a0c05;
+    --icon: #d4d4d8;
+    --surface: #1f1f1f;
+    --raised: #3a3a3e;
+    --active: #3f3f46;
+    --warn-fg: #e3b341;
+    --hint-fg: #79a8ff;
+    --error-bg: #3a1d1a;
+    --knob: #71717a;
+    --ring: rgba(240, 116, 63, 0.35);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4), 0 2px 4px -2px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.5), 0 4px 6px -4px rgba(0, 0, 0, 0.5);
+    --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23d4d4d8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --chev-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 10l4-4 4 4' fill='none' stroke='%23d4d4d8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --chev-right: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6 4l4 4-4 4' fill='none' stroke='%23d4d4d8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --chev-left: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M10 4l-4 4 4 4' fill='none' stroke='%23d4d4d8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --chev-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%2371717a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    color-scheme: dark;
+  }
 }
 :root:lang(en) {
   --font:
@@ -62,7 +142,7 @@ body,
 body {
   font: var(--font);
   color: var(--fg);
-  background: #fff;
+  background: var(--surface);
   overflow: hidden;
 }
 button,
@@ -116,7 +196,7 @@ input:focus-visible {
 }
 .secondary-action {
   color: var(--fg);
-  background: #fff;
+  background: var(--surface);
 }
 .secondary-action:hover:not(:disabled) {
   background: var(--hover);
@@ -191,7 +271,7 @@ header {
 }
 .error {
   border: 1px solid var(--danger);
-  background: #fef2f2;
+  background: var(--error-bg);
   padding: 10px;
 }
 .notice {
@@ -245,6 +325,15 @@ header {
 .form-shell {
   display: inline-block;
   border: 1px solid #7a7a7a;
+  /* (The form keeps the light theme's colors whatever the editor's: what it inherits is light.) */
+  --fg: #18181b;
+  --muted-fg: #71717a;
+  --border: #e4e4e7;
+  --input: #d4d4d8;
+  --hover: #f4f4f5;
+  --icon: #3f3f46;
+  color: var(--ms-text);
+  color-scheme: light;
   transform-origin: top left;
 }
 .form-title {
@@ -1110,7 +1199,7 @@ header {
 }
 .designer-toolbar select {
   color: var(--fg);
-  background: #fff;
+  background: var(--surface);
 }
 .designer-viewport:focus {
   outline: 1px solid var(--accent);
@@ -1365,7 +1454,7 @@ button:disabled {
   width: 100%;
   min-width: 0;
   color: var(--fg);
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--input);
   padding: 4px;
   font: inherit;
@@ -1494,7 +1583,7 @@ button:disabled {
   overflow: auto;
   padding: 4px;
   border: 1px solid var(--border);
-  background: #fff;
+  background: var(--surface);
   box-shadow: var(--shadow-md);
   max-width: calc(100vw - 8px);
   max-height: calc(100vh - 8px);
@@ -1508,7 +1597,7 @@ button:disabled {
   flex: 1;
   min-height: 0;
   padding: 16px;
-  background: #fff;
+  background: var(--surface);
 }
 .designer-canvas {
   flex-shrink: 0;
@@ -1684,7 +1773,7 @@ button:disabled {
 .collection-editor select,
 .tab-order-editor select {
   color: var(--fg);
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--input);
   padding: 4px;
 }
@@ -1789,12 +1878,12 @@ button:disabled {
   color: var(--danger);
 }
 .designer-problems-severity-warning {
-  color: #b45309;
+  color: var(--warn-fg);
 }
 .designer-problems-severity-information,
 .designer-problems-severity-info,
 .designer-problems-severity-hint {
-  color: #2563eb;
+  color: var(--hint-fg);
 }
 .designer-problems-panel {
   position: absolute;
@@ -1807,7 +1896,7 @@ button:disabled {
   max-height: min(220px, 32vh);
   overflow: hidden;
   color: var(--fg);
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-md);
 }
@@ -1856,7 +1945,7 @@ button:disabled {
   outline-offset: -1px;
 }
 .designer-problem-severity {
-  color: #b45309;
+  color: var(--warn-fg);
   font-weight: 600;
 }
 .designer-problem-error .designer-problem-severity {
@@ -1865,7 +1954,7 @@ button:disabled {
 .designer-problem-information .designer-problem-severity,
 .designer-problem-info .designer-problem-severity,
 .designer-problem-hint .designer-problem-severity {
-  color: #2563eb;
+  color: var(--hint-fg);
 }
 .designer-problem-field {
   color: var(--muted-fg);
@@ -2014,7 +2103,7 @@ body.vscode-high-contrast-light button {
 }
 .property-modal {
   color: var(--fg);
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: 0 8px 28px rgba(0, 0, 0, .1);
   border-radius: 8px;
@@ -2043,7 +2132,7 @@ body.vscode-high-contrast-light button {
   min-width: 0;
   min-height: 26px;
   color: var(--fg);
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--input);
   border-radius: 2px;
   padding: 3px 6px;
@@ -2088,7 +2177,7 @@ body.vscode-high-contrast-light button {
   border: 1px solid var(--input);
   border-radius: 6px;
   overflow: hidden;
-  background: #fff;
+  background: var(--surface);
 }
 .property-modal .font-family-input {
   border: 0;
@@ -2159,7 +2248,7 @@ body.vscode-high-contrast-light button {
   align-items: center;
   border: 1px solid var(--input);
   border-radius: 2px;
-  background: #fff;
+  background: var(--surface);
 }
 .font-size-field:focus-within {
   border-color: var(--accent);
@@ -2198,7 +2287,7 @@ body.vscode-high-contrast-light button {
   list-style: none;
   border: 1px solid var(--input);
   border-radius: 6px;
-  background: #fff;
+  background: var(--surface);
   color: var(--fg);
   box-shadow: 0 4px 12px rgba(0, 0, 0, .1);
 }
@@ -2294,7 +2383,7 @@ body.vscode-high-contrast-light button {
   padding: 2px;
   gap: 2px;
   border-radius: 6px;
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--input);
 }
 .property-modal .segmented button {
@@ -2378,7 +2467,7 @@ body.vscode-high-contrast-light button {
   align-items: center;
   border: 1px solid var(--input);
   border-radius: var(--button-radius);
-  background: #fff;
+  background: var(--surface);
   padding-left: 8px;
   color: var(--muted-fg);
   font-family: var(--mono);
@@ -2588,7 +2677,7 @@ body.vscode-high-contrast-light button {
   height: 44px;
   flex-shrink: 0;
   border: 1px solid var(--input);
-  background: #fff;
+  background: var(--surface);
 }
 .anchor-editor .anchor-center {
   position: absolute;
@@ -2613,7 +2702,7 @@ body.vscode-high-contrast-light button {
 .anchor-editor .anchor-bar::after {
   content: "";
   position: absolute;
-  background: #a1a1aa;
+  background: var(--knob);
   opacity: 0.45;
 }
 .anchor-editor .anchor-bar[aria-pressed="true"]::after {
@@ -2702,7 +2791,7 @@ button:hover:not(:disabled) {
   background: var(--hover);
 }
 button:active:not(:disabled) {
-  background: #e4e4e7;
+  background: var(--active);
 }
 button:focus-visible,
 summary:focus-visible {
@@ -2719,7 +2808,7 @@ summary:focus-visible {
   padding: 0 12px;
   border: 1px solid var(--input);
   border-radius: var(--r-md);
-  background: #fff;
+  background: var(--surface);
   color: var(--fg);
   box-shadow: var(--shadow-sm);
   font-weight: 500;
@@ -2767,7 +2856,7 @@ summary:focus-visible {
   padding: 0 8px;
   border: 1px solid var(--input);
   border-radius: var(--r-md);
-  background-color: #fff;
+  background-color: var(--surface);
   color: var(--fg);
   box-shadow: var(--shadow-sm);
   font: inherit;
@@ -2961,7 +3050,7 @@ header {
 }
 .right-pane-tabs [aria-selected="true"],
 .right-pane-tabs [aria-selected="true"]:hover:not(:disabled) {
-  background: #fff;
+  background: var(--raised);
   color: var(--fg);
   box-shadow: var(--shadow-sm), 0 0 0 1px rgba(0, 0, 0, 0.04);
 }
@@ -2991,7 +3080,7 @@ header {
 }
 .property-row > label {
   padding-top: 0;
-  color: #3f3f46;
+  color: var(--icon);
 }
 .property-value {
   gap: 4px;
@@ -3241,7 +3330,7 @@ header {
 .segmented button[aria-selected="true"],
 .segmented button[aria-selected="true"]:hover:not(:disabled) {
   border-color: transparent;
-  background: #fff;
+  background: var(--raised);
   color: var(--fg);
   box-shadow: var(--shadow-sm), 0 0 0 1px rgba(0, 0, 0, 0.04);
 }
