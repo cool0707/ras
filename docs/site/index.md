@@ -8,7 +8,7 @@ description: RAS のリファレンス。型チェック・テスト・Excel な
 <div class="badges"><span class="badge strong">TypeScript ライクな構文</span><span class="badge">VBA（.bas / .cls）へ変換</span><span class="badge">Excel なしで実行・テスト</span></div>
 <h1 class="hero-title">Excel VBAのための<br>もうひとつの言語</h1>
 <p class="lead">RASは、TypeScriptライクな構文で記述し、Excel VBAコードにコンパイルするスクリプト言語です。</p>
-<div class="cta"><a class="button primary" href="/playground/">ブラウザで試す</a><a class="button" href="guide/first-steps-vscode.md">はじめての RAS</a><a class="button" href="guide/cheatsheet.md">早見表</a></div>
+<div class="cta"><a class="button release" href="https://github.com/cool0707/ras/releases/latest"><span class="release-icon" aria-hidden="true">↓</span>v0.1.0 をダウンロード</a><a class="button primary" href="/playground/">ブラウザで試す</a><a class="button" href="guide/first-steps-vscode.md">はじめての RAS</a><a class="button" href="guide/cheatsheet.md">早見表</a></div>
 </div>
 <img class="hero-logo" src="../../editors/vscode/images/icon.png" alt="">
 </div>

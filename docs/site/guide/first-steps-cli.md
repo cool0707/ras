@@ -7,17 +7,17 @@ description: ras をコマンドラインで使って、プロジェクトを作
 
 ## ダウンロード
 
-ビルド済みの `ras` は、GitHub Actions の成果物として取得できます。
+ビルド済みの `ras` は、[Releases](https://github.com/cool0707/ras/releases/latest) からダウンロードできます。
 
-1. [リポジトリ](https://github.com/cool0707/ras) の **Actions** タブで、ワークフロー **CI** の成功した実行を開く
-2. ページ下部の **Artifacts** からダウンロードする
+1. [最新のリリース](https://github.com/cool0707/ras/releases/latest) を開く
+2. **Assets** から、お使いの環境の zip をダウンロードし、zip を展開する
 
-| 成果物 | 内容 |
+| ファイル | 内容 |
 |---|---|
-| `ras-windows-x64` | `ras.exe`、`ras_com.node`、`ras_book.node`（Windows x64） |
-| `ras-windows-arm64` | `ras.exe`、`ras_com.node`、`ras_book.node`（Windows arm64） |
-| `ras-linux-x64` | `ras` と `ras_book.node`（Linux x64。ビルド・チェック・オフライン書き込み・Excel を使わないデバッグ用） |
-| `ras-macos-arm64` | `ras` と `ras_book.node`（macOS arm64。同上） |
+| `ras-v0.1.0-windows-x64.zip` | `ras.exe`、`ras_com.node`、`ras_book.node`（Windows x64） |
+| `ras-v0.1.0-windows-arm64.zip` | `ras.exe`、`ras_com.node`、`ras_book.node`（Windows arm64） |
+| `ras-v0.1.0-linux-x64.zip` | `ras` と `ras_book.node`（Linux x64。ビルド・チェック・オフライン書き込み・Excel を使わないデバッグ用） |
+| `ras-v0.1.0-macos-arm64.zip` | `ras` と `ras_book.node`（macOS arm64。同上） |
 
 `ras` は依存ランタイムのない単一バイナリです。PATH の通った場所に置きます。`ras run` と `ras test` は、プログラムを JavaScript に変換して実行するため、Node.js（PATH の `node`。無ければ VS Code の実行ファイルを使います）と、`ras` と同じフォルダーに置いた `ras_book.node` が必要です。
 

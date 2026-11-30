@@ -7,17 +7,17 @@ To try RAS without installing anything, the quickest way is to open the [playgro
 
 ## Download
 
-The prebuilt `ras` is available as a GitHub Actions artifact.
+The prebuilt `ras` can be downloaded from [Releases](https://github.com/cool0707/ras/releases/latest).
 
-1. On the **Actions** tab of the [repository](https://github.com/cool0707/ras), open a successful run of the **CI** workflow
-2. Download it from **Artifacts** at the bottom of the page
+1. Open the [latest release](https://github.com/cool0707/ras/releases/latest)
+2. From **Assets**, download the zip for your environment, and extract the zip
 
-| Artifact | Contents |
+| File | Contents |
 |---|---|
-| `ras-windows-x64` | `ras.exe`, `ras_com.node`, `ras_book.node` (Windows x64) |
-| `ras-windows-arm64` | `ras.exe`, `ras_com.node`, `ras_book.node` (Windows arm64) |
-| `ras-linux-x64` | `ras` and `ras_book.node` (Linux x64. For building, checking, offline writing, and debugging without Excel) |
-| `ras-macos-arm64` | `ras` and `ras_book.node` (macOS arm64. Same as above) |
+| `ras-v0.1.0-windows-x64.zip` | `ras.exe`, `ras_com.node`, `ras_book.node` (Windows x64) |
+| `ras-v0.1.0-windows-arm64.zip` | `ras.exe`, `ras_com.node`, `ras_book.node` (Windows arm64) |
+| `ras-v0.1.0-linux-x64.zip` | `ras` and `ras_book.node` (Linux x64. For building, checking, offline writing, and debugging without Excel) |
+| `ras-v0.1.0-macos-arm64.zip` | `ras` and `ras_book.node` (macOS arm64. Same as above) |
 
 `ras` is a single binary with no runtime dependencies. Put it somewhere on your PATH. `ras run` and `ras test` convert the program to JavaScript and run it, so they need Node.js (`node` on the PATH; if there is none, the VS Code executable is used) and `ras_book.node` placed in the same folder as `ras`.
 
