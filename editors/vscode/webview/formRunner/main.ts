@@ -723,6 +723,67 @@ function render(next: FormState, focus: string | undefined): void {
 	}
 }
 
+// ------------------------------------------------------------------ keys and the mouse
+
+/** The control an event happened in (the innermost), or undefined for the form itself. */
+function controlOf(target: EventTarget | null): HTMLElement | undefined {
+	return (target instanceof Element ? target.closest<HTMLElement>(".ctl") : null) ?? undefined;
+}
+
+/** The Shift argument of the key and mouse events: 1 Shift, 2 Ctrl, 4 Alt. */
+function shiftOf(e: KeyboardEvent | MouseEvent): number {
+	return (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0);
+}
+
+/** The KeyAscii a key types (KeyPress), or undefined for a key that types nothing. */
+function keyAsciiOf(e: KeyboardEvent): number | undefined {
+	if (e.altKey || e.metaKey) return undefined;
+	if (e.key === "Enter") return 13;
+	if (e.key === "Backspace") return 8;
+	if (e.key === "Escape") return 27;
+	if (e.ctrlKey) return /^[a-z]$/i.test(e.key) ? e.key.toUpperCase().charCodeAt(0) - 64 : undefined;
+	return [...e.key].length === 1 ? e.key.charCodeAt(0) : undefined;
+}
+
+// KeyDown, KeyPress and KeyUp (spec §14.10.7) go to the form's code with the control that has
+// the focus; what the key does in the panel goes on as well, and the form's code undoes the
+// text of a keystroke it cancels (KeyCode / KeyAscii = 0). Keys of the IME's conversion are
+// not reported.
+function keyEvent(e: KeyboardEvent, event: "KeyDown" | "KeyUp"): void {
+	if (!state || e.isComposing || e.keyCode === 229) return;
+	if (e.target !== document.body && !client.contains(e.target as Node)) return;
+	const control = controlOf(e.target)?.dataset.name;
+	send({ t: "key", control, event, keyCode: e.keyCode, shift: shiftOf(e) });
+	if (event === "KeyDown") {
+		const keyAscii = keyAsciiOf(e);
+		if (keyAscii !== undefined) send({ t: "keypress", control, keyAscii });
+	}
+}
+document.addEventListener("keydown", (e) => keyEvent(e, "KeyDown"), true);
+document.addEventListener("keyup", (e) => keyEvent(e, "KeyUp"), true);
+
+// MouseDown / MouseUp, at the position in the control (or the form's client area) in points.
+function mouseEvent(e: PointerEvent, event: "MouseDown" | "MouseUp"): void {
+	if (!state || !client.contains(e.target as Node)) return;
+	const node = controlOf(e.target);
+	const box = (node ?? surface).getBoundingClientRect();
+	// (The form's Zoom scales what is drawn; the position is in the control's own points.)
+	const width = (node ?? surface).offsetWidth;
+	const scale = box.width > 0 && width > 0 ? width / box.width : 1;
+	const points = (n: number) => Math.round(n * scale * 0.75 * 100) / 100;
+	send({
+		t: "mouse",
+		control: node?.dataset.name,
+		event,
+		button: e.button === 2 ? 2 : e.button === 1 ? 4 : 1,
+		shift: shiftOf(e),
+		x: points(e.clientX - box.left),
+		y: points(e.clientY - box.top),
+	});
+}
+document.addEventListener("pointerdown", (e) => mouseEvent(e, "MouseDown"), true);
+document.addEventListener("pointerup", (e) => mouseEvent(e, "MouseUp"), true);
+
 // Enter presses the default button and Esc the cancel button, as in a dialog box of Windows.
 document.addEventListener("keydown", (e) => {
 	if (!state || (e.key !== "Enter" && e.key !== "Escape")) return;

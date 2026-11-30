@@ -57,6 +57,12 @@ export type UserAction =
 	| { t: "input"; control: string; text: string; seq: number; selStart?: number }
 	| { t: "click"; control?: string; key?: boolean }
 	| { t: "dblclick"; control?: string }
+	/** KeyDown / KeyUp of the control that has the focus (none: the form); `shift`: 1 Shift, 2 Ctrl, 4 Alt. */
+	| { t: "key"; control?: string; event: "KeyDown" | "KeyUp"; keyCode: number; shift: number }
+	/** KeyPress: the character the key types (an ANSI code, 8 Backspace, 13 Enter, 27 Esc, 1–26 Ctrl+letter). */
+	| { t: "keypress"; control?: string; keyAscii: number }
+	/** MouseDown / MouseUp; `button`: 1 left, 2 right, 4 middle; `x` / `y`: points from the control's (the form's) top left. */
+	| { t: "mouse"; control?: string; event: "MouseDown" | "MouseUp"; button: number; shift: number; x: number; y: number }
 	| { t: "select"; control: string; index: number; selected?: boolean[] }
 	| { t: "page"; control: string; index: number }
 	| { t: "spin"; control: string; delta: number }

@@ -1472,6 +1472,86 @@ wide: 400x150 ok=310,110
     );
 }
 
+/// The keys and the mouse of a form's panel reach the form's code in the debug run (spec
+/// §14.10.7): KeyDown / KeyPress / KeyUp of the control that has the focus (the form's own
+/// without one), MouseDown / MouseUp; a keystroke whose KeyCode / KeyAscii is set to 0 leaves
+/// the text as it was, and a KeyAscii changed types the new character.
+#[test]
+fn forms_hear_keys_and_the_mouse() {
+    let spec = include_str!("js/forms/frmKeys.form.json");
+    let code = include_str!("js/forms/frmKeys.ras");
+    let main = "export function main() {\n    frmKeys.show();\n}\n";
+    let mut cfg = Config::default();
+    cfg.forms = vec![FormDecl::from_form_json(spec).unwrap()];
+    let sources = vec![
+        SourceInput {
+            path: PathBuf::from("src/main.ras"),
+            rel_path: "src/main.ras".into(),
+            key: "main".into(),
+            kind: ModuleKind::User,
+            text: main.into(),
+        },
+        form_source(
+            PathBuf::from("forms/frmKeys.ras"),
+            "frmKeys",
+            code.to_string(),
+        ),
+    ];
+    let prog = analyze(sources, cfg);
+    let errors: Vec<String> = prog
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| format!("{}: {}", d.code, d.message))
+        .collect();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+    let out = build_js(&prog, "../../");
+    if !has_node() {
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("ras-js-{}-keys", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let write = |rel: &str, text: &str| {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    write("src/main.ras", main);
+    write("forms/frmKeys.ras", code);
+    write("forms/frmKeys.form.json", spec);
+    for f in &out.files {
+        write(&format!("build/debug/{}", f.rel_path), &f.text);
+    }
+    let p = Project(root);
+    let (stdout, stderr, ok) = p.run("Main.main", Some(&fixture("mock_keys.js")));
+    assert!(ok, "{stderr}");
+    let expected = "\
+draw  seq=undefined
+KeyDown 49 0 false
+KeyPress 49
+KeyUp 49 text=1
+KeyDown 88 0 false
+KeyPress 120
+draw 1X seq=2
+KeyUp 88 text=1X
+KeyDown 189 0 false
+KeyPress 45
+draw 1X seq=3
+KeyUp 189 text=1X
+KeyDown 46 0 false
+draw 1X seq=4
+KeyUp 46 text=1X
+KeyDown 27 0 true
+KeyPress 27
+KeyUp 27 text=1X
+form KeyDown 13
+MouseDown 2 1 3.5,4
+MouseUp 2 1 3.5,4
+Click
+";
+    assert_eq!(stdout, expected, "{stderr}");
+}
+
 /// `rule(..., errorLabel: label)` (spec §14.11.12): the error moves to the label passed, the one
 /// shown before is cleared, and calling `rule` again without a label keeps the last one.
 #[test]

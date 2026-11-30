@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "kind": "ras.userform",
+  "basis": "designer",
+  "form": { "name": "frmKeys", "caption": "Keys", "width": 240, "height": 120 },
+  "controls": [
+    { "id": "code", "name": "txtCode", "type": "TextBox", "left": 12, "top": 12, "width": 120, "height": 18 },
+    { "id": "hit", "name": "lblHit", "type": "Label", "caption": "Hit", "left": 12, "top": 40, "width": 60, "height": 18 }
+  ]
+}
