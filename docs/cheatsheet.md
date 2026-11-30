@@ -1,8 +1,8 @@
 # RAS 早見表
 
-RAS は TypeScript に似た構文で書き、VBA（`.bas` / `.cls`）に変換して Excel で動かす言語です。詳しい仕様は [RAS_Language_Specification.md](RAS_Language_Specification.md)。この早見表は `ras cheatsheet` でも表示できます。コード例はすべて `ras check` を通ります。
+RAS は TypeScript に似た構文で記述し、VBA（.bas / .cls）へ変換して Excel 上で実行する言語です。詳しい仕様は [RAS_Language_Specification.md](RAS_Language_Specification.md)。この早見表は `ras cheatsheet` でも表示できます。コード例はすべて `ras check` をパスします。
 
-## TypeScript と違うところ（先に読む）
+## TypeScript との違い（最初に読んでね）
 
 - `number` はありません。整数は `int`（VBA の `Long`）、実数は `double`。`1` は `int`、`1.5` は `double`。
 - 整数どうしの `/` は整数の割り算（切り捨て）です。実数にするには片方を `double` にします（`a / 2.0`、`a as double / b`）。
@@ -13,9 +13,9 @@ RAS は TypeScript に似た構文で書き、VBA（`.bas` / `.cls`）に変換�
 - `undefined`・`?.`・スプレッド（`...`）・`async` / `await`・クラスの継承（`extends` / `super`）・関数の中の `function` はありません（`...` は、可変長引数の宣言 `...rest: any[]` にだけ書けます）。
 - Excel / VBA のメンバーとグローバルは camelCase で書きます（`ws.cells(1, 1).value`、`msgBox(...)`、`xlUp`）。VBA の綴り（`Cells`）は警告になり、`ras check --fix` で直せます。
 - 名前は大文字小文字だけの違いでは区別できません（VBA が区別しないため。`Shape` という型と `shape` という変数は同時に使えません）。
-- セルの値（`range.value`）は `cellValue` です（エラー値 `#N/A` などのことがある `any`）。`isError()` で確かめる（`if (isError(v)) continue;`）か `Excel.errorToNull(v)` を通すと `any` になります。そのまま比較・計算・型変換すると警告 W0313（エラー値のとき実行時エラーになるため）。型の付いた変数に入れると実行時に変換されます（空のセル → `0` / `""`）。
+- セルの値（`range.value`）は `cellValue` です（エラー値 `#N/A` などのことがある `any`）。`isError()` で確かめる（`if (isError(v)) continue;`）か `Excel.errorToNull(v)` を通してエラー値を除いてから使います。そのまま比較・計算・型変換すると警告 W0313（エラー値のとき実行時エラーになるため）。型の付いた変数に入れると実行時に変換されます（空のセル → `0` / `""`）。
 - VBA の `[A1]`・`[SUM(A1:A10)]`（`Evaluate`）は `` fx`SUM(A1:A10)` `` と書きます（`[...]` は配列です）。
-- 正規表現はリテラル `/^\d+$/` で書けます（`VBScript.RegExp` になります。`re.test(s)` / `re.execute(s)` / `re.replace(s, "…")`）。フラグは `g`・`i`・`m` と、半角と全角を区別しない `w`（`/ｶﾞｲﾄﾞ\d/w` は `ガイド１` にも一致）です。
+- 正規表現はリテラル `/^\d+$/` で書けます（`VBScript.RegExp` になります。`re.test(s)` / `re.execute(s)` / `re.replace(s, "…")`）。フラグは `g`・`i`・`m` のほか、半角と全角を区別しない `w`（`/ｶﾞｲﾄﾞ\d/w` は `ガイド１` にも一致）です。
 - VBA の `s Like "A*"` は `like(s, "A*")`、`Null` は `dbNull` と書きます（`isNull(v)` で確かめる）。RAS の `null` は `Null` ではなく、`any` では `Empty`、オブジェクトでは `Nothing` です。
 - シートはコード名（`Sheet1`）で参照します。`range("A1")` のようにシートを付けない書き方は、選択中のシートに依存するので警告になります。
 
@@ -138,7 +138,7 @@ export function useProps(ws: Excel.Worksheet, o: object) {
 }
 ```
 
-クラスの中にも同じ形で書けます（`get item(key: string): int { ... }` / `set item(key: string, value: int) { ... }`、`bag.item("k") = 1`）。シートのファイル（`objects/Sheet1.ras`）・フォームのコードビハインドに `export get` / `export set` を書くと、そのシート・フォームのプロパティになります（`Sheet1.count = 3`、`frmInput.count`）。
+クラスの中にも同じ形で定義できます（`get item(key: string): int { ... }` / `set item(key: string, value: int) { ... }`、`bag.item("k") = 1`）。シートのファイル（`objects/Sheet1.ras`）・フォームのコードビハインドに `export get` / `export set` を書くと、そのシート・フォームのプロパティになります（`Sheet1.count = 3`、`frmInput.count`）。
 
 ## 構造体・タプル・クラス・列挙型
 
@@ -410,7 +410,7 @@ function ok() {
 
 表示スケール（DPI）が 100% 以外でも、フォームの内側の大きさはデザインどおりになります（読み込み時に合わせます）。
 
-フォームのデザインを作らずに、コードだけでダイアログを組み立てることもできます（`import … from "dialog"`。仕様 §14.11.15）。
+フォームデザイナを使わずに、コードだけでダイアログの作成・表示もできます（`import … from "dialog"`。仕様 §14.11.15）。
 
 ```typescript
 import { Dialog, choose, Progress } from "dialog";
@@ -465,7 +465,7 @@ export function copyLines(src: string, dest: string) {
 
 ## 文字コードを指定したファイル・CSV・JSON・XML（`fs` / `csv` / `json` / `xml`）
 
-`Open` と `TextStream` は Shift_JIS（ANSI）か UTF-16 しか扱えません。UTF-8（BOM の有無）・Shift_JIS・EUC-JP などは `fs.readText` / `fs.writeText` で読み書きします（`ADODB.Stream` を使います）。CSV・JSON・XML は同梱のライブラリで解析・書き出しします（仕様 §15.4.4〜§15.4.7）。
+`Open` と `TextStream` は Shift_JIS（ANSI）か UTF-16 しか扱えません。UTF-8（BOM の有無）・Shift_JIS・EUC-JP などは `fs.readText` / `fs.writeText` で読み書きします（`ADODB.Stream` を使います）。CSV・JSON・XML は標準のライブラリで解析・書き出しします（仕様 §15.4.4〜§15.4.7）。
 
 ```typescript
 import * as fs from "fs";
@@ -502,7 +502,7 @@ export function formats(dir: string) {
 
 ## VBA の配列（`any` に入れた配列・`ReDim`）
 
-手書きの VBA と同じ添字（1 始まり・多次元）で配列を扱うときは、`any` の変数に入れます（仕様 §4.6）。新しく書くコードでは `T[]` と `range.toArray()` を使います。
+手書きの VBA と同じ添字（1 始まり・多次元）で配列を扱うときは、`any` 型の変数に格納します（仕様 §4.6）。新しく書くコードでは `T[]` と `range.toArray()` を使います。
 
 ```typescript
 export function table(rows: int): any {
@@ -527,7 +527,7 @@ export function table(rows: int): any {
 
 ## VBA のまま書く（`vba` ブロック）
 
-RAS に書けない VBA（`Declare` の `As Any`、条件付きコンパイルなど）は、`vba` ブロックに書くとそのままモジュールに出力されます。RAS から呼ぶ関数は `declare function` で宣言します。既存のブックの取り込みも、変換できないプロシージャをこの形で残します。
+RAS では記述できない VBAコード（`Declare` の `As Any`、条件付きコンパイルなど）は、`vba` ブロックに書くとそのままモジュールに出力されます。RAS から呼ぶ関数は `declare function` で宣言します。既存のブックの取り込みも、変換できないプロシージャをこの形で残します。
 
 ```typescript
 vba`
@@ -569,10 +569,10 @@ describe("fill", () => {
 });
 ```
 
-- ブックはテストごとに元に戻ります。別のブックで試すには `useWorkbook("test/fixtures/x.xlsx")`。
+- ブックの状態はテストごとに元に戻ります。別のブックで試すには `useWorkbook("test/fixtures/x.xlsx")`。
 - `src/` の関数は `Module.f()` のようにモジュール名で呼ぶか、`import { f } from "src/module";` で使います（`export` されたものだけ。パスはプロジェクトのフォルダーから）。
 
-## コマンド（Excel が無くても動くもの）
+## コマンド（Excel なしで利用できるもの）
 
 | コマンド | 内容 |
 |---|---|
