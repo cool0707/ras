@@ -291,6 +291,38 @@ function e() {}
     }
 }
 
+/// The arguments of a form's events as the handler receives them (spec §12.2.1): `Integer` is
+/// `short` (VBA refuses a `Long` taken `ByRef`), a `ReturnBoolean` is not a `boolean`.
+#[test]
+fn handler_parameters_of_form_events() {
+    let (diags, _) = compile(
+        r#"
+@on("UserForm.QueryClose")
+function closing(byref cancel: int, closeMode: short) {}
+@on("txtName.Exit")
+function leave(cancel: boolean) {}
+@on("txtName.KeyDown")
+function key(keyCode: MSForms.ReturnInteger, shift: string) {}
+"#,
+        &[],
+    );
+    let codes: Vec<&str> = diags.iter().map(|d| d.split(':').next().unwrap()).collect();
+    assert_eq!(codes, ["E0301"; 3], "{diags:?}");
+
+    let (diags, _) = compile(
+        r#"
+@on("UserForm.QueryClose")
+function closing(byref cancel: short, closeMode: int) {}
+@on("txtName.Exit")
+function leave(cancel: MSForms.ReturnBoolean) {}
+@on("txtName.KeyDown")
+function key(keyCode: MSForms.ReturnInteger, shift: short) {}
+"#,
+        &[],
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+}
+
 #[test]
 fn missing_design() {
     let mut config = Config::default();

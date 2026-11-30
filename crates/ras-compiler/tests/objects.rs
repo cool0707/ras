@@ -243,6 +243,54 @@ fn this_workbook_gets_the_initialisation_without_a_file() {
     assert!(!code.contains("RAS_WorkbookOpened"), "{code}");
 }
 
+/// The event procedure passes its arguments on to the handler: types VBA would refuse to
+/// compile ("ByRef argument type mismatch", "type mismatch") are errors of `ras check`.
+#[test]
+fn handler_parameters_must_take_the_events_arguments() {
+    let workbook = r#"
+@on("Workbook.BeforeSave")
+function wrongCancel(saveAsUI: boolean, cancel: MSForms.ReturnBoolean) {}
+@on("Workbook.BeforeClose")
+function wrongByRef(byref cancel: int) {}
+@on("Workbook.SheetChange")
+function wrongTarget(sh: Excel.Worksheet, target: string) {}
+"#;
+    let (diags, _) = compile(&[("ThisWorkbook", workbook)], &[]);
+    assert_eq!(codes(&diags), ["E0301"; 3], "{diags:#?}");
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.contains("`Workbook_BeforeSave`") && d.contains("`byref cancel: boolean`")),
+        "{diags:#?}"
+    );
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.contains("`byref`") && d.contains("`int`")),
+        "{diags:#?}"
+    );
+
+    // What VBA takes: the event's type, a wider number, `any`, and an object as its class.
+    let workbook = r#"
+@on("Workbook.BeforeSave")
+function onSave(saveAsUI: boolean, byref cancel: boolean) {}
+@on("Workbook.BeforeClose")
+function onClose(byref cancel: any) {}
+@on("Workbook.SheetChange")
+function onChange(sh: Excel.Worksheet, target: Excel.Range) {}
+@on("Workbook.SheetActivate")
+function onActivate(sh: any) {}
+@on("Workbook.AfterSave")
+function onSaved(success: boolean) {}
+"#;
+    let sheet = r#"
+@on("Worksheet.BeforeRightClick")
+function onRightClick(target: object, byref cancel: boolean) {}
+"#;
+    let (diags, _) = compile(&[("ThisWorkbook", workbook), ("Sheet1", sheet)], &[]);
+    assert!(diags.is_empty(), "{diags:#?}");
+}
+
 #[test]
 fn module_variables_are_initialised_with_the_others() {
     let (diags, files) = compile(&[("Sheet1", "let labels: string[] = [\"a\", \"b\"];\nexport function labelCount(): int { return labels.length; }\n")], &[]);

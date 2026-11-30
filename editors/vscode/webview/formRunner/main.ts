@@ -213,6 +213,37 @@ function background(node: HTMLElement, picture: string | null | undefined, s: Co
 	node.style.backgroundRepeat = css.backgroundRepeat ?? "";
 }
 
+/**
+ * Puts the state's text in a field. After a keystroke the form's code cancelled (KeyCode /
+ * KeyAscii = 0: the text as it was) the caret stays where it was, and after one whose KeyAscii
+ * it changed it goes to the state's SelStart, as in Excel; setting the value alone would put it
+ * at the end. Call with the state that has seen the panel's last input (`textIsCurrent`).
+ */
+function textSetter(field: HTMLInputElement | HTMLTextAreaElement): (text: string, selStart: unknown) => void {
+	// The text and the selection when a key went down, until the state that came of it arrives.
+	let keyed: { value: string; start: number; end: number; typed: boolean } | undefined;
+	field.addEventListener("keydown", () => {
+		const end = field.value.length;
+		keyed = { value: field.value, start: field.selectionStart ?? end, end: field.selectionEnd ?? end, typed: false };
+	});
+	field.addEventListener("input", () => {
+		if (keyed) keyed.typed = true;
+	});
+	// A key that typed nothing (Home, an arrow) sends no input, so no state comes of it.
+	field.addEventListener("keyup", () => {
+		if (keyed && !keyed.typed) keyed = undefined;
+	});
+	return (text, selStart) => {
+		const before = keyed?.typed ? keyed : undefined;
+		if (before) keyed = undefined;
+		if (field.value === text) return;
+		field.value = text;
+		if (!before || document.activeElement !== field) return;
+		if (text === before.value) field.setSelectionRange(before.start, before.end);
+		else if (typeof selStart === "number") field.setSelectionRange(Math.min(selStart, text.length), Math.min(selStart, text.length));
+	};
+}
+
 function focusable(view: View, node: HTMLElement, name: string): void {
 	view.focus = node;
 	node.addEventListener("focus", () => {
@@ -243,6 +274,7 @@ function create(c: ControlSnapshot): View {
 		}
 		case "TextBox": {
 			let input: HTMLInputElement | HTMLTextAreaElement | undefined;
+			let setText: ReturnType<typeof textSetter> | undefined;
 			let multi: boolean | undefined;
 			// The placeholder (spec §14.11.18): a label over the box while it is empty and has no
 			// focus, as the label RAS writes into the workbook. Releasing a mouse button over it
@@ -267,6 +299,7 @@ function create(c: ControlSnapshot): View {
 					root.insertBefore(input, hint);
 					const field = input;
 					focusable(view, field, name);
+					setText = textSetter(field);
 					field.addEventListener("input", () => {
 						sendInput(name, field.value, field.selectionStart ?? undefined);
 						showHint();
@@ -275,8 +308,7 @@ function create(c: ControlSnapshot): View {
 					field.addEventListener("blur", showHint);
 				}
 				if (input instanceof HTMLInputElement) input.type = str(s.state.PasswordChar) ? "password" : "text";
-				const text = str(s.state.Text);
-				if (input.value !== text && textIsCurrent(s)) input.value = text;
+				if (textIsCurrent(s)) setText?.(str(s.state.Text), s.state.SelStart);
 				input.readOnly = bool(s.state.Locked);
 				input.disabled = !enabled;
 				const max = num(s.state.MaxLength);
@@ -295,6 +327,7 @@ function create(c: ControlSnapshot): View {
 		case "ComboBox": {
 			let select: HTMLSelectElement | undefined;
 			let input: HTMLInputElement | undefined;
+			let setText: ReturnType<typeof textSetter> | undefined;
 			const listId = `list-${Math.random().toString(36).slice(2)}`;
 			const datalist = el("datalist", "", root);
 			datalist.id = listId;
@@ -345,13 +378,13 @@ function create(c: ControlSnapshot): View {
 							const picked = (e as InputEvent).inputType === "insertReplacementText" || (e as InputEvent).inputType === undefined;
 							const index = picked ? shownList.indexOf(field.value) : -1;
 							if (index >= 0) send({ t: "select", control: name, index });
-							else sendInput(name, field.value);
+							else sendInput(name, field.value, field.selectionStart ?? undefined);
 						});
+						setText = textSetter(field);
 					}
 					while (datalist.firstChild) datalist.firstChild.remove();
 					for (const item of list) el("option", "", datalist).value = item;
-					const text = str(s.state.Text);
-					if (input.value !== text && textIsCurrent(s)) input.value = text;
+					if (textIsCurrent(s)) setText?.(str(s.state.Text), s.state.SelStart);
 					input.readOnly = bool(s.state.Locked);
 					input.disabled = !enabled;
 					colors(input, s.state);

@@ -169,6 +169,82 @@ pub fn check(prog: &mut Program) {
     ck.lints();
 }
 
+/// A value of type `from` can be given where `to` is expected. `in_test`: in a test module
+/// (it runs only as JavaScript); `constraint`: the constraint of a type parameter in scope.
+pub(crate) fn assignable_in(
+    prog: &Program,
+    from: &Type,
+    to: &Type,
+    in_test: bool,
+    constraint: &dyn Fn(&str) -> Constraint,
+) -> bool {
+    use Type::*;
+    let rec = |f: &Type, t: &Type| assignable_in(prog, f, t, in_test, constraint);
+    if from == to {
+        return true;
+    }
+    match (from, to) {
+        (Error, _) | (_, Error) => true,
+        (Void, _) | (_, Void) | (Ns(_), _) | (_, Ns(_)) => false,
+        // Structs (and arrays of them) cannot be stored in a Variant.
+        // (A test only runs as JavaScript, where a struct is an object like any other.)
+        (f, t) | (t, f) if t.is_any() && f.has_struct() => in_test,
+        (_, t) | (t, _) if t.is_any() => true,
+        // `A | B` fits where each of its members fits; a value fits a union when it fits one of the members.
+        (Union(fs), _) => fs.iter().all(|f| rec(f, to)),
+        (Null, Union(ts)) => ts.iter().any(|t| t.is_object()),
+        (_, Union(ts)) => ts.iter().any(|t| rec(from, t)),
+        (Null, t) => {
+            t.is_object() || matches!(t, Param(p) if constraint(p) == Constraint::ObjectType)
+        }
+        (Byte, Short | Int | Long | Float | Double | Currency | Decimal) => true,
+        (Short, Int | Long | Float | Double | Currency | Decimal) => true,
+        (Int, Long | Float | Double | Currency | Decimal | Ptr) => true,
+        (Long, Float | Double | Decimal) => true,
+        (Float, Double) => true,
+        (Enum(_), Int | Long | Double | Float) => true,
+        (Byte | Short | Int, Enum(_)) => true,
+        (Str, WStr | AStr) => true,
+        // The element type of a host collection (`Excel.Sheets<T>`) is a typing aid: the COM interface is the same.
+        (Class(a, _), Class(b, _)) if a == b && prog.classes[*a].kind == ClassKind::Host => true,
+        (Class(a, aa), Class(b, bb)) => {
+            (a == b && aa == bb) || (a != b && prog.class_conforms(*a, *b))
+        }
+        (Class(..) | Map(..) | Func(_), Object) => true,
+        (Object, Class(..) | Map(..) | Func(_)) => true,
+        (Array(a), Array(b)) => a.is_error() || b.is_error(),
+        (Func(a), Func(b)) => {
+            a.params.len() <= b.params.len()
+                && a.params.iter().zip(b.params.iter()).all(|(x, y)| rec(y, x))
+                && (b.ret == Void || rec(&a.ret, &b.ret))
+        }
+        _ => false,
+    }
+}
+
+/// The RAS type of an argument of an event, from its VBA type (`Integer` → `short`, `Range` →
+/// `Excel.Range`, `MSForms.ReturnBoolean` as it is). `any` for a type that is not known.
+pub(crate) fn event_param_type(prog: &Program, vba: &str) -> Type {
+    match vba {
+        "Integer" => Type::Short,
+        "Long" => Type::Int,
+        "Single" => Type::Float,
+        "Double" => Type::Double,
+        "String" => Type::Str,
+        "Boolean" => Type::Bool,
+        "Object" => Type::Object,
+        "Variant" => Type::Any,
+        other => {
+            let (ns, name) = other.split_once('.').unwrap_or(("Excel", other));
+            match prog.namespaces.get(ns).and_then(|n| n.get(name)) {
+                Some(Sym::Class(c)) => Type::Class(*c, Vec::new()),
+                Some(Sym::Enum(e)) => Type::Enum(*e),
+                _ => Type::Any,
+            }
+        }
+    }
+}
+
 fn has_named(args: &[Expr]) -> bool {
     args.iter()
         .any(|a| matches!(a.kind, ExprKind::NamedArg { .. }))
@@ -439,57 +515,13 @@ impl Checker<'_> {
     // ------------------------------------------------------------------ type relations
 
     pub(crate) fn assignable(&self, from: &Type, to: &Type) -> bool {
-        use Type::*;
-        if from == to {
-            return true;
-        }
-        match (from, to) {
-            (Error, _) | (_, Error) => true,
-            (Void, _) | (_, Void) | (Ns(_), _) | (_, Ns(_)) => false,
-            // Structs (and arrays of them) cannot be stored in a Variant.
-            // (A test only runs as JavaScript, where a struct is an object like any other.)
-            (f, t) | (t, f) if t.is_any() && f.has_struct() => {
-                self.prog.modules[self.module].is_test()
-            }
-            (_, t) | (t, _) if t.is_any() => true,
-            // `A | B` fits where each of its members fits; a value fits a union when it fits one of the members.
-            (Union(fs), _) => fs.iter().all(|f| self.assignable(f, to)),
-            (Null, Union(ts)) => ts.iter().any(|t| t.is_object()),
-            (_, Union(ts)) => ts.iter().any(|t| self.assignable(from, t)),
-            (Null, t) => {
-                t.is_object()
-                    || matches!(t, Param(p) if self.constraint_of(p) == Constraint::ObjectType)
-            }
-            (Byte, Short | Int | Long | Float | Double | Currency | Decimal) => true,
-            (Short, Int | Long | Float | Double | Currency | Decimal) => true,
-            (Int, Long | Float | Double | Currency | Decimal | Ptr) => true,
-            (Long, Float | Double | Decimal) => true,
-            (Float, Double) => true,
-            (Enum(_), Int | Long | Double | Float) => true,
-            (Byte | Short | Int, Enum(_)) => true,
-            (Str, WStr | AStr) => true,
-            // The element type of a host collection (`Excel.Sheets<T>`) is a typing aid: the COM interface is the same.
-            (Class(a, _), Class(b, _))
-                if a == b && self.prog.classes[*a].kind == ClassKind::Host =>
-            {
-                true
-            }
-            (Class(a, aa), Class(b, bb)) => {
-                (a == b && aa == bb) || (a != b && self.prog.class_conforms(*a, *b))
-            }
-            (Class(..) | Map(..) | Func(_), Object) => true,
-            (Object, Class(..) | Map(..) | Func(_)) => true,
-            (Array(a), Array(b)) => a.is_error() || b.is_error(),
-            (Func(a), Func(b)) => {
-                a.params.len() <= b.params.len()
-                    && a.params
-                        .iter()
-                        .zip(b.params.iter())
-                        .all(|(x, y)| self.assignable(y, x))
-                    && (b.ret == Void || self.assignable(&a.ret, &b.ret))
-            }
-            _ => false,
-        }
+        assignable_in(
+            self.prog,
+            from,
+            to,
+            self.prog.modules[self.module].is_test(),
+            &|p| self.constraint_of(p),
+        )
     }
 
     fn constraint_of(&self, param: &str) -> Constraint {
@@ -6887,24 +6919,7 @@ impl Checker<'_> {
     /// The RAS type of a VBA type an event declares a parameter with (`MSForms.ReturnBoolean`,
     /// `Range`, `Integer`); `any` for a class the type definitions do not have.
     fn event_param_type(&self, vba: &str) -> Type {
-        match vba {
-            "Integer" => Type::Short,
-            "Long" => Type::Int,
-            "Single" => Type::Float,
-            "Double" => Type::Double,
-            "String" => Type::Str,
-            "Boolean" => Type::Bool,
-            "Object" => Type::Object,
-            "Variant" => Type::Any,
-            other => {
-                let (ns, name) = other.split_once('.').unwrap_or(("Excel", other));
-                match self.prog.namespaces.get(ns).and_then(|n| n.get(name)) {
-                    Some(Sym::Class(c)) => Type::Class(*c, Vec::new()),
-                    Some(Sym::Enum(e)) => Type::Enum(*e),
-                    _ => Type::Any,
-                }
-            }
-        }
+        event_param_type(self.prog, vba)
     }
 
     /// The function `e` names, when it is the name of a function of the project (`refresh`,
