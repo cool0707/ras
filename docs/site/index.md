@@ -6,7 +6,7 @@ description: TypeScript に似た構文で書き、VBA に変換して Excel で
 <div class="hero">
 <div class="hero-text">
 <div class="badges"><span class="badge strong">TypeScript ライクな構文</span><span class="badge">VBA（.bas / .cls）へ変換</span><span class="badge">Excel なしで実行・テスト</span></div>
-<h1 class="hero-title">Excel VBAのための、<br>もうひとつの言語。</h1>
+<h1 class="hero-title">Excel VBAのための<br>もうひとつの言語</h1>
 <p class="lead">RASは、TypeScriptライクな構文で開発し、Excel VBAコードにコンパイルするスクリプト言語です。</p>
 <div class="cta"><a class="button primary" href="/playground/">ブラウザで試す</a><a class="button" href="guide/first-steps-vscode.md">はじめての RAS</a><a class="button" href="guide/cheatsheet.md">早見表</a></div>
 </div>
@@ -30,15 +30,13 @@ export function visibleSheetNames(): string[] {
 }
 ```
 
-Excel / VBA のメンバーとグローバルは、JavaScript の命名規則（camelCase）で書きます（`ws.cells(r, 1).value`、`msgBox(...)`）。生成される VBA には本来の綴り（`ws.Cells(r, 1).Value`）が出力されます。
-
 <div class="cards">
-<div class="card"><h3><a href="/playground/">プレイグラウンド</a></h3><p>インストールせずに、ブラウザで RAS を書いて VBA に変換し、Excel なしで実行・テストできます。.xlsm でダウンロードも。</p></div>
-<div class="card"><h3><a href="guide/first-steps-vscode.md">はじめての RAS（VS Code）</a></h3><p>VS Code 拡張を入れて、画面の操作でプロジェクトを作り、デバッグ実行してブックに書き込むまで。</p></div>
-<div class="card"><h3><a href="guide/first-steps-cli.md">はじめての RAS（コマンドライン）</a></h3><p><code>ras init</code>・<code>ras check</code>・<code>ras run</code>・<code>ras pack</code> で、プロジェクトを作ってブックに書き込むまで。</p></div>
-<div class="card"><h3><a href="guide/cheatsheet.md">早見表</a></h3><p>TypeScript との違い、型、構文、Excel の操作、テスト、コマンドを 1 ページで。</p></div>
+<div class="card"><h3><a href="/playground/">プレイグラウンド</a></h3><p>ブラウザ上で RAS の VBA トランスパイル・実行・テストを試し、できたものを.xlsm でダウンロード。</p></div>
+<div class="card"><h3><a href="guide/first-steps-vscode.md">はじめての RAS（VS Code）</a></h3><p>VS Code 拡張をインストールして、プロジェクト作成からワークブックへ書込むまでの手順。</p></div>
+<div class="card"><h3><a href="guide/first-steps-cli.md">はじめての RAS（コマンドライン）</a></h3><p><code>ras init</code>・<code>ras check</code>・<code>ras run</code>・<code>ras pack</code> でプロジェクトを作って、プロジェクト作成からワークブックへ書込むまでの手順</p></div>
+<div class="card"><h3><a href="guide/cheatsheet.md">早見表</a></h3><p>TypeScript との違い、型、構文、Excel の操作、テスト、コマンド等。</p></div>
 <div class="card"><h3><a href="guide/run.md">Excel なしで動かす</a></h3><p><code>ras run</code>・<code>ras test</code>・<code>ras book</code> で、Mac・Linux・CI でも「書く → 動かす → 確かめる」。</p></div>
-<div class="card"><h3><a href="api/range.md">同梱のライブラリ</a></h3><p>Range の拡張メソッド、fs・csv・json・xml、コードで組み立てるダイアログ、入力のバリデーション。</p></div>
+<div class="card"><h3><a href="api/range.md">RAS標準ライブラリ</a></h3><p>Range の拡張メソッド、ファイル入出力、CSV・JSON・XML、ダイアログ、入力バリデーション。</p></div>
 <div class="card"><h3><a href="types/excel.md">Excel・VBA の型定義</a></h3><p>補完と型チェックに使う、Excel・VBA・Office・MSForms・Scripting のメンバーの一覧。</p></div>
 </div>
 
@@ -46,13 +44,13 @@ Excel / VBA のメンバーとグローバルは、JavaScript の命名規則（
 
 <section class="feature">
 
-### Excel VBA開発を、まるごと快適に。
+### Excel VBA開発を、まるごと快適に
 
-<p class="feature-lead">書く、確かめる、ブックに入れる、直す。VBE では手作業だった開発の流れを、VS Code とコマンドラインでひと続きにします。</p>
+<p class="feature-lead">コードを書いて、確認、ブックに反映、修正。VBE では手作業だった開発のフローを、VS Code とコマンドラインでひと続きにします。</p>
 
 <div class="points">
-<div class="point"><h4>型チェック</h4><p><code>int</code> / <code>string</code> などの型と Excel のオブジェクトの型で、実行する前に誤りが分かります。暗黙の型変換、<code>Set</code> の付け忘れ、選択中のシートへの依存といった VBA の罠も警告します。</p></div>
-<div class="point"><h4>補完</h4><p>Excel・VBA のメンバーの補完、ホバーでの型と説明、引数の情報、定義へのジャンプ、名前の変更、未インポートの名前の自動 <code>import</code>。プレイグラウンドでも同じ補完が使えます。</p></div>
+<div class="point"><h4>型チェック</h4><p><code>int</code> / <code>string</code> などの型と Excel のオブジェクトの型で、実行する前に誤りが分かります。暗黙の型変換、アクティブシートへの依存といった VBA の罠も警告します。</p></div>
+<div class="point"><h4>補完</h4><p>Excel・VBA のメンバーの補完、ホバーでの型と説明、引数の情報、定義へのジャンプ、名前の変更、未インポートの名前の自動 <code>import</code>。</p></div>
 <div class="point"><h4>コンパイル</h4><p>読みやすい VBA（.bas / .cls）に変換します。セルを 1 つずつ読み書きするループは Range と配列の一括転送に、<code>map</code> / <code>filter</code> はループになります。<code>ras pack</code> は Excel を起動せずにブックへ書き込み、<code>ras sync</code> は開いているブックに反映します。</p></div>
 <div class="point"><h4>テスト</h4><p><code>test/*.test.ras</code> に vitest と同じ形でテストを書き、<code>ras test</code> で実行します。ブックはテストごとに元の状態に戻り、<code>msgBox</code> などのダイアログは置き換えられます。</p></div>
 <div class="point"><h4>デバッグ</h4><p>VS Code で <code>.ras</code> にブレークポイントを置き、ステップ実行、変数・ウォッチ式の確認ができます。Windows では実際の Excel に対して、ほかの環境では Excel 互換レイヤーに対して動かします。</p></div>
@@ -65,9 +63,9 @@ Excel / VBA のメンバーとグローバルは、JavaScript の命名規則（
 
 <section class="feature">
 
-### フォームを作るのも、使うのも、もっと簡単に。
+### フォームを作るのも、使うのも、もっと簡単に
 
-<p class="feature-lead">ドラッグ＆ドロップでデザインする。コードだけで組み立てる。RASなら、用途に合わせてフォームを自由に作れます。イベント処理や入力チェックも、使い慣れたコードで記述できます。</p>
+<p class="feature-lead">ドラッグ＆ドロップでデザインする。コードで表示。RASなら、用途に合わせてフォームを自由に作れます。イベント処理や入力チェックも、使い慣れたコードで記述できます。</p>
 
 <div class="split">
 <div class="split-col">
@@ -94,7 +92,7 @@ function ok() {
 
 </div>
 <div class="split-col">
-<p class="split-title">コードだけで組み立てる</p>
+<p class="split-title">コードだけでフォームを表示</p>
 
 ```typescript
 // src/settings.ras — デザインなしで作るダイアログ
@@ -126,7 +124,7 @@ export function confirmClear(): boolean {
 
 <section class="feature">
 
-### Excelがなくても、開発できる。
+### Excelなしでの開発
 
 <p class="feature-lead">ブックを読み込む Excel 互換レイヤーで、Mac・Linux・CI でも「書く → 動かす → 確かめる」を回せます。元のブックは書き換えません。</p>
 
@@ -153,14 +151,14 @@ Sheet1:
 
 <section class="feature">
 
-### AIエージェントと一緒に開発する。
+### AIエージェントと共に開発する
 
-<p class="feature-lead">型のある言語、すべてを書き出した仕様、Excel なしで結果を確かめられる CLI。AI エージェント（Claude Code など）が推測に頼らずに書いて、自分で確かめられます。</p>
+<p class="feature-lead">型付き言語、言語仕様ドキュメント、Excel なしで結果を確かめられる CLI。AI エージェント（Claude Code など）が推測に頼らずに書いて、自分で確かめられます。</p>
 
 <div class="points">
 <div class="point"><h4>手引きと仕様</h4><p><code>ras init</code> がエージェント向けの手引き <code>AGENTS.md</code> を置きます。構文は <code>ras cheatsheet</code>、規則のすべては言語仕様と <code>llms.txt</code> で引けます。</p></div>
 <div class="point"><h4>型定義</h4><p>Excel・VBA・Office・MSForms のメンバーは型定義になっていて、存在しないメソッドや引数の誤りは <code>ras check</code> がその場で指摘します。もっともらしい誤りがブックまで届きません。</p></div>
-<div class="point"><h4>機械が読める CLI</h4><p>診断は <code>--message-format json</code> で 1 行 1 件の JSON に。<code>ras explain</code> がエラーの直し方を説明し、<code>ras check --fix</code> は機械的に直せる警告を直します。</p></div>
+<div class="point"><h4>CLI</h4><p>診断は <code>--message-format json</code> で 1 行 1 件の JSON に。<code>ras explain</code> がエラーの直し方を説明し、<code>ras check --fix</code> は機械的に直せる警告を直します。</p></div>
 </div>
 
 エージェントは、ブックを推測せずに知り、書いたものを検査し、動かした結果のセルまで確かめられます。
