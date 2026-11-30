@@ -30,6 +30,7 @@ import samples from "virtual:samples";
 import type { FromWorker, ToWorker } from "./worker";
 import { versioned } from "./versioned";
 import { contentLanguage, lang, t, translatePage } from "./i18n";
+import { gutterTests, showTestGutter, testGutter, type TestNode, type TestOutcome } from "./testGutter";
 import { showTestLenses, testLenses } from "./testLens";
 import { rasIcons } from "./icons";
 import { moduleFileNameError, newModuleSource, vbaModuleName } from "../../editors/vscode/src/moduleNames";
@@ -57,6 +58,8 @@ interface Compiled {
     entries: string[];
     /** The functions "テストを生成" is shown above (`line` from 0) and their test files. */
     testTargets: { path: string; name: string; line: number; testPath: string }[];
+    /** The tests of the test files (as `ras test --list`). */
+    testList: { path: string; nodes: TestNode[] }[];
     tests: boolean;
     codepage: number;
     error: string | null;
@@ -352,6 +355,7 @@ function editorState(f: ProjectFile): EditorState {
     return EditorState.create({
         doc: f.text,
         extensions: [
+            /\.test\.ras$/.test(f.path) ? testButtons : [],
             common,
             undoHistory(),
             highlightActiveLine(),
@@ -387,6 +391,21 @@ let vbaView: EditorView;
 
 /** "テストを生成" above the exported functions of src/ (spec §14.12.10). */
 const lenses = testLenses((name) => generateTestOf(active, name));
+
+/** The buttons at the left of the line numbers of a test file that run its tests. */
+const testButtons = testGutter((filter) => void run("test", { path: active, filter }));
+/** The results of the test files so far (`fatal`: why the file could not run). */
+const testResults = new Map<string, { outcomes: TestOutcome[]; fatal: string | null }>();
+/** The test file (and the filter of its tests) running now. */
+let testRunning: { path: string; filter: string } | null = null;
+
+/** Shows the buttons of the active test file with its results. */
+function refreshTestGutter() {
+    if (!editor || !compiled) return;
+    const nodes = (compiled.testList || []).find((f) => f.path === active)?.nodes || [];
+    const r = testResults.get(active);
+    showTestGutter(editor, gutterTests(nodes, r?.outcomes || [], r?.fatal ?? null, testRunning?.path === active ? testRunning.filter : null));
+}
 
 function openFile(path: string, at?: { line: number; col: number }) {
     const f = files.find((x) => x.path === path);
@@ -818,6 +837,7 @@ function applyDiagnostics() {
         });
     editor.dispatch(setDiagnostics(editor.state, list));
     showTestLenses(editor, (compiled.testTargets || []).filter((t) => t.path === active));
+    refreshTestGutter();
 }
 
 let vbaSelected = "";
@@ -1018,17 +1038,21 @@ function stopRun() {
     running.terminate();
     formPanels.end();
     running = null;
+    testRunning = null;
+    refreshTestGutter();
     $("stop").hidden = true;
     renderEntries();
     const out = $("output");
     out.append(el("pre", "err", t("実行を止めました", "Stopped the run")));
 }
 
-async function run(kind: "run" | "test") {
+/** `only`: (the tests) the tests of one file whose names have `filter` (a button of its gutter). */
+async function run(kind: "run" | "test", only?: { path: string; filter: string }) {
     if (running || !compiled || !compiled.js) return;
+    if (only && !compiled.tests) return;
     const js = compiled.js;
     const entry = $<HTMLSelectElement>("entry").value;
-    const testFiles = files.filter((f) => /\.test\.ras$/.test(f.path)).map((f) => f.path);
+    const testFiles = only ? [only.path] : files.filter((f) => /\.test\.ras$/.test(f.path)).map((f) => f.path);
     if (kind === "run" && !entry) return;
     if (kind === "test" && !testFiles.length) return;
     // (The forms and dialogs are the run's now: the run mode of the book tab ends.)
@@ -1045,12 +1069,16 @@ async function run(kind: "run" | "test") {
     let passed = 0;
     const startedAll = performance.now();
     for (const target of targets) {
-        const head = el("div", "result", kind === "run" ? t(`${target} を実行中…`, `Running ${target}…`) : `${target}`);
+        const head = el("div", "result", kind === "run" ? t(`${target} を実行中…`, `Running ${target}…`) : only?.filter ? `${target}（${only.filter}）` : `${target}`);
         out.append(head);
         const console_ = el("pre");
         const tests = el("ul", "tests");
         if (kind === "test") out.append(tests);
-        const job: RunJob = { kind, js, files: projectFiles, target };
+        const job: RunJob = { kind, js, files: projectFiles, target, filter: only?.filter };
+        if (kind === "test") {
+            testRunning = { path: target, filter: only?.filter ?? "" };
+            refreshTestGutter();
+        }
         const result = await new Promise<{ result: RunResult; ms: number } | null>((resolve) => {
             const worker = new Worker(versioned("worker.js"), { type: "module" });
             running = worker;
@@ -1097,6 +1125,11 @@ async function run(kind: "run" | "test") {
                 // (Without SharedArrayBuffer the dialogs get the answers `ras run` gives.)
             }
         });
+        if (kind === "test") {
+            testRunning = null;
+            if (running !== null) recordTestResults(target, only?.filter ?? "", result?.result ?? null);
+            refreshTestGutter();
+        }
         if (running === null) {
             // Stopped.
             head.textContent = t(`${target}: 止めました`, `${target}: stopped`);
@@ -1223,6 +1256,24 @@ interface TestEvent {
     message?: string;
     failure?: { kind: string; message?: string; description?: string; code?: number; location: { file: string; line: number } | null };
     failures?: number;
+}
+
+/**
+ * Keeps what a run of the test file `path` gave, for the marks of its gutter: the results of the
+ * tests whose names have `filter` replace those of the last runs (null: the file did not run).
+ */
+function recordTestResults(path: string, filter: string, r: RunResult | null) {
+    const events = (r?.events || []) as TestEvent[];
+    const fatal = r === null ? t("実行できませんでした", "Could not run") : events.find((e) => e.type === "fatal")?.message ?? null;
+    const outcomes: TestOutcome[] = events
+        .filter((e) => e.type === "test")
+        .map((e) => {
+            const f = e.failure;
+            const message = f ? f.message || t(`実行時エラー ${f.code}: ${f.description}`, `Run-time error ${f.code}: ${f.description}`) : undefined;
+            return { name: e.name || [], status: e.status || "", message };
+        });
+    const kept = filter ? (testResults.get(path)?.outcomes || []).filter((o) => !o.name.join(" > ").includes(filter)) : [];
+    testResults.set(path, { outcomes: [...kept, ...outcomes], fatal });
 }
 
 function showTestResult(r: RunResult, list: HTMLElement, head: HTMLElement): { passed: number; failed: number } {
@@ -2089,6 +2140,8 @@ async function main() {
     // The list of where the project comes from: new, a sample, a book read in (rare: at the end).
     const blank = el("option", undefined, t("新規・サンプル…", "New / samples…"));
     blank.value = "";
+    // Shown on the closed list when no sample is open, but not an item to choose.
+    blank.hidden = true;
     const fresh = el("option", undefined, t("新しいプロジェクト", "New project"));
     fresh.value = NEW_ITEM;
     fresh.title = t("新しいプロジェクト（src/main.ras と空のブック）を作る", "Make a new project (src/main.ras and an empty workbook)");

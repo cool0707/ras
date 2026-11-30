@@ -294,9 +294,15 @@ fn compile_json(input: &str) -> Json {
             Some(json!({ "path": md.rel_path, "name": d.name, "line": line, "testPath": ras_compiler::testgen::test_path(md) }))
         })
         .collect();
+    // The tests of the test files, for the editor's buttons that run them (as `ras test --list`).
+    let test_list: Vec<Json> = ras_compiler::testing::list(&prog)
+        .iter()
+        .map(|f| json!({ "path": f.file, "nodes": f.nodes.iter().map(test_node).collect::<Vec<_>>() }))
+        .collect();
     json!({
         "diagnostics": diagnostics,
         "testTargets": test_targets,
+        "testList": test_list,
         "vba": vba,
         "js": js_files,
         "debugDir": DEBUG_DIR,
@@ -305,6 +311,17 @@ fn compile_json(input: &str) -> Json {
         "tests": has_tests,
         "codepage": codepage,
         "error": null,
+    })
+}
+
+/// A `describe` or a `test` of a test file (`line` from 1; `each`: the name is a template).
+fn test_node(n: &ras_compiler::testing::TestNode) -> Json {
+    json!({
+        "suite": n.suite,
+        "name": n.name,
+        "line": n.line,
+        "each": n.template,
+        "children": n.children.iter().map(test_node).collect::<Vec<_>>(),
     })
 }
 
