@@ -377,9 +377,10 @@ impl Analysis {
     /// UTF-16 code units). `named_only` offers only the names of the arguments of the call
     /// (after a `(` or a `,` was typed, spec §3.3).
     ///
-    /// Returns JSON: `[{ label, kind, detail, doc, sort, insert, range, import }]`. `kind` is an
-    /// LSP `CompletionItemKind`, `doc` Markdown, `sort` the group (smaller first), `insert` the
-    /// text inserted instead of the label, `range` (`{ line, col, endLine, endCol }`) what it
+    /// Returns JSON: `[{ label, kind, detail, doc, sort, insert, snippet, range, import }]`. `kind`
+    /// is an LSP `CompletionItemKind`, `doc` Markdown, `sort` the group (smaller first), `insert`
+    /// the text inserted instead of the label (with `snippet`: `$0` is where the cursor goes, and
+    /// the list is opened again there), `range` (`{ line, col, endLine, endCol }`) what it
     /// replaces when that is not the word at the cursor, and `import`
     /// (`{ line, col, endLine, endCol, text }`) the edit that imports the name.
     pub fn completions(&self, path: &str, line: u32, col: u32, named_only: bool) -> String {
@@ -404,6 +405,9 @@ impl Analysis {
             .map(|c| {
                 let mut v = json!({ "label": c.label, "kind": c.kind, "detail": c.detail,
                     "doc": c.doc, "sort": c.sort, "insert": c.insert });
+                if c.snippet {
+                    v["snippet"] = json!(true);
+                }
                 if let Some(span) = c.range {
                     v["range"] = range(span);
                 }

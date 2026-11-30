@@ -91,6 +91,20 @@ test("after ( and , : the names of the arguments", () => {
     assert.match(accept(c, "width:"), /area\(width: \n/);
 });
 
+test("after @: the decorators; in the quotes of on: the events", () => {
+    const c = complete("@|\nexport function f() {\n}\n");
+    assert.ok(labels(c.result).includes("fast") && labels(c.result).includes("on"), labels(c.result).join());
+    assert.ok(!labels(c.result).includes("msgBox"));
+    // `on` puts the cursor in the quotes.
+    assert.match(accept(c, "on"), /^@on\(""\)\n/);
+    const e = complete('export function f() {\n    application.on("Sheet|", (sh, target) => {});\n}\n');
+    assert.ok(labels(e.result).includes("SheetChange"), labels(e.result).join());
+    assert.match(accept(e, "SheetChange"), /application\.on\("SheetChange", /);
+    // A string that is not an event, and a comment: nothing.
+    assert.equal(complete('export function f() {\n    msgBox("|");\n}\n').result, null);
+    assert.equal(complete("/**\n * @|\n */\nexport function f() {\n}\n").result, null);
+});
+
 test("in the formula of an fx template: Excel's functions", () => {
     const c = complete("export function f() {\n    const v = Sheet1.fx`1 + VLO|`;\n}\n");
     assert.ok(labels(c.result).includes("VLOOKUP") && !labels(c.result).includes("msgBox"), labels(c.result).slice(0, 5).join());
