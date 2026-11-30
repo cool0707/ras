@@ -83,10 +83,15 @@ class DesignerClipboard {
 	}
 }
 
+/** The name the file name gives a FormSpec: `<Name>` of `<Name>.form.json`. */
+export function formNameOf(spec: vscode.Uri): string | undefined {
+	const base = path.posix.basename(spec.path);
+	return base.toLowerCase().endsWith(FORM_SUFFIX) && base.length > FORM_SUFFIX.length ? base.slice(0, -FORM_SUFFIX.length) : undefined;
+}
+
 /** The code-behind that belongs to a FormSpec: `forms/<Name>.ras`. */
 export function codeBehindUri(spec: vscode.Uri): vscode.Uri {
-	const base = path.posix.basename(spec.path);
-	const stem = base.toLowerCase().endsWith(FORM_SUFFIX) ? base.slice(0, -FORM_SUFFIX.length) : base.replace(/\.json$/i, "");
+	const stem = formNameOf(spec) ?? path.posix.basename(spec.path).replace(/\.json$/i, "");
 	return vscode.Uri.joinPath(spec, "..", `${stem}.ras`);
 }
 
@@ -140,6 +145,9 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 		 * project, the display language.
 		 */
 		let contentLanguage: Language = displayLanguage();
+		/** form.name always follows the file name; it is written with every edit. */
+		const formName = formNameOf(document.uri);
+		let nameSynced = false;
 		const send = (message: HostMessage) => {
 			if (ready) void panel.webview.postMessage(message);
 		};
@@ -158,6 +166,20 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 			}
 			compose(version, parsed.spec);
 			void refreshPictures();
+			if (!nameSynced) {
+				nameSynced = true;
+				void syncFormName(version);
+			}
+		};
+		/** Once, when the form is opened: writes the file name to a form.name that differs from it. */
+		const syncFormName = async (version: number) => {
+			const snapshot = current(version);
+			if (!snapshot || formName === undefined || snapshot.spec.form.name === formName || busy) return;
+			try {
+				await writeText(applyToSpec(snapshot.spec, [], formName).text);
+			} catch {
+				// The form stays as it is; the next edit tries again.
+			}
 		};
 		/** Builds the Designer document from the spec and the pictures loaded so far, and sends it. */
 		const compose = (version: number, spec: ParsedSpec) => {
@@ -183,7 +205,7 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 				pageEditable: true,
 				tabEditable: true,
 				productivityEditable: true,
-				propertyGrid: propertyGrid(spec),
+				propertyGrid: propertyGrid(spec, formName),
 			});
 		};
 		/**
@@ -236,7 +258,7 @@ export class UserFormDesignerProvider implements vscode.CustomTextEditorProvider
 				const cancelled = await this.confirmDeletion(snapshot.document, operations);
 				if (cancelled) return { error: cancelled };
 				if (document.version !== version) return { error: stale() };
-				const result = applyToSpec(snapshot.spec, operations);
+				const result = applyToSpec(snapshot.spec, operations, formName);
 				if (beforeWrite) {
 					await beforeWrite();
 					if (document.version !== version) return { error: stale() };

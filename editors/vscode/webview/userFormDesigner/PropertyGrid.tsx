@@ -252,6 +252,7 @@ function PropertyRow({ descriptor, ...props }: Props & { descriptor: PropertyDes
     if (
       !editable ||
       busy ||
+      descriptor.readOnly ||
       !d.dirty ||
       d.attempted ||
       d.submitted !== undefined ||
@@ -333,7 +334,7 @@ function PropertyRow({ descriptor, ...props }: Props & { descriptor: PropertyDes
   const error = stale
     ? [strings.staleProperty, draft.error].filter(Boolean).join("\n")
     : draft.error;
-  const disabled = !editable || busy;
+  const disabled = !editable || busy || !!descriptor.readOnly;
   // VBE property names are identifiers and stay English in every UI language.
   const fieldLabel =
     designerStrings[labels[descriptor.field]] ?? objectLabels[descriptor.field] ?? vbaName(descriptor.field);

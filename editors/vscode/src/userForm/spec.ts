@@ -915,8 +915,17 @@ function propertyTarget(properties: Record<string, PropertyContract>, object: Js
 	return target;
 }
 
-export function propertyGrid(spec: ParsedSpec): PropertyGridData {
+/**
+ * `formName` is the name the file name gives the form (`<Name>.form.json`): the Name of the
+ * form is shown as that and cannot be edited, since it always follows the file name.
+ */
+export function propertyGrid(spec: ParsedSpec, formName?: string): PropertyGridData {
 	const result: PropertyGridData = { form: propertyTarget(editableFormProperties(), spec.form), controls: {} };
+	const name = result.form.descriptors.find((d) => d.field === "name");
+	if (name) {
+		name.readOnly = true;
+		if (formName !== undefined) result.form.values.name = { present: true, value: formName };
+	}
 	for (const record of spec.records) {
 		if (typeof record.raw.id !== "string") continue; // Inferred IDs are not editable targets.
 		const { control } = record;

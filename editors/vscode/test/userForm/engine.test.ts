@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { applyOperations, copyControls } from "../../src/userForm/engine";
+import { applyOperations, applyToSpec, copyControls } from "../../src/userForm/engine";
 import { bodyIndent, eventsForType, eventTarget, findHandler, handlerText, jsName, rasParams } from "../../src/userForm/events";
 import { formatJson, minimalEdit } from "../../src/userForm/jsonSource";
 import { columnLayout, itemColumns, listToText, parseColumnWidths, textColumnIndex, textToList } from "../../src/userForm/listItems";
@@ -48,6 +48,19 @@ describe("FormSpec editing", () => {
 		assert.deepEqual(result.backColor, { kind: "system", value: "buttonFace" });
 		rejects(text, [{ type: "setFormProperty", field: "foreColor", value: { kind: "rgb", value: "red" } }], "UFV021");
 		rejects(text, [{ type: "setFormProperty", field: "observed", value: "x" }], "UFE005");
+	});
+
+	it("keeps form.name to the file name and shows it read-only", () => {
+		const text = form([label], { name: "ほげほげ" });
+		rejects(text, [{ type: "setFormProperty", field: "name", value: "Other" }], "UFE005");
+		const parsed = parseSpec(text);
+		assert.ok(parsed.ok);
+		const synced = applyToSpec(parsed.spec, [{ type: "moveControl", controlId: "l1", left: 16, top: 24 }], "UserForm1").text;
+		assert.equal(json(synced).form.name, "UserForm1");
+		assert.equal(json(applyToSpec(parsed.spec, [], "UserForm1").text).form.name, "UserForm1");
+		const grid = propertyGrid(parsed.spec, "UserForm1").form;
+		assert.equal(grid.descriptors.find((d) => d.field === "name")?.readOnly, true);
+		assert.deepEqual(grid.values.name, { present: true, value: "UserForm1" });
 	});
 
 	it("creates labels, check boxes and option buttons with a transparent background", () => {

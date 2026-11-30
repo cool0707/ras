@@ -66,6 +66,8 @@ export interface PropertyDescriptor {
   maximum?: number;
   suggestions?: { value: string | number; label: string }[];
   exclusiveMinimum?: boolean;
+  /** Shown but not editable (form.name, which always follows the file name). */
+  readOnly?: boolean;
 }
 export interface PropertyState {
   present: boolean;
