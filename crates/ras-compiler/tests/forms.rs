@@ -1796,3 +1796,30 @@ fn resizable_forms_get_the_sizing_procedure() {
         assert!(!plain.contains(name), "{name}: {plain}");
     }
 }
+
+#[test]
+fn return_values_compared_as_values_point_to_value() {
+    let (diags, _) = compile(
+        r#"
+@on("txtName.KeyDown")
+function keyDown(keyCode: MSForms.ReturnInteger, shift: short) {
+    if (keyCode == vbKeyEscape) this.hide();
+    msgBox(`${keyCode} ${shift}`);
+}
+"#,
+        &[],
+    );
+    assert_eq!(diags.len(), 2, "{diags:?}");
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.starts_with("E0381: ") && d.contains("`keyCode.value`")),
+        "{diags:?}"
+    );
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.starts_with("E0396: ") && d.contains("`keyCode.value`")),
+        "{diags:?}"
+    );
+}
