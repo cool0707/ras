@@ -35,7 +35,7 @@ export function visibleSheetNames(): string[] {
 <div class="card"><h3><a href="guide/first-steps-vscode.md">はじめての RAS（VS Code）</a></h3><p>VS Code 拡張をインストールして、プロジェクト作成からワークブックへ書込むまでの手順。</p></div>
 <div class="card"><h3><a href="guide/first-steps-cli.md">はじめての RAS（コマンドライン）</a></h3><p><code>ras init</code>・<code>ras check</code>・<code>ras run</code>・<code>ras pack</code> でプロジェクトを作って、プロジェクト作成からワークブックへ書込むまでの手順</p></div>
 <div class="card"><h3><a href="guide/cheatsheet.md">早見表</a></h3><p>TypeScript との違い、型、構文、Excel の操作、テスト、コマンド等。</p></div>
-<div class="card"><h3><a href="guide/run.md">Excel なしで動かす</a></h3><p><code>ras run</code>・<code>ras test</code>・<code>ras book</code> で、Mac・Linux・CI でも「書く → 動かす → 確かめる」。</p></div>
+<div class="card"><h3><a href="guide/run.md">Excel なしで開発</a></h3><p><code>ras run</code>・<code>ras test</code>・<code>ras book</code> で、Mac・Linux・CI でも「書く → 動かす → 確かめる」。</p></div>
 <div class="card"><h3><a href="api/range.md">RAS標準ライブラリ</a></h3><p>Range の拡張メソッド、ファイル入出力、CSV・JSON・XML、ダイアログ、入力バリデーション。</p></div>
 <div class="card"><h3><a href="types/excel.md">Excel・VBA の型定義</a></h3><p>補完と型チェックに使う、Excel・VBA・Office・MSForms・Scripting のメンバーの一覧。</p></div>
 </div>
