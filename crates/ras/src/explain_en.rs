@@ -24,7 +24,7 @@ pub const EN: &[(&str, &str, &str, Option<&str>)] = &[
     (
         "E0121",
         "Module not found",
-        "The module named in the `from` of the `import` does not exist. From any file, write the path from the project folder (the folder that has `ras.toml`), without the `.ras` extension (`\"src/lib/str\"`, a test helper `\"test/helper\"`). Bundled libraries are written without a path, like `\"win32\"`. Modules of `src/` can be called by their module name without `import`, like `Str.padLeft(...)`.",
+        "The module named in the `from` of the `import` does not exist. From any file, write the path from the project folder (the folder that has `ras.toml`), without the `.ras` extension (`\"src/lib/str\"`, a test helper `\"test/helper\"`). Modules of the RAS standard library are written without a path, like `\"win32\"`. Modules of `src/` can be called by their module name without `import`, like `Str.padLeft(...)`.",
         Some("// use src/lib/str.ras from src/report.ras\nimport { padLeft } from \"src/lib/str\";"),
     ),
     ("E0122", "Module imports itself", "The module `import`s itself. Declarations in the same file can be used without `import`.", None),
@@ -230,7 +230,7 @@ pub const EN: &[(&str, &str, &str, Option<&str>)] = &[
     (
         "W0122",
         "`import` that imports nothing",
-        "`import \"validation\";` (`import {} from \"validation\"`) imports no names, so it does nothing (RAS modules have no code that runs when they are imported). Import a bundled library as a namespace (`import * as z from \"validation\"`) or by the names you use (`import { FormValidator } from \"validation\"`). Modules of `src/` can be called by their module name without `import`, like `Main.hoge()`, so the line can be deleted.",
+        "`import \"validation\";` (`import {} from \"validation\"`) imports no names, so it does nothing (RAS modules have no code that runs when they are imported). Import a module of the RAS standard library as a namespace (`import * as z from \"validation\"`) or by the names you use (`import { FormValidator } from \"validation\"`). Modules of `src/` can be called by their module name without `import`, like `Main.hoge()`, so the line can be deleted.",
         Some("import \"validation\";                 // warning\nimport * as z from \"validation\";       // OK: z.string()"),
     ),
     (

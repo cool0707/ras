@@ -4,7 +4,7 @@ description: 配列の拡張メソッド（重複の除去・2 次元配列を 1
 api: ras_array
 ---
 
-配列の拡張メソッドです（同梱のライブラリ `ras_array`）。インポートしなくても使えます。使ったメソッドだけが VBA のモジュール `RAS_Array` に出力されます。
+配列の拡張メソッドです（RAS標準ライブラリの `ras_array`）。インポートしなくても使えます。使ったメソッドだけが VBA のモジュール `RAS_Array` に出力されます。
 
 ```typescript
 export function customerNames(): string[] {

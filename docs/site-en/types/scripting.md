@@ -8,5 +8,5 @@ These are the type definitions for the Microsoft Scripting Runtime (`FileSystemO
 
 - Regular expressions can also be written as literals such as `/^\d+$/i` (they become `VBScript.RegExp`).
 - `Map<K, V>` corresponds to `Scripting.Dictionary`.
-- For reading and writing files, the bundled library [fs](../api/fs.md) is available (including specifying the encoding).
+- For reading and writing files, [fs](../api/fs.md) of the RAS standard library is available (including specifying the encoding).
 - `Scripting.FileSystemObject`, `Scripting.Dictionary` and `VBScript.RegExp` also work when running without Excel.

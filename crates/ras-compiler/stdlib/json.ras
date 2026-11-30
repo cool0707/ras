@@ -1,4 +1,4 @@
-// JSON（同梱のライブラリ。`import * as json from "json";` で使う。仕様 §15.4.6）。
+// JSON（RAS標準ライブラリ。`import * as json from "json";` で使う。仕様 §15.4.6）。
 // オブジェクトは `Map<string, any>`（`Scripting.Dictionary`。キーの順を保つ）、配列は `any[]`（0 始まり）、
 // 文字列・数値（`int` / `double`）・真偽値はそのまま、`null` は `null`（`Empty`）で表す。
 // 使われた関数だけが VBA のモジュール RAS_Json に出力される。

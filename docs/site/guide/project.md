@@ -30,7 +30,7 @@ RAS のファイルと VBA のモジュールは一対一に対応します。
 | `objects/Sheet1.ras` | コード名 `Sheet1` のシートのモジュール（[シートとブックのコード](sheets.md)） |
 | `objects/ThisWorkbook.ras` | `ThisWorkbook` |
 | `forms/frmInput.ras` と `forms/frmInput.form.json` | ユーザーフォーム `frmInput`（[ユーザーフォーム](forms.md)） |
-| 同梱のライブラリ | 使ったときだけ `RAS_Range`・`RAS_Fs` など |
+| RAS標準ライブラリ | 使ったときだけ `RAS_Range`・`RAS_Fs` など |
 
 関数・変数・コードの無い `.ras` ファイルからは、VBA のモジュールを生成しません。
 
@@ -41,7 +41,7 @@ RAS のファイルと VBA のモジュールは一対一に対応します。
 ```typescript
 // src/report.ras
 import { formatYen } from "src/util";
-import * as fs from "fs";                    // 同梱のライブラリ
+import * as fs from "fs";                    // RAS標準ライブラリ
 
 export function writeReport(p: string) {
     fs.writeText(p, formatYen(1200));
@@ -55,7 +55,7 @@ export function formatYen(n: int): string {
 }
 ```
 
-同梱のライブラリは `import * as fs from "fs"`（`path`・`csv`・`json`・`xml`）、`import { Dialog } from "dialog"` のように取り込みます。Range・シート・ブック・文字列・配列の拡張メソッドはインポートしなくても使えます。
+RAS標準ライブラリは `import * as fs from "fs"`（`path`・`csv`・`json`・`xml`）、`import { Dialog } from "dialog"` のように取り込みます。Range・シート・ブック・文字列・配列の拡張メソッドはインポートしなくても使えます。
 
 ## ras.toml
 

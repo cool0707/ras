@@ -4,7 +4,7 @@ description: Parse and write XML. A document is represented as a tree of XmlNode
 api: xml
 ---
 
-A bundled library for reading and writing XML. It parses and writes in RAS without using MSXML, so running and testing without Excel gives the same results. A document is represented as a tree of `XmlNode` (elements, text, CDATA, comments). The functions are emitted into the VBA module `RAS_Xml`, and `XmlNode` into a class module.
+The RAS standard library module for reading and writing XML. It parses and writes in RAS without using MSXML, so running and testing without Excel gives the same results. A document is represented as a tree of `XmlNode` (elements, text, CDATA, comments). The functions are emitted into the VBA module `RAS_Xml`, and `XmlNode` into a class module.
 
 ```typescript
 import * as xml from "xml";

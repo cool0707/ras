@@ -124,4 +124,4 @@ After writing, open the workbook in Excel and run `squares` from **Developer** â
 - [User forms](forms.md): the form designer and code-behind
 - [Sheet and workbook code](sheets.md): how to receive events (such as `Worksheet.Change`)
 - [Testing](test.md): `test/*.test.ras` tests
-- [Bundled libraries](../api/range.md): Range extension methods, files, CSV, JSON
+- [RAS standard library](../api/range.md): Range extension methods, files, CSV, JSON

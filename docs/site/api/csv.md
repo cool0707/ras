@@ -4,7 +4,7 @@ description: CSV の解析と書き出し。表は 2 次元配列（range.toArra
 api: csv
 ---
 
-CSV を読み書きする同梱のライブラリです。表は 2 次元配列（行 × 列。`range.toArray()` / `range.fromArray()` と同じ形）で受け渡します。VBA のモジュール `RAS_Csv` に出力されます。
+CSV を読み書きする RAS標準ライブラリです。表は 2 次元配列（行 × 列。`range.toArray()` / `range.fromArray()` と同じ形）で受け渡します。VBA のモジュール `RAS_Csv` に出力されます。
 
 ```typescript
 import * as csv from "csv";

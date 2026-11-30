@@ -29,7 +29,7 @@
       "pages": ["guide/vscode", "guide/commands", "guide/ai"]
     },
     {
-      "title": "同梱のライブラリ",
+      "title": "RAS標準ライブラリ",
       "pages": ["api/text", "api/array", "api/range", "api/path", "api/fs", "api/csv", "api/json", "api/xml", "api/win32", "api/errors", "api/test"]
     },
     {

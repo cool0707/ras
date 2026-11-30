@@ -1,13 +1,13 @@
 ---
 title: RAS
-description: Reference for RAS, a language with TypeScript-like syntax that converts to VBA and runs in Excel. Develop Excel macros with type checking, tests, and execution without Excel.
+description: Reference for RAS. Develop Excel macros with type checking and tests, without Excel.
 ---
 
 <div class="hero">
 <div class="hero-text">
 <div class="badges"><span class="badge strong">TypeScript-like syntax</span><span class="badge">Converts to VBA (.bas / .cls)</span><span class="badge">Run and test without Excel</span></div>
-<h1 class="hero-title">Another language<br>for Excel VBA.</h1>
-<p class="lead">RAS is a scripting language you develop in with TypeScript-like syntax and compile to Excel VBA code.</p>
+<h1 class="hero-title">Another language<br>for Excel VBA</h1>
+<p class="lead">RAS is a scripting language you write with TypeScript-like syntax and compile to Excel VBA code.</p>
 <div class="cta"><a class="button primary" href="/playground/">Try it in the browser</a><a class="button" href="guide/first-steps-vscode.md">Your first RAS project</a><a class="button" href="guide/cheatsheet.md">Cheat sheet</a></div>
 </div>
 <img class="hero-logo" src="../../editors/vscode/images/icon.png" alt="">
@@ -30,15 +30,13 @@ export function visibleSheetNames(): string[] {
 }
 ```
 
-Excel / VBA members and globals are written with JavaScript naming conventions (camelCase): `ws.cells(r, 1).value`, `msgBox(...)`. The generated VBA uses the original spelling (`ws.Cells(r, 1).Value`).
-
 <div class="cards">
-<div class="card"><h3><a href="/playground/">Playground</a></h3><p>Without installing anything, write RAS in the browser, convert it to VBA, and run and test it without Excel. You can also download the result as .xlsm.</p></div>
-<div class="card"><h3><a href="guide/first-steps-vscode.md">Your first RAS project (VS Code)</a></h3><p>Install the VS Code extension, create a project from the UI, debug it, and write it to a workbook.</p></div>
-<div class="card"><h3><a href="guide/first-steps-cli.md">Your first RAS project (command line)</a></h3><p>Create a project and write it to a workbook with <code>ras init</code>, <code>ras check</code>, <code>ras run</code>, and <code>ras pack</code>.</p></div>
-<div class="card"><h3><a href="guide/cheatsheet.md">Cheat sheet</a></h3><p>Differences from TypeScript, types, syntax, Excel operations, tests, and commands on a single page.</p></div>
-<div class="card"><h3><a href="guide/run.md">Run without Excel</a></h3><p>With <code>ras run</code>, <code>ras test</code>, and <code>ras book</code>, write, run, and verify even on Mac, Linux, and CI.</p></div>
-<div class="card"><h3><a href="api/range.md">Bundled libraries</a></h3><p>Range extension methods, fs, csv, json, xml, dialogs built in code, and input validation.</p></div>
+<div class="card"><h3><a href="/playground/">Playground</a></h3><p>Try transpiling RAS to VBA, running, and testing it in the browser, and download the result as .xlsm.</p></div>
+<div class="card"><h3><a href="guide/first-steps-vscode.md">Your first RAS project (VS Code)</a></h3><p>Install the VS Code extension and follow the steps from creating a project to writing it to a workbook.</p></div>
+<div class="card"><h3><a href="guide/first-steps-cli.md">Your first RAS project (command line)</a></h3><p>The steps from creating a project to writing it to a workbook with <code>ras init</code>, <code>ras check</code>, <code>ras run</code>, and <code>ras pack</code>.</p></div>
+<div class="card"><h3><a href="guide/cheatsheet.md">Cheat sheet</a></h3><p>Differences from TypeScript, types, syntax, Excel operations, tests, commands, and more.</p></div>
+<div class="card"><h3><a href="guide/run.md">Develop without Excel</a></h3><p>With <code>ras run</code>, <code>ras test</code>, and <code>ras book</code>, write, run, and verify even on Mac, Linux, and CI.</p></div>
+<div class="card"><h3><a href="api/range.md">RAS standard library</a></h3><p>Range extension methods, file I/O, CSV, JSON, XML, dialogs, and input validation.</p></div>
 <div class="card"><h3><a href="types/excel.md">Excel and VBA type definitions</a></h3><p>A list of the Excel, VBA, Office, MSForms, and Scripting members used for completion and type checking.</p></div>
 </div>
 
@@ -46,13 +44,13 @@ Excel / VBA members and globals are written with JavaScript naming conventions (
 
 <section class="feature">
 
-### Excel VBA development, made comfortable from end to end.
+### Excel VBA development, made comfortable from end to end
 
-<p class="feature-lead">Write, verify, put it in the workbook, fix it. The development flow that was manual work in the VBE becomes one continuous process in VS Code and the command line.</p>
+<p class="feature-lead">Write code, verify it, apply it to the workbook, fix it. The development flow that was manual work in the VBE becomes one continuous process in VS Code and the command line.</p>
 
 <div class="points">
-<div class="point"><h4>Type checking</h4><p>Types such as <code>int</code> / <code>string</code> and Excel object types reveal mistakes before you run. It also warns about VBA pitfalls such as implicit type conversion, a forgotten <code>Set</code>, and reliance on the selected sheet.</p></div>
-<div class="point"><h4>Completion</h4><p>Completion of Excel and VBA members, hovers with types and descriptions, argument information, go to definition, rename, and automatic <code>import</code> of names you have not imported yet. The playground offers the same completion.</p></div>
+<div class="point"><h4>Type checking</h4><p>Types such as <code>int</code> / <code>string</code> and Excel object types reveal mistakes before you run. It also warns about VBA pitfalls such as implicit type conversion and reliance on the active sheet.</p></div>
+<div class="point"><h4>Completion</h4><p>Completion of Excel and VBA members, hovers with types and descriptions, argument information, go to definition, rename, and automatic <code>import</code> of names you have not imported yet.</p></div>
 <div class="point"><h4>Compilation</h4><p>Converts to readable VBA (.bas / .cls). Loops that read and write cells one by one become bulk Range and array transfers, and <code>map</code> / <code>filter</code> become loops. <code>ras pack</code> writes to a workbook without launching Excel, and <code>ras sync</code> applies changes to an open workbook.</p></div>
 <div class="point"><h4>Testing</h4><p>Write tests in the same form as vitest in <code>test/*.test.ras</code> and run them with <code>ras test</code>. The workbook is restored to its original state for every test, and dialogs such as <code>msgBox</code> are replaced.</p></div>
 <div class="point"><h4>Debugging</h4><p>In VS Code, set breakpoints in <code>.ras</code> files, step through the code, and inspect variables and watch expressions. On Windows it runs against the real Excel; elsewhere it runs against the Excel stand-in.</p></div>
@@ -65,9 +63,9 @@ Excel / VBA members and globals are written with JavaScript naming conventions (
 
 <section class="feature">
 
-### Building and using forms, made simpler.
+### Building and using forms, made simpler
 
-<p class="feature-lead">Design by drag and drop. Build purely in code. With RAS you can create forms freely to suit the purpose. Event handling and input validation are written in code you are used to.</p>
+<p class="feature-lead">Design by drag and drop. Show one from code. With RAS you can create forms freely to suit the purpose. Event handling and input validation are written in code you are used to.</p>
 
 <div class="split">
 <div class="split-col">
@@ -94,7 +92,7 @@ function ok() {
 
 </div>
 <div class="split-col">
-<p class="split-title">Build purely in code</p>
+<p class="split-title">Show a form from code alone</p>
 
 ```typescript
 // src/settings.ras — a dialog built without a designer
@@ -126,7 +124,7 @@ export function confirmClear(): boolean {
 
 <section class="feature">
 
-### Develop even without Excel.
+### Develop without Excel
 
 <p class="feature-lead">The Excel stand-in loads workbooks, so you can run the write, run, verify cycle on Mac, Linux, and CI too. The original workbook is never modified.</p>
 
@@ -153,14 +151,14 @@ Sheet1:
 
 <section class="feature">
 
-### Develop together with AI agents.
+### Develop together with AI agents
 
-<p class="feature-lead">A typed language, a specification that writes everything down, and a CLI that lets you verify results without Excel. AI agents (such as Claude Code) can write and verify on their own without relying on guesses.</p>
+<p class="feature-lead">A typed language, a language specification document, and a CLI that lets you verify results without Excel. AI agents (such as Claude Code) can write and verify on their own without relying on guesses.</p>
 
 <div class="points">
 <div class="point"><h4>Guide and specification</h4><p><code>ras init</code> places <code>AGENTS.md</code>, a guide for agents. Look up syntax with <code>ras cheatsheet</code>, and every rule in the language specification and <code>llms.txt</code>.</p></div>
 <div class="point"><h4>Type definitions</h4><p>The members of Excel, VBA, Office, and MSForms are type definitions, so <code>ras check</code> points out nonexistent methods and wrong arguments right away. Plausible mistakes never reach the workbook.</p></div>
-<div class="point"><h4>Machine-readable CLI</h4><p>Diagnostics come as one JSON object per line with <code>--message-format json</code>. <code>ras explain</code> explains how to fix an error, and <code>ras check --fix</code> fixes the warnings that can be fixed mechanically.</p></div>
+<div class="point"><h4>CLI</h4><p>Diagnostics come as one JSON object per line with <code>--message-format json</code>. <code>ras explain</code> explains how to fix an error, and <code>ras check --fix</code> fixes the warnings that can be fixed mechanically.</p></div>
 </div>
 
 An agent can learn about the workbook without guessing, check what it wrote, and verify the cells that result from running it.

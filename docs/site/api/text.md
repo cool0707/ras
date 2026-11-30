@@ -4,7 +4,7 @@ description: 文字列の拡張メソッド（幅・値への変換・共通部�
 api: ras_text
 ---
 
-文字列の拡張メソッドです（同梱のライブラリ `ras_text`）。インポートしなくても、どのモジュールからも `s.width()` のように呼べます。使ったメソッドだけが VBA のモジュール `RAS_Text` に出力されます。
+文字列の拡張メソッドです（RAS標準ライブラリの `ras_text`）。インポートしなくても、どのモジュールからも `s.width()` のように呼べます。使ったメソッドだけが VBA のモジュール `RAS_Text` に出力されます。
 
 ```typescript
 export function fixedWidth(name: string, price: int): string {

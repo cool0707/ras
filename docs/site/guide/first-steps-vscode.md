@@ -124,4 +124,4 @@ Windows では、関数の上に［Excel で実行］も出ます。ブックへ
 - [ユーザーフォーム](forms.md): フォームのデザイナーとコードビハインド
 - [シートとブックのコード](sheets.md): イベント（`Worksheet.Change` など）の受け取り方
 - [テスト](test.md): `test/*.test.ras` のテスト
-- [同梱のライブラリ](../api/range.md): Range の拡張メソッド、ファイル・CSV・JSON
+- [RAS標準ライブラリ](../api/range.md): Range の拡張メソッド、ファイル・CSV・JSON

@@ -4,7 +4,7 @@ description: ファイル・フォルダーの一覧と検索、文字コード�
 api: fs
 ---
 
-ファイルとフォルダーを扱う同梱のライブラリです。`Scripting.FileSystemObject` を 1 つ作って使い回し、文字コードを指定した読み書きには `ADODB.Stream` を使います。VBA のモジュール `RAS_Fs` に出力されます。
+ファイルとフォルダーを扱う RAS標準ライブラリです。`Scripting.FileSystemObject` を 1 つ作って使い回し、文字コードを指定した読み書きには `ADODB.Stream` を使います。VBA のモジュール `RAS_Fs` に出力されます。
 
 ```typescript
 import * as fs from "fs";

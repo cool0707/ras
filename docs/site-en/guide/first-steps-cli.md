@@ -83,7 +83,7 @@ Open the workbook in Excel and run `squares` from **Developer** → **Macros**. 
 - [Cheat sheet](cheatsheet.md): syntax and Excel operations
 - [Sheet and workbook code](sheets.md): how to receive events (such as `Worksheet.Change`)
 - [Testing](test.md): `test/*.test.ras` tests
-- [Bundled libraries](../api/range.md): Range extension methods, files, CSV, JSON
+- [RAS standard library](../api/range.md): Range extension methods, files, CSV, JSON
 - [VS Code extension](vscode.md): commands, settings, sheet preview, designer
 - [Commands](commands.md): list of `ras` commands
 - Sample project: [examples/sales-report](../../../examples/sales-report) (`ras --project examples/sales-report build`)

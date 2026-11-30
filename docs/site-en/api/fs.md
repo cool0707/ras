@@ -4,7 +4,7 @@ description: List and search files and folders, and read and write text with a s
 api: fs
 ---
 
-A bundled library for working with files and folders. It creates one `Scripting.FileSystemObject` and reuses it, and uses `ADODB.Stream` for reading and writing with a specified encoding. It is emitted into the VBA module `RAS_Fs`.
+The RAS standard library module for working with files and folders. It creates one `Scripting.FileSystemObject` and reuses it, and uses `ADODB.Stream` for reading and writing with a specified encoding. It is emitted into the VBA module `RAS_Fs`.
 
 ```typescript
 import * as fs from "fs";

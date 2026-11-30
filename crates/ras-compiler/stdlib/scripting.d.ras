@@ -790,7 +790,7 @@ declare namespace VBScript {
 }
 
 // ADO の Stream（ActiveX Data Objects。`new ADODB.Stream()` / `createObject("ADODB.Stream")`）。
-// 文字コードを指定してテキスト ファイルを読み書きするのに使う（同梱のライブラリ `fs.readText` / `fs.writeText` も使っている。仕様 §15.4.4）。
+// 文字コードを指定してテキスト ファイルを読み書きするのに使う（RAS標準ライブラリの `fs.readText` / `fs.writeText` も使っている。仕様 §15.4.4）。
 // 参照設定には入っていないので、生成する VBA では遅延バインディングにする。
 declare namespace ADODB {
     /**

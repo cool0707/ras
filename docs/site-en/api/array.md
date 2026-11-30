@@ -4,7 +4,7 @@ description: Array extension methods (removing duplicates, flattening a 2-D arra
 api: ras_array
 ---
 
-These are array extension methods (the bundled library `ras_array`). You can use them without importing anything. Only the methods you use are emitted into the VBA module `RAS_Array`.
+These are array extension methods (`ras_array` of the RAS standard library). You can use them without importing anything. Only the methods you use are emitted into the VBA module `RAS_Array`.
 
 ```typescript
 export function customerNames(): string[] {
