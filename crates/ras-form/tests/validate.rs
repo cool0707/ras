@@ -4,7 +4,7 @@
 fn the_least_edit_height_follows_the_default_font_of_the_code_page() {
     let text = doc(
         r#"{"name":"F"}"#,
-        r#"[{"id":"t","name":"t","type":"TextBox","height":14}]"#,
+        r#"[{"id":"t","name":"t","type":"TextBox","height":14.25}]"#,
     );
     let warned = |codepage: u16| -> Vec<String> {
         let form =
@@ -21,11 +21,11 @@ fn the_least_edit_height_follows_the_default_font_of_the_code_page() {
         .map(|p| p.message)
         .collect()
     };
-    // 9pt MS UI Gothic needs 13.5pt; 8pt Tahoma (English Office) needs 14.25pt.
+    // 9pt MS UI Gothic needs 14.25pt; 8pt Tahoma (English Office) needs 15pt.
     assert!(warned(932).is_empty());
     let english = warned(1252);
     assert_eq!(english.len(), 1, "{english:?}");
-    assert!(english[0].contains("14.25"), "{english:?}");
+    assert!(english[0].contains("15"), "{english:?}");
     // A font written in the spec is the same in every code page.
     let tahoma = doc(
         r#"{"name":"F"}"#,
@@ -213,22 +213,22 @@ fn an_edit_field_lower_than_its_font_is_warned_about() {
             .map(|i| i.field)
             .collect()
     };
-    // 9pt MS UI Gothic (no font written) needs 13.5pt.
+    // 9pt MS UI Gothic (no font written) needs 14.25pt.
     assert!(warnings(r#"{"id":"t","name":"t","type":"TextBox","height":18}"#).is_empty());
     assert_eq!(
         warnings(r#"{"id":"t","name":"t","type":"TextBox","height":12}"#),
         ["controls[0].height"]
     );
-    // 16pt Meiryo UI needs 26.25pt, as the Designer computes.
+    // 16pt Meiryo UI needs 27pt, as the Designer computes.
     let meiryo = r#""font":{"name":"Meiryo UI","size":16}"#;
     assert_eq!(
         warnings(&format!(
-            r#"{{"id":"c","name":"c","type":"ComboBox","height":26,{meiryo}}}"#
+            r#"{{"id":"c","name":"c","type":"ComboBox","height":26.25,{meiryo}}}"#
         )),
         ["controls[0].height"]
     );
     assert!(warnings(&format!(
-        r#"{{"id":"c","name":"c","type":"ComboBox","height":26.25,{meiryo}}}"#
+        r#"{{"id":"c","name":"c","type":"ComboBox","height":27,{meiryo}}}"#
     ))
     .is_empty());
     // Not an edit field, or several lines: no warning.

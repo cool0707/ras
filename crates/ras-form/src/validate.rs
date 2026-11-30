@@ -1422,8 +1422,10 @@ fn minimum_edit_height(control: &FormSpecControl, fresh: crate::oforms::FreshFon
     } else {
         1.3
     };
-    // The sunken edge and the inner margin, then whole pixels at 96 DPI.
-    let points = size * factor + 4.5;
+    // The sunken edge, the inner margin and one more pixel (without it Excel takes the line
+    // for overflowing while text is being composed and draws a line along the bottom edge),
+    // then whole pixels at 96 DPI.
+    let points = size * factor + 5.25;
     Some((points / 0.75 - 1e-9).ceil() * 0.75)
 }
 
