@@ -141,17 +141,17 @@ a.button { display: inline-flex; align-items: center; padding: 9px 20px; border-
 a.button:hover { text-decoration: none; border-color: var(--accent); }
 a.button.primary { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
 a.button.primary:hover { filter: brightness(1.08); }
-/* The link to the latest release: a pill filled with a gradient of the site's oranges that slowly
+/* The link to the latest release: a pill filled with the logo's red-to-orange gradient that slowly
    flows, with a soft glow that pulses. */
-a.button.release { gap: 9px; padding-left: 12px; border: 0; color: #fff; text-shadow: 0 1px 2px rgb(120 40 0 / 0.3);
-  background: linear-gradient(100deg, #c2410c, #ea580c 40%, #f97316 70%, #fb923c 85%, #ea580c) 0 0 / 200% 100%;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 4px 16px rgb(234 88 12 / 0.35), 0 2px 26px rgb(251 146 60 / 0.3);
+a.button.release { gap: 9px; padding-left: 12px; border: 0; color: #fff; text-shadow: 0 1px 2px rgb(120 0 20 / 0.3);
+  background: linear-gradient(100deg, #ea022f, #fd3028 22%, #fd9112 50%, #fd3028 78%, #ea022f) 0 0 / 200% 100%;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 4px 16px rgb(253 48 40 / 0.32), 0 2px 26px rgb(253 145 18 / 0.3);
   animation: release-flow 8s ease-in-out infinite alternate, release-glow 3s ease-in-out infinite; }
 a.button.release:hover { filter: brightness(1.06) saturate(1.05); }
 .release-icon { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font-size: 13px;
   border: 1.5px solid rgb(255 255 255 / 0.85); background: rgb(255 255 255 / 0.12); }
 @keyframes release-flow { to { background-position: 100% 0; } }
-@keyframes release-glow { 50% { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 6px 22px rgb(234 88 12 / 0.5), 0 2px 34px rgb(251 146 60 / 0.45); } }
+@keyframes release-glow { 50% { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 6px 22px rgb(253 48 40 / 0.48), 0 2px 34px rgb(253 145 18 / 0.45); } }
 @media (prefers-reduced-motion: reduce) { a.button.release { animation: none; } }
 
 
