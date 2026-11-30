@@ -149,8 +149,8 @@ async function report(root: string | undefined, result: SheetResult, done: strin
 	if (root !== undefined && created !== undefined && (result.action === "add" || result.action === "copy")) {
 		await vscode.window.showTextDocument(vscode.Uri.file(path.join(root, created)), { preview: false });
 	}
-	// The sheet grid, when it is open, shows the workbook file again.
-	if (result.live === false && result.action !== "remove" && root !== undefined && result.codeName !== undefined) {
+	// The sheet grid, when it is open, shows the workbook again (as it is in Excel, when it is open there).
+	if (result.action !== "remove" && root !== undefined && result.codeName !== undefined) {
 		await vscode.commands.executeCommand("ras.sheet.refresh", vscode.Uri.file(path.join(root, "objects", `${result.codeName}.ras`)));
 	}
 }
@@ -344,6 +344,8 @@ export function registerSheetCommands(server: RasServer): vscode.Disposable {
 		command("ras.sheet.copy", t("シートを複製", "Copy Sheet"), (arg) => copySheet(server, arg)),
 		command("ras.sheet.remove", t("シートを削除", "Delete Sheet"), (arg) => removeSheet(server, arg)),
 		command("ras.sheet.rename", t("シートの名前を変更", "Rename Sheet"), (arg) => renameSheet(server, arg)),
+		// The project's workbook as it is in Excel, for the sheet grid: `{ ok, live, file }`.
+		vscode.commands.registerCommand("ras.sheet.snapshot", async (): Promise<unknown> => server.execute(SHEET_COMMAND, [{ action: "snapshot" }])),
 		vscode.workspace.onDidRenameFiles((event) => void onRenamed(server, event)),
 		vscode.workspace.onDidDeleteFiles((event) => void onDeleted(server, event)),
 	);

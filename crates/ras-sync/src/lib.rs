@@ -605,6 +605,12 @@ impl Session {
         self.live.as_ref().expect("connected").edit_sheet(edit)
     }
 
+    /// Writes a copy of the open workbook, as it is in Excel, to `path`.
+    pub fn save_copy(&mut self, path: &Path) -> Result<(), SyncError> {
+        self.connect()?;
+        self.live.as_ref().expect("connected").save_copy(path)
+    }
+
     /// Runs the macro `Module.proc` in the workbook and waits for it to end.
     pub fn run_macro(&mut self, name: &str) -> Result<(), SyncError> {
         self.connect()?;
@@ -654,6 +660,10 @@ impl Session {
         &mut self,
         _edit: &ras_ovba::SheetEdit,
     ) -> Result<ras_ovba::SheetEditReport, SyncError> {
+        Err(SyncError::Unsupported)
+    }
+
+    pub fn save_copy(&mut self, _path: &Path) -> Result<(), SyncError> {
         Err(SyncError::Unsupported)
     }
 

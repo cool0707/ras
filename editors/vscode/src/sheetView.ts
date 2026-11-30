@@ -118,6 +118,27 @@ function page(root: string | undefined, file: string, before: string | undefined
 }
 
 /**
+ * The page of the workbook file `file` edited in place. The project's workbook open in Excel is
+ * drawn as it is there (a copy Excel writes, `ras.sheet.snapshot`): the sheets added in Excel,
+ * or by the tabs of the page, show although the file is not saved.
+ */
+async function editPage(root: string | undefined, file: string, sheet?: string): Promise<string> {
+	let drawn = file;
+	const book = root === undefined ? undefined : projectWorkbook(root);
+	if (book !== undefined && samePath(path.resolve(book), path.resolve(file))) {
+		try {
+			const snapshot = await vscode.commands.executeCommand<{ ok: boolean; live?: boolean; file?: string } | undefined>("ras.sheet.snapshot", root);
+			if (snapshot?.ok && snapshot.live === true && typeof snapshot.file === "string" && fs.existsSync(snapshot.file)) {
+				drawn = snapshot.file;
+			}
+		} catch {
+			// (No language server: the file as it is.)
+		}
+	}
+	return page(root, drawn, undefined, drawn === file ? undefined : path.basename(file), undefined, sheet, true);
+}
+
+/**
  * Runs `ras` and gives its standard output; `input` goes to its standard input. RAS_LANG makes the
  * page of `ras book view` (its UI, `<html lang>` and fonts) and the messages follow the display language.
  */
@@ -681,7 +702,7 @@ async function switchMode(what: Shown, run: boolean): Promise<string | undefined
 			queue = queue
 				.then(async () => {
 					if (panel !== undefined && shown === what) {
-						panel.webview.html = await page(what.root, what.file, undefined, undefined, undefined, session.sheet, true);
+						panel.webview.html = await editPage(what.root, what.file, session.sheet);
 					}
 				})
 				.catch(() => undefined);
@@ -702,7 +723,7 @@ async function switchMode(what: Shown, run: boolean): Promise<string | undefined
 	);
 	// The page shows the sheet it showed last.
 	what.sheet = undefined;
-	return page(what.root, what.file, undefined, undefined, undefined, undefined, true);
+	return editPage(what.root, what.file);
 }
 
 /** What was done on the page in run mode: its events raised, the page drawn again when the workbook changed. */
@@ -793,7 +814,7 @@ async function sheetAction(what: Shown, m: SheetMessage): Promise<string | undef
 		}
 		return undefined;
 	}
-	return html ?? page(what.root, what.file, undefined, undefined, undefined, undefined, true);
+	return html ?? editPage(what.root, what.file);
 }
 
 // ---- the events of the shapes and controls of a sheet
@@ -1089,7 +1110,7 @@ export async function showWorkbook(file: string): Promise<void> {
 	try {
 		// A workbook a run saved is shown with what the run changed; the others are edited in place.
 		const editable = before === undefined && !saved;
-		show(await page(root, file, before, undefined, before, undefined, editable), `${t("シートプレビュー", "Sheet Preview")}: ${path.basename(file)}`, true, { root, file, editable });
+		show(await (editable ? editPage(root, file) : page(root, file, before, undefined, before, undefined, editable)), `${t("シートプレビュー", "Sheet Preview")}: ${path.basename(file)}`, true, { root, file, editable });
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
 		void vscode.window.showErrorMessage(t(`RAS: ${path.basename(file)} を表示できませんでした: ${reason}`, `RAS: Could not show ${path.basename(file)}: ${reason}`));
@@ -1146,7 +1167,7 @@ export async function showSheetOf(uri: vscode.Uri): Promise<void> {
 		return;
 	}
 	try {
-		show(await page(root, book, undefined, undefined, undefined, sheet, true), t(`シートプレビュー: ${sheet}（${path.basename(book)}）`, `Sheet Preview: ${sheet} (${path.basename(book)})`), true, { root, file: book, sheet, editable: true });
+		show(await editPage(root, book, sheet), t(`シートプレビュー: ${sheet}（${path.basename(book)}）`, `Sheet Preview: ${sheet} (${path.basename(book)})`), true, { root, file: book, sheet, editable: true });
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
 		void vscode.window.showErrorMessage(t(`RAS: シート ${sheet} を表示できませんでした: ${reason}`, `RAS: Could not show the sheet ${sheet}: ${reason}`));

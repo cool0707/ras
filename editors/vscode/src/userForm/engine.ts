@@ -455,6 +455,7 @@ function applyOne(model: Model, op: SemanticOperation) {
 		case "setFormProperty": {
 			const contract = editableFormProperties()[op.field];
 			if (!contract) fail("UFE005", t(`${op.field} はデザイナーで編集できるプロパティではありません。`, `${op.field} is not a property the designer can edit`));
+			if (op.field === "name") fail("UFE005", t("フォームの Name はファイル名 (<Name>.form.json) から決まります。名前を変えるにはファイル名を変更してください。", "The Name of the form comes from its file name (<Name>.form.json). Rename the file to change it."));
 			const before = insideSize(model, "");
 			setProperty(model.form, op.field, contract!, op.value as JsonValue);
 			const [width, height] = fitFormSize(model);
@@ -977,11 +978,13 @@ function fitEditHeights(model: Model, before: Map<string, string>, language: Lan
 	}
 }
 
-export function applyToSpec(spec: ParsedSpec, operations: SemanticOperation[]): ApplyResult {
+/** `formName`, when given, is written to form.name: the name the file name gives the form. */
+export function applyToSpec(spec: ParsedSpec, operations: SemanticOperation[], formName?: string): ApplyResult {
 	const before = errorKeys(spec.issues);
 	const model = new Model(structuredClone(spec.root));
 	const sized = new Map(model.records.map((r) => [r.control.id, sizing(r.raw)]));
 	for (const op of operations) applyOne(model, op);
+	if (formName !== undefined) model.form.name = formName;
 	fitEditHeights(model, sized, spec.contentLanguage ?? "ja");
 	const after = validateSpec(model.root, spec.contentLanguage).filter((i) => i.severity === "error" && !before.has(`${i.code}\0${i.field}`));
 	if (after.length) fail(after[0].code, after[0].message);

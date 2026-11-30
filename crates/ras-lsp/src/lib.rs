@@ -800,6 +800,7 @@ impl Server {
                 name: args[0].as_str()?.to_string(),
             }),
             // `{ action: "add" | "copy" | "remove" | "rename" | "list", … }` (spec §14.16).
+            "ras.sheet" if args[0]["action"] == "snapshot" => Some(sync::Job::SheetSnapshot { id }),
             "ras.sheet" => {
                 sync::sheet_edit(&args[0]).map(|(edit, force)| sync::Job::Sheet { id, edit, force })
             }
