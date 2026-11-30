@@ -2577,13 +2577,15 @@ COM 呼び出しは、Excel がモーダルダイアログを出している間�
 | `SpinButton` の矢印 | 値を `smallChange` だけ動かして `Change`、`SpinUp` / `SpinDown` |
 | `ScrollBar` / `MultiPage` / `TabStrip` の操作 | `Change` |
 | ダブルクリック | `DblClick` |
+| キーを押す・離す | フォーカスのあるコントロール（無ければフォーム）の `KeyDown`、文字を入力するキー（Enter・Backspace・Esc・Ctrl+英字を含む）では `KeyPress`、入力（`Change`）、`KeyUp`。`KeyDown` の `keyCode.value` を 0 にするとその `KeyPress` と入力を、`KeyPress` の `keyAscii.value` を 0 にするとその入力を取り消す（テキストを元に戻す）。`keyAscii.value` を別の文字にすると、その文字を入力する。IME の変換中のキーでは起こさない |
+| マウスのボタンを押す・離す | コントロール（コントロールの外ならフォーム）の `MouseDown`・`MouseUp`（`button` は左 1・右 2・中央 4、`shift`、コントロールの左上からの位置をポイントで）。クリックではその後に `Click` |
 | Enter / Esc キー | `default` / `cancel` が `true` の `CommandButton` の `Click` |
 | 閉じるボタン（パネルの ✕、パネルのタブを閉じる） | `UserForm.QueryClose`（`closeMode` = `vbFormControlMenu`）。`cancel` に 0 以外を入れると閉じない（タブを閉じた場合はパネルを開き直す）。閉じるときは `UserForm.Terminate` |
 | `unload(this)` | `UserForm.QueryClose`（`closeMode` = `vbFormCode`）、`UserForm.Terminate` |
 
   `on` でコントロールに付けたハンドラ（§12.2.3）は、そのコントロールの `@on` のハンドラの後に、付けた順に呼ぶ（フォームが起こす `Enter` / `Exit` / `BeforeUpdate` / `AfterUpdate` を除く）。フォームを閉じると外れる。
 
-  コードでプロパティを変えたときも、VBA と同じく `Change` などが起きる（`text`・`value`・`listIndex` の変更）。キー入力のイベント（`KeyDown` / `KeyPress` / `KeyUp`）・マウスのイベント（`MouseDown` など）・ドラッグ＆ドロップ・`Deactivate` は起こさない。
+  コードでプロパティを変えたときも、VBA と同じく `Change` などが起きる（`text`・`value`・`listIndex` の変更）。`MouseMove`・ドラッグ＆ドロップ・`Deactivate` は起こさない。キーの既定の動作（カーソルの移動・リストの選択など）はパネルがそのまま行うので、`keyCode.value` を 0 にしても取り消せるのはテキストの入力だけ。
 * **エラー:** ハンドラで捕捉されなかったエラーは、VBA ビルドの RAS エラーダイアログ（`RAS_EventError`）と同じく実行を止めない。エラーの内容と RAS の位置をデバッグ コンソールとフォームのパネルに表示し、次の操作を待つ。エラーで止めたい場合は、VS Code のブレークポイントの「捕捉された例外」を有効にする。
 * **MSForms のオブジェクト:** フォーム（`caption`・`width` / `height`・`backColor`・`font`・`controls`・`activeControl`・`show` / `hide`）と組み込みのコントロール（§14.11.1）の主なプロパティとメソッドを JavaScript で実装している（`text` / `value`、`caption`、`enabled` / `visible` / `locked`、位置と大きさ、色とフォント、`ComboBox` / `ListBox` の `addItem` / `removeItem` / `clear` / `list` / `column` / `listIndex` / `listCount` / `selected` / `multiSelect`、`MultiPage` の `pages` / `selectedItem`、`TabStrip` の `tabs`、`Image` などの `picture`・`mouseIcon` と `loadPicture`）。初期値は `.form.json` から読む（`list` / `selectedIndex` を含む）。未実装のメンバーはエラー 438、`controls.add` などの未対応の操作はエラー 445 になる。
 * **見た目:** パネルは Windows の既定の色（システム カラー）とフォントでフォームを描く。座標と大きさはポイント単位で、Excel のフォームとおおむね同じ配置になるが、コントロールの描画（枠の形、リストの行の高さ、`ComboBox` のドロップダウンなど）はブラウザーのものであり、Excel とは一致しない。

@@ -1,0 +1,33 @@
+@on("txtCode.KeyDown")
+function keyDown(keyCode: MSForms.ReturnInteger, shift: short) {
+    console.log(`KeyDown ${keyCode.value} ${shift} ${keyCode.value == vbKeyEscape}`);
+    // Delete is refused.
+    if (keyCode.value == vbKeyDelete) keyCode.value = 0;
+}
+@on("txtCode.KeyPress")
+function keyPress(keyAscii: MSForms.ReturnInteger) {
+    console.log(`KeyPress ${keyAscii.value}`);
+    // Digits only; lowercase letters become uppercase.
+    if (keyAscii.value >= 97 && keyAscii.value <= 122) keyAscii.value = (keyAscii.value - 32) as short;
+    else if (keyAscii.value < 48 || keyAscii.value > 57) keyAscii.value = 0;
+}
+@on("txtCode.KeyUp")
+function keyUp(keyCode: MSForms.ReturnInteger, shift: short) {
+    console.log(`KeyUp ${keyCode.value} text=${this.txtCode.text}`);
+}
+@on("lblHit.MouseDown")
+function down(button: short, shift: short, x: float, y: float) {
+    console.log(`MouseDown ${button} ${shift} ${x},${y}`);
+}
+@on("lblHit.MouseUp")
+function up(button: short, shift: short, x: float, y: float) {
+    console.log(`MouseUp ${button} ${shift} ${x},${y}`);
+}
+@on("lblHit.Click")
+function hit() {
+    console.log("Click");
+}
+@on("UserForm.KeyDown")
+function formKey(keyCode: MSForms.ReturnInteger, shift: short) {
+    console.log(`form KeyDown ${keyCode.value}`);
+}

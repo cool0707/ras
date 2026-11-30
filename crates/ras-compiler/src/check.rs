@@ -264,17 +264,51 @@ impl Checker<'_> {
         }
     }
 
-    /// The member VBA reads when an object of type `t` is used as a value (`Range` → `value`).
+    /// The member VBA reads when an object of type `t` is used as a value (`Range` → `value`,
+    /// and the `MSForms.ReturnInteger` and the like of the events' arguments → `value`).
     fn default_value_member(&self, t: &Type) -> Option<&'static str> {
-        match t {
-            Type::Class(c, _)
-                if self.prog.classes[*c].kind == ClassKind::Host
-                    && self.prog.classes[*c].name == "Range" =>
-            {
-                Some("value")
-            }
-            _ => None,
+        let Type::Class(c, _) = t else { return None };
+        let def = &self.prog.classes[*c];
+        if def.kind != ClassKind::Host {
+            return None;
         }
+        let returned = def.namespace.as_deref() == Some("MSForms")
+            && matches!(
+                def.name.as_str(),
+                "ReturnBoolean"
+                    | "ReturnInteger"
+                    | "ReturnSingle"
+                    | "ReturnString"
+                    | "ReturnEffect"
+            );
+        (def.name == "Range" || returned).then_some("value")
+    }
+
+    /// The hint of an error on `e` of type `t`, which VBA would read through its default member:
+    /// "（`keyCode.value` で値を使ってください）". Empty for the other types.
+    fn default_value_hint(&self, e: &Expr, t: &Type) -> String {
+        match self.default_value_member(t) {
+            Some(member) => ras_i18n::trf!(
+                "（値は `{}.{}` で使ってください）",
+                ". Use `{}.{}` for its value",
+                self.source_operand(e),
+                member
+            ),
+            None => String::new(),
+        }
+    }
+
+    /// [`Self::default_value_hint`] for either operand of a comparison with a value.
+    fn comparison_hint(&self, a: &Type, b: &Type, lhs: &Expr, rhs: &Expr) -> String {
+        for (t, e, other) in [(a, lhs, b), (b, rhs, a)] {
+            if !other.is_object() && *other != Type::Null {
+                let hint = self.default_value_hint(e, t);
+                if !hint.is_empty() {
+                    return hint;
+                }
+            }
+        }
+        String::new()
     }
 
     /// Repairs `e` of type `from` used where `to` is wanted, as VBA's implicit conversions do:
@@ -1577,7 +1611,21 @@ impl Checker<'_> {
                     format!("{}.{member}", self.source_operand(e)),
                 );
             }
-            self.err(e.span, "E0303", ras_i18n::trf!("条件式は `boolean` である必要があります（`{}` です）。比較演算子で明示してください", "A condition must be `boolean` (this is `{}`). Use a comparison operator.", self.show(&t)));
+            let hint = self.default_value_hint(e, &t);
+            if hint.is_empty() {
+                self.err(e.span, "E0303", ras_i18n::trf!("条件式は `boolean` である必要があります（`{}` です）。比較演算子で明示してください", "A condition must be `boolean` (this is `{}`). Use a comparison operator.", self.show(&t)));
+            } else {
+                self.err(
+                    e.span,
+                    "E0303",
+                    ras_i18n::trf!(
+                        "条件式は `boolean` である必要があります（`{}` です）{}",
+                        "A condition must be `boolean` (this is `{}`){}",
+                        self.show(&t),
+                        hint
+                    ),
+                );
+            }
         }
     }
 
@@ -2450,13 +2498,15 @@ impl Checker<'_> {
                                 let fixed = format!("{}.{member}", self.source_operand(x));
                                 self.repair(x.span, "E0381", fixed);
                             }
+                            let hint = self.default_value_hint(x, &t);
                             self.err(
                                 x.span,
                                 "E0381",
                                 ras_i18n::trf!(
-                                    "`{}` は文字列に埋め込めません",
-                                    "`{}` cannot be embedded in a string",
-                                    self.show(&t)
+                                    "`{}` は文字列に埋め込めません{}",
+                                    "`{}` cannot be embedded in a string{}",
+                                    self.show(&t),
+                                    hint
                                 ),
                             );
                         }
@@ -4980,14 +5030,16 @@ impl Checker<'_> {
             BinaryOp::Eq | BinaryOp::Ne => {
                 if !self.comparable(a, b, true) {
                     self.repair_comparison(a, b, lhs, rhs);
+                    let hint = self.comparison_hint(a, b, lhs, rhs);
                     self.err(
                         span,
                         "E0396",
                         ras_i18n::trf!(
-                            "`{}` と `{}` は比較できません",
-                            "`{}` and `{}` cannot be compared",
+                            "`{}` と `{}` は比較できません{}",
+                            "`{}` and `{}` cannot be compared{}",
                             self.show(a),
-                            self.show(b)
+                            self.show(b),
+                            hint
                         ),
                     );
                 }
@@ -4996,14 +5048,16 @@ impl Checker<'_> {
             BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
                 if !self.comparable(a, b, false) {
                     self.repair_comparison(a, b, lhs, rhs);
+                    let hint = self.comparison_hint(a, b, lhs, rhs);
                     self.err(
                         span,
                         "E0396",
                         ras_i18n::trf!(
-                            "`{}` と `{}` は大小比較できません",
-                            "`{}` and `{}` cannot be ordered",
+                            "`{}` と `{}` は大小比較できません{}",
+                            "`{}` and `{}` cannot be ordered{}",
                             self.show(a),
-                            self.show(b)
+                            self.show(b),
+                            hint
                         ),
                     );
                 }

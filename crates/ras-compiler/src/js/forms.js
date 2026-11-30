@@ -1219,7 +1219,9 @@ module.exports = function install(rt) {
             // Using a control moves the focus to it first; one that cannot take it (Exit or
             // BeforeUpdate of the control that has it was cancelled) does not get the input.
             // Enter / Esc press the Default / Cancel button where the focus is.
-            if (ctl && ctl.$focusable && this.$active !== ctl && msg.t !== "focus" && !msg.key && !this.$focus(ctl, true)) {
+            // A key goes to the control that has the focus already.
+            const keyboard = msg.t === "key" || msg.t === "keypress";
+            if (ctl && ctl.$focusable && this.$active !== ctl && msg.t !== "focus" && !msg.key && !keyboard && !this.$focus(ctl, true)) {
                 if (this.$active) this.$dirty.add(this.$active);
                 ctl.$touch();
                 return;
@@ -1228,13 +1230,59 @@ module.exports = function install(rt) {
                 case "focus":
                     if (ctl && ctl.$focusable && !this.$focus(ctl, true)) this.$dirty.add(this.$active);
                     break;
-                case "input":
+                case "input": {
                     // The host draws the text only once it has seen what came of its last input.
                     if (typeof msg.seq === "number") ctl.$inputSeq = msg.seq;
                     if (ctl.$s.Locked) return ctl.$touch();
+                    // The keystroke that KeyDown / KeyPress cancelled (KeyCode / KeyAscii = 0)
+                    // leaves the text as it was; one whose KeyAscii they changed types that.
+                    const keyed = this.$keyed;
+                    this.$keyed = null;
+                    if (keyed && keyed.control === ctl) {
+                        if (keyed.drop) return ctl.$touch();
+                        const at = typeof msg.selStart === "number" ? msg.selStart : String(msg.text).length;
+                        const text = String(msg.text);
+                        if (keyed.char !== undefined && at > 0 && text.slice(at - keyed.typed.length, at) === keyed.typed) {
+                            msg = { ...msg, text: text.slice(0, at - keyed.typed.length) + keyed.char + text.slice(at), selStart: at - keyed.typed.length + keyed.char.length };
+                            ctl.$touch();
+                        }
+                    }
                     if (ctl.$kind === "TextBox" || ctl.$kind === "ComboBox") ctl.$setText(rt.cstr(msg.text), false);
                     if (typeof msg.selStart === "number") ctl.$s.SelStart = msg.selStart;
                     break;
+                }
+                case "key": {
+                    // KeyDown / KeyUp (spec §14.10.7): KeyCode is a ReturnInteger the handler can
+                    // set to 0, which cancels the keystroke (its KeyPress and what it types).
+                    const event = msg.event === "KeyUp" ? "KeyUp" : "KeyDown";
+                    const code = cell(new ReturnValue(rt.toInt(msg.keyCode)));
+                    const args = [code, cell(rt.toInt(msg.shift || 0))];
+                    if (ctl === null) this.$fire("UserForm", event, args);
+                    else ctl.$fire(event, args);
+                    if (event === "KeyDown") this.$keyed = rt.toInt(code.v.Value) === 0 ? { control: ctl, drop: true } : null;
+                    else this.$keyed = null;
+                    break;
+                }
+                case "keypress": {
+                    if (this.$keyed && this.$keyed.drop) break;
+                    const typed = String.fromCharCode(rt.toInt(msg.keyAscii) & 0xffff);
+                    const ascii = cell(new ReturnValue(rt.toInt(msg.keyAscii)));
+                    if (ctl === null) this.$fire("UserForm", "KeyPress", [ascii]);
+                    else ctl.$fire("KeyPress", [ascii]);
+                    const after = rt.toInt(ascii.v.Value);
+                    if (after === 0) this.$keyed = { control: ctl, drop: true };
+                    else if (after !== rt.toInt(msg.keyAscii) && after >= 32) this.$keyed = { control: ctl, typed, char: String.fromCharCode(after & 0xffff) };
+                    break;
+                }
+                case "mouse": {
+                    // MouseDown / MouseUp: Button (1 left, 2 right, 4 middle), Shift, the position
+                    // in the control (the form's client area) in points.
+                    const event = msg.event === "MouseUp" ? "MouseUp" : "MouseDown";
+                    const args = [cell(rt.toInt(msg.button || 1)), cell(rt.toInt(msg.shift || 0)), cell(rt.cnum(msg.x || 0)), cell(rt.cnum(msg.y || 0))];
+                    if (ctl === null) this.$fire("UserForm", event, args);
+                    else ctl.$fire(event, args);
+                    break;
+                }
                 case "click":
                     if (ctl === null) return this.$fire("UserForm", "Click", []);
                     if (ctl.$s.Locked) return ctl.$touch();
