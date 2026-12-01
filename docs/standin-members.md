@@ -2,7 +2,7 @@
 
 RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。ここに無いオブジェクト（`Chart`・`Characters`・`Validation` など）のメンバーは検査しません。
 
-527 / 858 個のメンバーを互換レイヤーで使えます。
+553 / 871 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -179,6 +179,33 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `value` | `Borders.Value` | 保存なし |
 | `weight` | `Borders.Weight` | ✓ |
 
+## Excel.Comment
+
+8 / 9 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Comment.Application` | ✓ |
+| `author` | `Comment.Author` | ✓ |
+| `delete` | `Comment.Delete` | ✓ |
+| `next` | `Comment.Next` | ✓ |
+| `parent` | `Comment.Parent` | ✓ |
+| `previous` | `Comment.Previous` | ✓ |
+| `shape` | `Comment.Shape` | ✗ |
+| `text` | `Comment.Text` | ✓ |
+| `visible` | `Comment.Visible` | ✓ |
+
+## Excel.Comments
+
+4 / 4 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Comments.Application` | ✓ |
+| `count` | `Comments.Count` | ✓ |
+| `item` | `Comments.Item` | ✓ |
+| `parent` | `Comments.Parent` | ✓ |
+
 ## Excel.Font
 
 10 / 17 個
@@ -337,12 +364,12 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Range
 
-76 / 131 個
+83 / 131 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
 | `activate` | `Range.Activate` | ✓ |
-| `addComment` | `Range.AddComment` | ✗ |
+| `addComment` | `Range.AddComment` | ✓ |
 | `addIndent` | `Range.AddIndent` | ✗ |
 | `address` | `Range.Address` | ✓ |
 | `addressLocal` | `Range.AddressLocal` | ✓ |
@@ -359,7 +386,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `characters` | `Range.Characters` | ✗ |
 | `checkSpelling` | `Range.CheckSpelling` | ✗ |
 | `clear` | `Range.Clear` | ✓ |
-| `clearComments` | `Range.ClearComments` | ✗ |
+| `clearComments` | `Range.ClearComments` | ✓ |
 | `clearContents` | `Range.ClearContents` | ✓ |
 | `clearFormats` | `Range.ClearFormats` | ✓ |
 | `clearHyperlinks` | `Range.ClearHyperlinks` | ✓ |
@@ -369,7 +396,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `columnDifferences` | `Range.ColumnDifferences` | ✗ |
 | `columns` | `Range.Columns` | ✓ |
 | `columnWidth` | `Range.ColumnWidth` | ✓ |
-| `comment` | `Range.Comment` | ✗ |
+| `comment` | `Range.Comment` | ✓ |
 | `copy` | `Range.Copy` | ✓ |
 | `copyFromRecordset` | `Range.CopyFromRecordset` | ✗ |
 | `copyPicture` | `Range.CopyPicture` | ✗ |
@@ -407,7 +434,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `group` | `Range.Group` | ✗ |
 | `hasArray` | `Range.HasArray` | ✗ |
 | `hasFormula` | `Range.HasFormula` | ✓ |
-| `height` | `Range.Height` | ✗ |
+| `height` | `Range.Height` | ✓ |
 | `hidden` | `Range.Hidden` | ✓ |
 | `horizontalAlignment` | `Range.HorizontalAlignment` | ✓ |
 | `hyperlinks` | `Range.Hyperlinks` | ✓ |
@@ -417,7 +444,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `interior` | `Range.Interior` | ✓ |
 | `item` | `Range.Item` | ✓ |
 | `justify` | `Range.Justify` | ✗ |
-| `left` | `Range.Left` | ✗ |
+| `left` | `Range.Left` | ✓ |
 | `listObject` | `Range.ListObject` | ✗ |
 | `locked` | `Range.Locked` | ✓ |
 | `merge` | `Range.Merge` | ✓ |
@@ -460,7 +487,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `subtotal` | `Range.Subtotal` | ✗ |
 | `text` | `Range.Text` | ✓ |
 | `textToColumns` | `Range.TextToColumns` | ✗ |
-| `top` | `Range.Top` | ✗ |
+| `top` | `Range.Top` | ✓ |
 | `ungroup` | `Range.Ungroup` | ✗ |
 | `unMerge` | `Range.UnMerge` | ✓ |
 | `useStandardHeight` | `Range.UseStandardHeight` | ✗ |
@@ -469,13 +496,13 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `value` | `Range.Value` | ✓ |
 | `value2` | `Range.Value2` | ✓ |
 | `verticalAlignment` | `Range.VerticalAlignment` | ✓ |
-| `width` | `Range.Width` | ✗ |
+| `width` | `Range.Width` | ✓ |
 | `worksheet` | `Range.Worksheet` | ✓ |
 | `wrapText` | `Range.WrapText` | ✓ |
 
 ## Excel.Shape
 
-13 / 44 個
+19 / 44 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -493,13 +520,13 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `fill` | `Shape.Fill` | ✓ |
 | `groupItems` | `Shape.GroupItems` | ✓ |
 | `hasChart` | `Shape.HasChart` | ✗ |
-| `height` | `Shape.Height` | ✗ |
+| `height` | `Shape.Height` | ✓ |
 | `hyperlink` | `Shape.Hyperlink` | ✗ |
 | `id` | `Shape.ID` | ✗ |
-| `incrementLeft` | `Shape.IncrementLeft` | ✗ |
+| `incrementLeft` | `Shape.IncrementLeft` | ✓ |
 | `incrementRotation` | `Shape.IncrementRotation` | ✗ |
-| `incrementTop` | `Shape.IncrementTop` | ✗ |
-| `left` | `Shape.Left` | ✗ |
+| `incrementTop` | `Shape.IncrementTop` | ✓ |
+| `left` | `Shape.Left` | ✓ |
 | `line` | `Shape.Line` | ✗ |
 | `lockAspectRatio` | `Shape.LockAspectRatio` | ✗ |
 | `locked` | `Shape.Locked` | ✗ |
@@ -515,12 +542,12 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `textFrame` | `Shape.TextFrame` | ✓ |
 | `textFrame2` | `Shape.TextFrame2` | ✗ |
 | `title` | `Shape.Title` | ✗ |
-| `top` | `Shape.Top` | ✗ |
+| `top` | `Shape.Top` | ✓ |
 | `topLeftCell` | `Shape.TopLeftCell` | ✓ |
 | `type` | `Shape.Type` | ✓ |
 | `ungroup` | `Shape.Ungroup` | ✗ |
 | `visible` | `Shape.Visible` | ✓ |
-| `width` | `Shape.Width` | ✗ |
+| `width` | `Shape.Width` | ✓ |
 | `zOrder` | `Shape.ZOrder` | ✗ |
 | `zOrderPosition` | `Shape.ZOrderPosition` | ✗ |
 
@@ -663,7 +690,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Worksheet
 
-39 / 65 個
+40 / 65 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -678,7 +705,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `circularReference` | `Worksheet.CircularReference` | ✗ |
 | `codeName` | `Worksheet.CodeName` | ✓ |
 | `columns` | `Worksheet.Columns` | ✓ |
-| `comments` | `Worksheet.Comments` | ✗ |
+| `comments` | `Worksheet.Comments` | ✓ |
 | `copy` | `Worksheet.Copy` | ✓ |
 | `delete` | `Worksheet.Delete` | ✓ |
 | `displayPageBreaks` | `Worksheet.DisplayPageBreaks` | ✗ |

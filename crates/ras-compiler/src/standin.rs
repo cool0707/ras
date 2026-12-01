@@ -83,6 +83,8 @@ fn stand_in_class(def: &ClassDef) -> Option<&'static str> {
         "Sort" => "Sort",
         "Hyperlinks" => "Hyperlinks",
         "Hyperlink" => "Hyperlink",
+        "Comments" => "Comments",
+        "Comment" => "Comment",
         "OLEObjects" => "OLEObjects",
         "OLEObject" => "OLEObject",
         "Shapes" => "Shapes",

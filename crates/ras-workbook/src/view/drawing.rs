@@ -2058,7 +2058,41 @@ fn shape_entry(a: &Node) -> Option<serde_json::Value> {
     let cell = |m: Option<(u32, i64, u32, i64)>| m.map(|(c, _, r, _)| serde_json::json!([r, c]));
     let from = cell(anchor.from);
     let to = cell(anchor.to).or_else(|| from.clone());
-    object_entry(obj, &from, &to)
+    let mut entry = object_entry(obj, &from, &to)?;
+    // Where it is: the anchor as the file has it (EMU), for the stand-in to place it on the
+    // rows and columns as they are when the program asks (`Shape.Top`, ...).
+    let marker =
+        |m: Option<(u32, i64, u32, i64)>| m.map(|(c, co, r, ro)| serde_json::json!([c, co, r, ro]));
+    let pair = |p: Option<(i64, i64)>| p.map(|(x, y)| serde_json::json!([x, y]));
+    entry["anchor"] = serde_json::json!({
+        "from": marker(anchor.from),
+        "to": marker(anchor.to),
+        "ext": pair(anchor.ext),
+        "pos": pair(anchor.pos),
+    });
+    Some(entry)
+}
+
+/// Where the object `child` of the group `group` is in the group's box, as parts of its width
+/// and height: left, top, width, height (from their transforms; None without them).
+fn part_of_group(group: &Node, child: &Node) -> Option<[f64; 4]> {
+    let g = xfrm(group)?;
+    let c = xfrm(child)?;
+    let (cw, ch) = if g.ch_ext.0 > 0.0 && g.ch_ext.1 > 0.0 {
+        g.ch_ext
+    } else {
+        g.ext
+    };
+    if cw <= 0.0 || ch <= 0.0 {
+        return None;
+    }
+    let (ox, oy) = if g.ch_ext.0 > 0.0 { g.ch_off } else { g.off };
+    Some([
+        (c.off.0 - ox) / cw,
+        (c.off.1 - oy) / ch,
+        c.ext.0 / cw,
+        c.ext.1 / ch,
+    ])
 }
 
 /// A drawing object (`sp`, `pic`, `grpSp`, ...) anchored at `from` / `to`; the objects of a group
@@ -2091,7 +2125,13 @@ fn object_entry(
         obj.children
             .iter()
             .filter(|c| OBJECTS.contains(&c.name.as_str()))
-            .filter_map(|c| object_entry(c, from, to))
+            .filter_map(|c| {
+                let mut e = object_entry(c, from, to)?;
+                if let Some(p) = part_of_group(obj, c) {
+                    e["part"] = serde_json::json!(p);
+                }
+                Some(e)
+            })
             .collect()
     } else {
         Vec::new()
@@ -2125,5 +2165,20 @@ mod shape_tests {
         assert_eq!(items[0]["kind"], "picture");
         assert_eq!(items[1]["fillPicture"], true);
         assert_eq!(items[1]["from"], serde_json::json!([4, 1]));
+    }
+
+    #[test]
+    fn shapes_have_their_anchors_and_places_in_a_group() {
+        let xml = r#"<xdr:oneCellAnchor xmlns:xdr="x" xmlns:a="a"><xdr:from><xdr:col>2</xdr:col><xdr:colOff>12700</xdr:colOff><xdr:row>3</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="254000" cy="127000"/><xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id="2" name="グループ 1"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="254000" cy="127000"/><a:chOff x="100" y="200"/><a:chExt cx="1000" cy="2000"/></a:xfrm></xdr:grpSpPr><xdr:sp><xdr:nvSpPr><xdr:cNvPr id="3" name="四角形 2"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="600" y="200"/><a:ext cx="500" cy="1000"/></a:xfrm></xdr:spPr></xdr:sp></xdr:grpSp><xdr:clientData/></xdr:oneCellAnchor>"#;
+        let g = shape_entry(&parse(xml.as_bytes()).unwrap()).unwrap();
+        assert_eq!(
+            g["anchor"],
+            serde_json::json!({ "from": [2, 12700, 3, 0], "to": null, "ext": [254000, 127000], "pos": null })
+        );
+        // The right half of the group's box, its top half.
+        assert_eq!(
+            g["items"][0]["part"],
+            serde_json::json!([0.5, 0.0, 0.5, 0.5])
+        );
     }
 }

@@ -1574,7 +1574,7 @@ fn check_warns_about_what_the_stand_in_lacks() {
     const ws = Sheet1;
     ws.range("A1").value = application.max(1, 2) + worksheets.count;
     ws.range("A1").font.bold = true;
-    ws.range("A1").addComment("x");
+    ws.range("A1").fillUp();
     ws.chartObjects().count;
     const file = application.getOpenFilename();
     application.run("Legacy");
@@ -1625,7 +1625,7 @@ fn check_warns_about_what_the_stand_in_lacks() {
     .unwrap();
     let (_, _, err) = ras(&dir, &["check"]);
     assert!(
-        err.contains("warning[W0510]: `addComment` は Excel 互換レイヤーの `Range` にありません"),
+        err.contains("warning[W0510]: `fillUp` は Excel 互換レイヤーの `Range` にありません"),
         "{err}"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -1641,7 +1641,7 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
     ws.range("A1").interior.themeColor = 5;
     ws.pageSetup.printArea = "A1:B2";
     ws.pageSetup.orientation = xlLandscape;
-    ws.shapes.item(1).top;
+    ws.shapes.item(1).duplicate();
     ws.shapes.item(1).topLeftCell.row;
     application.worksheetFunction.vLookup(1, ws.range("A1:B2"), 2, false);
     ws.copy();
@@ -2988,7 +2988,7 @@ fn doc_looks_up_the_api() {
     );
     assert!(out.contains("条件に一致する最初のセルを返す"), "{out}");
 
-    let (_, out, _) = ras(&dir, &["doc", "range.addcomment"]);
+    let (_, out, _) = ras(&dir, &["doc", "range.fillup"]);
     assert!(out.contains("無い（実行時エラー 438）"), "{out}");
 
     let (code, out, _) = ras(&dir, &["doc", "--list", "Excel.Shape"]);
@@ -3116,6 +3116,160 @@ fn diagnostics_have_related_locations() {
     assert!(
         err.contains("= `dup` の最初の宣言: src/m.ras:1:10"),
         "{err}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The drawing objects on the stand-in are where Excel puts them: from their anchors on the
+/// widths of the columns and the heights of the rows as they are now (`Shape.Top`, ...,
+/// `TopLeftCell`, `BottomRightCell`), as the cells are (`Range.Top`, ...).
+#[test]
+fn the_stand_in_places_shapes_on_the_rows_and_columns() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("shape-places", &mut sales(), &[]);
+    // A rectangle at B3 (10 px in, 5 px down), 100 × 50 px; a line from D2.
+    let ops = r#"[{"op":"shape","sheet":"Sheet1","shape":"rect","at":"B3","dx":10,"dy":5,"width":100,"height":50},{"op":"shape","sheet":"Sheet1","shape":"line","at":"D2","width":40,"height":30}]"#;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Book.xlsx", "--op", ops]);
+    assert_eq!(code, 0, "{err}");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"export function go() {
+    const ws = Sheet1;
+    const s = ws.shapes(1);
+    const at = (r: Excel.Range) => r.address(false, false);
+    debug.print(s.left, s.top, s.width, s.height, at(s.topLeftCell), at(s.bottomRightCell));
+    debug.print(ws.range("B3").left, ws.range("B3").top, ws.range("A1:B2").width, ws.range("A1:B2").height);
+    // Taller rows and a wider column move it, as in Excel.
+    ws.rows("1:2").rowHeight = 30;
+    ws.columns(1).columnWidth = 20;
+    debug.print(s.left, s.top, s.width, s.height, at(s.topLeftCell));
+    // Where the program puts it.
+    s.top = 0;
+    s.left = ws.range("C1").left + 1;
+    debug.print(s.top, at(s.topLeftCell), at(s.bottomRightCell));
+    const line = ws.shapes(2);
+    debug.print(line.left, line.top, at(line.topLeftCell));
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            // (The workbook's rows are 13.5 pt (18 px) high, its columns 54 pt (72 px) wide.)
+            "61.5 30.75 75 37.5 B3 C6",
+            "54 27 108 27",
+            // Rows 1 and 2 of 30 pt, column A of 20 characters (165 px).
+            "131.25 63.75 75 37.5 B3",
+            "0 C1 D2",
+            "231.75 30 D2",
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The notes of the cells on the stand-in (`Range.AddComment`, `Comment`, `Worksheet.Comments`)
+/// are written into the workbook it saves: `ras book dump` and `ras book view` show them.
+#[test]
+fn the_stand_in_writes_comments_as_notes() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("comments", &mut sales(), &[]);
+    // A note the workbook has (written by `ras book edit`): it stays.
+    let ops = r#"[{"op":"note","sheet":"Sheet1","at":"E1","text":"前からある","author":"RAS"}]"#;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Book.xlsx", "--op", ops]);
+    assert_eq!(code, 0, "{err}");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"export function go() {
+    const ws = Sheet1;
+    ws.range("B2").addComment("在庫を確認");
+    ws.range("A4").addComment("季節もの");
+    ws.range("D1").addComment();
+    debug.print(ws.range("B2").comment.text(), ws.range("B3").comment === null, ws.comments.count);
+    ws.range("D1").comment.text("消す");
+    ws.range("A4").comment.text("（秋）", 5);
+    for (const c of ws.comments) {
+        debug.print(c.parent.address(false, false), c.text());
+    }
+    ws.comments(1).delete();
+    ws.range("A1:A9").clearComments();
+    debug.print(ws.comments.count, ws.comments(1).text(), ws.comments(1).author, ws.comments.item(2).author === application.userName);
+    try {
+        ws.range("B2").addComment("二つ目");
+    } catch (e) {
+        debug.print("error", e.code);
+    }
+    ws.range("C5").addComment("合計");
+    ws.range("C5").comment.visible = true;
+    debug.print(ws.range("C5").comment.visible, ws.range("B2").comment.visible);
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "在庫を確認 true 4",
+            // By rows; a text put in at a character.
+            "D1 消す",
+            "E1 前からある",
+            "B2 在庫を確認",
+            "A4 季節もの（秋）",
+            // The notes the program adds are by `Application.UserName`.
+            "2 前からある RAS true",
+            // Excel refuses a second note on a cell.
+            "error 1004",
+            "true false",
+        ],
+        "{out}"
+    );
+    let (code, dump, err) = ras(&dir, &["book", "dump", "build/debug/workbooks/Book.xlsx"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        dump.contains(
+            "     メモ: E1 \"前からある\"\n     メモ: B2 \"在庫を確認\"\n     メモ: C5 \"合計\"\n"
+        ),
+        "{dump}"
+    );
+    let (code, page, err) = ras(
+        &dir,
+        &[
+            "book",
+            "view",
+            "build/debug/workbooks/Book.xlsx",
+            "--stdout",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let sheet = &view_data(&page)["sheets"][0];
+    let notes = &sheet["notes"];
+    assert_eq!(notes[1]["text"], "在庫を確認", "{notes}");
+    assert_eq!(
+        (notes[2]["r"].as_u64(), notes[2]["c"].as_u64()),
+        (Some(4), Some(2)),
+        "{notes}"
+    );
+    // The project's workbook has only the note it had.
+    assert_eq!(
+        Book::open(&dir.join("Book.xlsx"))
+            .unwrap()
+            .notes_of(0)
+            .unwrap()
+            .len(),
+        1
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

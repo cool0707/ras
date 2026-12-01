@@ -1273,7 +1273,7 @@ declare namespace Excel {
          * @en The collection of comments (notes) on the sheet.
          * @see https://learn.microsoft.com/office/vba/api/excel.worksheet.comments
          */
-        readonly Comments: object;
+        readonly Comments: Comments;
 
         /**
          * ページ設定。
@@ -2411,6 +2411,38 @@ declare namespace Excel {
         // その他のメンバー
         Next(): Comment;
         Previous(): Comment;
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * シート上のコメント（メモ）のコレクション。
+     * @en The collection of comments (notes) on a sheet.
+     * @see https://learn.microsoft.com/office/vba/api/excel.comments
+     */
+    interface Comments {
+        /**
+         * インデックスでコメントを返す（既定メンバー）。
+         * @en Returns a comment by index (default member).
+         * @see https://learn.microsoft.com/office/vba/api/excel.comments.item
+         */
+        (index: any): Comment;
+
+        /**
+         * インデックスでコメントを返す。
+         * @en Returns a comment by index.
+         * @see https://learn.microsoft.com/office/vba/api/excel.comments.item
+         */
+        Item(index: any): Comment;
+
+        /**
+         * コメントの数。
+         * @en The number of comments.
+         * @see https://learn.microsoft.com/office/vba/api/excel.comments.count
+         */
+        readonly Count: int;
+
+        // その他のメンバー
         readonly Application: Application;
         readonly Parent: object;
     }

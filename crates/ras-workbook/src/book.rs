@@ -2695,6 +2695,7 @@ mod format;
 pub(crate) use format::width_of_px;
 mod inspect;
 mod links;
+mod notes;
 mod paste;
 pub mod rich;
 mod sheet_view;
@@ -2710,6 +2711,7 @@ pub use inspect::{
     CellInfo, FormulaRegion, RuleInfo, STYLE_PROPS, SheetInfo, StyleProps, TableInfo,
 };
 pub use links::LinkInfo;
+pub use notes::NoteInfo;
 pub use paste::{Paste, PasteOp, PasteWhat};
 pub use sort::{SortKey, Special, split_criterion};
 pub use valid::REFUSED;

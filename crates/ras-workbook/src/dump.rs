@@ -158,6 +158,7 @@ fn sheet_json(s: &SheetInfo) -> Json {
         "tables": s.tables.iter().map(|t| json!({ "name": t.name, "range": t.range, "columns": t.columns, "totalsRow": t.totals_row })).collect::<Vec<_>>(),
         "validations": s.validations.iter().map(rule_json).collect::<Vec<_>>(),
         "conditionalFormats": s.conditional.iter().map(rule_json).collect::<Vec<_>>(),
+        "notes": s.notes.iter().map(|n| json!({ "cell": n.at.a1(), "text": n.text, "author": n.author })).collect::<Vec<_>>(),
     })
 }
 
@@ -202,6 +203,14 @@ fn sheet_extras(s: &SheetInfo, indent: &str, out: &mut String) {
             "{indent}条件付き書式: {}\n",
             "{indent}Conditional format: {}\n",
             rule_text(c, CONDITIONAL_KINDS)
+        ));
+    }
+    for n in &s.notes {
+        let text = serde_json::to_string(&n.text).unwrap_or_default();
+        out.push_str(&ras_i18n::trf!(
+            "{indent}メモ: {} {text}\n",
+            "{indent}Note: {} {text}\n",
+            n.at.a1()
         ));
     }
 }
