@@ -477,6 +477,7 @@ fn encode(text: &str, codepage: u16) -> Vec<u8> {
 }
 
 /// The text of a file written by [`encode`].
+#[cfg_attr(not(windows), allow(dead_code))]
 fn decode(bytes: &[u8], codepage: u16) -> String {
     encoding(codepage).decode(bytes).0.into_owned()
 }

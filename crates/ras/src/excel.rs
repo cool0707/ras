@@ -3,6 +3,10 @@
 //! Excel shows meanwhile (MsgBox, run-time errors, compile errors) are read and answered, and
 //! where VBA stopped is reported in the `.ras` sources.
 
+// Excel is reached on Windows only: elsewhere the command reports so, and what the Windows
+// code shares with the tests stays unused.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
