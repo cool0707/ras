@@ -192,34 +192,6 @@ fn signatures(cells: &Cells, columns: bool) -> Vec<u64> {
         .collect()
 }
 
-/// One block of lines inserted or deleted between `a` and `b`: (inserted, at, count).
-#[allow(dead_code)]
-fn one_block(a: &[u64], b: &[u64]) -> Option<(bool, u32, u32)> {
-    if a.len() == b.len() {
-        return None;
-    }
-    let (short, long, inserted) = if a.len() < b.len() {
-        (a, b, true)
-    } else {
-        (b, a, false)
-    };
-    let count = long.len() - short.len();
-    let prefix = short.iter().zip(long).take_while(|(x, y)| x == y).count();
-    let suffix = short[prefix..]
-        .iter()
-        .rev()
-        .zip(long.iter().rev())
-        .take_while(|(x, y)| x == y)
-        .count();
-    // Lines added after the last one are new cells, not an insertion: something has to follow
-    // the block. Lines that differ besides the block are told as changed cells; the block is
-    // taken when most of the shorter side matches around it.
-    if suffix == 0 || (prefix + suffix) * 2 < short.len() {
-        return None;
-    }
-    Some((inserted, prefix as u32, count as u32))
-}
-
 /// The blocks of lines inserted and deleted between `a` and `b`, in the order Excel would make
 /// them from the top (`at` in the lines as they are after the blocks above it), and where each
 /// line of `a` goes in `b` (`None`: deleted). Lines that differ in place are changed, not moved.
@@ -318,31 +290,6 @@ fn remap(cells: &Cells, columns: bool, map: &[Option<u32>]) -> Cells {
             continue;
         };
         out.insert(if columns { (*row, *to) } else { (*to, *col) }, c.clone());
-    }
-    out
-}
-
-#[allow(dead_code)]
-fn shift(cells: &Cells, columns: bool, at: u32, by: i64) -> Cells {
-    let mut out = Cells::new();
-    for ((row, col), c) in cells {
-        let line = if columns { *col } else { *row };
-        if by < 0 && line >= at && (line as i64) < at as i64 - by {
-            continue;
-        }
-        let moved = if line >= at {
-            (line as i64 + by) as u32
-        } else {
-            line
-        };
-        out.insert(
-            if columns {
-                (*row, moved)
-            } else {
-                (moved, *col)
-            },
-            c.clone(),
-        );
     }
     out
 }
