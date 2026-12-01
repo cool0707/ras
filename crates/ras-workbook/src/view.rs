@@ -38,7 +38,9 @@ pub fn controls_state(data: &[u8], sheets: &[String]) -> Json {
 
 /// The drawing objects (pictures, shapes, charts; not the controls) of the sheets `sheets` of the
 /// workbook file `data`, as the stand-in for Excel lists them in `Shapes`:
-/// `{ sheet: [{ name, kind, fillPicture, hidden, macro, text, from, to }] }`.
+/// `{ sheet: [{ name, kind, fillPicture, hidden, macro, text, from, to, anchor, items }] }`
+/// (`anchor`: `{ from, to, ext, pos }` as the file has it, in EMU; an object of a group has its
+/// `part` of the group's box instead).
 pub fn shapes_state(data: &[u8], sheets: &[String]) -> Json {
     let parts = Parts::read(data);
     let mut out = serde_json::Map::new();

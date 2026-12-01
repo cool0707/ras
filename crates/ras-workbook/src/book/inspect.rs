@@ -65,6 +65,8 @@ pub struct SheetInfo {
     pub tables: Vec<TableInfo>,
     pub validations: Vec<RuleInfo>,
     pub conditional: Vec<RuleInfo>,
+    /// The notes of the cells (メモ), by rows.
+    pub notes: Vec<super::NoteInfo>,
 }
 
 fn sqref(s: &umya_spreadsheet::SequenceOfReferences) -> String {
@@ -240,6 +242,7 @@ impl Book {
             tables: Vec::new(),
             validations: Vec::new(),
             conditional: Vec::new(),
+            notes: self.notes_of(si)?,
         };
         let Ok(ws) = self.file.sheet(si) else {
             return Ok(info);

@@ -73,6 +73,8 @@ fn stand_in_class(def: &ClassDef) -> Option<&'static str> {
         "Sort" => "Sort",
         "Hyperlinks" => "Hyperlinks",
         "Hyperlink" => "Hyperlink",
+        "Comments" => "Comments",
+        "Comment" => "Comment",
         _ => return None,
     })
 }

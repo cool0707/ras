@@ -128,6 +128,7 @@
    "Cells",
    "CodeName",
    "Columns",
+   "Comments",
    "Copy",
    "Delete",
    "EnableCalculation",
@@ -165,6 +166,7 @@
  "Range": {
   "members": [
    "Activate",
+   "AddComment",
    "Address",
    "AddressLocal",
    "AdvancedFilter",
@@ -177,12 +179,14 @@
    "Calculate",
    "Cells",
    "Clear",
+   "ClearComments",
    "ClearContents",
    "ClearFormats",
    "ClearHyperlinks",
    "Column",
    "ColumnWidth",
    "Columns",
+   "Comment",
    "Copy",
    "Count",
    "CountLarge",
@@ -204,6 +208,7 @@
    "FormulaLocal",
    "FormulaR1C1",
    "HasFormula",
+   "Height",
    "Hidden",
    "HorizontalAlignment",
    "Hyperlinks",
@@ -211,6 +216,7 @@
    "Insert",
    "Interior",
    "Item",
+   "Left",
    "Locked",
    "Merge",
    "MergeArea",
@@ -234,10 +240,12 @@
    "SpecialCells",
    "Style",
    "Text",
+   "Top",
    "UnMerge",
    "Value",
    "Value2",
    "VerticalAlignment",
+   "Width",
    "Worksheet",
    "WrapText"
   ],
@@ -298,6 +306,28 @@
   ],
   "excel": []
  },
+ "Comments": {
+  "members": [
+   "Application",
+   "Count",
+   "Item",
+   "Parent"
+  ],
+  "excel": []
+ },
+ "Comment": {
+  "members": [
+   "Application",
+   "Author",
+   "Delete",
+   "Next",
+   "Parent",
+   "Previous",
+   "Text",
+   "Visible"
+  ],
+  "excel": []
+ },
  "OLEObjects": {
   "members": [
    "Count",
@@ -330,14 +360,26 @@
  },
  "Shape": {
   "members": [
+   "BottomRightCell",
    "ControlFormat",
+   "Delete",
+   "Fill",
    "FormControlType",
+   "GroupItems",
+   "Height",
+   "IncrementLeft",
+   "IncrementTop",
+   "Left",
    "Name",
+   "OLEFormat",
    "OnAction",
    "Parent",
    "TextFrame",
+   "Top",
+   "TopLeftCell",
    "Type",
-   "Visible"
+   "Visible",
+   "Width"
   ],
   "excel": []
  },

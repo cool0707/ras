@@ -16,17 +16,20 @@ $rt.hooks.note = () => {};
 const host = $rt.standIn();
 
 const out = {};
-for (const [name, cls] of Object.entries(host.classes)) {
+// A class given as several (a `Shape` is one of three kinds of object) has the members of any.
+for (const [name, given] of Object.entries(host.classes)) {
     const members = new Set();
     const excel = new Set();
-    for (let p = cls.prototype; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
-        for (const key of Object.getOwnPropertyNames(p)) {
-            if (key === "constructor" || key.startsWith("$") || !/^[A-Z]/.test(key)) continue;
-            members.add(key);
-            const d = Object.getOwnPropertyDescriptor(p, key);
-            const source = String(d.value || d.get || "");
-            // A member that ends by saying it needs Excel has no other way out.
-            if (/needsExcel\([^;]*\);\s*}$/.test(source)) excel.add(key);
+    for (const cls of [].concat(given)) {
+        for (let p = cls.prototype; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+            for (const key of Object.getOwnPropertyNames(p)) {
+                if (key === "constructor" || key.startsWith("$") || !/^[A-Z]/.test(key)) continue;
+                members.add(key);
+                const d = Object.getOwnPropertyDescriptor(p, key);
+                const source = String(d.value || d.get || "");
+                // A member that ends by saying it needs Excel has no other way out.
+                if (/needsExcel\([^;]*\);\s*}$/.test(source)) excel.add(key);
+            }
         }
     }
     out[name] = { members: [...members].sort(), excel: [...excel].sort() };

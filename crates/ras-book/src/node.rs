@@ -772,6 +772,67 @@ impl JsBook {
             .map_err(err)
     }
 
+    /// The notes of the cells of sheet `i`: `[{ row, col, text, author, visible }]`, by rows.
+    #[napi]
+    pub fn notes(&self, i: u32) -> Result<Json> {
+        let i = sheet(&self.inner, i)?;
+        self.inner.notes_of(i).map(js::notes_json).map_err(err)
+    }
+
+    /// Gives a cell the note `text` (null: takes its note away); returns whether it had one.
+    #[napi]
+    pub fn set_note(
+        &mut self,
+        i: u32,
+        row: f64,
+        col: f64,
+        text: Option<String>,
+        author: String,
+    ) -> Result<bool> {
+        let i = sheet(&self.inner, i)?;
+        self.inner
+            .set_note(i, cell(row, col)?, text.as_deref(), &author)
+            .map_err(err)
+    }
+
+    /// Shows a cell's note always, or only under the mouse; false when it has none.
+    #[napi]
+    pub fn show_note(&mut self, i: u32, row: f64, col: f64, visible: bool) -> Result<bool> {
+        let i = sheet(&self.inner, i)?;
+        self.inner
+            .show_note(i, cell(row, col)?, visible)
+            .map_err(err)
+    }
+
+    /// Where the cells of a range are: `[left, top, width, height]` in points.
+    #[napi]
+    pub fn range_box(&self, i: u32, r1: f64, c1: f64, r2: f64, c2: f64) -> Result<Json> {
+        let i = sheet(&self.inner, i)?;
+        self.inner
+            .range_box(i, range(r1, c1, r2, c2)?)
+            .map(|b| js::box_json(Some(b)))
+            .map_err(err)
+    }
+
+    /// Where a drawing object of the anchor `anchor` (as `shapes` gives it) is on the rows and
+    /// columns as they are now: `[left, top, width, height]` in points, or null.
+    #[napi]
+    pub fn anchor_box(&self, i: u32, anchor: Json) -> Result<Json> {
+        let i = sheet(&self.inner, i)?;
+        self.inner
+            .anchor_box(i, &js::anchor_from_json(&anchor))
+            .map(js::box_json)
+            .map_err(err)
+    }
+
+    /// The cell at a point (points from the top left of the sheet): `[row, col]`.
+    #[napi]
+    pub fn cell_at(&self, i: u32, x: f64, y: f64) -> Result<Vec<u32>> {
+        let i = sheet(&self.inner, i)?;
+        let at = self.inner.cell_at_point(i, x, y).map_err(err)?;
+        Ok(vec![at.row + 1, at.col + 1])
+    }
+
     /// `PageSetup.PrintArea` of sheet `i` (`$A$1:$F$20`), "" when none is set.
     #[napi]
     pub fn print_area(&self, i: u32) -> Result<String> {
