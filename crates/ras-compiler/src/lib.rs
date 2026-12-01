@@ -29,6 +29,7 @@ mod lower;
 pub mod model;
 pub mod names;
 mod partial;
+pub mod precision;
 pub mod query;
 pub mod refs;
 pub mod regex;

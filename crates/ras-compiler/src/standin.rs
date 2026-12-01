@@ -497,5 +497,7 @@ pub fn check(prog: &Program) -> Vec<Diagnostic> {
         visit_module(&prog.modules[m].ast, &mut w);
         out.append(&mut w.out);
     }
+    // What runs on RAS but may give another result than VBA (I0520).
+    out.extend(crate::precision::check(prog));
     out
 }

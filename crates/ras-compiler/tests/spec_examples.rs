@@ -2520,3 +2520,32 @@ fn implicit_conversions_of_cell_values_are_warned() {
         assert_eq!(codes(body), Vec::<&str>::new(), "{body}");
     }
 }
+
+/// I0520: what may give another result on RAS than in VBA (spec §14.10.5).
+#[test]
+fn what_differs_on_ras_is_hinted() {
+    let hints = |body: &str| -> usize {
+        let src = format!(
+            "export function f(d: date, x: int | double, n: long, c: currency) {{\n{body}\n}}\n"
+        );
+        let (prog, _) = compile(&[("Main", &src)]);
+        ras_compiler::precision::check(&prog).len()
+    };
+    for body in [
+        "debug.print(cStr(d));",
+        "debug.print(`日付: ${d}`);",
+        "debug.print(format(d));",
+        "if (typeof x == \"Long\") debug.print(1);",
+        "const m = n * n;",
+        "if (c == 0.3) debug.print(1);",
+    ] {
+        assert_eq!(hints(body), 1, "{body}");
+    }
+    for body in [
+        "debug.print(format(d, \"yyyy/mm/dd\"));",
+        "const m = n + n;",
+        "const k = 2 * 3;",
+    ] {
+        assert_eq!(hints(body), 0, "{body}");
+    }
+}

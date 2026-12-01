@@ -346,7 +346,14 @@ impl Server {
             json!({ "range": Self::range(prog, m, d.span), "severity": severity, "code": d.code, "source": "ras", "message": d.message })
         };
         let build_diags = self.build.iter().flat_map(|b| b.diagnostics.iter());
-        for d in prog.diagnostics.iter().chain(build_diags) {
+        // Hints of what may give another result on RAS than in VBA (I0520).
+        let hints = ras_compiler::precision::check(prog);
+        for d in prog
+            .diagnostics
+            .iter()
+            .chain(build_diags)
+            .chain(hints.iter())
+        {
             let Some(m) = d.module else { continue };
             if prog.modules[m].kind == ModuleKind::Std
                 || prog.modules[m].path.starts_with("<stdlib>")
