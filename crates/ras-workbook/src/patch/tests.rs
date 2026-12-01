@@ -4838,3 +4838,52 @@ fn new_controls_and_notes_get_the_fonts_of_the_workbooks_language() {
         "{en}"
     );
 }
+
+#[test]
+fn line_end_dragged_places_and_flips_it() {
+    // An end of a line dragged in the grid: its box and its flips in one edit (and, turned, not
+    // turned first).
+    let line = |bytes: &[u8]| -> Json {
+        let v = view(bytes);
+        let objects = v["sheets"][0]["objects"].as_array().unwrap().clone();
+        objects
+            .into_iter()
+            .find(|o| o["name"] == "直線矢印コネクタ 2")
+            .unwrap()
+    };
+    let out = edit(r#"{"op":"shape","shape":"arrow","at":"D12","width":40,"height":20}"#);
+    let moved = apply(
+        &out,
+        &ops(r#"{"op":"object","name":"直線矢印コネクタ 2","at":"B3","width":60,"height":30,"flipH":true,"flipV":false}"#),
+    )
+    .unwrap();
+    let doc = part(&moved, "xl/drawings/drawing1.xml");
+    assert!(doc.contains(r#"<a:xfrm flipH="1">"#), "{doc}");
+    assert!(doc.contains("<xdr:col>1</xdr:col>"), "{doc}");
+    let shown = line(&moved);
+    assert_eq!(
+        (shown["flipH"].clone(), shown["el"].clone()),
+        (json!(true), json!("cxnSp"))
+    );
+    let turned = apply(
+        &out,
+        &ops(r#"{"op":"object","name":"直線矢印コネクタ 2","rotation":90}"#),
+    )
+    .unwrap();
+    let back = apply(
+        &turned,
+        &ops(r#"[{"op":"object","name":"直線矢印コネクタ 2","rotation":0},{"op":"object","name":"直線矢印コネクタ 2","at":"B3","width":60,"height":30,"flipV":true}]"#),
+    )
+    .unwrap();
+    let doc = part(&back, "xl/drawings/drawing1.xml");
+    assert!(doc.contains(r#"<a:xfrm flipV="1">"#), "{doc}");
+    let shown = line(&back);
+    // (60 × 30 px: 45 × 22.5 pt.)
+    assert!(
+        shown["html"]
+            .as_str()
+            .unwrap()
+            .contains(r#"viewBox="0 0 45 22.5""#),
+        "{shown}"
+    );
+}

@@ -193,6 +193,9 @@ td.fml { font-family: Consolas, "MS Gothic", monospace; font-size: 10pt; color: 
 .obj.on.framed { outline: 0; box-shadow: none; }
 .objframe { position: absolute; inset: 0; z-index: 2; pointer-events: none; outline: 1px solid var(--accent); outline-offset: 1px; box-shadow: 0 0 0 3px rgba(228, 80, 26, .25); }
 .objframe .objhandle { pointer-events: auto; }
+/* A line selected: no frame, a handle at each end. */
+.objframe.line { outline: 0; box-shadow: none; }
+.objhandle.end { width: 12px; height: 12px; margin: -6px 0 0 -6px; cursor: crosshair; }
 /* The text of a shape being typed in it. */
 .obj.typing { cursor: text; }
 .stedit { position: absolute; inset: 0; z-index: 1; box-sizing: border-box; display: flex; flex-direction: column; font: 11pt "Yu Gothic", Meiryo, sans-serif; line-height: 1.2; }
