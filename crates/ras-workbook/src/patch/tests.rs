@@ -1922,6 +1922,30 @@ fn objects_filled_lined_turned_and_reordered() {
     );
     let stretched = apply(&out, &ops(r#"{"op":"size","range":"A:A","px":20}"#)).unwrap();
     assert_eq!(marker(&stretched, "to", "col"), 0);
+    // Rows and columns inserted before it: an object that moves but does not size moves on by
+    // as many, its size as it was. (Its box was read from the markers the insertion had already
+    // moved, with the sizes from before it: over rows of other heights it came out taller.)
+    let tall = apply(&one, &ops(r#"{"op":"size","range":"12:13","px":10}"#)).unwrap();
+    assert!(marker(&tall, "to", "row") > marker(&tall, "from", "row") + 1);
+    let at = |bytes: &[u8]| {
+        ["row", "rowOff", "col", "colOff"]
+            .map(|w| (marker(bytes, "from", w), marker(bytes, "to", w)))
+    };
+    let [row, row_off, col, col_off] = at(&tall);
+    let below = apply(&tall, &ops(r#"{"op":"insert","range":"1:2"}"#)).unwrap();
+    assert_eq!(
+        at(&below),
+        [(row.0 + 2, row.1 + 2), row_off, col, col_off],
+        "{}",
+        shape(&below, "正方形/長方形 2")
+    );
+    let right = apply(&tall, &ops(r#"{"op":"insert","range":"A:A"}"#)).unwrap();
+    assert_eq!(
+        at(&right),
+        [row, row_off, (col.0 + 1, col.1 + 1), col_off],
+        "{}",
+        shape(&right, "正方形/長方形 2")
+    );
 
     // The width alone keeps the line's color; the arrow's head stays.
     let arrow = edit(r#"{"op":"shape","shape":"arrow","at":"A20","width":40}"#);
