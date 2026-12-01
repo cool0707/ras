@@ -1529,6 +1529,12 @@ impl<'p> Gen<'p> {
         let arg =
             |i: usize, default: &str| a.get(i).cloned().unwrap_or_else(|| default.to_string());
         let elem = recv_ty.elem_of();
+        // A 2-D array's callback methods take copies of its rows (the VBA build copies each row).
+        let r = if recv_ty.dims() == 2 && intr.row_wise() {
+            format!("$rt.rows({r})")
+        } else {
+            r
+        };
         match intr {
             EventOn | Redim | RedimPreserve | Erase => unreachable!(),
             FileOpen | FileClose | FileReset | FilePrint | FilePrintLine | FileWrite
@@ -1550,6 +1556,12 @@ impl<'p> Gen<'p> {
                 format!("$rt.pop({r}, {z})")
             }
             CollToArray => r,
+            // Arrays a row: a 2-D array, its short rows filled with the zero value (as in VBA).
+            ArrMap if self.ty(e).dims() == 2 => {
+                let inner = self.ty(e).elem().cloned().unwrap_or(Type::Any);
+                let z = self.zero(&inner);
+                format!("$rt.rect({r}.map({argv}), {z})")
+            }
             ArrMap => format!("{r}.map({argv})"),
             ArrFilter => format!("{r}.filter({argv})"),
             ArrForEach => format!("{r}.forEach({argv})"),

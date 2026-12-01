@@ -912,6 +912,14 @@ const t = m.transpose();      // 2 次元配列の行と列を入れ替えた写
 * **`step(n)`:** 先頭から `n` 個おきの要素を集めた新しい配列（Python の `xs[::n]`）。`n` は 1 以上（定数で 0 以下なら `E0386`、実行時は エラー 5）。範囲と組み合わせて `xs[1..].step(2)`、逆順は `xs.toReversed().step(2)`（Python の `xs[::-2]`）。
 * **`toReversed()`:** 逆順の新しい配列。`reverse()` は JavaScript と同じく配列そのものを並べ替える（戻り値は `void`）。範囲・`step`・`slice`・`toReversed` はどれも新しい配列を返し、元の配列を変えない。
 * **`transpose()`（2 次元配列）:** 行と列を入れ替えた新しい 2 次元配列を返す（`m` が `r` 行 `c` 列なら `c` 行 `r` 列で、`t[j][i]` は `m[i][j]`。Excel の `TRANSPOSE` と同じ）。元の配列は変えない。型は元と同じ `T[][]`（`toArray()` の `cellValue[][]` も `cellValue[][]`）。空の配列（列が 0）なら空の配列。`Application.Transpose`（`WorksheetFunction.Transpose`）と違い、要素数の上限（65,536）や 1 次元への変換、`Variant` の配列への変換は起きない。
+* **2 次元配列の行ごとのメソッド:** 2 次元配列（`T[][]`）の `map`・`filter`・`forEach`・`reduce`・`some`・`every`・`find`・`findIndex` は、1 行ずつ（`T[]` の写し）をコールバックに渡す。`filter` は条件に合う行の 2 次元配列、`find` は行（無ければ空の配列）を返す。`for...of`・行だけの添字（`m[i]`）は、これまでどおり使えない（`E0304`・`E0321`）。
+  ```typescript
+  const rows = lines.map(s => s.split("\t"));       // 配列を返す map は 2 次元配列
+  const errors = rows.filter(r => r[1] == "エラー");  // 行ごと
+  const names = rows.map(r => r[0]);                  // 1 次元の配列
+  ```
+  * **配列を返す `map`:** 1 行ごとに配列を返す `map` は 2 次元配列になる。列の数は最も長い行の長さで、短い行の残りは型の既定値（`""`・`0` など）。すべての行が空なら空の配列。2 次元配列を返すコールバックはエラー（`E0370`）。
+  * **トランスパイル仕様:** 行は、ループの中で 1 次元の一時配列に写してからコールバックに渡す。結果が 2 次元配列のときは、行をいったん `Variant` の配列に集め、最も長い行の長さで `ReDim m(0 To 行数 - 1, 0 To 列数 - 1)` して写す。2 次元配列のリテラル（`[[1, 2], [3, 4]]`）は、`ReDim` と各セルへの代入になる（行がリテラルでなければ、上と同じく行を集めて写す）。
 * **トランスパイル仕様:** 範囲・`step`・`toReversed` は、`slice` と同じく `ReDim` と `For` の写しに展開する（関数呼び出しにしない。構造体の配列にも使える）。`transpose()` は `ReDim t(0 To 列数 - 1, 0 To 行数 - 1)` と二重の `For` の写し（`t(j, i) = m(i, j)`）に展開する（行数は `RAS_Len`、列数は `RAS_Len2`。列数が 0 なら `Erase`）。変数の初期化・代入では、変数に直接作る。端は `RAS_ClampRange`（0〜長さに収める）で求める。文字列の範囲はランタイムの `RAS_StrRange`、`xs[^n]` は `xs(RAS_Len(xs) - n)`、`s[^n]` は `Mid$(s, Len(s) - n + 1, 1)` になる。
 
 **RASコード:**

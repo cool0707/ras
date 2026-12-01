@@ -54,6 +54,15 @@ pub fn array_member(name: &str, dims: usize) -> Option<Intr> {
             "length" | "rows" => ArrRows,
             "cols" => ArrCols,
             "transpose" => ArrTranspose,
+            // A row at a time.
+            "map" => ArrMap,
+            "filter" => ArrFilter,
+            "forEach" => ArrForEach,
+            "reduce" => ArrReduce,
+            "some" => ArrSome,
+            "every" => ArrEvery,
+            "find" => ArrFind,
+            "findIndex" => ArrFindIndex,
             _ => return None,
         });
     }
@@ -475,6 +484,22 @@ impl Intr {
                 | ArrFind
                 | ArrFindIndex
                 | ArrSort
+        )
+    }
+
+    /// The callback methods a 2-D array also has: they take it a row (`T[]`) at a time.
+    pub fn row_wise(self) -> bool {
+        use Intr::*;
+        matches!(
+            self,
+            ArrMap
+                | ArrFilter
+                | ArrForEach
+                | ArrReduce
+                | ArrSome
+                | ArrEvery
+                | ArrFind
+                | ArrFindIndex
         )
     }
 }

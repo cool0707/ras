@@ -2093,13 +2093,18 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
                 insert::table(&bytes, sheet, range, name.as_deref())?
             }
             // (Then the objects that do not size or move with the cells where they were.)
-            _ => drawing::keep_placed(
-                &bytes,
-                match with_cell_styles(&bytes, &ops[at..end])? {
+            _ => {
+                let (out, resized) = match with_cell_styles(&bytes, &ops[at..end])? {
                     Some((styled, group)) => apply_group(&styled, &group)?,
                     None => apply_group(&bytes, &ops[at..end])?,
-                },
-            )?,
+                };
+                // Only where a column or row changed its size or place do the objects move.
+                if resized {
+                    drawing::keep_placed(&bytes, out)?
+                } else {
+                    out
+                }
+            }
         };
         at = end;
     }
@@ -3075,11 +3080,14 @@ fn run(
     Ok(())
 }
 
-fn apply_group(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
+/// The file with the edits `ops` made, and whether a column or row changed its size (or a sheet
+/// was added or removed): only then may the objects of the drawings have to be placed again.
+fn apply_group(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, bool)> {
     let mut styles = Styles::default();
     // The workbook as it was read, saved the way the edited one is: what differs between the
     // two is the edit, and nothing else of the file is written again.
-    let before = Book::open_bytes(bytes)?.snapshot(&mut styles, &[]);
+    let mut was = Book::open_bytes(bytes)?;
+    let before = was.snapshot(&mut styles, &[]);
     let mut book = Book::open_bytes(bytes)?;
     let (mut written, mut moved) = (Vec::new(), None);
     let mut rules = None;
@@ -3101,6 +3109,8 @@ fn apply_group(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
         run(&mut book, op, &mut written, &mut moved)?;
     }
     let after = book.snapshot(&mut styles, &written);
+    let resized = was.sheet_count() != book.sheet_count()
+        || (0..book.sheet_count()).any(|si| was.sizes(si) != book.sizes(si));
     let plain = styles.plain();
     let out = write(
         bytes,
@@ -3111,7 +3121,7 @@ fn apply_group(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
         moved.as_ref().map(|(si, e)| (*si, e)),
     )?;
     verify(&out, &after)?;
-    Ok(out)
+    Ok((out, resized))
 }
 
 /// The file with the formulas that use the name `old` (of the sheet `scope`) made to use `new`.

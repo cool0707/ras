@@ -894,6 +894,16 @@ function transpose(a) {
     if (!m) return [];
     return Array.from({ length: m }, (_, c) => Array.from({ length: n }, (_, r) => a[r][c]));
 }
+/** The rows of a 2-D array, copied: what its callback methods (`m.filter(r => ...)`) take. */
+function rows(a) {
+    return a.map((r) => r.slice());
+}
+/** Rows of different lengths made a 2-D array: the short rows are filled with `zero`; no column, no rows. */
+function rect(a, zero) {
+    const n = a.reduce((m, r) => Math.max(m, r.length), 0);
+    if (!n) return [];
+    return a.map((r) => (r.length < n ? r.concat(Array.from({ length: n - r.length }, () => zero)) : r));
+}
 function pop(a, zero) {
     return a.length ? a.pop() : zero;
 }
@@ -2913,7 +2923,7 @@ module.exports = {
     raise, makeError, unsupported, caught, based, redim, erase, byVal,
     date, clone, eqCond, eqValue, i32, i64, idiv, imod, div, fmod, indexOf, pow, sqrt, log, post, round, bankersRound, numStr, toFixed, val,
     cnum, cint, clng, toInt, toLong, cbool, cdate, cstr, str, dyn, cmp, eq, unionEq, errorToNull,
-    consoleTime, consoleTimeLog, trim, trimChars, repeat, replace, split, splitRe, charCode, ix, ixEnd, charEnd, range, step, cols, transpose, pop, find, join, sort, newArray, mapGet, mapSet,
+    consoleTime, consoleTimeLog, trim, trimChars, repeat, replace, split, splitRe, charCode, ix, ixEnd, charEnd, range, step, cols, transpose, rows, rect, pop, find, join, sort, newArray, mapGet, mapSet,
     configure, contentJa, hooks, note, standIn: stand, global, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, newHost, regExp, sharedRegExp, runMacro,
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,

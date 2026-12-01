@@ -573,7 +573,12 @@ pub fn edit(
     output: Option<&Path>,
     backup: Option<(&Path, usize)>,
 ) -> Result<PathBuf, Result<String, String>> {
-    let first = open(file).map_err(Err)?.sheet_name(0).map(str::to_string);
+    // The first sheet is the one of edits that name none: read only when no sheet is given (it
+    // takes as long as the edit's own reading of a large workbook).
+    let first = match args.sheet {
+        Some(_) => None,
+        None => open(file).map_err(Err)?.sheet_name(0).map(str::to_string),
+    };
     edit_file(file, args, first, output, backup).map_err(Ok)
 }
 
