@@ -887,6 +887,13 @@ impl Book {
         let sheets: Vec<String> = serde_json::from_str(sheets).unwrap_or_default();
         view::controls_state(data, &sheets).to_string()
     }
+
+    /// The addon's `Book.shapes(path, sheets)` for the bytes of the file: the drawing objects of
+    /// the sheets `sheets` (a JSON array of their names), as JSON.
+    pub fn shapes(data: &[u8], sheets: &str) -> String {
+        let sheets: Vec<String> = serde_json::from_str(sheets).unwrap_or_default();
+        view::shapes_state(data, &sheets).to_string()
+    }
 }
 
 fn open(bytes: &[u8]) -> Result<book::Book, JsError> {

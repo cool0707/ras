@@ -1244,7 +1244,7 @@ fn bundled_range_methods_search_and_step() {
     assert_eq!(
         out,
         vec![
-            "F1 H1 F2 F1",
+            "F1 H1 G2 F1",
             "C2 B2 A3:A4 A2",
             "A1:A2,C1:D2 E1:F1,H1",
             "A1:C2"

@@ -64,6 +64,11 @@ declare namespace RasTest {
          * @en `actual` is a lambda without arguments. Passes if running it raises an error. An integer narrows it to that error number, a string to errors whose description contains it.
          */
         toThrow(expected?: any): void;
+        /**
+         * 値を、前に記録したもの（`__snapshots__/<テストファイル名>.snap`）と比べる。記録が無ければ記録する。`ras test -u` で記録し直す。`hint` は同じテストの中の記録を見分ける名前。
+         * @en Compares the value with the one recorded before (`__snapshots__/<test file name>.snap`), recording it when there is none. `ras test -u` records it again. `hint` names the record among those of the same test.
+         */
+        toMatchSnapshot(hint?: string): void;
     }
 
     /**
@@ -183,6 +188,11 @@ declare function useWorkbook(path: string): Excel.Workbook;
  * @en An empty folder created for each test and deleted after the test ends.
  */
 declare function tempDir(): string;
+/**
+ * プロジェクトのルート（`ras.toml` のあるフォルダー）の絶対パス。テストのファイルの場所はこれを基準にする（`ras test --excel` では `thisWorkbook.path` がブックのコピーのフォルダーになる）。
+ * @en The absolute path of the project root (the folder of `ras.toml`). Find the files of the tests from it (with `ras test --excel`, `thisWorkbook.path` is the folder of the copy of the workbook).
+ */
+declare function projectDir(): string;
 /**
  * そのテストの中で `debug.print` が出力した行。
  * @en The lines `debug.print` printed during the test.

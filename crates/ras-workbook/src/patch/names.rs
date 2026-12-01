@@ -94,8 +94,45 @@ fn scope_of(doc: &str, el: &scan::El) -> Option<usize> {
     el.attr(doc, "localSheetId").and_then(|i| i.parse().ok())
 }
 
+/// A sheet's `Print_Area` / `Print_Titles` is Excel's own name (`_xlnm.Print_Area`), as Excel
+/// takes it when it is defined by that name.
+fn builtin(change: &NameChange) -> NameChange {
+    let own = |name: &str, scope: &Option<String>| -> Option<String> {
+        let n = name.trim();
+        (scope.is_some()
+            && ["Print_Area", "Print_Titles"]
+                .iter()
+                .any(|b| b.eq_ignore_ascii_case(n)))
+        .then(|| {
+            format!(
+                "_xlnm.{}",
+                if n.eq_ignore_ascii_case("Print_Area") {
+                    "Print_Area"
+                } else {
+                    "Print_Titles"
+                }
+            )
+        })
+    };
+    let mut change = change.clone();
+    match &mut change {
+        NameChange::Delete { name, scope } => {
+            if let Some(n) = own(name, scope) {
+                *name = n;
+            }
+        }
+        NameChange::Define { new, .. } => {
+            if let Some(n) = own(&new.name, &new.scope) {
+                new.name = n;
+            }
+        }
+    }
+    change
+}
+
 /// The file with the names changed as `change` says.
 pub(super) fn change(bytes: &[u8], change: &NameChange) -> Result<Vec<u8>> {
+    let change = &builtin(change);
     let mut pack = Pack::open(bytes)?;
     let doc = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
         "xl/workbook.xml がありません",
@@ -166,6 +203,8 @@ pub(super) fn change(bytes: &[u8], change: &NameChange) -> Result<Vec<u8>> {
                 Some((n, s)) => Some(find(n, index(s)?).ok_or_else(|| {
                     ras_i18n::trf!("名前 `{n}` がありません", "There is no name `{n}`")
                 })?),
+                // A sheet's print area (Excel's own name) is set again, as `PageSetup` does.
+                None if name.starts_with("_xlnm.") => find(name, index(&new.scope)?),
                 None => None,
             };
             let scope = match was {

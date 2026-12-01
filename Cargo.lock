@@ -1426,6 +1426,7 @@ dependencies = [
  "encoding_rs",
  "notify",
  "ras-compiler",
+ "ras-excel",
  "ras-form",
  "ras-i18n",
  "ras-lsp",
@@ -1457,6 +1458,7 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
+ "ras-excel",
  "ras-i18n",
  "windows",
 ]
@@ -1472,6 +1474,14 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+]
+
+[[package]]
+name = "ras-excel"
+version = "0.1.0"
+dependencies = [
+ "ras-i18n",
+ "windows",
 ]
 
 [[package]]

@@ -8,6 +8,7 @@ use clap::{Parser, Subcommand};
 use ras_i18n::{tr, trf};
 
 mod book;
+mod excel;
 mod explain;
 mod forms;
 mod help_en;
@@ -130,6 +131,11 @@ enum Command {
     Sheet {
         #[command(subcommand)]
         action: sheet::SheetCommand,
+    },
+    /// Excel を起動してプロジェクトの関数を実行する・VBA をコンパイルする（ブックのコピーで行う。Windows のみ）
+    Excel {
+        #[command(subcommand)]
+        action: excel::ExcelCommand,
     },
     /// LSP サーバとして起動する（VS Code 拡張から呼ばれる）
     Lsp {
@@ -467,7 +473,17 @@ fn diagnostic_json(prog: &Program, d: &Diagnostic) -> serde_json::Value {
 }
 
 fn encode(text: &str, codepage: u16) -> Vec<u8> {
-    let enc = match codepage {
+    encoding(codepage).encode(text).0.into_owned()
+}
+
+/// The text of a file written by [`encode`].
+#[cfg_attr(not(windows), allow(dead_code))]
+fn decode(bytes: &[u8], codepage: u16) -> String {
+    encoding(codepage).decode(bytes).0.into_owned()
+}
+
+fn encoding(codepage: u16) -> &'static encoding_rs::Encoding {
+    match codepage {
         932 => encoding_rs::SHIFT_JIS,
         936 => encoding_rs::GBK,
         949 => encoding_rs::EUC_KR,
@@ -482,8 +498,7 @@ fn encode(text: &str, codepage: u16) -> Vec<u8> {
         1257 => encoding_rs::WINDOWS_1257,
         1258 => encoding_rs::WINDOWS_1258,
         _ => encoding_rs::WINDOWS_1252,
-    };
-    enc.encode(text).0.into_owned()
+    }
 }
 
 /// Compiles the project; `None` when there were errors.
@@ -664,6 +679,8 @@ struct PackArgs<'a> {
     convert: bool,
     output: Option<&'a Path>,
     overwrite: bool,
+    /// Without the line about what was written (`ras excel` reports itself).
+    quiet: bool,
 }
 
 fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, String> {
@@ -948,7 +965,7 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
             for w in &rep.warnings {
                 eprintln!("warning: {w}");
             }
-            println!(
+            if !p.quiet { println!(
                 "{}",
                 trf!(
                 "{} に書き込みました（作成 {} / 更新 {} / 削除 {} / 変更なし {}）",
@@ -959,7 +976,7 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
                 rep.removed.len(),
                 rep.unchanged.len()
                 )
-            );
+            ); }
             Ok(ExitCode::SUCCESS)
         }
         Err(ras_ovba::OvbaError::Locked) => Err(locked()),
@@ -1489,6 +1506,7 @@ fn cmd_watch(root: &Path, args: &BuildArgs) -> Result<ExitCode, String> {
                         convert: false,
                         output: None,
                         overwrite: false,
+                        quiet: false,
                     },
                 ),
                 Err(e) => Err(e),
@@ -1589,7 +1607,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             if *via_excel {
                 return unimplemented_cmd("ras pack --via-excel", tr!("Excel を使わないオフライン書き込み（--via-excel なし）を使ってください。", "Use the offline write without Excel (without --via-excel)."));
             }
-            cmd_pack(&find_root(project)?, build, &PackArgs { book: book.as_deref(), convert: *convert, output: output.as_deref(), overwrite: *overwrite })
+            cmd_pack(&find_root(project)?, build, &PackArgs { book: book.as_deref(), convert: *convert, output: output.as_deref(), overwrite: *overwrite, quiet: false })
         }
         Command::Unpack { book } => cmd_unpack(&find_root(project)?, book.as_deref()),
         Command::Fmt { files, check } => cmd_fmt(project, files, *check),
@@ -1636,6 +1654,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             None => Err(trf!("`{code}` という診断のコードはありません（`ras explain` でコードの一覧を表示します）", "There is no diagnostic code `{code}` (`ras explain` lists the codes)")),
         },
         Command::Run(args) => cmd_run(&find_root(project)?, args),
+        Command::Excel { action } => excel::cmd(&find_root(project)?, action),
         Command::Test(args) => test::cmd(&find_root(project)?, args),
         Command::Book { action: book::BookCommand::Dump { file, sheet, range, format, formats, max_rows, max_cols, all } } => {
             let file = match file {
@@ -1704,6 +1723,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        Command::Book { action: book::BookCommand::Samples { recipe, check, only } } => book::samples_cmd(recipe, *check, only),
         Command::Book { action: book::BookCommand::Diff { before, after, format, max_cells } } => book::diff_cmd(before, after, *format, *max_cells),
         Command::Sheet { action } => sheet::run(&find_root(project)?, action),
         Command::Lsp { .. } => {

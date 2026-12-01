@@ -183,23 +183,25 @@ export function findByHeaders(
 }
 
 /**
- * 1 つ隣のセル（`down` 行・`right` 列。どちらかは 0）。結合セルはその端から数え、結合セルの左上のセルを返す。
- * @en The adjacent cell (`down` rows, `right` columns; one of them is 0). A merged cell is counted from its edge, and the top-left cell of a merged cell is returned.
+ * 1 つ隣のセル（`down` 行・`right` 列。どちらかは 0）。結合セルはその端から数える。動く向きの行（列）は保つ:
+ * 下へ動くときは同じ列の、結合セルの下の端の次の行のセル（結合セルの左上ではなく、そのセルそのもの）を返す。
+ * @en The adjacent cell (`down` rows, `right` columns; one of them is 0). A merged cell is counted from its edge. The line moved along is kept:
+ * moving down gives the cell of the same column in the row after the merged cell's bottom edge (that cell itself, not the top-left of its merged cell).
  */
 function stepCell(cell: Excel.Range, down: int, right: int, visibleOnly: boolean): Excel.Range {
+    const ws = cell.worksheet;
     let c = cell;
     do {
         const area = c.mergeArea;
         if (down > 0) {
-            c = area.cells(area.rows.count, 1).offset(1, 0);
+            c = ws.cells(area.row + area.rows.count, c.column);
         } else if (down < 0) {
-            c = area.cells(1, 1).offset(-1, 0);
+            c = ws.cells(area.row - 1, c.column);
         } else if (right > 0) {
-            c = area.cells(1, area.columns.count).offset(0, 1);
+            c = ws.cells(c.row, area.column + area.columns.count);
         } else {
-            c = area.cells(1, 1).offset(0, -1);
+            c = ws.cells(c.row, area.column - 1);
         }
-        c = c.mergeArea.cells(1, 1);
     } while (visibleOnly && hiddenCell(c));
     return c;
 }
@@ -214,13 +216,15 @@ function unionOf(acc: Excel.Range, r: Excel.Range): Excel.Range {
 
 /**
  * セルを 1 つずつたどって `rows` 行下・`columns` 列右（負の数で上・左）に動いたセル。結合セルは 1 つのセルとして数え
- * （`A1:B1` が結合なら、A1 から 1 列右は C1）、行き着いた結合セルの左上のセルを返す。
+ * （`A1:B1` が結合なら、A1 から 1 列右は C1）、行き着いた結合セルの左上のセルを返す。結合セルを通り抜けても、
+ * 動いている行・列は変わらない（B 列から下へ、`A2:B2` の結合セルを通って B3 へ。結合セルの左上の A 列には移らない）。
  * `visibleOnly`（既定 `true`）なら、非表示の行・列（フィルターで隠れた行も）を数えずに飛ばす。
  * 範囲が複数のセルなら、各セルを動かしたものを合わせた範囲。シートの外に出ると実行時エラー 1004。
  *
  * 例: `ws.findAll("氏名")[0].stepOffset(0, 1).value` → 見出し「氏名」の右の（結合された）セルの値
  * @en The cell reached by moving cell by cell `rows` rows down and `columns` columns right (negative numbers for up and left). A merged cell counts as one cell
- * (if `A1:B1` is merged, one column right of A1 is C1), and the top-left cell of the merged cell reached is returned.
+ * (if `A1:B1` is merged, one column right of A1 is C1), and the top-left cell of the merged cell reached is returned. Passing through a merged cell
+ * keeps the row or column moved along (down from column B through merged `A2:B2` to B3, not to column A of the merged cell's top-left).
  * With `visibleOnly` (default `true`), hidden rows and columns (including rows hidden by a filter) are skipped without counting.
  * For a range of several cells, the union of each cell moved. A run-time error 1004 when it goes off the sheet.
  *
@@ -236,10 +240,7 @@ export function stepOffset(this: Excel.Range, rows: int = 0, columns: int = 0, v
         for (let i = 0; i < Math.abs(rows); i++) {
             c = stepCell(c, rows > 0 ? 1 : -1, 0, visibleOnly);
         }
-        if (rows == 0 && columns == 0) {
-            c = c.mergeArea.cells(1, 1);
-        }
-        out = unionOf(out, c);
+        out = unionOf(out, c.mergeArea.cells(1, 1));
     }
     return out;
 }
@@ -307,14 +308,14 @@ export function stepResize(
                 break;
             }
         }
-        line = union(line, cell);
+        line = union(line, cell.mergeArea.cells(1, 1));
     }
     let out = line;
     let row = line;
     for (let i = 1; i < rows; i++) {
         let next: Excel.Range = null;
         for (const c of row.cells) {
-            next = unionOf(next, stepCell(c, 1, 0, visibleOnly));
+            next = unionOf(next, stepCell(c, 1, 0, visibleOnly).mergeArea.cells(1, 1));
         }
         if (withinBorders) {
             // The row below goes on while its top border is the first row's bottom border, and

@@ -1982,7 +1982,15 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
                 name,
             } => macros::assign(&bytes, sheet, object, *shape, name)?,
             Op::Freeze { sheet, at } => panes::freeze(&bytes, sheet, *at)?,
-            Op::Sheet { edit } => tabs::edit(&bytes, edit)?,
+            Op::Sheet { edit } => {
+                let out = tabs::edit(&bytes, edit)?;
+                // The formulas that used the sheet are `#REF!` now: their values as Excel has them.
+                if matches!(edit, ras_ovba::SheetEdit::Remove { .. }) {
+                    calculated(&out)?
+                } else {
+                    out
+                }
+            }
             Op::TabColor { sheet, color } => tabs::color(&bytes, sheet, color.as_deref())?,
             Op::SheetVisible { sheet, visible } => tabs::visible(&bytes, sheet, *visible)?,
             Op::MoveSheet { sheet, before } => tabs::move_to(&bytes, sheet, before.as_deref())?,
@@ -3116,6 +3124,19 @@ fn rename_name_uses(bytes: &[u8], old: &str, new: &str, scope: Option<&str>) -> 
         None => None,
     };
     book.rename_name_uses(old, new, si);
+    let after = book.snapshot(&mut styles, &[]);
+    let plain = styles.plain();
+    let out = write(bytes, &before, &after, &styles, plain, None)?;
+    verify(&out, &after)?;
+    Ok(out)
+}
+
+/// The file with every formula calculated again (`CalculateFull`), the values written.
+fn calculated(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut styles = Styles::default();
+    let before = Book::open_bytes(bytes)?.snapshot(&mut styles, &[]);
+    let mut book = Book::open_bytes(bytes)?;
+    book.calculate();
     let after = book.snapshot(&mut styles, &[]);
     let plain = styles.plain();
     let out = write(bytes, &before, &after, &styles, plain, None)?;

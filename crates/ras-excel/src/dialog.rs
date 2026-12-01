@@ -42,6 +42,9 @@ pub enum Mode {
     Notify,
     /// Report the dialog and answer it with its cancelling button (unattended runs).
     Dismiss,
+    /// As `Dismiss`, but a run-time error is answered with Debug: the watcher reads where VBA
+    /// stopped from the VBE and then resets the project (`ras excel`, spec §14.17).
+    Locate,
 }
 
 impl Mode {
@@ -50,6 +53,7 @@ impl Mode {
             "off" | "none" | "false" | "0" => Some(Mode::Off),
             "" | "notify" | "report" => Some(Mode::Notify),
             "dismiss" | "cancel" | "close" => Some(Mode::Dismiss),
+            "locate" => Some(Mode::Locate),
             _ => None,
         }
     }
@@ -249,6 +253,52 @@ impl Dialog {
         }
     }
 
+    /// The number and the description of a run-time error dialog (`実行時エラー '9':` /
+    /// `Run-time error '9':` and the text under it).
+    pub fn runtime_error(&self) -> Option<(i32, String)> {
+        if self.kind() != Kind::RuntimeError {
+            return None;
+        }
+        // The static texts, or the lines of one (UI Automation reads the message as one text).
+        let lines: Vec<&str> = self
+            .texts
+            .iter()
+            .flat_map(|t| t.lines())
+            .filter(|l| !l.trim().is_empty())
+            .collect();
+        let first = lines.first()?;
+        let start = first.find('\'')? + 1;
+        let len = first[start..].find('\'')?;
+        let number = first[start..start + len].trim().parse().ok()?;
+        let description = lines[1..]
+            .iter()
+            .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        Some((number, description))
+    }
+
+    /// The answer given in `mode` (`Leave` for `Off` and `Notify`).
+    pub fn answer(&self, mode: Mode) -> Action {
+        match mode {
+            Mode::Off | Mode::Notify => Action::Leave,
+            Mode::Dismiss => self.dismissal(),
+            Mode::Locate => {
+                if self.kind() == Kind::RuntimeError {
+                    if let Some(i) = self
+                        .buttons
+                        .iter()
+                        .position(|b| b.clickable() && b.access_key() == Some('D'))
+                    {
+                        return Action::Click(i);
+                    }
+                }
+                self.dismissal()
+            }
+        }
+    }
+
     /// `「title」 text [button] [button]` on one line.
     pub fn summary(&self) -> String {
         let one_line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -370,6 +420,7 @@ mod tests {
         assert_eq!(Mode::parse("Dismiss"), Some(Mode::Dismiss));
         assert_eq!(Mode::parse(""), Some(Mode::Notify));
         assert_eq!(Mode::parse("off"), Some(Mode::Off));
+        assert_eq!(Mode::parse("locate"), Some(Mode::Locate));
         assert_eq!(Mode::parse("whatever"), None);
     }
 
@@ -410,6 +461,21 @@ mod tests {
         assert!(ja
             .dismissed_report(&Action::Click(1))
             .contains("「終了」で閉じました"));
+        assert_eq!(
+            ja.runtime_error(),
+            Some((9, "インデックスが有効範囲にありません。".to_string()))
+        );
+        // UI Automation reads the message as one text.
+        let mut one = ja.clone();
+        one.texts = vec!["実行時エラー '9':\n\nインデックスが有効範囲にありません。".into()];
+        assert_eq!(
+            one.runtime_error(),
+            Some((9, "インデックスが有効範囲にありません。".to_string()))
+        );
+        // `ras excel` (Mode::Locate) presses Debug to read where VBA stopped, then resets.
+        assert_eq!(ja.answer(Mode::Locate), Action::Click(2));
+        assert_eq!(ja.answer(Mode::Dismiss), Action::Click(1));
+        assert_eq!(ja.answer(Mode::Notify), Action::Leave);
         // With End disabled nothing else is pressed.
         ja.buttons[1].enabled = false;
         assert_eq!(ja.dismissal(), Action::Leave);

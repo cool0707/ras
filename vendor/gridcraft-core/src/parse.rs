@@ -230,10 +230,12 @@ fn month_from_name(s: &str) -> Option<u32> {
 fn parse_time(t: &str) -> Option<(f64, bool, bool)> {
     let t = t.trim();
     let lower = t.to_ascii_lowercase();
+    // AM/PM only after a space, as Excel reads it (`7 a` is 7:00 AM, `7a` and `7:00am` text).
+    let spaced = |b: &str| b.ends_with(char::is_whitespace).then(|| b.trim().to_string());
     let (body, ampm) = if let Some(b) = lower.strip_suffix("am").or_else(|| lower.strip_suffix('a')) {
-        (b.trim().to_string(), Some(false))
+        (spaced(b)?, Some(false))
     } else if let Some(b) = lower.strip_suffix("pm").or_else(|| lower.strip_suffix('p')) {
-        (b.trim().to_string(), Some(true))
+        (spaced(b)?, Some(true))
     } else {
         (lower.clone(), None)
     };
@@ -592,6 +594,11 @@ mod tests {
         assert_eq!(p("12:00").value, Value::Number(0.5));
         assert_eq!(p("6:00 PM").value, Value::Number(0.75));
         assert_eq!(p("12:00 AM").value, Value::Number(0.0));
+        // Without a space before AM/PM it is text, as in Excel.
+        assert_eq!(p("7 a").value, Value::Number(7.0 / 24.0));
+        for text in ["7a", "7am", "7:00a", "7:30p", "7:00:00a"] {
+            assert_eq!(p(text).value, Value::Text(text.into()), "{text}");
+        }
         assert_eq!(p("10/7/2026 18:00").value, Value::Number(46302.75));
         assert_eq!(p("25:00").value, Value::Number(25.0 / 24.0));
         assert_eq!(p("25:00").format, Some("[h]:mm:ss"));

@@ -55,3 +55,27 @@ As in Excel, it shows frozen panes (frozen rows and columns stay put when you sc
 In VS Code, "RAS: Show workbook in sheet preview" (also in the right-click menu of a workbook in the Explorer) shows the same view in a panel. For a sheet file (`objects/Sheet1.ras`), the button in the editor's title bar or "RAS: Show sheet preview" in the Explorer's right-click menu opens the project's workbook at that sheet (the same as `ras book view --sheet Sheet1`). In debug runs without Excel, each time execution stops at a breakpoint or step, the sheet at that moment is shown in a panel, with the cells that changed since last time highlighted. When a run or debug run ends, the workbook the program changed (`build/debug/workbooks/`) is shown, with the cells changed from the original workbook highlighted (setting `ras.debug.sheetView`).
 
 For editing in the grid (the sheet preview in VS Code and the playground) and `ras book edit`, see [Editing workbooks](book-edit.md).
+
+## Making inputs for tests (ras book samples)
+
+Makes samples by editing a real workbook (with mistakes put in, with sheets missing, and so on) from a recipe (JSON), all at once. Excel is not needed.
+
+```sh
+ras book samples test/fixtures/samples.json           # make them
+ras book samples test/fixtures/samples.json --check   # check that the files are as the recipe makes them
+```
+
+```json
+{
+  "source": "real-report.xlsx",
+  "samples": [
+    { "output": "wrong.xlsx", "edits": [
+      { "sheet": "Ledger", "set": { "S14": "X", "N29": "20200" } },
+      { "sheet": "Ledger", "clear": ["A80:AG80"] },
+      { "op": "sheet", "action": "remove", "sheet": "Basics" }
+    ] }
+  ]
+}
+```
+
+`edits` can also hold the edits of `ras book edit --op`. Formulas are calculated again.

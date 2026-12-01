@@ -2,6 +2,7 @@
 //!
 //! * [`plan`] — what a sync does to a VBA project: the rules, tested without Excel.
 //! * `excel` — the open workbook, reached over COM (Windows only).
+//! * [`disp`] — late-binding COM calls, also used by `ras excel` (Windows only).
 //!
 //! The code is written through the VBE object model (`CodeModule`) from this process; a user
 //! form whose design changed is imported from a generated `.frm` / `.frx` pair. The
@@ -15,7 +16,7 @@ pub mod plan;
 pub mod sheets;
 
 #[cfg(windows)]
-mod disp;
+pub mod disp;
 #[cfg(windows)]
 mod excel;
 

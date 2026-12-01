@@ -55,3 +55,27 @@ Excel と同じく、ウィンドウ枠の固定（固定した行・列はス�
 VS Code では「RAS: ブックをシートプレビューで表示」（エクスプローラーのブックの右クリックにもあります）で同じ表示をパネルに出せます。シートのファイル（`objects/Sheet1.ras`）では、エディターのタイトルバーのボタンやエクスプローラーの右クリックの「RAS: シートプレビューを表示」で、プロジェクトのブックをそのシートで開けます（`ras book view --sheet Sheet1` と同じ）。Excel を使わないデバッグ実行では、ブレークポイントやステップ実行で止まるたびに、そのときのシートをパネルに表示し、前回から変わったセルを強調します。実行・デバッグ実行が終わったときは、プログラムが変えたブック（`build/debug/workbooks/`）を、元のブックから変わったセルを強調して表示します（設定 `ras.debug.sheetView`）。
 
 グリッドでの編集（VS Code のシートプレビュー・プレイグラウンド）と `ras book edit` は [ブックを編集する](book-edit.md) を参照してください。
+
+## テストの入力を作る（ras book samples）
+
+実際のブックを書き換えたサンプル（誤りを入れたもの、シートの足りないものなど）を、レシピ（JSON）からまとめて作ります。Excel は要りません。
+
+```sh
+ras book samples test/fixtures/samples.json           # 作る
+ras book samples test/fixtures/samples.json --check   # ファイルがレシピどおりか確かめる
+```
+
+```json
+{
+  "source": "実際の報告書.xlsx",
+  "samples": [
+    { "output": "誤り.xlsx", "edits": [
+      { "sheet": "台帳", "set": { "S14": "X", "N29": "20200" } },
+      { "sheet": "台帳", "clear": ["A80:AG80"] },
+      { "op": "sheet", "action": "remove", "sheet": "基本" }
+    ] }
+  ]
+}
+```
+
+`edits` には `ras book edit --op` の編集も書けます。数式は計算し直します。

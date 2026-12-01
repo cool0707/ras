@@ -1043,3 +1043,30 @@ fn an_embedded_file_without_a_picture_shows_an_icon_and_its_name() {
     // The name of the file in the package, under a file's icon.
     assert!(svg.contains(">note.txt</text>"), "{svg}");
 }
+
+#[test]
+fn the_shapes_the_stand_in_lists() {
+    // Pictures, shapes and text boxes with their anchor cells; not the controls (their mirrors).
+    let state = super::shapes_state(&book(false), &["Sheet1".to_string()]);
+    let list = state["Sheet1"].as_array().unwrap();
+    let find = |name: &str| list.iter().find(|s| s["name"] == name).cloned();
+    let pic = find("図 2").expect("the picture");
+    assert_eq!(
+        (pic["kind"].as_str(), pic["from"].clone()),
+        (Some("picture"), serde_json::json!([1, 8]))
+    );
+    assert_eq!(
+        find("図 8").expect("the EMF picture")["macro"],
+        "Picture_Click"
+    );
+    assert_eq!(
+        find("テキスト ボックス 5").expect("the text box")["kind"],
+        "textbox"
+    );
+    assert!(
+        list.iter()
+            .all(|s| s["kind"] != "control"
+                && !s["name"].as_str().unwrap_or("").starts_with("CheckBox")),
+        "{list:#?}"
+    );
+}

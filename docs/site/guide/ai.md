@@ -13,7 +13,7 @@ RAS は Excel が無い環境でも `ras` だけで「書く → 動かす → �
 4. **動かす:** `ras run Module.func`。`debug.print` の出力、実行時エラー（番号・説明・`.ras` の位置）、変更されたセルの差分が出る。ダイアログの応答は `--msgbox vbYes --inputbox "..."`。
 5. **確かめる:** `ras test`（`test/*.test.ras`）。実行結果のブックは `ras book diff 元のブック build/debug/workbooks/ブック名` で比べる。人に見せるときは `ras run ... --view` / `ras book view`（グリッド表示の HTML）。
 
-互換レイヤーに無い機能を使っていないかは `ras check --target stand-in` で分かります。
+互換レイヤーに無い機能を使っていないかは `ras check --target stand-in` で分かります。実際の Excel で確かめるときは（Windows のみ）`ras excel run Module.func` / `ras excel compile` を使います。ブックのコピーで実行し、ダイアログを読み取って閉じ、エラーの位置を `.ras` で示します。
 
 ## 資料
 

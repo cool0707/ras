@@ -396,6 +396,8 @@ pub const METHODS: &[&str] = &[
     "setHyperlink",
     "removeHyperlinks",
     "names",
+    "printArea",
+    "setPrintArea",
     "addName",
     "deleteName",
     "calculate",
@@ -695,6 +697,14 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             b.remove_hyperlinks(i, r).map(|n| json!(n))
         }
         "names" => Ok(names_json(b)),
+        "printArea" => {
+            let i = sheet(b, a.u(0))?;
+            Ok(json!(b.print_area(i)))
+        }
+        "setPrintArea" => {
+            let i = sheet(b, a.u(0))?;
+            b.set_print_area(i, &a.s(1)).map(|()| Json::Null)
+        }
         "addName" => {
             let scope = a.i(1);
             let scope = if scope < 0 {
@@ -771,12 +781,12 @@ mod tests {
                 }
                 out
             });
-            // Opening and saving files (and reading the controls of one), and the engine's
-            // functions, are the bindings' own.
+            // Opening and saving files (and reading the controls and shapes of one), and the
+            // engine's functions, are the bindings' own.
             if factory
                 || matches!(
                     camel.as_str(),
-                    "toBytes" | "save" | "isFunction" | "controls"
+                    "toBytes" | "save" | "isFunction" | "controls" | "shapes"
                 )
             {
                 continue;

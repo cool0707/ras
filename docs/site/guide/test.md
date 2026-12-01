@@ -48,10 +48,15 @@ ras test --reporter json          # 結果を JSON Lines で出力（junit で J
 ras test --watch                  # 変更を監視して、影響するテストファイルを実行し直す
 ras test --ci                     # test.only と、置き換えていないダイアログをエラーにする
 ras test --inspect-brk            # デバッガーが接続するまで各テストファイルを最初の行で止める（タイムアウトなし）
+ras test -u                       # スナップショット（toMatchSnapshot）を記録し直す
+ras test --excel                  # 実際の Excel で実行する（Windows。遅い）
 ```
 
 - ブックの状態はテストごとに、そのテストを囲む `beforeAll` を実行し終えた時点に戻ります。失敗したテストのブックは `build/test/workbooks/<テストファイル名>/` に保存します。
 - `describe` / `test` の名前は文字列リテラルで書きます。
+- `expect(value).toMatchSnapshot()` は、値を `__snapshots__/<テストファイル名>.snap` に記録したものと比べます（最初の実行で記録し、`ras test -u` で記録し直します）。記録はリポジトリーにコミットします。
+- `--excel` は、ブックのコピーにプロジェクトを書き込み、起動した Excel で実行します。テストで読むファイルの場所は `thisWorkbook.path` ではなく `projectDir()` を基準にします。
+- テストの入力にするブックは、レシピから `ras book samples` で作れます（[ブックを見る・比べる](book.md)）。
 - 終了コードは、すべて成功なら 0、失敗があれば 1、コンパイル エラーなどで実行できなければ 2 です。`ras check` はテストのファイルも検査します。
 
 ## VS Code で実行する

@@ -25,10 +25,12 @@ pub enum PasteWhat {
     ValuesAndNumberFormats,
     Formats,
     ColumnWidths,
+    /// Input rules (data validations) only (`xlPasteValidation`).
+    Validation,
 }
 
 impl PasteWhat {
-    /// `XlPasteType` (None: what the stand-in does not paste — comments, validation).
+    /// `XlPasteType` (None: what the stand-in does not paste — comments).
     pub fn of(n: i32) -> Option<PasteWhat> {
         Some(match n {
             -4104 | 13 | 14 => PasteWhat::All,
@@ -39,6 +41,7 @@ impl PasteWhat {
             12 => PasteWhat::ValuesAndNumberFormats,
             -4122 => PasteWhat::Formats,
             8 => PasteWhat::ColumnWidths,
+            6 => PasteWhat::Validation,
             _ => return None,
         })
     }
@@ -253,6 +256,10 @@ impl Book {
         if p.what == PasteWhat::ColumnWidths {
             return self.paste_widths(si, from, ti, to);
         }
+        if p.what == PasteWhat::Validation {
+            self.paste_validations(si, from, ti, target, &place);
+            return Ok(());
+        }
         self.flush();
 
         // Everything is read first: the ranges may overlap.
@@ -450,6 +457,81 @@ impl Book {
     }
 
     /// `PasteSpecial Operation:=`: the number pasted is added to (taken from, ...) what the cell has.
+    /// The input rules of `from` (sheet `si`) put on `target` (sheet `ti`), whose rules are
+    /// replaced: each rule of the source is copied with the ranges it has in `from`, moved
+    /// by `place`.
+    fn paste_validations(
+        &mut self,
+        si: usize,
+        from: RangeRef,
+        ti: usize,
+        target: RangeRef,
+        place: &dyn Fn(CellRef) -> CellRef,
+    ) {
+        let mut copied = Vec::new();
+        if let Ok(ws) = self.file.sheet_mut(si)
+            && let Some(dv) = ws.data_validations()
+        {
+            for v in dv.data_validation_list() {
+                let parts: Vec<RangeRef> = ranges_of(&v.sequence_of_references().get_sqref())
+                    .iter()
+                    .filter_map(|r| r.intersection(&from))
+                    .map(|r| {
+                        let (a, b) = (place(r.start), place(r.end));
+                        RangeRef::new(
+                            CellRef::new(a.row.min(b.row), a.col.min(b.col)),
+                            CellRef::new(a.row.max(b.row), a.col.max(b.col)),
+                        )
+                    })
+                    .collect();
+                if !parts.is_empty() {
+                    let mut rule = v.clone();
+                    rule.sequence_of_references_mut()
+                        .remove_range_collection()
+                        .set_sqref(sqref_of(&parts));
+                    copied.push(rule);
+                }
+            }
+        }
+        self.remove_validations(ti, target);
+        if copied.is_empty() {
+            return;
+        }
+        let Ok(ws) = self.file.sheet_mut(ti) else {
+            return;
+        };
+        if ws.data_validations().is_none() {
+            ws.set_data_validations(umya_spreadsheet::DataValidations::default());
+        }
+        if let Some(dv) = ws.data_validations_mut() {
+            dv.data_validation_list_mut().extend(copied);
+        }
+    }
+
+    /// The input rules taken off the cells of `r` (`Range.Clear`, a paste of the rules).
+    pub(crate) fn remove_validations(&mut self, si: usize, r: RangeRef) {
+        let Ok(ws) = self.file.sheet_mut(si) else {
+            return;
+        };
+        let Some(dv) = ws.data_validations_mut() else {
+            return;
+        };
+        let list = dv.data_validation_list_mut();
+        let target = r;
+        for v in list.iter_mut() {
+            let sq = v.sequence_of_references().get_sqref();
+            let old = ranges_of(&sq);
+            if !old.iter().any(|r| r.intersects(&target)) {
+                continue;
+            }
+            let left: Vec<RangeRef> = old.into_iter().flat_map(|r| subtract(r, &target)).collect();
+            v.sequence_of_references_mut()
+                .remove_range_collection()
+                .set_sqref(sqref_of(&left));
+        }
+        list.retain(|v| !v.sequence_of_references().get_sqref().trim().is_empty());
+    }
+
     fn paste_operation(&mut self, ti: usize, t: CellRef, v: &Value, op: PasteOp) {
         let Value::Number(n) = v.scalar() else { return };
         let Some(sh) = self.model.sheet_mut(ti) else {
@@ -786,4 +868,40 @@ fn transpose_refs(
             None => Expr::Error(CellError::Ref),
         }
     })
+}
+
+/// The ranges of a `sqref` (`A1:B2 D5`).
+fn ranges_of(sqref: &str) -> Vec<RangeRef> {
+    sqref
+        .split_whitespace()
+        .filter_map(|r| RangeRef::parse(&r.replace('$', "")))
+        .collect()
+}
+
+fn sqref_of(list: &[RangeRef]) -> String {
+    list.iter().map(RangeRef::a1).collect::<Vec<_>>().join(" ")
+}
+
+/// `a` without the cells of `b`: up to four ranges (above, below, left and right of `b`).
+fn subtract(a: RangeRef, b: &RangeRef) -> Vec<RangeRef> {
+    let Some(x) = a.intersection(b) else {
+        return vec![a];
+    };
+    let r = |r0: u32, c0: u32, r1: u32, c1: u32| {
+        RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1))
+    };
+    let mut out = Vec::new();
+    if x.start.row > a.start.row {
+        out.push(r(a.start.row, a.start.col, x.start.row - 1, a.end.col));
+    }
+    if x.end.row < a.end.row {
+        out.push(r(x.end.row + 1, a.start.col, a.end.row, a.end.col));
+    }
+    if x.start.col > a.start.col {
+        out.push(r(x.start.row, a.start.col, x.end.row, x.start.col - 1));
+    }
+    if x.end.col < a.end.col {
+        out.push(r(x.start.row, x.end.col + 1, x.end.row, a.end.col));
+    }
+    out
 }

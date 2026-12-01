@@ -1148,3 +1148,54 @@ fn japanese_eras() {
         assert_eq!(read(&mut b, "B1", Read::Text), text(shown), "{code}");
     }
 }
+
+#[test]
+fn validations_pasted_with_xl_paste_validation() {
+    // `Range("B2").Copy` + `Range("D3:D4").PasteSpecial xlPasteValidation`: the rule of B2 goes
+    // to D3, and the cells pasted on lose the rule they had.
+    let mut b = Book::new_book();
+    let rule = |sqref: &str, list: &str| {
+        let mut v = umya_spreadsheet::DataValidation::default();
+        v.set_type(umya_spreadsheet::DataValidationValues::List);
+        v.set_formula1(list);
+        v.sequence_of_references_mut().set_sqref(sqref);
+        v
+    };
+    let mut dv = umya_spreadsheet::DataValidations::default();
+    dv.add_data_validation_list(rule("B2", "\"a,b\""));
+    dv.add_data_validation_list(rule("D2:D5", "\"x,y\""));
+    b.file.sheet_mut(0).unwrap().set_data_validations(dv);
+    let validation = Paste {
+        what: PasteWhat::Validation,
+        ..Paste::all()
+    };
+    b.paste(0, rng("B2"), 0, at("D3"), &validation).unwrap();
+    let rules: Vec<(String, Vec<String>)> = b
+        .sheet_summary(0)
+        .unwrap()
+        .validations
+        .into_iter()
+        .map(|r| (r.ranges, r.formulas))
+        .collect();
+    assert_eq!(
+        rules,
+        vec![
+            ("B2".to_string(), vec!["\"a,b\"".to_string()]),
+            ("D2,D4:D5".to_string(), vec!["\"x,y\"".to_string()]),
+            ("D3".to_string(), vec!["\"a,b\"".to_string()]),
+        ]
+    );
+    assert_eq!(PasteWhat::of(6), Some(PasteWhat::Validation));
+    // `Range.Clear` takes the rules away; `ClearContents` does not.
+    b.clear(0, rng("D2:D4"), false).unwrap();
+    assert_eq!(b.sheet_summary(0).unwrap().validations.len(), 3);
+    b.clear(0, rng("D2:D4"), true).unwrap();
+    let left: Vec<String> = b
+        .sheet_summary(0)
+        .unwrap()
+        .validations
+        .into_iter()
+        .map(|r| r.ranges)
+        .collect();
+    assert_eq!(left, vec!["B2".to_string(), "D5".to_string()]);
+}

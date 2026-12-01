@@ -22,6 +22,7 @@ export interface WasmBookClass {
     isFunction(name: string): boolean;
     methods(): string;
     controls(data: Uint8Array, sheets: string): string;
+    shapes(data: Uint8Array, sheets: string): string;
 }
 
 export const ROOT = "/project";
@@ -66,6 +67,8 @@ export function bookAddon(Book: WasmBookClass, fs: MemFs) {
             isFunction: (name: string) => Book.isFunction(String(name)),
             // The controls of the sheets of a workbook file (their state, kept while the program runs).
             controls: (p: string, sheets: string[]) => JSON.parse(Book.controls(new Uint8Array(fs.readFileSync(p) as Buffer), JSON.stringify(sheets))),
+            // The drawing objects of the sheets (pictures, shapes, charts) and the cells they are on.
+            shapes: (p: string, sheets: string[]) => JSON.parse(Book.shapes(new Uint8Array(fs.readFileSync(p) as Buffer), JSON.stringify(sheets))),
         },
     };
 }

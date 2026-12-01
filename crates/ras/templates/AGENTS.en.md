@@ -10,7 +10,7 @@ This project is written in RAS (a language with TypeScript-like syntax that is c
 4. **Run**: `ras run Module.func`. It prints the `debug.print` output, run-time errors (number, description, position in the `.ras`) and a diff of the cells that changed. Answers to dialogs: `--msgbox vbYes --inputbox "..."`.
 5. **Verify**: `ras test` (`test/*.test.ras`). Compare the resulting workbook with `ras book diff <original workbook> build/debug/workbooks/<workbook name>`. To show a person, use `ras run ... --view` / `ras book view` (an HTML grid view).
 
-`ras run` and `ras test` run on the "Excel stand-in", which loads the `workbook` of `ras.toml` instead of Excel. The original workbook is not modified. `ras check --target stand-in` tells you whether you use features the stand-in does not have.
+`ras run` and `ras test` run on the "Excel stand-in", which loads the `workbook` of `ras.toml` instead of Excel. The original workbook is not modified. `ras check --target stand-in` tells you whether you use features the stand-in does not have. To check in the real Excel (Windows only), use `ras excel run Module.func` / `ras excel compile`: they run on a copy of the workbook, read and close the MsgBox, run-time error and compile error dialogs, and show where the errors are in the `.ras` sources, so nothing stops at a VBE dialog.
 
 ## Rules for writing code
 

@@ -100,6 +100,9 @@ pub(crate) struct Checker<'a> {
     /// `a && b` repaired to `a & b` (`Self::repair_bitwise`), by module: its value is a number,
     /// which no other repair of the expression knows yet.
     bitwise: HashSet<(ModuleId, Span)>,
+    /// Class fields whose initializers are checked (`Self::check_class_field`): a field whose
+    /// type is inferred from its initializer is checked when it is first used.
+    fields_checked: HashSet<(ClassId, usize)>,
 }
 
 /// How a name or member can be used.
@@ -132,6 +135,7 @@ pub fn check(prog: &mut Program) {
         in_progress: HashSet::new(),
         cond_type: Type::Error,
         bitwise: HashSet::new(),
+        fields_checked: HashSet::new(),
     };
     for f in 0..ck.prog.fns.len() {
         if matches!(ck.prog.fns[f].kind, FnKind::Main | FnKind::ModInit) {
@@ -1111,42 +1115,57 @@ impl Checker<'_> {
     }
 
     fn check_class_fields(&mut self, c: ClassId) {
-        let class = self.prog.classes[c].clone();
-        if class.kind != ClassKind::Class {
+        if self.prog.classes[c].kind != ClassKind::Class {
             return;
         }
-        self.module = class.module;
-        for (i, field) in class.fields.iter().enumerate() {
-            let Some(init) = &field.init else { continue };
-            self.fx = FnCtx {
+        for i in 0..self.prog.classes[c].fields.len() {
+            self.check_class_field(c, i);
+        }
+    }
+
+    /// Checks the initializer of field `i` of class `c` once, and infers the field's type from
+    /// it when it has no annotation. A method checked early (called from another module's
+    /// top-level code, a test) can use the field before `check_class_fields` reaches the class.
+    fn check_class_field(&mut self, c: ClassId, i: usize) {
+        if !self.fields_checked.insert((c, i)) {
+            return;
+        }
+        let class = self.prog.classes[c].clone();
+        let field = &class.fields[i];
+        let Some(init) = &field.init else { return };
+        let saved_module = self.module;
+        let saved_fx = std::mem::replace(
+            &mut self.fx,
+            FnCtx {
                 class: Some(c),
                 is_static: field.is_static,
                 type_params: class.type_params.clone(),
                 in_field_init: true,
                 ..Default::default()
-            };
-            self.push_scope();
-            let expect = (field.ty != Type::Void).then(|| field.ty.clone());
-            let t = self.value(init, expect.as_ref());
-            match expect {
-                Some(e) => self.coerce(init, &t, &e),
-                None => {
-                    if t == Type::Null {
-                        self.err(
-                            init.span,
-                            "E0132",
-                            ras_i18n::tr!(
-                                "`null` で初期化するフィールドには型注釈が必要です",
-                                "A field initialized with `null` needs a type annotation"
-                            ),
-                        );
-                    }
-                    self.prog.classes[c].fields[i].ty =
-                        if t == Type::Null { Type::Error } else { t };
+            },
+        );
+        self.module = class.module;
+        self.push_scope();
+        let expect = (field.ty != Type::Void).then(|| field.ty.clone());
+        let t = self.value(init, expect.as_ref());
+        match expect {
+            Some(e) => self.coerce(init, &t, &e),
+            None => {
+                if t == Type::Null {
+                    self.err(
+                        init.span,
+                        "E0132",
+                        ras_i18n::tr!(
+                            "`null` で初期化するフィールドには型注釈が必要です",
+                            "A field initialized with `null` needs a type annotation"
+                        ),
+                    );
                 }
+                self.prog.classes[c].fields[i].ty = if t == Type::Null { Type::Error } else { t };
             }
-            self.fx = FnCtx::default();
         }
+        self.fx = saved_fx;
+        self.module = saved_module;
     }
 
     /// VBA class modules cannot expose a `Type` from a standard module: struct-typed
@@ -2866,6 +2885,11 @@ impl Checker<'_> {
                     {
                         want.clone()
                     }
+                    // Into an `any` (a Variant), each branch is stored as it is (the VBA build
+                    // does so): neither is converted to the other's type.
+                    Some(want) if want.is_any() && a != b && !a.is_error() && !b.is_error() => {
+                        want.clone()
+                    }
                     _ => self.unify_branches(e.span, &a, &b),
                 }
             }
@@ -3649,6 +3673,13 @@ impl Checker<'_> {
                             let ty = self.var_type(v, name.span);
                             self.prog.classes[owner].fields[idx].ty = ty.clone();
                             ty
+                        }
+                        // A class field typed by its initializer, not checked yet.
+                        None if field.init.is_some()
+                            && self.prog.classes[owner].kind == ClassKind::Class =>
+                        {
+                            self.check_class_field(owner, idx);
+                            self.prog.classes[owner].fields[idx].ty.subst(&env)
                         }
                         None => Type::Error,
                     }

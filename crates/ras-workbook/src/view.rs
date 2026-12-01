@@ -36,6 +36,21 @@ pub fn controls_state(data: &[u8], sheets: &[String]) -> Json {
     Json::Object(out)
 }
 
+/// The drawing objects (pictures, shapes, charts; not the controls) of the sheets `sheets` of the
+/// workbook file `data`, as the stand-in for Excel lists them in `Shapes`:
+/// `{ sheet: [{ name, kind, fillPicture, hidden, macro, text, from, to }] }`.
+pub fn shapes_state(data: &[u8], sheets: &[String]) -> Json {
+    let parts = Parts::read(data);
+    let mut out = serde_json::Map::new();
+    for sheet in sheets {
+        out.insert(
+            sheet.clone(),
+            Json::Array(drawing::sheet_shapes(&parts, sheet)),
+        );
+    }
+    Json::Object(out)
+}
+
 const CSS: &str = include_str!("view/view.css");
 const JS: &str = include_str!("view/view.js");
 const CHART_JS: &str = include_str!("view/chart.js");
