@@ -541,6 +541,11 @@ module.exports = function createTest(rt) {
     function printed() {
         return running === null ? [] : running.printed.slice();
     }
+    /** What the user does (`enter:Sheet1!A1=10`), raising its events: the `@on` handlers run. */
+    function simulate(...specs) {
+        if (rt.config().testExcel) throw rt.makeError(L("simulate は RAS 上で実行するテストでだけ使えます（--excel では使えません）", "simulate can only be used in tests that run on RAS (not with --excel)"), 445);
+        rt.runEvents(specs.map((s) => rt.eventOf(rt.cstr(s))));
+    }
 
     // ------------------------------------------------------------------------ the runner
 
@@ -754,6 +759,7 @@ module.exports = function createTest(rt) {
         useWorkbook,
         tempDir,
         printed,
+        simulate,
         projectDir: () => projectRoot(),
         mockMsgBox: dialogMock("msgBox"),
         mockInputBox: dialogMock("inputBox"),

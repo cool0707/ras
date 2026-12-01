@@ -1040,6 +1040,67 @@ fn test_matchers_replacements_hooks_and_the_workbook() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `simulate(…)` in a test: what the user does raises its events, and the `@on` handlers run.
+#[test]
+fn test_simulates_what_the_user_does() {
+    if !has_node() {
+        return;
+    }
+    let sheet = r#"@on("Worksheet.Change")
+function changed(target: Excel.Range) {
+    if (target.column == 1) this.cells(target.row, 5).value = "changed";
+    if (target.address == "$H$1") throw new Error("H1 は書き換えられません");
+}
+@on("Worksheet.BeforeDoubleClick")
+function doubleClicked(target: Excel.Range, byref cancel: boolean) {
+    debug.print("double", target.address(false, false));
+    cancel = true;
+}
+"#;
+    let book = r#"@on("Workbook.Open")
+function opened() {
+    debug.print("opened");
+}
+"#;
+    let t = r#"test("入力", () => {
+    simulate("enter:Sheet1!A6=E社");
+    expect(Sheet1.range("E6").value).toBe("changed");
+});
+test("開く・ダブルクリック", () => {
+    simulate("open", "double-click:Sheet1!B2");
+    expect(printed()).toEqual(["opened", "double B2"]);
+});
+test("ハンドラのエラー", () => {
+    simulate("enter:Sheet1!H1=x");
+});
+"#;
+    let dir = project(
+        "test-simulate",
+        &mut sales(),
+        &[
+            ("objects/Sheet1.ras", sheet),
+            ("objects/ThisWorkbook.ras", book),
+            ("test/user.test.ras", t),
+        ],
+    );
+    let (code, out, err) = ras(&dir, &["test", "--reporter", "json"]);
+    assert_eq!(code, 1, "{out}{err}");
+    let events = results(&out);
+    assert_eq!(result(&events, "入力")["status"], "passed", "{out}");
+    assert_eq!(
+        result(&events, "開く・ダブルクリック")["status"],
+        "passed",
+        "{out}"
+    );
+    let failed = result(&events, "ハンドラのエラー");
+    assert_eq!(failed["status"], "failed", "{out}");
+    assert!(
+        failed.to_string().contains("H1 は書き換えられません"),
+        "{failed}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn test_each_takes_tuples_and_the_stand_in_keeps_the_print_area() {
     if !has_node() {
@@ -1899,6 +1960,90 @@ function buttonClicked() {{
     for text in ["E社", "seen", "clicked", "button"] {
         assert!(dump.contains(text), "{text}: {dump}");
     }
+
+    // The same from the command line: `ras run --event` (no function: only the handlers).
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "run",
+            "--event",
+            "open",
+            "--event",
+            "select:Sheet1!A6",
+            "--event",
+            "enter:Sheet1!A6=F社",
+            "--event",
+            "double-click:Sheet1!C3",
+            "--event",
+            "click:Sheet1!CommandButton1",
+            "--event",
+            &format!("click:Sheet1!{button}"),
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    for line in ["SelectionChange A6", "Change A6", "BeforeDoubleClick C3"] {
+        assert!(out.contains(line), "{line}: {out}");
+    }
+    for cell in ["A6", "H6", "E1", "E2"] {
+        assert!(out.contains(cell), "{cell}: {out}");
+    }
+    assert!(
+        out.contains("F社") && out.contains("clicked") && out.contains("button"),
+        "{out}"
+    );
+    let (code, _, err) = ras(&dir, &["run", "--event", "enter:A6=x"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("`シート!A1` の形"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `ras run Module.f --arg …`: a function with parameters, its arguments converted to their
+/// types, what it returned and its `byref` arguments after the call.
+#[test]
+fn run_calls_a_function_with_arguments() {
+    if !has_node() {
+        return;
+    }
+    let src = r#"export function add(a: int, b: double, byref c: string, d?: int): double {
+    c = c + "!";
+    Sheet1.range("E1").value = a + b + d;
+    return a + b;
+}
+@udf
+export function twice(x: double): double { return x * 2; }
+"#;
+    let dir = project("run-args", &mut sales(), &[("src/calc.ras", src)]);
+    let (code, out, err) = ras(&dir, &["run", "--list"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.contains("Calc.add(a: int, b: double, byref c: string, d?: int)"),
+        "{out}"
+    );
+    assert!(out.contains("Calc.twice(x: double)"), "{out}");
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "run", "Calc.add", "--arg", "3", "--arg", "-1.5", "--arg", "hi",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("戻り値: 1.5"), "{out}");
+    assert!(out.contains("byref の引数: c = \"hi!\""), "{out}");
+    assert!(out.contains("E1"), "{out}");
+    let (code, out, _) = ras(&dir, &["run", "twice", "--arg", "4", "--json"]);
+    assert_eq!(code, 0, "{out}");
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["result"], 8.0);
+    let (code, _, err) = ras(&dir, &["run", "twice", "--arg", "abc"]);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("実行時エラー 13") && err.contains("引数 x"),
+        "{err}"
+    );
+    let (code, _, err) = ras(&dir, &["run", "Calc.add", "--arg", "1"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("引数の数が違います"), "{err}");
+    assert!(!err.contains("ras-runtime.js"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

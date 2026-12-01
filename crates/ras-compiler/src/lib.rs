@@ -363,6 +363,11 @@ pub fn build(prog: &Program, opts: &BuildOptions) -> BuildOutput {
             attributes: !opts.no_attributes,
         },
     );
+    // A problem the check of the generated VBA finds (E0904) follows from an error of the
+    // program the lowering reported, when there is one: that one is reported instead.
+    if lowered.diagnostics.iter().any(|d| d.is_error()) {
+        diagnostics.retain(|d| d.code != "E0904");
+    }
     diagnostics.extend(lowered.diagnostics.iter().cloned());
     if diagnostics.iter().any(|d| d.is_error()) {
         files.clear();

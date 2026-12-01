@@ -40,6 +40,8 @@ pub struct JsOutput {
     /// Functions that can be started from the debugger (`Module.proc`), macro entries first,
     /// then the forms (`frmInput.show`).
     pub entries: Vec<String>,
+    /// The functions with parameters `ras run` calls with `--arg` (`Module.f(a: int, b?: string)`).
+    pub callables: Vec<String>,
 }
 
 /// Generates the debug build of an analysed program. Returns no files when the program has errors.
@@ -116,6 +118,11 @@ pub fn build_js(prog: &Program, source_prefix: &str) -> JsOutput {
             }
         } else {
             macros.extend(g.macros.iter().map(|n| format!("{}.{n}", md.vba_name)));
+            out.callables.extend(
+                g.callable_sigs
+                    .iter()
+                    .map(|n| format!("{}.{n}", md.vba_name)),
+            );
             others.extend(
                 g.entries
                     .iter()
@@ -447,6 +454,10 @@ pub(crate) struct Gen<'p> {
     reported: HashSet<&'static str>,
     pub entries: Vec<String>,
     pub macros: Vec<String>,
+    /// The functions with parameters `ras run` can call with arguments (`name: { fn, params }`).
+    callables: Vec<String>,
+    /// Their signatures (`f(a: int, b?: string)`).
+    pub callable_sigs: Vec<String>,
 }
 
 impl<'p> Gen<'p> {
@@ -467,6 +478,8 @@ impl<'p> Gen<'p> {
             reported: HashSet::new(),
             entries: Vec::new(),
             macros: Vec::new(),
+            callables: Vec::new(),
+            callable_sigs: Vec::new(),
         }
     }
 
@@ -753,6 +766,61 @@ impl<'p> Gen<'p> {
                 continue;
             }
             // The bundled library is no part of the project (`z.string()` is no entry point).
+            // A function with parameters (`@udf` ones too): `ras run Module.f --arg …`.
+            if !d.is_debug_entry()
+                && d.required_params() > 0
+                && matches!(d.kind, FnKind::Free)
+                && d.accessor.is_none()
+                && !d.is_extension
+                && !d.is_generic()
+                && d.attrs.on_events.is_empty()
+                && !md.rel_path.starts_with("<stdlib>/")
+            {
+                let params = d
+                    .params
+                    .iter()
+                    .map(|p| {
+                        format!(
+                            "{{ name: {}, type: {}, byref: {}, optional: {}, rest: {} }}",
+                            js_str(&p.name),
+                            js_str(&prog.show(&p.ty)),
+                            p.mode == ras_syntax::ast::PassMode::ByRef,
+                            p.optional || p.default.is_some(),
+                            p.rest
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                self.callable_sigs.push(format!(
+                    "{}({})",
+                    d.name,
+                    d.params
+                        .iter()
+                        .map(|p| format!(
+                            "{}{}{}{}: {}",
+                            if p.mode == ras_syntax::ast::PassMode::ByRef {
+                                "byref "
+                            } else {
+                                ""
+                            },
+                            if p.rest { "..." } else { "" },
+                            p.name,
+                            if p.optional || p.default.is_some() {
+                                "?"
+                            } else {
+                                ""
+                            },
+                            prog.show(&p.ty)
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+                self.callables.push(format!(
+                    "{}: {{ fn: {}, params: [{params}] }}",
+                    js_str(&d.name),
+                    js_ident(&d.name)
+                ));
+            }
             if d.is_debug_entry() && !md.rel_path.starts_with("<stdlib>/") {
                 self.entries.push(d.name.clone());
                 if d.is_macro_entry() {
@@ -800,6 +868,12 @@ impl<'p> Gen<'p> {
         self.w(format!("    inits: [{}],", inits.join(", ")));
         self.w(format!("    entries: {{ {entries} }},"));
         self.w(format!("    macros: [{macros}],"));
+        if !self.callables.is_empty() {
+            self.w(format!(
+                "    callables: {{ {} }},",
+                self.callables.join(", ")
+            ));
+        }
         self.w(format!("    events: [{}],", events.join(", ")));
         if !controls.is_empty() {
             self.w(format!("    controls: [{}],", controls.join(", ")));

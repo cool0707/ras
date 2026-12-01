@@ -3621,7 +3621,8 @@ module.exports = function createExcel(rt, addon, options) {
      */
     function userSheet(name) {
         const wb = projectBook();
-        const sheet = wb.$sheets.find((s) => sameName(s.Name, rt.cstr(name)));
+        // By the name on its tab, else by its code name (`ras run --event`).
+        const sheet = wb.$sheets.find((s) => sameName(s.Name, rt.cstr(name))) || wb.$sheets.find((_, i) => sameName(wb.$codeName(i), rt.cstr(name)));
         if (sheet === undefined) throw new RasError(L(`シート ${name} がありません`, `There is no sheet ${name}`), 9, "RAS");
         return sheet;
     }

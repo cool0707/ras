@@ -3655,6 +3655,7 @@ describe("rebuildReport", () => {
 
 * 置き換えた関数は、呼び出しの記録を持つ（`const m = mockMsgBox(...); expect(m.calls.length).toBe(1); expect(m.calls[0].prompt).toContain("完了");`）。
 * 置き換えていないダイアログは、デバッグ実行と同じ応答（§14.10.8）をし、テストの結果に警告として表示する（`--ci` ではテストを失敗にする）。
+* **利用者の操作:** `simulate(...events: string[])` は利用者の操作を行い、そのイベントを起こす（`@on` のハンドラが動く）。書き方は `ras run --event`（§14.13）と同じ（`simulate("enter:Sheet1!A2=10")`、`simulate("open", "click:Sheet1!btnRun")`）。ハンドラのエラーはテストの失敗になる。`--excel` では使えない（実行時エラー 445）。
 * **出力:** `printed(): string[]` は、そのテストの中で `debug.print` が出力した行を返す。`debug.print` の出力は、テストが失敗したときにだけ結果に表示する。
 
 #### 14.12.7 `ras test`
@@ -3754,6 +3755,8 @@ ras run ask --msgbox vbYes --inputbox "2026/4"
 * **ランタイム:** 環境変数 `RAS_NODE`、PATH の `node`、VS Code の実行ファイル（`ELECTRON_RUN_AS_NODE` で Node として動かす）の順に探す。Excel 互換レイヤーのアドオンは、環境変数 `RAS_BOOK_ADDON`、`ras` と同じフォルダーの `ras_book.node` の順に探す。`ras test` も同じ。
 * **表示するもの:** `debug.print` の行（実行中に表示）、表示したダイアログとその応答、実行時エラー（VBA のエラー番号・説明・`.ras` の位置）、変更されたセルの差分（§14.14 の `diff` と同じ形式。読み込んだファイルと、保存した `build/debug/workbooks/` のブックを比べる）。`--no-diff` で差分を出さない。
 * **ダイアログの応答:** `--msgbox <vbYes など>`・`--inputbox <文字列>`・`--open-file <パス>`・`--save-file <パス>`（`false` でキャンセル）を、表示される順に指定する。指定のない `msgBox` は `vbOK`、`inputBox` は既定値（無ければキャンセル）で、その旨を表示する。応答のないファイルの選択ダイアログはエラー 445。
+* **引数のある関数:** `ras run Module.f --arg 3 --arg 支店A` は、引数のある関数（`@udf` の関数も）を、`--arg` の値を順に引数にして呼ぶ。値は引数の型に変換する（`int` / `long` などは VBA の `CInt` / `CLng` と同じ丸め、`double` は数値、`boolean` は `true` / `false`、`date` は `2026/4/1` の形、`string` はそのまま、`any` は数値として読めれば数値）。変換できなければ実行時エラー 13、数が合わなければ 450 にする。戻り値と、`byref` の引数の実行後の値を表示する（`--json` では `result` と `byref`）。`ras run --list` は、引数を与えて呼べる関数をシグネチャとともに別に示す。
+* **イベント（`@on` のハンドラ）:** `--event` は利用者の操作を互換レイヤーで行い、そのイベントを起こす（シートのパネルの実行モード（§14.14）と同じ）。`open`（`Workbook.Open`）、`activate:シート`、`select:シート!A1`（`SelectionChange`）、`enter:シート!A1=値`（`Change`。`=` の後が空ならクリア）、`double-click:シート!A1` / `right-click:シート!A1`（`BeforeDoubleClick` / `BeforeRightClick`）、`click:シート!名前`（ActiveX コントロールなら `Click` など、図形・フォームコントロールなら `@on("<名前>.Click")` のハンドラ）。シートは見出しの名前かコード名。複数与えると順に行い、関数を指定したときはその後に行う。関数を省いて `--event` だけでもよい。ハンドラのエラーは結果の `eventErrors` に入る。
 * **置き換え:** `--replace-run <マクロ名>=<モジュール名.関数名>` は、`application.run` で呼ぶ手書き VBA（および `types/*.d.ras` に宣言した手書きの関数）の代わりに、プロジェクトの関数を呼ぶ。`--replace-object <ProgID>=<モジュール名.クラス名>` は、`createObject` / `new` で作る COM オブジェクトの代わりに、プロジェクトのクラスのインスタンス（関数を指定したときは、その戻り値）を使う。テストの `mockRun` / `mockCreateObject`（§14.12.6）と同じ仕組みである。指定した関数・クラスが無ければ、呼ばれた時点でエラーにする。
 * **デバッグ実行での指定:** VS Code のデバッグ実行（§14.10）では、同じものを `launch.json` の `answers` に書く: `{ "msgBox": ["vbYes"], "inputBox": ["2026/4"], "openFile": [], "saveFile": [], "run": { "Legacy": "Mocks.legacy" }, "createObject": { "ADODB.Connection": "Mocks.FakeConnection" } }`。応答の指定のないダイアログは、これまでどおりに表示・応答する。実際の Excel に接続している場合も、RAS から呼ぶ `msgBox` / `inputBox` / `application.run` / `createObject` に効く（手書き VBA の出すダイアログには効かない）。
 * **`--view`:** 実行後のブックをグリッドで表示する HTML を `build/view/<ブック名>.html` に作る（§14.14 の `view`。変更されたセルを強調する）。

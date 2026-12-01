@@ -57,6 +57,8 @@ const EN: &[(&str, &str)] = &[
     ("引く名前（Range.find、Excel.Worksheet、msgBox、xlUp、path.join など。大文字小文字は区別しない）", "The name to look up (Range.find, Excel.Worksheet, msgBox, xlUp, path.join…; case-insensitive)"),
     ("Excel 互換レイヤーが再現するオブジェクトのメンバーごとの対応状況の一覧を Markdown（--json で JSON Lines）で出力する", "Write the list of the members of the objects the Excel stand-in models and whether it has each, as Markdown (JSON Lines with --json)"),
     ("JSON で出力する", "Write JSON"),
+    ("関数の引数（引数のある関数・@udf を呼ぶ。複数指定すると順に。引数の型に変換する。byref の引数は実行後の値も表示する）", "An argument of the function (calls a function with parameters or a @udf; repeat for each in order; converted to the parameter's type; byref arguments are shown after the run)"),
+    ("利用者の操作でイベントを起こす（@on のハンドラを動かす。複数指定すると順に。関数の後に行う）: open、activate:シート、select:シート!A1、enter:シート!A1=値、double-click:シート!A1、right-click:シート!A1、click:シート!図形・コントロールの名前", "Raise events by what the user does (runs the @on handlers; repeat for several, in order; after the function): open, activate:Sheet, select:Sheet!A1, enter:Sheet!A1=value, double-click:Sheet!A1, right-click:Sheet!A1, click:Sheet!name of a shape or control"),
     ("型・列挙型・モジュールのメンバーの一覧を表示する", "List the members of a type, enum or module"),
     ("型チェック・リントのみ行う", "Only type-check and lint"),
     ("機械的に直せる警告（Excel / VBA のメンバー名の大文字小文字など）をソースに書き戻す", "Write the fixes of mechanically fixable warnings (the case of Excel / VBA member names and the like) back to the sources"),
