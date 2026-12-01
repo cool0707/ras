@@ -833,6 +833,23 @@ fn test_lists_runs_and_reports() {
             .unwrap(),
         vec![vec![Val::Num(6.0)]]
     );
+    // What it started from (after `beforeAll`), for the editor to compare with.
+    let mut start = Book::open(
+        &dir.join("build/test/workbooks/report.test/.start/rebuildReport _ 失敗するテスト.xlsx"),
+    )
+    .unwrap();
+    assert_eq!(
+        start
+            .get(0, at("D2"), ras_workbook::book::Read::Value)
+            .unwrap(),
+        vec![vec![Val::Empty]]
+    );
+    assert_eq!(
+        start
+            .get(0, at("G1"), ras_workbook::book::Read::Value)
+            .unwrap(),
+        vec![vec![text("prepared")]]
+    );
     assert!(Book::open(&dir.join("Book.xlsx"))
         .unwrap()
         .cells(0, at("D1:G9"))

@@ -1288,6 +1288,16 @@ function comTestHost() {
                 });
             });
         },
+        /** Saves the copies `snapshot` made into `dir`, named as `saveAll` names them: what a test started from. */
+        saveSnapshotBooks(snap, outDir, base) {
+            fs.mkdirSync(outDir, { recursive: true });
+            return snap.books.map((b) => {
+                const name = path.parse(b.name);
+                const file = path.join(outDir, `${b.ours ? base : `${base} - ${name.name}`}${name.ext || ".xlsx"}`);
+                fs.copyFileSync(b.file, file);
+                return file;
+            });
+        },
     };
     return comTests;
 }

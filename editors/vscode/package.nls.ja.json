@@ -34,6 +34,7 @@
   "command.generateTest": "テストを生成",
   "command.userForm.debug": "フォームをデバッグ実行",
   "command.book.show": "ブックをシートプレビューで表示",
+  "command.test.openWorkbook": "失敗したテストのブックをシートプレビューで表示",
   "command.sheet.show": "シートプレビューを表示",
   "command.sheet.add": "シートを追加",
   "command.sheet.copy": "シートを複製",

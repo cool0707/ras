@@ -3711,6 +3711,7 @@ ras test --watch                  # 変更を監視して、影響するテス�
 * 失敗したテストの結果には、保存したブックごとに、テストの初め（そのテストを囲む `beforeAll` を実行し終えた時点）からのセルの差分（§14.14 の `ras book diff` と同じ形式。人向けの表示では先頭の 20 セル）を示す。`--reporter json` では `diffs`（`[{ "workbook", "diff" }]`、`diff` は `ras book diff --format json` と同じ）。テストの中で `useWorkbook` などで開いたブックは、初めの状態がないので示さない。`--excel` では示さない。
 * `[test]` `save-workbooks = "always"` で成功したテストのブックも保存する。`"never"` で保存しない。
 * ファイル名に使えない文字（`> ` の `>` など）は `_` に置き換える（`rebuildReport _ C 列に行番号の 2 倍を書く.xlsx`）。テストで開いたほかのブックは `<テストのフルネーム> - <ブック名>.xlsx`。
+* ブックを保存するときは、そのテストを始めた時点（そのテストを囲む `beforeAll` の後。§14.12.5）のブックも、同じ名前で `.start/` の下（`build/test/workbooks/<テストファイル名>/.start/<テストのフルネーム>.xlsx`）に保存する。エディタはこれと比べて、テストが変えたセルを示す（§14.12.10）。テストの中で開いたブックには無い。
 
 #### 14.12.9 `ras.toml` の `[test]`
 
@@ -3726,6 +3727,7 @@ event-errors = "fail"              # "fail"（既定）/ "ignore"（§14.12.5）
 #### 14.12.10 エディタ
 
 * **テスト エクスプローラー:** VS Code 拡張は `ras test --list --reporter json` の結果を VS Code のテスト エクスプローラー（Testing API）に表示し、実行結果（`--reporter json`）を反映する。失敗したマッチャの位置にメッセージ（期待値と実際の値）を表示する。
+* **失敗したテストのブック:** 結果にブック（§14.12.8。`--reporter json` の `workbook`）のあるテストでは、失敗のメッセージのボタン（`testing/message/content`）と右クリック（`testing/message/context`）、テスト エクスプローラーのテストの右クリック（`testing/item/context`）、コマンド「RAS: 失敗したテストのブックをシートプレビューで表示」（`ras.test.openWorkbook`。引数が無ければ、保存されたブックのあるテストから選ぶ）で、そのブックをシートプレビュー（§14.14 のエディタ）に表示する。`.start/` のテストを始めた時点のブックとの差分（`ras book view --diff`）を強調し、それが無いプロジェクトのブックはプロジェクトのブック（`ras.toml` の `workbook`）と比べる。テストが複数のブックを保存していれば、どれを表示するかを選ぶ。読み取り専用で表示する。
 * **実行・デバッグ:** テストの実行とデバッグは、テスト エクスプローラーと、テストファイルの `test` / `describe` の行の左の余白に VS Code が表示するボタン（右クリックで「テストのデバッグ」）から行う（CodeLens は出さない）。「デバッグ」はデバッグ実行（§14.10）と同じく、ブレークポイント・ステップ実行でそのテストを実行する（`beforeAll` / `beforeEach` を含む）。VS Code 拡張は `ras test --inspect-brk --reporter json` を実行し、`inspector` のイベントごとにデバッガーを接続する。
 * **補完・型:** テストファイルでは、テストの API（§14.12.4〜§14.12.6）を補完・クイック情報に出す。`src/` のモジュールでは出さない。
 * **テストの生成:** `src/` のモジュールの `export` された関数（本体があり、`@on` / `@init` でないもの）の上に「テストを生成」を表示する（VS Code 拡張は CodeLens とコマンド `RAS: テストを生成`（カーソルのある関数）、プレイグラウンドはエディタの関数の上の行）。押すと、その関数のテストの雛形をテストファイル `test/<モジュールのキー>.test.ras`（`src/util/str.ras` なら `test/util/str.test.ras`）に追加し、追加したテストの行を開く。言語サーバーのコマンドは `ras.generateTest`（引数 `{ uri, name }` または `{ uri, position }`。結果は `{ uri, path, created, edits, line }`）、プレイグラウンドの wasm は `generateTest(input, path, name)`。
