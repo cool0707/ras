@@ -296,6 +296,18 @@ pub const ENTRIES: &[Entry] = &[
         "const qty = ws.cells(r, 3).value;\nif (!isNumeric(qty)) {\n    ws.cells(r, 9).value = \"数量が数値ではありません\";\n    continue;\n}\ntotal += cLng(qty);",
     ),
     x(
+        "W0316",
+        "シートの名前の部分一致",
+        "シートの名前を `inStr(ws.name, \"照明\") > 0`・`like(ws.name, \"*照明*\")`・`ws.name.includes(\"照明\")`・`startsWith` / `endsWith`・`^…$` のない正規表現で探すと、名前の一部が同じほかのシート（「照明」に対する「照明制御」）にも一致し、どちらを選ぶかはシートの並びで決まります。シートの追加や並べ替えで、別のシートに書き込むようになります。名前全体と比べてください（`ws.name == \"照明\"`、正規表現なら `/^照明$/`）。ブックのシートが分かるときは、一致するシートを示します。",
+        "for (const s of thisWorkbook.worksheets) {\n    const ws = s as Excel.Worksheet;\n    if (ws.name == \"照明\") { ... }\n}",
+    ),
+    x(
+        "W0317",
+        "`lookAt` のない `Range.find`",
+        "`Range.find` の `lookAt` を省くと、前回の検索（VBA の `Find` や Excel の検索ダイアログ）の設定で探します。既定は部分一致（`xlPart`）なので、「数量」で「数量単位」のセルも見つかり、どちらが先かはセルの並びで決まります。セル全体と比べるなら `lookAt: xlWhole` を付けてください。見出しのセルを探すなら `ws.find(\"…\")`（全体の一致。空白の違いは無視する）も使えます。`*` を含む文字列を探すときは警告しません。",
+        "const c = ws.range(\"A1:Z1\").find(\"数量\", lookAt: xlWhole);\nconst h = Sheet1.find(\"数量\");",
+    ),
+    x(
         "W0314",
         "`dbNull`（VBA の `Null`）との比較",
         "VBA の `=` / `<>` は、片方が `Null` だと結果も `Null` になります。`if` / `while` / `for` / `?:` の条件では `==` も `!=` も偽になり、変数に入れたり `&&` / `||` で使ったり返したりすると、実行時エラー 94（Null の使い方が不正です）になります。片方が `dbNull` そのもの、または関数の中で `dbNull` を入れている変数のときに警告します。値が `Null` かどうかは `isNull(v)` で確かめてください（同じ関数で `isNull()` で確かめている変数には警告しません）。",

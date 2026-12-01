@@ -28,6 +28,7 @@ pub mod js;
 mod lower;
 pub mod model;
 pub mod names;
+mod partial;
 pub mod query;
 pub mod refs;
 pub mod regex;
@@ -245,6 +246,7 @@ pub fn analyze(sources: Vec<SourceInput>, mut config: Config) -> Program {
     let mut prog = collect::collect(inputs, config);
     check::check(&mut prog);
     convert::check(&mut prog);
+    partial::check(&mut prog);
     testing::check(&mut prog);
     prog
 }

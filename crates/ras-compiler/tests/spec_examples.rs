@@ -2426,3 +2426,64 @@ fn converting_a_cell_value_unchecked_is_warned() {
         vec!["W0315"]
     );
 }
+
+/// W0316: a sheet's name found by a partial match; W0317: `Range.find` without `lookAt`.
+#[test]
+fn partial_matches_of_sheet_names_and_headings_are_warned() {
+    let run = |body: &str, sheets: &[&str]| -> Vec<(&'static str, String)> {
+        let src = format!("export function f(ws: Excel.Worksheet) {{\n{body}\n}}\n");
+        let mut cfg = config();
+        cfg.sheet_names = sheets.iter().map(|s| s.to_string()).collect();
+        let (prog, _) = compile_with(&[("Main", &src)], cfg);
+        prog.diagnostics
+            .iter()
+            .filter(|d| matches!(d.code, "W0316" | "W0317"))
+            .map(|d| (d.code, d.message.clone()))
+            .collect()
+    };
+    let codes =
+        |body: &str| -> Vec<&'static str> { run(body, &[]).into_iter().map(|(c, _)| c).collect() };
+    for body in [
+        "if (inStr(ws.name, \"照明\") > 0) debug.print(1);",
+        "if (inStr(1, ws.name, \"照明\") > 0) debug.print(1);",
+        "if (like(ws.name, \"*照明*\")) debug.print(1);",
+        "if (ws.name.includes(\"照明\")) debug.print(1);",
+        "const n = ws.name;\nif (n.startsWith(\"照明\")) debug.print(1);",
+        "if (/照明/.test(ws.name)) debug.print(1);",
+        "const re = /^照明/;\nif (re.test(ws.name)) debug.print(1);",
+    ] {
+        assert_eq!(codes(body), vec!["W0316"], "{body}");
+    }
+    for body in [
+        "if (ws.name == \"照明\") debug.print(1);",
+        "if (like(ws.name, \"照明\")) debug.print(1);",
+        "if (/^照明$/.test(ws.name)) debug.print(1);",
+        "const s = \"照明制御\";\nif (s.includes(\"照明\")) debug.print(1);",
+        "const c = ws.range(\"A1:A9\").find(\"数量\", lookAt: xlWhole);",
+        "const c = ws.find(\"数量\");",
+    ] {
+        assert_eq!(codes(body), Vec::<&str>::new(), "{body}");
+    }
+    assert_eq!(
+        codes("const c = ws.range(\"A1:A9\").find(\"数量\");"),
+        vec!["W0317"]
+    );
+    // The sheets of the workbook the pattern matches.
+    let found = run(
+        "for (const s of thisWorkbook.worksheets) {\nconst w = s as Excel.Worksheet;\nif (inStr(w.name, \"照明\") > 0) debug.print(1);\n}",
+        &["照明", "照明制御", "空調"],
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0]
+            .1
+            .contains("「照明」「照明制御」の 2 個のシートに一致します"),
+        "{}",
+        found[0].1
+    );
+    assert!(
+        found[0].1.contains("`w.name == \"照明\"`"),
+        "{}",
+        found[0].1
+    );
+}

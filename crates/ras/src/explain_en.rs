@@ -266,6 +266,18 @@ pub const EN: &[(&str, &str, &str, Option<&str>)] = &[
         Some("const qty = ws.cells(r, 3).value;\nif (!isNumeric(qty)) {\n    ws.cells(r, 9).value = \"The quantity is not a number\";\n    continue;\n}\ntotal += cLng(qty);"),
     ),
     (
+        "W0316",
+        "A partial match of a sheet's name",
+        "Looking for a sheet's name with `inStr(ws.name, \"Light\") > 0`, `like(ws.name, \"*Light*\")`, `ws.name.includes(\"Light\")`, `startsWith` / `endsWith` or a regular expression without `^…$` also matches another sheet whose name contains the same text (\"Light control\" for \"Light\"), and which one it takes depends on the order of the sheets. After a sheet is added or the sheets are reordered, the macro writes to another sheet. Compare the whole name (`ws.name == \"Light\"`, or `/^Light$/` in a regular expression). When the workbook's sheets are known, the warning names the sheets the pattern matches.",
+        Some("for (const s of thisWorkbook.worksheets) {\n    const ws = s as Excel.Worksheet;\n    if (ws.name == \"Light\") { ... }\n}"),
+    ),
+    (
+        "W0317",
+        "`Range.find` without `lookAt`",
+        "`Range.find` without `lookAt` searches with the setting of the last search (VBA's `Find` or Excel's Find dialog). The default is a partial match (`xlPart`), so \"Qty\" also finds a cell \"Qty unit\", and which comes first depends on the order of the cells. Give `lookAt: xlWhole` to compare whole cells. To find a heading's cell, `ws.find(\"…\")` (a whole match that ignores differences of spaces) also works. A search for text with `*` is not warned about.",
+        Some("const c = ws.range(\"A1:Z1\").find(\"Qty\", lookAt: xlWhole);\nconst h = Sheet1.find(\"Qty\");"),
+    ),
+    (
         "W0314",
         "Comparing with `dbNull` (VBA's `Null`)",
         "VBA's `=` / `<>` gives `Null` when one side is `Null`. As the condition of an `if` / `while` / `for` / `?:`, `==` and `!=` are then both false; stored in a variable, used with `&&` / `||` or returned, it raises run-time error 94 (invalid use of Null). The warning is given when one side is `dbNull` itself, or a variable the function assigns `dbNull` to. Check whether a value is `Null` with `isNull(v)` (a variable the same function checks with `isNull()` is not warned about).",
