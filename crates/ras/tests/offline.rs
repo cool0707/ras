@@ -792,6 +792,11 @@ fn test_lists_runs_and_reports() {
     );
     assert!(out.contains("  ✗ rebuildReport > 失敗するテスト"), "{out}");
     assert!(out.contains("      toBe: 期待値 7、実際の値 6\n      at test/report.test.ras:42:9\n      debug.print:\n        rows 3\n      ブック: build/test/workbooks/report.test/rebuildReport _ 失敗するテスト.xlsx"), "{out}");
+    // What the failed test changed, from the workbook as it was when the test started.
+    assert!(
+        out.contains("      テストの初めからの変更:\n        Sheet1:\n          D2\t（空） → 6\n"),
+        "{out}"
+    );
     assert!(
         out.contains("  - rebuildReport > あとで直す（スキップ）"),
         "{out}"
@@ -869,6 +874,15 @@ fn test_lists_runs_and_reports() {
         failed["workbook"],
         "build/test/workbooks/report.test/rebuildReport _ 失敗するテスト.xlsx"
     );
+    assert_eq!(
+        failed["diffs"][0]["workbook"],
+        "build/test/workbooks/report.test/rebuildReport _ 失敗するテスト.xlsx"
+    );
+    assert!(failed["diffs"][0]["diff"].is_object(), "{out}");
+    // The workbooks as they were are not left behind.
+    assert!(!dir
+        .join("build/test/workbooks/report.test/.before")
+        .exists());
     let summary = events.iter().find(|e| e["type"] == "summary").unwrap();
     assert_eq!(
         (

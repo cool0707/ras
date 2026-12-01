@@ -2713,12 +2713,22 @@ module.exports = function createExcel(rt, addon, options) {
         return wb;
     }
     /** Saves every open workbook into `dir` as `<base>.xlsx` (the others as `<base> - <name>`): what a test left. */
-    function saveAll(dir, base) {
+    /**
+     * Saves every open workbook into `dir` as `<base>.xlsx` (the others as `<base> - <name>.xlsx`).
+     * With `before` (a `snapshot()`), each workbook it has is also written as it was then, into
+     * `dir/.before/` under the same name: `ras test` shows what a failed test changed.
+     */
+    function saveAll(dir, base, before) {
         const written = [];
         fs.mkdirSync(dir, { recursive: true });
         for (const wb of app.$books) {
             const name = wb.$project ? base : `${base} - ${path.parse(wb.$name).name}`;
             written.push(book(() => wb.$book.save(path.join(dir, `${name}.xlsx`))));
+            const then = before && before.books.find((b) => b.wb === wb);
+            if (then) {
+                fs.mkdirSync(path.join(dir, ".before"), { recursive: true });
+                book(() => Book.fromBytes(then.bytes).save(path.join(dir, ".before", `${name}.xlsx`)));
+            }
         }
         return written;
     }

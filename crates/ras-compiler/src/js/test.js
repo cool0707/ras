@@ -595,12 +595,12 @@ module.exports = function createTest(rt) {
             if (status === "failed") failures++;
             emit(Object.assign({ type: "test", name: fullName(t), line: t.line, status, durationMs: 0, printed: [], warnings: [] }, extra || {}));
         };
-        const saveBooks = (t) => {
+        const saveBooks = (t, snapshot) => {
             const s = host();
             if (s === null || options.workbooksDir === null) return null;
             try {
                 const base = fullName(t).join(" > ").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 150);
-                const written = s.saveAll(path.resolve(projectRoot(), options.workbooksDir), base);
+                const written = s.saveAll(path.resolve(projectRoot(), options.workbooksDir), base, snapshot);
                 return written.length ? written.map((f) => path.relative(projectRoot(), f).split(path.sep).join("/")) : null;
             } catch {
                 return null;
@@ -649,7 +649,7 @@ module.exports = function createTest(rt) {
                 const name = fullName(t).join(" > ");
                 for (const k of snaps.entries.keys()) if (k.startsWith(`${name} `) || k.startsWith(`${name}: `)) snaps.used.add(k);
             }
-            if (options.saveWorkbooks === "always" || (options.saveWorkbooks === "failed" && status === "failed")) workbook = saveBooks(t);
+            if (options.saveWorkbooks === "always" || (options.saveWorkbooks === "failed" && status === "failed")) workbook = saveBooks(t, status === "failed" ? snapshot : null);
             running = null;
             closeScope();
             const extra = { durationMs, printed: state.printed, warnings: state.warnings };
