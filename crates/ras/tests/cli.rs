@@ -754,6 +754,18 @@ fn forms_are_created_checked_and_packed() {
     );
     let (ok, out) = ras(&dir, &["check"]);
     assert!(!ok && out.contains("UFV001"), "{out}");
+    // As JSON, the same shape as the compiler's diagnostics.
+    let (ok, out) = ras(&dir, &["check", "--message-format", "json"]);
+    let line = out
+        .lines()
+        .find(|l| l.contains("UFV001"))
+        .unwrap_or_else(|| panic!("{out}"));
+    let v: serde_json::Value = serde_json::from_str(line).unwrap();
+    assert!(!ok);
+    assert_eq!(v["type"], "diagnostic");
+    assert_eq!(v["severity"], "error");
+    assert_eq!(v["file"], "forms/frmInput.form.json");
+    assert!(v["range"]["start"]["line"].as_u64().unwrap() > 1, "{v}");
     let (ok, out) = ras(&dir, &["build"]);
     assert!(!ok && out.contains("UFV001"), "{out}");
 

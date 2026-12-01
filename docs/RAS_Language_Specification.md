@@ -3933,7 +3933,7 @@ ras book samples test/fixtures/samples.json --check    # ファイルがレシ�
    "explain":"ras explain W0304"}
   ```
 
-  `severity` は `error` / `warning` / `info` / `hint`。行・列は 1 始まりで、列は UTF-16 の符号単位（エディタと同じ数え方）。`fixes` は `ras check --fix` が行う編集で、あるときだけ付く。ユーザーフォームの検査（`forms/*.form.json`）の結果は、まだ人向けの表示だけである。
+  `severity` は `error` / `warning` / `info` / `hint`。行・列は 1 始まりで、列は UTF-16 の符号単位（エディタと同じ数え方）。`fixes` は `ras check --fix` が行う編集で、あるときだけ付く。ユーザーフォームの検査（`forms/*.form.json`）の結果も同じ形で出す（`file` はフォームのファイル、`range` は問題のプロパティの位置で、始まりと終わりが同じ。位置が分からなければ `range` は無い）。
 * **`ras explain <コード>`:** そのコードの意味、典型的な原因、直し方（一部は例）を表示する。コードを省略すると一覧を出す。コンパイラの出すすべてのコードに説明がある。人向けの表示では、エラーがあるときに `ras explain` を案内する。
 * **`ras doc <名前>`:** 同梱の型定義とプロジェクトの宣言から、名前（`Range.find`・`Excel.Worksheet`・`msgBox`・`xlUp`・`path.join`。大文字小文字は区別しない）のシグネチャ、ドキュメントコメント、VBA での名前、Excel 互換レイヤーで使えるか（下の `W0510`〜`W0513` と同じ判定）を表示する。言語サーバーのクイック情報と同じ内容である。`--list` は型・列挙型・モジュールのメンバーの一覧（1 行に 1 つ。互換レイヤーで使えないものに印を付ける）、`--json` は JSON（`name`・`kind`・`signature`・`vba`・`doc`・`standIn`）。無い名前には、似た名前を示して失敗する。名前の先頭が型と関数の両方に当たるとき（`range`）、後にメンバーが続けば型（`Range.find` は `Excel.Range` の `find`）、続かなければ同じ大文字小文字で書いたものを選ぶ。
 * **`ras doc --stand-in`:** 互換レイヤーが再現するオブジェクトのメンバーごとの対応状況の一覧を Markdown で出す（`--json` で 1 行 1 件の JSON。`object` が付く）。リファレンスの「Excel 互換レイヤーの対応状況」はこの出力であり、自動テストで一致を確かめる。

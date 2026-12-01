@@ -34,10 +34,38 @@ pub fn compiled_code(files: &[ras_compiler::OutputFile]) -> HashMap<String, Stri
 
 /// Prints the problems of the forms; returns the number of errors.
 pub fn report(built: &Built) -> usize {
+    let json = crate::JSON_MESSAGES.load(std::sync::atomic::Ordering::Relaxed);
     for problem in &built.problems {
-        eprintln!("{problem}\n");
+        if json {
+            println!("{}", problem_json(problem));
+        } else {
+            eprintln!("{problem}\n");
+        }
     }
     built.errors()
+}
+
+/// A problem of a form as `--message-format json` writes it: the same shape as a diagnostic of
+/// the compiler (spec §14.15). The range is the place in the `.form.json` (an empty range at the
+/// property), when it is known.
+pub fn problem_json(p: &workspace::Problem) -> serde_json::Value {
+    use serde_json::json;
+    let severity = match p.severity {
+        ras_form::Severity::Error => "error",
+        ras_form::Severity::Warning => "warning",
+    };
+    let mut out = json!({
+        "type": "diagnostic",
+        "code": p.code,
+        "severity": severity,
+        "message": p.message,
+        "file": p.rel_path,
+    });
+    if let Some((line, column)) = p.position {
+        let at = json!({ "line": line, "column": column });
+        out["range"] = json!({ "start": at, "end": at });
+    }
+    out
 }
 
 /// `ras form new <Name>`.
