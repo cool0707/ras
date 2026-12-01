@@ -59,6 +59,46 @@ ras test --excel                  # 実際の Excel で実行する（Windows。
 - テストの入力にするブックは、レシピから `ras book samples` で作れます（[ブックを見る・比べる](book.md)）。
 - 終了コードは、すべて成功なら 0、失敗があれば 1、コンパイル エラーなどで実行できなければ 2 です。`ras check` はテストのファイルも検査します。
 
+## CI で実行する
+
+`ras test` は Excel 互換レイヤーで動くので、Linux の CI でそのまま実行できます（Node.js が必要です）。結果は `--reporter junit` で JUnit XML にもできます。
+
+```yaml
+# .github/workflows/ras.yml
+name: RAS
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install ras
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download --repo cool0707/ras --pattern 'ras-*-linux-x64.zip' --dir "$RUNNER_TEMP"
+          unzip -q "$RUNNER_TEMP"/ras-*-linux-x64.zip -d "$RUNNER_TEMP/ras"
+          echo "$RUNNER_TEMP/ras" >> "$GITHUB_PATH"
+      - run: ras check --target stand-in
+      - run: ras test --ci --reporter junit > test-results.xml
+```
+
+本物の Excel で確かめるには、Excel をインストールした Windows の機械を [セルフホステッド ランナー](https://docs.github.com/actions/hosting-your-own-runners) にします。Excel の COM はサービスとして動くランナーからは使えないため、ランナーはログオンしたユーザーの対話セッションで（`run.cmd` で）動かし、Excel のオプション［トラスト センター］［マクロの設定］で「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」を有効にしておきます。
+
+```yaml
+  excel:
+    runs-on: [self-hosted, windows, excel]
+    needs: test
+    steps:
+      - uses: actions/checkout@v5
+      - run: ras excel compile          # 生成した VBA を Excel でコンパイルする（コンパイル エラーの位置を .ras で示す）
+      - run: ras test --excel --ci --reporter junit > excel-results.xml
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: workbooks, path: build/test/workbooks }
+```
+
 ## VS Code で実行する
 
 VS Code の拡張機能では、テストが **テスト エクスプローラー** に表示され、すべてのテスト・ファイル・`describe`・1 つのテストを ▷ で実行できます（テストファイルの `describe` / `test` の行の左の余白にも ▷ が表示されます）。中では `ras test --reporter json` を実行し、結果をテストごとに表示します。失敗したテストは `expect` の行にメッセージを表示し、期待値と実際の値の差分を開けます。メッセージの［失敗したテストのブックをシートプレビューで表示］ボタン（テスト エクスプローラーのテストの右クリックにもあります）では、失敗した時点のブックを [シートプレビュー](book.md) で開き、テストを始めた時点（`beforeAll` の後）から変わったセルを強調します。「テストのデバッグ」では、テストファイルや `src/` に置いたブレークポイントで止めて、変数を見たりステップ実行したりできます（`ras test --inspect-brk` に VS Code のデバッガーが接続します）。
