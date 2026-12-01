@@ -92,6 +92,14 @@ enum Source {
         src: VExpr,
         ty: Type,
     },
+    /// The rows of a 2-D array (`m.filter(r => ...)`): each is copied into `row` (a `T[]`) before
+    /// the callbacks see it. `cols` holds the number of columns.
+    Rows {
+        src: VExpr,
+        ty: Type,
+        row: VExpr,
+        cols: VExpr,
+    },
     /// Host collection, the `For Each` control variable and the type of its members.
     Coll {
         coll: VExpr,
@@ -103,7 +111,7 @@ enum Source {
 impl Source {
     fn mentions(&self, name: &str) -> bool {
         match self {
-            Source::Array { src, .. } => mentions(src, name),
+            Source::Array { src, .. } | Source::Rows { src, .. } => mentions(src, name),
             Source::Coll { coll, .. } => mentions(coll, name),
         }
     }
@@ -112,8 +120,18 @@ impl Source {
     fn upper(&self) -> VExpr {
         match self {
             Source::Array { src, .. } => call("UBound", vec![src.clone()]),
+            Source::Rows { src, .. } => call("UBound", vec![src.clone(), long(1)]),
             Source::Coll { coll, .. } => coll.clone().member("Count").plus(-1),
         }
+    }
+}
+
+/// The element the callback methods of an array of type `ty` take: a row (`T[]`) of a 2-D array.
+pub(crate) fn row_elem(ty: &Type) -> Type {
+    match ty.elem() {
+        Some(e) if ty.dims() == 2 => Type::array(e.clone()),
+        Some(e) => e.clone(),
+        None => Type::Any,
     }
 }
 
@@ -152,7 +170,7 @@ impl<'p> Lowerer<'p> {
             stages.push(Stage {
                 is_filter: *i == Intr::ArrFilter,
                 arg,
-                out_ty: self.ty(c).elem().cloned().unwrap_or(Type::Any),
+                out_ty: row_elem(&self.ty(c)),
             });
             cur = object;
         }
@@ -180,11 +198,108 @@ impl<'p> Lowerer<'p> {
                     elem_ty,
                 }
             }
+            _ if ty.dims() == 2 => {
+                let src = self.stable_array(source);
+                let row = VExpr::Name(self.temp(&row_elem(&ty)));
+                let cols = VExpr::Name(self.temp(&Type::Int));
+                self.emit(assign(cols.clone(), call("RAS_Len2", vec![src.clone()])));
+                Source::Rows { src, ty, row, cols }
+            }
             _ => Source::Array {
                 src: self.stable_array(source),
                 ty,
             },
         }
+    }
+
+    /// Copies row `i` of the 2-D array `src` (of `cols` columns) into the 1-D array `row`.
+    fn copy_row(&mut self, src: &VExpr, ty: &Type, i: &str, row: &VExpr, cols: &VExpr) {
+        let inner = ty.elem().cloned().unwrap_or(Type::Any);
+        let j = self.declare_raw("ras_j", "Long", false);
+        let (body, _) = self.capture(|lw| {
+            lw.store(
+                &row.clone().index(vec![name(j.clone())]),
+                &inner,
+                src.clone().index(vec![name(i), name(j.clone())]),
+                &inner,
+            )
+        });
+        let (clear, _) = self.capture(|lw| lw.clear_array(row, &row_elem(ty)));
+        self.emit(if_else(
+            bin(">", cols.clone(), long(0)),
+            vec![
+                VStmt::ReDim {
+                    preserve: false,
+                    target: row.clone(),
+                    dims: vec![(long(0), cols.clone().plus(-1))],
+                },
+                VStmt::For {
+                    var: j,
+                    from: long(0),
+                    to: cols.clone().plus(-1),
+                    step: None,
+                    body,
+                },
+            ],
+            clear,
+        ));
+    }
+
+    /// Builds the 2-D array `dest` (of type `ty`) from `parts`, a Variant array whose elements
+    /// are the rows: as many columns as the longest row, the short ones left at the zero value.
+    pub(crate) fn rows_into(&mut self, parts: &VExpr, dest: &VExpr, ty: &Type) {
+        let inner = ty.elem().cloned().unwrap_or(Type::Any);
+        let n = VExpr::Name(self.temp(&Type::Int));
+        let w = VExpr::Name(self.temp(&Type::Int));
+        let i = self.declare_raw("ras_i", "Long", false);
+        let j = self.declare_raw("ras_j", "Long", false);
+        let part = || parts.clone().index(vec![name(i.clone())]);
+        self.emit(assign(n.clone(), call("RAS_Len", vec![parts.clone()])));
+        self.emit(assign(w.clone(), long(0)));
+        self.emit(VStmt::For {
+            var: i.clone(),
+            from: long(0),
+            to: n.clone().plus(-1),
+            step: None,
+            body: vec![if_then(
+                bin(">", call("RAS_Len", vec![part()]), w.clone()),
+                vec![assign(w.clone(), call("RAS_Len", vec![part()]))],
+            )],
+        });
+        let (cell, _) = self.capture(|lw| {
+            lw.store(
+                &dest.clone().index(vec![name(i.clone()), name(j.clone())]),
+                &inner,
+                part().index(vec![name(j.clone())]),
+                &Type::Any,
+            )
+        });
+        let (clear, _) = self.capture(|lw| lw.clear_array(dest, ty));
+        let fill = vec![
+            VStmt::ReDim {
+                preserve: false,
+                target: dest.clone(),
+                dims: vec![(long(0), n.clone().plus(-1)), (long(0), w.clone().plus(-1))],
+            },
+            VStmt::For {
+                var: i.clone(),
+                from: long(0),
+                to: n.clone().plus(-1),
+                step: None,
+                body: vec![VStmt::For {
+                    var: j.clone(),
+                    from: long(0),
+                    to: call("RAS_Len", vec![part()]).plus(-1),
+                    step: None,
+                    body: cell,
+                }],
+            },
+        ];
+        self.emit(if_else(
+            bin(">", n.clone(), long(0)),
+            vec![if_else(bin(">", w, long(0)), fill, clear.clone())],
+            clear,
+        ));
     }
 
     /// A collection expression that is evaluated several times (`.Count`, `For Each`): a global
@@ -243,7 +358,7 @@ impl<'p> Lowerer<'p> {
 
     /// The loop counter. A `For Each` loop only counts when something reads the index.
     fn fusion_index(&mut self, source: &Source, needed: bool) -> String {
-        if needed || matches!(source, Source::Array { .. }) {
+        if needed || matches!(source, Source::Array { .. } | Source::Rows { .. }) {
             self.declare_raw("ras_i", "Long", false)
         } else {
             String::new()
@@ -270,6 +385,21 @@ impl<'p> Lowerer<'p> {
                     var: idx.to_string(),
                     from: long(0),
                     to: len.plus(-1),
+                    step: None,
+                    body: b,
+                });
+            }
+            Source::Rows { src, ty, row, cols } => {
+                let row_ty = row_elem(ty);
+                let (b, _) = self.capture(|lw| {
+                    lw.copy_row(src, ty, idx, row, cols);
+                    body(lw, row.clone(), row_ty)
+                });
+                self.pc.loop_depth -= 1;
+                self.emit(VStmt::For {
+                    var: idx.to_string(),
+                    from: long(0),
+                    to: call("RAS_Len", vec![src.clone()]).plus(-1),
                     step: None,
                     body: b,
                 });
@@ -554,6 +684,10 @@ impl<'p> Lowerer<'p> {
         let elem_ty = ty.elem().cloned().unwrap_or(Type::Any);
         match intr {
             Intr::ArrMap | Intr::ArrFilter => {
+                // A 2-D result (rows kept by `filter`, arrays given by `map`) is collected a row
+                // at a time into a Variant array, then made a 2-D array (`rows_into`).
+                let rect = ty.dims() == 2;
+                let elem_ty = if rect { Type::Any } else { elem_ty };
                 let (mut stages, source) = self.collect_chain(recv);
                 let Some(arg) = args.first() else {
                     return false;
@@ -561,16 +695,20 @@ impl<'p> Lowerer<'p> {
                 stages.push(Stage {
                     is_filter: intr == Intr::ArrFilter,
                     arg,
-                    out_ty: elem_ty.clone(),
+                    out_ty: row_elem(ty),
                 });
                 let src = self.fusion_source(source);
                 let aliased = src.mentions(&dest_name)
                     || stages.iter().any(|s| self.ast_mentions(s.arg, &dest_name));
-                let out = if aliased {
+                let parts_ty = Type::array(Type::Any);
+                let out = if rect {
+                    VExpr::Name(self.temp(&parts_ty))
+                } else if aliased {
                     VExpr::Name(self.temp(ty))
                 } else {
                     dest.clone()
                 };
+                let out_ty = if rect { parts_ty } else { ty.clone() };
                 let cbs: Vec<Callback> = stages.iter().map(|s| self.prepare_cb(s.arg)).collect();
                 let has_filter = stages.iter().any(|s| s.is_filter);
                 let counter = has_filter.then(|| self.declare_raw("ras_n", "Long", false));
@@ -618,15 +756,20 @@ impl<'p> Lowerer<'p> {
                                 body,
                             });
                         }
-                        Source::Coll { .. } => lw.fused_loop(&src, &idx, |lw, cur, cur_ty| {
-                            lw.run_stages(&stages, &cbs, 0, cur, cur_ty, &idx, &plan, &term)
-                        }),
+                        Source::Rows { .. } | Source::Coll { .. } => {
+                            lw.fused_loop(&src, &idx, |lw, cur, cur_ty| {
+                                lw.run_stages(&stages, &cbs, 0, cur, cur_ty, &idx, &plan, &term)
+                            })
+                        }
                     }
                 });
-                let (clear, _) = self.capture(|lw| lw.clear_array(&out, ty));
+                let (clear, _) = self.capture(|lw| lw.clear_array(&out, &out_ty));
                 let non_empty = match &src {
                     Source::Array { src: a, ty: aty } => {
                         bin(">", self.len_of(a.clone(), aty), long(0))
+                    }
+                    Source::Rows { src: a, .. } => {
+                        bin(">", call("RAS_Len", vec![a.clone()]), long(0))
                     }
                     Source::Coll { coll, .. } => bin(">", coll.clone().member("Count"), long(0)),
                 };
@@ -650,7 +793,9 @@ impl<'p> Lowerer<'p> {
                         });
                     }
                 }
-                if aliased {
+                if rect {
+                    self.rows_into(&out, dest, ty);
+                } else if aliased {
                     self.emit(assign(dest.clone(), out));
                 }
                 self.note(

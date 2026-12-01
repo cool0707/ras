@@ -89,3 +89,37 @@ fn an_array_from_a_map_is_passed_to_an_array_parameter_through_a_temporary() {
     assert!(bas.contains("ras_t3 = RAS_MapGet(m_2, \"a\")"), "{bas}");
     assert!(bas.contains("count(ras_t3) + count(make())"), "{bas}");
 }
+
+#[test]
+fn a_two_dimensional_array_goes_a_row_at_a_time() {
+    // `map` that gives an array a row: the rows are gathered in a Variant, then made a 2-D array
+    // (it was `rows_(i) = Split(...)` into a `String()`, a type mismatch in Excel).
+    let src = "export function run(): string {\n    const rows = [\"a b\", \"c d e\"].map(r => r.split(\" \"));\n    const kept = rows.filter(c => c[0] != \"c\");\n    const found = rows.find(c => c[0] == \"c\");\n    const nums = [[1, 2], [3, 4]];\n    return `${rows[1][2]}${kept[0][1]}${found[2]}${nums[1][0]}${rows.some(c => c[2] == \"e\")}`;\n}\n";
+    let (prog, out) = compile(&[("Main", src)]);
+    assert!(errors(&prog, &out).is_empty(), "{:?}", errors(&prog, &out));
+    let bas = code(&out, "Main");
+    assert!(!bas.contains("rows_(ras_i) = Split"), "{bas}");
+    assert!(bas.contains("ReDim rows_(0 To "), "{bas}");
+    // The callbacks see a copy of each row.
+    assert!(
+        bas.contains("RAS_Len2(rows_)") && bas.contains(") = rows_(ras_i"),
+        "{bas}"
+    );
+    // `find` of a row: the loop is there (it was left out, the result never set).
+    assert!(bas.matches("For ras_i").count() >= 4, "{bas}");
+    // A 2-D literal: one cell at a time.
+    assert!(
+        bas.contains("ReDim nums(0 To 1, 0 To 1)") && bas.contains("nums(1, 0) = 3&"),
+        "{bas}"
+    );
+
+    // `map` cannot give a 2-D array a row.
+    let three =
+        "export function run() {\n    const m = [[1, 2]];\n    const t = [1].map(x => m);\n}\n";
+    let (prog, out) = compile(&[("Main", three)]);
+    assert!(
+        errors(&prog, &out).iter().any(|e| e.starts_with("E0370")),
+        "{:?}",
+        errors(&prog, &out)
+    );
+}
