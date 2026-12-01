@@ -37,12 +37,15 @@ pub struct TestArgs {
     /// 変更を監視して、影響するテストファイルを実行し直す
     #[arg(long)]
     pub watch: bool,
-    /// RAS 上ではなく、Excel に接続して実行する（未実装）
+    /// RAS 上ではなく、起動した Excel で実行する（ブックのコピーにプロジェクトを書き込み、テストごとに開き直す。Windows のみ）
     #[arg(long)]
     pub excel: bool,
     /// test.only と、置き換えていないダイアログをエラーにする
     #[arg(long)]
     pub ci: bool,
+    /// スナップショット（toMatchSnapshot）を記録し直し、使われていないものを削除する
+    #[arg(short = 'u', long = "update-snapshots")]
+    pub update_snapshots: bool,
     /// テストファイルを 1 つずつ実行する（現状は常に 1 つずつ実行する）
     #[arg(long)]
     pub sequence: bool,
@@ -318,12 +321,115 @@ struct Session<'a> {
     args: &'a TestArgs,
     timeout_ms: u64,
     save_workbooks: &'a str,
+    /// `--excel`: the Excel the tests run against.
+    excel: Option<&'a ExcelTests>,
 }
 
 /// What running a test file gave: its results, and what kept it from running at all.
 struct FileRun {
     results: Vec<TestResult>,
     fatal: Option<String>,
+    /// The process was ended (a time-out) or ended before its tests did.
+    ended_early: bool,
+    /// What became of the snapshots of the file (the `snapshots` event).
+    snapshots: Option<Json>,
+}
+
+/// How many times longer a test may take with `--excel`.
+const EXCEL_TIMEOUT_SCALE: u64 = 10;
+
+/// `--excel` (spec §14.12.7): an Excel of our own, and the copy of the workbook it has open.
+/// The project is written into the copy (as `ras pack` does), so the event handlers run as
+/// VBA in Excel; each test starts from that copy again (the test run time reopens it).
+pub struct ExcelTests {
+    com_addon: PathBuf,
+    /// The copy the tests work on (`build/test/excel/<book>`).
+    workbook: PathBuf,
+    /// The copy as written, which each test starts from (`build/test/excel/pristine/<book>`).
+    pristine: PathBuf,
+    #[cfg(windows)]
+    excel: std::cell::RefCell<Option<crate::excel::Excel>>,
+}
+
+impl ExcelTests {
+    /// Writes the project into a copy of the workbook. `None` when it could not be written.
+    fn prepare(root: &Path, prog: &Program) -> Result<Option<ExcelTests>, String> {
+        if !cfg!(windows) {
+            return Err(tr!(
+                "Excel に対するテストの実行（--excel）は Windows でだけ行えます",
+                "Running the tests against Excel (--excel) works on Windows only"
+            )
+            .into());
+        }
+        let com_addon = crate::run::find_com_addon()?;
+        let Some(book) = crate::workbook_path(root, &prog.config, None) else {
+            return Err(tr!(
+                "Excel に対してテストを実行するには、ras.toml の project.workbook にブックを指定してください",
+                "To run the tests against Excel, set the workbook in project.workbook of ras.toml"
+            )
+            .into());
+        };
+        let dir = root.join("build").join("test").join("excel");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let Some(workbook) =
+            crate::excel::pack_copy(root, &crate::BuildArgs::default(), &book, false, &dir)?
+        else {
+            return Ok(None);
+        };
+        let pristine_dir = dir.join("pristine");
+        std::fs::create_dir_all(&pristine_dir).map_err(|e| e.to_string())?;
+        let pristine = pristine_dir.join(workbook.file_name().unwrap_or_default());
+        std::fs::copy(&workbook, &pristine).map_err(|e| format!("{}: {e}", pristine.display()))?;
+        Ok(Some(ExcelTests {
+            com_addon,
+            workbook,
+            pristine,
+            #[cfg(windows)]
+            excel: std::cell::RefCell::new(None),
+        }))
+    }
+
+    /// Starts Excel with the copy open, unless it runs already.
+    fn ensure(&self) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            let mut excel = self.excel.borrow_mut();
+            if excel.as_ref().is_some_and(|e| e.is_running()) {
+                return Ok(());
+            }
+            *excel = None;
+            std::fs::copy(&self.pristine, &self.workbook)
+                .map_err(|e| format!("{}: {e}", self.workbook.display()))?;
+            let started = crate::excel::start_excel(false, false)?;
+            crate::excel::open(&started, &self.workbook).map_err(|e| {
+                trf!(
+                    "{} を開けませんでした: {}",
+                    "Could not open {}: {}",
+                    self.workbook.display(),
+                    e.description
+                )
+            })?;
+            *excel = Some(started);
+        }
+        Ok(())
+    }
+
+    /// Quits Excel (the next file starts another): after a file that was ended, Excel may still
+    /// be busy with what it was asked to do.
+    fn restart(&self) {
+        #[cfg(windows)]
+        {
+            *self.excel.borrow_mut() = None;
+        }
+    }
+
+    fn env(&self) -> Json {
+        json!({
+            "workbook": self.workbook.display().to_string(),
+            "pristine": self.pristine.display().to_string(),
+        })
+    }
 }
 
 fn run_file(
@@ -350,6 +456,8 @@ fn run_file(
         "saveWorkbooks": s.save_workbooks,
         "workbooksDir": format!("build/test/workbooks/{stem}"),
         "timeoutMs": s.timeout_ms,
+        "updateSnapshots": s.args.update_snapshots,
+        "file": file,
     });
     let out = std::fs::File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
     let err = out.try_clone().map_err(|e| e.to_string())?;
@@ -365,8 +473,14 @@ fn run_file(
         .env("RAS_TEST_EVENTS", &events)
         .env("RAS_TEST_OPTIONS", options.to_string());
     cmd.env_remove("RAS_COM_ADDON")
+        .env_remove("RAS_TEST_EXCEL")
         .env_remove("RAS_MOCK_HOST")
         .env_remove("RAS_RUN_REPORT");
+    if let Some(excel) = s.excel {
+        excel.ensure()?;
+        cmd.env("RAS_COM_ADDON", &excel.com_addon)
+            .env("RAS_TEST_EXCEL", excel.env().to_string());
+    }
     cmd.stdin(Stdio::null()).stdout(out).stderr(err);
     let mut child = cmd.spawn().map_err(|e| {
         trf!(
@@ -379,6 +493,8 @@ fn run_file(
     let mut run = FileRun {
         results: Vec::new(),
         fatal: None,
+        ended_early: false,
+        snapshots: None,
     };
     let mut collected: Vec<(Vec<String>, u64)> = Vec::new();
     let mut reported: HashSet<Vec<String>> = HashSet::new();
@@ -427,7 +543,13 @@ fn run_file(
                         strings(&e["name"]),
                         e["line"].as_u64().unwrap_or(0),
                         Instant::now(),
-                        e["timeoutMs"].as_u64().unwrap_or(s.timeout_ms),
+                        // Against Excel every call crosses processes (spec §14.12.7).
+                        e["timeoutMs"].as_u64().unwrap_or(s.timeout_ms)
+                            * if s.excel.is_some() {
+                                EXCEL_TIMEOUT_SCALE
+                            } else {
+                                1
+                            },
                     ))
                 }
                 "test" => {
@@ -461,6 +583,7 @@ fn run_file(
                     };
                     run.fatal = Some(format!("{}{at}", e["message"].as_str().unwrap_or_default()));
                 }
+                "snapshots" => run.snapshots = Some(e.clone()),
                 "done" => *done = true,
                 _ => {}
             }
@@ -516,6 +639,7 @@ fn run_file(
     let _ = std::fs::remove_file(&events);
     let output = std::fs::read_to_string(&log).unwrap_or_default();
     let _ = std::fs::remove_file(&log);
+    run.ended_early = timed_out || !done;
     if !done && run.fatal.is_none() {
         // The process ended before its tests did: a time-out, or it crashed.
         let mut extra: Vec<TestResult> = Vec::new();
@@ -588,6 +712,45 @@ fn run_file(
         }
     }
     Ok(run)
+}
+
+/// What became of the snapshots of a test file (spec §14.12.4).
+fn report_snapshots(reporter: Reporter, e: &Json) {
+    let n = |k: &str| e[k].as_u64().unwrap_or(0);
+    match reporter {
+        Reporter::Json => println!("{e}"),
+        Reporter::Junit => {}
+        Reporter::Pretty => {
+            let mut parts = Vec::new();
+            if n("written") > 0 {
+                parts.push(trf!("記録 {}", "recorded {}", n("written")));
+            }
+            if n("updated") > 0 {
+                parts.push(trf!("記録し直し {}", "recorded again {}", n("updated")));
+            }
+            if n("removed") > 0 {
+                parts.push(trf!("削除 {}", "removed {}", n("removed")));
+            }
+            if n("unused") > 0 {
+                parts.push(trf!(
+                    "使われていない {}（すべてのテストを ras test -u で実行すると削除）",
+                    "unused {} (ras test -u running every test removes them)",
+                    n("unused")
+                ));
+            }
+            if !parts.is_empty() {
+                println!(
+                    "  {}",
+                    trf!(
+                        "スナップショット: {}（{}）",
+                        "Snapshots: {} ({})",
+                        parts.join(tr!("、", ", ")),
+                        e["file"].as_str().unwrap_or_default()
+                    )
+                );
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------- the command
@@ -701,6 +864,27 @@ fn run_once(
         return Err(crate::errors_found(errors));
     }
     write_js(&root.join("build").join("test"), &out.files)?;
+    let excel_tests = if args.excel || prog.config.test.excel == "com" {
+        match ExcelTests::prepare(root, prog)? {
+            Some(e) => {
+                if matches!(args.reporter, Reporter::Pretty) {
+                    println!(
+                        "{}",
+                        trf!(
+                            "Excel で実行します（ブックのコピー: {}）",
+                            "Running in Excel (copy of the workbook: {})",
+                            e.workbook.display()
+                        )
+                    );
+                }
+                Some(e)
+            }
+            None => return Ok(2),
+        }
+    } else {
+        None
+    };
+    let excel = excel_tests.as_ref();
     let session = Session {
         root,
         node,
@@ -708,6 +892,7 @@ fn run_once(
         args,
         timeout_ms: prog.config.test.timeout_ms,
         save_workbooks: &prog.config.test.save_workbooks,
+        excel,
     };
     let started = Instant::now();
     let mut results: Vec<TestResult> = Vec::new();
@@ -752,6 +937,14 @@ fn run_once(
             &mut on_result,
             &mut on_inspector,
         )?;
+        if run.ended_early {
+            if let Some(excel) = excel {
+                excel.restart();
+            }
+        }
+        if let Some(snap) = &run.snapshots {
+            report_snapshots(args.reporter, snap);
+        }
         if let Some(message) = run.fatal {
             fatal = true;
             match args.reporter {
@@ -875,9 +1068,6 @@ pub fn cmd(root: &Path, args: &TestArgs) -> Result<ExitCode, String> {
     if args.list {
         list(&files, args.reporter);
         return Ok(ExitCode::SUCCESS);
-    }
-    if args.excel || prog.config.test.excel == "com" {
-        return Err(tr!("Excel に接続してテストを実行すること（--excel、[test] excel = \"com\"）にはまだ対応していません。RAS 上で実行するには、--excel を外してください", "Running the tests connected to Excel (--excel, [test] excel = \"com\") is not supported yet. To run them on RAS, remove --excel").into());
     }
     if files.is_empty() {
         println!("{}", tr!("テストファイルがありません（test/**/*.test.ras に置きます。場所は ras.toml の [test] include で変えられます）", "No test files (they go in test/**/*.test.ras; [test] include in ras.toml changes where)"));

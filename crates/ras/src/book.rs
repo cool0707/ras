@@ -129,6 +129,17 @@ pub enum BookCommand {
         #[arg(long)]
         all: bool,
     },
+    /// レシピ（JSON）に従って、元のブックを書き換えたサンプルのブックをまとめて作る（テストの入力を作るため。Excel は不要）
+    Samples {
+        /// レシピのファイル（`source` と `samples`。パスはレシピのフォルダー基準）
+        recipe: PathBuf,
+        /// 作り直さずに、サンプルのファイルがレシピどおりかを確かめる（違えば終了コード 1）
+        #[arg(long)]
+        check: bool,
+        /// 作るサンプル（出力のファイル名。複数指定できる。省略時はすべて）
+        #[arg(long, value_name = "FILE")]
+        only: Vec<String>,
+    },
     /// 2 つのブックのセル（値・数式・表示形式）と構造（シート、行・列の挿入と削除の推定）の差分を出力する
     Diff {
         before: PathBuf,
@@ -561,6 +572,149 @@ fn edit_file(
             other => format!("{}: {other}", file.display()),
         })?;
     Ok(file.to_path_buf())
+}
+
+/// The edits of one sample of a recipe. Besides the edits of `ras book edit --op`, an item may be
+/// `{"sheet": S, "set": {"A1": "text", ...}}` (cells to enter) or `{"sheet": S, "clear": [ranges]}`.
+fn sample_ops(items: &serde_json::Value, first: Option<&str>) -> Result<Vec<patch::Op>, String> {
+    use serde_json::{json, Value as Json};
+    let list: Vec<&Json> = match items {
+        Json::Array(a) => a.iter().collect(),
+        other => vec![other],
+    };
+    let mut ops: Vec<Json> = Vec::new();
+    for item in list {
+        if item.get("op").is_some() {
+            ops.push(item.clone());
+            continue;
+        }
+        let sheet = item.get("sheet").cloned().unwrap_or(Json::Null);
+        let mut known = false;
+        if let Some(cells) = item.get("set").and_then(Json::as_object) {
+            known = true;
+            for (range, text) in cells {
+                let text = match text {
+                    Json::String(t) => t.clone(),
+                    Json::Null => String::new(),
+                    other => other.to_string(),
+                };
+                ops.push(json!({ "op": "set", "sheet": sheet, "range": range, "text": text }));
+            }
+        }
+        if let Some(ranges) = item.get("clear").and_then(Json::as_array) {
+            known = true;
+            for range in ranges {
+                ops.push(json!({ "op": "clear", "sheet": sheet, "range": range }));
+            }
+        }
+        if !known {
+            return Err(trf!(
+                "レシピの編集 {item} には `op`、`set`、`clear` のどれかが要ります",
+                "The edit {item} of the recipe needs `op`, `set` or `clear`"
+            ));
+        }
+    }
+    // A `sheet` of null: the one `parse_ops` falls back on.
+    for op in &mut ops {
+        if op.get("sheet").is_some_and(Json::is_null) {
+            op.as_object_mut().map(|o| o.remove("sheet"));
+        }
+    }
+    patch::parse_ops(&Json::Array(ops), first).map_err(|e| e.to_string())
+}
+
+/// `ras book samples`: the workbooks a recipe makes from its source (spec §14.14).
+pub fn samples_cmd(recipe: &Path, check: bool, only: &[String]) -> Result<ExitCode, String> {
+    use serde_json::Value as Json;
+    let text = std::fs::read_to_string(recipe).map_err(|e| format!("{}: {e}", recipe.display()))?;
+    let json: Json =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", recipe.display()))?;
+    let dir = recipe.parent().unwrap_or(Path::new("."));
+    let source = json["source"].as_str().ok_or_else(|| {
+        trf!(
+            "{}: `source`（元のブック）がありません",
+            "{}: `source` (the workbook to start from) is missing",
+            recipe.display()
+        )
+    })?;
+    let source = dir.join(source);
+    let bytes = std::fs::read(&source).map_err(|e| format!("{}: {e}", source.display()))?;
+    let first = open(&source)?.sheet_name(0).map(str::to_string);
+    let samples = json["samples"].as_array().ok_or_else(|| {
+        trf!(
+            "{}: `samples`（作るブックの配列）がありません",
+            "{}: `samples` (the array of workbooks to make) is missing",
+            recipe.display()
+        )
+    })?;
+    let mut stale = 0;
+    let mut made = 0;
+    for sample in samples {
+        let name = sample["output"].as_str().ok_or_else(|| {
+            trf!(
+                "{}: サンプルに `output`（作るファイル）がありません",
+                "{}: a sample has no `output` (the file to make)",
+                recipe.display()
+            )
+        })?;
+        if !only.is_empty() && !only.iter().any(|o| o == name) {
+            continue;
+        }
+        let output = dir.join(name);
+        let ops =
+            sample_ops(&sample["edits"], first.as_deref()).map_err(|e| format!("{name}: {e}"))?;
+        let new = patch::apply(&bytes, &ops).map_err(|e| format!("{name}: {e}"))?;
+        if check {
+            let fresh = std::env::temp_dir().join(format!(
+                "ras-sample-{}-{}",
+                std::process::id(),
+                output.file_name().unwrap_or_default().to_string_lossy()
+            ));
+            std::fs::write(&fresh, &new).map_err(|e| format!("{}: {e}", fresh.display()))?;
+            let same = output.is_file() && compare(&output, &fresh).map(|d| d.is_empty())?;
+            let _ = std::fs::remove_file(&fresh);
+            if same {
+                println!(
+                    "{}",
+                    trf!("{}: レシピどおり", "{}: as the recipe makes it", name)
+                );
+            } else {
+                stale += 1;
+                println!(
+                    "{}",
+                    trf!(
+                        "{}: レシピと違います（ras book samples で作り直してください）",
+                        "{}: differs from the recipe (make it again with ras book samples)",
+                        name
+                    )
+                );
+            }
+            continue;
+        }
+        std::fs::write(&output, new).map_err(|e| format!("{}: {e}", output.display()))?;
+        made += 1;
+        println!(
+            "{}",
+            trf!(
+                "{} を作りました（編集 {} 件）",
+                "Made {} ({} edits)",
+                output.display(),
+                ops.len()
+            )
+        );
+    }
+    if !check && made == 0 {
+        return Err(tr!(
+            "作るサンプルがありません（--only の名前を確かめてください）",
+            "No sample to make (check the names given to --only)"
+        )
+        .into());
+    }
+    Ok(if stale > 0 {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 /// Opens a file with the program the system has for it (a page: the browser).

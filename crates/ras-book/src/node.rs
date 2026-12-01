@@ -111,6 +111,15 @@ impl JsBook {
         Ok(ras_workbook::view::controls_state(&data, &sheets))
     }
 
+    /// The drawing objects of the sheets `sheets` of the workbook file `path` (pictures, shapes,
+    /// charts with the cells they are on), for the stand-in's `Shapes`.
+    #[napi]
+    pub fn shapes(path: String, sheets: Vec<String>) -> Result<Json> {
+        init_lang();
+        let data = std::fs::read(&path).map_err(|e| err(format!("{path}: {e}")))?;
+        Ok(ras_workbook::view::shapes_state(&data, &sheets))
+    }
+
     /// The bytes of the file `save` would write.
     #[allow(clippy::wrong_self_convention)]
     #[napi]
@@ -761,6 +770,19 @@ impl JsBook {
         self.inner
             .remove_hyperlinks(i, range(r1, c1, r2, c2)?)
             .map_err(err)
+    }
+
+    /// `PageSetup.PrintArea` of sheet `i` (`$A$1:$F$20`), "" when none is set.
+    #[napi]
+    pub fn print_area(&self, i: u32) -> Result<String> {
+        let i = sheet(&self.inner, i)?;
+        Ok(self.inner.print_area(i))
+    }
+
+    #[napi]
+    pub fn set_print_area(&mut self, i: u32, address: String) -> Result<()> {
+        let i = sheet(&self.inner, i)?;
+        self.inner.set_print_area(i, &address).map_err(err)
     }
 
     /// `[{ name, sheet, refersTo }]`: `sheet` is the index of the sheet a name belongs to, or -1.

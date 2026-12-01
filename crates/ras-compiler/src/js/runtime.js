@@ -1079,6 +1079,16 @@ function connect() {
         return;
     }
     const path = require("path");
+    // `ras test --excel`: the copy of the workbook that `ras test` opened in an Excel of its own.
+    if (config.testExcel) {
+        comTry(() => {
+            book = com.findWorkbook(config.testExcel.workbook);
+            if (!book) throw new RasError(L(`テスト用のブックのコピー ${config.testExcel.workbook} が Excel で開かれていません`, `The copy of the workbook for the tests, ${config.testExcel.workbook}, is not open in Excel`), 1004, "RAS");
+            app = book.get("Application", []);
+            watchDialogs();
+        });
+        return;
+    }
     const file = config.manifest.workbook ? path.resolve(config.root, config.manifest.workbook) : null;
     comTry(() => {
         if (file) book = com.findWorkbook(file);
@@ -1173,6 +1183,113 @@ function openBook(file) {
     const norm = (p) => p.replace(/\//g, "\\").toLowerCase();
     if (norm(full) === norm(file) || /^https?:\/\//i.test(full)) return open;
     throw new RasError(L(`Excel で同じ名前の別のブック（${full}）が開かれているため、${file} を開けません。どちらかを閉じてから実行してください`, `Cannot open ${file}: another workbook with the same name (${full}) is open in Excel. Close one of them and run again`), 1004, "RAS");
+}
+
+// ---------------------------------------------------------------------------- `ras test --excel`
+
+/**
+ * What the tests of `ras test --excel` (spec §14.12.7) start from and leave, in the Excel that
+ * `ras test` started with the copy of the workbook open (`config.testExcel`: `workbook`, the
+ * copy, and `pristine`, the copy as written). The same interface as the stand-in's.
+ */
+let comTests = null;
+function comTestHost() {
+    if (comTests !== null) return comTests;
+    const fs = require("fs");
+    const path = require("path");
+    const cfg = config.testExcel;
+    const dir = path.dirname(cfg.workbook);
+    const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+    let seq = 0;
+    const openBooks = () => {
+        connect();
+        const books = app.get("Workbooks", []);
+        const out = [];
+        for (let i = 1, n = books.get("Count", []); i <= n; i++) out.push(books.call("Item", [i]));
+        return out;
+    };
+    const openFile = (file) => app.get("Workbooks", []).call("Open", [file]);
+    const closeAll = () => {
+        for (const wb of openBooks()) wb.call("Close", [false]);
+        book = null;
+        sheets.clear();
+    };
+    /** A copy of `file` in `build/test/excel/<sub>/` (the file itself is not opened). */
+    const copyIn = (sub, file, name) => {
+        const target = path.join(dir, sub, name || path.basename(file));
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.copyFileSync(file, target);
+        return target;
+    };
+    comTests = {
+        /** Copies of the open workbooks as they are now. */
+        snapshot() {
+            return comTry(() => {
+                seq++;
+                const snapDir = path.join(dir, "snapshots", String(seq));
+                fs.mkdirSync(snapDir, { recursive: true });
+                const books = openBooks().map((wb, i) => {
+                    const name = String(wb.get("Name", []));
+                    const file = path.join(snapDir, `${i + 1}-${name}`);
+                    wb.call("SaveCopyAs", [file]);
+                    return { name, file, ours: same(wb.get("FullName", []), cfg.workbook) };
+                });
+                return { books };
+            });
+        },
+        /** Closes every workbook and opens what `snapshot` copied again (the project's in its place). */
+        restore(snap) {
+            comTry(() => {
+                closeAll();
+                for (const b of snap.books) {
+                    const target = b.ours ? cfg.workbook : copyIn("books", b.file, b.name);
+                    if (b.ours) fs.copyFileSync(b.file, cfg.workbook);
+                    const wb = openFile(target);
+                    if (b.ours) book = wb;
+                }
+                if (book === null) {
+                    fs.copyFileSync(cfg.pristine, cfg.workbook);
+                    book = openFile(cfg.workbook);
+                }
+            });
+        },
+        /**
+         * Puts a copy of `file` in place of the project's workbook: its sheets get the code names
+         * of the project's sheets, in order (as on the stand-in).
+         */
+        useWorkbook(file) {
+            if (!fs.existsSync(file)) throw new RasError(L(`'${file}' が見つかりません。`, `'${file}' could not be found.`), 1004, "Microsoft Excel");
+            return comTry(() => {
+                connect();
+                const codes = [];
+                const old = book.get("Sheets", []);
+                for (let i = 1, n = old.get("Count", []); i <= n; i++) codes.push(String(old.call("Item", [i]).get("CodeName", [])));
+                book.call("Close", [false]);
+                sheets.clear();
+                book = openFile(copyIn("use", file));
+                const now = book.get("Sheets", []);
+                const n = now.get("Count", []);
+                codes.forEach((code, i) => {
+                    if (code !== "" && i < n) sheets.set(code, now.call("Item", [i + 1]));
+                });
+                return book;
+            });
+        },
+        /** Saves a copy of every open workbook into `dir` as `<base>` (the others as `<base> - <name>`). */
+        saveAll(outDir, base) {
+            return comTry(() => {
+                fs.mkdirSync(outDir, { recursive: true });
+                return openBooks().map((wb) => {
+                    const name = path.parse(String(wb.get("Name", [])));
+                    const ours = same(wb.get("FullName", []), cfg.workbook) || book === wb;
+                    const file = path.join(outDir, `${ours ? base : `${base} - ${name.name}`}${name.ext || ".xlsx"}`);
+                    wb.call("SaveCopyAs", [file]);
+                    return file;
+                });
+            });
+        },
+    };
+    return comTests;
 }
 
 function application() {
@@ -2621,7 +2738,7 @@ Object.defineProperty(module.exports, "test", {
             testApi = require("./ras-test.js")(
                 Object.assign(Object.create(module.exports), {
                     config: () => config,
-                    host: () => stand(),
+                    host: () => (config.testExcel && com !== null ? comTestHost() : stand()),
                     modules: () => modules,
                 }),
             );

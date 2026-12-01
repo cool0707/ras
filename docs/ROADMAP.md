@@ -13,7 +13,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 
 | # | 優先度 | 機能 | 主な利用者 | 状態 |
 |---|---|---|---|---|
-| 1 | P0 | テスト（`ras test`） | AI・人間 | 実装済み（§14.12。エディタの連携と `--excel` は未実装） |
+| 1 | P0 | テスト（`ras test`） | AI・人間 | 実装済み（§14.12。実際の Excel での実行 `--excel`、スナップショット `toMatchSnapshot` も。速さは 16） |
 | 2 | P0 | CLI からの実行（`ras run`） | AI | 実装済み（§14.13） |
 | 3 | P0 | ブックの中身をテキストで見る・比べる（`ras book dump` / `diff`） | AI・人間 | 実装済み（§14.14） |
 | 4 | P1 | 機械可読の診断（`--message-format json`）とエラーの説明（`ras explain`） | AI | 実装済み（§14.15） |
@@ -26,8 +26,13 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 11 | P2 | 互換レイヤーと Excel の互換性の突き合わせと一覧の公開 | 人間・AI | 一部（突き合わせは `tools/standin-check`。一覧の公開は未着手） |
 | 12 | P2 | API・型定義を CLI で引く（`ras doc`） | AI | 未着手 |
 | 13 | P2 | ロケール・数値精度の違いの警告 | 人間 | 未着手 |
-| 14 | P3 | 入力用ブックの生成（`ras book new --from`） | AI・人間 | 未着手 |
+| 14 | P3 | 入力用ブックの生成（`ras book new --from`） | AI・人間 | 一部（元のブックを書き換えたサンプルはレシピから `ras book samples` で作れる。CSV からの生成は未着手） |
 | 15 | P3 | 残っている仕様の実装 | 人間 | 一部（[実装状況](site/guide/status.md)） |
+| 16 | P2 | テストを VBA にして Excel の中で実行する（`ras test --excel` の高速化） | 人間・AI | 未着手 |
+| 17 | P1 | 落ちやすい変換の警告（セルの値への `cInt` / `cLng` など） | 人間・AI | 未着手 |
+| 18 | P2 | シートの名前・見出しの部分一致の警告 | 人間・AI | 未着手 |
+| 19 | P2 | 互換レイヤーの図形の位置・コメントの再現 | 人間・AI | 一部（図形・画像の一覧は `Shapes` で読める） |
+| 20 | P3 | gridcraft-core の修正を xljs に戻す | 開発者 | 未着手 |
 
 ## P0
 
@@ -193,6 +198,9 @@ Mac・Linux で作ったものを本物の Excel で確かめる手段。現状�
 
 テスト・デバッグ用のブックを Excel なしで作る。
 
+* 実装済み: 元のブックのセル・名前・シートを書き換えたサンプルを、レシピ（JSON）からまとめて作る `ras book samples`（§14.14）。様式2Eチェッカーのサンプル 3 つは、Excel で作ったものと差分なしで作れる（`--check` で、ファイルがレシピどおりかを確かめられる）。
+* 残り: CSV / JSON から新しくブックを作る（下）。
+
 ```sh
 ras book new test/fixtures/sales.xlsx --sheet Sheet1=data/sales.csv --sheet Sheet2=data/master.csv
 ```
@@ -208,3 +216,43 @@ ras book new test/fixtures/sales.xlsx --sheet Sheet1=data/sales.csv --sheet Shee
 * ユーザーフォームのキー入力・マウスのイベント（§14.10.7）、`ControlSource`。
 * リボン（`@ribbon`、§12.5）。
 * デバッグ実行・テストでの `@on` のハンドラ・`@udf` の直接の起動（引数を与えて呼ぶ）。
+
+## 様式2Eチェッカーの移植（2026-12-01）から出たもの
+
+実際の業務マクロ（様式2Eチェッカー_ver06.xlsm）を RAS に移植し、Excel で突き合わせた作業で見つかったもの。`ras excel run` / `compile` / `compare`（§14.17）・`ras test --excel`・`toMatchSnapshot`・`ras book samples` はこの作業から実装した。
+
+### 16. テストを VBA にして Excel の中で実行する
+
+`ras test --excel` は、テストの JavaScript から COM で Excel を操作するため、セルを 1 つずつ読み書きするテストが遅い（様式2Eチェッカーの報告書のテストで 205 秒。同じ処理を VBA で実行すると約 8 秒で、約 25 倍）。テストファイルも VBA に変換し、ブックのコピーに書き込んで Excel の中で実行すれば、VBA と同じ速さで動き、最適化（一括転送・インライン展開）を通したコードの検証にもなる（§14.12.11 の「VBA ビルドは行わない」の解消）。作業量が大きいため別途検討する。
+
+* テストの API（`describe` / `test` / `expect` / フック / `test.each`）の VBA の実行時ライブラリ。マッチャの失敗の位置（`.ras` の行）は Erl とソースマップで出す。
+* 結果の受け渡し: VBA から JSON Lines をファイルに書き、`ras test` が今のレポーターで表示する。
+* テストごとのブックの復元（ブックを閉じて開き直す。今の `--excel` と同じ）は、テストを実行するブック（ランナー）と、テストするブックを分けて行う。
+* `mock*`（ダイアログ・`Application.Run`・`CreateObject` の置き換え）は、生成する VBA の呼び出しを差し替え可能にしておく必要がある。`printed()`・`tempDir()`・`useWorkbook` も VBA で実装する。
+* 型の情報が要るマッチャ（`toEqual` の構造体・`Map`、`toMatchSnapshot` の文字列化）を VBA でどう表すか。
+
+### 17. 落ちやすい変換の警告
+
+元のマクロが実行時エラーで止まっていた原因の多くは、セルの値を確かめずに変換していたこと（数量が「十二」のセルへの `CInt`、エラー値のセルの比較）。
+
+* `cInt` / `cLng` / `cDbl` / `cDate` の引数が、セルの値（`Range.value` など `cellValue` / `any`）のとき、`isNumeric` などで確かめていなければ警告し、クイックフィックスで `val` や確かめる形を示す。
+* セルの値を `string` として使う箇所で、エラー値（`#N/A` など）がありうることの警告。
+
+### 18. シートの名前・見出しの部分一致の警告
+
+元のマクロのバグ（コメントを付けるシートが「照明」と「照明制御」で入れ替わる）は、シート名を正規表現・`InStr` の部分一致で探していたことによる。
+
+* `like` / 正規表現 / `includes` / `inStr` でシート名・見出しを探す箇所で、先頭・末尾を固定していなければ警告する（`^照明$`、`== "照明"` を示す）。
+* 互換レイヤーでは、ブックのシート名から、実際に複数のシートに一致するパターンを実行時の注意として出せる。
+
+### 19. 互換レイヤーの図形の位置・コメントの再現
+
+様式2Eチェッカーの写真の有無の判定（図形のある行・列）と、コメントの追加は、互換レイヤーでは Excel と同じには確かめられない（`ras test --excel` では確かめられる）。
+
+* `Shape.top` / `left` / `topLeftCell` / `bottomRightCell` を、行の高さ・列の幅から Excel と同じに計算する（今は、ファイルに保存されている図形を読むところまで）。
+* `Range.addComment` / `Comment.text` / `Comments` を、保存したブックに書く（`ras book view` で表示する）。
+
+### 20. gridcraft-core の修正を xljs に戻す
+
+`vendor/gridcraft-core` は xljs の `gridcraft-core` に 2 つの修正を加えたもの（`js-sys` の依存と、AM/PM の前の空白。`vendor/gridcraft-core/README.md`）。xljs に同じ修正を入れたら、`vendor/` と `Cargo.toml` の `[patch]` を外す。
+

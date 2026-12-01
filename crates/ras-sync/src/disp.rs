@@ -1,4 +1,5 @@
-//! Late-binding `IDispatch` calls, as far as the sync needs them: strings, integers, booleans and objects.
+//! Late-binding `IDispatch` calls, as far as the sync and `ras excel` need them: strings, integers,
+//! booleans and objects.
 
 use std::mem::ManuallyDrop;
 
@@ -6,10 +7,11 @@ use windows::core::{BSTR, GUID, PCWSTR};
 use windows::Win32::Foundation::VARIANT_BOOL;
 use windows::Win32::System::Com::{
     CoInitializeEx, IDispatch, COINIT_APARTMENTTHREADED, DISPATCH_FLAGS, DISPATCH_METHOD,
-    DISPATCH_PROPERTYGET, DISPATCH_PROPERTYPUT, DISPPARAMS, EXCEPINFO,
+    DISPATCH_PROPERTYGET, DISPATCH_PROPERTYPUT, DISPATCH_PROPERTYPUTREF, DISPPARAMS, EXCEPINFO,
 };
 use windows::Win32::System::Variant::{
-    VariantClear, VARENUM, VARIANT, VT_BOOL, VT_BSTR, VT_DISPATCH, VT_ERROR, VT_I4,
+    VariantChangeTypeEx, VariantClear, VARENUM, VARIANT, VARIANT_ALPHABOOL, VT_ARRAY, VT_BOOL,
+    VT_BSTR, VT_DISPATCH, VT_EMPTY, VT_ERROR, VT_I4, VT_NULL,
 };
 
 use crate::SyncError;
@@ -147,6 +149,32 @@ impl Value {
         unsafe { self.0.Anonymous.Anonymous.Anonymous.bstrVal.to_string() }
     }
 
+    /// The value as VBA's `CStr` writes it (in English (United States)); `None` for Empty.
+    /// An error value reads `Error 2042`, an array `(array)`, an object `(object)`.
+    pub fn text(&self) -> Option<String> {
+        let vt = self.vt();
+        if vt == VT_EMPTY.0 {
+            return None;
+        }
+        if vt == VT_NULL.0 {
+            return Some("Null".into());
+        }
+        if vt == VT_ERROR.0 {
+            let code = unsafe { self.0.Anonymous.Anonymous.Anonymous.scode } & 0xFFFF;
+            return Some(format!("Error {code}"));
+        }
+        if vt & VT_ARRAY.0 != 0 {
+            return Some("(array)".into());
+        }
+        if vt == VT_DISPATCH.0 {
+            return Some("(object)".into());
+        }
+        let mut out = Value(VARIANT::default());
+        unsafe { VariantChangeTypeEx(&mut out.0, &self.0, LCID, VARIANT_ALPHABOOL, VT_BSTR) }
+            .ok()?;
+        Some(out.string())
+    }
+
     pub fn int(&self) -> Option<i32> {
         unsafe {
             let data = &self.0.Anonymous.Anonymous.Anonymous;
@@ -219,6 +247,17 @@ impl Arg<'_> {
 pub struct Obj(pub IDispatch);
 
 impl Obj {
+    /// A new instance of the out-of-process server `prog_id` (`Excel.Application`).
+    pub fn create(prog_id: &str) -> Result<Obj, ComError> {
+        use windows::Win32::System::Com::{CLSIDFromProgID, CoCreateInstance, CLSCTX_LOCAL_SERVER};
+        init_com();
+        let name = wide(prog_id);
+        unsafe {
+            let clsid = CLSIDFromProgID(PCWSTR(name.as_ptr()))?;
+            Ok(Obj(CoCreateInstance(&clsid, None, CLSCTX_LOCAL_SERVER)?))
+        }
+    }
+
     pub fn get(&self, name: &str, args: &[Arg]) -> Result<Value, ComError> {
         self.invoke(
             name,
@@ -270,6 +309,18 @@ impl Obj {
     pub fn put(&self, name: &str, value: Arg) -> Result<(), ComError> {
         self.invoke(name, DISPATCH_PROPERTYPUT, &[value], true, BUSY_TIMEOUT_MS)
             .map(|_| ())
+    }
+
+    /// `Set obj.name = value`.
+    pub fn put_ref(&self, name: &str, value: Arg) -> Result<(), ComError> {
+        self.invoke(
+            name,
+            DISPATCH_PROPERTYPUTREF,
+            &[value],
+            true,
+            BUSY_TIMEOUT_MS,
+        )
+        .map(|_| ())
     }
 
     fn invoke(

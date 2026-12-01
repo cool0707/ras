@@ -1429,6 +1429,82 @@ impl Book {
             .collect()
     }
 
+    /// `PageSetup.PrintArea` of sheet `si`: the absolute addresses of the print area without the
+    /// sheet (`$A$1:$F$20`, areas joined by `,`), "" when none is set.
+    pub fn print_area(&self, si: usize) -> String {
+        let is_area = |d: &umya_spreadsheet::DefinedName, local: bool| {
+            d.name().eq_ignore_ascii_case(PRINT_AREA)
+                && (local || (d.has_local_sheet_id() && d.local_sheet_id() as usize == si))
+        };
+        let found = self
+            .file
+            .defined_names()
+            .iter()
+            .find(|d| is_area(d, false))
+            .or_else(|| {
+                self.file
+                    .sheet(si)
+                    .ok()?
+                    .defined_names()
+                    .iter()
+                    .find(|d| is_area(d, true))
+            });
+        let Some(d) = found else {
+            return String::new();
+        };
+        d.address()
+            .split(',')
+            .filter_map(|a| {
+                let a = a.trim();
+                let a = a.rsplit_once('!').map_or(a, |(_, r)| r);
+                RangeRef::parse(&a.replace('$', "")).map(|r| absolute_a1(&r))
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    /// Sets `PageSetup.PrintArea` of sheet `si` (`""` takes it away). Addresses are made absolute.
+    pub fn set_print_area(&mut self, si: usize, address: &str) -> Result<()> {
+        self.check_sheet(si)?;
+        let mut areas = Vec::new();
+        for a in address.split(',').map(str::trim).filter(|a| !a.is_empty()) {
+            let a = a.rsplit_once('!').map_or(a, |(_, r)| r);
+            let Some(r) = RangeRef::parse(&a.replace('$', "")) else {
+                return Err(ras_i18n::trf!(
+                    "印刷範囲 \"{address}\" は正しいアドレスではありません",
+                    "The print area \"{address}\" is not a valid address"
+                ));
+            };
+            areas.push(r);
+        }
+        let sheet = self.sheet_name(si).unwrap_or_default().replace('\'', "''");
+        let local = |d: &umya_spreadsheet::DefinedName| {
+            d.name().eq_ignore_ascii_case(PRINT_AREA)
+                && d.has_local_sheet_id()
+                && d.local_sheet_id() as usize == si
+        };
+        self.file.defined_names_mut().retain(|d| !local(d));
+        if let Ok(ws) = self.file.sheet_mut(si) {
+            ws.defined_names_mut()
+                .retain(|d| !d.name().eq_ignore_ascii_case(PRINT_AREA));
+        }
+        if areas.is_empty() {
+            return Ok(());
+        }
+        let mut d = umya_spreadsheet::DefinedName::default();
+        d.set_name(PRINT_AREA);
+        d.set_address(
+            areas
+                .iter()
+                .map(|r| format!("'{sheet}'!{}", absolute_a1(r)))
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        d.set_local_sheet_id(si as u32);
+        self.file.defined_names_mut().push(d);
+        Ok(())
+    }
+
     pub fn add_name(&mut self, name: &str, scope: Option<usize>, formula: &str) -> Result<()> {
         let body = formula.trim();
         let body = body.strip_prefix('=').unwrap_or(body).to_string();
@@ -2005,6 +2081,8 @@ impl Book {
         }
         if formats {
             self.clear_formats(si, r)?;
+            // `Range.Clear` takes the input rules away too (not `ClearContents` / `ClearFormats`).
+            self.remove_validations(si, r);
         }
         Ok(())
     }
@@ -2617,3 +2695,26 @@ pub use view::{VIEW_COLS, VIEW_ROWS};
 
 #[cfg(test)]
 mod tests;
+
+/// The name Excel keeps the print area of a sheet in.
+const PRINT_AREA: &str = "_xlnm.Print_Area";
+
+/// `$A$1:$B$2`, `$A$1`, `$1:$3`, `$A:$C`.
+fn absolute_a1(r: &RangeRef) -> String {
+    let cell = |c: CellRef| format!("${}${}", gridcraft_core::col_to_letters(c.col), c.row + 1);
+    if r.is_full_rows() && !r.is_full_cols() {
+        return format!("${}:${}", r.start.row + 1, r.end.row + 1);
+    }
+    if r.is_full_cols() && !r.is_full_rows() {
+        return format!(
+            "${}:${}",
+            gridcraft_core::col_to_letters(r.start.col),
+            gridcraft_core::col_to_letters(r.end.col)
+        );
+    }
+    if r.is_single() {
+        cell(r.start)
+    } else {
+        format!("{}:{}", cell(r.start), cell(r.end))
+    }
+}

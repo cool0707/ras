@@ -1342,6 +1342,11 @@ module.exports = function createExcel(rt, addon, options) {
             if (this.$ctls === undefined) this.$ctls = loadControls(this);
             return this.$ctls;
         }
+        /** The drawing objects of the sheet (`DrawingShape`): pictures, shapes, charts. */
+        get $drawn() {
+            if (this.$shapes === undefined) this.$shapes = loadShapes(this);
+            return this.$shapes;
+        }
         /** `Sheet1.CheckBox1`: an ActiveX control by its name. */
         $member(name) {
             const c = this.$controls.find((x) => x instanceof SheetControl && sameName(x.$name, name));
@@ -1542,6 +1547,36 @@ module.exports = function createExcel(rt, addon, options) {
         set EnableCalculation(v) {}
         get StandardWidth() {
             return 8.38;
+        }
+        /**
+         * `PageSetup`: `PrintArea` is the workbook's (the name `_xlnm.Print_Area` of the sheet);
+         * every other setting is accepted and gives back what was set while the program runs
+         * (nothing is printed).
+         */
+        get PageSetup() {
+            const sheet = this;
+            const memory = remembered(this.$formats, "pagesetup");
+            return new Proxy({ $typeName: "PageSetup" }, {
+                has: () => true,
+                get(t, prop) {
+                    if (typeof prop === "symbol" || prop in t) return t[prop];
+                    const k = String(prop).toLowerCase();
+                    if (k === "printarea") return book(() => sheet.$wb.$book.printArea(sheet.$index()));
+                    if (k === "parent") return sheet;
+                    return memory.has(k) ? memory.get(k) : null;
+                },
+                set(t, prop, v) {
+                    const k = String(prop).toLowerCase();
+                    if (k === "printarea") {
+                        sheet.$wb.$changed();
+                        const text = v === false || opt(v) === undefined ? "" : rt.cstr(v);
+                        book(() => sheet.$wb.$book.setPrintArea(sheet.$index(), text));
+                    } else {
+                        memory.set(k, v);
+                    }
+                    return true;
+                },
+            });
         }
         get Tab() {
             const sheet = this;
@@ -3421,7 +3456,106 @@ module.exports = function createExcel(rt, addon, options) {
             return { $typeName: "OLEFormat", get Object() { return new OLEObject(c); }, get progID() { return c.ProgId; } };
         }
     }
-    /** `Shapes`: the controls of a sheet (its other shapes are not read here). */
+    // MsoShapeType of the drawing objects `Book.shapes` reads.
+    const SHAPE_TYPES = { picture: 13, group: 6, line: 9, chart: 3, textbox: 17, shape: 1 };
+    /**
+     * The drawing objects of a sheet (pictures, shapes, text boxes, lines, groups, charts), read
+     * from the workbook file: what they are and the cells they are on. Their names, visibility
+     * and macros can be changed while the program runs; they are not drawn or saved.
+     */
+    function loadShapes(sheet) {
+        const wb = sheet.$wb;
+        const file = wb.$controlFile || wb.$file;
+        if (!file || typeof Book.shapes !== "function") return [];
+        if (wb.$shapeData === undefined) {
+            try {
+                wb.$shapeData = Book.shapes(file, wb.$sheets.map((s) => s.Name));
+            } catch {
+                wb.$shapeData = {};
+            }
+        }
+        const list = (wb.$shapeData && wb.$shapeData[sheet.Name]) || [];
+        return list.map((d) => new DrawingShape(sheet, d));
+    }
+    class DrawingShape {
+        constructor(sheet, d) {
+            this.$sheet = sheet;
+            this.$d = d;
+            this.$name = d.name;
+            this.$visible = !d.hidden;
+            this.$macro = d.macro || "";
+        }
+        get $typeName() {
+            return "Shape";
+        }
+        get Name() {
+            return this.$name;
+        }
+        set Name(v) {
+            this.$name = rt.cstr(v);
+        }
+        get Type() {
+            return SHAPE_TYPES[this.$d.kind] ?? 1;
+        }
+        get Visible() {
+            return this.$visible ? -1 : 0;
+        }
+        set Visible(v) {
+            this.$visible = rt.cbool(v);
+        }
+        get OnAction() {
+            return this.$macro;
+        }
+        set OnAction(v) {
+            this.$macro = rt.cstr(v);
+        }
+        get Parent() {
+            return this.$sheet;
+        }
+        get TopLeftCell() {
+            const [r, c] = this.$d.from || [0, 0];
+            return this.$sheet.Cells(r + 1, c + 1);
+        }
+        get BottomRightCell() {
+            const [r, c] = this.$d.to || this.$d.from || [0, 0];
+            return this.$sheet.Cells(r + 1, c + 1);
+        }
+        /** `Fill`: only its `Type` (msoFillPicture for a shape filled with a picture, else msoFillSolid). */
+        get Fill() {
+            const picture = this.$d.fillPicture;
+            return { $typeName: "FillFormat", get Type() { return picture ? 6 : 1; } };
+        }
+        /** `TextFrame2.TextRange.Text` / `TextFrame.Characters.Text`: the text of a shape. */
+        get TextFrame() {
+            const text = this.$d.text || "";
+            return { $typeName: "TextFrame", Characters() { return { $typeName: "Characters", Text: text }; } };
+        }
+        /** `GroupItems`: the objects of a group (on the group's cells). */
+        get GroupItems() {
+            const items = (this.$d.items || []).map((d) => new DrawingShape(this.$sheet, d));
+            return {
+                $typeName: "GroupShapes",
+                get Count() { return items.length; },
+                Item(index) {
+                    if (typeof index === "string") {
+                        const hit = items.find((s) => sameName(s.Name, index));
+                        if (hit === undefined) fail(`GroupItems("${index}")`);
+                        return hit;
+                    }
+                    const i = Math.floor(rt.cnum(index));
+                    if (!(i >= 1 && i <= items.length)) fail(`GroupItems(${index})`);
+                    return items[i - 1];
+                },
+                *[Symbol.iterator]() { yield* items; },
+            };
+        }
+        Delete() {
+            const list = this.$sheet.$drawn;
+            const i = list.indexOf(this);
+            if (i >= 0) list.splice(i, 1);
+        }
+    }
+    /** `Shapes`: the drawing objects of a sheet (`DrawingShape`), then its controls. */
     class Shapes {
         constructor(sheet) {
             this.$sheet = sheet;
@@ -3430,7 +3564,8 @@ module.exports = function createExcel(rt, addon, options) {
             return "Shapes";
         }
         get $all() {
-            return this.$sheet.$controls.map((c) => (c instanceof SheetControl ? new ControlShape(c) : c));
+            const controls = this.$sheet.$controls.map((c) => (c instanceof SheetControl ? new ControlShape(c) : c));
+            return [...this.$sheet.$drawn, ...controls];
         }
         get Count() {
             return this.$all.length;
@@ -3439,7 +3574,7 @@ module.exports = function createExcel(rt, addon, options) {
             const all = this.$all;
             if (typeof index === "string") {
                 const hit = all.find((c) => sameName(c.Name, index));
-                if (hit === undefined) fail(L(`Shapes("${index}")（RAS 上の実行で読めるのはコントロールだけです）`, `Shapes("${index}") (only controls can be read when running on RAS)`));
+                if (hit === undefined) fail(`Shapes("${index}")`);
                 return hit;
             }
             const i = Math.floor(rt.cnum(index));

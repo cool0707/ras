@@ -896,7 +896,7 @@ impl<'p> Lowerer<'p> {
     fn static_callee(&mut self, f: FnId) -> VExpr {
         let name = self.fn_name(f, &[]);
         let m = self.prog.fns[f].module;
-        VExpr::Name(self.prog.modules[m].vba_name.clone()).member(name)
+        self.module_member(m, name)
     }
 
     fn index_expr(&mut self, e: &Expr, object: &Expr, index: &Expr) -> VExpr {
@@ -1758,6 +1758,14 @@ impl<'p> Lowerer<'p> {
                 let one = self.one_for(&ty);
                 self.emit(assign(t.clone(), bin(if *inc { "+" } else { "-" }, t, one)));
             }
+            // A property read for its side effects (`this.range(address);`): VBA cannot call
+            // a `Property Get` as a statement, so its value goes to a temporary.
+            ExprKind::Call { .. } if self.is_property_call(inner) => {
+                let ty = self.ty(inner);
+                let v = self.expr(inner);
+                let t = VExpr::Name(self.temp(&ty));
+                self.store(&t, &ty, v, &ty);
+            }
             ExprKind::Call { .. } => {
                 self.call(inner, false);
             }
@@ -1772,6 +1780,16 @@ impl<'p> Lowerer<'p> {
                 let _ = self.expr(inner);
             }
         }
+    }
+
+    /// A call of a property with arguments: a host member declared `@property`, or a getter.
+    fn is_property_call(&self, e: &Expr) -> bool {
+        let f = match self.info().calls.get(&e.id).map(|c| &c.target) {
+            Some(CallTarget::Host(f) | CallTarget::Method(f) | CallTarget::Fn(f)) => *f,
+            _ => return false,
+        };
+        let def = &self.prog.fns[f];
+        def.is_host_property() || def.is_getter()
     }
 
     // ------------------------------------------------------------------ calls
@@ -1885,6 +1903,16 @@ impl<'p> Lowerer<'p> {
                     } else {
                         self.to_union_member(v, &at, &pty)
                     };
+                    // A typed array parameter (`xs() As Long`) takes an array variable or a
+                    // function returning that type: a value read from a Variant
+                    // (`map.get(k)`, a late-bound member) goes through a temporary first.
+                    let v = if !host && self.vtype(&pty).1 && !self.is_typed_array_value(a, &v) {
+                        let t = VExpr::Name(self.temp(&pty));
+                        self.store(&t, &pty, v, &at);
+                        t
+                    } else {
+                        v
+                    };
                     // W-API strings are passed as pointers (spec §11.2).
                     out.push(if pty == Type::WStr {
                         call("StrPtr", vec![v])
@@ -1924,6 +1952,22 @@ impl<'p> Lowerer<'p> {
             out.push(v);
         }
         out
+    }
+
+    /// Whether the lowered argument `v` (of expression `a`) is already a VBA typed array: a
+    /// variable, or a call of a RAS function (whose result is declared with the array type).
+    fn is_typed_array_value(&self, a: &Expr, v: &VExpr) -> bool {
+        if matches!(v, VExpr::Name(_)) {
+            return true;
+        }
+        let a = a.peel();
+        if let Some(Res::Local(_) | Res::Global(_) | Res::Field(..)) = self.info().res.get(&a.id) {
+            return true;
+        }
+        matches!(
+            self.info().calls.get(&a.id).map(|c| &c.target),
+            Some(CallTarget::Fn(_) | CallTarget::Method(_) | CallTarget::Ext(_))
+        )
     }
 
     fn should_inline(&mut self, f: FnId, span: ast::Span) -> bool {
@@ -2255,6 +2299,11 @@ impl<'p> Lowerer<'p> {
                 let target = if o.is_lit("Me") {
                     VExpr::Name(name)
                 } else {
+                    // A private method reached from outside the class's VBA module (an arrow
+                    // function's class calling `this.helper()`) must be public there.
+                    if self.prog.fns[f].vis != ast::Visibility::Public {
+                        self.force_public.insert(f);
+                    }
                     o.member(name)
                 };
                 let argv = self.call_args(f, 0, args, &[]);

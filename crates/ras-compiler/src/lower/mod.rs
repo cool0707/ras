@@ -1519,7 +1519,88 @@ impl<'p> Lowerer<'p> {
         if let Some(me) = self.closure_form(def.module) {
             return me.member(name);
         }
-        VExpr::Name(self.prog.modules[def.module].vba_name.clone()).member(name)
+        self.module_member(def.module, name)
+    }
+
+    /// `Module.name`, a member of another module. Where the module's name means something else
+    /// (a member of the class or the module being written, a local of the procedure: VBA does not
+    /// tell names apart by case, so `Text.f` in a class with a field `text` is that field's `f`),
+    /// the member is written alone when that finds it; otherwise it is error E0644.
+    pub(crate) fn module_member(&mut self, module: ModuleId, name: String) -> VExpr {
+        let qualifier = self.prog.modules[module].vba_name.clone();
+        if !self.hides_name(&qualifier) {
+            return VExpr::Name(qualifier).member(name);
+        }
+        if !self.hides_name(&name) && self.public_name_count(&name) == 1 {
+            return VExpr::Name(name);
+        }
+        let m = self.src_module();
+        let span = self.pc.closure_span.unwrap_or_default();
+        let span = if span == Span::default() {
+            self.frame()
+                .fn_id
+                .map(|f| self.prog.fns[f].name_span)
+                .unwrap_or_default()
+        } else {
+            span
+        };
+        let q = &qualifier;
+        self.diag(Severity::Error, m, span, "E0644", ras_i18n::trf!("`{q}.{name}` を VBA で書けません。ここでは `{q}` が、同じ名前（大文字小文字を区別しない）のメンバー・変数を指すためです。ファイル（モジュール）の名前か、そのメンバー・変数の名前を変えてください", "`{q}.{name}` cannot be written in VBA: here `{q}` means a member or variable of the same name (VBA does not tell names apart by case). Rename the file (the module) or that member or variable"));
+        VExpr::Name(qualifier).member(name)
+    }
+
+    /// Whether `name` means a member of the class or the module being written, or a local of
+    /// the procedure (compared without case, as VBA does).
+    fn hides_name(&self, name: &str) -> bool {
+        if self.pc.names.contains(&name.to_ascii_lowercase()) {
+            return true;
+        }
+        let eq = |n: &str| n.eq_ignore_ascii_case(name);
+        let class = self
+            .pc
+            .frames
+            .first()
+            .and_then(|fr| fr.fn_id)
+            .and_then(|f| match self.prog.fns[f].kind {
+                FnKind::Method { class, .. }
+                | FnKind::Getter { class, .. }
+                | FnKind::Setter { class, .. }
+                | FnKind::Ctor { class } => Some(class),
+                _ => None,
+            });
+        if self.pc.in_class {
+            if let Some(c) = class {
+                let cd = &self.prog.classes[c];
+                if cd.fields.iter().any(|x| eq(&x.name))
+                    || cd.methods.iter().any(|&f| eq(self.prog.fns[f].vba_name()))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        let md = &self.prog.modules[self.pc.emit_module];
+        md.fns.iter().any(|&f| {
+            !matches!(self.prog.fns[f].kind, FnKind::Main | FnKind::ModInit)
+                && eq(self.prog.fns[f].vba_name())
+        }) || md.vars.iter().any(|&v| eq(&self.prog.vars[v].name))
+    }
+
+    /// How many modules of the project have a function or a variable named `name`.
+    fn public_name_count(&self, name: &str) -> usize {
+        self.prog
+            .modules
+            .iter()
+            .filter(|md| {
+                md.fns
+                    .iter()
+                    .any(|&f| self.prog.fns[f].vba_name().eq_ignore_ascii_case(name))
+                    || md
+                        .vars
+                        .iter()
+                        .any(|&v| self.prog.vars[v].name.eq_ignore_ascii_case(name))
+            })
+            .count()
     }
 
     /// Inside an arrow function of a form's code-behind, the form the closure was created in:
@@ -1567,7 +1648,7 @@ impl<'p> Lowerer<'p> {
         if let Some(me) = self.closure_form(d.module) {
             return me.member(name);
         }
-        VExpr::Name(self.prog.modules[d.module].vba_name.clone()).member(name)
+        self.module_member(d.module, name)
     }
 
     /// Initial value of a type (`None` for arrays, structs and other types without a literal default).
@@ -2389,9 +2470,11 @@ impl<'p> Lowerer<'p> {
                 m,
                 env.clone(),
                 Some((c, targs.to_vec())),
-                pname,
+                pname.clone(),
                 d.vis == Visibility::Public,
             ) {
+                // (A private method called from an arrow function's class is made public.)
+                self.fn_procs.entry(m).or_default().push((ci, pname));
                 let twin = self.set_twin(m, &env, &p);
                 self.out[ci].procs.push(p);
                 self.out[ci].procs.extend(twin);

@@ -419,6 +419,9 @@ fn rewrite_refs(formula: &str, old: &str, new: Option<&str>) -> Option<String> {
             if closed && chars.get(j) == Some(&'!') && replace(&name, &mut out, true) {
                 changed = true;
                 i = j + 1;
+                if new.is_none() {
+                    i = past_reference(&chars, i);
+                }
                 continue;
             }
             out.extend(&chars[i..j]);
@@ -437,6 +440,9 @@ fn rewrite_refs(formula: &str, old: &str, new: Option<&str>) -> Option<String> {
             if !external && chars.get(j) == Some(&'!') && replace(&word, &mut out, false) {
                 changed = true;
                 i = j + 1;
+                if new.is_none() {
+                    i = past_reference(&chars, i);
+                }
                 continue;
             }
             out.push_str(&word);
@@ -447,6 +453,15 @@ fn rewrite_refs(formula: &str, old: &str, new: Option<&str>) -> Option<String> {
         i += 1;
     }
     changed.then_some(out)
+}
+
+/// Where the reference that starts at `i` (after `Sheet!`) ends: `A1`, `$A$1:$B$2`, `A:C`,
+/// `3:5`, or a name of the sheet. Excel turns all of it, with the sheet, into `#REF!`.
+fn past_reference(chars: &[char], mut i: usize) -> usize {
+    while i < chars.len() && (name_char(chars[i]) || chars[i] == '$' || chars[i] == ':') {
+        i += 1;
+    }
+    i
 }
 
 fn escape_text(text: &str) -> String {
@@ -1488,13 +1503,23 @@ mod tests {
         assert_eq!(to("Data!A1", Some("Sales")).as_deref(), Some("Sales!A1"));
         assert_eq!(
             to("Data!A1+OtherData!A1+MyData!A1", None).as_deref(),
-            Some("#REF!A1+OtherData!A1+MyData!A1")
+            Some("#REF!+OtherData!A1+MyData!A1")
         );
         assert_eq!(
             to("Sheet1:Data!A1", Some("New Data")).as_deref(),
             Some("'Sheet1:New Data'!A1")
         );
-        assert_eq!(to("Sheet1:Data!A1", None).as_deref(), Some("#REF!A1"));
+        assert_eq!(to("Sheet1:Data!A1", None).as_deref(), Some("#REF!"));
+        // The whole reference goes, as in Excel.
+        assert_eq!(
+            to("IFERROR(VLOOKUP($B3,Data!$E$17:$G$31,2,FALSE),\"\")", None).as_deref(),
+            Some("IFERROR(VLOOKUP($B3,#REF!,2,FALSE),\"\")")
+        );
+        assert_eq!(to("'Data'!$E$11", None).as_deref(), Some("#REF!"));
+        assert_eq!(
+            to("SUM(Data!A:C)*Data!3:5", None).as_deref(),
+            Some("SUM(#REF!)*#REF!")
+        );
         // Strings, other workbooks and other sheets stay.
         assert_eq!(to("\"Data!A1\"&\"a\"\"b\"", Some("X")), None);
         assert_eq!(to("'[Other.xlsx]Data'!A1+[1]Data!B2", Some("X")), None);

@@ -4,6 +4,9 @@
 //                                                             (its path from the project root)
 //
 // Environment: RAS_BOOK_ADDON = path of the `ras_book` addon (the workbook's stand-in),
+//              RAS_TEST_EXCEL = JSON { workbook, pristine } with `--excel` (spec §14.12.7): the
+//                              tests run against the Excel that has the copy `workbook` open,
+//                              through the `ras_com` addon of RAS_COM_ADDON,
 //              RAS_TEST_EVENTS = path of the file the results are appended to, one JSON object a line,
 //              RAS_TEST_OPTIONS = JSON: { filter, ci, bail, saveWorkbooks, workbooksDir, timeoutMs }.
 "use strict";
@@ -42,11 +45,21 @@ function main(argv) {
         if (out !== null) fs.writeSync(out, line);
         else process.stdout.write(line);
     };
+    // `--excel`: the Excel that `ras test` started, with a copy of the workbook open.
+    let excel = null;
+    try {
+        excel = process.env.RAS_TEST_EXCEL ? JSON.parse(process.env.RAS_TEST_EXCEL) : null;
+    } catch {
+        excel = null;
+    }
     $rt.configure({
         manifest,
         root: path.resolve(__dirname, /*@ROOT@*/),
-        addon: null,
-        book: process.env.RAS_BOOK_ADDON || null,
+        addon: excel !== null ? process.env.RAS_COM_ADDON : null,
+        book: excel !== null ? null : process.env.RAS_BOOK_ADDON || null,
+        testExcel: excel,
+        // Nobody is there to answer them.
+        dialogs: excel !== null ? "dismiss" : undefined,
         workbooksDir: options.workbooksDir || "build/test/workbooks",
         saveOnExit: false,
     });

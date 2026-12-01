@@ -1027,6 +1027,44 @@ fn test_matchers_replacements_hooks_and_the_workbook() {
 }
 
 #[test]
+fn test_each_takes_tuples_and_the_stand_in_keeps_the_print_area() {
+    if !has_node() {
+        return;
+    }
+    let t = r#"const rows: [string, int][] = [["A", 1], ["B", 2]];
+test.each(rows)("行 %s", (name: string, n: int) => {
+    expect(name.length).toBe(1);
+    expect(n > 0).toBe(true);
+});
+test("印刷範囲", () => {
+    expect(Sheet1.pageSetup.printArea).toBe("");
+    Sheet1.pageSetup.printArea = "A1:C4";
+    expect(Sheet1.pageSetup.printArea).toBe("$A$1:$C$4");
+    Sheet1.pageSetup.centerFooter = "&P";
+    expect(Sheet1.pageSetup.centerFooter).toBe("&P");
+    Sheet1.pageSetup.printArea = "";
+    expect(Sheet1.pageSetup.printArea).toBe("");
+});
+"#;
+    let dir = project(
+        "test-tuples-print-area",
+        &mut sales(),
+        &[
+            ("src/report.ras", REPORT),
+            ("objects/Sheet1.ras", SHEET1),
+            ("test/more.test.ras", t),
+        ],
+    );
+    let (code, out, err) = ras(&dir, &["test", "--reporter", "json"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let events = results(&out);
+    for name in ["行 A", "行 B", "印刷範囲"] {
+        assert_eq!(result(&events, name)["status"], "passed", "{name}: {out}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn test_time_outs_only_and_what_test_files_may_hold() {
     if !has_node() {
         return;
@@ -2554,5 +2592,79 @@ fn run_range_values_are_vba_arrays() {
         "{out}"
     );
     assert!(out.contains("one subscript 9\n"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn book_samples_makes_the_workbooks_of_a_recipe() {
+    use ras_workbook::book::Read;
+    let mut book = sales();
+    let master = book.add_sheet(1, Some("マスタ")).unwrap();
+    book.set_values(master, at("A1"), &[vec![Val::Num(5.0)]])
+        .unwrap();
+    book.set_formulas(
+        0,
+        at("E1:E2"),
+        &[
+            vec![text("=マスタ!A1*2")],
+            vec![text("=IFERROR(SUM(マスタ!$A$1:$B$2),\"\")")],
+        ],
+        false,
+    )
+    .unwrap();
+    let dir = project("samples", &mut book, &[]);
+    std::fs::create_dir_all(dir.join("test/fixtures")).unwrap();
+    std::fs::copy(dir.join("Book.xlsx"), dir.join("test/fixtures/Source.xlsx")).unwrap();
+    let recipe = dir.join("test/fixtures/samples.json");
+    std::fs::write(
+        &recipe,
+        r#"{
+  "source": "Source.xlsx",
+  "samples": [
+    { "output": "Typed.xlsx", "edits": [
+      { "sheet": "Sheet1", "set": { "B2": "7a", "B3": "7 a" } },
+      { "sheet": "Sheet1", "clear": ["A4"] },
+      { "op": "name", "name": "Print_Area", "scope": "Sheet1", "ref": "Sheet1!$A$1:$C$3" }
+    ] },
+    { "output": "NoMaster.xlsx", "edits": [ { "op": "sheet", "action": "remove", "sheet": "マスタ" } ] }
+  ]
+}"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["book", "samples", "test/fixtures/samples.json"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let mut typed = Book::open(&dir.join("test/fixtures/Typed.xlsx")).unwrap();
+    // `7a` stays text, as Excel reads it; `7 a` is a time.
+    assert_eq!(
+        typed.get(0, at("B2:B3"), Read::Value2).unwrap(),
+        [[text("7a")], [Val::Num(7.0 / 24.0)]]
+    );
+    assert_eq!(typed.get(0, at("A4"), Read::Value).unwrap(), [[Val::Empty]]);
+    // `Print_Area` of a sheet is Excel's own print area.
+    assert_eq!(typed.print_area(0), "$A$1:$C$3");
+    // A removed sheet: the whole reference becomes #REF! and the formulas are calculated again.
+    let mut gone = Book::open(&dir.join("test/fixtures/NoMaster.xlsx")).unwrap();
+    assert_eq!(gone.sheet_count(), 1);
+    assert_eq!(
+        gone.get(0, at("E1:E2"), Read::Formula).unwrap(),
+        [[text("=#REF!*2")], [text("=IFERROR(SUM(#REF!),\"\")")]]
+    );
+    assert_eq!(
+        gone.get(0, at("E1:E2"), Read::Value).unwrap(),
+        [[Val::Err(2023)], [text("")]]
+    );
+    // --check: the files are as the recipe makes them, until one is changed.
+    let (code, out, _) = ras(
+        &dir,
+        &["book", "samples", "test/fixtures/samples.json", "--check"],
+    );
+    assert_eq!(code, 0, "{out}");
+    std::fs::copy(dir.join("Book.xlsx"), dir.join("test/fixtures/Typed.xlsx")).unwrap();
+    let (code, out, _) = ras(
+        &dir,
+        &["book", "samples", "test/fixtures/samples.json", "--check"],
+    );
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("Typed.xlsx: レシピと違います"), "{out}");
     let _ = std::fs::remove_dir_all(&dir);
 }

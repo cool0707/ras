@@ -48,10 +48,15 @@ ras test --reporter json          # print results as JSON Lines (junit for JUnit
 ras test --watch                  # watch for changes and re-run the affected test files
 ras test --ci                     # make test.only and dialogs that were not replaced into errors
 ras test --inspect-brk            # stop each test file at its first line until a debugger attaches (no timeout)
+ras test -u                       # record the snapshots (toMatchSnapshot) again
+ras test --excel                  # run in the real Excel (Windows; slow)
 ```
 
 - For each test, the workbook state returns to what it was when the `beforeAll` hooks enclosing that test had finished. The workbook of a failed test is saved in `build/test/workbooks/<test file name>/`.
 - Write the names of `describe` / `test` as string literals.
+- `expect(value).toMatchSnapshot()` compares the value with the one recorded in `__snapshots__/<test file name>.snap` (recorded on the first run; `ras test -u` records it again). Commit the records to the repository.
+- `--excel` writes the project into a copy of the workbook and runs in an Excel it starts. Find the files the tests read from `projectDir()`, not from `thisWorkbook.path`.
+- The workbooks the tests take as input can be made from a recipe with `ras book samples` ([Viewing and comparing workbooks](book.md)).
 - The exit code is 0 if all tests pass, 1 if any fail, and 2 if the tests could not be run, for example because of compile errors. `ras check` also checks the test files.
 
 ## Running in VS Code

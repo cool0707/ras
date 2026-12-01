@@ -13,7 +13,7 @@ Because RAS lets you go around the "write → run → verify" loop with `ras` al
 4. **Run:** `ras run Module.func`. It prints the output of `debug.print`, run-time errors (number, description, position in the `.ras`) and the diff of changed cells. Respond to dialogs with `--msgbox vbYes --inputbox "..."`.
 5. **Verify:** `ras test` (`test/*.test.ras`). Compare the resulting workbook with `ras book diff original-workbook build/debug/workbooks/workbook-name`. To show it to a person, use `ras run ... --view` / `ras book view` (HTML grid view).
 
-`ras check --target stand-in` tells you whether you are using features the stand-in lacks.
+`ras check --target stand-in` tells you whether you are using features the stand-in lacks. To check in the real Excel (Windows only), use `ras excel run Module.func` / `ras excel compile`: they run on a copy of the workbook, read and close the dialogs, and show where the errors are in the `.ras` sources.
 
 ## Reference material
 

@@ -1996,3 +1996,134 @@ mod tests {
         );
     }
 }
+
+/// The drawing objects of a sheet as the stand-in for Excel lists them in `Shapes`: pictures,
+/// shapes, text boxes, lines, groups and charts with their names and the cells they are
+/// anchored to (`from` / `to`: [row, column], 0-based). Controls are not listed (they come
+/// with `controls_state`, and their mirrors in the drawing are left out).
+pub(crate) fn sheet_shapes(parts: &Parts, sheet: &str) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    let Some(sheet_part) = parts.sheet_part(sheet) else {
+        return out;
+    };
+    let mut drawings: Vec<String> = parts
+        .rels(&sheet_part)
+        .into_values()
+        .filter(|(t, _)| t.ends_with("/drawing"))
+        .map(|(_, p)| p)
+        .collect();
+    drawings.sort();
+    for d in drawings {
+        let Some(drawing) = parts.xml(&d) else {
+            continue;
+        };
+        for a in &drawing.children {
+            if a.name.ends_with("Anchor") {
+                out.extend(shape_entry(a));
+            } else if a.name == "AlternateContent" {
+                // The mirror of a control (in mc:Choice) is the control's.
+                let mirror = a
+                    .all("Choice")
+                    .flat_map(|c| c.children.iter())
+                    .any(|x| x.find("compatExt").is_some());
+                if mirror {
+                    continue;
+                }
+                for x in a
+                    .all("Fallback")
+                    .flat_map(|f| f.children.iter().filter(|x| x.name.ends_with("Anchor")))
+                {
+                    out.extend(shape_entry(x));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// One drawing object of `sheet_shapes` (None for a control's mirror and an empty anchor).
+fn shape_entry(a: &Node) -> Option<serde_json::Value> {
+    let obj = a
+        .children
+        .iter()
+        .find(|c| OBJECTS.contains(&c.name.as_str()))
+        .or_else(|| {
+            a.find("Fallback").and_then(|f| {
+                f.children
+                    .iter()
+                    .find(|c| OBJECTS.contains(&c.name.as_str()))
+            })
+        })?;
+    let anchor = anchor_of(a);
+    let cell = |m: Option<(u32, i64, u32, i64)>| m.map(|(c, _, r, _)| serde_json::json!([r, c]));
+    let from = cell(anchor.from);
+    let to = cell(anchor.to).or_else(|| from.clone());
+    object_entry(obj, &from, &to)
+}
+
+/// A drawing object (`sp`, `pic`, `grpSp`, ...) anchored at `from` / `to`; the objects of a group
+/// are its `items` (on the group's cells).
+fn object_entry(
+    obj: &Node,
+    from: &Option<serde_json::Value>,
+    to: &Option<serde_json::Value>,
+) -> Option<serde_json::Value> {
+    let nv = obj.children.iter().find(|c| c.name.starts_with("nv"));
+    let pr = nv.and_then(|c| c.child("cNvPr"));
+    if pr.and_then(|c| c.find("compatExt")).is_some() {
+        return None;
+    }
+    let text_box = nv
+        .and_then(|c| c.child("cNvSpPr"))
+        .is_some_and(|c| c.flag("txBox", false));
+    let kind = match obj.name.as_str() {
+        "pic" => "picture",
+        "grpSp" => "group",
+        "cxnSp" => "line",
+        "graphicFrame" => "chart",
+        _ if text_box => "textbox",
+        _ => "shape",
+    };
+    let fill_picture = obj
+        .child("spPr")
+        .is_some_and(|s| s.child("blipFill").is_some());
+    let items: Vec<serde_json::Value> = if obj.name == "grpSp" {
+        obj.children
+            .iter()
+            .filter(|c| OBJECTS.contains(&c.name.as_str()))
+            .filter_map(|c| object_entry(c, from, to))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Some(serde_json::json!({
+        "name": pr.and_then(|c| c.attr("name")).unwrap_or(""),
+        "kind": kind,
+        "fillPicture": fill_picture,
+        "hidden": pr.is_some_and(|c| c.flag("hidden", false)),
+        "macro": obj.attr("macro").unwrap_or("").trim_start_matches("[0]!"),
+        "text": if obj.name == "sp" { shape_text(obj) } else { String::new() },
+        "from": from,
+        "to": to,
+        "items": items,
+    }))
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+
+    #[test]
+    fn a_group_lists_its_pictures() {
+        let xml = r#"<xdr:twoCellAnchor xmlns:xdr="x" xmlns:a="a"><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>4</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>9</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id="2" name="グループ 1"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="3" name="図 2"/><xdr:cNvPicPr/></xdr:nvPicPr></xdr:pic><xdr:sp><xdr:nvSpPr><xdr:cNvPr id="4" name="四角形 3"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:blipFill/></xdr:spPr></xdr:sp></xdr:grpSp><xdr:clientData/></xdr:twoCellAnchor>"#;
+        let node = parse(xml.as_bytes()).unwrap();
+        let g = shape_entry(&node).unwrap();
+        assert_eq!(g["kind"], "group");
+        assert_eq!(g["from"], serde_json::json!([4, 1]));
+        assert_eq!(g["to"], serde_json::json!([9, 3]));
+        let items = g["items"].as_array().unwrap();
+        assert_eq!(items[0]["kind"], "picture");
+        assert_eq!(items[1]["fillPicture"], true);
+        assert_eq!(items[1]["from"], serde_json::json!([4, 1]));
+    }
+}

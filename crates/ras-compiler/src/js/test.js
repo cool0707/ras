@@ -69,9 +69,16 @@ module.exports = function createTest(rt) {
         declaring.children.push({ suite: false, name: String(name), parent: declaring, mode, body: typeof body === "function" ? body : null, args: args || [], timeout, line: here() });
     }
 
+    /** The elements of a tuple (`[string, double]` is a struct with `item0`, `item1`, ...), or null. */
+    function tupleItems(row) {
+        if (!(row instanceof Struct) || !/^RAS_Tup/.test(row.constructor.name)) return null;
+        const keys = Object.keys(row).filter((k) => /^item\d+$/.test(k));
+        keys.sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)));
+        return keys.map((k) => row[k]);
+    }
     /** The name of a case of `.each` (as `testing.rs` of the compiler writes it for the list). */
     function caseName(template, row) {
-        const values = Array.isArray(row) ? row : row instanceof Struct ? [] : [row];
+        const values = Array.isArray(row) ? row : tupleItems(row) ?? (row instanceof Struct ? [] : [row]);
         let next = 0;
         return String(template).replace(/%([%sidf])|\$([A-Za-z_][A-Za-z0-9_]*)/g, (all, spec, field) => {
             if (field !== undefined) return row instanceof Struct && field in row ? show(row[field], true) : all;
@@ -86,7 +93,7 @@ module.exports = function createTest(rt) {
             const rows = Array.isArray(table) ? table : table == null ? [] : Array.from(rt.iter(table));
             for (const row of rows) {
                 // A tuple or an array gives its elements as arguments, a struct itself.
-                const args = Array.isArray(row) ? row : [row];
+                const args = Array.isArray(row) ? row : tupleItems(row) ?? [row];
                 add(caseName(name, row), body, mode, options, args);
             }
         };
@@ -161,6 +168,103 @@ module.exports = function createTest(rt) {
         }
         if (deepEqual(a, b)) return null;
         return at ? L(`${at}: 期待値 ${show(b)}、実際の値 ${show(a)}`, `${at}: expected ${show(b)}, actual ${show(a)}`) : null;
+    }
+
+    // ------------------------------------------------------------------------ snapshots (spec §14.12.4)
+
+    /** A value as a snapshot records it: the elements of arrays, maps and structs one a line. */
+    function snapText(v, indent) {
+        const pad = "  ".repeat(indent + 1);
+        const end = "  ".repeat(indent);
+        const list = (open, items, close) => (items.length === 0 ? `${open}${close}` : `${open}\n${items.map((x) => pad + x).join(",\n")},\n${end}${close}`);
+        if (Array.isArray(v)) return list("[", v.map((x) => snapText(x, indent + 1)), "]");
+        if (v instanceof rt.VbArray) return `Array(${v.lo.map((lo, d) => `${lo} To ${v.hi[d]}`).join(", ")}) ${list("[", v.data.map((x) => snapText(x, indent + 1)), "]")}`;
+        if (v instanceof Map) return list("Map {", [...v].map(([k, x]) => `${show(k)} => ${snapText(x, indent + 1)}`), "}");
+        if (v instanceof Struct) return list("{", Object.keys(v).map((k) => `${k}: ${snapText(v[k], indent + 1)}`), "}");
+        return show(v);
+    }
+
+    const SNAP_HEADER = L("// RAS のスナップショット（toMatchSnapshot）。`ras test -u` で記録し直す。", "// RAS snapshots (toMatchSnapshot). `ras test -u` records them again.");
+    /** The snapshots of the test file: `__snapshots__/<file>.snap` beside it. */
+    let snaps = null;
+    function snapPath() {
+        if (!options.file) return null;
+        const file = path.resolve(projectRoot(), options.file);
+        return path.join(path.dirname(file), "__snapshots__", `${path.basename(file)}.snap`);
+    }
+    /** `=== <name> ===` and the value's lines, for each record. */
+    function parseSnaps(text) {
+        const entries = new Map();
+        let key = null;
+        let lines = [];
+        const flush = () => {
+            if (key === null) return;
+            while (lines.length && lines[lines.length - 1] === "") lines.pop();
+            entries.set(key, lines.join("\n"));
+        };
+        for (const line of text.split(/\r?\n/)) {
+            const m = /^=== (.*) ===$/.exec(line);
+            if (m) {
+                flush();
+                key = m[1];
+                lines = [];
+            } else if (key !== null) {
+                lines.push(line);
+            }
+        }
+        flush();
+        return entries;
+    }
+    function loadSnaps() {
+        const file = snapPath();
+        let entries = new Map();
+        if (file !== null && fs.existsSync(file)) entries = parseSnaps(fs.readFileSync(file, "utf8"));
+        snaps = { file, entries, used: new Set(), written: 0, updated: 0 };
+    }
+    function writeSnaps() {
+        if (snaps.file === null) return;
+        if (snaps.entries.size === 0) {
+            if (fs.existsSync(snaps.file)) fs.unlinkSync(snaps.file);
+            return;
+        }
+        fs.mkdirSync(path.dirname(snaps.file), { recursive: true });
+        const parts = [SNAP_HEADER, ""];
+        for (const [k, v] of snaps.entries) parts.push(`=== ${k} ===`, v, "");
+        fs.writeFileSync(snaps.file, parts.join("\n"));
+    }
+    /** `expect(actual).toMatchSnapshot(hint)`. */
+    function matchSnapshot(actual, hint) {
+        if (running === null || !running.test) throw rt.makeError(L("`toMatchSnapshot` はテストの本体の中で使います（フックでは使えません）", "Use `toMatchSnapshot` in the body of a test (not in a hook)"), 5);
+        const base = fullName(running.test).join(" > ") + (hint === undefined || hint === null || hint === "" ? "" : `: ${rt.cstr(hint)}`);
+        const n = (running.snapCounts.get(base) || 0) + 1;
+        running.snapCounts.set(base, n);
+        const key = `${base} ${n}`;
+        const text = snapText(actual, 0);
+        snaps.used.add(key);
+        const had = snaps.entries.get(key);
+        if (had === undefined && options.ci) {
+            fail("toMatchSnapshot", false, L(`スナップショット「${key}」がありません（--ci では記録しません。ras test で記録してください）`, `There is no snapshot "${key}" (--ci does not record it; record it with ras test)`), null, show(actual));
+        }
+        if (had === undefined || (options.updateSnapshots && had !== text)) {
+            if (had === undefined) snaps.written++;
+            else snaps.updated++;
+            snaps.entries.set(key, text);
+            return;
+        }
+        if (had === text) return;
+        const a = had.split("\n");
+        const b = text.split("\n");
+        let i = 0;
+        while (i < a.length && i < b.length && a[i] === b[i]) i++;
+        const none = L("（なし）", "(none)");
+        fail(
+            "toMatchSnapshot",
+            false,
+            L(`スナップショット「${key}」と ${i + 1} 行目が違います（意図した変更なら ras test -u で記録し直す）`, `differs from the snapshot "${key}" at line ${i + 1} (if the change is intended, record it again with ras test -u)`),
+            a[i] ?? none,
+            b[i] ?? none,
+            L(`  記録: ${a[i] ?? none}\n  実際: ${b[i] ?? none}`, `  recorded: ${a[i] ?? none}\n  actual:   ${b[i] ?? none}`),
+        );
     }
 
     // ------------------------------------------------------------------------ expect
@@ -276,6 +380,10 @@ module.exports = function createTest(rt) {
                     throw rt.makeError(L(`正規表現 ${JSON.stringify(pattern)} を解釈できません（${e.message}）`, `Cannot parse the regular expression ${JSON.stringify(pattern)} (${e.message})`), 5017);
                 }
                 check("toMatch", ok, L(`/${pattern}/ に一致`, `matching /${pattern}/`));
+            },
+            toMatchSnapshot(hint) {
+                if (negated) throw rt.makeError(L("`not.toMatchSnapshot` は使えません", "`not.toMatchSnapshot` cannot be used"), 5);
+                matchSnapshot(actual, hint);
             },
             toThrow(expected) {
                 if (typeof actual !== "function") throw rt.makeError(L("`toThrow` は `expect(() => ...)` のように、引数なしのラムダに対して使います", "Use `toThrow` on a lambda without parameters, as in `expect(() => ...)`"), 5);
@@ -501,7 +609,7 @@ module.exports = function createTest(rt) {
 
         function runTest(t, snapshot, before, after) {
             if (host() !== null && snapshot !== null) host().restore(snapshot);
-            const state = { printed: [], warnings: [], failure: null };
+            const state = { printed: [], warnings: [], failure: null, test: t, snapCounts: new Map() };
             emit({ type: "start", name: fullName(t), line: t.line, timeoutMs: t.timeout || options.timeoutMs });
             const startedAt = Date.now();
             scopes.push(scope());
@@ -536,6 +644,11 @@ module.exports = function createTest(rt) {
             const durationMs = Date.now() - startedAt;
             const status = failure === null ? "passed" : "failed";
             let workbook = null;
+            // The records of a test that failed are not left unused (`-u` would remove them).
+            if (status === "failed") {
+                const name = fullName(t).join(" > ");
+                for (const k of snaps.entries.keys()) if (k.startsWith(`${name} `) || k.startsWith(`${name}: `)) snaps.used.add(k);
+            }
             if (options.saveWorkbooks === "always" || (options.saveWorkbooks === "failed" && status === "failed")) workbook = saveBooks(t);
             running = null;
             closeScope();
@@ -611,7 +724,20 @@ module.exports = function createTest(rt) {
             closeScope();
         }
 
+        loadSnaps();
         runSuite(rootSuite, [], []);
+        // Records no test used any more are removed by `-u` when every test of the file ran.
+        const unused = [...snaps.entries.keys()].filter((k) => !snaps.used.has(k));
+        const complete = all.every((t) => ["run", "todo"].includes(plan(t))) && !stopped();
+        let removed = 0;
+        if (options.updateSnapshots && complete) {
+            for (const k of unused) snaps.entries.delete(k);
+            removed = unused.length;
+        }
+        if (snaps.written > 0 || snaps.updated > 0 || removed > 0) writeSnaps();
+        if (snaps.entries.size > 0 || removed > 0 || snaps.written > 0) {
+            emit({ type: "snapshots", file: snaps.file === null ? null : path.relative(projectRoot(), snaps.file).split(path.sep).join("/"), written: snaps.written, updated: snaps.updated, unused: unused.length - removed, removed });
+        }
         emit({ type: "done", failures });
         return failures;
     }
@@ -628,6 +754,7 @@ module.exports = function createTest(rt) {
         useWorkbook,
         tempDir,
         printed,
+        projectDir: () => projectRoot(),
         mockMsgBox: dialogMock("msgBox"),
         mockInputBox: dialogMock("inputBox"),
         mockGetOpenFilename: dialogMock("getOpenFilename"),

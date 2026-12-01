@@ -113,27 +113,53 @@ pub fn find_node() -> Result<Node, String> {
 /// The `ras_book` addon: `RAS_BOOK_ADDON`, or `ras_book.node` next to this program. In a
 /// development build the library Cargo built is next to it instead, and is copied to that name.
 pub fn find_book_addon() -> Result<PathBuf, String> {
-    if let Some(p) = std::env::var_os("RAS_BOOK_ADDON").filter(|p| !p.is_empty()) {
+    find_addon("ras_book", "RAS_BOOK_ADDON").map_err(|dir| match dir {
+        Ok(dir) => trf!(
+            "Excel 互換レイヤーのファイル ras_book.node が {} にありません。配布物の ras_book.node を ras と同じフォルダーに置くか、環境変数 RAS_BOOK_ADDON でパスを指定してください",
+            "The Excel stand-in ras_book.node is not in {}. Put the ras_book.node of the distribution in the folder of ras, or set its path in the environment variable RAS_BOOK_ADDON",
+            dir.display()
+        ),
+        Err(e) => e,
+    })
+}
+
+/// The `ras_com` addon (Excel over COM, Windows): `RAS_COM_ADDON`, or `ras_com.node` next to
+/// this program, found as [`find_book_addon`] finds its addon.
+pub fn find_com_addon() -> Result<PathBuf, String> {
+    find_addon("ras_com", "RAS_COM_ADDON").map_err(|dir| match dir {
+        Ok(dir) => trf!(
+            "Excel に接続するアドオン ras_com.node が {} にありません。配布物の ras_com.node を ras と同じフォルダーに置くか、環境変数 RAS_COM_ADDON でパスを指定してください",
+            "The addon ras_com.node that connects to Excel is not in {}. Put the ras_com.node of the distribution in the folder of ras, or set its path in the environment variable RAS_COM_ADDON",
+            dir.display()
+        ),
+        Err(e) => e,
+    })
+}
+
+/// The addon `<name>.node`: the path in `var`, or next to this program. The error is the folder
+/// it was looked for in (`Ok`), or what else went wrong (`Err`).
+fn find_addon(name: &str, var: &str) -> Result<PathBuf, Result<PathBuf, String>> {
+    if let Some(p) = std::env::var_os(var).filter(|p| !p.is_empty()) {
         let p = PathBuf::from(p);
         return if p.is_file() {
             Ok(p)
         } else {
-            Err(trf!(
-                "RAS_BOOK_ADDON の {} が見つかりません",
-                "{} of RAS_BOOK_ADDON not found",
+            Err(Err(trf!(
+                "{var} の {} が見つかりません",
+                "{} of {var} not found",
                 p.display()
-            ))
+            )))
         };
     }
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = std::env::current_exe().map_err(|e| Err(e.to_string()))?;
     let dir = exe.parent().unwrap_or(Path::new("."));
-    let addon = dir.join("ras_book.node");
+    let addon = dir.join(format!("{name}.node"));
     let built = dir.join(if cfg!(windows) {
-        "ras_book.dll"
+        format!("{name}.dll")
     } else if cfg!(target_os = "macos") {
-        "libras_book.dylib"
+        format!("lib{name}.dylib")
     } else {
-        "libras_book.so"
+        format!("lib{name}.so")
     });
     if built.is_file() {
         let newer = |a: &Path, b: &Path| match (
@@ -145,7 +171,7 @@ pub fn find_book_addon() -> Result<PathBuf, String> {
         };
         if !addon.is_file() || newer(&built, &addon) {
             // Another `ras` may be copying it at the same time: copy aside, then rename.
-            let tmp = dir.join(format!("ras_book.node.{}", std::process::id()));
+            let tmp = dir.join(format!("{name}.node.{}", std::process::id()));
             if std::fs::copy(&built, &tmp).is_ok() && std::fs::rename(&tmp, &addon).is_err() {
                 let _ = std::fs::remove_file(&tmp);
             }
@@ -154,11 +180,7 @@ pub fn find_book_addon() -> Result<PathBuf, String> {
     if addon.is_file() {
         return Ok(addon);
     }
-    Err(trf!(
-        "Excel 互換レイヤーのファイル ras_book.node が {} にありません。配布物の ras_book.node を ras と同じフォルダーに置くか、環境変数 RAS_BOOK_ADDON でパスを指定してください",
-        "The Excel stand-in ras_book.node is not in {}. Put the ras_book.node of the distribution in the folder of ras, or set its path in the environment variable RAS_BOOK_ADDON",
-        dir.display()
-    ))
+    Err(Ok(dir.to_path_buf()))
 }
 
 /// Writes generated JavaScript into `dir`, emptied first (stale modules would still be found).

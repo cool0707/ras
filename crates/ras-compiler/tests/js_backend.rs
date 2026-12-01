@@ -2541,3 +2541,37 @@ export function run(): void {
         "not eq|not ne|not !eq|f|error 94|error 94|false|ne\n"
     );
 }
+
+#[test]
+fn a_field_typed_by_its_initializer_is_known_in_a_method_checked_from_another_module() {
+    // `c`'s initializer is checked first and checks `size`, which infers its return type, before
+    // the class fields of `b`: the field's type comes from its initializer on first use.
+    let a = "export class Item {\n    n: int = 1;\n    check(k: int) {\n        debug.print(k);\n    }\n}\n";
+    let b = "import { Item } from \"src/a\";\nexport class Rule {\n    private usageItem = new Item();\n    size() {\n        this.usageItem.check(2);\n        return this.usageItem.n;\n    }\n}\n";
+    let c = "import { Rule } from \"src/b\";\nexport let s = new Rule().size();\n";
+    let files = [("a", a), ("b", b), ("c", c)];
+    let (_, out) = compile(&files);
+    let js = &out
+        .files
+        .iter()
+        .find(|f| f.rel_path == "b.js")
+        .unwrap()
+        .text;
+    assert!(js.contains("this.usageItem.check(2);"), "{js}");
+    assert!(js.contains("return this.usageItem.n;"), "{js}");
+}
+
+#[test]
+fn a_conditional_into_any_keeps_each_branch_as_it_is() {
+    // As the VBA build stores each branch into the Variant: the number is not made a string.
+    let src = "export function pick(flag: boolean, n: int): any {\n    const v: any = flag ? \"text\" : n;\n    return v;\n}\n";
+    let files = [("m", src)];
+    let (_, out) = compile(&files);
+    let js = &out
+        .files
+        .iter()
+        .find(|f| f.rel_path == "m.js")
+        .unwrap()
+        .text;
+    assert!(!js.contains("cstr(n)"), "{js}");
+}

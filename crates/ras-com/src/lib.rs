@@ -6,7 +6,7 @@
 //!
 //! The addon only exists on Windows; on other platforms the crate holds the dialog model alone.
 
-pub mod dialog;
+pub use ras_excel::dialog;
 
 // The test build of the crate has no Node exports (`#[napi]` registers them only in the addon),
 // so what only Node calls looks unused there (clippy on Windows: `--all-targets`).
