@@ -3602,7 +3602,7 @@ In test files and test helper modules, the following names can be used without `
 | `beforeAll(fn)` / `afterAll(fn)` | Run once before the first test and after the last test of that `describe` (the file, at the top level) |
 | `beforeEach(fn)` / `afterEach(fn)` | Run before and after each test in that `describe`. `beforeEach` runs starting from the outermost, and `afterEach` starting from the innermost |
 
-* **Execution order:** Tests in a file run one at a time in the order written (not in parallel). Files may run in parallel (the results do not change because of the isolation in §14.12.6). `--sequence` (§14.12.7) runs one file at a time.
+* **Execution order:** Tests in a file run one at a time in the order written (not in parallel). Files may run in parallel (the results do not change because of the isolation in §14.12.6). On the Excel stand-in, the files run in processes of their own, as many at a time as there are CPUs, and the results are shown in the order of the files (each once its file has finished). With `--sequence` (§14.12.7), `--excel`, `--inspect-brk` or `--bail`, one file runs at a time.
 * **Hook failures:** If `beforeAll` fails, all tests in that `describe` fail (their bodies are not run). If `beforeEach` fails, the body of that test is not run and the test fails; `afterEach` still runs.
 * **Timeout:** The default is 10 seconds per test (`timeout-ms` in `[test]`). When exceeded, the test fails and the run of that file is aborted (the remaining tests fail). Because JavaScript execution cannot be stopped midway, the whole process is terminated.
 * **No `async`:** Test bodies run synchronously. `sleep` / `waitUntil` and `DoEvents` behave as in debug runs.

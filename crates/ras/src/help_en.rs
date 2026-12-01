@@ -146,7 +146,7 @@ const EN: &[(&str, &str)] = &[
     ("テストファイルを実行する Node をインスペクター付きで起動し、デバッガーが接続するまで最初の行で止める（タイムアウトは無効になる）", "Start the Node that runs each test file with the inspector, and wait at its first line until a debugger attaches (the timeout is turned off)"),
     ("RAS 上ではなく、起動した Excel で実行する（ブックのコピーにプロジェクトを書き込み、テストごとに開き直す。Windows のみ）", "Run in an Excel started for it instead of on RAS (the project is written into a copy of the workbook, reopened for each test; Windows only)"),
     ("test.only と、置き換えていないダイアログをエラーにする", "Make test.only and dialogs that are not replaced errors"),
-    ("テストファイルを 1 つずつ実行する（現状は常に 1 つずつ実行する）", "Run the test files one at a time (currently they always are)"),
+    ("テストファイルを 1 つずつ実行する（既定では、Excel 互換レイヤーで実行するとき、複数のファイルを並行して実行する）", "Run the test files one at a time (by default, on the Excel stand-in, several files run in parallel)"),
     ("失敗が N 件になったら打ち切る", "Stop after N failures"),
     // ras sheet
     ("このシートの前に置く（コード名か見出しの名前）", "Put it before this sheet (a code name or a tab name)"),
