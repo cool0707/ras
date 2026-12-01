@@ -77,6 +77,14 @@ In VS Code, "RAS: Show workbook in sheet preview" (also in the right-click menu 
 
 For editing in the grid (the sheet preview in VS Code and the playground) and `ras book edit`, see [Editing workbooks](book-edit.md).
 
+## Making a workbook from CSV and JSON (ras book new)
+
+Makes a workbook for the input of tests from CSV and JSON files. The sheet names and code names follow the project's workbook, so `useWorkbook` takes it as it is.
+
+```sh
+ras book new test/fixtures/sales.xlsx --sheet Sheet1=data/sales.csv --sheet Master=data/master.json
+```
+
 ## Making inputs for tests (ras book samples)
 
 Makes samples by editing a real workbook (with mistakes put in, with sheets missing, and so on) from a recipe (JSON), all at once. Excel is not needed.

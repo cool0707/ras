@@ -13,7 +13,7 @@ description: 言語仕様（Draft v0.7）とコマンドの実装状況、仕様
 | `form new` / `form check` / `form pull` | 実装済み |
 | `sync` | 実装済み（Windows のみ。Excel で開いているブックへ、モジュールとユーザーフォームを反映する。`--pull` は未実装） |
 | `setup` / `typegen` / `pack --via-excel` | 未実装（実行するとその旨を表示して終了） |
-| `run` / `book dump` / `book diff` / `book view` / `book edit` / `book samples` | 実装済み（仕様 §14.13、§14.14） |
+| `run` / `book dump` / `book diff` / `book view` / `book edit` / `book samples` / `book new` | 実装済み（仕様 §14.13、§14.14） |
 | `explain` / `cheatsheet` / `doc` | 実装済み（仕様 §14.15） |
 | `test` | 実装済み（仕様 §14.12。`--excel` は Windows のみ） |
 | `excel run` / `excel compile` / `excel compare` | 実装済み（仕様 §14.17。Windows のみ） |

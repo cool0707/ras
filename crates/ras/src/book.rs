@@ -143,6 +143,23 @@ pub enum BookCommand {
         #[arg(long, value_name = "FILE")]
         only: Vec<String>,
     },
+    /// CSV・JSON から新しいブックを作る（シートの名前とコード名はプロジェクトのブックに合わせる。テスト・デバッグの入力のため。Excel は不要）
+    New {
+        /// 作るブック（.xlsx / .xlsm）
+        output: PathBuf,
+        /// シートとその中身（例: --sheet 売上=data/sales.csv、--sheet Sheet2=data/master.json。シート名かコード名。ファイルを省くと空のシート）
+        #[arg(long, value_name = "SHEET=FILE")]
+        sheet: Vec<String>,
+        /// シートの構成を合わせるブック（省略時は ras.toml の project.workbook。--no-template で合わせない）
+        #[arg(long, value_name = "FILE")]
+        template: Option<PathBuf>,
+        /// プロジェクトのブックのシートを使わず、--sheet のシートだけで作る
+        #[arg(long)]
+        no_template: bool,
+        /// 既にあるファイルを置き換える
+        #[arg(long)]
+        force: bool,
+    },
     /// 2 つのブックのセル（値・数式・表示形式。--styles で書式も）と構造（シート、行・列の挿入と削除の推定）の差分を出力する
     Diff {
         before: PathBuf,

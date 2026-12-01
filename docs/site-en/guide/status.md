@@ -13,7 +13,7 @@ This page summarizes what is and is not implemented compared with the language s
 | `form new` / `form check` / `form pull` | Implemented |
 | `sync` | Implemented (Windows only. Applies modules and user forms to a workbook open in Excel. `--pull` is not implemented) |
 | `setup` / `typegen` / `pack --via-excel` | Not implemented (running them prints a message saying so and exits) |
-| `run` / `book dump` / `book diff` / `book view` / `book edit` / `book samples` | Implemented (spec §14.13, §14.14) |
+| `run` / `book dump` / `book diff` / `book view` / `book edit` / `book samples` / `book new` | Implemented (spec §14.13, §14.14) |
 | `explain` / `cheatsheet` / `doc` | Implemented (spec §14.15) |
 | `test` | Implemented (spec §14.12. `--excel` is Windows only) |
 | `excel run` / `excel compile` / `excel compare` | Implemented (spec §14.17. Windows only) |

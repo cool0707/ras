@@ -77,6 +77,14 @@ VS Code では「RAS: ブックをシートプレビューで表示」（エク�
 
 グリッドでの編集（VS Code のシートプレビュー・プレイグラウンド）と `ras book edit` は [ブックを編集する](book-edit.md) を参照してください。
 
+## CSV・JSON からブックを作る（ras book new）
+
+テストの入力にするブックを CSV・JSON から作ります。シートの名前とコード名はプロジェクトのブックに合わせるので、`useWorkbook` でそのまま使えます。
+
+```sh
+ras book new test/fixtures/sales.xlsx --sheet Sheet1=data/sales.csv --sheet マスタ=data/master.json
+```
+
 ## テストの入力を作る（ras book samples）
 
 実際のブックを書き換えたサンプル（誤りを入れたもの、シートの足りないものなど）を、レシピ（JSON）からまとめて作ります。Excel は要りません。

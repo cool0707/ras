@@ -8,6 +8,7 @@ use clap::{Parser, Subcommand};
 use ras_i18n::{tr, trf};
 
 mod book;
+mod book_new;
 mod doc;
 mod excel;
 mod explain;
@@ -1725,6 +1726,33 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             } else {
                 println!("{}", trf!("{} を書き換えました", "Updated {}", written.display()));
             }
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Book { action: book::BookCommand::New { output, sheet, template, no_template, force } } => {
+            if output.exists() && !*force {
+                return Err(trf!("{} は既にあります（--force で置き換えます）", "{} already exists (--force replaces it)", output.display()));
+            }
+            let sheets = sheet.iter().map(|s| book_new::parse_sheet(s)).collect::<Result<Vec<_>, _>>()?;
+            let template = if *no_template {
+                None
+            } else {
+                match template {
+                    Some(t) => Some(t.clone()),
+                    None => find_root(project).ok().and_then(|root| {
+                        let (cfg, _) = ras_compiler::load_project(&root).ok()?;
+                        workbook_path(&root, &cfg, None).filter(|b| b.is_file())
+                    }),
+                }
+            };
+            let template_sheets = match &template {
+                Some(t) => book_new::template_sheets(t)?,
+                None => Vec::new(),
+            };
+            let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+            for line in book_new::make(output, &template_sheets, &sheets, &cwd)? {
+                println!("{line}");
+            }
+            println!("{}", trf!("{} を作成しました", "Created {}", output.display()));
             Ok(ExitCode::SUCCESS)
         }
         Command::Book { action: book::BookCommand::Samples { recipe, check, only } } => book::samples_cmd(recipe, *check, only),

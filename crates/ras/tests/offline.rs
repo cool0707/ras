@@ -3043,3 +3043,57 @@ fn standin_list_is_up_to_date() {
         );
     }
 }
+
+/// `ras book new`: a workbook from CSV / JSON with the sheets (names and code names) of the
+/// project's workbook.
+#[test]
+fn book_new_makes_a_workbook_from_csv_and_json() {
+    let mut book = sales();
+    book.add_sheet(1, Some("マスタ")).unwrap();
+    let dir = project("book-new", &mut book, &[]);
+    std::fs::write(
+        dir.join("s.csv"),
+        "コード,数量,メモ\r\nA1,3,\"x,y\"\r\nB2,十二,\r\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("m.json"), r#"[{"code":"A","price":100}]"#).unwrap();
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "book",
+            "new",
+            "test/fixtures/in.xlsx",
+            "--sheet",
+            "Sheet1=s.csv",
+            "--sheet",
+            "マスタ=m.json",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("Sheet1: s.csv から 3 行 × 3 列"), "{out}");
+    let b = Book::open(&dir.join("test/fixtures/in.xlsx")).unwrap();
+    assert_eq!(b.sheet_count(), 2);
+    assert_eq!(b.sheet_name(1), Some("マスタ"));
+    assert_eq!(b.code_name(1), Some("Sheet2".to_string()));
+    let (_, dump, _) = ras(
+        &dir,
+        &["book", "dump", "test/fixtures/in.xlsx", "--sheet", "Sheet1"],
+    );
+    assert!(
+        dump.contains("B2\t3") && dump.contains("C2\t\"x,y\"") && dump.contains("B3\t\"十二\""),
+        "{dump}"
+    );
+    let (_, dump, _) = ras(
+        &dir,
+        &["book", "dump", "test/fixtures/in.xlsx", "--sheet", "マスタ"],
+    );
+    assert!(
+        dump.contains("A1\t\"code\"") && dump.contains("B2\t100"),
+        "{dump}"
+    );
+    // An existing file is kept without --force.
+    let (code, _, err) = ras(&dir, &["book", "new", "test/fixtures/in.xlsx"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("--force"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
