@@ -220,6 +220,7 @@ pub const EN: &[(&str, &str, &str, Option<&str>)] = &[
     ("E0901", "Identifier with characters VBA cannot use", "The identifier has characters that the target code page (`[target] codepage` in `ras.toml`, 932 by default) cannot represent. The VBA source is saved in that code page, so rename the identifier.", None),
     ("E0902", "Line too long", "A line of the generated VBA is too long and cannot be split even with line continuations (up to 24). Shorten the expression by splitting it into variables.", None),
     ("E0903", "Procedure too large", "A procedure of the generated VBA exceeds the VBA limit (64 KB). Split the function.", None),
+    ("E0904", "A problem in the generated VBA (a defect of RAS)", "`ras build` checks the generated VBA under the conditions of both 32-bit and 64-bit Office (`#If Win64`) and reports this error when it finds what the VBE cannot compile (a block left open, a name declared twice, a `Declare` without `PtrSafe`, an unclosed string or parenthesis, a line longer than 1023 characters, more than 24 line continuations). It is a defect of RAS, not an error of the program: please report the message and the program. To work around it, try writing the function of that module differently.", None),
     // ---- warnings
     ("W0110", "Unknown loop decorator", "A decorator on a loop (other than `@bulk`, `@nodoevents` and so on) is ignored. Check its spelling.", None),
     (

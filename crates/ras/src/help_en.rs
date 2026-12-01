@@ -56,6 +56,7 @@ const EN: &[(&str, &str)] = &[
     ("型定義の API（シグネチャ・説明・VBA での名前・Excel 互換レイヤーで使えるか）を表示する", "Show the API of the type definitions (the signature, description, VBA name and whether the Excel stand-in has it)"),
     ("引く名前（Range.find、Excel.Worksheet、msgBox、xlUp、path.join など。大文字小文字は区別しない）", "The name to look up (Range.find, Excel.Worksheet, msgBox, xlUp, path.join…; case-insensitive)"),
     ("Excel 互換レイヤーが再現するオブジェクトのメンバーごとの対応状況の一覧を Markdown（--json で JSON Lines）で出力する", "Write the list of the members of the objects the Excel stand-in models and whether it has each, as Markdown (JSON Lines with --json)"),
+    ("JSON で出力する", "Write JSON"),
     ("型・列挙型・モジュールのメンバーの一覧を表示する", "List the members of a type, enum or module"),
     ("型チェック・リントのみ行う", "Only type-check and lint"),
     ("機械的に直せる警告（Excel / VBA のメンバー名の大文字小文字など）をソースに書き戻す", "Write the fixes of mechanically fixable warnings (the case of Excel / VBA member names and the like) back to the sources"),

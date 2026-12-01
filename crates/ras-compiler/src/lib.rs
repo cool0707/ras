@@ -39,6 +39,7 @@ pub mod testing;
 pub mod userform;
 pub mod vba;
 pub mod vba2ras;
+pub mod vbacheck;
 
 use std::path::{Path, PathBuf};
 
