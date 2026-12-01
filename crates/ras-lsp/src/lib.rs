@@ -343,7 +343,17 @@ impl Server {
                 Severity::Info => 3,
                 Severity::Hint => 4,
             };
-            json!({ "range": Self::range(prog, m, d.span), "severity": severity, "code": d.code, "source": "ras", "message": d.message })
+            let related: Vec<Value> = prog
+                .related
+                .iter()
+                .filter(|r| r.module == m && r.start == u32::from(d.span.start()) && r.code == d.code)
+                .map(|r| json!({ "location": { "uri": self.uri_for(prog, r.at_module), "range": Self::range(prog, r.at_module, r.at) }, "message": r.message }))
+                .collect();
+            let mut v = json!({ "range": Self::range(prog, m, d.span), "severity": severity, "code": d.code, "source": "ras", "message": d.message });
+            if !related.is_empty() {
+                v["relatedInformation"] = json!(related);
+            }
+            v
         };
         let build_diags = self.build.iter().flat_map(|b| b.diagnostics.iter());
         // Hints of what may give another result on RAS than in VBA (I0520).

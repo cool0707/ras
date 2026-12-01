@@ -22,6 +22,20 @@ pub struct Diagnostic {
     pub span: Span,
 }
 
+/// A place that explains a diagnostic (the first declaration of a name declared twice): what
+/// editors show as its related information and `--message-format json` as `related`.
+#[derive(Clone, Debug)]
+pub struct Related {
+    /// The diagnostic: its module, the start of its range and its code.
+    pub module: ModuleId,
+    pub start: u32,
+    pub code: &'static str,
+    /// The place.
+    pub at_module: ModuleId,
+    pub at: Span,
+    pub message: String,
+}
+
 /// A mechanical correction of the source (`ras check --fix`, editor quick fix).
 #[derive(Clone, Debug)]
 pub struct Fix {

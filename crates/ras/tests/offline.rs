@@ -3097,3 +3097,25 @@ fn book_new_makes_a_workbook_from_csv_and_json() {
     assert!(err.contains("--force"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The related location of a diagnostic: the first declaration of a name declared twice.
+#[test]
+fn diagnostics_have_related_locations() {
+    let dir = project(
+        "related",
+        &mut sales(),
+        &[("src/m.ras", "function dup() {}\nfunction dup() {}\n")],
+    );
+    let (code, out, _) = ras(&dir, &["check", "--message-format", "json"]);
+    assert_eq!(code, 1);
+    let v: serde_json::Value =
+        serde_json::from_str(out.lines().find(|l| l.contains("E0101")).unwrap()).unwrap();
+    assert_eq!(v["related"][0]["file"], "src/m.ras");
+    assert_eq!(v["related"][0]["range"]["start"]["line"], 1);
+    let (_, _, err) = ras(&dir, &["check"]);
+    assert!(
+        err.contains("= `dup` の最初の宣言: src/m.ras:1:10"),
+        "{err}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

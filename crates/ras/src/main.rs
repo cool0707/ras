@@ -414,6 +414,11 @@ fn report(prog: &Program, diags: &[Diagnostic], show_hints: bool) -> usize {
                 line + 1,
                 "^".repeat(width)
             );
+            for r in related_of(prog, d) {
+                let at = &prog.modules[r.at_module];
+                let (l, c) = at.line_col_utf16(u32::from(r.at.start()));
+                eprintln!("   = {}: {}:{}:{}", r.message, at.rel_path, l + 1, c + 1);
+            }
         }
         eprintln!();
     }
@@ -440,6 +445,16 @@ fn report(prog: &Program, diags: &[Diagnostic], show_hints: bool) -> usize {
 
 /// A diagnostic as `--message-format json` writes it: lines and columns are 1-based, columns
 /// in UTF-16 code units (as editors count them); `fixes` are the edits `ras check --fix` makes.
+/// The places related to diagnostic `d` (spec §14.15).
+fn related_of<'a>(
+    prog: &'a Program,
+    d: &'a Diagnostic,
+) -> impl Iterator<Item = &'a ras_compiler::diag::Related> {
+    prog.related.iter().filter(move |r| {
+        Some(r.module) == d.module && r.start == u32::from(d.span.start()) && r.code == d.code
+    })
+}
+
 fn diagnostic_json(prog: &Program, d: &Diagnostic) -> serde_json::Value {
     use serde_json::json;
     let severity = match d.severity {
@@ -468,6 +483,12 @@ fn diagnostic_json(prog: &Program, d: &Diagnostic) -> serde_json::Value {
             .collect();
         if !fixes.is_empty() {
             out["fixes"] = json!(fixes);
+        }
+        let related: Vec<serde_json::Value> = related_of(prog, d)
+            .map(|r| json!({ "file": prog.modules[r.at_module].rel_path, "range": range(r.at_module, r.at), "message": r.message }))
+            .collect();
+        if !related.is_empty() {
+            out["related"] = json!(related);
         }
     }
     if explain::find(d.code).is_some() {

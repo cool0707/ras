@@ -1189,6 +1189,8 @@ pub struct Program {
     pub diagnostics: Vec<Diagnostic>,
     /// Corrections that can be applied mechanically (`ras check --fix`).
     pub fixes: Vec<crate::diag::Fix>,
+    /// The places related to diagnostics (spec §14.15).
+    pub related: Vec<crate::diag::Related>,
     /// Corrections of errors in code converted from VBA that keep what the VBA did (a number
     /// used as a condition, the default member of a `Range` …). Only the take-over of a
     /// workbook's VBA applies them, to the files it converted (spec §14.7.1).
@@ -1240,6 +1242,23 @@ impl Program {
             Sym::Class(c) => Some(*c),
             _ => None,
         }
+    }
+
+    /// Where what `sym` names is declared, when it is in a module.
+    pub fn sym_location(&self, sym: &Sym) -> Option<(ModuleId, Span)> {
+        let (m, span) = match sym {
+            Sym::Fn(f) => (self.fns.get(*f)?.module, self.fns[*f].name_span),
+            Sym::Class(c) => (self.classes.get(*c)?.module, self.classes[*c].name_span),
+            Sym::Enum(e) => (self.enums.get(*e)?.module, self.enums[*e].name_span),
+            Sym::EnumMember(e, i) => (
+                self.enums.get(*e)?.module,
+                self.enums[*e].members.get(*i)?.span,
+            ),
+            Sym::Var(v) => (self.vars.get(*v)?.module, self.vars[*v].name_span),
+            Sym::Struct(s) => (self.structs.get(*s)?.module, self.structs[*s].name_span),
+            _ => return None,
+        };
+        (!span.is_empty()).then_some((m, span))
     }
 
     pub fn class_display(&self, id: ClassId) -> String {
