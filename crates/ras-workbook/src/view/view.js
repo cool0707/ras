@@ -4003,6 +4003,15 @@
         pickAfter(keyOf(moves[0][0]));
         return postEdit(moves.map(([obj, b]) => ({ op: "object", sheet: view.sheet.name, ...target(obj), ...anchorOf(Math.max(0, b.x), Math.max(0, b.y)), width: Math.max(0, Math.round(b.w)), height: Math.max(0, Math.round(b.h)) })));
     }
+    // A line or a connector: moved by its ends (its box is where they are, its flips which way
+    // it goes).
+    const isLine = (obj) => !!obj && obj.el === "cxnSp";
+    // Where an end of a line is in its box (w × h, px; before the box is turned): its start is at
+    // the top left unless flipped.
+    function lineEnd(obj, end, w, h) {
+        const start = end === "start";
+        return [!!obj.flipH === start ? w : 0, !!obj.flipV === start ? h : 0];
+    }
     // The handles of the selected object: its sides and corners size it.
     const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
     // (In a frame turned as the object is; above it, the handle that turns it.)
@@ -4011,6 +4020,24 @@
         box.classList.add("framed");
         const frame = box.appendChild(el("div", "objframe"));
         if (obj.rot) frame.style.transform = `rotate(${obj.rot}deg)`;
+        // A line (a connector): a handle at each of its ends, as Excel has them, and no frame.
+        if (isLine(obj)) {
+            frame.classList.add("line");
+            const [w, h] = [box.offsetWidth, box.offsetHeight];
+            for (const end of ["start", "end"]) {
+                const [x, y] = lineEnd(obj, end, w, h);
+                const d = frame.appendChild(el("div", "objhandle end"));
+                Object.assign(d.style, { left: `${x}px`, top: `${y}px` });
+                d.title = T("線の端（ドラッグして動かす。Shift で水平・垂直・45°）", "End of the line (drag to move it; Shift: across, down or at 45°)");
+                d.addEventListener("mousedown", (e) => {
+                    if (e.button !== 0) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    beginObjectDrag(e, box, obj, end);
+                });
+            }
+            return;
+        }
         const handles = canTurn(obj) ? HANDLES.concat(["rot"]) : HANDLES;
         for (const h of handles) {
             const d = frame.appendChild(el("div", `objhandle ${h}`));
@@ -4329,6 +4356,10 @@
             dragAdjust(e, d);
             return;
         }
+        if (d.how === "start" || d.how === "end") {
+            dragLineEnd(e, d, dx, dy);
+            return;
+        }
         const f = d.from;
         let { x, y, w, h } = f;
         const turn = ((d.obj.rot || 0) * Math.PI) / 180;
@@ -4404,6 +4435,88 @@
             });
         }
     }
+    // An end of a line dragged (the other stays where it is): the line drawn where it will go,
+    // as Excel draws it (no dashed outline).
+    function dragLineEnd(e, d, dx, dy) {
+        const f = d.from;
+        // The ends on the sheet (the box turned about its center, as it is drawn).
+        const turn = ((d.obj.rot || 0) * Math.PI) / 180;
+        const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+        const onSheet = ([px, py]) => {
+            const [lx, ly] = [px - f.w / 2, py - f.h / 2];
+            return [f.x + f.w / 2 + lx * cos - ly * sin, f.y + f.h / 2 + lx * sin + ly * cos];
+        };
+        const other = d.how === "start" ? "end" : "start";
+        const [x0, y0] = onSheet(lineEnd(d.obj, other, f.w, f.h));
+        const [mx, my] = onSheet(lineEnd(d.obj, d.how, f.w, f.h));
+        let [x1, y1] = [mx + dx, my + dy];
+        // Shift: across, down, or at 45°.
+        if (e.shiftKey) {
+            const [w, h] = [Math.abs(x1 - x0), Math.abs(y1 - y0)];
+            if (w < h / 2 || h < w / 2) {
+                if (w < h) x1 = x0;
+                else y1 = y0;
+            } else {
+                const k = Math.max(w, h);
+                x1 = x0 + Math.sign(x1 - x0 || 1) * k;
+                y1 = y0 + Math.sign(y1 - y0 || 1) * k;
+            }
+        }
+        // 枠線に合わせる (or Alt): the end moved to the nearest corner of the cells.
+        else if (saved.snapGrid || e.altKey) [x1, y1] = [nearestBorder(true, x1), nearestBorder(false, y1)];
+        // (From start to end: flipped where the end is left of or above the start.)
+        const [sx, sy, ex, ey] = d.how === "end" ? [x0, y0, x1, y1] : [x1, y1, x0, y0];
+        d.now = { x: Math.min(sx, ex), y: Math.min(sy, ey), w: Math.abs(ex - sx), h: Math.abs(ey - sy), flipH: ex < sx, flipV: ey < sy };
+        drawLineAt(d, d.now);
+    }
+    // The line itself drawn in a box (a copy of it: the object hidden meanwhile, not turned): its
+    // straight paths from end to end, the others stretched to the box; flipped as it goes.
+    function drawLineAt(d, n) {
+        if (!d.ghost) {
+            d.ghost = copyOfObject(d.box);
+            d.ghost.classList.add("lineend");
+            d.ghost.style.transform = "none";
+            d.box.classList.add("sizing");
+            d.paths = [...d.ghost.querySelectorAll("svg > g path")].map((p) => [p, p.getAttribute("d")]);
+            // Its arrowheads its own (those of the object hidden are not seen).
+            d.ghost.querySelectorAll("marker[id]").forEach((m) => {
+                const id = m.id;
+                m.id = `${id}-drag`;
+                d.ghost.querySelectorAll(`[marker-start="url(#${id})"], [marker-end="url(#${id})"]`).forEach((p) => {
+                    for (const a of ["marker-start", "marker-end"]) if (p.getAttribute(a) === `url(#${id})`) p.setAttribute(a, `url(#${m.id})`);
+                });
+            });
+        }
+        Object.assign(d.ghost.style, { left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px` });
+        const svg = d.ghost.querySelector("svg");
+        const g = svg && svg.querySelector(":scope > g");
+        if (!g) return;
+        // (In points, as the page draws shapes; a line across or down is not of no size.)
+        const [W, H] = [Math.max(n.w, 0.01) * 0.75, Math.max(n.h, 0.01) * 0.75];
+        const [fw, fh] = [Math.max(d.from.w, 0.01) * 0.75, Math.max(d.from.h, 0.01) * 0.75];
+        svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+        const flip = `translate(${n.flipH ? W : 0},${n.flipV ? H : 0}) scale(${n.flipH ? -1 : 1},${n.flipV ? -1 : 1})`;
+        const straight = /^\s*M\s*[-\d.e]+[ ,]+[-\d.e]+\s*L\s*[-\d.e]+[ ,]+[-\d.e]+\s*$/i;
+        if (d.paths.every(([, p]) => straight.test(p || ""))) {
+            g.setAttribute("transform", flip);
+            for (const [p] of d.paths) p.setAttribute("d", `M0,0 L${W},${H}`);
+        } else g.setAttribute("transform", `${flip} scale(${W / fw},${H / fh})`);
+    }
+    // A line whose end was dragged: its box and its flips (no longer turned: its ends say where
+    // it goes).
+    function endLineDrag(d) {
+        const n = d.now;
+        if (!view || busy || !movable(d.obj)) {
+            unmove(d);
+            return;
+        }
+        const op = { op: "object", sheet: view.sheet.name, ...target(d.obj), ...anchorOf(Math.max(0, n.x), Math.max(0, n.y)), width: Math.max(0, Math.round(n.w)), height: Math.max(0, Math.round(n.h)), flipH: n.flipH, flipV: n.flipV };
+        pickAfter(keyOf(d.obj));
+        // (Turned: first not turned, then placed, so that the box placed is not turned again.)
+        // (Sent: the line stays drawn so until the sheet is drawn again.)
+        if (postEdit(d.obj.rot ? [{ op: "object", sheet: view.sheet.name, ...target(d.obj), rotation: 0 }, op] : [op])) undrag = () => unmove(d);
+        else unmove(d);
+    }
     function dragNotMade() {
         if (undrag) undrag();
         undrag = null;
@@ -4457,6 +4570,10 @@
         if (d.redraw) cancelAnimationFrame(d.redraw);
         swallowClick = true;
         setTimeout(() => (swallowClick = false));
+        if (d.how === "start" || d.how === "end") {
+            endLineDrag(d);
+            return;
+        }
         const sized = d.how !== "rot" && d.how !== "adj" && d.how !== "move";
         // (A size sent: its copy stays until the sheet is drawn again, as the object is hidden.)
         if (d.ghost && !sized) d.ghost.remove();
