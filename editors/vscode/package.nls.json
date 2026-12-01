@@ -34,6 +34,7 @@
   "command.generateTest": "Generate Test",
   "command.userForm.debug": "Debug Form",
   "command.book.show": "Show Workbook in Sheet Preview",
+  "command.test.openWorkbook": "Show the Failed Test's Workbook in Sheet Preview",
   "command.sheet.show": "Show Sheet Preview",
   "command.sheet.add": "Add Sheet",
   "command.sheet.copy": "Copy Sheet",

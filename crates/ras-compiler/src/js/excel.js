@@ -2718,6 +2718,19 @@ module.exports = function createExcel(rt, addon, options) {
         }
         return written;
     }
+    /**
+     * Saves the workbooks of `snap` (what `snapshot` took) into `dir`, named as `saveAll` names
+     * them: what a test started from, for comparing with what it left.
+     */
+    function saveSnapshotBooks(snap, dir, base) {
+        const written = [];
+        fs.mkdirSync(dir, { recursive: true });
+        for (const b of snap.books) {
+            const name = b.project ? base : `${base} - ${path.parse(b.name).name}`;
+            written.push(book(() => Book.fromBytes(b.bytes).save(path.join(dir, `${name}.xlsx`))));
+        }
+        return written;
+    }
 
     /**
      * Writes the open workbooks as they are now into `dir` (`book-<n>.xlsx`) with a list of them
@@ -3697,5 +3710,5 @@ module.exports = function createExcel(rt, addon, options) {
 
     // The objects of the stand-in by the name of their Excel class (what `tools/standin/members.js` lists).
     const classes = { Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, OLEObjects, OLEObject, Shapes, Shape: FormControl, ControlFormat };
-    return { application, global, runMacro, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshot, user, controlsRev: () => controlsRev, classes, Range, Worksheet, Workbook };
+    return { application, global, runMacro, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshotBooks, saveSnapshot, user, controlsRev: () => controlsRev, classes, Range, Worksheet, Workbook };
 };

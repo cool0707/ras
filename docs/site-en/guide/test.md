@@ -52,7 +52,7 @@ ras test -u                       # record the snapshots (toMatchSnapshot) again
 ras test --excel                  # run in the real Excel (Windows; slow)
 ```
 
-- For each test, the workbook state returns to what it was when the `beforeAll` hooks enclosing that test had finished. The workbook of a failed test is saved in `build/test/workbooks/<test file name>/`.
+- For each test, the workbook state returns to what it was when the `beforeAll` hooks enclosing that test had finished. The workbook of a failed test is saved in `build/test/workbooks/<test file name>/` (with the workbook as it was when the test started in `.start/`, which VS Code compares it with to show the changed cells).
 - Write the names of `describe` / `test` as string literals.
 - `expect(value).toMatchSnapshot()` compares the value with the one recorded in `__snapshots__/<test file name>.snap` (recorded on the first run; `ras test -u` records it again). Commit the records to the repository.
 - `--excel` writes the project into a copy of the workbook and runs in an Excel it starts. Find the files the tests read from `projectDir()`, not from `thisWorkbook.path`.
@@ -61,7 +61,7 @@ ras test --excel                  # run in the real Excel (Windows; slow)
 
 ## Running in VS Code
 
-In the VS Code extension, the tests are shown in the **Test Explorer**, and ▷ runs all the tests, a file, a `describe` or a single test (▷ is also shown in the gutter next to each `describe` / `test` of a test file). It runs `ras test --reporter json` and shows the result of each test. A failed test shows its message on the line of the `expect`, and the difference between the expected and the actual value can be opened. "Debug Test" stops at breakpoints in the test files and in `src/`, where you can look at variables and step (VS Code's debugger attaches to `ras test --inspect-brk`).
+In the VS Code extension, the tests are shown in the **Test Explorer**, and ▷ runs all the tests, a file, a `describe` or a single test (▷ is also shown in the gutter next to each `describe` / `test` of a test file). It runs `ras test --reporter json` and shows the result of each test. A failed test shows its message on the line of the `expect`, and the difference between the expected and the actual value can be opened. The [Show the Failed Test's Workbook in Sheet Preview] button of the message (also in the context menu of the test in the Test Explorer) opens the workbook as it was when the test failed in the [sheet preview](book.md), with the cells changed since the test started (after `beforeAll`) marked. "Debug Test" stops at breakpoints in the test files and in `src/`, where you can look at variables and step (VS Code's debugger attaches to `ras test --inspect-brk`).
 
 ## Generating tests
 

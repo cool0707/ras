@@ -13,7 +13,8 @@ import * as vscode from "vscode";
 import { attachConfiguration, bookAddon } from "./debug";
 import { isJa, rasEnv, t } from "./l10n";
 import { findServerExecutable } from "./serverPath";
-import { failureLines, inScope, LineSplitter, nameFilter, parseEvent, parseList } from "./testResults";
+import { showTestWorkbook } from "./sheetView";
+import { failureLines, inScope, LineSplitter, nameFilter, parseEvent, parseList, startWorkbook, workbookFiles, workbookLabel } from "./testResults";
 import type { Failure, ListedFile, ListedNode, TestEvent } from "./testResults";
 
 /** What an item of the controller stands for. */
@@ -42,6 +43,21 @@ interface Job {
 
 const data = new WeakMap<vscode.TestItem, ItemData>();
 
+/** The workbooks `ras test` saved for a test at its last run (spec §14.12.8). */
+interface SavedWorkbooks {
+	/** The test's full name. */
+	names: string[];
+	/** Absolute paths: the project's workbook first. */
+	files: string[];
+}
+
+/** The command that shows a test's saved workbook in the sheet preview. */
+const OPEN_WORKBOOK_COMMAND = "ras.test.openWorkbook";
+/** The `contextValue` of the message of a failed test that saved its workbooks. */
+const WORKBOOK_MESSAGE = "ras.testWorkbook";
+/** The context key with the ids of the test items that have saved workbooks (their context menu). */
+const WORKBOOK_TESTS_KEY = "ras.testsWithWorkbook";
+
 function itemId(root: string, file: string, names: readonly string[]): string {
 	return JSON.stringify([root, file, ...names]);
 }
@@ -59,6 +75,78 @@ export function registerTesting(context: vscode.ExtensionContext): { disposable:
 	let timer: NodeJS.Timeout | undefined;
 	let watching = false;
 	const disposables: vscode.Disposable[] = [controller, output];
+	/** By the id of the test item. */
+	const savedWorkbooks = new Map<string, SavedWorkbooks>();
+
+	/** Forgets the workbooks no longer there (`ras test` makes `build/test/` again) and updates the context key. */
+	const updateSavedWorkbooks = () => {
+		for (const [id, saved] of savedWorkbooks) {
+			saved.files = saved.files.filter((f) => fs.existsSync(f));
+			if (saved.files.length === 0) savedWorkbooks.delete(id);
+		}
+		void vscode.commands.executeCommand("setContext", WORKBOOK_TESTS_KEY, [...savedWorkbooks.keys()]);
+	};
+
+	const recordWorkbooks = (item: vscode.TestItem, root: string, names: string[], workbook: string | string[] | undefined) => {
+		const files = workbookFiles(workbook)
+			.map((f) => (path.isAbsolute(f) ? f : path.join(root, f)))
+			// The project's workbook first.
+			.sort((a, b) => Number(workbookLabel(b, names).project) - Number(workbookLabel(a, names).project));
+		if (files.length > 0) {
+			savedWorkbooks.set(item.id, { names: [...names], files });
+		} else {
+			savedWorkbooks.delete(item.id);
+		}
+	};
+
+	/**
+	 * Shows a test's saved workbook in the sheet preview, marked with what the test changed. From
+	 * the context menu of a test item (the item), the message of a failed test (`{ test, message }`)
+	 * or the command palette (nothing: the tests with saved workbooks are offered).
+	 */
+	const openWorkbook = async (arg: unknown) => {
+		updateSavedWorkbooks();
+		const item = isTestItem(arg) ? arg : isTestItem((arg as { test?: unknown } | undefined)?.test) ? (arg as { test: vscode.TestItem }).test : undefined;
+		let saved = item !== undefined ? savedWorkbooks.get(item.id) : undefined;
+		let file: string | undefined;
+		if (saved === undefined && item !== undefined) {
+			void vscode.window.showInformationMessage(
+				t(
+					"RAS: このテストのブックはありません（失敗したテストのブックは、次に ras test を実行するまで build/test/workbooks/ に残ります）。",
+					"RAS: There is no workbook of this test (the workbooks of failed tests stay in build/test/workbooks/ until ras test runs again).",
+				),
+			);
+			return;
+		}
+		const choices = saved !== undefined ? [saved] : [...savedWorkbooks.values()];
+		const entries = choices.flatMap((s) => s.files.map((f) => ({ saved: s, file: f, label: workbookLabel(f, s.names) })));
+		if (entries.length === 0) {
+			void vscode.window.showInformationMessage(t("RAS: 保存されたテストのブックはありません。", "RAS: There are no saved workbooks of tests."));
+			return;
+		}
+		if (entries.length === 1) {
+			saved = entries[0].saved;
+			file = entries[0].file;
+		} else {
+			const picked = await vscode.window.showQuickPick(
+				entries.map((e) => ({
+					label: e.label.project ? t("$(file) プロジェクトのブック", "$(file) The project's workbook") : `$(file) ${e.label.name}`,
+					description: nameFilter(e.saved.names),
+					detail: vscode.workspace.asRelativePath(e.file),
+					entry: e,
+				})),
+				{ placeHolder: t("表示するテストのブックを選んでください", "Choose the test's workbook to show") },
+			);
+			if (picked === undefined) {
+				return;
+			}
+			saved = picked.entry.saved;
+			file = picked.entry.file;
+		}
+		const label = workbookLabel(file, saved.names);
+		const title = nameFilter(saved.names) + (label.project ? "" : ` - ${label.name}`);
+		await showTestWorkbook(file, { before: startWorkbook(file), project: label.project, title });
+	};
 
 	const discoverAll = async () => {
 		if (!vscode.workspace.isTrusted) {
@@ -215,6 +303,7 @@ export function registerTesting(context: vscode.ExtensionContext): { disposable:
 			}
 		} finally {
 			run.end();
+			updateSavedWorkbooks();
 		}
 	};
 
@@ -352,6 +441,10 @@ export function registerTesting(context: vscode.ExtensionContext): { disposable:
 				run.appendOutput(crlf(`${lines.join("\n")}\n`), location, item);
 			}
 			const duration = event.durationMs;
+			// (A failed `afterAll`, reported to its `describe`, saves nothing.)
+			if (data.get(item)?.names.length === names.length) {
+				recordWorkbooks(item, job.root, names, event.workbook);
+			}
 			switch (event.status) {
 				case "passed":
 					run.passed(item, duration);
@@ -510,6 +603,7 @@ export function registerTesting(context: vscode.ExtensionContext): { disposable:
 	disposables.push(
 		runProfile,
 		debugProfile,
+		vscode.commands.registerCommand(OPEN_WORKBOOK_COMMAND, (arg?: unknown) => openWorkbook(arg)),
 		vscode.workspace.onDidGrantWorkspaceTrust(() => {
 			if (watching) void discoverAll();
 		}),
@@ -542,6 +636,10 @@ function leafTests(item: vscode.TestItem, excluded: Set<string>): vscode.TestIte
 	};
 	visit(item);
 	return out;
+}
+
+function isTestItem(value: unknown): value is vscode.TestItem {
+	return typeof value === "object" && value !== null && typeof (value as { id?: unknown }).id === "string" && typeof (value as { children?: unknown }).children === "object";
 }
 
 function isExcluded(item: vscode.TestItem, excluded: Set<string>): boolean {
@@ -591,6 +689,10 @@ function failureMessage(root: string, failure: Failure | undefined, workbook: st
 		failure?.kind === "expect" && typeof failure.expected === "string" && typeof failure.actual === "string"
 			? vscode.TestMessage.diff(text, failure.expected, failure.actual)
 			: new vscode.TestMessage(text);
+	if (workbook !== undefined) {
+		// The button and the context menu of the message: "Open the test's workbook".
+		message.contextValue = WORKBOOK_MESSAGE;
+	}
 	const at = failure?.location;
 	if (at && at.file && at.line > 0) {
 		const file = path.isAbsolute(at.file) ? at.file : path.join(root, at.file);
