@@ -1577,7 +1577,8 @@ impl Book {
 
     // ---- cells
 
-    fn number_format_code(&self, si: usize, at: CellRef) -> String {
+    /// The number format of a cell (`General`, `0.00`, ...).
+    pub fn number_format_code(&self, si: usize, at: CellRef) -> String {
         let Ok(ws) = self.file.sheet(si) else {
             return "General".into();
         };
@@ -2686,7 +2687,9 @@ pub mod view;
 
 pub(crate) use edit::{adjusted, moved};
 pub use gridcraft_model::FilterCriterion;
-pub use inspect::{CellInfo, FormulaRegion, RuleInfo, SheetInfo, TableInfo};
+pub use inspect::{
+    CellInfo, FormulaRegion, RuleInfo, STYLE_PROPS, SheetInfo, StyleProps, TableInfo,
+};
 pub use links::LinkInfo;
 pub use paste::{Paste, PasteOp, PasteWhat};
 pub use sort::{SortKey, Special, split_criterion};

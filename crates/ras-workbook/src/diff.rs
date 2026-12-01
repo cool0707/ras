@@ -1,5 +1,5 @@
 //! `ras book diff`: what differs between two workbooks, cell by cell (value, formula, number
-//! format) and in structure (sheets added, removed and renamed; rows and columns inserted and
+//! format, and with [`Options::styles`] font, fill and borders) and in structure (sheets added, removed and renamed; rows and columns inserted and
 //! deleted, as far as they can be told from the cells). `ras run` shows what a run changed in
 //! the same form.
 
@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{Value as Json, json};
 
-use crate::book::{Book, CellInfo};
-use crate::dump::{literal, type_name};
+use crate::book::{Book, CellInfo, StyleProps};
+use crate::dump::{literal, style_json, type_name};
 use crate::{CellRef, RangeRef};
 
 /// One side of a changed cell.
@@ -19,6 +19,9 @@ pub struct Side {
     pub kind: &'static str,
     pub formula: Option<String>,
     pub number_format: String,
+    /// What the cell's format (font, fill, borders) has that the default does not; empty
+    /// unless the formats were compared ([`Options::styles`]).
+    pub style: StyleProps,
     r1c1: Option<String>,
 }
 
@@ -37,8 +40,19 @@ impl Side {
         if let Some(f) = &self.formula {
             o["formula"] = json!(f);
         }
+        if !self.style.is_empty() {
+            o["style"] = style_json(&self.style);
+        }
         o
     }
+}
+
+/// What is compared besides values, formulas and number formats.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    /// The formats of the cells (font, fill, borders). Cells with a format and no value are
+    /// compared too.
+    pub styles: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -94,7 +108,7 @@ impl Diff {
 
 type Cells = BTreeMap<(u32, u32), Side>;
 
-fn read_sheet(book: &mut Book, si: usize) -> Result<Cells, String> {
+fn read_sheet(book: &mut Book, si: usize, opts: &Options) -> Result<Cells, String> {
     let all = RangeRef::new(
         CellRef::new(0, 0),
         CellRef::new(crate::book::MAX_ROWS - 1, crate::book::MAX_COLS - 1),
@@ -110,9 +124,31 @@ fn read_sheet(book: &mut Book, si: usize) -> Result<Cells, String> {
                 kind: type_name(&c.value),
                 formula: c.formula,
                 number_format: c.number_format,
+                style: StyleProps::new(),
                 r1c1: c.r1c1,
             },
         );
+    }
+    if opts.styles {
+        for (at, style) in book.cell_styles(si, all)? {
+            match out.get_mut(&(at.row, at.col)) {
+                Some(side) => side.style = style,
+                None => {
+                    let number_format = book.number_format_code(si, at);
+                    out.insert(
+                        (at.row, at.col),
+                        Side {
+                            value: String::new(),
+                            kind: "empty",
+                            formula: None,
+                            number_format,
+                            style,
+                            r1c1: None,
+                        },
+                    );
+                }
+            }
+        }
     }
     Ok(out)
 }
@@ -120,7 +156,10 @@ fn read_sheet(book: &mut Book, si: usize) -> Result<Cells, String> {
 /// Whether two cells are the same. `moved`: the cells were shifted by inserted or deleted
 /// lines, where a formula is the same when its R1C1 form is (its A1 text follows the shift).
 fn same(a: &Side, b: &Side, moved: bool) -> bool {
-    if a.number_format != b.number_format || a.formula.is_some() != b.formula.is_some() {
+    if a.number_format != b.number_format
+        || a.formula.is_some() != b.formula.is_some()
+        || a.style != b.style
+    {
         return false;
     }
     match (&a.formula, moved) {
@@ -283,8 +322,13 @@ fn sheet_diff(name: &str, a: &Cells, b: &Cells, out: &mut Diff) {
     }
 }
 
-/// Compares two workbooks.
+/// Compares two workbooks: their values, formulas and number formats.
 pub fn diff(a: &mut Book, b: &mut Book) -> Result<Diff, String> {
+    diff_with(a, b, &Options::default())
+}
+
+/// Compares two workbooks, with what `opts` adds.
+pub fn diff_with(a: &mut Book, b: &mut Book, opts: &Options) -> Result<Diff, String> {
     let mut out = Diff::default();
     let names = |book: &Book| {
         (0..book.sheet_count())
@@ -294,11 +338,11 @@ pub fn diff(a: &mut Book, b: &mut Book) -> Result<Diff, String> {
     let (an, bn) = (names(a), names(b));
     let mut cells_a: HashMap<String, Cells> = HashMap::new();
     for (i, n) in an.iter().enumerate() {
-        cells_a.insert(n.clone(), read_sheet(a, i)?);
+        cells_a.insert(n.clone(), read_sheet(a, i, opts)?);
     }
     let mut cells_b: HashMap<String, Cells> = HashMap::new();
     for (i, n) in bn.iter().enumerate() {
-        cells_b.insert(n.clone(), read_sheet(b, i)?);
+        cells_b.insert(n.clone(), read_sheet(b, i, opts)?);
     }
     let mut removed: Vec<&String> = an.iter().filter(|n| !bn.contains(n)).collect();
     let mut added: Vec<&String> = bn.iter().filter(|n| !an.contains(n)).collect();
@@ -435,6 +479,36 @@ pub fn structure_lines(d: &Diff) -> Vec<String> {
         .collect()
 }
 
+/// How the format (font, fill, borders) of a cell changed: `bold なし → あり, fill #FFFF00 →
+/// #FF0000`; of a new cell, its format (`bold, fill #FFFF00`). None when it is the same.
+fn style_change(before: Option<&Side>, after: Option<&Side>) -> Option<String> {
+    let empty = StyleProps::new();
+    let (x, y) = (
+        before.map_or(&empty, |s| &s.style),
+        after.map_or(&empty, |s| &s.style),
+    );
+    if x == y {
+        return None;
+    }
+    if before.is_none() {
+        return Some(crate::dump::style_text(y));
+    }
+    let get = |p: &StyleProps, k: &str| p.iter().find(|(q, _)| *q == k).map(|(_, v)| v.clone());
+    let shown = |v: Option<String>| match v.as_deref() {
+        None => ras_i18n::tr!("なし", "none").to_string(),
+        Some("true") => ras_i18n::tr!("あり", "yes").to_string(),
+        Some(v) => v.to_string(),
+    };
+    let parts: Vec<String> = crate::book::STYLE_PROPS
+        .iter()
+        .filter_map(|k| {
+            let (a, b) = (get(x, k), get(y, k));
+            (a != b).then(|| format!("{k} {} → {}", shown(a), shown(b)))
+        })
+        .collect();
+    Some(parts.join(", "))
+}
+
 /// The changes as text; `max_cells`: the changed cells written at most.
 pub fn text(d: &Diff, max_cells: usize) -> String {
     if d.is_empty() {
@@ -449,10 +523,20 @@ pub fn text(d: &Diff, max_cells: usize) -> String {
         }
         let side = |s: &Option<Side>| {
             s.as_ref()
+                .filter(|s| s.formula.is_some() || !s.value.is_empty())
                 .map(Side::shown)
                 .unwrap_or_else(|| ras_i18n::tr!("（空）", "(empty)").into())
         };
-        let mut line = format!("  {}\t{} → {}", c.at.a1(), side(&c.before), side(&c.after));
+        let (before, after) = (side(&c.before), side(&c.after));
+        // Only the format changed: the value once.
+        let style = style_change(c.before.as_ref(), c.after.as_ref());
+        let number_format_changed = matches!((&c.before, &c.after), (Some(x), Some(y)) if x.number_format != y.number_format);
+        let only_style = style.is_some() && !number_format_changed && before == after;
+        let mut line = if only_style {
+            format!("  {}\t{before}", c.at.a1())
+        } else {
+            format!("  {}\t{before} → {after}", c.at.a1())
+        };
         if let (Some(x), Some(y)) = (&c.before, &c.after) {
             if x.number_format != y.number_format {
                 line.push_str(&ras_i18n::trf!(
@@ -468,6 +552,9 @@ pub fn text(d: &Diff, max_cells: usize) -> String {
                 "\tnumber format {}",
                 y.number_format
             ));
+        }
+        if let Some(s) = style {
+            line.push_str(&ras_i18n::trf!("\t書式 {s}", "\tformat {s}"));
         }
         out.push_str(&line);
         out.push('\n');

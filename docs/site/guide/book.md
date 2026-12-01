@@ -18,6 +18,7 @@ description: ras book dump / diff / view で、Excel なしにブックの中身
 ras book dump Book.xlsm                                   # シートの一覧、使用範囲、数式、名前、テーブル、入力規則、条件付き書式
 ras book dump Book.xlsm --sheet Sheet1 --range A1:F20     # セルの値・数式（--formats で表示形式とセルの表示も）
 ras book dump Book.xlsm --sheet Sheet1 --format csv       # text（既定）/ json / csv / markdown
+ras book dump Book.xlsm --sheet Sheet1 --styles           # 書式（フォント・塗りつぶし・罫線）も
 ```
 
 ```
@@ -32,13 +33,33 @@ Book.xlsx
 
 下や右へコピーされた同じ形の数式は 1 行にまとめます。大きなシートは既定で 200 行 × 50 列まで出力し、打ち切った範囲を示します（`--max-rows` / `--max-cols` / `--all`）。
 
+`--styles` を付けると、セルの値の後に、書式（フォント・塗りつぶし・罫線）がブックの既定と違うセルを、同じ書式のセルをまとめて出力します。既定と違うところだけを出すので、書式の多いシートでも短く済みます。
+
+```
+書式（既定のフォント 游ゴシック 11 と違うもの）:
+  A1:C1	bold, fill #FFFF00, border-bottom thin
+  C5	color #FF0000
+  E2:F4	border thin
+```
+
+`json` では `styles`（`range` と `style`）、`markdown` では「書式」の節に出します（仕様 §14.14）。
+
 ## 比べる（ras book diff）
 
 ```sh
 ras book diff Book.xlsm build/debug/workbooks/Book.xlsm   # セル（値・数式・表示形式）と構造の差分
+ras book diff before.xlsx after.xlsx --styles             # 書式（フォント・塗りつぶし・罫線）の差分も
 ```
 
 シートの追加・削除・名前の変更と、行・列の挿入・削除（ひとまとまりのもの。推定）も出力します。差分が無ければ終了コード 0、あれば 1 です（仕様 §14.14）。
+
+`--styles` を付けると、書式の変わったセルも出力します（値のない、書式だけのセルも比べます）。
+
+```
+Sheet1:
+  A1	"商品"	書式 fill #FFFF00 → #00B0F0
+  C5	=SUM(C2:C4)（1000）	書式 color なし → #FF0000
+```
 
 ## 目で見る（ras book view）
 
