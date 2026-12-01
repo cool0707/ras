@@ -1660,7 +1660,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         Command::Run(args) => cmd_run(&find_root(project)?, args),
         Command::Excel { action } => excel::cmd(&find_root(project)?, action),
         Command::Test(args) => test::cmd(&find_root(project)?, args),
-        Command::Book { action: book::BookCommand::Dump { file, sheet, range, format, formats, max_rows, max_cols, all } } => {
+        Command::Book { action: book::BookCommand::Dump { file, sheet, range, format, formats, styles, max_rows, max_cols, all } } => {
             let file = match file {
                 Some(f) => f.clone(),
                 None => {
@@ -1669,7 +1669,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     workbook_path(&root, &cfg, None).ok_or(no_book_in_config())?
                 }
             };
-            book::dump(&file, sheet, range.as_deref(), *format, *formats, if *all { None } else { Some((*max_rows, *max_cols)) })
+            book::dump(&file, sheet, range.as_deref(), *format, *formats, *styles, if *all { None } else { Some((*max_rows, *max_cols)) })
         }
         Command::Book { action: book::BookCommand::View { file, diff, output, stdout, open, all, title, drawings, sheet, editable, run, controls } } => {
             // The project, when there is one: its workbook, and build/view/ for the page.
@@ -1728,7 +1728,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Book { action: book::BookCommand::Samples { recipe, check, only } } => book::samples_cmd(recipe, *check, only),
-        Command::Book { action: book::BookCommand::Diff { before, after, format, max_cells } } => book::diff_cmd(before, after, *format, *max_cells),
+        Command::Book { action: book::BookCommand::Diff { before, after, format, max_cells, styles } } => book::diff_cmd(before, after, *format, *max_cells, *styles),
         Command::Sheet { action } => sheet::run(&find_root(project)?, action),
         Command::Lsp { .. } => {
             ras_lsp::run_stdio().map_err(|e| e.to_string())?;

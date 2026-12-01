@@ -7,7 +7,7 @@
 
 use serde_json::{Value as Json, json};
 
-use crate::book::{Book, CellInfo, RuleInfo, SheetInfo, Val};
+use crate::book::{Book, CellInfo, RuleInfo, SheetInfo, StyleProps, Val};
 use crate::{CellRef, RangeRef};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +23,9 @@ pub struct Options {
     pub format: Format,
     /// Number formats and what the cells show, besides values and formulas.
     pub formats: bool,
+    /// The formats of the cells (font, fill, borders) that differ from the workbook's default,
+    /// cells of the same format together (not in CSV).
+    pub styles: bool,
     /// The rows and columns written at most (None: all).
     pub max_rows: Option<u32>,
     pub max_cols: Option<u32>,
@@ -33,6 +36,7 @@ impl Default for Options {
         Options {
             format: Format::Text,
             formats: false,
+            styles: false,
             max_rows: Some(200),
             max_cols: Some(50),
         }
@@ -352,6 +356,113 @@ fn clip(r: RangeRef, opts: &Options) -> (RangeRef, bool) {
     (RangeRef::new(r.start, end), end != r.end)
 }
 
+/// Cells as A1 ranges, comma-separated: the cells next to each other in a row are one range,
+/// joined with those of the rows below when they span the same columns.
+pub fn ranges_text(cells: &[CellRef]) -> String {
+    let mut cells = cells.to_vec();
+    cells.sort_by_key(|c| (c.row, c.col));
+    cells.dedup();
+    // (first row, last row, first column, last column)
+    let mut rects: Vec<(u32, u32, u32, u32)> = Vec::new();
+    let mut open: std::collections::HashMap<(u32, u32), usize> = std::collections::HashMap::new();
+    let mut i = 0;
+    while i < cells.len() {
+        let (row, c0) = (cells[i].row, cells[i].col);
+        let mut c1 = c0;
+        while i + 1 < cells.len() && cells[i + 1].row == row && cells[i + 1].col == c1 + 1 {
+            i += 1;
+            c1 += 1;
+        }
+        i += 1;
+        match open.get(&(c0, c1)) {
+            Some(&k) if rects[k].1 + 1 == row => rects[k].1 = row,
+            _ => {
+                open.insert((c0, c1), rects.len());
+                rects.push((row, row, c0, c1));
+            }
+        }
+    }
+    rects
+        .iter()
+        .map(|&(r0, r1, c0, c1)| RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1)).a1())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// A format as text: `bold, color #FF0000, fill #FFFF00, border thin` (the four sides of a
+/// border written once when they are the same).
+pub fn style_text(props: &StyleProps) -> String {
+    let get = |k: &str| props.iter().find(|(p, _)| *p == k).map(|(_, v)| v);
+    let sides = ["border-left", "border-right", "border-top", "border-bottom"];
+    let box_line = get(sides[0]).filter(|l| sides.iter().all(|s| get(s) == Some(*l)));
+    let mut parts: Vec<String> = Vec::new();
+    for (k, v) in props {
+        if box_line.is_some() && sides.contains(k) {
+            if *k == sides[0] {
+                parts.push(format!("border {v}"));
+            }
+            continue;
+        }
+        parts.push(match *k {
+            "bold" | "italic" | "strike" => k.to_string(),
+            "font" => format!("font {}", serde_json::to_string(v).unwrap_or_default()),
+            _ => format!("{k} {v}"),
+        });
+    }
+    parts.join(", ")
+}
+
+/// A format as JSON: `{ "bold": true, "size": 14, "fill": "#FFFF00", "border": { "top": "thin" } }`.
+pub fn style_json(props: &StyleProps) -> Json {
+    let mut o = serde_json::Map::new();
+    let mut border = serde_json::Map::new();
+    for (k, v) in props {
+        if let Some(side) = k.strip_prefix("border-") {
+            border.insert(side.to_string(), json!(v));
+            continue;
+        }
+        let value = match *k {
+            "bold" | "italic" | "strike" => json!(true),
+            "size" => v.parse::<f64>().map(|n| json!(n)).unwrap_or(json!(v)),
+            _ => json!(v),
+        };
+        o.insert(k.to_string(), value);
+    }
+    if !border.is_empty() {
+        o.insert("border".into(), Json::Object(border));
+    }
+    Json::Object(o)
+}
+
+/// The cells of `r` with formats other than the default, those of the same format together
+/// (in the order of their first cells): (the cells as ranges, the format).
+fn style_groups(
+    book: &mut Book,
+    si: usize,
+    r: RangeRef,
+) -> Result<Vec<(String, StyleProps)>, String> {
+    let mut groups: Vec<(StyleProps, Vec<CellRef>)> = Vec::new();
+    let mut index: std::collections::HashMap<StyleProps, usize> = std::collections::HashMap::new();
+    for (at, props) in book.cell_styles(si, r)? {
+        match index.get(&props) {
+            Some(&i) => groups[i].1.push(at),
+            None => {
+                index.insert(props.clone(), groups.len());
+                groups.push((props, vec![at]));
+            }
+        }
+    }
+    Ok(groups
+        .into_iter()
+        .map(|(props, cells)| (ranges_text(&cells), props))
+        .collect())
+}
+
+fn default_font_text(book: &Book) -> String {
+    let (name, size) = book.default_font();
+    format!("{name} {}", number(size))
+}
+
 fn csv_field(s: &str) -> String {
     if s.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", s.replace('"', "\"\""))
@@ -388,6 +499,11 @@ pub fn sheet(
     };
     let (r, truncated) = clip(whole, opts);
     let cells = book.cells(si, r)?;
+    let styles = if opts.styles && opts.format != Format::Csv {
+        Some(style_groups(book, si, r)?)
+    } else {
+        None
+    };
     let notice = ras_i18n::trf!(
         "{} 行 × {} 列のうち {} を出力しました。--range で範囲を指定するか、--all を付けると続きを見られます",
         "Wrote {2} of {0} rows × {1} columns. Give a range with --range, or add --all, to see the rest",
@@ -415,6 +531,14 @@ pub fn sheet(
                 list.push(e);
             }
             o["cells"] = Json::Array(list);
+            if let Some(styles) = &styles {
+                let (name, size) = book.default_font();
+                o["defaultFont"] = json!({ "name": name, "size": size });
+                o["styles"] = styles
+                    .iter()
+                    .map(|(range, p)| json!({ "range": range, "style": style_json(p) }))
+                    .collect();
+            }
             Ok(format!(
                 "{}\n",
                 serde_json::to_string_pretty(&o).unwrap_or_default()
@@ -448,6 +572,23 @@ pub fn sheet(
                     "（値のあるセルはありません）\n",
                     "(no cells with values)\n"
                 ));
+            }
+            if let Some(styles) = &styles {
+                let font = default_font_text(book);
+                if styles.is_empty() {
+                    out.push_str(&ras_i18n::trf!(
+                        "書式: 既定（フォント {font}、塗りつぶしなし、罫線なし）と違うセルはありません\n",
+                        "Formats: no cells differ from the default (font {font}, no fill, no borders)\n"
+                    ));
+                } else {
+                    out.push_str(&ras_i18n::trf!(
+                        "書式（既定のフォント {font} と違うもの）:\n",
+                        "Formats (what differs from the default font {font}):\n"
+                    ));
+                    for (range, p) in styles {
+                        out.push_str(&format!("  {range}\t{}\n", style_text(p)));
+                    }
+                }
             }
             Ok(out)
         }
@@ -502,7 +643,186 @@ pub fn sheet(
                 }
                 out.push('\n');
             }
+            if let Some(styles) = &styles {
+                let font = default_font_text(book);
+                out.push_str(&ras_i18n::trf!(
+                    "\n### 書式（既定のフォント {font} と違うもの）\n\n",
+                    "\n### Formats (what differs from the default font {font})\n\n"
+                ));
+                if styles.is_empty() {
+                    out.push_str(ras_i18n::tr!(
+                        "既定と違うセルはありません\n",
+                        "No cells differ from the default\n"
+                    ));
+                }
+                for (range, p) in styles {
+                    out.push_str(&format!("- `{range}` {}\n", style_text(p)));
+                }
+            }
             Ok(out)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rng(a1: &str) -> RangeRef {
+        RangeRef::parse(a1).unwrap()
+    }
+
+    fn cell(a1: &str) -> CellRef {
+        CellRef::parse(a1).unwrap()
+    }
+
+    /// A workbook with formats, saved and read again.
+    fn styled() -> Book {
+        let mut b = Book::new_book();
+        b.set_values(
+            0,
+            rng("A1:B2"),
+            &[
+                vec![Val::Text("a".into()), Val::Text("b".into())],
+                vec![Val::Num(1.0), Val::Num(2.0)],
+            ],
+        )
+        .unwrap();
+        b.set_format(0, rng("A1:B1"), "font.bold", &Val::Bool(true))
+            .unwrap();
+        // Yellow (BGR).
+        b.set_format(0, rng("A1:B1"), "interior.color", &Val::Num(65535.0))
+            .unwrap();
+        b.set_format(0, rng("B2"), "font.color", &Val::Num(255.0))
+            .unwrap();
+        b.set_format(0, rng("B2"), "font.size", &Val::Num(14.0))
+            .unwrap();
+        // A border around an empty cell.
+        b.set_format(0, rng("D4"), "borders.all.linestyle", &Val::Num(1.0))
+            .unwrap();
+        Book::open_bytes(&b.to_bytes().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn cells_become_ranges() {
+        let cells: Vec<CellRef> = ["A1", "B1", "C1", "A2", "B2", "C2", "E2", "A4"]
+            .iter()
+            .map(|a| cell(a))
+            .collect();
+        assert_eq!(ranges_text(&cells), "A1:C2,E2,A4");
+        assert_eq!(ranges_text(&[cell("B3")]), "B3");
+    }
+
+    #[test]
+    fn styles_are_dumped_by_format() {
+        let mut b = styled();
+        let props = b.cell_styles(0, rng("A1:Z99")).unwrap();
+        let a1 = &props.iter().find(|(at, _)| *at == cell("A1")).unwrap().1;
+        assert_eq!(
+            a1,
+            &vec![
+                ("bold", "true".to_string()),
+                ("fill", "#FFFF00".to_string())
+            ]
+        );
+        // Cells without a format of their own are not listed.
+        assert!(props.iter().all(|(at, _)| *at != cell("A2")));
+
+        let opts = Options {
+            styles: true,
+            ..Options::default()
+        };
+        let out = sheet(&mut b, "x.xlsx", 0, None, &opts).unwrap();
+        assert!(out.contains("  A1:B1\tbold, fill #FFFF00\n"), "{out}");
+        assert!(out.contains("  B2\tsize 14, color #FF0000\n"), "{out}");
+        assert!(out.contains("  D4\tborder thin\n"), "{out}");
+        // The default output has no formats.
+        let plain = sheet(&mut b, "x.xlsx", 0, None, &Options::default()).unwrap();
+        assert!(!plain.contains("bold"), "{plain}");
+
+        let json = sheet(
+            &mut b,
+            "x.xlsx",
+            0,
+            None,
+            &Options {
+                format: Format::Json,
+                styles: true,
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        let v: Json = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            v["styles"][0],
+            json!({ "range": "A1:B1", "style": { "bold": true, "fill": "#FFFF00" } })
+        );
+        assert_eq!(
+            v["styles"][2]["style"]["border"],
+            json!({ "left": "thin", "right": "thin", "top": "thin", "bottom": "thin" })
+        );
+        assert!(v["defaultFont"]["name"].is_string());
+
+        let md = sheet(
+            &mut b,
+            "x.xlsx",
+            0,
+            None,
+            &Options {
+                format: Format::Markdown,
+                styles: true,
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        assert!(md.contains("- `A1:B1` bold, fill #FFFF00\n"), "{md}");
+    }
+
+    #[test]
+    fn style_changes_are_compared_when_asked() {
+        let mut a = styled();
+        let mut b = styled();
+        b.set_format(0, rng("A1"), "font.bold", &Val::Bool(false))
+            .unwrap();
+        b.set_format(0, rng("A1"), "font.italic", &Val::Bool(true))
+            .unwrap();
+        b.set_format(0, rng("C3"), "interior.color", &Val::Num(255.0))
+            .unwrap();
+        let mut b = Book::open_bytes(&b.to_bytes().unwrap()).unwrap();
+
+        // Without the option, formats are not compared.
+        assert!(crate::diff::diff(&mut a, &mut b).unwrap().is_empty());
+
+        let opts = crate::diff::Options { styles: true };
+        let d = crate::diff::diff_with(&mut a, &mut b, &opts).unwrap();
+        let at: Vec<String> = d.cells.iter().map(|c| c.at.a1()).collect();
+        assert_eq!(at, ["A1", "C3"]);
+        let text = crate::diff::text(&d, 100);
+        let (none, yes) = if ras_i18n::is_ja() {
+            ("なし", "あり")
+        } else {
+            ("none", "yes")
+        };
+        assert!(
+            text.contains(&format!(
+                "  A1\t\"a\"\t{} bold {yes} → {none}, italic {none} → {yes}\n",
+                ras_i18n::tr!("書式", "format")
+            )),
+            "{text}"
+        );
+        assert!(text.contains("fill #FF0000"), "{text}");
+        let j = crate::diff::to_json(&d);
+        assert_eq!(j["cells"][0]["before"]["style"]["bold"], json!(true));
+        assert_eq!(j["cells"][0]["after"]["style"]["italic"], json!(true));
+        assert_eq!(j["cells"][1]["before"], Json::Null);
+        assert_eq!(j["cells"][1]["after"]["style"]["fill"], json!("#FF0000"));
+
+        // The same workbook has no differences.
+        let mut c = styled();
+        assert!(
+            crate::diff::diff_with(&mut a, &mut c, &opts)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

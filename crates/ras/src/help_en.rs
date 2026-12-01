@@ -166,6 +166,7 @@ const EN: &[(&str, &str)] = &[
     ("出力する範囲（例: A1:F20、Sheet1!A1:F20）。省略時はシートの使用範囲", "The range to print (e.g. A1:F20, Sheet1!A1:F20). The used range of the sheet when omitted"),
     ("出力形式", "The output format"),
     ("表示形式とセルの表示（Text）も出力する", "Also print the number formats and the displayed text of the cells (Text)"),
+    ("書式（フォント・塗りつぶし・罫線）が既定と違うセルを、同じ書式のセルをまとめて出力する（--sheet を指定したとき。csv 形式以外）", "Also print the cells whose format (font, fill, borders) differs from the default, cells of the same format together (with --sheet; not in the csv format)"),
     ("出力する行数の上限", "The maximum number of rows to print"),
     ("出力する列数の上限", "The maximum number of columns to print"),
     ("行数・列数の上限を付けずに出力する", "Print without the limits on rows and columns"),
@@ -194,8 +195,9 @@ const EN: &[(&str, &str)] = &[
     ("書き換えた後のブックのグリッド（`ras book view --stdout` と同じ HTML）を標準出力に出す", "Write the grid of the edited workbook (the HTML of `ras book view --stdout`) to the standard output"),
     ("--view の HTML を、セルの編集を受け付けるページにする", "Make the HTML of --view a page that accepts cell edits"),
     ("--view の HTML で、行数・列数の上限を付けずに表示する", "Show the HTML of --view without the limits on rows and columns"),
-    ("2 つのブックのセル（値・数式・表示形式）と構造（シート、行・列の挿入と削除の推定）の差分を出力する", "Print the differences between two workbooks: their cells (values, formulas, number formats) and structure (sheets, likely inserted and deleted rows and columns)"),
+    ("2 つのブックのセル（値・数式・表示形式。--styles で書式も）と構造（シート、行・列の挿入と削除の推定）の差分を出力する", "Print the differences between two workbooks: their cells (values, formulas, number formats; with --styles, formats too) and structure (sheets, likely inserted and deleted rows and columns)"),
     ("text 形式で出力するセルの数の上限", "The maximum number of cells printed in the text format"),
+    ("セルの書式（フォント・塗りつぶし・罫線）の違いも出力する", "Also print the differences in the formats of the cells (font, fill, borders)"),
 ];
 
 #[cfg(test)]

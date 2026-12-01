@@ -3774,16 +3774,20 @@ ras run ask --msgbox vbYes --inputbox "2026/4"
 ras book dump Book.xlsm                                   # シートの一覧、使用範囲、数式、名前、テーブル
 ras book dump Book.xlsm --sheet Sheet1 --range A1:F20     # セルの値・数式
 ras book dump Book.xlsm --sheet Sheet1 --format csv       # text（既定）/ json / csv / markdown
+ras book dump Book.xlsm --sheet Sheet1 --styles           # 書式（フォント・塗りつぶし・罫線）も出力する
 ras book diff before.xlsm build/debug/workbooks/Book.xlsm # セルと構造の差分
+ras book diff before.xlsm after.xlsm --styles             # 書式の差分も出力する
 ```
 
 * **`dump`（シートの指定なし）:** シートごとに、名前・コード名・表示状態・使用範囲・値のあるセルと数式の数・結合セル・フィルター・テーブル・入力規則・条件付き書式と、数式を出力する。下や右へ同じ形でコピーされた数式（R1C1 形式で同じもの）は、範囲と先頭のセルの数式で 1 行にまとめる。続けてブックの名前定義を出力する。ブックを省略すると `ras.toml` の `workbook`。
 * **`dump --sheet`:** 値のあるセルを 1 行に 1 つ、`番地 <タブ> 値`（数式のセルは `番地 <タブ> 数式 <タブ> → 値`）で出力する。文字列は `"..."`、日付は `2026-04-01`、エラー値は `#N/A` の形。`--sheet` はシート名・コード名・1 から始まる番号で、複数指定できる。`--range` は `A1:F20` または `Sheet1!A1:F20`。`--formats` で表示形式とセルの表示（`Text`）も出力する。
+* **書式（`dump --sheet --styles`）:** セルの値の後に、書式（フォント・塗りつぶし・罫線）がブックの既定（標準スタイルのフォントとサイズ、塗りつぶしなし、罫線なし）と違うセルを、同じ書式のセルをまとめて `範囲 <タブ> 書式` で出力する（例: `A1:C1	bold, fill #FFFF00, border-bottom thin`）。範囲は、行の中で隣り合うセルを 1 つにし、同じ列にわたる下の行とつなげたもの（`A1:C2,E2`）。書式は既定と違うものだけを、`font "メイリオ"`・`size 14`・`bold`・`italic`・`underline single`・`strike`・`color #FF0000`（フォントの色。黒は出さない）・`fill #FFFF00`（単色でない模様は `gray125 #FF0000` の形、グラデーションは `gradient`）・`border-left` / `border-right` / `border-top` / `border-bottom` / `border-diagonal-down` / `border-diagonal-up`（線の種類 `thin`・`medium`・`double` などと、黒以外の色）の順に出す。上下左右の罫線が同じなら `border thin` とまとめる。テーマの色は RGB にして出す。値のないセルも対象。行・列全体の書式と、配置・保護・条件付き書式・テーブルのスタイルは対象外。`json` では `defaultFont`（`name`・`size`）と `styles`（`range` と `style`。`style` は `{"bold": true, "size": 14, "fill": "#FFFF00", "border": {"bottom": "thin"}}` の形）、`markdown` では「書式」の節に出す。`csv` では使えない。
 * **大きなシート:** 既定では 200 行 × 50 列まで（`--max-rows` / `--max-cols`、`--all` で上限なし）を出力し、打ち切ったときは出力した範囲を示す。
 * **形式:** `json` はシートの情報と `cells`（`address`・`row`・`column`・`type`・`value`・`formula`、`--formats` で `numberFormat`・`text`）、`csv` / `markdown` はセルの表示を表にしたもの。
 * **`diff`:** シートを名前で対応付け、セルごとに値・数式・表示形式を比べる。構造の差分として、シートの追加・削除・名前の変更（中身が同じ、または同じ位置で 1 つずつ入れ替わったもの）と、行・列の挿入・削除（ひとまとまりのもの。セルの並びからの推定）を出力する。挿入・削除でずれただけのセルは差分にしない。名前定義の差分も出力する。`--format json` で JSON。
+* **`diff --styles`:** セルの書式（`dump --styles` と同じ、フォント・塗りつぶし・罫線のうち既定と違うもの）も比べる。値のない書式だけのセルも比べる。書式の変わったセルは `番地 <タブ> 値 <タブ> 書式 fill #FFFF00 → #00B0F0, bold なし → あり` の形（値も変わったときは `値 → 値` の後）、新しいセルは `書式 bold, fill #FFFF00` の形で出力する。`--format json` では、セルの `before` / `after` に `style`（既定と違うときだけ）を加える。`--styles` を付けなければ、書式は比べない（`ras run` の実行結果の差分、`ras excel` の比較も書式を比べない）。
 * **終了コード:** `diff` は差分が無ければ 0、あれば 1。読み取れなければ 2。
-* **対象外（`dump` / `diff`）:** 書式（フォント・色・罫線）、グラフ・図形・コメント、VBA のコードの差分（`ras unpack` で取り出して比べる）。
+* **対象外（`dump` / `diff`）:** 配置・保護などの書式（`--styles` はフォント・塗りつぶし・罫線だけ）、列の幅・行の高さ、グラフ・図形・コメント、VBA のコードの差分（`ras unpack` で取り出して比べる）。
 
 **グリッド表示（`ras book view`）:** Excel 互換レイヤーは書式を保持するが描画しないため、人がシートを目で見るための表示を別に持つ。
 

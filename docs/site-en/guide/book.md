@@ -18,6 +18,7 @@ The `ras book` commands read workbook files without using Excel. They work on Ma
 ras book dump Book.xlsm                                   # list of sheets, used ranges, formulas, names, tables, data validation, conditional formatting
 ras book dump Book.xlsm --sheet Sheet1 --range A1:F20     # cell values and formulas (--formats adds number formats and displayed cell text)
 ras book dump Book.xlsm --sheet Sheet1 --format csv       # text (default) / json / csv / markdown
+ras book dump Book.xlsm --sheet Sheet1 --styles           # also the formats (font, fill, borders)
 ```
 
 ```
@@ -32,13 +33,33 @@ Names:
 
 Formulas of the same shape that were copied down or to the right are combined into one line. A large sheet is printed by default up to 200 rows × 50 columns, and the range where it was cut off is shown (`--max-rows` / `--max-cols` / `--all`).
 
+With `--styles`, the cells whose format (font, fill, borders) differs from the workbook's default are printed after the cell values, cells with the same format together. Only what differs from the default is printed, so even a heavily formatted sheet stays short.
+
+```
+Formats (what differs from the default font 游ゴシック 11):
+  A1:C1	bold, fill #FFFF00, border-bottom thin
+  C5	color #FF0000
+  E2:F4	border thin
+```
+
+`json` gives them as `styles` (`range` and `style`), `markdown` as a "Formats" section (spec §14.14).
+
 ## Comparing (ras book diff)
 
 ```sh
 ras book diff Book.xlsm build/debug/workbooks/Book.xlsm   # differences in cells (values, formulas, number formats) and structure
+ras book diff before.xlsx after.xlsx --styles             # also the differences in formats (font, fill, borders)
 ```
 
 It also prints the addition, deletion and renaming of sheets, and the insertion and deletion of rows and columns (as a block; inferred). The exit code is 0 if there is no difference and 1 if there is (spec §14.14).
+
+With `--styles`, cells whose format changed are printed too (cells that have only a format and no value are compared as well).
+
+```
+Sheet1:
+  A1	"Product"	format fill #FFFF00 → #00B0F0
+  C5	=SUM(C2:C4) (1000)	format color none → #FF0000
+```
 
 ## Seeing it (ras book view)
 

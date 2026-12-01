@@ -415,6 +415,79 @@ fn book_diff_tells_cells_and_structure() {
 }
 
 #[test]
+fn book_dump_and_diff_tell_formats_with_styles() {
+    let dir = temp_dir("styles");
+    let mut a = sales();
+    // The header: bold on yellow, with a border below.
+    a.set_format(0, at("A1:C1"), "font.bold", &Val::Bool(true))
+        .unwrap();
+    a.set_format(0, at("A1:C1"), "interior.color", &Val::Num(65535.0))
+        .unwrap();
+    a.set_format(0, at("A1:C1"), "borders.9.linestyle", &Val::Num(1.0))
+        .unwrap();
+    a.save(&dir.join("a.xlsx")).unwrap();
+
+    let (code, out, err) = ras(
+        &dir,
+        &["book", "dump", "a.xlsx", "--sheet", "Sheet1", "--styles"],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("書式（既定のフォント "), "{out}");
+    assert!(
+        out.contains("  A1:C1\tbold, fill #FFFF00, border-bottom thin\n"),
+        "{out}"
+    );
+    // Without --styles, the output is as it was.
+    let (_, out, _) = ras(&dir, &["book", "dump", "a.xlsx", "--sheet", "Sheet1"]);
+    assert!(!out.contains("書式"), "{out}");
+    let (code, _, err) = ras(
+        &dir,
+        &[
+            "book", "dump", "a.xlsx", "--sheet", "Sheet1", "--styles", "--format", "csv",
+        ],
+    );
+    assert_eq!(code, 2);
+    assert!(err.contains("--styles は csv 形式では使えません"), "{err}");
+
+    // The header's fill changed, and a total got red.
+    let mut b = Book::open(&dir.join("a.xlsx")).unwrap();
+    b.set_format(0, at("A1:C1"), "interior.color", &Val::Num(15773696.0))
+        .unwrap();
+    b.set_format(0, at("C5"), "font.color", &Val::Num(255.0))
+        .unwrap();
+    b.save(&dir.join("b.xlsx")).unwrap();
+    let (code, out, _) = ras(&dir, &["book", "diff", "a.xlsx", "b.xlsx"]);
+    assert_eq!((code, out.as_str()), (0, "差分はありません\n"));
+    let (code, out, err) = ras(&dir, &["book", "diff", "a.xlsx", "b.xlsx", "--styles"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(
+        out.contains("  A1\t\"商品\"\t書式 fill #FFFF00 → #00B0F0\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("  C5\t=SUM(C2:C4)（1000）\t書式 color なし → #FF0000\n"),
+        "{out}"
+    );
+    assert!(out.contains("差分 4 件（構造 0、セル 4、名前 0）"), "{out}");
+    let (_, out, _) = ras(
+        &dir,
+        &[
+            "book", "diff", "a.xlsx", "b.xlsx", "--styles", "--format", "json",
+        ],
+    );
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let c5 = v["cells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["address"] == "C5")
+        .unwrap();
+    assert_eq!(c5["after"]["style"]["color"], "#FF0000");
+    assert!(c5["before"].get("style").is_none(), "{c5}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn run_reports_output_dialogs_errors_and_changed_cells() {
     if !has_node() {
         return;

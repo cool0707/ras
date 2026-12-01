@@ -1238,7 +1238,7 @@ impl Book {
     }
 
     /// The workbook's default font (the Normal style's name and size).
-    fn default_font(&self) -> (String, f64) {
+    pub fn default_font(&self) -> (String, f64) {
         self.file
             .default_font()
             .filter(|(name, _)| !name.is_empty())
