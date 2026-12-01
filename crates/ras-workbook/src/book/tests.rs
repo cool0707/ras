@@ -1199,3 +1199,85 @@ fn validations_pasted_with_xl_paste_validation() {
         .collect();
     assert_eq!(left, vec!["B2".to_string(), "D5".to_string()]);
 }
+
+#[test]
+fn ranges_and_anchors_are_placed_in_points() {
+    use umya_spreadsheet::drawingml::anchor::Anchor;
+    let mut b = Book::new_book();
+    // Columns 72 px (54 pt) wide, rows 18 px (13.5 pt) high, as the new workbook has them.
+    assert_eq!(b.range_box(0, rng("B3")).unwrap(), [54.0, 27.0, 54.0, 13.5]);
+    assert_eq!(
+        b.range_box(0, rng("A1:C2")).unwrap(),
+        [0.0, 0.0, 162.0, 27.0]
+    );
+    b.set_format(0, rng("A1"), "rowheight", &num(30.0)).unwrap();
+    assert_eq!(b.range_box(0, rng("B3")).unwrap(), [54.0, 43.5, 54.0, 13.5]);
+    // Two cells and the offsets in them (EMU: 12700 to the point).
+    let two = Anchor {
+        from: Some((1, 12700, 1, 0)),
+        to: Some((2, 0, 3, 6350)),
+        ext: None,
+        pos: None,
+    };
+    assert_eq!(
+        b.anchor_box(0, &two).unwrap(),
+        Some([55.0, 30.0, 53.0, 27.5])
+    );
+    // One cell and a size; a place on the sheet and a size.
+    let one = Anchor {
+        from: Some((0, 0, 1, 0)),
+        to: None,
+        ext: Some((127000, 254000)),
+        pos: None,
+    };
+    assert_eq!(
+        b.anchor_box(0, &one).unwrap(),
+        Some([0.0, 30.0, 10.0, 20.0])
+    );
+    let abs = Anchor {
+        from: None,
+        to: None,
+        ext: Some((127000, 127000)),
+        pos: Some((254000, 0)),
+    };
+    assert_eq!(
+        b.anchor_box(0, &abs).unwrap(),
+        Some([20.0, 0.0, 10.0, 10.0])
+    );
+    assert_eq!(b.anchor_box(0, &Anchor::default()).unwrap(), None);
+    // The cell at a point: on a line, the later cell.
+    assert_eq!(b.cell_at_point(0, 54.0, 30.0).unwrap(), at("B2"));
+    assert_eq!(b.cell_at_point(0, 53.9, 29.9).unwrap(), at("A1"));
+}
+
+#[test]
+fn notes_are_written_changed_and_taken_away() {
+    let mut b = Book::new_book();
+    assert!(!b.set_note(0, at("C2"), Some("二つ目"), "RAS").unwrap());
+    assert!(!b.set_note(0, at("B1"), Some("一つ目"), "RAS").unwrap());
+    assert!(b.set_note(0, at("C2"), Some("変えた"), "other").unwrap());
+    assert!(b.show_note(0, at("B1"), true).unwrap());
+    assert!(!b.show_note(0, at("A1"), true).unwrap());
+    let notes = b.notes_of(0).unwrap();
+    let list: Vec<(CellRef, &str, &str, bool)> = notes
+        .iter()
+        .map(|n| (n.at, n.text.as_str(), n.author.as_str(), n.visible))
+        .collect();
+    assert_eq!(
+        list,
+        [
+            (at("B1"), "一つ目", "RAS", true),
+            (at("C2"), "変えた", "RAS", false)
+        ]
+    );
+    // Saved and read again.
+    let mut b = Book::open_bytes(&b.to_bytes().unwrap()).unwrap();
+    assert_eq!(b.notes_of(0).unwrap(), notes);
+    assert!(b.set_note(0, at("B1"), None, "").unwrap());
+    assert!(!b.set_note(0, at("B1"), None, "").unwrap());
+    assert_eq!(b.notes_of(0).unwrap().len(), 1);
+    assert_eq!(b.sheet_summary(0).unwrap().notes.len(), 1);
+    // Rows inserted above: the note moves with its cell.
+    b.insert_cells(0, rng("1:2"), false, false).unwrap();
+    assert_eq!(b.notes_of(0).unwrap()[0].at, at("C4"));
+}

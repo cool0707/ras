@@ -541,6 +541,11 @@ module.exports = function createTest(rt) {
     function printed() {
         return running === null ? [] : running.printed.slice();
     }
+    /** What the user does (`enter:Sheet1!A1=10`), raising its events: the `@on` handlers run. */
+    function simulate(...specs) {
+        if (rt.config().testExcel) throw rt.makeError(L("simulate は RAS 上で実行するテストでだけ使えます（--excel では使えません）", "simulate can only be used in tests that run on RAS (not with --excel)"), 445);
+        rt.runEvents(specs.map((s) => rt.eventOf(rt.cstr(s))));
+    }
 
     // ------------------------------------------------------------------------ the runner
 
@@ -595,12 +600,24 @@ module.exports = function createTest(rt) {
             if (status === "failed") failures++;
             emit(Object.assign({ type: "test", name: fullName(t), line: t.line, status, durationMs: 0, printed: [], warnings: [] }, extra || {}));
         };
+        /**
+         * Saves the workbooks a test left, and those it started from (`snapshot`, in `.start/`
+         * under the same names: what the editor compares them with, spec §14.12.8).
+         */
         const saveBooks = (t, snapshot) => {
             const s = host();
             if (s === null || options.workbooksDir === null) return null;
             try {
                 const base = fullName(t).join(" > ").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 150);
-                const written = s.saveAll(path.resolve(projectRoot(), options.workbooksDir), base, snapshot);
+                const dir = path.resolve(projectRoot(), options.workbooksDir);
+                const written = s.saveAll(dir, base, snapshot);
+                if (written.length && snapshot !== null && typeof s.saveSnapshotBooks === "function") {
+                    try {
+                        s.saveSnapshotBooks(snapshot, path.join(dir, ".start"), base);
+                    } catch {
+                        // (Only the comparison is lost.)
+                    }
+                }
                 return written.length ? written.map((f) => path.relative(projectRoot(), f).split(path.sep).join("/")) : null;
             } catch {
                 return null;
@@ -754,6 +771,7 @@ module.exports = function createTest(rt) {
         useWorkbook,
         tempDir,
         printed,
+        simulate,
         projectDir: () => projectRoot(),
         mockMsgBox: dialogMock("msgBox"),
         mockInputBox: dialogMock("inputBox"),

@@ -8,6 +8,8 @@ use clap::{Parser, Subcommand};
 use ras_i18n::{tr, trf};
 
 mod book;
+mod book_new;
+mod doc;
 mod excel;
 mod explain;
 mod forms;
@@ -120,6 +122,8 @@ enum Command {
         /// コード（省略するとコードの一覧）
         code: Option<String>,
     },
+    /// 型定義の API（シグネチャ・説明・VBA での名前・Excel 互換レイヤーで使えるか）を表示する
+    Doc(doc::DocArgs),
     /// テスト（test/**/*.test.ras）を Excel を使わずに RAS 上で実行する
     Test(test::TestArgs),
     /// ブックの中身をテキストで見る・比べる（Excel は不要）
@@ -410,6 +414,11 @@ fn report(prog: &Program, diags: &[Diagnostic], show_hints: bool) -> usize {
                 line + 1,
                 "^".repeat(width)
             );
+            for r in related_of(prog, d) {
+                let at = &prog.modules[r.at_module];
+                let (l, c) = at.line_col_utf16(u32::from(r.at.start()));
+                eprintln!("   = {}: {}:{}:{}", r.message, at.rel_path, l + 1, c + 1);
+            }
         }
         eprintln!();
     }
@@ -436,6 +445,16 @@ fn report(prog: &Program, diags: &[Diagnostic], show_hints: bool) -> usize {
 
 /// A diagnostic as `--message-format json` writes it: lines and columns are 1-based, columns
 /// in UTF-16 code units (as editors count them); `fixes` are the edits `ras check --fix` makes.
+/// The places related to diagnostic `d` (spec §14.15).
+fn related_of<'a>(
+    prog: &'a Program,
+    d: &'a Diagnostic,
+) -> impl Iterator<Item = &'a ras_compiler::diag::Related> {
+    prog.related.iter().filter(move |r| {
+        Some(r.module) == d.module && r.start == u32::from(d.span.start()) && r.code == d.code
+    })
+}
+
 fn diagnostic_json(prog: &Program, d: &Diagnostic) -> serde_json::Value {
     use serde_json::json;
     let severity = match d.severity {
@@ -464,6 +483,12 @@ fn diagnostic_json(prog: &Program, d: &Diagnostic) -> serde_json::Value {
             .collect();
         if !fixes.is_empty() {
             out["fixes"] = json!(fixes);
+        }
+        let related: Vec<serde_json::Value> = related_of(prog, d)
+            .map(|r| json!({ "file": prog.modules[r.at_module].rel_path, "range": range(r.at_module, r.at), "message": r.message }))
+            .collect();
+        if !related.is_empty() {
+            out["related"] = json!(related);
         }
     }
     if explain::find(d.code).is_some() {
@@ -1653,10 +1678,11 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             }
             None => Err(trf!("`{code}` という診断のコードはありません（`ras explain` でコードの一覧を表示します）", "There is no diagnostic code `{code}` (`ras explain` lists the codes)")),
         },
+        Command::Doc(args) => doc::cmd(find_root(project).ok().as_deref(), args),
         Command::Run(args) => cmd_run(&find_root(project)?, args),
         Command::Excel { action } => excel::cmd(&find_root(project)?, action),
         Command::Test(args) => test::cmd(&find_root(project)?, args),
-        Command::Book { action: book::BookCommand::Dump { file, sheet, range, format, formats, max_rows, max_cols, all } } => {
+        Command::Book { action: book::BookCommand::Dump { file, sheet, range, format, formats, styles, max_rows, max_cols, all } } => {
             let file = match file {
                 Some(f) => f.clone(),
                 None => {
@@ -1665,7 +1691,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     workbook_path(&root, &cfg, None).ok_or(no_book_in_config())?
                 }
             };
-            book::dump(&file, sheet, range.as_deref(), *format, *formats, if *all { None } else { Some((*max_rows, *max_cols)) })
+            book::dump(&file, sheet, range.as_deref(), *format, *formats, *styles, if *all { None } else { Some((*max_rows, *max_cols)) })
         }
         Command::Book { action: book::BookCommand::View { file, diff, output, stdout, open, all, title, drawings, sheet, editable, run, controls } } => {
             // The project, when there is one: its workbook, and build/view/ for the page.
@@ -1723,8 +1749,35 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        Command::Book { action: book::BookCommand::New { output, sheet, template, no_template, force } } => {
+            if output.exists() && !*force {
+                return Err(trf!("{} は既にあります（--force で置き換えます）", "{} already exists (--force replaces it)", output.display()));
+            }
+            let sheets = sheet.iter().map(|s| book_new::parse_sheet(s)).collect::<Result<Vec<_>, _>>()?;
+            let template = if *no_template {
+                None
+            } else {
+                match template {
+                    Some(t) => Some(t.clone()),
+                    None => find_root(project).ok().and_then(|root| {
+                        let (cfg, _) = ras_compiler::load_project(&root).ok()?;
+                        workbook_path(&root, &cfg, None).filter(|b| b.is_file())
+                    }),
+                }
+            };
+            let template_sheets = match &template {
+                Some(t) => book_new::template_sheets(t)?,
+                None => Vec::new(),
+            };
+            let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+            for line in book_new::make(output, &template_sheets, &sheets, &cwd)? {
+                println!("{line}");
+            }
+            println!("{}", trf!("{} を作成しました", "Created {}", output.display()));
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Book { action: book::BookCommand::Samples { recipe, check, only } } => book::samples_cmd(recipe, *check, only),
-        Command::Book { action: book::BookCommand::Diff { before, after, format, max_cells } } => book::diff_cmd(before, after, *format, *max_cells),
+        Command::Book { action: book::BookCommand::Diff { before, after, format, max_cells, styles } } => book::diff_cmd(before, after, *format, *max_cells, *styles),
         Command::Sheet { action } => sheet::run(&find_root(project)?, action),
         Command::Lsp { .. } => {
             ras_lsp::run_stdio().map_err(|e| e.to_string())?;

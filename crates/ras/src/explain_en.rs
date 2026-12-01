@@ -220,6 +220,7 @@ pub const EN: &[(&str, &str, &str, Option<&str>)] = &[
     ("E0901", "Identifier with characters VBA cannot use", "The identifier has characters that the target code page (`[target] codepage` in `ras.toml`, 932 by default) cannot represent. The VBA source is saved in that code page, so rename the identifier.", None),
     ("E0902", "Line too long", "A line of the generated VBA is too long and cannot be split even with line continuations (up to 24). Shorten the expression by splitting it into variables.", None),
     ("E0903", "Procedure too large", "A procedure of the generated VBA exceeds the VBA limit (64 KB). Split the function.", None),
+    ("E0904", "A problem in the generated VBA (a defect of RAS)", "`ras build` checks the generated VBA under the conditions of both 32-bit and 64-bit Office (`#If Win64`) and reports this error when it finds what the VBE cannot compile (a block left open, a name declared twice, a `Declare` without `PtrSafe`, an unclosed string or parenthesis, a line longer than 1023 characters, more than 24 line continuations). It is a defect of RAS, not an error of the program: please report the message and the program. To work around it, try writing the function of that module differently.", None),
     // ---- warnings
     ("W0110", "Unknown loop decorator", "A decorator on a loop (other than `@bulk`, `@nodoevents` and so on) is ignored. Check its spelling.", None),
     (
@@ -262,8 +263,20 @@ pub const EN: &[(&str, &str, &str, Option<&str>)] = &[
     (
         "W0315",
         "Converting a cell value that may not be a number or a date",
-        "A cell also holds text people typed (\"twelve\" in a column of quantities, \"TBD\" in a column of dates) and error values. VBA's `cInt` / `cLng` / `cDbl` / `cCur` / `cDec` and the like raise a run-time error (13: Type mismatch) on text that is not a number, and `cDate` on text that is not a date, but only when it happens, and the macro stops in the middle. The warning is given for a conversion of a cell's value (`cellValue`) or of a local variable initialized with one (also after checking it with `isError()`). There is no warning when the same function checks the same expression with `isNumeric(…)` (`isDate(…)` for `cDate`) or `typeof`. When text that is not a number may become 0, use `val(cStr(v))`.",
+        "A cell also holds text people typed (\"twelve\" in a column of quantities, \"TBD\" in a column of dates) and error values. VBA's `cInt` / `cLng` / `cDbl` / `cCur` / `cDec` and the like raise a run-time error (13: Type mismatch) on text that is not a number, and `cDate` on text that is not a date, but only when it happens, and the macro stops in the middle. The warning is given for a conversion of a cell's value (`cellValue`) or of a local variable initialized with one (also after checking it with `isError()`), and when such a value is given to a variable or argument of a number's or a date's type (`const n: int = v`; converted implicitly). There is no warning when the same function checks the same expression with `isNumeric(…)` (`isDate(…)` for `cDate`) or `typeof`. When text that is not a number may become 0, use `val(cStr(v))`.",
         Some("const qty = ws.cells(r, 3).value;\nif (!isNumeric(qty)) {\n    ws.cells(r, 9).value = \"The quantity is not a number\";\n    continue;\n}\ntotal += cLng(qty);"),
+    ),
+    (
+        "W0316",
+        "A partial match of a sheet's name",
+        "Looking for a sheet's name with `inStr(ws.name, \"Light\") > 0`, `like(ws.name, \"*Light*\")`, `ws.name.includes(\"Light\")`, `startsWith` / `endsWith` or a regular expression without `^…$` also matches another sheet whose name contains the same text (\"Light control\" for \"Light\"), and which one it takes depends on the order of the sheets. After a sheet is added or the sheets are reordered, the macro writes to another sheet. Compare the whole name (`ws.name == \"Light\"`, or `/^Light$/` in a regular expression). When the workbook's sheets are known, the warning names the sheets the pattern matches.",
+        Some("for (const s of thisWorkbook.worksheets) {\n    const ws = s as Excel.Worksheet;\n    if (ws.name == \"Light\") { ... }\n}"),
+    ),
+    (
+        "W0317",
+        "`Range.find` without `lookAt`",
+        "`Range.find` without `lookAt` searches with the setting of the last search (VBA's `Find` or Excel's Find dialog). The default is a partial match (`xlPart`), so \"Qty\" also finds a cell \"Qty unit\", and which comes first depends on the order of the cells. Give `lookAt: xlWhole` to compare whole cells. To find a heading's cell, `ws.find(\"…\")` (a whole match that ignores differences of spaces) also works. A search for text with `*` is not warned about.",
+        Some("const c = ws.range(\"A1:Z1\").find(\"Qty\", lookAt: xlWhole);\nconst h = Sheet1.find(\"Qty\");"),
     ),
     (
         "W0314",

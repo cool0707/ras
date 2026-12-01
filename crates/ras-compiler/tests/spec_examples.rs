@@ -2426,3 +2426,126 @@ fn converting_a_cell_value_unchecked_is_warned() {
         vec!["W0315"]
     );
 }
+
+/// W0316: a sheet's name found by a partial match; W0317: `Range.find` without `lookAt`.
+#[test]
+fn partial_matches_of_sheet_names_and_headings_are_warned() {
+    let run = |body: &str, sheets: &[&str]| -> Vec<(&'static str, String)> {
+        let src = format!("export function f(ws: Excel.Worksheet) {{\n{body}\n}}\n");
+        let mut cfg = config();
+        cfg.sheet_names = sheets.iter().map(|s| s.to_string()).collect();
+        let (prog, _) = compile_with(&[("Main", &src)], cfg);
+        prog.diagnostics
+            .iter()
+            .filter(|d| matches!(d.code, "W0316" | "W0317"))
+            .map(|d| (d.code, d.message.clone()))
+            .collect()
+    };
+    let codes =
+        |body: &str| -> Vec<&'static str> { run(body, &[]).into_iter().map(|(c, _)| c).collect() };
+    for body in [
+        "if (inStr(ws.name, \"照明\") > 0) debug.print(1);",
+        "if (inStr(1, ws.name, \"照明\") > 0) debug.print(1);",
+        "if (like(ws.name, \"*照明*\")) debug.print(1);",
+        "if (ws.name.includes(\"照明\")) debug.print(1);",
+        "const n = ws.name;\nif (n.startsWith(\"照明\")) debug.print(1);",
+        "if (/照明/.test(ws.name)) debug.print(1);",
+        "const re = /^照明/;\nif (re.test(ws.name)) debug.print(1);",
+    ] {
+        assert_eq!(codes(body), vec!["W0316"], "{body}");
+    }
+    for body in [
+        "if (ws.name == \"照明\") debug.print(1);",
+        "if (like(ws.name, \"照明\")) debug.print(1);",
+        "if (/^照明$/.test(ws.name)) debug.print(1);",
+        "const s = \"照明制御\";\nif (s.includes(\"照明\")) debug.print(1);",
+        "const c = ws.range(\"A1:A9\").find(\"数量\", lookAt: xlWhole);",
+        "const c = ws.find(\"数量\");",
+    ] {
+        assert_eq!(codes(body), Vec::<&str>::new(), "{body}");
+    }
+    assert_eq!(
+        codes("const c = ws.range(\"A1:A9\").find(\"数量\");"),
+        vec!["W0317"]
+    );
+    // The sheets of the workbook the pattern matches.
+    let found = run(
+        "for (const s of thisWorkbook.worksheets) {\nconst w = s as Excel.Worksheet;\nif (inStr(w.name, \"照明\") > 0) debug.print(1);\n}",
+        &["照明", "照明制御", "空調"],
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0]
+            .1
+            .contains("「照明」「照明制御」の 2 個のシートに一致します"),
+        "{}",
+        found[0].1
+    );
+    assert!(
+        found[0].1.contains("`w.name == \"照明\"`"),
+        "{}",
+        found[0].1
+    );
+}
+
+/// W0315 for an implicit conversion: a cell's value given to a variable, an argument or an
+/// assignment of a number's or a date's type (`const n: int = v`).
+#[test]
+fn implicit_conversions_of_cell_values_are_warned() {
+    let codes = |body: &str| -> Vec<&'static str> {
+        let src = format!(
+            "function twice(n: int): int {{ return n * 2; }}\nexport function f(ws: Excel.Worksheet) {{\n{body}\n}}\n"
+        );
+        let (prog, _) = compile(&[("Main", &src)]);
+        prog.diagnostics
+            .iter()
+            .filter(|d| matches!(d.code, "W0313" | "W0315"))
+            .map(|d| d.code)
+            .collect()
+    };
+    for body in [
+        "const v = ws.range(\"A1\").value;\nif (isError(v)) return;\nconst n: int = v;",
+        "const v = ws.range(\"A1\").value;\nif (isError(v)) return;\nconst d: date = v;",
+        "const v = ws.range(\"A1\").value;\nif (isError(v)) return;\nlet n = 0;\nn = v;",
+        "const v = ws.range(\"A1\").value;\nif (isError(v)) return;\ntwice(v);",
+        "const n: int = ws.range(\"A1\").value;",
+    ] {
+        assert_eq!(codes(body), vec!["W0315"], "{body}");
+    }
+    for body in [
+        "const v = ws.range(\"A1\").value;\nif (!isNumeric(v)) return;\nconst n: int = v;",
+        "const v = ws.range(\"A1\").value;\nif (isError(v)) return;\nconst s: string = v;",
+        "const v = ws.range(\"A1\").value;\nif (isError(v)) return;\nconst w = v;",
+    ] {
+        assert_eq!(codes(body), Vec::<&str>::new(), "{body}");
+    }
+}
+
+/// I0520: what may give another result on RAS than in VBA (spec §14.10.5).
+#[test]
+fn what_differs_on_ras_is_hinted() {
+    let hints = |body: &str| -> usize {
+        let src = format!(
+            "export function f(d: date, x: int | double, n: long, c: currency) {{\n{body}\n}}\n"
+        );
+        let (prog, _) = compile(&[("Main", &src)]);
+        ras_compiler::precision::check(&prog).len()
+    };
+    for body in [
+        "debug.print(cStr(d));",
+        "debug.print(`日付: ${d}`);",
+        "debug.print(format(d));",
+        "if (typeof x == \"Long\") debug.print(1);",
+        "const m = n * n;",
+        "if (c == 0.3) debug.print(1);",
+    ] {
+        assert_eq!(hints(body), 1, "{body}");
+    }
+    for body in [
+        "debug.print(format(d, \"yyyy/mm/dd\"));",
+        "const m = n + n;",
+        "const k = 2 * 3;",
+    ] {
+        assert_eq!(hints(body), 0, "{body}");
+    }
+}

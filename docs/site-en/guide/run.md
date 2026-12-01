@@ -28,6 +28,8 @@ Sheet1:
 ```
 
 - A `msgBox` with no response specified is answered with `vbOK`, and an `inputBox` with its default value (or cancelled if it has none).
+- Functions with parameters (`@udf` too) are called with `ras run Calc.add --arg 3 --arg 1.5`. The return value and the values of `byref` arguments are shown.
+- `@on` handlers run when you give what the user does with `--event` (`ras run --event open --event "enter:Sheet1!A2=10" --event "click:Sheet1!btnRun"`). In tests, use `simulate("enter:Sheet1!A2=10")`.
 - Handwritten VBA called through `application.run`, and COM objects the stand-in lacks, can be replaced with functions and classes of the project (`--replace-run Legacy=Mocks.legacy`, `--replace-object ADODB.Connection=Mocks.FakeConnection`).
 - The exit code is 0 if the run finishes normally, 1 if it ends with a run-time error, and 2 if it could not be run (spec §14.13).
 

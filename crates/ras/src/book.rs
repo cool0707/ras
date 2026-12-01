@@ -40,6 +40,9 @@ pub enum BookCommand {
         /// 表示形式とセルの表示（Text）も出力する
         #[arg(long)]
         formats: bool,
+        /// 書式（フォント・塗りつぶし・罫線）が既定と違うセルを、同じ書式のセルをまとめて出力する（--sheet を指定したとき。csv 形式以外）
+        #[arg(long)]
+        styles: bool,
         /// 出力する行数の上限
         #[arg(long, value_name = "N", default_value_t = 200)]
         max_rows: u32,
@@ -140,7 +143,24 @@ pub enum BookCommand {
         #[arg(long, value_name = "FILE")]
         only: Vec<String>,
     },
-    /// 2 つのブックのセル（値・数式・表示形式）と構造（シート、行・列の挿入と削除の推定）の差分を出力する
+    /// CSV・JSON から新しいブックを作る（シートの名前とコード名はプロジェクトのブックに合わせる。テスト・デバッグの入力のため。Excel は不要）
+    New {
+        /// 作るブック（.xlsx / .xlsm）
+        output: PathBuf,
+        /// シートとその中身（例: --sheet 売上=data/sales.csv、--sheet Sheet2=data/master.json。シート名かコード名。ファイルを省くと空のシート）
+        #[arg(long, value_name = "SHEET=FILE")]
+        sheet: Vec<String>,
+        /// シートの構成を合わせるブック（省略時は ras.toml の project.workbook。--no-template で合わせない）
+        #[arg(long, value_name = "FILE")]
+        template: Option<PathBuf>,
+        /// プロジェクトのブックのシートを使わず、--sheet のシートだけで作る
+        #[arg(long)]
+        no_template: bool,
+        /// 既にあるファイルを置き換える
+        #[arg(long)]
+        force: bool,
+    },
+    /// 2 つのブックのセル（値・数式・表示形式。--styles で書式も）と構造（シート、行・列の挿入と削除の推定）の差分を出力する
     Diff {
         before: PathBuf,
         after: PathBuf,
@@ -150,6 +170,9 @@ pub enum BookCommand {
         /// text 形式で出力するセルの数の上限
         #[arg(long, value_name = "N", default_value_t = 200)]
         max_cells: usize,
+        /// セルの書式（フォント・塗りつぶし・罫線）の違いも出力する
+        #[arg(long)]
+        styles: bool,
     },
 }
 
@@ -199,8 +222,16 @@ pub fn dump(
     range: Option<&str>,
     format: DumpFormat,
     formats: bool,
+    styles: bool,
     limits: Option<(u32, u32)>,
 ) -> Result<ExitCode, String> {
+    if styles && matches!(format, DumpFormat::Csv) {
+        return Err(tr!(
+            "--styles は csv 形式では使えません（text・json・markdown 形式で使えます）",
+            "--styles cannot be used with the csv format (use text, json or markdown)"
+        )
+        .into());
+    }
     let mut book = open(file)?;
     let name = file
         .file_name()
@@ -214,6 +245,7 @@ pub fn dump(
             DumpFormat::Markdown => dump::Format::Markdown,
         },
         formats,
+        styles,
         max_rows: limits.map(|l| l.0),
         max_cols: limits.map(|l| l.1),
     };
@@ -278,9 +310,18 @@ pub fn dump(
 
 /// The differences between two workbook files.
 pub fn compare(before: &Path, after: &Path) -> Result<diff::Diff, String> {
+    compare_with(before, after, &diff::Options::default())
+}
+
+/// `compare`, with what `opts` adds (the formats of the cells).
+pub fn compare_with(
+    before: &Path,
+    after: &Path,
+    opts: &diff::Options,
+) -> Result<diff::Diff, String> {
     let mut a = open(before)?;
     let mut b = open(after)?;
-    diff::diff(&mut a, &mut b)
+    diff::diff_with(&mut a, &mut b, opts)
 }
 
 /// Exit code 0 when the workbooks are the same, 1 when they differ.
@@ -289,8 +330,9 @@ pub fn diff_cmd(
     after: &Path,
     format: DiffFormat,
     max_cells: usize,
+    styles: bool,
 ) -> Result<ExitCode, String> {
-    let d = compare(before, after)?;
+    let d = compare_with(before, after, &diff::Options { styles })?;
     match format {
         DiffFormat::Text => print!("{}", diff::text(&d, max_cells)),
         DiffFormat::Json => println!(

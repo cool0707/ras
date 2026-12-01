@@ -198,6 +198,11 @@ declare function projectDir(): string;
  * @en The lines `debug.print` printed during the test.
  */
 declare function printed(): string[];
+/**
+ * 利用者の操作を行い、そのイベントを起こす（`@on` のハンドラが動く）。書き方は `ras run --event` と同じ: `open`（`Workbook.Open`）、`activate:シート`、`select:シート!A1`、`enter:シート!A1=値`（`=` の後が空ならクリア）、`double-click:シート!A1`、`right-click:シート!A1`、`click:シート!図形・コントロールの名前`。シートは見出しの名前かコード名。複数与えると順に行う。ハンドラのエラーはテストの失敗になる。`--excel` では使えない。
+ * @en Does what the user does and raises its events (the `@on` handlers run). Written as for `ras run --event`: `open` (`Workbook.Open`), `activate:Sheet`, `select:Sheet!A1`, `enter:Sheet!A1=value` (nothing after `=` clears), `double-click:Sheet!A1`, `right-click:Sheet!A1`, `click:Sheet!name of a shape or control`. The sheet is its tab name or code name. Several are done in order. An error of a handler fails the test. Not available with `--excel`.
+ */
+declare function simulate(...events: string[]): void;
 
 /**
  * `msgBox` の代わりに `handler(prompt, buttons, title)` を呼び、その戻り値を返す。省略時は `vbOK`。

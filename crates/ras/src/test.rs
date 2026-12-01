@@ -46,7 +46,7 @@ pub struct TestArgs {
     /// スナップショット（toMatchSnapshot）を記録し直し、使われていないものを削除する
     #[arg(short = 'u', long = "update-snapshots")]
     pub update_snapshots: bool,
-    /// テストファイルを 1 つずつ実行する（現状は常に 1 つずつ実行する）
+    /// テストファイルを 1 つずつ実行する（既定では、Excel 互換レイヤーで実行するとき、複数のファイルを並行して実行する）
     #[arg(long)]
     pub sequence: bool,
     /// 失敗が N 件になったら打ち切る
@@ -137,12 +137,17 @@ impl TestResult {
                 continue;
             };
             let before = dir.join(".before").join(name);
-            if !before.is_file() {
+            if before.is_file() {
+                self.diffs.push((w, crate::book::compare(&before, &after)));
+                let _ = std::fs::remove_file(&before);
+                let _ = std::fs::remove_dir(dir.join(".before"));
                 continue;
             }
-            self.diffs.push((w, crate::book::compare(&before, &after)));
-            let _ = std::fs::remove_file(&before);
-            let _ = std::fs::remove_dir(dir.join(".before"));
+            // `--excel`: the copy the test started from, kept for the editor in `.start/`.
+            let start = dir.join(".start").join(name);
+            if start.is_file() {
+                self.diffs.push((w, crate::book::compare(&start, &after)));
+            }
         }
     }
 
@@ -909,6 +914,37 @@ fn print_result(r: &TestResult) {
 }
 
 /// Runs the selected test files once. Returns the exit code.
+/// What is reported after the results of a file: its snapshots, the error that kept it from
+/// running. True on such an error.
+fn finish_file(reporter: Reporter, f: &TestFile, run: &FileRun) -> bool {
+    if let Some(snap) = &run.snapshots {
+        report_snapshots(reporter, snap);
+    }
+    if reporter == Reporter::Pretty && run.results.is_empty() && run.fatal.is_none() {
+        println!(
+            "  {}",
+            tr!("（実行するテストはありません）", "(no tests to run)")
+        );
+    }
+    let Some(message) = &run.fatal else {
+        return false;
+    };
+    match reporter {
+        Reporter::Json => println!(
+            "{}",
+            json!({ "type": "error", "file": f.file, "message": message })
+        ),
+        _ => eprintln!("error: {}: {message}", f.file),
+    }
+    if reporter == Reporter::Pretty && run.results.is_empty() {
+        println!(
+            "  {}",
+            tr!("（実行するテストはありません）", "(no tests to run)")
+        );
+    }
+    true
+}
+
 fn run_once(
     root: &Path,
     prog: &Program,
@@ -961,7 +997,75 @@ fn run_once(
     let started = Instant::now();
     let mut results: Vec<TestResult> = Vec::new();
     let mut fatal = false;
-    for (index, f) in files.iter().enumerate() {
+    // The files run at the same time on the stand-in (each in its own process, with its own
+    // workbooks); one by one in Excel, with a debugger, with `--bail` or `--sequence`.
+    let parallel = files.len() > 1
+        && !args.sequence
+        && excel.is_none()
+        && args.inspect_brk.is_none()
+        && args.bail == 0;
+    if parallel {
+        let jobs = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .min(files.len())
+            .max(1);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        // (The program is not shared with the threads: only what they need of it.)
+        let names: Vec<&str> = files.iter().map(|f| f.file.as_str()).collect();
+        let timeout_ms = prog.config.test.timeout_ms;
+        let save_workbooks = prog.config.test.save_workbooks.as_str();
+        let runs: Vec<std::sync::Mutex<Option<Result<FileRun, String>>>> =
+            files.iter().map(|_| std::sync::Mutex::new(None)).collect();
+        std::thread::scope(|scope| {
+            for _ in 0..jobs {
+                scope.spawn(|| {
+                    let session = Session {
+                        root,
+                        node,
+                        addon,
+                        args,
+                        timeout_ms,
+                        save_workbooks,
+                        excel: None,
+                    };
+                    loop {
+                        let index = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        let Some(file) = names.get(index) else { break };
+                        let run = run_file(&session, file, index, 0, &mut |_| {}, &mut |_, _| {});
+                        if let Ok(mut slot) = runs[index].lock() {
+                            *slot = Some(run);
+                        }
+                    }
+                });
+            }
+        });
+        // Reported in the order of the files, as one by one.
+        for (f, slot) in files.iter().zip(runs) {
+            let run = slot.into_inner().ok().flatten().unwrap_or_else(|| {
+                Err(tr!(
+                    "テストファイルを実行できませんでした",
+                    "could not run the test file"
+                )
+                .into())
+            })?;
+            match args.reporter {
+                Reporter::Pretty => println!("{}", f.file),
+                Reporter::Json => println!("{}", json!({ "type": "file", "file": f.file })),
+                Reporter::Junit => {}
+            }
+            for r in &run.results {
+                match args.reporter {
+                    Reporter::Pretty => print_result(r),
+                    Reporter::Json => println!("{}", r.json()),
+                    Reporter::Junit => {}
+                }
+            }
+            fatal |= finish_file(args.reporter, f, &run);
+            results.extend(run.results);
+        }
+    }
+    for (index, f) in files.iter().enumerate().filter(|_| !parallel) {
         let failed = results.iter().filter(|r| r.status == "failed").count() as u32;
         if args.bail > 0 && failed >= args.bail {
             break;
@@ -1006,25 +1110,7 @@ fn run_once(
                 excel.restart();
             }
         }
-        if let Some(snap) = &run.snapshots {
-            report_snapshots(args.reporter, snap);
-        }
-        if let Some(message) = run.fatal {
-            fatal = true;
-            match args.reporter {
-                Reporter::Json => println!(
-                    "{}",
-                    json!({ "type": "error", "file": f.file, "message": message })
-                ),
-                _ => eprintln!("error: {}: {message}", f.file),
-            }
-        }
-        if args.reporter == Reporter::Pretty && run.results.is_empty() {
-            println!(
-                "  {}",
-                tr!("（実行するテストはありません）", "(no tests to run)")
-            );
-        }
+        fatal |= finish_file(args.reporter, f, &run);
         results.extend(run.results);
     }
     let count = |s: &str| results.iter().filter(|r| r.status == s).count();

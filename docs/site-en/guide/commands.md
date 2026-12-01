@@ -38,6 +38,7 @@ description: List of ras commands (init, check, build, pack, sync, run, test, bo
 | Command | Description |
 |---|---|
 | `ras explain <code>` | Explanation, typical causes and fixes for an error or warning code (such as `E0301`) |
+| `ras doc <name>` | Signature, description, VBA name and stand-in support of an API of Excel, VBA or a library (`--list` lists the members, `--stand-in` the [stand-in support](standin.md)) |
 | `ras cheatsheet` | Cheat sheet of syntax and Excel operations ([Cheat sheet](cheatsheet.md)) |
 | `ras lsp --stdio` | Starts as a language server (used by the VS Code extension) |
 
@@ -46,6 +47,8 @@ description: List of ras commands (init, check, build, pack, sync, run, test, bo
 ```sh
 ras check --message-format json
 ras explain E0320
+ras doc Range.find
+ras doc --list Excel.Worksheet
 ```
 
 `ras setup`, `ras typegen`, `ras pack --via-excel` and `ras sync --pull` are not implemented (running them prints a message saying so and exits). The implementation status of each command is in [Status and verification](status.md#commands).

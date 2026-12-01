@@ -156,3 +156,46 @@ export function nameFilter(names: readonly string[]): string {
 export function inScope(scope: readonly string[], result: readonly string[]): boolean {
 	return scope.length <= result.length && scope.every((name, i) => result[i] === name);
 }
+
+/** The workbooks a test result saved (spec §14.12.8): `workbook` is one path or several. */
+export function workbookFiles(workbook: string | readonly string[] | undefined): string[] {
+	if (workbook === undefined) {
+		return [];
+	}
+	return (typeof workbook === "string" ? [workbook] : [...workbook]).filter((f) => typeof f === "string" && f !== "");
+}
+
+/** The name `ras test` saves a test's workbooks under: its full name, made fit for a file name. */
+export function workbookBase(names: readonly string[]): string {
+	return nameFilter(names).replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 150);
+}
+
+/** The file name of a path with `/` or `\`. */
+function baseName(file: string): string {
+	return file.slice(Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\")) + 1);
+}
+
+/**
+ * What a workbook `ras test` saved for the test `names` is: the project's workbook
+ * (`<base>.xlsx`), or another workbook the test opened (`<base> - <name>.xlsx`, `name` is `<name>.xlsx`).
+ */
+export function workbookLabel(file: string, names: readonly string[]): { project: boolean; name: string } {
+	const name = baseName(file);
+	const base = workbookBase(names);
+	const dot = name.lastIndexOf(".");
+	if ((dot > 0 ? name.slice(0, dot) : name) === base) {
+		return { project: true, name };
+	}
+	const prefix = `${base} - `;
+	return { project: false, name: name.startsWith(prefix) ? name.slice(prefix.length) : name };
+}
+
+/**
+ * The copy of a saved workbook as it was when the test started (after `beforeAll`): `ras test`
+ * puts it in `.start/` next to it, under the same name. It may not be there (a workbook the test
+ * opened, an older `ras`).
+ */
+export function startWorkbook(file: string): string {
+	const name = baseName(file);
+	return `${file.slice(0, file.length - name.length)}.start/${name}`;
+}

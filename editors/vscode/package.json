@@ -345,6 +345,12 @@
         "category": "RAS"
       },
       {
+        "command": "ras.test.openWorkbook",
+        "title": "%command.test.openWorkbook%",
+        "category": "RAS",
+        "icon": "$(table)"
+      },
+      {
         "command": "ras.sheet.show",
         "title": "%command.sheet.show%",
         "category": "RAS",
@@ -610,6 +616,25 @@
           "command": "ras.client.syncNow",
           "when": "view == workbench.explorer.fileView && ras.projectOpen",
           "group": "navigation@0"
+        }
+      ],
+      "testing/item/context": [
+        {
+          "command": "ras.test.openWorkbook",
+          "when": "controllerId == ras && testId in ras.testsWithWorkbook",
+          "group": "ras@1"
+        }
+      ],
+      "testing/message/content": [
+        {
+          "command": "ras.test.openWorkbook",
+          "when": "testMessage == ras.testWorkbook"
+        }
+      ],
+      "testing/message/context": [
+        {
+          "command": "ras.test.openWorkbook",
+          "when": "testMessage == ras.testWorkbook"
         }
       ],
       "editor/title/context": [

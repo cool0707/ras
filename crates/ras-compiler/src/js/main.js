@@ -161,14 +161,32 @@ function reporting(file) {
     return report;
 }
 
+/** A value as the report shows it (JSON). */
+function shown(v) {
+    if (v === undefined) return null;
+    if (typeof v === "bigint") return Number(v);
+    if (v === null || typeof v === "number" || typeof v === "string" || typeof v === "boolean") return v;
+    if (v instanceof $rt.RDate) return $rt.cstr(v);
+    if (Array.isArray(v)) return v.map(shown);
+    if (v && v.$items !== undefined && Array.isArray(v.$items)) return v.$items.map(shown);
+    try {
+        return $rt.cstr(v);
+    } catch {
+        return $rt.typeName(v);
+    }
+}
+
 function main(argv) {
     if (argv[0] === "--list") {
         console.log(JSON.stringify(manifest.entries));
         return;
     }
     const serving = argv[0] === "--serve";
-    const entry = serving ? null : argv[0] || process.env.RAS_ENTRY || manifest.entries[0];
-    if (!entry && !serving) {
+    // `ras run`: the arguments of a function with parameters, and what the user does (`--event`).
+    const args = process.env.RAS_ARGS ? JSON.parse(process.env.RAS_ARGS) : null;
+    const events = process.env.RAS_EVENTS ? JSON.parse(process.env.RAS_EVENTS) : null;
+    const entry = serving ? null : argv[0] || process.env.RAS_ENTRY || (events ? null : manifest.entries[0]);
+    if (!entry && !serving && !events) {
         console.error(L("実行できる関数がありません（引数なしの関数か、トップレベルの文が必要です）", "There is no function to run (a function without parameters or top-level statements are needed)"));
         process.exitCode = 2;
         return;
@@ -202,7 +220,18 @@ function main(argv) {
     }
     report.entry = entry;
     try {
-        $rt.run(entry, options);
+        if (entry) {
+            const out = $rt.run(entry, Object.assign({}, options, { args }));
+            // A function called with arguments: what it returned, and its `byref` arguments.
+            if (out && typeof out === "object" && "byref" in out) {
+                report.result = shown(out.result);
+                if (out.byref.length) report.byref = out.byref.map((b) => ({ name: b.name, value: shown(b.value) }));
+            }
+        }
+        if (events) {
+            report.events = events.length;
+            $rt.runEvents(events);
+        }
     } catch (err) {
         const e = $rt.caught(err);
         report.ok = false;

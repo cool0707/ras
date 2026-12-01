@@ -1090,6 +1090,25 @@ impl Book {
         self.model.sheet_index(name)
     }
 
+    /// Sets the code name of sheet `si` (the name of its module in VBA), as the VBE's `(Name)` does.
+    pub fn set_code_name(&mut self, si: usize, name: &str) -> Result<()> {
+        self.check_sheet(si)?;
+        let taken = (0..self.sheet_count())
+            .filter(|&i| i != si)
+            .filter_map(|i| self.code_name(i))
+            .any(|c| c.eq_ignore_ascii_case(name));
+        if taken {
+            return Err(ras_i18n::trf!(
+                "コード名 {name} は既にほかのシートにあります",
+                "Another sheet already has the code name {name}"
+            ));
+        }
+        if let Ok(ws) = self.file.sheet_mut(si) {
+            ws.set_code_name(name);
+        }
+        Ok(())
+    }
+
     pub fn code_name(&self, si: usize) -> Option<String> {
         self.file
             .sheet(si)
@@ -1577,7 +1596,8 @@ impl Book {
 
     // ---- cells
 
-    fn number_format_code(&self, si: usize, at: CellRef) -> String {
+    /// The number format of a cell (`General`, `0.00`, ...).
+    pub fn number_format_code(&self, si: usize, at: CellRef) -> String {
         let Ok(ws) = self.file.sheet(si) else {
             return "General".into();
         };
@@ -2675,6 +2695,7 @@ mod format;
 pub(crate) use format::width_of_px;
 mod inspect;
 mod links;
+mod notes;
 mod paste;
 pub mod rich;
 mod sheet_view;
@@ -2686,8 +2707,11 @@ pub mod view;
 
 pub(crate) use edit::{adjusted, moved};
 pub use gridcraft_model::FilterCriterion;
-pub use inspect::{CellInfo, FormulaRegion, RuleInfo, SheetInfo, TableInfo};
+pub use inspect::{
+    CellInfo, FormulaRegion, RuleInfo, STYLE_PROPS, SheetInfo, StyleProps, TableInfo,
+};
 pub use links::LinkInfo;
+pub use notes::NoteInfo;
 pub use paste::{Paste, PasteOp, PasteWhat};
 pub use sort::{SortKey, Special, split_criterion};
 pub use valid::REFUSED;

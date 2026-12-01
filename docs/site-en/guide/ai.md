@@ -9,7 +9,7 @@ Because RAS lets you go around the "write → run → verify" loop with `ras` al
 
 1. **Know the workbook:** `ras book dump` (sheets, code names, used ranges, formulas, names, tables), `ras book dump --sheet Sheet1 --range A1:F20` (cell values and formulas). Do not let the agent guess the sheet layout or cell contents.
 2. **Write:** `src/*.ras` (user forms go in `forms/`). Check the syntax with `ras cheatsheet`.
-3. **Check:** `ras check`. For an error code, `ras explain E0301` shows the explanation and how to fix it. `ras check --fix` fixes mechanically fixable warnings. `--message-format json` gives JSON.
+3. **Check:** `ras check`. For an error code, `ras explain E0301` shows the explanation and how to fix it. `ras check --fix` fixes mechanically fixable warnings. `--message-format json` gives JSON. Do not guess members of Excel and VBA: look them up with `ras doc Range.find` (`--list Excel.Worksheet` lists the members).
 4. **Run:** `ras run Module.func`. It prints the output of `debug.print`, run-time errors (number, description, position in the `.ras`) and the diff of changed cells. Respond to dialogs with `--msgbox vbYes --inputbox "..."`.
 5. **Verify:** `ras test` (`test/*.test.ras`). Compare the resulting workbook with `ras book diff original-workbook build/debug/workbooks/workbook-name`. To show it to a person, use `ras run ... --view` / `ras book view` (HTML grid view).
 

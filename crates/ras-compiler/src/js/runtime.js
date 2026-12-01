@@ -1298,6 +1298,16 @@ function comTestHost() {
                 });
             });
         },
+        /** Saves the copies `snapshot` made into `dir`, named as `saveAll` names them: what a test started from. */
+        saveSnapshotBooks(snap, outDir, base) {
+            fs.mkdirSync(outDir, { recursive: true });
+            return snap.books.map((b) => {
+                const name = path.parse(b.name);
+                const file = path.join(outDir, `${b.ours ? base : `${base} - ${name.name}`}${name.ext || ".xlsx"}`);
+                fs.copyFileSync(b.file, file);
+                return file;
+            });
+        },
     };
     return comTests;
 }
@@ -2412,19 +2422,112 @@ function findEntry(entry) {
     if (!modules.has(m)) return () => call(global(m), "Show", []);
     return modules.get(m).entries[f];
 }
+/** The functions with parameters (`Module.f`) and their parameters. */
+function callables() {
+    const out = [];
+    for (const [name, m] of modules) for (const [f, c] of Object.entries(m.callables || {})) out.push({ name: `${name}.${f}`, fn: c.fn, params: c.params });
+    return out;
+}
+/** A function with parameters by its name (`Module.f`, or `f` when it is unambiguous). */
+function findCallable(entry) {
+    const lower = String(entry).toLowerCase();
+    const all = callables();
+    const hits = all.filter((c) => c.name.toLowerCase() === lower);
+    const loose = hits.length ? hits : all.filter((c) => c.name.split(".")[1].toLowerCase() === lower);
+    return loose.length === 1 ? loose[0] : null;
+}
+/** A parameter as `ras run` shows it: `byref name?: type`. */
+function showParam(p) {
+    return `${p.byref ? "byref " : ""}${p.rest ? "..." : ""}${p.name}${p.optional ? "?" : ""}: ${p.type}`;
+}
+/** The value of argument `text` (from the command line) for a parameter of type `type`. */
+function argValue(text, type) {
+    const t = String(type);
+    switch (t) {
+        case "string":
+            return String(text);
+        case "boolean":
+            return cbool(text);
+        case "byte":
+            return cint(text, 0, 255);
+        case "short":
+            return cint(text, -32768, 32767);
+        case "int":
+            return cint(text);
+        case "long":
+            return clng(text);
+        case "float":
+        case "double":
+        case "currency":
+        case "decimal":
+            return cnum(text);
+        case "Date":
+        case "date":
+            return cdate(text);
+        default: {
+            // `any` and the rest: a number when it reads as one (as a cell takes what is typed).
+            const s = String(text);
+            if (s.trim() !== "" && Number.isFinite(Number(s))) return Number(s);
+            if (/^(true|false)$/i.test(s)) return /^true$/i.test(s);
+            return s;
+        }
+    }
+}
+/**
+ * Calls function `c` (from `findCallable`) with the arguments given as text: each converted to
+ * its parameter's type, a `byref` one passed by reference. Returns `{ result, byref }`: what it
+ * returned and the values of the `byref` arguments after the call.
+ */
+function callWith(c, texts) {
+    const required = c.params.filter((p) => !p.optional && !p.rest).length;
+    const usage = `${c.name}(${c.params.map(showParam).join(", ")})`;
+    if (texts.length < required || (texts.length > c.params.length && !c.params.some((p) => p.rest))) {
+        throw new RasError(L(`\`${c.name}\` の引数の数が違います（${texts.length} 個。${usage}）。--arg で 1 つずつ与えてください`, `Wrong number of arguments for \`${c.name}\` (${texts.length}; ${usage}). Give each with --arg`), 450, "RAS");
+    }
+    const args = [];
+    const refs = [];
+    texts.forEach((text, i) => {
+        const p = c.params[Math.min(i, c.params.length - 1)];
+        let v;
+        try {
+            v = argValue(text, p.rest ? String(p.type).replace(/\[\]$/, "") : p.type);
+        } catch (err) {
+            const e = caught(err);
+            throw new RasError(L(`引数 ${p.name} の値 "${text}" を ${p.type} にできません（${e.description}）`, `The value "${text}" of argument ${p.name} cannot be made a ${p.type} (${e.description})`), e.code || 13, "RAS");
+        }
+        if (p.byref) {
+            const ref = { v };
+            refs.push([p.name, ref]);
+            args.push(ref);
+        } else args.push(v);
+    });
+    const result = c.fn(...args);
+    return { result, byref: refs.map(([name, ref]) => ({ name, value: ref.v })) };
+}
 /** Runs an entry point (`Module.proc`, or just `proc` when it is unambiguous). */
 /**
  * Runs the entry point `entry` (`Module.proc`). `breakOnEntry`: the debug run, which pauses at
  * the entry's first statement while a debugger is attached (the `debugger;` the debug build
  * puts in each entry point checks `$rt.breakOnEntry`; only the first one called pauses).
  */
-function run(entry, { breakOnEntry = false } = {}) {
+function run(entry, { breakOnEntry = false, args = null } = {}) {
     // Report an error that escapes the entry point with its RAS frames only. The debugger
     // still stops on it as an uncaught exception before this runs.
     process.on("uncaughtException", (e) => {
         console.error(require("util").inspect(caught(e)));
         process.exitCode = 1;
     });
+    // A function with parameters, called with the arguments of the command line.
+    const callable = findCallable(entry);
+    if (callable !== null && (args !== null || !entries().some((e) => e.toLowerCase() === String(entry).toLowerCase()))) {
+        ensureInit();
+        const out = callWith(callable, args || []);
+        if (formsApi !== null) formsApi.idle();
+        return out;
+    }
+    if (args !== null && args.length > 0) {
+        throw new RasError(L(`\`${entry}\` は引数を取りません`, `\`${entry}\` takes no arguments`), 450, "RAS");
+    }
     const f = findEntry(entry);
     ensureInit();
     module.exports.breakOnEntry = breakOnEntry;
@@ -2460,31 +2563,15 @@ function run(entry, { breakOnEntry = false } = {}) {
  *   macro { sheet, object, macro, action } a shape or a form control clicked: what it changes,
  *                                          its `@on("<name>.Click")` handlers, else its macro
  */
-const SERVE_MARK = "\u001eRAS ";
-function serve(dir) {
-    const host = stand();
-    const answer = (m) => process.stdout.write(`${SERVE_MARK}${JSON.stringify(m)}\n`);
-    if (host === null) {
-        answer({ id: 0, ok: false, error: { code: 0, description: L("RAS 上でブックを開けないため、実行モードにできません", "Cannot enter run mode: the workbook cannot be opened on RAS") } });
-        return;
-    }
-    let errors = [];
-    hooks.eventError = (e, h) => {
-        errors.push({ handler: `${h.target}.${h.event}`, code: e.code, description: e.description, file: e.rasFile || null, line: e.rasLine || 0 });
-        console.error(`[ras] ${h.target}.${h.event}: ${L("実行時エラー", "run-time error")} ${e.code}: ${e.description}${e.rasFile ? L(`（${e.rasFile}:${e.rasLine}）`, ` (${e.rasFile}:${e.rasLine})`) : ""}`);
-    };
+/**
+ * What the user does on the project's workbook, as the run mode of the sheet panel (`serve`) and
+ * `ras run --event` raise it on the stand-in. `call(handler, args)` runs an `@on` handler.
+ */
+function userOps(host, call) {
     const controlHandlers = (codeName, object, event) => {
         const m = modules.get(codeName) || [...modules.entries()].find(([k]) => k.toLowerCase() === String(codeName).toLowerCase())?.[1];
         const lower = (x) => String(x).toLowerCase();
         return ((m && m.controls) || []).filter((h) => lower(h.target) === lower(object) && lower(h.event) === lower(event));
-    };
-    const call = (h, args) => {
-        try {
-            h.fn((args || []).map((v) => ({ v })));
-        } catch (err) {
-            const e = caught(err);
-            hooks.eventError(e, h);
-        }
     };
     /** `Sheet1.ボタン1_click` (as `OnAction` has it): the macro of the `@on("ボタン 1.Click")` handlers. */
     const shapeMacro = (codeName, object) => `${codeName}.${(() => {
@@ -2517,7 +2604,7 @@ function serve(dir) {
         }
         for (const h of list) call(h, []);
     };
-    const ops = {
+    return {
         start() {
             host.user.open();
         },
@@ -2542,7 +2629,35 @@ function serve(dir) {
             return { handled: any };
         },
         macro: (m) => runMacroOf(m.sheet, m.object, m.macro, m.action),
+        /** `ras run --event click:Sheet1!name`: an ActiveX control, else a shape or a form control. */
+        click(m) {
+            if (host.user.control(m.sheet, m.object, [{ event: "Click", args: [] }], null, undefined)) return;
+            runMacroOf(m.sheet, m.object, "", null);
+        },
     };
+}
+
+const SERVE_MARK = "\u001eRAS ";
+function serve(dir) {
+    const host = stand();
+    const answer = (m) => process.stdout.write(`${SERVE_MARK}${JSON.stringify(m)}\n`);
+    if (host === null) {
+        answer({ id: 0, ok: false, error: { code: 0, description: L("RAS 上でブックを開けないため、実行モードにできません", "Cannot enter run mode: the workbook cannot be opened on RAS") } });
+        return;
+    }
+    let errors = [];
+    hooks.eventError = (e, h) => {
+        errors.push({ handler: `${h.target}.${h.event}`, code: e.code, description: e.description, file: e.rasFile || null, line: e.rasLine || 0 });
+        console.error(`[ras] ${h.target}.${h.event}: ${L("実行時エラー", "run-time error")} ${e.code}: ${e.description}${e.rasFile ? L(`（${e.rasFile}:${e.rasLine}）`, ` (${e.rasFile}:${e.rasLine})`) : ""}`);
+    };
+    const ops = userOps(host, (h, args) => {
+        try {
+            h.fn((args || []).map((v) => ({ v })));
+        } catch (err) {
+            const e = caught(err);
+            hooks.eventError(e, h);
+        }
+    });
     const handle = (line) => {
         let m;
         try {
@@ -2588,6 +2703,83 @@ function serve(dir) {
     });
     // The editor closed the input (run mode ended): the workbooks are saved as a run saves them.
     process.stdin.on("end", () => process.exit(0));
+}
+
+/**
+ * `ras run --event`: what the user does, in order (`{ op, sheet, range, text, object }` as the
+ * requests of `serve`), raised on the stand-in. An error of a handler is reported through
+ * `hooks.eventError`; an error of the request itself is thrown.
+ */
+function runEvents(list) {
+    const host = stand();
+    if (host === null) throw new RasError(L("RAS 上でブックを開けないため、イベントを起こせません", "Cannot raise the events: the workbook cannot be opened on RAS"), 0, "RAS");
+    const ops = userOps(host, (h, args) => {
+        try {
+            h.fn((args || []).map((v) => ({ v })));
+        } catch (err) {
+            hooks.eventError(caught(err), h);
+        }
+    });
+    ensureInit();
+    for (const m of list) {
+        const op = ops[m.op];
+        if (op === undefined) throw new RasError(L(`イベント ${m.op} は扱えません`, `Event ${m.op} is not supported`), 5, "RAS");
+        op(m);
+        if (formsApi !== null) formsApi.idle();
+    }
+}
+
+/**
+ * An event as `ras run --event` and the tests' `simulate` write it (`enter:Sheet1!A1=10`), as
+ * `runEvents` takes it.
+ */
+function eventOf(spec) {
+    const text = String(spec);
+    const colon = text.indexOf(":");
+    const kind = (colon < 0 ? text : text.slice(0, colon)).trim().toLowerCase();
+    const rest = colon < 0 ? "" : text.slice(colon + 1);
+    const usage = L("open、activate:シート、select:シート!A1、enter:シート!A1=値、double-click:シート!A1、right-click:シート!A1、click:シート!名前", "open, activate:Sheet, select:Sheet!A1, enter:Sheet!A1=value, double-click:Sheet!A1, right-click:Sheet!A1, click:Sheet!name");
+    const bad = () => new RasError(L(`イベント \`${text}\` は扱えません（${usage}）`, `Event \`${text}\` is not supported (${usage})`), 5, "RAS");
+    const at = (s) => {
+        const i = s.lastIndexOf("!");
+        if (i < 0) throw bad();
+        let sheet = s.slice(0, i);
+        if (sheet.startsWith("'") && sheet.endsWith("'")) sheet = sheet.slice(1, -1).replace(/''/g, "'");
+        return [sheet, s.slice(i + 1)];
+    };
+    switch (kind) {
+        case "open":
+            return { op: "start" };
+        case "activate":
+            if (!rest) throw bad();
+            return { op: "activate", sheet: rest };
+        case "select": {
+            const [sheet, range] = at(rest);
+            return { op: "select", sheet, range };
+        }
+        case "enter": {
+            const eq = rest.indexOf("=");
+            if (eq < 0) throw bad();
+            const [sheet, range] = at(rest.slice(0, eq));
+            return { op: "enter", sheet, ranges: [range], text: rest.slice(eq + 1) };
+        }
+        case "double-click":
+        case "doubleclick": {
+            const [sheet, range] = at(rest);
+            return { op: "doubleClick", sheet, range };
+        }
+        case "right-click":
+        case "rightclick": {
+            const [sheet, range] = at(rest);
+            return { op: "rightClick", sheet, range };
+        }
+        case "click": {
+            const [sheet, object] = at(rest);
+            return { op: "click", sheet, object };
+        }
+        default:
+            throw bad();
+    }
 }
 
 // ---------------------------------------------------------------------------- user forms (spec §14.10.7)
@@ -2735,7 +2927,7 @@ module.exports = {
     configure, contentJa, hooks, note, standIn: stand, global, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, newHost, regExp, sharedRegExp, runMacro,
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,
-    vba, declare, module: module_, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, run, serve, form, newForm,
+    vba, declare, module: module_, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, runEvents, eventOf, serve, form, newForm,
     // Set by `run` for the debug run: the next entry point called pauses at its first statement.
     breakOnEntry: false,
 };

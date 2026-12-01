@@ -1100,6 +1100,48 @@ module.exports = function createExcel(rt, addon, options) {
             changed(this);
         }
 
+        // ---- notes (comments): kept in the workbook and saved with it
+        /** `Comment`: the note of the first cell, or Nothing. */
+        get Comment() {
+            const e = noteAt(this.$sheet, this.$r1, this.$c1);
+            return e === undefined ? null : new Comment(this.$sheet, this.$r1, this.$c1);
+        }
+        /** `AddComment`: a note on the first cell (Excel refuses a cell that has one). */
+        AddComment(text) {
+            const sheet = this.$sheet;
+            if (noteAt(sheet, this.$r1, this.$c1) !== undefined) fail(L("セルにはすでにメモがあります", "the cell already has a comment"));
+            sheet.$wb.$changed();
+            const t = opt(text) === undefined ? "" : rt.cstr(text);
+            book(() => this.$book.setNote(this.$i, this.$r1, this.$c1, t, rt.cstr(app.UserName)));
+            return new Comment(sheet, this.$r1, this.$c1);
+        }
+        /** `ClearComments`: the notes of the cells taken away. */
+        ClearComments() {
+            const sheet = this.$sheet;
+            const notes = book(() => this.$book.notes(this.$i));
+            const gone = notes.filter((n) => this.$list().some((a) => n.row >= a.$r1 && n.row <= a.$r2 && n.col >= a.$c1 && n.col <= a.$c2));
+            if (gone.length === 0) return;
+            sheet.$wb.$changed();
+            for (const n of gone) book(() => this.$book.setNote(this.$i, n.row, n.col, null, ""));
+        }
+
+        // ---- where the cells are (points), from the widths of the columns and the heights of the rows
+        get $box() {
+            return book(() => this.$book.rangeBox(this.$i, this.$r1, this.$c1, this.$r2, this.$c2));
+        }
+        get Left() {
+            return this.$box[0];
+        }
+        get Top() {
+            return this.$box[1];
+        }
+        get Width() {
+            return this.$box[2];
+        }
+        get Height() {
+            return this.$box[3];
+        }
+
         // ---- formats: kept in the workbook, not drawn
         get Font() {
             return formatObject(this, "font", FONT, "Font", {});
@@ -1465,6 +1507,10 @@ module.exports = function createExcel(rt, addon, options) {
         }
         get Hyperlinks() {
             return new Hyperlinks(this, null);
+        }
+        /** `Comments`: the notes of the sheet's cells. */
+        get Comments() {
+            return new Comments(this);
         }
         /** `Paste`: what was cut or copied, on `destination` (the selection without one). */
         Paste(destination) {
@@ -1869,6 +1915,112 @@ module.exports = function createExcel(rt, addon, options) {
         }
         get Parent() {
             return this.$range || this.$sheet;
+        }
+        *[Symbol.iterator]() {
+            yield* this.$all;
+        }
+    }
+
+    /** The note of the cell `row`, `col` of `sheet` (`{ row, col, text, author, visible }`), or undefined. */
+    function noteAt(sheet, row, col) {
+        return book(() => sheet.$wb.$book.notes(sheet.$index())).find((n) => n.row === row && n.col === col);
+    }
+    /**
+     * The note of a cell (`Comment`, Excel's "メモ"): read from the workbook each time, so that it
+     * is what the cell has now. One whose cell has lost it raises error 424. Its box is not drawn
+     * (`Shape` needs Excel).
+     */
+    class Comment {
+        constructor(sheet, row, col) {
+            this.$sheet = sheet;
+            this.$row = row;
+            this.$col = col;
+        }
+        get $typeName() {
+            return "Comment";
+        }
+        get $entry() {
+            const e = noteAt(this.$sheet, this.$row, this.$col);
+            if (e === undefined) rt.raise(424, L("メモ", "comment"));
+            return e;
+        }
+        /**
+         * `Text`: the text of the note; with `text`, the note says it instead (with `start`, it
+         * is put in at that character, over what is there when `overwrite` is true).
+         */
+        Text(text, start, overwrite) {
+            const e = this.$entry;
+            if (opt(text) === undefined) return e.text;
+            let next = rt.cstr(text);
+            if (opt(start) !== undefined) {
+                const at = Math.max(0, Math.min(e.text.length, Math.floor(rt.cnum(start)) - 1));
+                const over = opt(overwrite) !== undefined && rt.cbool(overwrite);
+                next = e.text.slice(0, at) + next + e.text.slice(over ? at + next.length : at);
+            }
+            this.$sheet.$wb.$changed();
+            book(() => this.$sheet.$wb.$book.setNote(this.$sheet.$index(), this.$row, this.$col, next, e.author));
+            return next;
+        }
+        get Author() {
+            return this.$entry.author;
+        }
+        /** `Visible`: shown always, not only while the mouse is on the cell. */
+        get Visible() {
+            return this.$entry.visible;
+        }
+        set Visible(v) {
+            void this.$entry;
+            this.$sheet.$wb.$changed();
+            book(() => this.$sheet.$wb.$book.showNote(this.$sheet.$index(), this.$row, this.$col, rt.cbool(v)));
+        }
+        Delete() {
+            void this.$entry;
+            this.$sheet.$wb.$changed();
+            book(() => this.$sheet.$wb.$book.setNote(this.$sheet.$index(), this.$row, this.$col, null, ""));
+        }
+        /** The note after this one on the sheet (by rows), or Nothing. */
+        Next() {
+            const list = this.$sheet.Comments.$all;
+            const i = list.findIndex((c) => c.$row === this.$row && c.$col === this.$col);
+            return i >= 0 && i + 1 < list.length ? list[i + 1] : null;
+        }
+        Previous() {
+            const list = this.$sheet.Comments.$all;
+            const i = list.findIndex((c) => c.$row === this.$row && c.$col === this.$col);
+            return i > 0 ? list[i - 1] : null;
+        }
+        get Parent() {
+            return new Range(this.$sheet, this.$row, this.$col, this.$row, this.$col);
+        }
+        get Application() {
+            return appProxy;
+        }
+    }
+    /** `Worksheet.Comments`: the notes of the sheet's cells now, by rows. */
+    class Comments {
+        constructor(sheet) {
+            this.$sheet = sheet;
+        }
+        get $typeName() {
+            return "Comments";
+        }
+        get $all() {
+            return book(() => this.$sheet.$wb.$book.notes(this.$sheet.$index())).map((n) => new Comment(this.$sheet, n.row, n.col));
+        }
+        get Count() {
+            return this.$all.length;
+        }
+        Item(index) {
+            const all = this.$all;
+            const i = rt.cnum(index);
+            if (!(i >= 1 && i <= all.length)) rt.raise(9);
+            return all[Math.floor(i) - 1];
+        }
+        get Parent() {
+            return this.$sheet;
+        }
+        get Application() {
+            return appProxy;
         }
         *[Symbol.iterator]() {
             yield* this.$all;
@@ -2732,6 +2884,19 @@ module.exports = function createExcel(rt, addon, options) {
         }
         return written;
     }
+    /**
+     * Saves the workbooks of `snap` (what `snapshot` took) into `dir`, named as `saveAll` names
+     * them: what a test started from, for comparing with what it left.
+     */
+    function saveSnapshotBooks(snap, dir, base) {
+        const written = [];
+        fs.mkdirSync(dir, { recursive: true });
+        for (const b of snap.books) {
+            const name = b.project ? base : `${base} - ${path.parse(b.name).name}`;
+            written.push(book(() => Book.fromBytes(b.bytes).save(path.join(dir, `${name}.xlsx`))));
+        }
+        return written;
+    }
 
     /**
      * Writes the open workbooks as they are now into `dir` (`book-<n>.xlsx`) with a list of them
@@ -3492,9 +3657,11 @@ module.exports = function createExcel(rt, addon, options) {
         return list.map((d) => new DrawingShape(sheet, d));
     }
     class DrawingShape {
-        constructor(sheet, d) {
+        constructor(sheet, d, group) {
             this.$sheet = sheet;
             this.$d = d;
+            this.$group = group || null;
+            this.$placed = null;
             this.$name = d.name;
             this.$visible = !d.hidden;
             this.$macro = d.macro || "";
@@ -3526,13 +3693,81 @@ module.exports = function createExcel(rt, addon, options) {
         get Parent() {
             return this.$sheet;
         }
-        get TopLeftCell() {
-            const [r, c] = this.$d.from || [0, 0];
-            return this.$sheet.Cells(r + 1, c + 1);
+        /**
+         * Where it is: `[left, top, width, height]` in points. As Excel places it, from its
+         * anchor in the file on the widths of the columns and the heights of the rows as they are
+         * now (an object of a group: its part of the group's box); where the program put it,
+         * once it has.
+         */
+        get $box() {
+            if (this.$placed) return this.$placed;
+            if (this.$group) {
+                const g = this.$group.$box;
+                const p = this.$d.part;
+                return g && p ? [g[0] + p[0] * g[2], g[1] + p[1] * g[3], p[2] * g[2], p[3] * g[3]] : g;
+            }
+            const a = this.$d.anchor;
+            const box = a ? book(() => this.$sheet.$wb.$book.anchorBox(this.$sheet.$index(), a)) : null;
+            return box || [0, 0, 0, 0];
         }
+        /** The cell under a point of it (points), as `TopLeftCell` and `BottomRightCell` find it. */
+        $cellAt(x, y) {
+            const [r, c] = book(() => this.$sheet.$wb.$book.cellAt(this.$sheet.$index(), x, y));
+            return this.$sheet.Cells(r, c);
+        }
+        /** Moved or sized by the program: where it is from now on (not saved). */
+        $place(i, v) {
+            const box = this.$box.slice();
+            box[i] = rt.cnum(v);
+            if (i >= 2 && box[i] < 0) fail(L("図形の大きさは 0 以上にしてください", "the size of a shape must be 0 or more"));
+            this.$placed = box;
+        }
+        get Left() {
+            return this.$box[0];
+        }
+        set Left(v) {
+            this.$place(0, v);
+        }
+        get Top() {
+            return this.$box[1];
+        }
+        set Top(v) {
+            this.$place(1, v);
+        }
+        get Width() {
+            return this.$box[2];
+        }
+        set Width(v) {
+            this.$place(2, v);
+        }
+        get Height() {
+            return this.$box[3];
+        }
+        set Height(v) {
+            this.$place(3, v);
+        }
+        IncrementLeft(by) {
+            this.$place(0, this.$box[0] + rt.cnum(by));
+        }
+        IncrementTop(by) {
+            this.$place(1, this.$box[1] + rt.cnum(by));
+        }
+        /** `TopLeftCell`: the cell of its top left corner (the first cell of its anchor). */
+        get TopLeftCell() {
+            const from = this.$d.anchor && this.$d.anchor.from;
+            if (!this.$placed && !this.$group && from) return this.$sheet.Cells(from[2] + 1, from[0] + 1);
+            const [x, y] = this.$box;
+            return this.$cellAt(x, y);
+        }
+        /**
+         * `BottomRightCell`: the cell of its bottom right corner (the last cell of its anchor:
+         * as in Excel, the cell after the line it ends on).
+         */
         get BottomRightCell() {
-            const [r, c] = this.$d.to || this.$d.from || [0, 0];
-            return this.$sheet.Cells(r + 1, c + 1);
+            const to = this.$d.anchor && this.$d.anchor.to;
+            if (!this.$placed && !this.$group && to) return this.$sheet.Cells(to[2] + 1, to[0] + 1);
+            const [x, y, w, h] = this.$box;
+            return this.$cellAt(x + w, y + h);
         }
         /** `Fill`: only its `Type` (msoFillPicture for a shape filled with a picture, else msoFillSolid). */
         get Fill() {
@@ -3546,7 +3781,8 @@ module.exports = function createExcel(rt, addon, options) {
         }
         /** `GroupItems`: the objects of a group (on the group's cells). */
         get GroupItems() {
-            const items = (this.$d.items || []).map((d) => new DrawingShape(this.$sheet, d));
+            if (this.$items === undefined) this.$items = (this.$d.items || []).map((d) => new DrawingShape(this.$sheet, d, this));
+            const items = this.$items;
             return {
                 $typeName: "GroupShapes",
                 get Count() { return items.length; },
@@ -3621,7 +3857,8 @@ module.exports = function createExcel(rt, addon, options) {
      */
     function userSheet(name) {
         const wb = projectBook();
-        const sheet = wb.$sheets.find((s) => sameName(s.Name, rt.cstr(name)));
+        // By the name on its tab, else by its code name (`ras run --event`).
+        const sheet = wb.$sheets.find((s) => sameName(s.Name, rt.cstr(name))) || wb.$sheets.find((_, i) => sameName(wb.$codeName(i), rt.cstr(name)));
         if (sheet === undefined) throw new RasError(L(`シート ${name} がありません`, `There is no sheet ${name}`), 9, "RAS");
         return sheet;
     }
@@ -3710,7 +3947,7 @@ module.exports = function createExcel(rt, addon, options) {
     }
 
     // The objects of the stand-in by the name of their Excel class (what `tools/standin/members.js` lists).
-    const classes = { Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, OLEObjects, OLEObject, Shapes, Shape: FormControl, ControlFormat };
+    const classes = { Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, Comments, Comment, OLEObjects, OLEObject, Shapes, Shape: FormControl, ControlFormat };
     // For tools/standin/members.js: the other kinds of `Shape` (`Shapes.Item` gives all three),
     // `FileDialog`, and the formats whose settings are saved in the workbook (the others are
     // only remembered while the program runs).
@@ -3719,5 +3956,5 @@ module.exports = function createExcel(rt, addon, options) {
         fileDialog: () => new FileDialog(3),
         saved: { Font: [...FONT], Interior: [...INTERIOR], Border: [...BORDER], Borders: [...BORDER], PageSetup: ["printarea"] },
     };
-    return { application, global, runMacro, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshot, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };
+    return { application, global, runMacro, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshotBooks, saveSnapshot, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };
 };

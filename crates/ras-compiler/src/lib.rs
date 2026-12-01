@@ -13,6 +13,7 @@
     clippy::needless_range_loop
 )]
 
+pub mod apidoc;
 pub mod astutil;
 pub mod check;
 pub mod collect;
@@ -27,6 +28,8 @@ pub mod js;
 mod lower;
 pub mod model;
 pub mod names;
+mod partial;
+pub mod precision;
 pub mod query;
 pub mod refs;
 pub mod regex;
@@ -37,6 +40,7 @@ pub mod testing;
 pub mod userform;
 pub mod vba;
 pub mod vba2ras;
+pub mod vbacheck;
 
 use std::path::{Path, PathBuf};
 
@@ -244,6 +248,7 @@ pub fn analyze(sources: Vec<SourceInput>, mut config: Config) -> Program {
     let mut prog = collect::collect(inputs, config);
     check::check(&mut prog);
     convert::check(&mut prog);
+    partial::check(&mut prog);
     testing::check(&mut prog);
     prog
 }
@@ -359,6 +364,11 @@ pub fn build(prog: &Program, opts: &BuildOptions) -> BuildOutput {
             attributes: !opts.no_attributes,
         },
     );
+    // A problem the check of the generated VBA finds (E0904) follows from an error of the
+    // program the lowering reported, when there is one: that one is reported instead.
+    if lowered.diagnostics.iter().any(|d| d.is_error()) {
+        diagnostics.retain(|d| d.code != "E0904");
+    }
     diagnostics.extend(lowered.diagnostics.iter().cloned());
     if diagnostics.iter().any(|d| d.is_error()) {
         files.clear();

@@ -52,16 +52,56 @@ ras test -u                       # record the snapshots (toMatchSnapshot) again
 ras test --excel                  # run in the real Excel (Windows; slow)
 ```
 
-- For each test, the workbook state returns to what it was when the `beforeAll` hooks enclosing that test had finished. The workbook of a failed test is saved in `build/test/workbooks/<test file name>/`, and the result shows the cells changed since the test started (in the same form as `ras book diff`).
+- For each test, the workbook state returns to what it was when the `beforeAll` hooks enclosing that test had finished. The workbook of a failed test is saved in `build/test/workbooks/<test file name>/`, and the result shows the cells changed since the test started (in the same form as `ras book diff`); the workbook as it was when the test started is saved in `.start/`, which VS Code compares it with to show the changed cells.
 - Write the names of `describe` / `test` as string literals.
 - `expect(value).toMatchSnapshot()` compares the value with the one recorded in `__snapshots__/<test file name>.snap` (recorded on the first run; `ras test -u` records it again). Commit the records to the repository.
 - `--excel` writes the project into a copy of the workbook and runs in an Excel it starts. Find the files the tests read from `projectDir()`, not from `thisWorkbook.path`.
 - The workbooks the tests take as input can be made from a recipe with `ras book samples` ([Viewing and comparing workbooks](book.md)).
 - The exit code is 0 if all tests pass, 1 if any fail, and 2 if the tests could not be run, for example because of compile errors. `ras check` also checks the test files.
 
+## Running in CI
+
+`ras test` runs on the Excel stand-in, so it runs as it is in a Linux CI (it needs Node.js). `--reporter junit` writes the results as JUnit XML.
+
+```yaml
+# .github/workflows/ras.yml
+name: RAS
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install ras
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download --repo cool0707/ras --pattern 'ras-*-linux-x64.zip' --dir "$RUNNER_TEMP"
+          unzip -q "$RUNNER_TEMP"/ras-*-linux-x64.zip -d "$RUNNER_TEMP/ras"
+          echo "$RUNNER_TEMP/ras" >> "$GITHUB_PATH"
+      - run: ras check --target stand-in
+      - run: ras test --ci --reporter junit > test-results.xml
+```
+
+To check with the real Excel, make a Windows machine with Excel installed a [self-hosted runner](https://docs.github.com/actions/hosting-your-own-runners). Excel's COM cannot be used from a runner running as a service, so run the runner in the interactive session of a logged-on user (with `run.cmd`), and turn on "Trust access to the VBA project object model" in Excel's Trust Center > Macro Settings.
+
+```yaml
+  excel:
+    runs-on: [self-hosted, windows, excel]
+    needs: test
+    steps:
+      - uses: actions/checkout@v5
+      - run: ras excel compile          # compile the generated VBA in Excel (compile errors are located in the .ras)
+      - run: ras test --excel --ci --reporter junit > excel-results.xml
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: workbooks, path: build/test/workbooks }
+```
+
 ## Running in VS Code
 
-In the VS Code extension, the tests are shown in the **Test Explorer**, and ▷ runs all the tests, a file, a `describe` or a single test (▷ is also shown in the gutter next to each `describe` / `test` of a test file). It runs `ras test --reporter json` and shows the result of each test. A failed test shows its message on the line of the `expect`, and the difference between the expected and the actual value can be opened. "Debug Test" stops at breakpoints in the test files and in `src/`, where you can look at variables and step (VS Code's debugger attaches to `ras test --inspect-brk`).
+In the VS Code extension, the tests are shown in the **Test Explorer**, and ▷ runs all the tests, a file, a `describe` or a single test (▷ is also shown in the gutter next to each `describe` / `test` of a test file). It runs `ras test --reporter json` and shows the result of each test. A failed test shows its message on the line of the `expect`, and the difference between the expected and the actual value can be opened. The [Show the Failed Test's Workbook in Sheet Preview] button of the message (also in the context menu of the test in the Test Explorer) opens the workbook as it was when the test failed in the [sheet preview](book.md), with the cells changed since the test started (after `beforeAll`) marked. "Debug Test" stops at breakpoints in the test files and in `src/`, where you can look at variables and step (VS Code's debugger attaches to `ras test --inspect-brk`).
 
 ## Generating tests
 

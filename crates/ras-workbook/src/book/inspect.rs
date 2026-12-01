@@ -1,6 +1,8 @@
 //! What a workbook holds, read for `ras book dump` / `ras book diff`: the sheets, their cells
 //! (value, formula, number format, what the cell shows) and what else is on them (merged cells,
-//! the filter, tables, input rules, conditional formats), and the workbook's names.
+//! the filter, tables, input rules, conditional formats), and the workbook's names. And the
+//! formats of the cells (font, fill, borders) that differ from the workbook's default, for
+//! `--styles`.
 
 use std::collections::BTreeMap;
 
@@ -65,6 +67,8 @@ pub struct SheetInfo {
     pub tables: Vec<TableInfo>,
     pub validations: Vec<RuleInfo>,
     pub conditional: Vec<RuleInfo>,
+    /// The notes of the cells (メモ), by rows.
+    pub notes: Vec<super::NoteInfo>,
 }
 
 fn sqref(s: &umya_spreadsheet::SequenceOfReferences) -> String {
@@ -240,6 +244,7 @@ impl Book {
             tables: Vec::new(),
             validations: Vec::new(),
             conditional: Vec::new(),
+            notes: self.notes_of(si)?,
         };
         let Ok(ws) = self.file.sheet(si) else {
             return Ok(info);
@@ -343,5 +348,162 @@ impl Book {
             .ok()
             .filter(|i| (1..=n).contains(i))
             .map(|i| i - 1)
+    }
+}
+
+/// What the format of a cell (font, fill, borders) has that the workbook's default does not:
+/// (property, value) pairs, in the order of [`STYLE_PROPS`]. Colors are `#RRGGBB`; the flags
+/// (`bold`, `italic`, `strike`) are `true`; a border is its line style with its color when it
+/// has one other than black (`thin`, `medium #FF0000`).
+pub type StyleProps = Vec<(&'static str, String)>;
+
+/// The properties of [`StyleProps`], in their order.
+pub const STYLE_PROPS: &[&str] = &[
+    "font",
+    "size",
+    "bold",
+    "italic",
+    "underline",
+    "strike",
+    "color",
+    "fill",
+    "border-left",
+    "border-right",
+    "border-top",
+    "border-bottom",
+    "border-diagonal-down",
+    "border-diagonal-up",
+];
+
+/// A color as `#RRGGBB`: None when it is automatic or not given.
+fn hex_color(
+    c: &umya_spreadsheet::Color,
+    theme: &umya_spreadsheet::drawing::Theme,
+) -> Option<String> {
+    if c.automatic() || !c.has_value() {
+        return None;
+    }
+    let s = c.argb_with_theme(theme);
+    let s = s.trim_start_matches('#');
+    if s.len() < 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(format!("#{}", s[s.len() - 6..].to_ascii_uppercase()))
+}
+
+fn size_text(n: f64) -> String {
+    if n.fract() == 0.0 {
+        format!("{}", n as i64)
+    } else {
+        format!("{n}")
+    }
+}
+
+/// The properties of `style` that differ from the default font (`font`, `size`), with no fill
+/// and no borders.
+pub(crate) fn style_props(
+    style: &umya_spreadsheet::Style,
+    theme: &umya_spreadsheet::drawing::Theme,
+    font: &str,
+    size: f64,
+) -> StyleProps {
+    let mut out: StyleProps = Vec::new();
+    if let Some(f) = style.font() {
+        if !f.name().is_empty() && f.name() != font {
+            out.push(("font", f.name().to_string()));
+        }
+        if f.size() > 0.0 && f.size() != size {
+            out.push(("size", size_text(f.size())));
+        }
+        if f.bold() {
+            out.push(("bold", "true".into()));
+        }
+        if f.italic() {
+            out.push(("italic", "true".into()));
+        }
+        let u = f.underline_value().unwrap_or("none");
+        if !u.is_empty() && u != "none" {
+            out.push(("underline", u.to_string()));
+        }
+        if f.strikethrough() {
+            out.push(("strike", "true".into()));
+        }
+        if let Some(c) = hex_color(f.color(), theme).filter(|c| c != "#000000") {
+            out.push(("color", c));
+        }
+    }
+    if let Some(fill) = style.fill() {
+        if let Some(p) = fill.pattern_fill() {
+            let t = p.pattern_type().value_string();
+            if !(t.is_empty() || t == "none") {
+                let fg = p.foreground_color().and_then(|c| hex_color(c, theme));
+                out.push((
+                    "fill",
+                    match (t, fg) {
+                        ("solid", Some(c)) => c,
+                        (t, Some(c)) => format!("{t} {c}"),
+                        (t, None) => t.to_string(),
+                    },
+                ));
+            }
+        } else if fill.gradient_fill().is_some() {
+            out.push(("fill", "gradient".into()));
+        }
+    }
+    if let Some(b) = style.borders() {
+        let line = |bd: &umya_spreadsheet::Border| {
+            let s = bd.border_style();
+            (!s.is_empty() && s != "none").then(|| {
+                match bd
+                    .color()
+                    .and_then(|c| hex_color(&c, theme))
+                    .filter(|c| c != "#000000")
+                {
+                    Some(c) => format!("{s} {c}"),
+                    None => s.to_string(),
+                }
+            })
+        };
+        for (k, bd) in [
+            ("border-left", b.left()),
+            ("border-right", b.right()),
+            ("border-top", b.top()),
+            ("border-bottom", b.bottom()),
+        ] {
+            if let Some(l) = line(bd) {
+                out.push((k, l));
+            }
+        }
+        if let Some(l) = line(b.diagonal()) {
+            if b.diagonal_down() {
+                out.push(("border-diagonal-down", l.clone()));
+            }
+            if b.diagonal_up() {
+                out.push(("border-diagonal-up", l));
+            }
+        }
+    }
+    out
+}
+
+impl Book {
+    /// The cells of `r` the file stores whose format (font, fill, borders) differs from the
+    /// workbook's default ([`Book::default_font`], no fill, no borders), row by row. Cells
+    /// without values are among them. (The formats of whole rows and columns are not.)
+    pub fn cell_styles(&mut self, si: usize, r: RangeRef) -> Result<Vec<(CellRef, StyleProps)>> {
+        self.check_sheet(si)?;
+        let (font, size) = self.default_font();
+        let theme = self.file.theme();
+        let ws = self.file.sheet(si).map_err(|e| e.to_string())?;
+        let mut out: Vec<(CellRef, StyleProps)> = ws
+            .cells()
+            .iter()
+            .map(|c| (at_of(c), c))
+            .filter(|(at, _)| r.contains(*at))
+            .map(|(at, c)| (at, style_props(c.style(), theme, &font, size)))
+            .filter(|(_, p)| !p.is_empty())
+            .collect();
+        out.sort_by_key(|(at, _)| (at.row, at.col));
+        Ok(out)
     }
 }

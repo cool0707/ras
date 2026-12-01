@@ -28,6 +28,8 @@ Sheet1:
 ```
 
 - 応答を指定しなかった `msgBox` は `vbOK`、`inputBox` は既定値（無ければキャンセル）で応答します。
+- 引数のある関数（`@udf` も）は `ras run Calc.add --arg 3 --arg 1.5` で呼べます。戻り値と `byref` の引数の値を表示します。
+- `@on` のハンドラは、利用者の操作を `--event` で与えて動かせます（`ras run --event open --event "enter:Sheet1!A2=10" --event "click:Sheet1!btnRun"`）。テストでは `simulate("enter:Sheet1!A2=10")` です。
 - `application.run` で呼ぶ手書き VBA と、互換レイヤーに無い COM オブジェクトは、プロジェクトの関数・クラスで置き換えられます（`--replace-run Legacy=Mocks.legacy`、`--replace-object ADODB.Connection=Mocks.FakeConnection`）。
 - 終了コードは、正常に終われば 0、実行時エラーで終われば 1、実行できなければ 2 です（仕様 §14.13）。
 

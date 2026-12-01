@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { failureLines, inScope, LineSplitter, nameFilter, parseEvent, parseList } from "../src/testResults";
+import { failureLines, inScope, LineSplitter, nameFilter, parseEvent, parseList, startWorkbook, workbookBase, workbookFiles, workbookLabel } from "../src/testResults";
 
 test("the list of `ras test --list --reporter json` is read", () => {
 	const files = parseList('{"files":[{"file":"test/math.test.ras","tests":[{"type":"describe","name":"math","line":1,"column":1,"children":[{"type":"test","name":"adds","line":2,"column":5}]}]}]}');
@@ -48,4 +48,20 @@ test("`-t` selects by the full name, and only the results inside what was asked 
 	assert.ok(!inScope(["math", "adds"], ["math", "adds twice"]));
 	assert.ok(!inScope(["math", "adds"], ["math"]));
 	assert.ok(inScope([], ["top"]));
+});
+
+test("the workbooks a failed test saved are told apart, with the copies of their start", () => {
+	assert.deepEqual(workbookFiles(undefined), []);
+	assert.deepEqual(workbookFiles("build/test/workbooks/a.test/x.xlsx"), ["build/test/workbooks/a.test/x.xlsx"]);
+	assert.deepEqual(workbookFiles(["a.xlsx", "b.xlsx"]), ["a.xlsx", "b.xlsx"]);
+	const names = ["rebuildReport", "C 列に書く: 2/3?"];
+	assert.equal(workbookBase(names), "rebuildReport _ C 列に書く_ 2_3_");
+	const project = "build/test/workbooks/report.test/rebuildReport _ C 列に書く_ 2_3_.xlsx";
+	const other = "build/test/workbooks/report.test/rebuildReport _ C 列に書く_ 2_3_ - other.xlsx";
+	assert.deepEqual(workbookLabel(project, names), { project: true, name: "rebuildReport _ C 列に書く_ 2_3_.xlsx" });
+	assert.deepEqual(workbookLabel(other, names), { project: false, name: "other.xlsx" });
+	assert.deepEqual(workbookLabel("build/test/workbooks/a.test/x.xlsm", ["x"]), { project: true, name: "x.xlsm" });
+	assert.equal(startWorkbook(project), "build/test/workbooks/report.test/.start/rebuildReport _ C 列に書く_ 2_3_.xlsx");
+	assert.equal(startWorkbook("C:\\p\\build\\x.xlsm"), "C:\\p\\build\\.start/x.xlsm");
+	assert.equal(startWorkbook("x.xlsx"), ".start/x.xlsx");
 });

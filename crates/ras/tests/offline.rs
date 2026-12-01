@@ -415,6 +415,79 @@ fn book_diff_tells_cells_and_structure() {
 }
 
 #[test]
+fn book_dump_and_diff_tell_formats_with_styles() {
+    let dir = temp_dir("styles");
+    let mut a = sales();
+    // The header: bold on yellow, with a border below.
+    a.set_format(0, at("A1:C1"), "font.bold", &Val::Bool(true))
+        .unwrap();
+    a.set_format(0, at("A1:C1"), "interior.color", &Val::Num(65535.0))
+        .unwrap();
+    a.set_format(0, at("A1:C1"), "borders.9.linestyle", &Val::Num(1.0))
+        .unwrap();
+    a.save(&dir.join("a.xlsx")).unwrap();
+
+    let (code, out, err) = ras(
+        &dir,
+        &["book", "dump", "a.xlsx", "--sheet", "Sheet1", "--styles"],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("書式（既定のフォント "), "{out}");
+    assert!(
+        out.contains("  A1:C1\tbold, fill #FFFF00, border-bottom thin\n"),
+        "{out}"
+    );
+    // Without --styles, the output is as it was.
+    let (_, out, _) = ras(&dir, &["book", "dump", "a.xlsx", "--sheet", "Sheet1"]);
+    assert!(!out.contains("書式"), "{out}");
+    let (code, _, err) = ras(
+        &dir,
+        &[
+            "book", "dump", "a.xlsx", "--sheet", "Sheet1", "--styles", "--format", "csv",
+        ],
+    );
+    assert_eq!(code, 2);
+    assert!(err.contains("--styles は csv 形式では使えません"), "{err}");
+
+    // The header's fill changed, and a total got red.
+    let mut b = Book::open(&dir.join("a.xlsx")).unwrap();
+    b.set_format(0, at("A1:C1"), "interior.color", &Val::Num(15773696.0))
+        .unwrap();
+    b.set_format(0, at("C5"), "font.color", &Val::Num(255.0))
+        .unwrap();
+    b.save(&dir.join("b.xlsx")).unwrap();
+    let (code, out, _) = ras(&dir, &["book", "diff", "a.xlsx", "b.xlsx"]);
+    assert_eq!((code, out.as_str()), (0, "差分はありません\n"));
+    let (code, out, err) = ras(&dir, &["book", "diff", "a.xlsx", "b.xlsx", "--styles"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(
+        out.contains("  A1\t\"商品\"\t書式 fill #FFFF00 → #00B0F0\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("  C5\t=SUM(C2:C4)（1000）\t書式 color なし → #FF0000\n"),
+        "{out}"
+    );
+    assert!(out.contains("差分 4 件（構造 0、セル 4、名前 0）"), "{out}");
+    let (_, out, _) = ras(
+        &dir,
+        &[
+            "book", "diff", "a.xlsx", "b.xlsx", "--styles", "--format", "json",
+        ],
+    );
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let c5 = v["cells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["address"] == "C5")
+        .unwrap();
+    assert_eq!(c5["after"]["style"]["color"], "#FF0000");
+    assert!(c5["before"].get("style").is_none(), "{c5}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn run_reports_output_dialogs_errors_and_changed_cells() {
     if !has_node() {
         return;
@@ -833,6 +906,23 @@ fn test_lists_runs_and_reports() {
             .unwrap(),
         vec![vec![Val::Num(6.0)]]
     );
+    // What it started from (after `beforeAll`), for the editor to compare with.
+    let mut start = Book::open(
+        &dir.join("build/test/workbooks/report.test/.start/rebuildReport _ 失敗するテスト.xlsx"),
+    )
+    .unwrap();
+    assert_eq!(
+        start
+            .get(0, at("D2"), ras_workbook::book::Read::Value)
+            .unwrap(),
+        vec![vec![Val::Empty]]
+    );
+    assert_eq!(
+        start
+            .get(0, at("G1"), ras_workbook::book::Read::Value)
+            .unwrap(),
+        vec![vec![text("prepared")]]
+    );
     assert!(Book::open(&dir.join("Book.xlsx"))
         .unwrap()
         .cells(0, at("D1:G9"))
@@ -1036,6 +1126,67 @@ fn test_matchers_replacements_hooks_and_the_workbook() {
             .unwrap()
             .contains("H1 は書き換えられません"),
         "{event:#}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `simulate(…)` in a test: what the user does raises its events, and the `@on` handlers run.
+#[test]
+fn test_simulates_what_the_user_does() {
+    if !has_node() {
+        return;
+    }
+    let sheet = r#"@on("Worksheet.Change")
+function changed(target: Excel.Range) {
+    if (target.column == 1) this.cells(target.row, 5).value = "changed";
+    if (target.address == "$H$1") throw new Error("H1 は書き換えられません");
+}
+@on("Worksheet.BeforeDoubleClick")
+function doubleClicked(target: Excel.Range, byref cancel: boolean) {
+    debug.print("double", target.address(false, false));
+    cancel = true;
+}
+"#;
+    let book = r#"@on("Workbook.Open")
+function opened() {
+    debug.print("opened");
+}
+"#;
+    let t = r#"test("入力", () => {
+    simulate("enter:Sheet1!A6=E社");
+    expect(Sheet1.range("E6").value).toBe("changed");
+});
+test("開く・ダブルクリック", () => {
+    simulate("open", "double-click:Sheet1!B2");
+    expect(printed()).toEqual(["opened", "double B2"]);
+});
+test("ハンドラのエラー", () => {
+    simulate("enter:Sheet1!H1=x");
+});
+"#;
+    let dir = project(
+        "test-simulate",
+        &mut sales(),
+        &[
+            ("objects/Sheet1.ras", sheet),
+            ("objects/ThisWorkbook.ras", book),
+            ("test/user.test.ras", t),
+        ],
+    );
+    let (code, out, err) = ras(&dir, &["test", "--reporter", "json"]);
+    assert_eq!(code, 1, "{out}{err}");
+    let events = results(&out);
+    assert_eq!(result(&events, "入力")["status"], "passed", "{out}");
+    assert_eq!(
+        result(&events, "開く・ダブルクリック")["status"],
+        "passed",
+        "{out}"
+    );
+    let failed = result(&events, "ハンドラのエラー");
+    assert_eq!(failed["status"], "failed", "{out}");
+    assert!(
+        failed.to_string().contains("H1 は書き換えられません"),
+        "{failed}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1423,7 +1574,7 @@ fn check_warns_about_what_the_stand_in_lacks() {
     const ws = Sheet1;
     ws.range("A1").value = application.max(1, 2) + worksheets.count;
     ws.range("A1").font.bold = true;
-    ws.range("A1").addComment("x");
+    ws.range("A1").fillUp();
     ws.chartObjects().count;
     const file = application.getOpenFilename();
     application.run("Legacy");
@@ -1474,7 +1625,7 @@ fn check_warns_about_what_the_stand_in_lacks() {
     .unwrap();
     let (_, _, err) = ras(&dir, &["check"]);
     assert!(
-        err.contains("warning[W0510]: `addComment` は Excel 互換レイヤーの `Range` にありません"),
+        err.contains("warning[W0510]: `fillUp` は Excel 互換レイヤーの `Range` にありません"),
         "{err}"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -1490,7 +1641,7 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
     ws.range("A1").interior.themeColor = 5;
     ws.pageSetup.printArea = "A1:B2";
     ws.pageSetup.orientation = xlLandscape;
-    ws.shapes.item(1).top;
+    ws.shapes.item(1).duplicate();
     ws.shapes.item(1).topLeftCell.row;
     application.worksheetFunction.vLookup(1, ws.range("A1:B2"), 2, false);
     ws.copy();
@@ -1899,6 +2050,90 @@ function buttonClicked() {{
     for text in ["E社", "seen", "clicked", "button"] {
         assert!(dump.contains(text), "{text}: {dump}");
     }
+
+    // The same from the command line: `ras run --event` (no function: only the handlers).
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "run",
+            "--event",
+            "open",
+            "--event",
+            "select:Sheet1!A6",
+            "--event",
+            "enter:Sheet1!A6=F社",
+            "--event",
+            "double-click:Sheet1!C3",
+            "--event",
+            "click:Sheet1!CommandButton1",
+            "--event",
+            &format!("click:Sheet1!{button}"),
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    for line in ["SelectionChange A6", "Change A6", "BeforeDoubleClick C3"] {
+        assert!(out.contains(line), "{line}: {out}");
+    }
+    for cell in ["A6", "H6", "E1", "E2"] {
+        assert!(out.contains(cell), "{cell}: {out}");
+    }
+    assert!(
+        out.contains("F社") && out.contains("clicked") && out.contains("button"),
+        "{out}"
+    );
+    let (code, _, err) = ras(&dir, &["run", "--event", "enter:A6=x"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("`シート!A1` の形"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `ras run Module.f --arg …`: a function with parameters, its arguments converted to their
+/// types, what it returned and its `byref` arguments after the call.
+#[test]
+fn run_calls_a_function_with_arguments() {
+    if !has_node() {
+        return;
+    }
+    let src = r#"export function add(a: int, b: double, byref c: string, d?: int): double {
+    c = c + "!";
+    Sheet1.range("E1").value = a + b + d;
+    return a + b;
+}
+@udf
+export function twice(x: double): double { return x * 2; }
+"#;
+    let dir = project("run-args", &mut sales(), &[("src/calc.ras", src)]);
+    let (code, out, err) = ras(&dir, &["run", "--list"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.contains("Calc.add(a: int, b: double, byref c: string, d?: int)"),
+        "{out}"
+    );
+    assert!(out.contains("Calc.twice(x: double)"), "{out}");
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "run", "Calc.add", "--arg", "3", "--arg", "-1.5", "--arg", "hi",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("戻り値: 1.5"), "{out}");
+    assert!(out.contains("byref の引数: c = \"hi!\""), "{out}");
+    assert!(out.contains("E1"), "{out}");
+    let (code, out, _) = ras(&dir, &["run", "twice", "--arg", "4", "--json"]);
+    assert_eq!(code, 0, "{out}");
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["result"], 8.0);
+    let (code, _, err) = ras(&dir, &["run", "twice", "--arg", "abc"]);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("実行時エラー 13") && err.contains("引数 x"),
+        "{err}"
+    );
+    let (code, _, err) = ras(&dir, &["run", "Calc.add", "--arg", "1"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("引数の数が違います"), "{err}");
+    assert!(!err.contains("ras-runtime.js"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2733,5 +2968,308 @@ fn book_samples_makes_the_workbooks_of_a_recipe() {
     );
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("Typed.xlsx: レシピと違います"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `ras doc`: a member of the type definitions with its VBA name and stand-in support, the
+/// members of a type, and the similar names of a name it does not have (spec §14.15).
+#[test]
+fn doc_looks_up_the_api() {
+    let dir = temp_dir("doc");
+    let (code, out, err) = ras(&dir, &["doc", "Range.find"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.starts_with("Excel.Range.find\n"), "{out}");
+    assert!(out.contains("VBA: Range.Find"), "{out}");
+    assert!(
+        out.contains(
+            "Excel 互換レイヤー（ras run・ras test・Excel を使わないデバッグ実行）: 使える"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("条件に一致する最初のセルを返す"), "{out}");
+
+    let (_, out, _) = ras(&dir, &["doc", "range.fillup"]);
+    assert!(out.contains("無い（実行時エラー 438）"), "{out}");
+
+    let (code, out, _) = ras(&dir, &["doc", "--list", "Excel.Shape"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.lines().any(|l| l.starts_with("delete(): void")),
+        "{out}"
+    );
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("duplicate(): Excel.Shape")
+                && l.ends_with("［互換レイヤーに無い］")),
+        "{out}"
+    );
+
+    let (_, out, _) = ras(&dir, &["doc", "msgBox", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["vba"], "MsgBox");
+    assert_eq!(v["kind"], "function");
+    assert_eq!(v["standIn"], "available");
+
+    let (code, _, err) = ras(&dir, &["doc", "Range.fnd"]);
+    assert_ne!(code, 0);
+    assert!(
+        err.contains("似た名前: ") && err.contains("Excel.Range.find"),
+        "{err}"
+    );
+}
+
+/// The published list of what the stand-in has (`docs/standin-members.md`) is what
+/// `ras doc --stand-in` makes now: regenerate it with
+/// `RAS_LANG=ja ras doc --stand-in > docs/standin-members.md` (and `en` → `docs/en/`).
+#[test]
+fn standin_list_is_up_to_date() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (lang, file) in [
+        ("ja", "docs/standin-members.md"),
+        ("en", "docs/en/standin-members.md"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_ras"))
+            .args(["doc", "--stand-in"])
+            .env("RAS_LANG", lang)
+            .output()
+            .unwrap();
+        let made = String::from_utf8(out.stdout).unwrap();
+        let saved = std::fs::read_to_string(root.join(file))
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert!(
+            made == saved,
+            "{file} is out of date: RAS_LANG={lang} ras doc --stand-in > {file}"
+        );
+    }
+}
+
+/// `ras book new`: a workbook from CSV / JSON with the sheets (names and code names) of the
+/// project's workbook.
+#[test]
+fn book_new_makes_a_workbook_from_csv_and_json() {
+    let mut book = sales();
+    book.add_sheet(1, Some("マスタ")).unwrap();
+    let dir = project("book-new", &mut book, &[]);
+    std::fs::write(
+        dir.join("s.csv"),
+        "コード,数量,メモ\r\nA1,3,\"x,y\"\r\nB2,十二,\r\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("m.json"), r#"[{"code":"A","price":100}]"#).unwrap();
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "book",
+            "new",
+            "test/fixtures/in.xlsx",
+            "--sheet",
+            "Sheet1=s.csv",
+            "--sheet",
+            "マスタ=m.json",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("Sheet1: s.csv から 3 行 × 3 列"), "{out}");
+    let b = Book::open(&dir.join("test/fixtures/in.xlsx")).unwrap();
+    assert_eq!(b.sheet_count(), 2);
+    assert_eq!(b.sheet_name(1), Some("マスタ"));
+    assert_eq!(b.code_name(1), Some("Sheet2".to_string()));
+    let (_, dump, _) = ras(
+        &dir,
+        &["book", "dump", "test/fixtures/in.xlsx", "--sheet", "Sheet1"],
+    );
+    assert!(
+        dump.contains("B2\t3") && dump.contains("C2\t\"x,y\"") && dump.contains("B3\t\"十二\""),
+        "{dump}"
+    );
+    let (_, dump, _) = ras(
+        &dir,
+        &["book", "dump", "test/fixtures/in.xlsx", "--sheet", "マスタ"],
+    );
+    assert!(
+        dump.contains("A1\t\"code\"") && dump.contains("B2\t100"),
+        "{dump}"
+    );
+    // An existing file is kept without --force.
+    let (code, _, err) = ras(&dir, &["book", "new", "test/fixtures/in.xlsx"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("--force"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The related location of a diagnostic: the first declaration of a name declared twice.
+#[test]
+fn diagnostics_have_related_locations() {
+    let dir = project(
+        "related",
+        &mut sales(),
+        &[("src/m.ras", "function dup() {}\nfunction dup() {}\n")],
+    );
+    let (code, out, _) = ras(&dir, &["check", "--message-format", "json"]);
+    assert_eq!(code, 1);
+    let v: serde_json::Value =
+        serde_json::from_str(out.lines().find(|l| l.contains("E0101")).unwrap()).unwrap();
+    assert_eq!(v["related"][0]["file"], "src/m.ras");
+    assert_eq!(v["related"][0]["range"]["start"]["line"], 1);
+    let (_, _, err) = ras(&dir, &["check"]);
+    assert!(
+        err.contains("= `dup` の最初の宣言: src/m.ras:1:10"),
+        "{err}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The drawing objects on the stand-in are where Excel puts them: from their anchors on the
+/// widths of the columns and the heights of the rows as they are now (`Shape.Top`, ...,
+/// `TopLeftCell`, `BottomRightCell`), as the cells are (`Range.Top`, ...).
+#[test]
+fn the_stand_in_places_shapes_on_the_rows_and_columns() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("shape-places", &mut sales(), &[]);
+    // A rectangle at B3 (10 px in, 5 px down), 100 × 50 px; a line from D2.
+    let ops = r#"[{"op":"shape","sheet":"Sheet1","shape":"rect","at":"B3","dx":10,"dy":5,"width":100,"height":50},{"op":"shape","sheet":"Sheet1","shape":"line","at":"D2","width":40,"height":30}]"#;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Book.xlsx", "--op", ops]);
+    assert_eq!(code, 0, "{err}");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"export function go() {
+    const ws = Sheet1;
+    const s = ws.shapes(1);
+    const at = (r: Excel.Range) => r.address(false, false);
+    debug.print(s.left, s.top, s.width, s.height, at(s.topLeftCell), at(s.bottomRightCell));
+    debug.print(ws.range("B3").left, ws.range("B3").top, ws.range("A1:B2").width, ws.range("A1:B2").height);
+    // Taller rows and a wider column move it, as in Excel.
+    ws.rows("1:2").rowHeight = 30;
+    ws.columns(1).columnWidth = 20;
+    debug.print(s.left, s.top, s.width, s.height, at(s.topLeftCell));
+    // Where the program puts it.
+    s.top = 0;
+    s.left = ws.range("C1").left + 1;
+    debug.print(s.top, at(s.topLeftCell), at(s.bottomRightCell));
+    const line = ws.shapes(2);
+    debug.print(line.left, line.top, at(line.topLeftCell));
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            // (The workbook's rows are 13.5 pt (18 px) high, its columns 54 pt (72 px) wide.)
+            "61.5 30.75 75 37.5 B3 C6",
+            "54 27 108 27",
+            // Rows 1 and 2 of 30 pt, column A of 20 characters (165 px).
+            "131.25 63.75 75 37.5 B3",
+            "0 C1 D2",
+            "231.75 30 D2",
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The notes of the cells on the stand-in (`Range.AddComment`, `Comment`, `Worksheet.Comments`)
+/// are written into the workbook it saves: `ras book dump` and `ras book view` show them.
+#[test]
+fn the_stand_in_writes_comments_as_notes() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("comments", &mut sales(), &[]);
+    // A note the workbook has (written by `ras book edit`): it stays.
+    let ops = r#"[{"op":"note","sheet":"Sheet1","at":"E1","text":"前からある","author":"RAS"}]"#;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Book.xlsx", "--op", ops]);
+    assert_eq!(code, 0, "{err}");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"export function go() {
+    const ws = Sheet1;
+    ws.range("B2").addComment("在庫を確認");
+    ws.range("A4").addComment("季節もの");
+    ws.range("D1").addComment();
+    debug.print(ws.range("B2").comment.text(), ws.range("B3").comment === null, ws.comments.count);
+    ws.range("D1").comment.text("消す");
+    ws.range("A4").comment.text("（秋）", 5);
+    for (const c of ws.comments) {
+        debug.print(c.parent.address(false, false), c.text());
+    }
+    ws.comments(1).delete();
+    ws.range("A1:A9").clearComments();
+    debug.print(ws.comments.count, ws.comments(1).text(), ws.comments(1).author, ws.comments.item(2).author === application.userName);
+    try {
+        ws.range("B2").addComment("二つ目");
+    } catch (e) {
+        debug.print("error", e.code);
+    }
+    ws.range("C5").addComment("合計");
+    ws.range("C5").comment.visible = true;
+    debug.print(ws.range("C5").comment.visible, ws.range("B2").comment.visible);
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "在庫を確認 true 4",
+            // By rows; a text put in at a character.
+            "D1 消す",
+            "E1 前からある",
+            "B2 在庫を確認",
+            "A4 季節もの（秋）",
+            // The notes the program adds are by `Application.UserName`.
+            "2 前からある RAS true",
+            // Excel refuses a second note on a cell.
+            "error 1004",
+            "true false",
+        ],
+        "{out}"
+    );
+    let (code, dump, err) = ras(&dir, &["book", "dump", "build/debug/workbooks/Book.xlsx"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        dump.contains(
+            "     メモ: E1 \"前からある\"\n     メモ: B2 \"在庫を確認\"\n     メモ: C5 \"合計\"\n"
+        ),
+        "{dump}"
+    );
+    let (code, page, err) = ras(
+        &dir,
+        &[
+            "book",
+            "view",
+            "build/debug/workbooks/Book.xlsx",
+            "--stdout",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let sheet = &view_data(&page)["sheets"][0];
+    let notes = &sheet["notes"];
+    assert_eq!(notes[1]["text"], "在庫を確認", "{notes}");
+    assert_eq!(
+        (notes[2]["r"].as_u64(), notes[2]["c"].as_u64()),
+        (Some(4), Some(2)),
+        "{notes}"
+    );
+    // The project's workbook has only the note it had.
+    assert_eq!(
+        Book::open(&dir.join("Book.xlsx"))
+            .unwrap()
+            .notes_of(0)
+            .unwrap()
+            .len(),
+        1
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

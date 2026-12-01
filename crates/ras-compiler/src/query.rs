@@ -490,6 +490,15 @@ fn describe_res(prog: &Program, m: ModuleId, offset: u32, res: &Res, ty: &Type) 
     })
 }
 
+/// The line of a hover on whether a member works on the Excel stand-in (spec §14.15).
+pub fn standin_note(a: crate::standin::Availability) -> String {
+    ras_i18n::trf!(
+        "\n\n---\nExcel 互換レイヤー（RAS 上の実行）: {}",
+        "\n\n---\nExcel stand-in (running on RAS): {}",
+        a.describe()
+    )
+}
+
 pub fn hover(prog: &Program, m: ModuleId, offset: u32) -> Option<Hover> {
     let md = &prog.modules[m];
     // A function of the formula of `` fx`…` `` (spec §2.7).
@@ -541,7 +550,13 @@ pub fn hover(prog: &Program, m: ModuleId, offset: u32) -> Option<Hover> {
         _ => (e.span, e),
     };
     let markdown = match md.info.res.get(&target.id) {
-        Some(res) => describe_res(prog, m, offset, res, &ty)?,
+        Some(res) => {
+            let mut s = describe_res(prog, m, offset, res, &ty)?;
+            if let Some(a) = crate::standin::availability(prog, res) {
+                s.push_str(&standin_note(a));
+            }
+            s
+        }
         None if ty.is_error() => return None,
         None => code_block(
             &with_vba(prog, ras_i18n::tr!("(式)", "(expression)"), &ty),

@@ -38,7 +38,7 @@
     },
     {
       "title": "プロジェクトについて",
-      "pages": ["guide/status"]
+      "pages": ["guide/status", "guide/standin"]
     }
   ],
   "aliases": {

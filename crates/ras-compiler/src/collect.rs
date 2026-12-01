@@ -457,30 +457,42 @@ impl Collector {
         if name.text.is_empty() {
             return;
         }
-        let dup = match target {
+        let previous = match target {
             Target::Module(m) => {
                 let md = &mut self.prog.modules[*m];
-                let dup = md.scope.insert(name.text.clone(), sym.clone()).is_some();
+                let previous = md.scope.insert(name.text.clone(), sym.clone());
                 if exported {
                     md.exports.insert(name.text.clone(), sym);
                 }
-                dup
+                previous
             }
-            Target::Global if self.prog.modules[module].key == TEST_DEFS_MODULE => self
-                .prog
-                .test_globals
-                .insert(name.text.clone(), sym)
-                .is_some(),
-            Target::Global => self.prog.globals.insert(name.text.clone(), sym).is_some(),
+            Target::Global if self.prog.modules[module].key == TEST_DEFS_MODULE => {
+                self.prog.test_globals.insert(name.text.clone(), sym)
+            }
+            Target::Global => self.prog.globals.insert(name.text.clone(), sym),
             Target::Namespace(ns) => self
                 .prog
                 .namespaces
                 .entry(ns.clone())
                 .or_default()
-                .insert(name.text.clone(), sym)
-                .is_some(),
+                .insert(name.text.clone(), sym),
         };
-        if dup {
+        if let Some(previous) = previous {
+            // Where it was declared first.
+            if let Some((at_module, at)) = self.prog.sym_location(&previous) {
+                self.prog.related.push(crate::diag::Related {
+                    module,
+                    start: u32::from(name.span.start()),
+                    code: "E0101",
+                    at_module,
+                    at,
+                    message: ras_i18n::trf!(
+                        "`{}` の最初の宣言",
+                        "the first declaration of `{}`",
+                        name.text
+                    ),
+                });
+            }
             self.err(
                 module,
                 name.span,

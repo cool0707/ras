@@ -38,6 +38,7 @@ description: ras のコマンドの一覧（init・check・build・pack・sync�
 | コマンド | 内容 |
 |---|---|
 | `ras explain <コード>` | エラー・警告のコード（`E0301` など）の説明、典型的な原因、直し方 |
+| `ras doc <名前>` | Excel・VBA・ライブラリの API のシグネチャ・説明・VBA での名前・互換レイヤーで使えるか（`--list` でメンバーの一覧、`--stand-in` で[互換レイヤーの対応状況](standin.md)） |
 | `ras cheatsheet` | 構文と Excel の操作の早見表（[早見表](cheatsheet.md)） |
 | `ras lsp --stdio` | 言語サーバーとして起動する（VS Code 拡張が使う） |
 
@@ -46,6 +47,8 @@ description: ras のコマンドの一覧（init・check・build・pack・sync�
 ```sh
 ras check --message-format json
 ras explain E0320
+ras doc Range.find
+ras doc --list Excel.Worksheet
 ```
 
 `ras setup`・`ras typegen`・`ras pack --via-excel`・`ras sync --pull` は未実装です（実行するとその旨を表示して終了します）。コマンドごとの実装状況は [実装状況と検証](status.md#コマンド) にあります。

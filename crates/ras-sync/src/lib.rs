@@ -362,6 +362,7 @@ pub fn read_workbook(
     book: &Path,
 ) -> Result<(), String> {
     let names = ras_ovba::workbook_code_names(book).map_err(|e| e.to_string())?;
+    config.sheet_names = names.sheets.iter().map(|s| s.sheet_name.clone()).collect();
     config.sheet_code_names = names.sheets.into_iter().map(|s| s.code_name).collect();
     let live = live_code_names_path(root);
     let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();

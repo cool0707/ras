@@ -1,5 +1,5 @@
 //! `ras book diff`: what differs between two workbooks, cell by cell (value, formula, number
-//! format) and in structure (sheets added, removed and renamed; rows and columns inserted and
+//! format, and with [`Options::styles`] font, fill and borders) and in structure (sheets added, removed and renamed; rows and columns inserted and
 //! deleted, as far as they can be told from the cells). `ras run` shows what a run changed in
 //! the same form.
 
@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{Value as Json, json};
 
-use crate::book::{Book, CellInfo};
-use crate::dump::{literal, type_name};
+use crate::book::{Book, CellInfo, StyleProps};
+use crate::dump::{literal, style_json, type_name};
 use crate::{CellRef, RangeRef};
 
 /// One side of a changed cell.
@@ -19,6 +19,9 @@ pub struct Side {
     pub kind: &'static str,
     pub formula: Option<String>,
     pub number_format: String,
+    /// What the cell's format (font, fill, borders) has that the default does not; empty
+    /// unless the formats were compared ([`Options::styles`]).
+    pub style: StyleProps,
     r1c1: Option<String>,
 }
 
@@ -37,8 +40,19 @@ impl Side {
         if let Some(f) = &self.formula {
             o["formula"] = json!(f);
         }
+        if !self.style.is_empty() {
+            o["style"] = style_json(&self.style);
+        }
         o
     }
+}
+
+/// What is compared besides values, formulas and number formats.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    /// The formats of the cells (font, fill, borders). Cells with a format and no value are
+    /// compared too.
+    pub styles: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -94,7 +108,7 @@ impl Diff {
 
 type Cells = BTreeMap<(u32, u32), Side>;
 
-fn read_sheet(book: &mut Book, si: usize) -> Result<Cells, String> {
+fn read_sheet(book: &mut Book, si: usize, opts: &Options) -> Result<Cells, String> {
     let all = RangeRef::new(
         CellRef::new(0, 0),
         CellRef::new(crate::book::MAX_ROWS - 1, crate::book::MAX_COLS - 1),
@@ -110,9 +124,31 @@ fn read_sheet(book: &mut Book, si: usize) -> Result<Cells, String> {
                 kind: type_name(&c.value),
                 formula: c.formula,
                 number_format: c.number_format,
+                style: StyleProps::new(),
                 r1c1: c.r1c1,
             },
         );
+    }
+    if opts.styles {
+        for (at, style) in book.cell_styles(si, all)? {
+            match out.get_mut(&(at.row, at.col)) {
+                Some(side) => side.style = style,
+                None => {
+                    let number_format = book.number_format_code(si, at);
+                    out.insert(
+                        (at.row, at.col),
+                        Side {
+                            value: String::new(),
+                            kind: "empty",
+                            formula: None,
+                            number_format,
+                            style,
+                            r1c1: None,
+                        },
+                    );
+                }
+            }
+        }
     }
     Ok(out)
 }
@@ -120,7 +156,10 @@ fn read_sheet(book: &mut Book, si: usize) -> Result<Cells, String> {
 /// Whether two cells are the same. `moved`: the cells were shifted by inserted or deleted
 /// lines, where a formula is the same when its R1C1 form is (its A1 text follows the shift).
 fn same(a: &Side, b: &Side, moved: bool) -> bool {
-    if a.number_format != b.number_format || a.formula.is_some() != b.formula.is_some() {
+    if a.number_format != b.number_format
+        || a.formula.is_some() != b.formula.is_some()
+        || a.style != b.style
+    {
         return false;
     }
     match (&a.formula, moved) {
@@ -153,53 +192,104 @@ fn signatures(cells: &Cells, columns: bool) -> Vec<u64> {
         .collect()
 }
 
-/// One block of lines inserted or deleted between `a` and `b`: (inserted, at, count).
-fn one_block(a: &[u64], b: &[u64]) -> Option<(bool, u32, u32)> {
-    if a.len() == b.len() {
-        return None;
-    }
-    let (short, long, inserted) = if a.len() < b.len() {
-        (a, b, true)
-    } else {
-        (b, a, false)
-    };
-    let count = long.len() - short.len();
-    let prefix = short.iter().zip(long).take_while(|(x, y)| x == y).count();
-    let suffix = short[prefix..]
+/// The blocks of lines inserted and deleted between `a` and `b`, in the order Excel would make
+/// them from the top (`at` in the lines as they are after the blocks above it), and where each
+/// line of `a` goes in `b` (`None`: deleted). Lines that differ in place are changed, not moved.
+/// `None` when there is no block, or the sheets are too big to align.
+#[allow(clippy::type_complexity)]
+fn blocks(a: &[u64], b: &[u64]) -> Option<(Vec<(bool, u32, u32)>, Vec<Option<u32>>)> {
+    let prefix = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let suffix = a[prefix..]
         .iter()
         .rev()
-        .zip(long.iter().rev())
+        .zip(b[prefix..].iter().rev())
         .take_while(|(x, y)| x == y)
         .count();
-    // Lines added after the last one are new cells, not an insertion: something has to follow
-    // the block. Lines that differ besides the block are told as changed cells; the block is
-    // taken when most of the shorter side matches around it.
-    if suffix == 0 || (prefix + suffix) * 2 < short.len() {
+    let (ma, mb) = (&a[prefix..a.len() - suffix], &b[prefix..b.len() - suffix]);
+    if ma.len() * mb.len() > 4_000_000 {
         return None;
     }
-    Some((inserted, prefix as u32, count as u32))
+    // The longest common subsequence of the lines between, as matched pairs.
+    let (n, m) = (ma.len(), mb.len());
+    let mut t = vec![0u32; (n + 1) * (m + 1)];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            t[i * (m + 1) + j] = if ma[i] == mb[j] && ma[i] != 0 {
+                t[(i + 1) * (m + 1) + j + 1] + 1
+            } else {
+                t[(i + 1) * (m + 1) + j].max(t[i * (m + 1) + j + 1])
+            };
+        }
+    }
+    let mut pairs = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        if ma[i] == mb[j] && ma[i] != 0 && t[i * (m + 1) + j] == t[(i + 1) * (m + 1) + j + 1] + 1 {
+            pairs.push((i, j));
+            i += 1;
+            j += 1;
+        } else if t[(i + 1) * (m + 1) + j] >= t[i * (m + 1) + j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    pairs.push((n, m));
+    let mut map: Vec<Option<u32>> = (0..a.len()).map(|_| None).collect();
+    for (k, slot) in map.iter_mut().enumerate().take(prefix) {
+        *slot = Some(k as u32);
+    }
+    let mut out = Vec::new();
+    let (mut pi, mut pj) = (0usize, 0usize);
+    for (qi, qj) in pairs {
+        // The hunk between the matches: lines changed in place, then the rest inserted or deleted.
+        let (dels, ins) = (qi - pi, qj - pj);
+        let same = dels.min(ins);
+        for k in 0..same {
+            map[prefix + pi + k] = Some((prefix + pj + k) as u32);
+        }
+        // Lines added or removed after the last line that holds anything are new or cleared
+        // cells, not lines inserted or deleted: something has to follow the block.
+        let follows = qi < n || suffix > 0;
+        if ins > dels && follows {
+            out.push((true, (prefix + pj + same) as u32, (ins - dels) as u32));
+        } else if dels > ins && follows {
+            out.push((false, (prefix + pj + same) as u32, (dels - ins) as u32));
+        } else if dels > ins {
+            // Cleared cells at the end: they stay where they were.
+            for k in same..dels {
+                map[prefix + pi + k] = Some((prefix + pj + k) as u32);
+            }
+        }
+        if qi < n {
+            map[prefix + qi] = Some((prefix + qj) as u32);
+        }
+        pi = qi + 1;
+        pj = qj + 1;
+    }
+    for k in 0..suffix {
+        map[a.len() - suffix + k] = Some((b.len() - suffix + k) as u32);
+    }
+    if out.is_empty() {
+        return None;
+    }
+    // The lines that hold the same on both sides have to be most of the shorter side.
+    let kept = map.iter().filter(|x| x.is_some()).count();
+    if kept * 2 < a.len().min(b.len()) {
+        return None;
+    }
+    Some((out, map))
 }
 
-fn shift(cells: &Cells, columns: bool, at: u32, by: i64) -> Cells {
+/// `cells` with their lines moved as `map` says (a line it maps to `None` is dropped).
+fn remap(cells: &Cells, columns: bool, map: &[Option<u32>]) -> Cells {
     let mut out = Cells::new();
     for ((row, col), c) in cells {
         let line = if columns { *col } else { *row };
-        if by < 0 && line >= at && (line as i64) < at as i64 - by {
+        let Some(Some(to)) = map.get(line as usize) else {
             continue;
-        }
-        let moved = if line >= at {
-            (line as i64 + by) as u32
-        } else {
-            line
         };
-        out.insert(
-            if columns {
-                (*row, moved)
-            } else {
-                (moved, *col)
-            },
-            c.clone(),
-        );
+        out.insert(if columns { (*row, *to) } else { (*to, *col) }, c.clone());
     }
     out
 }
@@ -222,43 +312,32 @@ fn sheet_diff(name: &str, a: &Cells, b: &Cells, out: &mut Diff) {
         if direct == 0 {
             break;
         }
-        let Some((inserted, at, count)) =
-            one_block(&signatures(&a, columns), &signatures(b, columns))
-        else {
+        let Some((found, map)) = blocks(&signatures(&a, columns), &signatures(b, columns)) else {
             continue;
         };
         // The cells of the first workbook, moved to where they are in the second one.
-        let candidate = shift(
-            &a,
-            columns,
-            at,
-            if inserted {
-                count as i64
-            } else {
-                -(count as i64)
-            },
-        );
-        let removed: usize = if inserted {
-            0
-        } else {
-            a.len() - candidate.len()
-        };
-        let added_in_block = if inserted {
-            b.keys()
-                .filter(|(r, c)| (at..at + count).contains(if columns { c } else { r }))
-                .count()
-        } else {
-            0
-        };
-        let aligned = count_changes(&candidate, b, true).saturating_sub(added_in_block);
+        let candidate = remap(&a, columns, &map);
+        let removed = a.len() - candidate.len();
+        let added_in_blocks = b
+            .keys()
+            .filter(|(r, c)| {
+                let line = if columns { *c } else { *r };
+                found
+                    .iter()
+                    .any(|(ins, at, count)| *ins && (*at..at + count).contains(&line))
+            })
+            .count();
+        let aligned = count_changes(&candidate, b, true).saturating_sub(added_in_blocks);
         if aligned * 2 < direct.saturating_sub(removed).max(1) {
-            out.structure.push(Structure::Lines {
-                sheet: name.to_string(),
-                columns,
-                inserted,
-                at,
-                count,
-            });
+            for (inserted, at, count) in found {
+                out.structure.push(Structure::Lines {
+                    sheet: name.to_string(),
+                    columns,
+                    inserted,
+                    at,
+                    count,
+                });
+            }
             // The cells of inserted lines are told as new cells.
             a = candidate;
             moved = true;
@@ -283,8 +362,13 @@ fn sheet_diff(name: &str, a: &Cells, b: &Cells, out: &mut Diff) {
     }
 }
 
-/// Compares two workbooks.
+/// Compares two workbooks: their values, formulas and number formats.
 pub fn diff(a: &mut Book, b: &mut Book) -> Result<Diff, String> {
+    diff_with(a, b, &Options::default())
+}
+
+/// Compares two workbooks, with what `opts` adds.
+pub fn diff_with(a: &mut Book, b: &mut Book, opts: &Options) -> Result<Diff, String> {
     let mut out = Diff::default();
     let names = |book: &Book| {
         (0..book.sheet_count())
@@ -294,11 +378,11 @@ pub fn diff(a: &mut Book, b: &mut Book) -> Result<Diff, String> {
     let (an, bn) = (names(a), names(b));
     let mut cells_a: HashMap<String, Cells> = HashMap::new();
     for (i, n) in an.iter().enumerate() {
-        cells_a.insert(n.clone(), read_sheet(a, i)?);
+        cells_a.insert(n.clone(), read_sheet(a, i, opts)?);
     }
     let mut cells_b: HashMap<String, Cells> = HashMap::new();
     for (i, n) in bn.iter().enumerate() {
-        cells_b.insert(n.clone(), read_sheet(b, i)?);
+        cells_b.insert(n.clone(), read_sheet(b, i, opts)?);
     }
     let mut removed: Vec<&String> = an.iter().filter(|n| !bn.contains(n)).collect();
     let mut added: Vec<&String> = bn.iter().filter(|n| !an.contains(n)).collect();
@@ -435,6 +519,36 @@ pub fn structure_lines(d: &Diff) -> Vec<String> {
         .collect()
 }
 
+/// How the format (font, fill, borders) of a cell changed: `bold なし → あり, fill #FFFF00 →
+/// #FF0000`; of a new cell, its format (`bold, fill #FFFF00`). None when it is the same.
+fn style_change(before: Option<&Side>, after: Option<&Side>) -> Option<String> {
+    let empty = StyleProps::new();
+    let (x, y) = (
+        before.map_or(&empty, |s| &s.style),
+        after.map_or(&empty, |s| &s.style),
+    );
+    if x == y {
+        return None;
+    }
+    if before.is_none() {
+        return Some(crate::dump::style_text(y));
+    }
+    let get = |p: &StyleProps, k: &str| p.iter().find(|(q, _)| *q == k).map(|(_, v)| v.clone());
+    let shown = |v: Option<String>| match v.as_deref() {
+        None => ras_i18n::tr!("なし", "none").to_string(),
+        Some("true") => ras_i18n::tr!("あり", "yes").to_string(),
+        Some(v) => v.to_string(),
+    };
+    let parts: Vec<String> = crate::book::STYLE_PROPS
+        .iter()
+        .filter_map(|k| {
+            let (a, b) = (get(x, k), get(y, k));
+            (a != b).then(|| format!("{k} {} → {}", shown(a), shown(b)))
+        })
+        .collect();
+    Some(parts.join(", "))
+}
+
 /// The changes as text; `max_cells`: the changed cells written at most.
 pub fn text(d: &Diff, max_cells: usize) -> String {
     if d.is_empty() {
@@ -449,10 +563,20 @@ pub fn text(d: &Diff, max_cells: usize) -> String {
         }
         let side = |s: &Option<Side>| {
             s.as_ref()
+                .filter(|s| s.formula.is_some() || !s.value.is_empty())
                 .map(Side::shown)
                 .unwrap_or_else(|| ras_i18n::tr!("（空）", "(empty)").into())
         };
-        let mut line = format!("  {}\t{} → {}", c.at.a1(), side(&c.before), side(&c.after));
+        let (before, after) = (side(&c.before), side(&c.after));
+        // Only the format changed: the value once.
+        let style = style_change(c.before.as_ref(), c.after.as_ref());
+        let number_format_changed = matches!((&c.before, &c.after), (Some(x), Some(y)) if x.number_format != y.number_format);
+        let only_style = style.is_some() && !number_format_changed && before == after;
+        let mut line = if only_style {
+            format!("  {}\t{before}", c.at.a1())
+        } else {
+            format!("  {}\t{before} → {after}", c.at.a1())
+        };
         if let (Some(x), Some(y)) = (&c.before, &c.after) {
             if x.number_format != y.number_format {
                 line.push_str(&ras_i18n::trf!(
@@ -468,6 +592,9 @@ pub fn text(d: &Diff, max_cells: usize) -> String {
                 "\tnumber format {}",
                 y.number_format
             ));
+        }
+        if let Some(s) = style {
+            line.push_str(&ras_i18n::trf!("\t書式 {s}", "\tformat {s}"));
         }
         out.push_str(&line);
         out.push('\n');
@@ -530,4 +657,62 @@ pub fn to_json(d: &Diff) -> Json {
         "cells": cells,
         "names": names,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::book::Val;
+    use crate::{CellRef, RangeRef};
+
+    fn book(lines: &[&str]) -> Book {
+        let mut b = Book::new_book();
+        let rows: Vec<Vec<Val>> = lines
+            .iter()
+            .map(|l| vec![Val::Text(l.to_string()), Val::Num(l.len() as f64)])
+            .collect();
+        b.set_values(
+            0,
+            RangeRef::new(CellRef::new(0, 0), CellRef::new(rows.len() as u32 - 1, 1)),
+            &rows,
+        )
+        .unwrap();
+        b
+    }
+
+    #[test]
+    fn several_blocks_of_rows_inserted_and_deleted() {
+        let mut a = book(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]);
+        let mut b = book(&["a", "b", "x1", "x2", "c", "d", "e", "f", "y", "g", "i", "j"]);
+        let d = diff(&mut a, &mut b).unwrap();
+        let lines = structure_lines(&d);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        // Only the cells of the inserted rows are new; nothing else changed.
+        assert_eq!(
+            d.cells.len(),
+            6,
+            "{:?}",
+            d.cells.iter().map(|c| c.at).collect::<Vec<_>>()
+        );
+        assert!(d.cells.iter().all(|c| c.before.is_none()));
+        // Rows 3:4 inserted, row 9 inserted, then row 11 (h) deleted.
+        let s = lines.join("\n");
+        if ras_i18n::is_ja() {
+            assert!(
+                s.contains("行 3〜4 を挿入")
+                    && s.contains("行 9 を挿入")
+                    && s.contains("行 11 を削除"),
+                "{s}"
+            );
+        }
+    }
+
+    #[test]
+    fn rows_added_at_the_end_are_new_cells() {
+        let mut a = book(&["a", "b", "c"]);
+        let mut b = book(&["a", "b", "c", "d"]);
+        let d = diff(&mut a, &mut b).unwrap();
+        assert!(d.structure.is_empty());
+        assert_eq!(d.cells.len(), 2);
+    }
 }

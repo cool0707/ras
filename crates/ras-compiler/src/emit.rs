@@ -246,6 +246,10 @@ fn finish(
         }
     }
     let body: String = lines.iter().map(|l| format!("{l}\r\n")).collect();
+    // A defect of the compiler that the VBE would refuse (spec §13.8).
+    for problem in crate::vbacheck::check(&body).into_iter().take(5) {
+        error(diags, "E0904", ras_i18n::trf!("モジュール `{}`: 生成した VBA に問題があります（RAS の不具合です。報告してください）: {problem}", "module `{}`: the generated VBA has a problem (a defect of RAS; please report it): {problem}", m.name));
+    }
     let hash = drift_hash(&body);
     let code = if no_hash {
         body

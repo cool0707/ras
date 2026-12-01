@@ -6,7 +6,7 @@ This project is written in RAS (a language with TypeScript-like syntax that is c
 
 1. **Know the workbook**: `ras book dump` (sheets, code names, used ranges, formulas, names, tables), `ras book dump --sheet Sheet1 --range A1:F20` (cell values and formulas). Do not guess the layout of the sheets or the contents of cells. To fix data in the workbook, use `ras book edit --sheet Sheet1 --set B2=100` (`--clear` / `--insert 3:4` / `--delete B:B`; a workbook open in Excel is not rewritten).
 2. **Write**: `src/*.ras` (user forms in `forms/`). Check the syntax with `ras cheatsheet`.
-3. **Check**: `ras check`. `ras explain E0301` explains an error code and how to fix it. `ras check --fix` fixes the warnings that can be fixed mechanically. `--message-format json` gives JSON.
+3. **Check**: `ras check`. `ras explain E0301` explains an error code and how to fix it. `ras check --fix` fixes the warnings that can be fixed mechanically. `--message-format json` gives JSON. Do not guess members of Excel and VBA: look them up with `ras doc Range.find` (`--list Excel.Worksheet` lists the members).
 4. **Run**: `ras run Module.func`. It prints the `debug.print` output, run-time errors (number, description, position in the `.ras`) and a diff of the cells that changed. Answers to dialogs: `--msgbox vbYes --inputbox "..."`.
 5. **Verify**: `ras test` (`test/*.test.ras`). Compare the resulting workbook with `ras book diff <original workbook> build/debug/workbooks/<workbook name>`. To show a person, use `ras run ... --view` / `ras book view` (an HTML grid view).
 

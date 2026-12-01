@@ -22,6 +22,16 @@ use super::*;
 pub const VIEW_ROWS: u32 = 500;
 pub const VIEW_COLS: u32 = 100;
 
+/// Points in a pixel at 100% (96 pixels to the inch).
+const PT_PX: f64 = 0.75;
+
+/// A box of pixels in points (`[left, top, width, height]`), to a ten-thousandth of a point
+/// (Excel gives them as `Single`).
+fn points(x: f64, y: f64, x2: f64, y2: f64) -> [f64; 4] {
+    let pt = |v: f64| (v * PT_PX * 10000.0).round() / 10000.0;
+    [pt(x), pt(y), pt(x2 - x), pt(y2 - y)]
+}
+
 fn css_color(
     c: &umya_spreadsheet::Color,
     theme: &umya_spreadsheet::drawing::Theme,
@@ -728,6 +738,42 @@ impl Book {
         self.file.sheet(si).ok().map(Sizes::of)
     }
 
+    /// `Range.Left` / `Top` / `Width` / `Height` of the cells of `r` on sheet `si`: where they
+    /// are in points from the top left of the sheet, as Excel gives them at 100% (a pixel is
+    /// 0.75 pt), from the widths of the columns and the heights of the rows.
+    pub fn range_box(&self, si: usize, r: RangeRef) -> Result<[f64; 4]> {
+        self.check_sheet(si)?;
+        let s = self
+            .sizes(si)
+            .ok_or_else(|| ras_i18n::tr!("シートがありません", "No such sheet").to_string())?;
+        let (x, y) = (s.x(r.start.col), s.y(r.start.row));
+        let (x2, y2) = (s.x(r.end.col + 1), s.y(r.end.row + 1));
+        Ok(points(x, y, x2, y2))
+    }
+
+    /// `Shape.Left` / `Top` / `Width` / `Height` of a drawing object anchored at `an` on sheet
+    /// `si` (points), as Excel places it from the anchor: the cells of its corners and the
+    /// offsets in them (`twoCellAnchor`), its first corner and size (`oneCellAnchor`), or where
+    /// it is on the sheet (`absoluteAnchor`). None for an anchor without them.
+    pub fn anchor_box(&self, si: usize, an: &Anchor) -> Result<Option<[f64; 4]>> {
+        self.check_sheet(si)?;
+        let s = self
+            .sizes(si)
+            .ok_or_else(|| ras_i18n::tr!("シートがありません", "No such sheet").to_string())?;
+        Ok(s.anchor(an).map(|(x, y, x2, y2)| points(x, y, x2, y2)))
+    }
+
+    /// The cell (0-based row, column) at the point `x`, `y` (points from the top left of the
+    /// sheet `si`): on a line between two cells, the later one (`Shape.TopLeftCell`).
+    pub fn cell_at_point(&self, si: usize, x: f64, y: f64) -> Result<CellRef> {
+        self.check_sheet(si)?;
+        let s = self
+            .sizes(si)
+            .ok_or_else(|| ras_i18n::tr!("シートがありません", "No such sheet").to_string())?;
+        let (r, c) = s.cell_at(x.max(0.0) / PT_PX, y.max(0.0) / PT_PX);
+        Ok(CellRef::new(r, c))
+    }
+
     /// The sheet for the grid: `rows` × `cols` of it at most, from its first cell, with the
     /// objects of its drawing.
     pub fn sheet_view(
@@ -1239,7 +1285,7 @@ impl Book {
     }
 
     /// The workbook's default font (the Normal style's name and size).
-    fn default_font(&self) -> (String, f64) {
+    pub fn default_font(&self) -> (String, f64) {
         self.file
             .default_font()
             .filter(|(name, _)| !name.is_empty())

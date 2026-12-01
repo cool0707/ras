@@ -579,6 +579,7 @@ describe("fill", () => {
 | `ras check` | Type check and lint (`--fix` fixes warnings that can be fixed mechanically; `--message-format json` for JSON) |
 | `ras check --target stand-in` | Also warns about APIs that cannot be used when running without Excel |
 | `ras explain E0301` | Explanation of an error or warning code and how to fix it |
+| `ras doc Range.find` | Signature and description of an API, and whether the stand-in has it (`--list Excel.Worksheet` lists the members) |
 | `ras run Module.func` | Run without Excel and show the output, errors, and changed cells (`--json`; `--view` for HTML with a grid view) |
 | `ras test` | Run `test/**/*.test.ras` (`-t name`, `--reporter json`) |
 | `ras book dump Book.xlsm` | List sheets, formulas, and names (cells with `--sheet Sheet1 --range A1:F20`) |

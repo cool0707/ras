@@ -331,6 +331,44 @@ pub fn hyperlinks_json(list: Vec<book::LinkInfo>) -> Json {
     )
 }
 
+pub fn notes_json(list: Vec<book::NoteInfo>) -> Json {
+    Json::Array(
+        list.into_iter()
+            .map(|n| json!({ "row": n.at.row + 1, "col": n.at.col + 1, "text": n.text, "author": n.author, "visible": n.visible }))
+            .collect(),
+    )
+}
+
+/// The anchor of a drawing object as `Book.shapes` gives it (`{ from, to, ext, pos }`: the
+/// markers `[col, colOff, row, rowOff]` and the pairs in EMU).
+pub fn anchor_from_json(v: &Json) -> umya_spreadsheet::drawingml::anchor::Anchor {
+    let num = |x: &Json, i: usize| x.get(i).and_then(Json::as_f64).unwrap_or(0.0) as i64;
+    let marker = |k: &str| {
+        let m = v.get(k).filter(|m| m.is_array())?;
+        Some((
+            num(m, 0).max(0) as u32,
+            num(m, 1),
+            num(m, 2).max(0) as u32,
+            num(m, 3),
+        ))
+    };
+    let pair = |k: &str| {
+        let p = v.get(k).filter(|p| p.is_array())?;
+        Some((num(p, 0), num(p, 1)))
+    };
+    umya_spreadsheet::drawingml::anchor::Anchor {
+        from: marker("from"),
+        to: marker("to"),
+        ext: pair("ext"),
+        pos: pair("pos"),
+    }
+}
+
+/// A box of points (`[left, top, width, height]`) as it crosses the boundary.
+pub fn box_json(b: Option<[f64; 4]>) -> Json {
+    b.map_or(Json::Null, |b| json!(b))
+}
+
 pub fn names_json(b: &Book) -> Json {
     Json::Array(
         b.names()
@@ -395,6 +433,12 @@ pub const METHODS: &[&str] = &[
     "hyperlinks",
     "setHyperlink",
     "removeHyperlinks",
+    "notes",
+    "setNote",
+    "showNote",
+    "rangeBox",
+    "anchorBox",
+    "cellAt",
     "names",
     "printArea",
     "setPrintArea",
@@ -695,6 +739,33 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
         "removeHyperlinks" => {
             let (i, r) = a.sheet_range(b, 0)?;
             b.remove_hyperlinks(i, r).map(|n| json!(n))
+        }
+        "notes" => {
+            let i = sheet(b, a.u(0))?;
+            b.notes_of(i).map(notes_json)
+        }
+        "setNote" => {
+            let (i, at) = a.sheet_cell(b, 0)?;
+            let text = a.at(3).as_str().map(str::to_string);
+            b.set_note(i, at, text.as_deref(), &a.s(4))
+                .map(|had| json!(had))
+        }
+        "showNote" => {
+            let (i, at) = a.sheet_cell(b, 0)?;
+            b.show_note(i, at, a.b(3)).map(|had| json!(had))
+        }
+        "rangeBox" => {
+            let (i, r) = a.sheet_range(b, 0)?;
+            b.range_box(i, r).map(|x| box_json(Some(x)))
+        }
+        "anchorBox" => {
+            let i = sheet(b, a.u(0))?;
+            b.anchor_box(i, &anchor_from_json(a.at(1))).map(box_json)
+        }
+        "cellAt" => {
+            let i = sheet(b, a.u(0))?;
+            let at = b.cell_at_point(i, a.f(1), a.f(2))?;
+            Ok(json!([at.row + 1, at.col + 1]))
         }
         "names" => Ok(names_json(b)),
         "printArea" => {

@@ -21,6 +21,10 @@ pub struct Config {
     /// Sheet code names of the target workbook (filled in by the driver, not read from the file).
     #[serde(skip)]
     pub sheet_code_names: Vec<String>,
+    /// The names on the sheet tabs of the target workbook (filled in by the driver): the
+    /// warning of a partial match of a sheet's name (W0316) names the sheets it matches.
+    #[serde(skip)]
+    pub sheet_names: Vec<String>,
     /// `-O` override from the command line.
     #[serde(skip)]
     pub opt_override: Option<u8>,

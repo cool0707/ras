@@ -54,8 +54,9 @@ struct Walker<'p> {
     from_cell: HashSet<(u32, LocalId)>,
     /// What each function checks: (function, `isNumeric` / `isDate`, the expression's text).
     checked: HashSet<(u32, &'static str, String)>,
-    /// The conversions to report, in order: (function, call, argument, conversion).
-    found: Vec<(u32, Span, &'p Expr, &'static str)>,
+    /// The conversions to report, in order: (function, where, argument, check, the type of an
+    /// implicit conversion).
+    found: Vec<(u32, Span, &'p Expr, &'static str, Option<String>)>,
 }
 
 impl<'p> Walker<'p> {
@@ -118,10 +119,85 @@ impl<'p> Walker<'p> {
     }
 }
 
+/// The check a value converted to type `t` needs: `IsNumeric` for a number, `IsDate` for a date.
+fn check_for(t: &Type) -> Option<&'static str> {
+    match t {
+        Type::Byte
+        | Type::Short
+        | Type::Int
+        | Type::Long
+        | Type::Float
+        | Type::Double
+        | Type::Currency
+        | Type::Decimal => Some("IsNumeric"),
+        Type::Date => Some("IsDate"),
+        _ => None,
+    }
+}
+
+impl<'a> Walker<'a> {
+    /// A value converted implicitly, without `cInt` and the like: given to a variable, an
+    /// argument or a field of a number's or a date's type (VBA converts it as `CInt` would).
+    fn implicit_to(&mut self, value: &'a Expr, to: &Type) {
+        let Some(check) = check_for(to) else { return };
+        if !matches!(
+            self.prog.modules[self.module].info.ty(value.peel().id),
+            Type::CellValue | Type::Any | Type::Str
+        ) {
+            return;
+        }
+        let f = self.function(value.span);
+        self.found
+            .push((f, value.span, value, check, Some(self.prog.show(to))));
+    }
+
+    fn implicit(&mut self, e: &'a Expr) {
+        let prog = self.prog;
+        let info = &prog.modules[self.module].info;
+        match &e.kind {
+            ExprKind::Assign {
+                op: None,
+                target,
+                value,
+            } => {
+                let t = info.ty(target.id);
+                self.implicit_to(value, &t);
+            }
+            ExprKind::Call { args, .. } => {
+                let f = match info.calls.get(&e.id).map(|c| &c.target) {
+                    Some(CallTarget::Fn(f) | CallTarget::Method(f)) => *f,
+                    _ => return,
+                };
+                let params = &prog.fns[f].params;
+                for (a, p) in args.iter().zip(params) {
+                    if p.rest || matches!(a.kind, ras_syntax::ast::ExprKind::NamedArg { .. }) {
+                        break;
+                    }
+                    self.implicit_to(a, &p.ty);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 impl<'a> Visit<'a> for Walker<'a> {
     fn stmt(&mut self, s: &'a Stmt) {
         if let StmtKind::Var(d) = &s.kind {
             let info = &self.prog.modules[self.module].info;
+            if let (Some(init), Some(l), Some(_)) = (
+                &d.init,
+                info.decl_locals.get(&u32::from(d.name.span.start())),
+                &d.ty,
+            ) {
+                let at = u32::from(d.name.span.start());
+                if let Some(f) = crate::query::fn_at(self.prog, self.module, at) {
+                    if let Some(local) = self.prog.fns[f].locals.get(*l) {
+                        let t = local.ty.clone();
+                        self.implicit_to(init, &t);
+                    }
+                }
+            }
             if let (Some(init), Some(l)) = (
                 &d.init,
                 info.decl_locals.get(&u32::from(d.name.span.start())),
@@ -135,6 +211,7 @@ impl<'a> Visit<'a> for Walker<'a> {
     }
 
     fn expr(&mut self, e: &'a Expr) {
+        self.implicit(e);
         match &e.kind {
             ExprKind::Unary {
                 op: UnaryOp::TypeOf,
@@ -156,8 +233,10 @@ impl<'a> Visit<'a> for Walker<'a> {
                     "IsDate" => {
                         self.checked.insert((f, "IsDate", self.text(arg)));
                     }
-                    "CDate" => self.found.push((f, e.span, arg, "IsDate")),
-                    n if NUMERIC.contains(&n) => self.found.push((f, e.span, arg, "IsNumeric")),
+                    "CDate" => self.found.push((f, e.span, arg, "IsDate", None)),
+                    n if NUMERIC.contains(&n) => {
+                        self.found.push((f, e.span, arg, "IsNumeric", None))
+                    }
                     _ => {}
                 }
             }
@@ -185,7 +264,7 @@ pub fn check(prog: &mut Program) {
         };
         visit_module(&md.ast, &mut w);
         let mut seen = HashMap::new();
-        for (f, call, arg, check) in std::mem::take(&mut w.found) {
+        for (f, call, arg, check, implicit) in std::mem::take(&mut w.found) {
             let text = w.text(arg);
             if !w.is_cell(arg) || w.checked.contains(&(f, check, text)) {
                 continue;
@@ -200,7 +279,14 @@ pub fn check(prog: &mut Program) {
                 .unwrap_or_default()
                 .trim()
                 .to_string();
-            let message = if check == "IsDate" {
+            let message = if let Some(to) = implicit {
+                let test = if check == "IsDate" {
+                    "isDate"
+                } else {
+                    "isNumeric"
+                };
+                ras_i18n::trf!("`{shown}` はセルの値で、{} でない文字列やエラー値のことがあります。型 `{to}` に入れると VBA が暗黙に変換し、そのとき実行時エラー（型が一致しません）になります。`{test}({shown})` で確かめてから入れてください", "`{shown}` is a cell's value: it may be text that is not {}, or an error value. Given to the type `{to}`, VBA converts it implicitly and then raises a run-time error (type mismatch). Check it with `{test}({shown})` before giving it", if check == "IsDate" { ras_i18n::tr!("日付", "a date") } else { ras_i18n::tr!("数値", "a number") })
+            } else if check == "IsDate" {
                 ras_i18n::trf!("`{shown}` はセルの値で、日付でない文字列やエラー値のことがあります。そのまま `{conv}` で変換すると、そのとき実行時エラー（型が一致しません）になります。`isDate({shown})` で確かめてから変換してください", "`{shown}` is a cell's value: it may be text that is not a date, or an error value. Converted by `{conv}` as it is, it then raises a run-time error (type mismatch). Check it with `isDate({shown})` before converting it")
             } else {
                 ras_i18n::trf!("`{shown}` はセルの値で、数値でない文字列（「十二」など）やエラー値のことがあります。そのまま `{conv}` で変換すると、そのとき実行時エラー（型が一致しません）になります。`isNumeric({shown})` で確かめてから変換するか、文字列を 0 にしてよければ `val(cStr(…))` を使ってください", "`{shown}` is a cell's value: it may be text that is not a number (\"twelve\"), or an error value. Converted by `{conv}` as it is, it then raises a run-time error (type mismatch). Check it with `isNumeric({shown})` before converting it, or use `val(cStr(…))` when text may become 0")

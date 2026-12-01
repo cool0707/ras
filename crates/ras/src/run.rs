@@ -258,12 +258,76 @@ pub struct RunArgs {
     /// COM オブジェクト（createObject / new）を RAS のクラスで置き換える（例: --replace-object ADODB.Connection=Mocks.FakeConnection）
     #[arg(long, value_name = "PROGID=MODULE.CLASS")]
     pub replace_object: Vec<String>,
+    /// 関数の引数（引数のある関数・@udf を呼ぶ。複数指定すると順に。引数の型に変換する。byref の引数は実行後の値も表示する）
+    #[arg(long = "arg", value_name = "VALUE", allow_hyphen_values = true)]
+    pub args: Vec<String>,
+    /// 利用者の操作でイベントを起こす（@on のハンドラを動かす。複数指定すると順に。関数の後に行う）: open、activate:シート、select:シート!A1、enter:シート!A1=値、double-click:シート!A1、right-click:シート!A1、click:シート!図形・コントロールの名前
+    #[arg(long, value_name = "EVENT")]
+    pub event: Vec<String>,
     /// 実行後のブックをグリッドで表示する HTML（build/view/）を作る。変更されたセルを強調する
     #[arg(long)]
     pub view: bool,
     /// 変更されたセルの差分を出力しない
     #[arg(long)]
     pub no_diff: bool,
+}
+
+/// A sheet and a range (`Sheet1!A1:B2`, `'My sheet'!A1`) of an `--event`.
+fn sheet_and_range(text: &str, spec: &str) -> Result<(String, String), String> {
+    let (sheet, range) = text.rsplit_once('!').ok_or_else(|| {
+        trf!(
+            "--event `{spec}` のセルは `シート!A1` の形で指定してください",
+            "--event `{spec}`: write the cells as `Sheet!A1`"
+        )
+    })?;
+    let sheet = sheet
+        .strip_prefix('\'')
+        .and_then(|s| s.strip_suffix('\''))
+        .map(|s| s.replace("''", "'"))
+        .unwrap_or_else(|| sheet.to_string());
+    Ok((sheet, range.to_string()))
+}
+
+/// One `--event` as the run time takes it (the requests of the sheet panel's run mode).
+fn event_json(spec: &str) -> Result<Json, String> {
+    let (kind, rest) = spec.split_once(':').unwrap_or((spec, ""));
+    let kind = kind.trim().to_ascii_lowercase();
+    Ok(match kind.as_str() {
+        "open" => json!({ "op": "start" }),
+        "activate" if !rest.is_empty() => json!({ "op": "activate", "sheet": rest }),
+        "select" => {
+            let (sheet, range) = sheet_and_range(rest, spec)?;
+            json!({ "op": "select", "sheet": sheet, "range": range })
+        }
+        "enter" => {
+            let (cells, text) = rest.split_once('=').ok_or_else(|| {
+                trf!(
+                    "--event `{spec}` は `enter:シート!A1=値` の形で指定してください（空にするなら `=` の後を空に）",
+                    "--event `{spec}`: write it as `enter:Sheet!A1=value` (nothing after `=` clears the cells)"
+                )
+            })?;
+            let (sheet, range) = sheet_and_range(cells, spec)?;
+            json!({ "op": "enter", "sheet": sheet, "ranges": [range], "text": text })
+        }
+        "double-click" | "doubleclick" => {
+            let (sheet, range) = sheet_and_range(rest, spec)?;
+            json!({ "op": "doubleClick", "sheet": sheet, "range": range })
+        }
+        "right-click" | "rightclick" => {
+            let (sheet, range) = sheet_and_range(rest, spec)?;
+            json!({ "op": "rightClick", "sheet": sheet, "range": range })
+        }
+        "click" => {
+            let (sheet, object) = sheet_and_range(rest, spec)?;
+            json!({ "op": "click", "sheet": sheet, "object": object })
+        }
+        _ => {
+            return Err(trf!(
+                "--event `{spec}` は扱えません（open、activate:シート、select:シート!A1、enter:シート!A1=値、double-click:シート!A1、right-click:シート!A1、click:シート!名前）",
+                "--event `{spec}` is not supported (open, activate:Sheet, select:Sheet!A1, enter:Sheet!A1=value, double-click:Sheet!A1, right-click:Sheet!A1, click:Sheet!name)"
+            ))
+        }
+    })
 }
 
 /// The changed cells a run prints at most.
@@ -280,11 +344,29 @@ pub fn run(root: &Path, out: &ras_compiler::JsOutput, args: &RunArgs) -> Result<
             for e in &out.entries {
                 println!("{e}");
             }
+            if !out.callables.is_empty() {
+                println!(
+                    "\n{}",
+                    tr!(
+                        "引数を --arg で与えて実行できる関数:",
+                        "Functions that run with arguments given by --arg:"
+                    )
+                );
+                for e in &out.callables {
+                    println!("{e}");
+                }
+            }
         }
         return Ok(ExitCode::SUCCESS);
     }
+    let mut events = Vec::new();
+    for e in &args.event {
+        events.push(event_json(e)?);
+    }
     let entry = match &args.entry {
         Some(e) => e.clone(),
+        // Only what the user does: the handlers run, no function.
+        None if !events.is_empty() => String::new(),
         None if out.entries.len() == 1 => out.entries[0].clone(),
         None if out.entries.is_empty() => {
             return Err(tr!(
@@ -335,6 +417,16 @@ pub fn run(root: &Path, out: &ras_compiler::JsOutput, args: &RunArgs) -> Result<
         .arg(dir.join("ras-main.js"))
         .arg(&entry)
         .current_dir(root);
+    if args.entry.is_some() && !args.args.is_empty() {
+        cmd.env("RAS_ARGS", json!(args.args).to_string());
+    } else {
+        cmd.env_remove("RAS_ARGS");
+    }
+    if events.is_empty() {
+        cmd.env_remove("RAS_EVENTS");
+    } else {
+        cmd.env("RAS_EVENTS", Json::Array(events).to_string());
+    }
     cmd.env("RAS_BOOK_ADDON", &addon)
         .env("RAS_RUN_REPORT", &report_path)
         .env("RAS_ANSWERS", answers.to_string());
@@ -435,11 +527,34 @@ pub fn run(root: &Path, out: &ras_compiler::JsOutput, args: &RunArgs) -> Result<
                 .unwrap_or_default()
                 .lines()
                 .filter(|l| l.trim_start().starts_with("at "))
+                // The run time's own frames and Node's are no part of the program.
+                .filter(|l| {
+                    !["node:", "ras-runtime.js", "ras-main.js", "ras-excel.js"]
+                        .iter()
+                        .any(|x| l.contains(x))
+                })
                 .collect();
             if frames.len() > 1 {
                 for f in frames {
                     eprintln!("{f}");
                 }
+            }
+        }
+        // What a function called with arguments returned.
+        if report.get("result").is_some() {
+            let show = |v: &Json| match v {
+                Json::String(s) => format!("\"{s}\""),
+                Json::Null => tr!("（値なし）", "(no value)").to_string(),
+                v => v.to_string(),
+            };
+            println!("{}: {}", tr!("戻り値", "Returned"), show(&report["result"]));
+            for b in report["byref"].as_array().cloned().unwrap_or_default() {
+                println!(
+                    "{}: {} = {}",
+                    tr!("byref の引数", "byref argument"),
+                    b["name"].as_str().unwrap_or_default(),
+                    show(&b["value"])
+                );
             }
         }
         let unanswered = report["dialogs"]

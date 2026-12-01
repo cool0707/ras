@@ -396,7 +396,7 @@ for (const sh of thisWorkbook.sheets) {
 * **警告しない使い方:** `== null` / `!= null`（`IsEmpty` / `IsNull` になる）、`??`（エラー値は `null` ではないので結果も `cellValue`）、`typeof`、テンプレートリテラル（`CStr` と同じく `Error 2042` になる）、メンバーの参照、`cellValue` の変数・引数・フィールドへの代入、`as any`（そのまま使うことを明示する）。同梱の型定義でエラー値を受け取る引数は `cellValue` にしている（`isError`・`isNumeric`・`isDate`・`isEmpty`・`isNull`・`isObject`・`isArray`・`typeName`・`varType`、`debug.print`、`Application` の `match` / `vLookup` の検索値、`WorksheetFunction` の `isError` / `isNA` / `isErr` / `ifError` / `ifNa` などの判定関数）。`console.log` も受け取る。
 * **絞り込み（§2.6.4 と同じ範囲）:** ローカル変数・引数の `cellValue` は、`isError(v)`（VBA の `IsError`・`WorksheetFunction.IsError`）が偽の側、`isNumeric(v)` / `isDate(v)` / `isEmpty(v)` / `isNull(v)` / `isObject(v)` / `isArray(v)` が真の側、`typeof v == "Error"` が偽の側で `any` になる。`typeof v == "String"` などほかの型名なら、真の側でその型になる。`if (isError(v)) continue;` のように抜けた後も同じ。その範囲で変数に代入すると絞り込みは成り立たない。
 * **変換:** `Excel.errorToNull(v)` はエラー値を `null` にして、型の `cellValue` を `any` にする（`cellValue[][]` は `any[][]`。§13.3）。既定値は `??` で付ける（`Excel.errorToNull(v) ?? 0`）。
-* **警告（`W0315`）:** セルには人が入力した文字列（数量の列の「十二」、日付の列の「未定」など）も入る。VBA の `CInt` / `CLng` / `CLngLng` / `CLngPtr` / `CByte` / `CSng` / `CDbl` / `CCur` / `CDec` は数値にできない文字列で、`CDate` は日付にできない文字列で実行時エラー 13 になるため、セルの値を確かめずに変換する箇所を警告する。対象は、引数が `cellValue` の値か、`cellValue` の値（またはそれを渡した関数の `any` / `string` の戻り値。`Excel.errorToNull(…)`・`trim(…)` など）で初期化したローカル変数のとき（`isError()` で `any` に絞り込んだ後も対象）。同じ関数の中で、同じ式を `isNumeric(…)`（`cDate` は `isDate(…)`）か `typeof` で確かめていれば警告しない。同じ引数の `W0313` は出さない（`W0315` が兼ねる）。テストファイルでは警告しない。
+* **警告（`W0315`）:** セルには人が入力した文字列（数量の列の「十二」、日付の列の「未定」など）も入る。VBA の `CInt` / `CLng` / `CLngLng` / `CLngPtr` / `CByte` / `CSng` / `CDbl` / `CCur` / `CDec` は数値にできない文字列で、`CDate` は日付にできない文字列で実行時エラー 13 になるため、セルの値を確かめずに変換する箇所を警告する。対象は、引数が `cellValue` の値か、`cellValue` の値（またはそれを渡した関数の `any` / `string` の戻り値。`Excel.errorToNull(…)`・`trim(…)` など）で初期化したローカル変数のとき（`isError()` で `any` に絞り込んだ後も対象）。同じ関数の中で、同じ式を `isNumeric(…)`（`cDate` は `isDate(…)`）か `typeof` で確かめていれば警告しない。明示の変換のほか、同じ値を数値の型（`byte`・`short`・`int`・`long`・`float`・`double`・`currency`・`decimal`）・`date` の変数（型注釈のある宣言、代入）・自分の関数の引数に入れる暗黙の変換（`const n: int = v`。VBA は `CInt` と同じく変換し、同じく実行時エラー 13 になる）も警告する。同じ引数の `W0313` は出さない（`W0315` が兼ねる）。テストファイルでは警告しない。
 
 ```typescript
 const v = ws.range("A1").value;          // v: cellValue
@@ -404,6 +404,7 @@ if (v == "済") { ... }                    // 警告 W0313（#N/A なら実行�
 if (isError(v)) return;
 if (v == "済") { ... }                    // v: any。警告なし
 const n = cLng(v);                       // 警告 W0315（「十二」なら実行時エラー）
+const m: int = v;                        // 警告 W0315（暗黙の変換も同じ）
 if (isNumeric(v)) total += cLng(v);      // 警告なし
 
 const rows = Excel.errorToNull(ws.range("A1:C9").toArray());   // any[][]
@@ -1155,10 +1156,11 @@ On Error GoTo 0
 | `ras fmt` | フォーマッタ |
 | `ras test [<file>...]` | `test/` のテストを実行する（§14.12）。既定は Excel を使わずExcel 互換レイヤーで実行し、`--excel` で実際の Excel に対して実行する。`--reporter json` で結果を JSON で出力 |
 | `ras run [<Module.proc>]` | 関数を Excel なしで実行し、出力・エラー・変更されたセルを表示する（§14.13）。`--json` で結果を JSON で出力 |
-| `ras book dump [<book>]` / `ras book diff <before> <after>` / `ras book view [<book>]` / `ras book samples <recipe>` | ブックの中身をテキストで出力する・2 つのブックを比べる・グリッドで表示する（§14.14） |
+| `ras book dump [<book>]` / `ras book diff <before> <after>` / `ras book view [<book>]` / `ras book samples <recipe>` / `ras book new <book>` | ブックの中身をテキストで出力する・2 つのブックを比べる・グリッドで表示する（§14.14） |
 | `ras sheet add` / `copy` / `remove` / `rename` / `list` | シートの追加・複製・削除・名前の変更を、ブックと `objects/` のファイルに一緒に行う（§14.16） |
 | `ras excel run <Module.proc> [引数…]` / `ras excel compile` / `ras excel compare` | ブックのコピーにプロジェクトを書き込み、起動した Excel で関数を実行する・VBA をコンパイルする。ダイアログを読み取って応答し、エラーの位置を `.ras` で示す（Windows のみ。§14.17） |
 | `ras explain [<code>]` / `ras cheatsheet` | エラー・警告のコードの説明（§14.15）、構文の早見表を表示する |
+| `ras doc <名前>` | 型定義の API（シグネチャ・説明・VBA での名前・互換レイヤーで使えるか）を表示する（§14.15） |
 
 ### 7.4 VS Code 拡張の責務（最小）
 
@@ -2149,6 +2151,8 @@ RAS は以下のすべての経路から `RAS_EnsureInit` を呼び、初期化�
 * **非修飾の `cells` / `range`:** VBA の `ws.Range(Cells(1, 1), Cells(2, 2))` の内側 `Cells` は ActiveSheet を指してエラーになる。RAS では `ws.range(...)` の引数内の非修飾 `cells` / `range` を `ws` で自動修飾する。それ以外の非修飾使用は警告。
 * **シートの参照:** 名前文字列（`worksheets("Sheet1")`）よりコード名を推奨し、コード名は型付きで補完される。`worksheets(...)` の結果は `Excel.Worksheet` として扱う（タイプ ライブラリ上は `Object`。§4.4）。
 * **シートのファイルの中:** VBA のシートモジュールでは修飾なしの `Range` がそのシートを指すが、RAS では `objects/Sheet1.ras` の中でも修飾なしの `range` / `cells` は警告とし、`this.range(...)` と書く（§12.2）。手書き VBA の取り込み（§14.7.1）は `this.` を付けて変換する。
+* **シートの名前の部分一致（`W0316`）:** シートの名前（`Worksheet` / `Chart` の `name`、それで初期化したローカル変数）を、`inStr` / `inStrRev`、`includes` / `indexOf` / `lastIndexOf` / `startsWith` / `endsWith`、`*` で始まるか終わる `like` のパターン、`^…$` で囲んでいない正規表現リテラル（`test` / `execute`。リテラルで初期化したローカル変数も）の文字列リテラルで探す箇所を警告する。名前の一部が同じほかのシート（「照明」に対する「照明制御」）にも一致し、どちらを選ぶかがシートの並びで決まるため。メッセージで名前全体の比較（`ws.name == "照明"`）を示す。ブックのシートの名前が分かるとき（`ras.toml` の `workbook` を読めたとき）は、パターンに一致するシートが 2 つ以上あれば、そのシートを示す（正規表現は特別な文字のないものだけ）。テストファイルでは警告しない。
+* **`lookAt` のない `Range.find`（`W0317`）:** `lookAt` を省くと前回の検索の設定（既定は部分一致 `xlPart`）で探すため、「数量」で「数量単位」のセルも見つかる。探す値が `*` を含まない文字列リテラルで、`lookAt` を名前付き引数でも 4 番目の引数でも与えていない `Range.find` を警告する。メッセージで `lookAt: xlWhole` と、見出しを探す `ws.find("…")`（§9.4）を示す。
 
 ### 13.5 制御構文
 
@@ -2176,6 +2180,7 @@ RAS は以下のすべての経路から `RAS_EnsureInit` を呼び、初期化�
 * **1プロシージャ 64KB 制限:** 出力サイズを見積もり、超える場合はインライン展開を打ち切る。それでも超える場合はエラー。
 * **行継続 `_` の 24 個制限:** 長い式は一時変数に分割する。
 * **1行 1023 文字制限:** 長い文字列リテラルは連結に分割する。
+* **生成した VBA の検査:** `ras build`（`check`・`pack` など、VBA を生成するコマンドすべて）は、生成したモジュールを 32bit と 64bit の Office の条件（`VBA7` が真、`Win64` が偽と真。`#If` / `#ElseIf` / `#Else` を解決する）で検査する。ブロック（`Sub` / `Function` / `Property`、`If`、`For`、`Do`、`While`、`Select Case`、`With`、`Type`、`Enum`）の対応、モジュールとプロシージャでの名前の二重の宣言（`Property Get` と `Let` / `Set` は同じ名前でよい）、行ごとの文字列リテラルと括弧の対応、64bit での `Declare` の `PtrSafe`、1 行 1023 文字と行継続 24 個を確かめ、問題はコンパイラの不具合としてエラー `E0904` にする（モジュールごとに 5 件まで）。式の文法そのものは検査しない。
 * **ローカル変数の上限:** 巻き上げと展開で増えた一時変数は型ごとに再利用する（生存区間が重ならないもの）。
 * **クラスの公開の配列フィールド:** VBA のクラス モジュールは配列を `Public` にできず、公開のフィールドは外から見るとプロパティなので、`obj.items` を通した変更は写しに対して行われる（`ReDim Preserve obj.items(…)` はコンパイル エラー、`obj.items(0) = 1` は何も変えない、`byref` の引数に渡したフィールドは書き戻されない）。RAS は公開の配列フィールド（`any[]` も）を非公開の変数 `f_<名前>` に持ち、次のプロパティを生成する: 配列全体の `<名前>`（Get / Let。`Variant`）、要素の `RAS_<名前>(i[, j])`（Get / Let / Set）、長さの `RAS_Len_<名前>`。クラスの外からの使い方は次のように出力する（クラスの中では `f_<名前>` を直接使う）。
   * 要素の読み書き（`b.items[0] = 1`、`b.items[i]`）・長さ（`b.items.length`）: 要素・長さのプロパティ（`b.RAS_items(0) = 1&`、`b.RAS_Len_items`）。
@@ -2516,9 +2521,10 @@ VS Code 上でブレークポイント・ステップ実行・変数の確認を
 
 #### 14.10.5 再現しないもの・制限
 
-* **Excel 起点の呼び出し:** `@on` のイベントハンドラ（ブック・シート・シートの上のコントロール・`WithEvents` の変数）、`@udf`、リボンコールバック、手書き VBA から RAS 関数を呼ぶ経路は起動できない（RAS から手書き VBA を呼ぶのは `Application.Run` 経由で可能）。Excel が起こしたイベントを RAS のハンドラで受け取ることもできない。Excel のないデバッグ実行（§14.10.8）では、プログラムの操作で起きるブック・シートのイベントをランタイムが起こし、`@on` のハンドラを呼び出す。ユーザーフォームは Excel ではなく VS Code に表示して動かす（§14.10.7）。
+* **Excel 起点の呼び出し:** `@on` のイベントハンドラ（ブック・シート・シートの上のコントロール・`WithEvents` の変数）、`@udf`、リボンコールバック、手書き VBA から RAS 関数を呼ぶ経路は起動できない（RAS から手書き VBA を呼ぶのは `Application.Run` 経由で可能）。Excel が起こしたイベントを RAS のハンドラで受け取ることもできない。Excel のないデバッグ実行（§14.10.8）では、プログラムの操作で起きるブック・シートのイベントをランタイムが起こし、`@on` のハンドラを呼び出す。利用者の操作によるイベントは `ras run --event`（§14.13）とテストの `simulate`（§14.12.4）で起こせ、引数のある関数・`@udf` は `ras run --arg` で呼べる。ユーザーフォームは Excel ではなく VS Code に表示して動かす（§14.10.7）。
 * **数値の `typeof`:** JavaScript の数値は `Long` と `Double` を区別しない。`typeof` は、静的な型に数値型が 1 つだけ含まれるとき（`double`、`string | double` など）はその型名を返し、それ以外では整数を `"Long"`、それ以外を `"Double"` とする。そのため `int | double` のように数値型を複数含むユニオン型を `typeof` で絞り込むと、VBA ビルドと結果が異なることがある。
 * **数値型の精度:** `long`・`currency`・`decimal` は倍精度浮動小数点数で表現する（`long` は 2^53 を超えると不正確、`decimal` の `0.1m + 0.2m == 0.3m` は成り立たない）。`float` は倍精度のまま計算する。
+* **知らせ（`I0520`）:** 上の違いで結果が VBA と変わりうる箇所を、言語サーバーのヒントと `ras check --target stand-in` で示す: 書式なしで日付を文字列にする箇所（`cStr(d)`、`format(d)`、テンプレートリテラルの `${d}`）、数値の型を複数含むユニオン型の `typeof`、`long` の掛け算・べき乗、`currency` / `decimal` の `==` / `!=`。VBA としては正しいので、警告にはしない。
 * **VBA 標準関数:** よく使うもの（文字列・変換・日付・数学・`MsgBox`・`CreateObject`・`Format` の代表的な書式など）は JavaScript で実装している。未対応の関数は呼び出した時点でエラーになる。`Format` の未対応の書式は Excel の `TEXT` 関数に委譲する。ロケール依存の表記（日付の既定書式など）は VBA と一致しないことがある。
 * **`CreateObject` / `new`（COM オブジェクト）:** COM アドオン（`ras_com.node`）のある Windows では、実際の COM オブジェクトを作る（Excel が無くても作れる）。COM の無いデバッグ実行（Mac・Linux、および `ras.debug.excel` が `standIn` の Windows）では、`Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp`・`ADODB.Stream` をランタイムの JavaScript 実装（`ras-scripting.js`）で作る。これ以外の ProgID（`ADODB.Connection`、`WScript.Shell`、`MSXML2.XMLHTTP` など）はエラー 429。JavaScript 実装は日本語版 Windows の動作に合わせている。`ADODB.Stream` の `charset` は `utf-8`・`unicode`（UTF-16 LE）・`unicodeFFFE`（UTF-16 BE）・`shift_jis`・`euc-jp`・`iso-2022-jp` とその別名（`windows-31j` など）、ほかは Node の `TextDecoder` が知っている文字コード（書くときは 1 バイトの文字コードだけ）。ストリームの先頭に書いた UTF-8・UTF-16 のテキストに BOM を付け、先頭から読むテキストの BOM を取り除くのは ADO と同じ。エラーも ADO の番号（3001 引数が不正、3002 ファイルを開けない、3004 書き込めない、3219 その操作はできない、3704 閉じている）。
   * **ファイル:** `FileSystemObject` のファイル・フォルダーの操作（コピー・移動・削除はワイルドカード可）、`File` / `Folder` / `Files` / `Folders`、`TextStream` の読み書き。ドライブ（`drives` / `getDrive`）は未対応。エラーは VBA の番号（53 ファイルが見つからない、76 パスが見つからない、58 既に存在する、62 ファイルの終わり、70 書き込みできない）。
@@ -2615,7 +2621,7 @@ Excel を COM で操作できない環境でも、Excel を操作するプログ
 * **手動計算:** `Application.Calculation` を手動（`xlCalculationManual`）にすると、Excel と同じく計算を止める。セルを書き換えても数式は計算し直さず、`Calculate`（`Application` / `Workbook` / `Worksheet` / `Range`。どれも待っている数式をすべて計算する）を呼んだときと、自動に戻したときに計算する。`CalculateFull` はすべての数式を計算し直す。手動の間も、セルに入れた数式そのものは入れた時点で 1 回計算する（それを参照する数式は計算しない）。`fastMode()` / `suspendCalc()`（§10）の間も同じ。計算方法が手動で保存されているブックをプロジェクトのブックとして読み込むと、Excel がそのブックを最初に開いたときと同じく手動で始まり、その旨をデバッグ コンソールに表示する。保存するブックには計算方法を書き込み、手動のときは `CalculateBeforeSave` が `True`（既定）なら保存の前に計算する。
 * **値:** COM のときと同じ対応にする（§14.10.3）。セルの表示形式が日付なら `Value` は日付、`Value2` は数値。`Value` に文字列を入れると Excel にセルへ入力したときと同じく読み取る（`"123"` は数値、`"2026/3/4"` は日付になり表示形式 `yyyy/m/d` が付く、`"=A1*2"` は数式、先頭の `'` は文字列）。表示形式が文字列（`@`）のセルはそのまま文字列になる。日付を入れたセル、`TODAY()` や日付のセルを参照する数式（`=A1+1`）を入れたセルには、Excel と同じく日付の表示形式を付ける。セルのエラー値は `CVErr` の番号（`#N/A` は 2042）。
 * **数式:** `Formula` は動的配列の無い Excel の数式として書き込む（範囲を 1 つの値として使う箇所は暗黙の共通部分）。`Formula2` は動的配列の数式としてスピルする。複数のセルに 1 つの数式を入れると、相対参照をセルごとにずらす。`FormulaR1C1` の読み書き、`Range.Copy Destination:=` での数式の相対参照の移動にも対応する。
-* **対応するメンバー:** `Range` の `Value` / `Value2` / `Formula` / `Formula2` / `FormulaR1C1` / `Text` / `NumberFormat` / `HasFormula`、`Cells` / `Item` / `Rows` / `Columns` / `Range` / `Offset` / `Resize` / `End` / `CurrentRegion` / `EntireRow` / `EntireColumn` / `Areas` / `Address` / `Count` / `Row` / `Column`、`ClearContents` / `Clear` / `ClearFormats` / `Copy` / `Cut` / `PasteSpecial` / `Insert` / `Delete` / `FillDown` / `FillRight` / `Sort` / `RemoveDuplicates` / `AutoFilter` / `AdvancedFilter` / `SpecialCells` / `Find`（ワイルドカード `*` / `?` / `~` も）/ `FindNext` / `FindPrevious` / `Select` / `Activate`、`For Each`、書式（下記）。`Worksheet` の `PageSetup`（`PrintArea` はブックの印刷範囲（名前 `_xlnm.Print_Area`）を読み書きし、ほかの設定は値を覚えるだけ）/ `Name` / `CodeName` / `Index` / `Visible` / `Cells` / `Range` / `Rows` / `Columns` / `UsedRange` / `Activate` / `Delete` / `Move` / `Copy`（同じブックの中）/ `Paste` / `Sort` / `AutoFilter` / `AutoFilterMode` / `FilterMode` / `ShowAllData` / `Evaluate`。`Worksheets.Add`、`Workbooks.Add` / `Open`、`Workbook.Save` / `SaveAs` / `Close`、`Names.Add`、`Application.Intersect` / `Union` / `Evaluate` / `ActiveSheet` / `ActiveCell` / `Selection` / `Calculation` / `Calculate` / `CutCopyMode`。`WorksheetFunction` はエンジンにある関数（約 490）をすべて呼べる。エラー値になる場合、`WorksheetFunction.X` はエラー 1004、`Application.X` はエラー値を返す。
+* **対応するメンバー:** `Range` の `Value` / `Value2` / `Formula` / `Formula2` / `FormulaR1C1` / `Text` / `NumberFormat` / `HasFormula`、`Cells` / `Item` / `Rows` / `Columns` / `Range` / `Offset` / `Resize` / `End` / `CurrentRegion` / `EntireRow` / `EntireColumn` / `Areas` / `Address` / `Count` / `Row` / `Column`、`Left` / `Top` / `Width` / `Height`（位置と大きさ。下記）、`ClearContents` / `Clear` / `ClearFormats` / `Copy` / `Cut` / `PasteSpecial` / `Insert` / `Delete` / `FillDown` / `FillRight` / `Sort` / `RemoveDuplicates` / `AutoFilter` / `AdvancedFilter` / `SpecialCells` / `Find`（ワイルドカード `*` / `?` / `~` も）/ `FindNext` / `FindPrevious` / `Select` / `Activate`、`For Each`、書式（下記）。`Worksheet` の `PageSetup`（`PrintArea` はブックの印刷範囲（名前 `_xlnm.Print_Area`）を読み書きし、ほかの設定は値を覚えるだけ）/ `Name` / `CodeName` / `Index` / `Visible` / `Cells` / `Range` / `Rows` / `Columns` / `UsedRange` / `Activate` / `Delete` / `Move` / `Copy`（同じブックの中）/ `Paste` / `Sort` / `AutoFilter` / `AutoFilterMode` / `FilterMode` / `ShowAllData` / `Evaluate`。`Worksheets.Add`、`Workbooks.Add` / `Open`、`Workbook.Save` / `SaveAs` / `Close`、`Names.Add`、`Application.Intersect` / `Union` / `Evaluate` / `ActiveSheet` / `ActiveCell` / `Selection` / `Calculation` / `Calculate` / `CutCopyMode`。`WorksheetFunction` はエンジンにある関数（約 490）をすべて呼べる。エラー値になる場合、`WorksheetFunction.X` はエラー 1004、`Application.X` はエラー値を返す。
 * **複数の領域:** `Union`、`SpecialCells`、`Range("A1:B2,D4")` は複数の領域からなる範囲を返す。`Areas`・`Count`・`Address`・`For Each`・`EntireRow` / `EntireColumn`・`Offset` と、値・数式・書式の書き込み、`Clear`、`Delete`、`Copy`（行または列のそろった領域）は、すべての領域を対象にする。値の読み取りと `Rows` / `Columns` / `Resize` などは、Excel と同じく最初の領域だけを見る。
 * **セルの挿入・削除:** `Range.Insert` / `Range.Delete` は、行全体・列全体と、セル単位（`xlShiftDown` / `xlShiftToRight` / `xlShiftUp` / `xlShiftToLeft`。省略すると Excel と同じく範囲の形で決める）に対応する。Excel と同じく、セルと一緒に書式・結合セル・フィルター・入力規則と条件付き書式の範囲・テーブルが移動し、ブック全体の数式と名前の参照を付け替える（削除されたセルへの参照は `#REF!`）。挿入したセルは上または左のセルの書式を引き継ぐ（`CopyOrigin` が `xlFormatFromRightOrBelow` なら下または右）。Excel が拒否する操作（空でないセルをシートの外へ押し出す、配列数式・結合セル・テーブルを分断する）はエラー 1004。**変数に入れた `Range` は、Excel と違って挿入・削除に追従しない**（`rows(1).insert()` の後も、`const r = ws.range("A5")` の `r` は A5 のまま）。
 * **クリップボード:** 対応するのは、Excel の中での切り取り・コピー・貼り付けだけである（ほかのアプリケーションとの受け渡しはしない）。`Range.Copy` / `Range.Cut`（コピー先の有無とも）、`Worksheet.Paste`、`Range.PasteSpecial`（`xlPasteAll` / `xlPasteValues` / `xlPasteFormulas` / `xlPasteFormats` / `xlPasteValuesAndNumberFormats` / `xlPasteFormulasAndNumberFormats` / `xlPasteAllExceptBorders` / `xlPasteColumnWidths` / `xlPasteValidation`、`Operation`、`SkipBlanks`、`Transpose`）、`Application.CutCopyMode`。
@@ -2634,12 +2640,19 @@ Excel を COM で操作できない環境でも、Excel を操作するプログ
   * `Follow`: ブックの中の場所（`SubAddress`。アドレスが無いか、このブックのファイル）なら、その範囲を選択する（シートの切り替えと `SelectionChange` が起きる）。それ以外のアドレス（URL・ほかのファイル）は開かず、開く旨をデバッグ コンソールに表示する。続いてリンクのあるシートの `FollowHyperlink` とブックの `SheetFollowHyperlink` を起こす（下の表）。`Workbook.FollowHyperlink` は場所への移動だけで、イベントは起こさない。
   * `Hyperlinks.Delete` / `Hyperlink.Delete` はリンクと下線・色を取り除き、`ClearHyperlinks` はリンクだけを取り除く（表示はそのまま）。`Clear` はリンクも取り除き、`ClearContents` は残す。
   * 並べ替え・切り取り・コピーでは、ハイパーリンクは動かない（コピーもされない）。アドレスと場所の両方を持つリンク（ほかのブックのセルへのリンクなど）は、両方を保つ（`Address` と `SubAddress`）。
+* **メモ（コメント）:** `Range.AddComment`・`Range.Comment`（範囲の左上のセルのメモ。無ければ `Nothing`）・`Range.ClearComments`、`Worksheet.Comments`（`Count`・`Item`・`For Each`。行の順）、`Comment`（`Text`・`Author`・`Visible`・`Delete`・`Next`・`Previous`・`Parent`）。メモはファイルと同じくシートに持ち（Excel の「メモ」、従来のコメント。`comments1.xml` と VML の枠）、保存したブックに入るので、`ras book view`（セルの赤い三角とメモ）・`ras book dump`（シートの概要の「メモ:」）で確かめられる。セルの挿入・削除で一緒に動く。
+  * `AddComment(text)`: 左上のセルにメモを付ける。作成者は `Application.UserName`。メモのあるセルには付けられない（Excel と同じくエラー 1004）。
+  * `Comment.Text(text, start, overwrite)`: 引数が無ければメモの文字列を返す。`text` だけなら全体を置き換え、`start` があればその文字の位置に挿入する（`overwrite` が `true` なら上書き）。`Visible` はメモを常に表示するかどうかで、ブックに保存する。
+  * メモの枠の位置・大きさ・書式（`Comment.Shape`）と、スレッド形式のコメント（`CommentsThreaded`）は扱えない。並べ替え・切り取り・コピーでは、メモは動かない（コピーもされない）。
 * **書式:** 次の書式はブックに保持し、保存する。セルの挿入・削除、コピー・切り取り、並べ替えで、セルと一緒に動く。`Font`（`Name` / `Size` / `Bold` / `Italic` / `Underline` / `Strikethrough` / `Color` / `ColorIndex` / `Superscript` / `Subscript`）、`Interior`（`Color` / `ColorIndex` / `Pattern` / `PatternColor`）、`Borders`（`LineStyle` / `Weight` / `Color` / `ColorIndex`。`Borders(xlEdgeBottom)` などの各辺と、辺を指定しない `Borders`、`BorderAround`）、`HorizontalAlignment` / `VerticalAlignment` / `WrapText` / `ShrinkToFit` / `IndentLevel` / `Orientation`、`Locked` / `FormulaHidden`、`ColumnWidth` / `RowHeight`、`Hidden`（行全体・列全体）、`Merge` / `UnMerge` / `MergeCells` / `MergeArea`、表示形式 `NumberFormat`、シート見出しの色（`Tab.Color`）。セルによって値の違う範囲から読むと、VBA の `Null` にあたる `null` を返す。行全体・列全体に設定した書式は、その行・列に後から書き込んだセルにも付く。画面が無いので**描画はしない**（`AutoFit` は何もしない）。これ以外の書式のプロパティ（`ThemeColor`、`TintAndShade`、`Style` など）は、どの値でも受け付け、同じ範囲から読むと設定した値を返すが、保存しない。
 * **イベント:** プロジェクトのブックとそのシートの `@on` のハンドラ（`objects/ThisWorkbook.ras` とシートのファイル。§12.2）を、プログラムの操作に応じて呼び出す。順序は Excel が起こす順序に合わせ、`tools/standin-check` で Excel 2021 の実機と突き合わせている。プロジェクトのブック・そのシート・`Application` を指している `WithEvents` の変数のハンドラ（§12.2.2）も、同じ表に従って呼ぶ。シートの上のコントロールのイベント（§12.2.1）は、プログラムがコントロールの値を変えたとき（下の「コントロール」）と、シートプレビューの実行モードでの操作（§14.10.10）で起こす。
 * **コントロール:** シートの ActiveX コントロールとフォームコントロールを、プロジェクトのブックのファイルから読み込み（`ras_book` の `Book.controls`）、プログラムの実行中はその状態を持つ。
   * ActiveX コントロールは、シートのメンバー（`Sheet1.CheckBox1`、`this.TextBox1`）、`OLEObjects(名前 | 番号)`（`.Object` がコントロール）、`Shapes(名前).OLEFormat.Object` で参照できる。`Value`・`Text`・`Caption`・`Enabled`・`Visible`・`LinkedCell`・`ListFillRange`・`GroupName`・`Min`・`Max`・`SmallChange`・`LargeChange`、リスト・コンボ ボックスの `ListIndex`・`ListCount`・`List(i)`・`AddItem`・`RemoveItem`・`Clear` を持つ。値は、リンクするセル（`LinkedCell`）があればそのセルを読み書きする（セルへの書き込みでシートの `Change` は起こさない。Excel と同じ）。リスト・コンボ ボックスの項目は、`ListFillRange` のセルか `AddItem` で加えたもの。`BackColor`・`Locked` などの見た目の設定は、値を覚えるだけ。位置と大きさ（`Left`・`Top`・`Width`・`Height`）は扱えない（エラー 445）。
   * 値を変えると、Excel と同じくコントロールのイベントを起こす（`Application.EnableEvents` では止まらない）: チェック ボックス・オプション ボタン・トグル ボタンは `Change`・`Click`（オプション ボタンをオンにすると、同じ `GroupName` のほかのオプション ボタンはオフになる）、テキスト ボックスは `Change`、リスト・コンボ ボックスは `Change`（選んでいる項目が変われば `Click` も）、スピン ボタン・スクロール バーは `Change`（`Min`〜`Max` に収める）。同じ値の代入では起こさない。
-  * 図形・画像・テキスト ボックス・線・グループ・グラフは `Shapes` に、ブックの描画の順に入る（その後にコントロール）。`Name`・`Type`（`msoPicture` など）・`TopLeftCell`・`BottomRightCell`（描画のアンカーのセル）・`Fill.Type`（画像で塗りつぶした図形は `msoFillPicture`）・`OnAction`・`Visible`・`TextFrame.Characters().Text`・`GroupItems`（グループの中の図形。セルはグループのもの）・`Delete` を持つ。名前・表示・マクロの変更は実行中だけ覚え、ブックに保存しない。位置と大きさ（`Left`・`Top`・`Width`・`Height`）は扱えない。
+  * 図形・画像・テキスト ボックス・線・グループ・グラフは `Shapes` に、ブックの描画の順に入る（その後にコントロール）。`Name`・`Type`（`msoPicture` など）・`Left`・`Top`・`Width`・`Height`・`TopLeftCell`・`BottomRightCell`・`IncrementLeft`・`IncrementTop`・`Fill.Type`（画像で塗りつぶした図形は `msoFillPicture`）・`OnAction`・`Visible`・`TextFrame.Characters().Text`・`GroupItems`（グループの中の図形）・`Delete` を持つ。
+    * **位置と大きさ:** Excel と同じく、描画のアンカー（2 つのセルとその中のオフセット、1 つのセルと大きさ、シート上の位置と大きさ）を、その時点の列の幅・行の高さに当てはめてポイントで計算する（100% の表示で 1 ピクセルが 0.75 ポイント。列の幅は既定のフォントの数字の幅から Excel と同じくピクセルにする）。プログラムが `RowHeight`・`ColumnWidth`・`Hidden` を変えると、図形はセルと一緒に動き、伸び縮みする。グループの中の図形は、グループの枠の中の位置（ファイルの変換）から計算する。`Range` の `Left`・`Top`・`Width`・`Height` も同じ計算による。
+    * `TopLeftCell`・`BottomRightCell` は、アンカーの最初・最後のセル（Excel と同じく、図形がセルの境界線で終わるときは次のセル）。アンカーにセルの無いもの・グループの中の図形・プログラムが動かした図形は、角の点にあるセル。
+    * `Left` などへの代入（移動・大きさの変更）、名前・表示・マクロの変更は実行中だけ覚え、ブックに保存しない。代入した図形はその位置に固定され、その後の行の高さ・列の幅の変更では動かない。セルの挿入・削除では、図形のアンカーは動かない（Excel では動く）。フォームコントロール・ActiveX コントロールの位置と大きさは扱えない。
   * フォームコントロールは `Shapes(名前)`（`Name`・`Visible`・`OnAction`・`FormControlType`・`ControlFormat`）で参照できる。`ControlFormat` は `Value`（チェック ボックス・オプション ボタンは `xlOn` / `xlOff` / `xlMixed`、リスト・ドロップダウンは選んでいる項目の番号、スピン・スクロールは値）・`LinkedCell`・`ListFillRange`・`ListIndex`・`ListCount`・`List`・`AddItem`・`RemoveItem`・`RemoveAllItems`・`Min`・`Max`・`SmallChange`・`LargeChange`・`Enabled` を持つ。シートのオプション ボタンは 1 つのグループとして扱い、リンクするセルには選んでいるボタンの番号を書く。フォームコントロールの値の変更ではマクロを実行しない（Excel と同じ）。
   * `ras test` では、テストごとにコントロールの状態もブックのファイルのとおりに戻す。
 
@@ -3604,7 +3617,7 @@ describe("rebuildReport", () => {
 | `beforeAll(fn)` / `afterAll(fn)` | その `describe`（トップレベルならファイル）の最初のテストの前・最後のテストの後に 1 回実行する |
 | `beforeEach(fn)` / `afterEach(fn)` | その `describe` の中の各テストの前・後に実行する。外側の `beforeEach` から順に、`afterEach` は内側から順に実行する |
 
-* **実行順:** ファイルの中のテストは書いた順に、1 つずつ実行する（並行しない）。ファイルどうしは並行して実行してよい（§14.12.6 の分離があるため結果は変わらない）。`--sequence`（§14.12.7）で 1 ファイルずつにできる。
+* **実行順:** ファイルの中のテストは書いた順に、1 つずつ実行する（並行しない）。ファイルどうしは並行して実行してよい（§14.12.6 の分離があるため結果は変わらない）。Excel 互換レイヤーで実行するときは、ファイルごとに別のプロセスで、CPU の数まで並行して実行し、結果はファイルの順に表示する（表示はファイルが終わってから）。`--sequence`（§14.12.7）、`--excel`、`--inspect-brk`、`--bail` では 1 ファイルずつ実行する。
 * **フックの失敗:** `beforeAll` が失敗すると、その `describe` のテストはすべて失敗になる（本体は実行しない）。`beforeEach` が失敗すると、そのテストの本体は実行せず失敗にし、`afterEach` は実行する。
 * **タイムアウト:** 既定は 1 テスト 10 秒（`[test]` `timeout-ms`）。超えるとテストを失敗にし、そのファイルの実行を打ち切る（残りのテストは失敗になる）。JavaScript の実行を途中で止められないため、プロセスごと終了させる。
 * **`async` は無い:** テストの本体は同期的に実行する。`sleep` / `waitUntil`・`DoEvents` はデバッグ実行と同じ動作になる。
@@ -3658,6 +3671,7 @@ describe("rebuildReport", () => {
 
 * 置き換えた関数は、呼び出しの記録を持つ（`const m = mockMsgBox(...); expect(m.calls.length).toBe(1); expect(m.calls[0].prompt).toContain("完了");`）。
 * 置き換えていないダイアログは、デバッグ実行と同じ応答（§14.10.8）をし、テストの結果に警告として表示する（`--ci` ではテストを失敗にする）。
+* **利用者の操作:** `simulate(...events: string[])` は利用者の操作を行い、そのイベントを起こす（`@on` のハンドラが動く）。書き方は `ras run --event`（§14.13）と同じ（`simulate("enter:Sheet1!A2=10")`、`simulate("open", "click:Sheet1!btnRun")`）。ハンドラのエラーはテストの失敗になる。`--excel` では使えない（実行時エラー 445）。
 * **出力:** `printed(): string[]` は、そのテストの中で `debug.print` が出力した行を返す。`debug.print` の出力は、テストが失敗したときにだけ結果に表示する。
 
 #### 14.12.7 `ras test`
@@ -3710,9 +3724,10 @@ ras test --watch                  # 変更を監視して、影響するテス�
 #### 14.12.8 失敗したテストのブック
 
 * 失敗したテストについて、失敗した時点のブック（プロジェクトのブックと、テストで開いたブック）を `build/test/workbooks/<テストファイル名>/<テストのフルネーム>.xlsx` に保存する（保存の方法と制限は §14.10.8 と同じ。VBA プロジェクトは含まない）。テストが何を書き込んだかを、Excel やほかのツールで確かめられる。
-* 失敗したテストの結果には、保存したブックごとに、テストの初め（そのテストを囲む `beforeAll` を実行し終えた時点）からのセルの差分（§14.14 の `ras book diff` と同じ形式。人向けの表示では先頭の 20 セル）を示す。`--reporter json` では `diffs`（`[{ "workbook", "diff" }]`、`diff` は `ras book diff --format json` と同じ）。テストの中で `useWorkbook` などで開いたブックは、初めの状態がないので示さない。`--excel` では示さない。
+* 失敗したテストの結果には、保存したブックごとに、テストの初め（そのテストを囲む `beforeAll` を実行し終えた時点）からのセルの差分（§14.14 の `ras book diff` と同じ形式。人向けの表示では先頭の 20 セル）を示す。`--reporter json` では `diffs`（`[{ "workbook", "diff" }]`、`diff` は `ras book diff --format json` と同じ）。テストの中で `useWorkbook` などで開いたブックは、初めの状態がないので示さない。`--excel` では、テストを始めた時点のブックのコピー（`.start/`）と比べて示す。
 * `[test]` `save-workbooks = "always"` で成功したテストのブックも保存する。`"never"` で保存しない。
 * ファイル名に使えない文字（`> ` の `>` など）は `_` に置き換える（`rebuildReport _ C 列に行番号の 2 倍を書く.xlsx`）。テストで開いたほかのブックは `<テストのフルネーム> - <ブック名>.xlsx`。
+* ブックを保存するときは、そのテストを始めた時点（そのテストを囲む `beforeAll` の後。§14.12.5）のブックも、同じ名前で `.start/` の下（`build/test/workbooks/<テストファイル名>/.start/<テストのフルネーム>.xlsx`）に保存する。エディタはこれと比べて、テストが変えたセルを示す（§14.12.10）。テストの中で開いたブックには無い。
 
 #### 14.12.9 `ras.toml` の `[test]`
 
@@ -3728,6 +3743,7 @@ event-errors = "fail"              # "fail"（既定）/ "ignore"（§14.12.5）
 #### 14.12.10 エディタ
 
 * **テスト エクスプローラー:** VS Code 拡張は `ras test --list --reporter json` の結果を VS Code のテスト エクスプローラー（Testing API）に表示し、実行結果（`--reporter json`）を反映する。失敗したマッチャの位置にメッセージ（期待値と実際の値）を表示する。
+* **失敗したテストのブック:** 結果にブック（§14.12.8。`--reporter json` の `workbook`）のあるテストでは、失敗のメッセージのボタン（`testing/message/content`）と右クリック（`testing/message/context`）、テスト エクスプローラーのテストの右クリック（`testing/item/context`）、コマンド「RAS: 失敗したテストのブックをシートプレビューで表示」（`ras.test.openWorkbook`。引数が無ければ、保存されたブックのあるテストから選ぶ）で、そのブックをシートプレビュー（§14.14 のエディタ）に表示する。`.start/` のテストを始めた時点のブックとの差分（`ras book view --diff`）を強調し、それが無いプロジェクトのブックはプロジェクトのブック（`ras.toml` の `workbook`）と比べる。テストが複数のブックを保存していれば、どれを表示するかを選ぶ。読み取り専用で表示する。
 * **実行・デバッグ:** テストの実行とデバッグは、テスト エクスプローラーと、テストファイルの `test` / `describe` の行の左の余白に VS Code が表示するボタン（右クリックで「テストのデバッグ」）から行う（CodeLens は出さない）。「デバッグ」はデバッグ実行（§14.10）と同じく、ブレークポイント・ステップ実行でそのテストを実行する（`beforeAll` / `beforeEach` を含む）。VS Code 拡張は `ras test --inspect-brk --reporter json` を実行し、`inspector` のイベントごとにデバッガーを接続する。
 * **補完・型:** テストファイルでは、テストの API（§14.12.4〜§14.12.6）を補完・クイック情報に出す。`src/` のモジュールでは出さない。
 * **テストの生成:** `src/` のモジュールの `export` された関数（本体があり、`@on` / `@init` でないもの）の上に「テストを生成」を表示する（VS Code 拡張は CodeLens とコマンド `RAS: テストを生成`（カーソルのある関数）、プレイグラウンドはエディタの関数の上の行）。押すと、その関数のテストの雛形をテストファイル `test/<モジュールのキー>.test.ras`（`src/util/str.ras` なら `test/util/str.test.ras`）に追加し、追加したテストの行を開く。言語サーバーのコマンドは `ras.generateTest`（引数 `{ uri, name }` または `{ uri, position }`。結果は `{ uri, path, created, edits, line }`）、プレイグラウンドの wasm は `generateTest(input, path, name)`。
@@ -3757,6 +3773,8 @@ ras run ask --msgbox vbYes --inputbox "2026/4"
 * **ランタイム:** 環境変数 `RAS_NODE`、PATH の `node`、VS Code の実行ファイル（`ELECTRON_RUN_AS_NODE` で Node として動かす）の順に探す。Excel 互換レイヤーのアドオンは、環境変数 `RAS_BOOK_ADDON`、`ras` と同じフォルダーの `ras_book.node` の順に探す。`ras test` も同じ。
 * **表示するもの:** `debug.print` の行（実行中に表示）、表示したダイアログとその応答、実行時エラー（VBA のエラー番号・説明・`.ras` の位置）、変更されたセルの差分（§14.14 の `diff` と同じ形式。読み込んだファイルと、保存した `build/debug/workbooks/` のブックを比べる）。`--no-diff` で差分を出さない。
 * **ダイアログの応答:** `--msgbox <vbYes など>`・`--inputbox <文字列>`・`--open-file <パス>`・`--save-file <パス>`（`false` でキャンセル）を、表示される順に指定する。指定のない `msgBox` は `vbOK`、`inputBox` は既定値（無ければキャンセル）で、その旨を表示する。応答のないファイルの選択ダイアログはエラー 445。
+* **引数のある関数:** `ras run Module.f --arg 3 --arg 支店A` は、引数のある関数（`@udf` の関数も）を、`--arg` の値を順に引数にして呼ぶ。値は引数の型に変換する（`int` / `long` などは VBA の `CInt` / `CLng` と同じ丸め、`double` は数値、`boolean` は `true` / `false`、`date` は `2026/4/1` の形、`string` はそのまま、`any` は数値として読めれば数値）。変換できなければ実行時エラー 13、数が合わなければ 450 にする。戻り値と、`byref` の引数の実行後の値を表示する（`--json` では `result` と `byref`）。`ras run --list` は、引数を与えて呼べる関数をシグネチャとともに別に示す。
+* **イベント（`@on` のハンドラ）:** `--event` は利用者の操作を互換レイヤーで行い、そのイベントを起こす（シートのパネルの実行モード（§14.14）と同じ）。`open`（`Workbook.Open`）、`activate:シート`、`select:シート!A1`（`SelectionChange`）、`enter:シート!A1=値`（`Change`。`=` の後が空ならクリア）、`double-click:シート!A1` / `right-click:シート!A1`（`BeforeDoubleClick` / `BeforeRightClick`）、`click:シート!名前`（ActiveX コントロールなら `Click` など、図形・フォームコントロールなら `@on("<名前>.Click")` のハンドラ）。シートは見出しの名前かコード名。複数与えると順に行い、関数を指定したときはその後に行う。関数を省いて `--event` だけでもよい。ハンドラのエラーは結果の `eventErrors` に入る。
 * **置き換え:** `--replace-run <マクロ名>=<モジュール名.関数名>` は、`application.run` で呼ぶ手書き VBA（および `types/*.d.ras` に宣言した手書きの関数）の代わりに、プロジェクトの関数を呼ぶ。`--replace-object <ProgID>=<モジュール名.クラス名>` は、`createObject` / `new` で作る COM オブジェクトの代わりに、プロジェクトのクラスのインスタンス（関数を指定したときは、その戻り値）を使う。テストの `mockRun` / `mockCreateObject`（§14.12.6）と同じ仕組みである。指定した関数・クラスが無ければ、呼ばれた時点でエラーにする。
 * **デバッグ実行での指定:** VS Code のデバッグ実行（§14.10）では、同じものを `launch.json` の `answers` に書く: `{ "msgBox": ["vbYes"], "inputBox": ["2026/4"], "openFile": [], "saveFile": [], "run": { "Legacy": "Mocks.legacy" }, "createObject": { "ADODB.Connection": "Mocks.FakeConnection" } }`。応答の指定のないダイアログは、これまでどおりに表示・応答する。実際の Excel に接続している場合も、RAS から呼ぶ `msgBox` / `inputBox` / `application.run` / `createObject` に効く（手書き VBA の出すダイアログには効かない）。
 * **`--view`:** 実行後のブックをグリッドで表示する HTML を `build/view/<ブック名>.html` に作る（§14.14 の `view`。変更されたセルを強調する）。
@@ -3771,16 +3789,20 @@ ras run ask --msgbox vbYes --inputbox "2026/4"
 ras book dump Book.xlsm                                   # シートの一覧、使用範囲、数式、名前、テーブル
 ras book dump Book.xlsm --sheet Sheet1 --range A1:F20     # セルの値・数式
 ras book dump Book.xlsm --sheet Sheet1 --format csv       # text（既定）/ json / csv / markdown
+ras book dump Book.xlsm --sheet Sheet1 --styles           # 書式（フォント・塗りつぶし・罫線）も出力する
 ras book diff before.xlsm build/debug/workbooks/Book.xlsm # セルと構造の差分
+ras book diff before.xlsm after.xlsm --styles             # 書式の差分も出力する
 ```
 
-* **`dump`（シートの指定なし）:** シートごとに、名前・コード名・表示状態・使用範囲・値のあるセルと数式の数・結合セル・フィルター・テーブル・入力規則・条件付き書式と、数式を出力する。下や右へ同じ形でコピーされた数式（R1C1 形式で同じもの）は、範囲と先頭のセルの数式で 1 行にまとめる。続けてブックの名前定義を出力する。ブックを省略すると `ras.toml` の `workbook`。
+* **`dump`（シートの指定なし）:** シートごとに、名前・コード名・表示状態・使用範囲・値のあるセルと数式の数・結合セル・フィルター・テーブル・入力規則・条件付き書式・メモ（セルと文字列）と、数式を出力する。下や右へ同じ形でコピーされた数式（R1C1 形式で同じもの）は、範囲と先頭のセルの数式で 1 行にまとめる。続けてブックの名前定義を出力する。ブックを省略すると `ras.toml` の `workbook`。
 * **`dump --sheet`:** 値のあるセルを 1 行に 1 つ、`番地 <タブ> 値`（数式のセルは `番地 <タブ> 数式 <タブ> → 値`）で出力する。文字列は `"..."`、日付は `2026-04-01`、エラー値は `#N/A` の形。`--sheet` はシート名・コード名・1 から始まる番号で、複数指定できる。`--range` は `A1:F20` または `Sheet1!A1:F20`。`--formats` で表示形式とセルの表示（`Text`）も出力する。
+* **書式（`dump --sheet --styles`）:** セルの値の後に、書式（フォント・塗りつぶし・罫線）がブックの既定（標準スタイルのフォントとサイズ、塗りつぶしなし、罫線なし）と違うセルを、同じ書式のセルをまとめて `範囲 <タブ> 書式` で出力する（例: `A1:C1	bold, fill #FFFF00, border-bottom thin`）。範囲は、行の中で隣り合うセルを 1 つにし、同じ列にわたる下の行とつなげたもの（`A1:C2,E2`）。書式は既定と違うものだけを、`font "メイリオ"`・`size 14`・`bold`・`italic`・`underline single`・`strike`・`color #FF0000`（フォントの色。黒は出さない）・`fill #FFFF00`（単色でない模様は `gray125 #FF0000` の形、グラデーションは `gradient`）・`border-left` / `border-right` / `border-top` / `border-bottom` / `border-diagonal-down` / `border-diagonal-up`（線の種類 `thin`・`medium`・`double` などと、黒以外の色）の順に出す。上下左右の罫線が同じなら `border thin` とまとめる。テーマの色は RGB にして出す。値のないセルも対象。行・列全体の書式と、配置・保護・条件付き書式・テーブルのスタイルは対象外。`json` では `defaultFont`（`name`・`size`）と `styles`（`range` と `style`。`style` は `{"bold": true, "size": 14, "fill": "#FFFF00", "border": {"bottom": "thin"}}` の形）、`markdown` では「書式」の節に出す。`csv` では使えない。
 * **大きなシート:** 既定では 200 行 × 50 列まで（`--max-rows` / `--max-cols`、`--all` で上限なし）を出力し、打ち切ったときは出力した範囲を示す。
 * **形式:** `json` はシートの情報と `cells`（`address`・`row`・`column`・`type`・`value`・`formula`、`--formats` で `numberFormat`・`text`）、`csv` / `markdown` はセルの表示を表にしたもの。
-* **`diff`:** シートを名前で対応付け、セルごとに値・数式・表示形式を比べる。構造の差分として、シートの追加・削除・名前の変更（中身が同じ、または同じ位置で 1 つずつ入れ替わったもの）と、行・列の挿入・削除（ひとまとまりのもの。セルの並びからの推定）を出力する。挿入・削除でずれただけのセルは差分にしない。名前定義の差分も出力する。`--format json` で JSON。
+* **`diff`:** シートを名前で対応付け、セルごとに値・数式・表示形式を比べる。構造の差分として、シートの追加・削除・名前の変更（中身が同じ、または同じ位置で 1 つずつ入れ替わったもの）と、行・列の挿入・削除（セルの並びからの推定。行・列ごとの中身を最長共通部分列で対応付け、複数箇所の挿入・削除も上から順に出す。対応付ける部分が大きすぎるときは推定しない）を出力する。挿入・削除でずれただけのセルは差分にしない。名前定義の差分も出力する。`--format json` で JSON。
+* **`diff --styles`:** セルの書式（`dump --styles` と同じ、フォント・塗りつぶし・罫線のうち既定と違うもの）も比べる。値のない書式だけのセルも比べる。書式の変わったセルは `番地 <タブ> 値 <タブ> 書式 fill #FFFF00 → #00B0F0, bold なし → あり` の形（値も変わったときは `値 → 値` の後）、新しいセルは `書式 bold, fill #FFFF00` の形で出力する。`--format json` では、セルの `before` / `after` に `style`（既定と違うときだけ）を加える。`--styles` を付けなければ、書式は比べない（`ras run` の実行結果の差分、`ras excel` の比較も書式を比べない）。
 * **終了コード:** `diff` は差分が無ければ 0、あれば 1。読み取れなければ 2。
-* **対象外（`dump` / `diff`）:** 書式（フォント・色・罫線）、グラフ・図形・コメント、VBA のコードの差分（`ras unpack` で取り出して比べる）。
+* **対象外（`dump` / `diff`）:** 配置・保護などの書式（`--styles` はフォント・塗りつぶし・罫線だけ）、列の幅・行の高さ、グラフ・図形・コメント、VBA のコードの差分（`ras unpack` で取り出して比べる）。
 
 **グリッド表示（`ras book view`）:** Excel 互換レイヤーは書式を保持するが描画しないため、人がシートを目で見るための表示を別に持つ。
 
@@ -3898,6 +3920,15 @@ ras book edit Book.xlsm --op '{"op":"copy","sheet":"Sheet1","from":"A1:B2","to":
   * 元に戻す・やり直し（Ctrl+Z、Ctrl+Y / Ctrl+Shift+Z）: 拡張が編集の前のファイルの内容を保持し（ブックごとに 50 回分、合計 200 MB まで）、それを書き戻す。ほかのもの（Excel、`ras pack`、同期）がファイルを変えたら、履歴を捨てる。
 * **制限:** 条件付き書式のアイコンの組み合わせの作成、入力規則の編集、色・アイコン・平均より上などでの絞り込み、罫線の線種・色の指定、曜日・月名などのユーザー設定リストの連続データ、数式の入力中にほかのシートのセルをクリックして参照を入れること、メモの追加・編集、ウィンドウ枠の分割（固定でないもの）、図形の書式のうちグラデーション・パターン・線の種類（点線など）・効果・文字の書式、グループ化、グラフ・ActiveX コントロール・SmartArt の挿入、ActiveX コントロールの名前・色・フォントなどの変更、複数のオブジェクトの選択は、まだ行えない。並べ替えた範囲にある、互換レイヤーが計算できない数式は値になる。読み込めていないセルのあるブック（Excel 以外が作った一部のブック）は、そのセルを上書きする編集をエラーにする。Excel で開いているブックの編集（Excel を操作する経路）は無い。切り取って貼り付けたセルを参照するグラフの系列・条件付き書式の範囲は付け替えない（数式と名前の定義は付け替える）。互換レイヤーが計算できない数式のセルを切り取って貼り付けると、値になる。編集のたびにブックを読み直すため、大きなブック（10 万セル以上）では 1 回の編集に数秒かかる。
 
+**新しいブック（`ras book new`）:** テスト・デバッグの入力にするブックを、CSV・JSON から新しく作る。シートの名前とコード名はプロジェクトのブック（`ras.toml` の `workbook`、`--template` で別のブック）に合わせ、`--sheet <シート>=<ファイル>`（シート名かコード名）の中身を A1 から書く。テンプレートに無いシートは後ろに足し、`--no-template` は `--sheet` のシートだけで作る。既にあるファイルは `--force` がなければ置き換えない。
+
+```sh
+ras book new test/fixtures/sales.xlsx --sheet Sheet1=data/sales.csv --sheet マスタ=data/master.json
+```
+
+* **CSV:** RFC 4180（`"` で囲んだ欄、`""`、欄の中の改行）。区切りは `,`（1 行目にタブがあって `,` が無ければタブ）。文字コードは UTF-8（BOM は有っても無くてもよい）、UTF-8 でなければ Shift_JIS。欄の値は、Excel でセルに入力したのと同じく読む（数値・日付・`TRUE` / `FALSE`・`=` で始まる数式、ほかは文字列）。
+* **JSON:** 行の配列（`[["コード", "数量"], ["A1", 3]]`）か、オブジェクトの配列（キーを 1 行目の見出しにする。キーの順は最初に現れた順）。文字列は数値として読まず文字列のまま、`null` は空のセル。
+
 **サンプルのブック（`ras book samples`）:** テストの入力にするブックを、元のブックを書き換えて作る。書き換えは `ras book edit` と同じ処理（Excel でセルを入力したのと同じ結果。数式は計算し直す）で、Excel は要らない。どのブックをどう書き換えるかをレシピ（JSON）に書いてリポジトリーに置き、作り直せるようにする。
 
 ```sh
@@ -3937,8 +3968,11 @@ ras book samples test/fixtures/samples.json --check    # ファイルがレシ�
    "explain":"ras explain W0304"}
   ```
 
-  `severity` は `error` / `warning` / `info` / `hint`。行・列は 1 始まりで、列は UTF-16 の符号単位（エディタと同じ数え方）。`fixes` は `ras check --fix` が行う編集で、あるときだけ付く。ユーザーフォームの検査（`forms/*.form.json`）の結果は、まだ人向けの表示だけである。
+  `severity` は `error` / `warning` / `info` / `hint`。行・列は 1 始まりで、列は UTF-16 の符号単位（エディタと同じ数え方）。`fixes` は `ras check --fix` が行う編集で、あるときだけ付く。`related` は診断に関係する位置（二重に宣言した名前（`E0101`）の最初の宣言など）で、`file`・`range`・`message` を持ち、あるときだけ付く。人向けの表示では `= <説明>: <ファイル>:<行>:<列>` の行、言語サーバーでは `relatedInformation` になる。ユーザーフォームの検査（`forms/*.form.json`）の結果も同じ形で出す（`file` はフォームのファイル、`range` は問題のプロパティの位置で、始まりと終わりが同じ。位置が分からなければ `range` は無い）。
 * **`ras explain <コード>`:** そのコードの意味、典型的な原因、直し方（一部は例）を表示する。コードを省略すると一覧を出す。コンパイラの出すすべてのコードに説明がある。人向けの表示では、エラーがあるときに `ras explain` を案内する。
+* **`ras doc <名前>`:** 同梱の型定義とプロジェクトの宣言から、名前（`Range.find`・`Excel.Worksheet`・`msgBox`・`xlUp`・`path.join`。大文字小文字は区別しない）のシグネチャ、ドキュメントコメント、VBA での名前、Excel 互換レイヤーで使えるか（下の `W0510`〜`W0513` と同じ判定）を表示する。言語サーバーのクイック情報と同じ内容である。`--list` は型・列挙型・モジュールのメンバーの一覧（1 行に 1 つ。互換レイヤーで使えないものに印を付ける）、`--json` は JSON（`name`・`kind`・`signature`・`vba`・`doc`・`standIn`）。無い名前には、似た名前を示して失敗する。名前の先頭が型と関数の両方に当たるとき（`range`）、後にメンバーが続けば型（`Range.find` は `Excel.Range` の `find`）、続かなければ同じ大文字小文字で書いたものを選ぶ。
+* **`ras doc --stand-in`:** 互換レイヤーが再現するオブジェクトのメンバーごとの対応状況の一覧を Markdown で出す（`--json` で 1 行 1 件の JSON。`object` が付く）。リファレンスの「Excel 互換レイヤーの対応状況」はこの出力であり、自動テストで一致を確かめる。
+* **クイック情報:** 互換レイヤーが再現するオブジェクトのメンバーのクイック情報に、互換レイヤーで使えるか（使える・無い・Excel が必要・ブックに保存されない・計算できない）を表示する。`ras check --target stand-in` の設定によらず表示する。
 * **`ras check --target stand-in`**（または `ras.toml` の `[lint]` `stand-in = true`）: Excel を使わない実行（`ras run`・`ras test`・Excel のないデバッグ実行）で使えないものを、実行する前に警告する。VBA として Excel で動かす分には問題のないコードなので、既定では出さない。
 
   | コード | 内容 | 実行時のエラー |

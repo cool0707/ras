@@ -1118,6 +1118,24 @@ export async function showWorkbook(file: string): Promise<void> {
 }
 
 /**
+ * Shows a workbook a test saved (spec §14.12.8), with what the test changed marked: compared with
+ * `before` (the copy of its start), else, for the project's workbook, with the project's workbook.
+ * The shapes of the project's workbook are drawn from the project's workbook file.
+ */
+export async function showTestWorkbook(file: string, options: { before?: string; project: boolean; title: string }): Promise<void> {
+	const root = projectRoot(file);
+	const source = root === undefined ? undefined : projectWorkbook(root);
+	const projectFile = options.project && source !== undefined && fs.existsSync(source) ? source : undefined;
+	const before = options.before !== undefined && fs.existsSync(options.before) ? options.before : projectFile;
+	try {
+		show(await page(root, file, before, options.title, projectFile), `${t("シートプレビュー", "Sheet Preview")}: ${options.title}`, true, { root, file, editable: false });
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		void vscode.window.showErrorMessage(t(`RAS: ${path.basename(file)} を表示できませんでした: ${reason}`, `RAS: Could not show ${path.basename(file)}: ${reason}`));
+	}
+}
+
+/**
  * After a run on the stand-in for Excel (run or debug run) ended: the workbook it saved under
  * build/debug/workbooks/ (the project's first), with what the run changed marked. Nothing when
  * the run changed no workbook, the panel is in run mode, or the setting `ras.debug.sheetView` is off.
