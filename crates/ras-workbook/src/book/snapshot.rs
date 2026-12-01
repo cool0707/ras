@@ -49,17 +49,40 @@ pub struct CellState {
 #[derive(Default)]
 pub struct Styles {
     list: Vec<Style>,
+    /// The number of a format by its `Debug` text: a workbook has a few hundred formats and tens of
+    /// thousands of cells, so comparing each cell's format with every one known took seconds.
+    /// (`Style` has no `Hash`: it holds floats.) The text is only an index: the number of a text
+    /// met for the first time is found by comparing the formats themselves, as before.
+    seen: std::collections::HashMap<String, usize>,
+    /// The format given last: neighbouring cells, and the columns a file gives as one range (read
+    /// as 16,384 columns), mostly have the same format.
+    last: Option<usize>,
 }
 
 impl Styles {
     pub fn intern(&mut self, style: &Style) -> usize {
-        match self.list.iter().position(|s| s == style) {
+        if let Some(i) = self.last.filter(|&i| self.list[i] == *style) {
+            return i;
+        }
+        let i = self.intern_new(style);
+        self.last = Some(i);
+        i
+    }
+
+    fn intern_new(&mut self, style: &Style) -> usize {
+        let key = format!("{style:?}");
+        if let Some(&i) = self.seen.get(&key) {
+            return i;
+        }
+        let i = match self.list.iter().position(|s| s == style) {
             Some(i) => i,
             None => {
                 self.list.push(style.clone());
                 self.list.len() - 1
             }
-        }
+        };
+        self.seen.insert(key, i);
+        i
     }
 
     /// The number format of a format (`General` when it has none).

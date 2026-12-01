@@ -458,6 +458,29 @@ fn standard_modules_are_called_by_name_without_import() {
     assert_eq!(stdout, "5 3\n");
 }
 
+/// The callback methods of a 2-D array take it a row at a time, and a `map` that gives an array a
+/// row makes a 2-D array (its short rows filled with the zero value), as in the VBA build.
+#[test]
+fn two_dimensional_arrays_go_a_row_at_a_time() {
+    let src = "/** 2 次元配列の行ごとのメソッドと、配列を返す map を確かめ、結果を 1 つの文字列で返す。 */\nexport function jag(): string {\n    const out: string[] = [];\n    // 配列を返す map は 2 次元配列（短い行は既定値で埋める）\n    const rows = [\"a\\tb\", \"c\\td\\te\", \"f\\tg\"].map(r => r.split(\"\\t\"));\n    out.push(`${rows.rows} ${rows.cols} ${rows[1][2]} [${rows[0][2]}]`);\n    // 行ごとのメソッド\n    const kept = rows.filter(c => c[0] != \"c\");\n    out.push(`${kept.rows} ${kept[1][1]}`);\n    out.push(rows.map(c => c[1]).join(\",\"));\n    const found = rows.find(c => c[0] == \"c\");\n    out.push(`${found.length} ${found[2]}`);\n    out.push(`${rows.find(c => c[0] == \"z\").length}`);\n    out.push(`${rows.findIndex(c => c[1] == \"g\")} ${rows.some(c => c[2] == \"e\")} ${rows.every(c => c.length == 3)}`);\n    out.push(rows.reduce((n, c) => n + c[0], \"\"));\n    rows.forEach((c, i) => debug.print(`${i} ${c.join(\"|\")}`));\n    // 連鎖\n    out.push(rows.filter(c => c[2] == \"\").map(c => c[0] + c[1]).join(\",\"));\n    const nums = [[1, 2], [3, 4], [5, 6]];\n    out.push(nums.filter(r => r[0] > 1).map(r => r[0] * r[1]).join(\",\"));\n    const empty: string[] = [];\n    const e = empty.map(s => [s]);\n    out.push(`${e.rows} ${rows.filter(c => false).rows}`);\n    // 自分自身への代入\n    let m = nums;\n    m = m.filter(r => r[1] != 4);\n    out.push(`${m.rows} ${m[1][0]}`);\n    return out.join(\"/\");\n}\n\nexport function show() {\n    debug.print(jag());\n}\n";
+    let files = [("main", src)];
+    let (_, out) = compile(&files);
+    if !has_node() {
+        return;
+    }
+    let p = Project::new("rows", &files, &out);
+    let (stdout, stderr, ok) = p.run("Main.show", None);
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        stdout,
+        "0 a|b|
+1 c|d|e
+2 f|g|
+3 3 e []/2 g/b,d,g/3 e/0/2 true true/acf/ab,fg/12,30/0 0/2 5
+"
+    );
+}
+
 #[test]
 fn unsupported_constructs_are_reported() {
     let src = "declare module \"user32\" {\n    function GetForegroundWindow(): ptr;\n}\nexport function run() {\n    const h = GetForegroundWindow();\n}\n";

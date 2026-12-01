@@ -1256,16 +1256,42 @@ pub(super) fn keep_placed(before: &[u8], after: Vec<u8>) -> Result<Vec<u8>> {
         let Some(root) = scan::tree(&d.doc, &[]) else {
             continue;
         };
+        // Where each object was, read from the drawing as it was with the sizes as they were:
+        // the edit has already moved the markers of the new drawing with the cells, so they
+        // cannot be read with the old sizes (a picture in a tall row then came out several rows
+        // taller). The objects are matched in order; when their number changed, the new markers
+        // are read as before.
+        let old_doc = match old
+            .find_sheet(&sheet)
+            .and_then(|_| Sheet::open(before, &sheet).ok())
+        {
+            Some(mut os) => drawing_of(&mut os, false)?.map(|od| od.doc),
+            None => None,
+        };
+        let old_root = old_doc.as_deref().and_then(|doc| scan::tree(doc, &[]));
+        let old_anchors: Vec<&scan::El> = old_root
+            .as_ref()
+            .map(|r| units(r).into_iter().flat_map(|u| u.anchors).collect())
+            .unwrap_or_default();
+        let new_count: usize = units(&root).iter().map(|u| u.anchors.len()).sum();
+        let matched = old_anchors.len() == new_count;
         let mut edits = Edits::default();
+        let mut index = 0usize;
         for unit in units(&root) {
             for a in unit.anchors {
+                let i = index;
+                index += 1;
                 let mode = a.attr(&d.doc, "editAs");
                 if a.local() != "twoCellAnchor"
                     || !matches!(mode.as_deref(), Some("oneCell" | "absolute"))
                 {
                     continue;
                 }
-                let (Some(b), Some(from)) = (anchor_box(&d.doc, &was, a), a.child("from")) else {
+                let was_box = match (matched, old_doc.as_deref()) {
+                    (true, Some(doc)) => anchor_box(doc, &was, old_anchors[i]),
+                    _ => anchor_box(&d.doc, &was, a),
+                };
+                let (Some(b), Some(from)) = (was_box, a.child("from")) else {
                     continue;
                 };
                 let b = if mode.as_deref() == Some("absolute") {

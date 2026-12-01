@@ -7333,8 +7333,19 @@ impl Checker<'_> {
     ) -> Type {
         use Intr::*;
         let _ = expect;
-        let elem = recv.and_then(|t| t.elem().cloned()).unwrap_or(Type::Error);
-        let arr = || Type::array(elem.clone());
+        // The callback methods of a 2-D array take it a row (`T[]`) at a time; `filter` keeps
+        // rows, so it gives the same 2-D type.
+        let rows = recv.is_some_and(|t| t.dims() == 2) && intr.row_wise();
+        let elem = match recv.and_then(|t| t.elem().cloned()) {
+            Some(t) if rows => Type::array(t),
+            Some(t) => t,
+            None => Type::Error,
+        };
+        let recv_ty = recv.cloned();
+        let arr = || match &recv_ty {
+            Some(t) if rows => t.clone(),
+            _ => Type::array(elem.clone()),
+        };
         if recv.is_some_and(|t| t.is_array()) && elem.has_struct() {
             // These go through run-time helpers that take the array as a Variant.
             if matches!(
@@ -7385,6 +7396,18 @@ impl Checker<'_> {
                         ras_i18n::tr!(
                             "`map` のコールバックは値を返す必要があります",
                             "The callback of `map` must return a value"
+                        ),
+                    );
+                    return Type::Error;
+                }
+                // An array a row gives a 2-D array; there are no arrays of more dimensions.
+                if r.dims() == 2 {
+                    self.err(
+                        args[0].span,
+                        "E0370",
+                        ras_i18n::tr!(
+                            "`map` のコールバックは 2 次元配列を返せません（結果が 3 次元になるため）",
+                            "The callback of `map` cannot return a 2-D array (the result would have three dimensions)"
                         ),
                     );
                     return Type::Error;

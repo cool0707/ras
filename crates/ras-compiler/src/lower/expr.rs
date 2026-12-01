@@ -1665,6 +1665,10 @@ impl<'p> Lowerer<'p> {
                     self.clear_array(dest, ty);
                     return true;
                 }
+                if ty.dims() == 2 {
+                    self.rows_literal_into(items, dest, ty);
+                    return true;
+                }
                 let refs: Vec<&Expr> = items.iter().collect();
                 let vals = self.operands(&refs);
                 // The elements may read the old contents of `dest`.
@@ -1743,6 +1747,84 @@ impl<'p> Lowerer<'p> {
                 self.array_intrinsic(e, i, object, args, dest, ty)
             }
             _ => false,
+        }
+    }
+
+    /// A 2-D array literal (`[[1, 2], [3, 4]]`) built into `dest`: as many columns as the longest
+    /// row, the short rows left at the zero value. Rows written as literals go straight into their
+    /// cells; other rows (`[a, b]` of arrays) are gathered first (`rows_into`).
+    fn rows_literal_into(&mut self, items: &[Expr], dest: &VExpr, ty: &Type) {
+        let inner = ty.elem().cloned().unwrap_or(Type::Any);
+        let dest_name = dest.print();
+        let literal_rows: Option<Vec<&Vec<Expr>>> = items
+            .iter()
+            .map(|r| match &r.peel().kind {
+                ExprKind::Array(cells) => Some(cells),
+                _ => None,
+            })
+            .collect();
+        match literal_rows {
+            Some(rows) => {
+                let width = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+                let mut cells = Vec::new();
+                for r in &rows {
+                    let refs: Vec<&Expr> = r.iter().collect();
+                    let vals = self.operands(&refs);
+                    cells.push(vals.into_iter().zip(r.iter()).collect::<Vec<_>>());
+                }
+                if width == 0 {
+                    self.clear_array(dest, ty);
+                    return;
+                }
+                let aliased = cells.iter().flatten().any(|(v, _)| mentions(v, &dest_name));
+                let real = if aliased {
+                    VExpr::Name(self.temp(ty))
+                } else {
+                    dest.clone()
+                };
+                self.emit(VStmt::ReDim {
+                    preserve: false,
+                    target: real.clone(),
+                    dims: vec![
+                        (long(0), long(rows.len() as i64 - 1)),
+                        (long(0), long(width as i64 - 1)),
+                    ],
+                });
+                for (i, row) in cells.into_iter().enumerate() {
+                    for (j, (v, item)) in row.into_iter().enumerate() {
+                        let vt = self.ty(item);
+                        self.store(
+                            &real.clone().index(vec![long(i as i64), long(j as i64)]),
+                            &inner,
+                            v,
+                            &vt,
+                        );
+                    }
+                }
+                if aliased {
+                    self.emit(assign(dest.clone(), real));
+                }
+            }
+            None => {
+                let parts_ty = Type::array(Type::Any);
+                let parts = VExpr::Name(self.temp(&parts_ty));
+                self.emit(VStmt::ReDim {
+                    preserve: false,
+                    target: parts.clone(),
+                    dims: vec![(long(0), long(items.len() as i64 - 1))],
+                });
+                for (i, item) in items.iter().enumerate() {
+                    let v = self.expr(item);
+                    let vt = self.ty(item);
+                    self.store(
+                        &parts.clone().index(vec![long(i as i64)]),
+                        &Type::Any,
+                        v,
+                        &vt,
+                    );
+                }
+                self.rows_into(&parts, dest, ty);
+            }
         }
     }
 
@@ -2523,7 +2605,12 @@ impl<'p> Lowerer<'p> {
         ) {
             let r = recv?;
             let ty = self.ty(e);
-            if ty.is_array() {
+            // (`find` / `reduce` give an array when the elements are arrays: a row of a 2-D array.)
+            let scalar = matches!(
+                intr,
+                ArrForEach | ArrReduce | ArrSome | ArrEvery | ArrFind | ArrFindIndex
+            );
+            if ty.is_array() && !scalar {
                 let t = VExpr::Name(self.temp(&ty));
                 self.array_intrinsic(e, intr, r, args, &t, &ty);
                 return Some(t);
