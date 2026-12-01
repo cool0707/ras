@@ -1425,14 +1425,13 @@ module.exports = function install(rt) {
         const textHeight = Math.max(height - barHeight - 3, 0);
         const valueWidth = showValue ? Math.min(36, width) : 0;
         const filled = Math.round((width * fraction) / 0.75) * 0.75;
-        const accent = !c.barColor;
         const visible = c.visible !== false;
         const base = { parentId: c.parentId, zIndex: c.zIndex, type: "Label", caption: "", controlTipText: c.controlTipText, enabled: c.enabled, borderStyle: 0 };
         const part = (suffix, l, t, w, h, more) =>
             Object.fromEntries(Object.entries({ ...base, id: `${c.id || c.name}${suffix}`, name: `${c.name}${suffix}`, left: l, top: t, width: Math.max(w, 0.75), height: Math.max(h, 0.75), visible, ...more }).filter(([, v]) => v !== undefined && v !== null));
         const text = { font: c.font, backStyle: 0, wordWrap: false };
         return [
-            part("_Track", left, barTop, width, barHeight, { backColor: c.trackColor || { kind: "rgb", value: "#E5E5E5" }, tag: `RAS.ProgressBar|min=${min}|max=${max}|value=${value}|showValue=${showValue ? 1 : 0}|accent=${accent ? 1 : 0}` }),
+            part("_Track", left, barTop, width, barHeight, { backColor: c.trackColor || { kind: "rgb", value: "#D7D7D7" }, tag: `RAS.ProgressBar|min=${min}|max=${max}|value=${value}|showValue=${showValue ? 1 : 0}` }),
             part("_Bar", left, barTop, filled, barHeight, { backColor: c.barColor || { kind: "system", value: "highlight" }, visible: visible && filled > 0 }),
             part("_Caption", left, top, width - valueWidth, textHeight, { ...text, caption: c.caption ?? "", tag: c.tag, foreColor: c.foreColor, visible: visible && width - valueWidth > 0 && textHeight > 0 }),
             part("_Value", left + width - valueWidth, top, valueWidth, textHeight, { ...text, caption: `${Math.floor(fraction * 100 + 0.5)}%`, foreColor: c.valueColor || { kind: "system", value: "grayText" }, textAlign: 3, visible: visible && showValue && valueWidth > 0 && textHeight > 0 }),
