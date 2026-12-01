@@ -4435,7 +4435,8 @@
             });
         }
     }
-    // An end of a line dragged (the other stays where it is): a dashed line where it will go.
+    // An end of a line dragged (the other stays where it is): the line drawn where it will go,
+    // as Excel draws it (no dashed outline).
     function dragLineEnd(e, d, dx, dy) {
         const f = d.from;
         // The ends on the sheet (the box turned about its center, as it is drawn).
@@ -4466,19 +4467,55 @@
         // (From start to end: flipped where the end is left of or above the start.)
         const [sx, sy, ex, ey] = d.how === "end" ? [x0, y0, x1, y1] : [x1, y1, x0, y0];
         d.now = { x: Math.min(sx, ex), y: Math.min(sy, ey), w: Math.abs(ex - sx), h: Math.abs(ey - sy), flipH: ex < sx, flipV: ey < sy };
-        if (!d.ghost) d.ghost = makeGhost(true);
-        ghostAt(d.ghost, sx, sy, ex, ey, true);
+        drawLineAt(d, d.now);
+    }
+    // The line itself drawn in a box (a copy of it: the object hidden meanwhile, not turned): its
+    // straight paths from end to end, the others stretched to the box; flipped as it goes.
+    function drawLineAt(d, n) {
+        if (!d.ghost) {
+            d.ghost = copyOfObject(d.box);
+            d.ghost.classList.add("lineend");
+            d.ghost.style.transform = "none";
+            d.box.classList.add("sizing");
+            d.paths = [...d.ghost.querySelectorAll("svg > g path")].map((p) => [p, p.getAttribute("d")]);
+            // Its arrowheads its own (those of the object hidden are not seen).
+            d.ghost.querySelectorAll("marker[id]").forEach((m) => {
+                const id = m.id;
+                m.id = `${id}-drag`;
+                d.ghost.querySelectorAll(`[marker-start="url(#${id})"], [marker-end="url(#${id})"]`).forEach((p) => {
+                    for (const a of ["marker-start", "marker-end"]) if (p.getAttribute(a) === `url(#${id})`) p.setAttribute(a, `url(#${m.id})`);
+                });
+            });
+        }
+        Object.assign(d.ghost.style, { left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px` });
+        const svg = d.ghost.querySelector("svg");
+        const g = svg && svg.querySelector(":scope > g");
+        if (!g) return;
+        // (In points, as the page draws shapes; a line across or down is not of no size.)
+        const [W, H] = [Math.max(n.w, 0.01) * 0.75, Math.max(n.h, 0.01) * 0.75];
+        const [fw, fh] = [Math.max(d.from.w, 0.01) * 0.75, Math.max(d.from.h, 0.01) * 0.75];
+        svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+        const flip = `translate(${n.flipH ? W : 0},${n.flipV ? H : 0}) scale(${n.flipH ? -1 : 1},${n.flipV ? -1 : 1})`;
+        const straight = /^\s*M\s*[-\d.e]+[ ,]+[-\d.e]+\s*L\s*[-\d.e]+[ ,]+[-\d.e]+\s*$/i;
+        if (d.paths.every(([, p]) => straight.test(p || ""))) {
+            g.setAttribute("transform", flip);
+            for (const [p] of d.paths) p.setAttribute("d", `M0,0 L${W},${H}`);
+        } else g.setAttribute("transform", `${flip} scale(${W / fw},${H / fh})`);
     }
     // A line whose end was dragged: its box and its flips (no longer turned: its ends say where
     // it goes).
     function endLineDrag(d) {
-        if (d.ghost) d.ghost.remove();
         const n = d.now;
-        if (!view || busy || !movable(d.obj)) return;
+        if (!view || busy || !movable(d.obj)) {
+            unmove(d);
+            return;
+        }
         const op = { op: "object", sheet: view.sheet.name, ...target(d.obj), ...anchorOf(Math.max(0, n.x), Math.max(0, n.y)), width: Math.max(0, Math.round(n.w)), height: Math.max(0, Math.round(n.h)), flipH: n.flipH, flipV: n.flipV };
         pickAfter(keyOf(d.obj));
         // (Turned: first not turned, then placed, so that the box placed is not turned again.)
-        postEdit(d.obj.rot ? [{ op: "object", sheet: view.sheet.name, ...target(d.obj), rotation: 0 }, op] : [op]);
+        // (Sent: the line stays drawn so until the sheet is drawn again.)
+        if (postEdit(d.obj.rot ? [{ op: "object", sheet: view.sheet.name, ...target(d.obj), rotation: 0 }, op] : [op])) undrag = () => unmove(d);
+        else unmove(d);
     }
     function dragNotMade() {
         if (undrag) undrag();
