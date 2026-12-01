@@ -17,6 +17,7 @@ pub mod astutil;
 pub mod check;
 pub mod collect;
 pub mod config;
+pub mod convert;
 pub mod diag;
 pub mod emit;
 pub mod formula;
@@ -242,6 +243,7 @@ pub fn analyze(sources: Vec<SourceInput>, mut config: Config) -> Program {
     }
     let mut prog = collect::collect(inputs, config);
     check::check(&mut prog);
+    convert::check(&mut prog);
     testing::check(&mut prog);
     prog
 }

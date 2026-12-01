@@ -8297,7 +8297,7 @@ fn assigns_in_stmt(s: &Stmt, name: &str) -> bool {
 }
 
 /// How a `cellValue` expression is shown in W0313 (`ws.range(…).value`, `data[…][…]`).
-fn cell_value_label(e: &Expr) -> String {
+pub(crate) fn cell_value_label(e: &Expr) -> String {
     match &e.kind {
         ExprKind::Paren(inner) | ExprKind::NonNull(inner) => cell_value_label(inner),
         ExprKind::Name(id) => id.text.clone(),

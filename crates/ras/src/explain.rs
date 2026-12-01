@@ -290,6 +290,12 @@ pub const ENTRIES: &[Entry] = &[
         "const v = ws.range(\"A1\").value;     // v: cellValue\nif (isError(v)) return;\nif (v == \"済\") { ... }              // ここでは v: any\n\nconst rows = Excel.errorToNull(ws.range(\"A1:C9\").toArray());   // any[][]",
     ),
     x(
+        "W0315",
+        "数値・日付でないことがあるセルの値の変換",
+        "セルには人が入力した文字列（数量の列の「十二」、日付の列の「未定」など）やエラー値も入ります。VBA の `cInt` / `cLng` / `cDbl` / `cCur` / `cDec` などは数値にできない文字列で、`cDate` は日付にできない文字列で、そのときだけ実行時エラー（13: 型が一致しません）になり、マクロが途中で止まります。セルの値（`cellValue`）か、それで初期化したローカル変数（`isError()` で確かめた後も）を変換するときに警告します。同じ関数で `isNumeric(…)`（`cDate` は `isDate(…)`）か `typeof` で同じ式を確かめていれば警告しません。数値でない文字列を 0 にしてよいなら `val(cStr(v))` を使えます。",
+        "const qty = ws.cells(r, 3).value;\nif (!isNumeric(qty)) {\n    ws.cells(r, 9).value = \"数量が数値ではありません\";\n    continue;\n}\ntotal += cLng(qty);",
+    ),
+    x(
         "W0314",
         "`dbNull`（VBA の `Null`）との比較",
         "VBA の `=` / `<>` は、片方が `Null` だと結果も `Null` になります。`if` / `while` / `for` / `?:` の条件では `==` も `!=` も偽になり、変数に入れたり `&&` / `||` で使ったり返したりすると、実行時エラー 94（Null の使い方が不正です）になります。片方が `dbNull` そのもの、または関数の中で `dbNull` を入れている変数のときに警告します。値が `Null` かどうかは `isNull(v)` で確かめてください（同じ関数で `isNull()` で確かめている変数には警告しません）。",

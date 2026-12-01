@@ -260,6 +260,12 @@ pub const EN: &[(&str, &str, &str, Option<&str>)] = &[
         Some("const v = ws.range(\"A1\").value;     // v: cellValue\nif (isError(v)) return;\nif (v == \"Done\") { ... }            // here v: any\n\nconst rows = Excel.errorToNull(ws.range(\"A1:C9\").toArray());   // any[][]"),
     ),
     (
+        "W0315",
+        "Converting a cell value that may not be a number or a date",
+        "A cell also holds text people typed (\"twelve\" in a column of quantities, \"TBD\" in a column of dates) and error values. VBA's `cInt` / `cLng` / `cDbl` / `cCur` / `cDec` and the like raise a run-time error (13: Type mismatch) on text that is not a number, and `cDate` on text that is not a date, but only when it happens, and the macro stops in the middle. The warning is given for a conversion of a cell's value (`cellValue`) or of a local variable initialized with one (also after checking it with `isError()`). There is no warning when the same function checks the same expression with `isNumeric(…)` (`isDate(…)` for `cDate`) or `typeof`. When text that is not a number may become 0, use `val(cStr(v))`.",
+        Some("const qty = ws.cells(r, 3).value;\nif (!isNumeric(qty)) {\n    ws.cells(r, 9).value = \"The quantity is not a number\";\n    continue;\n}\ntotal += cLng(qty);"),
+    ),
+    (
         "W0314",
         "Comparing with `dbNull` (VBA's `Null`)",
         "VBA's `=` / `<>` gives `Null` when one side is `Null`. As the condition of an `if` / `while` / `for` / `?:`, `==` and `!=` are then both false; stored in a variable, used with `&&` / `||` or returned, it raises run-time error 94 (invalid use of Null). The warning is given when one side is `dbNull` itself, or a variable the function assigns `dbNull` to. Check whether a value is `Null` with `isNull(v)` (a variable the same function checks with `isNull()` is not warned about).",
