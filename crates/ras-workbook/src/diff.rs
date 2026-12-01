@@ -193,6 +193,7 @@ fn signatures(cells: &Cells, columns: bool) -> Vec<u64> {
 }
 
 /// One block of lines inserted or deleted between `a` and `b`: (inserted, at, count).
+#[allow(dead_code)]
 fn one_block(a: &[u64], b: &[u64]) -> Option<(bool, u32, u32)> {
     if a.len() == b.len() {
         return None;
@@ -219,6 +220,109 @@ fn one_block(a: &[u64], b: &[u64]) -> Option<(bool, u32, u32)> {
     Some((inserted, prefix as u32, count as u32))
 }
 
+/// The blocks of lines inserted and deleted between `a` and `b`, in the order Excel would make
+/// them from the top (`at` in the lines as they are after the blocks above it), and where each
+/// line of `a` goes in `b` (`None`: deleted). Lines that differ in place are changed, not moved.
+/// `None` when there is no block, or the sheets are too big to align.
+#[allow(clippy::type_complexity)]
+fn blocks(a: &[u64], b: &[u64]) -> Option<(Vec<(bool, u32, u32)>, Vec<Option<u32>>)> {
+    let prefix = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let suffix = a[prefix..]
+        .iter()
+        .rev()
+        .zip(b[prefix..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    let (ma, mb) = (&a[prefix..a.len() - suffix], &b[prefix..b.len() - suffix]);
+    if ma.len() * mb.len() > 4_000_000 {
+        return None;
+    }
+    // The longest common subsequence of the lines between, as matched pairs.
+    let (n, m) = (ma.len(), mb.len());
+    let mut t = vec![0u32; (n + 1) * (m + 1)];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            t[i * (m + 1) + j] = if ma[i] == mb[j] && ma[i] != 0 {
+                t[(i + 1) * (m + 1) + j + 1] + 1
+            } else {
+                t[(i + 1) * (m + 1) + j].max(t[i * (m + 1) + j + 1])
+            };
+        }
+    }
+    let mut pairs = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        if ma[i] == mb[j] && ma[i] != 0 && t[i * (m + 1) + j] == t[(i + 1) * (m + 1) + j + 1] + 1 {
+            pairs.push((i, j));
+            i += 1;
+            j += 1;
+        } else if t[(i + 1) * (m + 1) + j] >= t[i * (m + 1) + j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    pairs.push((n, m));
+    let mut map: Vec<Option<u32>> = (0..a.len()).map(|_| None).collect();
+    for (k, slot) in map.iter_mut().enumerate().take(prefix) {
+        *slot = Some(k as u32);
+    }
+    let mut out = Vec::new();
+    let (mut pi, mut pj) = (0usize, 0usize);
+    for (qi, qj) in pairs {
+        // The hunk between the matches: lines changed in place, then the rest inserted or deleted.
+        let (dels, ins) = (qi - pi, qj - pj);
+        let same = dels.min(ins);
+        for k in 0..same {
+            map[prefix + pi + k] = Some((prefix + pj + k) as u32);
+        }
+        // Lines added or removed after the last line that holds anything are new or cleared
+        // cells, not lines inserted or deleted: something has to follow the block.
+        let follows = qi < n || suffix > 0;
+        if ins > dels && follows {
+            out.push((true, (prefix + pj + same) as u32, (ins - dels) as u32));
+        } else if dels > ins && follows {
+            out.push((false, (prefix + pj + same) as u32, (dels - ins) as u32));
+        } else if dels > ins {
+            // Cleared cells at the end: they stay where they were.
+            for k in same..dels {
+                map[prefix + pi + k] = Some((prefix + pj + k) as u32);
+            }
+        }
+        if qi < n {
+            map[prefix + qi] = Some((prefix + qj) as u32);
+        }
+        pi = qi + 1;
+        pj = qj + 1;
+    }
+    for k in 0..suffix {
+        map[a.len() - suffix + k] = Some((b.len() - suffix + k) as u32);
+    }
+    if out.is_empty() {
+        return None;
+    }
+    // The lines that hold the same on both sides have to be most of the shorter side.
+    let kept = map.iter().filter(|x| x.is_some()).count();
+    if kept * 2 < a.len().min(b.len()) {
+        return None;
+    }
+    Some((out, map))
+}
+
+/// `cells` with their lines moved as `map` says (a line it maps to `None` is dropped).
+fn remap(cells: &Cells, columns: bool, map: &[Option<u32>]) -> Cells {
+    let mut out = Cells::new();
+    for ((row, col), c) in cells {
+        let line = if columns { *col } else { *row };
+        let Some(Some(to)) = map.get(line as usize) else {
+            continue;
+        };
+        out.insert(if columns { (*row, *to) } else { (*to, *col) }, c.clone());
+    }
+    out
+}
+
+#[allow(dead_code)]
 fn shift(cells: &Cells, columns: bool, at: u32, by: i64) -> Cells {
     let mut out = Cells::new();
     for ((row, col), c) in cells {
@@ -261,43 +365,32 @@ fn sheet_diff(name: &str, a: &Cells, b: &Cells, out: &mut Diff) {
         if direct == 0 {
             break;
         }
-        let Some((inserted, at, count)) =
-            one_block(&signatures(&a, columns), &signatures(b, columns))
-        else {
+        let Some((found, map)) = blocks(&signatures(&a, columns), &signatures(b, columns)) else {
             continue;
         };
         // The cells of the first workbook, moved to where they are in the second one.
-        let candidate = shift(
-            &a,
-            columns,
-            at,
-            if inserted {
-                count as i64
-            } else {
-                -(count as i64)
-            },
-        );
-        let removed: usize = if inserted {
-            0
-        } else {
-            a.len() - candidate.len()
-        };
-        let added_in_block = if inserted {
-            b.keys()
-                .filter(|(r, c)| (at..at + count).contains(if columns { c } else { r }))
-                .count()
-        } else {
-            0
-        };
-        let aligned = count_changes(&candidate, b, true).saturating_sub(added_in_block);
+        let candidate = remap(&a, columns, &map);
+        let removed = a.len() - candidate.len();
+        let added_in_blocks = b
+            .keys()
+            .filter(|(r, c)| {
+                let line = if columns { *c } else { *r };
+                found
+                    .iter()
+                    .any(|(ins, at, count)| *ins && (*at..at + count).contains(&line))
+            })
+            .count();
+        let aligned = count_changes(&candidate, b, true).saturating_sub(added_in_blocks);
         if aligned * 2 < direct.saturating_sub(removed).max(1) {
-            out.structure.push(Structure::Lines {
-                sheet: name.to_string(),
-                columns,
-                inserted,
-                at,
-                count,
-            });
+            for (inserted, at, count) in found {
+                out.structure.push(Structure::Lines {
+                    sheet: name.to_string(),
+                    columns,
+                    inserted,
+                    at,
+                    count,
+                });
+            }
             // The cells of inserted lines are told as new cells.
             a = candidate;
             moved = true;
@@ -617,4 +710,62 @@ pub fn to_json(d: &Diff) -> Json {
         "cells": cells,
         "names": names,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::book::Val;
+    use crate::{CellRef, RangeRef};
+
+    fn book(lines: &[&str]) -> Book {
+        let mut b = Book::new_book();
+        let rows: Vec<Vec<Val>> = lines
+            .iter()
+            .map(|l| vec![Val::Text(l.to_string()), Val::Num(l.len() as f64)])
+            .collect();
+        b.set_values(
+            0,
+            RangeRef::new(CellRef::new(0, 0), CellRef::new(rows.len() as u32 - 1, 1)),
+            &rows,
+        )
+        .unwrap();
+        b
+    }
+
+    #[test]
+    fn several_blocks_of_rows_inserted_and_deleted() {
+        let mut a = book(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]);
+        let mut b = book(&["a", "b", "x1", "x2", "c", "d", "e", "f", "y", "g", "i", "j"]);
+        let d = diff(&mut a, &mut b).unwrap();
+        let lines = structure_lines(&d);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        // Only the cells of the inserted rows are new; nothing else changed.
+        assert_eq!(
+            d.cells.len(),
+            6,
+            "{:?}",
+            d.cells.iter().map(|c| c.at).collect::<Vec<_>>()
+        );
+        assert!(d.cells.iter().all(|c| c.before.is_none()));
+        // Rows 3:4 inserted, row 9 inserted, then row 11 (h) deleted.
+        let s = lines.join("\n");
+        if ras_i18n::is_ja() {
+            assert!(
+                s.contains("行 3〜4 を挿入")
+                    && s.contains("行 9 を挿入")
+                    && s.contains("行 11 を削除"),
+                "{s}"
+            );
+        }
+    }
+
+    #[test]
+    fn rows_added_at_the_end_are_new_cells() {
+        let mut a = book(&["a", "b", "c"]);
+        let mut b = book(&["a", "b", "c", "d"]);
+        let d = diff(&mut a, &mut b).unwrap();
+        assert!(d.structure.is_empty());
+        assert_eq!(d.cells.len(), 2);
+    }
 }

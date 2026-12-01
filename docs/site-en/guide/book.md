@@ -51,7 +51,7 @@ ras book diff Book.xlsm build/debug/workbooks/Book.xlsm   # differences in cells
 ras book diff before.xlsx after.xlsx --styles             # also the differences in formats (font, fill, borders)
 ```
 
-It also prints the addition, deletion and renaming of sheets, and the insertion and deletion of rows and columns (as a block; inferred). The exit code is 0 if there is no difference and 1 if there is (spec §14.14).
+It also prints the addition, deletion and renaming of sheets, and the insertion and deletion of rows and columns (at several places too; inferred). The exit code is 0 if there is no difference and 1 if there is (spec §14.14).
 
 With `--styles`, cells whose format changed are printed too (cells that have only a format and no value are compared as well).
 
