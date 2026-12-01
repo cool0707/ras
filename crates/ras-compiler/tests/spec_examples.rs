@@ -2487,3 +2487,36 @@ fn partial_matches_of_sheet_names_and_headings_are_warned() {
         found[0].1
     );
 }
+
+/// W0315 for an implicit conversion: a cell's value given to a variable, an argument or an
+/// assignment of a number's or a date's type (`const n: int = v`).
+#[test]
+fn implicit_conversions_of_cell_values_are_warned() {
+    let codes = |body: &str| -> Vec<&'static str> {
+        let src = format!(
+            "function twice(n: int): int {{ return n * 2; }}\nexport function f(ws: Excel.Worksheet) {{\n{body}\n}}\n"
+        );
+        let (prog, _) = compile(&[("Main", &src)]);
+        prog.diagnostics
+            .iter()
+            .filter(|d| matches!(d.code, "W0313" | "W0315"))
+            .map(|d| d.code)
+            .collect()
+    };
+    for body in [
+        "const v = ws.range(\"A1\").value;\nif (isError(v)) return;\nconst n: int = v;",
+        "const v = ws.range(\"A1\").value;\nif (isError(v)) return;\nconst d: date = v;",
+        "const v = ws.range(\"A1\").value;\nif (isError(v)) return;\nlet n = 0;\nn = v;",
+        "const v = ws.range(\"A1\").value;\nif (isError(v)) return;\ntwice(v);",
+        "const n: int = ws.range(\"A1\").value;",
+    ] {
+        assert_eq!(codes(body), vec!["W0315"], "{body}");
+    }
+    for body in [
+        "const v = ws.range(\"A1\").value;\nif (!isNumeric(v)) return;\nconst n: int = v;",
+        "const v = ws.range(\"A1\").value;\nif (isError(v)) return;\nconst s: string = v;",
+        "const v = ws.range(\"A1\").value;\nif (isError(v)) return;\nconst w = v;",
+    ] {
+        assert_eq!(codes(body), Vec::<&str>::new(), "{body}");
+    }
+}

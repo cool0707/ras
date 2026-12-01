@@ -396,7 +396,7 @@ for (const sh of thisWorkbook.sheets) {
 * **警告しない使い方:** `== null` / `!= null`（`IsEmpty` / `IsNull` になる）、`??`（エラー値は `null` ではないので結果も `cellValue`）、`typeof`、テンプレートリテラル（`CStr` と同じく `Error 2042` になる）、メンバーの参照、`cellValue` の変数・引数・フィールドへの代入、`as any`（そのまま使うことを明示する）。同梱の型定義でエラー値を受け取る引数は `cellValue` にしている（`isError`・`isNumeric`・`isDate`・`isEmpty`・`isNull`・`isObject`・`isArray`・`typeName`・`varType`、`debug.print`、`Application` の `match` / `vLookup` の検索値、`WorksheetFunction` の `isError` / `isNA` / `isErr` / `ifError` / `ifNa` などの判定関数）。`console.log` も受け取る。
 * **絞り込み（§2.6.4 と同じ範囲）:** ローカル変数・引数の `cellValue` は、`isError(v)`（VBA の `IsError`・`WorksheetFunction.IsError`）が偽の側、`isNumeric(v)` / `isDate(v)` / `isEmpty(v)` / `isNull(v)` / `isObject(v)` / `isArray(v)` が真の側、`typeof v == "Error"` が偽の側で `any` になる。`typeof v == "String"` などほかの型名なら、真の側でその型になる。`if (isError(v)) continue;` のように抜けた後も同じ。その範囲で変数に代入すると絞り込みは成り立たない。
 * **変換:** `Excel.errorToNull(v)` はエラー値を `null` にして、型の `cellValue` を `any` にする（`cellValue[][]` は `any[][]`。§13.3）。既定値は `??` で付ける（`Excel.errorToNull(v) ?? 0`）。
-* **警告（`W0315`）:** セルには人が入力した文字列（数量の列の「十二」、日付の列の「未定」など）も入る。VBA の `CInt` / `CLng` / `CLngLng` / `CLngPtr` / `CByte` / `CSng` / `CDbl` / `CCur` / `CDec` は数値にできない文字列で、`CDate` は日付にできない文字列で実行時エラー 13 になるため、セルの値を確かめずに変換する箇所を警告する。対象は、引数が `cellValue` の値か、`cellValue` の値（またはそれを渡した関数の `any` / `string` の戻り値。`Excel.errorToNull(…)`・`trim(…)` など）で初期化したローカル変数のとき（`isError()` で `any` に絞り込んだ後も対象）。同じ関数の中で、同じ式を `isNumeric(…)`（`cDate` は `isDate(…)`）か `typeof` で確かめていれば警告しない。同じ引数の `W0313` は出さない（`W0315` が兼ねる）。テストファイルでは警告しない。
+* **警告（`W0315`）:** セルには人が入力した文字列（数量の列の「十二」、日付の列の「未定」など）も入る。VBA の `CInt` / `CLng` / `CLngLng` / `CLngPtr` / `CByte` / `CSng` / `CDbl` / `CCur` / `CDec` は数値にできない文字列で、`CDate` は日付にできない文字列で実行時エラー 13 になるため、セルの値を確かめずに変換する箇所を警告する。対象は、引数が `cellValue` の値か、`cellValue` の値（またはそれを渡した関数の `any` / `string` の戻り値。`Excel.errorToNull(…)`・`trim(…)` など）で初期化したローカル変数のとき（`isError()` で `any` に絞り込んだ後も対象）。同じ関数の中で、同じ式を `isNumeric(…)`（`cDate` は `isDate(…)`）か `typeof` で確かめていれば警告しない。明示の変換のほか、同じ値を数値の型（`byte`・`short`・`int`・`long`・`float`・`double`・`currency`・`decimal`）・`date` の変数（型注釈のある宣言、代入）・自分の関数の引数に入れる暗黙の変換（`const n: int = v`。VBA は `CInt` と同じく変換し、同じく実行時エラー 13 になる）も警告する。同じ引数の `W0313` は出さない（`W0315` が兼ねる）。テストファイルでは警告しない。
 
 ```typescript
 const v = ws.range("A1").value;          // v: cellValue
@@ -404,6 +404,7 @@ if (v == "済") { ... }                    // 警告 W0313（#N/A なら実行�
 if (isError(v)) return;
 if (v == "済") { ... }                    // v: any。警告なし
 const n = cLng(v);                       // 警告 W0315（「十二」なら実行時エラー）
+const m: int = v;                        // 警告 W0315（暗黙の変換も同じ）
 if (isNumeric(v)) total += cLng(v);      // 警告なし
 
 const rows = Excel.errorToNull(ws.range("A1:C9").toArray());   // any[][]
