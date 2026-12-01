@@ -137,12 +137,17 @@ impl TestResult {
                 continue;
             };
             let before = dir.join(".before").join(name);
-            if !before.is_file() {
+            if before.is_file() {
+                self.diffs.push((w, crate::book::compare(&before, &after)));
+                let _ = std::fs::remove_file(&before);
+                let _ = std::fs::remove_dir(dir.join(".before"));
                 continue;
             }
-            self.diffs.push((w, crate::book::compare(&before, &after)));
-            let _ = std::fs::remove_file(&before);
-            let _ = std::fs::remove_dir(dir.join(".before"));
+            // `--excel`: the copy the test started from, kept for the editor in `.start/`.
+            let start = dir.join(".start").join(name);
+            if start.is_file() {
+                self.diffs.push((w, crate::book::compare(&start, &after)));
+            }
         }
     }
 
