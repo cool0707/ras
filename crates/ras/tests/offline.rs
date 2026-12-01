@@ -1466,6 +1466,59 @@ fn check_warns_about_what_the_stand_in_lacks() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The formats whose settings the stand-in does not save, the shapes, and what it cannot do by
+/// the values of the arguments.
+#[test]
+fn check_warns_about_formats_shapes_functions_and_arguments() {
+    let source = r#"export function f() {
+    const ws = Sheet1;
+    ws.range("A1").font.bold = true;
+    ws.range("A1").interior.themeColor = 5;
+    ws.pageSetup.printArea = "A1:B2";
+    ws.pageSetup.orientation = xlLandscape;
+    ws.shapes.item(1).top;
+    ws.shapes.item(1).topLeftCell.row;
+    application.worksheetFunction.vLookup(1, ws.range("A1:B2"), 2, false);
+    ws.copy();
+    ws.copy(after: ws);
+    ws.range("A1").autoFilter(1, rgb(255, 0, 0), xlFilterCellColor);
+    ws.range("A1").autoFilter(1, ">1", xlAnd);
+    ws.sort.sortFields.add(ws.range("A1"), xlSortOnCellColor);
+    ws.sort.sortFields.add(ws.range("A1"), xlSortOnValues);
+}
+"#;
+    let dir = project("standin-more", &mut sales(), &[("src/main.ras", source)]);
+    let (code, out, _) = ras(
+        &dir,
+        &["check", "--target", "stand-in", "--message-format", "json"],
+    );
+    assert_eq!(code, 0, "warnings only: {out}");
+    let found: Vec<(String, i64)> = out
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|d| d["code"].as_str().is_some_and(|c| c.starts_with("W051")))
+        .map(|d| {
+            (
+                d["code"].as_str().unwrap().to_string(),
+                d["range"]["start"]["line"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            ("W0513".to_string(), 4),
+            ("W0513".to_string(), 6),
+            ("W0510".to_string(), 7),
+            ("W0511".to_string(), 10),
+            ("W0514".to_string(), 12),
+            ("W0514".to_string(), 14),
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `window.DATA` of a page of `ras book view`.
 fn view_data(page: &str) -> serde_json::Value {
     let start = page.find("window.DATA = ").expect("the data of the page") + "window.DATA = ".len();

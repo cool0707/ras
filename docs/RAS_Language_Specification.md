@@ -3931,11 +3931,13 @@ ras book samples test/fixtures/samples.json --check    # ファイルがレシ�
 
   | コード | 内容 | 実行時のエラー |
   |---|---|---|
-  | `W0510` | Excel 互換レイヤーの `Application` / `Workbooks` / `Workbook` / `Sheets` / `Worksheet` / `Range` / `Names` / `Name` / `Sort` にないメンバー、ランタイムにない VBA の標準関数 | 438（VBA の標準関数は 445） |
-  | `W0511` | Excel そのものが必要な操作（`application.run` と `types/*.d.ras` の手書き VBA、`getOpenFilename` / `getSaveAsFilename` / `fileDialog`、`onTime`） | 445 |
+  | `W0510` | Excel 互換レイヤーの `Application` / `Workbooks` / `Workbook` / `Sheets` / `Worksheet` / `Range` / `Names` / `Name` / `Sort` / `Hyperlinks` / `Hyperlink` / `OLEObjects` / `OLEObject` / `Shapes` / `Shape` / `ControlFormat` / `FileDialog` にないメンバー、互換レイヤーが計算できないワークシート関数（`WorksheetFunction`）、ランタイムにない VBA の標準関数 | 438（VBA の標準関数は 445） |
+  | `W0511` | Excel そのものが必要な操作（`application.run` と `types/*.d.ras` の手書き VBA、`getOpenFilename` / `getSaveAsFilename` / `fileDialog`、`onTime`、移動先・コピー先のない `Worksheet.copy()` / `move()`） | 445 |
   | `W0512` | 作れない COM オブジェクト（`createObject("...")` に文字列リテラルで書いた ProgID、`new` するホストのクラス。`Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp`・`ADODB.Stream` 以外） | 429 |
+  | `W0513` | 互換レイヤーがブックに保存しない書式の設定（`Font` / `Interior` / `Borders` / `Border` / `PageSetup` のうち、保存するもの以外。設定はできるが、実行中に設定した値を返すだけで、ブックの元の値は読めない） | なし |
+  | `W0514` | 互換レイヤーで使えない引数の値（`autoFilter` の `operator` の色・アイコン（`xlFilterCellColor` / `xlFilterFontColor` / `xlFilterIcon`）、`sortFields.add` / `add2` の `sortOn` の値以外）。数値・列挙型のメンバーで書いた引数だけを検査する | 1004 |
 
-  互換レイヤーにあるメンバーの一覧（`crates/ras-compiler/stdlib/standin.json`）は、互換レイヤーの実装から `tools/standin/members.js` で作り、自動テストで実装と一致することを確かめる。検査するのは、型の分かっているメンバーの参照だけである（`any` / `object` のメンバー、ユニオン型の値のメンバー、`Font` / `Interior` / `Borders` など上の表にないオブジェクトのメンバーは検査しない）。引数の値によって使えない場合（別のブックへのシートのコピーなど）も検査しない。
+  互換レイヤーにあるメンバーの一覧（`crates/ras-compiler/stdlib/standin.json`）は、互換レイヤーの実装から `tools/standin/members.js` で作り、自動テストで実装と一致することを確かめる。`Font` / `Interior` / `Border` / `PageSetup` について、ブックに保存する設定の一覧も同じく作る。検査するのは、型の分かっているメンバーの参照だけである（`any` / `object` のメンバー、ユニオン型の値のメンバー、上の表にないオブジェクトのメンバーは検査しない）。引数の値は、上の `W0511` / `W0514` のものだけを検査する（別のブックへのシートのコピーなど、実行するまで分からないものは検査しない）。
 
 ### 14.16 シートの追加・複製・削除・名前の変更（`ras sheet`）
 

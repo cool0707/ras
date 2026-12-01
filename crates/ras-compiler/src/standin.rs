@@ -22,6 +22,9 @@ const MEMBERS_JSON: &str = include_str!("../stdlib/standin.json");
 struct Members {
     members: HashSet<String>,
     excel: HashSet<String>,
+    /// A format (`Font`, `Interior`, `PageSetup`…): it takes every setting, and saves in the
+    /// workbook only these (the others it remembers while the program runs).
+    saved: Option<HashSet<String>>,
 }
 
 /// The objects of the stand-in by the name of their Excel class, names in lower case.
@@ -47,6 +50,7 @@ fn table() -> &'static HashMap<String, Members> {
                             Members {
                                 members: set(&m["members"]),
                                 excel: set(&m["excel"]),
+                                saved: m.get("saved").map(set),
                             },
                         )
                     })
@@ -58,7 +62,13 @@ fn table() -> &'static HashMap<String, Members> {
 
 /// The object of the stand-in for a host class (`Excel.Worksheets` are its `Sheets`).
 fn stand_in_class(def: &ClassDef) -> Option<&'static str> {
-    if def.kind != ClassKind::Host || def.namespace.as_deref() != Some("Excel") {
+    if def.kind != ClassKind::Host {
+        return None;
+    }
+    if def.namespace.as_deref() == Some("Office") && def.name == "FileDialog" {
+        return Some("FileDialog");
+    }
+    if def.namespace.as_deref() != Some("Excel") {
         return None;
     }
     Some(match def.name.as_str() {
@@ -73,6 +83,17 @@ fn stand_in_class(def: &ClassDef) -> Option<&'static str> {
         "Sort" => "Sort",
         "Hyperlinks" => "Hyperlinks",
         "Hyperlink" => "Hyperlink",
+        "OLEObjects" => "OLEObjects",
+        "OLEObject" => "OLEObject",
+        "Shapes" => "Shapes",
+        "Shape" => "Shape",
+        "ControlFormat" => "ControlFormat",
+        "Font" => "Font",
+        "Interior" => "Interior",
+        "Borders" => "Borders",
+        "Border" => "Border",
+        "PageSetup" => "PageSetup",
+        "WorksheetFunction" => "WorksheetFunction",
         _ => return None,
     })
 }
@@ -110,8 +131,24 @@ impl Walker<'_> {
 
     /// A member `host` (the type library's spelling) of the stand-in's object `class`, written `shown`.
     fn member(&mut self, span: Span, class: &str, host: &str, shown: &str) {
-        let Some(m) = table().get(class) else { return };
         let lower = host.to_lowercase();
+        let calculated = |name: &str| crate::formula::lookup(&name.replace('_', ".")).is_some();
+        if class == "WorksheetFunction"
+            || (class == "Application" && self.functions.contains(&lower))
+        {
+            if !calculated(host) {
+                self.warn(span, "W0510", ras_i18n::trf!("`{shown}` は Excel 互換レイヤーでは計算できません（RAS 上の実行では実行時エラー 438 になります）", "`{shown}` is not calculated by the Excel stand-in (when running on RAS it raises run-time error 438)"));
+            }
+            return;
+        }
+        let Some(m) = table().get(class) else { return };
+        if let Some(saved) = &m.saved {
+            let item = class == "Borders" && matches!(lower.as_str(), "item" | "count");
+            if !item && !saved.contains(&lower) {
+                self.warn(span, "W0513", ras_i18n::trf!("`{shown}` は Excel 互換レイヤーではブックに保存されません（実行中に設定した値を返すだけで、ブックの元の値は読めません）", "`{shown}` is not saved in the workbook by the Excel stand-in (it only gives back what was set while the program runs, not what the workbook has)"));
+            }
+            return;
+        }
         if class == "Application" && lower == "run" {
             return self.warn(span, "W0511", ras_i18n::trf!("`{shown}`（手書き VBA の実行）には Excel が必要です（RAS 上の実行では実行時エラー 445 になります）。テストでは `mockRun`、`ras run` では `--replace-run` で置き換えられます", "`{shown}` (running hand-written VBA) needs Excel (when running on RAS it raises run-time error 445). Replace it with `mockRun` in tests and `--replace-run` in `ras run`"));
         }
@@ -125,9 +162,7 @@ impl Walker<'_> {
                 ),
             );
         }
-        if !m.members.contains(&lower)
-            && !(class == "Application" && self.functions.contains(&lower))
-        {
+        if !m.members.contains(&lower) {
             let msg = if class == "VBA" {
                 ras_i18n::trf!(
                     "`{shown}` は RAS 上の実行では使えません（実行時エラー 445 になります）",
@@ -137,6 +172,64 @@ impl Walker<'_> {
                 ras_i18n::trf!("`{shown}` は Excel 互換レイヤーの `{class}` にありません（RAS 上の実行では実行時エラー 438 になります）", "`{shown}` is not in the Excel stand-in's `{class}` (when running on RAS it raises run-time error 438)")
             };
             self.warn(span, "W0510", msg);
+        }
+    }
+
+    /// The integer an argument is, when it is written as one (a number or a member of an enum).
+    fn int(&self, e: &Expr) -> Option<i128> {
+        let e = e.peel();
+        if let Some(n) = crate::collect::const_int(e) {
+            return Some(n);
+        }
+        match self.prog.modules[self.module].info.res.get(&e.id) {
+            Some(Res::EnumMember(en, i)) => Some(self.prog.enums[*en].members[*i].value as i128),
+            _ => None,
+        }
+    }
+
+    /// What the stand-in cannot do by the values of the arguments of a call of the host's
+    /// method `f` (`ws.move()` makes a new workbook; filtering and sorting by colour).
+    fn arguments(&mut self, span: Span, f: FnId, args: &[Expr]) {
+        let prog = self.prog;
+        let d = &prog.fns[f];
+        let FnKind::Host { class: Some(c) } = d.kind else {
+            return;
+        };
+        let class = &prog.classes[c];
+        if class.namespace.as_deref() != Some("Excel") {
+            return;
+        }
+        // The argument for the parameter `index` (named `name`), if it is given.
+        let arg = |index: usize, name: &str| -> Option<&Expr> {
+            for a in args {
+                if let ExprKind::NamedArg { name: n, value, .. } = &a.kind {
+                    if n.text.eq_ignore_ascii_case(name) {
+                        return Some(value);
+                    }
+                }
+            }
+            args.get(index)
+                .filter(|a| !matches!(a.kind, ExprKind::NamedArg { .. }))
+        };
+        let method = d.vba_name();
+        match (class.name.as_str(), method) {
+            ("Worksheet", "Copy" | "Move") if args.is_empty() => {
+                let shown = &d.name;
+                self.warn(span, "W0511", ras_i18n::trf!("移動先・コピー先のない `{shown}()` は新しいブックを作るため、Excel が必要です（RAS 上の実行では実行時エラー 445 になります）。`before` か `after` に同じブックのシートを指定すると RAS 上でも実行できます", "`{shown}()` without a destination makes a new workbook and needs Excel (when running on RAS it raises run-time error 445). Give a sheet of the same workbook as `before` or `after` to run it on RAS too"));
+            }
+            ("Range", "AutoFilter") => {
+                let op = arg(2, "operator").and_then(|e| self.int(e));
+                if op.is_some_and(|op| (8..=10).contains(&op)) {
+                    self.warn(span, "W0514", ras_i18n::trf!("色・アイコンによるフィルターは Excel 互換レイヤーにありません（RAS 上の実行では実行時エラー 1004 になります）", "Filtering by colour or icon is not in the Excel stand-in (when running on RAS it raises run-time error 1004)"));
+                }
+            }
+            ("SortFields", "Add" | "Add2") => {
+                let on = arg(1, "sortOn").and_then(|e| self.int(e));
+                if on.is_some_and(|on| on != 0) {
+                    self.warn(span, "W0514", ras_i18n::trf!("値以外（色・アイコン）による並べ替えは Excel 互換レイヤーにありません（RAS 上の実行では実行時エラー 1004 になります）", "Sorting by anything but values (colours, icons) is not in the Excel stand-in (when running on RAS it raises run-time error 1004)"));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -206,6 +299,15 @@ impl<'a> Visit<'a> for Walker<'_> {
                 _ => {}
             },
             ExprKind::Call { callee, args, .. } => {
+                if let Some(CallTarget::Host(f) | CallTarget::Method(f)) =
+                    info.calls.get(&e.id).map(|c| &c.target)
+                {
+                    let at = match &callee.kind {
+                        ExprKind::Member { name, .. } => name.span,
+                        _ => callee.span,
+                    };
+                    self.arguments(at, *f, args);
+                }
                 // createObject("ADODB.Connection")
                 let is_create = matches!(info.calls.get(&e.id).map(|c| &c.target), Some(CallTarget::Host(f)) if prog.fns[*f].vba_name() == "CreateObject" && prog.modules[prog.fns[*f].module].key == "vba.d");
                 if let (true, Some(ExprKind::Str(id))) =

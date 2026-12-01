@@ -2224,13 +2224,17 @@ module.exports = function createExcel(rt, addon, options) {
         }
     }
     /** Works out a worksheet function. `raising`: `WorksheetFunction.X` raises on an error value, `Application.X` returns it. */
+    /** The worksheet function of a member: VBA spells `NORM.DIST` as `Norm_Dist`. */
+    function sheetName(name) {
+        return name.toUpperCase().replace(/_/g, ".");
+    }
     function worksheetFunction(name, args, raising) {
         let last = args.length;
         while (last > 0 && opt(args[last - 1]) === undefined) last--;
         const used = args.slice(0, last).map((a) => (a !== null && typeof a === "object" && a.$t === "nothing" ? undefined : a));
         const first = used.find((a) => a instanceof Range);
         const sheet = first ? first.$sheet : activeSheet();
-        const formula = `${name.toUpperCase()}(${used.map((a) => literal(a, sheet.$wb)).join(",")})`;
+        const formula = `${sheetName(name)}(${used.map((a) => literal(a, sheet.$wb)).join(",")})`;
         const v = fromBook(book(() => sheet.$wb.$book.evaluate(sheet.$index(), formula)));
         if (raising && v instanceof CVErr) throw new RasError(L(`WorksheetFunction クラスの ${name} プロパティを取得できません。`, `Unable to get the ${name} property of the WorksheetFunction class`), 1004, "Microsoft Excel");
         return v;
@@ -2238,11 +2242,11 @@ module.exports = function createExcel(rt, addon, options) {
     function functionMembers(target, raising) {
         return new Proxy(target, {
             has(t, prop) {
-                return prop in t || (typeof prop === "string" && Book.isFunction(prop));
+                return prop in t || (typeof prop === "string" && Book.isFunction(sheetName(prop)));
             },
             get(t, prop, receiver) {
                 if (typeof prop === "symbol" || prop in t) return Reflect.get(t, prop, receiver);
-                if (Book.isFunction(prop)) return (...args) => worksheetFunction(prop, args, raising);
+                if (Book.isFunction(sheetName(prop))) return (...args) => worksheetFunction(prop, args, raising);
                 return undefined;
             },
         });
@@ -3697,5 +3701,13 @@ module.exports = function createExcel(rt, addon, options) {
 
     // The objects of the stand-in by the name of their Excel class (what `tools/standin/members.js` lists).
     const classes = { Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, OLEObjects, OLEObject, Shapes, Shape: FormControl, ControlFormat };
-    return { application, global, runMacro, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshot, user, controlsRev: () => controlsRev, classes, Range, Worksheet, Workbook };
+    // For tools/standin/members.js: the other kinds of `Shape` (`Shapes.Item` gives all three),
+    // `FileDialog`, and the formats whose settings are saved in the workbook (the others are
+    // only remembered while the program runs).
+    const listed = {
+        shapes: [ControlShape, DrawingShape],
+        fileDialog: () => new FileDialog(3),
+        saved: { Font: [...FONT], Interior: [...INTERIOR], Border: [...BORDER], Borders: [...BORDER], PageSetup: ["printarea"] },
+    };
+    return { application, global, runMacro, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshot, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };
 };
