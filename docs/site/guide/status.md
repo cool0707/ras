@@ -14,7 +14,7 @@ description: 言語仕様（Draft v0.7）とコマンドの実装状況、仕様
 | `sync` | 実装済み（Windows のみ。Excel で開いているブックへ、モジュールとユーザーフォームを反映する。`--pull` は未実装） |
 | `setup` / `typegen` / `pack --via-excel` | 未実装（実行するとその旨を表示して終了） |
 | `run` / `book dump` / `book diff` / `book view` / `book edit` / `book samples` | 実装済み（仕様 §14.13、§14.14） |
-| `explain` / `cheatsheet` | 実装済み（仕様 §14.15） |
+| `explain` / `cheatsheet` / `doc` | 実装済み（仕様 §14.15） |
 | `test` | 実装済み（仕様 §14.12。`--excel` は Windows のみ） |
 | `excel run` / `excel compile` / `excel compare` | 実装済み（仕様 §14.17。Windows のみ） |
 
@@ -46,7 +46,7 @@ description: 言語仕様（Draft v0.7）とコマンドの実装状況、仕様
 | §14.13 CLI からの実行（`ras run`） | 実装済み | Excel 互換レイヤーでだけ実行する（実際の Excel に対する実行は `ras excel run`（§14.17、Windows のみ）か VS Code のデバッグ実行を使う）。ユーザーフォームの表示はエラーになる |
 | §14.16 シートの追加・複製・削除・名前の変更（`ras sheet`） | 一部 | ブックのファイルを直接書き換える操作（`.xlsx` / `.xlsm`。`.xlsb` は不可）と、VS Code のコマンドは実装済み。Excel で開いているブックに対する操作も、Excel 2021 の実機で確認済み（追加・複製・削除・名前の変更、削除を拒む場合、マクロの実行中の拒否、言語サーバーのコマンド） |
 | §14.14 ブックの中身を見る・比べる・編集する（`ras book dump` / `diff` / `view` / `edit`） | 実装済み | 行・列の挿入・削除の推定は、ひとまとまりの挿入・削除だけ（複数箇所は、セルの差分として出る）。`dump` / `diff` は書式（フォント・色・罫線）を扱わない。`view` は条件付き書式のうちカラースケールとデータバーだけを描き、テーブルのスタイル・斜線を描かない。列幅は既定のフォントを日本語のフォント（11pt）とみなして計算する |
-| §14.15 機械可読の診断・エラーの説明・互換レイヤーで使えない API の警告 | 一部 | `--message-format json`、`ras explain`（すべてのコード）、`ras check --target stand-in`（W0510〜W0514）は実装。診断の「関連する位置」は、コンパイラが持っていないため出力しない。ユーザーフォームの検査の結果は JSON にならない。互換レイヤーで使えるかどうかを言語サーバーのクイック情報に表示することは未実装 |
+| §14.15 機械可読の診断・エラーの説明・互換レイヤーで使えない API の警告 | 一部 | `--message-format json`、`ras explain`（すべてのコード）、`ras check --target stand-in`（W0510〜W0514）は実装。診断の「関連する位置」は、コンパイラが持っていないため出力しない。ユーザーフォームの検査の結果は JSON にならない。`ras doc`（API を CLI で引く、互換レイヤーの対応状況の一覧 `--stand-in`）と、言語サーバーのクイック情報への互換レイヤーで使えるかの表示は実装 |
 | §14.17 Excel での実行・コンパイル・比較（`ras excel`） | 実装済み | Windows のみ。プロジェクトをブックのコピーに書き込み、起動した Excel で関数の実行・VBA のコンパイル・元のマクロとの結果の比較を行う |
 | §15 プロジェクト構成・`ras.toml`・同梱の型定義 | 一部 | Excel / VBA / Office の型定義を同梱し、メンバーとグローバルを camelCase で参照する（§15.3.1）。`Scripting`（`FileSystemObject`・`Dictionary`）と `VBScript.RegExp` の型定義も同梱し、VBA には遅延バインディングで出力する（§15.3）。`ras typegen` と `vba:` インポートは未実装 |
 | §16.1 JSDoc | 実装済み | 生成 VBA へのコメント・`VB_Description` 出力、`@param` 名の検査 |

@@ -1,0 +1,1024 @@
+# Excel 互換レイヤーの対応状況
+
+RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。ここに無いオブジェクト（`Chart`・`Characters`・`Validation` など）のメンバーは検査しません。
+
+527 / 858 個のメンバーを互換レイヤーで使えます。
+
+| 記号 | 意味 |
+|---|---|
+| ✓ | 使える |
+| ✗ | 互換レイヤーに無い（実行時エラー 438。VBA の関数は 445） |
+| Excel | Excel が必要（実行時エラー 445） |
+| 保存なし | 設定できるが、ブックに保存されない（実行中に設定した値を返すだけ） |
+
+## Excel.Application
+
+64 / 128 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `activeCell` | `Application.ActiveCell` | ✓ |
+| `activeChart` | `Application.ActiveChart` | ✗ |
+| `activePrinter` | `Application.ActivePrinter` | ✗ |
+| `activeSheet` | `Application.ActiveSheet` | ✓ |
+| `activeWindow` | `Application.ActiveWindow` | ✗ |
+| `activeWorkbook` | `Application.ActiveWorkbook` | ✓ |
+| `addCustomList` | `Application.AddCustomList` | ✗ |
+| `addIns` | `Application.AddIns` | ✗ |
+| `application` | `Application.Application` | ✓ |
+| `askToUpdateLinks` | `Application.AskToUpdateLinks` | ✓ |
+| `automationSecurity` | `Application.AutomationSecurity` | ✓ |
+| `build` | `Application.Build` | ✓ |
+| `calculate` | `Application.Calculate` | ✓ |
+| `calculateBeforeSave` | `Application.CalculateBeforeSave` | ✓ |
+| `calculateFull` | `Application.CalculateFull` | ✓ |
+| `calculateFullRebuild` | `Application.CalculateFullRebuild` | ✗ |
+| `calculateUntilAsyncQueriesDone` | `Application.CalculateUntilAsyncQueriesDone` | ✗ |
+| `calculation` | `Application.Calculation` | ✓ |
+| `calculationInterruptKey` | `Application.CalculationInterruptKey` | ✗ |
+| `calculationState` | `Application.CalculationState` | ✗ |
+| `calculationVersion` | `Application.CalculationVersion` | ✗ |
+| `caller` | `Application.Caller` | ✗ |
+| `caption` | `Application.Caption` | ✓ |
+| `cellDragAndDrop` | `Application.CellDragAndDrop` | ✗ |
+| `cells` | `Application.Cells` | ✓ |
+| `centimetersToPoints` | `Application.CentimetersToPoints` | ✗ |
+| `charts` | `Application.Charts` | ✗ |
+| `checkSpelling` | `Application.CheckSpelling` | ✗ |
+| `columns` | `Application.Columns` | ✓ |
+| `comAddIns` | `Application.COMAddIns` | ✗ |
+| `commandBars` | `Application.CommandBars` | ✗ |
+| `convertFormula` | `Application.ConvertFormula` | ✗ |
+| `copyObjectsWithCells` | `Application.CopyObjectsWithCells` | ✗ |
+| `cursor` | `Application.Cursor` | ✓ |
+| `cutCopyMode` | `Application.CutCopyMode` | ✓ |
+| `decimalSeparator` | `Application.DecimalSeparator` | ✓ |
+| `defaultFilePath` | `Application.DefaultFilePath` | ✗ |
+| `deleteCustomList` | `Application.DeleteCustomList` | ✗ |
+| `dialogs` | `Application.Dialogs` | ✗ |
+| `displayAlerts` | `Application.DisplayAlerts` | ✓ |
+| `displayFormulaBar` | `Application.DisplayFormulaBar` | ✓ |
+| `displayFullScreen` | `Application.DisplayFullScreen` | ✓ |
+| `displayScrollBars` | `Application.DisplayScrollBars` | ✗ |
+| `displayStatusBar` | `Application.DisplayStatusBar` | ✓ |
+| `editDirectlyInCell` | `Application.EditDirectlyInCell` | ✗ |
+| `enableAnimations` | `Application.EnableAnimations` | ✓ |
+| `enableAutoComplete` | `Application.EnableAutoComplete` | ✗ |
+| `enableCancelKey` | `Application.EnableCancelKey` | ✓ |
+| `enableEvents` | `Application.EnableEvents` | ✓ |
+| `evaluate` | `Application.Evaluate` | ✓ |
+| `executeExcel4Macro` | `Application.ExecuteExcel4Macro` | ✗ |
+| `fileDialog` | `Application.FileDialog` | ✓ |
+| `getOpenFilename` | `Application.GetOpenFilename` | Excel |
+| `getPhonetic` | `Application.GetPhonetic` | ✗ |
+| `getSaveAsFilename` | `Application.GetSaveAsFilename` | Excel |
+| `goto` | `Application.Goto` | ✓ |
+| `height` | `Application.Height` | ✗ |
+| `hwnd` | `Application.Hwnd` | ✓ |
+| `inchesToPoints` | `Application.InchesToPoints` | ✗ |
+| `index` | `Application.Index` | ✓ |
+| `inputBox` | `Application.InputBox` | ✓ |
+| `interactive` | `Application.Interactive` | ✓ |
+| `international` | `Application.International` | ✗ |
+| `intersect` | `Application.Intersect` | ✓ |
+| `iteration` | `Application.Iteration` | ✓ |
+| `left` | `Application.Left` | ✗ |
+| `libraryPath` | `Application.LibraryPath` | ✗ |
+| `match` | `Application.Match` | ✓ |
+| `maxChange` | `Application.MaxChange` | ✓ |
+| `maxIterations` | `Application.MaxIterations` | ✓ |
+| `moveAfterReturn` | `Application.MoveAfterReturn` | ✗ |
+| `moveAfterReturnDirection` | `Application.MoveAfterReturnDirection` | ✗ |
+| `name` | `Application.Name` | ✓ |
+| `names` | `Application.Names` | ✓ |
+| `onKey` | `Application.OnKey` | ✓ |
+| `onRepeat` | `Application.OnRepeat` | ✗ |
+| `onTime` | `Application.OnTime` | Excel |
+| `onUndo` | `Application.OnUndo` | ✗ |
+| `operatingSystem` | `Application.OperatingSystem` | ✓ |
+| `organizationName` | `Application.OrganizationName` | ✗ |
+| `parent` | `Application.Parent` | ✓ |
+| `path` | `Application.Path` | ✗ |
+| `pathSeparator` | `Application.PathSeparator` | ✓ |
+| `printCommunication` | `Application.PrintCommunication` | ✓ |
+| `productCode` | `Application.ProductCode` | ✗ |
+| `quit` | `Application.Quit` | ✓ |
+| `range` | `Application.Range` | ✓ |
+| `ready` | `Application.Ready` | ✗ |
+| `recentFiles` | `Application.RecentFiles` | ✗ |
+| `referenceStyle` | `Application.ReferenceStyle` | ✗ |
+| `repeat` | `Application.Repeat` | ✗ |
+| `rows` | `Application.Rows` | ✓ |
+| `run` | `Application.Run` | Excel |
+| `screenUpdating` | `Application.ScreenUpdating` | ✓ |
+| `selection` | `Application.Selection` | ✓ |
+| `sendKeys` | `Application.SendKeys` | ✗ |
+| `sheets` | `Application.Sheets` | ✓ |
+| `sheetsInNewWorkbook` | `Application.SheetsInNewWorkbook` | ✗ |
+| `standardFont` | `Application.StandardFont` | ✗ |
+| `standardFontSize` | `Application.StandardFontSize` | ✗ |
+| `startupPath` | `Application.StartupPath` | ✗ |
+| `statusBar` | `Application.StatusBar` | ✓ |
+| `templatesPath` | `Application.TemplatesPath` | ✗ |
+| `thisCell` | `Application.ThisCell` | ✗ |
+| `thisWorkbook` | `Application.ThisWorkbook` | ✓ |
+| `thousandsSeparator` | `Application.ThousandsSeparator` | ✓ |
+| `top` | `Application.Top` | ✗ |
+| `transpose` | `Application.Transpose` | ✓ |
+| `undo` | `Application.Undo` | ✗ |
+| `union` | `Application.Union` | ✓ |
+| `usableHeight` | `Application.UsableHeight` | ✗ |
+| `usableWidth` | `Application.UsableWidth` | ✗ |
+| `userControl` | `Application.UserControl` | ✗ |
+| `userLibraryPath` | `Application.UserLibraryPath` | ✗ |
+| `userName` | `Application.UserName` | ✓ |
+| `useSystemSeparators` | `Application.UseSystemSeparators` | ✗ |
+| `vbe` | `Application.VBE` | ✗ |
+| `version` | `Application.Version` | ✓ |
+| `visible` | `Application.Visible` | ✓ |
+| `vLookup` | `Application.VLookup` | ✓ |
+| `volatile` | `Application.Volatile` | ✓ |
+| `wait` | `Application.Wait` | ✓ |
+| `width` | `Application.Width` | ✗ |
+| `windows` | `Application.Windows` | ✗ |
+| `windowState` | `Application.WindowState` | ✓ |
+| `workbooks` | `Application.Workbooks` | ✓ |
+| `worksheetFunction` | `Application.WorksheetFunction` | ✓ |
+| `worksheets` | `Application.Worksheets` | ✓ |
+
+## Excel.Border
+
+4 / 8 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Border.Application` | 保存なし |
+| `color` | `Border.Color` | ✓ |
+| `colorIndex` | `Border.ColorIndex` | ✓ |
+| `lineStyle` | `Border.LineStyle` | ✓ |
+| `parent` | `Border.Parent` | 保存なし |
+| `themeColor` | `Border.ThemeColor` | 保存なし |
+| `tintAndShade` | `Border.TintAndShade` | 保存なし |
+| `weight` | `Border.Weight` | ✓ |
+
+## Excel.Borders
+
+6 / 11 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Borders.Application` | 保存なし |
+| `color` | `Borders.Color` | ✓ |
+| `colorIndex` | `Borders.ColorIndex` | ✓ |
+| `count` | `Borders.Count` | ✓ |
+| `item` | `Borders.Item` | ✓ |
+| `lineStyle` | `Borders.LineStyle` | ✓ |
+| `parent` | `Borders.Parent` | 保存なし |
+| `themeColor` | `Borders.ThemeColor` | 保存なし |
+| `tintAndShade` | `Borders.TintAndShade` | 保存なし |
+| `value` | `Borders.Value` | 保存なし |
+| `weight` | `Borders.Weight` | ✓ |
+
+## Excel.Font
+
+10 / 17 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Font.Application` | 保存なし |
+| `background` | `Font.Background` | 保存なし |
+| `bold` | `Font.Bold` | ✓ |
+| `color` | `Font.Color` | ✓ |
+| `colorIndex` | `Font.ColorIndex` | ✓ |
+| `fontStyle` | `Font.FontStyle` | 保存なし |
+| `italic` | `Font.Italic` | ✓ |
+| `name` | `Font.Name` | ✓ |
+| `parent` | `Font.Parent` | 保存なし |
+| `size` | `Font.Size` | ✓ |
+| `strikethrough` | `Font.Strikethrough` | ✓ |
+| `subscript` | `Font.Subscript` | ✓ |
+| `superscript` | `Font.Superscript` | ✓ |
+| `themeColor` | `Font.ThemeColor` | 保存なし |
+| `themeFont` | `Font.ThemeFont` | 保存なし |
+| `tintAndShade` | `Font.TintAndShade` | 保存なし |
+| `underline` | `Font.Underline` | ✓ |
+
+## Excel.Hyperlink
+
+12 / 15 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `address` | `Hyperlink.Address` | ✓ |
+| `addToFavorites` | `Hyperlink.AddToFavorites` | ✗ |
+| `application` | `Hyperlink.Application` | ✓ |
+| `createNewDocument` | `Hyperlink.CreateNewDocument` | ✗ |
+| `delete` | `Hyperlink.Delete` | ✓ |
+| `emailSubject` | `Hyperlink.EmailSubject` | ✓ |
+| `follow` | `Hyperlink.Follow` | ✓ |
+| `name` | `Hyperlink.Name` | ✓ |
+| `parent` | `Hyperlink.Parent` | ✓ |
+| `range` | `Hyperlink.Range` | ✓ |
+| `screenTip` | `Hyperlink.ScreenTip` | ✓ |
+| `shape` | `Hyperlink.Shape` | ✗ |
+| `subAddress` | `Hyperlink.SubAddress` | ✓ |
+| `textToDisplay` | `Hyperlink.TextToDisplay` | ✓ |
+| `type` | `Hyperlink.Type` | ✓ |
+
+## Excel.Hyperlinks
+
+5 / 6 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `Hyperlinks.Add` | ✓ |
+| `application` | `Hyperlinks.Application` | ✗ |
+| `count` | `Hyperlinks.Count` | ✓ |
+| `delete` | `Hyperlinks.Delete` | ✓ |
+| `item` | `Hyperlinks.Item` | ✓ |
+| `parent` | `Hyperlinks.Parent` | ✓ |
+
+## Excel.Interior
+
+4 / 13 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Interior.Application` | 保存なし |
+| `color` | `Interior.Color` | ✓ |
+| `colorIndex` | `Interior.ColorIndex` | ✓ |
+| `gradient` | `Interior.Gradient` | 保存なし |
+| `invertIfNegative` | `Interior.InvertIfNegative` | 保存なし |
+| `parent` | `Interior.Parent` | 保存なし |
+| `pattern` | `Interior.Pattern` | ✓ |
+| `patternColor` | `Interior.PatternColor` | ✓ |
+| `patternColorIndex` | `Interior.PatternColorIndex` | 保存なし |
+| `patternThemeColor` | `Interior.PatternThemeColor` | 保存なし |
+| `patternTintAndShade` | `Interior.PatternTintAndShade` | 保存なし |
+| `themeColor` | `Interior.ThemeColor` | 保存なし |
+| `tintAndShade` | `Interior.TintAndShade` | 保存なし |
+
+## Excel.Name
+
+6 / 14 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Name.Application` | ✗ |
+| `comment` | `Name.Comment` | ✗ |
+| `delete` | `Name.Delete` | ✓ |
+| `index` | `Name.Index` | ✗ |
+| `name` | `Name.Name` | ✓ |
+| `nameLocal` | `Name.NameLocal` | ✗ |
+| `parent` | `Name.Parent` | ✗ |
+| `refersTo` | `Name.RefersTo` | ✓ |
+| `refersToLocal` | `Name.RefersToLocal` | ✗ |
+| `refersToR1C1` | `Name.RefersToR1C1` | ✗ |
+| `refersToR1C1Local` | `Name.RefersToR1C1Local` | ✗ |
+| `refersToRange` | `Name.RefersToRange` | ✓ |
+| `value` | `Name.Value` | ✓ |
+| `visible` | `Name.Visible` | ✓ |
+
+## Excel.Names
+
+3 / 5 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `Names.Add` | ✓ |
+| `application` | `Names.Application` | ✗ |
+| `count` | `Names.Count` | ✓ |
+| `item` | `Names.Item` | ✓ |
+| `parent` | `Names.Parent` | ✗ |
+
+## Excel.PageSetup
+
+1 / 37 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `alignMarginsHeaderFooter` | `PageSetup.AlignMarginsHeaderFooter` | 保存なし |
+| `application` | `PageSetup.Application` | 保存なし |
+| `blackAndWhite` | `PageSetup.BlackAndWhite` | 保存なし |
+| `bottomMargin` | `PageSetup.BottomMargin` | 保存なし |
+| `centerFooter` | `PageSetup.CenterFooter` | 保存なし |
+| `centerHeader` | `PageSetup.CenterHeader` | 保存なし |
+| `centerHorizontally` | `PageSetup.CenterHorizontally` | 保存なし |
+| `centerVertically` | `PageSetup.CenterVertically` | 保存なし |
+| `differentFirstPageHeaderFooter` | `PageSetup.DifferentFirstPageHeaderFooter` | 保存なし |
+| `draft` | `PageSetup.Draft` | 保存なし |
+| `firstPageNumber` | `PageSetup.FirstPageNumber` | 保存なし |
+| `fitToPagesTall` | `PageSetup.FitToPagesTall` | 保存なし |
+| `fitToPagesWide` | `PageSetup.FitToPagesWide` | 保存なし |
+| `footerMargin` | `PageSetup.FooterMargin` | 保存なし |
+| `headerMargin` | `PageSetup.HeaderMargin` | 保存なし |
+| `leftFooter` | `PageSetup.LeftFooter` | 保存なし |
+| `leftHeader` | `PageSetup.LeftHeader` | 保存なし |
+| `leftMargin` | `PageSetup.LeftMargin` | 保存なし |
+| `oddAndEvenPagesHeaderFooter` | `PageSetup.OddAndEvenPagesHeaderFooter` | 保存なし |
+| `order` | `PageSetup.Order` | 保存なし |
+| `orientation` | `PageSetup.Orientation` | 保存なし |
+| `paperSize` | `PageSetup.PaperSize` | 保存なし |
+| `parent` | `PageSetup.Parent` | 保存なし |
+| `printArea` | `PageSetup.PrintArea` | ✓ |
+| `printComments` | `PageSetup.PrintComments` | 保存なし |
+| `printErrors` | `PageSetup.PrintErrors` | 保存なし |
+| `printGridlines` | `PageSetup.PrintGridlines` | 保存なし |
+| `printHeadings` | `PageSetup.PrintHeadings` | 保存なし |
+| `printQuality` | `PageSetup.PrintQuality` | 保存なし |
+| `printTitleColumns` | `PageSetup.PrintTitleColumns` | 保存なし |
+| `printTitleRows` | `PageSetup.PrintTitleRows` | 保存なし |
+| `rightFooter` | `PageSetup.RightFooter` | 保存なし |
+| `rightHeader` | `PageSetup.RightHeader` | 保存なし |
+| `rightMargin` | `PageSetup.RightMargin` | 保存なし |
+| `scaleWithDocHeaderFooter` | `PageSetup.ScaleWithDocHeaderFooter` | 保存なし |
+| `topMargin` | `PageSetup.TopMargin` | 保存なし |
+| `zoom` | `PageSetup.Zoom` | 保存なし |
+
+## Excel.Range
+
+76 / 131 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `activate` | `Range.Activate` | ✓ |
+| `addComment` | `Range.AddComment` | ✗ |
+| `addIndent` | `Range.AddIndent` | ✗ |
+| `address` | `Range.Address` | ✓ |
+| `addressLocal` | `Range.AddressLocal` | ✓ |
+| `advancedFilter` | `Range.AdvancedFilter` | ✓ |
+| `application` | `Range.Application` | ✓ |
+| `areas` | `Range.Areas` | ✓ |
+| `autoFill` | `Range.AutoFill` | ✗ |
+| `autoFilter` | `Range.AutoFilter` | ✓ |
+| `autoFit` | `Range.AutoFit` | ✓ |
+| `borderAround` | `Range.BorderAround` | ✓ |
+| `borders` | `Range.Borders` | ✓ |
+| `calculate` | `Range.Calculate` | ✓ |
+| `cells` | `Range.Cells` | ✓ |
+| `characters` | `Range.Characters` | ✗ |
+| `checkSpelling` | `Range.CheckSpelling` | ✗ |
+| `clear` | `Range.Clear` | ✓ |
+| `clearComments` | `Range.ClearComments` | ✗ |
+| `clearContents` | `Range.ClearContents` | ✓ |
+| `clearFormats` | `Range.ClearFormats` | ✓ |
+| `clearHyperlinks` | `Range.ClearHyperlinks` | ✓ |
+| `clearNotes` | `Range.ClearNotes` | ✗ |
+| `clearOutline` | `Range.ClearOutline` | ✗ |
+| `column` | `Range.Column` | ✓ |
+| `columnDifferences` | `Range.ColumnDifferences` | ✗ |
+| `columns` | `Range.Columns` | ✓ |
+| `columnWidth` | `Range.ColumnWidth` | ✓ |
+| `comment` | `Range.Comment` | ✗ |
+| `copy` | `Range.Copy` | ✓ |
+| `copyFromRecordset` | `Range.CopyFromRecordset` | ✗ |
+| `copyPicture` | `Range.CopyPicture` | ✗ |
+| `count` | `Range.CountLarge` | ✓ |
+| `countLarge` | `Range.CountLarge` | ✓ |
+| `currentArray` | `Range.CurrentArray` | ✗ |
+| `currentRegion` | `Range.CurrentRegion` | ✓ |
+| `cut` | `Range.Cut` | ✓ |
+| `delete` | `Range.Delete` | ✓ |
+| `dependents` | `Range.Dependents` | ✗ |
+| `directDependents` | `Range.DirectDependents` | ✗ |
+| `directPrecedents` | `Range.DirectPrecedents` | ✗ |
+| `dirty` | `Range.Dirty` | ✗ |
+| `displayFormat` | `Range.DisplayFormat` | ✗ |
+| `end` | `Range.End` | ✓ |
+| `entireColumn` | `Range.EntireColumn` | ✓ |
+| `entireRow` | `Range.EntireRow` | ✓ |
+| `exportAsFixedFormat` | `Range.ExportAsFixedFormat` | ✗ |
+| `fillDown` | `Range.FillDown` | ✓ |
+| `fillLeft` | `Range.FillLeft` | ✗ |
+| `fillRight` | `Range.FillRight` | ✓ |
+| `fillUp` | `Range.FillUp` | ✗ |
+| `find` | `Range.Find` | ✓ |
+| `findNext` | `Range.FindNext` | ✓ |
+| `findPrevious` | `Range.FindPrevious` | ✓ |
+| `font` | `Range.Font` | ✓ |
+| `formatConditions` | `Range.FormatConditions` | ✗ |
+| `formula` | `Range.Formula` | ✓ |
+| `formula2` | `Range.Formula2` | ✓ |
+| `formulaArray` | `Range.FormulaArray` | ✗ |
+| `formulaHidden` | `Range.FormulaHidden` | ✓ |
+| `formulaLocal` | `Range.FormulaLocal` | ✓ |
+| `formulaR1C1` | `Range.FormulaR1C1` | ✓ |
+| `formulaR1C1Local` | `Range.FormulaR1C1Local` | ✗ |
+| `group` | `Range.Group` | ✗ |
+| `hasArray` | `Range.HasArray` | ✗ |
+| `hasFormula` | `Range.HasFormula` | ✓ |
+| `height` | `Range.Height` | ✗ |
+| `hidden` | `Range.Hidden` | ✓ |
+| `horizontalAlignment` | `Range.HorizontalAlignment` | ✓ |
+| `hyperlinks` | `Range.Hyperlinks` | ✓ |
+| `id` | `Range.ID` | ✗ |
+| `indentLevel` | `Range.IndentLevel` | ✓ |
+| `insert` | `Range.Insert` | ✓ |
+| `interior` | `Range.Interior` | ✓ |
+| `item` | `Range.Item` | ✓ |
+| `justify` | `Range.Justify` | ✗ |
+| `left` | `Range.Left` | ✗ |
+| `listObject` | `Range.ListObject` | ✗ |
+| `locked` | `Range.Locked` | ✓ |
+| `merge` | `Range.Merge` | ✓ |
+| `mergeArea` | `Range.MergeArea` | ✓ |
+| `mergeCells` | `Range.MergeCells` | ✓ |
+| `name` | `Range.Name` | ✗ |
+| `next` | `Range.Next` | ✗ |
+| `noteText` | `Range.NoteText` | ✗ |
+| `numberFormat` | `Range.NumberFormat` | ✓ |
+| `numberFormatLocal` | `Range.NumberFormatLocal` | ✓ |
+| `offset` | `Range.Offset` | ✓ |
+| `orientation` | `Range.Orientation` | ✓ |
+| `outlineLevel` | `Range.OutlineLevel` | ✗ |
+| `pageBreak` | `Range.PageBreak` | ✗ |
+| `parent` | `Range.Parent` | ✓ |
+| `pasteSpecial` | `Range.PasteSpecial` | ✓ |
+| `pivotTable` | `Range.PivotTable` | ✗ |
+| `precedents` | `Range.Precedents` | ✗ |
+| `prefixCharacter` | `Range.PrefixCharacter` | ✗ |
+| `previous` | `Range.Previous` | ✗ |
+| `printOut` | `Range.PrintOut` | ✗ |
+| `printPreview` | `Range.PrintPreview` | ✗ |
+| `queryTable` | `Range.QueryTable` | ✗ |
+| `range` | `Range.Range` | ✓ |
+| `removeDuplicates` | `Range.RemoveDuplicates` | ✓ |
+| `removeSubtotal` | `Range.RemoveSubtotal` | ✗ |
+| `replace` | `Range.Replace` | ✗ |
+| `resize` | `Range.Resize` | ✓ |
+| `row` | `Range.Row` | ✓ |
+| `rowDifferences` | `Range.RowDifferences` | ✗ |
+| `rowHeight` | `Range.RowHeight` | ✓ |
+| `rows` | `Range.Rows` | ✓ |
+| `select` | `Range.Select` | ✓ |
+| `show` | `Range.Show` | ✓ |
+| `showDetail` | `Range.ShowDetail` | ✗ |
+| `shrinkToFit` | `Range.ShrinkToFit` | ✓ |
+| `sort` | `Range.Sort` | ✓ |
+| `specialCells` | `Range.SpecialCells` | ✓ |
+| `style` | `Range.Style` | ✓ |
+| `subtotal` | `Range.Subtotal` | ✗ |
+| `text` | `Range.Text` | ✓ |
+| `textToColumns` | `Range.TextToColumns` | ✗ |
+| `top` | `Range.Top` | ✗ |
+| `ungroup` | `Range.Ungroup` | ✗ |
+| `unMerge` | `Range.UnMerge` | ✓ |
+| `useStandardHeight` | `Range.UseStandardHeight` | ✗ |
+| `useStandardWidth` | `Range.UseStandardWidth` | ✗ |
+| `validation` | `Range.Validation` | ✗ |
+| `value` | `Range.Value` | ✓ |
+| `value2` | `Range.Value2` | ✓ |
+| `verticalAlignment` | `Range.VerticalAlignment` | ✓ |
+| `width` | `Range.Width` | ✗ |
+| `worksheet` | `Range.Worksheet` | ✓ |
+| `wrapText` | `Range.WrapText` | ✓ |
+
+## Excel.Shape
+
+13 / 44 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `alternativeText` | `Shape.AlternativeText` | ✗ |
+| `application` | `Shape.Application` | ✗ |
+| `autoShapeType` | `Shape.AutoShapeType` | ✗ |
+| `bottomRightCell` | `Shape.BottomRightCell` | ✓ |
+| `chart` | `Shape.Chart` | ✗ |
+| `controlFormat` | `Shape.ControlFormat` | ✓ |
+| `copy` | `Shape.Copy` | ✗ |
+| `copyPicture` | `Shape.CopyPicture` | ✗ |
+| `cut` | `Shape.Cut` | ✗ |
+| `delete` | `Shape.Delete` | ✓ |
+| `duplicate` | `Shape.Duplicate` | ✗ |
+| `fill` | `Shape.Fill` | ✓ |
+| `groupItems` | `Shape.GroupItems` | ✓ |
+| `hasChart` | `Shape.HasChart` | ✗ |
+| `height` | `Shape.Height` | ✗ |
+| `hyperlink` | `Shape.Hyperlink` | ✗ |
+| `id` | `Shape.ID` | ✗ |
+| `incrementLeft` | `Shape.IncrementLeft` | ✗ |
+| `incrementRotation` | `Shape.IncrementRotation` | ✗ |
+| `incrementTop` | `Shape.IncrementTop` | ✗ |
+| `left` | `Shape.Left` | ✗ |
+| `line` | `Shape.Line` | ✗ |
+| `lockAspectRatio` | `Shape.LockAspectRatio` | ✗ |
+| `locked` | `Shape.Locked` | ✗ |
+| `name` | `Shape.Name` | ✓ |
+| `oleFormat` | `Shape.OLEFormat` | ✓ |
+| `onAction` | `Shape.OnAction` | ✓ |
+| `parent` | `Shape.Parent` | ✓ |
+| `placement` | `Shape.Placement` | ✗ |
+| `rotation` | `Shape.Rotation` | ✗ |
+| `scaleHeight` | `Shape.ScaleHeight` | ✗ |
+| `scaleWidth` | `Shape.ScaleWidth` | ✗ |
+| `select` | `Shape.Select` | ✗ |
+| `textFrame` | `Shape.TextFrame` | ✓ |
+| `textFrame2` | `Shape.TextFrame2` | ✗ |
+| `title` | `Shape.Title` | ✗ |
+| `top` | `Shape.Top` | ✗ |
+| `topLeftCell` | `Shape.TopLeftCell` | ✓ |
+| `type` | `Shape.Type` | ✓ |
+| `ungroup` | `Shape.Ungroup` | ✗ |
+| `visible` | `Shape.Visible` | ✓ |
+| `width` | `Shape.Width` | ✗ |
+| `zOrder` | `Shape.ZOrder` | ✗ |
+| `zOrderPosition` | `Shape.ZOrderPosition` | ✗ |
+
+## Excel.Shapes
+
+2 / 12 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `addChart2` | `Shapes.AddChart2` | ✗ |
+| `addFormControl` | `Shapes.AddFormControl` | ✗ |
+| `addLine` | `Shapes.AddLine` | ✗ |
+| `addPicture` | `Shapes.AddPicture` | ✗ |
+| `addShape` | `Shapes.AddShape` | ✗ |
+| `addTextbox` | `Shapes.AddTextbox` | ✗ |
+| `application` | `Shapes.Application` | ✗ |
+| `count` | `Shapes.Count` | ✓ |
+| `item` | `Shapes.Item` | ✓ |
+| `parent` | `Shapes.Parent` | ✗ |
+| `range` | `Shapes.Range` | ✗ |
+| `selectAll` | `Shapes.SelectAll` | ✗ |
+
+## Excel.Sheets
+
+5 / 13 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `Sheets.Add` | ✓ |
+| `application` | `Sheets.Application` | ✗ |
+| `copy` | `Sheets.Copy` | ✗ |
+| `count` | `Sheets.Count` | ✓ |
+| `delete` | `Sheets.Delete` | ✗ |
+| `fillAcrossSheets` | `Sheets.FillAcrossSheets` | ✗ |
+| `item` | `Sheets.Item` | ✓ |
+| `move` | `Sheets.Move` | ✗ |
+| `parent` | `Sheets.Parent` | ✓ |
+| `printOut` | `Sheets.PrintOut` | ✗ |
+| `printPreview` | `Sheets.PrintPreview` | ✗ |
+| `select` | `Sheets.Select` | ✓ |
+| `visible` | `Sheets.Visible` | ✗ |
+
+## Excel.Sort
+
+4 / 10 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Sort.Application` | ✗ |
+| `apply` | `Sort.Apply` | ✓ |
+| `header` | `Sort.Header` | ✗ |
+| `matchCase` | `Sort.MatchCase` | ✗ |
+| `orientation` | `Sort.Orientation` | ✗ |
+| `parent` | `Sort.Parent` | ✗ |
+| `rng` | `Sort.Rng` | ✓ |
+| `setRange` | `Sort.SetRange` | ✓ |
+| `sortFields` | `Sort.SortFields` | ✓ |
+| `sortMethod` | `Sort.SortMethod` | ✗ |
+
+## Excel.Workbook
+
+19 / 58 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `activate` | `Workbook.Activate` | ✓ |
+| `activeChart` | `Workbook.ActiveChart` | ✗ |
+| `activeSheet` | `Workbook.ActiveSheet` | ✓ |
+| `application` | `Workbook.Application` | ✓ |
+| `autoSaveOn` | `Workbook.AutoSaveOn` | ✗ |
+| `breakLink` | `Workbook.BreakLink` | ✗ |
+| `builtinDocumentProperties` | `Workbook.BuiltinDocumentProperties` | ✗ |
+| `changeFileAccess` | `Workbook.ChangeFileAccess` | ✗ |
+| `changeLink` | `Workbook.ChangeLink` | ✗ |
+| `charts` | `Workbook.Charts` | ✗ |
+| `checkCompatibility` | `Workbook.CheckCompatibility` | ✗ |
+| `close` | `Workbook.Close` | ✓ |
+| `codeName` | `Workbook.CodeName` | ✓ |
+| `colors` | `Workbook.Colors` | ✗ |
+| `connections` | `Workbook.Connections` | ✗ |
+| `customDocumentProperties` | `Workbook.CustomDocumentProperties` | ✗ |
+| `date1904` | `Workbook.Date1904` | ✗ |
+| `deleteNumberFormat` | `Workbook.DeleteNumberFormat` | ✗ |
+| `exportAsFixedFormat` | `Workbook.ExportAsFixedFormat` | ✗ |
+| `fileFormat` | `Workbook.FileFormat` | ✓ |
+| `followHyperlink` | `Workbook.FollowHyperlink` | ✓ |
+| `fullName` | `Workbook.FullName` | ✓ |
+| `hasPassword` | `Workbook.HasPassword` | ✗ |
+| `hasVBProject` | `Workbook.HasVBProject` | ✗ |
+| `isAddin` | `Workbook.IsAddin` | ✗ |
+| `linkSources` | `Workbook.LinkSources` | ✗ |
+| `multiUserEditing` | `Workbook.MultiUserEditing` | ✗ |
+| `name` | `Workbook.Name` | ✓ |
+| `names` | `Workbook.Names` | ✓ |
+| `newWindow` | `Workbook.NewWindow` | ✗ |
+| `parent` | `Workbook.Parent` | ✓ |
+| `password` | `Workbook.Password` | ✗ |
+| `path` | `Workbook.Path` | ✓ |
+| `precisionAsDisplayed` | `Workbook.PrecisionAsDisplayed` | ✗ |
+| `printOut` | `Workbook.PrintOut` | ✗ |
+| `printPreview` | `Workbook.PrintPreview` | ✗ |
+| `protect` | `Workbook.Protect` | ✗ |
+| `protectStructure` | `Workbook.ProtectStructure` | ✗ |
+| `protectWindows` | `Workbook.ProtectWindows` | ✗ |
+| `queries` | `Workbook.Queries` | ✗ |
+| `readOnly` | `Workbook.ReadOnly` | ✓ |
+| `readOnlyRecommended` | `Workbook.ReadOnlyRecommended` | ✗ |
+| `refreshAll` | `Workbook.RefreshAll` | ✗ |
+| `resetColors` | `Workbook.ResetColors` | ✗ |
+| `runAutoMacros` | `Workbook.RunAutoMacros` | ✗ |
+| `save` | `Workbook.Save` | ✓ |
+| `saveAs` | `Workbook.SaveAs` | ✓ |
+| `saveCopyAs` | `Workbook.SaveCopyAs` | ✓ |
+| `saved` | `Workbook.Saved` | ✓ |
+| `sheets` | `Workbook.Sheets` | ✓ |
+| `styles` | `Workbook.Styles` | ✗ |
+| `unprotect` | `Workbook.Unprotect` | ✗ |
+| `updateLink` | `Workbook.UpdateLink` | ✗ |
+| `updateLinks` | `Workbook.UpdateLinks` | ✗ |
+| `vbProject` | `Workbook.VBProject` | ✗ |
+| `windows` | `Workbook.Windows` | ✗ |
+| `worksheets` | `Workbook.Worksheets` | ✓ |
+| `writeReserved` | `Workbook.WriteReserved` | ✗ |
+
+## Excel.Workbooks
+
+5 / 9 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `Workbooks.Add` | ✓ |
+| `application` | `Workbooks.Application` | ✗ |
+| `close` | `Workbooks.Close` | ✓ |
+| `count` | `Workbooks.Count` | ✓ |
+| `item` | `Workbooks.Item` | ✓ |
+| `open` | `Workbooks.Open` | ✓ |
+| `openText` | `Workbooks.OpenText` | ✗ |
+| `openXML` | `Workbooks.OpenXML` | ✗ |
+| `parent` | `Workbooks.Parent` | ✗ |
+
+## Excel.Worksheet
+
+39 / 65 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `activate` | `Worksheet.Activate` | ✓ |
+| `application` | `Worksheet.Application` | ✓ |
+| `autoFilter` | `Worksheet.AutoFilter` | ✓ |
+| `autoFilterMode` | `Worksheet.AutoFilterMode` | ✓ |
+| `calculate` | `Worksheet.Calculate` | ✓ |
+| `cells` | `Worksheet.Cells` | ✓ |
+| `chartObjects` | `Worksheet.ChartObjects` | ✗ |
+| `checkSpelling` | `Worksheet.CheckSpelling` | ✗ |
+| `circularReference` | `Worksheet.CircularReference` | ✗ |
+| `codeName` | `Worksheet.CodeName` | ✓ |
+| `columns` | `Worksheet.Columns` | ✓ |
+| `comments` | `Worksheet.Comments` | ✗ |
+| `copy` | `Worksheet.Copy` | ✓ |
+| `delete` | `Worksheet.Delete` | ✓ |
+| `displayPageBreaks` | `Worksheet.DisplayPageBreaks` | ✗ |
+| `enableAutoFilter` | `Worksheet.EnableAutoFilter` | ✗ |
+| `enableCalculation` | `Worksheet.EnableCalculation` | ✓ |
+| `enableOutlining` | `Worksheet.EnableOutlining` | ✗ |
+| `enablePivotTable` | `Worksheet.EnablePivotTable` | ✗ |
+| `enableSelection` | `Worksheet.EnableSelection` | ✗ |
+| `evaluate` | `Worksheet.Evaluate` | ✓ |
+| `exportAsFixedFormat` | `Worksheet.ExportAsFixedFormat` | ✗ |
+| `filterMode` | `Worksheet.FilterMode` | ✓ |
+| `hPageBreaks` | `Worksheet.HPageBreaks` | ✗ |
+| `hyperlinks` | `Worksheet.Hyperlinks` | ✓ |
+| `index` | `Worksheet.Index` | ✓ |
+| `listObjects` | `Worksheet.ListObjects` | ✗ |
+| `move` | `Worksheet.Move` | ✓ |
+| `name` | `Worksheet.Name` | ✓ |
+| `names` | `Worksheet.Names` | ✓ |
+| `next` | `Worksheet.Next` | ✓ |
+| `oleObjects` | `Worksheet.OLEObjects` | ✓ |
+| `outline` | `Worksheet.Outline` | ✗ |
+| `pageSetup` | `Worksheet.PageSetup` | ✓ |
+| `parent` | `Worksheet.Parent` | ✓ |
+| `paste` | `Worksheet.Paste` | ✓ |
+| `pasteSpecial` | `Worksheet.PasteSpecial` | ✓ |
+| `pivotTables` | `Worksheet.PivotTables` | ✗ |
+| `previous` | `Worksheet.Previous` | ✓ |
+| `printOut` | `Worksheet.PrintOut` | ✗ |
+| `printPreview` | `Worksheet.PrintPreview` | ✗ |
+| `protect` | `Worksheet.Protect` | ✓ |
+| `protectContents` | `Worksheet.ProtectContents` | ✓ |
+| `protectDrawingObjects` | `Worksheet.ProtectDrawingObjects` | ✗ |
+| `protectionMode` | `Worksheet.ProtectionMode` | ✗ |
+| `protectScenarios` | `Worksheet.ProtectScenarios` | ✗ |
+| `queryTables` | `Worksheet.QueryTables` | ✗ |
+| `range` | `Worksheet.Range` | ✓ |
+| `resetAllPageBreaks` | `Worksheet.ResetAllPageBreaks` | ✗ |
+| `rows` | `Worksheet.Rows` | ✓ |
+| `saveAs` | `Worksheet.SaveAs` | ✗ |
+| `scrollArea` | `Worksheet.ScrollArea` | ✗ |
+| `select` | `Worksheet.Select` | ✓ |
+| `setBackgroundPicture` | `Worksheet.SetBackgroundPicture` | ✗ |
+| `shapes` | `Worksheet.Shapes` | ✓ |
+| `showAllData` | `Worksheet.ShowAllData` | ✓ |
+| `sort` | `Worksheet.Sort` | ✓ |
+| `standardHeight` | `Worksheet.StandardHeight` | ✗ |
+| `standardWidth` | `Worksheet.StandardWidth` | ✓ |
+| `tab` | `Worksheet.Tab` | ✓ |
+| `type` | `Worksheet.Type` | ✓ |
+| `unprotect` | `Worksheet.Unprotect` | ✓ |
+| `usedRange` | `Worksheet.UsedRange` | ✓ |
+| `visible` | `Worksheet.Visible` | ✓ |
+| `vPageBreaks` | `Worksheet.VPageBreaks` | ✗ |
+
+## Excel.WorksheetFunction
+
+103 / 105 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `and` | `WorksheetFunction.And` | ✓ |
+| `application` | `WorksheetFunction.Application` | ✗ |
+| `asc` | `WorksheetFunction.Asc` | ✓ |
+| `average` | `WorksheetFunction.Average` | ✓ |
+| `averageIf` | `WorksheetFunction.AverageIf` | ✓ |
+| `averageIfs` | `WorksheetFunction.AverageIfs` | ✓ |
+| `ceiling` | `WorksheetFunction.Ceiling` | ✓ |
+| `choose` | `WorksheetFunction.Choose` | ✓ |
+| `clean` | `WorksheetFunction.Clean` | ✓ |
+| `combin` | `WorksheetFunction.Combin` | ✓ |
+| `concat` | `WorksheetFunction.Concat` | ✓ |
+| `count` | `WorksheetFunction.Count` | ✓ |
+| `countA` | `WorksheetFunction.CountA` | ✓ |
+| `countBlank` | `WorksheetFunction.CountBlank` | ✓ |
+| `countIf` | `WorksheetFunction.CountIf` | ✓ |
+| `countIfs` | `WorksheetFunction.CountIfs` | ✓ |
+| `days360` | `WorksheetFunction.Days360` | ✓ |
+| `dbcs` | `WorksheetFunction.Dbcs` | ✓ |
+| `degrees` | `WorksheetFunction.Degrees` | ✓ |
+| `eDate` | `WorksheetFunction.EDate` | ✓ |
+| `eoMonth` | `WorksheetFunction.EoMonth` | ✓ |
+| `even` | `WorksheetFunction.Even` | ✓ |
+| `fact` | `WorksheetFunction.Fact` | ✓ |
+| `filter` | `WorksheetFunction.Filter` | ✓ |
+| `find` | `WorksheetFunction.Find` | ✓ |
+| `fixed` | `WorksheetFunction.Fixed` | ✓ |
+| `floor` | `WorksheetFunction.Floor` | ✓ |
+| `frequency` | `WorksheetFunction.Frequency` | ✓ |
+| `hLookup` | `WorksheetFunction.HLookup` | ✓ |
+| `ifError` | `WorksheetFunction.IfError` | ✓ |
+| `ifNa` | `WorksheetFunction.IfNa` | ✓ |
+| `index` | `WorksheetFunction.Index` | ✓ |
+| `isErr` | `WorksheetFunction.IsErr` | ✓ |
+| `isError` | `WorksheetFunction.IsError` | ✓ |
+| `isEven` | `WorksheetFunction.IsEven` | ✓ |
+| `isFormula` | `WorksheetFunction.IsFormula` | ✓ |
+| `isLogical` | `WorksheetFunction.IsLogical` | ✓ |
+| `isNA` | `WorksheetFunction.IsNA` | ✓ |
+| `isNonText` | `WorksheetFunction.IsNonText` | ✓ |
+| `isNumber` | `WorksheetFunction.IsNumber` | ✓ |
+| `isOdd` | `WorksheetFunction.IsOdd` | ✓ |
+| `isText` | `WorksheetFunction.IsText` | ✓ |
+| `large` | `WorksheetFunction.Large` | ✓ |
+| `ln` | `WorksheetFunction.Ln` | ✓ |
+| `log` | `WorksheetFunction.Log` | ✓ |
+| `log10` | `WorksheetFunction.Log10` | ✓ |
+| `lookup` | `WorksheetFunction.Lookup` | ✓ |
+| `match` | `WorksheetFunction.Match` | ✓ |
+| `max` | `WorksheetFunction.Max` | ✓ |
+| `median` | `WorksheetFunction.Median` | ✓ |
+| `min` | `WorksheetFunction.Min` | ✓ |
+| `mInverse` | `WorksheetFunction.MInverse` | ✓ |
+| `mMult` | `WorksheetFunction.MMult` | ✓ |
+| `mode` | `WorksheetFunction.Mode` | ✓ |
+| `mRound` | `WorksheetFunction.MRound` | ✓ |
+| `networkDays` | `WorksheetFunction.NetworkDays` | ✓ |
+| `odd` | `WorksheetFunction.Odd` | ✓ |
+| `or` | `WorksheetFunction.Or` | ✓ |
+| `parent` | `WorksheetFunction.Parent` | ✗ |
+| `percentile` | `WorksheetFunction.Percentile` | ✓ |
+| `phonetic` | `WorksheetFunction.Phonetic` | ✓ |
+| `pi` | `WorksheetFunction.Pi` | ✓ |
+| `power` | `WorksheetFunction.Power` | ✓ |
+| `product` | `WorksheetFunction.Product` | ✓ |
+| `proper` | `WorksheetFunction.Proper` | ✓ |
+| `quartile` | `WorksheetFunction.Quartile` | ✓ |
+| `quotient` | `WorksheetFunction.Quotient` | ✓ |
+| `radians` | `WorksheetFunction.Radians` | ✓ |
+| `randBetween` | `WorksheetFunction.RandBetween` | ✓ |
+| `rank` | `WorksheetFunction.Rank` | ✓ |
+| `rank_Eq` | `WorksheetFunction.Rank_Eq` | ✓ |
+| `replace` | `WorksheetFunction.Replace` | ✓ |
+| `rept` | `WorksheetFunction.Rept` | ✓ |
+| `round` | `WorksheetFunction.Round` | ✓ |
+| `roundDown` | `WorksheetFunction.RoundDown` | ✓ |
+| `roundUp` | `WorksheetFunction.RoundUp` | ✓ |
+| `search` | `WorksheetFunction.Search` | ✓ |
+| `small` | `WorksheetFunction.Small` | ✓ |
+| `sort` | `WorksheetFunction.Sort` | ✓ |
+| `stDev` | `WorksheetFunction.StDev` | ✓ |
+| `stDev_P` | `WorksheetFunction.StDev_P` | ✓ |
+| `stDev_S` | `WorksheetFunction.StDev_S` | ✓ |
+| `stDevP` | `WorksheetFunction.StDevP` | ✓ |
+| `substitute` | `WorksheetFunction.Substitute` | ✓ |
+| `subtotal` | `WorksheetFunction.Subtotal` | ✓ |
+| `sum` | `WorksheetFunction.Sum` | ✓ |
+| `sumIf` | `WorksheetFunction.SumIf` | ✓ |
+| `sumIfs` | `WorksheetFunction.SumIfs` | ✓ |
+| `sumProduct` | `WorksheetFunction.SumProduct` | ✓ |
+| `sumSq` | `WorksheetFunction.SumSq` | ✓ |
+| `text` | `WorksheetFunction.Text` | ✓ |
+| `textJoin` | `WorksheetFunction.TextJoin` | ✓ |
+| `transpose` | `WorksheetFunction.Transpose` | ✓ |
+| `trim` | `WorksheetFunction.Trim` | ✓ |
+| `unique` | `WorksheetFunction.Unique` | ✓ |
+| `var` | `WorksheetFunction.Var` | ✓ |
+| `var_P` | `WorksheetFunction.Var_P` | ✓ |
+| `var_S` | `WorksheetFunction.Var_S` | ✓ |
+| `varP` | `WorksheetFunction.VarP` | ✓ |
+| `vLookup` | `WorksheetFunction.VLookup` | ✓ |
+| `weekday` | `WorksheetFunction.Weekday` | ✓ |
+| `weekNum` | `WorksheetFunction.WeekNum` | ✓ |
+| `workDay` | `WorksheetFunction.WorkDay` | ✓ |
+| `xLookup` | `WorksheetFunction.XLookup` | ✓ |
+| `xMatch` | `WorksheetFunction.XMatch` | ✓ |
+
+## Office.FileDialog
+
+11 / 14 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `allowMultiSelect` | `FileDialog.AllowMultiSelect` | ✓ |
+| `application` | `FileDialog.Application` | ✗ |
+| `buttonName` | `FileDialog.ButtonName` | ✓ |
+| `dialogType` | `FileDialog.DialogType` | ✓ |
+| `execute` | `FileDialog.Execute` | ✓ |
+| `filterIndex` | `FileDialog.FilterIndex` | ✓ |
+| `filters` | `FileDialog.Filters` | ✓ |
+| `initialFileName` | `FileDialog.InitialFileName` | ✓ |
+| `initialView` | `FileDialog.InitialView` | ✓ |
+| `item` | `FileDialog.Item` | ✗ |
+| `parent` | `FileDialog.Parent` | ✗ |
+| `selectedItems` | `FileDialog.SelectedItems` | ✓ |
+| `show` | `FileDialog.Show` | ✓ |
+| `title` | `FileDialog.Title` | ✓ |
+
+## Excel (global)
+
+7 / 8 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `cells` | `Cells` | ✓ |
+| `columns` | `Columns` | ✓ |
+| `evaluate` | `Evaluate` | ✓ |
+| `intersect` | `Intersect` | ✓ |
+| `range` | `Range` | ✓ |
+| `rows` | `Rows` | ✓ |
+| `run` | `Run` | Excel |
+| `union` | `Union` | ✓ |
+
+## VBA
+
+128 / 135 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `abs` | `Abs` | ✓ |
+| `appActivate` | `AppActivate` | ✓ |
+| `array` | `Array` | ✓ |
+| `asc` | `Asc` | ✓ |
+| `ascW` | `AscW` | ✓ |
+| `atn` | `Atn` | ✓ |
+| `beep` | `Beep` | ✓ |
+| `callByName` | `CallByName` | ✓ |
+| `cBool` | `CBool` | ✓ |
+| `cByte` | `CByte` | ✓ |
+| `cCur` | `CCur` | ✓ |
+| `cDate` | `CDate` | ✓ |
+| `cDbl` | `CDbl` | ✓ |
+| `cDec` | `CDec` | ✓ |
+| `chDir` | `ChDir` | ✓ |
+| `chDrive` | `ChDrive` | ✓ |
+| `choose` | `Choose` | ✓ |
+| `chr` | `Chr` | ✓ |
+| `chrW` | `ChrW` | ✓ |
+| `cInt` | `CInt` | ✓ |
+| `cLng` | `CLng` | ✓ |
+| `cLngLng` | `CLngLng` | ✓ |
+| `cLngPtr` | `CLngPtr` | ✓ |
+| `command` | `Command` | ✓ |
+| `cos` | `Cos` | ✓ |
+| `createObject` | `CreateObject` | ✓ |
+| `cSng` | `CSng` | ✓ |
+| `cStr` | `CStr` | ✓ |
+| `curDir` | `CurDir` | ✓ |
+| `cVar` | `CVar` | ✓ |
+| `cvErr` | `CVErr` | ✓ |
+| `date` | `Date` | ✓ |
+| `dateAdd` | `DateAdd` | ✓ |
+| `dateDiff` | `DateDiff` | ✓ |
+| `datePart` | `DatePart` | ✓ |
+| `dateSerial` | `DateSerial` | ✓ |
+| `dateValue` | `DateValue` | ✓ |
+| `day` | `Day` | ✓ |
+| `deleteSetting` | `DeleteSetting` | ✗ |
+| `dir` | `Dir` | ✓ |
+| `doEvents` | `DoEvents` | ✓ |
+| `environ` | `Environ` | ✓ |
+| `eof` | `EOF` | ✓ |
+| `exp` | `Exp` | ✓ |
+| `fileAttr` | `FileAttr` | ✓ |
+| `fileCopy` | `FileCopy` | ✓ |
+| `fileDateTime` | `FileDateTime` | ✓ |
+| `fileLen` | `FileLen` | ✓ |
+| `filter` | `Filter` | ✓ |
+| `fix` | `Fix` | ✓ |
+| `format` | `Format` | ✓ |
+| `formatCurrency` | `FormatCurrency` | ✓ |
+| `formatDateTime` | `FormatDateTime` | ✓ |
+| `formatNumber` | `FormatNumber` | ✓ |
+| `formatPercent` | `FormatPercent` | ✓ |
+| `freeFile` | `FreeFile` | ✓ |
+| `getAttr` | `GetAttr` | ✓ |
+| `getObject` | `GetObject` | ✓ |
+| `getSetting` | `GetSetting` | ✗ |
+| `hex` | `Hex` | ✓ |
+| `hour` | `Hour` | ✓ |
+| `iIf` | `IIf` | ✓ |
+| `inputBox` | `InputBox` | ✓ |
+| `inStr` | `InStr` | ✓ |
+| `inStrRev` | `InStrRev` | ✓ |
+| `int` | `Int` | ✓ |
+| `isArray` | `IsArray` | ✓ |
+| `isDate` | `IsDate` | ✓ |
+| `isEmpty` | `IsEmpty` | ✓ |
+| `isError` | `IsError` | ✓ |
+| `isMissing` | `IsMissing` | ✓ |
+| `isNull` | `IsNull` | ✓ |
+| `isNumeric` | `IsNumeric` | ✓ |
+| `isObject` | `IsObject` | ✓ |
+| `join` | `Join` | ✓ |
+| `kill` | `Kill` | ✓ |
+| `lBound` | `LBound` | ✓ |
+| `lCase` | `LCase` | ✓ |
+| `left` | `Left` | ✓ |
+| `len` | `Len` | ✓ |
+| `lenB` | `LenB` | ✓ |
+| `loc` | `Loc` | ✓ |
+| `lof` | `LOF` | ✓ |
+| `log` | `Log` | ✓ |
+| `lTrim` | `LTrim` | ✓ |
+| `mid` | `Mid` | ✓ |
+| `minute` | `Minute` | ✓ |
+| `mkDir` | `MkDir` | ✓ |
+| `month` | `Month` | ✓ |
+| `monthName` | `MonthName` | ✓ |
+| `msgBox` | `MsgBox` | ✓ |
+| `now` | `Now` | ✓ |
+| `objPtr` | `ObjPtr` | ✗ |
+| `oct` | `Oct` | ✓ |
+| `qbColor` | `QBColor` | ✗ |
+| `randomize` | `Randomize` | ✓ |
+| `replace` | `Replace` | ✓ |
+| `rgb` | `RGB` | ✓ |
+| `right` | `Right` | ✓ |
+| `rmDir` | `RmDir` | ✓ |
+| `rnd` | `Rnd` | ✓ |
+| `round` | `Round` | ✓ |
+| `rTrim` | `RTrim` | ✓ |
+| `saveSetting` | `SaveSetting` | ✗ |
+| `second` | `Second` | ✓ |
+| `sendKeys` | `SendKeys` | ✓ |
+| `setAttr` | `SetAttr` | ✓ |
+| `sgn` | `Sgn` | ✓ |
+| `shell` | `Shell` | ✓ |
+| `sin` | `Sin` | ✓ |
+| `space` | `Space` | ✓ |
+| `split` | `Split` | ✓ |
+| `sqr` | `Sqr` | ✓ |
+| `str` | `Str` | ✓ |
+| `strComp` | `StrComp` | ✓ |
+| `strConv` | `StrConv` | ✓ |
+| `string` | `String` | ✓ |
+| `strPtr` | `StrPtr` | ✗ |
+| `strReverse` | `StrReverse` | ✓ |
+| `Switch` | `Switch` | ✓ |
+| `tan` | `Tan` | ✓ |
+| `time` | `Time` | ✓ |
+| `timer` | `Timer` | ✓ |
+| `timeSerial` | `TimeSerial` | ✓ |
+| `timeValue` | `TimeValue` | ✓ |
+| `trim` | `Trim` | ✓ |
+| `typeName` | `TypeName` | ✓ |
+| `uBound` | `UBound` | ✓ |
+| `uCase` | `UCase` | ✓ |
+| `val` | `Val` | ✓ |
+| `varPtr` | `VarPtr` | ✗ |
+| `varType` | `VarType` | ✓ |
+| `weekday` | `Weekday` | ✓ |
+| `weekdayName` | `WeekdayName` | ✓ |
+| `year` | `Year` | ✓ |

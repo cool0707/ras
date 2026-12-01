@@ -2735,3 +2735,76 @@ fn book_samples_makes_the_workbooks_of_a_recipe() {
     assert!(out.contains("Typed.xlsx: レシピと違います"), "{out}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `ras doc`: a member of the type definitions with its VBA name and stand-in support, the
+/// members of a type, and the similar names of a name it does not have (spec §14.15).
+#[test]
+fn doc_looks_up_the_api() {
+    let dir = temp_dir("doc");
+    let (code, out, err) = ras(&dir, &["doc", "Range.find"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.starts_with("Excel.Range.find\n"), "{out}");
+    assert!(out.contains("VBA: Range.Find"), "{out}");
+    assert!(
+        out.contains(
+            "Excel 互換レイヤー（ras run・ras test・Excel を使わないデバッグ実行）: 使える"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("条件に一致する最初のセルを返す"), "{out}");
+
+    let (_, out, _) = ras(&dir, &["doc", "range.addcomment"]);
+    assert!(out.contains("無い（実行時エラー 438）"), "{out}");
+
+    let (code, out, _) = ras(&dir, &["doc", "--list", "Excel.Shape"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.lines().any(|l| l.starts_with("delete(): void")),
+        "{out}"
+    );
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("duplicate(): Excel.Shape")
+                && l.ends_with("［互換レイヤーに無い］")),
+        "{out}"
+    );
+
+    let (_, out, _) = ras(&dir, &["doc", "msgBox", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["vba"], "MsgBox");
+    assert_eq!(v["kind"], "function");
+    assert_eq!(v["standIn"], "available");
+
+    let (code, _, err) = ras(&dir, &["doc", "Range.fnd"]);
+    assert_ne!(code, 0);
+    assert!(
+        err.contains("似た名前: ") && err.contains("Excel.Range.find"),
+        "{err}"
+    );
+}
+
+/// The published list of what the stand-in has (`docs/standin-members.md`) is what
+/// `ras doc --stand-in` makes now: regenerate it with
+/// `RAS_LANG=ja ras doc --stand-in > docs/standin-members.md` (and `en` → `docs/en/`).
+#[test]
+fn standin_list_is_up_to_date() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (lang, file) in [
+        ("ja", "docs/standin-members.md"),
+        ("en", "docs/en/standin-members.md"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_ras"))
+            .args(["doc", "--stand-in"])
+            .env("RAS_LANG", lang)
+            .output()
+            .unwrap();
+        let made = String::from_utf8(out.stdout).unwrap();
+        let saved = std::fs::read_to_string(root.join(file))
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert!(
+            made == saved,
+            "{file} is out of date: RAS_LANG={lang} ras doc --stand-in > {file}"
+        );
+    }
+}

@@ -107,6 +107,153 @@ const CREATABLE: &[&str] = &[
     "excel.application",
 ];
 
+/// Whether a member works on the Excel stand-in (`ras run`, `ras test`, the debug run without Excel).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Availability {
+    /// The stand-in has it.
+    Available,
+    /// The stand-in does not have it (run-time error 438; 445 for a function of VBA).
+    Missing,
+    /// It needs Excel itself (run-time error 445).
+    NeedsExcel,
+    /// A setting of a format: taken, but not saved in the workbook.
+    NotSaved,
+    /// A worksheet function the stand-in does not calculate (run-time error 438).
+    NotCalculated,
+}
+
+impl Availability {
+    /// A short description, in the display language.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Availability::Available => ras_i18n::tr!("使える", "available"),
+            Availability::Missing => {
+                ras_i18n::tr!("無い（実行時エラー 438）", "missing (run-time error 438)")
+            }
+            Availability::NeedsExcel => ras_i18n::tr!(
+                "Excel が必要（実行時エラー 445）",
+                "needs Excel (run-time error 445)"
+            ),
+            Availability::NotSaved => ras_i18n::tr!(
+                "設定できるがブックに保存されない",
+                "can be set, but is not saved in the workbook"
+            ),
+            Availability::NotCalculated => ras_i18n::tr!(
+                "計算できない（実行時エラー 438）",
+                "not calculated (run-time error 438)"
+            ),
+        }
+    }
+
+    /// The key in machine-readable output.
+    pub fn key(self) -> &'static str {
+        match self {
+            Availability::Available => "available",
+            Availability::Missing => "missing",
+            Availability::NeedsExcel => "needs-excel",
+            Availability::NotSaved => "not-saved",
+            Availability::NotCalculated => "not-calculated",
+        }
+    }
+}
+
+/// How the stand-in's object `class` has member `host`, when the stand-in has that object.
+fn member_status(functions: &HashSet<String>, class: &str, host: &str) -> Option<Availability> {
+    let lower = host.to_lowercase();
+    if class == "WorksheetFunction" || (class == "Application" && functions.contains(&lower)) {
+        let calculated = crate::formula::lookup(&host.replace('_', ".")).is_some();
+        return Some(if calculated {
+            Availability::Available
+        } else {
+            Availability::NotCalculated
+        });
+    }
+    let m = table().get(class)?;
+    if let Some(saved) = &m.saved {
+        let item = class == "Borders" && matches!(lower.as_str(), "item" | "count");
+        return Some(if item || saved.contains(&lower) {
+            Availability::Available
+        } else {
+            Availability::NotSaved
+        });
+    }
+    if class == "Application" && lower == "run" {
+        return Some(Availability::NeedsExcel);
+    }
+    if m.excel.contains(&lower) {
+        return Some(Availability::NeedsExcel);
+    }
+    Some(if m.members.contains(&lower) {
+        Availability::Available
+    } else {
+        Availability::Missing
+    })
+}
+
+/// The functions of `Excel.WorksheetFunction` (lower case): `Application` has them too.
+fn worksheet_functions(prog: &Program) -> HashSet<String> {
+    prog.namespaces
+        .get("Excel")
+        .and_then(|ns| match ns.get("WorksheetFunction") {
+            Some(Sym::Class(c)) => Some(
+                prog.classes[*c]
+                    .methods
+                    .iter()
+                    .map(|&f| prog.fns[f].vba_name().to_lowercase())
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// Whether host function `f` works on the stand-in, when the stand-in models it.
+pub fn fn_availability(prog: &Program, f: FnId) -> Option<Availability> {
+    let d = &prog.fns[f];
+    match d.kind {
+        FnKind::Host { class: Some(c) } => {
+            let class = stand_in_class(&prog.classes[c])?;
+            member_status(&worksheet_functions(prog), class, d.vba_name())
+        }
+        FnKind::Host { class: None } => match prog.modules[d.module].key.as_str() {
+            "excel.d" => member_status(&worksheet_functions(prog), "Application", d.vba_name()),
+            "vba.d" => member_status(&HashSet::new(), "VBA", d.vba_name()),
+            _ if prog.modules[d.module].kind == ModuleKind::TypeDef
+                && !prog.modules[d.module].rel_path.starts_with("<stdlib>/") =>
+            {
+                Some(Availability::NeedsExcel)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether property `i` of host class `c` works on the stand-in, when the stand-in models it.
+pub fn field_availability(prog: &Program, c: ClassId, i: usize) -> Option<Availability> {
+    let class = stand_in_class(&prog.classes[c])?;
+    member_status(
+        &worksheet_functions(prog),
+        class,
+        prog.classes[c].fields[i].emitted_name(),
+    )
+}
+
+/// Whether what `res` names works on the stand-in, when the stand-in models it.
+pub fn availability(prog: &Program, res: &Res) -> Option<Availability> {
+    match res {
+        Res::Field(c, i) => field_availability(prog, *c, *i),
+        Res::Fn(f) | Res::Method(f) => fn_availability(prog, *f),
+        Res::Property { get, set } => fn_availability(prog, get.or(*set)?),
+        _ => None,
+    }
+}
+
+/// Whether host class `c` is an object the stand-in models.
+pub fn models_class(prog: &Program, c: ClassId) -> bool {
+    stand_in_class(&prog.classes[c]).is_some()
+}
+
 struct Walker<'p> {
     prog: &'p Program,
     module: ModuleId,
@@ -131,47 +278,42 @@ impl Walker<'_> {
 
     /// A member `host` (the type library's spelling) of the stand-in's object `class`, written `shown`.
     fn member(&mut self, span: Span, class: &str, host: &str, shown: &str) {
+        let Some(status) = member_status(self.functions, class, host) else {
+            return;
+        };
         let lower = host.to_lowercase();
-        let calculated = |name: &str| crate::formula::lookup(&name.replace('_', ".")).is_some();
-        if class == "WorksheetFunction"
-            || (class == "Application" && self.functions.contains(&lower))
-        {
-            if !calculated(host) {
+        match status {
+            Availability::Available => {}
+            Availability::NotCalculated => {
                 self.warn(span, "W0510", ras_i18n::trf!("`{shown}` は Excel 互換レイヤーでは計算できません（RAS 上の実行では実行時エラー 438 になります）", "`{shown}` is not calculated by the Excel stand-in (when running on RAS it raises run-time error 438)"));
             }
-            return;
-        }
-        let Some(m) = table().get(class) else { return };
-        if let Some(saved) = &m.saved {
-            let item = class == "Borders" && matches!(lower.as_str(), "item" | "count");
-            if !item && !saved.contains(&lower) {
+            Availability::NotSaved => {
                 self.warn(span, "W0513", ras_i18n::trf!("`{shown}` は Excel 互換レイヤーではブックに保存されません（実行中に設定した値を返すだけで、ブックの元の値は読めません）", "`{shown}` is not saved in the workbook by the Excel stand-in (it only gives back what was set while the program runs, not what the workbook has)"));
             }
-            return;
-        }
-        if class == "Application" && lower == "run" {
-            return self.warn(span, "W0511", ras_i18n::trf!("`{shown}`（手書き VBA の実行）には Excel が必要です（RAS 上の実行では実行時エラー 445 になります）。テストでは `mockRun`、`ras run` では `--replace-run` で置き換えられます", "`{shown}` (running hand-written VBA) needs Excel (when running on RAS it raises run-time error 445). Replace it with `mockRun` in tests and `--replace-run` in `ras run`"));
-        }
-        if m.excel.contains(&lower) {
-            return self.warn(
-                span,
-                "W0511",
-                ras_i18n::trf!(
-                    "`{shown}` には Excel が必要です（RAS 上の実行では実行時エラー 445 になります）",
-                    "`{shown}` needs Excel (when running on RAS it raises run-time error 445)"
-                ),
-            );
-        }
-        if !m.members.contains(&lower) {
-            let msg = if class == "VBA" {
-                ras_i18n::trf!(
-                    "`{shown}` は RAS 上の実行では使えません（実行時エラー 445 になります）",
-                    "`{shown}` is not available when running on RAS (it raises run-time error 445)"
-                )
-            } else {
-                ras_i18n::trf!("`{shown}` は Excel 互換レイヤーの `{class}` にありません（RAS 上の実行では実行時エラー 438 になります）", "`{shown}` is not in the Excel stand-in's `{class}` (when running on RAS it raises run-time error 438)")
-            };
-            self.warn(span, "W0510", msg);
+            Availability::NeedsExcel if class == "Application" && lower == "run" => {
+                self.warn(span, "W0511", ras_i18n::trf!("`{shown}`（手書き VBA の実行）には Excel が必要です（RAS 上の実行では実行時エラー 445 になります）。テストでは `mockRun`、`ras run` では `--replace-run` で置き換えられます", "`{shown}` (running hand-written VBA) needs Excel (when running on RAS it raises run-time error 445). Replace it with `mockRun` in tests and `--replace-run` in `ras run`"));
+            }
+            Availability::NeedsExcel => {
+                self.warn(
+                    span,
+                    "W0511",
+                    ras_i18n::trf!(
+                        "`{shown}` には Excel が必要です（RAS 上の実行では実行時エラー 445 になります）",
+                        "`{shown}` needs Excel (when running on RAS it raises run-time error 445)"
+                    ),
+                );
+            }
+            Availability::Missing => {
+                let msg = if class == "VBA" {
+                    ras_i18n::trf!(
+                        "`{shown}` は RAS 上の実行では使えません（実行時エラー 445 になります）",
+                        "`{shown}` is not available when running on RAS (it raises run-time error 445)"
+                    )
+                } else {
+                    ras_i18n::trf!("`{shown}` は Excel 互換レイヤーの `{class}` にありません（RAS 上の実行では実行時エラー 438 になります）", "`{shown}` is not in the Excel stand-in's `{class}` (when running on RAS it raises run-time error 438)")
+                };
+                self.warn(span, "W0510", msg);
+            }
         }
     }
 
@@ -339,20 +481,7 @@ impl<'a> Visit<'a> for Walker<'_> {
 
 /// The warnings for the modules of the project (its tests included, when they are loaded).
 pub fn check(prog: &Program) -> Vec<Diagnostic> {
-    let functions: HashSet<String> = prog
-        .namespaces
-        .get("Excel")
-        .and_then(|ns| match ns.get("WorksheetFunction") {
-            Some(Sym::Class(c)) => Some(
-                prog.classes[*c]
-                    .methods
-                    .iter()
-                    .map(|&f| prog.fns[f].vba_name().to_lowercase())
-                    .collect(),
-            ),
-            _ => None,
-        })
-        .unwrap_or_default();
+    let functions = worksheet_functions(prog);
     let mut out = Vec::new();
     for m in 0..prog.modules.len() {
         if prog.modules[m].kind != ModuleKind::User {

@@ -13,6 +13,7 @@
     clippy::needless_range_loop
 )]
 
+pub mod apidoc;
 pub mod astutil;
 pub mod check;
 pub mod collect;

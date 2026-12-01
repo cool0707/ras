@@ -579,6 +579,7 @@ describe("fill", () => {
 | `ras check` | 型チェックとリント（`--fix` で機械的に直せる警告を直す、`--message-format json` で JSON） |
 | `ras check --target stand-in` | Excel なしの実行で使えない API も警告する |
 | `ras explain E0301` | エラー・警告のコードの説明と直し方 |
+| `ras doc Range.find` | API のシグネチャ・説明・互換レイヤーで使えるか（`--list Excel.Worksheet` でメンバーの一覧） |
 | `ras run Module.func` | Excel なしで実行し、出力・エラー・変更されたセルを表示（`--json`、`--view` でグリッド表示の HTML） |
 | `ras test` | `test/**/*.test.ras` を実行（`-t 名前`、`--reporter json`） |
 | `ras book dump Book.xlsm` | シート・数式・名前の一覧（`--sheet Sheet1 --range A1:F20` でセル） |

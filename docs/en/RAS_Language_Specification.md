@@ -1151,6 +1151,7 @@ It validates in real time in the editor and emits `Diagnostic`s.
 | `ras sheet add` / `copy` / `remove` / `rename` / `list` | Adds, copies, deletes and renames sheets, changing the workbook and the files in `objects/` together (§14.16) |
 | `ras excel run <Module.proc> [args…]` / `ras excel compile` / `ras excel compare` | Writes the project into a copy of the workbook and runs a function, or compiles the VBA, in an Excel started for it; reads and answers the dialogs and shows where errors are in the `.ras` sources (Windows only, §14.17) |
 | `ras explain [<code>]` / `ras cheatsheet` | Shows the explanation of an error or warning code (§14.15) and the syntax cheat sheet |
+| `ras doc <name>` | Shows the API of the type definitions (signature, description, VBA name, whether the stand-in has it) (§14.15) |
 
 ### 7.4 Responsibilities of the VS Code extension (minimal)
 
@@ -3931,6 +3932,9 @@ ras book samples test/fixtures/samples.json --check    # are the files as the re
 
   `severity` is `error` / `warning` / `info` / `hint`. Lines and columns are 1-based, and columns are in UTF-16 code units (counted the same way as in editors). `fixes` are the edits that `ras check --fix` makes, and are present only when there are any. The results of user form checks (`forms/*.form.json`) are still only in the human-readable display.
 * **`ras explain <code>`:** Shows the meaning of that code, typical causes, and how to fix it (with an example for some). If the code is omitted, it prints a list. Every code the compiler emits has an explanation. In the human-readable display, when there are errors, it points to `ras explain`.
+* **`ras doc <name>`:** From the bundled type definitions and the project's declarations, shows the signature, the doc comment, the name in VBA and whether the Excel stand-in has it (the same judgement as `W0510`–`W0513` below) of a name (`Range.find`, `Excel.Worksheet`, `msgBox`, `xlUp`, `path.join`; case-insensitive). It is the same as the quick info of the language server. `--list` lists the members of a type, enum or module (one per line, marking those the stand-in cannot do), `--json` writes JSON (`name`, `kind`, `signature`, `vba`, `doc`, `standIn`). A name that does not exist fails, showing similar names. When the head of a name is both a type and a function (`range`), it is the type when a member follows (`Range.find` is `find` of `Excel.Range`), otherwise the one written in the same case.
+* **`ras doc --stand-in`:** Writes the list of the members of the objects the stand-in models and whether it has each, as Markdown (`--json`: one JSON object per line, with `object`). The reference's "Excel stand-in support" is this output; an automated test checks they match.
+* **Quick info:** The quick info of a member of an object the stand-in models shows whether the stand-in has it (available, missing, needs Excel, not saved in the workbook, not calculated), whatever the setting of `ras check --target stand-in`.
 * **`ras check --target stand-in`** (or `stand-in = true` under `[lint]` in `ras.toml`): Warns, before running, about things that cannot be used in runs that do not use Excel (`ras run`, `ras test`, Excel-less debug runs). It is not shown by default, because such code is fine when run as VBA in Excel.
 
   | Code | Description | Run-time error |

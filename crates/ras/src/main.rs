@@ -8,6 +8,7 @@ use clap::{Parser, Subcommand};
 use ras_i18n::{tr, trf};
 
 mod book;
+mod doc;
 mod excel;
 mod explain;
 mod forms;
@@ -120,6 +121,8 @@ enum Command {
         /// コード（省略するとコードの一覧）
         code: Option<String>,
     },
+    /// 型定義の API（シグネチャ・説明・VBA での名前・Excel 互換レイヤーで使えるか）を表示する
+    Doc(doc::DocArgs),
     /// テスト（test/**/*.test.ras）を Excel を使わずに RAS 上で実行する
     Test(test::TestArgs),
     /// ブックの中身をテキストで見る・比べる（Excel は不要）
@@ -1653,6 +1656,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             }
             None => Err(trf!("`{code}` という診断のコードはありません（`ras explain` でコードの一覧を表示します）", "There is no diagnostic code `{code}` (`ras explain` lists the codes)")),
         },
+        Command::Doc(args) => doc::cmd(find_root(project).ok().as_deref(), args),
         Command::Run(args) => cmd_run(&find_root(project)?, args),
         Command::Excel { action } => excel::cmd(&find_root(project)?, action),
         Command::Test(args) => test::cmd(&find_root(project)?, args),

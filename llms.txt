@@ -2,7 +2,7 @@
 
 > RAS は、TypeScript に似た構文から VBA（.bas / .cls）へ変換する言語とそのツール（`ras`）。Windows 版 Excel のマクロを、型チェック・テスト・Excel なしの実行つきで開発する。
 
-RAS のコードを書く・直すときは、まず早見表を読む。エラーのコードは `ras explain <コード>` で説明が出る。
+RAS のコードを書く・直すときは、まず早見表を読む。エラーのコードは `ras explain <コード>` で説明が出る。Excel・VBA のメンバーは `ras doc Range.find` で確かめる。
 
 ## まず読むもの
 
@@ -34,7 +34,7 @@ RAS のコードを書く・直すときは、まず早見表を読む。エラ�
 - §14.12 テスト: `test/*.test.ras`、`describe` / `test` / `expect`、フック、ブックの巻き戻し、置き換え（`mock*`）、`ras test` のオプションと JSON の形
 - §14.13 `ras run`: CLI からの実行、ダイアログの応答と置き換え、`--json` の形
 - §14.14 `ras book`: `dump` / `diff` / `view` の出力
-- §14.15 診断: `--message-format json` の形、`ras explain`、`ras check --target stand-in`
+- §14.15 診断: `--message-format json` の形、`ras explain`、`ras doc`、`ras check --target stand-in`
 - §15 プロジェクト構成: ディレクトリ、`ras.toml`、同梱の型定義（`Scripting`・`VBScript`・`ADODB.Stream`）、名前の綴り（camelCase）、RAS標準ライブラリ（文字列の幅 `width` / `leftWidth`・`toValue`・`split(/re/)`・`trim(chars)`、配列の `unique` / `flat`、`path` / `fs`、文字コードを指定したファイルの読み書き `fs.readText` / `writeText`（UTF-8（BOM の有無）・Shift_JIS など）、CSV・JSON・XML の解析と書き出し `csv` / `json` / `xml`、`console.time`。§15.4）
 - §16 エディタ支援: ドキュメントコメント、IntelliSense
 - §17 採用ライブラリ、§18 未決事項

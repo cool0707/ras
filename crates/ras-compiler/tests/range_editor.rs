@@ -149,3 +149,29 @@ fn last_cell_is_shown_as_a_property() {
         .expect("lastCell");
     assert_eq!(c.detail, "lastCell: Excel.Range");
 }
+
+#[test]
+fn hover_tells_whether_the_stand_in_has_the_member() {
+    let src = r#"
+export function g(r: Excel.Range) {
+    r.clearContents();
+    r.addComment("x");
+    const v = r.value;
+}
+"#;
+    let h = hover(src, "r.clearCon");
+    assert!(
+        h.contains("Excel 互換レイヤー（RAS 上の実行）: 使える"),
+        "{h}"
+    );
+    let h = hover(src, "r.addComm");
+    assert!(
+        h.contains("Excel 互換レイヤー（RAS 上の実行）: 無い（実行時エラー 438）"),
+        "{h}"
+    );
+    let h = hover(src, "r.val");
+    assert!(
+        h.contains("Excel 互換レイヤー（RAS 上の実行）: 使える"),
+        "{h}"
+    );
+}
