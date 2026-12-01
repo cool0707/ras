@@ -1780,7 +1780,7 @@ fn progress_bars_move_their_labels() {
     let expected = "\
 Upload progress 56 56%
 show pbUpload_Track,pbUpload_Bar,pbUpload_Caption,pbUpload_Value,btnStart
-  pbUpload_Track \"\" visible=true back=15066597 at 12,31.5 240x4.5
+  pbUpload_Track \"\" visible=true back=14145495 at 12,31.5 240x4.5
   pbUpload_Bar \"\" visible=true back=2147483661 at 12,31.5 134.25x4.5
   pbUpload_Caption \"Upload progress\" visible=true back=2147483663 at 12,12 204x16.5
   pbUpload_Value \"56%\" visible=true back=2147483663 at 216,12 36x16.5
@@ -1789,7 +1789,7 @@ show pbUpload_Track,pbUpload_Bar,pbUpload_Caption,pbUpload_Value,btnStart
   pbUpload_Caption \"Uploading\" visible=true back=2147483663 at 12,12 120x16.5
   pbUpload_Bar \"\" visible=true back=2147483661 at 12,31.5 120x4.5
   pbUpload_Value \"100%\" visible=false back=2147483663 at 132,12 0.75x16.5
-  pbUpload_Track \"\" visible=true back=15066597 at 12,31.5 120x4.5
+  pbUpload_Track \"\" visible=true back=14145495 at 12,31.5 120x4.5
 Upload progress 56 56%
 56
 ";

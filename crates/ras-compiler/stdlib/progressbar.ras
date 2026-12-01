@@ -24,12 +24,12 @@ const RAS_PB_VALUE_WIDTH = 36.0;
  * ほかのコントロールと同じようにプロパティを読み書きして操作する。
  *
  * 上の行に `caption`（左）と割合（右。`showValue`）を、下にバーを表示する。バーの色（`barColor`）を
- * デザインで指定しなければ、フォームを読み込んだときに Windows のアクセント カラーにする。
+ * デザインで指定しなければ、システム カラーの強調色（`vbHighlight`）になる。
  * @en A progress bar. A form's `ProgressBar` control (`this.pbUpload`) is an object of this class,
  * operated by reading and writing its properties like any other control.
  *
  * The top line shows `caption` (left) and the percentage (right; `showValue`), and the bar is below. If the bar color (`barColor`)
- * is not set in the design, it is set to the Windows accent color when the form is loaded.
+ * is not set in the design, it is the system highlight color (`vbHighlight`).
  */
 export class ProgressBar {
     private track: MSForms.Label = null;
@@ -59,7 +59,6 @@ export class ProgressBar {
         this.bar = controls.item(`${name}_Bar`);
         this.captionLabel = controls.item(`${name}_Caption`);
         this.valueLabel = controls.item(`${name}_Value`);
-        let accent = false;
         for (const item of this.track.tag.split("|")) {
             const eq = item.indexOf("=");
             if (eq < 0) continue;
@@ -69,7 +68,6 @@ export class ProgressBar {
             else if (key == "max") this.high = v;
             else if (key == "value") this.current = v;
             else if (key == "showValue") this.shows = v != 0.0;
-            else if (key == "accent") accent = v != 0.0;
         }
         this.x = this.track.left;
         this.w = this.track.width;
@@ -77,10 +75,6 @@ export class ProgressBar {
         this.y = this.captionLabel.top;
         this.h = this.track.top + this.track.height - this.y;
         this.shown = this.track.visible;
-        if (accent) {
-            const color = accentColor();
-            if (color >= 0) this.bar.backColor = color;
-        }
     }
 
     /**
@@ -354,21 +348,4 @@ function place(label: MSForms.Label, left: double, top: double, width: double, h
     label.top = top as float;
     label.width = Math.max(width, 0.75) as float;
     label.height = Math.max(height, 0.75) as float;
-}
-
-/**
- * Windows のアクセント カラー（VBA の色の値）。分からなければ -1。
- * @en The Windows accent color (a VBA color value), or -1 if unknown.
- */
-function accentColor(): int {
-    let color = -1;
-    try {
-        const shell: any = createObject("WScript.Shell");
-        const v: any = shell.regRead("HKCU\\Software\\Microsoft\\Windows\\DWM\\AccentColor");
-        // 0xAABBGGRR: 下位 24 ビットが VBA の色（&HBBGGRR）。
-        color = (v as int) & 0xFFFFFF;
-    } catch {
-        color = -1;
-    }
-    return color;
 }

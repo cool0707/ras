@@ -12,11 +12,10 @@
 //! ```
 //!
 //! The track label keeps what the labels cannot show in its `Tag`
-//! (`RAS.ProgressBar|min=0|max=100|value=56|showValue=1|accent=1`). The bundled
+//! (`RAS.ProgressBar|min=0|max=100|value=56|showValue=1`). The bundled
 //! RAS class `ProgressBar` (`ras-compiler/stdlib/progressbar.ras`) reads it when
 //! the form loads and moves the labels when the code sets `value`, `caption` and
-//! the other properties. Without `barColor`, the bar takes the accent color of
-//! Windows when the form loads (`highlight` until then).
+//! the other properties. Without `barColor`, the bar is the system color `highlight`.
 //!
 //! The layout here is the one of the class's `layout()` and of the debug run's
 //! `progressParts` (`ras-compiler/src/js/forms.js`); the three must agree.
@@ -42,8 +41,11 @@ pub const DEFAULT_BAR_HEIGHT: f64 = 4.5;
 pub const GAP: f64 = 3.0;
 /// Width of the label of the percentage, in points.
 pub const VALUE_WIDTH: f64 = 36.0;
-/// Color of the track when omitted.
-pub const DEFAULT_TRACK_COLOR: &str = "#E5E5E5";
+/// Color of the track when omitted: as far from the form's `buttonFace` (#F0F0F0) as
+/// #E5E5E5 is from white (a contrast ratio of 1.26).
+pub const DEFAULT_TRACK_COLOR: &str = "#D7D7D7";
+/// Color of the bar when omitted (a system color).
+pub const DEFAULT_BAR_COLOR: &str = "highlight";
 
 /// Whether `control_type` is the progress bar.
 pub fn is_progress_bar(control_type: &str) -> bool {
@@ -138,14 +140,13 @@ pub fn layout(
 }
 
 /// The `Tag` of the track label: what the class needs that the labels do not show.
-pub fn tag(settings: &Settings, accent: bool) -> String {
+pub fn tag(settings: &Settings) -> String {
     format!(
-        "{TAG_PREFIX}|min={}|max={}|value={}|showValue={}|accent={}",
+        "{TAG_PREFIX}|min={}|max={}|value={}|showValue={}",
         settings.min,
         settings.max,
         settings.value,
         u8::from(settings.show_value),
-        u8::from(accent)
     )
 }
 
@@ -174,9 +175,10 @@ pub fn parts(control: &FormSpecControl) -> Vec<FormSpecControl> {
     let top = control.top.unwrap_or(0.0);
     let width = control.width.unwrap_or(DEFAULT_WIDTH);
     let height = control.height.unwrap_or(DEFAULT_HEIGHT);
-    let bar_color = control.scalar("barColor").and_then(color);
-    let accent = bar_color.is_none();
-    let bar_color = bar_color.unwrap_or_else(|| system("highlight"));
+    let bar_color = control
+        .scalar("barColor")
+        .and_then(color)
+        .unwrap_or_else(|| system(DEFAULT_BAR_COLOR));
     let track_color = control
         .scalar("trackColor")
         .and_then(color)
@@ -212,7 +214,7 @@ pub fn parts(control: &FormSpecControl) -> Vec<FormSpecControl> {
     };
     let mut track = label(PARTS[0], 0);
     track.back_color = Some(track_color);
-    track.tag = Some(tag(&settings, accent));
+    track.tag = Some(tag(&settings));
     let mut bar = label(PARTS[1], 1);
     bar.back_color = Some(bar_color);
     // A label is at least a pixel wide: an empty bar is hidden instead.
@@ -271,8 +273,9 @@ pub fn expand(spec: &FormSpec) -> FormSpec {
     out
 }
 
-/// The settings recorded in the `Tag` of a track label, if it is one.
-fn read_tag(tag: &str) -> Option<(Settings, bool)> {
+/// The settings recorded in the `Tag` of a track label, if it is one. (Workbooks
+/// written before may also have `accent=`, which is ignored.)
+fn read_tag(tag: &str) -> Option<Settings> {
     let mut items = tag.split('|');
     if items.next()? != TAG_PREFIX {
         return None;
@@ -284,7 +287,6 @@ fn read_tag(tag: &str) -> Option<(Settings, bool)> {
         show_value: true,
         bar_height: DEFAULT_BAR_HEIGHT,
     };
-    let mut accent = true;
     for item in items {
         let Some((key, value)) = item.split_once('=') else {
             continue;
@@ -297,11 +299,10 @@ fn read_tag(tag: &str) -> Option<(Settings, bool)> {
             "max" => settings.max = n,
             "value" => settings.value = n,
             "showValue" => settings.show_value = n != 0.0,
-            "accent" => accent = n != 0.0,
             _ => {}
         }
     }
-    Some((settings, accent))
+    Some(settings)
 }
 
 /// Turns the labels of each progress bar of a form read from a workbook (`ras form pull`)
@@ -327,7 +328,7 @@ pub fn collapse(spec: &mut FormSpec) {
                 part(PARTS[3])?,
             ))
         });
-        let Some((track_at, base, (settings, accent), bar_at, caption_at, value_at)) = found else {
+        let Some((track_at, base, settings, bar_at, caption_at, value_at)) = found else {
             return;
         };
         let track = &spec.controls[track_at];
@@ -356,10 +357,8 @@ pub fn collapse(spec: &mut FormSpec) {
         let differs = |c: &Option<FormSpecColor>, default: &FormSpecColor| {
             c.as_ref().filter(|c| *c != default).map(|c| json!(c))
         };
-        if !accent {
-            if let Some(c) = &bar.back_color {
-                put("barColor", json!(c));
-            }
+        if let Some(c) = differs(&bar.back_color, &system(DEFAULT_BAR_COLOR)) {
+            put("barColor", c);
         }
         if let Some(c) = differs(&track.back_color, &rgb(DEFAULT_TRACK_COLOR)) {
             put("trackColor", c);
@@ -440,12 +439,13 @@ mod tests {
         };
         assert_eq!(
             track.tag.as_deref(),
-            Some("RAS.ProgressBar|min=0|max=100|value=56|showValue=1|accent=1")
+            Some("RAS.ProgressBar|min=0|max=100|value=56|showValue=1")
         );
         assert_eq!((track.top, track.height), (Some(31.5), Some(4.5)));
         // 56% of 240 pt is 134.4 pt: 179.2 px, written as 179 px.
         assert_eq!(bar.width, Some(134.25));
         assert_eq!(bar.back_color.as_ref().unwrap().value, "highlight");
+        assert_eq!(track.back_color.as_ref().unwrap().value, "#D7D7D7");
         assert_eq!(caption.caption.as_deref(), Some("Upload progress"));
         assert_eq!(caption.width, Some(204.0));
         assert_eq!(value.caption.as_deref(), Some("56%"));
@@ -463,7 +463,7 @@ mod tests {
         let track = &expanded.controls[0];
         assert_eq!(
             track.tag.as_deref(),
-            Some("RAS.ProgressBar|min=10|max=20|value=10|showValue=0|accent=0")
+            Some("RAS.ProgressBar|min=10|max=20|value=10|showValue=0")
         );
         assert_eq!(expanded.controls[1].visible, Some(false));
         assert_eq!(

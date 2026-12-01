@@ -376,7 +376,7 @@ function submit() {
 ```typescript
 // forms/frmWork.ras（プログレスバー。.form.json に
 // { "type": "ProgressBar", "name": "pbWork", "caption": "処理中", "value": 0 } を置く。
-// キャプション・割合・バーを表示し、バーの既定の色は Windows のアクセント カラー）
+// キャプション・割合・バーを表示し、バーの既定の色はシステム カラーの強調色 highlight）
 @on("btnOK.Click")
 function run() {
     const total = 200;

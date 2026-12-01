@@ -3222,8 +3222,8 @@ frmUpload.pbUpload.value = 0;
   | `min` / `max` | The range of values (`max` is greater than `min`) | 0 / 100 |
   | `showValue` | Show the percentage (`56%`) at the upper right | `true` |
   | `barHeight` | The thickness of the bar (points) | 4.5 (6 pixels) |
-  | `barColor` | The color of the bar | The Windows accent color (see below) |
-  | `trackColor` | The color of the bar's background | `#E5E5E5` |
+  | `barColor` | The color of the bar | The system color `highlight` (see below) |
+  | `trackColor` | The color of the bar's background | `#D7D7D7` (see below) |
   | `foreColor` / `font` | The text color and font of `caption` (`font` is also used for the percentage) | The label default |
   | `valueColor` | The text color of the percentage | `grayText` |
 
@@ -3233,7 +3233,7 @@ frmUpload.pbUpload.value = 0;
 
   | Label | Position | Contents |
   |---|---|---|
-  | `<name>_Track` | The bottom edge. Height `barHeight`, the full width | The background (`trackColor`). Its `Tag` holds settings that a label cannot express (`RAS.ProgressBar\|min=0\|max=100\|value=56\|showValue=1\|accent=1`) |
+  | `<name>_Track` | The bottom edge. Height `barHeight`, the full width | The background (`trackColor`). Its `Tag` holds settings that a label cannot express (`RAS.ProgressBar\|min=0\|max=100\|value=56\|showValue=1`) |
   | `<name>_Bar` | Same as `_Track`. The width is the percentage (rounded to pixels) | The bar (`barColor`). Hidden when the value is at or below `min` |
   | `<name>_Caption` | The top edge. The height is the total minus the bar and a 3pt gap; the width is the total minus the 36pt for the percentage | `caption` (transparent background) |
   | `<name>_Value` | The upper right. Width 36pt | The percentage (right-aligned, transparent background; hidden if `showValue` is `false`) |
@@ -3267,8 +3267,8 @@ frmUpload.pbUpload.value = 0;
       …
   ```
 
-* **Accent color:** If `barColor` is omitted, the workbook is written with the system color `highlight` (the Windows default highlight color; `#0078D7` on Windows 10 / 11), and when the form is loaded it is changed to the accent color in the Windows settings (the registry value `HKCU\Software\Microsoft\Windows\DWM\AccentColor`). In environments where it cannot be read, it stays `highlight`. The designer draws it with the CSS system color `AccentColor` (`#0078D7` in browsers that do not support it).
-* **Debug runs:** The form panel (§14.10.7) draws it as the same four labels as when writing, and operates it with the same class. The accent color is not read (it is drawn with `highlight`).
+* **Default colors:** If `barColor` is omitted, the workbook is written with the system color `highlight` (`vbHighlight`, the background of selected items; `#0078D7` on Windows 10 / 11). The designer draws it as `#0078D7`. The default `trackColor`, `#D7D7D7`, is the gray whose contrast ratio with the form's default background (`buttonFace`, `#F0F0F0`) is the same as that of `#E5E5E5` on white (about 1.26). An `accent=` in the `Tag` of workbooks written earlier is ignored.
+* **Debug runs:** The form panel (§14.10.7) draws it as the same four labels as when writing, and operates it with the same class.
 * **Designer:** `ProgressBar` is in the "Standard" section of the toolbox. It is drawn on the canvas with the same layout as when written, can be moved and resized like other controls, and the properties in the table above can be edited in the property grid.
 
 #### 14.11.14 File and folder picker (`FilePicker`)

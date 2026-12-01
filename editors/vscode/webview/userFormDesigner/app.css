@@ -428,16 +428,11 @@ header {
   white-space: nowrap;
 }
 .progress-track {
-  background-color: #e5e5e5;
+  background-color: #d7d7d7;
 }
 .progress-bar {
-  /* The accent color of Windows, which the bar takes when the form loads; Highlight elsewhere. */
-  background-color: AccentColor;
-}
-@supports not (background-color: AccentColor) {
-  .progress-bar {
-    background-color: #0078d7;
-  }
+  /* The system color highlight (vbHighlight), as on Windows 10 / 11. */
+  background-color: #0078d7;
 }
 /* RAS's file picker: a sunken text box and a button side by side (ras-form picker.rs). */
 .control.filepicker {

@@ -376,7 +376,7 @@ function submit() {
 ```typescript
 // forms/frmWork.ras (progress bar. Put
 // { "type": "ProgressBar", "name": "pbWork", "caption": "Working", "value": 0 } in the .form.json.
-// It shows a caption, a percentage, and the bar; the bar's default color is the Windows accent color)
+// It shows a caption, a percentage, and the bar; the bar's default color is the system highlight color)
 @on("btnOK.Click")
 function run() {
     const total = 200;

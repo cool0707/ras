@@ -3222,8 +3222,8 @@ frmUpload.pbUpload.value = 0;
   | `min` / `max` | 値の範囲（`max` は `min` より大きい） | 0 / 100 |
   | `showValue` | 割合（`56%`）を右上に表示する | `true` |
   | `barHeight` | バーの太さ（ポイント） | 4.5（6 ピクセル） |
-  | `barColor` | バーの色 | Windows のアクセント カラー（下記） |
-  | `trackColor` | バーの下地の色 | `#E5E5E5` |
+  | `barColor` | バーの色 | システム カラー `highlight`（下記） |
+  | `trackColor` | バーの下地の色 | `#D7D7D7`（下記） |
   | `foreColor` / `font` | `caption` の文字色とフォント（`font` は割合にも使う） | ラベルの既定 |
   | `valueColor` | 割合の文字色 | `grayText` |
 
@@ -3233,7 +3233,7 @@ frmUpload.pbUpload.value = 0;
 
   | ラベル | 位置 | 内容 |
   |---|---|---|
-  | `<名前>_Track` | 下端。高さ `barHeight`、幅は全体 | 下地（`trackColor`）。`Tag` に、ラベルでは表せない設定（`RAS.ProgressBar\|min=0\|max=100\|value=56\|showValue=1\|accent=1`）を持つ |
+  | `<名前>_Track` | 下端。高さ `barHeight`、幅は全体 | 下地（`trackColor`）。`Tag` に、ラベルでは表せない設定（`RAS.ProgressBar\|min=0\|max=100\|value=56\|showValue=1`）を持つ |
   | `<名前>_Bar` | `_Track` と同じ。幅は割合（ピクセルに丸める） | バー（`barColor`）。値が `min` 以下のときは非表示 |
   | `<名前>_Caption` | 上端。高さは全体からバーと間隔 3pt を引いたもの、幅は割合の 36pt を除いたもの | `caption`（背景は透明） |
   | `<名前>_Value` | 右上。幅 36pt | 割合（右揃え、背景は透明。`showValue` が `false` なら非表示） |
@@ -3267,8 +3267,8 @@ frmUpload.pbUpload.value = 0;
       …
   ```
 
-* **アクセント カラー:** `barColor` を省略すると、ブックにはシステム カラー `highlight`（Windows の既定の強調色。Windows 10 / 11 では `#0078D7`）で書き込み、フォームを読み込んだときに、Windows の設定のアクセント カラー（レジストリの `HKCU\Software\Microsoft\Windows\DWM\AccentColor`）に変える。読めない環境では `highlight` のまま。デザイナーは、CSS のシステム カラー `AccentColor`（使えないブラウザでは `#0078D7`）で描く。
-* **デバッグ実行:** フォームのパネル（§14.10.7）では、書き込みと同じ 4 つのラベルとして描き、同じクラスで操作する。アクセント カラーは読まない（`highlight` で描く）。
+* **既定の色:** `barColor` を省略すると、システム カラー `highlight`（`vbHighlight`。選択した項目の背景の色で、Windows 10 / 11 では `#0078D7`）で書き込む。デザイナーは `#0078D7` で描く。`trackColor` の既定の `#D7D7D7` は、フォームの既定の背景（`buttonFace`、`#F0F0F0`）とのコントラスト比が、白地に `#E5E5E5` を置いたときと同じ（約 1.26）になる灰色。それより前に書き込んだブックの `Tag` の `accent=` は無視する。
+* **デバッグ実行:** フォームのパネル（§14.10.7）では、書き込みと同じ 4 つのラベルとして描き、同じクラスで操作する。
 * **デザイナー:** ツールボックスの「標準」に `ProgressBar` がある。キャンバスには書き込むのと同じ配置で描き、ほかのコントロールと同じく移動・サイズ変更でき、プロパティ グリッドで上の表のプロパティを編集できる。
 
 #### 14.11.14 ファイル・フォルダーの選択欄（`FilePicker`）

@@ -13,7 +13,7 @@ These are controls provided by RAS that you can place in a user form design (`fo
   "left": 12, "top": 12, "width": 240, "height": 24 }
 ```
 
-When written, it becomes four labels (`<name>_Track`, `<name>_Bar`, `<name>_Caption`, `<name>_Value`). If the design does not specify the bar color (`barColor`), the Windows accent color is used when the form is loaded.
+When written, it becomes four labels (`<name>_Track`, `<name>_Bar`, `<name>_Caption`, `<name>_Value`). If the design does not specify the bar color (`barColor`), it is the system highlight color (`vbHighlight`).
 
 ## File / folder picker (FilePicker)
 

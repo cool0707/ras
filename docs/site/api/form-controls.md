@@ -13,7 +13,7 @@ api: progressbar, filepicker
   "left": 12, "top": 12, "width": 240, "height": 24 }
 ```
 
-書き込み時に 4 つのラベル（`<名前>_Track`・`<名前>_Bar`・`<名前>_Caption`・`<名前>_Value`）になります。バーの色（`barColor`）をデザインで指定しなければ、フォームを読み込んだときに Windows のアクセント カラーにします。
+書き込み時に 4 つのラベル（`<名前>_Track`・`<名前>_Bar`・`<名前>_Caption`・`<名前>_Value`）になります。バーの色（`barColor`）をデザインで指定しなければ、システム カラーの強調色（`vbHighlight`）になります。
 
 ## ファイル・フォルダーの選択欄（FilePicker）
 

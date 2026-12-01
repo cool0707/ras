@@ -1107,8 +1107,8 @@ export class Progress implements RAS_DialogHost {
         RAS_Place(pct, x + width - 36.0, y, 36.0, 16.5);
         RAS_Place(track, x, y + 19.5, width, 4.5);
         RAS_Place(fill, x, y + 19.5, 0.75, 4.5);
-        track.backColor = 0xE5E5E5;
-        track.tag = `RAS.ProgressBar|min=0|max=${max}|value=0|showValue=1|accent=1`;
+        track.backColor = 0xD7D7D7;
+        track.tag = `RAS.ProgressBar|min=0|max=${max}|value=0|showValue=1`;
         fill.backColor = -2147483635;          // システム カラー highlight（&H8000000D）
         cap.backStyle = 0;
         pct.backStyle = 0;
