@@ -396,12 +396,15 @@ A cell value can be, besides numbers, strings, and so on, a cell error value (`#
 * **Uses that are not warned:** `== null` / `!= null` (they become `IsEmpty` / `IsNull`), `??` (an error value is not `null`, so the result is also `cellValue`), `typeof`, template literals (they become `Error 2042`, same as `CStr`), member references, assignment to `cellValue` variables, arguments, and fields, and `as any` (which states explicitly that it is used as is). In the bundled type definitions, arguments that accept error values are `cellValue` (`isError`, `isNumeric`, `isDate`, `isEmpty`, `isNull`, `isObject`, `isArray`, `typeName`, `varType`, `debug.print`, the lookup value of `match` / `vLookup` of `Application`, and the judgment functions of `WorksheetFunction` such as `isError` / `isNA` / `isErr` / `ifError` / `ifNa`). `console.log` also accepts it.
 * **Narrowing (same scope as §2.6.4):** For a `cellValue` in a local variable or argument, it becomes `any` on the false side of `isError(v)` (VBA's `IsError`, `WorksheetFunction.IsError`), on the true side of `isNumeric(v)` / `isDate(v)` / `isEmpty(v)` / `isNull(v)` / `isObject(v)` / `isArray(v)`, and on the false side of `typeof v == "Error"`. For other type names such as `typeof v == "String"`, it becomes that type on the true side. The same applies after exiting, as in `if (isError(v)) continue;`. If the variable is assigned within that scope, the narrowing does not hold.
 * **Conversion:** `Excel.errorToNull(v)` turns an error value into `null` and changes the `cellValue` in the type to `any` (`cellValue[][]` becomes `any[][]`; §13.3). Add a default value with `??` (`Excel.errorToNull(v) ?? 0`).
+* **Warning (`W0315`):** A cell also holds text people typed ("twelve" in a column of quantities, "TBD" in a column of dates). VBA's `CInt` / `CLng` / `CLngLng` / `CLngPtr` / `CByte` / `CSng` / `CDbl` / `CCur` / `CDec` raise run-time error 13 on text that is not a number, and `CDate` on text that is not a date, so a conversion of a cell's value without a check is warned about. It applies when the argument is a `cellValue` value, or a local variable initialized with one (or with the `any` / `string` result of a function given one, such as `Excel.errorToNull(…)` or `trim(…)`), also after `isError()` has narrowed it to `any`. There is no warning when the same function checks the same expression with `isNumeric(…)` (`isDate(…)` for `cDate`) or `typeof`. `W0313` is not given for the same argument (`W0315` covers it). No warnings are issued in test files.
 
 ```typescript
 const v = ws.range("A1").value;          // v: cellValue
 if (v == "Done") { ... }                  // warning W0313 (a run-time error for #N/A)
 if (isError(v)) return;
 if (v == "Done") { ... }                  // v: any. No warning
+const n = cLng(v);                       // warning W0315 (a run-time error for "twelve")
+if (isNumeric(v)) total += cLng(v);      // no warning
 
 const rows = Excel.errorToNull(ws.range("A1:C9").toArray());   // any[][]
 const price = Excel.errorToNull(ws.cells(r, 3).value) ?? 0;
@@ -3699,6 +3702,7 @@ The test result event of `--reporter json` has the following form.
 #### 14.12.8 Workbooks of failed tests
 
 * For a failed test, the workbooks at the moment of failure (the project's workbook and the workbooks opened by the test) are saved to `build/test/workbooks/<test file name>/<test full name>.xlsx` (the saving method and limitations are the same as in §14.10.8; the VBA project is not included). You can check what the test wrote with Excel or other tools.
+* The result of a failed test shows, for each workbook saved, the differences of the cells from the start of the test (when the `beforeAll` hooks enclosing it had finished), in the same form as `ras book diff` (§14.14; the first 20 cells in the human-readable output). With `--reporter json` they are `diffs` (`[{ "workbook", "diff" }]`, `diff` as `ras book diff --format json` gives it). A workbook the test opened itself (`useWorkbook` and so on) has no start, so it is not shown. `--excel` does not show them.
 * With `save-workbooks = "always"` in `[test]`, the workbooks of passed tests are also saved. With `"never"`, nothing is saved.
 * Characters that cannot be used in file names (such as the `>` in `> `) are replaced with `_` (`rebuildReport _ writes twice the row number in column C.xlsx`). Other workbooks opened by the test are saved as `<test full name> - <workbook name>.xlsx`.
 
@@ -3931,11 +3935,13 @@ ras book samples test/fixtures/samples.json --check    # are the files as the re
 
   | Code | Description | Run-time error |
   |---|---|---|
-  | `W0510` | Members not in the Excel stand-in's `Application` / `Workbooks` / `Workbook` / `Sheets` / `Worksheet` / `Range` / `Names` / `Name` / `Sort`, and VBA standard functions not in the runtime | 438 (445 for VBA standard functions) |
-  | `W0511` | Operations that need Excel itself (`application.run` and handwritten VBA in `types/*.d.ras`, `getOpenFilename` / `getSaveAsFilename` / `fileDialog`, `onTime`) | 445 |
+  | `W0510` | Members not in the Excel stand-in's `Application` / `Workbooks` / `Workbook` / `Sheets` / `Worksheet` / `Range` / `Names` / `Name` / `Sort` / `Hyperlinks` / `Hyperlink` / `OLEObjects` / `OLEObject` / `Shapes` / `Shape` / `ControlFormat` / `FileDialog`, worksheet functions (`WorksheetFunction`) the stand-in cannot calculate, and VBA standard functions not in the runtime | 438 (445 for VBA standard functions) |
+  | `W0511` | Operations that need Excel itself (`application.run` and handwritten VBA in `types/*.d.ras`, `getOpenFilename` / `getSaveAsFilename` / `fileDialog`, `onTime`, `Worksheet.copy()` / `move()` without a destination) | 445 |
   | `W0512` | COM objects that cannot be created (a ProgID written as a string literal in `createObject("...")`, a host class that is `new`ed; other than `Scripting.FileSystemObject`, `Scripting.Dictionary`, `VBScript.RegExp`, `ADODB.Stream`) | 429 |
+  | `W0513` | Format settings the stand-in does not save in the workbook (those of `Font` / `Interior` / `Borders` / `Border` / `PageSetup` other than the saved ones; they can be set, but only give back what was set while the program runs, not what the workbook has) | None |
+  | `W0514` | Argument values the stand-in does not support (a color or icon `operator` of `autoFilter` (`xlFilterCellColor` / `xlFilterFontColor` / `xlFilterIcon`), a `sortOn` of `sortFields.add` / `add2` other than values). Only arguments written as numbers or enum members are checked | 1004 |
 
-  The list of members the stand-in has (`crates/ras-compiler/stdlib/standin.json`) is generated from the stand-in's implementation by `tools/standin/members.js`, and automated tests verify that it matches the implementation. Only references to members whose type is known are checked (members of `any` / `object`, members of union-typed values, and members of objects not in the table above, such as `Font` / `Interior` / `Borders`, are not checked). Cases that are unusable depending on argument values (such as copying a sheet to another workbook) are not checked either.
+  The list of members the stand-in has (`crates/ras-compiler/stdlib/standin.json`) is generated from the stand-in's implementation by `tools/standin/members.js`, and automated tests verify that it matches the implementation. The list of settings `Font` / `Interior` / `Border` / `PageSetup` save in the workbook is generated the same way. Only references to members whose type is known are checked (members of `any` / `object`, members of union-typed values, and members of objects not in the table above are not checked). Of argument values, only those of `W0511` / `W0514` above are checked (what is known only when it runs, such as copying a sheet to another workbook, is not).
 
 ### 14.16 Adding, duplicating, deleting, and renaming sheets (`ras sheet`)
 

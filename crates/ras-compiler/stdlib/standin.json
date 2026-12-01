@@ -330,12 +330,18 @@
  },
  "Shape": {
   "members": [
+   "BottomRightCell",
    "ControlFormat",
+   "Delete",
+   "Fill",
    "FormControlType",
+   "GroupItems",
    "Name",
+   "OLEFormat",
    "OnAction",
    "Parent",
    "TextFrame",
+   "TopLeftCell",
    "Type",
    "Visible"
   ],
@@ -359,6 +365,65 @@
    "Value"
   ],
   "excel": []
+ },
+ "FileDialog": {
+  "members": [
+   "AllowMultiSelect",
+   "ButtonName",
+   "DialogType",
+   "Execute",
+   "FilterIndex",
+   "Filters",
+   "InitialFileName",
+   "InitialView",
+   "SelectedItems",
+   "Show",
+   "Title"
+  ],
+  "excel": []
+ },
+ "Font": {
+  "saved": [
+   "bold",
+   "color",
+   "colorindex",
+   "italic",
+   "name",
+   "size",
+   "strikethrough",
+   "subscript",
+   "superscript",
+   "underline"
+  ]
+ },
+ "Interior": {
+  "saved": [
+   "color",
+   "colorindex",
+   "pattern",
+   "patterncolor"
+  ]
+ },
+ "Border": {
+  "saved": [
+   "color",
+   "colorindex",
+   "linestyle",
+   "weight"
+  ]
+ },
+ "Borders": {
+  "saved": [
+   "color",
+   "colorindex",
+   "linestyle",
+   "weight"
+  ]
+ },
+ "PageSetup": {
+  "saved": [
+   "printarea"
+  ]
  },
  "VBA": {
   "members": [

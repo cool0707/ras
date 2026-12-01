@@ -43,7 +43,7 @@ Instead of Excel, it loads the workbook file and reads and writes its cells. `ra
 You can check before running whether the APIs you use exist in the stand-in.
 
 ```sh
-ras check --target stand-in               # warns about members the stand-in lacks (W0510), operations that need Excel (W0511) and COM objects that cannot be created (W0512)
+ras check --target stand-in               # warns about members the stand-in lacks (W0510), operations that need Excel (W0511), COM objects that cannot be created (W0512), formats not saved in the workbook (W0513) and argument values it does not support (W0514)
 ```
 
 Writing `stand-in = true` under `[lint]` in `ras.toml` makes it always warn. The list of supported members is in §14.10.8 of the [language specification](spec.md).

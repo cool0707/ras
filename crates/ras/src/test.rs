@@ -86,7 +86,13 @@ struct TestResult {
     printed: Vec<String>,
     warnings: Vec<String>,
     workbook: Option<Json>,
+    /// What a failed test changed in each workbook it saved: (the workbook, the differences
+    /// from the start of the test).
+    diffs: Vec<(String, Result<ras_workbook::diff::Diff, String>)>,
 }
+
+/// The cells of a failed test's differences shown (`ras book diff` shows them all).
+const SHOWN_CELLS: usize = 20;
 
 impl TestResult {
     fn json(&self) -> Json {
@@ -100,7 +106,44 @@ impl TestResult {
         if let Some(w) = &self.workbook {
             o["workbook"] = w.clone();
         }
+        if !self.diffs.is_empty() {
+            o["diffs"] = self
+                .diffs
+                .iter()
+                .map(|(w, d)| match d {
+                    Ok(d) => json!({ "workbook": w, "diff": ras_workbook::diff::to_json(d) }),
+                    Err(e) => json!({ "workbook": w, "diffError": e }),
+                })
+                .collect();
+        }
         o
+    }
+
+    /// The differences of the workbooks a failed test saved from what they were when it
+    /// started: the test run writes those as they were into `.before/` beside them (spec
+    /// §14.12.8), read here and removed.
+    fn read_diffs(&mut self, root: &Path) {
+        let files: Vec<String> = match &self.workbook {
+            Some(Json::String(w)) => vec![w.clone()],
+            Some(Json::Array(ws)) => ws
+                .iter()
+                .filter_map(|w| w.as_str().map(str::to_string))
+                .collect(),
+            _ => Vec::new(),
+        };
+        for w in files {
+            let after = root.join(&w);
+            let (Some(dir), Some(name)) = (after.parent(), after.file_name()) else {
+                continue;
+            };
+            let before = dir.join(".before").join(name);
+            if !before.is_file() {
+                continue;
+            }
+            self.diffs.push((w, crate::book::compare(&before, &after)));
+            let _ = std::fs::remove_file(&before);
+            let _ = std::fs::remove_dir(dir.join(".before"));
+        }
     }
 
     fn full_name(&self) -> String {
@@ -129,6 +172,7 @@ fn result_of(file: &str, e: &Json) -> TestResult {
         printed: strings(&e["printed"]),
         warnings: strings(&e["warnings"]),
         workbook: e.get("workbook").cloned(),
+        diffs: Vec::new(),
     }
 }
 
@@ -554,7 +598,8 @@ fn run_file(
                 }
                 "test" => {
                     *current = None;
-                    let r = result_of(file, &e);
+                    let mut r = result_of(file, &e);
+                    r.read_diffs(s.root);
                     reported.insert(r.name.clone());
                     on_result(&r);
                     run.results.push(r);
@@ -572,6 +617,7 @@ fn run_file(
                         printed: Vec::new(),
                         warnings: Vec::new(),
                         workbook: None,
+                        diffs: Vec::new(),
                     };
                     on_result(&r);
                     run.results.push(r);
@@ -654,6 +700,7 @@ fn run_file(
                 printed: Vec::new(),
                 warnings: Vec::new(),
                 workbook: None,
+                diffs: Vec::new(),
             });
         };
         let code = status
@@ -837,6 +884,23 @@ fn print_result(r: &TestResult) {
                     .join(", ")
             ),
             _ => {}
+        }
+        for (w, d) in &r.diffs {
+            if r.diffs.len() > 1 {
+                println!("      {}: {w}", tr!("変わったセル", "changed cells"));
+            } else {
+                println!(
+                    "      {}:",
+                    tr!("テストの初めからの変更", "changed since the test started")
+                );
+            }
+            let text = match d {
+                Ok(d) => ras_workbook::diff::text(d, SHOWN_CELLS),
+                Err(e) => format!("{e}\n"),
+            };
+            for l in text.lines() {
+                println!("        {l}");
+            }
         }
     }
     for w in &r.warnings {

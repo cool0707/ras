@@ -2380,3 +2380,49 @@ fn comparing_with_db_null_is_warned() {
         0
     );
 }
+
+/// W0315: a cell's value converted by `cInt` / `cLng` / `cDate` … without checking that it is a
+/// number or a date ("十二" in a column of quantities raises error 13).
+#[test]
+fn converting_a_cell_value_unchecked_is_warned() {
+    let codes = |body: &str| -> Vec<&'static str> {
+        let src = format!("export function f(ws: Excel.Worksheet) {{\n{body}\n}}\n");
+        let (prog, _) = compile(&[("Main", &src)]);
+        prog.diagnostics
+            .iter()
+            .filter(|d| matches!(d.code, "W0313" | "W0315"))
+            .map(|d| d.code)
+            .collect()
+    };
+    // The cell's value itself (no W0313 too), a variable given one, also after `isError`.
+    assert_eq!(
+        codes("const n = cInt(ws.range(\"A1\").value);"),
+        vec!["W0315"]
+    );
+    assert_eq!(
+        codes("const v = ws.cells(1, 1).value;\nif (isError(v)) return;\nconst n = cLng(v);"),
+        vec!["W0315"]
+    );
+    assert_eq!(
+        codes("const v = Excel.errorToNull(ws.cells(1, 1).value);\nconst d = cDate(v);"),
+        vec!["W0315"]
+    );
+    // Checked in the function, or not from a cell: no warning.
+    assert_eq!(
+        codes("const v = ws.cells(1, 1).value;\nif (isNumeric(v)) {\nconst n = cDbl(v);\n}"),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        codes("const v = ws.cells(1, 1).value;\nif (isDate(v)) {\nconst d = cDate(v);\n}"),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        codes("const s: string = \"3\";\nconst n = cInt(s);"),
+        Vec::<&str>::new()
+    );
+    // `isNumeric` does not make it a date.
+    assert_eq!(
+        codes("const v = ws.cells(1, 1).value;\nif (isNumeric(v)) {\nconst d = cDate(v);\n}"),
+        vec!["W0315"]
+    );
+}

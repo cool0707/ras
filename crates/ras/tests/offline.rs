@@ -792,6 +792,11 @@ fn test_lists_runs_and_reports() {
     );
     assert!(out.contains("  ✗ rebuildReport > 失敗するテスト"), "{out}");
     assert!(out.contains("      toBe: 期待値 7、実際の値 6\n      at test/report.test.ras:42:9\n      debug.print:\n        rows 3\n      ブック: build/test/workbooks/report.test/rebuildReport _ 失敗するテスト.xlsx"), "{out}");
+    // What the failed test changed, from the workbook as it was when the test started.
+    assert!(
+        out.contains("      テストの初めからの変更:\n        Sheet1:\n          D2\t（空） → 6\n"),
+        "{out}"
+    );
     assert!(
         out.contains("  - rebuildReport > あとで直す（スキップ）"),
         "{out}"
@@ -869,6 +874,15 @@ fn test_lists_runs_and_reports() {
         failed["workbook"],
         "build/test/workbooks/report.test/rebuildReport _ 失敗するテスト.xlsx"
     );
+    assert_eq!(
+        failed["diffs"][0]["workbook"],
+        "build/test/workbooks/report.test/rebuildReport _ 失敗するテスト.xlsx"
+    );
+    assert!(failed["diffs"][0]["diff"].is_object(), "{out}");
+    // The workbooks as they were are not left behind.
+    assert!(!dir
+        .join("build/test/workbooks/report.test/.before")
+        .exists());
     let summary = events.iter().find(|e| e["type"] == "summary").unwrap();
     assert_eq!(
         (
@@ -1462,6 +1476,59 @@ fn check_warns_about_what_the_stand_in_lacks() {
     assert!(
         err.contains("warning[W0510]: `addComment` は Excel 互換レイヤーの `Range` にありません"),
         "{err}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The formats whose settings the stand-in does not save, the shapes, and what it cannot do by
+/// the values of the arguments.
+#[test]
+fn check_warns_about_formats_shapes_functions_and_arguments() {
+    let source = r#"export function f() {
+    const ws = Sheet1;
+    ws.range("A1").font.bold = true;
+    ws.range("A1").interior.themeColor = 5;
+    ws.pageSetup.printArea = "A1:B2";
+    ws.pageSetup.orientation = xlLandscape;
+    ws.shapes.item(1).top;
+    ws.shapes.item(1).topLeftCell.row;
+    application.worksheetFunction.vLookup(1, ws.range("A1:B2"), 2, false);
+    ws.copy();
+    ws.copy(after: ws);
+    ws.range("A1").autoFilter(1, rgb(255, 0, 0), xlFilterCellColor);
+    ws.range("A1").autoFilter(1, ">1", xlAnd);
+    ws.sort.sortFields.add(ws.range("A1"), xlSortOnCellColor);
+    ws.sort.sortFields.add(ws.range("A1"), xlSortOnValues);
+}
+"#;
+    let dir = project("standin-more", &mut sales(), &[("src/main.ras", source)]);
+    let (code, out, _) = ras(
+        &dir,
+        &["check", "--target", "stand-in", "--message-format", "json"],
+    );
+    assert_eq!(code, 0, "warnings only: {out}");
+    let found: Vec<(String, i64)> = out
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|d| d["code"].as_str().is_some_and(|c| c.starts_with("W051")))
+        .map(|d| {
+            (
+                d["code"].as_str().unwrap().to_string(),
+                d["range"]["start"]["line"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            ("W0513".to_string(), 4),
+            ("W0513".to_string(), 6),
+            ("W0510".to_string(), 7),
+            ("W0511".to_string(), 10),
+            ("W0514".to_string(), 12),
+            ("W0514".to_string(), 14),
+        ],
+        "{out}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

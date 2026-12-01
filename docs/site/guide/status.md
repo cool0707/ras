@@ -13,9 +13,10 @@ description: 言語仕様（Draft v0.7）とコマンドの実装状況、仕様
 | `form new` / `form check` / `form pull` | 実装済み |
 | `sync` | 実装済み（Windows のみ。Excel で開いているブックへ、モジュールとユーザーフォームを反映する。`--pull` は未実装） |
 | `setup` / `typegen` / `pack --via-excel` | 未実装（実行するとその旨を表示して終了） |
-| `run` / `book dump` / `book diff` / `book view` / `book edit` | 実装済み（仕様 §14.13、§14.14） |
+| `run` / `book dump` / `book diff` / `book view` / `book edit` / `book samples` | 実装済み（仕様 §14.13、§14.14） |
 | `explain` / `cheatsheet` | 実装済み（仕様 §14.15） |
-| `test` | 実装済み（仕様 §14.12。`--excel` とエディタの連携は未実装） |
+| `test` | 実装済み（仕様 §14.12。`--excel` は Windows のみ） |
+| `excel run` / `excel compile` / `excel compare` | 実装済み（仕様 §14.17。Windows のみ） |
 
 ## 仕様の実装状況
 
@@ -41,11 +42,12 @@ description: 言語仕様（Draft v0.7）とコマンドの実装状況、仕様
 | §14.9 オフライン書き込み・読み出し | 実装済み | 再署名は未実装。`vba/` の非管理モジュールをブックへ書き戻す処理は未実装（取り出しのみ。ユーザーフォームは `forms/` で扱う） |
 | §14.10 デバッグ実行（JavaScript ランタイム） | 実装済み | ユーザーフォーム（§14.10.7）は VS Code のパネルに表示する。キー入力・マウス・ドラッグのイベント、`ControlSource` は未対応。Excel への接続（`ras_com.node`）は Excel 2021（64bit）の実機で確認済み。ダイアログの監視（§14.10.6）は Excel の無い Windows 上の CI でメッセージ ボックスを相手に確認しており、Excel 2021 の実機でも、実行時エラー・コンパイル エラー・`MsgBox`・シートの削除の確認・選択が必要な「はい / いいえ」で確認済み。CI では Excel の無い Windows 上で `Scripting.Dictionary` 等を使って COM 呼び出しを確認している。Excel の無い環境でのExcel 互換レイヤー（§14.10.8、`ras_book.node`）は、RAS のプログラムを Node で動かしてセル・数式・保存結果を確かめる自動テスト（Linux / Windows）で確認しており、VS Code 上でも確認済み（`launch.json` の `answers`、一時停止中のシートプレビュー、フォーム）。Excel との突き合わせは `tools/standin-check` で行う（下の「検証状況」）。セルの挿入・削除、切り取り・コピー・貼り付け、並べ替え・フィルター、書式の保存、手動計算、ブック・シートのイベントも同じ自動テストで確認しており、イベントの順序、コピーが解除される操作、保存したブックを Excel で開いたときの書式は、Excel の実機と突き合わせて合わせた。`super` 呼び出しを伴う継承は対象外 |
 | §14.11 ユーザーフォーム（`forms/`） | 実装済み | FormSpec からの生成（`Image` の画像、`ComboBox` / `ListBox` の項目を含む）、ブックからの取り出し（`ras form pull`）、ライブ同期、Excel での実行（§14.11.8）。カスタム ActiveX コントロールの生成、VBE での編集の検出（ドリフト）は未実装 |
-| §14.12 テスト（`ras test`） | 一部 | テストの列挙（`--list`）、実行、`expect`、フック、ブックの巻き戻し、`useWorkbook` / `tempDir` / `printed`、置き換え（`mock*`）、タイムアウト、`--reporter pretty / json / junit`、`-t`、`--ci`、`--bail`、`--watch`、`--inspect-brk`、失敗したテストのブックの保存、`[test]` の設定、エディタの連携（§14.12.10。VS Code のテスト エクスプローラーでの実行・デバッグ実行と結果の表示、言語サーバーでのテストファイルの型チェックと補完）は実装。実際の Excel での実行（`--excel`、`[test] excel = "com"`）は未実装。テストファイルは 1 つずつ実行する（並行しない）。`-t` で選ばれなかったテストは結果に出さない。`toBeEmpty` と `toBeNothing` は、Excel 互換レイヤーでは `Empty` と `Nothing` をどちらも成功にする（ランタイムが区別しないため）。`expect` の型は `toBe` の期待値だけを検査する |
-| §14.13 CLI からの実行（`ras run`） | 実装済み | Excel 互換レイヤーでだけ実行する（実際の Excel に対する実行は VS Code のデバッグ実行を使う）。ユーザーフォームの表示はエラーになる |
+| §14.12 テスト（`ras test`） | 一部 | テストの列挙（`--list`）、実行、`expect`、フック、ブックの巻き戻し、`useWorkbook` / `tempDir` / `printed`、置き換え（`mock*`）、タイムアウト、`--reporter pretty / json / junit`、`-t`、`--ci`、`--bail`、`--watch`、`--inspect-brk`、失敗したテストのブックの保存、`[test]` の設定、スナップショット（`toMatchSnapshot`、`-u`）、実際の Excel での実行（`--excel`、`[test] excel = "com"`。Windows のみ）、エディタの連携（§14.12.10。VS Code のテスト エクスプローラーでの実行・デバッグ実行と結果の表示、言語サーバーでのテストファイルの型チェックと補完）は実装。`--excel` はテストの JavaScript から COM で Excel を操作するため遅く、VBA に変換して Excel の中で実行することは行わない（[ROADMAP](../../ROADMAP.md) の 16）。テストファイルは 1 つずつ実行する（並行しない）。`-t` で選ばれなかったテストは結果に出さない。`toBeEmpty` と `toBeNothing` は、Excel 互換レイヤーでは `Empty` と `Nothing` をどちらも成功にする（ランタイムが区別しないため）。`expect` の型は `toBe` の期待値だけを検査する |
+| §14.13 CLI からの実行（`ras run`） | 実装済み | Excel 互換レイヤーでだけ実行する（実際の Excel に対する実行は `ras excel run`（§14.17、Windows のみ）か VS Code のデバッグ実行を使う）。ユーザーフォームの表示はエラーになる |
 | §14.16 シートの追加・複製・削除・名前の変更（`ras sheet`） | 一部 | ブックのファイルを直接書き換える操作（`.xlsx` / `.xlsm`。`.xlsb` は不可）と、VS Code のコマンドは実装済み。Excel で開いているブックに対する操作も、Excel 2021 の実機で確認済み（追加・複製・削除・名前の変更、削除を拒む場合、マクロの実行中の拒否、言語サーバーのコマンド） |
 | §14.14 ブックの中身を見る・比べる・編集する（`ras book dump` / `diff` / `view` / `edit`） | 実装済み | 行・列の挿入・削除の推定は、ひとまとまりの挿入・削除だけ（複数箇所は、セルの差分として出る）。`dump` / `diff` は書式（フォント・色・罫線）を扱わない。`view` は条件付き書式のうちカラースケールとデータバーだけを描き、テーブルのスタイル・斜線を描かない。列幅は既定のフォントを日本語のフォント（11pt）とみなして計算する |
-| §14.15 機械可読の診断・エラーの説明・互換レイヤーで使えない API の警告 | 一部 | `--message-format json`、`ras explain`（すべてのコード）、`ras check --target stand-in`（W0510〜W0512）は実装。診断の「関連する位置」は、コンパイラが持っていないため出力しない。ユーザーフォームの検査の結果は JSON にならない。互換レイヤーで使えるかどうかを言語サーバーのクイック情報に表示することは未実装 |
+| §14.15 機械可読の診断・エラーの説明・互換レイヤーで使えない API の警告 | 一部 | `--message-format json`、`ras explain`（すべてのコード）、`ras check --target stand-in`（W0510〜W0514）は実装。診断の「関連する位置」は、コンパイラが持っていないため出力しない。ユーザーフォームの検査の結果は JSON にならない。互換レイヤーで使えるかどうかを言語サーバーのクイック情報に表示することは未実装 |
+| §14.17 Excel での実行・コンパイル・比較（`ras excel`） | 実装済み | Windows のみ。プロジェクトをブックのコピーに書き込み、起動した Excel で関数の実行・VBA のコンパイル・元のマクロとの結果の比較を行う |
 | §15 プロジェクト構成・`ras.toml`・同梱の型定義 | 一部 | Excel / VBA / Office の型定義を同梱し、メンバーとグローバルを camelCase で参照する（§15.3.1）。`Scripting`（`FileSystemObject`・`Dictionary`）と `VBScript.RegExp` の型定義も同梱し、VBA には遅延バインディングで出力する（§15.3）。`ras typegen` と `vba:` インポートは未実装 |
 | §16.1 JSDoc | 実装済み | 生成 VBA へのコメント・`VB_Description` 出力、`@param` 名の検査 |
 | §16.2 IntelliSense（LSP） | 一部 | 診断・補完（名前付き引数の引数名、未インポートの候補と `import` の自動追加を含む）・ホバー・パラメーター情報・定義へ移動・型定義へ移動・参照の検索・強調表示・名前の変更・シンボル一覧（ファイル・ワークスペース）・インレイヒント・セマンティックトークン・折りたたみ・整形・CodeLens（最適化の通知、関数ごとの「Excelで実行」「デバッグ実行」）・「生成 VBA を表示」と、クイックフィックス（VBA の綴りの名前を直す、未インポートの名前の `import` を追加する）は実装。`completionItem/resolve`（JSDoc の遅延読み込み）、範囲の整形、その他のコードアクション（`byref` 引数へのリテラル渡しの一時変数化・縮小変換への `as` 追加）、`@deprecated` の使用箇所の警告は未実装 |

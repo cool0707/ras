@@ -16,10 +16,10 @@ $rt.hooks.note = () => {};
 const host = $rt.standIn();
 
 const out = {};
-for (const [name, cls] of Object.entries(host.classes)) {
-    const members = new Set();
+function list(protos, own) {
+    const members = new Set(own);
     const excel = new Set();
-    for (let p = cls.prototype; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+    for (let p of protos) for (; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
         for (const key of Object.getOwnPropertyNames(p)) {
             if (key === "constructor" || key.startsWith("$") || !/^[A-Z]/.test(key)) continue;
             members.add(key);
@@ -29,7 +29,15 @@ for (const [name, cls] of Object.entries(host.classes)) {
             if (/needsExcel\([^;]*\);\s*}$/.test(source)) excel.add(key);
         }
     }
-    out[name] = { members: [...members].sort(), excel: [...excel].sort() };
+    return { members: [...members].sort(), excel: [...excel].sort() };
 }
+for (const [name, cls] of Object.entries(host.classes)) {
+    const protos = [cls.prototype, ...(name === "Shape" ? host.listed.shapes.map((c) => c.prototype) : [])];
+    out[name] = list(protos, []);
+}
+const dialog = host.listed.fileDialog();
+out.FileDialog = list([Object.getPrototypeOf(dialog)], Object.keys(dialog).filter((k) => /^[A-Z]/.test(k)));
+// The formats take every setting; only these are saved in the workbook.
+for (const [name, saved] of Object.entries(host.listed.saved)) out[name] = { saved: [...saved].sort() };
 out.VBA = { members: Object.keys($rt.vba).filter((k) => /^[A-Za-z]/.test(k)).sort(), excel: [] };
 process.stdout.write(`${JSON.stringify(out, null, 1)}\n`);

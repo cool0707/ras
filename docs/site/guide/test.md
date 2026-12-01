@@ -52,7 +52,7 @@ ras test -u                       # スナップショット（toMatchSnapshot�
 ras test --excel                  # 実際の Excel で実行する（Windows。遅い）
 ```
 
-- ブックの状態はテストごとに、そのテストを囲む `beforeAll` を実行し終えた時点に戻ります。失敗したテストのブックは `build/test/workbooks/<テストファイル名>/` に保存します。
+- ブックの状態はテストごとに、そのテストを囲む `beforeAll` を実行し終えた時点に戻ります。失敗したテストのブックは `build/test/workbooks/<テストファイル名>/` に保存し、テストの初めから変わったセル（`ras book diff` と同じ形式）を結果に表示します。
 - `describe` / `test` の名前は文字列リテラルで書きます。
 - `expect(value).toMatchSnapshot()` は、値を `__snapshots__/<テストファイル名>.snap` に記録したものと比べます（最初の実行で記録し、`ras test -u` で記録し直します）。記録はリポジトリーにコミットします。
 - `--excel` は、ブックのコピーにプロジェクトを書き込み、起動した Excel で実行します。テストで読むファイルの場所は `thisWorkbook.path` ではなく `projectDir()` を基準にします。

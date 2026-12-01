@@ -396,12 +396,15 @@ for (const sh of thisWorkbook.sheets) {
 * **警告しない使い方:** `== null` / `!= null`（`IsEmpty` / `IsNull` になる）、`??`（エラー値は `null` ではないので結果も `cellValue`）、`typeof`、テンプレートリテラル（`CStr` と同じく `Error 2042` になる）、メンバーの参照、`cellValue` の変数・引数・フィールドへの代入、`as any`（そのまま使うことを明示する）。同梱の型定義でエラー値を受け取る引数は `cellValue` にしている（`isError`・`isNumeric`・`isDate`・`isEmpty`・`isNull`・`isObject`・`isArray`・`typeName`・`varType`、`debug.print`、`Application` の `match` / `vLookup` の検索値、`WorksheetFunction` の `isError` / `isNA` / `isErr` / `ifError` / `ifNa` などの判定関数）。`console.log` も受け取る。
 * **絞り込み（§2.6.4 と同じ範囲）:** ローカル変数・引数の `cellValue` は、`isError(v)`（VBA の `IsError`・`WorksheetFunction.IsError`）が偽の側、`isNumeric(v)` / `isDate(v)` / `isEmpty(v)` / `isNull(v)` / `isObject(v)` / `isArray(v)` が真の側、`typeof v == "Error"` が偽の側で `any` になる。`typeof v == "String"` などほかの型名なら、真の側でその型になる。`if (isError(v)) continue;` のように抜けた後も同じ。その範囲で変数に代入すると絞り込みは成り立たない。
 * **変換:** `Excel.errorToNull(v)` はエラー値を `null` にして、型の `cellValue` を `any` にする（`cellValue[][]` は `any[][]`。§13.3）。既定値は `??` で付ける（`Excel.errorToNull(v) ?? 0`）。
+* **警告（`W0315`）:** セルには人が入力した文字列（数量の列の「十二」、日付の列の「未定」など）も入る。VBA の `CInt` / `CLng` / `CLngLng` / `CLngPtr` / `CByte` / `CSng` / `CDbl` / `CCur` / `CDec` は数値にできない文字列で、`CDate` は日付にできない文字列で実行時エラー 13 になるため、セルの値を確かめずに変換する箇所を警告する。対象は、引数が `cellValue` の値か、`cellValue` の値（またはそれを渡した関数の `any` / `string` の戻り値。`Excel.errorToNull(…)`・`trim(…)` など）で初期化したローカル変数のとき（`isError()` で `any` に絞り込んだ後も対象）。同じ関数の中で、同じ式を `isNumeric(…)`（`cDate` は `isDate(…)`）か `typeof` で確かめていれば警告しない。同じ引数の `W0313` は出さない（`W0315` が兼ねる）。テストファイルでは警告しない。
 
 ```typescript
 const v = ws.range("A1").value;          // v: cellValue
 if (v == "済") { ... }                    // 警告 W0313（#N/A なら実行時エラー）
 if (isError(v)) return;
 if (v == "済") { ... }                    // v: any。警告なし
+const n = cLng(v);                       // 警告 W0315（「十二」なら実行時エラー）
+if (isNumeric(v)) total += cLng(v);      // 警告なし
 
 const rows = Excel.errorToNull(ws.range("A1:C9").toArray());   // any[][]
 const price = Excel.errorToNull(ws.cells(r, 3).value) ?? 0;
@@ -3699,6 +3702,7 @@ ras test --watch                  # 変更を監視して、影響するテス�
 #### 14.12.8 失敗したテストのブック
 
 * 失敗したテストについて、失敗した時点のブック（プロジェクトのブックと、テストで開いたブック）を `build/test/workbooks/<テストファイル名>/<テストのフルネーム>.xlsx` に保存する（保存の方法と制限は §14.10.8 と同じ。VBA プロジェクトは含まない）。テストが何を書き込んだかを、Excel やほかのツールで確かめられる。
+* 失敗したテストの結果には、保存したブックごとに、テストの初め（そのテストを囲む `beforeAll` を実行し終えた時点）からのセルの差分（§14.14 の `ras book diff` と同じ形式。人向けの表示では先頭の 20 セル）を示す。`--reporter json` では `diffs`（`[{ "workbook", "diff" }]`、`diff` は `ras book diff --format json` と同じ）。テストの中で `useWorkbook` などで開いたブックは、初めの状態がないので示さない。`--excel` では示さない。
 * `[test]` `save-workbooks = "always"` で成功したテストのブックも保存する。`"never"` で保存しない。
 * ファイル名に使えない文字（`> ` の `>` など）は `_` に置き換える（`rebuildReport _ C 列に行番号の 2 倍を書く.xlsx`）。テストで開いたほかのブックは `<テストのフルネーム> - <ブック名>.xlsx`。
 
@@ -3931,11 +3935,13 @@ ras book samples test/fixtures/samples.json --check    # ファイルがレシ�
 
   | コード | 内容 | 実行時のエラー |
   |---|---|---|
-  | `W0510` | Excel 互換レイヤーの `Application` / `Workbooks` / `Workbook` / `Sheets` / `Worksheet` / `Range` / `Names` / `Name` / `Sort` にないメンバー、ランタイムにない VBA の標準関数 | 438（VBA の標準関数は 445） |
-  | `W0511` | Excel そのものが必要な操作（`application.run` と `types/*.d.ras` の手書き VBA、`getOpenFilename` / `getSaveAsFilename` / `fileDialog`、`onTime`） | 445 |
+  | `W0510` | Excel 互換レイヤーの `Application` / `Workbooks` / `Workbook` / `Sheets` / `Worksheet` / `Range` / `Names` / `Name` / `Sort` / `Hyperlinks` / `Hyperlink` / `OLEObjects` / `OLEObject` / `Shapes` / `Shape` / `ControlFormat` / `FileDialog` にないメンバー、互換レイヤーが計算できないワークシート関数（`WorksheetFunction`）、ランタイムにない VBA の標準関数 | 438（VBA の標準関数は 445） |
+  | `W0511` | Excel そのものが必要な操作（`application.run` と `types/*.d.ras` の手書き VBA、`getOpenFilename` / `getSaveAsFilename` / `fileDialog`、`onTime`、移動先・コピー先のない `Worksheet.copy()` / `move()`） | 445 |
   | `W0512` | 作れない COM オブジェクト（`createObject("...")` に文字列リテラルで書いた ProgID、`new` するホストのクラス。`Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp`・`ADODB.Stream` 以外） | 429 |
+  | `W0513` | 互換レイヤーがブックに保存しない書式の設定（`Font` / `Interior` / `Borders` / `Border` / `PageSetup` のうち、保存するもの以外。設定はできるが、実行中に設定した値を返すだけで、ブックの元の値は読めない） | なし |
+  | `W0514` | 互換レイヤーで使えない引数の値（`autoFilter` の `operator` の色・アイコン（`xlFilterCellColor` / `xlFilterFontColor` / `xlFilterIcon`）、`sortFields.add` / `add2` の `sortOn` の値以外）。数値・列挙型のメンバーで書いた引数だけを検査する | 1004 |
 
-  互換レイヤーにあるメンバーの一覧（`crates/ras-compiler/stdlib/standin.json`）は、互換レイヤーの実装から `tools/standin/members.js` で作り、自動テストで実装と一致することを確かめる。検査するのは、型の分かっているメンバーの参照だけである（`any` / `object` のメンバー、ユニオン型の値のメンバー、`Font` / `Interior` / `Borders` など上の表にないオブジェクトのメンバーは検査しない）。引数の値によって使えない場合（別のブックへのシートのコピーなど）も検査しない。
+  互換レイヤーにあるメンバーの一覧（`crates/ras-compiler/stdlib/standin.json`）は、互換レイヤーの実装から `tools/standin/members.js` で作り、自動テストで実装と一致することを確かめる。`Font` / `Interior` / `Border` / `PageSetup` について、ブックに保存する設定の一覧も同じく作る。検査するのは、型の分かっているメンバーの参照だけである（`any` / `object` のメンバー、ユニオン型の値のメンバー、上の表にないオブジェクトのメンバーは検査しない）。引数の値は、上の `W0511` / `W0514` のものだけを検査する（別のブックへのシートのコピーなど、実行するまで分からないものは検査しない）。
 
 ### 14.16 シートの追加・複製・削除・名前の変更（`ras sheet`）
 

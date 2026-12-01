@@ -52,7 +52,7 @@ ras test -u                       # record the snapshots (toMatchSnapshot) again
 ras test --excel                  # run in the real Excel (Windows; slow)
 ```
 
-- For each test, the workbook state returns to what it was when the `beforeAll` hooks enclosing that test had finished. The workbook of a failed test is saved in `build/test/workbooks/<test file name>/`.
+- For each test, the workbook state returns to what it was when the `beforeAll` hooks enclosing that test had finished. The workbook of a failed test is saved in `build/test/workbooks/<test file name>/`, and the result shows the cells changed since the test started (in the same form as `ras book diff`).
 - Write the names of `describe` / `test` as string literals.
 - `expect(value).toMatchSnapshot()` compares the value with the one recorded in `__snapshots__/<test file name>.snap` (recorded on the first run; `ras test -u` records it again). Commit the records to the repository.
 - `--excel` writes the project into a copy of the workbook and runs in an Excel it starts. Find the files the tests read from `projectDir()`, not from `thisWorkbook.path`.

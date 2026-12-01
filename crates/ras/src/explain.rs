@@ -290,6 +290,12 @@ pub const ENTRIES: &[Entry] = &[
         "const v = ws.range(\"A1\").value;     // v: cellValue\nif (isError(v)) return;\nif (v == \"済\") { ... }              // ここでは v: any\n\nconst rows = Excel.errorToNull(ws.range(\"A1:C9\").toArray());   // any[][]",
     ),
     x(
+        "W0315",
+        "数値・日付でないことがあるセルの値の変換",
+        "セルには人が入力した文字列（数量の列の「十二」、日付の列の「未定」など）やエラー値も入ります。VBA の `cInt` / `cLng` / `cDbl` / `cCur` / `cDec` などは数値にできない文字列で、`cDate` は日付にできない文字列で、そのときだけ実行時エラー（13: 型が一致しません）になり、マクロが途中で止まります。セルの値（`cellValue`）か、それで初期化したローカル変数（`isError()` で確かめた後も）を変換するときに警告します。同じ関数で `isNumeric(…)`（`cDate` は `isDate(…)`）か `typeof` で同じ式を確かめていれば警告しません。数値でない文字列を 0 にしてよいなら `val(cStr(v))` を使えます。",
+        "const qty = ws.cells(r, 3).value;\nif (!isNumeric(qty)) {\n    ws.cells(r, 9).value = \"数量が数値ではありません\";\n    continue;\n}\ntotal += cLng(qty);",
+    ),
+    x(
         "W0314",
         "`dbNull`（VBA の `Null`）との比較",
         "VBA の `=` / `<>` は、片方が `Null` だと結果も `Null` になります。`if` / `while` / `for` / `?:` の条件では `==` も `!=` も偽になり、変数に入れたり `&&` / `||` で使ったり返したりすると、実行時エラー 94（Null の使い方が不正です）になります。片方が `dbNull` そのもの、または関数の中で `dbNull` を入れている変数のときに警告します。値が `Null` かどうかは `isNull(v)` で確かめてください（同じ関数で `isNull()` で確かめている変数には警告しません）。",
@@ -307,6 +313,8 @@ pub const ENTRIES: &[Entry] = &[
     e("W0510", "Excel 互換レイヤーにないメンバー", "そのメンバーは、Excel を使わずに RAS 上で実行するとき（`ras run`、`ras test`、デバッグ実行）に使う Excel 互換レイヤーにありません。RAS 上で実行すると、実行時エラー 438 になります。VBA として Excel で動かす分には問題ありません。RAS 上でも動かすには、Excel 互換レイヤーにあるメンバーで書き換えるか、その部分をテスト・実行の対象から外してください。`ras check --target stand-in` を付けたときにだけ出ます。"),
     e("W0511", "Excel が必要な操作", "その操作（手書き VBA の実行、ファイルの選択ダイアログ、`Application.OnTime` など）には Excel が必要です。RAS 上の実行では実行時エラー 445 になります。テストでは `mockRun` / `mockGetOpenFilename` など、`ras run` では `--open-file` / `--replace-run` などで置き換えられます。`ras check --target stand-in` を付けたときにだけ出ます。"),
     e("W0512", "RAS 上の実行で作れない COM オブジェクト", "その ProgID の COM オブジェクトは、RAS 上の実行では作れません（実行時エラー 429）。作れるのは `Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp`・`ADODB.Stream` です。テストでは `mockCreateObject`、`ras run` では `--replace-object` で、同じメンバーを持つ RAS のクラスに置き換えられます。`ras check --target stand-in` を付けたときにだけ出ます。"),
+    e("W0513", "Excel 互換レイヤーがブックに保存しない書式の設定", "`Font`・`Interior`・`Border(s)`・`PageSetup` の設定のうち、Excel 互換レイヤーがブックに保存しないものです（保存するのは、フォントの名前・大きさ・太字・斜体・下線・取り消し線・色・上付き・下付き、塗りつぶしの色・パターン、罫線の種類・太さ・色、印刷範囲）。設定はエラーにならず、プログラムの実行中は設定した値を読めますが、保存したブックには残らず、ブックにもともとある値も読めません（既定の値になります）。`ThemeColor`・`TintAndShade` などは、`Color` で書き換えると RAS 上でも確かめられます。`ras check --target stand-in` を付けたときにだけ出ます。"),
+    e("W0514", "Excel 互換レイヤーで使えない引数の値", "そのメソッドは Excel 互換レイヤーにありますが、指定した引数の値（色・アイコンによるフィルターや並べ替えなど）には対応していません。RAS 上の実行では実行時エラー 1004 になります。VBA として Excel で動かす分には問題ありません。`ras check --target stand-in` を付けたときにだけ出ます。"),
     x(
         "W0631",
         "`showModal()` で表示するフォームの `unload(this)`",
