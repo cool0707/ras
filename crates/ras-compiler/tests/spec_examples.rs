@@ -533,6 +533,42 @@ export function parameter(): int {
 }
 
 #[test]
+fn bundled_libraries_do_not_reuse_the_names_of_the_run_time() {
+    // `path.join` and an array's `join` in one project: two public procedures named `RAS_Join`
+    // in two standard modules would make the unqualified call a compile error in Excel.
+    let src = r#"
+import * as path from "path";
+import * as fs from "fs";
+export function go(xs: string[]): string {
+    const p = path.join("C:\data", path.basename("a\b.txt"), path.dirname("x\y"));
+    return xs.join(",") + p + (fs.exists(p) ? "1" : "0");
+}
+"#;
+    let (_, out) = compile(&[("m", src)]);
+    let m = code(&out, "M");
+    assert_contains(&m, "RAS_Path.RAS_PathJoin(");
+    assert_contains(&m, "RAS_Join(xs, \",\")");
+    // No public procedure of a standard module has the name of one in another.
+    let mut seen: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for f in out.files.iter().filter(|f| f.file_name.ends_with(".bas")) {
+        for line in f.code.lines() {
+            let rest = line
+                .strip_prefix("Public Function ")
+                .or_else(|| line.strip_prefix("Public Sub "));
+            let Some(rest) = rest else { continue };
+            let name = rest.split('(').next().unwrap().trim().to_lowercase();
+            if let Some(other) = seen.insert(name.clone(), f.name.clone()) {
+                assert_eq!(
+                    other, f.name,
+                    "`{name}` is public in {other} and {}",
+                    f.name
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn spec_4_5_ranges_and_from_end() {
     let src = "function report(xs: int[], s: string) {\n    const last = xs[^1];\n    const body = xs[1..^1];\n    for (const i of 0..body.length) {\n        console.log(i, body[i]);\n    }\n    console.log(last, s[..^1]);\n}\n";
     let (_, out) = compile(&[("report", src)]);
@@ -2189,7 +2225,7 @@ export function f(s: string): string {
     );
     assert_contains(&m, "RAS_ConsoleTimeLog \"load\", True\n");
     assert_contains(&m, "RAS_ConsoleTimeLog \"default\", False\n");
-    assert_contains(&m, "RAS_Path.RAS_Join(");
+    assert_contains(&m, "RAS_Path.RAS_PathJoin(");
     assert_contains(&m, "RAS_Text.RAS_LeftWidth(s, 10&)");
     assert_contains(&m, "RAS_TrimChars(s, \"　 \", 2&)");
     let rt = code(&out, "RAS_Runtime");
