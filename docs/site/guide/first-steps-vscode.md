@@ -10,15 +10,15 @@ description: VS Code 拡張を入れて、画面の操作だけでプロジェ�
 ビルド済みの `ras` と VS Code 拡張は、[Releases](https://github.com/cool0707/ras/releases/latest) からダウンロードできます。
 
 1. [最新のリリース](https://github.com/cool0707/ras/releases/latest) を開く
-2. **Assets** から、お使いの環境の zip と、VS Code 拡張 `ras-vscode-0.1.0.vsix` をダウンロードし、zip を展開する
+2. **Assets** から、お使いの環境の zip と、VS Code 拡張 `ras-vscode-0.2.0.vsix` をダウンロードし、zip を展開する
 
 | ファイル | 内容 |
 |---|---|
-| `ras-v0.1.0-windows-x64.zip` | `ras.exe`、`ras_com.node`、`ras_book.node`（Windows x64） |
-| `ras-v0.1.0-windows-arm64.zip` | `ras.exe`、`ras_com.node`、`ras_book.node`（Windows arm64） |
-| `ras-v0.1.0-linux-x64.zip` | `ras` と `ras_book.node`（Linux x64。Excel を使わないデバッグ・オフライン書き込み用） |
-| `ras-v0.1.0-macos-arm64.zip` | `ras` と `ras_book.node`（macOS arm64。同上） |
-| `ras-vscode-0.1.0.vsix` | VS Code 拡張（`.vsix`） |
+| `ras-v0.2.0-windows-x64.zip` | `ras.exe`、`ras_com.node`、`ras_book.node`（Windows x64） |
+| `ras-v0.2.0-windows-arm64.zip` | `ras.exe`、`ras_com.node`、`ras_book.node`（Windows arm64） |
+| `ras-v0.2.0-linux-x64.zip` | `ras` と `ras_book.node`（Linux x64。Excel を使わないデバッグ・オフライン書き込み用） |
+| `ras-v0.2.0-macos-arm64.zip` | `ras` と `ras_book.node`（macOS arm64。同上） |
+| `ras-vscode-0.2.0.vsix` | VS Code 拡張（`.vsix`） |
 
 ## 拡張機能を入れる
 

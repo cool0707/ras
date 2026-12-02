@@ -1420,7 +1420,7 @@ dependencies = [
 
 [[package]]
 name = "ras"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "encoding_rs",
@@ -1440,7 +1440,7 @@ dependencies = [
 
 [[package]]
 name = "ras-book"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "napi",
  "napi-build",
@@ -1453,7 +1453,7 @@ dependencies = [
 
 [[package]]
 name = "ras-com"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "napi",
  "napi-build",
@@ -1465,7 +1465,7 @@ dependencies = [
 
 [[package]]
 name = "ras-compiler"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crc32fast",
  "encoding_rs",
@@ -1478,7 +1478,7 @@ dependencies = [
 
 [[package]]
 name = "ras-excel"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ras-i18n",
  "windows",
@@ -1486,7 +1486,7 @@ dependencies = [
 
 [[package]]
 name = "ras-form"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cfb 0.16.0",
  "image",
@@ -1499,11 +1499,11 @@ dependencies = [
 
 [[package]]
 name = "ras-i18n"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "ras-lsp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lsp-server",
  "ras-compiler",
@@ -1517,7 +1517,7 @@ dependencies = [
 
 [[package]]
 name = "ras-ovba"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cfb 0.16.0",
  "encoding_rs",
@@ -1529,7 +1529,7 @@ dependencies = [
 
 [[package]]
 name = "ras-sync"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ras-compiler",
  "ras-form",
@@ -1540,7 +1540,7 @@ dependencies = [
 
 [[package]]
 name = "ras-syntax"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "logos",
  "proptest",
@@ -1550,7 +1550,7 @@ dependencies = [
 
 [[package]]
 name = "ras-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "encoding_rs",
  "getrandom",
@@ -1566,7 +1566,7 @@ dependencies = [
 
 [[package]]
 name = "ras-workbook"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "cfb 0.16.0",

@@ -2,7 +2,7 @@
   "name": "ras-vscode",
   "displayName": "RAS",
   "description": "%description%",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "cool0707",
   "icon": "images/icon.png",
   "license": "MIT",

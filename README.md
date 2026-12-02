@@ -99,7 +99,7 @@ Excel / VBA のメンバーは JavaScript の命名規則（camelCase）で書�
 ビルド済みの `ras`（CLI）と VS Code 拡張は、[Releases](https://github.com/cool0707/ras/releases/latest) からダウンロードします。
 
 1. [最新のリリース](https://github.com/cool0707/ras/releases/latest) を開く
-2. **Assets** から、`ras-v0.1.0-windows-x64.zip` などの環境に合ったものと、VS Code 拡張の `ras-vscode-0.1.0.vsix` をダウンロードし、zip を展開する
+2. **Assets** から、`ras-v0.2.0-windows-x64.zip` などの環境に合ったものと、VS Code 拡張の `ras-vscode-0.2.0.vsix` をダウンロードし、zip を展開する
 3. `ras` を PATH の通った場所に置き（または VS Code の設定 `ras.path` で指定）、拡張は「拡張機能」ビューの `…` →「VSIX からのインストール」で入れる
 
 ファイルの一覧と、`ras run` / `ras test` に必要なもの（Node.js と `ras_book.node`）は [はじめての RAS（コマンドライン）](https://cool0707.github.io/ras/guide/first-steps-cli.html#ダウンロード) にあります。
