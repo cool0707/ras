@@ -1,8 +1,9 @@
 //! VBA identifier rules: reserved words, built-in names and sanitising (spec §13.6).
 
 /// VBA keywords and statements that can never be used as identifiers.
-/// `Circle`, `PSet` and `Scale` (graphics methods with their own syntax) are a syntax error
-/// as a type or variable name in Excel's VBA, although the language reference does not list them.
+/// `Circle`, `PSet` and `Scale` (graphics methods with their own syntax) and `Local` are a
+/// syntax error as a type or variable name in Excel's VBA, although the language reference does
+/// not list them.
 const RESERVED: &[&str] = &[
     "addressof",
     "and",
@@ -83,6 +84,7 @@ const RESERVED: &[&str] = &[
     "len",
     "let",
     "like",
+    "local",
     "lock",
     "long",
     "longlong",
@@ -714,6 +716,8 @@ mod tests {
         assert_eq!(member_ident("count"), "count");
         assert_eq!(member_ident("type"), "type_");
         assert_eq!(member_ident("Circle"), "Circle_");
+        // A syntax error in Excel's VBA, although the language reference does not list it.
+        assert_eq!(local_ident("local"), "local_");
         assert_eq!(member_ident("release"), "release_");
         assert_eq!(local_ident("release"), "release");
         assert_eq!(member_ident("isBlank"), "isBlank");

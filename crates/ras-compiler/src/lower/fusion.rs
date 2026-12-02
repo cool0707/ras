@@ -1318,6 +1318,12 @@ impl<'p> Lowerer<'p> {
         } else {
             None
         };
+        // Parameters are Variants: an array parameter is not a typed array in `Apply`.
+        let array_params: Vec<LocalId> = params
+            .iter()
+            .copied()
+            .filter(|&l| self.vtype(&self.local_ty(l)).1)
+            .collect();
         let saved = std::mem::take(&mut self.pc);
         let outer = saved.frames.last().unwrap();
         self.pc.emit_module = saved.emit_module;
@@ -1338,7 +1344,10 @@ impl<'p> Lowerer<'p> {
             this: body_uses_this.then(|| lit("Me").member("Captured_Me")),
             inl: None,
         };
-        for (l, field, _, _) in &caps {
+        for (l, field, ty, _) in &caps {
+            if self.vtype(ty).1 {
+                self.pc.variant_arrays.insert(*l);
+            }
             self.pc.names.insert(field.to_lowercase());
             frame
                 .locals
@@ -1351,6 +1360,9 @@ impl<'p> Lowerer<'p> {
         let mut vparams = Vec::new();
         for (i, &l) in params.iter().enumerate() {
             let n = self.unique(&self.local_ident(&arrow.params[i].name.text));
+            if array_params.contains(&l) {
+                self.pc.variant_arrays.insert(l);
+            }
             frame.locals.insert(l, Binding::Var(n.clone()));
             vparams.push(VParam {
                 name: n,

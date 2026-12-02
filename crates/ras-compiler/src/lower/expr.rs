@@ -2038,11 +2038,22 @@ impl<'p> Lowerer<'p> {
 
     /// Whether the lowered argument `v` (of expression `a`) is already a VBA typed array: a
     /// variable, or a call of a RAS function (whose result is declared with the array type).
+    /// In a closure, the parameters and the captured variables are Variants.
     fn is_typed_array_value(&self, a: &Expr, v: &VExpr) -> bool {
+        let a = a.peel();
+        match self.info().res.get(&a.id) {
+            Some(Res::Local(l)) if self.pc.variant_arrays.contains(l) => return false,
+            Some(Res::Global(g))
+                if self.pc.in_closure
+                    && self.pc.demoted.get(g).is_some_and(|n| n.starts_with("Me.")) =>
+            {
+                return false
+            }
+            _ => {}
+        }
         if matches!(v, VExpr::Name(_)) {
             return true;
         }
-        let a = a.peel();
         if let Some(Res::Local(_) | Res::Global(_) | Res::Field(..)) = self.info().res.get(&a.id) {
             return true;
         }
