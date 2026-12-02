@@ -223,7 +223,7 @@ pub fn build_js(prog: &Program, source_prefix: &str) -> JsOutput {
 
 /// Path of a module's JavaScript file without `.js`: the import key, except for a form's
 /// code-behind (`@forms/frmInput`: its key `<forms>/frmInput` is not a valid file name).
-fn js_key(md: &ModuleData) -> String {
+pub(crate) fn js_key(md: &ModuleData) -> String {
     match (
         md.key.strip_prefix(crate::collect::FORM_KEY_PREFIX),
         md.key.strip_prefix(crate::collect::OBJECT_KEY_PREFIX),

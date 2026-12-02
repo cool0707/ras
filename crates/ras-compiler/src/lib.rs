@@ -35,6 +35,7 @@ pub mod refs;
 pub mod regex;
 pub mod runtime;
 pub mod standin;
+pub mod testbridge;
 pub mod testgen;
 pub mod testing;
 pub mod userform;
@@ -333,6 +334,9 @@ pub struct BuildOptions {
     pub erl: Option<bool>,
     /// Omit `Attribute` lines (code destined for `CodeModule.AddFromString`, spec §16.1.3).
     pub no_attributes: bool,
+    /// Add the module through which `ras test --excel` calls the project's functions as VBA
+    /// (`RAS_TestBridge`, [`testbridge`]); only into the copy of the workbook the tests use.
+    pub test_bridge: bool,
 }
 
 pub struct BuildOutput {
@@ -362,6 +366,7 @@ pub fn build(prog: &Program, opts: &BuildOptions) -> BuildOutput {
         &emit::EmitOptions {
             erl,
             attributes: !opts.no_attributes,
+            test_bridge: opts.test_bridge,
         },
     );
     // A problem the check of the generated VBA finds (E0904) follows from an error of the

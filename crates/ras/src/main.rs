@@ -532,15 +532,17 @@ fn compile(
     args: &BuildArgs,
     book: Option<&Path>,
 ) -> Result<Option<(Program, BuildOutput)>, String> {
-    compile_with(root, args, book, false)
+    compile_with(root, args, book, false, false)
 }
 
 /// `no_attributes`: for code that goes through `CodeModule.AddFromString`, which rejects `Attribute` lines (spec §16.1.3).
+/// `test_bridge`: with the module through which `ras test --excel` calls the project (spec §14.12.7).
 fn compile_with(
     root: &Path,
     args: &BuildArgs,
     book: Option<&Path>,
     no_attributes: bool,
+    test_bridge: bool,
 ) -> Result<Option<(Program, BuildOutput)>, String> {
     let prog = analyze(root, args, book)?;
     let errors = report(&prog, &prog.diagnostics, false);
@@ -554,6 +556,7 @@ fn compile_with(
             release: args.release,
             erl: args.erl,
             no_attributes,
+            test_bridge,
         },
     );
     let errors = report(&prog, &out.diagnostics, false);
@@ -706,7 +709,33 @@ struct PackArgs<'a> {
     overwrite: bool,
     /// Without the line about what was written (`ras excel` reports itself).
     quiet: bool,
+    /// `ras test --excel`: also write the module through which the tests call the project's VBA
+    /// (`ras_compiler::testbridge`), and what it calls into `ras-test-bridge.json` next to `output`.
+    test_bridge: bool,
 }
+
+/// `ras test --excel`: writes what the tests can call through the module `RAS_TestBridge`
+/// next to the copy of the workbook (spec §14.12.7); nothing when it calls nothing.
+fn write_test_bridge(
+    prog: &ras_compiler::Program,
+    files: &[ras_compiler::OutputFile],
+    output: Option<&Path>,
+) -> Result<(), String> {
+    let Some(dir) = output.and_then(Path::parent) else {
+        return Ok(());
+    };
+    let json = dir.join(TEST_BRIDGE_FILE);
+    let _ = std::fs::remove_file(&json);
+    match ras_compiler::testbridge::calls(prog, files) {
+        Some(calls) => {
+            std::fs::write(&json, calls.to_string()).map_err(|e| format!("{}: {e}", json.display()))
+        }
+        None => Ok(()),
+    }
+}
+
+/// What `write_test_bridge` writes next to the copy of the workbook.
+pub(crate) const TEST_BRIDGE_FILE: &str = "ras-test-bridge.json";
 
 fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, String> {
     let (cfg, _) = ras_compiler::load_project(root)?;
@@ -731,10 +760,20 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
         ras_sync::Prepared::default()
     };
     report_take_over(&prepared);
-    let Some((prog, out)) = compile(root, args, Some(&book))? else {
+    let Some((prog, mut out)) = compile_with(root, args, Some(&book), false, p.test_bridge)? else {
         return Ok(ExitCode::from(1));
     };
+    // The bridge goes into the copy of `ras test --excel` only, not into `build/`.
+    let bridge = out
+        .files
+        .iter()
+        .position(|f| f.name == ras_compiler::testbridge::MODULE_NAME)
+        .map(|i| out.files.remove(i));
     write_build(root, &prog, &out)?;
+    if p.test_bridge {
+        write_test_bridge(&prog, &out.files, p.output)?;
+    }
+    out.files.extend(bridge);
     let Some(user_forms) = load_forms(root, prog.config.target.codepage, &out)? else {
         return Ok(ExitCode::from(1));
     };
@@ -1042,7 +1081,7 @@ fn live_sync(root: &Path, args: &BuildArgs, overwrite: bool) -> Result<Option<Ex
         ras_sync::Prepared::default()
     };
     report_take_over(&prepared);
-    let Some((prog, out)) = compile_with(root, args, Some(&book), true)? else {
+    let Some((prog, out)) = compile_with(root, args, Some(&book), true, false)? else {
         return Ok(Some(ExitCode::from(1)));
     };
     write_build(root, &prog, &out)?;
@@ -1532,6 +1571,7 @@ fn cmd_watch(root: &Path, args: &BuildArgs) -> Result<ExitCode, String> {
                         output: None,
                         overwrite: false,
                         quiet: false,
+                        test_bridge: false,
                     },
                 ),
                 Err(e) => Err(e),
@@ -1632,7 +1672,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             if *via_excel {
                 return unimplemented_cmd("ras pack --via-excel", tr!("Excel を使わないオフライン書き込み（--via-excel なし）を使ってください。", "Use the offline write without Excel (without --via-excel)."));
             }
-            cmd_pack(&find_root(project)?, build, &PackArgs { book: book.as_deref(), convert: *convert, output: output.as_deref(), overwrite: *overwrite, quiet: false })
+            cmd_pack(&find_root(project)?, build, &PackArgs { book: book.as_deref(), convert: *convert, output: output.as_deref(), overwrite: *overwrite, quiet: false, test_bridge: false })
         }
         Command::Unpack { book } => cmd_unpack(&find_root(project)?, book.as_deref()),
         Command::Fmt { files, check } => cmd_fmt(project, files, *check),

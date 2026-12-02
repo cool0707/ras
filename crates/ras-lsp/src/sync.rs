@@ -230,6 +230,7 @@ fn compile(root: &Path) -> Result<Built, String> {
             release: false,
             erl: None,
             no_attributes: true,
+            test_bridge: false,
         },
     );
     let errors = prog

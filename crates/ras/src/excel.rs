@@ -314,6 +314,7 @@ pub fn pack_copy(
     book: &Path,
     overwrite: bool,
     dir: &Path,
+    test_bridge: bool,
 ) -> Result<Option<PathBuf>, String> {
     let name = book
         .file_name()
@@ -347,6 +348,7 @@ pub fn pack_copy(
             output: Some(&packed),
             overwrite,
             quiet: true,
+            test_bridge,
         },
     )?;
     Ok((code == ExitCode::SUCCESS).then_some(packed))
@@ -453,7 +455,8 @@ mod win {
         }
         // The project is written into a copy: the workbook itself is not touched.
         let dir = run_dir(root)?;
-        let Some(packed) = pack_copy(root, &common.build, &book, common.overwrite, &dir)? else {
+        let Some(packed) = pack_copy(root, &common.build, &book, common.overwrite, &dir, false)?
+        else {
             // Not written: compile errors and the like (reported by the pack).
             return Ok(ExitCode::from(2));
         };
@@ -1140,6 +1143,7 @@ mod win {
             &book,
             common.overwrite,
             &dir.join("port"),
+            false,
         )?
         else {
             return Ok(ExitCode::from(2));
