@@ -3327,14 +3327,17 @@ pub const STRUCT_MAP_MODULE: &str = "ras_collections";
 /// `implicit`, prefix. `implicit`: their exported extension methods are in scope in every module
 /// (spec §3.2.4); the others are imported by key (`import * as path from "path"`). The prefix keeps
 /// apart the public functions of the same name in two libraries (`csv.parse` is `RAS_CsvParse`,
-/// `json.parse` is `RAS_JsonParse`).
+/// `json.parse` is `RAS_JsonParse`), and from the procedures of the run time (`path.join` is
+/// `RAS_PathJoin`: `RAS_Join` joins an array). Two public procedures of the same name in two
+/// standard modules make every unqualified call of that name a compile error in Excel ("名前が適切
+/// ではありません"), found only when the whole project is compiled.
 pub const BUNDLED_LIBS: &[(&str, &str, bool, &str)] = &[
     ("ras_book", "RAS_Book", true, ""),
     ("ras_sheet", "RAS_Sheet", true, ""),
     ("ras_range", "RAS_Range", true, ""),
     ("ras_text", "RAS_Text", true, ""),
     ("ras_array", "RAS_Array", true, ""),
-    ("path", "RAS_Path", false, ""),
+    ("path", "RAS_Path", false, "Path"),
     ("fs", "RAS_Fs", false, ""),
     ("csv", "RAS_Csv", false, "Csv"),
     ("json", "RAS_Json", false, "Json"),
