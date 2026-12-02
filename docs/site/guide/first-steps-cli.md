@@ -14,10 +14,10 @@ description: ras をコマンドラインで使って、プロジェクトを作
 
 | ファイル | 内容 |
 |---|---|
-| `ras-v0.1.0-windows-x64.zip` | `ras.exe`、`ras_com.node`、`ras_book.node`（Windows x64） |
-| `ras-v0.1.0-windows-arm64.zip` | `ras.exe`、`ras_com.node`、`ras_book.node`（Windows arm64） |
-| `ras-v0.1.0-linux-x64.zip` | `ras` と `ras_book.node`（Linux x64。ビルド・チェック・オフライン書き込み・Excel を使わないデバッグ用） |
-| `ras-v0.1.0-macos-arm64.zip` | `ras` と `ras_book.node`（macOS arm64。同上） |
+| `ras-v0.2.0-windows-x64.zip` | `ras.exe`、`ras_com.node`、`ras_book.node`（Windows x64） |
+| `ras-v0.2.0-windows-arm64.zip` | `ras.exe`、`ras_com.node`、`ras_book.node`（Windows arm64） |
+| `ras-v0.2.0-linux-x64.zip` | `ras` と `ras_book.node`（Linux x64。ビルド・チェック・オフライン書き込み・Excel を使わないデバッグ用） |
+| `ras-v0.2.0-macos-arm64.zip` | `ras` と `ras_book.node`（macOS arm64。同上） |
 
 `ras` は依存ランタイムのない単一バイナリです。PATH の通った場所に置きます。`ras run` と `ras test` は、プログラムを JavaScript に変換して実行するため、Node.js（PATH の `node`。無ければ VS Code の実行ファイルを使います）と、`ras` と同じフォルダーに置いた `ras_book.node` が必要です。
 
