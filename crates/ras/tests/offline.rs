@@ -3175,6 +3175,49 @@ fn the_stand_in_places_shapes_on_the_rows_and_columns() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The lines of the drawing objects on the stand-in (`Shape.Line`, `HorizontalFlip`,
+/// `VerticalFlip`, `Connector`) and their types as Excel gives them: a connector with the line
+/// geometry is msoLine, a straight arrow connector an AutoShape (checked in Excel 2021).
+#[test]
+fn the_stand_in_reads_the_lines_of_shapes() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("shape-lines", &mut sales(), &[]);
+    let ops = r##"[{"op":"shape","sheet":"Sheet1","shape":"rect","at":"B3","width":100,"height":50},{"op":"object","sheet":"Sheet1","name":"正方形/長方形 1","line":"#FF0000","lineWidth":3},{"op":"shape","sheet":"Sheet1","shape":"line","at":"D2","width":40,"height":30},{"op":"shape","sheet":"Sheet1","shape":"arrow","at":"F2","width":40,"height":30},{"op":"shape","sheet":"Sheet1","shape":"textBox","at":"B8","width":60,"height":20,"text":"x"},{"op":"object","sheet":"Sheet1","name":"テキスト ボックス 4","line":null}]"##;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Book.xlsx", "--op", ops]);
+    assert_eq!(code, 0, "{err}");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"export function go() {
+    for (const s of Sheet1.shapes) {
+        const l = s.line;
+        debug.print(`${s.type} ${s.connector} ${l.visible} ${l.dashStyle} ${l.weight} ${l.foreColor.rgb} ${l.beginArrowheadStyle} ${l.endArrowheadStyle} ${s.horizontalFlip} ${s.verticalFlip}`);
+    }
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            // The red rectangle of 3 pt.
+            "1 0 -1 1 3 255 1 1 0 0",
+            // A line, and an arrow (an AutoShape) with its head at the end: the style's line (accent 1, 0.5 pt).
+            "9 -1 -1 1 0.5 12874308 1 1 0 0",
+            "1 -1 -1 1 0.5 12874308 1 2 0 0",
+            // A text box without its line.
+            "17 0 0 1 0.75 0 1 1 0 0",
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The notes of the cells on the stand-in (`Range.AddComment`, `Comment`, `Worksheet.Comments`)
 /// are written into the workbook it saves: `ras book dump` and `ras book view` show them.
 #[test]

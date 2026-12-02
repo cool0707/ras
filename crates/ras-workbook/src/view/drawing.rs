@@ -2006,6 +2006,7 @@ pub(crate) fn sheet_shapes(parts: &Parts, sheet: &str) -> Vec<serde_json::Value>
     let Some(sheet_part) = parts.sheet_part(sheet) else {
         return out;
     };
+    let theme = parts.theme_colors();
     let mut drawings: Vec<String> = parts
         .rels(&sheet_part)
         .into_values()
@@ -2019,7 +2020,7 @@ pub(crate) fn sheet_shapes(parts: &Parts, sheet: &str) -> Vec<serde_json::Value>
         };
         for a in &drawing.children {
             if a.name.ends_with("Anchor") {
-                out.extend(shape_entry(a));
+                out.extend(shape_entry(a, &theme));
             } else if a.name == "AlternateContent" {
                 // The mirror of a control (in mc:Choice) is the control's.
                 let mirror = a
@@ -2033,7 +2034,7 @@ pub(crate) fn sheet_shapes(parts: &Parts, sheet: &str) -> Vec<serde_json::Value>
                     .all("Fallback")
                     .flat_map(|f| f.children.iter().filter(|x| x.name.ends_with("Anchor")))
                 {
-                    out.extend(shape_entry(x));
+                    out.extend(shape_entry(x, &theme));
                 }
             }
         }
@@ -2042,7 +2043,7 @@ pub(crate) fn sheet_shapes(parts: &Parts, sheet: &str) -> Vec<serde_json::Value>
 }
 
 /// One drawing object of `sheet_shapes` (None for a control's mirror and an empty anchor).
-fn shape_entry(a: &Node) -> Option<serde_json::Value> {
+fn shape_entry(a: &Node, theme: &HashMap<String, String>) -> Option<serde_json::Value> {
     let obj = a
         .children
         .iter()
@@ -2058,7 +2059,7 @@ fn shape_entry(a: &Node) -> Option<serde_json::Value> {
     let cell = |m: Option<(u32, i64, u32, i64)>| m.map(|(c, _, r, _)| serde_json::json!([r, c]));
     let from = cell(anchor.from);
     let to = cell(anchor.to).or_else(|| from.clone());
-    let mut entry = object_entry(obj, &from, &to)?;
+    let mut entry = object_entry(obj, &from, &to, theme)?;
     // Where it is: the anchor as the file has it (EMU), for the stand-in to place it on the
     // rows and columns as they are when the program asks (`Shape.Top`, ...).
     let marker =
@@ -2071,6 +2072,59 @@ fn shape_entry(a: &Node) -> Option<serde_json::Value> {
         "pos": pair(anchor.pos),
     });
     Some(entry)
+}
+
+/// The line (outline) of a drawing object as the stand-in's `Shape.Line` gives it: whether it is
+/// drawn, its dash (`prstDash`: "solid", "dash", "sysDot", ...), its color when the file gives one
+/// as RGB ("#RRGGBB", else null: a theme or style color), its weight (points) and its ends
+/// (`headEnd` / `tailEnd`: "none", "triangle", "arrow", ...). What `a:ln` does not say is its
+/// style's (`lnRef`): drawn and solid when the style has a line, of the theme's color, and of the
+/// width Excel gives the style's line (0.5 pt for the first, 1 for the second, 1.5 for the third).
+fn line_entry(obj: &Node, theme: &HashMap<String, String>) -> serde_json::Value {
+    let ln = obj.child("spPr").and_then(|p| p.child("ln"));
+    let styled = obj
+        .child("style")
+        .and_then(|s| s.child("lnRef"))
+        .and_then(|r| r.attr("idx"))
+        .is_some_and(|i| i != "0");
+    let visible = match ln {
+        Some(l) if l.child("noFill").is_some() => false,
+        Some(l) if l.child("solidFill").is_some() || l.child("gradFill").is_some() => true,
+        _ => styled || (obj.name == "cxnSp" && ln.is_some()),
+    };
+    let style = style_ref(obj, "lnRef", theme);
+    let color = fill_color(ln, theme)
+        .map(|(c, _)| c)
+        .or_else(|| style.as_ref().map(|(c, _)| c.clone()))
+        .filter(|c| c.starts_with('#'))
+        .map(|c| c.to_ascii_uppercase());
+    let weight = ln
+        .and_then(|l| l.attr("w"))
+        .and_then(|v| v.parse::<f64>().ok())
+        .map(|v| (v / EMU_PT * 100.0).round() / 100.0)
+        .unwrap_or(match style.as_ref().map(|(_, i)| *i) {
+            Some(1) => 0.5,
+            Some(3) => 1.5,
+            Some(_) => 1.0,
+            None => 0.75,
+        });
+    let end = |k: &str| {
+        ln.and_then(|l| l.child(k))
+            .and_then(|e| e.attr("type"))
+            .unwrap_or("none")
+            .to_string()
+    };
+    serde_json::json!({
+        "visible": visible,
+        "dash": ln
+            .and_then(|l| l.child("prstDash"))
+            .and_then(|d| d.attr("val"))
+            .unwrap_or("solid"),
+        "color": color,
+        "weight": weight,
+        "head": end("headEnd"),
+        "tail": end("tailEnd"),
+    })
 }
 
 /// Where the object `child` of the group `group` is in the group's box, as parts of its width
@@ -2101,6 +2155,7 @@ fn object_entry(
     obj: &Node,
     from: &Option<serde_json::Value>,
     to: &Option<serde_json::Value>,
+    theme: &HashMap<String, String>,
 ) -> Option<serde_json::Value> {
     let nv = obj.children.iter().find(|c| c.name.starts_with("nv"));
     let pr = nv.and_then(|c| c.child("cNvPr"));
@@ -2126,7 +2181,7 @@ fn object_entry(
             .iter()
             .filter(|c| OBJECTS.contains(&c.name.as_str()))
             .filter_map(|c| {
-                let mut e = object_entry(c, from, to)?;
+                let mut e = object_entry(c, from, to, theme)?;
                 if let Some(p) = part_of_group(obj, c) {
                     e["part"] = serde_json::json!(p);
                 }
@@ -2136,10 +2191,25 @@ fn object_entry(
     } else {
         Vec::new()
     };
+    let props = obj.child("spPr").or_else(|| obj.child("grpSpPr"));
+    let flip = |k: &str| {
+        props
+            .and_then(|p| p.child("xfrm"))
+            .is_some_and(|x| x.flag(k, false))
+    };
     Some(serde_json::json!({
         "name": pr.and_then(|c| c.attr("name")).unwrap_or(""),
         "kind": kind,
         "fillPicture": fill_picture,
+        "line": line_entry(obj, theme),
+        // The preset geometry ("rect", "line", "straightConnector1", "borderCallout2", ...): Excel
+        // tells a callout and a line from other shapes by it (`Shape.Type`).
+        "geom": props
+            .and_then(|p| p.child("prstGeom"))
+            .and_then(|g| g.attr("prst"))
+            .unwrap_or(""),
+        "flipH": flip("flipH"),
+        "flipV": flip("flipV"),
         "hidden": pr.is_some_and(|c| c.flag("hidden", false)),
         "macro": obj.attr("macro").unwrap_or("").trim_start_matches("[0]!"),
         "text": if obj.name == "sp" { shape_text(obj) } else { String::new() },
@@ -2157,7 +2227,7 @@ mod shape_tests {
     fn a_group_lists_its_pictures() {
         let xml = r#"<xdr:twoCellAnchor xmlns:xdr="x" xmlns:a="a"><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>4</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>9</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id="2" name="グループ 1"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="3" name="図 2"/><xdr:cNvPicPr/></xdr:nvPicPr></xdr:pic><xdr:sp><xdr:nvSpPr><xdr:cNvPr id="4" name="四角形 3"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:blipFill/></xdr:spPr></xdr:sp></xdr:grpSp><xdr:clientData/></xdr:twoCellAnchor>"#;
         let node = parse(xml.as_bytes()).unwrap();
-        let g = shape_entry(&node).unwrap();
+        let g = shape_entry(&node, &HashMap::new()).unwrap();
         assert_eq!(g["kind"], "group");
         assert_eq!(g["from"], serde_json::json!([4, 1]));
         assert_eq!(g["to"], serde_json::json!([9, 3]));
@@ -2168,9 +2238,30 @@ mod shape_tests {
     }
 
     #[test]
+    fn shapes_have_their_lines_and_flips() {
+        let xml = r#"<xdr:twoCellAnchor xmlns:xdr="x" xmlns:a="a"><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>4</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>9</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:cxnSp macro=""><xdr:nvCxnSpPr><xdr:cNvPr id="2" name="直線矢印コネクタ 1"/><xdr:cNvCxnSpPr/></xdr:nvCxnSpPr><xdr:spPr><a:xfrm flipH="1"><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm><a:ln w="28575"><a:solidFill><a:srgbClr val="ff0000"/></a:solidFill><a:prstDash val="dash"/><a:tailEnd type="triangle"/></a:ln></xdr:spPr><xdr:style><a:lnRef idx="1"/></xdr:style></xdr:cxnSp><xdr:clientData/></xdr:twoCellAnchor>"#;
+        let e = shape_entry(&parse(xml.as_bytes()).unwrap(), &HashMap::new()).unwrap();
+        assert_eq!(
+            e["line"],
+            serde_json::json!({ "visible": true, "dash": "dash", "color": "#FF0000", "weight": 2.25, "head": "none", "tail": "triangle" })
+        );
+        assert_eq!(e["flipH"], true);
+        assert_eq!(e["flipV"], false);
+        // A rectangle with its style's line only: drawn, solid; a text box with noFill: not drawn.
+        let styled = r#"<xdr:oneCellAnchor xmlns:xdr="x" xmlns:a="a"><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="10" cy="10"/><xdr:sp><xdr:nvSpPr><xdr:cNvPr id="3" name="四角形 2"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr/><xdr:style><a:lnRef idx="2"/></xdr:style></xdr:sp><xdr:clientData/></xdr:oneCellAnchor>"#;
+        let e = shape_entry(&parse(styled.as_bytes()).unwrap(), &HashMap::new()).unwrap();
+        assert_eq!(e["line"]["visible"], true);
+        assert_eq!(e["line"]["dash"], "solid");
+        assert_eq!(e["line"]["color"], serde_json::Value::Null);
+        let none = r#"<xdr:oneCellAnchor xmlns:xdr="x" xmlns:a="a"><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="10" cy="10"/><xdr:sp><xdr:nvSpPr><xdr:cNvPr id="3" name="テキスト ボックス 2"/><xdr:cNvSpPr txBox="1"/></xdr:nvSpPr><xdr:spPr><a:ln><a:noFill/></a:ln></xdr:spPr></xdr:sp><xdr:clientData/></xdr:oneCellAnchor>"#;
+        let e = shape_entry(&parse(none.as_bytes()).unwrap(), &HashMap::new()).unwrap();
+        assert_eq!(e["line"]["visible"], false);
+    }
+
+    #[test]
     fn shapes_have_their_anchors_and_places_in_a_group() {
         let xml = r#"<xdr:oneCellAnchor xmlns:xdr="x" xmlns:a="a"><xdr:from><xdr:col>2</xdr:col><xdr:colOff>12700</xdr:colOff><xdr:row>3</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="254000" cy="127000"/><xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id="2" name="グループ 1"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="254000" cy="127000"/><a:chOff x="100" y="200"/><a:chExt cx="1000" cy="2000"/></a:xfrm></xdr:grpSpPr><xdr:sp><xdr:nvSpPr><xdr:cNvPr id="3" name="四角形 2"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="600" y="200"/><a:ext cx="500" cy="1000"/></a:xfrm></xdr:spPr></xdr:sp></xdr:grpSp><xdr:clientData/></xdr:oneCellAnchor>"#;
-        let g = shape_entry(&parse(xml.as_bytes()).unwrap()).unwrap();
+        let g = shape_entry(&parse(xml.as_bytes()).unwrap(), &HashMap::new()).unwrap();
         assert_eq!(
             g["anchor"],
             serde_json::json!({ "from": [2, 12700, 3, 0], "to": null, "ext": [254000, 127000], "pos": null })
