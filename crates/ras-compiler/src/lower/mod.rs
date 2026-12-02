@@ -165,6 +165,10 @@ pub(crate) struct ProcCtx {
     pub fresh_target: Option<String>,
     /// Top-level variables of a script module that became locals of `Main`.
     pub demoted: HashMap<VarId, String>,
+    /// Array locals that are held in a Variant in this procedure: the parameters of a closure's
+    /// `Apply` and the captured arrays (`Public` array fields are not allowed in a class).
+    /// A typed array parameter (`xs() As String`) does not take them directly.
+    pub variant_arrays: HashSet<LocalId>,
 }
 
 pub(crate) struct Lowerer<'p> {

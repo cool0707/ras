@@ -501,6 +501,38 @@ function demo(arr: double[]): double[] {
 }
 
 #[test]
+fn spec_4_3_closure_arrays_reach_typed_array_parameters() {
+    // In `Apply`, the parameters and the captured arrays are Variants: a typed array parameter
+    // (`xs() As String`) does not take them (Excel: "Type mismatch: array or user-defined type
+    // expected" at compile time), so they go through a typed temporary.
+    let src = r#"
+function take(xs: string[], s: string): int {
+    return xs.length + s.length;
+}
+export function captured(nums: string[]): int {
+    const g = (s: string): int => take(nums, s);
+    return g("ab");
+}
+export function parameter(): int {
+    const h = (xs: string[], s: string): int => take(xs, s);
+    return h(["a", "b"], "c");
+}
+"#;
+    let (_, out) = compile(&[("m", src)]);
+    let captured = code(&out, "RAS_Lambda_001");
+    assert_contains(&captured, "Public Captured_nums As Variant\n");
+    assert_contains(
+        &captured,
+        "    Dim ras_t1() As String\n\n    ras_t1 = Me.Captured_nums\n    Apply = M.take(ras_t1, s)\n",
+    );
+    let parameter = code(&out, "RAS_Lambda_002");
+    assert_contains(
+        &parameter,
+        "    Dim ras_t1() As String\n\n    ras_t1 = xs\n    Apply = M.take(ras_t1, s)\n",
+    );
+}
+
+#[test]
 fn spec_4_5_ranges_and_from_end() {
     let src = "function report(xs: int[], s: string) {\n    const last = xs[^1];\n    const body = xs[1..^1];\n    for (const i of 0..body.length) {\n        console.log(i, body[i]);\n    }\n    console.log(last, s[..^1]);\n}\n";
     let (_, out) = compile(&[("report", src)]);

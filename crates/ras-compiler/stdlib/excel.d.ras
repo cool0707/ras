@@ -3504,6 +3504,34 @@ declare namespace Excel {
         readonly TextFrame: object;
 
         /**
+         * 図形の線（枠線・直線）の書式。
+         * @en The format of the shape's line (its outline, or the line itself).
+         * @see https://learn.microsoft.com/office/vba/api/excel.shape.line
+         */
+        readonly Line: Office.LineFormat;
+
+        /**
+         * 図形が左右に反転しているかどうか（直線では、右から左へ引いた線）。
+         * @en Whether the shape is flipped horizontally (for a line: drawn from right to left).
+         * @see https://learn.microsoft.com/office/vba/api/excel.shape.horizontalflip
+         */
+        readonly HorizontalFlip: Office.MsoTriState;
+
+        /**
+         * 図形がコネクタ（直線・矢印のコネクタ）かどうか。
+         * @en Whether the shape is a connector (a straight line or arrow connector).
+         * @see https://learn.microsoft.com/office/vba/api/excel.shape.connector
+         */
+        readonly Connector: Office.MsoTriState;
+
+        /**
+         * 図形が上下に反転しているかどうか（直線では、下から上へ引いた線）。
+         * @en Whether the shape is flipped vertically (for a line: drawn from bottom to top).
+         * @see https://learn.microsoft.com/office/vba/api/excel.shape.verticalflip
+         */
+        readonly VerticalFlip: Office.MsoTriState;
+
+        /**
          * 図形に含まれるグラフ。
          * @en The chart contained in the shape.
          * @see https://learn.microsoft.com/office/vba/api/excel.shape.chart
@@ -3550,7 +3578,6 @@ declare namespace Excel {
         readonly ID: int;
         readonly TextFrame2: object;
         readonly Fill: object;
-        readonly Line: object;
         readonly Hyperlink: Hyperlink;
         readonly ControlFormat: object;
         readonly OLEFormat: object;

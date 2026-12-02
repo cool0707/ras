@@ -331,6 +331,116 @@ declare namespace Office {
     }
 
     /**
+     * 線の種類（実線・点線・破線など）を表す。
+     * @en The dash style of a line (solid, dotted, dashed, and so on).
+     * @see https://learn.microsoft.com/office/vba/api/office.msolinedashstyle
+     */
+    enum MsoLineDashStyle {
+        msoLineDash = 4,
+        msoLineDashDot = 5,
+        msoLineDashDotDot = 6,
+        msoLineDashStyleMixed = -2,
+        msoLineLongDash = 7,
+        msoLineLongDashDot = 8,
+        msoLineLongDashDotDot = 9,
+        msoLineRoundDot = 3,
+        msoLineSolid = 1,
+        msoLineSquareDot = 2,
+        msoLineSysDash = 10,
+        msoLineSysDashDot = 12,
+        msoLineSysDot = 11
+    }
+
+    /**
+     * 線の端の形（矢印など）を表す。
+     * @en The style of the end of a line (an arrowhead and so on).
+     * @see https://learn.microsoft.com/office/vba/api/office.msoarrowheadstyle
+     */
+    enum MsoArrowheadStyle {
+        msoArrowheadDiamond = 5,
+        msoArrowheadNone = 1,
+        msoArrowheadOpen = 3,
+        msoArrowheadOval = 6,
+        msoArrowheadStealth = 4,
+        msoArrowheadStyleMixed = -2,
+        msoArrowheadTriangle = 2
+    }
+
+    /**
+     * 図形の色（線・塗りつぶしの色）。
+     * @en The color of a shape's line or fill.
+     * @see https://learn.microsoft.com/office/vba/api/office.colorformat
+     */
+    interface ColorFormat {
+        /**
+         * 色の RGB 値。
+         * @en The RGB value of the color.
+         * @see https://learn.microsoft.com/office/vba/api/office.colorformat.rgb
+         */
+        RGB: int;
+
+        // その他のメンバー
+        ObjectThemeColor: int;
+        Brightness: float;
+        TintAndShade: float;
+        readonly Type: int;
+    }
+
+    /**
+     * 図形の線（枠線・直線）の書式。
+     * @en The format of a shape's line (outline or line).
+     * @see https://learn.microsoft.com/office/vba/api/office.lineformat
+     */
+    interface LineFormat {
+        /**
+         * 線を表示するかどうか。
+         * @en Whether the line is visible.
+         * @see https://learn.microsoft.com/office/vba/api/office.lineformat.visible
+         */
+        Visible: MsoTriState;
+
+        /**
+         * 線の種類（実線・点線・破線など）。
+         * @en The dash style of the line.
+         * @see https://learn.microsoft.com/office/vba/api/office.lineformat.dashstyle
+         */
+        DashStyle: MsoLineDashStyle;
+
+        /**
+         * 線の太さ（ポイント）。
+         * @en The weight of the line (points).
+         * @see https://learn.microsoft.com/office/vba/api/office.lineformat.weight
+         */
+        Weight: float;
+
+        /**
+         * 線の色。
+         * @en The color of the line.
+         * @see https://learn.microsoft.com/office/vba/api/office.lineformat.forecolor
+         */
+        readonly ForeColor: ColorFormat;
+
+        /**
+         * 線の始点の形。
+         * @en The style of the arrowhead at the start of the line.
+         * @see https://learn.microsoft.com/office/vba/api/office.lineformat.beginarrowheadstyle
+         */
+        BeginArrowheadStyle: MsoArrowheadStyle;
+
+        /**
+         * 線の終点の形。
+         * @en The style of the arrowhead at the end of the line.
+         * @see https://learn.microsoft.com/office/vba/api/office.lineformat.endarrowheadstyle
+         */
+        EndArrowheadStyle: MsoArrowheadStyle;
+
+        // その他のメンバー
+        Transparency: float;
+        readonly BackColor: ColorFormat;
+        Style: int;
+    }
+
+    /**
      * プログラムからファイルを開くときのマクロ セキュリティを指定する。
      * @en Specifies the macro security used when opening files from a program.
      * @see https://learn.microsoft.com/office/vba/api/office.msoautomationsecurity

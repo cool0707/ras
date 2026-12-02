@@ -361,15 +361,18 @@
  "Shape": {
   "members": [
    "BottomRightCell",
+   "Connector",
    "ControlFormat",
    "Delete",
    "Fill",
    "FormControlType",
    "GroupItems",
    "Height",
+   "HorizontalFlip",
    "IncrementLeft",
    "IncrementTop",
    "Left",
+   "Line",
    "Name",
    "OLEFormat",
    "OnAction",
@@ -378,6 +381,7 @@
    "Top",
    "TopLeftCell",
    "Type",
+   "VerticalFlip",
    "Visible",
    "Width"
   ],

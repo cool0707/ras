@@ -3638,6 +3638,16 @@ module.exports = function createExcel(rt, addon, options) {
     // MsoShapeType of the drawing objects `Book.shapes` reads.
     const SHAPE_TYPES = { picture: 13, group: 6, line: 9, chart: 3, textbox: 17, shape: 1 };
     /**
+     * msoLineDashStyle of the dashes of DrawingML (`a:prstDash`), as Excel reads them (the names
+     * of the "Dash type" list: 丸点線 sysDot, 角点線 sysDash, 破線 dash, ...).
+     */
+    const LINE_DASH = {
+        solid: 1, sysDash: 2, sysDot: 3, dash: 4, dashDot: 5, sysDashDotDot: 6, lgDash: 7,
+        lgDashDot: 8, lgDashDotDot: 9, dot: 11, sysDashDot: 12,
+    };
+    /** msoArrowheadStyle of the ends of a line (`a:headEnd` / `a:tailEnd` type). */
+    const ARROWHEADS = { none: 1, triangle: 2, arrow: 3, stealth: 4, diamond: 5, oval: 6 };
+    /**
      * The drawing objects of a sheet (pictures, shapes, text boxes, lines, groups, charts), read
      * from the workbook file: what they are and the cells they are on. Their names, visibility
      * and macros can be changed while the program runs; they are not drawn or saved.
@@ -3676,7 +3686,16 @@ module.exports = function createExcel(rt, addon, options) {
             this.$name = rt.cstr(v);
         }
         get Type() {
+            const geom = this.$d.geom || "";
+            // As Excel: a connector is a line (msoLine) only with the line geometry (a straight
+            // arrow connector is an AutoShape); a callout's geometry makes it msoCallout.
+            if (this.$d.kind === "line") return geom === "" || geom === "line" ? 9 : 1;
+            if (this.$d.kind === "shape" && /^(accent|border|accentBorder)?Callout\d$/i.test(geom)) return 2;
             return SHAPE_TYPES[this.$d.kind] ?? 1;
+        }
+        /** `Connector`: msoTrue for a connector (a line or an arrow drawn as one). */
+        get Connector() {
+            return this.$d.kind === "line" ? -1 : 0;
         }
         get Visible() {
             return this.$visible ? -1 : 0;
@@ -3773,6 +3792,32 @@ module.exports = function createExcel(rt, addon, options) {
         get Fill() {
             const picture = this.$d.fillPicture;
             return { $typeName: "FillFormat", get Type() { return picture ? 6 : 1; } };
+        }
+        /**
+         * `Line`: its outline as the file has it (read only): `Visible`, `DashStyle`
+         * (msoLineDashStyle), `Weight` (points), `ForeColor.RGB` (0 for a theme or style color)
+         * and `BeginArrowheadStyle` / `EndArrowheadStyle` (msoArrowheadStyle).
+         */
+        get Line() {
+            const l = this.$d.line || { visible: false, dash: "solid", color: null, weight: 0.75, head: "none", tail: "none" };
+            const rgb = l.color ? parseInt(l.color.slice(5, 7) + l.color.slice(3, 5) + l.color.slice(1, 3), 16) : 0;
+            return {
+                $typeName: "LineFormat",
+                get Visible() { return l.visible ? -1 : 0; },
+                get DashStyle() { return LINE_DASH[l.dash] ?? 1; },
+                get Weight() { return l.weight; },
+                get ForeColor() { return { $typeName: "ColorFormat", get RGB() { return rgb; } }; },
+                get BeginArrowheadStyle() { return ARROWHEADS[l.head] ?? 1; },
+                get EndArrowheadStyle() { return ARROWHEADS[l.tail] ?? 1; },
+            };
+        }
+        /** `HorizontalFlip`: msoTrue when it is flipped left to right (a line drawn from right to left). */
+        get HorizontalFlip() {
+            return this.$d.flipH ? -1 : 0;
+        }
+        /** `VerticalFlip`: msoTrue when it is flipped upside down (a line drawn from bottom to top). */
+        get VerticalFlip() {
+            return this.$d.flipV ? -1 : 0;
         }
         /** `TextFrame2.TextRange.Text` / `TextFrame.Characters.Text`: the text of a shape. */
         get TextFrame() {
