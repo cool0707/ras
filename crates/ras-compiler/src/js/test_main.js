@@ -68,6 +68,8 @@ function main(argv) {
         for (const m of modules) require(m);
         const loaded = require(file.js);
         $rt.ensureInit();
+        // `--excel`: the test's calls of the project run as its VBA in the workbook, when they can.
+        if (excel !== null && excel.bridge) $rt.bridgeTestCalls(excel.bridge, file.js);
         // The top-level statements of a test file declare its tests.
         if (typeof loaded.Main === "function") loaded.Main();
     } catch (err) {

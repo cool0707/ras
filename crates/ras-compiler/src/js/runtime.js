@@ -1032,7 +1032,14 @@ function comError(e) {
         return e;
     }
 }
-function comTry(f) {
+/**
+ * Calls made so far on objects of another process (Excel's, not a `VBScript.RegExp` of this
+ * one): a test of `ras test --excel` that made none left Excel as it found it.
+ */
+let comCalls = 0;
+/** Runs `f`, a call on the COM object `o` (if given), with COM's errors made VBA's. */
+function comTry(f, o) {
+    if (o !== undefined && (typeof o.isRemote !== "function" || o.isRemote())) comCalls++;
     try {
         return f();
     } catch (e) {
@@ -1231,10 +1238,15 @@ function comTestHost() {
         fs.copyFileSync(file, target);
         return target;
     };
+    /**
+     * The snapshots the workbooks are as, and `comCalls` then: nothing to restore until it
+     * changes (snapshots taken in the meantime are all the same).
+     */
+    let unchanged = { calls: -1, snaps: new Set() };
     comTests = {
         /** Copies of the open workbooks as they are now. */
         snapshot() {
-            return comTry(() => {
+            const snap = comTry(() => {
                 seq++;
                 const snapDir = path.join(dir, "snapshots", String(seq));
                 fs.mkdirSync(snapDir, { recursive: true });
@@ -1246,11 +1258,17 @@ function comTestHost() {
                 });
                 return { books };
             });
+            if (unchanged.calls === comCalls) unchanged.snaps.add(snap);
+            else unchanged = { calls: comCalls, snaps: new Set([snap]) };
+            return snap;
         },
         /** Closes every workbook and opens what `snapshot` copied again (the project's in its place). */
         restore(snap) {
+            // Reopening takes seconds; a test that did not touch Excel (a pure function) changed nothing.
+            if (unchanged.calls === comCalls && unchanged.snaps.has(snap)) return;
             comTry(() => {
                 closeAll();
+                bridgeAway = false;
                 for (const b of snap.books) {
                     const target = b.ours ? cfg.workbook : copyIn("books", b.file, b.name);
                     if (b.ours) fs.copyFileSync(b.file, cfg.workbook);
@@ -1262,6 +1280,7 @@ function comTestHost() {
                     book = openFile(cfg.workbook);
                 }
             });
+            unchanged = { calls: comCalls, snaps: new Set([snap]) };
         },
         /**
          * Puts a copy of `file` in place of the project's workbook: its sheets get the code names
@@ -1276,6 +1295,7 @@ function comTestHost() {
                 for (let i = 1, n = old.get("Count", []); i <= n; i++) codes.push(String(old.call("Item", [i]).get("CodeName", [])));
                 book.call("Close", [false]);
                 sheets.clear();
+                bridgeAway = true;
                 book = openFile(copyIn("use", file));
                 const now = book.get("Sheets", []);
                 const n = now.get("Count", []);
@@ -1310,6 +1330,91 @@ function comTestHost() {
         },
     };
     return comTests;
+}
+
+// ---------------------------------------------------------------------------- `ras test --excel`: calls into the VBA
+
+/** `useWorkbook` has put another workbook in place of the copy that has the bridge. */
+let bridgeAway = false;
+
+/**
+ * `ras test --excel` (spec §14.12.7): has the test file `testJs` call the exported functions of
+ * the project as the VBA written into the copy of the workbook (`RAS_TestBridge`; `bridge` is
+ * what `ras test` found it calls), one `Application.Run` a call instead of one COM call a cell.
+ * Only when the file uses nothing else of the project, so that all of the project's code it
+ * runs is VBA: no class, variable or other function of a module, no replacement (`mock*`), no
+ * `printed` (VBA's `Debug.Print` does not come back). Returns why it does not, or null.
+ */
+function bridgeTestCalls(bridge, testJs) {
+    const fs = require("fs");
+    const path = require("path");
+    if (!bridge || !Array.isArray(bridge.functions)) return "no bridge";
+    // Breakpoints are in the JavaScript.
+    if (process.execArgv.some((a) => a.startsWith("--inspect"))) return "debugger";
+    const at = (js) => path.resolve(__dirname, js);
+    const project = new Set((bridge.modules || []).map(at));
+    const callable = new Map(bridge.functions.map((f) => [`${at(f.module)}#${f.name}`, f]));
+    const tests = path.join(__dirname, "@test");
+    const seen = new Set();
+    const scan = (file) => {
+        if (seen.has(file)) return null;
+        seen.add(file);
+        let text;
+        try {
+            text = fs.readFileSync(file, "utf8");
+        } catch {
+            return `cannot read ${file}`;
+        }
+        const api = /\$rt\.test\.(mock\w*|printed|simulate)\b/.exec(text);
+        if (api) return api[1];
+        const aliases = new Map();
+        for (const m of text.matchAll(/^const (\$m_[\w$]*) = require\("([^"]+)"\);$/gm)) aliases.set(m[1], path.resolve(path.dirname(file), m[2]));
+        const body = text.replace(/^const \$m_[\w$]* = require\("[^"]+"\);$/gm, "");
+        for (const [alias, target] of aliases) {
+            if (project.has(target)) {
+                const uses = [...body.matchAll(new RegExp(`(?<![\\w$])${alias.replace(/\$/g, "\\$")}(?![\\w$])(\\.[A-Za-z_$][\\w$]*)?`, "g"))];
+                for (const u of uses) {
+                    if (!u[1] || !callable.has(`${target}#${u[1].slice(1)}`)) return `${path.basename(target, ".js")}${u[1] || ""}`;
+                }
+            } else if (target.startsWith(tests)) {
+                const why = scan(target);
+                if (why !== null) return why;
+            }
+        }
+        return null;
+    };
+    const why = scan(at(testJs));
+    if (why !== null) return why;
+    for (const f of bridge.functions) {
+        const exports = require(at(f.module));
+        const js = exports[f.name];
+        if (typeof js === "function") exports[f.name] = (...args) => bridgeCall(f, js, args);
+    }
+    return null;
+}
+
+/** A value `Application.Run` passes as it is. */
+function passable(v) {
+    return v === null || typeof v === "boolean" || typeof v === "number" || typeof v === "string" || v instanceof RDate || v instanceof CVErr || isCom(v);
+}
+
+/** Calls the function `f` of the bridge; `js` when it cannot be called there. */
+function bridgeCall(f, js, args) {
+    let n = args.length;
+    while (n > 0 && args[n - 1] === undefined) n--;
+    const given = args.slice(0, n);
+    if (bridgeAway || n < f.min || n > f.max || !given.every(passable)) return js(...args);
+    connect();
+    const target = `'${String(get(book, "Name")).replace(/'/g, "''")}'!${f.macro}`;
+    const r = call(app, "Run", [target, n, ...given]);
+    if (r[0] === 0) return r[1];
+    const [, code, source, description, file, line] = r;
+    const err = new RasError(description, code, source);
+    if (line > 0) {
+        err.rasFile = file;
+        err.rasLine = line;
+    }
+    throw err;
 }
 
 function application() {
@@ -1390,7 +1495,7 @@ function jsMember(o, name) {
 function get(o, name) {
     if (o == null) raise(91, name);
     if (isCom(o)) {
-        const v = fromCom(comTry(() => o.get(name, [])));
+        const v = fromCom(comTry(() => o.get(name, []), o));
         // The values of a range of several cells: a 1-based array of 2 dimensions (spec §4.6).
         return Array.isArray(v) && Array.isArray(v[0]) && /^(value2?|formula\w*)$/i.test(name) ? based(v, 1) : v;
     }
@@ -1403,14 +1508,14 @@ function getOpt(o, name) {
 /** Property write. Returns the value so that assignments can be used as expressions. */
 function put(o, name, v) {
     if (o == null) raise(91, name);
-    if (isCom(o)) comTry(() => o.put(name, [], toCom(v)));
+    if (isCom(o)) comTry(() => o.put(name, [], toCom(v)), o);
     else o[memberKey(o, name)] = v;
     return v;
 }
 /** Method call (or property read with arguments, as VBA does not distinguish them). */
 function call(o, name, args) {
     if (o == null) raise(91, name);
-    if (isCom(o)) return fromCom(comTry(() => o.call(name, args.map(toCom))));
+    if (isCom(o)) return fromCom(comTry(() => o.call(name, args.map(toCom)), o));
     const v = jsMember(o, name);
     if (isCallable(v)) return v.apply(o, args);
     return args.length ? item(v, args) : v;
@@ -1418,7 +1523,7 @@ function call(o, name, args) {
 /** Default member: `Worksheets("Sheet1")`, `coll(i)`. */
 function item(o, args) {
     if (o == null) raise(91);
-    if (isCom(o)) return fromCom(comTry(() => o.call("", args.map(toCom))));
+    if (isCom(o)) return fromCom(comTry(() => o.call("", args.map(toCom)), o));
     if (isCallable(o)) return o(...args);
     if (o instanceof Map) return mapGet(o, args[0], null);
     if (o instanceof VbArray) return o.data[o.offset(args)];
@@ -1437,7 +1542,7 @@ function item(o, args) {
 }
 function setItem(o, args, v) {
     if (o == null) raise(91);
-    if (isCom(o)) comTry(() => o.put("", args.map(toCom), toCom(v)));
+    if (isCom(o)) comTry(() => o.put("", args.map(toCom), toCom(v)), o);
     else if (o instanceof Map) o.set(args[0], v);
     else if (o instanceof VbArray) o.data[o.offset(args)] = v;
     else if (Array.isArray(o) && (args.length !== 1 || o.$lb !== undefined)) {
@@ -1461,7 +1566,7 @@ function updateItem(o, args, f) {
 function putIndexed(o, name, args, v) {
     if (o == null) raise(91, name);
     if (isCom(o)) {
-        comTry(() => o.put(name, args.map(toCom), toCom(v)));
+        comTry(() => o.put(name, args.map(toCom), toCom(v)), o);
         return v;
     }
     const setter = o[memberKey(o, `$set_${name}`)];
@@ -1476,7 +1581,7 @@ function putIndexed(o, name, args, v) {
     }
     const target = call(o, name, args);
     if (target === null || typeof target !== "object") raise(438, name);
-    if (isCom(target)) comTry(() => target.put("", [], toCom(v)));
+    if (isCom(target)) comTry(() => target.put("", [], toCom(v)), target);
     else if (isCallable(target.$setItem)) target.$setItem([], v);
     else put(target, "Value", v);
     return v;
@@ -1487,7 +1592,7 @@ function invoke(f, args) {
 /** The members of a host collection (`For Each`). */
 function iter(o) {
     if (o == null) raise(91);
-    if (isCom(o)) return fromCom(comTry(() => o.enumerate()));
+    if (isCom(o)) return fromCom(comTry(() => o.enumerate(), o));
     if (o instanceof Map) return [...o.values()];
     // `For Each` over an array visits the elements of every dimension; an erased array is error 92.
     if (o instanceof VbArray) return o.lo.length ? o.data.slice() : raise(92);
@@ -2927,7 +3032,7 @@ module.exports = {
     configure, contentJa, hooks, note, standIn: stand, global, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, newHost, regExp, sharedRegExp, runMacro,
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,
-    vba, declare, module: module_, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, runEvents, eventOf, serve, form, newForm,
+    vba, declare, module: module_, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, runEvents, bridgeTestCalls, eventOf, serve, form, newForm,
     // Set by `run` for the debug run: the next entry point called pauses at its first statement.
     breakOnEntry: false,
 };

@@ -396,6 +396,8 @@ pub struct ExcelTests {
     workbook: PathBuf,
     /// The copy as written, which each test starts from (`build/test/excel/pristine/<book>`).
     pristine: PathBuf,
+    /// The functions the tests call as the VBA of the copy (`ras_compiler::testbridge`).
+    bridge: Option<Json>,
     #[cfg(windows)]
     excel: std::cell::RefCell<Option<crate::excel::Excel>>,
 }
@@ -422,7 +424,7 @@ impl ExcelTests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let Some(workbook) =
-            crate::excel::pack_copy(root, &crate::BuildArgs::default(), &book, false, &dir)?
+            crate::excel::pack_copy(root, &crate::BuildArgs::default(), &book, false, &dir, true)?
         else {
             return Ok(None);
         };
@@ -430,10 +432,19 @@ impl ExcelTests {
         std::fs::create_dir_all(&pristine_dir).map_err(|e| e.to_string())?;
         let pristine = pristine_dir.join(workbook.file_name().unwrap_or_default());
         std::fs::copy(&workbook, &pristine).map_err(|e| format!("{}: {e}", pristine.display()))?;
+        // The functions the tests call as VBA (`[test] excel-calls = "vba"`).
+        let bridge = if prog.config.test.excel_calls == "vba" {
+            std::fs::read_to_string(dir.join(crate::TEST_BRIDGE_FILE))
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+        } else {
+            None
+        };
         Ok(Some(ExcelTests {
             com_addon,
             workbook,
             pristine,
+            bridge,
             #[cfg(windows)]
             excel: std::cell::RefCell::new(None),
         }))
@@ -477,6 +488,7 @@ impl ExcelTests {
         json!({
             "workbook": self.workbook.display().to_string(),
             "pristine": self.pristine.display().to_string(),
+            "bridge": self.bridge,
         })
     }
 }

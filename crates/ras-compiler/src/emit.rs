@@ -90,6 +90,8 @@ impl OutputFile {
 pub struct EmitOptions {
     pub erl: bool,
     pub attributes: bool,
+    /// Add `RAS_TestBridge` (`crate::testbridge`).
+    pub test_bridge: bool,
 }
 
 const MAX_LINE: usize = 1000;
@@ -139,7 +141,34 @@ fn split_long_line(line: &str) -> Option<Vec<String>> {
 
 /// Replaces characters the code page cannot store inside comments by `\u{...}`;
 /// returns the offending character when one appears in code (spec §13.7).
+/// Characters that code page 932 stores as another one: Excel reads `−` (U+2212) back as `－`
+/// (U+FF0D), and so on. The generated code has what Excel will read, so that its recorded hash
+/// is that of the code in the workbook.
+const CP932_FOLDS: [(char, char); 6] = [
+    ('\u{2212}', '\u{FF0D}'),
+    ('\u{301C}', '\u{FF5E}'),
+    ('\u{2016}', '\u{2225}'),
+    ('\u{00A2}', '\u{FFE0}'),
+    ('\u{00A3}', '\u{FFE1}'),
+    ('\u{00AC}', '\u{FFE2}'),
+];
+
+fn fold(line: &str, codepage: u16) -> String {
+    if codepage != 932 || line.is_ascii() {
+        return line.to_string();
+    }
+    line.chars()
+        .map(|c| {
+            CP932_FOLDS
+                .iter()
+                .find(|(from, _)| *from == c)
+                .map_or(c, |&(_, to)| to)
+        })
+        .collect()
+}
+
 fn sanitize_line(line: &str, codepage: u16) -> (String, Option<char>) {
+    let line = &fold(line, codepage);
     if encodable(line, codepage) {
         return (line.to_string(), None);
     }
@@ -316,7 +345,19 @@ pub fn has_drifted(code: &str) -> Option<bool> {
         .skip(1)
         .map(|l| format!("{l}\r\n"))
         .collect();
-    Some(drift_hash(&normalized) != recorded)
+    // Code written before the folding (`CP932_FOLDS`) recorded the hash of what it wrote.
+    let unfolded = || -> String {
+        normalized
+            .chars()
+            .map(|c| {
+                CP932_FOLDS
+                    .iter()
+                    .find(|(_, to)| *to == c)
+                    .map_or(c, |&(from, _)| from)
+            })
+            .collect()
+    };
+    Some(drift_hash(&normalized) != recorded && drift_hash(&unfolded()) != recorded)
 }
 
 /// True when two code-pane texts are the same code, ignoring line terminators, trailing blank
@@ -389,6 +430,15 @@ fn drift_hash(code: &str) -> u32 {
                     Ok(v) => out.push_str(&v.to_string()),
                     Err(_) => out.push_str(&text),
                 }
+            } else if c == ' '
+                && chars[i..]
+                    .iter()
+                    .find(|&&c| c != ' ')
+                    .is_some_and(|&c| c == ')')
+            {
+                // The VBE writes `(TypeOf v Is Object)` as `(TypeOf v Is Object )`. Generated
+                // code has no space before `)`, so the hashes recorded before stay the same.
+                i += 1;
             } else {
                 out.push(c.to_ascii_lowercase());
                 i += 1;
@@ -431,6 +481,22 @@ pub fn finalize(
             cfg.target.codepage,
             &mut diags,
         ));
+    }
+    // Before the runtime: what the bridge calls of it is kept.
+    if opts.test_bridge {
+        if let Some(code) = crate::testbridge::module_code(prog, &files) {
+            for id in runtime::identifiers(&code) {
+                used.insert(id.to_string());
+            }
+            let m = VModule::new(crate::testbridge::MODULE_NAME, VModuleKind::Standard);
+            files.push(finish(
+                &m,
+                code,
+                Vec::new(),
+                cfg.target.codepage,
+                &mut diags,
+            ));
+        }
     }
     // "Run in Excel" of a form goes through the runtime (`Application.Run`).
     if lowered.modules.iter().any(|m| m.kind == VModuleKind::Form) {
@@ -543,6 +609,34 @@ mod tests {
         let pane = "Sub A()\r\n    x = 1\r\nEnd Sub\r\n";
         let read = format!("' RAS-GENERATED hash={:08X}\r\n{pane}", drift_hash(packed));
         assert_eq!(has_drifted(&read), Some(false));
+        // The VBE puts a space before the `)` of `(TypeOf v Is Object)` (Excel 2021); the hash
+        // is the one recorded for the code without it.
+        let typed =
+            "Sub A()\r\n    If (TypeOf v Is Object) Then x = (TypeOf v Is Object)\r\nEnd Sub\r\n";
+        let typed_pane = typed.replace("Is Object)", "Is Object )");
+        let typed_code = format!(
+            "' RAS-GENERATED hash={:08X}\r\n{typed_pane}",
+            drift_hash(typed)
+        );
+        assert_eq!(has_drifted(&typed_code), Some(false));
+        assert!(same_code(typed, &typed_pane));
+        // Code page 932 stores `−` (U+2212) as `－` (U+FF0D): generated as Excel reads it back, and
+        // what was generated with `−` before is no drift either.
+        let (minus, _) = sanitize_line("    s = \"−\"", 932);
+        assert_eq!(minus, "    s = \"－\"");
+        let before = "Sub A()\r\n    s = \"−\"\r\nEnd Sub\r\n";
+        let stored = format!(
+            "' RAS-GENERATED hash={:08X}\r\n{}",
+            drift_hash(before),
+            before.replace('−', "－")
+        );
+        assert_eq!(has_drifted(&stored), Some(false));
+        assert_eq!(has_drifted(&stored.replace('－', "+")), Some(true));
+        // (A space inside a string is part of it.)
+        assert_eq!(
+            has_drifted(&code.replace("\"Msg\"", "\"Msg )\"")),
+            Some(true)
+        );
         // Real edits are still found: values, string contents, comments.
         assert_eq!(has_drifted(&code.replace("0.1\r\n", "0.2\r\n")), Some(true));
         assert_eq!(has_drifted(&code.replace("\"Msg\"", "\"msg\"")), Some(true));

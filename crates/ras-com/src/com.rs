@@ -22,6 +22,7 @@
 //!
 //! Errors are thrown with a message of the form `RASCOM{"number":…,"source":…,"description":…}`.
 
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 
@@ -404,7 +405,7 @@ fn tagged(env: Env, tag: &str, value: f64) -> Result<JsUnknown> {
 
 fn object_to_js(env: Env, d: Option<IDispatch>) -> Result<JsUnknown> {
     match d {
-        Some(ptr) => Ok(ComObject { ptr }
+        Some(ptr) => Ok(ComObject::new(ptr)
             .into_instance(env)?
             .as_object(env)
             .into_unknown()),
@@ -657,6 +658,29 @@ fn convert_args(env: Env, args: Vec<JsUnknown>) -> Result<Vec<Var>> {
 #[napi]
 pub struct ComObject {
     ptr: IDispatch,
+    /// The DISPIDs already asked for (the name in lower case): asking is a call to Excel of its
+    /// own, as slow as the call itself. They are kept per object, not per name, because the same
+    /// name has other DISPIDs in other interfaces (`Visible` of `Range` and of `LineFormat`).
+    ids: RefCell<Vec<(String, i32)>>,
+}
+
+impl ComObject {
+    fn new(ptr: IDispatch) -> ComObject {
+        ComObject {
+            ptr,
+            ids: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn dispid(&self, name: &str) -> Result<i32> {
+        let key = name.to_lowercase();
+        if let Some(&(_, id)) = self.ids.borrow().iter().find(|(k, _)| *k == key) {
+            return Ok(id);
+        }
+        let id = dispid(&self.ptr, name)?;
+        self.ids.borrow_mut().push((key, id));
+        Ok(id)
+    }
 }
 
 #[napi]
@@ -664,7 +688,7 @@ impl ComObject {
     /// Reads a property (with index arguments, if any). An empty name is the default member.
     #[napi]
     pub fn get(&self, env: Env, name: String, args: Vec<JsUnknown>) -> Result<JsUnknown> {
-        let id = dispid(&self.ptr, &name)?;
+        let id = self.dispid(&name)?;
         let flags = if args.is_empty() {
             DISPATCH_PROPERTYGET
         } else {
@@ -677,7 +701,7 @@ impl ComObject {
     /// Calls a method. VBA does not tell methods from properties with arguments, so both are tried at once.
     #[napi]
     pub fn call(&self, env: Env, name: String, args: Vec<JsUnknown>) -> Result<JsUnknown> {
-        let id = dispid(&self.ptr, &name)?;
+        let id = self.dispid(&name)?;
         let r = invoke(
             &self.ptr,
             id,
@@ -698,7 +722,7 @@ impl ComObject {
         args: Vec<JsUnknown>,
         value: JsUnknown,
     ) -> Result<()> {
-        let id = dispid(&self.ptr, &name)?;
+        let id = self.dispid(&name)?;
         let build = |env: Env| -> Result<Vec<Var>> {
             let mut all = Vec::with_capacity(args.len() + 1);
             for a in &args {
@@ -762,6 +786,7 @@ impl ComObject {
                 ),
             )
         })?;
+        // One item per `Next`: Excel's enumerators give one however many are asked for.
         let mut out = Vec::new();
         loop {
             let mut item = [VARIANT::default()];
@@ -865,6 +890,16 @@ impl ComObject {
             }
             Ok(out)
         }
+    }
+
+    /// True when the object lives in another process (Excel's objects), false for one of this
+    /// process (`VBScript.RegExp`): only the proxy of another process's object has
+    /// `IClientSecurity`, and the proxy answers that without asking the other process.
+    #[napi]
+    pub fn is_remote(&self) -> bool {
+        self.ptr
+            .cast::<windows::Win32::System::Com::IClientSecurity>()
+            .is_ok()
     }
 
     /// True when both wrap the same COM object (`Is` in VBA).
@@ -1059,7 +1094,7 @@ pub fn get_active_object(prog_id: String) -> Result<ComObject> {
                 &trf!("{prog_id} に接続できません", "Cannot connect to {prog_id}"),
             )
         })?;
-    Ok(ComObject { ptr })
+    Ok(ComObject::new(ptr))
 }
 
 /// `CreateObject(progId)`.
@@ -1070,7 +1105,7 @@ pub fn create_object(prog_id: String) -> Result<ComObject> {
     let ptr: IDispatch =
         unsafe { CoCreateInstance(&id, None, CLSCTX_LOCAL_SERVER | CLSCTX_INPROC_SERVER) }
             .map_err(|e| hresult_error(e.code(), &prog_id))?;
-    Ok(ComObject { ptr })
+    Ok(ComObject::new(ptr))
 }
 
 /// `GetObject(path)`: binds to a file, opening it in its application when it is not open yet.
@@ -1082,7 +1117,7 @@ pub fn get_object(path: String) -> Result<ComObject> {
     let _outstanding = crate::watch::CallGuard::new();
     let ptr: IDispatch = unsafe { CoGetObject(PCWSTR(w.as_ptr()), None) }
         .map_err(|e| hresult_error(e.code(), &path))?;
-    Ok(ComObject { ptr })
+    Ok(ComObject::new(ptr))
 }
 
 /// Opens a file the way a double click does (`ShellExecute` with the verb `open`). Excel then
@@ -1152,7 +1187,7 @@ pub fn find_workbook(path: String) -> Result<Option<ComObject>> {
             }
             if let Ok(unknown) = rot.GetObject(&moniker) {
                 if let Ok(ptr) = unknown.cast::<IDispatch>() {
-                    return Ok(Some(ComObject { ptr }));
+                    return Ok(Some(ComObject::new(ptr)));
                 }
             }
         }

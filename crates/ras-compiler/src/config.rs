@@ -270,6 +270,9 @@ pub struct TestCfg {
     pub save_workbooks: String,
     /// `fail` or `ignore`: what an error an event handler does not catch does to the test.
     pub event_errors: String,
+    /// `vba` or `js`: with `excel = "com"` / `--excel`, whether a test's calls of the project's
+    /// functions run the VBA written into the workbook or the JavaScript (spec §14.12.7).
+    pub excel_calls: String,
 }
 
 impl Default for TestCfg {
@@ -280,6 +283,7 @@ impl Default for TestCfg {
             excel: "standIn".into(),
             save_workbooks: "failed".into(),
             event_errors: "fail".into(),
+            excel_calls: "vba".into(),
         }
     }
 }
@@ -330,6 +334,7 @@ impl Config {
                 &cfg.test.event_errors,
                 &["fail", "ignore"][..],
             ),
+            ("excel-calls", &cfg.test.excel_calls, &["vba", "js"][..]),
         ] {
             if !allowed.contains(&value.as_str()) {
                 return Err(ras_i18n::trf!(
