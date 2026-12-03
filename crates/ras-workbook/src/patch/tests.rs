@@ -4820,8 +4820,8 @@ fn new_controls_and_notes_get_the_fonts_of_the_workbooks_language() {
             .collect::<String>()
     };
     let check = r#"{"op":"control","control":"checkBox","at":"B20"}"#;
-    assert!(vml(&on(&ja, check)).contains("<font face=\"ＭＳ Ｐゴシック\" size=\"220\""));
-    assert!(vml(&on(BOOK, check)).contains("<font face=\"Calibri\" size=\"220\""));
+    assert!(vml(&on(&ja, check)).contains("<font face=\"Yu Gothic UI\" size=\"200\""));
+    assert!(vml(&on(BOOK, check)).contains("<font face=\"Segoe UI\" size=\"200\""));
     // A note.
     let note = r#"{"op":"note","at":"A1","text":"x"}"#;
     let comments = |out: &[u8]| {

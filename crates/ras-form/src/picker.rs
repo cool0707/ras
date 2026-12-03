@@ -28,7 +28,7 @@ pub const PARTS: [&str; 2] = ["_Text", "_Button"];
 /// Width when omitted, in points.
 pub const DEFAULT_WIDTH: f64 = 200.0;
 /// Height when omitted, in points.
-pub const DEFAULT_HEIGHT: f64 = 18.0;
+pub const DEFAULT_HEIGHT: f64 = 18.75;
 /// Width of the button when omitted, in points.
 pub const DEFAULT_BUTTON_WIDTH: f64 = 24.0;
 /// Caption of the button when omitted.
@@ -288,11 +288,8 @@ pub fn parts(control: &FormSpecControl) -> Vec<FormSpecControl> {
             .unwrap_or(DEFAULT_BUTTON_CAPTION)
             .to_string(),
     );
-    if let Some(font) = &mut button.font {
-        if font.size.is_some() {
-            font.size = Some(BUTTON_FONT_SIZE);
-        }
-    }
+    // (Without a font the button would get the default 10pt.)
+    button.font.get_or_insert_with(Default::default).size = Some(BUTTON_FONT_SIZE);
     button.tag = Some(tag(&settings));
     // A click on the button leaves the focus in the box.
     button

@@ -6,7 +6,7 @@
 // and validation warns about one written by hand.
 
 import type { Language } from "./i18n";
-import { msFormsDefaultFont } from "./toolbox";
+import { defaultControlFont } from "./toolbox";
 
 /** Line height (ascent + descent) per point of size, for fonts common in Excel forms. */
 const lineFactors: [RegExp, number][] = [
@@ -37,11 +37,11 @@ const toPixels = (points: number) => Math.ceil(points / 0.75 - 1e-9) * 0.75;
 
 /**
  * The least height of a single-line TextBox / ComboBox with `font`, or undefined for other
- * controls. A font that is not written is MSForms' default for the content language.
+ * controls. A font that is not written is the one RAS writes for the content language.
  */
 export function minimumEditHeight(type: string, font: unknown, multiLine = false, language: Language = "ja"): number | undefined {
 	if (!isEditField(type) || multiLine) return undefined;
-	const defaultFont = msFormsDefaultFont(language);
+	const defaultFont = defaultControlFont(language);
 	const f = typeof font === "object" && font !== null ? (font as { name?: unknown; size?: unknown }) : {};
 	const name = typeof f.name === "string" && f.name.trim() ? f.name.trim() : defaultFont.name;
 	const size = typeof f.size === "number" && f.size > 0 ? f.size : defaultFont.size;

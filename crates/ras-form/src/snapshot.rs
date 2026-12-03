@@ -492,8 +492,11 @@ fn project_typed_control(
 ) {
     let control_type = target.control_type.clone();
     if let Ok(font) = control_font(source) {
-        // Fresh in TextProps (a level keeps its own font).
-        let fresh = (source.level.is_none() || source.multipage.is_some())
+        // Fresh in TextProps or in a frame's level (generation writes it for both; a page
+        // keeps its own font).
+        let fresh = (source.level.is_none()
+            || source.multipage.is_some()
+            || control_type.eq_ignore_ascii_case("Frame"))
             && font.as_ref().is_some_and(|f| is_fresh_font(f, fresh_font));
         if has_property(&control_type, "font") && !fresh {
             target.font = spec_font(font);
@@ -1182,8 +1185,14 @@ pub fn snapshot(
         ..FormSpec::default()
     };
     spec.form.name = name.to_string();
+    // (The fresh font is what generation writes for a form given none.)
     if let Ok(font) = reader::level_font(&form.root) {
-        spec.form.font = spec_font(font);
+        if !font
+            .as_ref()
+            .is_some_and(|f| is_fresh_font(f, crate::oforms::fresh_font(codepage)))
+        {
+            spec.form.font = spec_font(font);
+        }
     }
     spec.form.back_color = record.value("BackColor").map(color);
     spec.form.fore_color = record.value("ForeColor").map(color);

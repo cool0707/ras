@@ -49,7 +49,7 @@ module.exports = function install(rt) {
     }
 
     const DEFAULT_SIZE = {
-        label: [72, 18], textbox: [120, 18], commandbutton: [72, 24], checkbox: [72, 18], optionbutton: [72, 18], togglebutton: [72, 18], combobox: [120, 18],
+        label: [72, 18], textbox: [120, 18.75], commandbutton: [72, 24], checkbox: [72, 18], optionbutton: [72, 18], togglebutton: [72, 18], combobox: [120, 18.75],
         listbox: [120, 72], spinbutton: [18, 36], scrollbar: [120, 18], image: [72, 72], frame: [144, 108], multipage: [240, 180], page: [0, 0], tabstrip: [240, 48],
     };
     const KINDS = {
@@ -120,9 +120,11 @@ module.exports = function install(rt) {
     class Font {
         constructor(owner, spec) {
             this.$owner = owner;
-            // A fresh MSForms control's font: MS UI Gothic 9pt on Japanese Office, Tahoma 8pt on English Office.
+            // What ras-form writes for a form, a frame or a control given no font: the system UI
+            // font at 10pt (Yu Gothic UI; Segoe UI in an English project). A control that
+            // Controls.Add puts takes the form's.
             const ja = typeof rt.contentJa !== "function" || rt.contentJa();
-            this.$s = { Name: ja ? "MS UI Gothic" : "Tahoma", Size: ja ? 9 : 8, Bold: false, Italic: false, Underline: false, Strikethrough: false };
+            this.$s = { Name: ja ? "Yu Gothic UI" : "Segoe UI", Size: 10, Bold: false, Italic: false, Underline: false, Strikethrough: false };
             if (spec && typeof spec === "object") {
                 if (typeof spec.name === "string") this.$s.Name = spec.name;
                 if (typeof spec.size === "number") this.$s.Size = spec.size;
@@ -251,7 +253,8 @@ module.exports = function install(rt) {
             this.$children = [];
             const [w, h] = DEFAULT_SIZE[kind.toLowerCase()] || [72, 24];
             this.$s = Object.assign(defaults(kind), { Name: spec.name, Left: spec.left ?? 0, Top: spec.top ?? 0, Width: spec.width ?? w, Height: spec.height ?? h, TabIndex: spec.tabIndex ?? 0 });
-            this.$font = new Font(this, spec.font || form.$specFont);
+            // (One that Controls.Add puts takes the form's font; a designed one has its own.)
+            this.$font = new Font(this, spec.font || (spec.$added ? form.$specFont : undefined));
             this.$list = []; // rows of strings (ComboBox / ListBox)
             this.$selected = []; // ListBox with MultiSelect
             this.$index = -1;
@@ -919,7 +922,7 @@ module.exports = function install(rt) {
             } else if (taken(n)) {
                 raise(-2147319764, `Controls.Add("${rt.str(progId)}", "${n}")`);
             }
-            const spec = { name: n, left: 0, top: 0, tabIndex: (parent ? parent.$children : this.$top).length };
+            const spec = { name: n, left: 0, top: 0, tabIndex: (parent ? parent.$children : this.$top).length, $added: true };
             const ctl = new Control(this, spec, kind, parent);
             if (visible !== undefined && visible !== null) ctl.$s.Visible = rt.cbool(visible);
             ctl.$added = true;
@@ -1449,7 +1452,7 @@ module.exports = function install(rt) {
         const left = num(c.left, 0);
         const top = num(c.top, 0);
         const width = num(c.width, 200);
-        const height = Math.max(num(c.height, 18), 0.75);
+        const height = Math.max(num(c.height, 18.75), 0.75);
         const bw = Math.max(Math.min(num(c.buttonWidth, 24), width), 0.75);
         const filters = Array.isArray(c.filters) ? c.filters.filter((f) => f && typeof f.description === "string" && typeof f.extensions === "string") : [];
         const tag = `RAS.FilePicker|type=${num(c.dialogType, 3)}|multi=${c.allowMultiSelect === true ? 1 : 0}|title=${esc(str(c.title))}|buttonName=${esc(str(c.buttonName))}|initial=${esc(str(c.initialFileName))}|view=${num(c.initialView, 0)}|filterIndex=${num(c.filterIndex, 1)}|filters=${filters.map((f) => `${esc(f.description)},${esc(f.extensions)}`).join(";")}`;
@@ -1457,7 +1460,7 @@ module.exports = function install(rt) {
         const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null));
         // The button is always 9 pt: at 10 pt Excel clips its caption (ras-form picker.rs BUTTON_FONT_SIZE).
         const caption = typeof c.buttonCaption === "string" ? c.buttonCaption : "...";
-        const buttonFont = c.font && typeof c.font.size === "number" ? { ...c.font, size: 9 } : c.font;
+        const buttonFont = { ...(c.font || {}), size: 9 };
         return [
             clean({ ...base, anchor: c.anchor, $anchorPart: "text", id: `${c.id || c.name}_Text`, name: `${c.name}_Text`, type: "TextBox", left, top, width: Math.max(width - bw, 0.75), height, text: c.text ?? (typeof c.value === "string" ? c.value : undefined), tag: c.tag, tabIndex: c.tabIndex, foreColor: c.foreColor, backColor: c.backColor, locked: c.locked }),
             clean({ ...base, anchor: c.anchor, $anchorPart: "button", id: `${c.id || c.name}_Button`, name: `${c.name}_Button`, type: "CommandButton", left: left + width - bw, top, width: bw, height, caption, font: buttonFont, tag, takeFocusOnClick: false }),

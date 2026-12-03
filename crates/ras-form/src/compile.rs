@@ -73,12 +73,12 @@ fn from_persist(error: PersistError) -> CompileError {
 fn defaults(control_type: &str) -> Option<(u16, f64, f64)> {
     Some(match control_type.to_lowercase().as_str() {
         "label" => (21, 72.0, 18.0),
-        "textbox" => (23, 120.0, 18.0),
+        "textbox" => (23, 120.0, 18.75),
         "commandbutton" => (17, 72.0, 24.0),
         "checkbox" => (26, 72.0, 18.0),
         "optionbutton" => (27, 72.0, 18.0),
         "togglebutton" => (28, 72.0, 18.0),
-        "combobox" => (25, 120.0, 18.0),
+        "combobox" => (25, 120.0, 18.75),
         "listbox" => (24, 120.0, 72.0),
         "spinbutton" => (16, 18.0, 36.0),
         "scrollbar" => (47, 120.0, 18.0),
@@ -1323,5 +1323,7 @@ pub(crate) fn compile_new(
             }
         }
     }
+    drop(apply);
+    form.default_level_fonts().map_err(typed_failure)?;
     form.serialize().map_err(from_persist)
 }

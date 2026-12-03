@@ -445,6 +445,10 @@ function Build-Reference($book, $spec) {
         $script:frameDy = [double](Invoke-Check $book "RasCheck_FormGet" $formName "Height") - [double](Invoke-Check $book "RasCheck_FormGet" $formName "InsideHeight")
         $script:frameMeasured = $true
     }
+    # The font RAS writes for a form and a control given none (Yu Gothic UI 10pt): set on the form
+    # first, the controls the designer makes take it.
+    $default = [pscustomobject]@{ name = "Yu Gothic UI"; size = 10; charset = 128 }
+    Set-Font $book (Invoke-Check $book "RasCheck_Design" $formName) $default "$formName.(form)"
     $names = @{}
     foreach ($c in $spec.controls) { $names[$c.id] = $c.name }
     $deferred = @()

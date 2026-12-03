@@ -51,7 +51,7 @@ describe("progress bar", () => {
 });
 
 describe("file picker", () => {
-	const picker = { id: "fp", name: "fpInput", type: "FilePicker", left: 12, top: 12, width: 240, height: 18, title: "ブックを選択", filters: [{ description: "Excel", extensions: "*.xlsx" }], filterIndex: 1 };
+	const picker = { id: "fp", name: "fpInput", type: "FilePicker", left: 12, top: 12, width: 240, height: 18.75, title: "ブックを選択", filters: [{ description: "Excel", extensions: "*.xlsx" }], filterIndex: 1 };
 
 	it("is checked and edited like a built-in control", () => {
 		const spec = parse([picker]);
@@ -70,7 +70,7 @@ describe("file picker", () => {
 		const document = designerDocument(previewDocument(parse([])));
 		const made = createControl(document as any, "FilePicker", 12, 12, false, () => "1");
 		assert.equal(made?.name, "FilePicker1");
-		assert.deepEqual([made?.width, made?.height], [200, 18]);
+		assert.deepEqual([made?.width, made?.height], [200, 18.75]);
 	});
 });
 

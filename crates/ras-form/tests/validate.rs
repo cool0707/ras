@@ -4,7 +4,7 @@
 fn the_least_edit_height_follows_the_default_font_of_the_code_page() {
     let text = doc(
         r#"{"name":"F"}"#,
-        r#"[{"id":"t","name":"t","type":"TextBox","height":14.25}]"#,
+        r#"[{"id":"t","name":"t","type":"TextBox","height":18}]"#,
     );
     let warned = |codepage: u16| -> Vec<String> {
         let form =
@@ -21,11 +21,12 @@ fn the_least_edit_height_follows_the_default_font_of_the_code_page() {
         .map(|p| p.message)
         .collect()
     };
-    // 9pt MS UI Gothic needs 14.25pt; 8pt Tahoma (English Office) needs 15pt.
-    assert!(warned(932).is_empty());
-    let english = warned(1252);
-    assert_eq!(english.len(), 1, "{english:?}");
-    assert!(english[0].contains("15"), "{english:?}");
+    // 10pt Yu Gothic UI and 10pt Segoe UI (English) both need 18.75pt.
+    for codepage in [932, 1252] {
+        let warnings = warned(codepage);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("18.75"), "{warnings:?}");
+    }
     // A font written in the spec is the same in every code page.
     let tahoma = doc(
         r#"{"name":"F"}"#,
@@ -213,10 +214,10 @@ fn an_edit_field_lower_than_its_font_is_warned_about() {
             .map(|i| i.field)
             .collect()
     };
-    // 9pt MS UI Gothic (no font written) needs 14.25pt.
-    assert!(warnings(r#"{"id":"t","name":"t","type":"TextBox","height":18}"#).is_empty());
+    // 10pt Yu Gothic UI (no font written) needs 18.75pt.
+    assert!(warnings(r#"{"id":"t","name":"t","type":"TextBox","height":18.75}"#).is_empty());
     assert_eq!(
-        warnings(r#"{"id":"t","name":"t","type":"TextBox","height":12}"#),
+        warnings(r#"{"id":"t","name":"t","type":"TextBox","height":18}"#),
         ["controls[0].height"]
     );
     // 16pt Meiryo UI needs 27pt, as the Designer computes.

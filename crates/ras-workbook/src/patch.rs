@@ -352,7 +352,7 @@ pub struct FormControl {
     pub page: Option<i64>,
     /// A scroll bar across.
     pub horizontal: bool,
-    /// The font of its text (None: ＭＳ Ｐゴシック 11pt; Calibri 11pt in a workbook that is not
+    /// The font of its text (None: Yu Gothic UI 10pt; Segoe UI 10pt in a workbook that is not
     /// Japanese, [`japanese_book`]).
     pub font: Option<NewFont>,
 }

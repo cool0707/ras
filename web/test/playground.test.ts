@@ -174,7 +174,7 @@ async function formProject() {
     const { newFormSpec } = await import("../pkg/ras_wasm.js");
     const spec = JSON.parse(newFormSpec("frmInput"));
     spec.controls = [
-        { id: "c1", name: "txtName", type: "TextBox", left: 12, top: 12, width: 150, height: 18 },
+        { id: "c1", name: "txtName", type: "TextBox", left: 12, top: 12, width: 150, height: 18.75 },
         { id: "c2", name: "btnOK", type: "CommandButton", caption: "OK", left: 12, top: 50, width: 72, height: 24 },
     ];
     return {

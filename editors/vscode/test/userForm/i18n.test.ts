@@ -7,7 +7,7 @@ import { formatJson } from "../../src/userForm/jsonSource";
 import { designerDocument } from "../../src/userForm/model";
 import { designerStrings, designerStringsFor } from "../../src/userForm/protocol";
 import { newFormSpec, parseSpec, previewDocument, problems } from "../../src/userForm/spec";
-import { createControl, fallbackNewFont, fallbackNewFontFor, msFormsDefaultFont } from "../../src/userForm/toolbox";
+import { createControl, defaultControlFont, fallbackNewFont, fallbackNewFontFor } from "../../src/userForm/toolbox";
 
 const japanese = /[぀-ヿ一-鿿]/;
 
@@ -72,18 +72,19 @@ describe("default fonts", () => {
 		assert.deepEqual(made("en"), { name: "Segoe UI", size: 10 });
 	});
 
-	it("of MSForms decide the height an edit field needs", () => {
-		assert.deepEqual(msFormsDefaultFont("ja"), { name: "MS UI Gothic", size: 9, charset: 128 });
-		assert.deepEqual(msFormsDefaultFont("en"), { name: "Tahoma", size: 8, charset: 0 });
-		assert.equal(minimumEditHeight("TextBox", undefined), 14.25);
-		assert.equal(minimumEditHeight("TextBox", undefined, false, "en"), 15);
-		const box = { id: "t", name: "t", type: "TextBox", left: 0, top: 0, width: 60, height: 14.25 };
+	it("RAS writes for a control without one decide the height an edit field needs", () => {
+		assert.deepEqual(defaultControlFont("ja"), { name: "Yu Gothic UI", size: 10, charset: 128 });
+		assert.deepEqual(defaultControlFont("en"), { name: "Segoe UI", size: 10, charset: 0 });
+		assert.equal(minimumEditHeight("TextBox", undefined), 18.75);
+		assert.equal(minimumEditHeight("TextBox", undefined, false, "en"), 18.75);
+		const box = { id: "t", name: "t", type: "TextBox", left: 0, top: 0, width: 60, height: 18 };
 		const warned = (language?: "ja" | "en") => {
 			const parsed = parseSpec(formatJson({ ...newFormSpec("Main"), controls: [box] }), language);
 			assert.ok(parsed.ok);
 			return parsed.spec.issues.some((i) => i.code === "UFV022");
 		};
-		assert.equal(warned(), false);
+		assert.equal(warned(), true);
 		assert.equal(warned("en"), true);
+		assert.equal(minimumEditHeight("TextBox", { name: "Tahoma", size: 8 }), 15);
 	});
 });
