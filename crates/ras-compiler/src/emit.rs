@@ -434,10 +434,12 @@ fn drift_hash(code: &str) -> u32 {
                 && chars[i..]
                     .iter()
                     .find(|&&c| c != ' ')
-                    .is_some_and(|&c| c == ')')
+                    .is_some_and(|&c| c == ')' || (c == ',' && out.ends_with(',')))
             {
-                // The VBE writes `(TypeOf v Is Object)` as `(TypeOf v Is Object )`. Generated
-                // code has no space before `)`, so the hashes recorded before stay the same.
+                // The VBE writes `(TypeOf v Is Object)` as `(TypeOf v Is Object )`, and the
+                // omitted arguments `Add a,,, b` as `Add a, , , b`. Generated code has no space
+                // before `)` and none between two commas, so the hashes recorded before stay
+                // the same.
                 i += 1;
             } else {
                 out.push(c.to_ascii_lowercase());
@@ -620,6 +622,29 @@ mod tests {
         );
         assert_eq!(has_drifted(&typed_code), Some(false));
         assert!(same_code(typed, &typed_pane));
+        // The VBE puts a space between the commas of omitted arguments (Excel 2021, after a save
+        // with macros enabled); the hash is the one recorded for the code without it.
+        let omitted = "Sub A()\r\n    ws.Hyperlinks.Add c, f,,, CStr(t)\r\n    x = t.Address(,,, True),, t.Address\r\nEnd Sub\r\n";
+        let omitted_pane = omitted
+            .replace(",,, ", ", , , ")
+            .replace("(,,,", "(, , ,")
+            .replace(",, ", ", , ");
+        assert_ne!(omitted, omitted_pane);
+        let omitted_code = format!(
+            "' RAS-GENERATED hash={:08X}\r\n{omitted_pane}",
+            drift_hash(omitted)
+        );
+        assert_eq!(has_drifted(&omitted_code), Some(false));
+        assert!(same_code(omitted, &omitted_pane));
+        // (Dropping or adding an argument is still an edit.)
+        assert_eq!(
+            has_drifted(&omitted_code.replace(", , , CStr", ", , , , CStr")),
+            Some(true)
+        );
+        assert_eq!(
+            has_drifted(&omitted_code.replace("f, , , CStr", "f, x, , CStr")),
+            Some(true)
+        );
         // Code page 932 stores `−` (U+2212) as `－` (U+FF0D): generated as Excel reads it back, and
         // what was generated with `−` before is no drift either.
         let (minus, _) = sanitize_line("    s = \"−\"", 932);
