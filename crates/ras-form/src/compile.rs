@@ -1323,7 +1323,6 @@ pub(crate) fn compile_new(
             }
         }
     }
-    drop(apply);
     form.default_level_fonts().map_err(typed_failure)?;
     form.serialize().map_err(from_persist)
 }
