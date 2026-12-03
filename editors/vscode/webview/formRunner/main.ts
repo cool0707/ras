@@ -7,7 +7,7 @@ import { columnLayout, textColumnIndex } from "../../src/userForm/listItems";
 import { backgroundPicture, picturePositionLayout } from "../../src/userForm/pictureLayout";
 import { setDisplayLanguage, t } from "../../src/userForm/i18n";
 import type { Language } from "../../src/userForm/i18n";
-import { msFormsDefaultFont } from "../../src/userForm/toolbox";
+import { defaultControlFont } from "../../src/userForm/toolbox";
 import type { ControlSnapshot, ControlState, FontState, FormState, PanelMessage, UserAction } from "../../src/formRunner/protocol";
 
 declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
@@ -165,7 +165,7 @@ const num = (v: unknown, fallback = 0) => (typeof v === "number" && Number.isFin
 
 function fontCss(node: HTMLElement, font: FontState | undefined): void {
 	if (!font) return;
-	const fallback = msFormsDefaultFont(contentLanguage);
+	const fallback = defaultControlFont(contentLanguage);
 	const stack = contentLanguage === "ja" ? `"Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif` : `"Segoe UI", "Yu Gothic UI", "Meiryo UI", sans-serif`;
 	node.style.fontFamily = `${JSON.stringify(font.Name ?? fallback.name)}, ${stack}`;
 	node.style.fontSize = `${num(font.Size, fallback.size)}pt`;

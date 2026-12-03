@@ -3155,10 +3155,10 @@ fn activex_controls_put_on_a_sheet() {
         umya_spreadsheet::drawingml::controls::read_activex_stream(&mut ax, &bin[16..]);
         assert_eq!(ax.caption.as_deref(), caption, "{key}");
         if matches!(class, "CommandButton" | "Label" | "MorphData") {
-            // (The test workbook's default font is Calibri: English Office's fresh font.)
+            // (The test workbook's default font is Calibri: the English system UI font.)
             assert_eq!(
                 (ax.font.as_deref(), ax.size),
-                (Some("Tahoma"), Some(8.0)),
+                (Some("Segoe UI"), Some(10.0)),
                 "{key}"
             );
         }
@@ -4805,11 +4805,11 @@ fn new_controls_and_notes_get_the_fonts_of_the_workbooks_language() {
     let button = r#"{"op":"activeX","at":"H18"}"#;
     assert_eq!(
         font_of(&on(&ja, button)),
-        (Some("MS UI Gothic".into()), Some(180), Some(128))
+        (Some("Yu Gothic UI".into()), Some(200), Some(128))
     );
     assert_eq!(
         font_of(&on(BOOK, button)),
-        (Some("Tahoma".into()), Some(160), Some(0))
+        (Some("Segoe UI".into()), Some(200), Some(0))
     );
     // A form control's text.
     let vml = |out: &[u8]| {
@@ -4820,8 +4820,8 @@ fn new_controls_and_notes_get_the_fonts_of_the_workbooks_language() {
             .collect::<String>()
     };
     let check = r#"{"op":"control","control":"checkBox","at":"B20"}"#;
-    assert!(vml(&on(&ja, check)).contains("<font face=\"ＭＳ Ｐゴシック\" size=\"220\""));
-    assert!(vml(&on(BOOK, check)).contains("<font face=\"Calibri\" size=\"220\""));
+    assert!(vml(&on(&ja, check)).contains("<font face=\"Yu Gothic UI\" size=\"200\""));
+    assert!(vml(&on(BOOK, check)).contains("<font face=\"Segoe UI\" size=\"200\""));
     // A note.
     let note = r#"{"op":"note","at":"A1","text":"x"}"#;
     let comments = |out: &[u8]| {

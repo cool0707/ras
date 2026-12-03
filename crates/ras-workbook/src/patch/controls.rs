@@ -2240,13 +2240,19 @@ fn finish(
 
 // ---------------------------------------------------------------------------- put on a sheet
 
-/// The face and the size (points) of a new control's text: `font`, else ＭＳ Ｐゴシック 11pt
-/// (Calibri 11pt in a workbook that is not Japanese).
+/// The face and the size (points) of a new control's text: `font`, else the system UI font at
+/// 10pt, as the sheet preview puts controls (Yu Gothic UI; Segoe UI in a workbook that is not
+/// Japanese). Excel's own ＭＳ Ｐゴシック / Calibri 11pt looks unlike the ActiveX controls and forms.
 fn face_of(font: Option<&NewFont>) -> (&str, f64) {
-    font.map_or((default_face(), 11.0), |f| (f.name.as_str(), f.size))
+    let face = if crate::patch::editing_japanese_book() {
+        "Yu Gothic UI"
+    } else {
+        "Segoe UI"
+    };
+    font.map_or((face, 10.0), |f| (f.name.as_str(), f.size))
 }
 
-/// The text of a control as VML writes it in its text box, in `font` (None: ＭＳ Ｐゴシック 11pt).
+/// The text of a control as VML writes it in its text box, in `font` (None: Yu Gothic UI 10pt).
 fn vml_textbox(text: &str, align: &str, font: Option<&NewFont>) -> String {
     let (face, pt) = face_of(font);
     let (face, size) = (scan::escape(face), (pt * 20.0).round() as i64);

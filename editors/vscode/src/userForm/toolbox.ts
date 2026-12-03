@@ -8,8 +8,8 @@ import type { Language } from "./i18n";
 // matching the pure-Go compiler's built-in generation defaults.
 export const controlMetadata = [
   { type: "Label", width: 72, height: 18, caption: true },
-  { type: "TextBox", width: 120, height: 18 },
-  { type: "ComboBox", width: 120, height: 18 },
+  { type: "TextBox", width: 120, height: 18.75 },
+  { type: "ComboBox", width: 120, height: 18.75 },
   { type: "ListBox", width: 120, height: 72 },
   { type: "CommandButton", width: 72, height: 24, caption: true },
   { type: "CheckBox", width: 72, height: 18, caption: true },
@@ -23,7 +23,7 @@ export const controlMetadata = [
   { type: "TabStrip", width: 240, height: 48 },
   // RAS's own: written as four labels (spec §14.11.13).
   { type: "ProgressBar", width: 200, height: 24, caption: true },
-  { type: "FilePicker", width: 200, height: 18 },
+  { type: "FilePicker", width: 200, height: 18.75 },
 ] as const;
 
 export type ToolboxType = (typeof controlMetadata)[number]["type"];
@@ -77,13 +77,14 @@ export function fallbackNewFontFor(language: Language): Readonly<FontValue> {
 /** The Japanese fallback font (`fallbackNewFontFor("ja")`). */
 export const fallbackNewFont: Readonly<FontValue> = fallbackNewFontFor("ja");
 /**
- * The font MSForms gives a control that has none: MS UI Gothic 9pt on Japanese Office,
- * Tahoma 8pt on English Office (by the content language).
+ * The font RAS writes for a control whose spec has none (ras-form's `fresh_font`): Yu Gothic UI
+ * 10pt for a Japanese project, Segoe UI 10pt otherwise (by the content language), not the
+ * MS UI Gothic 9pt / Tahoma 8pt MSForms itself stores.
  */
-export function msFormsDefaultFont(language: Language): { name: string; size: number; charset: number } {
+export function defaultControlFont(language: Language): { name: string; size: number; charset: number } {
   return language === "ja"
-    ? { name: "MS UI Gothic", size: 9, charset: 128 }
-    : { name: "Tahoma", size: 8, charset: 0 };
+    ? { name: "Yu Gothic UI", size: newFontSize, charset: 128 }
+    : { name: "Segoe UI", size: newFontSize, charset: 0 };
 }
 /** Controls without a Font property. */
 const fontless: ReadonlySet<ToolboxType> = new Set(["SpinButton", "ScrollBar", "Image"]);

@@ -1294,30 +1294,30 @@ show txtName,txtAge,txtAgeError,cboKind,fraCorp,txtCorp,lblCorpMessage,chkAgree,
   focus txtName
 > {\"t\":\"focus\",\"control\":\"txtName\"}
 > {\"t\":\"focus\",\"control\":\"txtAge\"}
-  txtNameError \"名前を入力してください\" visible=true back=0 fore=204 at 12,31 150x15.5
+  txtNameError \"名前を入力してください\" visible=true back=0 fore=204 at 12,31 150x17
   focus txtAge
 > {\"t\":\"input\",\"control\":\"txtAge\",\"text\":\"abc\",\"seq\":1}
 > {\"t\":\"focus\",\"control\":\"cboKind\"}
   txtAgeError \"整数で入力してください\" visible=true back=1 fore=2147483666 at 170,48 120x18
   focus cboKind
 > {\"t\":\"focus\",\"control\":\"txtAge\"}
-  cboKindError \"入力してください\" visible=true back=0 fore=204 at 12,103 150x15.5
+  cboKindError \"入力してください\" visible=true back=0 fore=204 at 12,103 150x17
   focus txtAge
 > {\"t\":\"input\",\"control\":\"txtAge\",\"text\":\"30\",\"seq\":2}
   txtAgeError \"\" visible=false back=1 fore=2147483666 at 170,48 120x18
   focus txtAge
 > {\"t\":\"select\",\"control\":\"cboKind\",\"index\":1}
-  cboKindError \"\" visible=false back=0 fore=204 at 12,103 150x15.5
+  cboKindError \"\" visible=false back=0 fore=204 at 12,103 150x17
   focus cboKind
 > {\"t\":\"click\",\"control\":\"btnOK\"}
-  chkAgreeError \"同意が必要です\" visible=true back=0 fore=204 at 12,199 150x15.5
+  chkAgreeError \"同意が必要です\" visible=true back=0 fore=204 at 12,199 150x17
   fraCorp/lblCorpMessage \"法人名を入力してください\" visible=true back=1 fore=2147483666 at 6,30 180x14
   focus txtName
 > {\"t\":\"input\",\"control\":\"txtName\",\"text\":\"山田\",\"seq\":3}
-  txtNameError \"\" visible=false back=0 fore=204 at 12,31 150x15.5
+  txtNameError \"\" visible=false back=0 fore=204 at 12,31 150x17
   focus txtName
 > {\"t\":\"click\",\"control\":\"chkAgree\"}
-  chkAgreeError \"\" visible=false back=0 fore=204 at 12,199 150x15.5
+  chkAgreeError \"\" visible=false back=0 fore=204 at 12,199 150x17
   focus chkAgree
 > {\"t\":\"input\",\"control\":\"txtCorp\",\"text\":\"ABC\",\"seq\":4}
   fraCorp/lblCorpMessage \"\" visible=false back=1 fore=2147483666 at 6,30 180x14
@@ -1854,18 +1854,18 @@ fn file_pickers_browse_in_the_debug_run() {
     // dialog where the box points.
     let expected = "\
 show fpInput_Text:TextBox,fpInput_Button:CommandButton,btnOK:CommandButton
-  fpInput_Text \"\" at 12,12 216x18
+  fpInput_Text \"\" at 12,12 216x18.75
 > {\"t\":\"focus\",\"control\":\"fpInput_Text\"}
 > {\"t\":\"input\",\"control\":\"fpInput_Text\",\"text\":\"\\\"C:\\\\My Docs\\\\a.xlsx\\\"\",\"seq\":1}
 change 1: \"C:\\My Docs\\a.xlsx\"
 > {\"t\":\"focus\",\"control\":\"btnOK\"}
 change 1: C:\\My Docs\\a.xlsx
-  fpInput_Text \"C:\\My Docs\\a.xlsx\" at 12,12 216x18
+  fpInput_Text \"C:\\My Docs\\a.xlsx\" at 12,12 216x18.75
 > {\"t\":\"click\",\"control\":\"fpInput_Button\"}
 dialog 3 \"ブックを選択\" multi=true filters=Excel=*.xlsx; *.xlsm initial=C:\\My Docs\\a.xlsx
 change 2: C:\\x.xlsx; C:\\y.xlsm
-  fpInput_Button \"...\" at 228,12 24x18
-  fpInput_Text \"C:\\x.xlsx; C:\\y.xlsm\" at 12,12 216x18
+  fpInput_Button \"...\" at 228,12 24x18.75
+  fpInput_Text \"C:\\x.xlsx; C:\\y.xlsm\" at 12,12 216x18.75
 > {\"t\":\"click\",\"control\":\"btnOK\"}
 hide 
 C:\\x.xlsx | C:\\y.xlsm

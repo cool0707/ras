@@ -412,7 +412,7 @@ export function ControlGlyph({ control }: { control: DesignerControl }) {
               width: px(buttonWidth),
               height: px(control.height),
               // Always 9 pt: at 10 pt Excel clips the caption (ras-form picker.rs BUTTON_FONT_SIZE).
-              ...(typeof control.font?.size === "number" ? { fontSize: "9pt" } : {}),
+              fontSize: "9pt",
             }}
           >
             {caption}

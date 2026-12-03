@@ -1170,11 +1170,10 @@ fn a_new_control_gets_the_font_of_the_office_of_the_code_page() {
     // Read back in its own code page, the font is the default one again: no font.
     assert_eq!(font(&japanese, 932), None);
     assert_eq!(font(&english, 1252), None);
-    // Japanese Office: MS UI Gothic 9pt, SHIFTJIS_CHARSET; English Office: Tahoma 8pt,
-    // ANSI_CHARSET.
+    // Japanese: Yu Gothic UI 10pt, SHIFTJIS_CHARSET; English: Segoe UI 10pt, ANSI_CHARSET.
     assert_eq!(
         font(&japanese, 1252),
-        Some(("MS UI Gothic".into(), 9.0, 128))
+        Some(("Yu Gothic UI".into(), 10.0, 128))
     );
-    assert_eq!(font(&english, 932), Some(("Tahoma".into(), 8.0, 0)));
+    assert_eq!(font(&english, 932), Some(("Segoe UI".into(), 10.0, 0)));
 }

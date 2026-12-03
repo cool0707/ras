@@ -299,6 +299,12 @@ header {
     "Segoe UI",
     sans-serif;
   --ms-font-family: "MS UI Gothic", "Yu Gothic UI", "Meiryo UI", sans-serif;
+  /* What RAS writes for a control without a font (the form keeps MSForms' ambient font). */
+  --ms-control-font:
+    10pt "Yu Gothic UI",
+    "Meiryo UI",
+    "Segoe UI",
+    sans-serif;
   /* The title bar of the form's window (Windows' caption font). */
   --ms-title-font:
     12px "Yu Gothic UI",
@@ -316,6 +322,11 @@ header {
     "Meiryo UI",
     sans-serif;
   --ms-font-family: Tahoma, "Segoe UI", "Yu Gothic UI", "Meiryo UI", sans-serif;
+  --ms-control-font:
+    10pt "Segoe UI",
+    "Yu Gothic UI",
+    "Meiryo UI",
+    sans-serif;
   --ms-title-font:
     12px "Segoe UI",
     "Yu Gothic UI",
@@ -410,7 +421,7 @@ header {
   /* Existing MSForms children keep independent appearance settings. Prevent
      container inheritance; authored inline colors/font members still win. */
   color: var(--ms-text);
-  font: var(--ms-font);
+  font: var(--ms-control-font);
   text-decoration: none;
   background: var(--ms-face);
 }

@@ -57,9 +57,11 @@ pub(crate) const DISABLED_TEXT_EFFECTS: i64 = 0x2000 | CFE_AUTOCOLOR;
 /// OptionButton and ToggleButton (not a ListBox or TabStrip).
 pub(crate) const DISABLED_TEXT_CLASSES: &[u16] = &[17, 21, 23, 25, 26, 27, 28];
 
-/// The font MSForms stores in the TextProps of every control it makes. Without one MSForms
-/// draws the text in a font of its own. It depends on the language of the Office that makes
-/// the control: see [`fresh_font`].
+/// The font RAS writes in the TextProps of a control whose FormSpec gives none: the system UI
+/// font at 10pt, as the VS Code designer and the playground make controls. (MSForms itself
+/// stores MS UI Gothic 9pt in Japanese Office and Tahoma 8pt in English Office, which in Excel
+/// 365 looks unlike the rest of the form.) It depends on the project's language: see
+/// [`fresh_font`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FreshFont {
     pub name: &'static str,
@@ -69,18 +71,18 @@ pub(crate) struct FreshFont {
     pub pitch: i64,
 }
 
-/// The fresh font of Japanese Office: MS UI Gothic 9pt, `SHIFTJIS_CHARSET`, `VARIABLE_PITCH`.
+/// The font of a Japanese project: Yu Gothic UI 10pt, `SHIFTJIS_CHARSET`, `VARIABLE_PITCH`.
 pub(crate) const FRESH_FONT_JA: FreshFont = FreshFont {
-    name: "MS UI Gothic",
-    height: 180,
+    name: "Yu Gothic UI",
+    height: 200,
     charset: 128,
     pitch: 2,
 };
-/// The fresh font of English (and other non-Japanese) Office: Tahoma 8pt, `ANSI_CHARSET`,
+/// The font of an English (and other non-Japanese) project: Segoe UI 10pt, `ANSI_CHARSET`,
 /// `VARIABLE_PITCH`.
 pub(crate) const FRESH_FONT_EN: FreshFont = FreshFont {
-    name: "Tahoma",
-    height: 160,
+    name: "Segoe UI",
+    height: 200,
     charset: 0,
     pitch: 2,
 };
@@ -1276,6 +1278,7 @@ pub(crate) fn new_form(input: &Definition, codepage: u16) -> Result<Form> {
     Ok(Form {
         name: input.name.clone(),
         levels: g.levels,
+        fresh_font: g.fresh_font,
     })
 }
 
@@ -1709,6 +1712,8 @@ pub(crate) enum Edit {
 pub(crate) struct Form {
     name: String,
     levels: Vec<Level>,
+    /// The font of a new control's TextProps, also written for the form and its frames.
+    fresh_font: FreshFont,
 }
 
 fn edit_text_font(record: &mut Record, font: &FontEdit) -> Result<()> {
@@ -1799,9 +1804,15 @@ impl Form {
         })
     }
 
+    /// Writes the font of a level (the form, a frame): the members of `font` only (MSForms'
+    /// own for the rest), or the fresh font when `font` is empty.
     fn edit_level_font(&mut self, level: usize, font: &FontEdit) -> Result<()> {
+        let mut text_props = if font.is_empty() {
+            fresh_text_props(0, self.fresh_font)?
+        } else {
+            Record::new(&TEXT_PROPS)
+        };
         let level = &mut self.levels[level];
-        let mut text_props = Record::new(&TEXT_PROPS);
         if !level.font_raw.is_empty() {
             // Only fonts written by this module are edited (one edit per level).
             return unsupported(ras_i18n::tr!("フォントの再編集", "editing a font again"));
@@ -1812,6 +1823,26 @@ impl Form {
         level.font_raw = raw;
         level.record.mask |= FORM_MASK_FONT;
         level.record.values.insert("Font", 0xFFFF);
+        Ok(())
+    }
+
+    /// Writes the fresh font for the form and the frames that were given none. Without one
+    /// MSForms gives them, and the controls `Controls.Add` puts in them at run time, MS UI Gothic
+    /// 9pt (Tahoma 8pt in English Office). (A page or a MultiPage's level keeps none.)
+    pub(crate) fn default_level_fonts(&mut self) -> Result<()> {
+        let frames: Vec<usize> = std::iter::once(0)
+            .chain(self.levels.iter().flat_map(|l| {
+                l.controls
+                    .iter()
+                    .filter(|c| c.class == 14)
+                    .filter_map(|c| c.child)
+            }))
+            .collect();
+        for level in frames {
+            if self.levels[level].font_raw.is_empty() {
+                self.edit_level_font(level, &FontEdit::default())?;
+            }
+        }
         Ok(())
     }
 
