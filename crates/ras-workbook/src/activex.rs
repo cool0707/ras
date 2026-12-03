@@ -208,7 +208,8 @@ const FRESH_FONT_JA: (&str, i64, i64, i64) = ("MS UI Gothic", 180, 128, 2);
 /// What it stores in English Office: Tahoma 8pt, `ANSI_CHARSET` (as `ras-form`'s).
 const FRESH_FONT_EN: (&str, i64, i64, i64) = ("Tahoma", 160, 0, 2);
 
-/// The font of a new control, by the language of the workbook being edited.
+/// The font the VBA editor stores, by the language of the workbook being edited (what a
+/// control with no font stored shows).
 fn fresh_font() -> (&'static str, i64, i64, i64) {
     if crate::patch::editing_japanese_book() {
         FRESH_FONT_JA
@@ -217,11 +218,23 @@ fn fresh_font() -> (&'static str, i64, i64, i64) {
     }
 }
 
+/// The font RAS puts on a new control when none is given: the system UI font at 10pt (Yu Gothic
+/// UI in Japanese, Segoe UI in English), as the playground and VS Code put. (MS UI Gothic 9pt,
+/// the editor's, looks different from the rest of a sheet in Excel 365 once the button is
+/// clicked.)
+fn new_font() -> (&'static str, i64, i64, i64) {
+    if crate::patch::editing_japanese_book() {
+        ("Yu Gothic UI", 200, 128, 2)
+    } else {
+        ("Segoe UI", 200, 0, 2)
+    }
+}
+
 /// The data (a `.bin` part: the CLSID and the stream) of a new control of a Microsoft Forms
 /// type (`CommandButton`, `TextBox`, ...), as a control just put on a sheet: the
 /// `VariousPropertyBits`, colors and list settings of a new control of its kind, its caption
 /// and value, its size (HIMETRIC), and the font of the classes that have one (`font`, else
-/// MS UI Gothic 9pt). None for a type that is not one of these.
+/// Yu Gothic UI 10pt, [`new_font`]). None for a type that is not one of these.
 pub(crate) fn fresh(
     forms: &str,
     caption: Option<&str>,
@@ -300,7 +313,7 @@ pub(crate) fn fresh(
                 f.charset.map_or(fresh_font().2, i64::from),
                 fresh_font().3,
             ),
-            None => fresh_font(),
+            None => new_font(),
         };
         font.set_string("FontName", name);
         font.set_number("FontHeight", height);
@@ -720,10 +733,10 @@ pub(crate) mod tests {
         assert_eq!(s.size(), Some((2540, 847)));
         // The font after the record.
         let font = Stream::read("TextProps", &s.rest).unwrap();
-        assert_eq!(font.string("FontName").as_deref(), Some("MS UI Gothic"));
+        assert_eq!(font.string("FontName").as_deref(), Some("Yu Gothic UI"));
         assert_eq!(
             (font.number("FontHeight"), font.number("ParagraphAlign")),
-            (Some(180), Some(3))
+            (Some(200), Some(3))
         );
         // A combo box: its display style and settings; a scroll bar: no font.
         let s = Stream::read(

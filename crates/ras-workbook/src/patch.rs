@@ -239,8 +239,8 @@ pub enum Op {
         place: Place,
         name: Option<String>,
         text: Option<String>,
-        /// Its font (None: MS UI Gothic 9pt, as the VBA editor makes a control; Tahoma 8pt in a
-        /// workbook that is not Japanese, [`japanese_book`]).
+        /// Its font (None: Yu Gothic UI 10pt, as the playground and VS Code put; Segoe UI 10pt in
+        /// a workbook that is not Japanese, [`japanese_book`]).
         font: Option<NewFont>,
     },
     /// The sheets changed from their tabs: one added, copied, removed or renamed (and its file
