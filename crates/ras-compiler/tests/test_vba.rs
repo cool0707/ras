@@ -8,8 +8,10 @@ use ras_compiler::{
 };
 
 fn program(test: &str) -> Program {
-    let mut cfg = Config::default();
-    cfg.test_files = vec!["test/a.test.ras".into()];
+    let cfg = Config {
+        test_files: vec!["test/a.test.ras".into()],
+        ..Config::default()
+    };
     let src = |key: &str, rel: &str, text: &str| SourceInput {
         path: PathBuf::from(rel),
         rel_path: rel.into(),

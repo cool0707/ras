@@ -198,8 +198,6 @@ mod tests {
         assert!(!ja[0].2.contains("{{") && !ja[0].2.contains("@@"));
         let en = runtime_modules(1252);
         assert!(en[0].2.contains("\"expected \""));
-        assert!(!en
-            .iter()
-            .any(|(_, _, code)| code.chars().any(|c| !c.is_ascii())));
+        assert!(en.iter().all(|(_, _, code)| code.is_ascii()));
     }
 }
