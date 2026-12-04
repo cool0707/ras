@@ -429,6 +429,9 @@ pub struct ObjectChange {
     pub lock_text: Option<bool>,
     /// An ActiveX control's 代替テキスト (its `controlPr`'s `altText`; empty: none).
     pub alt_text: Option<String>,
+    /// Its new name (名前ボックス): one no other object of the sheet has. An ActiveX control's
+    /// is the name VBA knows it by (`CommandButton1`), so it must be an identifier.
+    pub rename: Option<String>,
     /// An ActiveX control's own properties (Microsoft Forms): its font, colors, ...
     pub control_format: Option<ControlFormat>,
 }
@@ -1320,6 +1323,16 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 format.auto_size = o.get("autoSize").and_then(Json::as_bool);
                 let change = ObjectChange {
                     shape,
+                    rename: match o.get("rename") {
+                        None => None,
+                        Some(v) => {
+                            let n = v.as_str().unwrap_or_default();
+                            if n.trim().is_empty() || n != n.trim() || n.chars().count() > 255 || n.chars().any(char::is_control) {
+                                return Err(ras_i18n::tr!("`rename` は新しい名前（前後に空白のない 255 文字までの文字列）で指定してください", "`rename` must be the new name (a string of up to 255 characters without spaces around it)").into());
+                            }
+                            Some(n.to_string())
+                        }
+                    },
                     alt_text: match o.get("altText") {
                         None => None,
                         Some(v) => Some(v.as_str().map(str::to_string).ok_or(ras_i18n::tr!("`altText` は文字列で指定してください", "`altText` must be a string"))?),

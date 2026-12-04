@@ -1,13 +1,15 @@
 //! Final assembly: prints the VBA modules, adds the tree-shaken runtime,
 //! enforces code-page and VBA structural limits, and builds source maps.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::diag::{Diagnostic, Severity};
-use crate::lower::Lowered;
+use crate::lower::{Lowered, ProcOrigin};
 use crate::model::Program;
 use crate::runtime;
-use crate::vba::{file_header, print_module, Mapping, PrintOptions, VModule, VModuleKind};
+use crate::vba::{
+    code_line_size, file_header, print_module, Mapping, PrintOptions, VModule, VModuleKind,
+};
 
 /// Can every character of `s` be stored in the given Windows code page?
 pub fn encodable(s: &str, codepage: u16) -> bool {
@@ -96,7 +98,91 @@ pub struct EmitOptions {
 
 const MAX_LINE: usize = 1000;
 const MAX_CONTINUATIONS: usize = 24;
+/// The size of a procedure (`vba::code_size`) reported as over VBA's limit of 64KB of compiled
+/// code, and the size from which it is reported as near it (spec §13.8). The compiled size is
+/// not known before Excel compiles it, and 64-bit Office compiles larger code than 32-bit.
 const MAX_PROC_BYTES: usize = 60_000;
+const WARN_PROC_BYTES: usize = 30_000;
+
+type ProcOrigins = HashMap<(String, String), ProcOrigin>;
+
+/// E0903 / W0903: a procedure over or near VBA's limit of 64KB (spec §13.8). It points to the
+/// RAS function the procedure was built from, and names the inline expansions that add the most.
+fn proc_size_diag(m: &VModule, head: &str, bytes: usize, procs: &ProcOrigins) -> Diagnostic {
+    let proc_name = head.rsplit(' ').next().unwrap_or(head);
+    let origin = procs.get(&(m.name.to_lowercase(), proc_name.to_lowercase()));
+    let kb = format!("{:.1}", bytes as f64 / 1024.0);
+    let what = match origin {
+        Some(o) if o.function != proc_name => ras_i18n::trf!(
+            "モジュール `{}` のプロシージャ `{proc_name}`（関数 `{}`）",
+            "procedure `{proc_name}` of module `{}` (function `{}`)",
+            m.name,
+            o.function
+        ),
+        _ => ras_i18n::trf!(
+            "モジュール `{}` のプロシージャ `{proc_name}`",
+            "procedure `{proc_name}` of module `{}`",
+            m.name
+        ),
+    };
+    // The expansions of each function, the largest first.
+    let mut by_fn: Vec<(String, usize, usize)> = Vec::new();
+    for (f, size) in origin.map(|o| o.inlined.as_slice()).unwrap_or_default() {
+        match by_fn.iter_mut().find(|(g, ..)| g == f) {
+            Some(e) => {
+                e.1 += 1;
+                e.2 += size;
+            }
+            None => by_fn.push((f.clone(), 1, *size)),
+        }
+    }
+    by_fn.sort_by_key(|e| std::cmp::Reverse(e.2));
+    let inlined: usize = by_fn.iter().map(|e| e.2).sum();
+    let fix = if inlined * 4 >= bytes {
+        let top: Vec<String> = by_fn
+            .iter()
+            .take(3)
+            .map(|(f, n, size)| {
+                let kb = format!("{:.1}", *size as f64 / 1024.0);
+                ras_i18n::trf!("`{f}` {n} 回で約 {kb}KB", "`{f}` {n} time(s), about {kb}KB")
+            })
+            .collect();
+        let top = top.join(ras_i18n::tr!("、", ", "));
+        ras_i18n::trf!(
+            "インライン展開が約 {}KB を占めます（{top}）。展開しない関数に `noinline` を付けるか、関数を分割してください",
+            "Inline expansions take about {}KB of it ({top}). Mark the functions not to expand `noinline`, or split the function",
+            format!("{:.1}", inlined as f64 / 1024.0)
+        )
+    } else {
+        ras_i18n::tr!("関数を分割してください", "Split the function").to_string()
+    };
+    let (severity, code, message) = if bytes > MAX_PROC_BYTES {
+        (
+            Severity::Error,
+            "E0903",
+            ras_i18n::trf!(
+                "{what}が大きすぎます（生成した VBA が約 {kb}KB。VBA の上限はコンパイル後 64KB）。{fix}",
+                "{what} is too large (the generated VBA is about {kb}KB; VBA's limit is 64KB compiled). {fix}"
+            ),
+        )
+    } else {
+        (
+            Severity::Warning,
+            "W0903",
+            ras_i18n::trf!(
+                "{what}が VBA の上限（コンパイル後 64KB）に近づいています（生成した VBA が約 {kb}KB。64bit の Office ではコンパイル後のコードが大きくなり、Excel でコンパイルできないことがあります）。{fix}",
+                "{what} is getting near VBA's limit of 64KB compiled (the generated VBA is about {kb}KB; 64-bit Office compiles it larger, and Excel may fail to compile it). {fix}"
+            ),
+        )
+    };
+    Diagnostic {
+        severity,
+        code,
+        message,
+        module: origin.map(|o| o.module),
+        span: origin.map(|o| o.span).unwrap_or_default(),
+    }
+}
 
 /// Splits an over-long line at `, ` / ` & ` outside string literals using `_` continuations (spec §13.8).
 fn split_long_line(line: &str) -> Option<Vec<String>> {
@@ -210,6 +296,7 @@ fn finish(
     code: String,
     mappings: Vec<Mapping>,
     codepage: u16,
+    procs: &ProcOrigins,
     diags: &mut Vec<Diagnostic>,
 ) -> OutputFile {
     let mut lines: Vec<String> = Vec::new();
@@ -262,14 +349,14 @@ fn finish(
             proc_start = Some((i, t.split('(').next().unwrap_or(t).to_string()));
             proc_bytes = 0;
         }
-        proc_bytes += raw.len() + 2;
+        proc_bytes += code_line_size(raw);
         if t.starts_with("End Sub")
             || t.starts_with("End Function")
             || t.starts_with("End Property")
         {
             if let Some((_, head)) = proc_start.take() {
-                if proc_bytes > MAX_PROC_BYTES {
-                    error(diags, "E0903", ras_i18n::trf!("モジュール `{}`: プロシージャ `{head}` が大きすぎます（約 {proc_bytes} バイト。VBA の上限は 64KB）。関数を分割してください", "module `{}`: procedure `{head}` is too large (about {proc_bytes} bytes; VBA's limit is 64KB). Split the function", m.name));
+                if proc_bytes > WARN_PROC_BYTES {
+                    diags.push(proc_size_diag(m, &head, proc_bytes, procs));
                 }
             }
         }
@@ -481,6 +568,7 @@ pub fn finalize(
             printed.text,
             printed.mappings,
             cfg.target.codepage,
+            &lowered.procs,
             &mut diags,
         ));
     }
@@ -496,6 +584,7 @@ pub fn finalize(
                 code,
                 Vec::new(),
                 cfg.target.codepage,
+                &HashMap::new(),
                 &mut diags,
             ));
         }
@@ -517,6 +606,7 @@ pub fn finalize(
                 code,
                 Vec::new(),
                 cfg.target.codepage,
+                &HashMap::new(),
                 &mut diags,
             ));
         }
@@ -543,6 +633,7 @@ pub fn finalize(
             text,
             Vec::new(),
             cfg.target.codepage,
+            &HashMap::new(),
             &mut diags,
         ));
     }
@@ -554,6 +645,7 @@ pub fn finalize(
             text,
             Vec::new(),
             cfg.target.codepage,
+            &HashMap::new(),
             &mut diags,
         ));
     }

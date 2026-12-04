@@ -48,7 +48,6 @@ struct FnCtx {
     has_loops: bool,
     blockers: Vec<&'static str>,
     cost: u32,
-    row_views: HashMap<ExprId, Span>,
     /// `Main` / module initializer: top-level `let` are module variables.
     is_toplevel: bool,
     /// The target of the assignment being checked (peeled) and whether it is read too
@@ -1009,9 +1008,6 @@ impl Checker<'_> {
                 self.err(span, "E0320", ras_i18n::trf!("アロー関数から参照できるのは再代入されない変数だけです（`{name}` は再代入されています）", "An arrow function can only refer to variables that are not reassigned (`{name}` is reassigned)"));
             }
         }
-        for (_, span) in std::mem::take(&mut self.fx.row_views) {
-            self.err(span, "E0321", ras_i18n::tr!("2次元配列は `a[行][列]` の形で要素を参照してください（行だけを取り出すことはできません）", "Refer to an element of a 2-D array as `a[row][column]` (a row cannot be taken out on its own)"));
-        }
         let fx = std::mem::replace(&mut self.fx, saved_fx);
         let d = &mut self.prog.fns[f];
         d.locals = fx.locals;
@@ -1786,10 +1782,6 @@ impl Checker<'_> {
                 };
                 let elem = match &it {
                     _ if matches!(iter.kind, ExprKind::Range { .. }) => self.range_iter(iter),
-                    Type::Array(_) if it.dims() == 2 => {
-                        self.err(iter.span, "E0304", ras_i18n::tr!("2次元配列は `for...of` で列挙できません。添字の `for` を使ってください", "A 2-D array cannot be iterated with `for...of`. Use a `for` loop over the indexes."));
-                        Type::Error
-                    }
                     Type::Array(e) => (**e).clone(),
                     Type::Any | Type::Object => Type::Any,
                     // The elements of a cell value (a 2-D array) may be error values.
@@ -2982,7 +2974,7 @@ impl Checker<'_> {
             ExprKind::Index { object, index } => {
                 let ot = self.value(object, None);
                 if matches!(index.kind, ExprKind::Range { .. } | ExprKind::FromEnd(_)) {
-                    return self.range_index(e, object, &ot, index);
+                    return self.range_index(&ot, index);
                 }
                 if let ExprKind::Subscripts(subs) = &index.kind {
                     return self.subscripts_index(e, &ot, index, subs);
@@ -3011,11 +3003,7 @@ impl Checker<'_> {
                                 ),
                             );
                         }
-                        if matches!(**el, Type::Array(_)) {
-                            // `a[r]` of a 2-D array is only valid as the object of another index.
-                            self.fx.row_views.insert(e.id, e.span);
-                        }
-                        self.fx.row_views.remove(&object.peel().id);
+                        // `a[r]` of a 2-D array is a copy of the row (`T[]`).
                         (**el).clone()
                     }
                     Type::Str => {
@@ -4562,6 +4550,10 @@ impl Checker<'_> {
             {
                 self.err(target.span, "E0326", ras_i18n::tr!("このプロパティには getter がないため、`+=` や `++` は使えません（値を読み取れません）", "This property has no getter, so `+=` and `++` cannot be used (its value cannot be read)"));
             }
+        }
+        if self.is_row_of_2d(inner) {
+            self.err(target.span, "E0321", ras_i18n::tr!("2次元配列の行（`a[行]`）は写しなので代入できません。`a[行][列]` に要素ごとに代入してください", "A row of a 2-D array (`a[row]`) is a copy and cannot be assigned to. Assign to the elements with `a[row][column]`."));
+            return t;
         }
         match &inner.kind {
             ExprKind::Name(id) => {
@@ -6753,7 +6745,7 @@ impl Checker<'_> {
     }
 
     /// The index `^n` or `a..b` of `object` (spec §4.5).
-    fn range_index(&mut self, e: &Expr, object: &Expr, ot: &Type, index: &Expr) -> Type {
+    fn range_index(&mut self, ot: &Type, index: &Expr) -> Type {
         let is_range = matches!(index.kind, ExprKind::Range { .. });
         let ok = match ot {
             Type::Array(el) if is_range && matches!(**el, Type::Array(_)) => {
@@ -6809,14 +6801,7 @@ impl Checker<'_> {
             return Type::Error;
         }
         match ot {
-            Type::Array(el) if !is_range => {
-                if matches!(**el, Type::Array(_)) {
-                    // `a[^1]` of a 2-D array is only valid as the object of another index.
-                    self.fx.row_views.insert(e.id, e.span);
-                }
-                self.fx.row_views.remove(&object.peel().id);
-                (**el).clone()
-            }
+            Type::Array(el) if !is_range => (**el).clone(),
             _ => ot.clone(),
         }
     }
@@ -7335,7 +7320,7 @@ impl Checker<'_> {
         let _ = expect;
         // The callback methods of a 2-D array take it a row (`T[]`) at a time; `filter` keeps
         // rows, so it gives the same 2-D type.
-        let rows = recv.is_some_and(|t| t.dims() == 2) && intr.row_wise();
+        let rows = recv.is_some_and(|t| t.dims() == 2) && (intr.row_wise() || intr == ArrPush);
         let elem = match recv.and_then(|t| t.elem().cloned()) {
             Some(t) if rows => Type::array(t),
             Some(t) => t,
@@ -7984,8 +7969,23 @@ impl Checker<'_> {
         }
     }
 
+    /// `a[r]` (or `a[^r]`) of a 2-D array: a copy of the row (spec §4.5).
+    fn is_row_of_2d(&mut self, e: &Expr) -> bool {
+        match &e.peel().kind {
+            ExprKind::Index { object, index } => {
+                !matches!(index.kind, ExprKind::Range { .. } | ExprKind::Subscripts(_))
+                    && self.info().ty(object.id).dims() == 2
+            }
+            _ => false,
+        }
+    }
+
     fn mutable_array_receiver(&mut self, recv: &Expr) {
         let inner = recv.peel();
+        if self.is_row_of_2d(inner) {
+            self.err(recv.span, "E0321", ras_i18n::tr!("2次元配列の行（`a[行]`）は写しなので、`push` などのメソッドで書き換えても元の配列は変わりません。`a[行][列]` に要素ごとに代入してください", "A row of a 2-D array (`a[row]`) is a copy, so modifying it with a method such as `push` does not change the array. Assign to the elements with `a[row][column]`."));
+            return;
+        }
         if let ExprKind::Name(id) = &inner.kind {
             if let Some((l, crossed)) = self.lookup_local(&id.text) {
                 if !crossed.is_empty() {

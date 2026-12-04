@@ -578,6 +578,16 @@ pub(super) fn name_of(doc: &str, anchor: &El) -> Option<String> {
     nv.child("cNvPr")?.attr(doc, "name")
 }
 
+/// The name of an anchor's object (its `cNvPr`'s) set.
+pub(super) fn set_name(doc: &str, anchor: &El, name: &str, edits: &mut Edits) {
+    if let Some(pr) = object_of(anchor)
+        .and_then(|o| o.children.iter().find(|c| c.local().starts_with("nv")))
+        .and_then(|nv| nv.child("cNvPr"))
+    {
+        scan::set_attr(doc, pr.open.clone(), "name", name, edits);
+    }
+}
+
 /// The point of a marker (`from`, `to`) of an anchor in pixels.
 pub(super) fn marker_point(doc: &str, sizes: &Sizes, m: &El) -> Option<(f64, f64)> {
     let n = |name: &str| -> Option<f64> { m.child(name)?.text(doc).trim().parse().ok() };
@@ -655,6 +665,7 @@ pub(super) fn object(
             print: change.print,
             locked: change.locked,
             alt_text: change.alt_text.clone(),
+            rename: change.rename.clone(),
             control_format: change.control_format.clone(),
             lock_text: change.lock_text,
             text_align: change.text_align.clone(),
@@ -698,6 +709,9 @@ pub(super) fn object(
             {
                 out = super::apply(&out, &[super::Op::Set { sheet, range, text }])?;
             }
+        }
+        if let Some(new) = change.rename.as_deref().filter(|_| !change.delete) {
+            out = super::controls::rename(&out, sheet, id, new)?;
         }
         return Ok(out);
     }
@@ -875,6 +889,27 @@ pub(super) fn object(
         if !edits.is_empty() {
             doc = edits.apply(&doc);
         }
+    }
+    // Its name, last: the passes above find it by the name it had.
+    if let Some(new) = change.rename.as_deref().filter(|n| *n != name) {
+        if new.to_lowercase() != name.to_lowercase() {
+            super::controls::name_free(&mut s, sheet, new)?;
+        }
+        let root = scan::tree(&doc, &[]).ok_or(ras_i18n::tr!(
+            "描画のパートを読み取れません",
+            "Cannot read the drawing part"
+        ))?;
+        let mut edits = Edits::default();
+        for u in units(&root) {
+            for a in u
+                .anchors
+                .iter()
+                .filter(|a| name_of(&doc, a).as_deref() == Some(name))
+            {
+                set_name(&doc, a, new, &mut edits);
+            }
+        }
+        doc = edits.apply(&doc);
     }
     if doc == d.doc {
         return Ok(bytes.to_vec());

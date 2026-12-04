@@ -8,6 +8,7 @@ mod events;
 pub(crate) mod expr;
 pub(crate) mod fields;
 mod fusion;
+mod rows;
 mod stmt;
 mod testapi;
 
@@ -29,6 +30,20 @@ pub struct Lowered {
     pub notes: Vec<(ModuleId, OptNote)>,
     /// Names of macro entry points (`Module.proc`).
     pub macros: Vec<String>,
+    /// The RAS function of each procedure built from one, by (VBA module, procedure) name
+    /// (lowercase): where the size check of the procedure points (spec §13.8).
+    pub procs: HashMap<(String, String), ProcOrigin>,
+}
+
+/// The RAS function a VBA procedure was built from, and the inline expansions in it.
+#[derive(Clone, Debug)]
+pub struct ProcOrigin {
+    pub module: ModuleId,
+    pub span: Span,
+    pub function: String,
+    /// (function, size in bytes as `vba::code_size` counts) of each inline expansion made in
+    /// the procedure itself (not those inside another expansion), in order.
+    pub inlined: Vec<(String, usize)>,
 }
 
 #[derive(Clone, Debug)]
@@ -161,6 +176,8 @@ pub(crate) struct ProcCtx {
     /// Arrays in capacity-doubling mode: VBA array name → (length var, capacity var).
     pub push_caps: HashMap<String, (String, String)>,
     pub inline_stack: Vec<FnId>,
+    /// (function, size) of the inline expansions made in this procedure (`ProcOrigin::inlined`).
+    pub inline_sizes: Vec<(String, usize)>,
     pub stmt_count: usize,
     /// True while lowering the body of a closure class (`Apply`).
     pub in_closure: bool,
@@ -197,6 +214,9 @@ pub(crate) struct Lowerer<'p> {
     no_yield: HashSet<FnId>,
     yield_plans: HashMap<FnId, std::rc::Rc<HashSet<u32>>>,
     pub pc: ProcCtx,
+    procs: HashMap<(String, String), ProcOrigin>,
+    /// `inline` functions emitted because a call to them was not expanded.
+    inline_fallbacks: HashSet<FnId>,
     force_public: HashSet<FnId>,
     force_public_vars: HashSet<VarId>,
     /// Variables and fields declared `WithEvents` (spec §12.2.2).
@@ -665,6 +685,8 @@ pub fn lower(prog: &Program) -> Lowered {
         no_yield: HashSet::new(),
         yield_plans: HashMap::new(),
         pc: ProcCtx::default(),
+        procs: HashMap::new(),
+        inline_fallbacks: HashSet::new(),
         force_public: HashSet::new(),
         force_public_vars: HashSet::new(),
         with_events: HashSet::new(),
@@ -686,6 +708,7 @@ pub fn lower(prog: &Program) -> Lowered {
         diagnostics: lw.diags,
         notes: lw.notes,
         macros: lw.macros,
+        procs: lw.procs,
     }
 }
 
@@ -1024,12 +1047,7 @@ impl<'p> Lowerer<'p> {
                 continue;
             }
             // Non-exported `inline` functions are fully expanded and not emitted (spec §8.1).
-            if d.inline == InlineMode::Inline
-                && !d.exported
-                && self.opt > 0
-                && d.inline_blockers.is_empty()
-                && !d.params.last().is_some_and(|p| p.rest)
-            {
+            if self.only_inlined(f) {
                 continue;
             }
             self.emit_fn_instance(f, &[]);
@@ -1452,7 +1470,25 @@ impl<'p> Lowerer<'p> {
     }
 
     /// Unqualified VBA procedure name for a function instantiation; schedules emission when needed.
+    /// A non-exported `inline` function: every call to it is expanded, so it is not emitted
+    /// (spec §8.1), unless a call is left as a call (`fn_name`).
+    fn only_inlined(&self, f: FnId) -> bool {
+        let d = &self.prog.fns[f];
+        d.inline == InlineMode::Inline
+            && !d.exported
+            && self.opt > 0
+            && matches!(d.kind, FnKind::Free)
+            && !d.is_generic()
+            && d.inline_blockers.is_empty()
+            && !d.params.last().is_some_and(|p| p.rest)
+    }
+
     pub(crate) fn fn_name(&mut self, f: FnId, targs: &[Type]) -> String {
+        // A call to an `inline` function that was not expanded (the procedure got too large,
+        // spec §8.2): the function is emitted after all.
+        if self.only_inlined(f) && self.inline_fallbacks.insert(f) {
+            self.fn_queue.push((f, Vec::new()));
+        }
         let def = &self.prog.fns[f];
         let base = match &def.kind {
             FnKind::Ctor { .. } => "RAS_Init".to_string(),
@@ -2200,7 +2236,21 @@ impl<'p> Lowerer<'p> {
         }
         let body_stmts = self.pc.blocks.pop().unwrap();
         let locals = std::mem::take(&mut self.pc.locals);
+        let inlined = std::mem::take(&mut self.pc.inline_sizes);
         self.pc = saved;
+        let module_vba = match &class {
+            Some((c, args)) => self.class_name(*c, args),
+            None => md.vba_name.clone(),
+        };
+        self.procs.insert(
+            (module_vba.to_lowercase(), name.to_lowercase()),
+            ProcOrigin {
+                module: def.module,
+                span: def.name_span,
+                function: def.name.clone(),
+                inlined,
+            },
+        );
 
         let (leading_comments, summary) = Self::doc_lines(&def.doc);
         let mut attributes = Vec::new();

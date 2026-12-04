@@ -123,3 +123,95 @@ fn a_two_dimensional_array_goes_a_row_at_a_time() {
         errors(&prog, &out)
     );
 }
+
+#[test]
+fn rows_of_a_two_dimensional_array_are_taken_out_iterated_and_pushed() {
+    // `m[i]` and `for...of` copy a row; `push` copies the array into a new one of one more row
+    // (`ReDim Preserve` cannot change the rows), widened when the row is longer.
+    let src = "export function run(): string {\n    const m: int[][] = [];\n    for (let i = 0; i < 3; i++) {\n        m.push([i, i * 2]);\n    }\n    m.push([7, 8, 9]);\n    const r = m[1];\n    let s = 0;\n    for (const row of m) {\n        s += row.length;\n    }\n    return `${r[1]} ${m[^1][2]} ${s}`;\n}\n";
+    let (prog, out) = compile(&[("Main", src)]);
+    assert!(errors(&prog, &out).is_empty(), "{:?}", errors(&prog, &out));
+    let bas = code(&out, "Main");
+    // The loop doubles the capacity in rows and cuts the array to its length after the loop.
+    assert!(bas.contains("ras_cap_m = ras_cap_m * 2& + 8&"), "{bas}");
+    assert!(bas.contains("ElseIf ras_len_m < ras_cap_m Then"), "{bas}");
+    // The push after the loop: a new array of one more row.
+    assert!(bas.contains("m = ras_t"), "{bas}");
+    assert!(!bas.contains("ReDim Preserve m("), "{bas}");
+    // A row outside the array is error 9; the row is copied cell by cell.
+    assert!(bas.contains("Err.Raise 9&"), "{bas}");
+    assert!(bas.contains("row_(ras_j"), "{bas}");
+
+    // A row is a copy: it cannot be assigned to or changed in place.
+    for bad in [
+        "    m[0] = [1, 2];\n",
+        "    m[0].push(1);\n",
+        "    m[^1] = [];\n",
+    ] {
+        let src = format!("export function run() {{\n    const m: int[][] = [];\n{bad}}}\n");
+        let (prog, out) = compile(&[("Main", &src)]);
+        assert!(
+            errors(&prog, &out).iter().any(|e| e.starts_with("E0321")),
+            "{bad}: {:?}",
+            errors(&prog, &out)
+        );
+    }
+    // A cell of a row is still written in place.
+    let ok = "export function run() {\n    const m: int[][] = [];\n    m.push([1]);\n    m[0][0] = 2;\n    m[^1][0] += 1;\n}\n";
+    let (prog, out) = compile(&[("Main", ok)]);
+    assert!(errors(&prog, &out).is_empty(), "{:?}", errors(&prog, &out));
+    assert!(code(&out, "Main").contains("m(0, 0) = 2&"));
+
+    // `xs[^1]` in a loop that pushes counts from the end of the elements: the array is not
+    // given extra capacity there (it read `xs(capacity - 1)`).
+    let last = "export function run(): int {\n    const xs: int[] = [];\n    let s = 0;\n    for (let i = 0; i < 5; i++) {\n        xs.push(i);\n        s += xs[^1];\n    }\n    return s;\n}\n";
+    let (prog, out) = compile(&[("Main", last)]);
+    assert!(errors(&prog, &out).is_empty(), "{:?}", errors(&prog, &out));
+    assert!(
+        !code(&out, "Main").contains("ras_cap_xs"),
+        "{}",
+        code(&out, "Main")
+    );
+}
+
+#[test]
+fn a_procedure_near_the_64kb_limit_is_reported_with_its_inline_expansions() {
+    let src = |calls: usize| {
+        let mut s = String::from("inline function clamp(x: int, lo: int, hi: int): int {\n    if (x < lo) { return lo; }\n    if (x > hi) { return hi; }\n    return x;\n}\n\nexport function main(): int {\n    let s = 0;\n");
+        for i in 0..calls {
+            s.push_str(&format!("    s += clamp(s + {i}, 0, 1000);\n"));
+        }
+        s.push_str("    return s;\n}\n");
+        s
+    };
+    // Small: nothing to report, and the `inline` function is not emitted.
+    let (prog, out) = compile(&[("Main", &src(10))]);
+    assert!(prog
+        .diagnostics
+        .iter()
+        .chain(&out.diagnostics)
+        .all(|d| d.code != "W0903"));
+    assert!(!code(&out, "Main").contains("Function clamp"));
+
+    // Many expansions: the expansion stops at its budget, the rest are calls to a definition
+    // emitted after all, and the size is warned of at the function, naming the expansions.
+    let (prog, out) = compile(&[("Main", &src(400))]);
+    assert!(errors(&prog, &out).is_empty(), "{:?}", errors(&prog, &out));
+    let w = out
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "W0903")
+        .expect("W0903");
+    assert!(w.module.is_some() && u32::from(w.span.start()) > 0, "{w:?}");
+    assert!(
+        w.message.contains("`clamp`") && w.message.contains("noinline"),
+        "{}",
+        w.message
+    );
+    let bas = code(&out, "Main");
+    assert!(
+        bas.contains("Private Function clamp("),
+        "the calls not expanded need it"
+    );
+    assert!(bas.contains("= s + clamp(s + 399&"), "{bas}");
+}
