@@ -38,6 +38,7 @@ pub mod standin;
 pub mod testbridge;
 pub mod testgen;
 pub mod testing;
+pub mod testvba;
 pub mod userform;
 pub mod vba;
 pub mod vba2ras;

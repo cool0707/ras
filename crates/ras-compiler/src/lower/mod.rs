@@ -9,6 +9,7 @@ pub(crate) mod expr;
 pub(crate) mod fields;
 mod fusion;
 mod stmt;
+mod testapi;
 
 use std::collections::{HashMap, HashSet};
 
@@ -131,6 +132,11 @@ pub(crate) struct ProcCtx {
     pub cur_try_id: u32,
     pub handler_arms: Vec<(u32, Vec<VStmt>)>,
     pub uses_handler: bool,
+    /// The `Apply` of an arrow function of a test file that runs as VBA (spec §14.12.7): an
+    /// error ends it at `RAS_TestTrap`, which records it for the test runtime instead of raising
+    /// it (an error that leaves a class module unhandled stops there with the VBE's default
+    /// "Break in Class Module").
+    pub test_trap: bool,
     /// Elements written as `x(key)` whose `x` is not known to be an array (a Dictionary, a
     /// late-bound object, what a Variant holds), as printed: they are properties, not
     /// variables, and cannot be passed by reference.
@@ -795,7 +801,11 @@ impl<'p> Lowerer<'p> {
 
         self.collect_with_events();
         for m in 0..prog.modules.len() {
-            if prog.modules[m].kind == ModuleKind::User {
+            // A test file (or helper) that uses what the VBA test runtime does not have runs
+            // as JavaScript only (spec §14.12.7): it is no VBA.
+            if prog.modules[m].kind == ModuleKind::User
+                && !(prog.modules[m].is_test() && crate::testvba::unsupported(prog, m).is_some())
+            {
                 self.emit_module(m);
             }
         }

@@ -143,7 +143,23 @@ pub fn module_code(prog: &Program, files: &[OutputFile]) -> Option<String> {
 /// through the bridge). `None` when the bridge calls nothing.
 pub fn calls(prog: &Program, files: &[OutputFile]) -> Option<serde_json::Value> {
     let entries = plan(prog, files);
-    if entries.is_empty() {
+    // The test files that run as VBA (`crate::testvba`): file → `Module.Main`; the others: why not.
+    let mut vba_tests = serde_json::Map::new();
+    let mut vba_reasons = serde_json::Map::new();
+    for (m, md) in prog.modules.iter().enumerate() {
+        if !prog.is_test_file(m) {
+            continue;
+        }
+        match crate::testvba::unsupported(prog, m) {
+            None => {
+                vba_tests.insert(md.rel_path.clone(), format!("{}.Main", md.vba_name).into());
+            }
+            Some(why) => {
+                vba_reasons.insert(md.rel_path.clone(), why.into());
+            }
+        }
+    }
+    if entries.is_empty() && vba_tests.is_empty() {
         return None;
     }
     let functions: Vec<serde_json::Value> = entries
@@ -164,7 +180,9 @@ pub fn calls(prog: &Program, files: &[OutputFile]) -> Option<serde_json::Value> 
         .filter(|m| m.kind == ModuleKind::User && !m.is_test())
         .map(|m| format!("./{}.js", crate::js::js_key(m)))
         .collect();
-    Some(serde_json::json!({ "functions": functions, "modules": modules }))
+    Some(
+        serde_json::json!({ "functions": functions, "modules": modules, "vbaTests": vba_tests, "vbaReasons": vba_reasons }),
+    )
 }
 
 /// `Public Function RASTB_<n>(n, a1, …)`: calls the function with the first `n` arguments.

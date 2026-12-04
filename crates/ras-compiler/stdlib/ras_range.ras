@@ -30,7 +30,7 @@ export function textMatches(text: string, what: any, partial: boolean, strict: b
  * セル `cell`（値 `v`）が `what` に一致するか。
  * @en Whether the cell `cell` (with value `v`) matches `what`.
  */
-function cellMatches(cell: Excel.Range, v: any, what: any, partial: boolean, strict: boolean): boolean {
+function cellMatches(area: Excel.Range, r: int, c: int, v: any, what: any, partial: boolean, strict: boolean): boolean {
     const kind = varType(what);
     if (kind == vbString || what instanceof VBScript.RegExp) {
         if (varType(v) == vbString) {
@@ -40,7 +40,8 @@ function cellMatches(cell: Excel.Range, v: any, what: any, partial: boolean, str
         if (textMatches(cStr(v), what, partial, strict)) {
             return true;
         }
-        return textMatches(cStr(cell.text), what, partial, strict);
+        // Only here is the cell itself read (its shown text): a COM call per cell is slow in VBA.
+        return textMatches(cStr(area.cells(r + 1, c + 1).text), what, partial, strict);
     }
     if (kind == vbBoolean) {
         return varType(v) == vbBoolean && v == what;
@@ -102,10 +103,11 @@ export function search(
                 if (isEmpty(v)) {
                     continue;
                 }
-                const cell = area.cells(r + 1, c + 1);
-                if (!cellMatches(cell, v, what, partial, strict)) {
+                // The cell (a COM call) only for the cells that match
+                if (!cellMatches(area, r, c, v, what, partial, strict)) {
                     continue;
                 }
+                const cell = area.cells(r + 1, c + 1);
                 if (visibleOnly && hiddenCell(cell)) {
                     continue;
                 }

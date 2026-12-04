@@ -544,7 +544,8 @@ fn compile_with(
     no_attributes: bool,
     test_bridge: bool,
 ) -> Result<Option<(Program, BuildOutput)>, String> {
-    let prog = analyze(root, args, book)?;
+    // The copy of `ras test --excel` also has the test files that run as VBA (spec §14.12.7).
+    let prog = analyze_project(root, args, book, test_bridge)?;
     let errors = report(&prog, &prog.diagnostics, false);
     if errors > 0 {
         eprintln!("{}", errors_found(errors));
@@ -769,9 +770,11 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
         .iter()
         .position(|f| f.name == ras_compiler::testbridge::MODULE_NAME)
         .map(|i| out.files.remove(i));
-    write_build(root, &prog, &out)?;
     if p.test_bridge {
+        // The copy of the tests has the test files too: `build/` stays what `ras pack` writes.
         write_test_bridge(&prog, &out.files, p.output)?;
+    } else {
+        write_build(root, &prog, &out)?;
     }
     out.files.extend(bridge);
     let Some(user_forms) = load_forms(root, prog.config.target.codepage, &out)? else {
