@@ -382,6 +382,9 @@ struct FileRun {
     ended_early: bool,
     /// What became of the snapshots of the file (the `snapshots` event).
     snapshots: Option<Json>,
+    /// `--excel`: why the file's calls of the project ran as JavaScript instead of as the VBA
+    /// in the workbook (the `excelCalls` event; spec §14.12.7). `None` when they ran as VBA.
+    js_calls: Option<String>,
 }
 
 /// How many times longer a test may take with `--excel`.
@@ -556,6 +559,7 @@ fn run_file(
         fatal: None,
         ended_early: false,
         snapshots: None,
+        js_calls: None,
     };
     let mut collected: Vec<(Vec<String>, u64)> = Vec::new();
     let mut reported: HashSet<Vec<String>> = HashSet::new();
@@ -647,6 +651,7 @@ fn run_file(
                     run.fatal = Some(format!("{}{at}", e["message"].as_str().unwrap_or_default()));
                 }
                 "snapshots" => run.snapshots = Some(e.clone()),
+                "excelCalls" => run.js_calls = e["reason"].as_str().map(str::to_string),
                 "done" => *done = true,
                 _ => {}
             }
@@ -931,6 +936,21 @@ fn print_result(r: &TestResult) {
 fn finish_file(reporter: Reporter, f: &TestFile, run: &FileRun) -> bool {
     if let Some(snap) = &run.snapshots {
         report_snapshots(reporter, snap);
+    }
+    if let Some(reason) = &run.js_calls {
+        match reporter {
+            Reporter::Json => println!(
+                "{}",
+                json!({ "type": "excelCalls", "file": f.file, "vba": false, "reason": reason })
+            ),
+            _ => println!(
+                "  {}",
+                trf!(
+                    "注意: このファイルのテストは、プロジェクトのコードを VBA でなく JavaScript で実行しました（{reason} を使うため）。`ras pack` で書く VBA の不具合は、このファイルでは見つかりません。",
+                    "Note: the tests of this file ran the project's code as JavaScript, not as VBA (they use {reason}). Faults of the VBA that `ras pack` writes are not found by this file."
+                )
+            ),
+        }
     }
     if reporter == Reporter::Pretty && run.results.is_empty() && run.fatal.is_none() {
         println!(
