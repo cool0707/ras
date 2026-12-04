@@ -31,7 +31,7 @@
 
 - TypeScript の `number`・`undefined`・`?.`・スプレッド（`...`）・`async` / `await`・クラスの継承（`extends` / `super`）・関数の中の `function`・オーバーロード。
 - VBA の構文（`Dim`、`Set`、`End If`、`GoTo`、`ReDim`）。
-- Excel なしの実行では: 手書きの VBA の呼び出し、ファイルの選択ダイアログ、`Application.OnTime`、`Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp` 以外の COM オブジェクト、ユーザーフォームの表示。テストでは `mockRun` / `mockGetOpenFilename` / `mockCreateObject`、`ras run` では `--replace-run` / `--open-file` / `--replace-object` で置き換えられる。
+- Excel なしの実行では: 手書きの VBA の呼び出し、ファイルの選択ダイアログ、`Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp`・`Excel.Application`（別の Excel）以外の COM オブジェクト、ユーザーフォームの表示。テストでは `mockRun` / `mockGetOpenFilename` / `mockCreateObject`、`ras run` では `--replace-run` / `--open-file` / `--replace-object` で置き換えられる。
 
 ## テストの書き方
 

@@ -5,6 +5,9 @@
 //   node ras-main.js --serve <dir>                        the run mode of the editor's sheet panel:
 //                                                         the events of what the user does there
 //                                                         (requests on stdin, `$rt.serve`)
+//   node ras-main.js --excel-instance <dir>               another Excel the program started on the
+//                                                         stand-in (`CreateObject("Excel.Application")`):
+//                                                         answers the calls asked in <dir> (`$rt.serveInstance`)
 //
 // Environment: RAS_COM_ADDON = path of the `ras_com` addon (Excel access),
 //              RAS_BOOK_ADDON = path of the `ras_book` addon: without Excel (no RAS_COM_ADDON), the
@@ -211,6 +214,20 @@ function main(argv) {
         console.log(JSON.stringify(manifest.entries));
         return;
     }
+    if (argv[0] === "--excel-instance") {
+        $rt.configure({
+            manifest,
+            root: path.resolve(__dirname, /*@ROOT@*/),
+            book: process.env.RAS_BOOK_ADDON || null,
+            workbooksDir: process.env.RAS_WORKBOOKS || null,
+            // The workbooks it changed are not saved when it ends (Quit does not save them).
+            saveOnExit: false,
+            instance: { quit: false },
+        });
+        for (const m of modules) require(m);
+        $rt.serveInstance(argv[1]);
+        return;
+    }
     const serving = argv[0] === "--serve";
     // `ras run`: the arguments of a function with parameters, and what the user does (`--event`).
     const args = process.env.RAS_ARGS ? JSON.parse(process.env.RAS_ARGS) : null;
@@ -248,6 +265,7 @@ function main(argv) {
         // Errors are deliberately not caught here: the debugger stops on them as uncaught
         // exceptions, at the RAS statement that raised.
         $rt.run(entry, options);
+        $rt.idle();
         return;
     }
     report.entry = entry;
@@ -265,6 +283,8 @@ function main(argv) {
             report.events = events.length;
             $rt.runEvents(events);
         }
+        // What `Application.OnTime` asked for, when its time comes.
+        $rt.idle();
     } catch (err) {
         const e = $rt.caught(err);
         report.ok = false;

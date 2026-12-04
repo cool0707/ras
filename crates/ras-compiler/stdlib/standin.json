@@ -49,6 +49,7 @@
    "PrintCommunication",
    "Quit",
    "Range",
+   "Ready",
    "Rows",
    "Run",
    "ScreenUpdating",
@@ -58,6 +59,7 @@
    "ThisWorkbook",
    "ThousandsSeparator",
    "Union",
+   "UserControl",
    "UserName",
    "Version",
    "Visible",
@@ -71,8 +73,7 @@
   ],
   "excel": [
    "GetOpenFilename",
-   "GetSaveAsFilename",
-   "OnTime"
+   "GetSaveAsFilename"
   ]
  },
  "Workbooks": {

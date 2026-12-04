@@ -64,11 +64,11 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
-| 26 | P2 | 別の Excel の起動（`CreateObject("Excel.Application")`）・`Application.OnTime` | 一括チェックの「50 冊ごとに Excel を起動し直す」処理に自動のテストが無い |
 | 19 | P2 | 図形の位置とメモの、Excel の実機との突き合わせ | 自動テストはあるが、`tools/standin-check` で比べていない |
 | 19 | P3 | フォーム・ActiveX コントロールの位置、セルの挿入・削除での図形の移動 | |
 | 30 | P3 | 図形の名前を Excel の VBA と同じにする（「正方形/長方形 1」→「Rectangle 1」）、メモの枠の番号を作った順にする | |
 | 25 | P3 | 外部リンクの更新・変更・解除（`BreakLink` など）、固定していない分割の保存 | |
+| 26 | P3 | 別の Excel のユーザーフォームの表示（今はモーダルのフォームに応答できない）、別の Excel へのこの Excel のオブジェクトの受け渡し、`GetObject` で動いている Excel につなぐ、シートプレビューの実行モードでの `OnTime` | |
 | 5 | P3 | 型定義にあって互換レイヤーに無いオブジェクト（`Characters`・`Validation` など）のメンバーの警告、実行するまで分からない引数（別のブックへのシートのコピーなど） | `ras check --target stand-in` の残り |
 
 シートプレビュー・`ras book edit` にあって互換レイヤーに無い操作は、下の「3 つの入口を揃える」にあります。Excel と違う結果になる既知の点は [検証状況](site/guide/status.md#検証状況) にあります。
@@ -135,6 +135,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 22 | 非対話のエラー（`RAS_ErrorDialogs`・`RAS_LastError`） | 言語 | §12.4.1 |
 | 23 | 中断された `ras test --excel` の Excel の後片付け | テスト | §14.12.7 |
 | 25 | 互換レイヤーのウィンドウの情報（`Window`・外部リンク・テーブルのフィルターの `FilterMode`） | 互換レイヤー | §14.10.8 |
+| 26 | 互換レイヤーの別の Excel（`CreateObject("Excel.Application")`）・`Application.OnTime`・`Application.Run` でプロジェクトの関数を呼ぶ（残りは上） | 互換レイヤー | §14.10.8 |
 | 28 | 2 次元配列の行の取り出し（`m[i]`）・`for...of`・`push` | 言語 | §4.5 の「2 次元配列の行」 |
 | 29 | VBA の 1 プロシージャ 64KB の上限の事前検出（`W0903`、インライン展開の打ち切り） | コンパイラ | §8.2、§13.8 |
 | 30 | 互換レイヤーの残りの違い（`strConv`・`format` の日付・メモの枠・`DisplayFormat`） | 互換レイヤー | §14.10.8 |

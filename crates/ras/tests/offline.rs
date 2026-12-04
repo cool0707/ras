@@ -1403,7 +1403,7 @@ fn run_replaces_hand_written_vba_and_com_objects() {
     if !has_node() {
         return;
     }
-    let main = r#"export function legacyTotal() {
+    let main = r#"export function showTotal() {
     const total = application.run("LegacyTotal", 2, 3);
     debug.print("total", total);
     const conn = createObject("ADODB.Connection");
@@ -1429,7 +1429,7 @@ export class FakeConnection {
     );
 
     // Without replacements both need Excel.
-    let (code, _, err) = ras(&dir, &["run", "legacyTotal"]);
+    let (code, _, err) = ras(&dir, &["run", "showTotal"]);
     assert_eq!(code, 1);
     assert!(err.contains("実行時エラー 445"), "{err}");
 
@@ -1437,7 +1437,7 @@ export class FakeConnection {
         &dir,
         &[
             "run",
-            "legacyTotal",
+            "showTotal",
             "--replace-run",
             "LegacyTotal=Mocks.total",
             "--replace-object",
@@ -1454,7 +1454,7 @@ export class FakeConnection {
         &dir,
         &[
             "run",
-            "legacyTotal",
+            "showTotal",
             "--replace-run",
             "LegacyTotal=Mocks.nothing",
         ],
@@ -1464,10 +1464,7 @@ export class FakeConnection {
         err.contains("置き換え `Mocks.nothing` が見つかりません"),
         "{err}"
     );
-    let (code, _, err) = ras(
-        &dir,
-        &["run", "legacyTotal", "--replace-run", "LegacyTotal"],
-    );
+    let (code, _, err) = ras(&dir, &["run", "showTotal", "--replace-run", "LegacyTotal"]);
     assert_eq!(code, 2);
     assert!(err.contains("`名前=モジュール名.関数名` の形"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -1581,6 +1578,8 @@ fn check_warns_about_what_the_stand_in_lacks() {
     const conn = createObject("ADODB.Connection");
     const dict = new Scripting.Dictionary();
     debug.print(format(now(), "yyyy"), file, dict.count);
+    application.run("main.f");
+    application.onTime(now(), "f");
 }
 "#;
     let dir = project("standin", &mut sales(), &[("src/main.ras", source)]);
@@ -3247,6 +3246,137 @@ function projectDir(): string {
             "C5:D6 true 2 90",
         ],
         "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `Application.OnTime` and another Excel (`CreateObject("Excel.Application")`) on the stand-in,
+/// as Excel 2021 does them: the calls asked for run at `DoEvents` (not during `Wait`) and once
+/// the program has ended, in the order of their times (the last one asked for first among those
+/// of the same time); the other Excel is another process with its own module variables.
+#[test]
+fn the_stand_in_calls_on_time_and_starts_another_excel() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("ontime", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"let log = "";
+
+export function tickA() {
+    log += "A;";
+}
+
+export function tickB() {
+    log += "B;";
+}
+
+export function order() {
+    const t = now();
+    application.onTime(t, "tickA");
+    application.onTime(t, "main.tickB");
+    application.onTime(t - timeSerial(0, 0, 1), "tickB");
+    application.onTime(t + timeSerial(0, 0, 1), "'Book.xlsx'!main.tickA");
+    application.onTime(t + timeSerial(0, 0, 9), "tickA");
+    application.onTime(t + timeSerial(0, 0, 9), "tickA", schedule: false);
+    try {
+        application.onTime(t + timeSerial(0, 0, 9), "tickA", schedule: false);
+    } catch (e) {
+        debug.print("cancel", e.code);
+    }
+    // Its latest time passes during `Wait`: not called.
+    application.onTime(t, "tickB", t);
+    application.wait(now() + timeSerial(0, 0, 1));
+    debug.print("wait", log);
+    sleep(1500);
+    debug.print("sleep", log);
+    application.onTime(now(), "main.atEnd");
+}
+
+export function atEnd() {
+    debug.print("end", log);
+}
+
+export function other() {
+    const xl: object = createObject("Excel.Application");
+    debug.print(xl.visible, xl.workbooks.count, xl.ready, xl.userControl);
+    const b: object = xl.workbooks.open(thisWorkbook.fullName, 0, true);
+    debug.print(b.name, b.readOnly, xl.workbooks.count, typeName(xl), typeName(b), b.worksheets(1).name);
+    xl.run(`'${cStr(b.name)}'!main.setLog`, "x;");
+    debug.print("there", xl.run("main.getLog"), "here", log);
+    xl.run("main.later");
+    application.wait(now() + timeSerial(0, 0, 2));
+    debug.print("later", xl.run("main.getLog"));
+    try {
+        xl.run("main.noSuch");
+    } catch (e) {
+        debug.print("noSuch", e.code);
+    }
+    xl.quit();
+    try {
+        debug.print(b.name);
+    } catch (e) {
+        debug.print("quit", e.code);
+    }
+}
+
+export function setLog(s: string) {
+    log = s;
+}
+
+export function getLog(): string {
+    return log;
+}
+
+export function later() {
+    application.onTime(now(), "main.tickA");
+}
+
+export function leftOpen() {
+    const xl: object = createObject("Excel.Application");
+    debug.print(xl.workbooks.count);
+}
+"#,
+    )
+    .unwrap();
+    let printed = |entry: &str| {
+        let (code, out, err) = ras(&dir, &["run", entry, "--no-diff"]);
+        assert_eq!(code, 0, "{out}{err}");
+        (
+            out.lines()
+                .filter(|l| !l.starts_with("[ras]"))
+                .map(String::from)
+                .collect::<Vec<_>>(),
+            err,
+        )
+    };
+    let (out, _) = printed("order");
+    assert_eq!(
+        out,
+        ["cancel 1004", "wait ", "sleep B;B;A;A;", "end B;B;A;A;"],
+        "{out:?}"
+    );
+    let (out, _) = printed("other");
+    assert_eq!(
+        out,
+        [
+            "false 0 true false",
+            "Book.xlsx true 1 Application Workbook Sheet1",
+            "there x; here ",
+            "later x;A;",
+            "noSuch 1004",
+            "quit -2147417848",
+        ],
+        "{out:?}"
+    );
+    // An Excel the program did not quit ends with it.
+    let (out, err) = printed("leftOpen");
+    assert_eq!(out, ["0"]);
+    assert!(
+        err.contains("Quit しなかった Excel を終了しました"),
+        "{err}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

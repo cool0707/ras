@@ -143,7 +143,7 @@ Sheet1:
 2 differences (structure 0, cells 2, names 0)
 ```
 
-<p class="note">The stand-in supports only some Excel features. Operations that need Excel itself, such as calling handwritten VBA or <code>Application.OnTime</code>, do not work. <code>ras check --target stand-in</code> tells you before you run whether the APIs you use are supported.</p>
+<p class="note">The stand-in supports only some Excel features. Operations that need Excel itself, such as calling handwritten VBA or file selection dialogs, do not work. <code>ras check --target stand-in</code> tells you before you run whether the APIs you use are supported.</p>
 
 <p class="more"><a href="guide/run.md">Run without Excel</a> ・ <a href="guide/book.md">Inspect and compare workbooks</a> ・ <a href="guide/book-edit.md">Edit workbooks</a> ・ <a href="/playground/">Playground</a></p>
 
