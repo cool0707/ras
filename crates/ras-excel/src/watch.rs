@@ -737,6 +737,73 @@ pub fn is_running(pid: u32) -> bool {
     running
 }
 
+/// The job that ends its processes when this process ends: its handle stays open until then, and
+/// Windows closes it however this process ends (a time-out, Ctrl+C, the task manager).
+static END_WITH_US: OnceLock<Option<isize>> = OnceLock::new();
+
+/// Has process `pid` (an Excel or a child that this process started) end when this process
+/// ends, also when this process is ended from outside and cannot quit it. False when it
+/// could not be arranged (the caller then relies on [`process_started`] at the next start).
+pub fn end_with_this_process(pid: u32) -> bool {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
+    let job = *END_WITH_US.get_or_init(|| unsafe {
+        let job = CreateJobObjectW(None, PCWSTR::null()).ok()?;
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const std::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+        .ok()?;
+        // Never closed: closing it ends the processes.
+        Some(job.0 as isize)
+    });
+    let Some(job) = job else {
+        return false;
+    };
+    let Ok(process) = (unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, false, pid) })
+    else {
+        return false;
+    };
+    let done =
+        unsafe { AssignProcessToJobObject(HANDLE(job as *mut std::ffi::c_void), process) }.is_ok();
+    unsafe {
+        let _ = CloseHandle(process);
+    }
+    done
+}
+
+/// When process `pid` started (100 ns since 1601), to tell it from a later process that got
+/// the same id. `None` when it does not run.
+pub fn process_started(pid: u32) -> Option<u64> {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let (mut created, mut exited, mut kernel, mut user) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
+    let ok = unsafe { GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) }
+        .is_ok();
+    unsafe {
+        let _ = CloseHandle(process);
+    }
+    (ok && is_running(pid))
+        .then(|| (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+}
+
 /// Ends process `pid` (an Excel that `ras excel` started and that does not answer any more).
 pub fn terminate(pid: u32) -> bool {
     use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};

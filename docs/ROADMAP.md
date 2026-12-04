@@ -35,7 +35,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 20 | P3 | gridcraft-core の修正を xljs に戻す | 開発者 | 未着手 |
 | 21 | P1 | `ras test --excel` で `ras pack` と同じ VBA を通す | 人間・AI | 一部（§14.12.7。合成クラスだけのテストファイルをたどらない、JavaScript で実行したファイルの表示。プロジェクトのクラス・モジュールの変数を使うファイルは 16） |
 | 22 | P1 | 非対話のエラー（エラーのダイアログを出さず、呼び出し元がエラーを受け取る） | 人間・AI | 実装済み（§12.4.1 の `RAS_ErrorDialogs`・`RAS_LastError`） |
-| 23 | P1 | 中断された `ras test --excel` の Excel の後片付け | 人間・AI | 未着手 |
+| 23 | P1 | 中断された `ras test --excel` の Excel の後片付け | 人間・AI | 実装済み（§14.12.7。ジョブ オブジェクトと、次の起動での片付け） |
 | 24 | P2 | プロジェクトの間で共有するモジュール | 人間 | 未着手 |
 | 25 | P2 | 互換レイヤーのウィンドウの情報（表示倍率・開いたときのシート・外部リンク・フィルターの絞り込み） | 人間・AI | 未着手 |
 | 26 | P2 | 互換レイヤーで別の Excel を起動する・`Application.OnTime` | 人間・AI | 未着手 |
@@ -53,7 +53,6 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 
 | 優先度 | 作業 | 元の項目 | 理由 |
 |---|---|---|---|
-| P1 | 中断された `ras test --excel` の Excel の後片付け | 23 | 残った Excel が `build/test` をつかみ、次のテストが動かなくなる |
 | P1 | 書き換えたブック（`ras book edit`・シートプレビューの編集）を Excel で開く確認 | 7 | 利用者のブックを書き換えるので、壊れたときの損害が大きい。Excel の実機が要る |
 | P2 | プロジェクトの間で共有するモジュール | 24 | 6 つのチェッカーで最大 19 個のファイルを、プロジェクトのスクリプトで写し合っている |
 | P2 | `ras book edit` / `samples` の図形、互換レイヤーのウィンドウの情報・別の Excel、ジャグ配列、64KB の上限の検出 | 25〜29 | 下の「業務のチェッカーの開発から出たもの」 |
@@ -321,6 +320,8 @@ ras book new test/fixtures/sales.xlsx --sheet Sheet1=data/sales.csv --sheet Shee
 ### 23. 中断された `ras test --excel` の Excel の後片付け
 
 `ras test --excel` を外から止める（タイムアウトのコマンドで終了させる）と、テストのために起動した Excel が残り、`build/test` のファイルをつかむ。次の `ras test` が「別のプロセスが使用中」で動かず、利用者が Excel を手で終了させるまで続く。起動した Excel のプロセスを記録して、次に起動したときに片付ける（利用者の Excel は終了させない）。
+
+* **実装済み（2026-12-04）:** `ras test` が起動した Excel と Node を、`ras test` の終了時に閉じるジョブ オブジェクトに入れ、`ras test` が外から終了させられても Windows が終了させる。入れられなかったときのために、Excel のプロセス番号と起動時刻を `build/.test-excel` に書き、次の `ras test` がそのプロセスだけを終了させる（§14.12.7）。実際の Excel で、テスト中に `ras.exe` を強制終了すると Excel と Node も終わること、記録した Excel だけを次の `ras test` が終了させ、ほかの Excel は残ることを確かめた。
 
 ### 24. プロジェクトの間で共有するモジュール
 
