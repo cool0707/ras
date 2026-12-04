@@ -75,7 +75,7 @@ For `--op`, write the edit as JSON (one edit, or an array of them; `--op` can be
 | Rows and columns | `size`, `fit`, `hide`, `freeze` |
 | Data | `sort`, `filter`, `filterBy`, `table`, `validation`, `validate`, `name` (define a name) |
 | Links and notes | `link`, `note` |
-| Shapes, pictures, controls | `shape`, `picture`, `object`, `control`, `activeX` |
+| Shapes, pictures, controls | `shape`, `picture`, `object`, `control`, `activeX`, `macro` (Assign Macro) |
 | Sheets | `sheet` (`add` / `copy` / `remove` / `rename`), `tabColor`, `sheetVisible`, `moveSheet`, `protect`, `standardWidth` |
 
 Examples:
@@ -111,4 +111,4 @@ ras book edit Book.xlsm --op '{"op":"filterBy","sheet":"Sheet1","column":"D","cr
 - A workbook that is open in Excel is not rewritten (it is an error; close it in Excel first).
 - Inserting or deleting columns that span a table's columns, and inserting or deleting on a sheet that has a PivotTable, cannot be done by rewriting the file (do them in Excel).
 - New formatting is added to the end of the original styles (`xl/styles.xml`). The numbers of existing formats do not change.
-- The following cannot be done yet: creating icon sets where each icon is chosen individually in conditional formatting, filtering by color or icon, editing threaded comments, shape gradients, line types, shadows (outer), effects other than glow and reflection (blur, 3-D and so on), text formatting, inserting charts, changing the name, colors or font of ActiveX controls, and clicking cells on other sheets to insert references while entering a formula. The HTML made by `ras book view` (opened in the browser) is read-only.
+- The following cannot be done yet: creating icon sets where each icon is chosen individually in conditional formatting, filtering by color or icon, editing threaded comments, shape gradients, line types, shadows (outer), effects other than glow and reflection (blur, 3-D and so on), text formatting, inserting charts, changing the name of ActiveX controls, and clicking cells on other sheets to insert references while entering a formula. The HTML made by `ras book view` (opened in the browser) is read-only. What each of the grid, `ras book edit` and the Excel stand-in (programs run by `ras run` and `ras test`) can do is summarized in the [table of workbook operations](../../book-operations.md) (Japanese).
