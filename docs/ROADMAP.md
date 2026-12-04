@@ -24,8 +24,6 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
-| 28 | P2 | ジャグ配列（`T[][]` の行の取り出し・`push`） | `int[][]` に `push` できず、行だけを取り出せない |
-| 29 | P2 | VBA の 1 プロシージャ 64KB の上限の事前検出 | インライン展開で大きくなり、Excel でコンパイルして初めて分かる。`ras check` で生成した VBA の大きさを警告する |
 | 32 | P3 | 予約語との衝突を減らす（`local`・`inline`・`resume`・`write`） | 自然な名前とぶつかる |
 | 15 | P3 | `ras typegen` と `vba:` インポート（§15.3、§14.7） | 参照設定のライブラリ（ADODB など）の型。タイプ ライブラリは Windows でしか読めないため、生成した `.d.ras` をリポジトリに置いて共有する |
 | 15 | P3 | リボン（`@ribbon`、§12.5） | |
@@ -137,6 +135,8 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 22 | 非対話のエラー（`RAS_ErrorDialogs`・`RAS_LastError`） | 言語 | §12.4.1 |
 | 23 | 中断された `ras test --excel` の Excel の後片付け | テスト | §14.12.7 |
 | 25 | 互換レイヤーのウィンドウの情報（`Window`・外部リンク・テーブルのフィルターの `FilterMode`） | 互換レイヤー | §14.10.8 |
+| 28 | 2 次元配列の行の取り出し（`m[i]`）・`for...of`・`push` | 言語 | §4.5 の「2 次元配列の行」 |
+| 29 | VBA の 1 プロシージャ 64KB の上限の事前検出（`W0903`、インライン展開の打ち切り） | コンパイラ | §8.2、§13.8 |
 | 30 | 互換レイヤーの残りの違い（`strConv`・`format` の日付・メモの枠・`DisplayFormat`） | 互換レイヤー | §14.10.8 |
 | 31 | ダイアログを Excel で通しで確かめる（`answerDialog`、`ras run --dialog`、`ras excel run --dialog` / `--msgbox` / `--inputbox`） | テスト | §14.11.15、§14.17 |
 

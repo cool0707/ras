@@ -595,7 +595,15 @@ impl<'p> Gen<'p> {
 
     fn index_expr(&mut self, object: &Expr, index: &Expr) -> String {
         let ot = self.ty(object);
-        let o = self.expr(object);
+        if ot.dims() == 2 && !matches!(index.kind, ExprKind::Range { .. }) {
+            // `m[r]` alone: a copy of the row (spec §4.5).
+            let row = self.row_ref(object, index);
+            return match ot.elem() {
+                Some(Type::Struct(_)) => format!("{row}.map($rt.clone)"),
+                _ => format!("{row}.slice()"),
+            };
+        }
+        let o = self.array_object(object);
         if let (Type::Struct(_), ExprKind::Int { value, .. }) = (&ot, &index.peel().kind) {
             return format!("{o}.item{value}");
         }
@@ -637,6 +645,31 @@ impl<'p> Gen<'p> {
         }
     }
 
+    /// The row `m[r]` of a 2-D array itself (not a copy): the object of `m[r][c]`.
+    fn row_ref(&mut self, object: &Expr, index: &Expr) -> String {
+        let o = self.expr(object);
+        let i = self.subscripts(index);
+        if matches!(index.kind, ExprKind::FromEnd(_)) {
+            format!("{o}[$rt.ixEnd({o}, {i})]")
+        } else {
+            format!("{o}[$rt.ix({o}, {i})]")
+        }
+    }
+
+    /// The object of an index: `m[r]` of `m[r][c]` is the row itself, not a copy.
+    fn array_object(&mut self, object: &Expr) -> String {
+        if let ExprKind::Index {
+            object: base,
+            index,
+        } = &object.peel().kind
+        {
+            if self.ty(base).dims() == 2 && !matches!(index.kind, ExprKind::Range { .. }) {
+                return self.row_ref(base, index);
+            }
+        }
+        self.expr(object)
+    }
+
     pub(crate) fn place(&mut self, e: &Expr) -> Place {
         let inner = e.peel();
         // `ws.cells(1, 2) = v`: the default member of the cell range (`.Value`).
@@ -659,7 +692,7 @@ impl<'p> Gen<'p> {
             ExprKind::Call { callee, args, .. } => self.call_place(inner, callee, args),
             ExprKind::Index { object, index } => {
                 let ot = self.ty(object);
-                let o = self.expr(object);
+                let o = self.array_object(object);
                 if let (Type::Struct(_), ExprKind::Int { value, .. }) = (&ot, &index.peel().kind) {
                     return Place::Native(format!("{o}.item{value}"));
                 }
@@ -1544,6 +1577,22 @@ impl<'p> Gen<'p> {
             ArrCols => format!("$rt.cols({r})"),
             ArrTranspose => format!("$rt.transpose({r})"),
             MapSize => format!("{r}.size"),
+            // A row of a 2-D array: the array is widened or the row filled (spec §4.5).
+            ArrPush if recv_ty.dims() == 2 => {
+                let cell = recv_ty.elem().cloned().unwrap_or(Type::Any);
+                let row = Type::array(cell.clone());
+                let v = match args.first() {
+                    Some(x) => self.coerce_store(x, &row),
+                    None => "[]".into(),
+                };
+                let z = self.zero(&cell);
+                let copy = if matches!(cell, Type::Struct(_)) {
+                    "$rt.clone"
+                } else {
+                    "undefined"
+                };
+                format!("$rt.pushRow({r}, {v}, () => {z}, {copy})")
+            }
             ArrPush => {
                 let v = match args.first() {
                     Some(x) => self.coerce_store(x, &elem),

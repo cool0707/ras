@@ -481,6 +481,64 @@ fn two_dimensional_arrays_go_a_row_at_a_time() {
     );
 }
 
+/// A row of a 2-D array is a copy (`m[i]`, `for...of`), and `push` adds one, widening the array
+/// or filling the row with the zero value, as in the VBA build.
+#[test]
+fn rows_of_two_dimensional_arrays_are_copied_and_pushed() {
+    let src = r#"/** 2 次元配列の行の取り出し・for...of・push を確かめ、結果を 1 つの文字列で返す。 */
+export function jag(): string {
+    const out: string[] = [];
+    const m: int[][] = [];
+    for (let i = 0; i < 3; i++) {
+        m.push([i, i * 10]);
+    }
+    // 長い行は列を広げ、短い行は既定値で埋める
+    m.push([7, 8, 9]);
+    m.push([5]);
+    out.push(`${m.rows} ${m.cols} ${m[0].join(",")} ${m[^1].join(",")}`);
+    // 行は写し
+    const r = m[1];
+    r.push(99);
+    r[0] = -1;
+    out.push(`${m[1].join(",")} ${r.join(",")}`);
+    m[1][2] = 4;
+    m[^2][0] += 1;
+    let s = "";
+    for (const row of m) {
+        s += `[${row.join(",")}]`;
+    }
+    out.push(s);
+    // 空の行だけでは行が増えない
+    const e: string[][] = [];
+    e.push([]);
+    out.push(`${e.rows}`);
+    try {
+        const z = m[9];
+        out.push(`${z.length}`);
+    } catch (err) {
+        out.push(`err ${err.code}`);
+    }
+    return out.join("/");
+}
+
+export function show() {
+    debug.print(jag());
+}
+"#;
+    let files = [("main", src)];
+    let (_, out) = compile(&files);
+    if !has_node() {
+        return;
+    }
+    let p = Project::new("jagged", &files, &out);
+    let (stdout, stderr, ok) = p.run("Main.show", None);
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        stdout,
+        "5 3 0,0,0 5,0,0/1,10,0 -1,10,0,99/[0,0,0][1,10,4][2,20,0][8,8,9][5,0,0]/0/err 9\n"
+    );
+}
+
 #[test]
 fn unsupported_constructs_are_reported() {
     let src = "declare module \"user32\" {\n    function GetForegroundWindow(): ptr;\n}\nexport function run() {\n    const h = GetForegroundWindow();\n}\n";

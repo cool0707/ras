@@ -931,6 +931,17 @@ impl<'p> Lowerer<'p> {
                         return b.index(ix);
                     }
                 }
+                if ot.dims() == 2 {
+                    // `m[r]` alone: a copy of the row (spec §4.5).
+                    let b = self.stable_array(object);
+                    let k = self.expr(index);
+                    let r = if has_from_end(index) {
+                        bin("-", call("RAS_Len", vec![b.clone()]), k)
+                    } else {
+                        k
+                    };
+                    return self.row_of(&b, &ot, r);
+                }
                 if has_from_end(index) {
                     let b = self.stable_array(object);
                     let k = self.expr(index);
@@ -2135,7 +2146,9 @@ impl<'p> Lowerer<'p> {
                 );
             }
         }
-        if self.pc.stmt_count > 3000 {
+        // The expansions made so far stay below the size `ras check` warns of (spec §13.8).
+        let inlined: usize = self.pc.inline_sizes.iter().map(|x| x.1).sum();
+        if self.pc.stmt_count > 3000 || inlined > INLINE_BUDGET {
             return refuse(
                 self,
                 ras_i18n::tr!("呼び出し元プロシージャが大きくなりすぎるため打ち切りました（VBA の 64KB 制限）", "stopped because the calling procedure would get too large (VBA's 64KB limit)"),
@@ -2210,6 +2223,7 @@ impl<'p> Lowerer<'p> {
         self.pc.inl_n += 1;
         let n = self.pc.inl_n;
         let md = &prog.modules[def.module];
+        let mark = self.out_len();
         self.emit(VStmt::Comment(format!(
             "@inline {} ({}:{})",
             def.name,
@@ -2315,6 +2329,17 @@ impl<'p> Lowerer<'p> {
             "inline",
             ras_i18n::trf!("`{}` をインライン展開しました", "Inlined `{}`", def.name),
         );
+        // What the expansion added to the procedure, for its size check (spec §13.8). (The
+        // function of the procedure is at the bottom of the stack.)
+        if self.pc.inline_stack.len() <= 1 {
+            let size = self
+                .pc
+                .blocks
+                .last()
+                .and_then(|b| b.get(mark..))
+                .map_or(0, |added| code_size(&print_stmts(added)));
+            self.pc.inline_sizes.push((def.name.clone(), size));
+        }
         if want {
             Some(ret_var.map(VExpr::Name).unwrap_or_else(|| lit("Empty")))
         } else {
@@ -2656,13 +2681,25 @@ impl<'p> Lowerer<'p> {
                     None => self.len_of(a, &recv_ty),
                 }
             }
-            ArrRows => call("RAS_Len", vec![self.expr(recv?)]),
+            ArrRows => {
+                let a = self.expr(recv?);
+                match self.pc.push_caps.get(&a.print()) {
+                    Some((len, _)) => name(len.clone()),
+                    None => call("RAS_Len", vec![a]),
+                }
+            }
             ArrCols => call("RAS_Len2", vec![self.expr(recv?)]),
             StrLength => call("Len", vec![self.expr(recv?)]),
             MapSize => self.expr(recv?).member("Count"),
             ArrPush => {
                 let r = recv?;
                 let (arr, _) = self.lvalue(r);
+                if recv_ty.dims() == 2 {
+                    let v = self.expr(&args[0]);
+                    let caps = self.pc.push_caps.get(&arr.print()).cloned();
+                    self.push_row(&arr, &recv_ty, v, caps);
+                    return None;
+                }
                 let elem_ty = recv_ty.elem().cloned().unwrap_or(Type::Any);
                 let vt = self.ty(&args[0]);
                 let is_struct_lit = matches!(vt, Type::Struct(_))
@@ -3247,8 +3284,12 @@ impl<'p> Lowerer<'p> {
     }
 }
 
+/// The size (`vba::code_size`) of the inline expansions in one procedure after which no more
+/// are made: below the size from which a procedure is warned of as near VBA's 64KB limit.
+const INLINE_BUDGET: usize = 24_000;
+
 /// `^n` as an index (spec §4.5).
-fn has_from_end(index: &Expr) -> bool {
+pub(crate) fn has_from_end(index: &Expr) -> bool {
     matches!(index.kind, ExprKind::FromEnd(_))
 }
 

@@ -912,7 +912,7 @@ const t = m.transpose();      // a copy of a 2-D array with rows and columns swa
 * **`step(n)`:** a new array that collects every `n`th element from the start (Python's `xs[::n]`). `n` must be 1 or more (a constant of 0 or less is `E0386`; at run time, error 5). Combined with a range it is `xs[1..].step(2)`, and for reverse order `xs.toReversed().step(2)` (Python's `xs[::-2]`).
 * **`toReversed()`:** a new array in reverse order. As in JavaScript, `reverse()` sorts the array itself (the return value is `void`). Ranges, `step`, `slice` and `toReversed` all return a new array and do not change the original.
 * **`transpose()` (2-D arrays):** returns a new 2-D array with rows and columns swapped (if `m` has `r` rows and `c` columns, the result has `c` rows and `r` columns, and `t[j][i]` is `m[i][j]`; the same as Excel's `TRANSPOSE`). The original array is unchanged. The type is the same `T[][]` as the original (`cellValue[][]` from `toArray()` stays `cellValue[][]`). For an empty array (0 columns), the result is an empty array. Unlike `Application.Transpose` (`WorksheetFunction.Transpose`), there is no limit on the number of elements (65,536), no conversion to 1-D, and no conversion to a `Variant` array.
-* **Row-wise methods of 2-D arrays:** `map`, `filter`, `forEach`, `reduce`, `some`, `every`, `find` and `findIndex` of a 2-D array (`T[][]`) pass the callback one row at a time (a copy, `T[]`). `filter` returns a 2-D array of the rows that pass, `find` a row (an empty array when none does). `for...of` and an index of a row alone (`m[i]`) still cannot be used (`E0304`, `E0321`).
+* **Row-wise methods of 2-D arrays:** `map`, `filter`, `forEach`, `reduce`, `some`, `every`, `find` and `findIndex` of a 2-D array (`T[][]`) pass the callback one row at a time (a copy, `T[]`). `filter` returns a 2-D array of the rows that pass, `find` a row (an empty array when none does). Taking out a row, `for...of` and `push` are under "Rows of a 2-D array" below.
   ```typescript
   const rows = lines.map(s => s.split("\t"));       // map that gives arrays: a 2-D array
   const errors = rows.filter(r => r[1] == "Error");  // a row at a time
@@ -920,6 +920,20 @@ const t = m.transpose();      // a copy of a 2-D array with rows and columns swa
   ```
   * **`map` that gives arrays:** a `map` whose callback returns an array a row gives a 2-D array. It has as many columns as the longest row; the rest of the short rows is the type's default value (`""`, `0` and so on). When every row is empty, the result is an empty array. A callback that returns a 2-D array is an error (`E0370`).
   * **Transpilation specification:** in the loop, each row is copied into a 1-D temporary array before the callback gets it. When the result is a 2-D array, the rows are first gathered in a `Variant` array, then copied after `ReDim m(0 To rows - 1, 0 To columns - 1)` with the length of the longest row. A 2-D array literal (`[[1, 2], [3, 4]]`) becomes `ReDim` and an assignment to each cell (when its rows are not literals, the rows are gathered and copied as above).
+* **Rows of a 2-D array:** a 2-D array is a table of a set number of rows and columns (a VBA 2-D array): every row has the same length (the number of columns).
+  ```typescript
+  const rows: string[][] = [];
+  for (const line of lines) {
+      rows.push(line.split("\t"));     // adds a row
+  }
+  const head = rows[0];                // a copy of the row (string[])
+  for (const r of rows) { }            // a copy of each row
+  rows[1][2] = "done";                 // elements can be written
+  ```
+  * **`m[i]` (a row):** returns a copy of row `i` (`T[]`, as long as the number of columns). `m[^1]` is the last row. A row outside the array is run-time error 9. Being a copy, it cannot be assigned to (`m[i] = r`) or be the object of a method that changes it such as `push` (`E0321`). Elements are read and written with `m[i][j]` (no copy is made).
+  * **`for...of`:** puts a copy of each row in the loop variable.
+  * **`m.push(row)`:** adds `row` after the last row. A `row` longer than the number of columns adds columns to the array (the other rows have the type's default value there); a shorter one leaves the rest of its columns at the default value (as a `map` that gives arrays does). When there would still be no column (an empty row added to an empty array), nothing is added.
+  * **Transpilation specification:** taking out a row and `for...of` check that the row is in range (`Err.Raise 9` if not) and copy its elements into a 1-D temporary array (into the loop variable for `for...of`). As VBA's `ReDim Preserve` can only change the last dimension (the columns), `push` copies the array into a new one of one more row and assigns it (`ReDim t(0 To rows, 0 To columns - 1)`, a double `For` copy, `m = t`, then an assignment to each cell of the new row). A local 2-D array that a loop pushes to has its capacity (in rows) doubled, as a 1-D array does, to copy it fewer times, and is cut to its length after the loop (§13.3). An array the loop reads with `m[^k]` gets no extra capacity (its end would be the end of the capacity; the same holds for 1-D arrays).
 * **Transpilation specification:** ranges, `step` and `toReversed` are expanded, like `slice`, into a copy using `ReDim` and `For` (not into a function call; they can also be used on arrays of structs). `transpose()` is expanded into `ReDim t(0 To columns - 1, 0 To rows - 1)` and a double `For` copy (`t(j, i) = m(i, j)`) (rows is `RAS_Len`, columns is `RAS_Len2`; if columns is 0, `Erase`). In variable initialization and assignment, it is created directly in the variable. The ends are computed with `RAS_ClampRange` (clamped to 0 through the length). A string range uses the runtime's `RAS_StrRange`, `xs[^n]` becomes `xs(RAS_Len(xs) - n)`, and `s[^n]` becomes `Mid$(s, Len(s) - n + 1, 1)`.
 
 **RAS code:**
@@ -1192,7 +1206,7 @@ inline function clamp(v: double, lo: double, hi: double): double {
 }
 ```
 
-* Every call to an `inline` function is expanded into the caller. It is always expanded regardless of the optimization level (except at `-O0`, where debuggability takes priority and a normal call is made).
+* Every call to an `inline` function is expanded into the caller. It is always expanded regardless of the optimization level (except at `-O0`, where debuggability takes priority and a normal call is made). Once the calling procedure nears VBA's 64KB limit, though, the calls after that are not expanded (§8.2).
 * For `export inline function`, a normal function definition is also emitted so that it can be called from other modules and from the macro list. A non-exported inline function does not have its definition emitted at all (all calls are already expanded).
 * Direct or indirect recursion is a compile error.
 * `noinline function` suppresses automatic expansion (§8.2).
@@ -1206,7 +1220,7 @@ At `-O1` and above, calls inside a loop body (including nested loops) that satis
 * The cost of its body (number of HIR nodes) is at or below the threshold (`-O1`: 40, `-O2`: 120; configurable in `ras.toml`)
 * The callee contains no `On Error Resume Next`-style try, no `Static`-equivalent state, and no `using` (if it did, the error state of the expanded code would leak into the caller)
 * The callee does not reference a `Private` module variable or function of another module (it would not be visible from the expansion site)
-* The expansion does not bring the calling procedure close to VBA's 64KB limit (§13.8; if it would, expansion is stopped and a Hint is shown)
+* The expansion does not bring the calling procedure close to VBA's 64KB limit (§13.8: once the expansions in one procedure are over 24,000 bytes or 3,000 statements, the calls after that are not expanded, and a Hint is shown. The same holds for `inline` functions; a non-exported `inline` function has its definition emitted when a call to it was not expanded)
 
 Calls outside loops are expanded only at `-O2` and only when the body is very small (cost 10 or less).
 
@@ -2177,7 +2191,9 @@ The compiler and runtime avoid the following automatically, without the user hav
 
 ### 13.8 Structural limits of VBA
 
-* **64 KB limit per procedure:** The output size is estimated, and inline expansion is cut off if it would exceed the limit. If it still exceeds, it is an error.
+* **64 KB limit per procedure:** VBA keeps the compiled code of each procedure within 64KB (beyond that, compiling in Excel stops with "Procedure too large"). The compiled size is not known until Excel compiles it, and 64-bit Office makes it larger than 32-bit, so it is estimated from the generated VBA: the sum of the bytes of the procedure's lines (their size in the code page; a character outside ASCII counts as 2), not counting indentation and lines that are only comments.
+  * Inline expansion stops once the expansions in one procedure are over 24,000 bytes (§8.2).
+  * Over 30,000 bytes is warning `W0903`, over 60,000 bytes error `E0903`, from every command that generates VBA (`ras build`, `ras check` and so on). The diagnostic points to the RAS function the procedure comes from and, when inline expansions take a quarter of the size or more, names the functions expanded with how many times and how large (the 3 largest) and suggests `noinline`.
 * **Limit of 24 `_` line continuations:** Long expressions are split into temporary variables.
 * **1023-character limit per line:** Long string literals are split into concatenations.
 * **Check of the generated VBA:** `ras build` (and every command that generates VBA: `check`, `pack`…) checks the generated modules under the conditions of 32-bit and 64-bit Office (`VBA7` true, `Win64` false and true; `#If` / `#ElseIf` / `#Else` are resolved). It checks that the blocks (`Sub` / `Function` / `Property`, `If`, `For`, `Do`, `While`, `Select Case`, `With`, `Type`, `Enum`) match, that no name is declared twice in a module or a procedure (a `Property Get` and its `Let` / `Set` share a name), that string literals and parentheses match on each line, that every `Declare` is `PtrSafe` on 64-bit, and the 1023 characters per line and 24 line continuations; a problem is a defect of the compiler and is reported as the error `E0904` (at most 5 per module). The grammar of expressions itself is not checked.

@@ -767,6 +767,45 @@ pub fn file_header(m: &VModule) -> String {
 }
 
 /// Prints the code-pane part of a module (everything after the `Attribute` header).
+/// Statements printed as VBA (no line numbers): what an inline expansion adds to a procedure.
+pub fn print_stmts(stmts: &[VStmt]) -> String {
+    let opts = PrintOptions {
+        erl: false,
+        attributes: false,
+        vba6: false,
+    };
+    let mut p = Printer {
+        out: String::new(),
+        line: 0,
+        opts: &opts,
+        mappings: Vec::new(),
+        cur_pos: None,
+        cur_source: 0,
+        used_numbers: Default::default(),
+    };
+    p.block(0, stmts);
+    p.out
+}
+
+/// The size of a VBA line toward the 64KB limit of a procedure (spec §13.8): its bytes in the
+/// code page (a character outside ASCII counted as 2), without the indentation; a line that is
+/// only a comment is not compiled and counts nothing.
+pub fn code_line_size(line: &str) -> usize {
+    let t = line.trim();
+    if t.is_empty() || t.starts_with('\'') || t.starts_with("Rem ") {
+        return 0;
+    }
+    t.chars()
+        .map(|c| if c.is_ascii() { 1 } else { 2 })
+        .sum::<usize>()
+        + 2
+}
+
+/// `code_line_size` of every line of `text`.
+pub fn code_size(text: &str) -> usize {
+    text.lines().map(code_line_size).sum()
+}
+
 pub fn print_module(m: &VModule, opts: &PrintOptions) -> Printed {
     let mut p = Printer {
         out: String::new(),
