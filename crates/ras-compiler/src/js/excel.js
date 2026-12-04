@@ -2323,7 +2323,7 @@ module.exports = function createExcel(rt, addon, options) {
             this.$dirty = !rt.cbool(v);
         }
         get ReadOnly() {
-            return false;
+            return this.$readOnly === true;
         }
         get FileFormat() {
             return /\.xlsm$/i.test(this.$name) ? 52 : 51;
@@ -2713,7 +2713,7 @@ module.exports = function createExcel(rt, addon, options) {
             wb.Activate();
             return wb;
         }
-        Open(fileName) {
+        Open(fileName, updateLinks, readOnly) {
             const file = path.resolve(root, rt.cstr(fileName));
             const open = app.$books.find((b) => b.$file && path.resolve(b.$file).toLowerCase() === file.toLowerCase());
             if (open) {
@@ -2721,10 +2721,19 @@ module.exports = function createExcel(rt, addon, options) {
                 return open;
             }
             if (!fs.existsSync(file)) throw new RasError(L(`'${file}' が見つかりません。`, `'${file}' could not be found.`), 1004, "Microsoft Excel");
-            const wb = new Workbook(book(() => Book.open(file)), file, false);
+            // The other Excel the program started, opening the project's workbook: the program runs in it.
+            const own = projectFile();
+            const isProject = Boolean(options.instance) && project === null && own !== null && file.toLowerCase() === own.toLowerCase();
+            const wb = new Workbook(book(() => Book.open(file)), file, isProject);
+            wb.$readOnly = opt(readOnly) !== undefined && rt.cbool(readOnly);
             app.$sources.push(file);
             app.$books.push(wb);
+            if (isProject) project = wb;
             wb.Activate();
+            if (isProject) {
+                rt.ensureInit();
+                bookEvent(wb, "Open", []);
+            }
             return wb;
         }
         Close() {
@@ -2815,11 +2824,53 @@ module.exports = function createExcel(rt, addon, options) {
         return s;
     }
 
+    /** A time as a number of days (`Date`'s serial number). */
+    function oaOf(time) {
+        return time instanceof RDate ? time.oa : rt.cnum(time);
+    }
+    /** Now as a number of days, to the millisecond (`Now()` is to the second). */
+    function nowOa() {
+        const d = new Date();
+        return (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds()) - Date.UTC(1899, 11, 30)) / 86400000;
+    }
+    /** The next call `OnTime` was asked for whose time has come, taken from the list; null when none. */
+    function dueOnTime() {
+        const t = nowOa();
+        let due = null;
+        for (const x of app.$onTime) if (x.at <= t && (due === null || x.at < due.at || (x.at === due.at && x.seq > due.seq))) due = x;
+        if (due !== null) app.$onTime.splice(app.$onTime.indexOf(due), 1);
+        return due;
+    }
+    /**
+     * Calls the macros `OnTime` asked for whose time has come (spec §14.10.8): at `DoEvents` and
+     * when the program is idle. An error of one is reported as one of an event handler's.
+     */
+    function runOnTime() {
+        for (let due = dueOnTime(); due !== null; due = dueOnTime()) {
+            if (due.latest !== null && nowOa() > due.latest) continue;
+            try {
+                appProxy.Run(due.name);
+            } catch (err) {
+                failed(err, { target: "Application", event: `OnTime(${due.name})` });
+            }
+        }
+    }
+    /** Milliseconds until the time of the next call `OnTime` was asked for (0 when it has come); null when none. */
+    function nextOnTime() {
+        if (app.$onTime.length === 0) return null;
+        return Math.max(0, (Math.min(...app.$onTime.map((x) => x.at)) - nowOa()) * 86400000);
+    }
+    /** Whether `name` (`Book.xlsm` of `'Book.xlsm'!Module.proc`, or its full path) is the project's workbook. */
+    function isProjectBook(name) {
+        if (project === null) return false;
+        return sameName(project.$name, name) || (project.$file !== null && path.resolve(project.$file).toLowerCase() === path.resolve(root, name).toLowerCase());
+    }
+
     const APP_STATE = {
         ScreenUpdating: true, EnableEvents: true, Calculation: XL.automatic, DisplayAlerts: true, StatusBar: false, Cursor: -4143, Interactive: true,
         DisplayStatusBar: true, EnableCancelKey: 1, Caption: "Microsoft Excel", Visible: true, WindowState: -4137, AskToUpdateLinks: true,
         AutomationSecurity: 1, DisplayFormulaBar: true, Iteration: false, MaxIterations: 100, MaxChange: 0.001, EnableAnimations: true, CalculateBeforeSave: true,
-        DisplayFullScreen: false, PrintCommunication: true, UserName: (() => { try { return require("os").userInfo().username; } catch { return ""; } })(),
+        DisplayFullScreen: false, PrintCommunication: true, UserControl: true, UserName: (() => { try { return require("os").userInfo().username; } catch { return ""; } })(),
     };
     class Application {
         constructor() {
@@ -2830,6 +2881,9 @@ module.exports = function createExcel(rt, addon, options) {
             this.$selection = null;
             this.$activeCell = null;
             this.$lastFind = null;
+            // What `OnTime` was asked to call: `{ at, latest, name, seq }`.
+            this.$onTime = [];
+            this.$onTimeSeq = 0;
         }
         get $typeName() {
             return "Application";
@@ -2863,6 +2917,10 @@ module.exports = function createExcel(rt, addon, options) {
         }
         get Hwnd() {
             return 0;
+        }
+        /** `Ready`: a call that comes from another program waits until Excel is not busy, so it is ready then. */
+        get Ready() {
+            return true;
         }
         get HinstancePtr() {
             return 0;
@@ -3035,12 +3093,19 @@ module.exports = function createExcel(rt, addon, options) {
         Evaluate(text) {
             return evaluate(activeSheet(), text);
         }
+        /**
+         * `Run`: a macro of the project (`Module.proc`, `proc`, `'Book.xlsm'!Module.proc` of the
+         * project's workbook) is called with the arguments; another one is hand-written VBA.
+         */
         Run(macro, ...args) {
+            const name = rt.cstr(macro);
             if (hooks.run) {
-                const r = hooks.run(rt.cstr(macro), args);
+                const r = hooks.run(name, args);
                 if (r !== undefined) return r.value;
             }
-            return runMacro(rt.cstr(macro));
+            const f = rt.projectMacro(name, isProjectBook);
+            if (f !== null) return f(args);
+            return runMacro(name);
         }
         InputBox(prompt, title, defaultValue) {
             const d = opt(defaultValue);
@@ -3068,20 +3133,38 @@ module.exports = function createExcel(rt, addon, options) {
         FileDialog(type) {
             return new FileDialog(rt.toInt(type));
         }
-        OnTime() {
-            return needsExcel("Application.OnTime");
+        /**
+         * `OnTime`: the macro `procedure` (as `Run` takes it) is called once the time `earliest`
+         * has come, when the program is idle: at `DoEvents`, and once what runs has ended (not
+         * during `Wait`). Those whose time has come are called in the order of their times, the
+         * last one asked for first among those of the same time; one whose `latest` has passed
+         * by then is not called. `schedule` False takes back the calls asked for with that time
+         * and macro (error 1004 when there is none). As Excel 2021 does.
+         */
+        OnTime(earliest, procedure, latest, schedule) {
+            const at = oaOf(earliest);
+            const name = rt.cstr(procedure);
+            if (opt(schedule) !== undefined && !rt.cbool(schedule)) {
+                const kept = this.$onTime.filter((t) => !(t.at === at && t.name.toLowerCase() === name.toLowerCase()));
+                if (kept.length === this.$onTime.length) throw new RasError(L("'OnTime' メソッドは失敗しました: '_Application' オブジェクト", "Method 'OnTime' of object '_Application' failed"), 1004, "Microsoft Excel");
+                this.$onTime = kept;
+                return;
+            }
+            const late = opt(latest);
+            this.$onTime.push({ at, latest: late === undefined ? null : oaOf(late), name, seq: ++this.$onTimeSeq });
         }
         OnKey() {}
         Volatile() {}
-        Quit() {}
+        /** `Quit`: the other Excel the program started ends once it has answered (`options.instance`); this one goes on. */
+        Quit() {
+            if (options.instance) options.instance.quit = true;
+        }
         Goto(reference) {
             const r = reference instanceof Range ? reference : this.Range(reference);
             r.Select();
         }
         Wait(time) {
-            const target = time instanceof RDate ? time.oa : rt.cnum(time);
-            const nowOa = rt.cnum(rt.vba.Now());
-            rt.pause(Math.max(0, (target - nowOa) * 86400000));
+            rt.pause(Math.max(0, (oaOf(time) - nowOa()) * 86400000));
             return true;
         }
         $debugProperties() {
@@ -3102,15 +3185,23 @@ module.exports = function createExcel(rt, addon, options) {
     }
 
     const app = new Application();
+    // The other Excel the program started is not shown, and not the user's (as `CreateObject` starts one).
+    if (options.instance) Object.assign(app.$state, { Visible: false, UserControl: false });
     /** `Application` with the worksheet functions as members (`Application.Match` returns an error value). */
     const appProxy = functionMembers(app, false);
 
     // ------------------------------------------------------------------------ the project's workbook
 
     let project = null;
+    /** The file of the project's workbook (null when the project has none). */
+    function projectFile() {
+        return options.workbook ? path.resolve(root, options.workbook) : null;
+    }
     function projectBook() {
         if (project !== null) return project;
-        const file = options.workbook ? path.resolve(root, options.workbook) : null;
+        // The other Excel the program started: no workbook until it opens one (`Workbooks.Open`).
+        if (options.instance) return null;
+        const file = projectFile();
         if (file !== null) {
             if (!fs.existsSync(file)) throw new RasError(L(`ras.toml の project.workbook のブック ${file} が見つかりません`, `The workbook ${file} of project.workbook in ras.toml was not found`), 1004, "RAS");
             const handle = book(() => Book.open(file));
@@ -3134,6 +3225,7 @@ module.exports = function createExcel(rt, addon, options) {
     function global(name) {
         const wb = projectBook();
         if (name === "Application") return appProxy;
+        if (wb === null) return name === "ThisWorkbook" ? null : rt.get(appProxy, name);
         if (name === "ThisWorkbook") return wb;
         const i = wb.$sheets.findIndex((_, k) => sameName(wb.$codeName(k), name));
         if (i >= 0) return wb.$sheets[i];
@@ -3196,6 +3288,7 @@ module.exports = function createExcel(rt, addon, options) {
             clip,
             untitled,
             controlsRev,
+            onTime: app.$onTime.slice(),
         };
     }
     /** Puts back what `snapshot` took. The workbook and sheet objects the program holds stay valid. */
@@ -3232,6 +3325,7 @@ module.exports = function createExcel(rt, addon, options) {
         app.$lastFind = snap.lastFind;
         clip = snap.clip;
         untitled = snap.untitled;
+        app.$onTime = snap.onTime.slice();
         // The controls changed since: as the file has them again.
         if (snap.controlsRev !== controlsRev) {
             for (const wb of app.$books) for (const sheet of wb.$sheets) sheet.$ctls = undefined;
@@ -4410,5 +4504,5 @@ module.exports = function createExcel(rt, addon, options) {
         fileDialog: () => new FileDialog(3),
         saved: { Font: [...FONT], Interior: [...INTERIOR], Border: [...BORDER], Borders: [...BORDER], PageSetup: ["printarea"] },
     };
-    return { application, global, runMacro, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshotBooks, saveSnapshot, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };
+    return { application, global, runMacro, runOnTime, nextOnTime, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshotBooks, saveSnapshot, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };
 };

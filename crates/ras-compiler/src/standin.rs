@@ -377,6 +377,22 @@ impl Walker<'_> {
         }
     }
 
+    /// Whether `name` (as `Application.Run` takes it: `Module.proc`, `proc`, `'Book.xlsm'!Module.proc`)
+    /// is a function of the project's own modules.
+    fn is_project_macro(&self, name: &str) -> bool {
+        let name = name.rsplit('!').next().unwrap_or(name).trim();
+        let (module, proc) = match name.rsplit_once('.') {
+            Some((m, p)) => (Some(m), p),
+            None => (None, name),
+        };
+        self.prog.fns.iter().any(|d| {
+            let md = &self.prog.modules[d.module];
+            md.kind == ModuleKind::User
+                && d.name.eq_ignore_ascii_case(proc)
+                && module.is_none_or(|m| md.vba_name.eq_ignore_ascii_case(m))
+        })
+    }
+
     fn host_fn(&mut self, span: Span, f: FnId) {
         let prog = self.prog;
         let d = &prog.fns[f];
@@ -451,6 +467,15 @@ impl<'a> Visit<'a> for Walker<'_> {
                         _ => callee.span,
                     };
                     self.arguments(at, *f, args);
+                    // `application.run("Module.proc")` of a macro of the project runs on RAS too:
+                    // not the warning of hand-written VBA (its member is visited after this).
+                    let run = &prog.fns[*f];
+                    if run.vba_name() == "Run"
+                        && prog.modules[run.module].key == "excel.d"
+                        && matches!(args.first().map(|a| &a.peel().kind), Some(ExprKind::Str(s)) if self.is_project_macro(s))
+                    {
+                        self.seen.insert((u32::from(at.start()), "W0511"));
+                    }
                 }
                 // createObject("ADODB.Connection")
                 let is_create = matches!(info.calls.get(&e.id).map(|c| &c.target), Some(CallTarget::Host(f)) if prog.fns[*f].vba_name() == "CreateObject" && prog.modules[prog.fns[*f].module].key == "vba.d");

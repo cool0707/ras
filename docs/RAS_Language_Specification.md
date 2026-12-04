@@ -2703,7 +2703,19 @@ Excel を COM で操作できない環境でも、Excel を操作するプログ
   * `StrConv`: 変換（0 以外の変換の指定）では、Excel と同じくシステムのコード ページ（932、Shift_JIS）を通す。932 に無い文字（波ダッシュ「〜」U+301C、`€`、U+2212 など）は「?」（`vbWide` では「？」）、記号の付いたラテン文字は記号を除いた文字（`é` → `e`）になる。`vbProperCase` は、ほかの変換の後に単語の頭を大文字にする。
   * `Format` の日付の書式（`yyyy`・`yy`・`m`・`mm`・`d`・`dd`・`h`・`hh`・`n`・`nn`・`s`・`ss` と、`/`・`:`・`_`・空白・`年` などの文字、`"…"`・`\` の文字）は RAS が書式にする。VBA と同じく、時（`h`・`hh`）の直後の `m`・`mm` は分（`hh:mm`）、ほかは月（`mm:ss` は月）。それ以外の書式（`ddd`・`AM/PM` など）は `WorksheetFunction.Text` で書式にする（`TEXT` は `n` を分として読まない）。
 * **ファイルと正規表現:** `Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp`・`ADODB.Stream` は、ランタイムの JavaScript 実装を使う（§14.10.5）。ほかの COM オブジェクトは作れない（エラー 429）。
-* **Excel が必要なもの:** 手書き VBA（`Application.Run`）、ほかのアプリケーションとのクリップボードの受け渡し、別のブック・新しいブックへのシートのコピーと移動、ダイアログ（`GetOpenFilename` など）、`Application.OnTime` は、Excel が必要である旨のエラー 445 になる。未実装のメンバーはエラー 438。
+* **マクロの呼び出し（`Application.Run`）:** プロジェクトの関数（`Module.proc`、1 つに決まれば `proc`、前にプロジェクトのブックの `'Book.xlsm'!`）は、引数を値で渡して呼ぶ。プロジェクトのモジュールにその名前の関数が無ければ、Excel と同じエラー 1004（「マクロ '…' を実行できません。…」）。ほかの名前は手書き VBA とみなす（下の「Excel が必要なもの」）。
+* **`Application.OnTime`:** 予約したマクロ（`Run` と同じ名前の書き方）を、その時刻が来た後、プログラムが手の空いたときに呼ぶ。Excel 2021 で測ったとおりにする。
+  * 呼ぶのは `DoEvents`（`sleep` / `waitUntil` / `yieldNow` を含む）の中と、実行した関数が終わった後（`ras run` とデバッグ実行は、予約が無くなるまでその時刻を待って呼んでから終わる）。`Application.Wait` の間は呼ばない。テストでは、テストの終わりに残っている予約は捨てる。
+  * 時刻の来たものは時刻の順に呼び、同じ時刻のものは後に予約したものから呼ぶ。`LatestTime` を過ぎていたものは呼ばない。
+  * `Schedule:=False` は、同じ時刻・同じ名前の予約をすべて取り消す。無ければエラー 1004。
+  * 呼んだマクロのエラーは、イベント ハンドラーのエラーと同じに扱う（`ras run` の報告、テストの `[test] event-errors`）。
+* **別の Excel（`CreateObject("Excel.Application")`）:** 別の Node のプロセスで同じプログラムを動かし、その Excel にする。COM の別の Excel と同じく、ブック・モジュールの変数・`OnTime` の予約は別々で、呼び出しはその Excel が手の空くまで（実行中のマクロが終わるまで）待つ。
+  * 起動したときは Excel と同じく、表示しない（`Visible` が `False`、`UserControl` が `False`）・ブックが無い（`Workbooks.Count` が 0）。
+  * `Workbooks.Open` でプロジェクトのブックを開くと、そのブックでプログラムが動く（読み取り専用で開けば `ReadOnly` が `True`。`@on("Workbook.Open")` のハンドラを呼ぶ）。`Run` でプロジェクトの関数を呼べ、`OnTime` の予約は、手の空いたときに呼ぶ。
+  * `Quit` すると、その Excel のプロセスは終わり、その後の呼び出しは Excel と同じエラー -2147417848（「起動されたオブジェクトはクライアントから切断されました」）。プロセスが落ちたときは -2147023174（「RPC サーバーを利用できません」）。`Quit` しなかった Excel は、起動したプログラムが終わるときに終わらせ、その旨を表示する。
+  * その Excel のユーザーフォームは表示しない。モードレスで表示したもの（進み具合のダイアログなど）はそのまま動き、モーダルで表示したものには応答できない（エラー 429）。`debug.print` の出力は表示しない（Excel でもその Excel のイミディエイト ウィンドウに出る）。エラーの表示は標準エラー出力に出る。
+  * やり取りは一時フォルダーのファイルで行う（1 回の呼び出しに数ミリ秒かかる）。この Excel のオブジェクト（`Range` など）は、別の Excel には渡せない（エラー 13）。
+* **Excel が必要なもの:** 手書き VBA（`Application.Run`）、ほかのアプリケーションとのクリップボードの受け渡し、別のブック・新しいブックへのシートのコピーと移動、ダイアログ（`GetOpenFilename` など）は、Excel が必要である旨のエラー 445 になる。未実装のメンバーはエラー 438。
 * **保存:** プロジェクトのブックと `Workbooks.Open` で開いたファイルは上書きしない。プログラムが変更したブックは、終了時（および `Save` / 開いたファイルへの `SaveAs` のとき）に `build/debug/workbooks/<ブック名>` に保存し、デバッグ コンソールに表示する。保存は umya-spreadsheet で行う。VBA プロジェクト（その署名も）・ActiveX コントロール・フォームコントロール・グラフ・SmartArt・ピボットテーブル・スライサーなどは残るが、umya-spreadsheet が持たないもの（フォームコントロールの VML。フォークの `FORK.md` の「足りないもの」）は落ちる。マクロの無いブックは `.xlsx` で保存する。
 * **入力:** `InputBox` は既定値を返し（既定値が無ければキャンセル）、その旨をデバッグ コンソールに表示する。`MsgBox` は COM の無いときと同じく、デバッグ コンソールに表示して `vbOK` を返す。
 
@@ -4030,7 +4042,7 @@ ras book samples test/fixtures/samples.json --check    # ファイルがレシ�
   | コード | 内容 | 実行時のエラー |
   |---|---|---|
   | `W0510` | Excel 互換レイヤーの `Application` / `Workbooks` / `Workbook` / `Sheets` / `Worksheet` / `Range` / `Names` / `Name` / `Sort` / `Hyperlinks` / `Hyperlink` / `OLEObjects` / `OLEObject` / `Shapes` / `Shape` / `ControlFormat` / `FileDialog` にないメンバー、互換レイヤーが計算できないワークシート関数（`WorksheetFunction`）、ランタイムにない VBA の標準関数 | 438（VBA の標準関数は 445） |
-  | `W0511` | Excel そのものが必要な操作（`application.run` と `types/*.d.ras` の手書き VBA、`getOpenFilename` / `getSaveAsFilename` / `fileDialog`、`onTime`、移動先・コピー先のない `Worksheet.copy()` / `move()`） | 445 |
+  | `W0511` | Excel そのものが必要な操作（`application.run`（文字列でプロジェクトの関数を指定したものを除く）と `types/*.d.ras` の手書き VBA、`getOpenFilename` / `getSaveAsFilename` / `fileDialog`、移動先・コピー先のない `Worksheet.copy()` / `move()`） | 445 |
   | `W0512` | 作れない COM オブジェクト（`createObject("...")` に文字列リテラルで書いた ProgID、`new` するホストのクラス。`Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp`・`ADODB.Stream` 以外） | 429 |
   | `W0513` | 互換レイヤーがブックに保存しない書式の設定（`Font` / `Interior` / `Borders` / `Border` / `PageSetup` のうち、保存するもの以外。設定はできるが、実行中に設定した値を返すだけで、ブックの元の値は読めない） | なし |
   | `W0514` | 互換レイヤーで使えない引数の値（`autoFilter` の `operator` の色・アイコン（`xlFilterCellColor` / `xlFilterFontColor` / `xlFilterIcon`）、`sortFields.add` / `add2` の `sortOn` の値以外）。数値・列挙型のメンバーで書いた引数だけを検査する | 1004 |

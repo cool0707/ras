@@ -2,7 +2,7 @@
 
 RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。ここに無いオブジェクト（`Chart`・`Characters`・`Validation` など）のメンバーは検査しません。
 
-563 / 874 個のメンバーを互換レイヤーで使えます。
+566 / 874 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -13,7 +13,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Application
 
-66 / 128 個
+69 / 128 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -93,7 +93,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `names` | `Application.Names` | ✓ |
 | `onKey` | `Application.OnKey` | ✓ |
 | `onRepeat` | `Application.OnRepeat` | ✗ |
-| `onTime` | `Application.OnTime` | Excel |
+| `onTime` | `Application.OnTime` | ✓ |
 | `onUndo` | `Application.OnUndo` | ✗ |
 | `operatingSystem` | `Application.OperatingSystem` | ✓ |
 | `organizationName` | `Application.OrganizationName` | ✗ |
@@ -104,7 +104,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `productCode` | `Application.ProductCode` | ✗ |
 | `quit` | `Application.Quit` | ✓ |
 | `range` | `Application.Range` | ✓ |
-| `ready` | `Application.Ready` | ✗ |
+| `ready` | `Application.Ready` | ✓ |
 | `recentFiles` | `Application.RecentFiles` | ✗ |
 | `referenceStyle` | `Application.ReferenceStyle` | ✗ |
 | `repeat` | `Application.Repeat` | ✗ |
@@ -129,7 +129,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `union` | `Application.Union` | ✓ |
 | `usableHeight` | `Application.UsableHeight` | ✗ |
 | `usableWidth` | `Application.UsableWidth` | ✗ |
-| `userControl` | `Application.UserControl` | ✗ |
+| `userControl` | `Application.UserControl` | ✓ |
 | `userLibraryPath` | `Application.UserLibraryPath` | ✗ |
 | `userName` | `Application.UserName` | ✓ |
 | `useSystemSeparators` | `Application.UseSystemSeparators` | ✗ |

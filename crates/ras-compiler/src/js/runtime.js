@@ -1004,7 +1004,259 @@ function configure(options) {
 const DIALOG_MODES = ["notify", "dismiss", "off"];
 
 function isCom(v) {
-    return com !== null && v instanceof com.ComObject;
+    return (com !== null && v instanceof com.ComObject) || v instanceof RemoteObject;
+}
+
+// ---------------------------------------------------------------------------- another Excel (spec §14.10.8)
+
+/**
+ * The other Excel a program started on the stand-in (`CreateObject("Excel.Application")`): another
+ * Node process that runs the same program, `ras-main.js --excel-instance <dir>`, with its own
+ * workbooks, module variables and `OnTime`. Its objects are called as COM objects are, through
+ * files in `dir` (`q<n>.json` asks, `a<n>.json` answers): a call waits while it is busy (running
+ * a macro), as a call of another Excel does. It ends with `Quit`, or with this process.
+ */
+class RemoteExcel {
+    constructor() {
+        const fs = require("fs");
+        const path = require("path");
+        this.dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "ras-excel-"));
+        this.seq = 0;
+        this.objects = new Map();
+        this.ended = null;
+        const env = Object.assign({}, process.env);
+        // Not the run's own: what it reports, its arguments, its answers, Excel through COM.
+        for (const k of ["RAS_RUN_REPORT", "RAS_ARGS", "RAS_EVENTS", "RAS_ENTRY", "RAS_ANSWERS", "RAS_BREAK_ON_ENTRY", "RAS_MOCK_HOST", "RAS_COM_ADDON", "RAS_FORM_HOST", "NODE_OPTIONS"]) delete env[k];
+        if (typeof config.book === "string") env.RAS_BOOK_ADDON = config.book;
+        if (config.workbooksDir) env.RAS_WORKBOOKS = String(config.workbooksDir);
+        this.child = require("child_process").spawn(process.execPath, ["--enable-source-maps", path.join(__dirname, "ras-main.js"), "--excel-instance", this.dir], {
+            env,
+            // Its `debug.print` goes nowhere (to its own Immediate window, in Excel); its errors are told.
+            stdio: ["ignore", "ignore", "inherit"],
+            windowsHide: true,
+        });
+        // This process does not wait for it: it ends it when it ends itself (`exit`).
+        this.child.unref();
+        remoteExcels.add(this);
+        this.root = this.object(0, "Application");
+        // Answers once it has loaded the program.
+        this.request({ op: "hello" });
+    }
+    object(id, type) {
+        let o = this.objects.get(id);
+        if (o === undefined) this.objects.set(id, (o = new RemoteObject(this, id, type)));
+        return o;
+    }
+    alive() {
+        try {
+            process.kill(this.child.pid, 0);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+    /** Asks the other Excel; waits for its answer. */
+    request(q) {
+        const fs = require("fs");
+        const path = require("path");
+        if (this.ended !== null) throw this.ended();
+        const n = ++this.seq;
+        const tmp = path.join(this.dir, `q${n}.tmp`);
+        fs.writeFileSync(tmp, JSON.stringify(q, (_, v) => (typeof v === "bigint" ? Number(v) : v)));
+        fs.renameSync(tmp, path.join(this.dir, `q${n}.json`));
+        const answer = path.join(this.dir, `a${n}.json`);
+        for (let wait = 1; ; wait = Math.min(wait * 2, 20)) {
+            if (fs.existsSync(answer)) break;
+            if (!this.alive()) {
+                // Gone without being asked to quit (an error that ended its process).
+                if (fs.existsSync(answer)) break;
+                this.end(false);
+                throw this.ended();
+            }
+            pause(wait);
+        }
+        const a = JSON.parse(fs.readFileSync(answer, "utf8"));
+        fs.unlinkSync(answer);
+        if (q.op === "call" && q.id === 0 && String(q.name).toLowerCase() === "quit" && !a.error) this.end(true);
+        if (a.error) throw new RasError(a.error.description, a.error.number, a.error.source);
+        return this.in(a.value);
+    }
+    /** Ended: by `Quit` (its objects are then disconnected), or by its process ending. */
+    end(quit) {
+        remoteExcels.delete(this);
+        this.ended = quit
+            ? () => new RasError(L("オートメーション エラーです。\n起動されたオブジェクトはクライアントから切断されました。", "Automation error\nThe object invoked has disconnected from its clients."), -2147417848, "RAS")
+            : () => new RasError(L("オートメーション エラーです。\nRPC サーバーを利用できません。", "Automation error\nThe RPC server is unavailable."), -2147023174, "RAS");
+        // Its process ends by itself once it has answered `Quit`.
+        if (!quit && this.alive()) this.child.kill();
+        try {
+            require("fs").rmSync(this.dir, { recursive: true, force: true });
+        } catch {
+            // left in the temporary folder
+        }
+    }
+    /** A value to send: an object of this Excel by its number. */
+    out(v) {
+        if (v instanceof RemoteObject) {
+            if (v.$excel !== this) raise(13);
+            return { $t: "obj", id: v.$id };
+        }
+        if (v instanceof VbArray) return this.out(v.toNested());
+        if (Array.isArray(v)) return v.map((x) => this.out(x));
+        if (v === undefined) return { $t: "empty" };
+        if (v !== null && typeof v === "object" && !(v instanceof RDate) && !(v instanceof CVErr)) raise(13);
+        return toCom(v);
+    }
+    /** A value received: its objects as `RemoteObject`s (dates and error values as COM gives them). */
+    in(v) {
+        if (Array.isArray(v)) return v.map((x) => this.in(x));
+        if (v !== null && typeof v === "object" && v.$t === "obj") return this.object(v.id, v.type);
+        if (v !== null && typeof v === "object" && v.$t === "empty") return undefined;
+        return v;
+    }
+}
+/** The other Excels started and not quit: they end with this process. */
+const remoteExcels = new Set();
+/** An object of another Excel (`RemoteExcel`): called as a COM object is. */
+class RemoteObject {
+    constructor(excel, id, type) {
+        this.$excel = excel;
+        this.$id = id;
+        this.$type = type;
+    }
+    get(name, args) {
+        return this.$excel.request({ op: "get", id: this.$id, name, args: args.map((a) => this.$excel.out(a)) });
+    }
+    put(name, args, v) {
+        this.$excel.request({ op: "put", id: this.$id, name, args: args.map((a) => this.$excel.out(a)), value: this.$excel.out(v) });
+    }
+    call(name, args) {
+        return this.$excel.request({ op: "call", id: this.$id, name, args: args.map((a) => this.$excel.out(a)) });
+    }
+    enumerate() {
+        return this.$excel.request({ op: "enum", id: this.$id });
+    }
+    typeName() {
+        return this.$type;
+    }
+    isSame(o) {
+        return o === this;
+    }
+    isRemote() {
+        return false;
+    }
+}
+/** `CreateObject("Excel.Application")` on the stand-in: another Excel, when this process can start one. */
+function anotherExcel() {
+    if (typeof process === "undefined" || typeof process.execPath !== "string" || !process.versions || !process.versions.node) return null;
+    try {
+        if (typeof require("child_process").spawn !== "function") return null;
+    } catch {
+        // The playground: no processes (this Excel itself, as before).
+        return null;
+    }
+    return new RemoteExcel().root;
+}
+/**
+ * The other Excel a program started (`ras-main.js --excel-instance <dir>`): answers what is asked
+ * in `dir` while it is idle, and calls the macros `OnTime` asked for when their time has come.
+ * Ends once it has answered `Quit`, or when the process that started it has ended.
+ */
+function serveInstance(dir) {
+    const fs = require("fs");
+    const path = require("path");
+    const host = stand();
+    const objects = new Map();
+    const ids = new Map();
+    const parent = process.ppid;
+    // Its forms are not drawn (nobody sees that Excel): one shown modeless goes on (a progress
+    // bar), one shown modal cannot be answered.
+    hooks.formHost = {
+        closed: false,
+        send() {},
+        poll: () => null,
+        receive() {
+            throw new RasError(L("CreateObject(\"Excel.Application\") で起動した Excel では、モーダルのユーザーフォームに応答できません", "A modal user form cannot be answered in an Excel started by CreateObject(\"Excel.Application\")"), 429, "RAS");
+        },
+    };
+    let next = 1;
+    let ticks = 0;
+    const appObject = () => host.application();
+    const target = (id) => (id === 0 ? appObject() : objects.get(id));
+    const out = (v) => {
+        if (v === undefined) return { $t: "empty" };
+        if (v === null || typeof v !== "object" || v instanceof RDate || v instanceof CVErr) return toCom(typeof v === "bigint" ? Number(v) : v);
+        if (v instanceof VbArray) return out(v.toNested());
+        if (Array.isArray(v)) return v.map(out);
+        if (v === appObject()) return { $t: "obj", id: 0, type: "Application" };
+        let id = ids.get(v);
+        if (id === undefined) {
+            id = ids.size + 1;
+            ids.set(v, id);
+            objects.set(id, v);
+        }
+        return { $t: "obj", id, type: typeName(v) };
+    };
+    const inn = (v) => {
+        if (Array.isArray(v)) return v.map(inn);
+        if (v !== null && typeof v === "object" && v.$t === "obj") return target(v.id);
+        if (v !== null && typeof v === "object" && v.$t === "empty") return undefined;
+        return fromCom(v);
+    };
+    const answer = (q) => {
+        if (q.op === "hello") return null;
+        const o = target(q.id);
+        const args = (q.args || []).map(inn);
+        const name = String(q.name || "");
+        if (q.op === "get") return args.length ? call(o, name, args) : get(o, name);
+        if (q.op === "put") {
+            if (args.length) putIndexed(o, name, args, inn(q.value));
+            else put(o, name, inn(q.value));
+            return undefined;
+        }
+        if (q.op === "call") return name === "" ? item(o, args) : call(o, name, args);
+        if (q.op === "enum") return [...iter(o)];
+        throw new RasError(`${q.op}?`, 5, "RAS");
+    };
+    const write = (n, a) => {
+        const tmp = path.join(dir, `a${n}.tmp`);
+        fs.writeFileSync(tmp, JSON.stringify(a, (_, v) => (typeof v === "bigint" ? Number(v) : v)));
+        fs.renameSync(tmp, path.join(dir, `a${n}.json`));
+    };
+    const tick = () => {
+        for (;;) {
+            const file = path.join(dir, `q${next}.json`);
+            if (!fs.existsSync(file)) break;
+            const q = JSON.parse(fs.readFileSync(file, "utf8"));
+            fs.unlinkSync(file);
+            let a;
+            try {
+                a = { value: out(answer(q)) };
+            } catch (err) {
+                const e = caught(err);
+                a = { error: { number: e.code, description: e.description, source: e.source } };
+            }
+            if (formsApi !== null) formsApi.idle();
+            write(next++, a);
+            if (config.instance.quit) process.exit(0);
+        }
+        try {
+            host.runOnTime();
+        } catch (err) {
+            console.error(require("util").inspect(caught(err)));
+        }
+        if (config.instance.quit) process.exit(0);
+        // The one that started it has ended: so does it.
+        if (++ticks % 50 === 0) {
+            try {
+                process.kill(parent, 0);
+            } catch {
+                process.exit(0);
+            }
+        }
+        setTimeout(tick, 10);
+    };
+    tick();
 }
 /** An object of the stand-in for Excel whose default member is a value (`Range`). */
 function isValued(v) {
@@ -1014,7 +1266,7 @@ function isValued(v) {
 function stand() {
     if (mock !== null || bookAddon === null || (com !== null && !noExcel)) return null;
     if (excelHost === null) {
-        excelHost = require("./ras-excel.js")(module.exports, bookAddon, { workbook: config.manifest.workbook, root: config.root, handlers: documentHandlers, controlHandlers, outDir: config.workbooksDir || null });
+        excelHost = require("./ras-excel.js")(module.exports, bookAddon, { workbook: config.manifest.workbook, root: config.root, handlers: documentHandlers, controlHandlers, outDir: config.workbooksDir || null, instance: config.instance || null });
     }
     return excelHost;
 }
@@ -1693,7 +1945,7 @@ function createObject(progId) {
         if (made !== undefined) return made;
     }
     if (mock && isCallable(mock.createObject)) return mock.createObject(progId);
-    if (stand() !== null && /^excel\.application(\.\d+)?$/i.test(String(progId))) return application();
+    if (stand() !== null && /^excel\.application(\.\d+)?$/i.test(String(progId))) return anotherExcel() || application();
     if (com === null) {
         // No COM (macOS, Linux, or the stand-in for Excel on Windows): the objects the run time has itself.
         const made = scripting().create(progId);
@@ -1833,7 +2085,7 @@ function waitUntil(condition, timeoutMs) {
 }
 /** `yieldNow()`: `DoEvents` there and then (`RAS_YieldNow`). */
 function yieldNow() {
-    if (formsApi !== null) formsApi.doEvents();
+    vba.DoEvents();
 }
 function is64() {
     try {
@@ -2221,8 +2473,9 @@ const vbaImpl = {
     Environ: (name) => process.env[String(name)] || "",
     Command: () => "",
     DoEvents() {
-        // The forms shown respond meanwhile (spec §14.10.7).
+        // The forms shown respond meanwhile (spec §14.10.7), and the macros `OnTime` asked for are called when their time has come.
         if (formsApi !== null) formsApi.doEvents();
+        if (excelHost !== null) excelHost.runOnTime();
         return 0;
     },
     Timer() {
@@ -2645,6 +2898,41 @@ function findCallable(entry) {
     const hits = all.filter((c) => c.name.toLowerCase() === lower);
     const loose = hits.length ? hits : all.filter((c) => c.name.split(".")[1].toLowerCase() === lower);
     return loose.length === 1 ? loose[0] : null;
+}
+/**
+ * The macro of the project that `name` names as `Application.Run` and `OnTime` take it
+ * (`Module.proc`, or `proc` when only one module has it, in any case; `'Book.xlsm'!` in front
+ * when `isProjectBook(book)` says it is the project's workbook), as a function of the list of
+ * its arguments (passed by value, as `Run` passes them). null when the project has no such macro.
+ */
+function projectMacro(name, isProjectBook) {
+    let text = String(name).trim();
+    const bang = text.lastIndexOf("!");
+    if (bang >= 0) {
+        const bookName = text.slice(0, bang).replace(/^'(.*)'$/s, "$1").replace(/''/g, "'");
+        if (!isProjectBook(bookName)) return null;
+        text = text.slice(bang + 1);
+    }
+    const lower = text.toLowerCase();
+    const named = (full) => full.toLowerCase() === lower || (!lower.includes(".") && full.split(".")[1].toLowerCase() === lower);
+    const found = [];
+    for (const [m, mod] of modules) {
+        for (const [f, fn] of Object.entries(mod.entries)) if (named(`${m}.${f}`)) found.push({ fn, params: [] });
+    }
+    for (const c of callables()) if (named(c.name) && !found.some((x) => x.fn === c.fn)) found.push(c);
+    // A module of the project without that macro: not hand-written VBA either (Excel's error).
+    const dot = lower.lastIndexOf(".");
+    if (found.length === 0 && dot > 0 && [...modules.keys()].some((m) => m.toLowerCase() === lower.slice(0, dot))) {
+        return () => {
+            throw new RasError(L(`マクロ '${name}' を実行できません。このブックでマクロが使用できないか、またはすべてのマクロが無効になっている可能性があります。`, `Cannot run the macro '${name}'. The macro may not be available in this workbook or all macros may be disabled.`), 1004, "Microsoft Excel");
+        };
+    }
+    if (found.length !== 1) return null;
+    const c = found[0];
+    return (args) => {
+        ensureInit();
+        return c.fn(...args.map((v, i) => (c.params[Math.min(i, c.params.length - 1)] || {}).byref ? { v } : v));
+    };
 }
 /** A parameter as `ras run` shows it: `byref name?: type`. */
 function showParam(p) {
@@ -3121,7 +3409,32 @@ Object.defineProperty(globalThis, "$rasBookSnapshot", { value: bookSnapshot, con
 Object.defineProperty(globalThis, "$rasDebugProperties", { value: debugProperties, configurable: true });
 Object.defineProperty(globalThis, "$rasDebugDescription", { value: debugDescription, configurable: true });
 
+/**
+ * Once the program has ended: the macros `OnTime` asked for are called when their time comes,
+ * as Excel, which stays open, calls them (`ras run`, the debug run).
+ */
+function idle() {
+    if (excelHost === null) return;
+    let told = false;
+    for (;;) {
+        excelHost.runOnTime();
+        if (formsApi !== null) formsApi.idle();
+        const ms = excelHost.nextOnTime();
+        if (ms === null) return;
+        if (!told && ms > 0) {
+            note(L("Application.OnTime で予約されたマクロを、その時刻まで待って実行します（待たずに終えるには Ctrl+C）", "Waiting to run the macros Application.OnTime asked for at their times (Ctrl+C to end without them)"));
+            told = true;
+        }
+        pause(Math.min(ms, 100));
+    }
+}
+
 process.on("exit", () => {
+    // The other Excels the program started and did not quit (they would stay, unseen).
+    for (const x of [...remoteExcels]) {
+        console.error(L("[ras] CreateObject(\"Excel.Application\") で起動して Quit しなかった Excel を終了しました", "[ras] Ended an Excel that CreateObject(\"Excel.Application\") started and the program did not quit"));
+        x.end(false);
+    }
     resetAppState();
     // The workbooks the program changed without Excel are saved under build/debug/workbooks/.
     // (`ras test` keeps the workbooks of the failed tests itself.)
@@ -3137,7 +3450,7 @@ module.exports = {
     configure, contentJa, hooks, note, standIn: stand, global, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, newHost, regExp, sharedRegExp, runMacro,
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,
-    vba, declare, module: module_, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, runEvents, bridgeTestCalls, runVbaTest, eventOf, serve, form, newForm,
+    vba, declare, module: module_, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, runEvents, bridgeTestCalls, runVbaTest, eventOf, serve, form, newForm, projectMacro, idle, serveInstance,
     // Set by `run` for the debug run: the next entry point called pauses at its first statement.
     breakOnEntry: false,
 };

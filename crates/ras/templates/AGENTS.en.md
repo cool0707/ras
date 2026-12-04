@@ -31,7 +31,7 @@ This project is written in RAS (a language with TypeScript-like syntax that is c
 
 - TypeScript's `number`, `undefined`, `?.`, spread (`...`), `async` / `await`, class inheritance (`extends` / `super`), `function` inside a function, overloads.
 - VBA syntax (`Dim`, `Set`, `End If`, `GoTo`, `ReDim`).
-- When running without Excel: calls to hand-written VBA, file selection dialogs, `Application.OnTime`, COM objects other than `Scripting.FileSystemObject`, `Scripting.Dictionary` and `VBScript.RegExp`, and showing user forms. In tests they can be replaced with `mockRun` / `mockGetOpenFilename` / `mockCreateObject`, and in `ras run` with `--replace-run` / `--open-file` / `--replace-object`.
+- When running without Excel: calls to hand-written VBA, file selection dialogs, COM objects other than `Scripting.FileSystemObject`, `Scripting.Dictionary`, `VBScript.RegExp` and `Excel.Application` (another Excel), and showing user forms. In tests they can be replaced with `mockRun` / `mockGetOpenFilename` / `mockCreateObject`, and in `ras run` with `--replace-run` / `--open-file` / `--replace-object`.
 
 ## Writing tests
 

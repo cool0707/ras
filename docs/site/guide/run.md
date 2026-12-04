@@ -40,7 +40,7 @@ Excel の代わりにブックのファイルを読み込み、そのセルを�
 - 数式は xljs と同じ GridCraft の計算エンジンで計算し、セルを書き換えると Excel の自動計算と同じく再計算します。
 - セルの挿入・削除、切り取り・コピー・貼り付け、並べ替え・フィルター、書式（保存します。描画はしません）、ハイパーリンク（`Follow` で `FollowHyperlink` のハンドラも呼びます）、手動計算に対応し、プログラムの操作で起きるブック・シートのイベントは `@on` のハンドラを呼び出します。
 - `Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp` も使えます（ほかの COM オブジェクトは作れません）。
-- 手書きの VBA の呼び出し、ファイルの選択ダイアログ、`Application.OnTime` など、Excel そのものが必要な操作はエラーになります。
+- 手書きの VBA の呼び出し、ファイルの選択ダイアログなど、Excel そのものが必要な操作はエラーになります。`Application.OnTime` で予約したマクロは、関数が終わった後にその時刻まで待って呼びます。`CreateObject("Excel.Application")` は、同じプログラムを動かす別の Excel を起動します。
 
 使っている API が互換レイヤーにあるかは、実行する前に確かめられます。
 
