@@ -2617,3 +2617,25 @@ fn what_differs_on_ras_is_hinted() {
         assert_eq!(hints(body), 0, "{body}");
     }
 }
+
+#[test]
+fn map_keys_and_values_loop_with_a_variant_control_variable() {
+    // The `Keys` / `Items` of a Dictionary are arrays: `For Each` over them needs a Variant
+    // control variable (an object one stops with error 424), also when the values are objects.
+    let src = "class Item {\n    code: int = 0;\n}\nconst items = new Map<string, Item>();\nconst counts = new Map<string, int>();\nexport function total(): int {\n    let n = 0;\n    for (const it of items.values()) {\n        n += it.code;\n    }\n    for (const k of items.keys()) {\n        n += k.length;\n    }\n    for (const c of counts.values()) {\n        n += c;\n    }\n    return n;\n}\n";
+    let (_, out) = compile(&[("m", src)]);
+    let m = code(&out, "M");
+    assert_contains(
+        &m,
+        "    For Each ras_v In items.Items\n        Set it = ras_v\n",
+    );
+    assert_contains(
+        &m,
+        "    For Each ras_v_2 In items.Keys\n        k = ras_v_2\n",
+    );
+    assert_contains(
+        &m,
+        "    For Each ras_v_3 In counts.Items\n        c = ras_v_3\n",
+    );
+    assert!(!m.contains("For Each it In"), "{m}");
+}

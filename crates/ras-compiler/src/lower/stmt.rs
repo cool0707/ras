@@ -865,7 +865,10 @@ impl<'p> Lowerer<'p> {
             self.finish_push_plan(caps);
             return;
         }
-        // Collections: `For Each`. The control variable must be a Variant or an object.
+        // Collections: `For Each`. The control variable must be a Variant or an object, but the
+        // `Keys` / `Items` of a Dictionary are arrays, whose control variable must be a Variant:
+        // an object variable stops with error 424 (in a book written by `ras pack`).
+        let over_array = map_iter.is_some();
         let coll = match map_iter {
             Some((i, obj)) => {
                 let o = self.expr(obj);
@@ -875,7 +878,11 @@ impl<'p> Lowerer<'p> {
         };
         let n = self.local_name(&var_name.text, &var_ty);
         self.bind(local, Binding::Var(n.clone()));
-        let direct = var_ty.is_object() || var_ty.is_any() || self.vtype(&var_ty).0 == "Variant";
+        let direct = if over_array {
+            var_ty.is_any() || self.vtype(&var_ty).0 == "Variant"
+        } else {
+            var_ty.is_object() || var_ty.is_any() || self.vtype(&var_ty).0 == "Variant"
+        };
         self.enter_loop(LoopKind::For, label);
         let (control, mut b) = if direct && !var_ty.is_array() {
             (n, Vec::new())
