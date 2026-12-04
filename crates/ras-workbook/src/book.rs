@@ -2704,6 +2704,7 @@ mod sort;
 pub(crate) mod tables;
 mod valid;
 pub mod view;
+mod window;
 
 pub(crate) use edit::{adjusted, moved};
 pub use gridcraft_model::FilterCriterion;

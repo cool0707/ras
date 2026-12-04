@@ -85,7 +85,7 @@ const PALETTE: [u32; 56] = [
 ];
 
 /// VBA's colour number (`RGB(r, g, b)`: red in the low byte) of RGB.
-fn bgr(rgb: u32) -> f64 {
+pub(super) fn bgr(rgb: u32) -> f64 {
     (((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF)) as f64
 }
 

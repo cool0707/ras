@@ -62,6 +62,7 @@
   "launch.answers.inputBox": "`inputBox` の応答。表示された順に使います。",
   "launch.answers.openFile": "`getOpenFilename` の応答（ファイルのパス。`false` でキャンセル）。",
   "launch.answers.saveFile": "`getSaveAsFilename` の応答（ファイルのパス。`false` でキャンセル）。",
+  "launch.answers.dialog": "`dialog` モジュールの `choose` / `Dialog.show()` の応答（押すボタン、または `見出し=値|…|ボタン`）。表示せずに応答する。",
   "launch.answers.run": "`application.run` で呼ぶ手書き VBA の置き換え。マクロ名 → `モジュール名.関数名`（例: `{ \"Legacy\": \"Mocks.legacy\" }`）。",
   "launch.answers.createObject": "`createObject` / `new` で作る COM オブジェクトの置き換え。ProgID → `モジュール名.クラス名`。",
   "launch.dialogs": "プログラムが Excel の応答を待っている間に、Excel がダイアログ（手書き VBA の実行時エラー・コンパイル エラー・確認メッセージなど）を表示したときの扱い。",

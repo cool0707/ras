@@ -1081,8 +1081,12 @@ module.exports = function createExcel(rt, addon, options) {
         }
         Activate() {
             this.$sheet.Activate();
+            const sel = app.Selection;
             app.$activeCell = this.$at(this.$r1, this.$c1);
-            if (!app.$selection || app.$selection.$sheet !== this.$sheet) app.$selection = app.$activeCell;
+            // A cell outside the selection is selected alone (as in Excel).
+            const inside = sel.$list().some((a) => a.$r1 <= this.$r1 && this.$r1 <= a.$r2 && a.$c1 <= this.$c1 && this.$c1 <= a.$c2);
+            if (!inside) app.$selection = app.$activeCell;
+            keepSelection();
             return true;
         }
         Show() {
@@ -1148,6 +1152,47 @@ module.exports = function createExcel(rt, addon, options) {
         }
         get Interior() {
             return formatObject(this, "interior", INTERIOR, "Interior", {});
+        }
+        /**
+         * `DisplayFormat`: the formats as the cells are shown, with what their conditional
+         * formats give them (the font's color, bold, italic, strikethrough and underline, the
+         * fill and the number format; read only). Formats the workbook does not keep are the
+         * cells' own (what the program set while it runs).
+         */
+        get DisplayFormat() {
+            const range = this;
+            const shown = (prop) => {
+                if (typeof range.$book.displayFormat !== "function") return range.$format(prop);
+                return fromBook(book(() => range.$book.displayFormat(range.$i, range.$r1, range.$c1, range.$r2, range.$c2, prop)));
+            };
+            const view = (prefix, known, typeName, own) =>
+                new Proxy({ $typeName: typeName }, {
+                    has: () => true,
+                    get(t, prop) {
+                        if (typeof prop === "symbol" || prop in t) return t[prop];
+                        const k = String(prop).toLowerCase();
+                        return known.has(k) ? shown(`${prefix}.${k}`) : own[prop];
+                    },
+                    set() {
+                        return rt.raise(1004, "DisplayFormat");
+                    },
+                });
+            return {
+                $typeName: "DisplayFormat",
+                get Font() {
+                    return view("font", FONT, "Font", range.Font);
+                },
+                get Interior() {
+                    return view("interior", INTERIOR, "Interior", range.Interior);
+                },
+                get NumberFormat() {
+                    const v = typeof range.$book.displayFormat === "function" ? shown("numberformat") : null;
+                    return v === null ? range.NumberFormat : v;
+                },
+                get Borders() {
+                    return range.Borders();
+                },
+            };
         }
         Borders(index) {
             if (opt(index) !== undefined) return borderObject(this, rt.cnum(index));
@@ -1430,6 +1475,7 @@ module.exports = function createExcel(rt, addon, options) {
                 const old = wb.$sheets[wb.$active];
                 if (old !== undefined) sheetEvent(old, "Deactivate", []);
                 wb.$active = i;
+                keepTab(wb);
                 app.$selection = null;
                 app.$activeCell = null;
                 sheetEvent(this, "Activate", []);
@@ -1453,6 +1499,7 @@ module.exports = function createExcel(rt, addon, options) {
             // The sheet after it (or the last one) is the active one now.
             const next = active === this ? Math.min(i, wb.$sheets.length - 1) : wb.$sheets.indexOf(active);
             wb.$active = next;
+            keepTab(wb);
             if (active === this) {
                 app.$selection = null;
                 app.$activeCell = null;
@@ -1476,6 +1523,7 @@ module.exports = function createExcel(rt, addon, options) {
             const [s] = this.$wb.$sheets.splice(from, 1);
             this.$wb.$sheets.splice(to, 0, s);
             this.$wb.$active = this.$wb.$sheets.indexOf(active);
+            keepTab(this.$wb);
         }
         Copy(before, after) {
             const b = opt(before);
@@ -1927,8 +1975,8 @@ module.exports = function createExcel(rt, addon, options) {
     }
     /**
      * The note of a cell (`Comment`, Excel's "メモ"): read from the workbook each time, so that it
-     * is what the cell has now. One whose cell has lost it raises error 424. Its box is not drawn
-     * (`Shape` needs Excel).
+     * is what the cell has now. One whose cell has lost it raises error 424. Its box is not drawn;
+     * `Shape` is the box as `Shapes` lists it (`CommentShape`).
      */
     class Comment {
         constructor(sheet, row, col) {
@@ -1992,8 +2040,61 @@ module.exports = function createExcel(rt, addon, options) {
         get Parent() {
             return new Range(this.$sheet, this.$row, this.$col, this.$row, this.$col);
         }
+        /** `Shape`: its box, as `Shapes` has it (`Comment N`). */
+        get Shape() {
+            void this.$entry;
+            const list = this.$sheet.Comments.$all;
+            const i = list.findIndex((c) => c.$row === this.$row && c.$col === this.$col);
+            return new CommentShape(this, i + 1);
+        }
         get Application() {
             return appProxy;
+        }
+    }
+    /**
+     * The box of a note as a shape: Excel's `Shapes` has one for every note, after the other
+     * objects (msoComment, hidden unless the note is shown). It is named `Comment N` by the order
+     * of the notes (Excel numbers them as they were made), and its `TopLeftCell` (shown notes only: Excel raises 1004 for a hidden one of a workbook it read) is where Excel
+     * puts a new note's box (a column right of the cell and a row up): where a box was moved to
+     * is not read.
+     */
+    class CommentShape {
+        constructor(comment, n) {
+            this.$comment = comment;
+            this.$n = n;
+        }
+        get $typeName() {
+            return "Shape";
+        }
+        get Name() {
+            return `Comment ${this.$n}`;
+        }
+        get Type() {
+            // msoComment
+            return 4;
+        }
+        get Visible() {
+            return this.$comment.Visible ? -1 : 0;
+        }
+        set Visible(v) {
+            this.$comment.Visible = rt.cbool(v);
+        }
+        /** As Excel reads a workbook's hidden notes: error 1004 unless the note is shown. */
+        get TopLeftCell() {
+            const c = this.$comment;
+            if (!c.Visible) fail("TopLeftCell");
+            return c.$sheet.Cells(Math.max(1, c.$row - 1), c.$col + 1);
+        }
+        /** `TextFrame.Characters.Text`: the text of the note. */
+        get TextFrame() {
+            const text = this.$comment.Text();
+            return { $typeName: "TextFrame", Characters() { return { $typeName: "Characters", Text: text }; } };
+        }
+        get Parent() {
+            return this.$comment.$sheet;
+        }
+        Delete() {
+            this.$comment.Delete();
         }
     }
     /** `Worksheet.Comments`: the notes of the sheet's cells now, by rows. */
@@ -2133,7 +2234,9 @@ module.exports = function createExcel(rt, addon, options) {
             this.$sheets = [];
             const n = handle.sheetCount();
             for (let i = 0; i < n; i++) this.$sheets.push(new Worksheet(this));
-            this.$active = Math.max(0, this.$sheets.findIndex((_, i) => handle.sheetInfo(i).visible === -1));
+            this.$active = openingSheet(handle);
+            this.$window = new Window(this);
+            this.$links = undefined;
             this.$closed = false;
             handle.setManual(app.$state.Calculation === XL.manual);
         }
@@ -2169,6 +2272,27 @@ module.exports = function createExcel(rt, addon, options) {
         }
         get Names() {
             return new Names(this);
+        }
+        /** `Windows`: the workbook's one window. */
+        get Windows() {
+            return new Windows([this]);
+        }
+        NewWindow() {
+            return needsExcel(L("Workbook.NewWindow（2 つ目のウィンドウ）", "Workbook.NewWindow (a second window)"));
+        }
+        /**
+         * `LinkSources(xlExcelLinks)`: the other workbooks the workbook's file links to, as Excel
+         * lists them (an array from 1), or Empty. Read from the file the workbook was opened from;
+         * the links of other kinds (`xlOLELinks`...) are Empty.
+         */
+        LinkSources(type) {
+            const t = opt(type) === undefined ? 1 : rt.cnum(type);
+            if (t !== 1) return undefined;
+            if (this.$links === undefined) {
+                const file = this.$controlFile || this.$file;
+                this.$links = file && typeof Book.links === "function" && fs.existsSync(file) ? book(() => Book.links(file)) : [];
+            }
+            return this.$links.length ? new rt.VbArray([1], [this.$links.length], this.$links.slice()) : undefined;
         }
         /**
          * `Workbook.FollowHyperlink`: a place of this workbook (`#Sheet2!A1`, or `subAddress`
@@ -2271,6 +2395,272 @@ module.exports = function createExcel(rt, addon, options) {
         }
         $debugProperties() {
             return { name: this.Name, fullName: this.FullName, saved: this.Saved, worksheets: this.$sheets.slice() };
+        }
+    }
+
+    /** The sheet a workbook opens at: the one it was saved at (`activeTab`), if shown; else the first one shown. */
+    function openingSheet(handle) {
+        const n = handle.sheetCount();
+        const tab = typeof handle.activeTab === "function" ? handle.activeTab() : -1;
+        if (tab >= 0 && tab < n && handle.sheetInfo(tab).visible === -1) return tab;
+        return Math.max(0, Array.from({ length: n }, (_, i) => i).findIndex((i) => handle.sheetInfo(i).visible === -1));
+    }
+    /** The active sheet is the one the workbook opens at when it is saved (Excel saves it so). */
+    function keepTab(wb) {
+        if (typeof wb.$book.setActiveTab === "function" && wb.$sheets[wb.$active]) book(() => wb.$book.setActiveTab(wb.$active));
+    }
+    /** How a sheet is shown, as its workbook keeps it (`Book.window`), or null without the addon's support. */
+    function viewOf(sheet) {
+        const b = sheet.$wb.$book;
+        return typeof b.window === "function" ? book(() => b.window(sheet.$index())) : null;
+    }
+    /** The selection of the active sheet is kept in its workbook, which saves it as Excel does. */
+    function keepSelection() {
+        const sel = app.$selection;
+        const at = app.$activeCell;
+        if (!sel || !at || at.$sheet !== sel.$sheet) return;
+        const b = sel.$sheet.$wb.$book;
+        if (typeof b.setWindow !== "function") return;
+        const r = sel.$list()[0];
+        book(() => b.setWindow(sel.$sheet.$index(), "select", [r.$r1, r.$c1, r.$r2, r.$c2, at.$r1, at.$c1]));
+    }
+
+    // Window properties the stand-in has no use for: remembered for the window while the program runs.
+    const WINDOW_REMEMBERED = {
+        DisplayWorkbookTabs: true, DisplayHorizontalScrollBar: true, DisplayVerticalScrollBar: true, DisplayRuler: true,
+        DisplayOutline: true, DisplayWhitespace: true, EnableResize: true, TabRatio: 0.6, GridlineColor: 0, GridlineColorIndex: -4105,
+        WindowState: -4137, Visible: true, AutoFilterDateGrouping: true,
+    };
+    /**
+     * `Window`: the one window of a workbook (spec §14.10.8). It shows the active sheet: the
+     * zoom, the view, the gridlines and headings, the frozen panes, where it is scrolled to are
+     * that sheet's view as the workbook keeps it (`Book.window`), so changing them changes the
+     * sheet's view, which is saved with the workbook (as Excel saves it). A split that is not
+     * frozen is only remembered (`SplitRow` / `SplitColumn`; `FreezePanes` freezes there).
+     */
+    class Window {
+        constructor(wb) {
+            this.$wb = wb;
+            this.$split = null;
+            this.$state = { ...WINDOW_REMEMBERED, Caption: null };
+        }
+        get $typeName() {
+            return "Window";
+        }
+        get $sheet() {
+            const s = this.$wb.ActiveSheet;
+            if (!s) fail("Window");
+            return s;
+        }
+        get $view() {
+            return viewOf(this.$sheet) || { zoom: 100, view: 1, gridlines: true, headings: true, zeros: true, frozen: false, splitRow: 0, splitColumn: 0, scrollRow: 1, scrollColumn: 1, activeCell: [1, 1], selection: [1, 1, 1, 1] };
+        }
+        $set(prop, value) {
+            const b = this.$wb.$book;
+            if (typeof b.setWindow === "function") book(() => b.setWindow(this.$sheet.$index(), prop, value));
+        }
+        get Zoom() {
+            return this.$view.zoom;
+        }
+        set Zoom(v) {
+            if (typeof v === "boolean") return needsExcel(L("Window.Zoom = True（選択範囲に合わせる）", "Window.Zoom = True (fit the selection)"));
+            const z = Math.round(rt.cnum(v));
+            if (!(z >= 10 && z <= 400)) fail(L("Window クラスの Zoom プロパティを設定できません。", "Unable to set the Zoom property of the Window class."));
+            this.$set("zoom", z);
+        }
+        /** `View`: xlNormalView 1, xlPageBreakPreview 2, xlPageLayoutView 3 (each keeps its own zoom). */
+        get View() {
+            return this.$view.view;
+        }
+        set View(v) {
+            const n = rt.cnum(v);
+            if (n !== 1 && n !== 2 && n !== 3) fail(L("Window クラスの View プロパティを設定できません。", "Unable to set the View property of the Window class."));
+            this.$set("view", n);
+        }
+        get DisplayGridlines() {
+            return this.$view.gridlines;
+        }
+        set DisplayGridlines(v) {
+            this.$set("gridlines", rt.cbool(v));
+        }
+        get DisplayHeadings() {
+            return this.$view.headings;
+        }
+        set DisplayHeadings(v) {
+            this.$set("headings", rt.cbool(v));
+        }
+        get DisplayZeros() {
+            return this.$view.zeros;
+        }
+        set DisplayZeros(v) {
+            this.$set("zeros", rt.cbool(v));
+        }
+        /**
+         * `FreezePanes`: True freezes the rows and columns of the split (`SplitRow` /
+         * `SplitColumn`), else those above and to the left of the active cell in the window.
+         */
+        get FreezePanes() {
+            return this.$view.frozen;
+        }
+        set FreezePanes(v) {
+            const view = this.$view;
+            if (!rt.cbool(v)) {
+                if (view.frozen) this.$set("freeze", [0, 0]);
+                this.$split = null;
+                return;
+            }
+            if (view.frozen) return;
+            let [rows, cols] = this.$split || [0, 0];
+            if (rows === 0 && cols === 0) {
+                const at = app.ActiveCell;
+                rows = Math.max(0, at.$r1 - view.scrollRow);
+                cols = Math.max(0, at.$c1 - view.scrollColumn);
+            }
+            if (rows === 0 && cols === 0) return needsExcel(L("左上のセルでの Window.FreezePanes（ウィンドウの中央で固定する）", "Window.FreezePanes at the top left cell (frozen at the middle of the window)"));
+            this.$set("freeze", [rows, cols]);
+            this.$split = null;
+        }
+        get Split() {
+            const view = this.$view;
+            return view.frozen || (this.$split !== null && (this.$split[0] > 0 || this.$split[1] > 0));
+        }
+        set Split(v) {
+            if (!rt.cbool(v)) {
+                this.$split = null;
+                if (this.$view.frozen) this.$set("freeze", [0, 0]);
+            }
+        }
+        /** `SplitRow` / `SplitColumn`: the rows / columns above / to the left of the split (or of the frozen panes). */
+        get SplitRow() {
+            const view = this.$view;
+            return view.frozen ? view.splitRow : this.$split ? this.$split[0] : 0;
+        }
+        set SplitRow(v) {
+            this.$split$(0, v);
+        }
+        get SplitColumn() {
+            const view = this.$view;
+            return view.frozen ? view.splitColumn : this.$split ? this.$split[1] : 0;
+        }
+        set SplitColumn(v) {
+            this.$split$(1, v);
+        }
+        $split$(i, v) {
+            const n = Math.max(0, Math.round(rt.cnum(v)));
+            const view = this.$view;
+            const now = view.frozen ? [view.splitRow, view.splitColumn] : this.$split || [0, 0];
+            const next = now.slice();
+            next[i] = n;
+            if (view.frozen) this.$set("freeze", next);
+            else this.$split = next;
+        }
+        /** `ScrollRow` / `ScrollColumn`: the first row / column shown (of the pane that scrolls, with frozen panes). */
+        get ScrollRow() {
+            return this.$view.scrollRow;
+        }
+        set ScrollRow(v) {
+            this.$set("scroll", [Math.max(1, Math.round(rt.cnum(v))), this.$view.scrollColumn]);
+        }
+        get ScrollColumn() {
+            return this.$view.scrollColumn;
+        }
+        set ScrollColumn(v) {
+            this.$set("scroll", [this.$view.scrollRow, Math.max(1, Math.round(rt.cnum(v)))]);
+        }
+        SmallScroll(down, up, toRight, toLeft) {
+            const n = (x) => (opt(x) === undefined ? 0 : Math.round(rt.cnum(x)));
+            const view = this.$view;
+            this.$set("scroll", [Math.max(1, view.scrollRow + n(down) - n(up)), Math.max(1, view.scrollColumn + n(toRight) - n(toLeft))]);
+        }
+        ScrollWorkbookTabs() {}
+        get ActiveSheet() {
+            return this.$wb.ActiveSheet;
+        }
+        get ActiveCell() {
+            if (app.$activeBook === this.$wb) return app.ActiveCell;
+            const v = this.$view;
+            return new Range(this.$sheet, v.activeCell[0], v.activeCell[1], v.activeCell[0], v.activeCell[1]);
+        }
+        get Selection() {
+            if (app.$activeBook === this.$wb) return app.Selection;
+            const s = this.$view.selection;
+            return new Range(this.$sheet, s[0], s[1], s[2], s[3]);
+        }
+        get RangeSelection() {
+            return this.Selection;
+        }
+        /** `Caption`: the workbook's name, unless the program gave it another. */
+        get Caption() {
+            return this.$state.Caption === null ? this.$wb.Name : this.$state.Caption;
+        }
+        set Caption(v) {
+            this.$state.Caption = rt.cstr(v);
+        }
+        get Index() {
+            return 1;
+        }
+        get WindowNumber() {
+            return 1;
+        }
+        get Type() {
+            // xlWorkbook
+            return 1;
+        }
+        Activate() {
+            this.$wb.Activate();
+            return true;
+        }
+        Close(saveChanges) {
+            return this.$wb.Close(saveChanges);
+        }
+        get Parent() {
+            return this.$wb;
+        }
+        get Application() {
+            return appProxy;
+        }
+    }
+    for (const name of Object.keys(WINDOW_REMEMBERED)) {
+        Object.defineProperty(Window.prototype, name, {
+            get() {
+                return this.$state[name];
+            },
+            set(v) {
+                this.$state[name] = v;
+            },
+            configurable: true,
+        });
+    }
+    /** `Windows`: the window of a workbook (`Workbook.Windows`), or those of the workbooks open (`Application.Windows`). */
+    class Windows {
+        constructor(books) {
+            this.$books = books;
+        }
+        get $typeName() {
+            return "Windows";
+        }
+        get $all() {
+            return this.$books.map((wb) => wb.$window);
+        }
+        get Count() {
+            return this.$books.length;
+        }
+        Item(index) {
+            const all = this.$all;
+            if (typeof index === "string") {
+                const hit = all.find((w) => sameName(w.Caption, index));
+                if (hit === undefined) rt.raise(9, index);
+                return hit;
+            }
+            const i = Math.floor(rt.cnum(index));
+            if (!(i >= 1 && i <= all.length)) rt.raise(9, String(index));
+            return all[i - 1];
+        }
+        *[Symbol.iterator]() {
+            yield* this.$all;
+        }
+        get Application() {
+            return appProxy;
         }
     }
 
@@ -2448,6 +2838,7 @@ module.exports = function createExcel(rt, addon, options) {
         $select(range) {
             this.$selection = range;
             this.$activeCell = range.$at(range.$r1, range.$c1);
+            keepSelection();
         }
         get Name() {
             return "Microsoft Excel";
@@ -2494,6 +2885,14 @@ module.exports = function createExcel(rt, addon, options) {
         get ActiveSheet() {
             return this.$activeBook ? this.$activeBook.ActiveSheet : null;
         }
+        /** `ActiveWindow`: the window of the active workbook, or Nothing. */
+        get ActiveWindow() {
+            return this.$activeBook ? this.$activeBook.$window : null;
+        }
+        /** `Windows`: the windows of the workbooks open (one each). */
+        get Windows() {
+            return new Windows(this.$books.slice());
+        }
         get Worksheets() {
             return activeBook().Worksheets;
         }
@@ -2503,15 +2902,23 @@ module.exports = function createExcel(rt, addon, options) {
         get Names() {
             return activeBook().Names;
         }
+        /** `ActiveCell` / `Selection`: those of the active sheet; when it was just activated, what the workbook keeps for it. */
         get ActiveCell() {
             const sheet = activeSheet();
-            if (!this.$activeCell || this.$activeCell.$sheet !== sheet) this.$activeCell = new Range(sheet, 1, 1, 1, 1);
+            if (!this.$activeCell || this.$activeCell.$sheet !== sheet) this.$restoreSelection(sheet);
             return this.$activeCell;
         }
         get Selection() {
             const sheet = activeSheet();
-            if (!this.$selection || this.$selection.$sheet !== sheet) this.$selection = this.ActiveCell;
+            if (!this.$selection || this.$selection.$sheet !== sheet) this.$restoreSelection(sheet);
             return this.$selection;
+        }
+        $restoreSelection(sheet) {
+            const v = viewOf(sheet);
+            const [r, c] = v ? v.activeCell : [1, 1];
+            const s = v ? v.selection : [r, c, r, c];
+            this.$activeCell = new Range(sheet, r, c, r, c);
+            this.$selection = new Range(sheet, s[0], s[1], s[2], s[3]);
         }
         get WorksheetFunction() {
             return worksheetFunctions;
@@ -2854,7 +3261,8 @@ module.exports = function createExcel(rt, addon, options) {
             sheet.$sort = null;
             sheet.$ctls = undefined;
         }
-        wb.$active = Math.max(0, wb.$sheets.findIndex((_, i) => handle.sheetInfo(i).visible === -1));
+        wb.$active = openingSheet(handle);
+        wb.$links = undefined;
         handle.setManual(app.$state.Calculation === XL.manual);
         wb.$rev++;
         wb.$dirty = false;
@@ -3850,7 +4258,7 @@ module.exports = function createExcel(rt, addon, options) {
             if (i >= 0) list.splice(i, 1);
         }
     }
-    /** `Shapes`: the drawing objects of a sheet (`DrawingShape`), then its controls. */
+    /** `Shapes`: the drawing objects of a sheet (`DrawingShape`), then its controls, then the boxes of its notes. */
     class Shapes {
         constructor(sheet) {
             this.$sheet = sheet;
@@ -3860,7 +4268,8 @@ module.exports = function createExcel(rt, addon, options) {
         }
         get $all() {
             const controls = this.$sheet.$controls.map((c) => (c instanceof SheetControl ? new ControlShape(c) : c));
-            return [...this.$sheet.$drawn, ...controls];
+            const notes = this.$sheet.Comments.$all.map((c, i) => new CommentShape(c, i + 1));
+            return [...this.$sheet.$drawn, ...controls, ...notes];
         }
         get Count() {
             return this.$all.length;
@@ -3992,12 +4401,12 @@ module.exports = function createExcel(rt, addon, options) {
     }
 
     // The objects of the stand-in by the name of their Excel class (what `tools/standin/members.js` lists).
-    const classes = { Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, Comments, Comment, OLEObjects, OLEObject, Shapes, Shape: FormControl, ControlFormat };
-    // For tools/standin/members.js: the other kinds of `Shape` (`Shapes.Item` gives all three),
+    const classes = { Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, Comments, Comment, OLEObjects, OLEObject, Shapes, Shape: FormControl, ControlFormat, Window, Windows };
+    // For tools/standin/members.js: the other kinds of `Shape` (`Shapes.Item` gives all four),
     // `FileDialog`, and the formats whose settings are saved in the workbook (the others are
     // only remembered while the program runs).
     const listed = {
-        shapes: [ControlShape, DrawingShape],
+        shapes: [ControlShape, DrawingShape, CommentShape],
         fileDialog: () => new FileDialog(3),
         saved: { Font: [...FONT], Interior: [...INTERIOR], Border: [...BORDER], Borders: [...BORDER], PageSetup: ["printarea"] },
     };

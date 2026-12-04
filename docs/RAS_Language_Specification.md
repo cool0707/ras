@@ -2650,9 +2650,14 @@ Excel を COM で操作できない環境でも、Excel を操作するプログ
   * 別のブックへは、値または数式と表示形式だけを貼り付ける（その他の書式は移らない。`Operation` / `Transpose` はエラー）。コメントだけの貼り付け（`xlPasteComments`）はエラー 1004。入力規則だけの貼り付け（`xlPasteValidation`）は、貼り付け先の入力規則を、コピー元の範囲の入力規則に置き換える（同じブックの中）。`Range.Clear` は入力規則も消す（`ClearContents` / `ClearFormats` は残す。Excel と同じ）。
 * **並べ替え・フィルター:**
   * `Range.Sort`（キーは 3 つまで、`Header`、`MatchCase`、`Orientation`）と `Worksheet.Sort`（`SortFields.Add` / `Add2` / `Clear`、`SetRange`、`Header`、`Apply`）。順序は Excel と同じ（数値、文字列、`FALSE`、`TRUE`、エラー値の順。空のセルは昇順でも降順でも最後）。数式は相対参照をずらし、書式もセルと一緒に動く。非表示の行は動かさない。文字列はふりがなではなく文字そのもので比べる。色・アイコンによる並べ替えは未対応。
-  * `Range.AutoFilter`: 比較（`"=東京"`、`">=10"`、`"<>"`、ワイルドカード `*` `?`）とその `xlAnd` / `xlOr`、値の一覧（`xlFilterValues`）、上位・下位（`xlTop10Items` / `xlBottom10Items` / `xlTop10Percent` / `xlBottom10Percent`）。等しいかどうかは Excel と同じくセルの表示と比べ、大小は値で比べる。`Worksheet.AutoFilterMode` / `FilterMode` / `ShowAllData` / `AutoFilter`（`Range`、`Filters(i).On`）。フィルターの条件はブックに保存する。色・アイコンによるフィルターは未対応。
+  * `Range.AutoFilter`: 比較（`"=東京"`、`">=10"`、`"<>"`、ワイルドカード `*` `?`）とその `xlAnd` / `xlOr`、値の一覧（`xlFilterValues`）、上位・下位（`xlTop10Items` / `xlBottom10Items` / `xlTop10Percent` / `xlBottom10Percent`）。等しいかどうかは Excel と同じくセルの表示と比べ、大小は値で比べる。`Worksheet.AutoFilterMode` / `FilterMode` / `ShowAllData` / `AutoFilter`（`Range`、`Filters(i).On`）。`FilterMode` は、Excel と同じくテーブル（`ListObject`）のフィルターで行を絞り込んでいても `True`、`ShowAllData` はテーブルのフィルターも解除する（ボタンは残す）。フィルターの条件はブックに保存する。色・アイコンによるフィルターは未対応。
   * `Range.AdvancedFilter`: 検索条件範囲（見出しの下の各行が OR、行の中が AND。文字列は前方一致）、`xlFilterInPlace` / `xlFilterCopy`（抽出範囲の見出しで列を選べる）、`Unique`。数式による条件は未対応。
   * `Range.RemoveDuplicates`、行・列の `Hidden`、`Range.SpecialCells`（`xlCellTypeVisible` / `xlCellTypeConstants` / `xlCellTypeFormulas` / `xlCellTypeBlanks` / `xlCellTypeLastCell`。見つからなければ Excel と同じくエラー 1004）。`SUBTOTAL` / `AGGREGATE` は、フィルターで隠れた行（関数番号によっては非表示にした行）を除いて計算する。
+* **ウィンドウ:** ブックごとに 1 つのウィンドウ（`Workbook.Windows`（`Count`・`Item`・`For Each`）、`Application.ActiveWindow`・`Application.Windows`）。`Window` が示すのは作業中のシートの表示で、ブックがシートごとに持つ表示の設定（`sheetView`）を読み書きし、ブックに保存する（Excel と同じ）。日本語版 Excel 2021 と、業務の報告書 20 冊の全シートで突き合わせた。
+  * `Zoom`（10〜400。範囲外は 1004。`True`（選択範囲に合わせる）は Excel が必要）、`View`（`xlNormalView` / `xlPageBreakPreview` / `xlPageLayoutView`。表示ごとに倍率を持ち、初めての改ページ プレビューは 60%）、`DisplayGridlines`・`DisplayHeadings`・`DisplayZeros`、`FreezePanes`（`True` は `SplitRow` / `SplitColumn` の分割の位置か、無ければアクティブ セルの左上で固定する）・`Split`・`SplitRow`・`SplitColumn`、`ScrollRow`・`ScrollColumn`（ウィンドウ枠を固定していれば、スクロールする側の最初の行・列）・`SmallScroll`、`ActiveSheet`・`ActiveCell`・`Selection`・`RangeSelection`、`Caption`（既定はブックの名前）、`Activate`・`Close`。固定していない分割は覚えるだけで、保存しない。`DisplayWorkbookTabs`・`TabRatio`・`WindowState` などは値を覚えるだけ。位置と大きさ（`Width` など）、`NewWindow` は扱えない。
+  * 開いたときのシートは、ブックが保存したときのシート（`activeTab`。非表示なら最初の表示されているシート）。シートを切り替えると、ブックにそのシートを開いたときのシートとして記録する。
+  * 選択範囲とアクティブ セルはシートごとに持つ。シートを選ぶと、そのシートの前の選択（初めてならブックに保存されたもの）に戻る。`Select`・`Activate` で選んだものはブックに記録し、保存する。`Range.Activate` は、選択範囲の中のセルなら選択範囲を残し、外のセルならそのセルだけを選ぶ。選んだセルが見えるようにスクロールすることはしない（Excel はウィンドウの大きさに応じてスクロールする）。
+* **外部リンク:** `Workbook.LinkSources(xlExcelLinks)` は、ブックを開いたファイルの外部リンク（`xl/externalLinks/`）の参照先のブックを Excel と同じパス（Excel 2021 がリンクの横に書く絶対パス（`alternateUrls` の `absoluteUrl`）があればそれ。`file:///\\サーバー\…` は UNC パス、相対パスはブックのフォルダーから、ルートからのパスはブックのドライブの上）で、1 から始まる配列で返す（無ければ `Empty`）。ほかの種類（`xlOLELinks` など）は `Empty`。リンクの更新・変更・解除（`UpdateLink`・`ChangeLink`・`BreakLink`）は扱えない。
 * **ハイパーリンク:** `Worksheet.Hyperlinks` / `Range.Hyperlinks`（`Count`・`Item`・`For Each`・`Add`・`Delete`）、`Hyperlink`（`Address`・`SubAddress`・`ScreenTip`・`TextToDisplay`・`Name`・`EmailSubject`・`Range`・`Type`・`Follow`・`Delete`）、`Range.ClearHyperlinks`、`Workbook.FollowHyperlink`。ハイパーリンクはファイルと同じくセルに持ち（ブックに保存する）、セルの挿入・削除で一緒に動く。
   * `Hyperlinks.Add`: `Anchor` のセル（範囲なら左上のセル）のリンクを置き換える。`TextToDisplay` があればセルに入力し、無ければ空のセルにだけアドレスを入力する（`Change` が起きる）。Excel の「ハイパーリンク」スタイルと同じく下線と色（`#0563C1`）を付ける。図形のハイパーリンクは作れない。
   * `Follow`: ブックの中の場所（`SubAddress`。アドレスが無いか、このブックのファイル）なら、その範囲を選択する（シートの切り替えと `SelectionChange` が起きる）。それ以外のアドレス（URL・ほかのファイル）は開かず、開く旨をデバッグ コンソールに表示する。続いてリンクのあるシートの `FollowHyperlink` とブックの `SheetFollowHyperlink` を起こす（下の表）。`Workbook.FollowHyperlink` は場所への移動だけで、イベントは起こさない。
@@ -2661,8 +2666,10 @@ Excel を COM で操作できない環境でも、Excel を操作するプログ
 * **メモ（コメント）:** `Range.AddComment`・`Range.Comment`（範囲の左上のセルのメモ。無ければ `Nothing`）・`Range.ClearComments`、`Worksheet.Comments`（`Count`・`Item`・`For Each`。行の順）、`Comment`（`Text`・`Author`・`Visible`・`Delete`・`Next`・`Previous`・`Parent`）。メモはファイルと同じくシートに持ち（Excel の「メモ」、従来のコメント。`comments1.xml` と VML の枠）、保存したブックに入るので、`ras book view`（セルの赤い三角とメモ）・`ras book dump`（シートの概要の「メモ:」）で確かめられる。セルの挿入・削除で一緒に動く。
   * `AddComment(text)`: 左上のセルにメモを付ける。作成者は `Application.UserName`。メモのあるセルには付けられない（Excel と同じくエラー 1004）。
   * `Comment.Text(text, start, overwrite)`: 引数が無ければメモの文字列を返す。`text` だけなら全体を置き換え、`start` があればその文字の位置に挿入する（`overwrite` が `true` なら上書き）。`Visible` はメモを常に表示するかどうかで、ブックに保存する。
-  * メモの枠の位置・大きさ・書式（`Comment.Shape`）と、スレッド形式のコメント（`CommentsThreaded`）は扱えない。並べ替え・切り取り・コピーでは、メモは動かない（コピーもされない）。
+  * メモの枠は、Excel と同じく `Shapes` のほかの図形とコントロールの後に、メモの順（行の順）に `Comment 1`、`Comment 2` … として入る（`Type` は `msoComment`（4）、`Visible` はメモを常に表示するかどうか。`Comment.Shape` も同じもの）。`TopLeftCell` は、表示しているメモでは Excel が新しいメモの枠を置く位置（セルの 1 つ右の列・1 つ上の行）で、表示していないメモでは Excel がファイルから読んだブックと同じくエラー 1004。枠を動かした位置・大きさ・書式は読まない。名前は Excel ではメモを作った順の番号で、行の順とは違うことがある。
+  * スレッド形式のコメント（`CommentsThreaded`）は扱えない。並べ替え・切り取り・コピーでは、メモは動かない（コピーもされない）。
 * **書式:** 次の書式はブックに保持し、保存する。セルの挿入・削除、コピー・切り取り、並べ替えで、セルと一緒に動く。`Font`（`Name` / `Size` / `Bold` / `Italic` / `Underline` / `Strikethrough` / `Color` / `ColorIndex` / `Superscript` / `Subscript`）、`Interior`（`Color` / `ColorIndex` / `Pattern` / `PatternColor`）、`Borders`（`LineStyle` / `Weight` / `Color` / `ColorIndex`。`Borders(xlEdgeBottom)` などの各辺と、辺を指定しない `Borders`、`BorderAround`）、`HorizontalAlignment` / `VerticalAlignment` / `WrapText` / `ShrinkToFit` / `IndentLevel` / `Orientation`、`Locked` / `FormulaHidden`、`ColumnWidth` / `RowHeight`、`Hidden`（行全体・列全体）、`Merge` / `UnMerge` / `MergeCells` / `MergeArea`、表示形式 `NumberFormat`、シート見出しの色（`Tab.Color`）。セルによって値の違う範囲から読むと、VBA の `Null` にあたる `null` を返す。行全体・列全体に設定した書式は、その行・列に後から書き込んだセルにも付く。画面が無いので**描画はしない**（`AutoFit` は何もしない）。これ以外の書式のプロパティ（`ThemeColor`、`TintAndShade`、`Style` など）は、どの値でも受け付け、同じ範囲から読むと設定した値を返すが、保存しない。
+  * `Range.DisplayFormat`（読み取りだけ）は、ブックの条件付き書式が与える書式を、セルの書式に重ねたもの: `Font`（`Color`・`Bold`・`Italic`・`Strikethrough`・`Underline`）、`Interior`（`Color`・`Pattern`）、`NumberFormat`。カラー スケールの色も `Interior.Color` になる。ほかのプロパティはセルの書式と同じ。条件付き書式はブックにあるものだけで、プログラムからは追加できない（`FormatConditions` は無い）。
 * **イベント:** プロジェクトのブックとそのシートの `@on` のハンドラ（`objects/ThisWorkbook.ras` とシートのファイル。§12.2）を、プログラムの操作に応じて呼び出す。順序は Excel が起こす順序に合わせ、`tools/standin-check` で Excel 2021 の実機と突き合わせている。プロジェクトのブック・そのシート・`Application` を指している `WithEvents` の変数のハンドラ（§12.2.2）も、同じ表に従って呼ぶ。シートの上のコントロールのイベント（§12.2.1）は、プログラムがコントロールの値を変えたとき（下の「コントロール」）と、シートプレビューの実行モードでの操作（§14.10.10）で起こす。
 * **コントロール:** シートの ActiveX コントロールとフォームコントロールを、プロジェクトのブックのファイルから読み込み（`ras_book` の `Book.controls`）、プログラムの実行中はその状態を持つ。
   * ActiveX コントロールは、シートのメンバー（`Sheet1.CheckBox1`、`this.TextBox1`）、`OLEObjects(名前 | 番号)`（`.Object` がコントロール）、`Shapes(名前).OLEFormat.Object` で参照できる。`Value`・`Text`・`Caption`・`Enabled`・`Visible`・`LinkedCell`・`ListFillRange`・`GroupName`・`Min`・`Max`・`SmallChange`・`LargeChange`、リスト・コンボ ボックスの `ListIndex`・`ListCount`・`List(i)`・`AddItem`・`RemoveItem`・`Clear` を持つ。値は、リンクするセル（`LinkedCell`）があればそのセルを読み書きする（セルへの書き込みでシートの `Change` は起こさない。Excel と同じ）。リスト・コンボ ボックスの項目は、`ListFillRange` のセルか `AddItem` で加えたもの。`BackColor`・`Locked` などの見た目の設定は、値を覚えるだけ。位置と大きさ（`Left`・`Top`・`Width`・`Height`）は扱えない（エラー 445）。
@@ -2692,6 +2699,9 @@ Excel を COM で操作できない環境でも、Excel を操作するプログ
   * `Calculate` は、数式を書き込んだシートと、書き換えたセルに依存する数式のあるシートで起こす（`NOW` などの揮発性関数だけのシートでは起こさない）。`Calculate` / `SheetCalculate` のハンドラがあるときは、セルを書き換えるたびにその場で計算する。
   * `Hyperlink.Follow` で `FollowHyperlink` を起こすこと（Excel の説明はリンクをクリックしたときのもので、リンク先へ移動した後に起こるとされる）は、Excel の実機と突き合わせていない（`tools/standin-check` の `events.links`）。
   * `Workbook.Open`、ユーザーの操作で起きるイベント（`BeforeDoubleClick` / `BeforeRightClick`、クリックによる `FollowHyperlink`）、ウィンドウのイベント、`Workbooks.Open` で開いたほかのブックのイベントは起こさない。
+* **文字列の変換・書式（VBA の関数）:** 日本語版の Excel と同じ結果にする（Excel 2021 と突き合わせた）。
+  * `StrConv`: 変換（0 以外の変換の指定）では、Excel と同じくシステムのコード ページ（932、Shift_JIS）を通す。932 に無い文字（波ダッシュ「〜」U+301C、`€`、U+2212 など）は「?」（`vbWide` では「？」）、記号の付いたラテン文字は記号を除いた文字（`é` → `e`）になる。`vbProperCase` は、ほかの変換の後に単語の頭を大文字にする。
+  * `Format` の日付の書式（`yyyy`・`yy`・`m`・`mm`・`d`・`dd`・`h`・`hh`・`n`・`nn`・`s`・`ss` と、`/`・`:`・`_`・空白・`年` などの文字、`"…"`・`\` の文字）は RAS が書式にする。VBA と同じく、時（`h`・`hh`）の直後の `m`・`mm` は分（`hh:mm`）、ほかは月（`mm:ss` は月）。それ以外の書式（`ddd`・`AM/PM` など）は `WorksheetFunction.Text` で書式にする（`TEXT` は `n` を分として読まない）。
 * **ファイルと正規表現:** `Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp`・`ADODB.Stream` は、ランタイムの JavaScript 実装を使う（§14.10.5）。ほかの COM オブジェクトは作れない（エラー 429）。
 * **Excel が必要なもの:** 手書き VBA（`Application.Run`）、ほかのアプリケーションとのクリップボードの受け渡し、別のブック・新しいブックへのシートのコピーと移動、ダイアログ（`GetOpenFilename` など）、`Application.OnTime` は、Excel が必要である旨のエラー 445 になる。未実装のメンバーはエラー 438。
 * **保存:** プロジェクトのブックと `Workbooks.Open` で開いたファイルは上書きしない。プログラムが変更したブックは、終了時（および `Save` / 開いたファイルへの `SaveAs` のとき）に `build/debug/workbooks/<ブック名>` に保存し、デバッグ コンソールに表示する。保存は umya-spreadsheet で行う。VBA プロジェクト（その署名も）・ActiveX コントロール・フォームコントロール・グラフ・SmartArt・ピボットテーブル・スライサーなどは残るが、umya-spreadsheet が持たないもの（フォームコントロールの VML。フォークの `FORK.md` の「足りないもの」）は落ちる。マクロの無いブックは `.xlsx` で保存する。
@@ -3432,7 +3442,18 @@ export function rebuild() {
   * `value`・`min`・`max`・`caption`・`message`・`step(by = 1)`、`cancelled`（中止ボタンか × が押された。押されると「中止中…」にして無効にする）、`close()`（何度呼んでもよい。閉じた後も `value` は最後の値を返す）。
   * × はフォームを閉じずに `cancelled` を `true` にする（閉じるのは `close()`）。値を変えたときと `cancelled` を読んだとき、前の描き直しから 0.1 秒以上たっていれば（`max` に達したときはすぐに）、`Repaint` と `DoEvents` で描き直し、ボタンの操作を受け取る。
 * **生成する VBA:** 標準モジュール `RAS_Dialogs`、クラス モジュール `Dialog`・`DialogField`・`Progress`・`RAS_DialogHost` と、使った部品（`ProgressBar`・`FilePicker`・`ValidationSchema` など）、`on` のクラス（`RAS_On_CommandButton_Click` など）、フォーム `RAS_Dialog`。`×` の扱いだけを `RAS_Dialog` のコード（`UserForm_QueryClose`）が受け持つ。
-* **デバッグ実行:** フォームのパネル（§14.10.7）に表示し、操作できる。モードレスのフォームは、表示中に `DoEvents` が呼ばれるたびに変更を描き、パネルの操作をその場で受け取る（待たない）。Excel のないテスト・`ras run` では、ほかのフォームと同じく表示はエラー 429。
+* **デバッグ実行:** フォームのパネル（§14.10.7）に表示し、操作できる。モードレスのフォームは、表示中に `DoEvents` が呼ばれるたびに変更を描き、パネルの操作をその場で受け取る（待たない）。Excel のないテスト・`ras run` では、ほかのフォームと同じく表示はエラー 429（下の応答を与えれば表示しないので動く）。
+* **応答（`answerDialog`）:** ボタンを押した後の流れを、テスト・`ras run`・`ras excel run`（§14.17）で通しで確かめるため、`choose` / `Dialog.show()` に表示せずに応答させる。`import { answerDialog } from "dialog"` の `answerDialog(answer)` で応答を足すと、次に表示する `choose` / `show()` が表示の代わりに使う（足した順に使う）。CLI では `ras run --dialog <応答>` / `ras excel run --dialog <応答>`（繰り返し指定できる）、デバッグ実行では `launch.json` の `answers` の `"dialog": ["…"]`。
+  ```typescript
+  answerDialog("別名で確定");                            // choose のボタン（文字列か 0 から数えた番号）
+  answerDialog("形式=TSV|出力先=C:/out.tsv|見出しを出力する=false|シート=A,C|OK");
+  answerDialog("×");                                    // タイトル バーの ×（-1 を返す）
+  ```
+  * 応答は `|` で区切った部分の並び。`=` のある部分は項目の値（見出しで指定する。`checkbox` は文字列、見出しの無い項目は `#番号`）、無い部分は押すボタン（文字列か番号。`×` か `-1` は ×）。ボタンを省くと Enter のボタン（`enter`）。値は、テキスト・パスワード・コンボ・ファイルは文字列、`select`・`radio`・`list` は選択肢の文字列か番号、複数選択の `list` は `,` で区切った選択肢、`checkbox` は `true` / `false`。
+  * フォームを作ってコントロールを並べ（表示はしない）、値をコントロールに入れ（表示中の入力と同じく `onChange` が動く）、ボタンを押したときと同じ処理（規則の検証・`onSubmit`）をする。閉じなければ（検証のエラー・`onSubmit` が `false`）、理由（項目とエラー）を付けたエラー 5 にする。見出し・ボタン・選択肢が無いときもエラー 5。Excel の中でも同じ VBA（MSForms のコントロールとイベント）を通る。
+  * `answeredDialogs(): string[]` は応答したダイアログ（`「タイトル」 メッセージ → ボタン`）、`unusedDialogAnswers(): string[]` は使わなかった応答を返し、記録を消す。`ras run` / `ras excel run` は両方を表示する（`[Dialog] …`・「使わなかった応答」。`--json` では `dialogs` の `kind: "dialog"`、`ras excel run` は `answeredDialogs`・`unusedAnswers`）。
+  * `answerDialog` と、`ras excel run` が読む `RAS_DialogReport` は、プロジェクトが呼ばなくても VBA に出力する（`RAS_Dialog` のコードが参照する）。
+  * `ras test --excel` で VBA にしたテストファイル（§14.12.7）では、応答で閉じないときのエラーは `Dialog` のクラスの中で起きるため、VBE の「クラス モジュールで中断」によって `Application.Run` のエラー 40040 になる（`toThrow(5)` では確かめられない）。`Progress` は応答の対象ではない（モードレスで待たない）。
 * **制限:** 配置は 1 列だけで、項目の大きさは文字数からの目安（フォームのフォントの Yu Gothic UI 10pt）。項目の追加・削除は表示する前だけ。複数選択のリストはリスト ボックスではなくチェック ボックスの並び（RAS では `ListBox.Selected(i)` に代入できないため）。
 
 #### 14.11.16 アンカー（`anchor`）
@@ -3803,11 +3824,11 @@ ras run ask --msgbox vbYes --inputbox "2026/4"
 * **実行:** デバッグ用の JavaScript を `build/debug/` に出力し（`ras build --target js` と同じ）、JavaScript のランタイムで `ras-main.js` を実行する。Excel の操作は、Windows でも常にExcel 互換レイヤー（§14.10.8）に対して行う。
 * **ランタイム:** 環境変数 `RAS_NODE`、PATH の `node`、VS Code の実行ファイル（`ELECTRON_RUN_AS_NODE` で Node として動かす）の順に探す。Excel 互換レイヤーのアドオンは、環境変数 `RAS_BOOK_ADDON`、`ras` と同じフォルダーの `ras_book.node` の順に探す。`ras test` も同じ。
 * **表示するもの:** `debug.print` の行（実行中に表示）、表示したダイアログとその応答、実行時エラー（VBA のエラー番号・説明・`.ras` の位置）、変更されたセルの差分（§14.14 の `diff` と同じ形式。読み込んだファイルと、保存した `build/debug/workbooks/` のブックを比べる）。`--no-diff` で差分を出さない。
-* **ダイアログの応答:** `--msgbox <vbYes など>`・`--inputbox <文字列>`・`--open-file <パス>`・`--save-file <パス>`（`false` でキャンセル）を、表示される順に指定する。指定のない `msgBox` は `vbOK`、`inputBox` は既定値（無ければキャンセル）で、その旨を表示する。応答のないファイルの選択ダイアログはエラー 445。
+* **ダイアログの応答:** `--msgbox <vbYes など>`・`--inputbox <文字列>`・`--open-file <パス>`・`--save-file <パス>`（`false` でキャンセル）を、表示される順に指定する。`dialog` モジュールの `choose` / `Dialog.show()` には `--dialog <応答>`（§14.11.15 の `answerDialog` と同じ書き方。表示せずに応答する）。指定のない `msgBox` は `vbOK`、`inputBox` は既定値（無ければキャンセル）で、その旨を表示する。応答のないファイルの選択ダイアログはエラー 445。
 * **引数のある関数:** `ras run Module.f --arg 3 --arg 支店A` は、引数のある関数（`@udf` の関数も）を、`--arg` の値を順に引数にして呼ぶ。値は引数の型に変換する（`int` / `long` などは VBA の `CInt` / `CLng` と同じ丸め、`double` は数値、`boolean` は `true` / `false`、`date` は `2026/4/1` の形、`string` はそのまま、`any` は数値として読めれば数値）。変換できなければ実行時エラー 13、数が合わなければ 450 にする。戻り値と、`byref` の引数の実行後の値を表示する（`--json` では `result` と `byref`）。`ras run --list` は、引数を与えて呼べる関数をシグネチャとともに別に示す。
 * **イベント（`@on` のハンドラ）:** `--event` は利用者の操作を互換レイヤーで行い、そのイベントを起こす（シートのパネルの実行モード（§14.14）と同じ）。`open`（`Workbook.Open`）、`activate:シート`、`select:シート!A1`（`SelectionChange`）、`enter:シート!A1=値`（`Change`。`=` の後が空ならクリア）、`double-click:シート!A1` / `right-click:シート!A1`（`BeforeDoubleClick` / `BeforeRightClick`）、`click:シート!名前`（ActiveX コントロールなら `Click` など、図形・フォームコントロールなら `@on("<名前>.Click")` のハンドラ）。シートは見出しの名前かコード名。複数与えると順に行い、関数を指定したときはその後に行う。関数を省いて `--event` だけでもよい。ハンドラのエラーは結果の `eventErrors` に入る。
 * **置き換え:** `--replace-run <マクロ名>=<モジュール名.関数名>` は、`application.run` で呼ぶ手書き VBA（および `types/*.d.ras` に宣言した手書きの関数）の代わりに、プロジェクトの関数を呼ぶ。`--replace-object <ProgID>=<モジュール名.クラス名>` は、`createObject` / `new` で作る COM オブジェクトの代わりに、プロジェクトのクラスのインスタンス（関数を指定したときは、その戻り値）を使う。テストの `mockRun` / `mockCreateObject`（§14.12.6）と同じ仕組みである。指定した関数・クラスが無ければ、呼ばれた時点でエラーにする。
-* **デバッグ実行での指定:** VS Code のデバッグ実行（§14.10）では、同じものを `launch.json` の `answers` に書く: `{ "msgBox": ["vbYes"], "inputBox": ["2026/4"], "openFile": [], "saveFile": [], "run": { "Legacy": "Mocks.legacy" }, "createObject": { "ADODB.Connection": "Mocks.FakeConnection" } }`。応答の指定のないダイアログは、これまでどおりに表示・応答する。実際の Excel に接続している場合も、RAS から呼ぶ `msgBox` / `inputBox` / `application.run` / `createObject` に効く（手書き VBA の出すダイアログには効かない）。
+* **デバッグ実行での指定:** VS Code のデバッグ実行（§14.10）では、同じものを `launch.json` の `answers` に書く: `{ "msgBox": ["vbYes"], "inputBox": ["2026/4"], "openFile": [], "saveFile": [], "dialog": ["OK"], "run": { "Legacy": "Mocks.legacy" }, "createObject": { "ADODB.Connection": "Mocks.FakeConnection" } }`。応答の指定のないダイアログは、これまでどおりに表示・応答する。実際の Excel に接続している場合も、RAS から呼ぶ `msgBox` / `inputBox` / `application.run` / `createObject` に効く（手書き VBA の出すダイアログには効かない）。
 * **`--view`:** 実行後のブックをグリッドで表示する HTML を `build/view/<ブック名>.html` に作る（§14.14 の `view`。変更されたセルを強調する）。
 * **`--json`:** `entry`・`ok`・`printed`（`debug.print` の行）・`dialogs`（`kind`・`prompt`・`answer`・`answered`）・`error`（`code`・`description`・`source`・`file`・`line`）・`eventErrors`・`notes`・`workbooks`（`name`・`file`・`source`・`diff`）を 1 つのオブジェクトで出力する。
 * **終了コード:** 正常に終われば 0、実行時エラーで終われば 1、コンパイル エラーなどで実行できなければ 2。
@@ -4076,12 +4097,16 @@ ras excel compile                                   # VBA をコンパイルし�
 ras excel run Report.rebuildReport                  # 関数を実行する（モジュール名は省ける）
 ras excel run checkReport "C:\data\報告書.xlsx" 3 --json
 ras excel run Hand.boom --book Hand.xlsm --timeout 60
+ras excel run ask --msgbox vbNo --inputbox 山田       # MsgBox・InputBox に応答する
+ras excel run exportSheet --dialog "形式=TSV|OK"      # dialog モジュールのダイアログに応答する
 ```
 
 * **ブック:** `--book`、なければ `ras.toml` の `project.workbook`。ブックそのものは書き換えない。`build/excel/run-<時刻>/` にコピーし、オフライン書き込み（`ras pack` と同じ。§14.9）でプロジェクトを書き込んだもの（`.xlsx` は `.xlsm` に変換する）を開く。書き込めない場合（コンパイル エラー、ドリフト・同名の手書きモジュール。`--overwrite` で上書きする）は何もしない。実行の前の状態を `before/` に、実行の後に開いているブックを `after/` に保存する。フォルダーは新しい 5 回分を残す。
 * **Excel:** 新しいインスタンスを起動する（ユーザーが開いている Excel は使わない）。既定では最小化して表示する（`--visible` で通常の大きさで表示。非表示にしないのは、非表示の Excel では `Worksheet.Activate` でブックが切り替わらないなど動作が異なるため）。`AutomationSecurity` を低にしてブックのマクロ（`Workbook_Open` を含む）を動かす。終わったらブックを保存せずに閉じて終了させ、終了しなければプロセスを終わらせる（`--keep-open` は `--visible` のときに Excel を残す）。
 * **ダイアログ:** 呼び出しの間は §14.10.6 のダイアログ監視を「位置の取得」の応答で動かす。表示されたダイアログの内容を読み取り、次のように応答して、結果に含める。
-  * `MsgBox` など: 既定の応答（§14.10.6 の `dismiss` と同じ）。
+  * `MsgBox` など: 既定の応答（§14.10.6 の `dismiss` と同じ）。`--msgbox <vbYes など>` を与えると、`MsgBox`（標準のメッセージ ボックス）に表示された順にその結果のボタンを押す（ボタンの ID が `vbOK` 1〜`vbNo` 7 と同じ）。既定の応答では閉じられない「はい・いいえ」のダイアログも、これで先へ進める。
+  * `InputBox`（VBA の `InputBox`。Excel の `Application.InputBox` は対象外）: `--inputbox <文字列>` を与えると、表示された順に入力欄にその文字列を入れて OK を押す。与えなければ既定の応答（キャンセル）。
+  * `dialog` モジュールの `choose` / `Dialog.show()`: `--dialog <応答>` を与えると、関数を呼ぶ前に `Application.Run` で `RAS_Dialogs.answerDialog` に渡し、ダイアログは表示せずに応答する（§14.11.15）。実行の後に、応答したダイアログと使わなかった応答を表示する。使わなかった `--msgbox` / `--inputbox` も表示する。
   * VBA の実行時エラー: 「デバッグ」を押し、VBE の選択位置（`ActiveCodePane.GetSelection`）からモジュール・行・その行のコードを読み取ってから、VBA プロジェクトをリセットする（VBE の「リセット」）。`Application.Run` は「デバッグ」を押した時点でエラー（40040）を返して中断モードが残るため、読み取りとリセットは呼び出し側でも行う。
   * コンパイル エラー（VBE のメッセージ）: 「OK」で閉じ、同じく位置を読み取ってリセットする。
   * RAS のエラー表示（`erl` を有効にしたマクロ入口の `MsgBox`。タイトル「RAS」。§12.4）: 「OK」で閉じ、メッセージからエラー番号・説明・`.ras` の位置を読み取る。
@@ -4099,7 +4124,7 @@ ras excel run Hand.boom --book Hand.xlsm --timeout 60
   * 比べるもの: 実行の結果（戻り値・エラー番号・時間切れ）、表示されたダイアログ（種類・文・応答の順。VBA の止まった位置は比べない）、実行の後に開いているブック（実行したブックどうし、ほかは名前で対応付ける。§14.14 の `diff` と同じ形式で「元 → 移植」の差分を表示する）。`--ignore <シート名>` / `--ignore <シート名>!<範囲>` に当たるセルは比べない（日時など毎回変わるもの）。
   * `--json` は `entry`・`args`・`baseline` / `port`（`workbook`・`macro`・`seconds`・`timedOut`・`returned`・`error`・`failed`・`openError`・`dialogs`）・`workbooks`（`name`・`role`: `main` / `other`・`same`・`diff`・`note`）・`same` を出力する。
   * 終了コードは、同じなら 0、違いがあれば 1、どちらかのブックを開けない・プロジェクトを書き込めないなどで比べられなければ 2。
-* **`--json`:** `workbook`（開いたコピー）・`ok`・`dialogs`（`kind`: `message` / `input` / `runtimeError` / `compileError` / `rasError` / `other`、`title`・`texts`・`answer`・`reset`・`error`（`number`・`description`）・`location`（`module`・`line`・`code`・`ras`（`file`・`line`）））・`entry`・`args`・`seconds`・`returned`・`error`・`timedOut`・`workbooks`（`name`・`path`・`changed`・`saved`・`diff`）・`compiled` を 1 つのオブジェクトで出力する。
+* **`--json`:** `workbook`（開いたコピー）・`ok`・`dialogs`（`kind`: `message` / `input` / `runtimeError` / `compileError` / `rasError` / `other`、`title`・`texts`・`answer`・`reset`・`error`（`number`・`description`）・`location`（`module`・`line`・`code`・`ras`（`file`・`line`）））・`entry`・`args`・`seconds`・`returned`・`error`・`timedOut`・`workbooks`（`name`・`path`・`changed`・`saved`・`diff`）・`compiled`・`answeredDialogs`（`--dialog` で応答したダイアログ）・`unusedAnswers`（使わなかった応答）を 1 つのオブジェクトで出力する。
 * **終了コード:** 正常に終われば 0、実行時エラー・コンパイル エラーで止まった、または時間切れで終わらせた場合は 1、書き込めない・Excel を起動できないなどで実行できなければ 2。
 
 ## 15. プロジェクト構成

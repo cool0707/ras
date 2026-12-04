@@ -32,7 +32,7 @@ fn points(x: f64, y: f64, x2: f64, y2: f64) -> [f64; 4] {
     [pt(x), pt(y), pt(x2 - x), pt(y2 - y)]
 }
 
-fn css_color(
+pub(super) fn css_color(
     c: &umya_spreadsheet::Color,
     theme: &umya_spreadsheet::drawing::Theme,
 ) -> Option<String> {

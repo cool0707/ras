@@ -560,6 +560,28 @@ impl JsBook {
             .unwrap_or(Json::Null))
     }
 
+    /// A format of the cells of a range as shown, with their conditional formats
+    /// (`DisplayFormat`): null when the cells differ.
+    #[napi]
+    pub fn display_format(
+        &mut self,
+        i: u32,
+        r1: f64,
+        c1: f64,
+        r2: f64,
+        c2: f64,
+        prop: String,
+    ) -> Result<Json> {
+        let i = sheet(&self.inner, i)?;
+        Ok(self
+            .inner
+            .display_format_of(i, range(r1, c1, r2, c2)?, &prop)
+            .map_err(err)?
+            .as_ref()
+            .map(to_json)
+            .unwrap_or(Json::Null))
+    }
+
     #[napi]
     pub fn set_format(
         &mut self,
@@ -770,6 +792,51 @@ impl JsBook {
         self.inner
             .remove_hyperlinks(i, range(r1, c1, r2, c2)?)
             .map_err(err)
+    }
+
+    /// The sheet the workbook opens at (from 0).
+    #[napi]
+    pub fn active_tab(&self) -> u32 {
+        self.inner.active_tab() as u32
+    }
+
+    /// Makes sheet `i` the one the workbook opens at.
+    #[napi]
+    pub fn set_active_tab(&mut self, i: u32) -> Result<()> {
+        let i = sheet(&self.inner, i)?;
+        self.inner.set_active_tab(i).map_err(err)
+    }
+
+    /// How sheet `i` is shown in the window (`Window`): zoom, view, panes, scroll, selection.
+    #[napi]
+    pub fn window(&self, i: u32) -> Result<Json> {
+        let i = sheet(&self.inner, i)?;
+        self.inner.window_of(i).map_err(err)
+    }
+
+    /// Changes how sheet `i` is shown (`prop`: zoom, view, gridlines, headings, zeros, scroll,
+    /// freeze, select; `value`: a value or an array of them).
+    #[napi]
+    pub fn set_window(&mut self, i: u32, prop: String, value: Json) -> Result<()> {
+        let i = sheet(&self.inner, i)?;
+        let values = match &value {
+            Json::Array(list) => list.iter().map(from_json).collect::<Result<Vec<_>>>()?,
+            v => vec![from_json(v)?],
+        };
+        self.inner.set_window(i, &prop, &values).map_err(err)
+    }
+
+    /// The workbooks the workbook file `path` links to, as `Workbook.LinkSources(xlExcelLinks)`
+    /// lists them.
+    #[napi]
+    pub fn links(path: String) -> Result<Vec<String>> {
+        init_lang();
+        let data = std::fs::read(&path).map_err(|e| err(format!("{path}: {e}")))?;
+        let dir = Path::new(&path)
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Ok(ras_workbook::external::workbook_links(&data, &dir))
     }
 
     /// The notes of the cells of sheet `i`: `[{ row, col, text, author, visible }]`, by rows.

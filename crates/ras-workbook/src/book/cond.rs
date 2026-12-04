@@ -556,6 +556,47 @@ impl Book {
         out
     }
 
+    /// A format of the cells of `r` as they are shown (`Range.DisplayFormat`): what the
+    /// conditional formats give them, over their own formats (`format_of`). None when the cells
+    /// differ. The conditional formats give the font's color, bold, italic, strikethrough and
+    /// underline, the fill and the number format; the other properties are the cells' own.
+    /// `numberformat` is only the conditional formats' (None where a cell has none).
+    pub fn display_format_of(&mut self, si: usize, r: RangeRef, prop: &str) -> Result<Option<Val>> {
+        self.check_sheet(si)?;
+        let theme = self.file.theme().clone();
+        let fx = self.cond_effects(si, r, &|c| super::view::css_color(c, &theme));
+        if prop == "numberformat" {
+            // Only where every cell has one (the cells' own number formats are read elsewhere).
+            let mut codes = r
+                .iter()
+                .take(100_000)
+                .map(|at| fx.get(&(at.row, at.col)).and_then(|f| f.num_fmt.clone()));
+            let first = codes.next().flatten();
+            return Ok(first
+                .filter(|c| codes.all(|x| x.as_ref() == Some(c)))
+                .map(Val::Text));
+        }
+        if fx.is_empty() {
+            return self.format_of(si, r, prop);
+        }
+        let mut first: Option<Val> = None;
+        for at in r.iter().take(100_000) {
+            let v = match fx.get(&(at.row, at.col)).and_then(|f| shown_prop(f, prop)) {
+                Some(v) => v,
+                None => match self.format_of(si, RangeRef::cell(at), prop)? {
+                    Some(v) => v,
+                    None => return Ok(None),
+                },
+            };
+            match &first {
+                None => first = Some(v),
+                Some(f) if *f != v => return Ok(None),
+                _ => {}
+            }
+        }
+        Ok(first)
+    }
+
     /// A threshold's value among the numbers of a rule (sorted).
     fn threshold(&mut self, si: usize, v: &Cfvo, nums: &[f64]) -> Option<f64> {
         let (min, max) = (*nums.first()?, *nums.last()?);
@@ -1201,4 +1242,41 @@ pub fn icon_svg(set: &str, i: usize) -> Option<String> {
     Some(format!(
         "<svg viewBox=\"0 0 16 16\" width=\"100%\" height=\"100%\">{body}</svg>"
     ))
+}
+
+/// A format property (`font.color`, `interior.pattern`, ...) as the conditional formats give it
+/// to a cell (None: they do not give it), in the values `format_of` reads.
+fn shown_prop(f: &CondFx, prop: &str) -> Option<Val> {
+    let colour = |s: &str| {
+        u32::from_str_radix(s.trim_start_matches('#'), 16)
+            .ok()
+            .map(|rgb| Val::Num(super::format::bgr(rgb)))
+    };
+    match prop {
+        "font.color" => f.color.as_deref().and_then(colour),
+        "font.bold" => f.bold.map(Val::Bool),
+        "font.italic" => f.italic.map(Val::Bool),
+        "font.strikethrough" => f.strike.map(Val::Bool),
+        // xlUnderlineStyleSingle / xlUnderlineStyleNone.
+        "font.underline" => f.underline.map(|u| Val::Num(if u { 2.0 } else { -4142.0 })),
+        "interior.color" => f
+            .fill
+            .as_deref()
+            .or_else(|| {
+                f.pattern
+                    .as_ref()
+                    .map(|p| p.2.as_deref().unwrap_or("#FFFFFF"))
+            })
+            .and_then(colour),
+        // xlSolid, or the pattern's xlPattern.
+        "interior.pattern" => {
+            if f.fill.is_some() {
+                Some(Val::Num(1.0))
+            } else {
+                None
+            }
+        }
+        "numberformat" => f.num_fmt.clone().map(Val::Text),
+        _ => None,
+    }
 }

@@ -1988,12 +1988,60 @@ function intervalDiff(interval, d1, d2) {
     }
 }
 
+/**
+ * The parts of a date pattern of `Format` (`yyyy/mm/dd hh:nn:ss`, `yyyymmdd_hhnnss`, `h時m分`), or
+ * null for a pattern it leaves to Excel (`ddd`, `AM/PM`, `ggge`…). As in VBA, `m` / `mm`
+ * right after an hour is the minute (`mm:ss` is the month, as in VBA).
+ */
+function dateTokens(p) {
+    const out = [];
+    let i = 0;
+    while (i < p.length) {
+        const c = p[i];
+        if (c === '"') {
+            const end = p.indexOf('"', i + 1);
+            if (end < 0) return null;
+            out.push({ text: p.slice(i + 1, end) });
+            i = end + 1;
+            continue;
+        }
+        if (c === "\\") {
+            if (i + 1 >= p.length) return null;
+            out.push({ text: p[i + 1] });
+            i += 2;
+            continue;
+        }
+        const run = /^(y+|m+|d+|h+|n+|s+)/i.exec(p.slice(i));
+        if (run) {
+            const t = run[1].toLowerCase();
+            const field = { yyyy: "yyyy", yy: "yy", mm: "mm", m: "m", dd: "dd", d: "d", hh: "hh", h: "h", nn: "nn", n: "n", ss: "ss", s: "s" }[t];
+            if (field === undefined) return null;
+            out.push({ field });
+            i += t.length;
+            continue;
+        }
+        if (/[a-zA-Z#0?@%*;]/.test(c)) return null;
+        out.push({ text: c });
+        i++;
+    }
+    const fields = out.filter((t) => t.field);
+    if (fields.length === 0) return null;
+    for (let k = 0; k < fields.length; k++) {
+        const t = fields[k];
+        if (t.field !== "m" && t.field !== "mm") continue;
+        const before = fields[k - 1];
+        if (before && before.field[0] === "h") t.field = t.field === "mm" ? "nn" : "n";
+    }
+    return out;
+}
+
 /** `Format` for the common numeric and date patterns; anything else is formatted by Excel (`TEXT`). */
 function format(value, pattern) {
     if (pattern === undefined || pattern === "") return cstr(value);
     const p = String(pattern);
     const isDate = value instanceof RDate || (typeof value === "string" && /[/:-]/.test(value) && /[ymdhns]/i.test(p));
-    if (isDate && /^[ymdhnsYMDHNS/\-:. 年月日時分秒]+$/.test(p)) {
+    const parts = isDate ? dateTokens(p) : null;
+    if (parts !== null) {
         const d = dateArg(value);
         const p2 = (n) => String(n).padStart(2, "0");
         const fields = {
@@ -2004,7 +2052,7 @@ function format(value, pattern) {
             nn: p2(d.getUTCMinutes()), n: String(d.getUTCMinutes()),
             ss: p2(d.getUTCSeconds()), s: String(d.getUTCSeconds()),
         };
-        return p.replace(/yyyy|yy|mm|m|dd|d|hh|h|nn|n|ss|s/gi, (t) => fields[t.toLowerCase()]);
+        return parts.map((t) => (t.field ? fields[t.field] : t.text)).join("");
     }
     const num = /^(#,##)?(0+)(?:\.(0+))?(%)?$/.exec(p);
     if (num && !isDate) {
@@ -2047,11 +2095,52 @@ function kana() {
     kanaMaps = { narrow, wide };
     return kanaMaps;
 }
+let cp932 = undefined;
+/**
+ * The characters of Shift_JIS as Windows has it (code page 932), read from the decoder of the
+ * host (Node and browsers have one); null without one.
+ */
+function cp932Chars() {
+    if (cp932 !== undefined) return cp932;
+    cp932 = null;
+    try {
+        const dec = new TextDecoder("shift_jis", { fatal: false });
+        const set = new Set();
+        for (let b = 0; b < 0x80; b++) set.add(b);
+        for (let b = 0xa1; b <= 0xdf; b++) set.add(0xff61 + b - 0xa1);
+        const pair = new Uint8Array(2);
+        for (let lead = 0x81; lead <= 0xfc; lead++) {
+            if (lead >= 0xa0 && lead <= 0xdf) continue;
+            pair[0] = lead;
+            for (let trail = 0x40; trail <= 0xfc; trail++) {
+                if (trail === 0x7f) continue;
+                pair[1] = trail;
+                const ch = dec.decode(pair);
+                if (ch.length === 1 && ch !== "\ufffd") set.add(ch.charCodeAt(0));
+            }
+        }
+        cp932 = set;
+    } catch {
+        // No Shift_JIS decoder: the characters are kept.
+    }
+    return cp932;
+}
 function strConv(s, mode) {
     let out = cstr(s);
-    if (mode & 1) out = out.toUpperCase();
-    if (mode & 2) out = out.toLowerCase();
-    if ((mode & 3) === 3) out = cstr(s).toLowerCase().replace(/(^|\s)(\S)/g, (_, a, b) => a + b.toUpperCase());
+    // VBA converts through the system's code page (932 on Japanese Windows): a character it does
+    // not have becomes "?" with any conversion (the wave dash 〜 U+301C, €, U+2212), except a
+    // Latin letter with a mark, which becomes the letter (Windows' best fit: é → e).
+    const chars = (mode & ~(64 | 128)) !== 0 ? cp932Chars() : null;
+    if (chars !== null) {
+        out = out.replace(/[^\x00-\x7f]/gu, (c) => {
+            if (c.length === 1 && chars.has(c.charCodeAt(0))) return c;
+            const base = c.normalize("NFD")[0];
+            return /^[A-Za-z]$/.test(base) ? base : "?".repeat(c.length);
+        });
+    }
+    if ((mode & 3) === 3) out = out.toLowerCase().replace(/(^|\s)(\S)/g, (_, a, b) => a + b.toUpperCase());
+    else if (mode & 1) out = out.toUpperCase();
+    else if (mode & 2) out = out.toLowerCase();
     if (mode & 4) {
         out = out.replace(/[!-~]/g, (c) => String.fromCharCode(c.charCodeAt(0) + WIDE_OFFSET)).replace(/ /g, "　");
         out = out.replace(/[\uff61-\uff9f][ﾞﾟ]?/g, (c) => kana().wide.get(c) ?? c.split("").map((x) => kana().wide.get(x) ?? x).join(""));

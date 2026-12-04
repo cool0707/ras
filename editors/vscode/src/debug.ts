@@ -256,6 +256,7 @@ class RasDebugConfigurationProvider implements vscode.DebugConfigurationProvider
 				inputbox: a.inputBox ?? [],
 				openfile: a.openFile ?? [],
 				savefile: a.saveFile ?? [],
+				dialog: a.dialog ?? [],
 				run: a.run ?? {},
 				createObject: a.createObject ?? {},
 			});

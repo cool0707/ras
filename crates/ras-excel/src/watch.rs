@@ -9,6 +9,7 @@
 //! Each dialog it sees is also recorded ([`take_events`]), with where VBA stopped when the mode
 //! is [`Mode::Locate`].
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
@@ -30,10 +31,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, FindWindowExW, GetClassNameW, GetDlgCtrlID, GetWindow,
     GetWindowTextW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, PostMessageW,
     SendMessageTimeoutW, SetForegroundWindow, BM_CLICK, GW_OWNER, SMTO_ABORTIFHUNG, WM_CLOSE,
-    WM_COMMAND, WM_GETTEXT,
+    WM_COMMAND, WM_GETTEXT, WM_SETTEXT,
 };
 
-use crate::dialog::{is_dialog_class, Action, Button, Dialog, Kind, Mode, LOG_PREFIX};
+use crate::dialog::{is_dialog_class, Action, Button, Dialog, Given, Kind, Mode, LOG_PREFIX};
 use ras_i18n::{tr, trf};
 
 /// A call must have been outstanding this long before windows are looked at.
@@ -233,6 +234,9 @@ fn describe(window: HWND, uia: Option<&IUIAutomation>) -> Dialog {
             || class.to_ascii_lowercase().starts_with("richedit")
         {
             d.has_edit = true;
+            if d.edit == 0 {
+                d.edit = child.0 as isize;
+            }
         }
     }
     // Office draws its own dialogs without child windows; UI Automation still knows their content.
@@ -514,6 +518,10 @@ struct Seen {
     attempts: u32,
     last_ms: u64,
     gave_up: bool,
+    /// What it is answered with (kept for the retries: a scripted answer is taken once).
+    action: Action,
+    /// The text typed into it first (`--inputbox`).
+    text: Option<String>,
 }
 
 /// A dialog that was answered and whose aftermath is still to be handled once it has closed:
@@ -585,18 +593,26 @@ fn run() {
             continue;
         }
         for d in &dialogs {
-            let action = d.answer(mode);
             let answering = matches!(mode, Mode::Dismiss | Mode::Locate);
             match seen.iter_mut().find(|s| s.handle == d.handle) {
                 None => {
+                    let (action, text) = match answering.then(|| take_given(d)).flatten() {
+                        Some((action, text)) => (action, text),
+                        None => (d.answer(mode), None),
+                    };
                     seen.push(Seen {
                         handle: d.handle,
                         attempts: 1,
                         last_ms: now,
                         gave_up: false,
+                        action: action.clone(),
+                        text: text.clone(),
                     });
                     let answer = match &action {
-                        Action::Click(i) => Some(d.buttons[*i].label()),
+                        Action::Click(i) => Some(match &text {
+                            Some(t) => format!("{} ({t})", d.buttons[*i].label()),
+                            None => d.buttons[*i].label(),
+                        }),
                         Action::Close => Some(String::new()),
                         Action::Leave => None,
                     };
@@ -608,6 +624,9 @@ fn run() {
                     });
                     if answering {
                         say(&d.dismissed_report(&action));
+                        if let Some(t) = &text {
+                            type_text(d, t);
+                        }
                         act(d, &action, 1);
                         // A compile error (the VBE's message) or a run-time error answered with
                         // Debug leaves VBA in break mode: read where, then reset.
@@ -629,6 +648,7 @@ fn run() {
                     }
                 }
                 Some(s) => {
+                    let action = s.action.clone();
                     if action == Action::Leave
                         || !answering
                         || s.gave_up
@@ -643,10 +663,84 @@ fn run() {
                     }
                     s.attempts += 1;
                     s.last_ms = now;
+                    if let Some(t) = &s.text {
+                        type_text(d, t);
+                    }
                     act(d, &action, s.attempts);
                 }
             }
         }
+    }
+}
+
+/// The answers given in advance (`give_answers`): the MsgBox results and the InputBox texts,
+/// each used by the next dialog of its kind.
+static GIVEN: Mutex<(VecDeque<i32>, VecDeque<String>)> =
+    Mutex::new((VecDeque::new(), VecDeque::new()));
+
+/// Answers the next message boxes with these MsgBox results (`vbYes` = 6 …) and the next input
+/// boxes with these texts, in the order they are shown (`ras excel run --msgbox` / `--inputbox`).
+/// The dialogs after them get the answer of the mode.
+pub fn give_answers(msgbox: Vec<i32>, inputbox: Vec<String>) {
+    let mut g = GIVEN.lock().unwrap_or_else(|e| e.into_inner());
+    g.0 = msgbox.into();
+    g.1 = inputbox.into();
+}
+
+/// The answers given that no dialog used, and forgets them.
+pub fn unused_answers() -> (Vec<i32>, Vec<String>) {
+    let mut g = GIVEN.lock().unwrap_or_else(|e| e.into_inner());
+    (g.0.drain(..).collect(), g.1.drain(..).collect())
+}
+
+/// The next given answer for `d`, taken from the list, with the text to type; None when there
+/// is none for its kind. An answer whose button the dialog lacks is taken and reported.
+fn take_given(d: &Dialog) -> Option<(Action, Option<String>)> {
+    let mut g = GIVEN.lock().unwrap_or_else(|e| e.into_inner());
+    let given = match d.kind() {
+        Kind::Message => Given::Button(g.0.pop_front()?),
+        Kind::Input => Given::Text(g.1.pop_front()?),
+        _ => return None,
+    };
+    match d.given_action(&given) {
+        Some(action) => Some((
+            action,
+            match given {
+                Given::Text(t) => Some(t),
+                Given::Button(_) => None,
+            },
+        )),
+        None => {
+            say(&format!(
+                "{LOG_PREFIX}{}",
+                trf!(
+                    "指定された応答 {:?} のボタンがダイアログにありません: {}",
+                    "The dialog has no button for the given answer {:?}: {}",
+                    given,
+                    d.summary()
+                )
+            ));
+            None
+        }
+    }
+}
+
+/// Puts `text` into the text box of an input box.
+fn type_text(d: &Dialog, text: &str) {
+    if d.edit == 0 {
+        return;
+    }
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let _ = SendMessageTimeoutW(
+            hwnd(d.edit),
+            WM_SETTEXT,
+            WPARAM(0),
+            LPARAM(wide.as_ptr() as isize),
+            SMTO_ABORTIFHUNG,
+            1000,
+            None,
+        );
     }
 }
 

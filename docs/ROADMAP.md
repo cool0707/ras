@@ -37,13 +37,13 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 22 | P1 | 非対話のエラー（エラーのダイアログを出さず、呼び出し元がエラーを受け取る） | 人間・AI | 実装済み（§12.4.1 の `RAS_ErrorDialogs`・`RAS_LastError`） |
 | 23 | P1 | 中断された `ras test --excel` の Excel の後片付け | 人間・AI | 実装済み（§14.12.7。ジョブ オブジェクトと、次の起動での片付け） |
 | 24 | P2 | プロジェクトの間で共有するモジュール | 人間 | 未着手 |
-| 25 | P2 | 互換レイヤーのウィンドウの情報（表示倍率・開いたときのシート・外部リンク・フィルターの絞り込み） | 人間・AI | 未着手 |
+| 25 | P2 | 互換レイヤーのウィンドウの情報（表示倍率・開いたときのシート・外部リンク・フィルターの絞り込み） | 人間・AI | 実装済み（§14.10.8 の「ウィンドウ」「外部リンク」、テーブルのフィルターの `FilterMode`） |
 | 26 | P2 | 互換レイヤーで別の Excel を起動する・`Application.OnTime` | 人間・AI | 未着手 |
 | 27 | P2 | `ras book edit` / `ras book samples` で図形を追加・複製・書き換える | AI・人間 | 未着手 |
 | 28 | P2 | ジャグ配列（`T[][]` の行の取り出し・`push`） | 人間・AI | 未着手 |
 | 29 | P2 | VBA の 1 プロシージャ 64KB の上限の事前検出 | 人間・AI | 未着手 |
-| 30 | P3 | 互換レイヤーの残りの違い（`DisplayFormat`、`Shapes` のメモの枠、`--excel` での `format(now())`） | 人間・AI | 未着手 |
-| 31 | P3 | ダイアログ（`choose` など）を Excel で通しで確かめる手段 | 人間・AI | 未着手 |
+| 30 | P3 | 互換レイヤーの残りの違い（`DisplayFormat`、`Shapes` のメモの枠、`--excel` での `format(now())`） | 人間・AI | 実装済み（§14.10.8。`strConv` の「?」、`format` の日付の書式、`Shapes` のメモの枠、`DisplayFormat`。Excel 2021 と突き合わせた） |
+| 31 | P3 | ダイアログ（`choose` など）を Excel で通しで確かめる手段 | 人間・AI | 実装済み（§14.11.15 の `answerDialog`、`ras run --dialog`、§14.17 の `ras excel run --dialog` / `--msgbox` / `--inputbox`） |
 | 32 | P3 | 予約語との衝突を減らす（`local`・`inline`・`resume`・`write`） | 人間・AI | 未着手 |
 | 33 | P3 | プロジェクトの名前の変更（`ras project rename`）・ブックの全シートの検索（`ras book grep`） | AI・人間 | 未着手 |
 
@@ -55,7 +55,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 |---|---|---|---|
 | P1 | 書き換えたブック（`ras book edit`・シートプレビューの編集）を Excel で開く確認 | 7 | 利用者のブックを書き換えるので、壊れたときの損害が大きい。Excel の実機が要る |
 | P2 | プロジェクトの間で共有するモジュール | 24 | 6 つのチェッカーで最大 19 個のファイルを、プロジェクトのスクリプトで写し合っている |
-| P2 | `ras book edit` / `samples` の図形、互換レイヤーのウィンドウの情報・別の Excel、ジャグ配列、64KB の上限の検出 | 25〜29 | 下の「業務のチェッカーの開発から出たもの」 |
+| P2 | `ras book edit` / `samples` の図形、互換レイヤーの別の Excel、ジャグ配列、64KB の上限の検出 | 26〜29 | 下の「業務のチェッカーの開発から出たもの」 |
 | P3 | VBA で実行するテストファイルで `mock*`・`printed`・`toMatchSnapshot`・`useWorkbook` を使えるようにする | 16 | 今はファイルごと JavaScript で実行する |
 | P2 | Windows の Excel への橋渡し（`ras agent`） | 10 | Mac・Linux から本物の Excel で確かめる手段。CI の例は書いた |
 | P2 | Excel の実機での確認: `ras test --excel` の失敗の差分（`.start/`）、テスト エクスプローラーからブックを開く導線、互換レイヤーの図形の位置とメモ | 3・7・19 | 実装したが、Windows と Excel で動かしていない |
@@ -335,6 +335,9 @@ ras book new test/fixtures/sales.xlsx --sheet Sheet1=data/sales.csv --sheet Shee
 ### 25〜26. 互換レイヤーのウィンドウの情報・別の Excel
 
 * 表示倍率・開いたときのシート・外部リンク・フィルターの絞り込み（`filterMode`）が無いので、これを確かめるチェックは Excel でしか確かめられず、テストの期待値から除いている。
+  * **実装済み（2026-12-05、25）:** `Window`（`Workbook.Windows`・`Application.ActiveWindow`）が、作業中のシートの表示の設定（倍率・表示・枠線・見出し・ウィンドウ枠の固定・スクロール・選択範囲）をブックから読み書きし、保存する。開いたときのシートはブックの `activeTab`、選択範囲はシートごと。`Workbook.LinkSources(xlExcelLinks)` はファイルの外部リンクを Excel と同じパスで返す。`FilterMode` はテーブルのフィルターでも `True`、`ShowAllData` はテーブルのフィルターも解除する。
+  * 確かめたこと: 6 つのチェッカーのテストの報告書 20 冊を Excel 2021 と互換レイヤーで開き、開いたときのシート・アクティブ セル・選択範囲・外部リンク（UNC・相対パス・ルートからのパス）と、表示されている全シートの倍率・表示・枠線・見出し・固定・分割・スクロール・選択範囲を出力して比べ、すべて同じだった（223 行）。互換レイヤーと Excel で同じ変更（倍率・改ページ プレビュー・固定・分割・選択・シートの切り替え）をして保存したブックも、両方で同じに読めた。テーブルのフィルターの `FilterMode`・`ShowAllData` も同じ。外部リンクと開いたときのシートは、チェッカーのテストの報告書 50 冊すべてで Excel と同じ（Excel 2021 がリンクの横に書く絶対パス `absoluteUrl` を使う）。B-07・B-08・B-11 を含めたチェッカーの報告書のテストが、互換レイヤーと `--excel` の両方で通った。
+  * **残り（25）:** 選んだセルを見えるようにするスクロール（Excel はウィンドウの大きさで決める）はしない。固定していない分割は保存しない。リンクの更新・変更・解除（`BreakLink` など）は無い。チェッカーのテストで「Excel でだけ確かめるチェック」として期待値から除いていたもの（B-07・B-08・B-11、劣化建築の B-17）は、互換レイヤーでも確かめられるようになったので、期待値に含めた。
 * `CreateObject("Excel.Application")`・`Application.OnTime` が無いので、一括チェックの「50 冊ごとに Excel を起動し直す」処理には自動のテストが無い。
 
 ### 27. `ras book edit` / `samples` で図形を扱う
@@ -350,6 +353,14 @@ ras book new test/fixtures/sales.xlsx --sheet Sheet1=data/sales.csv --sheet Shee
 
 * 互換レイヤー: `strConv(s, vbNarrow)` などが、Shift_JIS に無い文字（波ダッシュ「〜」U+301C など）をそのまま残す。Excel は Shift_JIS を通すので「?」になる（テストファイルを VBA で実行して分かった。12条設備チェッカーの写真のラベル「写真No.2〜3」を読めていなかった）。Excel と同じに「?」にする。
 * 互換レイヤー: 条件付き書式の結果（`DisplayFormat`）が無い（赤字のチェックを諦めた）。`Shapes` に Excel ではメモの枠（`msoComment`）が入るが、互換レイヤーには入らない。`--excel` の中で `format(now(), "yyyymmdd_hhnnss")` が 1004 になった。
+* **実装済み（2026-12-04、30）:** Excel 2021 で測って互換レイヤーを合わせた。
+  * `strConv` は 0 以外の変換でコード ページ 932 を通す。932 に無い文字は「?」（`vbWide` では「？」）、記号の付いたラテン文字は記号を除いた文字（`é` → `e`）。9 つの変換の指定のすべてで Excel と同じ結果。`vbProperCase` がほかの変換を無視していたのも直した。
+  * `format` の日付の書式は RAS が書式にする（`_` などの文字を含むと `TEXT` に回り、`nn` を読めずに 1004 になっていた）。時の後の `mm` は分、ほかは月（VBA と同じ。`mm:ss` は月）。`hh:mm` を月にしていたのも直した。
+  * `Shapes` に、ほかの図形・コントロールの後にメモの枠（`Comment N`、`msoComment`）が入る。`Comment.Shape` も同じもの。表示していないメモの `TopLeftCell` は、Excel と同じくエラー 1004。
+  * `Range.DisplayFormat` は、ブックの条件付き書式の結果（フォントの色・太字・斜体・取り消し線・下線、塗りつぶし、表示形式）をセルの書式に重ねる（シートプレビューの条件付き書式の計算と同じもの）。
+* **残り（30）:** 互換レイヤーの図形の名前は、ファイルの名前のまま（日本語版 Excel が保存した「正方形/長方形 1」）だが、Excel の VBA は「Rectangle 1」を返す。メモの枠の名前は行の順の番号で、Excel の作った順と違うことがある。プログラムから条件付き書式を足す `FormatConditions` は無い。
 * `choose` などのダイアログのボタンを押す流れを、Excel で通しで確かめる手段が無い。
+  * **実装済み（2026-12-04、31）:** `dialog` モジュールの `answerDialog("形式=TSV|OK")` が、次の `choose` / `Dialog.show()` に表示せずに応答する（フォームを作って値をコントロールに入れ、ボタンの処理（検証・`onSubmit`）を通す。閉じなければエラー 5）。テスト・`ras run --dialog`・`launch.json` の `answers.dialog`・`ras excel run --dialog` で使える。`ras excel run` は、`MsgBox` に `--msgbox`（「はい・いいえ」も先へ進める）、VBA の `InputBox` に `--inputbox` で応答する。実際の Excel で、`choose` と項目のあるダイアログの流れ、`MsgBox`・`InputBox` の応答が互換レイヤーと同じ結果になることを確かめた。
+  * **残り（31）:** `ras test --excel` で VBA にしたテストでは、応答で閉じないときのエラーが `Dialog` のクラスの中で起きるため 40040 になる（クラスのメソッドで起きたエラー全般の制限）。Excel の `Application.InputBox`・`GetOpenFilename` など Office 自身のダイアログには応答できない。`ras excel compare` には応答の指定が無い。
 * 予約語（`local`・`inline`・`resume`・`write`）が自然な名前とぶつかる。
 * プロジェクトの名前を変えるコマンド（フォルダー・ブック・`ras.toml`）と、ブックの全シートを横断する検索が無い。
