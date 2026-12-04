@@ -904,6 +904,20 @@ function rect(a, zero) {
     if (!n) return [];
     return a.map((r) => (r.length < n ? r.concat(Array.from({ length: n - r.length }, () => zero)) : r));
 }
+/**
+ * `m.push(row)` on a 2-D array: a longer row widens every row, a shorter one is filled with
+ * zero values (`zero()` makes one); with no column at all nothing is added (as in VBA).
+ */
+function pushRow(a, row, zero, copy) {
+    const w = cols(a), n = Math.max(w, row.length);
+    if (!n) return;
+    const fill = (r) => {
+        while (r.length < n) r.push(zero());
+        return r;
+    };
+    if (n > w) a.forEach(fill);
+    a.push(fill(copy ? row.map(copy) : row.slice()));
+}
 function pop(a, zero) {
     return a.length ? a.pop() : zero;
 }
@@ -3133,7 +3147,7 @@ module.exports = {
     raise, makeError, unsupported, caught, based, redim, erase, byVal,
     date, clone, eqCond, eqValue, i32, i64, idiv, imod, div, fmod, indexOf, pow, sqrt, log, post, round, bankersRound, numStr, toFixed, val,
     cnum, cint, clng, toInt, toLong, cbool, cdate, cstr, str, dyn, cmp, eq, unionEq, errorToNull,
-    consoleTime, consoleTimeLog, trim, trimChars, repeat, replace, split, splitRe, charCode, ix, ixEnd, charEnd, range, step, cols, transpose, rows, rect, pop, find, join, sort, newArray, mapGet, mapSet,
+    consoleTime, consoleTimeLog, trim, trimChars, repeat, replace, split, splitRe, charCode, ix, ixEnd, charEnd, range, step, cols, transpose, rows, rect, pushRow, pop, find, join, sort, newArray, mapGet, mapSet,
     configure, contentJa, hooks, note, standIn: stand, global, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, newHost, regExp, sharedRegExp, runMacro,
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,

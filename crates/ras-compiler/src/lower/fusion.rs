@@ -213,7 +213,7 @@ impl<'p> Lowerer<'p> {
     }
 
     /// Copies row `i` of the 2-D array `src` (of `cols` columns) into the 1-D array `row`.
-    fn copy_row(&mut self, src: &VExpr, ty: &Type, i: &str, row: &VExpr, cols: &VExpr) {
+    pub(crate) fn copy_row(&mut self, src: &VExpr, ty: &Type, i: &str, row: &VExpr, cols: &VExpr) {
         let inner = ty.elem().cloned().unwrap_or(Type::Any);
         let j = self.declare_raw("ras_j", "Long", false);
         let (body, _) = self.capture(|lw| {

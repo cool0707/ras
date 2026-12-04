@@ -312,7 +312,14 @@ impl<'p> Gen<'p> {
             Some(CallTarget::Intrinsic(Intr::MapKeys | Intr::MapValues))
         );
         let it = self.expr(iter);
-        let (coll, elem_ty) = if iter_ty.is_array() || is_map_iter {
+        let (coll, elem_ty) = if iter_ty.dims() == 2 {
+            // The rows of a 2-D array, copied (spec §4.5).
+            let row = match &iter_ty {
+                Type::Array(inner) => (**inner).clone(),
+                _ => Type::Any,
+            };
+            (format!("$rt.rows({it})"), row)
+        } else if iter_ty.is_array() || is_map_iter {
             let elem = match &iter_ty {
                 Type::Array(inner) => (**inner).clone(),
                 _ => Type::Any,

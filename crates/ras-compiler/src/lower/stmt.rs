@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use ras_syntax::ast::{self, BinaryOp, Expr, ExprKind, Stmt, StmtKind, VarKind};
 
+use super::expr::has_from_end;
 use super::{Binding, Breakable, LoopKind, Lowerer, PendingExit, RetMode, TryCtx, TryKind};
 use crate::astutil::{any_expr, any_expr_in, any_stmt};
 use crate::intrinsics::Intr;
@@ -819,6 +820,38 @@ impl<'p> Lowerer<'p> {
             },
             _ => None,
         };
+        if iter_ty.dims() == 2 {
+            // The rows of a 2-D array, each copied into the loop variable (spec §4.5).
+            let src = self.stable_array(iter);
+            let row_ty = super::fusion::row_elem(&iter_ty);
+            let idx = self.declare_raw("ras_i", "Long", false);
+            let cols = VExpr::Name(self.temp(&Type::Int));
+            self.emit(assign(cols.clone(), call("RAS_Len2", vec![src.clone()])));
+            let n = self.local_name(&var_name.text, &var_ty);
+            self.bind(local, Binding::Var(n.clone()));
+            self.enter_loop(LoopKind::For, label);
+            let (mut b, _) = self.capture(|lw| {
+                if var_ty == row_ty {
+                    lw.copy_row(&src, &iter_ty, &idx, &VExpr::Name(n.clone()), &cols);
+                } else {
+                    let row = VExpr::Name(lw.temp(&row_ty));
+                    lw.copy_row(&src, &iter_ty, &idx, &row, &cols);
+                    lw.store(&VExpr::Name(n.clone()), &var_ty, row, &row_ty);
+                }
+            });
+            b.extend(self.loop_body(body));
+            b.extend(self.yield_point(s));
+            self.emit(VStmt::For {
+                var: idx,
+                from: long(0),
+                to: call("RAS_Len", vec![src]).plus(-1),
+                step: None,
+                body: b,
+            });
+            self.leave_loop();
+            self.finish_push_plan(caps);
+            return;
+        }
         if iter_ty.is_array() && map_iter.is_none() {
             let elem_ty = iter_ty.elem().cloned().unwrap_or(Type::Any);
             // A struct element that the body only reads field by field is not copied into the
@@ -1109,12 +1142,17 @@ impl<'p> Lowerer<'p> {
                     ExprKind::Member { object, .. } if self.local_of(object) == Some(l) => {
                         if matches!(
                             info.res.get(&e.id),
-                            Some(Res::Intrinsic(Intr::ArrPush | Intr::ArrLength))
+                            Some(Res::Intrinsic(
+                                Intr::ArrPush | Intr::ArrLength | Intr::ArrRows | Intr::ArrCols
+                            ))
                         ) {
                             allowed.insert(object.peel().id);
                         }
                     }
-                    ExprKind::Index { object, .. } if self.local_of(object) == Some(l) => {
+                    // (`a[^1]` counts from the end of the capacity, not of the elements.)
+                    ExprKind::Index { object, index }
+                        if self.local_of(object) == Some(l) && !has_from_end(index) =>
+                    {
                         allowed.insert(object.peel().id);
                     }
                     ExprKind::Name(_)
@@ -1159,6 +1197,10 @@ impl<'p> Lowerer<'p> {
     fn finish_push_plan(&mut self, caps: Vec<(String, String, String, Type)>) {
         for (arr, len, cap, ty) in caps {
             self.pc.push_caps.remove(&arr);
+            if ty.dims() == 2 {
+                self.trim_rows(&name(arr), &ty, &len, &cap);
+                continue;
+            }
             // Trim to the real size after the loop.
             let (_, is_typed_array) = self.vtype(&ty);
             let clear = if is_typed_array {

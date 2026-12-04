@@ -54,6 +54,8 @@ pub fn array_member(name: &str, dims: usize) -> Option<Intr> {
             "length" | "rows" => ArrRows,
             "cols" => ArrCols,
             "transpose" => ArrTranspose,
+            // Adds a row (spec §4.5).
+            "push" => ArrPush,
             // A row at a time.
             "map" => ArrMap,
             "filter" => ArrFilter,
