@@ -2639,3 +2639,23 @@ fn map_keys_and_values_loop_with_a_variant_control_variable() {
     );
     assert!(!m.contains("For Each it In"), "{m}");
 }
+
+#[test]
+fn spec_12_4_1_errors_without_dialogs_for_callers_of_application_run() {
+    // A caller that runs the macros with Application.Run turns the dialogs off and reads the
+    // error that reached the top-level handler: every runtime with a macro entry has them.
+    let src = "@macro\nexport function work() {\n    throw new Error(\"no\");\n}\n";
+    let (_, out) = compile(&[("m", src)]);
+    let rt = code(&out, "RAS_Runtime");
+    assert_contains(&rt, "Public Sub RAS_ErrorDialogs(ByVal show As Boolean)\n");
+    assert_contains(&rt, "Public Function RAS_LastError() As Variant\n");
+    assert_contains(
+        &rt,
+        "    RAS_SetLastError ras_errNumber, ras_errDescription, procName, ras_errFile, ras_errLine\n",
+    );
+    assert_contains(
+        &rt,
+        "    ElseIf Not ras_silent And Not ras_noDialogs Then\n",
+    );
+    assert_contains(&rt, "Private ras_noDialogs As Boolean\n");
+}

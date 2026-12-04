@@ -2105,6 +2105,24 @@ RAS は以下のすべての経路から `RAS_EnsureInit` を呼び、初期化�
 * 再入防止（`RAS_Busy`、§10.4.5）と `Application.EnableCancelKey = xlErrorHandler` の設定
 * 最上位エラーハンドラ: アプリケーション状態の復元（§10.2）→ RAS ソース位置付きのエラーダイアログ表示（`@silent` で抑止、`@onError(handler)` で差し替え）
 
+#### 12.4.1 呼び出し元がエラーを受け取る（非対話の実行）
+
+スクリプトや別の Excel から `Application.Run` でマクロを呼ぶと、捕捉されなかったエラーのダイアログ（上の最上位エラーハンドラ・イベントのハンドラ。§12.2）が出ている間、`Application.Run` は戻らない（応答する人がいなければ止まったままになる）。そこで、マクロ入口のあるブックのランタイムには、呼び出し元が `Application.Run` で呼べる次のプロシージャを入れる。
+
+| プロシージャ | 動作 |
+|---|---|
+| `RAS_ErrorDialogs(show As Boolean)` | `False` にすると、その Excel では RAS のエラーのダイアログを出さない（`@silent` をすべてのマクロ入口・イベントに付けたのと同じ）。`True` で元に戻す。Excel を閉じる（VBA がリセットされる）まで続く |
+| `RAS_LastError() As Variant` | 最上位エラーハンドラ・イベントのハンドラに届いた最後のエラーを `Array(番号, 説明, マクロ名・イベント名, .ras のファイル, 行)` で返す（ダイアログを出したか・`@silent` か・`@onError` かによらず記録する）。無ければ `Empty`。読むと消える |
+
+```powershell
+$xl.Run("'チェッカー.xlsm'!RAS_ErrorDialogs", $false)
+$xl.Run("'チェッカー.xlsm'!Batch.runBatch", $folder)   # エラーでもダイアログを出さずに戻る
+$e = $xl.Run("'チェッカー.xlsm'!RAS_LastError")       # 止まった場所（.ras のファイルと行）
+```
+
+* `.ras` のファイルと行は、`[build] erl = true`（§15）のときだけ入る。
+* VBA 自体のエラー（コンパイル エラー、RAS の最上位エラーハンドラの外で起きたエラー）のダイアログは対象外（`ras excel run` が扱う。§14.17）。
+
 ### 12.5 リボン参照の復元
 
 `@ribbon` 指定時、`IRibbonUI` の参照を `ObjPtr` で隠し名前定義（`Workbook.Names` の非表示名）にも保存し、状態リセット後でも `RAS.ribbon.invalidate()` が動作するよう自動復元する（`CopyMemory` による復元コードは §11 の 32/64bit 両対応で出力）。

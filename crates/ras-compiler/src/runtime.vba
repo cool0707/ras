@@ -48,6 +48,9 @@ Private ras_depth As Long
 Private ras_silent As Boolean
 Private ras_initDone As Boolean
 Private ras_initBusy As Boolean
+'@@ decl ras_noDialogs ras_lastErr
+Private ras_noDialogs As Boolean
+Private ras_lastErr As Variant
 '@@ decl ras_errNumber ras_errSource ras_errDescription ras_errLine ras_errFile ras_errPending
 Private ras_errNumber As Long
 Private ras_errSource As String
@@ -892,10 +895,11 @@ Public Function RAS_Fail(ByVal procName As String, Optional ByVal handler As Str
         End If
         msg = msg & vbCrLf & "{{MSG_NUMBER}}: " & CStr(ras_errNumber)
     End If
+    RAS_SetLastError ras_errNumber, ras_errDescription, procName, ras_errFile, ras_errLine
     On Error Resume Next
     If Len(handler) > 0& Then
         Application.Run handler, RAS_CaughtError()
-    ElseIf Not ras_silent Then
+    ElseIf Not ras_silent And Not ras_noDialogs Then
         MsgBox msg, vbExclamation, "RAS"
     End If
 End Function
@@ -905,9 +909,28 @@ Public Sub RAS_EventError(ByVal eventName As String, ByVal errNumber As Long, By
     ras_inDoEvents = False
     ras_errPending = False
     RAS_ResetAppState
+    RAS_SetLastError errNumber, errDescription, eventName, vbNullString, 0&
     On Error Resume Next
+    If ras_noDialogs Then Exit Sub
     MsgBox errDescription & vbCrLf & vbCrLf & "{{MSG_WHERE}}: " & eventName & vbCrLf & "{{MSG_NUMBER}}: " & CStr(errNumber), vbExclamation, "RAS"
 End Sub
+'@@ proc RAS_SetLastError RAS_ErrorDialogs RAS_LastError
+' The error that last reached the top-level handler of a macro or an event (spec 12.4.1). A caller
+' that runs the macros with Application.Run (a script, another Excel) turns the dialogs off with
+' RAS_ErrorDialogs False, so that Application.Run returns, and reads the error with RAS_LastError.
+Public Sub RAS_SetLastError(ByVal errNumber As Long, ByVal errDescription As String, ByVal where As String, ByVal rasFile As String, ByVal rasLine As Long)
+    ras_lastErr = Array(errNumber, errDescription, where, rasFile, rasLine)
+End Sub
+' Shows (True, the default) or does not show (False) the error dialogs of RAS in this Excel.
+Public Sub RAS_ErrorDialogs(ByVal show As Boolean)
+    ras_noDialogs = Not show
+End Sub
+' The last error as Array(number, description, macro or event, .ras file, line), or Empty when
+' there was none since the last call. Reading it forgets it.
+Public Function RAS_LastError() As Variant
+    RAS_LastError = ras_lastErr
+    ras_lastErr = Empty
+End Function
 '@@ proc RAS_Is64
 Public Function RAS_Is64() As Boolean
 #If Win64 Then
