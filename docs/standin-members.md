@@ -2,7 +2,7 @@
 
 RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。ここに無いオブジェクト（`Chart`・`Characters`・`Validation` など）のメンバーは検査しません。
 
-557 / 874 個のメンバーを互換レイヤーで使えます。
+563 / 874 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -13,7 +13,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Application
 
-64 / 128 個
+66 / 128 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -21,7 +21,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `activeChart` | `Application.ActiveChart` | ✗ |
 | `activePrinter` | `Application.ActivePrinter` | ✗ |
 | `activeSheet` | `Application.ActiveSheet` | ✓ |
-| `activeWindow` | `Application.ActiveWindow` | ✗ |
+| `activeWindow` | `Application.ActiveWindow` | ✓ |
 | `activeWorkbook` | `Application.ActiveWorkbook` | ✓ |
 | `addCustomList` | `Application.AddCustomList` | ✗ |
 | `addIns` | `Application.AddIns` | ✗ |
@@ -140,7 +140,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `volatile` | `Application.Volatile` | ✓ |
 | `wait` | `Application.Wait` | ✓ |
 | `width` | `Application.Width` | ✗ |
-| `windows` | `Application.Windows` | ✗ |
+| `windows` | `Application.Windows` | ✓ |
 | `windowState` | `Application.WindowState` | ✓ |
 | `workbooks` | `Application.Workbooks` | ✓ |
 | `worksheetFunction` | `Application.WorksheetFunction` | ✓ |
@@ -181,7 +181,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Comment
 
-8 / 9 個
+9 / 9 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -191,7 +191,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `next` | `Comment.Next` | ✓ |
 | `parent` | `Comment.Parent` | ✓ |
 | `previous` | `Comment.Previous` | ✓ |
-| `shape` | `Comment.Shape` | ✗ |
+| `shape` | `Comment.Shape` | ✓ |
 | `text` | `Comment.Text` | ✓ |
 | `visible` | `Comment.Visible` | ✓ |
 
@@ -364,7 +364,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Range
 
-83 / 131 個
+84 / 131 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -410,7 +410,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `directDependents` | `Range.DirectDependents` | ✗ |
 | `directPrecedents` | `Range.DirectPrecedents` | ✗ |
 | `dirty` | `Range.Dirty` | ✗ |
-| `displayFormat` | `Range.DisplayFormat` | ✗ |
+| `displayFormat` | `Range.DisplayFormat` | ✓ |
 | `end` | `Range.End` | ✓ |
 | `entireColumn` | `Range.EntireColumn` | ✓ |
 | `entireRow` | `Range.EntireRow` | ✓ |
@@ -612,7 +612,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Workbook
 
-19 / 58 個
+21 / 58 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -641,11 +641,11 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `hasPassword` | `Workbook.HasPassword` | ✗ |
 | `hasVBProject` | `Workbook.HasVBProject` | ✗ |
 | `isAddin` | `Workbook.IsAddin` | ✗ |
-| `linkSources` | `Workbook.LinkSources` | ✗ |
+| `linkSources` | `Workbook.LinkSources` | ✓ |
 | `multiUserEditing` | `Workbook.MultiUserEditing` | ✗ |
 | `name` | `Workbook.Name` | ✓ |
 | `names` | `Workbook.Names` | ✓ |
-| `newWindow` | `Workbook.NewWindow` | ✗ |
+| `newWindow` | `Workbook.NewWindow` | Excel |
 | `parent` | `Workbook.Parent` | ✓ |
 | `password` | `Workbook.Password` | ✗ |
 | `path` | `Workbook.Path` | ✓ |
@@ -671,7 +671,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `updateLink` | `Workbook.UpdateLink` | ✗ |
 | `updateLinks` | `Workbook.UpdateLinks` | ✗ |
 | `vbProject` | `Workbook.VBProject` | ✗ |
-| `windows` | `Workbook.Windows` | ✗ |
+| `windows` | `Workbook.Windows` | ✓ |
 | `worksheets` | `Workbook.Worksheets` | ✓ |
 | `writeReserved` | `Workbook.WriteReserved` | ✗ |
 

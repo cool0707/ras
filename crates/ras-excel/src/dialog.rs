@@ -103,6 +103,8 @@ pub struct Dialog {
     pub buttons: Vec<Button>,
     /// Has a text box (`InputBox`).
     pub has_edit: bool,
+    /// The window of the text box (0: none, or not known).
+    pub edit: isize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,6 +130,16 @@ pub enum Action {
     Close,
     /// No answer is safe to give on the user's behalf.
     Leave,
+}
+
+/// An answer given in advance for the next dialog of its kind (`ras excel run --msgbox` /
+/// `--inputbox`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Given {
+    /// Press the button with this id: the MsgBox result (`vbOK` 1 … `vbNo` 7).
+    Button(i32),
+    /// Type this into the text box and press OK.
+    Text(String),
 }
 
 fn access_key(text: &str) -> Option<char> {
@@ -279,6 +291,24 @@ impl Dialog {
         Some((number, description))
     }
 
+    /// The button a scripted answer presses (`ras excel run --msgbox` / `--inputbox`, spec
+    /// §14.17): a message box's button whose id is the MsgBox result (`vbYes` = 6, the ids of
+    /// the standard dialog), or the OK of an input box. None when the dialog is not of that kind
+    /// or has no such button.
+    pub fn given_action(&self, given: &Given) -> Option<Action> {
+        let by_id = |id: i32| {
+            self.buttons
+                .iter()
+                .position(|b| b.clickable() && b.id == id)
+                .map(Action::Click)
+        };
+        match (self.kind(), given) {
+            (Kind::Message, Given::Button(id)) => by_id(*id),
+            (Kind::Input, Given::Text(_)) => by_id(ID_OK),
+            _ => None,
+        }
+    }
+
     /// The answer given in `mode` (`Leave` for `Off` and `Notify`).
     pub fn answer(&self, mode: Mode) -> Action {
         match mode {
@@ -393,6 +423,7 @@ mod tests {
             texts: vec![],
             buttons,
             has_edit: false,
+            edit: 0,
         }
     }
 
@@ -520,6 +551,43 @@ mod tests {
         input.has_edit = true;
         assert_eq!(input.kind(), Kind::Input);
         assert_eq!(input.dismissal(), Action::Click(1));
+    }
+
+    #[test]
+    fn given_answers_press_the_button_of_their_kind() {
+        let yes_no = dialog(
+            "#32770",
+            "Microsoft Excel",
+            vec![button(10, "はい(&Y)", 6), button(11, "いいえ(&N)", 7)],
+        );
+        assert_eq!(
+            yes_no.given_action(&Given::Button(7)),
+            Some(Action::Click(1))
+        );
+        assert_eq!(yes_no.given_action(&Given::Button(1)), None);
+        assert_eq!(yes_no.given_action(&Given::Text("x".into())), None);
+        let mut input = dialog(
+            "#32770",
+            "入力",
+            vec![button(10, "OK", ID_OK), button(11, "キャンセル", ID_CANCEL)],
+        );
+        input.has_edit = true;
+        assert_eq!(
+            input.given_action(&Given::Text("x".into())),
+            Some(Action::Click(0))
+        );
+        assert_eq!(input.given_action(&Given::Button(6)), None);
+        // A run-time error is not a message box.
+        let error = dialog(
+            "#32770",
+            "Microsoft Visual Basic",
+            vec![
+                button(10, "継続(&C)", 1),
+                button(11, "終了(&E)", 2),
+                button(12, "デバッグ(&D)", 3),
+            ],
+        );
+        assert_eq!(error.given_action(&Given::Button(1)), None);
     }
 
     #[test]

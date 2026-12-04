@@ -3,6 +3,7 @@
   "members": [
    "ActiveCell",
    "ActiveSheet",
+   "ActiveWindow",
    "ActiveWorkbook",
    "Application",
    "AskToUpdateLinks",
@@ -63,6 +64,7 @@
    "Volatile",
    "Wait",
    "WindowState",
+   "Windows",
    "Workbooks",
    "WorksheetFunction",
    "Worksheets"
@@ -94,8 +96,10 @@
    "FileFormat",
    "FollowHyperlink",
    "FullName",
+   "LinkSources",
    "Name",
    "Names",
+   "NewWindow",
    "Parent",
    "Path",
    "ReadOnly",
@@ -104,9 +108,12 @@
    "SaveCopyAs",
    "Saved",
    "Sheets",
+   "Windows",
    "Worksheets"
   ],
-  "excel": []
+  "excel": [
+   "NewWindow"
+  ]
  },
  "Sheets": {
   "members": [
@@ -193,6 +200,7 @@
    "CurrentRegion",
    "Cut",
    "Delete",
+   "DisplayFormat",
    "End",
    "EntireColumn",
    "EntireRow",
@@ -323,6 +331,7 @@
    "Next",
    "Parent",
    "Previous",
+   "Shape",
    "Text",
    "Visible"
   ],
@@ -403,6 +412,57 @@
    "RemoveItem",
    "SmallChange",
    "Value"
+  ],
+  "excel": []
+ },
+ "Window": {
+  "members": [
+   "Activate",
+   "ActiveCell",
+   "ActiveSheet",
+   "Application",
+   "AutoFilterDateGrouping",
+   "Caption",
+   "Close",
+   "DisplayGridlines",
+   "DisplayHeadings",
+   "DisplayHorizontalScrollBar",
+   "DisplayOutline",
+   "DisplayRuler",
+   "DisplayVerticalScrollBar",
+   "DisplayWhitespace",
+   "DisplayWorkbookTabs",
+   "DisplayZeros",
+   "EnableResize",
+   "FreezePanes",
+   "GridlineColor",
+   "GridlineColorIndex",
+   "Index",
+   "Parent",
+   "RangeSelection",
+   "ScrollColumn",
+   "ScrollRow",
+   "ScrollWorkbookTabs",
+   "Selection",
+   "SmallScroll",
+   "Split",
+   "SplitColumn",
+   "SplitRow",
+   "TabRatio",
+   "Type",
+   "View",
+   "Visible",
+   "WindowNumber",
+   "WindowState",
+   "Zoom"
+  ],
+  "excel": []
+ },
+ "Windows": {
+  "members": [
+   "Application",
+   "Count",
+   "Item"
   ],
   "excel": []
  },

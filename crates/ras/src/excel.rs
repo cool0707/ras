@@ -26,6 +26,8 @@ pub enum ExcelCommand {
         /// 関数に渡す引数（整数・true / false はその型で、それ以外は文字列で渡す）
         args: Vec<String>,
         #[command(flatten)]
+        answers: Answers,
+        #[command(flatten)]
         common: Common,
     },
     /// プロジェクトをブックのコピーに書き込み、Excel の VBE で VBA をコンパイルする（コンパイル エラーの位置を .ras で示す。Windows のみ）
@@ -51,6 +53,20 @@ pub enum ExcelCommand {
         #[command(flatten)]
         common: Common,
     },
+}
+
+/// The answers of `ras excel run` for the dialogs the run shows.
+#[derive(clap::Args, Default)]
+pub struct Answers {
+    /// MsgBox の応答（vbYes など。表示された順に使う。指定がなければ既定の応答）
+    #[arg(long, value_name = "RESULT")]
+    msgbox: Vec<String>,
+    /// InputBox の応答（入力する文字列。表示された順に使い、OK を押す）
+    #[arg(long, value_name = "TEXT")]
+    inputbox: Vec<String>,
+    /// dialog モジュールの choose / Dialog.show() の応答（押すボタン、または 見出し=値|…|ボタン。複数指定すると表示された順に使う）
+    #[arg(long, value_name = "ANSWER")]
+    dialog: Vec<String>,
 }
 
 #[derive(clap::Args)]
@@ -422,8 +438,9 @@ mod win {
             ExcelCommand::Run {
                 entry,
                 args,
+                answers,
                 common,
-            } => (common, Some((entry.as_str(), args.as_slice()))),
+            } => (common, Some((entry.as_str(), args.as_slice(), answers))),
             ExcelCommand::Compile { common } => (common, None),
             ExcelCommand::Compare {
                 entry,
@@ -499,12 +516,13 @@ mod win {
             .unwrap_or(packed_name.clone());
         match entry {
             None => compile(root, &excel, &wb, &mut out),
-            Some((entry, args)) => run(
+            Some((entry, args, answers)) => run(
                 root,
                 &excel,
                 &book_name,
                 entry,
                 args,
+                answers,
                 common.timeout,
                 &mut out,
             ),
@@ -723,6 +741,7 @@ mod win {
         book_name: &str,
         entry: &str,
         args: &[String],
+        answers: &Answers,
         timeout: u64,
         out: &mut Outcome,
     ) {
@@ -731,7 +750,27 @@ mod win {
         let codepage = ras_compiler::load_project(root)
             .map(|(cfg, _)| cfg.target.codepage)
             .unwrap_or(932);
-        let vba = vba_entry(&root.join("build"), codepage, entry);
+        let mut msgbox = Vec::new();
+        for m in &answers.msgbox {
+            match crate::run::msgbox_answer(m) {
+                Ok(v) => msgbox.push(v as i32),
+                Err(e) => {
+                    out.failed = true;
+                    out.lines.push(e);
+                    return;
+                }
+            }
+        }
+        watch::give_answers(msgbox, answers.inputbox.clone());
+        let build = root.join("build");
+        let answer_fn = vba_entry(&build, codepage, "RAS_Dialogs.answerDialog");
+        let report_fn = vba_entry(&build, codepage, "RAS_Dialogs.RAS_DialogReport");
+        if !answers.dialog.is_empty()
+            && !give_dialog_answers(excel, book_name, &answer_fn, &answers.dialog, out)
+        {
+            return;
+        }
+        let vba = vba_entry(&build, codepage, entry);
         let ran = invoke(excel, book_name, &vba, args, timeout);
         out.lines.push(trf!(
             "実行: {}({})  {:.1} 秒",
@@ -741,6 +780,13 @@ mod win {
             ran.seconds
         ));
         report(root, &ran.events, out);
+        dialog_report(
+            excel,
+            book_name,
+            &report_fn,
+            !answers.dialog.is_empty(),
+            out,
+        );
         out.json.insert("entry".into(), json!(entry));
         out.json.insert("args".into(), json!(args));
         out.json.insert("seconds".into(), json!(ran.seconds));
@@ -776,6 +822,77 @@ mod win {
                     json!({"number": e.number, "description": e.description}),
                 );
             }
+        }
+    }
+
+    /// Gives `--dialog` to the `dialog` module of the workbook (`RAS_Dialogs.answerDialog`):
+    /// false when it cannot (the project does not use the module).
+    fn give_dialog_answers(
+        excel: &Excel,
+        book_name: &str,
+        vba: &str,
+        answers: &[String],
+        out: &mut Outcome,
+    ) -> bool {
+        let app = excel.app();
+        let macro_name = format!("'{}'!{vba}", book_name.replace('\'', "''"));
+        for a in answers {
+            let given = {
+                let _guard = CallGuard::new();
+                app.call_patiently("Run", &[Arg::Str(&macro_name), Arg::Str(a)], 10_000)
+            };
+            if let Err(e) = given {
+                out.failed = true;
+                out.lines.push(trf!(
+                    "--dialog の応答を渡せませんでした（プロジェクトが dialog モジュールを使っていない可能性があります）: {}",
+                    "Could not give the answers of --dialog (the project may not use the dialog module): {}",
+                    e.description
+                ));
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The dialogs of the `dialog` module answered from `--dialog`, and the answers not used
+    /// (`RAS_Dialogs.RAS_DialogReport`), with the MsgBox / InputBox answers not used.
+    fn dialog_report(excel: &Excel, book_name: &str, vba: &str, asked: bool, out: &mut Outcome) {
+        let (msgbox, inputbox) = watch::unused_answers();
+        let mut unused: Vec<String> = msgbox
+            .iter()
+            .map(|v| format!("--msgbox {}", crate::run::msgbox_name(*v as i64)))
+            .chain(inputbox.iter().map(|t| format!("--inputbox {t}")))
+            .collect();
+        let mut answered: Vec<String> = Vec::new();
+        if asked && watch::is_running(excel.pid) {
+            let macro_name = format!("'{}'!{vba}", book_name.replace('\'', "''"));
+            let told = {
+                let _guard = CallGuard::new();
+                excel
+                    .app()
+                    .call_patiently("Run", &[Arg::Str(&macro_name)], 10_000)
+            };
+            if let Ok(Some(text)) = told.map(|v| v.text()) {
+                for line in text.lines().filter(|l| !l.is_empty()) {
+                    match line.strip_prefix('?') {
+                        Some(a) => unused.push(format!("--dialog {a}")),
+                        None => answered.push(line.to_string()),
+                    }
+                }
+            }
+        }
+        for a in &answered {
+            out.lines.push(format!("[Dialog] {a}"));
+        }
+        for u in &unused {
+            out.lines
+                .push(trf!("使わなかった応答: {}", "Answer not used: {}", u));
+        }
+        if !answered.is_empty() {
+            out.json.insert("answeredDialogs".into(), json!(answered));
+        }
+        if !unused.is_empty() {
+            out.json.insert("unusedAnswers".into(), json!(unused));
         }
     }
 

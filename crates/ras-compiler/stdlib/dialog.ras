@@ -55,6 +55,86 @@ const RAS_DLG_BUTTON_HEIGHT = 24.0;
 const RAS_DLG_BUTTON_WIDTH = 72.0;
 
 /**
+ * `answerDialog` で与えた応答のうち、まだ使っていないもの（与えた順）。
+ * @en The answers given with `answerDialog` not used yet (in the order given).
+ */
+let RAS_DialogAnswers: string[] = [];
+/**
+ * 応答したダイアログの記録（`answeredDialogs`）。
+ * @en The record of the dialogs answered (`answeredDialogs`).
+ */
+let RAS_DialogAnswered: string[] = [];
+
+/**
+ * 次に表示する `choose` / `Dialog.show()` に、表示せずに応答する（テストや `ras excel run --dialog` で、
+ * ボタンを押した後の流れを通しで確かめるため）。何度も呼ぶと、表示される順に使う。
+ *
+ * 応答は `|` で区切った部分の並び。`=` のある部分は項目の値（`見出し=値`。見出しの無い項目は `#0`
+ * のように 0 から数えた番号）、無い部分は押すボタン（文字列か 0 から数えた番号。`×` か `-1` は
+ * タイトル バーの ×）。ボタンを省くと Enter のボタン。
+ *
+ * ```typescript
+ * answerDialog("別名で確定");                       // choose のボタン
+ * answerDialog("形式=TSV|見出しを出力する=false|OK");  // Dialog の項目とボタン
+ * ```
+ *
+ * 項目の値は、テキスト・パスワード・コンボ・ファイルは文字列、`select`・`radio`・`list` は選択肢の
+ * 文字列か番号、複数選択の `list` は `,` で区切った選択肢、`checkbox` は `true` / `false`。値を入れる
+ * と、表示中に入力したときと同じく `onChange` が動く。ボタンは、押したときと同じく項目を検証し、
+ * `onSubmit` を呼ぶ。検証のエラーなどで閉じないとき、見出しやボタンが無いときはエラー 5。
+ * @en Answers the next `choose` / `Dialog.show()` without showing it (to check the flow after a button is pressed from end to end in a test
+ * or with `ras excel run --dialog`). Called several times, the answers are used in the order the dialogs are shown.
+ *
+ * An answer is parts separated by `|`. A part with `=` is the value of an item (`label=value`; an item without a label by its number
+ * from 0, as `#0`), a part without it the button to press (its text or its number from 0; `×` or `-1` is the × on the title bar).
+ * Without a button, the Enter button is pressed.
+ *
+ * ```typescript
+ * answerDialog("Save as");                            // a button of choose
+ * answerDialog("Format=TSV|Write headings=false|OK");  // items and a button of a Dialog
+ * ```
+ *
+ * The value of a text, password, combo or file item is a string; of `select`, `radio` and `list` the text or the number of a choice;
+ * of a multiple-selection `list` the choices separated by `,`; of `checkbox` `true` / `false`. Setting a value runs `onChange`
+ * as typing it while shown does. The button validates the items and calls `onSubmit` as pressing it does. Error 5 if the dialog
+ * does not close (a validation error and so on) or a label or button is not there.
+ */
+export function answerDialog(answer: string): void {
+    RAS_DialogAnswers.push(answer);
+}
+
+/**
+ * `answerDialog` で与えて、まだ使っていない応答を返し、取り消す。
+ * @en Returns the answers given with `answerDialog` not used yet, and drops them.
+ */
+export function unusedDialogAnswers(): string[] {
+    const out = RAS_DialogAnswers;
+    RAS_DialogAnswers = [];
+    return out;
+}
+
+/**
+ * `answerDialog` で応答したダイアログ（`「タイトル」 メッセージ → ボタン`）を返し、記録を消す。
+ * @en Returns the dialogs answered with `answerDialog` (`"title" message → button`), and clears the record.
+ */
+export function answeredDialogs(): string[] {
+    const out = RAS_DialogAnswered;
+    RAS_DialogAnswered = [];
+    return out;
+}
+
+/**
+ * `ras excel run` が読む: 応答したダイアログと使わなかった応答を、1 行に 1 つ（使わなかった応答は
+ * 先頭が `?`）。
+ * @en Read by `ras excel run`: the dialogs answered and the answers not used, one per line (an answer not used starts with `?`).
+ */
+export function RAS_DialogReport(): string {
+    const lines = answeredDialogs();
+    for (const a of unusedDialogAnswers()) lines.push(`?${a}`);
+    return lines.join("\n");
+}
+
+/**
  * ダイアログのウィンドウから呼ばれるもの（`RAS_Dialog` のコードが使う）。
  * @en What the dialog's window calls (used by the code of `RAS_Dialog`).
  */
@@ -377,6 +457,57 @@ export class DialogField {
      * 規則で検証してエラーを表示する。正しければ true。
      * @en Validates by the rules and shows the error. True if valid.
      */
+    /**
+     * `answerDialog` の値を入れる（表示中に入力したときと同じくコントロールに入れる）。
+     * @en Puts in a value of `answerDialog` (into the control, as typing it while shown does).
+     */
+    RAS_Answer(value: string): void {
+        if (this.kind == "label") err.raise(5, "RAS", __l(`「${this.text}」は値を入れる項目ではありません`, `"${this.text}" is not an item that takes a value`));
+        if (this.kind == "checkbox") {
+            const v = value.trim().toLowerCase();
+            if (v == "true" || v == "1" || v == "yes") this.checked = true;
+            else if (v == "false" || v == "0" || v == "no" || v == "") this.checked = false;
+            else err.raise(5, "RAS", __l(`「${this.label}」の値は true か false にしてください（${value}）`, `The value of "${this.label}" must be true or false (${value})`));
+            return;
+        }
+        if (this.kind == "list" && this.multi) {
+            let wanted: string[] = [];
+            if (value != "") wanted = value.split(",");
+            for (const w of wanted) {
+                if (this.RAS_ChoiceOf(w.trim()) < 0) err.raise(5, "RAS", __l(`「${this.label}」に選択肢「${w}」はありません`, `"${this.label}" has no choice "${w}"`));
+            }
+            for (let i = 0; i < this.items.length; i++) {
+                let on = false;
+                for (const w of wanted) {
+                    if (this.RAS_ChoiceOf(w.trim()) == i) on = true;
+                }
+                this.pick(i, on);
+            }
+            return;
+        }
+        if (this.kind == "select" || this.kind == "list" || this.kind == "radio") {
+            const i = this.RAS_ChoiceOf(value);
+            if (i < 0) err.raise(5, "RAS", __l(`「${this.label}」に選択肢「${value}」はありません`, `"${this.label}" has no choice "${value}"`));
+            this.index = i;
+            return;
+        }
+        this.text = value;
+    }
+
+    /**
+     * 選択肢の番号: 文字列が一致するもの、無ければ数字なら番号（無ければ -1）。
+     * @en The number of a choice: the one whose text matches, else the number if it is one (-1 if none).
+     */
+    RAS_ChoiceOf(value: string): int {
+        const i = this.items.indexOf(value);
+        if (i >= 0) return i;
+        if (isNumeric(value)) {
+            const n = cInt(value);
+            if (n >= 0 && n < this.items.length) return n;
+        }
+        return -1;
+    }
+
     RAS_Validate(): boolean {
         if (this.schema == null) return true;
         let msg = "";
@@ -680,6 +811,7 @@ export class Dialog implements RAS_DialogHost {
     private changed: (f: DialogField) => void = null;
     private checker: (d: Dialog) => boolean = null;
     private busy: boolean = false;
+    private closed: boolean = false;
 
     constructor(title: string = "", message: string = "") {
         this.title = title;
@@ -832,19 +964,94 @@ export class Dialog implements RAS_DialogHost {
      * @en Shows the dialog modally, waits until it closes and returns the number of the button pressed (from 0). The × on the title bar
      * and Esc (the cancel button) return -1. Buttons other than cancel validate the items with rules (`rule` / `required`)
      * and do not close the dialog if there are errors.
+     * With an answer given by `answerDialog`, it is not shown: the answer's values are put in and its button pressed.
      */
     show(): int {
         this.result = -1;
+        this.closed = false;
         const f = new RAS_Dialog();
         this.form = f;
         f.RAS_Host(this);
         try {
             this.build();
-            f.show();
+            if (RAS_DialogAnswers.length > 0) {
+                const answer = RAS_DialogAnswers[0];
+                const rest: string[] = [];
+                for (let i = 1; i < RAS_DialogAnswers.length; i++) rest.push(RAS_DialogAnswers[i]);
+                RAS_DialogAnswers = rest;
+                this.RAS_Answer(answer);
+            } else {
+                f.show();
+            }
         } finally {
             this.finish();
         }
         return this.result;
+    }
+
+    /**
+     * `answerDialog` の応答をする: 項目に値を入れ、ボタンを押す。閉じなければエラー 5。
+     * @en Gives an answer of `answerDialog`: puts the values into the items and presses the button. Error 5 if it does not close.
+     */
+    private RAS_Answer(answer: string): void {
+        let button = this.defaultButton;
+        for (const part of answer.split("|")) {
+            const at = part.indexOf("=");
+            if (at < 0) {
+                button = this.RAS_ButtonOf(part.trim());
+                continue;
+            }
+            const name = part.substring(0, at).trim();
+            const fld = this.RAS_FieldOf(name);
+            if (fld == null) err.raise(5, "RAS", __l(`ダイアログ「${this.title}」に項目「${name}」はありません（応答「${answer}」）`, `The dialog "${this.title}" has no item "${name}" (answer "${answer}")`));
+            fld.RAS_Answer(part.substring(at + 1));
+        }
+        const caption = button >= 0 && button < this.captions.length ? this.captions[button] : "×";
+        let said = this.message;
+        if (said == "" && this.fields.length > 0) said = this.fields[0].label;
+        RAS_DialogAnswered.push(`「${this.title == "" ? RAS_DLG_TITLE : this.title}」 ${said} → ${caption}`);
+        if (button < 0) {
+            this.close(-1);
+            return;
+        }
+        this.RAS_Press(button);
+        if (this.closed) return;
+        let why = "";
+        for (const fld of this.fields) {
+            if (fld.error != "") why += `${why == "" ? "" : "、"}${fld.label}: ${fld.error}`;
+        }
+        if (why == "") why = __l("onSubmit が閉じさせませんでした", "onSubmit kept it open");
+        err.raise(5, "RAS", __l(`ダイアログ「${this.title}」は「${caption}」で閉じませんでした（${why}）`, `The dialog "${this.title}" did not close with "${caption}" (${why})`));
+    }
+
+    /**
+     * 応答のボタン: 文字列が一致するもの、無ければ番号（`×` / `-1` は -1）。
+     * @en The button of an answer: the one whose text matches, else by number (`×` / `-1` is -1).
+     */
+    private RAS_ButtonOf(name: string): int {
+        if (name == "×" || name == "-1") return -1;
+        const i = this.captions.indexOf(name);
+        if (i >= 0) return i;
+        if (isNumeric(name)) {
+            const n = cInt(name);
+            if (n >= 0 && n < this.captions.length) return n;
+        }
+        err.raise(5, "RAS", __l(`ダイアログ「${this.title}」にボタン「${name}」はありません（${this.captions.join(" / ")}）`, `The dialog "${this.title}" has no button "${name}" (${this.captions.join(" / ")})`));
+    }
+
+    /**
+     * 応答の項目: 見出し（`checkbox` は文字列）が一致するもの、または `#番号`。
+     * @en The item of an answer: the one whose label (the text of a `checkbox`) matches, or `#number`.
+     */
+    private RAS_FieldOf(name: string): DialogField {
+        for (const fld of this.fields) {
+            if (fld.kind != "label" && fld.label == name) return fld;
+        }
+        if (name.startsWith("#") && isNumeric(name.substring(1))) {
+            const n = cInt(name.substring(1));
+            if (n >= 0 && n < this.fields.length) return this.fields[n];
+        }
+        return null;
     }
 
     /**
@@ -861,6 +1068,7 @@ export class Dialog implements RAS_DialogHost {
      */
     close(result: int = -1): void {
         this.result = result;
+        this.closed = true;
         if (this.form != null) this.form.hide();
     }
 

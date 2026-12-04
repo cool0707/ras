@@ -3018,6 +3018,239 @@ fn doc_looks_up_the_api() {
     );
 }
 
+/// Differences from Excel the stand-in no longer has (measured with Excel 2021): `strConv`
+/// through code page 932, VBA's date patterns of `format`, the notes' boxes in `Shapes`, and
+/// `DisplayFormat` with the conditional formats.
+#[test]
+fn the_stand_in_matches_excel_in_texts_shapes_and_shown_formats() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-30", &mut sales(), &[]);
+    let ops = r##"[{"op":"note","sheet":"Sheet1","at":"E1","text":"前からある","author":"RAS"},
+        {"op":"conditional","sheet":"Sheet1","range":"B2:B4","type":"cellIs","operator":"greaterThan","values":[4],
+         "format":{"color":"#FF0000","fill":"#FFFF00","bold":true}}]"##;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Book.xlsx", "--op", ops]);
+    assert_eq!(code, 0, "{err}");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"export function go() {
+    const s = "写真No.2〜3 é€ｱ";
+    debug.print(strConv(s, vbNarrow), strConv(s, vbWide), strConv(s, vbUpperCase), strConv(s, 0));
+    const d = dateSerial(2026, 1, 2) + timeSerial(15, 4, 5);
+    debug.print(format(d, "yyyymmdd_hhnnss"), format(d, "hh:mm"), format(d, "mm:ss"));
+    const ws = Sheet1;
+    ws.range("B3").addComment("多い");
+    let names = "";
+    for (const sh of ws.shapes) names += `${sh.name}:${sh.type} `;
+    debug.print(names.trim(), ws.range("B3").comment.shape.name);
+    try {
+        debug.print(ws.shapes("Comment 1").topLeftCell.address());
+    } catch (e) {
+        debug.print("hidden", e.code);
+    }
+    ws.range("E1").comment.visible = true;
+    debug.print(ws.shapes("Comment 1").topLeftCell.address(false, false), ws.shapes("Comment 1").visible);
+    for (const a of ["B2", "B3"]) {
+        const f = ws.range(a).displayFormat;
+        debug.print(a, f.font.color, f.interior.color, f.font.bold, f.interior.pattern, ws.range(a).font.bold);
+    }
+    debug.print(ws.range("B2:B3").displayFormat.font.bold === null);
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            // A character code page 932 lacks is "?" with any conversion; a Latin letter with a
+            // mark is the letter.
+            "写真No.2?3 e?ｱ 写真Ｎｏ．２？３　ｅ？ア 写真NO.2?3 E?ｱ 写真No.2〜3 é€ｱ",
+            // `m` after an hour is the minute; before a second it stays the month.
+            "20260102_150405 15:04 01:05",
+            "Comment 1:4 Comment 2:4 Comment 2",
+            "hidden 1004",
+            "F1 -1",
+            // B3 (5) is over 4: red, yellow, bold, solid; B2 (3) is as it is.
+            "B2 0 16777215 false -4142 false",
+            "B3 255 65535 true 1 false",
+            "true",
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The dialogs of the `dialog` module answer themselves from `answerDialog` and from
+/// `ras run --dialog` (spec §14.11.15): the values go into the items, the button is pressed.
+#[test]
+fn dialogs_are_answered_without_being_shown() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("dialog-answers", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"import { Dialog, choose, answerDialog, answeredDialogs, unusedDialogAnswers } from "dialog";
+
+export function pick() {
+    debug.print(choose("保存しますか？", ["保存", "別名", "やめる"], title: "保存", cancel: 2));
+}
+
+export function form() {
+    const d = new Dialog("出力", "設定");
+    const kind = d.select("形式", ["CSV", "TSV"]);
+    const file = d.text("出力先").required("出力先を入れてください");
+    const head = d.checkbox("見出し", true);
+    const sheets = d.list("シート", ["A", "B", "C"], multi: true);
+    d.onChange((f) => { Sheet1.range("F1").value = f.label; });
+    const r = d.show();
+    debug.print(r, kind.text, file.text, head.checked, sheets.selected.join(";"), Sheet1.range("F1").value);
+}
+
+export function inCode() {
+    answerDialog("別名");
+    answerDialog("×");
+    answerDialog("余り");
+    pick();
+    pick();
+    debug.print(answeredDialogs().join(" / "), unusedDialogAnswers().join(","));
+    answerDialog("出力先=|OK");
+    form();
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "run",
+            "form",
+            "--no-diff",
+            "--dialog",
+            "形式=1|出力先=C:/a.tsv|見出し=false|シート=A,C|OK",
+            "--dialog",
+            "余り",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "0 TSV C:/a.tsv false A;C シート",
+            "[Dialog] 「出力」 設定 → OK",
+            "[Dialog] 使わなかった応答: 余り",
+        ],
+        "{out}"
+    );
+    let (code, out, err) = ras(&dir, &["run", "inCode", "--no-diff"]);
+    assert_eq!(code, 1, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed[..3],
+        [
+            "1",
+            "-1",
+            "「保存」 保存しますか？ → 別名 / 「保存」 保存しますか？ → × 余り",
+        ],
+        "{out}"
+    );
+    // A button that does not close the dialog (a rule fails) is error 5, with why.
+    assert!(
+        err.contains("実行時エラー 5") && err.contains("出力先: 出力先を入れてください"),
+        "{err}"
+    );
+    let (code, _, err) = ras(&dir, &["run", "pick", "--no-diff", "--dialog", "閉じる"]);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("ボタン「閉じる」はありません（保存 / 別名 / やめる）"),
+        "{err}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The window of a workbook on the stand-in (roadmap 25): what the sheets' views keep (the
+/// zoom, the view, frozen panes, the selection) and the sheet the workbook opens at, saved and
+/// read again. The lines are what Excel 2021 gives for the same program.
+#[test]
+fn the_stand_in_keeps_the_window_of_a_workbook() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("window", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"export function go() {
+    const wb = workbooks.add();
+    const w = application.activeWindow;
+    debug.print(w.caption, w.zoom, w.view, wb.windows.count, application.windows(wb.name).caption == w.caption, isEmpty(wb.linkSources(1)));
+    const s1 = wb.worksheets(1);
+    s1.range("B3").select();
+    w.freezePanes = true;
+    w.zoom = 90;
+    s1.range("C5:D6").select();
+    s1.range("D6").activate();
+    debug.print(w.splitRow, w.splitColumn, w.scrollRow, w.scrollColumn, application.selection.address(false, false), application.activeCell.address(false, false));
+    try {
+        w.zoom = 5;
+    } catch (e) {
+        debug.print("zoom", e.code);
+    }
+    const s2 = wb.worksheets.add(after: s1);
+    s2.range("E5").select();
+    w.view = xlPageBreakPreview;
+    debug.print(w.zoom, w.freezePanes);
+    s1.activate();
+    debug.print(application.selection.address(false, false), application.activeCell.address(false, false), w.zoom);
+    s2.activate();
+    application.displayAlerts = false;
+    wb.saveAs(projectDir() + "/out.xlsx", xlOpenXMLWorkbook);
+    wb.close(false);
+    const again = workbooks.open(projectDir() + "/out.xlsx");
+    const w2 = again.windows(1);
+    debug.print(again.activeSheet.name, application.activeCell.address(false, false), w2.freezePanes, w2.zoom, w2.view);
+    again.worksheets(1).activate();
+    debug.print(application.selection.address(false, false), w2.freezePanes, w2.splitRow, w2.zoom);
+    again.close(false);
+}
+
+function projectDir(): string {
+    return thisWorkbook.path;
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "Book1 100 1 1 true true",
+            // Frozen above and left of B3 (the window starts at A1); a cell of the selection
+            // made active keeps the selection.
+            "2 1 3 2 C5:D6 D6",
+            "zoom 1004",
+            // The page break preview of a new sheet is at 60%.
+            "60 false",
+            // Each sheet keeps its selection and its zoom.
+            "C5:D6 D6 90",
+            // Saved at the sheet that was active, with its selection.
+            "Sheet2 E5 false 60 2",
+            "C5:D6 true 2 90",
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The published list of what the stand-in has (`docs/standin-members.md`) is what
 /// `ras doc --stand-in` makes now: regenerate it with
 /// `RAS_LANG=ja ras doc --stand-in > docs/standin-members.md` (and `en` → `docs/en/`).

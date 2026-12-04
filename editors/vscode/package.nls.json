@@ -62,6 +62,7 @@
   "launch.answers.inputBox": "Answers to `inputBox`, used in the order the dialogs are shown.",
   "launch.answers.openFile": "Answers to `getOpenFilename` (a file path; `false` to cancel).",
   "launch.answers.saveFile": "Answers to `getSaveAsFilename` (a file path; `false` to cancel).",
+  "launch.answers.dialog": "Answers to `choose` / `Dialog.show()` of the `dialog` module (the button to press, or `label=value|…|button`), given without showing the dialog.",
   "launch.answers.run": "Replacements for the hand-written VBA called with `application.run`: macro name → `ModuleName.functionName` (e.g. `{ \"Legacy\": \"Mocks.legacy\" }`).",
   "launch.answers.createObject": "Replacements for the COM objects made with `createObject` / `new`: ProgID → `ModuleName.ClassName`.",
   "launch.dialogs": "What happens when Excel shows a dialog (a run-time error or compile error of hand-written VBA, a confirmation, ...) while the program waits for Excel.",

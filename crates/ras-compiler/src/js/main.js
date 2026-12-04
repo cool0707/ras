@@ -64,6 +64,33 @@ function exported(spec, what) {
     return exports[key];
 }
 
+/** A function of the bundled `dialog` module (`RAS_Dialogs`), or null when the project does not use it. */
+function dialogModule(name) {
+    const file = manifest.modules && manifest.modules.RAS_Dialogs;
+    if (!file) return null;
+    const f = require(file)[name];
+    return typeof f === "function" ? f : null;
+}
+
+/** The answers for the `dialog` module (`--dialog`, `answers.dialog` of the launch configuration). */
+let dialogAnswers = [];
+
+/**
+ * Gives `dialogAnswers` to the `dialog` module. The modules are initialised first: that would
+ * empty the module's list of answers when the run starts.
+ */
+function giveDialogAnswers() {
+    if (dialogAnswers.length === 0) return;
+    const give = dialogModule("answerDialog");
+    if (give === null) {
+        console.error(L("[ras] プロジェクトが dialog モジュールを使っていないため、--dialog の応答は使いません", "[ras] The project does not use the dialog module, so the answers of --dialog are not used"));
+    } else {
+        $rt.ensureInit();
+        for (const a of dialogAnswers) give(a);
+    }
+    dialogAnswers = [];
+}
+
 /**
  * Answers the dialogs from `answers` (in the order they are shown) and replaces hand-written
  * VBA and COM objects with functions and classes of the program (spec §14.13). `record`
@@ -101,6 +128,9 @@ function answering(answers, record, say) {
     };
     h.getOpenFilename = fileDialog("getOpenFilename", "openfile", "--open-file", L("ファイルを開くダイアログ（GetOpenFilename）", "The open file dialog (GetOpenFilename)"));
     h.getSaveAsFilename = fileDialog("getSaveAsFilename", "savefile", "--save-file", L("名前を付けて保存ダイアログ（GetSaveAsFilename）", "The save as dialog (GetSaveAsFilename)"));
+    // `choose` / `Dialog.show()` of the bundled `dialog` module answer themselves (spec §14.11.15):
+    // given once the modules are loaded (`giveDialogAnswers`).
+    dialogAnswers = Array.isArray(answers.dialog) ? answers.dialog.map(String) : [];
     const lower = (o) => new Map(Object.entries(o || {}).map(([k, v]) => [k.toLowerCase(), v]));
     const runs = lower(answers.run);
     const objects = lower(answers.createObject);
@@ -206,6 +236,7 @@ function main(argv) {
     if (serving) {
         const answers = givenAnswers();
         if (answers !== null) answering(answers, null, (text) => console.log(text));
+        giveDialogAnswers();
         $rt.serve(path.resolve(argv[1] || path.join(__dirname, "serve")));
         return;
     }
@@ -213,6 +244,7 @@ function main(argv) {
         // The debug run of the editor: the answers of its launch configuration.
         const answers = givenAnswers();
         if (answers !== null) answering(answers, null, (text) => console.log(text));
+        giveDialogAnswers();
         // Errors are deliberately not caught here: the debugger stops on them as uncaught
         // exceptions, at the RAS statement that raised.
         $rt.run(entry, options);
@@ -220,6 +252,7 @@ function main(argv) {
     }
     report.entry = entry;
     try {
+        giveDialogAnswers();
         if (entry) {
             const out = $rt.run(entry, Object.assign({}, options, { args }));
             // A function called with arguments: what it returned, and its `byref` arguments.
@@ -237,6 +270,15 @@ function main(argv) {
         report.ok = false;
         report.error = { code: e.code, description: e.description, source: e.source, file: e.rasFile || null, line: e.rasLine || 0, stack: String(e.stack || "") };
         process.exitCode = 1;
+    }
+    // The dialogs of the `dialog` module answered from `--dialog`, and the answers not used.
+    const told = dialogModule("RAS_DialogReport");
+    if (told !== null) {
+        for (const line of String(told()).split("\n").filter((l) => l !== "")) {
+            const unused = line.startsWith("?");
+            report.dialogs.push({ kind: "dialog", prompt: unused ? null : line, answer: unused ? line.slice(1) : null, answered: !unused });
+            if (process.env.RAS_RUN_QUIET !== "1") console.log(unused ? L(`[Dialog] 使わなかった応答: ${line.slice(1)}`, `[Dialog] Answer not used: ${line.slice(1)}`) : `[Dialog] ${line}`);
+        }
     }
 }
 

@@ -654,6 +654,13 @@ impl Book {
             .as_ref()
             .is_some_and(|f| !f.criteria.is_empty())
             || self.advanced.contains_key(&sh.uid.get())
+            // A table that filters its rows puts the sheet in filter mode too (as in Excel).
+            || self.file.sheet(si).is_ok_and(|ws| {
+                ws.tables()
+                    .iter()
+                    .filter_map(super::sheet_view::table_filter)
+                    .any(|(_, _, filtered)| !filtered.is_empty())
+            })
     }
 
     /// `Worksheet.ShowAllData`: the rows filters hide show again; the filter stays.
@@ -678,6 +685,36 @@ impl Book {
             });
         if filtered {
             self.apply_filter(si);
+        }
+        // The tables' filters too (as in Excel): their rows show again, their buttons stay.
+        let mut shown: Vec<(u32, u32)> = Vec::new();
+        if let Ok(ws) = self.file.sheet_mut(si) {
+            for t in ws.tables_mut() {
+                let Some((range, _, filtered)) = super::sheet_view::table_filter(t) else {
+                    continue;
+                };
+                if filtered.is_empty() {
+                    continue;
+                }
+                let columns = t.auto_filter_mut().filter_columns_mut();
+                let kept: Vec<_> = columns
+                    .iter()
+                    .filter(|c| c.hidden_button())
+                    .map(|c| {
+                        let mut plain = umya_spreadsheet::structs::FilterColumn::default();
+                        plain.set_column_id(c.column_id());
+                        plain.set_hidden_button(true);
+                        plain
+                    })
+                    .collect();
+                *columns = kept;
+                if range.end.row > range.start.row {
+                    shown.push((range.start.row + 1, range.end.row));
+                }
+            }
+        }
+        for (first, last) in shown {
+            self.set_hidden(si, false, first, last, false)?;
         }
         Ok(())
     }

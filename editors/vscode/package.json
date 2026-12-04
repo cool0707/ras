@@ -771,6 +771,13 @@
                     },
                     "markdownDescription": "%launch.answers.saveFile%"
                   },
+                  "dialog": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "markdownDescription": "%launch.answers.dialog%"
+                  },
                   "run": {
                     "type": "object",
                     "additionalProperties": {

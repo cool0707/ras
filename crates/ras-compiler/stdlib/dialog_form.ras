@@ -1,8 +1,19 @@
 // 同梱のダイアログのフォーム `RAS_Dialog` のコードビハインド（仕様 §14.11.15）。コントロールの無い空の
 // フォームで、`dialog` モジュールの `Dialog` / `Progress` が実行時にコントロールを並べる。
-import { RAS_DialogHost } from "dialog";
+import { RAS_DialogHost, answerDialog, RAS_DialogReport } from "dialog";
 
 let host: RAS_DialogHost = null;
+
+/**
+ * 呼ぶものではない: `ras excel run --dialog` が `Application.Run` で呼ぶ `dialog` モジュールの関数を、
+ * プロジェクトが使っていなくても VBA に残す（使われない関数は生成されない）。
+ * @en Not to be called: keeps in the VBA the functions of the `dialog` module that `ras excel run --dialog` calls with
+ * `Application.Run`, even when the project does not use them (functions nothing uses are not generated).
+ */
+export function RAS_KeepAnswers(answer: string): string {
+    answerDialog(answer);
+    return RAS_DialogReport();
+}
 
 /**
  * フォームを使うダイアログ（null で離す）。

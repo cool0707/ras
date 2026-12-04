@@ -217,7 +217,7 @@ pub fn msgbox_answer(text: &str) -> Result<i64, String> {
     lower.parse::<i64>().map_err(|_| trf!("--msgbox `{text}` は指定できません（vbOK / vbCancel / vbAbort / vbRetry / vbIgnore / vbYes / vbNo か数値）", "--msgbox `{text}` is not valid (vbOK / vbCancel / vbAbort / vbRetry / vbIgnore / vbYes / vbNo or a number)"))
 }
 
-fn msgbox_name(v: i64) -> String {
+pub fn msgbox_name(v: i64) -> String {
     match v {
         1 => "vbOK".into(),
         2 => "vbCancel".into(),
@@ -252,6 +252,9 @@ pub struct RunArgs {
     /// getSaveAsFilename の応答（ファイルのパス。false でキャンセル）
     #[arg(long, value_name = "PATH")]
     pub save_file: Vec<String>,
+    /// dialog モジュールの choose / Dialog.show() の応答（押すボタン、または 見出し=値|…|ボタン。複数指定すると表示された順に使う）
+    #[arg(long, value_name = "ANSWER")]
+    pub dialog: Vec<String>,
     /// 手書き VBA（application.run で呼ぶマクロ）を RAS の関数で置き換える（例: --replace-run Legacy=Mocks.legacy）
     #[arg(long, value_name = "MACRO=MODULE.FUNC")]
     pub replace_run: Vec<String>,
@@ -409,7 +412,7 @@ pub fn run(root: &Path, out: &ras_compiler::JsOutput, args: &RunArgs) -> Result<
         Ok(out)
     };
     let answers = json!({
-        "msgbox": msgbox, "inputbox": args.inputbox, "openfile": args.open_file, "savefile": args.save_file,
+        "msgbox": msgbox, "inputbox": args.inputbox, "openfile": args.open_file, "savefile": args.save_file, "dialog": args.dialog,
         "run": pairs(&args.replace_run, "--replace-run")?, "createObject": pairs(&args.replace_object, "--replace-object")?,
     });
     let mut cmd = node.command();
@@ -565,6 +568,7 @@ pub fn run(root: &Path, out: &ras_compiler::JsOutput, args: &RunArgs) -> Result<
                         x["answered"] == json!(false)
                             && x["kind"] != json!("getOpenFilename")
                             && x["kind"] != json!("getSaveAsFilename")
+                            && x["kind"] != json!("dialog")
                     })
                     .count()
             })

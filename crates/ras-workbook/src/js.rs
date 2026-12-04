@@ -412,6 +412,7 @@ pub const METHODS: &[&str] = &[
     "visibleAreas",
     "specialCells",
     "format",
+    "displayFormat",
     "setFormat",
     "clearFormats",
     "merge",
@@ -434,6 +435,10 @@ pub const METHODS: &[&str] = &[
     "setHyperlink",
     "removeHyperlinks",
     "notes",
+    "activeTab",
+    "setActiveTab",
+    "window",
+    "setWindow",
     "setNote",
     "showNote",
     "rangeBox",
@@ -658,6 +663,13 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
                 .map(to_json)
                 .unwrap_or(Json::Null))
         }
+        "displayFormat" => {
+            let (i, r) = a.sheet_range(b, 0)?;
+            Ok(b.display_format_of(i, r, &a.s(5))?
+                .as_ref()
+                .map(to_json)
+                .unwrap_or(Json::Null))
+        }
         "setFormat" => {
             let (i, r) = a.sheet_range(b, 0)?;
             b.set_format(i, r, &a.s(5), &from_json(a.at(6))?)
@@ -743,6 +755,23 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
         "notes" => {
             let i = sheet(b, a.u(0))?;
             b.notes_of(i).map(notes_json)
+        }
+        "activeTab" => Ok(json!(b.active_tab())),
+        "setActiveTab" => {
+            let i = sheet(b, a.u(0))?;
+            b.set_active_tab(i).map(|()| Json::Null)
+        }
+        "window" => {
+            let i = sheet(b, a.u(0))?;
+            b.window_of(i)
+        }
+        "setWindow" => {
+            let i = sheet(b, a.u(0))?;
+            let values = match a.at(2) {
+                Json::Array(list) => list.iter().map(from_json).collect::<Result<Vec<_>>>()?,
+                v => vec![from_json(v)?],
+            };
+            b.set_window(i, &a.s(1), &values).map(|()| Json::Null)
         }
         "setNote" => {
             let (i, at) = a.sheet_cell(b, 0)?;
@@ -857,7 +886,7 @@ mod tests {
             if factory
                 || matches!(
                     camel.as_str(),
-                    "toBytes" | "save" | "isFunction" | "controls" | "shapes"
+                    "toBytes" | "save" | "isFunction" | "controls" | "shapes" | "links"
                 )
             {
                 continue;
