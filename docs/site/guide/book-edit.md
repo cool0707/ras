@@ -75,7 +75,7 @@ ras book edit Book.xlsm --set A1=x -o build/edited.xlsm                 # 別の
 | 行と列 | `size`・`fit`・`hide`・`freeze` |
 | データ | `sort`・`filter`・`filterBy`・`table`・`validation`・`validate`・`name`（名前の定義） |
 | リンク・メモ | `link`・`note` |
-| 図形・画像・コントロール | `shape`・`picture`・`object`・`control`・`activeX` |
+| 図形・画像・コントロール | `shape`・`picture`・`object`・`control`・`activeX`・`macro`（マクロの登録） |
 | シート | `sheet`（`add` / `copy` / `remove` / `rename`）・`tabColor`・`sheetVisible`・`moveSheet`・`protect`・`standardWidth` |
 
 例:
@@ -111,4 +111,4 @@ ras book edit Book.xlsm --op '{"op":"filterBy","sheet":"Sheet1","column":"D","cr
 - Excel で開いているブックは書き換えません（エラーになります。Excel で閉じてから行ってください）。
 - テーブルの列をまたぐ列の挿入・削除と、ピボットテーブルのあるシートでの挿入・削除は、ファイルの書き換えでは行えません（Excel で行ってください）。
 - 新しい書式は、元のスタイル（`xl/styles.xml`）の末尾に足します。既存の書式の番号は変わりません。
-- 条件付き書式のアイコンを 1 つずつ選んだアイコン セットの作成、色・アイコンでの絞り込み、スレッド形式のコメントの編集、図形のグラデーション・線の種類・影（外側）・光彩・反射のほかの効果（ぼかし・3-D など）・文字の書式、グラフの挿入、ActiveX コントロールの名前・色・フォントの変更、数式の入力中にほかのシートのセルをクリックして参照を入れることは、まだ行えません。`ras book view` が作る HTML（ブラウザーで開くもの）は読み取り専用です。
+- 条件付き書式のアイコンを 1 つずつ選んだアイコン セットの作成、色・アイコンでの絞り込み、スレッド形式のコメントの編集、図形のグラデーション・線の種類・影（外側）・光彩・反射のほかの効果（ぼかし・3-D など）・文字の書式、グラフの挿入、ActiveX コントロールの名前の変更、数式の入力中にほかのシートのセルをクリックして参照を入れることは、まだ行えません。`ras book view` が作る HTML（ブラウザーで開くもの）は読み取り専用です。グリッド・`ras book edit`・Excel 互換レイヤー（`ras run`・`ras test` のプログラム）のそれぞれでできる操作は、[ブックの操作の対応表](../../book-operations.md) にまとめています。
