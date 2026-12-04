@@ -382,6 +382,9 @@ struct FileRun {
     ended_early: bool,
     /// What became of the snapshots of the file (the `snapshots` event).
     snapshots: Option<Json>,
+    /// `--excel`: why the file's calls of the project ran as JavaScript instead of as the VBA
+    /// in the workbook (the `excelCalls` event; spec §14.12.7). `None` when they ran as VBA.
+    js_calls: Option<String>,
 }
 
 /// How many times longer a test may take with `--excel`.
@@ -398,8 +401,57 @@ pub struct ExcelTests {
     pristine: PathBuf,
     /// The functions the tests call as the VBA of the copy (`ras_compiler::testbridge`).
     bridge: Option<Json>,
+    /// Where the Excel that the tests started is recorded ([`end_left_excel`]).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    record: PathBuf,
     #[cfg(windows)]
     excel: std::cell::RefCell<Option<crate::excel::Excel>>,
+}
+
+/// The record of the Excel that `ras test --excel` started: its process id and when it started.
+fn excel_record(root: &Path) -> PathBuf {
+    root.join("build").join(".test-excel")
+}
+
+/// Ends the Excel that an earlier `ras test --excel` started and left running (it was ended from
+/// outside before it could quit Excel): that Excel holds the files of `build/test`. Only that
+/// very process (the same id and start time), never another Excel of the user.
+fn end_left_excel(root: &Path) {
+    let record = excel_record(root);
+    let Ok(text) = std::fs::read_to_string(&record) else {
+        return;
+    };
+    let _ = std::fs::remove_file(&record);
+    #[cfg(windows)]
+    {
+        use ras_excel::watch;
+        let mut parts = text.split_whitespace();
+        let (Some(pid), Some(at)) = (
+            parts.next().and_then(|p| p.parse::<u32>().ok()),
+            parts.next().and_then(|p| p.parse::<u64>().ok()),
+        ) else {
+            return;
+        };
+        if watch::process_started(pid) != Some(at) {
+            return;
+        }
+        watch::terminate(pid);
+        for _ in 0..50 {
+            if !watch::is_running(pid) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        eprintln!(
+            "{}",
+            trf!(
+                "前に中断された ras test --excel が残した Excel（プロセス {pid}）を終了しました",
+                "Ended the Excel (process {pid}) that an interrupted ras test --excel left running"
+            )
+        );
+    }
+    #[cfg(not(windows))]
+    let _ = text;
 }
 
 impl ExcelTests {
@@ -445,6 +497,7 @@ impl ExcelTests {
             workbook,
             pristine,
             bridge,
+            record: excel_record(root),
             #[cfg(windows)]
             excel: std::cell::RefCell::new(None),
         }))
@@ -462,6 +515,12 @@ impl ExcelTests {
             std::fs::copy(&self.pristine, &self.workbook)
                 .map_err(|e| format!("{}: {e}", self.workbook.display()))?;
             let started = crate::excel::start_excel(false, false)?;
+            // If `ras test` is ended from outside, Excel ends with it, and the next run ends it
+            // if that could not be arranged: a left Excel holds `build/test` (spec §14.12.7).
+            ras_excel::watch::end_with_this_process(started.pid);
+            if let Some(at) = ras_excel::watch::process_started(started.pid) {
+                let _ = std::fs::write(&self.record, format!("{} {at}", started.pid));
+            }
             crate::excel::open(&started, &self.workbook).map_err(|e| {
                 trf!(
                     "{} を開けませんでした: {}",
@@ -550,12 +609,16 @@ fn run_file(
             s.node.program.display()
         )
     })?;
+    // Node ends with `ras test` too (it holds the files of `build/test` and talks to Excel).
+    #[cfg(windows)]
+    ras_excel::watch::end_with_this_process(child.id());
 
     let mut run = FileRun {
         results: Vec::new(),
         fatal: None,
         ended_early: false,
         snapshots: None,
+        js_calls: None,
     };
     let mut collected: Vec<(Vec<String>, u64)> = Vec::new();
     let mut reported: HashSet<Vec<String>> = HashSet::new();
@@ -647,6 +710,7 @@ fn run_file(
                     run.fatal = Some(format!("{}{at}", e["message"].as_str().unwrap_or_default()));
                 }
                 "snapshots" => run.snapshots = Some(e.clone()),
+                "excelCalls" => run.js_calls = e["reason"].as_str().map(str::to_string),
                 "done" => *done = true,
                 _ => {}
             }
@@ -932,6 +996,21 @@ fn finish_file(reporter: Reporter, f: &TestFile, run: &FileRun) -> bool {
     if let Some(snap) = &run.snapshots {
         report_snapshots(reporter, snap);
     }
+    if let Some(reason) = &run.js_calls {
+        match reporter {
+            Reporter::Json => println!(
+                "{}",
+                json!({ "type": "excelCalls", "file": f.file, "vba": false, "reason": reason })
+            ),
+            _ => println!(
+                "  {}",
+                trf!(
+                    "注意: このファイルのテストは、プロジェクトのコードを VBA でなく JavaScript で実行しました（{reason} を使うため）。`ras pack` で書く VBA の不具合は、このファイルでは見つかりません。",
+                    "Note: the tests of this file ran the project's code as JavaScript, not as VBA (they use {reason}). Faults of the VBA that `ras pack` writes are not found by this file."
+                )
+            ),
+        }
+    }
     if reporter == Reporter::Pretty && run.results.is_empty() && run.fatal.is_none() {
         println!(
             "  {}",
@@ -975,6 +1054,8 @@ fn run_once(
         let errors = crate::report(prog, &out.diagnostics, false);
         return Err(crate::errors_found(errors));
     }
+    // Before `build/test` is written again: a left Excel would hold its files.
+    end_left_excel(root);
     write_js(&root.join("build").join("test"), &out.files)?;
     let excel_tests = if args.excel || prog.config.test.excel == "com" {
         match ExcelTests::prepare(root, prog)? {
@@ -1312,4 +1393,33 @@ pub fn cmd(root: &Path, args: &TestArgs) -> Result<ExitCode, String> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_record_of_an_excel_that_no_longer_runs_is_forgotten() {
+        // The id of no running process: nothing is ended, and the record goes.
+        let root = std::env::temp_dir().join(format!("ras-test-record-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("build")).unwrap();
+        let record = excel_record(&root);
+        std::fs::write(&record, "4294967290 1").unwrap();
+        end_left_excel(&root);
+        assert!(!record.exists());
+        // No record: nothing to do.
+        end_left_excel(&root);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_process_is_known_by_its_id_and_start_time() {
+        let me = std::process::id();
+        let at = ras_excel::watch::process_started(me);
+        assert!(at.is_some());
+        assert_eq!(ras_excel::watch::process_started(me), at);
+        assert_eq!(ras_excel::watch::process_started(4294967290), None);
+    }
 }

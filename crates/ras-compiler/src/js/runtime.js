@@ -1377,6 +1377,11 @@ function bridgeTestCalls(bridge, testJs) {
                     if (!u[1] || !callable.has(`${target}#${u[1].slice(1)}`)) return `${path.basename(target, ".js")}${u[1] || ""}`;
                 }
             } else if (target.startsWith(tests)) {
+                // Another test file that only holds a class the compiler made for an object
+                // literal (`{ timeout: 120000 }` becomes `RAS_Obj1` of the first file that has one):
+                // none of its own code runs here, so what it imports does not matter.
+                const uses = [...body.matchAll(new RegExp(`(?<![\\w$])${alias.replace(/\$/g, "\\$")}(?![\\w$])(\\.[A-Za-z_$][\\w$]*)?`, "g"))];
+                if (uses.length > 0 && uses.every((u) => u[1] && /^\.RAS_Obj\d+$/.test(u[1]))) continue;
                 const why = scan(target);
                 if (why !== null) return why;
             }
