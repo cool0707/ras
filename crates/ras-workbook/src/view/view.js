@@ -5517,7 +5517,22 @@
                 const v = row.appendChild(el("span", "pcode", value));
                 v.title = title;
             };
-            named(T("名前", "Name"), obj.name || (obj.shapeId !== undefined ? `_x0000_s${obj.shapeId}` : ""), T("オブジェクトの名前（Name）", "The name of the object (Name)"));
+            // Its name: changed here where the file keeps one (an edit `object` with
+            // `rename`). An object of the drawing is told from the others by its name, so it is
+            // picked again by the new one.
+            if (obj.name && movable(obj)) {
+                const input = box(sec, T("名前", "Name"), "rename", obj.name, (v) => {
+                    const n = v.trim();
+                    if (!n || n === obj.name || busy || !view) return;
+                    pickAfter(isControl(obj) ? keyOf(obj) : n);
+                    postEdit([{ op: "object", sheet: view.sheet.name, ...target(obj), rename: n }]);
+                });
+                input.title = obj.activex !== undefined
+                    ? T("オブジェクトの名前（Name）。コードはこの名前で参照するので、変えたらシートのファイルの @on(\"名前.イベント\") も直します", "The name of the object (Name). Code refers to it by this name: after changing it, fix @on(\"Name.Event\") in the sheet's file too")
+                    : T("オブジェクトの名前（Name）", "The name of the object (Name)");
+            } else {
+                named(T("名前", "Name"), obj.name || (obj.shapeId !== undefined ? `_x0000_s${obj.shapeId}` : ""), T("オブジェクトの名前（Name）", "The name of the object (Name)"));
+            }
             const code = view.sheet.codeName || "Sheet1";
             named(T("コード", "Code"), obj.activex !== undefined && obj.name ? `${code}.${obj.name}` : `${code}.shapes(${JSON.stringify(obj.name || "")})`, T("コードからこのオブジェクトを参照する書き方", "How code refers to this object"));
         }
