@@ -1903,7 +1903,7 @@ impl<'p> Lowerer<'p> {
         }
     }
 
-    fn finish_call(
+    pub(crate) fn finish_call(
         &mut self,
         target: VExpr,
         args: Vec<VExpr>,
@@ -2326,6 +2326,9 @@ impl<'p> Lowerer<'p> {
         let ExprKind::Call { callee, args, .. } = &e.kind else {
             return None;
         };
+        if let Some(r) = self.test_api_call(e, want) {
+            return r;
+        }
         let info = self.info();
         let args = info.call_args(e.id, args);
         let Some(ci) = info.calls.get(&e.id) else {

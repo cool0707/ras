@@ -1272,7 +1272,9 @@ impl<'p> Lowerer<'p> {
     // ------------------------------------------------------------------ try / catch / finally (spec §5)
 
     fn restore_on_error(&self) -> VStmt {
-        VStmt::Raw(if self.pc.uses_handler {
+        VStmt::Raw(if self.pc.test_trap {
+            "On Error GoTo RAS_TestTrap".into()
+        } else if self.pc.uses_handler {
             "On Error GoTo RAS_Handler".into()
         } else {
             "On Error GoTo 0".into()

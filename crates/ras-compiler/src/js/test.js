@@ -32,6 +32,12 @@ module.exports = function createTest(rt) {
     let started = false;
     /** The test that is running, or the hook: what `printed()`, the matchers and the dialogs report to. */
     let running = null;
+    /**
+     * `ras test --excel` with a test file that runs as VBA in the workbook (spec §14.12.7): the
+     * `Main` of its VBA module. Its tests and hooks then run there, one `RAS_TestRun` a test; the
+     * JavaScript side only records the tests (to number and report them) and restores the workbook.
+     */
+    let vbaMain = null;
 
     /** The position in a RAS source of the first RAS frame of a stack trace. */
     function position(stack) {
@@ -624,6 +630,27 @@ module.exports = function createTest(rt) {
             }
         };
 
+        /**
+         * Runs test `t` as VBA in the workbook (`RAS_TestRun`): the hooks of the describes around
+         * it, then its body. Returns its failure, or null.
+         */
+        function runInVba(t) {
+            const where = (file, line) => ({ file: file || options.file || null, line: line || t.line, column: 0 });
+            let r;
+            try {
+                r = rt.runVbaTest(vbaMain, all.indexOf(t), all.length, projectRoot(), tempDir());
+            } catch (e) {
+                return failureOf(e, null);
+            }
+            const [status, kind, hook, message, file, line, matcher, expected, actual, code] = Array.from(r);
+            if (status !== "failed") return null;
+            const out = kind === "expect"
+                ? { kind: hook ? "hook" : "expect", matcher, message, expected: expected === "" ? null : expected, actual, location: where(file, line) }
+                : { kind: hook ? "hook" : "error", code, description: message, location: where(file, line) };
+            if (hook) out.hook = hook;
+            return out;
+        }
+
         function runTest(t, snapshot, before, after) {
             if (host() !== null && snapshot !== null) host().restore(snapshot);
             const state = { printed: [], warnings: [], failure: null, test: t, snapCounts: new Map() };
@@ -642,7 +669,9 @@ module.exports = function createTest(rt) {
                     break;
                 }
             }
-            if (ran) {
+            if (ran && vbaMain !== null) {
+                failure = runInVba(t);
+            } else if (ran) {
                 try {
                     t.body(...t.args.map((a) => rt.clone(a)));
                 } catch (e) {
@@ -690,7 +719,7 @@ module.exports = function createTest(rt) {
             const hookState = { printed: [], warnings: [], failure: null };
             let broken = null;
             running = hookState;
-            for (const fn of s.hooks.beforeAll) {
+            for (const fn of vbaMain === null ? s.hooks.beforeAll : []) {
                 try {
                     fn();
                 } catch (e) {
@@ -711,8 +740,8 @@ module.exports = function createTest(rt) {
                 return;
             }
             const snapshot = host() !== null ? host().snapshot() : null;
-            const beforeEach = before.concat(s.hooks.beforeEach.map((fn) => [fn]));
-            const afterEach = s.hooks.afterEach.map((fn) => [fn]).reverse().concat(after);
+            const beforeEach = vbaMain !== null ? [] : before.concat(s.hooks.beforeEach.map((fn) => [fn]));
+            const afterEach = vbaMain !== null ? [] : s.hooks.afterEach.map((fn) => [fn]).reverse().concat(after);
             for (const c of s.children) {
                 if (c.suite) {
                     if (host() !== null && snapshot !== null) host().restore(snapshot);
@@ -728,7 +757,7 @@ module.exports = function createTest(rt) {
                 runTest(c, snapshot, beforeEach, afterEach);
             }
             running = hookState;
-            for (const fn of s.hooks.afterAll) {
+            for (const fn of vbaMain === null ? s.hooks.afterAll : []) {
                 try {
                     fn();
                 } catch (e) {
@@ -780,5 +809,9 @@ module.exports = function createTest(rt) {
         mockRun,
         mockCreateObject,
         run,
+        /** `ras test --excel`: the file's tests run as VBA, whose `Main` is `main` (`Module.Main`). */
+        useVba(main) {
+            vbaMain = main;
+        },
     };
 };

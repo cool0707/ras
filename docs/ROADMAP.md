@@ -27,13 +27,13 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 11 | P2 | 互換レイヤーと Excel の互換性の突き合わせと一覧の公開 | 人間・AI | 実装済み（突き合わせは `tools/standin-check`、一覧は `ras doc --stand-in` で生成して [リファレンス](site/guide/standin.md) に公開） |
 | 12 | P2 | API・型定義を CLI で引く（`ras doc`） | AI | 実装済み（§14.15） |
 | 13 | P2 | ロケール・数値精度の違いの警告 | 人間 | 実装済み（§14.10.5 の `I0520`。言語サーバーのヒントと `ras check --target stand-in`） |
-| 16 | P2 | テストを VBA にして Excel の中で実行する（`ras test --excel` の高速化） | 人間・AI | 未着手 |
+| 16 | P2 | テストを VBA にして Excel の中で実行する（`ras test --excel` の高速化） | 人間・AI | 実装済み（§14.12.7。`mock*`・`printed`・`simulate`・`useWorkbook`・`toMatchSnapshot` を使うファイルは JavaScript） |
 | 18 | P2 | シートの名前・見出しの部分一致の警告 | 人間・AI | 実装済み（§13.4 の `W0316`・`W0317`） |
 | 19 | P2 | 互換レイヤーの図形の位置・コメントの再現 | 人間・AI | 実装済み（§14.10.8。図形の位置・`topLeftCell`、メモの追加・編集・削除。フォーム・ActiveX コントロールの位置、セルの挿入・削除での図形の移動、実際の Excel との突き合わせは未着手） |
 | 14 | P3 | 入力用ブックの生成（`ras book new --from`） | AI・人間 | 実装済み（§14.14。`ras book samples` と、CSV・JSON からの `ras book new`） |
 | 15 | P3 | 残っている仕様の実装 | 人間 | 一部（[実装状況](site/guide/status.md)） |
 | 20 | P3 | gridcraft-core の修正を xljs に戻す | 開発者 | 未着手 |
-| 21 | P1 | `ras test --excel` で `ras pack` と同じ VBA を通す | 人間・AI | 一部（§14.12.7。合成クラスだけのテストファイルをたどらない、JavaScript で実行したファイルの表示。プロジェクトのクラス・モジュールの変数を使うファイルは 16） |
+| 21 | P1 | `ras test --excel` で `ras pack` と同じ VBA を通す | 人間・AI | 実装済み（§14.12.7。テストファイルを VBA で実行する（16）、JavaScript で実行したファイルの表示） |
 | 22 | P1 | 非対話のエラー（エラーのダイアログを出さず、呼び出し元がエラーを受け取る） | 人間・AI | 実装済み（§12.4.1 の `RAS_ErrorDialogs`・`RAS_LastError`） |
 | 23 | P1 | 中断された `ras test --excel` の Excel の後片付け | 人間・AI | 実装済み（§14.12.7。ジョブ オブジェクトと、次の起動での片付け） |
 | 24 | P2 | プロジェクトの間で共有するモジュール | 人間 | 未着手 |
@@ -56,7 +56,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | P1 | 書き換えたブック（`ras book edit`・シートプレビューの編集）を Excel で開く確認 | 7 | 利用者のブックを書き換えるので、壊れたときの損害が大きい。Excel の実機が要る |
 | P2 | プロジェクトの間で共有するモジュール | 24 | 6 つのチェッカーで最大 19 個のファイルを、プロジェクトのスクリプトで写し合っている |
 | P2 | `ras book edit` / `samples` の図形、互換レイヤーのウィンドウの情報・別の Excel、ジャグ配列、64KB の上限の検出 | 25〜29 | 下の「業務のチェッカーの開発から出たもの」 |
-| P3 | テストファイルそのものを VBA にして Excel の中で実行する | 16 | 遅さの大部分は、プロジェクトの関数を VBA で呼ぶブリッジで解消した。残るのはクラスやモジュールの変数を使うテスト |
+| P3 | VBA で実行するテストファイルで `mock*`・`printed`・`toMatchSnapshot`・`useWorkbook` を使えるようにする | 16 | 今はファイルごと JavaScript で実行する |
 | P2 | Windows の Excel への橋渡し（`ras agent`） | 10 | Mac・Linux から本物の Excel で確かめる手段。CI の例は書いた |
 | P2 | Excel の実機での確認: `ras test --excel` の失敗の差分（`.start/`）、テスト エクスプローラーからブックを開く導線、互換レイヤーの図形の位置とメモ | 3・7・19 | 実装したが、Windows と Excel で動かしていない |
 | P3 | フォーム・ActiveX コントロールの位置、セルの挿入・削除での図形の移動（互換レイヤー） | 19 | |
@@ -259,6 +259,11 @@ ras book new test/fixtures/sales.xlsx --sheet Sheet1=data/sales.csv --sheet Shee
 
 ### 16. テストを VBA にして Excel の中で実行する
 
+* **実装済み（2026-12-04）:** テストの API のうち `describe` / `test` / フック / `expect` のマッチャ / `tempDir` / `projectDir` だけを使うテストファイルは、ファイルごと VBA にしてコピーに書き込み、テストを 1 つずつ Excel の中で実行する（§14.12.7）。テストの API は VBA のモジュール `RAS_Test` の呼び出しになり、JavaScript の側はテストの記録・ブックの開き直し・結果の表示だけを行う。テストごとにブックを開き直すので、`beforeAll` / `afterAll` はテストごとに実行する。VBE の既定の「クラス モジュールで中断」のため、テストのアロー関数のクラスはエラーを外へ送らずに記録する（`RAS_TestTrap`）。劣化建築チェッカーのテスト 12 件（一括チェックを含む）がすべて VBA で通り、一括チェックのテストは 525 秒から 47 秒になった。
+* **残り:** `mock*`（VBA の呼び出しの差し替え）・`printed`（`Debug.Print` の受け取り）・`toMatchSnapshot`・`useWorkbook`・`simulate` を使うファイルは、今は JavaScript で実行する。
+
+以下は着手前の検討。
+
 `ras test --excel` は、テストの JavaScript から COM で Excel を操作するため、セルを 1 つずつ読み書きするテストが遅い（様式2Eチェッカーの報告書のテストで 205 秒。同じ処理を VBA で実行すると約 8 秒で、約 25 倍）。テストファイルも VBA に変換し、ブックのコピーに書き込んで Excel の中で実行すれば、VBA と同じ速さで動き、最適化（一括転送・インライン展開）を通したコードの検証にもなる（§14.12.11 の「VBA ビルドは行わない」の解消）。作業量が大きいため別途検討する。
 
 * **実装済み（2026-12-02）: プロジェクトの関数を VBA で呼ぶ（§14.12.7）。** 調べると、遅さは呼び出しの回数（報告書 1 件で約 17 万回）と、1 回の重さ（表示している Excel では 0.5〜2 ミリ秒。非表示なら 0.1〜0.4 ミリ秒）による。テストファイルは JavaScript のまま、テストから呼ぶ `src/` の関数を、コピーに加えたモジュール `RAS_TestBridge` から `Application.Run` で VBA として呼ぶようにした（報告書 1 件 154 秒 → 9 秒、ファイル全体 15 分 → 1 分）。あわせて、COM の DISPID をオブジェクトごとに覚え（同じオブジェクトへの 2 回目からの呼び出しが半分の時間）、Excel を呼ばなかったテストの後はブックを開き直さないようにした（純粋な関数のテストのファイルが 22 秒 → 4 秒）。
@@ -343,6 +348,7 @@ ras book new test/fixtures/sales.xlsx --sheet Sheet1=data/sales.csv --sheet Shee
 
 ### 30〜33. そのほか
 
+* 互換レイヤー: `strConv(s, vbNarrow)` などが、Shift_JIS に無い文字（波ダッシュ「〜」U+301C など）をそのまま残す。Excel は Shift_JIS を通すので「?」になる（テストファイルを VBA で実行して分かった。12条設備チェッカーの写真のラベル「写真No.2〜3」を読めていなかった）。Excel と同じに「?」にする。
 * 互換レイヤー: 条件付き書式の結果（`DisplayFormat`）が無い（赤字のチェックを諦めた）。`Shapes` に Excel ではメモの枠（`msoComment`）が入るが、互換レイヤーには入らない。`--excel` の中で `format(now(), "yyyymmdd_hhnnss")` が 1004 になった。
 * `choose` などのダイアログのボタンを押す流れを、Excel で通しで確かめる手段が無い。
 * 予約語（`local`・`inline`・`resume`・`write`）が自然な名前とぶつかる。

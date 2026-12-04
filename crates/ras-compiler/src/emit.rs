@@ -500,6 +500,27 @@ pub fn finalize(
             ));
         }
     }
+    // The test runtime of the test files that run as VBA (`ras test --excel`, spec §14.12.7).
+    if crate::testvba::has_vba_tests(prog) {
+        for (name, class, code) in crate::testvba::runtime_modules(cfg.target.codepage) {
+            for id in runtime::identifiers(&code) {
+                used.insert(id.to_string());
+            }
+            let kind = if class {
+                VModuleKind::Class
+            } else {
+                VModuleKind::Standard
+            };
+            let m = VModule::new(&name, kind);
+            files.push(finish(
+                &m,
+                code,
+                Vec::new(),
+                cfg.target.codepage,
+                &mut diags,
+            ));
+        }
+    }
     // "Run in Excel" of a form goes through the runtime (`Application.Run`).
     if lowered.modules.iter().any(|m| m.kind == VModuleKind::Form) {
         used.insert("RAS_ShowForm".into());

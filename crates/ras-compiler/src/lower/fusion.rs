@@ -1375,6 +1375,13 @@ impl<'p> Lowerer<'p> {
         }
         self.pc.frames.push(frame);
         self.pc.rets.push(RetMode::Proc);
+        // In a test file that runs as VBA, an error is recorded for the test runtime, not raised
+        // out of the class (spec §14.12.7).
+        let src = self.src_module();
+        self.pc.test_trap = self.prog.modules[src].is_test();
+        if self.pc.test_trap {
+            self.emit(VStmt::Raw("On Error GoTo RAS_TestTrap".into()));
+        }
         match &arrow.body {
             ArrowBody::Expr(b) => {
                 if ret_ty == Type::Void {
@@ -1391,6 +1398,15 @@ impl<'p> Lowerer<'p> {
                 }
                 self.stmts(&b.stmts, true);
             }
+        }
+        if self.pc.test_trap {
+            let file = self.prog.modules[src].rel_path.replace('"', "");
+            self.emit(VStmt::Exit("Function"));
+            self.emit(VStmt::Label("RAS_TestTrap".into()));
+            self.emit(VStmt::Raw(format!(
+                "{}.Trap Err.Number, Err.Description, Erl, \"{file}\"",
+                crate::testvba::RUNTIME_MODULE
+            )));
         }
         let body = self.pc.blocks.pop().unwrap();
         let locals = std::mem::take(&mut self.pc.locals);

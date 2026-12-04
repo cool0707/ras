@@ -1398,6 +1398,17 @@ function bridgeTestCalls(bridge, testJs) {
     return null;
 }
 
+/**
+ * `ras test --excel`, a test file that runs as VBA (spec §14.12.7): runs its test number
+ * `ordinal` (of `count`) in the workbook, `RAS_TestRun` of the module `RAS_Test`. Returns what
+ * that returns: `[status, kind, hook, message, file, line, matcher, expected, actual, code]`.
+ */
+function runVbaTest(main, ordinal, count, projectDir, tempDir) {
+    connect();
+    const target = `'${String(get(book, "Name")).replace(/'/g, "''")}'!RAS_TestRun`;
+    return call(app, "Run", [target, main, ordinal, count, projectDir, tempDir]);
+}
+
 /** A value `Application.Run` passes as it is. */
 function passable(v) {
     return v === null || typeof v === "boolean" || typeof v === "number" || typeof v === "string" || v instanceof RDate || v instanceof CVErr || isCom(v);
@@ -3037,7 +3048,7 @@ module.exports = {
     configure, contentJa, hooks, note, standIn: stand, global, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, newHost, regExp, sharedRegExp, runMacro,
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,
-    vba, declare, module: module_, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, runEvents, bridgeTestCalls, eventOf, serve, form, newForm,
+    vba, declare, module: module_, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, runEvents, bridgeTestCalls, runVbaTest, eventOf, serve, form, newForm,
     // Set by `run` for the debug run: the next entry point called pauses at its first statement.
     breakOnEntry: false,
 };

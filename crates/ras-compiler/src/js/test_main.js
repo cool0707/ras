@@ -71,7 +71,18 @@ function main(argv) {
         // `--excel`: the test's calls of the project run as its VBA in the workbook, when they can.
         // Said when it cannot: the project's code then runs as JavaScript, not as the VBA `ras pack` writes.
         // (Not with `[test] excel-calls = "js"`, which asks for that.)
-        if (excel !== null && excel.bridge) emit({ type: "excelCalls", reason: $rt.bridgeTestCalls(excel.bridge, file.js) });
+        if (excel !== null && excel.bridge) {
+            // The whole file as VBA (its tests, hooks and the project), when it can.
+            const main = (excel.bridge.vbaTests || {})[file.file];
+            if (main) {
+                $rt.test.useVba(main);
+                emit({ type: "excelCalls", reason: null });
+            } else {
+                const why = $rt.bridgeTestCalls(excel.bridge, file.js);
+                const vbaWhy = (excel.bridge.vbaReasons || {})[file.file];
+                emit({ type: "excelCalls", reason: why !== null && vbaWhy ? vbaWhy : why });
+            }
+        }
         // The top-level statements of a test file declare its tests.
         if (typeof loaded.Main === "function") loaded.Main();
     } catch (err) {
