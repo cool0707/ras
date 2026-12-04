@@ -261,6 +261,133 @@ pub(super) fn find(
     Ok(None)
 }
 
+// ---------------------------------------------------------------------------- renamed
+
+/// The VML drawing of the sheet as it is now (empty: it has none).
+fn vml_now(s: &mut Sheet) -> Result<(Option<String>, String)> {
+    let sdoc = s.doc.clone();
+    let root = tree(&sdoc, &s.part)?;
+    let part = vml_part(s, &root, &sdoc)?;
+    let doc = match &part {
+        Some(p) => s.text(p)?.unwrap_or_default(),
+        None => String::new(),
+    };
+    Ok((part, doc))
+}
+
+/// An error when an object of the sheet is named `name` already (names differ by more than
+/// their case, as VBA tells them apart).
+pub(super) fn name_free(s: &mut Sheet, sheet: &str, name: &str) -> Result<()> {
+    let (_, vml_doc) = vml_now(s)?;
+    if names_on(s, &vml_doc)?
+        .iter()
+        .any(|t| t.to_lowercase() == name.to_lowercase())
+    {
+        return Err(ras_i18n::trf!(
+            "シート `{sheet}` には、もう `{name}` という名前のオブジェクトがあります",
+            "The sheet `{sheet}` already has an object named `{name}`"
+        ));
+    }
+    Ok(())
+}
+
+/// The file with the control `id` of the sheet `sheet` named `new`: in the sheet's `<controls>`
+/// (and the fallback of its `mc:AlternateContent`), in its mirror in the drawing, and, an
+/// ActiveX control, in its VML shape (named after it). An ActiveX control's name is the one VBA
+/// knows it by, so it must be an identifier.
+pub(super) fn rename(bytes: &[u8], sheet: &str, id: u32, new: &str) -> Result<Vec<u8>> {
+    let mut s = Sheet::open(bytes, sheet)?;
+    let sdoc = s.doc.clone();
+    let root = tree(&sdoc, &s.part)?;
+    let rels = s.rels()?;
+    let spid = format!("_x0000_s{id}");
+    let activex = sheet_controls(&root)
+        .and_then(|(_, _, list)| {
+            list.into_iter()
+                .find(|e| shape_id(&sdoc, e.el) == Some(id))
+                .and_then(|e| prefixed_attr(&sdoc, e.el, "id"))
+        })
+        .and_then(|rid| rels.iter().find(|r| r.0 == rid))
+        .is_some_and(|r| r.1.ends_with("/control"));
+    if activex {
+        let mut chars = new.chars();
+        let fine = chars.next().is_some_and(char::is_alphabetic)
+            && chars.all(|c| c.is_alphanumeric() || c == '_');
+        if !fine {
+            return Err(ras_i18n::trf!(
+                "ActiveX コントロールの名前 `{new}` は指定できません（VBA の名前になるので、文字で始まる英数字と `_` で指定してください）",
+                "The ActiveX control name `{new}` is not allowed (it becomes a VBA name: letters, digits and `_`, starting with a letter)"
+            ));
+        }
+    }
+
+    // The names it has now, and where they are written.
+    let mut own: Vec<String> = Vec::new();
+    let mut sheet_edits = Edits::default();
+    for t in scan::tags(&sdoc, 0).filter(|t| !t.is_close() && t.local() == "control") {
+        let tag = t.start..t.end;
+        if scan::attr(&sdoc, tag.clone(), "shapeId").and_then(|v| v.parse().ok()) != Some(id) {
+            continue;
+        }
+        own.extend(scan::attr(&sdoc, tag.clone(), "name"));
+        scan::set_attr(&sdoc, tag, "name", new, &mut sheet_edits);
+    }
+    let (vml, vml_doc) = vml_now(&mut s)?;
+    let mut vml_edits = Edits::default();
+    if let Some(vroot) = scan::tree(&vml_doc, &[]) {
+        let mut shapes = Vec::new();
+        vml_shapes(&vroot, &mut shapes);
+        for sh in shapes {
+            // Named (its `id`) where its number is its `o:spid`: an ActiveX control's shape.
+            let named = sh.attr(&vml_doc, "o:spid").as_deref() == Some(spid.as_str())
+                && sh
+                    .attr(&vml_doc, "id")
+                    .is_some_and(|n| !n.starts_with("_x0000_s"));
+            if named {
+                own.extend(sh.attr(&vml_doc, "id"));
+                scan::set_attr(&vml_doc, sh.open.clone(), "id", new, &mut vml_edits);
+            }
+        }
+    }
+    let drawing = drawing_of(&mut s, false)?;
+    let mut drawing_edits = Edits::default();
+    if let Some(d) = &drawing {
+        let droot = scan::tree(&d.doc, &[]).ok_or(ras_i18n::tr!(
+            "描画のパートを読み取れません",
+            "Cannot read the drawing part"
+        ))?;
+        for u in units(&droot) {
+            for a in &u.anchors {
+                let mine = first(a, "compatExt")
+                    .and_then(|c| c.attr(&d.doc, "spid"))
+                    .as_deref()
+                    == Some(spid.as_str());
+                if mine {
+                    own.extend(name_of(&d.doc, a));
+                    super::drawing::set_name(&d.doc, a, new, &mut drawing_edits);
+                }
+            }
+        }
+    }
+    if sheet_edits.is_empty() && vml_edits.is_empty() && drawing_edits.is_empty() {
+        return Err(ras_i18n::trf!(
+            "コントロール `{spid}` は名前がファイルに保存されていないため、名前を変えられません（Excel で行ってください）",
+            "The control `{spid}` has no name saved in the file, so it cannot be renamed (do it in Excel)"
+        ));
+    }
+    if !own.iter().any(|n| n.to_lowercase() == new.to_lowercase()) {
+        name_free(&mut s, sheet, new)?;
+    }
+    if let Some(part) = vml.filter(|_| !vml_edits.is_empty()) {
+        s.put(&part, vml_edits.apply(&vml_doc));
+    }
+    if let Some(d) = drawing.filter(|_| !drawing_edits.is_empty()) {
+        s.put(&d.part, drawing_edits.apply(&d.doc));
+    }
+    let doc = (!sheet_edits.is_empty()).then(|| sheet_edits.apply(&sdoc));
+    s.finish(doc)
+}
+
 // ---------------------------------------------------------------------------- moved, deleted
 
 /// A VML anchor: the columns and rows with the offsets in pixels.

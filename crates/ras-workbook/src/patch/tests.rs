@@ -4887,3 +4887,152 @@ fn line_end_dragged_places_and_flips_it() {
         "{shown}"
     );
 }
+
+#[test]
+fn objects_renamed() {
+    // A shape of the drawing: its `cNvPr`, with what else the edit changes.
+    let added = edit(r#"{"op":"shape","shape":"rect","at":"H18","text":"a"}"#);
+    let old = objects(&added, 0)
+        .into_iter()
+        .map(|o| o.1)
+        .rfind(|n| !n.is_empty())
+        .unwrap();
+    let json = |v: Json| ops(&v.to_string());
+    let out = apply(
+        &added,
+        &json(json!({"op":"object","name":old,"rename":"見出しの枠","at":"B20"})),
+    )
+    .unwrap();
+    let names: Vec<String> = objects(&out, 0).into_iter().map(|o| o.1).collect();
+    assert!(
+        names.contains(&"見出しの枠".to_string()) && !names.contains(&old),
+        "{names:?}"
+    );
+    // Found by its new name; the name it has: nothing to write.
+    let again = apply(
+        &out,
+        &json(json!({"op":"object","name":"見出しの枠","rename":"見出しの枠"})),
+    )
+    .unwrap();
+    assert_eq!(again, out);
+    // Refused: the name of another object (whatever its case), names not so written.
+    let other = edit(r#"{"op":"shape","shape":"ellipse","at":"H18"}"#);
+    let other = apply(&other, &ops(r#"{"op":"shape","shape":"rect","at":"K18"}"#)).unwrap();
+    let two: Vec<String> = objects(&other, 0)
+        .into_iter()
+        .map(|o| o.1)
+        .filter(|n| !n.is_empty())
+        .collect();
+    let (a, b) = (&two[two.len() - 2], &two[two.len() - 1]);
+    let err = apply(
+        &other,
+        &json(json!({"op":"object","name":a,"rename":b.to_uppercase()})),
+    )
+    .unwrap_err();
+    assert!(err.contains("もう"), "{err}");
+    for bad in [
+        json!({"op":"object","name":"x","rename":""}),
+        json!({"op":"object","name":"x","rename":" x "}),
+        json!({"op":"object","name":"x","rename":7}),
+    ] {
+        assert!(parse_ops(&bad, Some("Data")).is_err(), "{bad}");
+    }
+    let mut book = Book::open_bytes(&out).unwrap();
+    assert!(book.sheet_summary(0).is_ok());
+}
+
+#[test]
+fn controls_renamed() {
+    // An ActiveX control: the sheet's entry and its VML shape, named after it.
+    let added = edit(r#"{"op":"activeX","control":"commandButton","at":"H18"}"#);
+    let out = apply(
+        &added,
+        &ops(r#"{"op":"object","name":"CommandButton1","rename":"btnRun"}"#),
+    )
+    .unwrap();
+    assert_eq!(
+        changed(&added, &out),
+        ["xl/drawings/vmlDrawing1.vml", "xl/worksheets/sheet1.xml"]
+    );
+    assert!(part(&out, "xl/worksheets/sheet1.xml").contains(r#"name="btnRun""#));
+    let vml = part(&out, "xl/drawings/vmlDrawing1.vml");
+    assert!(
+        vml.contains(r#"id="btnRun""#) && !vml.contains("CommandButton1"),
+        "{vml}"
+    );
+    assert_eq!(
+        activex_of(&out, 0),
+        [("btnRun".to_string(), "CommandButton".to_string())]
+    );
+    // Its data is as it was, and it is changed by its new name.
+    assert_eq!(
+        parts(&out)["xl/activeX/activeX1.bin"],
+        parts(&added)["xl/activeX/activeX1.bin"]
+    );
+    assert!(
+        apply(
+            &out,
+            &ops(r#"{"op":"object","name":"btnRun","text":"実行"}"#)
+        )
+        .is_ok()
+    );
+    // VBA knows it by its name: an identifier, one no other object has.
+    let no = |json: &str| apply(&added, &ops(json)).unwrap_err();
+    assert!(
+        no(r#"{"op":"object","name":"CommandButton1","rename":"実行 ボタン"}"#).contains("VBA")
+    );
+    assert!(no(r#"{"op":"object","name":"CommandButton1","rename":"1st"}"#).contains("VBA"));
+    let two = apply(
+        &added,
+        &ops(r#"{"op":"activeX","control":"checkBox","at":"H22"}"#),
+    )
+    .unwrap();
+    let err = apply(
+        &two,
+        &ops(r#"{"op":"object","name":"CommandButton1","rename":"checkbox1"}"#),
+    )
+    .unwrap_err();
+    assert!(err.contains("もう"), "{err}");
+
+    // Where Excel 2010 keeps controls: the entry, and the mirror in the drawing where it has
+    // one; with the other changes of the edit.
+    let sample = crate::view::tests::sample();
+    let ed = |bytes: &[u8], json: &str| {
+        apply(
+            bytes,
+            &parse_ops(&serde_json::from_str(json).unwrap(), Some("Sheet1")).unwrap(),
+        )
+    };
+    let out = ed(
+        &sample,
+        r#"{"op":"object","name":"CommandButton1","rename":"cmdSend","at":"B20"}"#,
+    )
+    .unwrap();
+    let names: Vec<String> = activex_of(&out, 0).into_iter().map(|n| n.0).collect();
+    assert_eq!(names, ["cmdSend"]);
+    assert!(!part(&out, "xl/worksheets/sheet1.xml").contains(r#"name="CommandButton1""#));
+    // A form control named in the sheet.
+    let form = controls_of(&sample, 0)
+        .into_iter()
+        .map(|c| c.0)
+        .find(|n| !n.is_empty() && n != "CommandButton1");
+    if let Some(form) = form {
+        let out = apply(
+            &sample,
+            &parse_ops(
+                &json!({"op":"object","name":form,"rename":"実行 ボタン"}),
+                Some("Sheet1"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let names: Vec<String> = controls_of(&out, 0).into_iter().map(|c| c.0).collect();
+        assert!(
+            names.contains(&"実行 ボタン".to_string()) && !names.contains(&form),
+            "{names:?}"
+        );
+    }
+    // In VML alone (XlsxWriter's button): no name is kept in the file.
+    let err = apply(BOOK, &ops(r#"{"op":"object","shape":1025,"rename":"x"}"#)).unwrap_err();
+    assert!(err.contains("保存されていない"), "{err}");
+}
