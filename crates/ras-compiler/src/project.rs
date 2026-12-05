@@ -279,6 +279,54 @@ impl EditorAnalysis {
     }
 }
 
+/// A new standard module `src/…/<stem>.ras` ([`new_module`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewModule {
+    /// The VBA module it becomes.
+    pub vba_name: String,
+    /// Why it cannot be made: a name that cannot be one, or one a module, a form or a sheet
+    /// of the project has.
+    pub error: Option<String>,
+}
+
+/// What a new standard module named `stem` (its file name without `.ras`) would be in the
+/// project `prog`.
+pub fn new_module(prog: &Program, stem: &str) -> NewModule {
+    let vba_name = collect::vba_module_name(stem);
+    let taken = || {
+        prog.modules
+            .iter()
+            .filter(|m| m.kind == ModuleKind::User && !m.is_bundled() && !m.is_test())
+            .map(|m| m.vba_name.as_str())
+            .chain(prog.context.forms.iter().map(|f| f.name.as_str()))
+            .any(|n| n.eq_ignore_ascii_case(&vba_name))
+    };
+    let error = if stem.is_empty() {
+        Some(ras_i18n::tr!("名前を入力してください。", "Enter a name.").to_string())
+    } else if !stem
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        Some(
+            ras_i18n::tr!(
+                "英数字と _ - だけからなる名前を入力してください。",
+                "Enter a name made of letters, digits, _ and - only."
+            )
+            .to_string(),
+        )
+    } else if vba_name.eq_ignore_ascii_case("vba") {
+        Some(ras_i18n::tr!("この名前は使えません。", "This name cannot be used.").to_string())
+    } else if taken() {
+        Some(ras_i18n::trf!(
+            "VBA のモジュール名 {vba_name} は、ほかのモジュール・フォーム・シートが使っています。",
+            "The VBA module name {vba_name} is used by another module, form or sheet."
+        ))
+    } else {
+        None
+    };
+    NewModule { vba_name, error }
+}
+
 /// A test file or a helper of the tests, as [`Project::add_file`] adds them.
 fn is_test_source(s: &SourceInput) -> bool {
     s.kind == ModuleKind::User && s.key.starts_with(collect::TEST_KEY_PREFIX)
@@ -483,5 +531,35 @@ mod tests {
         assert!(!project.without_tests().has_tests());
         project.overlay(Some(root), Path::new("/elsewhere/c.ras"), "c");
         assert_eq!(project.sources.last().unwrap().key, "c");
+    }
+
+    #[test]
+    fn a_new_module_takes_a_name_no_module_form_or_sheet_has() {
+        let mut project = Project::default();
+        let root = Path::new("/p");
+        for (rel, text) in [
+            ("src/lib/str_util.ras", "export function f() {}"),
+            ("objects/Sheet1.ras", ""),
+            ("forms/frmInput.form.json", "{}"),
+            ("test/report.test.ras", ""),
+        ] {
+            project.add_file(rel, root.join(rel), text);
+        }
+        project.context.forms.push(FormDecl {
+            name: "frmInput".into(),
+            ..Default::default()
+        });
+        let prog = project.analyze();
+        let ok = |stem: &str| new_module(&prog, stem).error.is_none();
+        assert_eq!(new_module(&prog, "report").vba_name, "Report");
+        assert!(ok("report"), "a test is no module of the workbook");
+        assert!(!ok("str-util"));
+        assert!(!ok("sheet1"));
+        assert!(!ok("frm_input"));
+        assert!(!ok(""));
+        assert!(!ok("a b"));
+        assert!(!ok("vba"));
+        // A reserved word becomes another name (spec §15.1).
+        assert_eq!(new_module(&prog, "circle").vba_name, "Circle_");
     }
 }

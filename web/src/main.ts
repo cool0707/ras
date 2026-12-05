@@ -33,7 +33,7 @@ import { contentLanguage, lang, t, translatePage } from "./i18n";
 import { gutterTests, showTestGutter, testGutter, type TestNode, type TestOutcome } from "./testGutter";
 import { type CodeLens, codeLenses, showCodeLenses } from "./codeLens";
 import { rasIcons } from "./icons";
-import { moduleFileNameError, newModuleSource, vbaModuleName } from "../../editors/vscode/src/moduleNames";
+import { newModuleSource } from "../../editors/vscode/src/moduleNames";
 import { fallbackNewFontFor } from "../../editors/vscode/src/userForm/toolbox";
 
 interface ProjectFile {
@@ -594,17 +594,14 @@ function templateOf(path: string): string {
  * form of the project with the same VBA name. Undefined when it can.
  */
 function moduleNameError(path: string): string | undefined {
-    const stem = path.slice(path.lastIndexOf("/") + 1).replace(/\.ras$/i, "");
-    const error = moduleFileNameError(stem, lang === "ja");
-    if (error) return error;
     if (files.some((f) => f.path.toLowerCase() === path.toLowerCase())) return t(`${path} はもうあります`, `${path} already exists`);
-    const vbaName = vbaModuleName(stem);
-    const taken = files.some((f) => {
-        const m = /^src\/(?:.*\/)?([^/]+)\.ras$/i.exec(f.path) ?? /^forms\/([^/]+)\.form\.json$/i.exec(f.path);
-        if (!m || f.path.endsWith(".d.ras")) return false;
-        return (f.path.startsWith("forms/") ? m[1] : vbaModuleName(m[1])).toLowerCase() === vbaName.toLowerCase();
-    });
-    return taken ? t(`VBA のモジュール名 ${vbaName} は、ほかのモジュールかフォームが使っています`, `The VBA module name ${vbaName} is used by another module or form`) : undefined;
+    return newModuleName(path).error ?? undefined;
+}
+
+/** What the new standard module `path` would be (crates/ras-compiler `new_module`). */
+function newModuleName(path: string): { vbaName: string; error: string | null } {
+    const stem = path.slice(path.lastIndexOf("/") + 1).replace(/\.ras$/i, "");
+    return JSON.parse(analysis().newModuleName(stem)) as { vbaName: string; error: string | null };
 }
 
 /** A file named in the explorer: a .ras file, a standard module (`module`), or a form (its name typed in forms/). */
@@ -616,8 +613,7 @@ function createFile(typed: string, module = false): boolean {
             toast(error);
             return false;
         }
-        const stem = path.slice(path.lastIndexOf("/") + 1, -".ras".length);
-        files.push({ path, text: newModuleSource(vbaModuleName(stem), lang === "ja") });
+        files.push({ path, text: newModuleSource(newModuleName(path).vbaName, lang === "ja") });
         openFile(path);
         scheduleCompile(0);
         return true;

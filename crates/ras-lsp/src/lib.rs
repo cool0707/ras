@@ -33,6 +33,7 @@ const COMMANDS: &[&str] = &[
     "ras.listMacros",
     "ras.sheet",
     "ras.generateTest",
+    "ras.newModuleName",
 ];
 
 fn percent_decode(s: &str) -> String {
@@ -780,6 +781,11 @@ impl Server {
             // `{ uri, name }` (or `{ uri, position }`) → the skeleton of a test of the function `name` of the module `uri`
             // for its test file: `{ uri, path, created, edits, line }` (spec §14.12.10).
             "ras.generateTest" => self.generate_test(prog, &args[0]).unwrap_or(Value::Null),
+            // `{ stem }` → what a new standard module `<stem>.ras` would be: `{ vbaName, error }`.
+            "ras.newModuleName" => {
+                let m = ras_compiler::new_module(prog, args[0]["stem"].as_str().unwrap_or(""));
+                json!({ "vbaName": m.vba_name, "error": m.error })
+            }
             "ras.listMacros" => json!(self
                 .build
                 .as_ref()

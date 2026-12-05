@@ -52,7 +52,7 @@ export function activate(context: vscode.ExtensionContext): void {
 		registerSheetCommands(rasServer),
 		UserFormDesignerProvider.register(context),
 		registerUserFormCommands(),
-		registerModuleCommands(),
+		registerModuleCommands(rasServer),
 		registerProjectCommands(context, (can) => statusBar.setCanCreateProject(can)),
 		trackProjectContext(startServer),
 		vscode.workspace.onDidOpenTextDocument((document) => {

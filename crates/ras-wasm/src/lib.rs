@@ -280,6 +280,14 @@ impl Analysis {
         })
     }
 
+    /// What a new standard module `<stem>.ras` would be in the project. Returns JSON:
+    /// `{ vbaName, error }` (`error` is null when it can be made).
+    #[wasm_bindgen(js_name = newModuleName)]
+    pub fn new_module_name(&self, stem: &str) -> String {
+        let m = ras_compiler::new_module(&self.prog, stem);
+        json!({ "vbaName": m.vba_name, "error": m.error }).to_string()
+    }
+
     /// The completion at a position of the file `path` (line and column from 0, the column in
     /// UTF-16 code units). `named_only` offers only the names of the arguments of the call
     /// (after a `(` or a `,` was typed, spec §3.3).
