@@ -120,6 +120,25 @@ impl Type {
             )
     }
 
+    /// The VBA type of a RAS type that is the same wherever it is written (a variable, a
+    /// `Declare`, what `TypeName` returns): `int` is `Long`, `string` is `String`. `None` for
+    /// the types whose VBA type depends on where they are (`ptr`, `decimal`, objects, unions).
+    pub fn vba_primitive(&self) -> Option<&'static str> {
+        Some(match self {
+            Type::Byte => "Byte",
+            Type::Short => "Integer",
+            Type::Int => "Long",
+            Type::Long => "LongLong",
+            Type::Float => "Single",
+            Type::Double => "Double",
+            Type::Currency => "Currency",
+            Type::Date => "Date",
+            Type::Str | Type::AStr => "String",
+            Type::Bool => "Boolean",
+            _ => return None,
+        })
+    }
+
     /// Position in the C#-style promotion order `int < long < float < double`.
     pub fn rank(&self) -> Option<u8> {
         Some(match self {
@@ -1055,6 +1074,49 @@ pub struct FormModule {
 }
 
 impl Program {
+    /// The identifiers the case rule compares (spec §13.6, lint rule 6: names that differ only
+    /// by case collide in VBA): `(module, name span, name)`. The checker reports the collisions
+    /// (E0430) and a rename foresees them, from the same list.
+    pub fn user_identifiers(&self) -> Vec<(ModuleId, Span, String)> {
+        let mut items = Vec::new();
+        for m in &self.modules {
+            if m.kind != ModuleKind::User {
+                continue;
+            }
+            for &f in &m.fns {
+                let d = &self.fns[f];
+                if !matches!(d.kind, FnKind::Main | FnKind::ModInit)
+                    && !d.name.is_empty()
+                    && d.name != "constructor"
+                {
+                    items.push((m.id, d.name_span, d.name.clone()));
+                }
+                for l in &d.locals {
+                    if !l.name.is_empty() && l.kind != LocalKind::This {
+                        items.push((m.id, l.span, l.name.clone()));
+                    }
+                }
+            }
+            for &c in &m.classes {
+                let d = &self.classes[c];
+                if d.kind == ClassKind::Host {
+                    continue;
+                }
+                items.push((m.id, d.name_span, d.name.clone()));
+                for fld in &d.fields {
+                    items.push((m.id, fld.span, fld.name.clone()));
+                }
+            }
+            for &v in &m.vars {
+                items.push((m.id, self.vars[v].name_span, self.vars[v].name.clone()));
+            }
+            for &e in &m.enums {
+                items.push((m.id, self.enums[e].name_span, self.enums[e].name.clone()));
+            }
+        }
+        items
+    }
+
     /// `Excel.Worksheet.Range`, which RAS also takes as `range(top, left, bottom, right)`
     /// (spec §9.4.2).
     pub fn is_sheet_range(&self, f: FnId) -> bool {

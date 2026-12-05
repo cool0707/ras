@@ -1363,18 +1363,11 @@ impl<'p> Lowerer<'p> {
     }
 
     fn vscalar(&mut self, t: &Type) -> String {
+        if let Some(name) = t.vba_primitive() {
+            return name.into();
+        }
         match t {
-            Type::Byte => "Byte".into(),
-            Type::Short => "Integer".into(),
-            Type::Int => "Long".into(),
-            Type::Long => "LongLong".into(),
-            Type::Float => "Single".into(),
-            Type::Double => "Double".into(),
-            Type::Currency => "Currency".into(),
             Type::Ptr | Type::WStr => "LongPtr".into(),
-            Type::Date => "Date".into(),
-            Type::Str | Type::AStr => "String".into(),
-            Type::Bool => "Boolean".into(),
             Type::Object | Type::Map(..) | Type::Func(_) => "Object".into(),
             // A union of object types lives in an `Object`, any other union in a `Variant` (spec §2.6.1).
             Type::Union(_) if t.is_object() => "Object".into(),
@@ -4274,18 +4267,12 @@ pub(crate) fn name_member(obj: &str, member: &str) -> VExpr {
 
 /// VBA type used in a `Declare` statement.
 fn decl_scalar(t: &Type, ptr: &str) -> String {
+    if let Some(name) = t.vba_primitive() {
+        return name.into();
+    }
     match t {
-        Type::Byte => "Byte".into(),
-        Type::Short => "Integer".into(),
-        Type::Int | Type::Enum(_) => "Long".into(),
-        Type::Long => "LongLong".into(),
-        Type::Float => "Single".into(),
-        Type::Double => "Double".into(),
-        Type::Currency => "Currency".into(),
+        Type::Enum(_) => "Long".into(),
         Type::Ptr | Type::WStr => ptr.into(),
-        Type::Date => "Date".into(),
-        Type::Str | Type::AStr => "String".into(),
-        Type::Bool => "Boolean".into(),
         Type::Object | Type::Class(..) => "Object".into(),
         _ => "Any".into(),
     }

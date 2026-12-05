@@ -1622,9 +1622,7 @@ impl Checker<'_> {
                 };
                 format!("{elem}()")
             }
-            other => crate::query::vba_type(other)
-                .filter(|n| !matches!(*n, "Variant" | "Object" | "LongPtr"))?
-                .to_string(),
+            other => other.vba_primitive()?.to_string(),
         })
     }
 
@@ -8116,45 +8114,7 @@ impl Checker<'_> {
     /// Rule 6: identifiers that differ only by case collide in VBA.
     fn lint_identifier_case(&mut self) {
         let mut seen: HashMap<String, String> = HashMap::new();
-        let mut items: Vec<(ModuleId, Span, String)> = Vec::new();
-        for m in &self.prog.modules {
-            if m.kind != ModuleKind::User {
-                continue;
-            }
-            for &f in &m.fns {
-                let d = &self.prog.fns[f];
-                if !matches!(d.kind, FnKind::Main | FnKind::ModInit)
-                    && !d.name.is_empty()
-                    && d.name != "constructor"
-                {
-                    items.push((m.id, d.name_span, d.name.clone()));
-                }
-                for l in &d.locals {
-                    if !l.name.is_empty() && l.kind != LocalKind::This {
-                        items.push((m.id, l.span, l.name.clone()));
-                    }
-                }
-            }
-            for &c in &m.classes {
-                let d = &self.prog.classes[c];
-                // The form of a code-behind: its controls are named in the designer.
-                if d.kind == ClassKind::Host {
-                    continue;
-                }
-                items.push((m.id, d.name_span, d.name.clone()));
-                for fld in &d.fields {
-                    items.push((m.id, fld.span, fld.name.clone()));
-                }
-            }
-            for &v in &m.vars {
-                let d = &self.prog.vars[v];
-                items.push((m.id, d.name_span, d.name.clone()));
-            }
-            for &e in &m.enums {
-                let d = &self.prog.enums[e];
-                items.push((m.id, d.name_span, d.name.clone()));
-            }
-        }
+        let items = self.prog.user_identifiers();
         let mut reported: HashSet<String> = HashSet::new();
         for (m, span, name) in items {
             let lower = name.to_lowercase();

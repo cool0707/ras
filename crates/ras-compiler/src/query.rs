@@ -93,19 +93,12 @@ pub fn fn_at(prog: &Program, m: ModuleId, offset: u32) -> Option<FnId> {
 }
 
 pub(crate) fn vba_type(t: &Type) -> Option<&'static str> {
+    if let Some(name) = t.vba_primitive() {
+        return Some(name);
+    }
     Some(match t {
-        Type::Byte => "Byte",
-        Type::Short => "Integer",
-        Type::Int => "Long",
-        Type::Long => "LongLong",
-        Type::Float => "Single",
-        Type::Double => "Double",
-        Type::Currency => "Currency",
         Type::Decimal | Type::Any | Type::CellValue => "Variant",
         Type::Ptr => "LongPtr",
-        Type::Date => "Date",
-        Type::Str => "String",
-        Type::Bool => "Boolean",
         Type::Object | Type::Map(..) | Type::Func(_) => "Object",
         Type::Union(_) if t.is_object() => "Object",
         Type::Union(_) => "Variant",
