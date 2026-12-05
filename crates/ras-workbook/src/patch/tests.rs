@@ -2756,6 +2756,8 @@ fn activex_controls_formatted() {
     assert_eq!(font.string("FontName").as_deref(), Some("Arial"));
     assert_eq!(font.number("FontHeight"), Some(240));
     assert_eq!(font.number("FontEffects").unwrap() & 0b1011, 0b1011);
+    // Excel reads bold from the weight.
+    assert_eq!(font.number("FontWeight"), Some(700));
     let b = shown(&out);
     let f = &b["form"];
     assert_eq!(
@@ -3466,6 +3468,9 @@ fn sheets_hidden_shown_and_moved() {
     // Moved to the end, and before another; the names of a sheet follow it.
     let end = edit(r#"{"op":"moveSheet"}"#);
     assert_eq!(names(&end), ["Summary", "Tbl", "Data"]);
+    // The active sheet (the first: the file has no `activeTab`) stays active where it goes;
+    // else Excel opened the sheet saved as selected and the first one grouped.
+    assert!(part(&end, "xl/workbook.xml").contains("activeTab=\"2\""));
     let back = apply(&end, &ops(r#"{"op":"moveSheet","before":"Summary"}"#)).unwrap();
     assert_eq!(names(&back), ["Data", "Summary", "Tbl"]);
     assert_eq!(
@@ -3475,6 +3480,7 @@ fn sheets_hidden_shown_and_moved() {
     // Copied before a sheet.
     let copied = edit(r#"{"op":"sheet","sheet":"Summary","action":"copy","before":"Data"}"#);
     assert_eq!(names(&copied), ["Summary (2)", "Data", "Summary", "Tbl"]);
+    assert!(part(&copied, "xl/workbook.xml").contains("activeTab=\"1\""));
     let last = edit(r#"{"op":"sheet","sheet":"Summary","action":"copy","after":"Tbl"}"#);
     assert_eq!(names(&last), ["Data", "Summary", "Tbl", "Summary (2)"]);
 }
@@ -5035,4 +5041,80 @@ fn controls_renamed() {
     // In VML alone (XlsxWriter's button): no name is kept in the file.
     let err = apply(BOOK, &ops(r#"{"op":"object","shape":1025,"rename":"x"}"#)).unwrap_err();
     assert!(err.contains("保存されていない"), "{err}");
+}
+
+/// Objects found by their text, the cell they start in, a range and their order (names can be
+/// the same: copies keep theirs), and duplicated as Excel's 複製 makes them.
+#[test]
+fn objects_found_by_what_they_show_and_duplicated() {
+    let made = edit(
+        r#"[{"op":"shape","sheet":"Summary","shape":"rect","at":"B2","width":96,"height":40,"text":"No.1"},
+            {"op":"shape","sheet":"Summary","shape":"ellipse","at":"B6","text":"No.2"},
+            {"op":"object","sheet":"Summary","name":"楕円 2","rename":"印"},
+            {"op":"duplicate","sheet":"Summary","name":"印","at":"E6"},
+            {"op":"duplicate","sheet":"Summary","name":"正方形/長方形 1"}]"#,
+    );
+    // A copy of an object with Excel's name gets Excel's name with its number (the smallest free
+    // id), one with a name of its own keeps it; the copy goes 16 pixels right and down.
+    let shapes = objects(&made, 1);
+    let names: Vec<&str> = shapes.iter().map(|s| s.1.as_str()).collect();
+    assert_eq!(names, ["正方形/長方形 1", "印", "印", "正方形/長方形 4"]);
+    assert_eq!(shapes[2].2, json!([4, 0.0, 5, 0.0]));
+    assert_eq!(shapes[3].2, json!([1, 16.0, 1, 16.0]));
+    let drawing = part(&made, "xl/drawings/drawing2.xml");
+    assert!(
+        drawing.contains(r#"<xdr:cNvPr id="5" name="正方形/長方形 4"/>"#),
+        "{drawing}"
+    );
+    assert!(drawing.matches("<a:t>No.2</a:t>").count() == 2, "{drawing}");
+
+    // By text; by the cell it starts in; by order.
+    let by_text = apply(&made, &ops(r##"{"op":"object","sheet":"Summary","find":{"text":"No.1","nth":2},"fill":"#FF0000"}"##)).unwrap();
+    let d = part(&by_text, "xl/drawings/drawing2.xml");
+    assert_eq!(d.matches("FF0000").count(), 1, "{d}");
+    assert!(
+        d.rfind("FF0000").unwrap() > d.find("正方形/長方形 4").unwrap(),
+        "{d}"
+    );
+    let by_cell = apply(
+        &made,
+        &ops(r#"{"op":"object","sheet":"Summary","find":{"name":"印","at":"E6"},"delete":true}"#),
+    )
+    .unwrap();
+    assert_eq!(objects(&by_cell, 1)[1].2, json!([1, 0.0, 5, 0.0]));
+    assert_eq!(objects(&by_cell, 1).len(), 3);
+    let renamed = apply(&made, &ops(r#"{"op":"object","sheet":"Summary","find":{"name":"印","in":"D1:F9"},"rename":"写し"}"#)).unwrap();
+    let names: Vec<String> = objects(&renamed, 1).into_iter().map(|s| s.1).collect();
+    assert_eq!(names, ["正方形/長方形 1", "印", "写し", "正方形/長方形 4"]);
+
+    // Several match: they are listed; none: said so.
+    let many = apply(
+        &made,
+        &ops(r#"{"op":"object","sheet":"Summary","find":{"name":"印"},"delete":true}"#),
+    )
+    .unwrap_err();
+    assert!(
+        many.contains("2 個") && many.contains("左上 B6") && many.contains("左上 E6"),
+        "{many}"
+    );
+    let none = apply(
+        &made,
+        &ops(r#"{"op":"object","sheet":"Summary","find":{"text":"No.9"},"delete":true}"#),
+    )
+    .unwrap_err();
+    assert!(none.contains("ありません"), "{none}");
+    assert!(
+        apply(
+            &made,
+            &ops(r#"{"op":"object","sheet":"Summary","find":{"name":"印","nth":3},"delete":true}"#)
+        )
+        .unwrap_err()
+        .contains("2 個")
+    );
+    // A control is not duplicated here.
+    let control = apply(BOOK, &ops(r#"{"op":"duplicate","name":"Button 1"}"#)).unwrap_err();
+    assert!(
+        control.contains("コントロール") || control.contains("ありません"),
+        "{control}"
+    );
 }

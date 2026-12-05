@@ -1935,10 +1935,9 @@ fn configure_activex(
                     }
                     f.set_number("FontEffects", e);
                 }
-                // (The weight, when it has one, says whether it is bold.)
-                if let Some(b) = fmt.bold
-                    && f.number("FontWeight").is_some()
-                {
+                // Excel reads bold from the weight (400 without one), not from the effects:
+                // it is written as Excel writes it, with both.
+                if let Some(b) = fmt.bold {
                     f.set_number("FontWeight", if b { 700 } else { 400 });
                 }
             })

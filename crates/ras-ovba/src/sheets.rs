@@ -691,17 +691,30 @@ fn reindex(
             }
             "workbookView" => {
                 for key in ["activeTab", "firstSheet"] {
-                    let Some(attribute) = tag.attribute(key) else {
-                        continue;
-                    };
-                    let Ok(old) = attribute.value().parse::<usize>() else {
-                        continue;
+                    // Without one, it is the first sheet: that of `activeTab` moves too (else
+                    // the sheet saved as selected is not the active one, and Excel opens the
+                    // two grouped).
+                    let attribute = tag.attribute(key);
+                    let old = match &attribute {
+                        Some(a) => match a.value().parse::<usize>() {
+                            Ok(v) => v,
+                            Err(_) => continue,
+                        },
+                        None if key == "activeTab" => 0,
+                        None => continue,
                     };
                     let new = map(old)
                         .unwrap_or(old.min(count_after.saturating_sub(1)))
                         .min(count_after.saturating_sub(1));
                     if new != old {
-                        edits.replace(attribute.value_start, attribute.value_end, new.to_string());
+                        match attribute {
+                            Some(a) => edits.replace(a.value_start, a.value_end, new.to_string()),
+                            None => edits.replace(
+                                tag.name_end,
+                                tag.name_end,
+                                format!(" {key}=\"{new}\""),
+                            ),
+                        }
                     }
                 }
             }

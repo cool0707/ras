@@ -219,15 +219,20 @@ fn append(doc: &str, make: impl FnOnce(&str, &str, u32) -> String) -> Result<Str
     Ok(edits.apply(doc))
 }
 
-/// The id a new object of the drawing gets: one more than the largest (2 for the first, as
-/// Excel numbers them).
+/// The id a new object of the drawing gets: the smallest one from 2 that no object has, as
+/// Excel 2021 numbers the objects it adds and duplicates (one after a group's items, the ids of
+/// the controls' mirrors from 1025).
 pub(super) fn next_id(doc: &str) -> u32 {
-    scan::tags(doc, 0)
+    free_ids(doc, 1)[0]
+}
+
+/// The `n` smallest ids from 2 that no object of the drawing has.
+pub(super) fn free_ids(doc: &str, n: usize) -> Vec<u32> {
+    let taken: std::collections::HashSet<u32> = scan::tags(doc, 0)
         .filter(|t| !t.is_close() && t.local() == "cNvPr")
         .filter_map(|t| scan::attr(doc, t.start..t.end, "id")?.parse::<u32>().ok())
-        .max()
-        .unwrap_or(1)
-        + 1
+        .collect();
+    (2..).filter(|i| !taken.contains(i)).take(n).collect()
 }
 
 /// The paragraphs of a text, one a line, as Excel writes those typed into a shape.
@@ -578,6 +583,13 @@ pub(super) fn name_of(doc: &str, anchor: &El) -> Option<String> {
     nv.child("cNvPr")?.attr(doc, "name")
 }
 
+/// The id of an anchor's object (its `cNvPr`'s).
+pub(super) fn id_of(doc: &str, anchor: &El) -> Option<u32> {
+    let obj = object_of(anchor)?;
+    let nv = obj.children.iter().find(|c| c.local().starts_with("nv"))?;
+    nv.child("cNvPr")?.attr(doc, "id")?.parse().ok()
+}
+
 /// The name of an anchor's object (its `cNvPr`'s) set.
 pub(super) fn set_name(doc: &str, anchor: &El, name: &str, edits: &mut Edits) {
     if let Some(pr) = object_of(anchor)
@@ -749,6 +761,11 @@ pub(super) fn object(
     };
     let d = drawing_of(&mut s, false)?.ok_or_else(missing)?;
     let mut doc = d.doc.clone();
+    // The object: by its id when the edit found it so (names can be the same), else by name.
+    let is_it = |doc: &str, a: &El| match change.id {
+        Some(id) => id_of(doc, a) == Some(id),
+        None => name_of(doc, a).as_deref() == Some(name),
+    };
 
     // One pass after another, each on the drawing the one before wrote: an edit of a pass may
     // span what another changes (the text of the object moved, its shape properties).
@@ -760,11 +777,7 @@ pub(super) fn object(
         let all = units(&root);
         let at = all
             .iter()
-            .position(|u| {
-                u.anchors
-                    .iter()
-                    .any(|a| name_of(&doc, a).as_deref() == Some(name))
-            })
+            .position(|u| u.anchors.iter().any(|a| is_it(&doc, a)))
             .ok_or_else(missing)?;
         let unit = &all[at];
         // A form or ActiveX control is drawn from the sheet's controls and its VML shape too.
@@ -901,11 +914,7 @@ pub(super) fn object(
         ))?;
         let mut edits = Edits::default();
         for u in units(&root) {
-            for a in u
-                .anchors
-                .iter()
-                .filter(|a| name_of(&doc, a).as_deref() == Some(name))
-            {
+            for a in u.anchors.iter().filter(|a| is_it(&doc, a)) {
                 set_name(&doc, a, new, &mut edits);
             }
         }
