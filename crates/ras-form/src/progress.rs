@@ -519,6 +519,14 @@ mod tests {
                 "controls[0].value",
             ),
             (
+                r#"{"id":"a","name":"pb","type":"ProgressBar","barHeight":0.5}"#,
+                "controls[0].barHeight",
+            ),
+            (
+                r#"{"id":"a","name":"pb","type":"ProgressBar","barHeight":1001}"#,
+                "controls[0].barHeight",
+            ),
+            (
                 r#"{"id":"a","name":"pb","type":"ProgressBar","barColor":{"kind":"rgb","value":"red"}}"#,
                 "controls[0].barColor",
             ),

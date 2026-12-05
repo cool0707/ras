@@ -3393,7 +3393,7 @@ frmUpload.pbUpload.value = 0;
   | `foreColor` / `font` | `caption` の文字色とフォント（`font` は割合にも使う） | ラベルの既定 |
   | `valueColor` | 割合の文字色 | `grayText` |
 
-  検査結果のコードは `UFV024`（`max` が `min` 以下、`value` が範囲の外、`barHeight` が 0 以下、色の指定が不正、下記のラベルの名前がほかのコントロールと同じ）。
+  検査結果のコードは `UFV024`（`max` が `min` 以下、`value` が範囲の外、`barHeight` が 0.75〜1000 の外、色の指定が不正、下記のラベルの名前がほかのコントロールと同じ）。
 
 * **書き込み:** `ras pack` / `ras sync` は、プログレスバーを同じ位置に重ねた 4 つのラベルとして書き込む。
 
@@ -3485,7 +3485,7 @@ export function chooseFolder(): string[] {
   | `locked` | 欄を直接編集できなくする（ボタンでは選べる） | `false` |
   | `foreColor` / `backColor` / `font` | 欄の色とフォント（`font` はボタンにも使う） | `TextBox` の既定 |
 
-  検査結果のコードは `UFV025`（`dialogType` が 1〜4 でない、`filters` の形が違う・`dialogType` 2・4 に書いた、`filterIndex` が `filters` の範囲の外、`allowMultiSelect` を `dialogType` 2・4 に書いた、`buttonWidth` が 0 以下、下記の部品の名前がほかのコントロールと同じ）。
+  検査結果のコードは `UFV025`（`dialogType` が 1〜4 でない、`filters` の形が違う・`dialogType` 2・4 に書いた、`filterIndex` が 1〜1000 か `filters` の範囲の外、`allowMultiSelect` を `dialogType` 2・4 に書いた、`buttonWidth` が 0.75〜1000 の外、`initialView` が 0〜9 の外、下記の部品の名前がほかのコントロールと同じ）。
 
 * **書き込み:** `ras pack` / `ras sync` は、テキスト ボックス `<名前>_Text`（幅は全体からボタンの幅を引いたもの）と、その右端に接するボタン `<名前>_Button`（`TakeFocusOnClick` を `False` にし、押してもフォーカスは欄に残る）として書き込む。ダイアログの設定はボタンの `Tag`（`RAS.FilePicker|type=3|multi=0|title=…|filters=Excel ブック,*.xlsx%3B *.xlsm`。値の `% | = ; ,` は `%25` などにする）に持つ。部品の名前のコントロールはフォームに置けない（`UFV025`）。`ras form pull` は、この 2 つを `FilePicker` に戻して取り込む。
 

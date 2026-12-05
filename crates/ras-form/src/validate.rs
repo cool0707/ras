@@ -350,13 +350,7 @@ pub(crate) fn validate_raw(root: &Value) -> Vec<Issue> {
 }
 
 fn contract_string() -> Prop {
-    Prop {
-        value_type: ValueType::String,
-        required: false,
-        support: Support::Supported,
-        allowed: &[],
-        children: None,
-    }
+    Prop::field(ValueType::String)
 }
 
 fn validate_raw_controls(
@@ -452,16 +446,7 @@ fn add_generic_custom_properties(props: &mut Props) {
         ("text", ValueType::String),
         ("value", ValueType::Any),
     ] {
-        props.push((
-            name,
-            Prop {
-                value_type,
-                required: false,
-                support: Support::CustomUnchecked,
-                allowed: &[],
-                children: None,
-            },
-        ));
+        props.push((name, Prop::unchecked(value_type)));
     }
 }
 
@@ -1822,7 +1807,9 @@ fn picker_issues(spec: &FormSpec) -> Vec<Issue> {
             }
         }
         let count = settings.filters.len() as i64;
-        if control.scalar("filterIndex").is_some()
+        if let Some(issue) = range_issue(control, "filterIndex", &path, "UFV025") {
+            issues.push(issue);
+        } else if control.scalar("filterIndex").is_some()
             && !(1..=count.max(1)).contains(&settings.filter_index)
         {
             issues.push(issue(
@@ -1840,18 +1827,8 @@ fn picker_issues(spec: &FormSpec) -> Vec<Issue> {
                 ras_i18n::trf!("{path}.allowMultiSelect は dialogType 1（Open）と 3（FilePicker）でだけ使えます。", "{path}.allowMultiSelect can only be used with dialogType 1 (Open) and 3 (FilePicker)"),
             ));
         }
-        if control
-            .scalar("buttonWidth")
-            .and_then(Value::as_f64)
-            .is_some_and(|w| w <= 0.0)
-        {
-            issues.push(issue(
-                format!("{path}.buttonWidth"),
-                ras_i18n::trf!(
-                    "{path}.buttonWidth は 0 より大きくしてください。",
-                    "{path}.buttonWidth must be greater than 0"
-                ),
-            ));
+        for name in ["buttonWidth", "initialView"] {
+            issues.extend(range_issue(control, name, &path, "UFV025"));
         }
         for suffix in picker::PARTS {
             let part = format!("{}{suffix}", control.name);
@@ -1869,6 +1846,25 @@ fn picker_issues(spec: &FormSpec) -> Vec<Issue> {
         }
     }
     issues
+}
+
+/// A number of a control outside the range its contract gives (`contract::Prop::range`).
+fn range_issue(control: &FormSpecControl, name: &str, path: &str, code: &str) -> Option<Issue> {
+    let props = contract::control_properties(&control.control_type);
+    let range = lookup(&props, name)?.range?;
+    let value = control.scalar(name)?.as_f64()?;
+    if range.contains(value) {
+        return None;
+    }
+    let (min, max) = (range.minimum, range.maximum);
+    Some(error(
+        code,
+        ras_i18n::trf!(
+            "{path}.{name} は {min}〜{max} にしてください。",
+            "{path}.{name} must be from {min} to {max}"
+        ),
+        &format!("{path}.{name}"),
+    ))
 }
 
 /// The progress bars (`progress.rs`): a range with room, a value in it, colors, and names of
@@ -1902,19 +1898,7 @@ fn progress_issues(spec: &FormSpec) -> Vec<Issue> {
                 ),
             ));
         }
-        if control
-            .scalar("barHeight")
-            .and_then(Value::as_f64)
-            .is_some_and(|h| h <= 0.0)
-        {
-            issues.push(issue(
-                format!("{path}.barHeight"),
-                ras_i18n::trf!(
-                    "{path}.barHeight は 0 より大きくしてください。",
-                    "{path}.barHeight must be greater than 0"
-                ),
-            ));
-        }
+        issues.extend(range_issue(control, "barHeight", &path, "UFV024"));
         for name in ["barColor", "trackColor", "valueColor"] {
             let Some(value) = control.scalar(name) else {
                 continue;

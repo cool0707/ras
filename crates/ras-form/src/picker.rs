@@ -557,6 +557,22 @@ mod tests {
                 "controls[0].filterIndex",
             ),
             (
+                r#"{"id":"a","name":"fp","type":"FilePicker","filterIndex":1001}"#,
+                "controls[0].filterIndex",
+            ),
+            (
+                r#"{"id":"a","name":"fp","type":"FilePicker","buttonWidth":0.5}"#,
+                "controls[0].buttonWidth",
+            ),
+            (
+                r#"{"id":"a","name":"fp","type":"FilePicker","buttonWidth":1001}"#,
+                "controls[0].buttonWidth",
+            ),
+            (
+                r#"{"id":"a","name":"fp","type":"FilePicker","initialView":10}"#,
+                "controls[0].initialView",
+            ),
+            (
                 r#"{"id":"a","name":"fp","type":"FilePicker","dialogType":2,"allowMultiSelect":true}"#,
                 "controls[0].allowMultiSelect",
             ),

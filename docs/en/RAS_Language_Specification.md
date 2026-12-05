@@ -3366,7 +3366,7 @@ frmUpload.pbUpload.value = 0;
   | `foreColor` / `font` | The text color and font of `caption` (`font` is also used for the percentage) | The label default |
   | `valueColor` | The text color of the percentage | `grayText` |
 
-  The validation result code is `UFV024` (`max` is not greater than `min`, `value` is out of range, `barHeight` is 0 or less, an invalid color specification, or one of the label names below is the same as another control).
+  The validation result code is `UFV024` (`max` is not greater than `min`, `value` is out of range, `barHeight` is outside 0.75 to 1000, an invalid color specification, or one of the label names below is the same as another control).
 
 * **Writing:** `ras pack` / `ras sync` write a progress bar as four labels stacked at the same position.
 
@@ -3458,7 +3458,7 @@ export function chooseFolder(): string[] {
   | `locked` | Prevents editing the box directly (it can still be chosen with the button) | `false` |
   | `foreColor` / `backColor` / `font` | The box's colors and font (`font` is also used for the button) | The `TextBox` default |
 
-  The validation result code is `UFV025` (`dialogType` is not 1 to 4, the shape of `filters` is wrong or it is written for `dialogType` 2 or 4, `filterIndex` is outside the range of `filters`, `allowMultiSelect` is written for `dialogType` 2 or 4, `buttonWidth` is 0 or less, or one of the part names below is the same as another control).
+  The validation result code is `UFV025` (`dialogType` is not 1 to 4, the shape of `filters` is wrong or it is written for `dialogType` 2 or 4, `filterIndex` is outside 1 to 1000 or the range of `filters`, `allowMultiSelect` is written for `dialogType` 2 or 4, `buttonWidth` is outside 0.75 to 1000, `initialView` is outside 0 to 9, or one of the part names below is the same as another control).
 
 * **Writing:** `ras pack` / `ras sync` write it as a text box `<name>_Text` (whose width is the total minus the button's width) and a button `<name>_Button` touching its right edge (with `TakeFocusOnClick` set to `False`, so focus stays in the box when it is pressed). The dialog settings are held in the button's `Tag` (`RAS.FilePicker|type=3|multi=0|title=…|filters=Excel workbooks,*.xlsx%3B *.xlsm`; `% | = ; ,` in values are written as `%25` and so on). Controls with the part names cannot be placed on the form (`UFV025`). `ras form pull` turns these two back into a `FilePicker` when importing.
 
