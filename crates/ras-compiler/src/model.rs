@@ -1331,6 +1331,11 @@ pub struct Program {
 }
 
 impl ModuleData {
+    /// A module of the bundled library (`<stdlib>/…`): no file of the project.
+    pub fn is_bundled(&self) -> bool {
+        self.path.starts_with("<stdlib>")
+    }
+
     /// A test file or a helper module of the tests (spec §14.12.2): not built into the workbook.
     pub fn is_test(&self) -> bool {
         self.kind == ModuleKind::User && self.key.starts_with(crate::collect::TEST_KEY_PREFIX)
@@ -1354,6 +1359,12 @@ impl ModuleData {
 }
 
 impl Program {
+    /// Whether `d` is shown to the user: every error, and the other diagnostics but those of
+    /// the bundled library (not the project's to fix).
+    pub fn shows(&self, d: &crate::diag::Diagnostic) -> bool {
+        d.is_error() || d.module.is_none_or(|m| !self.modules[m].is_bundled())
+    }
+
     /// `VBScript.RegExp` (a regular expression literal, spec §2.8).
     pub fn is_regexp(&self, t: &Type) -> bool {
         matches!(t, Type::Class(c, _) if self.classes[*c].name == "RegExp"

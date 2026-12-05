@@ -390,11 +390,7 @@ fn report(prog: &Program, diags: &[Diagnostic], show_hints: bool) -> usize {
     let mut items: Vec<&Diagnostic> = diags
         .iter()
         .filter(|d| show_hints || d.severity <= Severity::Warning)
-        .filter(|d| {
-            d.module
-                .is_none_or(|m| prog.modules[m].kind == ModuleKind::User)
-                || d.is_error()
-        })
+        .filter(|d| prog.shows(d))
         .collect();
     items.sort_by_key(|d| (d.module, u32::from(d.span.start())));
     if JSON_MESSAGES.load(std::sync::atomic::Ordering::Relaxed) {

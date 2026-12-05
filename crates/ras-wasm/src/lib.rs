@@ -162,13 +162,7 @@ fn compile_json(input: &str) -> Json {
         .iter()
         .chain(&out.diagnostics)
         .chain(js.iter().flat_map(|j| &j.diagnostics))
-        // (The warnings of the bundled libraries are not the project's to fix: `ras check` does
-        // not show them either.)
-        .filter(|d| {
-            d.is_error()
-                || d.module
-                    .is_none_or(|m| !prog.modules[m].rel_path.starts_with("<stdlib>/"))
-        })
+        .filter(|d| prog.shows(d))
         .collect();
     let at = |d: &ras_compiler::Diagnostic| {
         d.module

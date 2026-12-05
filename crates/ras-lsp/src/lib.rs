@@ -235,10 +235,11 @@ impl Server {
             .chain(build_diags)
             .chain(hints.iter())
         {
-            let Some(m) = d.module else { continue };
-            if prog.modules[m].kind == ModuleKind::Std
-                || prog.modules[m].path.starts_with("<stdlib>")
-            {
+            // (One of the bundled library has no file to be shown in.)
+            let Some(m) = d.module.filter(|&m| !prog.modules[m].is_bundled()) else {
+                continue;
+            };
+            if !prog.shows(d) {
                 continue;
             }
             by_uri
