@@ -43,10 +43,10 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
-| 10 | P2 | Windows の Excel への橋渡し（`ras agent`） | Mac・Linux で作ったものを本物の Excel で確かめる。Windows の機械に常駐させ、ネットワーク越しに同期・マクロの実行・`ras test --excel`・結果のブックの取得を行う。self-hosted runner の CI の例は [テスト](site/guide/test.md) に書いた |
 | 16・21 | P3 | VBA で実行するテストファイルで `mock*`・`printed`・`toMatchSnapshot`・`useWorkbook`・`simulate` を使えるようにする | 今はこれらを使うファイルを、ファイルごと JavaScript から COM で実行する（遅く、`ras pack` と同じ VBA を通らない）。`mock*` には、生成する VBA の呼び出しを差し替え可能にする必要がある |
 | 22 | P3 | `ras excel run` がエラーを `RAS_LastError` で受け取る | 今はエラーのダイアログを読み取って知る。ダイアログを待たずに済む |
 | 31 | P3 | ダイアログの応答の残り | VBA にしたテストでは、応答で閉じないときのエラーが 40040 になる（クラスのメソッドで起きたエラー全般の制限）。`Application.InputBox`・`GetOpenFilename` など Office 自身のダイアログには応答できない。`ras excel compare` に応答の指定が無い |
+| 10 | P3 | Windows の Excel への橋渡し（`ras agent`） | Mac・Linux で作ったものを本物の Excel で確かめる。Windows の機械に常駐させ、ネットワーク越しに同期・マクロの実行・`ras test --excel`・結果のブックの取得を行う。self-hosted runner の CI の例は [テスト](site/guide/test.md) に書いた |
 
 16 で調べて採らなかったもの: Excel を非表示にすると COM の呼び出しが 2〜4 倍速いが、`Worksheet.Activate` の違い（§14.12.7）のため最小化して表示したままにした。`ScreenUpdating = False` と、`IEnumVARIANT::Next` でのまとめ取りは効果が無かった。
 
