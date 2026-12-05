@@ -54,6 +54,23 @@ pub(crate) fn cleared(sqref: &str, clear: &[RangeRef]) -> Option<Vec<RangeRef>> 
     Some(left)
 }
 
+/// How the rules of a sheet's conditional formats join their halves of Excel 2010 (a data
+/// bar's look, in the sheet's `extLst`): by the id of each (the rule's `<x14:id>`, the half's
+/// `id`), the first half with it not taken. `main`, `ext`: the ids of the rules of the sheet, of
+/// those of the `extLst`. For each rule of the sheet, the index of its half in `ext`; those of
+/// `ext` none takes are rules of their own.
+pub(crate) fn join_halves(main: &[Option<&str>], ext: &[Option<&str>]) -> Vec<Option<usize>> {
+    let mut taken = vec![false; ext.len()];
+    main.iter()
+        .map(|id| {
+            let id = id.filter(|id| !id.is_empty())?;
+            let i = (0..ext.len()).find(|&i| !taken[i] && ext[i] == Some(id))?;
+            taken[i] = true;
+            Some(i)
+        })
+        .collect()
+}
+
 /// The kinds of an input rule; empty: "すべての値" (a rule of messages alone).
 pub(crate) const VALIDATION_KINDS: &[&str] = &[
     "",

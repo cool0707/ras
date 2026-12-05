@@ -23,7 +23,9 @@ use super::insert::{Sheet, place, tree};
 use super::scan::{self, Edits, El};
 use super::{Pack, Result, WORKBOOK, sheet_parts};
 pub(super) use crate::rules::ICON_SETS;
-use crate::rules::{COND_KINDS, OPERATORS, PERIODS, X14_ICONS, cleared, ranges, sqref};
+use crate::rules::{
+    COND_KINDS, OPERATORS, PERIODS, X14_ICONS, cleared, join_halves, ranges, sqref,
+};
 
 /// A rule put on cells.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -83,6 +85,13 @@ pub struct CondRule {
     pub thresholds: Vec<Threshold>,
     /// What the rule gives the cells (not for bars, scales and icons).
     pub format: Option<Box<CondFormat>>,
+    /// Read from the file, for the grid to draw the rule (the edits write their own): a bar's
+    /// least and greatest lengths in percent of the cell (None: Excel 2007's, 10 and 90);
+    /// whether it is Excel 2010's (with its half: its negative values grow from an axis); the
+    /// icons chosen one by one ("アイコンを個別に指定": their set and index, from the least).
+    pub bar_lengths: (Option<u32>, Option<u32>),
+    pub bar_2010: bool,
+    pub custom_icons: Vec<(String, usize)>,
     /// "条件を満たす場合は停止".
     pub stop: bool,
 }
@@ -1134,20 +1143,24 @@ struct Rules {
     ext_list: Option<Range<usize>>,
     ext_count: usize,
     ext_cfs: Vec<(Range<usize>, Range<usize>)>,
+    /// For each rule of the sheet, its half in `ext` ([`join_halves`]).
+    halves: Vec<Option<usize>>,
 }
 
 impl Rules {
     /// The rules as Excel's dialog lists them: in priority order, those of the `extLst` that
     /// are halves of the sheet's rules not on their own.
     fn listed(&self) -> Vec<&Found> {
-        let linked: HashSet<&str> = self.main.iter().filter_map(|f| f.x14.as_deref()).collect();
+        let halves: HashSet<usize> = self.halves.iter().flatten().copied().collect();
         let mut out: Vec<&Found> = self
             .main
             .iter()
             .chain(
                 self.ext
                     .iter()
-                    .filter(|f| !f.x14.as_deref().is_some_and(|id| linked.contains(id))),
+                    .enumerate()
+                    .filter(|(i, _)| !halves.contains(i))
+                    .map(|(_, f)| f),
             )
             .collect();
         out.sort_by_key(|f| f.priority);
@@ -1156,11 +1169,8 @@ impl Rules {
 
     /// The half in the `extLst` of a rule of the sheet.
     fn half(&self, f: &Found) -> Option<&Found> {
-        let id = f.x14.as_deref()?;
-        if f.id.starts_with('x') {
-            return None;
-        }
-        self.ext.iter().find(|x| x.x14.as_deref() == Some(id))
+        let n: usize = f.id.strip_prefix('m')?.parse().ok()?;
+        self.ext.get(self.halves.get(n).copied().flatten()?)
     }
 }
 
@@ -1179,6 +1189,7 @@ fn find(doc: &str, root: &El) -> Result<Rules> {
         ext_list: None,
         ext_count: 0,
         ext_cfs: Vec::new(),
+        halves: Vec::new(),
     };
     for cf in root
         .children
@@ -1244,6 +1255,9 @@ fn find(doc: &str, root: &El) -> Result<Rules> {
             }
         }
     }
+    let main: Vec<Option<&str>> = rules.main.iter().map(|f| f.x14.as_deref()).collect();
+    let ext: Vec<Option<&str>> = rules.ext.iter().map(|f| f.x14.as_deref()).collect();
+    rules.halves = join_halves(&main, &ext);
     Ok(rules)
 }
 

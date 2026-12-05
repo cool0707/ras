@@ -13,8 +13,9 @@ use umya_spreadsheet::{
 };
 
 use super::*;
+use crate::patch::{CondFormat, CondRule, Threshold};
 pub use crate::rules::ICON_SETS;
-use crate::rules::ranges;
+use crate::rules::{join_halves, ranges};
 
 /// A data bar of a cell, in fractions of the cell's width.
 #[derive(Debug, Clone, PartialEq)]
@@ -64,82 +65,12 @@ pub struct CondFx {
     stopped: bool,
 }
 
-/// A threshold of a color scale, data bar or icon set.
-#[derive(Debug, Clone, Default)]
-struct Cfvo {
-    /// min, max, num, percent, percentile, formula, autoMin, autoMax.
-    kind: String,
-    val: String,
-    /// The value itself reaches the threshold (icon sets).
-    gte: bool,
-}
-
-#[derive(Debug, Clone, Default)]
-struct BarDef {
-    color: Option<Color>,
-    /// Lengths in percent of the cell for the lowest and the highest values.
-    min_len: f64,
-    max_len: f64,
-    gradient: bool,
-    border: Option<Color>,
-    negative: Option<Color>,
-    negative_border: Option<Color>,
-    negative_same: bool,
-    negative_border_same: bool,
-    /// automatic, middle, none.
-    axis: String,
-    axis_color: Option<Color>,
-    rtl: bool,
-    /// Written with the Excel 2010 extension (negative values grow from an axis).
-    ext: bool,
-}
-
-#[derive(Debug, Clone, Default)]
-struct IconDef {
-    set: String,
-    reverse: bool,
-    /// Icons chosen one by one (set, index), from the lowest values.
-    custom: Vec<(String, usize)>,
-}
-
-/// A differential format: what a rule's format changes.
-#[derive(Debug, Clone, Default)]
-struct Dxf {
-    fill: Option<Color>,
-    /// A pattern (not solid): its name, its color, the color under it.
-    pattern: Option<(String, Option<Color>, Option<Color>)>,
-    color: Option<Color>,
-    bold: Option<bool>,
-    italic: Option<bool>,
-    strike: Option<bool>,
-    underline: Option<bool>,
-    num_fmt: Option<String>,
-    /// left, right, top, bottom.
-    sides: [Option<(String, Option<Color>)>; 4],
-}
-
-#[derive(Debug, Clone, Default)]
-struct Rule {
+/// A rule of the sheet as the grid draws it: the rule as the edits of the file have it, its
+/// cells, and its priority (Excel numbers its rules from 1; none comes last).
+struct Placed {
+    rule: CondRule,
     ranges: Vec<RangeRef>,
-    kind: String,
     priority: i32,
-    stop: bool,
-    operator: String,
-    text: String,
-    formulas: Vec<String>,
-    rank: u32,
-    percent: bool,
-    bottom: bool,
-    above_average: bool,
-    equal_average: bool,
-    std_dev: u32,
-    time_period: String,
-    dxf: Option<Dxf>,
-    cfvo: Vec<Cfvo>,
-    colors: Vec<Color>,
-    bar: Option<BarDef>,
-    icons: Option<IconDef>,
-    show_value: bool,
 }
 
 /// A color that is given (not automatic, not the system foreground).
@@ -147,16 +78,38 @@ pub(crate) fn given(c: &Color) -> Option<Color> {
     (c.has_value() && !c.automatic() && c.indexed() != 64).then(|| c.clone())
 }
 
-fn cfvo(v: &ConditionalFormatValueObject) -> Cfvo {
-    Cfvo {
-        kind: v.get_type().value_string().to_string(),
-        val: v.val().to_string(),
+/// What turns a color into #RRGGBB (with the workbook's theme).
+type Css<'a> = &'a dyn Fn(&Color) -> Option<String>;
+
+/// A color of a rule (`RRGGBB`, as [`CondRule`] has them), when given.
+fn hex(c: Option<&Color>, css: Css) -> Option<String> {
+    let s = css(&given(c?)?)?;
+    Some(s.trim_start_matches('#').to_string())
+}
+
+/// A value a bar, a scale or an icon set goes by, as the edits give it ([`Threshold`]).
+fn threshold_of(v: &ConditionalFormatValueObject) -> Threshold {
+    let kind = match v.get_type().value_string() {
+        "autoMin" | "autoMax" => "auto".to_string(),
+        k => k.to_string(),
+    };
+    let val = v.val().to_string();
+    let value = match kind.as_str() {
+        "min" | "max" | "auto" => String::new(),
+        "formula" => format!("={val}"),
+        _ if !val.is_empty() && val.trim().parse::<f64>().is_err() => format!("={val}"),
+        _ => val,
+    };
+    Threshold {
+        kind,
+        value,
         gte: v.gte(),
     }
 }
 
-fn style_dxf(st: &Style) -> Dxf {
-    let mut d = Dxf::default();
+/// The format a rule gives (a differential format).
+fn format_of(st: &Style, css: Css) -> CondFormat {
+    let mut d = CondFormat::default();
     if let Some(f) = st.font() {
         // (Each as given: turned off on purpose too, as `<b val="0"/>` takes it off the cell.)
         d.bold = (*f.font_bold() != umya_spreadsheet::Bold::default()).then(|| f.bold());
@@ -164,24 +117,19 @@ fn style_dxf(st: &Style) -> Dxf {
         d.strike =
             (*f.font_strike() != umya_spreadsheet::Strike::default()).then(|| f.strikethrough());
         d.underline = (*f.font_underline() != umya_spreadsheet::Underline::default())
-            .then(|| f.font_underline().val().value_string() != "none");
-        d.color = given(f.color());
+            .then(|| f.font_underline().val().value_string().to_string());
+        d.color = hex(Some(f.color()), css);
     }
-    d.num_fmt = st.numbering_format().map(|n| n.format_code().to_string());
+    d.number_format = st.numbering_format().map(|n| n.format_code().to_string());
     // A dxf's solid fill is its background color (and its pattern type is not given).
     if let Some(p) = st.fill().and_then(|f| f.pattern_fill()) {
         let t = p.pattern_type().value_string();
         if !matches!(t, "" | "none" | "solid") {
-            d.pattern = Some((
-                t.to_string(),
-                p.foreground_color().and_then(given),
-                p.background_color().and_then(given),
-            ));
+            d.pattern = Some(t.to_string());
+            d.pattern_color = hex(p.foreground_color(), css);
+            d.fill = hex(p.background_color(), css);
         } else {
-            d.fill = p
-                .background_color()
-                .and_then(given)
-                .or_else(|| p.foreground_color().and_then(given));
+            d.fill = hex(p.background_color(), css).or_else(|| hex(p.foreground_color(), css));
         }
     }
     if let Some(b) = st.borders() {
@@ -191,32 +139,52 @@ fn style_dxf(st: &Style) -> Dxf {
         {
             let style = s.border_style();
             if !style.is_empty() && style != "none" {
-                d.sides[i] = Some((style.to_string(), s.color().as_ref().and_then(given)));
+                d.sides[i] = Some((style.to_string(), hex(s.color().as_ref(), css)));
             }
         }
     }
     d
 }
 
-fn read_rule(r: &ConditionalFormattingRule, x14: bool) -> Rule {
+/// A formula of a rule as the edits give a value (a number as it is, else with `=`).
+fn value_of(f: &str) -> String {
+    let f = f.trim();
+    if f.parse::<f64>().is_ok() {
+        f.to_string()
+    } else {
+        format!("={f}")
+    }
+}
+
+/// A rule as umya-spreadsheet reads it, `x14` of Excel 2010 (in the sheet's `extLst`).
+fn read_rule(r: &ConditionalFormattingRule, x14: bool, css: Css) -> CondRule {
     let kind = r.get_type().value_string().to_string();
-    let mut rule = Rule {
+    let mut values: Vec<String> = r
+        .formula_collection()
+        .iter()
+        .map(|f| f.address_str().trim().to_string())
+        .collect();
+    if values.is_empty()
+        && let Some(f) = r.formula()
+    {
+        let s = f.address_str();
+        if !s.trim().is_empty() {
+            values.push(s.trim().to_string());
+        }
+    }
+    let mut rule = CondRule {
         operator: if kind == "cellIs" {
             r.operator().value_string().to_string()
         } else {
             String::new()
         },
-        time_period: if kind == "timePeriod" {
+        period: if kind == "timePeriod" {
             r.time_period().value_string().to_string()
         } else {
             String::new()
         },
         kind,
-        // Excel numbers its rules from 1; none comes last.
-        priority: match r.priority() {
-            0 => i32::MAX,
-            p => p,
-        },
+        values: values.iter().map(|f| value_of(f)).collect(),
         stop: r.stop_if_true(),
         text: r.text().to_string(),
         rank: match r.rank() {
@@ -225,121 +193,128 @@ fn read_rule(r: &ConditionalFormattingRule, x14: bool) -> Rule {
         },
         percent: r.percent(),
         bottom: r.bottom(),
-        above_average: r.above_average(),
-        equal_average: r.equal_average(),
+        below: !r.above_average(),
+        equal: r.equal_average(),
         std_dev: r.std_dev().max(0) as u32,
-        formulas: r
-            .formula_collection()
-            .iter()
-            .map(|f| f.address_str().trim().to_string())
-            .collect(),
-        dxf: r.style().map(style_dxf),
-        show_value: true,
-        ..Default::default()
+        format: r.style().map(|st| Box::new(format_of(st, css))),
+        ..CondRule::default()
     };
-    if rule.formulas.is_empty()
-        && let Some(f) = r.formula()
-    {
-        let s = f.address_str();
-        if !s.trim().is_empty() {
-            rule.formulas.push(s.trim().to_string());
-        }
-    }
     if let Some(cs) = r.color_scale() {
-        rule.cfvo = cs.cfvo_collection().iter().map(cfvo).collect();
-        rule.colors = cs.color_collection().iter().filter_map(given).collect();
+        rule.thresholds = cs.cfvo_collection().iter().map(threshold_of).collect();
+        rule.colors = cs
+            .color_collection()
+            .iter()
+            .filter_map(|c| hex(Some(c), css))
+            .collect();
     }
     if let Some(db) = r.data_bar() {
-        rule.cfvo = db.cfvo_collection().iter().map(cfvo).collect();
-        rule.show_value = db.show_value();
-        rule.bar = Some(BarDef {
-            color: db
-                .color_collection()
-                .first()
-                .and_then(given)
-                .or_else(|| db.fill_color().and_then(given)),
-            // Excel 2007 bars run from 10% to 90% of the cell; Excel 2010 ones say.
-            min_len: db.min_length().map_or(10.0, f64::from),
-            max_len: db.max_length().map_or(90.0, f64::from),
-            gradient: db.gradient(),
-            border: if x14 && db.border() {
-                db.border_color().and_then(given)
-            } else {
-                None
-            },
-            negative: db.negative_fill_color().and_then(given),
-            negative_border: db.negative_border_color().and_then(given),
-            negative_same: db.negative_bar_color_same_as_positive(),
-            negative_border_same: db.negative_bar_border_color_same_as_positive(),
-            axis: match db.axis_position() {
-                "" => "automatic".to_string(),
-                a => a.to_string(),
-            },
-            axis_color: db.axis_color().and_then(given),
-            rtl: db.direction() == "rightToLeft",
-            ext: x14,
-        });
+        rule.thresholds = db.cfvo_collection().iter().map(threshold_of).collect();
+        rule.bar_only = !db.show_value();
+        rule.colors = hex(db.color_collection().first(), css)
+            .or_else(|| hex(db.fill_color(), css))
+            .into_iter()
+            .collect();
+        rule.bar_lengths = (db.min_length(), db.max_length());
+        rule.solid = !db.gradient();
+        rule.bar_border = if x14 && db.border() {
+            hex(db.border_color(), css)
+        } else {
+            None
+        };
+        rule.negative_fill = hex(db.negative_fill_color(), css).unwrap_or_default();
+        rule.negative_border = hex(db.negative_border_color(), css).unwrap_or_default();
+        rule.negative_fill_same = db.negative_bar_color_same_as_positive();
+        rule.negative_border_same = db.negative_bar_border_color_same_as_positive();
+        rule.axis = db.axis_position().to_string();
+        rule.axis_color = hex(db.axis_color(), css).unwrap_or_default();
+        rule.direction = db.direction().to_string();
+        rule.bar_2010 = x14;
     }
     if let Some(is) = r.icon_set() {
-        rule.cfvo = is.cfvo_collection().iter().map(cfvo).collect();
-        rule.show_value = is.show_value();
-        let custom = if is.custom() {
-            is.cf_icon_collection()
+        rule.thresholds = is.cfvo_collection().iter().map(threshold_of).collect();
+        rule.icon_only = !is.show_value();
+        rule.icons = is.icon_set().to_string();
+        rule.reverse = is.reverse();
+        if is.custom() {
+            rule.custom_icons = is
+                .cf_icon_collection()
                 .iter()
                 .map(|i| (i.icon_set().to_string(), i.icon_id() as usize))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        rule.icons = Some(IconDef {
-            set: is.icon_set().to_string(),
-            reverse: is.reverse(),
-            custom,
-        });
+                .collect();
+        }
     }
     rule
 }
 
+/// A rule of the sheet with its half of Excel 2010: a data bar's look and values from there
+/// (its color too, if the half has one).
+fn with_half(mut rule: CondRule, half: &ConditionalFormattingRule, css: Css) -> CondRule {
+    if half.data_bar().is_none() {
+        return rule;
+    }
+    let more = read_rule(half, true, css);
+    if !more.colors.is_empty() {
+        rule.colors = more.colors;
+    }
+    rule.thresholds = more.thresholds;
+    rule.bar_lengths = more.bar_lengths;
+    rule.solid = more.solid;
+    rule.bar_border = more.bar_border;
+    rule.negative_fill = more.negative_fill;
+    rule.negative_border = more.negative_border;
+    rule.negative_fill_same = more.negative_fill_same;
+    rule.negative_border_same = more.negative_border_same;
+    rule.axis = more.axis;
+    rule.axis_color = more.axis_color;
+    rule.direction = more.direction;
+    rule.bar_2010 = true;
+    rule
+}
+
 /// The rules of a sheet (the Excel 2010 ones too), in priority order.
-fn sheet_rules(ws: &Worksheet) -> Vec<Rule> {
-    // The Excel 2010 rules, to join the data bars written in both places by their id.
-    let mut ext: Vec<Option<(&ConditionalFormattingRule, Vec<RangeRef>)>> = Vec::new();
-    for cf in ws.conditional_formatting_2010_collection() {
-        let rs = ranges(&cf.sequence_of_references().get_sqref());
-        for r in cf.conditional_collection() {
-            ext.push(Some((r, rs.clone())));
-        }
-    }
-    let mut rules = Vec::new();
-    for cf in ws.conditional_formatting_collection() {
-        let rs = ranges(&cf.sequence_of_references().get_sqref());
-        for r in cf.conditional_collection() {
-            let mut rule = read_rule(r, false);
-            rule.ranges = rs.clone();
-            let id = r.ext_id();
-            if !id.is_empty()
-                && let Some((x, _)) = ext
-                    .iter_mut()
-                    .find(|e| e.as_ref().is_some_and(|(x, _)| x.id() == id))
-                    .and_then(Option::take)
-            {
-                let more = read_rule(x, true);
-                if let Some(mut bar) = more.bar {
-                    // The color stays in the first rule unless the extension has one.
-                    if bar.color.is_none() {
-                        bar.color = rule.bar.as_ref().and_then(|b| b.color.clone());
-                    }
-                    rule.bar = Some(bar);
-                    rule.cfvo = more.cfvo;
-                }
+fn sheet_rules(ws: &Worksheet, css: Css) -> Vec<Placed> {
+    fn list(
+        cfs: &[umya_spreadsheet::ConditionalFormatting],
+    ) -> Vec<(&ConditionalFormattingRule, Vec<RangeRef>)> {
+        let mut out = Vec::new();
+        for cf in cfs {
+            let rs = ranges(&cf.sequence_of_references().get_sqref());
+            for r in cf.conditional_collection() {
+                out.push((r, rs.clone()));
             }
-            rules.push(rule);
         }
+        out
     }
-    for (x, rs) in ext.into_iter().flatten() {
-        let mut rule = read_rule(x, true);
-        rule.ranges = rs;
-        rules.push(rule);
+    let main = list(ws.conditional_formatting_collection());
+    let ext = list(ws.conditional_formatting_2010_collection());
+    let halves = join_halves(
+        &main
+            .iter()
+            .map(|(r, _)| Some(r.ext_id()))
+            .collect::<Vec<_>>(),
+        &ext.iter().map(|(x, _)| Some(x.id())).collect::<Vec<_>>(),
+    );
+    let place = |r: &ConditionalFormattingRule, rule: CondRule, ranges: Vec<RangeRef>| Placed {
+        rule,
+        ranges,
+        priority: match r.priority() {
+            0 => i32::MAX,
+            p => p,
+        },
+    };
+    let mut rules = Vec::new();
+    for ((r, rs), half) in main.iter().zip(&halves) {
+        let mut rule = read_rule(r, false, css);
+        if let Some(i) = half {
+            rule = with_half(rule, ext[*i].0, css);
+        }
+        rules.push(place(r, rule, rs.clone()));
+    }
+    let taken: std::collections::HashSet<usize> = halves.iter().flatten().copied().collect();
+    for (i, (x, rs)) in ext.iter().enumerate() {
+        if !taken.contains(&i) {
+            rules.push(place(x, read_rule(x, true, css), rs.clone()));
+        }
     }
     rules.retain(|r| !r.ranges.is_empty());
     rules.sort_by_key(|r| r.priority);
@@ -470,15 +445,16 @@ impl Book {
             .and_then(|s| s.used_range)
             .unwrap_or(RangeRef::cell(CellRef::new(0, 0)));
         let rules = match self.file.sheet(si) {
-            Ok(ws) => sheet_rules(ws),
+            Ok(ws) => sheet_rules(ws, css),
             Err(_) => return out,
         };
         let mut values: HashMap<CellRef, Value> = HashMap::new();
-        for rule in &rules {
+        for placed in &rules {
+            let rule = &placed.rule;
             // The cells of the rule, clipped to the used part of the sheet (and to 200,000).
             let mut cells: Vec<CellRef> = Vec::new();
             let mut seen = std::collections::HashSet::new();
-            for range in &rule.ranges {
+            for range in &placed.ranges {
                 let Some(clip) = range.intersection(&used) else {
                     continue;
                 };
@@ -505,16 +481,16 @@ impl Book {
                 .collect();
             let mut nums: Vec<f64> = vals.iter().filter_map(num).collect();
             nums.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-            let base = rule.ranges[0].start;
-            for (at, eff) in self.hits(si, rule, &cells, &vals, &nums, base, css) {
+            let base = placed.ranges[0].start;
+            for (at, eff) in self.hits(si, rule, &cells, &vals, &nums, base) {
                 let fx = out.entry((at.row, at.col)).or_default();
                 if fx.stopped {
                     continue;
                 }
                 match eff {
                     Eff::Dxf => {
-                        if let Some(d) = &rule.dxf {
-                            add_dxf(fx, d, css);
+                        if let Some(d) = &rule.format {
+                            add_dxf(fx, d);
                         }
                     }
                     Eff::Fill(c) => {
@@ -527,13 +503,13 @@ impl Book {
                     Eff::Bar(bar) => {
                         if fx.bar.is_none() {
                             fx.bar = Some(bar);
-                            fx.hide_value |= !rule.show_value;
+                            fx.hide_value |= rule.bar_only;
                         }
                     }
                     Eff::Icon(i) => {
                         if fx.icon.is_none() {
                             fx.icon = i;
-                            fx.hide_value |= !rule.show_value;
+                            fx.hide_value |= rule.icon_only;
                         }
                     }
                 }
@@ -594,21 +570,22 @@ impl Book {
         Ok(first)
     }
 
-    /// A threshold's value among the numbers of a rule (sorted).
-    fn threshold(&mut self, si: usize, v: &Cfvo, nums: &[f64]) -> Option<f64> {
+    /// A threshold's value among the numbers of a rule (sorted); `least`: the first of a bar's
+    /// (its "自動": the least or 0, else the greatest or 0).
+    fn threshold(&mut self, si: usize, v: &Threshold, least: bool, nums: &[f64]) -> Option<f64> {
         let (min, max) = (*nums.first()?, *nums.last()?);
         let mut given = || -> Option<f64> {
-            v.val
-                .trim()
-                .parse::<f64>()
+            let f = v.value.trim();
+            let f = f.strip_prefix('=').unwrap_or(f);
+            f.parse::<f64>()
                 .ok()
-                .or_else(|| num(&self.evaluate(si, &v.val).scalar()))
+                .or_else(|| num(&self.evaluate(si, f).scalar()))
         };
         Some(match v.kind.as_str() {
             "min" => min,
             "max" => max,
-            "autoMin" => min.min(0.0),
-            "autoMax" => max.max(0.0),
+            "auto" if least => min.min(0.0),
+            "auto" => max.max(0.0),
             "percent" => min + given()? / 100.0 * (max - min),
             "percentile" => percentile(nums, given()? / 100.0),
             _ => given()?,
@@ -619,22 +596,21 @@ impl Book {
     fn hits(
         &mut self,
         si: usize,
-        rule: &Rule,
+        rule: &CondRule,
         cells: &[CellRef],
         vals: &[Value],
         nums: &[f64],
         base: CellRef,
-        css: &dyn Fn(&Color) -> Option<String>,
     ) -> Vec<(CellRef, Eff)> {
         let mut out = Vec::new();
         match rule.kind.as_str() {
             "colorScale" => {
                 let th: Option<Vec<f64>> = rule
-                    .cfvo
+                    .thresholds
                     .iter()
-                    .map(|v| self.threshold(si, v, nums))
+                    .map(|v| self.threshold(si, v, false, nums))
                     .collect();
-                let colors: Vec<String> = rule.colors.iter().filter_map(css).collect();
+                let colors: Vec<String> = rule.colors.iter().map(|c| format!("#{c}")).collect();
                 let Some(th) = th else { return out };
                 if th.len() < 2 || colors.len() != th.len() {
                     return out;
@@ -656,42 +632,50 @@ impl Book {
                 }
             }
             "dataBar" => {
-                let Some(def) = &rule.bar else { return out };
-                let lo = rule.cfvo.first().and_then(|v| self.threshold(si, v, nums));
-                let hi = rule.cfvo.get(1).and_then(|v| self.threshold(si, v, nums));
+                let lo = rule
+                    .thresholds
+                    .first()
+                    .and_then(|v| self.threshold(si, v, true, nums));
+                let hi = rule
+                    .thresholds
+                    .get(1)
+                    .and_then(|v| self.threshold(si, v, false, nums));
                 let (Some(lo), Some(hi)) = (lo, hi) else {
                     return out;
                 };
-                let fill = def
-                    .color
-                    .as_ref()
-                    .and_then(css)
+                let css = |c: &str| (!c.is_empty()).then(|| format!("#{c}"));
+                let fill = rule
+                    .colors
+                    .first()
+                    .and_then(|c| css(c))
                     .unwrap_or_else(|| "#638EC6".into());
-                let neg_fill = if def.negative_same {
+                let neg_fill = if rule.negative_fill_same {
                     fill.clone()
                 } else {
-                    def.negative
-                        .as_ref()
-                        .and_then(css)
-                        .unwrap_or_else(|| "#FF0000".into())
+                    css(&rule.negative_fill).unwrap_or_else(|| "#FF0000".into())
                 };
-                let border = def.border.as_ref().and_then(css);
-                let neg_border = if def.negative_border_same {
+                let border = rule.bar_border.as_deref().and_then(css);
+                let neg_border = if rule.negative_border_same {
                     border.clone()
                 } else {
-                    def.negative_border
-                        .as_ref()
-                        .and_then(css)
-                        .or(border.clone())
+                    css(&rule.negative_border).or(border.clone())
                 };
-                let (min_l, max_l) = (def.min_len / 100.0, def.max_len / 100.0);
-                let axis_color = def.axis_color.as_ref().and_then(css);
+                let (min_l, max_l) = (
+                    f64::from(rule.bar_lengths.0.unwrap_or(10)) / 100.0,
+                    f64::from(rule.bar_lengths.1.unwrap_or(90)) / 100.0,
+                );
+                let axis_color = css(&rule.axis_color);
+                let axis = match rule.axis.as_str() {
+                    "" => "automatic",
+                    a => a,
+                };
+                let gradient = !rule.solid;
                 for (at, v) in cells.iter().zip(vals) {
                     let Some(x) = num(v) else { continue };
                     let mut bar =
-                        if def.ext && def.axis != "none" && (lo < 0.0 || def.axis == "middle") {
+                        if rule.bar_2010 && axis != "none" && (lo < 0.0 || axis == "middle") {
                             // Bars grow both ways from the axis.
-                            let (a, neg, pos) = if def.axis == "middle" {
+                            let (a, neg, pos) = if axis == "middle" {
                                 let m = lo.abs().max(hi.abs());
                                 (0.5, m, m)
                             } else {
@@ -710,7 +694,7 @@ impl Book {
                                     len,
                                     fill: fill.clone(),
                                     border: border.clone(),
-                                    gradient: def.gradient,
+                                    gradient,
                                     leftward: false,
                                     axis: Some(a),
                                     axis_color: axis_color.clone(),
@@ -722,7 +706,7 @@ impl Book {
                                     len,
                                     fill: neg_fill.clone(),
                                     border: neg_border.clone(),
-                                    gradient: def.gradient,
+                                    gradient,
                                     leftward: true,
                                     axis: Some(a),
                                     axis_color: axis_color.clone(),
@@ -735,19 +719,19 @@ impl Book {
                                 0.0
                             };
                             // (Without an axis, a negative value's bar the same way, in its colors.)
-                            let negative = def.ext && x < 0.0;
+                            let negative = rule.bar_2010 && x < 0.0;
                             Bar {
                                 start: 0.0,
                                 len: min_l + t * (max_l - min_l),
                                 fill: if negative { &neg_fill } else { &fill }.clone(),
                                 border: if negative { &neg_border } else { &border }.clone(),
-                                gradient: def.gradient,
+                                gradient,
                                 leftward: false,
                                 axis: None,
                                 axis_color: None,
                             }
                         };
-                    if def.rtl {
+                    if rule.direction == "rightToLeft" {
                         bar.start = 1.0 - bar.start - bar.len;
                         bar.leftward = !bar.leftward;
                         bar.axis = bar.axis.map(|a| 1.0 - a);
@@ -756,11 +740,10 @@ impl Book {
                 }
             }
             "iconSet" => {
-                let Some(def) = &rule.icons else { return out };
                 let th: Vec<Option<f64>> = rule
-                    .cfvo
+                    .thresholds
                     .iter()
-                    .map(|v| self.threshold(si, v, nums))
+                    .map(|v| self.threshold(si, v, false, nums))
                     .collect();
                 let n = th.len();
                 if n == 0 {
@@ -771,20 +754,24 @@ impl Book {
                     let mut idx = 0;
                     for i in (1..n).rev() {
                         if let Some(t) = th[i]
-                            && (if rule.cfvo[i].gte { x >= t } else { x > t })
+                            && (if rule.thresholds[i].gte {
+                                x >= t
+                            } else {
+                                x > t
+                            })
                         {
                             idx = i;
                             break;
                         }
                     }
-                    if def.reverse {
+                    if rule.reverse {
                         idx = n - 1 - idx;
                     }
-                    let icon = match def.custom.get(idx) {
+                    let icon = match rule.custom_icons.get(idx) {
                         Some((set, _)) if set == "NoIcons" => None,
                         Some((set, i)) => Some((set.clone(), *i)),
-                        None if def.set == "NoIcons" => None,
-                        None => Some((def.set.clone(), idx)),
+                        None if rule.icons == "NoIcons" => None,
+                        None => Some((rule.icons.clone(), idx)),
                     };
                     out.push((*at, Eff::Icon(icon)));
                 }
@@ -792,7 +779,7 @@ impl Book {
             _ => {
                 // The rules that give the format of the rule.
                 let formulas: Vec<Option<Expr>> = rule
-                    .formulas
+                    .values
                     .iter()
                     .map(|f| {
                         gridcraft_formula::parse(&fmla::from_file(f.trim_start_matches('='))).ok()
@@ -916,7 +903,7 @@ impl Book {
                         "aboveAverage" => match num(v) {
                             Some(x) if !nums.is_empty() => {
                                 let d = rule.std_dev as f64 * sd;
-                                match (rule.above_average, rule.equal_average) {
+                                match (!rule.below, rule.equal) {
                                     (true, false) => x > avg + d,
                                     (true, true) => x >= avg + d,
                                     (false, false) => x < avg - d,
@@ -934,7 +921,7 @@ impl Book {
                         "timePeriod" => num(v).is_some_and(|x| {
                             // Days since 1970-01-01 (serial 25569 in the 1900 system).
                             let d = x.floor() as i64 + if date1904 { 1462 } else { 0 } - 25569;
-                            in_period(d, today, &rule.time_period)
+                            in_period(d, today, &rule.period)
                         }),
                         _ => false,
                     };
@@ -948,32 +935,35 @@ impl Book {
     }
 }
 
-fn add_dxf(fx: &mut CondFx, d: &Dxf, css: &dyn Fn(&Color) -> Option<String>) {
+fn add_dxf(fx: &mut CondFx, d: &CondFormat) {
+    let css = |c: &String| format!("#{c}");
     if fx.fill.is_none() && fx.pattern.is_none() {
-        fx.fill = d.fill.as_ref().and_then(css);
-        if let Some((t, fg, bg)) = &d.pattern {
-            fx.pattern = Some((
-                t.clone(),
-                fg.as_ref().and_then(css),
-                bg.as_ref().and_then(css),
-            ));
+        match &d.pattern {
+            Some(t) => {
+                fx.pattern = Some((
+                    t.clone(),
+                    d.pattern_color.as_ref().map(css),
+                    d.fill.as_ref().map(css),
+                ))
+            }
+            None => fx.fill = d.fill.as_ref().map(css),
         }
     }
     if fx.color.is_none() {
-        fx.color = d.color.as_ref().and_then(css);
+        fx.color = d.color.as_ref().map(css);
     }
     fx.bold = fx.bold.or(d.bold);
     fx.italic = fx.italic.or(d.italic);
     fx.strike = fx.strike.or(d.strike);
-    fx.underline = fx.underline.or(d.underline);
+    fx.underline = fx.underline.or(d.underline.as_ref().map(|u| u != "none"));
     if fx.num_fmt.is_none() {
-        fx.num_fmt = d.num_fmt.clone();
+        fx.num_fmt = d.number_format.clone();
     }
     for i in 0..4 {
         if fx.sides[i].is_none() {
             fx.sides[i] = d.sides[i].as_ref().map(|(style, c)| Line {
                 style: style.clone(),
-                color: c.as_ref().and_then(css),
+                color: c.as_ref().map(css),
             });
         }
     }
@@ -1264,39 +1254,47 @@ impl Book {
         let ws = self.file.sheet(si).map_err(|e| e.to_string())?;
         let theme = self.file.theme().clone();
         let css = |c: &Color| super::view::css_color(c, &theme);
-        let list = sheet_rules(ws)
+        let list = sheet_rules(ws, &css)
             .into_iter()
-            .map(|r| {
+            .map(|Placed { rule: r, ranges, priority }| {
                 let mut format = serde_json::Map::new();
-                if let Some(d) = &r.dxf {
-                    if let Some(c) = d.fill.as_ref().and_then(css) {
-                        format.insert("fill".into(), json!(c));
+                if let Some(d) = &r.format {
+                    if d.pattern.is_none()
+                        && let Some(c) = &d.fill
+                    {
+                        format.insert("fill".into(), json!(format!("#{c}")));
                     }
-                    if let Some(c) = d.color.as_ref().and_then(css) {
-                        format.insert("color".into(), json!(c));
+                    if let Some(c) = &d.color {
+                        format.insert("color".into(), json!(format!("#{c}")));
                     }
-                    for (k, v) in [("bold", d.bold), ("italic", d.italic), ("strike", d.strike), ("underline", d.underline)] {
+                    let underline = d.underline.as_ref().map(|u| u != "none");
+                    for (k, v) in [("bold", d.bold), ("italic", d.italic), ("strike", d.strike), ("underline", underline)] {
                         if let Some(v) = v {
                             format.insert(k.into(), json!(v));
                         }
                     }
-                    if let Some(n) = &d.num_fmt {
+                    if let Some(n) = &d.number_format {
                         format.insert("numberFormat".into(), json!(n));
                     }
                 }
+                let formulas: Vec<&str> = r
+                    .values
+                    .iter()
+                    .map(|v| v.strip_prefix('=').unwrap_or(v))
+                    .collect();
                 json!({
-                    "ranges": r.ranges.iter().map(|x| [x.start.row + 1, x.start.col + 1, x.end.row + 1, x.end.col + 1]).collect::<Vec<_>>(),
+                    "ranges": ranges.iter().map(|x| [x.start.row + 1, x.start.col + 1, x.end.row + 1, x.end.col + 1]).collect::<Vec<_>>(),
                     "type": r.kind,
                     "operator": r.operator,
-                    "formulas": r.formulas,
+                    "formulas": formulas,
                     "text": r.text,
-                    "priority": if r.priority == i32::MAX { 0 } else { r.priority },
+                    "priority": if priority == i32::MAX { 0 } else { priority },
                     "stopIfTrue": r.stop,
                     "rank": r.rank,
                     "percent": r.percent,
                     "bottom": r.bottom,
-                    "aboveAverage": r.above_average,
-                    "timePeriod": r.time_period,
+                    "aboveAverage": !r.below,
+                    "timePeriod": r.period,
                     "format": format,
                 })
             })

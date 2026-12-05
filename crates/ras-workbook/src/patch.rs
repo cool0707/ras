@@ -2056,6 +2056,7 @@ fn cond_rule_of(o: &Json) -> Result<CondRule> {
         },
         format,
         stop: flag("stop"),
+        ..CondRule::default()
     };
     rule.check()?;
     Ok(rule)
