@@ -66,7 +66,24 @@ pub fn shapes_state(data: &[u8], sheets: &[String]) -> Json {
 }
 
 const CSS: &str = include_str!("view/view.css");
-const JS: &str = include_str!("view/view.js");
+/// The script of the page: one function, written in pieces by what they do (`view/js/`, read in
+/// the order of their numbers). Each piece goes on from the one before; none stands alone.
+const JS: &str = concat!(
+    include_str!("view/js/01-grid.js"),
+    include_str!("view/js/02-selection.js"),
+    include_str!("view/js/03-entry.js"),
+    include_str!("view/js/04-edits.js"),
+    include_str!("view/js/05-objects.js"),
+    include_str!("view/js/06-pane.js"),
+    include_str!("view/js/07-menus.js"),
+    include_str!("view/js/08-formats.js"),
+    include_str!("view/js/09-rules.js"),
+    include_str!("view/js/10-ribbon.js"),
+    include_str!("view/js/11-headers.js"),
+    include_str!("view/js/12-move.js"),
+    include_str!("view/js/13-cells.js"),
+    include_str!("view/js/14-keys.js"),
+);
 const CHART_JS: &str = include_str!("view/chart.js");
 
 /// What the page draws: the sheets of `book` with the drawings of the workbook file `source`
@@ -392,7 +409,7 @@ pub fn page(data: &Json) -> String {
         .replace("</", "<\\/")
         .replace("<!--", "<\\!--");
     let title = escape(data["file"].as_str().unwrap_or("workbook"));
-    // The display language: view.js shows its UI in it (`<html lang>`), and the CSS picks the UI
+    // The display language: the page's script shows its UI in it (`<html lang>`), and the CSS picks the UI
     // fonts by it.
     let lang = ras_i18n::lang().tag();
     let name_label = ras_i18n::tr!("名前ボックス", "Name Box");

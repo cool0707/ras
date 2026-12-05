@@ -1,4 +1,4 @@
-//! Excel's charts for the grid: what the page needs to draw one (`drawChart` in view.js): its
+//! Excel's charts for the grid: what the page needs to draw one (`rasChart` in view/chart.js): its
 //! title, legend, chart groups (kind, grouping, series with their colors) and axes, with the
 //! values of the series read from the cells they refer to as they are now (so that a chart shows
 //! what a run changed), or from the chart's cache when the cells cannot be read.

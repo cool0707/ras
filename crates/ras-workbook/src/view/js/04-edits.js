@@ -1,0 +1,723 @@
+    // ---- edits: posted to the editor, which writes the workbook and draws the page again
+
+    function postEdit(ops, keepClip) {
+        if (!editable || busy) return false;
+        if (refusedByProtection(ops)) {
+            showError(PROTECTED);
+            return false;
+        }
+        if (runMode) return runEdit(ops);
+        if (!keepClip) setClip(null);
+        setBusy(true);
+        vscode.postMessage({ type: "edit", ops });
+        return true;
+    }
+    function postHistory(type) {
+        if (!editable || busy) return;
+        if (runMode) {
+            showError(T("実行モードでは、元に戻す・やり直しはできません。", "Undo and redo are not available in run mode."));
+            return;
+        }
+        setClip(null);
+        setBusy(true);
+        vscode.postMessage({ type });
+    }
+    function setBusy(on) {
+        busy = on;
+        document.body.classList.toggle("busy", on);
+    }
+    function setClip(c) {
+        clip = c;
+        remember({ clip });
+        drawBoxes();
+    }
+
+    // What the editor could not do (Excel would show a dialog).
+    function showError(message) {
+        let box = $("error");
+        if (!box) {
+            box = el("div");
+            box.id = "error";
+            document.body.insertBefore(box, $("tabs"));
+        }
+        box.textContent = "";
+        box.classList.remove("hint");
+        box.appendChild(el("span", null, message));
+        const close = box.appendChild(el("button", null, "×"));
+        close.type = "button";
+        close.title = T("閉じる", "Close");
+        close.addEventListener("click", () => {
+            box.hidden = true;
+            focusGrid();
+        });
+        box.hidden = false;
+    }
+    window.addEventListener("message", (e) => {
+        const m = e.data;
+        if (m && m.type === "events") {
+            if (m.on) enableEvents();
+            setRunMode(!!m.run, m.session);
+        } else if (m && m.type === "runDone") {
+            runDone(m);
+        } else if (m && m.type === "fonts") {
+            if (Array.isArray(m.names)) takeFonts(m.names);
+        } else if (m && m.type === "idle") {
+            // Nothing was done (a question of the editor's was cancelled).
+            setBusy(false);
+            dragNotMade();
+            focusGrid();
+        } else if (m && m.type === "error") {
+            setBusy(false);
+            dragNotMade();
+            remember({ pickObj: null, notice: null });
+            showError(String(m.message || T("変更できませんでした。", "Could not make the change.")));
+            focusGrid();
+        }
+    });
+
+    // ---- copy, cut and paste
+
+    // The cells of the selection as the clipboard takes them: tab-separated, as they are shown.
+    function tsvOf(s) {
+        const v = view;
+        const quote = (t) => (/["\t\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t);
+        const r2 = Math.min(s.r2, Math.max(v.sheet.rows - 1, s.r1)),
+            c2 = Math.min(s.c2, Math.max(v.sheet.cols - 1, s.c1));
+        const lines = [];
+        for (let r = s.r1; r <= r2; r++) {
+            const line = [];
+            for (let c = s.c1; c <= c2; c++) {
+                const o = ownerOf(r, c);
+                const cell = !o || (o[0] === r && o[1] === c) ? v.cells.get(r * KEY + c) : null;
+                line.push(quote((cell && cell.t) || ""));
+            }
+            lines.push(line.join("\t"));
+        }
+        return lines.join("\r\n") + "\r\n";
+    }
+    // Clipboard text as rows of cells (quoted cells hold line breaks and tabs, as Excel writes them).
+    function parseTsv(text) {
+        const rows = [[]];
+        let cell = "";
+        let i = 0;
+        const n = text.length;
+        while (i < n) {
+            if (cell === "" && text[i] === '"') {
+                // A quoted cell, when its closing quote ends the cell.
+                let j = i + 1;
+                let s = "";
+                let closed = false;
+                while (j < n) {
+                    if (text[j] === '"') {
+                        if (text[j + 1] === '"') {
+                            s += '"';
+                            j += 2;
+                            continue;
+                        }
+                        closed = true;
+                        j++;
+                        break;
+                    }
+                    s += text[j++];
+                }
+                if (closed && (j >= n || text[j] === "\t" || text[j] === "\n" || text[j] === "\r")) {
+                    cell = s.replace(/\r\n/g, "\n");
+                    i = j;
+                    if (i >= n) break;
+                }
+            }
+            const ch = text[i];
+            if (ch === "\t") {
+                rows[rows.length - 1].push(cell);
+                cell = "";
+            } else if (ch === "\n" || ch === "\r") {
+                if (ch === "\r" && text[i + 1] === "\n") i++;
+                rows[rows.length - 1].push(cell);
+                cell = "";
+                rows.push([]);
+            } else {
+                cell += ch;
+            }
+            i++;
+        }
+        if (cell !== "" || rows[rows.length - 1].length) rows[rows.length - 1].push(cell);
+        else rows.pop();
+        const wide = Math.max(0, ...rows.map((r) => r.length));
+        for (const r of rows) while (r.length < wide) r.push("");
+        return rows;
+    }
+    const sameText = (a, b) => a.replace(/\r\n?/g, "\n").replace(/\n$/, "") === b.replace(/\r\n?/g, "\n").replace(/\n$/, "");
+
+    function copySel(cut) {
+        if (!sel || !view) return "";
+        const text = tsvOf(sel);
+        setClip({ sheet: view.sheet.name, kind: sel.kind, r1: sel.r1, c1: sel.c1, r2: sel.r2, c2: sel.c2, cut: !!cut && editable, text });
+        return text;
+    }
+
+    function pasteText(text) {
+        if (!editable || busy || !sel || !view || !oneArea()) return;
+        const sheet = view.sheet.name;
+        const one = single(sel);
+        if (clip && sameText(text, clip.text)) {
+            // The cells copied in this grid: formulas and formats go with them.
+            const [h, w] = [clip.r2 - clip.r1 + 1, clip.c2 - clip.c1 + 1];
+            const from = rangeText(clip);
+            const fromSheet = clip.sheet;
+            const [r, c] = [sel.r1, sel.c1];
+            if (clip.kind === "all") return;
+            if (clip.cut) {
+                const to = clip.kind === "rows" ? address(r, 0) : clip.kind === "cols" ? address(0, c) : address(r, c);
+                setSel(clip.kind === "rows" ? { kind: "rows", nr: r, nc: 0, fr: r + h - 1, fc: 0 } : clip.kind === "cols" ? { kind: "cols", nr: 0, nc: c, fr: 0, fc: c + w - 1 } : areaSel(r, c, r + h - 1, c + w - 1), false);
+                postEdit([{ op: "move", sheet, from, fromSheet, to }]);
+                return;
+            }
+            let to = rangeText(sel);
+            if (clip.kind === "rows" && (one || (sel.kind === "rows" && sel.r1 === sel.r2))) {
+                to = address(r, 0);
+                setSel({ kind: "rows", nr: r, nc: 0, fr: r + h - 1, fc: 0 }, false);
+            } else if (clip.kind === "cols" && (one || (sel.kind === "cols" && sel.c1 === sel.c2))) {
+                to = address(0, c);
+                setSel({ kind: "cols", nr: 0, nc: c, fr: 0, fc: c + w - 1 }, false);
+            } else if (one) {
+                to = address(r, c);
+                setSel(areaSel(r, c, r + h - 1, c + w - 1), false);
+            }
+            postEdit([{ op: "copy", sheet, from, fromSheet, to }], true);
+            return;
+        }
+        const rows = parseTsv(text);
+        if (!rows.length || !rows[0].length) return;
+        if (rows.length === 1 && rows[0].length === 1) {
+            const range = rangeText(sel);
+            postEdit([rows[0][0] === "" ? { op: "clear", sheet, range } : { op: "set", sheet, range, text: rows[0][0] }]);
+            return;
+        }
+        const [r, c] = [sel.r1, sel.c1];
+        setSel(areaSel(r, c, r + rows.length - 1, c + rows[0].length - 1), false);
+        postEdit([{ op: "values", sheet, at: address(r, c), rows }]);
+    }
+
+    // "形式を選択して貼り付け": what of the cells copied in this grid goes where the selection is.
+    const PASTES = [
+        ["all", T("すべて", "All")],
+        ["formulas", T("数式", "Formulas")],
+        ["values", T("値", "Values")],
+        ["formats", T("書式", "Formats")],
+        ["allExceptBorders", T("罫線を除くすべて", "All except borders")],
+        ["columnWidths", T("列幅", "Column widths")],
+        ["formulasAndNumberFormats", T("数式と数値の書式", "Formulas and number formats")],
+        ["valuesAndNumberFormats", T("値と数値の書式", "Values and number formats")],
+    ];
+    const OPERATIONS = [
+        ["none", T("しない", "None")],
+        ["add", T("加算", "Add")],
+        ["subtract", T("減算", "Subtract")],
+        ["multiply", T("乗算", "Multiply")],
+        ["divide", T("除算", "Divide")],
+    ];
+    function pasteSpecial(how) {
+        if (!editable || busy || !sel || !view || !clip || !oneArea()) return;
+        if (clip.cut) {
+            showError(T("切り取ったセルは、形式を選択して貼り付けできません。", "Cut cells cannot be pasted with Paste Special."));
+            return;
+        }
+        if (clip.kind === "all") return;
+        const sheet = view.sheet.name;
+        const [r, c] = [sel.r1, sel.c1];
+        const [h, w] = how.transpose ? [clip.c2 - clip.c1 + 1, clip.r2 - clip.r1 + 1] : [clip.r2 - clip.r1 + 1, clip.c2 - clip.c1 + 1];
+        let to = rangeText(sel);
+        if (single(sel) || how.transpose) {
+            to = address(r, c);
+            if (clip.kind === "cells") setSel(areaSel(r, c, r + h - 1, c + w - 1), false);
+        }
+        postEdit([Object.assign({ op: "pasteSpecial", sheet, from: rangeText(clip), fromSheet: clip.sheet, to }, how)], true);
+    }
+    function askPasteSpecial() {
+        if (!editable || busy || !sel || !view || !oneArea()) return;
+        if (!clip) {
+            showError(T("形式を選択して貼り付けは、このグリッドでコピーしたセルに対して行えます。", "Paste Special works on cells copied in this grid."));
+            return;
+        }
+        if (clip.cut) {
+            showError(T("切り取ったセルは、形式を選択して貼り付けできません。", "Cut cells cannot be pasted with Paste Special."));
+            return;
+        }
+        if (entry) commit(null);
+        closeMenu();
+        closeDialog();
+        dialog = document.body.appendChild(el("div", "dlgback"));
+        const form = dialog.appendChild(el("form", "dlg pastespecial"));
+        form.setAttribute("role", "dialog");
+        form.appendChild(el("h2", null, T("形式を選択して貼り付け", "Paste Special")));
+        const group = (title, name, options) => {
+            const box = form.appendChild(el("fieldset"));
+            box.appendChild(el("legend", null, title));
+            options.forEach(([value, label], i) => {
+                const line = box.appendChild(el("label"));
+                const radio = line.appendChild(el("input"));
+                radio.type = "radio";
+                radio.name = name;
+                radio.value = value;
+                radio.checked = i === 0;
+                line.appendChild(document.createTextNode(label));
+            });
+        };
+        group(T("貼り付け", "Paste"), "paste", PASTES);
+        group(T("演算", "Operation"), "operation", OPERATIONS);
+        const checks = form.appendChild(el("div", "checks"));
+        const check = (name, label) => {
+            const line = checks.appendChild(el("label"));
+            const box = line.appendChild(el("input"));
+            box.type = "checkbox";
+            box.name = name;
+            line.appendChild(document.createTextNode(label));
+        };
+        check("skipBlanks", T("空白セルを無視する", "Skip blanks"));
+        check("transpose", T("行列を入れ替える", "Transpose"));
+        const buttons = form.appendChild(el("div", "buttons"));
+        buttons.appendChild(el("button", "ok", "OK")).type = "submit";
+        const cancel = buttons.appendChild(el("button", null, T("キャンセル", "Cancel")));
+        cancel.type = "button";
+        cancel.addEventListener("click", closeDialog);
+        dialog.addEventListener("mousedown", (e) => {
+            if (e.target === dialog) closeDialog();
+        });
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            const f = new FormData(form);
+            const how = { paste: f.get("paste"), operation: f.get("operation"), skipBlanks: f.has("skipBlanks"), transpose: f.has("transpose") };
+            closeDialog();
+            pasteSpecial(how);
+        });
+        form.querySelector("input:checked").focus();
+    }
+
+    document.addEventListener("copy", (e) => {
+        if (entry || !onGrid() || !sel || selected) return;
+        if (!oneArea()) {
+            e.preventDefault();
+            return;
+        }
+        e.clipboardData.setData("text/plain", copySel(false));
+        e.preventDefault();
+    });
+    document.addEventListener("cut", (e) => {
+        if (entry || !onGrid() || !sel || selected) return;
+        if (!oneArea()) {
+            e.preventDefault();
+            return;
+        }
+        e.clipboardData.setData("text/plain", copySel(true));
+        e.preventDefault();
+    });
+    document.addEventListener("paste", (e) => {
+        if (entry || !onGrid()) return;
+        e.preventDefault();
+        if (pastedPicture(e)) return;
+        pasteText(e.clipboardData.getData("text/plain"));
+    });
+    // From the menu: through the clipboard where the page may use it.
+    function menuCopy(cut) {
+        if (!oneArea()) return;
+        const text = copySel(cut);
+        const write = navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(text) : Promise.reject();
+        write.catch(() => {
+            // The copy event of the page takes it.
+            ed.value = " ";
+            ed.select();
+            try {
+                document.execCommand(cut ? "cut" : "copy");
+            } catch (x) {
+                // Pasting in this grid still works.
+            }
+            ed.value = "";
+        });
+    }
+    function menuPaste() {
+        const read = navigator.clipboard && navigator.clipboard.readText ? navigator.clipboard.readText() : Promise.reject();
+        read.then(pasteText, () => {
+            if (clip) pasteText(clip.text);
+            else showError(T("クリップボードを読み取れませんでした。Ctrl+V で貼り付けてください。", "Could not read the clipboard. Paste with Ctrl+V."));
+        });
+    }
+
+    // ---- insert, delete, clear, fill
+
+    function clearSel() {
+        if (sel && view) postEdit(allAreas().map((a) => ({ op: "clear", sheet: view.sheet.name, range: rangeText(a) })));
+    }
+
+    // `how`: "shift" (the cells move right or down / left or up), "rows", "cols".
+    function structure(insert, how, across) {
+        if (!sel || !view || sel.kind === "all" || !oneArea()) return;
+        const sheet = view.sheet.name;
+        const rows = `${sel.r1 + 1}:${sel.r2 + 1}`;
+        const cols = `${colName(sel.c1)}:${colName(sel.c2)}`;
+        const op = insert ? "insert" : "delete";
+        const range = how === "rows" ? rows : how === "cols" ? cols : rangeText(sel);
+        const shift = how === "rows" ? (insert ? "down" : "up") : how === "cols" ? (insert ? "right" : "left") : insert ? (across ? "right" : "down") : across ? "left" : "up";
+        // The rows and columns stay selected, as Excel leaves them.
+        if (how === "rows" && sel.kind === "cells") setSel({ kind: "rows", nr: sel.r1, nc: 0, fr: sel.r2, fc: 0 }, false);
+        if (how === "cols" && sel.kind === "cells") setSel({ kind: "cols", nr: 0, nc: sel.c1, fr: 0, fc: sel.c2 }, false);
+        postEdit([{ op, sheet, range, shift }]);
+    }
+    function insertOrDelete(insert) {
+        if (!editable || busy || !sel || sel.kind === "all" || !oneArea()) return;
+        if (sel.kind === "rows") structure(insert, "rows");
+        else if (sel.kind === "cols") structure(insert, "cols");
+        else askShift(insert);
+    }
+
+    // Excel's dialog: which way the cells move.
+    function closeDialog() {
+        closeSubDialog();
+        if (dialog) dialog.remove();
+        dialog = null;
+        focusGrid();
+    }
+    function askShift(insert) {
+        closeMenu();
+        closeDialog();
+        const options = insert
+            ? [["right", T("右方向にシフト", "Shift cells right")], ["down", T("下方向にシフト", "Shift cells down")], ["rows", T("行全体", "Entire row")], ["cols", T("列全体", "Entire column")]]
+            : [["left", T("左方向にシフト", "Shift cells left")], ["up", T("上方向にシフト", "Shift cells up")], ["rows", T("行全体", "Entire row")], ["cols", T("列全体", "Entire column")]];
+        dialog = document.body.appendChild(el("div", "dlgback"));
+        const form = dialog.appendChild(el("form", "dlg"));
+        form.setAttribute("role", "dialog");
+        form.appendChild(el("h2", null, insert ? T("挿入", "Insert") : T("削除", "Delete")));
+        options.forEach(([value, label], i) => {
+            const line = form.appendChild(el("label"));
+            const radio = line.appendChild(el("input"));
+            radio.type = "radio";
+            radio.name = "shift";
+            radio.value = value;
+            radio.checked = i === 1;
+            line.appendChild(document.createTextNode(label));
+        });
+        const buttons = form.appendChild(el("div", "buttons"));
+        const ok = buttons.appendChild(el("button", "ok", "OK"));
+        ok.type = "submit";
+        const cancel = buttons.appendChild(el("button", null, T("キャンセル", "Cancel")));
+        cancel.type = "button";
+        cancel.addEventListener("click", closeDialog);
+        dialog.addEventListener("mousedown", (e) => {
+            if (e.target === dialog) closeDialog();
+        });
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            const value = new FormData(form).get("shift");
+            closeDialog();
+            if (value === "rows" || value === "cols") structure(insert, value);
+            else structure(insert, "shift", value === "right" || value === "left");
+        });
+        form.querySelector("input:checked").focus();
+    }
+
+    // Ctrl+D / Ctrl+R: the first row (column) of the selection into the rest; of one row
+    // (column), the cells above (to the left) into it.
+    function fill(dir) {
+        if (!sel || !view || sel.kind === "all" || !oneArea()) return;
+        let { r1, c1, r2, c2 } = sel;
+        const s = { kind: sel.kind, r1, c1, r2, c2 };
+        if (dir === "down" && r1 === r2) {
+            if (r1 === 0 || sel.kind === "cols") return;
+            s.r1 = r1 - 1;
+        }
+        if (dir === "right" && c1 === c2) {
+            if (c1 === 0 || sel.kind === "rows") return;
+            s.c1 = c1 - 1;
+        }
+        const range = s.kind === "cells" ? `${address(s.r1, s.c1)}:${address(s.r2, s.c2)}` : rangeText(s);
+        postEdit([{ op: "fill", sheet: view.sheet.name, range, dir }]);
+    }
+
+    // ---- 挿入: tables, hyperlinks, notes and symbols, as Excel puts them on a sheet
+
+    const noteAt = (r, c) => (view ? (view.sheet.notes || []).find((n) => n.r === r && n.c === c) : null);
+    const linkAt = (r, c) => (view ? (view.sheet.links || []).find((l) => l.r === r && l.c === c) : null);
+    const cellOf = (r, c) => (view ? view.cells.get(r * KEY + c) : null);
+    const filledAt = (r, c) => {
+        const x = cellOf(r, c);
+        return !!x && ((x.t !== undefined && x.t !== "") || !!x.f);
+    };
+    // The data around a cell (Excel's current region): reached through cells with something in
+    // them, across the diagonals too.
+    function regionAround(r, c) {
+        let [r1, c1, r2, c2] = [r, c, r, c];
+        const any = (a, b, x, y) => {
+            for (let i = Math.max(0, a); i <= x; i++) for (let j = Math.max(0, b); j <= y; j++) if (filledAt(i, j)) return true;
+            return false;
+        };
+        for (let more = true; more; ) {
+            more = false;
+            if (r1 > 0 && any(r1 - 1, c1 - 1, r1 - 1, c2 + 1)) (r1--, (more = true));
+            if (r2 < MAXR - 1 && any(r2 + 1, c1 - 1, r2 + 1, c2 + 1)) (r2++, (more = true));
+            if (c1 > 0 && any(r1 - 1, c1 - 1, r2 + 1, c1 - 1)) (c1--, (more = true));
+            if (c2 < MAXC - 1 && any(r1 - 1, c2 + 1, r2 + 1, c2 + 1)) (c2++, (more = true));
+        }
+        return { r1, c1, r2, c2 };
+    }
+    // A text typed in as it is (a number, a date or a formula would be taken for one).
+    const asText = (text) => (/^[=+\-@']/.test(text) || (text.trim() !== "" && !isNaN(+text.replace(/[,¥$%\s]/g, ""))) || /^\d+[/-]\d+/.test(text) || /^\s*(明治|大正|昭和|平成|令和|[明大昭平令MTSHRmtshr])(\d+|元)[/.\-年]/.test(text) ? `'${text}` : text);
+
+    // A dialog of the page: its form, its buttons (OK and キャンセル), closed by a click beside it.
+    // `cancel`: what closing it without OK does (a dialog opened from another goes back to it).
+    function openDialog(title, cls, cancel) {
+        closeMenu();
+        closeDialog();
+        dialog = document.body.appendChild(el("div", "dlgback"));
+        const form = dialog.appendChild(el("form", `dlg${cls ? ` ${cls}` : ""}`));
+        form.setAttribute("role", "dialog");
+        form.appendChild(el("h2", null, title));
+        form.cancel = cancel || closeDialog;
+        dialog.addEventListener("mousedown", (e) => {
+            if (e.target === dialog) form.cancel();
+        });
+        return form;
+    }
+    function dialogButtons(form, okText) {
+        const buttons = form.appendChild(el("div", "buttons"));
+        const ok = buttons.appendChild(el("button", "ok", okText || "OK"));
+        ok.type = "submit";
+        const cancel = buttons.appendChild(el("button", null, T("キャンセル", "Cancel")));
+        cancel.type = "button";
+        cancel.addEventListener("click", () => (form.cancel || closeDialog)());
+        return buttons;
+    }
+    function field(form, label, type) {
+        const line = form.appendChild(el("label"));
+        line.appendChild(el("span", "lbl", label));
+        const input = line.appendChild(el(type === "textarea" ? "textarea" : "input"));
+        if (type !== "textarea") input.type = type || "text";
+        input.spellcheck = false;
+        return input;
+    }
+    function check(form, label, on) {
+        const line = form.appendChild(el("label"));
+        const box = line.appendChild(el("input"));
+        box.type = "checkbox";
+        box.checked = on;
+        line.appendChild(document.createTextNode(label));
+        return box;
+    }
+    const absText = (s) => (s.r1 === s.r2 && s.c1 === s.c2 ? `=$${colName(s.c1)}$${s.r1 + 1}` : `=$${colName(s.c1)}$${s.r1 + 1}:$${colName(s.c2)}$${s.r2 + 1}`);
+
+    // Ctrl+T: "テーブルの作成" — the data (the selection, or the cells around the active cell),
+    // and whether its first row is the headings.
+    function askTable() {
+        if (!editable || busy || !sel || !view || sel.kind === "all" || !oneArea()) return;
+        if (entry) commit(null);
+        // One cell stands for the sheet's filter it is in, else for the data around it.
+        const filter = view.sheet.filter ? parseRef(view.sheet.filter, view.sheet) : null;
+        const inFilter = filter && sel.ar >= filter.r1 && sel.ar <= filter.r2 && sel.ac >= filter.c1 && sel.ac <= filter.c2;
+        const s = sel.kind !== "cells" || !single(sel) ? sel : inFilter ? filter : regionAround(sel.ar, sel.ac);
+        const form = openDialog(T("テーブルの作成", "Create Table"), "tabledlg");
+        const input = field(form, T("テーブルに変換するデータ範囲を指定してください:", "Where is the data for your table?"));
+        input.value = sel.kind === "cells" ? absText(s) : `=${rangeText(sel).replace(/([A-Z]+|\d+)/g, "$$$1")}`;
+        // Headings guessed as Excel 2021 guesses them: a column with a text (typed or a formula's)
+        // over something that is not one (a number, a date, ...).
+        let guess = false;
+        if (sel.kind === "cells" && s.r2 > s.r1) {
+            for (let c = s.c1; c <= s.c2 && !guess; c++) {
+                const x = cellOf(s.r1, c);
+                const y = cellOf(s.r1 + 1, c);
+                if (x && x.k === "string" && y && y.k !== "string" && (y.t ?? "") !== "") guess = true;
+            }
+        }
+        const head = check(form, T("先頭行をテーブルの見出しとして使用する", "My table has headers"), guess);
+        dialogButtons(form);
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            const ref = parseRef(input.value, view.sheet);
+            if (!ref || ref.sheet !== view.sheet) {
+                input.setCustomValidity(T("参照が正しくありません", "Invalid reference"));
+                input.reportValidity();
+                return;
+            }
+            closeDialog();
+            postEdit([{ op: "table", sheet: view.sheet.name, range: rangeText(ref), header: head.checked }]);
+        });
+        input.addEventListener("input", () => input.setCustomValidity(""));
+        input.focus();
+        input.select();
+    }
+
+    // Ctrl+K: "ハイパーリンクの挿入" (of a cell that has one, "ハイパーリンクの編集"): a web
+    // page or a file, or a place in the workbook; what the cell shows, and the tip.
+    function askLink() {
+        if (!editable || busy || !sel || !view || sel.kind !== "cells" || !oneArea()) return;
+        if (entry) commit(null);
+        const sheet = view.sheet;
+        const now = linkAt(sel.ar, sel.ac);
+        const cell = cellOf(sel.ar, sel.ac) || {};
+        const one = single(sel);
+        const form = openDialog(now ? T("ハイパーリンクの編集", "Edit Hyperlink") : T("ハイパーリンクの挿入", "Insert Hyperlink"), "linkdlg");
+        const kinds = form.appendChild(el("div", "kinds"));
+        const kind = (value, label) => {
+            const line = kinds.appendChild(el("label"));
+            const radio = line.appendChild(el("input"));
+            radio.type = "radio";
+            radio.name = "kind";
+            radio.value = value;
+            line.appendChild(document.createTextNode(label));
+            return radio;
+        };
+        const web = kind("url", T("ファイル、Web ページ", "Existing File or Web Page"));
+        const place = kind("to", T("このドキュメント内", "Place in This Document"));
+        const shown = field(form, T("表示文字列:", "Text to display:"));
+        shown.value = one ? (cell.f ? "" : cell.t || "") : T("<<選択範囲内の文字列>>", "<<Selection in Document>>");
+        shown.disabled = !one || !!cell.f;
+        const addr = field(form, T("アドレス:", "Address:"));
+        addr.placeholder = "https://";
+        const where = form.appendChild(el("div", "where"));
+        const sheets = where.appendChild(el("label"));
+        sheets.appendChild(el("span", "lbl", T("場所:", "Place:")));
+        const list = sheets.appendChild(el("select"));
+        for (const s of data.sheets) list.appendChild(el("option", null, s.name)).value = `s:${s.name}`;
+        for (const n of namesOf(sheet)) list.appendChild(el("option", null, T(`名前: ${n.name}`, `Name: ${n.name}`))).value = `n:${n.name}`;
+        const refLine = where.appendChild(el("label"));
+        refLine.appendChild(el("span", "lbl", T("セル参照:", "Cell reference:")));
+        const ref = refLine.appendChild(el("input"));
+        ref.type = "text";
+        ref.spellcheck = false;
+        ref.value = "A1";
+        const tip = field(form, T("ヒント:", "ScreenTip:"));
+        if (now) {
+            tip.value = now.tip || "";
+            if (now.to !== undefined) {
+                place.checked = true;
+                const t = now.to;
+                const bang = t.lastIndexOf("!");
+                const named = namesOf(sheet).find((n) => n.name.toLowerCase() === t.toLowerCase());
+                if (named) list.value = `n:${named.name}`;
+                else if (bang >= 0) {
+                    list.value = `s:${t.slice(0, bang).replace(/^'(.*)'$/, "$1").replace(/''/g, "'")}`;
+                    ref.value = t.slice(bang + 1);
+                }
+            } else {
+                web.checked = true;
+                addr.value = now.url || "";
+            }
+        } else {
+            web.checked = true;
+            list.value = `s:${sheet.name}`;
+        }
+        const showKind = () => {
+            addr.closest("label").hidden = !web.checked;
+            where.hidden = web.checked;
+            ref.disabled = list.value.startsWith("n:");
+        };
+        web.addEventListener("change", showKind);
+        place.addEventListener("change", showKind);
+        list.addEventListener("change", showKind);
+        showKind();
+        const buttons = dialogButtons(form);
+        if (now) {
+            const off = buttons.insertBefore(el("button", null, T("リンクの解除", "Remove Link")), buttons.firstChild);
+            off.type = "button";
+            off.addEventListener("click", () => {
+                closeDialog();
+                removeLinks();
+            });
+        }
+        const range = rangeText(sel);
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            const op = { op: "link", sheet: sheet.name, range };
+            let target;
+            if (web.checked) {
+                target = addr.value.trim();
+                if (!target) {
+                    addr.setCustomValidity(T("アドレスを入力してください", "Enter an address"));
+                    addr.reportValidity();
+                    return;
+                }
+                // A web address typed without its scheme, as Excel takes it.
+                if (/^www\./i.test(target)) target = `http://${target}`;
+                op.url = target;
+            } else if (list.value.startsWith("n:")) {
+                target = list.value.slice(2);
+                op.to = target;
+            } else {
+                const name = list.value.slice(2);
+                const at = ref.value.trim().replace(/\$/g, "").toUpperCase() || "A1";
+                const on = sheetByName(name);
+                const r = on && parseRef(at, on);
+                if (!r) {
+                    ref.setCustomValidity(T("セル参照が正しくありません", "Invalid cell reference"));
+                    ref.reportValidity();
+                    return;
+                }
+                target = `${/^[A-Za-z_　-鿿][\w.　-鿿]*$/.test(name) ? name : `'${name.replace(/'/g, "''")}'`}!${at}`;
+                op.to = target;
+            }
+            if (tip.value.trim()) op.tip = tip.value.trim();
+            closeDialog();
+            const ops = [];
+            if (one && !shown.disabled) {
+                const text = shown.value || (cell.t ? "" : target);
+                if (text && text !== (cell.t || "")) ops.push({ op: "set", sheet: sheet.name, range: address(sel.ar, sel.ac), text: asText(text) });
+            }
+            // A new link gets Excel's cell style ハイパーリンク (blue, underlined).
+            if (!now) ops.push({ op: "format", sheet: sheet.name, range, set: { style: "Hyperlink" } });
+            ops.push(op);
+            postEdit(ops);
+        });
+        addr.addEventListener("input", () => addr.setCustomValidity(""));
+        ref.addEventListener("input", () => ref.setCustomValidity(""));
+        (now && place.checked ? ref : web.checked ? addr : shown).focus();
+    }
+    // "ハイパーリンクの削除": the links of the selection go, and the cells get the style 標準.
+    function removeLinks() {
+        if (!editable || busy || !sel || !view) return;
+        const sheet = view.sheet.name;
+        postEdit(allAreas().flatMap((a) => [{ op: "link", sheet, range: rangeText(a), off: true }, { op: "format", sheet, range: areaText(a), set: { style: "Normal" } }]));
+    }
+    const linksIn = () => allAreas().some((a) => (view.sheet.links || []).some((l) => l.r >= a.r1 && l.r <= a.r2 && l.c >= a.c1 && l.c <= a.c2));
+
+    // Shift+F2: "新しいメモ" (of a cell that has one, "メモの編集").
+    function askNote() {
+        if (!editable || busy || !sel || !view || sel.kind !== "cells") return;
+        if (entry) commit(null);
+        const [r, c] = [sel.ar, sel.ac];
+        const now = noteAt(r, c);
+        const form = openDialog(T(`${now ? "メモの編集" : "新しいメモ"}（${address(r, c)}）`, `${now ? "Edit Note" : "New Note"} (${address(r, c)})`), "notedlg");
+        const text = form.appendChild(el("textarea"));
+        text.rows = 6;
+        text.value = now ? now.text : "";
+        const buttons = dialogButtons(form);
+        if (now) {
+            const off = buttons.insertBefore(el("button", null, T("削除", "Delete")), buttons.firstChild);
+            off.type = "button";
+            off.addEventListener("click", () => {
+                closeDialog();
+                removeNote();
+            });
+        }
+        const sheet = view.sheet.name;
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            closeDialog();
+            if (now && text.value === now.text) return;
+            postEdit([{ op: "note", sheet, at: address(r, c), text: text.value }]);
+        });
+        // Ctrl+Enter enters the note (Enter starts a new line in it).
+        text.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                form.requestSubmit();
+            }
+        });
+        text.focus();
+        text.setSelectionRange(text.value.length, text.value.length);
+    }
+    // "メモの削除": the notes of the cells selected.
+    function removeNote() {
+        if (!editable || busy || !sel || !view) return;
+        const sheet = view.sheet.name;
+        const ops = (view.sheet.notes || []).filter((n) => allAreas().some((a) => n.r >= a.r1 && n.r <= a.r2 && n.c >= a.c1 && n.c <= a.c2)).map((n) => ({ op: "note", sheet, at: address(n.r, n.c), off: true }));
+        if (ops.length) postEdit(ops);
+    }
+    const notesIn = () => allAreas().some((a) => (view.sheet.notes || []).some((n) => n.r >= a.r1 && n.r <= a.r2 && n.c >= a.c1 && n.c <= a.c2));
+

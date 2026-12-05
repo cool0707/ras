@@ -1,0 +1,1264 @@
+    // ---- shapes and pictures: put on the sheet (挿入 > 図), moved, sized, given a text and
+    // deleted with the mouse and the keys as in Excel (`shape`, `picture` and `object` edits)
+
+    // The shapes of 挿入 > 図形: [kind, name, icon (16 × 16)], by group.
+    const SHAPE_GROUPS = [
+        [T("線", "Lines"), [
+            ["line", T("直線", "Line"), '<path d="M2.5 13.5 13.5 2.5"/>'],
+            ["arrow", T("線矢印", "Line Arrow"), '<path d="M2.5 13.5 13 3"/><path d="M8.5 3H13v4.5"/>'],
+        ]],
+        [T("四角形", "Rectangles"), [
+            ["rect", T("正方形/長方形", "Rectangle"), '<rect x="2" y="3.5" width="12" height="9"/>'],
+            ["roundRect", T("四角形: 角を丸くする", "Rectangle: Rounded Corners"), '<rect x="2" y="3.5" width="12" height="9" rx="2.5"/>'],
+        ]],
+        [T("基本図形", "Basic Shapes"), [
+            ["textBox", T("テキスト ボックス", "Text Box"), '<rect x="2" y="2.5" width="12" height="11"/><path d="M5 5.5h6M8 5.5v6"/>'],
+            ["ellipse", T("楕円", "Oval"), '<ellipse cx="8" cy="8" rx="6" ry="5"/>'],
+            ["triangle", T("二等辺三角形", "Isosceles Triangle"), '<path d="M8 2.5 14 13.5H2z"/>'],
+            ["rtTriangle", T("直角三角形", "Right Triangle"), '<path d="M2.5 2.5v11h11z"/>'],
+            ["diamond", T("ひし形", "Diamond"), '<path d="M8 1.5 14.5 8 8 14.5 1.5 8z"/>'],
+            ["parallelogram", T("平行四辺形", "Parallelogram"), '<path d="M5 3.5h9l-3 9H2z"/>'],
+            ["trapezoid", T("台形", "Trapezoid"), '<path d="M5 3.5h6l3 9H2z"/>'],
+            ["pentagon", T("五角形", "Pentagon"), '<path d="M8 2 14 6.5 11.7 13.5H4.3L2 6.5z"/>'],
+            ["hexagon", T("六角形", "Hexagon"), '<path d="M5 3h6l3 5-3 5H5L2 8z"/>'],
+            ["octagon", T("八角形", "Octagon"), '<path d="M5.5 2h5L14 5.5v5L10.5 14h-5L2 10.5v-5z"/>'],
+            ["heart", T("ハート", "Heart"), '<path d="M8 13.5S2 9.8 2 5.8A3 3 0 0 1 8 4.5a3 3 0 0 1 6 1.3c0 4-6 7.7-6 7.7z"/>'],
+            ["smileyFace", T("スマイル", "Smiley Face"), '<circle cx="8" cy="8" r="6"/><path d="M5.5 9.5c1.4 1.6 3.6 1.6 5 0"/><path d="M6 6h0M10 6h0" stroke-width="1.8"/>'],
+        ]],
+        [T("ブロック矢印", "Block Arrows"), [
+            ["rightArrow", T("矢印: 右", "Arrow: Right"), '<path d="M2 5.5h7V2.5l5 5.5-5 5.5v-3H2z"/>'],
+            ["leftArrow", T("矢印: 左", "Arrow: Left"), '<path d="M14 5.5H7V2.5L2 8l5 5.5v-3h7z"/>'],
+            ["upArrow", T("矢印: 上", "Arrow: Up"), '<path d="M5.5 14V7H2.5L8 2l5.5 5h-3v7z"/>'],
+            ["downArrow", T("矢印: 下", "Arrow: Down"), '<path d="M5.5 2v7H2.5L8 14l5.5-5h-3V2z"/>'],
+        ]],
+        [T("星", "Stars"), [["star5", T("星: 5 pt", "Star: 5 Points"), '<path d="m8 1.5 1.9 4.2 4.6.4-3.5 3 1 4.5L8 11.3l-4 2.3 1-4.5-3.5-3 4.6-.4z"/>']]],
+        [T("吹き出し", "Callouts"), [
+            ["wedgeRectCallout", T("吹き出し: 四角形", "Speech Bubble: Rectangle"), '<path d="M2 2.5h12v8H8l-3.5 3.5.5-3.5H2z"/>'],
+            ["wedgeRoundRectCallout", T("吹き出し: 角を丸めた四角形", "Speech Bubble: Rectangle with Corners Rounded"), '<path d="M4 2.5h8a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H8l-3.5 3.5.5-3.5H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2z"/>'],
+            ["wedgeEllipseCallout", T("吹き出し: 円形", "Speech Bubble: Oval"), '<path d="M5.2 11.4A6 4.5 0 1 1 7 11.9L3.5 14z"/>'],
+        ]],
+    ];
+    const LINES = new Set(["line", "arrow"]);
+    // The size of a shape put with a click (px): a line goes right.
+    // The size Excel 2021 gives a shape put with a click (a line goes across a square of 96).
+    const clickSize = (kind) =>
+        ({ textBox: [144, 36], triangle: [111.36, 96], rightArrow: [102.72, 50.88], leftArrow: [102.72, 50.88], upArrow: [50.88, 102.72], downArrow: [50.88, 102.72] })[kind] || [96, 96];
+    // The shape being drawn: { kind, start: [x, y], ghost } (with the mouse down).
+    let drawingShape = null;
+    // An object being moved or sized: { obj, how: "move" | "n" | "ne" | ..., x, y (where the
+    // mouse went down), box (the object's: x, y, w, h), ghost, now }.
+    let objDrag = null;
+    // A click that ends drawing or dragging is not one on the object or the cell under it.
+    let swallowClick = false;
+    // The objects that can be moved, sized and deleted here: not the controls (they are drawn
+    // from the sheet's controls and their VML shapes too).
+    // A form control too, by its shape (not an ActiveX control, nor an embedded object, which
+    // have no macro).
+    const isForm = (obj) => !!obj && obj.kind === "control" && obj.shapeId !== undefined && !!obj.onAction && obj.activex === undefined;
+    // An ActiveX control of Microsoft Forms (one whose settings the page has).
+    const isActiveX = (obj) => !!obj && obj.kind === "control" && obj.shapeId !== undefined && obj.activex !== undefined && !!obj.form;
+    // A control: by its shape; its settings and place change, not its format.
+    const isControl = (obj) => isForm(obj) || isActiveX(obj);
+    const movable = (obj) => editable && !!obj && (isControl(obj) || (!!obj.name && obj.kind !== "control"));
+    // How an edit names an object: a form control by its shape.
+    const target = (obj) => (isControl(obj) ? { shape: obj.shapeId } : { name: obj.name });
+    // What tells an object from the others after the page is drawn again.
+    const keyOf = (obj) => (isControl(obj) ? `#${obj.shapeId}` : obj.name || "");
+
+    // The form controls of 開発 > 挿入: [kind, name, icon (16 × 16)].
+    const FORM_CONTROLS = [
+        ["button", T("ボタン", "Button"), '<rect x="1.5" y="4" width="13" height="8" rx="1"/><path d="M4 10.5h8" stroke-opacity=".4"/>'],
+        ["comboBox", T("コンボ ボックス", "Combo Box"), '<rect x="1.5" y="5" width="13" height="6"/><path d="M10.5 5v6M11.8 7.3l.7.9.7-.9"/>'],
+        ["checkBox", T("チェック ボックス", "Check Box"), '<rect x="2.5" y="4.5" width="7" height="7"/><path d="m3.8 8 1.7 1.7 2.7-3.4"/><path d="M11 8h3.5" stroke-opacity=".5"/>'],
+        ["spinner", T("スピン ボタン", "Spin Button"), '<rect x="5" y="1.5" width="6" height="13"/><path d="M5 8h6M6.8 5.3 8 4l1.2 1.3M6.8 10.7 8 12l1.2-1.3"/>'],
+        ["listBox", T("リスト ボックス", "List Box"), '<rect x="1.5" y="2.5" width="13" height="11"/><path d="M3.5 5.5h6M3.5 8h6M3.5 10.5h6M11 2.5v11"/>'],
+        ["optionButton", T("オプション ボタン", "Option Button"), '<circle cx="6" cy="8" r="3.5"/><circle cx="6" cy="8" r="1.3" fill="currentColor"/><path d="M11 8h3.5" stroke-opacity=".5"/>'],
+        ["groupBox", T("グループ ボックス", "Group Box"), '<path d="M5 3.5H1.5v10h13v-10H11"/><path d="M6 3.5h4" stroke-opacity=".5"/>'],
+        ["label", T("ラベル", "Label"), '<text x="2" y="12" font-size="10" stroke="none" fill="currentColor" font-family="sans-serif">Aa</text>'],
+        ["scrollBar", T("スクロール バー", "Scroll Bar"), '<rect x="1.5" y="5" width="13" height="6"/><path d="M4 5v6M12 5v6M6.5 7h3v2h-3z"/>'],
+    ];
+    // The ActiveX controls (Microsoft Forms 2.0) of 開発 > 挿入, in Excel's order: [kind, name,
+    // icon (16 × 16)]. Their events are then handled in the sheet's file (`@on`).
+    const ACTIVEX_CONTROLS = [
+        ["commandButton", T("コマンド ボタン", "Command Button"), '<rect x="1.5" y="4" width="13" height="8" rx="1"/><path d="M4 10.5h8" stroke-opacity=".4"/>'],
+        ["comboBox", T("コンボ ボックス", "Combo Box"), '<rect x="1.5" y="5" width="13" height="6"/><path d="M10.5 5v6M11.8 7.3l.7.9.7-.9"/>'],
+        ["checkBox", T("チェック ボックス", "Check Box"), '<rect x="2.5" y="4.5" width="7" height="7"/><path d="m3.8 8 1.7 1.7 2.7-3.4"/><path d="M11 8h3.5" stroke-opacity=".5"/>'],
+        ["listBox", T("リスト ボックス", "List Box"), '<rect x="1.5" y="2.5" width="13" height="11"/><path d="M3.5 5.5h6M3.5 8h6M3.5 10.5h6M11 2.5v11"/>'],
+        ["textBox", T("テキスト ボックス", "Text Box"), '<rect x="1.5" y="4.5" width="13" height="7"/><path d="M4 6.5v3"/>'],
+        ["scrollBar", T("スクロール バー", "Scroll Bar"), '<rect x="1.5" y="5" width="13" height="6"/><path d="M4 5v6M12 5v6M6.5 7h3v2h-3z"/>'],
+        ["spinButton", T("スピン ボタン", "Spin Button"), '<rect x="5" y="1.5" width="6" height="13"/><path d="M5 8h6M6.8 5.3 8 4l1.2 1.3M6.8 10.7 8 12l1.2-1.3"/>'],
+        ["optionButton", T("オプション ボタン", "Option Button"), '<circle cx="6" cy="8" r="3.5"/><circle cx="6" cy="8" r="1.3" fill="currentColor"/><path d="M11 8h3.5" stroke-opacity=".5"/>'],
+        ["label", T("ラベル", "Label"), '<text x="2" y="12" font-size="10" stroke="none" fill="currentColor" font-family="sans-serif">A</text>'],
+        ["toggleButton", T("トグル ボタン", "Toggle Button"), '<rect x="1.5" y="4" width="13" height="8" rx="1"/><rect x="3.5" y="6" width="9" height="4" fill="currentColor" fill-opacity=".35" stroke="none"/>'],
+    ];
+    // What is drawn: `control:<kind>` a form control, `activeX:<kind>` an ActiveX control.
+    const isControlKind = (kind) => kind.startsWith("control:") || kind.startsWith("activeX:");
+
+    // A point of the sheet (px at 100% from the top left of the grid, as the objects are placed).
+    function sheetPoint(e) {
+        const r = view.wrap.getBoundingClientRect();
+        const z = Z();
+        return [(e.clientX - r.left) / z, (e.clientY - r.top) / z];
+    }
+    // The drawn column (row) a point is in: the last whose start is not after it.
+    function lineAt(list, start, x) {
+        let [lo, hi, best] = [0, list.length - 1, list.length ? list[0] : 0];
+        while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            if (start(list[mid]) <= x) {
+                best = list[mid];
+                lo = mid + 1;
+            } else hi = mid - 1;
+        }
+        return best;
+    }
+    // Where a point of the sheet is for an edit: the cell, and the pixels right of and below its
+    // top left corner (the columns are drawn twice as wide while formulas are shown).
+    function anchorOf(x, y) {
+        const v = view;
+        const c = lineAt(v.cols, (i) => columnLeft(v, i), x);
+        const r = lineAt(v.rows.map((row) => row[0]), (i) => rowTop(v, i), y);
+        const round = (n) => Math.round(n * 100) / 100;
+        return { at: address(r, c), dx: round(Math.max(0, x - columnLeft(v, c)) / (formulas ? 2 : 1)), dy: round(Math.max(0, y - rowTop(v, r))) };
+    }
+    // After the page is drawn again: the object the edit made or changed is selected.
+    // `key`: the object's (`keyOf`), or null for the one the edit adds. (One of several
+    // selected: all of them stay selected.)
+    function pickAfter(key) {
+        if (!view) return;
+        const all = selectedObjects().map(keyOf);
+        const keys = key ? (all.includes(key) ? all : [key]) : null;
+        remember({ pickObj: { sheet: view.sheet.name, keys, before: key ? null : (view.sheet.objects || []).map(keyOf) } });
+    }
+    function pickObject(v) {
+        const p = saved.pickObj;
+        if (!p) return;
+        remember({ pickObj: null });
+        if (p.sheet !== v.sheet.name) return;
+        const objects = v.sheet.objects || [];
+        const keys = p.keys || (p.key ? [p.key] : null);
+        const found = keys ? keys.map((k) => objects.find((o) => keyOf(o) === k)).filter((o) => o && o.box) : [objects.find((o) => keyOf(o) && !(p.before || []).includes(keyOf(o)))].filter((o) => o && o.box);
+        if (!found.length) return;
+        // (The one selected last is selected again last.)
+        const rest = found.slice(1);
+        rest.forEach((obj, i) => selectObject(obj.box, obj, i > 0));
+        selectObject(found[0].box, found[0], rest.length > 0);
+    }
+
+    function startDrawing(kind) {
+        if (!editable || busy || !view) return;
+        if (entry) commit(null);
+        drawingShape = { kind };
+        document.body.classList.add("drawing");
+        showError(T(`${shapeName(kind)}: シートをドラッグして描きます（クリックすると既定の大きさ。Esc で取り消し）`, `${shapeName(kind)}: drag on the sheet to draw it (click for the default size, Esc to cancel)`));
+        $("error").classList.add("hint");
+    }
+    function stopDrawing() {
+        if (drawingShape && drawingShape.ghost) drawingShape.ghost.remove();
+        drawingShape = null;
+        document.body.classList.remove("drawing");
+        const hint = $("error");
+        if (hint && hint.classList.contains("hint")) {
+            hint.hidden = true;
+            hint.classList.remove("hint");
+        }
+    }
+    function shapeName(kind) {
+        if (kind.startsWith("activeX:")) return T(`${(ACTIVEX_CONTROLS.find((c) => `activeX:${c[0]}` === kind) || [, kind])[1]}（ActiveX コントロール）`, `${(ACTIVEX_CONTROLS.find((c) => `activeX:${c[0]}` === kind) || [, kind])[1]} (ActiveX control)`);
+        if (isControlKind(kind)) return (FORM_CONTROLS.find((c) => `control:${c[0]}` === kind) || [, kind])[1];
+        for (const [, list] of SHAPE_GROUPS) for (const [k, name] of list) if (k === kind) return name;
+        return kind;
+    }
+    // A dashed box (with a line across, for a line) where the object will be.
+    function ghostAt(g, x0, y0, x1, y1, line) {
+        const [x, y, w, h] = [Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)];
+        Object.assign(g.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+        if (line) {
+            const down = (x1 >= x0) === (y1 >= y0);
+            g.innerHTML = `<svg width="${w + 2}" height="${h + 2}"><line x1="1" y1="${down ? 1 : h + 1}" x2="${w + 1}" y2="${down ? h + 1 : 1}"/></svg>`;
+        }
+    }
+    function makeGhost(line) {
+        const g = view.layer.appendChild(el("div", `objghost${line ? " line" : ""}`));
+        return g;
+    }
+
+    // The mouse on the grid while a shape is drawn, or on a selected object's handles.
+    $("grid").addEventListener(
+        "mousedown",
+        (e) => {
+            if (!drawingShape || !view) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.button !== 0) {
+                stopDrawing();
+                return;
+            }
+            const [x, y] = sheetPoint(e);
+            drawingShape.start = [x, y];
+            drawingShape.now = [x, y];
+            drawingShape.ghost = makeGhost(LINES.has(drawingShape.kind));
+            ghostAt(drawingShape.ghost, x, y, x, y, LINES.has(drawingShape.kind));
+        },
+        true,
+    );
+    $("grid").addEventListener(
+        "click",
+        (e) => {
+            if (!swallowClick) return;
+            swallowClick = false;
+            e.preventDefault();
+            e.stopPropagation();
+        },
+        true,
+    );
+    document.addEventListener("mousemove", (e) => {
+        if (drawingShape && drawingShape.start) {
+            let [x, y] = sheetPoint(e);
+            const [x0, y0] = drawingShape.start;
+            // Shift: as wide as it is high (a line: across, down, or at 45°).
+            if (e.shiftKey) {
+                const [w, h] = [Math.abs(x - x0), Math.abs(y - y0)];
+                if (LINES.has(drawingShape.kind) && (w < h / 2 || h < w / 2)) {
+                    if (w < h) x = x0;
+                    else y = y0;
+                } else {
+                    const d = Math.max(w, h);
+                    x = x0 + Math.sign(x - x0 || 1) * d;
+                    y = y0 + Math.sign(y - y0 || 1) * d;
+                }
+            }
+            drawingShape.now = [x, y];
+            ghostAt(drawingShape.ghost, x0, y0, x, y, LINES.has(drawingShape.kind));
+            return;
+        }
+        if (objDrag) dragObject(e);
+    });
+    document.addEventListener("mouseup", (e) => {
+        if (drawingShape && drawingShape.start) {
+            const d = drawingShape;
+            stopDrawing();
+            swallowClick = true;
+            setTimeout(() => (swallowClick = false));
+            let [x0, y0] = d.start;
+            let [x1, y1] = d.now;
+            // A click: the shape's size from there.
+            if (Math.abs(x1 - x0) < 3 && Math.abs(y1 - y0) < 3) {
+                // A control put with a click: the size Excel gives it.
+                if (isControlKind(d.kind)) {
+                    putControl(d.kind, x0, y0, null);
+                    return;
+                }
+                [x1, y1] = [x0 + clickSize(d.kind)[0], y0 + clickSize(d.kind)[1]];
+            }
+            putShape(d.kind, x0, y0, x1, y1);
+            return;
+        }
+        if (objDrag) endObjectDrag();
+    });
+
+    // A shape put where it was drawn: a line keeps its direction (flipped as Excel writes it); a
+    // text box asks for its text first.
+    function putShape(kind, x0, y0, x1, y1) {
+        if (isControlKind(kind)) {
+            putControl(kind, Math.min(x0, x1), Math.min(y0, y1), { width: Math.round(Math.abs(x1 - x0)), height: Math.round(Math.abs(y1 - y0)) });
+            return;
+        }
+        const line = LINES.has(kind);
+        const op = { op: "shape", sheet: view.sheet.name, shape: kind, ...anchorOf(Math.min(x0, x1), Math.min(y0, y1)), width: Math.round(Math.abs(x1 - x0)), height: Math.round(Math.abs(y1 - y0)) };
+        if (line && x1 < x0) op.flipH = true;
+        if (line && y1 < y0) op.flipV = true;
+        if (kind !== "textBox") {
+            pickAfter(null);
+            postEdit([op]);
+            return;
+        }
+        askText(T("テキスト ボックス", "Text Box"), "", (text) => {
+            op.text = text;
+            pickAfter(null);
+            postEdit([op]);
+        });
+    }
+    // A form control (`control:<kind>`) or an ActiveX control (`activeX:<kind>`) put where it was
+    // drawn (`size` null: Excel's size for it).
+    function putControl(drawn, x, y, size) {
+        const [how, kind] = drawn.split(":");
+        const op = { op: how === "activeX" ? "activeX" : "control", sheet: view.sheet.name, control: kind, ...anchorOf(x, y), ...(size || {}) };
+        // A form scroll bar drawn wider than high goes across (an ActiveX one turns by its shape).
+        if (how === "control" && kind === "scrollBar" && size && size.width > size.height) op.horizontal = true;
+        pickAfter(null);
+        postEdit([op]);
+    }
+    // The text of a shape or a text box (Enter starts a new line; Ctrl+Enter enters it).
+    function askText(title, now, done) {
+        const form = openDialog(title, "notedlg");
+        const text = form.appendChild(el("textarea"));
+        text.rows = 5;
+        text.value = now;
+        dialogButtons(form);
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            closeDialog();
+            done(text.value);
+        });
+        text.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                form.requestSubmit();
+            }
+        });
+        text.focus();
+        text.setSelectionRange(text.value.length, text.value.length);
+    }
+    // F2, a double click: the text in the pane of the object (a double click: all of it
+    // selected).
+    function editObjectText(obj, all) {
+        if (!movable(obj) || obj.text === undefined || busy || !view) return;
+        if (obj.textBox && obj.box) editShapeText(obj, all);
+        else if (obj.kind === "control" && obj.box && controlTextSpan(obj)) editControlText(obj, all);
+        else openPane("format", "text");
+    }
+    // The element a control shows its text in (a caption, a label, the value of a text or combo
+    // box); none for a list box, whose value is not shown as a text.
+    function controlTextSpan(obj) {
+        const ctl = obj.box && obj.box.querySelector(".ctl");
+        if (!ctl || ctl.classList.contains("list")) return null;
+        return ctl.querySelector(":scope > span.label, :scope > span.value, :scope > span:not(.btn):not(.box):not(.radio)");
+    }
+    // Whether a control's text is a value typed on one line (a text or combo box; a form
+    // control's edit box): Enter sets it.
+    const oneLineText = (obj) => {
+        const t = obj.form && obj.form.type;
+        return ["TextBox", "ComboBox", "EditBox", "Drop"].includes(t);
+    };
+    // The text of a control typed on the control, as Excel's text editing of a button or a
+    // label (and an ActiveX control's caption or value in design mode): where it shows its text,
+    // in its font. Esc, Ctrl+Enter or a click elsewhere sets it (Enter too, for a value on one
+    // line; else Enter starts a new line).
+    function editControlText(obj, all) {
+        if (shapeEditor) return;
+        const box = obj.box;
+        const span = controlTextSpan(obj);
+        if (!span) return;
+        const ctl = span.parentNode;
+        const ta = el("textarea", "ctledit");
+        ta.spellcheck = false;
+        ta.rows = 1;
+        ta.value = obj.text;
+        if (oneLineText(obj)) ta.wrap = "off";
+        const cs = getComputedStyle(span);
+        Object.assign(ta.style, { fontFamily: cs.fontFamily, fontSize: cs.fontSize, fontWeight: cs.fontWeight, fontStyle: cs.fontStyle, color: cs.color, textAlign: getComputedStyle(ctl).textAlign });
+        // (In the place of its text: the box of a check box stays.)
+        if (span.classList.contains("label") && ctl.classList.contains("gbox")) ta.classList.add("gbox");
+        span.style.display = "none";
+        ctl.insertBefore(ta, span);
+        box.classList.add("typing");
+        const fit = () => {
+            ta.style.height = "auto";
+            ta.style.height = `${Math.min(ta.scrollHeight, ctl.clientHeight || ta.scrollHeight)}px`;
+        };
+        let done = false;
+        const finish = (back) => {
+            if (done) return;
+            done = true;
+            shapeEditor = null;
+            const text = ta.value;
+            ta.remove();
+            span.style.display = "";
+            box.classList.remove("typing");
+            if (text !== obj.text) {
+                // (Shown at once, as it will be drawn.)
+                span.textContent = text;
+                objectEdit(obj, { text });
+            }
+            if (back) focusGrid();
+        };
+        ta.addEventListener("input", fit);
+        ta.addEventListener("blur", () => finish(false));
+        ta.addEventListener("keydown", (e) => {
+            e.stopPropagation();
+            if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey || (oneLineText(obj) && !e.isComposing)))) {
+                e.preventDefault();
+                finish(true);
+            }
+        });
+        for (const type of ["mousedown", "click", "dblclick", "contextmenu"]) ta.addEventListener(type, (e) => e.stopPropagation());
+        shapeEditor = { obj, ta };
+        fit();
+        const place = () => {
+            if (done) return;
+            ta.focus({ preventScroll: true });
+            if (all) ta.select();
+            else ta.setSelectionRange(ta.value.length, ta.value.length);
+        };
+        place();
+        requestAnimationFrame(() => document.activeElement !== ta && place());
+    }
+    // The text of a shape typed in the shape, as Excel's: over its text, in its font, where its
+    // text box puts it. Enter starts a new line; Esc or a click elsewhere sets it. `all`: its
+    // text selected (a double click), else the caret after it (shown in an empty shape too).
+    let shapeEditor = null;
+    function editShapeText(obj, all) {
+        if (shapeEditor) return;
+        const box = obj.box;
+        const shape = box.querySelector(":scope > .shape, :scope > .refl > .shape") || box;
+        const tb = obj.textBox;
+        // (A warped text is put straight while it is typed.)
+        const old = shape.querySelector(".stext, .warp");
+        const cover = shape.appendChild(el("div", "stedit"));
+        const [l, t, r, b] = tb.inset;
+        const pad = old && old.classList.contains("stext") ? old.style.padding : `${t}pt ${r}pt ${b}pt ${l}pt`;
+        const just = { t: "flex-start", ctr: "center", b: "flex-end" }[tb.anchor] || "flex-start";
+        Object.assign(cover.style, { padding: pad, justifyContent: just, color: tb.color });
+        const ta = cover.appendChild(el("textarea"));
+        ta.spellcheck = false;
+        // (One line high when empty: the caret where the text box puts its text.)
+        ta.rows = 1;
+        ta.value = obj.text;
+        if (!tb.wrap) ta.wrap = "off";
+        // The font of its first run, the alignment of its first paragraph.
+        const run = old && old.querySelector("span");
+        const para = old && old.querySelector("p");
+        if (run) {
+            const cs = getComputedStyle(run);
+            Object.assign(ta.style, { fontFamily: cs.fontFamily, fontSize: cs.fontSize, fontWeight: cs.fontWeight, fontStyle: cs.fontStyle });
+            // (A text filled with a gradient or a picture is see-through: typed in its style's color.)
+            if (!/^rgba\(.*,\s*0\)$|^transparent$/.test(cs.color)) ta.style.color = cs.color;
+        }
+        ta.style.textAlign = para ? para.style.textAlign || "left" : "center";
+        if (old) old.style.visibility = "hidden";
+        box.classList.add("typing");
+        const fit = () => {
+            ta.style.height = "auto";
+            ta.style.height = `${ta.scrollHeight}px`;
+        };
+        let done = false;
+        const finish = (back) => {
+            if (done) return;
+            done = true;
+            shapeEditor = null;
+            const text = ta.value;
+            cover.remove();
+            box.classList.remove("typing");
+            if (old) old.style.visibility = "";
+            if (text !== obj.text) objectEdit(obj, { text });
+            if (back) focusGrid();
+        };
+        ta.addEventListener("input", fit);
+        ta.addEventListener("blur", () => finish(false));
+        ta.addEventListener("keydown", (e) => {
+            e.stopPropagation();
+            if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) {
+                e.preventDefault();
+                finish(true);
+            }
+        });
+        for (const type of ["mousedown", "click", "dblclick", "contextmenu"]) ta.addEventListener(type, (e) => e.stopPropagation());
+        shapeEditor = { obj, ta };
+        fit();
+        const place = () => {
+            if (done) return;
+            ta.focus({ preventScroll: true });
+            if (all) ta.select();
+            else ta.setSelectionRange(ta.value.length, ta.value.length);
+        };
+        place();
+        // (Again once the double click and what the selection redraws are over, so the focus
+        // and the caret stay in the shape.)
+        requestAnimationFrame(() => document.activeElement !== ta && place());
+    }
+    function deleteObject(obj) {
+        if (!movable(obj) || busy || !view) return;
+        // (One of several selected: all of them.)
+        const all = isSelected(obj) ? selectedObjects().filter(movable) : [obj];
+        postEdit(all.map((o) => ({ op: "object", sheet: view.sheet.name, ...target(o), delete: true })));
+    }
+    // The box of an object as it is placed (px at 100%; as placed, not rounded as offsetLeft is,
+    // which would move it by half a pixel each time).
+    const placed = (v, rounded) => (Number.isFinite(parseFloat(v)) ? parseFloat(v) : rounded);
+    const boxOfObject = (box) => ({ x: placed(box.style.left, box.offsetLeft), y: placed(box.style.top, box.offsetTop), w: placed(box.style.width, box.offsetWidth), h: placed(box.style.height, box.offsetHeight) });
+    // An object moved (its box) to where it now is, or sized.
+    function moveObject(obj, b) {
+        moveObjects([[obj, b]]);
+    }
+    // Objects moved (or sized) at once: [[obj, box]].
+    function moveObjects(moves) {
+        if (!view || !moves.length) return false;
+        pickAfter(keyOf(moves[0][0]));
+        return postEdit(moves.map(([obj, b]) => ({ op: "object", sheet: view.sheet.name, ...target(obj), ...anchorOf(Math.max(0, b.x), Math.max(0, b.y)), width: Math.max(0, Math.round(b.w)), height: Math.max(0, Math.round(b.h)) })));
+    }
+    // A line or a connector: moved by its ends (its box is where they are, its flips which way
+    // it goes).
+    const isLine = (obj) => !!obj && obj.el === "cxnSp";
+    // Where an end of a line is in its box (w × h, px; before the box is turned): its start is at
+    // the top left unless flipped.
+    function lineEnd(obj, end, w, h) {
+        const start = end === "start";
+        return [!!obj.flipH === start ? w : 0, !!obj.flipV === start ? h : 0];
+    }
+    // The handles of the selected object: its sides and corners size it.
+    const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+    // (In a frame turned as the object is; above it, the handle that turns it.)
+    function addHandles(box, obj) {
+        if (!movable(obj)) return;
+        box.classList.add("framed");
+        const frame = box.appendChild(el("div", "objframe"));
+        if (obj.rot) frame.style.transform = `rotate(${obj.rot}deg)`;
+        // A line (a connector): a handle at each of its ends, as Excel has them, and no frame.
+        if (isLine(obj)) {
+            frame.classList.add("line");
+            const [w, h] = [box.offsetWidth, box.offsetHeight];
+            for (const end of ["start", "end"]) {
+                const [x, y] = lineEnd(obj, end, w, h);
+                const d = frame.appendChild(el("div", "objhandle end"));
+                Object.assign(d.style, { left: `${x}px`, top: `${y}px` });
+                d.title = T("線の端（ドラッグして動かす。Shift で水平・垂直・45°）", "End of the line (drag to move it; Shift: across, down or at 45°)");
+                d.addEventListener("mousedown", (e) => {
+                    if (e.button !== 0) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    beginObjectDrag(e, box, obj, end);
+                });
+            }
+            return;
+        }
+        const handles = canTurn(obj) ? HANDLES.concat(["rot"]) : HANDLES;
+        for (const h of handles) {
+            const d = frame.appendChild(el("div", `objhandle ${h}`));
+            if (h === "rot") d.title = T("回転（Shift で 15° ずつ）", "Rotate (by 15° with Shift)");
+            d.addEventListener("mousedown", (e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                beginObjectDrag(e, box, obj, h);
+            });
+        }
+        // 調整ハンドル: where the shape's adjust values put them.
+        const def = obj.adjust;
+        if (!def) return;
+        const [w, h] = [box.offsetWidth, box.offsetHeight];
+        if (!(w > 0 && h > 0)) return;
+        const g = shapeGuides(def, adjustValues(def), w * EMU_PX, h * EMU_PX);
+        def.ah.forEach((ah, i) => {
+            let [x, y] = handlePoint(g, ah);
+            if (obj.flipH) x = w - x;
+            if (obj.flipV) y = h - y;
+            const d = frame.appendChild(el("div", "objhandle adj"));
+            Object.assign(d.style, { left: `${x}px`, top: `${y}px` });
+            d.title = T("調整ハンドル（図形の形を変える）", "Adjustment handle (changes the shape)");
+            d.addEventListener("mousedown", (e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                beginObjectDrag(e, box, obj, "adj");
+                if (objDrag) objDrag.handle = i;
+            });
+        });
+    }
+
+    // ---- 調整ハンドル: the adjust values of a preset shape (its avLst), evaluated as DrawingML
+    // does (`obj.adjust`: the preset's adjust values, guides, handles and paths, from
+    // ECMA-376), changed by dragging its handles
+
+    // EMU in a pixel (at 100%: 96 a inch).
+    const EMU_PX = 9525;
+    // The adjust values of a shape: the preset's, with those the shape has.
+    function adjustValues(def) {
+        const out = {};
+        for (const [name, f] of def.av) {
+            const v = +String(f).replace(/^val\s+/, "");
+            out[name] = Number.isFinite(v) ? v : 0;
+        }
+        return Object.assign(out, def.adj || {});
+    }
+    // The guides of a shape of w × h (EMU) for adjust values: what its handles and paths refer to.
+    function shapeGuides(def, adj, w, h) {
+        const v = { w, h, l: 0, t: 0, r: w, b: h, hc: w / 2, vc: h / 2, ss: Math.min(w, h), ls: Math.max(w, h) };
+        for (let d = 2; d <= 32; d++) [v[`wd${d}`], v[`hd${d}`], v[`ssd${d}`]] = [w / d, h / d, v.ss / d];
+        Object.assign(v, { cd2: 10800000, cd4: 5400000, cd8: 2700000, "3cd4": 16200000, "3cd8": 8100000, "5cd8": 13500000, "7cd8": 18900000 });
+        Object.assign(v, adj);
+        for (const [name, f] of def.gd) {
+            const x = guideValue(v, f);
+            v[name] = Number.isFinite(x) ? x : 0;
+        }
+        return v;
+    }
+    // A guide's formula (as DrawingML's guides: angles in 60000ths of a degree).
+    function guideValue(v, fmla) {
+        const [op, ...args] = String(fmla).trim().split(/\s+/);
+        const a = args.map((s) => guideOf(v, s));
+        const x = (i) => a[i] || 0;
+        const ang = (t) => ((t / 60000) * Math.PI) / 180;
+        const div = (p, q) => (q === 0 ? 0 : p / q);
+        switch (op) {
+            case "val": return x(0);
+            case "*/": return div(x(0) * x(1), x(2));
+            case "+-": return x(0) + x(1) - x(2);
+            case "+/": return div(x(0) + x(1), x(2));
+            case "?:": return x(0) > 0 ? x(1) : x(2);
+            case "abs": return Math.abs(x(0));
+            case "at2": return ((Math.atan2(x(1), x(0)) * 180) / Math.PI) * 60000;
+            case "cat2": return x(0) * Math.cos(Math.atan2(x(2), x(1)));
+            case "sat2": return x(0) * Math.sin(Math.atan2(x(2), x(1)));
+            case "cos": return x(0) * Math.cos(ang(x(1)));
+            case "sin": return x(0) * Math.sin(ang(x(1)));
+            case "tan": return x(0) * Math.tan(ang(x(1)));
+            case "max": return Math.max(x(0), x(1));
+            case "min": return Math.min(x(0), x(1));
+            case "mod": return Math.sqrt(x(0) * x(0) + x(1) * x(1) + x(2) * x(2));
+            case "pin": return x(1) < x(0) ? x(0) : x(1) > x(2) ? x(2) : x(1);
+            case "sqrt": return Math.sqrt(Math.max(0, x(0)));
+            default: return 0;
+        }
+    }
+    const guideOf = (v, s) => {
+        if (s === undefined || s === null) return 0;
+        const n = Number(s);
+        return Number.isFinite(n) ? n : v[s] || 0;
+    };
+    // Where a handle is (px from the shape's box, before it is flipped).
+    const handlePoint = (g, ah) => [guideOf(g, ah.pos[0]) / EMU_PX, guideOf(g, ah.pos[1]) / EMU_PX];
+    // The adjust values a handle moves ([name, least, greatest]: x and y, or radius and angle).
+    function handleRefs(g, ah) {
+        const out = [];
+        for (const k of ["x", "y", "r", "a"]) {
+            const ref = ah[k];
+            if (!ref) continue;
+            let [lo, hi] = [guideOf(g, ref[1]), guideOf(g, ref[2])];
+            if (lo > hi) [lo, hi] = [hi, lo];
+            out.push({ name: ref[0], lo, hi });
+        }
+        return out;
+    }
+    // The adjust values that bring a handle nearest a point (px from the shape's box): the
+    // handle's place is any function of them, so they are looked for (a grid of values, then
+    // finer ones around the best).
+    function adjustTo(def, adj, ah, w, h, px, py) {
+        const [we, he] = [w * EMU_PX, h * EMU_PX];
+        const refs = handleRefs(shapeGuides(def, adj, we, he), ah);
+        if (!refs.length) return adj;
+        const [tx, ty] = [px * EMU_PX, py * EMU_PX];
+        const trial = Object.assign({}, adj);
+        const cost = (vals) => {
+            refs.forEach((r, i) => (trial[r.name] = vals[i]));
+            const g = shapeGuides(def, trial, we, he);
+            const [x, y] = [guideOf(g, ah.pos[0]) - tx, guideOf(g, ah.pos[1]) - ty];
+            return x * x + y * y;
+        };
+        // (Handles without limits, as a callout's: within ten times the shape around where the
+        // value is now.)
+        const span = refs.map((r) => {
+            const now = adj[r.name] || 0;
+            return [Math.max(r.lo, now - 1e6), Math.min(r.hi, now + 1e6)];
+        });
+        const n = refs.length === 1 ? 64 : 24;
+        let best = refs.map((r) => adj[r.name] || 0);
+        let bestCost = cost(best);
+        let steps = span.map(([lo, hi]) => (hi - lo) / n);
+        const scan = (ranges, count) => {
+            const grid = ranges.map(([lo, hi]) => Array.from({ length: count + 1 }, (_, i) => lo + ((hi - lo) * i) / count));
+            const each = (i, vals) => {
+                if (i === grid.length) {
+                    const c = cost(vals);
+                    if (c < bestCost) [best, bestCost] = [vals.slice(), c];
+                    return;
+                }
+                for (const x of grid[i]) {
+                    vals[i] = x;
+                    each(i + 1, vals);
+                }
+            };
+            each(0, []);
+        };
+        scan(span, n);
+        for (let round = 0; round < 8; round++) {
+            const ranges = best.map((b, i) => [Math.max(span[i][0], b - steps[i]), Math.min(span[i][1], b + steps[i])]);
+            scan(ranges, 8);
+            steps = steps.map((s) => s / 4);
+        }
+        const out = Object.assign({}, adj);
+        refs.forEach((r, i) => (out[r.name] = Math.round(Math.min(r.hi, Math.max(r.lo, best[i])))));
+        return out;
+    }
+    // The outline of a shape of w × h (px) for adjust values: SVG path data in px (arcs as lines).
+    function shapeOutline(def, adj, w, h) {
+        const [we, he] = [w * EMU_PX, h * EMU_PX];
+        const g = shapeGuides(def, adj, we, he);
+        let d = "";
+        for (const p of def.path) {
+            const kx = (p.w ? we / p.w : 1) / EMU_PX;
+            const ky = (p.h ? he / p.h : 1) / EMU_PX;
+            const pt = (x, y) => `${(x * kx).toFixed(2)},${(y * ky).toFixed(2)}`;
+            let cur = [0, 0];
+            let start = [0, 0];
+            for (const c of p.c) {
+                const v = c.slice(1).map((s) => guideOf(g, s));
+                if (c[0] === "M") {
+                    cur = start = [v[0], v[1]];
+                    d += `M${pt(...cur)} `;
+                } else if (c[0] === "L") {
+                    cur = [v[0], v[1]];
+                    d += `L${pt(...cur)} `;
+                } else if (c[0] === "Q") {
+                    d += `Q${pt(v[0], v[1])} ${pt(v[2], v[3])} `;
+                    cur = [v[2], v[3]];
+                } else if (c[0] === "C") {
+                    d += `C${pt(v[0], v[1])} ${pt(v[2], v[3])} ${pt(v[4], v[5])} `;
+                    cur = [v[4], v[5]];
+                } else if (c[0] === "A") {
+                    // An arc of the ellipse wR × hR from the angle stAng by swAng (angles as seen).
+                    const [wr, hr, st, sw] = v;
+                    const rad = (t) => ((t / 60000) * Math.PI) / 180;
+                    const param = (t) => Math.atan2(wr * Math.sin(t), hr * Math.cos(t));
+                    const p1 = param(rad(st));
+                    const center = [cur[0] - wr * Math.cos(p1), cur[1] - hr * Math.sin(p1)];
+                    const turns = Math.trunc(sw / 21600000);
+                    const rem = rad(sw) - turns * 2 * Math.PI;
+                    let p2 = param(rad(st + sw));
+                    if (rem > 0) {
+                        while (p2 <= p1) p2 += 2 * Math.PI;
+                        while (p2 - p1 > 2 * Math.PI) p2 -= 2 * Math.PI;
+                    } else if (rem < 0) {
+                        while (p2 >= p1) p2 -= 2 * Math.PI;
+                        while (p1 - p2 > 2 * Math.PI) p2 += 2 * Math.PI;
+                    } else p2 = p1;
+                    p2 += turns * 2 * Math.PI;
+                    if (!d) d += `M${pt(...cur)} `;
+                    const steps = Math.min(1000, Math.max(1, Math.ceil(Math.abs(p2 - p1) / (Math.PI / 48))));
+                    for (let i = 1; i <= steps; i++) {
+                        const q = p1 + ((p2 - p1) * i) / steps;
+                        cur = [center[0] + wr * Math.cos(q), center[1] + hr * Math.sin(q)];
+                        d += `L${pt(...cur)} `;
+                    }
+                } else if (c[0] === "Z") {
+                    d += "Z ";
+                    cur = start;
+                }
+            }
+        }
+        return d.trim();
+    }
+    // The point of the mouse in a shape's box (px at 100%; before it is turned and flipped).
+    function pointInShape(e, d) {
+        const z = Z();
+        const f = d.from;
+        const [dx, dy] = [(e.clientX - d.center[0]) / z, (e.clientY - d.center[1]) / z];
+        const turn = ((d.obj.rot || 0) * Math.PI) / 180;
+        const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+        let [x, y] = [dx * cos + dy * sin + f.w / 2, -dx * sin + dy * cos + f.h / 2];
+        if (d.obj.flipH) x = f.w - x;
+        if (d.obj.flipV) y = f.h - y;
+        return [x, y];
+    }
+    // The paths of a shape as drawn (`shape_html`), with the preset's paths they are drawn from
+    // ([drawn path, its index in `def.path`]) and the size of its SVG (pt); null when they do
+    // not match (then the outline is shown instead).
+    function drawnPaths(box, def) {
+        const svg = box.querySelector(":scope > .shape > svg, :scope > .refl > .shape > svg");
+        const drawn = svg ? [...svg.querySelectorAll(":scope > g > path")] : [];
+        const vb = svg && svg.viewBox.baseVal;
+        if (!drawn.length || !vb || !(vb.width > 0 && vb.height > 0)) return null;
+        // (Paths neither filled nor stroked are not drawn: with the shape's fill or line none.)
+        const all = def.path.map((p, i) => i);
+        const tries = [all, all.filter((i) => def.path[i].stroke !== false), all.filter((i) => def.path[i].fill !== "none"), all.filter((i) => def.path[i].stroke !== false && def.path[i].fill !== "none")];
+        const which = tries.find((t) => t.length === drawn.length);
+        if (!which) return null;
+        return { paths: drawn.map((el, k) => [el, which[k]]), w: vb.width, h: vb.height, was: drawn.map((el) => el.getAttribute("d")) };
+    }
+    // A handle dragged: the shape drawn as its new adjust values make it (its handles with it).
+    function dragAdjust(e, d) {
+        const def = d.obj.adjust;
+        const f = d.from;
+        const [x, y] = pointInShape(e, d);
+        if (!d.adj) d.adj = adjustValues(def);
+        const adj = adjustTo(def, d.adj, def.ah[d.handle], f.w, f.h, x, y);
+        d.now = { adjust: adj };
+        if (d.drawn === undefined) d.drawn = drawnPaths(d.box, def);
+        if (d.drawn) {
+            const { paths, w, h } = d.drawn;
+            for (const [el, i] of paths) el.setAttribute("d", shapeOutline({ ...def, path: [def.path[i]] }, adj, w, h));
+        } else {
+            if (!d.ghost) {
+                d.ghost = makeGhost(false);
+                d.ghost.classList.add("adj");
+            }
+            ghostAt(d.ghost, f.x, f.y, f.x + f.w, f.y + f.h, false);
+            const flip = d.obj.flipH || d.obj.flipV ? ` transform="translate(${d.obj.flipH ? f.w : 0},${d.obj.flipV ? f.h : 0}) scale(${d.obj.flipH ? -1 : 1},${d.obj.flipV ? -1 : 1})"` : "";
+            d.ghost.innerHTML = `<svg width="${f.w}" height="${f.h}" viewBox="0 0 ${f.w} ${f.h}"><path${flip} d="${shapeOutline(def, adj, f.w, f.h)}"/></svg>`;
+            if (d.obj.rot) d.ghost.style.transform = `rotate(${d.obj.rot}deg)`;
+        }
+        // The handles where the new values put them.
+        const g = shapeGuides(def, adj, f.w * EMU_PX, f.h * EMU_PX);
+        d.box.querySelectorAll(".objhandle.adj").forEach((el, i) => {
+            if (!def.ah[i]) return;
+            let [hx, hy] = handlePoint(g, def.ah[i]);
+            if (d.obj.flipH) hx = f.w - hx;
+            if (d.obj.flipV) hy = f.h - hy;
+            Object.assign(el.style, { left: `${hx}px`, top: `${hy}px` });
+        });
+    }
+    // The shape as it was (a drag that changed nothing, or an edit not made).
+    function undoAdjust(d) {
+        if (d.drawn) d.drawn.paths.forEach(([el], k) => el.setAttribute("d", d.drawn.was[k]));
+        const def = d.obj.adjust;
+        const f = d.from;
+        const g = shapeGuides(def, d.adj || adjustValues(def), f.w * EMU_PX, f.h * EMU_PX);
+        d.box.querySelectorAll(".objhandle.adj").forEach((el, i) => {
+            if (!def.ah[i]) return;
+            let [hx, hy] = handlePoint(g, def.ah[i]);
+            if (d.obj.flipH) hx = f.w - hx;
+            if (d.obj.flipV) hy = f.h - hy;
+            Object.assign(el.style, { left: `${hx}px`, top: `${hy}px` });
+        });
+    }
+    // The adjust values a handle was dragged to (only those that changed).
+    function endAdjust(d) {
+        const before = d.adj || {};
+        const change = {};
+        for (const [k, v] of Object.entries(d.now.adjust)) if (Math.round(before[k]) !== v) change[k] = v;
+        if (Object.keys(change).length && movable(d.obj) && !busy && view) objectEdit(d.obj, { adjust: change });
+        else undoAdjust(d);
+    }
+    function beginObjectDrag(e, box, obj, how) {
+        if (busy || !view) return;
+        if (entry) commit(null);
+        const r = box.getBoundingClientRect();
+        objDrag = { obj, box, how, x: e.clientX, y: e.clientY, from: boxOfObject(box), center: [r.left + r.width / 2, r.top + r.height / 2], ghost: null, now: null };
+        // Moved: the other objects selected with it too.
+        if (how === "move" && isSelected(obj)) objDrag.group = selectedObjects().filter((o) => o !== obj && movable(o) && o.box).map((o) => ({ obj: o, from: boxOfObject(o.box), ghost: null }));
+    }
+    function dragObject(e) {
+        const d = objDrag;
+        if (!(e.buttons & 1)) {
+            endObjectDrag();
+            return;
+        }
+        const z = Z();
+        let [dx, dy] = [(e.clientX - d.x) / z, (e.clientY - d.y) / z];
+        if (!d.now && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
+        if (d.how === "adj") {
+            dragAdjust(e, d);
+            return;
+        }
+        if (d.how === "start" || d.how === "end") {
+            dragLineEnd(e, d, dx, dy);
+            return;
+        }
+        const f = d.from;
+        let { x, y, w, h } = f;
+        const turn = ((d.obj.rot || 0) * Math.PI) / 180;
+        if (d.how === "rot") {
+            // The angle of the mouse around the object's center (0: above it).
+            let deg = (Math.atan2(e.clientY - d.center[1], e.clientX - d.center[0]) * 180) / Math.PI + 90;
+            if (e.shiftKey) deg = Math.round(deg / 15) * 15;
+            deg = ((Math.round(deg) % 360) + 360) % 360;
+            // The object itself turned so. (It is drawn turned as it is: turned by the rest, after
+            // where frozen panes pin it.)
+            if (d.pin === undefined) d.pin = d.box.style.transform;
+            d.now = { rot: deg };
+            d.box.style.transform = `${d.pin} rotate(${deg - (d.obj.rot || 0)}deg)`;
+            return;
+        }
+        if (d.how === "move") {
+            // Shift: across or down only.
+            if (e.shiftKey) {
+                if (Math.abs(dx) > Math.abs(dy)) dy = 0;
+                else dx = 0;
+            }
+            [x, y] = [f.x + dx, f.y + dy];
+        } else {
+            // Along the object's own sides when it is turned: the mouse's move in its frame.
+            const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+            const [lx, ly] = [dx * cos + dy * sin, -dx * sin + dy * cos];
+            let [x0, y0] = [0, 0];
+            if (d.how.includes("w")) [x0, w] = [Math.min(lx, f.w), f.w - Math.min(lx, f.w)];
+            if (d.how.includes("e")) w = Math.max(0, f.w + lx);
+            if (d.how.includes("n")) [y0, h] = [Math.min(ly, f.h), f.h - Math.min(ly, f.h)];
+            if (d.how.includes("s")) h = Math.max(0, f.h + ly);
+            // A picture keeps its proportion by its corners (Shift: a shape too).
+            if (d.how.length === 2 && (d.obj.kind === "picture" || e.shiftKey) && f.w > 0 && f.h > 0) {
+                const k = Math.max(w / f.w, h / f.h);
+                const [nw, nh] = [f.w * k, f.h * k];
+                if (d.how.includes("w")) x0 = f.w - nw;
+                if (d.how.includes("n")) y0 = f.h - nh;
+                [w, h] = [nw, nh];
+            }
+            // The side across stays where it is: the center moves by the change turned back.
+            const [sx, sy] = [x0 + w / 2 - f.w / 2, y0 + h / 2 - f.h / 2];
+            const [cx, cy] = [f.x + f.w / 2 + sx * cos - sy * sin, f.y + f.h / 2 + sx * sin + sy * cos];
+            [x, y] = [cx - w / 2, cy - h / 2];
+        }
+        // 枠線に合わせる (or Alt held, as in Excel): the sides moved go to the cells' borders.
+        if ((saved.snapGrid || e.altKey) && !turn) [x, y, w, h] = snapBox(d.how, x, y, w, h);
+        d.now = { x, y, w, h };
+        if (d.how === "move") {
+            // Moved: the object itself (and the others selected, by as much).
+            placeBox(d.box, x, y);
+            for (const g of d.group || []) {
+                const b = g.from;
+                g.now = { x: b.x + x - f.x, y: b.y + y - f.y, w: b.w, h: b.h };
+                placeBox(g.obj.box, g.now.x, g.now.y);
+            }
+            return;
+        }
+        // Sized: only a see-through copy of it as it will be (the object hidden meanwhile).
+        if (!d.ghost) {
+            d.ghost = copyOfObject(d.box);
+            d.box.classList.add("sizing");
+        }
+        Object.assign(d.ghost.style, { left: `${x}px`, top: `${y}px`, width: `${Math.max(0, w)}px`, height: `${Math.max(0, h)}px` });
+        if (d.obj.chart && window.rasChart && !d.redraw) {
+            d.redraw = requestAnimationFrame(() => {
+                d.redraw = 0;
+                if (!d.ghost.isConnected) return;
+                try {
+                    window.rasChart.draw(d.ghost.querySelector(".chartbox") || d.ghost, d.obj.chart);
+                } catch (e) {
+                    // (As it was drawn, stretched or not.)
+                }
+            });
+        }
+    }
+    // An end of a line dragged (the other stays where it is): the line drawn where it will go,
+    // as Excel draws it (no dashed outline).
+    function dragLineEnd(e, d, dx, dy) {
+        const f = d.from;
+        // The ends on the sheet (the box turned about its center, as it is drawn).
+        const turn = ((d.obj.rot || 0) * Math.PI) / 180;
+        const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+        const onSheet = ([px, py]) => {
+            const [lx, ly] = [px - f.w / 2, py - f.h / 2];
+            return [f.x + f.w / 2 + lx * cos - ly * sin, f.y + f.h / 2 + lx * sin + ly * cos];
+        };
+        const other = d.how === "start" ? "end" : "start";
+        const [x0, y0] = onSheet(lineEnd(d.obj, other, f.w, f.h));
+        const [mx, my] = onSheet(lineEnd(d.obj, d.how, f.w, f.h));
+        let [x1, y1] = [mx + dx, my + dy];
+        // Shift: across, down, or at 45°.
+        if (e.shiftKey) {
+            const [w, h] = [Math.abs(x1 - x0), Math.abs(y1 - y0)];
+            if (w < h / 2 || h < w / 2) {
+                if (w < h) x1 = x0;
+                else y1 = y0;
+            } else {
+                const k = Math.max(w, h);
+                x1 = x0 + Math.sign(x1 - x0 || 1) * k;
+                y1 = y0 + Math.sign(y1 - y0 || 1) * k;
+            }
+        }
+        // 枠線に合わせる (or Alt): the end moved to the nearest corner of the cells.
+        else if (saved.snapGrid || e.altKey) [x1, y1] = [nearestBorder(true, x1), nearestBorder(false, y1)];
+        // (From start to end: flipped where the end is left of or above the start.)
+        const [sx, sy, ex, ey] = d.how === "end" ? [x0, y0, x1, y1] : [x1, y1, x0, y0];
+        d.now = { x: Math.min(sx, ex), y: Math.min(sy, ey), w: Math.abs(ex - sx), h: Math.abs(ey - sy), flipH: ex < sx, flipV: ey < sy };
+        drawLineAt(d, d.now);
+    }
+    // The line itself drawn in a box (a copy of it: the object hidden meanwhile, not turned): its
+    // straight paths from end to end, the others stretched to the box; flipped as it goes.
+    function drawLineAt(d, n) {
+        if (!d.ghost) {
+            d.ghost = copyOfObject(d.box);
+            d.ghost.classList.add("lineend");
+            d.ghost.style.transform = "none";
+            d.box.classList.add("sizing");
+            d.paths = [...d.ghost.querySelectorAll("svg > g path")].map((p) => [p, p.getAttribute("d")]);
+            // Its arrowheads its own (those of the object hidden are not seen).
+            d.ghost.querySelectorAll("marker[id]").forEach((m) => {
+                const id = m.id;
+                m.id = `${id}-drag`;
+                d.ghost.querySelectorAll(`[marker-start="url(#${id})"], [marker-end="url(#${id})"]`).forEach((p) => {
+                    for (const a of ["marker-start", "marker-end"]) if (p.getAttribute(a) === `url(#${id})`) p.setAttribute(a, `url(#${m.id})`);
+                });
+            });
+        }
+        Object.assign(d.ghost.style, { left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px` });
+        const svg = d.ghost.querySelector("svg");
+        const g = svg && svg.querySelector(":scope > g");
+        if (!g) return;
+        // (In points, as the page draws shapes; a line across or down is not of no size.)
+        const [W, H] = [Math.max(n.w, 0.01) * 0.75, Math.max(n.h, 0.01) * 0.75];
+        const [fw, fh] = [Math.max(d.from.w, 0.01) * 0.75, Math.max(d.from.h, 0.01) * 0.75];
+        svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+        const flip = `translate(${n.flipH ? W : 0},${n.flipV ? H : 0}) scale(${n.flipH ? -1 : 1},${n.flipV ? -1 : 1})`;
+        const straight = /^\s*M\s*[-\d.e]+[ ,]+[-\d.e]+\s*L\s*[-\d.e]+[ ,]+[-\d.e]+\s*$/i;
+        if (d.paths.every(([, p]) => straight.test(p || ""))) {
+            g.setAttribute("transform", flip);
+            for (const [p] of d.paths) p.setAttribute("d", `M0,0 L${W},${H}`);
+        } else g.setAttribute("transform", `${flip} scale(${W / fw},${H / fh})`);
+    }
+    // A line whose end was dragged: its box and its flips (no longer turned: its ends say where
+    // it goes).
+    function endLineDrag(d) {
+        const n = d.now;
+        if (!view || busy || !movable(d.obj)) {
+            unmove(d);
+            return;
+        }
+        const op = { op: "object", sheet: view.sheet.name, ...target(d.obj), ...anchorOf(Math.max(0, n.x), Math.max(0, n.y)), width: Math.max(0, Math.round(n.w)), height: Math.max(0, Math.round(n.h)), flipH: n.flipH, flipV: n.flipV };
+        pickAfter(keyOf(d.obj));
+        // (Turned: first not turned, then placed, so that the box placed is not turned again.)
+        // (Sent: the line stays drawn so until the sheet is drawn again.)
+        if (postEdit(d.obj.rot ? [{ op: "object", sheet: view.sheet.name, ...target(d.obj), rotation: 0 }, op] : [op])) undrag = () => unmove(d);
+        else unmove(d);
+    }
+    function dragNotMade() {
+        if (undrag) undrag();
+        undrag = null;
+    }
+    function placeBox(box, x, y) {
+        Object.assign(box.style, { left: `${x}px`, top: `${y}px` });
+    }
+    // A copy of an object's box (without its handles), half seen and not in the mouse's way.
+    function copyOfObject(box) {
+        const c = box.cloneNode(true);
+        c.querySelectorAll(".objframe").forEach((f) => f.remove());
+        c.classList.remove("on", "framed", "movable");
+        c.classList.add("objcopy");
+        c.removeAttribute("title");
+        return view.layer.appendChild(c);
+    }
+    // The objects back as they were (a move or a size not made).
+    function unmove(d) {
+        if (d.ghost) d.ghost.remove();
+        d.box.classList.remove("sizing");
+        if (d.pin !== undefined) d.box.style.transform = d.pin;
+        placeBox(d.box, d.from.x, d.from.y);
+        for (const g of d.group || []) placeBox(g.obj.box, g.from.x, g.from.y);
+    }
+    // The border of a column (`cols`) or a row nearest a point of the sheet.
+    function nearestBorder(cols, p) {
+        const v = view;
+        const at = cols ? (i) => columnLeft(v, i) : (i) => rowTop(v, i);
+        const i = lineAt(cols ? v.cols : v.rows.map((row) => row[0]), at, p);
+        const [a, b] = [at(i), at(i + 1)];
+        return p - a <= b - p ? a : b;
+    }
+    function snapBox(how, x, y, w, h) {
+        if (how === "move") {
+            const [l, r] = [nearestBorder(true, x), nearestBorder(true, x + w)];
+            x = Math.abs(l - x) <= Math.abs(r - x - w) ? l : r - w;
+            const [t, b] = [nearestBorder(false, y), nearestBorder(false, y + h)];
+            y = Math.abs(t - y) <= Math.abs(b - y - h) ? t : b - h;
+            return [x, y, w, h];
+        }
+        if (how.includes("w")) [x, w] = [nearestBorder(true, x), x + w - nearestBorder(true, x)];
+        if (how.includes("e")) w = nearestBorder(true, x + w) - x;
+        if (how.includes("n")) [y, h] = [nearestBorder(false, y), y + h - nearestBorder(false, y)];
+        if (how.includes("s")) h = nearestBorder(false, y + h) - y;
+        return [x, y, Math.max(0, w), Math.max(0, h)];
+    }
+    function endObjectDrag() {
+        const d = objDrag;
+        objDrag = null;
+        if (!d || !d.now) return;
+        if (d.redraw) cancelAnimationFrame(d.redraw);
+        swallowClick = true;
+        setTimeout(() => (swallowClick = false));
+        if (d.how === "start" || d.how === "end") {
+            endLineDrag(d);
+            return;
+        }
+        const sized = d.how !== "rot" && d.how !== "adj" && d.how !== "move";
+        // (A size sent: its copy stays until the sheet is drawn again, as the object is hidden.)
+        if (d.ghost && !sized) d.ghost.remove();
+        if (d.how === "rot") {
+            if (objectEdit(d.obj, { rotation: d.now.rot })) undrag = () => unmove(d);
+            else unmove(d);
+        } else if (d.how === "adj") endAdjust(d);
+        else if (moveObjects([[d.obj, d.now], ...(d.group || []).filter((g) => g.now).map((g) => [g.obj, g.now])])) undrag = () => unmove(d);
+        else unmove(d);
+    }
+
+    // The arrow keys move the selected objects by a pixel (Ctrl: by 10).
+    function nudgeObjects(dr, dc, far) {
+        if (busy) return;
+        const step = far ? 10 : 1;
+        moveObjects(selectedObjects().filter((o) => movable(o) && o.box).map((o) => {
+            const b = boxOfObject(o.box);
+            return [o, { x: b.x + dc * step, y: b.y + dr * step, w: b.w, h: b.h }];
+        }));
+    }
+
+    // ---- 図形の書式: the fill, the line, the rotation, the order of the object selected
+
+    // What can be given a fill (a shape, a picture; not a line, a group or a chart), a line, a
+    // rotation (not a chart).
+    const canFill = (obj) => movable(obj) && (obj.el === "sp" || obj.el === "pic");
+    const canLine = (obj) => movable(obj) && (obj.el === "sp" || obj.el === "pic" || obj.el === "cxnSp");
+    const canTurn = (obj) => movable(obj) && !!obj.el && obj.el !== "graphicFrame";
+    function objectEdit(obj, change) {
+        if (!movable(obj) || busy || !view) return false;
+        pickAfter(keyOf(obj));
+        return postEdit([{ op: "object", sheet: view.sheet.name, ...target(obj), ...change }]);
+    }
+    // The objects selected changed at once: `changeOf(obj)` is the change of each (null: not
+    // that one, as a fill is not a control's).
+    function editSelected(changeOf) {
+        if (busy || !view) return;
+        const ops = [];
+        for (const obj of selectedObjects()) {
+            const change = movable(obj) && changeOf(obj);
+            if (change) ops.push({ op: "object", sheet: view.sheet.name, ...target(obj), ...change });
+        }
+        if (!ops.length) return;
+        pickAfter(keyOf(selectedObj));
+        postEdit(ops);
+    }
+    // Turned by `by` degrees (clockwise), as 右へ 90 度回転 turns it.
+    const turnChange = (obj, by) => canTurn(obj) && { rotation: ((((obj.rot || 0) + by) % 360) + 360) % 360 };
+    // 上下反転 / 左右反転: flipped as it is seen, a turned object turned the other way too.
+    function flipChange(obj, vertical) {
+        if (!canTurn(obj)) return null;
+        const change = vertical ? { flipV: !obj.flipV } : { flipH: !obj.flipH };
+        if (obj.rot) change.rotation = (360 - obj.rot) % 360;
+        return change;
+    }
+
+    // ---- 配置 (オブジェクトの配置): the objects selected lined up by their sides or centers, or
+    // spread evenly between the first and the last (as Excel, by the boxes they are seen in,
+    // turned)
+
+    // The box an object is seen in (turned as it is): its left, top, right and bottom.
+    function seenBox(obj) {
+        const b = boxOfObject(obj.box);
+        const t = ((obj.rot || 0) * Math.PI) / 180;
+        const [c, s] = [Math.abs(Math.cos(t)), Math.abs(Math.sin(t))];
+        const [hw, hh] = [(b.w * c + b.h * s) / 2, (b.w * s + b.h * c) / 2];
+        const [cx, cy] = [b.x + b.w / 2, b.y + b.h / 2];
+        return { box: b, l: cx - hw, t: cy - hh, r: cx + hw, b: cy + hh };
+    }
+    const alignable = () => selectedObjects().filter((o) => movable(o) && o.box);
+    // `how`: left, center, right, top, middle, bottom; spreadH, spreadV (three or more).
+    function alignObjects(how) {
+        const list = alignable().map((obj) => ({ obj, ...seenBox(obj) }));
+        if (list.length < (how.startsWith("spread") ? 3 : 2) || busy) return;
+        const min = (k) => Math.min(...list.map((o) => o[k]));
+        const max = (k) => Math.max(...list.map((o) => o[k]));
+        const across = how === "left" || how === "center" || how === "right" || how === "spreadH";
+        const [lo, hi] = across ? ["l", "r"] : ["t", "b"];
+        const to = new Map();
+        if (how === "left" || how === "top") for (const o of list) to.set(o, min(lo));
+        else if (how === "right" || how === "bottom") for (const o of list) to.set(o, max(hi) - (o[hi] - o[lo]));
+        else if (how === "center" || how === "middle") for (const o of list) to.set(o, (min(lo) + max(hi)) / 2 - (o[hi] - o[lo]) / 2);
+        else {
+            // The first and the last stay; the space between the others is the same.
+            const order = list.slice().sort((a, b) => a[lo] + a[hi] - (b[lo] + b[hi]));
+            const [first, last] = [order[0], order[order.length - 1]];
+            const sizes = order.reduce((n, o) => n + o[hi] - o[lo], 0);
+            const gap = (last[hi] - first[lo] - sizes) / (order.length - 1);
+            let at = first[lo];
+            for (const o of order) {
+                to.set(o, at);
+                at += o[hi] - o[lo] + gap;
+            }
+        }
+        const moves = [];
+        for (const o of list) {
+            const by = to.get(o) - o[lo];
+            if (Math.abs(by) < 0.5) continue;
+            const b = o.box;
+            moves.push([o.obj, across ? { ...b, x: b.x + by } : { ...b, y: b.y + by }]);
+        }
+        if (moves.length) moveObjects(moves);
+    }
+    const ORDERS = [
+        ["front", T("最前面へ移動", "Bring to Front")],
+        ["forward", T("前面へ移動", "Bring Forward")],
+        ["backward", T("背面へ移動", "Send Backward")],
+        ["back", T("最背面へ移動", "Send to Back")],
+    ];
+    const LINE_WIDTHS = [0.25, 0.5, 0.75, 1, 1.5, 2.25, 3, 4.5, 6];
+    // 配置's items: [how, icon, label, title], by group.
+    const ALIGNS = [
+        [
+            ["left", "alignLeft", T("左揃え", "Align Left"), T("選択したオブジェクトの左端を揃えます", "Aligns the left edges of the selected objects")],
+            ["center", "alignCenter", T("左右中央揃え", "Align Center"), T("選択したオブジェクトを左右の中央で揃えます", "Aligns the selected objects on their horizontal centers")],
+            ["right", "alignRight", T("右揃え", "Align Right"), T("選択したオブジェクトの右端を揃えます", "Aligns the right edges of the selected objects")],
+        ],
+        [
+            ["top", "alignTop", T("上揃え", "Align Top"), T("選択したオブジェクトの上端を揃えます", "Aligns the top edges of the selected objects")],
+            ["middle", "alignMiddle", T("上下中央揃え", "Align Middle"), T("選択したオブジェクトを上下の中央で揃えます", "Aligns the selected objects on their vertical centers")],
+            ["bottom", "alignBottom", T("下揃え", "Align Bottom"), T("選択したオブジェクトの下端を揃えます", "Aligns the bottom edges of the selected objects")],
+        ],
+        [
+            ["spreadH", "spreadH", T("左右に整列", "Distribute Horizontally"), T("選択したオブジェクト（3 つ以上）を左右に等間隔で並べます", "Spaces the selected objects (3 or more) evenly from left to right")],
+            ["spreadV", "spreadV", T("上下に整列", "Distribute Vertically"), T("選択したオブジェクト（3 つ以上）を上下に等間隔で並べます", "Spaces the selected objects (3 or more) evenly from top to bottom")],
+        ],
+    ];
+    // The contextual tab of the ribbon: shown while an object that can be changed is selected
+    // (a shape, a picture, a chart, a control).
+    function refreshShapeTools() {
+        renderPane();
+        const ribbon = $("ribbon");
+        if (!ribbon || !ribbon.showShapeTab) return;
+        const obj = selected && movable(selectedObj) ? selectedObj : null;
+        ribbon.showShapeTab(!!obj);
+        if (!obj) return;
+        // (Several selected: what any of them can be given.)
+        const all = alignable();
+        tools.shapeFill.disabled = tools.shapeFillMore.disabled = !all.some(canFill);
+        tools.shapeLine.disabled = tools.shapeLineMore.disabled = !all.some(canLine);
+        for (const key of ["forward", "forwardMore", "backward", "backwardMore"]) tools[key].disabled = all.every(isControl);
+        tools.rotate.disabled = !all.some(canTurn);
+        const b = boxOfObject(selected);
+        tools.objHeight.setCm(cmOf(b.h));
+        tools.objWidth.setCm(cmOf(b.w));
+    }
+    function cmOf(px) {
+        return Math.round(((px * 2.54) / 96) * 100) / 100;
+    }
+    // A box of centimeters with its spin buttons (as Excel's サイズ): `set` takes what is typed.
+    // (`unit`: another unit, its step and its limit; 線の幅 is points.)
+    function sizeBox(into, label, set, unit) {
+        const { name = "cm", step = 0.1, min = 0, max = 1000 } = unit || {};
+        const wrap = into.appendChild(el("span", "spinbox"));
+        const input = wrap.appendChild(el("input"));
+        input.type = "text";
+        input.title = label;
+        input.setAttribute("aria-label", label);
+        input.spellcheck = false;
+        input.autocomplete = "off";
+        let now = null;
+        const show = () => (input.value = now === null ? "" : !name || name === "°" || name === "%" ? `${now}${name}` : `${now} ${name}`);
+        const take = (cm) => {
+            if (!isFinite(cm)) return show();
+            cm = Math.round(Math.min(Math.max(cm, min), max) * 100) / 100;
+            if (cm === now) return show();
+            now = cm;
+            show();
+            set(cm);
+        };
+        input.addEventListener("change", () => take(parseFloat(input.value)));
+        input.addEventListener("keydown", (e) => {
+            if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                e.preventDefault();
+                take((parseFloat(input.value) || 0) + (e.key === "ArrowUp" ? step : -step));
+            } else if (e.key === "Escape") {
+                e.preventDefault();
+                show();
+                focusGrid();
+            } else if (e.key === "Enter") {
+                // (Not the grid's Enter too, which would move the active cell.)
+                e.preventDefault();
+                e.stopPropagation();
+                input.blur();
+                focusGrid();
+            }
+        });
+        const spins = wrap.appendChild(el("span", "spins"));
+        for (const [cls, by, label] of [["chev up", step, T("増やす", "Increase")], ["chev", -step, T("減らす", "Decrease")]]) {
+            const b = spins.appendChild(el("button"));
+            b.appendChild(el("span", cls));
+            b.setAttribute("aria-label", label);
+            b.type = "button";
+            b.tabIndex = -1;
+            b.addEventListener("click", () => take((parseFloat(input.value) || 0) + by));
+        }
+        wrap.setCm = (cm) => {
+            now = cm;
+            if (document.activeElement !== input) show();
+        };
+        wrap.input = input;
+        return wrap;
+    }
+

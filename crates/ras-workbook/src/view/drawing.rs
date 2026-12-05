@@ -1441,7 +1441,7 @@ fn shape_html(ctx: &Ctx, sp: &Node, x: &Xfrm, w: f64, h: f64) -> String {
 ///
 /// WordArt is text with effects (text_fill, the outline, effect_css) and maybe a text warp
 /// (bodyPr's prstTxWarp): its lines are put in a .warp box with the warp's paths, and the page
-/// lays the characters out along them (`warpText` in view.js).
+/// lays the characters out along them (`warpText` in view/js).
 pub(crate) fn text_html(
     ctx: &Ctx,
     sp: &Node,
