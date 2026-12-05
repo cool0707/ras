@@ -3,6 +3,11 @@
 //! ```text
 //! sources ──collect──▶ Program ──check──▶ typed Program ──lower──▶ VBA modules ──emit──▶ files
 //! ```
+//!
+//! The public modules are what the tools (`ras`, the language server, the sync, the playground)
+//! work with: the model of a program, the queries on it, the output and the conversions. The
+//! passes themselves (`check`, `convert`, `lower` ...) are private: they are run by [`analyze`]
+//! and [`build`].
 
 #![allow(
     clippy::too_many_arguments,
@@ -14,17 +19,17 @@
 )]
 
 pub mod apidoc;
-pub mod astutil;
-pub mod check;
+mod astutil;
+mod check;
 pub mod collect;
 pub mod config;
-pub mod convert;
+mod convert;
 pub mod diag;
 pub mod emit;
-pub mod formula;
+mod formula;
 pub mod hints;
-pub mod intrinsics;
-pub mod js;
+mod intrinsics;
+mod js;
 mod lower;
 pub mod model;
 pub mod names;
@@ -32,24 +37,24 @@ mod partial;
 pub mod precision;
 pub mod query;
 pub mod refs;
-pub mod regex;
-pub mod runtime;
+mod regex;
+mod runtime;
 pub mod standin;
 pub mod testbridge;
 pub mod testgen;
 pub mod testing;
 pub mod testvba;
-pub mod userform;
+mod userform;
 pub mod vba;
 pub mod vba2ras;
-pub mod vbacheck;
+mod vbacheck;
 pub mod vbatext;
 
 use std::path::{Path, PathBuf};
 
 pub use collect::SourceInput;
-pub use config::{Config, Context, FormControl, FormDecl};
-pub use diag::{apply_fixes, Diagnostic, Fix, Severity};
+pub use config::{Config, Context, FormControl, FormDecl, SyncCfg};
+pub use diag::{apply_fixes, Diagnostic, Fix, Related, Severity};
 pub use emit::OutputFile;
 pub use js::{build_js, JsFile, JsOutput};
 pub use lower::shape_macro_object;

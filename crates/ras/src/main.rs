@@ -468,7 +468,7 @@ fn report(prog: &Program, diags: &[Diagnostic], show_hints: bool) -> usize {
 fn related_of<'a>(
     prog: &'a Program,
     d: &'a Diagnostic,
-) -> impl Iterator<Item = &'a ras_compiler::diag::Related> {
+) -> impl Iterator<Item = &'a ras_compiler::Related> {
     prog.related.iter().filter(move |r| {
         Some(r.module) == d.module && r.start == u32::from(d.span.start()) && r.code == d.code
     })
@@ -1292,7 +1292,7 @@ fn take_over_offline(
     root: &Path,
     book: &Path,
     codepage: u16,
-    sync: &ras_compiler::config::SyncCfg,
+    sync: &ras_compiler::SyncCfg,
 ) -> Result<ras_sync::Prepared, String> {
     let at = |e: ras_ovba::OvbaError| format!("{}: {e}", book.display());
     let unpacked = ras_ovba::unpack(book).map_err(at)?;

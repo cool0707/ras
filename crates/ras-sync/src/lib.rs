@@ -22,8 +22,8 @@ pub mod disp;
 mod excel;
 
 pub use plan::{Forms, Report, SyncOptions};
-use ras_compiler::config::SyncCfg;
 use ras_compiler::emit::OutputFile;
+use ras_compiler::SyncCfg;
 pub use ras_form::import::Prepared;
 
 /// The options of a sync of the project at `root` that follows the take-over `prepared`
@@ -335,7 +335,8 @@ fn live_code_names_path(root: &Path) -> PathBuf {
     written_dir(root).join("code-names.txt")
 }
 
-/// Records the code names of the sheets of the open workbook (see [`read_workbook`]).
+/// Records the code names of the sheets of the open workbook ([`load_project`] takes them in
+/// place of the file's).
 pub fn save_live_code_names(root: &Path, names: &[String]) {
     let path = live_code_names_path(root);
     if std::fs::create_dir_all(written_dir(root)).is_ok() {

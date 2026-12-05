@@ -24,8 +24,6 @@ pub struct EventDef {
     pub host_type: String,
     pub name: String,
     pub params: Vec<EventParam>,
-    /// The event the VBE opens on double click.
-    pub is_default: bool,
 }
 
 impl EventDef {
@@ -101,10 +99,6 @@ pub fn catalogue() -> &'static [EventDef] {
                     host_type: e.get("type")?.as_str()?.to_string(),
                     name: e.get("name")?.as_str()?.to_string(),
                     params: parse_params(e.get("signature")?.as_str()?),
-                    is_default: e
-                        .get("isDefault")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false),
                 })
             })
             .collect()
