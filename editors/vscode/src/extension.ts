@@ -11,8 +11,8 @@ import { registerSheetView } from "./sheetView";
 import { registerSheetCommands } from "./sheetCommands";
 import { registerTesting } from "./testing";
 import { SyncStatusBar } from "./statusBar";
-import { registerUserFormCommands } from "./userForm/commands";
-import { UserFormDesignerProvider } from "./userForm/provider";
+import { registerUserFormCommands } from "./userForm/vscode/commands";
+import { UserFormDesignerProvider } from "./userForm/vscode/provider";
 
 // The extension is deliberately thin (spec §7.4): it contributes the grammar,
 // starts `ras lsp --stdio`, forwards four commands to it and mirrors the sync

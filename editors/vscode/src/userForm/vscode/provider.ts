@@ -11,11 +11,11 @@ import { randomBytes, randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { applyToSpec, copyControls, EditError } from "./engine";
-import { bodyIndent, eventsForType, eventTarget, findHandler, handlerText, rasParams } from "./events";
-import type { EventDescriptor } from "./events";
-import { minimalEdit } from "./jsonSource";
-import { designerDocument } from "./model";
+import { applyToSpec, copyControls, EditError } from "../engine";
+import { bodyIndent, eventsForType, eventTarget, findHandler, handlerText, rasParams } from "../events";
+import type { EventDescriptor } from "../events";
+import { minimalEdit } from "../jsonSource";
+import { designerDocument } from "../model";
 import {
 	ASSET_FOLDER,
 	findProjectRoot,
@@ -31,68 +31,32 @@ import {
 	readPictureFile,
 	resolvePicturePath,
 	writePictureAsset,
-} from "./pictures";
-import { designerStringsFor, isWebviewMessage } from "./protocol";
-import { displayLanguage, setDisplayLanguage, t } from "./i18n";
-import type { Language } from "./i18n";
-import { projectContentLanguage } from "./projectLanguage";
-import type { ClipboardSnapshot, DesignerDocument, DesignerError, HostMessage, PictureField, SemanticOperation, WebviewMessage } from "./protocol";
-import { editableControlProperties } from "./contract";
-import type { ParsedSpec } from "./spec";
-import { flattenControls, parseSpec, previewDocument, problems, propertyGrid } from "./spec";
-import { subtreeIds } from "./toolbox";
-import { knownSystemUiFont, systemUiFont } from "./systemFont";
-import { pasteAllocations } from "./clipboard";
+} from "../pictures";
+import { designerStringsFor, isWebviewMessage } from "../protocol";
+import { displayLanguage, setDisplayLanguage, t } from "../i18n";
+import type { Language } from "../i18n";
+import { projectContentLanguage } from "../projectLanguage";
+import type { DesignerDocument, DesignerError, HostMessage, PictureField, SemanticOperation, WebviewMessage } from "../protocol";
+import { editableControlProperties } from "../contract";
+import type { ParsedSpec } from "../spec";
+import { flattenControls, parseSpec, previewDocument, problems, propertyGrid } from "../spec";
+import { subtreeIds } from "../toolbox";
+import { knownSystemUiFont, systemUiFont } from "../systemFont";
+import { pasteAllocations } from "../clipboard";
+import { DesignerClipboard } from "../designerClipboard";
+import type { ClipboardContent } from "../designerClipboard";
+import { codeBehindName, designerViewType, formNameOfPath } from "../formFiles";
 
-export const designerViewType = "ras.userFormDesigner";
-export const FORM_SUFFIX = ".form.json";
-
-interface ClipboardContent {
-	snapshot: ClipboardSnapshot;
-	/** Copied controls (flat), used to allocate fresh names and IDs on paste. */
-	controls: { id: string; type: string }[];
-	projectKey: string;
-	hasPicturePaths: boolean;
-}
-
-/** Shared by every Designer panel of the window. */
-class DesignerClipboard {
-	private content: ClipboardContent | undefined;
-	private readonly repetitions = new Map<string, number>();
-	private readonly changed = new vscode.EventEmitter<void>();
-	readonly onDidChange = this.changed.event;
-	get available() {
-		return this.content !== undefined;
-	}
-	read() {
-		return this.content;
-	}
-	write(content: ClipboardContent) {
-		this.content = content;
-		this.repetitions.clear();
-		this.changed.fire();
-	}
-	nextOffset(key: string) {
-		return 8 * ((this.repetitions.get(key) ?? 0) + 1);
-	}
-	pasted(key: string) {
-		this.repetitions.set(key, (this.repetitions.get(key) ?? 0) + 1);
-	}
-	dispose() {
-		this.changed.dispose();
-	}
-}
+export { designerViewType, FORM_SUFFIX } from "../formFiles";
 
 /** The name the file name gives a FormSpec: `<Name>` of `<Name>.form.json`. */
 export function formNameOf(spec: vscode.Uri): string | undefined {
-	const base = path.posix.basename(spec.path);
-	return base.toLowerCase().endsWith(FORM_SUFFIX) && base.length > FORM_SUFFIX.length ? base.slice(0, -FORM_SUFFIX.length) : undefined;
+	return formNameOfPath(spec.path);
 }
 
 /** The code-behind that belongs to a FormSpec: `forms/<Name>.ras`. */
 export function codeBehindUri(spec: vscode.Uri): vscode.Uri {
-	const stem = formNameOf(spec) ?? path.posix.basename(spec.path).replace(/\.json$/i, "");
-	return vscode.Uri.joinPath(spec, "..", `${stem}.ras`);
+	return vscode.Uri.joinPath(spec, "..", codeBehindName(spec.path));
 }
 
 const projectKey = (uri: vscode.Uri) => {

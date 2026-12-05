@@ -6,7 +6,7 @@ import * as vscode from "vscode";
 import { isJa, t } from "./l10n";
 import { newModuleSource } from "./moduleNames";
 import type { RasServer } from "./server";
-import { projectRoot } from "./userForm/commands";
+import { projectRoot } from "./userForm/vscode/commands";
 
 /** What a new standard module `<stem>.ras` would be, as the server finds it (`ras.newModuleName`). */
 interface NewModuleName {

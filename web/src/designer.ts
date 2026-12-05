@@ -1,6 +1,6 @@
 // The UserForm Designer of the playground: the VS Code extension's Designer (its webview,
 // editors/vscode/webview/userFormDesigner) in a frame of the page, over a form's
-// forms/<Name>.form.json held in memory. What the extension's provider (src/userForm/provider.ts)
+// forms/<Name>.form.json held in memory. What the extension's provider (src/userForm/vscode/provider.ts)
 // does with VS Code's documents is done here with the playground's files: every edit of the
 // Designer becomes new text of the file, and its events become handlers of forms/<Name>.ras.
 
