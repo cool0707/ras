@@ -892,6 +892,15 @@ impl JsBook {
             .map_err(err)
     }
 
+    /// A point (points from the top left of the sheet) as a marker of an anchor, as `shapes`
+    /// gives them: `[col, colOff, row, rowOff]` (0-based, EMU).
+    #[napi]
+    pub fn marker_at(&self, i: u32, x: f64, y: f64) -> Result<Vec<f64>> {
+        let i = sheet(&self.inner, i)?;
+        let (c, dx, r, dy) = self.inner.marker_at(i, x, y).map_err(err)?;
+        Ok(vec![f64::from(c), dx as f64, f64::from(r), dy as f64])
+    }
+
     /// The cell at a point (points from the top left of the sheet): `[row, col]`.
     #[napi]
     pub fn cell_at(&self, i: u32, x: f64, y: f64) -> Result<Vec<u32>> {

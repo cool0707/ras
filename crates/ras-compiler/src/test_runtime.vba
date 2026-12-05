@@ -333,8 +333,10 @@ End Function
 ' beforeAll and beforeEach hooks of the describes around it from the outermost, the test, the
 ' afterEach and afterAll hooks from the innermost. count: the number of tests the JavaScript
 ' side recorded. Returns Array(status, kind, hook, message, file, line, matcher, expected,
-' actual, code): status "passed" or "failed", kind "expect" or "error".
-Public Function RAS_TestRun(ByVal mainProc As String, ByVal ordinal As Long, ByVal count As Long, ByVal projDir As String, ByVal tmpDir As String) As Variant
+' actual, code): status "passed" or "failed", kind "expect" or "error". startDir: when not "",
+' the open workbooks are copied there (as "<n>-<name>") after the beforeAll hooks, if the test
+' has any: what the test started from (spec 14.12.8).
+Public Function RAS_TestRun(ByVal mainProc As String, ByVal ordinal As Long, ByVal count As Long, ByVal projDir As String, ByVal tmpDir As String, ByVal startDir As String) As Variant
     Dim e As Variant
     Dim chain() As Long
     Dim depth As Long
@@ -397,6 +399,7 @@ Public Function RAS_TestRun(ByVal mainProc As String, ByVal ordinal As Long, ByV
     For i = depth - 1 To 0 Step -1
         If Not RAS_THooks("beforeAll", chain(i), False) Then ran = False: Exit For
     Next
+    If ran And startDir <> "" And RAS_THasBeforeAll(chain, depth) Then RAS_TSaveStart startDir
     If ran Then
         For i = depth - 1 To 0 Step -1
             If Not RAS_THooks("beforeEach", chain(i), False) Then ran = False: Exit For
@@ -411,6 +414,29 @@ Public Function RAS_TestRun(ByVal mainProc As String, ByVal ordinal As Long, ByV
     Next
     RAS_TestRun = RAS_TResult()
 End Function
+
+' Whether one of the describes chain(0 To depth - 1) has a beforeAll hook.
+Private Function RAS_THasBeforeAll(chain() As Long, ByVal depth As Long) As Boolean
+    Dim i As Long
+    Dim j As Long
+    For i = 0 To ras_hCount - 1
+        If ras_hKind(i) = "beforeAll" Then
+            For j = 0 To depth - 1
+                If ras_hSuite(i) = chain(j) Then RAS_THasBeforeAll = True: Exit Function
+            Next
+        End If
+    Next
+End Function
+
+' Copies the open workbooks into dir as "<n>-<name>". A copy that fails is left out.
+Private Sub RAS_TSaveStart(ByVal dir As String)
+    Dim i As Long
+    On Error Resume Next
+    For i = 1 To Workbooks.Count
+        Workbooks(i).SaveCopyAs dir & "\" & i & "-" & Workbooks(i).Name
+    Next
+    On Error GoTo 0
+End Sub
 
 Private Function RAS_TResult() As Variant
     If ras_failed Then

@@ -347,6 +347,7 @@
  },
  "OLEObject": {
   "members": [
+   "BottomRightCell",
    "Enabled",
    "Height",
    "Left",
@@ -355,7 +356,9 @@
    "Name",
    "Object",
    "Parent",
+   "Placement",
    "Top",
+   "TopLeftCell",
    "Visible",
    "Width"
   ],
@@ -387,6 +390,7 @@
    "OLEFormat",
    "OnAction",
    "Parent",
+   "Placement",
    "TextFrame",
    "Top",
    "TopLeftCell",

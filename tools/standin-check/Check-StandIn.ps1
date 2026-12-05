@@ -45,6 +45,15 @@ $scenarios = @(
     @{ name = "events.run"; project = "events"; entry = "Main.run"; packed = $true }
     @{ name = "events.sheets"; project = "events"; entry = "Main.sheets"; packed = $true }
     @{ name = "events.links"; project = "events"; entry = "Main.links"; packed = $true }
+    # Shapes, controls and notes (a workbook of their own: New-ShapesSeed).
+    @{ name = "shapes.names"; project = "shapes"; entry = "Main.names" }
+    @{ name = "shapes.notes"; project = "shapes"; entry = "Main.notes" }
+    @{ name = "shapes.insertRows"; project = "shapes"; entry = "Main.insertRows" }
+    @{ name = "shapes.deleteRows"; project = "shapes"; entry = "Main.deleteRows" }
+    @{ name = "shapes.insertColumns"; project = "shapes"; entry = "Main.insertColumns" }
+    @{ name = "shapes.deleteColumns"; project = "shapes"; entry = "Main.deleteColumns" }
+    @{ name = "shapes.cells"; project = "shapes"; entry = "Main.cells" }
+    @{ name = "shapes.sizes"; project = "shapes"; entry = "Main.sizes" }
 )
 $Only = @($Only | ForEach-Object { $_ -split "," } | Where-Object { $_ })   # -File passes `a,b` as one string
 if ($Only.Count -gt 0) { $scenarios = $scenarios | Where-Object { $Only -contains $_.name } }
@@ -78,6 +87,49 @@ function Invoke-Node([string]$dir, [string]$entry, [hashtable]$vars) {
     @{ lines = $lines; stderr = $err.Result.Trim(); code = $p.ExitCode }
 }
 
+# The workbook of the shapes scenarios: shapes of several kinds (one renamed, one with a name
+# like a default one), a group, form and ActiveX controls, and notes made out of row order.
+function New-ShapesSeed([string]$file) {
+    Add-Type -AssemblyName System.Drawing
+    $png = Join-Path $work "pic.png"
+    $bmp = [System.Drawing.Bitmap]::new(40, 30)
+    $g = [System.Drawing.Graphics]::FromImage($bmp); $g.Clear([System.Drawing.Color]::SteelBlue); $g.Dispose()
+    $bmp.Save($png, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+    $missing = [System.Reflection.Missing]::Value
+    $wb = $xl.Workbooks.Add()
+    while ($wb.Worksheets.Count -gt 1) { $wb.Worksheets.Item($wb.Worksheets.Count).Delete() }
+    $ws = $wb.Worksheets.Item(1)
+    $ws.Name = "Sheet1"
+    $ws.Range("A1").Formula = "見出し"
+    $ws.Rows.Item(4).RowHeight = 30
+    $ws.Columns.Item(3).ColumnWidth = 15
+    $sh = $ws.Shapes
+    [void]$sh.AddShape(1, 60, 20, 100, 40)                          # Rectangle 1
+    $oval = $sh.AddShape(9, 200, 50, 80, 60)                        # Oval 2
+    $t = $sh.AddTextbox(1, 30, 120, 120, 30)                        # TextBox 3
+    $t.TextFrame.Characters().Text = "テキスト"
+    [void]$sh.AddLine(10, 200, 150, 260)                            # Straight Connector 4
+    $callout = $sh.AddShape(110, 300, 150, 90, 40)                  # Line Callout 1 5
+    [void]$sh.AddPicture($png, $false, $true, 320, 10, 40, 30)      # Picture 7
+    $sh.AddShape(5, 400, 80, 60, 30).Name = "MyBox"
+    $sh.AddShape(1, 400, 130, 60, 30).Name = "正方形/長方形 99"
+    $g1 = $sh.AddShape(1, 450, 200, 40, 20); $g2 = $sh.AddShape(9, 500, 220, 40, 20)
+    [void]$sh.Range([object[]]@($g1.Name, $g2.Name)).Group()        # Group 12
+    $oval.Placement = 2      # xlMove
+    $callout.Placement = 3   # xlFreeFloating
+    [void]$sh.AddFormControl(0, 20, 300, 80, 24)                    # Button 1
+    [void]$sh.AddFormControl(1, 120, 300, 90, 18)                   # Check Box 2
+    [void]$sh.AddFormControl(2, 220, 300, 90, 18)                   # Drop Down 3
+    [void]$ws.OLEObjects().Add("Forms.CommandButton.1", $missing, $false, $false, $missing, $missing, $missing, 330, 300, 90, 24)
+    [void]$ws.OLEObjects().Add("Forms.CheckBox.1", $missing, $false, $false, $missing, $missing, $missing, 440, 300, 90, 20)
+    [void]$ws.Range("C5").AddComment("三つ目の行")                  # Comment 6
+    [void]$ws.Range("A2").AddComment("一つ目")                      # Comment 7
+    [void]$ws.Range("E1").AddComment("最初の行")                    # Comment 8
+    $ws.Range("A2").Comment.Visible = $true
+    $wb.SaveAs($file, 51)
+    $wb.Close($false)
+}
+
 $xl = New-Object -ComObject Excel.Application
 $xl.Visible = $true
 $xl.DisplayAlerts = $false
@@ -95,10 +147,15 @@ try {
     $ws.Range("C2:C4").NumberFormat = "#,##0.00"
     $wb.SaveAs($seed, 51)
     $wb.Close($false)
+    $seeds = @{ cells = $seed; events = $seed }
+    if ($scenarios | Where-Object { $_.project -eq "shapes" }) {
+        $seeds.shapes = Join-Path $work "shapes-seed.xlsx"
+        New-ShapesSeed $seeds.shapes
+    }
 
     foreach ($name in ($scenarios.project | Sort-Object -Unique)) {
         Copy-Item (Join-Path $here $name) (Join-Path $work $name) -Recurse
-        Copy-Item $seed (Join-Path $work "$name\Book.xlsx")
+        Copy-Item $seeds[$name] (Join-Path $work "$name\Book.xlsx")
         & $Ras build --target js --project (Join-Path $work $name)
         if ($LASTEXITCODE -ne 0) { throw "ras build --target js ($name) が失敗しました" }
     }
@@ -106,6 +163,7 @@ try {
     foreach ($s in $scenarios) {
         $dir = Join-Path $work $s.project
         $book = Join-Path $dir "Book.xlsx"
+        $seed = $seeds[$s.project]
         Write-Host "== $($s.name)" -ForegroundColor Cyan
 
         Copy-Item $seed $book -Force

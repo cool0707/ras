@@ -562,6 +562,8 @@ module.exports = function createExcel(rt, addon, options) {
             const data = toBook(v);
             // The colour of the cells and the sizes of rows and columns leave what was copied.
             const keepsClip = prop.startsWith("interior.") || prop === "columnwidth" || prop === "rowheight";
+            // The objects of the sheet are placed on the sizes as they were.
+            if (prop === "columnwidth" || prop === "rowheight") objectsOf(this.$sheet);
             this.$each((a, b, i) => b.setFormat(i, ...a.$bounds(), prop, data), keepsClip);
         }
         get $key() {
@@ -852,7 +854,9 @@ module.exports = function createExcel(rt, addon, options) {
             this.$sheet.$wb.$changed();
             for (const a of list) {
                 const right = sideways(a, shift, XL.toRight, XL.down);
+                const moved = cellsMoving(a.$sheet, a.$bounds(), right, true);
                 book(() => a.$book.insertCells(a.$i, ...a.$bounds(), right, after));
+                moved();
             }
             changed(this);
             return true;
@@ -867,7 +871,9 @@ module.exports = function createExcel(rt, addon, options) {
             const target = this.$at(at.$r1, at.$c1, at.$r1 + src.$height - 1, at.$c1 + src.$width - 1);
             const right = opt(shift) === undefined ? cols : sideways(target, shift, XL.toRight, XL.down);
             this.$sheet.$wb.$changed();
+            const moved = cellsMoving(target.$sheet, target.$bounds(), right, true);
             book(() => target.$book.insertCells(target.$i, ...target.$bounds(), right, false));
+            moved();
             // What was copied moved with the cells, when it lies after them.
             let from = src;
             if (src.$sheet === target.$sheet) {
@@ -878,7 +884,11 @@ module.exports = function createExcel(rt, addon, options) {
                 moveCells(from, target);
                 // The place the cells were cut from closes up, when they moved along their rows or columns.
                 const along = right ? from.$r1 === target.$r1 && from.$r2 === target.$r2 : from.$c1 === target.$c1 && from.$c2 === target.$c2;
-                if (along && from.$sheet === target.$sheet) book(() => from.$book.deleteCells(from.$i, ...from.$bounds(), right));
+                if (along && from.$sheet === target.$sheet) {
+                    const closed = cellsMoving(from.$sheet, from.$bounds(), right, false);
+                    book(() => from.$book.deleteCells(from.$i, ...from.$bounds(), right));
+                    closed();
+                }
                 clip = null;
             } else {
                 pasteCells(from, target, PASTE_ALL);
@@ -893,7 +903,9 @@ module.exports = function createExcel(rt, addon, options) {
             this.$sheet.$wb.$changed();
             for (const a of list) {
                 const left = sideways(a, shift, XL.toLeft, XL.up);
+                const moved = cellsMoving(a.$sheet, a.$bounds(), left, false);
                 book(() => a.$book.deleteCells(a.$i, ...a.$bounds(), left));
+                moved();
             }
             changed(this);
             return true;
@@ -1117,6 +1129,7 @@ module.exports = function createExcel(rt, addon, options) {
             sheet.$wb.$changed();
             const t = opt(text) === undefined ? "" : rt.cstr(text);
             book(() => this.$book.setNote(this.$i, this.$r1, this.$c1, t, rt.cstr(app.UserName)));
+            notesOf(this.$sheet).added(this.$r1, this.$c1);
             return new Comment(sheet, this.$r1, this.$c1);
         }
         /** `ClearComments`: the notes of the cells taken away. */
@@ -1238,6 +1251,7 @@ module.exports = function createExcel(rt, addon, options) {
         set Hidden(v) {
             const [columns, span] = this.$lines();
             const hidden = rt.cbool(v);
+            objectsOf(this.$sheet);
             this.$each((a, b, i) => b.setHidden(i, columns, ...span(a), hidden), true);
             calculated(this.$sheet.$wb, false);
         }
@@ -2043,31 +2057,134 @@ module.exports = function createExcel(rt, addon, options) {
         /** `Shape`: its box, as `Shapes` has it (`Comment N`). */
         get Shape() {
             void this.$entry;
-            const list = this.$sheet.Comments.$all;
-            const i = list.findIndex((c) => c.$row === this.$row && c.$col === this.$col);
-            return new CommentShape(this, i + 1);
+            return new CommentShape(this);
         }
         get Application() {
             return appProxy;
         }
     }
     /**
+     * The notes of a sheet as Excel keeps them besides their cells: the shape id of each one's
+     * box (by its cell, `row,col`), which Excel names it by and lists the boxes in `Shapes` by,
+     * and where its box is (`Anchored`, in points; null when the file does not say). Those of the
+     * file are read from its VML; a new note takes the shape id after the largest one of the
+     * sheet (no id is used again), its box where Excel puts a new one. As in Excel, a box stays
+     * where it is when rows and columns change their sizes, and moves as far as its cell when
+     * cells are inserted and deleted (not above the first row deleted).
+     */
+    class SheetNotes {
+        constructor(sheet) {
+            this.$sheet = sheet;
+            this.$by = new Map();
+            this.$max = 0;
+            for (const d of shapeData(sheet)) {
+                if (d.kind === "vml") this.$max = Math.max(this.$max, d.max);
+                if (d.kind !== "note") continue;
+                const at = d.anchor ? new Anchored(sheet, d.anchor, "absolute") : null;
+                if (at) at.$upper = true;
+                this.$by.set(`${d.row + 1},${d.col + 1}`, { id: d.id, at });
+                this.$max = Math.max(this.$max, d.id);
+            }
+        }
+        /** The notes the cells have now, with theirs (a note without one takes the next id). */
+        get $all() {
+            const notes = book(() => this.$sheet.$wb.$book.notes(this.$sheet.$index()));
+            const keep = new Map();
+            for (const n of notes) {
+                const key = `${n.row},${n.col}`;
+                keep.set(key, this.$by.get(key) || this.$new(n.row, n.col));
+            }
+            this.$by = keep;
+            return notes.map((n) => ({ row: n.row, col: n.col, ...keep.get(`${n.row},${n.col}`) }));
+        }
+        /** A note made on the cell `row`, `col` (1-based): the next id, the box where Excel puts it. */
+        $new(row, col) {
+            const sheet = this.$sheet;
+            const at = new Anchored(sheet, null, "absolute");
+            at.$upper = true;
+            // A column right of the cell (15 pixels in), its top 10 pixels above the cell's; 128 × 79 pixels.
+            const x = sheet.Cells(row, col + 1).Left + 11.25;
+            const y = sheet.Cells(row, col).Top - 7.5;
+            at.box = [x, y < 0 ? 1.5 : y, 96, 59.25];
+            this.$max++;
+            return { id: this.$max, at };
+        }
+        added(row, col) {
+            this.$by.set(`${row},${col}`, this.$new(row, col));
+        }
+        entry(row, col) {
+            return this.$all.find((n) => n.row === row && n.col === col);
+        }
+        /**
+         * Cells are inserted or deleted (`edit`, as `Anchored.shift` takes it): returns what to do
+         * once they are, the notes and their boxes moved with their cells.
+         */
+        moving(edit) {
+            const sheet = this.$sheet;
+            const corner = (row, col) => {
+                const c = sheet.Cells(row, col);
+                return edit.rows ? c.Top : c.Left;
+            };
+            const was = new Map([...this.$by.keys()].map((key) => [key, corner(...key.split(",").map(Number))]));
+            return () => {
+                const next = new Map();
+                // Where the first row (column) deleted was: no box goes above it.
+                const first = edit.rows ? sheet.Cells(edit.at + 1, 1).Top : sheet.Cells(1, edit.at + 1).Left;
+                for (const [key, n] of this.$by) {
+                    const [row, col] = key.split(",").map(Number);
+                    const k = edit.rows ? row - 1 : col - 1;
+                    const other = edit.rows ? col - 1 : row - 1;
+                    let to = k;
+                    if (!edit.band || (other >= edit.band[0] && other <= edit.band[1])) {
+                        if (edit.insert) to = k >= edit.at ? k + edit.count : k;
+                        else if (k >= edit.at + edit.count) to = k - edit.count;
+                        else if (k >= edit.at) continue;
+                    }
+                    const at = edit.rows ? [to + 1, col] : [row, to + 1];
+                    if (to !== k && n.at && was.has(key)) {
+                        const d = corner(...at) - was.get(key);
+                        const box = n.at.box;
+                        const i = edit.rows ? 1 : 0;
+                        const end = box[i] + box[i + 2] + d;
+                        box[i] = edit.insert ? box[i] + d : Math.max(box[i] + d, first);
+                        box[i + 2] = Math.max(0, end - box[i]);
+                        n.at.$place(box, null);
+                    }
+                    next.set(at.join(","), n);
+                }
+                this.$by = next;
+            };
+        }
+    }
+    function notesOf(sheet) {
+        if (sheet.$notes === undefined) sheet.$notes = new SheetNotes(sheet);
+        return sheet.$notes;
+    }
+    /**
      * The box of a note as a shape: Excel's `Shapes` has one for every note, after the other
-     * objects (msoComment, hidden unless the note is shown). It is named `Comment N` by the order
-     * of the notes (Excel numbers them as they were made), and its `TopLeftCell` (shown notes only: Excel raises 1004 for a hidden one of a workbook it read) is where Excel
-     * puts a new note's box (a column right of the cell and a row up): where a box was moved to
-     * is not read.
+     * objects, in the order the notes were made (msoComment, hidden unless the note is shown).
+     * It is named by its shape id (`Comment 6` for `_x0000_s1030`: its number in its block of
+     * 1024), and is where the file puts it (`TopLeftCell` and the rest), where Excel puts a new
+     * note's box. A note whose box the file does not place has none (error 1004).
      */
     class CommentShape {
-        constructor(comment, n) {
+        constructor(comment) {
             this.$comment = comment;
-            this.$n = n;
+        }
+        get $note() {
+            const c = this.$comment;
+            return notesOf(c.$sheet).entry(c.$row, c.$col) || { id: 0, at: null };
+        }
+        get $at() {
+            const at = this.$note.at;
+            if (at === null) fail("Comment.Shape");
+            return at;
         }
         get $typeName() {
             return "Shape";
         }
         get Name() {
-            return `Comment ${this.$n}`;
+            return `Comment ${((this.$note.id - 1) % 1024) + 1}`;
         }
         get Type() {
             // msoComment
@@ -2079,11 +2196,26 @@ module.exports = function createExcel(rt, addon, options) {
         set Visible(v) {
             this.$comment.Visible = rt.cbool(v);
         }
-        /** As Excel reads a workbook's hidden notes: error 1004 unless the note is shown. */
+        get Left() {
+            return this.$at.box[0];
+        }
+        get Top() {
+            return this.$at.box[1];
+        }
+        get Width() {
+            return this.$at.box[2];
+        }
+        get Height() {
+            return this.$at.box[3];
+        }
         get TopLeftCell() {
-            const c = this.$comment;
-            if (!c.Visible) fail("TopLeftCell");
-            return c.$sheet.Cells(Math.max(1, c.$row - 1), c.$col + 1);
+            return this.$at.topLeftCell();
+        }
+        get BottomRightCell() {
+            return this.$at.bottomRightCell();
+        }
+        get Placement() {
+            return this.$at.placement;
         }
         /** `TextFrame.Characters.Text`: the text of the note. */
         get TextFrame() {
@@ -3328,7 +3460,13 @@ module.exports = function createExcel(rt, addon, options) {
         app.$onTime = snap.onTime.slice();
         // The controls changed since: as the file has them again.
         if (snap.controlsRev !== controlsRev) {
-            for (const wb of app.$books) for (const sheet of wb.$sheets) sheet.$ctls = undefined;
+            for (const wb of app.$books) {
+                for (const sheet of wb.$sheets) {
+                    sheet.$ctls = undefined;
+                    sheet.$shapes = undefined;
+                    sheet.$notes = undefined;
+                }
+            }
             controlsRev++;
         }
         if (!snap.loaded) project = null;
@@ -3347,6 +3485,7 @@ module.exports = function createExcel(rt, addon, options) {
         // Its controls are those of that file.
         wb.$controlFile = file;
         wb.$controlData = undefined;
+        wb.$shapeData = undefined;
         const n = handle.sheetCount();
         wb.$sheets.length = Math.min(wb.$sheets.length, n);
         while (wb.$sheets.length < n) wb.$sheets.push(new Worksheet(wb));
@@ -3354,6 +3493,8 @@ module.exports = function createExcel(rt, addon, options) {
             sheet.$formats = new Map();
             sheet.$sort = null;
             sheet.$ctls = undefined;
+            sheet.$shapes = undefined;
+            sheet.$notes = undefined;
         }
         wb.$active = openingSheet(handle);
         wb.$links = undefined;
@@ -3366,7 +3507,6 @@ module.exports = function createExcel(rt, addon, options) {
         app.$lastFind = null;
         return wb;
     }
-    /** Saves every open workbook into `dir` as `<base>.xlsx` (the others as `<base> - <name>`): what a test left. */
     /**
      * Saves every open workbook into `dir` as `<base>.xlsx` (the others as `<base> - <name>.xlsx`).
      * With `before` (a `snapshot()`), each workbook it has is also written as it was then, into
@@ -3379,12 +3519,23 @@ module.exports = function createExcel(rt, addon, options) {
             const name = wb.$project ? base : `${base} - ${path.parse(wb.$name).name}`;
             written.push(book(() => wb.$book.save(path.join(dir, `${name}.xlsx`))));
             const then = before && before.books.find((b) => b.wb === wb);
-            if (then) {
+            const unopened = before && !then && wb === project ? unopenedProject(before) : null;
+            if (then || unopened) {
                 fs.mkdirSync(path.join(dir, ".before"), { recursive: true });
-                book(() => Book.fromBytes(then.bytes).save(path.join(dir, ".before", `${name}.xlsx`)));
+                book(() => (then ? Book.fromBytes(then.bytes) : unopened).save(path.join(dir, ".before", `${name}.xlsx`)));
             }
         }
         return written;
+    }
+    /**
+     * The project's workbook as its file has it, when snapshot `snap` was taken before the
+     * program first used it (it is opened when first used): what the test started from. Null otherwise.
+     */
+    function unopenedProject(snap) {
+        if (snap.loaded || options.instance) return null;
+        const file = projectFile();
+        if (file === null) return Book.create();
+        return fs.existsSync(file) ? book(() => Book.open(file)) : null;
     }
     /**
      * Saves the workbooks of `snap` (what `snapshot` took) into `dir`, named as `saveAll` names
@@ -3397,6 +3548,8 @@ module.exports = function createExcel(rt, addon, options) {
             const name = b.project ? base : `${base} - ${path.parse(b.name).name}`;
             written.push(book(() => Book.fromBytes(b.bytes).save(path.join(dir, `${name}.xlsx`))));
         }
+        const unopened = unopenedProject(snap);
+        if (unopened !== null) written.push(book(() => unopened.save(path.join(dir, `${base}.xlsx`))));
         return written;
     }
 
@@ -3452,7 +3605,58 @@ module.exports = function createExcel(rt, addon, options) {
         }
         // (A sheet keeps the controls it was read with, by its name then.)
         const list = (wb.$controlData && wb.$controlData[sheet.Name]) || [];
-        return list.filter((d) => d.name).map((d) => (d.activex ? new SheetControl(sheet, d) : new FormControl(sheet, d)));
+        const mirrors = shapeData(sheet);
+        return list.filter((d) => d.name).map((d) => {
+            const c = d.activex ? new SheetControl(sheet, d) : new FormControl(sheet, d);
+            // Where it is and its place in the order of the objects: from its mirror in the drawing.
+            const i = mirrors.findIndex((m) => m.kind === "control" && (m.id === d.shapeId || sameName(m.name, d.name)));
+            c.$at = i >= 0 && mirrors[i].anchor ? new Anchored(sheet, mirrors[i].anchor, mirrors[i].editAs) : null;
+            if (i >= 0) c.$order = i;
+            return c;
+        });
+    }
+    /**
+     * `Left`, `Top`, `Width`, `Height`, `TopLeftCell`, `BottomRightCell` and `Placement` of a
+     * control on a sheet (`$at`, from the mirror of the control in the drawing); a control the
+     * drawing has no mirror of has no place (error 445).
+     */
+    function placedControl(cls, control) {
+        const at = (self) => {
+            const c = control(self);
+            if (!c.$at) rt.unsupported(L("ブックの描画に位置の無いコントロールの位置と大きさ", "The position and size of a control the workbook's drawing does not place"));
+            return c.$at;
+        };
+        const side = (i) => ({
+            get() {
+                return at(this).box[i];
+            },
+            set(v) {
+                const a = at(this);
+                const box = a.box;
+                box[i] = rt.cnum(v);
+                if (i >= 2 && box[i] < 0) fail(L("コントロールの大きさは 0 以上にしてください", "the size of a control must be 0 or more"));
+                a.box = box;
+                control(this).$changed();
+            },
+            configurable: true,
+        });
+        Object.defineProperties(cls.prototype, {
+            Left: side(0),
+            Top: side(1),
+            Width: side(2),
+            Height: side(3),
+            TopLeftCell: { get() { return at(this).topLeftCell(); }, configurable: true },
+            BottomRightCell: { get() { return at(this).bottomRightCell(); }, configurable: true },
+            Placement: {
+                get() {
+                    return at(this).placement;
+                },
+                set(v) {
+                    at(this).placement = rt.cnum(v);
+                },
+                configurable: true,
+            },
+        });
     }
     /** A cell a control is linked to (`$A$1`, `Sheet2!$B$2`), or a range it takes its items from. */
     function linkedRange(sheet, text) {
@@ -3642,18 +3846,6 @@ module.exports = function createExcel(rt, addon, options) {
         }
         set GroupName(v) {
             this.$group = rt.cstr(v);
-        }
-        get Left() {
-            return rt.unsupported(L("シートのコントロールの位置と大きさ（Left）", "The position and size of a sheet's controls (Left)"));
-        }
-        get Top() {
-            return rt.unsupported(L("シートのコントロールの位置と大きさ（Top）", "The position and size of a sheet's controls (Top)"));
-        }
-        get Width() {
-            return rt.unsupported(L("シートのコントロールの位置と大きさ（Width）", "The position and size of a sheet's controls (Width)"));
-        }
-        get Height() {
-            return rt.unsupported(L("シートのコントロールの位置と大きさ（Height）", "The position and size of a sheet's controls (Height)"));
         }
         // ---- a spin button, a scroll bar
         get Min() {
@@ -3868,18 +4060,6 @@ module.exports = function createExcel(rt, addon, options) {
         set ListFillRange(v) {
             this.$c.ListFillRange = v;
         }
-        get Left() {
-            return this.$c.Left;
-        }
-        get Top() {
-            return this.$c.Top;
-        }
-        get Width() {
-            return this.$c.Width;
-        }
-        get Height() {
-            return this.$c.Height;
-        }
     }
 
     /** A form control (ボタン, チェック ボックス, ...) on a sheet: its shape, with `ControlFormat`. */
@@ -3965,8 +4145,9 @@ module.exports = function createExcel(rt, addon, options) {
         get FormControlType() {
             return FORM_TYPES[this.$kind] ?? -1;
         }
+        /** msoTriState, as `Shape.Visible` is. */
         get Visible() {
-            return this.$visible;
+            return this.$visible ? -1 : 0;
         }
         set Visible(v) {
             this.$visible = rt.cbool(v);
@@ -4126,8 +4307,9 @@ module.exports = function createExcel(rt, addon, options) {
             // msoOLEControlObject
             return 12;
         }
+        /** msoTriState, as `Shape.Visible` is. */
         get Visible() {
-            return this.$c.Visible;
+            return this.$c.Visible ? -1 : 0;
         }
         set Visible(v) {
             this.$c.Visible = v;
@@ -4137,6 +4319,10 @@ module.exports = function createExcel(rt, addon, options) {
             return { $typeName: "OLEFormat", get Object() { return new OLEObject(c); }, get progID() { return c.ProgId; } };
         }
     }
+    placedControl(SheetControl, (c) => c);
+    placedControl(FormControl, (c) => c);
+    placedControl(ControlShape, (s) => s.$c);
+    placedControl(OLEObject, (o) => o.$c);
     // MsoShapeType of the drawing objects `Book.shapes` reads.
     const SHAPE_TYPES = { picture: 13, group: 6, line: 9, chart: 3, textbox: 17, shape: 1 };
     /**
@@ -4154,7 +4340,12 @@ module.exports = function createExcel(rt, addon, options) {
      * from the workbook file: what they are and the cells they are on. Their names, visibility
      * and macros can be changed while the program runs; they are not drawn or saved.
      */
-    function loadShapes(sheet) {
+    /**
+     * What `Book.shapes` reads of a sheet of the workbook file, in the order of its drawing (its
+     * objects and the mirrors of its controls: `kind` "control"), then its notes (`kind` "note")
+     * and the largest shape id of its VML (`kind` "vml").
+     */
+    function shapeData(sheet) {
         const wb = sheet.$wb;
         const file = wb.$controlFile || wb.$file;
         if (!file || typeof Book.shapes !== "function") return [];
@@ -4165,16 +4356,165 @@ module.exports = function createExcel(rt, addon, options) {
                 wb.$shapeData = {};
             }
         }
-        const list = (wb.$shapeData && wb.$shapeData[sheet.Name]) || [];
-        return list.map((d) => new DrawingShape(sheet, d));
+        return (wb.$shapeData && wb.$shapeData[sheet.Name]) || [];
+    }
+    function loadShapes(sheet) {
+        const out = [];
+        shapeData(sheet).forEach((d, i) => {
+            if (d.kind === "control" || d.kind === "note" || d.kind === "vml") return;
+            const s = new DrawingShape(sheet, d);
+            s.$order = i;
+            out.push(s);
+        });
+        return out;
+    }
+    // XlPlacement, by the `editAs` of an anchor.
+    const PLACEMENTS = { twoCell: 1, oneCell: 2, absolute: 3 };
+    /**
+     * Where an object of a sheet is (a drawing object, a control, the box of a note), kept as
+     * Excel keeps it: the markers of its anchor (`[col, colOff, row, rowOff]`, 0-based, EMU) when
+     * it moves and sizes with the cells (xlMoveAndSize), its top left marker and its size when it
+     * only moves with them (xlMove), its place when it does neither (xlFreeFloating). Its box
+     * follows the widths of the columns and the heights of the rows as they are, and the markers
+     * move with the cells inserted and deleted (`shift`).
+     */
+    class Anchored {
+        constructor(sheet, anchor, editAs) {
+            this.$sheet = sheet;
+            this.$mode = PLACEMENTS[editAs] ? editAs : "twoCell";
+            const box = anchor ? this.$bookCall((b, i) => b.anchorBox(i, anchor)) : null;
+            this.$place(box || [0, 0, 0, 0], anchor);
+        }
+        $bookCall(f) {
+            const sheet = this.$sheet;
+            return book(() => f(sheet.$wb.$book, sheet.$index()));
+        }
+        $marker(x, y) {
+            return this.$bookCall((b, i) => b.markerAt(i, x, y));
+        }
+        $point(m) {
+            const box = this.$bookCall((b, i) => b.anchorBox(i, { from: m, to: m }));
+            return box ? [box[0], box[1]] : [0, 0];
+        }
+        /** Puts it at `box` (points), its markers from `anchor` when they are the file's. */
+        $place(box, anchor) {
+            const [x, y, w, h] = box;
+            const from = anchor && anchor.from ? anchor.from.slice() : null;
+            this.$from = this.$to = this.$size = this.$fixed = null;
+            if (this.$mode === "absolute") this.$fixed = box.slice();
+            else if (this.$mode === "oneCell") {
+                this.$from = from || this.$marker(x, y);
+                this.$size = [w, h];
+            } else {
+                this.$from = from || this.$marker(x, y);
+                this.$to = anchor && anchor.from && anchor.to ? anchor.to.slice() : this.$marker(x + w, y + h);
+            }
+        }
+        /** `[left, top, width, height]` in points. */
+        get box() {
+            if (this.$fixed) return this.$fixed.slice();
+            if (this.$size) return [...this.$point(this.$from), ...this.$size];
+            return this.$bookCall((b, i) => b.anchorBox(i, { from: this.$from, to: this.$to })) || [0, 0, 0, 0];
+        }
+        set box(b) {
+            this.$place(b, null);
+            controlsRev++;
+        }
+        get placement() {
+            return PLACEMENTS[this.$mode];
+        }
+        set placement(v) {
+            const mode = Object.keys(PLACEMENTS).find((k) => PLACEMENTS[k] === v);
+            if (mode === undefined) rt.raise(5);
+            const box = this.box;
+            this.$mode = mode;
+            this.$place(box, null);
+            controlsRev++;
+        }
+        /** The cell of its top left corner: that of its first marker (the cell under the point when it has none). */
+        topLeftCell() {
+            if (this.$from) return this.$sheet.Cells(this.$from[2] + 1, this.$from[0] + 1);
+            const [x, y] = this.box;
+            // (The box of a note on the line between two rows is in the upper one.)
+            return cellAtPoint(this.$sheet, x, this.$upper ? Math.max(0, y - 0.01) : y);
+        }
+        /** The cell of its bottom right corner: that of its last marker (as Excel has it, the cell after the line it ends on). */
+        bottomRightCell() {
+            if (this.$to) return this.$sheet.Cells(this.$to[2] + 1, this.$to[0] + 1);
+            const [x, y, w, h] = this.box;
+            return cellAtPoint(this.$sheet, x + w, y + h);
+        }
+        /**
+         * Cells inserted or deleted (`edit`: `rows` or not, `at` and `count` 0-based, `insert`,
+         * `band`: the columns (rows) of the cells, null for whole rows (columns)), as Excel moves
+         * the object: the markers after `at` move by `count`; those in deleted cells go to `at`
+         * with no offset. Cells inserted or deleted in a band move the objects whose top left
+         * corner is in it.
+         */
+        shift(edit) {
+            if (this.$from === null) return;
+            const k = edit.rows ? 2 : 0;
+            const other = edit.rows ? 0 : 2;
+            if (edit.band && (this.$from[other] < edit.band[0] || this.$from[other] > edit.band[1])) return;
+            for (const m of [this.$from, this.$to]) {
+                if (m === null) continue;
+                const was = m[k];
+                if (edit.insert) {
+                    if (m[k] >= edit.at) m[k] += edit.count;
+                } else if (m[k] >= edit.at + edit.count) m[k] -= edit.count;
+                else if (m[k] >= edit.at) {
+                    m[k] = edit.at;
+                    m[k + 1] = 0;
+                }
+                // Cells moved in a band keep the sizes of the rows and columns: an offset past the
+                // end of the cell it is in now ends a third of a pixel before it.
+                if (edit.band && m[k] !== was) {
+                    const cell = edit.rows ? this.$sheet.Cells(m[2] + 1, 1).Height : this.$sheet.Cells(1, m[0] + 1).Width;
+                    m[k + 1] = Math.max(0, Math.min(m[k + 1], Math.round((cell - 0.25) * 12700)));
+                }
+            }
+        }
+    }
+    function cellAtPoint(sheet, x, y) {
+        const [r, c] = book(() => sheet.$wb.$book.cellAt(sheet.$index(), x, y));
+        return sheet.Cells(r, c);
+    }
+    /**
+     * Cells of `sheet` are inserted or deleted (`Range.Insert` / `Delete` of the cells `r1, c1, r2,
+     * c2`; `across`: along the rows). Returns what to do once they are: its drawing objects,
+     * controls and notes moved as Excel moves them.
+     */
+    /** The objects of `sheet`, its controls and the boxes of its notes, read (and placed) before its rows or columns change. */
+    function objectsOf(sheet) {
+        void sheet.$drawn;
+        void sheet.$controls;
+        notesOf(sheet);
+    }
+    function cellsMoving(sheet, bounds, across, insert) {
+        const [r1, c1, r2, c2] = bounds;
+        const whole = across ? r1 === 1 && r2 === MAX_ROWS : c1 === 1 && c2 === MAX_COLS;
+        const edit = across
+            ? { rows: false, at: c1 - 1, count: c2 - c1 + 1, insert, band: whole ? null : [r1 - 1, r2 - 1] }
+            : { rows: true, at: r1 - 1, count: r2 - r1 + 1, insert, band: whole ? null : [c1 - 1, c2 - 1] };
+        // Read before the cells move: they are placed on the rows and columns as they are.
+        const drawn = sheet.$drawn;
+        const controls = sheet.$controls;
+        const notes = notesOf(sheet).moving(edit);
+        return () => {
+            for (const s of drawn) if (s.$at) s.$at.shift(edit);
+            for (const c of controls) if (c.$at) c.$at.shift(edit);
+            notes();
+            controlsRev++;
+        };
     }
     class DrawingShape {
         constructor(sheet, d, group) {
             this.$sheet = sheet;
             this.$d = d;
             this.$group = group || null;
-            this.$placed = null;
-            this.$name = d.name;
+            this.$at = group || !d.anchor ? null : new Anchored(sheet, d.anchor, d.editAs);
+            this.$name = d.vbaName || d.name;
+            this.$fileName = d.name;
             this.$visible = !d.hidden;
             this.$macro = d.macro || "";
         }
@@ -4186,6 +4526,17 @@ module.exports = function createExcel(rt, addon, options) {
         }
         set Name(v) {
             this.$name = rt.cstr(v);
+            this.$fileName = this.$name;
+        }
+        /** Whether it is called `name`: as VBA names it, or by the name Excel shows (and the file has). */
+        $named(name) {
+            return sameName(this.$name, name) || sameName(this.$fileName, name);
+        }
+        get Placement() {
+            return this.$at ? this.$at.placement : 1;
+        }
+        set Placement(v) {
+            if (this.$at) this.$at.placement = rt.cnum(v);
         }
         get Type() {
             const geom = this.$d.geom || "";
@@ -4216,32 +4567,26 @@ module.exports = function createExcel(rt, addon, options) {
         }
         /**
          * Where it is: `[left, top, width, height]` in points. As Excel places it, from its
-         * anchor in the file on the widths of the columns and the heights of the rows as they are
-         * now (an object of a group: its part of the group's box); where the program put it,
-         * once it has.
+         * anchor (`Anchored`) on the widths of the columns and the heights of the rows as they
+         * are now (an object of a group: its part of the group's box).
          */
         get $box() {
-            if (this.$placed) return this.$placed;
+            if (this.$moved) return this.$moved;
             if (this.$group) {
                 const g = this.$group.$box;
                 const p = this.$d.part;
                 return g && p ? [g[0] + p[0] * g[2], g[1] + p[1] * g[3], p[2] * g[2], p[3] * g[3]] : g;
             }
-            const a = this.$d.anchor;
-            const box = a ? book(() => this.$sheet.$wb.$book.anchorBox(this.$sheet.$index(), a)) : null;
-            return box || [0, 0, 0, 0];
+            return this.$at ? this.$at.box : [0, 0, 0, 0];
         }
-        /** The cell under a point of it (points), as `TopLeftCell` and `BottomRightCell` find it. */
-        $cellAt(x, y) {
-            const [r, c] = book(() => this.$sheet.$wb.$book.cellAt(this.$sheet.$index(), x, y));
-            return this.$sheet.Cells(r, c);
-        }
-        /** Moved or sized by the program: where it is from now on (not saved). */
+        /** Moved or sized by the program: anchored there as its placement says (not saved). */
         $place(i, v) {
             const box = this.$box.slice();
             box[i] = rt.cnum(v);
             if (i >= 2 && box[i] < 0) fail(L("図形の大きさは 0 以上にしてください", "the size of a shape must be 0 or more"));
-            this.$placed = box;
+            if (this.$at) this.$at.box = box;
+            // (An object of a group: where the program put it.)
+            else this.$moved = box;
         }
         get Left() {
             return this.$box[0];
@@ -4275,20 +4620,18 @@ module.exports = function createExcel(rt, addon, options) {
         }
         /** `TopLeftCell`: the cell of its top left corner (the first cell of its anchor). */
         get TopLeftCell() {
-            const from = this.$d.anchor && this.$d.anchor.from;
-            if (!this.$placed && !this.$group && from) return this.$sheet.Cells(from[2] + 1, from[0] + 1);
+            if (this.$at) return this.$at.topLeftCell();
             const [x, y] = this.$box;
-            return this.$cellAt(x, y);
+            return cellAtPoint(this.$sheet, x, y);
         }
         /**
          * `BottomRightCell`: the cell of its bottom right corner (the last cell of its anchor:
          * as in Excel, the cell after the line it ends on).
          */
         get BottomRightCell() {
-            const to = this.$d.anchor && this.$d.anchor.to;
-            if (!this.$placed && !this.$group && to) return this.$sheet.Cells(to[2] + 1, to[0] + 1);
+            if (this.$at) return this.$at.bottomRightCell();
             const [x, y, w, h] = this.$box;
-            return this.$cellAt(x + w, y + h);
+            return cellAtPoint(this.$sheet, x + w, y + h);
         }
         /** `Fill`: only its `Type` (msoFillPicture for a shape filled with a picture, else msoFillSolid). */
         get Fill() {
@@ -4335,7 +4678,7 @@ module.exports = function createExcel(rt, addon, options) {
                 get Count() { return items.length; },
                 Item(index) {
                     if (typeof index === "string") {
-                        const hit = items.find((s) => sameName(s.Name, index));
+                        const hit = items.find((s) => s.$named(index));
                         if (hit === undefined) fail(`GroupItems("${index}")`);
                         return hit;
                     }
@@ -4361,9 +4704,13 @@ module.exports = function createExcel(rt, addon, options) {
             return "Shapes";
         }
         get $all() {
-            const controls = this.$sheet.$controls.map((c) => (c instanceof SheetControl ? new ControlShape(c) : c));
-            const notes = this.$sheet.Comments.$all.map((c, i) => new CommentShape(c, i + 1));
-            return [...this.$sheet.$drawn, ...controls, ...notes];
+            const sheet = this.$sheet;
+            // The objects and the controls in the order of the drawing (a control it has no mirror of, after them).
+            const objects = [...sheet.$drawn, ...sheet.$controls.map((c) => (c instanceof SheetControl ? new ControlShape(c) : c))];
+            const order = (o) => (o.$order !== undefined ? o.$order : o.$c && o.$c.$order !== undefined ? o.$c.$order : Infinity);
+            objects.sort((a, b) => order(a) - order(b));
+            const notes = notesOf(sheet).$all.sort((a, b) => a.id - b.id).map((n) => new CommentShape(new Comment(sheet, n.row, n.col)));
+            return [...objects, ...notes];
         }
         get Count() {
             return this.$all.length;
@@ -4371,7 +4718,7 @@ module.exports = function createExcel(rt, addon, options) {
         Item(index) {
             const all = this.$all;
             if (typeof index === "string") {
-                const hit = all.find((c) => sameName(c.Name, index));
+                const hit = all.find((c) => (c.$named ? c.$named(index) : sameName(c.Name, index)));
                 if (hit === undefined) fail(`Shapes("${index}")`);
                 return hit;
             }

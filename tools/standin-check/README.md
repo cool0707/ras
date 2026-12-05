@@ -6,6 +6,7 @@
 
 - `cells/src/main.ras`・`tools.ras`: 自動テスト（`crates/ras-book/tests/excel.rs`、`crates/ras-compiler/tests/js_backend.rs` の `SCRIPTING`）と同じシナリオ。
 - `cells/src/probe.ras` と `Probe.bas`: 同じ問いを 1 行ずつ出力するもの。`Probe.bas` は Excel の中の VBA として実行するので、互換レイヤー・COM 経由のデバッグ実行・VBA の 3 つを比べられます（コピーが解除される操作、貼り付け後の選択範囲、`Union`、入力した値の型と表示形式、`TypeName`、正規表現のエラー番号）。
+- `shapes/`: 図形・コントロール・メモ（ロードマップの 19・30）。スクリプトが Excel で作るブック（`New-ShapesSeed`: 種類の違う図形、名前を変えた図形、Excel の名前に似せた名前の図形、グループ、`Placement` の 3 種類、フォームコントロール 3 つ、ActiveX コントロール 2 つ、行の順と違う順に作ったメモ）で、名前・`Shapes` の順・位置と大きさ・`TopLeftCell` / `BottomRightCell` を、行・列の挿入と削除、セルの挿入と削除、行の高さ・列の幅・非表示の変更、メモの追加と削除の後に出力します。
 - `events/`: イベントの順序。Excel はイベントを VBA に対して起こすので、こちらは `ras pack` したブックを Excel でマクロとして実行して比べます（関数が返す文字列を `Application.Run` で受け取ります）。生成した VBA がコンパイル エラーになると、Excel が VBA エディターで止まり、スクリプトも止まります。
 
 ## 必要なものと実行
@@ -27,5 +28,6 @@ pwsh -File tools\standin-check\Check-StandIn.ps1 -Only clipboard,probe -KeepExce
 - `files` の最後: COM 経由のデバッグ実行では、閉じていない `TextStream` が残っていてフォルダーを削除できません（エラー 70。VBA では起きません）。
 - `dictionary` の `Empty` / `Nothing`、`probe` の `missing` と `leadingZero`: ランタイムが `Empty` と `Nothing`、セルの数値の型を区別しないためです（README の「検証状況」）。
 - `probe` の `interior.themeColor` と `date2`（列幅に収まらない日付の `#######`）は、互換レイヤーが対応していないものです。
+- `shapes.deleteColumns` の `Comment 7` の幅と、`shapes.cells` の `Comment 6`（行全体・列全体でないセルの挿入）: メモの枠を Excel がどう動かすかの規則が分からなかったものです。
 
 Excel を強制終了すると、開いていたブックが Excel の「使用できないアイテム」に入り、次から開けなくなります（`HKCU\Software\Microsoft\Office\16.0\Excel\Resiliency\DisabledItems`）。止まったときは、Excel のダイアログに答えて終わらせてください。

@@ -2022,12 +2022,10 @@ pub(crate) fn sheet_shapes(parts: &Parts, sheet: &str) -> Vec<serde_json::Value>
             if a.name.ends_with("Anchor") {
                 out.extend(shape_entry(a, &theme));
             } else if a.name == "AlternateContent" {
-                // The mirror of a control (in mc:Choice) is the control's.
-                let mirror = a
-                    .all("Choice")
-                    .flat_map(|c| c.children.iter())
-                    .any(|x| x.find("compatExt").is_some());
-                if mirror {
+                // The mirror of a control (in mc:Choice) is the control's: where it is, and
+                // its place in the order of the objects.
+                if let Some(control) = control_entry(a) {
+                    out.push(control);
                     continue;
                 }
                 for x in a
@@ -2039,6 +2037,7 @@ pub(crate) fn sheet_shapes(parts: &Parts, sheet: &str) -> Vec<serde_json::Value>
             }
         }
     }
+    out.extend(note_entries(parts, &sheet_part));
     out
 }
 
@@ -2060,18 +2059,116 @@ fn shape_entry(a: &Node, theme: &HashMap<String, String>) -> Option<serde_json::
     let from = cell(anchor.from);
     let to = cell(anchor.to).or_else(|| from.clone());
     let mut entry = object_entry(obj, &from, &to, theme)?;
-    // Where it is: the anchor as the file has it (EMU), for the stand-in to place it on the
-    // rows and columns as they are when the program asks (`Shape.Top`, ...).
+    entry["anchor"] = anchor_json(&anchor);
+    entry["editAs"] = serde_json::json!(edit_as(a));
+    Some(entry)
+}
+
+/// Where an object is: its anchor as the file has it (EMU), for the stand-in to place it on the
+/// rows and columns as they are when the program asks (`Shape.Top`, ...).
+fn anchor_json(anchor: &Anchor) -> serde_json::Value {
     let marker =
         |m: Option<(u32, i64, u32, i64)>| m.map(|(c, co, r, ro)| serde_json::json!([c, co, r, ro]));
     let pair = |p: Option<(i64, i64)>| p.map(|(x, y)| serde_json::json!([x, y]));
-    entry["anchor"] = serde_json::json!({
+    serde_json::json!({
         "from": marker(anchor.from),
         "to": marker(anchor.to),
         "ext": pair(anchor.ext),
         "pos": pair(anchor.pos),
-    });
-    Some(entry)
+    })
+}
+
+/// How an object goes with the cells (`Shape.Placement`): "twoCell" (moves and sizes with them),
+/// "oneCell" (moves only) or "absolute" (neither), from its anchor element.
+fn edit_as(a: &Node) -> &'static str {
+    match (a.name.as_str(), a.attr("editAs")) {
+        ("oneCellAnchor", _) | (_, Some("oneCell")) => "oneCell",
+        ("absoluteAnchor", _) | (_, Some("absolute")) => "absolute",
+        _ => "twoCell",
+    }
+}
+
+/// The mirror of a control in the drawing (`mc:Choice` of an `mc:AlternateContent`): its shape
+/// id (that of its VML shape), name and anchor, as `{ kind: "control", ... }` (None when it is
+/// not one).
+fn control_entry(alt: &Node) -> Option<serde_json::Value> {
+    let a = alt
+        .all("Choice")
+        .flat_map(|c| c.children.iter())
+        .find(|x| x.name.ends_with("Anchor") && x.find("compatExt").is_some())?;
+    let pr = a.find("cNvPr");
+    Some(serde_json::json!({
+        "kind": "control",
+        "id": pr.and_then(|c| c.attr("id")).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0),
+        "name": pr.and_then(|c| c.attr("name")).unwrap_or(""),
+        "anchor": anchor_json(&anchor_of(a)),
+        "editAs": edit_as(a),
+    }))
+}
+
+/// The notes of a sheet in its VML drawings, as `{ kind: "note", row, col, id, anchor }` (0-based
+/// cell; the shape id, 1030 of `_x0000_s1030`, whose number in its block of 1024 Excel names its box
+/// with: "Comment 6"; the box's anchor in EMU), and `{ kind: "vml", max }`: the largest shape id
+/// of the drawings (a new note takes the next one).
+fn note_entries(parts: &Parts, sheet_part: &str) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    let mut vml: Vec<String> = parts
+        .rels(sheet_part)
+        .into_values()
+        .filter(|(t, _)| t.ends_with("/vmlDrawing"))
+        .map(|(_, p)| p)
+        .collect();
+    vml.sort();
+    let mut max = 0u32;
+    for part in vml {
+        let Some(root) = parts.xml(&part) else {
+            continue;
+        };
+        let mut shapes = Vec::new();
+        root.find_all("shape", &mut shapes);
+        for sh in shapes {
+            let Some(id) = sh
+                .attr("spid")
+                .or_else(|| sh.attr("id"))
+                .and_then(umya_spreadsheet::drawingml::controls::spid_number)
+            else {
+                continue;
+            };
+            max = max.max(id);
+            let Some(data) = sh
+                .child("ClientData")
+                .filter(|d| d.attr("ObjectType") == Some("Note"))
+            else {
+                continue;
+            };
+            let num = |k: &str| {
+                data.child(k)
+                    .and_then(|c| c.all_text().trim().parse::<u32>().ok())
+            };
+            let (Some(row), Some(col)) = (num("Row"), num("Column")) else {
+                continue;
+            };
+            // `x:Anchor`: the left column and its offset, the top row, the right column, the
+            // bottom row, with offsets in pixels.
+            let anchor = data.child("Anchor").and_then(|a| {
+                let n: Vec<i64> = a
+                    .all_text()
+                    .split(',')
+                    .filter_map(|v| v.trim().parse().ok())
+                    .collect();
+                (n.len() == 8).then(|| {
+                    let px = |v: i64| v * 9525;
+                    serde_json::json!({
+                        "from": [n[0], px(n[1]), n[2], px(n[3])],
+                        "to": [n[4], px(n[5]), n[6], px(n[7])],
+                    })
+                })
+            });
+            out.push(serde_json::json!({ "kind": "note", "row": row, "col": col, "id": id, "anchor": anchor }));
+        }
+    }
+    out.push(serde_json::json!({ "kind": "vml", "max": max }));
+    out
 }
 
 /// The line (outline) of a drawing object as the stand-in's `Shape.Line` gives it: whether it is
@@ -2197,17 +2294,26 @@ fn object_entry(
             .and_then(|p| p.child("xfrm"))
             .is_some_and(|x| x.flag(k, false))
     };
+    let name = pr.and_then(|c| c.attr("name")).unwrap_or("");
+    let id = pr
+        .and_then(|c| c.attr("id"))
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(0);
+    let prst = props
+        .and_then(|p| p.child("prstGeom"))
+        .and_then(|g| g.attr("prst"))
+        .unwrap_or("");
     Some(serde_json::json!({
-        "name": pr.and_then(|c| c.attr("name")).unwrap_or(""),
+        "name": name,
+        // As Excel's VBA reads it: "Rectangle 1" for Excel's "正方形/長方形 1".
+        "vbaName": super::default_names::vba_name(&obj.name, prst, text_box, id, name),
+        "id": id,
         "kind": kind,
         "fillPicture": fill_picture,
         "line": line_entry(obj, theme),
         // The preset geometry ("rect", "line", "straightConnector1", "borderCallout2", ...): Excel
         // tells a callout and a line from other shapes by it (`Shape.Type`).
-        "geom": props
-            .and_then(|p| p.child("prstGeom"))
-            .and_then(|g| g.attr("prst"))
-            .unwrap_or(""),
+        "geom": prst,
         "flipH": flip("flipH"),
         "flipV": flip("flipV"),
         "hidden": pr.is_some_and(|c| c.flag("hidden", false)),

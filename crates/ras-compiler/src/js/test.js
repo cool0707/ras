@@ -632,13 +632,14 @@ module.exports = function createTest(rt) {
 
         /**
          * Runs test `t` as VBA in the workbook (`RAS_TestRun`): the hooks of the describes around
-         * it, then its body. Returns its failure, or null.
+         * it, then its body. Returns its failure, or null. `startDir` (when not ""): where it
+         * copies the workbooks after the `beforeAll` hooks.
          */
-        function runInVba(t) {
+        function runInVba(t, startDir) {
             const where = (file, line) => ({ file: file || options.file || null, line: line || t.line, column: 0 });
             let r;
             try {
-                r = rt.runVbaTest(vbaMain, all.indexOf(t), all.length, projectRoot(), tempDir());
+                r = rt.runVbaTest(vbaMain, all.indexOf(t), all.length, projectRoot(), tempDir(), startDir);
             } catch (e) {
                 return failureOf(e, null);
             }
@@ -660,6 +661,8 @@ module.exports = function createTest(rt) {
             running = state;
             let failure = null;
             let ran = true;
+            // What the test started from: with `--excel` as VBA, the `beforeAll` hooks run in it.
+            let start = snapshot;
             for (const [fn] of before) {
                 try {
                     fn();
@@ -670,7 +673,10 @@ module.exports = function createTest(rt) {
                 }
             }
             if (ran && vbaMain !== null) {
-                failure = runInVba(t);
+                const s = host();
+                const startDir = s !== null && typeof s.startDir === "function" && options.saveWorkbooks === "failed" && options.workbooksDir !== null ? s.startDir() : "";
+                failure = runInVba(t, startDir);
+                if (startDir !== "" && failure !== null) start = s.startSnapshot(startDir) || snapshot;
             } else if (ran) {
                 try {
                     t.body(...t.args.map((a) => rt.clone(a)));
@@ -695,7 +701,7 @@ module.exports = function createTest(rt) {
                 const name = fullName(t).join(" > ");
                 for (const k of snaps.entries.keys()) if (k.startsWith(`${name} `) || k.startsWith(`${name}: `)) snaps.used.add(k);
             }
-            if (options.saveWorkbooks === "always" || (options.saveWorkbooks === "failed" && status === "failed")) workbook = saveBooks(t, status === "failed" ? snapshot : null);
+            if (options.saveWorkbooks === "always" || (options.saveWorkbooks === "failed" && status === "failed")) workbook = saveBooks(t, status === "failed" ? start : null);
             running = null;
             closeScope();
             const extra = { durationMs, printed: state.printed, warnings: state.warnings };
@@ -772,6 +778,15 @@ module.exports = function createTest(rt) {
 
         loadSnaps();
         runSuite(rootSuite, [], []);
+        // `--excel`: the next file starts from the workbook as written.
+        const h = host();
+        if (h !== null && typeof h.leave === "function") {
+            try {
+                h.leave();
+            } catch {
+                // (The next file may find the workbooks as this one left them.)
+            }
+        }
         // Records no test used any more are removed by `-u` when every test of the file ran.
         const unused = [...snaps.entries.keys()].filter((k) => !snaps.used.has(k));
         const complete = all.every((t) => ["run", "todo"].includes(plan(t))) && !stopped();
