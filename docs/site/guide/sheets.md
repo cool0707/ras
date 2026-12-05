@@ -65,7 +65,7 @@ function onLoad(ribbon: Office.IRibbonUI) {
 
 @ribbon
 function run(control: Office.IRibbonControl) {
-    Report.build();
+    Sheet1.range("A1").value = "集計";
     ribbonUI().invalidate();          // getLabel などを呼び直させる
 }
 

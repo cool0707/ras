@@ -129,7 +129,7 @@ ras typegen "C:/Program Files/Common Files/System/ado/msado15.dll"   # types/ADO
 ras typegen mylib.tlb -o types/my.d.ras
 ```
 
-```typescript
+```typescript nocheck
 const cn = new ADODB.Connection();        // VBA: Set cn = CreateObject("ADODB.Connection")
 cn.Open("Provider=...");
 ```

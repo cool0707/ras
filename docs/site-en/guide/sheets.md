@@ -65,7 +65,7 @@ function onLoad(ribbon: Office.IRibbonUI) {
 
 @ribbon
 function run(control: Office.IRibbonControl) {
-    Report.build();
+    Sheet1.range("A1").value = "Summary";
     ribbonUI().invalidate();          // makes getLabel and the like be called again
 }
 
