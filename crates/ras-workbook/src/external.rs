@@ -5,6 +5,7 @@
 use std::io::{Cursor, Read};
 
 use crate::view::xml::{Node, parse};
+use ras_ovba::package;
 
 /// The largest part read.
 const MAX_PART: u64 = 16 << 20;
@@ -25,25 +26,6 @@ fn relationships(zr: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str) -> Vec<(St
                 .collect()
         })
         .unwrap_or_default()
-}
-
-/// The part a relationship of `from` (a part's name) points at.
-fn resolve_part(from: &str, target: &str) -> String {
-    if let Some(abs) = target.strip_prefix('/') {
-        return abs.to_string();
-    }
-    let mut parts: Vec<&str> = from.split('/').collect();
-    parts.pop();
-    for seg in target.split('/') {
-        match seg {
-            ".." => {
-                parts.pop();
-            }
-            "." | "" => {}
-            s => parts.push(s),
-        }
-    }
-    parts.join("/")
 }
 
 /// `%20` and the like of a URI.
@@ -143,7 +125,7 @@ pub fn workbook_links(data: &[u8], dir: &str) -> Vec<String> {
         let Some((_, target)) = rels.iter().find(|(i, _)| *i == id) else {
             continue;
         };
-        let name = resolve_part("xl/workbook.xml", target);
+        let name = package::resolve_target("xl/workbook.xml", target);
         let Some(link) = part(&mut zr, &name) else {
             continue;
         };
@@ -160,8 +142,7 @@ pub fn workbook_links(data: &[u8], dir: &str) -> Vec<String> {
         else {
             continue;
         };
-        let (folder, file) = name.rsplit_once('/').unwrap_or(("", name.as_str()));
-        let link_rels = relationships(&mut zr, &format!("{folder}/_rels/{file}.rels"));
+        let link_rels = relationships(&mut zr, &package::rels_part_for(&name));
         if let Some((_, to)) = link_rels.iter().find(|(i, _)| i == book_id) {
             let p = link_path(to, dir);
             if !out.contains(&p) {

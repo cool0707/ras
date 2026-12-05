@@ -12,6 +12,7 @@ use super::scan::{self, Edits, El};
 use super::{Pack, Result, WORKBOOK};
 use crate::book::snapshot::Snapshot;
 use crate::book::{adjusted, moved};
+use ras_ovba::package::{self, content_types};
 
 /// The cells of a sheet that an edit moves.
 struct Shift<'a> {
@@ -1171,23 +1172,14 @@ pub(super) fn workbook(
     let rels_part = "xl/_rels/workbook.xml.rels";
     if let Some(rels) = pack.text(rels_part)? {
         let mut edits = Edits::default();
-        for tag in scan::tags(&rels, 0).filter(|t| !t.is_close() && t.local() == "Relationship") {
-            if scan::attr(&rels, tag.start..tag.end, "Id").as_deref() == Some(id.as_str()) {
-                edits.replace(tag.start..tag.end, "");
-            }
-        }
+        package::rels::remove(&rels, &mut edits, |r| r.id == id);
         let name = pack.find(rels_part).unwrap_or_else(|| rels_part.into());
         store(replace, &name, &rels, edits)?;
     }
-    let types_part = "[Content_Types].xml";
+    let types_part = content_types::PART;
     if let Some(types) = pack.text(types_part)? {
         let mut edits = Edits::default();
-        for tag in scan::tags(&types, 0).filter(|t| !t.is_close() && t.local() == "Override") {
-            let name = scan::attr(&types, tag.start..tag.end, "PartName").unwrap_or_default();
-            if name.trim_start_matches('/').eq_ignore_ascii_case(&part) {
-                edits.replace(tag.start..tag.end, "");
-            }
-        }
+        content_types::remove_override(&types, &part, &mut edits);
         let name = pack.find(types_part).unwrap_or_else(|| types_part.into());
         store(replace, &name, &types, edits)?;
     }

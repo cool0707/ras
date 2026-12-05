@@ -11,10 +11,11 @@ use super::scan::{self, Edits, El};
 use super::{Link, Op, Pack, Result, WORKBOOK, around, sheet_index, sheet_parts};
 use crate::book::Book;
 use crate::book::view::Sizes;
+use ras_ovba::package::{self, content_types};
 
 const REL_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
-const CONTENT_TYPES: &str = "[Content_Types].xml";
+const CONTENT_TYPES: &str = content_types::PART;
 
 /// The children of a worksheet, in the order the schema has them (`CT_Worksheet`).
 const ORDER: [&str; 38] = [
@@ -176,37 +177,21 @@ impl<'a> Sheet<'a> {
         target: &str,
         external: bool,
     ) -> Result<String> {
-        let part = rels_part_of(owner);
-        let doc = self.text(&part)?.unwrap_or_else(|| {
-            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>".to_string()
-        });
-        let used: HashSet<String> = scan::tags(&doc, 0)
-            .filter(|t| !t.is_close() && t.local() == "Relationship")
-            .filter_map(|t| scan::attr(&doc, t.start..t.end, "Id"))
-            .collect();
-        let id = (1..)
-            .map(|n| format!("rId{n}"))
-            .find(|id| !used.contains(id))
-            .unwrap_or_default();
-        let root = scan::tree(&doc, &[])
-            .ok_or_else(|| ras_i18n::trf!("{part} を読み取れません", "Cannot read {part}"))?;
-        let p = scan::prefix(root.name);
-        let mode = if external {
-            " TargetMode=\"External\""
-        } else {
-            ""
-        };
-        let rel = format!(
-            "<{p}Relationship Id=\"{id}\" Type=\"{REL}{kind}\" Target=\"{}\"{mode}/>",
-            scan::escape(target)
-        );
+        let part = package::rels_part_for(owner);
+        let doc = self
+            .text(&part)?
+            .unwrap_or_else(|| package::rels::EMPTY.to_string());
+        let id = package::rels::unused_id(&doc);
         let mut edits = Edits::default();
-        if root.open.end == root.end {
-            let head = doc[root.open.clone()].trim_end_matches("/>");
-            edits.replace(root.open.clone(), format!("{head}>{rel}</{}>", root.name));
-        } else {
-            edits.insert(root.inner.end, rel);
-        }
+        package::rels::add(
+            &doc,
+            &id,
+            &format!("{REL}{kind}"),
+            target,
+            external,
+            &mut edits,
+        )
+        .ok_or_else(|| ras_i18n::trf!("{part} を読み取れません", "Cannot read {part}"))?;
         let text = edits.apply(&doc);
         self.put(&part, text);
         Ok(id)
@@ -223,24 +208,12 @@ impl<'a> Sheet<'a> {
         if ids.is_empty() {
             return Ok(());
         }
-        let part = rels_part_of(owner);
+        let part = package::rels_part_for(owner);
         let Some(doc) = self.text(&part)? else {
             return Ok(());
         };
         let mut edits = Edits::default();
-        for tag in scan::tags(&doc, 0).filter(|t| !t.is_close() && t.local() == "Relationship") {
-            if scan::attr(&doc, tag.start..tag.end, "Id").is_some_and(|id| ids.contains(&id)) {
-                let end = if tag.is_empty() {
-                    tag.end
-                } else {
-                    let close = format!("</{}>", tag.name);
-                    doc[tag.end..]
-                        .find(&close)
-                        .map_or(tag.end, |i| tag.end + i + close.len())
-                };
-                edits.replace(tag.start..end, "");
-            }
-        }
+        package::rels::remove(&doc, &mut edits, |r| ids.contains(&r.id));
         if !edits.is_empty() {
             let text = edits.apply(&doc);
             self.put(&part, text);
@@ -256,26 +229,20 @@ impl<'a> Sheet<'a> {
 
     /// The relationships of the part `owner`: (id, type, target, external).
     pub(super) fn rels_of(&mut self, owner: &str) -> Result<Vec<(String, String, String, bool)>> {
-        let part = rels_part_of(owner);
+        let part = package::rels_part_for(owner);
         let Some(doc) = self.text(&part)? else {
             return Ok(Vec::new());
         };
-        let dir = owner.rsplit_once('/').map_or("", |(d, _)| d).to_string();
-        Ok(scan::tags(&doc, 0)
-            .filter(|t| !t.is_close() && t.local() == "Relationship")
-            .filter_map(|t| {
-                let span = t.start..t.end;
-                let id = scan::attr(&doc, span.clone(), "Id")?;
-                let target = scan::attr(&doc, span.clone(), "Target")?;
-                let external =
-                    scan::attr(&doc, span.clone(), "TargetMode").as_deref() == Some("External");
-                let kind = scan::attr(&doc, span, "Type").unwrap_or_default();
-                let target = if external {
-                    target
+        Ok(package::relationships(&doc)
+            .into_iter()
+            .filter(|r| !r.id.is_empty())
+            .map(|r| {
+                let target = if r.external {
+                    r.target
                 } else {
-                    super::resolve(&dir, &target)
+                    package::resolve_target(owner, &r.target)
                 };
-                Some((id, kind, target, external))
+                (r.id, r.rel_type, target, r.external)
             })
             .collect())
     }
@@ -291,55 +258,20 @@ impl<'a> Sheet<'a> {
             "[Content_Types].xml がありません",
             "[Content_Types].xml is missing"
         ))?;
-        let root = scan::tree(&doc, &[]).ok_or(ras_i18n::tr!(
+        let mut edits = Edits::default();
+        let added = match (part, ext) {
+            (Some(part), _) => content_types::add_override(&doc, part, kind, &mut edits),
+            (None, Some(ext)) => content_types::add_default(&doc, ext, kind, &mut edits),
+            (None, None) => Some(false),
+        }
+        .ok_or(ras_i18n::tr!(
             "[Content_Types].xml を読み取れません",
             "Cannot read [Content_Types].xml"
         ))?;
-        let p = scan::prefix(root.name);
-        let entry = match (part, ext) {
-            (Some(part), _) => {
-                let name = format!("/{part}");
-                if root.children.iter().any(|c| {
-                    c.local() == "Override"
-                        && c.attr(&doc, "PartName")
-                            .is_some_and(|n| n.eq_ignore_ascii_case(&name))
-                }) {
-                    return Ok(());
-                }
-                format!(
-                    "<{p}Override PartName=\"{}\" ContentType=\"{kind}\"/>",
-                    scan::escape(&name)
-                )
-            }
-            (None, Some(ext)) => {
-                if root.children.iter().any(|c| {
-                    c.local() == "Default"
-                        && c.attr(&doc, "Extension")
-                            .is_some_and(|e| e.eq_ignore_ascii_case(ext))
-                }) {
-                    return Ok(());
-                }
-                // The defaults come before the overrides.
-                let at = root
-                    .children
-                    .iter()
-                    .rfind(|c| c.local() == "Default")
-                    .map_or(root.inner.start, |c| c.end);
-                let mut edits = Edits::default();
-                edits.insert(
-                    at,
-                    format!("<{p}Default Extension=\"{ext}\" ContentType=\"{kind}\"/>"),
-                );
-                let text = edits.apply(&doc);
-                self.put(CONTENT_TYPES, text);
-                return Ok(());
-            }
-            (None, None) => return Ok(()),
-        };
-        let mut edits = Edits::default();
-        edits.insert(root.inner.end, entry);
-        let text = edits.apply(&doc);
-        self.put(CONTENT_TYPES, text);
+        if added {
+            let text = edits.apply(&doc);
+            self.put(CONTENT_TYPES, text);
+        }
         Ok(())
     }
 
@@ -353,12 +285,6 @@ impl<'a> Sheet<'a> {
         let removed = std::mem::take(&mut self.removed);
         self.pack.rewrite(&out, &removed)
     }
-}
-
-/// The relationships part of a part (`xl/worksheets/_rels/sheet1.xml.rels`).
-pub(super) fn rels_part_of(part: &str) -> String {
-    let (dir, file) = part.rsplit_once('/').unwrap_or(("", part));
-    format!("{dir}/_rels/{file}.rels")
 }
 
 /// A part's target from a sheet in `xl/worksheets/` (`../comments1.xml`).

@@ -46,10 +46,11 @@ mod error;
 mod forms;
 mod opc;
 mod pack;
+pub mod package;
 mod sheets;
 mod source;
 mod workbook;
-mod xml;
+pub mod xml;
 
 pub use error::OvbaError;
 pub use forms::{
