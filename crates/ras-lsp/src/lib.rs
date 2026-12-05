@@ -15,8 +15,8 @@ use ras_compiler::collect::TEST_KEY_PREFIX;
 use ras_compiler::model::ModuleKind;
 use ras_compiler::testgen;
 use ras_compiler::{
-    hints, query, refs, BuildOptions, BuildOutput, Diagnostic, ModuleId, Program, Project,
-    Severity, SourceInput,
+    hints, query, refs, same_file, BuildOptions, BuildOutput, Diagnostic, ModuleId, Program,
+    Project, Severity, SourceInput,
 };
 use ras_i18n::{tr, trf};
 use serde_json::{json, Value};
@@ -87,13 +87,6 @@ pub fn path_to_uri(path: &Path) -> String {
     out
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
-    let norm = |p: &Path| p.to_string_lossy().replace('\\', "/").to_lowercase();
-    a == b
-        || norm(a) == norm(b)
-        || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
-}
-
 /// The modules of what `build` built from `from` (the project without its tests) as the
 /// modules of `to` (the project with them), which the editor works with.
 fn remap_build(build: &mut BuildOutput, from: &Program, to: &Program) {
@@ -147,82 +140,20 @@ impl Server {
     /// `ras build` does: an error in a test does not keep the VBA from being built.
     fn analyze(&mut self) {
         // The project on disk with its tests, as `ras check` reads it: what the editor shows.
-        let Project {
-            config,
-            mut context,
-            mut sources,
-        } = self
+        let mut project = self
             .root
             .as_ref()
             .and_then(|r| ras_sync::load_project(r, None, true).ok())
             .map(|l| l.project)
             .unwrap_or_default();
         for (path, (_, text)) in &self.open {
-            match sources.iter_mut().find(|s| same_file(&s.path, path)) {
-                Some(s) => s.text = text.clone(),
-                None => {
-                    // A file outside any project (or not saved yet): analysed on its own.
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_default();
-                    let is_typedef = name.ends_with(".d.ras");
-                    // A new test file, or a new helper of `test/`.
-                    if let Some(rel) = self
-                        .root
-                        .as_ref()
-                        .and_then(|r| path.strip_prefix(r).ok())
-                        .map(|p| p.to_string_lossy().replace('\\', "/"))
-                        .filter(|_| !is_typedef)
-                    {
-                        let is_test = config.test.is_test_file(&rel);
-                        if is_test || rel.starts_with("test/") {
-                            if is_test {
-                                context.test_files.push(rel.clone());
-                            }
-                            sources.push(SourceInput {
-                                path: path.clone(),
-                                key: format!("{TEST_KEY_PREFIX}{}", rel.trim_end_matches(".ras")),
-                                rel_path: rel,
-                                kind: ModuleKind::User,
-                                text: text.clone(),
-                            });
-                            continue;
-                        }
-                    }
-                    // A new file of `objects/`: the module of a sheet (spec §12.2).
-                    let objects = self
-                        .root
-                        .as_ref()
-                        .map(|r| r.join(ras_compiler::OBJECTS_DIR));
-                    if let (Some(stem), true) = (
-                        name.strip_suffix(".ras"),
-                        !is_typedef
-                            && path
-                                .parent()
-                                .is_some_and(|d| objects.as_ref().is_some_and(|o| same_file(d, o))),
-                    ) {
-                        sources.push(ras_compiler::object_source(
-                            path.clone(),
-                            stem,
-                            text.clone(),
-                        ));
-                        continue;
-                    }
-                    sources.push(SourceInput {
-                        path: path.clone(),
-                        rel_path: name.clone(),
-                        key: name.trim_end_matches(".ras").to_string(),
-                        kind: if is_typedef {
-                            ModuleKind::TypeDef
-                        } else {
-                            ModuleKind::User
-                        },
-                        text: text.clone(),
-                    });
-                }
-            }
+            project.overlay(self.root.as_deref(), path, text);
         }
+        let Project {
+            config,
+            context,
+            sources,
+        } = project;
         let is_test =
             |s: &SourceInput| s.kind == ModuleKind::User && s.key.starts_with(TEST_KEY_PREFIX);
         let build_prog = sources.iter().any(is_test).then(|| {
