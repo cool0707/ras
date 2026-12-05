@@ -13,7 +13,7 @@ use gridcraft_model as gm;
 use umya_spreadsheet::Style;
 
 use super::{Book, Result, coord};
-use crate::rules::{ranges, sqref, subtract};
+use crate::rules::{ranges, sqref};
 
 /// What `PasteSpecial` pastes (`XlPasteType`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -511,26 +511,8 @@ impl Book {
 
     /// The input rules taken off the cells of `r` (`Range.Clear`, a paste of the rules).
     pub(crate) fn remove_validations(&mut self, si: usize, r: RangeRef) {
-        let Ok(ws) = self.file.sheet_mut(si) else {
-            return;
-        };
-        let Some(dv) = ws.data_validations_mut() else {
-            return;
-        };
-        let list = dv.data_validation_list_mut();
-        let target = r;
-        for v in list.iter_mut() {
-            let sq = v.sequence_of_references().get_sqref();
-            let old = ranges(&sq);
-            if !old.iter().any(|r| r.intersects(&target)) {
-                continue;
-            }
-            let left: Vec<RangeRef> = old.into_iter().flat_map(|r| subtract(r, &target)).collect();
-            v.sequence_of_references_mut()
-                .remove_range_collection()
-                .set_sqref(sqref(&left));
-        }
-        list.retain(|v| !v.sequence_of_references().get_sqref().trim().is_empty());
+        // (A sheet that is not there has no rules to remove.)
+        let _ = self.delete_validation(si, r);
     }
 
     fn paste_operation(&mut self, ti: usize, t: CellRef, v: &Value, op: PasteOp) {

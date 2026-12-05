@@ -3,10 +3,13 @@
 //! worksheet), and the input rules added and deleted (`Validation.Add` / `Delete`).
 
 use serde_json::{Value as Json, json};
+use umya_spreadsheet::structs::office2010::excel::DataValidation as DataValidation2010;
 use umya_spreadsheet::{
-    DataValidation, DataValidationErrorStyleValues, DataValidationOperatorValues,
-    DataValidationValues, DataValidations, EnumTrait,
+    DataValidation, DataValidationErrorStyleValues, DataValidationImeModeValues,
+    DataValidationOperatorValues, DataValidationValues, DataValidations, EnumTrait,
 };
+
+use crate::patch::Validation;
 
 use super::*;
 use crate::rules::{ranges, sqref, subtract};
@@ -30,29 +33,111 @@ fn refs(list: &[RangeRef]) -> umya_spreadsheet::SequenceOfReferences {
     out
 }
 
-/// A rule as `Validation` of the stand-in reads it.
-fn rule_json(v: &DataValidation) -> Json {
+/// An input rule of umya-spreadsheet as the file side has it.
+fn rule_of(v: &DataValidation) -> Validation {
     let kind = match v.get_type().value_string() {
-        "iso_8859_8_i" => "none",
+        // (umya-spreadsheet's spelling of `none`.)
+        "iso_8859_8_i" | "none" => "",
         k => k,
     };
-    json!({
-        "ranges": ranges(&v.sequence_of_references().get_sqref()).into_iter().map(bounds).collect::<Vec<_>>(),
-        "type": kind,
-        "operator": v.operator().value_string(),
-        "formula1": v.formula1(),
-        "formula2": v.formula2(),
-        "alertStyle": v.error_style().value_string(),
-        "ignoreBlank": v.allow_blank(),
-        // (The file's `showDropDown` hides the arrow.)
-        "inCellDropdown": !v.show_drop_down(),
-        "showInput": v.show_input_message(),
-        "showError": v.show_error_message(),
-        "inputTitle": v.prompt_title(),
-        "inputMessage": v.prompt(),
-        "errorTitle": v.error_title(),
-        "errorMessage": v.error_message(),
-    })
+    let mut rule = Validation {
+        kind: kind.to_string(),
+        operator: v.operator().value_string().to_string(),
+        formula1: v.formula1().to_string(),
+        formula2: v.formula2().to_string(),
+        allow_blank: v.allow_blank(),
+        no_drop_down: v.show_drop_down(),
+        show_input: v.show_input_message(),
+        prompt_title: v.prompt_title().to_string(),
+        prompt: v.prompt().to_string(),
+        show_error: v.show_error_message(),
+        error_style: v.error_style().value_string().to_string(),
+        error_title: v.error_title().to_string(),
+        error: v.error_message().to_string(),
+        ime: v.ime_mode().value_string().to_string(),
+        ranges: ranges(&v.sequence_of_references().get_sqref()),
+    };
+    if !rule.compares() {
+        rule.operator.clear();
+    }
+    rule
+}
+
+/// An input rule of Excel 2010 (`x14:dataValidation`: a list on another sheet, ...) as the
+/// file side has it.
+fn rule_of_2010(v: &DataValidation2010) -> Validation {
+    let kind = match v.get_type().value_string() {
+        "iso_8859_8_i" | "none" => "",
+        k => k,
+    };
+    let mut rule = Validation {
+        kind: kind.to_string(),
+        operator: v.operator().value_string().to_string(),
+        formula1: v
+            .formula1()
+            .map(|f| f.value().formula())
+            .unwrap_or_default(),
+        formula2: v
+            .formula2()
+            .map(|f| f.value().formula())
+            .unwrap_or_default(),
+        allow_blank: v.allow_blank(),
+        show_input: v.show_input_message(),
+        prompt_title: v.prompt_title().to_string(),
+        prompt: v.prompt().to_string(),
+        show_error: v.show_error_message(),
+        ranges: ranges(&v.reference_sequence().sqref()),
+        ..Validation::default()
+    };
+    if !rule.compares() {
+        rule.operator.clear();
+    }
+    rule
+}
+
+/// A rule of the file side as umya-spreadsheet keeps it, on the cells `on`.
+fn umya_rule(rule: &Validation, on: &[RangeRef]) -> DataValidation {
+    use std::str::FromStr;
+    let mut v = DataValidation::default();
+    // "すべての値" has no `type` (umya-spreadsheet would write `none` as `iso_8859_8_i`).
+    if let Ok(k) = DataValidationValues::from_str(&rule.kind) {
+        if !rule.kind.is_empty() {
+            v.set_type(k);
+        }
+    }
+    // Always given where it applies: umya-spreadsheet reads a missing one as `lessThan`.
+    if rule.compares() {
+        v.set_operator(
+            DataValidationOperatorValues::from_str(rule.op())
+                .unwrap_or(DataValidationOperatorValues::Between),
+        );
+    }
+    if let Ok(s) = DataValidationErrorStyleValues::from_str(&rule.error_style) {
+        v.set_error_style(s);
+    }
+    if !rule.ime.is_empty() && rule.ime != "noControl" {
+        if let Ok(m) = DataValidationImeModeValues::from_str(&rule.ime) {
+            v.set_ime_mode(m);
+        }
+    }
+    if !rule.kind.is_empty() {
+        v.set_formula1(rule.formula1.clone());
+        if rule.two() {
+            v.set_formula2(rule.formula2.clone());
+        }
+    }
+    v.set_allow_blank(rule.allow_blank);
+    if rule.kind == "list" && rule.no_drop_down {
+        v.set_show_drop_down(true);
+    }
+    v.set_show_input_message(rule.show_input);
+    v.set_show_error_message(rule.show_error);
+    v.set_prompt_title(rule.prompt_title.clone());
+    v.set_prompt(rule.prompt.clone());
+    v.set_error_title(rule.error_title.clone());
+    v.set_error_message(rule.error.clone());
+    v.set_sequence_of_references(refs(on));
+    v
 }
 
 impl Book {
@@ -85,14 +170,29 @@ impl Book {
         Ok(Json::Array(list))
     }
 
-    /// The input rules of sheet `si` (as `rule_json` gives each).
+    /// The input rules of sheet `si`, those of Excel 2010 too, as the file side gives them
+    /// ([`Validation::to_json`]) but for their `ranges` (`[r1, c1, r2, c2]`, rows and columns
+    /// from 1, as the stand-in gives every range).
     pub fn validations_of(&self, si: usize) -> Result<Json> {
         self.check_sheet(si)?;
         let ws = self.file.sheet(si).map_err(|e| e.to_string())?;
-        let list = ws
+        let main = ws
             .data_validations()
-            .map(|d| d.data_validation_list().iter().map(rule_json).collect())
-            .unwrap_or_default();
+            .into_iter()
+            .flat_map(|d| d.data_validation_list().iter().map(rule_of));
+        let x14 = ws
+            .data_validations_2010()
+            .into_iter()
+            .flat_map(|d| d.data_validation_list().iter().map(rule_of_2010));
+        let list = main
+            .chain(x14)
+            .filter(|v| !v.ranges.is_empty())
+            .map(|v| {
+                let mut j = v.to_json();
+                j["ranges"] = json!(v.ranges.iter().copied().map(bounds).collect::<Vec<_>>());
+                j
+            })
+            .collect();
         Ok(Json::Array(list))
     }
 
@@ -124,75 +224,53 @@ impl Book {
         }
     }
 
-    /// Takes the input rules off the cells of `r` (`Validation.Delete`): the rules on other
-    /// cells keep those.
+    /// Takes the input rules off the cells of `r` (`Validation.Delete`), those of Excel 2010
+    /// too: the rules on other cells keep those.
     pub fn delete_validation(&mut self, si: usize, r: RangeRef) -> Result<()> {
         self.check_sheet(si)?;
         let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
-        let Some(d) = ws.data_validations_mut() else {
-            return Ok(());
-        };
-        let list = d.data_validation_list_mut();
-        for v in list.iter_mut() {
-            let left: Vec<RangeRef> = ranges(&v.sequence_of_references().get_sqref())
+        let left_of = |sqref: &str| -> Vec<RangeRef> {
+            ranges(sqref)
                 .into_iter()
                 .flat_map(|x| subtract(x, &r))
-                .collect();
-            v.set_sequence_of_references(refs(&left));
+                .collect()
+        };
+        if let Some(d) = ws.data_validations_mut() {
+            let list = d.data_validation_list_mut();
+            for v in list.iter_mut() {
+                let left = left_of(&v.sequence_of_references().get_sqref());
+                v.set_sequence_of_references(refs(&left));
+            }
+            list.retain(|v| !v.sequence_of_references().get_sqref().trim().is_empty());
+            if list.is_empty() {
+                ws.remove_data_validations();
+            }
         }
-        list.retain(|v| !v.sequence_of_references().get_sqref().trim().is_empty());
-        if list.is_empty() {
-            ws.remove_data_validations();
+        if let Some(d) = ws.data_validations_2010_mut() {
+            let list = d.data_validation_list_mut();
+            for v in list.iter_mut() {
+                let left = left_of(&v.reference_sequence().sqref());
+                let mut seq =
+                    umya_spreadsheet::structs::office::excel::ReferenceSequence::default();
+                if !left.is_empty() {
+                    seq.set_sqref(sqref(&left));
+                }
+                v.set_reference_sequence(seq);
+            }
+            list.retain(|v| !v.reference_sequence().sqref().trim().is_empty());
+            if list.is_empty() {
+                ws.remove_data_validations_2010();
+            }
         }
         Ok(())
     }
 
-    /// Gives the cells of `r` the rule `rule` (`Validation.Add`: `{ type, operator, formula1,
-    /// formula2, alertStyle, ignoreBlank, inCellDropdown, showInput, showError, inputTitle,
-    /// inputMessage, errorTitle, errorMessage }`, names as `rule_json` gives them), in place of
-    /// the rules they had.
+    /// Gives the cells of `r` the rule `rule` (`Validation.Add`), in place of the rules they
+    /// had: the JSON of an edit of the file ([`Validation::of_json`]), checked as it is.
     pub fn add_validation(&mut self, si: usize, r: RangeRef, rule: &Json) -> Result<()> {
+        let rule = Validation::of_json(rule)?;
         self.delete_validation(si, r)?;
-        let text = |k: &str| rule[k].as_str().unwrap_or_default().to_string();
-        let flag = |k: &str, d: bool| rule[k].as_bool().unwrap_or(d);
-        let mut v = DataValidation::default();
-        let kind = text("type");
-        v.set_type(match kind.as_str() {
-            "whole" => DataValidationValues::Whole,
-            "decimal" => DataValidationValues::Decimal,
-            "list" => DataValidationValues::List,
-            "date" => DataValidationValues::Date,
-            "time" => DataValidationValues::Time,
-            "textLength" => DataValidationValues::TextLength,
-            "custom" => DataValidationValues::Custom,
-            _ => DataValidationValues::None,
-        });
-        v.set_operator(match text("operator").as_str() {
-            "notBetween" => DataValidationOperatorValues::NotBetween,
-            "equal" => DataValidationOperatorValues::Equal,
-            "notEqual" => DataValidationOperatorValues::NotEqual,
-            "greaterThan" => DataValidationOperatorValues::GreaterThan,
-            "lessThan" => DataValidationOperatorValues::LessThan,
-            "greaterThanOrEqual" => DataValidationOperatorValues::GreaterThanOrEqual,
-            "lessThanOrEqual" => DataValidationOperatorValues::LessThanOrEqual,
-            _ => DataValidationOperatorValues::Between,
-        });
-        v.set_error_style(match text("alertStyle").as_str() {
-            "warning" => DataValidationErrorStyleValues::Warning,
-            "information" => DataValidationErrorStyleValues::Information,
-            _ => DataValidationErrorStyleValues::Stop,
-        });
-        v.set_formula1(text("formula1"));
-        v.set_formula2(text("formula2"));
-        v.set_allow_blank(flag("ignoreBlank", true));
-        v.set_show_drop_down(!flag("inCellDropdown", true));
-        v.set_show_input_message(flag("showInput", true));
-        v.set_show_error_message(flag("showError", true));
-        v.set_prompt_title(text("inputTitle"));
-        v.set_prompt(text("inputMessage"));
-        v.set_error_title(text("errorTitle"));
-        v.set_error_message(text("errorMessage"));
-        v.set_sequence_of_references(refs(&[r]));
+        let v = umya_rule(&rule, &[r]);
         let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
         match ws.data_validations_mut() {
             Some(d) => {
@@ -380,7 +458,7 @@ mod tests {
         b.add_validation(
             0,
             cell("F2:F5"),
-            &json!({ "type": "list", "formula1": "\"a,b\"", "inputMessage": "選ぶ" }),
+            &json!({ "type": "list", "formula1": "\"a,b\"", "prompt": "選ぶ", "ime": "hiragana" }),
         )
         .unwrap();
         b.delete_validation(0, cell("F3")).unwrap();
@@ -392,7 +470,8 @@ mod tests {
             .find(|r| r["type"] == "list")
             .unwrap();
         assert_eq!(list["ranges"], json!([[2, 6, 2, 6], [4, 6, 5, 6]]));
-        assert_eq!(list["inputMessage"], "選ぶ");
+        assert_eq!(list["prompt"], "選ぶ");
+        assert_eq!(list["ime"], "hiragana");
         assert_eq!(list["inCellDropdown"], true);
         // A rule again on cells that have one replaces it there.
         b.add_validation(
@@ -416,6 +495,25 @@ mod tests {
                 ("whole", &json!([[2, 6, 4, 6]]))
             ]
         );
+        // A rule is checked as an edit of the file is.
+        assert!(
+            b.add_validation(0, cell("G1"), &json!({ "type": "whole" }))
+                .is_err()
+        );
+        // "すべての値" (a rule of messages alone) is saved without a `type`.
+        b.add_validation(0, cell("G1"), &json!({ "type": "any", "prompt": "x" }))
+            .unwrap();
+        let rules = b.validations_of(0).unwrap();
+        assert!(rules.as_array().unwrap().iter().any(|r| r["type"] == "any"));
+        let bytes = b.to_bytes().unwrap();
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).unwrap();
+        let mut sheet = String::new();
+        std::io::Read::read_to_string(
+            &mut zip.by_name("xl/worksheets/sheet1.xml").unwrap(),
+            &mut sheet,
+        )
+        .unwrap();
+        assert!(!sheet.contains("iso_8859_8_i"), "{sheet}");
     }
 
     #[test]

@@ -196,7 +196,7 @@ impl Validation {
     }
 
     /// The rule compares with two values (between, not between).
-    fn two(&self) -> bool {
+    pub(crate) fn two(&self) -> bool {
         matches!(
             self.kind.as_str(),
             "whole" | "decimal" | "date" | "time" | "textLength"
@@ -204,7 +204,7 @@ impl Validation {
     }
 
     /// The rule compares the cell's value with values (an operator applies).
-    fn compares(&self) -> bool {
+    pub(crate) fn compares(&self) -> bool {
         matches!(
             self.kind.as_str(),
             "whole" | "decimal" | "date" | "time" | "textLength"

@@ -2133,10 +2133,12 @@ module.exports = function createExcel(rt, addon, options) {
     // `ras_book` addon: `tables`, `validations`, `conditions`), so that they are what the cells
     // have now, and the input rules and the conditional formats added, changed and deleted there
     // (saved with the workbook).
-    const VALIDATE_TYPES = { none: 0, whole: 1, decimal: 2, list: 3, date: 4, time: 5, textLength: 6, custom: 7 };
+    const VALIDATE_TYPES = { any: 0, whole: 1, decimal: 2, list: 3, date: 4, time: 5, textLength: 6, custom: 7 };
     // XlFormatConditionOperator (and the operators of input rules: the same numbers).
     const OPERATORS = { between: 1, notBetween: 2, equal: 3, notEqual: 4, greaterThan: 5, lessThan: 6, greaterThanOrEqual: 7, lessThanOrEqual: 8 };
     const ALERT_STYLES = { stop: 1, warning: 2, information: 3 };
+    // XlIMEMode.
+    const IME_MODES = { noControl: 0, on: 1, off: 2, disabled: 3, hiragana: 4, fullKatakana: 5, halfKatakana: 6, fullAlpha: 7, halfAlpha: 8 };
     // XlFormatConditionType of the kinds of rules of the file.
     const CONDITION_TYPES = {
         cellIs: 1, expression: 2, colorScale: 3, dataBar: 4, top10: 5, iconSet: 6, uniqueValues: 8, duplicateValues: 8,
@@ -2404,15 +2406,15 @@ module.exports = function createExcel(rt, addon, options) {
             const kind = keyOf(VALIDATE_TYPES, rt.cnum(type));
             if (kind === undefined) rt.raise(5);
             const op = opt(operator) === undefined ? was.operator || "between" : keyOf(OPERATORS, rt.cnum(operator));
-            const alert = opt(alertStyle) === undefined ? was.alertStyle || "stop" : keyOf(ALERT_STYLES, rt.cnum(alertStyle));
+            const alert = opt(alertStyle) === undefined ? was.errorStyle || "stop" : keyOf(ALERT_STYLES, rt.cnum(alertStyle));
             if (op === undefined || alert === undefined) rt.raise(5);
             const list = kind === "list";
             this.$put({
-                ignoreBlank: true, inCellDropdown: true, showInput: true, showError: true,
+                allowBlank: true, inCellDropdown: true, showInput: true, showError: true,
                 ...was,
                 type: kind,
                 operator: op,
-                alertStyle: alert,
+                errorStyle: alert,
                 formula1: opt(formula1) === undefined ? was.formula1 || "" : ruleFormula(formula1, list),
                 formula2: opt(formula2) === undefined ? was.formula2 || "" : ruleFormula(formula2, list),
             });
@@ -2435,12 +2437,20 @@ module.exports = function createExcel(rt, addon, options) {
             return OPERATORS[this.$must.operator] ?? 1;
         }
         get AlertStyle() {
-            return ALERT_STYLES[this.$must.alertStyle] ?? 1;
+            return ALERT_STYLES[this.$must.errorStyle] ?? 1;
         }
         set AlertStyle(v) {
             const k = keyOf(ALERT_STYLES, rt.cnum(v));
             if (k === undefined) rt.raise(5);
-            this.$set("alertStyle", k);
+            this.$set("errorStyle", k);
+        }
+        get IMEMode() {
+            return IME_MODES[this.$must.ime] ?? 0;
+        }
+        set IMEMode(v) {
+            const k = keyOf(IME_MODES, rt.cnum(v));
+            if (k === undefined) rt.raise(5);
+            this.$set("ime", k);
         }
         get Formula1() {
             return formulaShown(this.$must.formula1);
@@ -2453,14 +2463,14 @@ module.exports = function createExcel(rt, addon, options) {
         }
     }
     for (const [prop, key, text] of [
-        ["IgnoreBlank", "ignoreBlank", false],
+        ["IgnoreBlank", "allowBlank", false],
         ["InCellDropdown", "inCellDropdown", false],
         ["ShowInput", "showInput", false],
         ["ShowError", "showError", false],
-        ["InputTitle", "inputTitle", true],
-        ["InputMessage", "inputMessage", true],
+        ["InputTitle", "promptTitle", true],
+        ["InputMessage", "prompt", true],
         ["ErrorTitle", "errorTitle", true],
-        ["ErrorMessage", "errorMessage", true],
+        ["ErrorMessage", "error", true],
     ]) {
         Object.defineProperty(Validation.prototype, prop, {
             get() {
