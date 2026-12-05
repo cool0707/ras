@@ -1,9 +1,10 @@
 //! The boundary between the workbook and the JavaScript run time (`ras-excel.js`): how values,
 //! cells and ranges cross it, and the methods of the `Book` the run time calls.
 //!
-//! Two bindings give the run time its `Book`: the Node addon (`crates/ras-book`, one N-API
-//! method each) and the browser's (`crates/ras-wasm`, which passes every call to [`call`]).
-//! Both convert with the functions here, so that the run time sees the same `Book` in either.
+//! Two bindings give the run time its `Book`: the Node addon (`crates/ras-book`) and the
+//! browser's (`crates/ras-wasm`). Both pass every method of [`METHODS`] to [`call`], so that the
+//! run time sees the same `Book` in either; the run time (`runtime.js`, `bookClass`) gives them
+//! as methods of their own.
 //!
 //! Rows and columns are 1-based here, as in Excel. Values cross the boundary as the COM addon
 //! passes them (`ras-com/src/com.rs`), so that the run time converts both the same way:
@@ -378,8 +379,8 @@ pub fn names_json(b: &Book) -> Json {
     )
 }
 
-/// The methods of `Book` that [`call`] takes (the instance methods of the Node addon but
-/// `toBytes` and `save`, whose bytes and files the binding handles itself).
+/// The methods of `Book` that [`call`] takes (all but `toBytes` and `save`, whose bytes and
+/// files each binding handles itself).
 pub const METHODS: &[&str] = &[
     "sheetCount",
     "sheetInfo",
@@ -468,7 +469,7 @@ pub const METHODS: &[&str] = &[
     "calculate",
 ];
 
-/// The arguments of a call, read as the Node addon reads them.
+/// The arguments of a call (a missing one, or one of another type, as 0, false or "").
 struct Args<'a>(&'a [Json]);
 
 impl Args<'_> {
@@ -515,8 +516,8 @@ pub fn fill_mode(t: u32) -> crate::patch::Fill {
     }
 }
 
-/// Calls the method `method` of a `Book` with the arguments `args` (as JSON), as the Node
-/// addon's method of that name does.
+/// Calls the method `method` of a `Book` with the arguments `args` (as JSON): the methods of
+/// both bindings' `Book`.
 pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
     let a = Args(args);
     let none = Ok(Json::Null);
@@ -923,72 +924,7 @@ mod tests {
     /// Every method of the Node addon (`crates/ras-book/src/node.rs`) is one [`call`] takes, so
     /// that the run time finds the same `Book` in the browser.
     #[test]
-    fn call_has_every_method_of_the_addon() {
-        let node = include_str!("../../ras-book/src/node.rs");
-        let mut missing = Vec::new();
-        let mut lines = node.lines().peekable();
-        while let Some(line) = lines.next() {
-            if !line.trim_start().starts_with("#[napi") || line.contains("js_name = \"Book\"") {
-                continue;
-            }
-            let js_name = line
-                .split("js_name = \"")
-                .nth(1)
-                .and_then(|r| r.split('"').next())
-                .map(str::to_string);
-            // The attribute of the `impl` block.
-            if lines
-                .peek()
-                .is_some_and(|l| l.trim_start().starts_with("impl"))
-            {
-                continue;
-            }
-            let factory = line.contains("factory");
-            let Some(sig) = lines.find(|l| l.contains("pub fn ")) else {
-                break;
-            };
-            let name = sig
-                .split("pub fn ")
-                .nth(1)
-                .and_then(|r| r.split('(').next())
-                .unwrap_or_default();
-            let camel = js_name.unwrap_or_else(|| {
-                let mut out = String::new();
-                let mut up = false;
-                for ch in name.chars() {
-                    if ch == '_' {
-                        up = true;
-                    } else if up {
-                        out.extend(ch.to_uppercase());
-                        up = false;
-                    } else {
-                        out.push(ch);
-                    }
-                }
-                out
-            });
-            // Opening and saving files (and reading the controls and shapes of one), and the
-            // engine's functions, are the bindings' own.
-            if factory
-                || matches!(
-                    camel.as_str(),
-                    "toBytes"
-                        | "save"
-                        | "isFunction"
-                        | "controls"
-                        | "shapes"
-                        | "links"
-                        | "addedObject"
-                        | "pictureSize"
-                )
-            {
-                continue;
-            }
-            if !METHODS.contains(&camel.as_str()) {
-                missing.push(camel);
-            }
-        }
-        assert!(missing.is_empty(), "js::call lacks {missing:?}");
+    fn call_takes_every_method_it_lists() {
         let mut b = Book::new_book();
         for m in METHODS {
             assert_ne!(

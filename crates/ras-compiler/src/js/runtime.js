@@ -1002,6 +1002,36 @@ let app = null;
 let book = null;
 const sheets = new Map();
 
+/**
+ * The `Book` class of the stand-in (`ras-excel.js`) over the `ras_book` addon's (or the
+ * browser's, web/src/runtime/run.ts): a workbook's methods (`Book.methods()`) as methods of its
+ * own, each passing its arguments to the workbook's `call` (crates/ras-workbook/src/js.rs); the
+ * addon's own for files and bytes (`open`, `fromBytes`, `create`, `toBytes`, `save`, ...).
+ */
+function bookClass(addon) {
+    const B = addon.Book;
+    const methods = new Set(B.methods());
+    const wrap = (w) =>
+        new Proxy(w, {
+            get(t, name) {
+                if (typeof name === "string" && methods.has(name)) return (...args) => t.call(name, args.map((a) => (a === undefined ? null : a)));
+                const v = t[name];
+                return typeof v === "function" ? v.bind(t) : v;
+            },
+            has(t, name) {
+                return (typeof name === "string" && methods.has(name)) || name in t;
+            },
+        });
+    const Book = {
+        open: (file) => wrap(B.open(file)),
+        fromBytes: (data) => wrap(B.fromBytes(data)),
+        create: () => wrap(B.create()),
+    };
+    for (const k of ["isFunction", "controls", "shapes", "addedObject", "pictureSize", "links"]) {
+        if (typeof B[k] === "function") Book[k] = (...args) => B[k](...args);
+    }
+    return { Book };
+}
 function configure(options) {
     config = Object.assign(config, options);
     if (options.mock) {
@@ -1011,7 +1041,7 @@ function configure(options) {
         com = require(options.addon);
     }
     if (options.book) {
-        bookAddon = require(options.book);
+        bookAddon = bookClass(require(options.book));
     }
     if (options.dialogs && !DIALOG_MODES.includes(String(options.dialogs).toLowerCase())) {
         console.error(L(`[ras] ダイアログの扱い \`${options.dialogs}\` は指定できません（${DIALOG_MODES.join(" / ")}）。notify として扱います`, `[ras] dialog handling \`${options.dialogs}\` is not allowed (use ${DIALOG_MODES.join(" / ")}); using notify`));

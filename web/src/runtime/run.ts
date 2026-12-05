@@ -28,42 +28,28 @@ export interface WasmBookClass {
 export const ROOT = "/project";
 export const DEBUG_DIR = `${ROOT}/build/debug`;
 
-/** The `ras_book` addon as the run time requires it (crates/ras-book/src/node.rs). */
+/**
+ * The `ras_book` addon as the run time requires it (crates/ras-book/src/node.rs): a workbook's
+ * `call`, `toBytes` and `save`; the run time gives its methods (`runtime.js`, `bookClass`).
+ */
 export function bookAddon(Book: WasmBookClass, fs: MemFs) {
-    const methods = new Set<string>(JSON.parse(Book.methods()));
-    const wrap = (w: WasmBook) =>
-        new Proxy(
-            {},
-            {
-                get(_t, name) {
-                    if (typeof name !== "string") return undefined;
-                    if (name === "toBytes") return () => Buffer.from(w.toBytes());
-                    if (name === "save")
-                        return (p: string) => {
-                            const target = fs.abs(p);
-                            const bytes = w.saveBytes(target);
-                            const written = w.savedPath;
-                            fs.mkdirSync(path.dirname(written), { recursive: true });
-                            fs.writeFileSync(written, bytes);
-                            return written;
-                        };
-                    if (methods.has(name))
-                        return (...args: unknown[]) => {
-                            const r = w.call(name, JSON.stringify(args, (_k, v) => (v === undefined ? null : v)));
-                            return JSON.parse(r);
-                        };
-                    return undefined;
-                },
-                has(_t, name) {
-                    return typeof name === "string" && (methods.has(name) || name === "toBytes" || name === "save");
-                },
-            },
-        );
+    const wrap = (w: WasmBook) => ({
+        call: (method: string, args: unknown[]) => JSON.parse(w.call(method, JSON.stringify(args, (_k, v) => (v === undefined ? null : v)))),
+        toBytes: () => Buffer.from(w.toBytes()),
+        save: (p: string) => {
+            const bytes = w.saveBytes(fs.abs(p));
+            const written = w.savedPath;
+            fs.mkdirSync(path.dirname(written), { recursive: true });
+            fs.writeFileSync(written, bytes);
+            return written;
+        },
+    });
     return {
         Book: {
             open: (p: string) => wrap(Book.fromBytes(new Uint8Array(fs.readFileSync(p) as Buffer))),
             fromBytes: (data: Uint8Array) => wrap(Book.fromBytes(new Uint8Array(data))),
             create: () => wrap(Book.create()),
+            methods: () => JSON.parse(Book.methods()) as string[],
             isFunction: (name: string) => Book.isFunction(String(name)),
             // The controls of the sheets of a workbook file (their state, kept while the program runs).
             controls: (p: string, sheets: string[]) => JSON.parse(Book.controls(new Uint8Array(fs.readFileSync(p) as Buffer), JSON.stringify(sheets))),
