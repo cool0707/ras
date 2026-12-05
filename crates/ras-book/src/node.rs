@@ -852,6 +852,80 @@ impl JsBook {
         Ok(ras_workbook::external::workbook_links(&data, &dir))
     }
 
+    /// `Range.AutoFill`: the cells of a range continued over another (`Book::auto_fill`;
+    /// `mode` as `XlAutoFillType`).
+    #[allow(clippy::too_many_arguments)]
+    #[napi]
+    pub fn auto_fill(
+        &mut self,
+        i: u32,
+        r1: f64,
+        c1: f64,
+        r2: f64,
+        c2: f64,
+        tr1: f64,
+        tc1: f64,
+        tr2: f64,
+        tc2: f64,
+        mode: u32,
+    ) -> Result<()> {
+        let i = sheet(&self.inner, i)?;
+        self.inner
+            .auto_fill(
+                i,
+                range(r1, c1, r2, c2)?,
+                range(tr1, tc1, tr2, tc2)?,
+                js::fill_mode(mode),
+            )
+            .map_err(err)
+    }
+
+    /// The runs of the text of a cell (`Book::runs_at`).
+    #[napi]
+    pub fn runs(&self, i: u32, row: f64, col: f64) -> Result<Json> {
+        let i = sheet(&self.inner, i)?;
+        self.inner.runs_at(i, cell(row, col)?).map_err(err)
+    }
+
+    /// The text of the cells of a range laid out in `runs` (`Book::set_rich`).
+    #[napi]
+    pub fn set_rich(
+        &mut self,
+        i: u32,
+        r1: f64,
+        c1: f64,
+        r2: f64,
+        c2: f64,
+        runs: Json,
+    ) -> Result<()> {
+        let i = sheet(&self.inner, i)?;
+        let runs = ras_workbook::book::rich::runs_from_json(&runs).map_err(err)?;
+        self.inner
+            .set_rich(i, range(r1, c1, r2, c2)?, &runs)
+            .map_err(err)
+    }
+
+    /// The page breaks of sheet `i` (`Book::page_breaks`): `{ rows: [[row, manual]], cols }`.
+    #[napi]
+    pub fn page_breaks(&mut self, i: u32) -> Result<Json> {
+        let i = sheet(&self.inner, i)?;
+        self.inner.page_breaks(i).map_err(err)
+    }
+
+    /// A page break set by hand above row `at` (`columns`: left of column `at`; from 0), or
+    /// taken away.
+    #[napi]
+    pub fn set_page_break(&mut self, i: u32, columns: bool, at: u32, on: bool) -> Result<()> {
+        let i = sheet(&self.inner, i)?;
+        self.inner.set_page_break(i, columns, at, on).map_err(err)
+    }
+
+    #[napi]
+    pub fn reset_page_breaks(&mut self, i: u32) -> Result<()> {
+        let i = sheet(&self.inner, i)?;
+        self.inner.reset_page_breaks(i).map_err(err)
+    }
+
     /// The tables of sheet `i` (`Book::tables_of`).
     #[napi]
     pub fn tables(&self, i: u32) -> Result<Json> {

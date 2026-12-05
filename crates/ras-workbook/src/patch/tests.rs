@@ -5118,3 +5118,104 @@ fn objects_found_by_what_they_show_and_duplicated() {
         "{control}"
     );
 }
+
+#[test]
+fn duplicates_removed_and_rows_filtered_by_criteria() {
+    // The rows of the same 数量 (C) go after the first; the rows under the range stay.
+    let out = edit(
+        r#"[{"op":"set","range":"C3","text":"3"},{"op":"removeDuplicates","range":"A1:C5","columns":["C"],"header":true}]"#,
+    );
+    assert_eq!(
+        cells(&out, "Data", "A2:A5", Read::Value),
+        [["りんご"], ["ぶどう"], ["もも"], [""]]
+    );
+    assert_eq!(cell(&out, "Data", "A6", Read::Value), "合計");
+    // In place: the rows that do not pass are hidden, the sheet is in filter mode, and Excel's
+    // names say where the list and the criteria are.
+    let out = edit(
+        r#"[{"op":"filter","off":true},{"op":"values","sheet":"Summary","at":"D1","rows":[["単価"],[">=300"]]},{"op":"advancedFilter","range":"A1:D5","criteria":"Summary!D1:D2"}]"#,
+    );
+    let sheet = part(&out, "xl/worksheets/sheet1.xml");
+    assert!(
+        sheet.contains("<sheetPr codeName=\"Sheet1\" filterMode=\"1\"/>"),
+        "{sheet}"
+    );
+    let hidden = |doc: &str, r: u32| {
+        doc.split("<row ").any(|row| {
+            row.starts_with(&format!("r=\"{r}\""))
+                && row
+                    .split('>')
+                    .next()
+                    .is_some_and(|t| t.contains("hidden=\"1\""))
+        })
+    };
+    assert!(hidden(&sheet, 2) && hidden(&sheet, 3) && !hidden(&sheet, 4) && !hidden(&sheet, 5));
+    let workbook = part(&out, "xl/workbook.xml");
+    assert!(workbook.contains(r#"<definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Data!$A$1:$D$5</definedName>"#), "{workbook}");
+    assert!(workbook.contains(
+        r#"<definedName name="_xlnm.Criteria" localSheetId="0">Summary!$D$1:$D$2</definedName>"#
+    ));
+    assert_eq!(view(&out)["sheets"][0]["advancedFilter"], json!(true));
+    // クリア: the rows show again, the sheet is no longer in filter mode.
+    let all = apply(&out, &ops(r#"{"op":"showAll"}"#)).unwrap();
+    let sheet = part(&all, "xl/worksheets/sheet1.xml");
+    assert!(!hidden(&sheet, 2) && !hidden(&sheet, 3) && !sheet.contains("filterMode"));
+    assert_eq!(view(&all)["sheets"][0]["advancedFilter"], Json::Null);
+    // Copied elsewhere, the same rows once.
+    let out = edit(
+        r#"[{"op":"set","range":"A3","text":"りんご"},{"op":"advancedFilter","range":"A1:A5","copyTo":"H12","unique":true}]"#,
+    );
+    assert_eq!(
+        cells(&out, "Data", "H12:H16", Read::Value),
+        [["品名"], ["りんご"], ["ぶどう"], ["もも"], [""]]
+    );
+    assert!(part(&out, "xl/workbook.xml").contains(
+        r#"<definedName name="_xlnm.Extract" localSheetId="0">Data!$H$12</definedName>"#
+    ));
+}
+
+#[test]
+fn the_view_the_print_area_and_the_page_breaks_of_a_sheet() {
+    // The page break preview at 60% (the normal view keeps its 100%), without gridlines and
+    // headings.
+    let out = edit(r#"{"op":"view","view":"pageBreakPreview","gridlines":false,"headings":false}"#);
+    let doc = part(&out, "xl/worksheets/sheet1.xml");
+    assert!(doc.contains(r#"<sheetView tabSelected="1" workbookViewId="0" zoomScaleNormal="100" view="pageBreakPreview" zoomScale="60" zoomScaleSheetLayoutView="60" showGridLines="0" showRowColHeaders="0"/>"#), "{doc}");
+    let sheet = &view(&out)["sheets"][0];
+    assert_eq!(sheet["view"], json!("pageBreakPreview"));
+    assert_eq!(sheet["zoom"], json!(60));
+    assert_eq!(sheet["gridLines"], json!(false));
+    assert_eq!(sheet["headings"], json!(false));
+    // Zoomed to 80, back to the normal view: 100% again, and 80% kept for the preview.
+    let back = apply(
+        &out,
+        &ops(r#"[{"op":"view","zoom":80},{"op":"view","view":"normal","gridlines":true}]"#),
+    )
+    .unwrap();
+    let doc = part(&back, "xl/worksheets/sheet1.xml");
+    assert!(doc.contains(r#"<sheetView tabSelected="1" workbookViewId="0" zoomScaleSheetLayoutView="80" showRowColHeaders="0"/>"#), "{doc}");
+    assert!(parse_ops(&json!({"op":"view","zoom":500}), Some("Data")).is_err());
+    // The print area: Excel's name of the sheet; cleared, it goes.
+    let out = edit(r#"{"op":"printArea","range":"A1:D6 F1:F3"}"#);
+    let workbook = part(&out, "xl/workbook.xml");
+    assert!(workbook.contains(r#"<definedName name="_xlnm.Print_Area" localSheetId="0">Data!$A$1:$D$6,Data!$F$1:$F$3</definedName>"#), "{workbook}");
+    let areas = &view(&out)["sheets"][0]["pages"]["areas"];
+    assert_eq!(
+        (areas[0]["r2"].clone(), areas[1]["c1"].clone()),
+        (json!(5), json!(5))
+    );
+    let off = apply(&out, &ops(r#"{"op":"printArea","off":true}"#)).unwrap();
+    assert!(!part(&off, "xl/workbook.xml").contains("Print_Area"));
+    // A page break above and left of B4, then the one above it taken away.
+    let out = edit(r#"{"op":"pageBreak","at":"B4"}"#);
+    let doc = part(&out, "xl/worksheets/sheet1.xml");
+    assert!(doc.contains(r#"<rowBreaks count="1" manualBreakCount="1"><brk id="3" max="16383" man="1"/></rowBreaks><colBreaks count="1" manualBreakCount="1"><brk id="1" max="1048575" man="1"/></colBreaks>"#), "{doc}");
+    let pages = &view(&out)["sheets"][0]["pages"];
+    assert_eq!(pages["areas"][0]["rows"], json!([3]));
+    assert_eq!(pages["manualCols"], json!([1]));
+    let less = apply(&out, &ops(r#"{"op":"pageBreak","at":"A4","off":true}"#)).unwrap();
+    let doc = part(&less, "xl/worksheets/sheet1.xml");
+    assert!(!doc.contains("rowBreaks") && doc.contains("<colBreaks"));
+    let none = apply(&out, &ops(r#"{"op":"pageBreak","reset":true}"#)).unwrap();
+    assert!(!part(&none, "xl/worksheets/sheet1.xml").contains("Breaks"));
+}

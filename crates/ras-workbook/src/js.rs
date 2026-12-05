@@ -435,6 +435,12 @@ pub const METHODS: &[&str] = &[
     "setHyperlink",
     "removeHyperlinks",
     "notes",
+    "autoFill",
+    "runs",
+    "setRich",
+    "pageBreaks",
+    "setPageBreak",
+    "resetPageBreaks",
     "tables",
     "validations",
     "addValidation",
@@ -497,6 +503,15 @@ impl Args<'_> {
     }
     fn sheet_cell(&self, b: &Book, i: usize) -> Result<(usize, CellRef)> {
         Ok((sheet(b, self.u(i))?, cell(self.f(i + 1), self.f(i + 2))?))
+    }
+}
+
+/// `xlFillCopy` (1), `xlFillSeries` (2), else the fill handle's way (`xlFillDefault`).
+pub fn fill_mode(t: u32) -> crate::patch::Fill {
+    match t {
+        1 => crate::patch::Fill::Copy,
+        2 => crate::patch::Fill::Series,
+        _ => crate::patch::Fill::Default,
     }
 }
 
@@ -790,9 +805,37 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             let (i, r) = a.sheet_range(b, 0)?;
             b.delete_conditions(i, r).map(|()| Json::Null)
         }
+        "autoFill" => {
+            let (i, from) = a.sheet_range(b, 0)?;
+            let to = range(a.f(5), a.f(6), a.f(7), a.f(8))?;
+            b.auto_fill(i, from, to, fill_mode(a.u(9)))
+                .map(|()| Json::Null)
+        }
+        "runs" => {
+            let (i, at) = a.sheet_cell(b, 0)?;
+            b.runs_at(i, at)
+        }
+        "setRich" => {
+            let (i, r) = a.sheet_range(b, 0)?;
+            let runs = book::rich::runs_from_json(a.at(5))?;
+            b.set_rich(i, r, &runs).map(|()| Json::Null)
+        }
         "notes" => {
             let i = sheet(b, a.u(0))?;
             b.notes_of(i).map(notes_json)
+        }
+        "pageBreaks" => {
+            let i = sheet(b, a.u(0))?;
+            b.page_breaks(i)
+        }
+        "setPageBreak" => {
+            let i = sheet(b, a.u(0))?;
+            b.set_page_break(i, a.b(1), a.u(2), a.b(3))
+                .map(|()| Json::Null)
+        }
+        "resetPageBreaks" => {
+            let i = sheet(b, a.u(0))?;
+            b.reset_page_breaks(i).map(|()| Json::Null)
         }
         "activeTab" => Ok(json!(b.active_tab())),
         "setActiveTab" => {

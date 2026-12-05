@@ -28,6 +28,7 @@ mod macros;
 mod metadata;
 mod names;
 mod objects;
+mod page;
 mod panes;
 mod scan;
 mod structure;
@@ -48,6 +49,8 @@ pub use conditional::{CondFormat, CondRule, Managed, Threshold};
 pub(crate) use names::names_of;
 pub use names::{NameChange, NameDef};
 pub use objects::Find;
+pub(crate) use page::advanced_sheets;
+pub use page::{BreakChange, ViewChange, ViewMode};
 use scan::Edits;
 pub(crate) use tabs::{hidden_headings, protections};
 pub use validation::Validation;
@@ -326,6 +329,36 @@ pub enum Op {
         range: RangeRef,
         runs: Vec<crate::book::rich::RichRun>,
     },
+    /// データ > 重複の削除: the rows of `range` (a single cell: the data around it) that repeat
+    /// an earlier row in the columns `columns` (None: all of them) deleted, the rows below them
+    /// moving up inside the range. `header`: its first row is headings (None: guessed).
+    RemoveDuplicates {
+        sheet: String,
+        range: RangeRef,
+        columns: Option<Vec<u32>>,
+        header: Option<bool>,
+    },
+    /// データ > 詳細設定 ("フィルター オプションの設定"): the rows of the list `list` (headings
+    /// first; a single cell: the data around it) that pass the criteria of `criteria` (on a
+    /// sheet), only the first of the same rows when `unique`; copied to `copy_to`, or the
+    /// others hidden.
+    AdvancedFilter {
+        sheet: String,
+        list: RangeRef,
+        criteria: Option<(String, RangeRef)>,
+        copy_to: Option<(String, RangeRef)>,
+        unique: bool,
+    },
+    /// データ > クリア: the rows the filters of the sheet hide (an AutoFilter's, a table's, an
+    /// advanced filter's) shown again.
+    ShowAll { sheet: String },
+    /// 表示: the page break preview, the gridlines, the headings and the zoom of the sheet,
+    /// saved with the workbook.
+    View { sheet: String, change: ViewChange },
+    /// ページ レイアウト > 印刷範囲: the areas printed (none: the print area cleared).
+    PrintArea { sheet: String, areas: Vec<RangeRef> },
+    /// ページ レイアウト > 改ページ.
+    PageBreak { sheet: String, change: BreakChange },
 }
 
 /// Where an object of the drawing goes.
@@ -542,6 +575,11 @@ impl Op {
                 | Op::ConditionalRules { .. }
                 | Op::Name { .. }
                 | Op::Validation { .. }
+                | Op::AdvancedFilter { .. }
+                | Op::ShowAll { .. }
+                | Op::View { .. }
+                | Op::PrintArea { .. }
+                | Op::PageBreak { .. }
         )
     }
 }
@@ -1567,6 +1605,93 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     },
                 }
             }
+            "removeDuplicates" => Op::RemoveDuplicates {
+                sheet,
+                range: range_of(o, "range")?,
+                columns: match o.get("columns") {
+                    None | Some(Json::Null) => None,
+                    Some(Json::Array(list)) if !list.is_empty() => Some(
+                        list.iter()
+                            .map(|c| column_of(&serde_json::json!({ "c": c }), "c"))
+                            .collect::<Result<Vec<_>>>()?,
+                    ),
+                    Some(_) => return Err(ras_i18n::tr!("`columns` は列の配列です（例: [\"A\", \"C\"]）", "`columns` is an array of columns (e.g. [\"A\", \"C\"])").into()),
+                },
+                header: o.get("header").and_then(Json::as_bool),
+            },
+            "advancedFilter" => {
+                // `criteria` / `copyTo`: a range, on another sheet as `Sheet2!E1:E3`.
+                let on_sheet = |key: &str| -> Result<Option<(String, RangeRef)>> {
+                    let Some(t) = text(key).filter(|t| !t.trim().is_empty()) else {
+                        return Ok(None);
+                    };
+                    let (on, body) = gridcraft_core::split_sheet(t.trim().trim_start_matches('='));
+                    let r = RangeRef::parse(&body.replace('$', "")).ok_or_else(|| {
+                        ras_i18n::trf!("`{key}` の範囲 `{t}` を読み取れません", "Cannot read the range `{t}` of `{key}`")
+                    })?;
+                    Ok(Some((on.map_or_else(|| sheet.clone(), |s| s.to_string()), r)))
+                };
+                let criteria = on_sheet("criteria")?;
+                let copy_to = on_sheet("copyTo")?;
+                Op::AdvancedFilter {
+                    list: range_of(o, "range")?,
+                    criteria,
+                    copy_to,
+                    unique: o.get("unique").and_then(Json::as_bool).unwrap_or(false),
+                    sheet,
+                }
+            }
+            "showAll" => Op::ShowAll { sheet },
+            "view" => {
+                let flag = |key: &str| -> Result<Option<bool>> {
+                    match o.get(key) {
+                        None | Some(Json::Null) => Ok(None),
+                        Some(Json::Bool(b)) => Ok(Some(*b)),
+                        Some(_) => Err(ras_i18n::trf!("`{key}` は true か false です", "`{key}` is true or false")),
+                    }
+                };
+                let change = ViewChange {
+                    zoom: match o.get("zoom") {
+                        None | Some(Json::Null) => None,
+                        Some(z) => Some(z.as_f64().map(f64::round).filter(|z| (10.0..=400.0).contains(z)).ok_or(ras_i18n::tr!("`zoom` は 10 から 400 の数値です", "`zoom` is a number from 10 to 400"))? as u32),
+                    },
+                    mode: match text("view") {
+                        None => None,
+                        Some(v) => Some(ViewMode::parse(&v).ok_or_else(|| ras_i18n::trf!("`view` の `{v}` は指定できません（normal・pageBreakPreview・pageLayout）", "`view` `{v}` is not allowed (normal, pageBreakPreview, pageLayout)"))?),
+                    },
+                    gridlines: flag("gridlines")?,
+                    headings: flag("headings")?,
+                };
+                if change == ViewChange::default() {
+                    return Err(ras_i18n::tr!("`zoom`・`view`・`gridlines`・`headings` のどれかを指定してください", "Give one of `zoom`, `view`, `gridlines` and `headings`").into());
+                }
+                Op::View { sheet, change }
+            }
+            "printArea" => Op::PrintArea {
+                sheet,
+                areas: if o.get("off").and_then(Json::as_bool).unwrap_or(false) {
+                    Vec::new()
+                } else {
+                    let areas = areas_of(&text("range").ok_or(ras_i18n::tr!("`range` がありません（\"off\":true でクリア）", "`range` is missing (\"off\":true clears it)"))?)?;
+                    if areas.is_empty() {
+                        return Err(ras_i18n::tr!("`range` がありません", "`range` is missing").into());
+                    }
+                    areas
+                },
+            },
+            "pageBreak" => Op::PageBreak {
+                sheet,
+                change: if o.get("reset").and_then(Json::as_bool).unwrap_or(false) {
+                    BreakChange::Reset
+                } else {
+                    let at = range_of(o, "at")?.start;
+                    if o.get("off").and_then(Json::as_bool).unwrap_or(false) {
+                        BreakChange::Remove(at)
+                    } else {
+                        BreakChange::Insert(at)
+                    }
+                },
+            },
             "standardWidth" => Op::StandardWidth {
                 sheet,
                 width: o
@@ -2180,19 +2305,88 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
                 };
                 insert::table(&bytes, sheet, range, name.as_deref())?
             }
-            // (Then the objects that do not size or move with the cells where they were.)
-            _ => {
-                let (out, resized) = match with_cell_styles(&bytes, &ops[at..end])? {
-                    Some((styled, group)) => apply_group(&styled, &group)?,
-                    None => apply_group(&bytes, &ops[at..end])?,
+            Op::View { sheet, change } => page::view(&bytes, sheet, change)?,
+            Op::PrintArea { sheet, areas } => page::set_own_name(
+                &bytes,
+                sheet,
+                "_xlnm.Print_Area",
+                (!areas.is_empty()).then_some((sheet.as_str(), areas.as_slice())),
+                false,
+            )?,
+            Op::PageBreak { sheet, change } => page::breaks(&bytes, sheet, change)?,
+            Op::AdvancedFilter {
+                sheet,
+                list,
+                criteria,
+                copy_to,
+                ..
+            } => {
+                let list = {
+                    let mut book = Book::open_bytes(&bytes)?;
+                    let si = sheet_index(&book, sheet)?;
+                    advanced_list_of(&mut book, si, *list)
                 };
-                // Only where a column or row changed its size or place do the objects move.
-                if resized {
-                    drawing::keep_placed(&bytes, out)?
-                } else {
-                    out
+                let out = cells(&bytes, &ops[at..end])?;
+                // The names Excel gives the list, the criteria and where the rows went; the
+                // sheet filtered in place is in filter mode.
+                let out = page::set_own_name(
+                    &out,
+                    sheet,
+                    "_xlnm._FilterDatabase",
+                    Some((sheet.as_str(), &[list])),
+                    true,
+                )?;
+                let out = match criteria {
+                    Some((on, r)) => page::set_own_name(
+                        &out,
+                        sheet,
+                        "_xlnm.Criteria",
+                        Some((on.as_str(), &[*r])),
+                        false,
+                    )?,
+                    None => out,
+                };
+                match copy_to {
+                    Some((on, to)) => {
+                        let first = if to.is_single() {
+                            RangeRef::new(
+                                to.start,
+                                CellRef::new(
+                                    to.start.row,
+                                    (to.start.col + list.width() - 1).min(MAX_COLS - 1),
+                                ),
+                            )
+                        } else {
+                            RangeRef::new(to.start, CellRef::new(to.start.row, to.end.col))
+                        };
+                        page::set_own_name(
+                            &out,
+                            on,
+                            "_xlnm.Extract",
+                            Some((on.as_str(), &[first])),
+                            false,
+                        )?
+                    }
+                    None => page::filter_mode(&out, sheet, true)?,
                 }
             }
+            Op::ShowAll { sheet } => {
+                let mut group = vec![ops[at].clone()];
+                if let Some(list) = page::advanced_list(&bytes, sheet)?.filter(|l| l.height() > 1) {
+                    group.push(Op::Hide {
+                        sheet: sheet.clone(),
+                        range: RangeRef::new(
+                            CellRef::new(list.start.row + 1, 0),
+                            CellRef::new(list.end.row, MAX_COLS - 1),
+                        ),
+                        columns: false,
+                        hidden: false,
+                    });
+                }
+                let out = cells(&bytes, &group)?;
+                page::filter_mode(&out, sheet, false)?
+            }
+            _ => cells(&bytes, &ops[at..end])?,
         };
         at = end;
     }
@@ -2689,8 +2883,26 @@ fn numbered(text: &str) -> Option<(&str, i64, usize, &str)> {
     ))
 }
 
+/// How `autofill` continues the cells (`Range.AutoFill`'s `Type`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fill {
+    /// As the fill handle does (`xlFillDefault`): numbers of two cells or more, dates and
+    /// numbered texts as series, the others copied.
+    Default,
+    /// The cells copied again (`xlFillCopy`).
+    Copy,
+    /// As series (`xlFillSeries`): a number alone goes up by 1 too.
+    Series,
+}
+
 /// The fill handle: the cells of `from` continued over `to`, which is `from` made longer one way.
-fn autofill(book: &mut Book, si: usize, from: RangeRef, to: RangeRef) -> Result<()> {
+pub(crate) fn autofill(
+    book: &mut Book,
+    si: usize,
+    from: RangeRef,
+    to: RangeRef,
+    mode: Fill,
+) -> Result<()> {
     use crate::book::Read;
     if !to.contains_range(&from) || to == from {
         return Err(ras_i18n::tr!(
@@ -2773,7 +2985,7 @@ fn autofill(book: &mut Book, si: usize, from: RangeRef, to: RangeRef) -> Result<
                 _ => None,
             })
             .collect();
-        series.push(if formula {
+        series.push(if formula || mode == Fill::Copy {
             None
         } else if let Some(xs) = numbers {
             if xs.len() >= 2 {
@@ -2788,8 +3000,8 @@ fn autofill(book: &mut Book, si: usize, from: RangeRef, to: RangeRef) -> Result<
                 }
                 let slope = num / den;
                 Some(Series::Numbers(mean_x - slope * mean_k, slope))
-            } else if dates {
-                // One date: the days after it.
+            } else if dates || mode == Fill::Series {
+                // One date: the days after it (one number as a series: the numbers after it).
                 Some(Series::Numbers(xs[0], 1.0))
             } else {
                 None
@@ -3103,7 +3315,7 @@ fn run(
         }
         Op::Autofill { sheet, from, to } => {
             let si = sheet_index(book, sheet)?;
-            autofill(book, si, *from, *to)?;
+            autofill(book, si, *from, *to, Fill::Default)?;
             written.push((si, *to));
         }
         // (Made on the file by `apply`: it changes no cell.)
@@ -3127,11 +3339,76 @@ fn run(
         | Op::ConditionalRules { .. }
         | Op::Name { .. }
         | Op::Validation { .. }
+        | Op::View { .. }
+        | Op::PrintArea { .. }
+        | Op::PageBreak { .. }
         // (Checked by `apply_group`, which reads the rules of the file.)
         | Op::Validate { .. } => {}
         Op::StandardWidth { sheet, width } => {
             let si = sheet_index(book, sheet)?;
             book.set_standard_width(si, *width)?;
+        }
+        Op::RemoveDuplicates {
+            sheet,
+            range,
+            columns,
+            header,
+        } => {
+            let si = sheet_index(book, sheet)?;
+            let mut rows = around(book, si, *range);
+            let columns: Vec<u32> = match columns {
+                Some(list) => list.clone(),
+                None => (rows.start.col..=rows.end.col).collect(),
+            };
+            if columns
+                .iter()
+                .any(|c| !(rows.start.col..=rows.end.col).contains(c))
+            {
+                return Err(ras_i18n::tr!("重複を調べる列が、範囲の外です", "A column to check for duplicates is outside the range").into());
+            }
+            if header.unwrap_or_else(|| book.guess_header(si, rows)) {
+                if rows.height() < 2 {
+                    return Ok(());
+                }
+                rows.start.row += 1;
+            }
+            book.remove_duplicates(si, rows, &columns)?;
+            written.push((si, rows));
+        }
+        Op::AdvancedFilter {
+            sheet,
+            list,
+            criteria,
+            copy_to,
+            unique,
+        } => {
+            let si = sheet_index(book, sheet)?;
+            let list = advanced_list_of(book, si, *list);
+            let on = |book: &Book, x: &Option<(String, RangeRef)>| -> Result<Option<(usize, RangeRef)>> {
+                Ok(match x {
+                    Some((s, r)) => Some((sheet_index(book, s)?, *r)),
+                    None => None,
+                })
+            };
+            let criteria = on(book, criteria)?;
+            let copy_to = on(book, copy_to)?;
+            book.advanced_filter(si, list, criteria, copy_to, *unique)?;
+            if let Some((ti, to)) = copy_to {
+                let end = CellRef::new(
+                    (to.start.row + list.height()).min(MAX_ROWS - 1),
+                    (to.start.col + list.width()).min(MAX_COLS - 1),
+                );
+                written.push((ti, RangeRef::new(to.start, end)));
+            }
+        }
+        Op::ShowAll { sheet } => {
+            let si = sheet_index(book, sheet)?;
+            // (An advanced filter's rows: shown by the `hide` after this, from the file.)
+            if let Some((_, columns)) = book.auto_filter(si) {
+                for c in columns {
+                    book.set_filter(si, c, None)?;
+                }
+            }
         }
         Op::Fill {
             sheet,
@@ -3171,6 +3448,39 @@ fn run(
 
 /// The file with the edits `ops` made, and whether a column or row changed its size (or a sheet
 /// was added or removed): only then may the objects of the drawings have to be placed again.
+/// The file with edits of the cells made (then the objects that do not size or move with the
+/// cells where they were).
+fn cells(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
+    let (out, resized) = match with_cell_styles(bytes, ops)? {
+        Some((styled, group)) => apply_group(&styled, &group)?,
+        None => apply_group(bytes, ops)?,
+    };
+    // Only where a column or row changed its size or place do the objects move.
+    if resized {
+        drawing::keep_placed(bytes, out)
+    } else {
+        Ok(out)
+    }
+}
+
+/// The list of an advanced filter: a single cell stands for the data around it; it ends with
+/// the cells used.
+fn advanced_list_of(book: &mut Book, si: usize, list: RangeRef) -> RangeRef {
+    let list = if list.is_single() {
+        book.current_region(si, list.start)
+    } else {
+        list
+    };
+    let used = book.used_range(si).unwrap_or(list);
+    RangeRef::new(
+        list.start,
+        CellRef::new(
+            list.end.row.min(used.end.row.max(list.start.row)),
+            list.end.col.min(used.end.col.max(list.start.col)),
+        ),
+    )
+}
+
 fn apply_group(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, bool)> {
     let mut styles = Styles::default();
     // The workbook as it was read, saved the way the edited one is: what differs between the

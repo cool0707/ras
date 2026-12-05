@@ -1736,7 +1736,9 @@ function withActiveXFont(ops: unknown): unknown {
 /** Applies edits to the workbook before the run, as a step to undo. */
 function editWorkbook(ops: unknown) {
     const bytes = editBook(workbook.bytes, JSON.stringify(withActiveXFont(ops)));
-    if (!sameBytes(bytes, workbook.bytes)) {
+    // (How the sheet is shown, the zoom and the page break preview, is not a step to undo, as in Excel.)
+    const shownOnly = Array.isArray(ops) && ops.length > 0 && ops.every((o) => (o as { op?: unknown }).op === "view");
+    if (!shownOnly && !sameBytes(bytes, workbook.bytes)) {
         bookHistory.undo.push(workbook.bytes);
         if (bookHistory.undo.length > 50) bookHistory.undo.shift();
         bookHistory.redo = [];

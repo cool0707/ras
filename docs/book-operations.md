@@ -23,12 +23,12 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | 行・列・セルの挿入と削除 | ✓ | ✓ `--insert`・`--delete`・`insert` / `delete` | ✓ `Range.insert` / `delete` |
 | コピー・移動 | ✓ | ✓ `copy`・`move` | ✓ `Range.copy` / `cut`・`Worksheet.paste` |
 | 形式を選択して貼り付け | ✓ | ✓ `pasteSpecial` | ✓ `pasteSpecial` |
-| 下・右へコピー | ✓ Ctrl+D / Ctrl+R | ✓ `fill` | ✓ `fillDown` / `fillRight`（`fillUp` / `fillLeft` は ✗） |
-| 連続データ（フィルハンドル） | ✓ | ✓ `autofill` | ✗ `Range.autoFill` |
-| セルの中の文字ごとの書式 | ✓ | △ `set` の `runs` | ✗ `Range.characters` |
+| 下・右へコピー | ✓ Ctrl+D / Ctrl+R | ✓ `fill` | ✓ `fillDown` / `fillRight` / `fillUp` / `fillLeft` |
+| 連続データ（フィルハンドル） | ✓ | ✓ `autofill` | ✓ `Range.autoFill`（`xlFillDefault`・`xlFillCopy`・`xlFillSeries`） |
+| セルの中の文字ごとの書式 | ✓ | △ `set` の `runs` | ✓ `Range.characters`（`font`・`text`・`insert`・`delete`） |
 | 検索 | ✓ Ctrl+F | ✗（`ras book grep` が無い） | ✓ `Range.find` / `findNext` |
-| 置換 | ✓ Ctrl+H | ✗ | ✗ `Range.replace` |
-| 重複の削除 | ✗ | ✗ | ✓ `removeDuplicates` |
+| 置換 | ✓ Ctrl+H | ✗ | ✓ `Range.replace`（書式の置換は ✗） |
+| 重複の削除 | ✓ | ✓ `removeDuplicates` | ✓ `removeDuplicates` |
 | 区切り位置 | ✗ | ✗ | ✗ `textToColumns` |
 
 ### 書式
@@ -58,7 +58,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | 並べ替え（複数キー） | ✓ | ✓ `sort` | ✓ `Range.sort`・`Worksheet.sort` |
 | フィルター（値・条件・トップテン） | ✓ | ✓ `filter`・`filterBy` | ✓ `autoFilter`・`showAllData` |
 | 色・アイコンでの絞り込みと並べ替え | ✗ | ✗ | ✗（`W0514`） |
-| フィルターオプション | ✗ | ✗ | ✓ `advancedFilter` |
+| フィルターオプション | ✓ | ✓ `advancedFilter`・`showAll` | ✓ `advancedFilter`・`showAllData` |
 | テーブルの作成 | ✓ Ctrl+T | ✓ `table` | ✗ `listObjects.add`（読むのは ✓） |
 | 入力規則の作成・編集 | ✓ | ✓ `validation`・`validate` | ✓ `Range.validation`（`add`・`modify`・`delete`・プロパティ） |
 | 名前の定義 | ✓ | ✓ `name` | ✓ `Names.add`・`Name.delete`（コメントは ✗） |
@@ -101,8 +101,9 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | シートの保護 | ✓ | ✓ `protect` | ✓ `protect` / `unprotect` |
 | ブックの保護 | ✗ | ✗ | ✗ `Workbook.protect` |
 | 新しいブック | ✗ | ✓ `ras book new`（CSV・JSON から） | ✓ `Workbooks.add`・`saveAs` |
-| 表示の設定（倍率・枠線・見出し・改ページ プレビュー）の保存 | ✗（倍率は画面だけで、ファイルに書かない） | ✗ | ✓ `Window` |
-| 印刷範囲 | ✗ | ✗ | ✓ `PageSetup.printArea`（ほかのページ設定は保存しない） |
+| 表示の設定（倍率・枠線・見出し・改ページ プレビュー）の保存 | ✓（改ページ プレビューはページの区切りも描く） | ✓ `view` | ✓ `Window` |
+| 印刷範囲 | ✓ | ✓ `printArea` | ✓ `PageSetup.printArea`（ほかのページ設定は保存しない） |
+| 改ページ | ✓（改ページ プレビューで見る） | ✓ `pageBreak` | ✓ `HPageBreaks` / `VPageBreaks`・`Range.pageBreak`・`resetAllPageBreaks` |
 | 外部リンクの更新・変更・解除 | ✗ | ✗ | ✗（一覧の `linkSources` は ✓） |
 
 ## 読み取り
@@ -118,7 +119,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | メモ | ✓ | ✓ | ✓ |
 | ハイパーリンク | ✓ | ✓ | ✓ |
 | 図形・画像・コントロール・グラフ | ✓ | ✓（種類・名前・位置・文字。図形の書式とグラフの中身は ✗） | △ `Shapes`・`OLEObjects`（グラフは ✗） |
-| ウィンドウ枠の固定・表示の設定 | △ 固定と倍率 | ✓ | ✓ `Window` |
+| ウィンドウ枠の固定・表示の設定 | ✓ | ✓ | ✓ `Window` |
 | シートの保護の状態 | ✓ | ✓ | ✓ `protectContents` |
 | 外部リンク | ✗ | ✓ | ✓ `linkSources` |
 
@@ -126,11 +127,10 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 
 上の表から、揃えるための作業を取り出したものです。優先度と状態は [ROADMAP](ROADMAP.md#3-つの入口を揃える) に置きます。
 
-1. **互換レイヤーに無い編集（シートプレビューと `ras book edit` にはある）:** テーブルの作成と変更（`ListObjects.add` など。読むのはできる）、カラー スケール・データ バー・アイコン セットの条件付き書式の追加、`Range.autoFill`・`replace`・`characters`。互換レイヤーで追加した図形・コントロールと回転・重なり順は、実行中だけでブックに保存しない。同じ編集の実装（`crates/ras-workbook` の `book` と `patch`）があるので、互換レイヤーのメンバーから呼ぶ。
-2. **シートプレビューと `ras book edit` に無い編集（互換レイヤーにはある）:** 重複の削除、フィルターオプション、表示の設定の保存（倍率・枠線・見出し）、印刷範囲。
-3. **CLI に無いもの（シートプレビューにはある）:** 検索・置換（`ras book grep`。ROADMAP の 33）、CLI から単独で使える自動調整。
-4. **`ras book dump` / `diff` が出さないもの:** 配置などの書式、図形の書式（塗りつぶし・線など）とグラフの中身。
-5. **CLI の入口が分かれているもの:** シートの追加・複製・削除・名前の変更は `ras sheet`（`objects/` のファイルも変える）と `ras book edit --op sheet`（ブックだけ）、セルの編集は `--set` などのフラグと `--op` の 2 通りがある。使い分け（プロジェクトのブックは `ras sheet`、テスト用のブックは `--op`）をヘルプとガイドに書く。
-6. **どこにも無いもの:** グループ化・アウトライン、区切り位置、小計、グラフの挿入、ブックの保護、スレッド形式のコメント、色・アイコンでの絞り込み。入れるときは `Op` に足し、3 つの入口に同時に出す。
+1. **互換レイヤーに無い編集（シートプレビューと `ras book edit` にはある）:** テーブルの作成と変更（`ListObjects.add` など。読むのはできる）、カラー スケール・データ バー・アイコン セットの条件付き書式の追加。互換レイヤーで追加した図形・コントロールと回転・重なり順は、実行中だけでブックに保存しない。同じ編集の実装（`crates/ras-workbook` の `book` と `patch`）があるので、互換レイヤーのメンバーから呼ぶ。
+2. **CLI に無いもの（シートプレビューにはある）:** 検索・置換（`ras book grep`。ROADMAP の 33）、CLI から単独で使える自動調整。
+3. **`ras book dump` / `diff` が出さないもの:** 配置などの書式、図形の書式（塗りつぶし・線など）とグラフの中身。
+4. **CLI の入口が分かれているもの:** シートの追加・複製・削除・名前の変更は `ras sheet`（`objects/` のファイルも変える）と `ras book edit --op sheet`（ブックだけ）、セルの編集は `--set` などのフラグと `--op` の 2 通りがある。使い分け（プロジェクトのブックは `ras sheet`、テスト用のブックは `--op`）をヘルプとガイドに書く。
+5. **どこにも無いもの:** グループ化・アウトライン、区切り位置、小計、グラフの挿入、ブックの保護、スレッド形式のコメント、色・アイコンでの絞り込み。入れるときは `Op` に足し、3 つの入口に同時に出す。
 
 新しい操作を足すときは、`Op`（`ras book edit`）→ シートプレビューの画面 → 互換レイヤーのメンバーの順に、この表の 3 つの列を埋めます。

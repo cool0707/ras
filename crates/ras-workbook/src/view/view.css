@@ -583,6 +583,10 @@ table.ns th { cursor: row-resize; }
 #zoom button:hover { background: var(--hover-a); }
 #zoom button.pct { min-width: 44px; text-align: right; }
 #zoom input { width: 100px; margin: 0 2px; accent-color: var(--muted-fg); }
+/* 標準 / 改ページ プレビュー, left of the zoom (the one shown pressed in). */
+#zoom button.viewbtn { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 20px; padding: 0 3px; border-radius: var(--r-sm); }
+#zoom button.viewbtn + button:not(.viewbtn) { margin-left: 8px; }
+#zoom button.viewbtn.on { background: var(--active); }
 
 /* Hyperlinks: the hand over them. */
 td.haslink { cursor: pointer; }
@@ -1007,3 +1011,34 @@ body.panesizing { cursor: col-resize; user-select: none; }
 .dlg.charfont .crow .pcolor .sw { width: 16px; height: 16px; border: 1px solid rgba(0, 0, 0, .2); border-radius: 2px; }
 .dlg.charfont .sub { margin: 12px 0 4px; color: var(--muted-fg); font-size: 12px; font-weight: 500; }
 .dlg.charfont .charpreview { display: flex; align-items: center; justify-content: center; height: 56px; margin-top: 8px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-md); background: #fff; color: #000; white-space: nowrap; }
+
+/* 表示 > 改ページ プレビュー, as Excel draws it: what is not printed gray, the pages framed in
+   blue (the breaks Excel works out dashed, those set by hand solid), "1 ページ" in each. Lines
+   keep their pixels at any zoom (--pz). */
+.pbpages { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+.pbpages > div { position: absolute; box-sizing: border-box; }
+.pbshade { background: #a0a0a0; }
+.pbarea { outline: calc(3px * var(--pz, 1)) solid #0000d0; outline-offset: calc(-1.5px * var(--pz, 1)); }
+.pbbreak.h { border-top: calc(2px * var(--pz, 1)) dashed #0000d0; margin-top: calc(-1px * var(--pz, 1)); }
+.pbbreak.v { border-left: calc(2px * var(--pz, 1)) dashed #0000d0; margin-left: calc(-1px * var(--pz, 1)); }
+.pbbreak.man { border-style: solid; }
+.pblabel { display: flex; align-items: center; justify-content: center; overflow: hidden; color: #969696; font: 44px/1 "Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif; white-space: nowrap; }
+/* A check box of the ribbon (表示 > 目盛線). */
+#ribbon .rcheck { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 6px; border-radius: var(--r-sm); color: var(--fg); cursor: pointer; white-space: nowrap; }
+#ribbon .rcheck:hover { background: var(--hover-a); }
+#ribbon .rcheck input { width: 14px; height: 14px; margin: 0; accent-color: var(--primary); }
+#ribbon .rbtn.on { background: var(--active); }
+/* データ > 重複の削除: the columns, each with its box, under the buttons. */
+.dlg.dupdlg { width: 500px; }
+.dupdlg .duptools { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.dupdlg .duptools label { margin-left: auto; }
+.dupdlg .duplist { max-height: 220px; overflow: auto; padding: 4px 8px; border: 1px solid var(--input); border-radius: var(--r-md); }
+.dupdlg .duphead { padding: 2px 0 4px; border-bottom: 1px solid var(--border); color: var(--muted-fg); }
+.dupdlg .duplist label { padding: 2px 0; }
+/* データ > 詳細設定: the ranges, their labels in a column. */
+.dlg.advdlg { width: 380px; }
+.advdlg label:not(.radio) .lbl { flex: none; width: 112px; }
+.advdlg label:not(.radio) input:not([type]) , .advdlg label input[type="text"] { flex: 1; min-width: 0; }
+.advdlg label.radio { padding-left: 16px; }
+.dlg.infodlg { max-width: 420px; }
+.infodlg p { margin: 4px 0 0; line-height: 1.6; }

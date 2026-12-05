@@ -644,11 +644,11 @@ impl Sizes {
     }
 
     /// The width of the column `c` (0-based).
-    fn w(&self, c: u32) -> f64 {
+    pub(crate) fn w(&self, c: u32) -> f64 {
         self.widths.get(&(c + 1)).copied().unwrap_or(self.default_w)
     }
 
-    fn h(&self, r: u32) -> f64 {
+    pub(crate) fn h(&self, r: u32) -> f64 {
         self.heights
             .get(&(r + 1))
             .copied()
@@ -811,6 +811,8 @@ impl Book {
         for m in info.merged.iter().filter_map(|m| RangeRef::parse(m)) {
             used = used.union(&m);
         }
+        // (Something to print: the cells used, the objects.)
+        let mut printed = info.used_range.is_some();
         let (sizes, grid_lines) = {
             let Ok(ws) = self.file.sheet(si) else {
                 return Err(ras_i18n::tr!("シートがありません", "No such sheet").into());
@@ -822,6 +824,7 @@ impl Book {
             Some(d) => self.drawn(si, &info.name, d, &sizes),
             None => Vec::new(),
         };
+        printed |= !objects.is_empty();
         for o in &objects {
             if let Some((_, _, x2, y2)) = sizes.anchor(&o.anchor) {
                 let (r, c) = sizes.cell_at(x2, y2);
@@ -1258,6 +1261,9 @@ impl Book {
         Ok(json!({
             "frozen": frozen.map(|(r, c)| json!([r, c])),
             "zoom": screen.and_then(super::sheet_view::zoom),
+            // 表示 > 改ページ プレビュー (or ページ レイアウト), and the pages it shows.
+            "view": screen.and_then(super::sheet_view::mode),
+            "pages": self.pages(si, printed.then_some(used), &sizes),
             // The active cell and the range selected when the file was saved.
             "selection": screen
                 .and_then(super::sheet_view::selection)

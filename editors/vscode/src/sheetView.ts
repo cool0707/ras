@@ -283,8 +283,10 @@ async function edit(what: Shown, ops: unknown): Promise<string> {
 		args.push("--sheet", what.sheet);
 	}
 	const html = await ras(executable(what), args, what.root ?? path.dirname(what.file), JSON.stringify(ops));
-	// An edit that changed nothing (the same value typed again) is not a step to undo.
-	if (!before.equals(fs.readFileSync(what.file))) {
+	// An edit that changed nothing (the same value typed again) is not a step to undo; nor how
+	// the sheet is shown (the zoom, the page break preview), which Excel does not undo either.
+	const shownOnly = Array.isArray(ops) && ops.length > 0 && ops.every((o) => (o as { op?: unknown }).op === "view");
+	if (!shownOnly && !before.equals(fs.readFileSync(what.file))) {
 		history.undo.push(before);
 		history.redo = [];
 		trim(history);

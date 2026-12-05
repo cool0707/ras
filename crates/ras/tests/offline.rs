@@ -1601,7 +1601,7 @@ fn check_warns_about_what_the_stand_in_lacks() {
     const ws = Sheet1;
     ws.range("A1").value = application.max(1, 2) + worksheets.count;
     ws.range("A1").font.bold = true;
-    ws.range("A1").fillUp();
+    ws.range("A1").textToColumns();
     ws.chartObjects().count;
     const file = application.getOpenFilename();
     application.run("Legacy");
@@ -1654,7 +1654,9 @@ fn check_warns_about_what_the_stand_in_lacks() {
     .unwrap();
     let (_, _, err) = ras(&dir, &["check"]);
     assert!(
-        err.contains("warning[W0510]: `fillUp` は Excel 互換レイヤーの `Range` にありません"),
+        err.contains(
+            "warning[W0510]: `textToColumns` は Excel 互換レイヤーの `Range` にありません"
+        ),
         "{err}"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -3017,7 +3019,7 @@ fn doc_looks_up_the_api() {
     );
     assert!(out.contains("条件に一致する最初のセルを返す"), "{out}");
 
-    let (_, out, _) = ras(&dir, &["doc", "range.fillup"]);
+    let (_, out, _) = ras(&dir, &["doc", "range.texttocolumns"]);
     assert!(out.contains("無い（実行時エラー 438）"), "{out}");
 
     let (code, out, _) = ras(&dir, &["doc", "--list", "Excel.Shape"]);
@@ -3265,8 +3267,184 @@ export function go() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `Range.AutoFill`, `FillUp` / `FillLeft`, `Replace` and `Characters` of the stand-in, with the
+/// `Change` events, as Excel 2021 does them.
+#[test]
+fn the_stand_in_fills_replaces_and_formats_characters_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project(
+        "standin-37",
+        &mut sales(),
+        &[(
+            "objects/Sheet1.ras",
+            r#"import { log } from "src/main";
+
+@on("Worksheet.Change")
+function changed(target: Excel.Range) {
+    log(`Change ${target.address(false, false)}`);
+}
+"#,
+        )],
+    );
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"export function log(s: string) {
+    debug.print(s);
+}
+
+function vals(r: Excel.Range): string {
+    let out = "";
+    for (const c of r.cells) out += `${c.formula}|`;
+    return out;
+}
+
+export function go() {
+    const ws = Sheet1;
+    ws.range("E1:E2").value = [[1], [3]];
+    ws.range("E1:E2").autoFill(ws.range("E1:E5"));
+    log(vals(ws.range("E1:E5")));
+    ws.range("F1").value = 5;
+    ws.range("F1").autoFill(ws.range("F1:F3"));
+    ws.range("G1").value = 5;
+    ws.range("G1").autoFill(ws.range("G1:G3"), xlFillSeries);
+    ws.range("H1").value = "第1回";
+    ws.range("H1").autoFill(ws.range("H1:H3"));
+    log(`${vals(ws.range("F1:F3"))} ${vals(ws.range("G1:G3"))} ${vals(ws.range("H1:H3"))}`);
+    try {
+        ws.range("E1").autoFill(ws.range("F2:F3"));
+    } catch (e) {
+        log(`bad ${e.code}`);
+    }
+    ws.range("I3").value = "末";
+    ws.range("I1:I3").fillUp();
+    log(vals(ws.range("I1:I3")));
+    ws.range("A2:A4").replace("ん", "N");
+    ws.range("B2").replace("3", "30");
+    log(`${vals(ws.range("A2:A4"))} ${ws.range("B2").value} ${ws.range("B3").value} ${ws.range("C2").value}`);
+    ws.range("J1").value = "あいうえお";
+    const ch = ws.range("J1").characters(2, 2);
+    ch.font.bold = true;
+    log(`${ch.text} ${ch.font.bold} ${ws.range("J1").characters(1, 2).font.bold === null} ${ws.range("J1").characters(4).font.bold}`);
+    ws.range("J1").characters(4, 1).text = "XY";
+    log(`${ws.range("J1").value} ${ws.range("J1").characters(3, 1).font.bold} ${ws.range("J1").characters(4, 2).font.bold}`);
+    try {
+        log(ws.range("B2").characters(1, 1).text);
+    } catch (e) {
+        log(`number ${e.code}`);
+    }
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "Change E1:E2",
+            // `Change` of the cells filled.
+            "Change E3:E5",
+            "1|3|5|7|9|",
+            "Change F1",
+            "Change F2:F3",
+            "Change G1",
+            "Change G2:G3",
+            "Change H1",
+            "Change H2:H3",
+            // A number alone is copied (as a series with `xlFillSeries`); a numbered text goes on.
+            "5|5|5| 5|6|7| 第1回|第2回|第3回|",
+            "bad 1004",
+            "Change I3",
+            // `Change` of the whole range.
+            "Change I1:I3",
+            "末|末|末|",
+            "Change A2",
+            "Change A3",
+            // Of a range of one cell: that cell only.
+            "Change B2",
+            "りNご|みかN|ぶどう| 30 5 3000",
+            "Change J1",
+            "いう true true false",
+            "Change J1",
+            // The characters put in have the font of the first of those they replace.
+            "あいうXYお true false",
+            "number 1004",
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The dialogs of the `dialog` module answer themselves from `answerDialog` and from
 /// `ras run --dialog` (spec §14.11.15): the values go into the items, the button is pressed.
+#[test]
+fn the_stand_in_breaks_pages_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-38", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"function log(s: string) {
+    debug.print(s);
+}
+
+export function go() {
+    const ws = Sheet1;
+    ws.hPageBreaks.add(ws.range("C20"));
+    ws.vPageBreaks.add(ws.range("E1"));
+    // (Outside the cells printed, no page breaks, as in Excel.)
+    log(`${ws.hPageBreaks.count} ${ws.vPageBreaks.count}`);
+    ws.range("H40").value = "x";
+    let out = "";
+    for (const b of ws.hPageBreaks) if (b.type === xlPageBreakManual) out += `${b.location.address(false, false)} `;
+    for (const b of ws.vPageBreaks) if (b.type === xlPageBreakManual) out += `${b.location.address(false, false)}`;
+    log(out);
+    log(`${ws.rows(20).pageBreak} ${ws.rows(21).pageBreak} ${ws.columns("E").pageBreak}`);
+    try {
+        log(`${ws.range("C20").pageBreak}`);
+    } catch (e) {
+        log(`cell ${e.code}`);
+    }
+    try {
+        ws.hPageBreaks.add(ws.range("B1"));
+    } catch (e) {
+        log(`row 1 ${e.code}`);
+    }
+    ws.range("C30").pageBreak = xlPageBreakManual;
+    log(`${ws.rows(30).pageBreak} ${ws.columns("C").pageBreak}`);
+    ws.resetAllPageBreaks();
+    log(`${ws.rows(20).pageBreak} ${ws.columns("E").pageBreak}`);
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "0 0",
+            "A20 E1",
+            "-4135 -4142 -4135",
+            // (Of whole rows and columns only, as in Excel.)
+            "cell 1004",
+            "row 1 1004",
+            // Put on a cell: above and left of it.
+            "-4135 -4135",
+            "-4142 -4142",
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn dialogs_are_answered_without_being_shown() {
     if !has_node() {

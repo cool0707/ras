@@ -20,6 +20,15 @@ pub(crate) fn zoom(ws: &Worksheet) -> Option<u32> {
     ((10..=400).contains(&z) && z != 100).then_some(z)
 }
 
+/// The view the sheet is shown in: `pageBreakPreview`, `pageLayout`, or None (標準).
+pub(crate) fn mode(ws: &Worksheet) -> Option<&'static str> {
+    match view(ws)?.view().value_string() {
+        "pageBreakPreview" => Some("pageBreakPreview"),
+        "pageLayout" => Some("pageLayout"),
+        _ => None,
+    }
+}
+
 /// The rows and columns the sheet keeps on the screen (its panes frozen): as many as are above
 /// and to the left of the pane, counted from A1 (rows scrolled away above a frozen pane count
 /// as frozen too).

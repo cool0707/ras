@@ -621,6 +621,8 @@
         head.appendChild(el("th", "corner"));
         const body = table.appendChild(el("tbody"));
         wrap.appendChild(table);
+        // 改ページ プレビュー: the pages, over the cells and under the objects.
+        const pages = wrap.appendChild(el("div", "pbpages"));
         const layer = wrap.appendChild(el("div", "objs"));
         const refs = wrap.appendChild(el("div", "refs"));
         const marks = wrap.appendChild(el("div", "refs"));
@@ -671,6 +673,7 @@
             hl: [], // the headers of the selection
 
             layer,
+            pages,
             cols: [], // the visible columns drawn, in order
             rows: [], // the visible rows drawn: [row, tr]
             trs: new Map(), // row -> tr
@@ -690,7 +693,11 @@
             pats: new Set(), // the cells of pattern fills (td.pat)
         });
         // (Again when the cells move: a row or a column of another size, shown or hidden.)
-        if (typeof ResizeObserver === "function") new ResizeObserver(() => alignPatterns(v)).observe(table);
+        if (typeof ResizeObserver === "function")
+            new ResizeObserver(() => {
+                alignPatterns(v);
+                placePages(v);
+            }).observe(table);
 
         function makeCell(tr, r, c, i) {
             const key = r * KEY + c;
@@ -935,9 +942,11 @@
         overflow(v);
         placeObjects(v);
         placeFrozenLines(v);
+        placePages(v);
+        showViewMode();
         // The zoom the sheet had here, else the file's.
         const zoom = zooms[sheet.name] || sheet.zoom || 100;
-        if (zoom !== 100) setZoom(zoom, false);
+        if (zoom !== 100) setZoom(zoom, false, true);
         else showZoom();
         draw.find = (a) => v.byAddress.get(a);
         // The selection the sheet had (at first, the one saved in the file, else A1).
@@ -1027,10 +1036,13 @@
     const ZOOMS = [10, 25, 50, 75, 100, 125, 150, 200, 300, 400];
     const zooms = saved.zooms || {};
     const Z = () => (view && view.zoom) || 1;
-    function setZoom(pct, keep) {
+    // `quiet`: as the sheet is drawn (the workbook keeps the zoom it has); else the workbook is
+    // given it once it has settled, as Excel saves it.
+    function setZoom(pct, keep, quiet) {
         const v = view;
         if (!v) return;
         pct = Math.max(10, Math.min(400, Math.round(pct)));
+        if (!quiet) saveZoomSoon(pct);
         const g = $("grid");
         const was = Z();
         const z = pct / 100;
@@ -1045,6 +1057,17 @@
         remember({ zooms });
         showZoom();
         if (keep !== false) scrollTo(x * z, y * z);
+        // (Smaller: more of the grid in the window.)
+        else more();
+    }
+    let zoomTimer = 0;
+    function saveZoomSoon(pct) {
+        clearTimeout(zoomTimer);
+        if (!editable || runMode) return;
+        const sheet = view.sheet;
+        zoomTimer = setTimeout(() => {
+            if (view && view.sheet === sheet && (sheet.zoom || 100) !== pct && !busy && !entry && !moving) saveView({ zoom: pct });
+        }, 1200);
     }
     function showZoom() {
         const pct = Math.round(Z() * 100);
@@ -2862,7 +2885,7 @@
         } else if (m && m.type === "error") {
             setBusy(false);
             dragNotMade();
-            remember({ pickObj: null });
+            remember({ pickObj: null, notice: null });
             showError(String(m.message || T("変更できませんでした。", "Could not make the change.")));
             focusGrid();
         }
@@ -9162,7 +9185,12 @@
                 case "moveSheet":
                 case "tabColor":
                 case "name":
+                case "view":
+                case "printArea":
+                case "pageBreak":
                     return false;
+                case "showAll":
+                    return !allow.autoFilter;
                 case "set":
                 case "clear":
                     return !unlockedRange(o.range);
@@ -9228,7 +9256,12 @@
     }
     // Every column of the filter shown again (Excel's データ > クリア).
     function clearFilters() {
-        if (!view || !view.sheet.filter || !view.filter) return;
+        if (!view) return;
+        if (view.sheet.advancedFilter) {
+            postEdit([{ op: "showAll", sheet: view.sheet.name }]);
+            return;
+        }
+        if (!view.sheet.filter || !view.filter) return;
         const sheet = view.sheet;
         const c1 = view.filter[0][1];
         const ops = Object.keys(sheet.filterColumns || {}).map((k) => ({ op: "filterBy", sheet: sheet.name, column: colName(c1 + +k), clear: true }));
@@ -9250,6 +9283,292 @@
         pop.appendChild(el("div", "phead", T("倍率", "Magnification")));
         for (const pct of [200, 100, 75, 50, 25]) popItem(pop, `${pct}%`, () => setZoom(pct)).classList.toggle("on", Math.round(Z() * 100) === pct);
         popItem(pop, T("選択範囲に合わせる", "Fit selection"), zoomToSelection);
+    }
+
+    // ---- 表示: the view of the sheet (標準 / 改ページ プレビュー), its gridlines and headings
+    // and its zoom, saved with the workbook as Excel saves them. Where the workbook cannot be
+    // edited (or in run mode), they change on the page only.
+
+    const viewModes = saved.viewModes || {};
+    const viewMode = (sheet) => viewModes[sheet.name] || sheet.view || "normal";
+    function saveView(change) {
+        if (!view) return;
+        const sheet = view.sheet;
+        if (editable && !runMode && !busy) {
+            if (change.view) {
+                // (The view chosen shows at the zoom the workbook keeps for it.)
+                delete zooms[sheet.name];
+                remember({ zooms });
+            }
+            postEdit([{ op: "view", sheet: sheet.name, ...change }]);
+            return;
+        }
+        if (change.view) {
+            viewModes[sheet.name] = change.view;
+            delete zooms[sheet.name];
+            remember({ viewModes, zooms });
+            sheet.zoom = change.view === "pageBreakPreview" ? 60 : 100;
+        }
+        if (change.gridlines !== undefined) sheet.gridLines = change.gridlines;
+        if (change.headings !== undefined) sheet.headings = change.headings;
+        if (change.view || change.gridlines !== undefined || change.headings !== undefined) draw(sheet);
+    }
+    // The buttons of the view (the ribbon's, the status bar's) and the boxes of 表示.
+    function showViewMode() {
+        if (!view) return;
+        const mode = viewMode(view.sheet);
+        for (const b of document.querySelectorAll("[data-view]")) {
+            b.classList.toggle("on", b.dataset.view === mode);
+            b.setAttribute("aria-pressed", String(b.dataset.view === mode));
+        }
+        if (tools.showGrid) tools.showGrid.checked = view.sheet.gridLines !== false;
+        if (tools.showHeadings) tools.showHeadings.checked = view.sheet.headings !== false;
+    }
+    // 改ページ プレビュー: outside the pages gray; the pages framed in blue, the breaks Excel
+    // works out dashed and those set by hand solid, "1 ページ" in the middle of each (numbered
+    // down, then across, as the page order says).
+    function placePages(v) {
+        const layer = v.pages;
+        if (!layer) return;
+        layer.textContent = "";
+        const on = viewMode(v.sheet) === "pageBreakPreview";
+        v.wrap.classList.toggle("pbview", on);
+        if (!on || !v.nrows || !v.ncols) return;
+        const [x0, y0] = [columnLeft(v, 0), rowTop(v, 0)];
+        const [W, H] = [columnLeft(v, v.ncols) - x0, rowTop(v, v.nrows) - y0];
+        const put = (cls, x, y, w, h) => {
+            const d = layer.appendChild(el("div", cls));
+            Object.assign(d.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+            return d;
+        };
+        const shade = put("pbshade", x0, y0, W, H);
+        const p = v.sheet.pages || { areas: [], manualRows: [], manualCols: [] };
+        let holes = "";
+        let n = 0;
+        for (const a of p.areas) {
+            const b = boxOf(a.r1, a.c1, a.r2, a.c2);
+            if (!b) continue;
+            holes += ` M${b.x - x0} ${b.y - y0}h${b.w}v${b.h}h${-b.w}z`;
+            for (const r of a.rows.filter((r) => r < v.nrows)) put(`pbbreak h${p.manualRows.includes(r) ? " man" : ""}`, b.x, rowTop(v, r), b.w, 0);
+            for (const c of a.cols.filter((c) => c < v.ncols)) put(`pbbreak v${p.manualCols.includes(c) ? " man" : ""}`, columnLeft(v, c), b.y, 0, b.h);
+            put("pbarea", b.x, b.y, b.w, b.h);
+            const spans = (starts, last) => starts.map((x, i) => [x, (i + 1 < starts.length ? starts[i + 1] : last + 1) - 1]);
+            const rows = spans([a.r1, ...a.rows], a.r2);
+            const cols = spans([a.c1, ...a.cols], a.c2);
+            const order = p.across ? rows.flatMap((r) => cols.map((c) => [r, c])) : cols.flatMap((c) => rows.map((r) => [r, c]));
+            for (const [[r1, r2], [c1, c2]] of order) {
+                n++;
+                const pb = boxOf(r1, c1, r2, c2);
+                if (pb) put("pblabel", pb.x, pb.y, pb.w, pb.h).textContent = T(`${n} ページ`, `Page ${n}`);
+            }
+        }
+        shade.style.clipPath = `path(evenodd, "M0 0H${W}V${H}H0Z${holes}")`;
+    }
+
+    // ---- ページ レイアウト: the print area and the page breaks
+
+    function setPrintArea(clear) {
+        if (!view || !sel) return;
+        const sheet = view.sheet.name;
+        if (clear) postEdit([{ op: "printArea", sheet, off: true }]);
+        else postEdit([{ op: "printArea", sheet, range: allAreas().map(rangeText).join(" ") }]);
+    }
+    // 改ページの挿入: above and left of the active cell; 改ページの解除: the breaks there.
+    function pageBreak(how) {
+        if (!view || !sel) return;
+        const sheet = view.sheet.name;
+        if (how === "reset") postEdit([{ op: "pageBreak", sheet, reset: true }]);
+        else postEdit([{ op: "pageBreak", sheet, at: address(sel.kind === "cols" ? 0 : sel.ar, sel.kind === "rows" ? 0 : sel.ac), off: how === "remove" }]);
+    }
+    // Whether a break set by hand is above or left of the active cell (改ページの解除 is offered).
+    function breakAtActive() {
+        const p = view && view.sheet.pages;
+        return !!(p && sel && (p.manualRows.includes(sel.ar) || p.manualCols.includes(sel.ac)));
+    }
+
+    // ---- データ > 重複の削除 / 詳細設定 (フィルター オプションの設定)
+
+    // A message of Excel's, with OK: after the page is drawn again when it says what an edit
+    // did.
+    function infoBox(message) {
+        const form = openDialog("Microsoft Excel", "infodlg");
+        form.appendChild(el("p", null, message));
+        const buttons = form.appendChild(el("div", "buttons"));
+        const ok = buttons.appendChild(el("button", "ok", "OK"));
+        ok.type = "submit";
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            closeDialog();
+        });
+        ok.focus();
+    }
+    // The cells of the selection, or of one cell the data around it.
+    function dataArea() {
+        if (!single(sel) && sel.kind === "cells") return [sel.r1, sel.c1, sel.r2, sel.c2];
+        if (sel.kind !== "cells") {
+            const s = view.sheet;
+            const r2 = Math.min(sel.r2, Math.max(0, s.rows - 1));
+            const c2 = Math.min(sel.c2, Math.max(0, s.cols - 1));
+            return [sel.r1, sel.c1, r2, c2];
+        }
+        return currentRegion(sel.ar, sel.ac);
+    }
+    // A first row of texts over the rest (as Excel guesses headings).
+    function guessHeadings(r1, c1, r2, c2) {
+        let texts = 0;
+        let other = false;
+        for (let c = c1; c <= c2; c++) {
+            const cell = view.cells.get(r1 * KEY + c);
+            if (cell && cell.t) {
+                if (cell.k === "string") texts++;
+                else other = true;
+            }
+        }
+        return texts > 0 && !other && r2 > r1;
+    }
+    function askRemoveDuplicates() {
+        if (!editable || busy || !sel || !view || sel.kind === "all" || !oneArea()) return;
+        if (entry) commit(null);
+        const v = view;
+        const [r1, c1, r2, c2] = dataArea();
+        if (r2 <= r1 && !v.filled.has(r1 * KEY + c1)) {
+            showError(T("このコマンドは、選択した範囲に対して実行できません。範囲内のセルを 1 つ選択して、コマンドをもう一度実行してください。", "The command could not be completed by using the range specified. Select a single cell within the range and try the command again."));
+            return;
+        }
+        setSel(areaSel(r1, c1, r2, c2), false);
+        const heads = [];
+        for (let c = c1; c <= c2; c++) {
+            const cell = v.cells.get(r1 * KEY + c);
+            heads.push((cell && cell.t) || "");
+        }
+        const form = openDialog(T("重複の削除", "Remove Duplicates"), "dupdlg");
+        form.appendChild(el("div", "lbl", T("重複する値を削除するには、重複が含まれている列を 1 つ以上選択します。", "To delete duplicate values, select one or more columns that contain duplicates.")));
+        const tools = form.appendChild(el("div", "duptools"));
+        const all = tools.appendChild(el("button", null, T("すべて選択", "Select All")));
+        all.type = "button";
+        const none = tools.appendChild(el("button", null, T("すべて選択解除", "Unselect All")));
+        none.type = "button";
+        const headLine = tools.appendChild(el("label"));
+        const head = headLine.appendChild(el("input"));
+        head.type = "checkbox";
+        head.checked = guessHeadings(r1, c1, r2, c2);
+        headLine.appendChild(document.createTextNode(T("先頭行をデータの見出しとして使用する", "My data has headers")));
+        const list = form.appendChild(el("div", "duplist"));
+        list.appendChild(el("div", "duphead", T("列", "Columns")));
+        const boxes = [];
+        const label = (c) => (head.checked && heads[c - c1] ? heads[c - c1] : T(`列 ${colName(c)}`, `Column ${colName(c)}`));
+        for (let c = c1; c <= c2; c++) {
+            const line = list.appendChild(el("label"));
+            const box = line.appendChild(el("input"));
+            box.type = "checkbox";
+            box.checked = true;
+            box.value = colName(c);
+            line.appendChild(el("span", null, label(c)));
+            boxes.push(box);
+        }
+        const ok = dialogButtons(form).querySelector(".ok");
+        const sync = () => (ok.disabled = !boxes.some((b) => b.checked));
+        for (const b of boxes) b.addEventListener("change", sync);
+        all.addEventListener("click", () => {
+            for (const b of boxes) b.checked = true;
+            sync();
+        });
+        none.addEventListener("click", () => {
+            for (const b of boxes) b.checked = false;
+            sync();
+        });
+        head.addEventListener("change", () => boxes.forEach((b, i) => (b.nextSibling.textContent = label(c1 + i))));
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            const columns = boxes.filter((b) => b.checked).map((b) => b.value);
+            if (!columns.length) return;
+            // What Excel says it did: the rows that repeat one before them, in those columns.
+            const keyOf = (r) =>
+                columns
+                    .map((name) => {
+                        const cell = v.cells.get(r * KEY + colNumber(name));
+                        if (!cell || cell.t === undefined || cell.t === "") return "o";
+                        if (cell.k === "string") return `t${cell.t.toLowerCase()}`;
+                        return cell.x !== undefined ? `n${cell.x}` : `o${cell.t}`;
+                    })
+                    .join("\u0000");
+            const seen = new Set();
+            let removed = 0;
+            const first = head.checked ? r1 + 1 : r1;
+            for (let r = first; r <= r2; r++) {
+                const k = keyOf(r);
+                if (seen.has(k)) removed++;
+                else seen.add(k);
+            }
+            closeDialog();
+            const range = `${address(r1, c1)}:${address(r2, c2)}`;
+            remember({ notice: removed ? T(`${removed} 個の重複する値が見つかり、削除されました。${seen.size} 個の一意の値が残っています。`, `${removed} duplicate values found and removed; ${seen.size} unique values remain.`) : T("重複する値は見つかりませんでした。", "No duplicate values found.") });
+            if (!postEdit([{ op: "removeDuplicates", sheet: v.sheet.name, range, columns, header: head.checked }])) remember({ notice: null });
+        });
+        ok.focus();
+    }
+    // A reference typed into a dialog (Excel's: `$A$1:$D$20`, `Sheet2!$E$1:$E$2`), as `ras book
+    // edit` takes it; null when it is not one.
+    function refOf(text) {
+        const ref = text.trim() ? parseRef(text.trim(), view.sheet) : null;
+        if (!ref) return null;
+        const area = ref.r1 === ref.r2 && ref.c1 === ref.c2 ? address(ref.r1, ref.c1) : `${address(ref.r1, ref.c1)}:${address(ref.r2, ref.c2)}`;
+        return { ref, text: ref.sheet === view.sheet ? area : `${sheetPrefix(ref.sheet.name)}${area}` };
+    }
+    function askAdvancedFilter() {
+        if (!editable || busy || !sel || !view || sel.kind === "all" || !oneArea()) return;
+        if (entry) commit(null);
+        const v = view;
+        const [r1, c1, r2, c2] = dataArea();
+        const form = openDialog(T("フィルター オプションの設定", "Advanced Filter"), "advdlg");
+        form.appendChild(el("div", "lbl", T("抽出先", "Action")));
+        const where = (value, text, on) => {
+            const line = form.appendChild(el("label", "radio"));
+            const radio = line.appendChild(el("input"));
+            radio.type = "radio";
+            radio.name = "action";
+            radio.value = value;
+            radio.checked = on;
+            line.appendChild(document.createTextNode(text));
+            return radio;
+        };
+        where("in", T("選択範囲内", "Filter the list, in-place"), true);
+        const elsewhere = where("copy", T("指定した範囲", "Copy to another location"), false);
+        const list = field(form, T("リスト範囲:", "List range:"));
+        list.value = absText({ r1, c1, r2, c2 }).slice(1);
+        const criteria = field(form, T("検索条件範囲:", "Criteria range:"));
+        const copy = field(form, T("抽出範囲:", "Copy to:"));
+        const unique = check(form, T("重複するレコードは無視する", "Unique records only"), false);
+        const sync = () => (copy.disabled = !elsewhere.checked);
+        for (const r of form.querySelectorAll("input[type=radio]")) r.addEventListener("change", sync);
+        sync();
+        dialogButtons(form);
+        const wrong = (input, message) => {
+            input.setCustomValidity(message);
+            input.reportValidity();
+        };
+        for (const input of [list, criteria, copy]) input.addEventListener("input", () => input.setCustomValidity(""));
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            const l = refOf(list.value);
+            if (!l || l.ref.sheet !== v.sheet) return wrong(list, T("リスト範囲が正しくありません。", "The list range is not valid."));
+            const op = { op: "advancedFilter", sheet: v.sheet.name, range: l.text };
+            if (criteria.value.trim()) {
+                const c = refOf(criteria.value);
+                if (!c) return wrong(criteria, T("検索条件範囲が正しくありません。", "The criteria range is not valid."));
+                op.criteria = c.text;
+            }
+            if (elsewhere.checked) {
+                const c = refOf(copy.value);
+                if (!c) return wrong(copy, T("抽出範囲が正しくありません。", "The extract range is not valid."));
+                op.copyTo = c.text;
+            }
+            if (unique.checked) op.unique = true;
+            closeDialog();
+            postEdit([op]);
+        });
+        list.focus();
+        list.select();
     }
 
     // The icons of the ribbon (16 × 16, drawn larger on the large buttons).
@@ -9323,6 +9642,12 @@
         height: '<path d="M8 1.5v13M6 3.5l2-2 2 2M6 12.5l2 2 2-2M3 1.5h10M3 14.5h10"/>',
         width: '<path d="M1.5 8h13M3.5 6l-2 2 2 2M12.5 6l2 2-2 2M1.5 3v10M14.5 3v10"/>',
         condFormat: '<rect x="1.5" y="1.5" width="13" height="13"/><path d="M1.5 5.8h13M1.5 10.2h13M5.5 1.5v13"/><path d="M7 2.9h6.2v1.6H7zM7 7.2h3v1.6H7zM7 11.5h4.6v1.6H7z" fill="currentColor" stroke="none"/>',
+        removeDuplicates: '<rect x="1.5" y="1.5" width="9" height="13"/><path d="M1.5 5.5h9M1.5 9.5h9M6 1.5v13"/><path d="m10.5 10 4 4M14.5 10l-4 4" stroke="#c42b1c" stroke-width="1.6"/>',
+        advancedFilter: '<path d="M2 2.5h10L8.2 7v5l-2.4-1.2V7z"/><path d="M11 9.5h4M11 12h4M11 14.5h4"/>',
+        normalView: '<rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 6.2h13M1.5 9.8h13M5.8 2.5v11M10.2 2.5v11"/>',
+        pageBreakView: '<rect x="1.5" y="1.5" width="13" height="13" fill="#a0a0a0" stroke="none"/><rect x="2.5" y="2.5" width="8" height="11" fill="#fff" stroke="#0000d0"/><path d="M2.5 8h8" stroke="#0000d0" stroke-dasharray="1.5 1"/>',
+        printArea: '<rect x="2.5" y="1.5" width="11" height="13"/><rect x="4.5" y="4" width="7" height="6" stroke-dasharray="1.5 1"/><path d="M4.5 12h7"/>',
+        pageBreaks: '<path d="M3.5 1.5h9v5h-9zM3.5 9.5h9v5h-9z"/><path d="M1 8h14" stroke-dasharray="2 1.2"/>',
         controls: '<rect x="1.5" y="2.5" width="6" height="4" rx=".8"/><rect x="9.5" y="2.5" width="5" height="5"/><path d="m10.5 5 1.2 1.2 1.8-2.2"/><circle cx="4.5" cy="11.5" r="2.5"/><rect x="9" y="9.5" width="5.5" height="4"/>',
     };
     function icon(name, large) {
@@ -9486,6 +9811,22 @@
             return s;
         };
         const sep = () => into.appendChild(el("span", "rsep"));
+        // A check box (表示 > 目盛線, 見出し).
+        const checkbox = (key, label, title, act) => {
+            const line = into.appendChild(el("label", "rcheck"));
+            line.title = title;
+            const box = line.appendChild(el("input"));
+            box.type = "checkbox";
+            box.dataset.tool = key;
+            line.appendChild(el("span", null, label));
+            box.addEventListener("change", () => {
+                act(box.checked);
+                closeOpen();
+                focusGrid();
+            });
+            tools[key] = box;
+            return box;
+        };
         // The small button at the corner of a group's label (Excel's dialog box launcher).
         const launcher = (title, act) => {
             const label = into.closest(".rgroup").querySelector(".rlabel");
@@ -9938,7 +10279,7 @@
                 item(pop, T("ユーザー設定の並べ替え…", "Custom Sort…"), askSort);
                 pop.appendChild(el("hr"));
                 item(pop, T("フィルター", "Filter"), toggleFilter, "Ctrl+Shift+L").classList.toggle("on", !!(view && view.sheet.filter));
-                item(pop, T("クリア", "Clear"), clearFilters).disabled = !(view && view.sheet.filter && Object.keys(view.sheet.filterColumns || {}).length);
+                item(pop, T("クリア", "Clear"), clearFilters).disabled = !(view && (view.sheet.advancedFilter || (view.sheet.filter && Object.keys(view.sheet.filterColumns || {}).length)));
             },
         });
         button("findSelect", {
@@ -10058,7 +10399,9 @@
         button("filter", { icon: "filter", label: T("フィルター", "Filter"), large: true, title: T("フィルター（Ctrl+Shift+L）", "Filter (Ctrl+Shift+L)"), edits: true, act: toggleFilter });
         stack();
         button("filterClear", { icon: "filterClear", label: T("クリア", "Clear"), showLabel: true, title: T("フィルターの条件をすべてクリア", "Clear all filter criteria"), edits: true, act: clearFilters });
+        button("advancedFilter", { icon: "advancedFilter", label: T("詳細設定", "Advanced"), showLabel: true, title: T("詳細設定: 検索条件範囲の条件で行を絞り込むか、ほかの場所に抽出します", "Advanced: filters the rows by the criteria of a range, or copies them to another place"), edits: true, act: askAdvancedFilter });
         group(dataTab, T("データ ツール", "Data Tools"));
+        button("removeDuplicates", { icon: "removeDuplicates", label: T("重複の\n削除", "Remove\nDuplicates"), large: true, cls: "two", title: T("重複の削除: 選択した列で、前の行と同じ値の行を削除します", "Remove Duplicates: deletes the rows whose values in the columns chosen repeat a row before them"), edits: true, act: askRemoveDuplicates });
         button("validation", {
             icon: "validation",
             label: T("データの\n入力規則", "Data\nValidation"),
@@ -10079,7 +10422,56 @@
 
         // ---- 表示
         const viewTab = tab("view", T("表示", "View"));
+        group(viewTab, T("ブックの表示", "Workbook Views"));
+        button("normalView", { icon: "normalView", label: T("標準", "Normal"), large: true, title: T("標準: シートを標準の表示で表示します", "Normal: shows the sheet in the normal view"), act: () => saveView({ view: "normal" }) }).dataset.view = "normal";
+        button("pageBreakView", { icon: "pageBreakView", label: T("改ページ\nプレビュー", "Page Break\nPreview"), large: true, cls: "two", title: T("改ページ プレビュー: 印刷したときにページが区切られる位置を表示します", "Page Break Preview: shows where the pages break when the sheet is printed"), act: () => saveView({ view: "pageBreakPreview" }) }).dataset.view = "pageBreakPreview";
+        group(viewTab, T("表示", "Show"));
+        stack();
+        checkbox("showGrid", T("目盛線", "Gridlines"), T("セルの間の線を表示します", "Shows the lines between the cells"), (on) => saveView({ gridlines: on }));
+        checkbox("showHeadings", T("見出し", "Headings"), T("行と列の見出しを表示します", "Shows the row and column headings"), (on) => saveView({ headings: on }));
+        // (Excel's ページ レイアウト > ページ設定, here with the views of the pages.)
+        group(viewTab, T("ページ設定", "Page Setup"));
+        button("printArea", {
+            icon: "printArea",
+            label: T("印刷範囲", "Print\nArea"),
+            large: true,
+            edits: true,
+            title: T("印刷範囲: 印刷するシートの範囲を設定します", "Print Area: marks the area of the sheet to print"),
+            menu: (anchor) => {
+                const pop = openPop(anchor, "printareas");
+                item(pop, T("印刷範囲の設定", "Set Print Area"), () => setPrintArea(false));
+                item(pop, T("印刷範囲のクリア", "Clear Print Area"), () => setPrintArea(true));
+            },
+        });
+        button("pageBreaks", {
+            icon: "pageBreaks",
+            label: T("改ページ", "Breaks"),
+            large: true,
+            edits: true,
+            title: T("改ページ: 選択したセルの上と左で次のページを始めます", "Breaks: starts a new page above and to the left of the selected cell"),
+            menu: (anchor) => {
+                const pop = openPop(anchor, "breaks");
+                item(pop, T("改ページの挿入", "Insert Page Break"), () => pageBreak("insert")).disabled = !!(sel && sel.ar === 0 && sel.ac === 0);
+                item(pop, T("改ページの解除", "Remove Page Break"), () => pageBreak("remove")).disabled = !breakAtActive();
+                item(pop, T("すべての改ページを解除", "Reset All Page Breaks"), () => pageBreak("reset")).disabled = !(view && view.sheet.pages && (view.sheet.pages.manualRows.length || view.sheet.pages.manualCols.length));
+            },
+        });
         group(viewTab, T("ズーム", "Zoom"));
+        // (And in the status bar, left of the zoom, as Excel's.)
+        for (const [mode, name, label] of [
+            ["pageBreakPreview", "pageBreakView", T("改ページ プレビュー", "Page Break Preview")],
+            ["normal", "normalView", T("標準", "Normal")],
+        ]) {
+            const b = $("zoom").insertBefore(el("button", "viewbtn"), $("zoom").firstChild);
+            b.type = "button";
+            b.title = label;
+            b.dataset.view = mode;
+            b.appendChild(icon(name, false));
+            b.addEventListener("click", () => {
+                saveView({ view: mode });
+                focusGrid();
+            });
+        }
         button("zoomBox", { icon: "zoom", label: T("ズーム", "Zoom"), large: true, menu: (anchor) => openZoomBox(anchor) });
         button("zoom100", { icon: "zoom100", label: "100%", large: true, title: T("100% に戻す", "Reset to 100%"), act: () => setZoom(100) });
         button("zoomSel", { icon: "zoomSel", label: T("選択範囲に合わせて\n拡大/縮小", "Zoom to\nSelection"), large: true, cls: "two", act: zoomToSelection });
@@ -10283,7 +10675,7 @@
         tools.numberFormat.value = NUMBER_FORMATS.some(([c]) => c === code) ? code : "";
         tools.merge.classList.toggle("on", !!sel && single(sel) && mergedIn(sel));
         tools.filter.classList.toggle("on", !!view.sheet.filter);
-        tools.filterClear.disabled = !editable || !(view.sheet.filter && Object.keys(view.sheet.filterColumns || {}).length);
+        tools.filterClear.disabled = !editable || !(view.sheet.advancedFilter || (view.sheet.filter && Object.keys(view.sheet.filterColumns || {}).length));
         tools.freeze.classList.toggle("on", !!(view.fr || view.fc));
     }
     makeRibbon();
@@ -13580,6 +13972,11 @@
             if (saved.findAfter) findNext(false);
             if (saved.findReplaced) findStatus(T(`${saved.findReplaced} 件を置換しました。`, `Replaced ${saved.findReplaced} cell(s).`));
             remember({ findAfter: false, findReplaced: 0 });
+        }
+        if (saved.notice) {
+            const notice = saved.notice;
+            remember({ notice: null });
+            infoBox(notice);
         }
         // Fonts that come late change the heights of rows: the objects follow them.
         if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => view && view.sheet === first && placeObjects(view));

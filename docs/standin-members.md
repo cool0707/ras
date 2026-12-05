@@ -2,7 +2,7 @@
 
 RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。ここに無いオブジェクト（`Chart`・`Characters`・`PivotTable` など）のメンバーは検査しません。
 
-626 / 951 個のメンバーを互換レイヤーで使えます。
+635 / 951 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -449,7 +449,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Range
 
-87 / 131 個
+93 / 131 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -461,14 +461,14 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `advancedFilter` | `Range.AdvancedFilter` | ✓ |
 | `application` | `Range.Application` | ✓ |
 | `areas` | `Range.Areas` | ✓ |
-| `autoFill` | `Range.AutoFill` | ✗ |
+| `autoFill` | `Range.AutoFill` | ✓ |
 | `autoFilter` | `Range.AutoFilter` | ✓ |
 | `autoFit` | `Range.AutoFit` | ✓ |
 | `borderAround` | `Range.BorderAround` | ✓ |
 | `borders` | `Range.Borders` | ✓ |
 | `calculate` | `Range.Calculate` | ✓ |
 | `cells` | `Range.Cells` | ✓ |
-| `characters` | `Range.Characters` | ✗ |
+| `characters` | `Range.Characters` | ✓ |
 | `checkSpelling` | `Range.CheckSpelling` | ✗ |
 | `clear` | `Range.Clear` | ✓ |
 | `clearComments` | `Range.ClearComments` | ✓ |
@@ -501,9 +501,9 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `entireRow` | `Range.EntireRow` | ✓ |
 | `exportAsFixedFormat` | `Range.ExportAsFixedFormat` | ✗ |
 | `fillDown` | `Range.FillDown` | ✓ |
-| `fillLeft` | `Range.FillLeft` | ✗ |
+| `fillLeft` | `Range.FillLeft` | ✓ |
 | `fillRight` | `Range.FillRight` | ✓ |
-| `fillUp` | `Range.FillUp` | ✗ |
+| `fillUp` | `Range.FillUp` | ✓ |
 | `find` | `Range.Find` | ✓ |
 | `findNext` | `Range.FindNext` | ✓ |
 | `findPrevious` | `Range.FindPrevious` | ✓ |
@@ -543,7 +543,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `offset` | `Range.Offset` | ✓ |
 | `orientation` | `Range.Orientation` | ✓ |
 | `outlineLevel` | `Range.OutlineLevel` | ✗ |
-| `pageBreak` | `Range.PageBreak` | ✗ |
+| `pageBreak` | `Range.PageBreak` | ✓ |
 | `parent` | `Range.Parent` | ✓ |
 | `pasteSpecial` | `Range.PasteSpecial` | ✓ |
 | `pivotTable` | `Range.PivotTable` | ✗ |
@@ -556,7 +556,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `range` | `Range.Range` | ✓ |
 | `removeDuplicates` | `Range.RemoveDuplicates` | ✓ |
 | `removeSubtotal` | `Range.RemoveSubtotal` | ✗ |
-| `replace` | `Range.Replace` | ✗ |
+| `replace` | `Range.Replace` | ✓ |
 | `resize` | `Range.Resize` | ✓ |
 | `row` | `Range.Row` | ✓ |
 | `rowDifferences` | `Range.RowDifferences` | ✗ |
@@ -805,7 +805,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Worksheet
 
-41 / 65 個
+44 / 65 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -832,7 +832,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `evaluate` | `Worksheet.Evaluate` | ✓ |
 | `exportAsFixedFormat` | `Worksheet.ExportAsFixedFormat` | ✗ |
 | `filterMode` | `Worksheet.FilterMode` | ✓ |
-| `hPageBreaks` | `Worksheet.HPageBreaks` | ✗ |
+| `hPageBreaks` | `Worksheet.HPageBreaks` | ✓ |
 | `hyperlinks` | `Worksheet.Hyperlinks` | ✓ |
 | `index` | `Worksheet.Index` | ✓ |
 | `listObjects` | `Worksheet.ListObjects` | ✓ |
@@ -857,7 +857,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `protectScenarios` | `Worksheet.ProtectScenarios` | ✗ |
 | `queryTables` | `Worksheet.QueryTables` | ✗ |
 | `range` | `Worksheet.Range` | ✓ |
-| `resetAllPageBreaks` | `Worksheet.ResetAllPageBreaks` | ✗ |
+| `resetAllPageBreaks` | `Worksheet.ResetAllPageBreaks` | ✓ |
 | `rows` | `Worksheet.Rows` | ✓ |
 | `saveAs` | `Worksheet.SaveAs` | ✗ |
 | `scrollArea` | `Worksheet.ScrollArea` | ✗ |
@@ -873,7 +873,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `unprotect` | `Worksheet.Unprotect` | ✓ |
 | `usedRange` | `Worksheet.UsedRange` | ✓ |
 | `visible` | `Worksheet.Visible` | ✓ |
-| `vPageBreaks` | `Worksheet.VPageBreaks` | ✗ |
+| `vPageBreaks` | `Worksheet.VPageBreaks` | ✓ |
 
 ## Excel.WorksheetFunction
 
