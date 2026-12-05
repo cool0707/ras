@@ -897,6 +897,37 @@ pub enum CallTarget {
     /// Calling a function-typed value (closure object).
     Closure,
     Dynamic,
+    /// `new` of a built-in type.
+    New(BuiltinNew),
+}
+
+/// A type `new` makes without a declaration of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuiltinNew {
+    /// `new Error(message, code?)`
+    Error,
+    /// `new Array<T>(length)` / `new Array<T>(rows, columns)`
+    Array,
+    /// `new Map<K, V>()` (a map of structs is an instance of a class instead)
+    Map,
+}
+
+impl BuiltinNew {
+    /// The built-in type a `new` names, by its spelling (no declaration can take these names).
+    pub fn of(ty: &ast::TypeRef) -> Option<BuiltinNew> {
+        let ast::TypeRef::Named { path, .. } = ty else {
+            return None;
+        };
+        match path.as_slice() {
+            [one] => match one.text.as_str() {
+                "Error" => Some(BuiltinNew::Error),
+                "Array" => Some(BuiltinNew::Array),
+                "Map" => Some(BuiltinNew::Map),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -938,6 +969,8 @@ pub struct TypeInfo {
     pub positional_args: HashMap<ExprId, Rc<[ast::Expr]>>,
     /// `target.on("<Event>", handler)` calls (spec §12.2.3) → what they do.
     pub event_binds: HashMap<ExprId, EventBind>,
+    /// `x instanceof T` → the resolved `T` (in a generic function, with its type parameters).
+    pub instanceof_types: HashMap<ExprId, Type>,
 }
 
 /// What a call of `target.on("<Event>", handler)` / `target.addEventListener(…)` does

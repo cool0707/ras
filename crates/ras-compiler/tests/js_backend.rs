@@ -2656,3 +2656,23 @@ fn a_conditional_into_any_keeps_each_branch_as_it_is() {
         .text;
     assert!(!js.contains("cstr(n)"), "{js}");
 }
+
+#[test]
+fn instanceof_through_an_alias() {
+    let src = r#"
+class Circle { r: double = 1; }
+class Square { s: double = 2; }
+type C = Circle;
+export function f(x: Circle | Square): boolean {
+    return x instanceof C;
+}
+"#;
+    let (_, out) = compile(&[("main", src)]);
+    let js = &out
+        .files
+        .iter()
+        .find(|f| f.rel_path == "main.js")
+        .unwrap()
+        .text;
+    assert!(js.contains("(x instanceof Circle)"), "{js}");
+}

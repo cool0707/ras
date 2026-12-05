@@ -1511,11 +1511,9 @@ impl<'p> Lowerer<'p> {
         let src = lit(format!("\"{}\"", self.pc.display_name));
         let raise = VExpr::Name("Err".into()).member("Raise");
         let default_code = bin("+", name("vbObjectError"), long(513));
-        match &e.peel().kind {
-            ExprKind::New {
-                ty: ast::TypeRef::Named { path, .. },
-                args,
-            } if path.len() == 1 && path[0].text == "Error" => {
+        let peeled = e.peel();
+        match &peeled.kind {
+            ExprKind::New { args, .. } if self.builtin_new(peeled) == Some(BuiltinNew::Error) => {
                 let msg = args
                     .first()
                     .map(|a| self.expr(a))

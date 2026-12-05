@@ -671,7 +671,7 @@ impl<'p> Lowerer<'p> {
                 t
             }
             ExprKind::Call { .. } => self.call(e, true).unwrap_or_else(|| lit("Empty")),
-            ExprKind::New { ty, args } => self.new_expr(e, ty, self.info().call_args(e.id, args)),
+            ExprKind::New { args, .. } => self.new_expr(e, self.info().call_args(e.id, args)),
             // Reordered into the call's arguments by the checker (spec §3.3).
             ExprKind::NamedArg { value, .. } => self.expr(value),
             ExprKind::Member { object, name, .. } => self.member_expr(e, object, &name.text),
@@ -685,11 +685,9 @@ impl<'p> Lowerer<'p> {
                 let v = self.expr(expr);
                 self.convert(v, &from, &to)
             }
-            ExprKind::InstanceOf { expr, ty } => {
+            ExprKind::InstanceOf { expr, .. } => {
                 let v = self.expr(expr);
-                let tps: Vec<TypeParamDef> = Vec::new();
-                let _ = tps;
-                let target = self.resolve_static_type(ty);
+                let target = self.instanceof_target(e);
                 let cname = match &target {
                     Type::Class(c, args) => self.class_name(*c, args),
                     _ => "Object".into(),
@@ -699,38 +697,12 @@ impl<'p> Lowerer<'p> {
         }
     }
 
-    /// Resolves a type written in an expression (`x instanceof T`) in the current instantiation.
-    fn resolve_static_type(&mut self, t: &ast::TypeRef) -> Type {
-        let ast::TypeRef::Named { path, args, .. } = t else {
-            return Type::Error;
-        };
-        let m = self.src_module();
-        let sym = if path.len() == 1 {
-            if let Some(b) = self.frame().env.get(&path[0].text) {
-                return b.clone();
-            }
-            self.prog.modules[m]
-                .scope
-                .get(&path[0].text)
-                .or_else(|| self.prog.globals.get(&path[0].text))
-                .cloned()
-        } else {
-            match self.prog.modules[m].scope.get(&path[0].text) {
-                Some(Sym::Module(t)) => self.prog.modules[*t].exports.get(&path[1].text).cloned(),
-                _ => self
-                    .prog
-                    .namespaces
-                    .get(&path[0].text)
-                    .and_then(|n| n.get(&path[1].text))
-                    .cloned(),
-            }
-        };
-        match sym {
-            Some(Sym::Class(c)) => {
-                let targs = args.iter().map(|a| self.resolve_static_type(a)).collect();
-                Type::Class(c, targs)
-            }
-            _ => Type::Error,
+    /// The type `e` (`x instanceof T`) tests for, as the checker resolved it, in the current
+    /// instantiation.
+    fn instanceof_target(&self, e: &Expr) -> Type {
+        match self.info().instanceof_types.get(&e.id) {
+            Some(t) => self.subst(t),
+            None => Type::Error,
         }
     }
 
@@ -1705,10 +1677,7 @@ impl<'p> Lowerer<'p> {
                 }
                 true
             }
-            ExprKind::New {
-                ty: ast::TypeRef::Named { path, .. },
-                args,
-            } if path.len() == 1 && path[0].text == "Array" => {
+            ExprKind::New { args, .. } if self.builtin_new(e) == Some(BuiltinNew::Array) => {
                 let refs: Vec<&Expr> = args.iter().collect();
                 let sizes = self.operands(&refs);
                 let dims: Vec<(VExpr, VExpr)> = sizes
@@ -2503,7 +2472,7 @@ impl<'p> Lowerer<'p> {
                 let argv = self.operands(&refs);
                 self.finish_call(o.member("Apply"), argv, want, false)
             }
-            CallTarget::Dynamic | CallTarget::Ctor(_) => {
+            CallTarget::Dynamic | CallTarget::Ctor(_) | CallTarget::New(_) => {
                 let target = match &c.kind {
                     ExprKind::Member { object, name, .. } => {
                         let o = self.expr(object);
@@ -2546,24 +2515,25 @@ impl<'p> Lowerer<'p> {
         }
     }
 
-    fn new_expr(&mut self, e: &Expr, ty: &ast::TypeRef, args: &[Expr]) -> VExpr {
-        if let ast::TypeRef::Named { path, .. } = ty {
-            if path.len() == 1 {
-                match path[0].text.as_str() {
-                    "Error" => {
-                        let refs: Vec<&Expr> = args.iter().collect();
-                        let argv = self.operands(&refs);
-                        return call("RAS_MakeError", argv);
-                    }
-                    "Map" if matches!(self.ty(e), Type::Map(..)) => {
-                        return call("CreateObject", vec![lit("\"Scripting.Dictionary\"")])
-                    }
-                    "Array" => return self.array_value(e),
-                    _ => {}
-                }
-            }
+    /// The built-in type `e` (a `new`) makes, as the checker found it.
+    pub(crate) fn builtin_new(&self, e: &Expr) -> Option<BuiltinNew> {
+        match self.info().calls.get(&e.id)?.target {
+            CallTarget::New(b) => Some(b),
+            _ => None,
         }
+    }
+
+    fn new_expr(&mut self, e: &Expr, args: &[Expr]) -> VExpr {
         match self.info().calls.get(&e.id).map(|c| c.target.clone()) {
+            Some(CallTarget::New(BuiltinNew::Error)) => {
+                let refs: Vec<&Expr> = args.iter().collect();
+                let argv = self.operands(&refs);
+                call("RAS_MakeError", argv)
+            }
+            Some(CallTarget::New(BuiltinNew::Map)) => {
+                call("CreateObject", vec![lit("\"Scripting.Dictionary\"")])
+            }
+            Some(CallTarget::New(BuiltinNew::Array)) => self.array_value(e),
             Some(CallTarget::Ctor(c)) => {
                 let def = &self.prog.classes[c];
                 let targs: Vec<Type> = match self.ty(e) {

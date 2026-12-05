@@ -1367,6 +1367,28 @@ impl Collector {
     }
 
     fn declare_item(&mut self, m: ModuleId, target: &Target, item: &Item, is_typedef: bool) {
+        let type_name = match item {
+            Item::Class(c) => Some(&c.name),
+            Item::Struct(s) => Some(&s.name),
+            Item::Enum(e) => Some(&e.name),
+            Item::TypeAlias(a) => Some(&a.name),
+            _ => None,
+        };
+        // A type named like a built-in one could not be written: the built-in one wins.
+        if let Some(n) = type_name.filter(|n| is_builtin_type_name(&n.text)) {
+            if !matches!(target, Target::Namespace(_)) {
+                self.err(
+                    m,
+                    n.span,
+                    "E0110",
+                    ras_i18n::trf!(
+                        "`{}` は組み込みの型の名前なので、型の名前には使えません",
+                        "`{}` is the name of a built-in type and cannot name a type",
+                        n.text
+                    ),
+                );
+            }
+        }
         match item {
             Item::Fn(f) => {
                 let kind = if is_typedef || f.declared {
@@ -2916,6 +2938,26 @@ fn primitive(name: &str) -> Option<Type> {
         "null" | "undefined" => Type::Null,
         _ => return None,
     })
+}
+
+/// Names a type annotation or a `new` resolves without a declaration (besides [`PRIMITIVE_NAMES`]).
+pub const BUILTIN_TYPE_NAMES: &[&str] = &[
+    "Array",
+    "Map",
+    "Error",
+    "Comparable",
+    "Numeric",
+    "ObjectType",
+    "null",
+    "undefined",
+    "wstr",
+    "astr",
+    "number",
+];
+
+/// A name no declared type can have: a primitive or a built-in type.
+pub fn is_builtin_type_name(name: &str) -> bool {
+    PRIMITIVE_NAMES.contains(&name) || BUILTIN_TYPE_NAMES.contains(&name)
 }
 
 pub const PRIMITIVE_NAMES: &[&str] = &[

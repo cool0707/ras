@@ -61,8 +61,6 @@ struct FnCtx {
     db_null_names: HashSet<String>,
     /// Locals whose type is narrowed by `instanceof` / `typeof` here (innermost last).
     narrowed: Vec<(LocalId, Type)>,
-    /// `x instanceof T` → the resolved `T`.
-    instanceof_types: HashMap<ExprId, Type>,
     /// Method of a union-typed receiver (callee member expression) → the methods of the other members.
     union_calls: HashMap<ExprId, Vec<(FnId, HashMap<String, Type>)>>,
     /// Property of a union-typed receiver → (every member's is writable, the type they share).
@@ -1427,7 +1425,10 @@ impl Checker<'_> {
             ExprKind::InstanceOf { expr, .. } => {
                 let (Some(l), Some(target)) = (
                     self.guarded_local(expr),
-                    self.fx.instanceof_types.get(&cond.id),
+                    self.prog.modules[self.module]
+                        .info
+                        .instanceof_types
+                        .get(&cond.id),
                 ) else {
                     return none();
                 };
@@ -3145,7 +3146,7 @@ impl Checker<'_> {
                 let from = self.value(expr, None);
                 let tps = self.fx.type_params.clone();
                 let target = resolve_type(self.prog, self.module, &tps, ty);
-                self.fx.instanceof_types.insert(e.id, target.clone());
+                self.info().instanceof_types.insert(e.id, target.clone());
                 if !(from.is_object()
                     || from.is_mixed_union()
                     || matches!(from, Type::Any | Type::CellValue | Type::Error))
@@ -6111,8 +6112,7 @@ impl Checker<'_> {
         if !has_named(args) {
             return self.new_expr_inner(e, ty, args);
         }
-        let builtin = matches!(ty, ast::TypeRef::Named { path, .. } if path.len() == 1 && matches!(path[0].text.as_str(), "Error" | "Map" | "Array"));
-        let resolved = if builtin {
+        let resolved = if BuiltinNew::of(ty).is_some() {
             None
         } else {
             // Resolved again (with its diagnostics) by `new_expr_inner`.
@@ -6317,13 +6317,17 @@ impl Checker<'_> {
 
     fn new_expr_inner(&mut self, e: &Expr, ty: &ast::TypeRef, args: &[Expr]) -> Type {
         // Built-in constructors.
-        if let ast::TypeRef::Named {
-            path, args: targs, ..
-        } = ty
-        {
-            if path.len() == 1 {
-                match path[0].text.as_str() {
-                    "Error" => {
+        if let (Some(builtin), ast::TypeRef::Named { args: targs, .. }) = (BuiltinNew::of(ty), ty) {
+            self.info().calls.insert(
+                e.id,
+                CallInfo {
+                    target: CallTarget::New(builtin),
+                    type_args: Vec::new(),
+                },
+            );
+            {
+                match builtin {
+                    BuiltinNew::Error => {
                         if args.is_empty() || args.len() > 2 {
                             self.err(
                                 e.span,
@@ -6341,7 +6345,7 @@ impl Checker<'_> {
                         }
                         return self.error_type();
                     }
-                    "Array" => {
+                    BuiltinNew::Array => {
                         let tps = self.fx.type_params.clone();
                         let elem = match targs.first() {
                             Some(t) if targs.len() == 1 => {
@@ -6383,7 +6387,7 @@ impl Checker<'_> {
                             Type::array(elem)
                         };
                     }
-                    "Map" => {
+                    BuiltinNew::Map => {
                         let tps = self.fx.type_params.clone();
                         if targs.len() != 2 {
                             self.err(
@@ -6444,7 +6448,6 @@ impl Checker<'_> {
                         }
                         return Type::Map(Box::new(k), Box::new(v));
                     }
-                    _ => {}
                 }
             }
         }
