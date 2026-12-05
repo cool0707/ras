@@ -57,8 +57,8 @@ pub use forms::{
     RAS_FORM_MARKER,
 };
 pub use opc::{
-    custom_ui_callbacks, workbook_code_names, workbook_custom_ui, workbook_sheet_controls,
-    workbook_sheet_controls_bytes,
+    custom_ui_callbacks, msforms_class, msforms_class_id, workbook_code_names, workbook_custom_ui,
+    workbook_sheet_controls, workbook_sheet_controls_bytes,
 };
 pub use pack::{pack, pack_bytes, replace_workbook, unpack, unpack_bytes};
 pub use sheets::{

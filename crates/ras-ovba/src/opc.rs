@@ -1067,23 +1067,39 @@ pub fn workbook_custom_ui(book: &std::path::Path) -> Result<Option<String>, Ovba
     read_custom_ui(&mut package)
 }
 
-/// The MSForms control (`CommandButton`, `TextBox`, …) of an ActiveX class id; empty for
-/// another control.
-fn msforms_class(clsid: &str) -> &'static str {
-    match clsid.trim_matches(['{', '}']).to_ascii_uppercase().as_str() {
-        "D7053240-CE69-11CD-A777-00DD01143C57" => "CommandButton",
-        "978C9E23-D4B0-11CE-BF2D-00AA003F40D0" => "Label",
-        "8BD21D10-EC42-11CE-9E0D-00AA006002F3" => "TextBox",
-        "8BD21D20-EC42-11CE-9E0D-00AA006002F3" => "ListBox",
-        "8BD21D30-EC42-11CE-9E0D-00AA006002F3" => "ComboBox",
-        "8BD21D40-EC42-11CE-9E0D-00AA006002F3" => "CheckBox",
-        "8BD21D50-EC42-11CE-9E0D-00AA006002F3" => "OptionButton",
-        "8BD21D60-EC42-11CE-9E0D-00AA006002F3" => "ToggleButton",
-        "79176FB0-B7F2-11CE-97EF-00AA006D2776" => "SpinButton",
-        "DFD181E0-5E2F-11CE-A449-00AA004A803D" => "ScrollBar",
-        "4C599241-6926-101B-9992-00000B65C6F9" => "Image",
-        _ => "",
-    }
+/// The class ids of the Microsoft Forms controls a sheet can have: (class id, the name of the
+/// control). The one table of them: what reads a workbook's controls for the compiler (here)
+/// and the Excel compatibility layer (`ras-workbook`) both take it.
+const MSFORMS_CLASS_IDS: &[(&str, &str)] = &[
+    ("D7053240-CE69-11CD-A777-00DD01143C57", "CommandButton"),
+    ("978C9E23-D4B0-11CE-BF2D-00AA003F40D0", "Label"),
+    ("8BD21D10-EC42-11CE-9E0D-00AA006002F3", "TextBox"),
+    ("8BD21D20-EC42-11CE-9E0D-00AA006002F3", "ListBox"),
+    ("8BD21D30-EC42-11CE-9E0D-00AA006002F3", "ComboBox"),
+    ("8BD21D40-EC42-11CE-9E0D-00AA006002F3", "CheckBox"),
+    ("8BD21D50-EC42-11CE-9E0D-00AA006002F3", "OptionButton"),
+    ("8BD21D60-EC42-11CE-9E0D-00AA006002F3", "ToggleButton"),
+    ("79176FB0-B7F2-11CE-97EF-00AA006D2776", "SpinButton"),
+    ("DFD181E0-5E2F-11CE-A449-00AA004A803D", "ScrollBar"),
+    ("4C599241-6926-101B-9992-00000B65C6F9", "Image"),
+];
+
+/// The MSForms control (`CommandButton`, `TextBox`, …) of an ActiveX class id (with or without
+/// its braces, in either case); empty for another control.
+pub fn msforms_class(clsid: &str) -> &'static str {
+    let clsid = clsid.trim_matches(['{', '}']);
+    MSFORMS_CLASS_IDS
+        .iter()
+        .find(|(id, _)| id.eq_ignore_ascii_case(clsid))
+        .map_or("", |&(_, name)| name)
+}
+
+/// The ActiveX class id of an MSForms control by its name (`CommandButton`, `TextBox`, …).
+pub fn msforms_class_id(name: &str) -> Option<&'static str> {
+    MSFORMS_CLASS_IDS
+        .iter()
+        .find(|(_, n)| *n == name)
+        .map(|&(id, _)| id)
 }
 
 /// The ActiveX controls of the sheet part `part` (its `<controls>`): name and MSForms class.

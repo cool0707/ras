@@ -131,22 +131,29 @@ fn spec(class: &str) -> Option<Spec> {
     })
 }
 
-/// The class of an ActiveX control by its CLSID, with `MorphData`'s `DisplayStyle` (TextBox
-/// 1, ListBox 2, ComboBox 3, CheckBox 4, OptionButton 5, ToggleButton 6).
+/// The class a Microsoft Forms type is stored as, with `MorphData`'s `DisplayStyle` (TextBox
+/// 1, ListBox 2, ComboBox 3, CheckBox 4, OptionButton 5, ToggleButton 6). `None` for a type
+/// this layer does not have (an `Image`).
+fn stored_as(forms: &str) -> Option<(&'static str, u8)> {
+    Some(match forms {
+        "CommandButton" => ("CommandButton", 0),
+        "Label" => ("Label", 0),
+        "TextBox" => ("MorphData", 1),
+        "ListBox" => ("MorphData", 2),
+        "ComboBox" => ("MorphData", 3),
+        "CheckBox" => ("MorphData", 4),
+        "OptionButton" => ("MorphData", 5),
+        "ToggleButton" => ("MorphData", 6),
+        "SpinButton" => ("SpinButton", 0),
+        "ScrollBar" => ("ScrollBar", 0),
+        _ => return None,
+    })
+}
+
+/// The class of an ActiveX control by its CLSID (the table of `ras-ovba`), with `MorphData`'s
+/// `DisplayStyle`.
 pub(crate) fn class_of(clsid: &str) -> (&'static str, u8) {
-    match clsid.trim_matches(['{', '}']).to_ascii_uppercase().as_str() {
-        "D7053240-CE69-11CD-A777-00DD01143C57" => ("CommandButton", 0),
-        "978C9E23-D4B0-11CE-BF2D-00AA003F40D0" => ("Label", 0),
-        "8BD21D10-EC42-11CE-9E0D-00AA006002F3" => ("MorphData", 1),
-        "8BD21D20-EC42-11CE-9E0D-00AA006002F3" => ("MorphData", 2),
-        "8BD21D30-EC42-11CE-9E0D-00AA006002F3" => ("MorphData", 3),
-        "8BD21D40-EC42-11CE-9E0D-00AA006002F3" => ("MorphData", 4),
-        "8BD21D50-EC42-11CE-9E0D-00AA006002F3" => ("MorphData", 5),
-        "8BD21D60-EC42-11CE-9E0D-00AA006002F3" => ("MorphData", 6),
-        "79176FB0-B7F2-11CE-97EF-00AA006D2776" => ("SpinButton", 0),
-        "DFD181E0-5E2F-11CE-A449-00AA004A803D" => ("ScrollBar", 0),
-        _ => ("", 0),
-    }
+    stored_as(ras_ovba::msforms_class(clsid)).unwrap_or(("", 0))
 }
 
 /// The Microsoft Forms name of a class (`MorphData` by its display style).
@@ -166,21 +173,10 @@ pub(crate) fn forms_type(class: &str, display: u8) -> &'static str {
     }
 }
 
-/// The CLSID of a Microsoft Forms type (`CommandButton`, `TextBox`, ...).
+/// The CLSID of a Microsoft Forms type this layer has (`CommandButton`, `TextBox`, ...).
 pub(crate) fn clsid_of(forms: &str) -> Option<&'static str> {
-    Some(match forms {
-        "CommandButton" => "D7053240-CE69-11CD-A777-00DD01143C57",
-        "Label" => "978C9E23-D4B0-11CE-BF2D-00AA003F40D0",
-        "TextBox" => "8BD21D10-EC42-11CE-9E0D-00AA006002F3",
-        "ListBox" => "8BD21D20-EC42-11CE-9E0D-00AA006002F3",
-        "ComboBox" => "8BD21D30-EC42-11CE-9E0D-00AA006002F3",
-        "CheckBox" => "8BD21D40-EC42-11CE-9E0D-00AA006002F3",
-        "OptionButton" => "8BD21D50-EC42-11CE-9E0D-00AA006002F3",
-        "ToggleButton" => "8BD21D60-EC42-11CE-9E0D-00AA006002F3",
-        "SpinButton" => "79176FB0-B7F2-11CE-97EF-00AA006D2776",
-        "ScrollBar" => "DFD181E0-5E2F-11CE-A449-00AA004A803D",
-        _ => return None,
-    })
+    stored_as(forms)?;
+    ras_ovba::msforms_class_id(forms)
 }
 
 /// A CLSID as it is stored (a GUID: its first three parts little-endian).
