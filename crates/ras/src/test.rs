@@ -1331,11 +1331,7 @@ pub fn cmd(root: &Path, args: &TestArgs) -> Result<ExitCode, String> {
         }
     })
     .map_err(|e| e.to_string())?;
-    for p in ["src", "types", "forms", "test", "ras.toml"]
-        .iter()
-        .map(|sub| root.join(sub))
-        .chain(crate::shared_dirs(root))
-    {
+    for p in crate::watched_paths(root, true) {
         if p.exists() {
             watcher
                 .watch(&p, RecursiveMode::Recursive)
@@ -1356,9 +1352,11 @@ pub fn cmd(root: &Path, args: &TestArgs) -> Result<ExitCode, String> {
             if !matches!(ev.kind, notify::EventKind::Access(_)) {
                 changed.extend(ev.paths.into_iter().filter(|p| {
                     p.extension().is_some_and(|e| {
-                        ["ras", "toml", "json", "xlsx", "xlsm", "csv", "txt"]
-                            .iter()
-                            .any(|k| e.eq_ignore_ascii_case(k))
+                        [
+                            "ras", "toml", "json", "bas", "cls", "xlsx", "xlsm", "csv", "txt",
+                        ]
+                        .iter()
+                        .any(|k| e.eq_ignore_ascii_case(k))
                     })
                 }));
             }

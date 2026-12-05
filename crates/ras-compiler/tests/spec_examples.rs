@@ -1122,6 +1122,29 @@ fn error_codes_build(files: &[(&str, &str)]) -> Vec<&'static str> {
         .collect()
 }
 
+/// `lastIndexOf` with where to start: the position goes to the runtime (it is not left out),
+/// and a name that is not ASCII at the start of a line is checked like any other
+/// (`build.erl = false`: no line number in front of it).
+#[test]
+fn last_index_of_from_a_position() {
+    let src = r#"
+export function at(s: string): int {
+    let 位置: int = s.lastIndexOf("b", 2);
+    位置 = 位置 + s.lastIndexOf("b");
+    return 位置;
+}
+"#;
+    let (_, out) = compile(&[("m", src)]);
+    let m = code(&out, "M");
+    assert!(m.contains("位置 = RAS_StrLastIndexOf(s, \"b\", 2&)"), "{m}");
+    assert!(
+        m.contains("InStrRev(s, \"b\", -1, vbBinaryCompare) - 1&"),
+        "{m}"
+    );
+    let rt = code(&out, "RAS_Runtime");
+    assert!(rt.contains("Public Function RAS_StrLastIndexOf("), "{rt}");
+}
+
 #[test]
 fn spec_13_vba_traps() {
     let src = r#"

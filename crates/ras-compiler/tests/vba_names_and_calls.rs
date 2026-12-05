@@ -174,6 +174,32 @@ fn rows_of_a_two_dimensional_array_are_taken_out_iterated_and_pushed() {
     );
 }
 
+/// A member of a class whose signature has a struct is `Friend` in VBA: its size is measured
+/// like that of a `Public` or `Private` procedure.
+#[test]
+fn a_friend_procedure_near_the_64kb_limit_is_reported() {
+    let mut src = String::from(
+        "struct Point {\n    x: int;\n}\n\nexport class Sums {\n    sum(p: Point): int {\n        let s = 0;\n",
+    );
+    for i in 0..2000 {
+        src.push_str(&format!("        s = s + p.x + {i};\n"));
+    }
+    src.push_str("        return s;\n    }\n}\n");
+    let (prog, out) = compile(&[("Sums", &src)]);
+    assert!(errors(&prog, &out).is_empty(), "{:?}", errors(&prog, &out));
+    assert!(
+        code(&out, "Sums").contains("Friend Function sum("),
+        "{}",
+        &code(&out, "Sums")[..400]
+    );
+    let w = out
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "W0903")
+        .expect("W0903");
+    assert!(w.message.contains("`sum`"), "{}", w.message);
+}
+
 #[test]
 fn a_procedure_near_the_64kb_limit_is_reported_with_its_inline_expansions() {
     let src = |calls: usize| {

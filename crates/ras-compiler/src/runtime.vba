@@ -465,6 +465,26 @@ Public Function RAS_StrSlice(ByVal s As String, ByVal startIndex As Long, Option
     End If
     If b > a Then RAS_StrSlice = Mid$(s, a + 1&, b - a)
 End Function
+'@@ proc RAS_StrLastIndexOf
+' `s.lastIndexOf(part, from)`: the last match that starts at `from` or before it (-1: none).
+' A `from` below 0 is 0, and one past the end is the end.
+Public Function RAS_StrLastIndexOf(ByVal s As String, ByVal part As String, ByVal fromIndex As Long) As Long
+    Dim last As Long
+    If fromIndex < 0& Then fromIndex = 0&
+    If fromIndex > Len(s) Then fromIndex = Len(s)
+    If Len(part) = 0& Then
+        RAS_StrLastIndexOf = fromIndex
+        Exit Function
+    End If
+    ' InStrRev takes where the match may end (1-based), and finds nothing past the end.
+    last = fromIndex + Len(part)
+    If last > Len(s) Then last = Len(s)
+    If last < 1& Then
+        RAS_StrLastIndexOf = -1&
+    Else
+        RAS_StrLastIndexOf = InStrRev(s, part, last, vbBinaryCompare) - 1&
+    End If
+End Function
 '@@ proc RAS_ClampRange
 ' An end of a range (`xs[a..b]`, spec 4.5): within 0..n. Negative values do not count from the end.
 Public Function RAS_ClampRange(ByVal i As Long, ByVal n As Long) As Long

@@ -99,7 +99,7 @@ fn strip_comment(line: &str) -> Option<String> {
     }
     // `Rem` comments.
     let t = out.trim_start();
-    if t.eq_ignore_ascii_case("rem") || t.len() > 3 && t[..4].eq_ignore_ascii_case("rem ") {
+    if t.eq_ignore_ascii_case("rem") || t.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("rem ")) {
         return Some(String::new());
     }
     Some(out)
@@ -699,6 +699,14 @@ mod tests {
     #[test]
     fn good_code_passes() {
         let code = "Option Explicit\r\n#If VBA7 Then\r\nPrivate Declare PtrSafe Function GetTickCount Lib \"kernel32\" () As Long\r\n#Else\r\nPrivate Declare Function GetTickCount Lib \"kernel32\" () As Long\r\n#End If\r\nPrivate m_x As Long\r\nPublic Property Get X() As Long\r\n    X = m_x\r\nEnd Property\r\nPublic Property Let X(ByVal v As Long)\r\n    m_x = v\r\nEnd Property\r\nPublic Function F(ByVal a As Long) As String\r\n    Dim i As Long, s As String\r\n    If a > 0 Then s = \"x:\" Else s = \"y\"\r\n    For i = 1 To a: s = s & \"'\": Next\r\n    Select Case a\r\n    Case 1: s = \"(\"\r\n10  If a = 3 Then\r\n20  End If\r\n    Case Else\r\n        Do While i > 0\r\n            i = i - 1\r\n        Loop\r\n    End Select\r\n    If a = 1 Then\r\n        MsgBox s, _\r\n            vbOKOnly ' comment (\r\n    ElseIf a = 2 Then\r\n    Else\r\n    End If\r\n    F = s\r\nEnd Function\r\n";
+        assert_eq!(check(code), Vec::<String>::new());
+    }
+
+    /// A line that starts with a name that is not ASCII (`build.erl = false`: no line number
+    /// in front of it) is not a `Rem` comment, and is read by characters.
+    #[test]
+    fn lines_that_start_with_names_that_are_not_ascii() {
+        let code = "Public Sub A()\r\n    Dim 合計 As Long\r\n    合計 = 1\r\n    値 = 合計\r\n    Rem 合計\r\nEnd Sub\r\n";
         assert_eq!(check(code), Vec::<String>::new());
     }
 

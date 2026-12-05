@@ -335,16 +335,16 @@ fn finish(
         }
         // 64KB-per-procedure limit (spec §13.8)
         let t = raw.trim_start();
-        let is_header = [
-            "Public Sub ",
-            "Private Sub ",
-            "Public Function ",
-            "Private Function ",
-            "Public Property ",
-            "Private Property ",
-        ]
-        .iter()
-        .any(|p| t.starts_with(p));
+        // (The headers the printer of `vba.rs` writes: `Friend` for a member of a class whose
+        // signature has a `Type`.)
+        let is_header = ["Public ", "Private ", "Friend "]
+            .iter()
+            .filter_map(|vis| t.strip_prefix(vis))
+            .any(|rest| {
+                ["Sub ", "Function ", "Property "]
+                    .iter()
+                    .any(|kw| rest.starts_with(kw))
+            });
         if is_header {
             proc_start = Some((i, t.split('(').next().unwrap_or(t).to_string()));
             proc_bytes = 0;

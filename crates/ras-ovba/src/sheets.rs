@@ -308,7 +308,9 @@ fn quoted(name: &str) -> String {
             || name.eq_ignore_ascii_case("c")
             || name.to_ascii_uppercase().starts_with('R') && rest_is_rc(name)
     };
-    if plain && !cell_like {
+    // (`TRUE!A1` would read as the boolean.)
+    let boolean = name.eq_ignore_ascii_case("TRUE") || name.eq_ignore_ascii_case("FALSE");
+    if plain && !cell_like && !boolean {
         name.to_string()
     } else {
         format!("'{}'", name.replace('\'', "''"))
@@ -1545,6 +1547,9 @@ mod tests {
         assert_eq!(quoted("Sales_2026"), "Sales_2026");
         assert_eq!(quoted("2026"), "'2026'");
         assert_eq!(quoted("AB12"), "'AB12'");
+        assert_eq!(quoted("TRUE"), "'TRUE'");
+        assert_eq!(quoted("false"), "'false'");
+        assert_eq!(quoted("TRUE2"), "TRUE2");
     }
 
     #[test]

@@ -1717,6 +1717,18 @@ fn shared_dirs(root: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// What `--watch` watches: the folders `ras_compiler::load_project` reads (`objects/` and the
+/// modules of `vba/` a source imports among them), `ras.toml`, the folders of `[[shared]]`,
+/// and for `ras test --watch` the tests.
+pub(crate) fn watched_paths(root: &Path, tests: bool) -> Vec<PathBuf> {
+    ["src", "types", "forms", "objects", "vba", "ras.toml"]
+        .into_iter()
+        .chain(tests.then_some("test"))
+        .map(|sub| root.join(sub))
+        .chain(shared_dirs(root))
+        .collect()
+}
+
 fn cmd_watch(root: &Path, args: &BuildArgs) -> Result<ExitCode, String> {
     use notify::{RecursiveMode, Watcher};
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1726,11 +1738,7 @@ fn cmd_watch(root: &Path, args: &BuildArgs) -> Result<ExitCode, String> {
         }
     })
     .map_err(|e| e.to_string())?;
-    for p in ["src", "types", "forms", "ras.toml"]
-        .iter()
-        .map(|sub| root.join(sub))
-        .chain(crate::shared_dirs(root))
-    {
+    for p in watched_paths(root, false) {
         if p.exists() {
             watcher
                 .watch(&p, RecursiveMode::Recursive)
@@ -1797,8 +1805,8 @@ fn is_source_event(ev: &notify::Event) -> bool {
         && ev.paths.iter().any(|p| {
             p.extension().is_some_and(|e| {
                 [
-                    "ras", "toml", "json", "bmp", "jpg", "jpeg", "png", "gif", "webp", "tif",
-                    "tiff", "ico",
+                    "ras", "toml", "json", "bas", "cls", "bmp", "jpg", "jpeg", "png", "gif",
+                    "webp", "tif", "tiff", "ico",
                 ]
                 .iter()
                 .any(|known| e.eq_ignore_ascii_case(known))
@@ -2166,4 +2174,27 @@ fn cmd_typegen(
         )
     );
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `--watch` watches every folder the project is read from.
+    #[test]
+    fn watch_covers_the_folders_of_the_project() {
+        let root = Path::new("project");
+        let names = |tests: bool| -> Vec<String> {
+            watched_paths(root, tests)
+                .iter()
+                .map(|p| p.strip_prefix(root).unwrap().display().to_string())
+                .collect()
+        };
+        let build = names(false);
+        for dir in ["src", "types", "forms", "objects", "vba", "ras.toml"] {
+            assert!(build.iter().any(|n| n == dir), "{dir}: {build:?}");
+        }
+        assert!(!build.iter().any(|n| n == "test"), "{build:?}");
+        assert!(names(true).iter().any(|n| n == "test"));
+    }
 }
