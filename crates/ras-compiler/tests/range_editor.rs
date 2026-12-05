@@ -15,7 +15,7 @@ fn analyze_one(src: &str) -> (Program, usize) {
         kind: ModuleKind::User,
         text: src.into(),
     };
-    let prog = analyze(vec![input], Config::default());
+    let prog = analyze(vec![input], Config::default(), Default::default());
     let m = prog.modules.iter().position(|md| md.key == "m").unwrap();
     (prog, m)
 }

@@ -17,6 +17,7 @@ use umya_spreadsheet::vba::{self, VbaProject};
 use crate::error::OvbaError;
 use crate::opc::{self, Package, PackagePlan, SheetKind};
 use crate::pack::{self, BookType};
+use crate::package::{self, content_types};
 use crate::same_name;
 use crate::xml::{self, Edits, TagKind};
 use crate::ProjectEdit;
@@ -237,15 +238,15 @@ struct Listed {
 fn listed_sheets(workbook: &str) -> Vec<Listed> {
     let mut out = Vec::new();
     let mut inside = false;
-    for tag in xml::tags(workbook) {
-        match (tag.local_name(), tag.kind) {
+    for tag in xml::tags(workbook, 0) {
+        match (tag.local(), tag.kind) {
             ("sheets", TagKind::Open) => inside = true,
             ("sheets", TagKind::Close) => inside = false,
             ("sheet", kind) if inside && kind != TagKind::Close => {
                 let rid = tag
                     .attributes()
                     .into_iter()
-                    .find(|a| a.local_name() == "id" && a.name.contains(':'))
+                    .find(|a| a.local() == "id" && a.name.contains(':'))
                     .map(|a| a.value())
                     .unwrap_or_default();
                 let state = tag.attr("state").unwrap_or_default();
@@ -308,7 +309,9 @@ fn quoted(name: &str) -> String {
             || name.eq_ignore_ascii_case("c")
             || name.to_ascii_uppercase().starts_with('R') && rest_is_rc(name)
     };
-    if plain && !cell_like {
+    // (`TRUE!A1` would read as the boolean.)
+    let boolean = name.eq_ignore_ascii_case("TRUE") || name.eq_ignore_ascii_case("FALSE");
+    if plain && !cell_like && !boolean {
         name.to_string()
     } else {
         format!("'{}'", name.replace('\'', "''"))
@@ -464,12 +467,6 @@ fn past_reference(chars: &[char], mut i: usize) -> usize {
     i
 }
 
-fn escape_text(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
 /// Elements whose text is a formula.
 const FORMULA_ELEMENTS: [&str; 5] = ["f", "formula", "formula1", "formula2", "definedName"];
 
@@ -483,16 +480,16 @@ fn rewrite_part(doc: &str, old: &str, new: Option<&str>) -> Option<(String, usiz
     let mut edits = Edits::default();
     let mut count = 0usize;
     let mut open: Option<usize> = None;
-    for tag in xml::tags(doc) {
+    for tag in xml::tags(doc, 0) {
         if let Some(text_start) = open.take() {
             // The text between the opening tag and the next tag.
             if tag.kind == TagKind::Close
-                && FORMULA_ELEMENTS.contains(&tag.local_name())
+                && FORMULA_ELEMENTS.contains(&tag.local())
                 && tag.start > text_start
             {
                 let text = xml::unescape(&doc[text_start..tag.start]);
                 if let Some(rewritten) = rewrite_refs(&text, old, new) {
-                    edits.replace(text_start, tag.start, escape_text(&rewritten));
+                    edits.replace(text_start..tag.start, xml::escape_text(&rewritten));
                     count += 1;
                 }
             }
@@ -500,7 +497,7 @@ fn rewrite_part(doc: &str, old: &str, new: Option<&str>) -> Option<(String, usiz
         if tag.kind == TagKind::Close {
             continue;
         }
-        let local = tag.local_name();
+        let local = tag.local();
         if tag.kind == TagKind::Open && FORMULA_ELEMENTS.contains(&local) {
             open = Some(tag.end);
         }
@@ -515,8 +512,7 @@ fn rewrite_part(doc: &str, old: &str, new: Option<&str>) -> Option<(String, usiz
             };
             if let Some(value) = rewritten {
                 edits.replace(
-                    attribute.value_start,
-                    attribute.value_end,
+                    attribute.value_start..attribute.value_end,
                     xml::escape_attr(&value),
                 );
                 count += 1;
@@ -543,10 +539,10 @@ pub fn sheet_references(book: &Path, sheet: &str) -> Result<Vec<String>, OvbaErr
     let mut out = Vec::new();
     // Defined names.
     let mut defined: Option<(String, usize)> = None;
-    for tag in xml::tags(&workbook) {
+    for tag in xml::tags(&workbook, 0) {
         if let Some((defined_name, start)) = defined.take() {
             if tag.kind == TagKind::Close
-                && tag.local_name() == "definedName"
+                && tag.local() == "definedName"
                 && rewrite_refs(&xml::unescape(&workbook[start..tag.start]), &name, None).is_some()
             {
                 out.push(ras_i18n::trf!(
@@ -555,7 +551,7 @@ pub fn sheet_references(book: &Path, sheet: &str) -> Result<Vec<String>, OvbaErr
                 ));
             }
         }
-        if tag.kind == TagKind::Open && tag.local_name() == "definedName" {
+        if tag.kind == TagKind::Open && tag.local() == "definedName" {
             // (The names of the sheet itself go with it.)
             let local = tag
                 .attr("localSheetId")
@@ -578,7 +574,7 @@ pub fn sheet_references(book: &Path, sheet: &str) -> Result<Vec<String>, OvbaErr
         }
         let mut cell = String::new();
         let mut open: Option<usize> = None;
-        for tag in xml::tags(&doc) {
+        for tag in xml::tags(&doc, 0) {
             if let Some(start) = open.take() {
                 if tag.kind == TagKind::Close
                     && rewrite_refs(&xml::unescape(&doc[start..tag.start]), &name, None).is_some()
@@ -596,7 +592,7 @@ pub fn sheet_references(book: &Path, sheet: &str) -> Result<Vec<String>, OvbaErr
             if tag.kind == TagKind::Close {
                 continue;
             }
-            match tag.local_name() {
+            match tag.local() {
                 "c" => cell = tag.attr("r").unwrap_or_default(),
                 "sheetData" => cell.clear(),
                 local if tag.kind == TagKind::Open && FORMULA_ELEMENTS.contains(&local) => {
@@ -661,10 +657,10 @@ fn reindex(
     count_after: usize,
 ) {
     let mut drop_from: Option<usize> = None;
-    for tag in xml::tags(workbook) {
+    for tag in xml::tags(workbook, 0) {
         if let Some(start) = drop_from {
-            if tag.kind == TagKind::Close && tag.local_name() == "definedName" {
-                edits.replace(start, tag.end, "");
+            if tag.kind == TagKind::Close && tag.local() == "definedName" {
+                edits.replace(start..tag.end, "");
                 drop_from = None;
             }
             continue;
@@ -672,7 +668,7 @@ fn reindex(
         if tag.kind == TagKind::Close {
             continue;
         }
-        match tag.local_name() {
+        match tag.local() {
             "definedName" => {
                 let Some(attribute) = tag.attribute("localSheetId") else {
                     continue;
@@ -682,10 +678,10 @@ fn reindex(
                 };
                 match map(old) {
                     Some(new) if new != old => {
-                        edits.replace(attribute.value_start, attribute.value_end, new.to_string())
+                        edits.replace(attribute.value_start..attribute.value_end, new.to_string())
                     }
                     Some(_) => {}
-                    None if tag.kind == TagKind::Empty => edits.replace(tag.start, tag.end, ""),
+                    None if tag.kind == TagKind::Empty => edits.replace(tag.start..tag.end, ""),
                     None => drop_from = Some(tag.start),
                 }
             }
@@ -708,12 +704,9 @@ fn reindex(
                         .min(count_after.saturating_sub(1));
                     if new != old {
                         match attribute {
-                            Some(a) => edits.replace(a.value_start, a.value_end, new.to_string()),
-                            None => edits.replace(
-                                tag.name_end,
-                                tag.name_end,
-                                format!(" {key}=\"{new}\""),
-                            ),
+                            Some(a) => edits.replace(a.value_start..a.value_end, new.to_string()),
+                            None => edits
+                                .replace(tag.name_end..tag.name_end, format!(" {key}=\"{new}\"")),
                         }
                     }
                 }
@@ -737,17 +730,17 @@ fn sheet_xml_for(doc: &str, code_name: &str, copy: bool) -> String {
     let mut edits = Edits::default();
     let mut has_sheet_pr = false;
     let mut worksheet_end = None;
-    for tag in xml::tags(doc) {
+    for tag in xml::tags(doc, 0) {
         if tag.kind == TagKind::Close {
             continue;
         }
-        match tag.local_name() {
+        match tag.local() {
             "worksheet" => worksheet_end = Some(tag.end),
             "sheetPr" if !has_sheet_pr => {
                 has_sheet_pr = true;
                 match tag.attribute("codeName") {
                     Some(a) => {
-                        edits.replace(a.value_start, a.value_end, xml::escape_attr(code_name))
+                        edits.replace(a.value_start..a.value_end, xml::escape_attr(code_name))
                     }
                     None => edits.insert(
                         tag.name_end,
@@ -757,7 +750,7 @@ fn sheet_xml_for(doc: &str, code_name: &str, copy: bool) -> String {
             }
             "sheetView" if copy => {
                 if let Some(a) = tag.attribute("tabSelected") {
-                    edits.replace(a.value_start, a.value_end, "0");
+                    edits.replace(a.value_start..a.value_end, "0");
                 }
             }
             // The printer settings stay with the sheet they were made for.
@@ -765,10 +758,10 @@ fn sheet_xml_for(doc: &str, code_name: &str, copy: bool) -> String {
                 if let Some(a) = tag
                     .attributes()
                     .into_iter()
-                    .find(|a| a.local_name() == "id" && a.name.contains(':'))
+                    .find(|a| a.local() == "id" && a.name.contains(':'))
                 {
                     let start = doc[..a.value_start].rfind(a.name).unwrap_or(a.value_start);
-                    edits.replace(start, a.value_end + 1, "");
+                    edits.replace(start..a.value_end + 1, "");
                 }
             }
             _ => {}
@@ -776,8 +769,8 @@ fn sheet_xml_for(doc: &str, code_name: &str, copy: bool) -> String {
     }
     if !has_sheet_pr {
         if let Some(at) = worksheet_end {
-            let prefix = xml::tags(doc)
-                .find(|t| t.local_name() == "worksheet")
+            let prefix = xml::tags(doc, 0)
+                .find(|t| t.local() == "worksheet")
                 .map(|t| t.prefix().to_string())
                 .unwrap_or_default();
             edits.insert(
@@ -806,23 +799,15 @@ fn relationships(
     let Some((doc, _)) = package_text(package, &opc::rels_part_for(part))? else {
         return Ok(Vec::new());
     };
-    Ok(xml::tags(&doc)
-        .filter(|t| t.kind != TagKind::Close && t.local_name() == "Relationship")
-        .map(|t| {
-            let external = t
-                .attr("TargetMode")
-                .is_some_and(|m| m.eq_ignore_ascii_case("External"));
-            let target = t.attr("Target").unwrap_or_default();
-            (
-                t.attr("Id").unwrap_or_default(),
-                t.attr("Type").unwrap_or_default(),
-                if external {
-                    target
-                } else {
-                    opc::resolve_target(part, &target)
-                },
-                external,
-            )
+    Ok(package::relationships(&doc)
+        .into_iter()
+        .map(|r| {
+            let target = if r.external {
+                r.target
+            } else {
+                opc::resolve_target(part, &r.target)
+            };
+            (r.id, r.rel_type, target, r.external)
         })
         .collect())
 }
@@ -860,10 +845,7 @@ fn insert_sheet(
     // The relationship of the workbook to it.
     let rels_doc = read_text(package, &layout.workbook_rels_part)?;
     let existing = relationships(package, &layout.workbook_part)?;
-    let rid = (1..)
-        .map(|n| format!("rId{n}"))
-        .find(|id| !existing.iter().any(|r| r.0 == *id))
-        .expect("a free id");
+    let rid = package::rels::unused_id(&rels_doc);
     let rel_type = existing
         .iter()
         .find(|r| r.1.ends_with("/worksheet"))
@@ -874,21 +856,9 @@ fn insert_sheet(
         Some(relative) if !workbook_dir.is_empty() => relative.to_string(),
         _ => format!("/{part}"),
     };
-    let close = rels_doc
-        .rfind("</")
-        .ok_or_else(|| OvbaError::Format("the workbook relationships are not closed".into()))?;
-    let prefix = xml::tags(&rels_doc)
-        .find(|t| t.local_name() == "Relationship")
-        .map(|t| t.prefix().to_string())
-        .unwrap_or_default();
     let mut rels_edits = Edits::default();
-    rels_edits.insert(
-        close,
-        format!(
-            "<{prefix}Relationship Id=\"{rid}\" Type=\"{rel_type}\" Target=\"{}\"/>",
-            xml::escape_attr(&target)
-        ),
-    );
+    package::rels::add(&rels_doc, &rid, &rel_type, &target, false, &mut rels_edits)
+        .ok_or_else(|| OvbaError::Format("the workbook relationships are not closed".into()))?;
     changes.replace.insert(
         layout.workbook_rels_part.clone(),
         rels_edits.apply(&rels_doc).into_bytes(),
@@ -906,38 +876,27 @@ fn insert_sheet(
             .unwrap_or(package.read(&types_part)?.unwrap_or_default()),
     )
     .map_err(|_| OvbaError::Format("[Content_Types].xml is not UTF-8".into()))?;
-    let content_type = xml::tags(&types)
-        .filter(|t| t.local_name() == "Override")
-        .find_map(|t| {
-            t.attr("ContentType")
-                .filter(|c| c.ends_with("worksheet+xml"))
-        })
+    let content_type = content_types::overrides(&types)
+        .into_iter()
+        .map(|(_, content_type)| content_type)
+        .find(|c| c.ends_with("worksheet+xml"))
         .unwrap_or_else(|| CT_WORKSHEET.to_string());
-    let close = types
-        .rfind("</")
-        .ok_or_else(|| OvbaError::Format("[Content_Types].xml is not closed".into()))?;
-    let prefix = xml::tags(&types)
-        .find(|t| t.local_name() == "Override" || t.local_name() == "Default")
-        .map(|t| t.prefix().to_string())
-        .unwrap_or_default();
     let mut type_edits = Edits::default();
-    type_edits.insert(
-        close,
-        format!("<{prefix}Override PartName=\"/{part}\" ContentType=\"{content_type}\"/>"),
-    );
+    content_types::add_override(&types, &part, &content_type, &mut type_edits)
+        .ok_or_else(|| OvbaError::Format("[Content_Types].xml is not closed".into()))?;
     changes
         .replace
         .insert(types_part, type_edits.apply(&types).into_bytes());
     // The workbook part.
     let sheet_id = listed.iter().map(|l| l.sheet_id).max().unwrap_or(0) + 1;
-    let (tag_prefix, rid_attr) = xml::tags(workbook)
-        .find(|t| t.local_name() == "sheet" && t.kind != TagKind::Close)
+    let (tag_prefix, rid_attr) = xml::tags(workbook, 0)
+        .find(|t| t.local() == "sheet" && t.kind != TagKind::Close)
         .map(|t| {
             (
                 t.prefix().to_string(),
                 t.attributes()
                     .into_iter()
-                    .find(|a| a.local_name() == "id" && a.name.contains(':'))
+                    .find(|a| a.local() == "id" && a.name.contains(':'))
                     .map(|a| a.name.to_string())
                     .unwrap_or_else(|| "r:id".into()),
             )
@@ -981,7 +940,7 @@ fn rewrite_references(
     let mut count = 0;
     let parts: Vec<String> = package
         .names()
-        .into_iter()
+        .iter()
         .filter(|n| {
             let lower = n.to_ascii_lowercase();
             lower.ends_with(".xml")
@@ -991,6 +950,7 @@ fn rewrite_references(
                     || lower.contains("/pivotcache/")
                     || same_name(n, &layout.workbook_part))
         })
+        .cloned()
         .collect();
     for part in parts {
         if skip_part.is_some_and(|s| same_name(s, &part)) || changes.remove.contains(&part) {
@@ -1305,8 +1265,9 @@ pub fn edit_sheet_bytes(
             let mut pending = vec![part.clone()];
             let all_rels: Vec<String> = package
                 .names()
-                .into_iter()
+                .iter()
                 .filter(|n| n.to_ascii_lowercase().ends_with(".rels"))
+                .cloned()
                 .collect();
             while let Some(current) = pending.pop() {
                 let rels_part = opc::rels_part_for(&current);
@@ -1359,7 +1320,7 @@ pub fn edit_sheet_bytes(
             }
             // The workbook part: the sheet, the indexes, the references.
             let mut edits = Edits::default();
-            edits.replace(listed[index].start, listed[index].end, "");
+            edits.replace(listed[index].start..listed[index].end, "");
             reindex(
                 &workbook,
                 &mut edits,
@@ -1379,39 +1340,24 @@ pub fn edit_sheet_bytes(
             // Its relationships and content types.
             let rels_doc = read_text(&mut package, &layout.workbook_rels_part)?;
             let mut rels_edits = Edits::default();
-            for tag in xml::tags(&rels_doc)
-                .filter(|t| t.kind != TagKind::Close && t.local_name() == "Relationship")
-            {
-                let target = opc::resolve_target(
-                    &layout.workbook_part,
-                    &tag.attr("Target").unwrap_or_default(),
-                );
-                if tag.attr("Id").as_deref() == Some(listed[index].rid.as_str())
-                    || chain.as_ref().is_some_and(|c| same_name(c, &target))
-                {
-                    rels_edits.replace(tag.start, tag.end, "");
-                }
-            }
+            package::rels::remove(&rels_doc, &mut rels_edits, |r| {
+                r.id == listed[index].rid
+                    || chain.as_ref().is_some_and(|c| {
+                        same_name(c, &opc::resolve_target(&layout.workbook_part, &r.target))
+                    })
+            });
             changes.replace.insert(
                 layout.workbook_rels_part.clone(),
                 rels_edits.apply(&rels_doc).into_bytes(),
             );
-            if let Some(types_part) = package.find("[Content_Types].xml").map(str::to_string) {
+            if let Some(types_part) = package.find(content_types::PART).map(str::to_string) {
                 let types =
                     String::from_utf8_lossy(&package.read(&types_part)?.unwrap_or_default())
                         .into_owned();
                 let mut type_edits = Edits::default();
-                for tag in xml::tags(&types)
-                    .filter(|t| t.kind != TagKind::Close && t.local_name() == "Override")
-                {
-                    let name = tag.attr("PartName").unwrap_or_default();
-                    if gone
-                        .iter()
-                        .any(|g| same_name(g, name.trim_start_matches('/')))
-                    {
-                        type_edits.replace(tag.start, tag.end, "");
-                    }
-                }
+                content_types::remove_overrides(&types, &mut type_edits, |name| {
+                    gone.iter().any(|g| same_name(g, name))
+                });
                 changes
                     .replace
                     .insert(types_part, type_edits.apply(&types).into_bytes());
@@ -1450,9 +1396,10 @@ pub fn edit_sheet_bytes(
             if let Some(name) = name.as_ref().filter(|n| **n != old.name) {
                 check_name(name, Some(index))?;
                 let mut edits = Edits::default();
-                if let Some(tag) = xml::tags(&workbook).find(|t| t.start == listed[index].start) {
+                if let Some(tag) = xml::tags(&workbook, 0).find(|t| t.start == listed[index].start)
+                {
                     if let Some(a) = tag.attribute("name") {
-                        edits.replace(a.value_start, a.value_end, xml::escape_attr(name));
+                        edits.replace(a.value_start..a.value_end, xml::escape_attr(name));
                     }
                 }
                 changes.replace.insert(
@@ -1545,6 +1492,9 @@ mod tests {
         assert_eq!(quoted("Sales_2026"), "Sales_2026");
         assert_eq!(quoted("2026"), "'2026'");
         assert_eq!(quoted("AB12"), "'AB12'");
+        assert_eq!(quoted("TRUE"), "'TRUE'");
+        assert_eq!(quoted("false"), "'false'");
+        assert_eq!(quoted("TRUE2"), "TRUE2");
     }
 
     #[test]

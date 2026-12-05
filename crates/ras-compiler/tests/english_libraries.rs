@@ -37,6 +37,7 @@ fn compile(codepage: u16) -> Vec<ras_compiler::OutputFile> {
             text: MAIN.into(),
         }],
         config,
+        Default::default(),
     );
     let errors: Vec<String> = prog
         .diagnostics

@@ -386,6 +386,7 @@ function buildControls(): Record<string, ControlContract> {
 		canContainChildren: false,
 		properties: {
 			text: p("string", false, "supported", "Path in the box (several are separated with ;).", true),
+			value: p("string", false, "supported", "Path in the box, when text is not given.", true),
 			dialogType: { ...choice("FileDialog type (omitted: FilePicker).", [1, 2, 3, 4]), valueLabels: ["Open", "SaveAs", "FilePicker", "FolderPicker"] },
 			title: p("string", false, "supported", "Title of the dialog.", true),
 			buttonName: p("string", false, "supported", "Text of the dialog's OK button.", true),

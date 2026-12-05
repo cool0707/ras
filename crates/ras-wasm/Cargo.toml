@@ -13,13 +13,13 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 ras-i18n.workspace = true
+ras-explain.workspace = true
 ras-syntax.workspace = true
 ras-compiler.workspace = true
 ras-ovba.workspace = true
 ras-form.workspace = true
-ras-workbook = { path = "../ras-workbook" }
+ras-workbook.workspace = true
 serde_json.workspace = true
-encoding_rs.workspace = true
 wasm-bindgen = "=0.2.130"
 
 # umya-spreadsheet draws random numbers (rand → getrandom), from the browser's crypto on wasm32.

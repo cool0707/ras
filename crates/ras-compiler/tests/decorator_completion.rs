@@ -7,7 +7,8 @@ use std::path::PathBuf;
 
 use ras_compiler::query::{completions, Completion};
 use ras_compiler::{
-    analyze, form_source, object_source, Config, FormControl, FormDecl, ModuleKind, SourceInput,
+    analyze, form_source, object_source, Config, Context, FormControl, FormDecl, ModuleKind,
+    SourceInput,
 };
 
 fn control(name: &str, ty: &str) -> FormControl {
@@ -17,16 +18,16 @@ fn control(name: &str, ty: &str) -> FormControl {
     }
 }
 
-fn config() -> Config {
-    let mut config = Config::default();
-    config.sheet_code_names = vec!["Sheet1".into()];
-    config.sheet_controls_known = true;
-    config.sheet_controls = vec![FormDecl {
+fn context() -> Context {
+    let mut context = Context::default();
+    context.sheet_code_names = vec!["Sheet1".into()];
+    context.sheet_controls_known = true;
+    context.sheet_controls = vec![FormDecl {
         name: "Sheet1".into(),
         controls: vec![control("CommandButton1", "CommandButton")],
         resizable: false,
     }];
-    config.forms = vec![FormDecl {
+    context.forms = vec![FormDecl {
         name: "frmInput".into(),
         controls: vec![
             control("txtName", "TextBox"),
@@ -34,7 +35,7 @@ fn config() -> Config {
         ],
         resizable: false,
     }];
-    config
+    context
 }
 
 /// The completion at `|` of `text` in the file `path` (`src/<key>.ras`, `objects/<name>.ras`
@@ -65,7 +66,7 @@ fn complete(path: &str, text: &str) -> (Vec<Completion>, usize) {
             text,
         }
     };
-    let prog = analyze(vec![source], config());
+    let prog = analyze(vec![source], Config::default(), context());
     let m = prog
         .modules
         .iter()
@@ -248,4 +249,43 @@ fn events_of_on() {
         "export function run() {\n    msgBox(\"|\");\n}\n"
     )
     .is_empty());
+}
+
+/// The members and functions the compiler has built in are offered as the checker takes them
+/// (the tables of `intrinsics.rs`, which both read).
+#[test]
+fn built_in_members_and_functions_are_offered() {
+    let of = |text: &str| labels("src/main.ras", text);
+    has(
+        &of("export function f(s: string) {\n    s.|\n}\n"),
+        &["trim", "trimLeft", "trimRight", "padLeft", "padRight"],
+    );
+    // An array of two dimensions: its own members, and a row at a time.
+    let grid = of("export function f(g: int[][]) {\n    g.|\n}\n");
+    has(
+        &grid,
+        &["rows", "cols", "transpose", "push", "map", "filter"],
+    );
+    assert!(!grid.iter().any(|l| l == "join"), "{grid:?}");
+    let list = of("export function f(a: int[]) {\n    a.|\n}\n");
+    has(&list, &["length", "pop", "join"]);
+    assert!(!list.iter().any(|l| l == "rows"), "{list:?}");
+    has(
+        &of("export function f(n: double) {\n    n.|\n}\n"),
+        &["toString", "toFixed"],
+    );
+    has(
+        &of("export function f() {\n    console.|\n}\n"),
+        &["log", "warn", "error", "time", "timeEnd"],
+    );
+    has(
+        &of("export function f() {\n    |\n}\n"),
+        &[
+            "parseInt",
+            "letValue",
+            "dynamicArray",
+            "isAllocated",
+            "redim",
+        ],
+    );
 }

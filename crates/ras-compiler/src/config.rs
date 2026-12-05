@@ -17,31 +17,29 @@ pub struct Config {
     /// `[[shared]]`: folders of modules shared with other projects, read as files of `src/`
     /// (spec §15.2.1).
     pub shared: Vec<SharedCfg>,
+}
+
+/// What a project is compiled with that `ras.toml` does not say: what the driver found in the
+/// project's folders and in its workbook. Without a driver (tests, a file on its own) it is
+/// empty.
+#[derive(Debug, Clone, Default)]
+pub struct Context {
     /// The test files of the project (`rel_path`s matching `[test] include`), as opposed to
-    /// the helper modules next to them (filled in by the driver).
-    #[serde(skip)]
+    /// the helper modules next to them.
     pub test_files: Vec<String>,
-    /// Sheet code names of the target workbook (filled in by the driver, not read from the file).
-    #[serde(skip)]
+    /// Sheet code names of the target workbook.
     pub sheet_code_names: Vec<String>,
-    /// The names on the sheet tabs of the target workbook (filled in by the driver): the
-    /// warning of a partial match of a sheet's name (W0316) names the sheets it matches.
-    #[serde(skip)]
+    /// The names on the sheet tabs of the target workbook: the warning of a partial match of a
+    /// sheet's name (W0316) names the sheets it matches.
     pub sheet_names: Vec<String>,
-    /// `-O` override from the command line.
-    #[serde(skip)]
-    pub opt_override: Option<u8>,
     /// User forms of the project (`forms/<Name>.form.json`), whose code-behind
     /// `forms/<Name>.ras` is compiled as the form's code module (spec §14.11).
-    #[serde(skip)]
     pub forms: Vec<FormDecl>,
     /// The ActiveX controls on the sheets of the target workbook (spec §12.2.1): one entry per
-    /// sheet that has any, named by the sheet's code name (filled in by the driver).
-    #[serde(skip)]
+    /// sheet that has any, named by the sheet's code name.
     pub sheet_controls: Vec<FormDecl>,
     /// `sheet_controls` was read from the workbook: a control it does not list is not on the
     /// sheet. Otherwise (no workbook, or one that could not be read) the controls are unknown.
-    #[serde(skip)]
     pub sheet_controls_known: bool,
 }
 
@@ -162,7 +160,7 @@ impl Default for BuildCfg {
 
 impl Config {
     pub fn opt_level(&self) -> u8 {
-        self.opt_override.unwrap_or(self.build.opt_level).min(2)
+        self.build.opt_level.min(2)
     }
 
     /// Cost threshold for automatic inlining inside loops (spec §8.2).

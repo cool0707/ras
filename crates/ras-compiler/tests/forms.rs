@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use ras_compiler::{
-    analyze, build, form_source, BuildOptions, Config, FormControl, FormDecl, ModuleKind,
+    analyze, build, form_source, BuildOptions, Config, Context, FormControl, FormDecl, ModuleKind,
     SourceInput,
 };
 
@@ -17,8 +17,8 @@ fn control(name: &str, ty: &str) -> FormControl {
 }
 
 fn compile(form: &str, src: &[(&str, &str)]) -> (Vec<String>, Vec<ras_compiler::OutputFile>) {
-    let mut config = Config::default();
-    config.forms = vec![FormDecl {
+    let mut context = Context::default();
+    context.forms = vec![FormDecl {
         name: "frmInput".into(),
         controls: vec![
             control("txtName", "TextBox"),
@@ -45,7 +45,7 @@ fn compile(form: &str, src: &[(&str, &str)]) -> (Vec<String>, Vec<ras_compiler::
         "frmInput",
         form.to_string(),
     ));
-    let prog = analyze(sources, config);
+    let prog = analyze(sources, Config::default(), context);
     let out = build(
         &prog,
         &BuildOptions {
@@ -325,15 +325,16 @@ function key(keyCode: MSForms.ReturnInteger, shift: short) {}
 
 #[test]
 fn missing_design() {
-    let mut config = Config::default();
-    config.forms.clear();
+    let mut context = Context::default();
+    context.forms.clear();
     let prog = analyze(
         vec![form_source(
             PathBuf::from("forms/frmX.ras"),
             "frmX",
             "function f() {}\n".into(),
         )],
-        config,
+        Config::default(),
+        context,
     );
     assert!(prog.diagnostics.iter().any(|d| d.code == "E0631"));
 }
@@ -521,15 +522,16 @@ fn unsupported_vba_is_kept_as_todo() {
             lines[line - 1]
         );
     }
-    let mut config = Config::default();
-    config.forms = vec![decl];
+    let mut context = Context::default();
+    context.forms = vec![decl];
     let prog = analyze(
         vec![form_source(
             PathBuf::from("forms/frmInput.ras"),
             "frmInput",
             converted.text.clone(),
         )],
-        config,
+        Config::default(),
+        context,
     );
     let errors: Vec<String> = prog
         .diagnostics
@@ -559,8 +561,8 @@ function changed() {
     let (diags, files) = compile(source, &[]);
     assert!(diags.is_empty(), "{diags:?}");
     // With `Erl` line numbers, as `ras pack` writes the form.
-    let mut config = Config::default();
-    config.forms = vec![FormDecl {
+    let mut context = Context::default();
+    context.forms = vec![FormDecl {
         name: "frmInput".into(),
         controls: vec![
             control("txtName", "TextBox"),
@@ -574,7 +576,8 @@ function changed() {
             "frmInput",
             source.to_string(),
         )],
-        config.clone(),
+        Config::default(),
+        context.clone(),
     );
     let out = build(&prog, &BuildOptions::default());
     let vba = out
@@ -590,7 +593,7 @@ function changed() {
         "{vba}"
     );
     let _ = files;
-    let converted = ras_compiler::vba2ras::convert_form(&vba, &config.forms[0]);
+    let converted = ras_compiler::vba2ras::convert_form(&vba, &context.forms[0]);
     println!("{}", converted.text);
     assert!(converted.todos.is_empty(), "{:?}", converted.todos);
     assert!(
@@ -624,8 +627,8 @@ function changed() {
 #[test]
 fn editor_completes_controls_and_form_members() {
     let labels = |line: &str| -> Vec<String> {
-        let mut config = Config::default();
-        config.forms = vec![FormDecl {
+        let mut context = Context::default();
+        context.forms = vec![FormDecl {
             name: "frmInput".into(),
             controls: vec![control("txtName", "TextBox")],
             resizable: false,
@@ -637,7 +640,8 @@ fn editor_completes_controls_and_form_members() {
                 "frmInput",
                 text.clone(),
             )],
-            config,
+            Config::default(),
+            context,
         );
         let m = prog.modules.iter().position(|m| m.form.is_some()).unwrap();
         let offset = text.find(line).unwrap() + line.len();
@@ -727,15 +731,16 @@ fn common_form_code_converts() {
     let converted = ras_compiler::vba2ras::convert_form(COMMON_VBA, &decl);
     println!("{}", converted.text);
     println!("{:?}", converted.todos);
-    let mut config = Config::default();
-    config.forms = vec![decl];
+    let mut context = Context::default();
+    context.forms = vec![decl];
     let prog = analyze(
         vec![form_source(
             PathBuf::from("forms/frmList.ras"),
             "frmList",
             converted.text.clone(),
         )],
-        config,
+        Config::default(),
+        context,
     );
     let errors: Vec<String> = prog
         .diagnostics
@@ -1332,8 +1337,8 @@ function closing(byref cancel: short, closeMode: short) {
     );
     assert!(diags.is_empty(), "{diags:?}");
     let vba = form_code(&files);
-    let mut config = Config::default();
-    config.forms = vec![FormDecl {
+    let mut context = Context::default();
+    context.forms = vec![FormDecl {
         name: "frmInput".into(),
         controls: vec![
             control("txtName", "TextBox"),
@@ -1341,7 +1346,7 @@ function closing(byref cancel: short, closeMode: short) {
         ],
         resizable: false,
     }];
-    let converted = ras_compiler::vba2ras::convert_form(&vba, &config.forms[0]);
+    let converted = ras_compiler::vba2ras::convert_form(&vba, &context.forms[0]);
     println!("{}", converted.text);
     assert!(converted.todos.is_empty(), "{:?}", converted.todos);
     for want in [
@@ -1442,8 +1447,8 @@ fn spec_example_of_validation_compiles() {
     let section = &text[text.find("#### 14.11.12").unwrap()..];
     let start = section.find("// forms/frmOrder.ras\n").unwrap();
     let example = &section[start..start + section[start..].find("```").unwrap()];
-    let mut config = Config::default();
-    config.forms = vec![FormDecl {
+    let mut context = Context::default();
+    context.forms = vec![FormDecl {
         name: "frmOrder".into(),
         controls: vec![
             control("txtName", "TextBox"),
@@ -1471,7 +1476,7 @@ fn spec_example_of_validation_compiles() {
             example.to_string(),
         ),
     ];
-    let prog = analyze(sources, config);
+    let prog = analyze(sources, Config::default(), context);
     let out = build(
         &prog,
         &BuildOptions {
@@ -1522,8 +1527,8 @@ fn spec_example_of_validation_compiles() {
 /// of the form attached to its labels in `UserForm_Initialize`, and operated like a control.
 #[test]
 fn progress_bars_are_objects_of_the_bundled_class() {
-    let mut config = Config::default();
-    config.forms = vec![FormDecl {
+    let mut context = Context::default();
+    context.forms = vec![FormDecl {
         name: "frmUpload".into(),
         controls: vec![
             control("pbUpload", "ProgressBar"),
@@ -1552,7 +1557,7 @@ function start() {
         },
         form_source(PathBuf::from("forms/frmUpload.ras"), "frmUpload", form.into()),
     ];
-    let prog = analyze(sources, config);
+    let prog = analyze(sources, Config::default(), context);
     let out = build(
         &prog,
         &BuildOptions {
@@ -1602,8 +1607,8 @@ fn no_progress_bar_no_class() {
 /// A form with a progress bar and no code-behind still gets the code that attaches the bar.
 #[test]
 fn a_progress_bar_needs_no_code_behind() {
-    let mut config = Config::default();
-    config.forms = vec![FormDecl {
+    let mut context = Context::default();
+    context.forms = vec![FormDecl {
         name: "frmWait".into(),
         controls: vec![control("pbWait", "ProgressBar")],
         resizable: false,
@@ -1615,7 +1620,7 @@ fn a_progress_bar_needs_no_code_behind() {
         kind: ModuleKind::User,
         text: "export function run() {\n    frmWait.pbWait.value = 30;\n    frmWait.show(vbModeless);\n}\n".into(),
     }];
-    let prog = analyze(sources, config);
+    let prog = analyze(sources, Config::default(), context);
     let out = build(&prog, &BuildOptions::default());
     let errors: Vec<String> = prog
         .diagnostics
@@ -1633,8 +1638,8 @@ fn a_progress_bar_needs_no_code_behind() {
 /// events of its box.
 #[test]
 fn file_pickers_browse_with_their_button() {
-    let mut config = Config::default();
-    config.forms = vec![FormDecl {
+    let mut context = Context::default();
+    context.forms = vec![FormDecl {
         name: "frmOpen".into(),
         controls: vec![
             control("fpInput", "FilePicker"),
@@ -1665,7 +1670,7 @@ export function pick(): string[] {
         "frmOpen",
         form.into(),
     )];
-    let prog = analyze(sources, config);
+    let prog = analyze(sources, Config::default(), context);
     let out = build(
         &prog,
         &BuildOptions {
@@ -1730,7 +1735,7 @@ export function ask(): int {
         kind: ModuleKind::User,
         text: text.into(),
     };
-    let prog = analyze(vec![source(main)], Config::default());
+    let prog = analyze(vec![source(main)], Config::default(), Default::default());
     let errors: Vec<String> = prog
         .diagnostics
         .iter()
@@ -1773,6 +1778,7 @@ export function ask(): int {
             "// from \"dialog\" in a comment is not an import\nexport function f() {}\n",
         )],
         Config::default(),
+        Default::default(),
     );
     let out = build(&plain, &BuildOptions::default());
     assert!(out
@@ -1795,8 +1801,8 @@ fn resizable_forms_get_the_sizing_procedure() {
             .resizable
     );
     let runtime = |resizable: bool| {
-        let mut config = Config::default();
-        config.forms = vec![FormDecl {
+        let mut context = Context::default();
+        context.forms = vec![FormDecl {
             resizable,
             ..decl.clone()
         }];
@@ -1807,7 +1813,7 @@ fn resizable_forms_get_the_sizing_procedure() {
             kind: ModuleKind::User,
             text: "export function run() {\n    msgBox(\"x\");\n}\n".into(),
         };
-        let prog = analyze(vec![source], config);
+        let prog = analyze(vec![source], Config::default(), context);
         let out = build(&prog, &BuildOptions::default());
         out.files
             .iter()

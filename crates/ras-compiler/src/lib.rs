@@ -3,6 +3,11 @@
 //! ```text
 //! sources ──collect──▶ Program ──check──▶ typed Program ──lower──▶ VBA modules ──emit──▶ files
 //! ```
+//!
+//! The public modules are what the tools (`ras`, the language server, the sync, the playground)
+//! work with: the model of a program, the queries on it, the output and the conversions. The
+//! passes themselves (`check`, `convert`, `lower` ...) are private: they are run by [`analyze`]
+//! and [`build`].
 
 #![allow(
     clippy::too_many_arguments,
@@ -14,17 +19,17 @@
 )]
 
 pub mod apidoc;
-pub mod astutil;
-pub mod check;
+mod astutil;
+mod check;
 pub mod collect;
 pub mod config;
-pub mod convert;
+mod convert;
 pub mod diag;
 pub mod emit;
-pub mod formula;
+mod formula;
 pub mod hints;
-pub mod intrinsics;
-pub mod js;
+mod intrinsics;
+mod js;
 mod lower;
 pub mod model;
 pub mod names;
@@ -32,23 +37,24 @@ mod partial;
 pub mod precision;
 pub mod query;
 pub mod refs;
-pub mod regex;
-pub mod runtime;
+mod regex;
+mod runtime;
 pub mod standin;
 pub mod testbridge;
 pub mod testgen;
 pub mod testing;
 pub mod testvba;
-pub mod userform;
+mod userform;
 pub mod vba;
 pub mod vba2ras;
-pub mod vbacheck;
+mod vbacheck;
+pub mod vbatext;
 
 use std::path::{Path, PathBuf};
 
 pub use collect::SourceInput;
-pub use config::{Config, FormControl, FormDecl};
-pub use diag::{apply_fixes, Diagnostic, Fix, Severity};
+pub use config::{Config, Context, FormControl, FormDecl, SyncCfg};
+pub use diag::{apply_fixes, Diagnostic, Fix, Related, Severity};
 pub use emit::OutputFile;
 pub use js::{build_js, JsFile, JsOutput};
 pub use lower::shape_macro_object;
@@ -223,12 +229,12 @@ fn choose_text(text: &str, japanese: bool) -> String {
 }
 
 /// Parses, collects and type-checks a project. Never fails: problems are in `Program::diagnostics`.
-pub fn analyze(sources: Vec<SourceInput>, mut config: Config) -> Program {
+pub fn analyze(sources: Vec<SourceInput>, config: Config, mut context: Context) -> Program {
     let mut inputs = stdlib_inputs(config.target.codepage);
     inputs.extend(sources);
     // A form with a composed control (a progress bar ...) needs code that attaches it
     // (spec §14.11.13), with or without a code-behind of its own.
-    for decl in &config.forms {
+    for decl in &context.forms {
         let has_bar = decl
             .controls
             .iter()
@@ -245,9 +251,9 @@ pub fn analyze(sources: Vec<SourceInput>, mut config: Config) -> Program {
     // The dialogs built in code (spec §14.11.15): the library and the empty form it fills, only
     // when a module imports it (the form is written into the workbook with the project's forms).
     if uses_dialog(&inputs) {
-        add_dialog(&mut inputs, &mut config);
+        add_dialog(&mut inputs, &config, &mut context);
     }
-    let mut prog = collect::collect(inputs, config);
+    let mut prog = collect::collect(inputs, config, context);
     check::check(&mut prog);
     convert::check(&mut prog);
     partial::check(&mut prog);
@@ -291,7 +297,7 @@ fn uses_dialog(inputs: &[SourceInput]) -> bool {
 }
 
 /// Adds the library of dialogs and its form (spec §14.11.15).
-fn add_dialog(inputs: &mut Vec<SourceInput>, config: &mut Config) {
+fn add_dialog(inputs: &mut Vec<SourceInput>, config: &Config, context: &mut Context) {
     if inputs.iter().any(|i| i.key == DIALOG_MODULE) {
         return;
     }
@@ -305,12 +311,12 @@ fn add_dialog(inputs: &mut Vec<SourceInput>, config: &mut Config) {
             ras_i18n::target_is_japanese(config.target.codepage),
         ),
     });
-    if !config
+    if !context
         .forms
         .iter()
         .any(|f| f.name.eq_ignore_ascii_case(DIALOG_FORM))
     {
-        config.forms.push(FormDecl {
+        context.forms.push(FormDecl {
             name: DIALOG_FORM.to_string(),
             controls: Vec::new(),
             resizable: false,
@@ -390,8 +396,12 @@ pub fn build(prog: &Program, opts: &BuildOptions) -> BuildOutput {
 /// Reads the project as [`load_project`] does, with its tests (spec §14.12.2): the test files
 /// (`[test] include`, `test/**/*.test.ras`) and the helper modules of `test/`. They are
 /// type-checked and run by `ras test`, and are no part of what is built into the workbook.
-pub fn load_project_with_tests(root: &Path) -> Result<(Config, Vec<SourceInput>), String> {
-    let (mut config, mut sources) = load_project(root)?;
+pub fn load_project_with_tests(root: &Path) -> Result<Project, String> {
+    let Project {
+        config,
+        mut context,
+        mut sources,
+    } = load_project(root)?;
     let mut files = Vec::new();
     walk_tests(root, root, &mut files).map_err(|e| format!("{}: {e}", root.display()))?;
     files.sort();
@@ -415,7 +425,7 @@ pub fn load_project_with_tests(root: &Path) -> Result<(Config, Vec<SourceInput>)
             .map(str::to_string)
             .unwrap_or(text);
         if is_test {
-            config.test_files.push(rel.clone());
+            context.test_files.push(rel.clone());
         }
         sources.push(SourceInput {
             key: format!(
@@ -429,7 +439,11 @@ pub fn load_project_with_tests(root: &Path) -> Result<(Config, Vec<SourceInput>)
             path,
         });
     }
-    Ok((config, sources))
+    Ok(Project {
+        config,
+        context,
+        sources,
+    })
 }
 
 /// The `.ras` files of the project outside what holds no sources (`build/`, hidden folders,
@@ -460,23 +474,43 @@ fn walk_tests(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Resul
     Ok(())
 }
 
+/// A project as it is read from its folder: what [`analyze`] takes.
+#[derive(Clone, Default)]
+pub struct Project {
+    /// `ras.toml`.
+    pub config: Config,
+    /// What was found around it. The loaders of this crate fill in the forms and the test
+    /// files; the sheets of the workbook are the driver's to add (this crate reads no workbook).
+    pub context: Context,
+    pub sources: Vec<SourceInput>,
+}
+
+impl Project {
+    /// [`analyze`] of the project.
+    pub fn analyze(self) -> Program {
+        analyze(self.sources, self.config, self.context)
+    }
+}
+
+/// Reads the `ras.toml` of the project rooted at `root`, and none of its sources: for what
+/// only needs the settings.
+pub fn load_config(root: &Path) -> Result<Config, String> {
+    let toml_path = root.join("ras.toml");
+    match std::fs::read_to_string(&toml_path) {
+        Ok(text) => Config::from_toml(&text).map_err(|e| format!("{}: {e}", toml_path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(ras_i18n::trf!(
+            "{} が見つかりません。`ras init` でプロジェクトを作成してください",
+            "{} not found. Create a project with `ras init`",
+            toml_path.display()
+        )),
+        Err(e) => Err(format!("{}: {e}", toml_path.display())),
+    }
+}
+
 /// Reads `ras.toml` and every source file of the project rooted at `root` (spec §15.1).
 /// Files matching `[test] include` are tests, wherever they are: they are left out.
-pub fn load_project(root: &Path) -> Result<(Config, Vec<SourceInput>), String> {
-    let toml_path = root.join("ras.toml");
-    let config = match std::fs::read_to_string(&toml_path) {
-        Ok(text) => {
-            Config::from_toml(&text).map_err(|e| format!("{}: {e}", toml_path.display()))?
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(ras_i18n::trf!(
-                "{} が見つかりません。`ras init` でプロジェクトを作成してください",
-                "{} not found. Create a project with `ras init`",
-                toml_path.display()
-            ));
-        }
-        Err(e) => return Err(format!("{}: {e}", toml_path.display())),
-    };
+pub fn load_project(root: &Path) -> Result<Project, String> {
+    let config = load_config(root)?;
     let mut sources = Vec::new();
     for (dir, kind) in [("src", ModuleKind::User), ("types", ModuleKind::TypeDef)] {
         let base = root.join(dir);
@@ -520,9 +554,14 @@ pub fn load_project(root: &Path) -> Result<(Config, Vec<SourceInput>), String> {
     sources.extend(load_objects(root)?);
     let vba = load_vba_imports(root, &sources);
     sources.extend(vba);
-    let mut config = config;
-    config.forms = forms;
-    Ok((config, sources))
+    Ok(Project {
+        config,
+        context: Context {
+            forms,
+            ..Default::default()
+        },
+        sources,
+    })
 }
 
 /// The type definitions of the standard modules of `vba/` that a source imports
@@ -891,6 +930,16 @@ pub fn compile_str(
     config: Config,
     opts: &BuildOptions,
 ) -> (Program, BuildOutput) {
+    compile_str_in(files, config, Context::default(), opts)
+}
+
+/// [`compile_str`] of a project with a workbook or forms: `context` says what they are.
+pub fn compile_str_in(
+    files: &[(&str, &str)],
+    config: Config,
+    context: Context,
+    opts: &BuildOptions,
+) -> (Program, BuildOutput) {
     let sources = files
         .iter()
         .map(|(key, text)| match key.strip_prefix("objects/") {
@@ -913,7 +962,7 @@ pub fn compile_str(
             },
         })
         .collect();
-    let prog = analyze(sources, config);
+    let prog = analyze(sources, config, context);
     let out = build(&prog, opts);
     (prog, out)
 }

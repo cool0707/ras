@@ -93,19 +93,12 @@ pub fn fn_at(prog: &Program, m: ModuleId, offset: u32) -> Option<FnId> {
 }
 
 pub(crate) fn vba_type(t: &Type) -> Option<&'static str> {
+    if let Some(name) = t.vba_primitive() {
+        return Some(name);
+    }
     Some(match t {
-        Type::Byte => "Byte",
-        Type::Short => "Integer",
-        Type::Int => "Long",
-        Type::Long => "LongLong",
-        Type::Float => "Single",
-        Type::Double => "Double",
-        Type::Currency => "Currency",
         Type::Decimal | Type::Any | Type::CellValue => "Variant",
         Type::Ptr => "LongPtr",
-        Type::Date => "Date",
-        Type::Str => "String",
-        Type::Bool => "Boolean",
         Type::Object | Type::Map(..) | Type::Func(_) => "Object",
         Type::Union(_) if t.is_object() => "Object",
         Type::Union(_) => "Variant",
@@ -767,8 +760,9 @@ fn class_members(prog: &Program, c: ClassId, statics: bool, out: &mut Vec<Comple
 
 fn members_of(prog: &Program, m: ModuleId, ty: &Type) -> Vec<Completion> {
     let mut out = Vec::new();
-    let builtin = |names: &[&str], out: &mut Vec<Completion>| {
-        for n in names {
+    // The members the compiler has built in: the names of the table the checker looks up.
+    let builtin = |members: intrinsics::Members, out: &mut Vec<Completion>| {
+        for n in intrinsics::names(members) {
             out.push(item(
                 n,
                 kind::METHOD,
@@ -802,14 +796,14 @@ fn members_of(prog: &Program, m: ModuleId, ty: &Type) -> Vec<Completion> {
             class_members(prog, *c, false, &mut out);
             let d = &prog.classes[*c];
             if d.kind == ClassKind::Host && d.namespace.as_deref() == Some("Excel") {
-                match d.name.as_str() {
-                    "Range" => {
-                        builtin(&["toArray", "fromArray", "toColumn", "toRow"], &mut out);
-                        builtin_sig(&RANGE_EXTEND_SIG, &mut out);
-                        builtin_sig(&RANGE_LAST_CELL_SIG, &mut out);
+                for entry in intrinsics::excel_members(&d.name) {
+                    match entry.1 {
+                        intrinsics::Intr::RangeExtend => builtin_sig(&RANGE_EXTEND_SIG, &mut out),
+                        intrinsics::Intr::RangeLastCell => {
+                            builtin_sig(&RANGE_LAST_CELL_SIG, &mut out)
+                        }
+                        _ => builtin(std::slice::from_ref(entry), &mut out),
                     }
-                    "Worksheet" => builtin(&["usedTable"], &mut out),
-                    _ => {}
                 }
             }
             // A user form (spec §14.11.9): `showModal()` anywhere, `close` in its code-behind.
@@ -837,8 +831,8 @@ fn members_of(prog: &Program, m: ModuleId, ty: &Type) -> Vec<Completion> {
             }
             // Array-style methods of a collection; a member of the type with the same name wins (`range.find`).
             if prog.collection_elem(ty).is_some() {
-                for n in intrinsics::COLLECTION_MEMBERS {
-                    if !out.iter().any(|o| o.label == *n) {
+                for n in intrinsics::names(intrinsics::COLLECTION_MEMBERS) {
+                    if !out.iter().any(|o| o.label == n) {
                         out.push(item(
                             n,
                             kind::METHOD,
@@ -858,10 +852,7 @@ fn members_of(prog: &Program, m: ModuleId, ty: &Type) -> Vec<Completion> {
                 }
             }
         }
-        Type::Array(_) if ty.dims() == 2 => {
-            builtin(&["length", "rows", "cols", "transpose"], &mut out)
-        }
-        Type::Array(_) => builtin(intrinsics::ARRAY_MEMBERS, &mut out),
+        Type::Array(_) => builtin(intrinsics::array_members(ty.dims()), &mut out),
         Type::Str => builtin(intrinsics::STRING_MEMBERS, &mut out),
         Type::Map(..) => builtin(intrinsics::MAP_MEMBERS, &mut out),
         Type::Ns(NsRef::Module(t)) => {
@@ -886,14 +877,10 @@ fn members_of(prog: &Program, m: ModuleId, ty: &Type) -> Vec<Completion> {
             }
         }
         Type::Ns(NsRef::Class(c)) => class_members(prog, *c, true, &mut out),
-        Type::Ns(NsRef::Builtin(ns)) => match *ns {
-            "Math" => builtin(intrinsics::MATH_MEMBERS, &mut out),
-            "console" => builtin(&["log", "time", "timeLog", "timeEnd"], &mut out),
-            "Platform" => builtin(&["is64bit", "isVBA7"], &mut out),
-            _ => {}
-        },
-        t if t.is_numeric() => builtin(&["toString", "toFixed"], &mut out),
-        Type::Bool | Type::Date => builtin(&["toString"], &mut out),
+        Type::Ns(NsRef::Builtin(ns)) => builtin(intrinsics::builtin_ns_members(ns), &mut out),
+        t if t.is_numeric() => builtin(intrinsics::NUMBER_MEMBERS, &mut out),
+        Type::Bool => builtin(intrinsics::BOOL_MEMBERS, &mut out),
+        Type::Date => builtin(intrinsics::DATE_MEMBERS, &mut out),
         // `any` / `object`: no member list (late binding, spec §16.2.1).
         _ => {}
     }
@@ -1736,7 +1723,7 @@ pub fn completions(prog: &Program, m: ModuleId, offset: u32) -> Vec<Completion> 
             2,
         ));
     }
-    for f in intrinsics::GLOBAL_FNS {
+    for f in intrinsics::names(intrinsics::GLOBAL_FNS) {
         out.push(item(
             f,
             kind::FUNCTION,

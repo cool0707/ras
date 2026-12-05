@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::config::{Config, FormDecl};
 use crate::model::{Program, Sym};
 use crate::names;
+use crate::vbatext;
 
 /// Result of a conversion.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -385,7 +386,7 @@ struct HostIndex {
 
 impl HostIndex {
     fn new() -> HostIndex {
-        let prog: Program = crate::analyze(Vec::new(), Config::default());
+        let prog: Program = crate::analyze(Vec::new(), Config::default(), Default::default());
         let mut globals = HashMap::new();
         for (name, sym) in &prog.globals {
             let entry = match sym {
@@ -703,23 +704,8 @@ fn replace_word(line: &str, word: &str, with: &str) -> String {
 }
 
 fn split_comment(line: &str) -> (String, Option<String>) {
-    let mut in_str = false;
-    for (i, ch) in line.char_indices() {
-        match ch {
-            '"' => in_str = !in_str,
-            '\'' if !in_str => return (line[..i].to_string(), Some(line[i + 1..].to_string())),
-            _ => {}
-        }
-    }
-    let trimmed = line.trim_start();
-    if trimmed
-        .get(..3)
-        .is_some_and(|head| head.eq_ignore_ascii_case("rem"))
-        && trimmed[3..].chars().next().is_none_or(char::is_whitespace)
-    {
-        return (String::new(), Some(trimmed[3..].trim_start().to_string()));
-    }
-    (line.to_string(), None)
+    let (code, comment) = vbatext::split_comment(line);
+    (code.to_string(), comment.map(str::to_string))
 }
 
 fn logical_lines(code: &str) -> Vec<Line> {
@@ -732,10 +718,7 @@ fn logical_lines(code: &str) -> Vec<Line> {
         let mut src = physical[i].to_string();
         let (mut code, mut comment) = split_comment(physical[i]);
         // ` _` at the end continues the statement on the next line.
-        while comment.is_none()
-            && (code.trim_end().ends_with(" _") || code.trim_end() == "_")
-            && i + 1 < physical.len()
-        {
+        while comment.is_none() && vbatext::is_continued(&code) && i + 1 < physical.len() {
             i += 1;
             src.push('\n');
             src.push_str(physical[i]);

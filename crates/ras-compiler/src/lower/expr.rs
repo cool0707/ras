@@ -2887,6 +2887,13 @@ impl<'p> Lowerer<'p> {
                 )
                 .plus(-1)
             }
+            // With where to start: the match starts there or before it, which `InStrRev`
+            // (it takes where the match ends, and no position past the end) does not say.
+            StrLastIndexOf if args.len() > 1 => {
+                let mut all = vec![recv?];
+                all.extend(args.iter());
+                call("RAS_StrLastIndexOf", self.operands(&all))
+            }
             StrLastIndexOf => {
                 let ops = self.operands(&[recv?, &args[0]]);
                 call(

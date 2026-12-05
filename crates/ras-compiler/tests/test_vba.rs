@@ -4,13 +4,14 @@
 use std::path::PathBuf;
 
 use ras_compiler::{
-    analyze, build, collect, testvba, BuildOptions, Config, ModuleKind, Program, SourceInput,
+    analyze, build, collect, testvba, BuildOptions, Config, Context, ModuleKind, Program,
+    SourceInput,
 };
 
 fn program(test: &str) -> Program {
-    let cfg = Config {
+    let context = Context {
         test_files: vec!["test/a.test.ras".into()],
-        ..Config::default()
+        ..Context::default()
     };
     let src = |key: &str, rel: &str, text: &str| SourceInput {
         path: PathBuf::from(rel),
@@ -32,7 +33,8 @@ fn program(test: &str) -> Program {
                 test,
             ),
         ],
-        cfg,
+        Config::default(),
+        context,
     )
 }
 

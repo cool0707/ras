@@ -1427,6 +1427,7 @@ dependencies = [
  "notify",
  "ras-compiler",
  "ras-excel",
+ "ras-explain",
  "ras-form",
  "ras-i18n",
  "ras-lsp",
@@ -1485,6 +1486,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ras-explain"
+version = "0.2.0"
+dependencies = [
+ "ras-i18n",
+]
+
+[[package]]
 name = "ras-form"
 version = "0.2.0"
 dependencies = [
@@ -1532,6 +1540,7 @@ name = "ras-sync"
 version = "0.2.0"
 dependencies = [
  "ras-compiler",
+ "ras-excel",
  "ras-form",
  "ras-i18n",
  "ras-ovba",
@@ -1552,9 +1561,9 @@ dependencies = [
 name = "ras-wasm"
 version = "0.2.0"
 dependencies = [
- "encoding_rs",
  "getrandom",
  "ras-compiler",
+ "ras-explain",
  "ras-form",
  "ras-i18n",
  "ras-ovba",

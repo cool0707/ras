@@ -928,9 +928,9 @@ mod tests {
         for (name, text) in objects {
             std::fs::write(dir.join("objects").join(format!("{name}.ras")), text).unwrap();
         }
-        let (mut config, sources) = ras_compiler::load_project(&dir).unwrap();
-        config.sheet_code_names = vec!["Sheet1".into()];
-        let prog = ras_compiler::analyze(sources, config);
+        let mut project = ras_compiler::load_project(&dir).unwrap();
+        project.context.sheet_code_names = vec!["Sheet1".into()];
+        let prog = project.analyze();
         let out = ras_compiler::build(
             &prog,
             &ras_compiler::BuildOptions {

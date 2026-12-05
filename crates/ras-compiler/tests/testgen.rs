@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use ras_compiler::testgen;
-use ras_compiler::{Config, ModuleKind, Program, SourceInput};
+use ras_compiler::{Config, Context, ModuleKind, Program, SourceInput};
 
 fn source(path: &str, text: &str) -> SourceInput {
     let test = path.starts_with("test/");
@@ -32,14 +32,19 @@ fn source(path: &str, text: &str) -> SourceInput {
 }
 
 fn analyze(files: &[(&str, &str)]) -> Program {
-    let mut cfg = Config::default();
-    cfg.sheet_code_names = vec!["Sheet1".into()];
+    let cfg = Config::default();
+    let mut context = Context::default();
+    context.sheet_code_names = vec!["Sheet1".into()];
     for (p, _) in files {
         if cfg.test.is_test_file(p) {
-            cfg.test_files.push(p.to_string());
+            context.test_files.push(p.to_string());
         }
     }
-    ras_compiler::analyze(files.iter().map(|(p, t)| source(p, t)).collect(), cfg)
+    ras_compiler::analyze(
+        files.iter().map(|(p, t)| source(p, t)).collect(),
+        cfg,
+        context,
+    )
 }
 
 fn errors(prog: &Program) -> Vec<String> {

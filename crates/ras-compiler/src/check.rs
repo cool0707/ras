@@ -1622,9 +1622,7 @@ impl Checker<'_> {
                 };
                 format!("{elem}()")
             }
-            other => crate::query::vba_type(other)
-                .filter(|n| !matches!(*n, "Variant" | "Object" | "LongPtr"))?
-                .to_string(),
+            other => other.vba_primitive()?.to_string(),
         })
     }
 
@@ -3556,7 +3554,7 @@ impl Checker<'_> {
     /// Whether the controls on the sheets are known (the project's workbook was read): a member
     /// a sheet does not have is then an error, not a late-bound call (spec §12.2.1).
     fn knows_document_members(&self, _module: ModuleId) -> bool {
-        self.prog.config.sheet_controls_known
+        self.prog.context.sheet_controls_known
     }
 
     fn warn_host_case(&mut self, written: &Ident, js: &str) {
@@ -4130,13 +4128,11 @@ impl Checker<'_> {
                     Type::Array(_) => intrinsics::array_member(&name.text, ot.dims()),
                     Type::Str => intrinsics::string_member(&name.text),
                     Type::Map(..) => intrinsics::map_member(&name.text),
-                    Type::Bool => (name.text == "toString").then_some(Intr::BoolToString),
-                    Type::Date => (name.text == "toString").then_some(Intr::DateToString),
-                    t if t.is_numeric() => match name.text.as_str() {
-                        "toString" => Some(Intr::NumToString),
-                        "toFixed" => Some(Intr::NumToFixed),
-                        _ => None,
-                    },
+                    Type::Bool => intrinsics::member(intrinsics::BOOL_MEMBERS, &name.text),
+                    Type::Date => intrinsics::member(intrinsics::DATE_MEMBERS, &name.text),
+                    t if t.is_numeric() => {
+                        intrinsics::member(intrinsics::NUMBER_MEMBERS, &name.text)
+                    }
                     _ => None,
                 };
                 if let Some(a) = self.ext_access(e, ot, name) {
@@ -8118,45 +8114,7 @@ impl Checker<'_> {
     /// Rule 6: identifiers that differ only by case collide in VBA.
     fn lint_identifier_case(&mut self) {
         let mut seen: HashMap<String, String> = HashMap::new();
-        let mut items: Vec<(ModuleId, Span, String)> = Vec::new();
-        for m in &self.prog.modules {
-            if m.kind != ModuleKind::User {
-                continue;
-            }
-            for &f in &m.fns {
-                let d = &self.prog.fns[f];
-                if !matches!(d.kind, FnKind::Main | FnKind::ModInit)
-                    && !d.name.is_empty()
-                    && d.name != "constructor"
-                {
-                    items.push((m.id, d.name_span, d.name.clone()));
-                }
-                for l in &d.locals {
-                    if !l.name.is_empty() && l.kind != LocalKind::This {
-                        items.push((m.id, l.span, l.name.clone()));
-                    }
-                }
-            }
-            for &c in &m.classes {
-                let d = &self.prog.classes[c];
-                // The form of a code-behind: its controls are named in the designer.
-                if d.kind == ClassKind::Host {
-                    continue;
-                }
-                items.push((m.id, d.name_span, d.name.clone()));
-                for fld in &d.fields {
-                    items.push((m.id, fld.span, fld.name.clone()));
-                }
-            }
-            for &v in &m.vars {
-                let d = &self.prog.vars[v];
-                items.push((m.id, d.name_span, d.name.clone()));
-            }
-            for &e in &m.enums {
-                let d = &self.prog.enums[e];
-                items.push((m.id, d.name_span, d.name.clone()));
-            }
-        }
+        let items = self.prog.user_identifiers();
         let mut reported: HashSet<String> = HashSet::new();
         for (m, span, name) in items {
             let lower = name.to_lowercase();
@@ -8550,9 +8508,8 @@ impl Checker<'_> {
         }
         let name = intrinsics::GLOBAL_FNS
             .iter()
-            .find(|n| intrinsics::global_fn(n) == Some(intr))
-            .copied()
-            .unwrap_or("");
+            .find(|(_, i)| *i == intr)
+            .map_or("", |(n, _)| n);
         match intr {
             FileOpen => {
                 self.arg(args, 0, &Type::Int);

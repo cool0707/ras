@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
-use std::io::Read as _;
+use std::io::{Cursor, Read as _, Write as _};
 
 use serde_json::json;
 

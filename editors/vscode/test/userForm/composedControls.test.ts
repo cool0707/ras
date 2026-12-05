@@ -59,6 +59,9 @@ describe("file picker", () => {
 		const fields = propertyGrid(spec).controls.fp.descriptors.map((d) => d.field);
 		for (const field of ["text", "dialogType", "title", "buttonName", "allowMultiSelect", "initialFileName", "filterIndex", "buttonCaption", "buttonWidth", "locked", "foreColor", "backColor", "font", "tabIndex"]) assert.ok(fields.includes(field), field);
 		const codes = (controls: Json[]) => parse(controls).issues.map((i) => `${i.code} ${i.field}`);
+		// `value` is the path in the box when there is no `text` (ras-form contract.rs, picker.rs).
+		assert.deepEqual(codes([{ ...picker, value: "C:\\book.xlsx" }]), []);
+		assert.ok(fields.includes("value"));
 		assert.deepEqual(codes([{ ...picker, dialogType: 4 }]), ["UFV025 controls[0].filters"]);
 		assert.deepEqual(codes([{ ...picker, filterIndex: 2 }]), ["UFV025 controls[0].filterIndex"]);
 		assert.deepEqual(codes([{ ...picker, filters: [{ description: "x" }] }]), ["UFV025 controls[0].filters"]);

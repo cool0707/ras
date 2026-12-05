@@ -905,47 +905,6 @@ fn is_quoted(written: &str, name: &str) -> bool {
         && &written[1..written.len() - 1] == name
 }
 
-/// Identifiers the case rule (§13.6, lint rule 6) compares: `(module, name span, name)`.
-fn user_identifiers(prog: &Program) -> Vec<(ModuleId, Span, String)> {
-    let mut items = Vec::new();
-    for m in &prog.modules {
-        if m.kind != ModuleKind::User {
-            continue;
-        }
-        for &f in &m.fns {
-            let d = &prog.fns[f];
-            if !matches!(d.kind, FnKind::Main | FnKind::ModInit)
-                && !d.name.is_empty()
-                && d.name != "constructor"
-            {
-                items.push((m.id, d.name_span, d.name.clone()));
-            }
-            for l in &d.locals {
-                if !l.name.is_empty() && l.kind != LocalKind::This {
-                    items.push((m.id, l.span, l.name.clone()));
-                }
-            }
-        }
-        for &c in &m.classes {
-            let d = &prog.classes[c];
-            if d.kind == ClassKind::Host {
-                continue;
-            }
-            items.push((m.id, d.name_span, d.name.clone()));
-            for fld in &d.fields {
-                items.push((m.id, fld.span, fld.name.clone()));
-            }
-        }
-        for &v in &m.vars {
-            items.push((m.id, prog.vars[v].name_span, prog.vars[v].name.clone()));
-        }
-        for &e in &m.enums {
-            items.push((m.id, prog.enums[e].name_span, prog.enums[e].name.clone()));
-        }
-    }
-    items
-}
-
 /// Names used in the expressions and types of a module that are not member names.
 struct NamesUsed<'a> {
     name: &'a str,
@@ -1092,7 +1051,7 @@ fn check_new_name(
         .iter()
         .map(|t| (t.module(prog), u32::from(t.decl_span(prog).start())))
         .collect();
-    for (m, span, name) in user_identifiers(prog) {
+    for (m, span, name) in prog.user_identifiers() {
         if !own.contains(&(m, u32::from(span.start())))
             && name != new
             && name.to_lowercase() == lower
@@ -1314,7 +1273,7 @@ mod tests {
                 text: text.to_string(),
             })
             .collect();
-        analyze(sources, Config::default())
+        analyze(sources, Config::default(), Default::default())
     }
 
     fn module(prog: &Program, key: &str) -> ModuleId {
@@ -1581,8 +1540,8 @@ mod tests {
 
     #[test]
     fn form_code_behind_members() {
-        let mut config = Config::default();
-        config.forms.push(crate::FormDecl {
+        let mut context = crate::Context::default();
+        context.forms.push(crate::FormDecl {
             name: "frmInput".into(),
             controls: vec![crate::FormControl {
                 name: "btnOK".into(),
@@ -1608,7 +1567,7 @@ mod tests {
                 text: main.into(),
             },
         ];
-        let prog = analyze(sources, config);
+        let prog = analyze(sources, Config::default(), context);
         assert!(errors(&prog).is_empty(), "{:?}", errors(&prog));
         let f = module(&prog, "<forms>/frmInput");
         let off = at(&prog, "<forms>/frmInput", "entered", 0);

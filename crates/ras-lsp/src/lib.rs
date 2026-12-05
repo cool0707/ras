@@ -15,8 +15,8 @@ use ras_compiler::collect::TEST_KEY_PREFIX;
 use ras_compiler::model::ModuleKind;
 use ras_compiler::testgen;
 use ras_compiler::{
-    hints, query, refs, BuildOptions, BuildOutput, Config, Diagnostic, ModuleId, Program, Severity,
-    SourceInput,
+    hints, query, refs, BuildOptions, BuildOutput, Diagnostic, ModuleId, Program, Project,
+    Severity, SourceInput,
 };
 use ras_i18n::{tr, trf};
 use serde_json::{json, Value};
@@ -94,33 +94,6 @@ fn same_file(a: &Path, b: &Path) -> bool {
         || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
 }
 
-/// The project on disk, with the sheet code names of its workbook when the file can be read.
-fn load_project(root: &Path) -> Result<(Config, Vec<SourceInput>), String> {
-    with_workbook(root, ras_compiler::load_project(root)?)
-}
-
-/// [`load_project`] with the test files and the helpers of `test/` (spec §14.12.2), as
-/// `ras check` reads the project: what the editor shows.
-fn load_project_with_tests(root: &Path) -> Result<(Config, Vec<SourceInput>), String> {
-    with_workbook(root, ras_compiler::load_project_with_tests(root)?)
-}
-
-fn with_workbook(
-    root: &Path,
-    (mut config, sources): (Config, Vec<SourceInput>),
-) -> Result<(Config, Vec<SourceInput>), String> {
-    if let Some(book) = config
-        .project
-        .workbook
-        .as_ref()
-        .map(|w| root.join(w))
-        .filter(|b| b.is_file())
-    {
-        let _ = ras_sync::read_workbook(&mut config, root, &book);
-    }
-    Ok((config, sources))
-}
-
 /// The modules of what `build` built from `from` (the project without its tests) as the
 /// modules of `to` (the project with them), which the editor works with.
 fn remap_build(build: &mut BuildOutput, from: &Program, to: &Program) {
@@ -173,11 +146,17 @@ impl Server {
     /// project (their diagnostics, completion, ...), and the VBA is built without them, as
     /// `ras build` does: an error in a test does not keep the VBA from being built.
     fn analyze(&mut self) {
-        let (mut config, mut sources) = match self.root.as_ref().map(|r| load_project_with_tests(r))
-        {
-            Some(Ok(x)) => x,
-            _ => (Config::default(), Vec::new()),
-        };
+        // The project on disk with its tests, as `ras check` reads it: what the editor shows.
+        let Project {
+            config,
+            mut context,
+            mut sources,
+        } = self
+            .root
+            .as_ref()
+            .and_then(|r| ras_sync::load_project(r, None, true).ok())
+            .map(|l| l.project)
+            .unwrap_or_default();
         for (path, (_, text)) in &self.open {
             match sources.iter_mut().find(|s| same_file(&s.path, path)) {
                 Some(s) => s.text = text.clone(),
@@ -199,7 +178,7 @@ impl Server {
                         let is_test = config.test.is_test_file(&rel);
                         if is_test || rel.starts_with("test/") {
                             if is_test {
-                                config.test_files.push(rel.clone());
+                                context.test_files.push(rel.clone());
                             }
                             sources.push(SourceInput {
                                 path: path.clone(),
@@ -247,11 +226,15 @@ impl Server {
         let is_test =
             |s: &SourceInput| s.kind == ModuleKind::User && s.key.starts_with(TEST_KEY_PREFIX);
         let build_prog = sources.iter().any(is_test).then(|| {
-            let mut c = config.clone();
+            let mut c = context.clone();
             c.test_files.clear();
-            ras_compiler::analyze(sources.iter().filter(|s| !is_test(s)).cloned().collect(), c)
+            ras_compiler::analyze(
+                sources.iter().filter(|s| !is_test(s)).cloned().collect(),
+                config.clone(),
+                c,
+            )
         });
-        let prog = ras_compiler::analyze(sources, config);
+        let prog = ras_compiler::analyze(sources, config, context);
         let mut build = ras_compiler::build(
             build_prog.as_ref().unwrap_or(&prog),
             &BuildOptions::default(),

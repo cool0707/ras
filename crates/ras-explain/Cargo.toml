@@ -1,0 +1,11 @@
+[package]
+name = "ras-explain"
+description = "What each diagnostic of RAS means and how to fix it (`ras explain`)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ras-i18n.workspace = true

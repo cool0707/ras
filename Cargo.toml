@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/ras-i18n",
+    "crates/ras-explain",
     "crates/ras-syntax",
     "crates/ras-compiler",
     "crates/ras-ovba",
@@ -25,6 +26,7 @@ rust-version = "1.85"
 
 [workspace.dependencies]
 ras-i18n = { path = "crates/ras-i18n" }
+ras-explain = { path = "crates/ras-explain" }
 ras-syntax = { path = "crates/ras-syntax" }
 ras-compiler = { path = "crates/ras-compiler" }
 ras-ovba = { path = "crates/ras-ovba" }
@@ -32,6 +34,7 @@ ras-form = { path = "crates/ras-form" }
 ras-sync = { path = "crates/ras-sync" }
 ras-excel = { path = "crates/ras-excel" }
 ras-lsp = { path = "crates/ras-lsp" }
+ras-workbook = { path = "crates/ras-workbook" }
 # Patched below with the fork xljs uses.
 umya-spreadsheet = "3.1"
 

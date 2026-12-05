@@ -10,11 +10,11 @@
 //! byte of the package stays what it was.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{Cursor, Read as _, Write as _};
 use std::ops::Range;
 
 use gridcraft_core::{CellRef, RangeRef};
 use gridcraft_formula::adjust::{Axis, Edit};
+use ras_ovba::package::{self, Package};
 use serde_json::Value as Json;
 
 use crate::book::snapshot::{CellState, Raw, Snapshot, Styles};
@@ -3605,53 +3605,35 @@ fn verify(bytes: &[u8], want: &Snapshot) -> Result<()> {
 
 // ---------------------------------------------------------------------------- the package
 
-/// The parts of the file.
-pub(crate) struct Pack<'a> {
-    zip: zip::ZipArchive<Cursor<&'a [u8]>>,
-    names: Vec<String>,
-}
+/// The parts of the file: the package of `ras-ovba`, with its errors as messages.
+pub(crate) struct Pack<'a>(Package<&'a [u8]>);
 
 impl<'a> Pack<'a> {
     fn open(bytes: &'a [u8]) -> Result<Pack<'a>> {
-        let zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| {
+        Package::open(bytes).map(Pack).map_err(|e| {
             ras_i18n::trf!(
                 "ブックを開けません（{e}）",
                 "Cannot open the workbook ({e})"
             )
-        })?;
-        let names = (0..zip.len())
-            .map(|i| zip.name_for_index(i).unwrap_or("").to_string())
-            .collect();
-        Ok(Pack { zip, names })
+        })
     }
 
     /// The entry of a part (part names do not differ by case).
     pub(crate) fn find(&self, part: &str) -> Option<String> {
-        let part = part.trim_start_matches('/');
-        self.names
-            .iter()
-            .find(|n| n.as_str() == part)
-            .or_else(|| self.names.iter().find(|n| n.eq_ignore_ascii_case(part)))
-            .cloned()
+        self.0.find(part).map(str::to_string)
     }
 
     pub(crate) fn names(&self) -> &[String] {
-        &self.names
+        self.0.names()
     }
 
     /// A part as text. An error when it is not UTF-8 (its positions could not be kept).
     pub(crate) fn text(&mut self, part: &str) -> Result<Option<String>> {
-        let Some(name) = self.find(part) else {
+        let Some(data) = self.bytes(part)? else {
             return Ok(None);
         };
-        let mut file = self
-            .zip
-            .by_name(&name)
-            .map_err(|e| format!("{name}: {e}"))?;
-        let mut data = Vec::with_capacity(file.size().min(1 << 28) as usize);
-        file.read_to_end(&mut data)
-            .map_err(|e| format!("{name}: {e}"))?;
         String::from_utf8(data).map(Some).map_err(|_| {
+            let name = self.find(part).unwrap_or_else(|| part.to_string());
             ras_i18n::trf!(
                 "{name} は UTF-8 ではないため、書き換えられません",
                 "{name} is not UTF-8, so it cannot be rewritten"
@@ -3661,41 +3643,22 @@ impl<'a> Pack<'a> {
 
     /// A part's bytes.
     pub(crate) fn bytes(&mut self, part: &str) -> Result<Option<Vec<u8>>> {
-        let Some(name) = self.find(part) else {
-            return Ok(None);
-        };
-        let mut file = self
-            .zip
-            .by_name(&name)
-            .map_err(|e| format!("{name}: {e}"))?;
-        let mut data = Vec::with_capacity(file.size().min(1 << 28) as usize);
-        file.read_to_end(&mut data)
-            .map_err(|e| format!("{name}: {e}"))?;
-        Ok(Some(data))
+        self.0.read(part).map_err(|e| {
+            let name = self.find(part).unwrap_or_else(|| part.to_string());
+            format!("{name}: {e}")
+        })
     }
 
-    /// The relationships of a part: (id, type, the part it points to).
+    /// The relationships of a part to parts of the file: (id, type, the part it points to).
     pub(crate) fn rels(&mut self, part: &str) -> Result<Vec<(String, String, String)>> {
-        let (dir, file) = part.rsplit_once('/').unwrap_or(("", part));
-        let Some(doc) = self.text(&format!("{dir}/_rels/{file}.rels"))? else {
+        let Some(doc) = self.text(&package::rels_part_for(part))? else {
             return Ok(Vec::new());
         };
-        let mut out = Vec::new();
-        for tag in scan::tags(&doc, 0).filter(|t| !t.is_close() && t.local() == "Relationship") {
-            let span = tag.start..tag.end;
-            if scan::attr(&doc, span.clone(), "TargetMode").as_deref() == Some("External") {
-                continue;
-            }
-            let (Some(id), Some(target)) = (
-                scan::attr(&doc, span.clone(), "Id"),
-                scan::attr(&doc, span.clone(), "Target"),
-            ) else {
-                continue;
-            };
-            let kind = scan::attr(&doc, span, "Type").unwrap_or_default();
-            out.push((id, kind, resolve(dir, &target)));
-        }
-        Ok(out)
+        Ok(package::relationships(&doc)
+            .into_iter()
+            .filter(|r| !r.external && !r.id.is_empty())
+            .map(|r| (r.id, r.rel_type, package::resolve_target(part, &r.target)))
+            .collect())
     }
 
     /// The file with the parts of `replace` given new contents (those the file does not have
@@ -3706,79 +3669,18 @@ impl<'a> Pack<'a> {
         replace: &BTreeMap<String, Vec<u8>>,
         remove: &HashSet<String>,
     ) -> Result<Vec<u8>> {
-        use zip::write::SimpleFileOptions;
-        let failed = |e: zip::result::ZipError| {
+        let add: Vec<(String, Vec<u8>)> = replace
+            .iter()
+            .filter(|(name, _)| !self.0.names().contains(name))
+            .map(|(name, data)| (name.clone(), data.clone()))
+            .collect();
+        self.0.rewrite(replace, remove, &add).map_err(|e| {
             ras_i18n::trf!(
                 "ブックを書き出せません（{e}）",
                 "Cannot write the workbook ({e})"
             )
-        };
-        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        writer.set_raw_comment(self.zip.comment().to_vec().into_boxed_slice());
-        for index in 0..self.zip.len() {
-            let name = self.names[index].clone();
-            if remove.contains(&name) {
-                continue;
-            }
-            let Some(data) = replace.get(&name) else {
-                let file = self.zip.by_index_raw(index).map_err(failed)?;
-                writer.raw_copy_file(file).map_err(failed)?;
-                continue;
-            };
-            let options = {
-                let original = self.zip.by_index_raw(index).map_err(failed)?;
-                let mut options =
-                    SimpleFileOptions::default().compression_method(match original.compression() {
-                        zip::CompressionMethod::Stored => zip::CompressionMethod::Stored,
-                        _ => zip::CompressionMethod::Deflated,
-                    });
-                if let Some(time) = original.last_modified() {
-                    options = options.last_modified_time(time);
-                }
-                options
-            };
-            writer.start_file(name.as_str(), options).map_err(failed)?;
-            writer.write_all(data).map_err(|e| {
-                ras_i18n::trf!(
-                    "ブックを書き出せません（{e}）",
-                    "Cannot write the workbook ({e})"
-                )
-            })?;
-        }
-        for (name, data) in replace {
-            if self.names.contains(name) {
-                continue;
-            }
-            let options =
-                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-            writer.start_file(name.as_str(), options).map_err(failed)?;
-            writer.write_all(data).map_err(|e| {
-                ras_i18n::trf!(
-                    "ブックを書き出せません（{e}）",
-                    "Cannot write the workbook ({e})"
-                )
-            })?;
-        }
-        Ok(writer.finish().map_err(failed)?.into_inner())
+        })
     }
-}
-
-/// The part a relationship of a part in `dir` points to.
-fn resolve(dir: &str, target: &str) -> String {
-    if let Some(absolute) = target.strip_prefix('/') {
-        return absolute.to_string();
-    }
-    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
-    for p in target.split('/') {
-        match p {
-            ".." => {
-                parts.pop();
-            }
-            "." | "" => {}
-            other => parts.push(other),
-        }
-    }
-    parts.join("/")
 }
 
 const WORKBOOK: &str = "xl/workbook.xml";

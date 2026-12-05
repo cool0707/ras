@@ -208,7 +208,7 @@ impl<'p> Walker<'p> {
     }
 
     fn warn_sheet(&mut self, span: Span, shown: &str, pattern: Pattern) {
-        let sheets = &self.prog.config.sheet_names;
+        let sheets = &self.prog.context.sheet_names;
         let hits: Vec<&str> = sheets
             .iter()
             .filter(|s| pattern.matches(s) == Some(true))

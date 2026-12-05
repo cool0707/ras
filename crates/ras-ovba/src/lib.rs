@@ -46,10 +46,11 @@ mod error;
 mod forms;
 mod opc;
 mod pack;
+pub mod package;
 mod sheets;
 mod source;
 mod workbook;
-mod xml;
+pub mod xml;
 
 pub use error::OvbaError;
 pub use forms::{
@@ -57,8 +58,8 @@ pub use forms::{
     RAS_FORM_MARKER,
 };
 pub use opc::{
-    custom_ui_callbacks, workbook_code_names, workbook_custom_ui, workbook_sheet_controls,
-    workbook_sheet_controls_bytes,
+    custom_ui_callbacks, msforms_class, msforms_class_id, workbook_code_names, workbook_custom_ui,
+    workbook_sheet_controls, workbook_sheet_controls_bytes,
 };
 pub use pack::{pack, pack_bytes, replace_workbook, unpack, unpack_bytes};
 pub use sheets::{
@@ -66,8 +67,8 @@ pub use sheets::{
     workbook_sheets, Place, SheetEdit, SheetEditReport, SheetEditRequest, SheetError, SheetInfo,
 };
 pub use source::{
-    extract_managed_region, merge_managed_region, procedure_names, replace_document_code,
-    strip_hand_written, RAS_BEGIN_MARKER, RAS_END_MARKER,
+    extract_managed_region, merge_managed_region, replace_document_code, strip_hand_written,
+    RAS_BEGIN_MARKER, RAS_END_MARKER,
 };
 /// The MS-OVBA compression ([`umya_spreadsheet::vba::compression`]).
 pub use umya_spreadsheet::vba::compression;

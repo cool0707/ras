@@ -444,12 +444,12 @@ impl<'a> Visit<'a> for Walker<'_> {
                     let d = &prog.vars[*v];
                     // (The sheets' code names and the forms are globals too, of the project.)
                     let own = prog
-                        .config
+                        .context
                         .sheet_code_names
                         .iter()
                         .any(|n| n.eq_ignore_ascii_case(&d.name))
                         || prog
-                            .config
+                            .context
                             .forms
                             .iter()
                             .any(|f| f.name.eq_ignore_ascii_case(&d.name));

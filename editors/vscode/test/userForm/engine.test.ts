@@ -341,6 +341,23 @@ describe("FormSpec editing", () => {
 		assert.equal(parseSpec(text).ok && (parseSpec(text) as any).spec.issues.length, 0);
 	});
 
+	it("takes the tabs of a MultiPage off the side of its TabOrientation", () => {
+		const pages = (tabOrientation: number) =>
+			form([
+				{ id: "mp", name: "MultiPage1", type: "MultiPage", left: 0, top: 0, width: 100, height: 100, selectedIndex: 0, tabOrientation },
+				{ id: "p1", parentId: "mp", name: "Page1", type: "Page", caption: "Page1" },
+				{ id: "l1", parentId: "p1", name: "Label1", type: "Label", caption: "Label1", left: 0, top: 0, width: 20, height: 18 },
+			]);
+		// A move stops at the edge of the page: 100pt less the tabs (18pt) and an edge (1.5pt)
+		// on the side of the tabs, less the two edges on the other.
+		const stops = (side: number) => {
+			const moved = control(apply(pages(side), { type: "moveControls", moves: [{ controlId: "l1", left: 500, top: 500 }] }), "l1");
+			return [moved.left + moved.width, moved.top + moved.height];
+		};
+		for (const side of [0, 1]) assert.deepEqual(stops(side), [97, 80.5]);
+		for (const side of [2, 3]) assert.deepEqual(stops(side), [80.5, 97]);
+	});
+
 	it("edits TabStrip tabs and keeps selectedIndex valid", () => {
 		let text = form([{ id: "ts", name: "TabStrip1", type: "TabStrip", left: 0, top: 0, width: 200, height: 40, selectedIndex: 0, tabs: [{ name: "Tab1" }, { name: "Tab2" }] }]);
 		text = apply(text, { type: "addTab", controlId: "ts", tab: { name: "Tab3", caption: "Three" } });

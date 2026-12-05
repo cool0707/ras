@@ -22,8 +22,8 @@ pub mod disp;
 mod excel;
 
 pub use plan::{Forms, Report, SyncOptions};
-use ras_compiler::config::SyncCfg;
 use ras_compiler::emit::OutputFile;
+use ras_compiler::SyncCfg;
 pub use ras_form::import::Prepared;
 
 /// The options of a sync of the project at `root` that follows the take-over `prepared`
@@ -162,17 +162,49 @@ fn generate(root: &Path) -> Option<Vec<OutputFile>> {
 
 /// The project at `root`, analysed with what its workbook says.
 pub(crate) fn analyze(root: &Path) -> Option<ras_compiler::Program> {
-    let (mut config, sources) = ras_compiler::load_project(root).ok()?;
-    if let Some(book) = config
-        .project
-        .workbook
-        .as_ref()
-        .map(|w| root.join(w))
-        .filter(|b| b.is_file())
-    {
-        let _ = read_workbook(&mut config, root, &book);
+    Some(load_project(root, None, false).ok()?.project.analyze())
+}
+
+/// A project as [`load_project`] reads it.
+pub struct Loaded {
+    pub project: ras_compiler::Project,
+    /// The workbook whose sheets could not be read, and why: the project is then checked
+    /// without them, and the caller says so or not.
+    pub unread_workbook: Option<(PathBuf, String)>,
+}
+
+/// Reads the project at `root` with what its workbook says about it (the sheets and the
+/// controls on them): how `ras`, the language server and the sync read a project, so that
+/// they check the same thing.
+///
+/// `book` is the workbook file to read in place of the project's own (`[project] workbook`);
+/// a file that is not there is not read. `tests` reads the tests of the project too
+/// (spec §14.12.2).
+pub fn load_project(root: &Path, book: Option<&Path>, tests: bool) -> Result<Loaded, String> {
+    let mut project = if tests {
+        ras_compiler::load_project_with_tests(root)?
+    } else {
+        ras_compiler::load_project(root)?
+    };
+    let book = match book {
+        Some(book) => Some(book.to_path_buf()),
+        None => project
+            .config
+            .project
+            .workbook
+            .as_ref()
+            .map(|w| root.join(w)),
+    };
+    let mut unread_workbook = None;
+    if let Some(book) = book.filter(|b| b.is_file()) {
+        if let Err(e) = read_workbook(&mut project.context, root, &book) {
+            unread_workbook = Some((book, e));
+        }
     }
-    Some(ras_compiler::analyze(sources, config))
+    Ok(Loaded {
+        project,
+        unread_workbook,
+    })
 }
 
 /// After a take-over that appended code added in the VBE to RAS files (spec §14.7.3): a file
@@ -215,15 +247,7 @@ pub fn repair_imported(
         return Ok(());
     }
     let analyze = || -> Option<ras_compiler::Program> {
-        let (mut config, sources) = ras_compiler::load_project(root).ok()?;
-        let book = book
-            .map(Path::to_path_buf)
-            .or_else(|| config.project.workbook.as_ref().map(|w| root.join(w)))
-            .filter(|b| b.is_file());
-        if let Some(book) = book {
-            let _ = read_workbook(&mut config, root, &book);
-        }
-        Some(ras_compiler::analyze(sources, config))
+        Some(load_project(root, book, false).ok()?.project.analyze())
     };
     let is_converted =
         |rel_path: &str| converted.contains(&rel_path.replace('\\', "/").to_lowercase());
@@ -311,7 +335,8 @@ fn live_code_names_path(root: &Path) -> PathBuf {
     written_dir(root).join("code-names.txt")
 }
 
-/// Records the code names of the sheets of the open workbook (see [`read_workbook`]).
+/// Records the code names of the sheets of the open workbook ([`load_project`] takes them in
+/// place of the file's).
 pub fn save_live_code_names(root: &Path, names: &[String]) {
     let path = live_code_names_path(root);
     if std::fs::create_dir_all(written_dir(root)).is_ok() {
@@ -357,14 +382,14 @@ pub fn sheet_controls(book: &Path) -> Option<Vec<ras_compiler::FormDecl>> {
 /// the code names of its sheets (spec §12.2) and the controls on them (spec §12.2.1). The
 /// code names the live sync saw in the open workbook after the file was saved last are taken
 /// instead of the file's (a sheet added in Excel and not saved yet).
-pub fn read_workbook(
-    config: &mut ras_compiler::Config,
+fn read_workbook(
+    context: &mut ras_compiler::Context,
     root: &Path,
     book: &Path,
 ) -> Result<(), String> {
     let names = ras_ovba::workbook_code_names(book).map_err(|e| e.to_string())?;
-    config.sheet_names = names.sheets.iter().map(|s| s.sheet_name.clone()).collect();
-    config.sheet_code_names = names.sheets.into_iter().map(|s| s.code_name).collect();
+    context.sheet_names = names.sheets.iter().map(|s| s.sheet_name.clone()).collect();
+    context.sheet_code_names = names.sheets.into_iter().map(|s| s.code_name).collect();
     let live = live_code_names_path(root);
     let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     if let (Some(seen), Some(saved)) = (modified(&live), modified(book)) {
@@ -377,14 +402,14 @@ pub fn read_workbook(
                     .map(str::to_string)
                     .collect();
                 if !names.is_empty() {
-                    config.sheet_code_names = names;
+                    context.sheet_code_names = names;
                 }
             }
         }
     }
     if let Some(controls) = sheet_controls(book) {
-        config.sheet_controls = controls;
-        config.sheet_controls_known = true;
+        context.sheet_controls = controls;
+        context.sheet_controls_known = true;
     }
     Ok(())
 }

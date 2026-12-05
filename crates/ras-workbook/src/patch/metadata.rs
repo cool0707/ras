@@ -7,10 +7,11 @@ use std::collections::BTreeMap;
 
 use super::scan::{self, Edits};
 use super::{Pack, Result, WORKBOOK};
+use ras_ovba::package::{self, content_types};
 
 const PART: &str = "xl/metadata.xml";
 const RELS: &str = "xl/_rels/workbook.xml.rels";
-const TYPES: &str = "[Content_Types].xml";
+const TYPES: &str = content_types::PART;
 const REL_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sheetMetadata";
 const CONTENT_TYPE: &str =
@@ -78,35 +79,22 @@ impl DynamicCm {
         else {
             return Ok(());
         };
-        let used: Vec<String> = scan::tags(&rels, 0)
-            .filter(|t| !t.is_close() && t.local() == "Relationship")
-            .filter_map(|t| scan::attr(&rels, t.start..t.end, "Id"))
-            .collect();
-        let id = (1..)
-            .map(|n| format!("rId{n}"))
-            .find(|id| !used.contains(id))
-            .unwrap_or_default();
-        let rels_root = scan::tree(&rels, &[]).ok_or(ras_i18n::tr!(
-            "workbook.xml.rels を読み取れません",
-            "Cannot read workbook.xml.rels"
-        ))?;
-        let p = scan::prefix(rels_root.name);
+        let id = package::rels::unused_id(&rels);
         let mut edits = Edits::default();
-        edits.insert(
-            rels_root.inner.end,
-            format!("<{p}Relationship Id=\"{id}\" Type=\"{REL_TYPE}\" Target=\"metadata.xml\"/>"),
-        );
+        package::rels::add(&rels, &id, REL_TYPE, "metadata.xml", false, &mut edits).ok_or(
+            ras_i18n::tr!(
+                "workbook.xml.rels を読み取れません",
+                "Cannot read workbook.xml.rels"
+            ),
+        )?;
         replace.insert(rels_name, edits.apply(&rels).into_bytes());
-        let types_root = scan::tree(&types, &[]).ok_or(ras_i18n::tr!(
-            "[Content_Types].xml を読み取れません",
-            "Cannot read [Content_Types].xml"
-        ))?;
-        let p = scan::prefix(types_root.name);
         let mut edits = Edits::default();
-        edits.insert(
-            types_root.inner.end,
-            format!("<{p}Override PartName=\"/{PART}\" ContentType=\"{CONTENT_TYPE}\"/>"),
-        );
+        content_types::add_override(&types, PART, CONTENT_TYPE, &mut edits).ok_or(
+            ras_i18n::tr!(
+                "[Content_Types].xml を読み取れません",
+                "Cannot read [Content_Types].xml"
+            ),
+        )?;
         replace.insert(types_name, edits.apply(&types).into_bytes());
         replace.insert(PART.to_string(), DOC.as_bytes().to_vec());
         Ok(())

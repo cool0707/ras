@@ -10,6 +10,7 @@ use super::scan::{self, Edits, El};
 use super::{Effect, ObjectChange, Order, Place, Result};
 use crate::book::Book;
 use crate::book::view::Sizes;
+use ras_ovba::package::content_types;
 
 pub(super) const XDR_NS: &str =
     "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
@@ -1788,7 +1789,7 @@ pub(super) fn drop_part(s: &mut Sheet, part: &str) -> Result<()> {
     }
     let rels = s.rels_of(part)?;
     s.remove(part);
-    s.remove(&super::insert::rels_part_of(part));
+    s.remove(&ras_ovba::package::rels_part_for(part));
     remove_override(s, part)?;
     for (_, _, target, external) in rels {
         if !external {
@@ -1818,7 +1819,7 @@ fn referenced(s: &mut Sheet, part: &str) -> Result<bool> {
         })
         .collect();
     for owner in owners {
-        if s.has(&super::insert::rels_part_of(&owner))
+        if s.has(&ras_ovba::package::rels_part_for(&owner))
             && s.rels_of(&owner)?
                 .iter()
                 .any(|r| !r.3 && r.2.eq_ignore_ascii_case(part))
@@ -1830,25 +1831,14 @@ fn referenced(s: &mut Sheet, part: &str) -> Result<bool> {
 }
 
 fn remove_override(s: &mut Sheet, part: &str) -> Result<()> {
-    let ct = "[Content_Types].xml";
-    let Some(doc) = s.text(ct)? else {
-        return Ok(());
-    };
-    let name = format!("/{part}");
-    let Some(root) = scan::tree(&doc, &[]) else {
+    let Some(doc) = s.text(content_types::PART)? else {
         return Ok(());
     };
     let mut edits = Edits::default();
-    for c in root.children.iter().filter(|c| c.local() == "Override") {
-        if c.attr(&doc, "PartName")
-            .is_some_and(|n| n.eq_ignore_ascii_case(&name))
-        {
-            edits.replace(c.span(), "");
-        }
-    }
+    content_types::remove_override(&doc, part, &mut edits);
     if !edits.is_empty() {
         let text = edits.apply(&doc);
-        s.put(ct, text);
+        s.put(content_types::PART, text);
     }
     Ok(())
 }

@@ -49,14 +49,12 @@ fn numeric_type_name(t: &Type) -> Option<&'static str> {
     let mut names: Vec<&'static str> = Vec::new();
     for m in members {
         let n = match m {
-            Type::Byte => "Byte",
-            Type::Short => "Integer",
-            Type::Int | Type::Enum(_) => "Long",
-            Type::Long => "LongLong",
-            Type::Float => "Single",
-            Type::Double => "Double",
-            Type::Currency => "Currency",
+            Type::Enum(_) => "Long",
             Type::Decimal => "Decimal",
+            m if m.is_numeric() => match m.vba_primitive() {
+                Some(n) => n,
+                None => continue,
+            },
             _ => continue,
         };
         if !names.contains(&n) {

@@ -21,6 +21,7 @@ use super::insert::{Sheet, idmap, place, prefixed_attr, relative, rid_attr, tree
 use super::scan::{self, Edits, El};
 use super::{FormControl, NewFont, Place, Result};
 use crate::book::view::Sizes;
+use ras_ovba::package::content_types;
 
 const MC_NS: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const X14_NS: &str = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
@@ -3066,7 +3067,7 @@ pub(super) fn add_activex(
         ),
     );
     s.put(
-        &super::insert::rels_part_of(&part),
+        &ras_ovba::package::rels_part_for(&part),
         format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{ACTIVEX_BINARY}\" Target=\"activeX{number}.bin\"/></Relationships>"
         ),
@@ -3129,17 +3130,11 @@ pub(super) fn add_activex(
 /// The content type of an ActiveX control's data: the files' `bin` (`Default`) when they have
 /// none, else (an `.xlsm` whose `bin` is its VBA project's) its own (`Override`).
 fn bin_content_type(s: &mut Sheet, bin: &str) -> Result<()> {
-    let doc = s.text("[Content_Types].xml")?.ok_or(ras_i18n::tr!(
+    let doc = s.text(content_types::PART)?.ok_or(ras_i18n::tr!(
         "[Content_Types].xml がありません",
         "[Content_Types].xml is missing"
     ))?;
-    let default = scan::tags(&doc, 0)
-        .filter(|t| !t.is_close() && t.local() == "Default")
-        .find(|t| {
-            scan::attr(&doc, t.start..t.end, "Extension")
-                .is_some_and(|e| e.eq_ignore_ascii_case("bin"))
-        })
-        .map(|t| scan::attr(&doc, t.start..t.end, "ContentType").unwrap_or_default());
+    let default = content_types::default_of(&doc, "bin");
     match default {
         None => s.content_type(None, Some("bin"), ACTIVEX_BIN_TYPE),
         Some(t) if t == ACTIVEX_BIN_TYPE => Ok(()),

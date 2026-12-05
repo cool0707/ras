@@ -353,7 +353,7 @@ fn line_start(text: &str, at: u32) -> u32 {
 /// The first sheet of the workbook: its code name, or `thisWorkbook.worksheets(1)` when the
 /// project has no workbook.
 fn sheet_expr(prog: &Program) -> String {
-    prog.config
+    prog.context
         .sheet_code_names
         .first()
         .cloned()

@@ -7,15 +7,16 @@ use std::path::PathBuf;
 
 use ras_compiler::vba2ras::{convert, public_names, Peer, Target};
 use ras_compiler::{
-    analyze, build, object_source, BuildOptions, Config, FormControl, ModuleKind, SourceInput,
+    analyze, build, object_source, BuildOptions, Config, Context, FormControl, ModuleKind,
+    SourceInput,
 };
 
 /// Compiles `src/<key>.ras` files (and `objects/<name>.ras`, for a key `objects/<name>`) with
 /// the sheet code names `Sheet1` and `Sheet2`.
 fn compile(src: &[(&str, &str)]) -> (Vec<String>, Vec<ras_compiler::OutputFile>) {
-    let mut config = Config::default();
-    config.sheet_code_names = vec!["Sheet1".into(), "Sheet2".into()];
-    config.sheet_controls = vec![ras_compiler::FormDecl {
+    let mut context = Context::default();
+    context.sheet_code_names = vec!["Sheet1".into(), "Sheet2".into()];
+    context.sheet_controls = vec![ras_compiler::FormDecl {
         name: "Sheet2".into(),
         controls: controls(),
         resizable: false,
@@ -37,7 +38,7 @@ fn compile(src: &[(&str, &str)]) -> (Vec<String>, Vec<ras_compiler::OutputFile>)
             },
         })
         .collect();
-    let prog = analyze(sources, config);
+    let prog = analyze(sources, Config::default(), context);
     let out = build(
         &prog,
         &BuildOptions {
@@ -877,7 +878,7 @@ fn a_bitwise_and_compared_with_a_number() {
             kind: ModuleKind::User,
             text: text.clone(),
         };
-        let prog = analyze(vec![source], Config::default());
+        let prog = analyze(vec![source], Config::default(), Default::default());
         let md = prog.modules.iter().find(|md| md.key == "Mod1").unwrap();
         let fixes: Vec<&ras_compiler::Fix> =
             prog.repairs.iter().filter(|f| f.module == md.id).collect();

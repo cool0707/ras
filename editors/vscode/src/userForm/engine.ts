@@ -25,7 +25,7 @@ import { t } from "./i18n";
 import type { Language } from "./i18n";
 import { anchorLayout, formatAnchor, isDefaultAnchor, parseAnchor } from "./anchor";
 import type { AnchorItem } from "./anchor";
-import { gridSize } from "./geometry";
+import { contentInsets, gridSize } from "./geometry";
 import type { ClipboardSnapshot, DesignerError, SemanticOperation, SpecTab } from "./protocol";
 import type { ControlRecord, JsonObject, ParsedSpec } from "./spec";
 import { errorKeys, flattenControls, formSizeLimits, isObject, parseSpec, validateSpec } from "./spec";
@@ -145,10 +145,15 @@ function geometry(model: Model, record: ControlRecord): Geometry {
 	};
 }
 
-function contentSize(type: string, width: number, height: number): [number, number] {
-	const t = type.toLowerCase();
-	const [l, top, r, b] = t === "frame" ? [0.75, 0.75, 0.75, 0.75] : t === "multipage" ? [1.5, 18, 1.5, 1.5] : [0, 0, 0, 0];
-	return [Math.max(0, width - l - r), Math.max(0, height - top - b)];
+/** What the edges of a container take of its width and height (`contentInsets`: the tabs of a MultiPage are on the side of its TabOrientation). */
+function edges(record: ControlRecord): [number, number] {
+	const inset = contentInsets(record.control.type, record.control.tabOrientation);
+	return [inset.left + inset.right, inset.top + inset.bottom];
+}
+
+function contentSize(record: ControlRecord, width: number, height: number): [number, number] {
+	const [across, down] = edges(record);
+	return [Math.max(0, width - across), Math.max(0, height - down)];
 }
 
 function parentBounds(model: Model, parentId: string): [number, number] {
@@ -159,17 +164,17 @@ function parentBounds(model: Model, parentId: string): [number, number] {
 		const owner = model.find(parent.control.parentId);
 		if (!owner) return [0, 0];
 		const g = geometry(model, owner);
-		return contentSize(owner.control.type, g.width, g.height);
+		return contentSize(owner, g.width, g.height);
 	}
 	const g = geometry(model, parent);
-	return contentSize(parent.control.type, g.width, g.height);
+	return contentSize(parent, g.width, g.height);
 }
 
 function requiredSize(model: Model, record: ControlRecord): [number, number] {
 	const type = record.control.type.toLowerCase();
 	if (type !== "frame" && type !== "multipage") return [1, 1];
 	const owners = new Set([record.control.id]);
-	const [l, t, r, b] = type === "frame" ? [0.75, 0.75, 0.75, 0.75] : [1.5, 18, 1.5, 1.5];
+	const [across, down] = edges(record);
 	if (type === "multipage")
 		for (const page of model.records) if (page.control.parentId === record.control.id && page.control.type.toLowerCase() === "page") owners.add(page.control.id);
 	let width = 1;
@@ -177,8 +182,8 @@ function requiredSize(model: Model, record: ControlRecord): [number, number] {
 	for (const child of model.records) {
 		if (!owners.has(child.control.parentId ?? "") || child.control.type.toLowerCase() === "page") continue;
 		const g = geometry(model, child);
-		width = Math.max(width, g.left + g.width + l + r);
-		height = Math.max(height, g.top + g.height + t + b);
+		width = Math.max(width, g.left + g.width + across);
+		height = Math.max(height, g.top + g.height + down);
 	}
 	return [width, height];
 }
@@ -226,7 +231,7 @@ function insideSize(model: Model, id: string): [number, number] {
 	const record = model.find(id);
 	if (!record) return [0, 0];
 	const g = geometry(model, record);
-	return contentSize(record.control.type, g.width, g.height);
+	return contentSize(record, g.width, g.height);
 }
 
 /**

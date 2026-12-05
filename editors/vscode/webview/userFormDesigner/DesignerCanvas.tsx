@@ -403,7 +403,7 @@ export function ControlGlyph({ control }: { control: DesignerControl }) {
             class="picker-text"
             style={{ width: px(Math.max(control.width - buttonWidth, 0.75)), height: px(control.height) }}
           >
-            {control.text ?? ""}
+            {control.text ?? (typeof raw.value === "string" ? raw.value : "")}
           </span>
           <span
             class="picker-button"

@@ -4,13 +4,13 @@
 //! code name attributes.
 
 use std::collections::{BTreeMap, HashSet};
-use std::io::{Cursor, Read, Write};
-
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::biff12;
 use crate::error::OvbaError;
+pub(crate) use crate::package::{
+    part_dir, part_file, relationships as parse_relationships, rels_part_for, resolve_target,
+    Package,
+};
 use crate::same_name;
 use crate::xml::{self, Edits, TagKind};
 use crate::{CodeNames, SheetCodeName};
@@ -85,193 +85,6 @@ impl BookLayout {
     }
 }
 
-/// A relationship of a relationship part.
-#[derive(Clone, Debug)]
-struct Relationship {
-    id: String,
-    rel_type: String,
-    target: String,
-    external: bool,
-}
-
-/// An opened package.
-pub(crate) struct Package {
-    archive: ZipArchive<Cursor<Vec<u8>>>,
-    names: Vec<String>,
-}
-
-impl Package {
-    pub(crate) fn open(bytes: Vec<u8>) -> Result<Package, OvbaError> {
-        if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
-            return Err(OvbaError::UnsupportedFormat(
-                "the file is a compound file (a legacy .xls workbook or a password-encrypted workbook), not an Open XML package".into(),
-            ));
-        }
-        let archive = ZipArchive::new(Cursor::new(bytes))?;
-        let names = (0..archive.len())
-            .map(|i| archive.name_for_index(i).unwrap_or("").to_string())
-            .collect();
-        Ok(Package { archive, names })
-    }
-
-    /// The names of the zip entries.
-    pub(crate) fn names(&self) -> Vec<String> {
-        self.names.clone()
-    }
-
-    /// Finds the zip entry for a part name (part names are case-insensitive).
-    pub(crate) fn find(&self, part: &str) -> Option<&str> {
-        let part = part.trim_start_matches('/');
-        self.names
-            .iter()
-            .find(|n| n.as_str() == part)
-            .or_else(|| self.names.iter().find(|n| n.eq_ignore_ascii_case(part)))
-            .map(|s| s.as_str())
-    }
-
-    pub(crate) fn read(&mut self, part: &str) -> Result<Option<Vec<u8>>, OvbaError> {
-        let Some(name) = self.find(part).map(|s| s.to_string()) else {
-            return Ok(None);
-        };
-        let mut file = self.archive.by_name(&name)?;
-        let mut data = Vec::with_capacity(file.size().min(1 << 26) as usize);
-        file.read_to_end(&mut data)?;
-        Ok(Some(data))
-    }
-
-    fn read_text(&mut self, part: &str) -> Result<Option<(String, bool)>, OvbaError> {
-        match self.read(part)? {
-            Some(bytes) => Ok(Some(xml::decode_part(&bytes, part)?)),
-            None => Ok(None),
-        }
-    }
-
-    /// Reads the beginning of a part (enough for the first elements of a
-    /// sheet) as text.
-    fn read_head(&mut self, part: &str, limit: usize) -> Result<Option<String>, OvbaError> {
-        let Some(name) = self.find(part).map(|s| s.to_string()) else {
-            return Ok(None);
-        };
-        let file = self.archive.by_name(&name)?;
-        let mut data = Vec::with_capacity(limit.min(1 << 16));
-        file.take(limit as u64).read_to_end(&mut data)?;
-        if data.starts_with(&[0xFF, 0xFE]) || data.starts_with(&[0xFE, 0xFF]) {
-            let len = data.len() & !1;
-            return Ok(Some(xml::decode_part(&data[..len], part)?.0));
-        }
-        Ok(Some(String::from_utf8_lossy(&data).into_owned()))
-    }
-
-    /// Writes a new package: entries listed in `replace` get new contents
-    /// (in place, same position), entries in `remove` are dropped, every
-    /// other entry is copied raw (no recompression) and `add` is appended.
-    pub(crate) fn rewrite(
-        &mut self,
-        replace: &BTreeMap<String, Vec<u8>>,
-        remove: &HashSet<String>,
-        add: &[(String, Vec<u8>)],
-    ) -> Result<Vec<u8>, OvbaError> {
-        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
-        writer.set_raw_comment(self.archive.comment().to_vec().into_boxed_slice());
-        for index in 0..self.archive.len() {
-            let name = self.names[index].clone();
-            if remove.contains(&name) {
-                continue;
-            }
-            if let Some(data) = replace.get(&name) {
-                let options = {
-                    let original = self.archive.by_index_raw(index)?;
-                    let mut options = SimpleFileOptions::default().compression_method(
-                        match original.compression() {
-                            CompressionMethod::Stored => CompressionMethod::Stored,
-                            _ => CompressionMethod::Deflated,
-                        },
-                    );
-                    if let Some(time) = original.last_modified() {
-                        options = options.last_modified_time(time);
-                    }
-                    options
-                };
-                writer.start_file(name.as_str(), options)?;
-                writer.write_all(data)?;
-            } else {
-                let file = self.archive.by_index_raw(index)?;
-                writer.raw_copy_file(file)?;
-            }
-        }
-        for (name, data) in add {
-            let options =
-                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-            writer.start_file(name.as_str(), options)?;
-            writer.write_all(data)?;
-        }
-        Ok(writer.finish()?.into_inner())
-    }
-}
-
-/// Directory of a part (`xl/workbook.xml` -> `xl`).
-pub(crate) fn part_dir(part: &str) -> &str {
-    match part.rfind('/') {
-        Some(i) => &part[..i],
-        None => "",
-    }
-}
-
-fn part_file(part: &str) -> &str {
-    match part.rfind('/') {
-        Some(i) => &part[i + 1..],
-        None => part,
-    }
-}
-
-/// Name of the relationship part that belongs to `part`.
-pub(crate) fn rels_part_for(part: &str) -> String {
-    let dir = part_dir(part);
-    if dir.is_empty() {
-        format!("_rels/{}.rels", part_file(part))
-    } else {
-        format!("{dir}/_rels/{}.rels", part_file(part))
-    }
-}
-
-/// Resolves a relationship target against the part that owns the
-/// relationship part. Returns a zip entry name (no leading slash).
-pub(crate) fn resolve_target(source_part: &str, target: &str) -> String {
-    let target = target.replace('\\', "/");
-    let mut segments: Vec<&str> = if target.starts_with('/') {
-        Vec::new()
-    } else {
-        part_dir(source_part)
-            .split('/')
-            .filter(|s| !s.is_empty())
-            .collect()
-    };
-    for segment in target.split('/') {
-        match segment {
-            "" | "." => {}
-            ".." => {
-                segments.pop();
-            }
-            other => segments.push(other),
-        }
-    }
-    segments.join("/")
-}
-
-fn parse_relationships(doc: &str) -> Vec<Relationship> {
-    xml::tags(doc)
-        .filter(|t| t.kind != TagKind::Close && t.local_name() == "Relationship")
-        .map(|t| Relationship {
-            id: t.attr("Id").unwrap_or_default(),
-            rel_type: t.attr("Type").unwrap_or_default(),
-            target: t.attr("Target").unwrap_or_default(),
-            external: t
-                .attr("TargetMode")
-                .is_some_and(|m| m.eq_ignore_ascii_case("External")),
-        })
-        .collect()
-}
-
 fn sheet_kind(rel_type: &str) -> Option<SheetKind> {
     let last = rel_type.rsplit('/').next().unwrap_or("");
     match last {
@@ -298,7 +111,7 @@ fn is_signature_part_name(name: &str) -> bool {
 /// `codeName` of the `sheetPr` element at the beginning of a sheet part.
 fn sheet_code_name_xml(head: &str) -> Option<String> {
     let mut seen_root = false;
-    for tag in xml::tags(head) {
+    for tag in xml::tags(head, 0) {
         if tag.kind == TagKind::Close {
             continue;
         }
@@ -307,7 +120,7 @@ fn sheet_code_name_xml(head: &str) -> Option<String> {
             continue;
         }
         // sheetPr is the first child of the sheet's root element.
-        if tag.local_name() == "sheetPr" {
+        if tag.local() == "sheetPr" {
             return tag.attr("codeName").filter(|n| !n.is_empty());
         }
         return None;
@@ -353,11 +166,11 @@ pub(crate) fn analyze(package: &mut Package) -> Result<BookLayout, OvbaError> {
         let (text, _) = package
             .read_text(&workbook_part)?
             .ok_or_else(|| OvbaError::Format("the workbook part is missing".into()))?;
-        for tag in xml::tags(&text) {
+        for tag in xml::tags(&text, 0) {
             if tag.kind == TagKind::Close {
                 continue;
             }
-            match tag.local_name() {
+            match tag.local() {
                 "workbookPr" => {
                     explicit_workbook_code_name = tag.attr("codeName").filter(|n| !n.is_empty());
                 }
@@ -366,7 +179,7 @@ pub(crate) fn analyze(package: &mut Package) -> Result<BookLayout, OvbaError> {
                     let rel_id = tag
                         .attributes()
                         .into_iter()
-                        .find(|a| a.local_name() == "id" && a.name != "id")
+                        .find(|a| a.local() == "id" && a.name != "id")
                         .map(|a| a.value())
                         .unwrap_or_default();
                     listed.push((name, rel_id));
@@ -466,7 +279,7 @@ pub(crate) fn analyze(package: &mut Package) -> Result<BookLayout, OvbaError> {
         }
         // Signature parts that are not (or wrongly) referenced.
         let dir = part_dir(vba).to_string();
-        for name in &package.names {
+        for name in package.names() {
             if part_dir(name) == dir
                 && is_signature_part_name(name)
                 && !signature_parts.contains(name)
@@ -550,9 +363,9 @@ pub(crate) fn plan_custom_ui(
     text: &str,
     edits: &mut PackageEdits,
 ) -> Result<bool, OvbaError> {
-    let root = xml::tags(text)
+    let root = xml::tags(text, 0)
         .next()
-        .filter(|t| t.kind != TagKind::Close && t.local_name() == "customUI")
+        .filter(|t| t.kind != TagKind::Close && t.local() == "customUI")
         .ok_or_else(|| {
             OvbaError::InvalidRequest(
                 "the ribbon XML must have a `customUI` element at its root".into(),
@@ -583,8 +396,8 @@ pub(crate) fn plan_custom_ui(
     let mut rel_edits = Edits::default();
     let mut target_part = None;
     let mut removed_parts = Vec::new();
-    for tag in xml::tags(&rels_text) {
-        if tag.kind == TagKind::Close || tag.local_name() != "Relationship" {
+    for tag in xml::tags(&rels_text, 0) {
+        if tag.kind == TagKind::Close || tag.local() != "Relationship" {
             continue;
         }
         let t = tag.attr("Type").unwrap_or_default();
@@ -592,7 +405,7 @@ pub(crate) fn plan_custom_ui(
         if t == rel_type && target_part.is_none() {
             target_part = Some(target);
         } else if t == rel_type || t == other_type {
-            rel_edits.replace(tag.start, tag.end, "");
+            rel_edits.replace(tag.start..tag.end, "");
             removed_parts.push(target);
         }
     }
@@ -608,8 +421,8 @@ pub(crate) fn plan_custom_ui(
                 }
                 n += 1;
             };
-            let close = xml::tags(&rels_text)
-                .filter(|t| t.kind == TagKind::Close && t.local_name() == "Relationships")
+            let close = xml::tags(&rels_text, 0)
+                .filter(|t| t.kind == TagKind::Close && t.local() == "Relationships")
                 .last()
                 .map(|t| t.start)
                 .ok_or_else(|| {
@@ -671,8 +484,8 @@ pub(crate) fn plan_custom_ui(
     let mut own_override = false;
     let mut close = None;
     let part_name = format!("/{part}");
-    for tag in xml::tags(&types) {
-        match (tag.local_name(), tag.kind) {
+    for tag in xml::tags(&types, 0) {
+        match (tag.local(), tag.kind) {
             ("Types", TagKind::Close) => close = Some(tag.start),
             ("Default", TagKind::Open | TagKind::Empty) => {
                 if tag
@@ -690,7 +503,7 @@ pub(crate) fn plan_custom_ui(
                     .iter()
                     .any(|r| name.eq_ignore_ascii_case(&format!("/{r}")))
                 {
-                    type_edits.replace(tag.start, tag.end, "");
+                    type_edits.replace(tag.start..tag.end, "");
                 }
             }
             _ => {}
@@ -760,8 +573,8 @@ pub(crate) fn plan_package_edits(
         let mut main_override_found = false;
         let workbook_part_name = format!("/{}", layout.workbook_part);
         let vba_part_name = format!("/{vba_part}");
-        for tag in xml::tags(&content_types) {
-            match (tag.local_name(), tag.kind) {
+        for tag in xml::tags(&content_types, 0) {
+            match (tag.local(), tag.kind) {
                 ("Types", TagKind::Open) => types_open_end = Some(tag.end),
                 ("Types", TagKind::Close) => types_close_start = Some(tag.start),
                 ("Default", TagKind::Open | TagKind::Empty) => {
@@ -781,7 +594,7 @@ pub(crate) fn plan_package_edits(
                             (plan.main_content_type, tag.attribute("ContentType"))
                         {
                             if attribute.value() != target {
-                                edits.replace(attribute.value_start, attribute.value_end, target);
+                                edits.replace(attribute.value_start..attribute.value_end, target);
                             }
                         }
                     } else if part_name.eq_ignore_ascii_case(&vba_part_name) {
@@ -789,8 +602,7 @@ pub(crate) fn plan_package_edits(
                         if let Some(attribute) = tag.attribute("ContentType") {
                             if attribute.value() != CT_VBA_PROJECT {
                                 edits.replace(
-                                    attribute.value_start,
-                                    attribute.value_end,
+                                    attribute.value_start..attribute.value_end,
                                     CT_VBA_PROJECT,
                                 );
                             }
@@ -799,7 +611,7 @@ pub(crate) fn plan_package_edits(
                         .iter()
                         .any(|s| part_name.eq_ignore_ascii_case(&format!("/{s}")))
                     {
-                        edits.replace(tag.start, tag.end, "");
+                        edits.replace(tag.start..tag.end, "");
                     }
                 }
                 _ => {}
@@ -858,8 +670,8 @@ pub(crate) fn plan_package_edits(
                     }
                     n += 1;
                 };
-                let close = xml::tags(&text)
-                    .filter(|t| t.kind == TagKind::Close && t.local_name() == "Relationships")
+                let close = xml::tags(&text, 0)
+                    .filter(|t| t.kind == TagKind::Close && t.local() == "Relationships")
                     .last()
                     .map(|t| t.start)
                     .ok_or_else(|| {
@@ -893,12 +705,12 @@ pub(crate) fn plan_package_edits(
             if let Some(text) = read_utf8_part(package, rels_name)? {
                 let mut edits = Edits::default();
                 let mut kept = 0usize;
-                for tag in xml::tags(&text) {
-                    if tag.kind == TagKind::Close || tag.local_name() != "Relationship" {
+                for tag in xml::tags(&text, 0) {
+                    if tag.kind == TagKind::Close || tag.local() != "Relationship" {
                         continue;
                     }
                     if is_signature_type(&tag.attr("Type").unwrap_or_default()) {
-                        edits.replace(tag.start, tag.end, "");
+                        edits.replace(tag.start..tag.end, "");
                     } else {
                         kept += 1;
                     }
@@ -920,16 +732,15 @@ pub(crate) fn plan_package_edits(
                 let mut edits = Edits::default();
                 let mut done = false;
                 let mut fallback: Option<(usize, String)> = None;
-                for tag in xml::tags(&text) {
+                for tag in xml::tags(&text, 0) {
                     if tag.kind == TagKind::Close {
                         continue;
                     }
-                    match tag.local_name() {
+                    match tag.local() {
                         "workbookPr" => {
                             match tag.attribute("codeName") {
                                 Some(attribute) => edits.replace(
-                                    attribute.value_start,
-                                    attribute.value_end,
+                                    attribute.value_start..attribute.value_end,
                                     code_name.clone(),
                                 ),
                                 None => {
@@ -975,7 +786,7 @@ pub(crate) fn plan_package_edits(
             let code_name = xml::escape_attr(&sheet.code_name);
             let mut edits = Edits::default();
             let mut root: Option<(usize, String, bool)> = None;
-            for tag in xml::tags(&text) {
+            for tag in xml::tags(&text, 0) {
                 if tag.kind == TagKind::Close {
                     continue;
                 }
@@ -991,11 +802,10 @@ pub(crate) fn plan_package_edits(
                         }
                     }
                     Some((root_end, prefix, _)) => {
-                        if tag.local_name() == "sheetPr" {
+                        if tag.local() == "sheetPr" {
                             match tag.attribute("codeName") {
                                 Some(attribute) => edits.replace(
-                                    attribute.value_start,
-                                    attribute.value_end,
+                                    attribute.value_start..attribute.value_end,
                                     code_name.clone(),
                                 ),
                                 None => {
@@ -1045,9 +855,9 @@ pub fn workbook_code_names(book: &std::path::Path) -> Result<CodeNames, OvbaErro
 /// value (`get…`, `loadImage`) has an attribute starting with `get` or `load`.
 pub fn custom_ui_callbacks(text: &str) -> Vec<(String, String)> {
     let mut found = Vec::new();
-    for tag in xml::tags(text) {
+    for tag in xml::tags(text, 0) {
         for a in tag.attributes() {
-            let name = a.local_name();
+            let name = a.local();
             let callback = matches!(name, "onLoad" | "onAction" | "onChange" | "loadImage")
                 || name
                     .strip_prefix("get")
@@ -1067,23 +877,39 @@ pub fn workbook_custom_ui(book: &std::path::Path) -> Result<Option<String>, Ovba
     read_custom_ui(&mut package)
 }
 
-/// The MSForms control (`CommandButton`, `TextBox`, …) of an ActiveX class id; empty for
-/// another control.
-fn msforms_class(clsid: &str) -> &'static str {
-    match clsid.trim_matches(['{', '}']).to_ascii_uppercase().as_str() {
-        "D7053240-CE69-11CD-A777-00DD01143C57" => "CommandButton",
-        "978C9E23-D4B0-11CE-BF2D-00AA003F40D0" => "Label",
-        "8BD21D10-EC42-11CE-9E0D-00AA006002F3" => "TextBox",
-        "8BD21D20-EC42-11CE-9E0D-00AA006002F3" => "ListBox",
-        "8BD21D30-EC42-11CE-9E0D-00AA006002F3" => "ComboBox",
-        "8BD21D40-EC42-11CE-9E0D-00AA006002F3" => "CheckBox",
-        "8BD21D50-EC42-11CE-9E0D-00AA006002F3" => "OptionButton",
-        "8BD21D60-EC42-11CE-9E0D-00AA006002F3" => "ToggleButton",
-        "79176FB0-B7F2-11CE-97EF-00AA006D2776" => "SpinButton",
-        "DFD181E0-5E2F-11CE-A449-00AA004A803D" => "ScrollBar",
-        "4C599241-6926-101B-9992-00000B65C6F9" => "Image",
-        _ => "",
-    }
+/// The class ids of the Microsoft Forms controls a sheet can have: (class id, the name of the
+/// control). The one table of them: what reads a workbook's controls for the compiler (here)
+/// and the Excel compatibility layer (`ras-workbook`) both take it.
+const MSFORMS_CLASS_IDS: &[(&str, &str)] = &[
+    ("D7053240-CE69-11CD-A777-00DD01143C57", "CommandButton"),
+    ("978C9E23-D4B0-11CE-BF2D-00AA003F40D0", "Label"),
+    ("8BD21D10-EC42-11CE-9E0D-00AA006002F3", "TextBox"),
+    ("8BD21D20-EC42-11CE-9E0D-00AA006002F3", "ListBox"),
+    ("8BD21D30-EC42-11CE-9E0D-00AA006002F3", "ComboBox"),
+    ("8BD21D40-EC42-11CE-9E0D-00AA006002F3", "CheckBox"),
+    ("8BD21D50-EC42-11CE-9E0D-00AA006002F3", "OptionButton"),
+    ("8BD21D60-EC42-11CE-9E0D-00AA006002F3", "ToggleButton"),
+    ("79176FB0-B7F2-11CE-97EF-00AA006D2776", "SpinButton"),
+    ("DFD181E0-5E2F-11CE-A449-00AA004A803D", "ScrollBar"),
+    ("4C599241-6926-101B-9992-00000B65C6F9", "Image"),
+];
+
+/// The MSForms control (`CommandButton`, `TextBox`, …) of an ActiveX class id (with or without
+/// its braces, in either case); empty for another control.
+pub fn msforms_class(clsid: &str) -> &'static str {
+    let clsid = clsid.trim_matches(['{', '}']);
+    MSFORMS_CLASS_IDS
+        .iter()
+        .find(|(id, _)| id.eq_ignore_ascii_case(clsid))
+        .map_or("", |&(_, name)| name)
+}
+
+/// The ActiveX class id of an MSForms control by its name (`CommandButton`, `TextBox`, …).
+pub fn msforms_class_id(name: &str) -> Option<&'static str> {
+    MSFORMS_CLASS_IDS
+        .iter()
+        .find(|(_, n)| *n == name)
+        .map(|&(id, _)| id)
 }
 
 /// The ActiveX controls of the sheet part `part` (its `<controls>`): name and MSForms class.
@@ -1102,8 +928,7 @@ fn sheet_controls(
         Some((doc, _)) => parse_relationships(&doc),
         None => Vec::new(),
     };
-    for tag in xml::tags(&text).filter(|t| t.kind != TagKind::Close && t.local_name() == "control")
-    {
+    for tag in xml::tags(&text, 0).filter(|t| t.kind != TagKind::Close && t.local() == "control") {
         let Some(name) = tag.attr("name").filter(|n| !n.is_empty()) else {
             continue;
         };
@@ -1113,7 +938,7 @@ fn sheet_controls(
         let Some(id) = tag
             .attributes()
             .into_iter()
-            .find(|a| a.local_name() == "id")
+            .find(|a| a.local() == "id")
             .map(|a| a.value())
         else {
             continue;
@@ -1127,12 +952,12 @@ fn sheet_controls(
         };
         let target = resolve_target(part, &rel.target);
         let class = match package.read_text(&target)? {
-            Some((doc, _)) => xml::tags(&doc)
-                .find(|t| t.kind != TagKind::Close && t.local_name() == "ocx")
+            Some((doc, _)) => xml::tags(&doc, 0)
+                .find(|t| t.kind != TagKind::Close && t.local() == "ocx")
                 .and_then(|t| {
                     t.attributes()
                         .into_iter()
-                        .find(|a| a.local_name() == "classid")
+                        .find(|a| a.local() == "classid")
                         .map(|a| a.value())
                 })
                 .map(|clsid| msforms_class(&clsid).to_string())
@@ -1180,6 +1005,11 @@ pub fn workbook_sheet_controls_bytes(
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
+    use zip::write::SimpleFileOptions;
+    use zip::ZipWriter;
+
     use super::*;
 
     #[test]
