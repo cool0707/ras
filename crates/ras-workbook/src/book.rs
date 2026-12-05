@@ -756,9 +756,10 @@ impl Book {
             )
         })?;
         let mut book = Book::from_file(file, true);
-        book.own_formats = std::fs::read(path)
-            .map(|d| own_formats(&d))
-            .unwrap_or_default();
+        if let Ok(d) = std::fs::read(path) {
+            book.own_formats = own_formats(&d);
+            book.fix_operators(&d);
+        }
         Ok(book)
     }
 
@@ -779,9 +780,10 @@ impl Book {
             )
         })?;
         let mut book = Book::from_file(file, false);
-        book.own_formats = std::fs::read(path)
-            .map(|d| own_formats(&d))
-            .unwrap_or_default();
+        if let Ok(d) = std::fs::read(path) {
+            book.own_formats = own_formats(&d);
+            book.fix_operators(&d);
+        }
         Ok(book)
     }
 
@@ -796,6 +798,7 @@ impl Book {
             })?;
         let mut book = Book::from_file(file, volatile);
         book.own_formats = own_formats(data);
+        book.fix_operators(data);
         Ok(book)
     }
 
@@ -2698,6 +2701,7 @@ mod links;
 mod notes;
 mod paste;
 pub mod rich;
+mod rules;
 mod sheet_view;
 pub mod snapshot;
 mod sort;

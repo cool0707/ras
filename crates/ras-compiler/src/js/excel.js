@@ -1109,6 +1109,18 @@ module.exports = function createExcel(rt, addon, options) {
         get Hyperlinks() {
             return new Hyperlinks(this.$sheet, this);
         }
+
+        // ---- tables, input rules, conditional formats
+        /** `ListObject`: the table of the first cell, or Nothing. */
+        get ListObject() {
+            return tableAt(this);
+        }
+        get Validation() {
+            return new Validation(this);
+        }
+        get FormatConditions() {
+            return new FormatConditions(this);
+        }
         /** The hyperlinks taken away; the look of the cells stays. */
         ClearHyperlinks() {
             unlinkCells(this, false);
@@ -1570,6 +1582,10 @@ module.exports = function createExcel(rt, addon, options) {
         get Hyperlinks() {
             return new Hyperlinks(this, null);
         }
+        /** `ListObjects`: the tables of the sheet. */
+        get ListObjects() {
+            return new ListObjects(this);
+        }
         /** `Comments`: the notes of the sheet's cells. */
         get Comments() {
             return new Comments(this);
@@ -1983,6 +1999,507 @@ module.exports = function createExcel(rt, addon, options) {
         }
     }
 
+    // ------------------------------------------------------------------------ tables, input rules, conditional formats
+
+    // The tables (`ListObjects`), the input rules (`Range.Validation`) and the conditional
+    // formats (`Range.FormatConditions`) of a sheet: read from the workbook each time (the
+    // `ras_book` addon: `tables`, `validations`, `conditions`), so that they are what the cells
+    // have now, and the input rules and the conditional formats added, changed and deleted there
+    // (saved with the workbook).
+    const VALIDATE_TYPES = { none: 0, whole: 1, decimal: 2, list: 3, date: 4, time: 5, textLength: 6, custom: 7 };
+    // XlFormatConditionOperator (and the operators of input rules: the same numbers).
+    const OPERATORS = { between: 1, notBetween: 2, equal: 3, notEqual: 4, greaterThan: 5, lessThan: 6, greaterThanOrEqual: 7, lessThanOrEqual: 8 };
+    const ALERT_STYLES = { stop: 1, warning: 2, information: 3 };
+    // XlFormatConditionType of the kinds of rules of the file.
+    const CONDITION_TYPES = {
+        cellIs: 1, expression: 2, colorScale: 3, dataBar: 4, top10: 5, iconSet: 6, uniqueValues: 8, duplicateValues: 8,
+        containsText: 9, notContainsText: 9, beginsWith: 9, endsWith: 9, containsBlanks: 10, timePeriod: 11, aboveAverage: 12,
+        notContainsBlanks: 13, containsErrors: 16, notContainsErrors: 17,
+    };
+    const keyOf = (map, v) => Object.keys(map).find((k) => map[k] === v);
+    const inBox = (b, r, c) => r >= b[0] && r <= b[2] && c >= b[1] && c <= b[3];
+    const boxesMeet = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+    /** `#RRGGBB` as a color of VBA (`RGB(r, g, b)`), and back. */
+    const cssToColor = (css) => {
+        const n = parseInt(css.slice(1), 16);
+        return ((n & 0xff) << 16) | (n & 0xff00) | ((n >> 16) & 0xff);
+    };
+    const colorToCss = (v) => {
+        const n = rt.cnum(v);
+        const hex = (x) => (x & 0xff).toString(16).padStart(2, "0");
+        return `#${hex(n)}${hex(n >> 8)}${hex(n >> 16)}`.toUpperCase();
+    };
+    /**
+     * A formula of a rule as the file keeps it (`10`, `$B$1:$B$5`, `"a,b,c"` for the items of a
+     * list), from what the program gives (`10`, `=$B$1:$B$5`, `a,b,c`, a date).
+     */
+    function ruleFormula(v, list) {
+        if (opt(v) === undefined) return "";
+        if (v instanceof RDate) return String(v.oa);
+        if (typeof v === "number" || typeof v === "bigint") return String(v);
+        const t = rt.cstr(v);
+        if (t.startsWith("=")) return t.slice(1);
+        if (list) return `"${t.replace(/"/g, '""')}"`;
+        return t;
+    }
+    /** A formula of an input rule as Excel gives it back (`Validation.Formula1`): `=` before a reference or a formula. */
+    function formulaShown(f) {
+        if (f === undefined || f === "") return "";
+        const quoted = /^"(.*)"$/s.exec(f);
+        if (quoted) return quoted[1].replace(/""/g, '"');
+        if (!Number.isNaN(Number(f))) return f;
+        return `=${f}`;
+    }
+
+    /** `ListObjects`: the tables of a sheet. */
+    class ListObjects {
+        constructor(sheet) {
+            this.$sheet = sheet;
+        }
+        get $typeName() {
+            return "ListObjects";
+        }
+        get $all() {
+            const sheet = this.$sheet;
+            return book(() => sheet.$wb.$book.tables(sheet.$index())).map((t) => new ListObject(sheet, t.name));
+        }
+        get Count() {
+            return this.$all.length;
+        }
+        Item(index) {
+            const all = this.$all;
+            if (typeof index === "string") {
+                const hit = all.find((t) => sameName(t.$name, index));
+                if (hit === undefined) rt.raise(9);
+                return hit;
+            }
+            const i = Math.floor(rt.cnum(index));
+            if (!(i >= 1 && i <= all.length)) rt.raise(9);
+            return all[i - 1];
+        }
+        get Parent() {
+            return this.$sheet;
+        }
+        *[Symbol.iterator]() {
+            yield* this.$all;
+        }
+    }
+    /** A table (`ListObject`), by its name: what the workbook has now (read only). */
+    class ListObject {
+        constructor(sheet, name) {
+            this.$sheet = sheet;
+            this.$name = name;
+        }
+        get $typeName() {
+            return "ListObject";
+        }
+        get $d() {
+            const sheet = this.$sheet;
+            const t = book(() => sheet.$wb.$book.tables(sheet.$index())).find((x) => sameName(x.name, this.$name));
+            if (t === undefined) rt.raise(424);
+            return t;
+        }
+        /** The rows of its data: [first, last] (none: last before first). */
+        get $body() {
+            const d = this.$d;
+            return [d.range[0] + (d.headerRow ? 1 : 0), d.range[2] - (d.totalsRow ? 1 : 0)];
+        }
+        $rows(r1, r2) {
+            const d = this.$d;
+            return r1 > r2 ? null : new Range(this.$sheet, r1, d.range[1], r2, d.range[3]);
+        }
+        get Name() {
+            return this.$d.name;
+        }
+        get DisplayName() {
+            return this.$d.name;
+        }
+        get Range() {
+            return new Range(this.$sheet, ...this.$d.range);
+        }
+        get HeaderRowRange() {
+            const d = this.$d;
+            return d.headerRow ? this.$rows(d.range[0], d.range[0]) : null;
+        }
+        /** `DataBodyRange`: the rows of its data (Nothing when it has none). */
+        get DataBodyRange() {
+            return this.$rows(...this.$body);
+        }
+        get TotalsRowRange() {
+            const d = this.$d;
+            return d.totalsRow ? this.$rows(d.range[2], d.range[2]) : null;
+        }
+        get ShowHeaders() {
+            return this.$d.headerRow;
+        }
+        get ShowTotals() {
+            return this.$d.totalsRow;
+        }
+        get ShowAutoFilter() {
+            return this.$d.showAutoFilter;
+        }
+        /** `TableStyle`: its style (`Name`: `TableStyleMedium2`, ...). */
+        get TableStyle() {
+            const name = this.$d.style;
+            return { $typeName: "TableStyle", Name: name, $defaultValue: () => name };
+        }
+        get ListColumns() {
+            const table = this;
+            const all = () => table.$d.columns.map((_, i) => new ListColumn(table, i + 1));
+            return {
+                $typeName: "ListColumns",
+                get Count() {
+                    return table.$d.columns.length;
+                },
+                Item(index) {
+                    const list = all();
+                    if (typeof index === "string") {
+                        const hit = list.find((c) => sameName(c.Name, index));
+                        if (hit === undefined) rt.raise(9);
+                        return hit;
+                    }
+                    const i = Math.floor(rt.cnum(index));
+                    if (!(i >= 1 && i <= list.length)) rt.raise(9);
+                    return list[i - 1];
+                },
+                get Parent() {
+                    return table;
+                },
+                *[Symbol.iterator]() {
+                    yield* all();
+                },
+            };
+        }
+        get ListRows() {
+            const table = this;
+            const count = () => Math.max(0, table.$body[1] - table.$body[0] + 1);
+            const row = (i) => ({ $typeName: "ListRow", Index: i, Range: table.$rows(table.$body[0] + i - 1, table.$body[0] + i - 1), Parent: table });
+            return {
+                $typeName: "ListRows",
+                get Count() {
+                    return count();
+                },
+                Item(index) {
+                    const i = Math.floor(rt.cnum(index));
+                    if (!(i >= 1 && i <= count())) rt.raise(9);
+                    return row(i);
+                },
+                get Parent() {
+                    return table;
+                },
+                *[Symbol.iterator]() {
+                    for (let i = 1; i <= count(); i++) yield row(i);
+                },
+            };
+        }
+        get Parent() {
+            return this.$sheet;
+        }
+    }
+    /** A column of a table (`ListColumn`). */
+    class ListColumn {
+        constructor(table, index) {
+            this.$table = table;
+            this.$index = index;
+        }
+        get $typeName() {
+            return "ListColumn";
+        }
+        get $col() {
+            return this.$table.$d.range[1] + this.$index - 1;
+        }
+        get Index() {
+            return this.$index;
+        }
+        get Name() {
+            return this.$table.$d.columns[this.$index - 1] ?? "";
+        }
+        get Range() {
+            const d = this.$table.$d;
+            return new Range(this.$table.$sheet, d.range[0], this.$col, d.range[2], this.$col);
+        }
+        get DataBodyRange() {
+            const [r1, r2] = this.$table.$body;
+            return r1 > r2 ? null : new Range(this.$table.$sheet, r1, this.$col, r2, this.$col);
+        }
+        get Total() {
+            const d = this.$table.$d;
+            return d.totalsRow ? new Range(this.$table.$sheet, d.range[2], this.$col, d.range[2], this.$col) : null;
+        }
+        get Parent() {
+            return this.$table;
+        }
+    }
+    /** The table the first cell of `range` is in, or Nothing (`Range.ListObject`). */
+    function tableAt(range) {
+        const t = book(() => range.$book.tables(range.$i)).find((x) => inBox(x.range, range.$r1, range.$c1));
+        return t === undefined ? null : new ListObject(range.$sheet, t.name);
+    }
+
+    /**
+     * `Range.Validation`: the input rule of the cells. What it reads is the rule of the first
+     * cell (error 1004 when it has none, as in Excel); what it sets, adds and deletes is for all
+     * the cells of the range.
+     */
+    class Validation {
+        constructor(range) {
+            this.$range = range;
+        }
+        get $typeName() {
+            return "Validation";
+        }
+        get $rule() {
+            const r = this.$range;
+            return book(() => r.$book.validations(r.$i)).find((v) => v.ranges.some((b) => inBox(b, r.$r1, r.$c1)));
+        }
+        get $must() {
+            const v = this.$rule;
+            if (v === undefined) fail(L("セルに入力規則がありません", "the cells have no input rule"));
+            return v;
+        }
+        /** The cells given `rule` (in place of the rules they had). */
+        $put(rule) {
+            const r = this.$range;
+            r.$sheet.$wb.$changed();
+            for (const a of r.$list()) book(() => r.$book.addValidation(r.$i, ...a.$bounds(), rule));
+        }
+        $set(key, value) {
+            this.$put({ ...this.$must, [key]: value });
+        }
+        /** `Add`: a rule for the cells (error 1004 when one of them has one: `Delete` it first, as in Excel). */
+        Add(type, alertStyle, operator, formula1, formula2) {
+            const r = this.$range;
+            const list = book(() => r.$book.validations(r.$i));
+            if (r.$list().some((a) => list.some((v) => v.ranges.some((b) => boxesMeet(b, a.$bounds()))))) fail(L("セルにはすでに入力規則があります", "the cells already have an input rule"));
+            this.$add(type, alertStyle, operator, formula1, formula2, {});
+        }
+        $add(type, alertStyle, operator, formula1, formula2, was) {
+            const kind = keyOf(VALIDATE_TYPES, rt.cnum(type));
+            if (kind === undefined) rt.raise(5);
+            const op = opt(operator) === undefined ? was.operator || "between" : keyOf(OPERATORS, rt.cnum(operator));
+            const alert = opt(alertStyle) === undefined ? was.alertStyle || "stop" : keyOf(ALERT_STYLES, rt.cnum(alertStyle));
+            if (op === undefined || alert === undefined) rt.raise(5);
+            const list = kind === "list";
+            this.$put({
+                ignoreBlank: true, inCellDropdown: true, showInput: true, showError: true,
+                ...was,
+                type: kind,
+                operator: op,
+                alertStyle: alert,
+                formula1: opt(formula1) === undefined ? was.formula1 || "" : ruleFormula(formula1, list),
+                formula2: opt(formula2) === undefined ? was.formula2 || "" : ruleFormula(formula2, list),
+            });
+        }
+        /** `Modify`: the rule of the cells changed (what is not given stays). */
+        Modify(type, alertStyle, operator, formula1, formula2) {
+            const was = this.$rule || {};
+            const t = opt(type) === undefined ? VALIDATE_TYPES[was.type] ?? 0 : type;
+            this.$add(t, alertStyle, operator, formula1, formula2, was);
+        }
+        Delete() {
+            const r = this.$range;
+            r.$sheet.$wb.$changed();
+            for (const a of r.$list()) book(() => r.$book.deleteValidation(r.$i, ...a.$bounds()));
+        }
+        get Type() {
+            return VALIDATE_TYPES[this.$must.type] ?? 0;
+        }
+        get Operator() {
+            return OPERATORS[this.$must.operator] ?? 1;
+        }
+        get AlertStyle() {
+            return ALERT_STYLES[this.$must.alertStyle] ?? 1;
+        }
+        set AlertStyle(v) {
+            const k = keyOf(ALERT_STYLES, rt.cnum(v));
+            if (k === undefined) rt.raise(5);
+            this.$set("alertStyle", k);
+        }
+        get Formula1() {
+            return formulaShown(this.$must.formula1);
+        }
+        get Formula2() {
+            return formulaShown(this.$must.formula2);
+        }
+        get Parent() {
+            return this.$range;
+        }
+    }
+    for (const [prop, key, text] of [
+        ["IgnoreBlank", "ignoreBlank", false],
+        ["InCellDropdown", "inCellDropdown", false],
+        ["ShowInput", "showInput", false],
+        ["ShowError", "showError", false],
+        ["InputTitle", "inputTitle", true],
+        ["InputMessage", "inputMessage", true],
+        ["ErrorTitle", "errorTitle", true],
+        ["ErrorMessage", "errorMessage", true],
+    ]) {
+        Object.defineProperty(Validation.prototype, prop, {
+            get() {
+                return this.$must[key];
+            },
+            set(v) {
+                this.$set(key, text ? rt.cstr(v) : rt.cbool(v));
+            },
+            configurable: true,
+        });
+    }
+
+    /**
+     * `Range.FormatConditions`: the conditional formats that apply to cells of the range, in
+     * the order of their priority. `Add` makes a rule of a cell value (`xlCellValue`) or a formula
+     * (`xlExpression`) for the cells, after the others; `Delete` takes the rules off the cells.
+     */
+    class FormatConditions {
+        constructor(range) {
+            this.$range = range;
+        }
+        get $typeName() {
+            return "FormatConditions";
+        }
+        get $all() {
+            const r = this.$range;
+            const boxes = r.$list().map((a) => a.$bounds());
+            return book(() => r.$book.conditions(r.$i))
+                .filter((c) => c.ranges.some((b) => boxes.some((x) => boxesMeet(b, x))))
+                .map((c) => new FormatCondition(r.$sheet, c.priority));
+        }
+        get Count() {
+            return this.$all.length;
+        }
+        Item(index) {
+            const all = this.$all;
+            const i = Math.floor(rt.cnum(index));
+            if (!(i >= 1 && i <= all.length)) rt.raise(9);
+            return all[i - 1];
+        }
+        Add(type, operator, formula1, formula2) {
+            const r = this.$range;
+            const kind = { 1: "cellIs", 2: "expression" }[rt.cnum(type)];
+            if (kind === undefined) rt.unsupported(L("FormatConditions.Add の xlCellValue・xlExpression 以外の種類（AddColorScale・AddDatabar なども）", "kinds of FormatConditions.Add other than xlCellValue and xlExpression (and AddColorScale, AddDatabar, ...)"));
+            if (r.$rest.length) rt.unsupported(L("複数の範囲への FormatConditions.Add", "FormatConditions.Add on a range of several areas"));
+            const op = opt(operator) === undefined ? "between" : keyOf(OPERATORS, rt.cnum(operator));
+            if (op === undefined) rt.raise(5);
+            r.$sheet.$wb.$changed();
+            const priority = book(() => r.$book.addCondition(r.$i, ...r.$bounds(), { type: kind, operator: op, formula1: ruleFormula(formula1, false), formula2: ruleFormula(formula2, false) }));
+            return new FormatCondition(r.$sheet, priority);
+        }
+        Delete() {
+            const r = this.$range;
+            r.$sheet.$wb.$changed();
+            for (const a of r.$list()) book(() => r.$book.deleteConditions(r.$i, ...a.$bounds()));
+        }
+        get Parent() {
+            return this.$range;
+        }
+        *[Symbol.iterator]() {
+            yield* this.$all;
+        }
+    }
+    /** A conditional format (`FormatCondition`), by its priority: what the workbook has now. */
+    class FormatCondition {
+        constructor(sheet, priority) {
+            this.$sheet = sheet;
+            this.$priority = priority;
+        }
+        get $typeName() {
+            return "FormatCondition";
+        }
+        get $d() {
+            const sheet = this.$sheet;
+            const c = book(() => sheet.$wb.$book.conditions(sheet.$index())).find((x) => x.priority === this.$priority);
+            if (c === undefined) rt.raise(424);
+            return c;
+        }
+        $format(change) {
+            this.$sheet.$wb.$changed();
+            book(() => this.$sheet.$wb.$book.setConditionFormat(this.$sheet.$index(), this.$priority, change));
+        }
+        get Type() {
+            return CONDITION_TYPES[this.$d.type] ?? 2;
+        }
+        get Operator() {
+            const op = OPERATORS[this.$d.operator];
+            if (op === undefined) fail("Operator");
+            return op;
+        }
+        /** `Formula1`: as Excel gives it, always a formula (`=5`, `="abc"`, `=$C2>100`). */
+        get Formula1() {
+            const f = this.$d.formulas[0];
+            return f ? `=${f}` : "";
+        }
+        get Formula2() {
+            const f = this.$d.formulas[1];
+            return f ? `=${f}` : "";
+        }
+        get Text() {
+            return this.$d.text;
+        }
+        get Priority() {
+            return this.$priority;
+        }
+        get StopIfTrue() {
+            return this.$d.stopIfTrue;
+        }
+        get AppliesTo() {
+            return Range.$of(this.$sheet, this.$d.ranges);
+        }
+        get NumberFormat() {
+            return this.$d.format.numberFormat ?? null;
+        }
+        set NumberFormat(v) {
+            this.$format({ numberFormat: rt.cstr(v) });
+        }
+        /** `Interior.Color`: the fill (Null without one). */
+        get Interior() {
+            const c = this;
+            return {
+                $typeName: "Interior",
+                get Color() {
+                    const f = c.$d.format.fill;
+                    return f ? cssToColor(f) : null;
+                },
+                set Color(v) {
+                    c.$format({ fill: colorToCss(v) });
+                },
+            };
+        }
+        /** `Font`: its `Color`, `Bold` and `Italic` (Null when the rule does not set them). */
+        get Font() {
+            const c = this;
+            return {
+                $typeName: "Font",
+                get Color() {
+                    const f = c.$d.format.color;
+                    return f ? cssToColor(f) : null;
+                },
+                set Color(v) {
+                    c.$format({ color: colorToCss(v) });
+                },
+                get Bold() {
+                    return c.$d.format.bold ?? null;
+                },
+                set Bold(v) {
+                    c.$format({ bold: rt.cbool(v) });
+                },
+                get Italic() {
+                    return c.$d.format.italic ?? null;
+                },
+                set Italic(v) {
+                    c.$format({ italic: rt.cbool(v) });
+                },
+            };
+        }
+        Delete() {
+            this.$sheet.$wb.$changed();
+            book(() => this.$sheet.$wb.$book.deleteCondition(this.$sheet.$index(), this.$priority));
+        }
+        get Parent() {
+            return this.$sheet;
+        }
+    }
+
     /** The note of the cell `row`, `col` of `sheet` (`{ row, col, text, author, visible }`), or undefined. */
     function noteAt(sheet, row, col) {
         return book(() => sheet.$wb.$book.notes(sheet.$index())).find((n) => n.row === row && n.col === col);
@@ -2106,7 +2623,8 @@ module.exports = function createExcel(rt, addon, options) {
             const x = sheet.Cells(row, col + 1).Left + 11.25;
             const y = sheet.Cells(row, col).Top - 7.5;
             at.box = [x, y < 0 ? 1.5 : y, 96, 59.25];
-            this.$max++;
+            // (The shapes of the VML are numbered from 1025, those of the controls too.)
+            this.$max = Math.max(this.$max, 1024) + 1;
             return { id: this.$max, at };
         }
         added(row, col) {
@@ -3998,6 +4516,11 @@ module.exports = function createExcel(rt, addon, options) {
         get $all() {
             return this.$sheet.$controls.filter((c) => c instanceof SheetControl);
         }
+        /** `Add`: an ActiveX control of `ClassType` (`Forms.CommandButton.1`, ...), named as Excel names it ("CommandButton2"). */
+        Add(classType, fileName, link, displayAsIcon, iconFileName, iconIndex, iconLabel, left, top, width, height) {
+            if (opt(classType) === undefined) rt.unsupported(L("ファイルからの OLEObjects.Add", "OLEObjects.Add of a file"));
+            return new OLEObject(addActiveX(this.$sheet, classType, left, top, width, height));
+        }
         get Count() {
             return this.$all.length;
         }
@@ -4323,6 +4846,10 @@ module.exports = function createExcel(rt, addon, options) {
     placedControl(FormControl, (c) => c);
     placedControl(ControlShape, (s) => s.$c);
     placedControl(OLEObject, (o) => o.$c);
+    ordered(FormControl, (c) => c);
+    ordered(ControlShape, (s) => s.$c);
+    // (A control is not turned.)
+    for (const cls of [FormControl, ControlShape]) Object.defineProperty(cls.prototype, "Rotation", { get: () => 0, configurable: true });
     // MsoShapeType of the drawing objects `Book.shapes` reads.
     const SHAPE_TYPES = { picture: 13, group: 6, line: 9, chart: 3, textbox: 17, shape: 1 };
     /**
@@ -4666,8 +5193,30 @@ module.exports = function createExcel(rt, addon, options) {
         }
         /** `TextFrame2.TextRange.Text` / `TextFrame.Characters.Text`: the text of a shape. */
         get TextFrame() {
-            const text = this.$d.text || "";
-            return { $typeName: "TextFrame", Characters() { return { $typeName: "Characters", Text: text }; } };
+            const d = this.$d;
+            return { $typeName: "TextFrame", Characters() { return { $typeName: "Characters", get Text() { return d.text || ""; }, set Text(v) { d.text = rt.cstr(v); } }; } };
+        }
+        get TextFrame2() {
+            const d = this.$d;
+            return {
+                $typeName: "TextFrame2",
+                get HasText() { return d.text ? -1 : 0; },
+                TextRange: { $typeName: "TextRange2", get Text() { return d.text || ""; }, set Text(v) { d.text = rt.cstr(v); } },
+            };
+        }
+        /** `AutoShapeType`: the msoAutoShapeType of a shape (msoShapeNotPrimitive for another). */
+        get AutoShapeType() {
+            return this.$d.autoShapeType ?? 138;
+        }
+        /** `Rotation`: degrees clockwise, from 0 to less than 360 (its box stays where it is). */
+        get Rotation() {
+            return this.$d.rot || 0;
+        }
+        set Rotation(v) {
+            this.$d.rot = ((rt.cnum(v) % 360) + 360) % 360;
+        }
+        IncrementRotation(by) {
+            this.Rotation = this.Rotation + rt.cnum(by);
         }
         /** `GroupItems`: the objects of a group (on the group's cells). */
         get GroupItems() {
@@ -4695,6 +5244,168 @@ module.exports = function createExcel(rt, addon, options) {
             if (i >= 0) list.splice(i, 1);
         }
     }
+    // ---- objects added by the program (`Shapes.AddShape`, `AddTextbox`, `AddLine`,
+    // `AddPicture`, `AddFormControl`, `OLEObjects.Add`): named, numbered and placed as Excel
+    // does it (measured with Excel 2021), kept while the program runs (not saved, as the other
+    // changes of the objects).
+
+    /**
+     * The number Excel gives an object it adds to the sheet's drawing: the smallest from 2 the
+     * drawing has not had while the program runs (that of one deleted is not used again).
+     */
+    function newDrawingId(sheet) {
+        if (sheet.$ids === undefined) {
+            const ids = new Set();
+            const walk = (list) => {
+                for (const d of list) {
+                    if (d.id) ids.add(d.id);
+                    if (d.items) walk(d.items);
+                }
+            };
+            walk(shapeData(sheet).filter((d) => d.kind !== "note" && d.kind !== "vml"));
+            sheet.$ids = ids;
+        }
+        let id = 2;
+        while (sheet.$ids.has(id)) id++;
+        sheet.$ids.add(id);
+        return id;
+    }
+    /** The number of a control Excel adds: the next VML shape of the sheet (its notes' too), from 1025. */
+    function newControlId(sheet) {
+        const notes = notesOf(sheet);
+        notes.$max = Math.max(notes.$max, 1024) + 1;
+        return notes.$max;
+    }
+    /** After the objects of the sheet in the order of its drawing. */
+    function lastOrder(sheet) {
+        const orders = new Shapes(sheet).$objects.map(orderOf).filter(Number.isFinite);
+        return orders.length ? Math.max(...orders) + 1 : 0;
+    }
+    function orderOf(o) {
+        return o.$order !== undefined ? o.$order : o.$c && o.$c.$order !== undefined ? o.$c.$order : Infinity;
+    }
+    /**
+     * `ZOrder`: the object brought to the front (msoBringToFront), sent to the back
+     * (msoSendToBack), one forward (msoBringForward) or one back (msoSendBackward) among the
+     * objects of its sheet.
+     */
+    function zOrder(sheet, target, cmd) {
+        const list = new Shapes(sheet).$objects;
+        const own = (o) => o.$c || o;
+        const i = list.findIndex((o) => own(o) === own(target));
+        if (i < 0) return;
+        const [o] = list.splice(i, 1);
+        const n = rt.cnum(cmd);
+        const j = n === 0 ? list.length : n === 1 ? 0 : n === 2 ? Math.min(i + 1, list.length) : n === 3 ? Math.max(i - 1, 0) : rt.raise(5);
+        list.splice(j, 0, o);
+        list.forEach((x, k) => {
+            own(x).$order = k;
+        });
+        controlsRev++;
+    }
+    function zOrderPosition(sheet, target) {
+        const own = (o) => o.$c || o;
+        return new Shapes(sheet).$objects.findIndex((o) => own(o) === own(target)) + 1;
+    }
+    /** `ZOrder` and `ZOrderPosition` of a kind of object (`own`: the object of the sheet it is). */
+    function ordered(cls, own) {
+        Object.defineProperties(cls.prototype, {
+            ZOrder: {
+                value(cmd) {
+                    const o = own(this);
+                    zOrder(o.$sheet, o, cmd);
+                },
+                configurable: true,
+                writable: true,
+            },
+            ZOrderPosition: {
+                get() {
+                    const o = own(this);
+                    return zOrderPosition(o.$sheet, o);
+                },
+                configurable: true,
+            },
+        });
+    }
+    /** What Excel names and draws an object it adds (`Book.addedObject`): `{ geom, ja, en }`. */
+    function addedObject(kind) {
+        const d = typeof Book.addedObject === "function" ? Book.addedObject(String(kind)) : null;
+        if (d === null || d === undefined) rt.unsupported(L(`図形の種類 ${kind}`, `the kind of shape ${kind}`));
+        return d;
+    }
+    /**
+     * A drawing object added at `box` (points), named with its number less one (a picture with
+     * its number, as `AddPicture` names it), moved and sized with the cells (a picture moved).
+     */
+    function addDrawn(sheet, kind, names, box, more) {
+        const id = newDrawingId(sheet);
+        const n = kind === "picture" ? id : id - 1;
+        const d = { id, kind, name: `${names.ja} ${n}`, vbaName: `${names.en} ${n}`, geom: names.geom, text: "", hidden: false, macro: "", rot: 0, flipH: false, flipV: false, ...more };
+        const b = box.map((v) => rt.cnum(v));
+        if (b[2] < 0 || b[3] < 0) fail(L("図形の大きさは 0 以上にしてください", "the size of a shape must be 0 or more"));
+        const s = new DrawingShape(sheet, d);
+        s.$at = new Anchored(sheet, null, kind === "picture" ? "oneCell" : "twoCell");
+        s.$at.box = b;
+        s.$order = lastOrder(sheet);
+        sheet.$drawn.push(s);
+        return s;
+    }
+    // The form controls `AddFormControl` makes (XlFormControl): the kind `Book.controls` gives,
+    // the name, the text Excel gives it (Japanese, English), its placement and its range.
+    const NEW_FORM_CONTROLS = {
+        0: { kind: "Button", name: "Button", text: ["ボタン", "Button"], editAs: "twoCell" },
+        1: { kind: "CheckBox", name: "Check Box", text: ["チェック", "Check Box"], editAs: "oneCell" },
+        2: { kind: "Drop", name: "Drop Down", editAs: "oneCell" },
+        4: { kind: "GBox", name: "Group Box", text: ["グループ", "Group Box"], editAs: "oneCell" },
+        5: { kind: "Label", name: "Label", text: ["ラベル", "Label"], editAs: "twoCell" },
+        6: { kind: "List", name: "List Box", editAs: "oneCell" },
+        7: { kind: "Radio", name: "Option Button", text: ["オプション", "Option Button"], editAs: "oneCell" },
+        8: { kind: "Scroll", name: "Scroll Bar", editAs: "oneCell", max: 100 },
+        9: { kind: "Spin", name: "Spinner", editAs: "twoCell", max: 30000 },
+    };
+    // A form control is placed on whole pixels: its corner on the pixel it is in, its size the
+    // nearest number of pixels (an ActiveX control's too, down).
+    const toPixel = (v, round) => round(rt.cnum(v) / 0.75) * 0.75;
+    /** `Shapes.AddFormControl`. */
+    function addFormControl(sheet, type, left, top, width, height) {
+        const t = rt.cnum(type);
+        if (t === 3) fail(L("エディット ボックスはワークシートに置けません", "an edit box cannot be put on a worksheet"));
+        const k = NEW_FORM_CONTROLS[t];
+        if (k === undefined) rt.raise(5);
+        const id = newControlId(sheet);
+        const n = ((id - 1) % 1024) + 1;
+        const text = k.text ? `${k.text[rasJa() ? 0 : 1]} ${n}` : "";
+        const c = new FormControl(sheet, { type: k.kind, name: `${k.name} ${n}`, text, min: 0, max: k.max ?? 100, checked: 0, value: 0 });
+        c.$at = new Anchored(sheet, null, k.editAs);
+        c.$at.box = [toPixel(left, Math.floor), toPixel(top, Math.floor), toPixel(width, Math.round), toPixel(height, Math.round)];
+        c.$shapeId = id;
+        c.$order = lastOrder(sheet);
+        sheet.$controls.push(c);
+        return c;
+    }
+    // The ActiveX controls `OLEObjects.Add` makes: their kind by ProgID.
+    const NEW_ACTIVEX = Object.fromEntries(Object.entries(PROG_IDS).map(([type, prog]) => [prog.toLowerCase(), type]));
+    /** `OLEObjects.Add`: an ActiveX control of `progId` (`Forms.CommandButton.1`, ...), named as Excel names it (`CommandButton2`). */
+    function addActiveX(sheet, progId, left, top, width, height) {
+        const type = NEW_ACTIVEX[rt.cstr(progId).toLowerCase()];
+        if (type === undefined) rt.unsupported(L(`OLEObjects.Add の ${rt.cstr(progId)}（Microsoft Forms 2.0 のコントロールでないもの）`, `OLEObjects.Add of ${rt.cstr(progId)} (not a Microsoft Forms 2.0 control)`));
+        const taken = (name) => sheet.$controls.some((c) => sameName(c.$name, name)) || sheet.$drawn.some((s) => s.$named(name));
+        let i = 1;
+        while (taken(`${type}${i}`)) i++;
+        const name = `${type}${i}`;
+        const captioned = ["CommandButton", "CheckBox", "OptionButton", "ToggleButton", "Label"].includes(type);
+        const c = new SheetControl(sheet, { activex: true, type, name, caption: captioned ? name : "", min: 0, max: type === "SpinButton" || type === "ScrollBar" ? 100 : undefined });
+        const at = (v, d) => (opt(v) === undefined ? d : toPixel(v, Math.floor));
+        c.$at = new Anchored(sheet, null, "oneCell");
+        c.$at.box = [at(left, 0), at(top, 0), at(width, 72), at(height, 24)];
+        c.$shapeId = newControlId(sheet);
+        c.$order = lastOrder(sheet);
+        sheet.$controls.push(c);
+        return c;
+    }
+
+    ordered(DrawingShape, (s) => s);
+
     /** `Shapes`: the drawing objects of a sheet (`DrawingShape`), then its controls, then the boxes of its notes. */
     class Shapes {
         constructor(sheet) {
@@ -4703,14 +5414,47 @@ module.exports = function createExcel(rt, addon, options) {
         get $typeName() {
             return "Shapes";
         }
+        /** The objects and the controls in the order of the drawing (a control it has no mirror of, after them). */
+        get $objects() {
+            const sheet = this.$sheet;
+            const objects = [...sheet.$drawn, ...sheet.$controls.map((c) => (c instanceof SheetControl ? new ControlShape(c) : c))];
+            objects.sort((a, b) => orderOf(a) - orderOf(b));
+            return objects;
+        }
         get $all() {
             const sheet = this.$sheet;
-            // The objects and the controls in the order of the drawing (a control it has no mirror of, after them).
-            const objects = [...sheet.$drawn, ...sheet.$controls.map((c) => (c instanceof SheetControl ? new ControlShape(c) : c))];
-            const order = (o) => (o.$order !== undefined ? o.$order : o.$c && o.$c.$order !== undefined ? o.$c.$order : Infinity);
-            objects.sort((a, b) => order(a) - order(b));
             const notes = notesOf(sheet).$all.sort((a, b) => a.id - b.id).map((n) => new CommentShape(new Comment(sheet, n.row, n.col)));
-            return [...objects, ...notes];
+            return [...this.$objects, ...notes];
+        }
+        /** `AddShape`: an AutoShape (msoAutoShapeType 1 to 111) named as Excel names it ("Rectangle 4"). */
+        AddShape(type, left, top, width, height) {
+            const t = Math.floor(rt.cnum(type));
+            return addDrawn(this.$sheet, "shape", addedObject(t), [left, top, width, height], { autoShapeType: t });
+        }
+        AddTextbox(orientation, left, top, width, height) {
+            return addDrawn(this.$sheet, "textbox", addedObject("textBox"), [left, top, width, height], {});
+        }
+        /** `AddLine`: a straight connector from one point to the other (flipped when it goes left or up). */
+        AddLine(beginX, beginY, endX, endY) {
+            const [x1, y1, x2, y2] = [beginX, beginY, endX, endY].map((v) => rt.cnum(v));
+            return addDrawn(this.$sheet, "line", addedObject("line"), [Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1)], { flipH: x2 < x1, flipV: y2 < y1 });
+        }
+        /** `AddPicture`: a picture of the file (-1 for its width or height: the picture's own, as Excel sizes it). */
+        AddPicture(filename, linkToFile, saveWithDocument, left, top, width, height) {
+            const file = rt.cstr(filename);
+            if (!fs.existsSync(file)) fail(L("指定したファイルが見つかりませんでした。", "The specified file wasn't found."));
+            let [w, h] = [rt.cnum(width), rt.cnum(height)];
+            if (w === -1 || h === -1) {
+                const px = typeof Book.pictureSize === "function" ? book(() => Book.pictureSize(file)) : null;
+                if (!px) fail(L("画像の大きさを読み取れません", "cannot read the size of the picture"));
+                if (w === -1) w = px[0] * 0.75;
+                if (h === -1) h = px[1] * 0.75;
+            }
+            return addDrawn(this.$sheet, "picture", addedObject("pic"), [left, top, w, h], {});
+        }
+        /** `AddFormControl`: a form control (XlFormControl; not an edit box, as in Excel) named as Excel names it ("Button 5"). */
+        AddFormControl(type, left, top, width, height) {
+            return addFormControl(this.$sheet, type, left, top, width, height);
         }
         get Count() {
             return this.$all.length;
@@ -4842,7 +5586,7 @@ module.exports = function createExcel(rt, addon, options) {
     }
 
     // The objects of the stand-in by the name of their Excel class (what `tools/standin/members.js` lists).
-    const classes = { Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, Comments, Comment, OLEObjects, OLEObject, Shapes, Shape: FormControl, ControlFormat, Window, Windows };
+    const classes = { Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, Comments, Comment, ListObjects, ListObject, ListColumn, Validation, FormatConditions, FormatCondition, OLEObjects, OLEObject, Shapes, Shape: FormControl, ControlFormat, Window, Windows };
     // For tools/standin/members.js: the other kinds of `Shape` (`Shapes.Item` gives all four),
     // `FileDialog`, and the formats whose settings are saved in the workbook (the others are
     // only remembered while the program runs).

@@ -144,6 +144,7 @@
    "FilterMode",
    "Hyperlinks",
    "Index",
+   "ListObjects",
    "Move",
    "Name",
    "Names",
@@ -211,6 +212,7 @@
    "FindNext",
    "FindPrevious",
    "Font",
+   "FormatConditions",
    "Formula",
    "Formula2",
    "FormulaHidden",
@@ -226,6 +228,7 @@
    "Interior",
    "Item",
    "Left",
+   "ListObject",
    "Locked",
    "Merge",
    "MergeArea",
@@ -251,6 +254,7 @@
    "Text",
    "Top",
    "UnMerge",
+   "Validation",
    "Value",
    "Value2",
    "VerticalAlignment",
@@ -338,8 +342,96 @@
   ],
   "excel": []
  },
+ "ListObjects": {
+  "members": [
+   "Count",
+   "Item",
+   "Parent"
+  ],
+  "excel": []
+ },
+ "ListObject": {
+  "members": [
+   "DataBodyRange",
+   "DisplayName",
+   "HeaderRowRange",
+   "ListColumns",
+   "ListRows",
+   "Name",
+   "Parent",
+   "Range",
+   "ShowAutoFilter",
+   "ShowHeaders",
+   "ShowTotals",
+   "TableStyle",
+   "TotalsRowRange"
+  ],
+  "excel": []
+ },
+ "ListColumn": {
+  "members": [
+   "DataBodyRange",
+   "Index",
+   "Name",
+   "Parent",
+   "Range",
+   "Total"
+  ],
+  "excel": []
+ },
+ "Validation": {
+  "members": [
+   "Add",
+   "AlertStyle",
+   "Delete",
+   "ErrorMessage",
+   "ErrorTitle",
+   "Formula1",
+   "Formula2",
+   "IgnoreBlank",
+   "InCellDropdown",
+   "InputMessage",
+   "InputTitle",
+   "Modify",
+   "Operator",
+   "Parent",
+   "ShowError",
+   "ShowInput",
+   "Type"
+  ],
+  "excel": []
+ },
+ "FormatConditions": {
+  "members": [
+   "Add",
+   "Count",
+   "Delete",
+   "Item",
+   "Parent"
+  ],
+  "excel": []
+ },
+ "FormatCondition": {
+  "members": [
+   "AppliesTo",
+   "Delete",
+   "Font",
+   "Formula1",
+   "Formula2",
+   "Interior",
+   "NumberFormat",
+   "Operator",
+   "Parent",
+   "Priority",
+   "StopIfTrue",
+   "Text",
+   "Type"
+  ],
+  "excel": []
+ },
  "OLEObjects": {
   "members": [
+   "Add",
    "Count",
    "Item"
   ],
@@ -366,6 +458,11 @@
  },
  "Shapes": {
   "members": [
+   "AddFormControl",
+   "AddLine",
+   "AddPicture",
+   "AddShape",
+   "AddTextbox",
    "Count",
    "Item"
   ],
@@ -373,6 +470,7 @@
  },
  "Shape": {
   "members": [
+   "AutoShapeType",
    "BottomRightCell",
    "Connector",
    "ControlFormat",
@@ -383,6 +481,7 @@
    "Height",
    "HorizontalFlip",
    "IncrementLeft",
+   "IncrementRotation",
    "IncrementTop",
    "Left",
    "Line",
@@ -391,13 +490,17 @@
    "OnAction",
    "Parent",
    "Placement",
+   "Rotation",
    "TextFrame",
+   "TextFrame2",
    "Top",
    "TopLeftCell",
    "Type",
    "VerticalFlip",
    "Visible",
-   "Width"
+   "Width",
+   "ZOrder",
+   "ZOrderPosition"
   ],
   "excel": []
  },

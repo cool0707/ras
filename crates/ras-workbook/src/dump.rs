@@ -8,6 +8,7 @@
 use serde_json::{Value as Json, json};
 
 use crate::book::{Book, CellInfo, RuleInfo, SheetInfo, StyleProps, Val};
+use crate::extras::{self, Kind};
 use crate::{CellRef, RangeRef};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +30,9 @@ pub struct Options {
     /// The rows and columns written at most (None: all).
     pub max_rows: Option<u32>,
     pub max_cols: Option<u32>,
+    /// The workbook's file and its folder: its hyperlinks, objects, windows, protection and
+    /// external links are read from it (`crate::extras`).
+    pub file: Option<std::sync::Arc<(Vec<u8>, String)>>,
 }
 
 impl Default for Options {
@@ -39,6 +43,7 @@ impl Default for Options {
             styles: false,
             max_rows: Some(200),
             max_cols: Some(50),
+            file: None,
         }
     }
 }
@@ -159,7 +164,28 @@ fn sheet_json(s: &SheetInfo) -> Json {
         "validations": s.validations.iter().map(rule_json).collect::<Vec<_>>(),
         "conditionalFormats": s.conditional.iter().map(rule_json).collect::<Vec<_>>(),
         "notes": s.notes.iter().map(|n| json!({ "cell": n.at.a1(), "text": n.text, "author": n.author })).collect::<Vec<_>>(),
+        "hyperlinks": of_kind(s, Kind::Link),
+        "objects": of_kind(s, Kind::Object),
+        "window": of_kind(s, Kind::Window).pop(),
+        "protection": of_kind(s, Kind::Protection).pop(),
     })
+}
+
+fn of_kind(s: &SheetInfo, kind: Kind) -> Vec<Json> {
+    s.extras
+        .iter()
+        .filter(|i| i.kind == kind)
+        .map(|i| i.json.clone())
+        .collect()
+}
+
+/// `Book::sheet_summary`, with what `opts.file` has of the sheet (`crate::extras`).
+fn summary(book: &mut Book, si: usize, opts: &Options) -> Result<SheetInfo, String> {
+    let mut info = book.sheet_summary(si)?;
+    if let Some(f) = &opts.file {
+        info.extras = extras::sheet_items(book, &f.0, si);
+    }
+    Ok(info)
 }
 
 /// The lines about what is on a sheet besides its cells.
@@ -213,6 +239,9 @@ fn sheet_extras(s: &SheetInfo, indent: &str, out: &mut String) {
             n.at.a1()
         ));
     }
+    for i in &s.extras {
+        out.push_str(&format!("{indent}{}: {}\n", i.kind.label(), i.text));
+    }
 }
 
 fn sheet_title(s: &SheetInfo) -> String {
@@ -241,11 +270,16 @@ pub fn outline(book: &mut Book, file: &str, opts: &Options) -> Result<String, St
     let n = book.sheet_count();
     let mut sheets = Vec::new();
     for si in 0..n {
-        let info = book.sheet_summary(si)?;
+        let info = summary(book, si, opts)?;
         let regions = book.formula_regions(si)?;
         sheets.push((info, regions));
     }
     let names = book.names();
+    let links: Vec<extras::Item> = opts
+        .file
+        .as_ref()
+        .map(|f| extras::book_items(&f.0, &f.1))
+        .unwrap_or_default();
     let scope =
         |book: &Book, s: Option<usize>| s.and_then(|i| book.sheet_name(i).map(str::to_string));
     if opts.format == Format::Json {
@@ -261,7 +295,7 @@ pub fn outline(book: &mut Book, file: &str, opts: &Options) -> Result<String, St
         return Ok(format!(
             "{}\n",
             serde_json::to_string_pretty(
-                &json!({ "file": file, "sheets": sheets, "names": names })
+                &json!({ "file": file, "sheets": sheets, "names": names, "externalLinks": links.iter().map(|l| l.json.clone()).collect::<Vec<_>>() })
             )
             .unwrap_or_default()
         ));
@@ -343,6 +377,20 @@ pub fn outline(book: &mut Book, file: &str, opts: &Options) -> Result<String, St
                 format!("- `{full}` = `{f}`\n")
             } else {
                 format!("  {full} = {f}\n")
+            });
+        }
+    }
+    if !links.is_empty() {
+        out.push_str(if md {
+            ras_i18n::tr!("\n## 外部リンク\n\n", "\n## External links\n\n")
+        } else {
+            ras_i18n::tr!("外部リンク:\n", "External links:\n")
+        });
+        for l in &links {
+            out.push_str(&if md {
+                format!("- `{}`\n", l.text)
+            } else {
+                format!("  {}\n", l.text)
             });
         }
     }
@@ -488,7 +536,7 @@ pub fn sheet(
     range: Option<RangeRef>,
     opts: &Options,
 ) -> Result<String, String> {
-    let info = book.sheet_summary(si)?;
+    let info = summary(book, si, opts)?;
     let whole = range.or(info.used_range);
     let Some(whole) = whole else {
         return Ok(match opts.format {

@@ -120,6 +120,19 @@ impl JsBook {
         Ok(ras_workbook::view::shapes_state(&data, &sheets))
     }
 
+    /// What Excel names and draws an object its VBA adds (`ras_workbook::view::added_object`).
+    #[napi]
+    pub fn added_object(kind: String) -> Option<Json> {
+        ras_workbook::view::added_object(&kind)
+    }
+
+    /// The size of the picture file `path` in pixels of 96 dpi (null for what is not one).
+    #[napi]
+    pub fn picture_size(path: String) -> Result<Option<Vec<f64>>> {
+        let data = std::fs::read(&path).map_err(|e| err(format!("{path}: {e}")))?;
+        Ok(ras_workbook::view::picture_size(&data).map(|(w, h)| vec![w, h]))
+    }
+
     /// The bytes of the file `save` would write.
     #[allow(clippy::wrong_self_convention)]
     #[napi]
@@ -837,6 +850,95 @@ impl JsBook {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
         Ok(ras_workbook::external::workbook_links(&data, &dir))
+    }
+
+    /// The tables of sheet `i` (`Book::tables_of`).
+    #[napi]
+    pub fn tables(&self, i: u32) -> Result<Json> {
+        let i = sheet(&self.inner, i)?;
+        self.inner.tables_of(i).map_err(err)
+    }
+
+    /// The input rules of sheet `i` (`Book::validations_of`).
+    #[napi]
+    pub fn validations(&self, i: u32) -> Result<Json> {
+        let i = sheet(&self.inner, i)?;
+        self.inner.validations_of(i).map_err(err)
+    }
+
+    /// Gives the cells of a range the input rule `rule` (`Book::add_validation`).
+    #[napi]
+    pub fn add_validation(
+        &mut self,
+        i: u32,
+        r1: f64,
+        c1: f64,
+        r2: f64,
+        c2: f64,
+        rule: Json,
+    ) -> Result<()> {
+        let i = sheet(&self.inner, i)?;
+        self.inner
+            .add_validation(i, range(r1, c1, r2, c2)?, &rule)
+            .map_err(err)
+    }
+
+    /// Takes the input rules off the cells of a range.
+    #[napi]
+    pub fn delete_validation(&mut self, i: u32, r1: f64, c1: f64, r2: f64, c2: f64) -> Result<()> {
+        let i = sheet(&self.inner, i)?;
+        self.inner
+            .delete_validation(i, range(r1, c1, r2, c2)?)
+            .map_err(err)
+    }
+
+    /// The conditional formats of sheet `i` in priority order (`Book::conditions_of`).
+    #[napi]
+    pub fn conditions(&self, i: u32) -> Result<Json> {
+        let i = sheet(&self.inner, i)?;
+        self.inner.conditions_of(i).map_err(err)
+    }
+
+    /// Adds a conditional format on a range (`Book::add_condition`); returns its priority.
+    #[napi]
+    pub fn add_condition(
+        &mut self,
+        i: u32,
+        r1: f64,
+        c1: f64,
+        r2: f64,
+        c2: f64,
+        rule: Json,
+    ) -> Result<i32> {
+        let i = sheet(&self.inner, i)?;
+        self.inner
+            .add_condition(i, range(r1, c1, r2, c2)?, &rule)
+            .map_err(err)
+    }
+
+    /// Changes the format of the conditional format of priority `priority`.
+    #[napi]
+    pub fn set_condition_format(&mut self, i: u32, priority: i32, format: Json) -> Result<()> {
+        let i = sheet(&self.inner, i)?;
+        self.inner
+            .set_condition_format(i, priority, &format)
+            .map_err(err)
+    }
+
+    /// Deletes the conditional format of priority `priority`.
+    #[napi]
+    pub fn delete_condition(&mut self, i: u32, priority: i32) -> Result<()> {
+        let i = sheet(&self.inner, i)?;
+        self.inner.delete_condition(i, priority).map_err(err)
+    }
+
+    /// Takes the conditional formats off the cells of a range.
+    #[napi]
+    pub fn delete_conditions(&mut self, i: u32, r1: f64, c1: f64, r2: f64, c2: f64) -> Result<()> {
+        let i = sheet(&self.inner, i)?;
+        self.inner
+            .delete_conditions(i, range(r1, c1, r2, c2)?)
+            .map_err(err)
     }
 
     /// The notes of the cells of sheet `i`: `[{ row, col, text, author, visible }]`, by rows.

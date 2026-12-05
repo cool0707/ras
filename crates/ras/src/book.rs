@@ -24,7 +24,7 @@ pub enum DiffFormat {
 
 #[derive(clap::Subcommand)]
 pub enum BookCommand {
-    /// ブックの中身をテキストで出力する（シートの指定がなければ、シートの一覧・使用範囲・数式・名前・テーブル）
+    /// ブックの中身をテキストで出力する（シートの指定がなければ、シートの一覧・使用範囲・数式・名前・テーブル。ハイパーリンク・図形とコントロール・ウィンドウ枠の固定・シートの保護・外部リンクも）
     Dump {
         /// 対象ブック（省略時は ras.toml の project.workbook）
         file: Option<PathBuf>,
@@ -160,7 +160,7 @@ pub enum BookCommand {
         #[arg(long)]
         force: bool,
     },
-    /// 2 つのブックのセル（値・数式・表示形式。--styles で書式も）と構造（シート、行・列の挿入と削除の推定）の差分を出力する
+    /// 2 つのブックのセル（値・数式・表示形式。--styles で書式も）と構造（シート、行・列の挿入と削除の推定）、ハイパーリンク・図形とコントロール・表示・シートの保護・外部リンクの差分を出力する
     Diff {
         before: PathBuf,
         after: PathBuf,
@@ -198,6 +198,23 @@ fn open_as(path: &Path, volatile: bool) -> Result<Book, String> {
     } else {
         Book::open_saved(path)
     }
+}
+
+/// The bytes of a workbook file and its folder (for `ras book dump` and `diff` to read its
+/// hyperlinks, objects, windows, protection and external links).
+fn file_of(path: &Path) -> Result<(Vec<u8>, String), String> {
+    let bytes = std::fs::read(path).map_err(|e| {
+        trf!(
+            "{} を読めません（{e}）",
+            "Cannot read {} ({e})",
+            path.display()
+        )
+    })?;
+    let dir = std::path::absolute(path)
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_string_lossy().to_string()))
+        .unwrap_or_default();
+    Ok((bytes, dir))
 }
 
 /// Splits `Sheet1!A1:B2` / `'My sheet'!A1` into the sheet and the range.
@@ -248,6 +265,7 @@ pub fn dump(
         styles,
         max_rows: limits.map(|l| l.0),
         max_cols: limits.map(|l| l.1),
+        file: Some(std::sync::Arc::new(file_of(file)?)),
     };
     let mut sheets: Vec<String> = sheets.to_vec();
     let mut area = None;
@@ -332,7 +350,21 @@ pub fn diff_cmd(
     max_cells: usize,
     styles: bool,
 ) -> Result<ExitCode, String> {
-    let d = compare_with(before, after, &diff::Options { styles })?;
+    let (mut a, mut b) = (open(before)?, open(after)?);
+    let (fa, fb) = (file_of(before)?, file_of(after)?);
+    let d = diff::diff_files(
+        diff::Opened {
+            book: &mut a,
+            bytes: &fa.0,
+            dir: &fa.1,
+        },
+        diff::Opened {
+            book: &mut b,
+            bytes: &fb.0,
+            dir: &fb.1,
+        },
+        &diff::Options { styles },
+    )?;
     match format {
         DiffFormat::Text => print!("{}", diff::text(&d, max_cells)),
         DiffFormat::Json => println!(

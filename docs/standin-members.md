@@ -1,8 +1,8 @@
 # Excel 互換レイヤーの対応状況
 
-RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。ここに無いオブジェクト（`Chart`・`Characters`・`Validation` など）のメンバーは検査しません。
+RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。ここに無いオブジェクト（`Chart`・`Characters`・`PivotTable` など）のメンバーは検査しません。
 
-567 / 874 個のメンバーを互換レイヤーで使えます。
+626 / 951 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -230,6 +230,25 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `tintAndShade` | `Font.TintAndShade` | 保存なし |
 | `underline` | `Font.Underline` | ✓ |
 
+## Excel.FormatConditions
+
+5 / 12 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `FormatConditions.Add` | ✓ |
+| `addAboveAverage` | `FormatConditions.AddAboveAverage` | ✗ |
+| `addColorScale` | `FormatConditions.AddColorScale` | ✗ |
+| `addDatabar` | `FormatConditions.AddDatabar` | ✗ |
+| `addIconSetCondition` | `FormatConditions.AddIconSetCondition` | ✗ |
+| `addTop10` | `FormatConditions.AddTop10` | ✗ |
+| `addUniqueValues` | `FormatConditions.AddUniqueValues` | ✗ |
+| `application` | `FormatConditions.Application` | ✗ |
+| `count` | `FormatConditions.Count` | ✓ |
+| `delete` | `FormatConditions.Delete` | ✓ |
+| `item` | `FormatConditions.Item` | ✓ |
+| `parent` | `FormatConditions.Parent` | ✓ |
+
 ## Excel.Hyperlink
 
 12 / 15 個
@@ -284,6 +303,72 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `patternTintAndShade` | `Interior.PatternTintAndShade` | 保存なし |
 | `themeColor` | `Interior.ThemeColor` | 保存なし |
 | `tintAndShade` | `Interior.TintAndShade` | 保存なし |
+
+## Excel.ListColumn
+
+6 / 9 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `ListColumn.Application` | ✗ |
+| `dataBodyRange` | `ListColumn.DataBodyRange` | ✓ |
+| `delete` | `ListColumn.Delete` | ✗ |
+| `index` | `ListColumn.Index` | ✓ |
+| `name` | `ListColumn.Name` | ✓ |
+| `parent` | `ListColumn.Parent` | ✓ |
+| `range` | `ListColumn.Range` | ✓ |
+| `total` | `ListColumn.Total` | ✓ |
+| `totalsCalculation` | `ListColumn.TotalsCalculation` | ✗ |
+
+## Excel.ListObject
+
+13 / 31 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `active` | `ListObject.Active` | ✗ |
+| `application` | `ListObject.Application` | ✗ |
+| `autoFilter` | `ListObject.AutoFilter` | ✗ |
+| `comment` | `ListObject.Comment` | ✗ |
+| `dataBodyRange` | `ListObject.DataBodyRange` | ✓ |
+| `delete` | `ListObject.Delete` | ✗ |
+| `displayName` | `ListObject.DisplayName` | ✓ |
+| `headerRowRange` | `ListObject.HeaderRowRange` | ✓ |
+| `insertRowRange` | `ListObject.InsertRowRange` | ✗ |
+| `listColumns` | `ListObject.ListColumns` | ✓ |
+| `listRows` | `ListObject.ListRows` | ✓ |
+| `name` | `ListObject.Name` | ✓ |
+| `parent` | `ListObject.Parent` | ✓ |
+| `queryTable` | `ListObject.QueryTable` | ✗ |
+| `range` | `ListObject.Range` | ✓ |
+| `refresh` | `ListObject.Refresh` | ✗ |
+| `resize` | `ListObject.Resize` | ✗ |
+| `showAutoFilter` | `ListObject.ShowAutoFilter` | ✓ |
+| `showAutoFilterDropDown` | `ListObject.ShowAutoFilterDropDown` | ✗ |
+| `showHeaders` | `ListObject.ShowHeaders` | ✓ |
+| `showTableStyleColumnStripes` | `ListObject.ShowTableStyleColumnStripes` | ✗ |
+| `showTableStyleFirstColumn` | `ListObject.ShowTableStyleFirstColumn` | ✗ |
+| `showTableStyleLastColumn` | `ListObject.ShowTableStyleLastColumn` | ✗ |
+| `showTableStyleRowStripes` | `ListObject.ShowTableStyleRowStripes` | ✗ |
+| `showTotals` | `ListObject.ShowTotals` | ✓ |
+| `sort` | `ListObject.Sort` | ✗ |
+| `sourceType` | `ListObject.SourceType` | ✗ |
+| `tableStyle` | `ListObject.TableStyle` | ✓ |
+| `totalsRowRange` | `ListObject.TotalsRowRange` | ✓ |
+| `unlink` | `ListObject.Unlink` | ✗ |
+| `unlist` | `ListObject.Unlist` | ✗ |
+
+## Excel.ListObjects
+
+3 / 5 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `ListObjects.Add` | ✗ |
+| `application` | `ListObjects.Application` | ✗ |
+| `count` | `ListObjects.Count` | ✓ |
+| `item` | `ListObjects.Item` | ✓ |
+| `parent` | `ListObjects.Parent` | ✓ |
 
 ## Excel.Name
 
@@ -364,7 +449,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Range
 
-84 / 131 個
+87 / 131 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -423,7 +508,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `findNext` | `Range.FindNext` | ✓ |
 | `findPrevious` | `Range.FindPrevious` | ✓ |
 | `font` | `Range.Font` | ✓ |
-| `formatConditions` | `Range.FormatConditions` | ✗ |
+| `formatConditions` | `Range.FormatConditions` | ✓ |
 | `formula` | `Range.Formula` | ✓ |
 | `formula2` | `Range.Formula2` | ✓ |
 | `formulaArray` | `Range.FormulaArray` | ✗ |
@@ -445,7 +530,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `item` | `Range.Item` | ✓ |
 | `justify` | `Range.Justify` | ✗ |
 | `left` | `Range.Left` | ✓ |
-| `listObject` | `Range.ListObject` | ✗ |
+| `listObject` | `Range.ListObject` | ✓ |
 | `locked` | `Range.Locked` | ✓ |
 | `merge` | `Range.Merge` | ✓ |
 | `mergeArea` | `Range.MergeArea` | ✓ |
@@ -492,7 +577,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `unMerge` | `Range.UnMerge` | ✓ |
 | `useStandardHeight` | `Range.UseStandardHeight` | ✗ |
 | `useStandardWidth` | `Range.UseStandardWidth` | ✗ |
-| `validation` | `Range.Validation` | ✗ |
+| `validation` | `Range.Validation` | ✓ |
 | `value` | `Range.Value` | ✓ |
 | `value2` | `Range.Value2` | ✓ |
 | `verticalAlignment` | `Range.VerticalAlignment` | ✓ |
@@ -502,13 +587,13 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Shape
 
-24 / 47 個
+30 / 47 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
 | `alternativeText` | `Shape.AlternativeText` | ✗ |
 | `application` | `Shape.Application` | ✗ |
-| `autoShapeType` | `Shape.AutoShapeType` | ✗ |
+| `autoShapeType` | `Shape.AutoShapeType` | ✓ |
 | `bottomRightCell` | `Shape.BottomRightCell` | ✓ |
 | `chart` | `Shape.Chart` | ✗ |
 | `connector` | `Shape.Connector` | ✓ |
@@ -526,7 +611,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `hyperlink` | `Shape.Hyperlink` | ✗ |
 | `id` | `Shape.ID` | ✗ |
 | `incrementLeft` | `Shape.IncrementLeft` | ✓ |
-| `incrementRotation` | `Shape.IncrementRotation` | ✗ |
+| `incrementRotation` | `Shape.IncrementRotation` | ✓ |
 | `incrementTop` | `Shape.IncrementTop` | ✓ |
 | `left` | `Shape.Left` | ✓ |
 | `line` | `Shape.Line` | ✓ |
@@ -537,12 +622,12 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `onAction` | `Shape.OnAction` | ✓ |
 | `parent` | `Shape.Parent` | ✓ |
 | `placement` | `Shape.Placement` | ✓ |
-| `rotation` | `Shape.Rotation` | ✗ |
+| `rotation` | `Shape.Rotation` | ✓ |
 | `scaleHeight` | `Shape.ScaleHeight` | ✗ |
 | `scaleWidth` | `Shape.ScaleWidth` | ✗ |
 | `select` | `Shape.Select` | ✗ |
 | `textFrame` | `Shape.TextFrame` | ✓ |
-| `textFrame2` | `Shape.TextFrame2` | ✗ |
+| `textFrame2` | `Shape.TextFrame2` | ✓ |
 | `title` | `Shape.Title` | ✗ |
 | `top` | `Shape.Top` | ✓ |
 | `topLeftCell` | `Shape.TopLeftCell` | ✓ |
@@ -551,21 +636,21 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `verticalFlip` | `Shape.VerticalFlip` | ✓ |
 | `visible` | `Shape.Visible` | ✓ |
 | `width` | `Shape.Width` | ✓ |
-| `zOrder` | `Shape.ZOrder` | ✗ |
-| `zOrderPosition` | `Shape.ZOrderPosition` | ✗ |
+| `zOrder` | `Shape.ZOrder` | ✓ |
+| `zOrderPosition` | `Shape.ZOrderPosition` | ✓ |
 
 ## Excel.Shapes
 
-2 / 12 個
+7 / 12 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
 | `addChart2` | `Shapes.AddChart2` | ✗ |
-| `addFormControl` | `Shapes.AddFormControl` | ✗ |
-| `addLine` | `Shapes.AddLine` | ✗ |
-| `addPicture` | `Shapes.AddPicture` | ✗ |
-| `addShape` | `Shapes.AddShape` | ✗ |
-| `addTextbox` | `Shapes.AddTextbox` | ✗ |
+| `addFormControl` | `Shapes.AddFormControl` | ✓ |
+| `addLine` | `Shapes.AddLine` | ✓ |
+| `addPicture` | `Shapes.AddPicture` | ✓ |
+| `addShape` | `Shapes.AddShape` | ✓ |
+| `addTextbox` | `Shapes.AddTextbox` | ✓ |
 | `application` | `Shapes.Application` | ✗ |
 | `count` | `Shapes.Count` | ✓ |
 | `item` | `Shapes.Item` | ✓ |
@@ -609,6 +694,33 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `setRange` | `Sort.SetRange` | ✓ |
 | `sortFields` | `Sort.SortFields` | ✓ |
 | `sortMethod` | `Sort.SortMethod` | ✗ |
+
+## Excel.Validation
+
+17 / 20 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `Validation.Add` | ✓ |
+| `alertStyle` | `Validation.AlertStyle` | ✓ |
+| `application` | `Validation.Application` | ✗ |
+| `delete` | `Validation.Delete` | ✓ |
+| `errorMessage` | `Validation.ErrorMessage` | ✓ |
+| `errorTitle` | `Validation.ErrorTitle` | ✓ |
+| `formula1` | `Validation.Formula1` | ✓ |
+| `formula2` | `Validation.Formula2` | ✓ |
+| `ignoreBlank` | `Validation.IgnoreBlank` | ✓ |
+| `imeMode` | `Validation.IMEMode` | ✗ |
+| `inCellDropdown` | `Validation.InCellDropdown` | ✓ |
+| `inputMessage` | `Validation.InputMessage` | ✓ |
+| `inputTitle` | `Validation.InputTitle` | ✓ |
+| `modify` | `Validation.Modify` | ✓ |
+| `operator` | `Validation.Operator` | ✓ |
+| `parent` | `Validation.Parent` | ✓ |
+| `showError` | `Validation.ShowError` | ✓ |
+| `showInput` | `Validation.ShowInput` | ✓ |
+| `type` | `Validation.Type` | ✓ |
+| `value` | `Validation.Value` | ✗ |
 
 ## Excel.Workbook
 
@@ -693,7 +805,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Worksheet
 
-40 / 65 個
+41 / 65 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -723,7 +835,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `hPageBreaks` | `Worksheet.HPageBreaks` | ✗ |
 | `hyperlinks` | `Worksheet.Hyperlinks` | ✓ |
 | `index` | `Worksheet.Index` | ✓ |
-| `listObjects` | `Worksheet.ListObjects` | ✗ |
+| `listObjects` | `Worksheet.ListObjects` | ✓ |
 | `move` | `Worksheet.Move` | ✓ |
 | `name` | `Worksheet.Name` | ✓ |
 | `names` | `Worksheet.Names` | ✓ |

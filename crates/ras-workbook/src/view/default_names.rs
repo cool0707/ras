@@ -440,6 +440,32 @@ const OTHERS: &[(&str, &str, &str)] = &[
     ("graphicFrame", "グラフ", "Chart"),
 ];
 
+/// The names Excel gives what its VBA adds (`kind`: the `msoAutoShapeType` of
+/// `Shapes.AddShape`, 1 to 111 in the order of [`SHAPES`]; `textBox`, `pic` and `line` for
+/// `AddTextbox`, `AddPicture` and `AddLine`): the preset geometry, the name in Japanese and in
+/// English.
+pub(crate) fn added(kind: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    if let Ok(t) = kind.parse::<usize>() {
+        return SHAPES.get(t.checked_sub(1)?).filter(|_| t <= 111).copied();
+    }
+    if kind == "line" {
+        let (ja, en) = connector("line")?;
+        return Some(("line", ja, en));
+    }
+    let o = OTHERS.iter().find(|o| o.0 == kind)?;
+    Some((if kind == "textBox" { "rect" } else { "" }, o.1, o.2))
+}
+
+/// The `msoAutoShapeType` of a shape of the preset geometry `prst` (1 to 111), as
+/// `Shape.AutoShapeType` reads it.
+pub(crate) fn auto_shape_type(prst: &str) -> Option<usize> {
+    SHAPES
+        .iter()
+        .take(111)
+        .position(|s| s.0 == prst)
+        .map(|i| i + 1)
+}
+
 /// The names of the connectors (`cxnSp`) by their preset geometry.
 fn connector(prst: &str) -> Option<(&'static str, &'static str)> {
     Some(match prst {
@@ -504,6 +530,22 @@ fn default_of(
 #[cfg(test)]
 mod tests {
     use super::vba_name;
+
+    #[test]
+    fn what_vba_adds_is_named_by_its_kind() {
+        use super::{added, auto_shape_type};
+        // msoShapeRectangle, msoShapeFlowchartProcess, msoShapeLineCallout1 (the table is in
+        // the order of msoAutoShapeType up to 111).
+        assert_eq!(added("1"), Some(("rect", "正方形/長方形", "Rectangle")));
+        assert_eq!(added("61").unwrap().0, "flowChartProcess");
+        assert_eq!(added("109").unwrap().2, "Line Callout 1");
+        assert_eq!(added("112"), None);
+        assert_eq!(added("textBox").unwrap().2, "TextBox");
+        assert_eq!(added("line").unwrap().2, "Straight Connector");
+        assert_eq!(added("pic").unwrap().1, "図");
+        assert_eq!(auto_shape_type("star5"), Some(92));
+        assert_eq!(auto_shape_type("star6"), None);
+    }
 
     #[test]
     fn default_names_are_read_in_english() {

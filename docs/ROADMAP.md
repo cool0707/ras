@@ -85,14 +85,11 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
-| 34 | P2 | 互換レイヤーで図形・画像・コントロールを挿入する（`Shapes.addShape` / `addTextbox` / `addLine` / `addPicture` / `addFormControl`、`OLEObjects.add`）、回転・重なり順 | `ras book edit` の `shape`・`picture`・`control`・`activeX`・`object` と同じ実装を呼ぶ。図形を作るマクロを Excel なしで確かめられない |
-| 35 | P2 | 互換レイヤーのテーブル（`ListObjects`）・入力規則（`Validation`）・条件付き書式（`FormatConditions`） | 読み取りから。`table`・`validation`・`conditional` と同じ実装を呼ぶ。今はメンバーが無く、エラー 438 になる |
-| 36 | P2 | `ras book dump` / `diff` にハイパーリンク・図形と画像とコントロール・ウィンドウ枠の固定と表示の設定・シートの保護・外部リンクを出す | AI が `ras book edit` の `object`・`link`・`duplicate` を使う前に今の状態（図形の名前・文字・左上のセル）を知る手段が無い |
 | 37 | P3 | 互換レイヤーの `Range.autoFill`・`replace`・`characters`、`fillUp` / `fillLeft` | `autofill`・シートプレビューの置換・`set` の `runs` に当たる |
 | 38 | P3 | シートプレビュー・`ras book edit` に、重複の削除・フィルターオプション・表示の設定（倍率・枠線・見出し）の保存・印刷範囲を足す | 互換レイヤーにはある（`removeDuplicates`・`advancedFilter`・`Window`・`PageSetup.printArea`） |
 | 39 | P3 | CLI の入口の使い分けをヘルプとガイドに書く、`fit`（自動調整）を CLI から単独で使えるようにする | シートは `ras sheet`（`objects/` も変える）と `--op sheet`（ブックだけ）、セルは `--set` などのフラグと `--op` の 2 通りがある |
 
-新しい操作を足すときは、`Op` → シートプレビューの画面 → 互換レイヤーのメンバーの順に 3 つとも足し、対応表を更新します。34〜39 の優先度は案です。
+新しい操作を足すときは、`Op` → シートプレビューの画面 → 互換レイヤーのメンバーの順に 3 つとも足し、対応表を更新します。37〜39 の優先度は案です。
 
 ## 開発の基盤
 
@@ -131,6 +128,9 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 25 | 互換レイヤーのウィンドウの情報（`Window`・外部リンク・テーブルのフィルターの `FilterMode`） | 互換レイヤー | §14.10.8 |
 | 26 | 互換レイヤーの別の Excel（`CreateObject("Excel.Application")`）・`Application.OnTime`・`Application.Run` でプロジェクトの関数を呼ぶ（残りは上） | 互換レイヤー | §14.10.8 |
 | 27 | `ras book edit` / `ras book samples` の図形の複製（`duplicate`）、文字・位置で図形を選ぶ（`find`） | ブックのツール | §14.14、[ブックを編集する](site/guide/book-edit.md) |
+| 34 | 互換レイヤーで図形・画像・コントロールを追加する（`Shapes.AddShape` / `AddTextbox` / `AddLine` / `AddPicture` / `AddFormControl`、`OLEObjects.Add`）、回転・重なり順（実行中だけ。保存は上の対応表） | 互換レイヤー | §14.10.8 |
+| 35 | 互換レイヤーのテーブル（`ListObjects`。読み取り）・入力規則（`Range.Validation`）・条件付き書式（`Range.FormatConditions`） | 互換レイヤー | §14.10.8 |
+| 36 | `ras book dump` / `diff` にハイパーリンク・図形とコントロール・表示・シートの保護・外部リンクを出す | ブックのツール | §14.14、[ブックを見る・比べる](site/guide/book.md) |
 | 28 | 2 次元配列の行の取り出し（`m[i]`）・`for...of`・`push` | 言語 | §4.5 の「2 次元配列の行」 |
 | 29 | VBA の 1 プロシージャ 64KB の上限の事前検出（`W0903`、インライン展開の打ち切り） | コンパイラ | §8.2、§13.8 |
 | 30 | 互換レイヤーの残りの違い（`strConv`・`format` の日付・メモの枠と番号・`DisplayFormat`・図形の名前を VBA と同じ英語に） | 互換レイヤー | §14.10.8 |

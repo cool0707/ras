@@ -435,6 +435,15 @@ pub const METHODS: &[&str] = &[
     "setHyperlink",
     "removeHyperlinks",
     "notes",
+    "tables",
+    "validations",
+    "addValidation",
+    "deleteValidation",
+    "conditions",
+    "addCondition",
+    "setConditionFormat",
+    "deleteCondition",
+    "deleteConditions",
     "activeTab",
     "setActiveTab",
     "window",
@@ -753,6 +762,34 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             let (i, r) = a.sheet_range(b, 0)?;
             b.remove_hyperlinks(i, r).map(|n| json!(n))
         }
+        "tables" => b.tables_of(sheet(b, a.u(0))?),
+        "validations" => b.validations_of(sheet(b, a.u(0))?),
+        "addValidation" => {
+            let (i, r) = a.sheet_range(b, 0)?;
+            b.add_validation(i, r, a.at(5)).map(|()| Json::Null)
+        }
+        "deleteValidation" => {
+            let (i, r) = a.sheet_range(b, 0)?;
+            b.delete_validation(i, r).map(|()| Json::Null)
+        }
+        "conditions" => b.conditions_of(sheet(b, a.u(0))?),
+        "addCondition" => {
+            let (i, r) = a.sheet_range(b, 0)?;
+            b.add_condition(i, r, a.at(5)).map(|p| json!(p))
+        }
+        "setConditionFormat" => {
+            let i = sheet(b, a.u(0))?;
+            b.set_condition_format(i, a.i(1), a.at(2))
+                .map(|()| Json::Null)
+        }
+        "deleteCondition" => {
+            let i = sheet(b, a.u(0))?;
+            b.delete_condition(i, a.i(1)).map(|()| Json::Null)
+        }
+        "deleteConditions" => {
+            let (i, r) = a.sheet_range(b, 0)?;
+            b.delete_conditions(i, r).map(|()| Json::Null)
+        }
         "notes" => {
             let i = sheet(b, a.u(0))?;
             b.notes_of(i).map(notes_json)
@@ -892,7 +929,14 @@ mod tests {
             if factory
                 || matches!(
                     camel.as_str(),
-                    "toBytes" | "save" | "isFunction" | "controls" | "shapes" | "links"
+                    "toBytes"
+                        | "save"
+                        | "isFunction"
+                        | "controls"
+                        | "shapes"
+                        | "links"
+                        | "addedObject"
+                        | "pictureSize"
                 )
             {
                 continue;
