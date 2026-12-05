@@ -3,6 +3,8 @@
 
 use crate::model::{ClassKind, Program, Type};
 
+use Intr::*;
+
 macro_rules! intrinsics {
     ($($name:ident),* $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -49,345 +51,260 @@ intrinsics! {
     Redim, RedimPreserve, Erase,
 }
 
-pub fn array_member(name: &str, dims: usize) -> Option<Intr> {
-    use Intr::*;
-    if dims == 2 {
-        return Some(match name {
-            "length" | "rows" => ArrRows,
-            "cols" => ArrCols,
-            "transpose" => ArrTranspose,
-            // Adds a row (spec §4.5).
-            "push" => ArrPush,
-            // A row at a time.
-            "map" => ArrMap,
-            "filter" => ArrFilter,
-            "forEach" => ArrForEach,
-            "reduce" => ArrReduce,
-            "some" => ArrSome,
-            "every" => ArrEvery,
-            "find" => ArrFind,
-            "findIndex" => ArrFindIndex,
-            _ => return None,
-        });
-    }
-    Some(match name {
-        "length" => ArrLength,
-        "push" => ArrPush,
-        "pop" => ArrPop,
-        "map" => ArrMap,
-        "filter" => ArrFilter,
-        "forEach" => ArrForEach,
-        "reduce" => ArrReduce,
-        "some" => ArrSome,
-        "every" => ArrEvery,
-        "find" => ArrFind,
-        "findIndex" => ArrFindIndex,
-        "indexOf" => ArrIndexOf,
-        "includes" => ArrIncludes,
-        "join" => ArrJoin,
-        "slice" => ArrSlice,
-        "step" => ArrStep,
-        "toReversed" => ArrToReversed,
-        "sort" => ArrSort,
-        "reverse" => ArrReverse,
-        "concat" => ArrConcat,
-        "clear" => ArrClear,
-        _ => return None,
-    })
+/// The members of one receiver: the name each is written with, and what it is. The checker
+/// looks a name up in it ([`member`]) and completion lists its names ([`names`]), so a name
+/// the checker takes is one completion offers.
+pub type Members = &'static [(&'static str, Intr)];
+
+/// The member `name` of `table`.
+pub fn member(table: Members, name: &str) -> Option<Intr> {
+    table.iter().find(|(n, _)| *n == name).map(|&(_, i)| i)
 }
 
-pub const ARRAY_MEMBERS: &[&str] = &[
-    "length",
-    "push",
-    "pop",
-    "map",
-    "filter",
-    "forEach",
-    "reduce",
-    "some",
-    "every",
-    "find",
-    "findIndex",
-    "indexOf",
-    "includes",
-    "join",
-    "slice",
-    "step",
-    "toReversed",
-    "sort",
-    "reverse",
-    "concat",
-    "clear",
+/// The names of `table`, in its order.
+pub fn names(table: Members) -> impl Iterator<Item = &'static str> {
+    table.iter().map(|&(n, _)| n)
+}
+
+/// The members of an array of one dimension.
+pub const ARRAY_MEMBERS: Members = &[
+    ("length", ArrLength),
+    ("push", ArrPush),
+    ("pop", ArrPop),
+    ("map", ArrMap),
+    ("filter", ArrFilter),
+    ("forEach", ArrForEach),
+    ("reduce", ArrReduce),
+    ("some", ArrSome),
+    ("every", ArrEvery),
+    ("find", ArrFind),
+    ("findIndex", ArrFindIndex),
+    ("indexOf", ArrIndexOf),
+    ("includes", ArrIncludes),
+    ("join", ArrJoin),
+    ("slice", ArrSlice),
+    ("step", ArrStep),
+    ("toReversed", ArrToReversed),
+    ("sort", ArrSort),
+    ("reverse", ArrReverse),
+    ("concat", ArrConcat),
+    ("clear", ArrClear),
 ];
+
+/// The members of an array of two dimensions (spec §4.5).
+pub const ARRAY2_MEMBERS: Members = &[
+    ("length", ArrRows),
+    ("rows", ArrRows),
+    ("cols", ArrCols),
+    ("transpose", ArrTranspose),
+    // Adds a row.
+    ("push", ArrPush),
+    // A row at a time.
+    ("map", ArrMap),
+    ("filter", ArrFilter),
+    ("forEach", ArrForEach),
+    ("reduce", ArrReduce),
+    ("some", ArrSome),
+    ("every", ArrEvery),
+    ("find", ArrFind),
+    ("findIndex", ArrFindIndex),
+];
+
+pub fn array_member(name: &str, dims: usize) -> Option<Intr> {
+    member(array_members(dims), name)
+}
+
+/// The members of an array of `dims` dimensions.
+pub fn array_members(dims: usize) -> Members {
+    if dims == 2 {
+        ARRAY2_MEMBERS
+    } else {
+        ARRAY_MEMBERS
+    }
+}
 
 /// Array-style members of a host collection (`worksheets.filter(...)`, spec §4.4).
 /// The collection is enumerated once, in order; the result of `map` / `filter` is an array.
+pub const COLLECTION_MEMBERS: Members = &[
+    ("map", ArrMap),
+    ("filter", ArrFilter),
+    ("forEach", ArrForEach),
+    ("reduce", ArrReduce),
+    ("some", ArrSome),
+    ("every", ArrEvery),
+    ("find", ArrFind),
+    ("findIndex", ArrFindIndex),
+    ("toArray", CollToArray),
+];
+
 pub fn collection_member(name: &str) -> Option<Intr> {
-    use Intr::*;
-    Some(match name {
-        "map" => ArrMap,
-        "filter" => ArrFilter,
-        "forEach" => ArrForEach,
-        "reduce" => ArrReduce,
-        "some" => ArrSome,
-        "every" => ArrEvery,
-        "find" => ArrFind,
-        "findIndex" => ArrFindIndex,
-        "toArray" => CollToArray,
-        _ => return None,
-    })
+    member(COLLECTION_MEMBERS, name)
 }
 
-pub const COLLECTION_MEMBERS: &[&str] = &[
-    "map",
-    "filter",
-    "forEach",
-    "reduce",
-    "some",
-    "every",
-    "find",
-    "findIndex",
-    "toArray",
+/// The members of a string (`trimLeft`, `padLeft` …: the other spellings of the same).
+pub const STRING_MEMBERS: Members = &[
+    ("length", StrLength),
+    ("trim", StrTrim),
+    ("trimStart", StrTrimStart),
+    ("trimLeft", StrTrimStart),
+    ("trimEnd", StrTrimEnd),
+    ("trimRight", StrTrimEnd),
+    ("toUpperCase", StrUpper),
+    ("toLowerCase", StrLower),
+    ("substring", StrSubstring),
+    ("substr", StrSubstr),
+    ("slice", StrSlice),
+    ("indexOf", StrIndexOf),
+    ("lastIndexOf", StrLastIndexOf),
+    ("includes", StrIncludes),
+    ("startsWith", StrStartsWith),
+    ("endsWith", StrEndsWith),
+    ("padStart", StrPadStart),
+    ("padEnd", StrPadEnd),
+    ("padLeft", StrPadStart),
+    ("padRight", StrPadEnd),
+    ("repeat", StrRepeat),
+    ("replace", StrReplace),
+    ("replaceAll", StrReplaceAll),
+    ("split", StrSplit),
+    ("charAt", StrCharAt),
+    ("charCodeAt", StrCharCodeAt),
+    ("toString", StrToString),
 ];
 
 pub fn string_member(name: &str) -> Option<Intr> {
-    use Intr::*;
-    Some(match name {
-        "length" => StrLength,
-        "trim" => StrTrim,
-        "trimStart" | "trimLeft" => StrTrimStart,
-        "trimEnd" | "trimRight" => StrTrimEnd,
-        "toUpperCase" => StrUpper,
-        "toLowerCase" => StrLower,
-        "substring" => StrSubstring,
-        "substr" => StrSubstr,
-        "slice" => StrSlice,
-        "indexOf" => StrIndexOf,
-        "lastIndexOf" => StrLastIndexOf,
-        "includes" => StrIncludes,
-        "startsWith" => StrStartsWith,
-        "endsWith" => StrEndsWith,
-        "padStart" | "padLeft" => StrPadStart,
-        "padEnd" | "padRight" => StrPadEnd,
-        "repeat" => StrRepeat,
-        "replace" => StrReplace,
-        "replaceAll" => StrReplaceAll,
-        "split" => StrSplit,
-        "charAt" => StrCharAt,
-        "charCodeAt" => StrCharCodeAt,
-        "toString" => StrToString,
-        _ => return None,
-    })
+    member(STRING_MEMBERS, name)
 }
 
-pub const STRING_MEMBERS: &[&str] = &[
-    "length",
-    "trim",
-    "trimStart",
-    "trimEnd",
-    "toUpperCase",
-    "toLowerCase",
-    "substring",
-    "substr",
-    "slice",
-    "indexOf",
-    "lastIndexOf",
-    "includes",
-    "startsWith",
-    "endsWith",
-    "padStart",
-    "padEnd",
-    "padLeft",
-    "padRight",
-    "repeat",
-    "replace",
-    "replaceAll",
-    "split",
-    "charAt",
-    "charCodeAt",
-    "toString",
+/// The members of a number.
+pub const NUMBER_MEMBERS: Members = &[("toString", NumToString), ("toFixed", NumToFixed)];
+
+/// The members of a `bool`.
+pub const BOOL_MEMBERS: Members = &[("toString", BoolToString)];
+
+/// The members of a `date`.
+pub const DATE_MEMBERS: Members = &[("toString", DateToString)];
+
+/// The members of a `Map<K, V>`.
+pub const MAP_MEMBERS: Members = &[
+    ("get", MapGet),
+    ("set", MapSet),
+    ("has", MapHas),
+    ("delete", MapDelete),
+    ("size", MapSize),
+    ("keys", MapKeys),
+    ("values", MapValues),
+    ("clear", MapClear),
 ];
 
 pub fn map_member(name: &str) -> Option<Intr> {
-    use Intr::*;
-    Some(match name {
-        "get" => MapGet,
-        "set" => MapSet,
-        "has" => MapHas,
-        "delete" => MapDelete,
-        "size" => MapSize,
-        "keys" => MapKeys,
-        "values" => MapValues,
-        "clear" => MapClear,
-        _ => return None,
-    })
+    member(MAP_MEMBERS, name)
 }
 
-pub const MAP_MEMBERS: &[&str] = &[
-    "get", "set", "has", "delete", "size", "keys", "values", "clear",
+/// The members of `Math`.
+pub const MATH_MEMBERS: Members = &[
+    ("abs", MathAbs),
+    ("floor", MathFloor),
+    ("ceil", MathCeil),
+    ("round", MathRound),
+    ("bankersRound", MathBankersRound),
+    ("trunc", MathTrunc),
+    ("sqrt", MathSqrt),
+    ("pow", MathPow),
+    ("min", MathMin),
+    ("max", MathMax),
+    ("sin", MathSin),
+    ("cos", MathCos),
+    ("tan", MathTan),
+    ("atan", MathAtan),
+    ("log", MathLog),
+    ("exp", MathExp),
+    ("random", MathRandom),
+    ("sign", MathSign),
+    ("PI", MathPi),
 ];
 
-pub fn math_member(name: &str) -> Option<Intr> {
-    use Intr::*;
-    Some(match name {
-        "abs" => MathAbs,
-        "floor" => MathFloor,
-        "ceil" => MathCeil,
-        "round" => MathRound,
-        "bankersRound" => MathBankersRound,
-        "trunc" => MathTrunc,
-        "sqrt" => MathSqrt,
-        "pow" => MathPow,
-        "min" => MathMin,
-        "max" => MathMax,
-        "sin" => MathSin,
-        "cos" => MathCos,
-        "tan" => MathTan,
-        "atan" => MathAtan,
-        "log" => MathLog,
-        "exp" => MathExp,
-        "random" => MathRandom,
-        "sign" => MathSign,
-        "PI" => MathPi,
-        _ => return None,
-    })
-}
-
-pub const MATH_MEMBERS: &[&str] = &[
-    "abs",
-    "floor",
-    "ceil",
-    "round",
-    "bankersRound",
-    "trunc",
-    "sqrt",
-    "pow",
-    "min",
-    "max",
-    "sin",
-    "cos",
-    "tan",
-    "atan",
-    "log",
-    "exp",
-    "random",
-    "sign",
-    "PI",
+/// The members of `console` (`debug` … `error`: the same as `log`).
+pub const CONSOLE_MEMBERS: Members = &[
+    ("log", ConsoleLog),
+    ("debug", ConsoleLog),
+    ("info", ConsoleLog),
+    ("warn", ConsoleLog),
+    ("error", ConsoleLog),
+    // `console.time(label)` … (spec §15.4.5)
+    ("time", ConsoleTime),
+    ("timeLog", ConsoleTimeLog),
+    ("timeEnd", ConsoleTimeEnd),
 ];
+
+/// The members of `Platform`.
+pub const PLATFORM_MEMBERS: Members = &[("is64bit", PlatformIs64), ("isVBA7", PlatformIsVba7)];
 
 /// Built-in global functions (resolved after user and host names).
-pub fn global_fn(name: &str) -> Option<Intr> {
-    use Intr::*;
-    Some(match name {
-        "parseInt" => ParseInt,
-        "parseFloat" => ParseFloat,
-        "like" => Like,
-        "letValue" => LetValue,
-        "dynamicArray" => DynamicArray,
-        "isAllocated" => IsAllocated,
-        "fastMode" => FastMode,
-        "suspendScreen" => SuspendScreen,
-        "resumeScreen" => ResumeScreen,
-        "suspendEvents" => SuspendEvents,
-        "resumeEvents" => ResumeEvents,
-        "suspendCalc" => SuspendCalc,
-        "resumeCalc" => ResumeCalc,
-        "suspendAlerts" => SuspendAlerts,
-        "resumeAlerts" => ResumeAlerts,
-        "suspendAll" => SuspendAll,
-        "resumeAll" => ResumeAll,
-        "status" => Status,
-        "sleep" => Sleep,
-        "waitUntil" => WaitUntil,
-        "yieldNow" => YieldNow,
-        "ribbonUI" => RibbonUI,
-        "fileOpen" => FileOpen,
-        "fileClose" => FileClose,
-        "reset" => FileReset,
-        "print" => FilePrint,
-        "printLine" => FilePrintLine,
-        "write" => FileWrite,
-        "writeLine" => FileWriteLine,
-        "input" => FileInput,
-        "lineInput" => FileLineInput,
-        "inputString" => FileInputString,
-        "fileGet" => FileGet,
-        "filePut" => FilePut,
-        "seek" => FileSeek,
-        "lock" => FileLock,
-        "unlock" => FileUnlock,
-        "fileWidth" => FileWidth,
-        "rename" => FileRename,
-        "redim" => Redim,
-        "redimPreserve" => RedimPreserve,
-        "erase" => Erase,
-        _ => return None,
-    })
-}
-
-pub const GLOBAL_FNS: &[&str] = &[
-    "parseInt",
-    "parseFloat",
-    "like",
-    "fastMode",
-    "suspendScreen",
-    "resumeScreen",
-    "suspendEvents",
-    "resumeEvents",
-    "suspendCalc",
-    "resumeCalc",
-    "suspendAlerts",
-    "resumeAlerts",
-    "suspendAll",
-    "resumeAll",
-    "status",
-    "sleep",
-    "waitUntil",
-    "yieldNow",
-    "ribbonUI",
-    "fileOpen",
-    "fileClose",
-    "reset",
-    "print",
-    "printLine",
-    "write",
-    "writeLine",
-    "input",
-    "lineInput",
-    "inputString",
-    "fileGet",
-    "filePut",
-    "seek",
-    "lock",
-    "unlock",
-    "fileWidth",
-    "rename",
-    "redim",
-    "redimPreserve",
-    "erase",
+pub const GLOBAL_FNS: Members = &[
+    ("parseInt", ParseInt),
+    ("parseFloat", ParseFloat),
+    ("like", Like),
+    ("letValue", LetValue),
+    ("dynamicArray", DynamicArray),
+    ("isAllocated", IsAllocated),
+    ("fastMode", FastMode),
+    ("suspendScreen", SuspendScreen),
+    ("resumeScreen", ResumeScreen),
+    ("suspendEvents", SuspendEvents),
+    ("resumeEvents", ResumeEvents),
+    ("suspendCalc", SuspendCalc),
+    ("resumeCalc", ResumeCalc),
+    ("suspendAlerts", SuspendAlerts),
+    ("resumeAlerts", ResumeAlerts),
+    ("suspendAll", SuspendAll),
+    ("resumeAll", ResumeAll),
+    ("status", Status),
+    ("sleep", Sleep),
+    ("waitUntil", WaitUntil),
+    ("yieldNow", YieldNow),
+    ("ribbonUI", RibbonUI),
+    ("fileOpen", FileOpen),
+    ("fileClose", FileClose),
+    ("reset", FileReset),
+    ("print", FilePrint),
+    ("printLine", FilePrintLine),
+    ("write", FileWrite),
+    ("writeLine", FileWriteLine),
+    ("input", FileInput),
+    ("lineInput", FileLineInput),
+    ("inputString", FileInputString),
+    ("fileGet", FileGet),
+    ("filePut", FilePut),
+    ("seek", FileSeek),
+    ("lock", FileLock),
+    ("unlock", FileUnlock),
+    ("fileWidth", FileWidth),
+    ("rename", FileRename),
+    ("redim", Redim),
+    ("redimPreserve", RedimPreserve),
+    ("erase", Erase),
 ];
+
+pub fn global_fn(name: &str) -> Option<Intr> {
+    member(GLOBAL_FNS, name)
+}
 
 /// Built-in namespaces usable as `Name.member`.
 pub const BUILTIN_NAMESPACES: &[&str] = &["Math", "console", "Platform"];
 
-pub fn builtin_ns_member(ns: &str, name: &str) -> Option<Intr> {
+/// The members of the built-in namespace `ns`.
+pub fn builtin_ns_members(ns: &str) -> Members {
     match ns {
-        "Math" => math_member(name),
-        "console" => match name {
-            "log" | "debug" | "info" | "warn" | "error" => Some(Intr::ConsoleLog),
-            // `console.time(label)` … (spec §15.4.5)
-            "time" => Some(Intr::ConsoleTime),
-            "timeLog" => Some(Intr::ConsoleTimeLog),
-            "timeEnd" => Some(Intr::ConsoleTimeEnd),
-            _ => None,
-        },
-        "Platform" => match name {
-            "is64bit" => Some(Intr::PlatformIs64),
-            "isVBA7" => Some(Intr::PlatformIsVba7),
-            _ => None,
-        },
-        _ => None,
+        "Math" => MATH_MEMBERS,
+        "console" => CONSOLE_MEMBERS,
+        "Platform" => PLATFORM_MEMBERS,
+        _ => &[],
     }
+}
+
+pub fn builtin_ns_member(ns: &str, name: &str) -> Option<Intr> {
+    member(builtin_ns_members(ns), name)
 }
 
 /// `on` and its DOM spelling: they attach an event handler at run time (spec §12.2.3).
@@ -395,6 +312,28 @@ pub const EVENT_MEMBERS: &[&str] = &["on", "addEventListener"];
 
 /// The parameters of `Excel.Range.extend(up, down, left, right)` (spec §9.4): all optional.
 pub const RANGE_EXTEND_PARAMS: &[&str] = &["up", "down", "left", "right"];
+
+/// Members the compiler adds to `Excel.Range` (spec §9.4).
+pub const RANGE_MEMBERS: Members = &[
+    ("toArray", RangeToArray),
+    ("fromArray", RangeFromArray),
+    ("toColumn", RangeToColumn),
+    ("toRow", RangeToRow),
+    ("extend", RangeExtend),
+    ("lastCell", RangeLastCell),
+];
+
+/// Members the compiler adds to `Excel.Worksheet`.
+pub const WORKSHEET_MEMBERS: Members = &[("usedTable", SheetUsedTable)];
+
+/// Members the compiler adds to the class `class` of the namespace `Excel`.
+pub fn excel_members(class: &str) -> Members {
+    match class {
+        "Range" => RANGE_MEMBERS,
+        "Worksheet" => WORKSHEET_MEMBERS,
+        _ => &[],
+    }
+}
 
 /// Members the compiler adds to host types (`Excel.Range.toArray()` …).
 pub fn host_member(prog: &Program, recv: &Type, name: &str) -> Option<Intr> {
@@ -421,22 +360,12 @@ pub fn host_member(prog: &Program, recv: &Type, name: &str) -> Option<Intr> {
     if c.namespace.as_deref() != Some("Excel") {
         return None;
     }
-    match (c.name.as_str(), name) {
-        ("Range", "toArray") => Some(Intr::RangeToArray),
-        ("Range", "fromArray") => Some(Intr::RangeFromArray),
-        ("Range", "toColumn") => Some(Intr::RangeToColumn),
-        ("Range", "toRow") => Some(Intr::RangeToRow),
-        ("Range", "extend") => Some(Intr::RangeExtend),
-        ("Range", "lastCell") => Some(Intr::RangeLastCell),
-        ("Worksheet", "usedTable") => Some(Intr::SheetUsedTable),
-        _ => None,
-    }
+    member(excel_members(&c.name), name)
 }
 
 impl Intr {
     /// The statements of the files opened by number (`Open`, `Print #` …; spec §15.3.2).
     pub fn is_file_io(self) -> bool {
-        use Intr::*;
         matches!(
             self,
             FileOpen
@@ -461,7 +390,6 @@ impl Intr {
 
     /// True for members read without a call (`arr.length`, `Math.PI`).
     pub fn is_property(self) -> bool {
-        use Intr::*;
         matches!(
             self,
             ArrLength
@@ -478,7 +406,6 @@ impl Intr {
 
     /// Array methods whose callback can be fused into a loop (spec §4.1).
     pub fn takes_lambda(self) -> bool {
-        use Intr::*;
         matches!(
             self,
             ArrMap
@@ -495,7 +422,6 @@ impl Intr {
 
     /// The callback methods a 2-D array also has: they take it a row (`T[]`) at a time.
     pub fn row_wise(self) -> bool {
-        use Intr::*;
         matches!(
             self,
             ArrMap

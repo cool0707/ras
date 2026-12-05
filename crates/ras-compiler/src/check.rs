@@ -4130,13 +4130,11 @@ impl Checker<'_> {
                     Type::Array(_) => intrinsics::array_member(&name.text, ot.dims()),
                     Type::Str => intrinsics::string_member(&name.text),
                     Type::Map(..) => intrinsics::map_member(&name.text),
-                    Type::Bool => (name.text == "toString").then_some(Intr::BoolToString),
-                    Type::Date => (name.text == "toString").then_some(Intr::DateToString),
-                    t if t.is_numeric() => match name.text.as_str() {
-                        "toString" => Some(Intr::NumToString),
-                        "toFixed" => Some(Intr::NumToFixed),
-                        _ => None,
-                    },
+                    Type::Bool => intrinsics::member(intrinsics::BOOL_MEMBERS, &name.text),
+                    Type::Date => intrinsics::member(intrinsics::DATE_MEMBERS, &name.text),
+                    t if t.is_numeric() => {
+                        intrinsics::member(intrinsics::NUMBER_MEMBERS, &name.text)
+                    }
                     _ => None,
                 };
                 if let Some(a) = self.ext_access(e, ot, name) {
@@ -8550,9 +8548,8 @@ impl Checker<'_> {
         }
         let name = intrinsics::GLOBAL_FNS
             .iter()
-            .find(|n| intrinsics::global_fn(n) == Some(intr))
-            .copied()
-            .unwrap_or("");
+            .find(|(_, i)| *i == intr)
+            .map_or("", |(n, _)| n);
         match intr {
             FileOpen => {
                 self.arg(args, 0, &Type::Int);

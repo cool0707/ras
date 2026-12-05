@@ -249,3 +249,42 @@ fn events_of_on() {
     )
     .is_empty());
 }
+
+/// The members and functions the compiler has built in are offered as the checker takes them
+/// (the tables of `intrinsics.rs`, which both read).
+#[test]
+fn built_in_members_and_functions_are_offered() {
+    let of = |text: &str| labels("src/main.ras", text);
+    has(
+        &of("export function f(s: string) {\n    s.|\n}\n"),
+        &["trim", "trimLeft", "trimRight", "padLeft", "padRight"],
+    );
+    // An array of two dimensions: its own members, and a row at a time.
+    let grid = of("export function f(g: int[][]) {\n    g.|\n}\n");
+    has(
+        &grid,
+        &["rows", "cols", "transpose", "push", "map", "filter"],
+    );
+    assert!(!grid.iter().any(|l| l == "join"), "{grid:?}");
+    let list = of("export function f(a: int[]) {\n    a.|\n}\n");
+    has(&list, &["length", "pop", "join"]);
+    assert!(!list.iter().any(|l| l == "rows"), "{list:?}");
+    has(
+        &of("export function f(n: double) {\n    n.|\n}\n"),
+        &["toString", "toFixed"],
+    );
+    has(
+        &of("export function f() {\n    console.|\n}\n"),
+        &["log", "warn", "error", "time", "timeEnd"],
+    );
+    has(
+        &of("export function f() {\n    |\n}\n"),
+        &[
+            "parseInt",
+            "letValue",
+            "dynamicArray",
+            "isAllocated",
+            "redim",
+        ],
+    );
+}
