@@ -274,18 +274,28 @@ pub(super) fn move_to(bytes: &[u8], sheet: &str, before: Option<&str>) -> Result
             _ => continue,
         };
         for key in keys {
-            if let Some(old) =
-                scan::attr(&workbook, span.clone(), key).and_then(|v| v.parse::<usize>().ok())
+            // Without `activeTab`, the first sheet is the active one: it moves too (else the
+            // sheet saved as selected is not the active one, and Excel opens the two grouped).
+            let old = match scan::attr(&workbook, span.clone(), key) {
+                None if *key == "activeTab" => Some(0),
+                v => v.and_then(|v| v.parse::<usize>().ok()),
+            };
+            if let Some(old) = old
                 && old < n
                 && new_of[old] != old
             {
-                scan::set_attr(
-                    &workbook,
-                    span.clone(),
-                    key,
-                    &new_of[old].to_string(),
-                    &mut edits,
-                );
+                // (The first sheet, as the file has it without one.)
+                if *key == "activeTab" && new_of[old] == 0 {
+                    remove_attr(&workbook, span.clone(), key, &mut edits);
+                } else {
+                    scan::set_attr(
+                        &workbook,
+                        span.clone(),
+                        key,
+                        &new_of[old].to_string(),
+                        &mut edits,
+                    );
+                }
             }
         }
     }

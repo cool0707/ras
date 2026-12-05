@@ -73,8 +73,6 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
-| 7 | P1 | 書き換えたブック（`ras book edit`・シートプレビューの編集）を Excel で開く確認 | 利用者のブックを書き換えるので、壊れたときの損害が大きい。セル・図形・コントロールの編集は Excel 2021 で確認済み（[検証状況](site/guide/status.md#検証状況)）。その後に足した編集（条件付き書式・入力規則・保護・名前・図形の効果など）で確認していないものを洗い出して確かめる |
-| 27 | P2 | `ras book edit` / `ras book samples` での図形の複製、文字・位置で図形を選ぶ | 図形の追加（`shape`）と書き換え（`object`）はあるが、名前でしか選べない。報告書の図形は名前が重なる（「線吹き出し 2 (枠付き) 117」がいくつもある）ので、誤りを入れたテスト用のブックを作れない |
 | 7 | P3 | Excel で開いているブックの編集 | 今はエラーにする |
 | 7 | P3 | シートプレビューに無い Excel の機能 | グループ化・アウトライン、グラフの挿入、重複の削除、区切り位置、印刷・ページレイアウト・改ページ プレビュー、ブックの保護と共有、スレッド形式のコメント、色・アイコンでの絞り込み |
 | 7 | P3 | シートプレビューの操作の細かい残り | 数式の入力中にほかのシートのセルをクリックして参照を入れる、Shift+ドラッグでの挿入、アイコンを 1 つずつ選んだアイコン セット、図形のグラデーション・線の種類・ぼかしと 3-D・文字の書式 |
@@ -89,7 +87,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 |---|---|---|---|
 | 34 | P2 | 互換レイヤーで図形・画像・コントロールを挿入する（`Shapes.addShape` / `addTextbox` / `addLine` / `addPicture` / `addFormControl`、`OLEObjects.add`）、回転・重なり順 | `ras book edit` の `shape`・`picture`・`control`・`activeX`・`object` と同じ実装を呼ぶ。図形を作るマクロを Excel なしで確かめられない |
 | 35 | P2 | 互換レイヤーのテーブル（`ListObjects`）・入力規則（`Validation`）・条件付き書式（`FormatConditions`） | 読み取りから。`table`・`validation`・`conditional` と同じ実装を呼ぶ。今はメンバーが無く、エラー 438 になる |
-| 36 | P2 | `ras book dump` / `diff` にハイパーリンク・図形と画像とコントロール・ウィンドウ枠の固定と表示の設定・シートの保護・外部リンクを出す | AI が `ras book edit` の `object`・`link` を使う前に今の状態を知る手段が無い。27（文字・位置で図形を選ぶ）の前提 |
+| 36 | P2 | `ras book dump` / `diff` にハイパーリンク・図形と画像とコントロール・ウィンドウ枠の固定と表示の設定・シートの保護・外部リンクを出す | AI が `ras book edit` の `object`・`link`・`duplicate` を使う前に今の状態（図形の名前・文字・左上のセル）を知る手段が無い |
 | 37 | P3 | 互換レイヤーの `Range.autoFill`・`replace`・`characters`、`fillUp` / `fillLeft` | `autofill`・シートプレビューの置換・`set` の `runs` に当たる |
 | 38 | P3 | シートプレビュー・`ras book edit` に、重複の削除・フィルターオプション・表示の設定（倍率・枠線・見出し）の保存・印刷範囲を足す | 互換レイヤーにはある（`removeDuplicates`・`advancedFilter`・`Window`・`PageSetup.printArea`） |
 | 39 | P3 | CLI の入口の使い分けをヘルプとガイドに書く、`fit`（自動調整）を CLI から単独で使えるようにする | シートは `ras sheet`（`objects/` も変える）と `--op sheet`（ブックだけ）、セルは `--set` などのフラグと `--op` の 2 通りがある |
@@ -115,7 +113,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 4 | 機械可読の診断（`--message-format json`）とエラーの説明（`ras explain`） | CLI | §14.15 |
 | 5 | 互換レイヤーで使えない API の事前警告（`ras check --target stand-in`） | 互換レイヤー | §14.15 |
 | 6 | ダイアログ・外部呼び出しの置き換え（`ras run` のオプション、`launch.json` の `answers`） | 実行 | §14.13、[Excel なしで動かす](site/guide/run.md) |
-| 7 | シートの表示と編集（シートプレビュー、`ras book view` / `edit`） | シートプレビュー | §14.14、[ブックを編集する](site/guide/book-edit.md) |
+| 7 | シートの表示と編集（シートプレビュー、`ras book view` / `edit`）。すべての編集を Excel で開いて確認（残りは上） | シートプレビュー | §14.14、[ブックを編集する](site/guide/book-edit.md) |
 | 8 | AI 向けの短いドキュメント（`AGENTS.md`・[早見表](cheatsheet.md)・`llms.txt`） | CLI | [AI エージェントと使う](site/guide/ai.md) |
 | 9 | 生成 VBA の構文検査（32bit / 64bit、`E0904`） | コンパイラ | §13.8 |
 | 10 | Windows と Excel のある self-hosted runner での CI の例（`ras agent` は上） | テスト | [テスト](site/guide/test.md) |
@@ -132,6 +130,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 23 | 中断された `ras test --excel` の Excel の後片付け | テスト | §14.12.7 |
 | 25 | 互換レイヤーのウィンドウの情報（`Window`・外部リンク・テーブルのフィルターの `FilterMode`） | 互換レイヤー | §14.10.8 |
 | 26 | 互換レイヤーの別の Excel（`CreateObject("Excel.Application")`）・`Application.OnTime`・`Application.Run` でプロジェクトの関数を呼ぶ（残りは上） | 互換レイヤー | §14.10.8 |
+| 27 | `ras book edit` / `ras book samples` の図形の複製（`duplicate`）、文字・位置で図形を選ぶ（`find`） | ブックのツール | §14.14、[ブックを編集する](site/guide/book-edit.md) |
 | 28 | 2 次元配列の行の取り出し（`m[i]`）・`for...of`・`push` | 言語 | §4.5 の「2 次元配列の行」 |
 | 29 | VBA の 1 プロシージャ 64KB の上限の事前検出（`W0903`、インライン展開の打ち切り） | コンパイラ | §8.2、§13.8 |
 | 30 | 互換レイヤーの残りの違い（`strConv`・`format` の日付・メモの枠と番号・`DisplayFormat`・図形の名前を VBA と同じ英語に） | 互換レイヤー | §14.10.8 |

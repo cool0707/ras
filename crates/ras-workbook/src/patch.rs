@@ -27,6 +27,7 @@ mod insert;
 mod macros;
 mod metadata;
 mod names;
+mod objects;
 mod panes;
 mod scan;
 mod structure;
@@ -40,6 +41,7 @@ pub(crate) use conditional::rules_of as conditional_rules;
 pub use conditional::{CondFormat, CondRule, Managed, Threshold};
 pub(crate) use names::names_of;
 pub use names::{NameChange, NameDef};
+pub use objects::Find;
 use scan::Edits;
 pub(crate) use tabs::{hidden_headings, protections};
 pub use validation::Validation;
@@ -225,7 +227,18 @@ pub enum Op {
     Object {
         sheet: String,
         name: String,
+        /// Found by what it shows instead of its name.
+        find: Option<Box<Find>>,
         change: Box<ObjectChange>,
+    },
+    /// A drawing object duplicated (複製): the copy at `place`, else 12 points right of and
+    /// below the original; named `rename`, else as Excel names a copy.
+    Duplicate {
+        sheet: String,
+        name: String,
+        find: Option<Box<Find>>,
+        place: Option<Place>,
+        rename: Option<String>,
     },
     /// A form control put on the sheet (開発 > 挿入 > フォーム コントロール).
     Control { sheet: String, control: FormControl },
@@ -372,6 +385,9 @@ pub struct ObjectChange {
     /// The object by the number of its shape (a form control: 1025 for `_x0000_s1025`), when
     /// it is not named.
     pub shape: Option<u32>,
+    /// The drawing object of this id (its `cNvPr`'s), when it was found other than by its name
+    /// (`find`: names can be the same).
+    pub id: Option<u32>,
     /// Moved and sized.
     pub place: Option<Place>,
     /// The text of a shape.
@@ -508,6 +524,7 @@ impl Op {
                 | Op::Shape { .. }
                 | Op::Picture { .. }
                 | Op::Object { .. }
+                | Op::Duplicate { .. }
                 | Op::Control { .. }
                 | Op::ActiveX { .. }
                 | Op::Sheet { .. }
@@ -1150,8 +1167,9 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
             "object" => {
                 let shape = o.get("shape").and_then(Json::as_u64).and_then(|n| u32::try_from(n).ok());
                 let name = text("name").filter(|n| !n.is_empty()).unwrap_or_default();
-                if name.is_empty() && shape.is_none() {
-                    return Err(ras_i18n::tr!("`name`（図形・画像・コントロールの名前）か `shape`（コントロールのシェイプ番号）がありません", "`name` (the name of a shape, picture or control) or `shape` (the shape number of a control) is missing").into());
+                let find = o.get("find").map(Find::of_json).transpose()?.map(Box::new);
+                if name.is_empty() && shape.is_none() && find.is_none() {
+                    return Err(ras_i18n::tr!("`name`（図形・画像・コントロールの名前）・`shape`（コントロールのシェイプ番号）・`find`（文字・位置で探す）のどれかがありません", "`name` (the name of a shape, picture or control), `shape` (the shape number of a control) or `find` (by text or place) is missing").into());
                 }
                 // A color "#RRGGBB", or null for none.
                 let color = |key: &str| -> Result<Option<Option<String>>> {
@@ -1323,6 +1341,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 format.auto_size = o.get("autoSize").and_then(Json::as_bool);
                 let change = ObjectChange {
                     shape,
+                    id: None,
                     rename: match o.get("rename") {
                         None => None,
                         Some(v) => {
@@ -1392,7 +1411,21 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 if change == (ObjectChange { shape, ..Default::default() }) {
                     return Err(ras_i18n::tr!("`at`・`range`（移動・サイズの変更）、`text`、`textAnchor`・`textWrap`・`inset`、`textAlign`・`textVAlign`・`insetAuto`、`fill`、`line`、`lineWidth`、`shadow`・`glow`・`reflection`、`placement`・`print`・`locked`・`lockText`、`altText`、`rotation`、`flipH`・`flipV`、`adjust`、`order`、`delete`、コントロールの `link`・`items`・`checked`・`selected`・`value`・`min`・`max`・`step`・`page`、ActiveX コントロールの `font`・`foreColor`・`backColor`・`backStyle`・`enabled`・`wordWrap`・`autoSize` のどれかを指定してください", "Give one of `at`, `range` (move, resize), `text`, `textAnchor`, `textWrap`, `inset`, `textAlign`, `textVAlign`, `insetAuto`, `fill`, `line`, `lineWidth`, `shadow`, `glow`, `reflection`, `placement`, `print`, `locked`, `lockText`, `altText`, `rotation`, `flipH`, `flipV`, `adjust`, `order`, `delete`, a control\'s `link`, `items`, `checked`, `selected`, `value`, `min`, `max`, `step`, `page`, or an ActiveX control\'s `font`, `foreColor`, `backColor`, `backStyle`, `enabled`, `wordWrap`, `autoSize`").into());
                 }
-                Op::Object { sheet, name, change: Box::new(change) }
+                Op::Object { sheet, name, find, change: Box::new(change) }
+            }
+            "duplicate" => {
+                let name = text("name").filter(|n| !n.is_empty()).unwrap_or_default();
+                let find = o.get("find").map(Find::of_json).transpose()?.map(Box::new);
+                if name.is_empty() && find.is_none() {
+                    return Err(ras_i18n::tr!("複製する図形・画像の `name`（名前）か `find`（文字・位置で探す）がありません", "`name` (the name) or `find` (by text or place) of the shape or picture to duplicate is missing").into());
+                }
+                Op::Duplicate {
+                    sheet,
+                    name,
+                    find,
+                    place: place_of(o)?,
+                    rename: text("rename").filter(|n| !n.is_empty()),
+                }
             }
             "control" => {
                 let kind = text("control").unwrap_or_else(|| "button".to_string());
@@ -1623,7 +1656,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 sheet,
                 range: range_of(o, "range")?,
             },
-            other => return Err(ras_i18n::trf!("編集 `{other}` はありません（set / values / clear / insert / delete / copy / move / fill / autofill / pasteSpecial / format / clearFormats / size / hide / merge / unmerge / sort / filter / filterBy / macro / freeze / link / note / table / shape / picture / object / control / activeX / sheet / tabColor / conditional / conditionalRules / validation / validate）", "There is no edit `{other}` (set / values / clear / insert / delete / copy / move / fill / autofill / pasteSpecial / format / clearFormats / size / hide / merge / unmerge / sort / filter / filterBy / macro / freeze / link / note / table / shape / picture / object / control / activeX / sheet / tabColor / conditional / conditionalRules / validation / validate)")),
+            other => return Err(ras_i18n::trf!("編集 `{other}` はありません（set / values / clear / insert / delete / copy / move / fill / autofill / pasteSpecial / format / clearFormats / size / hide / merge / unmerge / sort / filter / filterBy / macro / freeze / link / note / table / shape / picture / object / duplicate / control / activeX / sheet / tabColor / conditional / conditionalRules / validation / validate）", "There is no edit `{other}` (set / values / clear / insert / delete / copy / move / fill / autofill / pasteSpecial / format / clearFormats / size / hide / merge / unmerge / sort / filter / filterBy / macro / freeze / link / note / table / shape / picture / object / duplicate / control / activeX / sheet / tabColor / conditional / conditionalRules / validation / validate)")),
         });
         // The characters' formats of the text typed.
         if kind == "set"
@@ -2049,8 +2082,44 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
             Op::Object {
                 sheet,
                 name,
+                find,
                 change,
-            } => drawing::object(&bytes, sheet, name, change)?,
+            } => match find {
+                // Found on the workbook as the edits before left it.
+                Some(f) => {
+                    let found = objects::resolve(&bytes, sheet, f)?;
+                    let change = ObjectChange {
+                        id: found.id,
+                        shape: found.shape.or(change.shape),
+                        ..(**change).clone()
+                    };
+                    drawing::object(&bytes, sheet, &found.name, &change)?
+                }
+                None => drawing::object(&bytes, sheet, name, change)?,
+            },
+            Op::Duplicate {
+                sheet,
+                name,
+                find,
+                place,
+                rename,
+            } => {
+                let (name, id) = match find {
+                    Some(f) => {
+                        let found = objects::resolve(&bytes, sheet, f)?;
+                        if found.shape.is_some() {
+                            return Err(ras_i18n::trf!(
+                                "`{}` はコントロールのため、ここでは複製できません（Excel で行ってください）",
+                                "`{}` is a control, so it cannot be duplicated here (do it in Excel)",
+                                found.name
+                            ));
+                        }
+                        (found.name, found.id)
+                    }
+                    None => (name.clone(), None),
+                };
+                objects::duplicate(&bytes, sheet, &name, id, place.as_ref(), rename.as_deref())?
+            }
             Op::Control { sheet, control } => {
                 let out = controls::add(&bytes, sheet, control)?;
                 // The linked cell gets the state or the value given: what the control shows is
@@ -3040,6 +3109,7 @@ fn run(
         | Op::Shape { .. }
         | Op::Picture { .. }
         | Op::Object { .. }
+        | Op::Duplicate { .. }
         | Op::Control { .. }
         | Op::ActiveX { .. }
         | Op::Sheet { .. }

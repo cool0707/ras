@@ -457,12 +457,37 @@ fn connector(prst: &str) -> Option<(&'static str, &'static str)> {
 /// (in Japanese or English, with the number `id - 1`; a name of an older version of Excel,
 /// "円/楕円 2", is not), else `name`.
 pub(crate) fn vba_name(element: &str, prst: &str, text_box: bool, id: u32, name: &str) -> String {
-    let Some(number) = id.checked_sub(1) else {
-        return name.to_string();
-    };
-    let Some(base) = name.strip_suffix(&format!(" {number}")) else {
-        return name.to_string();
-    };
+    match default_of(element, prst, text_box, id, name) {
+        Some((_, en)) => format!("{en} {}", id - 1),
+        None => name.to_string(),
+    }
+}
+
+/// When `name` is the name Excel gives the object (`vba_name`), the name of its kind as the
+/// file has it ("正方形/長方形" of "正方形/長方形 1"): what Excel names a copy of it with the
+/// copy's number.
+pub(crate) fn default_base<'a>(
+    element: &str,
+    prst: &str,
+    text_box: bool,
+    id: u32,
+    name: &'a str,
+) -> Option<&'a str> {
+    default_of(element, prst, text_box, id, name)?;
+    name.rsplit_once(' ').map(|(base, _)| base)
+}
+
+/// The names of the kind of the object in Japanese and English, when `name` is one of them with
+/// the number `id - 1`.
+fn default_of(
+    element: &str,
+    prst: &str,
+    text_box: bool,
+    id: u32,
+    name: &str,
+) -> Option<(&'static str, &'static str)> {
+    let number = id.checked_sub(1)?;
+    let base = name.strip_suffix(&format!(" {number}"))?;
     let names = match element {
         "sp" if text_box => OTHERS.iter().find(|o| o.0 == "textBox").map(|o| (o.1, o.2)),
         "sp" if prst.is_empty() => OTHERS
@@ -473,10 +498,7 @@ pub(crate) fn vba_name(element: &str, prst: &str, text_box: bool, id: u32, name:
         "cxnSp" => connector(prst),
         _ => OTHERS.iter().find(|o| o.0 == element).map(|o| (o.1, o.2)),
     };
-    match names {
-        Some((ja, en)) if base == ja || base == en => format!("{en} {number}"),
-        _ => name.to_string(),
-    }
+    names.filter(|(ja, en)| base == *ja || base == *en)
 }
 
 #[cfg(test)]
