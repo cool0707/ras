@@ -11,6 +11,7 @@ description: List of ras commands (init, check, build, pack, sync, run, test, bo
 |---|---|
 | `ras init [<folder>] [--workbook Book.xlsm]` | Creates `ras.toml`, `src/main.ras`, `AGENTS.md` and an empty macro-enabled workbook |
 | `ras check [--fix]` | Type check and lint. `--fix` writes mechanically fixable warnings (such as names spelled the VBA way) back to the source. `--target stand-in` also warns about APIs that cannot be used in runs without Excel |
+| `ras project rename <name>` | Renames the project (`name` in `ras.toml`, the workbook's file name and `workbook`, the folder's name; `--keep-folder`, `--keep-workbook`, `--dry-run`) |
 | `ras fmt` | Formats the code |
 | `ras build [--release]` | Writes `.bas` / `.cls` / `.rasmap` files to `build/`. With `--target js`, writes JavaScript for debug runs to `build/debug/` |
 | `ras watch` | Watches for changes and rebuilds (also packs if the workbook is closed) |

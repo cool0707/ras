@@ -11,6 +11,7 @@ description: ras のコマンドの一覧（init・check・build・pack・sync�
 |---|---|
 | `ras init [<フォルダー>] [--workbook Book.xlsm]` | `ras.toml`・`src/main.ras`・`AGENTS.md` と、空のマクロ有効ブックを作成する |
 | `ras check [--fix]` | 型チェックとリント。`--fix` は機械的に直せる警告（VBA の綴りの名前など）をソースに書き戻す。`--target stand-in` で Excel なしの実行で使えない API も警告する |
+| `ras project rename <名前>` | プロジェクトの名前を変える（`ras.toml` の `name`、ブックのファイル名と `workbook`、フォルダーの名前。`--keep-folder`・`--keep-workbook`・`--dry-run`） |
 | `ras fmt` | 整形する |
 | `ras build [--release]` | `build/` に `.bas` / `.cls` / `.rasmap` を出力する。`--target js` でデバッグ実行用の JavaScript を `build/debug/` に |
 | `ras watch` | 変更を監視して再ビルドする（ブックが閉じていれば pack も行う） |

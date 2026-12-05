@@ -34,8 +34,6 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
-| 33 | P3 | ブックの全シートの検索（`ras book grep`） | シートプレビューの検索（Ctrl+F）に当たるものが CLI に無い（[対応表](book-operations.md#揃っていないところ) の 3） |
-| 33 | P3 | プロジェクトの名前の変更（`ras project rename`） | フォルダー・ブック・`ras.toml` |
 | 15 | P3 | `ras setup`・`ras pack --via-excel` | 今は未実装と表示して終了する |
 
 ## テスト・Excel での実行
@@ -126,6 +124,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 25 | 互換レイヤーのウィンドウの情報（`Window`・外部リンク・テーブルのフィルターの `FilterMode`） | 互換レイヤー | §14.10.8 |
 | 26 | 互換レイヤーの別の Excel（`CreateObject("Excel.Application")`）・`Application.OnTime`・`Application.Run` でプロジェクトの関数を呼ぶ（残りは上） | 互換レイヤー | §14.10.8 |
 | 27 | `ras book edit` / `ras book samples` の図形の複製（`duplicate`）、文字・位置で図形を選ぶ（`find`） | ブックのツール | §14.14、[ブックを編集する](site/guide/book-edit.md) |
+| 33 | ブックの全シートの検索（`ras book grep`）、プロジェクトの名前の変更（`ras project rename`） | CLI・ブックのツール | §7.3、§14.14、[ブックを見る・比べる](site/guide/book.md) |
 | 34 | 互換レイヤーで図形・画像・コントロールを追加する（`Shapes.AddShape` / `AddTextbox` / `AddLine` / `AddPicture` / `AddFormControl`、`OLEObjects.Add`）、回転・重なり順（実行中だけ。保存は上の対応表） | 互換レイヤー | §14.10.8 |
 | 35 | 互換レイヤーのテーブル（`ListObjects`。読み取り）・入力規則（`Range.Validation`）・条件付き書式（`Range.FormatConditions`） | 互換レイヤー | §14.10.8 |
 | 36 | `ras book dump` / `diff` にハイパーリンク・図形とコントロール・表示・シートの保護・外部リンクを出す | ブックのツール | §14.14、[ブックを見る・比べる](site/guide/book.md) |

@@ -1158,6 +1158,7 @@ On Error GoTo 0
 | コマンド | 内容 |
 |---|---|
 | `ras init` | `ras.toml` と雛形を生成。`--workbook` の空のブックの「標準」のフォントは、Excel が新しいブックに使うものを PC の表示言語で選ぶ（日本語は 游ゴシック 11） |
+| `ras project rename <name>` | プロジェクトの名前を変える。`ras.toml` の `project.name`（名前の英数字と `_`）、プロジェクトのフォルダーの中のブックのファイル名（`<name>.xlsm`。拡張子はそのまま）と `project.workbook`、プロジェクトのフォルダーの名前を変える（`--keep-folder`・`--keep-workbook` で変えないものを指定、`--dry-run` で表示だけ）。ブックが Excel で開いているとき、同じ名前のファイル・フォルダーがあるときは何も変えずにエラーにする。ソースの中で元のブックのファイル名を書いている箇所（`workbooks("Old.xlsm")`）は変えずに警告で示す |
 | `ras check [--fix]` | 型チェック・リントのみ。`--fix` は機械的に直せる警告（§6 ルール 14）をソースに書き戻してから検査する |
 | `ras build [--release]` | VBA ファイルを `build/` に出力。`--release` で最適化レベル既定 `-O2` |
 | `ras watch` | 変更監視しながらインクリメンタルビルド＋ライブ同期 |

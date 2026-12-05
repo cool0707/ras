@@ -1158,6 +1158,7 @@ It validates in real time in the editor and emits `Diagnostic`s.
 | Command | Description |
 |---|---|
 | `ras init` | Generates `ras.toml` and a scaffold. For the empty workbook of `--workbook`, the font of the "Normal" style is chosen, as Excel does for a new workbook, according to the PC's display language (for Japanese, Yu Gothic 11) |
+| `ras project rename <name>` | Renames the project: `project.name` in `ras.toml` (the letters, digits and `_` of the name), the file name of the workbook in the project's folder (`<name>.xlsm`, keeping its extension) and `project.workbook`, and the name of the project's folder (`--keep-folder` and `--keep-workbook` keep those; `--dry-run` only shows what would change). When the workbook is open in Excel, or a file or folder of the new name exists, nothing is changed and it is an error. The places in the sources that name the workbook by its old file name (`workbooks("Old.xlsm")`) are not changed but are shown in a warning |
 | `ras check [--fix]` | Type check and lint only. `--fix` writes warnings that can be fixed mechanically (§6 rule 14) back to the source and then checks |
 | `ras build [--release]` | Outputs the VBA files to `build/`. `--release` defaults the optimization level to `-O2` |
 | `ras watch` | Incremental build plus live sync while watching for changes |

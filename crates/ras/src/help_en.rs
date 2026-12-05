@@ -169,6 +169,13 @@ const EN: &[(&str, &str)] = &[
     ("名前を変えるシート（コード名か見出しの名前）", "The sheet to rename (a code name or a tab name)"),
     ("新しい見出しの名前", "The new tab name"),
     ("新しいコード名", "The new code name"),
+    // ras project
+    ("プロジェクトの名前の変更（ras.toml・ブック・フォルダー）", "Rename a project (ras.toml, the workbook, the folder)"),
+    ("プロジェクトの名前を変える（ras.toml の project.name、プロジェクトのフォルダーの中のブックのファイル名と project.workbook、プロジェクトのフォルダーの名前）", "Rename a project (project.name in ras.toml, the file name of the workbook in the project's folder and project.workbook, and the name of the project's folder)"),
+    ("新しい名前", "The new name"),
+    ("プロジェクトのフォルダーの名前は変えない", "Do not rename the project's folder"),
+    ("ブックのファイル名は変えない", "Do not rename the workbook file"),
+    ("何を変えるかを表示するだけで、変えない", "Only show what would change, without changing it"),
     // ras book
     ("ブックの全シートのセルを検索し、見つかったセルと内容を出力する（シートプレビューの検索と同じ。* は任意の文字列、? は 1 文字、~ は次の文字そのもの）。見つからなければ終了コード 1", "Find in the cells of every sheet of a workbook, and print the cells found with their contents (as the sheet preview's Find: * any characters, ? one character, ~ the next character as it is). Exit code 1 when nothing is found"),
     ("検索する文字列", "The text to find"),

@@ -14,6 +14,7 @@ mod excel;
 mod explain;
 mod forms;
 mod help_en;
+mod project;
 mod run;
 mod sheet;
 mod test;
@@ -130,6 +131,11 @@ enum Command {
     Book {
         #[command(subcommand)]
         action: book::BookCommand,
+    },
+    /// プロジェクトの名前の変更（ras.toml・ブック・フォルダー）
+    Project {
+        #[command(subcommand)]
+        action: project::ProjectCommand,
     },
     /// シートの追加・複製・削除・名前の変更を、ブックと objects/ のファイルに一緒に行う
     Sheet {
@@ -1850,6 +1856,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         Command::Book { action: book::BookCommand::Samples { recipe, check, only } } => book::samples_cmd(recipe, *check, only),
         Command::Book { action: book::BookCommand::Diff { before, after, format, max_cells, styles } } => book::diff_cmd(before, after, *format, *max_cells, *styles),
         Command::Sheet { action } => sheet::run(&find_root(project)?, action),
+        Command::Project { action } => project::run(&find_root(project)?, action),
         Command::Lsp { .. } => {
             ras_lsp::run_stdio().map_err(|e| e.to_string())?;
             Ok(ExitCode::SUCCESS)

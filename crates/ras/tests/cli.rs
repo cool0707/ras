@@ -1150,3 +1150,50 @@ fn shared_modules_are_built_and_packed() {
     );
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// `ras project rename`: ras.toml, the workbook file and the folder, together.
+#[test]
+fn project_rename_changes_the_name_the_workbook_and_the_folder() {
+    let base = temp_dir("rename");
+    let dir = base.join("old");
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(ras(&dir, &["init", ".", "--workbook", "Old.xlsm"]).0);
+    std::fs::write(
+        dir.join("src/main.ras"),
+        "export function f() {\n    workbooks(\"Old.xlsm\").activate();\n}\n",
+    )
+    .unwrap();
+
+    let (ok, out) = ras(&dir, &["project", "rename", "売上 集計", "--dry-run"]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("ブック: Old.xlsm → 売上 集計.xlsm") && out.contains("何も変えていません"),
+        "{out}"
+    );
+    assert!(dir.join("Old.xlsm").is_file());
+
+    let (ok, out) = ras(&dir, &["project", "rename", "売上 集計"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("src/main.ras:2:"), "{out}");
+    let moved = base.join("売上 集計");
+    assert!(!dir.exists() && moved.join("売上 集計.xlsm").is_file());
+    let toml = std::fs::read_to_string(moved.join("ras.toml")).unwrap();
+    assert!(
+        toml.contains("name = \"売上集計\"\nworkbook = \"売上 集計.xlsm\"\n"),
+        "{toml}"
+    );
+    let (ok, out) = ras(&moved, &["check"]);
+    assert!(ok, "{out}");
+
+    // The folder kept; a name that is taken.
+    let (ok, out) = ras(&moved, &["project", "rename", "新", "--keep-folder"]);
+    assert!(ok, "{out}");
+    assert!(moved.join("新.xlsm").is_file());
+    std::fs::create_dir_all(base.join("other")).unwrap();
+    let (ok, out) = ras(&moved, &["project", "rename", "other"]);
+    assert!(!ok && out.contains("既にあります"), "{out}");
+    assert!(moved.join("新.xlsm").is_file(), "nothing changed");
+    let (ok, out) = ras(&moved, &["project", "rename", "a/b"]);
+    assert!(!ok, "{out}");
+    let _ = std::fs::remove_dir_all(&base);
+}
