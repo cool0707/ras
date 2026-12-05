@@ -1,6 +1,12 @@
 //! `ras explain <code>`: what a diagnostic means, what usually causes it and how to fix it.
 //!
-//! Every code the compiler reports has an entry (`every_code_is_explained` checks the sources).
+//! Every code the compiler, the checker of user forms and the CLI report has an entry
+//! (`every_code_is_explained` checks their sources). A crate of its own, which the CLI and the
+//! playground (`ras-wasm`) both use.
+
+mod en;
+
+use en::EN;
 
 /// (code, what it is about, the explanation: cause and fix, an example).
 pub struct Entry {
@@ -340,10 +346,6 @@ pub const ENTRIES: &[Entry] = &[
     e("W1410", "RAS 上の実行で動かないもの", "`declare` した DLL の関数など、RAS 上の実行（デバッグ実行・`ras run`・`ras test`）では使えないものを使っています。VBA にビルドして Excel で動かす分には問題ありませんが、RAS 上の実行では呼び出した時点で実行時エラー 445 になります。"),
 ];
 
-// `EN`: the English of the entries (a file of its own, included so that the wasm build, which
-// takes this file by its path, gets it too).
-include!("explain_en.rs");
-
 pub fn find(code: &str) -> Option<&'static Entry> {
     let code = code.trim().to_uppercase();
     ENTRIES.iter().find(|e| e.code == code)
@@ -410,15 +412,13 @@ pub fn list() -> String {
 mod tests {
     use super::*;
 
-    /// The codes written in the sources of the compiler and the CLI.
+    /// The codes written in the sources of the compiler, the user forms and the CLI.
     fn codes_in(dir: &std::path::Path, out: &mut std::collections::BTreeSet<String>) {
         for entry in std::fs::read_dir(dir).unwrap().flatten() {
             let path = entry.path();
             if path.is_dir() {
                 codes_in(&path, out);
-            } else if path.extension().is_some_and(|e| e == "rs")
-                && path.file_name().is_some_and(|n| n != "explain.rs")
-            {
+            } else if path.extension().is_some_and(|e| e == "rs") {
                 let text = std::fs::read_to_string(&path).unwrap();
                 let bytes = text.as_bytes();
                 for i in 0..bytes.len().saturating_sub(6) {

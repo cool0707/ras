@@ -1,4 +1,4 @@
-// The English text of `ras explain` (the Japanese is in `explain.rs`).
+// The English text of `ras explain` (the Japanese is in `lib.rs`).
 //
 // (code, title, explanation, example — `None` when the Japanese example is plain code that
 // needs no translation).

@@ -11,7 +11,6 @@ mod book;
 mod book_new;
 mod doc;
 mod excel;
-mod explain;
 mod forms;
 mod help_en;
 mod project;
@@ -520,39 +519,10 @@ fn diagnostic_json(prog: &Program, d: &Diagnostic) -> serde_json::Value {
             out["related"] = json!(related);
         }
     }
-    if explain::find(d.code).is_some() {
+    if ras_explain::find(d.code).is_some() {
         out["explain"] = json!(format!("ras explain {}", d.code));
     }
     out
-}
-
-fn encode(text: &str, codepage: u16) -> Vec<u8> {
-    encoding(codepage).encode(text).0.into_owned()
-}
-
-/// The text of a file written by [`encode`].
-#[cfg_attr(not(windows), allow(dead_code))]
-fn decode(bytes: &[u8], codepage: u16) -> String {
-    encoding(codepage).decode(bytes).0.into_owned()
-}
-
-fn encoding(codepage: u16) -> &'static encoding_rs::Encoding {
-    match codepage {
-        932 => encoding_rs::SHIFT_JIS,
-        936 => encoding_rs::GBK,
-        949 => encoding_rs::EUC_KR,
-        950 => encoding_rs::BIG5,
-        874 => encoding_rs::WINDOWS_874,
-        1250 => encoding_rs::WINDOWS_1250,
-        1251 => encoding_rs::WINDOWS_1251,
-        1253 => encoding_rs::WINDOWS_1253,
-        1254 => encoding_rs::WINDOWS_1254,
-        1255 => encoding_rs::WINDOWS_1255,
-        1256 => encoding_rs::WINDOWS_1256,
-        1257 => encoding_rs::WINDOWS_1257,
-        1258 => encoding_rs::WINDOWS_1258,
-        _ => encoding_rs::WINDOWS_1252,
-    }
 }
 
 /// Compiles the project; `None` when there were errors.
@@ -605,8 +575,11 @@ fn write_build(root: &Path, prog: &Program, out: &BuildOutput) -> Result<PathBuf
     for f in out.files.iter().filter(|f| f.kind != VModuleKind::Form) {
         // Module files are stored in the target code page, as the VBE expects (spec §13.7).
         let path = dir.join(&f.file_name);
-        std::fs::write(&path, encode(&f.full_text, prog.config.target.codepage))
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        std::fs::write(
+            &path,
+            ras_compiler::emit::encode(&f.full_text, prog.config.target.codepage),
+        )
+        .map_err(|e| format!("{}: {e}", path.display()))?;
         keep.insert(f.file_name.clone());
         let map = format!("{}.rasmap", f.name);
         std::fs::write(dir.join(&map), f.rasmap()).map_err(|e| e.to_string())?;
@@ -2000,12 +1973,12 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Explain { code: None } => {
-            print!("{}", explain::list());
+            print!("{}", ras_explain::list());
             Ok(ExitCode::SUCCESS)
         }
-        Command::Explain { code: Some(code) } => match explain::find(code) {
+        Command::Explain { code: Some(code) } => match ras_explain::find(code) {
             Some(entry) => {
-                print!("{}", explain::text(entry));
+                print!("{}", ras_explain::text(entry));
                 Ok(ExitCode::SUCCESS)
             }
             None => Err(trf!("`{code}` という診断のコードはありません（`ras explain` でコードの一覧を表示します）", "There is no diagnostic code `{code}` (`ras explain` lists the codes)")),

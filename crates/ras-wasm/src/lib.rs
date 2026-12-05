@@ -555,17 +555,10 @@ fn form_problem(p: &ras_form::workspace::Problem) -> Json {
         "severity": severity, "code": p.code, "message": p.message })
 }
 
-// The entries of `ras explain` (the `ras` program's own module, shared with it; formatted as
-// part of the `ras` crate, so not here).
-#[path = "../../ras/src/explain.rs"]
-#[allow(dead_code)]
-#[rustfmt::skip]
-mod explain;
-
 /// `ras explain <code>`: what a diagnostic means and how to fix it, or `undefined`.
 #[wasm_bindgen]
 pub fn explain(code: &str) -> Option<String> {
-    explain::find(code).map(explain::text)
+    ras_explain::find(code).map(ras_explain::text)
 }
 
 /// `ras fmt` of one file: the formatted text, or `undefined` when it does not parse.
@@ -578,23 +571,7 @@ pub fn format(text: &str) -> Option<String> {
 /// (932: Shift_JIS), which the VBE reads an imported `.bas` / `.cls` in.
 #[wasm_bindgen(js_name = encodeVba)]
 pub fn encode_vba(text: &str, codepage: u16) -> Vec<u8> {
-    let enc = match codepage {
-        932 => encoding_rs::SHIFT_JIS,
-        936 => encoding_rs::GBK,
-        949 => encoding_rs::EUC_KR,
-        950 => encoding_rs::BIG5,
-        874 => encoding_rs::WINDOWS_874,
-        1250 => encoding_rs::WINDOWS_1250,
-        1251 => encoding_rs::WINDOWS_1251,
-        1253 => encoding_rs::WINDOWS_1253,
-        1254 => encoding_rs::WINDOWS_1254,
-        1255 => encoding_rs::WINDOWS_1255,
-        1256 => encoding_rs::WINDOWS_1256,
-        1257 => encoding_rs::WINDOWS_1257,
-        1258 => encoding_rs::WINDOWS_1258,
-        _ => encoding_rs::WINDOWS_1252,
-    };
-    enc.encode(text).0.into_owned()
+    ras_compiler::emit::encode(text, codepage)
 }
 
 /// A workbook with the project's VBA written into it ([`pack_book`]).

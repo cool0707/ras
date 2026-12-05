@@ -152,7 +152,7 @@ pub fn vba_entry(build: &Path, codepage: u16, entry: &str) -> String {
         let Ok(bytes) = std::fs::read(&file) else {
             continue;
         };
-        for line in crate::decode(&bytes, codepage).lines() {
+        for line in ras_compiler::emit::decode(&bytes, codepage).lines() {
             let rest = line.strip_prefix("Public ").unwrap_or(line);
             let Some(rest) = rest
                 .strip_prefix("Sub ")

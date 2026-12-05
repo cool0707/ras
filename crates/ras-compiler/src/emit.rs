@@ -11,12 +11,10 @@ use crate::vba::{
     code_line_size, file_header, print_module, Mapping, PrintOptions, VModule, VModuleKind,
 };
 
-/// Can every character of `s` be stored in the given Windows code page?
-pub fn encodable(s: &str, codepage: u16) -> bool {
-    if s.is_ascii() {
-        return true;
-    }
-    let enc = match codepage {
+/// The encoding of a Windows code page VBA files are written in (`[target] codepage`), `None`
+/// for one RAS does not know.
+pub fn encoding_of(codepage: u16) -> Option<&'static encoding_rs::Encoding> {
+    Some(match codepage {
         932 => encoding_rs::SHIFT_JIS,
         936 => encoding_rs::GBK,
         949 => encoding_rs::EUC_KR,
@@ -31,10 +29,40 @@ pub fn encodable(s: &str, codepage: u16) -> bool {
         1256 => encoding_rs::WINDOWS_1256,
         1257 => encoding_rs::WINDOWS_1257,
         1258 => encoding_rs::WINDOWS_1258,
-        _ => return false,
+        _ => return None,
+    })
+}
+
+/// Can every character of `s` be stored in the given Windows code page?
+pub fn encodable(s: &str, codepage: u16) -> bool {
+    if s.is_ascii() {
+        return true;
+    }
+    let Some(enc) = encoding_of(codepage) else {
+        return false;
     };
     let (_, _, unmappable) = enc.encode(s);
     !unmappable
+}
+
+/// The bytes of a VBA file as `ras build` writes it: in the code page of `[target] codepage`
+/// (932: Shift_JIS), which the VBE reads an imported `.bas` / `.cls` in. A code page RAS does
+/// not know is written as Windows-1252.
+pub fn encode(text: &str, codepage: u16) -> Vec<u8> {
+    encoding_of(codepage)
+        .unwrap_or(encoding_rs::WINDOWS_1252)
+        .encode(text)
+        .0
+        .into_owned()
+}
+
+/// The text of a file written by [`encode`].
+pub fn decode(bytes: &[u8], codepage: u16) -> String {
+    encoding_of(codepage)
+        .unwrap_or(encoding_rs::WINDOWS_1252)
+        .decode(bytes)
+        .0
+        .into_owned()
 }
 
 #[derive(Debug, Clone)]

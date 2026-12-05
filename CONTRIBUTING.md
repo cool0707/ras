@@ -29,6 +29,7 @@ cd web && npm ci && npm run wasm && npm test && npm run serve   # プレイグ�
 | `crates/ras-compiler` | 宣言収集、型チェック、VBA への変換、ランタイム、出力 |
 | `crates/ras-ovba` | ブックのファイルの VBA プロジェクトの pack / unpack（OPC パッケージの編集、シートの追加・削除、ユーザーフォームの取り出し）。`vbaProject.bin` そのものの読み書き・MS-OVBA 圧縮は umya-spreadsheet のフォークの `vba` モジュール（xljs と共用）で、その型と関数をここから使えるようにしている |
 | `crates/ras-lsp` | 言語サーバ |
+| `crates/ras-explain` | 診断コードの説明（`ras explain`。CLI とプレイグラウンドが使う） |
 | `crates/ras` | CLI |
 | `crates/ras-workbook` | Excel 互換レイヤーのブック（umya-spreadsheet と GridCraft の計算エンジン）、`ras book dump` / `diff` / `view`、`ras book edit`（`patch`: 編集をブックのファイルに書き戻す） |
 | `crates/ras-book` | Excel 互換レイヤーを Node に渡すアドオン（`ras_book.node`） |
