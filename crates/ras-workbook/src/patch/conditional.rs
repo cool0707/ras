@@ -21,6 +21,8 @@ use serde_json::{Value as Json, json};
 use super::insert::{Sheet, place, tree};
 use super::scan::{self, Edits, El};
 use super::{Pack, Result, WORKBOOK, sheet_parts};
+pub(super) use crate::rules::ICON_SETS;
+use crate::rules::{COND_KINDS, OPERATORS, PERIODS, X14_ICONS, cleared, ranges, sqref};
 
 /// A rule put on cells.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -259,59 +261,6 @@ pub const COND_UNDERLINES: &[&str] = &[
 /// The sides of a rule's border, in the order of `CondFormat::sides`.
 pub const COND_SIDES: [&str; 4] = ["left", "right", "top", "bottom"];
 
-pub(super) const KINDS: &[&str] = &[
-    "cellIs",
-    "expression",
-    "containsText",
-    "notContainsText",
-    "beginsWith",
-    "endsWith",
-    "containsBlanks",
-    "notContainsBlanks",
-    "containsErrors",
-    "notContainsErrors",
-    "duplicateValues",
-    "uniqueValues",
-    "top10",
-    "aboveAverage",
-    "timePeriod",
-    "dataBar",
-    "colorScale",
-    "iconSet",
-];
-
-pub(super) const OPERATORS: &[&str] = &[
-    "between",
-    "notBetween",
-    "equal",
-    "notEqual",
-    "greaterThan",
-    "lessThan",
-    "greaterThanOrEqual",
-    "lessThanOrEqual",
-];
-
-pub(super) const PERIODS: &[&str] = &[
-    "today",
-    "yesterday",
-    "tomorrow",
-    "last7Days",
-    "thisWeek",
-    "lastWeek",
-    "nextWeek",
-    "thisMonth",
-    "lastMonth",
-    "nextMonth",
-];
-
-// The icon sets and how many icons each has (the list the grid draws from): those of Excel
-// 2007, then those of Excel 2010, which are written in the sheet's `extLst` alone
-// ([`X14_ICONS`]).
-pub(super) use crate::book::cond::ICON_SETS;
-
-/// The icon sets of Excel 2010.
-const X14_ICONS: &[&str] = &["3Stars", "3Triangles", "5Boxes"];
-
 impl CondRule {
     /// Whether the rule gives a format (a `dxf`) rather than drawing bars, colors or icons.
     fn formats(&self) -> bool {
@@ -338,12 +287,12 @@ impl CondRule {
 
     /// What is wrong with the rule, as the edit says it.
     pub(super) fn check(&self) -> Result<()> {
-        if !KINDS.contains(&self.kind.as_str()) {
+        if !COND_KINDS.contains(&self.kind.as_str()) {
             return Err(ras_i18n::trf!(
                 "条件付き書式の `type` `{}` は指定できません（{}）",
                 "The conditional format `type` `{}` is not allowed ({})",
                 self.kind,
-                KINDS.join(" / ")
+                COND_KINDS.join(" / ")
             ));
         }
         match self.kind.as_str() {
@@ -486,55 +435,6 @@ impl CondRule {
         }
         Ok(())
     }
-}
-
-/// The ranges of a `sqref` (`A1:B2 D5`).
-fn ranges(sqref: &str) -> Vec<RangeRef> {
-    sqref
-        .split_whitespace()
-        .filter_map(|r| RangeRef::parse(&r.replace('$', "")))
-        .collect()
-}
-
-fn sqref(list: &[RangeRef]) -> String {
-    list.iter().map(RangeRef::a1).collect::<Vec<_>>().join(" ")
-}
-
-/// `a` without the cells of `b`: up to four ranges (above, below, left and right of `b`).
-pub(crate) fn subtract(a: RangeRef, b: &RangeRef) -> Vec<RangeRef> {
-    let Some(x) = a.intersection(b) else {
-        return vec![a];
-    };
-    let r = |r0: u32, c0: u32, r1: u32, c1: u32| {
-        RangeRef::new(CellRef { row: r0, col: c0 }, CellRef { row: r1, col: c1 })
-    };
-    let mut out = Vec::new();
-    if x.start.row > a.start.row {
-        out.push(r(a.start.row, a.start.col, x.start.row - 1, a.end.col));
-    }
-    if x.end.row < a.end.row {
-        out.push(r(x.end.row + 1, a.start.col, a.end.row, a.end.col));
-    }
-    if x.start.col > a.start.col {
-        out.push(r(x.start.row, a.start.col, x.end.row, x.start.col - 1));
-    }
-    if x.end.col < a.end.col {
-        out.push(r(x.start.row, x.end.col + 1, x.end.row, a.end.col));
-    }
-    out
-}
-
-/// The ranges of `sqref` without the cells of `clear`; None when they keep all their cells.
-fn cleared(sqref: &str, clear: &[RangeRef]) -> Option<Vec<RangeRef>> {
-    let list = ranges(sqref);
-    if !list.iter().any(|a| clear.iter().any(|b| a.intersects(b))) {
-        return None;
-    }
-    let mut left = list;
-    for b in clear {
-        left = left.into_iter().flat_map(|a| subtract(a, b)).collect();
-    }
-    Some(left)
 }
 
 /// A value typed into Excel's dialog as a formula of the file: `=B1` → `B1`, a number as it
@@ -1136,6 +1036,26 @@ fn clear(doc: &str, root: &El, on: &[RangeRef], edits: &mut Edits) -> Result<()>
             Some(left) => scan::set_attr(doc, cf.open.clone(), "sqref", &sqref(&left), edits),
         }
     }
+    clear_ext(
+        doc,
+        root,
+        on,
+        ("conditionalFormattings", "conditionalFormatting"),
+        edits,
+    )
+}
+
+/// The edits that take the cells `on` out of the rules of Excel 2010 in the sheet's `extLst`:
+/// the `item`s of its `group`s (`x14:conditionalFormattings` / `x14:dataValidations`). A rule
+/// left with no cells goes, and so do a group and an `ext` left empty; a group that counts its
+/// rules (`count`) is given their number.
+pub(super) fn clear_ext(
+    doc: &str,
+    root: &El,
+    on: &[RangeRef],
+    (group, item): (&str, &str),
+    edits: &mut Edits,
+) -> Result<()> {
     let Some(ext_list) = root.child("extLst") else {
         return Ok(());
     };
@@ -1148,33 +1068,32 @@ fn clear(doc: &str, root: &El, on: &[RangeRef], edits: &mut Edits) -> Result<()>
     let shift = |r: std::ops::Range<usize>| r.start + base..r.end + base;
     let mut exts_left = 0;
     for ext in list.children.iter().filter(|c| c.local() == "ext") {
-        let Some(cfs) = ext.child("conditionalFormattings") else {
+        let Some(rules) = ext.child(group) else {
             exts_left += 1;
             continue;
         };
-        let mut cfs_left = 0;
-        for cf in cfs
-            .children
-            .iter()
-            .filter(|c| c.local() == "conditionalFormatting")
-        {
-            let Some(refs) = cf.child("sqref") else {
-                cfs_left += 1;
+        let mut left = 0;
+        for rule in rules.children.iter().filter(|c| c.local() == item) {
+            let Some(refs) = rule.child("sqref") else {
+                left += 1;
                 continue;
             };
             match cleared(&refs.text(text), on) {
-                None => cfs_left += 1,
-                Some(left) if left.is_empty() => edits.replace(shift(cf.span()), ""),
-                Some(left) => {
-                    cfs_left += 1;
-                    edits.replace(shift(refs.inner.clone()), sqref(&left));
+                None => left += 1,
+                Some(rest) if rest.is_empty() => edits.replace(shift(rule.span()), ""),
+                Some(rest) => {
+                    left += 1;
+                    edits.replace(shift(refs.inner.clone()), sqref(&rest));
                 }
             }
         }
-        if cfs_left == 0 {
+        if left == 0 {
             edits.replace(shift(ext.span()), "");
         } else {
             exts_left += 1;
+            if let Some(span) = scan::attr_span(text, rules.open.clone(), "count") {
+                edits.replace(shift(span), left.to_string());
+            }
         }
     }
     if exts_left == 0 {
@@ -1593,7 +1512,7 @@ fn describe(doc: &str, f: &Found, half: Option<&Found>, dxfs: &[Json]) -> Json {
     {
         j["format"] = d.clone();
     }
-    let known = KINDS.contains(&kind.as_str())
+    let known = COND_KINDS.contains(&kind.as_str())
         && (kind != "iconSet"
             || ICON_SETS
                 .iter()

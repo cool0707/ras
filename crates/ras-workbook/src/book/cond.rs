@@ -13,6 +13,8 @@ use umya_spreadsheet::{
 };
 
 use super::*;
+pub use crate::rules::ICON_SETS;
+use crate::rules::ranges;
 
 /// A data bar of a cell, in fractions of the cell's width.
 #[derive(Debug, Clone, PartialEq)]
@@ -138,13 +140,6 @@ struct Rule {
     bar: Option<BarDef>,
     icons: Option<IconDef>,
     show_value: bool,
-}
-
-fn ranges(sqref: &str) -> Vec<RangeRef> {
-    sqref
-        .split_whitespace()
-        .filter_map(|p| RangeRef::parse(&p.replace('$', "")))
-        .collect()
 }
 
 /// A color that is given (not automatic, not the system foreground).
@@ -1146,30 +1141,6 @@ fn boxes(on: usize) -> String {
         })
         .collect()
 }
-
-/// The icon sets and how many icons each has: those of Excel 2007, then those of Excel 2010.
-pub const ICON_SETS: &[(&str, usize)] = &[
-    ("3Arrows", 3),
-    ("3ArrowsGray", 3),
-    ("3Flags", 3),
-    ("3TrafficLights1", 3),
-    ("3TrafficLights2", 3),
-    ("3Signs", 3),
-    ("3Symbols", 3),
-    ("3Symbols2", 3),
-    ("4Arrows", 4),
-    ("4ArrowsGray", 4),
-    ("4RedToBlack", 4),
-    ("4Rating", 4),
-    ("4TrafficLights", 4),
-    ("5Arrows", 5),
-    ("5ArrowsGray", 5),
-    ("5Rating", 5),
-    ("5Quarters", 5),
-    ("3Stars", 3),
-    ("3Triangles", 3),
-    ("5Boxes", 5),
-];
 
 /// The icon of a set (its index from the lowest values) as SVG; None for an unknown set.
 pub fn icon_svg(set: &str, i: usize) -> Option<String> {

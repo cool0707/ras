@@ -9,6 +9,7 @@ use umya_spreadsheet::{
 };
 
 use super::*;
+use crate::rules::{ranges, sqref, subtract};
 
 fn bounds(r: RangeRef) -> [u32; 4] {
     [
@@ -19,19 +20,12 @@ fn bounds(r: RangeRef) -> [u32; 4] {
     ]
 }
 
-fn ranges_of(sqref: &str) -> Vec<RangeRef> {
-    sqref
-        .split_whitespace()
-        .filter_map(|r| RangeRef::parse(&r.replace('$', "")))
-        .collect()
-}
-
 /// The cells of `list` as the file keeps them (umya-spreadsheet's `set_sqref` adds to what
 /// there is).
 fn refs(list: &[RangeRef]) -> umya_spreadsheet::SequenceOfReferences {
     let mut out = umya_spreadsheet::SequenceOfReferences::default();
     if !list.is_empty() {
-        out.set_sqref(list.iter().map(|r| r.a1()).collect::<Vec<_>>().join(" "));
+        out.set_sqref(sqref(list));
     }
     out
 }
@@ -43,7 +37,7 @@ fn rule_json(v: &DataValidation) -> Json {
         k => k,
     };
     json!({
-        "ranges": ranges_of(&v.sequence_of_references().get_sqref()).into_iter().map(bounds).collect::<Vec<_>>(),
+        "ranges": ranges(&v.sequence_of_references().get_sqref()).into_iter().map(bounds).collect::<Vec<_>>(),
         "type": kind,
         "operator": v.operator().value_string(),
         "formula1": v.formula1(),
@@ -119,7 +113,7 @@ impl Book {
                 continue;
             };
             for v in d.data_validation_list_mut() {
-                let at = ranges_of(&v.sequence_of_references().get_sqref());
+                let at = ranges(&v.sequence_of_references().get_sqref());
                 if list
                     .iter()
                     .any(|r| r.ranges == at && matches!(r.operator.as_str(), "" | "between"))
@@ -140,9 +134,9 @@ impl Book {
         };
         let list = d.data_validation_list_mut();
         for v in list.iter_mut() {
-            let left: Vec<RangeRef> = ranges_of(&v.sequence_of_references().get_sqref())
+            let left: Vec<RangeRef> = ranges(&v.sequence_of_references().get_sqref())
                 .into_iter()
-                .flat_map(|x| crate::patch::subtract(x, &r))
+                .flat_map(|x| subtract(x, &r))
                 .collect();
             v.set_sequence_of_references(refs(&left));
         }
@@ -355,9 +349,9 @@ impl Book {
     pub fn delete_conditions(&mut self, si: usize, r: RangeRef) -> Result<()> {
         self.change_conditions(si, |list| {
             for cf in list.iter_mut() {
-                let left: Vec<RangeRef> = ranges_of(&cf.sequence_of_references().get_sqref())
+                let left: Vec<RangeRef> = ranges(&cf.sequence_of_references().get_sqref())
                     .into_iter()
-                    .flat_map(|x| crate::patch::subtract(x, &r))
+                    .flat_map(|x| subtract(x, &r))
                     .collect();
                 cf.set_sequence_of_references(refs(&left));
             }
