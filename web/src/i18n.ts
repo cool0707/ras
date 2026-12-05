@@ -4,11 +4,11 @@
 //
 // Outside a page (Node, the tests) it is Japanese, as the compiler's is until `set_language`.
 
-import { contentLanguageOf, setDisplayLanguage, targetCodepage } from "../../editors/vscode/src/userForm/i18n";
+import { contentLanguageOf, languageOf, setDisplayLanguage, targetCodepage } from "../../editors/vscode/src/userForm/i18n";
 
 export type Lang = "ja" | "en";
 
-const tagLang = (tag: string | null | undefined): Lang | null => (tag ? (/^ja\b/i.test(tag.trim()) ? "ja" : "en") : null);
+const tagLang = (tag: string | null | undefined): Lang | null => (tag?.trim() ? languageOf(tag) : null);
 
 function detect(): Lang {
     const g = globalThis as { RAS_LANG?: unknown; document?: unknown; location?: { search?: string }; navigator?: { languages?: readonly string[]; language?: string } };
@@ -40,8 +40,8 @@ export const contentLanguage = (rasToml: string | undefined): Lang => contentLan
 /** Whether the display language is Japanese. */
 export const isJa = () => lang === "ja";
 
-/** The text in the display language. */
-export const t = (ja: string, en: string) => (lang === "ja" ? ja : en);
+/** The text in the display language (the one `t` of the extension, the designer and the playground). */
+export { t } from "../../editors/vscode/src/userForm/i18n";
 
 /**
  * Translates the page's static text: an element with `data-i18n` gets its English text from that
