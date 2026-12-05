@@ -50,7 +50,7 @@ pub const ENTRIES: &[Entry] = &[
     e("E0107", "列挙値の範囲", "列挙型の値は `int`（32bit）に収まる整数でなければなりません。"),
     e("E0108", "ジェネリックな型エイリアス", "`type Pair<T> = ...` のような型引数のある型エイリアスには対応していません。`struct` / `interface` をジェネリックにするか、具体的な型で書いてください。"),
     e("E0109", "`namespace` の場所", "`declare namespace` は型定義ファイル（`types/*.d.ras`）でだけ使えます。ふつうのモジュールでは、ファイルがそのまま名前空間（`src/m.ras` は `M.foo()`、または `import * as m from \"src/m\"`）になります。"),
-    e("E0120", "`vba:` インポート", "`import ... from \"vba:Module1\"`（RAS が管理していない VBA モジュールの参照）にはまだ対応していません。手書きの VBA の関数は `types/*.d.ras` に `declare function` で宣言すると呼べます。"),
+    e("E0120", "`vba:` インポートのモジュールが無い", "`import ... from \"vba:Module1\"` は、RAS が管理していない VBA の標準モジュール `vba/Module1.bas` の公開の `Sub` / `Function`・`Public` の定数と変数・列挙型を取り込みます。そのファイルがありません。`ras unpack` か `ras sync --pull` でブックから取り出すか、モジュールの名前を確かめてください（大文字小文字は区別しません）。クラス・フォーム・シートのモジュールは取り込めません。"),
     x(
         "E0121",
         "モジュールが見つからない",
@@ -85,6 +85,7 @@ pub const ENTRIES: &[Entry] = &[
         "// objects/Sheet1.ras\n@on(\"Worksheet.Change\")\nfunction changed(target: Excel.Range) {\n}",
     ),
     e("E0162", "ジェネリック関数の入口", "型引数のある関数は、マクロの入口・`@on`・`@init` にできません（Excel が呼ぶときに型が決まらないため）。具体的な型で呼び出す関数で包んでください。"),
+    e("E0163", "リボンのコールバックの書き方", "`@ribbon` の関数は Excel がリボンの XML に書かれた名前で呼びます。`@macro`・`@on`・`@init`・`@udf` と一緒には付けられず、ジェネリック関数にもできません。引数に `byref`・`...`・`this` は使えません。`getLabel` のように値を渡すコールバックは、`byref` の引数ではなく戻り値で返します（RAS が `ByRef returnedVal` の `Sub` を生成します）。"),
     e("E0170", "型が見つからない", "型注釈に書いた名前の型がありません。綴り（大文字小文字を区別します）、`import` の有無、ホストの型の名前空間（`Excel.Range`、`Scripting.Dictionary`）を確かめてください。型ではない名前（関数・変数）を型として書いた場合もこのエラーになります。"),
     e("E0171", "既定の型引数の順序", "既定の型引数（`T = int`）を持つ型パラメータの後ろの型パラメータにも、既定の型引数が必要です。"),
     // ---- 名前

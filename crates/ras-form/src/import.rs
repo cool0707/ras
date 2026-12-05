@@ -347,6 +347,9 @@ struct ProjectFile {
     /// The workbook component its marker names.
     marker: Option<String>,
     todos: usize,
+    /// A module of `src/` or of a shared folder (spec §15.2.1): its path in `src/`, without
+    /// `.ras` (`util/str`).
+    src_key: Option<String>,
 }
 
 fn relative(root: &Path, path: &Path) -> String {
@@ -387,6 +390,25 @@ fn project_files(root: &Path) -> Vec<ProjectFile> {
             marker: marker_of(&text),
             todos: todo_count(&text),
             path,
+            src_key: Some(key),
+        });
+    }
+    // The modules of the shared folders are the project's as well.
+    let shared = std::fs::read_to_string(root.join("ras.toml"))
+        .ok()
+        .and_then(|text| ras_compiler::Config::from_toml(&text).ok())
+        .and_then(|config| ras_compiler::load_shared(root, &config).ok())
+        .unwrap_or_default();
+    for source in shared {
+        if source.kind != ras_compiler::ModuleKind::User {
+            continue;
+        }
+        out.push(ProjectFile {
+            vba_name: vba_module_name(&source.key),
+            marker: marker_of(&source.text),
+            todos: todo_count(&source.text),
+            path: source.path,
+            src_key: Some(source.key),
         });
     }
     if let Ok(forms) = workspace::load(root) {
@@ -397,6 +419,7 @@ fn project_files(root: &Path) -> Vec<ProjectFile> {
                 marker: marker_of(&text),
                 todos: todo_count(&text),
                 path: form.code_path,
+                src_key: None,
             });
         }
     }
@@ -411,6 +434,7 @@ fn project_files(root: &Path) -> Vec<ProjectFile> {
             marker: marker_of(&text),
             todos: todo_count(&text),
             path,
+            src_key: None,
         });
     }
     out
@@ -532,8 +556,9 @@ pub fn prepare(root: &Path, book: &mut Book, codepage: u16) -> Result<Prepared, 
                 let key = module.name.clone();
                 if files.iter().any(|f| {
                     f.vba_name.eq_ignore_ascii_case(&module.name)
-                        || relative(&root.join("src"), &f.path)
-                            .eq_ignore_ascii_case(&format!("{key}.ras"))
+                        || f.src_key
+                            .as_ref()
+                            .is_some_and(|k| k.eq_ignore_ascii_case(&key))
                 }) {
                     continue;
                 }
@@ -549,8 +574,9 @@ pub fn prepare(root: &Path, book: &mut Book, codepage: u16) -> Result<Prepared, 
                 let key = module.name.clone();
                 if files.iter().any(|f| {
                     f.vba_name.eq_ignore_ascii_case(&module.name)
-                        || relative(&root.join("src"), &f.path)
-                            .eq_ignore_ascii_case(&format!("{key}.ras"))
+                        || f.src_key
+                            .as_ref()
+                            .is_some_and(|k| k.eq_ignore_ascii_case(&key))
                 }) {
                     continue;
                 }
@@ -811,10 +837,10 @@ pub fn prepare(root: &Path, book: &mut Book, codepage: u16) -> Result<Prepared, 
         // The file the module is generated from. (A sheet without a file: a copy, `sheet_files`.)
         let path = match kind {
             ImportKind::Document { workbook } => object_path(root, &module.name, workbook),
-            _ => match files.iter().find(|f| {
-                f.vba_name.eq_ignore_ascii_case(&module.name)
-                    && f.path.starts_with(root.join("src"))
-            }) {
+            _ => match files
+                .iter()
+                .find(|f| f.vba_name.eq_ignore_ascii_case(&module.name) && f.src_key.is_some())
+            {
                 Some(f) => f.path.clone(),
                 None => continue,
             },

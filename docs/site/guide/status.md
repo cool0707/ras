@@ -11,8 +11,9 @@ description: 言語仕様（Draft v0.7）とコマンドの実装状況、仕様
 |---|---|
 | `init` / `check` / `build` / `build --target js` / `watch` / `pack` / `unpack` / `fmt` / `lsp --stdio` | 実装済み |
 | `form new` / `form check` / `form pull` | 実装済み |
-| `sync` | 実装済み（Windows のみ。Excel で開いているブックへ、モジュールとユーザーフォームを反映する。`--pull` は未実装） |
-| `setup` / `typegen` / `pack --via-excel` | 未実装（実行するとその旨を表示して終了） |
+| `sync` | 実装済み（Windows のみ。Excel で開いているブックへ、モジュールとユーザーフォームを反映する。`--pull` はブックのファイルから `vba/` に取り込む（どの OS でも動く）） |
+| `typegen` | 実装済み（仕様 §15.3。MIDL が作ったタイプ ライブラリと、それを持つ PE ファイルで自動テスト。Office のライブラリではまだ確かめていない） |
+| `setup` / `pack --via-excel` | 実装済み（Windows のみ。`setup` は「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」（レジストリの `AccessVBOM`）を設定する。RASBridge は使わないのでインストールしない。どちらも Windows 向けのコンパイルの確認と Linux での動作（Windows のみである旨の表示）の確認だけで、Excel の実機では未検証） |
 | `run` / `book dump` / `book diff` / `book view` / `book edit` / `book samples` / `book new` | 実装済み（仕様 §14.13、§14.14） |
 | `explain` / `cheatsheet` / `doc` | 実装済み（仕様 §14.15） |
 | `test` | 実装済み（仕様 §14.12。`--excel` は Windows のみ） |
@@ -37,7 +38,7 @@ description: 言語仕様（Draft v0.7）とコマンドの実装状況、仕様
 | §9 Range ⇔ 配列の一括転送 | 実装済み | `@bulk` の「既存内容を読んでから書き戻す」方式は未実装（条件 5 を満たさないループは変換しない） |
 | §10 アプリケーション状態・`DoEvents` 自動挿入 | 実装済み | |
 | §11 `declare`（32/64bit） | 一部 | `declare struct` のアラインメント計算と `@fallback` は未実装 |
-| §12 ボイラープレート・イベント・`@init`・マクロ入口 | 一部 | シート・`ThisWorkbook` のファイル（`objects/`、§12.1.1、§12.2）は実装済み。シートの上の ActiveX コントロール（§12.2.1）と `WithEvents`（`@on("<変数名>.<イベント>")`、§12.2.2）も実装済み（Excel のないデバッグ実行・テストでも、変数がプロジェクトのブック・シート・`Application` を指していれば、ハンドラを呼ぶ）。実行時に付けるイベントハンドラ（`on` / `addEventListener`、§12.2.3）も実装済み（生成する VBA は Excel 2021 の実機で、シート・ブック・`Application`・図形の `OnAction`・フォームのコントロールへの付け外しと、`BeforeClose` の取り消しを確認済み）。リボン（`@ribbon`、§12.5）は未実装 |
+| §12 ボイラープレート・イベント・`@init`・マクロ入口 | 一部 | シート・`ThisWorkbook` のファイル（`objects/`、§12.1.1、§12.2）は実装済み。シートの上の ActiveX コントロール（§12.2.1）と `WithEvents`（`@on("<変数名>.<イベント>")`、§12.2.2）も実装済み（Excel のないデバッグ実行・テストでも、変数がプロジェクトのブック・シート・`Application` を指していれば、ハンドラを呼ぶ）。実行時に付けるイベントハンドラ（`on` / `addEventListener`、§12.2.3）も実装済み（生成する VBA は Excel 2021 の実機で、シート・ブック・`Application`・図形の `OnAction`・フォームのコントロールへの付け外しと、`BeforeClose` の取り消しを確認済み）。リボン（`ribbon.xml` と `@ribbon`、§12.5）も実装済み（`ras pack` が書き込むブックのパートと、生成する VBA は自動テストで確認。Excel の実機ではまだ確認していない） |
 | §13 VBA の罠の回避 | 一部 | `Collection` ラッパ、`Range.Find` ラッパ、文字列で指定される名前の存在確認、一時変数の再利用は未実装 |
 | §16.1 JSDoc | 実装済み | 生成 VBA へのコメント・`VB_Description` 出力、`@param` 名の検査 |
 | §17 採用ライブラリ | 一部 | `salsa`（増分計算。現状は変更のたびに全体を再解析）・`line-index`・`annotate-snippets`・`rayon`・`insta`・`lsp-types`・`windows` は未使用 |
@@ -47,7 +48,7 @@ description: 言語仕様（Draft v0.7）とコマンドの実装状況、仕様
 | 仕様 | 状態 | 補足 |
 |---|---|---|
 | §7 CLI・VS Code 拡張 | 一部 | 上の表のとおり |
-| §15 プロジェクト構成・`ras.toml`・同梱の型定義 | 一部 | Excel / VBA / Office の型定義を同梱し、メンバーとグローバルを camelCase で参照する（§15.3.1）。`Scripting`（`FileSystemObject`・`Dictionary`）と `VBScript.RegExp` の型定義も同梱し、VBA には遅延バインディングで出力する（§15.3）。`ras typegen` と `vba:` インポートは未実装 |
+| §15 プロジェクト構成・`ras.toml`・同梱の型定義 | 一部 | Excel / VBA / Office の型定義を同梱し、メンバーとグローバルを camelCase で参照する（§15.3.1）。`Scripting`（`FileSystemObject`・`Dictionary`）と `VBScript.RegExp` の型定義も同梱し、VBA には遅延バインディングで出力する（§15.3）。プロジェクトの間で共有するモジュール（`[[shared]]`、§15.2.1）は実装済み。`ras typegen`（§15.3）と `vba:` インポート（§14.7.6）も実装済み |
 | §14.13 CLI からの実行（`ras run`） | 実装済み | Excel 互換レイヤーでだけ実行する（実際の Excel に対する実行は `ras excel run`（§14.17、Windows のみ）か VS Code のデバッグ実行を使う）。ユーザーフォームの表示はエラーになる。引数のある関数・`@udf` の呼び出し（`--arg`）と、利用者の操作による `@on` のハンドラの起動（`--event`、テストでは `simulate`）は実装済み |
 | §14.15 機械可読の診断・エラーの説明・互換レイヤーで使えない API の警告 | 一部 | `--message-format json`、`ras explain`（すべてのコード）、`ras check --target stand-in`（W0510〜W0514）は実装。診断の「関連する位置」（`related`）は、二重の宣言（`E0101`）の最初の宣言を出す。ユーザーフォームの検査の結果も JSON で出す。`ras doc`（API を CLI で引く、互換レイヤーの対応状況の一覧 `--stand-in`）と、言語サーバーのクイック情報への互換レイヤーで使えるかの表示は実装 |
 
@@ -55,8 +56,8 @@ description: 言語仕様（Draft v0.7）とコマンドの実装状況、仕様
 
 | 仕様 | 状態 | 補足 |
 |---|---|---|
-| §14.1〜14.8 ライブ同期 | 一部 | Excel で開いているブックへ、保存のたびに反映する（`ras sync`、`ras watch`、VS Code の言語サーバー。Windows のみ）。ras が COM 経由で VBE のコードモジュールを直接書き換える方式で、共有メモリと RASBridge.xlam（§14.2、§14.4、§14.5）は使わない。適用規則（§14.6）のうち差分適用・ドキュメントモジュール全体の書き換え・属性付きクラスの `Import`・失敗時の巻き戻し・実行中／中断モード中の保留と、ドリフト検出（§14.7）は実装。ブックの手書きの標準モジュール・シート / `ThisWorkbook` のコード・フォームを RAS に変換して取り込み、RAS 管理に移す処理（§14.7.1）は実装。RAS が生成したモジュールに VBE で足したプロシージャ・宣言を RAS のファイルに取り込む処理（§14.7.3。書き込んだコードを `build/sync/` に保存して比べる）、Excel で複製したシートにコピー元のファイルを複製する処理（§14.7.2）も実装。適用後のコンパイル確認（`sync.compileCheck`）、Excel → ローカル方向（`--pull`、非管理モジュールの双方向同期）、クラスモジュールの取り込み、既存クラスの属性変更、`ras setup` は未実装 |
-| §14.9 オフライン書き込み・読み出し | 実装済み | 再署名は未実装。`vba/` の非管理モジュールをブックへ書き戻す処理は未実装（取り出しのみ。ユーザーフォームは `forms/` で扱う） |
+| §14.1〜14.8 ライブ同期 | 一部 | Excel で開いているブックへ、保存のたびに反映する（`ras sync`、`ras watch`、VS Code の言語サーバー。Windows のみ）。ras が COM 経由で VBE のコードモジュールを直接書き換える方式で、共有メモリと RASBridge.xlam（§14.2、§14.4、§14.5）は使わない。適用規則（§14.6）のうち差分適用・ドキュメントモジュール全体の書き換え・属性付きクラスの `Import`・失敗時の巻き戻し・実行中／中断モード中の保留と、ドリフト検出（§14.7）は実装。ブックの手書きの標準モジュール・シート / `ThisWorkbook` のコード・フォームを RAS に変換して取り込み、RAS 管理に移す処理（§14.7.1）は実装。RAS が生成したモジュールに VBE で足したプロシージャ・宣言を RAS のファイルに取り込む処理（§14.7.3。書き込んだコードを `build/sync/` に保存して比べる）、Excel で複製したシートにコピー元のファイルを複製する処理（§14.7.2）も実装。適用後のコンパイル確認（`sync.compileCheck`）、ライブ同期での Excel → ローカル方向（非管理モジュールの変化の検出と送り返し。ブックのファイルを読む `ras sync --pull` と `ras pack` での書き戻しは §14.7.5 で実装）、クラスモジュールの取り込み、既存クラスの属性変更は未実装。`ras setup` は `AccessVBOM` の設定だけを行う（RASBridge は使わない） |
+| §14.9 オフライン書き込み・読み出し | 実装済み | 再署名は未実装。`vba/` の非管理の標準・クラスモジュールは、`pull-unmanaged = false` のとき `ras pack` でブックへ書き戻す（§14.7.5。`vba:` インポートは §14.7.6）。`vba/` のフォーム（`.frm`）は書き戻さない（ユーザーフォームは `forms/` で扱う） |
 | §14.11 ユーザーフォーム（`forms/`） | 実装済み | FormSpec からの生成（`Image` の画像、`ComboBox` / `ListBox` の項目を含む）、ブックからの取り出し（`ras form pull`）、ライブ同期、Excel での実行（§14.11.8）。カスタム ActiveX コントロールの生成、VBE での編集の検出（ドリフト）は未実装 |
 | §14.17 Excel での実行・コンパイル・比較（`ras excel`） | 実装済み | Windows のみ。プロジェクトをブックのコピーに書き込み、起動した Excel で関数の実行・VBA のコンパイル・元のマクロとの結果の比較を行う |
 
@@ -70,7 +71,7 @@ description: 言語仕様（Draft v0.7）とコマンドの実装状況、仕様
 
 | 仕様 | 状態 | 補足 |
 |---|---|---|
-| §14.10 デバッグ実行（JavaScript ランタイム） | 実装済み | ユーザーフォーム（§14.10.7）は VS Code のパネルに表示する。キー入力・マウス・ドラッグのイベント、`ControlSource` は未対応。Excel への接続（`ras_com.node`）は Excel 2021（64bit）の実機で確認済み。ダイアログの監視（§14.10.6）は Excel の無い Windows 上の CI でメッセージ ボックスを相手に確認しており、Excel 2021 の実機でも、実行時エラー・コンパイル エラー・`MsgBox`・シートの削除の確認・選択が必要な「はい / いいえ」で確認済み。CI では Excel の無い Windows 上で `Scripting.Dictionary` 等を使って COM 呼び出しを確認している。Excel の無い環境でのExcel 互換レイヤー（§14.10.8、`ras_book.node`）は、RAS のプログラムを Node で動かしてセル・数式・保存結果を確かめる自動テスト（Linux / Windows）で確認しており、VS Code 上でも確認済み（`launch.json` の `answers`、一時停止中のシートプレビュー、フォーム）。Excel との突き合わせは `tools/standin-check` で行う（下の「検証状況」）。セルの挿入・削除、切り取り・コピー・貼り付け、並べ替え・フィルター、書式の保存、手動計算、ブック・シートのイベントも同じ自動テストで確認しており、イベントの順序、コピーが解除される操作、保存したブックを Excel で開いたときの書式は、Excel の実機と突き合わせて合わせた。図形の位置と大きさ（`Shape.Left` / `Top` / `Width` / `Height` / `TopLeftCell` / `BottomRightCell`、`Range.Left` など。行の高さ・列の幅から計算する）と、メモ（`Range.AddComment` / `Comment` / `Worksheet.Comments`。保存したブックに書き、`ras book view` / `dump` で表示する）も自動テストで確認し、図形・コントロール・メモの名前・順・位置・行と列の挿入と削除・大きさの変更での動きは `tools/standin-check` で Excel の実機と突き合わせた（下の「検証状況」）。`super` 呼び出しを伴う継承は対象外 |
+| §14.10 デバッグ実行（JavaScript ランタイム） | 実装済み | ユーザーフォーム（§14.10.7）は VS Code のパネルに表示する（キー入力・マウスのボタンのイベントと `ControlSource` のセルとの連動を含む。`MouseMove`・ドラッグ＆ドロップ・`Deactivate` は起こさない）。Excel への接続（`ras_com.node`）は Excel 2021（64bit）の実機で確認済み。ダイアログの監視（§14.10.6）は Excel の無い Windows 上の CI でメッセージ ボックスを相手に確認しており、Excel 2021 の実機でも、実行時エラー・コンパイル エラー・`MsgBox`・シートの削除の確認・選択が必要な「はい / いいえ」で確認済み。CI では Excel の無い Windows 上で `Scripting.Dictionary` 等を使って COM 呼び出しを確認している。Excel の無い環境でのExcel 互換レイヤー（§14.10.8、`ras_book.node`）は、RAS のプログラムを Node で動かしてセル・数式・保存結果を確かめる自動テスト（Linux / Windows）で確認しており、VS Code 上でも確認済み（`launch.json` の `answers`、一時停止中のシートプレビュー、フォーム）。Excel との突き合わせは `tools/standin-check` で行う（下の「検証状況」）。セルの挿入・削除、切り取り・コピー・貼り付け、並べ替え・フィルター、書式の保存、手動計算、ブック・シートのイベントも同じ自動テストで確認しており、イベントの順序、コピーが解除される操作、保存したブックを Excel で開いたときの書式は、Excel の実機と突き合わせて合わせた。図形の位置と大きさ（`Shape.Left` / `Top` / `Width` / `Height` / `TopLeftCell` / `BottomRightCell`、`Range.Left` など。行の高さ・列の幅から計算する）と、メモ（`Range.AddComment` / `Comment` / `Worksheet.Comments`。保存したブックに書き、`ras book view` / `dump` で表示する）も自動テストで確認し、図形・コントロール・メモの名前・順・位置・行と列の挿入と削除・大きさの変更での動きは `tools/standin-check` で Excel の実機と突き合わせた（下の「検証状況」）。`super` 呼び出しを伴う継承は対象外 |
 
 ### シートプレビュー・ブックのツール
 

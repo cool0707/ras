@@ -25,19 +25,8 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
 | 32 | P3 | 予約語との衝突を減らす（`local`・`inline`・`resume`・`write`） | 自然な名前とぶつかる |
-| 15 | P3 | `ras typegen` と `vba:` インポート（§15.3、§14.7） | 参照設定のライブラリ（ADODB など）の型。タイプ ライブラリは Windows でしか読めないため、生成した `.d.ras` をリポジトリに置いて共有する |
-| 15 | P3 | リボン（`@ribbon`、§12.5） | |
 
 仕様のうち一部だけ実装している節（§6 リンター、§8 最適化、§11 `declare`、§13 VBA の罠の回避）の残りは、[実装状況](site/guide/status.md#言語コンパイラ) の補足にあります。
-
-## CLI・プロジェクト
-
-| # | 優先度 | 作業 | メモ |
-|---|---|---|---|
-| 24 | P2 | プロジェクトの間で共有するモジュール | 6 つのチェッカーで、様式に依存しない部品（10 個）と同じ様式の部品（5〜9 個）を、プロジェクトのスクリプトで写し合っている。写し忘れ・向きの誤りが起きやすい。`ras.toml` で別のフォルダーのモジュールを取り込み、ビルド・テスト・`pack` で同じに扱う |
-| 33 | P3 | ブックの全シートの検索（`ras book grep`） | シートプレビューの検索（Ctrl+F）に当たるものが CLI に無い（[対応表](book-operations.md#揃っていないところ) の 3） |
-| 33 | P3 | プロジェクトの名前の変更（`ras project rename`） | フォルダー・ブック・`ras.toml` |
-| 15 | P3 | `ras setup`・`ras pack --via-excel` | 今は未実装と表示して終了する |
 
 ## テスト・Excel での実行
 
@@ -54,8 +43,6 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
-| 15 | P3 | `vba/` の非管理モジュールのブックへの書き戻し（§14.9）、`ras sync --pull` | 今は取り出しだけ |
-| 15 | P3 | ユーザーフォームのキー入力・マウスのイベント（§14.10.7）、`ControlSource` | |
 
 ライブ同期（§14.1〜14.8）とユーザーフォーム（§14.11）の細かい残りは、[実装状況](site/guide/status.md#excel-との連携同期書き込みユーザーフォームexcel-での実行) の補足にあります。
 
@@ -116,6 +103,12 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 12 | API・型定義を CLI で引く（`ras doc`） | CLI | §14.15 |
 | 13 | ロケール・数値精度の違いの警告（`I0520`） | コンパイラ | §14.10.5 |
 | 14 | 入力用ブックの生成（`ras book new`・`ras book samples`） | ブックのツール | §14.14、[ブックを見る・比べる](site/guide/book.md) |
+| 15 | リボン（`ribbon.xml` と `@ribbon` のコールバック、`ribbonUI()`） | 言語・CLI | §12.5、[シートとブックのコード](site/guide/sheets.md) |
+| 15 | `ras typegen`（タイプ ライブラリの読み取り。Windows 以外でも動く）と `@progId` | CLI | §15.3、[プロジェクトの構成](site/guide/project.md) |
+| 15 | ユーザーフォームのデバッグ実行のキー入力・マウスのボタンのイベント、`ControlSource` | 互換レイヤー・ユーザーフォーム | §14.10.7 |
+| 15 | `vba/` の標準・クラスモジュールのブックへの書き戻し（`pull-unmanaged = false`）と `ras sync --pull`（変わった側を基準と比べて決める） | CLI | §14.7.5、[同期](site/guide/sync.md) |
+| 15 | `vba:` インポート（`vba/` の標準モジュールの公開の名前を型付きで呼ぶ） | 言語 | §14.7.6 |
+| 15 | `ras setup`（`AccessVBOM` の設定）と `ras pack --via-excel`（画面に表示しない Excel 経由の書き込み）。Windows 向けのコンパイルだけで確認し、Excel の実機では未検証 | CLI | §14.9.5、§14.9.6 |
 | 16 | テストを VBA にして Excel の中で実行する（残りは上） | テスト | §14.12.7 |
 | 17 | 落ちやすい変換の警告（`W0315`） | コンパイラ | §2.6.6 |
 | 18 | シートの名前・見出しの部分一致の警告（`W0316`・`W0317`） | コンパイラ | §13.4 |
@@ -123,9 +116,11 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 21 | `ras test --excel` で `ras pack` と同じ VBA を通す、JavaScript で実行したファイルと理由の表示 | テスト | §14.12.7 |
 | 22 | 非対話のエラー（`RAS_ErrorDialogs`・`RAS_LastError`） | 言語 | §12.4.1 |
 | 23 | 中断された `ras test --excel` の Excel の後片付け | テスト | §14.12.7 |
+| 24 | プロジェクトの間で共有するモジュール（`ras.toml` の `[[shared]]`） | CLI | §15.2.1、[プロジェクトの構成](site/guide/project.md) |
 | 25 | 互換レイヤーのウィンドウの情報（`Window`・外部リンク・テーブルのフィルターの `FilterMode`） | 互換レイヤー | §14.10.8 |
 | 26 | 互換レイヤーの別の Excel（`CreateObject("Excel.Application")`）・`Application.OnTime`・`Application.Run` でプロジェクトの関数を呼ぶ（残りは上） | 互換レイヤー | §14.10.8 |
 | 27 | `ras book edit` / `ras book samples` の図形の複製（`duplicate`）、文字・位置で図形を選ぶ（`find`） | ブックのツール | §14.14、[ブックを編集する](site/guide/book-edit.md) |
+| 33 | ブックの全シートの検索（`ras book grep`）、プロジェクトの名前の変更（`ras project rename`） | CLI・ブックのツール | §7.3、§14.14、[ブックを見る・比べる](site/guide/book.md) |
 | 34 | 互換レイヤーで図形・画像・コントロールを追加する（`Shapes.AddShape` / `AddTextbox` / `AddLine` / `AddPicture` / `AddFormControl`、`OLEObjects.Add`）、回転・重なり順（実行中だけ。保存は上の対応表） | 互換レイヤー | §14.10.8 |
 | 35 | 互換レイヤーのテーブル（`ListObjects`。読み取り）・入力規則（`Range.Validation`）・条件付き書式（`Range.FormatConditions`） | 互換レイヤー | §14.10.8 |
 | 36 | `ras book dump` / `diff` にハイパーリンク・図形とコントロール・表示・シートの保護・外部リンクを出す | ブックのツール | §14.14、[ブックを見る・比べる](site/guide/book.md) |

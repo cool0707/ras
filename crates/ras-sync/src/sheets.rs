@@ -199,7 +199,8 @@ fn module_names(root: &Path) -> Vec<String> {
     };
     sources
         .iter()
-        .filter(|s| s.rel_path.starts_with("src/") && !s.rel_path.ends_with(".d.ras"))
+        // `src/` and the shared folders (spec §15.2.1).
+        .filter(|s| s.kind == ras_compiler::ModuleKind::User && !s.key.starts_with(['@', '<']))
         .map(|s| ras_compiler::collect::vba_module_name(&s.key))
         .chain(sources.iter().filter_map(|s| {
             s.rel_path

@@ -5,11 +5,14 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { isJa, t } from "./l10n";
 import { projectRoot } from "./userForm/commands";
-import { moduleFileNameError, newModuleSource, vbaModuleName } from "./moduleNames";
+import { moduleFileNameError, newModuleSource, sharedFolders, vbaModuleName } from "./moduleNames";
 
 export { moduleFileNameError, newModuleSource, vbaModuleName };
 
-/** VBA names of the modules a project already has (src/**\/*.ras and forms/*.ras), lower-cased. */
+/**
+ * VBA names of the modules a project already has (src/**\/*.ras, the shared folders of `[[shared]]`
+ * and forms/*.ras), lower-cased.
+ */
 function existingModuleNames(root: string): Set<string> {
 	const names = new Set<string>();
 	const walk = (dir: string) => {
@@ -25,6 +28,11 @@ function existingModuleNames(root: string): Set<string> {
 		}
 	};
 	walk(path.join(root, "src"));
+	try {
+		for (const folder of sharedFolders(fs.readFileSync(path.join(root, "ras.toml"), "utf8"))) walk(path.resolve(root, folder));
+	} catch {
+		// No ras.toml.
+	}
 	try {
 		for (const file of fs.readdirSync(path.join(root, "forms"))) {
 			if (file.endsWith(".form.json")) names.add(file.slice(0, -".form.json".length).toLowerCase());

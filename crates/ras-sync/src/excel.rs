@@ -185,7 +185,73 @@ pub fn open(path: &Path) -> Result<Book, SyncError> {
     Err(SyncError::Failed(trf!("{} が Excel で開かれたことを確認できませんでした（保護ビューで開いた場合は「編集を有効にする」を押してください）", "Could not confirm that Excel opened {} (if it opened in Protected View, click \"Enable Editing\")", path.display())))
 }
 
+/// `msoAutomationSecurityForceDisable`: the workbook's macros (`Workbook_Open`, `Auto_Open`) do
+/// not run.
+const FORCE_DISABLE: i32 = 3;
+
+/// Starts a new Excel that is not shown and opens the workbook in it, with its macros disabled,
+/// its links not updated and no dialogs (`ras pack --via-excel`). The Excel quits with
+/// [`Book::close_hidden`].
+pub fn open_hidden(path: &Path) -> Result<Book, SyncError> {
+    init_com();
+    let app = Obj::create("Excel.Application").map_err(|e| {
+        SyncError::Failed(trf!(
+            "Excel を起動できませんでした（Excel がインストールされているか確認してください）: {}",
+            "Could not start Excel (check that Excel is installed): {}",
+            e.description
+        ))
+    })?;
+    let _ = app.put("Visible", Arg::Bool(false));
+    let _ = app.put("DisplayAlerts", Arg::Bool(false));
+    let _ = app.put("EnableEvents", Arg::Bool(false));
+    let _ = app.put("AutomationSecurity", Arg::Int(FORCE_DISABLE));
+    let opened = app.object("Workbooks", &[]).and_then(|books| {
+        books.object(
+            "Open",
+            &[
+                Arg::Str(&path.to_string_lossy()),
+                // UpdateLinks: none; ReadOnly: no.
+                Arg::Int(0),
+                Arg::Bool(false),
+            ],
+        )
+    });
+    match opened {
+        Ok(workbook) => Ok(Book { app, workbook }),
+        Err(e) => {
+            let _ = app.call("Quit", &[]);
+            Err(SyncError::Failed(trf!(
+                "Excel で {} を開けませんでした: {}",
+                "Excel could not open {}: {}",
+                path.display(),
+                e.description
+            )))
+        }
+    }
+}
+
 impl Book {
+    /// Saves the workbook when `save` (to `copy` instead, when given), closes it and quits the
+    /// Excel [`open_hidden`] started.
+    pub fn close_hidden(
+        &self,
+        save: bool,
+        copy: Option<&std::path::Path>,
+    ) -> Result<(), SyncError> {
+        let saved = match (save, copy) {
+            (false, _) => Ok(()),
+            (true, Some(path)) => self.save_copy(path),
+            (true, None) => self
+                .workbook
+                .call("Save", &[])
+                .map(|_| ())
+                .map_err(excel_refused),
+        };
+        let _ = self.workbook.call("Close", &[Arg::Bool(false)]);
+        let _ = self.app.call("Quit", &[]);
+        saved
+    }
+
     /// False once the workbook was closed or Excel is gone. A busy Excel still has it.
     pub fn is_alive(&self) -> bool {
         match self.workbook.get("Name", &[]) {

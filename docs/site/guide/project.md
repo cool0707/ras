@@ -1,6 +1,6 @@
 ---
 title: プロジェクトの構成
-description: RAS のプロジェクトのフォルダー、ras.toml、ファイルと VBA のモジュールの対応、import。
+description: RAS のプロジェクトのフォルダー、ras.toml、ファイルと VBA のモジュールの対応、import、プロジェクトの間で共有するモジュール。
 ---
 
 ## フォルダー
@@ -85,6 +85,55 @@ timeout-ms = 10000
 
 すべての項目は [言語仕様](spec.md) の §15.2 にあります。
 
+## ほかのプロジェクトとモジュールを共有する
+
+いくつかのプロジェクト（同じ作りのマクロなど）で同じモジュールを使うときは、モジュールを 1 つのフォルダーに置き、各プロジェクトの `ras.toml` の `[[shared]]` で取り込みます。ファイルを写し合わずに済み、直すところは 1 か所になります。
+
+```
+work/
+  common/         どのプロジェクトでも使うモジュール
+    str.ras
+  form2e/         様式2E のプロジェクトで使うモジュール
+    layout.ras
+  checker-a/      プロジェクト（ras.toml・src/・...）
+  checker-b/
+```
+
+```toml
+# checker-a/ras.toml
+[[shared]]
+path = "../common"          # ras.toml のフォルダーからのパス
+
+[[shared]]
+path = "../form2e"
+into = "src/form2e"         # プロジェクトの中での場所（省略時は "src"）
+```
+
+共有するファイルは、`into` の場所にある `src/` のファイルとして扱います。`../common/str.ras` は `src/str.ras` として `import { padLeft } from "src/str"` で取り込み、モジュール名 `Str` でも呼べます。ビルド・`ras pack`・同期・`ras run`・`ras test`・デバッグ実行・エディタで、プロジェクトのファイルと同じに扱います。
+
+- 共有するファイルの中の `import` も、プロジェクトの中でのパス（`"src/str"`）で書きます。同じフォルダーは、どのプロジェクトでも同じ `into` で取り込みます。
+- エラーの位置・テストの結果は、共有するファイルを実際の場所で示します（`../form2e/layout.ras:2:12`）。
+- 共有できるのは `src/` のモジュールと型定義（`.d.ras`）です。テストは各プロジェクトの `test/` に置きます。
+- VBE で共有するモジュールに足したコードは、共有するフォルダーのファイルに取り込まれ、ほかのプロジェクトにも入ります。
+
+詳しくは [言語仕様](spec.md) の §15.2.1 にあります。
+
 ## 型定義の追加（types/）
 
 `ras.toml` の `workbook` を指定しないときのシートのコード名や、手書きの VBA・外部のライブラリの型は、`types/*.d.ras` に宣言します（[examples/sales-report](../../../examples/sales-report) の `types/sheets.d.ras`）。同梱の型定義は [型定義（Excel・VBA）](../types/excel.md) にあります。
+
+参照設定で使う COM ライブラリ（ADODB・社内の DLL など）の型定義は、`ras typegen` でタイプ ライブラリから作れます（仕様 §15.3）。タイプ ライブラリのファイル（`.tlb`、またはそれを持つ `.dll` / `.olb` / `.ocx` / `.exe`）を読むだけなので、Windows 以外でも動きます。
+
+```sh
+ras typegen "C:/Program Files/Common Files/System/ado/msado15.dll"   # types/ADODB.d.ras
+ras typegen mylib.tlb -o types/my.d.ras
+```
+
+```typescript nocheck
+const cn = new ADODB.Connection();        // VBA: Set cn = CreateObject("ADODB.Connection")
+cn.Open("Provider=...");
+```
+
+- ライブラリの名前の `declare namespace` に、列挙型・インターフェイス（プロパティとメソッド。綴りはタイプ ライブラリのまま）・クラス（coclass）を書きます。説明（helpstring）は JSDoc になります。
+- 生成する VBA は遅延バインディング（変数は `Object`、列挙値は数値）なので、ブックに参照設定は要りません。クラスは `@progId ライブラリ名.クラス名` の ProgID で `CreateObject` します。ProgID が違うクラス・作成できないクラスは、生成したファイルの `@progId` を直すか消してください。
+- 構造体（`struct`）と、ほかのライブラリの型（stdole の `IPictureDisp` など）は `any` になります。

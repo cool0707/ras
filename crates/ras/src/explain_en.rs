@@ -20,7 +20,7 @@ pub const EN: &[(&str, &str, &str, Option<&str>)] = &[
     ("E0107", "Range of an enum value", "The values of an enum must be integers that fit in an `int` (32-bit).", None),
     ("E0108", "Generic type alias", "Type aliases with type parameters, like `type Pair<T> = ...`, are not supported. Make a `struct` / `interface` generic, or write the concrete type.", None),
     ("E0109", "Placement of `namespace`", "`declare namespace` can only be used in type definition files (`types/*.d.ras`). In an ordinary module, the file itself is the namespace (`src/m.ras` is `M.foo()`, or `import * as m from \"src/m\"`).", None),
-    ("E0120", "`vba:` import", "`import ... from \"vba:Module1\"` (referring to a VBA module RAS does not manage) is not supported yet. Functions of hand-written VBA can be called once they are declared with `declare function` in `types/*.d.ras`.", None),
+    ("E0120", "Module of a `vba:` import not found", "`import ... from \"vba:Module1\"` imports the public `Sub`s / `Function`s, `Public` constants and variables and enums of `vba/Module1.bas`, a standard module of VBA that RAS does not manage. That file does not exist. Extract it from the workbook with `ras unpack` or `ras sync --pull`, or check the module name (case is ignored). Class, form and sheet modules cannot be imported.", None),
     (
         "E0121",
         "Module not found",
@@ -55,6 +55,7 @@ pub const EN: &[(&str, &str, &str, Option<&str>)] = &[
         None,
     ),
     ("E0162", "Generic function as an entry point", "A function with type parameters cannot be a macro entry point, `@on` or `@init` (its types are not known when Excel calls it). Wrap it in a function that calls it with concrete types.", None),
+    ("E0163", "How to write a ribbon callback", "Excel calls a function with `@ribbon` by the name written in the ribbon XML. It cannot also have `@macro`, `@on`, `@init` or `@udf`, and cannot be generic. Its arguments cannot be `byref`, `...` or `this`. A callback that gives a value, such as `getLabel`, returns it instead of using a `byref` argument (RAS generates the `Sub` with `ByRef returnedVal`).", None),
     ("E0170", "Type not found", "There is no type with the name in the type annotation. Check the spelling (it is case-sensitive), the `import`, and the namespace of host types (`Excel.Range`, `Scripting.Dictionary`). Writing a name that is not a type (a function or a variable) as a type also gives this error.", None),
     ("E0171", "Order of default type arguments", "The type parameters after one with a default type argument (`T = int`) need default type arguments too.", None),
     // ---- names

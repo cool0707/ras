@@ -632,6 +632,27 @@ impl<'p> Gen<'p> {
 
     pub(crate) fn global_ref(&mut self, v: VarId) -> String {
         let d = &self.prog.vars[v];
+        // A constant of a module of `vba/` is its value; a variable is kept by the debug run.
+        if d.declared && self.prog.modules[d.module].key.starts_with("vba:") {
+            fn literal(e: &ast::Expr) -> Option<String> {
+                match &e.kind {
+                    ast::ExprKind::Int { value, .. } => Some(value.to_string()),
+                    ast::ExprKind::Float { text, .. } => Some(text.clone()),
+                    ast::ExprKind::Str(s) => Some(js_str(s)),
+                    ast::ExprKind::Bool(b) => Some(b.to_string()),
+                    ast::ExprKind::Unary {
+                        op: ast::UnaryOp::Neg,
+                        operand,
+                    } => literal(operand).map(|v| format!("(-{v})")),
+                    _ => None,
+                }
+            }
+            let literal = d.init.as_deref().and_then(literal);
+            return match literal {
+                Some(v) if d.is_const => v,
+                _ => format!("$rt.vbaVars[{}]", js_str(d.vba_name())),
+            };
+        }
         if d.declared {
             return match self.prog.modules[d.module].key.as_str() {
                 "vba.d" => format!("$rt.vba.{}", d.vba_name()),
@@ -688,6 +709,23 @@ impl<'p> Gen<'p> {
                 None => self.zero(&d.ty),
             };
             self.w(format!("let {} = {init};", js_ident(&d.name)));
+        }
+        // The variables of the modules of `vba/` it imports start with the zero of their type.
+        for &t in &md.imports {
+            if !prog.modules[t].key.starts_with("vba:") {
+                continue;
+            }
+            for &v in &prog.modules[t].vars {
+                let d = &prog.vars[v];
+                if d.is_const {
+                    continue;
+                }
+                let key = js_str(d.vba_name());
+                let zero = self.zero(&d.ty);
+                self.w(format!(
+                    "if (!({key} in $rt.vbaVars)) $rt.vbaVars[{key}] = {zero};"
+                ));
+            }
         }
         for &s in &md.structs {
             let d = &prog.structs[s];

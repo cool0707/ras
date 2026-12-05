@@ -574,6 +574,19 @@ impl FnDef {
         }
     }
 
+    /// A ribbon callback (`@ribbon`, spec §12.5): public, wrapped like a macro entry, and called
+    /// by Excel by its name.
+    pub fn is_ribbon(&self) -> bool {
+        self.attrs.ribbon && self.kind == FnKind::Free && !self.is_generic()
+    }
+
+    /// A ribbon callback that gives a value (`getLabel`, `getEnabled`…): Excel passes the value
+    /// back through a last `ByRef returnedVal` argument, so the function is emitted under another
+    /// name, with a `Sub` of the callback's name around it.
+    pub fn ribbon_returns(&self) -> bool {
+        self.is_ribbon() && self.ret_ty() != Type::Void
+    }
+
     /// A function the debugger can start (spec §14.10): one without required arguments that
     /// Excel does not call by itself. Only meaningful for functions with a body.
     pub fn is_debug_entry(&self) -> bool {
@@ -625,6 +638,19 @@ impl FieldDef {
 }
 
 /// The name after `@emitAs` in a doc comment.
+/// The ProgID of `@progId Library.Class` in a doc comment.
+fn doc_prog_id(doc: &str) -> Option<&str> {
+    let rest = &doc[doc.find("@progId")? + "@progId".len()..];
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let id = rest
+        .trim_start()
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
+        .next()?;
+    (!id.is_empty()).then_some(id)
+}
+
 fn emit_as(doc: &str) -> Option<&str> {
     let rest = &doc[doc.find("@emitAs")? + "@emitAs".len()..];
     if !rest.starts_with(char::is_whitespace) {
@@ -1210,6 +1236,22 @@ impl ModuleData {
     pub fn is_test(&self) -> bool {
         self.kind == ModuleKind::User && self.key.starts_with(crate::collect::TEST_KEY_PREFIX)
     }
+
+    /// A standard module of `src/`: a file of `src/` or of a shared folder (spec §15.2.1).
+    pub fn is_src(&self) -> bool {
+        self.kind == ModuleKind::User && !self.key.starts_with(['@', '<']) && self.form.is_none()
+    }
+
+    /// The file's path in the project, as `import` writes it (with `.ras`): `rel_path`, except
+    /// for a module of a shared folder, which is where `[[shared]] into` puts it
+    /// (`src/common/str.ras` for `../common/str.ras`; spec §15.2.1).
+    pub fn project_path(&self) -> std::borrow::Cow<'_, str> {
+        if self.is_src() && !self.rel_path.starts_with("src/") {
+            format!("src/{}.ras", self.key).into()
+        } else {
+            self.rel_path.as_str().into()
+        }
+    }
 }
 
 impl Program {
@@ -1235,13 +1277,34 @@ impl Program {
 
     /// The bundled host class a ProgID creates (`Scripting.FileSystemObject`), in any case.
     pub fn class_of_prog_id(&self, id: &str) -> Option<ClassId> {
-        let (_, ns, name) = PROG_IDS
-            .iter()
-            .find(|(p, ..)| p.eq_ignore_ascii_case(id.trim()))?;
-        match self.namespaces.get(*ns)?.get(*name)? {
-            Sym::Class(c) => Some(*c),
-            _ => None,
+        let id = id.trim();
+        if let Some((_, ns, name)) = PROG_IDS.iter().find(|(p, ..)| p.eq_ignore_ascii_case(id)) {
+            return match self.namespaces.get(*ns)?.get(*name)? {
+                Sym::Class(c) => Some(*c),
+                _ => None,
+            };
         }
+        // A type definition's class with `@progId` (`ras typegen`, spec §15.3).
+        self.classes.iter().position(|c| {
+            c.kind == ClassKind::Host
+                && c.doc
+                    .as_deref()
+                    .and_then(doc_prog_id)
+                    .is_some_and(|p| p.eq_ignore_ascii_case(id))
+        })
+    }
+
+    /// The ProgID `new` creates a host class with: that of a bundled library, or the `@progId`
+    /// of its doc comment in a type definition (`ras typegen`, spec §15.3).
+    pub fn class_prog_id(&self, c: ClassId) -> Option<String> {
+        let def = &self.classes[c];
+        if let Some(id) = prog_id(def.namespace.as_deref(), &def.name) {
+            return Some(id.to_string());
+        }
+        if def.kind != ClassKind::Host {
+            return None;
+        }
+        def.doc.as_deref().and_then(doc_prog_id).map(str::to_string)
     }
 
     /// Where what `sym` names is declared, when it is in a module.

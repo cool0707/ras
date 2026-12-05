@@ -518,6 +518,203 @@ pub(crate) struct PackageEdits {
     pub vba_part: String,
 }
 
+pub(crate) const REL_CUSTOM_UI: &str =
+    "http://schemas.microsoft.com/office/2006/relationships/ui/extensibility";
+pub(crate) const REL_CUSTOM_UI14: &str =
+    "http://schemas.microsoft.com/office/2007/relationships/ui/extensibility";
+const NS_CUSTOM_UI14: &str = "http://schemas.microsoft.com/office/2009/07/customui";
+const ROOT_RELS_PART: &str = "_rels/.rels";
+
+/// The ribbon XML (`customUI`) of a package: the text of the part, `None` when it has none.
+/// The part of Office 2010 (`customUI14.xml`) comes before that of Office 2007, as in Excel.
+pub(crate) fn read_custom_ui(package: &mut Package) -> Result<Option<String>, OvbaError> {
+    let Some(rels) = read_utf8_part(package, ROOT_RELS_PART)? else {
+        return Ok(None);
+    };
+    let found = parse_relationships(&rels);
+    for rel_type in [REL_CUSTOM_UI14, REL_CUSTOM_UI] {
+        if let Some(r) = found.iter().find(|r| r.rel_type == rel_type && !r.external) {
+            return read_utf8_part(package, &resolve_target("", &r.target));
+        }
+    }
+    Ok(None)
+}
+
+/// Adds to `edits` what makes `text` the ribbon XML of the package: the `customUI` part of the
+/// version its namespace names (`customUI/customUI14.xml` for Office 2010 and later,
+/// `customUI/customUI.xml` for Office 2007), its relationship in `_rels/.rels` and, without a
+/// default for `.xml`, its content type. A ribbon of the other version is removed (Excel would
+/// show it instead or as well). Nothing is added when the package already has the same text.
+pub(crate) fn plan_custom_ui(
+    package: &mut Package,
+    text: &str,
+    edits: &mut PackageEdits,
+) -> Result<bool, OvbaError> {
+    let root = xml::tags(text)
+        .next()
+        .filter(|t| t.kind != TagKind::Close && t.local_name() == "customUI")
+        .ok_or_else(|| {
+            OvbaError::InvalidRequest(
+                "the ribbon XML must have a `customUI` element at its root".into(),
+            )
+        })?;
+    let namespace = root
+        .attributes()
+        .into_iter()
+        .find(|a| match root.prefix().strip_suffix(':') {
+            Some(prefix) => a.name.strip_prefix("xmlns:") == Some(prefix),
+            None => a.name == "xmlns",
+        })
+        .map(|a| a.value())
+        .unwrap_or_default();
+    let (rel_type, other_type, part) = if namespace == NS_CUSTOM_UI14 {
+        (REL_CUSTOM_UI14, REL_CUSTOM_UI, "customUI/customUI14.xml")
+    } else {
+        (REL_CUSTOM_UI, REL_CUSTOM_UI14, "customUI/customUI.xml")
+    };
+    let rels_name = package
+        .find(ROOT_RELS_PART)
+        .map(str::to_string)
+        .ok_or_else(|| OvbaError::Format("the package has no _rels/.rels".into()))?;
+    let rels_text = match edits.replace.get(&rels_name) {
+        Some(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+        None => read_utf8_part(package, &rels_name)?.unwrap_or_default(),
+    };
+    let mut rel_edits = Edits::default();
+    let mut target_part = None;
+    let mut removed_parts = Vec::new();
+    for tag in xml::tags(&rels_text) {
+        if tag.kind == TagKind::Close || tag.local_name() != "Relationship" {
+            continue;
+        }
+        let t = tag.attr("Type").unwrap_or_default();
+        let target = resolve_target("", &tag.attr("Target").unwrap_or_default());
+        if t == rel_type && target_part.is_none() {
+            target_part = Some(target);
+        } else if t == rel_type || t == other_type {
+            rel_edits.replace(tag.start, tag.end, "");
+            removed_parts.push(target);
+        }
+    }
+    let part = match target_part {
+        Some(existing) => existing,
+        None => {
+            let existing = parse_relationships(&rels_text);
+            let mut n = existing.len() + 1;
+            let id = loop {
+                let candidate = format!("rId{n}");
+                if !existing.iter().any(|r| r.id == candidate) {
+                    break candidate;
+                }
+                n += 1;
+            };
+            let close = xml::tags(&rels_text)
+                .filter(|t| t.kind == TagKind::Close && t.local_name() == "Relationships")
+                .last()
+                .map(|t| t.start)
+                .ok_or_else(|| {
+                    OvbaError::Format("_rels/.rels has no Relationships element".into())
+                })?;
+            rel_edits.insert(
+                close,
+                format!("<Relationship Id=\"{id}\" Type=\"{rel_type}\" Target=\"{part}\"/>"),
+            );
+            part.to_string()
+        }
+    };
+    let bytes = text.as_bytes().to_vec();
+    let current = match package.find(&part).map(str::to_string) {
+        Some(name) => {
+            let old = package.read(&name)?;
+            Some((name, old))
+        }
+        None => None,
+    };
+    let same = current
+        .as_ref()
+        .is_some_and(|(_, old)| old.as_deref() == Some(bytes.as_slice()));
+    if same && rel_edits.is_empty() {
+        return Ok(false);
+    }
+    if !rel_edits.is_empty() {
+        edits
+            .replace
+            .insert(rels_name, rel_edits.apply(&rels_text).into_bytes());
+    }
+    for removed in &removed_parts {
+        if let Some(name) = package.find(removed) {
+            if !name.eq_ignore_ascii_case(&part) {
+                edits.remove.insert(name.to_string());
+            }
+        }
+    }
+    match current {
+        Some((name, _)) => {
+            if !same {
+                edits.replace.insert(name, bytes);
+            }
+        }
+        None => edits.add.push((part.clone(), bytes)),
+    }
+
+    // ---- [Content_Types].xml: the part is XML; no override for a removed part ----
+    let types_name = package
+        .find(CONTENT_TYPES_PART)
+        .map(str::to_string)
+        .ok_or_else(|| OvbaError::Format("the package has no [Content_Types].xml".into()))?;
+    let types = match edits.replace.get(&types_name) {
+        Some(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+        None => read_utf8_part(package, &types_name)?.unwrap_or_default(),
+    };
+    let mut type_edits = Edits::default();
+    let mut xml_default = false;
+    let mut own_override = false;
+    let mut close = None;
+    let part_name = format!("/{part}");
+    for tag in xml::tags(&types) {
+        match (tag.local_name(), tag.kind) {
+            ("Types", TagKind::Close) => close = Some(tag.start),
+            ("Default", TagKind::Open | TagKind::Empty) => {
+                if tag
+                    .attr("Extension")
+                    .is_some_and(|e| e.eq_ignore_ascii_case("xml"))
+                {
+                    xml_default = true;
+                }
+            }
+            ("Override", TagKind::Open | TagKind::Empty) => {
+                let name = tag.attr("PartName").unwrap_or_default();
+                if name.eq_ignore_ascii_case(&part_name) {
+                    own_override = true;
+                } else if removed_parts
+                    .iter()
+                    .any(|r| name.eq_ignore_ascii_case(&format!("/{r}")))
+                {
+                    type_edits.replace(tag.start, tag.end, "");
+                }
+            }
+            _ => {}
+        }
+    }
+    if !xml_default && !own_override {
+        let close = close
+            .ok_or_else(|| OvbaError::Format("[Content_Types].xml has no Types element".into()))?;
+        type_edits.insert(
+            close,
+            format!(
+                "<Override PartName=\"{}\" ContentType=\"application/xml\"/>",
+                xml::escape_attr(&part_name)
+            ),
+        );
+    }
+    if !type_edits.is_empty() {
+        edits
+            .replace
+            .insert(types_name, type_edits.apply(&types).into_bytes());
+    }
+    Ok(true)
+}
+
 /// Computes the new contents of every XML part that has to change. The
 /// VBA project part itself is added to the result by the caller.
 pub(crate) fn plan_package_edits(
@@ -841,6 +1038,33 @@ pub fn workbook_code_names(book: &std::path::Path) -> Result<CodeNames, OvbaErro
     let bytes = std::fs::read(book).map_err(crate::pack::map_open_error)?;
     let mut package = Package::open(bytes)?;
     Ok(analyze(&mut package)?.code_names())
+}
+
+/// The callbacks a ribbon XML names: `(attribute, procedure)` for each `onLoad`, `onAction`,
+/// `onChange`, `loadImage` and `get…` attribute, in document order. A callback that gives a
+/// value (`get…`, `loadImage`) has an attribute starting with `get` or `load`.
+pub fn custom_ui_callbacks(text: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for tag in xml::tags(text) {
+        for a in tag.attributes() {
+            let name = a.local_name();
+            let callback = matches!(name, "onLoad" | "onAction" | "onChange" | "loadImage")
+                || name
+                    .strip_prefix("get")
+                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()));
+            if callback && !a.name.starts_with("xmlns") {
+                found.push((name.to_string(), a.value()));
+            }
+        }
+    }
+    found
+}
+
+/// The ribbon XML (`customUI`) of a workbook, `None` when it has none (RAS specification §12.5).
+pub fn workbook_custom_ui(book: &std::path::Path) -> Result<Option<String>, OvbaError> {
+    let bytes = std::fs::read(book).map_err(crate::pack::map_open_error)?;
+    let mut package = Package::open(bytes)?;
+    read_custom_ui(&mut package)
 }
 
 /// The MSForms control (`CommandButton`, `TextBox`, …) of an ActiveX class id; empty for

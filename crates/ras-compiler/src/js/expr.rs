@@ -1754,6 +1754,8 @@ impl<'p> Gen<'p> {
             ResumeAll => "$rt.resume(63)".into(),
             Status => format!("$rt.status({})", arg(0, "\"\"")),
             Sleep => format!("$rt.sleep({argv})"),
+            // No ribbon without Excel.
+            RibbonUI => "null".into(),
             ConsoleTime => format!("$rt.consoleTime({})", arg(0, "\"default\"")),
             ConsoleTimeLog => format!("$rt.consoleTimeLog({}, false)", arg(0, "\"default\"")),
             ConsoleTimeEnd => format!("$rt.consoleTimeLog({}, true)", arg(0, "\"default\"")),

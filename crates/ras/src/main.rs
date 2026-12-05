@@ -14,9 +14,14 @@ mod excel;
 mod explain;
 mod forms;
 mod help_en;
+mod project;
+mod ribbon;
 mod run;
 mod sheet;
 mod test;
+mod typegen;
+mod typelib;
+mod unmanaged;
 use ras_compiler::vba::VModuleKind;
 use ras_compiler::{BuildOptions, BuildOutput, Config, Diagnostic, ModuleKind, Program, Severity};
 
@@ -91,7 +96,7 @@ enum Command {
         /// VBE 上で編集された RAS 管理モジュール（ドリフト）を上書きする
         #[arg(long)]
         overwrite: bool,
-        /// 画面に表示しない Excel を起動して、その Excel から書き込む（未実装）
+        /// 画面に表示しない Excel を起動して、その Excel から書き込む（Windows のみ。ブックのマクロは実行しない）
         #[arg(long)]
         via_excel: bool,
     },
@@ -131,6 +136,11 @@ enum Command {
         #[command(subcommand)]
         action: book::BookCommand,
     },
+    /// プロジェクトの名前の変更（ras.toml・ブック・フォルダー）
+    Project {
+        #[command(subcommand)]
+        action: project::ProjectCommand,
+    },
     /// シートの追加・複製・削除・名前の変更を、ブックと objects/ のファイルに一緒に行う
     Sheet {
         #[command(subcommand)]
@@ -153,14 +163,33 @@ enum Command {
         /// VBE 上で編集された RAS 管理モジュール（ドリフト）と、同名の手書きモジュール・VBE で作ったフォームを上書きする
         #[arg(long)]
         overwrite: bool,
-        /// Excel → ローカル方向に同期する（未実装）
+        /// ブックの手書きの VBA を vba/ に取り込む（Excel → ローカル。保存されたブックのファイルを読む）
         #[arg(long)]
         pull: bool,
     },
-    /// VBA プロジェクトへのアクセス許可と RASBridge のインストール（未実装）
-    Setup,
-    /// COM タイプライブラリから型定義（.d.ras）を生成する（未実装）
-    Typegen { typelib: String },
+    /// Excel の「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」を有効にする（ライブ同期に必要。Windows のみ）
+    Setup {
+        /// 確認せずに設定する
+        #[arg(short, long)]
+        yes: bool,
+        /// 今の設定を表示するだけで、変えない
+        #[arg(long, conflicts_with = "disable")]
+        check: bool,
+        /// 設定を無効に戻す
+        #[arg(long)]
+        disable: bool,
+    },
+    /// COM タイプライブラリ（.tlb、またはタイプライブラリを持つ .dll / .olb / .ocx / .exe）から型定義（.d.ras）を生成する
+    Typegen {
+        /// タイプライブラリのファイル
+        typelib: PathBuf,
+        /// 書き込むファイル（既定: プロジェクトの types/<ライブラリ名>.d.ras）
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// ファイルに書かず、標準出力に出す
+        #[arg(long, conflicts_with = "output")]
+        stdout: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1006,6 +1035,21 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
             }),
         }
     }
+    // With `pull-unmanaged = false`, the hand-written modules of `vba/` are written back
+    // (spec §14.7, §14.9.2).
+    let write_back = if cfg.sync.pull_unmanaged {
+        unmanaged::WriteBack::default()
+    } else {
+        let written = ras_sync::written_modules(root);
+        let is_ras = |name: &str| {
+            out.files.iter().any(|f| f.name.eq_ignore_ascii_case(name))
+                || adopted(name)
+                || written.iter().any(|w| w.eq_ignore_ascii_case(name))
+        };
+        unmanaged::write_back(root, existing.project.as_ref(), &is_ras, p.overwrite)?
+    };
+    modules.extend(write_back.modules.iter().cloned());
+    let custom_ui = ribbon::load(root, &prog)?;
     let req = ras_ovba::PackRequest {
         book: book.clone(),
         output: p.output.map(Path::to_path_buf),
@@ -1018,6 +1062,7 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
         rename_modules: Vec::new(),
         prune_documents: false,
         forms: user_forms,
+        custom_ui,
         backup_dir: Some(root.join("build").join("backup")),
         backup_generations: prog.config.pack.backup_generations,
     };
@@ -1028,6 +1073,10 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
             if p.output.is_none() {
                 let not_written: Vec<String> = out.files.iter().filter(|f| pending(&f.name)).map(|f| f.name.clone()).collect();
                 ras_sync::save_written(root, &out.files, &not_written)?;
+                write_back.finish(root)?;
+            }
+            for w in write_back.warnings() {
+                eprintln!("warning: {w}");
             }
             for w in &rep.warnings {
                 eprintln!("warning: {w}");
@@ -1044,6 +1093,9 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
                 rep.unchanged.len()
                 )
             ); }
+            if rep.custom_ui_written && !p.quiet {
+                println!("{}", trf!("{} をブックのリボンに書き込みました", "Wrote {} into the ribbon of the workbook", ribbon::FILE));
+            }
             Ok(ExitCode::SUCCESS)
         }
         Err(ras_ovba::OvbaError::Locked) => Err(locked()),
@@ -1074,6 +1126,52 @@ fn live_sync(root: &Path, args: &BuildArgs, overwrite: bool) -> Result<Option<Ex
         Err(ras_sync::SyncError::NotOpen(_) | ras_sync::SyncError::Unsupported) => return Ok(None),
         Err(e) => return Err(e.to_string()),
     }
+    let synced = sync_session(
+        root,
+        args,
+        overwrite,
+        &cfg,
+        &book,
+        &mut session,
+        &SyncHow::Live,
+    )?;
+    Ok(Some(synced.code))
+}
+
+/// Who drives [`sync_session`].
+enum SyncHow {
+    /// `ras sync` (and `ras watch`): the workbook open in Excel.
+    Live,
+    /// `ras pack --via-excel`: a hidden Excel; `record` = the workbook itself is saved (no `--output`).
+    ViaExcel { record: bool },
+}
+
+/// What [`sync_session`] did.
+struct Synced {
+    code: ExitCode,
+    /// The program, when it compiled.
+    prog: Option<Program>,
+}
+
+/// Takes over the workbook's hand-written VBA, compiles the project and writes it into the
+/// workbook of `session` (spec §14.6, §14.7).
+fn sync_session(
+    root: &Path,
+    args: &BuildArgs,
+    overwrite: bool,
+    cfg: &Config,
+    book: &Path,
+    session: &mut ras_sync::Session,
+    how: &SyncHow,
+) -> Result<Synced, String> {
+    let command = match how {
+        SyncHow::Live => "ras sync",
+        SyncHow::ViaExcel { .. } => "ras pack --via-excel",
+    };
+    let failed = Synced {
+        code: ExitCode::from(1),
+        prog: None,
+    };
     // The hand-written VBA of the workbook is taken over into the project first (spec §14.7.1),
     // and the sheets without a file get one (spec §14.7.2).
     let prepared = if cfg.sync.pull_unmanaged || cfg.sync.sheet_files {
@@ -1084,13 +1182,13 @@ fn live_sync(root: &Path, args: &BuildArgs, overwrite: bool) -> Result<Option<Ex
         ras_sync::Prepared::default()
     };
     report_take_over(&prepared);
-    let Some((prog, out)) = compile_with(root, args, Some(&book), true, false)? else {
-        return Ok(Some(ExitCode::from(1)));
+    let Some((prog, out)) = compile_with(root, args, Some(book), true, false)? else {
+        return Ok(failed);
     };
     write_build(root, &prog, &out)?;
     let codepage = prog.config.target.codepage;
     let Some(user_forms) = load_forms(root, codepage, &out)? else {
-        return Ok(Some(ExitCode::from(1)));
+        return Ok(failed);
     };
     let rep = session
         .apply(
@@ -1107,9 +1205,11 @@ fn live_sync(root: &Path, args: &BuildArgs, overwrite: bool) -> Result<Option<Ex
     let mut not_written = rep.drifted.clone();
     not_written.extend(rep.pending.iter().cloned());
     not_written.extend(prepared.pending.iter().map(|p| p.generated.clone()));
-    ras_sync::save_written(root, &out.files, &not_written)?;
+    if !matches!(how, SyncHow::ViaExcel { record: false }) {
+        ras_sync::save_written(root, &out.files, &not_written)?;
+    }
     for foreign in &rep.foreign {
-        eprintln!("warning: {}", foreign.warning("ras sync"));
+        eprintln!("warning: {}", foreign.warning(command));
     }
     println!(
         "{}",
@@ -1121,17 +1221,96 @@ fn live_sync(root: &Path, args: &BuildArgs, overwrite: bool) -> Result<Option<Ex
         )
     );
     if rep.drifted.is_empty() {
-        return Ok(Some(ExitCode::SUCCESS));
+        return Ok(Synced {
+            code: ExitCode::SUCCESS,
+            prog: Some(prog),
+        });
     }
     eprintln!(
         "warning: {}",
         trf!(
-            "次の RAS 管理モジュールは VBE 上で編集されているため、上書きしていません（ドリフト）: {}\n  RAS の出力で上書きするには `ras sync --overwrite` を実行してください",
-            "these RAS-managed modules were edited in the VBE and were not overwritten (drift): {}\n  To overwrite them with the RAS output, run `ras sync --overwrite`",
+            "次の RAS 管理モジュールは VBE 上で編集されているため、上書きしていません（ドリフト）: {}\n  RAS の出力で上書きするには `{command} --overwrite` を実行してください",
+            "these RAS-managed modules were edited in the VBE and were not overwritten (drift): {}\n  To overwrite them with the RAS output, run `{command} --overwrite`",
             rep.drifted.join(", ")
         )
     );
-    Ok(Some(ExitCode::from(1)))
+    Ok(Synced {
+        code: ExitCode::from(1),
+        prog: Some(prog),
+    })
+}
+
+/// `ras pack --via-excel`: writes the project into the workbook through a new Excel that is not
+/// shown, as the live sync writes into an open workbook (spec §14.9). The ribbon is written into
+/// the saved file afterwards, offline.
+fn pack_via_excel(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, String> {
+    let (cfg, _) = ras_compiler::load_project(root)?;
+    let Some(book) = workbook_path(root, &cfg, p.book) else {
+        return Err(tr!("対象ブックが指定されていません。`ras pack <book>` か ras.toml の project.workbook で指定してください", "No workbook specified. Specify it with `ras pack <book>` or project.workbook in ras.toml").into());
+    };
+    if !book.is_file() {
+        return Err(trf!("{} が見つかりません", "{} not found", book.display()));
+    }
+    if p.convert {
+        return Err(tr!("--via-excel と --convert は一緒に使えません。.xlsx を変換するときは --via-excel を付けずに実行してください", "--via-excel cannot be used with --convert. To convert a .xlsx, run without --via-excel").into());
+    }
+    if is_open_in_excel(&book) {
+        return Err(trf!(
+            "{} は Excel で開かれています。開いているブックへは `ras sync` で反映してください",
+            "{} is open in Excel. Use `ras sync` to update an open workbook",
+            book.display()
+        ));
+    }
+    let mut session = ras_sync::Session::new(&book);
+    match session.open_hidden() {
+        Ok(()) => {}
+        Err(ras_sync::SyncError::Unsupported) => {
+            return Err(tr!("--via-excel は Windows（Excel のインストールされた環境）でだけ使えます。--via-excel を付けなければ、Excel を使わずに書き込めます", "--via-excel works only on Windows with Excel installed. Without --via-excel, ras pack writes without Excel").into());
+        }
+        Err(e) => return Err(e.to_string()),
+    }
+    let how = SyncHow::ViaExcel {
+        record: p.output.is_none(),
+    };
+    let synced = sync_session(root, args, p.overwrite, &cfg, &book, &mut session, &how);
+    // The workbook is saved only when something was written; Excel quits in any case.
+    let save = matches!(&synced, Ok(s) if s.prog.is_some());
+    let closed = session.close_hidden(save, p.output);
+    let synced = synced?;
+    closed.map_err(|e| e.to_string())?;
+    let target = p.output.map(Path::to_path_buf).unwrap_or(book);
+    if let Some(prog) = &synced.prog {
+        if let Some(custom_ui) = ribbon::load(root, prog)? {
+            let req = ras_ovba::PackRequest {
+                book: target.clone(),
+                codepage: prog.config.target.codepage,
+                custom_ui: Some(custom_ui),
+                ..Default::default()
+            };
+            let rep = ras_ovba::pack(&req).map_err(|e| format!("{}: {e}", target.display()))?;
+            if rep.custom_ui_written && !p.quiet {
+                println!(
+                    "{}",
+                    trf!(
+                        "{} をブックのリボンに書き込みました",
+                        "Wrote {} into the ribbon of the workbook",
+                        ribbon::FILE
+                    )
+                );
+            }
+        }
+    }
+    if save && !p.quiet {
+        println!(
+            "{}",
+            trf!(
+                "{} を保存しました（Excel 経由）",
+                "Saved {} (through Excel)",
+                target.display()
+            )
+        );
+    }
+    Ok(synced.code)
 }
 
 fn cmd_sync(root: &Path, args: &BuildArgs, overwrite: bool) -> Result<ExitCode, String> {
@@ -1258,12 +1437,44 @@ fn stale_owner_hint(book: &Path) -> String {
     }
 }
 
+/// `ras sync --pull`: takes the hand-written modules of the workbook file into `vba/`, keeping
+/// what changed only there (spec §14.7).
+fn cmd_pull(root: &Path, overwrite: bool) -> Result<ExitCode, String> {
+    let (cfg, _) = ras_compiler::load_project(root)?;
+    let Some(book) = workbook_path(root, &cfg, None) else {
+        return Err(tr!(
+            "対象ブックが指定されていません。ras.toml の project.workbook で指定してください",
+            "No workbook specified. Specify it with project.workbook in ras.toml"
+        )
+        .into());
+    };
+    if is_open_in_excel(&book) {
+        eprintln!("warning: {}", trf!("{} は Excel で開かれています。保存されている内容を読みます（保存していない変更は入りません）", "{} is open in Excel; its saved contents are read (changes not saved are not included)", book.display()));
+    }
+    let unpacked = ras_ovba::unpack(&book).map_err(|e| format!("{}: {e}", book.display()))?;
+    let Some(project) = unpacked.project else {
+        println!(
+            "{}",
+            trf!(
+                "{} に VBA プロジェクトはありません",
+                "{} has no VBA project",
+                book.display()
+            )
+        );
+        return Ok(ExitCode::SUCCESS);
+    };
+    let rep = unmanaged::extract(root, &project, unmanaged::Extract::Pull { overwrite })?;
+    println!("{}", trf!("非管理モジュール {} 個を {} に取り込みました（vba/ 側だけの変更を残したもの {} 個、RAS 管理 {} 個、ドリフト {} 個）", "Took {} unmanaged modules into {} ({} kept with changes only in vba/, {} managed by RAS, {} drifted)", rep.written, unmanaged::dir(root).display(), rep.kept.len(), rep.managed, rep.drifted));
+    Ok(ExitCode::SUCCESS)
+}
+
 fn cmd_unpack(root: &Path, book: Option<&Path>) -> Result<ExitCode, String> {
     let (cfg, _) = ras_compiler::load_project(root)?;
     let Some(book) = workbook_path(root, &cfg, book) else {
         return Err(tr!("対象ブックが指定されていません", "No workbook specified").into());
     };
     let unpacked = ras_ovba::unpack(&book).map_err(|e| format!("{}: {e}", book.display()))?;
+    ribbon::unpack(root, &book)?;
     let Some(project) = unpacked.project else {
         println!(
             "{}",
@@ -1278,59 +1489,13 @@ fn cmd_unpack(root: &Path, book: Option<&Path>) -> Result<ExitCode, String> {
     for name in &project.stomped_modules {
         eprintln!("warning: {}", trf!("モジュール `{name}` はソースと P-code が一致しません（VBA stomping の疑い）。ソース側を正として取り出します", "the source and the P-code of module `{name}` do not match (possible VBA stomping); the source is extracted"));
     }
-    let vba_dir = root.join("vba");
-    let drift_dir = root.join("build").join("drift");
-    let (mut written, mut managed, mut drifted) = (0, 0, 0);
-    for m in &project.modules {
-        // The Attribute header is not part of the code pane.
-        let code: String = m
-            .source
-            .replace("\r\n", "\n")
-            .lines()
-            .skip_while(|l| l.starts_with("Attribute ") || l.starts_with("VERSION "))
-            .map(|l| format!("{l}\n"))
-            .collect();
-        match ras_compiler::emit::has_drifted(&m.source) {
-            Some(false) => managed += 1,
-            Some(true) => {
-                // RAS-managed module edited in the VBE: keep the VBE side for the user to compare.
-                std::fs::create_dir_all(&drift_dir).map_err(|e| e.to_string())?;
-                std::fs::write(drift_dir.join(format!("{}.vba", m.name)), &code)
-                    .map_err(|e| e.to_string())?;
-                eprintln!("warning: {}", trf!("RAS 管理モジュール `{}` は VBE 上で編集されています。VBE 側の内容を build/drift/{}.vba に保存しました", "the RAS-managed module `{}` was edited in the VBE; the VBE version was saved to build/drift/{}.vba", m.name, m.name));
-                drifted += 1;
-            }
-            None if m.kind == ras_ovba::ModuleKind::Form
-                && ras_ovba::is_generated_form(&m.source) =>
-            {
-                managed += 1
-            }
-            None => {
-                let ext = match m.kind {
-                    ras_ovba::ModuleKind::Standard => "bas",
-                    ras_ovba::ModuleKind::Form => "frm",
-                    _ => "cls",
-                };
-                // Document modules: only the hand-written part outside the RAS-managed region.
-                let text = if m.kind == ras_ovba::ModuleKind::Document {
-                    ras_ovba::merge_managed_region(&m.source, "").replace("\r\n", "\n")
-                } else {
-                    m.source.replace("\r\n", "\n")
-                };
-                if m.kind == ras_ovba::ModuleKind::Document
-                    && text
-                        .lines()
-                        .all(|l| l.starts_with("Attribute ") || l.trim().is_empty())
-                {
-                    continue;
-                }
-                std::fs::create_dir_all(&vba_dir).map_err(|e| e.to_string())?;
-                std::fs::write(vba_dir.join(format!("{}.{ext}", m.name)), text)
-                    .map_err(|e| e.to_string())?;
-                written += 1;
-            }
-        }
-    }
+    let vba_dir = unmanaged::dir(root);
+    let unmanaged::Extracted {
+        written,
+        managed,
+        drifted,
+        ..
+    } = unmanaged::extract(root, &project, unmanaged::Extract::Replace)?;
     println!("{}", trf!("非管理モジュール {written} 個を {} に取り出しました（RAS 管理 {managed} 個、ドリフト {drifted} 個）", "Extracted {written} unmanaged modules to {} ({managed} managed by RAS, {drifted} drifted)", vba_dir.display()));
     Ok(ExitCode::SUCCESS)
 }
@@ -1538,6 +1703,20 @@ fn cmd_fmt(root: Option<&Path>, files: &[PathBuf], check: bool) -> Result<ExitCo
     })
 }
 
+/// The folders of `[[shared]]` in `ras.toml` (spec §15.2.1), which `--watch` watches too.
+fn shared_dirs(root: &Path) -> Vec<PathBuf> {
+    std::fs::read_to_string(root.join("ras.toml"))
+        .ok()
+        .and_then(|text| ras_compiler::Config::from_toml(&text).ok())
+        .map(|config| {
+            ras_compiler::shared_dirs(root, &config)
+                .into_iter()
+                .map(|(dir, _)| dir)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn cmd_watch(root: &Path, args: &BuildArgs) -> Result<ExitCode, String> {
     use notify::{RecursiveMode, Watcher};
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1547,8 +1726,11 @@ fn cmd_watch(root: &Path, args: &BuildArgs) -> Result<ExitCode, String> {
         }
     })
     .map_err(|e| e.to_string())?;
-    for sub in ["src", "types", "forms", "ras.toml"] {
-        let p = root.join(sub);
+    for p in ["src", "types", "forms", "ras.toml"]
+        .iter()
+        .map(|sub| root.join(sub))
+        .chain(crate::shared_dirs(root))
+    {
         if p.exists() {
             watcher
                 .watch(&p, RecursiveMode::Recursive)
@@ -1624,11 +1806,109 @@ fn is_source_event(ev: &notify::Event) -> bool {
         })
 }
 
-fn unimplemented_cmd(what: &str, detail: &str) -> Result<ExitCode, String> {
-    Err(trf!(
-        "`{what}` はこの版では未実装です。{detail}",
-        "`{what}` is not implemented in this version. {detail}"
-    ))
+/// `ras setup`: turns on "Trust access to the VBA project object model" for each version of
+/// Excel of the user (the registry value `AccessVBOM`), after asking (spec §14.2).
+fn cmd_setup(yes: bool, check: bool, disable: bool) -> Result<ExitCode, String> {
+    use std::io::{BufRead, IsTerminal, Write};
+    let settings = match ras_sync::setup::vbom_settings() {
+        Ok(s) => s,
+        Err(ras_sync::SyncError::Unsupported) => {
+            return Err(tr!("ras setup は Windows 用です（Excel の設定を変えます）。この環境では、Excel を使わない `ras pack` でブックに書き込めます", "ras setup is for Windows (it changes a setting of Excel). Here, `ras pack` writes into the workbook without Excel").into());
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    if settings.is_empty() {
+        return Err(tr!("この Windows ユーザーの Excel の設定が見つかりません。Excel を一度起動してから、もう一度実行してください", "No Excel settings were found for this Windows user. Start Excel once, then run this again").into());
+    }
+    let state = |on: bool| {
+        if on {
+            tr!("有効", "on")
+        } else {
+            tr!("無効", "off")
+        }
+    };
+    for s in &settings {
+        let policy = match s.policy {
+            Some(v) => trf!(
+                "（ポリシーで{}に固定）",
+                " (fixed {} by policy)",
+                state(v != 0)
+            ),
+            None => String::new(),
+        };
+        println!("Excel {}: {}{policy}", s.version, state(s.trusted()));
+    }
+    if check {
+        return Ok(if settings.iter().any(|s| s.trusted()) {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        });
+    }
+    let on = !disable;
+    let targets: Vec<&ras_sync::setup::VbomSetting> = settings
+        .iter()
+        .filter(|s| s.user.is_some_and(|v| v != 0) != on)
+        .collect();
+    if targets.is_empty() {
+        println!(
+            "{}",
+            trf!(
+                "変更はありません（すでに{}です）",
+                "Nothing to change (already {})",
+                state(on)
+            )
+        );
+    } else {
+        println!(
+            "{}",
+            trf!(
+                "「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」を{}にします。次のレジストリ値（DWORD）を {} にします:",
+                "This turns {} \"Trust access to the VBA project object model\". It sets these registry values (DWORD) to {}:",
+                state(on),
+                u32::from(on)
+            )
+        );
+        for s in &targets {
+            println!(
+                "  HKEY_CURRENT_USER\\{}\\AccessVBOM",
+                ras_sync::setup::key_path(&s.version)
+            );
+        }
+        if on {
+            println!("{}", tr!("  有効にすると、このユーザーが実行するプログラムはブックの VBA を読み書きできます（ras の同期に必要です）。", "  When it is on, programs this user runs can read and write the VBA of workbooks (the sync of ras needs this)."));
+        }
+        if !yes {
+            if !std::io::stdin().is_terminal() {
+                return Err(tr!("確認できないため設定しませんでした。設定してよい場合は --yes を付けてください", "Nothing was changed because there is no one to confirm. Add --yes to change it").into());
+            }
+            print!("{}", tr!("続けますか？ [y/N] ", "Continue? [y/N] "));
+            let _ = std::io::stdout().flush();
+            let mut answer = String::new();
+            let _ = std::io::stdin().lock().read_line(&mut answer);
+            if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+                println!("{}", tr!("何も変えませんでした", "Nothing was changed"));
+                return Ok(ExitCode::from(1));
+            }
+        }
+        for s in &targets {
+            ras_sync::setup::set_vbom(&s.version, on).map_err(|e| e.to_string())?;
+        }
+        println!(
+            "{}",
+            tr!(
+                "設定しました。開いている Excel は、終了して起動し直すと新しい設定になります",
+                "Done. An Excel that is running takes the new setting when it is restarted"
+            )
+        );
+    }
+    if let Some(s) = settings
+        .iter()
+        .find(|s| s.policy.is_some_and(|v| (v != 0) != on))
+    {
+        eprintln!("warning: {}", trf!("Excel {} では、組織のポリシーがこの設定を{}に固定しているので、ここでの設定は効きません。管理者に相談してください", "In Excel {}, a policy of your organization fixes this setting {}, so the setting made here has no effect. Ask your administrator", s.version, state(!on)));
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn run(cli: Cli) -> Result<ExitCode, String> {
@@ -1672,10 +1952,11 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         Command::Build { build, target: Target::Js } => cmd_build_js(&find_root(project)?, build),
         Command::Watch(args) => cmd_watch(&find_root(project)?, args),
         Command::Pack { book, build, convert, output, overwrite, via_excel } => {
+            let args = PackArgs { book: book.as_deref(), convert: *convert, output: output.as_deref(), overwrite: *overwrite, quiet: false, test_bridge: false };
             if *via_excel {
-                return unimplemented_cmd("ras pack --via-excel", tr!("Excel を使わないオフライン書き込み（--via-excel なし）を使ってください。", "Use the offline write without Excel (without --via-excel)."));
+                return pack_via_excel(&find_root(project)?, build, &args);
             }
-            cmd_pack(&find_root(project)?, build, &PackArgs { book: book.as_deref(), convert: *convert, output: output.as_deref(), overwrite: *overwrite, quiet: false, test_bridge: false })
+            cmd_pack(&find_root(project)?, build, &args)
         }
         Command::Unpack { book } => cmd_unpack(&find_root(project)?, book.as_deref()),
         Command::Fmt { files, check } => cmd_fmt(project, files, *check),
@@ -1735,6 +2016,17 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 }
             };
             book::dump(&file, sheet, range.as_deref(), *format, *formats, *styles, if *all { None } else { Some((*max_rows, *max_cols)) })
+        }
+        Command::Book { action: book::BookCommand::Grep { pattern, file, sheet, look_in, match_case, whole, hidden, format } } => {
+            let file = match file {
+                Some(f) => f.clone(),
+                None => {
+                    let root = find_root(project)?;
+                    let (cfg, _) = ras_compiler::load_project(&root)?;
+                    workbook_path(&root, &cfg, None).ok_or(no_book_in_config())?
+                }
+            };
+            book::grep(&file, &book::GrepArgs { pattern, sheets: sheet, look_in: *look_in, match_case: *match_case, whole: *whole, hidden: *hidden, format: *format })
         }
         Command::Book { action: book::BookCommand::View { file, diff, output, stdout, open, all, title, drawings, sheet, editable, run, controls } } => {
             // The project, when there is one: its workbook, and build/view/ for the page.
@@ -1822,16 +2114,56 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         Command::Book { action: book::BookCommand::Samples { recipe, check, only } } => book::samples_cmd(recipe, *check, only),
         Command::Book { action: book::BookCommand::Diff { before, after, format, max_cells, styles } } => book::diff_cmd(before, after, *format, *max_cells, *styles),
         Command::Sheet { action } => sheet::run(&find_root(project)?, action),
+        Command::Project { action } => project::run(&find_root(project)?, action),
         Command::Lsp { .. } => {
             ras_lsp::run_stdio().map_err(|e| e.to_string())?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Sync { pull: true, .. } => unimplemented_cmd("ras sync --pull", tr!("ブックを閉じた状態で `ras unpack` を使うと、VBA ソースを vba/ に取り出せます。", "With the workbook closed, `ras unpack` extracts the VBA source into vba/.")),
+        Command::Sync { overwrite, pull: true, .. } => cmd_pull(&find_root(project)?, *overwrite),
         Command::Sync { build, overwrite, pull: false } => cmd_sync(&find_root(project)?, build, *overwrite),
-        Command::Setup => unimplemented_cmd(
-            "ras setup",
-            tr!("ライブ同期に RASBridge は不要です。Excel の［トラスト センター］→［マクロの設定］で「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」を有効にしてください。", "The live sync does not need RASBridge. In Excel, turn on \"Trust access to the VBA project object model\" in Trust Center > Macro Settings."),
-        ),
-        Command::Typegen { .. } => unimplemented_cmd("ras typegen", tr!("同梱の Excel / VBA / Office の型定義は使えます。その他の COM ライブラリは types/*.d.ras に手書きしてください。", "The bundled type definitions of Excel / VBA / Office can be used. Write those of other COM libraries by hand in types/*.d.ras.")),
+        Command::Setup { yes, check, disable } => cmd_setup(*yes, *check, *disable),
+        Command::Typegen { typelib, output, stdout } => cmd_typegen(project, typelib, output.as_deref(), *stdout),
     }
+}
+
+/// `ras typegen` (spec §15.3): the type definitions of a COM type library.
+fn cmd_typegen(
+    project: Option<&Path>,
+    typelib: &Path,
+    output: Option<&Path>,
+    stdout: bool,
+) -> Result<ExitCode, String> {
+    let bytes = std::fs::read(typelib).map_err(|e| format!("{}: {e}", typelib.display()))?;
+    let lib = typelib::read(&bytes).map_err(|e| format!("{}: {e}", typelib.display()))?;
+    let file_name = typelib
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let text = typegen::generate(&lib, &file_name);
+    if stdout {
+        print!("{text}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let path = match output {
+        Some(p) => p.to_path_buf(),
+        None => {
+            let root = find_root(project).unwrap_or_else(|_| PathBuf::from("."));
+            root.join("types").join(format!("{}.d.ras", lib.name))
+        }
+    };
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let count = lib.types.len();
+    println!(
+        "{}",
+        trf!(
+            "{} の型定義（{count} 個の型）を {} に書き込みました",
+            "Wrote the type definitions of {} ({count} types) to {}",
+            lib.name,
+            path.display()
+        )
+    );
+    Ok(ExitCode::SUCCESS)
 }

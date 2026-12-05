@@ -642,9 +642,9 @@ fn fmt_check_and_unimplemented_commands() {
         "export function f() {\n    msgBox(\"x\");\n}\n"
     );
     assert!(ras(&dir, &["fmt", "--check"]).0);
-    // Commands that need live sync say so instead of pretending to work.
+    // `--pull` reads the workbook file: without one it says where to give it.
     let (ok, out) = ras(&dir, &["sync", "--pull"]);
-    assert!(!ok && out.contains("未実装"), "{out}");
+    assert!(!ok && out.contains("project.workbook"), "{out}");
     // Live sync needs the workbook open in Excel (and Windows): without it the command says what to do instead.
     let (ok, out) = ras(&dir, &["sync"]);
     assert!(!ok && out.contains("project.workbook"), "{out}");
@@ -1045,4 +1045,382 @@ fn form_pictures_lists_and_pull() {
 
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&other);
+}
+
+/// `[[shared]]` (spec §15.2.1): modules of folders outside the project, shared by several
+/// projects, are built and packed as files of `src/`, and reported where they are on disk.
+#[test]
+fn shared_modules_are_built_and_packed() {
+    let base = temp_dir("shared");
+    let dir = base.join("checker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (ok, out) = ras(&dir, &["init", ".", "--workbook", "Book.xlsm"]);
+    assert!(ok, "{out}");
+    // Used by every project, mounted at src/ (the default): `import "src/str"`.
+    std::fs::create_dir_all(base.join("common/lib")).unwrap();
+    std::fs::write(
+        base.join("common/str.ras"),
+        "export function padLeft(s: string, n: int): string {\n    return s.padStart(n, \"0\");\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        base.join("common/lib/num.ras"),
+        "import { padLeft } from \"src/str\";\n\nexport function code(n: int): string {\n    return padLeft(cStr(n), 4);\n}\n",
+    )
+    .unwrap();
+    // Used by the projects of one form, mounted at src/form2e.
+    std::fs::create_dir_all(base.join("form2e")).unwrap();
+    std::fs::write(
+        base.join("form2e/layout.ras"),
+        "import { code } from \"src/lib/num\";\n\nexport function header(): string {\n    return code(7);\n}\n",
+    )
+    .unwrap();
+    let toml = std::fs::read_to_string(dir.join("ras.toml")).unwrap();
+    std::fs::write(
+        dir.join("ras.toml"),
+        format!("{toml}\n[[shared]]\npath = \"../common\"\n\n[[shared]]\npath = \"../form2e\"\ninto = \"src/form2e\"\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        "import { header } from \"src/form2e/layout\";\n\n@macro\nexport function run() {\n    Sheet1.range(\"A1\").value = header() + Str.padLeft(\"1\", 2);\n}\n",
+    )
+    .unwrap();
+
+    let (ok, out) = ras(&dir, &["check"]);
+    assert!(ok, "{out}");
+    let (ok, out) = ras(&dir, &["build"]);
+    assert!(ok, "{out}");
+    for module in ["Main", "Str", "Num", "Layout"] {
+        assert!(
+            dir.join(format!("build/{module}.bas")).is_file(),
+            "{module}"
+        );
+    }
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    // The shared modules in the workbook are the project's: nothing to take over or update.
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("作成 0 / 更新 0 / 削除 0"), "{out}");
+    assert!(!dir.join("src/str.ras").exists() && !dir.join("src/Str.ras").exists());
+
+    // An error in a shared module is told at the file in the shared folder.
+    std::fs::write(
+        base.join("form2e/layout.ras"),
+        "export function header(): string {\n    return nothing();\n}\n",
+    )
+    .unwrap();
+    let (ok, out) = ras(&dir, &["check"]);
+    assert!(!ok);
+    assert!(out.contains("../form2e/layout.ras:2:12"), "{out}");
+    let (_, out) = ras(&dir, &["check", "--message-format", "json"]);
+    assert!(out.contains("\"file\":\"../form2e/layout.ras\""), "{out}");
+
+    // A file of the project at the same place as a shared one: the module names collide.
+    std::fs::write(
+        base.join("form2e/layout.ras"),
+        "export function header(): string {\n    return \"\";\n}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/str.ras"), "export function other() {}\n").unwrap();
+    let (ok, out) = ras(&dir, &["check"]);
+    assert!(!ok, "{out}");
+    std::fs::remove_file(dir.join("src/str.ras")).unwrap();
+
+    // A folder that is not there, and a place outside src/.
+    std::fs::write(
+        dir.join("ras.toml"),
+        format!("{toml}\n[[shared]]\npath = \"../nowhere\"\n"),
+    )
+    .unwrap();
+    let (ok, out) = ras(&dir, &["check"]);
+    assert!(!ok);
+    assert!(out.contains("共有するモジュールのフォルダー"), "{out}");
+    std::fs::write(
+        dir.join("ras.toml"),
+        format!("{toml}\n[[shared]]\npath = \"../common\"\ninto = \"objects\"\n"),
+    )
+    .unwrap();
+    let (ok, out) = ras(&dir, &["check"]);
+    assert!(!ok);
+    assert!(
+        out.contains("shared.into = \"objects\" は指定できません"),
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// `ras project rename`: ras.toml, the workbook file and the folder, together.
+#[test]
+fn project_rename_changes_the_name_the_workbook_and_the_folder() {
+    let base = temp_dir("rename");
+    let dir = base.join("old");
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(ras(&dir, &["init", ".", "--workbook", "Old.xlsm"]).0);
+    std::fs::write(
+        dir.join("src/main.ras"),
+        "export function f() {\n    workbooks(\"Old.xlsm\").activate();\n}\n",
+    )
+    .unwrap();
+
+    let (ok, out) = ras(&dir, &["project", "rename", "売上 集計", "--dry-run"]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("ブック: Old.xlsm → 売上 集計.xlsm") && out.contains("何も変えていません"),
+        "{out}"
+    );
+    assert!(dir.join("Old.xlsm").is_file());
+
+    let (ok, out) = ras(&dir, &["project", "rename", "売上 集計"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("src/main.ras:2:"), "{out}");
+    let moved = base.join("売上 集計");
+    assert!(!dir.exists() && moved.join("売上 集計.xlsm").is_file());
+    let toml = std::fs::read_to_string(moved.join("ras.toml")).unwrap();
+    assert!(
+        toml.contains("name = \"売上集計\"\nworkbook = \"売上 集計.xlsm\"\n"),
+        "{toml}"
+    );
+    let (ok, out) = ras(&moved, &["check"]);
+    assert!(ok, "{out}");
+
+    // The folder kept; a name that is taken.
+    let (ok, out) = ras(&moved, &["project", "rename", "新", "--keep-folder"]);
+    assert!(ok, "{out}");
+    assert!(moved.join("新.xlsm").is_file());
+    std::fs::create_dir_all(base.join("other")).unwrap();
+    let (ok, out) = ras(&moved, &["project", "rename", "other"]);
+    assert!(!ok && out.contains("既にあります"), "{out}");
+    assert!(moved.join("新.xlsm").is_file(), "nothing changed");
+    let (ok, out) = ras(&moved, &["project", "rename", "a/b"]);
+    assert!(!ok, "{out}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn ribbon_xml_is_packed_into_the_workbook_and_unpacked_from_it() {
+    let dir = temp_dir("ribbon");
+    let (ok, out) = ras(&dir, &["init", ".", "--workbook", "Book.xlsm"]);
+    assert!(ok, "{out}");
+    std::fs::write(
+        dir.join("src/main.ras"),
+        "@ribbon\nfunction onLoad(ribbon: Office.IRibbonUI) {\n}\n\n@ribbon\nfunction onRun(control: Office.IRibbonControl) {\n    ribbonUI().invalidate();\n}\n\n@ribbon\nfunction getLabel(control: Office.IRibbonControl): string {\n    return control.id;\n}\n",
+    )
+    .unwrap();
+    let ribbon = r#"<customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui" onLoad="onLoad">
+  <ribbon><tabs><tab id="t" label="RAS"><group id="g" label="G">
+    <button id="b1" getLabel="getLabel" onAction="Main.onRun"/>
+    <button id="b2" label="2" onAction="missing" getEnabled="onRun"/>
+  </group></tab></tabs></ribbon>
+</customUI>
+"#;
+    std::fs::write(dir.join("ribbon.xml"), ribbon).unwrap();
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    // Callbacks that are no `@ribbon` function, or of the other kind, are warned about.
+    assert!(out.contains("onAction=\"missing\""), "{out}");
+    assert!(out.contains("getEnabled=\"onRun\""), "{out}");
+    assert!(!out.contains("getLabel=\"getLabel\""), "{out}");
+    assert!(!out.contains("onAction=\"Main.onRun\""), "{out}");
+    assert_eq!(
+        ras_ovba::workbook_custom_ui(&dir.join("Book.xlsm"))
+            .unwrap()
+            .as_deref(),
+        Some(ribbon)
+    );
+    // Written once: the second pack leaves the workbook as it is.
+    let before = std::fs::read(dir.join("Book.xlsm")).unwrap();
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    assert_eq!(std::fs::read(dir.join("Book.xlsm")).unwrap(), before);
+
+    // A ribbon of Office 2007 replaces that of Office 2010.
+    let old = ribbon.replace("2009/07/customui", "2006/01/customui");
+    std::fs::write(dir.join("ribbon.xml"), &old).unwrap();
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    assert_eq!(
+        ras_ovba::workbook_custom_ui(&dir.join("Book.xlsm"))
+            .unwrap()
+            .as_deref(),
+        Some(old.as_str())
+    );
+
+    // `ras unpack` takes the ribbon of the workbook into a project without one.
+    std::fs::remove_file(dir.join("ribbon.xml")).unwrap();
+    let (ok, out) = ras(&dir, &["unpack"]);
+    assert!(ok, "{out}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("ribbon.xml")).unwrap(),
+        old
+    );
+
+    // Not a ribbon: an error, and nothing written.
+    std::fs::write(dir.join("ribbon.xml"), "<ribbon/>").unwrap();
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(!ok, "{out}");
+    assert!(out.contains("customUI"), "{out}");
+}
+
+#[test]
+fn typegen_writes_type_definitions_that_a_project_uses_late_bound() {
+    let dir = temp_dir("typegen");
+    let (ok, out) = ras(&dir, &["init", "."]);
+    assert!(ok, "{out}");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typelib");
+    let tlb = fixtures.join("TestComServer.tlb");
+    let (ok, out) = ras(&dir, &["typegen", tlb.to_str().unwrap()]);
+    assert!(ok, "{out}");
+    let d_ras = std::fs::read_to_string(dir.join("types/TestComServerLib.d.ras")).unwrap();
+    for expected in [
+        "declare namespace TestComServerLib {",
+        "    interface ITestComServer {",
+        "        /** returns the id of the server */\n        readonly id: int;",
+        "        name: string;",
+        "        eval(what: string): any;",
+        "        /** @param value default 32.78 */\n        do_cy(value?: currency): void;",
+        "        MixedInOut(a: int, byref b: int, c: int, byref d: int): void;",
+        "     * @progId TestComServerLib.TestComServer\n     */\n    interface TestComServer extends ITestComServer {",
+        "Events: ITestComServerEvents",
+    ] {
+        assert!(d_ras.contains(expected), "{expected}\n---\n{d_ras}");
+    }
+    // A dispinterface; `--stdout` and `-o`.
+    let disp = fixtures.join("TestDispServer.tlb");
+    let (ok, out) = ras(&dir, &["typegen", disp.to_str().unwrap(), "--stdout"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("    interface DTestDispServer {\n        /** the id of the server */\n        readonly id: int;"), "{out}");
+    assert!(!dir.join("types/TestDispServerLib.d.ras").exists());
+    let mylib = fixtures.join("mylib.tlb");
+    let (ok, out) = ras(
+        &dir,
+        &["typegen", mylib.to_str().unwrap(), "-o", "types/my.d.ras"],
+    );
+    assert!(ok, "{out}");
+    let my = std::fs::read_to_string(dir.join("types/my.d.ras")).unwrap();
+    assert!(
+        my.contains("    interface IMyInterface {\n        Name: string;"),
+        "{my}"
+    );
+
+    std::fs::write(
+        dir.join("src/main.ras"),
+        "export function run() {\n    const s = new TestComServerLib.TestComServer();\n    s.name = \"x\";\n    let b = 0;\n    let d = 0;\n    s.MixedInOut(1, b, 2, d);\n    const t: TestLib.MyServer = createObject(\"TestLib.MyServer\");\n    debug.print(s.eval(\"1\"), s.id, t.Name, b, d);\n}\n",
+    )
+    .unwrap();
+    let (ok, out) = ras(&dir, &["build"]);
+    assert!(ok, "{out}");
+    let bas = std::fs::read_to_string(dir.join("build/Main.bas")).unwrap();
+    for expected in [
+        "Dim s As Object",
+        "Set s = CreateObject(\"TestComServerLib.TestComServer\")",
+        "s.MixedInOut 1&, b, 2&, d",
+        "Set t = CreateObject(\"TestLib.MyServer\")",
+    ] {
+        assert!(bas.contains(expected), "{expected}\n---\n{bas}");
+    }
+
+    // Not a type library.
+    std::fs::write(dir.join("x.tlb"), "hello").unwrap();
+    let (ok, out) = ras(&dir, &["typegen", "x.tlb"]);
+    assert!(!ok, "{out}");
+    assert!(out.contains("not a type library"), "{out}");
+}
+
+#[test]
+fn unmanaged_modules_of_vba_are_written_back_and_pulled() {
+    let dir = temp_dir("unmanaged");
+    let (ok, out) = ras(&dir, &["init", ".", "--workbook", "Book.xlsm"]);
+    assert!(ok, "{out}");
+    let toml = std::fs::read_to_string(dir.join("ras.toml")).unwrap();
+    let toml = if toml.contains("pull-unmanaged") {
+        toml.replace("pull-unmanaged = true", "pull-unmanaged = false")
+    } else {
+        format!("{toml}\n[sync]\npull-unmanaged = false\n")
+    };
+    std::fs::write(dir.join("ras.toml"), toml).unwrap();
+    std::fs::create_dir_all(dir.join("vba")).unwrap();
+    let legacy = "Attribute VB_Name = \"Legacy\"\nOption Explicit\n\nPublic Function Tax(ByVal price As Long) As Double\n    Tax = price * 0.1\nEnd Function\n";
+    std::fs::write(dir.join("vba/Legacy.bas"), legacy).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        "import { Tax } from \"vba:Legacy\";\n\nexport function f(): double {\n    return Tax(100);\n}\n",
+    )
+    .unwrap();
+    let book = dir.join("Book.xlsm");
+    let source = |name: &str| -> Option<String> {
+        ras_ovba::unpack(&book)
+            .unwrap()
+            .project?
+            .modules
+            .into_iter()
+            .find(|m| m.name == name)
+            .map(|m| m.source.replace("\r\n", "\n"))
+    };
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    assert!(source("Legacy").unwrap().contains("Tax = price * 0.1"));
+    assert!(source("Main").unwrap().contains("Legacy.Tax(100&)"));
+
+    // Changed in the workbook only (as in the VBE): not written over, taken by `--pull`.
+    let edit = |text: &str| {
+        let req = ras_ovba::PackRequest {
+            book: book.clone(),
+            modules: vec![ras_ovba::VbaModule {
+                name: "Legacy".into(),
+                kind: ras_ovba::ModuleKind::Standard,
+                source: text.replace('\n', "\r\n"),
+            }],
+            ..Default::default()
+        };
+        ras_ovba::pack(&req).unwrap();
+    };
+    edit(&legacy.replace("0.1", "0.08"));
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("ras sync --pull"), "{out}");
+    assert!(source("Legacy").unwrap().contains("0.08"));
+    let (ok, out) = ras(&dir, &["sync", "--pull"]);
+    assert!(ok, "{out}");
+    let pulled = std::fs::read_to_string(dir.join("vba/Legacy.bas")).unwrap();
+    assert!(pulled.contains("0.08"), "{pulled}");
+
+    // Changed in vba/ only: written by `ras pack`, kept by `--pull`.
+    std::fs::write(dir.join("vba/Legacy.bas"), pulled.replace("0.08", "0.1")).unwrap();
+    let (ok, out) = ras(&dir, &["sync", "--pull"]);
+    assert!(ok, "{out}");
+    assert!(std::fs::read_to_string(dir.join("vba/Legacy.bas"))
+        .unwrap()
+        .contains("0.1"));
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    assert!(source("Legacy").unwrap().contains("price * 0.1"));
+
+    // Changed on both sides: an error, until `--overwrite`.
+    edit(&legacy.replace("0.1", "0.2"));
+    std::fs::write(dir.join("vba/Legacy.bas"), legacy.replace("0.1", "0.3")).unwrap();
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(!ok, "{out}");
+    assert!(out.contains("Legacy"), "{out}");
+    let (ok, out) = ras(&dir, &["sync", "--pull"]);
+    assert!(!ok, "{out}");
+    let (ok, out) = ras(&dir, &["pack", "--overwrite"]);
+    assert!(ok, "{out}");
+    assert!(source("Legacy").unwrap().contains("0.3"));
+}
+
+#[cfg(not(windows))]
+#[test]
+fn setup_and_pack_via_excel_need_windows() {
+    let dir = temp_dir("via-excel");
+    assert!(ras(&dir, &["init", ".", "--workbook", "Book.xlsm"]).0);
+    let (ok, out) = ras(&dir, &["setup", "--check"]);
+    assert!(!ok && out.contains("Windows"), "{out}");
+    let (ok, out) = ras(&dir, &["pack", "--via-excel"]);
+    assert!(!ok && out.contains("Windows"), "{out}");
+    // Nothing was written into the workbook.
+    let (ok, out) = ras(&dir, &["pack", "--via-excel", "--convert"]);
+    assert!(!ok && out.contains("--convert"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

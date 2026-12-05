@@ -1158,19 +1158,20 @@ On Error GoTo 0
 | コマンド | 内容 |
 |---|---|
 | `ras init` | `ras.toml` と雛形を生成。`--workbook` の空のブックの「標準」のフォントは、Excel が新しいブックに使うものを PC の表示言語で選ぶ（日本語は 游ゴシック 11） |
+| `ras project rename <name>` | プロジェクトの名前を変える。`ras.toml` の `project.name`（名前の英数字と `_`）、プロジェクトのフォルダーの中のブックのファイル名（`<name>.xlsm`。拡張子はそのまま）と `project.workbook`、プロジェクトのフォルダーの名前を変える（`--keep-folder`・`--keep-workbook` で変えないものを指定、`--dry-run` で表示だけ）。ブックが Excel で開いているとき、同じ名前のファイル・フォルダーがあるときは何も変えずにエラーにする。ソースの中で元のブックのファイル名を書いている箇所（`workbooks("Old.xlsm")`）は変えずに警告で示す |
 | `ras check [--fix]` | 型チェック・リントのみ。`--fix` は機械的に直せる警告（§6 ルール 14）をソースに書き戻してから検査する |
 | `ras build [--release]` | VBA ファイルを `build/` に出力。`--release` で最適化レベル既定 `-O2` |
 | `ras watch` | 変更監視しながらインクリメンタルビルド＋ライブ同期 |
-| `ras sync [--pull]` | 1回だけ Excel と同期（`--pull` は Excel → ローカル方向） |
-| `ras pack [<book>]` | Excel を起動せず、ブックファイル内の VBA プロジェクトを直接書き換える（§14.9）。`--via-excel` で不可視の Excel 経由の書き込みに切り替え |
+| `ras sync [--pull]` | 1回だけ Excel と同期（`--pull` は Excel → ローカル方向。ブックのファイルから `vba/` に取り込む。§14.7.5） |
+| `ras pack [<book>]` | Excel を起動せず、ブックファイル内の VBA プロジェクトを直接書き換える（§14.9）。`--via-excel` で不可視の Excel 経由の書き込みに切り替え（§14.9.5） |
 | `ras unpack [<book>]` | Excel を起動せず、ブックファイルから VBA ソースを `vba/` に取り出す（§14.9） |
 | `ras lsp --stdio` | LSP サーバとして起動（VS Code 拡張から呼ばれる） |
-| `ras setup` | 「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」設定（ユーザー同意の上でレジストリ `AccessVBOM` を設定）と RASBridge のインストール |
+| `ras setup [--check] [--yes] [--disable]` | 「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」設定（ユーザー同意の上でレジストリ `AccessVBOM` を設定）と RASBridge のインストール（現行版は RASBridge を使わないので設定だけ。§14.9.6） |
 | `ras typegen <TypeLib>` | COM タイプライブラリから RAS 型定義（`.d.ras`）を生成 |
 | `ras fmt` | フォーマッタ |
 | `ras test [<file>...]` | `test/` のテストを実行する（§14.12）。既定は Excel を使わずExcel 互換レイヤーで実行し、`--excel` で実際の Excel に対して実行する。`--reporter json` で結果を JSON で出力 |
 | `ras run [<Module.proc>]` | 関数を Excel なしで実行し、出力・エラー・変更されたセルを表示する（§14.13）。`--json` で結果を JSON で出力 |
-| `ras book dump [<book>]` / `ras book diff <before> <after>` / `ras book view [<book>]` / `ras book samples <recipe>` / `ras book new <book>` | ブックの中身をテキストで出力する・2 つのブックを比べる・グリッドで表示する（§14.14） |
+| `ras book dump [<book>]` / `ras book diff <before> <after>` / `ras book grep <text> [<book>]` / `ras book view [<book>]` / `ras book samples <recipe>` / `ras book new <book>` | ブックの中身をテキストで出力する・2 つのブックを比べる・全シートを検索する・グリッドで表示する（§14.14） |
 | `ras sheet add` / `copy` / `remove` / `rename` / `list` | シートの追加・複製・削除・名前の変更を、ブックと `objects/` のファイルに一緒に行う（§14.16） |
 | `ras excel run <Module.proc> [引数…]` / `ras excel compile` / `ras excel compare` | ブックのコピーにプロジェクトを書き込み、起動した Excel で関数を実行する・VBA をコンパイルする。ダイアログを読み取って応答し、エラーの位置を `.ras` で示す（Windows のみ。§14.17） |
 | `ras explain [<code>]` / `ras cheatsheet` | エラー・警告のコードの説明（§14.15）、構文の早見表を表示する |
@@ -1707,6 +1708,7 @@ RAS のファイルと VBA のモジュールは一対一に対応させる。�
   * `RAS_StructMap__…`（§2.5.6）、`RAS_Lambda_…`（§4.1）、`RAS_On_…`・`RAS_Events`（§12.2.3）、`RAS_Runtime`（§7.5）
 * **インターフェイスのメンバーの名前:** `implements` したクラスは、インターフェイスのメンバーごとに `Private Function <インターフェイス>_<メンバー>` を出力する。VBA は、名前に `_` を含むメンバーを実装できない（実際の Excel では「オブジェクト モジュールにはインターフェイス … 用の … が必要です」のコンパイル エラーになる）ので、`_` を含むメンバーと、VBA の予約語と同じ名前で末尾に `_` が付くメンバー（`print` → `print_`）を持つインターフェイスを `implements` するとエラーにする（`E0342`）。インターフェイスの名前の `_` は問題ない。
 * 同期・`ras pack` は、この対応に無いブックのコード（手書きの標準モジュール、シートのモジュールの手書きのコードなど）を RAS のファイルに変換して取り込み、対応を保つ（§14.7.1）。
+* **共有するモジュール:** `ras.toml` の `[[shared]]` のフォルダーのファイル（§15.2.1）は、`into` の場所にある `src/` のファイルとして扱う（`../common/str.ras` は `src/str.ras` の標準モジュール `Str`）。
 
 #### 12.1.2 モジュール名での呼び出し（`import` なし）
 
@@ -1742,7 +1744,7 @@ import { z } from "validation";               // RAS標準ライブラリはパ�
 ```
 
 * **`/` を含むパス** はプロジェクトのファイル、**`/` を含まない名前**（`"validation"`、`"win32"`）は RAS標準ライブラリを指す。`"main"` のようにパスなしで書いた名前が `src/` のファイルの名前のときは、`E0121` のメッセージで `"src/main"` を示す。
-* **`import` できるファイル:** `src/` のファイル。テスト側のファイル（§14.12）は、テスト側からだけ `import` できる（`E0701`）。シート・`ThisWorkbook` のファイル（`objects/`）は `import` できず、フォームのファイル（`forms/`）はテストからだけ `import` できる（`E0124`。どちらもどこからでも名前で使える: `Sheet1.clearInput()`、`frmInput.show()`）。
+* **`import` できるファイル:** `src/` のファイル（`[[shared]]` のフォルダーのファイルは、`into` の場所のパスで書く。§15.2.1）。テスト側のファイル（§14.12）は、テスト側からだけ `import` できる（`E0701`）。シート・`ThisWorkbook` のファイル（`objects/`）は `import` できず、フォームのファイル（`forms/`）はテストからだけ `import` できる（`E0124`。どちらもどこからでも名前で使える: `Sheet1.clearInput()`、`frmInput.show()`）。
 * **相対パス（廃止）:** `./` / `../` で始まるパスは、そのファイルからの相対パスとして読み替えて動くが、警告 `W0121` を出す。`ras check --fix` とエディタのクイックフィックスで、プロジェクトのフォルダーからのパスに書き換える（`objects/Sheet1.ras` の `"../src/main"` → `"src/main"`）。以前の、`objects/` / `forms/` のファイルを `src/` にあるものとした解決（`"../main"`）も、同じく警告にして読み替える。
 * **名前を取り込まない `import`:** `import "validation";`（`import {} from "validation"`）は、名前を何も取り込まないので何もしない（RAS のモジュールには、`import` したときに動くコードが無い。TypeScript の副作用のための `import` に当たるものは無い）。書き忘れとみなして警告 `W0122` を出し、`import * as validation from "validation"` / `import { … } from "validation"` の形を示す。`src/` のモジュールでは、`import` なしでモジュール名で呼べること（§12.1.2）を示す。
 * エディタの補完による `import` の追加（§16.2.7）、テストの生成（§14.12.10）、VBA からの変換（§14.7.1）が書く `import` も、このパスである。
@@ -2137,9 +2139,55 @@ $e = $xl.Run("'チェッカー.xlsm'!RAS_LastError")       # 止まった場所�
 * `.ras` のファイルと行は、`[build] erl = true`（§15）のときだけ入る。
 * VBA 自体のエラー（コンパイル エラー、RAS の最上位エラーハンドラの外で起きたエラー）のダイアログは対象外（`ras excel run` が扱う。§14.17）。
 
-### 12.5 リボン参照の復元
+### 12.5 リボン（`@ribbon`）
 
-`@ribbon` 指定時、`IRibbonUI` の参照を `ObjPtr` で隠し名前定義（`Workbook.Names` の非表示名）にも保存し、状態リセット後でも `RAS.ribbon.invalidate()` が動作するよう自動復元する（`CopyMemory` による復元コードは §11 の 32/64bit 両対応で出力）。
+ブックのリボンは、プロジェクト直下の `ribbon.xml`（Office の Custom UI の XML）に書き、コールバックは `src/` のモジュールの関数に `@ribbon` を付けて書く。
+
+```xml
+<!-- ribbon.xml -->
+<customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui" onLoad="onLoad">
+  <ribbon><tabs><tab id="rasTab" label="集計">
+    <group id="main" label="処理">
+      <button id="run" label="実行" size="large" imageMso="HappyFace" onAction="run"/>
+      <toggleButton id="detail" getLabel="getLabel" onAction="toggleDetail"/>
+    </group>
+  </tab></tabs></ribbon>
+</customUI>
+```
+
+```typescript
+// src/ribbon.ras
+let detail = false;
+
+@ribbon
+function onLoad(ribbon: Office.IRibbonUI) {
+}
+
+@ribbon
+function run(control: Office.IRibbonControl) {
+    Report.build();
+}
+
+@ribbon
+function toggleDetail(control: Office.IRibbonControl, pressed: boolean) {
+    detail = pressed;
+    ribbonUI().invalidateControl("detail");   // getLabel を呼び直させる
+}
+
+@ribbon
+function getLabel(control: Office.IRibbonControl): string {
+    return detail ? "詳細: オン" : "詳細: オフ";
+}
+```
+
+* **コールバック:** `@ribbon` の関数は、Excel がリボンの XML に書かれた名前で呼ぶ `Public` のプロシージャになる（`src/` の標準モジュールにだけ書ける。§12.2 の `E0650`、§14.11 の `E0632`）。引数は Office のコールバックの形のとおりに書く（`onAction` のボタンは `(control: Office.IRibbonControl)`、トグル ボタン・チェック ボックスは `(control, pressed: boolean)`、`onLoad` は `(ribbon: Office.IRibbonUI)`）。XML には関数名をそのまま書く（`onAction="run"`。`モジュール名.関数名` でもよい）。
+* **値を返すコールバック:** `getLabel`・`getEnabled`・`getPressed`・`getImage`・`getItemCount`・`loadImage` など、Office が最後の `ByRef` の引数（`returnedVal`）で値を受け取るコールバックは、戻り値で返す。RAS は関数を `RAS_Rb_<名前>` の名前で生成し、Excel が呼ぶ `Public Sub <名前>(引数…, ByRef returnedVal)` を足す。RAS のコードから呼ぶときは、普通の関数として呼べる。
+* **マクロ入口のラップ:** コールバックは §12.4 のマクロ入口と同じくラップする（`RAS_EnsureInit`・最上位エラーハンドラ。`@silent` / `@onError` も使える）。値を返すコールバックと `onLoad` は、マクロの実行中にも Excel が呼ぶため、`@reentrant` と同じく再入防止をしない。引数を取るので、Excel のマクロの一覧には出ない。
+* **`IRibbonUI` の保存と復元:** `Office.IRibbonUI` の引数を取る `@ribbon` の関数（`onLoad`）は、受け取った参照を変数と、ブックの非表示の名前 `RAS_RibbonPtr`（`ObjPtr` のアドレス）に保存する（ブックの `Saved` は変えない）。`ribbonUI()` はそれを返し、VBA プロジェクトのリセット（§12.3）で変数が消えたときは、名前のアドレスから `CopyMemory` で復元する（§11 の 32/64bit 両対応の宣言を使う）。`onLoad` がまだ呼ばれていなければ `null`。Excel のないデバッグ実行・テスト（§14.10）では常に `null`。
+* **書けないもの（`E0163`）:** `@ribbon` と `@macro`・`@on`・`@init`・`@udf` を一緒に付けること、ジェネリック関数、`byref`・`...`・`this` の引数。
+* **ブックへの書き込み:** `ras pack` が `ribbon.xml` をブックの Custom UI のパートに書く（名前空間が `http://schemas.microsoft.com/office/2009/07/customui` なら Office 2010 以降の `customUI/customUI14.xml`、`…/2006/01/customui` なら Office 2007 の `customUI/customUI.xml`。もう一方の版のリボンは消す）。ブックが同じ内容を持っていれば書かない。ルートの要素が `customUI` でなければエラー。XML が名前を挙げるコールバック（`onLoad`・`onAction`・`onChange`・`loadImage`・`get…`）が `@ribbon` の関数に無いとき、値を返すかどうかが食い違うときは警告する（`vba` ブロック（§14.7.4）に書いたプロシージャも警告になる）。`ribbon.xml` が無ければ、ブックのリボンは変えない（リボンを消すときは、Excel の外のエディターで消す）。同期（`ras sync` / `ras watch`）は、Excel で開いているブックのリボンを変えられないため書かない。
+* **取り出し:** `ras unpack` は、プロジェクトに `ribbon.xml` が無ければ、ブックのリボンを `ribbon.xml` に取り出す。あって内容が違えば警告する。
+* カスタムの画像（`image` 属性とその画像のパート）は扱わない。`imageMso` の組み込みの画像か、`getImage` / `loadImage` で `loadPicture` の画像（`object`）を返す。
 
 ---
 
@@ -2237,7 +2285,7 @@ $e = $xl.Run("'チェッカー.xlsm'!RAS_LastError")       # 止まった場所�
 
 * **`ras watch`（または LSP サーバ内の同期スレッド）:** 変更を検出してインクリメンタルビルドし、差分を共有メモリに書き込む。
 * **RASBridge.xlam:** `ras setup` でインストールする Excel アドイン（RAS 自身で記述・ビルドする）。共有メモリを読み、`VBProject` を書き換え、結果を共有メモリに書き戻す。
-* **前提:** 「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」が有効であること。`ras setup` がユーザー同意の上で設定する。
+* **前提:** 「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」が有効であること。`ras setup` がユーザー同意の上で設定する。 現行版の `ras setup` は §14.9.6。
 
 ### 14.3 接続
 
@@ -2295,7 +2343,7 @@ Offset  Size  内容
 * **非管理モジュール（手書き VBA・ユーザーフォーム）:** 双方向同期する。`vba/` ディレクトリに `.bas` / `.cls` / `.frm` + `.frx` として保存する。Bridge は1〜2秒間隔で各モジュールの CRC32 を計算し、変化したものだけを共有メモリ経由で送り返す（ユーザーフォームのデザイナ情報 `.frx` はバイナリのため、変化検出時のみ一時ファイル経由で `Export` する）。ブック保存時（`Application.WorkbookBeforeSave`）にも同期する。
 * **RAS からの非管理モジュール参照:** `vba/` 内の VBA モジュールの公開シグネチャを解析し、RAS から型付きで呼び出せるようにする（`import { Foo } from "vba:Module1";`）。
 
-> **実装メモ（現行版）:** 非管理モジュールの双方向同期（`vba/` への保存と変化の検出）と `vba:` インポートは未実装。代わりに、同期のたびにブックの手書きの VBA を RAS に変換してプロジェクトに取り込み、RAS 管理に移す（§14.7.1）。
+> **実装メモ（現行版）:** 非管理モジュールの同期は、ブックのファイルを読み書きするオフラインの方法だけを実装している（§14.7.5）。Bridge による変化の検出とライブ同期での送り返しは未実装。`vba:` インポートは §14.7.6。既定（`[sync] pull-unmanaged = true`）では、同期のたびにブックの手書きの VBA を RAS に変換してプロジェクトに取り込み、RAS 管理に移す（§14.7.1）。手書きの VBA を `vba/` のまま管理するときは `pull-unmanaged = false` にする。
 
 #### 14.7.1 手書き VBA の取り込み（RAS 管理への移行）
 
@@ -2450,6 +2498,33 @@ export function demo(): int {
 
 VBA の配列は、宣言した下限のまま扱うため、取り込みでは `any`（§4.6）にする（`Dim a() As String` → `let a: any = dynamicArray();`、`ReDim a(1 To n)` → `redim(a, 1, n);`、`a(i, j)` → `a[i, j]`）。
 
+#### 14.7.5 `vba/` の書き戻しと `ras sync --pull`
+
+`[sync] pull-unmanaged = false` のプロジェクトでは、手書きの VBA を RAS に取り込まず、`vba/` のファイルとして管理する。
+
+* **書き戻し（`ras pack`）:** `vba/` の `.bas`（標準モジュール）と `.cls`（クラスモジュール）を、ブックの同名のモジュールとして書き込む（名前の大文字小文字は区別しない。ブックにあればその綴り）。RAS が生成するモジュール（`src/` のファイルと同名、取り込み済み、`build/sync/` に記録のあるもの、`RAS-GENERATED` 行のあるもの）と、ブックでシート・`ThisWorkbook`・フォームのモジュールであるものは書き込まない。`.frm` は `.frx`（デザイナー）を持たないので書き込まず、警告する。`vba/` から消したファイルのモジュールは、ブックから削除しない。
+  * **書き込む形:** ファイルの `Attribute VB_Name` 行から後を CRLF にして書く。VBE のエクスポート形式（`VERSION` と `BEGIN … END` のある `.cls`）も読める。`Attribute VB_Name` 行の無いファイルには付け、クラスには VBE でクラスを足したときと同じ `Attribute` 行（`VB_PredeclaredId = False` など）を付ける。
+* **取り込み（`ras sync --pull`）:** ブックのファイルを読み、`ras unpack` と同じく非管理モジュールを `vba/` に書く（RAS 管理モジュールのドリフトは `build/drift/`）。ブックが Excel で開かれているときは、保存されている内容を読む旨を警告する（保存していない変更は入らない）。
+* **どちらが変わったか:** 取り出し・取り込み・書き戻しのたびに、そのときのモジュールの内容（LF・末尾の空行を除く）を `build/unmanaged/<モジュール名>.vba` に記録し（基準）、次の同期ではファイルとブックのそれぞれを基準と比べる。
+  | 変わった側 | `ras pack` | `ras sync --pull` |
+  |---|---|---|
+  | ファイルだけ | 書き込む | ファイルを残し、`ras pack` で書き込めると表示する |
+  | ブックだけ | 書き込まず、`ras sync --pull` を案内する警告 | ファイルを置き換える |
+  | 両方（基準が無く内容が違う場合も） | エラー（`--overwrite` でファイルの内容を書き込む） | エラー（`--overwrite` でブックの内容に置き換える） |
+* `ras unpack` は、従来どおり比べずにファイルを置き換える（基準は記録する）。基準の対象は標準モジュールとクラスモジュールだけで、シートのモジュールとフォームは `--pull` でも常にブックの内容で置き換える。
+
+#### 14.7.6 `vba:` インポート
+
+`import { Tax, RATE } from "vba:Legacy";`（`import * as L from "vba:Legacy";` も）は、`vba/Legacy.bas` の公開の名前を型付きで取り込む。
+
+* **対象:** `vba/` の標準モジュール（`.bas`）。モジュール名は大文字小文字を区別しない。ファイルが無いときは `E0120`。読むのは、どこかのファイルが `"vba:…"` を書いているモジュールだけである。
+* **取り込む名前:** `Private` でない `Sub` / `Function`（`declare function`）、`Public` / `Global` の定数（`declare const`。数値・文字列・真偽値のリテラルなら値も）と変数（`declare let`。代入できる）、`Public Enum`（値が数値のリテラルか省略のもの）。`Property`・`Type`・`Declare`・`Private` の名前は取り込まない。名前に `export` は要らない（取り込める名前がすべて公開）。
+* **型:** §14.7.1 の変換と同じ（`Long` → `int`、`Integer` → `short`、`Range` → `Excel.Range`、型の無いもの → `any`、プロジェクトの外のクラス → `object`）。`ByVal` でない `Variant` の引数は `byref`、`Optional` は省略可能、`ParamArray` は `...rest: any[]`。RAS のキーワードと重なる名前には `_` を付ける（VBA には元の名前で出力する）。
+* **出力:** モジュール名を付けて呼ぶ（`Legacy.Tax(100&)`、`Legacy.RATE`）。ほかのモジュールに同じ名前の手続きがあっても、そのモジュールのものを呼ぶ。
+* **グローバルではない:** `types/*.d.ras` の宣言と違い、`import` したファイルでしか使えない。
+* **デバッグ実行（§14.10）:** 手続きは手書き VBA と同じく Excel で実行する（Excel の無い環境では `W0511`。テストでは `mockRun("Legacy.Tax", …)`）。定数はリテラルの値、変数はデバッグ実行の中だけの値（型のゼロ値から始まる）になる。
+* `pull-unmanaged = true`（既定）のプロジェクトでは、ブックの手書きのモジュールは同期のたびに RAS に取り込まれる（§14.7.1）ので、`vba:` インポートは `pull-unmanaged = false` と組み合わせて使う。
+
 ### 14.8 ソースマップとデバッグ
 
 * 生成 VBA の各文と RAS ソース位置の対応を `build/*.rasmap` に保存する。
@@ -2481,7 +2556,7 @@ Excel を起動せず、ブックファイル内の VBA プロジェクトを ra
 5. **`PROJECTwm` ストリーム:** モジュール名の MBCS / Unicode 対応表を再生成する。
 6. **クラス属性:** `VB_PredeclaredId` 等の `Attribute` 行はソース先頭に含めて格納する（ライブ同期で `Import` が必要だった制約はオフラインでは無い）。
 7. **ドキュメントモジュール:** `ThisWorkbook` とシートモジュールは、`xl/workbook.xml` の `workbookPr/@codeName` と各シートの `sheetPr/@codeName` に対応するもののみ書き換える。モジュールのソース全体を、対応するファイル（§12.2）から生成したコードに置き換える（先頭の `Attribute` 行は元のまま残す。手書きのコードが残っているモジュールなどの扱いは §14.6 と同じ）。`ras pack` と同期は、シートを作成・削除しない（シートの追加・複製・削除は `ras sheet`。§14.16）。`objects/` のファイルに対応するシートがブックに無い場合はエラーとする（`E0610`。§12.2）。
-8. **ユーザーフォーム・その他のストレージ:** 非管理のフォーム（デザイナストレージ）は `vba/` の `.frm` / `.frx` から再構成する。`forms/` のフォームは FormSpec からデザイナストレージを生成して書き込む（§14.11）。変更が無いストレージはバイト単位でそのまま保持する。
+8. **ユーザーフォーム・その他のストレージ:** 非管理の標準モジュール・クラスモジュールは、`pull-unmanaged = false` のとき `vba/` から書き込む（§14.7.5）。非管理のフォーム（デザイナストレージ）は書き換えない（`vba/` の `.frm` / `.frx` からの再構成は未実装）。`forms/` のフォームは FormSpec からデザイナストレージを生成して書き込む（§14.11）。変更が無いストレージはバイト単位でそのまま保持する。
 9. **OPC パッケージ:** `vbaProject.bin` のパート・リレーション・`[Content_Types].xml`（`application/vnd.ms-office.vbaProject`、ブック本体の content type を macroEnabled 版に）を整合させる。それ以外のパートは zip エントリを再圧縮せずそのままコピーする。
 
 #### 14.9.3 安全性
@@ -2500,7 +2575,25 @@ Excel を起動せず、ブックファイル内の VBA プロジェクトを ra
 
 * `VBA/<モジュール>` ストリームのソース部分を展開し、コードページから UTF-8 に変換して取り出す。非管理モジュール・フォームは `vba/` に、RAS 管理モジュールはドリフト検出（§14.7 と同じ `RAS-GENERATED hash`）にのみ使う。
 * ソース部分が P-code と一致しない「VBA stomping」状態のファイルを検出した場合は警告する（ソース側を正とする）。
+* 取り出した標準モジュール・クラスモジュールの内容は、書き戻しと `ras sync --pull` が変わった側を決める基準として `build/unmanaged/` に記録する（§14.7.5）。
 * `vba/` のファイルは UTF-8・LF で保存する（差分を取りやすくするため）。VBE のエクスポート形式（ANSI コードページ・CRLF）ではないので、VBE の「ファイルのインポート」には使えない。
+
+#### 14.9.5 Excel 経由の書き込み（`ras pack --via-excel`）
+
+Windows で、Excel のオブジェクト モデルを通して書き込む。ブックの保存を Excel 自身に任せたいとき（オフライン書き込みが作ったファイルを Excel が受け付けない場合など）に使う。
+
+* **起動:** 新しい Excel を画面に表示せずに起動し（`Excel.Application` を作る）、`DisplayAlerts`・`EnableEvents` を無効、`AutomationSecurity` を `msoAutomationSecurityForceDisable` にして（`Workbook_Open` などのマクロを実行しない）、リンクを更新せずにブックを開く。
+* **書き込み:** ライブ同期（§14.6、§14.7.1、§14.7.2）と同じ処理で、手書きの VBA の取り込み、モジュール・ユーザーフォームの書き込みを行う。前提も同じ（「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」）。
+* **保存:** 書き込んだら保存し（`--output` があれば `SaveCopyAs` でそのファイルに書き、ブックは変えない）、ブックを閉じて Excel を終了する。コンパイル エラーなどで何も書き込まなかったときは保存しない。`ribbon.xml`（§12.5）は、保存したファイルにオフライン書き込みで書き込む。
+* **制限:** ブックが Excel で開かれているときはエラー（`ras sync` を使う）。`--convert` とは併用できない。`vba/` の書き戻し（§14.7.5）は行わない。Windows 以外ではエラー。
+
+#### 14.9.6 `ras setup`
+
+* 現在のユーザーの各バージョンの Excel（`HKEY_CURRENT_USER\Software\Microsoft\Office\<バージョン>\Excel` のあるもの）について、「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」の設定（`…\Excel\Security` の DWORD 値 `AccessVBOM`）を表示し、無効のものを有効にする。
+* 変更する前に、変更するレジストリ値と意味（このユーザーが実行するプログラムがブックの VBA を読み書きできるようになること）を表示し、確認する（`--yes` で確認しない。端末でないときに `--yes` が無ければ何も変えない）。
+* `--check` は表示だけ（どれかが有効なら終了コード 0）。`--disable` は無効に戻す。
+* グループ ポリシー（`Software\Policies\Microsoft\Office\<バージョン>\Excel\Security`、ユーザー・コンピューター）が値を決めているときは、ユーザーの設定は効かないことを警告する。
+* 開いている Excel は、起動し直すと新しい設定になる。RASBridge は使わないので（§14.2 の実装メモ）、インストールしない。Windows 以外ではエラー。
 
 ---
 
@@ -3889,6 +3982,7 @@ ras book dump Book.xlsm --sheet Sheet1 --format csv       # text（既定）/ js
 ras book dump Book.xlsm --sheet Sheet1 --styles           # 書式（フォント・塗りつぶし・罫線）も出力する
 ras book diff before.xlsm build/debug/workbooks/Book.xlsm # セルと構造の差分
 ras book diff before.xlsm after.xlsm --styles             # 書式の差分も出力する
+ras book grep りんご                                      # 全シートの検索（シート!番地 <タブ> 内容）
 ```
 
 * **`dump`（シートの指定なし）:** シートごとに、名前・コード名・表示状態・使用範囲・値のあるセルと数式の数・結合セル・フィルター・テーブル・入力規則・条件付き書式・メモ（セルと文字列）・ハイパーリンク（セルとリンク先）・図形とコントロール（オブジェクト。種類・名前・左上と右下のセル・VBA での名前・文字・マクロ、コントロールはリンクするセル・入力範囲・値）・表示（ウィンドウ枠の固定・倍率・改ページ プレビュー・枠線と見出しとゼロの非表示のうち既定と違うもの）・シートの保護（パスワードの有無と許可する操作）と、数式を出力する。ハイパーリンクからシートの保護までと、ブックの外部リンク（名前の後）は、`ras book edit` の `object`・`link`・`duplicate` などで変える前の確認に使う（JSON では `hyperlinks`・`objects`・`window`・`protection`・`externalLinks`）。`--sheet` でもシートの情報に出す。下や右へ同じ形でコピーされた数式（R1C1 形式で同じもの）は、範囲と先頭のセルの数式で 1 行にまとめる。続けてブックの名前定義を出力する。ブックを省略すると `ras.toml` の `workbook`。
@@ -3900,6 +3994,7 @@ ras book diff before.xlsm after.xlsm --styles             # 書式の差分も�
 * **`diff --styles`:** セルの書式（`dump --styles` と同じ、フォント・塗りつぶし・罫線のうち既定と違うもの）も比べる。値のない書式だけのセルも比べる。書式の変わったセルは `番地 <タブ> 値 <タブ> 書式 fill #FFFF00 → #00B0F0, bold なし → あり` の形（値も変わったときは `値 → 値` の後）、新しいセルは `書式 bold, fill #FFFF00` の形で出力する。`--format json` では、セルの `before` / `after` に `style`（既定と違うときだけ）を加える。`--styles` を付けなければ、書式は比べない（`ras run` の実行結果の差分、`ras excel` の比較も書式を比べない）。
 * **終了コード:** `diff` は差分が無ければ 0、あれば 1。読み取れなければ 2。
 * **`diff` のリンク・オブジェクトなど:** `ras book diff` は、ハイパーリンク（セルで対応付け）・図形とコントロール（描画の番号で対応付けるので、名前を変えた図形も同じものとして比べる）・表示・シートの保護・外部リンクの追加（`+`）・削除（`-`）・変更（`~`）も出力する（JSON では `others`）。`ras run`・`ras test` の差分はセルと構造と名前だけ。
+* **`grep`:** 表示されているすべてのシート（`--hidden` で非表示のシートも。`--sheet` でシートを指定）のセルを、シートプレビューの検索（Ctrl+F）と同じ条件で検索し、見つかったセルを `シート!番地 <タブ> 内容` で 1 行に 1 つ、シートの順・行の順に出力する（名前に空白などのあるシートは `'売上 2026'!B2`、セルの中の改行は `\n`）。検索する文字列は Excel と同じく `*` が任意の文字列、`?` が 1 文字、`~` が次の文字そのもの（`~*`）。`--look-in` は `formulas`（既定。数式、数式でないセルは入力した値）・`values`（セルの表示）・`notes`（メモ）。`--match-case` で大文字と小文字を区別し、`--whole` でセルの内容全体が一致するものだけにする。件数は標準エラーに出す。`--format json` では `{ "file", "found": [{ "sheet", "codeName", "address", "row", "column", "text" }] }`。見つかれば終了コード 0、見つからなければ 1、読み取れなければ 2。
 * **対象外（`dump` / `diff`）:** 配置・保護などの書式（`--styles` はフォント・塗りつぶし・罫線だけ）、列の幅・行の高さ、図形の書式（塗りつぶし・線など）とグラフの中身、VBA のコードの差分（`ras unpack` で取り出して比べる）。
 
 **グリッド表示（`ras book view`）:** Excel 互換レイヤーは書式を保持するが描画しないため、人がシートを目で見るための表示を別に持つ。
@@ -4187,6 +4282,7 @@ myproject/
   vba/            非管理の VBA モジュール・ユーザーフォーム（双方向同期）
   forms/          ユーザーフォームのデザイン（*.form.json）とコードビハインド（*.ras）（§14.11）
   types/          追加の型定義（*.d.ras）
+  ribbon.xml      ブックのリボン（Custom UI の XML。§12.5）
   test/           テスト（*.test.ras）とテスト用のヘルパー・フィクスチャ。ビルドには含めない（§14.12）
   build/          生成物（.bas / .cls / .rasmap）
   build/sync/     同期・ras pack が前回書き込んだコード（VBE で足したコードの取り込みに使う。§14.7.3）
@@ -4224,18 +4320,49 @@ loop-threshold = 10000  # 回数が定数のループで挿入対象とする最
 enabled = true
 compileCheck = true
 shared-memory-mb = 64
-pull-unmanaged = true   # 同期・ras pack のときに、ブックの手書きの VBA を RAS に変換して取り込む（§14.7.1）
+pull-unmanaged = true   # 同期・ras pack のときに、ブックの手書きの VBA を RAS に変換して取り込む（§14.7.1）。false なら vba/ の標準・クラスモジュールを ras pack でブックに書き戻す（§14.7.5）
 sheet-files = true      # 同期のときに、ファイルの無いシート・ThisWorkbook に objects/<コード名>.ras・objects/ThisWorkbook.ras を作成する（§14.7.2）
 
 [test]                  # §14.12.9
 include = ["test/**/*.test.ras"]
 timeout-ms = 10000
+
+[[shared]]              # §15.2.1
+path = "../common"
 ```
+
+#### 15.2.1 共有するモジュール（`[[shared]]`）
+
+いくつかのプロジェクトで同じモジュールを使うときは、そのモジュールを 1 つのフォルダーに置き、各プロジェクトの `ras.toml` の `[[shared]]` で取り込む。プロジェクトの間でファイルを写し合わずに済み、直すところが 1 か所になる。
+
+```toml
+[[shared]]
+path = "../common"          # 共有するモジュールのフォルダー（ras.toml のフォルダーからの相対パス、または絶対パス）
+
+[[shared]]
+path = "../form2e"
+into = "src/form2e"         # プロジェクトの中での場所。省略時は "src"
+```
+
+* **`src/` のファイルとして扱う:** フォルダーの中の `.ras` ファイル（サブフォルダーのものを含む）は、`into` の場所に置いた `src/` のファイルと同じに扱う。上の例の `../form2e/layout.ras` は `src/form2e/layout.ras` として `import { header } from "src/form2e/layout"` で取り込み、モジュール名 `Layout` でも呼べる（§12.1.2）。`ras build`・`ras pack`・同期・`ras run`・`ras test`（`--excel` を含む）・デバッグ実行・エディタで、プロジェクトのファイルと区別しない。`.d.ras` は型定義（§15.3）になる。
+* **共有するファイルの `import`:** 共有するファイルの中の `import` も、取り込んだプロジェクトの中でのパスで書く（`../common/lib/num.ras` から `../common/str.ras` は `"src/str"`）。そのため、同じフォルダーはどのプロジェクトでも同じ `into` で取り込む。
+* **`into`:** `"src"` か、`src/` の中のフォルダー（`"src/form2e"`）。それ以外はエラーにする。シート・`ThisWorkbook`・フォームのファイル（`objects/`・`forms/`）とテストは共有できない。テストは各プロジェクトの `test/` に置く（`[test] include` は `into` の場所で照合する）。
+* **名前の重なり:** 共有するファイルのモジュール名が、プロジェクトのファイル・ほかの共有するファイル・シート・フォームと大文字小文字を区別せずに重なるときは、プロジェクトの中のファイル同士と同じくエラーにする（§12.1.1）。
+* **位置の表示:** 診断・実行時エラー（`RAS_LastError` を含む）・テストの結果・ソースマップは、共有するファイルを実際の場所で示す（プロジェクトのフォルダーからの相対パス。`../form2e/layout.ras:2:12`）。別のドライブにあるときは絶対パス。
+* **VBE で直したコード:** VBE で共有するファイルのモジュールに足したコードの取り込み（§14.7.3）は、共有するフォルダーのファイルに書き込む。そのファイルを取り込むほかのプロジェクトにも入る。
+* **監視:** `ras build --watch`・`ras test --watch` は、共有するフォルダーも監視する。エディタの外で変えた共有するファイルは、言語サーバーが次にプロジェクトを検査するとき（ファイルの編集・保存）に読み直す。
+* フォルダーが無いときは、`ras.toml` の誤りとしてエラーにする。
 
 ### 15.3 ホスト型定義
 
 * Excel オブジェクトモデル（`Excel.Range`, `Excel.Worksheet` 等）と Office・VBA 標準関数の型定義を同梱する。
-* その他の COM ライブラリ（ADODB 等）は `ras typegen` でタイプライブラリから生成する。生成した型を使ったコードは既定で遅延バインディング（`Object` + `CreateObject`）で出力し、参照設定への依存を避ける（`@earlyBinding` で事前バインディングに切り替え）。
+* その他の COM ライブラリ（ADODB 等）は `ras typegen` でタイプライブラリから生成する。生成した型を使ったコードは既定で遅延バインディング（`Object` + `CreateObject`）で出力し、参照設定への依存を避ける（`@earlyBinding` で事前バインディングに切り替え。未実装）。
+  * **`ras typegen <ファイル> [-o <出力>] [--stdout]`:** タイプライブラリのファイル（MSFT 形式の `.tlb`、またはそれを `TYPELIB` のリソースに持つ PE ファイル `.dll` / `.olb` / `.ocx` / `.exe`）を読む。レジストリも COM も使わないので、どの OS でも動く。既定の出力は、プロジェクトの `types/<ライブラリ名>.d.ras`。古い SLTG 形式はエラー。
+  * **出力:** ライブラリ名の `declare namespace` に、列挙型（定数の値）、インターフェイスとディスパッチ インターフェイス（`restricted` の型・メンバーと `_NewEnum` は除く）、coclass を書く。名前はタイプライブラリの綴りのまま（§15.3.1 の camelCase の変換は同梱の型定義だけのもの）。helpstring は JSDoc、既定値は `@param 名前 default 値` になる。
+  * **メンバー:** 引数の無い `propget`（と `propput` / `propputref`）とディスパッチ インターフェイスの変数はプロパティ（`propput` の無いものは `readonly`）、引数のある `propget` は `@property` の付いたメソッド（DISPID 0 なら既定メンバーとして呼び出しのシグネチャも）、それ以外はメソッドにする。`HRESULT` を返すメソッドは `[retval]` の引数を戻り値にし（無ければ `void`）、`lcid` の引数は除く。`[out]` のポインターの引数は `byref`、`[optional]`・`[defaultvalue]` と `cParamsOpt` の引数は省略可能、`vararg` の最後の引数は `...rest`。
+  * **型:** `VT_I2` → `short`、`VT_I4`・`VT_INT`・`VT_UI2`・`VT_UI4`・`VT_UINT`・`VT_ERROR` → `int`、`VT_UI1` → `byte`、`VT_R4` → `float`、`VT_R8` → `double`、`VT_CY` → `currency`、`VT_DATE` → `date`、`VT_BSTR` → `string`、`VT_BOOL` → `boolean`、`VT_VARIANT` → `any`、`VT_DISPATCH`・`VT_UNKNOWN` → `object`、`VT_DECIMAL` → `decimal`、`SAFEARRAY(T)` → `T[]`。ライブラリの列挙型・インターフェイス・coclass はその名前、別名（`typedef`）はその型。構造体・共用体・ほかのライブラリの型（`IDispatch` / `IUnknown` は `object`）・64 ビット整数は `any`。
+  * **coclass:** 既定のインターフェイスを `extends` したインターフェイスにし、JSDoc に CLSID・イベントのインターフェイス・`@progId <ライブラリ名>.<クラス名>` を書く。
+* **`@progId`:** 型定義（`.d.ras`）のインターフェイスの JSDoc に `@progId Lib.Class` があると、`new Lib.Class()` は `CreateObject("Lib.Class")` になり、`createObject("Lib.Class")`（文字列リテラル）はその型を返す（同梱の `Scripting.FileSystemObject` などと同じ）。
 * **Scripting Runtime と VBScript の正規表現:** `Scripting`（`FileSystemObject`・`File`・`Folder`・`Files`・`Folders`・`TextStream`・`Dictionary`）と `VBScript`（`RegExp`・`MatchCollection`・`Match`・`SubMatches`）の型定義も同梱する。どちらも参照設定に入っていないライブラリなので、**生成する VBA は遅延バインディング**にする（変数は `Object`、参照設定は不要）。
   * **作成:** `new Scripting.FileSystemObject()` / `new Scripting.Dictionary()` / `new VBScript.RegExp()` と書く。正規表現は、リテラル `/abc/i` でも作れる（§2.8）。VBA には `CreateObject("Scripting.FileSystemObject")` などとして出力する。これ以外の型（`File`、`TextStream` など）は `new` で作れない。
   * **`createObject` の型:** `createObject("Scripting.FileSystemObject")` のように、この 3 つの ProgID を文字列リテラルで書いた `createObject` は、`object` ではなくその型になる（大文字小文字は区別しない）。メンバーの補完と型チェックが効く。ProgID を変数で渡した場合や、ほかの ProgID は従来どおり `object`。

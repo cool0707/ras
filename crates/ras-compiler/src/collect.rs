@@ -1085,7 +1085,12 @@ impl Collector {
     fn declare_module_items(&mut self, m: ModuleId) {
         let ast = self.prog.modules[m].ast.clone();
         let is_typedef = self.prog.modules[m].kind == ModuleKind::TypeDef;
-        let target = if is_typedef {
+        // The names of a module of `vba/` are imported, not global (spec §14.7).
+        let vba_module = self.prog.modules[m]
+            .key
+            .strip_prefix("vba:")
+            .map(str::to_string);
+        let target = if is_typedef && vba_module.is_none() {
             Target::Global
         } else {
             Target::Module(m)
@@ -1110,6 +1115,21 @@ impl Collector {
                     }
                 }
                 other => self.declare_item(m, &target, other, is_typedef),
+            }
+        }
+        // Their procedures, constants and variables are called through the module
+        // (`Module1.Foo`): another module of the workbook may have a procedure of the same name.
+        if let Some(module) = &vba_module {
+            for f in self.prog.modules[m].fns.clone() {
+                let d = &mut self.prog.fns[f];
+                d.host_name = Some(format!("{module}.{}", crate::vba2ras::vba_name_of(&d.name)));
+            }
+            for v in 0..self.prog.vars.len() {
+                let d = &mut self.prog.vars[v];
+                if d.module == m {
+                    d.host_name =
+                        Some(format!("{module}.{}", crate::vba2ras::vba_name_of(&d.name)));
+                }
             }
         }
         let has_decls = ast.items.iter().any(|i| {
@@ -1842,13 +1862,16 @@ impl Collector {
         for item in &ast.items {
             let Item::Import(imp) = item else { continue };
             let target = if let Some(rest) = imp.source.strip_prefix("vba:") {
-                self.err(
-                    m,
-                    imp.source_span,
-                    "E0120",
-                    ras_i18n::trf!("`vba:{rest}`（RAS で管理していない VBA モジュールの参照）にはまだ対応していません", "`vba:{rest}` (a reference to a VBA module not managed by RAS) is not supported yet"),
-                );
-                continue;
+                let Some(t) = vba_module(&self.prog, rest) else {
+                    self.err(
+                        m,
+                        imp.source_span,
+                        "E0120",
+                        ras_i18n::trf!("vba/{rest}.bas（RAS で管理していない VBA の標準モジュール）が見つかりません。`ras unpack` か `ras sync --pull` でブックから取り出せます", "vba/{rest}.bas (a standard module of VBA not managed by RAS) not found. `ras unpack` or `ras sync --pull` extracts it from the workbook"),
+                    );
+                    continue;
+                };
+                Some(t)
             } else {
                 import_target(&self.prog, m, &imp.source)
             };
@@ -2802,6 +2825,45 @@ impl Collector {
                 ),
             }
         }
+        if a.ribbon {
+            // A ribbon callback (spec §12.5): Excel calls it by name with the arguments of the
+            // callback's signature, and takes a value through its last `ByRef` argument.
+            let other = [
+                ("macro", a.macro_entry),
+                ("on", !a.on_events.is_empty()),
+                ("init", a.init),
+                ("udf", a.udf),
+            ];
+            for (name, set) in other {
+                if set {
+                    self.err(
+                        m,
+                        decl.name.span,
+                        "E0163",
+                        ras_i18n::trf!(
+                            "`@ribbon` と `@{name}` は一緒に付けられません",
+                            "`@ribbon` and `@{name}` cannot be used together"
+                        ),
+                    );
+                }
+            }
+            if !decl.type_params.is_empty() {
+                self.err(
+                    m,
+                    decl.name.span,
+                    "E0163",
+                    ras_i18n::tr!(
+                        "ジェネリック関数はリボンのコールバック（`@ribbon`）にできません",
+                        "A generic function cannot be a ribbon callback (`@ribbon`)"
+                    ),
+                );
+            }
+            for p in &decl.params {
+                if p.is_this || p.rest || p.mode == PassMode::ByRef {
+                    self.err(m, p.name.span, "E0163", ras_i18n::tr!("リボンのコールバック（`@ribbon`）の引数に `byref`・`...`・`this` は使えません（値を返すコールバックは、戻り値で返します）", "The arguments of a ribbon callback (`@ribbon`) cannot be `byref`, `...` or `this` (a callback that gives a value returns it)"));
+                }
+            }
+        }
         if (a.macro_entry || !a.on_events.is_empty() || a.init) && !decl.type_params.is_empty() {
             self.err(m, decl.name.span, "E0162", ras_i18n::tr!("ジェネリック関数はマクロ入口・`@on`・`@init` の対象にできません。具体型の関数で包んでください", "A generic function cannot be a macro entry point or the target of `@on` / `@init`. Wrap it in a function with concrete types."));
         }
@@ -3214,8 +3276,8 @@ fn resolve_type_inner(
 /// `test/helper`), or the name of a bundled library (`validation`). The test side is only
 /// visible from the test side. A relative path (`./util`, deprecated) is also resolved.
 pub fn import_target(prog: &Program, m: ModuleId, source: &str) -> Option<ModuleId> {
-    if source.starts_with("vba:") {
-        return None;
+    if let Some(name) = source.strip_prefix("vba:") {
+        return vba_module(prog, name);
     }
     let t = if source.starts_with('.') {
         relative_import_target(prog, m, source)
@@ -3230,15 +3292,26 @@ pub fn import_target(prog: &Program, m: ModuleId, source: &str) -> Option<Module
     (prog.modules[m].is_test() || !prog.modules[t].is_test()).then_some(t)
 }
 
+/// The type definitions of the standard module `vba/<name>.bas` (`import … from "vba:<name>"`,
+/// spec §14.7). The name is compared without regard to case, as VBA does.
+pub fn vba_module(prog: &Program, name: &str) -> Option<ModuleId> {
+    prog.modules.iter().position(|x| {
+        x.kind == ModuleKind::TypeDef
+            && x.key
+                .strip_prefix("vba:")
+                .is_some_and(|k| k.eq_ignore_ascii_case(name))
+    })
+}
+
 /// A user module by its path from the project root, without `.ras` (`src/util/str`).
 pub fn import_by_root(prog: &Program, source: &str) -> Option<ModuleId> {
     let path = source.strip_suffix(".ras").unwrap_or(source);
     if path.is_empty() || !path.contains('/') {
         return None;
     }
-    prog.modules
-        .iter()
-        .position(|x| x.kind == ModuleKind::User && x.rel_path.strip_suffix(".ras") == Some(path))
+    prog.modules.iter().position(|x| {
+        x.kind == ModuleKind::User && x.project_path().strip_suffix(".ras") == Some(path)
+    })
 }
 
 /// A relative import (deprecated, `W0121`): from the file itself (`../src/main` in
@@ -3282,15 +3355,13 @@ pub fn root_import_path(prog: &Program, t: ModuleId) -> String {
     if md.kind == ModuleKind::Std {
         return md.key.clone();
     }
-    md.rel_path
-        .strip_suffix(".ras")
-        .unwrap_or(&md.rel_path)
-        .to_string()
+    let path = md.project_path();
+    path.strip_suffix(".ras").unwrap_or(&path).to_string()
 }
 
 /// A path relative to the importing file (`./helper`, `../src/report`).
 fn import_by_path(prog: &Program, m: ModuleId, source: &str) -> Option<ModuleId> {
-    let from = &prog.modules[m].rel_path;
+    let from = prog.modules[m].project_path();
     let mut parts: Vec<&str> = from
         .rsplit_once('/')
         .map(|(d, _)| d.split('/').collect())
@@ -3306,9 +3377,9 @@ fn import_by_path(prog: &Program, m: ModuleId, source: &str) -> Option<ModuleId>
     }
     let path = parts.join("/");
     let path = path.strip_suffix(".ras").unwrap_or(&path);
-    prog.modules
-        .iter()
-        .position(|x| x.kind == ModuleKind::User && x.rel_path.strip_suffix(".ras") == Some(path))
+    prog.modules.iter().position(|x| {
+        x.kind == ModuleKind::User && x.project_path().strip_suffix(".ras") == Some(path)
+    })
 }
 
 /// The bundled class that implements `Map<K, V>` for struct values.

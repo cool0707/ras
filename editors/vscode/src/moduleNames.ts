@@ -46,3 +46,23 @@ export function newModuleSource(vbaName: string, ja = true): string {
 		"",
 	].join("\n");
 }
+
+/**
+ * The folders of `[[shared]]` in the text of a ras.toml (spec §15.2.1), as written there
+ * (`../common`). Only what the extension needs: the `path` of each `[[shared]]` table.
+ */
+export function sharedFolders(toml: string): string[] {
+	const out: string[] = [];
+	let inShared = false;
+	for (const raw of toml.split(/\r?\n/)) {
+		const line = raw.trim();
+		if (line.startsWith("[")) {
+			inShared = /^\[\[\s*shared\s*\]\]\s*(#.*)?$/.test(line);
+			continue;
+		}
+		if (!inShared) continue;
+		const m = /^path\s*=\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)')/.exec(line);
+		if (m) out.push(m[2] ?? m[1].replace(/\\(["\\])/g, "$1"));
+	}
+	return out;
+}

@@ -80,12 +80,15 @@ class RasError extends Error {
 // Runtime frames are dropped from RAS stack traces, so leave room for the RAS ones.
 if (Error.stackTraceLimit < 50) Error.stackTraceLimit = 50;
 
-/** Path of a source file relative to the project root (`src/main.ras`), when it is inside it. */
+/**
+ * Path of a source file relative to the project root (`src/main.ras`, or `../common/str.ras` for
+ * a shared folder); absolute when it is on another drive.
+ */
 function projectPath(file) {
     const path = require("path");
     const abs = String(file).replace(/^file:\/\//, "");
     const rel = path.relative(path.resolve(config.root), abs);
-    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return abs;
+    if (!rel || path.isAbsolute(rel)) return abs;
     return rel.split(path.sep).join("/");
 }
 
@@ -3512,6 +3515,9 @@ module.exports = {
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,
     vba, declare, module: module_, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, runEvents, bridgeTestCalls, runVbaTest, eventOf, serve, form, newForm, projectMacro, idle, serveInstance,
+    // The `Public` variables of the modules of `vba/` (`import … from "vba:Module1"`): the debug
+    // run keeps them here, by `Module1.name`.
+    vbaVars: {},
     // Set by `run` for the debug run: the next entry point called pauses at its first statement.
     breakOnEntry: false,
 };

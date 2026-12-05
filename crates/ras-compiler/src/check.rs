@@ -4582,7 +4582,9 @@ impl Checker<'_> {
                     }
                     Some(Res::Global(v)) => {
                         let var = &self.prog.vars[v];
-                        if var.is_const || var.declared {
+                        // (A `Public` variable of a module of `vba/` is assigned: spec §14.7.)
+                        let vba_var = self.prog.modules[var.module].key.starts_with("vba:");
+                        if var.is_const || (var.declared && !vba_var) {
                             self.err(
                                 target.span,
                                 "E0323",
@@ -6472,7 +6474,7 @@ impl Checker<'_> {
                     }
                     ClassKind::Host => {
                         if def.namespace.as_deref() != Some("VBA")
-                            && crate::model::prog_id(def.namespace.as_deref(), &def.name).is_none()
+                            && self.prog.class_prog_id(*c).is_none()
                         {
                             self.err(
                                 e.span,
@@ -7874,6 +7876,14 @@ impl Checker<'_> {
                     self.arg(args, 0, &Type::Str);
                 }
                 Type::Void
+            }
+            RibbonUI => {
+                self.arg_count(call, args, 0, 0);
+                self.prog
+                    .classes
+                    .iter()
+                    .position(|c| c.name == "IRibbonUI")
+                    .map_or(Type::Object, |c| Type::Class(c, Vec::new()))
             }
             Sleep => {
                 if self.arg_count(call, args, 1, 1) {

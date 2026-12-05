@@ -739,6 +739,9 @@ fn pack_package(
         write_code_names: project_changed,
     };
     let mut edits = opc::plan_package_edits(&mut package, &layout, &plan)?;
+    if let Some(custom_ui) = &req.custom_ui {
+        report.custom_ui_written = opc::plan_custom_ui(&mut package, custom_ui, &mut edits)?;
+    }
     let package_changed = project_changed
         || !edits.replace.is_empty()
         || !edits.remove.is_empty()

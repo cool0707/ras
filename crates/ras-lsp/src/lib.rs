@@ -2279,4 +2279,63 @@ mod tests {
         assert!(server.prog.as_ref().unwrap().is_test_file(m));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// A module of a shared folder (`[[shared]]`, spec §15.2.1) is the file the editor has open:
+    /// its edits are analysed with the project and its diagnostics go to its own URI.
+    #[test]
+    fn shared_modules_are_the_files_the_editor_has_open() {
+        let base = std::env::temp_dir().join(format!("ras-lsp-shared-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("checker");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(base.join("common")).unwrap();
+        std::fs::write(
+            dir.join("ras.toml"),
+            "[project]\nname = \"T\"\n\n[[shared]]\npath = \"../common\"\n",
+        )
+        .unwrap();
+        let shared = base.join("common").join("str.ras");
+        std::fs::write(
+            &shared,
+            "export function twice(n: int): int {\n    return n * 2;\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src").join("main.ras"),
+            "import { twice } from \"src/str\";\n\nexport function run() {\n    msgBox(twice(2));\n}\n",
+        )
+        .unwrap();
+        let mut server = Server {
+            root: Some(dir.clone()),
+            open: HashMap::new(),
+            prog: None,
+            build: None,
+            published: HashSet::new(),
+        };
+        server.analyze();
+        let prog = server.prog.as_ref().unwrap();
+        assert!(!prog.diagnostics.iter().any(|d| d.is_error()));
+        let m = server
+            .module_for(&shared)
+            .expect("the shared file is a module");
+        assert_eq!(prog.modules[m].rel_path, "../common/str.ras");
+        assert_eq!(server.uri_for(prog, m), path_to_uri(&shared));
+
+        // An unsaved edit of the shared file is what is analysed.
+        server.open.insert(
+            shared.clone(),
+            (
+                path_to_uri(&shared),
+                "export function twice(n: int): int {\n    return nothing;\n}\n".into(),
+            ),
+        );
+        server.analyze();
+        let prog = server.prog.as_ref().unwrap();
+        let m = server.module_for(&shared).unwrap();
+        assert!(prog
+            .diagnostics
+            .iter()
+            .any(|d| d.is_error() && d.module == Some(m)));
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

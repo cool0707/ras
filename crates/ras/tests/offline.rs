@@ -4038,3 +4038,98 @@ fn the_stand_in_writes_comments_as_notes() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `[[shared]]` (spec §15.2.1): the modules of a folder outside the project are built, run and
+/// tested as files of `src/`, and their positions are told where the files are.
+#[test]
+fn shared_modules_run_and_are_tested() {
+    if !has_node() {
+        return;
+    }
+    let common = temp_dir("shared-common");
+    std::fs::write(
+        common.join("str.ras"),
+        "export function twice(n: int): int {\n    return n * 2;\n}\n\nexport function outOfRange() {\n    const a: int[] = [1, 2];\n    debug.print(a[5]);\n}\n",
+    )
+    .unwrap();
+    let dir = project(
+        "shared",
+        &mut sales(),
+        &[
+            (
+                "src/report.ras",
+                "import { twice } from \"src/common/str\";\n\nexport function fill() {\n    Sheet1.range(\"E1\").value = twice(21);\n}\n",
+            ),
+            (
+                "test/str.test.ras",
+                "import { twice } from \"src/common/str\";\n\ntest(\"twice\", () => {\n    expect(twice(2)).toBe(4);\n    expect(Str.twice(3)).toBe(7);\n});\n",
+            ),
+        ],
+    );
+    let folder = format!("../{}", common.file_name().unwrap().to_string_lossy());
+    let toml = std::fs::read_to_string(dir.join("ras.toml")).unwrap();
+    std::fs::write(
+        dir.join("ras.toml"),
+        format!("{toml}\n[[shared]]\npath = \"{folder}\"\ninto = \"src/common\"\n"),
+    )
+    .unwrap();
+
+    let (code, out, err) = ras(&dir, &["run", "Report.fill"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("E1"), "{out}");
+    // An error in a shared module is at the file in the shared folder.
+    let (code, _, err) = ras(&dir, &["run", "Str.outOfRange"]);
+    assert_eq!(code, 1);
+    assert!(err.contains(&format!("（{folder}/str.ras:7）")), "{err}");
+
+    let (code, out, err) = ras(&dir, &["test"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(
+        out.contains("toBe: 期待値 7、実際の値 6\n      at test/str.test.ras:5:"),
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&common);
+}
+
+/// `ras book grep`: the cells of every sheet that match, as the sheet preview's Find finds them.
+#[test]
+fn book_grep_finds_cells_in_every_sheet() {
+    let mut book = sales();
+    book.add_sheet(1, Some("売上 2026")).unwrap();
+    book.set_values(1, at("B2"), &[vec![text("りんごジュース")]])
+        .unwrap();
+    let dir = project("grep", &mut book, &[]);
+
+    let (code, out, err) = ras(&dir, &["book", "grep", "りんご"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out, "Sheet1!A2\tりんご\n'売上 2026'!B2\tりんごジュース\n");
+    assert!(err.contains("2 件（2 シート）"), "{err}");
+    // The whole cell, wildcards, formulas and values.
+    let (_, out, _) = ras(&dir, &["book", "grep", "りんご", "--whole"]);
+    assert_eq!(out, "Sheet1!A2\tりんご\n");
+    let (_, out, _) = ras(
+        &dir,
+        &["book", "grep", "*ジュース", "--whole", "--sheet", "2"],
+    );
+    assert_eq!(out, "'売上 2026'!B2\tりんごジュース\n");
+    let (_, out, _) = ras(&dir, &["book", "grep", "sum("]);
+    assert_eq!(out, "Sheet1!C5\t=SUM(C2:C4)\n");
+    let (_, out, _) = ras(&dir, &["book", "grep", "500", "--look-in", "values"]);
+    assert_eq!(out, "Sheet1!C3\t500\n");
+    let (code, out, _) = ras(&dir, &["book", "grep", "500", "--format", "json"]);
+    assert_eq!(code, 1);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["found"], serde_json::json!([]));
+    let (_, out, _) = ras(
+        &dir,
+        &["book", "grep", "SUM", "--match-case", "--format", "json"],
+    );
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        v["found"][0],
+        serde_json::json!({ "sheet": "Sheet1", "codeName": "Sheet1", "address": "C5", "row": 5, "column": 3, "text": "=SUM(C2:C4)" })
+    );
+    let (code, _, err) = ras(&dir, &["book", "grep", "sum", "--match-case"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("「sum」は見つかりませんでした"), "{err}");
+}

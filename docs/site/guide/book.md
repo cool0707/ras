@@ -1,6 +1,6 @@
 ---
 title: ブックを見る・比べる
-description: ras book dump / diff / view で、Excel なしにブックの中身を確かめ、実行の前後を比べ、シートをグリッドで表示する。
+description: ras book dump / diff / grep / view で、Excel なしにブックの中身を確かめ、実行の前後を比べ、全シートを検索し、シートをグリッドで表示する。
 ---
 
 `ras book` のコマンドは Excel を使わずにブックのファイルを読みます。Mac・Linux・CI でも使え、AI エージェントがブックの中身を推測せずに知るのにも使えます。セルを編集するコマンド（`ras book edit`）は [ブックを編集する](book-edit.md) にあります。
@@ -9,6 +9,7 @@ description: ras book dump / diff / view で、Excel なしにブックの中身
 |---|---|
 | `ras book dump` | シート・使用範囲・数式・名前・テーブル・入力規則・条件付き書式・ハイパーリンク・図形とコントロール、セルの値をテキスト・JSON・CSV・Markdown で出力する |
 | `ras book diff` | 2 つのブックのセル・構造・リンクと図形などの差分を出力する |
+| `ras book grep` | 全シートのセルを検索して、見つかったセルと内容を出力する |
 | `ras book view` | シートを Excel に近い見た目のグリッドで表示する HTML を作る |
 | `ras book edit` | セルを Excel と同じように編集してファイルに書き込む（[ブックを編集する](book-edit.md)） |
 
@@ -60,6 +61,22 @@ Sheet1:
   A1	"商品"	書式 fill #FFFF00 → #00B0F0
   C5	=SUM(C2:C4)（1000）	書式 color なし → #FF0000
 ```
+
+## 検索する（ras book grep）
+
+```sh
+ras book grep りんご                        # 表示されているすべてのシートの数式・入力した値から
+ras book grep "*合計" --whole               # セルの内容全体が一致するもの（* は任意の文字列、? は 1 文字）
+ras book grep 1,000 --look-in values        # セルの表示から（notes でメモから）
+ras book grep SUM --match-case --format json
+```
+
+```
+Sheet1!A2	りんご
+'売上 2026'!B2	りんごジュース
+```
+
+シートプレビューの検索（Ctrl+F）と同じ条件で検索し、見つかったセルをシートの順・行の順に出力します。`--sheet` でシートを指定し、`--hidden` で非表示のシートも検索します。見つからなければ終了コード 1 です（仕様 §14.14）。
 
 ## 目で見る（ras book view）
 

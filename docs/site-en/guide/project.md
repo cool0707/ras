@@ -1,6 +1,6 @@
 ---
 title: Project structure
-description: A RAS project's folders, ras.toml, how files map to VBA modules, and import.
+description: A RAS project's folders, ras.toml, how files map to VBA modules, import, and modules shared between projects.
 ---
 
 ## Folders
@@ -85,6 +85,55 @@ timeout-ms = 10000
 
 All the settings are in §15.2 of the [language specification](spec.md).
 
+## Sharing modules with other projects
+
+When several projects (macros built the same way, for example) use the same modules, put the modules in one folder and bring it into each project with `[[shared]]` in its `ras.toml`. The projects no longer copy files to one another, and a fix is made in one place.
+
+```
+work/
+  common/         modules every project uses
+    str.ras
+  form2e/         modules the projects of form 2E use
+    layout.ras
+  checker-a/      a project (ras.toml, src/, ...)
+  checker-b/
+```
+
+```toml
+# checker-a/ras.toml
+[[shared]]
+path = "../common"          # relative to the folder of ras.toml
+
+[[shared]]
+path = "../form2e"
+into = "src/form2e"         # where its files are in the project ("src" when omitted)
+```
+
+A shared file is treated as a file of `src/` at the place `into` gives it. `../common/str.ras` is `src/str.ras`: it is imported with `import { padLeft } from "src/str"` and can be called by its module name `Str`. Builds, `ras pack`, sync, `ras run`, `ras test`, debug runs and the editor treat it the same as the project's own files.
+
+- The `import` paths in shared files are also paths in the project (`"src/str"`). Bring the same folder into every project with the same `into`.
+- Error positions and test results show shared files where they actually are (`../form2e/layout.ras:2:12`).
+- What can be shared is modules of `src/` and type definitions (`.d.ras`). Put tests in each project's `test/`.
+- Code added in the VBE to a shared module is taken over into the file in the shared folder, and so reaches the other projects.
+
+The details are in §15.2.1 of the [language specification](spec.md).
+
 ## Adding type definitions (types/)
 
 Declare in `types/*.d.ras` the sheet code names used when `workbook` is not specified in `ras.toml`, as well as the types of handwritten VBA and external libraries (`types/sheets.d.ras` in [examples/sales-report](../../../examples/sales-report)). The bundled type definitions are in [Type definitions (Excel and VBA)](../types/excel.md).
+
+The type definitions of a COM library you would reference (ADODB, an in-house DLL and so on) can be made from its type library with `ras typegen` (spec §15.3). It only reads the type library file (a `.tlb`, or a `.dll` / `.olb` / `.ocx` / `.exe` that has one), so it works outside Windows too.
+
+```sh
+ras typegen "C:/Program Files/Common Files/System/ado/msado15.dll"   # types/ADODB.d.ras
+ras typegen mylib.tlb -o types/my.d.ras
+```
+
+```typescript nocheck
+const cn = new ADODB.Connection();        // VBA: Set cn = CreateObject("ADODB.Connection")
+cn.Open("Provider=...");
+```
+
+- It writes the enums, the interfaces (properties and methods, spelled as in the type library) and the classes (coclasses) in a `declare namespace` named after the library. The descriptions (helpstrings) become JSDoc.
+- The generated VBA uses late binding (variables are `Object`, enum values are numbers), so the workbook needs no reference. Classes are created with `CreateObject` and the ProgID of `@progId LibraryName.ClassName`. For a class whose ProgID differs or that cannot be created, fix or remove the `@progId` in the generated file.
+- Structures (`struct`) and the types of other libraries (stdole's `IPictureDisp` and so on) become `any`.

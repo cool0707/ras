@@ -32,6 +32,8 @@ intrinsics! {
     // application state (spec §10)
     FastMode, SuspendScreen, ResumeScreen, SuspendEvents, ResumeEvents, SuspendCalc, ResumeCalc,
     SuspendAlerts, ResumeAlerts, SuspendAll, ResumeAll, Status, Sleep, WaitUntil, YieldNow,
+    // the ribbon of the workbook (spec §12.5)
+    RibbonUI,
     // platform
     PlatformIs64, PlatformIsVba7,
     // Range helpers (spec §9.4)
@@ -298,6 +300,7 @@ pub fn global_fn(name: &str) -> Option<Intr> {
         "sleep" => Sleep,
         "waitUntil" => WaitUntil,
         "yieldNow" => YieldNow,
+        "ribbonUI" => RibbonUI,
         "fileOpen" => FileOpen,
         "fileClose" => FileClose,
         "reset" => FileReset,
@@ -341,6 +344,7 @@ pub const GLOBAL_FNS: &[&str] = &[
     "sleep",
     "waitUntil",
     "yieldNow",
+    "ribbonUI",
     "fileOpen",
     "fileClose",
     "reset",

@@ -22,6 +22,14 @@ pub enum DiffFormat {
     Json,
 }
 
+/// `ras book grep --look-in`.
+#[derive(clap::ValueEnum, Clone, Copy, PartialEq, Eq)]
+pub enum LookIn {
+    Formulas,
+    Values,
+    Notes,
+}
+
 #[derive(clap::Subcommand)]
 pub enum BookCommand {
     /// ブックの中身をテキストで出力する（シートの指定がなければ、シートの一覧・使用範囲・数式・名前・テーブル。ハイパーリンク・図形とコントロール・ウィンドウ枠の固定・シートの保護・外部リンクも）
@@ -52,6 +60,31 @@ pub enum BookCommand {
         /// 行数・列数の上限を付けずに出力する
         #[arg(long)]
         all: bool,
+    },
+    /// ブックの全シートのセルを検索し、見つかったセルと内容を出力する（シートプレビューの検索と同じ。* は任意の文字列、? は 1 文字、~ は次の文字そのもの）。見つからなければ終了コード 1
+    Grep {
+        /// 検索する文字列
+        pattern: String,
+        /// 対象ブック（省略時は ras.toml の project.workbook）
+        file: Option<PathBuf>,
+        /// 検索するシート（シート名・コード名・1 から始まる番号。複数指定できる。省略時は表示されているすべてのシート）
+        #[arg(long, value_name = "SHEET")]
+        sheet: Vec<String>,
+        /// 検索対象（formulas: 数式・入力した値、values: セルの表示、notes: メモ）
+        #[arg(long, value_enum, default_value_t = LookIn::Formulas)]
+        look_in: LookIn,
+        /// 大文字と小文字を区別する
+        #[arg(long)]
+        match_case: bool,
+        /// セルの内容全体が一致するものだけを検索する
+        #[arg(long)]
+        whole: bool,
+        /// 非表示のシートも検索する
+        #[arg(long)]
+        hidden: bool,
+        /// 出力形式
+        #[arg(long, value_enum, default_value_t = DiffFormat::Text)]
+        format: DiffFormat,
     },
     /// ブックを Excel のようなグリッドで表示する HTML を作る（値・数式・主な書式・結合セル・フィルター・図形・画像・グラフ・コントロール。--diff で変更されたセルを強調）
     View {
@@ -324,6 +357,129 @@ pub fn dump(
         _ => print!("{}", parts.join("\n")),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The arguments of `ras book grep`, after the workbook.
+pub struct GrepArgs<'a> {
+    pub pattern: &'a str,
+    pub sheets: &'a [String],
+    pub look_in: LookIn,
+    pub match_case: bool,
+    pub whole: bool,
+    pub hidden: bool,
+    pub format: DiffFormat,
+}
+
+/// `ras book grep`: the cells of the workbook that match, sheet by sheet and by rows.
+pub fn grep(file: &Path, args: &GrepArgs) -> Result<ExitCode, String> {
+    use ras_workbook::book::search::{LookIn as In, Search};
+    let mut book = open(file)?;
+    let what = Search {
+        what: args.pattern.to_string(),
+        look_in: match args.look_in {
+            LookIn::Formulas => In::Formulas,
+            LookIn::Values => In::Values,
+            LookIn::Notes => In::Notes,
+        },
+        match_case: args.match_case,
+        whole: args.whole,
+    };
+    let sheets: Vec<usize> = if args.sheets.is_empty() {
+        (0..book.sheet_count())
+            .filter(|&si| args.hidden || book.visible(si) == -1)
+            .collect()
+    } else {
+        let mut out = Vec::new();
+        for key in args.sheets {
+            out.push(book.find_sheet(key).ok_or_else(|| {
+                let all: Vec<String> = (0..book.sheet_count())
+                    .filter_map(|i| book.sheet_name(i).map(str::to_string))
+                    .collect();
+                trf!(
+                    "シート `{key}` が見つかりません（シート: {}）",
+                    "sheet `{key}` not found (sheets: {})",
+                    all.join(", ")
+                )
+            })?);
+        }
+        out
+    };
+    let mut found = Vec::new();
+    for si in sheets {
+        let name = book.sheet_name(si).unwrap_or_default().to_string();
+        let code = book.code_name(si);
+        for f in book.search(si, &what)? {
+            found.push((name.clone(), code.clone(), f));
+        }
+    }
+    match args.format {
+        DiffFormat::Json => {
+            let list: Vec<serde_json::Value> = found
+                .iter()
+                .map(|(sheet, code, f)| {
+                    serde_json::json!({ "sheet": sheet, "codeName": code, "address": f.at.a1(),
+                        "row": f.at.row + 1, "column": f.at.col + 1, "text": f.text })
+                })
+                .collect();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(
+                    &serde_json::json!({ "file": file.to_string_lossy(), "found": list })
+                )
+                .unwrap_or_default()
+            );
+        }
+        DiffFormat::Text => {
+            for (sheet, _, f) in &found {
+                println!("{}!{}\t{}", sheet_ref(sheet), f.at.a1(), one_line(&f.text));
+            }
+            let sheets: std::collections::HashSet<&String> =
+                found.iter().map(|(s, _, _)| s).collect();
+            if found.is_empty() {
+                eprintln!(
+                    "{}",
+                    trf!(
+                        "「{}」は見つかりませんでした",
+                        "\"{}\" was not found",
+                        args.pattern
+                    )
+                );
+            } else {
+                eprintln!(
+                    "{}",
+                    trf!(
+                        "{} 件（{} シート）",
+                        "{} found ({} sheets)",
+                        found.len(),
+                        sheets.len()
+                    )
+                );
+            }
+        }
+    }
+    Ok(if found.is_empty() {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+/// A sheet's name as a reference writes it: `'売上 2026'!` when it needs quotes.
+fn sheet_ref(name: &str) -> String {
+    let plain = name
+        .chars()
+        .all(|c| c.is_alphanumeric() || c == '_' || c == '.')
+        && !name.starts_with(|c: char| c.is_ascii_digit());
+    if plain {
+        name.to_string()
+    } else {
+        format!("'{}'", name.replace('\'', "''"))
+    }
+}
+
+/// The text of a cell on one line (line breaks in a cell as `\n`).
+fn one_line(text: &str) -> String {
+    text.replace('\r', "").replace('\n', "\\n")
 }
 
 /// The differences between two workbook files.
