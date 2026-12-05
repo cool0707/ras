@@ -4090,3 +4090,46 @@ fn shared_modules_run_and_are_tested() {
     );
     let _ = std::fs::remove_dir_all(&common);
 }
+
+/// `ras book grep`: the cells of every sheet that match, as the sheet preview's Find finds them.
+#[test]
+fn book_grep_finds_cells_in_every_sheet() {
+    let mut book = sales();
+    book.add_sheet(1, Some("売上 2026")).unwrap();
+    book.set_values(1, at("B2"), &[vec![text("りんごジュース")]])
+        .unwrap();
+    let dir = project("grep", &mut book, &[]);
+
+    let (code, out, err) = ras(&dir, &["book", "grep", "りんご"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out, "Sheet1!A2\tりんご\n'売上 2026'!B2\tりんごジュース\n");
+    assert!(err.contains("2 件（2 シート）"), "{err}");
+    // The whole cell, wildcards, formulas and values.
+    let (_, out, _) = ras(&dir, &["book", "grep", "りんご", "--whole"]);
+    assert_eq!(out, "Sheet1!A2\tりんご\n");
+    let (_, out, _) = ras(
+        &dir,
+        &["book", "grep", "*ジュース", "--whole", "--sheet", "2"],
+    );
+    assert_eq!(out, "'売上 2026'!B2\tりんごジュース\n");
+    let (_, out, _) = ras(&dir, &["book", "grep", "sum("]);
+    assert_eq!(out, "Sheet1!C5\t=SUM(C2:C4)\n");
+    let (_, out, _) = ras(&dir, &["book", "grep", "500", "--look-in", "values"]);
+    assert_eq!(out, "Sheet1!C3\t500\n");
+    let (code, out, _) = ras(&dir, &["book", "grep", "500", "--format", "json"]);
+    assert_eq!(code, 1);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["found"], serde_json::json!([]));
+    let (_, out, _) = ras(
+        &dir,
+        &["book", "grep", "SUM", "--match-case", "--format", "json"],
+    );
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        v["found"][0],
+        serde_json::json!({ "sheet": "Sheet1", "codeName": "Sheet1", "address": "C5", "row": 5, "column": 3, "text": "=SUM(C2:C4)" })
+    );
+    let (code, _, err) = ras(&dir, &["book", "grep", "sum", "--match-case"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("「sum」は見つかりませんでした"), "{err}");
+}

@@ -31,7 +31,7 @@ description: List of ras commands (init, check, build, pack, sync, run, test, bo
 |---|---|
 | `ras run [<Module.func>]` | Runs a function without Excel and shows the output, errors and changed cells ([Running without Excel](run.md)) |
 | `ras test [<file>...]` | Runs the tests in `test/**/*.test.ras` without Excel ([Testing](test.md)) |
-| `ras book dump` / `diff` / `view` / `edit` | Print the contents of a workbook as text, compare two workbooks, show it as a grid, and edit cells ([Viewing, comparing and editing workbooks](book.md)) |
+| `ras book dump` / `diff` / `grep` / `view` / `edit` | Print the contents of a workbook as text, compare two workbooks, find in every sheet, show it as a grid, and edit cells ([Viewing, comparing and editing workbooks](book.md)) |
 
 ## Looking things up
 

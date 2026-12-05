@@ -1,6 +1,6 @@
 ---
 title: Viewing and comparing workbooks
-description: Use ras book dump / diff / view to check the contents of a workbook without Excel, compare before and after a run, and show sheets as a grid.
+description: Use ras book dump / diff / grep / view to check the contents of a workbook without Excel, compare before and after a run, find in every sheet, and show sheets as a grid.
 ---
 
 The `ras book` commands read workbook files without using Excel. They work on Mac, Linux and CI, and also let an AI agent learn what is in a workbook instead of guessing. The command that edits cells (`ras book edit`) is described in [Editing workbooks](book-edit.md).
@@ -9,6 +9,7 @@ The `ras book` commands read workbook files without using Excel. They work on Ma
 |---|---|
 | `ras book dump` | Prints sheets, used ranges, formulas, names, tables, data validation, conditional formatting, hyperlinks, shapes and controls, and cell values as text, JSON, CSV or Markdown |
 | `ras book diff` | Prints the differences in cells, structure, links, shapes and the like between two workbooks |
+| `ras book grep` | Finds in the cells of every sheet, and prints the cells found with their contents |
 | `ras book view` | Makes an HTML that shows sheets as a grid that looks close to Excel |
 | `ras book edit` | Edits cells as Excel does and writes them to the file ([Editing workbooks](book-edit.md)) |
 
@@ -60,6 +61,22 @@ Sheet1:
   A1	"Product"	format fill #FFFF00 → #00B0F0
   C5	=SUM(C2:C4) (1000)	format color none → #FF0000
 ```
+
+## Finding (ras book grep)
+
+```sh
+ras book grep apple                         # in the formulas and typed values of every visible sheet
+ras book grep "*Total" --whole              # cells whose whole contents match (* any characters, ? one)
+ras book grep 1,000 --look-in values        # in what the cells show (notes: in the notes)
+ras book grep SUM --match-case --format json
+```
+
+```
+Sheet1!A2	apple
+'Sales 2026'!B2	apple juice
+```
+
+It finds as the sheet preview's Find (Ctrl+F) does, and prints the cells found in the order of the sheets and by rows. Give sheets with `--sheet`, and search the hidden sheets too with `--hidden`. The exit code is 1 when nothing is found (spec §14.14).
 
 ## Seeing it (ras book view)
 

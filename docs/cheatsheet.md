@@ -585,6 +585,7 @@ describe("fill", () => {
 | `ras test` | `test/**/*.test.ras` を実行（`-t 名前`、`--reporter json`） |
 | `ras book dump Book.xlsm` | シート・数式・名前の一覧（`--sheet Sheet1 --range A1:F20` でセル） |
 | `ras book diff a.xlsx b.xlsx` | 2 つのブックの差分 |
+| `ras book grep りんご` | 全シートの検索（`シート!番地` と内容） |
 | `ras book view Book.xlsx` | シートをグリッドで表示する HTML を作る |
 | `ras book edit Book.xlsm --sheet Sheet1 --set B2=100` | セルを編集してブックに書き込む（`--clear A1:C3`、`--insert 3:4`、`--delete B:B`、`--op '<JSON>'`） |
 | `ras sheet list` / `add 集計` / `copy Sheet1` / `rename Sheet1 --code-name Sales` / `remove Sheet3` | シートの一覧・追加・複製・名前の変更・削除（ブックと `objects/` のファイルを一緒に変える） |

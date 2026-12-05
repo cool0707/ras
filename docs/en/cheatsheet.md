@@ -585,6 +585,7 @@ describe("fill", () => {
 | `ras test` | Run `test/**/*.test.ras` (`-t name`, `--reporter json`) |
 | `ras book dump Book.xlsm` | List sheets, formulas, and names (cells with `--sheet Sheet1 --range A1:F20`) |
 | `ras book diff a.xlsx b.xlsx` | Differences between two workbooks |
+| `ras book grep apple` | Find in every sheet (`sheet!address` and the contents) |
 | `ras book view Book.xlsx` | Create HTML that shows the sheets in a grid |
 | `ras book edit Book.xlsm --sheet Sheet1 --set B2=100` | Edit cells and write to the workbook (`--clear A1:C3`, `--insert 3:4`, `--delete B:B`, `--op '<JSON>'`) |
 | `ras sheet list` / `add Summary` / `copy Sheet1` / `rename Sheet1 --code-name Sales` / `remove Sheet3` | List, add, duplicate, rename, and remove sheets (changes the workbook and the `objects/` files together) |

@@ -2716,6 +2716,7 @@ mod pages;
 mod paste;
 pub mod rich;
 mod rules;
+pub mod search;
 mod sheet_view;
 pub mod snapshot;
 mod sort;

@@ -31,7 +31,7 @@ description: ras のコマンドの一覧（init・check・build・pack・sync�
 |---|---|
 | `ras run [<Module.func>]` | 関数を Excel なしで実行し、出力・エラー・変更されたセルを表示する（[Excel なしで動かす](run.md)） |
 | `ras test [<ファイル>...]` | `test/**/*.test.ras` のテストを Excel なしで実行する（[テスト](test.md)） |
-| `ras book dump` / `diff` / `view` / `edit` | ブックの中身をテキストで出力する・2 つのブックを比べる・グリッドで表示する・セルを編集する（[ブックを見る・比べる・編集する](book.md)） |
+| `ras book dump` / `diff` / `grep` / `view` / `edit` | ブックの中身をテキストで出力する・2 つのブックを比べる・全シートを検索する・グリッドで表示する・セルを編集する（[ブックを見る・比べる・編集する](book.md)） |
 
 ## 調べる
 

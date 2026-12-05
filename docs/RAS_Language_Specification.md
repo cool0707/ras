@@ -1170,7 +1170,7 @@ On Error GoTo 0
 | `ras fmt` | フォーマッタ |
 | `ras test [<file>...]` | `test/` のテストを実行する（§14.12）。既定は Excel を使わずExcel 互換レイヤーで実行し、`--excel` で実際の Excel に対して実行する。`--reporter json` で結果を JSON で出力 |
 | `ras run [<Module.proc>]` | 関数を Excel なしで実行し、出力・エラー・変更されたセルを表示する（§14.13）。`--json` で結果を JSON で出力 |
-| `ras book dump [<book>]` / `ras book diff <before> <after>` / `ras book view [<book>]` / `ras book samples <recipe>` / `ras book new <book>` | ブックの中身をテキストで出力する・2 つのブックを比べる・グリッドで表示する（§14.14） |
+| `ras book dump [<book>]` / `ras book diff <before> <after>` / `ras book grep <text> [<book>]` / `ras book view [<book>]` / `ras book samples <recipe>` / `ras book new <book>` | ブックの中身をテキストで出力する・2 つのブックを比べる・全シートを検索する・グリッドで表示する（§14.14） |
 | `ras sheet add` / `copy` / `remove` / `rename` / `list` | シートの追加・複製・削除・名前の変更を、ブックと `objects/` のファイルに一緒に行う（§14.16） |
 | `ras excel run <Module.proc> [引数…]` / `ras excel compile` / `ras excel compare` | ブックのコピーにプロジェクトを書き込み、起動した Excel で関数を実行する・VBA をコンパイルする。ダイアログを読み取って応答し、エラーの位置を `.ras` で示す（Windows のみ。§14.17） |
 | `ras explain [<code>]` / `ras cheatsheet` | エラー・警告のコードの説明（§14.15）、構文の早見表を表示する |
@@ -3890,6 +3890,7 @@ ras book dump Book.xlsm --sheet Sheet1 --format csv       # text（既定）/ js
 ras book dump Book.xlsm --sheet Sheet1 --styles           # 書式（フォント・塗りつぶし・罫線）も出力する
 ras book diff before.xlsm build/debug/workbooks/Book.xlsm # セルと構造の差分
 ras book diff before.xlsm after.xlsm --styles             # 書式の差分も出力する
+ras book grep りんご                                      # 全シートの検索（シート!番地 <タブ> 内容）
 ```
 
 * **`dump`（シートの指定なし）:** シートごとに、名前・コード名・表示状態・使用範囲・値のあるセルと数式の数・結合セル・フィルター・テーブル・入力規則・条件付き書式・メモ（セルと文字列）・ハイパーリンク（セルとリンク先）・図形とコントロール（オブジェクト。種類・名前・左上と右下のセル・VBA での名前・文字・マクロ、コントロールはリンクするセル・入力範囲・値）・表示（ウィンドウ枠の固定・倍率・改ページ プレビュー・枠線と見出しとゼロの非表示のうち既定と違うもの）・シートの保護（パスワードの有無と許可する操作）と、数式を出力する。ハイパーリンクからシートの保護までと、ブックの外部リンク（名前の後）は、`ras book edit` の `object`・`link`・`duplicate` などで変える前の確認に使う（JSON では `hyperlinks`・`objects`・`window`・`protection`・`externalLinks`）。`--sheet` でもシートの情報に出す。下や右へ同じ形でコピーされた数式（R1C1 形式で同じもの）は、範囲と先頭のセルの数式で 1 行にまとめる。続けてブックの名前定義を出力する。ブックを省略すると `ras.toml` の `workbook`。
@@ -3901,6 +3902,7 @@ ras book diff before.xlsm after.xlsm --styles             # 書式の差分も�
 * **`diff --styles`:** セルの書式（`dump --styles` と同じ、フォント・塗りつぶし・罫線のうち既定と違うもの）も比べる。値のない書式だけのセルも比べる。書式の変わったセルは `番地 <タブ> 値 <タブ> 書式 fill #FFFF00 → #00B0F0, bold なし → あり` の形（値も変わったときは `値 → 値` の後）、新しいセルは `書式 bold, fill #FFFF00` の形で出力する。`--format json` では、セルの `before` / `after` に `style`（既定と違うときだけ）を加える。`--styles` を付けなければ、書式は比べない（`ras run` の実行結果の差分、`ras excel` の比較も書式を比べない）。
 * **終了コード:** `diff` は差分が無ければ 0、あれば 1。読み取れなければ 2。
 * **`diff` のリンク・オブジェクトなど:** `ras book diff` は、ハイパーリンク（セルで対応付け）・図形とコントロール（描画の番号で対応付けるので、名前を変えた図形も同じものとして比べる）・表示・シートの保護・外部リンクの追加（`+`）・削除（`-`）・変更（`~`）も出力する（JSON では `others`）。`ras run`・`ras test` の差分はセルと構造と名前だけ。
+* **`grep`:** 表示されているすべてのシート（`--hidden` で非表示のシートも。`--sheet` でシートを指定）のセルを、シートプレビューの検索（Ctrl+F）と同じ条件で検索し、見つかったセルを `シート!番地 <タブ> 内容` で 1 行に 1 つ、シートの順・行の順に出力する（名前に空白などのあるシートは `'売上 2026'!B2`、セルの中の改行は `\n`）。検索する文字列は Excel と同じく `*` が任意の文字列、`?` が 1 文字、`~` が次の文字そのもの（`~*`）。`--look-in` は `formulas`（既定。数式、数式でないセルは入力した値）・`values`（セルの表示）・`notes`（メモ）。`--match-case` で大文字と小文字を区別し、`--whole` でセルの内容全体が一致するものだけにする。件数は標準エラーに出す。`--format json` では `{ "file", "found": [{ "sheet", "codeName", "address", "row", "column", "text" }] }`。見つかれば終了コード 0、見つからなければ 1、読み取れなければ 2。
 * **対象外（`dump` / `diff`）:** 配置・保護などの書式（`--styles` はフォント・塗りつぶし・罫線だけ）、列の幅・行の高さ、図形の書式（塗りつぶし・線など）とグラフの中身、VBA のコードの差分（`ras unpack` で取り出して比べる）。
 
 **グリッド表示（`ras book view`）:** Excel 互換レイヤーは書式を保持するが描画しないため、人がシートを目で見るための表示を別に持つ。

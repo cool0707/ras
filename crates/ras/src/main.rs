@@ -1753,6 +1753,17 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             };
             book::dump(&file, sheet, range.as_deref(), *format, *formats, *styles, if *all { None } else { Some((*max_rows, *max_cols)) })
         }
+        Command::Book { action: book::BookCommand::Grep { pattern, file, sheet, look_in, match_case, whole, hidden, format } } => {
+            let file = match file {
+                Some(f) => f.clone(),
+                None => {
+                    let root = find_root(project)?;
+                    let (cfg, _) = ras_compiler::load_project(&root)?;
+                    workbook_path(&root, &cfg, None).ok_or(no_book_in_config())?
+                }
+            };
+            book::grep(&file, &book::GrepArgs { pattern, sheets: sheet, look_in: *look_in, match_case: *match_case, whole: *whole, hidden: *hidden, format: *format })
+        }
         Command::Book { action: book::BookCommand::View { file, diff, output, stdout, open, all, title, drawings, sheet, editable, run, controls } } => {
             // The project, when there is one: its workbook, and build/view/ for the page.
             let root = find_root(project).ok();

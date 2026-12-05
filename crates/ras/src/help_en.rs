@@ -170,6 +170,13 @@ const EN: &[(&str, &str)] = &[
     ("新しい見出しの名前", "The new tab name"),
     ("新しいコード名", "The new code name"),
     // ras book
+    ("ブックの全シートのセルを検索し、見つかったセルと内容を出力する（シートプレビューの検索と同じ。* は任意の文字列、? は 1 文字、~ は次の文字そのもの）。見つからなければ終了コード 1", "Find in the cells of every sheet of a workbook, and print the cells found with their contents (as the sheet preview's Find: * any characters, ? one character, ~ the next character as it is). Exit code 1 when nothing is found"),
+    ("検索する文字列", "The text to find"),
+    ("検索するシート（シート名・コード名・1 から始まる番号。複数指定できる。省略時は表示されているすべてのシート）", "The sheet to search (a sheet name, a code name, or a number from 1; can be repeated). Every visible sheet when omitted"),
+    ("検索対象（formulas: 数式・入力した値、values: セルの表示、notes: メモ）", "Where to look (formulas: the formulas and typed values, values: what the cells show, notes: the notes)"),
+    ("大文字と小文字を区別する", "Match case"),
+    ("セルの内容全体が一致するものだけを検索する", "Match the entire cell contents only"),
+    ("非表示のシートも検索する", "Search the hidden sheets too"),
     ("ブックの中身をテキストで出力する（シートの指定がなければ、シートの一覧・使用範囲・数式・名前・テーブル。ハイパーリンク・図形とコントロール・ウィンドウ枠の固定・シートの保護・外部リンクも）", "Print the contents of a workbook as text (without a sheet: the sheets, used ranges, formulas, names and tables; hyperlinks, shapes and controls, frozen panes, sheet protection and external links too)"),
     ("セルを出力するシート（シート名・コード名・1 から始まる番号。複数指定できる）", "The sheet whose cells to print (a sheet name, a code name, or a number from 1; can be repeated)"),
     ("出力する範囲（例: A1:F20、Sheet1!A1:F20）。省略時はシートの使用範囲", "The range to print (e.g. A1:F20, Sheet1!A1:F20). The used range of the sheet when omitted"),

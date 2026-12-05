@@ -26,7 +26,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | 下・右へコピー | ✓ Ctrl+D / Ctrl+R | ✓ `fill` | ✓ `fillDown` / `fillRight` / `fillUp` / `fillLeft` |
 | 連続データ（フィルハンドル） | ✓ | ✓ `autofill` | ✓ `Range.autoFill`（`xlFillDefault`・`xlFillCopy`・`xlFillSeries`） |
 | セルの中の文字ごとの書式 | ✓ | △ `set` の `runs` | ✓ `Range.characters`（`font`・`text`・`insert`・`delete`） |
-| 検索 | ✓ Ctrl+F | ✗（`ras book grep` が無い） | ✓ `Range.find` / `findNext` |
+| 検索 | ✓ Ctrl+F | ✓ `ras book grep` | ✓ `Range.find` / `findNext` |
 | 置換 | ✓ Ctrl+H | ✗ | ✓ `Range.replace`（書式の置換は ✗） |
 | 重複の削除 | ✓ | ✓ `removeDuplicates` | ✓ `removeDuplicates` |
 | 区切り位置 | ✗ | ✗ | ✗ `textToColumns` |
@@ -128,7 +128,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 上の表から、揃えるための作業を取り出したものです。優先度と状態は [ROADMAP](ROADMAP.md#3-つの入口を揃える) に置きます。
 
 1. **互換レイヤーに無い編集（シートプレビューと `ras book edit` にはある）:** テーブルの作成と変更（`ListObjects.add` など。読むのはできる）、カラー スケール・データ バー・アイコン セットの条件付き書式の追加。互換レイヤーで追加した図形・コントロールと回転・重なり順は、実行中だけでブックに保存しない。同じ編集の実装（`crates/ras-workbook` の `book` と `patch`）があるので、互換レイヤーのメンバーから呼ぶ。
-2. **CLI に無いもの（シートプレビューにはある）:** 検索・置換（`ras book grep`。ROADMAP の 33）、CLI から単独で使える自動調整。
+2. **CLI に無いもの（シートプレビューにはある）:** 置換、CLI から単独で使える自動調整。
 3. **`ras book dump` / `diff` が出さないもの:** 配置などの書式、図形の書式（塗りつぶし・線など）とグラフの中身。
 4. **CLI の入口が分かれているもの:** シートの追加・複製・削除・名前の変更は `ras sheet`（`objects/` のファイルも変える）と `ras book edit --op sheet`（ブックだけ）、セルの編集は `--set` などのフラグと `--op` の 2 通りがある。使い分け（プロジェクトのブックは `ras sheet`、テスト用のブックは `--op`）をヘルプとガイドに書く。
 5. **どこにも無いもの:** グループ化・アウトライン、区切り位置、小計、グラフの挿入、ブックの保護、スレッド形式のコメント、色・アイコンでの絞り込み。入れるときは `Op` に足し、3 つの入口に同時に出す。
