@@ -188,12 +188,6 @@ struct Worker {
     last_take_over: Option<String>,
 }
 
-fn read_config(root: &Path) -> Result<Config, String> {
-    let path = root.join("ras.toml");
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Config::from_toml(&text).map_err(|e| format!("{}: {e}", path.display()))
-}
-
 fn open_project_folder() -> &'static str {
     tr!(
         "ras.toml のあるフォルダーを開いてください",
@@ -222,8 +216,7 @@ struct Built {
 /// Compiles what is saved on disk, as `ras build` does, for `CodeModule.AddFromString`, and
 /// generates the user forms as `ras pack` does.
 fn compile(root: &Path) -> Result<Built, String> {
-    let (config, sources) = crate::load_project(root)?;
-    let prog = ras_compiler::analyze(sources, config);
+    let prog = ras_sync::load_project(root, None, false)?.project.analyze();
     let out = ras_compiler::build(
         &prog,
         &BuildOptions {
@@ -508,7 +501,7 @@ impl Worker {
             .root
             .clone()
             .ok_or_else(|| Failure::Build(open_project_folder().into()))?;
-        let book = read_config(&root)
+        let book = ras_compiler::load_config(&root)
             .and_then(|c| book_path(&root, &c))
             .map_err(Failure::Build)?;
         if self
@@ -534,7 +527,7 @@ impl Worker {
             connected.map_err(Failure::Sync)?;
             // The hand-written VBA of the workbook is taken over into the project first (spec §14.7.1),
             // and the sheets without a file get one (spec §14.7.2).
-            let config = read_config(&root).map_err(Failure::Build)?;
+            let config = ras_compiler::load_config(&root).map_err(Failure::Build)?;
             let prepared = if config.sync.pull_unmanaged || config.sync.sheet_files {
                 self.session()?
                     .take_over(&root, config.target.codepage, &config.sync)
@@ -608,7 +601,7 @@ impl Worker {
         let Some(root) = self.root.clone() else {
             return;
         };
-        if !read_config(&root).is_ok_and(|c| c.sync.enabled) {
+        if !ras_compiler::load_config(&root).is_ok_and(|c| c.sync.enabled) {
             self.publish();
             return;
         }

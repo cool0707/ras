@@ -7,8 +7,8 @@
 use std::path::PathBuf;
 
 use ras_compiler::{
-    analyze, build, form_source, object_source, BuildOptions, Config, FormControl, FormDecl,
-    ModuleKind, SourceInput,
+    analyze, build, form_source, object_source, BuildOptions, Config, Context, FormControl,
+    FormDecl, ModuleKind, SourceInput,
 };
 
 /// The sources of `files`: `(key, text)` with the key `objects/<CodeName>`, `forms/<Name>` or
@@ -46,11 +46,11 @@ fn sources(files: &[(&str, &str)]) -> Vec<SourceInput> {
         .collect()
 }
 
-fn config() -> Config {
-    let mut config = Config::default();
-    config.sheet_code_names = vec!["Sheet1".into()];
-    config.sheet_controls_known = true;
-    config.forms = vec![FormDecl {
+fn context() -> Context {
+    let mut context = Context::default();
+    context.sheet_code_names = vec!["Sheet1".into()];
+    context.sheet_controls_known = true;
+    context.forms = vec![FormDecl {
         name: "frmInput".into(),
         controls: vec![
             FormControl {
@@ -64,12 +64,12 @@ fn config() -> Config {
         ],
         resizable: false,
     }];
-    config
+    context
 }
 
 /// Compiles `files`. Returns the diagnostics of the user's modules and the output.
 fn compile(files: &[(&str, &str)]) -> (Vec<String>, Vec<ras_compiler::OutputFile>) {
-    let prog = analyze(sources(files), config());
+    let prog = analyze(sources(files), Config::default(), context());
     let out = build(
         &prog,
         &BuildOptions {
@@ -644,7 +644,11 @@ fn errors_of_accessors() {
 #[test]
 fn the_editor_treats_accessors_as_properties() {
     let text = "let n = 0;\n/** 件数。 */\nexport get count(): int {\n    return n;\n}\nexport set count(v: int) {\n    n = v;\n}\nexport get item(i: int): int {\n    return n + i;\n}\nexport function f(): int {\n    count = 1;\n    return count + item(2);\n}\n";
-    let prog = analyze(sources(&[("m", text)]), Config::default());
+    let prog = analyze(
+        sources(&[("m", text)]),
+        Config::default(),
+        Default::default(),
+    );
     let errors: Vec<&str> = prog
         .diagnostics
         .iter()

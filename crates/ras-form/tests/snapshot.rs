@@ -314,11 +314,11 @@ fn pull_writes_the_files_of_a_form() {
 /// The code the RAS compiler generates for the `.ras` code-behinds of the project at `root`.
 fn compile_forms(root: &Path) -> HashMap<String, String> {
     let (sources, decls) = ras_compiler::load_forms(root).unwrap();
-    let config = ras_compiler::Config {
+    let context = ras_compiler::Context {
         forms: decls,
         ..Default::default()
     };
-    let prog = ras_compiler::analyze(sources, config);
+    let prog = ras_compiler::analyze(sources, Default::default(), context);
     let out = ras_compiler::build(
         &prog,
         &ras_compiler::BuildOptions {

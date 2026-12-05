@@ -9,13 +9,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ras_compiler::{
-    analyze, build_js, form_source, object_source, Config, FormDecl, JsOutput, ModuleKind, Program,
-    SourceInput,
+    analyze, build_js, form_source, object_source, Config, Context, FormDecl, JsOutput, ModuleKind,
+    Program, SourceInput,
 };
 
 fn compile(files: &[(&str, &str)]) -> (Program, JsOutput) {
-    let mut cfg = Config::default();
-    cfg.sheet_code_names = vec!["Sheet1".into()];
+    let mut context = Context::default();
+    context.sheet_code_names = vec!["Sheet1".into()];
     let sources = files
         .iter()
         .map(|(key, text)| SourceInput {
@@ -26,7 +26,7 @@ fn compile(files: &[(&str, &str)]) -> (Program, JsOutput) {
             text: (*text).to_string(),
         })
         .collect();
-    let prog = analyze(sources, cfg);
+    let prog = analyze(sources, Config::default(), context);
     let errors: Vec<String> = prog
         .diagnostics
         .iter()
@@ -562,8 +562,8 @@ const FORM_MAIN: &str = r#"export function run() {
 fn forms_run_with_a_host() {
     let spec = include_str!("js/forms/frmInput.form.json");
     let code = include_str!("js/forms/frmInput.ras");
-    let mut cfg = Config::default();
-    cfg.forms = vec![FormDecl::from_form_json(spec).unwrap()];
+    let mut context = Context::default();
+    context.forms = vec![FormDecl::from_form_json(spec).unwrap()];
     let sources = vec![
         SourceInput {
             path: PathBuf::from("src/main.ras"),
@@ -578,7 +578,7 @@ fn forms_run_with_a_host() {
             code.to_string(),
         ),
     ];
-    let prog = analyze(sources, cfg);
+    let prog = analyze(sources, Config::default(), context);
     let errors: Vec<String> = prog
         .diagnostics
         .iter()
@@ -1216,8 +1216,8 @@ const ASK_MAIN: &str = r#"export function run() {
 fn forms_take_arguments_and_return_values() {
     let spec = include_str!("js/forms/frmAsk.form.json");
     let code = include_str!("js/forms/frmAsk.ras");
-    let mut cfg = Config::default();
-    cfg.forms = vec![FormDecl::from_form_json(spec).unwrap()];
+    let mut context = Context::default();
+    context.forms = vec![FormDecl::from_form_json(spec).unwrap()];
     let sources = vec![
         SourceInput {
             path: PathBuf::from("src/main.ras"),
@@ -1232,7 +1232,7 @@ fn forms_take_arguments_and_return_values() {
             code.to_string(),
         ),
     ];
-    let prog = analyze(sources, cfg);
+    let prog = analyze(sources, Config::default(), context);
     let errors: Vec<String> = prog
         .diagnostics
         .iter()
@@ -1300,8 +1300,8 @@ const ORDER_MAIN: &str =
 fn forms_validate_their_input() {
     let spec = include_str!("js/forms/frmOrder.form.json");
     let code = include_str!("js/forms/frmOrder.ras");
-    let mut cfg = Config::default();
-    cfg.forms = vec![FormDecl::from_form_json(spec).unwrap()];
+    let mut context = Context::default();
+    context.forms = vec![FormDecl::from_form_json(spec).unwrap()];
     let sources = vec![
         SourceInput {
             path: PathBuf::from("src/main.ras"),
@@ -1316,7 +1316,7 @@ fn forms_validate_their_input() {
             code.to_string(),
         ),
     ];
-    let prog = analyze(sources, cfg);
+    let prog = analyze(sources, Config::default(), context);
     let errors: Vec<String> = prog
         .diagnostics
         .iter()
@@ -1513,8 +1513,8 @@ fn anchored_controls_follow_the_form() {
     let spec = include_str!("js/forms/frmAnchor.form.json");
     let code = include_str!("js/forms/frmAnchor.ras");
     let main = "export function main() {\n    new frmAnchor();\n}\n";
-    let mut cfg = Config::default();
-    cfg.forms = vec![FormDecl::from_form_json(spec).unwrap()];
+    let mut context = Context::default();
+    context.forms = vec![FormDecl::from_form_json(spec).unwrap()];
     let sources = vec![
         SourceInput {
             path: PathBuf::from("src/main.ras"),
@@ -1529,7 +1529,7 @@ fn anchored_controls_follow_the_form() {
             code.to_string(),
         ),
     ];
-    let prog = analyze(sources, cfg);
+    let prog = analyze(sources, Config::default(), context);
     let errors: Vec<String> = prog
         .diagnostics
         .iter()
@@ -1579,8 +1579,8 @@ fn form_sizes_keep_within_their_limits() {
     let spec = include_str!("js/forms/frmLimits.form.json");
     let code = include_str!("js/forms/frmLimits.ras");
     let main = "export function main() {\n    new frmLimits();\n}\n";
-    let mut cfg = Config::default();
-    cfg.forms = vec![FormDecl::from_form_json(spec).unwrap()];
+    let mut context = Context::default();
+    context.forms = vec![FormDecl::from_form_json(spec).unwrap()];
     let sources = vec![
         SourceInput {
             path: PathBuf::from("src/main.ras"),
@@ -1595,7 +1595,7 @@ fn form_sizes_keep_within_their_limits() {
             code.to_string(),
         ),
     ];
-    let prog = analyze(sources, cfg);
+    let prog = analyze(sources, Config::default(), context);
     let errors: Vec<String> = prog
         .diagnostics
         .iter()
@@ -1646,8 +1646,8 @@ fn forms_hear_keys_and_the_mouse() {
     let spec = include_str!("js/forms/frmKeys.form.json");
     let code = include_str!("js/forms/frmKeys.ras");
     let main = "export function main() {\n    frmKeys.show();\n}\n";
-    let mut cfg = Config::default();
-    cfg.forms = vec![FormDecl::from_form_json(spec).unwrap()];
+    let mut context = Context::default();
+    context.forms = vec![FormDecl::from_form_json(spec).unwrap()];
     let sources = vec![
         SourceInput {
             path: PathBuf::from("src/main.ras"),
@@ -1662,7 +1662,7 @@ fn forms_hear_keys_and_the_mouse() {
             code.to_string(),
         ),
     ];
-    let prog = analyze(sources, cfg);
+    let prog = analyze(sources, Config::default(), context);
     let errors: Vec<String> = prog
         .diagnostics
         .iter()
@@ -1724,8 +1724,8 @@ fn validators_show_errors_in_the_labels_passed() {
     let spec = include_str!("js/forms/frmLabels.form.json");
     let code = include_str!("js/forms/frmLabels.ras");
     let main = "export function main() {\n    new frmLabels().showModal();\n}\n";
-    let mut cfg = Config::default();
-    cfg.forms = vec![FormDecl::from_form_json(spec).unwrap()];
+    let mut context = Context::default();
+    context.forms = vec![FormDecl::from_form_json(spec).unwrap()];
     let sources = vec![
         SourceInput {
             path: PathBuf::from("src/main.ras"),
@@ -1740,7 +1740,7 @@ fn validators_show_errors_in_the_labels_passed() {
             code.to_string(),
         ),
     ];
-    let prog = analyze(sources, cfg);
+    let prog = analyze(sources, Config::default(), context);
     let errors: Vec<String> = prog
         .diagnostics
         .iter()
@@ -1788,8 +1788,8 @@ const UPLOAD_MAIN: &str = "export function run() {\n    frmUpload.show();\n    c
 fn progress_bars_move_their_labels() {
     let spec = include_str!("js/forms/frmUpload.form.json");
     let code = include_str!("js/forms/frmUpload.ras");
-    let mut cfg = Config::default();
-    cfg.forms = vec![FormDecl::from_form_json(spec).unwrap()];
+    let mut context = Context::default();
+    context.forms = vec![FormDecl::from_form_json(spec).unwrap()];
     let sources = vec![
         SourceInput {
             path: PathBuf::from("src/main.ras"),
@@ -1804,7 +1804,7 @@ fn progress_bars_move_their_labels() {
             code.to_string(),
         ),
     ];
-    let prog = analyze(sources, cfg);
+    let prog = analyze(sources, Config::default(), context);
     let errors: Vec<String> = prog
         .diagnostics
         .iter()
@@ -1863,8 +1863,8 @@ const OPEN_MAIN: &str = "export function run() {\n    console.log(new frmOpen().
 fn file_pickers_browse_in_the_debug_run() {
     let spec = include_str!("js/forms/frmOpen.form.json");
     let code = include_str!("js/forms/frmOpen.ras");
-    let mut cfg = Config::default();
-    cfg.forms = vec![FormDecl::from_form_json(spec).unwrap()];
+    let mut context = Context::default();
+    context.forms = vec![FormDecl::from_form_json(spec).unwrap()];
     let sources = vec![
         SourceInput {
             path: PathBuf::from("src/main.ras"),
@@ -1879,7 +1879,7 @@ fn file_pickers_browse_in_the_debug_run() {
             code.to_string(),
         ),
     ];
-    let prog = analyze(sources, cfg);
+    let prog = analyze(sources, Config::default(), context);
     let errors: Vec<String> = prog
         .diagnostics
         .iter()
@@ -2304,9 +2304,9 @@ export function run() {
 fn accessors_are_properties_in_the_debug_run() {
     let spec = include_str!("js/forms/frmProps.form.json");
     let code = include_str!("js/forms/frmProps.ras");
-    let mut cfg = Config::default();
-    cfg.sheet_code_names = vec!["Sheet1".into()];
-    cfg.forms = vec![FormDecl::from_form_json(spec).unwrap()];
+    let mut context = Context::default();
+    context.sheet_code_names = vec!["Sheet1".into()];
+    context.forms = vec![FormDecl::from_form_json(spec).unwrap()];
     let src = |key: &str, text: &str| SourceInput {
         path: PathBuf::from(format!("src/{key}.ras")),
         rel_path: format!("src/{key}.ras"),
@@ -2328,7 +2328,7 @@ fn accessors_are_properties_in_the_debug_run() {
             code.to_string(),
         ),
     ];
-    let prog = analyze(sources, cfg);
+    let prog = analyze(sources, Config::default(), context);
     let errors: Vec<String> = prog
         .diagnostics
         .iter()

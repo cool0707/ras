@@ -5,15 +5,15 @@
 use std::path::PathBuf;
 
 use ras_compiler::{
-    analyze, build, build_js, object_source, BuildOptions, Config, FormControl, FormDecl,
+    analyze, build, build_js, object_source, BuildOptions, Config, Context, FormControl, FormDecl,
     ModuleKind, SourceInput,
 };
 
-fn config() -> Config {
-    let mut config = Config::default();
-    config.sheet_code_names = vec!["Sheet1".into(), "Sheet2".into()];
-    config.sheet_controls_known = true;
-    config.sheet_controls = vec![FormDecl {
+fn context() -> Context {
+    let mut context = Context::default();
+    context.sheet_code_names = vec!["Sheet1".into(), "Sheet2".into()];
+    context.sheet_controls_known = true;
+    context.sheet_controls = vec![FormDecl {
         name: "Sheet1".into(),
         controls: vec![
             FormControl {
@@ -27,7 +27,7 @@ fn config() -> Config {
         ],
         resizable: false,
     }];
-    config
+    context
 }
 
 fn sources(objects: &[(&str, &str)], src: &[(&str, &str)]) -> Vec<SourceInput> {
@@ -55,7 +55,7 @@ fn compile(
     objects: &[(&str, &str)],
     src: &[(&str, &str)],
 ) -> (Vec<String>, Vec<ras_compiler::OutputFile>) {
-    let prog = analyze(sources(objects, src), config());
+    let prog = analyze(sources(objects, src), Config::default(), context());
     let out = build(
         &prog,
         &BuildOptions {
@@ -402,12 +402,16 @@ function rectangleClick() {
 fn controls_whose_events_are_not_known() {
     let sheet = "@on(\"Calendar1.DateClick\")\nfunction picked(dateClicked: date, byref cancel: boolean) {\n    cancel = true;\n}\n\n@on(\"Calendar1.DateClick\")\nfunction also() {\n}\n";
     // A control that is not an MSForms one: the event procedure is declared as the handler is.
-    let mut cfg = config();
-    cfg.sheet_controls[0].controls.push(FormControl {
+    let mut context = context();
+    context.sheet_controls[0].controls.push(FormControl {
         name: "Calendar1".into(),
         control_type: String::new(),
     });
-    let prog = analyze(sources(&[("Sheet1", sheet)], &[]), cfg);
+    let prog = analyze(
+        sources(&[("Sheet1", sheet)], &[]),
+        Config::default(),
+        context,
+    );
     let out = build(
         &prog,
         &BuildOptions {
@@ -439,7 +443,11 @@ fn controls_whose_events_are_not_known() {
         "{code}"
     );
     // Without a workbook the controls are not known: any name is taken as a control.
-    let prog = analyze(sources(&[("Sheet1", sheet)], &[]), Config::default());
+    let prog = analyze(
+        sources(&[("Sheet1", sheet)], &[]),
+        Config::default(),
+        Default::default(),
+    );
     let out = build(
         &prog,
         &BuildOptions {
@@ -562,6 +570,7 @@ fn files_and_the_sheets_of_the_workbook() {
             )],
         ),
         Config::default(),
+        Default::default(),
     );
     assert!(
         prog.diagnostics.iter().all(|d| !d.is_error()),
@@ -575,7 +584,11 @@ fn files_and_the_sheets_of_the_workbook() {
 
 #[test]
 fn exported_functions_are_macros() {
-    let prog = analyze(sources(&[("Sheet1", SHEET1)], &[]), config());
+    let prog = analyze(
+        sources(&[("Sheet1", SHEET1)], &[]),
+        Config::default(),
+        context(),
+    );
     let f = prog.fns.iter().find(|f| f.name == "clearInput").unwrap();
     assert!(f.is_macro_entry());
     let out = build(
@@ -607,7 +620,8 @@ fn debug_build() {
                 "export function run() {\n    Sheet1.clearInput();\n}\n",
             )],
         ),
-        config(),
+        Config::default(),
+        context(),
     );
     let out = build_js(&prog, "");
     assert!(
@@ -698,7 +712,11 @@ fn with_events_variables() {
         "{code}"
     );
     assert!(code.contains("Set app = Application"), "{code}");
-    let prog = analyze(sources(&[("ThisWorkbook", BOOK_WITH_APP)], &[]), config());
+    let prog = analyze(
+        sources(&[("ThisWorkbook", BOOK_WITH_APP)], &[]),
+        Config::default(),
+        context(),
+    );
     let out = build_js(&prog, "");
     assert!(
         out.diagnostics.iter().all(|d| !d.is_error()),
@@ -923,7 +941,8 @@ export function setup(ws: Excel.Worksheet) {
     // The debug build registers the handlers with the run time.
     let prog = analyze(
         sources(&[("Sheet1", sheet)], &[("main", main_src)]),
-        config(),
+        Config::default(),
+        context(),
     );
     let out = build_js(&prog, "");
     assert!(

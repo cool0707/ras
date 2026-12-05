@@ -394,9 +394,8 @@ fn project_files(root: &Path) -> Vec<ProjectFile> {
         });
     }
     // The modules of the shared folders are the project's as well.
-    let shared = std::fs::read_to_string(root.join("ras.toml"))
+    let shared = ras_compiler::load_config(root)
         .ok()
-        .and_then(|text| ras_compiler::Config::from_toml(&text).ok())
         .and_then(|config| ras_compiler::load_shared(root, &config).ok())
         .unwrap_or_default();
     for source in shared {
@@ -1362,13 +1361,14 @@ mod tests {
 
     /// The code RAS generates for `objects/Sheet1.ras` holding `SHEET1_RAS`.
     fn generated() -> String {
-        let cfg = ras_compiler::Config {
+        let context = ras_compiler::Context {
             sheet_code_names: vec!["Sheet1".into(), "Sheet2".into()],
             ..Default::default()
         };
-        let (_, out) = ras_compiler::compile_str(
+        let (_, out) = ras_compiler::compile_str_in(
             &[("objects/Sheet1", SHEET1_RAS)],
-            cfg,
+            Default::default(),
+            context,
             &ras_compiler::BuildOptions {
                 no_attributes: true,
                 ..Default::default()
@@ -1473,12 +1473,16 @@ mod tests {
             ),
         ] {
             assert!(!ras_has_code(&text), "{text}");
-            let cfg = ras_compiler::Config {
+            let context = ras_compiler::Context {
                 sheet_code_names: vec!["Sheet1".into()],
                 ..Default::default()
             };
-            let (prog, out) =
-                ras_compiler::compile_str(&[(key, text.as_str())], cfg, &Default::default());
+            let (prog, out) = ras_compiler::compile_str_in(
+                &[(key, text.as_str())],
+                Default::default(),
+                context,
+                &Default::default(),
+            );
             assert!(
                 !prog.diagnostics.iter().any(|d| d.is_error()),
                 "{:?}",

@@ -3554,7 +3554,7 @@ impl Checker<'_> {
     /// Whether the controls on the sheets are known (the project's workbook was read): a member
     /// a sheet does not have is then an error, not a late-bound call (spec §12.2.1).
     fn knows_document_members(&self, _module: ModuleId) -> bool {
-        self.prog.config.sheet_controls_known
+        self.prog.context.sheet_controls_known
     }
 
     fn warn_host_case(&mut self, written: &Ident, js: &str) {

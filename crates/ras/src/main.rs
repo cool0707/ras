@@ -333,35 +333,26 @@ fn analyze_project(
     book: Option<&Path>,
     tests: bool,
 ) -> Result<Program, String> {
-    let (mut cfg, sources) = if tests {
-        ras_compiler::load_project_with_tests(root)?
-    } else {
-        ras_compiler::load_project(root)?
-    };
-    cfg.opt_override = args.opt.or(if args.release {
-        Some(cfg.build.opt_level.max(2))
-    } else {
-        None
-    });
-    let book = match book {
-        Some(b) => Some(b.to_path_buf()),
-        None => workbook_path(root, &cfg, None),
-    };
-    if let Some(book) = book {
-        if book.is_file() {
-            if let Err(e) = ras_sync::read_workbook(&mut cfg, root, &book) {
-                eprintln!(
-                    "warning: {}",
-                    trf!(
-                        "{} のシート名を読み取れませんでした: {e}",
-                        "could not read the sheet names of {}: {e}",
-                        book.display()
-                    )
-                );
-            }
-        }
+    let ras_sync::Loaded {
+        mut project,
+        unread_workbook,
+    } = ras_sync::load_project(root, book, tests)?;
+    if let Some(level) = args.opt {
+        project.config.build.opt_level = level;
+    } else if args.release {
+        project.config.build.opt_level = project.config.build.opt_level.max(2);
     }
-    Ok(ras_compiler::analyze(sources, cfg))
+    if let Some((book, e)) = unread_workbook {
+        eprintln!(
+            "warning: {}",
+            trf!(
+                "{} のシート名を読み取れませんでした: {e}",
+                "could not read the sheet names of {}: {e}",
+                book.display()
+            )
+        );
+    }
+    Ok(project.analyze())
 }
 
 /// Writes the mechanical corrections of `prog` back to the user's source files. Returns how many were applied.
@@ -741,7 +732,7 @@ fn write_test_bridge(
 pub(crate) const TEST_BRIDGE_FILE: &str = "ras-test-bridge.json";
 
 fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, String> {
-    let (cfg, _) = ras_compiler::load_project(root)?;
+    let cfg = ras_compiler::load_config(root)?;
     let Some(book) = workbook_path(root, &cfg, p.book) else {
         return Err(tr!("対象ブックが指定されていません。`ras pack <book>` か ras.toml の project.workbook で指定してください", "No workbook specified. Specify it with `ras pack <book>` or project.workbook in ras.toml").into());
     };
@@ -1085,7 +1076,7 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
 ///
 /// `Ok(None)` when no Excel has the workbook open, or on a platform without Excel: the caller decides what to do then.
 fn live_sync(root: &Path, args: &BuildArgs, overwrite: bool) -> Result<Option<ExitCode>, String> {
-    let (cfg, _) = ras_compiler::load_project(root)?;
+    let cfg = ras_compiler::load_config(root)?;
     let Some(book) = workbook_path(root, &cfg, None) else {
         return Err(tr!(
             "同期先のブックが指定されていません。ras.toml の project.workbook で指定してください",
@@ -1217,7 +1208,7 @@ fn sync_session(
 /// shown, as the live sync writes into an open workbook (spec §14.9). The ribbon is written into
 /// the saved file afterwards, offline.
 fn pack_via_excel(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, String> {
-    let (cfg, _) = ras_compiler::load_project(root)?;
+    let cfg = ras_compiler::load_config(root)?;
     let Some(book) = workbook_path(root, &cfg, p.book) else {
         return Err(tr!("対象ブックが指定されていません。`ras pack <book>` か ras.toml の project.workbook で指定してください", "No workbook specified. Specify it with `ras pack <book>` or project.workbook in ras.toml").into());
     };
@@ -1413,7 +1404,7 @@ fn stale_owner_hint(book: &Path) -> String {
 /// `ras sync --pull`: takes the hand-written modules of the workbook file into `vba/`, keeping
 /// what changed only there (spec §14.7).
 fn cmd_pull(root: &Path, overwrite: bool) -> Result<ExitCode, String> {
-    let (cfg, _) = ras_compiler::load_project(root)?;
+    let cfg = ras_compiler::load_config(root)?;
     let Some(book) = workbook_path(root, &cfg, None) else {
         return Err(tr!(
             "対象ブックが指定されていません。ras.toml の project.workbook で指定してください",
@@ -1442,7 +1433,7 @@ fn cmd_pull(root: &Path, overwrite: bool) -> Result<ExitCode, String> {
 }
 
 fn cmd_unpack(root: &Path, book: Option<&Path>) -> Result<ExitCode, String> {
-    let (cfg, _) = ras_compiler::load_project(root)?;
+    let cfg = ras_compiler::load_config(root)?;
     let Some(book) = workbook_path(root, &cfg, book) else {
         return Err(tr!("対象ブックが指定されていません", "No workbook specified").into());
     };
@@ -1631,7 +1622,7 @@ fn cmd_fmt(root: Option<&Path>, files: &[PathBuf], check: bool) -> Result<ExitCo
     let mut targets: Vec<PathBuf> = files.to_vec();
     if targets.is_empty() {
         let root = find_root(root)?;
-        let (_, sources) = ras_compiler::load_project(&root)?;
+        let sources = ras_compiler::load_project(&root)?.sources;
         targets = sources
             .into_iter()
             .filter(|s| s.kind == ModuleKind::User)
@@ -1678,9 +1669,8 @@ fn cmd_fmt(root: Option<&Path>, files: &[PathBuf], check: bool) -> Result<ExitCo
 
 /// The folders of `[[shared]]` in `ras.toml` (spec §15.2.1), which `--watch` watches too.
 fn shared_dirs(root: &Path) -> Vec<PathBuf> {
-    std::fs::read_to_string(root.join("ras.toml"))
+    ras_compiler::load_config(root)
         .ok()
-        .and_then(|text| ras_compiler::Config::from_toml(&text).ok())
         .map(|config| {
             ras_compiler::shared_dirs(root, &config)
                 .into_iter()
@@ -1719,7 +1709,7 @@ fn cmd_watch(root: &Path, args: &BuildArgs) -> Result<ExitCode, String> {
         }
     }
     let rebuild = || {
-        let (cfg, _) = match ras_compiler::load_project(root) {
+        let cfg = match ras_compiler::load_config(root) {
             Ok(x) => x,
             Err(e) => return eprintln!("error: {e}"),
         };
@@ -1949,7 +1939,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         }
         Command::Form { action: FormCommand::Pull { names, book, force } } => {
             let root = find_root(project)?;
-            let (cfg, _) = ras_compiler::load_project(&root)?;
+            let cfg = ras_compiler::load_config(&root)?;
             let Some(book) = workbook_path(&root, &cfg, book.as_deref()) else {
                 return Err(tr!("対象ブックが指定されていません。`ras form pull --book <book>` か ras.toml の project.workbook で指定してください", "No workbook specified. Specify it with `ras form pull --book <book>` or project.workbook in ras.toml").into());
             };
@@ -1992,7 +1982,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 Some(f) => f.clone(),
                 None => {
                     let root = find_root(project)?;
-                    let (cfg, _) = ras_compiler::load_project(&root)?;
+                    let cfg = ras_compiler::load_config(&root)?;
                     workbook_path(&root, &cfg, None).ok_or(no_book_in_config())?
                 }
             };
@@ -2003,7 +1993,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 Some(f) => f.clone(),
                 None => {
                     let root = find_root(project)?;
-                    let (cfg, _) = ras_compiler::load_project(&root)?;
+                    let cfg = ras_compiler::load_config(&root)?;
                     workbook_path(&root, &cfg, None).ok_or(no_book_in_config())?
                 }
             };
@@ -2015,7 +2005,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             let file = match (file, &root) {
                 (Some(f), _) => f.clone(),
                 (None, Some(root)) => {
-                    let (cfg, _) = ras_compiler::load_project(root)?;
+                    let cfg = ras_compiler::load_config(root)?;
                     workbook_path(root, &cfg, None).ok_or(no_book_in_config())?
                 }
                 (None, None) => return Err(tr!("対象ブックを指定してください", "Specify the workbook").into()),
@@ -2036,7 +2026,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             // The project, when there is one: its workbook, and build/backup/ for the copy of the file as it was.
             let root = find_root(project).ok();
             let config = match &root {
-                Some(root) => Some(ras_compiler::load_project(root)?.0),
+                Some(root) => Some(ras_compiler::load_config(root)?),
                 None => None,
             };
             let file = match (file, &root, &config) {
@@ -2076,7 +2066,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 match template {
                     Some(t) => Some(t.clone()),
                     None => find_root(project).ok().and_then(|root| {
-                        let (cfg, _) = ras_compiler::load_project(&root).ok()?;
+                        let cfg = ras_compiler::load_config(&root).ok()?;
                         workbook_path(&root, &cfg, None).filter(|b| b.is_file())
                     }),
                 }

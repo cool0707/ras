@@ -1285,6 +1285,8 @@ pub struct Program {
     pub repairs: Vec<crate::diag::Fix>,
     pub opt_notes: Vec<(ModuleId, OptNote)>,
     pub config: crate::config::Config,
+    /// What the driver found around `ras.toml`: the workbook's sheets, the forms, the tests.
+    pub context: crate::config::Context,
     /// The exported extension methods of the bundled libraries of Excel and string helpers
     /// (spec §3.2.4): in scope in every module, after the module's own and imported ones.
     pub bundled_ext: Vec<FnId>,
@@ -1327,7 +1329,7 @@ impl Program {
     pub fn is_test_file(&self, m: ModuleId) -> bool {
         self.modules[m].is_test()
             && self
-                .config
+                .context
                 .test_files
                 .iter()
                 .any(|f| *f == self.modules[m].rel_path)

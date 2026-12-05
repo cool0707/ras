@@ -38,11 +38,15 @@ fn to_json(e: &Entry) -> serde_json::Value {
 /// type definitions outside a project.
 fn program(root: Option<&Path>) -> ras_compiler::Program {
     if let Some(root) = root {
-        if let Ok((cfg, sources)) = ras_compiler::load_project(root) {
-            return ras_compiler::analyze(sources, cfg);
+        if let Ok(loaded) = ras_sync::load_project(root, None, false) {
+            return loaded.project.analyze();
         }
     }
-    ras_compiler::analyze(Vec::new(), ras_compiler::Config::default())
+    ras_compiler::analyze(
+        Vec::new(),
+        ras_compiler::Config::default(),
+        Default::default(),
+    )
 }
 
 fn first_line(doc: &str) -> &str {

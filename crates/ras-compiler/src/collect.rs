@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use ras_syntax::ast::{self, ExprKind, InlineMode, Item, PassMode, Span, TypeRef, Visibility};
 
-use crate::config::Config;
+use crate::config::{Config, Context};
 use crate::diag::{Diagnostic, Severity};
 use crate::model::*;
 
@@ -116,10 +116,11 @@ enum Target {
     Namespace(String),
 }
 
-pub fn collect(inputs: Vec<SourceInput>, config: Config) -> Program {
+pub fn collect(inputs: Vec<SourceInput>, config: Config, context: Context) -> Program {
     let mut c = Collector {
         prog: Program {
             config,
+            context,
             ..Default::default()
         },
         fn_decls: Vec::new(),
@@ -258,7 +259,7 @@ impl Collector {
                     kind: ObjectKind::Form,
                     decl: self
                         .prog
-                        .config
+                        .context
                         .forms
                         .iter()
                         .find(|f| f.name.eq_ignore_ascii_case(name))
@@ -270,7 +271,7 @@ impl Collector {
                 },
             )),
             (_, Some(name)) if input.kind == ModuleKind::User => {
-                let cfg = &self.prog.config;
+                let cfg = &self.prog.context;
                 let (kind, code_name) = if name.eq_ignore_ascii_case("ThisWorkbook") {
                     (ObjectKind::Workbook, "ThisWorkbook".to_string())
                 } else {
@@ -402,7 +403,7 @@ impl Collector {
             {
                 let sheet = self
                     .prog
-                    .config
+                    .context
                     .sheet_code_names
                     .iter()
                     .find(|n| n.to_lowercase() == lower)
@@ -845,7 +846,7 @@ impl Collector {
         };
         let workbook = form.kind == ObjectKind::Workbook;
         if !workbook {
-            let known = &self.prog.config.sheet_code_names;
+            let known = &self.prog.context.sheet_code_names;
             if !known.is_empty()
                 && !known
                     .iter()
@@ -1801,7 +1802,7 @@ impl Collector {
             return;
         };
         let module = self.prog.classes[ws].module;
-        for name in self.prog.config.sheet_code_names.clone() {
+        for name in self.prog.context.sheet_code_names.clone() {
             if self.prog.globals.contains_key(&name) {
                 continue;
             }

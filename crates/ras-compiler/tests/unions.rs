@@ -90,7 +90,7 @@ fn analyze_one(src: &str) -> (Program, usize) {
         kind: ModuleKind::User,
         text: src.into(),
     };
-    let prog = analyze(vec![input], config());
+    let prog = analyze(vec![input], config(), Default::default());
     let m = prog.modules.iter().position(|md| md.key == "m").unwrap();
     (prog, m)
 }

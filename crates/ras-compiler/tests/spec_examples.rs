@@ -3,18 +3,31 @@
 
 #![allow(clippy::field_reassign_with_default)]
 
-use ras_compiler::{compile_str, BuildOptions, BuildOutput, Config, ModuleKind, Program, Severity};
+use ras_compiler::{
+    compile_str_in, BuildOptions, BuildOutput, Config, Context, ModuleKind, Program, Severity,
+};
 
 fn config() -> Config {
-    let mut cfg = Config::default();
-    cfg.sheet_code_names = vec!["Sheet1".into()];
-    cfg
+    Config::default()
+}
+
+/// A workbook with one sheet.
+fn context() -> Context {
+    Context {
+        sheet_code_names: vec!["Sheet1".into()],
+        ..Default::default()
+    }
 }
 
 fn compile_with(files: &[(&str, &str)], cfg: Config) -> (Program, BuildOutput) {
-    compile_str(
+    compile_in(files, cfg, context())
+}
+
+fn compile_in(files: &[(&str, &str)], cfg: Config, context: Context) -> (Program, BuildOutput) {
+    compile_str_in(
         files,
         cfg,
+        context,
         &BuildOptions {
             erl: Some(false),
             ..Default::default()
@@ -146,7 +159,7 @@ function demo(name: string, id: string): int {
 }
 "#;
     let mut cfg = config();
-    cfg.opt_override = Some(0);
+    cfg.build.opt_level = 0;
     let (_, out) = compile_with(
         &[
             ("StrUtil", STRUTIL),
@@ -212,7 +225,7 @@ export function demo() {
 }
 "#;
     let mut cfg = config();
-    cfg.opt_override = Some(0);
+    cfg.build.opt_level = 0;
     let (_, out) = compile_with(&[("main", src)], cfg);
     let m = code(&out, "Main");
     // Skipped parameters of RAS functions get their defaults; host members get an empty slot.
@@ -296,7 +309,7 @@ export function demo(): string {
 }
 "#;
     let mut cfg = config();
-    cfg.opt_override = Some(0);
+    cfg.build.opt_level = 0;
     let (_, out) = compile_with(&[("main", src)], cfg);
     let m = code(&out, "Main");
     // The `ParamArray` is copied into a Variant (an `any[]`): VBA does not let it be passed on
@@ -755,7 +768,7 @@ export function total(values: double[], n: int): double {
     assert!(!m.contains("Function clamp"));
     // -O0 keeps the call.
     let mut cfg = config();
-    cfg.opt_override = Some(0);
+    cfg.build.opt_level = 0;
     let (_, out) = compile_with(&[("util", src)], cfg);
     assert_contains(
         &code(&out, "Util"),
@@ -1390,7 +1403,7 @@ fn push_in_a_loop_uses_capacity_doubling() {
 #[test]
 fn erl_line_numbers_and_source_map() {
     let src = "export function f(n: int): int {\n    let t = 0;\n    t += n;\n    return t;\n}\n";
-    let (_, out) = compile_str(&[("m", src)], config(), &BuildOptions::default());
+    let (_, out) = compile_str_in(&[("m", src)], config(), context(), &BuildOptions::default());
     let file = out.files.iter().find(|f| f.name == "M").unwrap();
     let text = file.code.replace("\r\n", "\n");
     // The VBA line number is the RAS source line, so `Erl` reports RAS positions (spec §14.8).
@@ -1402,9 +1415,10 @@ fn erl_line_numbers_and_source_map() {
     );
     assert!(file.rasmap().contains("\"sources\":[\"src/m.ras\"]"));
     // --release: no line numbers.
-    let (_, out) = compile_str(
+    let (_, out) = compile_str_in(
         &[("m", src)],
         config(),
+        context(),
         &BuildOptions {
             release: true,
             ..Default::default()
@@ -2523,9 +2537,9 @@ fn converting_a_cell_value_unchecked_is_warned() {
 fn partial_matches_of_sheet_names_and_headings_are_warned() {
     let run = |body: &str, sheets: &[&str]| -> Vec<(&'static str, String)> {
         let src = format!("export function f(ws: Excel.Worksheet) {{\n{body}\n}}\n");
-        let mut cfg = config();
-        cfg.sheet_names = sheets.iter().map(|s| s.to_string()).collect();
-        let (prog, _) = compile_with(&[("Main", &src)], cfg);
+        let mut ctx = context();
+        ctx.sheet_names = sheets.iter().map(|s| s.to_string()).collect();
+        let (prog, _) = compile_in(&[("Main", &src)], config(), ctx);
         prog.diagnostics
             .iter()
             .filter(|d| matches!(d.code, "W0316" | "W0317"))

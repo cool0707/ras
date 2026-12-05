@@ -386,7 +386,7 @@ struct HostIndex {
 
 impl HostIndex {
     fn new() -> HostIndex {
-        let prog: Program = crate::analyze(Vec::new(), Config::default());
+        let prog: Program = crate::analyze(Vec::new(), Config::default(), Default::default());
         let mut globals = HashMap::new();
         for (name, sym) in &prog.globals {
             let entry = match sym {

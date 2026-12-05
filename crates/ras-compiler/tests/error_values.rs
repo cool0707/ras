@@ -3,19 +3,29 @@
 
 #![allow(clippy::field_reassign_with_default)]
 
-use ras_compiler::{compile_str, BuildOptions, BuildOutput, Config, ModuleKind, Program};
+use ras_compiler::{
+    compile_str_in, BuildOptions, BuildOutput, Config, Context, ModuleKind, Program,
+};
 
 fn config() -> Config {
     let mut cfg = Config::default();
     cfg.doevents.enabled = false;
-    cfg.sheet_code_names = vec!["Sheet1".into()];
     cfg
 }
 
+/// A workbook with one sheet.
+fn context() -> Context {
+    Context {
+        sheet_code_names: vec!["Sheet1".into()],
+        ..Default::default()
+    }
+}
+
 fn compile(src: &str) -> (Program, BuildOutput) {
-    let (prog, out) = compile_str(
+    let (prog, out) = compile_str_in(
         &[("m", src)],
         config(),
+        context(),
         &BuildOptions {
             erl: Some(false),
             ..Default::default()
@@ -285,7 +295,12 @@ fn message_names_the_value_and_the_fix() {
 #[test]
 fn test_files_are_not_warned() {
     let src = "export function f(ws: Excel.Worksheet) { if (ws.range(\"A1\").value == 1) {} }";
-    let (prog, _) = compile_str(&[("@test/a.test", src)], config(), &BuildOptions::default());
+    let (prog, _) = compile_str_in(
+        &[("@test/a.test", src)],
+        config(),
+        context(),
+        &BuildOptions::default(),
+    );
     assert!(
         !prog.diagnostics.iter().any(|d| d.code == "W0313"),
         "{:#?}",

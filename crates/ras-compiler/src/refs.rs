@@ -1273,7 +1273,7 @@ mod tests {
                 text: text.to_string(),
             })
             .collect();
-        analyze(sources, Config::default())
+        analyze(sources, Config::default(), Default::default())
     }
 
     fn module(prog: &Program, key: &str) -> ModuleId {
@@ -1540,8 +1540,8 @@ mod tests {
 
     #[test]
     fn form_code_behind_members() {
-        let mut config = Config::default();
-        config.forms.push(crate::FormDecl {
+        let mut context = crate::Context::default();
+        context.forms.push(crate::FormDecl {
             name: "frmInput".into(),
             controls: vec![crate::FormControl {
                 name: "btnOK".into(),
@@ -1567,7 +1567,7 @@ mod tests {
                 text: main.into(),
             },
         ];
-        let prog = analyze(sources, config);
+        let prog = analyze(sources, Config::default(), context);
         assert!(errors(&prog).is_empty(), "{:?}", errors(&prog));
         let f = module(&prog, "<forms>/frmInput");
         let off = at(&prog, "<forms>/frmInput", "entered", 0);

@@ -3,14 +3,17 @@
 
 #![allow(clippy::field_reassign_with_default)]
 
-use ras_compiler::{compile_str, testbridge, BuildOptions, BuildOutput, Config, Program};
+use ras_compiler::{
+    compile_str_in, testbridge, BuildOptions, BuildOutput, Config, Context, Program,
+};
 
 fn compile(files: &[(&str, &str)], test_bridge: bool) -> (Program, BuildOutput) {
-    let mut cfg = Config::default();
-    cfg.sheet_code_names = vec!["Sheet1".into()];
-    compile_str(
+    let mut context = Context::default();
+    context.sheet_code_names = vec!["Sheet1".into()];
+    compile_str_in(
         files,
-        cfg,
+        Config::default(),
+        context,
         &BuildOptions {
             test_bridge,
             ..Default::default()

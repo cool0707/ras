@@ -7,7 +7,8 @@ use std::path::PathBuf;
 
 use ras_compiler::query::{completions, Completion};
 use ras_compiler::{
-    analyze, form_source, object_source, Config, FormControl, FormDecl, ModuleKind, SourceInput,
+    analyze, form_source, object_source, Config, Context, FormControl, FormDecl, ModuleKind,
+    SourceInput,
 };
 
 fn control(name: &str, ty: &str) -> FormControl {
@@ -17,16 +18,16 @@ fn control(name: &str, ty: &str) -> FormControl {
     }
 }
 
-fn config() -> Config {
-    let mut config = Config::default();
-    config.sheet_code_names = vec!["Sheet1".into()];
-    config.sheet_controls_known = true;
-    config.sheet_controls = vec![FormDecl {
+fn context() -> Context {
+    let mut context = Context::default();
+    context.sheet_code_names = vec!["Sheet1".into()];
+    context.sheet_controls_known = true;
+    context.sheet_controls = vec![FormDecl {
         name: "Sheet1".into(),
         controls: vec![control("CommandButton1", "CommandButton")],
         resizable: false,
     }];
-    config.forms = vec![FormDecl {
+    context.forms = vec![FormDecl {
         name: "frmInput".into(),
         controls: vec![
             control("txtName", "TextBox"),
@@ -34,7 +35,7 @@ fn config() -> Config {
         ],
         resizable: false,
     }];
-    config
+    context
 }
 
 /// The completion at `|` of `text` in the file `path` (`src/<key>.ras`, `objects/<name>.ras`
@@ -65,7 +66,7 @@ fn complete(path: &str, text: &str) -> (Vec<Completion>, usize) {
             text,
         }
     };
-    let prog = analyze(vec![source], config());
+    let prog = analyze(vec![source], Config::default(), context());
     let m = prog
         .modules
         .iter()

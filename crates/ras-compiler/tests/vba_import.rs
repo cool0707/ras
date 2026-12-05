@@ -50,7 +50,7 @@ fn compile(main: &str) -> (Vec<String>, String) {
             vba2ras::declarations(LEGACY),
         ),
     ];
-    let prog = analyze(sources, Config::default());
+    let prog = analyze(sources, Config::default(), Default::default());
     let out = build(
         &prog,
         &BuildOptions {

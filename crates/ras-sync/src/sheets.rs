@@ -77,7 +77,7 @@ fn relative(root: &Path, path: &Path) -> String {
 
 /// The workbook of the project at `root`.
 fn workbook(root: &Path) -> Result<(ras_compiler::Config, PathBuf), String> {
-    let (config, _) = ras_compiler::load_project(root)?;
+    let config = ras_compiler::load_config(root)?;
     let Some(book) = config.project.workbook.as_ref().map(|w| root.join(w)) else {
         return Err(tr!(
             "対象のブックが指定されていません。ras.toml の project.workbook で指定してください",
@@ -194,7 +194,7 @@ fn refusal(e: &SheetError) -> String {
 
 /// The names of the modules of the project (other than the files of `objects/`).
 fn module_names(root: &Path) -> Vec<String> {
-    let Ok((_, sources)) = ras_compiler::load_project(root) else {
+    let Ok(ras_compiler::Project { sources, .. }) = ras_compiler::load_project(root) else {
         return Vec::new();
     };
     sources
@@ -249,7 +249,7 @@ fn code_name_references(
 
 /// Lines of the sources that name the sheet by the name on its tab (`worksheets("売上")`).
 fn tab_name_mentions(root: &Path, name: &str) -> Vec<String> {
-    let Ok((_, sources)) = ras_compiler::load_project(root) else {
+    let Ok(ras_compiler::Project { sources, .. }) = ras_compiler::load_project(root) else {
         return Vec::new();
     };
     let mut out = Vec::new();

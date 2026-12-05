@@ -100,7 +100,10 @@ fn project_with(
 
     let mut cfg = Config::default();
     cfg.project.workbook = Some("Book.xlsx".into());
-    cfg.sheet_code_names = vec!["Sheet1".into()];
+    let context = ras_compiler::Context {
+        sheet_code_names: vec!["Sheet1".into()],
+        ..Default::default()
+    };
     let mut sources = vec![SourceInput {
         path: root.join("src/main.ras"),
         rel_path: "src/main.ras".into(),
@@ -114,7 +117,7 @@ fn project_with(
         std::fs::write(&path, text).unwrap();
         sources.push(ras_compiler::object_source(path, object, text.to_string()));
     }
-    let prog = analyze(sources, cfg);
+    let prog = analyze(sources, cfg, context);
     let errors: Vec<String> = prog
         .diagnostics
         .iter()

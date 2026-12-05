@@ -619,7 +619,7 @@ pub fn finalize(
         used.insert("RAS_ShowForm".into());
     }
     // A form the user can resize by its border (spec §14.11.17): its generated code calls it.
-    if cfg.forms.iter().any(|f| f.resizable) {
+    if prog.context.forms.iter().any(|f| f.resizable) {
         used.insert("RAS_FormSizable".into());
     }
     let has_glue = lowered.modules.iter().any(|m| m.name == "RAS_Glue");

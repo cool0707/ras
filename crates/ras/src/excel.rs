@@ -463,7 +463,7 @@ mod win {
                 )
             }
         };
-        let (cfg, _) = ras_compiler::load_project(root)?;
+        let cfg = ras_compiler::load_config(root)?;
         let Some(book) = crate::workbook_path(root, &cfg, common.book.as_deref()) else {
             return Err(tr!("対象ブックが指定されていません。--book か ras.toml の project.workbook で指定してください", "No workbook specified. Specify it with --book or project.workbook in ras.toml").into());
         };
@@ -747,8 +747,8 @@ mod win {
     ) {
         let open_events = watch::take_events();
         report(root, &open_events, out);
-        let codepage = ras_compiler::load_project(root)
-            .map(|(cfg, _)| cfg.target.codepage)
+        let codepage = ras_compiler::load_config(root)
+            .map(|cfg| cfg.target.codepage)
             .unwrap_or(932);
         let mut msgbox = Vec::new();
         for m in &answers.msgbox {
@@ -1244,7 +1244,7 @@ mod win {
             .iter()
             .map(|i| Ignored::parse(i))
             .collect::<Result<Vec<_>, _>>()?;
-        let (cfg, _) = ras_compiler::load_project(root)?;
+        let cfg = ras_compiler::load_config(root)?;
         let Some(book) = crate::workbook_path(root, &cfg, common.book.as_deref()) else {
             return Err(tr!("対象ブックが指定されていません。--book か ras.toml の project.workbook で指定してください", "No workbook specified. Specify it with --book or project.workbook in ras.toml").into());
         };

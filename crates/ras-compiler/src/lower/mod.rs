@@ -3644,7 +3644,7 @@ impl<'p> Lowerer<'p> {
         let vba_name = !target.is_empty()
             && target.chars().next().is_some_and(|c| c.is_alphabetic())
             && target.chars().all(|c| c.is_alphanumeric() || c == '_');
-        if control || (vba_name && !self.cfg.sheet_controls_known) {
+        if control || (vba_name && !self.prog.context.sheet_controls_known) {
             return None;
         }
         Some(shape_macro_object(target))
@@ -3665,7 +3665,7 @@ impl<'p> Lowerer<'p> {
                 Some(c.name.clone())
             }
             Some(_) => None,
-            None if !self.cfg.sheet_controls_known => Some(target.to_string()),
+            None if !self.prog.context.sheet_controls_known => Some(target.to_string()),
             None => None,
         }
     }

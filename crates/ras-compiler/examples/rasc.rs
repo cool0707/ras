@@ -1,21 +1,22 @@
 //! Compiles the given `.ras` files as one project and prints the generated VBA
 //! (`cargo run -p ras-compiler --example rasc -- a.ras b.ras`).
-use ras_compiler::{compile_str, render_diagnostics, BuildOptions, Config};
+use ras_compiler::{compile_str_in, render_diagnostics, BuildOptions, Config, Context};
 
 fn main() {
     let mut cfg = Config::default();
+    let mut context = Context::default();
     let mut opts = BuildOptions::default();
     let mut files: Vec<(String, String)> = Vec::new();
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
-            "-O0" => cfg.opt_override = Some(0),
-            "-O1" => cfg.opt_override = Some(1),
-            "-O2" => cfg.opt_override = Some(2),
+            "-O0" => cfg.build.opt_level = 0,
+            "-O1" => cfg.build.opt_level = 1,
+            "-O2" => cfg.build.opt_level = 2,
             "--no-erl" => opts.erl = Some(false),
             "--no-doevents" => cfg.doevents.enabled = false,
-            s if s.starts_with("--sheet=") => {
-                cfg.sheet_code_names.push(s["--sheet=".len()..].to_string())
-            }
+            s if s.starts_with("--sheet=") => context
+                .sheet_code_names
+                .push(s["--sheet=".len()..].to_string()),
             path => {
                 let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
                 let key = std::path::Path::new(path)
@@ -32,7 +33,7 @@ fn main() {
         .iter()
         .map(|(k, t)| (k.as_str(), t.as_str()))
         .collect();
-    let (prog, out) = compile_str(&refs, cfg, &opts);
+    let (prog, out) = compile_str_in(&refs, cfg, context, &opts);
     let user: Vec<_> = prog
         .diagnostics
         .iter()

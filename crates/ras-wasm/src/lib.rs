@@ -20,7 +20,7 @@
 use std::path::{Path, PathBuf};
 
 use ras_compiler::vba::VModuleKind;
-use ras_compiler::{BuildOptions, Config, ModuleKind, Severity, SourceInput};
+use ras_compiler::{BuildOptions, Config, Context, ModuleKind, Severity, SourceInput};
 use ras_i18n::trf;
 use ras_workbook::{book, diff, js, view};
 use serde_json::{Value as Json, json};
@@ -125,6 +125,8 @@ pub fn compile(input: &str) -> String {
 struct Input {
     json: Json,
     config: Config,
+    /// The sheets of the workbook, the forms and the test files.
+    context: Context,
     sources: Vec<SourceInput>,
     tests: Vec<SourceInput>,
     /// The designs of the forms (`forms/<Name>.form.json`).
@@ -134,16 +136,17 @@ struct Input {
 fn read_input(input: &str) -> Result<Input, String> {
     let input: Json = serde_json::from_str(input)
         .map_err(|e| trf!("入力を読み取れません: {e}", "Cannot read the input: {e}"))?;
-    let mut config = Config::from_toml(input["toml"].as_str().unwrap_or_default())
+    let config = Config::from_toml(input["toml"].as_str().unwrap_or_default())
         .map_err(|e| format!("ras.toml: {e}"))?;
+    let mut context = Context::default();
     if let Some(sheets) = input["sheets"].as_array() {
-        config.sheet_code_names = sheets
+        context.sheet_code_names = sheets
             .iter()
             .filter_map(|s| s.as_str().map(str::to_string))
             .collect();
     }
     if let Some(sheets) = input["sheetControls"].as_array() {
-        config.sheet_controls = sheets
+        context.sheet_controls = sheets
             .iter()
             .map(|s| ras_compiler::FormDecl {
                 name: s["name"].as_str().unwrap_or_default().to_string(),
@@ -160,7 +163,7 @@ fn read_input(input: &str) -> Result<Input, String> {
             })
             .filter(|s| !s.controls.is_empty())
             .collect();
-        config.sheet_controls_known = true;
+        context.sheet_controls_known = true;
     }
     // The VBA is built without the tests (`ras build`); they are checked and run (`ras check`,
     // `ras test`) with the rest.
@@ -179,7 +182,7 @@ fn read_input(input: &str) -> Result<Input, String> {
             if let Some(mut decl) = ras_compiler::FormDecl::from_form_json(&form.text) {
                 // The file name is the form's name (a mismatch is reported by the form checks).
                 decl.name = form.name.clone();
-                config.forms.push(decl);
+                context.forms.push(decl);
             }
             forms.push(form);
             continue;
@@ -190,7 +193,7 @@ fn read_input(input: &str) -> Result<Input, String> {
                 continue;
             }
             if is_test {
-                config.test_files.push(path.to_string());
+                context.test_files.push(path.to_string());
             }
             tests.extend(test_source(path, text));
         } else {
@@ -200,6 +203,7 @@ fn read_input(input: &str) -> Result<Input, String> {
     Ok(Input {
         json: input,
         config,
+        context,
         sources,
         tests,
         forms,
@@ -210,6 +214,7 @@ fn compile_json(input: &str) -> Json {
     let Input {
         json: input,
         config,
+        context,
         mut sources,
         tests,
         forms,
@@ -222,13 +227,13 @@ fn compile_json(input: &str) -> Json {
         ..BuildOptions::default()
     };
     let build_prog = (!tests.is_empty()).then(|| {
-        let mut c = config.clone();
+        let mut c = context.clone();
         c.test_files.clear();
-        ras_compiler::analyze(sources.clone(), c)
+        ras_compiler::analyze(sources.clone(), config.clone(), c)
     });
     let has_tests = !tests.is_empty();
     sources.extend(tests);
-    let prog = ras_compiler::analyze(sources, config);
+    let prog = ras_compiler::analyze(sources, config, context);
     let out = ras_compiler::build(build_prog.as_ref().unwrap_or(&prog), &opts);
     let js = (input["js"].as_bool().unwrap_or(false)
         && !prog.diagnostics.iter().any(|d| d.is_error()))
@@ -363,13 +368,14 @@ impl Analysis {
     pub fn new(input: &str) -> Result<Analysis, JsError> {
         let Input {
             config,
+            context,
             mut sources,
             tests,
             ..
         } = read_input(input).map_err(err)?;
         sources.extend(tests);
         Ok(Analysis {
-            prog: ras_compiler::analyze(sources, config),
+            prog: ras_compiler::analyze(sources, config, context),
         })
     }
 
@@ -489,6 +495,7 @@ fn generate_test_json(input: &str, path: &str, name: &str) -> Json {
     let Input {
         json: input,
         config,
+        context,
         mut sources,
         tests,
         ..
@@ -497,7 +504,7 @@ fn generate_test_json(input: &str, path: &str, name: &str) -> Json {
         Err(e) => return json!({ "error": e }),
     };
     sources.extend(tests);
-    let prog = ras_compiler::analyze(sources, config);
+    let prog = ras_compiler::analyze(sources, config, context);
     let Some(f) = prog
         .modules
         .iter()
@@ -619,19 +626,19 @@ fn to_ovba_kind(k: &VModuleKind) -> ras_ovba::ModuleKind {
 pub fn pack_book(input: &str, bytes: &[u8], name: &str) -> Result<PackedBook, JsError> {
     let mut i = read_input(input).map_err(err)?;
     let existing = ras_ovba::unpack_bytes(bytes.to_vec()).map_err(|e| err(e.to_string()))?;
-    i.config.sheet_code_names = existing
+    i.context.sheet_code_names = existing
         .code_names
         .sheets
         .iter()
         .map(|s| s.code_name.clone())
         .collect();
-    i.config.test_files.clear();
+    i.context.test_files.clear();
     if let Ok(Some(sheets)) = ras_ovba::workbook_sheet_controls_bytes(bytes.to_vec()) {
-        i.config.sheet_controls = sheet_decls(sheets);
-        i.config.sheet_controls_known = true;
+        i.context.sheet_controls = sheet_decls(sheets);
+        i.context.sheet_controls_known = true;
     }
     let codepage = i.config.target.codepage;
-    let prog = ras_compiler::analyze(i.sources, i.config);
+    let prog = ras_compiler::analyze(i.sources, i.config, i.context);
     let out = ras_compiler::build(&prog, &BuildOptions::default());
     let user_forms = build_forms(&i.forms, codepage, &out.files);
     if user_forms.errors() > 0 {

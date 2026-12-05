@@ -821,7 +821,7 @@ mod tests {
             kind: ModuleKind::User,
             text: text.into(),
         };
-        analyze(vec![src], Config::default())
+        analyze(vec![src], Config::default(), Default::default())
     }
 
     #[test]
