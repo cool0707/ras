@@ -3154,6 +3154,7 @@ impl<'p> Lowerer<'p> {
                 let v = self.arg_or(args, 0, lit("vbNullString"));
                 return stmt(self, "RAS_Status", vec![v]);
             }
+            RibbonUI => call("RAS_Ribbon", vec![]),
             Sleep => {
                 let v = self.expr(&args[0]);
                 return stmt(self, "RAS_Sleep", vec![v]);

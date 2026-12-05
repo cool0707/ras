@@ -48,6 +48,8 @@ Private ras_depth As Long
 Private ras_silent As Boolean
 Private ras_initDone As Boolean
 Private ras_initBusy As Boolean
+'@@ decl ras_ribbonUI
+Private ras_ribbonUI As Object
 '@@ decl ras_noDialogs ras_lastErr
 Private ras_noDialogs As Boolean
 Private ras_lastErr As Variant
@@ -1212,3 +1214,43 @@ Public Sub RAS_OnActionEach(ByRef targets As Variant, ByVal macroName As String)
         t.OnAction = macroName
     Next t
 End Sub
+'@@ proc RAS_RibbonSet
+Public Sub RAS_RibbonSet(ByVal ribbon As Object)
+    ' Keeps the IRibbonUI of the onLoad callback, and its address in a hidden name of the
+    ' workbook: a reset of the VBA project (spec §12.3) loses the variable, not the name.
+    Set ras_ribbonUI = ribbon
+    If ribbon Is Nothing Then Exit Sub
+    Dim saved As Boolean
+    saved = ThisWorkbook.Saved
+    On Error Resume Next
+    ThisWorkbook.Names.Add Name:="RAS_RibbonPtr", RefersTo:="=""" & CStr(ObjPtr(ribbon)) & """", Visible:=False
+    ThisWorkbook.Saved = saved
+End Sub
+'@@ proc RAS_Ribbon
+Public Function RAS_Ribbon() As Object
+    ' The IRibbonUI the onLoad callback was given (spec §12.5), restored from its address after
+    ' a reset of the VBA project.
+    If Not ras_ribbonUI Is Nothing Then
+        Set RAS_Ribbon = ras_ribbonUI
+        Exit Function
+    End If
+    Dim s As String
+    On Error Resume Next
+    s = ThisWorkbook.Names("RAS_RibbonPtr").RefersTo
+    On Error GoTo 0
+    s = Replace(Replace(s, "=", ""), """", "")
+    If Len(s) = 0 Or Not IsNumeric(s) Then Exit Function
+#If VBA7 Then
+    Dim p As LongPtr, zero As LongPtr
+    p = CLngPtr(s)
+#Else
+    Dim p As Long, zero As Long
+    p = CLng(s)
+#End If
+    If p = 0 Then Exit Function
+    Dim o As Object
+    RAS_CopyMemory o, p, LenB(p)
+    Set ras_ribbonUI = o
+    RAS_CopyMemory o, zero, LenB(zero)
+    Set RAS_Ribbon = ras_ribbonUI
+End Function

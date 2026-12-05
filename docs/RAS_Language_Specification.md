@@ -2139,9 +2139,55 @@ $e = $xl.Run("'チェッカー.xlsm'!RAS_LastError")       # 止まった場所�
 * `.ras` のファイルと行は、`[build] erl = true`（§15）のときだけ入る。
 * VBA 自体のエラー（コンパイル エラー、RAS の最上位エラーハンドラの外で起きたエラー）のダイアログは対象外（`ras excel run` が扱う。§14.17）。
 
-### 12.5 リボン参照の復元
+### 12.5 リボン（`@ribbon`）
 
-`@ribbon` 指定時、`IRibbonUI` の参照を `ObjPtr` で隠し名前定義（`Workbook.Names` の非表示名）にも保存し、状態リセット後でも `RAS.ribbon.invalidate()` が動作するよう自動復元する（`CopyMemory` による復元コードは §11 の 32/64bit 両対応で出力）。
+ブックのリボンは、プロジェクト直下の `ribbon.xml`（Office の Custom UI の XML）に書き、コールバックは `src/` のモジュールの関数に `@ribbon` を付けて書く。
+
+```xml
+<!-- ribbon.xml -->
+<customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui" onLoad="onLoad">
+  <ribbon><tabs><tab id="rasTab" label="集計">
+    <group id="main" label="処理">
+      <button id="run" label="実行" size="large" imageMso="HappyFace" onAction="run"/>
+      <toggleButton id="detail" getLabel="getLabel" onAction="toggleDetail"/>
+    </group>
+  </tab></tabs></ribbon>
+</customUI>
+```
+
+```typescript
+// src/ribbon.ras
+let detail = false;
+
+@ribbon
+function onLoad(ribbon: Office.IRibbonUI) {
+}
+
+@ribbon
+function run(control: Office.IRibbonControl) {
+    Report.build();
+}
+
+@ribbon
+function toggleDetail(control: Office.IRibbonControl, pressed: boolean) {
+    detail = pressed;
+    ribbonUI().invalidateControl("detail");   // getLabel を呼び直させる
+}
+
+@ribbon
+function getLabel(control: Office.IRibbonControl): string {
+    return detail ? "詳細: オン" : "詳細: オフ";
+}
+```
+
+* **コールバック:** `@ribbon` の関数は、Excel がリボンの XML に書かれた名前で呼ぶ `Public` のプロシージャになる（`src/` の標準モジュールにだけ書ける。§12.2 の `E0650`、§14.11 の `E0632`）。引数は Office のコールバックの形のとおりに書く（`onAction` のボタンは `(control: Office.IRibbonControl)`、トグル ボタン・チェック ボックスは `(control, pressed: boolean)`、`onLoad` は `(ribbon: Office.IRibbonUI)`）。XML には関数名をそのまま書く（`onAction="run"`。`モジュール名.関数名` でもよい）。
+* **値を返すコールバック:** `getLabel`・`getEnabled`・`getPressed`・`getImage`・`getItemCount`・`loadImage` など、Office が最後の `ByRef` の引数（`returnedVal`）で値を受け取るコールバックは、戻り値で返す。RAS は関数を `RAS_Rb_<名前>` の名前で生成し、Excel が呼ぶ `Public Sub <名前>(引数…, ByRef returnedVal)` を足す。RAS のコードから呼ぶときは、普通の関数として呼べる。
+* **マクロ入口のラップ:** コールバックは §12.4 のマクロ入口と同じくラップする（`RAS_EnsureInit`・最上位エラーハンドラ。`@silent` / `@onError` も使える）。値を返すコールバックと `onLoad` は、マクロの実行中にも Excel が呼ぶため、`@reentrant` と同じく再入防止をしない。引数を取るので、Excel のマクロの一覧には出ない。
+* **`IRibbonUI` の保存と復元:** `Office.IRibbonUI` の引数を取る `@ribbon` の関数（`onLoad`）は、受け取った参照を変数と、ブックの非表示の名前 `RAS_RibbonPtr`（`ObjPtr` のアドレス）に保存する（ブックの `Saved` は変えない）。`ribbonUI()` はそれを返し、VBA プロジェクトのリセット（§12.3）で変数が消えたときは、名前のアドレスから `CopyMemory` で復元する（§11 の 32/64bit 両対応の宣言を使う）。`onLoad` がまだ呼ばれていなければ `null`。Excel のないデバッグ実行・テスト（§14.10）では常に `null`。
+* **書けないもの（`E0163`）:** `@ribbon` と `@macro`・`@on`・`@init`・`@udf` を一緒に付けること、ジェネリック関数、`byref`・`...`・`this` の引数。
+* **ブックへの書き込み:** `ras pack` が `ribbon.xml` をブックの Custom UI のパートに書く（名前空間が `http://schemas.microsoft.com/office/2009/07/customui` なら Office 2010 以降の `customUI/customUI14.xml`、`…/2006/01/customui` なら Office 2007 の `customUI/customUI.xml`。もう一方の版のリボンは消す）。ブックが同じ内容を持っていれば書かない。ルートの要素が `customUI` でなければエラー。XML が名前を挙げるコールバック（`onLoad`・`onAction`・`onChange`・`loadImage`・`get…`）が `@ribbon` の関数に無いとき、値を返すかどうかが食い違うときは警告する（`vba` ブロック（§14.7.4）に書いたプロシージャも警告になる）。`ribbon.xml` が無ければ、ブックのリボンは変えない（リボンを消すときは、Excel の外のエディターで消す）。同期（`ras sync` / `ras watch`）は、Excel で開いているブックのリボンを変えられないため書かない。
+* **取り出し:** `ras unpack` は、プロジェクトに `ribbon.xml` が無ければ、ブックのリボンを `ribbon.xml` に取り出す。あって内容が違えば警告する。
+* カスタムの画像（`image` 属性とその画像のパート）は扱わない。`imageMso` の組み込みの画像か、`getImage` / `loadImage` で `loadPicture` の画像（`object`）を返す。
 
 ---
 
@@ -4191,6 +4237,7 @@ myproject/
   vba/            非管理の VBA モジュール・ユーザーフォーム（双方向同期）
   forms/          ユーザーフォームのデザイン（*.form.json）とコードビハインド（*.ras）（§14.11）
   types/          追加の型定義（*.d.ras）
+  ribbon.xml      ブックのリボン（Custom UI の XML。§12.5）
   test/           テスト（*.test.ras）とテスト用のヘルパー・フィクスチャ。ビルドには含めない（§14.12）
   build/          生成物（.bas / .cls / .rasmap）
   build/sync/     同期・ras pack が前回書き込んだコード（VBE で足したコードの取り込みに使う。§14.7.3）

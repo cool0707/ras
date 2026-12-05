@@ -1197,3 +1197,68 @@ fn project_rename_changes_the_name_the_workbook_and_the_folder() {
     assert!(!ok, "{out}");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn ribbon_xml_is_packed_into_the_workbook_and_unpacked_from_it() {
+    let dir = temp_dir("ribbon");
+    let (ok, out) = ras(&dir, &["init", ".", "--workbook", "Book.xlsm"]);
+    assert!(ok, "{out}");
+    std::fs::write(
+        dir.join("src/main.ras"),
+        "@ribbon\nfunction onLoad(ribbon: Office.IRibbonUI) {\n}\n\n@ribbon\nfunction onRun(control: Office.IRibbonControl) {\n    ribbonUI().invalidate();\n}\n\n@ribbon\nfunction getLabel(control: Office.IRibbonControl): string {\n    return control.id;\n}\n",
+    )
+    .unwrap();
+    let ribbon = r#"<customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui" onLoad="onLoad">
+  <ribbon><tabs><tab id="t" label="RAS"><group id="g" label="G">
+    <button id="b1" getLabel="getLabel" onAction="Main.onRun"/>
+    <button id="b2" label="2" onAction="missing" getEnabled="onRun"/>
+  </group></tab></tabs></ribbon>
+</customUI>
+"#;
+    std::fs::write(dir.join("ribbon.xml"), ribbon).unwrap();
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    // Callbacks that are no `@ribbon` function, or of the other kind, are warned about.
+    assert!(out.contains("onAction=\"missing\""), "{out}");
+    assert!(out.contains("getEnabled=\"onRun\""), "{out}");
+    assert!(!out.contains("getLabel=\"getLabel\""), "{out}");
+    assert!(!out.contains("onAction=\"Main.onRun\""), "{out}");
+    assert_eq!(
+        ras_ovba::workbook_custom_ui(&dir.join("Book.xlsm"))
+            .unwrap()
+            .as_deref(),
+        Some(ribbon)
+    );
+    // Written once: the second pack leaves the workbook as it is.
+    let before = std::fs::read(dir.join("Book.xlsm")).unwrap();
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    assert_eq!(std::fs::read(dir.join("Book.xlsm")).unwrap(), before);
+
+    // A ribbon of Office 2007 replaces that of Office 2010.
+    let old = ribbon.replace("2009/07/customui", "2006/01/customui");
+    std::fs::write(dir.join("ribbon.xml"), &old).unwrap();
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    assert_eq!(
+        ras_ovba::workbook_custom_ui(&dir.join("Book.xlsm"))
+            .unwrap()
+            .as_deref(),
+        Some(old.as_str())
+    );
+
+    // `ras unpack` takes the ribbon of the workbook into a project without one.
+    std::fs::remove_file(dir.join("ribbon.xml")).unwrap();
+    let (ok, out) = ras(&dir, &["unpack"]);
+    assert!(ok, "{out}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("ribbon.xml")).unwrap(),
+        old
+    );
+
+    // Not a ribbon: an error, and nothing written.
+    std::fs::write(dir.join("ribbon.xml"), "<ribbon/>").unwrap();
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(!ok, "{out}");
+    assert!(out.contains("customUI"), "{out}");
+}

@@ -55,6 +55,7 @@ pub const EN: &[(&str, &str, &str, Option<&str>)] = &[
         None,
     ),
     ("E0162", "Generic function as an entry point", "A function with type parameters cannot be a macro entry point, `@on` or `@init` (its types are not known when Excel calls it). Wrap it in a function that calls it with concrete types.", None),
+    ("E0163", "How to write a ribbon callback", "Excel calls a function with `@ribbon` by the name written in the ribbon XML. It cannot also have `@macro`, `@on`, `@init` or `@udf`, and cannot be generic. Its arguments cannot be `byref`, `...` or `this`. A callback that gives a value, such as `getLabel`, returns it instead of using a `byref` argument (RAS generates the `Sub` with `ByRef returnedVal`).", None),
     ("E0170", "Type not found", "There is no type with the name in the type annotation. Check the spelling (it is case-sensitive), the `import`, and the namespace of host types (`Excel.Range`, `Scripting.Dictionary`). Writing a name that is not a type (a function or a variable) as a type also gives this error.", None),
     ("E0171", "Order of default type arguments", "The type parameters after one with a default type argument (`T = int`) need default type arguments too.", None),
     // ---- names

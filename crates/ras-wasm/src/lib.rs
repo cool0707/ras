@@ -747,6 +747,7 @@ pub fn pack_book(input: &str, bytes: &[u8], name: &str) -> Result<PackedBook, Js
         rename_modules: Vec::new(),
         prune_documents: false,
         forms: user_forms.forms,
+        custom_ui: None,
         backup_dir: None,
         backup_generations: 0,
     };

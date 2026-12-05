@@ -15,6 +15,7 @@ mod explain;
 mod forms;
 mod help_en;
 mod project;
+mod ribbon;
 mod run;
 mod sheet;
 mod test;
@@ -1012,6 +1013,7 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
             }),
         }
     }
+    let custom_ui = ribbon::load(root, &prog)?;
     let req = ras_ovba::PackRequest {
         book: book.clone(),
         output: p.output.map(Path::to_path_buf),
@@ -1024,6 +1026,7 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
         rename_modules: Vec::new(),
         prune_documents: false,
         forms: user_forms,
+        custom_ui,
         backup_dir: Some(root.join("build").join("backup")),
         backup_generations: prog.config.pack.backup_generations,
     };
@@ -1050,6 +1053,9 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
                 rep.unchanged.len()
                 )
             ); }
+            if rep.custom_ui_written && !p.quiet {
+                println!("{}", trf!("{} をブックのリボンに書き込みました", "Wrote {} into the ribbon of the workbook", ribbon::FILE));
+            }
             Ok(ExitCode::SUCCESS)
         }
         Err(ras_ovba::OvbaError::Locked) => Err(locked()),
@@ -1270,6 +1276,7 @@ fn cmd_unpack(root: &Path, book: Option<&Path>) -> Result<ExitCode, String> {
         return Err(tr!("対象ブックが指定されていません", "No workbook specified").into());
     };
     let unpacked = ras_ovba::unpack(&book).map_err(|e| format!("{}: {e}", book.display()))?;
+    ribbon::unpack(root, &book)?;
     let Some(project) = unpacked.project else {
         println!(
             "{}",

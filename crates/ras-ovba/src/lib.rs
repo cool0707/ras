@@ -56,7 +56,10 @@ pub use forms::{
     export_user_form, import_user_form, is_generated_form, read_user_forms, unpack_user_forms,
     RAS_FORM_MARKER,
 };
-pub use opc::{workbook_code_names, workbook_sheet_controls, workbook_sheet_controls_bytes};
+pub use opc::{
+    custom_ui_callbacks, workbook_code_names, workbook_custom_ui, workbook_sheet_controls,
+    workbook_sheet_controls_bytes,
+};
 pub use pack::{pack, pack_bytes, replace_workbook, unpack, unpack_bytes};
 pub use sheets::{
     edit_sheet_bytes, edit_sheets, sheet_references, valid_code_name, valid_sheet_name,
@@ -203,6 +206,8 @@ pub struct PackRequest {
     pub prune_documents: bool,
     /// User forms to create or replace (see [`UserForm`]).
     pub forms: Vec<UserForm>,
+    /// The ribbon XML (`customUI`) to give the workbook; `None` keeps the one it has.
+    pub custom_ui: Option<String>,
     /// Directory that receives a copy of the file that is about to be
     /// replaced; `None` disables backups.
     pub backup_dir: Option<PathBuf>,
@@ -226,6 +231,7 @@ impl Default for PackRequest {
             rename_modules: Vec::new(),
             prune_documents: false,
             forms: Vec::new(),
+            custom_ui: None,
             backup_dir: None,
             backup_generations: 0,
         }
@@ -248,4 +254,6 @@ pub struct PackReport {
     /// Things the user should know (signature removed, code names assigned,
     /// suspected VBA stomping, ...).
     pub warnings: Vec<String>,
+    /// The ribbon XML of the request was written (the workbook had another or none).
+    pub custom_ui_written: bool,
 }

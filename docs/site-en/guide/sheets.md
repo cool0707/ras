@@ -1,6 +1,6 @@
 ---
 title: Sheet and workbook code
-description: Sheet and ThisWorkbook code written in files under objects/, how to receive events (@on, on / addEventListener), and ras sheet.
+description: Sheet and ThisWorkbook code written in files under objects/, how to receive events (@on, on / addEventListener), the ribbon (ribbon.xml, @ribbon), and ras sheet.
 ---
 
 Files in `src/` become standard modules, and files in `objects/` directly under the project become the modules of sheets and `ThisWorkbook` (the "Microsoft Excel Objects" in the VBE). RAS files and VBA modules correspond one to one (spec §12.1.1), and the file becomes the whole module (spec §12.2).
@@ -40,6 +40,51 @@ export function startWatch() {
 ```
 
 In a form, you can attach to all members of a collection, as in `this.controls.on("Change", (c) => { … })`. For a shape or Form control button, register a macro with `shape.on("Click", reload)` (`OnAction`).
+
+## The ribbon
+
+The ribbon of the workbook is written in `ribbon.xml` at the root of the project (Office's Custom UI XML), and the functions its buttons call are written in files under `src/` with `@ribbon` (spec §12.5). `ras pack` writes `ribbon.xml` into the workbook.
+
+```xml
+<!-- ribbon.xml -->
+<customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui" onLoad="onLoad">
+  <ribbon><tabs><tab id="rasTab" label="Reports">
+    <group id="main" label="Run">
+      <button id="run" label="Run" size="large" imageMso="HappyFace" onAction="run"/>
+      <button id="clear" getLabel="getLabel" onAction="clear"/>
+    </group>
+  </tab></tabs></ribbon>
+</customUI>
+```
+
+```typescript
+// src/ribbon.ras
+@ribbon
+function onLoad(ribbon: Office.IRibbonUI) {
+}
+
+@ribbon
+function run(control: Office.IRibbonControl) {
+    Report.build();
+    ribbonUI().invalidate();          // makes getLabel and the like be called again
+}
+
+@ribbon
+function clear(control: Office.IRibbonControl) {
+    Sheet1.range("A2:C100").clearContents();
+}
+
+@ribbon
+function getLabel(control: Office.IRibbonControl): string {
+    return `Clear (${Sheet1.usedRange.rows.count} rows)`;
+}
+```
+
+- Arguments follow the shape of the Office callback (`(control, pressed: boolean)` for the `onAction` of a toggle button). Callbacks that give a value, such as `getLabel` and `getEnabled`, return it.
+- Like macros, callbacks get the error dialog and the restoring of the application state.
+- `ribbonUI()` returns the `IRibbonUI` that `onLoad` received. It keeps working after VBA is reset, for example when you fix code in the VBE (`null` in runs without Excel).
+- When a callback written in the XML is no `@ribbon` function, `ras pack` warns.
+- `ras unpack` extracts the ribbon of the workbook into `ribbon.xml` (when the project has none).
 
 ## Adding, copying, deleting, and renaming sheets
 

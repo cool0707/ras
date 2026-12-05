@@ -1,6 +1,6 @@
 ---
 title: シートとブックのコード
-description: objects/ のファイルに書くシート・ThisWorkbook のコードと、イベントの受け取り方（@on・on / addEventListener）、ras sheet。
+description: objects/ のファイルに書くシート・ThisWorkbook のコードと、イベントの受け取り方（@on・on / addEventListener）、リボン（ribbon.xml・@ribbon）、ras sheet。
 ---
 
 `src/` のファイルは標準モジュールに、プロジェクト直下の `objects/` のファイルは、シートと `ThisWorkbook` のモジュール（VBE の「Microsoft Excel Objects」）になります。RAS のファイルと VBA のモジュールは一対一に対応し（仕様 §12.1.1）、ファイルがそのモジュール全体になります（仕様 §12.2）。
@@ -40,6 +40,51 @@ export function startWatch() {
 ```
 
 フォームでは `this.controls.on("Change", (c) => { … })` のように、コレクションのすべてのメンバーに付けられます。図形やフォーム コントロールのボタンには `shape.on("Click", reload)` でマクロを登録します（`OnAction`）。
+
+## リボン
+
+ブックのリボンは、プロジェクト直下の `ribbon.xml`（Office の Custom UI の XML）に書き、ボタンなどから呼ばれる関数は `src/` のファイルに `@ribbon` を付けて書きます（仕様 §12.5）。`ras pack` が `ribbon.xml` をブックに書き込みます。
+
+```xml
+<!-- ribbon.xml -->
+<customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui" onLoad="onLoad">
+  <ribbon><tabs><tab id="rasTab" label="集計">
+    <group id="main" label="処理">
+      <button id="run" label="実行" size="large" imageMso="HappyFace" onAction="run"/>
+      <button id="clear" getLabel="getLabel" onAction="clear"/>
+    </group>
+  </tab></tabs></ribbon>
+</customUI>
+```
+
+```typescript
+// src/ribbon.ras
+@ribbon
+function onLoad(ribbon: Office.IRibbonUI) {
+}
+
+@ribbon
+function run(control: Office.IRibbonControl) {
+    Report.build();
+    ribbonUI().invalidate();          // getLabel などを呼び直させる
+}
+
+@ribbon
+function clear(control: Office.IRibbonControl) {
+    Sheet1.range("A2:C100").clearContents();
+}
+
+@ribbon
+function getLabel(control: Office.IRibbonControl): string {
+    return `消去（${Sheet1.usedRange.rows.count} 行）`;
+}
+```
+
+- 引数は Office のコールバックの形のとおりに書きます（トグル ボタンの `onAction` は `(control, pressed: boolean)`）。`getLabel`・`getEnabled` など値を渡すコールバックは、戻り値で返します。
+- コールバックはマクロと同じく、エラーのダイアログ・アプリケーションの状態の復元が付きます。
+- `ribbonUI()` は `onLoad` が受け取った `IRibbonUI` を返します。VBE でコードを直したときなど、VBA がリセットされても使えます（Excel のない実行では `null`）。
+- XML に書いたコールバックが `@ribbon` の関数に無いと、`ras pack` が警告します。
+- `ras unpack` は、ブックにあるリボンを `ribbon.xml` に取り出します（プロジェクトに無いとき）。
 
 ## シートの追加・複製・削除・名前の変更
 

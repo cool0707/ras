@@ -2802,6 +2802,45 @@ impl Collector {
                 ),
             }
         }
+        if a.ribbon {
+            // A ribbon callback (spec §12.5): Excel calls it by name with the arguments of the
+            // callback's signature, and takes a value through its last `ByRef` argument.
+            let other = [
+                ("macro", a.macro_entry),
+                ("on", !a.on_events.is_empty()),
+                ("init", a.init),
+                ("udf", a.udf),
+            ];
+            for (name, set) in other {
+                if set {
+                    self.err(
+                        m,
+                        decl.name.span,
+                        "E0163",
+                        ras_i18n::trf!(
+                            "`@ribbon` と `@{name}` は一緒に付けられません",
+                            "`@ribbon` and `@{name}` cannot be used together"
+                        ),
+                    );
+                }
+            }
+            if !decl.type_params.is_empty() {
+                self.err(
+                    m,
+                    decl.name.span,
+                    "E0163",
+                    ras_i18n::tr!(
+                        "ジェネリック関数はリボンのコールバック（`@ribbon`）にできません",
+                        "A generic function cannot be a ribbon callback (`@ribbon`)"
+                    ),
+                );
+            }
+            for p in &decl.params {
+                if p.is_this || p.rest || p.mode == PassMode::ByRef {
+                    self.err(m, p.name.span, "E0163", ras_i18n::tr!("リボンのコールバック（`@ribbon`）の引数に `byref`・`...`・`this` は使えません（値を返すコールバックは、戻り値で返します）", "The arguments of a ribbon callback (`@ribbon`) cannot be `byref`, `...` or `this` (a callback that gives a value returns it)"));
+                }
+            }
+        }
         if (a.macro_entry || !a.on_events.is_empty() || a.init) && !decl.type_params.is_empty() {
             self.err(m, decl.name.span, "E0162", ras_i18n::tr!("ジェネリック関数はマクロ入口・`@on`・`@init` の対象にできません。具体型の関数で包んでください", "A generic function cannot be a macro entry point or the target of `@on` / `@init`. Wrap it in a function with concrete types."));
         }

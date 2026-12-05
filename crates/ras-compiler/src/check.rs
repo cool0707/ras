@@ -7875,6 +7875,14 @@ impl Checker<'_> {
                 }
                 Type::Void
             }
+            RibbonUI => {
+                self.arg_count(call, args, 0, 0);
+                self.prog
+                    .classes
+                    .iter()
+                    .position(|c| c.name == "IRibbonUI")
+                    .map_or(Type::Object, |c| Type::Class(c, Vec::new()))
+            }
             Sleep => {
                 if self.arg_count(call, args, 1, 1) {
                     self.arg(args, 0, &Type::Int);

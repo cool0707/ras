@@ -2121,9 +2121,55 @@ The following is added automatically to functions that can be called directly by
 * Re-entry prevention (`RAS_Busy`, §10.4.5) and setting `Application.EnableCancelKey = xlErrorHandler`
 * A top-level error handler: restores application state (§10.2), then shows an error dialog with the RAS source location (suppressed with `@silent`, replaced with `@onError(handler)`)
 
-### 12.5 Restoring the ribbon reference
+### 12.5 The ribbon (`@ribbon`)
 
-When `@ribbon` is specified, the `IRibbonUI` reference is also saved with `ObjPtr` into a hidden defined name (a hidden name in `Workbook.Names`), and is restored automatically so that `RAS.ribbon.invalidate()` works even after a state reset (the restore code using `CopyMemory` is emitted to work on both 32-bit and 64-bit, per §11).
+The ribbon of the workbook is written in `ribbon.xml` at the root of the project (Office's Custom UI XML), and its callbacks as functions with `@ribbon` in modules under `src/`.
+
+```xml
+<!-- ribbon.xml -->
+<customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui" onLoad="onLoad">
+  <ribbon><tabs><tab id="rasTab" label="Reports">
+    <group id="main" label="Run">
+      <button id="run" label="Run" size="large" imageMso="HappyFace" onAction="run"/>
+      <toggleButton id="detail" getLabel="getLabel" onAction="toggleDetail"/>
+    </group>
+  </tab></tabs></ribbon>
+</customUI>
+```
+
+```typescript
+// src/ribbon.ras
+let detail = false;
+
+@ribbon
+function onLoad(ribbon: Office.IRibbonUI) {
+}
+
+@ribbon
+function run(control: Office.IRibbonControl) {
+    Report.build();
+}
+
+@ribbon
+function toggleDetail(control: Office.IRibbonControl, pressed: boolean) {
+    detail = pressed;
+    ribbonUI().invalidateControl("detail");   // makes getLabel be called again
+}
+
+@ribbon
+function getLabel(control: Office.IRibbonControl): string {
+    return detail ? "Detail: on" : "Detail: off";
+}
+```
+
+* **Callbacks:** A function with `@ribbon` becomes a `Public` procedure that Excel calls by the name written in the ribbon XML (it can only be written in a standard module under `src/`; `E0650` of §12.2, `E0632` of §14.11). Its arguments follow the shape of the Office callback (`(control: Office.IRibbonControl)` for the `onAction` of a button, `(control, pressed: boolean)` for a toggle button or check box, `(ribbon: Office.IRibbonUI)` for `onLoad`). The XML names the function as it is (`onAction="run"`, or `ModuleName.functionName`).
+* **Callbacks that give a value:** Callbacks for which Office receives the value in a last `ByRef` argument (`returnedVal`) — `getLabel`, `getEnabled`, `getPressed`, `getImage`, `getItemCount`, `loadImage` and so on — return it. RAS emits the function under the name `RAS_Rb_<name>` and adds the `Public Sub <name>(arguments…, ByRef returnedVal)` Excel calls. RAS code calls the function as an ordinary function.
+* **Macro entry wrapping:** Callbacks are wrapped like the macro entry points of §12.4 (`RAS_EnsureInit`, the top-level error handler; `@silent` / `@onError` can be used). Callbacks that give a value and `onLoad` have no reentry guard, as with `@reentrant`, because Excel calls them while a macro runs too. They take arguments, so they are not in Excel's macro list.
+* **Keeping and restoring the `IRibbonUI`:** A `@ribbon` function that takes an `Office.IRibbonUI` argument (`onLoad`) keeps the reference it receives in a variable and in the hidden name `RAS_RibbonPtr` of the workbook (the address from `ObjPtr`; the workbook's `Saved` does not change). `ribbonUI()` returns it, and when a reset of the VBA project (§12.3) has cleared the variable, restores it from the address in the name with `CopyMemory` (with the declarations for both 32-bit and 64-bit of §11). It is `null` until `onLoad` has been called, and always `null` in debug runs and tests without Excel (§14.10).
+* **What cannot be written (`E0163`):** `@ribbon` together with `@macro`, `@on`, `@init` or `@udf`; generic functions; `byref`, `...` and `this` arguments.
+* **Writing into the workbook:** `ras pack` writes `ribbon.xml` into the Custom UI part of the workbook (Office 2010 and later's `customUI/customUI14.xml` when the namespace is `http://schemas.microsoft.com/office/2009/07/customui`, Office 2007's `customUI/customUI.xml` for `…/2006/01/customui`; a ribbon of the other version is removed). Nothing is written when the workbook already has the same text. A root element other than `customUI` is an error. A callback the XML names (`onLoad`, `onAction`, `onChange`, `loadImage`, `get…`) that is no `@ribbon` function, or that differs in whether it gives a value, is warned about (a procedure written in a `vba` block (§14.7.4) is warned about too). Without `ribbon.xml`, the ribbon of the workbook is left as it is (to remove a ribbon, remove it with an editor outside Excel). The sync (`ras sync` / `ras watch`) does not write it, because the ribbon of a workbook open in Excel cannot be changed.
+* **Extracting:** `ras unpack` extracts the ribbon of the workbook into `ribbon.xml` when the project has none, and warns when the project's differs.
+* Custom pictures (the `image` attribute and the parts of its pictures) are not handled. Use the built-in pictures of `imageMso`, or return a picture from `loadPicture` (an `object`) from `getImage` / `loadImage`.
 
 ---
 
@@ -4142,6 +4188,7 @@ myproject/
   vba/            unmanaged VBA modules and user forms (two-way sync)
   forms/          user form designs (*.form.json) and code-behind (*.ras) (§14.11)
   types/          additional type definitions (*.d.ras)
+  ribbon.xml      the ribbon of the workbook (Custom UI XML; §12.5)
   test/           tests (*.test.ras) and test helpers and fixtures. Not included in the build (§14.12)
   build/          generated output (.bas / .cls / .rasmap)
   build/sync/     the code last written by sync / ras pack (used to import code added in the VBE. §14.7.3)

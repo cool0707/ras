@@ -574,6 +574,19 @@ impl FnDef {
         }
     }
 
+    /// A ribbon callback (`@ribbon`, spec §12.5): public, wrapped like a macro entry, and called
+    /// by Excel by its name.
+    pub fn is_ribbon(&self) -> bool {
+        self.attrs.ribbon && self.kind == FnKind::Free && !self.is_generic()
+    }
+
+    /// A ribbon callback that gives a value (`getLabel`, `getEnabled`…): Excel passes the value
+    /// back through a last `ByRef returnedVal` argument, so the function is emitted under another
+    /// name, with a `Sub` of the callback's name around it.
+    pub fn ribbon_returns(&self) -> bool {
+        self.is_ribbon() && self.ret_ty() != Type::Void
+    }
+
     /// A function the debugger can start (spec §14.10): one without required arguments that
     /// Excel does not call by itself. Only meaningful for functions with a body.
     pub fn is_debug_entry(&self) -> bool {

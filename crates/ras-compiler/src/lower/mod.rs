@@ -941,7 +941,8 @@ impl<'p> Lowerer<'p> {
         let mi = self.std_vmodule(m);
         let has_public = md.fns.iter().any(|&f| {
             let d = &prog.fns[f];
-            matches!(d.kind, FnKind::Free | FnKind::Main) && (d.exported || d.attrs.macro_entry)
+            matches!(d.kind, FnKind::Free | FnKind::Main)
+                && (d.exported || d.attrs.macro_entry || d.is_ribbon())
         });
         self.out[mi].private_module = !has_public && md.raw_vba.is_empty();
         // VBA written as it is (spec §14.7.4): declarations go with the declarations of the
@@ -1513,6 +1514,8 @@ impl<'p> Lowerer<'p> {
                 )
             }
             FnKind::Host { .. } => def.vba_name().to_string(),
+            // The `Sub` of the callback's name passes the value back (spec §12.5).
+            FnKind::Free if def.ribbon_returns() => format!("RAS_Rb_{}", def.proc_ident()),
             _ => def.proc_ident(),
         };
         if let FnKind::Declare { .. } = def.kind {
@@ -1931,7 +1934,8 @@ impl<'p> Lowerer<'p> {
             .collect();
         // In a form, only `export` makes a member public: handlers are called from the form itself.
         // In a sheet's file too, where the handlers are called from the sheet's own module.
-        let public = def.exported
+        let public = (def.exported && !def.ribbon_returns())
+            || (def.is_ribbon() && !def.ribbon_returns())
             || (!def.attrs.form_member
                 && (def.attrs.macro_entry
                     || (!def.attrs.on_events.is_empty() && !def.attrs.doc_member)
@@ -1944,8 +1948,10 @@ impl<'p> Lowerer<'p> {
             }
             self.fn_procs.entry(f).or_default().push((mi, name));
             let twin = self.set_twin(f, &env, &p);
+            let callback = def.ribbon_returns().then(|| self.ribbon_callback(f, &p));
             self.out[mi].procs.push(p);
             self.out[mi].procs.extend(twin);
+            self.out[mi].procs.extend(callback);
         }
         if def.is_macro_entry() {
             self.macros.push(format!(
@@ -1954,6 +1960,61 @@ impl<'p> Lowerer<'p> {
                 def.proc_ident()
             ));
         }
+    }
+
+    /// The `Sub` Excel calls for a ribbon callback that gives a value (spec §12.5): it takes the
+    /// callback's arguments and a last `ByRef returnedVal`, and stores in it what the function
+    /// (emitted as `RAS_Rb_<name>`) returns.
+    fn ribbon_callback(&self, f: FnId, inner: &VProc) -> VProc {
+        let def = &self.prog.fns[f];
+        let mut params: Vec<VParam> = inner
+            .params
+            .iter()
+            .map(|p| VParam {
+                optional_default: None,
+                ..p.clone()
+            })
+            .collect();
+        let args: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+        let mut ret = "returnedVal".to_string();
+        while args.iter().any(|a| a.eq_ignore_ascii_case(&ret)) {
+            ret.push('_');
+        }
+        params.push(VParam {
+            name: ret.clone(),
+            byref: true,
+            ty: "Variant".into(),
+            is_array: false,
+            optional_default: None,
+            param_array: false,
+        });
+        let call = format!("{}({})", inner.name, args.join(", "));
+        let line = if def.ret_ty().is_object() {
+            format!("Set {ret} = {call}")
+        } else {
+            format!("{ret} = {call}")
+        };
+        VProc {
+            kind: ProcKind::Sub,
+            public: true,
+            friend: false,
+            name: def.proc_ident(),
+            params,
+            ret: None,
+            locals: Vec::new(),
+            body: vec![VStmt::Raw(line)],
+            leading_comments: Vec::new(),
+            attributes: Vec::new(),
+            source: inner.source,
+        }
+    }
+
+    /// The argument of type `IRibbonUI` of a function (that of a ribbon's `onLoad` callback).
+    fn ribbon_ui_param(&self, f: FnId) -> Option<usize> {
+        self.prog.fns[f].params.iter().position(|p| match &p.ty {
+            Type::Class(c, _) => self.prog.classes[*c].name.eq_ignore_ascii_case("IRibbonUI"),
+            _ => false,
+        })
     }
 
     /// The `Property Set` that goes with the `Property Let` of a setter whose value is a
@@ -2122,7 +2183,7 @@ impl<'p> Lowerer<'p> {
             (_, Type::Void) => (ProcKind::Sub, "Sub"),
             _ => (ProcKind::Function, "Function"),
         };
-        let entry = def.is_macro_entry();
+        let entry = def.is_macro_entry() || def.is_ribbon();
         let fast = def.attrs.fast;
         self.pc.exit_kw = exit_kw;
         self.pc.proc_name = name.clone();
@@ -2141,7 +2202,10 @@ impl<'p> Lowerer<'p> {
         let mut epilogue = Vec::new();
         if entry {
             let mut flags = 0;
-            if def.attrs.reentrant {
+            // Excel asks a ribbon callback for a value whenever it draws the ribbon, also while
+            // a macro runs (spec §12.5): it is no command the user gives twice.
+            let ribbon_load = def.is_ribbon() && self.ribbon_ui_param(f).is_some();
+            if def.attrs.reentrant || def.ribbon_returns() || ribbon_load {
                 flags |= 1;
             }
             if def.attrs.silent {
@@ -2172,6 +2236,11 @@ impl<'p> Lowerer<'p> {
         }
         for s in prologue {
             self.emit(s);
+        }
+        // The `onLoad` callback keeps the `IRibbonUI` it is given (spec §12.5).
+        if let Some(i) = self.ribbon_ui_param(f).filter(|_| def.is_ribbon()) {
+            let ribbon = params[i].name.clone();
+            self.emit(call_stmt("RAS_RibbonSet", vec![vname(&ribbon)]));
         }
         if let Some((from, to)) = rest_copy {
             self.emit(param_array_copy(&from, &to));
