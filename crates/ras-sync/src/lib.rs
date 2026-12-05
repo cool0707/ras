@@ -13,6 +13,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 pub mod plan;
+pub mod setup;
 pub mod sheets;
 
 #[cfg(windows)]
@@ -625,6 +626,22 @@ impl Session {
         self.live.as_ref().expect("connected").show_form(name)
     }
 
+    /// Opens the workbook in a new Excel that is not shown, with its macros disabled
+    /// (`ras pack --via-excel`); [`Session::close_hidden`] saves it and quits that Excel.
+    pub fn open_hidden(&mut self) -> Result<(), SyncError> {
+        self.live = Some(excel::open_hidden(&self.book)?);
+        Ok(())
+    }
+
+    /// Saves the workbook [`Session::open_hidden`] opened when `save` (to `copy` instead, when
+    /// given), closes it and quits that Excel.
+    pub fn close_hidden(&mut self, save: bool, copy: Option<&Path>) -> Result<(), SyncError> {
+        match self.live.take() {
+            Some(book) => book.close_hidden(save, copy),
+            None => Ok(()),
+        }
+    }
+
     /// Opens the workbook in Excel when it is not open yet, and brings Excel to the front.
     pub fn open(&mut self) -> Result<(), SyncError> {
         if self.connect().is_err() {
@@ -639,6 +656,14 @@ impl Session {
 impl Session {
     pub fn connect(&mut self) -> Result<(), SyncError> {
         Err(SyncError::Unsupported)
+    }
+
+    pub fn open_hidden(&mut self) -> Result<(), SyncError> {
+        Err(SyncError::Unsupported)
+    }
+
+    pub fn close_hidden(&mut self, _save: bool, _copy: Option<&Path>) -> Result<(), SyncError> {
+        Ok(())
     }
 
     pub fn apply(

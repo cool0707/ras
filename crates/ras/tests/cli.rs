@@ -642,9 +642,9 @@ fn fmt_check_and_unimplemented_commands() {
         "export function f() {\n    msgBox(\"x\");\n}\n"
     );
     assert!(ras(&dir, &["fmt", "--check"]).0);
-    // Commands that need live sync say so instead of pretending to work.
+    // `--pull` reads the workbook file: without one it says where to give it.
     let (ok, out) = ras(&dir, &["sync", "--pull"]);
-    assert!(!ok && out.contains("未実装"), "{out}");
+    assert!(!ok && out.contains("project.workbook"), "{out}");
     // Live sync needs the workbook open in Excel (and Windows): without it the command says what to do instead.
     let (ok, out) = ras(&dir, &["sync"]);
     assert!(!ok && out.contains("project.workbook"), "{out}");
@@ -1326,4 +1326,101 @@ fn typegen_writes_type_definitions_that_a_project_uses_late_bound() {
     let (ok, out) = ras(&dir, &["typegen", "x.tlb"]);
     assert!(!ok, "{out}");
     assert!(out.contains("not a type library"), "{out}");
+}
+
+#[test]
+fn unmanaged_modules_of_vba_are_written_back_and_pulled() {
+    let dir = temp_dir("unmanaged");
+    let (ok, out) = ras(&dir, &["init", ".", "--workbook", "Book.xlsm"]);
+    assert!(ok, "{out}");
+    let toml = std::fs::read_to_string(dir.join("ras.toml")).unwrap();
+    let toml = if toml.contains("pull-unmanaged") {
+        toml.replace("pull-unmanaged = true", "pull-unmanaged = false")
+    } else {
+        format!("{toml}\n[sync]\npull-unmanaged = false\n")
+    };
+    std::fs::write(dir.join("ras.toml"), toml).unwrap();
+    std::fs::create_dir_all(dir.join("vba")).unwrap();
+    let legacy = "Attribute VB_Name = \"Legacy\"\nOption Explicit\n\nPublic Function Tax(ByVal price As Long) As Double\n    Tax = price * 0.1\nEnd Function\n";
+    std::fs::write(dir.join("vba/Legacy.bas"), legacy).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        "import { Tax } from \"vba:Legacy\";\n\nexport function f(): double {\n    return Tax(100);\n}\n",
+    )
+    .unwrap();
+    let book = dir.join("Book.xlsm");
+    let source = |name: &str| -> Option<String> {
+        ras_ovba::unpack(&book)
+            .unwrap()
+            .project?
+            .modules
+            .into_iter()
+            .find(|m| m.name == name)
+            .map(|m| m.source.replace("\r\n", "\n"))
+    };
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    assert!(source("Legacy").unwrap().contains("Tax = price * 0.1"));
+    assert!(source("Main").unwrap().contains("Legacy.Tax(100&)"));
+
+    // Changed in the workbook only (as in the VBE): not written over, taken by `--pull`.
+    let edit = |text: &str| {
+        let req = ras_ovba::PackRequest {
+            book: book.clone(),
+            modules: vec![ras_ovba::VbaModule {
+                name: "Legacy".into(),
+                kind: ras_ovba::ModuleKind::Standard,
+                source: text.replace('\n', "\r\n"),
+            }],
+            ..Default::default()
+        };
+        ras_ovba::pack(&req).unwrap();
+    };
+    edit(&legacy.replace("0.1", "0.08"));
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("ras sync --pull"), "{out}");
+    assert!(source("Legacy").unwrap().contains("0.08"));
+    let (ok, out) = ras(&dir, &["sync", "--pull"]);
+    assert!(ok, "{out}");
+    let pulled = std::fs::read_to_string(dir.join("vba/Legacy.bas")).unwrap();
+    assert!(pulled.contains("0.08"), "{pulled}");
+
+    // Changed in vba/ only: written by `ras pack`, kept by `--pull`.
+    std::fs::write(dir.join("vba/Legacy.bas"), pulled.replace("0.08", "0.1")).unwrap();
+    let (ok, out) = ras(&dir, &["sync", "--pull"]);
+    assert!(ok, "{out}");
+    assert!(std::fs::read_to_string(dir.join("vba/Legacy.bas"))
+        .unwrap()
+        .contains("0.1"));
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    assert!(source("Legacy").unwrap().contains("price * 0.1"));
+
+    // Changed on both sides: an error, until `--overwrite`.
+    edit(&legacy.replace("0.1", "0.2"));
+    std::fs::write(dir.join("vba/Legacy.bas"), legacy.replace("0.1", "0.3")).unwrap();
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(!ok, "{out}");
+    assert!(out.contains("Legacy"), "{out}");
+    let (ok, out) = ras(&dir, &["sync", "--pull"]);
+    assert!(!ok, "{out}");
+    let (ok, out) = ras(&dir, &["pack", "--overwrite"]);
+    assert!(ok, "{out}");
+    assert!(source("Legacy").unwrap().contains("0.3"));
+}
+
+#[cfg(not(windows))]
+#[test]
+fn setup_and_pack_via_excel_need_windows() {
+    let dir = temp_dir("via-excel");
+    assert!(ras(&dir, &["init", ".", "--workbook", "Book.xlsm"]).0);
+    let (ok, out) = ras(&dir, &["setup", "--check"]);
+    assert!(!ok && out.contains("Windows"), "{out}");
+    let (ok, out) = ras(&dir, &["pack", "--via-excel"]);
+    assert!(!ok && out.contains("Windows"), "{out}");
+    // Nothing was written into the workbook.
+    let (ok, out) = ras(&dir, &["pack", "--via-excel", "--convert"]);
+    assert!(!ok && out.contains("--convert"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

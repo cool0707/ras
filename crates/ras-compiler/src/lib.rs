@@ -518,9 +518,73 @@ pub fn load_project(root: &Path) -> Result<(Config, Vec<SourceInput>), String> {
     let (form_sources, forms) = load_forms(root)?;
     sources.extend(form_sources);
     sources.extend(load_objects(root)?);
+    let vba = load_vba_imports(root, &sources);
+    sources.extend(vba);
     let mut config = config;
     config.forms = forms;
     Ok((config, sources))
+}
+
+/// The type definitions of the standard modules of `vba/` that a source imports
+/// (`import { … } from "vba:Module1"`, spec §14.7), made from their public declarations
+/// ([`vba2ras::declarations`]). Each is a type definition module with the key
+/// `vba:<module>`; a module that is not imported is not read.
+pub fn load_vba_imports(root: &Path, sources: &[SourceInput]) -> Vec<SourceInput> {
+    let mut wanted: Vec<String> = Vec::new();
+    for src in sources {
+        if src.kind == ModuleKind::TypeDef {
+            continue;
+        }
+        let mut rest = src.text.as_str();
+        while let Some(at) = rest.find("\"vba:") {
+            rest = &rest[at + 5..];
+            let end = rest.find(['"', '\n']).unwrap_or(rest.len());
+            let name = rest[..end].trim();
+            if !name.is_empty() && !wanted.iter().any(|w| w.eq_ignore_ascii_case(name)) {
+                wanted.push(name.to_string());
+            }
+        }
+    }
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let dir = root.join("vba");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    files.sort();
+    let mut out = Vec::new();
+    for path in files {
+        let Some(stem) = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        let is_bas = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("bas"));
+        if !is_bas || !wanted.iter().any(|w| w.eq_ignore_ascii_case(&stem)) {
+            continue;
+        }
+        let Ok(code) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let file = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        out.push(SourceInput {
+            key: format!("vba:{stem}"),
+            rel_path: format!("vba/{file}"),
+            kind: ModuleKind::TypeDef,
+            text: vba2ras::declarations(&code),
+            path,
+        });
+    }
+    out
 }
 
 /// The folders of `[[shared]]` (spec §15.2.1): each folder, and where its files are in the

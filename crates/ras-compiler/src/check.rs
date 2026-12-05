@@ -4582,7 +4582,9 @@ impl Checker<'_> {
                     }
                     Some(Res::Global(v)) => {
                         let var = &self.prog.vars[v];
-                        if var.is_const || var.declared {
+                        // (A `Public` variable of a module of `vba/` is assigned: spec §14.7.)
+                        let vba_var = self.prog.modules[var.module].key.starts_with("vba:");
+                        if var.is_const || (var.declared && !vba_var) {
                             self.err(
                                 target.span,
                                 "E0323",

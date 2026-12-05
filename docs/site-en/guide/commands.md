@@ -22,7 +22,10 @@ description: List of ras commands (init, check, build, pack, sync, run, test, bo
 | Command | Description |
 |---|---|
 | `ras pack [<workbook>] [--overwrite]` | Writes directly into the workbook's VBA project without starting Excel |
+| `ras pack --via-excel` | Starts an Excel that is not shown, writes through it and saves (Windows only; the workbook's macros do not run) |
+| `ras setup [--check] [--yes] [--disable]` | Turns on Excel's "Trust access to the VBA project object model" (needed by `ras sync` and `--via-excel`; Windows only) |
 | `ras unpack [<workbook>]` | Extracts the handwritten VBA in the workbook into `vba/` |
+| `ras sync --pull` | Takes the handwritten VBA of the workbook file into `vba/` (keeping changes made only in `vba/`; [Sync](sync.md#keeping-handwritten-vba-in-vba)) |
 | `ras sync` | Applies to the workbook open in Excel (Windows only) |
 | `ras form new <name>` / `ras form pull` / `ras form check` | Create a user form skeleton, extract forms from the workbook, and check them ([User forms](forms.md)) |
 | `ras sheet list` / `add` / `copy` / `rename` / `remove` | List, add, copy, rename and delete sheets, in the workbook and the `objects/` files together ([Sheets and workbook code](sheets.md)) |
@@ -53,4 +56,4 @@ ras doc Range.find
 ras doc --list Excel.Worksheet
 ```
 
-`ras setup`, `ras pack --via-excel` and `ras sync --pull` are not implemented (running them prints a message saying so and exits). The implementation status of each command is in [Status and verification](status.md#commands).
+The implementation status of each command is in [Status and verification](status.md#commands).

@@ -50,7 +50,7 @@ pub const ENTRIES: &[Entry] = &[
     e("E0107", "列挙値の範囲", "列挙型の値は `int`（32bit）に収まる整数でなければなりません。"),
     e("E0108", "ジェネリックな型エイリアス", "`type Pair<T> = ...` のような型引数のある型エイリアスには対応していません。`struct` / `interface` をジェネリックにするか、具体的な型で書いてください。"),
     e("E0109", "`namespace` の場所", "`declare namespace` は型定義ファイル（`types/*.d.ras`）でだけ使えます。ふつうのモジュールでは、ファイルがそのまま名前空間（`src/m.ras` は `M.foo()`、または `import * as m from \"src/m\"`）になります。"),
-    e("E0120", "`vba:` インポート", "`import ... from \"vba:Module1\"`（RAS が管理していない VBA モジュールの参照）にはまだ対応していません。手書きの VBA の関数は `types/*.d.ras` に `declare function` で宣言すると呼べます。"),
+    e("E0120", "`vba:` インポートのモジュールが無い", "`import ... from \"vba:Module1\"` は、RAS が管理していない VBA の標準モジュール `vba/Module1.bas` の公開の `Sub` / `Function`・`Public` の定数と変数・列挙型を取り込みます。そのファイルがありません。`ras unpack` か `ras sync --pull` でブックから取り出すか、モジュールの名前を確かめてください（大文字小文字は区別しません）。クラス・フォーム・シートのモジュールは取り込めません。"),
     x(
         "E0121",
         "モジュールが見つからない",

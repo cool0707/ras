@@ -1162,11 +1162,11 @@ It validates in real time in the editor and emits `Diagnostic`s.
 | `ras check [--fix]` | Type check and lint only. `--fix` writes warnings that can be fixed mechanically (§6 rule 14) back to the source and then checks |
 | `ras build [--release]` | Outputs the VBA files to `build/`. `--release` defaults the optimization level to `-O2` |
 | `ras watch` | Incremental build plus live sync while watching for changes |
-| `ras sync [--pull]` | Syncs with Excel once (`--pull` is the Excel → local direction) |
-| `ras pack [<book>]` | Rewrites the VBA project inside the workbook file directly, without starting Excel (§14.9). `--via-excel` switches to writing through an invisible Excel |
+| `ras sync [--pull]` | Syncs with Excel once (`--pull` is the Excel → local direction: takes the workbook file into `vba/`, §14.7.5) |
+| `ras pack [<book>]` | Rewrites the VBA project inside the workbook file directly, without starting Excel (§14.9). `--via-excel` switches to writing through an invisible Excel (§14.9.5) |
 | `ras unpack [<book>]` | Extracts the VBA source from the workbook file into `vba/`, without starting Excel (§14.9) |
 | `ras lsp --stdio` | Starts as an LSP server (called from the VS Code extension) |
-| `ras setup` | The "Trust access to the VBA project object model" setting (sets the registry value `AccessVBOM` with the user's consent) and installation of RASBridge |
+| `ras setup [--check] [--yes] [--disable]` | The "Trust access to the VBA project object model" setting (sets the registry value `AccessVBOM` with the user's consent) and installation of RASBridge (the current version uses no RASBridge, so only the setting; §14.9.6) |
 | `ras typegen <TypeLib>` | Generates RAS type definitions (`.d.ras`) from a COM type library |
 | `ras fmt` | Formatter |
 | `ras test [<file>...]` | Runs the tests in `test/` (§14.12). By default it runs on the Excel stand-in without using Excel, and `--excel` runs against the real Excel. `--reporter json` outputs the results as JSON |
@@ -2267,7 +2267,7 @@ The compiler and runtime avoid the following automatically, without the user hav
 
 * **`ras watch` (or the sync thread inside the LSP server):** Detects changes, builds incrementally, and writes the diff to shared memory.
 * **RASBridge.xlam:** An Excel add-in installed by `ras setup` (written and built with RAS itself). It reads shared memory, rewrites the `VBProject`, and writes the result back to shared memory.
-* **Prerequisite:** "Trust access to the VBA project object model" must be enabled. `ras setup` sets it with the user's consent.
+* **Prerequisite:** "Trust access to the VBA project object model" must be enabled. `ras setup` sets it with the user's consent. For `ras setup` in the current version, see §14.9.6.
 
 ### 14.3 Connection
 
@@ -2325,7 +2325,7 @@ Offset  Size  Contents
 * **Unmanaged modules (hand-written VBA, user forms):** Synchronized in both directions. They are saved in the `vba/` directory as `.bas` / `.cls` / `.frm` + `.frx`. The Bridge computes each module's CRC32 every 1 to 2 seconds and sends back only the changed ones through shared memory (the user form designer information `.frx` is binary, so it is `Export`ed through a temporary file only when a change is detected). It also syncs when the workbook is saved (`Application.WorkbookBeforeSave`).
 * **Referencing unmanaged modules from RAS:** The public signatures of the VBA modules in `vba/` are analyzed so that they can be called from RAS with types (`import { Foo } from "vba:Module1";`).
 
-> **Implementation note (current version):** Two-way sync of unmanaged modules (saving to `vba/` and detecting changes) and the `vba:` import are not implemented. Instead, on every sync, the workbook's hand-written VBA is converted to RAS, imported into the project, and moved under RAS management (§14.7.1).
+> **Implementation note (current version):** Only the offline way of syncing unmanaged modules, which reads and writes the workbook file, is implemented (§14.7.5). Change detection by the Bridge and sending modules back in the live sync are not implemented. The `vba:` import is §14.7.6. By default (`[sync] pull-unmanaged = true`), every sync converts the workbook's hand-written VBA to RAS, imports it into the project and moves it under RAS management (§14.7.1). To keep hand-written VBA as it is in `vba/`, set `pull-unmanaged = false`.
 
 #### 14.7.1 Importing hand-written VBA (moving to RAS management)
 
@@ -2480,6 +2480,33 @@ Separately from import, a function in a sheet or `ThisWorkbook` file whose name 
 
 VBA arrays are handled with their declared lower bound, so import makes them `any` (§4.6) (`Dim a() As String` → `let a: any = dynamicArray();`, `ReDim a(1 To n)` → `redim(a, 1, n);`, `a(i, j)` → `a[i, j]`).
 
+#### 14.7.5 Writing `vba/` back and `ras sync --pull`
+
+A project with `[sync] pull-unmanaged = false` does not take hand-written VBA into RAS; it keeps it as files in `vba/`.
+
+* **Writing back (`ras pack`):** The `.bas` (standard modules) and `.cls` (class modules) files of `vba/` are written as the workbook's modules of the same name (case is ignored; a module the workbook has keeps its spelling). Modules RAS generates (with the name of a file of `src/`, taken over, recorded in `build/sync/`, or with a `RAS-GENERATED` line) and modules that are a sheet's, `ThisWorkbook`'s or a form's in the workbook are not written. `.frm` files have no `.frx` (designer), so they are not written, with a warning. The module of a file deleted from `vba/` is not deleted from the workbook.
+  * **What is written:** The file from its `Attribute VB_Name` line on, with CRLF. The VBE's export format (a `.cls` with `VERSION` and `BEGIN … END`) is read too. A file without an `Attribute VB_Name` line gets one, and a class gets the `Attribute` lines of a class added in the VBE (`VB_PredeclaredId = False` and so on).
+* **Taking in (`ras sync --pull`):** Reads the workbook file and writes its unmanaged modules into `vba/` as `ras unpack` does (drift of RAS-managed modules goes to `build/drift/`). When the workbook is open in Excel, a warning says that its saved contents are read (changes not saved are not included).
+* **Which side changed:** At every extraction, pull and write, the module's contents (LF, without trailing blank lines) are recorded in `build/unmanaged/<module>.vba` (the base); the next sync compares the file and the workbook each with the base.
+  | Changed | `ras pack` | `ras sync --pull` |
+  |---|---|---|
+  | The file only | Written | The file is kept, with a note that `ras pack` writes it |
+  | The workbook only | Not written; a warning points to `ras sync --pull` | The file is replaced |
+  | Both (also: no base and different contents) | Error (`--overwrite` writes the file) | Error (`--overwrite` takes the workbook's) |
+* `ras unpack` still replaces the files without comparing (it records the bases). Only standard and class modules have bases; the modules of sheets and forms are always replaced by the workbook's on `--pull` too.
+
+#### 14.7.6 `vba:` imports
+
+`import { Tax, RATE } from "vba:Legacy";` (also `import * as L from "vba:Legacy";`) imports the public names of `vba/Legacy.bas`, with types.
+
+* **What:** Standard modules (`.bas`) of `vba/`. Case is ignored in the module name. Without the file: `E0120`. Only modules that some file names with `"vba:…"` are read.
+* **Names:** `Sub`s / `Function`s that are not `Private` (`declare function`), `Public` / `Global` constants (`declare const`; with the value when it is a number, string or boolean literal) and variables (`declare let`; they can be assigned), and `Public Enum`s (whose values are number literals or omitted). `Property` procedures, `Type`s, `Declare`s and `Private` names are not imported. No `export` is needed (every name that can be imported is public).
+* **Types:** As the conversion of §14.7.1 (`Long` → `int`, `Integer` → `short`, `Range` → `Excel.Range`, no type → `any`, classes outside the project → `object`). A `Variant` parameter that is not `ByVal` is `byref`, `Optional` is optional, `ParamArray` is `...rest: any[]`. A name that is a RAS keyword gets a `_` (the VBA keeps the original name).
+* **Output:** Called through the module (`Legacy.Tax(100&)`, `Legacy.RATE`): another module's procedure of the same name is not called by mistake.
+* **Not global:** Unlike the declarations of `types/*.d.ras`, they are usable only in the files that import them.
+* **Debug run (§14.10):** Procedures run in Excel like other hand-written VBA (`W0511` without Excel; `mockRun("Legacy.Tax", …)` in tests). Constants are their literal values; variables have values of the debug run only (starting from the zero of their type).
+* In a project with `pull-unmanaged = true` (the default), the workbook's hand-written modules are taken into RAS on every sync (§14.7.1), so use `vba:` imports with `pull-unmanaged = false`.
+
 ### 14.8 Source maps and debugging
 
 * The correspondence between each statement of the generated VBA and the RAS source position is saved in `build/*.rasmap`.
@@ -2511,7 +2538,7 @@ Without starting Excel, ras reads and writes the VBA project inside the workbook
 5. **`PROJECTwm` stream:** The MBCS / Unicode name mapping table of the module names is regenerated.
 6. **Class attributes:** `Attribute` lines such as `VB_PredeclaredId` are stored at the beginning of the source (the constraint that required `Import` in live sync does not exist offline).
 7. **Document modules:** `ThisWorkbook` and sheet modules are rewritten only if they correspond to `workbookPr/@codeName` in `xl/workbook.xml` and `sheetPr/@codeName` of each sheet. The whole module source is replaced with code generated from the corresponding file (§12.2) (the leading `Attribute` lines are left as they were. Handling of modules with hand-written code remaining, etc., is the same as §14.6). `ras pack` and sync do not create or delete sheets (adding, duplicating, and deleting sheets is `ras sheet`; §14.16). If the workbook has no sheet corresponding to a file in `objects/`, it is an error (`E0610`; §12.2).
-8. **User forms and other storages:** Unmanaged forms (designer storage) are reconstructed from `.frm` / `.frx` in `vba/`. For forms in `forms/`, the designer storage is generated from the FormSpec and written (§14.11). Storages with no changes are preserved byte for byte.
+8. **User forms and other storages:** Unmanaged standard and class modules are written from `vba/` when `pull-unmanaged = false` (§14.7.5). Unmanaged forms (designer storage) are not rewritten (rebuilding them from `.frm` / `.frx` in `vba/` is not implemented). For forms in `forms/`, the designer storage is generated from the FormSpec and written (§14.11). Storages with no changes are preserved byte for byte.
 9. **OPC package:** The `vbaProject.bin` part, relationships, and `[Content_Types].xml` (`application/vnd.ms-office.vbaProject`, with the workbook's main content type changed to the macro-enabled version) are made consistent. Other parts are copied as zip entries without recompression.
 
 #### 14.9.3 Safety
@@ -2530,7 +2557,25 @@ Without starting Excel, ras reads and writes the VBA project inside the workbook
 
 * The source part of the `VBA/<module>` stream is decompressed and extracted, converted from the code page to UTF-8. Unmanaged modules and forms go to `vba/`, and RAS-managed modules are used only for drift detection (the same `RAS-GENERATED hash` as §14.7).
 * If a file in a "VBA stomping" state, where the source part does not match the P-code, is detected, a warning is shown (the source side is taken as authoritative).
+* The contents of the standard and class modules taken out are recorded in `build/unmanaged/`, as the base from which writing back and `ras sync --pull` tell which side changed (§14.7.5).
 * Files in `vba/` are saved as UTF-8 with LF (to make diffs easy). This is not the VBE export format (ANSI code page, CRLF), so they cannot be used with the VBE's "Import File".
+
+#### 14.9.5 Writing through Excel (`ras pack --via-excel`)
+
+On Windows, writes through Excel's object model: to leave saving the workbook to Excel itself (when Excel does not accept a file the offline write made, for example).
+
+* **Start:** A new Excel is started without showing it (an `Excel.Application` is created), with `DisplayAlerts` and `EnableEvents` off and `AutomationSecurity` set to `msoAutomationSecurityForceDisable` (macros such as `Workbook_Open` do not run), and the workbook is opened without updating links.
+* **Writing:** The same as the live sync (§14.6, §14.7.1, §14.7.2): the hand-written VBA is taken over, and the modules and user forms are written. The prerequisite is the same too ("Trust access to the VBA project object model").
+* **Saving:** Once written, the workbook is saved (with `--output`, `SaveCopyAs` writes that file and the workbook is not changed), closed, and Excel quits. When nothing was written (a compile error, for example), it is not saved. `ribbon.xml` (§12.5) is written into the saved file by the offline write.
+* **Limits:** An error when the workbook is open in Excel (use `ras sync`). It cannot be used with `--convert`. `vba/` is not written back (§14.7.5). An error on platforms other than Windows.
+
+#### 14.9.6 `ras setup`
+
+* For each version of Excel of the current user (those with `HKEY_CURRENT_USER\Software\Microsoft\Office\<version>\Excel`), shows the "Trust access to the VBA project object model" setting (the DWORD value `AccessVBOM` in `…\Excel\Security`) and turns on those that are off.
+* Before changing anything, it shows the registry values it changes and what that means (programs this user runs can read and write the VBA of workbooks), and asks (`--yes` does not ask; without a terminal and without `--yes`, nothing is changed).
+* `--check` only shows (exit code 0 when one is on). `--disable` turns it off again.
+* When a group policy (`Software\Policies\Microsoft\Office\<version>\Excel\Security`, of the user or of the machine) decides the value, a warning says that the user's setting has no effect.
+* An Excel that is running takes the new setting when it is restarted. RASBridge is not used (the implementation note of §14.2), so it is not installed. An error on platforms other than Windows.
 
 ---
 
@@ -4226,7 +4271,7 @@ loop-threshold = 10000  # minimum iteration count for a constant-count loop to g
 enabled = true
 compileCheck = true
 shared-memory-mb = 64
-pull-unmanaged = true   # on sync / ras pack, convert hand-written VBA in the workbook to RAS and import it (§14.7.1)
+pull-unmanaged = true   # on sync / ras pack, convert hand-written VBA in the workbook to RAS and import it (§14.7.1); with false, ras pack writes the standard and class modules of vba/ back into the workbook (§14.7.5)
 sheet-files = true      # on sync, create objects/<code name>.ras and objects/ThisWorkbook.ras for sheets and ThisWorkbook that have no file (§14.7.2)
 
 [test]                  # §14.12.9

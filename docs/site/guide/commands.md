@@ -22,7 +22,10 @@ description: ras のコマンドの一覧（init・check・build・pack・sync�
 | コマンド | 内容 |
 |---|---|
 | `ras pack [<ブック>] [--overwrite]` | Excel を起動せず、ブックの VBA プロジェクトへ直接書き込む |
+| `ras pack --via-excel` | 画面に表示しない Excel を起動し、その Excel から書き込んで保存する（Windows のみ。ブックのマクロは実行しない） |
+| `ras setup [--check] [--yes] [--disable]` | Excel の「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」を有効にする（`ras sync`・`--via-excel` に必要。Windows のみ） |
 | `ras unpack [<ブック>]` | ブック内の手書き VBA を `vba/` に取り出す |
+| `ras sync --pull` | ブックのファイルの手書き VBA を `vba/` に取り込む（`vba/` 側だけの変更は残す。[同期](sync.md#手書きの-vba-を-vba-のまま管理する)） |
 | `ras sync` | Excel で開いているブックへ反映する（Windows のみ） |
 | `ras form new <名前>` / `ras form pull` / `ras form check` | ユーザーフォームの雛形の作成・ブックからの取り出し・検査（[ユーザーフォーム](forms.md)） |
 | `ras sheet list` / `add` / `copy` / `rename` / `remove` | シートの一覧・追加・複製・名前の変更・削除を、ブックと `objects/` のファイルに一緒に行う（[シートとブックのコード](sheets.md)） |
@@ -53,4 +56,4 @@ ras doc Range.find
 ras doc --list Excel.Worksheet
 ```
 
-`ras setup`・`ras pack --via-excel`・`ras sync --pull` は未実装です（実行するとその旨を表示して終了します）。コマンドごとの実装状況は [実装状況と検証](status.md#コマンド) にあります。
+コマンドごとの実装状況は [実装状況と検証](status.md#コマンド) にあります。

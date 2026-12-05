@@ -220,6 +220,142 @@ pub fn public_names(vba: &str, target: &Target) -> Vec<PublicName> {
     }
     out
 }
+/// The type definitions of the public names of a standard module of VBA that RAS does not
+/// manage (`vba/<module>.bas`), for `import { … } from "vba:<module>"` (spec §14.7): a
+/// `declare function` for each `Sub` / `Function`, a `declare const` / `declare let` for each
+/// `Public` constant / variable, and its public enums. `Property` procedures, `Type`s and
+/// `Declare` statements are left out. A name that is a keyword of RAS gets a `_` (see
+/// [`vba_name_of`]). `vba` may start with the module's `Attribute` lines.
+pub fn declarations(vba: &str) -> String {
+    let code: String = vba
+        .replace("\r\n", "\n")
+        .lines()
+        .filter(|l| !l.starts_with("Attribute ") && !l.starts_with("VERSION "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let host = HostIndex::new();
+    let lines = logical_lines(&code);
+    let mut parser = Parser::new(&lines);
+    let items = parser.module();
+    let mut em = Emitter::new(&host, Target::Standard, &[], &lines);
+    // The declarations must match the procedures exactly (a `ByRef … As Integer`).
+    em.exact_integer = true;
+    for item in &items {
+        if let Item::Enum { name, .. } = item {
+            em.enums.insert(name.to_lowercase(), name.clone());
+        }
+    }
+    for item in &items {
+        match item {
+            Item::Proc(p)
+                if matches!(p.kind.as_str(), "Sub" | "Function")
+                    && !is_private(p.vis.as_deref()) =>
+            {
+                em.declare_line(p);
+            }
+            Item::Stmt(
+                s @ Stmt {
+                    kind: StmtKind::Dim { vars, .. } | StmtKind::Const(vars),
+                    ..
+                },
+            ) if is_public_decl(&lines[s.line]) => {
+                let keyword = if matches!(s.kind, StmtKind::Const(_)) {
+                    "const"
+                } else {
+                    "let"
+                };
+                for v in vars {
+                    let ty = match (&v.ty, &v.value) {
+                        (None, Some(Expr::Str(_))) if v.suffix.is_none() => "string".to_string(),
+                        (None, Some(Expr::Bool(_))) if v.suffix.is_none() => "boolean".to_string(),
+                        (None, Some(Expr::Num(n, _))) if v.suffix.is_none() => {
+                            if n.contains(['.', 'e', 'E', '#', '!']) {
+                                "double".to_string()
+                            } else {
+                                "int".to_string()
+                            }
+                        }
+                        _ => em.ras_type(v.ty.as_ref(), v.suffix, v.dims.is_some()),
+                    };
+                    let name = Emitter::user_ident(&v.name);
+                    // The value of a constant, for the debug run (spec §14.10).
+                    let value = match &v.value {
+                        Some(e) if keyword == "const" => const_literal(e),
+                        _ => None,
+                    }
+                    .map(|v| format!(" = {v}"))
+                    .unwrap_or_default();
+                    if em.declared.insert(name.to_lowercase()) {
+                        em.line(format!("export declare {keyword} {name}: {ty}{value};"));
+                    }
+                }
+            }
+            Item::Enum {
+                name,
+                public: true,
+                members,
+                ..
+            } => {
+                // Only members whose values are numbers (or follow the one before).
+                let mut body = Vec::new();
+                for (m, value, _) in members {
+                    match value {
+                        None => body.push(m.clone()),
+                        Some(Expr::Num(n, _)) => body.push(format!("{m} = {n}")),
+                        Some(Expr::Unary("-", v)) if matches!(**v, Expr::Num(..)) => {
+                            let Expr::Num(n, _) = &**v else {
+                                unreachable!()
+                            };
+                            body.push(format!("{m} = -{n}"))
+                        }
+                        Some(_) => {
+                            body.clear();
+                            break;
+                        }
+                    }
+                }
+                if !body.is_empty() {
+                    em.line(format!("export enum {name} {{ {} }}", body.join(", ")));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = em.out.join("\n");
+    out.push('\n');
+    out
+}
+
+/// A literal constant of VBA as RAS writes it (`"a""b"` → `"a\"b"`, `1#` → `1.0`).
+fn const_literal(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Str(s) => Some(format!(
+            "\"{}\"",
+            s.replace('\\', "\\\\").replace('"', "\\\"")
+        )),
+        Expr::Bool(b) => Some(b.to_string()),
+        Expr::Num(n, _) => {
+            let digits = n.trim_end_matches(['#', '!', '@', '&', '%', '^']);
+            let v: f64 = digits.parse().ok()?;
+            if digits.contains(['.', 'e', 'E']) || n.ends_with(['#', '!', '@']) {
+                Some(format!("{v:?}"))
+            } else {
+                Some(digits.to_string())
+            }
+        }
+        Expr::Unary("-", v) => const_literal(v).map(|v| format!("-{v}")),
+        _ => None,
+    }
+}
+
+/// The VBA name of a name that [`declarations`] declares (`Next_` → `Next`).
+pub fn vba_name_of(ras: &str) -> String {
+    match ras.strip_suffix('_') {
+        Some(base) if Emitter::user_ident(base) == ras => base.to_string(),
+        _ => ras.to_string(),
+    }
+}
+
 fn is_private(vis: Option<&str>) -> bool {
     vis.is_some_and(|v| v.eq_ignore_ascii_case("private") || v.eq_ignore_ascii_case("friend"))
 }
