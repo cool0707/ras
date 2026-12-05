@@ -279,6 +279,7 @@
             "1"
           ],
           "authoring": true,
+          "default": 1,
           "description": {
             "en": "Caption at the Left or the Right of the box.",
             "ja": "キャプションの位置。0: Left、1: Right"
@@ -293,6 +294,7 @@
         },
         "autoSize": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The size follows the contents.",
             "ja": "内容に合わせて大きさを変える"
@@ -345,6 +347,7 @@
             "1"
           ],
           "authoring": true,
+          "default": 1,
           "description": {
             "en": "Background: Transparent or Opaque.",
             "ja": "背景。0: Transparent、1: Opaque"
@@ -517,6 +520,7 @@
         },
         "locked": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The value cannot be changed by the user.",
             "ja": "ユーザーが値を変えられない"
@@ -531,8 +535,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -580,6 +584,7 @@
             "99"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Mouse pointer over the control.",
             "ja": "コントロールの上のマウス ポインター"
@@ -611,8 +616,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -658,6 +663,7 @@
             "12"
           ],
           "authoring": true,
+          "default": 7,
           "description": {
             "en": "Where the picture is beside the caption (omitted: AboveCenter).",
             "ja": "キャプションに対する画像の位置（省略時 7: AboveCenter）"
@@ -687,6 +693,7 @@
             "2"
           ],
           "authoring": true,
+          "default": 2,
           "description": {
             "en": "3D look of the box.",
             "ja": "枠の立体感。0: Flat、2: Sunken"
@@ -701,6 +708,7 @@
         },
         "tabStop": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Tab moves the focus to the control.",
             "ja": "Tab キーでフォーカスを移せる"
@@ -732,6 +740,7 @@
         },
         "tripleState": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "A click also gives Null (not for an OptionButton).",
             "ja": "クリックで Null（どちらでもない状態）にもなる（OptionButton では効かない）"
@@ -753,6 +762,7 @@
         },
         "wordWrap": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Long lines wrap.",
             "ja": "長い行を折り返す"
@@ -770,6 +780,7 @@
       "properties": {
         "autoSize": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The size follows the contents.",
             "ja": "内容に合わせて大きさを変える"
@@ -780,6 +791,7 @@
         },
         "autoTab": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The focus moves on at MaxLength characters.",
             "ja": "MaxLength 文字で次のコントロールへ移る"
@@ -790,6 +802,7 @@
         },
         "autoWordSelect": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Selection extends by whole words.",
             "ja": "単語単位で選択を広げる"
@@ -842,6 +855,7 @@
             "1"
           ],
           "authoring": true,
+          "default": 1,
           "description": {
             "en": "Background: Transparent or Opaque.",
             "ja": "背景。0: Transparent、1: Opaque"
@@ -883,6 +897,10 @@
               "valueType": "string"
             }
           },
+          "default": {
+            "kind": "system",
+            "value": "windowFrame"
+          },
           "description": {
             "en": "Color of a Single border.",
             "ja": "BorderStyle が 1（Single）のときの枠の色"
@@ -913,6 +931,7 @@
         },
         "boundColumn": {
           "authoring": true,
+          "default": 1,
           "description": {
             "en": "Column that gives Value (1 for the first); 0 for the row number.",
             "ja": "Value にする列（1 から数える）。0 は行の番号"
@@ -925,6 +944,7 @@
         },
         "columnCount": {
           "authoring": true,
+          "default": 1,
           "description": {
             "en": "Columns shown; -1 for all the columns of the items.",
             "ja": "表示する列の数（-1 は項目のすべての列）"
@@ -937,6 +957,7 @@
         },
         "columnHeads": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "A row of column headings above the items.",
             "ja": "項目の上に列見出しの行を表示する"
@@ -971,6 +992,7 @@
             "1"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Drag and drop of text.",
             "ja": "文字列のドラッグ アンド ドロップ。0: Disabled、1: Enabled"
@@ -991,6 +1013,7 @@
             "3"
           ],
           "authoring": true,
+          "default": 1,
           "description": {
             "en": "Symbol on the drop button.",
             "ja": "ドロップ ボタンの記号。0: Plain、1: Arrow、2: Ellipsis、3: Reduce"
@@ -1011,6 +1034,7 @@
             "1"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "On entering: select all, or keep the last selection.",
             "ja": "入ったときの選択。0: SelectAll（すべて選ぶ）、1: RecallSelection（前の選択を保つ）"
@@ -1163,6 +1187,7 @@
         },
         "hideSelection": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "The selection is hidden without the focus.",
             "ja": "フォーカスが無いとき選択を隠す"
@@ -1186,6 +1211,7 @@
             "10"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "IME mode.",
             "ja": "IME モード。0: NoControl、1: On、2: Off、3: Disable、4: Hiragana、5: Katakana、6: KatakanaHalf、7: AlphaFull、8: Alpha、9: HangulFull、10: Hangul"
@@ -1220,6 +1246,7 @@
         },
         "listRows": {
           "authoring": true,
+          "default": 8,
           "description": {
             "en": "Rows shown in the drop-down list.",
             "ja": "ドロップダウンに表示する行数"
@@ -1236,6 +1263,7 @@
             "1"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "List style: Plain, Option (a box beside each item).",
             "ja": "一覧の見た目。0: Plain、1: Option（項目の前に選択の枠）"
@@ -1250,6 +1278,7 @@
         },
         "listWidth": {
           "authoring": true,
+          "default": 0.0,
           "description": {
             "en": "Width of the drop-down list in points; 0 for the control's width.",
             "ja": "ドロップダウンの幅（ポイント。0 はコントロールの幅）"
@@ -1262,6 +1291,7 @@
         },
         "locked": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The value cannot be changed by the user.",
             "ja": "ユーザーが値を変えられない"
@@ -1277,6 +1307,7 @@
             "2"
           ],
           "authoring": true,
+          "default": 1,
           "description": {
             "en": "Typing selects an item: FirstLetter, Complete, None.",
             "ja": "入力で項目を選ぶ方法。0: FirstLetter、1: Complete、2: None"
@@ -1292,6 +1323,7 @@
         },
         "matchRequired": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The text has to match an item.",
             "ja": "文字列が一覧の項目と一致しなければならない"
@@ -1302,6 +1334,7 @@
         },
         "maxLength": {
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Most characters; 0 for no limit.",
             "ja": "最大文字数（0 は制限なし）"
@@ -1318,8 +1351,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -1367,6 +1400,7 @@
             "99"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Mouse pointer over the control.",
             "ja": "コントロールの上のマウス ポインター"
@@ -1414,6 +1448,7 @@
         },
         "selectionMargin": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "A margin to select whole lines.",
             "ja": "行を選ぶための余白"
@@ -1429,6 +1464,7 @@
             "2"
           ],
           "authoring": true,
+          "default": 2,
           "description": {
             "en": "When the drop button shows.",
             "ja": "ドロップ ボタンを出すとき。0: Never、1: Focus、2: Always"
@@ -1451,6 +1487,7 @@
             "6"
           ],
           "authoring": true,
+          "default": 2,
           "description": {
             "en": "3D look of the edge.",
             "ja": "縁の立体感。0: Flat、1: Raised、2: Sunken、3: Etched、6: Bump"
@@ -1472,6 +1509,7 @@
             "2"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "DropDownCombo (text can be typed) or DropDownList (an item has to be chosen).",
             "ja": "0: DropDownCombo（文字を入力できる）、2: DropDownList（項目から選ぶ）"
@@ -1486,6 +1524,7 @@
         },
         "tabStop": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Tab moves the focus to the control.",
             "ja": "Tab キーでフォーカスを移せる"
@@ -1527,6 +1566,7 @@
         },
         "textColumn": {
           "authoring": true,
+          "default": -1,
           "description": {
             "en": "Column that gives Text (1 for the first); -1 for the first that is wider than 0, 0 for the row number.",
             "ja": "Text にする列（1 から数える）。-1 は幅が 0 でない最初の列、0 は行の番号"
@@ -1556,6 +1596,7 @@
       "properties": {
         "autoSize": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The size follows the contents.",
             "ja": "内容に合わせて大きさを変える"
@@ -1608,6 +1649,7 @@
             "1"
           ],
           "authoring": true,
+          "default": 1,
           "description": {
             "en": "Background: Transparent or Opaque.",
             "ja": "背景。0: Transparent、1: Opaque"
@@ -1622,6 +1664,7 @@
         },
         "cancel": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "Esc clicks this button.",
             "ja": "Esc キーでこのボタンを押す"
@@ -1642,6 +1685,7 @@
         },
         "default": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "Enter clicks this button.",
             "ja": "Enter キーでこのボタンを押す"
@@ -1790,6 +1834,7 @@
         },
         "locked": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The value cannot be changed by the user.",
             "ja": "ユーザーが値を変えられない"
@@ -1804,8 +1849,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -1853,6 +1898,7 @@
             "99"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Mouse pointer over the control.",
             "ja": "コントロールの上のマウス ポインター"
@@ -1884,8 +1930,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -1931,6 +1977,7 @@
             "12"
           ],
           "authoring": true,
+          "default": 7,
           "description": {
             "en": "Where the picture is beside the caption (omitted: AboveCenter).",
             "ja": "キャプションに対する画像の位置（省略時 7: AboveCenter）"
@@ -1956,6 +2003,7 @@
         },
         "tabStop": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Tab moves the focus to the control.",
             "ja": "Tab キーでフォーカスを移せる"
@@ -1966,6 +2014,7 @@
         },
         "takeFocusOnClick": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Clicking moves the focus to the button.",
             "ja": "クリックでフォーカスをボタンに移す"
@@ -1976,6 +2025,7 @@
         },
         "wordWrap": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "Long lines wrap.",
             "ja": "長い行を折り返す"
@@ -2389,6 +2439,10 @@
               "valueType": "string"
             }
           },
+          "default": {
+            "kind": "system",
+            "value": "windowFrame"
+          },
           "description": {
             "en": "Color of a Single border.",
             "ja": "BorderStyle が 1（Single）のときの枠の色"
@@ -2433,6 +2487,7 @@
             "2"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Tab from the last control: to the next form's controls, or back to this frame's first.",
             "ja": "最後のコントロールからの Tab の移り先。0: AllForms（フォームの次のコントロールへ）、2: CurrentForm（このフレームの最初に戻る）"
@@ -2589,8 +2644,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -2638,6 +2693,7 @@
             "99"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Mouse pointer over the control.",
             "ja": "コントロールの上のマウス ポインター"
@@ -2669,8 +2725,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -2747,6 +2803,7 @@
         },
         "pictureTiling": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The background picture is repeated over the whole area.",
             "ja": "背景の画像を全体に並べて敷き詰める"
@@ -2764,6 +2821,7 @@
             "6"
           ],
           "authoring": true,
+          "default": 3,
           "description": {
             "en": "3D look of the edge.",
             "ja": "縁の立体感。0: Flat、1: Raised、2: Sunken、3: Etched、6: Bump"
@@ -2853,6 +2911,10 @@
               "valueType": "string"
             }
           },
+          "default": {
+            "kind": "system",
+            "value": "windowFrame"
+          },
           "description": {
             "en": "Color of a Single border.",
             "ja": "BorderStyle が 1（Single）のときの枠の色"
@@ -2887,8 +2949,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -2936,6 +2998,7 @@
             "99"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Mouse pointer over the control.",
             "ja": "コントロールの上のマウス ポインター"
@@ -2967,8 +3030,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -3052,6 +3115,7 @@
             "6"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "3D look of the edge.",
             "ja": "縁の立体感。0: Flat、1: Raised、2: Sunken、3: Etched、6: Bump"
@@ -3076,6 +3140,7 @@
       "properties": {
         "autoSize": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The size follows the contents.",
             "ja": "内容に合わせて大きさを変える"
@@ -3128,6 +3193,7 @@
             "1"
           ],
           "authoring": true,
+          "default": 1,
           "description": {
             "en": "Background: Transparent or Opaque.",
             "ja": "背景。0: Transparent、1: Opaque"
@@ -3168,6 +3234,10 @@
               "support": "supported",
               "valueType": "string"
             }
+          },
+          "default": {
+            "kind": "system",
+            "value": "windowFrame"
           },
           "description": {
             "en": "Color of a Single border.",
@@ -3351,8 +3421,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -3400,6 +3470,7 @@
             "99"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Mouse pointer over the control.",
             "ja": "コントロールの上のマウス ポインター"
@@ -3431,8 +3502,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -3478,6 +3549,7 @@
             "12"
           ],
           "authoring": true,
+          "default": 7,
           "description": {
             "en": "Where the picture is beside the caption (omitted: AboveCenter).",
             "ja": "キャプションに対する画像の位置（省略時 7: AboveCenter）"
@@ -3510,6 +3582,7 @@
             "6"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "3D look of the edge.",
             "ja": "縁の立体感。0: Flat、1: Raised、2: Sunken、3: Etched、6: Bump"
@@ -3548,6 +3621,7 @@
         },
         "wordWrap": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Long lines wrap.",
             "ja": "長い行を折り返す"
@@ -3630,6 +3704,10 @@
               "valueType": "string"
             }
           },
+          "default": {
+            "kind": "system",
+            "value": "windowFrame"
+          },
           "description": {
             "en": "Color of a Single border.",
             "ja": "BorderStyle が 1（Single）のときの枠の色"
@@ -3660,6 +3738,7 @@
         },
         "boundColumn": {
           "authoring": true,
+          "default": 1,
           "description": {
             "en": "Column that gives Value (1 for the first); 0 for the row number.",
             "ja": "Value にする列（1 から数える）。0 は行の番号"
@@ -3672,6 +3751,7 @@
         },
         "columnCount": {
           "authoring": true,
+          "default": 1,
           "description": {
             "en": "Columns shown; -1 for all the columns of the items.",
             "ja": "表示する列の数（-1 は項目のすべての列）"
@@ -3684,6 +3764,7 @@
         },
         "columnHeads": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "A row of column headings above the items.",
             "ja": "項目の上に列見出しの行を表示する"
@@ -3865,6 +3946,7 @@
             "10"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "IME mode.",
             "ja": "IME モード。0: NoControl、1: On、2: Off、3: Disable、4: Hiragana、5: Katakana、6: KatakanaHalf、7: AlphaFull、8: Alpha、9: HangulFull、10: Hangul"
@@ -3888,6 +3970,7 @@
         },
         "integralHeight": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Shows only complete lines.",
             "ja": "行の途中で切れないように高さを合わせる"
@@ -3913,6 +3996,7 @@
             "1"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "List style: Plain, Option (a box beside each item).",
             "ja": "一覧の見た目。0: Plain、1: Option（項目の前に選択の枠）"
@@ -3927,6 +4011,7 @@
         },
         "locked": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The value cannot be changed by the user.",
             "ja": "ユーザーが値を変えられない"
@@ -3942,6 +4027,7 @@
             "2"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Typing selects an item: FirstLetter, Complete, None.",
             "ja": "入力で項目を選ぶ方法。0: FirstLetter、1: Complete、2: None"
@@ -3961,8 +4047,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -4010,6 +4096,7 @@
             "99"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Mouse pointer over the control.",
             "ja": "コントロールの上のマウス ポインター"
@@ -4042,6 +4129,7 @@
             "2"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Selection: Single, Multi, Extended.",
             "ja": "選択方法。0: Single、1: Multi、2: Extended"
@@ -4084,6 +4172,7 @@
             "6"
           ],
           "authoring": true,
+          "default": 2,
           "description": {
             "en": "3D look of the edge.",
             "ja": "縁の立体感。0: Flat、1: Raised、2: Sunken、3: Etched、6: Bump"
@@ -4101,6 +4190,7 @@
         },
         "tabStop": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Tab moves the focus to the control.",
             "ja": "Tab キーでフォーカスを移せる"
@@ -4142,6 +4232,7 @@
         },
         "textColumn": {
           "authoring": true,
+          "default": -1,
           "description": {
             "en": "Column that gives Text (1 for the first); -1 for the first that is wider than 0, 0 for the row number.",
             "ja": "Text にする列（1 から数える）。-1 は幅が 0 でない最初の列、0 は行の番号"
@@ -4350,6 +4441,7 @@
         },
         "multiRow": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "Tabs in several rows.",
             "ja": "タブを複数行にする"
@@ -4375,6 +4467,7 @@
             "2"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Tabs, Buttons or None.",
             "ja": "タブの見た目。0: Tabs、1: Buttons、2: None"
@@ -4390,6 +4483,7 @@
         },
         "tabFixedHeight": {
           "authoring": true,
+          "default": 0.0,
           "description": {
             "en": "Height of the tabs in points; 0 for the font's.",
             "ja": "タブの高さ（ポイント。0 はフォントに合わせる）"
@@ -4402,6 +4496,7 @@
         },
         "tabFixedWidth": {
           "authoring": true,
+          "default": 0.0,
           "description": {
             "en": "Width of every tab in points; 0 for each tab's own.",
             "ja": "タブの幅（ポイント。0 は各タブに合わせる）"
@@ -4420,6 +4515,7 @@
             "3"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Side of the tabs.",
             "ja": "タブの位置。0: Top、1: Bottom、2: Left、3: Right"
@@ -4436,6 +4532,7 @@
         },
         "tabStop": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Tab moves the focus to the control.",
             "ja": "Tab キーでフォーカスを移せる"
@@ -4457,6 +4554,7 @@
             "1"
           ],
           "authoring": true,
+          "default": 1,
           "description": {
             "en": "Caption at the Left or the Right of the box.",
             "ja": "キャプションの位置。0: Left、1: Right"
@@ -4471,6 +4569,7 @@
         },
         "autoSize": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The size follows the contents.",
             "ja": "内容に合わせて大きさを変える"
@@ -4523,6 +4622,7 @@
             "1"
           ],
           "authoring": true,
+          "default": 1,
           "description": {
             "en": "Background: Transparent or Opaque.",
             "ja": "背景。0: Transparent、1: Opaque"
@@ -4705,6 +4805,7 @@
         },
         "locked": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The value cannot be changed by the user.",
             "ja": "ユーザーが値を変えられない"
@@ -4719,8 +4820,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -4768,6 +4869,7 @@
             "99"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Mouse pointer over the control.",
             "ja": "コントロールの上のマウス ポインター"
@@ -4799,8 +4901,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -4846,6 +4948,7 @@
             "12"
           ],
           "authoring": true,
+          "default": 7,
           "description": {
             "en": "Where the picture is beside the caption (omitted: AboveCenter).",
             "ja": "キャプションに対する画像の位置（省略時 7: AboveCenter）"
@@ -4875,6 +4978,7 @@
             "2"
           ],
           "authoring": true,
+          "default": 2,
           "description": {
             "en": "3D look of the box.",
             "ja": "枠の立体感。0: Flat、2: Sunken"
@@ -4889,6 +4993,7 @@
         },
         "tabStop": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Tab moves the focus to the control.",
             "ja": "Tab キーでフォーカスを移せる"
@@ -4920,6 +5025,7 @@
         },
         "tripleState": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "A click also gives Null (not for an OptionButton).",
             "ja": "クリックで Null（どちらでもない状態）にもなる（OptionButton では効かない）"
@@ -4941,6 +5047,7 @@
         },
         "wordWrap": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Long lines wrap.",
             "ja": "長い行を折り返す"
@@ -5002,8 +5109,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -5080,6 +5187,7 @@
         },
         "pictureTiling": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The background picture is repeated over the whole area.",
             "ja": "背景の画像を全体に並べて敷き詰める"
@@ -5480,6 +5588,7 @@
         },
         "delay": {
           "authoring": true,
+          "default": 50,
           "description": {
             "en": "Milliseconds between repeated changes while held.",
             "ja": "押し続けたときの変化の間隔（ミリ秒）"
@@ -5530,6 +5639,7 @@
         },
         "largeChange": {
           "authoring": true,
+          "default": 1,
           "description": {
             "en": "Change of a click on the track.",
             "ja": "つまみの外をクリックしたときの変化量"
@@ -5542,6 +5652,7 @@
         },
         "max": {
           "authoring": true,
+          "default": 32767,
           "description": {
             "en": "Greatest value (100 for a SpinButton, 32767 for a ScrollBar when omitted).",
             "ja": "最大値（省略時は SpinButton 100、ScrollBar 32767）"
@@ -5554,6 +5665,7 @@
         },
         "min": {
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Least value.",
             "ja": "最小値"
@@ -5570,8 +5682,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -5619,6 +5731,7 @@
             "99"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Mouse pointer over the control.",
             "ja": "コントロールの上のマウス ポインター"
@@ -5651,6 +5764,7 @@
             "1"
           ],
           "authoring": true,
+          "default": -1,
           "description": {
             "en": "Auto (by the shape), Vertical or Horizontal.",
             "ja": "向き。-1: Auto（形に合わせる）、0: Vertical、1: Horizontal"
@@ -5666,6 +5780,7 @@
         },
         "proportionalThumb": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "The thumb's size shows the visible part.",
             "ja": "つまみの大きさを表示範囲に合わせる"
@@ -5676,6 +5791,7 @@
         },
         "smallChange": {
           "authoring": true,
+          "default": 1,
           "description": {
             "en": "Change of a click on an arrow.",
             "ja": "矢印をクリックしたときの変化量"
@@ -5688,6 +5804,7 @@
         },
         "tabStop": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Tab moves the focus to the control.",
             "ja": "Tab キーでフォーカスを移せる"
@@ -5763,6 +5880,7 @@
         },
         "delay": {
           "authoring": true,
+          "default": 50,
           "description": {
             "en": "Milliseconds between repeated changes while held.",
             "ja": "押し続けたときの変化の間隔（ミリ秒）"
@@ -5813,6 +5931,7 @@
         },
         "max": {
           "authoring": true,
+          "default": 100,
           "description": {
             "en": "Greatest value (100 for a SpinButton, 32767 for a ScrollBar when omitted).",
             "ja": "最大値（省略時は SpinButton 100、ScrollBar 32767）"
@@ -5825,6 +5944,7 @@
         },
         "min": {
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Least value.",
             "ja": "最小値"
@@ -5841,8 +5961,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -5890,6 +6010,7 @@
             "99"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Mouse pointer over the control.",
             "ja": "コントロールの上のマウス ポインター"
@@ -5922,6 +6043,7 @@
             "1"
           ],
           "authoring": true,
+          "default": -1,
           "description": {
             "en": "Auto (by the shape), Vertical or Horizontal.",
             "ja": "向き。-1: Auto（形に合わせる）、0: Vertical、1: Horizontal"
@@ -5937,6 +6059,7 @@
         },
         "smallChange": {
           "authoring": true,
+          "default": 1,
           "description": {
             "en": "Change of a click on an arrow.",
             "ja": "矢印をクリックしたときの変化量"
@@ -5949,6 +6072,7 @@
         },
         "tabStop": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Tab moves the focus to the control.",
             "ja": "Tab キーでフォーカスを移せる"
@@ -6156,8 +6280,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -6205,6 +6329,7 @@
             "99"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Mouse pointer over the control.",
             "ja": "コントロールの上のマウス ポインター"
@@ -6232,6 +6357,7 @@
         },
         "multiRow": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "Tabs in several rows.",
             "ja": "タブを複数行にする"
@@ -6257,6 +6383,7 @@
             "2"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Tabs, Buttons or None.",
             "ja": "タブの見た目。0: Tabs、1: Buttons、2: None"
@@ -6272,6 +6399,7 @@
         },
         "tabFixedHeight": {
           "authoring": true,
+          "default": 0.0,
           "description": {
             "en": "Height of the tabs in points; 0 for the font's.",
             "ja": "タブの高さ（ポイント。0 はフォントに合わせる）"
@@ -6284,6 +6412,7 @@
         },
         "tabFixedWidth": {
           "authoring": true,
+          "default": 0.0,
           "description": {
             "en": "Width of every tab in points; 0 for each tab's own.",
             "ja": "タブの幅（ポイント。0 は各タブに合わせる）"
@@ -6302,6 +6431,7 @@
             "3"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Side of the tabs.",
             "ja": "タブの位置。0: Top、1: Bottom、2: Left、3: Right"
@@ -6318,6 +6448,7 @@
         },
         "tabStop": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Tab moves the focus to the control.",
             "ja": "Tab キーでフォーカスを移せる"
@@ -6345,6 +6476,7 @@
       "properties": {
         "autoSize": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The size follows the contents.",
             "ja": "内容に合わせて大きさを変える"
@@ -6355,6 +6487,7 @@
         },
         "autoTab": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The focus moves on at MaxLength characters.",
             "ja": "MaxLength 文字で次のコントロールへ移る"
@@ -6365,6 +6498,7 @@
         },
         "autoWordSelect": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Selection extends by whole words.",
             "ja": "単語単位で選択を広げる"
@@ -6417,6 +6551,7 @@
             "1"
           ],
           "authoring": true,
+          "default": 1,
           "description": {
             "en": "Background: Transparent or Opaque.",
             "ja": "背景。0: Transparent、1: Opaque"
@@ -6457,6 +6592,10 @@
               "support": "supported",
               "valueType": "string"
             }
+          },
+          "default": {
+            "kind": "system",
+            "value": "windowFrame"
           },
           "description": {
             "en": "Color of a Single border.",
@@ -6502,6 +6641,7 @@
             "1"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Drag and drop of text.",
             "ja": "文字列のドラッグ アンド ドロップ。0: Disabled、1: Enabled"
@@ -6520,6 +6660,7 @@
             "1"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "On entering: select all, or keep the last selection.",
             "ja": "入ったときの選択。0: SelectAll（すべて選ぶ）、1: RecallSelection（前の選択を保つ）"
@@ -6534,6 +6675,7 @@
         },
         "enterKeyBehavior": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "Enter adds a new line.",
             "ja": "Enter キーが改行になる"
@@ -6682,6 +6824,7 @@
         },
         "hideSelection": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "The selection is hidden without the focus.",
             "ja": "フォーカスが無いとき選択を隠す"
@@ -6705,6 +6848,7 @@
             "10"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "IME mode.",
             "ja": "IME モード。0: NoControl、1: On、2: Off、3: Disable、4: Hiragana、5: Katakana、6: KatakanaHalf、7: AlphaFull、8: Alpha、9: HangulFull、10: Hangul"
@@ -6728,6 +6872,7 @@
         },
         "integralHeight": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Shows only complete lines.",
             "ja": "行の途中で切れないように高さを合わせる"
@@ -6738,6 +6883,7 @@
         },
         "locked": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The value cannot be changed by the user.",
             "ja": "ユーザーが値を変えられない"
@@ -6748,6 +6894,7 @@
         },
         "maxLength": {
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Most characters; 0 for no limit.",
             "ja": "最大文字数（0 は制限なし）"
@@ -6764,8 +6911,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -6813,6 +6960,7 @@
             "99"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Mouse pointer over the control.",
             "ja": "コントロールの上のマウス ポインター"
@@ -6840,6 +6988,7 @@
         },
         "multiLine": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "Several lines of text.",
             "ja": "複数行にする"
@@ -6850,6 +6999,7 @@
         },
         "passwordChar": {
           "authoring": true,
+          "default": "",
           "description": {
             "en": "Character shown for each character typed; empty for the text.",
             "ja": "入力した文字の代わりに表示する 1 文字（空なら文字をそのまま表示）"
@@ -6876,6 +7026,7 @@
             "3"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Scroll bars.",
             "ja": "スクロール バー。0: None、1: Horizontal、2: Vertical、3: Both"
@@ -6892,6 +7043,7 @@
         },
         "selectionMargin": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "A margin to select whole lines.",
             "ja": "行を選ぶための余白"
@@ -6909,6 +7061,7 @@
             "6"
           ],
           "authoring": true,
+          "default": 2,
           "description": {
             "en": "3D look of the edge.",
             "ja": "縁の立体感。0: Flat、1: Raised、2: Sunken、3: Etched、6: Bump"
@@ -6926,6 +7079,7 @@
         },
         "tabKeyBehavior": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "Tab inserts a tab character.",
             "ja": "Tab キーがタブ文字になる"
@@ -6936,6 +7090,7 @@
         },
         "tabStop": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Tab moves the focus to the control.",
             "ja": "Tab キーでフォーカスを移せる"
@@ -6987,6 +7142,7 @@
         },
         "wordWrap": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Long lines wrap.",
             "ja": "長い行を折り返す"
@@ -7004,6 +7160,7 @@
       "properties": {
         "autoSize": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The size follows the contents.",
             "ja": "内容に合わせて大きさを変える"
@@ -7056,6 +7213,7 @@
             "1"
           ],
           "authoring": true,
+          "default": 1,
           "description": {
             "en": "Background: Transparent or Opaque.",
             "ja": "背景。0: Transparent、1: Opaque"
@@ -7228,6 +7386,7 @@
         },
         "locked": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "The value cannot be changed by the user.",
             "ja": "ユーザーが値を変えられない"
@@ -7242,8 +7401,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -7291,6 +7450,7 @@
             "99"
           ],
           "authoring": true,
+          "default": 0,
           "description": {
             "en": "Mouse pointer over the control.",
             "ja": "コントロールの上のマウス ポインター"
@@ -7322,8 +7482,8 @@
             "path": {
               "authoring": true,
               "description": {
-                "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-                "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+                "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+                "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
               },
               "required": false,
               "support": "supported",
@@ -7369,6 +7529,7 @@
             "12"
           ],
           "authoring": true,
+          "default": 7,
           "description": {
             "en": "Where the picture is beside the caption (omitted: AboveCenter).",
             "ja": "キャプションに対する画像の位置（省略時 7: AboveCenter）"
@@ -7394,6 +7555,7 @@
         },
         "tabStop": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Tab moves the focus to the control.",
             "ja": "Tab キーでフォーカスを移せる"
@@ -7425,6 +7587,7 @@
         },
         "tripleState": {
           "authoring": true,
+          "default": false,
           "description": {
             "en": "A click also gives Null (not for an OptionButton).",
             "ja": "クリックで Null（どちらでもない状態）にもなる（OptionButton では効かない）"
@@ -7446,6 +7609,7 @@
         },
         "wordWrap": {
           "authoring": true,
+          "default": true,
           "description": {
             "en": "Long lines wrap.",
             "ja": "長い行を折り返す"
@@ -7611,6 +7775,10 @@
           "valueType": "string"
         }
       },
+      "default": {
+        "kind": "system",
+        "value": "buttonText"
+      },
       "description": {
         "en": "Color of a Single border.",
         "ja": "BorderStyle が 1（Single）のときの枠の色"
@@ -7655,6 +7823,7 @@
         "2"
       ],
       "authoring": true,
+      "default": 0,
       "description": {
         "en": "Tab from the last control of a Frame or Page: to the next, or back to its first.",
         "ja": "Frame / Page の最後のコントロールからの Tab の移り先。0: AllForms（次へ）、2: CurrentForm（最初に戻る）"
@@ -7669,6 +7838,7 @@
     },
     "drawBuffer": {
       "authoring": true,
+      "default": 32000,
       "description": {
         "en": "Pixels of the off-screen buffer (32000 for a new form).",
         "ja": "描画用のバッファーの大きさ（ピクセル。新しいフォームは 32000）"
@@ -7681,6 +7851,7 @@
     },
     "enabled": {
       "authoring": true,
+      "default": true,
       "description": {
         "en": "The form responds to the user.",
         "ja": "フォームを操作できる"
@@ -7839,6 +8010,7 @@
     },
     "helpContextId": {
       "authoring": true,
+      "default": 0,
       "description": {
         "en": "Help topic of the form.",
         "ja": "フォームのヘルプのトピック"
@@ -7857,6 +8029,7 @@
         "3"
       ],
       "authoring": true,
+      "default": 12,
       "description": {
         "en": "Scroll bars shown even when there is nothing to scroll (omitted: Both).",
         "ja": "スクロールが要らなくても表示するスクロール バー（省略時 3: Both）"
@@ -7917,8 +8090,8 @@
         "path": {
           "authoring": true,
           "description": {
-            "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-            "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+            "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+            "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
           },
           "required": false,
           "support": "supported",
@@ -7966,6 +8139,7 @@
         "99"
       ],
       "authoring": true,
+      "default": 0,
       "description": {
         "en": "Mouse pointer over the form.",
         "ja": "フォームの上のマウス ポインター"
@@ -8017,8 +8191,8 @@
         "path": {
           "authoring": true,
           "description": {
-            "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-            "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+            "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+            "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
           },
           "required": false,
           "support": "supported",
@@ -8056,6 +8230,7 @@
         "4"
       ],
       "authoring": true,
+      "default": 2,
       "description": {
         "en": "Where the background picture is: TopLeft, TopRight, Center, BottomLeft, BottomRight.",
         "ja": "背景の画像の位置。0: TopLeft、1: TopRight、2: Center、3: BottomLeft、4: BottomRight"
@@ -8078,6 +8253,7 @@
         "3"
       ],
       "authoring": true,
+      "default": 0,
       "description": {
         "en": "How the background picture fits: Clip, Stretch, Zoom.",
         "ja": "背景の画像の大きさ。0: Clip、1: Stretch、3: Zoom"
@@ -8093,6 +8269,7 @@
     },
     "pictureTiling": {
       "authoring": true,
+      "default": false,
       "description": {
         "en": "The background picture is repeated over the whole form.",
         "ja": "背景の画像をフォーム全体に並べて敷き詰める"
@@ -8113,6 +8290,7 @@
     },
     "rightToLeft": {
       "authoring": true,
+      "default": false,
       "description": {
         "en": "Right-to-left reading order.",
         "ja": "右から左に読む"
@@ -8129,6 +8307,7 @@
         "3"
       ],
       "authoring": true,
+      "default": 12,
       "description": {
         "en": "Scroll bars of the form.",
         "ja": "フォームのスクロール バー。0: None、1: Horizontal、2: Vertical、3: Both"
@@ -8145,6 +8324,7 @@
     },
     "scrollHeight": {
       "authoring": true,
+      "default": 0.0,
       "description": {
         "en": "Height of the scroll area in points; 0 for the form's.",
         "ja": "スクロール領域の高さ（ポイント。0 はフォームの高さ）"
@@ -8157,6 +8337,7 @@
     },
     "scrollLeft": {
       "authoring": true,
+      "default": 0.0,
       "description": {
         "en": "How far the form is scrolled to the right, in points.",
         "ja": "横方向のスクロール位置（ポイント）"
@@ -8169,6 +8350,7 @@
     },
     "scrollTop": {
       "authoring": true,
+      "default": 0.0,
       "description": {
         "en": "How far the form is scrolled down, in points.",
         "ja": "縦方向のスクロール位置（ポイント）"
@@ -8181,6 +8363,7 @@
     },
     "scrollWidth": {
       "authoring": true,
+      "default": 0.0,
       "description": {
         "en": "Width of the scroll area in points; 0 for the form's.",
         "ja": "スクロール領域の幅（ポイント。0 はフォームの幅）"
@@ -8193,6 +8376,7 @@
     },
     "showModal": {
       "authoring": true,
+      "default": true,
       "description": {
         "en": "Show waits until the form is closed (omitted: True).",
         "ja": "Show がフォームを閉じるまで戻らない（省略時 true）"
@@ -8210,6 +8394,7 @@
         "6"
       ],
       "authoring": true,
+      "default": 0,
       "description": {
         "en": "3D look of the edge.",
         "ja": "縁の立体感。0: Flat、1: Raised、2: Sunken、3: Etched、6: Bump"
@@ -8233,6 +8418,7 @@
         "3"
       ],
       "authoring": true,
+      "default": 1,
       "description": {
         "en": "Where the form first shows: Manual, CenterOwner, CenterScreen, WindowsDefault.",
         "ja": "フォームを最初に表示する位置。0: Manual、1: CenterOwner、2: CenterScreen、3: WindowsDefault"
@@ -8259,6 +8445,7 @@
     },
     "whatsThisButton": {
       "authoring": true,
+      "default": false,
       "description": {
         "en": "A What's This button in the title bar.",
         "ja": "タイトル バーに［?］ボタンを表示する"
@@ -8269,6 +8456,7 @@
     },
     "whatsThisHelp": {
       "authoring": true,
+      "default": false,
       "description": {
         "en": "Help through What's This.",
         "ja": "［?］によるヘルプを使う"
@@ -8289,6 +8477,7 @@
     },
     "zoom": {
       "authoring": true,
+      "default": 100,
       "description": {
         "en": "Percentage the controls are shown at.",
         "ja": "コントロールを表示する倍率（%）"
@@ -8376,8 +8565,8 @@
     "path": {
       "authoring": true,
       "description": {
-        "en": "Project-root-relative BMP or JPEG asset path, with / separators.",
-        "ja": "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
+        "en": "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
+        "ja": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する"
       },
       "required": false,
       "support": "supported",

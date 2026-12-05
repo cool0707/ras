@@ -973,6 +973,31 @@ pub(crate) fn described_site_flags(control_type: &str) -> i64 {
         .fold(0, |a, b| a | b)
 }
 
+/// The stored value of the property of a new control of `class` (None: the form), as
+/// generation writes it when the FormSpec leaves it out.
+pub(crate) fn fresh_raw(p: &Scalar, class: Option<u16>) -> Option<i64> {
+    Some(match p.store {
+        Store::Bit(..) | Store::Bits(..) => get_bits(fresh_bits(class?), p),
+        Store::Site(bit) => (fresh_site_flags(class?) >> bit) & 1,
+        Store::Flag(_, set) => i64::from(!set),
+        _ => p.fresh.unwrap_or(p.omitted),
+    })
+}
+
+/// The FormSpec value of the property of a new `control_type` (`UserForm`: the form), when
+/// it is a number, a boolean, a character or a color.
+pub(crate) fn fresh_value(p: &Scalar, control_type: &str) -> Option<Value> {
+    if matches!(p.kind, Kind::Text | Kind::Widths) {
+        return None;
+    }
+    let class = if control_type == "UserForm" {
+        None
+    } else {
+        Some(class_of(control_type)?)
+    };
+    Some(from_raw(p, fresh_raw(p, class)?))
+}
+
 /// The stored value of a FormSpec value, or why it cannot be stored.
 pub(crate) fn to_raw(p: &Scalar, value: &Value) -> Result<i64, String> {
     let name = p.name;
@@ -1233,12 +1258,7 @@ mod tests {
 
     /// A value of `p` other than the one a new control has.
     fn other_value(p: &Scalar, class: u16) -> Value {
-        let fresh = match p.store {
-            Store::Bit(..) | Store::Bits(..) => get_bits(fresh_bits(class), p),
-            Store::Site(bit) => (fresh_site_flags(class) >> bit) & 1,
-            Store::Flag(_, set) => i64::from(!set),
-            _ => p.fresh.unwrap_or(p.omitted),
-        };
+        let fresh = fresh_raw(p, Some(class)).expect("a control's class");
         match p.kind {
             Kind::Bool => Value::from(fresh == 0),
             Kind::Enum(allowed) => {

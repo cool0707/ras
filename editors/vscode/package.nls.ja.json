@@ -76,5 +76,6 @@
   "config.run.target.excel": "Excel（VBA）: 生成した VBA をブックへ同期し、Excel の中で実行します。デバッグ実行は `ras.debug.excel` に従います。Windows のみ。",
   "config.run.target.description": "「実行」（関数の上の CodeLens、エディターのタイトルバーの ▶ ボタン）で関数を実行する先。ステータスバーから切り替えられます。Excel 互換レイヤーと Excel（COM）では「デバッグ実行」も同じ先で実行します（`launch.json` の `excel` があればそちらが優先）。",
   "command.run.start": "実行",
-  "command.run.selectTarget": "実行先を切り替え"
+  "command.run.selectTarget": "実行先を切り替え",
+  "userform.schema.url": "./schemas/userform.schema.ja.json"
 }

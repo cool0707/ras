@@ -161,6 +161,8 @@ pub struct Prop {
     pub choices: &'static [i64],
     /// The numbers it takes.
     pub range: Option<Range>,
+    /// The value generation writes when the property is left out (a new control's).
+    pub default: Option<serde_json::Value>,
 }
 
 const fn p(value_type: ValueType, required: bool, support: Support) -> Prop {
@@ -176,6 +178,7 @@ const fn p(value_type: ValueType, required: bool, support: Support) -> Prop {
         labels: &[],
         choices: &[],
         range: None,
+        default: None,
     }
 }
 
@@ -238,9 +241,11 @@ use Support::{CustomUnchecked, SnapshotOnly, Supported};
 use ValueType as T;
 
 mod json;
+mod schema;
 mod text;
 
 pub use json::contract_json;
+pub use schema::form_schema;
 
 /// A property list keyed by name.
 pub type Props = Vec<(&'static str, Prop)>;
@@ -570,7 +575,9 @@ fn scalar_prop(scalar: &crate::scalars::Scalar, type_name: &str) -> Prop {
         Kind::Char | Kind::Text | Kind::Widths => a(T::String, ja, en),
         Kind::Color => color_of(ja, en),
     };
-    prop.named(text.map_or(&[], |t| t.labels))
+    let mut prop = prop.named(text.map_or(&[], |t| t.labels));
+    prop.default = crate::scalars::fresh_value(scalar, type_name);
+    prop
 }
 
 /// Fields of `form.observed`.
@@ -675,8 +682,8 @@ pub fn picture_properties() -> Props {
             "path",
             a(
                 T::String,
-                "画像ファイル。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する",
-                "Project-root-relative BMP or JPEG asset path, with / separators.",
+                "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する",
+                "Picture file (BMP / JPEG / PNG / GIF / WebP / TIFF / ICO; .ico / .cur for a mouse icon), relative to the project root (the folder of ras.toml), with / separators.",
             ),
         ),
         (

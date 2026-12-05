@@ -79,7 +79,7 @@ fn props_json(props: &Props) -> Value {
 }
 
 /// A number, without a fraction when it has none.
-fn number(value: f64) -> Value {
+pub(super) fn number(value: f64) -> Value {
     if value.fract() == 0.0 && value.abs() < 9e15 {
         json!(value as i64)
     } else {
@@ -115,6 +115,9 @@ fn prop_json(prop: &Prop) -> Value {
         if range.exclusive_minimum {
             out["exclusiveMinimum"] = json!(true);
         }
+    }
+    if let Some(default) = &prop.default {
+        out["default"] = default.clone();
     }
     if let Some(children) = &prop.children {
         out["children"] = props_json(children);

@@ -1,0 +1,5413 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "color": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "rgb"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "system"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "enum": [
+                  "scrollBar",
+                  "desktop",
+                  "activeCaption",
+                  "inactiveCaption",
+                  "menu",
+                  "window",
+                  "windowFrame",
+                  "menuText",
+                  "windowText",
+                  "captionText",
+                  "activeBorder",
+                  "inactiveBorder",
+                  "appWorkspace",
+                  "highlight",
+                  "highlightText",
+                  "buttonFace",
+                  "buttonShadow",
+                  "grayText",
+                  "buttonText",
+                  "inactiveCaptionText",
+                  "buttonHighlight",
+                  "buttonDarkShadow",
+                  "buttonLight",
+                  "infoText",
+                  "infoBackground",
+                  "hotLight",
+                  "gradientActiveCaption",
+                  "gradientInactiveCaption",
+                  "menuHighlight",
+                  "menuBar"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "ole"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "pattern": "^0x[0-9A-Fa-f]{8}$"
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "kind": {
+          "description": "色の表し方",
+          "enum": [
+            "rgb",
+            "system",
+            "ole"
+          ]
+        },
+        "value": {
+          "description": "#RRGGBB、システム カラー名（buttonFace など）、または 0xXXXXXXXX",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "type": "object"
+    },
+    "font": {
+      "additionalProperties": false,
+      "properties": {
+        "bold": {
+          "description": "太字",
+          "type": "boolean"
+        },
+        "charset": {
+          "description": "Windows の文字セットの番号（一覧にない値も使える）",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "italic": {
+          "description": "斜体",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "フォント名",
+          "type": "string"
+        },
+        "pitchAndFamily": {
+          "description": "フォントの lfPitchAndFamily（VBE が作ったコントロールでは 2）。取り込んだ値を保つためのもので、省略時は書き込まない",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "description": "フォントの大きさ（ポイント。0 より大きい）",
+          "exclusiveMinimum": 0,
+          "maximum": 3276.75,
+          "type": "number"
+        },
+        "strikeThrough": {
+          "description": "取り消し線",
+          "type": "boolean"
+        },
+        "underline": {
+          "description": "下線",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "picture": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "description": "画像ファイル（BMP / JPEG / PNG / GIF / WebP / TIFF / ICO、マウス アイコンは .ico / .cur）。プロジェクト ルート（ras.toml のあるフォルダー）からの相対パスを / 区切りで指定する",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "remove": {
+              "const": true,
+              "description": "画像なし（省略したときと同じ）"
+            }
+          },
+          "required": [
+            "remove"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "description": "forms/<Name>.form.json — ユーザーフォームのデザイン（FormSpec v1）",
+  "properties": {
+    "basis": {
+      "const": "designer",
+      "description": "仕様の基準"
+    },
+    "controls": {
+      "description": "フラットなコントロールの一覧（入れ子は parentId で表す）",
+      "items": {
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "Label"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "anchor": {
+                  "description": "親の大きさが変わったときにコントロールが距離を保つ辺。top・bottom・left・right をカンマで区切って並べるか none（省略時 top,left）",
+                  "examples": [
+                    "top,left,right",
+                    "bottom,right",
+                    "top,bottom,left,right",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "autoSize": {
+                  "default": false,
+                  "description": "内容に合わせて大きさを変える",
+                  "type": "boolean"
+                },
+                "backColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "backStyle": {
+                  "default": 1,
+                  "description": "背景。0: Transparent、1: Opaque",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "Transparent",
+                    "Opaque"
+                  ]
+                },
+                "borderColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "default": {
+                    "kind": "system",
+                    "value": "windowFrame"
+                  },
+                  "description": "BorderStyle が 1（Single）のときの枠の色"
+                },
+                "borderStyle": {
+                  "description": "枠線。0: None、1: Single",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "None",
+                    "Single"
+                  ]
+                },
+                "caption": {
+                  "description": "ラベルの文字",
+                  "type": "string"
+                },
+                "controlTipText": {
+                  "description": "ツールチップの文字列",
+                  "type": "string"
+                },
+                "controls": {
+                  "description": "旧形式の入れ子（parentId を使ったフラットな形式に直される）",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "enabled": {
+                  "description": "操作できる",
+                  "type": "boolean"
+                },
+                "font": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/font"
+                    }
+                  ],
+                  "description": "フォント（指定しない項目は既存の値を保持）"
+                },
+                "foreColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "height": {
+                  "description": "高さ（ポイント）",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "parentId から参照される安定した ID",
+                  "type": "string"
+                },
+                "left": {
+                  "description": "親の中での左端の位置（ポイント）",
+                  "type": "number"
+                },
+                "mouseIcon": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "MousePointer が 99（Custom）のときのマウス ポインター。アイコン（.ico）かカーソル（.cur）"
+                },
+                "mousePointer": {
+                  "default": 0,
+                  "description": "コントロールの上のマウス ポインター",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    13,
+                    14,
+                    15,
+                    99
+                  ],
+                  "enumDescriptions": [
+                    "Default",
+                    "Arrow",
+                    "Cross",
+                    "IBeam",
+                    "SizeNESW",
+                    "SizeNS",
+                    "SizeNWSE",
+                    "SizeWE",
+                    "UpArrow",
+                    "HourGlass",
+                    "NoDrop",
+                    "AppStarting",
+                    "Help",
+                    "SizeAll",
+                    "Custom"
+                  ]
+                },
+                "name": {
+                  "description": "VBA のコントロール名",
+                  "type": "string"
+                },
+                "observed": {
+                  "description": "Excel から取り込んだ観測値（スナップショット専用）",
+                  "type": "object"
+                },
+                "parentId": {
+                  "description": "親のコントロールの ID",
+                  "type": "string"
+                },
+                "picture": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "キャプションの横に表示する画像"
+                },
+                "picturePosition": {
+                  "default": 7,
+                  "description": "キャプションに対する画像の位置（省略時 7: AboveCenter）",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12
+                  ],
+                  "enumDescriptions": [
+                    "LeftTop",
+                    "LeftCenter",
+                    "LeftBottom",
+                    "RightTop",
+                    "RightCenter",
+                    "RightBottom",
+                    "AboveLeft",
+                    "AboveCenter",
+                    "AboveRight",
+                    "BelowLeft",
+                    "BelowCenter",
+                    "BelowRight",
+                    "Center"
+                  ]
+                },
+                "progId": {
+                  "description": "コントロールを作るときの COM の ProgID",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "検査しない任意のプロパティ",
+                  "type": "object"
+                },
+                "specialEffect": {
+                  "default": 0,
+                  "description": "縁の立体感。0: Flat、1: Raised、2: Sunken、3: Etched、6: Bump",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6
+                  ],
+                  "enumDescriptions": [
+                    "Flat",
+                    "Raised",
+                    "Sunken",
+                    "Etched",
+                    "Bump"
+                  ]
+                },
+                "tabIndex": {
+                  "description": "Tab キーで移る順番",
+                  "type": "integer"
+                },
+                "tag": {
+                  "description": "コントロールに付ける任意の文字列",
+                  "type": "string"
+                },
+                "textAlign": {
+                  "description": "文字の配置。1: Left、2: Center、3: Right",
+                  "enum": [
+                    1,
+                    2,
+                    3
+                  ],
+                  "enumDescriptions": [
+                    "Left",
+                    "Center",
+                    "Right"
+                  ]
+                },
+                "top": {
+                  "description": "親の中での上端の位置（ポイント）",
+                  "type": "number"
+                },
+                "type": {},
+                "unsupported": {
+                  "description": "取り込みで扱えなかったプロパティ",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "visible": {
+                  "description": "表示する",
+                  "type": "boolean"
+                },
+                "width": {
+                  "description": "幅（ポイント）",
+                  "type": "number"
+                },
+                "wordWrap": {
+                  "default": true,
+                  "description": "長い行を折り返す",
+                  "type": "boolean"
+                },
+                "zIndex": {
+                  "description": "兄弟の中での重なり順",
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "TextBox"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "anchor": {
+                  "description": "親の大きさが変わったときにコントロールが距離を保つ辺。top・bottom・left・right をカンマで区切って並べるか none（省略時 top,left）",
+                  "examples": [
+                    "top,left,right",
+                    "bottom,right",
+                    "top,bottom,left,right",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "autoSize": {
+                  "default": false,
+                  "description": "内容に合わせて大きさを変える",
+                  "type": "boolean"
+                },
+                "autoTab": {
+                  "default": false,
+                  "description": "MaxLength 文字で次のコントロールへ移る",
+                  "type": "boolean"
+                },
+                "autoWordSelect": {
+                  "default": true,
+                  "description": "単語単位で選択を広げる",
+                  "type": "boolean"
+                },
+                "backColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "backStyle": {
+                  "default": 1,
+                  "description": "背景。0: Transparent、1: Opaque",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "Transparent",
+                    "Opaque"
+                  ]
+                },
+                "borderColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "default": {
+                    "kind": "system",
+                    "value": "windowFrame"
+                  },
+                  "description": "BorderStyle が 1（Single）のときの枠の色"
+                },
+                "borderStyle": {
+                  "description": "枠線。0: None、1: Single",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "None",
+                    "Single"
+                  ]
+                },
+                "controlSource": {
+                  "description": "値を連動させるセル（\"Sheet1!B2\"）。フォームの読み込み時にセルの値を表示し、変更をセルに書き込む",
+                  "type": "string"
+                },
+                "controlTipText": {
+                  "description": "ツールチップの文字列",
+                  "type": "string"
+                },
+                "controls": {
+                  "description": "旧形式の入れ子（parentId を使ったフラットな形式に直される）",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "dragBehavior": {
+                  "default": 0,
+                  "description": "文字列のドラッグ アンド ドロップ。0: Disabled、1: Enabled",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "Disabled",
+                    "Enabled"
+                  ]
+                },
+                "enabled": {
+                  "description": "操作できる",
+                  "type": "boolean"
+                },
+                "enterFieldBehavior": {
+                  "default": 0,
+                  "description": "入ったときの選択。0: SelectAll（すべて選ぶ）、1: RecallSelection（前の選択を保つ）",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "SelectAll",
+                    "RecallSelection"
+                  ]
+                },
+                "enterKeyBehavior": {
+                  "default": false,
+                  "description": "Enter キーが改行になる",
+                  "type": "boolean"
+                },
+                "font": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/font"
+                    }
+                  ],
+                  "description": "フォント（指定しない項目は既存の値を保持）"
+                },
+                "foreColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "height": {
+                  "description": "高さ（ポイント）",
+                  "type": "number"
+                },
+                "hideSelection": {
+                  "default": true,
+                  "description": "フォーカスが無いとき選択を隠す",
+                  "type": "boolean"
+                },
+                "id": {
+                  "description": "parentId から参照される安定した ID",
+                  "type": "string"
+                },
+                "imeMode": {
+                  "default": 0,
+                  "description": "IME モード。0: NoControl、1: On、2: Off、3: Disable、4: Hiragana、5: Katakana、6: KatakanaHalf、7: AlphaFull、8: Alpha、9: HangulFull、10: Hangul",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10
+                  ],
+                  "enumDescriptions": [
+                    "NoControl",
+                    "On",
+                    "Off",
+                    "Disable",
+                    "Hiragana",
+                    "Katakana",
+                    "KatakanaHalf",
+                    "AlphaFull",
+                    "Alpha",
+                    "HangulFull",
+                    "Hangul"
+                  ]
+                },
+                "integralHeight": {
+                  "default": true,
+                  "description": "行の途中で切れないように高さを合わせる",
+                  "type": "boolean"
+                },
+                "left": {
+                  "description": "親の中での左端の位置（ポイント）",
+                  "type": "number"
+                },
+                "locked": {
+                  "default": false,
+                  "description": "ユーザーが値を変えられない",
+                  "type": "boolean"
+                },
+                "maxLength": {
+                  "default": 0,
+                  "description": "最大文字数（0 は制限なし）",
+                  "maximum": 2147483647,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "mouseIcon": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "MousePointer が 99（Custom）のときのマウス ポインター。アイコン（.ico）かカーソル（.cur）"
+                },
+                "mousePointer": {
+                  "default": 0,
+                  "description": "コントロールの上のマウス ポインター",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    13,
+                    14,
+                    15,
+                    99
+                  ],
+                  "enumDescriptions": [
+                    "Default",
+                    "Arrow",
+                    "Cross",
+                    "IBeam",
+                    "SizeNESW",
+                    "SizeNS",
+                    "SizeNWSE",
+                    "SizeWE",
+                    "UpArrow",
+                    "HourGlass",
+                    "NoDrop",
+                    "AppStarting",
+                    "Help",
+                    "SizeAll",
+                    "Custom"
+                  ]
+                },
+                "multiLine": {
+                  "default": false,
+                  "description": "複数行にする",
+                  "type": "boolean"
+                },
+                "name": {
+                  "description": "VBA のコントロール名",
+                  "type": "string"
+                },
+                "observed": {
+                  "description": "Excel から取り込んだ観測値（スナップショット専用）",
+                  "type": "object"
+                },
+                "parentId": {
+                  "description": "親のコントロールの ID",
+                  "type": "string"
+                },
+                "passwordChar": {
+                  "default": "",
+                  "description": "入力した文字の代わりに表示する 1 文字（空なら文字をそのまま表示）",
+                  "type": "string"
+                },
+                "placeholder": {
+                  "description": "RAS 独自。空でフォーカスが無いあいだ、ボックスの上に灰色で表示するヒント。マウスのボタンを離すとボックスにフォーカスが移る",
+                  "type": "string"
+                },
+                "progId": {
+                  "description": "コントロールを作るときの COM の ProgID",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "検査しない任意のプロパティ",
+                  "type": "object"
+                },
+                "scrollBars": {
+                  "default": 0,
+                  "description": "スクロール バー。0: None、1: Horizontal、2: Vertical、3: Both",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "enumDescriptions": [
+                    "None",
+                    "Horizontal",
+                    "Vertical",
+                    "Both"
+                  ]
+                },
+                "selectionMargin": {
+                  "default": true,
+                  "description": "行を選ぶための余白",
+                  "type": "boolean"
+                },
+                "specialEffect": {
+                  "default": 2,
+                  "description": "縁の立体感。0: Flat、1: Raised、2: Sunken、3: Etched、6: Bump",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6
+                  ],
+                  "enumDescriptions": [
+                    "Flat",
+                    "Raised",
+                    "Sunken",
+                    "Etched",
+                    "Bump"
+                  ]
+                },
+                "tabIndex": {
+                  "description": "Tab キーで移る順番",
+                  "type": "integer"
+                },
+                "tabKeyBehavior": {
+                  "default": false,
+                  "description": "Tab キーがタブ文字になる",
+                  "type": "boolean"
+                },
+                "tabStop": {
+                  "default": true,
+                  "description": "Tab キーでフォーカスを移せる",
+                  "type": "boolean"
+                },
+                "tag": {
+                  "description": "コントロールに付ける任意の文字列",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "文字列",
+                  "type": "string"
+                },
+                "textAlign": {
+                  "description": "文字の配置。1: Left、2: Center、3: Right",
+                  "enum": [
+                    1,
+                    2,
+                    3
+                  ],
+                  "enumDescriptions": [
+                    "Left",
+                    "Center",
+                    "Right"
+                  ]
+                },
+                "top": {
+                  "description": "親の中での上端の位置（ポイント）",
+                  "type": "number"
+                },
+                "type": {},
+                "unsupported": {
+                  "description": "取り込みで扱えなかったプロパティ",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "value": {
+                  "description": "値"
+                },
+                "visible": {
+                  "description": "表示する",
+                  "type": "boolean"
+                },
+                "width": {
+                  "description": "幅（ポイント）",
+                  "type": "number"
+                },
+                "wordWrap": {
+                  "default": true,
+                  "description": "長い行を折り返す",
+                  "type": "boolean"
+                },
+                "zIndex": {
+                  "description": "兄弟の中での重なり順",
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "ComboBox"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "anchor": {
+                  "description": "親の大きさが変わったときにコントロールが距離を保つ辺。top・bottom・left・right をカンマで区切って並べるか none（省略時 top,left）",
+                  "examples": [
+                    "top,left,right",
+                    "bottom,right",
+                    "top,bottom,left,right",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "autoSize": {
+                  "default": false,
+                  "description": "内容に合わせて大きさを変える",
+                  "type": "boolean"
+                },
+                "autoTab": {
+                  "default": false,
+                  "description": "MaxLength 文字で次のコントロールへ移る",
+                  "type": "boolean"
+                },
+                "autoWordSelect": {
+                  "default": true,
+                  "description": "単語単位で選択を広げる",
+                  "type": "boolean"
+                },
+                "backColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "backStyle": {
+                  "default": 1,
+                  "description": "背景。0: Transparent、1: Opaque",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "Transparent",
+                    "Opaque"
+                  ]
+                },
+                "borderColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "default": {
+                    "kind": "system",
+                    "value": "windowFrame"
+                  },
+                  "description": "BorderStyle が 1（Single）のときの枠の色"
+                },
+                "borderStyle": {
+                  "description": "枠線。0: None、1: Single",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "None",
+                    "Single"
+                  ]
+                },
+                "boundColumn": {
+                  "default": 1,
+                  "description": "Value にする列（1 から数える）。0 は行の番号",
+                  "maximum": 32767,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "columnCount": {
+                  "default": 1,
+                  "description": "表示する列の数（-1 は項目のすべての列）",
+                  "maximum": 32767,
+                  "minimum": -1,
+                  "type": "integer"
+                },
+                "columnHeads": {
+                  "default": false,
+                  "description": "項目の上に列見出しの行を表示する",
+                  "type": "boolean"
+                },
+                "columnWidths": {
+                  "description": "各列の幅を ; で区切ったもの（\"72 pt;;1 in\"）。空の欄は自動",
+                  "type": "string"
+                },
+                "controlSource": {
+                  "description": "値を連動させるセル（\"Sheet1!B2\"）。フォームの読み込み時にセルの値を表示し、変更をセルに書き込む",
+                  "type": "string"
+                },
+                "controlTipText": {
+                  "description": "ツールチップの文字列",
+                  "type": "string"
+                },
+                "controls": {
+                  "description": "旧形式の入れ子（parentId を使ったフラットな形式に直される）",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "dragBehavior": {
+                  "default": 0,
+                  "description": "文字列のドラッグ アンド ドロップ。0: Disabled、1: Enabled",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "Disabled",
+                    "Enabled"
+                  ]
+                },
+                "dropButtonStyle": {
+                  "default": 1,
+                  "description": "ドロップ ボタンの記号。0: Plain、1: Arrow、2: Ellipsis、3: Reduce",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "enumDescriptions": [
+                    "Plain",
+                    "Arrow",
+                    "Ellipsis",
+                    "Reduce"
+                  ]
+                },
+                "enabled": {
+                  "description": "操作できる",
+                  "type": "boolean"
+                },
+                "enterFieldBehavior": {
+                  "default": 0,
+                  "description": "入ったときの選択。0: SelectAll（すべて選ぶ）、1: RecallSelection（前の選択を保つ）",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "SelectAll",
+                    "RecallSelection"
+                  ]
+                },
+                "font": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/font"
+                    }
+                  ],
+                  "description": "フォント（指定しない項目は既存の値を保持）"
+                },
+                "foreColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "height": {
+                  "description": "高さ（ポイント）",
+                  "type": "number"
+                },
+                "hideSelection": {
+                  "default": true,
+                  "description": "フォーカスが無いとき選択を隠す",
+                  "type": "boolean"
+                },
+                "id": {
+                  "description": "parentId から参照される安定した ID",
+                  "type": "string"
+                },
+                "imeMode": {
+                  "default": 0,
+                  "description": "IME モード。0: NoControl、1: On、2: Off、3: Disable、4: Hiragana、5: Katakana、6: KatakanaHalf、7: AlphaFull、8: Alpha、9: HangulFull、10: Hangul",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10
+                  ],
+                  "enumDescriptions": [
+                    "NoControl",
+                    "On",
+                    "Off",
+                    "Disable",
+                    "Hiragana",
+                    "Katakana",
+                    "KatakanaHalf",
+                    "AlphaFull",
+                    "Alpha",
+                    "HangulFull",
+                    "Hangul"
+                  ]
+                },
+                "left": {
+                  "description": "親の中での左端の位置（ポイント）",
+                  "type": "number"
+                },
+                "list": {
+                  "description": "項目（文字列か、列ごとの文字列の配列）。UserForm_Initialize で生成コードが設定する",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "minItems": 1,
+                        "type": "array"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "listRows": {
+                  "default": 8,
+                  "description": "ドロップダウンに表示する行数",
+                  "maximum": 32767,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "listStyle": {
+                  "default": 0,
+                  "description": "一覧の見た目。0: Plain、1: Option（項目の前に選択の枠）",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "Plain",
+                    "Option"
+                  ]
+                },
+                "listWidth": {
+                  "default": 0.0,
+                  "description": "ドロップダウンの幅（ポイント。0 はコントロールの幅）",
+                  "maximum": 72000,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "locked": {
+                  "default": false,
+                  "description": "ユーザーが値を変えられない",
+                  "type": "boolean"
+                },
+                "matchEntry": {
+                  "default": 1,
+                  "description": "入力で項目を選ぶ方法。0: FirstLetter、1: Complete、2: None",
+                  "enum": [
+                    0,
+                    1,
+                    2
+                  ],
+                  "enumDescriptions": [
+                    "FirstLetter",
+                    "Complete",
+                    "None"
+                  ]
+                },
+                "matchRequired": {
+                  "default": false,
+                  "description": "文字列が一覧の項目と一致しなければならない",
+                  "type": "boolean"
+                },
+                "maxLength": {
+                  "default": 0,
+                  "description": "最大文字数（0 は制限なし）",
+                  "maximum": 2147483647,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "mouseIcon": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "MousePointer が 99（Custom）のときのマウス ポインター。アイコン（.ico）かカーソル（.cur）"
+                },
+                "mousePointer": {
+                  "default": 0,
+                  "description": "コントロールの上のマウス ポインター",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    13,
+                    14,
+                    15,
+                    99
+                  ],
+                  "enumDescriptions": [
+                    "Default",
+                    "Arrow",
+                    "Cross",
+                    "IBeam",
+                    "SizeNESW",
+                    "SizeNS",
+                    "SizeNWSE",
+                    "SizeWE",
+                    "UpArrow",
+                    "HourGlass",
+                    "NoDrop",
+                    "AppStarting",
+                    "Help",
+                    "SizeAll",
+                    "Custom"
+                  ]
+                },
+                "name": {
+                  "description": "VBA のコントロール名",
+                  "type": "string"
+                },
+                "observed": {
+                  "description": "Excel から取り込んだ観測値（スナップショット専用）",
+                  "type": "object"
+                },
+                "parentId": {
+                  "description": "親のコントロールの ID",
+                  "type": "string"
+                },
+                "progId": {
+                  "description": "コントロールを作るときの COM の ProgID",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "検査しない任意のプロパティ",
+                  "type": "object"
+                },
+                "rowSource": {
+                  "description": "項目を読み込むセル範囲（\"Sheet1!A2:B10\"）。list と同時には書けない",
+                  "type": "string"
+                },
+                "selectedIndex": {
+                  "description": "選択する list の項目の 0 から始まる番号（選択なしは -1）。UserForm_Initialize で生成コードが設定する",
+                  "type": "integer"
+                },
+                "selectionMargin": {
+                  "default": true,
+                  "description": "行を選ぶための余白",
+                  "type": "boolean"
+                },
+                "showDropButtonWhen": {
+                  "default": 2,
+                  "description": "ドロップ ボタンを出すとき。0: Never、1: Focus、2: Always",
+                  "enum": [
+                    0,
+                    1,
+                    2
+                  ],
+                  "enumDescriptions": [
+                    "Never",
+                    "Focus",
+                    "Always"
+                  ]
+                },
+                "specialEffect": {
+                  "default": 2,
+                  "description": "縁の立体感。0: Flat、1: Raised、2: Sunken、3: Etched、6: Bump",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6
+                  ],
+                  "enumDescriptions": [
+                    "Flat",
+                    "Raised",
+                    "Sunken",
+                    "Etched",
+                    "Bump"
+                  ]
+                },
+                "style": {
+                  "default": 0,
+                  "description": "0: DropDownCombo（文字を入力できる）、2: DropDownList（項目から選ぶ）",
+                  "enum": [
+                    0,
+                    2
+                  ],
+                  "enumDescriptions": [
+                    "DropDownCombo",
+                    "DropDownList"
+                  ]
+                },
+                "tabIndex": {
+                  "description": "Tab キーで移る順番",
+                  "type": "integer"
+                },
+                "tabStop": {
+                  "default": true,
+                  "description": "Tab キーでフォーカスを移せる",
+                  "type": "boolean"
+                },
+                "tag": {
+                  "description": "コントロールに付ける任意の文字列",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "表示する文字列",
+                  "type": "string"
+                },
+                "textAlign": {
+                  "description": "文字の配置。1: Left、2: Center、3: Right",
+                  "enum": [
+                    1,
+                    2,
+                    3
+                  ],
+                  "enumDescriptions": [
+                    "Left",
+                    "Center",
+                    "Right"
+                  ]
+                },
+                "textColumn": {
+                  "default": -1,
+                  "description": "Text にする列（1 から数える）。-1 は幅が 0 でない最初の列、0 は行の番号",
+                  "maximum": 32767,
+                  "minimum": -1,
+                  "type": "integer"
+                },
+                "top": {
+                  "description": "親の中での上端の位置（ポイント）",
+                  "type": "number"
+                },
+                "type": {},
+                "unsupported": {
+                  "description": "取り込みで扱えなかったプロパティ",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "value": {
+                  "description": "現在の値"
+                },
+                "visible": {
+                  "description": "表示する",
+                  "type": "boolean"
+                },
+                "width": {
+                  "description": "幅（ポイント）",
+                  "type": "number"
+                },
+                "zIndex": {
+                  "description": "兄弟の中での重なり順",
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "ListBox"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "anchor": {
+                  "description": "親の大きさが変わったときにコントロールが距離を保つ辺。top・bottom・left・right をカンマで区切って並べるか none（省略時 top,left）",
+                  "examples": [
+                    "top,left,right",
+                    "bottom,right",
+                    "top,bottom,left,right",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "backColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "borderColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "default": {
+                    "kind": "system",
+                    "value": "windowFrame"
+                  },
+                  "description": "BorderStyle が 1（Single）のときの枠の色"
+                },
+                "borderStyle": {
+                  "description": "枠線。0: None、1: Single",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "None",
+                    "Single"
+                  ]
+                },
+                "boundColumn": {
+                  "default": 1,
+                  "description": "Value にする列（1 から数える）。0 は行の番号",
+                  "maximum": 32767,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "columnCount": {
+                  "default": 1,
+                  "description": "表示する列の数（-1 は項目のすべての列）",
+                  "maximum": 32767,
+                  "minimum": -1,
+                  "type": "integer"
+                },
+                "columnHeads": {
+                  "default": false,
+                  "description": "項目の上に列見出しの行を表示する",
+                  "type": "boolean"
+                },
+                "columnWidths": {
+                  "description": "各列の幅を ; で区切ったもの（\"72 pt;;1 in\"）。空の欄は自動",
+                  "type": "string"
+                },
+                "controlSource": {
+                  "description": "値を連動させるセル（\"Sheet1!B2\"）。フォームの読み込み時にセルの値を表示し、変更をセルに書き込む",
+                  "type": "string"
+                },
+                "controlTipText": {
+                  "description": "ツールチップの文字列",
+                  "type": "string"
+                },
+                "controls": {
+                  "description": "旧形式の入れ子（parentId を使ったフラットな形式に直される）",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "enabled": {
+                  "description": "操作できる",
+                  "type": "boolean"
+                },
+                "font": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/font"
+                    }
+                  ],
+                  "description": "フォント（指定しない項目は既存の値を保持）"
+                },
+                "foreColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "height": {
+                  "description": "高さ（ポイント）",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "parentId から参照される安定した ID",
+                  "type": "string"
+                },
+                "imeMode": {
+                  "default": 0,
+                  "description": "IME モード。0: NoControl、1: On、2: Off、3: Disable、4: Hiragana、5: Katakana、6: KatakanaHalf、7: AlphaFull、8: Alpha、9: HangulFull、10: Hangul",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10
+                  ],
+                  "enumDescriptions": [
+                    "NoControl",
+                    "On",
+                    "Off",
+                    "Disable",
+                    "Hiragana",
+                    "Katakana",
+                    "KatakanaHalf",
+                    "AlphaFull",
+                    "Alpha",
+                    "HangulFull",
+                    "Hangul"
+                  ]
+                },
+                "integralHeight": {
+                  "default": true,
+                  "description": "行の途中で切れないように高さを合わせる",
+                  "type": "boolean"
+                },
+                "left": {
+                  "description": "親の中での左端の位置（ポイント）",
+                  "type": "number"
+                },
+                "list": {
+                  "description": "項目（文字列か、列ごとの文字列の配列）。UserForm_Initialize で生成コードが設定する",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "minItems": 1,
+                        "type": "array"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "listStyle": {
+                  "default": 0,
+                  "description": "一覧の見た目。0: Plain、1: Option（項目の前に選択の枠）",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "Plain",
+                    "Option"
+                  ]
+                },
+                "locked": {
+                  "default": false,
+                  "description": "ユーザーが値を変えられない",
+                  "type": "boolean"
+                },
+                "matchEntry": {
+                  "default": 0,
+                  "description": "入力で項目を選ぶ方法。0: FirstLetter、1: Complete、2: None",
+                  "enum": [
+                    0,
+                    1,
+                    2
+                  ],
+                  "enumDescriptions": [
+                    "FirstLetter",
+                    "Complete",
+                    "None"
+                  ]
+                },
+                "mouseIcon": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "MousePointer が 99（Custom）のときのマウス ポインター。アイコン（.ico）かカーソル（.cur）"
+                },
+                "mousePointer": {
+                  "default": 0,
+                  "description": "コントロールの上のマウス ポインター",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    13,
+                    14,
+                    15,
+                    99
+                  ],
+                  "enumDescriptions": [
+                    "Default",
+                    "Arrow",
+                    "Cross",
+                    "IBeam",
+                    "SizeNESW",
+                    "SizeNS",
+                    "SizeNWSE",
+                    "SizeWE",
+                    "UpArrow",
+                    "HourGlass",
+                    "NoDrop",
+                    "AppStarting",
+                    "Help",
+                    "SizeAll",
+                    "Custom"
+                  ]
+                },
+                "multiSelect": {
+                  "default": 0,
+                  "description": "選択方法。0: Single、1: Multi、2: Extended",
+                  "enum": [
+                    0,
+                    1,
+                    2
+                  ],
+                  "enumDescriptions": [
+                    "Single",
+                    "Multi",
+                    "Extended"
+                  ]
+                },
+                "name": {
+                  "description": "VBA のコントロール名",
+                  "type": "string"
+                },
+                "observed": {
+                  "description": "Excel から取り込んだ観測値（スナップショット専用）",
+                  "type": "object"
+                },
+                "parentId": {
+                  "description": "親のコントロールの ID",
+                  "type": "string"
+                },
+                "progId": {
+                  "description": "コントロールを作るときの COM の ProgID",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "検査しない任意のプロパティ",
+                  "type": "object"
+                },
+                "rowSource": {
+                  "description": "項目を読み込むセル範囲（\"Sheet1!A2:B10\"）。list と同時には書けない",
+                  "type": "string"
+                },
+                "selectedIndex": {
+                  "description": "選択する list の項目の 0 から始まる番号（選択なしは -1）。UserForm_Initialize で生成コードが設定する",
+                  "type": "integer"
+                },
+                "specialEffect": {
+                  "default": 2,
+                  "description": "縁の立体感。0: Flat、1: Raised、2: Sunken、3: Etched、6: Bump",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6
+                  ],
+                  "enumDescriptions": [
+                    "Flat",
+                    "Raised",
+                    "Sunken",
+                    "Etched",
+                    "Bump"
+                  ]
+                },
+                "tabIndex": {
+                  "description": "Tab キーで移る順番",
+                  "type": "integer"
+                },
+                "tabStop": {
+                  "default": true,
+                  "description": "Tab キーでフォーカスを移せる",
+                  "type": "boolean"
+                },
+                "tag": {
+                  "description": "コントロールに付ける任意の文字列",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "表示する文字列",
+                  "type": "string"
+                },
+                "textAlign": {
+                  "description": "文字の配置。1: Left、2: Center、3: Right",
+                  "enum": [
+                    1,
+                    2,
+                    3
+                  ],
+                  "enumDescriptions": [
+                    "Left",
+                    "Center",
+                    "Right"
+                  ]
+                },
+                "textColumn": {
+                  "default": -1,
+                  "description": "Text にする列（1 から数える）。-1 は幅が 0 でない最初の列、0 は行の番号",
+                  "maximum": 32767,
+                  "minimum": -1,
+                  "type": "integer"
+                },
+                "top": {
+                  "description": "親の中での上端の位置（ポイント）",
+                  "type": "number"
+                },
+                "type": {},
+                "unsupported": {
+                  "description": "取り込みで扱えなかったプロパティ",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "value": {
+                  "description": "現在の値"
+                },
+                "visible": {
+                  "description": "表示する",
+                  "type": "boolean"
+                },
+                "width": {
+                  "description": "幅（ポイント）",
+                  "type": "number"
+                },
+                "zIndex": {
+                  "description": "兄弟の中での重なり順",
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "CommandButton"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "anchor": {
+                  "description": "親の大きさが変わったときにコントロールが距離を保つ辺。top・bottom・left・right をカンマで区切って並べるか none（省略時 top,left）",
+                  "examples": [
+                    "top,left,right",
+                    "bottom,right",
+                    "top,bottom,left,right",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "autoSize": {
+                  "default": false,
+                  "description": "内容に合わせて大きさを変える",
+                  "type": "boolean"
+                },
+                "backColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "backStyle": {
+                  "default": 1,
+                  "description": "背景。0: Transparent、1: Opaque",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "Transparent",
+                    "Opaque"
+                  ]
+                },
+                "cancel": {
+                  "default": false,
+                  "description": "Esc キーでこのボタンを押す",
+                  "type": "boolean"
+                },
+                "caption": {
+                  "description": "ボタンの文字",
+                  "type": "string"
+                },
+                "controlTipText": {
+                  "description": "ツールチップの文字列",
+                  "type": "string"
+                },
+                "controls": {
+                  "description": "旧形式の入れ子（parentId を使ったフラットな形式に直される）",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "default": {
+                  "default": false,
+                  "description": "Enter キーでこのボタンを押す",
+                  "type": "boolean"
+                },
+                "enabled": {
+                  "description": "操作できる",
+                  "type": "boolean"
+                },
+                "font": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/font"
+                    }
+                  ],
+                  "description": "フォント（指定しない項目は既存の値を保持）"
+                },
+                "foreColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "height": {
+                  "description": "高さ（ポイント）",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "parentId から参照される安定した ID",
+                  "type": "string"
+                },
+                "left": {
+                  "description": "親の中での左端の位置（ポイント）",
+                  "type": "number"
+                },
+                "locked": {
+                  "default": false,
+                  "description": "ユーザーが値を変えられない",
+                  "type": "boolean"
+                },
+                "mouseIcon": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "MousePointer が 99（Custom）のときのマウス ポインター。アイコン（.ico）かカーソル（.cur）"
+                },
+                "mousePointer": {
+                  "default": 0,
+                  "description": "コントロールの上のマウス ポインター",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    13,
+                    14,
+                    15,
+                    99
+                  ],
+                  "enumDescriptions": [
+                    "Default",
+                    "Arrow",
+                    "Cross",
+                    "IBeam",
+                    "SizeNESW",
+                    "SizeNS",
+                    "SizeNWSE",
+                    "SizeWE",
+                    "UpArrow",
+                    "HourGlass",
+                    "NoDrop",
+                    "AppStarting",
+                    "Help",
+                    "SizeAll",
+                    "Custom"
+                  ]
+                },
+                "name": {
+                  "description": "VBA のコントロール名",
+                  "type": "string"
+                },
+                "observed": {
+                  "description": "Excel から取り込んだ観測値（スナップショット専用）",
+                  "type": "object"
+                },
+                "parentId": {
+                  "description": "親のコントロールの ID",
+                  "type": "string"
+                },
+                "picture": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "キャプションの横に表示する画像"
+                },
+                "picturePosition": {
+                  "default": 7,
+                  "description": "キャプションに対する画像の位置（省略時 7: AboveCenter）",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12
+                  ],
+                  "enumDescriptions": [
+                    "LeftTop",
+                    "LeftCenter",
+                    "LeftBottom",
+                    "RightTop",
+                    "RightCenter",
+                    "RightBottom",
+                    "AboveLeft",
+                    "AboveCenter",
+                    "AboveRight",
+                    "BelowLeft",
+                    "BelowCenter",
+                    "BelowRight",
+                    "Center"
+                  ]
+                },
+                "progId": {
+                  "description": "コントロールを作るときの COM の ProgID",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "検査しない任意のプロパティ",
+                  "type": "object"
+                },
+                "tabIndex": {
+                  "description": "Tab キーで移る順番",
+                  "type": "integer"
+                },
+                "tabStop": {
+                  "default": true,
+                  "description": "Tab キーでフォーカスを移せる",
+                  "type": "boolean"
+                },
+                "tag": {
+                  "description": "コントロールに付ける任意の文字列",
+                  "type": "string"
+                },
+                "takeFocusOnClick": {
+                  "default": true,
+                  "description": "クリックでフォーカスをボタンに移す",
+                  "type": "boolean"
+                },
+                "top": {
+                  "description": "親の中での上端の位置（ポイント）",
+                  "type": "number"
+                },
+                "type": {},
+                "unsupported": {
+                  "description": "取り込みで扱えなかったプロパティ",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "visible": {
+                  "description": "表示する",
+                  "type": "boolean"
+                },
+                "width": {
+                  "description": "幅（ポイント）",
+                  "type": "number"
+                },
+                "wordWrap": {
+                  "default": false,
+                  "description": "長い行を折り返す",
+                  "type": "boolean"
+                },
+                "zIndex": {
+                  "description": "兄弟の中での重なり順",
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "CheckBox"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "alignment": {
+                  "default": 1,
+                  "description": "キャプションの位置。0: Left、1: Right",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "Left",
+                    "Right"
+                  ]
+                },
+                "anchor": {
+                  "description": "親の大きさが変わったときにコントロールが距離を保つ辺。top・bottom・left・right をカンマで区切って並べるか none（省略時 top,left）",
+                  "examples": [
+                    "top,left,right",
+                    "bottom,right",
+                    "top,bottom,left,right",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "autoSize": {
+                  "default": false,
+                  "description": "内容に合わせて大きさを変える",
+                  "type": "boolean"
+                },
+                "backColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "backStyle": {
+                  "default": 1,
+                  "description": "背景。0: Transparent、1: Opaque",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "Transparent",
+                    "Opaque"
+                  ]
+                },
+                "caption": {
+                  "description": "キャプション",
+                  "type": "string"
+                },
+                "controlSource": {
+                  "description": "値を連動させるセル（\"Sheet1!B2\"）。フォームの読み込み時にセルの値を表示し、変更をセルに書き込む",
+                  "type": "string"
+                },
+                "controlTipText": {
+                  "description": "ツールチップの文字列",
+                  "type": "string"
+                },
+                "controls": {
+                  "description": "旧形式の入れ子（parentId を使ったフラットな形式に直される）",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "enabled": {
+                  "description": "操作できる",
+                  "type": "boolean"
+                },
+                "font": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/font"
+                    }
+                  ],
+                  "description": "フォント（指定しない項目は既存の値を保持）"
+                },
+                "foreColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "height": {
+                  "description": "高さ（ポイント）",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "parentId から参照される安定した ID",
+                  "type": "string"
+                },
+                "left": {
+                  "description": "親の中での左端の位置（ポイント）",
+                  "type": "number"
+                },
+                "locked": {
+                  "default": false,
+                  "description": "ユーザーが値を変えられない",
+                  "type": "boolean"
+                },
+                "mouseIcon": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "MousePointer が 99（Custom）のときのマウス ポインター。アイコン（.ico）かカーソル（.cur）"
+                },
+                "mousePointer": {
+                  "default": 0,
+                  "description": "コントロールの上のマウス ポインター",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    13,
+                    14,
+                    15,
+                    99
+                  ],
+                  "enumDescriptions": [
+                    "Default",
+                    "Arrow",
+                    "Cross",
+                    "IBeam",
+                    "SizeNESW",
+                    "SizeNS",
+                    "SizeNWSE",
+                    "SizeWE",
+                    "UpArrow",
+                    "HourGlass",
+                    "NoDrop",
+                    "AppStarting",
+                    "Help",
+                    "SizeAll",
+                    "Custom"
+                  ]
+                },
+                "name": {
+                  "description": "VBA のコントロール名",
+                  "type": "string"
+                },
+                "observed": {
+                  "description": "Excel から取り込んだ観測値（スナップショット専用）",
+                  "type": "object"
+                },
+                "parentId": {
+                  "description": "親のコントロールの ID",
+                  "type": "string"
+                },
+                "picture": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "キャプションの横に表示する画像"
+                },
+                "picturePosition": {
+                  "default": 7,
+                  "description": "キャプションに対する画像の位置（省略時 7: AboveCenter）",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12
+                  ],
+                  "enumDescriptions": [
+                    "LeftTop",
+                    "LeftCenter",
+                    "LeftBottom",
+                    "RightTop",
+                    "RightCenter",
+                    "RightBottom",
+                    "AboveLeft",
+                    "AboveCenter",
+                    "AboveRight",
+                    "BelowLeft",
+                    "BelowCenter",
+                    "BelowRight",
+                    "Center"
+                  ]
+                },
+                "progId": {
+                  "description": "コントロールを作るときの COM の ProgID",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "検査しない任意のプロパティ",
+                  "type": "object"
+                },
+                "specialEffect": {
+                  "default": 2,
+                  "description": "枠の立体感。0: Flat、2: Sunken",
+                  "enum": [
+                    0,
+                    2
+                  ],
+                  "enumDescriptions": [
+                    "Flat",
+                    "Sunken"
+                  ]
+                },
+                "tabIndex": {
+                  "description": "Tab キーで移る順番",
+                  "type": "integer"
+                },
+                "tabStop": {
+                  "default": true,
+                  "description": "Tab キーでフォーカスを移せる",
+                  "type": "boolean"
+                },
+                "tag": {
+                  "description": "コントロールに付ける任意の文字列",
+                  "type": "string"
+                },
+                "textAlign": {
+                  "description": "文字の配置。1: Left、2: Center、3: Right",
+                  "enum": [
+                    1,
+                    2,
+                    3
+                  ],
+                  "enumDescriptions": [
+                    "Left",
+                    "Center",
+                    "Right"
+                  ]
+                },
+                "top": {
+                  "description": "親の中での上端の位置（ポイント）",
+                  "type": "number"
+                },
+                "tripleState": {
+                  "default": false,
+                  "description": "クリックで Null（どちらでもない状態）にもなる（OptionButton では効かない）",
+                  "type": "boolean"
+                },
+                "type": {},
+                "unsupported": {
+                  "description": "取り込みで扱えなかったプロパティ",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "value": {
+                  "description": "チェックの状態（true、false、\"Null\"）"
+                },
+                "visible": {
+                  "description": "表示する",
+                  "type": "boolean"
+                },
+                "width": {
+                  "description": "幅（ポイント）",
+                  "type": "number"
+                },
+                "wordWrap": {
+                  "default": true,
+                  "description": "長い行を折り返す",
+                  "type": "boolean"
+                },
+                "zIndex": {
+                  "description": "兄弟の中での重なり順",
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "OptionButton"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "alignment": {
+                  "default": 1,
+                  "description": "キャプションの位置。0: Left、1: Right",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "Left",
+                    "Right"
+                  ]
+                },
+                "anchor": {
+                  "description": "親の大きさが変わったときにコントロールが距離を保つ辺。top・bottom・left・right をカンマで区切って並べるか none（省略時 top,left）",
+                  "examples": [
+                    "top,left,right",
+                    "bottom,right",
+                    "top,bottom,left,right",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "autoSize": {
+                  "default": false,
+                  "description": "内容に合わせて大きさを変える",
+                  "type": "boolean"
+                },
+                "backColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "backStyle": {
+                  "default": 1,
+                  "description": "背景。0: Transparent、1: Opaque",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "Transparent",
+                    "Opaque"
+                  ]
+                },
+                "caption": {
+                  "description": "キャプション",
+                  "type": "string"
+                },
+                "controlSource": {
+                  "description": "値を連動させるセル（\"Sheet1!B2\"）。フォームの読み込み時にセルの値を表示し、変更をセルに書き込む",
+                  "type": "string"
+                },
+                "controlTipText": {
+                  "description": "ツールチップの文字列",
+                  "type": "string"
+                },
+                "controls": {
+                  "description": "旧形式の入れ子（parentId を使ったフラットな形式に直される）",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "enabled": {
+                  "description": "操作できる",
+                  "type": "boolean"
+                },
+                "font": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/font"
+                    }
+                  ],
+                  "description": "フォント（指定しない項目は既存の値を保持）"
+                },
+                "foreColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "groupName": {
+                  "description": "同じグループの OptionButton は一つだけ選べる",
+                  "type": "string"
+                },
+                "height": {
+                  "description": "高さ（ポイント）",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "parentId から参照される安定した ID",
+                  "type": "string"
+                },
+                "left": {
+                  "description": "親の中での左端の位置（ポイント）",
+                  "type": "number"
+                },
+                "locked": {
+                  "default": false,
+                  "description": "ユーザーが値を変えられない",
+                  "type": "boolean"
+                },
+                "mouseIcon": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "MousePointer が 99（Custom）のときのマウス ポインター。アイコン（.ico）かカーソル（.cur）"
+                },
+                "mousePointer": {
+                  "default": 0,
+                  "description": "コントロールの上のマウス ポインター",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    13,
+                    14,
+                    15,
+                    99
+                  ],
+                  "enumDescriptions": [
+                    "Default",
+                    "Arrow",
+                    "Cross",
+                    "IBeam",
+                    "SizeNESW",
+                    "SizeNS",
+                    "SizeNWSE",
+                    "SizeWE",
+                    "UpArrow",
+                    "HourGlass",
+                    "NoDrop",
+                    "AppStarting",
+                    "Help",
+                    "SizeAll",
+                    "Custom"
+                  ]
+                },
+                "name": {
+                  "description": "VBA のコントロール名",
+                  "type": "string"
+                },
+                "observed": {
+                  "description": "Excel から取り込んだ観測値（スナップショット専用）",
+                  "type": "object"
+                },
+                "parentId": {
+                  "description": "親のコントロールの ID",
+                  "type": "string"
+                },
+                "picture": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "キャプションの横に表示する画像"
+                },
+                "picturePosition": {
+                  "default": 7,
+                  "description": "キャプションに対する画像の位置（省略時 7: AboveCenter）",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12
+                  ],
+                  "enumDescriptions": [
+                    "LeftTop",
+                    "LeftCenter",
+                    "LeftBottom",
+                    "RightTop",
+                    "RightCenter",
+                    "RightBottom",
+                    "AboveLeft",
+                    "AboveCenter",
+                    "AboveRight",
+                    "BelowLeft",
+                    "BelowCenter",
+                    "BelowRight",
+                    "Center"
+                  ]
+                },
+                "progId": {
+                  "description": "コントロールを作るときの COM の ProgID",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "検査しない任意のプロパティ",
+                  "type": "object"
+                },
+                "specialEffect": {
+                  "default": 2,
+                  "description": "枠の立体感。0: Flat、2: Sunken",
+                  "enum": [
+                    0,
+                    2
+                  ],
+                  "enumDescriptions": [
+                    "Flat",
+                    "Sunken"
+                  ]
+                },
+                "tabIndex": {
+                  "description": "Tab キーで移る順番",
+                  "type": "integer"
+                },
+                "tabStop": {
+                  "default": true,
+                  "description": "Tab キーでフォーカスを移せる",
+                  "type": "boolean"
+                },
+                "tag": {
+                  "description": "コントロールに付ける任意の文字列",
+                  "type": "string"
+                },
+                "textAlign": {
+                  "description": "文字の配置。1: Left、2: Center、3: Right",
+                  "enum": [
+                    1,
+                    2,
+                    3
+                  ],
+                  "enumDescriptions": [
+                    "Left",
+                    "Center",
+                    "Right"
+                  ]
+                },
+                "top": {
+                  "description": "親の中での上端の位置（ポイント）",
+                  "type": "number"
+                },
+                "tripleState": {
+                  "default": false,
+                  "description": "クリックで Null（どちらでもない状態）にもなる（OptionButton では効かない）",
+                  "type": "boolean"
+                },
+                "type": {},
+                "unsupported": {
+                  "description": "取り込みで扱えなかったプロパティ",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "value": {
+                  "description": "選択の状態（true、false、\"Null\"）"
+                },
+                "visible": {
+                  "description": "表示する",
+                  "type": "boolean"
+                },
+                "width": {
+                  "description": "幅（ポイント）",
+                  "type": "number"
+                },
+                "wordWrap": {
+                  "default": true,
+                  "description": "長い行を折り返す",
+                  "type": "boolean"
+                },
+                "zIndex": {
+                  "description": "兄弟の中での重なり順",
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "ToggleButton"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "anchor": {
+                  "description": "親の大きさが変わったときにコントロールが距離を保つ辺。top・bottom・left・right をカンマで区切って並べるか none（省略時 top,left）",
+                  "examples": [
+                    "top,left,right",
+                    "bottom,right",
+                    "top,bottom,left,right",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "autoSize": {
+                  "default": false,
+                  "description": "内容に合わせて大きさを変える",
+                  "type": "boolean"
+                },
+                "backColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "backStyle": {
+                  "default": 1,
+                  "description": "背景。0: Transparent、1: Opaque",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "Transparent",
+                    "Opaque"
+                  ]
+                },
+                "caption": {
+                  "description": "キャプション",
+                  "type": "string"
+                },
+                "controlSource": {
+                  "description": "値を連動させるセル（\"Sheet1!B2\"）。フォームの読み込み時にセルの値を表示し、変更をセルに書き込む",
+                  "type": "string"
+                },
+                "controlTipText": {
+                  "description": "ツールチップの文字列",
+                  "type": "string"
+                },
+                "controls": {
+                  "description": "旧形式の入れ子（parentId を使ったフラットな形式に直される）",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "enabled": {
+                  "description": "操作できる",
+                  "type": "boolean"
+                },
+                "font": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/font"
+                    }
+                  ],
+                  "description": "フォント（指定しない項目は既存の値を保持）"
+                },
+                "foreColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "height": {
+                  "description": "高さ（ポイント）",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "parentId から参照される安定した ID",
+                  "type": "string"
+                },
+                "left": {
+                  "description": "親の中での左端の位置（ポイント）",
+                  "type": "number"
+                },
+                "locked": {
+                  "default": false,
+                  "description": "ユーザーが値を変えられない",
+                  "type": "boolean"
+                },
+                "mouseIcon": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "MousePointer が 99（Custom）のときのマウス ポインター。アイコン（.ico）かカーソル（.cur）"
+                },
+                "mousePointer": {
+                  "default": 0,
+                  "description": "コントロールの上のマウス ポインター",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    13,
+                    14,
+                    15,
+                    99
+                  ],
+                  "enumDescriptions": [
+                    "Default",
+                    "Arrow",
+                    "Cross",
+                    "IBeam",
+                    "SizeNESW",
+                    "SizeNS",
+                    "SizeNWSE",
+                    "SizeWE",
+                    "UpArrow",
+                    "HourGlass",
+                    "NoDrop",
+                    "AppStarting",
+                    "Help",
+                    "SizeAll",
+                    "Custom"
+                  ]
+                },
+                "name": {
+                  "description": "VBA のコントロール名",
+                  "type": "string"
+                },
+                "observed": {
+                  "description": "Excel から取り込んだ観測値（スナップショット専用）",
+                  "type": "object"
+                },
+                "parentId": {
+                  "description": "親のコントロールの ID",
+                  "type": "string"
+                },
+                "picture": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "キャプションの横に表示する画像"
+                },
+                "picturePosition": {
+                  "default": 7,
+                  "description": "キャプションに対する画像の位置（省略時 7: AboveCenter）",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12
+                  ],
+                  "enumDescriptions": [
+                    "LeftTop",
+                    "LeftCenter",
+                    "LeftBottom",
+                    "RightTop",
+                    "RightCenter",
+                    "RightBottom",
+                    "AboveLeft",
+                    "AboveCenter",
+                    "AboveRight",
+                    "BelowLeft",
+                    "BelowCenter",
+                    "BelowRight",
+                    "Center"
+                  ]
+                },
+                "progId": {
+                  "description": "コントロールを作るときの COM の ProgID",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "検査しない任意のプロパティ",
+                  "type": "object"
+                },
+                "tabIndex": {
+                  "description": "Tab キーで移る順番",
+                  "type": "integer"
+                },
+                "tabStop": {
+                  "default": true,
+                  "description": "Tab キーでフォーカスを移せる",
+                  "type": "boolean"
+                },
+                "tag": {
+                  "description": "コントロールに付ける任意の文字列",
+                  "type": "string"
+                },
+                "textAlign": {
+                  "description": "文字の配置。1: Left、2: Center、3: Right",
+                  "enum": [
+                    1,
+                    2,
+                    3
+                  ],
+                  "enumDescriptions": [
+                    "Left",
+                    "Center",
+                    "Right"
+                  ]
+                },
+                "top": {
+                  "description": "親の中での上端の位置（ポイント）",
+                  "type": "number"
+                },
+                "tripleState": {
+                  "default": false,
+                  "description": "クリックで Null（どちらでもない状態）にもなる（OptionButton では効かない）",
+                  "type": "boolean"
+                },
+                "type": {},
+                "unsupported": {
+                  "description": "取り込みで扱えなかったプロパティ",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "value": {
+                  "description": "押された状態（true、false、\"Null\"）"
+                },
+                "visible": {
+                  "description": "表示する",
+                  "type": "boolean"
+                },
+                "width": {
+                  "description": "幅（ポイント）",
+                  "type": "number"
+                },
+                "wordWrap": {
+                  "default": true,
+                  "description": "長い行を折り返す",
+                  "type": "boolean"
+                },
+                "zIndex": {
+                  "description": "兄弟の中での重なり順",
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "SpinButton"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "anchor": {
+                  "description": "親の大きさが変わったときにコントロールが距離を保つ辺。top・bottom・left・right をカンマで区切って並べるか none（省略時 top,left）",
+                  "examples": [
+                    "top,left,right",
+                    "bottom,right",
+                    "top,bottom,left,right",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "backColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "controlSource": {
+                  "description": "値を連動させるセル（\"Sheet1!B2\"）。フォームの読み込み時にセルの値を表示し、変更をセルに書き込む",
+                  "type": "string"
+                },
+                "controlTipText": {
+                  "description": "ツールチップの文字列",
+                  "type": "string"
+                },
+                "controls": {
+                  "description": "旧形式の入れ子（parentId を使ったフラットな形式に直される）",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "delay": {
+                  "default": 50,
+                  "description": "押し続けたときの変化の間隔（ミリ秒）",
+                  "maximum": 2147483647,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "enabled": {
+                  "description": "操作できる",
+                  "type": "boolean"
+                },
+                "foreColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "height": {
+                  "description": "高さ（ポイント）",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "parentId から参照される安定した ID",
+                  "type": "string"
+                },
+                "left": {
+                  "description": "親の中での左端の位置（ポイント）",
+                  "type": "number"
+                },
+                "max": {
+                  "default": 100,
+                  "description": "最大値（省略時は SpinButton 100、ScrollBar 32767）",
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                "min": {
+                  "default": 0,
+                  "description": "最小値",
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                "mouseIcon": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "MousePointer が 99（Custom）のときのマウス ポインター。アイコン（.ico）かカーソル（.cur）"
+                },
+                "mousePointer": {
+                  "default": 0,
+                  "description": "コントロールの上のマウス ポインター",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    13,
+                    14,
+                    15,
+                    99
+                  ],
+                  "enumDescriptions": [
+                    "Default",
+                    "Arrow",
+                    "Cross",
+                    "IBeam",
+                    "SizeNESW",
+                    "SizeNS",
+                    "SizeNWSE",
+                    "SizeWE",
+                    "UpArrow",
+                    "HourGlass",
+                    "NoDrop",
+                    "AppStarting",
+                    "Help",
+                    "SizeAll",
+                    "Custom"
+                  ]
+                },
+                "name": {
+                  "description": "VBA のコントロール名",
+                  "type": "string"
+                },
+                "observed": {
+                  "description": "Excel から取り込んだ観測値（スナップショット専用）",
+                  "type": "object"
+                },
+                "orientation": {
+                  "default": -1,
+                  "description": "向き。-1: Auto（形に合わせる）、0: Vertical、1: Horizontal",
+                  "enum": [
+                    -1,
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "Auto",
+                    "Vertical",
+                    "Horizontal"
+                  ]
+                },
+                "parentId": {
+                  "description": "親のコントロールの ID",
+                  "type": "string"
+                },
+                "progId": {
+                  "description": "コントロールを作るときの COM の ProgID",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "検査しない任意のプロパティ",
+                  "type": "object"
+                },
+                "smallChange": {
+                  "default": 1,
+                  "description": "矢印をクリックしたときの変化量",
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                "tabIndex": {
+                  "description": "Tab キーで移る順番",
+                  "type": "integer"
+                },
+                "tabStop": {
+                  "default": true,
+                  "description": "Tab キーでフォーカスを移せる",
+                  "type": "boolean"
+                },
+                "tag": {
+                  "description": "コントロールに付ける任意の文字列",
+                  "type": "string"
+                },
+                "top": {
+                  "description": "親の中での上端の位置（ポイント）",
+                  "type": "number"
+                },
+                "type": {},
+                "unsupported": {
+                  "description": "取り込みで扱えなかったプロパティ",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "value": {
+                  "description": "値",
+                  "type": "integer"
+                },
+                "visible": {
+                  "description": "表示する",
+                  "type": "boolean"
+                },
+                "width": {
+                  "description": "幅（ポイント）",
+                  "type": "number"
+                },
+                "zIndex": {
+                  "description": "兄弟の中での重なり順",
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "ScrollBar"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "anchor": {
+                  "description": "親の大きさが変わったときにコントロールが距離を保つ辺。top・bottom・left・right をカンマで区切って並べるか none（省略時 top,left）",
+                  "examples": [
+                    "top,left,right",
+                    "bottom,right",
+                    "top,bottom,left,right",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "backColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "controlSource": {
+                  "description": "値を連動させるセル（\"Sheet1!B2\"）。フォームの読み込み時にセルの値を表示し、変更をセルに書き込む",
+                  "type": "string"
+                },
+                "controlTipText": {
+                  "description": "ツールチップの文字列",
+                  "type": "string"
+                },
+                "controls": {
+                  "description": "旧形式の入れ子（parentId を使ったフラットな形式に直される）",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "delay": {
+                  "default": 50,
+                  "description": "押し続けたときの変化の間隔（ミリ秒）",
+                  "maximum": 2147483647,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "enabled": {
+                  "description": "操作できる",
+                  "type": "boolean"
+                },
+                "foreColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "height": {
+                  "description": "高さ（ポイント）",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "parentId から参照される安定した ID",
+                  "type": "string"
+                },
+                "largeChange": {
+                  "default": 1,
+                  "description": "つまみの外をクリックしたときの変化量",
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                "left": {
+                  "description": "親の中での左端の位置（ポイント）",
+                  "type": "number"
+                },
+                "max": {
+                  "default": 32767,
+                  "description": "最大値（省略時は SpinButton 100、ScrollBar 32767）",
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                "min": {
+                  "default": 0,
+                  "description": "最小値",
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                "mouseIcon": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "MousePointer が 99（Custom）のときのマウス ポインター。アイコン（.ico）かカーソル（.cur）"
+                },
+                "mousePointer": {
+                  "default": 0,
+                  "description": "コントロールの上のマウス ポインター",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    13,
+                    14,
+                    15,
+                    99
+                  ],
+                  "enumDescriptions": [
+                    "Default",
+                    "Arrow",
+                    "Cross",
+                    "IBeam",
+                    "SizeNESW",
+                    "SizeNS",
+                    "SizeNWSE",
+                    "SizeWE",
+                    "UpArrow",
+                    "HourGlass",
+                    "NoDrop",
+                    "AppStarting",
+                    "Help",
+                    "SizeAll",
+                    "Custom"
+                  ]
+                },
+                "name": {
+                  "description": "VBA のコントロール名",
+                  "type": "string"
+                },
+                "observed": {
+                  "description": "Excel から取り込んだ観測値（スナップショット専用）",
+                  "type": "object"
+                },
+                "orientation": {
+                  "default": -1,
+                  "description": "向き。-1: Auto（形に合わせる）、0: Vertical、1: Horizontal",
+                  "enum": [
+                    -1,
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "Auto",
+                    "Vertical",
+                    "Horizontal"
+                  ]
+                },
+                "parentId": {
+                  "description": "親のコントロールの ID",
+                  "type": "string"
+                },
+                "progId": {
+                  "description": "コントロールを作るときの COM の ProgID",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "検査しない任意のプロパティ",
+                  "type": "object"
+                },
+                "proportionalThumb": {
+                  "default": true,
+                  "description": "つまみの大きさを表示範囲に合わせる",
+                  "type": "boolean"
+                },
+                "smallChange": {
+                  "default": 1,
+                  "description": "矢印をクリックしたときの変化量",
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                "tabIndex": {
+                  "description": "Tab キーで移る順番",
+                  "type": "integer"
+                },
+                "tabStop": {
+                  "default": true,
+                  "description": "Tab キーでフォーカスを移せる",
+                  "type": "boolean"
+                },
+                "tag": {
+                  "description": "コントロールに付ける任意の文字列",
+                  "type": "string"
+                },
+                "top": {
+                  "description": "親の中での上端の位置（ポイント）",
+                  "type": "number"
+                },
+                "type": {},
+                "unsupported": {
+                  "description": "取り込みで扱えなかったプロパティ",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "value": {
+                  "description": "値",
+                  "type": "integer"
+                },
+                "visible": {
+                  "description": "表示する",
+                  "type": "boolean"
+                },
+                "width": {
+                  "description": "幅（ポイント）",
+                  "type": "number"
+                },
+                "zIndex": {
+                  "description": "兄弟の中での重なり順",
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "Image"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "anchor": {
+                  "description": "親の大きさが変わったときにコントロールが距離を保つ辺。top・bottom・left・right をカンマで区切って並べるか none（省略時 top,left）",
+                  "examples": [
+                    "top,left,right",
+                    "bottom,right",
+                    "top,bottom,left,right",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "backColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "borderColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "default": {
+                    "kind": "system",
+                    "value": "windowFrame"
+                  },
+                  "description": "BorderStyle が 1（Single）のときの枠の色"
+                },
+                "borderStyle": {
+                  "description": "枠線。0: None、1: Single",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "None",
+                    "Single"
+                  ]
+                },
+                "controlTipText": {
+                  "description": "ツールチップの文字列",
+                  "type": "string"
+                },
+                "controls": {
+                  "description": "旧形式の入れ子（parentId を使ったフラットな形式に直される）",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "enabled": {
+                  "description": "操作できる",
+                  "type": "boolean"
+                },
+                "height": {
+                  "description": "高さ（ポイント）",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "parentId から参照される安定した ID",
+                  "type": "string"
+                },
+                "left": {
+                  "description": "親の中での左端の位置（ポイント）",
+                  "type": "number"
+                },
+                "mouseIcon": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "MousePointer が 99（Custom）のときのマウス ポインター。アイコン（.ico）かカーソル（.cur）"
+                },
+                "mousePointer": {
+                  "default": 0,
+                  "description": "コントロールの上のマウス ポインター",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    13,
+                    14,
+                    15,
+                    99
+                  ],
+                  "enumDescriptions": [
+                    "Default",
+                    "Arrow",
+                    "Cross",
+                    "IBeam",
+                    "SizeNESW",
+                    "SizeNS",
+                    "SizeNWSE",
+                    "SizeWE",
+                    "UpArrow",
+                    "HourGlass",
+                    "NoDrop",
+                    "AppStarting",
+                    "Help",
+                    "SizeAll",
+                    "Custom"
+                  ]
+                },
+                "name": {
+                  "description": "VBA のコントロール名",
+                  "type": "string"
+                },
+                "observed": {
+                  "description": "Excel から取り込んだ観測値（スナップショット専用）",
+                  "type": "object"
+                },
+                "parentId": {
+                  "description": "親のコントロールの ID",
+                  "type": "string"
+                },
+                "picture": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "Image に埋め込む画像"
+                },
+                "pictureAlignment": {
+                  "description": "画像の位置。0: TopLeft、1: TopRight、2: Center、3: BottomLeft、4: BottomRight",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ],
+                  "enumDescriptions": [
+                    "TopLeft",
+                    "TopRight",
+                    "Center",
+                    "BottomLeft",
+                    "BottomRight"
+                  ]
+                },
+                "pictureSizeMode": {
+                  "description": "画像の大きさ。0: Clip、1: Stretch、3: Zoom",
+                  "enum": [
+                    0,
+                    1,
+                    3
+                  ],
+                  "enumDescriptions": [
+                    "Clip",
+                    "Stretch",
+                    "Zoom"
+                  ]
+                },
+                "progId": {
+                  "description": "コントロールを作るときの COM の ProgID",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "検査しない任意のプロパティ",
+                  "type": "object"
+                },
+                "specialEffect": {
+                  "default": 0,
+                  "description": "縁の立体感。0: Flat、1: Raised、2: Sunken、3: Etched、6: Bump",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6
+                  ],
+                  "enumDescriptions": [
+                    "Flat",
+                    "Raised",
+                    "Sunken",
+                    "Etched",
+                    "Bump"
+                  ]
+                },
+                "tabIndex": {
+                  "description": "Tab キーで移る順番",
+                  "type": "integer"
+                },
+                "tag": {
+                  "description": "コントロールに付ける任意の文字列",
+                  "type": "string"
+                },
+                "top": {
+                  "description": "親の中での上端の位置（ポイント）",
+                  "type": "number"
+                },
+                "type": {},
+                "unsupported": {
+                  "description": "取り込みで扱えなかったプロパティ",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "visible": {
+                  "description": "表示する",
+                  "type": "boolean"
+                },
+                "width": {
+                  "description": "幅（ポイント）",
+                  "type": "number"
+                },
+                "zIndex": {
+                  "description": "兄弟の中での重なり順",
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "Frame"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "anchor": {
+                  "description": "親の大きさが変わったときにコントロールが距離を保つ辺。top・bottom・left・right をカンマで区切って並べるか none（省略時 top,left）",
+                  "examples": [
+                    "top,left,right",
+                    "bottom,right",
+                    "top,bottom,left,right",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "backColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "borderColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "default": {
+                    "kind": "system",
+                    "value": "windowFrame"
+                  },
+                  "description": "BorderStyle が 1（Single）のときの枠の色"
+                },
+                "borderStyle": {
+                  "description": "枠線。0: None、1: Single",
+                  "enum": [
+                    0,
+                    1
+                  ],
+                  "enumDescriptions": [
+                    "None",
+                    "Single"
+                  ]
+                },
+                "caption": {
+                  "description": "フレームの見出し",
+                  "type": "string"
+                },
+                "controlTipText": {
+                  "description": "ツールチップの文字列",
+                  "type": "string"
+                },
+                "controls": {
+                  "description": "旧形式の入れ子（parentId を使ったフラットな形式に直される）",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "cycle": {
+                  "default": 0,
+                  "description": "最後のコントロールからの Tab の移り先。0: AllForms（フォームの次のコントロールへ）、2: CurrentForm（このフレームの最初に戻る）",
+                  "enum": [
+                    0,
+                    2
+                  ],
+                  "enumDescriptions": [
+                    "AllForms",
+                    "CurrentForm"
+                  ]
+                },
+                "enabled": {
+                  "description": "操作できる",
+                  "type": "boolean"
+                },
+                "font": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/font"
+                    }
+                  ],
+                  "description": "フォント（指定しない項目は既存の値を保持）"
+                },
+                "foreColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "height": {
+                  "description": "高さ（ポイント）",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "parentId から参照される安定した ID",
+                  "type": "string"
+                },
+                "left": {
+                  "description": "親の中での左端の位置（ポイント）",
+                  "type": "number"
+                },
+                "mouseIcon": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "MousePointer が 99（Custom）のときのマウス ポインター。アイコン（.ico）かカーソル（.cur）"
+                },
+                "mousePointer": {
+                  "default": 0,
+                  "description": "コントロールの上のマウス ポインター",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    13,
+                    14,
+                    15,
+                    99
+                  ],
+                  "enumDescriptions": [
+                    "Default",
+                    "Arrow",
+                    "Cross",
+                    "IBeam",
+                    "SizeNESW",
+                    "SizeNS",
+                    "SizeNWSE",
+                    "SizeWE",
+                    "UpArrow",
+                    "HourGlass",
+                    "NoDrop",
+                    "AppStarting",
+                    "Help",
+                    "SizeAll",
+                    "Custom"
+                  ]
+                },
+                "name": {
+                  "description": "VBA のコントロール名",
+                  "type": "string"
+                },
+                "observed": {
+                  "description": "Excel から取り込んだ観測値（スナップショット専用）",
+                  "type": "object"
+                },
+                "parentId": {
+                  "description": "親のコントロールの ID",
+                  "type": "string"
+                },
+                "picture": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "背景の画像"
+                },
+                "pictureAlignment": {
+                  "description": "画像の位置。0: TopLeft、1: TopRight、2: Center、3: BottomLeft、4: BottomRight",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ],
+                  "enumDescriptions": [
+                    "TopLeft",
+                    "TopRight",
+                    "Center",
+                    "BottomLeft",
+                    "BottomRight"
+                  ]
+                },
+                "pictureSizeMode": {
+                  "description": "画像の大きさ。0: Clip、1: Stretch、3: Zoom",
+                  "enum": [
+                    0,
+                    1,
+                    3
+                  ],
+                  "enumDescriptions": [
+                    "Clip",
+                    "Stretch",
+                    "Zoom"
+                  ]
+                },
+                "pictureTiling": {
+                  "default": false,
+                  "description": "背景の画像を全体に並べて敷き詰める",
+                  "type": "boolean"
+                },
+                "progId": {
+                  "description": "コントロールを作るときの COM の ProgID",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "検査しない任意のプロパティ",
+                  "type": "object"
+                },
+                "specialEffect": {
+                  "default": 3,
+                  "description": "縁の立体感。0: Flat、1: Raised、2: Sunken、3: Etched、6: Bump",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6
+                  ],
+                  "enumDescriptions": [
+                    "Flat",
+                    "Raised",
+                    "Sunken",
+                    "Etched",
+                    "Bump"
+                  ]
+                },
+                "tabIndex": {
+                  "description": "Tab キーで移る順番",
+                  "type": "integer"
+                },
+                "tag": {
+                  "description": "コントロールに付ける任意の文字列",
+                  "type": "string"
+                },
+                "top": {
+                  "description": "親の中での上端の位置（ポイント）",
+                  "type": "number"
+                },
+                "type": {},
+                "unsupported": {
+                  "description": "取り込みで扱えなかったプロパティ",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "visible": {
+                  "description": "表示する",
+                  "type": "boolean"
+                },
+                "width": {
+                  "description": "幅（ポイント）",
+                  "type": "number"
+                },
+                "zIndex": {
+                  "description": "兄弟の中での重なり順",
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "MultiPage"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "anchor": {
+                  "description": "親の大きさが変わったときにコントロールが距離を保つ辺。top・bottom・left・right をカンマで区切って並べるか none（省略時 top,left）",
+                  "examples": [
+                    "top,left,right",
+                    "bottom,right",
+                    "top,bottom,left,right",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "backColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "controlTipText": {
+                  "description": "ツールチップの文字列",
+                  "type": "string"
+                },
+                "controls": {
+                  "description": "旧形式の入れ子（parentId を使ったフラットな形式に直される）",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "enabled": {
+                  "description": "操作できる",
+                  "type": "boolean"
+                },
+                "font": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/font"
+                    }
+                  ],
+                  "description": "フォント（指定しない項目は既存の値を保持）"
+                },
+                "foreColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "height": {
+                  "description": "高さ（ポイント）",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "parentId から参照される安定した ID",
+                  "type": "string"
+                },
+                "left": {
+                  "description": "親の中での左端の位置（ポイント）",
+                  "type": "number"
+                },
+                "multiRow": {
+                  "default": false,
+                  "description": "タブを複数行にする",
+                  "type": "boolean"
+                },
+                "name": {
+                  "description": "VBA のコントロール名",
+                  "type": "string"
+                },
+                "observed": {
+                  "description": "Excel から取り込んだ観測値（スナップショット専用）",
+                  "type": "object"
+                },
+                "parentId": {
+                  "description": "親のコントロールの ID",
+                  "type": "string"
+                },
+                "progId": {
+                  "description": "コントロールを作るときの COM の ProgID",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "検査しない任意のプロパティ",
+                  "type": "object"
+                },
+                "selectedIndex": {
+                  "description": "選択するページの 0 から始まる番号（選択なしは -1）",
+                  "type": "integer"
+                },
+                "style": {
+                  "default": 0,
+                  "description": "タブの見た目。0: Tabs、1: Buttons、2: None",
+                  "enum": [
+                    0,
+                    1,
+                    2
+                  ],
+                  "enumDescriptions": [
+                    "Tabs",
+                    "Buttons",
+                    "None"
+                  ]
+                },
+                "tabFixedHeight": {
+                  "default": 0.0,
+                  "description": "タブの高さ（ポイント。0 はフォントに合わせる）",
+                  "maximum": 7200,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "tabFixedWidth": {
+                  "default": 0.0,
+                  "description": "タブの幅（ポイント。0 は各タブに合わせる）",
+                  "maximum": 7200,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "tabIndex": {
+                  "description": "Tab キーで移る順番",
+                  "type": "integer"
+                },
+                "tabOrientation": {
+                  "default": 0,
+                  "description": "タブの位置。0: Top、1: Bottom、2: Left、3: Right",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "enumDescriptions": [
+                    "Top",
+                    "Bottom",
+                    "Left",
+                    "Right"
+                  ]
+                },
+                "tabStop": {
+                  "default": true,
+                  "description": "Tab キーでフォーカスを移せる",
+                  "type": "boolean"
+                },
+                "tag": {
+                  "description": "コントロールに付ける任意の文字列",
+                  "type": "string"
+                },
+                "top": {
+                  "description": "親の中での上端の位置（ポイント）",
+                  "type": "number"
+                },
+                "type": {},
+                "unsupported": {
+                  "description": "取り込みで扱えなかったプロパティ",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "visible": {
+                  "description": "表示する",
+                  "type": "boolean"
+                },
+                "width": {
+                  "description": "幅（ポイント）",
+                  "type": "number"
+                },
+                "zIndex": {
+                  "description": "兄弟の中での重なり順",
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "Page"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "accelerator": {
+                  "description": "ページのアクセス キー",
+                  "type": "string"
+                },
+                "caption": {
+                  "description": "ページのタブの文字",
+                  "type": "string"
+                },
+                "controlTipText": {
+                  "description": "ページのツールチップ",
+                  "type": "string"
+                },
+                "controls": {
+                  "description": "旧形式の入れ子（parentId を使ったフラットな形式に直される）",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "enabled": {
+                  "description": "操作できる",
+                  "type": "boolean"
+                },
+                "id": {
+                  "description": "parentId から参照される安定した ID",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "VBA のコントロール名",
+                  "type": "string"
+                },
+                "observed": {
+                  "description": "Excel から取り込んだ観測値（スナップショット専用）",
+                  "type": "object"
+                },
+                "parentId": {
+                  "description": "親のコントロールの ID",
+                  "type": "string"
+                },
+                "picture": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "背景の画像"
+                },
+                "pictureAlignment": {
+                  "description": "画像の位置。0: TopLeft、1: TopRight、2: Center、3: BottomLeft、4: BottomRight",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ],
+                  "enumDescriptions": [
+                    "TopLeft",
+                    "TopRight",
+                    "Center",
+                    "BottomLeft",
+                    "BottomRight"
+                  ]
+                },
+                "pictureSizeMode": {
+                  "description": "画像の大きさ。0: Clip、1: Stretch、3: Zoom",
+                  "enum": [
+                    0,
+                    1,
+                    3
+                  ],
+                  "enumDescriptions": [
+                    "Clip",
+                    "Stretch",
+                    "Zoom"
+                  ]
+                },
+                "pictureTiling": {
+                  "default": false,
+                  "description": "背景の画像を全体に並べて敷き詰める",
+                  "type": "boolean"
+                },
+                "progId": {
+                  "description": "コントロールを作るときの COM の ProgID",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "検査しない任意のプロパティ",
+                  "type": "object"
+                },
+                "tabIndex": {
+                  "description": "Tab キーで移る順番",
+                  "type": "integer"
+                },
+                "tag": {
+                  "description": "ページに付ける任意の文字列",
+                  "type": "string"
+                },
+                "type": {},
+                "unsupported": {
+                  "description": "取り込みで扱えなかったプロパティ",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "visible": {
+                  "description": "表示する",
+                  "type": "boolean"
+                },
+                "zIndex": {
+                  "description": "兄弟の中での重なり順",
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "TabStrip"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "anchor": {
+                  "description": "親の大きさが変わったときにコントロールが距離を保つ辺。top・bottom・left・right をカンマで区切って並べるか none（省略時 top,left）",
+                  "examples": [
+                    "top,left,right",
+                    "bottom,right",
+                    "top,bottom,left,right",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "backColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "controlTipText": {
+                  "description": "ツールチップの文字列",
+                  "type": "string"
+                },
+                "controls": {
+                  "description": "旧形式の入れ子（parentId を使ったフラットな形式に直される）",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "enabled": {
+                  "description": "操作できる",
+                  "type": "boolean"
+                },
+                "font": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/font"
+                    }
+                  ],
+                  "description": "フォント（指定しない項目は既存の値を保持）"
+                },
+                "foreColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "height": {
+                  "description": "高さ（ポイント）",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "parentId から参照される安定した ID",
+                  "type": "string"
+                },
+                "left": {
+                  "description": "親の中での左端の位置（ポイント）",
+                  "type": "number"
+                },
+                "mouseIcon": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/picture"
+                    }
+                  ],
+                  "description": "MousePointer が 99（Custom）のときのマウス ポインター。アイコン（.ico）かカーソル（.cur）"
+                },
+                "mousePointer": {
+                  "default": 0,
+                  "description": "コントロールの上のマウス ポインター",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    13,
+                    14,
+                    15,
+                    99
+                  ],
+                  "enumDescriptions": [
+                    "Default",
+                    "Arrow",
+                    "Cross",
+                    "IBeam",
+                    "SizeNESW",
+                    "SizeNS",
+                    "SizeNWSE",
+                    "SizeWE",
+                    "UpArrow",
+                    "HourGlass",
+                    "NoDrop",
+                    "AppStarting",
+                    "Help",
+                    "SizeAll",
+                    "Custom"
+                  ]
+                },
+                "multiRow": {
+                  "default": false,
+                  "description": "タブを複数行にする",
+                  "type": "boolean"
+                },
+                "name": {
+                  "description": "VBA のコントロール名",
+                  "type": "string"
+                },
+                "observed": {
+                  "description": "Excel から取り込んだ観測値（スナップショット専用）",
+                  "type": "object"
+                },
+                "parentId": {
+                  "description": "親のコントロールの ID",
+                  "type": "string"
+                },
+                "progId": {
+                  "description": "コントロールを作るときの COM の ProgID",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "検査しない任意のプロパティ",
+                  "type": "object"
+                },
+                "selectedIndex": {
+                  "description": "選択するタブの 0 から始まる番号（選択なしは -1）",
+                  "type": "integer"
+                },
+                "style": {
+                  "default": 0,
+                  "description": "タブの見た目。0: Tabs、1: Buttons、2: None",
+                  "enum": [
+                    0,
+                    1,
+                    2
+                  ],
+                  "enumDescriptions": [
+                    "Tabs",
+                    "Buttons",
+                    "None"
+                  ]
+                },
+                "tabFixedHeight": {
+                  "default": 0.0,
+                  "description": "タブの高さ（ポイント。0 はフォントに合わせる）",
+                  "maximum": 7200,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "tabFixedWidth": {
+                  "default": 0.0,
+                  "description": "タブの幅（ポイント。0 は各タブに合わせる）",
+                  "maximum": 7200,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "tabIndex": {
+                  "description": "Tab キーで移る順番",
+                  "type": "integer"
+                },
+                "tabOrientation": {
+                  "default": 0,
+                  "description": "タブの位置。0: Top、1: Bottom、2: Left、3: Right",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "enumDescriptions": [
+                    "Top",
+                    "Bottom",
+                    "Left",
+                    "Right"
+                  ]
+                },
+                "tabStop": {
+                  "default": true,
+                  "description": "Tab キーでフォーカスを移せる",
+                  "type": "boolean"
+                },
+                "tabs": {
+                  "description": "TabStrip のタブ。空の配列はタブをすべて消す",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "accelerator": {
+                        "description": "タブのアクセス キー",
+                        "type": "string"
+                      },
+                      "caption": {
+                        "description": "タブに表示する文字",
+                        "type": "string"
+                      },
+                      "controlTipText": {
+                        "description": "タブのツールチップ",
+                        "type": "string"
+                      },
+                      "enabled": {
+                        "description": "タブを選べる",
+                        "type": "boolean"
+                      },
+                      "name": {
+                        "description": "タブの名前（TabStrip の中で大文字小文字を区別せずに一意）",
+                        "type": "string"
+                      },
+                      "tag": {
+                        "description": "タブに付ける任意の文字列",
+                        "type": "string"
+                      },
+                      "visible": {
+                        "description": "タブを表示する",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "tag": {
+                  "description": "コントロールに付ける任意の文字列",
+                  "type": "string"
+                },
+                "top": {
+                  "description": "親の中での上端の位置（ポイント）",
+                  "type": "number"
+                },
+                "type": {},
+                "unsupported": {
+                  "description": "取り込みで扱えなかったプロパティ",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "visible": {
+                  "description": "表示する",
+                  "type": "boolean"
+                },
+                "width": {
+                  "description": "幅（ポイント）",
+                  "type": "number"
+                },
+                "zIndex": {
+                  "description": "兄弟の中での重なり順",
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "ProgressBar"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "barColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "バーの色（省略時はシステム カラー highlight）"
+                },
+                "barHeight": {
+                  "description": "バーの太さ（ポイント。省略時 4.5）",
+                  "maximum": 1000,
+                  "minimum": 0.75,
+                  "type": "number"
+                },
+                "caption": {
+                  "description": "左上に表示する文字",
+                  "type": "string"
+                },
+                "controlTipText": {
+                  "description": "ツールチップの文字列",
+                  "type": "string"
+                },
+                "controls": {
+                  "description": "旧形式の入れ子（parentId を使ったフラットな形式に直される）",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "enabled": {
+                  "description": "操作できる",
+                  "type": "boolean"
+                },
+                "font": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/font"
+                    }
+                  ],
+                  "description": "フォント（指定しない項目は既存の値を保持）"
+                },
+                "foreColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "キャプションの文字色"
+                },
+                "height": {
+                  "description": "高さ（ポイント）",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "parentId から参照される安定した ID",
+                  "type": "string"
+                },
+                "left": {
+                  "description": "親の中での左端の位置（ポイント）",
+                  "type": "number"
+                },
+                "max": {
+                  "description": "最大値（省略時 100）",
+                  "type": "number"
+                },
+                "min": {
+                  "description": "最小値（省略時 0）",
+                  "type": "number"
+                },
+                "name": {
+                  "description": "VBA のコントロール名",
+                  "type": "string"
+                },
+                "observed": {
+                  "description": "Excel から取り込んだ観測値（スナップショット専用）",
+                  "type": "object"
+                },
+                "parentId": {
+                  "description": "親のコントロールの ID",
+                  "type": "string"
+                },
+                "progId": {
+                  "description": "コントロールを作るときの COM の ProgID",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "検査しない任意のプロパティ",
+                  "type": "object"
+                },
+                "showValue": {
+                  "description": "割合（56%）を右上に表示する（省略時 true）",
+                  "type": "boolean"
+                },
+                "tag": {
+                  "description": "コントロールに付ける任意の文字列",
+                  "type": "string"
+                },
+                "top": {
+                  "description": "親の中での上端の位置（ポイント）",
+                  "type": "number"
+                },
+                "trackColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "バーの下地の色（省略時 #D7D7D7）"
+                },
+                "type": {},
+                "unsupported": {
+                  "description": "取り込みで扱えなかったプロパティ",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "value": {
+                  "description": "現在の値（min と max の間）",
+                  "type": "number"
+                },
+                "valueColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "割合の文字色（省略時 grayText）"
+                },
+                "visible": {
+                  "description": "表示する",
+                  "type": "boolean"
+                },
+                "width": {
+                  "description": "幅（ポイント）",
+                  "type": "number"
+                },
+                "zIndex": {
+                  "description": "兄弟の中での重なり順",
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "FilePicker"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "allowMultiSelect": {
+                  "description": "複数のファイルを選べる（dialogType 1・3）",
+                  "type": "boolean"
+                },
+                "anchor": {
+                  "description": "親の大きさが変わったときにコントロールが距離を保つ辺。top・bottom・left・right をカンマで区切って並べるか none（省略時 top,left）",
+                  "examples": [
+                    "top,left,right",
+                    "bottom,right",
+                    "top,bottom,left,right",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "backColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "buttonCaption": {
+                  "description": "ボタンの文字（省略時 ...）",
+                  "type": "string"
+                },
+                "buttonName": {
+                  "description": "ダイアログの決定ボタンの文字",
+                  "type": "string"
+                },
+                "buttonWidth": {
+                  "description": "ボタンの幅（ポイント。省略時 24）",
+                  "maximum": 1000,
+                  "minimum": 0.75,
+                  "type": "number"
+                },
+                "controlTipText": {
+                  "description": "ツールチップの文字列",
+                  "type": "string"
+                },
+                "controls": {
+                  "description": "旧形式の入れ子（parentId を使ったフラットな形式に直される）",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "dialogType": {
+                  "description": "ダイアログの種類（msoFileDialogType。省略時 3: FilePicker）",
+                  "enum": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ],
+                  "enumDescriptions": [
+                    "Open",
+                    "SaveAs",
+                    "FilePicker",
+                    "FolderPicker"
+                  ]
+                },
+                "enabled": {
+                  "description": "操作できる",
+                  "type": "boolean"
+                },
+                "filterIndex": {
+                  "description": "最初に選ばれているファイルの種類（filters の 1 番目が 1）",
+                  "maximum": 1000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "filters": {
+                  "description": "ファイルの種類: [{ description, extensions }]（dialogType 1・3）",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "description": {
+                        "description": "種類の名前（\"Excel ブック\"）",
+                        "type": "string"
+                      },
+                      "extensions": {
+                        "description": "\"*.xlsx; *.xlsm\" のように ; で区切る",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "description",
+                      "extensions"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "font": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/font"
+                    }
+                  ],
+                  "description": "フォント（指定しない項目は既存の値を保持）"
+                },
+                "foreColor": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/color"
+                    }
+                  ],
+                  "description": "色（RGB、システム カラー、OLE の値）"
+                },
+                "height": {
+                  "description": "高さ（ポイント）",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "parentId から参照される安定した ID",
+                  "type": "string"
+                },
+                "initialFileName": {
+                  "description": "欄が空のときにダイアログが開く場所",
+                  "type": "string"
+                },
+                "initialView": {
+                  "description": "ダイアログの表示形式（msoFileDialogView。0 はダイアログの既定）",
+                  "maximum": 9,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "left": {
+                  "description": "親の中での左端の位置（ポイント）",
+                  "type": "number"
+                },
+                "locked": {
+                  "description": "欄を編集できない（ボタンでは選べる）",
+                  "type": "boolean"
+                },
+                "name": {
+                  "description": "VBA のコントロール名",
+                  "type": "string"
+                },
+                "observed": {
+                  "description": "Excel から取り込んだ観測値（スナップショット専用）",
+                  "type": "object"
+                },
+                "parentId": {
+                  "description": "親のコントロールの ID",
+                  "type": "string"
+                },
+                "progId": {
+                  "description": "コントロールを作るときの COM の ProgID",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "検査しない任意のプロパティ",
+                  "type": "object"
+                },
+                "tabIndex": {
+                  "description": "Tab キーで移る順番",
+                  "type": "integer"
+                },
+                "tag": {
+                  "description": "コントロールに付ける任意の文字列",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "欄のパス（複数は ; で区切る）",
+                  "type": "string"
+                },
+                "title": {
+                  "description": "ダイアログのタイトル",
+                  "type": "string"
+                },
+                "top": {
+                  "description": "親の中での上端の位置（ポイント）",
+                  "type": "number"
+                },
+                "type": {},
+                "unsupported": {
+                  "description": "取り込みで扱えなかったプロパティ",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "value": {
+                  "description": "text が無いときの欄のパス",
+                  "type": "string"
+                },
+                "visible": {
+                  "description": "表示する",
+                  "type": "boolean"
+                },
+                "width": {
+                  "description": "幅（ポイント）",
+                  "type": "number"
+                },
+                "zIndex": {
+                  "description": "兄弟の中での重なり順",
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          }
+        ],
+        "properties": {
+          "anchor": {
+            "description": "親の大きさが変わったときにコントロールが距離を保つ辺。top・bottom・left・right をカンマで区切って並べるか none（省略時 top,left）",
+            "examples": [
+              "top,left,right",
+              "bottom,right",
+              "top,bottom,left,right",
+              "none"
+            ],
+            "type": "string"
+          },
+          "controlTipText": {
+            "description": "ツールチップの文字列",
+            "type": "string"
+          },
+          "controls": {
+            "description": "旧形式の入れ子（parentId を使ったフラットな形式に直される）",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "enabled": {
+            "description": "操作できる",
+            "type": "boolean"
+          },
+          "height": {
+            "description": "高さ（ポイント）",
+            "type": "number"
+          },
+          "id": {
+            "description": "parentId から参照される安定した ID",
+            "type": "string"
+          },
+          "left": {
+            "description": "親の中での左端の位置（ポイント）",
+            "type": "number"
+          },
+          "name": {
+            "description": "VBA のコントロール名",
+            "type": "string"
+          },
+          "observed": {
+            "description": "Excel から取り込んだ観測値（スナップショット専用）",
+            "type": "object"
+          },
+          "parentId": {
+            "description": "親のコントロールの ID",
+            "type": "string"
+          },
+          "progId": {
+            "description": "コントロールを作るときの COM の ProgID",
+            "type": "string"
+          },
+          "properties": {
+            "description": "検査しない任意のプロパティ",
+            "type": "object"
+          },
+          "tabIndex": {
+            "description": "Tab キーで移る順番",
+            "type": "integer"
+          },
+          "tag": {
+            "description": "コントロールに付ける任意の文字列",
+            "type": "string"
+          },
+          "top": {
+            "description": "親の中での上端の位置（ポイント）",
+            "type": "number"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "Label",
+                  "TextBox",
+                  "ComboBox",
+                  "ListBox",
+                  "CommandButton",
+                  "CheckBox",
+                  "OptionButton",
+                  "ToggleButton",
+                  "SpinButton",
+                  "ScrollBar",
+                  "Image",
+                  "Frame",
+                  "MultiPage",
+                  "Page",
+                  "TabStrip",
+                  "ProgressBar",
+                  "FilePicker"
+                ]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "コントロールの種類"
+          },
+          "unsupported": {
+            "description": "取り込みで扱えなかったプロパティ",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "visible": {
+            "description": "表示する",
+            "type": "boolean"
+          },
+          "width": {
+            "description": "幅（ポイント）",
+            "type": "number"
+          },
+          "zIndex": {
+            "description": "兄弟の中での重なり順",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "type"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "coordinateSystem": {
+      "description": "位置と大きさの座標の基準",
+      "enum": [
+        "points",
+        "parent-relative"
+      ]
+    },
+    "form": {
+      "additionalProperties": false,
+      "description": "フォーム自体の設定",
+      "properties": {
+        "backColor": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/color"
+            }
+          ],
+          "description": "色（RGB、システム カラー、OLE の値）"
+        },
+        "borderColor": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/color"
+            }
+          ],
+          "default": {
+            "kind": "system",
+            "value": "buttonText"
+          },
+          "description": "BorderStyle が 1（Single）のときの枠の色"
+        },
+        "borderStyle": {
+          "description": "枠線。0: None、1: Single",
+          "enum": [
+            0,
+            1
+          ],
+          "enumDescriptions": [
+            "None",
+            "Single"
+          ]
+        },
+        "caption": {
+          "description": "フォームのタイトル バーの文字",
+          "type": "string"
+        },
+        "cycle": {
+          "default": 0,
+          "description": "Frame / Page の最後のコントロールからの Tab の移り先。0: AllForms（次へ）、2: CurrentForm（最初に戻る）",
+          "enum": [
+            0,
+            2
+          ],
+          "enumDescriptions": [
+            "AllForms",
+            "CurrentForm"
+          ]
+        },
+        "drawBuffer": {
+          "default": 32000,
+          "description": "描画用のバッファーの大きさ（ピクセル。新しいフォームは 32000）",
+          "maximum": 1048576,
+          "minimum": 16000,
+          "type": "integer"
+        },
+        "enabled": {
+          "default": true,
+          "description": "フォームを操作できる",
+          "type": "boolean"
+        },
+        "font": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/font"
+            }
+          ],
+          "description": "フォント（指定しない項目は既存の値を保持）"
+        },
+        "foreColor": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/color"
+            }
+          ],
+          "description": "色（RGB、システム カラー、OLE の値）"
+        },
+        "height": {
+          "description": "クライアント領域の高さ（ポイント）",
+          "minimum": 0,
+          "type": "number"
+        },
+        "helpContextId": {
+          "default": 0,
+          "description": "フォームのヘルプのトピック",
+          "maximum": 2147483647,
+          "minimum": -2147483648,
+          "type": "integer"
+        },
+        "keepScrollBarsVisible": {
+          "default": 12,
+          "description": "スクロールが要らなくても表示するスクロール バー（省略時 3: Both）",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "enumDescriptions": [
+            "None",
+            "Horizontal",
+            "Vertical",
+            "Both"
+          ]
+        },
+        "maximumHeight": {
+          "description": "RAS 独自。サイズを変えられる内側の高さの最大値（ポイント）。0 は制限なし",
+          "minimum": 0,
+          "type": "number"
+        },
+        "maximumWidth": {
+          "description": "RAS 独自。サイズを変えられる内側の幅の最大値（ポイント）。0 は制限なし",
+          "minimum": 0,
+          "type": "number"
+        },
+        "minimumHeight": {
+          "description": "RAS 独自。サイズを変えられる内側の高さの最小値（ポイント）。0 は制限なし",
+          "minimum": 0,
+          "type": "number"
+        },
+        "minimumWidth": {
+          "description": "RAS 独自。サイズを変えられる内側の幅の最小値（ポイント）。0 は制限なし",
+          "minimum": 0,
+          "type": "number"
+        },
+        "mouseIcon": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/picture"
+            }
+          ],
+          "description": "MousePointer が 99（Custom）のときのマウス ポインター。アイコン（.ico）かカーソル（.cur）"
+        },
+        "mousePointer": {
+          "default": 0,
+          "description": "フォームの上のマウス ポインター",
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            99
+          ],
+          "enumDescriptions": [
+            "Default",
+            "Arrow",
+            "Cross",
+            "IBeam",
+            "SizeNESW",
+            "SizeNS",
+            "SizeNWSE",
+            "SizeWE",
+            "UpArrow",
+            "HourGlass",
+            "NoDrop",
+            "AppStarting",
+            "Help",
+            "SizeAll",
+            "Custom"
+          ]
+        },
+        "name": {
+          "description": "VBA の UserForm コンポーネント名",
+          "type": "string"
+        },
+        "observed": {
+          "description": "Excel から取り込んだ観測値（スナップショット専用）",
+          "type": "object"
+        },
+        "picture": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/picture"
+            }
+          ],
+          "description": "フォームの背景の画像"
+        },
+        "pictureAlignment": {
+          "default": 2,
+          "description": "背景の画像の位置。0: TopLeft、1: TopRight、2: Center、3: BottomLeft、4: BottomRight",
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "enumDescriptions": [
+            "TopLeft",
+            "TopRight",
+            "Center",
+            "BottomLeft",
+            "BottomRight"
+          ]
+        },
+        "pictureSizeMode": {
+          "default": 0,
+          "description": "背景の画像の大きさ。0: Clip、1: Stretch、3: Zoom",
+          "enum": [
+            0,
+            1,
+            3
+          ],
+          "enumDescriptions": [
+            "Clip",
+            "Stretch",
+            "Zoom"
+          ]
+        },
+        "pictureTiling": {
+          "default": false,
+          "description": "背景の画像をフォーム全体に並べて敷き詰める",
+          "type": "boolean"
+        },
+        "resizable": {
+          "description": "RAS 独自。ユーザーがフォームの枠をドラッグしてサイズを変えられる（省略時 false）",
+          "type": "boolean"
+        },
+        "rightToLeft": {
+          "default": false,
+          "description": "右から左に読む",
+          "type": "boolean"
+        },
+        "scrollBars": {
+          "default": 12,
+          "description": "フォームのスクロール バー。0: None、1: Horizontal、2: Vertical、3: Both",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "enumDescriptions": [
+            "None",
+            "Horizontal",
+            "Vertical",
+            "Both"
+          ]
+        },
+        "scrollHeight": {
+          "default": 0.0,
+          "description": "スクロール領域の高さ（ポイント。0 はフォームの高さ）",
+          "maximum": 1000000,
+          "minimum": 0,
+          "type": "number"
+        },
+        "scrollLeft": {
+          "default": 0.0,
+          "description": "横方向のスクロール位置（ポイント）",
+          "maximum": 1000000,
+          "minimum": 0,
+          "type": "number"
+        },
+        "scrollTop": {
+          "default": 0.0,
+          "description": "縦方向のスクロール位置（ポイント）",
+          "maximum": 1000000,
+          "minimum": 0,
+          "type": "number"
+        },
+        "scrollWidth": {
+          "default": 0.0,
+          "description": "スクロール領域の幅（ポイント。0 はフォームの幅）",
+          "maximum": 1000000,
+          "minimum": 0,
+          "type": "number"
+        },
+        "showModal": {
+          "default": true,
+          "description": "Show がフォームを閉じるまで戻らない（省略時 true）",
+          "type": "boolean"
+        },
+        "specialEffect": {
+          "default": 0,
+          "description": "縁の立体感。0: Flat、1: Raised、2: Sunken、3: Etched、6: Bump",
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            6
+          ],
+          "enumDescriptions": [
+            "Flat",
+            "Raised",
+            "Sunken",
+            "Etched",
+            "Bump"
+          ]
+        },
+        "startUpPosition": {
+          "default": 1,
+          "description": "フォームを最初に表示する位置。0: Manual、1: CenterOwner、2: CenterScreen、3: WindowsDefault",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "enumDescriptions": [
+            "Manual",
+            "CenterOwner",
+            "CenterScreen",
+            "WindowsDefault"
+          ]
+        },
+        "tag": {
+          "description": "フォームに付ける任意の文字列（130 文字まで）",
+          "type": "string"
+        },
+        "whatsThisButton": {
+          "default": false,
+          "description": "タイトル バーに［?］ボタンを表示する",
+          "type": "boolean"
+        },
+        "whatsThisHelp": {
+          "default": false,
+          "description": "［?］によるヘルプを使う",
+          "type": "boolean"
+        },
+        "width": {
+          "description": "クライアント領域の幅（ポイント）",
+          "minimum": 0,
+          "type": "number"
+        },
+        "zoom": {
+          "default": 100,
+          "description": "コントロールを表示する倍率（%）",
+          "maximum": 400,
+          "minimum": 10,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "kind": {
+      "const": "ras.userform",
+      "description": "文書の種類"
+    },
+    "schemaVersion": {
+      "const": 1,
+      "description": "FormSpec のスキーマのバージョン"
+    },
+    "warnings": {
+      "description": "スナップショットとともに保存された警告",
+      "items": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "control": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "kind",
+    "basis",
+    "form",
+    "controls"
+  ],
+  "title": "RAS UserForm FormSpec v1",
+  "type": "object"
+}

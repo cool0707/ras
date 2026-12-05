@@ -23,3 +23,4 @@
 !dist/webview/formRunner.css
 !dist/webview/codicon.ttf
 !schemas/userform.schema.json
+!schemas/userform.schema.ja.json

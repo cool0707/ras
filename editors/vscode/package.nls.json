@@ -76,5 +76,6 @@
   "config.run.target.excel": "Excel (VBA): syncs the generated VBA to the workbook and runs it inside Excel. Debugging follows `ras.debug.excel`. Windows only.",
   "config.run.target.description": "Where \"Run\" (the CodeLens above functions, the ▶ button of the editor title bar) runs a function. It can be switched from the status bar. With the Excel stand-in or Excel (COM), \"Debug\" works on the same target (`excel` in `launch.json` still takes precedence).",
   "command.run.start": "Run",
-  "command.run.selectTarget": "Switch Run Target"
+  "command.run.selectTarget": "Switch Run Target",
+  "userform.schema.url": "./schemas/userform.schema.json"
 }
