@@ -37,6 +37,17 @@ pub fn controls_state(data: &[u8], sheets: &[String]) -> Json {
     Json::Object(out)
 }
 
+/// What Excel names and draws an object its VBA adds (`default_names::added`): `{ geom, ja, en }`.
+pub fn added_object(kind: &str) -> Option<serde_json::Value> {
+    default_names::added(kind)
+        .map(|(geom, ja, en)| serde_json::json!({ "geom": geom, "ja": ja, "en": en }))
+}
+
+/// The size of a picture in pixels of 96 dpi, as Excel sizes it (None for what is not one).
+pub fn picture_size(data: &[u8]) -> Option<(f64, f64)> {
+    crate::patch::picture_size(data)
+}
+
 /// The drawing objects (pictures, shapes, charts; not the controls) of the sheets `sheets` of the
 /// workbook file `data`, as the stand-in for Excel lists them in `Shapes`:
 /// `{ sheet: [{ name, kind, fillPicture, hidden, macro, text, from, to, anchor, items }] }`

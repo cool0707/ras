@@ -2316,6 +2316,9 @@ fn object_entry(
         "geom": prst,
         "flipH": flip("flipH"),
         "flipV": flip("flipV"),
+        "autoShapeType": super::default_names::auto_shape_type(prst),
+        // Degrees clockwise (`Shape.Rotation`).
+        "rot": xfrm(obj).map_or(0.0, |x| x.rot),
         "hidden": pr.is_some_and(|c| c.flag("hidden", false)),
         "macro": obj.attr("macro").unwrap_or("").trim_start_matches("[0]!"),
         "text": if obj.name == "sp" { shape_text(obj) } else { String::new() },

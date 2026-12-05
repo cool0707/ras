@@ -1,0 +1,506 @@
+//! What `ras book dump` and `ras book diff` show of a sheet besides its cells and the rules on
+//! them: the hyperlinks of its cells, its drawing objects and controls (by the names `ras book
+//! edit`'s `object` and `find` take), how its window shows it (frozen panes, zoom, gridlines,
+//! headings, view) and its protection; and the other workbooks the workbook links to. Each is an
+//! [`Item`] with a key to compare it by (`diff`), a line of text and its JSON.
+
+use std::collections::HashMap;
+
+use serde_json::{Value as Json, json};
+
+use crate::book::Book;
+use crate::{CellRef, RangeRef};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Link,
+    Object,
+    Window,
+    Protection,
+    ExternalLink,
+}
+
+impl Kind {
+    /// What it is called in the text (`ハイパーリンク`).
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Link => ras_i18n::tr!("ハイパーリンク", "Hyperlink"),
+            Kind::Object => ras_i18n::tr!("オブジェクト", "Object"),
+            Kind::Window => ras_i18n::tr!("表示", "View"),
+            Kind::Protection => ras_i18n::tr!("シートの保護", "Sheet protection"),
+            Kind::ExternalLink => ras_i18n::tr!("外部リンク", "External link"),
+        }
+    }
+
+    /// Its name in JSON (`ras book diff --format json`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Kind::Link => "hyperlink",
+            Kind::Object => "object",
+            Kind::Window => "window",
+            Kind::Protection => "protection",
+            Kind::ExternalLink => "externalLink",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub kind: Kind,
+    /// What it is compared by: the cell of a link, the number of an object in the drawing
+    /// (`#3`; the name of a control the drawing has no mirror of, with ` [2]` for the second of
+    /// the same name).
+    pub key: String,
+    pub text: String,
+    pub json: Json,
+}
+
+/// The items of sheet `si` of `book`, whose file is `bytes` (the objects and the protection are
+/// read from it): its links, its objects, its window and its protection, in that order.
+pub fn sheet_items(book: &Book, bytes: &[u8], si: usize) -> Vec<Item> {
+    let mut out = Vec::new();
+    let all = RangeRef::new(
+        CellRef::new(0, 0),
+        CellRef::new(crate::book::MAX_ROWS - 1, crate::book::MAX_COLS - 1),
+    );
+    for l in book.hyperlinks(si, all).unwrap_or_default() {
+        let mut to = l.address.clone();
+        if !l.sub_address.is_empty() {
+            if to.is_empty() {
+                to = l.sub_address.clone();
+            } else {
+                to = format!("{to}#{}", l.sub_address);
+            }
+        }
+        let mut text = format!("{} → {to}", l.at.a1());
+        if !l.tip.is_empty() {
+            text.push_str(&ras_i18n::trf!("（ヒント「{}」）", " (tip \"{}\")", l.tip));
+        }
+        out.push(Item {
+            kind: Kind::Link,
+            key: l.at.a1(),
+            text,
+            json: json!({ "cell": l.at.a1(), "address": l.address, "subAddress": l.sub_address, "screenTip": l.tip }),
+        });
+    }
+    let name = book.sheet_name(si).unwrap_or_default().to_string();
+    out.extend(objects(bytes, &name));
+    if let Ok(w) = book.window_of(si) {
+        if let Some(item) = window(&w) {
+            out.push(item);
+        }
+    }
+    if let Some(p) = crate::patch::protections(bytes)
+        .ok()
+        .and_then(|mut all| all.remove(&name))
+    {
+        out.push(protection(&p));
+    }
+    out
+}
+
+/// The other workbooks the workbook file `bytes` links to (`dir`: its folder).
+pub fn book_items(bytes: &[u8], dir: &str) -> Vec<Item> {
+    crate::external::workbook_links(bytes, dir)
+        .into_iter()
+        .map(|path| Item {
+            kind: Kind::ExternalLink,
+            key: path.clone(),
+            text: path.clone(),
+            json: json!(path),
+        })
+        .collect()
+}
+
+fn kind_label(kind: &str) -> &'static str {
+    match kind {
+        "picture" => ras_i18n::tr!("画像", "picture"),
+        "group" => ras_i18n::tr!("グループ", "group"),
+        "line" => ras_i18n::tr!("線", "line"),
+        "chart" => ras_i18n::tr!("グラフ", "chart"),
+        "textbox" => ras_i18n::tr!("テキスト ボックス", "text box"),
+        _ => ras_i18n::tr!("図形", "shape"),
+    }
+}
+
+/// The cell a marker of an anchor (`[col, colOff, row, rowOff]`) is in.
+fn marker_cell(m: &Json) -> Option<CellRef> {
+    Some(CellRef::new(m[2].as_u64()? as u32, m[0].as_u64()? as u32))
+}
+
+/// The drawing objects and the controls of a sheet, in the order of its drawing (the controls
+/// the drawing has no mirror of, after them).
+fn objects(bytes: &[u8], sheet: &str) -> Vec<Item> {
+    let parts = crate::view::Parts::read(bytes);
+    let controls = crate::view::controls_state(bytes, &[sheet.to_string()]);
+    let controls: Vec<Json> = controls[sheet].as_array().cloned().unwrap_or_default();
+    let mut used = vec![false; controls.len()];
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut out = Vec::new();
+    // By its number in the drawing (renamed, it is the same object), else by its name.
+    let mut push = |name: &str, id: Option<u64>, text: String, mut j: Json| {
+        let n = seen.entry(name.to_lowercase()).or_insert(0);
+        *n += 1;
+        let key = match id {
+            Some(id) => format!("#{id}"),
+            None if *n == 1 => name.to_string(),
+            None => format!("{name} [{n}]"),
+        };
+        j["name"] = json!(name);
+        out.push(Item {
+            kind: Kind::Object,
+            key,
+            text,
+            json: j,
+        });
+    };
+    for e in crate::view::drawing::sheet_shapes(&parts, sheet) {
+        let kind = e["kind"].as_str().unwrap_or_default();
+        if kind == "note" || kind == "vml" {
+            continue;
+        }
+        let name = e["name"].as_str().unwrap_or_default();
+        let from = marker_cell(&e["anchor"]["from"]);
+        let to = marker_cell(&e["anchor"]["to"]);
+        let place = match (from, to) {
+            (Some(a), Some(b)) if a != b => format!("{}:{}", a.a1(), b.a1()),
+            (Some(a), _) => a.a1(),
+            _ => String::new(),
+        };
+        let mut j = json!({ "kind": kind });
+        if let Some(a) = from {
+            j["topLeftCell"] = json!(a.a1());
+        }
+        if let Some(b) = to {
+            j["bottomRightCell"] = json!(b.a1());
+        }
+        let mut parts: Vec<String> = Vec::new();
+        let mut details = Vec::new();
+        if kind == "control" {
+            let i = controls.iter().position(|c| {
+                c["name"]
+                    .as_str()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
+                    || (e["id"].as_u64().is_some_and(|id| id > 0) && c["shapeId"] == e["id"])
+            });
+            let c = i.map(|i| {
+                used[i] = true;
+                &controls[i]
+            });
+            let (k, d) = control_text(c, &mut j);
+            parts.push(k);
+            details = d;
+        } else {
+            parts.push(kind_label(kind).to_string());
+        }
+        parts.push(ras_i18n::trf!("「{name}」", "\"{name}\""));
+        if !place.is_empty() {
+            parts.push(place);
+        }
+        parts.append(&mut details);
+        if kind != "control" {
+            if let Some(vba) = e["vbaName"].as_str().filter(|v| *v != name) {
+                parts.push(ras_i18n::trf!(
+                    "（VBA では「{vba}」）",
+                    "(\"{vba}\" in VBA)"
+                ));
+                j["vbaName"] = json!(vba);
+            }
+            let text = e["text"].as_str().unwrap_or_default();
+            if !text.is_empty() {
+                parts.push(ras_i18n::trf!(
+                    "文字 {}",
+                    "text {}",
+                    serde_json::to_string(text).unwrap_or_default()
+                ));
+                j["text"] = json!(text);
+            }
+            let m = e["macro"].as_str().unwrap_or_default();
+            if !m.is_empty() {
+                parts.push(ras_i18n::trf!("マクロ {m}", "macro {m}"));
+                j["macro"] = json!(m);
+            }
+            if e["hidden"].as_bool() == Some(true) {
+                parts.push(ras_i18n::tr!("非表示", "hidden").to_string());
+                j["hidden"] = json!(true);
+            }
+            if let Some(items) = e["items"].as_array().filter(|i| !i.is_empty()) {
+                let names: Vec<&str> = items.iter().filter_map(|i| i["name"].as_str()).collect();
+                parts.push(ras_i18n::trf!(
+                    "（中に {}）",
+                    "(holding {})",
+                    names.join(ras_i18n::tr!("・", ", "))
+                ));
+                j["items"] = json!(names);
+            }
+        }
+        push(
+            name,
+            e["id"].as_u64().filter(|i| *i > 0),
+            parts.join(" "),
+            j,
+        );
+    }
+    for (i, c) in controls.iter().enumerate() {
+        if used[i] {
+            continue;
+        }
+        let name = c["name"].as_str().unwrap_or_default();
+        let mut j = json!({ "kind": "control" });
+        let (k, d) = control_text(Some(c), &mut j);
+        let mut parts = vec![k, ras_i18n::trf!("「{name}」", "\"{name}\"")];
+        parts.extend(d);
+        push(name, None, parts.join(" "), j);
+    }
+    out
+}
+
+/// The kind of a control (`フォームの CheckBox`) and what it holds (`文字 "はい"`, `リンク $A$1`,
+/// `値 1`), and its JSON.
+fn control_text(c: Option<&Json>, j: &mut Json) -> (String, Vec<String>) {
+    let Some(c) = c else {
+        return (
+            ras_i18n::tr!("コントロール", "control").to_string(),
+            Vec::new(),
+        );
+    };
+    let activex = c["activex"].as_bool() == Some(true);
+    let kind = c["type"].as_str().unwrap_or_default();
+    j["type"] = json!(kind);
+    j["activeX"] = json!(activex);
+    let head = if activex {
+        ras_i18n::trf!("ActiveX の {kind}", "ActiveX {kind}")
+    } else {
+        ras_i18n::trf!("フォームの {kind}", "form {kind}")
+    };
+    let mut parts = Vec::new();
+    let caption = c["caption"]
+        .as_str()
+        .or_else(|| c["text"].as_str())
+        .unwrap_or_default();
+    if !caption.is_empty() {
+        parts.push(ras_i18n::trf!(
+            "文字 {}",
+            "text {}",
+            serde_json::to_string(caption).unwrap_or_default()
+        ));
+        j["text"] = json!(caption);
+    }
+    for (k, ja, en) in [
+        ("linkedCell", "リンク", "linked cell"),
+        ("listFillRange", "入力範囲", "input range"),
+        ("macro", "マクロ", "macro"),
+    ] {
+        if let Some(v) = c[k].as_str().filter(|v| !v.is_empty()) {
+            parts.push(format!("{} {v}", if ras_i18n::is_ja() { ja } else { en }));
+            j[k] = json!(v);
+        }
+    }
+    // (A button, a label or a group box has no value.)
+    let valued = matches!(
+        kind,
+        "CheckBox"
+            | "Radio"
+            | "List"
+            | "Drop"
+            | "Scroll"
+            | "Spin"
+            | "OptionButton"
+            | "ToggleButton"
+            | "TextBox"
+            | "ListBox"
+            | "ComboBox"
+            | "SpinButton"
+            | "ScrollBar"
+    );
+    let value = &c["value"];
+    let shown = match value {
+        _ if !valued => None,
+        Json::Null => None,
+        Json::String(s) if s.is_empty() => None,
+        Json::String(s) => Some(s.clone()),
+        v => Some(v.to_string()),
+    };
+    if let Some(v) = shown {
+        parts.push(ras_i18n::trf!("値 {v}", "value {v}"));
+        j["value"] = value.clone();
+    }
+    if c["visible"].as_bool() == Some(false) {
+        parts.push(ras_i18n::tr!("非表示", "hidden").to_string());
+        j["hidden"] = json!(true);
+    }
+    if c["enabled"].as_bool() == Some(false) {
+        parts.push(ras_i18n::tr!("無効", "disabled").to_string());
+        j["enabled"] = json!(false);
+    }
+    (head, parts)
+}
+
+/// How the window shows the sheet, when it is not as a new sheet shows (`window_of`).
+fn window(w: &Json) -> Option<Item> {
+    let mut parts = Vec::new();
+    let mut j = json!({});
+    if w["frozen"].as_bool() == Some(true) {
+        let (r, c) = (
+            w["splitRow"].as_u64().unwrap_or(0),
+            w["splitColumn"].as_u64().unwrap_or(0),
+        );
+        // The cell below and to the right of the frozen panes (Excel's ウィンドウ枠の固定 there).
+        let at = CellRef::new(r as u32, c as u32).a1();
+        parts.push(ras_i18n::trf!("ウィンドウ枠の固定 {at}", "frozen at {at}"));
+        j["freeze"] = json!(at);
+    }
+    let zoom = w["zoom"].as_u64().unwrap_or(100);
+    let view = w["view"].as_i64().unwrap_or(1);
+    // (A page break preview opens at 60% when the file does not say.)
+    if zoom != 100 {
+        parts.push(ras_i18n::trf!("倍率 {zoom}%", "zoom {zoom}%"));
+        j["zoom"] = json!(zoom);
+    }
+    match view {
+        2 => parts.push(ras_i18n::tr!("改ページ プレビュー", "page break preview").into()),
+        3 => parts.push(ras_i18n::tr!("ページ レイアウト", "page layout").into()),
+        _ => {}
+    }
+    if view != 1 {
+        j["view"] = json!(match view {
+            2 => "pageBreakPreview",
+            3 => "pageLayout",
+            _ => "normal",
+        });
+    }
+    for (k, ja, en) in [
+        ("gridlines", "枠線なし", "no gridlines"),
+        ("headings", "見出しなし", "no headings"),
+        ("zeros", "ゼロを表示しない", "zeros not shown"),
+    ] {
+        if w[k].as_bool() == Some(false) {
+            parts.push(if ras_i18n::is_ja() { ja } else { en }.to_string());
+            j[k] = json!(false);
+        }
+    }
+    (!parts.is_empty()).then(|| Item {
+        kind: Kind::Window,
+        key: String::new(),
+        text: parts.join(ras_i18n::tr!("、", ", ")),
+        json: j,
+    })
+}
+
+/// A protected sheet: whether it has a password, and what it still allows besides selecting cells.
+fn protection(p: &Json) -> Item {
+    let password = p["password"].as_bool() == Some(true);
+    let allowed: Vec<String> = p["allow"]
+        .as_object()
+        .map(|o| {
+            o.iter()
+                .filter(|(k, v)| {
+                    v.as_bool() == Some(true)
+                        && !matches!(k.as_str(), "selectLockedCells" | "selectUnlockedCells")
+                })
+                .map(|(k, _)| k.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut text = if password {
+        ras_i18n::tr!("パスワードあり", "with a password").to_string()
+    } else {
+        ras_i18n::tr!("パスワードなし", "no password").to_string()
+    };
+    if !allowed.is_empty() {
+        text.push_str(&ras_i18n::trf!(
+            "、許可: {}",
+            ", allowing {}",
+            allowed.join(", ")
+        ));
+    }
+    Item {
+        kind: Kind::Protection,
+        key: String::new(),
+        text,
+        json: json!({ "password": password, "allow": allowed }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::book::Book;
+    use crate::diff::{Opened, Options, diff_files, text};
+    use crate::dump::{self, Format};
+    use crate::patch::{apply, parse_ops};
+
+    const BOOK: &[u8] = include_bytes!("../tests/data/edit.xlsm");
+
+    fn edit(bytes: &[u8], ops: &str) -> Vec<u8> {
+        let ops = parse_ops(&serde_json::from_str(ops).unwrap(), Some("Data")).unwrap();
+        apply(bytes, &ops).unwrap()
+    }
+
+    #[test]
+    fn links_objects_window_and_protection_are_dumped_and_compared() {
+        let before = edit(
+            BOOK,
+            r#"[{"op":"shape","shape":"rect","at":"E2","text":"No.1"},
+                {"op":"link","range":"C2","url":"https://example.org/","tip":"説明"}]"#,
+        );
+        let after = edit(
+            &before,
+            r#"[{"op":"object","find":{"text":"No.1"},"rename":"枠","at":"F3"},
+                {"op":"link","range":"C3","to":"Summary!A1"},
+                {"op":"freeze","at":"B2"},
+                {"op":"protect"}]"#,
+        );
+        let mut book = Book::open_bytes(&after).unwrap();
+        let opts = dump::Options {
+            format: Format::Json,
+            file: Some(std::sync::Arc::new((after.clone(), String::new()))),
+            ..dump::Options::default()
+        };
+        let out: serde_json::Value =
+            serde_json::from_str(&dump::outline(&mut book, "a.xlsm", &opts).unwrap()).unwrap();
+        let data = &out["sheets"][0];
+        assert_eq!(data["name"], "Data");
+        assert_eq!(data["hyperlinks"].as_array().unwrap().len(), 3, "{data}");
+        assert_eq!(data["hyperlinks"][1]["subAddress"], "Summary!A1");
+        // (After the chart the workbook has.)
+        let shape = &data["objects"][1];
+        assert_eq!(shape["name"], "枠");
+        assert_eq!(shape["text"], "No.1");
+        assert_eq!(shape["topLeftCell"], "F3");
+        assert_eq!(data["window"]["freeze"], "B2");
+        assert_eq!(data["protection"]["password"], false);
+
+        let mut a = Book::open_bytes(&before).unwrap();
+        let d = diff_files(
+            Opened {
+                book: &mut a,
+                bytes: &before,
+                dir: "",
+            },
+            Opened {
+                book: &mut book,
+                bytes: &after,
+                dir: "",
+            },
+            &Options::default(),
+        )
+        .unwrap();
+        let kinds: Vec<(&str, bool, bool)> = d
+            .others
+            .iter()
+            .map(|o| (o.kind.key(), o.before.is_some(), o.after.is_some()))
+            .collect();
+        // The shape renamed and moved is the same one (its number in the drawing).
+        assert_eq!(
+            kinds,
+            [
+                ("hyperlink", false, true),
+                ("object", true, true),
+                ("window", false, true),
+                ("protection", false, true)
+            ],
+            "{}",
+            text(&d, 10)
+        );
+    }
+}

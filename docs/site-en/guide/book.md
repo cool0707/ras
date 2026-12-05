@@ -7,15 +7,15 @@ The `ras book` commands read workbook files without using Excel. They work on Ma
 
 | Command | Description |
 |---|---|
-| `ras book dump` | Prints sheets, used ranges, formulas, names, tables, data validation, conditional formatting and cell values as text, JSON, CSV or Markdown |
-| `ras book diff` | Prints the differences in cells and structure between two workbooks |
+| `ras book dump` | Prints sheets, used ranges, formulas, names, tables, data validation, conditional formatting, hyperlinks, shapes and controls, and cell values as text, JSON, CSV or Markdown |
+| `ras book diff` | Prints the differences in cells, structure, links, shapes and the like between two workbooks |
 | `ras book view` | Makes an HTML that shows sheets as a grid that looks close to Excel |
 | `ras book edit` | Edits cells as Excel does and writes them to the file ([Editing workbooks](book-edit.md)) |
 
 ## Viewing contents (ras book dump)
 
 ```sh
-ras book dump Book.xlsm                                   # list of sheets, used ranges, formulas, names, tables, data validation, conditional formatting
+ras book dump Book.xlsm                                   # list of sheets, used ranges, formulas, names, tables, data validation, conditional formatting, links, shapes
 ras book dump Book.xlsm --sheet Sheet1 --range A1:F20     # cell values and formulas (--formats adds number formats and displayed cell text)
 ras book dump Book.xlsm --sheet Sheet1 --format csv       # text (default) / json / csv / markdown
 ras book dump Book.xlsm --sheet Sheet1 --styles           # also the formats (font, fill, borders)
@@ -31,7 +31,7 @@ Names:
   Total = Sheet1!$C$5
 ```
 
-Formulas of the same shape that were copied down or to the right are combined into one line. A large sheet is printed by default up to 200 rows × 50 columns, and the range where it was cut off is shown (`--max-rows` / `--max-cols` / `--all`).
+Formulas of the same shape that were copied down or to the right are combined into one line. Hyperlinks, shapes and controls (the name, the top-left and bottom-right cells and the text: the names `object` and `find` of `ras book edit` take), the view such as frozen panes, the sheet protection and the external links are printed too (for example `Object: shape "Rectangle 1" H2:J4 text "Heading"`). A large sheet is printed by default up to 200 rows × 50 columns, and the range where it was cut off is shown (`--max-rows` / `--max-cols` / `--all`).
 
 With `--styles`, the cells whose format (font, fill, borders) differs from the workbook's default are printed after the cell values, cells with the same format together. Only what differs from the default is printed, so even a heavily formatted sheet stays short.
 
@@ -51,7 +51,7 @@ ras book diff Book.xlsm build/debug/workbooks/Book.xlsm   # differences in cells
 ras book diff before.xlsx after.xlsx --styles             # also the differences in formats (font, fill, borders)
 ```
 
-It also prints the addition, deletion and renaming of sheets, and the insertion and deletion of rows and columns (at several places too; inferred). The exit code is 0 if there is no difference and 1 if there is (spec §14.14).
+It also prints the addition, deletion and renaming of sheets, the insertion and deletion of rows and columns (at several places too; inferred), and hyperlinks, shapes and controls, views, sheet protection and external links added (`+`), deleted (`-`) and changed (`~`). Shapes are matched by their number in the drawing, so a renamed shape is a change. The exit code is 0 if there is no difference and 1 if there is (spec §14.14).
 
 With `--styles`, cells whose format changed are printed too (cells that have only a format and no value are compared as well).
 

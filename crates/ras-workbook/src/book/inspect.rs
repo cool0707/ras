@@ -69,6 +69,9 @@ pub struct SheetInfo {
     pub conditional: Vec<RuleInfo>,
     /// The notes of the cells (メモ), by rows.
     pub notes: Vec<super::NoteInfo>,
+    /// Its hyperlinks, objects, window and protection (`crate::extras`), when they were read
+    /// from the file (`ras book dump`).
+    pub extras: Vec<crate::extras::Item>,
 }
 
 fn sqref(s: &umya_spreadsheet::SequenceOfReferences) -> String {
@@ -245,6 +248,7 @@ impl Book {
             validations: Vec::new(),
             conditional: Vec::new(),
             notes: self.notes_of(si)?,
+            extras: Vec::new(),
         };
         let Ok(ws) = self.file.sheet(si) else {
             return Ok(info);

@@ -38,6 +38,12 @@ mod tests;
 mod validation;
 
 pub(crate) use conditional::rules_of as conditional_rules;
+pub(crate) use conditional::subtract;
+
+/// The size of a picture in pixels of 96 dpi, as Excel sizes it (`drawing::picture_info`).
+pub(crate) fn picture_size(data: &[u8]) -> Option<(f64, f64)> {
+    drawing::picture_info(data).map(|i| i.2)
+}
 pub use conditional::{CondFormat, CondRule, Managed, Threshold};
 pub(crate) use names::names_of;
 pub use names::{NameChange, NameDef};

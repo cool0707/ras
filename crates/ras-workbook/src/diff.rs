@@ -9,6 +9,7 @@ use serde_json::{Value as Json, json};
 
 use crate::book::{Book, CellInfo, StyleProps};
 use crate::dump::{literal, style_json, type_name};
+use crate::extras::{self, Item, Kind};
 use crate::{CellRef, RangeRef};
 
 /// One side of a changed cell.
@@ -94,15 +95,32 @@ pub struct Diff {
     pub structure: Vec<Structure>,
     pub cells: Vec<CellChange>,
     pub names: Vec<NameChange>,
+    /// Hyperlinks, objects, windows, protection and external links added, removed or changed
+    /// (only when the files were compared: [`diff_files`]).
+    pub others: Vec<OtherChange>,
+}
+
+/// An [`extras::Item`] added (`before` None), removed (`after` None) or changed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OtherChange {
+    /// The sheet (in the second workbook); None for the workbook's (external links).
+    pub sheet: Option<String>,
+    pub kind: Kind,
+    pub key: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
 }
 
 impl Diff {
     pub fn is_empty(&self) -> bool {
-        self.structure.is_empty() && self.cells.is_empty() && self.names.is_empty()
+        self.structure.is_empty()
+            && self.cells.is_empty()
+            && self.names.is_empty()
+            && self.others.is_empty()
     }
 
     pub fn total(&self) -> usize {
-        self.structure.len() + self.cells.len() + self.names.len()
+        self.structure.len() + self.cells.len() + self.names.len() + self.others.len()
     }
 }
 
@@ -461,6 +479,83 @@ pub fn diff_with(a: &mut Book, b: &mut Book, opts: &Options) -> Result<Diff, Str
     Ok(out)
 }
 
+/// A workbook and its file (its bytes and its folder), for [`diff_files`].
+pub struct Opened<'a> {
+    pub book: &'a mut Book,
+    pub bytes: &'a [u8],
+    pub dir: &'a str,
+}
+
+/// [`diff_with`], and the hyperlinks, objects, windows, protection and external links of the
+/// files compared ([`Diff::others`]).
+pub fn diff_files(a: Opened, b: Opened, opts: &Options) -> Result<Diff, String> {
+    let mut out = diff_with(a.book, b.book, opts)?;
+    let index = |book: &Book, name: &str| {
+        (0..book.sheet_count()).find(|i| book.sheet_name(*i) == Some(name))
+    };
+    // The sheets of the second workbook and what they were in the first (none for a new one).
+    let mut pairs: Vec<(Option<usize>, usize)> = Vec::new();
+    for j in 0..b.book.sheet_count() {
+        let name = b.book.sheet_name(j).unwrap_or_default().to_string();
+        let from = out
+            .structure
+            .iter()
+            .find_map(|s| match s {
+                Structure::SheetRenamed { from, to } if *to == name => Some(from.clone()),
+                _ => None,
+            })
+            .unwrap_or(name);
+        pairs.push((index(a.book, &from), j));
+    }
+    for (i, j) in pairs {
+        let before = i
+            .map(|i| extras::sheet_items(a.book, a.bytes, i))
+            .unwrap_or_default();
+        let after = extras::sheet_items(b.book, b.bytes, j);
+        let sheet = b.book.sheet_name(j).map(str::to_string);
+        others(sheet, &before, &after, &mut out.others);
+    }
+    others(
+        None,
+        &extras::book_items(a.bytes, a.dir),
+        &extras::book_items(b.bytes, b.dir),
+        &mut out.others,
+    );
+    Ok(out)
+}
+
+/// The items of `after` that are not in `before`, those gone, and those whose text changed.
+fn others(sheet: Option<String>, before: &[Item], after: &[Item], out: &mut Vec<OtherChange>) {
+    let find = |list: &[Item], i: &Item| {
+        list.iter()
+            .find(|x| x.kind == i.kind && x.key == i.key)
+            .map(|x| x.text.clone())
+    };
+    for i in before {
+        if find(after, i).is_none() {
+            out.push(OtherChange {
+                sheet: sheet.clone(),
+                kind: i.kind,
+                key: i.key.clone(),
+                before: Some(i.text.clone()),
+                after: None,
+            });
+        }
+    }
+    for i in after {
+        let was = find(before, i);
+        if was.as_deref() != Some(i.text.as_str()) {
+            out.push(OtherChange {
+                sheet: sheet.clone(),
+                kind: i.kind,
+                key: i.key.clone(),
+                before: was,
+                after: Some(i.text.clone()),
+            });
+        }
+    }
+}
+
 fn col_name(col: u32) -> String {
     CellRef::new(0, col).a1().trim_end_matches('1').to_string()
 }
@@ -619,14 +714,43 @@ pub fn text(d: &Diff, max_cells: usize) -> String {
             ),
         });
     }
-    out.push_str(&ras_i18n::trf!(
-        "差分 {} 件（構造 {}、セル {}、名前 {}）\n",
-        "{} differences (structure {}, cells {}, names {})\n",
-        d.total(),
-        d.structure.len(),
-        d.cells.len(),
-        d.names.len()
-    ));
+    for o in &d.others {
+        let at = o
+            .sheet
+            .as_ref()
+            .map(|s| format!("{s}: "))
+            .unwrap_or_default();
+        let label = o.kind.label();
+        out.push_str(&match (&o.before, &o.after) {
+            (None, Some(a)) => format!("+ {at}{label} {a}\n"),
+            (Some(b), None) => format!("- {at}{label} {b}\n"),
+            (b, a) => format!(
+                "~ {at}{label} {} → {}\n",
+                b.clone().unwrap_or_default(),
+                a.clone().unwrap_or_default()
+            ),
+        });
+    }
+    if d.others.is_empty() {
+        out.push_str(&ras_i18n::trf!(
+            "差分 {} 件（構造 {}、セル {}、名前 {}）\n",
+            "{} differences (structure {}, cells {}, names {})\n",
+            d.total(),
+            d.structure.len(),
+            d.cells.len(),
+            d.names.len()
+        ));
+    } else {
+        out.push_str(&ras_i18n::trf!(
+            "差分 {} 件（構造 {}、セル {}、名前 {}、リンク・オブジェクトなど {}）\n",
+            "{} differences (structure {}, cells {}, names {}, links, objects and others {})\n",
+            d.total(),
+            d.structure.len(),
+            d.cells.len(),
+            d.names.len(),
+            d.others.len()
+        ));
+    }
     out
 }
 
@@ -651,11 +775,17 @@ pub fn to_json(d: &Diff) -> Json {
         .iter()
         .map(|n| json!({ "name": n.name, "before": n.before, "after": n.after }))
         .collect();
+    let others: Vec<Json> = d
+        .others
+        .iter()
+        .map(|o| json!({ "kind": o.kind.key(), "sheet": o.sheet, "key": o.key, "before": o.before, "after": o.after }))
+        .collect();
     json!({
-        "summary": { "structure": d.structure.len(), "cells": d.cells.len(), "names": d.names.len(), "total": d.total() },
+        "summary": { "structure": d.structure.len(), "cells": d.cells.len(), "names": d.names.len(), "others": d.others.len(), "total": d.total() },
         "structure": structure,
         "cells": cells,
         "names": names,
+        "others": others,
     })
 }
 

@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 
+use serde_json::{Value as Json, json};
+
 use umya_spreadsheet::{
     Color, ConditionalFormatValueObject, ConditionalFormattingRule, EnumTrait, Style, Worksheet,
 };
@@ -1278,5 +1280,56 @@ fn shown_prop(f: &CondFx, prop: &str) -> Option<Val> {
         }
         "numberformat" => f.num_fmt.clone().map(Val::Text),
         _ => None,
+    }
+}
+
+impl Book {
+    /// The conditional formats of sheet `si` in priority order, for `FormatConditions` of the
+    /// stand-in: `[{ ranges: [[r1, c1, r2, c2]], type, operator, formulas, text, priority,
+    /// stopIfTrue, rank, percent, bottom, aboveAverage, timePeriod, format: { fill, color, bold,
+    /// italic, numberFormat } }]` (rows and columns from 1, colors #RRGGBB).
+    pub fn conditions_of(&self, si: usize) -> Result<Json> {
+        self.check_sheet(si)?;
+        let ws = self.file.sheet(si).map_err(|e| e.to_string())?;
+        let theme = self.file.theme().clone();
+        let css = |c: &Color| super::view::css_color(c, &theme);
+        let list = sheet_rules(ws)
+            .into_iter()
+            .map(|r| {
+                let mut format = serde_json::Map::new();
+                if let Some(d) = &r.dxf {
+                    if let Some(c) = d.fill.as_ref().and_then(css) {
+                        format.insert("fill".into(), json!(c));
+                    }
+                    if let Some(c) = d.color.as_ref().and_then(css) {
+                        format.insert("color".into(), json!(c));
+                    }
+                    for (k, v) in [("bold", d.bold), ("italic", d.italic), ("strike", d.strike), ("underline", d.underline)] {
+                        if let Some(v) = v {
+                            format.insert(k.into(), json!(v));
+                        }
+                    }
+                    if let Some(n) = &d.num_fmt {
+                        format.insert("numberFormat".into(), json!(n));
+                    }
+                }
+                json!({
+                    "ranges": r.ranges.iter().map(|x| [x.start.row + 1, x.start.col + 1, x.end.row + 1, x.end.col + 1]).collect::<Vec<_>>(),
+                    "type": r.kind,
+                    "operator": r.operator,
+                    "formulas": r.formulas,
+                    "text": r.text,
+                    "priority": if r.priority == i32::MAX { 0 } else { r.priority },
+                    "stopIfTrue": r.stop,
+                    "rank": r.rank,
+                    "percent": r.percent,
+                    "bottom": r.bottom,
+                    "aboveAverage": r.above_average,
+                    "timePeriod": r.time_period,
+                    "format": format,
+                })
+            })
+            .collect();
+        Ok(Json::Array(list))
     }
 }

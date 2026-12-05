@@ -38,7 +38,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | フォント・塗りつぶし・罫線・配置・表示形式・保護（ロック） | ✓ | ✓ `format` | ✓ `Font`・`Interior`・`Borders`・`numberFormat` など（テーマの色・濃淡は保存しない） |
 | 書式のクリア | ✓ | ✓ `clearFormats` | ✓ `clearFormats` |
 | 結合・結合の解除 | ✓ | ✓ `merge` / `unmerge` | ✓ `merge` / `unMerge` |
-| 条件付き書式の作成・編集 | ✓ | ✓ `conditional`・`conditionalRules` | ✗ `formatConditions`（結果を読む `displayFormat` は ✓） |
+| 条件付き書式の作成・編集 | ✓ | ✓ `conditional`・`conditionalRules` | △ `formatConditions.add`（セルの値・数式の規則）/ `delete`、塗りつぶし・フォント・表示形式（カラー スケールなどの追加は ✗）。結果を読む `displayFormat` は ✓ |
 
 ### 行と列
 
@@ -59,8 +59,8 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | フィルター（値・条件・トップテン） | ✓ | ✓ `filter`・`filterBy` | ✓ `autoFilter`・`showAllData` |
 | 色・アイコンでの絞り込みと並べ替え | ✗ | ✗ | ✗（`W0514`） |
 | フィルターオプション | ✗ | ✗ | ✓ `advancedFilter` |
-| テーブルの作成 | ✓ Ctrl+T | ✓ `table` | ✗ `listObjects`（読むこともできない） |
-| 入力規則の作成・編集 | ✓ | ✓ `validation`・`validate` | ✗ `Range.validation` |
+| テーブルの作成 | ✓ Ctrl+T | ✓ `table` | ✗ `listObjects.add`（読むのは ✓） |
+| 入力規則の作成・編集 | ✓ | ✓ `validation`・`validate` | ✓ `Range.validation`（`add`・`modify`・`delete`・プロパティ） |
 | 名前の定義 | ✓ | ✓ `name` | ✓ `Names.add`・`Name.delete`（コメントは ✗） |
 | 小計・ピボットテーブル | ✗ | ✗ | ✗ |
 
@@ -76,13 +76,13 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 
 | 操作 | シートプレビュー | `ras book edit` | Excel 互換レイヤー |
 |---|---|---|---|
-| 図形・テキスト ボックス・線の挿入 | ✓ | ✓ `shape` | ✗ `Shapes.addShape` / `addTextbox` / `addLine` |
-| 画像の挿入 | ✓ | ✓ `picture` | ✗ `Shapes.addPicture` |
-| フォームコントロールの挿入 | ✓ | ✓ `control` | ✗ `Shapes.addFormControl` |
-| ActiveX コントロールの挿入 | ✓ | ✓ `activeX` | ✗ `OLEObjects.add` |
+| 図形・テキスト ボックス・線の挿入 | ✓ | ✓ `shape` | △ `Shapes.addShape` / `addTextbox` / `addLine`（実行中だけ。保存しない） |
+| 画像の挿入 | ✓ | ✓ `picture` | △ `Shapes.addPicture`（実行中だけ） |
+| フォームコントロールの挿入 | ✓ | ✓ `control` | △ `Shapes.addFormControl`（実行中だけ） |
+| ActiveX コントロールの挿入 | ✓ | ✓ `activeX` | △ `OLEObjects.add`（実行中だけ） |
 | 移動・サイズの変更・削除 | ✓ | ✓ `object` | ✓ `Shape.left` / `top` / `width` / `height` / `delete` |
 | 図形の文字・塗りつぶし・線 | ✓ | ✓ `object` | ✓ `textFrame`・`fill`・`line` |
-| 回転・重なり順・位置関係・代替テキスト | ✓ | ✓ `object` | ✗ `rotation`・`zOrder`・`placement`・`alternativeText`（反転は読むだけ） |
+| 回転・重なり順・位置関係・代替テキスト | ✓ | ✓ `object` | △ `rotation`・`zOrder`・`placement`（実行中だけ）。`alternativeText` は ✗、反転は読むだけ |
 | 影・光彩・反射 | ✓ | ✓ `object` | ✗ |
 | コントロールの値・リンクするセル・入力範囲 | ✓ | ✓ `object` | ✓ `ControlFormat`・`OLEObject` |
 | マクロの登録 | ✓ | ✓ `macro` | ✓ `Shape.onAction` |
@@ -112,24 +112,24 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | セルの値・数式・表示形式 | ✓ | ✓ | ✓ |
 | 書式 | ✓ | △ `--styles`（フォント・塗りつぶし・罫線だけ。配置・保護・行と列全体の書式は出さない） | ✓ |
 | 結合セル・フィルター・名前 | ✓ | ✓ | ✓ |
-| テーブル | ✓ | ✓ | ✗ `listObjects` |
-| 入力規則 | ✓ | ✓ | ✗ `Range.validation` |
-| 条件付き書式 | ✓（結果を描く） | ✓（ルール） | △ 結果だけ（`displayFormat`） |
+| テーブル | ✓ | ✓ | ✓ `listObjects` |
+| 入力規則 | ✓ | ✓ | ✓ `Range.validation` |
+| 条件付き書式 | ✓（結果を描く） | ✓（ルール） | ✓ `formatConditions`・結果の `displayFormat` |
 | メモ | ✓ | ✓ | ✓ |
-| ハイパーリンク | ✓ | ✗ | ✓ |
-| 図形・画像・コントロール・グラフ | ✓ | ✗ | △ `Shapes`・`OLEObjects`（グラフは ✗） |
-| ウィンドウ枠の固定・表示の設定 | △ 固定と倍率 | ✗ | ✓ `Window` |
-| シートの保護の状態 | ✓ | ✗ | ✓ `protectContents` |
-| 外部リンク | ✗ | ✗ | ✓ `linkSources` |
+| ハイパーリンク | ✓ | ✓ | ✓ |
+| 図形・画像・コントロール・グラフ | ✓ | ✓（種類・名前・位置・文字。図形の書式とグラフの中身は ✗） | △ `Shapes`・`OLEObjects`（グラフは ✗） |
+| ウィンドウ枠の固定・表示の設定 | △ 固定と倍率 | ✓ | ✓ `Window` |
+| シートの保護の状態 | ✓ | ✓ | ✓ `protectContents` |
+| 外部リンク | ✗ | ✓ | ✓ `linkSources` |
 
 ## 揃っていないところ
 
 上の表から、揃えるための作業を取り出したものです。優先度と状態は [ROADMAP](ROADMAP.md#3-つの入口を揃える) に置きます。
 
-1. **互換レイヤーに無い編集（シートプレビューと `ras book edit` にはある）:** 図形・画像・コントロールの挿入（`Shapes.add*`・`OLEObjects.add`）、図形の回転・重なり順、テーブル（`ListObjects`）、入力規則（`Validation`）、条件付き書式（`FormatConditions`）、`Range.autoFill`・`replace`・`characters`。同じ編集の実装（`crates/ras-workbook` の `book` と `patch`）があるので、互換レイヤーのメンバーから呼ぶ。
+1. **互換レイヤーに無い編集（シートプレビューと `ras book edit` にはある）:** テーブルの作成と変更（`ListObjects.add` など。読むのはできる）、カラー スケール・データ バー・アイコン セットの条件付き書式の追加、`Range.autoFill`・`replace`・`characters`。互換レイヤーで追加した図形・コントロールと回転・重なり順は、実行中だけでブックに保存しない。同じ編集の実装（`crates/ras-workbook` の `book` と `patch`）があるので、互換レイヤーのメンバーから呼ぶ。
 2. **シートプレビューと `ras book edit` に無い編集（互換レイヤーにはある）:** 重複の削除、フィルターオプション、表示の設定の保存（倍率・枠線・見出し）、印刷範囲。
 3. **CLI に無いもの（シートプレビューにはある）:** 検索・置換（`ras book grep`。ROADMAP の 33）、CLI から単独で使える自動調整。
-4. **`ras book dump` / `diff` が出さないもの:** ハイパーリンク、図形・画像・コントロール、ウィンドウ枠の固定と表示の設定、シートの保護、外部リンク、配置などの書式。AI が `ras book edit` の `object`・`link` を使う前に、今の状態を知る手段が無い。
+4. **`ras book dump` / `diff` が出さないもの:** 配置などの書式、図形の書式（塗りつぶし・線など）とグラフの中身。
 5. **CLI の入口が分かれているもの:** シートの追加・複製・削除・名前の変更は `ras sheet`（`objects/` のファイルも変える）と `ras book edit --op sheet`（ブックだけ）、セルの編集は `--set` などのフラグと `--op` の 2 通りがある。使い分け（プロジェクトのブックは `ras sheet`、テスト用のブックは `--op`）をヘルプとガイドに書く。
 6. **どこにも無いもの:** グループ化・アウトライン、区切り位置、小計、グラフの挿入、ブックの保護、スレッド形式のコメント、色・アイコンでの絞り込み。入れるときは `Op` に足し、3 つの入口に同時に出す。
 

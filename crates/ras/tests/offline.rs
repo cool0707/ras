@@ -3112,6 +3112,159 @@ fn the_stand_in_matches_excel_in_texts_shapes_and_shown_formats() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Tables, input rules and conditional formats of the stand-in (`ListObjects`,
+/// `Range.Validation`, `Range.FormatConditions`), as Excel 2021 reads and changes them.
+#[test]
+fn the_stand_in_reads_and_changes_tables_input_rules_and_conditional_formats() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-35", &mut sales(), &[]);
+    let ops = r##"[{"op":"table","sheet":"Sheet1","range":"A1:C4","name":"売上"},
+        {"op":"validation","sheet":"Sheet1","range":"B2:B4","type":"whole","operator":"between","formula1":"0","formula2":"10"},
+        {"op":"conditional","sheet":"Sheet1","range":"C2:C4","type":"cellIs","operator":"lessThan","values":[300],"format":{"bold":true}}]"##;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Book.xlsx", "--op", ops]);
+    assert_eq!(code, 0, "{err}");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"export function go() {
+    const ws = Sheet1;
+    const t = ws.listObjects.item(1);
+    debug.print(t.name, t.range.address(), t.dataBodyRange.address(), t.listRows.count, t.listColumns.item("金額").dataBodyRange.address(), ws.range("B3").listObject.name, ws.range("E1").listObject === null);
+    const v = ws.range("B3").validation;
+    debug.print(v.type, v.operator, v.formula1, v.formula2, v.alertStyle, v.ignoreBlank);
+    try {
+        debug.print(ws.range("E1").validation.type);
+    } catch (e) {
+        debug.print("none", e.code);
+    }
+    const w = ws.range("E2:E5").validation;
+    w.add(xlValidateList, xlValidAlertStop, xlBetween, "甲,乙");
+    w.inputMessage = "選ぶ";
+    try {
+        w.add(xlValidateWholeNumber, xlValidAlertStop, xlBetween, 1, 2);
+    } catch (e) {
+        debug.print("again", e.code);
+    }
+    ws.range("E3").validation.delete();
+    debug.print(ws.range("E4").validation.formula1, ws.range("E5").validation.inputMessage, ws.range("E2").validation.type);
+    ws.range("F2").validation.add(xlValidateWholeNumber, xlValidAlertWarning, xlGreater, "=B2");
+    debug.print(ws.range("F2").validation.formula1, ws.range("F2").validation.alertStyle);
+    const fc = ws.range("C2:C4").formatConditions;
+    debug.print(fc.count, fc.item(1).type, fc.item(1).operator, fc.item(1).formula1, fc.item(1).appliesTo.address());
+    const c = ws.range("B2:B4").formatConditions.add(xlCellValue, xlGreater, "=4");
+    c.interior.color = rgb(255, 0, 0);
+    debug.print(c.priority, c.formula1, ws.range("B3").displayFormat.interior.color, ws.range("B2").displayFormat.interior.color);
+    ws.range("C2:C3").formatConditions.delete();
+    debug.print(ws.range("C2").formatConditions.count, ws.range("C4").formatConditions.item(1).appliesTo.address());
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "売上 $A$1:$C$4 $A$2:$C$4 3 $C$2:$C$4 売上 true",
+            "1 1 0 10 1 true",
+            // A cell without a rule: error 1004, as in Excel.
+            "none 1004",
+            "again 1004",
+            // The items of a list as given; a reference with `=`.
+            "甲,乙 選ぶ 3",
+            "=B2 2",
+            // The formulas of a conditional format always with `=`.
+            "1 1 6 =300 $C$2:$C$4",
+            "2 =4 255 16777215",
+            "0 $C$4",
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Objects the program adds on the stand-in (`Shapes.AddShape`, `AddTextbox`, `AddLine`,
+/// `AddFormControl`, `OLEObjects.Add`), turned and put in front or behind: named, numbered and
+/// placed as Excel 2021 does it.
+#[test]
+fn the_stand_in_adds_shapes_and_controls_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-34", &mut sales(), &[]);
+    let ops = r##"[{"op":"shape","sheet":"Sheet1","shape":"rect","at":"E2","text":"前から"}]"##;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Book.xlsx", "--op", ops]);
+    assert_eq!(code, 0, "{err}");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"function d(s: Excel.Shape): string {
+    return `${s.name} ${s.type} ${s.left},${s.top},${s.width},${s.height} ${s.topLeftCell.address(false, false)} ${s.placement}`;
+}
+
+export function go() {
+    const ws = Sheet1;
+    const r = ws.shapes.addShape(msoShapeRoundedRectangle, 10, 20, 100, 50);
+    r.textFrame.characters().text = "新しい";
+    debug.print(d(r), r.autoShapeType, r.textFrame2.textRange.text);
+    debug.print(d(ws.shapes.addShape(109, 30, 40, 60, 60)));
+    debug.print(d(ws.shapes.addTextbox(msoTextOrientationHorizontal, 50, 60, 80, 30)));
+    const l = ws.shapes.addLine(200, 10, 100, 60);
+    debug.print(d(l), l.horizontalFlip, l.verticalFlip);
+    debug.print(d(ws.shapes.addFormControl(xlButtonControl, 100, 100, 72, 24)));
+    const c = ws.shapes.addFormControl(xlCheckBox, 100, 130, 72, 24);
+    debug.print(d(c), c.controlFormat.value);
+    try {
+        ws.shapes.addFormControl(xlEditBox, 0, 0, 10, 10);
+    } catch (e) {
+        debug.print("edit box", e.code);
+    }
+    const o = ws.oleObjects().add("Forms.CommandButton.1", undefined, false, false, undefined, undefined, undefined, 300, 20, 90, 30);
+    debug.print(o.name, o.object.caption, o.left, o.top, o.placement, ws.oleObjects().add("Forms.CommandButton.1").name);
+    r.rotation = -30;
+    debug.print(r.rotation, r.left);
+    r.zOrder(msoSendToBack);
+    debug.print(r.zOrderPosition, ws.shapes.item(1).name, ws.shapes.item(2).name);
+    r.zOrder(msoBringForward);
+    debug.print(r.zOrderPosition, ws.shapes.count);
+    ws.shapes.item("Rounded Rectangle 2").delete();
+    debug.print(ws.shapes.addShape(msoShapeOval, 0, 0, 10, 10).name);
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed[..printed.len() - 1],
+        [
+            // The objects of the drawing are numbered from 2 (the one there is 2): named with
+            // their number less one.
+            "Rounded Rectangle 2 1 10,20,100,50 A2 1 5 新しい",
+            "Line Callout 1 3 2 30,40,60,60 A3 1",
+            "TextBox 4 17 50,60,80,30 A5 1",
+            "Straight Connector 5 9 100,10,100,50 B1 1 -1 0",
+            // The controls from 1025, on whole pixels.
+            "Button 1 8 99.75,99.75,72,24 B8 1",
+            "Check Box 2 8 99.75,129.75,72,24 B10 2 -4146",
+            "edit box 1004",
+            "CommandButton1 CommandButton1 300 19.5 2 CommandButton2",
+            "330 10",
+            // The shape of the file as VBA names it.
+            "1 Rounded Rectangle 2 Rectangle 1",
+            "2 9",
+        ],
+        "{out}"
+    );
+    // A number deleted is not used again while the program runs.
+    assert_eq!(printed[printed.len() - 1], "Oval 6", "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The dialogs of the `dialog` module answer themselves from `answerDialog` and from
 /// `ras run --dialog` (spec §14.11.15): the values go into the items, the button is pressed.
 #[test]

@@ -9,6 +9,7 @@ pub mod book;
 pub mod diff;
 pub mod dump;
 pub mod external;
+pub mod extras;
 pub mod js;
 pub mod patch;
 pub mod view;

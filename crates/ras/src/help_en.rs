@@ -170,7 +170,7 @@ const EN: &[(&str, &str)] = &[
     ("新しい見出しの名前", "The new tab name"),
     ("新しいコード名", "The new code name"),
     // ras book
-    ("ブックの中身をテキストで出力する（シートの指定がなければ、シートの一覧・使用範囲・数式・名前・テーブル）", "Print the contents of a workbook as text (without a sheet: the sheets, used ranges, formulas, names and tables)"),
+    ("ブックの中身をテキストで出力する（シートの指定がなければ、シートの一覧・使用範囲・数式・名前・テーブル。ハイパーリンク・図形とコントロール・ウィンドウ枠の固定・シートの保護・外部リンクも）", "Print the contents of a workbook as text (without a sheet: the sheets, used ranges, formulas, names and tables; hyperlinks, shapes and controls, frozen panes, sheet protection and external links too)"),
     ("セルを出力するシート（シート名・コード名・1 から始まる番号。複数指定できる）", "The sheet whose cells to print (a sheet name, a code name, or a number from 1; can be repeated)"),
     ("出力する範囲（例: A1:F20、Sheet1!A1:F20）。省略時はシートの使用範囲", "The range to print (e.g. A1:F20, Sheet1!A1:F20). The used range of the sheet when omitted"),
     ("出力形式", "The output format"),
@@ -204,7 +204,7 @@ const EN: &[(&str, &str)] = &[
     ("書き換えた後のブックのグリッド（`ras book view --stdout` と同じ HTML）を標準出力に出す", "Write the grid of the edited workbook (the HTML of `ras book view --stdout`) to the standard output"),
     ("--view の HTML を、セルの編集を受け付けるページにする", "Make the HTML of --view a page that accepts cell edits"),
     ("--view の HTML で、行数・列数の上限を付けずに表示する", "Show the HTML of --view without the limits on rows and columns"),
-    ("2 つのブックのセル（値・数式・表示形式。--styles で書式も）と構造（シート、行・列の挿入と削除の推定）の差分を出力する", "Print the differences between two workbooks: their cells (values, formulas, number formats; with --styles, formats too) and structure (sheets, likely inserted and deleted rows and columns)"),
+    ("2 つのブックのセル（値・数式・表示形式。--styles で書式も）と構造（シート、行・列の挿入と削除の推定）、ハイパーリンク・図形とコントロール・表示・シートの保護・外部リンクの差分を出力する", "Print the differences between two workbooks: their cells (values, formulas, number formats; with --styles, formats too), structure (sheets, likely inserted and deleted rows and columns), hyperlinks, shapes and controls, views, sheet protection and external links"),
     ("text 形式で出力するセルの数の上限", "The maximum number of cells printed in the text format"),
     ("セルの書式（フォント・塗りつぶし・罫線）の違いも出力する", "Also print the differences in the formats of the cells (font, fill, borders)"),
 ];
