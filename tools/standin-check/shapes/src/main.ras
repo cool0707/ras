@@ -1,0 +1,106 @@
+// Shapes, controls and notes (roadmap 19, 30), run on the stand-in and on Excel itself by
+// Check-StandIn.ps1 on the workbook it makes with shapes (New-ShapesSeed): where they are, what
+// they are called, and where they go when cells are inserted and deleted.
+
+function cell(f: () => Excel.Range): string {
+    try {
+        return f().address(false, false);
+    } catch (e) {
+        return `err${e.code}`;
+    }
+}
+
+function num(f: () => double): string {
+    try {
+        return `${round(f(), 2)}`;
+    } catch (e) {
+        return `err${e.code}`;
+    }
+}
+
+function list(title: string) {
+    console.log(`-- ${title}`);
+    let i = 0;
+    for (const s of Sheet1.shapes) {
+        i++;
+        const box = `${num(() => s.left)},${num(() => s.top)},${num(() => s.width)},${num(() => s.height)}`;
+        console.log(`${i} ${s.name} t${s.type} ${box} ${cell(() => s.topLeftCell)}:${cell(() => s.bottomRightCell)} v${s.visible}`);
+    }
+    for (const c of Sheet1.comments) {
+        console.log(`note ${c.parent.address(false, false)} ${c.shape.name} v${c.visible} ${c.text()}`);
+    }
+}
+
+/** The shapes as the workbook has them, and found by the names in the file. */
+export function names() {
+    list("start");
+    for (const n of ["正方形/長方形 1", "Rectangle 1", "楕円 2", "グループ化 12", "Group 12", "正方形/長方形 99", "Comment 7"]) {
+        try {
+            console.log(`${n} => ${Sheet1.shapes.item(n).name}`);
+        } catch (e) {
+            console.log(`${n} => err${e.code}`);
+        }
+    }
+    const g = Sheet1.shapes.item("Group 12");
+    for (const s of g.groupItems) console.log(`item ${s.name}`);
+}
+
+/** Notes added and deleted: their boxes are named by the order they were made. */
+export function notes() {
+    Sheet1.range("G10").addComment("new1");
+    Sheet1.range("A2").comment.delete();
+    Sheet1.range("G11").addComment("new2");
+    Sheet1.range("G10").comment.delete();
+    Sheet1.range("G12").addComment("new3");
+    Sheet1.range("C5").clearComments();
+    Sheet1.range("B20").addComment("new4");
+    list("notes");
+}
+
+export function insertRows() {
+    Sheet1.rows("3:4").insert();
+    list("insert rows 3:4");
+    Sheet1.rows(1).insert();
+    list("insert row 1");
+}
+
+export function deleteRows() {
+    Sheet1.rows("3:4").delete();
+    list("delete rows 3:4");
+    Sheet1.rows("6:9").delete();
+    list("delete rows 6:9");
+}
+
+export function insertColumns() {
+    Sheet1.columns("B").insert();
+    list("insert column B");
+    Sheet1.columns("F:G").insert();
+    list("insert columns F:G");
+}
+
+export function deleteColumns() {
+    Sheet1.columns("B").delete();
+    list("delete column B");
+    Sheet1.columns("D:E").delete();
+    list("delete columns D:E");
+}
+
+/** Cells (not whole rows or columns) inserted and deleted. */
+export function cells() {
+    Sheet1.range("A3:C4").insert(xlShiftDown);
+    list("insert A3:C4 down");
+    Sheet1.range("A3:C4").delete(xlShiftUp);
+    list("delete A3:C4 up");
+    Sheet1.range("B1:B30").insert(xlShiftToRight);
+    list("insert B1:B30 right");
+}
+
+/** Rows and columns made taller, wider, hidden. */
+export function sizes() {
+    Sheet1.rows(2).rowHeight = 40;
+    Sheet1.columns("B").columnWidth = 20;
+    list("row 2 40pt, column B 20");
+    Sheet1.rows("6:7").hidden = true;
+    Sheet1.columns("D").hidden = true;
+    list("rows 6:7 and column D hidden");
+}

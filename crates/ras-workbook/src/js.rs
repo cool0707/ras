@@ -444,6 +444,7 @@ pub const METHODS: &[&str] = &[
     "rangeBox",
     "anchorBox",
     "cellAt",
+    "markerAt",
     "names",
     "printArea",
     "setPrintArea",
@@ -795,6 +796,11 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             let i = sheet(b, a.u(0))?;
             let at = b.cell_at_point(i, a.f(1), a.f(2))?;
             Ok(json!([at.row + 1, at.col + 1]))
+        }
+        "markerAt" => {
+            let i = sheet(b, a.u(0))?;
+            let (c, dx, r, dy) = b.marker_at(i, a.f(1), a.f(2))?;
+            Ok(json!([c, dx, r, dy]))
         }
         "names" => Ok(names_json(b)),
         "printArea" => {

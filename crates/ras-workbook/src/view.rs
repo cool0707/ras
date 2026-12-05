@@ -12,6 +12,7 @@ use crate::diff::{self, Diff};
 
 pub mod chart;
 mod controls;
+mod default_names;
 pub mod drawing;
 mod emf;
 #[cfg(test)]

@@ -681,10 +681,12 @@ impl Sizes {
     /// The box of an anchor in pixels: (left, top, right, bottom).
     fn anchor(&self, an: &Anchor) -> Option<(f64, f64, f64, f64)> {
         use umya_spreadsheet::drawingml::EMU_PX;
+        // As Excel places it, an offset goes no further than its cell (in a hidden row, the
+        // marker is on the row's line).
         let at = |m: (u32, i64, u32, i64)| {
             (
-                self.x(m.0) + m.1 as f64 / EMU_PX,
-                self.y(m.2) + m.3 as f64 / EMU_PX,
+                self.x(m.0) + (m.1 as f64 / EMU_PX).min(self.w(m.0)),
+                self.y(m.2) + (m.3 as f64 / EMU_PX).min(self.h(m.2)),
             )
         };
         let (x, y) = match (an.from, an.pos) {
@@ -761,6 +763,24 @@ impl Book {
             .sizes(si)
             .ok_or_else(|| ras_i18n::tr!("シートがありません", "No such sheet").to_string())?;
         Ok(s.anchor(an).map(|(x, y, x2, y2)| points(x, y, x2, y2)))
+    }
+
+    /// The point `x`, `y` (points from the top left of sheet `si`) as a marker of a drawing's
+    /// anchor: the column (0-based), the offset in it, the row, the offset in it (EMU). On a line
+    /// between two cells, the later cell.
+    pub fn marker_at(&self, si: usize, x: f64, y: f64) -> Result<(u32, i64, u32, i64)> {
+        use umya_spreadsheet::drawingml::EMU_PX;
+        self.check_sheet(si)?;
+        let s = self
+            .sizes(si)
+            .ok_or_else(|| ras_i18n::tr!("シートがありません", "No such sheet").to_string())?;
+        let (c, dx, r, dy) = s.marker(x.max(0.0) / PT_PX, y.max(0.0) / PT_PX);
+        Ok((
+            c,
+            (dx * EMU_PX).round() as i64,
+            r,
+            (dy * EMU_PX).round() as i64,
+        ))
     }
 
     /// The cell (0-based row, column) at the point `x`, `y` (points from the top left of the

@@ -1229,6 +1229,36 @@ test("印刷範囲", () => {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The first test of a file without `beforeAll` opens the workbook itself: what it started from
+/// is the workbook's file (it was not open yet when the file started).
+#[test]
+fn test_diff_of_the_test_that_opened_the_workbook() {
+    if !has_node() {
+        return;
+    }
+    let t = r#"test("最初のテスト", () => {
+    Sheet1.range("H2").value = 5;
+    workbooks.add();
+    expect(1).toBe(2);
+});
+"#;
+    let dir = project(
+        "test-diff-unopened",
+        &mut sales(),
+        &[("src/report.ras", REPORT), ("test/first.test.ras", t)],
+    );
+    let (code, out, err) = ras(&dir, &["test"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(
+        out.contains("      テストの初めからの変更:\n        Sheet1:\n          H2\t（空） → 5\n"),
+        "{out}"
+    );
+    assert!(dir
+        .join("build/test/workbooks/first.test/.start/最初のテスト.xlsx")
+        .is_file());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn test_time_outs_only_and_what_test_files_may_hold() {
     if !has_node() {
@@ -3044,11 +3074,7 @@ fn the_stand_in_matches_excel_in_texts_shapes_and_shown_formats() {
     let names = "";
     for (const sh of ws.shapes) names += `${sh.name}:${sh.type} `;
     debug.print(names.trim(), ws.range("B3").comment.shape.name);
-    try {
-        debug.print(ws.shapes("Comment 1").topLeftCell.address());
-    } catch (e) {
-        debug.print("hidden", e.code);
-    }
+    debug.print(ws.shapes("Comment 1").topLeftCell.address());
     ws.range("E1").comment.visible = true;
     debug.print(ws.shapes("Comment 1").topLeftCell.address(false, false), ws.shapes("Comment 1").visible);
     for (const a of ["B2", "B3"]) {
@@ -3071,8 +3097,10 @@ fn the_stand_in_matches_excel_in_texts_shapes_and_shown_formats() {
             "写真No.2?3 e?ｱ 写真Ｎｏ．２？３　ｅ？ア 写真NO.2?3 E?ｱ 写真No.2〜3 é€ｱ",
             // `m` after an hour is the minute; before a second it stays the month.
             "20260102_150405 15:04 01:05",
+            // Named by their VML shape ids: the note of the file first, then the new one.
             "Comment 1:4 Comment 2:4 Comment 2",
-            "hidden 1004",
+            // A hidden note's box is where the file puts it, as Excel reads it.
+            "$F$1",
             "F1 -1",
             // B3 (5) is over 4: red, yellow, bold, solid; B2 (3) is as it is.
             "B2 0 16777215 false -4142 false",

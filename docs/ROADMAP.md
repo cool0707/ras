@@ -44,7 +44,6 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
 | 10 | P2 | Windows の Excel への橋渡し（`ras agent`） | Mac・Linux で作ったものを本物の Excel で確かめる。Windows の機械に常駐させ、ネットワーク越しに同期・マクロの実行・`ras test --excel`・結果のブックの取得を行う。self-hosted runner の CI の例は [テスト](site/guide/test.md) に書いた |
-| 3・7 | P2 | Excel の実機での確認: `ras test --excel` の失敗の差分（`.start/`）、テスト エクスプローラーから失敗したブックを開く導線 | 実装したが、Windows と Excel で動かしていない |
 | 16・21 | P3 | VBA で実行するテストファイルで `mock*`・`printed`・`toMatchSnapshot`・`useWorkbook`・`simulate` を使えるようにする | 今はこれらを使うファイルを、ファイルごと JavaScript から COM で実行する（遅く、`ras pack` と同じ VBA を通らない）。`mock*` には、生成する VBA の呼び出しを差し替え可能にする必要がある |
 | 22 | P3 | `ras excel run` がエラーを `RAS_LastError` で受け取る | 今はエラーのダイアログを読み取って知る。ダイアログを待たずに済む |
 | 31 | P3 | ダイアログの応答の残り | VBA にしたテストでは、応答で閉じないときのエラーが 40040 になる（クラスのメソッドで起きたエラー全般の制限）。`Application.InputBox`・`GetOpenFilename` など Office 自身のダイアログには応答できない。`ras excel compare` に応答の指定が無い |
@@ -64,9 +63,6 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
-| 19 | P2 | 図形の位置とメモの、Excel の実機との突き合わせ | 自動テストはあるが、`tools/standin-check` で比べていない |
-| 19 | P3 | フォーム・ActiveX コントロールの位置、セルの挿入・削除での図形の移動 | |
-| 30 | P3 | 図形の名前を Excel の VBA と同じにする（「正方形/長方形 1」→「Rectangle 1」）、メモの枠の番号を作った順にする | |
 | 25 | P3 | 外部リンクの更新・変更・解除（`BreakLink` など）、固定していない分割の保存 | |
 | 26 | P3 | 別の Excel のユーザーフォームの表示（今はモーダルのフォームに応答できない）、別の Excel へのこの Excel のオブジェクトの受け渡し、`GetObject` で動いている Excel につなぐ、シートプレビューの実行モードでの `OnTime` | |
 | 5 | P3 | 型定義にあって互換レイヤーに無いオブジェクト（`Characters`・`Validation` など）のメンバーの警告、実行するまで分からない引数（別のブックへのシートのコピーなど） | `ras check --target stand-in` の残り |
@@ -130,7 +126,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 16 | テストを VBA にして Excel の中で実行する（残りは上） | テスト | §14.12.7 |
 | 17 | 落ちやすい変換の警告（`W0315`） | コンパイラ | §2.6.6 |
 | 18 | シートの名前・見出しの部分一致の警告（`W0316`・`W0317`） | コンパイラ | §13.4 |
-| 19 | 互換レイヤーの図形の位置・メモ（残りは上） | 互換レイヤー | §14.10.8 |
+| 19 | 互換レイヤーの図形・コントロールの位置とメモ（`Placement`、セルの挿入・削除での移動。`tools/standin-check` で Excel と突き合わせ） | 互換レイヤー | §14.10.8 |
 | 21 | `ras test --excel` で `ras pack` と同じ VBA を通す、JavaScript で実行したファイルと理由の表示 | テスト | §14.12.7 |
 | 22 | 非対話のエラー（`RAS_ErrorDialogs`・`RAS_LastError`） | 言語 | §12.4.1 |
 | 23 | 中断された `ras test --excel` の Excel の後片付け | テスト | §14.12.7 |
@@ -138,7 +134,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 26 | 互換レイヤーの別の Excel（`CreateObject("Excel.Application")`）・`Application.OnTime`・`Application.Run` でプロジェクトの関数を呼ぶ（残りは上） | 互換レイヤー | §14.10.8 |
 | 28 | 2 次元配列の行の取り出し（`m[i]`）・`for...of`・`push` | 言語 | §4.5 の「2 次元配列の行」 |
 | 29 | VBA の 1 プロシージャ 64KB の上限の事前検出（`W0903`、インライン展開の打ち切り） | コンパイラ | §8.2、§13.8 |
-| 30 | 互換レイヤーの残りの違い（`strConv`・`format` の日付・メモの枠・`DisplayFormat`） | 互換レイヤー | §14.10.8 |
+| 30 | 互換レイヤーの残りの違い（`strConv`・`format` の日付・メモの枠と番号・`DisplayFormat`・図形の名前を VBA と同じ英語に） | 互換レイヤー | §14.10.8 |
 | 31 | ダイアログを Excel で通しで確かめる（`answerDialog`、`ras run --dialog`、`ras excel run --dialog` / `--msgbox` / `--inputbox`） | テスト | §14.11.15、§14.17 |
 
 項目の 16〜33 は、業務のマクロ（様式2Eチェッカーと、同じ作りの 5 つのチェッカー）を RAS に移植し、提出された報告書（数百冊）を Excel と突き合わせた作業（2026-12-01〜04）から出たものです。

@@ -1046,10 +1046,15 @@ fn an_embedded_file_without_a_picture_shows_an_icon_and_its_name() {
 
 #[test]
 fn the_shapes_the_stand_in_lists() {
-    // Pictures, shapes and text boxes with their anchor cells; not the controls (their mirrors).
+    // Pictures, shapes and text boxes with their anchor cells; the controls' mirrors as
+    // `control` (where they are, in the order of the drawing).
     let state = super::shapes_state(&book(false), &["Sheet1".to_string()]);
     let list = state["Sheet1"].as_array().unwrap();
-    let find = |name: &str| list.iter().find(|s| s["name"] == name).cloned();
+    let find = |name: &str| {
+        list.iter()
+            .find(|s| s["name"] == name && s["kind"] != "control")
+            .cloned()
+    };
     let pic = find("図 2").expect("the picture");
     assert_eq!(
         (pic["kind"].as_str(), pic["from"].clone()),
@@ -1065,8 +1070,18 @@ fn the_shapes_the_stand_in_lists() {
     );
     assert!(
         list.iter()
-            .all(|s| s["kind"] != "control"
-                && !s["name"].as_str().unwrap_or("").starts_with("CheckBox")),
+            .filter(|s| s["name"].as_str().unwrap_or("").starts_with("CheckBox"))
+            .all(|s| s["kind"] == "control" && s["anchor"]["from"].is_array()),
         "{list:#?}"
+    );
+    // Excel's VBA names; the editAs of the anchor.
+    let pic = find("図 2").unwrap();
+    assert_eq!(
+        (&pic["id"], &pic["vbaName"], &pic["editAs"]),
+        (
+            &serde_json::json!(3),
+            &serde_json::json!("Picture 2"),
+            &serde_json::json!("oneCell")
+        )
     );
 }

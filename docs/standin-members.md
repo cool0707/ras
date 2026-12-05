@@ -2,7 +2,7 @@
 
 RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。ここに無いオブジェクト（`Chart`・`Characters`・`Validation` など）のメンバーは検査しません。
 
-566 / 874 個のメンバーを互換レイヤーで使えます。
+567 / 874 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -502,7 +502,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Shape
 
-23 / 47 個
+24 / 47 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -536,7 +536,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `oleFormat` | `Shape.OLEFormat` | ✓ |
 | `onAction` | `Shape.OnAction` | ✓ |
 | `parent` | `Shape.Parent` | ✓ |
-| `placement` | `Shape.Placement` | ✗ |
+| `placement` | `Shape.Placement` | ✓ |
 | `rotation` | `Shape.Rotation` | ✗ |
 | `scaleHeight` | `Shape.ScaleHeight` | ✗ |
 | `scaleWidth` | `Shape.ScaleWidth` | ✗ |

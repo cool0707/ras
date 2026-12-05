@@ -1303,6 +1303,8 @@ function comError(e) {
  * one): a test of `ras test --excel` that made none left Excel as it found it.
  */
 let comCalls = 0;
+/** `ras test --excel`: `comCalls` when the copy of the workbook was found (as the file found it). */
+let testExcelCalls = -1;
 /** Runs `f`, a call on the COM object `o` (if given), with COM's errors made VBA's. */
 function comTry(f, o) {
     if (o !== undefined && (typeof o.isRemote !== "function" || o.isRemote())) comCalls++;
@@ -1370,6 +1372,7 @@ function connect() {
             app = book.get("Application", []);
             watchDialogs();
         });
+        testExcelCalls = comCalls;
         return;
     }
     const file = config.manifest.workbook ? path.resolve(config.root, config.manifest.workbook) : null;
@@ -1509,9 +1512,21 @@ function comTestHost() {
      * changes (snapshots taken in the meantime are all the same).
      */
     let unchanged = { calls: -1, snaps: new Set() };
+    /** The first snapshot, and whether nothing was done in Excel before it (it is the copy as written). */
+    let first = null;
+    let firstClean = false;
+    /** Closes every workbook and opens the copy as written. */
+    const reopenPristine = () => {
+        closeAll();
+        bridgeAway = false;
+        fs.copyFileSync(cfg.pristine, cfg.workbook);
+        book = openFile(cfg.workbook);
+    };
     comTests = {
         /** Copies of the open workbooks as they are now. */
         snapshot() {
+            connect();
+            const clean = comCalls === testExcelCalls;
             const snap = comTry(() => {
                 seq++;
                 const snapDir = path.join(dir, "snapshots", String(seq));
@@ -1526,7 +1541,20 @@ function comTestHost() {
             });
             if (unchanged.calls === comCalls) unchanged.snaps.add(snap);
             else unchanged = { calls: comCalls, snaps: new Set([snap]) };
+            if (first === null) {
+                first = snap;
+                firstClean = clean;
+            }
             return snap;
+        },
+        /**
+         * At the end of a test file: the workbooks as written again for the next file (on the
+         * stand-in each file opens the workbook anew), unless nothing changed them.
+         */
+        leave() {
+            if (testExcelCalls < 0) return;
+            if (first !== null && firstClean && unchanged.calls === comCalls && unchanged.snaps.has(first)) return;
+            comTry(reopenPristine);
         },
         /** Closes every workbook and opens what `snapshot` copied again (the project's in its place). */
         restore(snap) {
@@ -1583,6 +1611,24 @@ function comTestHost() {
                     return file;
                 });
             });
+        },
+        /** A new empty folder for the VBA test runtime to copy the workbooks into (`RAS_TSaveStart`). */
+        startDir() {
+            seq++;
+            const d = path.join(dir, "snapshots", String(seq));
+            fs.rmSync(d, { recursive: true, force: true });
+            fs.mkdirSync(d, { recursive: true });
+            return d;
+        },
+        /** The copies `RAS_TSaveStart` put in `d` ("<n>-<name>"), as `snapshot` gives them; null if none. */
+        startSnapshot(d) {
+            const ourName = path.basename(cfg.workbook).toLowerCase();
+            const books = fs.readdirSync(d)
+                .map((f) => /^(\d+)-(.+)$/.exec(f))
+                .filter((m) => m !== null)
+                .sort((a, b) => Number(a[1]) - Number(b[1]))
+                .map((m) => ({ name: m[2], file: path.join(d, m[0]), ours: m[2].toLowerCase() === ourName }));
+            return books.length ? { books } : null;
         },
         /** Saves the copies `snapshot` made into `dir`, named as `saveAll` names them: what a test started from. */
         saveSnapshotBooks(snap, outDir, base) {
@@ -1668,11 +1714,12 @@ function bridgeTestCalls(bridge, testJs) {
  * `ras test --excel`, a test file that runs as VBA (spec §14.12.7): runs its test number
  * `ordinal` (of `count`) in the workbook, `RAS_TestRun` of the module `RAS_Test`. Returns what
  * that returns: `[status, kind, hook, message, file, line, matcher, expected, actual, code]`.
+ * `startDir` (when not ""): where it copies the workbooks after the `beforeAll` hooks.
  */
-function runVbaTest(main, ordinal, count, projectDir, tempDir) {
+function runVbaTest(main, ordinal, count, projectDir, tempDir, startDir) {
     connect();
     const target = `'${String(get(book, "Name")).replace(/'/g, "''")}'!RAS_TestRun`;
-    return call(app, "Run", [target, main, ordinal, count, projectDir, tempDir]);
+    return call(app, "Run", [target, main, ordinal, count, projectDir, tempDir, startDir || ""]);
 }
 
 /** A value `Application.Run` passes as it is. */

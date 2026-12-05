@@ -70,7 +70,7 @@ description: 言語仕様（Draft v0.7）とコマンドの実装状況、仕様
 
 | 仕様 | 状態 | 補足 |
 |---|---|---|
-| §14.10 デバッグ実行（JavaScript ランタイム） | 実装済み | ユーザーフォーム（§14.10.7）は VS Code のパネルに表示する。キー入力・マウス・ドラッグのイベント、`ControlSource` は未対応。Excel への接続（`ras_com.node`）は Excel 2021（64bit）の実機で確認済み。ダイアログの監視（§14.10.6）は Excel の無い Windows 上の CI でメッセージ ボックスを相手に確認しており、Excel 2021 の実機でも、実行時エラー・コンパイル エラー・`MsgBox`・シートの削除の確認・選択が必要な「はい / いいえ」で確認済み。CI では Excel の無い Windows 上で `Scripting.Dictionary` 等を使って COM 呼び出しを確認している。Excel の無い環境でのExcel 互換レイヤー（§14.10.8、`ras_book.node`）は、RAS のプログラムを Node で動かしてセル・数式・保存結果を確かめる自動テスト（Linux / Windows）で確認しており、VS Code 上でも確認済み（`launch.json` の `answers`、一時停止中のシートプレビュー、フォーム）。Excel との突き合わせは `tools/standin-check` で行う（下の「検証状況」）。セルの挿入・削除、切り取り・コピー・貼り付け、並べ替え・フィルター、書式の保存、手動計算、ブック・シートのイベントも同じ自動テストで確認しており、イベントの順序、コピーが解除される操作、保存したブックを Excel で開いたときの書式は、Excel の実機と突き合わせて合わせた。図形の位置と大きさ（`Shape.Left` / `Top` / `Width` / `Height` / `TopLeftCell` / `BottomRightCell`、`Range.Left` など。行の高さ・列の幅から計算する）と、メモ（`Range.AddComment` / `Comment` / `Worksheet.Comments`。保存したブックに書き、`ras book view` / `dump` で表示する）も自動テストで確認しているが、Excel の実機との突き合わせはまだ。`super` 呼び出しを伴う継承は対象外 |
+| §14.10 デバッグ実行（JavaScript ランタイム） | 実装済み | ユーザーフォーム（§14.10.7）は VS Code のパネルに表示する。キー入力・マウス・ドラッグのイベント、`ControlSource` は未対応。Excel への接続（`ras_com.node`）は Excel 2021（64bit）の実機で確認済み。ダイアログの監視（§14.10.6）は Excel の無い Windows 上の CI でメッセージ ボックスを相手に確認しており、Excel 2021 の実機でも、実行時エラー・コンパイル エラー・`MsgBox`・シートの削除の確認・選択が必要な「はい / いいえ」で確認済み。CI では Excel の無い Windows 上で `Scripting.Dictionary` 等を使って COM 呼び出しを確認している。Excel の無い環境でのExcel 互換レイヤー（§14.10.8、`ras_book.node`）は、RAS のプログラムを Node で動かしてセル・数式・保存結果を確かめる自動テスト（Linux / Windows）で確認しており、VS Code 上でも確認済み（`launch.json` の `answers`、一時停止中のシートプレビュー、フォーム）。Excel との突き合わせは `tools/standin-check` で行う（下の「検証状況」）。セルの挿入・削除、切り取り・コピー・貼り付け、並べ替え・フィルター、書式の保存、手動計算、ブック・シートのイベントも同じ自動テストで確認しており、イベントの順序、コピーが解除される操作、保存したブックを Excel で開いたときの書式は、Excel の実機と突き合わせて合わせた。図形の位置と大きさ（`Shape.Left` / `Top` / `Width` / `Height` / `TopLeftCell` / `BottomRightCell`、`Range.Left` など。行の高さ・列の幅から計算する）と、メモ（`Range.AddComment` / `Comment` / `Worksheet.Comments`。保存したブックに書き、`ras book view` / `dump` で表示する）も自動テストで確認し、図形・コントロール・メモの名前・順・位置・行と列の挿入と削除・大きさの変更での動きは `tools/standin-check` で Excel の実機と突き合わせた（下の「検証状況」）。`super` 呼び出しを伴う継承は対象外 |
 
 ### シートプレビュー・ブックのツール
 
@@ -109,7 +109,7 @@ description: 言語仕様（Draft v0.7）とコマンドの実装状況、仕様
 
 **CLI・プロジェクト**
 
-- `ras test --excel` は Excel 2021 の実機で次を確認しています: VBA にしたテストファイルの実行（業務のチェッカーのテスト。`ras pack` と同じ VBA を通るので、VBA でだけ起きる不具合で失敗する）、テスト中に `ras` を強制終了しても起動した Excel と Node が残らないこと、記録した Excel だけを次の `ras test` が終了させること。失敗の差分（`.start/` のコピーとの比較）と、テスト エクスプローラーから失敗したブックを開く導線は、Excel の実機では未確認です。
+- `ras test --excel` は Excel 2021 の実機で次を確認しています: VBA にしたテストファイルの実行（業務のチェッカーのテスト。`ras pack` と同じ VBA を通るので、VBA でだけ起きる不具合で失敗する）、テスト中に `ras` を強制終了しても起動した Excel と Node が残らないこと、記録した Excel だけを次の `ras test` が終了させること、失敗したテストの差分（`.start/` のコピーとの比較。VBA にしたファイル・JavaScript で実行したファイル・テストの中で開いたブックのあるテスト）、VS Code のテスト エクスプローラーから実行して、失敗したテストのブックをメッセージのボタン・テストの右クリック・コマンドでシートプレビューに表示し、`.start/` との差分が強調されること。
 - 非対話のエラー（§12.4.1 の `RAS_ErrorDialogs` / `RAS_LastError`）は、Excel 2021 の実機で `Application.Run` がすぐ戻ることを確認しています。ダイアログの応答（`answerDialog`、`ras excel run --dialog` / `--msgbox` / `--inputbox`）は、`choose` と項目のあるダイアログの流れ、`MsgBox`・`InputBox` の応答が互換レイヤーと同じ結果になることを確認しています。
 - `ras run`・`ras test`・`ras book dump` / `diff` は、プロジェクトを作って `ras` を実行する自動テスト（`crates/ras/tests/offline.rs`。Linux の Node 22、Windows 11 の Node 26）で確認しています。VS Code の実行ファイルをランタイムに使う経路（PATH に Node が無いとき、`RAS_NODE` に指定したとき）は Windows で確認しています。macOS では未確認です。`ras book dump` の出力は xljs のテスト用ブック（入力規則・条件付き書式・テーブル）でも確かめています。Excel が保存した大きなブックでの速度は測っていません。
 
@@ -131,13 +131,14 @@ description: 言語仕様（Draft v0.7）とコマンドの実装状況、仕様
   - セルの数値の `typeName` は整数なら `Long` になる（VBA は `Double`）。空のセルと `Dictionary` に無いキーは、COM 経由では `Nothing` になる（VBA は `Empty`）。ランタイムが `Empty` と `Nothing` を区別しないため。
   - 列幅に収まらない数値・日付の `.text` は `#####` にならない。`Interior.ThemeColor` は `null` を返す。
   - VBE で開いたことのないブックに追加したシートの `codeName` は、Excel では空文字列（互換レイヤーは `Sheet2` など）。
-  - 図形の位置・`Range.Left` などの列の幅は、既定のフォントを游ゴシック 11pt（数字の幅 8 ピクセル）として計算する。既定のフォントの違うブック（Calibri など）では Excel と違う値になる。セルの挿入・削除で図形は動かない。
-  - 図形の名前はファイルに保存された名前のまま（日本語版 Excel が保存した「正方形/長方形 1」）で、Excel の VBA が返す「Rectangle 1」にはならない。メモの枠（`Comment N`）の番号は行の順で、Excel の作った順と違うことがある。
+  - 図形の位置・`Range.Left` などの列の幅は、既定のフォントを游ゴシック 11pt（数字の幅 8 ピクセル）として計算する。既定のフォントの違うブック（Calibri など）では Excel と違う値になる。
+  - メモの枠は、行全体・列全体でないセルの挿入・削除と、枠の左上がある列の削除では、Excel と違う位置・大きさになることがある（Excel の動きの規則が分からなかった）。
   - `Window` は、選んだセルを見えるようにするスクロールをしない（Excel はウィンドウの大きさで決める）。固定していない分割は保存しない。
   - COM 経由のデバッグ実行では、閉じていない `TextStream` が変数の寿命で解放されないため、そのファイルのあるフォルダーの削除がエラー 70 になることがある（VBA では参照がなくなった時点で閉じる）。
 - ウィンドウの情報（`Window`・`Workbook.LinkSources`・テーブルのフィルターの `FilterMode` / `ShowAllData`）は、業務のチェッカーのテストの報告書 20 冊を Excel 2021 と互換レイヤーで開き、開いたときのシート・アクティブ セル・選択範囲・外部リンクと、全シートの倍率・表示・枠線・見出し・固定・分割・スクロールを比べて、すべて同じでした。互換レイヤーと Excel で同じ変更をして保存したブックも、両方で同じに読めます。
 - `Application.OnTime`（呼ばれる時・順番・`LatestTime`・取り消し）と、`CreateObject("Excel.Application")` で起動した別の Excel（初期値、ブック・モジュールの変数が別々なこと、実行中の呼び出しが待つこと、`Run` の無いマクロ、`Quit` の後の呼び出し）は、Excel 2021 で測った結果に合わせています。業務のチェッカーの、冊数ごとに Excel を起動し直す一括チェックが、互換レイヤーと Excel で同じ結果になりました。
 - `strConv`（9 つの変換の指定）、`format` の日付の書式、`Shapes` のメモの枠（`msoComment`）、`Range.DisplayFormat` は、Excel 2021 で測った結果に合わせています。
+- 図形・コントロール・メモ（`tools/standin-check` の `shapes.*`）: Excel で作ったブック（図形の種類ごと、名前を変えた図形、グループ、`Placement` の 3 種類、フォームコントロール 3 つ、ActiveX コントロール 2 つ、行の順と違う順に作ったメモ）で、名前・`Shapes` の順・位置と大きさ・`TopLeftCell` / `BottomRightCell`・メモの名前を、行・列の挿入と削除、行全体・列全体でないセルの挿入と削除、行の高さ・列の幅・非表示の変更、メモの追加と削除の後に比べて、上に書いたメモの枠の違いのほかは同じでした（2026-12-05）。図形の英語の名前の表は、`AddShape` のすべての種類を Excel 2021 で作って、ファイルの名前と VBA の名前を並べて作りました。業務のチェッカーのテストの報告書 4 冊（図形 1,937 個）でも、`Shapes` の名前と順がすべて Excel と同じでした。
 - デバッグ実行のダイアログ監視は、Excel 2021 の実際のダイアログ（実行時エラー、コンパイル エラー、`MsgBox`、シートの削除の確認、「はい / いいえ」）で、`notify` と `dismiss` を確認しています。判定規則は [xlflow](https://github.com/harumiWeb/xlflow) が実機で確立したもの（ボタンをコントロール ID とアクセスキーで識別する、実行時エラーは「終了」で閉じる、など）に合わせています。
 
 **シートプレビュー・ブックのツール**

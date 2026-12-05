@@ -193,8 +193,9 @@ impl Book {
         true
     }
 
-    /// `Rows.Hidden = hidden` (`columns`: `Columns.Hidden`) for the lines `lo..=hi`. Hiding goes
-    /// no further than the used range: there is nothing to hide below it.
+    /// `Rows.Hidden = hidden` (`columns`: `Columns.Hidden`) for the lines `lo..=hi`. Hiding many
+    /// lines (whole columns' rows) goes no further than the used range; fewer are hidden all, past
+    /// it too (the objects on them move).
     pub fn set_hidden(
         &mut self,
         si: usize,
@@ -206,9 +207,12 @@ impl Book {
         self.check_sheet(si)?;
         let lines: Vec<u32> = if hidden {
             let used = self.used_range(si);
-            let last = used
-                .map_or(lo, |u| if columns { u.end.col } else { u.end.row })
-                .max(lo);
+            let last = if hi.saturating_sub(lo) < 4096 {
+                hi
+            } else {
+                used.map_or(lo, |u| if columns { u.end.col } else { u.end.row })
+                    .max(lo)
+            };
             (lo..=hi.min(last)).collect()
         } else {
             let sh = self.model.sheet(si).expect("checked");
