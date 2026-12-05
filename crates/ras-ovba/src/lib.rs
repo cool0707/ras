@@ -66,8 +66,8 @@ pub use sheets::{
     workbook_sheets, Place, SheetEdit, SheetEditReport, SheetEditRequest, SheetError, SheetInfo,
 };
 pub use source::{
-    extract_managed_region, merge_managed_region, procedure_names, replace_document_code,
-    strip_hand_written, RAS_BEGIN_MARKER, RAS_END_MARKER,
+    extract_managed_region, merge_managed_region, replace_document_code, strip_hand_written,
+    RAS_BEGIN_MARKER, RAS_END_MARKER,
 };
 /// The MS-OVBA compression ([`umya_spreadsheet::vba::compression`]).
 pub use umya_spreadsheet::vba::compression;

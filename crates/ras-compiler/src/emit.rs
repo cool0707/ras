@@ -10,6 +10,7 @@ use crate::runtime;
 use crate::vba::{
     code_line_size, file_header, print_module, Mapping, PrintOptions, VModule, VModuleKind,
 };
+use crate::vbatext;
 
 /// The encoding of a Windows code page VBA files are written in (`[target] codepage`), `None`
 /// for one RAS does not know.
@@ -136,8 +137,7 @@ type ProcOrigins = HashMap<(String, String), ProcOrigin>;
 
 /// E0903 / W0903: a procedure over or near VBA's limit of 64KB (spec §13.8). It points to the
 /// RAS function the procedure was built from, and names the inline expansions that add the most.
-fn proc_size_diag(m: &VModule, head: &str, bytes: usize, procs: &ProcOrigins) -> Diagnostic {
-    let proc_name = head.rsplit(' ').next().unwrap_or(head);
+fn proc_size_diag(m: &VModule, proc_name: &str, bytes: usize, procs: &ProcOrigins) -> Diagnostic {
     let origin = procs.get(&(m.name.to_lowercase(), proc_name.to_lowercase()));
     let kb = format!("{:.1}", bytes as f64 / 1024.0);
     let what = match origin {
@@ -222,15 +222,13 @@ fn split_long_line(line: &str) -> Option<Vec<String>> {
     let mut rest = line;
     while rest.len() > MAX_LINE {
         // Last split point before the limit that is outside a string literal.
-        let mut in_str = false;
         let mut best: Option<usize> = None;
-        for (i, ch) in rest.char_indices() {
+        for (i, _, part) in vbatext::parts(rest) {
             if i > MAX_LINE - 10 {
                 break;
             }
-            if ch == '"' {
-                in_str = !in_str;
-            } else if !in_str
+            // (A comment that is too long is split too: it goes on on the next line.)
+            if part != vbatext::Part::Str
                 && i > indent.len() + 8
                 && (rest[i..].starts_with(", ") || rest[i..].starts_with(" & "))
             {
@@ -287,20 +285,11 @@ fn sanitize_line(line: &str, codepage: u16) -> (String, Option<char>) {
         return (line.to_string(), None);
     }
     let mut out = String::with_capacity(line.len());
-    let mut in_str = false;
-    let mut in_comment = false;
     let mut bad = None;
-    for ch in line.chars() {
-        if !in_comment {
-            if ch == '"' {
-                in_str = !in_str;
-            } else if ch == '\'' && !in_str {
-                in_comment = true;
-            }
-        }
+    for (_, ch, part) in vbatext::parts(line) {
         if ch.is_ascii() || encodable(ch.encode_utf8(&mut [0; 4]), codepage) {
             out.push(ch);
-        } else if in_comment {
+        } else if part == vbatext::Part::Comment {
             out.push_str(&format!("\\u{{{:X}}}", ch as u32));
         } else {
             bad.get_or_insert(ch);
@@ -329,7 +318,7 @@ fn finish(
 ) -> OutputFile {
     let mut lines: Vec<String> = Vec::new();
     let mut new_mappings: Vec<Mapping> = Vec::new();
-    let mut proc_start: Option<(usize, String)> = None;
+    let mut proc_start: Option<String> = None;
     let mut proc_bytes = 0usize;
     let error = |diags: &mut Vec<Diagnostic>, code: &'static str, message: String| {
         diags.push(Diagnostic {
@@ -362,29 +351,15 @@ fn finish(
             }
         }
         // 64KB-per-procedure limit (spec §13.8)
-        let t = raw.trim_start();
-        // (The headers the printer of `vba.rs` writes: `Friend` for a member of a class whose
-        // signature has a `Type`.)
-        let is_header = ["Public ", "Private ", "Friend "]
-            .iter()
-            .filter_map(|vis| t.strip_prefix(vis))
-            .any(|rest| {
-                ["Sub ", "Function ", "Property "]
-                    .iter()
-                    .any(|kw| rest.starts_with(kw))
-            });
-        if is_header {
-            proc_start = Some((i, t.split('(').next().unwrap_or(t).to_string()));
+        if let Some(header) = vbatext::procedure_header(raw) {
+            proc_start = Some(header.name.to_string());
             proc_bytes = 0;
         }
         proc_bytes += code_line_size(raw);
-        if t.starts_with("End Sub")
-            || t.starts_with("End Function")
-            || t.starts_with("End Property")
-        {
-            if let Some((_, head)) = proc_start.take() {
+        if vbatext::is_procedure_end(raw) {
+            if let Some(name) = proc_start.take() {
                 if proc_bytes > WARN_PROC_BYTES {
-                    diags.push(proc_size_diag(m, &head, proc_bytes, procs));
+                    diags.push(proc_size_diag(m, &name, proc_bytes, procs));
                 }
             }
         }

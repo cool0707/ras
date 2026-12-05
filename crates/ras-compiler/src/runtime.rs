@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 
 use crate::config::Config;
+use crate::vbatext::{self, Part};
 
 const SOURCE: &str = include_str!("runtime.vba");
 
@@ -39,30 +40,25 @@ fn sections() -> Vec<Section> {
 pub fn identifiers(code: &str) -> HashSet<&str> {
     let mut set = HashSet::new();
     for line in code.lines() {
-        let bytes = line.as_bytes();
-        let mut i = 0;
-        let mut in_str = false;
-        while i < bytes.len() {
-            let b = bytes[i];
-            if in_str {
-                if b == b'"' {
-                    in_str = false;
+        // The start of the identifier being read.
+        let mut start: Option<usize> = None;
+        for (i, c, part) in vbatext::parts(line) {
+            let in_name = part == Part::Code
+                && (c.is_ascii_alphabetic() || c == '_' || (start.is_some() && c.is_ascii_digit()));
+            match (start, in_name) {
+                (None, true) => start = Some(i),
+                (Some(from), false) => {
+                    set.insert(&line[from..i]);
+                    start = None;
                 }
-                i += 1;
-            } else if b == b'"' {
-                in_str = true;
-                i += 1;
-            } else if b == b'\'' {
-                break;
-            } else if b.is_ascii_alphabetic() || b == b'_' {
-                let start = i;
-                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                    i += 1;
-                }
-                set.insert(&line[start..i]);
-            } else {
-                i += 1;
+                _ => {}
             }
+            if part == Part::Comment {
+                break;
+            }
+        }
+        if let Some(from) = start {
+            set.insert(&line[from..]);
         }
     }
     set

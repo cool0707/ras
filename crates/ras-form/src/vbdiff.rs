@@ -5,6 +5,8 @@
 //! declarations that the written code does not have were added in the VBE and can be taken
 //! over into the module's RAS file; a written procedure that changed or is gone is drift.
 
+use ras_compiler::vbatext::{self, strip_line_number, Part};
+
 /// A procedure (`Sub`, `Function`, `Property`) with the comment lines right above it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Procedure {
@@ -25,64 +27,34 @@ pub struct Parts {
     pub procedures: Vec<Procedure>,
 }
 
-/// Modifiers that may precede `Sub` / `Function` / `Property`.
-const MODIFIERS: [&str; 4] = ["public", "private", "friend", "static"];
-
-/// The kind and name of the procedure a line declares.
+/// The procedure a line starts: (the keyword its `End` line has, in lower case; its name).
 fn procedure_start(line: &str) -> Option<(String, String)> {
-    let mut words = strip_line_number(line).split_whitespace().peekable();
-    while words
-        .peek()
-        .is_some_and(|w| MODIFIERS.iter().any(|m| w.eq_ignore_ascii_case(m)))
-    {
-        words.next();
-    }
-    let keyword = words.next()?.to_ascii_lowercase();
-    let (end, prefix) = match keyword.as_str() {
-        "sub" | "function" => (keyword.clone(), String::new()),
-        "property" => {
-            let accessor = words.next()?.to_ascii_lowercase();
-            if !["get", "let", "set"].contains(&accessor.as_str()) {
-                return None;
-            }
-            (
-                "property".to_string(),
-                format!("{}{} ", accessor[..1].to_uppercase(), &accessor[1..]),
-            )
-        }
-        _ => return None,
+    let header = vbatext::procedure_header(strip_line_number(line))?;
+    let name = match header.kind.accessor() {
+        Some(accessor) => format!("{accessor} {}", header.name),
+        None => header.name.to_string(),
     };
-    let name = words.next()?.split('(').next()?;
-    if name.is_empty() {
-        return None;
-    }
-    Some((end, format!("{prefix}{name}")))
+    Some((header.kind.keyword().to_ascii_lowercase(), name))
 }
 
-/// A line without the line number RAS puts in front of statements (for `Erl`).
-fn strip_line_number(line: &str) -> &str {
-    let trimmed = line.trim_start();
-    let digits = trimmed.len()
-        - trimmed
-            .trim_start_matches(|c: char| c.is_ascii_digit())
-            .len();
-    if digits > 0 && trimmed[digits..].starts_with([' ', '\t']) {
-        trimmed[digits..].trim_start()
-    } else {
-        trimmed
-    }
+/// Whether the code of `line` (without its comment) is `text`, whatever its case.
+fn code_is(line: &str, text: &str) -> bool {
+    vbatext::split_comment(line)
+        .0
+        .trim()
+        .eq_ignore_ascii_case(text)
 }
 
 fn is_comment(line: &str) -> bool {
-    let t = line.trim_start();
-    t.starts_with('\'') || t.to_ascii_lowercase().starts_with("rem ")
+    let (code, comment) = vbatext::split_comment(line);
+    comment.is_some() && code.trim().is_empty()
 }
 
 fn first_words(line: &str, count: usize) -> String {
     let mut words = line
         .split_whitespace()
         .map(str::to_ascii_lowercase)
-        .filter(|w| !MODIFIERS.contains(&w.as_str()));
+        .filter(|w| !vbatext::PROC_MODIFIERS.contains(&w.as_str()));
     (0..count)
         .filter_map(|_| words.next())
         .collect::<Vec<_>>()
@@ -116,13 +88,7 @@ pub fn split(code: &str) -> Parts {
             let mut j = i;
             loop {
                 text.push(lines[j]);
-                let done = strip_line_number(lines[j])
-                    .to_ascii_lowercase()
-                    .split('\'')
-                    .next()
-                    .unwrap_or_default()
-                    .trim()
-                    == end_line;
+                let done = code_is(strip_line_number(lines[j]), &end_line);
                 j += 1;
                 if done || j >= lines.len() {
                     break;
@@ -155,10 +121,10 @@ pub fn split(code: &str) -> Parts {
         let mut statement: Vec<&str> = Vec::new();
         loop {
             statement.push(lines[j]);
-            let this = lines[j].trim().to_ascii_lowercase();
             let done = match block_end {
-                Some(end) => this.split('\'').next().unwrap_or_default().trim() == end,
-                None => !lines[j].trim_end().ends_with(" _"),
+                Some(end) => code_is(lines[j], end),
+                // (A comment goes on on the next line too.)
+                None => !vbatext::is_continued(lines[j]),
             };
             j += 1;
             if done || j >= lines.len() {
@@ -185,12 +151,9 @@ fn normalized(text: &str) -> String {
         if line.is_empty() || line.starts_with("Attribute ") {
             continue;
         }
-        let mut in_string = false;
         let mut pending_space = false;
-        for c in line.chars() {
-            if c == '"' {
-                in_string = !in_string;
-            }
+        for (_, c, part) in vbatext::parts(line) {
+            let in_string = part == Part::Str;
             if !in_string && c.is_whitespace() {
                 pending_space = true;
                 continue;

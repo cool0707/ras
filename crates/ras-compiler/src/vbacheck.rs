@@ -19,6 +19,8 @@
 
 use std::collections::HashMap;
 
+use crate::vbatext::{self, Part};
+
 /// The configurations the code is checked for: (description, `VBA7`, `Win64`).
 const CONFIGS: &[(&str, bool, bool)] = &[("32bit", true, false), ("64bit", true, true)];
 
@@ -68,41 +70,10 @@ pub fn check(code: &str) -> Vec<String> {
 /// its comment).
 type Logical = (usize, String);
 
-/// Strips a comment (outside a string literal); `None` when a string literal is not closed.
-fn strip_comment(line: &str) -> Option<String> {
-    let mut out = String::new();
-    let mut in_str = false;
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        if in_str {
-            out.push(c);
-            if c == '"' {
-                if chars.peek() == Some(&'"') {
-                    out.push(chars.next().unwrap_or('"'));
-                } else {
-                    in_str = false;
-                }
-            }
-            continue;
-        }
-        match c {
-            '"' => {
-                in_str = true;
-                out.push(c);
-            }
-            '\'' => break,
-            _ => out.push(c),
-        }
-    }
-    if in_str {
-        return None;
-    }
-    // `Rem` comments.
-    let t = out.trim_start();
-    if t.eq_ignore_ascii_case("rem") || t.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("rem ")) {
-        return Some(String::new());
-    }
-    Some(out)
+/// The code of a line (without its comment); `None` when a string literal is not closed.
+fn strip_comment(line: &str) -> Option<&str> {
+    let (code, _) = vbatext::split_comment(line);
+    (!vbatext::has_open_string(code)).then_some(code)
 }
 
 fn logical_lines(code: &str, out: &mut Vec<String>) -> Vec<Logical> {
@@ -120,12 +91,12 @@ fn logical_lines(code: &str, out: &mut Vec<String>) -> Vec<Logical> {
             ));
             continue;
         };
-        let trimmed = text.trim_end();
-        let continued = trimmed.ends_with(" _") || trimmed == "_";
+        let continued = vbatext::is_continued(text);
         let body = if continued {
+            let trimmed = text.trim_end();
             trimmed[..trimmed.len() - 1].to_string()
         } else {
-            text.clone()
+            text.to_string()
         };
         match current.as_mut() {
             Some((_, acc, n)) => {
@@ -156,27 +127,16 @@ fn logical_lines(code: &str, out: &mut Vec<String>) -> Vec<Logical> {
 fn words(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut word = String::new();
-    let mut in_str = false;
-    for c in line.chars() {
-        if c == '"' {
-            in_str = !in_str;
-            if !word.is_empty() {
-                out.push(std::mem::take(&mut word));
-            }
-            continue;
-        }
-        if in_str {
-            continue;
-        }
-        if c.is_alphanumeric() || c == '_' || c == '#' || c == '$' {
+    for (_, c, part) in vbatext::parts(line) {
+        if part == Part::Code && (c.is_alphanumeric() || c == '_' || c == '#' || c == '$') {
             word.push(c);
-        } else {
-            if !word.is_empty() {
-                out.push(std::mem::take(&mut word));
-            }
-            if c == ':' || c == '(' || c == ')' || c == '=' || c == ',' {
-                out.push(c.to_string());
-            }
+            continue;
+        }
+        if !word.is_empty() {
+            out.push(std::mem::take(&mut word));
+        }
+        if part == Part::Code && (c == ':' || c == '(' || c == ')' || c == '=' || c == ',') {
+            out.push(c.to_string());
         }
     }
     if !word.is_empty() {
@@ -322,14 +282,10 @@ impl Block {
 fn statements(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
-    let mut in_str = false;
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '"' {
-            in_str = !in_str;
-        }
+    let mut chars = vbatext::parts(text).peekable();
+    while let Some((_, c, part)) = chars.next() {
         // `:=` is a named argument.
-        if c == ':' && !in_str && chars.peek() != Some(&'=') {
+        if c == ':' && part == Part::Code && chars.peek().is_none_or(|&(_, next, _)| next != '=') {
             out.push(std::mem::take(&mut cur));
             continue;
         }
@@ -337,16 +293,8 @@ fn statements(text: &str) -> Vec<String> {
     }
     out.push(cur);
     out.into_iter()
-        .map(|s| {
-            // A line number (`Erl`) before the statement.
-            let t = s.trim();
-            let digits = t.chars().take_while(char::is_ascii_digit).count();
-            if digits > 0 && t[digits..].starts_with(char::is_whitespace) {
-                t[digits..].trim().to_string()
-            } else {
-                t.to_string()
-            }
-        })
+        // A line number (`Erl`) before the statement.
+        .map(|s| vbatext::strip_line_number(s.trim_end()).to_string())
         .filter(|s| !s.is_empty() && !s.chars().all(|c| c.is_ascii_digit()))
         .collect()
 }
@@ -366,12 +314,10 @@ fn proc_header(w: &[String]) -> Option<(String, String)> {
 
 fn balanced_parens(text: &str) -> bool {
     let mut depth = 0i32;
-    let mut in_str = false;
-    for c in text.chars() {
+    for (_, c, part) in vbatext::parts(text) {
         match c {
-            '"' => in_str = !in_str,
-            '(' if !in_str => depth += 1,
-            ')' if !in_str => {
+            '(' if part == Part::Code => depth += 1,
+            ')' if part == Part::Code => {
                 depth -= 1;
                 if depth < 0 {
                     return false;

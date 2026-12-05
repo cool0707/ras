@@ -25,6 +25,7 @@
 //! '--- RAS END ---
 //! ```
 
+use ras_compiler::vbatext::{self, ProcKind};
 use ras_ovba::{RAS_BEGIN_MARKER, RAS_FORM_MARKER};
 
 use crate::oforms::Designer;
@@ -217,22 +218,6 @@ fn init_procedure_with(
     )))
 }
 
-/// The code part of a line: without a trailing comment, string literals
-/// blanked out.
-fn code_part(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut in_string = false;
-    for ch in line.chars() {
-        match ch {
-            '"' => in_string = !in_string,
-            '\'' if !in_string => break,
-            _ if in_string => {}
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
 fn is_identifier_char(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
 }
@@ -241,7 +226,7 @@ fn is_identifier_char(ch: char) -> bool {
 fn mentions(code: &str, name: &str) -> bool {
     let name = name.to_lowercase();
     code.lines().any(|line| {
-        let text = code_part(line).to_lowercase();
+        let text = vbatext::code_outside_strings(line).to_lowercase();
         let mut from = 0;
         while let Some(at) = text[from..].find(&name) {
             let start = from + at;
@@ -261,23 +246,13 @@ fn mentions(code: &str, name: &str) -> bool {
 /// (the declaration may continue over several lines with ` _`).
 fn sub_declaration_end(lines: &[&str], name: &str) -> Option<usize> {
     for (index, line) in lines.iter().enumerate() {
-        let text = code_part(line);
-        let mut words = text.split_whitespace().peekable();
-        while words.peek().is_some_and(|w| {
-            ["private", "public", "friend", "static"].contains(&w.to_lowercase().as_str())
-        }) {
-            words.next();
-        }
-        if !words.next().is_some_and(|w| w.eq_ignore_ascii_case("Sub")) {
-            continue;
-        }
-        let declared = words.next().unwrap_or("");
-        let declared = declared.split('(').next().unwrap_or("");
-        if !declared.eq_ignore_ascii_case(name) {
+        let declares = vbatext::procedure_header(line)
+            .is_some_and(|h| h.kind == ProcKind::Sub && h.name.eq_ignore_ascii_case(name));
+        if !declares {
             continue;
         }
         let mut end = index;
-        while end + 1 < lines.len() && code_part(lines[end]).trim_end().ends_with(" _") {
+        while end + 1 < lines.len() && vbatext::is_continued(vbatext::split_comment(lines[end]).0) {
             end += 1;
         }
         return Some(end);
@@ -308,7 +283,7 @@ pub fn compose(
     let Some(init) = init_procedure_with(spec, codepage, resize.is_some())? else {
         return Ok(with_marker(rel_path, designer, &code));
     };
-    let names = ras_ovba::procedure_names(&code);
+    let names = vbatext::procedure_names(&code);
     if names.iter().any(|n| n.eq_ignore_ascii_case(INIT_PROCEDURE)) {
         return Err(ras_i18n::trf!(
             "コードビハインドに `{INIT_PROCEDURE}` があります。この名前は list の項目を設定するために RAS が生成するプロシージャが使います",
