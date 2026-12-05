@@ -1707,6 +1707,7 @@ RAS files and VBA modules correspond one to one, so that you can tell from the n
   * `RAS_StructMap__…` (§2.5.6), `RAS_Lambda_…` (§4.1), `RAS_On_…` and `RAS_Events` (§12.2.3), `RAS_Runtime` (§7.5)
 * **Names of interface members:** A class that `implements` an interface emits `Private Function <interface>_<member>` for each interface member. VBA cannot implement a member whose name contains `_` (in real Excel this gives the compile error "Object module needs to implement '…' for interface '…'"), so it is an error (`E0342`) to `implements` an interface that has a member containing `_`, or a member whose name equals a VBA reserved word and so gets a trailing `_` (`print` → `print_`). A `_` in the interface's own name is fine.
 * Sync and `ras pack` convert workbook code that has no place in this correspondence (hand-written standard modules, hand-written code in sheet modules, and so on) into RAS files and import it, keeping the correspondence (§14.7.1).
+* **Shared modules:** The files of the folders of `[[shared]]` in `ras.toml` (§15.2.1) are treated as files of `src/` at the place `into` gives them (`../common/str.ras` is `src/str.ras`, standard module `Str`).
 
 #### 12.1.2 Calling by module name (no `import`)
 
@@ -1742,7 +1743,7 @@ import { z } from "validation";               // the RAS standard library has no
 ```
 
 * A **path containing `/`** refers to a project file, and a **name without `/`** (`"validation"`, `"win32"`) refers to a module of the RAS standard library. When a pathless name such as `"main"` is the name of a `src/` file, the `E0121` message shows `"src/main"`.
-* **Files that can be `import`ed:** Files in `src/`. Test-side files (§14.12) can be `import`ed only from the test side (`E0701`). Sheet and `ThisWorkbook` files (`objects/`) cannot be `import`ed, and form files (`forms/`) can be `import`ed only from tests (`E0124`; both can be used by name from anywhere: `Sheet1.clearInput()`, `frmInput.show()`).
+* **Files that can be `import`ed:** Files in `src/` (a file of a `[[shared]]` folder is written with its path at the place `into` gives it; §15.2.1). Test-side files (§14.12) can be `import`ed only from the test side (`E0701`). Sheet and `ThisWorkbook` files (`objects/`) cannot be `import`ed, and form files (`forms/`) can be `import`ed only from tests (`E0124`; both can be used by name from anywhere: `Sheet1.clearInput()`, `frmInput.show()`).
 * **Relative paths (deprecated):** A path starting with `./` / `../` is still read as relative to the file and works, but gives warning `W0121`. `ras check --fix` and the editor's quick fix rewrite it to a path from the project folder (`"../src/main"` in `objects/Sheet1.ras` → `"src/main"`). The earlier resolution that treated `objects/` / `forms/` files as if they were in `src/` (`"../main"`) is likewise read through with a warning.
 * **`import` that brings in no names:** `import "validation";` (`import {} from "validation"`) brings in no names and so does nothing (a RAS module has no code that runs on `import`; there is nothing equivalent to TypeScript's side-effect `import`). It is treated as a forgotten part and gives warning `W0122`, which shows the forms `import * as validation from "validation"` / `import { … } from "validation"`. For a `src/` module, it shows that the module can be called by module name without `import` (§12.1.2).
 * The `import`s written by the editor's completion (§16.2.7), test generation (§14.12.10) and conversion from VBA (§14.7.1) also use this path form.
@@ -4181,7 +4182,32 @@ sheet-files = true      # on sync, create objects/<code name>.ras and objects/Th
 [test]                  # §14.12.9
 include = ["test/**/*.test.ras"]
 timeout-ms = 10000
+
+[[shared]]              # §15.2.1
+path = "../common"
 ```
+
+#### 15.2.1 Shared modules (`[[shared]]`)
+
+When several projects use the same modules, put those modules in one folder and bring it into each project with `[[shared]]` in its `ras.toml`. The projects no longer copy files to one another, and a fix is made in one place.
+
+```toml
+[[shared]]
+path = "../common"          # the folder of the shared modules (relative to the folder of ras.toml, or absolute)
+
+[[shared]]
+path = "../form2e"
+into = "src/form2e"         # where its files are in the project; "src" when omitted
+```
+
+* **Treated as files of `src/`:** The `.ras` files of the folder (including those in subfolders) are treated the same as files of `src/` placed at `into`. In the example above, `../form2e/layout.ras` is `src/form2e/layout.ras`: it is imported with `import { header } from "src/form2e/layout"` and can be called by its module name `Layout` (§12.1.2). `ras build`, `ras pack`, sync, `ras run`, `ras test` (including `--excel`), debug runs and the editor make no difference between them and the project's own files. `.d.ras` files are type definitions (§15.3).
+* **`import` in shared files:** The `import` paths in a shared file are also written as paths in the project that brings it in (from `../common/lib/num.ras`, `../common/str.ras` is `"src/str"`). So bring the same folder into every project with the same `into`.
+* **`into`:** `"src"`, or a folder in `src/` (`"src/form2e"`). Anything else is an error. Files of sheets, `ThisWorkbook` and forms (`objects/`, `forms/`) and tests cannot be shared. Put tests in each project's `test/` (`[test] include` is matched against the place at `into`).
+* **Name collisions:** When the module name of a shared file is the same, ignoring case, as that of a file of the project, another shared file, a sheet or a form, it is an error, as between files of the project (§12.1.1).
+* **Positions:** Diagnostics, run-time errors (including `RAS_LastError`), test results and source maps show a shared file where it actually is (relative to the project folder: `../form2e/layout.ras:2:12`), or by its absolute path when it is on another drive.
+* **Code changed in the VBE:** Code added in the VBE to the module of a shared file is taken over (§14.7.3) into the file in the shared folder, and so reaches the other projects that bring that file in.
+* **Watching:** `ras build --watch` and `ras test --watch` also watch the shared folders. A shared file changed outside the editor is read again the next time the language server checks the project (when a file is edited or saved).
+* A folder that does not exist is an error in `ras.toml`.
 
 ### 15.3 Host type definitions
 

@@ -14,6 +14,9 @@ pub struct Config {
     pub lint: LintCfg,
     pub init: InitCfg,
     pub test: TestCfg,
+    /// `[[shared]]`: folders of modules shared with other projects, read as files of `src/`
+    /// (spec §15.2.1).
+    pub shared: Vec<SharedCfg>,
     /// The test files of the project (`rel_path`s matching `[test] include`), as opposed to
     /// the helper modules next to them (filled in by the driver).
     #[serde(skip)]
@@ -256,6 +259,28 @@ impl Default for InitCfg {
     }
 }
 
+/// A `[[shared]]` entry (spec §15.2.1): a folder of modules that several projects build.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharedCfg {
+    /// The folder: relative to the project root, or absolute.
+    pub path: String,
+    /// Where its files are in the project (`src` or a folder of `src/`): their `import` paths.
+    #[serde(default = "SharedCfg::default_into")]
+    pub into: String,
+}
+
+impl SharedCfg {
+    fn default_into() -> String {
+        "src".into()
+    }
+
+    /// `into` without a trailing `/` (`src`, `src/common`).
+    pub fn into_dir(&self) -> &str {
+        self.into.trim_end_matches('/')
+    }
+}
+
 /// `[test]` (spec §14.12.9).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
@@ -344,6 +369,28 @@ impl Config {
                 ));
             }
         }
+        for shared in &cfg.shared {
+            let into = shared.into_dir();
+            let inside_src = into == "src"
+                || into.strip_prefix("src/").is_some_and(|rest| {
+                    rest.split('/')
+                        .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
+                });
+            if !inside_src || into.contains('\\') {
+                return Err(ras_i18n::trf!(
+                    "shared.into = \"{}\" は指定できません（\"src\" か、\"src/common\" のような src/ の中のフォルダー）",
+                    "shared.into = \"{}\" is not allowed (use \"src\" or a folder of src/ such as \"src/common\")",
+                    shared.into
+                ));
+            }
+            if shared.path.trim().is_empty() {
+                return Err(ras_i18n::tr!(
+                    "shared.path を指定してください（共有するモジュールのフォルダー）",
+                    "Specify shared.path (the folder of the shared modules)"
+                )
+                .to_string());
+            }
+        }
         if cfg.target.host != "excel" {
             return Err(ras_i18n::trf!(
                 "target.host = \"{}\" には対応していません（\"excel\" のみ）",
@@ -358,6 +405,19 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_folders_go_into_src() {
+        let c = Config::from_toml("[[shared]]\npath = \"../common\"\n\n[[shared]]\npath = \"/x/form2e\"\ninto = \"src/form2e/\"\n").unwrap();
+        assert_eq!(c.shared[0].into_dir(), "src");
+        assert_eq!(c.shared[1].into_dir(), "src/form2e");
+        for into in ["objects", "src/../objects", "test", "src//a"] {
+            let toml = format!("[[shared]]\npath = \"../common\"\ninto = \"{into}\"\n");
+            assert!(Config::from_toml(&toml).is_err(), "{into}");
+        }
+        assert!(Config::from_toml("[[shared]]\npath = \"\"\n").is_err());
+        assert!(Config::from_toml("[[shared]]\npath = \"a\"\nmount = \"src\"\n").is_err());
+    }
 
     #[test]
     fn spec_example_parses() {

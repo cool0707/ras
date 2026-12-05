@@ -45,7 +45,8 @@ module.exports = function createTest(rt) {
         if (!m) return null;
         const abs = m[1].replace(/^file:\/\//, "");
         const rel = path.relative(projectRoot(), abs);
-        const file = !rel || rel.startsWith("..") || path.isAbsolute(rel) ? abs : rel.split(path.sep).join("/");
+        // A file of a shared folder is `../common/str.ras`; one on another drive, absolute.
+        const file = !rel || path.isAbsolute(rel) ? abs : rel.split(path.sep).join("/");
         return { file, line: +m[2], column: +m[3] };
     }
     function here() {

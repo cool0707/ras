@@ -1046,3 +1046,107 @@ fn form_pictures_lists_and_pull() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&other);
 }
+
+/// `[[shared]]` (spec §15.2.1): modules of folders outside the project, shared by several
+/// projects, are built and packed as files of `src/`, and reported where they are on disk.
+#[test]
+fn shared_modules_are_built_and_packed() {
+    let base = temp_dir("shared");
+    let dir = base.join("checker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (ok, out) = ras(&dir, &["init", ".", "--workbook", "Book.xlsm"]);
+    assert!(ok, "{out}");
+    // Used by every project, mounted at src/ (the default): `import "src/str"`.
+    std::fs::create_dir_all(base.join("common/lib")).unwrap();
+    std::fs::write(
+        base.join("common/str.ras"),
+        "export function padLeft(s: string, n: int): string {\n    return s.padStart(n, \"0\");\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        base.join("common/lib/num.ras"),
+        "import { padLeft } from \"src/str\";\n\nexport function code(n: int): string {\n    return padLeft(cStr(n), 4);\n}\n",
+    )
+    .unwrap();
+    // Used by the projects of one form, mounted at src/form2e.
+    std::fs::create_dir_all(base.join("form2e")).unwrap();
+    std::fs::write(
+        base.join("form2e/layout.ras"),
+        "import { code } from \"src/lib/num\";\n\nexport function header(): string {\n    return code(7);\n}\n",
+    )
+    .unwrap();
+    let toml = std::fs::read_to_string(dir.join("ras.toml")).unwrap();
+    std::fs::write(
+        dir.join("ras.toml"),
+        format!("{toml}\n[[shared]]\npath = \"../common\"\n\n[[shared]]\npath = \"../form2e\"\ninto = \"src/form2e\"\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        "import { header } from \"src/form2e/layout\";\n\n@macro\nexport function run() {\n    Sheet1.range(\"A1\").value = header() + Str.padLeft(\"1\", 2);\n}\n",
+    )
+    .unwrap();
+
+    let (ok, out) = ras(&dir, &["check"]);
+    assert!(ok, "{out}");
+    let (ok, out) = ras(&dir, &["build"]);
+    assert!(ok, "{out}");
+    for module in ["Main", "Str", "Num", "Layout"] {
+        assert!(
+            dir.join(format!("build/{module}.bas")).is_file(),
+            "{module}"
+        );
+    }
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    // The shared modules in the workbook are the project's: nothing to take over or update.
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("作成 0 / 更新 0 / 削除 0"), "{out}");
+    assert!(!dir.join("src/str.ras").exists() && !dir.join("src/Str.ras").exists());
+
+    // An error in a shared module is told at the file in the shared folder.
+    std::fs::write(
+        base.join("form2e/layout.ras"),
+        "export function header(): string {\n    return nothing();\n}\n",
+    )
+    .unwrap();
+    let (ok, out) = ras(&dir, &["check"]);
+    assert!(!ok);
+    assert!(out.contains("../form2e/layout.ras:2:12"), "{out}");
+    let (_, out) = ras(&dir, &["check", "--message-format", "json"]);
+    assert!(out.contains("\"file\":\"../form2e/layout.ras\""), "{out}");
+
+    // A file of the project at the same place as a shared one: the module names collide.
+    std::fs::write(
+        base.join("form2e/layout.ras"),
+        "export function header(): string {\n    return \"\";\n}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/str.ras"), "export function other() {}\n").unwrap();
+    let (ok, out) = ras(&dir, &["check"]);
+    assert!(!ok, "{out}");
+    std::fs::remove_file(dir.join("src/str.ras")).unwrap();
+
+    // A folder that is not there, and a place outside src/.
+    std::fs::write(
+        dir.join("ras.toml"),
+        format!("{toml}\n[[shared]]\npath = \"../nowhere\"\n"),
+    )
+    .unwrap();
+    let (ok, out) = ras(&dir, &["check"]);
+    assert!(!ok);
+    assert!(out.contains("共有するモジュールのフォルダー"), "{out}");
+    std::fs::write(
+        dir.join("ras.toml"),
+        format!("{toml}\n[[shared]]\npath = \"../common\"\ninto = \"objects\"\n"),
+    )
+    .unwrap();
+    let (ok, out) = ras(&dir, &["check"]);
+    assert!(!ok);
+    assert!(
+        out.contains("shared.into = \"objects\" は指定できません"),
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}

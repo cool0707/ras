@@ -46,7 +46,7 @@ pub fn can_generate(prog: &Program, f: FnId) -> bool {
     md.kind == ModuleKind::User
         && md.form.is_none()
         && !md.is_test()
-        && md.rel_path.starts_with("src/")
+        && md.project_path().starts_with("src/")
         && d.kind == FnKind::Free
         && d.accessor.is_none()
         && d.exported
@@ -395,7 +395,7 @@ impl Gen<'_> {
         if md.kind != ModuleKind::User {
             return Some(name.to_string());
         }
-        if !md.exports.contains_key(name) || !md.rel_path.starts_with("src/") {
+        if !md.exports.contains_key(name) || !md.project_path().starts_with("src/") {
             return None;
         }
         self.import(m, name);

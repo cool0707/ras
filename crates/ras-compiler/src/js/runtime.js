@@ -80,12 +80,15 @@ class RasError extends Error {
 // Runtime frames are dropped from RAS stack traces, so leave room for the RAS ones.
 if (Error.stackTraceLimit < 50) Error.stackTraceLimit = 50;
 
-/** Path of a source file relative to the project root (`src/main.ras`), when it is inside it. */
+/**
+ * Path of a source file relative to the project root (`src/main.ras`, or `../common/str.ras` for
+ * a shared folder); absolute when it is on another drive.
+ */
 function projectPath(file) {
     const path = require("path");
     const abs = String(file).replace(/^file:\/\//, "");
     const rel = path.relative(path.resolve(config.root), abs);
-    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return abs;
+    if (!rel || path.isAbsolute(rel)) return abs;
     return rel.split(path.sep).join("/");
 }
 

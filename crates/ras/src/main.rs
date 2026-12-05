@@ -1538,6 +1538,20 @@ fn cmd_fmt(root: Option<&Path>, files: &[PathBuf], check: bool) -> Result<ExitCo
     })
 }
 
+/// The folders of `[[shared]]` in `ras.toml` (spec §15.2.1), which `--watch` watches too.
+fn shared_dirs(root: &Path) -> Vec<PathBuf> {
+    std::fs::read_to_string(root.join("ras.toml"))
+        .ok()
+        .and_then(|text| ras_compiler::Config::from_toml(&text).ok())
+        .map(|config| {
+            ras_compiler::shared_dirs(root, &config)
+                .into_iter()
+                .map(|(dir, _)| dir)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn cmd_watch(root: &Path, args: &BuildArgs) -> Result<ExitCode, String> {
     use notify::{RecursiveMode, Watcher};
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1547,8 +1561,11 @@ fn cmd_watch(root: &Path, args: &BuildArgs) -> Result<ExitCode, String> {
         }
     })
     .map_err(|e| e.to_string())?;
-    for sub in ["src", "types", "forms", "ras.toml"] {
-        let p = root.join(sub);
+    for p in ["src", "types", "forms", "ras.toml"]
+        .iter()
+        .map(|sub| root.join(sub))
+        .chain(crate::shared_dirs(root))
+    {
         if p.exists() {
             watcher
                 .watch(&p, RecursiveMode::Recursive)

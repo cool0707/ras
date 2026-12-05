@@ -4038,3 +4038,55 @@ fn the_stand_in_writes_comments_as_notes() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `[[shared]]` (spec §15.2.1): the modules of a folder outside the project are built, run and
+/// tested as files of `src/`, and their positions are told where the files are.
+#[test]
+fn shared_modules_run_and_are_tested() {
+    if !has_node() {
+        return;
+    }
+    let common = temp_dir("shared-common");
+    std::fs::write(
+        common.join("str.ras"),
+        "export function twice(n: int): int {\n    return n * 2;\n}\n\nexport function outOfRange() {\n    const a: int[] = [1, 2];\n    debug.print(a[5]);\n}\n",
+    )
+    .unwrap();
+    let dir = project(
+        "shared",
+        &mut sales(),
+        &[
+            (
+                "src/report.ras",
+                "import { twice } from \"src/common/str\";\n\nexport function fill() {\n    Sheet1.range(\"E1\").value = twice(21);\n}\n",
+            ),
+            (
+                "test/str.test.ras",
+                "import { twice } from \"src/common/str\";\n\ntest(\"twice\", () => {\n    expect(twice(2)).toBe(4);\n    expect(Str.twice(3)).toBe(7);\n});\n",
+            ),
+        ],
+    );
+    let folder = format!("../{}", common.file_name().unwrap().to_string_lossy());
+    let toml = std::fs::read_to_string(dir.join("ras.toml")).unwrap();
+    std::fs::write(
+        dir.join("ras.toml"),
+        format!("{toml}\n[[shared]]\npath = \"{folder}\"\ninto = \"src/common\"\n"),
+    )
+    .unwrap();
+
+    let (code, out, err) = ras(&dir, &["run", "Report.fill"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("E1"), "{out}");
+    // An error in a shared module is at the file in the shared folder.
+    let (code, _, err) = ras(&dir, &["run", "Str.outOfRange"]);
+    assert_eq!(code, 1);
+    assert!(err.contains(&format!("（{folder}/str.ras:7）")), "{err}");
+
+    let (code, out, err) = ras(&dir, &["test"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(
+        out.contains("toBe: 期待値 7、実際の値 6\n      at test/str.test.ras:5:"),
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&common);
+}

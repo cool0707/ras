@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { moduleFileNameError, newModuleSource } from "../src/moduleNames";
+import { moduleFileNameError, newModuleSource, sharedFolders } from "../src/moduleNames";
 import {
 	INIT_MAIN_EN,
 	INIT_MAIN_JA,
@@ -84,4 +84,24 @@ test("a new standard module of an English UI", () => {
 	const en = newModuleSource("StrUtil", false);
 	assert.match(en, /^\/\/ Standard module StrUtil\. /);
 	assert.doesNotMatch(en, /[぀-ヿ一-鿿]/);
+});
+
+test("the shared folders are read from ras.toml", () => {
+	const toml = [
+		"[project]",
+		'name = "A"',
+		"path = \"not/shared\"",
+		"",
+		"[[shared]]",
+		'path = "../common"',
+		"",
+		"[[ shared ]]  # the form's modules",
+		"into = \"src/form2e\"",
+		"path = '..\\form2e'",
+		"",
+		"[test]",
+		'path = "x"',
+	].join("\n");
+	assert.deepEqual(sharedFolders(toml), ["../common", "..\\form2e"]);
+	assert.deepEqual(sharedFolders("[project]\nname = \"A\"\n"), []);
 });

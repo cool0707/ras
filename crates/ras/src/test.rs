@@ -1331,8 +1331,11 @@ pub fn cmd(root: &Path, args: &TestArgs) -> Result<ExitCode, String> {
         }
     })
     .map_err(|e| e.to_string())?;
-    for sub in ["src", "types", "forms", "test", "ras.toml"] {
-        let p = root.join(sub);
+    for p in ["src", "types", "forms", "test", "ras.toml"]
+        .iter()
+        .map(|sub| root.join(sub))
+        .chain(crate::shared_dirs(root))
+    {
         if p.exists() {
             watcher
                 .watch(&p, RecursiveMode::Recursive)

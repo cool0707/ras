@@ -1,6 +1,6 @@
 ---
 title: Project structure
-description: A RAS project's folders, ras.toml, how files map to VBA modules, and import.
+description: A RAS project's folders, ras.toml, how files map to VBA modules, import, and modules shared between projects.
 ---
 
 ## Folders
@@ -84,6 +84,39 @@ timeout-ms = 10000
 ```
 
 All the settings are in §15.2 of the [language specification](spec.md).
+
+## Sharing modules with other projects
+
+When several projects (macros built the same way, for example) use the same modules, put the modules in one folder and bring it into each project with `[[shared]]` in its `ras.toml`. The projects no longer copy files to one another, and a fix is made in one place.
+
+```
+work/
+  common/         modules every project uses
+    str.ras
+  form2e/         modules the projects of form 2E use
+    layout.ras
+  checker-a/      a project (ras.toml, src/, ...)
+  checker-b/
+```
+
+```toml
+# checker-a/ras.toml
+[[shared]]
+path = "../common"          # relative to the folder of ras.toml
+
+[[shared]]
+path = "../form2e"
+into = "src/form2e"         # where its files are in the project ("src" when omitted)
+```
+
+A shared file is treated as a file of `src/` at the place `into` gives it. `../common/str.ras` is `src/str.ras`: it is imported with `import { padLeft } from "src/str"` and can be called by its module name `Str`. Builds, `ras pack`, sync, `ras run`, `ras test`, debug runs and the editor treat it the same as the project's own files.
+
+- The `import` paths in shared files are also paths in the project (`"src/str"`). Bring the same folder into every project with the same `into`.
+- Error positions and test results show shared files where they actually are (`../form2e/layout.ras:2:12`).
+- What can be shared is modules of `src/` and type definitions (`.d.ras`). Put tests in each project's `test/`.
+- Code added in the VBE to a shared module is taken over into the file in the shared folder, and so reaches the other projects.
+
+The details are in §15.2.1 of the [language specification](spec.md).
 
 ## Adding type definitions (types/)
 

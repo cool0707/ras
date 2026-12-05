@@ -34,7 +34,6 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
-| 24 | P2 | プロジェクトの間で共有するモジュール | 6 つのチェッカーで、様式に依存しない部品（10 個）と同じ様式の部品（5〜9 個）を、プロジェクトのスクリプトで写し合っている。写し忘れ・向きの誤りが起きやすい。`ras.toml` で別のフォルダーのモジュールを取り込み、ビルド・テスト・`pack` で同じに扱う |
 | 33 | P3 | ブックの全シートの検索（`ras book grep`） | シートプレビューの検索（Ctrl+F）に当たるものが CLI に無い（[対応表](book-operations.md#揃っていないところ) の 3） |
 | 33 | P3 | プロジェクトの名前の変更（`ras project rename`） | フォルダー・ブック・`ras.toml` |
 | 15 | P3 | `ras setup`・`ras pack --via-excel` | 今は未実装と表示して終了する |
@@ -123,6 +122,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 21 | `ras test --excel` で `ras pack` と同じ VBA を通す、JavaScript で実行したファイルと理由の表示 | テスト | §14.12.7 |
 | 22 | 非対話のエラー（`RAS_ErrorDialogs`・`RAS_LastError`） | 言語 | §12.4.1 |
 | 23 | 中断された `ras test --excel` の Excel の後片付け | テスト | §14.12.7 |
+| 24 | プロジェクトの間で共有するモジュール（`ras.toml` の `[[shared]]`） | CLI | §15.2.1、[プロジェクトの構成](site/guide/project.md) |
 | 25 | 互換レイヤーのウィンドウの情報（`Window`・外部リンク・テーブルのフィルターの `FilterMode`） | 互換レイヤー | §14.10.8 |
 | 26 | 互換レイヤーの別の Excel（`CreateObject("Excel.Application")`）・`Application.OnTime`・`Application.Run` でプロジェクトの関数を呼ぶ（残りは上） | 互換レイヤー | §14.10.8 |
 | 27 | `ras book edit` / `ras book samples` の図形の複製（`duplicate`）、文字・位置で図形を選ぶ（`find`） | ブックのツール | §14.14、[ブックを編集する](site/guide/book-edit.md) |

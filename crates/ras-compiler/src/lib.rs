@@ -514,12 +514,146 @@ pub fn load_project(root: &Path) -> Result<(Config, Vec<SourceInput>), String> {
             });
         }
     }
+    sources.extend(load_shared(root, &config)?);
     let (form_sources, forms) = load_forms(root)?;
     sources.extend(form_sources);
     sources.extend(load_objects(root)?);
     let mut config = config;
     config.forms = forms;
     Ok((config, sources))
+}
+
+/// The folders of `[[shared]]` (spec §15.2.1): each folder, and where its files are in the
+/// project (`src`, `src/common`).
+pub fn shared_dirs(root: &Path, config: &Config) -> Vec<(PathBuf, String)> {
+    config
+        .shared
+        .iter()
+        .map(|s| {
+            (
+                normalize_path(&root.join(&s.path)),
+                s.into_dir().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// `a/b/../c` → `a/c`, without asking the file system: the paths of the files of a shared folder
+/// (`checker/../common`) are those an editor has open (`common`).
+fn normalize_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) =>
+            {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Reads the modules of the folders of `[[shared]]` (spec §15.2.1). A file is a module of
+/// `src/` at the place `into` gives it: its key and `import` path are those of a file there,
+/// and its `rel_path` (what messages and source maps show) is where it is on disk, relative to
+/// the project root (`../common/str.ras`).
+pub fn load_shared(root: &Path, config: &Config) -> Result<Vec<SourceInput>, String> {
+    let mut sources = Vec::new();
+    for shared in &config.shared {
+        let dir = normalize_path(&root.join(&shared.path));
+        if !dir.is_dir() {
+            return Err(ras_i18n::trf!(
+                "共有するモジュールのフォルダー {} が見つかりません（ras.toml の shared.path = \"{}\"）",
+                "The folder of shared modules {} was not found (shared.path = \"{}\" in ras.toml)",
+                dir.display(),
+                shared.path
+            ));
+        }
+        let into = shared.into_dir();
+        let mut files = Vec::new();
+        walk(&dir, &mut files).map_err(|e| format!("{}: {e}", dir.display()))?;
+        files.sort();
+        for path in files {
+            let rel = path
+                .strip_prefix(&dir)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let in_project = format!("{into}/{rel}");
+            if config.test.is_test_file(&in_project) {
+                continue;
+            }
+            let key = in_project
+                .strip_prefix("src/")
+                .unwrap_or(&in_project)
+                .strip_suffix(".ras")
+                .unwrap_or(&in_project)
+                .to_string();
+            let text =
+                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let text = text
+                .strip_prefix('\u{feff}')
+                .map(str::to_string)
+                .unwrap_or(text);
+            sources.push(SourceInput {
+                rel_path: shared_display_path(root, &shared.path, &rel),
+                kind: if rel.ends_with(".d.ras") {
+                    ModuleKind::TypeDef
+                } else {
+                    ModuleKind::User
+                },
+                key,
+                text,
+                path,
+            });
+        }
+    }
+    Ok(sources)
+}
+
+/// Where the file `rel` of the shared folder `folder` (as `ras.toml` writes it) is, relative to
+/// the project root and `/`-separated (`../common/str.ras`); absolute when it is on another drive.
+fn shared_display_path(root: &Path, folder: &str, rel: &str) -> String {
+    let folder = folder.replace('\\', "/");
+    if !Path::new(&folder).is_absolute() && !folder.starts_with('/') {
+        return normalize_rel(&format!("{folder}/{rel}"));
+    }
+    let target = Path::new(&folder).join(rel);
+    if let (Ok(from), Ok(to)) = (root.canonicalize(), target.canonicalize()) {
+        let a: Vec<_> = from.components().collect();
+        let b: Vec<_> = to.components().collect();
+        let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+        // Paths on different drives have nothing in common (not even the drive).
+        if common > 0 {
+            let mut parts: Vec<String> = vec!["..".to_string(); a.len() - common];
+            parts.extend(
+                b[common..]
+                    .iter()
+                    .map(|c| c.as_os_str().to_string_lossy().to_string()),
+            );
+            return parts.join("/");
+        }
+    }
+    target.to_string_lossy().replace('\\', "/")
+}
+
+/// `a/./b/../c` → `a/c`; leading `..` stay.
+fn normalize_rel(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in path.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|p| *p != "..") => {
+                parts.pop();
+            }
+            s => parts.push(s),
+        }
+    }
+    parts.join("/")
 }
 
 /// Directory of the files of the sheets and of `ThisWorkbook` (spec §12.2): the VBE's

@@ -3236,9 +3236,9 @@ pub fn import_by_root(prog: &Program, source: &str) -> Option<ModuleId> {
     if path.is_empty() || !path.contains('/') {
         return None;
     }
-    prog.modules
-        .iter()
-        .position(|x| x.kind == ModuleKind::User && x.rel_path.strip_suffix(".ras") == Some(path))
+    prog.modules.iter().position(|x| {
+        x.kind == ModuleKind::User && x.project_path().strip_suffix(".ras") == Some(path)
+    })
 }
 
 /// A relative import (deprecated, `W0121`): from the file itself (`../src/main` in
@@ -3282,15 +3282,13 @@ pub fn root_import_path(prog: &Program, t: ModuleId) -> String {
     if md.kind == ModuleKind::Std {
         return md.key.clone();
     }
-    md.rel_path
-        .strip_suffix(".ras")
-        .unwrap_or(&md.rel_path)
-        .to_string()
+    let path = md.project_path();
+    path.strip_suffix(".ras").unwrap_or(&path).to_string()
 }
 
 /// A path relative to the importing file (`./helper`, `../src/report`).
 fn import_by_path(prog: &Program, m: ModuleId, source: &str) -> Option<ModuleId> {
-    let from = &prog.modules[m].rel_path;
+    let from = prog.modules[m].project_path();
     let mut parts: Vec<&str> = from
         .rsplit_once('/')
         .map(|(d, _)| d.split('/').collect())
@@ -3306,9 +3304,9 @@ fn import_by_path(prog: &Program, m: ModuleId, source: &str) -> Option<ModuleId>
     }
     let path = parts.join("/");
     let path = path.strip_suffix(".ras").unwrap_or(&path);
-    prog.modules
-        .iter()
-        .position(|x| x.kind == ModuleKind::User && x.rel_path.strip_suffix(".ras") == Some(path))
+    prog.modules.iter().position(|x| {
+        x.kind == ModuleKind::User && x.project_path().strip_suffix(".ras") == Some(path)
+    })
 }
 
 /// The bundled class that implements `Map<K, V>` for struct values.

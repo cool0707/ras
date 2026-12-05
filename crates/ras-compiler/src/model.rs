@@ -1210,6 +1210,22 @@ impl ModuleData {
     pub fn is_test(&self) -> bool {
         self.kind == ModuleKind::User && self.key.starts_with(crate::collect::TEST_KEY_PREFIX)
     }
+
+    /// A standard module of `src/`: a file of `src/` or of a shared folder (spec §15.2.1).
+    pub fn is_src(&self) -> bool {
+        self.kind == ModuleKind::User && !self.key.starts_with(['@', '<']) && self.form.is_none()
+    }
+
+    /// The file's path in the project, as `import` writes it (with `.ras`): `rel_path`, except
+    /// for a module of a shared folder, which is where `[[shared]] into` puts it
+    /// (`src/common/str.ras` for `../common/str.ras`; spec §15.2.1).
+    pub fn project_path(&self) -> std::borrow::Cow<'_, str> {
+        if self.is_src() && !self.rel_path.starts_with("src/") {
+            format!("src/{}.ras", self.key).into()
+        } else {
+            self.rel_path.as_str().into()
+        }
+    }
 }
 
 impl Program {
