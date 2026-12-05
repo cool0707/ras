@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 use crate::collect::{self, SourceInput};
 use crate::config::{Config, Context, FormDecl};
-use crate::model::{ModuleKind, Program};
+use crate::model::{ModuleId, ModuleKind, Program};
 use crate::{load_config, load_shared, load_vba_imports, OBJECTS_DIR};
+use crate::{BuildOptions, BuildOutput};
 
 /// What a file of a project is, by its path from the project root.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,6 +141,16 @@ impl Project {
         crate::analyze(self.sources, self.config, self.context)
     }
 
+    /// Analyses the project as an editor shows it: with its tests (their diagnostics,
+    /// completion, ...), and, when it has tests, without them for the build.
+    pub fn analyze_for_editor(self) -> EditorAnalysis {
+        let without_tests = self.has_tests().then(|| self.without_tests().analyze());
+        EditorAnalysis {
+            prog: self.analyze(),
+            without_tests,
+        }
+    }
+
     /// Whether the project holds tests (test files or helpers of `test/`).
     pub fn has_tests(&self) -> bool {
         self.sources.iter().any(is_test_source)
@@ -230,6 +241,41 @@ impl Project {
             },
             text: text.to_string(),
         });
+    }
+}
+
+/// A project analysed as an editor shows it ([`Project::analyze_for_editor`]).
+pub struct EditorAnalysis {
+    /// The project with its tests.
+    pub prog: Program,
+    /// The project without them, when it has tests: what is built.
+    without_tests: Option<Program>,
+}
+
+impl EditorAnalysis {
+    /// Builds the VBA as `ras build` does, without the tests: an error in a test does not keep
+    /// it from being built. Its diagnostics and notes are about the modules of `prog`.
+    pub fn build(&self, opts: &BuildOptions) -> BuildOutput {
+        let Some(from) = &self.without_tests else {
+            return crate::build(&self.prog, opts);
+        };
+        let mut out = crate::build(from, opts);
+        let map = |m: ModuleId| {
+            let md = &from.modules[m];
+            self.prog
+                .modules
+                .iter()
+                .position(|x| x.kind == md.kind && x.key == md.key)
+        };
+        for d in &mut out.diagnostics {
+            d.module = d.module.and_then(map);
+        }
+        let notes = std::mem::take(&mut out.notes);
+        out.notes = notes
+            .into_iter()
+            .filter_map(|(m, note)| Some((map(m)?, note)))
+            .collect();
+        out
     }
 }
 

@@ -11,12 +11,11 @@ use std::path::{Path, PathBuf};
 use lsp_server::{
     Connection, ErrorCode, Message, Notification, Request, RequestId, Response, ResponseError,
 };
-use ras_compiler::collect::TEST_KEY_PREFIX;
 use ras_compiler::model::ModuleKind;
 use ras_compiler::testgen;
 use ras_compiler::{
     hints, query, refs, same_file, BuildOptions, BuildOutput, Diagnostic, ModuleId, Program,
-    Project, Severity, SourceInput,
+    Severity,
 };
 use ras_i18n::{tr, trf};
 use serde_json::{json, Value};
@@ -87,25 +86,6 @@ pub fn path_to_uri(path: &Path) -> String {
     out
 }
 
-/// The modules of what `build` built from `from` (the project without its tests) as the
-/// modules of `to` (the project with them), which the editor works with.
-fn remap_build(build: &mut BuildOutput, from: &Program, to: &Program) {
-    let map = |m: ModuleId| {
-        let md = &from.modules[m];
-        to.modules
-            .iter()
-            .position(|x| x.kind == md.kind && x.key == md.key)
-    };
-    for d in &mut build.diagnostics {
-        d.module = d.module.and_then(map);
-    }
-    let notes = std::mem::take(&mut build.notes);
-    build.notes = notes
-        .into_iter()
-        .filter_map(|(m, note)| Some((map(m)?, note)))
-        .collect();
-}
-
 struct Server {
     root: Option<PathBuf>,
     /// Unsaved editor contents: path → (uri as sent by the client, text).
@@ -135,9 +115,7 @@ impl Server {
         }
     }
 
-    /// Re-analyses the project with the open buffers overlaid. The tests are analysed with the
-    /// project (their diagnostics, completion, ...), and the VBA is built without them, as
-    /// `ras build` does: an error in a test does not keep the VBA from being built.
+    /// Re-analyses the project with the open buffers overlaid ([`ras_compiler::Project::analyze_for_editor`]).
     fn analyze(&mut self) {
         // The project on disk with its tests, as `ras check` reads it: what the editor shows.
         let mut project = self
@@ -149,30 +127,9 @@ impl Server {
         for (path, (_, text)) in &self.open {
             project.overlay(self.root.as_deref(), path, text);
         }
-        let Project {
-            config,
-            context,
-            sources,
-        } = project;
-        let is_test =
-            |s: &SourceInput| s.kind == ModuleKind::User && s.key.starts_with(TEST_KEY_PREFIX);
-        let build_prog = sources.iter().any(is_test).then(|| {
-            let mut c = context.clone();
-            c.test_files.clear();
-            ras_compiler::analyze(
-                sources.iter().filter(|s| !is_test(s)).cloned().collect(),
-                config.clone(),
-                c,
-            )
-        });
-        let prog = ras_compiler::analyze(sources, config, context);
-        let mut build = ras_compiler::build(
-            build_prog.as_ref().unwrap_or(&prog),
-            &BuildOptions::default(),
-        );
-        if let Some(from) = &build_prog {
-            remap_build(&mut build, from, &prog);
-        }
+        let analysis = project.analyze_for_editor();
+        let build = analysis.build(&BuildOptions::default());
+        let prog = analysis.prog;
         self.build = Some(build);
         self.prog = Some(prog);
     }

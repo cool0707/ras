@@ -151,45 +151,40 @@ fn compile_json(input: &str) -> Json {
     // The VBA is built without the tests (`ras build`); they are checked and run (`ras check`,
     // `ras test`) with the rest.
     let has_tests = project.has_tests();
-    let build_prog = has_tests.then(|| project.without_tests().analyze());
-    let prog = project.analyze();
-    let out = ras_compiler::build(build_prog.as_ref().unwrap_or(&prog), &opts);
+    let analysis = project.analyze_for_editor();
+    let out = analysis.build(&opts);
+    let prog = analysis.prog;
     let js = (input["js"].as_bool().unwrap_or(false)
         && !prog.diagnostics.iter().any(|d| d.is_error()))
     .then(|| ras_compiler::build_js(&prog, "../../"));
-    // The diagnostics of the build are those of the program it built.
-    let built = build_prog.as_ref().unwrap_or(&prog);
-    let mut diags: Vec<(&ras_compiler::Program, &ras_compiler::Diagnostic)> = prog
+    let mut diags: Vec<&ras_compiler::Diagnostic> = prog
         .diagnostics
         .iter()
-        .map(|d| (&prog, d))
-        .chain(out.diagnostics.iter().map(|d| (built, d)))
-        .chain(js.iter().flat_map(|j| &j.diagnostics).map(|d| (&prog, d)))
+        .chain(&out.diagnostics)
+        .chain(js.iter().flat_map(|j| &j.diagnostics))
         // (The warnings of the bundled libraries are not the project's to fix: `ras check` does
         // not show them either.)
-        .filter(|(p, d)| {
+        .filter(|d| {
             d.is_error()
                 || d.module
-                    .is_none_or(|m| !p.modules[m].rel_path.starts_with("<stdlib>/"))
+                    .is_none_or(|m| !prog.modules[m].rel_path.starts_with("<stdlib>/"))
         })
         .collect();
-    let at = |p: &ras_compiler::Program, d: &ras_compiler::Diagnostic| {
+    let at = |d: &ras_compiler::Diagnostic| {
         d.module
-            .map(|m| (p.modules[m].rel_path.clone(), u32::from(d.span.start())))
+            .map(|m| (prog.modules[m].rel_path.clone(), u32::from(d.span.start())))
     };
-    diags.sort_by_key(|(p, d)| (at(p, d), d.severity));
-    diags.dedup_by(|a, b| {
-        a.1.code == b.1.code && a.1.message == b.1.message && at(a.0, a.1) == at(b.0, b.1)
-    });
-    let codepage = built.config.target.codepage;
+    diags.sort_by_key(|d| (at(d), d.severity));
+    diags.dedup_by(|a, b| a.code == b.code && a.message == b.message && at(a) == at(b));
+    let codepage = prog.config.target.codepage;
     let mut diagnostics: Vec<Json> = diags
         .iter()
-        .map(|(p, d)| {
+        .map(|d| {
             let Some(m) = d.module else {
                 return json!({ "path": null, "line": 0, "col": 0, "endLine": 0, "endCol": 0,
                     "severity": severity(d.severity), "code": d.code, "message": d.message });
             };
-            let md = &p.modules[m];
+            let md = &prog.modules[m];
             let (line, col) = md.line_col_utf16(u32::from(d.span.start()));
             let (end_line, end_col) = md.line_col_utf16(u32::from(d.span.end()));
             json!({ "path": md.rel_path, "line": line, "col": col, "endLine": end_line, "endCol": end_col,

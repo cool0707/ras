@@ -63,7 +63,7 @@ pub use js::{build_js, JsFile, JsOutput};
 pub use model::{ModuleId, ModuleKind, OptNote, Program};
 pub use project::{
     file_kind, form_source, load_forms, load_project, load_project_with_tests, object_source,
-    same_file, FileKind, Project,
+    same_file, EditorAnalysis, FileKind, Project,
 };
 
 /// Type definitions and library modules bundled with the compiler (spec §15.3).
