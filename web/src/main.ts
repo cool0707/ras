@@ -411,7 +411,7 @@ function refreshTestGutter() {
     showTestGutter(editor, gutterTests(nodes, r?.outcomes || [], r?.fatal ?? null, testRunning?.path === active ? testRunning.filter : null));
 }
 
-function openFile(path: string, at?: { line: number; col: number }) {
+function openFile(path: string, at?: { line: number; col: number; end?: { line: number; col: number } }) {
     const f = files.find((x) => x.path === path);
     if (!f) return;
     if (active && editor && !$("editor").hidden) states.set(active, editor.state);
@@ -436,9 +436,12 @@ function openFile(path: string, at?: { line: number; col: number }) {
     applyDiagnostics();
     if (at) {
         const doc = editor.state.doc;
-        const line = doc.line(Math.min(Math.max(at.line + 1, 1), doc.lines));
-        const pos = Math.min(line.from + at.col, line.to);
-        editor.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+        const place = (p: { line: number; col: number }) => {
+            const line = doc.line(Math.min(Math.max(p.line + 1, 1), doc.lines));
+            return Math.min(line.from + p.col, line.to);
+        };
+        const pos = place(at);
+        editor.dispatch({ selection: at.end ? { anchor: pos, head: place(at.end) } : { anchor: pos }, scrollIntoView: true });
     }
     editor.focus();
     renderFiles();
