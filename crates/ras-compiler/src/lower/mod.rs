@@ -2543,50 +2543,14 @@ impl<'p> Lowerer<'p> {
                 }
             }
             let open = is_wb && t.object == "Workbook" && t.event == "Open";
-            let mut calls = Vec::new();
-            let mut locals = Vec::new();
-            for (i, (h, reentrant)) in t.handlers.iter().enumerate() {
-                let d = &prog.fns[*h];
-                let args: Vec<VExpr> = t
-                    .params
-                    .iter()
-                    .take(d.params.len())
-                    .map(|p| vname(p.0.clone()))
-                    .collect();
-                let call = VStmt::Call {
-                    target: VExpr::Name(d.proc_ident()),
-                    args,
-                };
-                if *reentrant || open {
-                    calls.push(call);
-                } else {
-                    // Re-entrancy guard: ignore events raised by the handler itself (spec §12.2).
-                    let flag = format!("ras_busy{}", i + 1);
-                    locals.push(flag.clone());
-                    calls.push(if_then(
-                        vname(flag.clone()).not(),
-                        vec![
-                            assign(vname(flag.clone()), lit("True")),
-                            call,
-                            assign(vname(flag), lit("False")),
-                        ],
-                    ));
-                }
-            }
+            let names: Vec<String> = t.params.iter().map(|p| p.0.clone()).collect();
+            // `Workbook_Open` runs its handlers through `RAS_WorkbookOpened`, unguarded.
+            let (calls, locals) = handler_calls(prog, &t.handlers, &names, !open);
             let event_name = if t.object == "Workbook" || t.object == "Worksheet" {
                 format!("{doc}.{}", t.event)
             } else {
                 format!("{doc}.{proc_name}")
             };
-            let error = call_stmt(
-                "RAS_EventError",
-                vec![
-                    lit(format!("\"{event_name}\"")),
-                    name_member("Err", "Number"),
-                    name_member("Err", "Source"),
-                    name_member("Err", "Description"),
-                ],
-            );
             let mut body = Vec::new();
             if open {
                 // At once, or when the workbook is activated if it is leaving the protected
@@ -2617,55 +2581,30 @@ impl<'p> Lowerer<'p> {
                     });
                 }
             } else {
-                for flag in &locals {
-                    body.push(VStmt::Raw(format!("Static {flag} As Boolean")));
-                }
-                body.push(VStmt::Raw("On Error GoTo RAS_OnError".into()));
-                body.push(call_stmt("RAS_EnsureInit", vec![]));
+                let mut before = vec![call_stmt("RAS_EnsureInit", vec![])];
                 if is_wb
                     && needs_init
                     && t.object == "Workbook"
                     && (t.event == "Activate" || t.event == "WindowActivate")
                 {
                     // What `Workbook_Open` left for now (the workbook was in the protected view).
-                    body.push(call_stmt("RAS_OpenDeferred", vec![]));
+                    before.push(call_stmt("RAS_OpenDeferred", vec![]));
                 }
-                body.extend(calls);
-                body.push(VStmt::Exit("Sub"));
-                body.push(VStmt::Label("RAS_OnError".into()));
-                for flag in &locals {
-                    body.push(assign(vname(flag.clone()), lit("False")));
-                }
-                body.push(error);
+                body = event_body(EventBody {
+                    flags: locals,
+                    before,
+                    calls,
+                    after: Vec::new(),
+                    on_error: Vec::new(),
+                    event_name,
+                });
             }
-            let params = t
-                .params
-                .iter()
-                .map(|p| VParam {
-                    name: p.0.clone(),
-                    byref: p.2,
-                    ty: p.1.clone(),
-                    is_array: false,
-                    optional_default: None,
-                    param_array: false,
-                })
-                .collect();
             let public = macros
                 .iter()
                 .any(|(mm, o)| *mm == t.module && *o == t.object);
-            self.out[di].procs.push(VProc {
-                kind: ProcKind::Sub,
-                public,
-                friend: false,
-                name: proc_name,
-                params,
-                ret: None,
-                locals: vec![],
-                body,
-                leading_comments: vec![],
-                attributes: vec![],
-                source: None,
-            });
+            self.out[di]
+                .procs
+                .push(event_proc(proc_name, public, &t.params, body));
         }
         let deferred_open: Vec<VStmt> = if has_open_handlers {
             vec![VStmt::Call {
@@ -2809,83 +2748,24 @@ impl<'p> Lowerer<'p> {
         }
         for t in table {
             let proc_name = format!("{}_{}", t.object, t.event);
-            let mut calls = Vec::new();
-            let mut locals = Vec::new();
-            for (i, (h, reentrant)) in t.handlers.iter().enumerate() {
-                let d = &prog.fns[*h];
-                let args: Vec<VExpr> = t
-                    .params
-                    .iter()
-                    .take(d.params.len())
-                    .map(|p| vname(p.0.clone()))
-                    .collect();
-                let call = VStmt::Call {
-                    target: VExpr::Name(d.proc_ident()),
-                    args,
-                };
-                if *reentrant {
-                    calls.push(call);
-                } else {
-                    let flag = format!("ras_busy{}", i + 1);
-                    locals.push(flag.clone());
-                    calls.push(if_then(
-                        vname(flag.clone()).not(),
-                        vec![
-                            assign(vname(flag.clone()), lit("True")),
-                            call,
-                            assign(vname(flag), lit("False")),
-                        ],
-                    ));
-                }
-            }
-            let mut body = Vec::new();
-            for flag in &locals {
-                body.push(VStmt::Raw(format!("Static {flag} As Boolean")));
-            }
-            body.push(VStmt::Raw("On Error GoTo RAS_OnError".into()));
-            if ensure_init {
-                body.push(call_stmt("RAS_EnsureInit", vec![]));
-            }
-            body.extend(calls);
-            body.push(VStmt::Exit("Sub"));
-            body.push(VStmt::Label("RAS_OnError".into()));
-            for flag in &locals {
-                body.push(assign(vname(flag.clone()), lit("False")));
-            }
-            body.push(call_stmt(
-                "RAS_EventError",
-                vec![
-                    lit(format!("\"{owner}.{proc_name}\"")),
-                    name_member("Err", "Number"),
-                    name_member("Err", "Source"),
-                    name_member("Err", "Description"),
-                ],
-            ));
-            let params = t
-                .params
-                .iter()
-                .map(|p| VParam {
-                    name: p.0.clone(),
-                    byref: p.2,
-                    ty: p.1.clone(),
-                    is_array: false,
-                    optional_default: None,
-                    param_array: false,
-                })
-                .collect();
-            self.out[vi].procs.push(VProc {
-                kind: ProcKind::Sub,
-                public: false,
-                friend: false,
-                name: proc_name,
-                params,
-                ret: None,
-                locals: vec![],
-                body,
-                leading_comments: vec![],
-                attributes: vec![],
-                source: None,
+            let names: Vec<String> = t.params.iter().map(|p| p.0.clone()).collect();
+            let (calls, flags) = handler_calls(prog, &t.handlers, &names, true);
+            let before = if ensure_init {
+                vec![call_stmt("RAS_EnsureInit", vec![])]
+            } else {
+                Vec::new()
+            };
+            let body = event_body(EventBody {
+                flags,
+                before,
+                calls,
+                after: Vec::new(),
+                on_error: Vec::new(),
+                event_name: format!("{owner}.{proc_name}"),
             });
+            self.out[vi]
+                .procs
+                .push(event_proc(proc_name, false, &t.params, body));
         }
     }
 
@@ -3198,113 +3078,56 @@ impl<'p> Lowerer<'p> {
                     self.diag(Severity::Error, m, d.name_span, "E0614", ras_i18n::trf!("関数 `{}` の名前はイベント プロシージャ `{proc_name}` と同じです。別の名前にしてください（`@on(\"{object}.{}\")` で受け取ります）","function `{}` has the same name as event procedure `{proc_name}`. Rename it (receive the event with `@on(\"{object}.{}\")`)", d.name, def.name));
                 }
             }
-            let mut body = Vec::new();
             let mut calls = Vec::new();
-            let mut locals = Vec::new();
             if object == "UserForm" && def.name == "Initialize" {
                 calls.append(&mut attach);
                 if let Some(f) = init_fn {
                     calls.push(call_stmt(prog.fns[f].proc_ident(), vec![]));
                 }
             }
-            for (i, (h, reentrant)) in handlers.iter().enumerate() {
-                let d = &prog.fns[*h];
-                let args: Vec<VExpr> = def
-                    .params
-                    .iter()
-                    .take(d.params.len())
-                    .map(|p| vname(p.name.clone()))
-                    .collect();
-                let call = VStmt::Call {
-                    target: VExpr::Name(d.proc_ident()),
-                    args,
-                };
-                if *reentrant {
-                    calls.push(call);
-                } else {
-                    // Re-entrancy guard: ignore events raised by the handler itself (spec §12.2).
-                    let flag = format!("ras_busy{}", i + 1);
-                    locals.push(flag.clone());
-                    calls.push(if_then(
-                        vname(flag.clone()).not(),
-                        vec![
-                            assign(vname(flag.clone()), lit("True")),
-                            call,
-                            assign(vname(flag), lit("False")),
-                        ],
-                    ));
-                }
-            }
-            for flag in &locals {
-                body.push(VStmt::Raw(format!("Static {flag} As Boolean")));
-            }
-            let unlisten = listens && object == "UserForm" && def.name == "Terminate";
-            body.push(VStmt::Raw("On Error GoTo RAS_OnError".into()));
-            for (_, _, stmt) in part_hooks
+            let names: Vec<String> = def.params.iter().map(|p| p.name.clone()).collect();
+            let (handler_calls, flags) = handler_calls(prog, &handlers, &names, true);
+            calls.extend(handler_calls);
+            let before: Vec<VStmt> = part_hooks
                 .iter()
                 .filter(|h| h.0.eq_ignore_ascii_case(&object) && h.1 == def.name)
-            {
-                body.push(VStmt::Raw(stmt.clone()));
-            }
-            body.extend(calls);
+                .map(|(_, _, stmt)| VStmt::Raw(stmt.clone()))
+                .collect();
+            let mut after = Vec::new();
             for (_, _, method) in hooks.iter().filter(|h| h.0 == object && h.1 == def.name) {
                 for v in &validators {
-                    body.push(VStmt::Raw(format!(
+                    after.push(VStmt::Raw(format!(
                         "If Not {v} Is Nothing Then {v}.{} Me.{object}",
                         names::member_ident(method)
                     )));
                 }
             }
-            if unlisten {
-                body.push(call_stmt("RAS_UnlistenOwner", vec![lit("Me")]));
+            let mut on_error = Vec::new();
+            if listens && object == "UserForm" && def.name == "Terminate" {
+                after.push(call_stmt("RAS_UnlistenOwner", vec![lit("Me")]));
+                on_error.push(call_stmt("RAS_UnlistenOwner", vec![lit("Me")]));
             }
             if modal && object == "UserForm" && def.name == "QueryClose" {
-                body.push(VStmt::Raw(
+                after.push(VStmt::Raw(
                     "If RAS_Modal And Cancel = 0 And CloseMode = vbFormControlMenu Then Cancel = 1: Me.Hide".into(),
                 ));
             }
-            body.push(VStmt::Exit("Sub"));
-            body.push(VStmt::Label("RAS_OnError".into()));
-            for flag in &locals {
-                body.push(assign(vname(flag.clone()), lit("False")));
-            }
-            if unlisten {
-                body.push(call_stmt("RAS_UnlistenOwner", vec![lit("Me")]));
-            }
-            body.push(call_stmt(
-                "RAS_EventError",
-                vec![
-                    lit(format!("\"{}.{proc_name}\"", decl.name)),
-                    name_member("Err", "Number"),
-                    name_member("Err", "Source"),
-                    name_member("Err", "Description"),
-                ],
-            ));
-            let params = def
+            let body = event_body(EventBody {
+                flags,
+                before,
+                calls,
+                after,
+                on_error,
+                event_name: format!("{}.{proc_name}", decl.name),
+            });
+            let params: Vec<(String, String, bool)> = def
                 .params
                 .iter()
-                .map(|p| VParam {
-                    name: p.name.clone(),
-                    byref: p.byref,
-                    ty: p.vba_type.clone(),
-                    is_array: false,
-                    optional_default: None,
-                    param_array: false,
-                })
+                .map(|p| (p.name.clone(), p.vba_type.clone(), p.byref))
                 .collect();
-            self.out[fi].procs.push(VProc {
-                kind: ProcKind::Sub,
-                public: false,
-                friend: false,
-                name: proc_name,
-                params,
-                ret: None,
-                locals: vec![],
-                body,
-                leading_comments: vec![],
-                attributes: vec![],
-                source: None,
-            });
+            self.out[fi]
+                .procs
+                .push(event_proc(proc_name, false, &params, body));
         }
     }
 
@@ -3424,3 +3247,121 @@ pub(crate) fn ptr_conditional(decl: &str, vba6: bool) -> String {
 
 #[allow(dead_code)]
 fn _keep(_: &ast::Block, _: ExprId) {}
+
+/// The calls of the `@on` handlers of an event procedure, in the order they are declared
+/// (spec §12.2): each passes on as many of the procedure's parameters `params` as the handler
+/// declares. With `guard`, a handler that is not `reentrant` is not called again while it
+/// runs (the events its own code raises are ignored). Returns the calls and the `Static`
+/// flags of the guards.
+fn handler_calls(
+    prog: &Program,
+    handlers: &[(FnId, bool)],
+    params: &[String],
+    guard: bool,
+) -> (Vec<VStmt>, Vec<String>) {
+    let mut calls = Vec::new();
+    let mut flags = Vec::new();
+    for (i, (h, reentrant)) in handlers.iter().enumerate() {
+        let d = &prog.fns[*h];
+        let call = VStmt::Call {
+            target: VExpr::Name(d.proc_ident()),
+            args: params
+                .iter()
+                .take(d.params.len())
+                .map(|p| vname(p.clone()))
+                .collect(),
+        };
+        if *reentrant || !guard {
+            calls.push(call);
+        } else {
+            let flag = format!("ras_busy{}", i + 1);
+            flags.push(flag.clone());
+            calls.push(if_then(
+                vname(flag.clone()).not(),
+                vec![
+                    assign(vname(flag.clone()), lit("True")),
+                    call,
+                    assign(vname(flag), lit("False")),
+                ],
+            ));
+        }
+    }
+    (calls, flags)
+}
+
+/// What an event procedure does (see [`event_body`]).
+struct EventBody {
+    /// The guards' flags ([`handler_calls`]).
+    flags: Vec<String>,
+    /// Before the handlers.
+    before: Vec<VStmt>,
+    calls: Vec<VStmt>,
+    /// After the handlers.
+    after: Vec<VStmt>,
+    /// When a handler fails, before the error is reported.
+    on_error: Vec<VStmt>,
+    /// The event as the error names it (`Sheet1.Change`, `frmInput.btnOK_Click`).
+    event_name: String,
+}
+
+/// The body of an event procedure (spec §12.2): an error a handler does not catch resets the
+/// guards and is reported as an error of the event (`RAS_EventError`), as a macro's is.
+fn event_body(e: EventBody) -> Vec<VStmt> {
+    let mut body: Vec<VStmt> = e
+        .flags
+        .iter()
+        .map(|flag| VStmt::Raw(format!("Static {flag} As Boolean")))
+        .collect();
+    body.push(VStmt::Raw("On Error GoTo RAS_OnError".into()));
+    body.extend(e.before);
+    body.extend(e.calls);
+    body.extend(e.after);
+    body.push(VStmt::Exit("Sub"));
+    body.push(VStmt::Label("RAS_OnError".into()));
+    for flag in &e.flags {
+        body.push(assign(vname(flag.clone()), lit("False")));
+    }
+    body.extend(e.on_error);
+    body.push(call_stmt(
+        "RAS_EventError",
+        vec![
+            lit(format!("\"{}\"", e.event_name)),
+            name_member("Err", "Number"),
+            name_member("Err", "Source"),
+            name_member("Err", "Description"),
+        ],
+    ));
+    body
+}
+
+/// An event procedure `name` with the parameters (name, VBA type, by reference).
+fn event_proc(
+    name: String,
+    public: bool,
+    params: &[(String, String, bool)],
+    body: Vec<VStmt>,
+) -> VProc {
+    VProc {
+        kind: ProcKind::Sub,
+        public,
+        friend: false,
+        name,
+        params: params
+            .iter()
+            .map(|p| VParam {
+                name: p.0.clone(),
+                byref: p.2,
+                ty: p.1.clone(),
+                is_array: false,
+                optional_default: None,
+                param_array: false,
+            })
+            .collect(),
+        ret: None,
+        locals: vec![],
+        body,
+        leading_comments: vec![],
+        attributes: vec![],
+        source: None,
+    }
+}
