@@ -39,6 +39,7 @@ mod tests;
 mod validation;
 
 pub(crate) use conditional::rules_of as conditional_rules;
+pub(crate) use conditional::unsaid_operators;
 
 /// The size of a picture in pixels of 96 dpi, as Excel sizes it (`drawing::picture_info`).
 pub(crate) fn picture_size(data: &[u8]) -> Option<(f64, f64)> {
@@ -1831,6 +1832,110 @@ fn hex_color(v: &Json, key: &str) -> Result<String> {
     Ok(c.to_ascii_uppercase())
 }
 
+impl CondFormat {
+    /// The format of a rule as the edits give it (`format`: `numberFormat`, `color`, `bold`,
+    /// `italic`, `underline`, `strike`, `fill`, `pattern`, `patternColor`, `border`, `borders`;
+    /// each not given or null: None).
+    pub(crate) fn of_json(f: &Json) -> Result<CondFormat> {
+        let color = |key: &str| -> Result<Option<String>> {
+            match f.get(key) {
+                None | Some(Json::Null) => Ok(None),
+                Some(v) => hex_color(v, key).map(Some),
+            }
+        };
+        // (Not given, null: the cell's own; `false`: taken off it.)
+        let tri = |key: &str| -> Result<Option<bool>> {
+            match f.get(key) {
+                None | Some(Json::Null) => Ok(None),
+                Some(Json::Bool(b)) => Ok(Some(*b)),
+                Some(_) => Err(ras_i18n::trf!(
+                    "`format` の `{key}` は true か false で指定してください",
+                    "`{key}` of `format` must be true or false"
+                )),
+            }
+        };
+        let one_of = |key: &str, list: &[&str]| -> Result<Option<String>> {
+            match f.get(key) {
+                None | Some(Json::Null) => Ok(None),
+                Some(Json::String(v)) if list.contains(&v.as_str()) => Ok(Some(v.clone())),
+                Some(_) => Err(ras_i18n::trf!(
+                    "`format` の `{key}` は {} のどれかで指定してください",
+                    "`{key}` of `format` must be one of {}",
+                    list.join(ras_i18n::tr!("・", ", "))
+                )),
+            }
+        };
+        let underline = match f.get("underline") {
+            Some(Json::Bool(true)) => Some("single".to_string()),
+            Some(Json::Bool(false)) => Some("none".to_string()),
+            _ => one_of("underline", conditional::COND_UNDERLINES)?,
+        };
+        let pattern = match f.get("pattern").and_then(Json::as_str) {
+            Some("solid" | "none") => None,
+            _ => one_of("pattern", conditional::COND_PATTERNS)?,
+        };
+        let number_format = match f.get("numberFormat") {
+            None | Some(Json::Null) => None,
+            Some(Json::String(c)) if !c.trim().is_empty() => Some(c.clone()),
+            Some(_) => {
+                return Err(ras_i18n::tr!(
+                    "`format` の `numberFormat` は表示形式のコードで指定してください",
+                    "`numberFormat` of `format` must be a number format code"
+                )
+                .into());
+            }
+        };
+        // `border`: a thin line of a color around the cells; `borders`: each side's.
+        let mut sides: [Option<(String, Option<String>)>; 4] = Default::default();
+        if let Some(c) = color("border")? {
+            sides = std::array::from_fn(|_| Some(("thin".to_string(), Some(c.clone()))));
+        }
+        match f.get("borders") {
+            None | Some(Json::Null) => {}
+            Some(Json::Object(by)) => {
+                for (key, line) in by {
+                    let i = conditional::COND_SIDES
+                        .iter()
+                        .position(|s| s == key)
+                        .ok_or_else(|| ras_i18n::trf!("`borders` の `{key}` は left・right・top・bottom のどれかにしてください", "`{key}` of `borders` must be one of left, right, top, bottom"))?;
+                    sides[i] = match line {
+                        Json::Null | Json::Bool(false) => None,
+                        Json::String(style) => Some((style.clone(), None)),
+                        Json::Object(o) => Some((
+                            o.get("style").and_then(Json::as_str).unwrap_or("thin").to_string(),
+                            match o.get("color") {
+                                None | Some(Json::Null) => None,
+                                Some(c) => Some(hex_color(c, "borders")?),
+                            },
+                        )),
+                        _ => return Err(ras_i18n::tr!("`borders` の各辺は { \"style\": \"thin\", \"color\": \"#RRGGBB\" } で指定してください", "Write each side of `borders` as { \"style\": \"thin\", \"color\": \"#RRGGBB\" }").into()),
+                    };
+                    if let Some((style, _)) = &sides[i]
+                        && !conditional::COND_LINES.contains(&style.as_str())
+                    {
+                        return Err(ras_i18n::trf!("`borders` の線のスタイルは {} のどれかで指定してください", "The line style of `borders` must be one of {}",
+                            conditional::COND_LINES.join(ras_i18n::tr!("・", ", "))
+                        ));
+                    }
+                }
+            }
+            Some(_) => return Err(ras_i18n::tr!("`borders` は { \"left\": { \"style\": \"thin\", \"color\": \"#RRGGBB\" }, ... } で指定してください", "Write `borders` like { \"left\": { \"style\": \"thin\", \"color\": \"#RRGGBB\" }, ... }").into()),
+        }
+        Ok(CondFormat {
+            number_format,
+            color: color("color")?,
+            bold: tri("bold")?,
+            italic: tri("italic")?,
+            underline,
+            strike: tri("strike")?,
+            fill: color("fill")?,
+            pattern,
+            pattern_color: color("patternColor")?,
+            sides,
+        })
+    }
+}
+
 /// The rule of a `conditional` edit: `type` and what it takes (`operator` and `values`,
 /// `formula`, `text`, `rank` / `bottom` / `percent`, `below` / `equal` / `stdDev`, `period`, `colors`,
 /// `barOnly` / `solid` / `barBorder` / `direction` / `negativeFill` / `negativeFillSame` /
@@ -1863,102 +1968,7 @@ fn cond_rule_of(o: &Json) -> Result<CondRule> {
     let format = match o.get("format") {
         None | Some(Json::Null) => None,
         Some(f) => {
-            let color = |key: &str| -> Result<Option<String>> {
-                match f.get(key) {
-                    None | Some(Json::Null) => Ok(None),
-                    Some(v) => hex_color(v, key).map(Some),
-                }
-            };
-            // (Not given, null: the cell's own; `false`: taken off it.)
-            let tri = |key: &str| -> Result<Option<bool>> {
-                match f.get(key) {
-                    None | Some(Json::Null) => Ok(None),
-                    Some(Json::Bool(b)) => Ok(Some(*b)),
-                    Some(_) => Err(ras_i18n::trf!(
-                        "`format` の `{key}` は true か false で指定してください",
-                        "`{key}` of `format` must be true or false"
-                    )),
-                }
-            };
-            let one_of = |key: &str, list: &[&str]| -> Result<Option<String>> {
-                match f.get(key) {
-                    None | Some(Json::Null) => Ok(None),
-                    Some(Json::String(v)) if list.contains(&v.as_str()) => Ok(Some(v.clone())),
-                    Some(_) => Err(ras_i18n::trf!(
-                        "`format` の `{key}` は {} のどれかで指定してください",
-                        "`{key}` of `format` must be one of {}",
-                        list.join(ras_i18n::tr!("・", ", "))
-                    )),
-                }
-            };
-            let underline = match f.get("underline") {
-                Some(Json::Bool(true)) => Some("single".to_string()),
-                Some(Json::Bool(false)) => Some("none".to_string()),
-                _ => one_of("underline", conditional::COND_UNDERLINES)?,
-            };
-            let pattern = match f.get("pattern").and_then(Json::as_str) {
-                Some("solid" | "none") => None,
-                _ => one_of("pattern", conditional::COND_PATTERNS)?,
-            };
-            let number_format = match f.get("numberFormat") {
-                None | Some(Json::Null) => None,
-                Some(Json::String(c)) if !c.trim().is_empty() => Some(c.clone()),
-                Some(_) => {
-                    return Err(ras_i18n::tr!(
-                        "`format` の `numberFormat` は表示形式のコードで指定してください",
-                        "`numberFormat` of `format` must be a number format code"
-                    )
-                    .into());
-                }
-            };
-            // `border`: a thin line of a color around the cells; `borders`: each side's.
-            let mut sides: [Option<(String, Option<String>)>; 4] = Default::default();
-            if let Some(c) = color("border")? {
-                sides = std::array::from_fn(|_| Some(("thin".to_string(), Some(c.clone()))));
-            }
-            match f.get("borders") {
-                None | Some(Json::Null) => {}
-                Some(Json::Object(by)) => {
-                    for (key, line) in by {
-                        let i = conditional::COND_SIDES
-                            .iter()
-                            .position(|s| s == key)
-                            .ok_or_else(|| ras_i18n::trf!("`borders` の `{key}` は left・right・top・bottom のどれかにしてください", "`{key}` of `borders` must be one of left, right, top, bottom"))?;
-                        sides[i] = match line {
-                            Json::Null | Json::Bool(false) => None,
-                            Json::String(style) => Some((style.clone(), None)),
-                            Json::Object(o) => Some((
-                                o.get("style").and_then(Json::as_str).unwrap_or("thin").to_string(),
-                                match o.get("color") {
-                                    None | Some(Json::Null) => None,
-                                    Some(c) => Some(hex_color(c, "borders")?),
-                                },
-                            )),
-                            _ => return Err(ras_i18n::tr!("`borders` の各辺は { \"style\": \"thin\", \"color\": \"#RRGGBB\" } で指定してください", "Write each side of `borders` as { \"style\": \"thin\", \"color\": \"#RRGGBB\" }").into()),
-                        };
-                        if let Some((style, _)) = &sides[i]
-                            && !conditional::COND_LINES.contains(&style.as_str())
-                        {
-                            return Err(ras_i18n::trf!("`borders` の線のスタイルは {} のどれかで指定してください", "The line style of `borders` must be one of {}",
-                                conditional::COND_LINES.join(ras_i18n::tr!("・", ", "))
-                            ));
-                        }
-                    }
-                }
-                Some(_) => return Err(ras_i18n::tr!("`borders` は { \"left\": { \"style\": \"thin\", \"color\": \"#RRGGBB\" }, ... } で指定してください", "Write `borders` like { \"left\": { \"style\": \"thin\", \"color\": \"#RRGGBB\" }, ... }").into()),
-            }
-            let format = CondFormat {
-                number_format,
-                color: color("color")?,
-                bold: tri("bold")?,
-                italic: tri("italic")?,
-                underline,
-                strike: tri("strike")?,
-                fill: color("fill")?,
-                pattern,
-                pattern_color: color("patternColor")?,
-                sides,
-            };
+            let format = CondFormat::of_json(f)?;
             if format == CondFormat::default() {
                 return Err(ras_i18n::tr!("`format` に書式（numberFormat・color・bold・italic・underline・strike・fill・pattern・patternColor・border・borders）を指定してください", "Give `format` some formatting (numberFormat, color, bold, italic, underline, strike, fill, pattern, patternColor, border, borders)").into());
             }

@@ -17,6 +17,7 @@ use std::ops::Range;
 
 use gridcraft_core::{CellRef, RangeRef};
 use serde_json::{Value as Json, json};
+use umya_spreadsheet::drawing::Theme;
 
 use super::insert::{Sheet, place, tree};
 use super::scan::{self, Edits, El};
@@ -286,7 +287,7 @@ impl CondRule {
     }
 
     /// What is wrong with the rule, as the edit says it.
-    pub(super) fn check(&self) -> Result<()> {
+    pub(crate) fn check(&self) -> Result<()> {
         if !COND_KINDS.contains(&self.kind.as_str()) {
             return Err(ras_i18n::trf!(
                 "条件付き書式の `type` `{}` は指定できません（{}）",
@@ -1246,17 +1247,31 @@ fn find(doc: &str, root: &El) -> Result<Rules> {
     Ok(rules)
 }
 
-/// `#RRGGBB` of a color given by its `rgb` (`FFRRGGBB`); None for a theme's or an index's.
-fn rgb_of(doc: &str, el: Option<&El>) -> Option<String> {
-    let rgb = el?.attr(doc, "rgb")?;
-    let rgb = rgb.trim();
-    let hex = if rgb.len() == 8 { &rgb[2..] } else { rgb };
-    (hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| format!("#{}", hex.to_ascii_uppercase()))
+/// `#RRGGBB` of a color of the file: its `rgb`, its `indexed`, or its `theme` (and `tint`), as
+/// the grid draws it; None for "自動" and the system's.
+fn rgb_of(doc: &str, el: Option<&El>, theme: &Theme) -> Option<String> {
+    let el = el?;
+    let num = |n: &str| el.attr(doc, n).and_then(|v| v.trim().parse::<f64>().ok());
+    let mut c = umya_spreadsheet::Color::default();
+    if matches!(el.attr(doc, "auto").as_deref(), Some("1" | "true")) {
+        return None;
+    } else if let Some(rgb) = el.attr(doc, "rgb") {
+        c.set_argb(umya_spreadsheet::Color::hex_to_argb8(rgb.trim())?);
+    } else if let Some(i) = num("indexed") {
+        c.set_indexed(i as u32);
+    } else {
+        c.set_theme_index(num("theme")? as u32);
+        if let Some(tint) = num("tint") {
+            c.set_tint(tint);
+        }
+    }
+    crate::book::cond::given(&c)
+        .and_then(|c| crate::book::view::css_color(&c, theme))
+        .map(|s| s.to_ascii_uppercase())
 }
 
 /// The formats of the styles' `dxfs`, as the edits give them (`color`, `fill`, `bold`, ...).
-fn dxfs_of(styles: &str) -> Vec<Json> {
+fn dxfs_of(styles: &str, theme: &Theme) -> Vec<Json> {
     let Some(root) = scan::tree(styles, &[]) else {
         return Vec::new();
     };
@@ -1279,7 +1294,7 @@ fn dxfs_of(styles: &str) -> Vec<Json> {
                     let u = u.attr(styles, "val").unwrap_or_else(|| "single".into());
                     f.insert("underline".into(), json!(u));
                 }
-                if let Some(c) = rgb_of(styles, font.child("color")) {
+                if let Some(c) = rgb_of(styles, font.child("color"), theme) {
                     f.insert("color".into(), json!(c));
                 }
             }
@@ -1290,14 +1305,14 @@ fn dxfs_of(styles: &str) -> Vec<Json> {
                 let kind = p.attr(styles, "patternType").unwrap_or_default();
                 if COND_PATTERNS.contains(&kind.as_str()) {
                     f.insert("pattern".into(), json!(kind));
-                    if let Some(c) = rgb_of(styles, p.child("fgColor")) {
+                    if let Some(c) = rgb_of(styles, p.child("fgColor"), theme) {
                         f.insert("patternColor".into(), json!(c));
                     }
-                    if let Some(c) = rgb_of(styles, p.child("bgColor")) {
+                    if let Some(c) = rgb_of(styles, p.child("bgColor"), theme) {
                         f.insert("fill".into(), json!(c));
                     }
-                } else if let Some(c) = rgb_of(styles, p.child("bgColor"))
-                    .or_else(|| rgb_of(styles, p.child("fgColor")))
+                } else if let Some(c) = rgb_of(styles, p.child("bgColor"), theme)
+                    .or_else(|| rgb_of(styles, p.child("fgColor"), theme))
                 {
                     f.insert("fill".into(), json!(c));
                 }
@@ -1310,7 +1325,7 @@ fn dxfs_of(styles: &str) -> Vec<Json> {
                         && style != "none"
                     {
                         let mut line = json!({ "style": style });
-                        if let Some(c) = rgb_of(styles, side.child("color")) {
+                        if let Some(c) = rgb_of(styles, side.child("color"), theme) {
                             line["color"] = json!(c);
                         }
                         sides.insert(name.into(), line);
@@ -1358,7 +1373,7 @@ fn thresholds_of(text: &str, el: &El) -> Json {
 /// A rule as the grid's dialog lists and edits it: its settings as a `conditional` edit gives
 /// them, `range`, `format`, `stop`, and whether the dialog can edit it (`editable`). `half`: its
 /// half in the sheet's `extLst` (a data bar's look).
-fn describe(doc: &str, f: &Found, half: Option<&Found>, dxfs: &[Json]) -> Json {
+fn describe(doc: &str, f: &Found, half: Option<&Found>, dxfs: &[Json], theme: &Theme) -> Json {
     let text = &doc[f.rule.clone()];
     let Some(r) = scan::tree(text, &[]) else {
         return json!({ "id": f.id, "type": "", "range": f.sqref, "editable": false });
@@ -1424,7 +1439,8 @@ fn describe(doc: &str, f: &Found, half: Option<&Found>, dxfs: &[Json]) -> Json {
         "dataBar" => {
             let bar = r.child("dataBar");
             let color = bar.and_then(|b| {
-                rgb_of(text, b.child("color")).or_else(|| rgb_of(text, b.child("fillColor")))
+                rgb_of(text, b.child("color"), theme)
+                    .or_else(|| rgb_of(text, b.child("fillColor"), theme))
             });
             j["colors"] = json!(color.iter().collect::<Vec<_>>());
             if let Some(b) = bar {
@@ -1452,7 +1468,8 @@ fn describe(doc: &str, f: &Found, half: Option<&Found>, dxfs: &[Json]) -> Json {
                 let on = |n: &str| b.attr(t, n);
                 j["solid"] = json!(matches!(on("gradient").as_deref(), Some("0" | "false")));
                 if matches!(on("border").as_deref(), Some("1" | "true")) {
-                    j["barBorder"] = json!(rgb_of(t, b.child("borderColor")).or(color.clone()));
+                    j["barBorder"] =
+                        json!(rgb_of(t, b.child("borderColor"), theme).or(color.clone()));
                 }
                 if let Some(d) = on("direction") {
                     j["direction"] = json!(d);
@@ -1471,7 +1488,7 @@ fn describe(doc: &str, f: &Found, half: Option<&Found>, dxfs: &[Json]) -> Json {
                     ("negativeBorder", "negativeBorderColor"),
                     ("axisColor", "axisColor"),
                 ] {
-                    if let Some(c) = rgb_of(t, b.child(tag)) {
+                    if let Some(c) = rgb_of(t, b.child(tag), theme) {
                         j[key] = json!(c);
                     }
                 }
@@ -1490,7 +1507,7 @@ fn describe(doc: &str, f: &Found, half: Option<&Found>, dxfs: &[Json]) -> Json {
                     cs.children
                         .iter()
                         .filter(|c| c.local() == "color")
-                        .map(|c| rgb_of(text, Some(c)).unwrap_or_else(|| "#FFFFFF".into()))
+                        .map(|c| rgb_of(text, Some(c), theme).unwrap_or_else(|| "#FFFFFF".into()))
                         .collect::<Vec<_>>()
                 );
             }
@@ -1530,7 +1547,7 @@ fn describe(doc: &str, f: &Found, half: Option<&Found>, dxfs: &[Json]) -> Json {
 
 /// The conditional formats of the sheets of the workbook file, by the names of the sheets, as
 /// the grid's "ルールの管理" lists them (in priority order).
-pub(crate) fn rules_of(bytes: &[u8]) -> Result<HashMap<String, Vec<Json>>> {
+pub(crate) fn rules_of(bytes: &[u8], theme: &Theme) -> Result<HashMap<String, Vec<Json>>> {
     let mut pack = Pack::open(bytes)?;
     let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
         "xl/workbook.xml がありません",
@@ -1539,7 +1556,7 @@ pub(crate) fn rules_of(bytes: &[u8]) -> Result<HashMap<String, Vec<Json>>> {
     let parts = sheet_parts(&mut pack, &workbook)?;
     let dxfs = pack
         .text("xl/styles.xml")?
-        .map(|s| dxfs_of(&s))
+        .map(|s| dxfs_of(&s, theme))
         .unwrap_or_default();
     let mut out = HashMap::new();
     for (name, part) in parts {
@@ -1558,7 +1575,50 @@ pub(crate) fn rules_of(bytes: &[u8]) -> Result<HashMap<String, Vec<Json>>> {
         let list: Vec<Json> = rules
             .listed()
             .into_iter()
-            .map(|f| describe(&doc, f, rules.half(f), &dxfs))
+            .map(|f| describe(&doc, f, rules.half(f), &dxfs, theme))
+            .collect();
+        if !list.is_empty() {
+            out.insert(name, list);
+        }
+    }
+    Ok(out)
+}
+
+/// The priorities of the rules of cell values (`cellIs`) that do not say their `operator`, by
+/// the names of the sheets: `between`, as the dialog reads them (umya-spreadsheet reads them
+/// as `lessThan`).
+pub(crate) fn unsaid_operators(bytes: &[u8]) -> Result<HashMap<String, Vec<i64>>> {
+    let mut pack = Pack::open(bytes)?;
+    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
+        "xl/workbook.xml がありません",
+        "xl/workbook.xml is missing"
+    ))?;
+    let mut out = HashMap::new();
+    for (name, part) in sheet_parts(&mut pack, &workbook)? {
+        let Some(doc) = pack.find(&part).and_then(|p| pack.text(&p).ok().flatten()) else {
+            continue;
+        };
+        if !doc.contains("cellIs") {
+            continue;
+        }
+        let Ok(root) = tree(&doc, &part) else {
+            continue;
+        };
+        let Ok(rules) = find(&doc, &root) else {
+            continue;
+        };
+        let list: Vec<i64> = rules
+            .main
+            .iter()
+            .filter(|f| {
+                let open = scan::tags(&doc, f.rule.start).next();
+                open.is_some_and(|t| {
+                    let at = t.start..t.end;
+                    scan::attr(&doc, at.clone(), "type").as_deref() == Some("cellIs")
+                        && scan::attr(&doc, at, "operator").is_none()
+                })
+            })
+            .map(|f| f.priority)
             .collect();
         if !list.is_empty() {
             out.insert(name, list);
@@ -1782,4 +1842,23 @@ pub(super) fn manage(bytes: &[u8], sheet: &str, rules: &[Managed]) -> Result<Vec
     let doc = edits.apply(&sdoc);
     tree(&doc, &s.part)?;
     s.finish(Some(doc))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_dialog_reads_colors_as_the_grid_draws_them() {
+        let book = umya_spreadsheet::new_file();
+        let theme = book.theme();
+        let styles = r#"<styleSheet><dxfs count="1"><dxf><font><color theme="4" tint="-0.25"/></font><fill><patternFill><bgColor indexed="10"/></patternFill></fill><border><left style="thin"><color auto="1"/></left></border></dxf></dxfs></styleSheet>"#;
+        let f = &dxfs_of(styles, theme)[0];
+        let mut accent = umya_spreadsheet::Color::default();
+        accent.set_theme_index(4).set_tint(-0.25);
+        let grid = crate::book::view::css_color(&accent, theme).unwrap();
+        assert_eq!(f["color"], json!(grid.to_ascii_uppercase()));
+        assert_eq!(f["fill"], json!("#FF0000"));
+        assert_eq!(f["borders"], json!({ "left": { "style": "thin" } }));
+    }
 }

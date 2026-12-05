@@ -105,7 +105,9 @@ pub fn data_with(
         sheets.push(book.sheet_view(si, rows, cols, drawing.as_ref())?);
     }
     // The conditional formats of the sheets, for "条件付き書式ルールの管理".
-    if let Some(mut rules) = source.and_then(|b| crate::patch::conditional_rules(b).ok()) {
+    if let Some(mut rules) =
+        source.and_then(|b| crate::patch::conditional_rules(b, book.theme()).ok())
+    {
         for sheet in &mut sheets {
             let name = sheet["name"].as_str().unwrap_or_default().to_string();
             if let Some(list) = rules.remove(&name) {

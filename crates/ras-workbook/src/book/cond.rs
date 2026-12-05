@@ -143,7 +143,7 @@ struct Rule {
 }
 
 /// A color that is given (not automatic, not the system foreground).
-fn given(c: &Color) -> Option<Color> {
+pub(crate) fn given(c: &Color) -> Option<Color> {
     (c.has_value() && !c.automatic() && c.indexed() != 64).then(|| c.clone())
 }
 

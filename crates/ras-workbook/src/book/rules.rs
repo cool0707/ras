@@ -2,14 +2,17 @@
 //! stand-in for Excel from the file as the program has changed it (umya-spreadsheet's
 //! worksheet), and the input rules added and deleted (`Validation.Add` / `Delete`).
 
+use std::collections::HashSet;
+
 use serde_json::{Value as Json, json};
 use umya_spreadsheet::structs::office2010::excel::DataValidation as DataValidation2010;
 use umya_spreadsheet::{
-    DataValidation, DataValidationErrorStyleValues, DataValidationImeModeValues,
-    DataValidationOperatorValues, DataValidationValues, DataValidations, EnumTrait,
+    ConditionalFormatting, ConditionalFormattingOperatorValues, DataValidation,
+    DataValidationErrorStyleValues, DataValidationImeModeValues, DataValidationOperatorValues,
+    DataValidationValues, DataValidations, EnumTrait,
 };
 
-use crate::patch::Validation;
+use crate::patch::{CondFormat, CondRule, Validation};
 
 use super::*;
 use crate::rules::{ranges, sqref, subtract};
@@ -198,7 +201,9 @@ impl Book {
 
     /// Gives the input rules of the file that do not say their operator `between` (what Excel
     /// leaves out, and umya-spreadsheet reads as `lessThan`), from `data`, the file.
+    /// The conditional formats too ([`Book::fix_cond_operators`]).
     pub(super) fn fix_operators(&mut self, data: &[u8]) {
+        self.fix_cond_operators(data);
         let Ok(rules) = crate::patch::validation_rules(data) else {
             return;
         };
@@ -286,39 +291,195 @@ impl Book {
     }
 }
 
-/// `#RRGGBB` as umya-spreadsheet takes it (`FFRRGGBB`).
-fn argb(css: &str) -> String {
-    format!("FF{}", css.trim_start_matches('#').to_ascii_uppercase())
+/// `RRGGBB` (or `#RRGGBB`) as umya-spreadsheet takes it (`FFRRGGBB`).
+fn argb(rgb: &str) -> String {
+    format!("FF{}", rgb.trim_start_matches('#').to_ascii_uppercase())
+}
+
+fn color(rgb: &str) -> umya_spreadsheet::Color {
+    let mut c = umya_spreadsheet::Color::default();
+    c.set_argb_str(argb(rgb));
+    c
+}
+
+/// `st` with the format `f` (a rule's, as the edits of the file give it): what `f` leaves None
+/// stays as it was. As Excel writes a format of a rule (and the edits): a fill without a pattern
+/// is its `bgColor` alone, and the font has only what the rule changes (umya-spreadsheet's
+/// `font_mut` and `set_background_color` would add a font, a size and a color of their own,
+/// and a solid fill of `fgColor` that Excel shows black).
+fn put_format(st: &mut umya_spreadsheet::Style, f: &CondFormat) {
+    use std::str::FromStr;
+    if st.font().is_none() {
+        st.set_font(umya_spreadsheet::Font::default());
+    }
+    let font = st.font_mut();
+    if let Some(b) = f.bold {
+        font.set_bold(b);
+    }
+    if let Some(b) = f.italic {
+        font.set_italic(b);
+    }
+    if let Some(b) = f.strike {
+        font.set_strikethrough(b);
+    }
+    if let Some(u) = &f.underline {
+        font.set_underline(u.clone());
+    }
+    if let Some(c) = &f.color {
+        font.set_color(color(c));
+    }
+    if let Some(n) = &f.number_format {
+        st.numbering_format_mut().set_format_code(n);
+    }
+    if f.fill.is_some() || f.pattern.is_some() {
+        let mut p = umya_spreadsheet::PatternFill::default();
+        if let Some(t) = &f.pattern {
+            if let Ok(t) = umya_spreadsheet::PatternValues::from_str(t) {
+                p.set_pattern_type(t);
+            }
+            if let Some(c) = &f.pattern_color {
+                p.set_foreground_color(color(c));
+            }
+        }
+        if let Some(c) = &f.fill {
+            p.set_background_color(color(c));
+        }
+        let mut fill = umya_spreadsheet::Fill::default();
+        fill.set_pattern_fill(p);
+        st.set_fill(fill);
+    }
+    for (i, side) in f.sides.iter().enumerate() {
+        let Some((style, c)) = side else {
+            continue;
+        };
+        let borders = st.borders_mut();
+        let b = match i {
+            0 => borders.left_mut(),
+            1 => borders.right_mut(),
+            2 => borders.top_mut(),
+            _ => borders.bottom_mut(),
+        };
+        b.set_border_style(style.clone());
+        if let Some(c) = c {
+            b.set_color(color(c));
+        }
+    }
+}
+
+/// The ids that join the rules of a sheet to their halves of Excel 2010 (a data bar's).
+fn halves(list: &[ConditionalFormatting]) -> HashSet<String> {
+    list.iter()
+        .flat_map(|cf| cf.conditional_collection())
+        .map(|x| x.ext_id().to_string())
+        .filter(|id| !id.is_empty())
+        .collect()
 }
 
 impl Book {
-    /// The conditional formats of sheet `si` (not the Excel 2010 ones), changed by `f`.
+    /// Gives the rules of the file that do not say the operator of their comparison `between`
+    /// (as Excel's dialog and the edits of the file read them; umya-spreadsheet reads
+    /// `lessThan`), from `data`, the file.
+    fn fix_cond_operators(&mut self, data: &[u8]) {
+        let Ok(rules) = crate::patch::unsaid_operators(data) else {
+            return;
+        };
+        for (name, list) in rules {
+            let Some(si) = self.find_sheet(&name) else {
+                continue;
+            };
+            let Ok(ws) = self.file.sheet_mut(si) else {
+                continue;
+            };
+            let mut all = ws.conditional_formatting_collection().to_vec();
+            for x in all
+                .iter_mut()
+                .flat_map(|cf| cf.conditional_collection_mut())
+            {
+                if list.contains(&i64::from(x.priority())) {
+                    x.set_operator(ConditionalFormattingOperatorValues::Between);
+                }
+            }
+            ws.set_conditional_formatting_collection(all);
+        }
+    }
+
+    /// The conditional formats of sheet `si` changed by `f`: those of the sheet, and those of
+    /// Excel 2010. A rule left without cells goes, and with it its half of Excel 2010.
     fn change_conditions(
         &mut self,
         si: usize,
-        f: impl FnOnce(&mut Vec<umya_spreadsheet::ConditionalFormatting>) -> Result<()>,
+        f: impl FnOnce(
+            &mut Vec<ConditionalFormatting>,
+            &mut Vec<ConditionalFormatting>,
+            &HashSet<String>,
+        ) -> Result<()>,
     ) -> Result<()> {
         self.check_sheet(si)?;
         let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
-        let mut list = ws.conditional_formatting_collection().to_vec();
-        f(&mut list)?;
-        list.retain(|cf| {
-            !cf.conditional_collection().is_empty()
-                && !cf.sequence_of_references().get_sqref().trim().is_empty()
-        });
-        ws.set_conditional_formatting_collection(list);
+        let mut main = ws.conditional_formatting_collection().to_vec();
+        let mut ext = ws.conditional_formatting_2010_collection().to_vec();
+        let before = halves(&main);
+        f(&mut main, &mut ext, &before)?;
+        let keep = |list: &mut Vec<ConditionalFormatting>| {
+            list.retain(|cf| {
+                !cf.conditional_collection().is_empty()
+                    && !cf.sequence_of_references().get_sqref().trim().is_empty()
+            })
+        };
+        keep(&mut main);
+        let after = halves(&main);
+        for cf in ext.iter_mut() {
+            cf.conditional_collection_mut()
+                .retain(|x| !before.contains(x.id()) || after.contains(x.id()));
+        }
+        keep(&mut ext);
+        ws.set_conditional_formatting_collection(main);
+        ws.set_conditional_formatting_2010_collection(ext);
         Ok(())
     }
 
     /// Adds a rule on the cells of `r` (`FormatConditions.Add`): `{ type: "cellIs" |
-    /// "expression", operator, formula1, formula2 }`, after the others (the lowest priority).
+    /// "expression", operator, formula1, formula2 }` (formulas without `=`), checked as the
+    /// edits of the file check a rule ([`CondRule`]); after the others (the lowest priority).
     /// Returns its priority.
     pub fn add_condition(&mut self, si: usize, r: RangeRef, rule: &Json) -> Result<i32> {
         use std::str::FromStr;
-        use umya_spreadsheet::{
-            ConditionalFormatValues, ConditionalFormatting, ConditionalFormattingOperatorValues,
-            ConditionalFormattingRule, Formula,
+        use umya_spreadsheet::{ConditionalFormatValues, ConditionalFormattingRule, Formula};
+        self.check_sheet(si)?;
+        let text = |k: &str| rule[k].as_str().unwrap_or_default().trim().to_string();
+        let kind = text("type");
+        if !matches!(kind.as_str(), "cellIs" | "expression") {
+            return Err(ras_i18n::trf!(
+                "条件付き書式の種類 {kind} は作れません",
+                "Cannot make a conditional format of the kind {kind}"
+            ));
+        }
+        let mut cond = CondRule {
+            kind,
+            format: Some(Box::default()),
+            ..CondRule::default()
         };
+        let mut formulas = vec![text("formula1"), text("formula2")];
+        if cond.kind == "cellIs" {
+            cond.operator = text("operator");
+            if cond.operator.is_empty() {
+                cond.operator = "between".into();
+            }
+            // (A formula2 of a comparison of one value is not the rule's.)
+            formulas.truncate(
+                if matches!(cond.operator.as_str(), "between" | "notBetween") {
+                    2
+                } else {
+                    1
+                },
+            );
+        } else {
+            formulas.truncate(1);
+        }
+        formulas.retain(|f| !f.is_empty());
+        cond.values = formulas.iter().map(|f| format!("={f}")).collect();
+        cond.check()?;
+
         let ws = self.file.sheet(si).map_err(|e| e.to_string())?;
         let last = ws
             .conditional_formatting_collection()
@@ -329,104 +490,82 @@ impl Book {
             .max()
             .unwrap_or(0);
         let priority = last + 1;
-        let text = |k: &str| rule[k].as_str().unwrap_or_default().to_string();
         let mut x = ConditionalFormattingRule::default();
-        let kind = text("type");
-        x.set_type(ConditionalFormatValues::from_str(&kind).map_err(|_| {
-            ras_i18n::trf!(
-                "条件付き書式の種類 {kind} は作れません",
-                "Cannot make a conditional format of the kind {kind}"
-            )
-        })?);
-        if kind == "cellIs" {
-            let op = text("operator");
+        x.set_type(ConditionalFormatValues::from_str(&cond.kind).map_err(|_| cond.kind.clone())?);
+        if cond.kind == "cellIs" {
             x.set_operator(
-                ConditionalFormattingOperatorValues::from_str(&op)
-                    .unwrap_or(ConditionalFormattingOperatorValues::Between),
+                ConditionalFormattingOperatorValues::from_str(&cond.operator)
+                    .map_err(|_| cond.operator.clone())?,
             );
         }
-        for k in ["formula1", "formula2"] {
-            let f = text(k);
-            if !f.is_empty() {
-                let mut formula = Formula::default();
-                formula.set_string_value(f);
-                x.add_formula_collection(formula);
-            }
+        for f in formulas {
+            let mut formula = Formula::default();
+            formula.set_string_value(f);
+            x.add_formula_collection(formula);
         }
         x.set_priority(priority);
         x.set_style(umya_spreadsheet::Style::default());
-        self.change_conditions(si, |list| {
+        self.change_conditions(si, |main, _, _| {
             let mut cf = ConditionalFormatting::default();
             cf.set_sequence_of_references(refs(&[r]));
             cf.add_conditional_collection(x);
-            list.push(cf);
+            main.push(cf);
             Ok(())
         })?;
         Ok(priority)
     }
 
-    /// Changes the format of the rule of priority `priority`: `{ fill, color, bold, italic,
-    /// numberFormat }` (colors #RRGGBB; null takes the fill or the color away).
+    /// Changes the format of the rule of priority `priority`: the `format` of a rule of the edits
+    /// of the file ([`CondFormat::of_json`]: `fill`, `color`, `bold`, `italic`, `numberFormat`,
+    /// ...; colors #RRGGBB); `fill: null` takes the fill away.
     pub fn set_condition_format(&mut self, si: usize, priority: i32, format: &Json) -> Result<()> {
-        self.change_conditions(si, |list| {
-            let rule = list
+        let change = CondFormat::of_json(format)?;
+        let no_fill = format.get("fill").is_some_and(Json::is_null);
+        self.change_conditions(si, |main, ext, joined| {
+            let rule = main
                 .iter_mut()
                 .flat_map(|cf| cf.conditional_collection_mut().iter_mut())
+                .chain(
+                    ext.iter_mut()
+                        .flat_map(|cf| cf.conditional_collection_mut().iter_mut())
+                        .filter(|x| !joined.contains(x.id())),
+                )
                 .find(|x| x.priority() == priority)
                 .ok_or_else(|| {
                     ras_i18n::tr!("条件付き書式がありません", "No such conditional format")
                         .to_string()
                 })?;
             let mut st = rule.style().cloned().unwrap_or_default();
-            // As Excel writes a format of a rule: a solid fill is its `bgColor` alone, and the
-            // font has only what the rule changes (umya-spreadsheet's `font_mut` and
-            // `set_background_color` would add a font, a size and a color of their own, and a
-            // solid fill of `fgColor` that Excel shows black).
-            if st.font().is_none() {
-                st.set_font(umya_spreadsheet::Font::default());
+            if no_fill {
+                st.set_fill(umya_spreadsheet::Fill::default());
             }
-            if let Some(v) = format.get("fill") {
-                let mut fill = umya_spreadsheet::Fill::default();
-                if let Some(c) = v.as_str() {
-                    let mut p = umya_spreadsheet::PatternFill::default();
-                    p.background_color_mut().set_argb_str(argb(c));
-                    fill.set_pattern_fill(p);
-                }
-                st.set_fill(fill);
-            }
-            if let Some(c) = format.get("color").and_then(Json::as_str) {
-                st.font_mut().color_mut().set_argb_str(argb(c));
-            }
-            if let Some(b) = format.get("bold").and_then(Json::as_bool) {
-                st.font_mut().set_bold(b);
-            }
-            if let Some(b) = format.get("italic").and_then(Json::as_bool) {
-                st.font_mut().set_italic(b);
-            }
-            if let Some(n) = format.get("numberFormat").and_then(Json::as_str) {
-                st.numbering_format_mut().set_format_code(n);
-            }
+            put_format(&mut st, &change);
             rule.set_style(st);
             Ok(())
         })
     }
 
-    /// Deletes the rule of priority `priority` (`FormatCondition.Delete`).
+    /// Deletes the rule of priority `priority` (`FormatCondition.Delete`), with its half of
+    /// Excel 2010.
     pub fn delete_condition(&mut self, si: usize, priority: i32) -> Result<()> {
-        self.change_conditions(si, |list| {
-            for cf in list.iter_mut() {
+        self.change_conditions(si, |main, ext, joined| {
+            for cf in main.iter_mut() {
                 cf.conditional_collection_mut()
                     .retain(|x| x.priority() != priority);
+            }
+            for cf in ext.iter_mut() {
+                cf.conditional_collection_mut()
+                    .retain(|x| joined.contains(x.id()) || x.priority() != priority);
             }
             Ok(())
         })
     }
 
-    /// Takes the conditional formats off the cells of `r` (`FormatConditions.Delete`): the
-    /// rules keep their other cells.
+    /// Takes the conditional formats off the cells of `r` (`FormatConditions.Delete`), those of
+    /// Excel 2010 too: the rules keep their other cells.
     pub fn delete_conditions(&mut self, si: usize, r: RangeRef) -> Result<()> {
-        self.change_conditions(si, |list| {
-            for cf in list.iter_mut() {
+        self.change_conditions(si, |main, ext, _| {
+            for cf in main.iter_mut().chain(ext.iter_mut()) {
                 let left: Vec<RangeRef> = ranges(&cf.sequence_of_references().get_sqref())
                     .into_iter()
                     .flat_map(|x| subtract(x, &r))
@@ -557,6 +696,118 @@ mod tests {
         let all = b.conditions_of(0).unwrap();
         assert_eq!(all.as_array().unwrap().len(), 1);
         assert_eq!(all[0]["ranges"], json!([[5, 1, 10, 1]]));
+    }
+
+    /// The sheet `Data` of `bytes` (a book of the edits' tests) changed by `f`.
+    fn with_sheet(bytes: &[u8], f: impl Fn(&str) -> String) -> Vec<u8> {
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for i in 0..zip.len() {
+            let mut file = zip.by_index(i).unwrap();
+            let name = file.name().to_string();
+            let mut data = Vec::new();
+            std::io::Read::read_to_end(&mut file, &mut data).unwrap();
+            if name.starts_with("xl/worksheets/sheet") {
+                data = f(&String::from_utf8(data).unwrap()).into_bytes();
+            }
+            out.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            std::io::Write::write_all(&mut out, &data).unwrap();
+        }
+        out.finish().unwrap().into_inner()
+    }
+
+    fn sheet_xml(b: &mut Book, si: usize) -> String {
+        let bytes = b.to_bytes().unwrap();
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).unwrap();
+        let mut sheet = String::new();
+        std::io::Read::read_to_string(
+            &mut zip
+                .by_name(&format!("xl/worksheets/sheet{}.xml", si + 1))
+                .unwrap(),
+            &mut sheet,
+        )
+        .unwrap();
+        sheet
+    }
+
+    #[test]
+    fn conditional_formats_are_checked_as_the_edits_check_them() {
+        let mut b = Book::new_book();
+        let add = |b: &mut Book, rule: Json| b.add_condition(0, cell("A1:A10"), &rule);
+        // Two values for `between`, a formula for `expression`, only these two kinds.
+        assert!(
+            add(
+                &mut b,
+                json!({ "type": "cellIs", "operator": "between", "formula1": "1" })
+            )
+            .is_err()
+        );
+        assert!(
+            add(
+                &mut b,
+                json!({ "type": "cellIs", "operator": "bigger", "formula1": "1" })
+            )
+            .is_err()
+        );
+        assert!(add(&mut b, json!({ "type": "expression" })).is_err());
+        assert!(add(&mut b, json!({ "type": "top10" })).is_err());
+        // A formula2 of a comparison of one value is not kept.
+        let p = add(
+            &mut b,
+            json!({ "type": "cellIs", "operator": "equal", "formula1": "1", "formula2": "2" }),
+        )
+        .unwrap();
+        assert_eq!(b.conditions_of(0).unwrap()[0]["formulas"], json!(["1"]));
+        // The format of the edits: an underline, a line struck through, a pattern, a border.
+        b.set_condition_format(
+            0,
+            p,
+            &json!({ "underline": "double", "strike": true, "borders": { "bottom": "thin" } }),
+        )
+        .unwrap();
+        assert!(
+            b.set_condition_format(0, p, &json!({ "fill": "red" }))
+                .is_err()
+        );
+        let all = b.conditions_of(0).unwrap();
+        assert_eq!(all[0]["format"]["strike"], true);
+        assert_eq!(all[0]["format"]["underline"], true);
+    }
+
+    #[test]
+    fn conditional_formats_of_excel_2010_are_deleted_and_the_operator_is_between() {
+        let edits = r##"[
+            {"op":"conditional","range":"B2:B5","type":"dataBar","colors":["#638EC6"]},
+            {"op":"conditional","range":"C2:C5","type":"iconSet","icons":"3Stars"},
+            {"op":"conditional","range":"D2:D5","type":"cellIs","operator":"between","values":["1","5"],"format":{"bold":true}}
+        ]"##;
+        let bytes = crate::patch::apply(
+            include_bytes!("../../tests/data/edit.xlsm"),
+            &crate::patch::parse_ops(&serde_json::from_str(edits).unwrap(), Some("Data")).unwrap(),
+        )
+        .unwrap();
+        // (As Excel writes a comparison of `between`: without its operator.)
+        let bytes = with_sheet(&bytes, |s| s.replace(r#" operator="between""#, ""));
+        let mut b = Book::open_bytes(&bytes).unwrap();
+        let si = b.find_sheet("Data").unwrap();
+        let all = b.conditions_of(si).unwrap();
+        let of = |kind: &str| {
+            all.as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["type"] == kind)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(of("cellIs")["operator"], "between");
+        let stars = of("iconSet")["priority"].as_i64().unwrap() as i32;
+        b.delete_conditions(si, cell("B1:B10")).unwrap();
+        b.delete_condition(si, stars).unwrap();
+        let sheet = sheet_xml(&mut b, si);
+        assert!(!sheet.contains("dataBar"), "{sheet}");
+        assert!(!sheet.contains("3Stars"), "{sheet}");
+        assert!(sheet.contains("cellIs"), "{sheet}");
     }
 
     #[test]
