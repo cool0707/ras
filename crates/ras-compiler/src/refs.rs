@@ -7,7 +7,7 @@ use ras_syntax::ast::{self, Decorator, Expr, ExprId, ExprKind, Ident, Item, Span
 use ras_syntax::SyntaxKind;
 
 use crate::astutil::{visit_module, Visit};
-use crate::collect::{import_target, PRIMITIVE_NAMES};
+use crate::collect::{import_target, is_builtin_type_name, type_sym};
 use crate::model::*;
 use crate::names;
 use crate::query::fn_at;
@@ -182,20 +182,6 @@ fn sym_target(prog: &Program, m: ModuleId, name: &str, sym: &Sym) -> Option<Targ
     })
 }
 
-/// Names a type annotation resolves without a declaration.
-const BUILTIN_TYPE_NAMES: &[&str] = &[
-    "Array",
-    "Map",
-    "Comparable",
-    "Numeric",
-    "ObjectType",
-    "null",
-    "undefined",
-    "wstr",
-    "astr",
-    "number",
-];
-
 /// What the named type `path` (written in module `m`) declares, as `collect::resolve_type` finds it.
 pub(crate) fn type_target(
     prog: &Program,
@@ -203,32 +189,15 @@ pub(crate) fn type_target(
     path: &[Ident],
     tps: &[&str],
 ) -> Option<Target> {
-    let md = &prog.modules[m];
-    match path {
-        [one] => {
-            let n = one.text.as_str();
-            if tps.contains(&n) || PRIMITIVE_NAMES.contains(&n) || BUILTIN_TYPE_NAMES.contains(&n) {
-                return None;
-            }
-            let sym = md.scope.get(n).or_else(|| prog.globals.get(n))?;
-            sym_target(prog, m, n, sym)
+    if let [one] = path {
+        let n = one.text.as_str();
+        if tps.contains(&n) || is_builtin_type_name(n) {
+            return None;
         }
-        [ns, name] => match md.scope.get(&ns.text) {
-            Some(Sym::Module(t)) => sym_target(
-                prog,
-                *t,
-                &name.text,
-                prog.modules[*t].exports.get(&name.text)?,
-            ),
-            _ => sym_target(
-                prog,
-                m,
-                &name.text,
-                prog.namespaces.get(&ns.text)?.get(&name.text)?,
-            ),
-        },
-        _ => None,
     }
+    let name = &path.last()?.text;
+    let (owner, sym) = type_sym(prog, m, path)?;
+    sym_target(prog, owner, name, &sym)
 }
 
 /// The identifier of a name or member expression.
@@ -1025,8 +994,7 @@ fn check_new_name(
     if toks[0].kind.is_keyword()
         || names::is_ras_keyword(new)
         || crate::query::KEYWORDS.contains(&new)
-        || PRIMITIVE_NAMES.contains(&new)
-        || BUILTIN_TYPE_NAMES.contains(&new)
+        || is_builtin_type_name(new)
     {
         return Err(ras_i18n::trf!(
             "`{new}` は RAS のキーワードまたは組み込みの型名のため使えません",

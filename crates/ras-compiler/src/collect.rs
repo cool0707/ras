@@ -2979,6 +2979,47 @@ pub const PRIMITIVE_NAMES: &[&str] = &[
     "void",
 ];
 
+/// The declaration a type name `path` (written in module `m`) names, with the module whose
+/// scope holds it, before primitives, type parameters and built-in types are ruled out.
+pub(crate) fn type_sym(
+    prog: &Program,
+    m: ModuleId,
+    path: &[ast::Ident],
+) -> Option<(ModuleId, Sym)> {
+    match path {
+        [one] => {
+            let name = one.text.as_str();
+            let in_ns = prog
+                .cur_namespace
+                .as_ref()
+                .and_then(|ns| prog.namespaces.get(ns))
+                .and_then(|n| n.get(name))
+                .filter(|s| {
+                    matches!(
+                        s,
+                        Sym::Class(_) | Sym::Enum(_) | Sym::Struct(_) | Sym::Alias(_)
+                    )
+                });
+            in_ns
+                .or_else(|| prog.modules[m].scope.get(name))
+                .or_else(|| prog.globals.get(name))
+                .map(|s| (m, s.clone()))
+        }
+        [ns, name] => match prog.modules[m].scope.get(&ns.text) {
+            Some(Sym::Module(t)) => prog.modules[*t]
+                .exports
+                .get(&name.text)
+                .map(|s| (*t, s.clone())),
+            _ => prog
+                .namespaces
+                .get(&ns.text)
+                .and_then(|n| n.get(&name.text))
+                .map(|s| (m, s.clone())),
+        },
+        _ => None,
+    }
+}
+
 fn resolve_type_inner(
     prog: &mut Program,
     m: ModuleId,
@@ -3139,7 +3180,7 @@ fn resolve_type_inner(
                 .iter()
                 .map(|a| resolve_type_inner(prog, m, tps, a, errors))
                 .collect();
-            let sym = if path.len() == 1 {
+            if path.len() == 1 {
                 let name = path[0].text.as_str();
                 if let Some(p) = primitive(name) {
                     if !resolved.is_empty() {
@@ -3221,30 +3262,8 @@ fn resolve_type_inner(
                     }
                     _ => {}
                 }
-                let in_ns = prog
-                    .cur_namespace
-                    .as_ref()
-                    .and_then(|ns| prog.namespaces.get(ns))
-                    .and_then(|n| n.get(name))
-                    .filter(|s| {
-                        matches!(
-                            s,
-                            Sym::Class(_) | Sym::Enum(_) | Sym::Struct(_) | Sym::Alias(_)
-                        )
-                    });
-                in_ns
-                    .cloned()
-                    .or_else(|| prog.modules[m].scope.get(name).cloned())
-                    .or_else(|| prog.globals.get(name).cloned())
-            } else if path.len() == 2 {
-                let (ns, name) = (path[0].text.as_str(), path[1].text.as_str());
-                match prog.modules[m].scope.get(ns) {
-                    Some(Sym::Module(t)) => prog.modules[*t].exports.get(name).cloned(),
-                    _ => prog.namespaces.get(ns).and_then(|n| n.get(name)).cloned(),
-                }
-            } else {
-                None
-            };
+            }
+            let sym = type_sym(prog, m, path).map(|(_, s)| s);
             let display = path
                 .iter()
                 .map(|p| p.text.as_str())
