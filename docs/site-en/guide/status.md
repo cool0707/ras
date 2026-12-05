@@ -12,7 +12,8 @@ This page summarizes what is and is not implemented compared with the language s
 | `init` / `check` / `build` / `build --target js` / `watch` / `pack` / `unpack` / `fmt` / `lsp --stdio` | Implemented |
 | `form new` / `form check` / `form pull` | Implemented |
 | `sync` | Implemented (Windows only. Applies modules and user forms to a workbook open in Excel. `--pull` is not implemented) |
-| `setup` / `typegen` / `pack --via-excel` | Not implemented (running them prints a message saying so and exits) |
+| `typegen` | Implemented (spec §15.3; automated tests with type libraries made by MIDL and a PE file that has one; not yet checked with the Office libraries) |
+| `setup` / `pack --via-excel` | Not implemented (running them prints a message saying so and exits) |
 | `run` / `book dump` / `book diff` / `book view` / `book edit` / `book samples` / `book new` | Implemented (spec §14.13, §14.14) |
 | `explain` / `cheatsheet` / `doc` | Implemented (spec §14.15) |
 | `test` | Implemented (spec §14.12. `--excel` is Windows only) |
@@ -47,7 +48,7 @@ The current state against the specification (Draft v0.7), grouped by area.
 | Spec | Status | Notes |
 |---|---|---|
 | §7 CLI and VS Code extension | Partial | As in the table above |
-| §15 Project layout, `ras.toml`, bundled type definitions | Partial | Type definitions for Excel / VBA / Office are bundled, and members and globals are referenced in camelCase (§15.3.1). Type definitions for `Scripting` (`FileSystemObject`, `Dictionary`) and `VBScript.RegExp` are also bundled, and emitted to VBA with late binding (§15.3). Modules shared between projects (`[[shared]]`, §15.2.1) are implemented. `ras typegen` and `vba:` imports are not implemented |
+| §15 Project layout, `ras.toml`, bundled type definitions | Partial | Type definitions for Excel / VBA / Office are bundled, and members and globals are referenced in camelCase (§15.3.1). Type definitions for `Scripting` (`FileSystemObject`, `Dictionary`) and `VBScript.RegExp` are also bundled, and emitted to VBA with late binding (§15.3). Modules shared between projects (`[[shared]]`, §15.2.1) are implemented. `ras typegen` (§15.3) is also implemented. `vba:` imports are not implemented |
 | §14.13 Running from the CLI (`ras run`) | Implemented | Runs only on the Excel stand-in (to run against real Excel, use `ras excel run` (§14.17, Windows only) or VS Code's debug run). Showing a user form is an error. Calling functions with parameters and `@udf` functions (`--arg`) and running `@on` handlers by what the user does (`--event`; `simulate` in tests) are implemented |
 | §14.15 Machine-readable diagnostics, error explanations, warnings for APIs unavailable in the stand-in | Partial | `--message-format json`, `ras explain` (all codes) and `ras check --target stand-in` (W0510–W0514) are implemented. The "related locations" of diagnostics (`related`) give the first declaration of a name declared twice (`E0101`). The results of user form checks are output as JSON too. `ras doc` (looking up the API from the CLI, and the list of stand-in support `--stand-in`) and showing whether the stand-in has a member in the language server's quick info are implemented |
 

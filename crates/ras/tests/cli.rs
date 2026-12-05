@@ -1262,3 +1262,68 @@ fn ribbon_xml_is_packed_into_the_workbook_and_unpacked_from_it() {
     assert!(!ok, "{out}");
     assert!(out.contains("customUI"), "{out}");
 }
+
+#[test]
+fn typegen_writes_type_definitions_that_a_project_uses_late_bound() {
+    let dir = temp_dir("typegen");
+    let (ok, out) = ras(&dir, &["init", "."]);
+    assert!(ok, "{out}");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typelib");
+    let tlb = fixtures.join("TestComServer.tlb");
+    let (ok, out) = ras(&dir, &["typegen", tlb.to_str().unwrap()]);
+    assert!(ok, "{out}");
+    let d_ras = std::fs::read_to_string(dir.join("types/TestComServerLib.d.ras")).unwrap();
+    for expected in [
+        "declare namespace TestComServerLib {",
+        "    interface ITestComServer {",
+        "        /** returns the id of the server */\n        readonly id: int;",
+        "        name: string;",
+        "        eval(what: string): any;",
+        "        /** @param value default 32.78 */\n        do_cy(value?: currency): void;",
+        "        MixedInOut(a: int, byref b: int, c: int, byref d: int): void;",
+        "     * @progId TestComServerLib.TestComServer\n     */\n    interface TestComServer extends ITestComServer {",
+        "Events: ITestComServerEvents",
+    ] {
+        assert!(d_ras.contains(expected), "{expected}\n---\n{d_ras}");
+    }
+    // A dispinterface; `--stdout` and `-o`.
+    let disp = fixtures.join("TestDispServer.tlb");
+    let (ok, out) = ras(&dir, &["typegen", disp.to_str().unwrap(), "--stdout"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("    interface DTestDispServer {\n        /** the id of the server */\n        readonly id: int;"), "{out}");
+    assert!(!dir.join("types/TestDispServerLib.d.ras").exists());
+    let mylib = fixtures.join("mylib.tlb");
+    let (ok, out) = ras(
+        &dir,
+        &["typegen", mylib.to_str().unwrap(), "-o", "types/my.d.ras"],
+    );
+    assert!(ok, "{out}");
+    let my = std::fs::read_to_string(dir.join("types/my.d.ras")).unwrap();
+    assert!(
+        my.contains("    interface IMyInterface {\n        Name: string;"),
+        "{my}"
+    );
+
+    std::fs::write(
+        dir.join("src/main.ras"),
+        "export function run() {\n    const s = new TestComServerLib.TestComServer();\n    s.name = \"x\";\n    let b = 0;\n    let d = 0;\n    s.MixedInOut(1, b, 2, d);\n    const t: TestLib.MyServer = createObject(\"TestLib.MyServer\");\n    debug.print(s.eval(\"1\"), s.id, t.Name, b, d);\n}\n",
+    )
+    .unwrap();
+    let (ok, out) = ras(&dir, &["build"]);
+    assert!(ok, "{out}");
+    let bas = std::fs::read_to_string(dir.join("build/Main.bas")).unwrap();
+    for expected in [
+        "Dim s As Object",
+        "Set s = CreateObject(\"TestComServerLib.TestComServer\")",
+        "s.MixedInOut 1&, b, 2&, d",
+        "Set t = CreateObject(\"TestLib.MyServer\")",
+    ] {
+        assert!(bas.contains(expected), "{expected}\n---\n{bas}");
+    }
+
+    // Not a type library.
+    std::fs::write(dir.join("x.tlb"), "hello").unwrap();
+    let (ok, out) = ras(&dir, &["typegen", "x.tlb"]);
+    assert!(!ok, "{out}");
+    assert!(out.contains("not a type library"), "{out}");
+}

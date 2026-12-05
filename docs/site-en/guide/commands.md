@@ -13,6 +13,7 @@ description: List of ras commands (init, check, build, pack, sync, run, test, bo
 | `ras check [--fix]` | Type check and lint. `--fix` writes mechanically fixable warnings (such as names spelled the VBA way) back to the source. `--target stand-in` also warns about APIs that cannot be used in runs without Excel |
 | `ras project rename <name>` | Renames the project (`name` in `ras.toml`, the workbook's file name and `workbook`, the folder's name; `--keep-folder`, `--keep-workbook`, `--dry-run`) |
 | `ras fmt` | Formats the code |
+| `ras typegen <type library>` | Makes type definitions in `types/<library name>.d.ras` from a COM type library (`.tlb` / `.dll` / `.olb`; `-o`, `--stdout`; [Project structure](project.md)) |
 | `ras build [--release]` | Writes `.bas` / `.cls` / `.rasmap` files to `build/`. With `--target js`, writes JavaScript for debug runs to `build/debug/` |
 | `ras watch` | Watches for changes and rebuilds (also packs if the workbook is closed) |
 
@@ -52,4 +53,4 @@ ras doc Range.find
 ras doc --list Excel.Worksheet
 ```
 
-`ras setup`, `ras typegen`, `ras pack --via-excel` and `ras sync --pull` are not implemented (running them prints a message saying so and exits). The implementation status of each command is in [Status and verification](status.md#commands).
+`ras setup`, `ras pack --via-excel` and `ras sync --pull` are not implemented (running them prints a message saying so and exits). The implementation status of each command is in [Status and verification](status.md#commands).

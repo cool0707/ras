@@ -2573,7 +2573,7 @@ impl<'p> Lowerer<'p> {
                 let cname = self.class_name(c, &targs);
                 if def.kind == ClassKind::Host && self.prog.form_module_of(c).is_none() {
                     // Without a reference to its library: by its ProgID (spec §15.3).
-                    if let Some(id) = crate::model::prog_id(def.namespace.as_deref(), &def.name) {
+                    if let Some(id) = self.prog.class_prog_id(c) {
                         return call("CreateObject", vec![lit(format!("\"{id}\""))]);
                     }
                     return lit(format!("New {cname}"));

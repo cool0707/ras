@@ -121,3 +121,19 @@ into = "src/form2e"         # プロジェクトの中での場所（省略時�
 ## 型定義の追加（types/）
 
 `ras.toml` の `workbook` を指定しないときのシートのコード名や、手書きの VBA・外部のライブラリの型は、`types/*.d.ras` に宣言します（[examples/sales-report](../../../examples/sales-report) の `types/sheets.d.ras`）。同梱の型定義は [型定義（Excel・VBA）](../types/excel.md) にあります。
+
+参照設定で使う COM ライブラリ（ADODB・社内の DLL など）の型定義は、`ras typegen` でタイプ ライブラリから作れます（仕様 §15.3）。タイプ ライブラリのファイル（`.tlb`、またはそれを持つ `.dll` / `.olb` / `.ocx` / `.exe`）を読むだけなので、Windows 以外でも動きます。
+
+```sh
+ras typegen "C:/Program Files/Common Files/System/ado/msado15.dll"   # types/ADODB.d.ras
+ras typegen mylib.tlb -o types/my.d.ras
+```
+
+```typescript
+const cn = new ADODB.Connection();        // VBA: Set cn = CreateObject("ADODB.Connection")
+cn.Open("Provider=...");
+```
+
+- ライブラリの名前の `declare namespace` に、列挙型・インターフェイス（プロパティとメソッド。綴りはタイプ ライブラリのまま）・クラス（coclass）を書きます。説明（helpstring）は JSDoc になります。
+- 生成する VBA は遅延バインディング（変数は `Object`、列挙値は数値）なので、ブックに参照設定は要りません。クラスは `@progId ライブラリ名.クラス名` の ProgID で `CreateObject` します。ProgID が違うクラス・作成できないクラスは、生成したファイルの `@progId` を直すか消してください。
+- 構造体（`struct`）と、ほかのライブラリの型（stdole の `IPictureDisp` など）は `any` になります。

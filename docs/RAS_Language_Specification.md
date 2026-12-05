@@ -4311,7 +4311,13 @@ into = "src/form2e"         # プロジェクトの中での場所。省略時�
 ### 15.3 ホスト型定義
 
 * Excel オブジェクトモデル（`Excel.Range`, `Excel.Worksheet` 等）と Office・VBA 標準関数の型定義を同梱する。
-* その他の COM ライブラリ（ADODB 等）は `ras typegen` でタイプライブラリから生成する。生成した型を使ったコードは既定で遅延バインディング（`Object` + `CreateObject`）で出力し、参照設定への依存を避ける（`@earlyBinding` で事前バインディングに切り替え）。
+* その他の COM ライブラリ（ADODB 等）は `ras typegen` でタイプライブラリから生成する。生成した型を使ったコードは既定で遅延バインディング（`Object` + `CreateObject`）で出力し、参照設定への依存を避ける（`@earlyBinding` で事前バインディングに切り替え。未実装）。
+  * **`ras typegen <ファイル> [-o <出力>] [--stdout]`:** タイプライブラリのファイル（MSFT 形式の `.tlb`、またはそれを `TYPELIB` のリソースに持つ PE ファイル `.dll` / `.olb` / `.ocx` / `.exe`）を読む。レジストリも COM も使わないので、どの OS でも動く。既定の出力は、プロジェクトの `types/<ライブラリ名>.d.ras`。古い SLTG 形式はエラー。
+  * **出力:** ライブラリ名の `declare namespace` に、列挙型（定数の値）、インターフェイスとディスパッチ インターフェイス（`restricted` の型・メンバーと `_NewEnum` は除く）、coclass を書く。名前はタイプライブラリの綴りのまま（§15.3.1 の camelCase の変換は同梱の型定義だけのもの）。helpstring は JSDoc、既定値は `@param 名前 default 値` になる。
+  * **メンバー:** 引数の無い `propget`（と `propput` / `propputref`）とディスパッチ インターフェイスの変数はプロパティ（`propput` の無いものは `readonly`）、引数のある `propget` は `@property` の付いたメソッド（DISPID 0 なら既定メンバーとして呼び出しのシグネチャも）、それ以外はメソッドにする。`HRESULT` を返すメソッドは `[retval]` の引数を戻り値にし（無ければ `void`）、`lcid` の引数は除く。`[out]` のポインターの引数は `byref`、`[optional]`・`[defaultvalue]` と `cParamsOpt` の引数は省略可能、`vararg` の最後の引数は `...rest`。
+  * **型:** `VT_I2` → `short`、`VT_I4`・`VT_INT`・`VT_UI2`・`VT_UI4`・`VT_UINT`・`VT_ERROR` → `int`、`VT_UI1` → `byte`、`VT_R4` → `float`、`VT_R8` → `double`、`VT_CY` → `currency`、`VT_DATE` → `date`、`VT_BSTR` → `string`、`VT_BOOL` → `boolean`、`VT_VARIANT` → `any`、`VT_DISPATCH`・`VT_UNKNOWN` → `object`、`VT_DECIMAL` → `decimal`、`SAFEARRAY(T)` → `T[]`。ライブラリの列挙型・インターフェイス・coclass はその名前、別名（`typedef`）はその型。構造体・共用体・ほかのライブラリの型（`IDispatch` / `IUnknown` は `object`）・64 ビット整数は `any`。
+  * **coclass:** 既定のインターフェイスを `extends` したインターフェイスにし、JSDoc に CLSID・イベントのインターフェイス・`@progId <ライブラリ名>.<クラス名>` を書く。
+* **`@progId`:** 型定義（`.d.ras`）のインターフェイスの JSDoc に `@progId Lib.Class` があると、`new Lib.Class()` は `CreateObject("Lib.Class")` になり、`createObject("Lib.Class")`（文字列リテラル）はその型を返す（同梱の `Scripting.FileSystemObject` などと同じ）。
 * **Scripting Runtime と VBScript の正規表現:** `Scripting`（`FileSystemObject`・`File`・`Folder`・`Files`・`Folders`・`TextStream`・`Dictionary`）と `VBScript`（`RegExp`・`MatchCollection`・`Match`・`SubMatches`）の型定義も同梱する。どちらも参照設定に入っていないライブラリなので、**生成する VBA は遅延バインディング**にする（変数は `Object`、参照設定は不要）。
   * **作成:** `new Scripting.FileSystemObject()` / `new Scripting.Dictionary()` / `new VBScript.RegExp()` と書く。正規表現は、リテラル `/abc/i` でも作れる（§2.8）。VBA には `CreateObject("Scripting.FileSystemObject")` などとして出力する。これ以外の型（`File`、`TextStream` など）は `new` で作れない。
   * **`createObject` の型:** `createObject("Scripting.FileSystemObject")` のように、この 3 つの ProgID を文字列リテラルで書いた `createObject` は、`object` ではなくその型になる（大文字小文字は区別しない）。メンバーの補完と型チェックが効く。ProgID を変数で渡した場合や、ほかの ProgID は従来どおり `object`。

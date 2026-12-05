@@ -19,6 +19,8 @@ mod ribbon;
 mod run;
 mod sheet;
 mod test;
+mod typegen;
+mod typelib;
 use ras_compiler::vba::VModuleKind;
 use ras_compiler::{BuildOptions, BuildOutput, Config, Diagnostic, ModuleKind, Program, Severity};
 
@@ -166,8 +168,17 @@ enum Command {
     },
     /// VBA プロジェクトへのアクセス許可と RASBridge のインストール（未実装）
     Setup,
-    /// COM タイプライブラリから型定義（.d.ras）を生成する（未実装）
-    Typegen { typelib: String },
+    /// COM タイプライブラリ（.tlb、またはタイプライブラリを持つ .dll / .olb / .ocx / .exe）から型定義（.d.ras）を生成する
+    Typegen {
+        /// タイプライブラリのファイル
+        typelib: PathBuf,
+        /// 書き込むファイル（既定: プロジェクトの types/<ライブラリ名>.d.ras）
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// ファイルに書かず、標準出力に出す
+        #[arg(long, conflicts_with = "output")]
+        stdout: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1874,6 +1885,48 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             "ras setup",
             tr!("ライブ同期に RASBridge は不要です。Excel の［トラスト センター］→［マクロの設定］で「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」を有効にしてください。", "The live sync does not need RASBridge. In Excel, turn on \"Trust access to the VBA project object model\" in Trust Center > Macro Settings."),
         ),
-        Command::Typegen { .. } => unimplemented_cmd("ras typegen", tr!("同梱の Excel / VBA / Office の型定義は使えます。その他の COM ライブラリは types/*.d.ras に手書きしてください。", "The bundled type definitions of Excel / VBA / Office can be used. Write those of other COM libraries by hand in types/*.d.ras.")),
+        Command::Typegen { typelib, output, stdout } => cmd_typegen(project, typelib, output.as_deref(), *stdout),
     }
+}
+
+/// `ras typegen` (spec §15.3): the type definitions of a COM type library.
+fn cmd_typegen(
+    project: Option<&Path>,
+    typelib: &Path,
+    output: Option<&Path>,
+    stdout: bool,
+) -> Result<ExitCode, String> {
+    let bytes = std::fs::read(typelib).map_err(|e| format!("{}: {e}", typelib.display()))?;
+    let lib = typelib::read(&bytes).map_err(|e| format!("{}: {e}", typelib.display()))?;
+    let file_name = typelib
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let text = typegen::generate(&lib, &file_name);
+    if stdout {
+        print!("{text}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let path = match output {
+        Some(p) => p.to_path_buf(),
+        None => {
+            let root = find_root(project).unwrap_or_else(|_| PathBuf::from("."));
+            root.join("types").join(format!("{}.d.ras", lib.name))
+        }
+    };
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let count = lib.types.len();
+    println!(
+        "{}",
+        trf!(
+            "{} の型定義（{count} 個の型）を {} に書き込みました",
+            "Wrote the type definitions of {} ({count} types) to {}",
+            lib.name,
+            path.display()
+        )
+    );
+    Ok(ExitCode::SUCCESS)
 }

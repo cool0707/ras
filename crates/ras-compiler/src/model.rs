@@ -638,6 +638,19 @@ impl FieldDef {
 }
 
 /// The name after `@emitAs` in a doc comment.
+/// The ProgID of `@progId Library.Class` in a doc comment.
+fn doc_prog_id(doc: &str) -> Option<&str> {
+    let rest = &doc[doc.find("@progId")? + "@progId".len()..];
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let id = rest
+        .trim_start()
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
+        .next()?;
+    (!id.is_empty()).then_some(id)
+}
+
 fn emit_as(doc: &str) -> Option<&str> {
     let rest = &doc[doc.find("@emitAs")? + "@emitAs".len()..];
     if !rest.starts_with(char::is_whitespace) {
@@ -1264,13 +1277,34 @@ impl Program {
 
     /// The bundled host class a ProgID creates (`Scripting.FileSystemObject`), in any case.
     pub fn class_of_prog_id(&self, id: &str) -> Option<ClassId> {
-        let (_, ns, name) = PROG_IDS
-            .iter()
-            .find(|(p, ..)| p.eq_ignore_ascii_case(id.trim()))?;
-        match self.namespaces.get(*ns)?.get(*name)? {
-            Sym::Class(c) => Some(*c),
-            _ => None,
+        let id = id.trim();
+        if let Some((_, ns, name)) = PROG_IDS.iter().find(|(p, ..)| p.eq_ignore_ascii_case(id)) {
+            return match self.namespaces.get(*ns)?.get(*name)? {
+                Sym::Class(c) => Some(*c),
+                _ => None,
+            };
         }
+        // A type definition's class with `@progId` (`ras typegen`, spec §15.3).
+        self.classes.iter().position(|c| {
+            c.kind == ClassKind::Host
+                && c.doc
+                    .as_deref()
+                    .and_then(doc_prog_id)
+                    .is_some_and(|p| p.eq_ignore_ascii_case(id))
+        })
+    }
+
+    /// The ProgID `new` creates a host class with: that of a bundled library, or the `@progId`
+    /// of its doc comment in a type definition (`ras typegen`, spec §15.3).
+    pub fn class_prog_id(&self, c: ClassId) -> Option<String> {
+        let def = &self.classes[c];
+        if let Some(id) = prog_id(def.namespace.as_deref(), &def.name) {
+            return Some(id.to_string());
+        }
+        if def.kind != ClassKind::Host {
+            return None;
+        }
+        def.doc.as_deref().and_then(doc_prog_id).map(str::to_string)
     }
 
     /// Where what `sym` names is declared, when it is in a module.

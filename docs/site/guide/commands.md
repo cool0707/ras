@@ -13,6 +13,7 @@ description: ras のコマンドの一覧（init・check・build・pack・sync�
 | `ras check [--fix]` | 型チェックとリント。`--fix` は機械的に直せる警告（VBA の綴りの名前など）をソースに書き戻す。`--target stand-in` で Excel なしの実行で使えない API も警告する |
 | `ras project rename <名前>` | プロジェクトの名前を変える（`ras.toml` の `name`、ブックのファイル名と `workbook`、フォルダーの名前。`--keep-folder`・`--keep-workbook`・`--dry-run`） |
 | `ras fmt` | 整形する |
+| `ras typegen <タイプライブラリ>` | COM のタイプ ライブラリ（`.tlb` / `.dll` / `.olb`）から型定義を `types/<ライブラリ名>.d.ras` に作る（`-o`・`--stdout`。[プロジェクトの構成](project.md)） |
 | `ras build [--release]` | `build/` に `.bas` / `.cls` / `.rasmap` を出力する。`--target js` でデバッグ実行用の JavaScript を `build/debug/` に |
 | `ras watch` | 変更を監視して再ビルドする（ブックが閉じていれば pack も行う） |
 
@@ -52,4 +53,4 @@ ras doc Range.find
 ras doc --list Excel.Worksheet
 ```
 
-`ras setup`・`ras typegen`・`ras pack --via-excel`・`ras sync --pull` は未実装です（実行するとその旨を表示して終了します）。コマンドごとの実装状況は [実装状況と検証](status.md#コマンド) にあります。
+`ras setup`・`ras pack --via-excel`・`ras sync --pull` は未実装です（実行するとその旨を表示して終了します）。コマンドごとの実装状況は [実装状況と検証](status.md#コマンド) にあります。

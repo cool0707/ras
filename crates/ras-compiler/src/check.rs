@@ -6472,7 +6472,7 @@ impl Checker<'_> {
                     }
                     ClassKind::Host => {
                         if def.namespace.as_deref() != Some("VBA")
-                            && crate::model::prog_id(def.namespace.as_deref(), &def.name).is_none()
+                            && self.prog.class_prog_id(*c).is_none()
                         {
                             self.err(
                                 e.span,

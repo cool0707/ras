@@ -121,3 +121,19 @@ The details are in §15.2.1 of the [language specification](spec.md).
 ## Adding type definitions (types/)
 
 Declare in `types/*.d.ras` the sheet code names used when `workbook` is not specified in `ras.toml`, as well as the types of handwritten VBA and external libraries (`types/sheets.d.ras` in [examples/sales-report](../../../examples/sales-report)). The bundled type definitions are in [Type definitions (Excel and VBA)](../types/excel.md).
+
+The type definitions of a COM library you would reference (ADODB, an in-house DLL and so on) can be made from its type library with `ras typegen` (spec §15.3). It only reads the type library file (a `.tlb`, or a `.dll` / `.olb` / `.ocx` / `.exe` that has one), so it works outside Windows too.
+
+```sh
+ras typegen "C:/Program Files/Common Files/System/ado/msado15.dll"   # types/ADODB.d.ras
+ras typegen mylib.tlb -o types/my.d.ras
+```
+
+```typescript
+const cn = new ADODB.Connection();        // VBA: Set cn = CreateObject("ADODB.Connection")
+cn.Open("Provider=...");
+```
+
+- It writes the enums, the interfaces (properties and methods, spelled as in the type library) and the classes (coclasses) in a `declare namespace` named after the library. The descriptions (helpstrings) become JSDoc.
+- The generated VBA uses late binding (variables are `Object`, enum values are numbers), so the workbook needs no reference. Classes are created with `CreateObject` and the ProgID of `@progId LibraryName.ClassName`. For a class whose ProgID differs or that cannot be created, fix or remove the `@progId` in the generated file.
+- Structures (`struct`) and the types of other libraries (stdole's `IPictureDisp` and so on) become `any`.
