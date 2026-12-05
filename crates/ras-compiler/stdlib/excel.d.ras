@@ -5408,6 +5408,27 @@ declare namespace Excel {
     }
 
     /**
+     * 改ページの種類を指定する。
+     * @en Specifies the type of a page break.
+     * @see https://learn.microsoft.com/office/vba/api/excel.xlpagebreak
+     */
+    enum XlPageBreak {
+        xlPageBreakAutomatic = -4105,
+        xlPageBreakManual = -4135,
+        xlPageBreakNone = -4142
+    }
+
+    /**
+     * 改ページが印刷範囲のどこまでかを指定する。
+     * @en Specifies how far a page break reaches.
+     * @see https://learn.microsoft.com/office/vba/api/excel.xlpagebreakextent
+     */
+    enum XlPageBreakExtent {
+        xlPageBreakFull = 1,
+        xlPageBreakPartial = 2
+    }
+
+    /**
      * ウィンドウの種類を表す。
      * @en Represents the type of a window.
      * @see https://learn.microsoft.com/office/vba/api/excel.xlwindowtype

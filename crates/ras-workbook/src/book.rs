@@ -2278,6 +2278,19 @@ impl Book {
 
     // ---- saving
 
+    /// `Range.AutoFill`: the cells of `from` continued over `to` (`from` made longer one way),
+    /// as `mode` says.
+    pub fn auto_fill(
+        &mut self,
+        si: usize,
+        from: RangeRef,
+        to: RangeRef,
+        mode: crate::patch::Fill,
+    ) -> Result<()> {
+        self.check_sheet(si)?;
+        crate::patch::autofill(self, si, from, to, mode).map_err(|e| e.to_string())
+    }
+
     /// Copies the cells into the file and writes it to `path` (`.xlsx` / `.xlsm`). A workbook
     /// without macros is written as `.xlsx` (umya-spreadsheet marks the file by its macros, and
     /// Excel refuses an `.xlsm` file marked as an `.xlsx` one). Returns the path written.
@@ -2699,6 +2712,7 @@ pub(crate) use format::width_of_px;
 mod inspect;
 mod links;
 mod notes;
+mod pages;
 mod paste;
 pub mod rich;
 mod rules;

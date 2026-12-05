@@ -432,8 +432,13 @@ module.exports = function createExcel(rt, addon, options) {
             }
         }
         const pasted = d.$at(d.$r1, d.$c1, d.$r1 + down * bh - 1, d.$c1 + across * bw - 1);
-        changed(pasted);
+        if (!o.quiet) changed(pasted);
         return pasted;
+    }
+    /** `FillUp` / `FillLeft`: `src` copied over `dest`, `Change` of all the cells of `range` (as in Excel). */
+    function fillFrom(src, range, dest) {
+        pasteCells(src, dest, { ...PASTE_ALL, quiet: true });
+        changed(range);
     }
     /** Moves cut cells to `dest`; returns where they are. */
     function moveCells(src, dest) {
@@ -843,6 +848,117 @@ module.exports = function createExcel(rt, addon, options) {
             clip = null;
             if (this.$width > 1) pasteCells(this.Columns(1), this.$at(this.$r1, this.$c1 + 1, this.$r2, this.$c2), PASTE_ALL);
             return true;
+        }
+        FillUp() {
+            clip = null;
+            if (this.$height > 1) fillFrom(this.Rows(this.$height), this, this.$at(this.$r1, this.$c1, this.$r2 - 1, this.$c2));
+            return true;
+        }
+        FillLeft() {
+            clip = null;
+            if (this.$width > 1) fillFrom(this.Columns(this.$width), this, this.$at(this.$r1, this.$c1, this.$r2, this.$c2 - 1));
+            return true;
+        }
+        /**
+         * `AutoFill`: the cells continued over `Destination` (the cells and more of them, one way),
+         * as the fill handle does (`xlFillDefault`), copied (`xlFillCopy`) or as series
+         * (`xlFillSeries`).
+         */
+        AutoFill(destination, type) {
+            if (!(destination instanceof Range)) return rt.raise(13);
+            const t = opt(type) === undefined ? 0 : rt.cnum(type);
+            if (t !== 0 && t !== 1 && t !== 2) rt.unsupported(L("AutoFill の xlFillDefault・xlFillCopy・xlFillSeries 以外の種類", "kinds of AutoFill other than xlFillDefault, xlFillCopy and xlFillSeries"));
+            const d = destination.$single();
+            if (this.$rest.length || d.$sheet !== this.$sheet) fail(L("Range クラスの AutoFill メソッドが失敗しました。", "AutoFill method of Range class failed"));
+            const from = this.$bounds();
+            try {
+                d.$each((a, b, i) => b.autoFill(i, ...from, ...a.$bounds(), t));
+            } catch (e) {
+                if (e instanceof RasError && e.code === 1004) throw new RasError(L("Range クラスの AutoFill メソッドが失敗しました。", "AutoFill method of Range class failed"), 1004, "Microsoft Excel");
+                throw e;
+            }
+            // (`Change` is of the cells filled, as in Excel.)
+            const [r1, c1, r2, c2] = from;
+            const added = d.$r1 < r1 ? d.$at(d.$r1, d.$c1, r1 - 1, d.$c2) : d.$c1 < c1 ? d.$at(d.$r1, d.$c1, d.$r2, c1 - 1) : d.$r2 > r2 ? d.$at(r2 + 1, d.$c1, d.$r2, d.$c2) : d.$at(d.$r1, c2 + 1, d.$r2, d.$c2);
+            changed(added);
+            return true;
+        }
+        /**
+         * `Replace`: `What` replaced with `Replacement` in the formulas and the values of the
+         * cells (of a range of one cell too: that cell, as in Excel), with Excel's wildcards; the
+         * whole text of a cell with `xlWhole`. Case is not told apart unless `MatchCase`.
+         */
+        Replace(what, replacement, lookAt, searchOrder, matchCase, matchByte, searchFormat, replaceFormat) {
+            if (rt.cbool(opt(searchFormat) ?? false) || rt.cbool(opt(replaceFormat) ?? false)) rt.unsupported(L("書式を検索・置換する Replace", "Replace of formats"));
+            const want = rt.cstr(what);
+            if (want === "") fail("Replace");
+            const repl = rt.cstr(opt(replacement) ?? "");
+            const whole = opt(lookAt) !== undefined && rt.cnum(lookAt) === XL.whole;
+            const exact = opt(matchCase) !== undefined && rt.cbool(matchCase);
+            let body = "";
+            for (let i = 0; i < want.length; i++) {
+                const ch = want[i];
+                if (ch === "~" && i + 1 < want.length) body += want[++i].replace(/[\\^$.*+?()[\]{}|\/]/g, "\\$&");
+                else if (ch === "*") body += "[\\s\\S]*";
+                else if (ch === "?") body += "[\\s\\S]";
+                else body += ch.replace(/[\\^$.*+?()[\]{}|\/]/g, "\\$&");
+            }
+            const pattern = new RegExp(whole ? `^${body}$` : body, exact ? "g" : "gi");
+            const used = this.$sheet.UsedRange;
+            for (const a of this.$list()) {
+                const r1 = Math.max(a.$r1, used.$r1);
+                const c1 = Math.max(a.$c1, used.$c1);
+                const r2 = Math.min(a.$r2, used.$r2);
+                const c2 = Math.min(a.$c2, used.$c2);
+                if (r1 > r2 || c1 > c2) continue;
+                const area = a.$at(r1, c1, r2, c2);
+                const grid = area.$get("Formula");
+                for (let r = r1; r <= r2; r++) {
+                    for (let c = c1; c <= c2; c++) {
+                        const text = rt.cstr(grid[r - r1][c - c1]);
+                        if (text === "") continue;
+                        pattern.lastIndex = 0;
+                        const next = text.replace(pattern, () => repl);
+                        if (next !== text) area.$at(r, c).Formula = next;
+                    }
+                }
+            }
+            return true;
+        }
+        /**
+         * `PageBreak`: of whole rows, whether a page break set by hand is above them (of whole
+         * columns, left of them): `xlPageBreakManual`, else `xlPageBreakNone`. Set, it is put
+         * there (`xlPageBreakNone`: taken away); set on cells, above and left of them, as Excel
+         * does.
+         */
+        get $wholeRows() {
+            return this.$c1 === 1 && this.$c2 === MAX_COLS;
+        }
+        get $wholeColumns() {
+            return this.$r1 === 1 && this.$r2 === MAX_ROWS;
+        }
+        get PageBreak() {
+            const columns = this.$wholeColumns && !this.$wholeRows;
+            if (!columns && !this.$wholeRows) fail(L("Range クラスの PageBreak プロパティを取得できません。", "Unable to get the PageBreak property of the Range class"));
+            const p = book(() => this.$book.pageBreaks(this.$i));
+            const at = columns ? this.$c1 - 1 : this.$r1 - 1;
+            // (Set by hand outside the area printed too: no page breaks there, as in Excel.)
+            return (columns ? p.manualCols : p.manualRows).includes(at) ? PAGE_BREAK_MANUAL : -4142;
+        }
+        set PageBreak(v) {
+            const on = rt.cnum(v) === PAGE_BREAK_MANUAL;
+            this.$sheet.$wb.$changed();
+            if (!this.$wholeColumns) book(() => this.$book.setPageBreak(this.$i, false, this.$r1 - 1, on));
+            if (!this.$wholeRows) book(() => this.$book.setPageBreak(this.$i, true, this.$c1 - 1, on));
+        }
+        /**
+         * `Characters(Start, Length)`: characters of the text of the cells, as Excel's
+         * `Characters`: their `Text` (replaced by what is assigned), `Count`, `Insert`, `Delete`
+         * and `Font` (each cell's characters get the font: the workbook keeps it, as the
+         * `runs` of `ras book edit` and the sheet preview do).
+         */
+        Characters(start, length) {
+            return new CellCharacters(this, opt(start) === undefined ? 1 : rt.cnum(start), opt(length) === undefined ? null : rt.cnum(length));
         }
 
         // ---- cells inserted and deleted
@@ -1581,6 +1697,17 @@ module.exports = function createExcel(rt, addon, options) {
         }
         get Hyperlinks() {
             return new Hyperlinks(this, null);
+        }
+        /** `HPageBreaks` / `VPageBreaks`: where the pages break, as the page break preview shows. */
+        get HPageBreaks() {
+            return new PageBreaks(this, false);
+        }
+        get VPageBreaks() {
+            return new PageBreaks(this, true);
+        }
+        ResetAllPageBreaks() {
+            this.$wb.$changed();
+            book(() => this.$wb.$book.resetPageBreaks(this.$index()));
         }
         /** `ListObjects`: the tables of the sheet. */
         get ListObjects() {
@@ -2500,6 +2627,184 @@ module.exports = function createExcel(rt, addon, options) {
         }
     }
 
+    // ------------------------------------------------------------------------ characters of a cell
+
+    // The properties of `Characters.Font` and the font of a run (`Book.runs`: `{ t, f: { name,
+    // size, b, i, u, s, color, va } }`), with the values VBA gives them.
+    const UNDERLINES = { single: 2, double: -4119, singleAccounting: 4, doubleAccounting: 5 };
+    const RUN_FONT = {
+        Name: ["name", (v) => rt.cstr(v), (x) => x],
+        Size: ["size", (v) => rt.cnum(v), (x) => x],
+        Bold: ["b", (v) => rt.cbool(v), (x) => x === true],
+        Italic: ["i", (v) => rt.cbool(v), (x) => x === true],
+        Strikethrough: ["s", (v) => rt.cbool(v), (x) => x === true],
+        Underline: ["u", (v) => keyOf(UNDERLINES, rt.cnum(v)), (x) => UNDERLINES[x] ?? -4142],
+        Color: ["color", (v) => colorToCss(v), (x) => (x ? cssToColor(x) : 0)],
+        Superscript: ["va", (v) => (rt.cbool(v) ? "superscript" : undefined), (x) => x === "superscript"],
+        Subscript: ["va", (v) => (rt.cbool(v) ? "subscript" : undefined), (x) => x === "subscript"],
+    };
+    /** The font of a cell as the font of a run (what a run without a font has). */
+    function cellRunFont(cell) {
+        const f = cell.Font;
+        const out = { name: rt.cstr(f.Name), size: rt.cnum(f.Size) };
+        if (rt.cbool(f.Bold)) out.b = true;
+        if (rt.cbool(f.Italic)) out.i = true;
+        if (rt.cbool(f.Strikethrough)) out.s = true;
+        const u = keyOf(UNDERLINES, rt.cnum(f.Underline));
+        if (u !== undefined) out.u = u;
+        const color = f.Color;
+        if (color !== null && rt.cnum(color) !== 0) out.color = colorToCss(color);
+        if (rt.cbool(f.Superscript)) out.va = "superscript";
+        else if (rt.cbool(f.Subscript)) out.va = "subscript";
+        return out;
+    }
+    /** The runs cut at the characters `s` and `e` (from 0), each with where it starts (`a`) and whether it is between them. */
+    function cutRuns(runs, s, e) {
+        const out = [];
+        let at = 0;
+        for (const r of runs) {
+            const end = at + r.t.length;
+            for (const [a, b] of [[at, Math.min(end, s)], [Math.max(at, s), Math.min(end, e)], [Math.max(at, e), end]]) {
+                if (b > a) out.push({ t: r.t.slice(a - at, b - at), f: r.f, a, inside: a >= s && b <= e });
+            }
+            at = end;
+        }
+        return out;
+    }
+    /** Runs next to each other with the same font as one. */
+    function joinRuns(runs) {
+        const out = [];
+        for (const r of runs) {
+            const last = out[out.length - 1];
+            if (last && JSON.stringify(last.f) === JSON.stringify(r.f)) last.t += r.t;
+            else out.push({ t: r.t, f: r.f });
+        }
+        return out.map((r) => (r.f === undefined ? { t: r.t } : r));
+    }
+    /**
+     * `Range.Characters(Start, Length)`: the characters of the text of each cell of the range
+     * (from `start`, `length` of them; to the end without it). A cell of a number or a formula
+     * has no characters of its own: their font is the cell's.
+     */
+    class CellCharacters {
+        constructor(range, start, length) {
+            this.$range = range;
+            this.$start = start;
+            this.$length = length;
+        }
+        get $typeName() {
+            return "Characters";
+        }
+        /** The cells of the range (the first 10000), each with the runs of its text. */
+        $cells() {
+            const r = this.$range.$single();
+            const out = [];
+            for (let row = r.$r1; row <= r.$r2 && out.length < 10000; row++) {
+                for (let col = r.$c1; col <= r.$c2 && out.length < 10000; col++) {
+                    out.push({ cell: r.$at(row, col), runs: book(() => r.$book.runs(r.$i, row, col)) });
+                }
+            }
+            return out;
+        }
+        $span(length) {
+            const s = Math.min(Math.max(0, Math.floor(this.$start) - 1), length);
+            const e = this.$length === null ? length : Math.min(length, s + Math.max(0, Math.floor(this.$length)));
+            return [s, Math.max(s, e)];
+        }
+        /** The characters' text (of the first cell; what it shows for a number). */
+        get Text() {
+            const { runs } = this.$cells()[0];
+            // (A number or a formula has none, as in Excel.)
+            if (!runs.length) throw new RasError(L("Characters クラスの Text プロパティを取得できません。", "Unable to get the Text property of the Characters class"), 1004, "Microsoft Excel");
+            const text = runs.map((x) => x.t).join("");
+            const [s, e] = this.$span(text.length);
+            return text.slice(s, e);
+        }
+        /** The characters replaced by `v`, with the font of the first of them. */
+        set Text(v) {
+            const add = rt.cstr(v);
+            for (const { cell, runs } of this.$cells()) {
+                if (!runs.length) continue;
+                const text = runs.map((x) => x.t).join("");
+                const [s, e] = this.$span(text.length);
+                const parts = cutRuns(runs, s, e);
+                const before = parts.filter((p) => p.a < s);
+                const after = parts.filter((p) => p.a >= e && !p.inside);
+                const first = parts.find((p) => p.inside) || before[before.length - 1] || after[0] || {};
+                const next = [...before, { t: add, f: first.f }, ...after];
+                const runsNext = joinRuns(next.filter((x) => x.t !== ""));
+                cell.Value = runsNext.map((x) => x.t).join("");
+                if (runsNext.some((x) => x.f !== undefined)) {
+                    this.$range.$sheet.$wb.$changed();
+                    book(() => cell.$book.setRich(cell.$i, ...cell.$bounds(), runsNext));
+                }
+            }
+        }
+        get Caption() {
+            return this.Text;
+        }
+        set Caption(v) {
+            this.Text = v;
+        }
+        get Count() {
+            return this.Text.length;
+        }
+        Insert(text) {
+            this.Text = text;
+            return true;
+        }
+        Delete() {
+            this.Text = "";
+            return true;
+        }
+        get Parent() {
+            return this.$range;
+        }
+        /** `Font`: of the characters (Null when they differ), set on them. */
+        get Font() {
+            const chars = this;
+            const font = { $typeName: "Font" };
+            for (const [prop, [key, put, read]] of Object.entries(RUN_FONT)) {
+                Object.defineProperty(font, prop, {
+                    get() {
+                        const { cell, runs } = chars.$cells()[0];
+                        if (!runs.length) return cell.Font[prop];
+                        const [s, e] = chars.$span(runs.map((x) => x.t).join("").length);
+                        const own = cellRunFont(cell);
+                        const values = cutRuns(runs, s, e)
+                            .filter((p) => p.inside)
+                            .map((p) => read((p.f || own)[key]));
+                        if (values.length === 0) return cell.Font[prop];
+                        return values.every((x) => x === values[0]) ? values[0] : null;
+                    },
+                    set(v) {
+                        const value = put(v);
+                        for (const { cell, runs } of chars.$cells()) {
+                            if (!runs.length) {
+                                cell.Font[prop] = v;
+                                continue;
+                            }
+                            const [s, e] = chars.$span(runs.map((x) => x.t).join("").length);
+                            const own = cellRunFont(cell);
+                            const next = cutRuns(runs, s, e).map((p) => {
+                                if (!p.inside) return { t: p.t, f: p.f };
+                                const f = { ...(p.f || own) };
+                                if (value === undefined || value === false) delete f[key];
+                                else f[key] = value;
+                                // (Superscript and subscript are one setting.)
+                                return { t: p.t, f };
+                            });
+                            chars.$range.$sheet.$wb.$changed();
+                            book(() => cell.$book.setRich(cell.$i, ...cell.$bounds(), joinRuns(next)));
+                        }
+                    },
+                    enumerable: true,
+                });
+            }
+            return font;
+        }
+    }
+
     /** The note of the cell `row`, `col` of `sheet` (`{ row, col, text, author, visible }`), or undefined. */
     function noteAt(sheet, row, col) {
         return book(() => sheet.$wb.$book.notes(sheet.$index())).find((n) => n.row === row && n.col === col);
@@ -2509,6 +2814,92 @@ module.exports = function createExcel(rt, addon, options) {
      * is what the cell has now. One whose cell has lost it raises error 424. Its box is not drawn;
      * `Shape` is the box as `Shapes` lists it (`CommentShape`).
      */
+    // ------------------------------------------------------------------------ page breaks
+
+    const PAGE_BREAK_MANUAL = -4135;
+    const PAGE_BREAK_AUTOMATIC = -4105;
+    /**
+     * `HPageBreaks` (`VPageBreaks`): where each page after the first starts, of the first area
+     * printed — those Excel works out (`xlPageBreakAutomatic`) and those set by hand
+     * (`xlPageBreakManual`), as `ras book edit`'s `pageBreak` sets them.
+     */
+    class PageBreaks {
+        constructor(sheet, columns) {
+            this.$sheet = sheet;
+            this.$columns = columns;
+        }
+        get $typeName() {
+            return this.$columns ? "VPageBreaks" : "HPageBreaks";
+        }
+        get $all() {
+            const p = book(() => this.$sheet.$wb.$book.pageBreaks(this.$sheet.$index()));
+            return (this.$columns ? p.cols : p.rows).map(([at, manual]) => new PageBreak(this.$sheet, this.$columns, at, manual, p.at));
+        }
+        get Count() {
+            return this.$all.length;
+        }
+        Item(index) {
+            const all = this.$all;
+            const i = rt.cnum(index);
+            if (!(i >= 1 && i <= all.length)) rt.raise(9);
+            return all[Math.floor(i) - 1];
+        }
+        /** A break set by hand above (left of) the cell `before`. */
+        Add(before) {
+            if (!(before instanceof Range)) rt.raise(13);
+            const at = this.$columns ? before.$c1 - 1 : before.$r1 - 1;
+            if (at < 1) fail(L(`${this.$typeName} クラスの Add メソッドが失敗しました。`, `Add method of ${this.$typeName} class failed`));
+            this.$sheet.$wb.$changed();
+            book(() => this.$sheet.$wb.$book.setPageBreak(this.$sheet.$index(), this.$columns, at, true));
+            return this.$all.find((b) => b.$at === at) || new PageBreak(this.$sheet, this.$columns, at, true, [0, 0]);
+        }
+        get Parent() {
+            return this.$sheet;
+        }
+        get Application() {
+            return appProxy;
+        }
+        *[Symbol.iterator]() {
+            yield* this.$all;
+        }
+    }
+    class PageBreak {
+        constructor(sheet, columns, at, manual, first) {
+            this.$sheet = sheet;
+            this.$columns = columns;
+            this.$at = at;
+            this.$manual = manual;
+            this.$first = first;
+        }
+        get $typeName() {
+            return this.$columns ? "VPageBreak" : "HPageBreak";
+        }
+        /** The cell the page starts at: in the first column (row) of the area printed (a break set by hand: column A, row 1), as Excel has it. */
+        get Location() {
+            const [r, c] = this.$manual ? [0, 0] : this.$first;
+            return this.$columns ? new Range(this.$sheet, r + 1, this.$at + 1, r + 1, this.$at + 1) : new Range(this.$sheet, this.$at + 1, c + 1, this.$at + 1, c + 1);
+        }
+        get Type() {
+            return this.$manual ? PAGE_BREAK_MANUAL : PAGE_BREAK_AUTOMATIC;
+        }
+        /** `xlPageBreakPartial`: in the area printed. */
+        get Extent() {
+            return 2;
+        }
+        /** A break set by hand taken away (one Excel works out stays, as in Excel). */
+        Delete() {
+            if (!this.$manual) return;
+            this.$sheet.$wb.$changed();
+            book(() => this.$sheet.$wb.$book.setPageBreak(this.$sheet.$index(), this.$columns, this.$at, false));
+        }
+        get Parent() {
+            return this.$sheet;
+        }
+        get Application() {
+            return appProxy;
+        }
+    }
+
     class Comment {
         constructor(sheet, row, col) {
             this.$sheet = sheet;

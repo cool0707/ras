@@ -309,6 +309,23 @@ impl Book {
             .collect()
     }
 
+    /// The runs of the text of the cell `at` (`runs_json`): one without a font (the cell's)
+    /// for plain text, none for a cell without text.
+    pub fn runs_at(&self, si: usize, at: CellRef) -> Result<Json> {
+        self.check_sheet(si)?;
+        if let Some((_, rt)) = self.rich_in(si, RangeRef::cell(at)).into_iter().next() {
+            return Ok(runs_json(&runs_of(&rt, self.file.theme())));
+        }
+        let text = match self.model.sheet(si).and_then(|s| s.cell(at)) {
+            Some(c) if c.formula.is_none() => match &c.value {
+                gridcraft_core::Value::Text(t) => t.to_string(),
+                _ => return Ok(json!([])),
+            },
+            _ => return Ok(json!([])),
+        };
+        Ok(json!([{ "t": text }]))
+    }
+
     /// The cells of `r` lose their rich text (their text stays, plain).
     pub(crate) fn clear_rich(&mut self, si: usize, r: RangeRef) {
         let list = self.rich_in(si, r);

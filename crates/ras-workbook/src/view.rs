@@ -149,6 +149,14 @@ pub fn data_with(
             }
         }
     }
+    // The sheets an advanced filter filters in place (データ > クリア shows their rows again).
+    if let Some(list) = source.and_then(|b| crate::patch::advanced_sheets(b).ok()) {
+        for sheet in &mut sheets {
+            if list.contains(sheet["name"].as_str().unwrap_or_default()) {
+                sheet["advancedFilter"] = json!(true);
+            }
+        }
+    }
     // The sheets protected (シートの保護), as the file has them.
     if let Some(mut list) = source.and_then(|b| crate::patch::protections(b).ok()) {
         for sheet in &mut sheets {
