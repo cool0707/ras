@@ -1,6 +1,7 @@
 //! Live sync (spec §14.1–14.8): writes the generated VBA into a workbook that is open in Excel.
 //!
-//! * [`plan`] — what a sync does to a VBA project: the rules, tested without Excel.
+//! * [`plan`] — what a sync does to a VBA project: the rules of `ras_plan` (shared with
+//!   `ras pack`), carried out through [`plan::VbProject`] and tested without Excel.
 //! * `excel` — the open workbook, reached over COM (Windows only).
 //! * [`disp`] — late-binding COM calls, also used by `ras excel` (Windows only).
 //!

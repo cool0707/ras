@@ -608,19 +608,11 @@ impl PackedBook {
     }
 }
 
-fn to_ovba_kind(k: &VModuleKind) -> ras_ovba::ModuleKind {
-    match k {
-        VModuleKind::Standard => ras_ovba::ModuleKind::Standard,
-        VModuleKind::Class => ras_ovba::ModuleKind::Class,
-        VModuleKind::Document => ras_ovba::ModuleKind::Document,
-        VModuleKind::Form => ras_ovba::ModuleKind::Form,
-    }
-}
-
 /// `ras pack --overwrite` in memory: writes the VBA of the project (`input` as for [`compile`])
 /// into the workbook `bytes` named `name`, and returns the new workbook (a `.xlsx` becomes a
-/// `.xlsm`). Modules that RAS generated earlier and the project no longer has are removed;
-/// modules of the same name are replaced. The user forms of the project are written with their
+/// `.xlsm`), by the rules of `ras pack` ([`ras_plan`]). Modules that RAS generated earlier and
+/// the project no longer has are removed, and so is the generated code of sheets that no longer
+/// have a file; modules of the same name are replaced. The user forms of the project are written with their
 /// code (forms with pictures cannot be: the playground has no picture files).
 #[wasm_bindgen(js_name = packBook)]
 pub fn pack_book(input: &str, bytes: &[u8], name: &str) -> Result<PackedBook, JsError> {
@@ -667,52 +659,21 @@ pub fn pack_book(input: &str, bytes: &[u8], name: &str) -> Result<PackedBook, Js
             ras_compiler::render_diagnostics(&prog, &prog.diagnostics)
         )));
     }
-    let generated: Vec<&str> = out
-        .files
-        .iter()
-        .filter(|f| f.kind != VModuleKind::Form && f.kind != VModuleKind::Document)
-        .map(|f| f.name.as_str())
-        .collect();
-    let modules: Vec<&ras_ovba::VbaModule> =
-        existing.project.iter().flat_map(|p| &p.modules).collect();
-    let mut remove = Vec::new();
-    let mut replaced = Vec::new();
-    for m in &modules {
-        if !matches!(
-            m.kind,
-            ras_ovba::ModuleKind::Standard | ras_ovba::ModuleKind::Class
-        ) {
-            continue;
-        }
-        let ours = ras_compiler::emit::has_drifted(&m.source).is_some();
-        let kept = generated.iter().any(|g| g.eq_ignore_ascii_case(&m.name));
-        if ours && !kept {
-            remove.push(m.name.clone());
-        } else if !ours && kept {
-            replaced.push(m.name.clone());
-        }
-    }
-    let workbook_name = existing.code_names.workbook.clone();
-    let mut document_code = Vec::new();
-    let mut module_list = Vec::new();
-    for f in &out.files {
-        match f.kind {
-            VModuleKind::Form => {}
-            VModuleKind::Document => document_code.push(ras_ovba::DocumentCode {
-                code_name: if f.name.eq_ignore_ascii_case("ThisWorkbook") {
-                    workbook_name.clone()
-                } else {
-                    f.name.clone()
-                },
-                code: f.code.clone(),
-            }),
-            _ => module_list.push(ras_ovba::VbaModule {
-                name: f.name.clone(),
-                kind: to_ovba_kind(&f.kind),
-                source: f.stream_text(),
-            }),
-        }
-    }
+    // `ras pack --overwrite`: what RAS generated earlier and hand-written modules of the same
+    // name are replaced. The playground keeps no record of what it wrote.
+    let opts = ras_plan::SyncOptions {
+        overwrite: true,
+        ..ras_plan::SyncOptions::default()
+    };
+    let plan = ras_plan::plan(
+        &ras_plan::Book::of_file(&existing),
+        &out.files,
+        &user_forms.forms,
+        &opts,
+    )
+    .map_err(|e| err(e.to_string()))?;
+    let replaced = plan.report.replaced.clone();
+    let parts = plan.pack_parts();
     let book = PathBuf::from(name);
     let output = match book.extension().and_then(|e| e.to_str()) {
         Some(e) if e.eq_ignore_ascii_case("xlsx") => book.with_extension("xlsm"),
@@ -725,12 +686,12 @@ pub fn pack_book(input: &str, bytes: &[u8], name: &str) -> Result<PackedBook, Js
         convert: true,
         codepage,
         project_name: None,
-        modules: module_list,
-        document_code,
-        remove_modules: remove,
+        modules: parts.modules,
+        document_code: parts.document_code,
+        remove_modules: parts.remove_modules,
         rename_modules: Vec::new(),
         prune_documents: false,
-        forms: user_forms.forms,
+        forms: parts.forms,
         custom_ui: None,
         backup_dir: None,
         backup_generations: 0,

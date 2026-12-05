@@ -1,36 +1,22 @@
-//! What a sync does to a VBA project (spec §14.6, §14.7), independent of how the project is reached.
+//! The live sync carries out a [`Plan`] over the VBE object model (spec §14.6, §14.7).
 //!
-//! [`apply`] compares the generated modules with the components of the open project and
-//! creates, rewrites or removes what differs. The project is behind [`VbProject`], so the
-//! rules are tested without Excel.
+//! The rules — what is written, what is left alone, what stops the sync — are those of
+//! [`ras_plan`], shared with `ras pack` and the playground. The project is behind
+//! [`VbProject`], so the execution is tested without Excel.
 
-use ras_compiler::emit::{has_drifted, same_code, OutputFile};
+pub use ras_plan::*;
+
+use ras_compiler::emit::OutputFile;
 use ras_compiler::vba::VModuleKind;
 
 use crate::SyncError;
 use ras_i18n::trf;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Standard,
-    Class,
-    Form,
-    /// `ThisWorkbook` and the sheet modules.
-    Document,
-    Other,
-}
-
-/// A component of the project with its code-pane text.
-#[derive(Debug, Clone)]
-pub struct Component {
-    pub name: String,
-    pub kind: Kind,
-    pub code: String,
-}
-
 /// The VBA project of the open workbook.
 pub trait VbProject {
     fn components(&mut self) -> Result<Vec<Component>, SyncError>;
+    /// The code name of the workbook (`ThisWorkbook` unless it was renamed).
+    fn workbook_code_name(&mut self) -> Result<String, SyncError>;
     /// Replaces the whole code-pane text of an existing component.
     fn set_code(&mut self, name: &str, code: &str) -> Result<(), SyncError>;
     /// Adds an empty standard or class module with the given name.
@@ -48,282 +34,6 @@ pub trait VbProject {
     fn remove(&mut self, name: &str) -> Result<(), SyncError>;
 }
 
-/// The user forms generated from `forms/` (spec §14.11).
-#[derive(Debug, Clone, Copy)]
-pub struct Forms<'a> {
-    /// Code (starting with the marker line) and designer storage of every form.
-    pub forms: &'a [ras_ovba::UserForm],
-    /// Code page the designer properties are stored in (`target.codepage`).
-    pub codepage: u16,
-}
-
-impl Forms<'_> {
-    /// No forms.
-    pub const NONE: Forms<'static> = Forms {
-        forms: &[],
-        codepage: 932,
-    };
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct SyncOptions {
-    /// Replace generated modules that were edited in the VBE (drift) and hand-written modules of the same name.
-    pub overwrite: bool,
-    /// Hand-written components whose code was taken over into the project (spec §14.7.1): they
-    /// are replaced by what the project generates — a standard module or form of that name,
-    /// the whole code of a document module — or, a standard module the project generates
-    /// under another name, removed.
-    pub adopt: Vec<String>,
-    /// Components taken over into files that still need the user's attention: `(component,
-    /// generated module)`. Neither is written, the component stays as it is.
-    pub pending: Vec<(String, String)>,
-    /// Modules a sync of this project wrote code into before (`build/sync/`): generated code
-    /// in a sheet that is not one of them came with a copy of another sheet.
-    pub written: Vec<String>,
-}
-
-impl SyncOptions {
-    fn adopts(&self, name: &str) -> bool {
-        self.adopt.iter().any(|n| same_name(n, name))
-    }
-
-    fn is_pending(&self, name: &str) -> bool {
-        self.pending
-            .iter()
-            .any(|(component, generated)| same_name(component, name) || same_name(generated, name))
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Report {
-    pub created: Vec<String>,
-    pub updated: Vec<String>,
-    pub removed: Vec<String>,
-    pub unchanged: Vec<String>,
-    /// Generated modules that were edited in the VBE and therefore left alone (spec §14.7).
-    pub drifted: Vec<String>,
-    /// Components left alone because their converted file needs attention ([`SyncOptions::pending`]).
-    pub pending: Vec<String>,
-    /// Document modules that hold generated code that no file of the project generates and
-    /// that this project did not write: left alone (spec §14.6).
-    pub foreign: Vec<Foreign>,
-}
-
-/// A document module left alone because it holds generated code this project did not write
-/// ([`DocumentAction::Foreign`]), and where that code may have come from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Foreign {
-    pub name: String,
-    /// The workbook's module (`ThisWorkbook`): it cannot come with a copy of a sheet.
-    pub workbook: bool,
-    /// Another sheet of the book whose module holds the same code: this sheet is its copy.
-    pub copy_of: Option<String>,
-}
-
-impl Foreign {
-    /// `documents`: the code names and the code of the book's document modules.
-    pub fn new<'a>(
-        name: &str,
-        workbook: bool,
-        documents: impl IntoIterator<Item = (&'a str, &'a str)>,
-    ) -> Self {
-        let mut code = "";
-        let mut others = Vec::new();
-        for (n, c) in documents {
-            if same_name(n, name) {
-                code = c;
-            } else {
-                others.push((n, c));
-            }
-        }
-        let body = code_body(code);
-        let copy_of = (!workbook && !body.trim().is_empty())
-            .then(|| others.iter().find(|(_, c)| code_body(c) == body))
-            .flatten()
-            .map(|(n, _)| n.to_string());
-        Foreign {
-            name: name.to_string(),
-            workbook,
-            copy_of,
-        }
-    }
-
-    /// Where the code came from, in a few words (for a list).
-    pub fn origin(&self) -> String {
-        match (&self.copy_of, self.workbook) {
-            (_, true) => trf!(
-                "別の RAS プロジェクトが書き込んだもの",
-                "written by another RAS project"
-            ),
-            (Some(src), false) => trf!("シート `{src}` の複製", "a copy of sheet `{src}`"),
-            (None, false) => trf!(
-                "シートの複製か、別の RAS プロジェクトが書き込んだもの",
-                "a copy of a sheet, or written by another RAS project"
-            ),
-        }
-    }
-
-    /// The warning: what was found, where it may have come from, what to do. `command` is the
-    /// command that left it (`ras pack` / `ras sync`).
-    pub fn warning(&self, command: &str) -> String {
-        let name = &self.name;
-        let remove = trf!(
-            "このプロジェクトで使わないコードなら、`{command} --overwrite` で消せます（--overwrite は VBE で編集した RAS 管理モジュールなども上書きします）",
-            "If this project does not use the code, `{command} --overwrite` removes it (--overwrite also overwrites RAS-managed modules edited in the VBE and the like)"
-        );
-        match (&self.copy_of, self.workbook) {
-            (_, true) => trf!(
-                "ブックのモジュール `{name}` には、このプロジェクトが書き込んでいない RAS の生成コードがあります。別の RAS プロジェクトがこのブックに書き込んだか、このプロジェクトの書き込みの記録（build/sync/）を消す前に、このプロジェクトが書き込んだものです。そのまま残しています。そのコードが呼ぶモジュールがブックに無いと、VBA のコンパイル エラーになります。{remove}",
-                "The workbook's module `{name}` has code generated by RAS that this project did not write: another RAS project wrote it into this workbook, or this project did before its record of what it wrote (build/sync/) was deleted. It is left as it is. If the modules that code calls are not in the workbook, VBA reports a compile error. {remove}"
-            ),
-            (Some(src), false) => trf!(
-                "シート `{name}` のモジュールには RAS が生成したコードがありますが、対応するファイル（objects/{name}.ras）がありません。シート `{src}` を複製したときに、コードごと複製されたものです。そのまま残しています。objects/{src}.ras を objects/{name}.ras に複製すると、このプロジェクトで管理できます（Excel で開いた状態の `ras sync` は自動で複製します）",
-                "The module of sheet `{name}` has code generated by RAS but no file (objects/{name}.ras): it was copied along with sheet `{src}`. It is left as it is. Copy objects/{src}.ras to objects/{name}.ras to manage it in this project (`ras sync` with the workbook open in Excel copies it for you)"
-            ),
-            (None, false) => trf!(
-                "シート `{name}` のモジュールには RAS が生成したコードがありますが、対応するファイル（objects/{name}.ras）がありません。別のブックからシートをコードごと複製したか、別の RAS プロジェクト（またはこのプロジェクトの書き込みの記録（build/sync/）を消す前のこのプロジェクト）が書き込んだものです。そのまま残しています。複製したシートなら、コピー元のファイルを objects/{name}.ras に複製すると管理できます。{remove}",
-                "The module of sheet `{name}` has code generated by RAS but no file (objects/{name}.ras): the sheet was copied with its code from another workbook, or another RAS project wrote it (or this project did, before its record build/sync/ was deleted). It is left as it is. If the sheet is a copy, copy the file of the original sheet to objects/{name}.ras to manage it. {remove}"
-            ),
-        }
-    }
-}
-
-/// The code of a module without its `Attribute` / `VERSION` header, with LF line ends.
-fn code_body(code: &str) -> String {
-    code.replace("\r\n", "\n")
-        .lines()
-        .skip_while(|l| l.starts_with("Attribute ") || l.starts_with("VERSION "))
-        .map(|l| format!("{l}\n"))
-        .collect()
-}
-
-impl Report {
-    /// Number of modules that were written or removed.
-    pub fn changed(&self) -> usize {
-        self.created.len() + self.updated.len() + self.removed.len()
-    }
-
-    pub fn summary(&self) -> String {
-        trf!(
-            "作成 {} / 更新 {} / 削除 {} / 変更なし {}",
-            "created {} / updated {} / removed {} / unchanged {}",
-            self.created.len(),
-            self.updated.len(),
-            self.removed.len(),
-            self.unchanged.len()
-        )
-    }
-}
-
-/// Whether a module holds anything besides `Attribute` lines, `Option` statements and blank lines.
-pub fn has_code(source: &str) -> bool {
-    source.lines().map(str::trim).any(|l| {
-        !l.is_empty()
-            && !l.starts_with("Attribute ")
-            && !l.starts_with("VERSION ")
-            && !l.to_ascii_lowercase().starts_with("option ")
-    })
-}
-
-/// Whether code holds statements: anything besides `Attribute` lines, `Option` statements,
-/// comments and blank lines.
-fn has_statements(source: &str) -> bool {
-    source.lines().map(str::trim).any(|l| {
-        let lower = l.to_ascii_lowercase();
-        !l.is_empty()
-            && !l.starts_with('\'')
-            && !l.starts_with("Attribute ")
-            && !l.starts_with("VERSION ")
-            && !lower.starts_with("option ")
-            && !lower.starts_with("rem ")
-    })
-}
-
-/// What a sync does with a document module — the workbook's or a sheet's (spec §14.6).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DocumentAction {
-    /// Nothing: it holds what its file generates, or no code and no file.
-    Unchanged,
-    /// Its whole code becomes this (empty: no code).
-    Write(String),
-    /// Hand-written code no file of the project generates code for: left as it is.
-    Keep,
-    /// Generated code that was edited in the VBE (spec §14.7).
-    Drifted,
-    /// Hand-written code that what the file generates would replace.
-    HandWritten,
-    /// Generated code this project did not write into the module, which has no file: it came
-    /// with a copy of a sheet. Left as it is (spec §14.6).
-    Foreign,
-}
-
-/// Decides what to do with a document module (spec §14.6). `current` is its code (with or
-/// without the `Attribute` header), `generated` what its file generates (`None`: no file, or a
-/// file without code). `adopt`: its hand-written code, or what was added to it in the VBE,
-/// was taken over into the project (spec §14.7.1, §14.7.3). `own`: a sync of this project
-/// wrote code into this module before.
-///
-/// The module is written as a whole. The RAS-managed region that earlier versions kept
-/// inside a document module is removed first; what is left decides.
-pub fn document_action(
-    current: &str,
-    generated: Option<&str>,
-    adopt: bool,
-    overwrite: bool,
-    own: bool,
-) -> DocumentAction {
-    let pane: String = current
-        .replace("\r\n", "\n")
-        .lines()
-        .skip_while(|l| l.starts_with("Attribute ") || l.starts_with("VERSION "))
-        .map(|l| format!("{l}\r\n"))
-        .collect();
-    let legacy = pane.lines().any(|l| l.trim() == ras_ovba::RAS_BEGIN_MARKER);
-    let rest = if legacy {
-        ras_ovba::merge_managed_region(&pane, "")
-    } else {
-        pane.clone()
-    };
-    match (generated, has_drifted(&rest)) {
-        (Some(code), Some(false)) if !legacy && same_code(&pane, code) => DocumentAction::Unchanged,
-        (Some(code), Some(false)) => DocumentAction::Write(code.to_string()),
-        (_, Some(true)) if !overwrite && !adopt => DocumentAction::Drifted,
-        (Some(code), Some(true)) => DocumentAction::Write(code.to_string()),
-        (Some(code), None) if has_statements(&rest) && !adopt && !overwrite => {
-            let _ = code;
-            DocumentAction::HandWritten
-        }
-        (Some(code), None) => DocumentAction::Write(code.to_string()),
-        // Generated earlier, no longer generated.
-        (None, Some(_)) if own || overwrite => DocumentAction::Write(String::new()),
-        (None, Some(_)) => DocumentAction::Foreign,
-        (None, None) if has_statements(&rest) => {
-            if adopt {
-                DocumentAction::Write(String::new())
-            } else if legacy {
-                DocumentAction::Write(rest)
-            } else {
-                DocumentAction::Keep
-            }
-        }
-        (None, None) if legacy => DocumentAction::Write(rest),
-        (None, None) => DocumentAction::Unchanged,
-    }
-}
-
-fn same_name(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
-}
-
-fn kind_of(k: &VModuleKind) -> Kind {
-    match k {
-        VModuleKind::Standard => Kind::Standard,
-        VModuleKind::Class => Kind::Class,
-        VModuleKind::Document => Kind::Document,
-        VModuleKind::Form => Kind::Form,
-    }
-}
-
 /// A class whose attributes differ from what `VBComponents.Add` creates can only be created by `Import`.
 fn needs_import(f: &OutputFile) -> bool {
     f.kind == VModuleKind::Class
@@ -337,52 +47,12 @@ fn needs_import(f: &OutputFile) -> bool {
             })
 }
 
-/// The marker line of a form written from `forms/`: `' RAS-FORM <file> design=<hash> code=<hash>`.
-fn form_marker(code: &str) -> Option<&str> {
-    code.lines()
-        .map(str::trim_end)
-        .find(|l| {
-            !l.trim().is_empty() && !l.starts_with("Attribute ") && !l.starts_with("VERSION ")
-        })
-        .filter(|l| l.starts_with(ras_ovba::RAS_FORM_MARKER))
-}
-
-/// The `design=` field of a marker line.
-fn design_of(marker: &str) -> Option<&str> {
-    marker
-        .split_whitespace()
-        .find_map(|field| field.strip_prefix("design="))
-}
-
 /// A component name that no component of the project has.
 fn spare_name(existing: &[Component]) -> String {
     (1..)
         .map(|n| format!("RasOld{n}"))
         .find(|candidate| !existing.iter().any(|c| same_name(&c.name, candidate)))
         .expect("a free name")
-}
-
-enum Op<'a> {
-    Create(&'a OutputFile),
-    CreateForm(&'a ras_ovba::UserForm),
-    /// The designer changed: the form is imported anew. `aside` is the name the old one gets meanwhile.
-    ReplaceForm {
-        old: String,
-        aside: String,
-        form: &'a ras_ovba::UserForm,
-    },
-    /// Rewrite the code of the existing component `name` (its spelling in the project).
-    Write {
-        name: String,
-        code: String,
-        before: String,
-    },
-    /// A component of the same name but of the other kind (module / class) is replaced.
-    Replace {
-        old: Component,
-        file: &'a OutputFile,
-    },
-    Remove(Component),
 }
 
 /// How to take back an operation that was already carried out.
@@ -438,216 +108,32 @@ fn undo(project: &mut dyn VbProject, journal: Vec<Undo>) -> Vec<String> {
     failed
 }
 
-/// `f`, or for `RAS_Glue`, without the calls of `RAS_InitAll` to the modules a pending take-over
-/// leaves as they are in the workbook (their hand-written code has no `RAS_ModInit`).
-pub fn without_pending_inits(f: &OutputFile, opts: &SyncOptions) -> OutputFile {
-    if f.name != "RAS_Glue" || opts.pending.is_empty() {
-        return f.clone();
-    }
-    ras_compiler::emit::without_lines(f, |line| {
-        line.trim()
-            .strip_suffix(".RAS_ModInit")
-            .is_some_and(|m| opts.is_pending(m))
-    })
-}
-
-/// Brings the project in line with the generated modules.
+/// Brings the project in line with the generated modules ([`plan`]).
 ///
-/// Nothing is written when a check fails. When a write fails half-way, the modules already
-/// written are put back as they were (spec §14.6 "一括性").
-///
-/// A form is imported as a whole when it is new or its design changed (the marker line of its
-/// code records a hash of the design); otherwise only its code is rewritten. A form made in the
-/// VBE is replaced only with `overwrite`.
+/// Nothing is written when a check fails. Modules edited in the VBE are left alone and
+/// reported ([`Report::drifted`]). When a write fails half-way, the modules already written
+/// are put back as they were (spec §14.6 "一括性").
 pub fn apply(
     project: &mut dyn VbProject,
     files: &[OutputFile],
     forms: Forms,
     opts: &SyncOptions,
 ) -> Result<Report, SyncError> {
-    // The code of a form (`forms/<Name>.ras`) travels with its designer (`forms`), not as a module of its own.
-    // What a pending take-over generates is not written yet.
-    let mut report = Report::default();
-    for (component, _) in &opts.pending {
-        report.pending.push(component.clone());
-    }
-    let files: Vec<OutputFile> = files
-        .iter()
-        .filter(|f| f.kind != VModuleKind::Form && !opts.is_pending(&f.name))
-        .map(|f| without_pending_inits(f, opts))
-        .collect();
-    let files = &files[..];
-    let existing = project.components()?;
-    let find = |name: &str| existing.iter().find(|c| same_name(&c.name, name));
-    let mut ops: Vec<Op> = Vec::new();
-    let mut hand_written = Vec::new();
-
-    // Document modules are written as a whole from their files (spec §12.2, §14.6).
-    for f in files.iter().filter(|f| f.kind == VModuleKind::Document) {
-        if find(&f.name).filter(|c| c.kind == Kind::Document).is_none() {
-            return Err(SyncError::Failed(trf!("ブックに `{}` というコード名のシート（またはブック）がありません。Excel 側でシートを追加するか、objects/ のファイル名を直してください", "The workbook has no sheet (or workbook) with the code name `{}`. Add the sheet in Excel, or correct the file name in objects/", f.name)));
-        }
-    }
-    for doc in existing.iter().filter(|c| c.kind == Kind::Document) {
-        if opts.is_pending(&doc.name) {
-            continue;
-        }
-        let generated = files
-            .iter()
-            .find(|f| f.kind == VModuleKind::Document && same_name(&f.name, &doc.name));
-        let own = opts.written.iter().any(|n| same_name(n, &doc.name));
-        match document_action(
-            &doc.code,
-            generated.map(|f| f.code.as_str()),
-            opts.adopts(&doc.name),
-            opts.overwrite,
-            own,
-        ) {
-            DocumentAction::Unchanged => {
-                if generated.is_some() {
-                    report.unchanged.push(doc.name.clone());
-                }
-            }
-            DocumentAction::Write(code) => ops.push(Op::Write {
-                name: doc.name.clone(),
-                code,
-                before: doc.code.clone(),
-            }),
-            DocumentAction::Keep => {}
-            DocumentAction::Drifted => report.drifted.push(doc.name.clone()),
-            DocumentAction::HandWritten => hand_written.push(doc.name.clone()),
-            DocumentAction::Foreign => report.foreign.push(Foreign::new(
-                &doc.name,
-                same_name(&doc.name, "ThisWorkbook"),
-                existing
-                    .iter()
-                    .filter(|c| c.kind == Kind::Document)
-                    .map(|c| (c.name.as_str(), c.code.as_str())),
-            )),
-        }
-    }
-
-    for f in files {
-        if f.kind == VModuleKind::Document {
-            continue;
-        }
-        let Some(c) = find(&f.name) else {
-            ops.push(Op::Create(f));
-            continue;
-        };
-        if !matches!(c.kind, Kind::Standard | Kind::Class) {
-            return Err(SyncError::Failed(trf!("`{}` という名前は、ブックのシートやフォームがすでに使っています。RAS 側のファイル名を変えてください", "The name `{}` is already used by a sheet or form of the workbook. Rename the RAS file", c.name)));
-        }
-        match has_drifted(&c.code) {
-            None if has_code(&c.code) && !opts.overwrite && !opts.adopts(&c.name) => {
-                hand_written.push(c.name.clone());
-                continue;
-            }
-            // (What was added to it in the VBE was taken over: written again from its file.)
-            Some(true) if !opts.overwrite && !opts.adopts(&c.name) => {
-                report.drifted.push(c.name.clone());
-                continue;
-            }
-            _ => {}
-        }
-        if c.kind != kind_of(&f.kind) {
-            ops.push(Op::Replace {
-                old: c.clone(),
-                file: f,
-            });
-        } else if same_code(&c.code, &f.code) {
-            report.unchanged.push(c.name.clone());
-        } else {
-            ops.push(Op::Write {
-                name: c.name.clone(),
-                code: f.code.clone(),
-                before: c.code.clone(),
-            });
-        }
-    }
-    if !hand_written.is_empty() {
-        return Err(SyncError::Failed(trf!(
-            "ブックには RAS が生成したものではない同名のモジュールがあります: {}\n  このまま同期すると手書きのコードが失われます。VBE でモジュール名を変えるか、RAS 側のファイル名を変えてください。置き換えてよい場合は上書きを指定してください",
-            "The workbook has modules of the same name that RAS did not generate: {}\n  Syncing now would lose the hand-written code. Rename the modules in the VBE, or rename the RAS files. To replace them, ask for an overwrite",
-            hand_written.join(", ")
-        )));
-    }
-
-    let mut hand_made = Vec::new();
-    let mut set_aside: Vec<Component> = existing.clone();
-    for form in forms.forms.iter().filter(|f| !opts.is_pending(&f.name)) {
-        if files.iter().any(|f| same_name(&f.name, &form.name)) {
-            return Err(SyncError::Failed(trf!("ユーザーフォーム `{}` と同じ名前の RAS モジュールがあります。どちらかの名前を変えてください", "A RAS module has the same name as the user form `{}`. Rename one of them", form.name)));
-        }
-        let Some(c) = find(&form.name) else {
-            ops.push(Op::CreateForm(form));
-            continue;
-        };
-        if c.kind != Kind::Form {
-            return Err(SyncError::Failed(trf!("ブックには `{}` という名前のフォームではないモジュールがあります。フォーム名を変えてください", "The workbook has a module named `{}` that is not a form. Rename the form", c.name)));
-        }
-        let (old, new) = (form_marker(&c.code), form_marker(&form.code));
-        match old {
-            None if !opts.overwrite && !opts.adopts(&c.name) => hand_made.push(c.name.clone()),
-            Some(old) if Some(old) == new => report.unchanged.push(c.name.clone()),
-            Some(old) if design_of(old).is_some() && design_of(old) == new.and_then(design_of) => {
-                ops.push(Op::Write {
-                    name: c.name.clone(),
-                    code: form.code.clone(),
-                    before: c.code.clone(),
-                });
-            }
-            _ => {
-                let aside = spare_name(&set_aside);
-                set_aside.push(Component {
-                    name: aside.clone(),
-                    kind: Kind::Form,
-                    code: String::new(),
-                });
-                ops.push(Op::ReplaceForm {
-                    old: c.name.clone(),
-                    aside,
-                    form,
-                });
-            }
-        }
-    }
-    if !hand_made.is_empty() {
-        return Err(SyncError::Failed(trf!(
-            "ブックには forms/ から生成したものではない同名のユーザーフォームがあります: {}\n  このまま同期すると VBE で作ったフォームとそのコードが失われます。フォーム名を変えるか、`ras form pull` で forms/ に取り出してください。置き換えてよい場合は上書きを指定してください",
-            "The workbook has user forms of the same name that were not generated from forms/: {}\n  Syncing now would lose the forms made in the VBE and their code. Rename the forms, or extract them into forms/ with `ras form pull`. To replace them, ask for an overwrite",
-            hand_made.join(", ")
-        )));
-    }
-
-    // What RAS generated earlier and no longer generates (document modules: above).
-    for c in &existing {
-        if c.kind == Kind::Document || files.iter().any(|f| same_name(&f.name, &c.name)) {
-            continue;
-        }
-        if opts.is_pending(&c.name) {
-            continue;
-        }
-        match c.kind {
-            Kind::Standard | Kind::Class => match has_drifted(&c.code) {
-                Some(true) if !opts.overwrite => report.drifted.push(c.name.clone()),
-                Some(_) => ops.push(Op::Remove(c.clone())),
-                // Taken over into a RAS module of another name (`mod_Main` → `ModMain`).
-                None if c.kind == Kind::Standard && opts.adopts(&c.name) => {
-                    ops.push(Op::Remove(c.clone()))
-                }
-                None => {}
-            },
-            _ => {}
-        }
-    }
+    let book = Book {
+        components: project.components()?,
+        workbook: project.workbook_code_name()?,
+    };
+    let plan = ras_plan::plan(&book, files, forms.forms, opts)
+        .map_err(|e| SyncError::Failed(e.to_string()))?;
+    let mut report = plan.report;
+    let existing = &book.components;
 
     // Forms that are replaced or whose code is rewritten must not be loaded.
     let mut busy_forms: Vec<String> = Vec::new();
-    for op in &ops {
+    for op in &plan.ops {
         let name = match op {
             Op::ReplaceForm { old, .. } => old,
-            Op::Write { name, .. } if find(name).is_some_and(|c| c.kind == Kind::Form) => name,
+            Op::WriteForm { name, .. } => name,
             _ => continue,
         };
         if !busy_forms.iter().any(|n| same_name(n, name)) {
@@ -667,11 +153,12 @@ pub fn apply(
             ))
         })
     };
+    let mut set_aside: Vec<Component> = existing.clone();
     let mut journal: Vec<Undo> = Vec::new();
     // Old forms that were set aside; they go once everything else worked.
     let mut leftovers: Vec<String> = Vec::new();
     let mut failure = None;
-    for op in ops {
+    for op in plan.ops {
         let result = match op {
             Op::CreateForm(form) => export(form)
                 .and_then(|files| project.import_form(&form.name, &files))
@@ -679,7 +166,13 @@ pub fn apply(
                     journal.push(Undo::Remove(form.name.clone()));
                     report.created.push(form.name.clone());
                 }),
-            Op::ReplaceForm { old, aside, form } => export(form).and_then(|files| {
+            Op::ReplaceForm { old, form } => export(form).and_then(|files| {
+                let aside = spare_name(&set_aside);
+                set_aside.push(Component {
+                    name: aside.clone(),
+                    kind: Kind::Form,
+                    code: String::new(),
+                });
                 project.rename(&old, &aside)?;
                 if let Err(e) = project.import_form(&form.name, &files) {
                     let _ = project.rename(&aside, &old);
@@ -693,20 +186,31 @@ pub fn apply(
                 report.updated.push(form.name.clone());
                 Ok(())
             }),
-            Op::Create(f) => create(project, f).map(|()| {
+            Op::Create(f) => create(project, &f).map(|()| {
                 journal.push(Undo::Remove(f.name.clone()));
                 report.created.push(f.name.clone());
             }),
-            Op::Write { name, code, before } => project.set_code(&name, &code).map(|()| {
-                journal.push(Undo::Restore {
-                    name: name.clone(),
-                    code: before,
-                });
-                report.updated.push(name);
-            }),
-            Op::Replace { old, file } => project.remove(&old.name).and_then(|()| {
+            Op::WriteDocument { name, code, before } => {
+                write(project, &mut journal, &mut report, name, &code, before)
+            }
+            Op::WriteForm { name, form, before } => {
+                write(project, &mut journal, &mut report, name, &form.code, before)
+            }
+            Op::Update { old, file } if old.kind == kind_of(&file.kind) => {
+                let before = old.code.clone();
+                write(
+                    project,
+                    &mut journal,
+                    &mut report,
+                    old.name,
+                    &file.code,
+                    before,
+                )
+            }
+            // A module of the same name but of the other kind (module / class) is replaced.
+            Op::Update { old, file } => project.remove(&old.name).and_then(|()| {
                 journal.push(Undo::Recreate(old.clone()));
-                create(project, file).map(|()| {
+                create(project, &file).map(|()| {
                     journal.push(Undo::Remove(file.name.clone()));
                     report.updated.push(file.name.clone());
                 })
@@ -747,6 +251,24 @@ pub fn apply(
     })
 }
 
+/// Rewrites the whole code of the existing component `name`.
+fn write(
+    project: &mut dyn VbProject,
+    journal: &mut Vec<Undo>,
+    report: &mut Report,
+    name: String,
+    code: &str,
+    before: String,
+) -> Result<(), SyncError> {
+    project.set_code(&name, code)?;
+    journal.push(Undo::Restore {
+        name: name.clone(),
+        code: before,
+    });
+    report.updated.push(name);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -767,6 +289,8 @@ mod tests {
         unloaded: Vec<String>,
         /// `unload_forms` fails (a form refused to close).
         fail_unload: bool,
+        /// The code name of the workbook; empty: `ThisWorkbook`.
+        workbook: String,
     }
 
     impl Fake {
@@ -793,6 +317,14 @@ mod tests {
     }
 
     impl VbProject for Fake {
+        fn workbook_code_name(&mut self) -> Result<String, SyncError> {
+            Ok(if self.workbook.is_empty() {
+                "ThisWorkbook".to_string()
+            } else {
+                self.workbook.clone()
+            })
+        }
+
         fn components(&mut self) -> Result<Vec<Component>, SyncError> {
             Ok(self.components.clone())
         }
@@ -1688,6 +1220,128 @@ mod tests {
         assert_eq!(book.code("mod_Main").unwrap(), hand);
         assert_eq!(book.code("Sheet1").unwrap(), sheet);
         assert!(!book.code("frmInput").unwrap().starts_with("' RAS-FORM "));
+    }
+
+    #[test]
+    fn this_workbook_is_written_into_the_renamed_workbook_module() {
+        let files = build_with(HELLO, &[("ThisWorkbook", ON_OPEN)]);
+        let mut book = Fake::with(&[
+            ("DieseArbeitsmappe", Kind::Document, ""),
+            ("Sheet1", Kind::Document, ""),
+        ]);
+        book.workbook = "DieseArbeitsmappe".into();
+        let report = apply(&mut book, &files, Forms::NONE, &SyncOptions::default()).unwrap();
+        assert!(
+            report.updated.contains(&"DieseArbeitsmappe".to_string()),
+            "{report:?}"
+        );
+        assert!(book
+            .code("DieseArbeitsmappe")
+            .unwrap()
+            .contains("Workbook_Open"));
+    }
+
+    fn file_book(components: &[(&str, Kind, &str)]) -> Book {
+        Book {
+            components: Fake::with(components).components,
+            workbook: "ThisWorkbook".into(),
+        }
+    }
+
+    #[test]
+    fn a_name_that_differs_in_case_is_the_same_module() {
+        let files = build(HELLO);
+        let generated = files.iter().find(|f| f.name == "Main").unwrap();
+        let book = file_book(&[
+            ("ThisWorkbook", Kind::Document, ""),
+            ("main", Kind::Standard, &generated.code),
+        ]);
+        let plan = plan(&book, &files, &[], &SyncOptions::default()).unwrap();
+        assert!(plan.pack_parts().remove_modules.is_empty());
+        assert!(plan.report.unchanged.contains(&"main".to_string()));
+    }
+
+    #[test]
+    fn a_pending_module_is_not_removed() {
+        let files = build(HELLO);
+        let generated = files.iter().find(|f| f.name == "Main").unwrap();
+        let book = file_book(&[
+            ("ThisWorkbook", Kind::Document, ""),
+            ("Main", Kind::Standard, &generated.code),
+            ("mod_Main", Kind::Standard, "Sub A()\nEnd Sub\n"),
+        ]);
+        let opts = SyncOptions {
+            pending: vec![("mod_Main".into(), "Main".into())],
+            ..SyncOptions::default()
+        };
+        let plan = plan(&book, &files, &[], &opts).unwrap();
+        assert!(plan.pack_parts().remove_modules.is_empty());
+        assert!(plan.modules.iter().all(|f| f.name != "Main"));
+    }
+
+    #[test]
+    fn a_form_or_sheet_of_a_module_name_stops_even_an_overwrite() {
+        let files = build(HELLO);
+        let opts = SyncOptions {
+            overwrite: true,
+            ..SyncOptions::default()
+        };
+        for kind in [Kind::Form, Kind::Document] {
+            let book = file_book(&[("ThisWorkbook", Kind::Document, ""), ("Main", kind, "")]);
+            assert_eq!(
+                plan(&book, &files, &[], &opts).unwrap_err(),
+                PlanError::NameTaken("Main".into())
+            );
+        }
+    }
+
+    #[test]
+    fn an_overwrite_reports_the_hand_written_modules_it_replaces_and_clears_old_sheet_code() {
+        let files = build(HELLO);
+        let old = build_with(HELLO, &[("Sheet1", ON_CHANGE)]);
+        let sheet = old.iter().find(|f| f.name == "Sheet1").unwrap();
+        let book = file_book(&[
+            ("ThisWorkbook", Kind::Document, ""),
+            ("Sheet1", Kind::Document, &sheet.code),
+            ("Main", Kind::Standard, "Sub Hand()\nEnd Sub\n"),
+        ]);
+        let opts = SyncOptions {
+            overwrite: true,
+            ..SyncOptions::default()
+        };
+        let plan = plan(&book, &files, &[], &opts).unwrap();
+        assert_eq!(plan.report.replaced, ["Main"]);
+        let parts = plan.pack_parts();
+        assert!(
+            parts
+                .document_code
+                .iter()
+                .any(|d| d.code_name == "Sheet1" && d.code.is_empty()),
+            "{:?}",
+            parts.document_code
+        );
+    }
+
+    #[test]
+    fn a_sheet_without_a_module_yet_takes_its_code_in_a_file() {
+        let files = build_with(HELLO, &[("Sheet1", ON_CHANGE)]);
+        let book = ras_ovba::UnpackedBook {
+            project: None,
+            code_names: ras_ovba::CodeNames {
+                workbook: "ThisWorkbook".into(),
+                sheets: vec![ras_ovba::SheetCodeName {
+                    sheet_name: "Sheet1".into(),
+                    code_name: "Sheet1".into(),
+                }],
+            },
+            has_signature: false,
+        };
+        let plan = plan(&Book::of_file(&book), &files, &[], &SyncOptions::default()).unwrap();
+        assert!(plan
+            .pack_parts()
+            .document_code
+            .iter()
+            .any(|d| d.code_name == "Sheet1"));
     }
 }
 
