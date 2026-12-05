@@ -25,6 +25,7 @@
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
+use std::time::Duration;
 
 use napi::bindgen_prelude::{ClassInstance, FromNapiValue};
 use napi::{
@@ -32,17 +33,18 @@ use napi::{
     Status, ValueType,
 };
 use napi_derive::napi;
+use ras_excel::disp::{self, wide, Call, Failure, Variant as Var, LCID};
 use ras_i18n::{tr, trf};
 use windows::core::{Interface, BSTR, GUID, HRESULT, PCWSTR};
 use windows::Win32::Foundation::VARIANT_BOOL;
 use windows::Win32::System::Com::{
-    CLSIDFromProgID, CoCreateInstance, CoGetObject, CoInitializeEx, CoTaskMemFree, CreateBindCtx,
+    CLSIDFromProgID, CoCreateInstance, CoGetObject, CoTaskMemFree, CreateBindCtx,
     GetRunningObjectTable, IDispatch, IMoniker, ITypeInfo, CLSCTX_INPROC_SERVER,
-    CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, DISPATCH_FLAGS, DISPATCH_METHOD,
-    DISPATCH_PROPERTYGET, DISPATCH_PROPERTYPUT, DISPATCH_PROPERTYPUTREF, DISPPARAMS, EXCEPINFO,
-    FUNCDESC, FUNCFLAG_FHIDDEN, FUNCFLAG_FRESTRICTED, IMPLTYPEFLAG_FDEFAULT, IMPLTYPEFLAG_FSOURCE,
-    INVOKE_PROPERTYGET, SAFEARRAY, SAFEARRAYBOUND, TKIND_COCLASS, TKIND_ENUM, TKIND_INTERFACE,
-    TYPEATTR, TYPEDESC, VARFLAG_FHIDDEN, VARFLAG_FRESTRICTED, VAR_DISPATCH,
+    CLSCTX_LOCAL_SERVER, DISPATCH_FLAGS, DISPATCH_METHOD, DISPATCH_PROPERTYGET,
+    DISPATCH_PROPERTYPUT, DISPATCH_PROPERTYPUTREF, FUNCDESC, FUNCFLAG_FHIDDEN,
+    FUNCFLAG_FRESTRICTED, IMPLTYPEFLAG_FDEFAULT, IMPLTYPEFLAG_FSOURCE, INVOKE_PROPERTYGET,
+    SAFEARRAY, SAFEARRAYBOUND, TKIND_COCLASS, TKIND_ENUM, TKIND_INTERFACE, TYPEATTR, TYPEDESC,
+    VARFLAG_FHIDDEN, VARFLAG_FRESTRICTED, VAR_DISPATCH,
 };
 use windows::Win32::System::Ole::{
     GetActiveObject, IEnumVARIANT, IProvideClassInfo, SafeArrayCreate, SafeArrayGetDim,
@@ -51,23 +53,18 @@ use windows::Win32::System::Ole::{
     TYPEFLAG_FDUAL,
 };
 use windows::Win32::System::Variant::{
-    VariantClear, VARENUM, VARIANT, VT_ARRAY, VT_BOOL, VT_BSTR, VT_BYREF, VT_CY, VT_DATE,
-    VT_DECIMAL, VT_DISPATCH, VT_ERROR, VT_I1, VT_I2, VT_I4, VT_I8, VT_INT, VT_NULL, VT_R4, VT_R8,
-    VT_UI1, VT_UI2, VT_UI4, VT_UI8, VT_UINT, VT_USERDEFINED, VT_VARIANT,
+    VARENUM, VARIANT, VT_ARRAY, VT_BOOL, VT_BSTR, VT_BYREF, VT_CY, VT_DATE, VT_DECIMAL,
+    VT_DISPATCH, VT_ERROR, VT_I1, VT_I2, VT_I4, VT_I8, VT_INT, VT_NULL, VT_R4, VT_R8, VT_UI1,
+    VT_UI2, VT_UI4, VT_UI8, VT_UINT, VT_USERDEFINED, VT_VARIANT,
 };
 
-/// Excel interprets names and values by the locale passed to `Invoke`. VBA always uses
-/// English (United States), which also avoids the "old format or invalid type library" error.
-const LCID: u32 = 0x0409;
 const DISPID_VALUE: i32 = 0;
-const DISPID_PROPERTYPUT: i32 = -3;
 const DISPID_NEWENUM: i32 = -4;
 
 const DISP_E_MEMBERNOTFOUND: i32 = 0x8002_0003_u32 as i32;
 const DISP_E_PARAMNOTFOUND: i32 = 0x8002_0004_u32 as i32;
 const DISP_E_TYPEMISMATCH: i32 = 0x8002_0005_u32 as i32;
 const DISP_E_UNKNOWNNAME: i32 = 0x8002_0006_u32 as i32;
-const DISP_E_EXCEPTION: i32 = 0x8002_0009_u32 as i32;
 const DISP_E_OVERFLOW: i32 = 0x8002_000A_u32 as i32;
 const DISP_E_BADINDEX: i32 = 0x8002_000B_u32 as i32;
 const DISP_E_BADPARAMCOUNT: i32 = 0x8002_000E_u32 as i32;
@@ -80,9 +77,6 @@ const E_ACCESSDENIED: i32 = 0x8007_0005_u32 as i32;
 const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
 const E_FILENOTFOUND: i32 = 0x8007_0002_u32 as i32;
 const E_PATHNOTFOUND: i32 = 0x8007_0003_u32 as i32;
-const RPC_E_CALL_REJECTED: i32 = 0x8001_0001_u32 as i32;
-const RPC_E_SERVERCALL_RETRYLATER: i32 = 0x8001_010A_u32 as i32;
-const RPC_E_CHANGED_MODE: i32 = 0x8001_0106_u32 as i32;
 /// The server process is gone: `RPC_E_DISCONNECTED`, `RPC_S_SERVER_UNAVAILABLE`, `RPC_S_CALL_FAILED`, `CO_E_OBJNOTCONNECTED`.
 const SERVER_GONE: [i32; 4] = [
     0x8001_0108_u32 as i32,
@@ -91,7 +85,7 @@ const SERVER_GONE: [i32; 4] = [
     0x8004_01FD_u32 as i32,
 ];
 /// How long a call waits while Excel is busy (cell being edited, modal dialog) before it fails.
-const BUSY_TIMEOUT_MS: u64 = 60_000;
+const BUSY_TIMEOUT: Duration = Duration::from_secs(60);
 
 // ---------------------------------------------------------------------------- errors
 
@@ -148,7 +142,7 @@ fn vba_number(hr: i32) -> i32 {
 
 /// VBA error number of a failed call that did not raise an exception of its own.
 fn hresult_error(hr: HRESULT, what: &str) -> Error {
-    if hr.0 == RPC_E_CALL_REJECTED || hr.0 == RPC_E_SERVERCALL_RETRYLATER {
+    if disp::is_busy(hr.0) {
         let mut message = String::from(tr!("Excel が応答しません（セルの編集中か、ダイアログが開いています）。Excel 側の操作を終えてからもう一度実行してください", "Excel does not respond (a cell is being edited, or a dialog is open). Finish what is being done in Excel and run again"));
         if let Some(dialogs) = crate::watch::open_dialog_summary() {
             message.push_str(&trf!(
@@ -181,50 +175,10 @@ fn win(e: windows::core::Error) -> Error {
 fn init_com() {
     // Every object comes through here first: the messages are in the display language from then on.
     crate::dialog::init_lang();
-    thread_local! {
-        static INIT: () = unsafe {
-            // The host process may already have initialised COM in another mode: that is fine.
-            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            debug_assert!(hr.is_ok() || hr.0 == RPC_E_CHANGED_MODE);
-        };
-    }
-    INIT.with(|_| ());
+    disp::init_com();
 }
 
 // ---------------------------------------------------------------------------- variants
-
-/// An owned `VARIANT`.
-#[repr(transparent)]
-struct Var(VARIANT);
-
-impl Var {
-    fn empty() -> Self {
-        Var(VARIANT::default())
-    }
-
-    fn with(vt: VARENUM, set: impl FnOnce(&mut VARIANT)) -> Self {
-        let mut v = VARIANT::default();
-        unsafe { (*v.Anonymous.Anonymous).vt = vt };
-        set(&mut v);
-        Var(v)
-    }
-
-    fn vt(&self) -> u16 {
-        unsafe { self.0.Anonymous.Anonymous.vt.0 }
-    }
-}
-
-impl Drop for Var {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = VariantClear(&mut self.0);
-        }
-    }
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 fn disp_of(env: Env, obj: &JsObject) -> Result<Option<IDispatch>> {
     if !ComObject::instance_of(env, obj)? {
@@ -524,42 +478,7 @@ fn dispid(disp: &IDispatch, name: &str) -> Result<i32> {
     if name.is_empty() {
         return Ok(DISPID_VALUE);
     }
-    let w = wide(name);
-    let names = [PCWSTR(w.as_ptr())];
-    let mut id = 0i32;
-    if let Err(e) = unsafe { disp.GetIDsOfNames(&GUID::zeroed(), names.as_ptr(), 1, LCID, &mut id) }
-    {
-        return type_info_dispid(disp, name).ok_or_else(|| hresult_error(e.code(), name));
-    }
-    Ok(id)
-}
-
-/// The DISPID of `name` in the type information of `disp`. A sheet or `ThisWorkbook` whose
-/// module has code answers `GetIDsOfNames` through VBA, which fails (error 40036,
-/// `0x800A9C64`) while the project does not compile; the members of Excel's own type library
-/// are still there to be called by their DISPID.
-fn type_info_dispid(disp: &IDispatch, name: &str) -> Option<i32> {
-    // VBA's type information has no `GetIDsOfNames` (E_NOTIMPL): look through its functions.
-    let info = unsafe { disp.GetTypeInfo(0, LCID) }.ok()?;
-    let attr = unsafe { info.GetTypeAttr() }.ok()?;
-    let count = unsafe { (*attr).cFuncs };
-    unsafe { info.ReleaseTypeAttr(attr) };
-    for i in 0..count as u32 {
-        let Ok(desc) = (unsafe { info.GetFuncDesc(i) }) else {
-            continue;
-        };
-        let id = unsafe { (*desc).memid };
-        unsafe { info.ReleaseFuncDesc(desc) };
-        let mut names = [BSTR::new()];
-        let mut found = 0u32;
-        if unsafe { info.GetNames(id, &mut names, &mut found) }.is_ok()
-            && found > 0
-            && names[0].to_string().eq_ignore_ascii_case(name)
-        {
-            return Some(id);
-        }
-    }
-    None
+    disp::dispid(disp, name).map_err(|e| hresult_error(e.code(), name))
 }
 
 /// `Invoke` with the arguments in call order. Retries while Excel rejects the call because it is busy.
@@ -568,86 +487,29 @@ fn invoke(
     id: i32,
     name: &str,
     flags: DISPATCH_FLAGS,
-    mut args: Vec<Var>,
+    args: Vec<Var>,
     put: bool,
 ) -> Result<Var> {
-    // Arguments are passed last to first. The callee may convert them in place, so the vector
-    // handed to it is the one and only owner of the values (`Var` is a transparent VARIANT).
-    args.reverse();
-    let mut rg = args;
-    let mut named = DISPID_PROPERTYPUT;
-    let params = DISPPARAMS {
-        rgvarg: if rg.is_empty() {
-            std::ptr::null_mut()
-        } else {
-            rg.as_mut_ptr() as *mut VARIANT
-        },
-        rgdispidNamedArgs: if put {
-            &mut named
-        } else {
-            std::ptr::null_mut()
-        },
-        cArgs: rg.len() as u32,
-        cNamedArgs: if put { 1 } else { 0 },
-    };
-    let started = std::time::Instant::now();
-    let mut delay = 20u64;
+    let mut call = Call::new(disp, id, flags, args, put);
     // From here until the call returns, the dialog watcher looks for what Excel is waiting for.
     let outstanding = crate::watch::CallGuard::new();
-    let outcome = loop {
-        let mut result = Var::empty();
-        let mut ex = EXCEPINFO::default();
-        let mut arg_err = 0u32;
-        let r = unsafe {
-            disp.Invoke(
-                id,
-                &GUID::zeroed(),
-                LCID,
-                flags,
-                &params,
-                Some(&mut result.0),
-                Some(&mut ex),
-                Some(&mut arg_err),
-            )
-        };
-        match r {
-            Ok(()) => break Ok(result),
-            Err(e) => {
-                let hr = e.code();
-                let busy = hr.0 == RPC_E_CALL_REJECTED || hr.0 == RPC_E_SERVERCALL_RETRYLATER;
-                if busy && (started.elapsed().as_millis() as u64) < BUSY_TIMEOUT_MS {
-                    outstanding.rejected();
-                    std::thread::sleep(std::time::Duration::from_millis(delay));
-                    delay = (delay * 2).min(500);
-                    continue;
-                }
-                if hr.0 == DISP_E_EXCEPTION {
-                    unsafe {
-                        if let Some(fill) = ex.pfnDeferredFillIn {
-                            let _ = fill(&mut ex);
-                        }
-                        let source = ManuallyDrop::take(&mut ex.bstrSource).to_string();
-                        let description = ManuallyDrop::take(&mut ex.bstrDescription).to_string();
-                        drop(ManuallyDrop::take(&mut ex.bstrHelpFile));
-                        // Automation errors of FACILITY_CONTROL carry the VBA error number in the low word;
-                        // a dispatch HRESULT (e.g. `Worksheets("missing")` -> DISP_E_BADINDEX) maps as in VBA.
-                        let number = if ex.wCode != 0 {
-                            ex.wCode as i32
-                        } else if (ex.scode as u32) & 0xFFFF_0000 == 0x800A_0000 {
-                            ex.scode & 0xFFFF
-                        } else {
-                            vba_number(ex.scode)
-                        };
-                        break Err(com_error(number, &source, &description));
-                    }
-                }
-                break Err(hresult_error(hr, name));
-            }
-        }
-    };
+    let outcome = call.run(BUSY_TIMEOUT, || outstanding.rejected());
     drop(outstanding);
-    drop(rg);
-    outcome
+    outcome.map_err(|failure| match failure {
+        Failure::Raised(r) if !disp::is_busy(r.scode) => {
+            // Automation errors of FACILITY_CONTROL carry the VBA error number in the low word;
+            // a dispatch HRESULT (e.g. `Worksheets("missing")` -> DISP_E_BADINDEX) maps as in VBA.
+            let number = if r.code != 0 {
+                r.code as i32
+            } else if (r.scode as u32) & 0xFFFF_0000 == 0x800A_0000 {
+                r.scode & 0xFFFF
+            } else {
+                vba_number(r.scode)
+            };
+            com_error(number, &r.source, &r.description)
+        }
+        failure => hresult_error(HRESULT(failure.hr()), name),
+    })
 }
 
 fn convert_args(env: Env, args: Vec<JsUnknown>) -> Result<Vec<Var>> {

@@ -1540,6 +1540,7 @@ name = "ras-sync"
 version = "0.2.0"
 dependencies = [
  "ras-compiler",
+ "ras-excel",
  "ras-form",
  "ras-i18n",
  "ras-ovba",

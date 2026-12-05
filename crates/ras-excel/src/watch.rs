@@ -35,6 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::dialog::{is_dialog_class, Action, Button, Dialog, Given, Kind, Mode, LOG_PREFIX};
+use crate::disp::{wide, LCID};
 use ras_i18n::{tr, trf};
 
 /// A call must have been outstanding this long before windows are looked at.
@@ -349,10 +350,10 @@ fn call(
     flags: DISPATCH_FLAGS,
     args: &mut [VARIANT],
 ) -> Option<VARIANT> {
-    let w = wide_name(name);
+    let w = wide(name);
     let names = [PCWSTR(w.as_ptr())];
     let mut id = 0i32;
-    unsafe { disp.GetIDsOfNames(&GUID::zeroed(), names.as_ptr(), 1, 0x0409, &mut id) }.ok()?;
+    unsafe { disp.GetIDsOfNames(&GUID::zeroed(), names.as_ptr(), 1, LCID, &mut id) }.ok()?;
     // Arguments are passed last to first.
     args.reverse();
     let params = DISPPARAMS {
@@ -370,7 +371,7 @@ fn call(
         disp.Invoke(
             id,
             &GUID::zeroed(),
-            0x0409,
+            LCID,
             flags,
             &params,
             Some(&mut result),
@@ -386,10 +387,6 @@ fn object(v: VARIANT) -> Option<IDispatch> {
     IDispatch::try_from(&v).ok()
 }
 
-fn wide_name(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
-}
-
 /// The object model's `Application` of each Excel that `pids` run, reached through the window
 /// of its workbook pane (`AccessibleObjectFromWindow`): this works beside a call that is waiting.
 fn applications(pids: &[u32]) -> Vec<IDispatch> {
@@ -400,8 +397,8 @@ fn applications(pids: &[u32]) -> Vec<IDispatch> {
             LPARAM(&mut windows as *mut Vec<HWND> as isize),
         );
     }
-    let desk = wide_name("XLDESK");
-    let pane = wide_name("EXCEL7");
+    let desk = wide("XLDESK");
+    let pane = wide("EXCEL7");
     let mut out = Vec::new();
     for main in windows
         .into_iter()
