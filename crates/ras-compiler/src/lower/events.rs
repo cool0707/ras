@@ -195,7 +195,7 @@ impl<'p> Lowerer<'p> {
         let mut entries = Vec::new();
         for &c in classes {
             // The listener class declares the event as this class does.
-            let Some(params) = super::host_events(prog, c)
+            let Some(params) = crate::handlers::host_events(prog, c)
                 .and_then(|events| events.into_iter().find(|e| e.0.eq_ignore_ascii_case(event)))
                 .map(|e| e.1)
             else {

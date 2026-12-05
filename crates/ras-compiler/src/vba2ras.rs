@@ -4620,7 +4620,7 @@ impl<'a> Emitter<'a> {
                 let prefix = if workbook { "Workbook" } else { "Worksheet" };
                 if let Some((object, event)) = name.split_once('_') {
                     if object.eq_ignore_ascii_case(prefix) {
-                        let event = crate::lower::document_event(workbook, event)?;
+                        let event = crate::handlers::document_event(workbook, event)?;
                         return Some((prefix.to_string(), event.to_string()));
                     }
                 }
@@ -4632,7 +4632,7 @@ impl<'a> Emitter<'a> {
                         .find(|c| c.name.eq_ignore_ascii_case(object))
                     {
                         if let Some((event, _)) =
-                            crate::lower::sheet_control_event(&c.control_type, event)
+                            crate::handlers::sheet_control_event(&c.control_type, event)
                         {
                             return Some((c.name.clone(), event));
                         }

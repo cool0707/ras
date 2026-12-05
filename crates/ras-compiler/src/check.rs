@@ -7051,9 +7051,9 @@ impl Checker<'_> {
             },
             Some(t @ Type::Class(c, _)) => match self.prog.collection_elem(t) {
                 Some(Type::Class(m, _))
-                    if crate::lower::listen_target(self.prog, *c).is_none()
+                    if crate::handlers::listen_target(self.prog, *c).is_none()
                         && (any_control(self.prog, m)
-                            || crate::lower::listen_target(self.prog, m).is_some()) =>
+                            || crate::handlers::listen_target(self.prog, m).is_some()) =>
                 {
                     (m, true)
                 }
@@ -7090,8 +7090,8 @@ impl Checker<'_> {
             ids.sort_by(|a, b| self.prog.classes[*a].name.cmp(&self.prog.classes[*b].name));
             let mut events: Vec<(String, Vec<(String, String, bool)>)> = Vec::new();
             for c in ids {
-                let Some(crate::lower::ListenTarget::Events(_, own)) =
-                    crate::lower::listen_target(self.prog, c)
+                let Some(crate::handlers::ListenTarget::Events(_, own)) =
+                    crate::handlers::listen_target(self.prog, c)
                 else {
                     continue;
                 };
@@ -7111,9 +7111,9 @@ impl Checker<'_> {
                 control_classes.push((c, own));
             }
             events.sort_by(|a, b| a.0.cmp(&b.0));
-            Some(crate::lower::ListenTarget::Events(class, events))
+            Some(crate::handlers::ListenTarget::Events(class, events))
         } else {
-            crate::lower::listen_target(self.prog, class)
+            crate::handlers::listen_target(self.prog, class)
         };
         match target {
             None => {
@@ -7134,7 +7134,7 @@ impl Checker<'_> {
                 self.skip_handler(&args[1]);
                 Type::Error
             }
-            Some(crate::lower::ListenTarget::OnAction) => {
+            Some(crate::handlers::ListenTarget::OnAction) => {
                 if !event.eq_ignore_ascii_case("Click") {
                     self.err(args[0].span, "E0611", ras_i18n::trf!("`{shown}` で受け取れるイベントは `Click` だけです（`OnAction` に登録したマクロが、クリックされたときに呼ばれます）", "`{shown}` only has the `Click` event (the macro registered in `OnAction` is called when it is clicked)"));
                 }
@@ -7174,7 +7174,7 @@ impl Checker<'_> {
                 }
                 Type::Void
             }
-            Some(crate::lower::ListenTarget::Events(event_class, events)) => {
+            Some(crate::handlers::ListenTarget::Events(event_class, events)) => {
                 let Some((name, params)) = events
                     .iter()
                     .find(|e| e.0.eq_ignore_ascii_case(&event))

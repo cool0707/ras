@@ -1116,7 +1116,7 @@ function prepare() { cache.set("a", 1); }
     assert!(f.code.contains("Option Explicit"));
     // `@on` is written in the file of the sheet; a file needs a sheet of the workbook.
     assert_eq!(
-        error_codes_build(&[("m", "@on(\"Sheet1.Change\")\nfunction h() {}\n")]),
+        error_codes(&[("m", "@on(\"Sheet1.Change\")\nfunction h() {}\n")]),
         vec!["E0610"]
     );
     assert_eq!(

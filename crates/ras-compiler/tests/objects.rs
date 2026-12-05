@@ -533,6 +533,39 @@ fn where_on_can_be_written() {
 }
 
 #[test]
+fn the_handlers_are_checked_by_the_analysis() {
+    // What the debug run (`build_js`) and the editors read: the analysis alone reports the
+    // handlers that cannot be, together with the other errors of the program.
+    let prog = analyze(
+        sources(
+            &[(
+                "Sheet1",
+                "@on(\"Worksheet.Open\")\nfunction a() {}\n@on(\"Worksheet.Change\")\nfunction b(t: Excel.Range, more: int) {}\n@on(\"NoSuch.Change\")\nfunction c() {}\n",
+            )],
+            &[(
+                "main",
+                "@on(\"Worksheet.Change\")\nfunction d() {}\nexport function e() { let n: int = \"x\"; }\n",
+            )],
+        ),
+        Config::default(),
+        context(),
+    );
+    let mut got: Vec<&str> = prog
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| d.code)
+        .collect();
+    got.sort();
+    assert_eq!(
+        got,
+        ["E0301", "E0610", "E0611", "E0612", "E0613"],
+        "{:#?}",
+        prog.diagnostics
+    );
+}
+
+#[test]
 fn files_and_the_sheets_of_the_workbook() {
     // No sheet of that code name.
     let (diags, _) = compile(&[("Sheet9", "export function a() {}\n")], &[]);

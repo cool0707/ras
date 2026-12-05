@@ -19,6 +19,7 @@ use ras_syntax::ast::{self, Expr, ExprId, InlineMode, PassMode, Span, Visibility
 use crate::check::const_value;
 use crate::config::Config;
 use crate::diag::{Diagnostic, Severity};
+use crate::handlers::{Params, Raiser};
 use crate::model::*;
 use crate::names;
 use crate::vba::name as vname;
@@ -240,431 +241,6 @@ pub(crate) struct Lowerer<'p> {
     quiet_closures: bool,
 }
 
-/// Workbook / worksheet event signatures: (name, VBA type, by reference).
-/// Events of the workbook and of a sheet that `@on` handles (spec §12.2), as `event_params` names them.
-const WORKBOOK_EVENTS: &[&str] = &[
-    "Open",
-    "Activate",
-    "Deactivate",
-    "AddinInstall",
-    "AddinUninstall",
-    "AfterXmlExport",
-    "BeforeClose",
-    "BeforeSave",
-    "AfterSave",
-    "BeforePrint",
-    "NewSheet",
-    "SheetActivate",
-    "SheetDeactivate",
-    "SheetCalculate",
-    "SheetChange",
-    "SheetSelectionChange",
-    "SheetBeforeDoubleClick",
-    "SheetBeforeRightClick",
-    "SheetFollowHyperlink",
-    "WindowActivate",
-    "WindowDeactivate",
-    "WindowResize",
-];
-const SHEET_EVENTS: &[&str] = &[
-    "Activate",
-    "Deactivate",
-    "Calculate",
-    "Change",
-    "SelectionChange",
-    "BeforeDoubleClick",
-    "BeforeRightClick",
-    "FollowHyperlink",
-    "BeforeDelete",
-];
-
-/// The event `event` (any case) of the workbook or of a sheet, spelled as `@on` takes it;
-/// `None` when `@on` does not handle it.
-pub(crate) fn document_event(target_is_workbook: bool, event: &str) -> Option<&'static str> {
-    let events = if target_is_workbook {
-        WORKBOOK_EVENTS
-    } else {
-        SHEET_EVENTS
-    };
-    events
-        .iter()
-        .copied()
-        .find(|e| e.eq_ignore_ascii_case(event))
-        .filter(|e| event_params(target_is_workbook, e).is_some())
-}
-
-/// The events of the workbook or of a sheet that `@on` handles, with their parameters (name,
-/// VBA type, by reference).
-pub(crate) fn document_events(
-    target_is_workbook: bool,
-) -> Vec<(&'static str, Vec<(&'static str, &'static str, bool)>)> {
-    let names = if target_is_workbook {
-        WORKBOOK_EVENTS
-    } else {
-        SHEET_EVENTS
-    };
-    names
-        .iter()
-        .filter_map(|n| Some((*n, event_params(target_is_workbook, n)?)))
-        .collect()
-}
-
-/// The events of a control on a sheet (spec §12.2.1): those of the control on a form, without
-/// what a form raises (`Enter`, `Exit`, `BeforeUpdate`, `AfterUpdate`) and with what a sheet
-/// raises (`GotFocus`, `LostFocus`).
-pub(crate) fn sheet_control_events(control_type: &str) -> Vec<String> {
-    let mut names: Vec<String> = crate::userform::events_of(control_type)
-        .iter()
-        .map(|e| e.name.clone())
-        .filter(|n| !FORM_ONLY_EVENTS.iter().any(|x| x.eq_ignore_ascii_case(n)))
-        .collect();
-    if !names.is_empty() {
-        names.extend(SHEET_ONLY_EVENTS.iter().map(|s| s.to_string()));
-    }
-    names
-}
-
-const FORM_ONLY_EVENTS: [&str; 4] = ["Enter", "Exit", "BeforeUpdate", "AfterUpdate"];
-const SHEET_ONLY_EVENTS: [&str; 2] = ["GotFocus", "LostFocus"];
-
-/// Name and parameters (name, VBA type, by reference) of an event of a control on a sheet.
-pub(crate) fn sheet_control_event(
-    control_type: &str,
-    event: &str,
-) -> Option<(String, Vec<(String, String, bool)>)> {
-    if FORM_ONLY_EVENTS
-        .iter()
-        .any(|x| x.eq_ignore_ascii_case(event))
-    {
-        return None;
-    }
-    if let Some(name) = SHEET_ONLY_EVENTS
-        .iter()
-        .find(|x| x.eq_ignore_ascii_case(event))
-    {
-        return if crate::userform::events_of(control_type).is_empty() {
-            None
-        } else {
-            Some((name.to_string(), Vec::new()))
-        };
-    }
-    let def = crate::userform::find_event(control_type, event)?;
-    Some((
-        def.name.clone(),
-        def.params
-            .iter()
-            .map(|p| (p.name.clone(), p.vba_type.clone(), p.byref))
-            .collect(),
-    ))
-}
-
-/// The events an object of the host class `class` raises for a `WithEvents` variable
-/// (spec §12.2.2): name and parameters (name, VBA type, by reference). `None` for a class
-/// whose events are not known.
-pub(crate) fn host_events(
-    prog: &Program,
-    class: ClassId,
-) -> Option<Vec<(String, Vec<(String, String, bool)>)>> {
-    type Sig = (&'static str, &'static [(&'static str, &'static str, bool)]);
-    const WB: (&str, &str, bool) = ("Wb", "Workbook", false);
-    const SH: (&str, &str, bool) = ("Sh", "Object", false);
-    const TARGET: (&str, &str, bool) = ("Target", "Range", false);
-    const CANCEL: (&str, &str, bool) = ("Cancel", "Boolean", true);
-    const WN: (&str, &str, bool) = ("Wn", "Window", false);
-    const PVW: (&str, &str, bool) = ("Pvw", "ProtectedViewWindow", false);
-    const APPLICATION: &[Sig] = &[
-        ("NewWorkbook", &[WB]),
-        ("SheetActivate", &[SH]),
-        ("SheetDeactivate", &[SH]),
-        ("SheetCalculate", &[SH]),
-        ("SheetBeforeDelete", &[SH]),
-        ("SheetChange", &[SH, TARGET]),
-        ("SheetSelectionChange", &[SH, TARGET]),
-        ("SheetBeforeDoubleClick", &[SH, TARGET, CANCEL]),
-        ("SheetBeforeRightClick", &[SH, TARGET, CANCEL]),
-        (
-            "SheetFollowHyperlink",
-            &[SH, ("Target", "Hyperlink", false)],
-        ),
-        (
-            "SheetPivotTableUpdate",
-            &[SH, ("Target", "PivotTable", false)],
-        ),
-        ("WindowActivate", &[WB, WN]),
-        ("WindowDeactivate", &[WB, WN]),
-        ("WindowResize", &[WB, WN]),
-        ("WorkbookOpen", &[WB]),
-        ("WorkbookActivate", &[WB]),
-        ("WorkbookDeactivate", &[WB]),
-        ("WorkbookAddinInstall", &[WB]),
-        ("WorkbookAddinUninstall", &[WB]),
-        ("WorkbookBeforeClose", &[WB, CANCEL]),
-        ("WorkbookBeforePrint", &[WB, CANCEL]),
-        (
-            "WorkbookBeforeSave",
-            &[WB, ("SaveAsUI", "Boolean", false), CANCEL],
-        ),
-        ("WorkbookAfterSave", &[WB, ("Success", "Boolean", false)]),
-        ("WorkbookNewSheet", &[WB, SH]),
-        ("WorkbookNewChart", &[WB, ("Ch", "Chart", false)]),
-        ("AfterCalculate", &[]),
-        ("ProtectedViewWindowOpen", &[PVW]),
-        ("ProtectedViewWindowActivate", &[PVW]),
-        ("ProtectedViewWindowDeactivate", &[PVW]),
-        ("ProtectedViewWindowResize", &[PVW]),
-        ("ProtectedViewWindowBeforeEdit", &[PVW, CANCEL]),
-    ];
-    const ELEMENT: [(&str, &str, bool); 3] = [
-        ("ElementID", "Long", false),
-        ("Arg1", "Long", false),
-        ("Arg2", "Long", false),
-    ];
-    const MOUSE: &[(&str, &str, bool)] = &[
-        ("Button", "Long", false),
-        ("Shift", "Long", false),
-        ("x", "Long", false),
-        ("y", "Long", false),
-    ];
-    const CHART: &[Sig] = &[
-        ("Activate", &[]),
-        ("Deactivate", &[]),
-        ("Calculate", &[]),
-        ("Resize", &[]),
-        (
-            "BeforeDoubleClick",
-            &[ELEMENT[0], ELEMENT[1], ELEMENT[2], CANCEL],
-        ),
-        ("BeforeRightClick", &[CANCEL]),
-        ("Select", &ELEMENT),
-        (
-            "SeriesChange",
-            &[
-                ("SeriesIndex", "Long", false),
-                ("PointIndex", "Long", false),
-            ],
-        ),
-        ("MouseDown", MOUSE),
-        ("MouseMove", MOUSE),
-        ("MouseUp", MOUSE),
-    ];
-    const QUERY_TABLE: &[Sig] = &[
-        ("BeforeRefresh", &[CANCEL]),
-        ("AfterRefresh", &[("Success", "Boolean", false)]),
-    ];
-    let own = |list: &[Sig]| {
-        list.iter()
-            .map(|(name, params)| {
-                (
-                    name.to_string(),
-                    params
-                        .iter()
-                        .map(|p| (p.0.to_string(), p.1.to_string(), p.2))
-                        .collect(),
-                )
-            })
-            .collect()
-    };
-    let document = |workbook: bool| {
-        let names = if workbook {
-            WORKBOOK_EVENTS
-        } else {
-            SHEET_EVENTS
-        };
-        names
-            .iter()
-            .filter_map(|name| {
-                event_params(workbook, name).map(|sig| {
-                    (
-                        name.to_string(),
-                        sig.into_iter()
-                            .map(|p| (p.0.to_string(), p.1.to_string(), p.2))
-                            .collect(),
-                    )
-                })
-            })
-            .collect()
-    };
-    let def = &prog.classes[class];
-    match (def.namespace.as_deref(), def.name.as_str()) {
-        (Some("Excel"), "Application") => Some(own(APPLICATION)),
-        (Some("Excel"), "Workbook") => Some(document(true)),
-        (Some("Excel"), "Worksheet") => Some(document(false)),
-        (Some("Excel"), "Chart") => Some(own(CHART)),
-        (Some("Excel"), "QueryTable") => Some(own(QUERY_TABLE)),
-        // What a form raises for its controls (`Enter`, `Exit` …) does not reach a variable.
-        (Some("MSForms"), name) => {
-            let events: Vec<(String, Vec<(String, String, bool)>)> =
-                crate::userform::events_of(name)
-                    .into_iter()
-                    .filter(|e| {
-                        !FORM_ONLY_EVENTS
-                            .iter()
-                            .any(|x| x.eq_ignore_ascii_case(&e.name))
-                    })
-                    .map(|e| {
-                        (
-                            e.name.clone(),
-                            e.params
-                                .iter()
-                                .map(|p| (p.name.clone(), p.vba_type.clone(), p.byref))
-                                .collect(),
-                        )
-                    })
-                    .collect();
-            if events.is_empty() {
-                None
-            } else {
-                Some(events)
-            }
-        }
-        _ => None,
-    }
-}
-
-/// What `target.on(…)` can attach a handler to on an object of a class (spec §12.2.3).
-pub(crate) enum ListenTarget {
-    /// An object with events: the host class a `WithEvents` variable is declared as, and its
-    /// events (name and parameters).
-    Events(ClassId, Vec<(String, Vec<(String, String, bool)>)>),
-    /// An object with an `OnAction` property (a shape, a button of the Forms toolbar).
-    OnAction,
-}
-
-/// How an object of class `class` is listened to: by the events of the class or of the host
-/// class it extends (the class of a sheet's file extends `Excel.Worksheet`), or by `OnAction`.
-/// `None` for a class without either. A form is none: its events are the form module's.
-pub(crate) fn listen_target(prog: &Program, class: ClassId) -> Option<ListenTarget> {
-    let mut cur = Some(class);
-    for _ in 0..16 {
-        let c = cur?;
-        let def = &prog.classes[c];
-        if def.kind != ClassKind::Host
-            || (def.namespace.as_deref() == Some("MSForms") && def.name == "UserForm")
-        {
-            return None;
-        }
-        if let Some(events) = host_events(prog, c) {
-            return Some(ListenTarget::Events(c, events));
-        }
-        if def.fields.iter().any(|f| {
-            f.vba_name().eq_ignore_ascii_case("OnAction") && f.ty == Type::Str && !f.readonly
-        }) {
-            return Some(ListenTarget::OnAction);
-        }
-        cur = def.extends.iter().find_map(|t| match t {
-            Type::Class(b, _) => Some(*b),
-            _ => None,
-        });
-    }
-    None
-}
-
-/// The parameters of the `@on` handler `d` that cannot take the arguments of the event
-/// procedure `proc_name` (parameters: name, VBA type, by reference), with the message. The
-/// event procedure passes its own parameters on: a `byref` one must be of the argument's type
-/// (VBA's "ByRef argument type mismatch"; `any` and `Object` take any object), another must be
-/// one the argument can be given to, as with `on` (spec §12.2.1).
-fn handler_param_errors(
-    prog: &Program,
-    d: &FnDef,
-    proc_name: &str,
-    params: &[(String, String, bool)],
-) -> Vec<(Span, String)> {
-    let mut errors = Vec::new();
-    for (p, (name, vba, byref)) in d.params.iter().zip(params) {
-        let event = crate::check::event_param_type(prog, vba);
-        // A type RAS does not know (a class of another library): as the handler declares it.
-        if event.is_any() || p.ty.is_error() {
-            continue;
-        }
-        let shown = prog.show(&event);
-        let have = prog.show(&p.ty);
-        let fname = &d.name;
-        let pname = &p.name;
-        if p.mode == PassMode::ByRef {
-            let same = match (&event, &p.ty) {
-                (Type::Class(a, _), Type::Class(b, _)) => a == b,
-                (e, Type::Object) => e.is_object(),
-                (e, h) => e == h || h.is_any(),
-            };
-            if !same {
-                errors.push((p.span, ras_i18n::trf!("イベント `{proc_name}` の引数 `{name}` は `{shown}` です。`byref` で受け取るハンドラ `{fname}` の引数 `{pname}` も `{shown}` にしてください（今は `{have}`）", "Argument `{name}` of the event `{proc_name}` is `{shown}`; the argument `{pname}` of the handler `{fname}`, received `byref`, must be `{shown}` too (it is `{have}`)")));
-            }
-        } else if !crate::check::assignable_in(prog, &event, &p.ty, false, &|_| Constraint::None) {
-            let hint = if *byref {
-                ras_i18n::trf!(
-                    "。書き換えて返すには `byref {pname}: {shown}` と宣言します",
-                    ". To change it, declare `byref {pname}: {shown}`"
-                )
-            } else {
-                String::new()
-            };
-            errors.push((p.span, ras_i18n::trf!("イベント `{proc_name}` の引数 `{name}`（`{shown}`）を、ハンドラ `{fname}` の引数 `{pname}`（`{have}`）に渡せません{hint}", "Argument `{name}` of the event `{proc_name}` (`{shown}`) cannot be passed to the argument `{pname}` of the handler `{fname}` (`{have}`){hint}")));
-        }
-    }
-    errors
-}
-
-/// An event of the workbook or of a sheet with its parameters (name, VBA type, by reference).
-fn document_event_sig(
-    target_is_workbook: bool,
-    event: &str,
-) -> Option<(&'static str, Vec<(&'static str, &'static str, bool)>)> {
-    let name = document_event(target_is_workbook, event)?;
-    Some((name, event_params(target_is_workbook, name)?))
-}
-
-fn event_params(
-    target_is_workbook: bool,
-    event: &str,
-) -> Option<Vec<(&'static str, &'static str, bool)>> {
-    let p = |n, t, r| (n, t, r);
-    Some(if target_is_workbook {
-        match event {
-            "Open" | "Activate" | "Deactivate" | "AddinInstall" | "AddinUninstall"
-            | "AfterXmlExport" => vec![],
-            "BeforeClose" => vec![p("Cancel", "Boolean", true)],
-            "BeforeSave" => vec![
-                p("SaveAsUI", "Boolean", false),
-                p("Cancel", "Boolean", true),
-            ],
-            "AfterSave" => vec![p("Success", "Boolean", false)],
-            "BeforePrint" => vec![p("Cancel", "Boolean", true)],
-            "NewSheet" | "SheetActivate" | "SheetDeactivate" | "SheetCalculate" => {
-                vec![p("Sh", "Object", false)]
-            }
-            "SheetChange" | "SheetSelectionChange" => {
-                vec![p("Sh", "Object", false), p("Target", "Range", false)]
-            }
-            "SheetBeforeDoubleClick" | "SheetBeforeRightClick" => {
-                vec![
-                    p("Sh", "Object", false),
-                    p("Target", "Range", false),
-                    p("Cancel", "Boolean", true),
-                ]
-            }
-            "SheetFollowHyperlink" => {
-                vec![p("Sh", "Object", false), p("Target", "Hyperlink", false)]
-            }
-            "WindowActivate" | "WindowDeactivate" | "WindowResize" => {
-                vec![p("Wn", "Window", false)]
-            }
-            _ => return None,
-        }
-    } else {
-        match event {
-            "Activate" | "Deactivate" | "Calculate" => vec![],
-            "Change" | "SelectionChange" => vec![p("Target", "Range", false)],
-            "BeforeDoubleClick" | "BeforeRightClick" => {
-                vec![p("Target", "Range", false), p("Cancel", "Boolean", true)]
-            }
-            "FollowHyperlink" => vec![p("Target", "Hyperlink", false)],
-            "BeforeDelete" => vec![],
-            _ => return None,
-        }
-    })
-}
-
 pub fn lower(prog: &Program) -> Lowered {
     let mut lw = Lowerer {
         prog,
@@ -689,7 +265,7 @@ pub fn lower(prog: &Program) -> Lowered {
         inline_fallbacks: HashSet::new(),
         force_public: HashSet::new(),
         force_public_vars: HashSet::new(),
-        with_events: HashSet::new(),
+        with_events: prog.events.with_events.clone(),
         fn_procs: HashMap::new(),
         init_calls: Vec::new(),
         macros: Vec::new(),
@@ -822,7 +398,6 @@ impl<'p> Lowerer<'p> {
             }
         }
 
-        self.collect_with_events();
         for m in 0..prog.modules.len() {
             // A test file (or helper) that uses what the VBA test runtime does not have runs
             // as JavaScript only (spec §14.12.7): it is no VBA.
@@ -1434,17 +1009,7 @@ impl<'p> Lowerer<'p> {
     pub(crate) fn class_name(&mut self, c: ClassId, args: &[Type]) -> String {
         let def = &self.prog.classes[c];
         if def.kind == ClassKind::Host {
-            return match def.namespace.as_deref() {
-                // What `on` returns is an instance of one of the listener classes (spec §12.2.3).
-                None if def.name == "RAS_Listener" => "Object".into(),
-                // (`model::referenced_namespace` names the same libraries.)
-                Some("Excel") | Some("VBA") | Some("Office") | None => def.name.clone(),
-                // `StdFont` is stdole's; the rest are qualified (`Label`, `Image` … would be ambiguous).
-                Some("MSForms") if def.name == "StdFont" => def.name.clone(),
-                Some("MSForms") => format!("MSForms.{}", def.name),
-                // `Scripting`, `VBScript` and libraries from `ras typegen` are late-bound (spec §15.3).
-                Some(_) => "Object".into(),
-            };
+            return crate::handlers::host_class_name(def);
         }
         let mangled = self.mangle(args);
         if let Some(n) = self.class_insts.get(&(c, mangled.clone())) {
@@ -2847,43 +2412,6 @@ impl<'p> Lowerer<'p> {
     /// project is initialised (spec §12.3), file or not.
     fn emit_events(&mut self) {
         let prog = self.prog;
-        // `@on` belongs to the file of what raises the event.
-        for f in &prog.fns {
-            if prog.modules[f.module].form.is_some()
-                || prog.modules[f.module].kind != ModuleKind::User
-            {
-                continue;
-            }
-            // (Methods of a class: `emit_with_events`.)
-            if !matches!(f.kind, FnKind::Free) {
-                continue;
-            }
-            for ev in &f.attrs.on_events {
-                if let Some(EventSource::Var(v)) = prog.event_source(f.id, &ev.target) {
-                    self.diag(Severity::Error, f.module, ev.span, "E0610", ras_i18n::trf!("`@on(\"{}.{}\")`: 標準モジュールの変数 `{}` のイベントは受け取れません（VBA の `WithEvents` は、標準モジュールに置けません）。変数とハンドラを、クラスのフィールドとメソッドにするか、`objects/` のシート・`ThisWorkbook` のファイルに移してください","`@on(\"{}.{}\")`: the events of variable `{}` of a standard module cannot be received (VBA's `WithEvents` cannot be used in a standard module). Make the variable and the handler a field and a method of a class, or move them to a sheet's or `ThisWorkbook`'s file in `objects/`", ev.target, ev.event, prog.vars[v].name));
-                    continue;
-                }
-                let wb = ev.target.eq_ignore_ascii_case("Workbook")
-                    || ev.target.eq_ignore_ascii_case("ThisWorkbook");
-                let file = if wb {
-                    "objects/ThisWorkbook.ras".to_string()
-                } else if ev.target.eq_ignore_ascii_case("Worksheet") {
-                    ras_i18n::tr!(
-                        "objects/<シートのコード名>.ras",
-                        "objects/<sheet code name>.ras"
-                    )
-                    .to_string()
-                } else {
-                    format!("objects/{}.ras", ev.target)
-                };
-                let on = if wb {
-                    format!("Workbook.{}", ev.event)
-                } else {
-                    format!("Worksheet.{}", ev.event)
-                };
-                self.diag(Severity::Error, f.module, ev.span, "E0610", ras_i18n::trf!("`@on(\"{}.{}\")`: イベントハンドラは、そのイベントを起こすシート・ブックのファイルに書きます。`{file}` に `@on(\"{on}\")` として書いてください（`src/` のファイルは標準モジュールで、イベントを受け取れません）","`@on(\"{}.{}\")`: an event handler goes in the file of the sheet or workbook that raises the event. Write it in `{file}` as `@on(\"{on}\")` (files in `src/` are standard modules and cannot receive events)", ev.target, ev.event));
-            }
-        }
         // (module, object, event procedure) → handlers in declaration order
         struct Proc {
             module: ModuleId,
@@ -2898,151 +2426,39 @@ impl<'p> Lowerer<'p> {
         let docs: Vec<ModuleId> = (0..prog.modules.len())
             .filter(|&m| prog.modules[m].document().is_some())
             .collect();
-        for &m in &docs {
-            let md = &prog.modules[m];
-            let Some(doc) = md.document() else { continue };
-            let is_wb = doc.kind == ObjectKind::Workbook;
-            let own = if is_wb { "Workbook" } else { "Worksheet" };
-            for &f in &md.fns {
-                let d = &prog.fns[f];
-                for ev in &d.attrs.on_events {
-                    // A variable whose object is listened to: `emit_with_events` below.
-                    if prog.event_source(f, &ev.target).is_some() {
-                        continue;
-                    }
-                    let other = if is_wb { "Worksheet" } else { "Workbook" };
-                    if ev.target.eq_ignore_ascii_case(other)
-                        || (!is_wb && ev.target.eq_ignore_ascii_case("ThisWorkbook"))
-                    {
-                        let msg = if is_wb {
-                            ras_i18n::trf!("`@on(\"{}.{}\")`: シートのイベントは、そのシートのファイル（`objects/<シートのコード名>.ras`）に書きます。すべてのシートのイベントをブックで受け取るには `@on(\"Workbook.Sheet{}\")` を使います","`@on(\"{}.{}\")`: a sheet's events go in the sheet's file (`objects/<sheet code name>.ras`). To receive the events of all sheets in the workbook, use `@on(\"Workbook.Sheet{}\")`", ev.target, ev.event, ev.event)
-                        } else {
-                            ras_i18n::trf!("`@on(\"{}.{}\")`: ブックのイベントは `objects/ThisWorkbook.ras` に書きます","`@on(\"{}.{}\")`: the workbook's events go in `objects/ThisWorkbook.ras`", ev.target, ev.event)
-                        };
-                        self.diag(Severity::Error, m, ev.span, "E0610", msg);
-                        continue;
-                    }
-                    let own_event = ev.target.eq_ignore_ascii_case(own)
-                        || (is_wb && ev.target.eq_ignore_ascii_case("ThisWorkbook"))
-                        || (!is_wb && ev.target.to_lowercase() == md.vba_name.to_lowercase());
-                    let (object, event, params): (String, String, Vec<(String, String, bool)>) =
-                        if own_event {
-                            match document_event_sig(is_wb, &ev.event) {
-                                Some((name, sig)) => (
-                                    own.to_string(),
-                                    name.to_string(),
-                                    sig.into_iter()
-                                        .map(|p| (p.0.to_string(), p.1.to_string(), p.2))
-                                        .collect(),
-                                ),
-                                None => {
-                                    self.diag(
-                                        Severity::Error,
-                                        m,
-                                        ev.span,
-                                        "E0611",
-                                        ras_i18n::trf!(
-                                            "`@on(\"{}.{}\")`: イベント `{}` には対応していません",
-                                            "`@on(\"{}.{}\")`: event `{}` is not supported",
-                                            ev.target,
-                                            ev.event,
-                                            ev.event
-                                        ),
-                                    );
-                                    continue;
-                                }
-                            }
-                        } else if let Some(name) = self.sheet_shape(doc, &ev.target, &ev.event) {
-                            // A shape or a form control: the macro its OnAction runs, public
-                            // and named as Excel names a new one (`ボタン1_click`).
-                            macros.push((m, name.clone()));
-                            (name, "click".to_string(), Vec::new())
-                        } else if let Some(name) = self.untyped_control(doc, &ev.target) {
-                            // A control whose events are not known (not an MSForms control, or no
-                            // workbook to read the controls from): the event procedure is declared
-                            // as the handler is (spec §12.2.1).
-                            let params = self
-                                .fn_procs
-                                .get(&f)
-                                .and_then(|procs| procs.first())
-                                .and_then(|(mi, proc)| {
-                                    self.out[*mi].procs.iter().find(|p| &p.name == proc)
-                                })
-                                .map(|p| {
-                                    p.params
-                                        .iter()
-                                        .map(|x| (x.name.clone(), x.ty.clone(), x.byref))
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            (name, ev.event.clone(), params)
-                        } else if let Some(control) = doc.decl.as_ref().and_then(|x| {
-                            x.controls
-                                .iter()
-                                .find(|c| c.name.eq_ignore_ascii_case(&ev.target))
-                        }) {
-                            match sheet_control_event(&control.control_type, &ev.event) {
-                                Some((name, params)) => (control.name.clone(), name, params),
-                                None => {
-                                    let known = sheet_control_events(&control.control_type);
-                                    let hint = if known.is_empty() {
-                                        ras_i18n::trf!(
-                                            "{} のイベントは扱えません",
-                                            "the events of {} are not supported",
-                                            control.control_type
-                                        )
-                                    } else {
-                                        ras_i18n::trf!(
-                                            "使えるイベント: {}",
-                                            "available events: {}",
-                                            known.join(", ")
-                                        )
-                                    };
-                                    self.diag(Severity::Error, m, ev.span, "E0611", ras_i18n::trf!("`@on(\"{}.{}\")`: {} にイベント `{}` はありません（{hint}）","`@on(\"{}.{}\")`: {} has no event `{}` ({hint})", ev.target, ev.event, control.name, ev.event));
-                                    continue;
-                                }
-                            }
-                        } else {
-                            let what = if is_wb {
-                                ras_i18n::tr!("ブック", "the workbook").to_string()
-                            } else {
-                                ras_i18n::trf!("シート `{}` ", "sheet `{}`", md.vba_name)
-                            };
-                            let whose = if is_wb {
-                                ras_i18n::tr!("ブック", "the workbook's")
-                            } else {
-                                ras_i18n::tr!("シート", "the sheet's")
-                            };
-                            self.diag(Severity::Error, m, ev.span, "E0613", ras_i18n::trf!("`@on(\"{}.{}\")`: {what}にコントロール `{}` がありません（{}自身のイベントは `{own}.イベント`）", "`@on(\"{}.{}\")`: {what} has no control `{}` ({} own events are `{own}.<event>`)", ev.target, ev.event, ev.target, whose));
-                            continue;
-                        };
-                    if d.params.len() > params.len() {
-                        self.diag(Severity::Error, m, ev.span, "E0612", ras_i18n::trf!("イベント `{object}_{event}` の引数は {} 個ですが、ハンドラ `{}` は {} 個受け取ります","event `{object}_{event}` has {} arguments, but handler `{}` takes {}", params.len(), d.name, d.params.len()));
-                        continue;
-                    }
-                    let errors =
-                        handler_param_errors(prog, d, &format!("{object}_{event}"), &params);
-                    if !errors.is_empty() {
-                        for (span, message) in errors {
-                            self.diag(Severity::Error, d.module, span, "E0301", message);
-                        }
-                        continue;
-                    }
-                    match table
-                        .iter_mut()
-                        .find(|t| t.module == m && t.object == object && t.event == event)
-                    {
-                        Some(t) => t.handlers.push((f, ev.reentrant)),
-                        None => table.push(Proc {
-                            module: m,
-                            object,
-                            event,
-                            params,
-                            handlers: vec![(f, ev.reentrant)],
-                        }),
-                    }
-                }
+        for p in &prog.events.procs {
+            let params = match (&p.raiser, &p.params) {
+                (
+                    Raiser::Document | Raiser::SheetControl | Raiser::Shape,
+                    Params::Known(params),
+                ) => params.clone(),
+                // A control whose events are not known: the event procedure is declared as the
+                // handler is (spec §12.2.1).
+                (Raiser::UntypedControl, _) => p
+                    .handlers
+                    .first()
+                    .and_then(|h| self.fn_procs.get(&h.f))
+                    .and_then(|procs| procs.first())
+                    .and_then(|(mi, proc)| self.out[*mi].procs.iter().find(|x| &x.name == proc))
+                    .map(|x| {
+                        x.params
+                            .iter()
+                            .map(|x| (x.name.clone(), x.ty.clone(), x.byref))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                _ => continue,
+            };
+            if matches!(p.raiser, Raiser::Shape) {
+                macros.push((p.module, p.object.clone()));
             }
+            table.push(Proc {
+                module: p.module,
+                object: p.object.clone(),
+                event: p.event.clone(),
+                params,
+                handlers: p.handlers.iter().map(|h| (h.f, h.reentrant)).collect(),
+            });
         }
         for &m in &docs {
             let vi = self.std_vmodule(m);
@@ -3072,7 +2488,7 @@ impl<'p> Lowerer<'p> {
                     .iter()
                     .any(|t| t.module == wb_key && t.object == "Workbook" && t.event == ev)
                 {
-                    let params = document_event_sig(true, ev)
+                    let params = crate::handlers::document_event_sig(true, ev)
                         .map(|(_, sig)| {
                             sig.into_iter()
                                 .map(|p| (p.0.to_string(), p.1.to_string(), p.2))
@@ -3116,8 +2532,9 @@ impl<'p> Lowerer<'p> {
                     .unwrap_or_default();
                 format!("{}_{first}{}", t.object, ev.as_str())
             };
-            if t.module != usize::MAX {
-                // A function of the file named like the event procedure would clash with it.
+            if t.module != usize::MAX && t.handlers.is_empty() {
+                // A function of the file named like an event procedure generated without
+                // handlers would clash with it (those with handlers: `handlers::check`).
                 for &f in &prog.modules[t.module].fns {
                     let d = &prog.fns[f];
                     if d.proc_ident().eq_ignore_ascii_case(&proc_name) {
@@ -3337,105 +2754,6 @@ impl<'p> Lowerer<'p> {
         }
     }
 
-    /// The class whose events a `WithEvents` variable of type `t` receives: one host class that
-    /// VBA can declare by name (a late-bound one is an `Object`, which has no events).
-    fn event_class(&mut self, t: &Type) -> Option<ClassId> {
-        match t {
-            Type::Class(c, args)
-                if args.is_empty()
-                    && self.prog.classes[*c].kind == ClassKind::Host
-                    && self.class_name(*c, &[]) != "Object" =>
-            {
-                Some(*c)
-            }
-            // A class of the project that declares events (`event Changed();`).
-            Type::Class(c, args)
-                if args.is_empty()
-                    && self.prog.classes[*c].kind == ClassKind::Class
-                    && self.prog.classes[*c]
-                        .methods
-                        .iter()
-                        .any(|&m| self.prog.fns[m].attrs.event) =>
-            {
-                Some(*c)
-            }
-            _ => None,
-        }
-    }
-
-    /// Finds the variables and fields named by `@on("<name>.<Event>")` (spec §12.2.2) and
-    /// checks that VBA can declare them `WithEvents`.
-    fn collect_with_events(&mut self) {
-        let prog = self.prog;
-        for f in &prog.fns {
-            if prog.modules[f.module].kind != ModuleKind::User || prog.modules[f.module].is_test() {
-                continue;
-            }
-            for ev in &f.attrs.on_events {
-                let Some(source) = prog.event_source(f.id, &ev.target) else {
-                    continue;
-                };
-                if self.with_events.contains(&source) {
-                    continue;
-                }
-                let (name, ty, problem) = match source {
-                    EventSource::Var(v) => {
-                        let d = &prog.vars[v];
-                        // A standard module: reported by `emit_events`.
-                        if prog.modules[f.module].form.is_none() {
-                            continue;
-                        }
-                        let problem = if d.is_const {
-                            Some(ras_i18n::tr!("`const` にはできません（代入したオブジェクトのイベントを受け取るため、`let` で宣言します）", "it cannot be `const` (declare it with `let`: the events of the object assigned to it are received)"))
-                        } else if d.exported {
-                            Some(ras_i18n::tr!(
-                                "`export` できません",
-                                "it cannot be `export`ed"
-                            ))
-                        } else {
-                            None
-                        };
-                        (d.name.clone(), d.ty.clone(), problem)
-                    }
-                    EventSource::Field(c, i) => {
-                        let fld = &prog.classes[c].fields[i];
-                        let problem = if !prog.classes[c].type_params.is_empty() {
-                            Some(ras_i18n::tr!(
-                                "ジェネリック クラスのフィールドにはできません",
-                                "it cannot be a field of a generic class"
-                            ))
-                        } else {
-                            None
-                        };
-                        (fld.name.clone(), fld.ty.clone(), problem)
-                    }
-                };
-                let problem = match problem {
-                    Some(p) => Some(p.to_string()),
-                    None if self.event_class(&ty).is_none() => Some(ras_i18n::trf!("型 `{}` のイベントは受け取れません（`Excel.Application`・`Excel.Workbook`・`Excel.Worksheet`・`MSForms.CommandButton` のように、イベントを持つクラスの型を 1 つだけ書きます。`object`・`any`・ユニオン型・配列・`event` を宣言していないクラスは使えません）","the events of type `{}` cannot be received (write exactly one class type that has events, such as `Excel.Application`, `Excel.Workbook`, `Excel.Worksheet` or `MSForms.CommandButton`; `object`, `any`, union types, arrays and classes that declare no `event` cannot be used)", prog.show(&ty))),
-                    None => None,
-                };
-                match problem {
-                    Some(p) => self.diag(
-                        Severity::Error,
-                        f.module,
-                        ev.span,
-                        "E0615",
-                        ras_i18n::trf!(
-                            "`@on(\"{}.{}\")`: `{name}` のイベントは受け取れません: {p}",
-                            "`@on(\"{}.{}\")`: the events of `{name}` cannot be received: {p}",
-                            ev.target,
-                            ev.event
-                        ),
-                    ),
-                    None => {
-                        self.with_events.insert(source);
-                    }
-                }
-            }
-        }
-    }
-
     /// Event procedures for the objects that variables (fields) hold (spec §12.2.2): the
     /// `@on("<variable>.<Event>")` handlers among `fns` are called from
     /// `Private Sub <variable>_<Event>(…)`, generated in the module `vi` (named `owner`) that
@@ -3449,105 +2767,48 @@ impl<'p> Lowerer<'p> {
             handlers: Vec<(FnId, bool)>,
         }
         let mut table: Vec<Proc> = Vec::new();
-        for &f in fns {
-            let d = &prog.fns[f];
-            for ev in &d.attrs.on_events {
-                let Some(source) = prog.event_source(f, &ev.target) else {
-                    continue;
-                };
-                if !self.with_events.contains(&source) {
-                    continue;
-                }
-                let (object, ty) = match source {
-                    EventSource::Var(v) => (
-                        names::module_ident(&prog.vars[v].name),
-                        prog.vars[v].ty.clone(),
-                    ),
-                    EventSource::Field(c, i) => (
-                        names::member_ident(&prog.classes[c].fields[i].name),
-                        prog.classes[c].fields[i].ty.clone(),
-                    ),
-                };
-                let Some(class) = self.event_class(&ty) else {
-                    continue;
-                };
-                let own: Option<Vec<_>> =
-                    (prog.classes[class].kind == ClassKind::Class).then(|| {
-                        let env = HashMap::new();
-                        prog.classes[class]
-                            .methods
-                            .iter()
-                            .filter(|&&m| prog.fns[m].attrs.event)
-                            .map(|&m| {
-                                let stub = self.signature_stub(m, &env, String::new(), true);
-                                (
-                                    names::member_ident(&prog.fns[m].name),
-                                    stub.params
-                                        .into_iter()
-                                        .map(|x| (x.name, x.ty, x.byref))
-                                        .collect::<Vec<_>>(),
-                                )
-                            })
-                            .collect()
-                    });
-                let (event, params) = match own.or_else(|| host_events(prog, class)) {
-                    Some(events) => match events
-                        .into_iter()
-                        .find(|e| e.0.eq_ignore_ascii_case(&ev.event))
-                    {
-                        Some(e) => e,
-                        None => {
-                            self.diag(Severity::Error, d.module, ev.span, "E0611", ras_i18n::trf!("`@on(\"{}.{}\")`: `{}` にイベント `{}` はありません（または対応していません）","`@on(\"{}.{}\")`: `{}` has no event `{}` (or it is not supported)", ev.target, ev.event, prog.class_display(class), ev.event));
-                            continue;
-                        }
-                    },
-                    // A class whose events are not known: declared as the handler is.
-                    None => {
-                        let mut params = Vec::new();
-                        for p in &d.params {
-                            let (ty, is_array) = self.vtype(&p.ty);
-                            params.push((
-                                names::member_ident(&p.name),
-                                ty,
-                                p.mode == PassMode::ByRef || is_array,
-                            ));
-                        }
-                        (ev.event.clone(), params)
-                    }
-                };
-                if d.params.len() > params.len() {
-                    self.diag(Severity::Error, d.module, ev.span, "E0612", ras_i18n::trf!("イベント `{object}_{event}` の引数は {} 個ですが、ハンドラ `{}` は {} 個受け取ります","event `{object}_{event}` has {} arguments, but handler `{}` takes {}", params.len(), d.name, d.params.len()));
-                    continue;
-                }
-                let errors = handler_param_errors(prog, d, &format!("{object}_{event}"), &params);
-                if !errors.is_empty() {
-                    for (span, message) in errors {
-                        self.diag(Severity::Error, d.module, span, "E0301", message);
-                    }
-                    continue;
-                }
-                match table
-                    .iter_mut()
-                    .find(|t| t.object.eq_ignore_ascii_case(&object) && t.event == event)
-                {
-                    Some(t) => t.handlers.push((f, ev.reentrant)),
-                    None => table.push(Proc {
-                        object,
-                        event,
-                        params,
-                        handlers: vec![(f, ev.reentrant)],
-                    }),
-                }
+        for p in &prog.events.procs {
+            let Raiser::Source(_) = p.raiser else {
+                continue;
+            };
+            let Some(first) = p.handlers.first() else {
+                continue;
+            };
+            if !fns.contains(&first.f) {
+                continue;
             }
+            let params = match &p.params {
+                Params::Known(params) => params.clone(),
+                Params::ClassEvent(e) => {
+                    let stub = self.signature_stub(*e, &HashMap::new(), String::new(), true);
+                    stub.params
+                        .into_iter()
+                        .map(|x| (x.name, x.ty, x.byref))
+                        .collect()
+                }
+                // A class whose events are not known: declared as the handler is.
+                Params::AsHandler => {
+                    let mut params = Vec::new();
+                    for x in &prog.fns[first.f].params {
+                        let (ty, is_array) = self.vtype(&x.ty);
+                        params.push((
+                            names::member_ident(&x.name),
+                            ty,
+                            x.mode == PassMode::ByRef || is_array,
+                        ));
+                    }
+                    params
+                }
+            };
+            table.push(Proc {
+                object: p.object.clone(),
+                event: p.event.clone(),
+                params,
+                handlers: p.handlers.iter().map(|h| (h.f, h.reentrant)).collect(),
+            });
         }
         for t in table {
             let proc_name = format!("{}_{}", t.object, t.event);
-            for &f in fns {
-                let d = &prog.fns[f];
-                if d.proc_ident().eq_ignore_ascii_case(&proc_name) {
-                    self.diag(Severity::Error, d.module, d.name_span, "E0614", ras_i18n::trf!("関数 `{}` の名前はイベント プロシージャ `{proc_name}` と同じです。別の名前にしてください（`@on(\"{}.{}\")` で受け取ります）","function `{}` has the same name as event procedure `{proc_name}`. Rename it (receive the event with `@on(\"{}.{}\")`)", d.name, t.object, t.event));
-                }
-            }
             let mut calls = Vec::new();
             let mut locals = Vec::new();
             for (i, (h, reentrant)) in t.handlers.iter().enumerate() {
@@ -3625,48 +2886,6 @@ impl<'p> Lowerer<'p> {
                 attributes: vec![],
                 source: None,
             });
-        }
-    }
-
-    /// The shape or form control `target` of a sheet whose macro (`OnAction`) an
-    /// `@on("<name>.Click")` handler is called from (spec §12.2.1): a name that is not an ActiveX
-    /// control of the sheet (one that is no VBA name, `ボタン 1`, whether the controls are known
-    /// or not). The object of its macro, `ボタン1` (the macro is `ボタン1_click`).
-    fn sheet_shape(&self, doc: &FormModule, target: &str, event: &str) -> Option<String> {
-        if doc.kind != ObjectKind::Sheet || !event.eq_ignore_ascii_case("Click") {
-            return None;
-        }
-        let control = doc.decl.as_ref().is_some_and(|x| {
-            x.controls
-                .iter()
-                .any(|c| c.name.eq_ignore_ascii_case(target))
-        });
-        let vba_name = !target.is_empty()
-            && target.chars().next().is_some_and(|c| c.is_alphabetic())
-            && target.chars().all(|c| c.is_alphanumeric() || c == '_');
-        if control || (vba_name && !self.prog.context.sheet_controls_known) {
-            return None;
-        }
-        Some(shape_macro_object(target))
-    }
-
-    /// The name of the control `target` of a sheet when its events are not known: a control
-    /// that is not an MSForms one, or any name when the controls of the workbook were not read.
-    fn untyped_control(&self, doc: &FormModule, target: &str) -> Option<String> {
-        if doc.kind != ObjectKind::Sheet {
-            return None;
-        }
-        match doc.decl.as_ref().and_then(|x| {
-            x.controls
-                .iter()
-                .find(|c| c.name.eq_ignore_ascii_case(target))
-        }) {
-            Some(c) if crate::userform::events_of(&c.control_type).is_empty() => {
-                Some(c.name.clone())
-            }
-            Some(_) => None,
-            None if !self.prog.context.sheet_controls_known => Some(target.to_string()),
-            None => None,
         }
     }
 
@@ -3844,102 +3063,12 @@ impl<'p> Lowerer<'p> {
             (String, &'static crate::userform::EventDef),
             Vec<(FnId, bool)>,
         )> = Vec::new();
-        for &f in &md.fns {
-            let d = &prog.fns[f];
-            for ev in &d.attrs.on_events {
-                // A variable whose object is listened to (spec §12.2.2): `emit_with_events`.
-                if prog.event_source(f, &ev.target).is_some() {
-                    continue;
-                }
-                let host_type = if ev.target.eq_ignore_ascii_case("UserForm")
-                    || ev.target.eq_ignore_ascii_case(&decl.name)
-                {
-                    Some(("UserForm".to_string(), "UserForm".to_string()))
-                } else {
-                    decl.controls
-                        .iter()
-                        .find(|c| c.name.eq_ignore_ascii_case(&ev.target))
-                        .map(|c| {
-                            // A composed control raises the events of one of its parts.
-                            match crate::collect::composite(&c.control_type).and_then(|k| k.events)
-                            {
-                                Some((suffix, host)) => {
-                                    (host.to_string(), format!("{}{suffix}", c.name))
-                                }
-                                None => (c.control_type.clone(), c.name.clone()),
-                            }
-                        })
-                };
-                let Some((host_type, object)) = host_type else {
-                    self.diag(Severity::Error, m, ev.span, "E0613", ras_i18n::trf!("`@on(\"{}.{}\")`: フォーム `{}` にコントロール `{}` がありません（フォーム自身のイベントは `UserForm.イベント`）","`@on(\"{}.{}\")`: form `{}` has no control `{}` (the form's own events are `UserForm.<event>`)", ev.target, ev.event, decl.name, ev.target));
-                    continue;
-                };
-                let Some(def) = crate::userform::find_event(&host_type, &ev.event) else {
-                    let known: Vec<&str> = crate::userform::events_of(&host_type)
-                        .iter()
-                        .map(|e| e.name.as_str())
-                        .collect();
-                    let hint = if known.is_empty() {
-                        if host_type.eq_ignore_ascii_case("Page") {
-                            ras_i18n::tr!(
-                                "ページのイベントは親の MultiPage で受け取ります",
-                                "a page's events are received by its parent MultiPage"
-                            )
-                            .to_string()
-                        } else {
-                            ras_i18n::trf!(
-                                "{host_type} のイベントは扱えません",
-                                "the events of {host_type} are not supported"
-                            )
-                        }
-                    } else {
-                        ras_i18n::trf!(
-                            "使えるイベント: {}",
-                            "available events: {}",
-                            known.join(", ")
-                        )
-                    };
-                    self.diag(
-                        Severity::Error,
-                        m,
-                        ev.span,
-                        "E0611",
-                        ras_i18n::trf!(
-                            "`@on(\"{}.{}\")`: {} にイベント `{}` はありません（{hint}）",
-                            "`@on(\"{}.{}\")`: {} has no event `{}` ({hint})",
-                            ev.target,
-                            ev.event,
-                            object,
-                            ev.event
-                        ),
-                    );
-                    continue;
-                };
-                if d.params.len() > def.params.len() {
-                    self.diag(Severity::Error, m, ev.span, "E0612", ras_i18n::trf!("イベント `{object}_{}` の引数は {} 個（{}）ですが、ハンドラ `{}` は {} 個受け取ります","event `{object}_{}` has {} arguments ({}), but handler `{}` takes {}", def.name, def.params.len(), def.ras_params(), d.name, d.params.len()));
-                    continue;
-                }
-                let params: Vec<(String, String, bool)> = def
-                    .params
-                    .iter()
-                    .map(|p| (p.name.clone(), p.vba_type.clone(), p.byref))
-                    .collect();
-                let errors =
-                    handler_param_errors(prog, d, &format!("{object}_{}", def.name), &params);
-                if !errors.is_empty() {
-                    for (span, message) in errors {
-                        self.diag(Severity::Error, m, span, "E0301", message);
-                    }
-                    continue;
-                }
-                let key = (object, def);
-                match table
-                    .iter_mut()
-                    .find(|t| t.0 .0 == key.0 && t.0 .1.name == key.1.name)
-                {
-                    Some(t) => t.1.push((f, ev.reentrant)),
-                    None => table.push((key, vec![(f, ev.reentrant)])),
-                }
+        for p in prog.events.of_module(m) {
+            if let Raiser::Form(def) = p.raiser {
+                table.push((
+                    (p.object.clone(), def),
+                    p.handlers.iter().map(|h| (h.f, h.reentrant)).collect(),
+                ));
             }
         }
         // The form's validators (spec §14.11.12): (object, event, method of `FormValidator`).
@@ -4061,8 +3190,9 @@ impl<'p> Lowerer<'p> {
         }
         for ((object, def), handlers) in table {
             let proc_name = format!("{object}_{}", def.name);
-            // A function of the code-behind named like the event procedure would clash with it.
-            for &f in &md.fns {
+            // A function of the code-behind named like an event procedure generated without
+            // handlers would clash with it (those with handlers: `handlers::check`).
+            for &f in md.fns.iter().filter(|_| handlers.is_empty()) {
                 let d = &prog.fns[f];
                 if d.proc_ident().eq_ignore_ascii_case(&proc_name) {
                     self.diag(Severity::Error, m, d.name_span, "E0614", ras_i18n::trf!("関数 `{}` の名前はイベント プロシージャ `{proc_name}` と同じです。別の名前にしてください（`@on(\"{object}.{}\")` で受け取ります）","function `{}` has the same name as event procedure `{proc_name}`. Rename it (receive the event with `@on(\"{object}.{}\")`)", d.name, def.name));
@@ -4294,18 +3424,3 @@ pub(crate) fn ptr_conditional(decl: &str, vba6: bool) -> String {
 
 #[allow(dead_code)]
 fn _keep(_: &ast::Block, _: ExprId) {}
-
-/// The object part of the macro generated for a shape or form control named `name` (spec
-/// §12.2.1), as Excel names a new macro: its letters, digits and `_` (`ボタン 1` → `ボタン1`),
-/// `Shape` before one that does not start with a letter.
-pub fn shape_macro_object(name: &str) -> String {
-    let kept: String = name
-        .chars()
-        .filter(|c| c.is_alphanumeric() || *c == '_')
-        .collect();
-    if kept.chars().next().is_some_and(|c| c.is_alphabetic()) {
-        kept
-    } else {
-        format!("Shape{kept}")
-    }
-}

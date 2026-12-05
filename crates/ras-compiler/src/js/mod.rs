@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use ras_syntax::ast::{self, PassMode, Span};
 
 use crate::diag::{Diagnostic, Severity};
+use crate::handlers::Raiser;
 use crate::model::*;
 
 const RUNTIME_JS: &str = include_str!("runtime.js");
@@ -774,32 +775,6 @@ impl<'p> Gen<'p> {
             if d.attrs.init {
                 inits.push(js_ident(&d.name));
             }
-            for ev in &d.attrs.on_events {
-                match &md.form {
-                    // The events of the object a variable holds (spec §12.2.2).
-                    Some(_) if prog.event_source(f, &ev.target).is_some() => {
-                        if let Some(EventSource::Var(v)) = prog.event_source(f, &ev.target) {
-                            let source = format!("() => {}", js_ident(&prog.vars[v].name));
-                            let call = js_ident(&d.name);
-                            sources.push(self.source_handler(ev, f, &source, &call, None));
-                        }
-                    }
-                    Some(form) if form.kind == ObjectKind::Form => {
-                        events.push(self.form_handler(form, ev, f))
-                    }
-                    Some(form) => match self.document_handler(form, ev, f) {
-                        Some(h) => events.push(h),
-                        // A control or a shape of the sheet: raised by the user, in the run
-                        // mode of the sheet panel (`$rt.serve`).
-                        None if form.kind == ObjectKind::Sheet => {
-                            controls.push(self.control_handler(ev, f))
-                        }
-                        None => {}
-                    },
-                    // An error already (`E0610`): `@on` is written in the file of the sheet.
-                    None => {}
-                }
-            }
             if md.is_form() {
                 continue;
             }
@@ -866,6 +841,45 @@ impl<'p> Gen<'p> {
                 }
             }
         }
+        // The `@on` handlers, as `handlers::check` resolved them.
+        for p in prog.events.of_module(self.module) {
+            for h in &p.handlers {
+                match p.raiser {
+                    // The events of the object a variable holds (spec §12.2.2).
+                    Raiser::Source(EventSource::Var(v)) => {
+                        let source = format!("() => {}", js_ident(&prog.vars[v].name));
+                        let call = js_ident(&prog.fns[h.f].name);
+                        sources.push(self.handler_entry(
+                            &h.target,
+                            &h.event,
+                            h,
+                            Some((&source, &call, None)),
+                        ));
+                    }
+                    // A field's: with its class (`emit_class`).
+                    Raiser::Source(EventSource::Field(..)) => {}
+                    // The form's own events are `UserForm`'s; a composed control raises the
+                    // events of one of its parts (spec §14.11.14).
+                    Raiser::Form(_) => {
+                        events.push(self.handler_entry(&p.object, &p.event, h, None))
+                    }
+                    // The target is the sheet's code name, or `Workbook`.
+                    Raiser::Document => {
+                        let target = if p.object == "Workbook" {
+                            "Workbook"
+                        } else {
+                            md.vba_name.as_str()
+                        };
+                        events.push(self.handler_entry(target, &p.event, h, None));
+                    }
+                    // A control or a shape of the sheet: raised by the user, in the run mode of
+                    // the sheet panel (`$rt.serve`), which finds a shape by its name.
+                    Raiser::SheetControl | Raiser::UntypedControl | Raiser::Shape => {
+                        controls.push(self.handler_entry(&h.target, &p.event, h, None))
+                    }
+                }
+            }
+        }
         if !sources.is_empty() {
             self.w(format!("$rt.withEvents([{}]);", sources.join(", ")));
         }
@@ -919,94 +933,23 @@ impl<'p> Gen<'p> {
         self.w("});");
     }
 
-    /// The entry of `$rt.module` for an `@on` handler of a control or a shape of a sheet
-    /// (`@on("CommandButton1.Click")`, `@on("ボタン 1.Click")`): the run time calls it when the
-    /// user clicks the object in the run mode of the sheet panel, with the event's arguments as
-    /// `{ v }` cells (a `byref` parameter gets the cell).
-    fn control_handler(&self, ev: &OnEvent, f: FnId) -> String {
-        let d = &self.prog.fns[f];
-        let args: Vec<String> = d
-            .params
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                if p.mode == PassMode::ByRef {
-                    format!("$a[{i}]")
-                } else {
-                    format!("$a[{i}].v")
-                }
-            })
-            .collect();
-        format!(
-            "{{ target: {}, event: {}, reentrant: {}, fn: ($a) => {}({}) }}",
-            js_str(&ev.target),
-            js_str(&ev.event),
-            ev.reentrant,
-            js_ident(&d.name),
-            args.join(", ")
-        )
-    }
-
-    /// The entry of `$rt.module` for an `@on` handler of the workbook or a sheet (spec §12.2).
-    /// The stand-in for Excel calls it with the arguments of the event as `{ v }` cells, as the
-    /// forms do: a `byref` parameter (`cancel`) gets the cell, the others its value. A handler
+    /// The entry of an `@on` handler (spec §12.2, §12.2.1, §12.2.2, §14.11.2) for `$rt.module`
+    /// (the workbook's and the sheets' own events: `events`; a control or a shape of a sheet,
+    /// raised by the user in the run mode of the sheet panel: `controls`), `$rt.form` or
+    /// `$rt.withEvents`. The run time calls it with the arguments of the event as `{ v }`
+    /// cells: a `byref` parameter (`cancel`) gets the cell, the others its value. A handler
     /// takes as many of the event's arguments as it declares parameters.
     ///
-    /// The target is the sheet's code name, or `Workbook`. Events of controls on a sheet are
-    /// raised by the user only: they are registered apart (`control_handler`).
-    fn document_handler(&self, doc: &FormModule, ev: &OnEvent, f: FnId) -> Option<String> {
-        let d = &self.prog.fns[f];
-        let md = &self.prog.modules[self.module];
-        let target = match doc.kind {
-            ObjectKind::Workbook
-                if ev.target.eq_ignore_ascii_case("Workbook")
-                    || ev.target.eq_ignore_ascii_case("ThisWorkbook") =>
-            {
-                "Workbook".to_string()
-            }
-            ObjectKind::Sheet
-                if ev.target.eq_ignore_ascii_case("Worksheet")
-                    || ev.target.to_lowercase() == md.vba_name.to_lowercase() =>
-            {
-                md.vba_name.clone()
-            }
-            _ => return None,
-        };
-        let event = crate::lower::document_event(doc.kind == ObjectKind::Workbook, &ev.event)?;
-        let args: Vec<String> = d
-            .params
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                if p.mode == PassMode::ByRef {
-                    format!("$a[{i}]")
-                } else {
-                    format!("$a[{i}].v")
-                }
-            })
-            .collect();
-        Some(format!(
-            "{{ target: {}, event: {}, reentrant: {}, fn: ($a) => {}({}) }}",
-            js_str(&target),
-            js_str(event),
-            ev.reentrant,
-            js_ident(&d.name),
-            args.join(", ")
-        ))
-    }
-
-    /// The entry of `$rt.withEvents` for an `@on("<variable>.<Event>")` handler (spec §12.2.2):
-    /// `source` gives the object the variable holds, `call` is the handler. The stand-in for
-    /// Excel calls it with the arguments of the event as `{ v }` cells, as the other handlers.
-    fn source_handler(
+    /// `source`: for `$rt.withEvents`, what gives the object the variable holds, the call of
+    /// the handler, and what tells that the instance holding the field is alive.
+    fn handler_entry(
         &self,
-        ev: &OnEvent,
-        f: FnId,
-        source: &str,
-        call: &str,
-        alive: Option<&str>,
+        target: &str,
+        event: &str,
+        h: &crate::handlers::Handler,
+        source: Option<(&str, &str, Option<&str>)>,
     ) -> String {
-        let d = &self.prog.fns[f];
+        let d = &self.prog.fns[h.f];
         let args: Vec<String> = d
             .params
             .iter()
@@ -1019,63 +962,22 @@ impl<'p> Gen<'p> {
                 }
             })
             .collect();
-        format!(
-            "{{ target: {}, event: {}, reentrant: {}, source: {source}, {}fn: ($a) => {call}({}) }}",
-            js_str(&ev.target),
-            js_str(&ev.event),
-            ev.reentrant,
-            alive.map(|a| format!("alive: {a}, ")).unwrap_or_default(),
-            args.join(", ")
-        )
-    }
-
-    /// The entry of `$rt.form` for an `@on` handler of a form (spec §14.11.2). The run time
-    /// passes every argument of the event as a `{ v }` cell; a handler that declares the
-    /// parameter `byref` gets the cell, the others its value.
-    fn form_handler(&self, form: &FormModule, ev: &OnEvent, f: FnId) -> String {
-        let d = &self.prog.fns[f];
-        let is_form = ev.target.eq_ignore_ascii_case("UserForm")
-            || form
-                .decl
-                .as_ref()
-                .is_some_and(|x| x.name.eq_ignore_ascii_case(&ev.target));
-        // A composed control raises the events of one of its parts (spec §14.11.14).
-        let part = form
-            .decl
-            .as_ref()
-            .and_then(|x| {
-                x.controls
-                    .iter()
-                    .find(|c| c.name.eq_ignore_ascii_case(&ev.target))
-            })
-            .and_then(|c| {
-                crate::collect::composite(&c.control_type)
-                    .and_then(|k| k.events)
-                    .map(|(suffix, _)| format!("{}{suffix}", c.name))
-            });
-        let target = if is_form {
-            "UserForm"
-        } else {
-            part.as_deref().unwrap_or(ev.target.as_str())
+        let name = js_ident(&d.name);
+        let (source, call) = match source {
+            Some((source, call, alive)) => (
+                format!(
+                    "source: {source}, {}",
+                    alive.map(|a| format!("alive: {a}, ")).unwrap_or_default()
+                ),
+                call.to_string(),
+            ),
+            None => (String::new(), name),
         };
-        let args: Vec<String> = d
-            .params
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                if p.mode == PassMode::ByRef {
-                    format!("$a[{i}]")
-                } else {
-                    format!("$a[{i}].v")
-                }
-            })
-            .collect();
         format!(
-            "{{ target: {}, event: {}, reentrant: {}, fn: ($a) => {}({}) }}",
+            "{{ target: {}, event: {}, reentrant: {}, {source}fn: ($a) => {call}({}) }}",
             js_str(target),
-            js_str(&ev.event),
-            ev.reentrant,
-            js_ident(&d.name),
+            js_str(event),
+            h.reentrant,
             args.join(", ")
         )
     }
@@ -1456,19 +1358,22 @@ impl<'p> Gen<'p> {
         // The handlers of the objects its fields hold (`WithEvents`, spec §12.2.2). The run
         // time must not keep the instance alive: it is reached through a weak reference.
         let mut sources: Vec<String> = Vec::new();
-        for &m in &def.methods {
-            for ev in &prog.fns[m].attrs.on_events {
-                if let Some(EventSource::Field(_, i)) = prog.event_source(m, &ev.target) {
-                    let source = format!("() => $w.deref()?.{}", def.fields[i].name);
-                    let call = format!("$w.deref()?.{}", prog.fns[m].name);
-                    sources.push(self.source_handler(
-                        ev,
-                        m,
-                        &source,
-                        &call,
-                        Some("() => $w.deref() !== undefined"),
-                    ));
-                }
+        for p in &prog.events.procs {
+            let Raiser::Source(EventSource::Field(fc, i)) = p.raiser else {
+                continue;
+            };
+            if fc != c {
+                continue;
+            }
+            for h in &p.handlers {
+                let source = format!("() => $w.deref()?.{}", def.fields[i].name);
+                let call = format!("$w.deref()?.{}", prog.fns[h.f].name);
+                sources.push(self.handler_entry(
+                    &h.target,
+                    &h.event,
+                    h,
+                    Some((&source, &call, Some("() => $w.deref() !== undefined"))),
+                ));
             }
         }
         if !sources.is_empty() {

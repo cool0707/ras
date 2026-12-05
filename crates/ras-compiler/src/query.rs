@@ -822,7 +822,7 @@ fn members_of(prog: &Program, m: ModuleId, ty: &Type) -> Vec<Completion> {
                 }
             }
             // Handlers attached at run time (spec §12.2.3).
-            if crate::lower::listen_target(prog, *c).is_some() {
+            if crate::handlers::listen_target(prog, *c).is_some() {
                 for n in intrinsics::EVENT_MEMBERS {
                     if !out.iter().any(|o| o.label == *n) {
                         out.push(item(n, kind::METHOD, ras_i18n::tr!("(組み込み・イベントハンドラを付ける) on(\"<イベント>\", ハンドラ): RAS_Listener", "(built-in, attaches an event handler) on(\"<event>\", handler): RAS_Listener"), None, 0));
@@ -1994,7 +1994,7 @@ fn event_params_text<'a>(params: impl IntoIterator<Item = (&'a str, &'a str, boo
 /// The events of an object of `class` (`x.on("…")` and `@on("<variable>.…")`): name and
 /// parameters text. `None` when it has none that RAS knows.
 fn class_events(prog: &Program, class: ClassId) -> Option<Vec<(String, String)>> {
-    use crate::lower::{listen_target, ListenTarget};
+    use crate::handlers::{listen_target, ListenTarget};
     let def = &prog.classes[class];
     // A class of the project that declares events (`event Changed();`).
     if def.kind == ClassKind::Class {
@@ -2048,7 +2048,7 @@ fn class_events(prog: &Program, class: ClassId) -> Option<Vec<(String, String)>>
 /// The class whose events `x.on(…)` on a value of type `t` attaches a handler to: the members'
 /// for an array or a collection of objects (spec §12.2.3).
 fn on_receiver_class(prog: &Program, t: &Type) -> Option<ClassId> {
-    use crate::lower::listen_target;
+    use crate::handlers::listen_target;
     match t {
         Type::Array(_) if t.dims() == 1 => match t.elem() {
             Some(Type::Class(c, _)) => Some(*c),
@@ -2125,17 +2125,17 @@ fn on_targets(prog: &Program, m: ModuleId, offset: usize) -> Vec<(String, String
     };
     match form.kind {
         ObjectKind::Workbook => {
-            for (e, ps) in crate::lower::document_events(true) {
+            for (e, ps) in crate::handlers::document_events(true) {
                 out.push(("Workbook".into(), e.into(), event_params_text(ps)));
             }
         }
         ObjectKind::Sheet => {
-            for (e, ps) in crate::lower::document_events(false) {
+            for (e, ps) in crate::handlers::document_events(false) {
                 out.push(("Worksheet".into(), e.into(), event_params_text(ps)));
             }
             for c in form.decl.iter().flat_map(|d| &d.controls) {
-                for e in crate::lower::sheet_control_events(&c.control_type) {
-                    let params = crate::lower::sheet_control_event(&c.control_type, &e)
+                for e in crate::handlers::sheet_control_events(&c.control_type) {
+                    let params = crate::handlers::sheet_control_event(&c.control_type, &e)
                         .map(|(_, ps)| {
                             event_params_text(ps.iter().map(|p| (p.0.as_str(), p.1.as_str(), p.2)))
                         })

@@ -1293,6 +1293,8 @@ pub struct Program {
     /// Host namespace whose declarations are being resolved (unqualified type names look there first).
     #[doc(hidden)]
     pub cur_namespace: Option<String>,
+    /// The resolved `@on` handlers (`handlers::check`): what the back ends generate.
+    pub(crate) events: crate::handlers::EventTable,
 }
 
 impl ModuleData {

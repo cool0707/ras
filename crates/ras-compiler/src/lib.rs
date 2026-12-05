@@ -27,6 +27,7 @@ mod convert;
 pub mod diag;
 pub mod emit;
 mod formula;
+mod handlers;
 pub mod hints;
 mod intrinsics;
 mod js;
@@ -56,8 +57,8 @@ pub use collect::SourceInput;
 pub use config::{Config, Context, FormControl, FormDecl, SyncCfg};
 pub use diag::{apply_fixes, Diagnostic, Fix, Related, Severity};
 pub use emit::OutputFile;
+pub use handlers::shape_macro_object;
 pub use js::{build_js, JsFile, JsOutput};
-pub use lower::shape_macro_object;
 pub use model::{ModuleId, ModuleKind, OptNote, Program};
 
 /// Type definitions and library modules bundled with the compiler (spec §15.3).
@@ -255,6 +256,7 @@ pub fn analyze(sources: Vec<SourceInput>, config: Config, mut context: Context) 
     }
     let mut prog = collect::collect(inputs, config, context);
     check::check(&mut prog);
+    handlers::check(&mut prog);
     convert::check(&mut prog);
     partial::check(&mut prog);
     testing::check(&mut prog);
