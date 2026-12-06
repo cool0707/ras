@@ -2886,6 +2886,7 @@ mod window;
 
 pub use columns::{FieldFormat, TextColumns};
 pub(crate) use edit::{adjusted, moved};
+pub use ext_links::LinkTo;
 pub use gridcraft_model::FilterCriterion;
 pub use inspect::{
     CellInfo, FormulaRegion, RuleInfo, STYLE_PROPS, SheetInfo, StyleProps, TableInfo,

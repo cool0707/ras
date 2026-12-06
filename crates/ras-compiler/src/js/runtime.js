@@ -1507,7 +1507,7 @@ function isValued(v) {
 function stand() {
     if (mock !== null || bookAddon === null || (com !== null && !noExcel)) return null;
     if (excelHost === null) {
-        excelHost = require("./ras-excel.js")(module.exports, bookAddon, { workbook: config.manifest.workbook, root: config.root, handlers: documentHandlers, controlHandlers, outDir: config.workbooksDir || null, instance: config.instance || null });
+        excelHost = require("./ras-excel.js")(module.exports, bookAddon, { workbook: config.manifest.workbook, root: config.root, handlers: documentHandlers, controlHandlers, documentState, asDocument, outDir: config.workbooksDir || null, instance: config.instance || null });
     }
     return excelHost;
 }
@@ -3058,6 +3058,47 @@ function documentHandlers() {
     for (const e of eventSources) out.push(e);
     return out;
 }
+/**
+ * The copies of a sheet with code (`Worksheet.Copy`, spec §14.10.8): as in Excel, a copy has
+ * the code of the sheet's module and variables of its own (those of the sheet when it was
+ * copied). While a handler runs for a copy, `this` of the module (`me`) is the copy, and the
+ * module's variables are the copy's: they are put in for the call and taken out after it.
+ */
+const instances = [];
+function documentModule(code) {
+    const lower = String(code).toLowerCase();
+    for (const [k, m] of modules) if (k.toLowerCase() === lower) return m;
+    return undefined;
+}
+/** The variables of a sheet's module now (the sheet's own, or `state` of a copy): a copy of them. */
+function documentState(code, state) {
+    if (state !== undefined) return clone(state);
+    const m = documentModule(code);
+    return m && m.state ? clone(m.state.get()) : undefined;
+}
+/** Runs `fn` for `sheet`, a copy of the sheet whose module is `code` with variables `copy.state`. */
+function asDocument(code, sheet, copy, fn) {
+    const m = documentModule(code);
+    const st = m && m.state && copy.state !== undefined ? m.state : null;
+    const saved = st ? st.get() : undefined;
+    if (st) st.set(copy.state);
+    instances.push({ code: String(code).toLowerCase(), sheet });
+    try {
+        return fn();
+    } finally {
+        instances.pop();
+        if (st) {
+            copy.state = st.get();
+            st.set(saved);
+        }
+    }
+}
+/** `this` in the file of a sheet (of `ThisWorkbook`): the sheet, or the copy a handler runs for. */
+function me(code) {
+    const lower = String(code).toLowerCase();
+    for (let i = instances.length - 1; i >= 0; i--) if (instances[i].code === lower) return instances[i].sheet;
+    return global(code);
+}
 /** The `@on` handlers of the controls and shapes of a sheet (`@on("CheckBox1.Click")`), by its code name. */
 function controlHandlers(codeName) {
     const lower = String(codeName).toLowerCase();
@@ -3783,7 +3824,7 @@ module.exports = {
     date, clone, eqCond, eqValue, i32, i64, idiv, imod, div, fmod, indexOf, pow, sqrt, log, post, round, bankersRound, numStr, toFixed, val,
     cnum, cint, clng, toInt, toLong, cbool, cdate, cstr, str, dyn, cmp, eq, unionEq, errorToNull,
     consoleTime, consoleTimeLog, trim, trimChars, repeat, replace, split, splitRe, charCode, ix, ixEnd, charEnd, range, step, cols, transpose, rows, rect, pushRow, pop, find, join, sort, newArray, mapGet, mapSet,
-    configure, contentJa, hooks, note, standIn: stand, global, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, instanceOfArgs, newHost, regExp, sharedRegExp, runMacro,
+    configure, contentJa, hooks, note, standIn: stand, global, me, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, instanceOfArgs, newHost, regExp, sharedRegExp, runMacro,
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,
     vba, declare, module: module_, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, runEvents, bridgeTestCalls, runVbaTest, eventOf, serve, form, newForm, projectMacro, idle, serveInstance,

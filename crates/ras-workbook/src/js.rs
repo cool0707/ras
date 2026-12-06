@@ -473,9 +473,13 @@ pub const METHODS: &[&str] = &[
     "tabColor",
     "setTabColor",
     "copySheet",
+    "copySheets",
     "exportProblem",
+    "exportProblems",
     "importSheet",
+    "importSheets",
     "removeMovedSheet",
+    "removeMovedSheets",
     "setManual",
     "savedManual",
     "recalculate",
@@ -534,6 +538,8 @@ pub const METHODS: &[&str] = &[
     "linkSources",
     "breakLink",
     "changeLink",
+    "relinkBook",
+    "setOpenBooks",
     "updateLink",
     "linkStatus",
 ];
@@ -563,6 +569,25 @@ impl Args<'_> {
             Json::Null => String::new(),
             v => v.to_string(),
         }
+    }
+    /// The array at `i` (empty for anything else).
+    fn list(&self, i: usize) -> Vec<Json> {
+        self.at(i).as_array().cloned().unwrap_or_default()
+    }
+    /// The sheets (places from 0) of the array at `i`.
+    fn sheets(&self, b: &Book, i: usize) -> Result<Vec<usize>> {
+        self.list(i)
+            .iter()
+            .map(|v| sheet(b, v.as_u64().unwrap_or(u64::MAX) as u32))
+            .collect()
+    }
+    /// The workbook a link is to (`{ target, saved }`) at `i`, or None.
+    fn link(&self, i: usize) -> Option<crate::book::LinkTo> {
+        let o = self.at(i).as_object()?;
+        Some(crate::book::LinkTo {
+            target: o.get("target")?.as_str()?.to_string(),
+            saved: o.get("saved").and_then(Json::as_bool).unwrap_or(false),
+        })
     }
     /// The sheet at `i` and the range of the four numbers after it.
     fn sheet_range(&self, b: &Book, i: usize) -> Result<(usize, RangeRef)> {
@@ -966,6 +991,38 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             let i = sheet(b, a.u(0))?;
             b.remove_moved_sheet(i).map(|()| Json::Null)
         }
+        "copySheets" => {
+            let sis = a.sheets(b, 0)?;
+            b.copy_sheets(&sis, a.u(1) as usize).map(|v| json!(v))
+        }
+        "exportProblems" => {
+            let sis = a.sheets(b, 0)?;
+            b.export_problems(&sis, a.b(1), true).map(|w| json!(w))
+        }
+        "importSheets" => {
+            use base64::Engine;
+            let data = base64::engine::general_purpose::STANDARD
+                .decode(a.s(0))
+                .map_err(|e| e.to_string())?;
+            let sis = a
+                .list(1)
+                .iter()
+                .map(|v| v.as_u64().unwrap_or(0) as usize)
+                .collect::<Vec<_>>();
+            b.import_sheets(&data, &sis, a.u(2) as usize, a.b(3), a.link(4).as_ref())
+                .map(|n| json!(n))
+        }
+        "removeMovedSheets" => {
+            let sis = a.sheets(b, 0)?;
+            let texts = |i: usize| -> Vec<String> {
+                a.list(i)
+                    .iter()
+                    .map(|v| v.as_str().unwrap_or_default().to_string())
+                    .collect()
+            };
+            b.remove_moved_sheets(&sis, a.link(1).as_ref(), &texts(2), &texts(3))
+                .map(|()| Json::Null)
+        }
         "setManual" => {
             b.set_manual(a.b(0));
             none
@@ -1175,6 +1232,19 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
         "linkSources" => Ok(json!(b.link_sources())),
         "breakLink" => b.break_link(&a.s(0)).map(|()| Json::Null),
         "changeLink" => b.change_link(&a.s(0), &a.s(1)).map(|()| Json::Null),
+        "setOpenBooks" => {
+            b.set_open_books(
+                a.list(0)
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect(),
+            );
+            none
+        }
+        "relinkBook" => {
+            b.relink_book(&a.s(0), &a.s(1));
+            none
+        }
         "updateLink" => {
             let name = a.at(0).as_str().map(str::to_string);
             b.update_link(name.as_deref()).map(|()| Json::Null)

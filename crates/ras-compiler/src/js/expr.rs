@@ -294,9 +294,10 @@ impl<'p> Gen<'p> {
                 Some(Res::Local(l)) => self.local_js(*l),
                 // In a form's code-behind, `this` is the form (its only instance, spec §14.10.7).
                 _ if self.prog.modules[self.module].is_form() => "$me".into(),
-                // In the file of a sheet (of `ThisWorkbook`), `this` is that sheet (workbook).
+                // In the file of a sheet (of `ThisWorkbook`), `this` is that sheet (workbook);
+                // while a handler runs for a copy of the sheet, the copy (spec §14.10.8).
                 _ if self.prog.modules[self.module].document().is_some() => format!(
-                    "$rt.global({})",
+                    "$rt.me({})",
                     js_str(&self.prog.modules[self.module].vba_name)
                 ),
                 _ => "this".into(),

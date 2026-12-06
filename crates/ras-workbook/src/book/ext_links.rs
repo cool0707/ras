@@ -33,8 +33,12 @@ use crate::external::{LinkPart, link_parts};
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ExtLink {
     pub(crate) part: LinkPart,
-    /// Its place among the links of the file the workbook was read from.
+    /// Its place among the links of the file the workbook was read from (`usize::MAX` for a
+    /// link made since: `fresh`).
     orig: usize,
+    /// A link made since the file was read (a sheet copied or moved to another workbook): its
+    /// part is made when the workbook is written.
+    fresh: Option<LinkTo>,
     /// The workbook it links to now (an absolute path), when it was changed.
     to: Option<String>,
     /// Its values were read again (or its workbook was not found): its part is written again.
@@ -48,16 +52,50 @@ pub(crate) struct ExtLink {
     changed_to: bool,
 }
 
+/// The workbook a link made for a sheet copied or moved is to (`Worksheet.Copy` / `Move` to
+/// another workbook, as Excel 2021 does it): the workbook the sheet came from, which its formulas
+/// refer to, or the one it went to, which the formulas left behind refer to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LinkTo {
+    /// Its full path; the name of a workbook that has never been saved (`Book2`).
+    pub target: String,
+    /// It has a file (`target` is its path).
+    pub saved: bool,
+}
+
+/// What a new link keeps of its workbook: its sheets, and the values of the cells the formulas
+/// read (by the sheet's place among `sheets`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LinkData {
+    pub(crate) sheets: Vec<String>,
+    pub(crate) values: Vec<(usize, CellRef, Value)>,
+}
+
+const LINK_PATH: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath";
+const EXTERNAL_LINK: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLink";
+const EXTERNAL_LINK_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml";
+
 /// The links of a workbook, and the folder of its file (where the links relative to it are).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Links {
     list: Vec<ExtLink>,
     folder: Option<String>,
+    /// The other workbooks open (their paths; the names of those never saved): a link to one
+    /// is shown by its file name (`[a.xlsx]Sheet1!A1`), as Excel shows it.
+    open: Vec<String>,
     /// A link was taken away, changed, moved or read again: the file's links are written again.
     changed: bool,
 }
 
 impl Links {
+    /// The folder of the workbook's file (`Book::set_folder`).
+    pub(crate) fn folder(&self) -> Option<&str> {
+        self.folder.as_deref()
+    }
+
     pub(crate) fn read(data: &[u8]) -> Links {
         Links {
             list: link_parts(data)
@@ -70,6 +108,7 @@ impl Links {
                 })
                 .collect(),
             folder: None,
+            open: Vec::new(),
             changed: false,
         }
     }
@@ -177,6 +216,92 @@ impl Book {
         self.links.folder = (!dir.is_empty()).then(|| dir.to_string());
     }
 
+    /// The number (from 1) of the link to the workbook `to` in the file as it is written now:
+    /// the link the workbook has to it, else a new one after the others (true).
+    pub(crate) fn link_number(&self, to: &LinkTo) -> (usize, bool) {
+        let found = (0..self.links.list.len()).find(|&i| {
+            self.link_path(i)
+                .is_some_and(|p| p.eq_ignore_ascii_case(&to.target))
+        });
+        match found {
+            Some(i) => (i + 1, false),
+            None => (self.links.list.len() + 1, true),
+        }
+    }
+
+    /// The link to the workbook `to` with what `data` has of it (`link_number`): the cells it
+    /// did not keep yet added to the link the workbook has to it, else a new link after the
+    /// others. Returns its number (from 1).
+    pub(crate) fn add_link(&mut self, to: &LinkTo, data: LinkData) -> usize {
+        self.links.changed = true;
+        let (n, new) = self.link_number(to);
+        if !new {
+            let l = &mut self.links.list[n - 1];
+            for s in &data.sheets {
+                if !l.part.sheets.iter().any(|x| x.eq_ignore_ascii_case(s)) {
+                    l.part.sheets.push(s.clone());
+                }
+            }
+            for (si, at, v) in data.values {
+                let Some(name) = data.sheets.get(si) else {
+                    continue;
+                };
+                let Some(k) = l
+                    .part
+                    .sheets
+                    .iter()
+                    .position(|x| x.eq_ignore_ascii_case(name))
+                else {
+                    continue;
+                };
+                l.part.values.retain(|(s, a, _)| !(*s == k && *a == at));
+                l.part.values.push((k, at, v));
+            }
+            l.refreshed = true;
+            return n;
+        }
+        self.links.list.push(ExtLink {
+            part: LinkPart {
+                target: Some(to.target.clone()),
+                absolute: to.saved.then(|| format!("file:///{}", to.target)),
+                unsaved: !to.saved,
+                sheets: data.sheets,
+                values: data.values,
+                ..LinkPart::default()
+            },
+            orig: usize::MAX,
+            fresh: Some(to.clone()),
+            ..ExtLink::default()
+        });
+        n
+    }
+
+    /// `Workbook.SaveAs` of the workbook `old` (its name, or its path when it had one) as
+    /// `path`: the links to it are to its file now, as Excel changes them (the values stay).
+    pub fn relink_book(&mut self, old: &str, path: &str) {
+        for i in self.links_named(old) {
+            let l = &mut self.links.list[i];
+            match &mut l.fresh {
+                Some(to) => {
+                    *to = LinkTo {
+                        target: path.to_string(),
+                        saved: true,
+                    };
+                    l.part.target = Some(path.to_string());
+                    l.part.absolute = Some(format!("file:///{path}"));
+                    l.part.unsaved = false;
+                }
+                None => l.to = Some(path.to_string()),
+            }
+            self.links.changed = true;
+        }
+    }
+
+    /// Tells the workbook which other workbooks are open (`Links::open`).
+    pub fn set_open_books(&mut self, open: Vec<String>) {
+        self.links.open = open;
+    }
+
     /// The path of the workbook link `i` is to, as Excel shows it.
     fn link_path(&self, i: usize) -> Option<String> {
         let l = self.links.list.get(i)?;
@@ -229,7 +354,7 @@ impl Book {
     /// The formulas of the file the engine keeps by their values (the cells of the file with a
     /// formula the engine's cell has not): (sheet, cell, formula as the file writes it, the
     /// cells of an array formula).
-    fn kept_formulas(&self) -> Vec<(usize, CellRef, String, Option<RangeRef>)> {
+    pub(crate) fn kept_formulas(&self) -> Vec<(usize, CellRef, String, Option<RangeRef>)> {
         let mut out = Vec::new();
         for (si, ws) in self.file.sheet_collection().iter().enumerate() {
             let sheet = self.model.sheet(si);
@@ -276,8 +401,8 @@ impl Book {
         Some(format!("={}", self.shown_links(&text)))
     }
 
-    /// A formula with its links as Excel shows them while the workbooks they are to are closed:
-    /// `[1]Sheet1!A1` is `'C:\dir\[a.xlsx]Sheet1'!A1`, `[1]!Name` is `'C:\dir\a.xlsx'!Name`.
+    /// A formula with its links as Excel shows them: `[1]Sheet1!A1` is `'C:\dir\[a.xlsx]Sheet1'!A1`,
+    /// `[1]!Name` is `'C:\dir\a.xlsx'!Name`; while the workbook is open, `[a.xlsx]Sheet1!A1`.
     pub(crate) fn shown_links(&self, text: &str) -> String {
         let refs = link_refs(text);
         if refs.is_empty() {
@@ -289,7 +414,9 @@ impl Book {
             let Some(p) = self.link_path(n - 1) else {
                 continue;
             };
+            let open = self.links.open.iter().any(|o| o.eq_ignore_ascii_case(&p));
             let (dir, file) = split_path(&p);
+            let dir = if open { None } else { dir };
             // The separator of the path (`\` on Windows, `/` elsewhere).
             let sep = dir.map_or("\\", |d| &p[d.len()..d.len() + 1]);
             let quoted = span.start > 0 && text.as_bytes()[span.start - 1] == b'\'';
@@ -790,7 +917,8 @@ impl Book {
 
     /// The file `bytes` (written from this workbook, or the file it was read from edited) with
     /// its links as the workbook has them: those taken away gone, the others in their order,
-    /// the workbooks they are to and what they keep of them written again.
+    /// the workbooks they are to and what they keep of them written again, those made since
+    /// the file was read added.
     pub(crate) fn write_links(&self, bytes: &[u8]) -> Result<Vec<u8>> {
         if !self.links.changed {
             return Ok(bytes.to_vec());
@@ -800,18 +928,84 @@ impl Book {
         let mut pack = Package::open(bytes).map_err(failed)?;
         let mut replace: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         let mut remove: HashSet<String> = HashSet::new();
-        let kept: Vec<&LinkPart> = self
-            .links
-            .list
-            .iter()
-            .filter_map(|l| parts.get(l.orig))
-            .collect();
+        let mut add: Vec<(String, Vec<u8>)> = Vec::new();
         let gone: Vec<&LinkPart> = parts
             .iter()
             .enumerate()
             .filter(|(i, _)| !self.links.list.iter().any(|l| l.orig == *i))
             .map(|(_, p)| p)
             .collect();
+        // The relationships of the workbook: those of the links gone taken away, those of the
+        // new ones added (with parts of their own).
+        let rels_name = pack
+            .find("xl/_rels/workbook.xml.rels")
+            .unwrap_or("xl/_rels/workbook.xml.rels")
+            .to_string();
+        let rels = pack_part(&mut pack, &rels_name)?;
+        let mut used_ids: Vec<String> = package::relationships(&rels)
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        let mut used_parts: Vec<String> = pack.names().iter().map(|n| n.to_lowercase()).collect();
+        let mut rel_edits = Edits::default();
+        if !gone.is_empty() {
+            package::rels::remove(&rels, &mut rel_edits, |r| {
+                gone.iter().any(|g| g.rel_id == r.id)
+            });
+        }
+        let types_name = pack
+            .find(package::content_types::PART)
+            .unwrap_or(package::content_types::PART)
+            .to_string();
+        let types = pack_part(&mut pack, &types_name)?;
+        let mut type_edits = Edits::default();
+        for g in &gone {
+            package::content_types::remove_override(&types, &g.part, &mut type_edits);
+        }
+        let mut ids: Vec<String> = Vec::new();
+        for l in &self.links.list {
+            if let Some(p) = parts.get(l.orig) {
+                ids.push(p.rel_id.clone());
+                continue;
+            }
+            let Some(to) = &l.fresh else { continue };
+            let part = (1..)
+                .map(|k| format!("xl/externalLinks/externalLink{k}.xml"))
+                .find(|p| !used_parts.contains(&p.to_lowercase()))
+                .unwrap_or_default();
+            used_parts.push(part.to_lowercase());
+            let id = (1..)
+                .map(|n| format!("rId{n}"))
+                .find(|id| !used_ids.contains(id))
+                .unwrap_or_default();
+            used_ids.push(id.clone());
+            let target = part.trim_start_matches("xl/");
+            package::rels::add(&rels, &id, EXTERNAL_LINK, target, false, &mut rel_edits)
+                .ok_or_else(|| rels_name.clone())?;
+            package::content_types::add_override(
+                &types,
+                &part,
+                EXTERNAL_LINK_TYPE,
+                &mut type_edits,
+            );
+            let (doc, link_rels) = fresh_part(to, l, self.links.folder.as_deref());
+            add.push((package::rels_part_for(&part), link_rels.into_bytes()));
+            add.push((part, doc.into_bytes()));
+            ids.push(id);
+        }
+        if !rel_edits.is_empty() {
+            replace.insert(rels_name, rel_edits.apply(&rels).into_bytes());
+        }
+        if !type_edits.is_empty() {
+            replace.insert(types_name, type_edits.apply(&types).into_bytes());
+        }
+        for g in &gone {
+            for p in [g.part.clone(), package::rels_part_for(&g.part)] {
+                if let Some(n) = pack.find(&p) {
+                    remove.insert(n.to_string());
+                }
+            }
+        }
         // The workbook's list of its links.
         let wb_name = pack
             .find("xl/workbook.xml")
@@ -846,46 +1040,43 @@ impl Book {
                 Some((tag, None)) => (tag, "r:id".to_string()),
                 None => ("externalReference".to_string(), "r:id".to_string()),
             };
-            let text = if kept.is_empty() {
+            let text = if ids.is_empty() {
                 String::new()
             } else {
-                let items: String = kept
+                let items: String = ids
                     .iter()
-                    .map(|p| format!("<{tag} {attr}=\"{}\"/>", xml::escape_attr(&p.rel_id)))
+                    .map(|id| format!("<{tag} {attr}=\"{}\"/>", xml::escape_attr(id)))
                     .collect();
                 // The start tag as it was (it may declare the prefix of `r:id`).
                 let head = doc[open.span()].trim_end_matches('>').trim_end_matches('/');
                 format!("{head}>{items}</{}>", open.name)
             };
             edits.replace(open.start..end, text);
+        } else if !ids.is_empty() {
+            // After the sheets (and the function groups), as the schema has it.
+            let after = ["functionGroups", "sheets"].iter().find_map(|local| {
+                xml::tags(&doc, 0)
+                    .find(|t| t.local() == *local && (t.is_close() || t.is_empty()))
+                    .map(|t| t.end)
+            });
+            let Some(after) = after else {
+                return Err("xl/workbook.xml".to_string());
+            };
+            let r = if doc.contains("xmlns:r=") {
+                ""
+            } else {
+                " xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\""
+            };
+            let items: String = ids
+                .iter()
+                .map(|id| format!("<externalReference r:id=\"{}\"/>", xml::escape_attr(id)))
+                .collect();
+            edits.insert(
+                after,
+                format!("<externalReferences{r}>{items}</externalReferences>"),
+            );
         }
         replace.insert(wb_name, edits.apply(&doc).into_bytes());
-        if !gone.is_empty() {
-            let rels_name = "xl/_rels/workbook.xml.rels";
-            if let Some(name) = pack.find(rels_name).map(str::to_string)
-                && let Some((rels, _)) = pack.read_text(&name).map_err(failed)?
-            {
-                let mut edits = Edits::default();
-                package::rels::remove(&rels, &mut edits, |r| gone.iter().any(|g| g.rel_id == r.id));
-                replace.insert(name, edits.apply(&rels).into_bytes());
-            }
-            if let Some(name) = pack.find(package::content_types::PART).map(str::to_string)
-                && let Some((types, _)) = pack.read_text(&name).map_err(failed)?
-            {
-                let mut edits = Edits::default();
-                for g in &gone {
-                    package::content_types::remove_override(&types, &g.part, &mut edits);
-                }
-                replace.insert(name, edits.apply(&types).into_bytes());
-            }
-            for g in &gone {
-                for p in [g.part.clone(), package::rels_part_for(&g.part)] {
-                    if let Some(n) = pack.find(&p) {
-                        remove.insert(n.to_string());
-                    }
-                }
-            }
-        }
         // The links changed or read again.
         for l in &self.links.list {
             let Some(p) = parts.get(l.orig) else { continue };
@@ -908,7 +1099,7 @@ impl Book {
                 replace.insert(name, cached_xml(&doc, l).into_bytes());
             }
         }
-        pack.rewrite(&replace, &remove, &[]).map_err(failed)
+        pack.rewrite(&replace, &remove, &add).map_err(failed)
     }
 
     /// The relationships of a link's part with the workbook it is to made `to`: relative to the
@@ -944,9 +1135,55 @@ impl Book {
                 continue;
             };
             xml::set_attr(rels, t.span(), "Target", &target, &mut edits);
+            // A workbook that had never been saved has a file now.
+            if t.attr("Type")
+                .is_some_and(|ty| ty.eq_ignore_ascii_case(crate::external::PATH_MISSING))
+            {
+                xml::set_attr(rels, t.span(), "Type", LINK_PATH, &mut edits);
+            }
         }
         edits.apply(rels)
     }
+}
+
+/// The part of a new link to the workbook `to` (`l` has what it keeps of it), and the
+/// relationships of that part. `folder`: the folder of the workbook (a link to a workbook in it
+/// is written by its file name).
+fn fresh_part(to: &LinkTo, l: &ExtLink, folder: Option<&str>) -> (String, String) {
+    let alternate = if to.saved {
+        "<xxl21:alternateUrls><xxl21:absoluteUrl r:id=\"rId2\"/></xxl21:alternateUrls>"
+    } else {
+        ""
+    };
+    let doc = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<externalLink xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" mc:Ignorable=\"x14 xxl21\" xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\" xmlns:xxl21=\"http://schemas.microsoft.com/office/spreadsheetml/2021/extlinks2021\"><externalBook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rId1\">{alternate}</externalBook></externalLink>"
+    );
+    let rels = if to.saved {
+        let (dir, file) = split_path(&to.target);
+        let relative = match (folder, dir) {
+            (Some(f), Some(d)) if f.trim_end_matches(['\\', '/']).eq_ignore_ascii_case(d) => {
+                file.to_string()
+            }
+            _ => format!("file:///{}", to.target),
+        };
+        format!(
+            "<Relationship Id=\"rId2\" Type=\"{LINK_PATH}\" Target=\"{}\" TargetMode=\"External\"/><Relationship Id=\"rId1\" Type=\"{LINK_PATH}\" Target=\"{}\" TargetMode=\"External\"/>",
+            xml::escape_attr(&format!("file:///{}", to.target)),
+            xml::escape_attr(&relative)
+        )
+    } else {
+        format!(
+            "<Relationship Id=\"rId1\" Type=\"{}\" Target=\"{}\" TargetMode=\"External\"/>",
+            crate::external::PATH_MISSING,
+            xml::escape_attr(&to.target)
+        )
+    };
+    (
+        cached_xml(&doc, l),
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{rels}</Relationships>"
+        ),
+    )
 }
 
 /// A part as text (empty when it is not there).
