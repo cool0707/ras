@@ -56,6 +56,18 @@ Operations specific to VS Code (checking events in run mode, the shortcuts the s
 
 The same editing can be done from the command line (it can also be used when an AI agent fixes workbook data).
 
+### Which to use
+
+| To | Use |
+|---|---|
+| Enter and clear cells, insert and delete rows, columns and cells | `--set` / `--clear` / `--insert` / `--delete` (the same edits as `set`, `clear`, `insert` and `delete` of `--op`; the flags are shorter to type) |
+| Make the other edits (formats, column widths and row heights, fitting them, sorting, shapes...) | `--op` (the table below). Many edits: put them in a file for `--ops-file` |
+| Add, copy, remove and rename the sheets of the project's workbook | `ras sheet add` / `copy` / `remove` / `rename`, which also make, delete and rename the sheets' files in `objects/` |
+| Add, copy, remove and rename the sheets of a workbook without files in `objects/` (such as one for tests) | `sheet` of `--op` (changes only the workbook; on the project's workbook it warns) |
+| Edit while running or testing without Excel | The Excel stand-in from the program (`Range.value`, `Range.autoFit`...). To make many input workbooks, `ras book samples` |
+
+With both flags and `--op`, the edits of the flags (`--set` → `--clear` → `--insert` → `--delete`) come first, those of `--op` after, written at once. What each of the ways can do is in [the table of workbook operations](../../book-operations.md) (Japanese).
+
 ### Entering, clearing, inserting and deleting cells
 
 ```sh
@@ -114,6 +126,7 @@ ras book edit Book.xlsm --op '{"op":"advancedFilter","sheet":"Sheet1","range":"A
 ras book edit Book.xlsm --op '{"op":"view","sheet":"Sheet1","view":"pageBreakPreview","zoom":70,"gridlines":false,"headings":false}'   # how the sheet is shown ("view": normal / pageBreakPreview / pageLayout)
 ras book edit Book.xlsm --op '{"op":"printArea","sheet":"Sheet1","range":"A1:H40"}'   # print area ("A1:H40 J1:K5" for several, "off":true clears it)
 ras book edit Book.xlsm --op '{"op":"pageBreak","sheet":"Sheet1","at":"A21"}'   # page break (above and left of the cell; "off":true removes it, "reset":true removes them all)
+ras book edit Book.xlsm --op '{"op":"fit","sheet":"Sheet1","range":"A:D"}'   # AutoFit column widths ("3:10" for row heights; "range":"A1:D20","columns":true fits to those cells only; text widths are estimated from the font's name and size)
 ```
 
 ## How writing works and its limits

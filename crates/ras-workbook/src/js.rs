@@ -409,6 +409,7 @@ pub const METHODS: &[&str] = &[
     "showAll",
     "advancedFilter",
     "setHidden",
+    "autoFit",
     "hidden",
     "visibleAreas",
     "specialCells",
@@ -672,6 +673,10 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
                 a.b(4),
             )
             .map(|()| Json::Null)
+        }
+        "autoFit" => {
+            let (i, r) = a.sheet_range(b, 0)?;
+            b.auto_fit(i, r, a.b(5)).map(|()| Json::Null)
         }
         "hidden" => {
             let i = sheet(b, a.u(0))?;

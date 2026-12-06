@@ -125,6 +125,8 @@ pub enum BookCommand {
         controls: Option<PathBuf>,
     },
     /// ブックのセルを Excel と同じように編集して、ファイルに書き込む（入力・クリア・コピーと移動・セルと行と列の挿入と削除）
+    ///
+    /// 入力・クリア・挿入・削除はフラグ（--set / --clear / --insert / --delete）でも --op の JSON でも指定できる。ほかの編集（書式・列の幅と行の高さ・自動調整の fit・並べ替え・フィルター・図形など）は --op で指定する。フラグの編集が先、--op が後で、まとめて 1 回で書き込む。プロジェクトのブックのシートの追加・複製・削除・名前の変更は、objects/ のファイルも一緒に変える ras sheet で行う（--op の sheet はブックだけを変える。テスト用のブックなど、objects/ にファイルの無いブックに使う）
     Edit {
         /// 対象ブック（省略時は ras.toml の project.workbook）
         file: Option<PathBuf>,
@@ -146,7 +148,7 @@ pub enum BookCommand {
         /// セルの挿入・削除で、ほかのセルを動かす向き（挿入: down / right、削除: up / left。既定は上下）
         #[arg(long, value_name = "DIR")]
         shift: Option<String>,
-        /// 編集を JSON で指定する（1 つの編集か、その配列。例: '{"op":"copy","from":"A1:B2","to":"D1"}'）。複数指定できる
+        /// 編集を JSON で指定する（1 つの編集か、その配列。例: '{"op":"copy","from":"A1:B2","to":"D1"}'、'{"op":"fit","range":"A:C"}'）。複数指定できる
         #[arg(long, value_name = "JSON")]
         op: Vec<String>,
         /// 編集の JSON を読むファイル（`-` で標準入力）
@@ -685,6 +687,8 @@ pub struct EditArgs<'a> {
     pub shift: Option<&'a str>,
     pub op: &'a [String],
     pub ops_file: Option<&'a Path>,
+    /// The workbook is the project's: its sheets have files in `objects/`.
+    pub project_book: bool,
 }
 
 /// The edits of the command line, in the order: `--set`, `--clear`, `--insert`, `--delete`, then
@@ -782,6 +786,15 @@ fn edit_file(
     let sheet = args.sheet.map(str::to_string).or(first);
     edit_args.sheet = sheet.as_deref();
     let mut ops = edit_ops(&edit_args)?;
+    if args.project_book && ops.iter().any(|o| matches!(o, patch::Op::Sheet { .. })) {
+        eprintln!(
+            "{}",
+            tr!(
+                "warning: --op の sheet は objects/ のファイルを変えません。プロジェクトのブックのシートの追加・複製・削除・名前の変更は `ras sheet` で行ってください",
+                "warning: the sheet edit of --op leaves the files of objects/ as they are. Add, copy, remove and rename the sheets of the project's workbook with `ras sheet`"
+            )
+        );
+    }
     // The links to other workbooks are from the folder of the workbook.
     patch::in_folder(&mut ops, file.parent().unwrap_or(Path::new(".")));
     let locked = || {

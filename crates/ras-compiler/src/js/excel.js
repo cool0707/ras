@@ -1349,7 +1349,14 @@ module.exports = function createExcel(rt, addon, options) {
             }
             return true;
         }
+        /** Rows as tall as their text, columns as wide (the fonts' sizes estimated). Of whole rows or
+         * columns, or of `Rows` / `Columns`; of other cells error 1004, as in Excel. */
         AutoFit() {
+            const columns = this.$mode === "cols" ? true : this.$mode === "rows" ? false : this.$isCols() ? true : this.$isRows() ? false : null;
+            if (columns === null) throw new RasError(L("Range クラスの AutoFit メソッドが失敗しました。", "AutoFit method of Range class failed"), 1004, "Microsoft Excel");
+            // The objects of the sheet are placed on the sizes as they were.
+            objectsOf(this.$sheet);
+            this.$each((a, b, i) => b.autoFit(i, ...a.$bounds(), columns), true);
             return true;
         }
         Merge(across) {
