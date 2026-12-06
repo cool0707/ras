@@ -6622,3 +6622,49 @@ fn a_table_is_filtered_by_its_headings_buttons() {
         assert!(apply(&made, &ops(bad)).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn a_table_grows_and_its_calculated_columns_go_on() {
+    let made = apply(
+        BOOK,
+        &ops(r#"[{"op":"values","at":"M1","rows":[["name","n","x"],["a",1,null],["b",2,null]]},{"op":"table","range":"M1:O3","name":"T"},{"op":"set","range":"O2:O3","text":"=[@n]*10"},{"op":"set","range":"S1","text":"=SUM(T[n])"}]"#),
+    )
+    .unwrap();
+    // A row typed below, then the table grown over it (as the sheet's page sends them).
+    let out = apply(
+        &made,
+        &ops(r#"[{"op":"tableResize","table":"T","range":"M1:O4"},{"op":"set","range":"M4","text":"c"},{"op":"set","range":"N4","text":"3"},{"op":"set","range":"P1","text":"合計"},{"op":"tableResize","table":"T","range":"M1:P4"}]"#),
+    )
+    .unwrap();
+    assert_eq!(cell(&out, "Data", "O4", Read::Formula), "=[@n]*10");
+    assert_eq!(cell(&out, "Data", "O4", Read::Value), "30");
+    assert_eq!(cell(&out, "Data", "S1", Read::Value), "6");
+    let table = parts(&out)
+        .into_values()
+        .map(|v| String::from_utf8_lossy(&v).into_owned())
+        .find(|t| t.contains("displayName=\"T\""))
+        .unwrap();
+    assert!(
+        table.contains("ref=\"M1:P4\"") && table.contains("<autoFilter ref=\"M1:P4\""),
+        "{table}"
+    );
+    assert!(
+        table.contains("<tableColumns count=\"4\">") && table.contains("name=\"合計\""),
+        "{table}"
+    );
+    // A column added without a heading gets one, written into its cell.
+    let wider = apply(
+        &out,
+        &ops(r#"{"op":"tableResize","table":"T","range":"M1:Q4"}"#),
+    )
+    .unwrap();
+    assert_eq!(cell(&wider, "Data", "Q1", Read::Value), "列1");
+    // What it does not take.
+    for bad in [
+        r#"{"op":"tableResize","table":"X","range":"M1:O4"}"#,
+        r#"{"op":"tableResize","table":"T","range":"M2:O4"}"#,
+        r#"{"op":"tableResize","table":"T","range":"M1:O1"}"#,
+    ] {
+        assert!(apply(&made, &ops(bad)).is_err(), "{bad}");
+    }
+}

@@ -1090,6 +1090,203 @@ pub(super) fn table(
     s.finish(Some(doc))
 }
 
+/// The table `name` of sheet `sheet` made to cover `range` (テーブルのサイズ変更,
+/// `ListObject.Resize`): its headings stay in their row and it starts where it did; the
+/// columns added are named by their headings (`列1`… for the empty ones, written into them),
+/// those taken away go. The columns whose rows all have the same formula (calculated columns)
+/// continue it into the rows added, as Excel does.
+pub(super) fn table_resize(
+    bytes: &[u8],
+    sheet: &str,
+    name: &str,
+    range: RangeRef,
+) -> Result<Vec<u8>> {
+    let mut s = Sheet::open(bytes, sheet)?;
+    let mut found = None;
+    for (_, kind, part, _) in s.rels()? {
+        if !kind.ends_with("/table") {
+            continue;
+        }
+        let Some(doc) = s.text(&part)? else {
+            continue;
+        };
+        let Some(t) = scan::tags(&doc, 0).find(|t| !t.is_close() && t.local() == "table") else {
+            continue;
+        };
+        if scan::attr(&doc, t.start..t.end, "displayName")
+            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+        {
+            found = Some((part, doc));
+            break;
+        }
+    }
+    let Some((part, doc)) = found else {
+        return Err(ras_i18n::trf!(
+            "テーブル `{name}` がありません",
+            "No table `{name}`"
+        ));
+    };
+    let root = tree(&doc, &part)?;
+    let old = root
+        .attr(&doc, "ref")
+        .and_then(|r| RangeRef::parse(&r.replace('$', "")))
+        .ok_or_else(|| ras_i18n::trf!("{part} を読み取れません", "Cannot read {part}"))?;
+    let header = root.attr(&doc, "headerRowCount").is_none_or(|n| n != "0");
+    let totals: u32 = root
+        .attr(&doc, "totalsRowCount")
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0);
+    if range.start != old.start {
+        return Err(ras_i18n::tr!(
+            "テーブルの見出しは同じ行のままで、範囲は元のテーブルと同じセルから始めてください",
+            "The headings of a table stay in their row, and the range starts at the same cell as the table"
+        )
+        .into());
+    }
+    if range.height() < 1 + u32::from(header) + totals {
+        return Err(ras_i18n::tr!(
+            "テーブルには 1 行以上のデータの行が必要です",
+            "A table needs one row of data or more"
+        )
+        .into());
+    }
+    if range == old {
+        return Ok(bytes.to_vec());
+    }
+    // The headings of the columns added, and the formulas to continue.
+    let mut book = Book::open_bytes(bytes)?;
+    let si = sheet_index(&book, sheet)?;
+    let mut ops: Vec<Op> = Vec::new();
+    let names_now: Vec<String> = root
+        .child("tableColumns")
+        .map(|c| {
+            c.children
+                .iter()
+                .filter(|c| c.local() == "tableColumn")
+                .filter_map(|c| c.attr(&doc, "name"))
+                .collect()
+        })
+        .unwrap_or_default();
+    let keep = names_now.len().min(range.width() as usize);
+    let mut names: Vec<String> = names_now[..keep].to_vec();
+    if header && range.width() as usize > keep {
+        let head = RangeRef::new(
+            CellRef::new(range.start.row, range.start.col + keep as u32),
+            CellRef::new(range.start.row, range.end.col),
+        );
+        // (Each column's heading as it shows, empty ones too.)
+        let mut shown: Vec<String> = book
+            .get(si, head, crate::book::Read::Text)?
+            .into_iter()
+            .next()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|v| match v {
+                crate::book::Val::Text(t) => t,
+                _ => String::new(),
+            })
+            .collect();
+        shown.resize(head.width() as usize, String::new());
+        let all: Vec<String> = names.iter().cloned().chain(shown.iter().cloned()).collect();
+        let made = headings(&all);
+        for (i, text) in shown.iter().enumerate() {
+            let name = made[keep + i].clone();
+            if text.trim().is_empty() || *text != name {
+                ops.push(Op::Set {
+                    sheet: sheet.to_string(),
+                    range: RangeRef::cell(CellRef::new(range.start.row, head.start.col + i as u32)),
+                    text: name.clone(),
+                });
+            }
+            names.push(name);
+        }
+    }
+    while names.len() < range.width() as usize {
+        names.push(format!("列{}", names.len() + 1));
+    }
+    // (Calculated columns: every row of data of the column has the same formula.)
+    let first = old.start.row + u32::from(header);
+    let last_old = old.end.row - totals;
+    let last_new = range.end.row - totals;
+    if last_new > last_old && last_old >= first {
+        for c in old.start.col..=old.end.col.min(range.end.col) {
+            let mut r1c1: Vec<String> = Vec::new();
+            let column = RangeRef::new(CellRef::new(first, c), CellRef::new(last_old, c));
+            for row in book.get(si, column, crate::book::Read::FormulaR1C1)? {
+                r1c1.push(match row.into_iter().next() {
+                    Some(crate::book::Val::Text(s)) => s,
+                    _ => String::new(),
+                });
+            }
+            if r1c1.first().is_some_and(|f| f.starts_with('='))
+                && r1c1.iter().all(|f| *f == r1c1[0])
+            {
+                ops.push(Op::Autofill {
+                    sheet: sheet.to_string(),
+                    from: RangeRef::cell(CellRef::new(last_old, c)),
+                    to: RangeRef::new(CellRef::new(last_old, c), CellRef::new(last_new, c)),
+                });
+            }
+        }
+    }
+    let bytes = if ops.is_empty() {
+        bytes.to_vec()
+    } else {
+        super::apply(bytes, &ops)?
+    };
+    // The table's part: its range, its filter's, its columns.
+    let mut s = Sheet::open(&bytes, sheet)?;
+    let doc = s.text(&part)?.unwrap_or_default();
+    let root = tree(&doc, &part)?;
+    let a1 = range.a1();
+    let mut edits = Edits::default();
+    let open = root.open.clone();
+    scan::set_attr(&doc, open, "ref", &a1, &mut edits);
+    if let Some(f) = root.child("autoFilter") {
+        let filter = RangeRef::new(
+            range.start,
+            CellRef::new(range.end.row - totals, range.end.col),
+        );
+        scan::set_attr(&doc, f.open.clone(), "ref", &filter.a1(), &mut edits);
+    }
+    if let Some(list) = root.child("tableColumns") {
+        let p = scan::prefix(root.name);
+        let have: Vec<_> = list
+            .children
+            .iter()
+            .filter(|c| c.local() == "tableColumn")
+            .collect();
+        let mut top: u32 = have
+            .iter()
+            .filter_map(|c| c.attr(&doc, "id").and_then(|i| i.parse().ok()))
+            .max()
+            .unwrap_or(0);
+        let mut inner = String::new();
+        for (i, name) in names.iter().enumerate() {
+            match have.get(i) {
+                Some(c) => inner.push_str(&doc[c.span()]),
+                None => {
+                    top += 1;
+                    inner.push_str(&format!(
+                        "<{p}tableColumn id=\"{top}\" name=\"{}\"/>",
+                        scan::escape(name)
+                    ));
+                }
+            }
+        }
+        edits.replace(
+            list.span(),
+            format!(
+                "<{p}tableColumns count=\"{}\">{inner}</{p}tableColumns>",
+                names.len()
+            ),
+        );
+    }
+    let text = edits.apply(&doc);
+    s.put(&part, text);
+    s.finish(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

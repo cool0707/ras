@@ -63,6 +63,8 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | 色・アイコンでの並べ替え | ✓ 見出しの ▾ → 色で並べ替え、右クリック → 選択したセルの色（フォントの色・アイコン）を上に表示、並べ替えのダイアログの並べ替えのキー（セルの色・フォントの色・条件付き書式のアイコン。上・下） | ✓ `sort` のキーの `fillColor`・`fontColor`・`icon`（`desc` で下に置く） | ✓ `Worksheet.sort.sortFields.add` の `xlSortOnCellColor`・`xlSortOnFontColor`・`xlSortOnIcon`、`SortField.sortOnValue`・`setIcon` |
 | フィルターオプション | ✓ | ✓ `advancedFilter`・`showAll` | ✓ `advancedFilter`・`showAllData` |
 | テーブルの作成 | ✓ Ctrl+T | ✓ `table` | ✗ `listObjects.add`（読むのは ✓） |
+| テーブルのサイズ変更・自動拡張・集計列 | ✓ すぐ下の行・すぐ右の列への入力で広がる、空の列への数式で集計列 | ✓ `tableResize`（集計列は新しい行に続く） | ✗ `ListObject.resize` |
+| 構造化参照の入力 | ✓ 数式の入力中のクリック（`[@列]`・`テーブル[@列]`・`テーブル[列]`） | ―（数式の文字列で書く） | ―（計算は ✓） |
 | 入力規則の作成・編集 | ✓ | ✓ `validation`・`validate` | ✓ `Range.validation`（`add`・`modify`・`delete`・プロパティ） |
 | 名前の定義 | ✓ | ✓ `name` | ✓ `Names.add`・`Name.delete`（コメントは ✗） |
 | 小計・ピボットテーブル | ✗ | ✗ | ✗ |

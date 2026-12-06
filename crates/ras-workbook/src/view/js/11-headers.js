@@ -175,7 +175,7 @@
         const b = td.getBoundingClientRect();
         if (b.right - e.clientX > 20) return null;
         // (The button of a table's heading: the table's filter.)
-        const table = td.classList.contains("tfilter") ? (view.sheet.tables || []).find((t) => t.range[0] === td.r && td.c >= t.range[1] && td.c <= t.range[3]) || null : null;
+        const table = td.classList.contains("tfilter") ? (view.sheet.tables || []).find((t) => t.range && t.range[0] === td.r && td.c >= t.range[1] && td.c <= t.range[3]) || null : null;
         if (td.classList.contains("tfilter") && !table) return null;
         return { r: td.r, c: td.c, td, table };
     }

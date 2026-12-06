@@ -369,6 +369,12 @@ pub enum Op {
         header: bool,
         name: Option<String>,
     },
+    /// The table `table` made to cover `range` (テーブルのサイズ変更): see `insert::table_resize`.
+    TableResize {
+        sheet: String,
+        table: String,
+        range: RangeRef,
+    },
     /// A conditional format put on the cells of `ranges` (ホーム > 条件付き書式), first in
     /// priority; None: the rules of those cells cleared ("選択したセルからルールをクリア",
     /// "シート全体からルールをクリア" with the whole sheet).
@@ -702,6 +708,7 @@ impl Op {
                 | Op::Link { .. }
                 | Op::Note { .. }
                 | Op::Table { .. }
+                | Op::TableResize { .. }
                 | Op::Shape { .. }
                 | Op::Picture { .. }
                 | Op::Object { .. }
@@ -1431,6 +1438,11 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     author: text("author").unwrap_or_default(),
                 }
             }
+            "tableResize" => Op::TableResize {
+                sheet,
+                table: text("table").filter(|n| !n.trim().is_empty()).ok_or(ras_i18n::tr!("テーブルの名前 `table` がありません", "The name of the table, `table`, is missing"))?,
+                range: range_of(o, "range")?,
+            },
             "table" => Op::Table {
                 sheet,
                 range: range_of(o, "range")?,
@@ -2714,6 +2726,11 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
                 };
                 insert::table(&bytes, sheet, range, name.as_deref())?
             }
+            Op::TableResize {
+                sheet,
+                table,
+                range,
+            } => insert::table_resize(&bytes, sheet, table, *range)?,
             Op::View { sheet, change } => page::view(&bytes, sheet, change)?,
             Op::PrintArea { sheet, areas } => page::set_own_name(
                 &bytes,
@@ -3923,6 +3940,7 @@ fn run(
         | Op::Link { .. }
         | Op::Note { .. }
         | Op::Table { .. }
+        | Op::TableResize { .. }
         | Op::Shape { .. }
         | Op::Picture { .. }
         | Op::Object { .. }

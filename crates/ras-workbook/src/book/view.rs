@@ -1317,7 +1317,32 @@ impl Book {
             "tabColor": self.tab_color(si).map(|c| { let c = c as u32; format!("#{:02x}{:02x}{:02x}", c & 0xff, (c >> 8) & 0xff, (c >> 16) & 0xff) }),
         });
         out["split"] = split.unwrap_or(Json::Null);
-        out["tables"] = json!(table_ranges);
+        // Every table: its name, its range (`ref`), whether it has a row of headings and how
+        // many rows of totals, its columns' names; with a filter, the filter's (`range`,
+        // `columns`).
+        let mut tables: Vec<Json> = Vec::new();
+        if let Ok(ws) = self.file.sheet(si) {
+            for t in ws.tables() {
+                let (a, b) = t.area();
+                let at = RangeRef::new(
+                    CellRef::new(a.row_num().saturating_sub(1), a.col_num().saturating_sub(1)),
+                    CellRef::new(b.row_num().saturating_sub(1), b.col_num().saturating_sub(1)),
+                );
+                let mut j = json!({
+                    "name": t.display_name(),
+                    "ref": [at.start.row, at.start.col, at.end.row, at.end.col],
+                    "header": t.header_row_count() > 0,
+                    "totals": t.totals_row_count(),
+                    "names": t.columns().iter().map(|c| c.name().to_string()).collect::<Vec<_>>(),
+                });
+                if let Some(f) = table_ranges.iter().find(|f| f["name"] == j["name"]) {
+                    j["range"] = f["range"].clone();
+                    j["columns"] = f["columns"].clone();
+                }
+                tables.push(j);
+            }
+        }
+        out["tables"] = json!(tables);
         // The groups of rows and columns (データ > アウトライン).
         out["outline"] = self.outline_view(si).unwrap_or(Json::Null);
         // How it is printed (ページ レイアウト > ページ設定).
