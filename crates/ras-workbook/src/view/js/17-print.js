@@ -280,8 +280,9 @@
     }
 
     // ---- 表示 > ページ レイアウト: the pages in place of the grid. A click on a cell selects it
-    // (the formula bar and the ribbon work on it), a double click goes back to 標準 to type in
-    // it; a click on the header or the footer opens ページ設定 there.
+    // (the formula bar and the ribbon work on it); it is typed into where it is on its page, as
+    // in 標準 (the box typed into is put over it: `pagedBox`); a click on the header or the
+    // footer opens ページ設定 there.
 
     let paged = null;
     const pagedScroll = {};
@@ -301,13 +302,25 @@
         const shown = list.length ? list.slice(0, 200) : [null];
         shown.forEach((page, n) => papers.appendChild(paperOf(v, page, n, Math.max(1, list.length))));
         if (list.length > shown.length) host.appendChild(el("div", "pagednote", T(`${list.length} ページのうち ${shown.length} ページを表示しています`, `Showing ${shown.length} of ${list.length} pages`)));
-        paged = { host, papers, sheet: v.sheet.name };
+        // (The first copy of each cell, where it is typed into.)
+        const cells = new Map();
+        for (const td of papers.querySelectorAll(".ppiece td")) {
+            const key = td.r * KEY + td.c;
+            if (td.r !== undefined && !cells.has(key)) cells.set(key, td);
+        }
+        paged = { host, papers, sheet: v.sheet.name, cells };
         zoomPaged();
         host.addEventListener("mousedown", (e) => {
             if (e.button !== 0) return;
             const td = e.target.closest("td");
             if (td && td.r !== undefined) {
                 e.preventDefault();
+                // A formula being typed: the cell clicked goes into it (Shift: the range to it).
+                if (entry && pointable()) {
+                    const p = entry.point;
+                    pointTo(e.shiftKey && p ? p.anchor : [td.r, td.c], [td.r, td.c], "cells");
+                    return;
+                }
                 if (entry) commit(null);
                 if (!entry) setSel(e.shiftKey && sel ? { kind: "cells", nr: sel.ar, nc: sel.ac, fr: td.r, fc: td.c } : { kind: "cells", nr: td.r, nc: td.c, fr: td.r, fc: td.c }, false);
                 focusGrid();
@@ -319,7 +332,15 @@
         });
         host.addEventListener("dblclick", (e) => {
             const td = e.target.closest("td");
-            if (td && td.r !== undefined) saveView({ view: "normal" });
+            if (!td || td.r === undefined || entry) return;
+            // Run mode: `BeforeDoubleClick` first, as on the grid.
+            if (runMode && view && sel) {
+                postRun({ op: "doubleClick", sheet: view.sheet.name, range: address(sel.ar, sel.ac) }, (m) => {
+                    if (!m.cancel && !entry) beginEntry("edit", null, "cell");
+                });
+                return;
+            }
+            beginEntry("edit", null, "cell");
         });
         const at = pagedScroll[v.sheet.name];
         if (at) host.scrollTo(at[0], at[1]);
@@ -344,8 +365,19 @@
             if (scroll) active.scrollIntoView({ block: "nearest", inline: "nearest" });
         }
     }
-    // The keys of the grid that would type into a cell not shown: left out on the pages.
-    const pagedKey = (e) => !!paged && !(e.ctrlKey || e.metaKey) && !e.altKey && (e.key.length === 1 || e.key === "F2" || e.key === "Backspace" || e.key === "Enter" || e.key === "Tab");
+    // Where the cell r, c is on the pages (its first copy): the body of its page, and its box
+    // there in the body's own units (the page's scale and the zoom apply to what is put in it).
+    function pagedBox(r, c) {
+        const td = paged && paged.cells.get(r * KEY + c);
+        if (!td) return null;
+        const body = td.closest(".ppbody");
+        let [x, y] = [0, 0];
+        for (let n = td; n && n !== body; n = n.offsetParent) {
+            x += n.offsetLeft;
+            y += n.offsetTop;
+        }
+        return { body, x, y, w: td.offsetWidth, h: td.offsetHeight };
+    }
 
     // ---- 印刷プレビュー and printing
 

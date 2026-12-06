@@ -550,10 +550,17 @@
 
     function placeEditor() {
         if (!view || !sel) return;
-        if (ed.parentNode !== view.wrap) view.wrap.insertBefore(ed, view.refs);
-        if (red.parentNode !== view.wrap) view.wrap.insertBefore(red, view.refs);
         const o = ownerOf(sel.ar, sel.ac) || [sel.ar, sel.ac, sel.ar, sel.ac];
-        const b = boxOf(o[0], o[1], o[2], o[3]);
+        // (In ページ レイアウト, over the cell on its page.)
+        const onPage = pagedBox(o[0], o[1]);
+        for (const t of [ed, red]) {
+            if (onPage ? t.parentNode === onPage.body : t.parentNode === view.wrap) continue;
+            const focused = document.activeElement === t;
+            if (onPage) onPage.body.appendChild(t);
+            else view.wrap.insertBefore(t, view.refs);
+            if (focused) t.focus({ preventScroll: true });
+        }
+        const b = onPage || boxOf(o[0], o[1], o[2], o[3]);
         if (!b) return;
         const on = !!entry && entry.where === "cell";
         const rich = on && !!entry.rich;
@@ -563,7 +570,7 @@
         red.classList.toggle("on", rich);
         for (const t of [ed, red]) {
             Object.assign(t.style, { left: `${b.x}px`, top: `${b.y}px`, width: "", height: "", font: "", paddingTop: "", color: "" });
-            pinTo(t, pinOf(view, b));
+            pinTo(t, onPage ? "" : pinOf(view, b));
         }
         view.selbox.classList.remove("overx", "overy");
         if (!on) return;
