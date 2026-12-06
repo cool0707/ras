@@ -48,9 +48,8 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
-| 5 | P3 | ほかのシートを参照するシートの別のブックへのコピー・移動（Excel では外部参照になる。今はエラー 445）、`Sheets(Array(...)).Copy` / `Move`（互換レイヤーにシートの配列が無い）、コピーしたシートのモジュールのイベント | `ras check --target stand-in` の残り。外部参照は、互換レイヤーが外部参照の数式とリンクのパートを作れるようになってから。ブックの中身によるため静的には分からない |
 
-シートプレビュー・`ras book edit` にあって互換レイヤーに無い操作は、下の「3 つの入口を揃える」にあります。Excel と違う結果になる既知の点は [検証状況](site/guide/status.md#検証状況) にあります。
+今は残っている作業はありません。シートプレビュー・`ras book edit` にあって互換レイヤーに無い操作は、下の「3 つの入口を揃える」にあります。Excel と違う結果になる既知の点は [検証状況](site/guide/status.md#検証状況) にあります。
 
 ## シートプレビュー・ブックのツール
 
@@ -89,7 +88,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 2 | CLI からの実行（`ras run`。`--arg`・`--event`） | CLI | §14.13、[Excel なしで動かす](site/guide/run.md) |
 | 3 | ブックをテキストで見る・比べる（`ras book dump` / `diff`。`--styles`） | ブックのツール | §14.14、[ブックを見る・比べる](site/guide/book.md) |
 | 4 | 機械可読の診断（`--message-format json`）とエラーの説明（`ras explain`） | CLI | §14.15 |
-| 5 | 互換レイヤーで使えない API の事前警告（`ras check --target stand-in`）。互換レイヤーが作るオブジェクト（`Characters`・`Window`・`SortFields`・`ListRows`・`AutoFilter`・`FileDialogFilters` など）のメンバーと、互換レイヤーに無いオブジェクト（`Excel.Chart` など）の型の警告。型定義で `object` だったメンバー（`Range.areas`・`Worksheet.hPageBreaks`・`tab`・`displayFormat`・`Shape.controlFormat`・`Chart.chartTitle` など）の型を定めて、そのメンバーも検査する。別のブック・新しいブックへのシートのコピー・移動を互換レイヤーで実行（Excel 2021 で測ったとおり） | 互換レイヤー | §14.15、§14.10.8 |
+| 5 | 互換レイヤーで使えない API の事前警告（`ras check --target stand-in`）。互換レイヤーが作るオブジェクト（`Characters`・`Window`・`SortFields`・`ListRows`・`AutoFilter`・`FileDialogFilters` など）のメンバーと、互換レイヤーに無いオブジェクト（`Excel.Chart` など）の型の警告。型定義で `object` だったメンバー（`Range.areas`・`Worksheet.hPageBreaks`・`tab`・`displayFormat`・`Shape.controlFormat`・`Chart.chartTitle` など）の型を定めて、そのメンバーも検査する。別のブック・新しいブックへのシートのコピー・移動を互換レイヤーで実行（Excel 2021 で測ったとおり）。ほかのシートへの参照は外部参照（リンクのパートと値）にし、`Sheets(Array(...)).Copy` / `Move` / `Delete`、同じブックでコピーしたシートのモジュールのイベント（`this` とモジュールの変数はコピーのもの）も。Excel 2021 で確認（2026-12-07） | 互換レイヤー | §14.15、§14.10.8 |
 | 6 | ダイアログ・外部呼び出しの置き換え（`ras run` のオプション、`launch.json` の `answers`） | 実行 | §14.13、[Excel なしで動かす](site/guide/run.md) |
 | 7 | シートの表示と編集（シートプレビュー、`ras book view` / `edit`）。すべての編集を Excel で開いて確認（残りは上） | シートプレビュー | §14.14、[ブックを編集する](site/guide/book-edit.md) |
 | 8 | AI 向けの短いドキュメント（`AGENTS.md`・[早見表](cheatsheet.md)・`llms.txt`） | CLI | [AI エージェントと使う](site/guide/ai.md) |

@@ -2,7 +2,7 @@
 
 RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。型定義で `object` を返すメンバー（互換レイヤーに無いオブジェクトを返す `Worksheet.queryTables` など、値によって種類の変わる `selection`・`FormatConditions.item` など、引数の有無で単体とコレクションが変わる `Worksheet.chartObjects(...)` など）が返すオブジェクトのメンバーは、型が分からないため検査しません。
 
-929 / 1513 個のメンバーを互換レイヤーで使えます。
+933 / 1513 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -1311,18 +1311,18 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Sheets
 
-5 / 13 個
+9 / 13 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
 | `add` | `Sheets.Add` | ✓ |
-| `application` | `Sheets.Application` | ✗ |
-| `copy` | `Sheets.Copy` | ✗ |
+| `application` | `Sheets.Application` | ✓ |
+| `copy` | `Sheets.Copy` | ✓ |
 | `count` | `Sheets.Count` | ✓ |
-| `delete` | `Sheets.Delete` | ✗ |
+| `delete` | `Sheets.Delete` | ✓ |
 | `fillAcrossSheets` | `Sheets.FillAcrossSheets` | ✗ |
 | `item` | `Sheets.Item` | ✓ |
-| `move` | `Sheets.Move` | ✗ |
+| `move` | `Sheets.Move` | ✓ |
 | `parent` | `Sheets.Parent` | ✓ |
 | `printOut` | `Sheets.PrintOut` | ✗ |
 | `printPreview` | `Sheets.PrintPreview` | ✗ |

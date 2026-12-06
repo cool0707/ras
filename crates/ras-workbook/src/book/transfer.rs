@@ -113,6 +113,9 @@ impl Uses {
     }
 }
 
+/// Ranges of sheets read, by the sheets' names.
+type Reads = Vec<(String, RangeRef)>;
+
 /// A defined name Excel keeps for itself (`_xlnm.Print_Area`…).
 fn builtin(name: &str) -> bool {
     name.to_ascii_lowercase().starts_with("_xlnm.")
@@ -343,7 +346,7 @@ impl Book {
         sis: &[usize],
         news: &[String],
         link: Option<usize>,
-    ) -> std::result::Result<(Vec<NameOut>, Vec<(String, RangeRef)>), String> {
+    ) -> std::result::Result<(Vec<NameOut>, Reads), String> {
         let olds: Vec<String> = sis
             .iter()
             .map(|&si| self.sheet_name(si).unwrap_or_default().to_string())

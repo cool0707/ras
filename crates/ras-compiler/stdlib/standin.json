@@ -130,8 +130,12 @@
  "Sheets": {
   "members": [
    "Add",
+   "Application",
+   "Copy",
    "Count",
+   "Delete",
    "Item",
+   "Move",
    "Parent",
    "Select"
   ],
