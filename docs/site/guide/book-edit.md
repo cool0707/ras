@@ -56,6 +56,18 @@ VS Code だけの操作（実行モードでのイベントの確認、シート
 
 同じ編集をコマンドラインから行えます（AI エージェントがブックのデータを直すときにも使えます）。
 
+### どれを使うか
+
+| したいこと | 使うもの |
+|---|---|
+| セルの入力・クリア、行・列・セルの挿入と削除 | `--set` / `--clear` / `--insert` / `--delete`（`--op` の `set`・`clear`・`insert`・`delete` と同じ編集。手で打つならフラグが短い） |
+| そのほかの編集（書式・列の幅と行の高さ・自動調整・並べ替え・図形など） | `--op`（下の表）。たくさんの編集はファイルにまとめて `--ops-file` |
+| プロジェクトのブックのシートの追加・複製・削除・名前の変更 | `ras sheet add` / `copy` / `remove` / `rename`。`objects/` のシートのファイルも一緒に作る・消す・名前を変える |
+| テスト用のブックなど、`objects/` にファイルの無いブックのシートの追加・複製・削除・名前の変更 | `--op` の `sheet`（ブックだけを変える。プロジェクトのブックに使うと警告が出る） |
+| Excel なしでの実行・テストの中での編集 | プログラムから Excel 互換レイヤー（`Range.value`・`Range.autoFit` など）。入力用のブックをまとめて作るなら `ras book samples` |
+
+フラグと `--op` を一緒に指定すると、フラグの編集（`--set` → `--clear` → `--insert` → `--delete`）が先、`--op` が後で、1 回で書き込みます。できる操作の入口ごとの対応は [ブックの操作の対応表](../../book-operations.md) にあります。
+
 ### セルの入力・クリア・挿入・削除
 
 ```sh
@@ -114,6 +126,7 @@ ras book edit Book.xlsm --op '{"op":"advancedFilter","sheet":"Sheet1","range":"A
 ras book edit Book.xlsm --op '{"op":"view","sheet":"Sheet1","view":"pageBreakPreview","zoom":70,"gridlines":false,"headings":false}'   # 表示の設定（"view": normal / pageBreakPreview / pageLayout）
 ras book edit Book.xlsm --op '{"op":"printArea","sheet":"Sheet1","range":"A1:H40"}'   # 印刷範囲（"A1:H40 J1:K5" で複数、"off":true でクリア）
 ras book edit Book.xlsm --op '{"op":"pageBreak","sheet":"Sheet1","at":"A21"}'   # 改ページ（セルの上と左。"off":true で解除、"reset":true ですべて解除）
+ras book edit Book.xlsm --op '{"op":"fit","sheet":"Sheet1","range":"A:D"}'   # 列の幅の自動調整（"3:10" で行の高さ。"range":"A1:D20","columns":true でそのセルだけに合わせる。文字の幅はフォントの名前と大きさから見積もる）
 ```
 
 ## 書き込みの仕組みと制限

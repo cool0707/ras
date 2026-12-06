@@ -4282,6 +4282,76 @@ fn the_stand_in_places_shapes_on_the_rows_and_columns() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `Range.AutoFit` on the stand-in and the `fit` edit of `ras book edit` without the grid fit the
+/// same sizes: columns as wide as their text, rows as tall as their fonts; error 1004 for cells
+/// that are not whole rows or columns, as in Excel. And `--op` warns that it does not change
+/// the files of the project's sheets.
+#[test]
+fn rows_and_columns_fit_without_excel() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("auto-fit", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"export function go() {
+    const ws = Sheet1;
+    ws.range("H2").value = "あいうえおかきくけこさしすせそ";
+    ws.range("H3").font.size = 20;
+    ws.range("H3").value = "x";
+    ws.columns("H").autoFit();
+    ws.range("H1:H5").rows.autoFit();
+    debug.print(ws.columns("H").columnWidth > 25, ws.rows(3).rowHeight > ws.rows(2).rowHeight);
+    try {
+        ws.range("H1:H5").autoFit();
+    } catch (e) {
+        debug.print(e.code);
+    }
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(printed, ["true true", "1004"], "{out}");
+    // The same from the command line.
+    let ops = r#"[{"op":"set","range":"H2","text":"あいうえおかきくけこさしすせそ"},{"op":"fit","range":"H:H"}]"#;
+    let (code, _, err) = ras(
+        &dir,
+        &[
+            "book",
+            "edit",
+            "Book.xlsx",
+            "--sheet",
+            "Sheet1",
+            "--op",
+            ops,
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let mut edited = Book::open(&dir.join("Book.xlsx")).unwrap();
+    let Some(Val::Num(width)) = edited.format_of(0, at("H:H"), "columnwidth").unwrap() else {
+        panic!("no width");
+    };
+    assert!(width > 25.0, "{width}");
+    // A sheet added to the project's workbook by `--op`: told to use `ras sheet`, which makes
+    // its file in objects/ too.
+    let (code, _, err) = ras(
+        &dir,
+        &[
+            "book",
+            "edit",
+            "--op",
+            r#"{"op":"sheet","action":"add","sheet":"Sheet1","name":"New"}"#,
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("ras sheet"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The lines of the drawing objects on the stand-in (`Shape.Line`, `HorizontalFlip`,
 /// `VerticalFlip`, `Connector`) and their types as Excel gives them: a connector with the line
 /// geometry is msoLine, a straight arrow connector an AutoShape (checked in Excel 2021).

@@ -676,6 +676,69 @@ fn rows_fit_to_their_fonts() {
 }
 
 #[test]
+fn lines_fit_without_the_grid() {
+    // Rows: a larger font makes its row taller; a row given a height loses it, as in Excel.
+    let out = edit(
+        r#"[{"op":"size","range":"3:3","px":40},{"op":"format","range":"B4","set":{"fontSize":20}},{"op":"set","range":"B4","text":"x"},{"op":"format","range":"B5","set":{"fontSize":8}},{"op":"fit","range":"3:5"}]"#,
+    );
+    let sheet = part(&out, SHEET1);
+    assert!(
+        !sheet.contains(r#"<row r="3" ht="30" customHeight"#),
+        "{sheet}"
+    );
+    let height = |row: u32| -> f64 {
+        let tag = format!(r#"<row r="{row}" ht=""#);
+        let at = sheet.find(&tag).unwrap_or_else(|| panic!("{sheet}")) + tag.len();
+        sheet[at..sheet[at..].find('"').unwrap() + at]
+            .parse()
+            .unwrap()
+    };
+    assert!(height(4) > height(3), "{sheet}");
+    // A small font alone: the other cells of the row keep it at the workbook's height.
+    assert_eq!(height(5), height(3), "{sheet}");
+    // Wrapped text: as many lines as it takes.
+    let wrapped = edit(
+        r#"[{"op":"set","range":"C2","text":"one two three four five six seven eight nine ten"},{"op":"format","range":"C2","set":{"wrap":true}},{"op":"fit","range":"2:2"}]"#,
+    );
+    let sheet = part(&wrapped, SHEET1);
+    assert!(
+        !sheet.contains(r#"<row r="2" ht="18.75""#) && sheet.contains(r#"<row r="2" ht=""#),
+        "{sheet}"
+    );
+    // Columns: as wide as the widest text (full-width characters twice a digit), a column
+    // without text as it is.
+    let out = edit(
+        r#"[{"op":"set","range":"F2","text":"abcdefghijabcdefghijabcde"},{"op":"set","range":"E2","text":"あいうえおかきくけこさしすせそ"},{"op":"fit","range":"E:G"}]"#,
+    );
+    let sheet = part(&out, SHEET1);
+    let width = |col: u32| -> Option<f64> {
+        let tag = format!(r#"<col min="{col}" max="{col}" width=""#);
+        let at = sheet.find(&tag)? + tag.len();
+        Some(
+            sheet[at..sheet[at..].find('"').unwrap() + at]
+                .parse()
+                .unwrap(),
+        )
+    };
+    let (f, e) = (width(6).expect(&sheet), width(5).expect(&sheet));
+    assert!((20.0..28.0).contains(&f), "{f}");
+    assert!((26.0..34.0).contains(&e), "{e}");
+    assert_eq!(width(7), None, "{sheet}");
+    // A range of cells: `columns` says which lines.
+    assert!(
+        parse_ops(
+            &serde_json::from_str(r#"[{"op":"fit","range":"A1:B2"}]"#).unwrap(),
+            Some("Data")
+        )
+        .is_err()
+    );
+    let out = edit(
+        r#"[{"op":"set","range":"G9","text":"1234567890123456789012345"},{"op":"fit","range":"G1:G5","columns":true}]"#,
+    );
+    assert!(!part(&out, SHEET1).contains(r#"<col min="7" max="7""#));
+}
+
+#[test]
 fn sizes_hidden_lines_and_merged_cells() {
     let out = edit(
         r#"[{"op":"size","range":"B:C","px":120},{"op":"size","range":"3:3","px":40},{"op":"hide","range":"5:5","hidden":true},{"op":"hide","range":"A:A","hidden":true},{"op":"merge","range":"A2:B3"},{"op":"unmerge","range":"A8"}]"#,

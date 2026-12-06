@@ -141,6 +141,8 @@ enum Command {
         action: project::ProjectCommand,
     },
     /// シートの追加・複製・削除・名前の変更を、ブックと objects/ のファイルに一緒に行う
+    ///
+    /// プロジェクトのブックのシートはこのコマンドで変える。ras book edit --op の sheet はブックだけを変えるので、objects/ にファイルの無いブック（テスト用のブックなど）に使う
     Sheet {
         #[command(subcommand)]
         action: sheet::SheetCommand,
@@ -1857,7 +1859,12 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 (Some(dir), Some(cfg)) => Some((dir.as_path(), cfg.pack.backup_generations)),
                 _ => None,
             };
-            let args = book::EditArgs { sheet: sheet.as_deref(), set, clear, insert, delete, shift: shift.as_deref(), op, ops_file: ops_file.as_deref() };
+            let same = |a: &std::path::Path, b: &std::path::Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
+            let project_book = match (&root, &config) {
+                (Some(root), Some(cfg)) => workbook_path(root, cfg, None).is_some_and(|b| same(&b, &file)),
+                _ => false,
+            };
+            let args = book::EditArgs { sheet: sheet.as_deref(), set, clear, insert, delete, shift: shift.as_deref(), op, ops_file: ops_file.as_deref(), project_book };
             let written = match book::edit(&file, &args, output.as_deref(), backup) {
                 Ok(path) => path,
                 Err(Ok(message)) => {

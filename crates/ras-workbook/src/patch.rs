@@ -144,6 +144,13 @@ pub enum Op {
         sheet: String,
         rows: Vec<(u32, f64)>,
     },
+    /// The rows (`columns`: the columns) of `range` fit to what its cells show, as
+    /// `Range.AutoFit` (the sizes estimated from the fonts' names and sizes).
+    AutoFit {
+        sheet: String,
+        range: RangeRef,
+        columns: bool,
+    },
     /// Whole rows or columns hidden, or shown again.
     Hide {
         sheet: String,
@@ -1054,6 +1061,17 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                         .and_then(Json::as_f64)
                         .filter(|px| (0.0..=4000.0).contains(px))
                         .ok_or(ras_i18n::tr!("`px` がありません", "`px` is missing"))?,
+                }
+            }
+            "fit" if o.get("rows").is_none() => {
+                let (range, columns) = match o.get("columns").and_then(Json::as_bool) {
+                    Some(columns) => (range_of(o, "range")?, columns),
+                    None => lines_of(o)?,
+                };
+                Op::AutoFit {
+                    sheet,
+                    range,
+                    columns,
                 }
             }
             "fit" => Op::Fit {
@@ -3279,6 +3297,14 @@ fn run(
             for (r, px) in rows {
                 book.fit_row(si, *r, px * 0.75)?;
             }
+        }
+        Op::AutoFit {
+            sheet,
+            range,
+            columns,
+        } => {
+            let si = sheet_index(book, sheet)?;
+            book.auto_fit(si, *range, *columns)?;
         }
         Op::Hide {
             sheet,

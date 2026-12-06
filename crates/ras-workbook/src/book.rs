@@ -2755,6 +2755,7 @@ pub(crate) mod cond;
 mod edit;
 mod era;
 mod ext_links;
+mod fit;
 mod format;
 pub(crate) use format::{DEFAULT_ROW_HEIGHT, width_of_px};
 mod inspect;

@@ -587,6 +587,6 @@ describe("fill", () => {
 | `ras book diff a.xlsx b.xlsx` | Differences between two workbooks |
 | `ras book grep apple` | Find in every sheet (`sheet!address` and the contents) |
 | `ras book view Book.xlsx` | Create HTML that shows the sheets in a grid |
-| `ras book edit Book.xlsm --sheet Sheet1 --set B2=100` | Edit cells and write to the workbook (`--clear A1:C3`, `--insert 3:4`, `--delete B:B`, `--op '<JSON>'`) |
+| `ras book edit Book.xlsm --sheet Sheet1 --set B2=100` | Edit cells and write to the workbook (`--clear A1:C3`, `--insert 3:4`, `--delete B:B`, `--op '<JSON>'`; AutoFit column widths with `--op '{"op":"fit","range":"A:D"}'`; change the sheets of the project's workbook with `ras sheet`) |
 | `ras sheet list` / `add Summary` / `copy Sheet1` / `rename Sheet1 --code-name Sales` / `remove Sheet3` | List, add, duplicate, rename, and remove sheets (changes the workbook and the `objects/` files together) |
 | `ras build` / `ras pack` | Output VBA / write it into the workbook |
