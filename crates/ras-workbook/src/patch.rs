@@ -20,6 +20,7 @@ use serde_json::Value as Json;
 use crate::book::snapshot::{CellState, Raw, Snapshot, Styles};
 use crate::book::{Book, MAX_COLS, MAX_ROWS, Paste, PasteOp, PasteWhat, SortKey, Val};
 
+mod chart;
 mod conditional;
 mod controls;
 mod drawing;
@@ -46,6 +47,8 @@ pub(crate) use conditional::unsaid_operators;
 pub(crate) fn picture_size(data: &[u8]) -> Option<(f64, f64)> {
     drawing::picture_info(data).map(|i| i.2)
 }
+pub(crate) use chart::read as read_chart;
+pub use chart::{Chart, ChartEdit, ChartKind, ChartSeries, ChartTitle};
 pub use conditional::{CondFormat, CondRule, Managed, Threshold};
 pub(crate) use names::names_of;
 pub use names::{NameChange, NameDef};
@@ -395,6 +398,9 @@ pub enum Op {
         sheet: String,
         change: OutlineChange,
     },
+    /// 挿入 > グラフ: a chart of a range of data put on the sheet, or one of its charts changed
+    /// (its kind, its data, its title, its legend).
+    Chart { sheet: String, edit: Box<ChartEdit> },
 }
 
 /// Where an object of the drawing goes.
@@ -646,6 +652,7 @@ impl Op {
                     change: OutlineChange::Summary { .. },
                     ..
                 }
+                | Op::Chart { .. }
         )
     }
 }
@@ -1795,6 +1802,10 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     }
                 },
             },
+            "chart" => Op::Chart {
+                sheet,
+                edit: Box::new(ChartEdit::of_json(o, place_of(o)?)?),
+            },
             "group" | "ungroup" => {
                 let (range, columns) = lines_of(o)?;
                 Op::Group {
@@ -2489,6 +2500,7 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
                 sheet,
                 change: OutlineChange::Summary { below, right },
             } => outline::summary(&bytes, sheet, *below, *right)?,
+            Op::Chart { sheet, edit } => chart::chart(&bytes, sheet, edit)?,
             Op::AdvancedFilter {
                 sheet,
                 list,
@@ -3531,6 +3543,7 @@ fn run(
             change: OutlineChange::Summary { .. },
             ..
         }
+        | Op::Chart { .. }
         // (Checked by `apply_group`, which reads the rules of the file.)
         | Op::Validate { .. } => {}
         Op::Group {

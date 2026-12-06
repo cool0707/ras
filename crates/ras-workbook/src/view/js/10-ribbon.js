@@ -363,6 +363,10 @@
         pageBreakView: '<rect x="1.5" y="1.5" width="13" height="13" fill="#a0a0a0" stroke="none"/><rect x="2.5" y="2.5" width="8" height="11" fill="#fff" stroke="#0000d0"/><path d="M2.5 8h8" stroke="#0000d0" stroke-dasharray="1.5 1"/>',
         printArea: '<rect x="2.5" y="1.5" width="11" height="13"/><rect x="4.5" y="4" width="7" height="6" stroke-dasharray="1.5 1"/><path d="M4.5 12h7"/>',
         pageBreaks: '<path d="M3.5 1.5h9v5h-9zM3.5 9.5h9v5h-9z"/><path d="M1 8h14" stroke-dasharray="2 1.2"/>',
+        chart: '<path d="M1.5 1.5v13h13"/><rect x="4" y="8" width="2.5" height="6.5" fill="currentColor" stroke="none"/><rect x="7.5" y="4" width="2.5" height="10.5" fill="currentColor" stroke="none"/><rect x="11" y="6.5" width="2.5" height="8" fill="currentColor" stroke="none"/>',
+        chartData: '<rect x="1.5" y="2.5" width="8" height="11"/><path d="M1.5 6h8M1.5 9.5h8M5.5 2.5v11"/><path d="M11 5.5h3.5M11 8h3.5M11 10.5h3.5"/>',
+        chartTitle: '<rect x="1.5" y="1.5" width="13" height="13"/><path d="M4.5 4.5h7" stroke-width="1.8"/><path d="M4 12V9M7 12V7.5M10 12v-2M12.5 12V8.5" stroke-opacity=".6"/>',
+        chartLegend: '<rect x="1.5" y="1.5" width="13" height="13"/><path d="M4 11V8M6.5 11V5.5M9 11V7" stroke-opacity=".6"/><rect x="11" y="5" width="1.5" height="1.5" fill="currentColor"/><rect x="11" y="8" width="1.5" height="1.5" fill="currentColor"/>',
         group: '<path d="M6.5 3h8M6.5 6.5h8M6.5 10h8M6.5 13.5h8"/><path d="M4 6.5H2.5v7H4"/><path d="M1 3h3M2.5 1.5v3" stroke-width="1.4"/>',
         ungroup: '<path d="M6.5 3h8M6.5 6.5h8M6.5 10h8M6.5 13.5h8"/><path d="M4 6.5H2.5v7H4"/><path d="M1 3h3" stroke-width="1.4"/>',
         showDetail: '<rect x="1.5" y="1.5" width="6" height="6"/><path d="M3 4.5h3M4.5 3v3"/><path d="M10 4.5h4.5M10 9h4.5M10 13h4.5M4.5 9v4h2.5"/>',
@@ -1043,6 +1047,15 @@
                 }
             },
         });
+        group(insertTab, T("グラフ", "Charts"));
+        button("chart", {
+            icon: "chart",
+            label: T("グラフ", "Charts"),
+            large: true,
+            edits: true,
+            title: T("グラフ: 選択したセル（セルが 1 つならその周りのデータ）のグラフを挿入します", "Charts: inserts a chart of the selected cells (of one cell: the data around it)"),
+            menu: (anchor) => chartMenu(openPop(anchor, "charts"), insertChart, null),
+        });
         // The controls of a sheet (Excel's 開発 > 挿入): their events are in the sheet's file.
         group(insertTab, T("コントロール", "Control"));
         button("controlInsert", {
@@ -1331,6 +1344,24 @@
                 item(pop, T("その他の回転オプション…", "More Rotation Options…"), () => selectedObj && openPane("format", "rotation"));
             },
         });
+
+        // グラフ: the chart selected (Excel's グラフのデザイン).
+        group(shapeTab, T("グラフ", "Chart"));
+        tools.chartGroup = into.closest(".rgroup");
+        tools.chartGroup.hidden = true;
+        button("chartType", {
+            icon: "chart",
+            label: T("グラフの種類\nの変更", "Change\nChart Type"),
+            large: true,
+            cls: "two",
+            edits: true,
+            title: T("グラフの種類の変更: 選択したグラフを別の種類にします（色・フォントなどの書式は新しいグラフのものに戻ります）", "Change Chart Type: makes the selected chart another kind (colors, fonts and other formats go back to those of a new chart)"),
+            menu: (anchor) => chartMenu(openPop(anchor, "charts"), (kind) => changeChart({ type: kind }), (chartModel(selectedObj) || {}).type),
+        });
+        button("chartData", { icon: "chartData", label: T("データの\n選択", "Select\nData"), large: true, cls: "two", edits: true, title: T("データの選択: グラフにするセル範囲と、系列を行・列のどちらにするかを変更します", "Select Data: changes the cells charted, and whether the series are their rows or columns"), act: askChartData });
+        stack();
+        button("chartTitle", { icon: "chartTitle", label: T("グラフ タイトル", "Chart Title"), showLabel: true, edits: true, menu: (anchor) => chartTitleMenu(openPop(anchor, "charttitles")) });
+        button("chartLegend", { icon: "chartLegend", label: T("凡例", "Legend"), showLabel: true, edits: true, menu: (anchor) => chartLegendMenu(openPop(anchor, "chartlegends")) });
 
         // サイズ: the height and the width (cm, as Excel shows them in Japanese).
         group(shapeTab, T("サイズ", "Size"));

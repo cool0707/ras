@@ -1675,6 +1675,11 @@ module.exports = function createExcel(rt, addon, options) {
         get Shapes() {
             return new Shapes(this);
         }
+        /** `ChartObjects`: the charts on the sheet. */
+        ChartObjects(index) {
+            const all = new ChartObjects(this);
+            return opt(index) === undefined ? all : all.Item(index);
+        }
         Cells(row, col) {
             const all = new Range(this, 1, 1, MAX_ROWS, MAX_COLS);
             return opt(row) === undefined && opt(col) === undefined ? all : all.Item(row, col);
@@ -5776,6 +5781,8 @@ module.exports = function createExcel(rt, addon, options) {
             this.$at = group || !d.anchor ? null : new Anchored(sheet, d.anchor, d.editAs);
             this.$name = d.vbaName || d.name;
             this.$fileName = d.name;
+            // (The name the file has for it: a chart of the file is changed by it.)
+            this.$fileName0 = d.name;
             this.$visible = !d.hidden;
             this.$macro = d.macro || "";
         }
@@ -5788,6 +5795,7 @@ module.exports = function createExcel(rt, addon, options) {
         set Name(v) {
             this.$name = rt.cstr(v);
             this.$fileName = this.$name;
+            if (this.$chartNew) chartChanged(this);
         }
         /** Whether it is called `name`: as VBA names it, or by the name Excel shows (and the file has). */
         $named(name) {
@@ -5848,6 +5856,7 @@ module.exports = function createExcel(rt, addon, options) {
             if (this.$at) this.$at.box = box;
             // (An object of a group: where the program put it.)
             else this.$moved = box;
+            if (this.$chartNew) chartChanged(this);
         }
         get Left() {
             return this.$box[0];
@@ -5976,6 +5985,341 @@ module.exports = function createExcel(rt, addon, options) {
             const list = this.$sheet.$drawn;
             const i = list.indexOf(this);
             if (i >= 0) list.splice(i, 1);
+            if (this.$d.kind === "chart") chartGone(this);
+        }
+        /** `HasChart`: msoTrue for a chart. */
+        get HasChart() {
+            return this.$d.kind === "chart" ? -1 : 0;
+        }
+        /** `Chart`: the chart of a chart's shape (Excel's error for another shape). */
+        get Chart() {
+            if (this.$d.kind !== "chart") throw new RasError(L("このメンバーは、グラフ オブジェクトだけにアクセスできます。", "This member can only be accessed for a chart object."), -2147024809, "Microsoft Excel");
+            return new Chart(this);
+        }
+    }
+
+    // ---- charts (`ChartObjects`, `Shapes.AddChart2`, `Chart`): of the kinds `ras book edit`'s
+    // `chart` makes. What the program makes and changes of them is given to the workbook as
+    // edits of its file (`Book.setSavedOp`), made when it is saved: the charts are saved, where
+    // the other changes of the drawing objects are kept only while the program runs.
+
+    // XlChartType of the kinds made here (`patch::chart::KINDS`).
+    const CHART_TYPES = {
+        51: "column", 52: "columnStacked", 53: "columnStacked100", 57: "bar", 58: "barStacked", 59: "barStacked100",
+        4: "line", 63: "lineStacked", 64: "lineStacked100", 65: "lineMarkers", 66: "lineMarkersStacked", 67: "lineMarkersStacked100",
+        5: "pie", [-4120]: "doughnut", 1: "area", 76: "areaStacked", 77: "areaStacked100",
+        [-4169]: "scatter", 74: "scatterLines", 75: "scatterLinesNoMarkers", 72: "scatterSmooth", 73: "scatterSmoothNoMarkers",
+        [-4151]: "radar", 81: "radarMarkers", 82: "radarFilled",
+    };
+    // XlLegendPosition by the legend's place in an edit.
+    const LEGENDS = { bottom: -4107, topRight: 2, left: -4131, right: -4152, top: -4160 };
+    /**
+     * What is kept of a chart (`d.chart` of its shape): `{ xlType, series: [{ name, categories,
+     * values }], title: false | true | text, legend: null | "bottom" | ..., byRows }`. A chart of
+     * the file of a kind that is not made here has none: its members raise error 445.
+     */
+    function chartOf(shape) {
+        const m = shape.$d.chart;
+        if (!m) return needsExcel(L("このグラフ（複合グラフ・3-D・株価・バブルなど）の操作", "Working with this chart (combined, 3-D, stock, bubble charts and so on)"));
+        return m;
+    }
+    /** The chart's edit of the file, given to the workbook again after a change. */
+    function chartChanged(shape) {
+        const m = shape.$d.chart;
+        const sheet = shape.$sheet;
+        if (!m || typeof sheet.$wb.$book.setSavedOp !== "function") return;
+        sheet.$wb.$changed();
+        const edit = { op: "chart", type: CHART_TYPES[m.xlType], series: m.series, title: m.title, legend: m.legend === null ? false : m.legend };
+        if (shape.$chartNew) {
+            // (Points to pixels, from the top left of the sheet.)
+            const [left, top, width, height] = shape.$box.map((v) => Math.round((v / 0.75) * 100) / 100);
+            Object.assign(edit, { name: shape.$fileName, id: shape.$d.id, at: "A1", dx: left, dy: top, width, height });
+        } else edit.chart = shape.$fileName0;
+        book(() => sheet.$wb.$book.setSavedOp(sheet.$index(), `chart:${shape.$d.id}`, edit));
+    }
+    /** A chart deleted: one of the file is deleted from it, one the program added is not saved. */
+    function chartGone(shape) {
+        const sheet = shape.$sheet;
+        if (typeof sheet.$wb.$book.setSavedOp !== "function") return;
+        sheet.$wb.$changed();
+        const edit = shape.$chartNew ? null : { op: "object", name: shape.$fileName0, delete: true };
+        book(() => sheet.$wb.$book.setSavedOp(sheet.$index(), `chart:${shape.$d.id}`, edit));
+    }
+    /** A chart added at `box` (points) of the kind `xlType`, with Excel's title and legend or without. */
+    function addChart(sheet, xlType, box, modern) {
+        if (CHART_TYPES[xlType] === undefined) rt.unsupported(L(`グラフの種類 ${xlType}`, `the chart type ${xlType}`));
+        const radar = xlType === -4151 || xlType === 81 || xlType === 82;
+        const chart = { xlType, series: [], title: modern, legend: modern ? (radar ? "top" : "bottom") : "right", byRows: null };
+        const s = addDrawn(sheet, "chart", addedObject("graphicFrame"), box, { chart });
+        s.$chartNew = true;
+        chartChanged(s);
+        return s;
+    }
+    /** `Chart`: the chart of a chart object. */
+    class Chart {
+        constructor(shape) {
+            this.$shape = shape;
+        }
+        get $typeName() {
+            return "Chart";
+        }
+        get $m() {
+            return chartOf(this.$shape);
+        }
+        get Parent() {
+            return new ChartObject(this.$shape);
+        }
+        get Application() {
+            return appProxy;
+        }
+        get Name() {
+            return `${this.$shape.$sheet.Name} ${this.$shape.Name}`;
+        }
+        get ChartType() {
+            return this.$m.xlType;
+        }
+        set ChartType(v) {
+            const t = rt.cnum(v);
+            if (CHART_TYPES[t] === undefined) rt.unsupported(L(`グラフの種類 ${t}`, `the chart type ${t}`));
+            this.$m.xlType = t;
+            chartChanged(this.$shape);
+        }
+        /** `PlotBy`: xlRows 1 when the series are the rows of the data, xlColumns 2. */
+        get PlotBy() {
+            return this.$m.byRows ? 1 : 2;
+        }
+        /**
+         * `SetSourceData`: the series of the cells of `source`, as Excel takes them (a first row
+         * and column of texts as names and categories). Without `plotBy`, the rows when the data
+         * is wider than tall; a chart that has series keeps its direction.
+         */
+        SetSourceData(source, plotBy) {
+            const m = this.$m;
+            if (!(source instanceof Range)) rt.raise(13);
+            const by = opt(plotBy) === undefined ? null : rt.cnum(plotBy) === 1;
+            const one = source.$r1 === source.$r2 || source.$c1 === source.$c2;
+            const rows = by !== null ? by : m.series.length && !one ? !!m.byRows : null;
+            const xy = /^scatter/.test(CHART_TYPES[m.xlType]);
+            const r = book(() => source.$book.chartSeries(source.$i, ...source.$bounds(), rows, xy));
+            m.series = r.series;
+            m.byRows = r.byRows;
+            chartChanged(this.$shape);
+        }
+        get HasTitle() {
+            return this.$m.title !== false;
+        }
+        set HasTitle(v) {
+            const on = rt.cbool(v);
+            if (on === (this.$m.title !== false)) return;
+            this.$m.title = on;
+            chartChanged(this.$shape);
+        }
+        /** `ChartTitle`: its `Text` (Excel's own while none is given: the name of the only series, else "グラフ タイトル"). */
+        get ChartTitle() {
+            const chart = this;
+            const m = this.$m;
+            if (m.title === false) throw new RasError(L("このオブジェクトにはタイトルがありません。", "This object has no title."), -2147024809, "Microsoft Excel");
+            const title = {
+                $typeName: "ChartTitle",
+                get Text() {
+                    if (typeof m.title === "string") return m.title;
+                    return m.series.length === 1 ? new Series(chart, 0).Name : L("グラフ タイトル", "Chart Title");
+                },
+                set Text(v) {
+                    m.title = rt.cstr(v);
+                    chartChanged(chart.$shape);
+                },
+                get Caption() {
+                    return title.Text;
+                },
+                set Caption(v) {
+                    title.Text = v;
+                },
+                Delete() {
+                    m.title = false;
+                    chartChanged(chart.$shape);
+                },
+            };
+            return title;
+        }
+        get HasLegend() {
+            return this.$m.legend !== null;
+        }
+        set HasLegend(v) {
+            const on = rt.cbool(v);
+            if (on === (this.$m.legend !== null)) return;
+            this.$m.legend = on ? "right" : null;
+            chartChanged(this.$shape);
+        }
+        /** `Legend`: its `Position` (XlLegendPosition). */
+        get Legend() {
+            const chart = this;
+            const m = this.$m;
+            if (m.legend === null) throw new RasError(L("このオブジェクトには凡例がありません。", "This object has no legend."), 1004, "Microsoft Excel");
+            return {
+                $typeName: "Legend",
+                get Position() {
+                    return LEGENDS[m.legend] ?? -4152;
+                },
+                set Position(v) {
+                    const n = rt.cnum(v);
+                    const place = Object.keys(LEGENDS).find((k) => LEGENDS[k] === n);
+                    if (place === undefined) rt.raise(5);
+                    m.legend = place;
+                    chartChanged(chart.$shape);
+                },
+                Delete() {
+                    m.legend = null;
+                    chartChanged(chart.$shape);
+                },
+            };
+        }
+        /** `SeriesCollection`: the series (`Count`, `Item`, `For Each`); with an index, one of them. */
+        SeriesCollection(index) {
+            const chart = this;
+            const list = () => this.$m.series.map((_, i) => new Series(chart, i));
+            const all = {
+                $typeName: "SeriesCollection",
+                get Count() {
+                    return chart.$m.series.length;
+                },
+                Item(i) {
+                    const series = list();
+                    if (typeof i === "string") return series.find((s) => sameName(s.Name, i)) || fail(`SeriesCollection("${i}")`);
+                    const n = Math.floor(rt.cnum(i));
+                    if (!(n >= 1 && n <= series.length)) fail(`SeriesCollection(${i})`);
+                    return series[n - 1];
+                },
+                *[Symbol.iterator]() {
+                    yield* list();
+                },
+            };
+            return opt(index) === undefined ? all : all.Item(index);
+        }
+    }
+    /** `Series`: a series of a chart, by the cells of its name, categories and values. */
+    class Series {
+        constructor(chart, index) {
+            this.$chart = chart;
+            this.$n = index;
+        }
+        get $typeName() {
+            return "Series";
+        }
+        get $s() {
+            return this.$chart.$m.series[this.$n] || fail(L("系列がありません", "there is no such series"));
+        }
+        $cells(reference) {
+            const sheet = this.$chart.$shape.$sheet;
+            return reference ? book(() => sheet.$wb.$book.chartValues(sheet.$index(), reference)) : null;
+        }
+        get Name() {
+            const cells = this.$cells(this.$s.name);
+            const text = cells ? cells.filter((v) => v !== null).map((v) => rt.cstr(v)).join(" ") : "";
+            return text !== "" ? text : L(`系列${this.$n + 1}`, `Series${this.$n + 1}`);
+        }
+        /** `Formula`: `=SERIES(name, categories, values, order)`, as Excel writes it. */
+        get Formula() {
+            const s = this.$s;
+            return `=SERIES(${s.name || ""},${s.categories || ""},${s.values},${this.$n + 1})`;
+        }
+        get PlotOrder() {
+            return this.$n + 1;
+        }
+        /** `Values` / `XValues`: what the cells hold, as an array from 1. */
+        get Values() {
+            const list = (this.$cells(this.$s.values) || []).map((v) => (v === null ? undefined : v));
+            return new rt.VbArray([1], [list.length], list);
+        }
+        get XValues() {
+            const cells = this.$cells(this.$s.categories);
+            // (Without categories: 1, 2, 3, ..., as Excel numbers the points.)
+            const list = cells ? cells.map((v) => (v === null ? undefined : v)) : (this.$cells(this.$s.values) || []).map((_, i) => i + 1);
+            return new rt.VbArray([1], [list.length], list);
+        }
+        Delete() {
+            this.$s;
+            this.$chart.$m.series.splice(this.$n, 1);
+            chartChanged(this.$chart.$shape);
+        }
+    }
+    /** `ChartObject`: a chart on a sheet, placed as its shape is. */
+    class ChartObject {
+        constructor(shape) {
+            this.$shape = shape;
+        }
+        get $typeName() {
+            return "ChartObject";
+        }
+        get Chart() {
+            return new Chart(this.$shape);
+        }
+        get Parent() {
+            return this.$shape.$sheet;
+        }
+        get Application() {
+            return appProxy;
+        }
+        get Index() {
+            return new ChartObjects(this.$shape.$sheet).$list.indexOf(this.$shape) + 1;
+        }
+        get TopLeftCell() {
+            return this.$shape.TopLeftCell;
+        }
+        get BottomRightCell() {
+            return this.$shape.BottomRightCell;
+        }
+        Delete() {
+            this.$shape.Delete();
+        }
+    }
+    // (Placed, named, shown and hidden as its shape is.)
+    for (const prop of ["Name", "Left", "Top", "Width", "Height", "Visible", "Placement"]) {
+        Object.defineProperty(ChartObject.prototype, prop, {
+            get() {
+                return prop === "Visible" ? this.$shape.Visible !== 0 : this.$shape[prop];
+            },
+            set(v) {
+                this.$shape[prop] = v;
+            },
+            configurable: true,
+        });
+    }
+    /** `Worksheet.ChartObjects`: the charts of the sheet, in the order of its drawing. */
+    class ChartObjects {
+        constructor(sheet) {
+            this.$sheet = sheet;
+        }
+        get $typeName() {
+            return "ChartObjects";
+        }
+        get $list() {
+            return new Shapes(this.$sheet).$objects.filter((o) => o instanceof DrawingShape && o.$d.kind === "chart");
+        }
+        get Count() {
+            return this.$list.length;
+        }
+        Item(index) {
+            const all = this.$list;
+            // (Excel's errors: its own for a name, 1004 for a number.)
+            if (typeof index === "string") {
+                const hit = all.find((c) => c.$named(index));
+                if (hit === undefined) throw new RasError(L("指定した名前のアイテムが見つかりませんでした。", "The item with the specified name wasn't found."), -2147024809, "Microsoft Excel");
+                return new ChartObject(hit);
+            }
+            const i = Math.floor(rt.cnum(index));
+            if (!(i >= 1 && i <= all.length)) throw new RasError(L("'ChartObjects' メソッドは失敗しました: '_Worksheet' オブジェクト", "Method 'ChartObjects' of object '_Worksheet' failed"), 1004, "Microsoft Excel");
+            return new ChartObject(all[i - 1]);
+        }
+        /** `Add`: an empty clustered column chart (without a title, its legend at the right, as Excel makes it). */
+        Add(left, top, width, height) {
+            return new ChartObject(addChart(this.$sheet, 51, [left, top, width, height], false));
+        }
+        Delete() {
+            for (const c of this.$list) c.Delete();
+        }
+        *[Symbol.iterator]() {
+            for (const c of this.$list) yield new ChartObject(c);
         }
     }
     // ---- objects added by the program (`Shapes.AddShape`, `AddTextbox`, `AddLine`,
@@ -6186,6 +6530,32 @@ module.exports = function createExcel(rt, addon, options) {
             }
             return addDrawn(this.$sheet, "picture", addedObject("pic"), [left, top, w, h], {});
         }
+        /**
+         * `AddChart2`: a chart of the cells selected on the sheet (of one cell: the data around
+         * it), as 挿入 > グラフ makes it; an empty one when they hold nothing. Without a place,
+         * 360 × 216 points in the middle of a window (Excel: of its own window).
+         */
+        AddChart2(style, xlChartType, left, top, width, height) {
+            const t = opt(xlChartType) === undefined || rt.cnum(xlChartType) === -1 ? 51 : rt.cnum(xlChartType);
+            const box = [number(left, 300), number(top, 162), number(width, 360), number(height, 216)];
+            const s = addChart(this.$sheet, t, box, true);
+            const sel = app.$selection;
+            if (sel instanceof Range && sel.$sheet === this.$sheet) {
+                const data = sel.Count === 1 ? sel.CurrentRegion : sel.$single();
+                const filled = data.$get("Formula").some((row) => row.some((v) => v !== "" && v !== null));
+                if (filled) new Chart(s).SetSourceData(data);
+            }
+            // (Without data Excel's chart has no legend.)
+            if (!s.$d.chart.series.length) {
+                s.$d.chart.legend = null;
+                chartChanged(s);
+            }
+            return s;
+        }
+        /** `AddChart`: as `AddChart2`, by the kind first. */
+        AddChart(xlChartType, left, top, width, height) {
+            return this.AddChart2(undefined, xlChartType, left, top, width, height);
+        }
         /** `AddFormControl`: a form control (XlFormControl; not an edit box, as in Excel) named as Excel names it ("Button 5"). */
         AddFormControl(type, left, top, width, height) {
             return addFormControl(this.$sheet, type, left, top, width, height);
@@ -6324,6 +6694,7 @@ module.exports = function createExcel(rt, addon, options) {
         Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, Comments, Comment, ListObjects, ListObject, ListColumn, Validation,
         FormatConditions, FormatCondition, OLEObjects, OLEObject, Shapes, Shape: FormControl, ControlFormat, Window, Windows, Characters: CellCharacters,
         HPageBreaks: PageBreaks, VPageBreaks: PageBreaks, HPageBreak: PageBreak, VPageBreak: PageBreak, Outline,
+        ChartObjects, ChartObject, Chart, Series,
     };
     // The objects the stand-in makes as it goes (not of a class): one of each, made without a
     // workbook, by the name of their class (Excel's, or Office's).

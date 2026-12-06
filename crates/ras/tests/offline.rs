@@ -1602,7 +1602,7 @@ fn check_warns_about_what_the_stand_in_lacks() {
     ws.range("A1").value = application.max(1, 2) + worksheets.count;
     ws.range("A1").font.bold = true;
     ws.range("A1").textToColumns();
-    ws.chartObjects().count;
+    ws.pivotTables().count;
     const file = application.getOpenFilename();
     application.run("Legacy");
     const conn = createObject("ADODB.Connection");
@@ -1689,10 +1689,6 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
     ws.listObjects.item(1).listRows.add();
     activeWindow.zoom = 80;
 }
-
-function g(ch: Excel.Chart): string {
-    return ch.name;
-}
 "#;
     let dir = project("standin-more", &mut sales(), &[("src/main.ras", source)]);
     let (code, out, _) = ras(
@@ -1724,8 +1720,6 @@ function g(ch: Excel.Chart): string {
             ("W0510".to_string(), 17),
             ("W0510".to_string(), 18),
             ("W0510".to_string(), 19),
-            // An object it has none of: where its type is written, not at its members.
-            ("W0510".to_string(), 23),
         ],
         "{out}"
     );
@@ -3671,6 +3665,200 @@ export function keep() {
     );
     assert_eq!(code, 1, "{err}");
     assert!(err.contains("グループ化されていない"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Charts (spec §14.10.8): the same program gave these lines on Excel 2021. The charts the
+/// program leaves are saved with the workbook.
+#[test]
+fn the_stand_in_makes_and_changes_charts_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-charts", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"function log(s: string) {
+    debug.print(s);
+}
+
+function series(ch: object): string {
+    let out = `n=${ch.seriesCollection().count} by=${ch.plotBy}`;
+    for (const s of ch.seriesCollection()) out += ` | ${s.name} ${s.formula}`;
+    return out;
+}
+
+export function go() {
+    const ws = thisWorkbook.worksheets.add();
+    ws.name = "G";
+    ws.range("A1:D1").value = [["月", "東京", "大阪", "福岡"]];
+    for (let r = 2; r <= 5; r++) {
+        ws.cells(r, 1).value = `${r - 1}月`;
+        for (let c = 2; c <= 4; c++) ws.cells(r, c).value = (r - 1) * 10 * (c - 1) + (c - 1);
+    }
+    ws.range("H1").select();
+    const co = ws.chartObjects().add(100, 50, 300, 200);
+    const ch = co.chart;
+    log(`add ${co.name} type=${ch.chartType} title=${ch.hasTitle} legend=${ch.hasLegend} pos=${ch.legend.position} idx=${co.index} n=${ws.chartObjects().count} shapes=${ws.shapes.count}`);
+    const rect = ws.shapes.addShape(msoShapeRectangle, 400, 1, 10, 10);
+    try { log(`rect chart ${typeName(rect.chart)}`); } catch (e) { log(`rect chart ${e.code} ${e.description}`); }
+    log(`box ${co.left} ${co.top} ${co.width} ${co.height} ${co.topLeftCell.address(false, false)} ${co.bottomRightCell.address(false, false)}`);
+    log(`shape ${ws.shapes.item(1).name} ${ws.shapes.item(1).type} ${ws.shapes.item(1).hasChart} ${ws.shapes.item(2).hasChart} ${typeName(ws.shapes.item(1).chart)} ${typeName(co)} ${typeName(ch)} ${typeName(ws.chartObjects())}`);
+    ch.setSourceData(ws.range("A1:D5"));
+    log(`A1:D5 ${series(ch)}`);
+    ch.setSourceData(ws.range("A1:D5"), xlRows);
+    log(`A1:D5 rows ${series(ch)}`);
+    ch.setSourceData(ws.range("B2:D5"), xlColumns);
+    log(`B2:D5 cols ${series(ch)}`);
+    ch.setSourceData(ws.range("A2:D5"), xlColumns);
+    log(`A2:D5 cols ${series(ch)}`);
+    ch.setSourceData(ws.range("B1:D5"), xlColumns);
+    log(`B1:D5 cols ${series(ch)}`);
+    ch.setSourceData(ws.range("A1:B5"), xlColumns);
+    log(`A1:B5 cols ${series(ch)} title=${ch.hasTitle}`);
+    ch.setSourceData(ws.range("B2:B5"), xlColumns);
+    log(`B2:B5 ${series(ch)}`);
+    ch.setSourceData(ws.range("A1:D5"), xlColumns);
+    const s1 = ch.seriesCollection(1);
+    const vals = s1.values;
+    const xs = s1.xValues;
+    log(`series ${typeName(s1)} ${s1.name} ${vals[1]} ${vals[4]} ${xs[1]} ${xs[4]} ${ch.seriesCollection("大阪").formula}`);
+    try { ch.seriesCollection(9); log("series 9 ok"); } catch (e) { log(`series 9 ${e.code}`); }
+    ch.chartType = xlLineMarkers;
+    log(`type ${ch.chartType}`);
+    try { log(`title ${ch.chartTitle.text}`); } catch (e) { log(`no title ${e.code}`); }
+    ch.hasTitle = true;
+    log(`title on ${ch.hasTitle} [${ch.chartTitle.text}]`);
+    ch.chartTitle.text = "売上";
+    log(`title set [${ch.chartTitle.text}] [${ch.chartTitle.caption}]`);
+    ch.hasTitle = false;
+    log(`title off ${ch.hasTitle}`);
+    ch.legend.position = xlLegendPositionBottom;
+    log(`legend ${ch.legend.position}`);
+    ch.hasLegend = false;
+    try { log(`legend off ${ch.hasLegend} ${ch.legend.position}`); } catch (e) { log(`no legend ${e.code}`); }
+    ch.hasLegend = true;
+    log(`legend on ${ch.legend.position}`);
+    co.name = "売上グラフ";
+    co.left = 200;
+    log(`renamed ${ws.chartObjects("売上グラフ").name} ${ws.shapes.item("売上グラフ").left} ${ws.chartObjects(1).name}`);
+    // AddChart2: of the selection
+    ws.range("A1:D5").select();
+    const sh = ws.shapes.addChart2(-1, xlBarStacked, 10, 300, 240, 160);
+    log(`addChart2 ${sh.name} type=${sh.chart.chartType} title=${sh.chart.hasTitle} [${sh.chart.chartTitle.text}] legend=${sh.chart.legend.position} ${series(sh.chart)} n=${ws.chartObjects().count}`);
+    ws.range("B3").select();
+    const sh2 = ws.shapes.addChart2(-1, xlPie);
+    log(`addChart2 cell ${sh2.name} type=${sh2.chart.chartType} ${sh2.width}x${sh2.height} ${series(sh2.chart)}`);
+    ws.range("H20").select();
+    const sh3 = ws.shapes.addChart2(-1, xlXYScatter);
+    log(`addChart2 empty ${sh3.name} n=${sh3.chart.seriesCollection().count} title=${sh3.chart.hasTitle} legend=${sh3.chart.hasLegend}`);
+    sh3.chart.setSourceData(ws.range("B2:D5"));
+    log(`scatter type=${sh3.chart.chartType} ${series(sh3.chart)} legend=${sh3.chart.hasLegend}`);
+    ws.range("A1:D5").select();
+    const sh4 = ws.shapes.addChart2(-1, xlRadar, 300, 300);
+    log(`radar legend=${sh4.chart.legend.position} ${sh4.width}x${sh4.height}`);
+    let names = "";
+    for (const c of ws.chartObjects()) names += `${c.name};`;
+    log(`all ${names} ${ws.chartObjects().count}`);
+    sh2.delete();
+    ws.chartObjects(1).delete();
+    names = "";
+    for (const c of ws.chartObjects()) names += `${c.name};`;
+    log(`after delete ${names} ${ws.chartObjects().count}`);
+    try { ws.chartObjects("nope"); log("nope ok"); } catch (e) { log(`nope ${e.code} ${e.description}`); }
+    try { ws.chartObjects(99); log("99 ok"); } catch (e) { log(`99 ${e.code} ${e.description}`); }
+    try { sh.chart.seriesCollection("なし"); log("ser ok"); } catch (e) { log(`ser ${e.code}`); }
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "add Chart 1 type=51 title=false legend=true pos=-4152 idx=1 n=1 shapes=1",
+            "rect chart -2147024809 このメンバーは、グラフ オブジェクトだけにアクセスできます。",
+            "box 100 50 300 200 B3 H14",
+            "shape Chart 1 3 -1 0 Chart ChartObject Chart ChartObjects",
+            "A1:D5 n=3 by=2 | 東京 =SERIES(G!$B$1,G!$A$2:$A$5,G!$B$2:$B$5,1) | 大阪 =SERIES(G!$C$1,G!$A$2:$A$5,G!$C$2:$C$5,2) | 福岡 =SERIES(G!$D$1,G!$A$2:$A$5,G!$D$2:$D$5,3)",
+            "A1:D5 rows n=4 by=1 | 1月 =SERIES(G!$A$2,G!$B$1:$D$1,G!$B$2:$D$2,1) | 2月 =SERIES(G!$A$3,G!$B$1:$D$1,G!$B$3:$D$3,2) | 3月 =SERIES(G!$A$4,G!$B$1:$D$1,G!$B$4:$D$4,3) | 4月 =SERIES(G!$A$5,G!$B$1:$D$1,G!$B$5:$D$5,4)",
+            "B2:D5 cols n=3 by=2 | 系列1 =SERIES(,,G!$B$2:$B$5,1) | 系列2 =SERIES(,,G!$C$2:$C$5,2) | 系列3 =SERIES(,,G!$D$2:$D$5,3)",
+            "A2:D5 cols n=3 by=2 | 系列1 =SERIES(,G!$A$2:$A$5,G!$B$2:$B$5,1) | 系列2 =SERIES(,G!$A$2:$A$5,G!$C$2:$C$5,2) | 系列3 =SERIES(,G!$A$2:$A$5,G!$D$2:$D$5,3)",
+            "B1:D5 cols n=3 by=2 | 東京 =SERIES(G!$B$1,,G!$B$2:$B$5,1) | 大阪 =SERIES(G!$C$1,,G!$C$2:$C$5,2) | 福岡 =SERIES(G!$D$1,,G!$D$2:$D$5,3)",
+            "A1:B5 cols n=1 by=2 | 東京 =SERIES(G!$B$1,G!$A$2:$A$5,G!$B$2:$B$5,1) title=false",
+            "B2:B5 n=1 by=2 | 系列1 =SERIES(,,G!$B$2:$B$5,1)",
+            "series Series 東京 11 41 1月 4月 =SERIES(G!$C$1,G!$A$2:$A$5,G!$C$2:$C$5,2)",
+            "series 9 1004",
+            "type 65",
+            "no title -2147024809",
+            "title on true [グラフ タイトル]",
+            "title set [売上] [売上]",
+            "title off false",
+            "legend -4107",
+            "no legend 1004",
+            "legend on -4152",
+            "renamed 売上グラフ 200 売上グラフ",
+            "addChart2 Chart 3 type=58 title=true [グラフ タイトル] legend=-4107 n=3 by=2 | 東京 =SERIES(G!$B$1,G!$A$2:$A$5,G!$B$2:$B$5,1) | 大阪 =SERIES(G!$C$1,G!$A$2:$A$5,G!$C$2:$C$5,2) | 福岡 =SERIES(G!$D$1,G!$A$2:$A$5,G!$D$2:$D$5,3) n=2",
+            "addChart2 cell Chart 4 type=5 360x216 n=3 by=2 | 東京 =SERIES(G!$B$1,G!$A$2:$A$5,G!$B$2:$B$5,1) | 大阪 =SERIES(G!$C$1,G!$A$2:$A$5,G!$C$2:$C$5,2) | 福岡 =SERIES(G!$D$1,G!$A$2:$A$5,G!$D$2:$D$5,3)",
+            "addChart2 empty Chart 5 n=0 title=true legend=false",
+            "scatter type=-4169 n=2 by=2 | 系列1 =SERIES(,G!$B$2:$B$5,G!$C$2:$C$5,1) | 系列2 =SERIES(,G!$B$2:$B$5,G!$D$2:$D$5,2) legend=false",
+            "radar legend=-4160 360x216",
+            "all 売上グラフ;Chart 3;Chart 4;Chart 5;Chart 6; 5",
+            "after delete Chart 3;Chart 5;Chart 6; 3",
+            "nope -2147024809 指定した名前のアイテムが見つかりませんでした。",
+            "99 1004 'ChartObjects' メソッドは失敗しました: '_Worksheet' オブジェクト",
+            "ser 1004",
+        ],
+        "{out}"
+    );
+    // Saved: the three charts left, as `ras book dump` lists them.
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "book",
+            "dump",
+            "build/debug/workbooks/Book.xlsx",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    let dump: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let sheet = dump["sheets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "G")
+        .expect("the sheet added");
+    let charts: Vec<(String, String, usize)> = sheet["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["kind"] == "chart")
+        .map(|o| {
+            (
+                o["vbaName"]
+                    .as_str()
+                    .or(o["name"].as_str())
+                    .unwrap()
+                    .to_string(),
+                o["chart"]["type"].as_str().unwrap().to_string(),
+                o["chart"]["series"].as_array().unwrap().len(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        charts,
+        [
+            ("Chart 3".to_string(), "barStacked".to_string(), 3),
+            ("Chart 5".to_string(), "scatter".to_string(), 2),
+            ("Chart 6".to_string(), "radar".to_string(), 3),
+        ],
+        "{out}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

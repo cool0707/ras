@@ -411,6 +411,9 @@ pub const METHODS: &[&str] = &[
     "setHidden",
     "autoFit",
     "hidden",
+    "chartSeries",
+    "chartValues",
+    "setSavedOp",
     "groupLines",
     "outlineLevel",
     "setOutlineLevel",
@@ -695,6 +698,38 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
                 a.u(2).saturating_sub(1),
                 a.u(3).saturating_sub(1)
             )))
+        }
+        // Charts: the series of a range of data (`byRows` null: as Excel chooses), the values of
+        // the cells a series refers to, and the edits that save the stand-in's charts.
+        "chartSeries" => {
+            let (i, r) = a.sheet_range(b, 0)?;
+            let (series, rows) = b.chart_series(i, r, a.at(5).as_bool(), a.b(6));
+            let list: Vec<Json> = series
+                .iter()
+                .map(|s| json!({ "name": s.name, "categories": s.cats, "values": s.vals }))
+                .collect();
+            Ok(json!({ "series": list, "byRows": rows }))
+        }
+        "chartValues" => {
+            let i = sheet(b, a.u(0))?;
+            Ok(match b.chart_points(i, &a.s(1)) {
+                Some(points) => Json::Array(
+                    points
+                        .into_iter()
+                        .map(|p| match p.number {
+                            Some(n) => json!(n),
+                            None if p.text.is_empty() => Json::Null,
+                            None => json!(p.text),
+                        })
+                        .collect(),
+                ),
+                None => Json::Null,
+            })
+        }
+        "setSavedOp" => {
+            let i = sheet(b, a.u(0))?;
+            let edit = Some(a.at(2).clone()).filter(|e| !e.is_null());
+            b.set_saved_op(i, &a.s(1), edit).map(|()| Json::Null)
         }
         // The outline: lines (rows, or columns with `columns`) numbered from 1.
         "groupLines" => {

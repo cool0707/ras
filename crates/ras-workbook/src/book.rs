@@ -745,6 +745,11 @@ pub struct Book {
     /// Where the summaries of the groups of a sheet (by its id in the model) are, when not
     /// below and to the right (`outline`): (below, right, changed since the file was read).
     summaries: HashMap<u64, (bool, bool, bool)>,
+    /// Edits of the file (`ras book edit`'s, as JSON without their sheet) made when the workbook
+    /// is saved, for what the stand-in keeps of a sheet (by its id in the model) outside this
+    /// workbook: the charts its program adds and changes (`charts`). (sheet, key, edit), in
+    /// the order they were first given.
+    saved_ops: Vec<(u64, String, serde_json::Value)>,
 }
 
 impl Book {
@@ -921,6 +926,7 @@ impl Book {
             own_formats: HashSet::new(),
             links: ext_links::Links::default(),
             summaries: HashMap::new(),
+            saved_ops: Vec::new(),
         };
         let mut legacy: Vec<Vec<CellRef>> = vec![Vec::new(); book.model.sheets.len()];
         let mut fresh = Vec::new();
@@ -1273,6 +1279,15 @@ impl Book {
                 i += 1;
             }
         };
+        // Its rows are as high as those of the workbook's other sheets (the Normal style's font),
+        // as Excel makes a new sheet (umya-spreadsheet's has 13.5).
+        let row_height = self
+            .file
+            .sheet_collection()
+            .iter()
+            .map(|ws| ws.sheet_format_properties().default_row_height())
+            .find(|h| *h > 0.0)
+            .unwrap_or(format::DEFAULT_ROW_HEIGHT);
         let ws = self.file.new_sheet(name.clone()).map_err(|e| {
             ras_i18n::trf!(
                 "シートを追加できません（{e}）",
@@ -1280,6 +1295,8 @@ impl Book {
             )
         })?;
         ws.set_code_name(code);
+        ws.sheet_format_properties_mut()
+            .set_default_row_height(row_height);
         let last = self.file.sheet_collection().len() - 1;
         self.file.sheet_collection_mut()[at..=last].rotate_right(1);
         self.model.sheets.insert(at, Arc::new(gm::Sheet::new(name)));
@@ -2392,7 +2409,7 @@ impl Book {
                 path.display()
             )
         })?;
-        let buf = self.write_summaries(self.write_links(&buf)?)?;
+        let buf = self.write_saved_ops(self.write_summaries(self.write_links(&buf)?)?)?;
         Ok((path, buf))
     }
 
@@ -2455,7 +2472,7 @@ impl Book {
         let written = umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf);
         self.widths_back(kept);
         written.map_err(|e| ras_i18n::trf!("保存できません（{e}）", "Cannot save ({e})"))?;
-        self.write_summaries(self.write_links(&buf)?)
+        self.write_saved_ops(self.write_summaries(self.write_links(&buf)?)?)
     }
 
     /// Copies the cells of the engine's model into the file.
@@ -2760,6 +2777,7 @@ fn to_array(rows: &[Vec<Val>]) -> Array {
     Array::new(height, width, data).unwrap_or_else(|| Array::scalar(Value::Empty))
 }
 
+mod charts;
 pub(crate) mod cond;
 mod edit;
 mod era;

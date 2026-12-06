@@ -138,6 +138,7 @@
    "AutoFilterMode",
    "Calculate",
    "Cells",
+   "ChartObjects",
    "CodeName",
    "Columns",
    "Comments",
@@ -478,6 +479,8 @@
  },
  "Shapes": {
   "members": [
+   "AddChart",
+   "AddChart2",
    "AddFormControl",
    "AddLine",
    "AddPicture",
@@ -492,12 +495,14 @@
   "members": [
    "AutoShapeType",
    "BottomRightCell",
+   "Chart",
    "Connector",
    "ControlFormat",
    "Delete",
    "Fill",
    "FormControlType",
    "GroupItems",
+   "HasChart",
    "Height",
    "HorizontalFlip",
    "IncrementLeft",
@@ -658,6 +663,61 @@
    "ShowLevels",
    "SummaryColumn",
    "SummaryRow"
+  ],
+  "excel": []
+ },
+ "ChartObjects": {
+  "members": [
+   "Add",
+   "Count",
+   "Delete",
+   "Item"
+  ],
+  "excel": []
+ },
+ "ChartObject": {
+  "members": [
+   "Application",
+   "BottomRightCell",
+   "Chart",
+   "Delete",
+   "Height",
+   "Index",
+   "Left",
+   "Name",
+   "Parent",
+   "Placement",
+   "Top",
+   "TopLeftCell",
+   "Visible",
+   "Width"
+  ],
+  "excel": []
+ },
+ "Chart": {
+  "members": [
+   "Application",
+   "ChartTitle",
+   "ChartType",
+   "HasLegend",
+   "HasTitle",
+   "Legend",
+   "Name",
+   "Parent",
+   "PlotBy",
+   "SeriesCollection",
+   "SetSourceData"
+  ],
+  "excel": []
+ },
+ "Series": {
+  "members": [
+   "Delete",
+   "Formula",
+   "Name",
+   "PlotOrder",
+   "Values",
+   "XValues"
   ],
   "excel": []
  },

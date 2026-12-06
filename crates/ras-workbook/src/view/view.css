@@ -113,7 +113,7 @@ body { display: flex; flex-direction: column; background: var(--surface); color:
 #olrows .olline.before { border-top: 0; border-bottom: 1px solid var(--head-text); }
 #olcols .olline { height: 5px; border-top: 1px solid var(--head-text); border-left: 1px solid var(--head-text); }
 #olcols .olline.before { border-left: 0; border-right: 1px solid var(--head-text); }
-.dlg.groupdlg label.radio, .dlg.outlinedlg label { display: block; margin: 4px 0; }
+.dlg.groupdlg label.radio, .dlg.outlinedlg label, .dlg.chartdlg label.radio { display: block; margin: 4px 0; }
 #side { width: 280px; border-left: 1px solid var(--line); overflow: auto; padding: 6px 8px; }
 #side h2 { font-size: 13px; margin: 4px 0 6px; }
 #side .sheet { margin: 8px 0 2px; font-weight: bold; }

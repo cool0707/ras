@@ -5544,3 +5544,107 @@ fn rows_and_columns_grouped_and_their_details_hidden() {
     assert!(parse_ops(&json!({"op":"outline","rowLevels":9}), Some("Data")).is_err());
     assert!(parse_ops(&json!({"op":"outline"}), Some("Data")).is_err());
 }
+
+#[test]
+fn charts_put_on_a_sheet_and_changed() {
+    // A clustered column chart of the data, as Excel's ribbon makes it: the first row the names
+    // of its series, the first column its categories; where it is asked, 480 × 288 pixels.
+    let out = edit(r#"{"op":"chart","source":"A1:C5","at":"G2"}"#);
+    assert_eq!(
+        changed(BOOK, &out),
+        [
+            "[Content_Types].xml",
+            "xl/charts/chart2.xml",
+            "xl/drawings/_rels/drawing1.xml.rels",
+            "xl/drawings/drawing1.xml",
+        ]
+    );
+    let doc = part(&out, "xl/charts/chart2.xml");
+    assert!(
+        doc.contains(r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>"#),
+        "{doc}"
+    );
+    assert!(doc.contains(r#"<c:tx><c:strRef><c:f>Data!$B$1</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>単価</c:v></c:pt></c:strCache></c:strRef></c:tx>"#), "{doc}");
+    assert!(
+        doc.contains(r#"<c:cat><c:strRef><c:f>Data!$A$2:$A$5</c:f>"#),
+        "{doc}"
+    );
+    assert!(doc.contains(r#"<c:val><c:numRef><c:f>Data!$C$2:$C$5</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="4"/><c:pt idx="0"><c:v>3</c:v></c:pt>"#), "{doc}");
+    assert!(part(&out, "[Content_Types].xml").contains(r#"<Override PartName="/xl/charts/chart2.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>"#));
+    let sheet = &view(&out)["sheets"][0];
+    let chart = sheet["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["name"] == "グラフ 2")
+        .expect("the chart");
+    assert_eq!(chart["chart"]["model"]["type"], json!("column"));
+    assert_eq!(
+        chart["chart"]["model"]["series"][1]["values"],
+        json!("Data!$C$2:$C$5")
+    );
+    assert_eq!(chart["chart"]["model"]["title"], json!(true));
+    assert_eq!(chart["chart"]["model"]["legend"], json!("bottom"));
+    assert_eq!(
+        (chart["from"][0].clone(), chart["from"][2].clone()),
+        (json!(6), json!(1))
+    );
+    assert_eq!(
+        chart["chart"]["groups"][0]["series"][0]["val"],
+        json!([120.0, 80.0, 500.0, 300.0])
+    );
+    // Changed: a line chart of the rows, with a title and without a legend; by the name VBA
+    // has for it too.
+    let line = apply(&out, &ops(r#"[{"op":"chart","chart":"グラフ 2","type":"lineMarkers","plotBy":"rows","source":"A1:C3","title":"売上 & 数量"},{"op":"chart","chart":"Chart 2","legend":false}]"#)).unwrap();
+    assert_eq!(changed(&out, &line), ["xl/charts/chart2.xml"]);
+    let shown = view(&line);
+    let model = &shown["sheets"][0]["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["name"] == "グラフ 2")
+        .unwrap()["chart"]["model"];
+    assert_eq!(model["type"], json!("lineMarkers"));
+    assert_eq!(
+        model["series"],
+        json!([
+            { "name": "Data!$A$2", "categories": "Data!$B$1:$C$1", "values": "Data!$B$2:$C$2" },
+            { "name": "Data!$A$3", "categories": "Data!$B$1:$C$1", "values": "Data!$B$3:$C$3" },
+        ])
+    );
+    assert_eq!(model["title"], json!("売上 & 数量"));
+    assert_eq!(model["legend"], json!(null));
+    // Moved and deleted as the other objects are: its part goes with it.
+    let moved = apply(
+        &line,
+        &ops(r#"{"op":"object","name":"グラフ 2","at":"A12"}"#),
+    )
+    .unwrap();
+    assert_eq!(changed(&line, &moved), ["xl/drawings/drawing1.xml"]);
+    let gone = apply(
+        &line,
+        &ops(r#"{"op":"object","name":"グラフ 2","delete":true}"#),
+    )
+    .unwrap();
+    assert!(!parts(&gone).contains_key("xl/charts/chart2.xml"));
+    // What cannot be made says why.
+    assert!(refused(r#"{"op":"chart","at":"G2"}"#).contains("source"));
+    assert!(
+        refused(r#"{"op":"chart","chart":"なし","type":"line"}"#)
+            .contains("グラフ `なし` はありません")
+    );
+    assert!(
+        parse_ops(
+            &json!({"op":"chart","type":"cone","source":"A1:B2"}),
+            Some("Data")
+        )
+        .is_err()
+    );
+    assert!(
+        parse_ops(
+            &json!({"op":"chart","source":"A1:B2","legend":"middle"}),
+            Some("Data")
+        )
+        .is_err()
+    );
+}

@@ -43,6 +43,7 @@ VS Code のシートプレビュー（「RAS: ブックをシートプレビュ�
 | 図形・テキスト ボックス | 挿入の「図形」（線・四角形・基本図形・ブロック矢印・星・吹き出し）・「テキスト ボックス」を選び、シートをドラッグして描く（クリックで既定の大きさ。Shift で縦横を同じに。Esc で取り消し）。テキスト ボックスは描いた後に文字を入力する |
 | 画像 | 挿入の「画像」（PNG・JPEG・GIF・BMP。アクティブセルの位置に入ります）、クリップボードの画像（スクリーンショットなど）の貼り付け（Ctrl+V） |
 | 図形・画像・グラフの移動と削除 | クリックで選び、ドラッグで移動、周りのハンドルでサイズの変更（画像の角は縦横比を保つ）、黄色の調整ハンドルで図形の形の変更（角丸の大きさ・矢印の太さ・吹き出しの先など）、矢印キーで 1 ピクセル（Ctrl で 10）移動、Delete で削除。図形の文字は F2・Enter・ダブルクリック・右クリックの「テキストの編集…」 |
+| グラフ | 挿入の「グラフ」から種類を選ぶと、選んでいるセル（セルが 1 つならその周りのデータ）のグラフを、表示している範囲の中央に挿入します（縦棒・横棒・折れ線・円・ドーナツ・面・散布図・レーダーの 25 種類。Excel のリボンで挿入したグラフと同じ形で書きます）。データの先頭行に文字があれば系列の名前、先頭列に文字か日付があれば項目名になり、データが横長なら行を系列にします（Excel と同じ）。グラフを選ぶと、図形の書式のタブに「グラフ」のグループが出ます: 「グラフの種類の変更」「データの選択」（セル範囲と、系列を行・列のどちらにするか）「グラフ タイトル」（なし・自動・入力）「凡例」（なし・右・上・左・下）。種類やデータを変えると、色・フォントなどの書式は新しいグラフのものに戻ります。3-D・株価・バブル・複合グラフなどは描画・移動・削除だけで、種類やデータは Excel で変更します |
 | フォームコントロール | 挿入の「コントロール」でボタン・チェック ボックス・オプション ボタン・ラベル・グループ ボックス・リスト ボックス・コンボ ボックス・スピン ボタン・スクロール バーを選び、シートをドラッグして描く（クリックで既定の大きさ）。フォームコントロールと ActiveX コントロールは、フォームのデザイナーと同じくシステムの UI フォント（日本語の Windows 10 以降なら Yu Gothic UI）の 10pt で作る。図形と同じく、選んでドラッグで移動、ハンドルでサイズの変更、Delete で削除。右クリックの「コントロールの書式設定」で開く右のペイン（ダイアログではなく、フォームのデザイナーのプロパティと同じ形）で文字・オン／オフ・入力範囲・リンクするセル・選択している項目・現在値と範囲、F2 で文字。ActiveX コントロールも、同じく「コントロール」でコマンド ボタン・テキスト ボックスなど 10 種類を描け（名前は `CommandButton1` など。イベントはシートのファイルの `@on("CommandButton1.Click")` で受け取る）、移動・サイズの変更・削除と、右クリックの「プロパティ」のペインで Caption・Value・LinkedCell・ListFillRange・Min・Max・SmallChange・LargeChange など（挿入したものは、Excel 2021 で開いて表示・クリックを確認済み） |
 | 図形の書式・回転・重なり順 | 選んでいる間に出る「図形の書式」タブ（図形の塗りつぶし・図形の枠線と太さ、前面へ移動・最前面へ移動・背面へ移動・最背面へ移動、オブジェクトの選択と表示、配置（左揃え・左右中央揃え・右揃え・上揃え・上下中央揃え・下揃え・左右に整列・上下に整列・枠線に合わせる（Alt を押しながらのドラッグでも））、回転: 右へ／左へ 90 度・上下反転・左右反転、サイズ: 高さと幅（cm）、コードの表示）。書式は右のペインにも出る（タブは文字・塗りつぶしと線・効果・サイズとプロパティ・コード。コードの「名前」でオブジェクトの名前を変えられる。文字にフォント・配置・余白、サイズとプロパティにサイズ・回転・位置関係と印刷・保護・コントロールの設定、コードにイベント）。上の丸いハンドルのドラッグ（Shift で 15° ずつ）・Alt+← / Alt+→ でも回転。右クリックにも重なり順と「回転」。Ctrl / Shift+クリック（オブジェクトの選択と表示の一覧でも）で複数選択し、まとめて移動（ドラッグ・矢印キー）・削除・書式・回転・重なり順・サイズの変更 |
 | 連続データ（フィルハンドル） | 選択範囲の右下の ■ をドラッグ（数値・日付・「第1回」のような番号は続きを、数式は参照をずらして入力）。ダブルクリックで隣の列の下端まで |
@@ -90,7 +91,7 @@ ras book edit Book.xlsm --set A1=x -o build/edited.xlsm                 # 別の
 | 行と列 | `size`・`fit`・`hide`・`freeze`・`split`（分割）・`group` / `ungroup`・`outline`（アウトライン） |
 | データ | `sort`・`filter`・`filterBy`・`advancedFilter`・`showAll`・`removeDuplicates`・`table`・`validation`・`validate`・`name`（名前の定義） |
 | リンク・メモ | `link`・`note`・`externalLink`（ほかのブックへのリンクの解除・変更・更新） |
-| 図形・画像・コントロール | `shape`・`picture`・`object`・`control`・`activeX`・`macro`（マクロの登録） |
+| 図形・画像・コントロール・グラフ | `shape`・`picture`・`chart`（グラフ）・`object`・`control`・`activeX`・`macro`（マクロの登録） |
 | シート | `sheet`（`add` / `copy` / `remove` / `rename`）・`tabColor`・`sheetVisible`・`moveSheet`・`protect`・`standardWidth`・`view`（表示）・`printArea`・`pageBreak` |
 
 例:
@@ -109,6 +110,8 @@ ras book edit Book.xlsm --op '{"op":"conditional","sheet":"Sheet1","range":"D2:D
 ras book edit Book.xlsm --op '{"op":"validation","sheet":"Sheet1","range":"C2:C20","type":"whole","operator":"between","formula1":"1","formula2":"100","error":"1〜100 を入力してください"}'   # 入力規則（list・date・custom なども。"formula1":"\"赤,青\"" でリストの値、"clear":true でクリア。{"op":"validate","range":"C2"} を入力の後に置くと、規則に合わない値で編集を止める）
 ras book edit Book.xlsm --op '{"op":"shape","sheet":"Sheet1","shape":"roundRect","at":"B2","width":120,"height":40,"text":"集計"}'   # 図形（"range":"B2:D4" で範囲に重ねる。textBox・line・arrow なども）
 ras book edit Book.xlsm --op '{"op":"picture","sheet":"Sheet1","file":"logo.png","at":"F2","width":200}'   # 画像（"data" に base64 でも。大きさを省略すると画像の大きさ）
+ras book edit Book.xlsm --op '{"op":"chart","sheet":"Sheet1","type":"column","source":"A1:D5","at":"F2","title":"月別の売上"}'   # グラフ（"type": column / columnStacked / bar / line / lineMarkers / pie / doughnut / area / scatter / radar など 25 種類。"source" の先頭行・先頭列が系列の名前・項目名。"plotBy": rows / columns、"legend": bottom / top / left / right / false、"title": 文字列 / true（自動）/ false、"width"・"height"（省略すると 480 × 288 ピクセル）、"name"）
+ras book edit Book.xlsm --op '{"op":"chart","sheet":"Sheet1","chart":"グラフ 1","type":"line","source":"A1:D9"}'   # グラフの変更（"chart" にグラフの名前。指定したものだけ変わる。"series": [{"name":"Sheet1!$B$1","categories":"Sheet1!$A$2:$A$5","values":"Sheet1!$B$2:$B$5"}] で系列を直接指定。移動・サイズ・削除・名前の変更は object）
 ras book edit Book.xlsm --op '{"op":"object","sheet":"Sheet1","name":"図 2","at":"H2"}'   # 図形・画像・グラフの移動（"width"・"height" でサイズ、"text" で図形の文字、"delete":true で削除）
 ras book edit Book.xlsm --op '{"op":"object","sheet":"Sheet1","name":"正方形/長方形 2","rename":"見出しの枠"}'   # 図形・画像・グラフ・コントロールの名前の変更（ActiveX コントロールは VBA の名前になるので、@on("名前.イベント") も直す）
 ras book edit Book.xlsm --op '{"op":"object","sheet":"Sheet1","find":{"text":"No.3","in":"A1:H40"},"text":"No.4"}'   # 名前の同じ図形を文字・位置で選ぶ（"at": 左上のセル、"nth": 何個目か）

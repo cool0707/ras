@@ -2,9 +2,7 @@
 
 RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。型定義で `object` を返すメンバー（`Range.areas`・`Worksheet.hPageBreaks` など）が返すオブジェクトのメンバーは、型が分からないため検査しません。
 
-互換レイヤーに無いオブジェクト（`Excel.Chart`・`Excel.ChartObject`・`Excel.ChartObjects`）は、RAS 上の実行では得られません。プログラムにその型を書くと `ras check --target stand-in` で警告されます。
-
-731 / 1091 個のメンバーを互換レイヤーで使えます。
+764 / 1175 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -211,6 +209,111 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `parent` | `Characters.Parent` | ✓ |
 | `phoneticCharacters` | `Characters.PhoneticCharacters` | ✗ |
 | `text` | `Characters.Text` | ✓ |
+
+## Excel.Chart
+
+11 / 48 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `activate` | `Chart.Activate` | ✗ |
+| `application` | `Chart.Application` | ✓ |
+| `applyChartTemplate` | `Chart.ApplyChartTemplate` | ✗ |
+| `applyLayout` | `Chart.ApplyLayout` | ✗ |
+| `axes` | `Chart.Axes` | ✗ |
+| `chartArea` | `Chart.ChartArea` | ✗ |
+| `chartGroups` | `Chart.ChartGroups` | ✗ |
+| `chartObjects` | `Chart.ChartObjects` | ✗ |
+| `chartStyle` | `Chart.ChartStyle` | ✗ |
+| `chartTitle` | `Chart.ChartTitle` | ✓ |
+| `chartType` | `Chart.ChartType` | ✓ |
+| `clearToMatchStyle` | `Chart.ClearToMatchStyle` | ✗ |
+| `codeName` | `Chart.CodeName` | ✗ |
+| `copy` | `Chart.Copy` | ✗ |
+| `copyPicture` | `Chart.CopyPicture` | ✗ |
+| `dataTable` | `Chart.DataTable` | ✗ |
+| `delete` | `Chart.Delete` | ✗ |
+| `displayBlanksAs` | `Chart.DisplayBlanksAs` | ✗ |
+| `evaluate` | `Chart.Evaluate` | ✗ |
+| `export` | `Chart.Export` | ✗ |
+| `exportAsFixedFormat` | `Chart.ExportAsFixedFormat` | ✗ |
+| `fullSeriesCollection` | `Chart.FullSeriesCollection` | ✗ |
+| `hasDataTable` | `Chart.HasDataTable` | ✗ |
+| `hasLegend` | `Chart.HasLegend` | ✓ |
+| `hasTitle` | `Chart.HasTitle` | ✓ |
+| `index` | `Chart.Index` | ✗ |
+| `legend` | `Chart.Legend` | ✓ |
+| `location` | `Chart.Location` | ✗ |
+| `move` | `Chart.Move` | ✗ |
+| `name` | `Chart.Name` | ✓ |
+| `pageSetup` | `Chart.PageSetup` | ✗ |
+| `parent` | `Chart.Parent` | ✓ |
+| `paste` | `Chart.Paste` | ✗ |
+| `plotArea` | `Chart.PlotArea` | ✗ |
+| `plotBy` | `Chart.PlotBy` | ✓ |
+| `plotVisibleOnly` | `Chart.PlotVisibleOnly` | ✗ |
+| `printOut` | `Chart.PrintOut` | ✗ |
+| `printPreview` | `Chart.PrintPreview` | ✗ |
+| `protect` | `Chart.Protect` | ✗ |
+| `protectContents` | `Chart.ProtectContents` | ✗ |
+| `refresh` | `Chart.Refresh` | ✗ |
+| `saveChartTemplate` | `Chart.SaveChartTemplate` | ✗ |
+| `select` | `Chart.Select` | ✗ |
+| `seriesCollection` | `Chart.SeriesCollection` | ✓ |
+| `setSourceData` | `Chart.SetSourceData` | ✓ |
+| `shapes` | `Chart.Shapes` | ✗ |
+| `unprotect` | `Chart.Unprotect` | ✗ |
+| `visible` | `Chart.Visible` | ✗ |
+
+## Excel.ChartObject
+
+14 / 29 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `activate` | `ChartObject.Activate` | ✗ |
+| `application` | `ChartObject.Application` | ✓ |
+| `bottomRightCell` | `ChartObject.BottomRightCell` | ✓ |
+| `bringToFront` | `ChartObject.BringToFront` | ✗ |
+| `chart` | `ChartObject.Chart` | ✓ |
+| `copy` | `ChartObject.Copy` | ✗ |
+| `copyPicture` | `ChartObject.CopyPicture` | ✗ |
+| `cut` | `ChartObject.Cut` | ✗ |
+| `delete` | `ChartObject.Delete` | ✓ |
+| `duplicate` | `ChartObject.Duplicate` | ✗ |
+| `height` | `ChartObject.Height` | ✓ |
+| `index` | `ChartObject.Index` | ✓ |
+| `left` | `ChartObject.Left` | ✓ |
+| `locked` | `ChartObject.Locked` | ✗ |
+| `name` | `ChartObject.Name` | ✓ |
+| `parent` | `ChartObject.Parent` | ✓ |
+| `placement` | `ChartObject.Placement` | ✓ |
+| `printObject` | `ChartObject.PrintObject` | ✗ |
+| `protectChartObject` | `ChartObject.ProtectChartObject` | ✗ |
+| `roundedCorners` | `ChartObject.RoundedCorners` | ✗ |
+| `select` | `ChartObject.Select` | ✗ |
+| `sendToBack` | `ChartObject.SendToBack` | ✗ |
+| `shadow` | `ChartObject.Shadow` | ✗ |
+| `shapeRange` | `ChartObject.ShapeRange` | ✗ |
+| `top` | `ChartObject.Top` | ✓ |
+| `topLeftCell` | `ChartObject.TopLeftCell` | ✓ |
+| `visible` | `ChartObject.Visible` | ✓ |
+| `width` | `ChartObject.Width` | ✓ |
+| `zOrder` | `ChartObject.ZOrder` | ✗ |
+
+## Excel.ChartObjects
+
+4 / 7 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `ChartObjects.Add` | ✓ |
+| `application` | `ChartObjects.Application` | ✗ |
+| `count` | `ChartObjects.Count` | ✓ |
+| `delete` | `ChartObjects.Delete` | ✓ |
+| `item` | `ChartObjects.Item` | ✓ |
+| `parent` | `ChartObjects.Parent` | ✗ |
+| `select` | `ChartObjects.Select` | ✗ |
 
 ## Excel.Comment
 
@@ -656,7 +759,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Shape
 
-30 / 47 個
+32 / 47 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -664,7 +767,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `application` | `Shape.Application` | ✗ |
 | `autoShapeType` | `Shape.AutoShapeType` | ✓ |
 | `bottomRightCell` | `Shape.BottomRightCell` | ✓ |
-| `chart` | `Shape.Chart` | ✗ |
+| `chart` | `Shape.Chart` | ✓ |
 | `connector` | `Shape.Connector` | ✓ |
 | `controlFormat` | `Shape.ControlFormat` | ✓ |
 | `copy` | `Shape.Copy` | ✗ |
@@ -674,7 +777,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `duplicate` | `Shape.Duplicate` | ✗ |
 | `fill` | `Shape.Fill` | ✓ |
 | `groupItems` | `Shape.GroupItems` | ✓ |
-| `hasChart` | `Shape.HasChart` | ✗ |
+| `hasChart` | `Shape.HasChart` | ✓ |
 | `height` | `Shape.Height` | ✓ |
 | `horizontalFlip` | `Shape.HorizontalFlip` | ✓ |
 | `hyperlink` | `Shape.Hyperlink` | ✗ |
@@ -710,11 +813,11 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Shapes
 
-7 / 12 個
+8 / 12 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
-| `addChart2` | `Shapes.AddChart2` | ✗ |
+| `addChart2` | `Shapes.AddChart2` | ✓ |
 | `addFormControl` | `Shapes.AddFormControl` | ✓ |
 | `addLine` | `Shapes.AddLine` | ✓ |
 | `addPicture` | `Shapes.AddPicture` | ✓ |
@@ -981,7 +1084,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Worksheet
 
-45 / 65 個
+46 / 65 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -991,7 +1094,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `autoFilterMode` | `Worksheet.AutoFilterMode` | ✓ |
 | `calculate` | `Worksheet.Calculate` | ✓ |
 | `cells` | `Worksheet.Cells` | ✓ |
-| `chartObjects` | `Worksheet.ChartObjects` | ✗ |
+| `chartObjects` | `Worksheet.ChartObjects` | ✓ |
 | `checkSpelling` | `Worksheet.CheckSpelling` | ✗ |
 | `circularReference` | `Worksheet.CircularReference` | ✗ |
 | `codeName` | `Worksheet.CodeName` | ✓ |

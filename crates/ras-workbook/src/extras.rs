@@ -223,6 +223,29 @@ fn objects(bytes: &[u8], sheet: &str) -> Vec<Item> {
                 ));
                 j["text"] = json!(text);
             }
+            // A chart: its kind and series (those `ras book edit`'s `chart` changes).
+            if let Some(chart) = e.get("chart").filter(|c| c.is_object()) {
+                let series = chart["series"].as_array().map_or(0, Vec::len);
+                let mut what = ras_i18n::trf!(
+                    "{}・系列 {series} 個",
+                    "{}, {series} series",
+                    chart["label"].as_str().unwrap_or_default()
+                );
+                if let Some(t) = chart["title"].as_str() {
+                    what.push_str(&ras_i18n::trf!(
+                        "・タイトル {}",
+                        ", title {}",
+                        serde_json::to_string(t).unwrap_or_default()
+                    ));
+                }
+                parts.push(what);
+                let mut c = chart.clone();
+                if let Some(o) = c.as_object_mut() {
+                    o.remove("label");
+                    o.remove("xlType");
+                }
+                j["chart"] = c;
+            }
             let m = e["macro"].as_str().unwrap_or_default();
             if !m.is_empty() {
                 parts.push(ras_i18n::trf!("マクロ {m}", "macro {m}"));
