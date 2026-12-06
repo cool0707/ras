@@ -9,7 +9,7 @@ import { t } from "./l10n";
 import { errorMessage } from "./server";
 import type { RasServer } from "./server";
 import { sheetOfRasFile } from "./sheetFile";
-import { projectRoot } from "./userForm/commands";
+import { projectRoot } from "./userForm/vscode/commands";
 
 const SHEET_COMMAND = "ras.sheet";
 

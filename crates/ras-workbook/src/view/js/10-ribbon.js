@@ -1,0 +1,1396 @@
+    // ---- 表示: the view of the sheet (標準 / 改ページ プレビュー), its gridlines and headings
+    // and its zoom, saved with the workbook as Excel saves them. Where the workbook cannot be
+    // edited (or in run mode), they change on the page only.
+
+    const viewModes = saved.viewModes || {};
+    const viewMode = (sheet) => viewModes[sheet.name] || sheet.view || "normal";
+    function saveView(change) {
+        if (!view) return;
+        const sheet = view.sheet;
+        if (editable && !runMode && !busy) {
+            if (change.view) {
+                // (The view chosen shows at the zoom the workbook keeps for it.)
+                delete zooms[sheet.name];
+                remember({ zooms });
+            }
+            postEdit([{ op: "view", sheet: sheet.name, ...change }]);
+            return;
+        }
+        if (change.view) {
+            viewModes[sheet.name] = change.view;
+            delete zooms[sheet.name];
+            remember({ viewModes, zooms });
+            sheet.zoom = change.view === "pageBreakPreview" ? 60 : 100;
+        }
+        if (change.gridlines !== undefined) sheet.gridLines = change.gridlines;
+        if (change.headings !== undefined) sheet.headings = change.headings;
+        if (change.view || change.gridlines !== undefined || change.headings !== undefined) draw(sheet);
+    }
+    // The buttons of the view (the ribbon's, the status bar's) and the boxes of 表示.
+    function showViewMode() {
+        if (!view) return;
+        const mode = viewMode(view.sheet);
+        for (const b of document.querySelectorAll("[data-view]")) {
+            b.classList.toggle("on", b.dataset.view === mode);
+            b.setAttribute("aria-pressed", String(b.dataset.view === mode));
+        }
+        if (tools.showGrid) tools.showGrid.checked = view.sheet.gridLines !== false;
+        if (tools.showHeadings) tools.showHeadings.checked = view.sheet.headings !== false;
+    }
+    // 改ページ プレビュー: outside the pages gray; the pages framed in blue, the breaks Excel
+    // works out dashed and those set by hand solid, "1 ページ" in the middle of each (numbered
+    // down, then across, as the page order says).
+    function placePages(v) {
+        const layer = v.pages;
+        if (!layer) return;
+        layer.textContent = "";
+        const on = viewMode(v.sheet) === "pageBreakPreview";
+        v.wrap.classList.toggle("pbview", on);
+        if (!on || !v.nrows || !v.ncols) return;
+        const [x0, y0] = [columnLeft(v, 0), rowTop(v, 0)];
+        const [W, H] = [columnLeft(v, v.ncols) - x0, rowTop(v, v.nrows) - y0];
+        const put = (cls, x, y, w, h) => {
+            const d = layer.appendChild(el("div", cls));
+            Object.assign(d.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+            return d;
+        };
+        const shade = put("pbshade", x0, y0, W, H);
+        const p = v.sheet.pages || { areas: [], manualRows: [], manualCols: [] };
+        let holes = "";
+        let n = 0;
+        for (const a of p.areas) {
+            const b = boxOf(a.r1, a.c1, a.r2, a.c2);
+            if (!b) continue;
+            holes += ` M${b.x - x0} ${b.y - y0}h${b.w}v${b.h}h${-b.w}z`;
+            for (const r of a.rows.filter((r) => r < v.nrows)) put(`pbbreak h${p.manualRows.includes(r) ? " man" : ""}`, b.x, rowTop(v, r), b.w, 0);
+            for (const c of a.cols.filter((c) => c < v.ncols)) put(`pbbreak v${p.manualCols.includes(c) ? " man" : ""}`, columnLeft(v, c), b.y, 0, b.h);
+            put("pbarea", b.x, b.y, b.w, b.h);
+            const spans = (starts, last) => starts.map((x, i) => [x, (i + 1 < starts.length ? starts[i + 1] : last + 1) - 1]);
+            const rows = spans([a.r1, ...a.rows], a.r2);
+            const cols = spans([a.c1, ...a.cols], a.c2);
+            const order = p.across ? rows.flatMap((r) => cols.map((c) => [r, c])) : cols.flatMap((c) => rows.map((r) => [r, c]));
+            for (const [[r1, r2], [c1, c2]] of order) {
+                n++;
+                const pb = boxOf(r1, c1, r2, c2);
+                if (pb) put("pblabel", pb.x, pb.y, pb.w, pb.h).textContent = T(`${n} ページ`, `Page ${n}`);
+            }
+        }
+        shade.style.clipPath = `path(evenodd, "M0 0H${W}V${H}H0Z${holes}")`;
+    }
+
+    // ---- ページ レイアウト: the print area and the page breaks
+
+    function setPrintArea(clear) {
+        if (!view || !sel) return;
+        const sheet = view.sheet.name;
+        if (clear) postEdit([{ op: "printArea", sheet, off: true }]);
+        else postEdit([{ op: "printArea", sheet, range: allAreas().map(rangeText).join(" ") }]);
+    }
+    // 改ページの挿入: above and left of the active cell; 改ページの解除: the breaks there.
+    function pageBreak(how) {
+        if (!view || !sel) return;
+        const sheet = view.sheet.name;
+        if (how === "reset") postEdit([{ op: "pageBreak", sheet, reset: true }]);
+        else postEdit([{ op: "pageBreak", sheet, at: address(sel.kind === "cols" ? 0 : sel.ar, sel.kind === "rows" ? 0 : sel.ac), off: how === "remove" }]);
+    }
+    // Whether a break set by hand is above or left of the active cell (改ページの解除 is offered).
+    function breakAtActive() {
+        const p = view && view.sheet.pages;
+        return !!(p && sel && (p.manualRows.includes(sel.ar) || p.manualCols.includes(sel.ac)));
+    }
+
+    // ---- データ > 重複の削除 / 詳細設定 (フィルター オプションの設定)
+
+    // A message of Excel's, with OK: after the page is drawn again when it says what an edit
+    // did.
+    function infoBox(message) {
+        const form = openDialog("Microsoft Excel", "infodlg");
+        form.appendChild(el("p", null, message));
+        const buttons = form.appendChild(el("div", "buttons"));
+        const ok = buttons.appendChild(el("button", "ok", "OK"));
+        ok.type = "submit";
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            closeDialog();
+        });
+        ok.focus();
+    }
+    // The cells of the selection, or of one cell the data around it.
+    function dataArea() {
+        if (!single(sel) && sel.kind === "cells") return [sel.r1, sel.c1, sel.r2, sel.c2];
+        if (sel.kind !== "cells") {
+            const s = view.sheet;
+            const r2 = Math.min(sel.r2, Math.max(0, s.rows - 1));
+            const c2 = Math.min(sel.c2, Math.max(0, s.cols - 1));
+            return [sel.r1, sel.c1, r2, c2];
+        }
+        return currentRegion(sel.ar, sel.ac);
+    }
+    // A first row of texts over the rest (as Excel guesses headings).
+    function guessHeadings(r1, c1, r2, c2) {
+        let texts = 0;
+        let other = false;
+        for (let c = c1; c <= c2; c++) {
+            const cell = view.cells.get(r1 * KEY + c);
+            if (cell && cell.t) {
+                if (cell.k === "string") texts++;
+                else other = true;
+            }
+        }
+        return texts > 0 && !other && r2 > r1;
+    }
+    function askRemoveDuplicates() {
+        if (!editable || busy || !sel || !view || sel.kind === "all" || !oneArea()) return;
+        if (entry) commit(null);
+        const v = view;
+        const [r1, c1, r2, c2] = dataArea();
+        if (r2 <= r1 && !v.filled.has(r1 * KEY + c1)) {
+            showError(T("このコマンドは、選択した範囲に対して実行できません。範囲内のセルを 1 つ選択して、コマンドをもう一度実行してください。", "The command could not be completed by using the range specified. Select a single cell within the range and try the command again."));
+            return;
+        }
+        setSel(areaSel(r1, c1, r2, c2), false);
+        const heads = [];
+        for (let c = c1; c <= c2; c++) {
+            const cell = v.cells.get(r1 * KEY + c);
+            heads.push((cell && cell.t) || "");
+        }
+        const form = openDialog(T("重複の削除", "Remove Duplicates"), "dupdlg");
+        form.appendChild(el("div", "lbl", T("重複する値を削除するには、重複が含まれている列を 1 つ以上選択します。", "To delete duplicate values, select one or more columns that contain duplicates.")));
+        const tools = form.appendChild(el("div", "duptools"));
+        const all = tools.appendChild(el("button", null, T("すべて選択", "Select All")));
+        all.type = "button";
+        const none = tools.appendChild(el("button", null, T("すべて選択解除", "Unselect All")));
+        none.type = "button";
+        const headLine = tools.appendChild(el("label"));
+        const head = headLine.appendChild(el("input"));
+        head.type = "checkbox";
+        head.checked = guessHeadings(r1, c1, r2, c2);
+        headLine.appendChild(document.createTextNode(T("先頭行をデータの見出しとして使用する", "My data has headers")));
+        const list = form.appendChild(el("div", "duplist"));
+        list.appendChild(el("div", "duphead", T("列", "Columns")));
+        const boxes = [];
+        const label = (c) => (head.checked && heads[c - c1] ? heads[c - c1] : T(`列 ${colName(c)}`, `Column ${colName(c)}`));
+        for (let c = c1; c <= c2; c++) {
+            const line = list.appendChild(el("label"));
+            const box = line.appendChild(el("input"));
+            box.type = "checkbox";
+            box.checked = true;
+            box.value = colName(c);
+            line.appendChild(el("span", null, label(c)));
+            boxes.push(box);
+        }
+        const ok = dialogButtons(form).querySelector(".ok");
+        const sync = () => (ok.disabled = !boxes.some((b) => b.checked));
+        for (const b of boxes) b.addEventListener("change", sync);
+        all.addEventListener("click", () => {
+            for (const b of boxes) b.checked = true;
+            sync();
+        });
+        none.addEventListener("click", () => {
+            for (const b of boxes) b.checked = false;
+            sync();
+        });
+        head.addEventListener("change", () => boxes.forEach((b, i) => (b.nextSibling.textContent = label(c1 + i))));
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            const columns = boxes.filter((b) => b.checked).map((b) => b.value);
+            if (!columns.length) return;
+            // What Excel says it did: the rows that repeat one before them, in those columns.
+            const keyOf = (r) =>
+                columns
+                    .map((name) => {
+                        const cell = v.cells.get(r * KEY + colNumber(name));
+                        if (!cell || cell.t === undefined || cell.t === "") return "o";
+                        if (cell.k === "string") return `t${cell.t.toLowerCase()}`;
+                        return cell.x !== undefined ? `n${cell.x}` : `o${cell.t}`;
+                    })
+                    .join("\u0000");
+            const seen = new Set();
+            let removed = 0;
+            const first = head.checked ? r1 + 1 : r1;
+            for (let r = first; r <= r2; r++) {
+                const k = keyOf(r);
+                if (seen.has(k)) removed++;
+                else seen.add(k);
+            }
+            closeDialog();
+            const range = `${address(r1, c1)}:${address(r2, c2)}`;
+            remember({ notice: removed ? T(`${removed} 個の重複する値が見つかり、削除されました。${seen.size} 個の一意の値が残っています。`, `${removed} duplicate values found and removed; ${seen.size} unique values remain.`) : T("重複する値は見つかりませんでした。", "No duplicate values found.") });
+            if (!postEdit([{ op: "removeDuplicates", sheet: v.sheet.name, range, columns, header: head.checked }])) remember({ notice: null });
+        });
+        ok.focus();
+    }
+    // A reference typed into a dialog (Excel's: `$A$1:$D$20`, `Sheet2!$E$1:$E$2`), as `ras book
+    // edit` takes it; null when it is not one.
+    function refOf(text) {
+        const ref = text.trim() ? parseRef(text.trim(), view.sheet) : null;
+        if (!ref) return null;
+        const area = ref.r1 === ref.r2 && ref.c1 === ref.c2 ? address(ref.r1, ref.c1) : `${address(ref.r1, ref.c1)}:${address(ref.r2, ref.c2)}`;
+        return { ref, text: ref.sheet === view.sheet ? area : `${sheetPrefix(ref.sheet.name)}${area}` };
+    }
+    function askAdvancedFilter() {
+        if (!editable || busy || !sel || !view || sel.kind === "all" || !oneArea()) return;
+        if (entry) commit(null);
+        const v = view;
+        const [r1, c1, r2, c2] = dataArea();
+        const form = openDialog(T("フィルター オプションの設定", "Advanced Filter"), "advdlg");
+        form.appendChild(el("div", "lbl", T("抽出先", "Action")));
+        const where = (value, text, on) => {
+            const line = form.appendChild(el("label", "radio"));
+            const radio = line.appendChild(el("input"));
+            radio.type = "radio";
+            radio.name = "action";
+            radio.value = value;
+            radio.checked = on;
+            line.appendChild(document.createTextNode(text));
+            return radio;
+        };
+        where("in", T("選択範囲内", "Filter the list, in-place"), true);
+        const elsewhere = where("copy", T("指定した範囲", "Copy to another location"), false);
+        const list = field(form, T("リスト範囲:", "List range:"));
+        list.value = absText({ r1, c1, r2, c2 }).slice(1);
+        const criteria = field(form, T("検索条件範囲:", "Criteria range:"));
+        const copy = field(form, T("抽出範囲:", "Copy to:"));
+        const unique = check(form, T("重複するレコードは無視する", "Unique records only"), false);
+        const sync = () => (copy.disabled = !elsewhere.checked);
+        for (const r of form.querySelectorAll("input[type=radio]")) r.addEventListener("change", sync);
+        sync();
+        dialogButtons(form);
+        const wrong = (input, message) => {
+            input.setCustomValidity(message);
+            input.reportValidity();
+        };
+        for (const input of [list, criteria, copy]) input.addEventListener("input", () => input.setCustomValidity(""));
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            const l = refOf(list.value);
+            if (!l || l.ref.sheet !== v.sheet) return wrong(list, T("リスト範囲が正しくありません。", "The list range is not valid."));
+            const op = { op: "advancedFilter", sheet: v.sheet.name, range: l.text };
+            if (criteria.value.trim()) {
+                const c = refOf(criteria.value);
+                if (!c) return wrong(criteria, T("検索条件範囲が正しくありません。", "The criteria range is not valid."));
+                op.criteria = c.text;
+            }
+            if (elsewhere.checked) {
+                const c = refOf(copy.value);
+                if (!c) return wrong(copy, T("抽出範囲が正しくありません。", "The extract range is not valid."));
+                op.copyTo = c.text;
+            }
+            if (unique.checked) op.unique = true;
+            closeDialog();
+            postEdit([op]);
+        });
+        list.focus();
+        list.select();
+    }
+
+    // The icons of the ribbon (16 × 16, drawn larger on the large buttons).
+    const ICON_PATHS = {
+        undo: '<path d="M5 3 2 6l3 3"/><path d="M2 6h8a4 4 0 0 1 0 8H7"/>',
+        redo: '<path d="m11 3 3 3-3 3"/><path d="M14 6H6a4 4 0 0 0 0 8h3"/>',
+        paste: '<rect x="2.5" y="2.5" width="9" height="12" rx="1"/><path d="M5 2.5V1.5h4v1"/><rect x="7.5" y="7.5" width="7" height="7.5" style="fill: var(--surface)"/><path d="M9 10h4M9 12.5h4"/>',
+        cut: '<circle cx="4.5" cy="12" r="2"/><circle cx="11.5" cy="12" r="2"/><path d="M5.8 10.5 11 2M10.2 10.5 5 2"/>',
+        copy: '<rect x="2.5" y="2.5" width="8" height="9" rx="1"/><rect x="5.5" y="5.5" width="8" height="9" rx="1" style="fill: var(--surface)"/>',
+        grow: '<path d="M2 13 5.5 4 9 13M3.3 10h4.4"/><path d="m11 6 2-2.5L15 6"/>',
+        shrink: '<path d="M2 13 5.5 4 9 13M3.3 10h4.4"/><path d="m11 4 2 2.5L15 4"/>',
+        fill: '<path d="m3 8 5-5 5 5-5 5z"/><path d="M13 9.5c.8 1.2 1.2 2 1.2 2.5a1.2 1.2 0 0 1-2.4 0c0-.5.4-1.3 1.2-2.5z"/>',
+        fontColor: '<path d="M4 12 8 2l4 10M5.5 8.5h5"/>',
+        top: '<path d="M2 2.5h12"/><path d="M8 13V5M5 8l3-3 3 3"/>',
+        middle: '<path d="M2 8h12"/><path d="M8 1v4M6 3.5 8 5l2-1.5M8 15v-4M6 12.5 8 11l2 1.5"/>',
+        bottom: '<path d="M2 13.5h12"/><path d="M8 3v8M5 8l3 3 3-3"/>',
+        left: '<path d="M2 3h12M2 6.3h8M2 9.6h12M2 13h8"/>',
+        center: '<path d="M2 3h12M4 6.3h8M2 9.6h12M4 13h8"/>',
+        right: '<path d="M2 3h12M6 6.3h8M2 9.6h12M6 13h8"/>',
+        wrap: '<path d="M2 3h12M2 7h10a2 2 0 0 1 0 4H8"/><path d="m9.5 9.5-1.5 1.5 1.5 1.5"/><path d="M2 11h3"/>',
+        merge: '<rect x="1.5" y="3.5" width="13" height="9"/><path d="M4 8h8M5.5 6.5 4 8l1.5 1.5M10.5 6.5 12 8l-1.5 1.5"/>',
+        currency: '<path d="M4 2.5 8 8l4-5.5M8 8v6M5 9h6M5 11.5h6"/>',
+        percent: '<circle cx="4.5" cy="4.5" r="2"/><circle cx="11.5" cy="11.5" r="2"/><path d="M13 3 3 13"/>',
+        comma: '<path d="M6 12.5c0 1.5-.8 2.5-2 3"/><circle cx="5" cy="11.5" r="1" fill="currentColor"/><path d="M9 4v8M12 4v8"/>',
+        decUp: '<path d="M1.5 13h1"/><path d="M5 5.5h3v7.5H5zM10.5 5.5h3v7.5h-3z"/><path d="M1.5 3h4M3.5 1v4"/>',
+        decDown: '<path d="M1.5 13h1"/><path d="M5 5.5h3v7.5H5zM10.5 5.5h3v7.5h-3z"/><path d="M1.5 3h4"/>',
+        insert: '<rect x="2.5" y="2.5" width="11" height="11"/><path d="M2.5 8h11M8 2.5v11"/><path d="M11.5 1v4M9.5 3h4" stroke-width="1.6"/>',
+        delete: '<rect x="2.5" y="2.5" width="11" height="11"/><path d="M2.5 8h11M8 2.5v11"/><path d="m10 1 3.5 3.5M13.5 1 10 4.5" stroke-width="1.6"/>',
+        cellFormat: '<rect x="2.5" y="2.5" width="11" height="11"/><path d="M2.5 6h11M6 2.5v11"/><path d="M8.5 12.5 13 8" stroke-width="1.6"/>',
+        fillDown: '<rect x="3.5" y="1.5" width="9" height="4"/><path d="M8 7v7M5 11l3 3 3-3"/>',
+        clear: '<path d="m6 13.5-3-3L10 3.5l4 4-6 6zM6.5 6.5l4 4M3 14.5h11"/>',
+        sortFilter: '<path d="M3.5 2v11M1.5 11l2 2 2-2"/><path d="M7 3h7l-2.8 3.5V11l-1.4 1V6.5z"/>',
+        find: '<circle cx="6.5" cy="6.5" r="4"/><path d="m9.5 9.5 4.5 4.5"/>',
+        sortAsc: '<path d="M12 2v11M10 11l2 2 2-2"/><text x="1" y="7" font-size="6.5" stroke="none" fill="currentColor" font-family="sans-serif">A</text><text x="1" y="14.5" font-size="6.5" stroke="none" fill="currentColor" font-family="sans-serif">Z</text>',
+        sortDesc: '<path d="M12 2v11M10 11l2 2 2-2"/><text x="1" y="7" font-size="6.5" stroke="none" fill="currentColor" font-family="sans-serif">Z</text><text x="1" y="14.5" font-size="6.5" stroke="none" fill="currentColor" font-family="sans-serif">A</text>',
+        sort: '<rect x="1.5" y="2.5" width="7" height="11"/><path d="M1.5 6.2h7M1.5 9.8h7"/><path d="M12 2v11M10 11l2 2 2-2"/>',
+        filter: '<path d="M2 2.5h12L9.5 8v5.5l-3-1.5V8z"/>',
+        filterClear: '<path d="M2 2.5h9L7.5 7v5l-2-1V7z"/><path d="m10 9.5 4 4M14 9.5l-4 4"/>',
+        validation: '<rect x="1.5" y="2.5" width="9" height="11"/><path d="M1.5 6h9M1.5 9.5h9M5 2.5v11"/><path d="m9.5 11 2 2 3.5-5" stroke="#107c41" stroke-width="1.6"/>',
+        formulas: '<text x="1" y="12" font-size="10" font-style="italic" stroke="none" fill="currentColor" font-family="serif">fx</text><path d="M11 5h4M11 9h4M11 13h4"/>',
+        nameManager: '<rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 5.5h13M5.5 5.5v8M1.5 8.2h13M1.5 10.9h13"/><path d="M7.5 3.8h5" stroke-width="1.2"/>',
+        defineName: '<path d="M1.5 4.5h8l3.5 3.5-3.5 3.5h-8z"/><path d="M3.8 8h4"/>',
+        zoom: '<circle cx="6.5" cy="6.5" r="4.5"/><path d="m10 10 4.5 4.5M4.5 6.5h4M6.5 4.5v4"/>',
+        zoom100: '<rect x="1.5" y="3.5" width="13" height="9"/><text x="3" y="10.5" font-size="5.5" stroke="none" fill="currentColor" font-family="sans-serif">100</text>',
+        zoomSel: '<rect x="1.5" y="1.5" width="13" height="13" stroke-dasharray="2 1.5"/><rect x="4.5" y="4.5" width="7" height="7"/>',
+        freeze: '<rect x="1.5" y="1.5" width="13" height="13"/><path d="M1.5 5.5h13M5.5 1.5v13" stroke-width="2"/>',
+        code: '<path d="M5 4 1.5 8 5 12M11 4l3.5 4L11 12M9.5 2.5l-3 11"/>',
+        gotoCell: '<path d="M2 8h9M8 4.5 11.5 8 8 11.5"/><path d="M13.5 2v12"/>',
+        table: '<rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 6h13" stroke-width="2.2"/><path d="M1.5 9.5h13M6 6v7.5M10.5 6v7.5"/>',
+        link: '<path d="M6.5 9.5 9.5 6.5"/><path d="M7.5 4.5 9 3a2.5 2.5 0 0 1 3.5 3.5L11 8M8.5 11.5 7 13a2.5 2.5 0 0 1-3.5-3.5L5 8"/>',
+        note: '<path d="M2.5 2.5h11v8l-3 3h-8z"/><path d="M10.5 13.5v-3h3"/><path d="M5 6h6M5 8.5h4"/>',
+        symbol: '<path d="M3 13.5h3.2v-1.6A5 5 0 1 1 9.8 11.9v1.6H13"/>',
+        picture: '<rect x="1.5" y="2.5" width="13" height="11" rx="1"/><circle cx="5.5" cy="6" r="1.3"/><path d="m1.5 12 4-4 3 3 2-2 4 4"/>',
+        shapes: '<circle cx="5.5" cy="5.5" r="4"/><rect x="7.5" y="7.5" width="7" height="7" style="fill: var(--surface)"/>',
+        textBox: '<rect x="1.5" y="2.5" width="13" height="11"/><path d="M4.5 5.5h7M8 5.5v6"/>',
+        shapeLine: '<path d="M12.5 1.5 5 9l-1 3 3-1 7.5-7.5z"/>',
+        forward: '<rect x="1.5" y="1.5" width="8" height="8" stroke-dasharray="1.5 1.5"/><rect x="6.5" y="6.5" width="8" height="8" fill="#dbe5f1"/>',
+        backward: '<rect x="6.5" y="6.5" width="8" height="8" stroke-dasharray="1.5 1.5"/><rect x="1.5" y="1.5" width="8" height="8" fill="#dbe5f1"/>',
+        rotate: '<path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M12 1.5v3.2H8.8"/>',
+        selectionPane: '<rect x="1.5" y="1.5" width="13" height="13"/><path d="M9.5 1.5v13M11 4.5h2M11 7h2M11 9.5h2"/><path d="M3.5 4.5 7 8.2l-1.6.3.9 2-1 .4-.9-2L3.5 10z" fill="currentColor" stroke="none"/>',
+        align: '<path d="M2.5 1.5v13"/><rect x="2.5" y="3.5" width="9" height="3"/><rect x="2.5" y="9.5" width="6" height="3"/>',
+        alignLeft: '<path d="M2.5 1.5v13"/><rect x="4.5" y="3.5" width="9" height="3"/><rect x="4.5" y="9.5" width="6" height="3"/>',
+        alignCenter: '<path d="M8 1.5v2M8 6.5v3M8 12.5v2"/><rect x="3" y="3.5" width="10" height="3"/><rect x="5" y="9.5" width="6" height="3"/>',
+        alignRight: '<path d="M13.5 1.5v13"/><rect x="2.5" y="3.5" width="9" height="3"/><rect x="5.5" y="9.5" width="6" height="3"/>',
+        alignTop: '<path d="M1.5 2.5h13"/><rect x="3.5" y="4.5" width="3" height="9"/><rect x="9.5" y="4.5" width="3" height="6"/>',
+        alignMiddle: '<path d="M1.5 8h2M6.5 8h3M12.5 8h2"/><rect x="3.5" y="3" width="3" height="10"/><rect x="9.5" y="5" width="3" height="6"/>',
+        alignBottom: '<path d="M1.5 13.5h13"/><rect x="3.5" y="2.5" width="3" height="9"/><rect x="9.5" y="5.5" width="3" height="6"/>',
+        spreadH: '<path d="M1.5 1.5v13M14.5 1.5v13"/><rect x="6.5" y="4.5" width="3" height="7"/>',
+        spreadV: '<path d="M1.5 1.5h13M1.5 14.5h13"/><rect x="4.5" y="6.5" width="7" height="3"/>',
+        snapGrid: '<path d="M1.5 5.5h13M1.5 10.5h13M5.5 1.5v13M10.5 1.5v13" stroke-opacity=".45"/><rect x="5.5" y="5.5" width="5" height="5" fill="#dbe5f1"/>',
+        height: '<path d="M8 1.5v13M6 3.5l2-2 2 2M6 12.5l2 2 2-2M3 1.5h10M3 14.5h10"/>',
+        width: '<path d="M1.5 8h13M3.5 6l-2 2 2 2M12.5 6l2 2-2 2M1.5 3v10M14.5 3v10"/>',
+        condFormat: '<rect x="1.5" y="1.5" width="13" height="13"/><path d="M1.5 5.8h13M1.5 10.2h13M5.5 1.5v13"/><path d="M7 2.9h6.2v1.6H7zM7 7.2h3v1.6H7zM7 11.5h4.6v1.6H7z" fill="currentColor" stroke="none"/>',
+        removeDuplicates: '<rect x="1.5" y="1.5" width="9" height="13"/><path d="M1.5 5.5h9M1.5 9.5h9M6 1.5v13"/><path d="m10.5 10 4 4M14.5 10l-4 4" stroke="#c42b1c" stroke-width="1.6"/>',
+        advancedFilter: '<path d="M2 2.5h10L8.2 7v5l-2.4-1.2V7z"/><path d="M11 9.5h4M11 12h4M11 14.5h4"/>',
+        normalView: '<rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 6.2h13M1.5 9.8h13M5.8 2.5v11M10.2 2.5v11"/>',
+        pageBreakView: '<rect x="1.5" y="1.5" width="13" height="13" fill="#a0a0a0" stroke="none"/><rect x="2.5" y="2.5" width="8" height="11" fill="#fff" stroke="#0000d0"/><path d="M2.5 8h8" stroke="#0000d0" stroke-dasharray="1.5 1"/>',
+        printArea: '<rect x="2.5" y="1.5" width="11" height="13"/><rect x="4.5" y="4" width="7" height="6" stroke-dasharray="1.5 1"/><path d="M4.5 12h7"/>',
+        pageBreaks: '<path d="M3.5 1.5h9v5h-9zM3.5 9.5h9v5h-9z"/><path d="M1 8h14" stroke-dasharray="2 1.2"/>',
+        controls: '<rect x="1.5" y="2.5" width="6" height="4" rx=".8"/><rect x="9.5" y="2.5" width="5" height="5"/><path d="m10.5 5 1.2 1.2 1.8-2.2"/><circle cx="4.5" cy="11.5" r="2.5"/><rect x="9" y="9.5" width="5.5" height="4"/>',
+    };
+    function icon(name, large) {
+        const s = large ? 30 : 16;
+        const span = el("span", "ico");
+        span.innerHTML = `<svg viewBox="0 0 16 16" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="${large ? 1 : 1.2}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name] || ""}</svg>`;
+        return span;
+    }
+
+    // The ribbon, as Excel's: its tabs, their groups, and the buttons (by what they do). The
+    // buttons that edit are off where the workbook cannot be edited.
+    const tools = {};
+    const lastColor = { color: "#FF0000", fill: "#FFFF00" };
+    // The colors of 図形の塗りつぶし and 図形の枠線 used last.
+    const lastShape = { fill: "#4472C4", line: "#000000", shadow: "#000000", glow: "#4472C4" };
+    let lastBorder = "all";
+    // The 線の色 (null: automatic) and the 線のスタイル the borders of the menu are drawn with.
+    const borderPen = { color: null, line: "thin", ...(saved.borderPen || {}) };
+    function borderSet(preset) {
+        return { border: borderPen.color || borderPen.line !== "thin" ? { preset, line: borderPen.line, color: borderPen.color } : preset };
+    }
+    function makeRibbon() {
+        const ribbon = $("ribbon");
+        const tabs = ribbon.appendChild(el("div", "rtabs"));
+        tabs.setAttribute("role", "tablist");
+        const body = ribbon.appendChild(el("div", "rbody"));
+        // The grid keeps the keys: a click on a button does not take them.
+        ribbon.addEventListener("mousedown", (e) => {
+            if (!e.target.closest("select, input")) e.preventDefault();
+        });
+        const panels = {};
+        let shown = saved.ribbonTab || "home";
+        let collapsed = saved.ribbonCollapsed === undefined ? !editable : saved.ribbonCollapsed;
+        // `keep`: the tab chosen stays remembered (a contextual tab hidden for a while).
+        // A tab wider than the window scrolls: a fade marks each side with buttons out of view,
+        // and the wheel scrolls it sideways (its scroll bar is a thin one shown under the mouse).
+        const edges = () => {
+            const max = body.scrollWidth - body.clientWidth;
+            body.classList.toggle("more-l", max > 1 && body.scrollLeft > 1);
+            body.classList.toggle("more-r", max > 1 && body.scrollLeft < max - 1);
+        };
+        body.addEventListener("scroll", edges, { passive: true });
+        // `hover` (overflow-x: scroll) repaints the bar; set only while the tab overflows, so nothing moves.
+        body.addEventListener("mouseenter", () => body.classList.toggle("hover", body.scrollWidth > body.clientWidth));
+        body.addEventListener("mouseleave", () => body.classList.remove("hover"));
+        if (typeof ResizeObserver === "function") new ResizeObserver(edges).observe(body);
+        body.addEventListener(
+            "wheel",
+            (e) => {
+                if (e.ctrlKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY) || body.scrollWidth <= body.clientWidth) return;
+                if (e.target.closest("select")) return;
+                e.preventDefault();
+                body.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+            },
+            { passive: false },
+        );
+        const show = (key, keep) => {
+            shown = key;
+            for (const [k, p] of Object.entries(panels)) {
+                p.panel.hidden = k !== key;
+                p.tab.classList.toggle("on", k === key);
+                p.tab.setAttribute("aria-selected", String(k === key));
+            }
+            if (!keep) remember({ ribbonTab: key });
+            edges();
+        };
+        const setCollapsed = (on) => {
+            collapsed = on;
+            ribbon.classList.toggle("collapsed", on);
+            ribbon.classList.remove("open");
+            remember({ ribbonCollapsed: on });
+        };
+        // A collapsed ribbon opens over the grid while a tab is clicked, and closes after a command.
+        const closeOpen = () => ribbon.classList.remove("open");
+        document.addEventListener("mousedown", (e) => {
+            if (ribbon.classList.contains("open") && !ribbon.contains(e.target) && !(menu && menu.contains(e.target))) closeOpen();
+        });
+        const tab = (key, label) => {
+            const t = tabs.appendChild(el("button", "rtab", label));
+            t.type = "button";
+            t.setAttribute("role", "tab");
+            t.dataset.tab = key;
+            t.title = T("ダブルクリックでリボンを折りたたむ／展開する", "Double-click to collapse or expand the ribbon");
+            t.addEventListener("click", () => {
+                if (collapsed) ribbon.classList.toggle("open", !(ribbon.classList.contains("open") && shown === key));
+                show(key);
+            });
+            t.addEventListener("dblclick", () => {
+                setCollapsed(!collapsed);
+                show(key);
+                focusGrid();
+            });
+            const panel = body.appendChild(el("div", "rpanel"));
+            panel.setAttribute("role", "tabpanel");
+            panel.dataset.tab = key;
+            panels[key] = { tab: t, panel };
+            return panel;
+        };
+        let into = null;
+        const group = (panel, label) => {
+            const g = panel.appendChild(el("div", "rgroup"));
+            into = g.appendChild(el("div", "rcontent"));
+            g.appendChild(el("div", "rlabel", label));
+            return into;
+        };
+        // A column of small buttons (Excel stacks up to three), a row of them.
+        const stack = () => (into = into.closest(".rgroup").querySelector(".rcontent").appendChild(el("div", "rstack")));
+        const row = (where) => (into = (where || into).appendChild(el("div", "rrow")));
+        const run = (b, act, edits, keep) => {
+            if (busy && edits) return;
+            if (edits && !sel) return;
+            if (entry && !keep) commit(null);
+            if (entry && !keep) return;
+            act(b);
+            if (!menu) closeOpen();
+            focusGrid();
+        };
+        // `o`: { label, title, icon, large, edits, menu: (anchor) => fill it, split, cls, text,
+        // keepEntry (what is being typed in the cell stays) }. A large button's label is on the
+        // lines `\n` breaks it into, as Excel's ("条件付き\n書式"), its ▾ after the last.
+        const button = (key, o) => {
+            const wrap = o.split ? into.appendChild(el("div", `rsplit${o.large ? " large" : ""}`)) : into;
+            const b = wrap.appendChild(el("button", `rbtn${o.large ? " large" : ""}${o.cls ? ` ${o.cls}` : ""}`));
+            b.type = "button";
+            b.title = o.title || (o.label || "").replace(/\n/g, "");
+            b.dataset.tool = key;
+            if (o.icon) b.appendChild(icon(o.icon, o.large));
+            if (o.text) b.appendChild(el("span", "glyph", o.text));
+            const lbl = o.label && (o.large || o.showLabel) ? b.appendChild(el("span", "lbl", o.large ? o.label : o.label.replace(/\n/g, ""))) : null;
+            if (o.menu && !o.split) (o.large && lbl ? lbl : b).appendChild(el("span", "caret chev"));
+            if (o.edits && !editable) b.disabled = true;
+            const openMenuOf = (anchor) => {
+                if (o.edits && busy) return;
+                const keep = o.chars && charTarget();
+                if (entry && !keep) commit(null);
+                if (entry && !keep) return;
+                o.menu(anchor);
+            };
+            if (o.menu && !o.split) b.addEventListener("click", () => openMenuOf(wrap === into ? b : wrap));
+            else b.addEventListener("click", () => run(b, o.act, o.edits, o.keepEntry || (o.chars && charTarget())));
+            if (o.split) {
+                const more = wrap.appendChild(el("button", "rbtn more"));
+                more.appendChild(el("span", "chev"));
+                more.type = "button";
+                more.title = o.moreTitle || o.title || (o.label || "").replace(/\n/g, "");
+                more.dataset.tool = `${key}More`;
+                if (o.edits && !editable) more.disabled = true;
+                more.addEventListener("click", () => openMenuOf(wrap));
+                tools[`${key}More`] = more;
+            }
+            tools[key] = b;
+            return b;
+        };
+        const select = (key, title, options, cls) => {
+            const s = into.appendChild(el("select", cls || null));
+            s.title = title;
+            s.dataset.tool = key;
+            for (const [value, label] of options) s.appendChild(el("option", null, label)).value = value;
+            if (!editable) s.disabled = true;
+            tools[key] = s;
+            return s;
+        };
+        const sep = () => into.appendChild(el("span", "rsep"));
+        // A check box (表示 > 目盛線, 見出し).
+        const checkbox = (key, label, title, act) => {
+            const line = into.appendChild(el("label", "rcheck"));
+            line.title = title;
+            const box = line.appendChild(el("input"));
+            box.type = "checkbox";
+            box.dataset.tool = key;
+            line.appendChild(el("span", null, label));
+            box.addEventListener("change", () => {
+                act(box.checked);
+                closeOpen();
+                focusGrid();
+            });
+            tools[key] = box;
+            return box;
+        };
+        // The small button at the corner of a group's label (Excel's dialog box launcher).
+        const launcher = (title, act) => {
+            const label = into.closest(".rgroup").querySelector(".rlabel");
+            const b = label.appendChild(el("button", "launch"));
+            b.type = "button";
+            b.title = title;
+            b.innerHTML = '<svg viewBox="0 0 8 8" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"><path d="M.5 3.5V.5h3M7.5 3.5v4h-4M3 3l4.2 4.2M7.5 5v2.5H5"/></svg>';
+            b.addEventListener("click", () => {
+                if (entry) commit(null);
+                act();
+            });
+            return b;
+        };
+        const item = (pop, label, act, kbd) => {
+            const b = popItem(pop, label, () => {
+                act();
+                closeOpen();
+            });
+            if (kbd) b.appendChild(el("kbd", null, kbd));
+            return b;
+        };
+        const head = (pop, text) => pop.appendChild(el("div", "phead", text));
+
+        // ---- ホーム
+        const home = tab("home", T("ホーム", "Home"));
+        group(home, T("履歴", "History"));
+        stack();
+        button("undo", { icon: "undo", label: T("元に戻す", "Undo"), title: T("元に戻す（Ctrl+Z）", "Undo (Ctrl+Z)"), edits: true, act: () => postHistory("undo") });
+        button("redo", { icon: "redo", label: T("やり直し", "Redo"), title: T("やり直し（Ctrl+Y）", "Redo (Ctrl+Y)"), edits: true, act: () => postHistory("redo") });
+
+        group(home, T("クリップボード", "Clipboard"));
+        button("paste", {
+            icon: "paste",
+            label: T("貼り付け", "Paste"),
+            title: T("貼り付け（Ctrl+V）", "Paste (Ctrl+V)"),
+            moreTitle: T("貼り付けのオプション", "Paste Options"),
+            large: true,
+            split: true,
+            edits: true,
+            act: menuPaste,
+            menu: (anchor) => {
+                const pop = openPop(anchor, "pastes");
+                item(pop, T("貼り付け", "Paste"), menuPaste, "Ctrl+V");
+                const special = clip && !clip.cut && clip.kind !== "all";
+                item(pop, T("値の貼り付け", "Paste Values"), () => pasteSpecial({ paste: "values", operation: "none", skipBlanks: false, transpose: false })).disabled = !special;
+                item(pop, T("書式の貼り付け", "Paste Formatting"), () => pasteSpecial({ paste: "formats", operation: "none", skipBlanks: false, transpose: false })).disabled = !special;
+                item(pop, T("行列を入れ替える", "Transpose"), () => pasteSpecial({ paste: "all", operation: "none", skipBlanks: false, transpose: true })).disabled = !special;
+                pop.appendChild(el("hr"));
+                item(pop, T("形式を選択して貼り付け…", "Paste Special…"), askPasteSpecial, "Ctrl+Alt+V").disabled = !special;
+            },
+        });
+        stack();
+        button("cut", { icon: "cut", label: T("切り取り", "Cut"), title: T("切り取り（Ctrl+X）", "Cut (Ctrl+X)"), edits: true, act: () => menuCopy(true) });
+        button("copy", { icon: "copy", label: T("コピー", "Copy"), title: T("コピー（Ctrl+C）", "Copy (Ctrl+C)"), act: () => menuCopy(false) });
+
+        group(home, T("フォント", "Font"));
+        const fontRows = into.appendChild(el("div", "rstack wide"));
+        row(fontRows);
+        launcher(T("フォント: 右にセルの書式設定（フォント）を表示します", "Font: shows Format Cells (Font) at the right"), () => openCellPane("font"));
+        // A box typed into and a list of every font (a datalist would show only the fonts
+        // matching what the box has).
+        const fontBox = into.appendChild(el("span", "fontbox"));
+        const fontName = fontBox.appendChild(el("input", "fontname"));
+        fontName.type = "text";
+        fontName.title = T("フォント", "Font");
+        fontName.dataset.tool = "fontName";
+        fontName.spellcheck = false;
+        fontName.autocomplete = "off";
+        const fontDrop = fontBox.appendChild(el("button", "fontdrop"));
+        fontDrop.appendChild(el("span", "chev"));
+        fontDrop.type = "button";
+        fontDrop.title = T("フォントの一覧", "List of fonts");
+        fontDrop.dataset.tool = "fontNameMore";
+        if (!editable) fontName.disabled = fontDrop.disabled = true;
+        tools.fontName = fontName;
+        const applyFont = () => {
+            const name = fontName.value.trim();
+            if (name && editable && sel) format({ fontName: name });
+            focusGrid();
+        };
+        fontName.addEventListener("change", applyFont);
+        const openFonts = () => {
+            if (busy) return;
+            if (entry && !charTarget()) commit(null);
+            openFontList(fontBox, (name) => {
+                fontName.value = name;
+                applyFont();
+            });
+        };
+        fontDrop.addEventListener("click", openFonts);
+        fontName.addEventListener("keydown", (e) => {
+            if (e.key === "Escape") {
+                e.preventDefault();
+                showTools();
+                focusGrid();
+            } else if (e.key === "ArrowDown" && e.altKey) {
+                e.preventDefault();
+                openFonts();
+            }
+        });
+        const size = select("fontSize", T("フォント サイズ", "Font size"), FONT_SIZES.map((n) => [String(n), String(n)]), "fontsize");
+        size.addEventListener("change", () => {
+            format({ fontSize: +size.value });
+            focusGrid();
+        });
+        button("fontGrow", { icon: "grow", title: T("フォント サイズの拡大", "Increase Font Size"), edits: true, chars: true, act: () => stepFontSize(true) });
+        button("fontShrink", { icon: "shrink", title: T("フォント サイズの縮小", "Decrease Font Size"), edits: true, chars: true, act: () => stepFontSize(false) });
+        row(fontRows);
+        button("bold", { text: "B", title: T("太字（Ctrl+B）", "Bold (Ctrl+B)"), cls: "b", edits: true, chars: true, act: () => toggleFormat("bold") });
+        button("italic", { text: "I", title: T("斜体（Ctrl+I）", "Italic (Ctrl+I)"), cls: "i", edits: true, chars: true, act: () => toggleFormat("italic") });
+        button("underline", { text: "U", title: T("下線（Ctrl+U）", "Underline (Ctrl+U)"), cls: "u", edits: true, chars: true, act: () => toggleFormat("underline") });
+        sep();
+        // The button shows the border used last (格子 at first) and gives it again, as Excel's.
+        const showBorder = (value) => {
+            const [, label, sides] = BORDERS.flat().find((b) => b[0] === value);
+            const b = tools.border;
+            b.title = T(`罫線（${label}）`, `Borders (${label})`);
+            const old = b.querySelector(".ico");
+            if (old) old.replaceWith(borderIcon(sides));
+            else b.insertBefore(borderIcon(sides), b.firstChild);
+        };
+        button("border", {
+            title: T("罫線", "Border"),
+            moreTitle: T("罫線の種類", "Borders"),
+            split: true,
+            edits: true,
+            act: () => format(borderSet(lastBorder)),
+            menu: (anchor) => {
+                const pop = openPop(anchor, "borders");
+                head(pop, T("罫線", "Border"));
+                BORDERS.forEach((group, i) => {
+                    if (i) pop.appendChild(el("hr"));
+                    for (const [value, label, sides] of group) {
+                        const b = item(pop, label, () => {
+                            lastBorder = value;
+                            showBorder(value);
+                            format(borderSet(value));
+                        });
+                        b.insertBefore(borderIcon(sides), b.firstChild);
+                        b.dataset.border = value;
+                    }
+                });
+            },
+        });
+        showBorder(lastBorder);
+        // 線の色 and 線のスタイル: what the borders of the menu are drawn with (Excel has them in
+        // the menu).
+        const penColor = button("borderColor", {
+            icon: "shapeLine",
+            title: T("線の色", "Line Color"),
+            cls: "color",
+            edits: true,
+            menu: (anchor) =>
+                openColors(anchor, "borderColor", T("自動", "Automatic"), (color) => {
+                    setPen({ color });
+                    renderPane(true);
+                }),
+        });
+        penColor.querySelector(".ico").appendChild(el("span", "bar")).style.background = borderPen.color || "#000000";
+        penColor.title = T(`線の色（${borderPen.color || "自動"}）`, `Line color (${borderPen.color || "Automatic"})`);
+        const penLine = button("borderLine", {
+            title: T("線のスタイル（細線）", "Line Style (Thin)"),
+            cls: "linestyle",
+            edits: true,
+            menu: (anchor) => {
+                const pop = openPop(anchor, "linestyles");
+                head(pop, T("線のスタイル", "Line Style"));
+                for (const [name, label] of BORDER_LINES) {
+                    const b = item(pop, "", () => {
+                        setPen({ line: name });
+                        renderPane(true);
+                    });
+                    b.title = label;
+                    b.dataset.line = name;
+                    b.classList.toggle("on", borderPen.line === name);
+                    b.querySelector("span").innerHTML = lineSample(name, 96);
+                }
+            },
+        });
+        penLine.insertBefore(el("span", "sample"), penLine.firstChild).innerHTML = lineSample(borderPen.line, 28);
+        penLine.title = T(`線のスタイル（${(BORDER_LINES.find((l) => l[0] === borderPen.line) || BORDER_LINES[0])[1]}）`, `Line style (${(BORDER_LINES.find((l) => l[0] === borderPen.line) || BORDER_LINES[0])[1]})`);
+        sep();
+        const colorButton = (key, iconName, title, none) => {
+            const b = button(key, {
+                icon: iconName,
+                title,
+                moreTitle: T(`${title}の選択`, `Select ${title}`),
+                split: true,
+                edits: true,
+                cls: "color",
+                chars: key === "color",
+                act: () => format({ [key]: lastColor[key] }),
+                menu: (anchor) => openColors(anchor, key, none),
+            });
+            b.querySelector(".ico").appendChild(el("span", "bar")).style.background = lastColor[key];
+        };
+        colorButton("fill", "fill", T("塗りつぶしの色", "Fill Color"), T("塗りつぶしなし", "No fill"));
+        colorButton("color", "fontColor", T("フォントの色", "Font Color"), T("自動", "Automatic"));
+
+        group(home, T("配置", "Alignment"));
+        const alignRows = into.appendChild(el("div", "rstack wide"));
+        row(alignRows);
+        launcher(T("配置の設定: 右にセルの書式設定（配置）を表示します", "Alignment Settings: shows Format Cells (Alignment) at the right"), () => openCellPane("hAlign"));
+        for (const [value, ic, title] of [["top", "top", T("上揃え", "Align Top")], ["middle", "middle", T("上下中央揃え", "Align Middle")], ["bottom", "bottom", T("下揃え", "Align Bottom")]]) button(`valign-${value}`, { icon: ic, title, edits: true, act: () => format({ valign: value }) });
+        sep();
+        button("wrap", { icon: "wrap", label: T("折り返して全体を表示する", "Wrap text"), title: T("折り返して全体を表示する", "Wrap text"), edits: true, act: () => toggleFormat("wrap") });
+        row(alignRows);
+        for (const [value, ic, title] of [["left", "left", T("左揃え", "Align Left")], ["center", "center", T("中央揃え", "Center")], ["right", "right", T("右揃え", "Align Right")]]) button(`align-${value}`, { icon: ic, title, edits: true, act: () => format({ align: value }) });
+        sep();
+        button("merge", {
+            icon: "merge",
+            label: T("セルを結合して中央揃え", "Merge & Center"),
+            title: T("セルを結合して中央揃え（結合したセルでは結合の解除）", "Merge & Center (Unmerge Cells on merged cells)"),
+            moreTitle: T("セルの結合", "Merge Cells"),
+            split: true,
+            edits: true,
+            act: () => merge(sel && single(sel) && mergedIn(sel) ? "unmerge" : "center"),
+            menu: (anchor) => {
+                const pop = openPop(anchor, "merges");
+                for (const [how, label] of [["center", T("セルを結合して中央揃え", "Merge & Center")], ["across", T("横方向に結合", "Merge Across")], ["merge", T("セルの結合", "Merge Cells")], ["unmerge", T("セル結合の解除", "Unmerge Cells")]]) item(pop, label, () => merge(how)).dataset.merge = how;
+            },
+        });
+
+        group(home, T("数値", "Number"));
+        const numberRows = into.appendChild(el("div", "rstack wide"));
+        row(numberRows);
+        launcher(T("表示形式: 右にセルの書式設定（表示形式）を表示します (Ctrl+1)", "Number Format: shows Format Cells (Number) at the right (Ctrl+1)"), () => openCellPane("number"));
+        const number = select("numberFormat", T("表示形式", "Number"), [["", T("ユーザー定義", "Custom")]].concat(NUMBER_FORMATS, [["more", T("その他の表示形式…", "More Number Formats…")]]), "numberformat");
+        number.addEventListener("change", () => {
+            if (number.value === "more") {
+                showTools();
+                openCellPane("number");
+                return;
+            }
+            if (number.value) format({ numberFormat: number.value });
+            focusGrid();
+        });
+        row(numberRows);
+        button("currency", { icon: "currency", title: T("通貨表示形式", "Accounting Number Format"), edits: true, act: () => format({ numberFormat: "¥#,##0" }) });
+        button("percent", { icon: "percent", title: T("パーセント スタイル", "Percent Style"), edits: true, act: () => format({ numberFormat: "0%" }) });
+        button("comma", { icon: "comma", title: T("桁区切りスタイル", "Comma Style"), edits: true, act: () => format({ numberFormat: "#,##0" }) });
+        sep();
+        const decimals = (up) => {
+            if (!sel) return;
+            const code = stepDecimals(numberCodeAt(sel.ar, sel.ac)[0] || "General", up);
+            if (code) format({ numberFormat: code });
+        };
+        button("decUp", { icon: "decUp", title: T("小数点以下の表示桁数を増やす", "Increase Decimal"), edits: true, act: () => decimals(true) });
+        button("decDown", { icon: "decDown", title: T("小数点以下の表示桁数を減らす", "Decrease Decimal"), edits: true, act: () => decimals(false) });
+
+        group(home, T("スタイル", "Style"));
+        button("condFormat", {
+            icon: "condFormat",
+            label: T("条件付き\n書式", "Conditional\nFormatting"),
+            large: true,
+            cls: "two",
+            edits: true,
+            menu: (anchor) => {
+                // As Excel's: the kinds of rules, each a submenu.
+                const pop = openPop(anchor, "condmenu");
+                const ask = (sub, label, o) => item(sub, label, () => askCond(Object.assign({ title: label.replace(/…$/, "") }, o)));
+                // "その他のルール…": "新しい書式ルール", the kind of the submenu chosen.
+                const more = (sub, o) => {
+                    sub.appendChild(el("hr"));
+                    item(sub, T("その他のルール…", "More Rules…"), () => askCond(o));
+                };
+                const swatch = (where, title, html, act) => {
+                    const b = where.appendChild(el("button", "condswatch"));
+                    b.type = "button";
+                    b.title = title;
+                    b.innerHTML = html;
+                    b.addEventListener("click", () => {
+                        closeMenu();
+                        closeOpen();
+                        focusGrid();
+                        act();
+                    });
+                    return b;
+                };
+                const grid = (sub, title, columns) => {
+                    if (title) sub.appendChild(el("div", "subhead", title));
+                    const g = sub.appendChild(el("div", "condgrid"));
+                    g.style.gridTemplateColumns = `repeat(${columns}, auto)`;
+                    return g;
+                };
+                subMenu(pop, T("セルの強調表示ルール", "Highlight Cells Rules"), (sub) => {
+                    ask(sub, T("指定の値より大きい…", "Greater Than…"), { kind: "cellIs", operator: "greaterThan", prompt: T("次の値より大きいセルを書式設定:", "Format cells that are GREATER THAN:") });
+                    ask(sub, T("指定の値より小さい…", "Less Than…"), { kind: "cellIs", operator: "lessThan", prompt: T("次の値より小さいセルを書式設定:", "Format cells that are LESS THAN:") });
+                    ask(sub, T("指定の範囲内…", "Between…"), { kind: "cellIs", operator: "between", prompt: T("次の値の間にあるセルを書式設定:", "Format cells that are BETWEEN:") });
+                    ask(sub, T("指定の値に等しい…", "Equal To…"), { kind: "cellIs", operator: "equal", prompt: T("次の値に等しいセルを書式設定:", "Format cells that are EQUAL TO:") });
+                    ask(sub, T("文字列…", "Text that Contains…"), { kind: "text", prompt: T("次の文字列を含むセルを書式設定:", "Format cells that contain the text:") });
+                    ask(sub, T("日付…", "A Date Occurring…"), { kind: "timePeriod", prompt: T("次の日付を含むセルを書式設定:", "Format cells that contain a date occurring:") });
+                    ask(sub, T("重複する値…", "Duplicate Values…"), { kind: "duplicateValues", prompt: T("次の値を含むセルを書式設定:", "Format cells that contain:") });
+                    more(sub, { startKind: "contains" });
+                });
+                subMenu(pop, T("上位/下位ルール", "Top/Bottom Rules"), (sub) => {
+                    ask(sub, T("上位 10 項目…", "Top 10 Items…"), { kind: "top10", prompt: T("上位に入るセルを書式設定（項目数）:", "Format cells that rank in the TOP (items):") });
+                    ask(sub, T("上位 10%…", "Top 10%…"), { kind: "top10", percent: true, prompt: T("上位に入るセルを書式設定（%）:", "Format cells that rank in the TOP (%):") });
+                    ask(sub, T("下位 10 項目…", "Bottom 10 Items…"), { kind: "top10", bottom: true, prompt: T("下位に入るセルを書式設定（項目数）:", "Format cells that rank in the BOTTOM (items):") });
+                    ask(sub, T("下位 10%…", "Bottom 10%…"), { kind: "top10", bottom: true, percent: true, prompt: T("下位に入るセルを書式設定（%）:", "Format cells that rank in the BOTTOM (%):") });
+                    ask(sub, T("平均より上…", "Above Average…"), { kind: "aboveAverage", prompt: T("選択範囲の平均値より上のセルを書式設定:", "Format cells that are ABOVE AVERAGE for the selected range:") });
+                    ask(sub, T("平均より下…", "Below Average…"), { kind: "aboveAverage", below: true, prompt: T("選択範囲の平均値より下のセルを書式設定:", "Format cells that are BELOW AVERAGE for the selected range:") });
+                    more(sub, { startKind: "top10" });
+                });
+                pop.appendChild(el("hr"));
+                subMenu(pop, T("データ バー", "Data Bar"), (sub) => {
+                    let g = grid(sub, T("塗りつぶし (グラデーション)", "Gradient Fill"), 3);
+                    for (const [color, name] of COND_BARS) swatch(g, T(`${name}のデータ バー`, `${name} Data Bar`), `<span class="bar" style="background:linear-gradient(to right, ${color}, #fff);border-color:${color}"></span>`, () => postCond({ type: "dataBar", colors: [color] })).dataset.bar = color;
+                    sub.appendChild(el("hr"));
+                    g = grid(sub, T("塗りつぶし (単色)", "Solid fill"), 3);
+                    for (const [color, name] of COND_BARS) swatch(g, T(`${name}のデータ バー (単色)`, `${name} Data Bar (Solid Fill)`), `<span class="bar" style="background:${color}"></span>`, () => postCond({ type: "dataBar", colors: [color], solid: true })).dataset.solid = color;
+                    more(sub, { startKind: "scale", startStyle: "dataBar" });
+                });
+                subMenu(pop, T("カラー スケール", "Color Scales"), (sub) => {
+                    const g = grid(sub, null, 4);
+                    for (const [lo, mid, hi, name] of COND_SCALES) {
+                        const colors = mid ? [lo, mid, hi] : [lo, hi];
+                        // (The menu shows the greatest first, the scale is written from the least.)
+                        swatch(g, T(`${name}のカラー スケール`, `${name} Color Scale`), `<span class="scale" style="background:linear-gradient(to bottom, ${colors.join(", ")})"></span>`, () => postCond({ type: "colorScale", colors: colors.slice().reverse() })).dataset.scale = colors.join(" ");
+                    }
+                    more(sub, { startKind: "scale", startStyle: "colorScale2" });
+                });
+                subMenu(pop, T("アイコン セット", "Icon Sets"), (sub) => {
+                    // (As Excel's, in its groups, the greatest first.)
+                    for (const [title, sets] of COND_ICON_MENU) {
+                        const g = grid(sub, title, 2);
+                        for (const set of sets) swatch(g, iconName(set), iconsHtml(set, true), () => postCond({ type: "iconSet", icons: set })).dataset.icons = set;
+                    }
+                    more(sub, { startKind: "scale", startStyle: "iconSet" });
+                });
+                pop.appendChild(el("hr"));
+                item(pop, T("新しいルール…", "New Rule…"), () => askCond());
+                subMenu(pop, T("ルールのクリア", "Clear Rules"), (sub) => {
+                    item(sub, T("選択したセルからルールをクリア", "Clear Rules from Selected Cells"), () => clearCond(false));
+                    item(sub, T("シート全体からルールをクリア", "Clear Rules from Entire Sheet"), () => clearCond(true));
+                });
+                item(pop, T("ルールの管理…", "Manage Rules…"), () => manageCond());
+            },
+        });
+
+        group(home, T("セル", "Cell"));
+        stack();
+        button("insert", {
+            icon: "insert",
+            label: T("挿入", "Insert"),
+            showLabel: true,
+            edits: true,
+            menu: (anchor) => {
+                const pop = openPop(anchor, "inserts");
+                item(pop, T("セルの挿入…", "Insert Cells…"), () => insertOrDelete(true), "Ctrl++");
+                item(pop, T("シートの行を挿入", "Insert Sheet Rows"), () => structure(true, "rows"));
+                item(pop, T("シートの列を挿入", "Insert Sheet Columns"), () => structure(true, "cols"));
+            },
+        });
+        button("delete", {
+            icon: "delete",
+            label: T("削除", "Delete"),
+            showLabel: true,
+            edits: true,
+            menu: (anchor) => {
+                const pop = openPop(anchor, "deletes");
+                item(pop, T("セルの削除…", "Delete Cells…"), () => insertOrDelete(false), "Ctrl+-");
+                item(pop, T("シートの行を削除", "Delete Sheet Rows"), () => structure(false, "rows"));
+                item(pop, T("シートの列を削除", "Delete Sheet Columns"), () => structure(false, "cols"));
+            },
+        });
+        button("cellFormat", {
+            icon: "cellFormat",
+            label: T("書式", "Formats"),
+            showLabel: true,
+            edits: true,
+            menu: (anchor) => {
+                // (As Excel's ホーム > 書式.)
+                const pop = openPop(anchor, "cellformats");
+                const sheet = view && view.sheet;
+                head(pop, T("セルのサイズ", "Cell Size"));
+                item(pop, T("行の高さ…", "Row Height…"), () => askSize(false));
+                item(pop, T("行の高さの自動調整", "AutoFit Row Height"), () => autofitSel(false));
+                item(pop, T("列の幅…", "Column Width…"), () => askSize(true));
+                item(pop, T("列の幅の自動調整", "AutoFit Column Width"), () => autofitSel(true));
+                item(pop, T("既定の幅…", "Default Width…"), askStandardWidth);
+                head(pop, T("表示設定", "Visibility"));
+                subMenu(pop, T("非表示/再表示", "Hide & Unhide"), (sub) => {
+                    item(sub, T("行を表示しない", "Hide Rows"), () => hideWhole(false, true));
+                    item(sub, T("列を表示しない", "Hide Columns"), () => hideWhole(true, true));
+                    item(sub, T("シートを表示しない", "Hide Sheet"), () => sheet && hideSheet(sheet));
+                    sub.appendChild(el("hr"));
+                    item(sub, T("行の再表示", "Unhide Rows"), () => hideWhole(false, false));
+                    item(sub, T("列の再表示", "Unhide Columns"), () => hideWhole(true, false));
+                    item(sub, T("シートの再表示…", "Unhide Sheet…"), askUnhideSheets).disabled = !data.sheets.some((s) => s.visible !== "visible");
+                });
+                head(pop, T("シートの整理", "Organize Sheets"));
+                item(pop, T("シート名の変更", "Rename Sheet"), () => {
+                    const b = [...$("tabs").children].find((t) => t.sheet === sheet);
+                    if (b) renameTab(b);
+                });
+                item(pop, T("シートの移動またはコピー…", "Move or Copy Sheet…"), () => sheet && askMoveOrCopy(sheet));
+                subMenu(pop, T("シート見出しの色", "Tab Color"), (sub) => {
+                    sub.classList.add("colors");
+                    fillColors(sub, "tab", T("色なし", "No Color"), (color) => sheet && postEdit([{ op: "tabColor", sheet: sheet.name, color }]));
+                });
+                head(pop, T("保護", "Protection"));
+                if (sheet && sheet.protection) item(pop, T("シート保護の解除…", "Unprotect Sheet…"), () => askUnprotect(sheet));
+                else item(pop, T("シートの保護…", "Protect Sheet…"), () => sheet && askProtect(sheet));
+                const lock = item(pop, T("セルのロック", "Lock Cell"), toggleLock);
+                lock.classList.add("chk");
+                lock.classList.toggle("on", cellLocked());
+                lock.disabled = !!(sheet && sheet.protection);
+                const show = item(pop, T("ロックされたセルを表示", "Show Locked Cells"), () => showLockedCells(!showLocked));
+                show.classList.add("chk");
+                show.classList.toggle("on", showLocked);
+                item(pop, T("セルの書式設定…", "Format Cells…"), () => openCellPane("number"), "Ctrl+1");
+            },
+        });
+
+        group(home, T("編集", "Editing"));
+        stack();
+        button("fillDown", {
+            icon: "fillDown",
+            label: T("フィル", "Fill"),
+            edits: true,
+            menu: (anchor) => {
+                const pop = openPop(anchor, "fills");
+                item(pop, T("下方向へコピー", "Down"), () => fill("down"), "Ctrl+D");
+                item(pop, T("右方向へコピー", "Right"), () => fill("right"), "Ctrl+R");
+            },
+        });
+        button("clear", {
+            icon: "clear",
+            label: T("クリア", "Clear"),
+            edits: true,
+            menu: (anchor) => {
+                const pop = openPop(anchor, "clears");
+                item(pop, T("すべてクリア", "Clear All"), () => {
+                    if (sel && view) postEdit(allAreas().flatMap((a) => [{ op: "clear", sheet: view.sheet.name, range: rangeText(a) }, { op: "clearFormats", sheet: view.sheet.name, range: areaText(a) }]));
+                });
+                item(pop, T("書式のクリア", "Clear Formats"), clearFormats);
+                item(pop, T("数式と値のクリア", "Clear Contents"), clearSel, "Delete");
+            },
+        });
+        stack();
+        button("sortFilter", {
+            icon: "sortFilter",
+            label: T("並べ替えとフィルター", "Sort & Filter"),
+            edits: true,
+            menu: (anchor) => {
+                const pop = openPop(anchor, "sorts");
+                item(pop, T("昇順", "Sort Ascending"), () => sortBy(false));
+                item(pop, T("降順", "Sort Descending"), () => sortBy(true));
+                item(pop, T("ユーザー設定の並べ替え…", "Custom Sort…"), askSort);
+                pop.appendChild(el("hr"));
+                item(pop, T("フィルター", "Filter"), toggleFilter, "Ctrl+Shift+L").classList.toggle("on", !!(view && view.sheet.filter));
+                item(pop, T("クリア", "Clear"), clearFilters).disabled = !(view && (view.sheet.advancedFilter || (view.sheet.filter && Object.keys(view.sheet.filterColumns || {}).length)));
+            },
+        });
+        button("findSelect", {
+            icon: "find",
+            label: T("検索と選択", "Find & Select"),
+            menu: (anchor) => {
+                const pop = openPop(anchor, "finds");
+                item(pop, T("検索…", "Find…"), () => openFind(false), "Ctrl+F");
+                if (editable) item(pop, T("置換…", "Replace…"), () => openFind(true), "Ctrl+H");
+                item(pop, T("ジャンプ…", "Go To…"), askGoTo, "Ctrl+G");
+            },
+        });
+
+        // ---- 挿入
+        const insertTab = tab("insert", T("挿入", "Insert"));
+        group(insertTab, T("テーブル", "Tables"));
+        button("table", { icon: "table", label: T("テーブル", "Tables"), large: true, title: T("テーブル（Ctrl+T）: データの範囲をテーブルにします", "Table (Ctrl+T): makes a table of the range of data"), edits: true, act: askTable });
+        group(insertTab, T("図", "Illustrations"));
+        button("picture", { icon: "picture", label: T("画像", "Pictures"), large: true, title: T("画像: ファイルの画像（PNG・JPEG・GIF・BMP）をアクティブなセルの位置に挿入します（画像の貼り付けでも挿入できます）", "Pictures: inserts a picture file (PNG, JPEG, GIF, BMP) at the active cell (pasting a picture inserts it too)"), edits: true, act: askPicture });
+        button("shapes", {
+            icon: "shapes",
+            label: T("図形", "Shapes"),
+            large: true,
+            edits: true,
+            menu: (anchor) => {
+                const pop = openPop(anchor, "shapes");
+                for (const [title, list] of SHAPE_GROUPS) {
+                    head(pop, title);
+                    const row = pop.appendChild(el("div", "shaperow"));
+                    for (const [kind, name, path] of list) {
+                        const b = row.appendChild(el("button", "shapebtn"));
+                        b.type = "button";
+                        b.title = name;
+                        b.dataset.shape = kind;
+                        b.innerHTML = `<svg viewBox="0 0 16 16" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+                        b.addEventListener("click", () => {
+                            closeMenu();
+                            closeOpen();
+                            startDrawing(kind);
+                        });
+                    }
+                }
+            },
+        });
+        // The controls of a sheet (Excel's 開発 > 挿入): their events are in the sheet's file.
+        group(insertTab, T("コントロール", "Control"));
+        button("controlInsert", {
+            icon: "controls",
+            label: T("コントロール", "Control"),
+            large: true,
+            cls: "two",
+            edits: true,
+            menu: (anchor) => {
+                const pop = openPop(anchor, "shapes");
+                // A row of buttons a group: [heading, controls, what is drawn, what the tip adds].
+                const groups = [
+                    [T("フォーム コントロール", "Form Controls"), FORM_CONTROLS, "control", T("フォーム コントロール", "Form Controls")],
+                    [T("ActiveX コントロール", "ActiveX Controls"), ACTIVEX_CONTROLS, "activeX", T("ActiveX コントロール。イベントはシートのファイルの @on で受け取ります", "ActiveX controls. Their events are received with @on in the sheet's file")],
+                ];
+                for (const [heading, list, how, tip] of groups) {
+                    head(pop, heading);
+                    const row = pop.appendChild(el("div", "shaperow"));
+                    for (const [kind, name, path] of list) {
+                        const b = row.appendChild(el("button", "shapebtn"));
+                        b.type = "button";
+                        b.title = T(`${name}（${tip}）`, `${name} (${tip})`);
+                        b.dataset.control = `${how}:${kind}`;
+                        b.innerHTML = `<svg viewBox="0 0 16 16" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+                        b.addEventListener("click", () => {
+                            closeMenu();
+                            closeOpen();
+                            startDrawing(`${how}:${kind}`);
+                        });
+                    }
+                }
+            },
+        });
+        group(insertTab, T("テキスト", "Text"));
+        button("textBox", { icon: "textBox", label: T("テキスト\nボックス", "Text\nBox"), large: true, cls: "two", title: T("テキスト ボックス: シートをドラッグして描きます", "Text Box: drag on the sheet to draw it"), edits: true, act: () => startDrawing("textBox") });
+        group(insertTab, T("リンク", "Link"));
+        button("link", { icon: "link", label: T("リンク", "Link"), large: true, title: T("リンク（Ctrl+K）: Web ページ・ファイル・ブック内の場所へのハイパーリンクを挿入します", "Link (Ctrl+K): inserts a hyperlink to a web page, a file or a place in the workbook"), edits: true, act: askLink });
+        group(insertTab, T("メモ", "Notes"));
+        button("note", {
+            icon: "note",
+            label: T("メモ", "Notes"),
+            large: true,
+            edits: true,
+            menu: (anchor) => {
+                const pop = openPop(anchor, "notes");
+                const has = !!(sel && noteAt(sel.ar, sel.ac));
+                item(pop, has ? T("メモの編集", "Edit Note") : T("新しいメモ", "New Note"), askNote, "Shift+F2");
+                item(pop, T("メモの削除", "Delete Note"), removeNote).disabled = !(sel && view && notesIn());
+            },
+        });
+        group(insertTab, T("記号と特殊文字", "Symbols and Special Characters"));
+        button("symbol", { icon: "symbol", label: T("記号と\n特殊文字", "Symbols &\nSpecial Characters"), large: true, cls: "two", title: T("記号と特殊文字: 入力中のセル（またはアクティブなセル）に記号を入力します", "Symbols & Special Characters: enters a symbol into the cell being edited (or the active cell)"), edits: true, keepEntry: true, act: askSymbol });
+
+        // ---- 数式
+        const formulasTab = tab("formulas", T("数式", "Formulas"));
+        group(formulasTab, T("ワークシート分析", "Formula Auditing"));
+        const f = button("formulas", { icon: "formulas", label: T("数式の表示", "Show Formulas"), large: true, title: T("セルに値ではなく数式を表示します（Ctrl+` / Ctrl+Shift+@）", "Shows formulas instead of values in the cells (Ctrl+` / Ctrl+Shift+@)"), act: () => showFormulas(!formulas) });
+        f.id = "formulas";
+        f.setAttribute("aria-pressed", "false");
+        group(formulasTab, T("定義された名前", "Defined Names"));
+        button("nameManager", { icon: "nameManager", label: T("名前の\n管理", "Name\nManager"), large: true, cls: "two", title: T("名前の管理（Ctrl+F3）: ブックの名前の一覧を表示し、新しい名前の作成・編集・削除をします", "Name Manager (Ctrl+F3): lists the names of the workbook, and creates, edits and deletes names"), edits: true, act: () => manageNames() });
+        stack();
+        button("defineName", { icon: "defineName", label: T("名前の定義", "Define Name"), showLabel: true, title: T("名前の定義: 選択したセル（または値や数式）に名前を付けます", "Define Name: gives a name to the selected cells (or a value or formula)"), edits: true, act: defineName });
+
+        // ---- データ
+        const dataTab = tab("data", T("データ", "Data"));
+        group(dataTab, T("並べ替えとフィルター", "Sort & Filter"));
+        stack();
+        button("sortAsc", { icon: "sortAsc", title: T("昇順で並べ替え", "Sort Ascending"), edits: true, act: () => sortBy(false) });
+        button("sortDesc", { icon: "sortDesc", title: T("降順で並べ替え", "Sort Descending"), edits: true, act: () => sortBy(true) });
+        into = into.parentNode;
+        button("sortMore", { icon: "sort", label: T("並べ替え", "Sort"), large: true, title: T("ユーザー設定の並べ替え（複数の列で並べ替える）", "Custom Sort (sort by several columns)"), edits: true, act: askSort });
+        button("filter", { icon: "filter", label: T("フィルター", "Filter"), large: true, title: T("フィルター（Ctrl+Shift+L）", "Filter (Ctrl+Shift+L)"), edits: true, act: toggleFilter });
+        stack();
+        button("filterClear", { icon: "filterClear", label: T("クリア", "Clear"), showLabel: true, title: T("フィルターの条件をすべてクリア", "Clear all filter criteria"), edits: true, act: clearFilters });
+        button("advancedFilter", { icon: "advancedFilter", label: T("詳細設定", "Advanced"), showLabel: true, title: T("詳細設定: 検索条件範囲の条件で行を絞り込むか、ほかの場所に抽出します", "Advanced: filters the rows by the criteria of a range, or copies them to another place"), edits: true, act: askAdvancedFilter });
+        group(dataTab, T("データ ツール", "Data Tools"));
+        button("removeDuplicates", { icon: "removeDuplicates", label: T("重複の\n削除", "Remove\nDuplicates"), large: true, cls: "two", title: T("重複の削除: 選択した列で、前の行と同じ値の行を削除します", "Remove Duplicates: deletes the rows whose values in the columns chosen repeat a row before them"), edits: true, act: askRemoveDuplicates });
+        button("validation", {
+            icon: "validation",
+            label: T("データの\n入力規則", "Data\nValidation"),
+            large: true,
+            split: true,
+            cls: "two",
+            title: T("データの入力規則: セルに入力できる値（整数・リスト・日付など）を制限し、入力時メッセージやエラー メッセージを設定します", "Data Validation: limits the values that can be entered into cells (whole numbers, lists, dates, etc.), and sets input and error messages"),
+            moreTitle: T("データの入力規則", "Data Validation"),
+            edits: true,
+            act: askValidation,
+            menu: (anchor) => {
+                const pop = openPop(anchor, "validations");
+                item(pop, T("データの入力規則…", "Data Validation…"), askValidation);
+                item(pop, T("無効データのマーク", "Circle Invalid Data"), () => markInvalid(true));
+                item(pop, T("入力規則マークのクリア", "Clear Validation Circles"), () => markInvalid(false));
+            },
+        });
+
+        // ---- 表示
+        const viewTab = tab("view", T("表示", "View"));
+        group(viewTab, T("ブックの表示", "Workbook Views"));
+        button("normalView", { icon: "normalView", label: T("標準", "Normal"), large: true, title: T("標準: シートを標準の表示で表示します", "Normal: shows the sheet in the normal view"), act: () => saveView({ view: "normal" }) }).dataset.view = "normal";
+        button("pageBreakView", { icon: "pageBreakView", label: T("改ページ\nプレビュー", "Page Break\nPreview"), large: true, cls: "two", title: T("改ページ プレビュー: 印刷したときにページが区切られる位置を表示します", "Page Break Preview: shows where the pages break when the sheet is printed"), act: () => saveView({ view: "pageBreakPreview" }) }).dataset.view = "pageBreakPreview";
+        group(viewTab, T("表示", "Show"));
+        stack();
+        checkbox("showGrid", T("目盛線", "Gridlines"), T("セルの間の線を表示します", "Shows the lines between the cells"), (on) => saveView({ gridlines: on }));
+        checkbox("showHeadings", T("見出し", "Headings"), T("行と列の見出しを表示します", "Shows the row and column headings"), (on) => saveView({ headings: on }));
+        // (Excel's ページ レイアウト > ページ設定, here with the views of the pages.)
+        group(viewTab, T("ページ設定", "Page Setup"));
+        button("printArea", {
+            icon: "printArea",
+            label: T("印刷範囲", "Print\nArea"),
+            large: true,
+            edits: true,
+            title: T("印刷範囲: 印刷するシートの範囲を設定します", "Print Area: marks the area of the sheet to print"),
+            menu: (anchor) => {
+                const pop = openPop(anchor, "printareas");
+                item(pop, T("印刷範囲の設定", "Set Print Area"), () => setPrintArea(false));
+                item(pop, T("印刷範囲のクリア", "Clear Print Area"), () => setPrintArea(true));
+            },
+        });
+        button("pageBreaks", {
+            icon: "pageBreaks",
+            label: T("改ページ", "Breaks"),
+            large: true,
+            edits: true,
+            title: T("改ページ: 選択したセルの上と左で次のページを始めます", "Breaks: starts a new page above and to the left of the selected cell"),
+            menu: (anchor) => {
+                const pop = openPop(anchor, "breaks");
+                item(pop, T("改ページの挿入", "Insert Page Break"), () => pageBreak("insert")).disabled = !!(sel && sel.ar === 0 && sel.ac === 0);
+                item(pop, T("改ページの解除", "Remove Page Break"), () => pageBreak("remove")).disabled = !breakAtActive();
+                item(pop, T("すべての改ページを解除", "Reset All Page Breaks"), () => pageBreak("reset")).disabled = !(view && view.sheet.pages && (view.sheet.pages.manualRows.length || view.sheet.pages.manualCols.length));
+            },
+        });
+        group(viewTab, T("ズーム", "Zoom"));
+        // (And in the status bar, left of the zoom, as Excel's.)
+        for (const [mode, name, label] of [
+            ["pageBreakPreview", "pageBreakView", T("改ページ プレビュー", "Page Break Preview")],
+            ["normal", "normalView", T("標準", "Normal")],
+        ]) {
+            const b = $("zoom").insertBefore(el("button", "viewbtn"), $("zoom").firstChild);
+            b.type = "button";
+            b.title = label;
+            b.dataset.view = mode;
+            b.appendChild(icon(name, false));
+            b.addEventListener("click", () => {
+                saveView({ view: mode });
+                focusGrid();
+            });
+        }
+        button("zoomBox", { icon: "zoom", label: T("ズーム", "Zoom"), large: true, menu: (anchor) => openZoomBox(anchor) });
+        button("zoom100", { icon: "zoom100", label: "100%", large: true, title: T("100% に戻す", "Reset to 100%"), act: () => setZoom(100) });
+        button("zoomSel", { icon: "zoomSel", label: T("選択範囲に合わせて\n拡大/縮小", "Zoom to\nSelection"), large: true, cls: "two", act: zoomToSelection });
+        group(viewTab, T("ウィンドウ", "Window"));
+        button("freeze", { icon: "freeze", label: T("ウィンドウ枠の\n固定", "Freeze\nPanes"), large: true, cls: "two", edits: true, menu: (anchor) => openFreeze(anchor) });
+
+        // ---- 図形の書式 (shown while a shape, a picture or a chart is selected)
+        const shapeTab = tab("shapeFormat", T("図形の書式", "Shape Format"));
+        panels.shapeFormat.tab.hidden = true;
+        panels.shapeFormat.tab.classList.add("context");
+        // (What is chosen is done to each of the objects selected.)
+        const onObjs = (changeOf) => () => editSelected(changeOf);
+        group(shapeTab, T("図形のスタイル", "Shape Styles"));
+        const shapeColor = (key, iconName, label, none, more) => {
+            const pick = (color) => {
+                if (color) {
+                    lastShape[key] = color;
+                    const bar = tools[key === "fill" ? "shapeFill" : "shapeLine"].querySelector(".bar");
+                    if (bar) bar.style.background = color;
+                }
+                editSelected((obj) => (key === "fill" ? canFill(obj) : canLine(obj)) && { [key]: color });
+            };
+            const b = button(key === "fill" ? "shapeFill" : "shapeLine", {
+                icon: iconName,
+                label,
+                showLabel: true,
+                title: label,
+                moreTitle: T(`${label}の選択`, `Select ${label}`),
+                split: true,
+                cls: "color",
+                act: () => pick(lastShape[key]),
+                menu: (anchor) => {
+                    openColors(anchor, key, none, pick);
+                    if (more) more(menu);
+                },
+            });
+            b.querySelector(".ico").appendChild(el("span", "bar")).style.background = lastShape[key];
+        };
+        stack();
+        shapeColor("fill", "fill", T("図形の塗りつぶし", "Shape Fill"), T("塗りつぶしなし", "No fill"));
+        shapeColor("line", "shapeLine", T("図形の枠線", "Shape Outline"), T("枠線なし", "No Border"), (pop) => {
+            head(pop, T("太さ", "Weight"));
+            for (const w of LINE_WIDTHS) item(pop, `${w} pt`, onObjs((obj) => canLine(obj) && { lineWidth: w }));
+        });
+        group(shapeTab, T("配置", "Alignment"));
+        stack();
+        const orderButton = (key, iconName, label, one, all) => {
+            button(key, {
+                icon: iconName,
+                label,
+                showLabel: true,
+                split: true,
+                title: label,
+                act: onObjs((obj) => !isControl(obj) && { order: one }),
+                menu: (anchor) => {
+                    const pop = openPop(anchor, "orders");
+                    for (const [how, text] of ORDERS.filter(([how]) => how === one || how === all)) item(pop, text, onObjs((obj) => !isControl(obj) && { order: how }));
+                },
+            });
+        };
+        orderButton("forward", "forward", T("前面へ移動", "Bring Forward"), "forward", "front");
+        orderButton("backward", "backward", T("背面へ移動", "Send Backward"), "backward", "back");
+        button("selectionPane", { icon: "selectionPane", label: T("オブジェクトの選択と表示", "Selection Pane"), showLabel: true, title: T("オブジェクトの選択と表示: シートの図形・コントロールの一覧を右に表示します", "Selection Pane: lists the shapes and controls of the sheet at the right"), act: () => openPane("list") });
+        stack();
+        button("align", {
+            icon: "align",
+            label: T("配置", "Alignment"),
+            title: T("オブジェクトの配置", "Align"),
+            menu: (anchor) => {
+                const pop = openPop(anchor, "aligns");
+                // (Two or more objects selected: lined up; three or more: spread.)
+                const n = alignable().length;
+                ALIGNS.forEach((group, i) => {
+                    if (i) pop.appendChild(el("hr"));
+                    for (const [how, iconName, label, title] of group) {
+                        const b = item(pop, label, () => alignObjects(how));
+                        b.insertBefore(icon(iconName), b.firstChild);
+                        b.title = title;
+                        b.disabled = n < (how.startsWith("spread") ? 3 : 2);
+                    }
+                });
+                pop.appendChild(el("hr"));
+                const snap = item(pop, T("枠線に合わせる", "Snap to Grid"), () => remember({ snapGrid: !saved.snapGrid }));
+                snap.insertBefore(icon("snapGrid"), snap.firstChild);
+                snap.classList.toggle("on", !!saved.snapGrid);
+                snap.setAttribute("aria-pressed", String(!!saved.snapGrid));
+                snap.title = T("移動・サイズの変更でセルの枠線に合わせます（Alt を押しながらドラッグしても合わせます）", "Snaps moving and resizing to the cell gridlines (dragging with Alt held down snaps too)");
+            },
+        });
+        button("rotate", {
+            icon: "rotate",
+            label: T("回転", "Rotation"),
+            menu: (anchor) => {
+                const pop = openPop(anchor, "rotates");
+                item(pop, T("右へ 90 度回転", "Rotate Right 90°"), onObjs((obj) => turnChange(obj, 90)));
+                item(pop, T("左へ 90 度回転", "Rotate Left 90°"), onObjs((obj) => turnChange(obj, -90)));
+                item(pop, T("上下反転", "Flip Vertical"), onObjs((obj) => flipChange(obj, true)));
+                item(pop, T("左右反転", "Flip Horizontal"), onObjs((obj) => flipChange(obj, false)));
+                pop.appendChild(el("hr"));
+                item(pop, T("その他の回転オプション…", "More Rotation Options…"), () => selectedObj && openPane("format", "rotation"));
+            },
+        });
+
+        // サイズ: the height and the width (cm, as Excel shows them in Japanese).
+        group(shapeTab, T("サイズ", "Size"));
+        launcher(T("書式設定: 右に図形・コントロールの書式設定を表示します", "Format: shows the formatting of shapes and controls at the right"), () => openPane("format", "height"));
+        stack().classList.add("sizes");
+        for (const [key, iconName, label] of [["objHeight", "height", T("図形の高さ", "Shape Height")], ["objWidth", "width", T("図形の幅", "Shape Width")]]) {
+            row();
+            into.appendChild(icon(iconName)).title = label;
+            // (Several selected: each made as high, or as wide.)
+            const box = sizeBox(into, label, (cm) => {
+                const px = (cm * 96) / 2.54;
+                moveObjects(alignable().map((obj) => {
+                    const b = boxOfObject(obj.box);
+                    return [obj, key === "objHeight" ? { ...b, h: px } : { ...b, w: px }];
+                }));
+            });
+            box.dataset.tool = key;
+            tools[key] = box;
+            into = into.parentNode;
+        }
+
+        // コード: the events of the object selected (in the sheet's file; with a project's workbook).
+        group(shapeTab, T("コード", "Code"));
+        const ev = button("event", {
+            icon: "code",
+            label: T("コードの表示", "View Code"),
+            large: true,
+            cls: "two",
+            title: T("選択した図形・コントロールのイベント（クリック・選択など）のコードを開きます。シートのファイルにハンドラーを追加します（図形をダブルクリックすると既定のイベント）", "Opens the code of an event (click, select, etc.) of the selected shape or control. Adds a handler to the sheet's file (double-clicking a shape opens its default event)"),
+            menu: (anchor) => {
+                const items = eventItems(selectedObj);
+                if (!items.length) return;
+                const r = anchor.getBoundingClientRect();
+                showMenu(r.left, r.bottom + 1, items);
+            },
+        });
+        ev.id = "event";
+        ev.disabled = true;
+        tools.macroGroup = ev.closest(".rgroup");
+
+        // The mode, at the right end of the tabs (with the project's workbook): 編集 edits the
+        // workbook file, 実行 raises the program's events for what is done on the sheet.
+        const mode = tabs.appendChild(el("div", "rmode"));
+        mode.hidden = true;
+        mode.setAttribute("role", "group");
+        mode.setAttribute("aria-label", T("モード", "Mode"));
+        for (const [key, label, title] of [
+            ["edit", T("編集", "Edit"), T("編集モード: ブックのファイルを編集します。図形・コントロールは選択して動かせます（ダブルクリックでイベントのコード）", "Edit mode: edits the workbook's file. Shapes and controls can be selected and moved (double-click for the code of an event)")],
+            ["run", T("実行", "Run"), T("実行モード: プログラムを RAS 上で実行し、セルの選択・入力、シートの切り替え、コントロール・図形のクリックでイベントを起こします（ブックのファイルは変えません）", "Run mode: runs the program on RAS. Selecting and entering cells, switching sheets, and clicking controls and shapes raise events (the workbook's file is not changed)")],
+        ]) {
+            const b = mode.appendChild(el("button", `mode-${key}`));
+            b.type = "button";
+            b.dataset.mode = key;
+            b.title = title;
+            b.appendChild(el("span", "mico", key === "run" ? "▶" : "✎"));
+            b.appendChild(el("span", null, label));
+            b.addEventListener("click", () => askMode(key === "run"));
+        }
+        tools.modeSwitch = mode;
+
+        if (!panels[shown] || panels[shown].tab.hidden) shown = "home";
+        show(shown, true);
+        ribbon.classList.toggle("collapsed", collapsed);
+        edges();
+        ribbon.showShapeTab = (on) => {
+            panels.shapeFormat.tab.hidden = !on;
+            if (on && saved.ribbonTab === "shapeFormat" && shown !== "shapeFormat") show("shapeFormat", true);
+            if (!on && shown === "shapeFormat") show("home", true);
+        };
+    }
+    // The buttons show the format of the active cell.
+    function showTools() {
+        if (!tools.bold || !view) return;
+        const css = activeCss();
+        const cell = (activeTd && activeTd.cell) || {};
+        for (const name of ["bold", "italic", "underline", "wrap"]) tools[name].classList.toggle("on", STATE[name](css));
+        // While characters are formatted: theirs.
+        if (entry && entry.rich && charTarget()) {
+            const f = charFont();
+            tools.bold.classList.toggle("on", !!f.b);
+            tools.italic.classList.toggle("on", !!f.i);
+            tools.underline.classList.toggle("on", !!f.u);
+            const size = String(f.size || fontOfCss(view.sheet, css).pt);
+            if (![...tools.fontSize.options].some((o) => o.value === size)) tools.fontSize.appendChild(el("option", null, size)).value = size;
+            tools.fontSize.value = size;
+            if (document.activeElement !== tools.fontName) tools.fontName.value = f.name || fontOfCss(view.sheet, css).name;
+            return;
+        }
+        const align = (/text-align:(\w+)/.exec(css) || [])[1];
+        for (const a of ["left", "center", "right"]) tools[`align-${a}`].classList.toggle("on", align === a);
+        const valign = (/vertical-align:(\w+)/.exec(css) || [])[1];
+        for (const a of ["top", "middle", "bottom"]) tools[`valign-${a}`].classList.toggle("on", valign === a);
+        const font = fontOfCss(view.sheet, css);
+        const size = String(font.pt);
+        if (![...tools.fontSize.options].some((o) => o.value === size)) tools.fontSize.appendChild(el("option", null, size)).value = size;
+        tools.fontSize.value = size;
+        if (document.activeElement !== tools.fontName) tools.fontName.value = font.name;
+        const code = (sel ? numberCodeAt(sel.ar, sel.ac)[0] : cell.n) || "General";
+        tools.numberFormat.value = NUMBER_FORMATS.some(([c]) => c === code) ? code : "";
+        tools.merge.classList.toggle("on", !!sel && single(sel) && mergedIn(sel));
+        tools.filter.classList.toggle("on", !!view.sheet.filter);
+        tools.filterClear.disabled = !editable || !(view.sheet.advancedFilter || (view.sheet.filter && Object.keys(view.sheet.filterColumns || {}).length));
+        tools.freeze.classList.toggle("on", !!(view.fr || view.fc));
+    }
+    makeRibbon();
+    setRunMode(runMode);
+

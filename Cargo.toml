@@ -7,6 +7,7 @@ members = [
     "crates/ras-compiler",
     "crates/ras-ovba",
     "crates/ras-form",
+    "crates/ras-plan",
     "crates/ras-sync",
     "crates/ras-lsp",
     "crates/ras",
@@ -31,6 +32,7 @@ ras-syntax = { path = "crates/ras-syntax" }
 ras-compiler = { path = "crates/ras-compiler" }
 ras-ovba = { path = "crates/ras-ovba" }
 ras-form = { path = "crates/ras-form" }
+ras-plan = { path = "crates/ras-plan" }
 ras-sync = { path = "crates/ras-sync" }
 ras-excel = { path = "crates/ras-excel" }
 ras-lsp = { path = "crates/ras-lsp" }

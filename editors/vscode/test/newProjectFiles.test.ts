@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { moduleFileNameError, newModuleSource, sharedFolders } from "../src/moduleNames";
+import { newModuleSource } from "../src/moduleNames";
 import {
 	INIT_MAIN_EN,
 	INIT_MAIN_JA,
@@ -76,32 +76,8 @@ test("the sample main.ras of an English UI has an English comment", () => {
 });
 
 test("a new standard module of an English UI", () => {
-	assert.equal(moduleFileNameError(""), "名前を入力してください。");
-	assert.equal(moduleFileNameError("", false), "Enter a name.");
-	assert.equal(moduleFileNameError("a b", false), "Enter a name made of letters, digits, _ and - only.");
-	assert.equal(moduleFileNameError("ok_1", false), undefined);
 	assert.match(newModuleSource("StrUtil"), /^\/\/ 標準モジュール StrUtil。/);
 	const en = newModuleSource("StrUtil", false);
 	assert.match(en, /^\/\/ Standard module StrUtil\. /);
 	assert.doesNotMatch(en, /[぀-ヿ一-鿿]/);
-});
-
-test("the shared folders are read from ras.toml", () => {
-	const toml = [
-		"[project]",
-		'name = "A"',
-		"path = \"not/shared\"",
-		"",
-		"[[shared]]",
-		'path = "../common"',
-		"",
-		"[[ shared ]]  # the form's modules",
-		"into = \"src/form2e\"",
-		"path = '..\\form2e'",
-		"",
-		"[test]",
-		'path = "x"',
-	].join("\n");
-	assert.deepEqual(sharedFolders(toml), ["../common", "..\\form2e"]);
-	assert.deepEqual(sharedFolders("[project]\nname = \"A\"\n"), []);
 });

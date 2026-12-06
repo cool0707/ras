@@ -17,6 +17,7 @@ ras-explain.workspace = true
 ras-syntax.workspace = true
 ras-compiler.workspace = true
 ras-ovba.workspace = true
+ras-plan.workspace = true
 ras-form.workspace = true
 ras-workbook.workspace = true
 serde_json.workspace = true

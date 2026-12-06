@@ -1,0 +1,761 @@
+//! Statements, and the try statements `restructure` made.
+
+use super::*;
+
+impl Emitter<'_> {
+    pub(super) fn block(&mut self, stmts: &[Stmt]) {
+        let mut i = 0;
+        while i < stmts.len() {
+            let s = &stmts[i];
+            if s.blank_before && i > 0 {
+                self.blank();
+            }
+            // `Fn = x` followed by `Exit Function` (or the end): `return x;`
+            if let (
+                Some((fname, _)),
+                StmtKind::Assign {
+                    target: Expr::Ident(n, _),
+                    value,
+                    set,
+                },
+            ) = (self.result.clone(), &s.kind)
+            {
+                if n.to_lowercase() == fname && !self.locals.contains_key(&fname) {
+                    let next_exit = stmts.get(i + 1).is_some_and(|n| matches!(&n.kind, StmtKind::Exit(w) if w == "function" || w == "property"));
+                    let last = i + 1 == stmts.len() && self.indent == self.base_indent + 1;
+                    if next_exit || last {
+                        match self.assigned_value(value, *set, self.result_type.clone().as_deref())
+                        {
+                            Ok(v) => self.line(format!("return {v};{}", self.trailing(s))),
+                            Err(reason) => self.todo(s.line, s.line, &reason),
+                        }
+                        i += if next_exit { 2 } else { 1 };
+                        continue;
+                    }
+                }
+            }
+            self.stmt(s);
+            i += 1;
+        }
+    }
+
+    pub(super) fn stmt(&mut self, s: &Stmt) {
+        if self.try_stmt(s) {
+            return;
+        }
+        let tail = self.trailing(s);
+        match &s.kind {
+            StmtKind::Nothing => {
+                if let Some(c) = &s.comment {
+                    self.comment(c);
+                }
+            }
+            StmtKind::Todo(reason) => self.todo(s.line, s.line, reason),
+            StmtKind::GoTo(label) => {
+                if self.jump_labels.contains(&label.to_lowercase()) {
+                    self.line(format!("break to{};{tail}", Self::user_ident(label)));
+                } else {
+                    self.todo(s.line, s.line, ras_i18n::tr!("GoTo には対応していません", "GoTo is not supported"));
+                }
+            }
+            StmtKind::File { func, args, result } => {
+                match self.file_stmt(func, args, result.as_ref()) {
+                    Ok(text) => self.line(format!("{text};{tail}")),
+                    Err(reason) => self.todo(s.line, s.line, &reason),
+                }
+            }
+            StmtKind::Dim { vars, .. } => {
+                // `Static` variables are declared at module level (see `procedure`).
+                let vars: Vec<VarDecl> = vars
+                    .iter()
+                    .filter(|v| !self.statics.contains(&v.name.to_lowercase()))
+                    .cloned()
+                    .collect();
+                if vars.is_empty() {
+                    if let Some(c) = &s.comment {
+                        self.comment(c);
+                    }
+                } else {
+                    self.var_decls(&vars, s);
+                }
+            }
+            StmtKind::Const(vars) => self.const_decls(vars, s),
+            StmtKind::ReDim { preserve, vars } => {
+                let func = if *preserve { "redimPreserve" } else { "redim" };
+                for (target, dims) in vars {
+                    let text = self
+                        .lvalue(target)
+                        .and_then(|t| Ok(format!("{func}({t}, {});", self.bounds(dims)?)));
+                    match text {
+                        Ok(text) => self.line(format!("{text}{tail}")),
+                        Err(reason) => self.todo(s.line, s.line, &reason),
+                    }
+                }
+            }
+            StmtKind::Erase(vars) => {
+                for v in vars {
+                    match self.lvalue(v) {
+                        Ok(t) => self.line(format!("erase({t});{tail}")),
+                        Err(reason) => self.todo(s.line, s.line, &reason),
+                    }
+                }
+            }
+            StmtKind::Assign { target, value, set } => match self.assign(target, value, *set) {
+                Ok(text) => self.line(format!("{text};{tail}")),
+                Err(reason) => self.todo(s.line, s.line, &reason),
+            },
+            StmtKind::Call(e) => match self.call_stmt(e) {
+                Ok(text) => self.line(format!("{text};{tail}")),
+                Err(reason) => self.todo(s.line, s.line, &reason),
+            },
+            StmtKind::If { arms, els } => {
+                for (i, (cond, body)) in arms.iter().enumerate() {
+                    let c = match self.cond(cond) {
+                        Ok(c) => c,
+                        Err(reason) => {
+                            self.todo(s.line, s.line, &reason);
+                            "false".into()
+                        }
+                    };
+                    if i == 0 {
+                        self.line(format!("if ({c}) {{{tail}"));
+                    } else {
+                        self.out_close_open(&format!("}} else if ({c}) {{"));
+                    }
+                    self.indent += 1;
+                    self.block(body);
+                    self.indent -= 1;
+                }
+                if let Some(els) = els {
+                    self.out_close_open("} else {");
+                    self.indent += 1;
+                    self.block(els);
+                    self.indent -= 1;
+                }
+                self.line("}");
+            }
+            StmtKind::Select {
+                subject,
+                cases,
+                els,
+            } => self.select(s, subject, cases, els.as_deref()),
+            StmtKind::For {
+                var,
+                from,
+                to,
+                step,
+                body,
+            } => {
+                let r = (|| -> Result<String, String> {
+                    let v = self.lvalue(var)?;
+                    let (f, _) = self.expr(from)?;
+                    let (t, _) = self.expr(to)?;
+                    let declared = matches!(var, Expr::Ident(n, _) if self.locals.contains_key(&n.to_lowercase()) || self.module_vars.contains_key(&n.to_lowercase()));
+                    let init = if declared {
+                        format!("{v} = {f}")
+                    } else {
+                        format!("let {v} = {f}")
+                    };
+                    Ok(match step {
+                        None => format!("for ({init}; {v} <= {t}; {v}++)"),
+                        Some(st) => {
+                            let negative = matches!(st, Expr::Unary("-", _));
+                            let (sv, _) = self.expr(st)?;
+                            match (negative, sv.as_str()) {
+                                (true, "-1") => format!("for ({init}; {v} >= {t}; {v}--)"),
+                                (true, _) => format!("for ({init}; {v} >= {t}; {v} += {sv})"),
+                                (false, "1") => format!("for ({init}; {v} <= {t}; {v}++)"),
+                                (false, _) if matches!(st, Expr::Num(..)) => {
+                                    format!("for ({init}; {v} <= {t}; {v} += {sv})")
+                                }
+                                // The sign of the step decides the direction at run time.
+                                _ => {
+                                    let sv = self.operand(st, prec::REL)?;
+                                    format!("for ({init}; ({sv} >= 0 && {v} <= {t}) || ({sv} < 0 && {v} >= {t}); {v} += {sv})")
+                                }
+                            }
+                        }
+                    })
+                })();
+                match r {
+                    Ok(head) => {
+                        self.line(format!("{head} {{{tail}"));
+                        self.indent += 1;
+                        self.loop_flags.push(None);
+                        self.block(body);
+                        self.loop_flags.pop();
+                        self.indent -= 1;
+                        self.line("}");
+                    }
+                    Err(reason) => self.todo_block(s, &reason, body),
+                }
+            }
+            StmtKind::ForEach { var, coll, body } => match self.expr(coll) {
+                Ok((c, _)) => {
+                    // (Over a typed array as VBA's `For Each` goes, whatever its bounds:
+                    // `for...of` on an array of RAS counts from 0.)
+                    let c = if self.var_of(coll).is_some_and(|v| v.ty.ends_with("[]")) {
+                        format!("({c} as any)")
+                    } else {
+                        c
+                    };
+                    let name = Self::user_ident(var);
+                    // The variable of the loop is a variable of the procedure (`Dim`): the
+                    // code after the loop reads it. It holds the element the loop was left
+                    // at (`Exit For`), and an object variable is Nothing after the last one.
+                    let declared = self
+                        .locals
+                        .get(&var.to_lowercase())
+                        .or_else(|| self.module_vars.get(&var.to_lowercase()))
+                        .cloned();
+                    if let Some(outer) = declared {
+                        let target = self.name_ref(var, false);
+                        let mut item = format!("{name}Item");
+                        while self.locals.contains_key(&item.to_lowercase())
+                            || self.module_vars.contains_key(&item.to_lowercase())
+                        {
+                            item.push('_');
+                        }
+                        let object = Self::is_object_type(&outer.ty);
+                        let mut leaves = false;
+                        fn exits(stmts: &[Stmt], found: &mut bool) {
+                            for s in stmts {
+                                match &s.kind {
+                                    StmtKind::Exit(w) if w == "for" => *found = true,
+                                    StmtKind::If { arms, els } => {
+                                        arms.iter().for_each(|(_, b)| exits(b, found));
+                                        if let Some(e) = els {
+                                            exits(e, found);
+                                        }
+                                    }
+                                    StmtKind::Select { cases, els, .. } => {
+                                        cases.iter().for_each(|(_, b)| exits(b, found));
+                                        if let Some(e) = els {
+                                            exits(e, found);
+                                        }
+                                    }
+                                    StmtKind::Do { body, .. } | StmtKind::With { body, .. } => {
+                                        exits(body, found)
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                        exits(body, &mut leaves);
+                        let flag = (object && leaves).then(|| format!("{name}Left"));
+                        if let Some(flag) = &flag {
+                            self.line(format!("let {flag} = false;"));
+                        }
+                        self.line(format!("for (const {item} of {c}) {{{tail}"));
+                        self.indent += 1;
+                        self.line(format!("{target} = {item};"));
+                        self.loop_flags.push(flag.clone());
+                        self.block(body);
+                        self.loop_flags.pop();
+                        self.indent -= 1;
+                        self.line("}");
+                        match (&flag, object) {
+                            (Some(flag), _) => {
+                                self.line(format!("if (!{flag}) {{"));
+                                self.line(format!("    {target} = null;"));
+                                self.line("}");
+                            }
+                            (None, true) => self.line(format!("{target} = null;")),
+                            _ => {}
+                        }
+                    } else {
+                        let saved = self.locals.insert(
+                            var.to_lowercase(),
+                            VarInfo {
+                                name: name.clone(),
+                                ty: "any".into(),
+                            },
+                        );
+                        self.line(format!("for (const {name} of {c}) {{{tail}"));
+                        self.indent += 1;
+                        self.loop_flags.push(None);
+                        self.block(body);
+                        self.loop_flags.pop();
+                        self.indent -= 1;
+                        self.line("}");
+                        if let Some(v) = saved {
+                            self.locals.insert(var.to_lowercase(), v);
+                        }
+                    }
+                }
+                Err(reason) => self.todo_block(s, &reason, body),
+            },
+            StmtKind::Do { pre, post, body } => {
+                let cond = |em: &mut Self, c: &Option<(bool, Expr)>| -> Result<String, String> {
+                    match c {
+                        None => Ok("true".into()),
+                        Some((false, e)) => em.cond(e),
+                        Some((true, e)) => {
+                            let (t, p) = em.cond_expr(e)?;
+                            Ok(if p >= prec::UNARY {
+                                format!("!{t}")
+                            } else {
+                                format!("!({t})")
+                            })
+                        }
+                    }
+                };
+                match (pre, post) {
+                    (_, Some(_)) => match cond(self, post) {
+                        Ok(c) => {
+                            if pre.is_some() {
+                                self.todo(s.line, s.line, ras_i18n::tr!("Do と Loop の両方に条件がある繰り返しは、Loop 側の条件だけにしました", "a loop with conditions on both Do and Loop was given only the Loop condition"));
+                            }
+                            self.line(format!("do {{{tail}"));
+                            self.indent += 1;
+                            self.block(body);
+                            self.indent -= 1;
+                            self.line(format!("}} while ({c});"));
+                        }
+                        Err(reason) => self.todo_block(s, &reason, body),
+                    },
+                    (_, None) => match cond(self, pre) {
+                        Ok(c) => {
+                            self.line(format!("while ({c}) {{{tail}"));
+                            self.indent += 1;
+                            self.block(body);
+                            self.indent -= 1;
+                            self.line("}");
+                        }
+                        Err(reason) => self.todo_block(s, &reason, body),
+                    },
+                }
+            }
+            StmtKind::With { obj, body } => match self.with_target(obj) {
+                Ok((text, temp)) => {
+                    if let Some(init) = temp {
+                        self.line(format!("{init}{tail}"));
+                    }
+                    self.with_stack.push(text);
+                    self.block(body);
+                    self.with_stack.pop();
+                }
+                Err(reason) => self.todo_block(s, &reason, body),
+            },
+            StmtKind::Exit(what) => match what.as_str() {
+                "sub" | "property" if self.result.is_none() => self.line(format!("return;{tail}")),
+                "function" | "property" => {
+                    let r = self.result.clone().map(|r| r.1).unwrap_or_default();
+                    self.result_used = true;
+                    self.line(format!("return {r};{tail}"));
+                }
+                "sub" => self.line(format!("return;{tail}")),
+                "for" => {
+                    // (The loop over a collection notes that it was left: its variable
+                    // keeps the element.)
+                    if let Some(Some(flag)) = self.loop_flags.last().cloned() {
+                        self.line(format!("{flag} = true;"));
+                    }
+                    self.line(format!("break;{tail}"));
+                }
+                "do" => self.line(format!("break;{tail}")),
+                _ => self.todo(s.line, s.line, ras_i18n::tr!("この Exit には対応していません", "this Exit is not supported")),
+            },
+            // Line numbers (`Erl`, also what RAS writes) are dropped.
+            StmtKind::Label(l) if l.chars().all(|c| c.is_ascii_digit()) => {}
+            StmtKind::Label(_) => self.todo(s.line, s.line, ras_i18n::tr!("行ラベルには対応していません", "line labels are not supported")),
+            StmtKind::OnErrorResumeNext | StmtKind::OnErrorGoTo0 | StmtKind::OnErrorGoTo(_) => self
+                .todo(
+                    s.line,
+                    s.line,
+                    ras_i18n::tr!("この位置の On Error には対応していません（try / catch に書き換えてください）", "On Error at this position is not supported (rewrite it with try / catch)"),
+                ),
+        }
+    }
+
+    /// Replaces the `{` line just closed: `} else {`.
+    pub(super) fn out_close_open(&mut self, text: &str) {
+        self.line(text);
+    }
+
+    pub(super) fn todo_block(&mut self, s: &Stmt, reason: &str, body: &[Stmt]) {
+        self.todo(s.line, s.line, reason);
+        self.line("{");
+        self.indent += 1;
+        self.block(body);
+        self.indent -= 1;
+        self.line("}");
+    }
+
+    pub(super) fn select(
+        &mut self,
+        s: &Stmt,
+        subject: &Expr,
+        cases: &[(Vec<CaseItem>, Vec<Stmt>)],
+        els: Option<&[Stmt]>,
+    ) {
+        let tail = self.trailing(s);
+        let subj = match self.value_expr(subject) {
+            Ok(x) => x,
+            Err(reason) => {
+                self.todo(s.line, s.line, &reason);
+                return;
+            }
+        };
+        // A selector with side effects or a cost is evaluated once.
+        let simple = matches!(subject, Expr::Ident(..) | Expr::Me)
+            || matches!(subject, Expr::Member(Some(o), _) if matches!(**o, Expr::Ident(..) | Expr::Me));
+        let subj_text = if simple {
+            subj.0
+        } else {
+            self.with_n += 1;
+            let name = format!("sel{}", self.with_n);
+            self.line(format!("const {name} = {};", subj.0));
+            name
+        };
+        let wrap = |t: &str, p: u8| {
+            if p > prec::REL {
+                t.to_string()
+            } else {
+                format!("({t})")
+            }
+        };
+        let mut first = true;
+        for (items, body) in cases {
+            let mut conds = Vec::new();
+            for item in items {
+                let c = match item {
+                    CaseItem::Value(v) => self
+                        .expr(v)
+                        .map(|(t, p)| format!("{subj_text} == {}", wrap(&t, p))),
+                    CaseItem::Range(a, b) => self.expr(a).and_then(|(a, ap)| {
+                        self.expr(b).map(|(b, bp)| {
+                            format!(
+                                "{subj_text} >= {} && {subj_text} <= {}",
+                                wrap(&a, ap),
+                                wrap(&b, bp)
+                            )
+                        })
+                    }),
+                    CaseItem::Is(op, v) => {
+                        let op = match op.as_str() {
+                            "=" => "==",
+                            "<>" => "!=",
+                            other => other,
+                        };
+                        let op = op.to_string();
+                        self.expr(v)
+                            .map(|(t, p)| format!("{subj_text} {op} {}", wrap(&t, p)))
+                    }
+                };
+                match c {
+                    Ok(c) => {
+                        conds.push(if items.len() > 1 && matches!(item, CaseItem::Range(..)) {
+                            format!("({c})")
+                        } else {
+                            c
+                        })
+                    }
+                    Err(reason) => {
+                        self.todo(s.line, s.line, &reason);
+                        conds.push("false".into());
+                    }
+                }
+            }
+            let cond = conds.join(" || ");
+            if first {
+                self.line(format!("if ({cond}) {{{tail}"));
+                first = false;
+            } else {
+                self.line(format!("}} else if ({cond}) {{"));
+            }
+            self.indent += 1;
+            self.block(body);
+            self.indent -= 1;
+        }
+        let els = els.filter(|e| {
+            e.iter()
+                .any(|s| !matches!(s.kind, StmtKind::Nothing) || s.comment.is_some())
+        });
+        if let Some(els) = els {
+            if first {
+                self.line("{");
+            } else {
+                self.line("} else {");
+            }
+            self.indent += 1;
+            self.block(els);
+            self.indent -= 1;
+            self.line("}");
+        } else if !first {
+            self.line("}");
+        }
+    }
+
+    pub(super) fn with_target(&mut self, obj: &Expr) -> Result<(String, Option<String>), String> {
+        let (text, _) = self.expr(obj)?;
+        // A path without calls is repeated as written; anything else is evaluated once.
+        let pure = text
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+        if pure {
+            return Ok((text, None));
+        }
+        self.with_n += 1;
+        let name = format!("w{}", self.with_n);
+        Ok((name.clone(), Some(format!("const {name} = {text};"))))
+    }
+
+    pub(super) fn assign(
+        &mut self,
+        target: &Expr,
+        value: &Expr,
+        set: bool,
+    ) -> Result<String, String> {
+        if let (Some((fname, result)), Expr::Ident(n, _)) = (self.result.clone(), target) {
+            if n.to_lowercase() == fname && !self.locals.contains_key(&fname) {
+                self.result_used = true;
+                let v = self.assigned_value(value, set, self.result_type.clone().as_deref())?;
+                return Ok(format!("{result} = {v}"));
+            }
+        }
+        // `Mid(s, start, length) = x`: the characters of `s` from `start` become those of `x`
+        // (as many as `length`, as `x` has and as `s` has room for).
+        if let Expr::Call(callee, args) = target {
+            let mid = matches!(&**callee, Expr::Ident(n, _)
+                if n.eq_ignore_ascii_case("Mid") && self.var_of(callee).is_none() && !self.procs.contains_key("mid"));
+            if let (true, [text, start, rest @ ..]) = (mid, args.as_slice()) {
+                if let (Some(text), Some(start), true) =
+                    (&text.value, &start.value, rest.len() <= 1)
+                {
+                    let s = self.lvalue(text)?;
+                    let start = self.operand(start, prec::MUL)?;
+                    let mut piece = self.value_expr(value)?.0;
+                    if let Some(length) = rest.first().and_then(|a| a.value.as_ref()) {
+                        piece = format!("left({piece}, {})", self.value_expr(length)?.0);
+                    }
+                    return Ok(format!("{s} = left(left({s}, {start} - 1) + {piece} + mid({s}, {start} + len({piece})), len({s}))"));
+                }
+            }
+        }
+        let mut t = self.lvalue(target)?;
+        // `ws.Cells(1, 2) = x`, `Range("A1") = x`: the default member of the Range.
+        // (`lst.Selected(i) = True` is an assignment to a property with arguments.)
+        if self.is_range_call(target) {
+            t.push_str(".value");
+        }
+        // VBA's True is -1 when it is stored in a number (`Cancel = True` in QueryClose).
+        if let (Some(var), Expr::Bool(b)) = (self.var_of(target), value) {
+            if var.is_numeric() {
+                return Ok(format!("{t} = {}", if *b { "-1" } else { "0" }));
+            }
+        }
+        // (A property takes its value as VBA's `=` gives it.)
+        let target_type = match target {
+            Expr::Member(..) => Some("string".to_string()),
+            _ => self.var_of(target).map(|v| v.ty),
+        };
+        let v = self.assigned_value(value, set, target_type.as_deref())?;
+        Ok(format!("{t} = {v}"))
+    }
+
+    /// `Cells(1, 2)`, `ws.Range("A1")`, `c.Offset(1, 0)`: a call that returns a Range.
+    pub(super) fn is_range_call(&self, e: &Expr) -> bool {
+        let Expr::Call(callee, _) = e else {
+            return false;
+        };
+        let member = match &**callee {
+            Expr::Member(_, name) => name,
+            Expr::Ident(name, _) if self.var_of(callee).is_none() => name,
+            _ => return false,
+        };
+        let lower = member.to_lowercase();
+        RANGE_MEMBERS.contains(&lower.as_str()) && !self.procs.contains_key(&lower)
+    }
+
+    /// The value an assignment stores: without `Set`, a Range stands for its `Value`.
+    pub(super) fn assigned_value(
+        &mut self,
+        value: &Expr,
+        set: bool,
+        target: Option<&str>,
+    ) -> Result<String, String> {
+        let (v, _) = self.value_expr(value)?;
+        if set {
+            return Ok(v);
+        }
+        if self.is_range_call(value) {
+            return Ok(format!("{v}.value"));
+        }
+        // What a call or a member gives may be an object: `letValue` takes its default
+        // member as `=` does (where the type is known, the take-over writes the result).
+        let variable = match value {
+            Expr::Ident(_, _) => self.var_of(value),
+            Expr::Call(callee, _) => self.var_of(callee),
+            _ => None,
+        };
+        // (Stored in a number or a string, VBA takes the default member by itself; a member
+        // like `.Value` or `.Name` is no object.)
+        let scalar_target = target.is_some_and(|t| !Self::is_object_type(t) && t != "any");
+        let member = match value {
+            Expr::Member(_, name) => name.as_str(),
+            Expr::Call(callee, _) => match &**callee {
+                Expr::Member(_, name) => name.as_str(),
+                _ => "",
+            },
+            _ => "",
+        };
+        let scalar_member = SCALAR_MEMBERS.contains(&member.to_lowercase().as_str());
+        let may_be_object = match value {
+            _ if scalar_target || scalar_member => false,
+            Expr::Call(..) | Expr::Member(..) => variable.is_none() && !self.is_control_ref(value),
+            // A variable that holds a Range, or a function called without parentheses.
+            Expr::Ident(name, _) => match &variable {
+                Some(v) => v.ty == "Excel.Range",
+                None => {
+                    let lower = name.to_lowercase();
+                    let peers = self.peers;
+                    self.procs.get(&lower).is_some_and(|p| p.is_function)
+                        || (!self.procs.contains_key(&lower)
+                            && peers.iter().any(|p| {
+                                !p.document
+                                    && !p.form
+                                    && p.names
+                                        .iter()
+                                        .any(|n| n.is_function && n.vba.to_lowercase() == lower)
+                            }))
+                }
+            },
+            _ => false,
+        };
+        Ok(if may_be_object {
+            format!("letValue({v})")
+        } else {
+            v
+        })
+    }
+
+    /// The variable an expression names.
+    /// A variable declared as an array (`Dim a() As Long`).
+    pub(super) fn is_array_var(&self, e: &Expr) -> bool {
+        let e = match e {
+            Expr::Paren(inner) => inner,
+            other => other,
+        };
+        matches!(e, Expr::Ident(n, _) if self.array_vars.contains(&n.to_lowercase()))
+            && self.var_of(e).is_some()
+    }
+
+    pub(super) fn var_of(&self, e: &Expr) -> Option<VarInfo> {
+        let Expr::Ident(n, _) = e else { return None };
+        let lower = n.to_lowercase();
+        self.locals
+            .get(&lower)
+            .or_else(|| self.module_vars.get(&lower))
+            .cloned()
+    }
+
+    /// An assignment target; a control assigned directly gets its default member `value`.
+    pub(super) fn lvalue(&mut self, e: &Expr) -> Result<String, String> {
+        let (t, _) = self.expr(e)?;
+        if self.is_control_ref(e) {
+            return Ok(format!("{t}.value"));
+        }
+        Ok(t)
+    }
+
+    /// A statement of the files opened by number as a call of its RAS function (spec §15.3.2).
+    pub(super) fn file_stmt(
+        &mut self,
+        func: &str,
+        args: &[FileArg],
+        result: Option<&Expr>,
+    ) -> Result<String, String> {
+        let mut parts = Vec::new();
+        for a in args {
+            parts.push(match a {
+                FileArg::Value(e) => self.value_expr(e)?.0,
+                FileArg::Target(e) => self.lvalue(e)?,
+                FileArg::Word(w) => (*w).to_string(),
+            });
+        }
+        let call = format!("{func}({})", parts.join(", "));
+        match result {
+            Some(target) => Ok(format!("{} = {call}", self.lvalue(target)?)),
+            None => Ok(call),
+        }
+    }
+
+    pub(super) fn call_stmt(&mut self, e: &Expr) -> Result<String, String> {
+        match e {
+            Expr::Call(..) => Ok(self.expr(e)?.0),
+            Expr::Ident(name, _) => {
+                let lower = name.to_lowercase();
+                // `Unload Me` style statements were parsed as calls with arguments.
+                if self.procs.contains_key(&lower) && !self.locals.contains_key(&lower) {
+                    return Ok(format!("{}()", self.name_ref(name, true)));
+                }
+                let (t, _) = self.expr(e)?;
+                Ok(if t.ends_with(')') {
+                    t
+                } else {
+                    format!("{t}()")
+                })
+            }
+            Expr::Member(..) => {
+                let (t, _) = self.expr(e)?;
+                Ok(format!("{t}()"))
+            }
+            _ => Err(ras_i18n::tr!(
+                "この文には対応していません",
+                "this statement is not supported"
+            )
+            .into()),
+        }
+    }
+
+    /// `With` nodes that stand for try statements.
+    pub(super) fn try_stmt(&mut self, s: &Stmt) -> bool {
+        let StmtKind::With {
+            obj: Expr::Ident(marker, None),
+            body,
+        } = &s.kind
+        else {
+            return false;
+        };
+        if let Some(label) = marker.strip_prefix(BLOCK) {
+            let name = format!("to{}", Self::user_ident(label));
+            self.line(format!("{name}: do {{"));
+            self.indent += 1;
+            self.jump_labels.push(label.to_lowercase());
+            self.block(body);
+            self.jump_labels.pop();
+            self.indent -= 1;
+            self.line("} while (false);");
+            return true;
+        }
+        match marker.as_str() {
+            TRY_RESUME => {
+                self.line("try {");
+                self.indent += 1;
+                self.block(body);
+                self.indent -= 1;
+                self.line("} catch {");
+                self.line("    resume;");
+                self.line("}");
+            }
+            TRY_CATCH => {
+                self.line("try {");
+                self.indent += 1;
+                self.block(body);
+                self.indent -= 1;
+            }
+            CATCH => {
+                self.line("} catch (e) {");
+                self.indent += 1;
+                let saved = std::mem::replace(&mut self.in_catch, true);
+                self.block(body);
+                self.in_catch = saved;
+                self.indent -= 1;
+                self.line("}");
+            }
+            _ => return false,
+        }
+        true
+    }
+}

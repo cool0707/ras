@@ -13,6 +13,7 @@ use gridcraft_model as gm;
 use umya_spreadsheet::Style;
 
 use super::{Book, Result, coord};
+use crate::rules::{ranges, sqref};
 
 /// What `PasteSpecial` pastes (`XlPasteType`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -473,7 +474,7 @@ impl Book {
             && let Some(dv) = ws.data_validations()
         {
             for v in dv.data_validation_list() {
-                let parts: Vec<RangeRef> = ranges_of(&v.sequence_of_references().get_sqref())
+                let parts: Vec<RangeRef> = ranges(&v.sequence_of_references().get_sqref())
                     .iter()
                     .filter_map(|r| r.intersection(&from))
                     .map(|r| {
@@ -488,7 +489,7 @@ impl Book {
                     let mut rule = v.clone();
                     rule.sequence_of_references_mut()
                         .remove_range_collection()
-                        .set_sqref(sqref_of(&parts));
+                        .set_sqref(sqref(&parts));
                     copied.push(rule);
                 }
             }
@@ -510,26 +511,8 @@ impl Book {
 
     /// The input rules taken off the cells of `r` (`Range.Clear`, a paste of the rules).
     pub(crate) fn remove_validations(&mut self, si: usize, r: RangeRef) {
-        let Ok(ws) = self.file.sheet_mut(si) else {
-            return;
-        };
-        let Some(dv) = ws.data_validations_mut() else {
-            return;
-        };
-        let list = dv.data_validation_list_mut();
-        let target = r;
-        for v in list.iter_mut() {
-            let sq = v.sequence_of_references().get_sqref();
-            let old = ranges_of(&sq);
-            if !old.iter().any(|r| r.intersects(&target)) {
-                continue;
-            }
-            let left: Vec<RangeRef> = old.into_iter().flat_map(|r| subtract(r, &target)).collect();
-            v.sequence_of_references_mut()
-                .remove_range_collection()
-                .set_sqref(sqref_of(&left));
-        }
-        list.retain(|v| !v.sequence_of_references().get_sqref().trim().is_empty());
+        // (A sheet that is not there has no rules to remove.)
+        let _ = self.delete_validation(si, r);
     }
 
     fn paste_operation(&mut self, ti: usize, t: CellRef, v: &Value, op: PasteOp) {
@@ -868,40 +851,4 @@ fn transpose_refs(
             None => Expr::Error(CellError::Ref),
         }
     })
-}
-
-/// The ranges of a `sqref` (`A1:B2 D5`).
-fn ranges_of(sqref: &str) -> Vec<RangeRef> {
-    sqref
-        .split_whitespace()
-        .filter_map(|r| RangeRef::parse(&r.replace('$', "")))
-        .collect()
-}
-
-fn sqref_of(list: &[RangeRef]) -> String {
-    list.iter().map(RangeRef::a1).collect::<Vec<_>>().join(" ")
-}
-
-/// `a` without the cells of `b`: up to four ranges (above, below, left and right of `b`).
-fn subtract(a: RangeRef, b: &RangeRef) -> Vec<RangeRef> {
-    let Some(x) = a.intersection(b) else {
-        return vec![a];
-    };
-    let r = |r0: u32, c0: u32, r1: u32, c1: u32| {
-        RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1))
-    };
-    let mut out = Vec::new();
-    if x.start.row > a.start.row {
-        out.push(r(a.start.row, a.start.col, x.start.row - 1, a.end.col));
-    }
-    if x.end.row < a.end.row {
-        out.push(r(x.end.row + 1, a.start.col, a.end.row, a.end.col));
-    }
-    if x.start.col > a.start.col {
-        out.push(r(x.start.row, a.start.col, x.end.row, x.start.col - 1));
-    }
-    if x.end.col < a.end.col {
-        out.push(r(x.start.row, x.end.col + 1, x.end.row, a.end.col));
-    }
-    out
 }

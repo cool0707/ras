@@ -897,6 +897,37 @@ pub enum CallTarget {
     /// Calling a function-typed value (closure object).
     Closure,
     Dynamic,
+    /// `new` of a built-in type.
+    New(BuiltinNew),
+}
+
+/// A type `new` makes without a declaration of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuiltinNew {
+    /// `new Error(message, code?)`
+    Error,
+    /// `new Array<T>(length)` / `new Array<T>(rows, columns)`
+    Array,
+    /// `new Map<K, V>()` (a map of structs is an instance of a class instead)
+    Map,
+}
+
+impl BuiltinNew {
+    /// The built-in type a `new` names, by its spelling (no declaration can take these names).
+    pub fn of(ty: &ast::TypeRef) -> Option<BuiltinNew> {
+        let ast::TypeRef::Named { path, .. } = ty else {
+            return None;
+        };
+        match path.as_slice() {
+            [one] => match one.text.as_str() {
+                "Error" => Some(BuiltinNew::Error),
+                "Array" => Some(BuiltinNew::Array),
+                "Map" => Some(BuiltinNew::Map),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -938,6 +969,8 @@ pub struct TypeInfo {
     pub positional_args: HashMap<ExprId, Rc<[ast::Expr]>>,
     /// `target.on("<Event>", handler)` calls (spec §12.2.3) → what they do.
     pub event_binds: HashMap<ExprId, EventBind>,
+    /// `x instanceof T` → the resolved `T` (in a generic function, with its type parameters).
+    pub instanceof_types: HashMap<ExprId, Type>,
 }
 
 /// What a call of `target.on("<Event>", handler)` / `target.addEventListener(…)` does
@@ -1293,9 +1326,16 @@ pub struct Program {
     /// Host namespace whose declarations are being resolved (unqualified type names look there first).
     #[doc(hidden)]
     pub cur_namespace: Option<String>,
+    /// The resolved `@on` handlers (`handlers::check`): what the back ends generate.
+    pub(crate) events: crate::handlers::EventTable,
 }
 
 impl ModuleData {
+    /// A module of the bundled library (`<stdlib>/…`): no file of the project.
+    pub fn is_bundled(&self) -> bool {
+        self.path.starts_with("<stdlib>")
+    }
+
     /// A test file or a helper module of the tests (spec §14.12.2): not built into the workbook.
     pub fn is_test(&self) -> bool {
         self.kind == ModuleKind::User && self.key.starts_with(crate::collect::TEST_KEY_PREFIX)
@@ -1319,6 +1359,12 @@ impl ModuleData {
 }
 
 impl Program {
+    /// Whether `d` is shown to the user: every error, and the other diagnostics but those of
+    /// the bundled library (not the project's to fix).
+    pub fn shows(&self, d: &crate::diag::Diagnostic) -> bool {
+        d.is_error() || d.module.is_none_or(|m| !self.modules[m].is_bundled())
+    }
+
     /// `VBScript.RegExp` (a regular expression literal, spec §2.8).
     pub fn is_regexp(&self, t: &Type) -> bool {
         matches!(t, Type::Class(c, _) if self.classes[*c].name == "RegExp"

@@ -82,6 +82,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
 | 20 | P3 | gridcraft-core の修正を xljs に戻す | `vendor/gridcraft-core` は xljs のものに 2 つの修正を加えたもの（[README](../vendor/gridcraft-core/README.md)）。xljs に同じ修正を入れたら、`vendor/` と `Cargo.toml` の `[patch]` を外す |
+| 41 | P3 | VBA の構文解析をクレートに分ける | `ras-compiler/src/vba2ras/` は compiler の `analyze`・`model`・イベントの表を使い、compiler も `declarations`・`vba_name_of` を使うので、そのままでは別のクレートにできない。字句解析と構文解析（`lex.rs`・`ast.rs`・`parse.rs`）を依存の無いクレート（`ras-vba` など）に出し、`declarations` をその上に作り直してから、出力（`emit/`）を分けるか決める |
 | — | P3 | 32bit Office・macOS での検証 | `RAS_Rebase` の 32bit 側のオフセット、macOS での `ras run`・`ras test` |
 
 ## 実装済みの項目

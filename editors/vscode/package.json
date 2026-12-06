@@ -850,7 +850,7 @@
         "fileMatch": [
           "**/forms/*.form.json"
         ],
-        "url": "./schemas/userform.schema.json"
+        "url": "%userform.schema.url%"
       }
     ],
     "keybindings": [

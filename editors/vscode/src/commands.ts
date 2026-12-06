@@ -9,7 +9,7 @@ import type { GeneratedVbaView } from "./generatedVba";
 import { errorMessage, ServerNotRunningError } from "./server";
 import type { RasServer } from "./server";
 import { findServerExecutable } from "./serverPath";
-import { projectRoot } from "./userForm/commands";
+import { projectRoot } from "./userForm/vscode/commands";
 
 // Every command only forwards to the server through `workspace/executeCommand`
 // (spec §7.4). vscode-languageclient registers the commands a server declares

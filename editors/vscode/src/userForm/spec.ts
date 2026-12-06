@@ -485,10 +485,10 @@ function validateControl(control: JsonObject, path: string, inherited: string): 
 }
 
 function genericCustom(properties: Record<string, PropertyContract>) {
-	const make = (valueType: ValueType, description: string): PropertyContract => ({ valueType, required: false, support: "custom/unchecked", description, authoring: false });
-	properties.caption = make("string", "Generic custom control caption.");
-	properties.text = make("string", "Generic custom control text.");
-	properties.value = make("any", "Generic custom control value.");
+	const make = (valueType: ValueType): PropertyContract => ({ valueType, required: false, support: "custom/unchecked", authoring: false });
+	properties.caption = make("string");
+	properties.text = make("string");
+	properties.value = make("any");
 }
 
 function knownControlPropertyName(name: string): boolean {
@@ -834,9 +834,9 @@ function validateCapturedWarnings(value: JsonValue | undefined): ValidationIssue
 		if (!isObject(entry)) return;
 		const path = `warnings[${index}]`;
 		const props: Record<string, PropertyContract> = {
-			code: { valueType: "string", required: false, support: "supported", description: "", authoring: false },
-			message: { valueType: "string", required: false, support: "supported", description: "", authoring: false },
-			control: { valueType: "string", required: false, support: "supported", description: "", authoring: false },
+			code: { valueType: "string", required: false, support: "supported", authoring: false },
+			message: { valueType: "string", required: false, support: "supported", authoring: false },
+			control: { valueType: "string", required: false, support: "supported", authoring: false },
 		};
 		const entryIssues = validateObject(entry, props, path);
 		issues.push(...entryIssues);

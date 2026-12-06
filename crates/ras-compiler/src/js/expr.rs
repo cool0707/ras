@@ -353,7 +353,7 @@ impl<'p> Gen<'p> {
                 format!("({c} ? {t} : {f})")
             }
             ExprKind::Call { .. } => self.call(e),
-            ExprKind::New { ty, args } => self.new_expr(e, ty, self.info().call_args(e.id, args)),
+            ExprKind::New { args, .. } => self.new_expr(e, self.info().call_args(e.id, args)),
             // Reordered into the call's arguments by the checker (spec §3.3).
             ExprKind::NamedArg { value, .. } => self.expr(value),
             ExprKind::Member {
@@ -374,10 +374,11 @@ impl<'p> Gen<'p> {
                 let v = self.expr(expr);
                 self.convert(v, &from, &to)
             }
-            ExprKind::InstanceOf { expr, ty } => {
+            ExprKind::InstanceOf { expr, .. } => {
                 let v = self.expr(expr);
-                match self.resolve_class(ty) {
-                    Some(c) => {
+                match self.info().instanceof_types.get(&e.id) {
+                    Some(Type::Class(c, _)) => {
+                        let c = *c;
                         let d = &self.prog.classes[c];
                         match d.kind {
                             ClassKind::Class => format!("({v} instanceof {})", self.class_ref(c)),
@@ -387,7 +388,7 @@ impl<'p> Gen<'p> {
                             ClassKind::Host => format!("$rt.typeIs({v}, {})", js_str(&d.name)),
                         }
                     }
-                    None => "false".into(),
+                    _ => "false".into(),
                 }
             }
         }
@@ -434,33 +435,6 @@ impl<'p> Gen<'p> {
                 }
             }
             _ => self.expr(e),
-        }
-    }
-
-    fn resolve_class(&self, t: &ast::TypeRef) -> Option<ClassId> {
-        let ast::TypeRef::Named { path, .. } = t else {
-            return None;
-        };
-        let md = &self.prog.modules[self.module];
-        let sym = if path.len() == 1 {
-            md.scope
-                .get(&path[0].text)
-                .or_else(|| self.prog.globals.get(&path[0].text))
-                .cloned()
-        } else {
-            match md.scope.get(&path[0].text) {
-                Some(Sym::Module(t)) => self.prog.modules[*t].exports.get(&path[1].text).cloned(),
-                _ => self
-                    .prog
-                    .namespaces
-                    .get(&path[0].text)
-                    .and_then(|n| n.get(&path[1].text))
-                    .cloned(),
-            }
-        };
-        match sym {
-            Some(Sym::Class(c)) => Some(c),
-            _ => None,
         }
     }
 
@@ -1348,7 +1322,7 @@ impl<'p> Gen<'p> {
                 let argv = self.plain_args(args);
                 format!("{o}({argv})")
             }
-            CallTarget::Dynamic | CallTarget::Ctor(_) => {
+            CallTarget::Dynamic | CallTarget::Ctor(_) | CallTarget::New(_) => {
                 let argv = self.plain_args(args);
                 match &c.kind {
                     ExprKind::Super => format!("super({argv})"),
@@ -1370,27 +1344,22 @@ impl<'p> Gen<'p> {
         }
     }
 
-    fn new_expr(&mut self, e: &Expr, ty: &ast::TypeRef, args: &[Expr]) -> String {
-        if let ast::TypeRef::Named { path, .. } = ty {
-            if path.len() == 1 {
-                match path[0].text.as_str() {
-                    "Error" => return format!("$rt.makeError({})", self.plain_args(args)),
-                    "Map" if matches!(self.ty(e), Type::Map(..)) => return "new Map()".into(),
-                    "Array" => {
-                        // `new Array<int>(rows, cols)` is `int[][]`: each cell starts as an `int`.
-                        let elem = match args.len() {
-                            2 => self.ty(e).elem_of().elem_of(),
-                            _ => self.ty(e).elem_of(),
-                        };
-                        let z = self.zero(&elem);
-                        let sizes = self.plain_args(args);
-                        return format!("$rt.newArray(() => {z}, [{sizes}])");
-                    }
-                    _ => {}
-                }
-            }
-        }
+    fn new_expr(&mut self, e: &Expr, args: &[Expr]) -> String {
         match self.info().calls.get(&e.id).map(|c| c.target.clone()) {
+            Some(CallTarget::New(BuiltinNew::Error)) => {
+                format!("$rt.makeError({})", self.plain_args(args))
+            }
+            Some(CallTarget::New(BuiltinNew::Map)) => "new Map()".into(),
+            Some(CallTarget::New(BuiltinNew::Array)) => {
+                // `new Array<int>(rows, cols)` is `int[][]`: each cell starts as an `int`.
+                let elem = match args.len() {
+                    2 => self.ty(e).elem_of().elem_of(),
+                    _ => self.ty(e).elem_of(),
+                };
+                let z = self.zero(&elem);
+                let sizes = self.plain_args(args);
+                format!("$rt.newArray(() => {z}, [{sizes}])")
+            }
             Some(CallTarget::Ctor(c)) => {
                 let def = &self.prog.classes[c];
                 // A user form (spec §14.11.9).

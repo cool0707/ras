@@ -27,6 +27,7 @@ mod convert;
 pub mod diag;
 pub mod emit;
 mod formula;
+mod handlers;
 pub mod hints;
 mod intrinsics;
 mod js;
@@ -35,6 +36,7 @@ pub mod model;
 pub mod names;
 mod partial;
 pub mod precision;
+pub mod project;
 pub mod query;
 pub mod refs;
 mod regex;
@@ -56,9 +58,13 @@ pub use collect::SourceInput;
 pub use config::{Config, Context, FormControl, FormDecl, SyncCfg};
 pub use diag::{apply_fixes, Diagnostic, Fix, Related, Severity};
 pub use emit::OutputFile;
+pub use handlers::shape_macro_object;
 pub use js::{build_js, JsFile, JsOutput};
-pub use lower::shape_macro_object;
 pub use model::{ModuleId, ModuleKind, OptNote, Program};
+pub use project::{
+    file_kind, form_source, load_forms, load_project, load_project_with_tests, new_module,
+    object_source, same_file, EditorAnalysis, FileKind, NewModule, Project,
+};
 
 /// Type definitions and library modules bundled with the compiler (spec §15.3).
 const STDLIB: &[(&str, ModuleKind, &str)] = &[
@@ -255,6 +261,7 @@ pub fn analyze(sources: Vec<SourceInput>, config: Config, mut context: Context) 
     }
     let mut prog = collect::collect(inputs, config, context);
     check::check(&mut prog);
+    handlers::check(&mut prog);
     convert::check(&mut prog);
     partial::check(&mut prog);
     testing::check(&mut prog);
@@ -393,105 +400,6 @@ pub fn build(prog: &Program, opts: &BuildOptions) -> BuildOutput {
     }
 }
 
-/// Reads the project as [`load_project`] does, with its tests (spec §14.12.2): the test files
-/// (`[test] include`, `test/**/*.test.ras`) and the helper modules of `test/`. They are
-/// type-checked and run by `ras test`, and are no part of what is built into the workbook.
-pub fn load_project_with_tests(root: &Path) -> Result<Project, String> {
-    let Project {
-        config,
-        mut context,
-        mut sources,
-    } = load_project(root)?;
-    let mut files = Vec::new();
-    walk_tests(root, root, &mut files).map_err(|e| format!("{}: {e}", root.display()))?;
-    files.sort();
-    for path in files {
-        let rel = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
-        let is_test = config.test.is_test_file(&rel);
-        if !is_test && !rel.starts_with("test/") {
-            continue;
-        }
-        if rel.ends_with(".d.ras") {
-            continue;
-        }
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let text = text
-            .strip_prefix('\u{feff}')
-            .map(str::to_string)
-            .unwrap_or(text);
-        if is_test {
-            context.test_files.push(rel.clone());
-        }
-        sources.push(SourceInput {
-            key: format!(
-                "{}{}",
-                collect::TEST_KEY_PREFIX,
-                rel.strip_suffix(".ras").unwrap_or(&rel)
-            ),
-            rel_path: rel,
-            kind: ModuleKind::User,
-            text,
-            path,
-        });
-    }
-    Ok(Project {
-        config,
-        context,
-        sources,
-    })
-}
-
-/// The `.ras` files of the project outside what holds no sources (`build/`, hidden folders,
-/// `node_modules/`).
-fn walk_tests(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    for entry in entries {
-        let path = entry?.path();
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-        if path.is_dir() {
-            if dir == root && matches!(name.as_str(), "build" | "node_modules" | "vba" | "types")
-                || name.starts_with('.')
-            {
-                continue;
-            }
-            walk_tests(root, &path, out)?;
-        } else if name.ends_with(".ras") {
-            out.push(path);
-        }
-    }
-    Ok(())
-}
-
-/// A project as it is read from its folder: what [`analyze`] takes.
-#[derive(Clone, Default)]
-pub struct Project {
-    /// `ras.toml`.
-    pub config: Config,
-    /// What was found around it. The loaders of this crate fill in the forms and the test
-    /// files; the sheets of the workbook are the driver's to add (this crate reads no workbook).
-    pub context: Context,
-    pub sources: Vec<SourceInput>,
-}
-
-impl Project {
-    /// [`analyze`] of the project.
-    pub fn analyze(self) -> Program {
-        analyze(self.sources, self.config, self.context)
-    }
-}
-
 /// Reads the `ras.toml` of the project rooted at `root`, and none of its sources: for what
 /// only needs the settings.
 pub fn load_config(root: &Path) -> Result<Config, String> {
@@ -505,63 +413,6 @@ pub fn load_config(root: &Path) -> Result<Config, String> {
         )),
         Err(e) => Err(format!("{}: {e}", toml_path.display())),
     }
-}
-
-/// Reads `ras.toml` and every source file of the project rooted at `root` (spec §15.1).
-/// Files matching `[test] include` are tests, wherever they are: they are left out.
-pub fn load_project(root: &Path) -> Result<Project, String> {
-    let config = load_config(root)?;
-    let mut sources = Vec::new();
-    for (dir, kind) in [("src", ModuleKind::User), ("types", ModuleKind::TypeDef)] {
-        let base = root.join(dir);
-        let mut files = Vec::new();
-        walk(&base, &mut files).map_err(|e| format!("{}: {e}", base.display()))?;
-        files.sort();
-        for path in files {
-            let rel = path
-                .strip_prefix(&base)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            if config.test.is_test_file(&format!("{dir}/{rel}")) {
-                continue;
-            }
-            let is_typedef = rel.ends_with(".d.ras");
-            let key = rel.strip_suffix(".ras").unwrap_or(&rel).to_string();
-            let text =
-                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            // A leading byte-order mark is not part of the source.
-            let text = text
-                .strip_prefix('\u{feff}')
-                .map(str::to_string)
-                .unwrap_or(text);
-            sources.push(SourceInput {
-                rel_path: format!("{dir}/{rel}"),
-                key,
-                kind: if is_typedef {
-                    ModuleKind::TypeDef
-                } else {
-                    kind.clone()
-                },
-                text,
-                path,
-            });
-        }
-    }
-    sources.extend(load_shared(root, &config)?);
-    let (form_sources, forms) = load_forms(root)?;
-    sources.extend(form_sources);
-    sources.extend(load_objects(root)?);
-    let vba = load_vba_imports(root, &sources);
-    sources.extend(vba);
-    Ok(Project {
-        config,
-        context: Context {
-            forms,
-            ..Default::default()
-        },
-        sources,
-    })
 }
 
 /// The type definitions of the standard modules of `vba/` that a source imports
@@ -768,114 +619,12 @@ pub fn object_code_path(root: &Path, code_name: &str) -> PathBuf {
     root.join(OBJECTS_DIR).join(format!("{code_name}.ras"))
 }
 
-/// Reads the files of the sheets and of `ThisWorkbook` of the project at `root`
-/// (`objects/<CodeName>.ras`, spec §12.2). Sub-directories are not read.
-pub fn load_objects(root: &Path) -> Result<Vec<SourceInput>, String> {
-    let dir = root.join(OBJECTS_DIR);
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return Ok(Vec::new());
-    };
-    let mut paths: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_file())
-        .collect();
-    paths.sort();
-    let mut sources = Vec::new();
-    for path in paths {
-        let file_name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let Some(stem) = file_name.strip_suffix(".ras") else {
-            continue;
-        };
-        if stem.ends_with(".d") {
-            continue;
-        }
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let text = text
-            .strip_prefix('\u{feff}')
-            .map(str::to_string)
-            .unwrap_or(text);
-        sources.push(object_source(path.clone(), stem, text));
-    }
-    Ok(sources)
-}
-
-/// The source input of the file `objects/<name>.ras`.
-pub fn object_source(path: PathBuf, name: &str, text: String) -> SourceInput {
-    SourceInput {
-        path,
-        rel_path: format!("{OBJECTS_DIR}/{name}.ras"),
-        key: format!("{}{name}", collect::OBJECT_KEY_PREFIX),
-        kind: ModuleKind::User,
-        text,
-    }
-}
-
 /// Path of a form's RAS code-behind: `forms/<Name>.ras` (spec §14.11.1).
 pub fn form_code_path(root: &Path, name: &str) -> PathBuf {
     root.join("forms").join(format!("{name}.ras"))
 }
 
-/// Reads the RAS code-behinds of the forms of the project at `root` (`forms/<Name>.ras`) and
-/// the declarations (name and controls) of every `forms/<Name>.form.json`.
-pub fn load_forms(root: &Path) -> Result<(Vec<SourceInput>, Vec<FormDecl>), String> {
-    let dir = root.join("forms");
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return Ok((Vec::new(), Vec::new()));
-    };
-    let mut paths: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_file())
-        .collect();
-    paths.sort();
-    let mut sources = Vec::new();
-    let mut forms = Vec::new();
-    for path in paths {
-        let file_name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-        if let Some(stem) = file_name.strip_suffix(".form.json") {
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            if let Some(mut decl) = FormDecl::from_form_json(&text) {
-                // The file name is the form's name (a mismatch is reported by the form checks).
-                decl.name = stem.to_string();
-                forms.push(decl);
-            }
-        } else if let Some(stem) = file_name.strip_suffix(".ras") {
-            if stem.contains('.') {
-                continue;
-            }
-            let text =
-                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let text = text
-                .strip_prefix('\u{feff}')
-                .map(str::to_string)
-                .unwrap_or(text);
-            sources.push(form_source(path.clone(), stem, text));
-        }
-    }
-    Ok((sources, forms))
-}
-
-/// The source input of the code-behind `forms/<name>.ras`.
-pub fn form_source(path: PathBuf, name: &str, text: String) -> SourceInput {
-    SourceInput {
-        path,
-        rel_path: format!("forms/{name}.ras"),
-        key: format!("{}{name}", collect::FORM_KEY_PREFIX),
-        kind: ModuleKind::User,
-        text,
-    }
-}
-
+/// The `.ras` files of `dir` and of its folders.
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,

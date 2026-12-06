@@ -1,0 +1,1091 @@
+    // ---- typing into cells
+    //
+    // The box typed into is always there, on the active cell: it has the focus while the grid is
+    // worked on, so that what is typed (through an input method too), copied and pasted comes to it.
+
+    const ed = el("textarea", "editor");
+    const bar = el("textarea", "barinput");
+    for (const t of [ed, bar]) {
+        t.rows = 1;
+        t.wrap = "off";
+        t.spellcheck = false;
+        t.setAttribute("autocomplete", "off");
+    }
+    ed.setAttribute("aria-label", T("セル", "Cell"));
+    // Text whose characters are formatted (some of them red, bigger, struck through, as Excel
+    // formats the characters of a cell typed into): typed into a box that shows them, `red`, in
+    // place of `ed`. What it holds is `entry.runs` ([{ t, f }]); the box is drawn from them, and
+    // what is typed changes them (the browser's own editing is not let to change the box).
+    const red = el("div", "editor rich");
+    red.contentEditable = "true";
+    red.spellcheck = false;
+    red.setAttribute("aria-label", T("セル", "Cell"));
+    red.setAttribute("role", "textbox");
+    const runsText = (runs) => runs.map((r) => r.t).join("");
+    const sameFont = (a, b) => JSON.stringify(a || null) === JSON.stringify(b || null);
+    // (Runs of one font are one; runs without text go.)
+    function tidyRuns(runs) {
+        const out = [];
+        for (const r of runs) {
+            if (!r.t) continue;
+            const last = out[out.length - 1];
+            if (last && sameFont(last.f, r.f)) last.t += r.t;
+            else out.push({ t: r.t, f: r.f ? { ...r.f } : null });
+        }
+        return out;
+    }
+    // The font of the character at `pos` (past the end: the last one's).
+    function fontOfChar(runs, pos) {
+        let n = 0;
+        for (const r of runs) {
+            if (pos < n + r.t.length) return r.f;
+            n += r.t.length;
+        }
+        return runs.length ? runs[runs.length - 1].f : null;
+    }
+    // The font what is typed at `pos` gets, as in Excel: that of the character before it (the
+    // first's at the start).
+    const fontAt = (runs, pos) => fontOfChar(runs, Math.max(0, pos - 1));
+    // `text` (of the font `f`) in place of the characters start..end.
+    function spliceRuns(runs, start, end, text, f) {
+        const out = [];
+        let n = 0;
+        let placed = false;
+        const put = () => {
+            if (!placed && text) out.push({ t: text, f });
+            placed = true;
+        };
+        for (const r of runs) {
+            const a = n;
+            const b = (n += r.t.length);
+            if (b <= start && !(b === start && a === start)) {
+                out.push(r);
+                continue;
+            }
+            if (a >= end) {
+                put();
+                out.push(r);
+                continue;
+            }
+            if (a < start) out.push({ t: r.t.slice(0, start - a), f: r.f });
+            put();
+            if (b > end) out.push({ t: r.t.slice(end - a), f: r.f });
+        }
+        put();
+        return tidyRuns(out);
+    }
+    // The characters start..end changed by `change(font)` (the font of the cell for those of it).
+    function restyleRuns(runs, start, end, change, base) {
+        const out = [];
+        let n = 0;
+        for (const r of runs) {
+            const a = n;
+            const b = (n += r.t.length);
+            const from = Math.max(a, start) - a;
+            const to = Math.min(b, end) - a;
+            if (to <= from) {
+                out.push(r);
+                continue;
+            }
+            if (from > 0) out.push({ t: r.t.slice(0, from), f: r.f });
+            out.push({ t: r.t.slice(from, to), f: change({ ...(r.f || base) }) });
+            if (to < r.t.length) out.push({ t: r.t.slice(to), f: r.f });
+        }
+        return tidyRuns(out);
+    }
+    // The runs kept as the text changes from `was` to `now` (in a box that does not show them:
+    // the formula bar): what is typed gets the font of the character before it.
+    function followRuns(runs, was, now) {
+        if (was === now) return runs;
+        let a = 0;
+        while (a < was.length && a < now.length && was[a] === now[a]) a++;
+        let z = 0;
+        while (z < was.length - a && z < now.length - a && was[was.length - 1 - z] === now[now.length - 1 - z]) z++;
+        return spliceRuns(runs, a, was.length - z, now.slice(a, now.length - z), fontAt(runs, a));
+    }
+    // The font of the active cell, as a run's (what its characters have unless given another).
+    function cellFont() {
+        const fm = formatAt(sel.ar, sel.ac);
+        const book = bookFont(view.sheet);
+        const f = { name: fm.font || book.name, size: fm.size || book.size };
+        if (fm.b) f.b = true;
+        if (fm.i) f.i = true;
+        if (fm.u && fm.u !== "none") f.u = fm.u === true ? "single" : fm.u;
+        if (fm.st) f.s = true;
+        if (fm.color) f.color = fm.color;
+        if (fm.va) f.va = fm.va;
+        return f;
+    }
+    // Whether a format given now is the characters' (selected, or to be typed): while the cell
+    // itself is typed into, not a formula (whose characters Excel does not format).
+    const charTarget = () => !!entry && entry.where === "cell" && !!view && !!sel && !/^=/.test(entryInput().value);
+
+    // ---- the box: where its caret is, as characters of the text
+    function richOffset(node, offset) {
+        const r = document.createRange();
+        r.selectNodeContents(red);
+        try {
+            r.setEnd(node, offset);
+        } catch (x) {
+            return 0;
+        }
+        return r.toString().length;
+    }
+    function richSel() {
+        const s = document.getSelection();
+        if (s && s.rangeCount && red.contains(s.anchorNode) && red.contains(s.focusNode)) {
+            const a = richOffset(s.anchorNode, s.anchorOffset);
+            const b = richOffset(s.focusNode, s.focusOffset);
+            return [Math.min(a, b), Math.max(a, b)];
+        }
+        return entry && entry.sel ? entry.sel.slice() : [0, 0];
+    }
+    function richPlace(a, b) {
+        const len = runsText(entry.runs).length;
+        a = Math.max(0, Math.min(a, len));
+        b = Math.max(a, Math.min(b === undefined ? a : b, len));
+        entry.sel = [a, b];
+        const find = (pos) => {
+            const walk = document.createTreeWalker(red, NodeFilter.SHOW_TEXT);
+            let n = 0;
+            let last = null;
+            for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+                if (pos <= n + t.data.length) return [t, pos - n];
+                n += t.data.length;
+                last = t;
+            }
+            return last ? [last, last.data.length] : [red, 0];
+        };
+        const s = document.getSelection();
+        if (!s) return;
+        const r = document.createRange();
+        r.setStart(...find(a));
+        r.setEnd(...find(b));
+        s.removeAllRanges();
+        s.addRange(r);
+    }
+    // The box drawn from the runs, its caret at a..b.
+    function richDraw(a, b) {
+        red.textContent = "";
+        const deco = entry.deco || "";
+        for (const r of entry.runs) {
+            const span = red.appendChild(el("span", null, r.t));
+            span.style.cssText = runCss(r.f, deco);
+        }
+        // (A line break at the end shows a line after it only with something there.)
+        if (/\n$/.test(runsText(entry.runs))) red.appendChild(document.createElement("br"));
+        if (document.activeElement === red) richPlace(a, b);
+        else entry.sel = [a, b === undefined ? a : b];
+    }
+    // What was typed (in place of start..end): the box drawn again, the rest as after typing.
+    function richReplace(start, end, text) {
+        const runs = entry.runs;
+        text = text.replace(/\r\n?/g, "\n");
+        const p = entry.pending;
+        const f = p && p.at === start && start === end ? p.f : end > start ? fontOfChar(runs, start) : fontAt(runs, start);
+        entry.undo.push({ runs, sel: richSel() });
+        entry.redo = [];
+        entry.runs = spliceRuns(runs, start, end, text, f);
+        entry.pending = null;
+        richDraw(start + text.length);
+        richTyped();
+    }
+    // After the text changed: as `ed`'s input.
+    function richTyped() {
+        const text = runsText(entry.runs);
+        // A formula: its characters are not formatted; typed on in the plain box.
+        if (/^=/.test(text)) {
+            toPlain();
+            return;
+        }
+        entry.point = null;
+        $("fx").textContent = text;
+        placeEditor();
+        entryRefs();
+        showMode();
+        updateAssist();
+    }
+    // The box `entryInput` gives while the characters are formatted (as a textarea's).
+    const richBox = {
+        get value() {
+            return entry && entry.runs ? runsText(entry.runs) : "";
+        },
+        get selectionStart() {
+            return richSel()[0];
+        },
+        get selectionEnd() {
+            return richSel()[1];
+        },
+        setSelectionRange: (a, b) => richPlace(a, b),
+        setRangeText: (text, a, b) => richReplace(a, b, text),
+        focus: () => red.focus({ preventScroll: true }),
+        select: () => richPlace(0, runsText(entry.runs).length),
+        dispatchEvent: () => true,
+        getBoundingClientRect: () => red.getBoundingClientRect(),
+    };
+    // The cell typed into in the box of formats (from the plain box, its text and its caret).
+    function toRich() {
+        const [a, b] = [ed.selectionStart, ed.selectionEnd];
+        if (!entry.runs) entry.runs = tidyRuns([{ t: ed.value, f: null }]);
+        entry.rich = true;
+        entry.undo = entry.undo || [];
+        entry.redo = entry.redo || [];
+        ed.value = "";
+        ed.classList.remove("on");
+        placeEditor();
+        red.focus({ preventScroll: true });
+        richDraw(a, b);
+        richPlace(a, b);
+    }
+    // Back to the plain box (a formula typed), the runs kept for the text that stays.
+    function toPlain() {
+        const [a, b] = richSel();
+        const text = runsText(entry.runs);
+        entry.rich = false;
+        entry.lastText = text;
+        red.classList.remove("on");
+        red.textContent = "";
+        ed.value = text;
+        placeEditor();
+        ed.focus({ preventScroll: true });
+        ed.setSelectionRange(a, b);
+        $("fx").textContent = text;
+        entryRefs();
+        showMode();
+        updateAssist();
+    }
+    // Ctrl+Z, Ctrl+Y in the box.
+    function richHistory(back) {
+        const from = back ? entry.undo : entry.redo;
+        const to = back ? entry.redo : entry.undo;
+        const step = from.pop();
+        if (!step) return;
+        to.push({ runs: entry.runs, sel: richSel() });
+        entry.runs = step.runs;
+        richDraw(step.sel[0], step.sel[1]);
+        richTyped();
+    }
+    red.addEventListener("beforeinput", (e) => {
+        if (!entry || !entry.rich) {
+            e.preventDefault();
+            return;
+        }
+        // (An input method composes in the box; what it gives is taken when it ends.)
+        if (e.inputType === "insertCompositionText" || e.isComposing) return;
+        e.preventDefault();
+        const t = e.inputType;
+        if (t === "historyUndo" || t === "historyRedo") {
+            richHistory(t === "historyUndo");
+            return;
+        }
+        let [a, b] = richSel();
+        const ranges = e.getTargetRanges ? e.getTargetRanges() : [];
+        if (ranges.length && red.contains(ranges[0].startContainer)) {
+            const x = richOffset(ranges[0].startContainer, ranges[0].startOffset);
+            const y = richOffset(ranges[0].endContainer, ranges[0].endOffset);
+            [a, b] = [Math.min(x, y), Math.max(x, y)];
+        }
+        const text = runsText(entry.runs);
+        const paste = () => (e.dataTransfer && e.dataTransfer.getData("text/plain")) || "";
+        if (t === "insertText" || t === "insertReplacementText") richReplace(a, b, e.data !== null && e.data !== undefined ? e.data : paste());
+        else if (t === "insertLineBreak" || t === "insertParagraph") richReplace(a, b, "\n");
+        else if (t === "insertFromPaste" || t === "insertFromDrop" || t === "insertFromYank") richReplace(a, b, paste());
+        else if (t.startsWith("delete")) {
+            if (a === b) {
+                // (Without the ranges: a character, a code point whole.)
+                if (/Backward/.test(t) && a > 0) a -= a > 1 && /[\uDC00-\uDFFF]/.test(text[a - 1]) ? 2 : 1;
+                else if (/Forward/.test(t) && b < text.length) b += /[\uD800-\uDBFF]/.test(text[b]) ? 2 : 1;
+            }
+            if (a !== b) richReplace(a, b, "");
+        }
+    });
+    let richComposing = null;
+    red.addEventListener("compositionstart", () => {
+        if (!entry || !entry.rich) return;
+        const [a, b] = richSel();
+        const p = entry.pending;
+        richComposing = { a, b, text: runsText(entry.runs), runs: entry.runs, f: p && p.at === a && a === b ? p.f : b > a ? fontOfChar(entry.runs, a) : fontAt(entry.runs, a) };
+    });
+    red.addEventListener("input", () => {
+        if (!entry || !entry.rich || !richComposing) return;
+        $("fx").textContent = red.textContent;
+        placeEditor();
+    });
+    red.addEventListener("compositionend", () => {
+        const c = richComposing;
+        richComposing = null;
+        if (!entry || !entry.rich || !c) return;
+        // What was composed: the box's text between what was before and after the characters
+        // it replaced.
+        const now = richOffsetText();
+        const tail = c.text.length - c.b;
+        const ok = now.length >= c.a + tail && now.slice(0, c.a) === c.text.slice(0, c.a) && now.slice(now.length - tail) === c.text.slice(c.b);
+        entry.undo.push({ runs: c.runs, sel: [c.a, c.b] });
+        entry.redo = [];
+        if (ok) {
+            const typed = now.slice(c.a, now.length - tail);
+            entry.runs = spliceRuns(c.runs, c.a, c.b, typed, c.f);
+            entry.pending = null;
+            richDraw(c.a + typed.length);
+        } else {
+            entry.runs = followRuns(c.runs, c.text, now);
+            richDraw(now.length);
+        }
+        richTyped();
+    });
+    // The box's text as it is now (an input method has typed into it).
+    function richOffsetText() {
+        const r = document.createRange();
+        r.selectNodeContents(red);
+        return r.toString();
+    }
+    // Cut: what is selected goes to the clipboard as text, and from the box.
+    red.addEventListener("cut", (e) => {
+        if (!entry || !entry.rich) return;
+        const [a, b] = richSel();
+        e.preventDefault();
+        if (a === b) return;
+        if (e.clipboardData) e.clipboardData.setData("text/plain", runsText(entry.runs).slice(a, b));
+        richReplace(a, b, "");
+    });
+    red.addEventListener("copy", (e) => {
+        if (!entry || !entry.rich) return;
+        const [a, b] = richSel();
+        e.preventDefault();
+        if (e.clipboardData && b > a) e.clipboardData.setData("text/plain", runsText(entry.runs).slice(a, b));
+    });
+    // Where the caret is, kept (a format chosen from the toolbar, which takes the focus, is the
+    // characters selected then); a caret moved away loses the format waiting for what is typed.
+    document.addEventListener("selectionchange", () => {
+        if (!entry || !entry.rich || document.activeElement !== red || richComposing) return;
+        entry.sel = richSel();
+        if (entry.pending && (entry.sel[0] !== entry.pending.at || entry.sel[1] !== entry.pending.at)) entry.pending = null;
+        // (The toolbar shows the font of the characters there.)
+        if (!richToolsSoon) {
+            richToolsSoon = true;
+            requestAnimationFrame(() => {
+                richToolsSoon = false;
+                if (entry && entry.rich) showTools();
+            });
+        }
+    });
+    let richToolsSoon = false;
+
+    // A format given to the characters selected (none selected: to those typed next), as
+    // `format(set)` gives it to the cells: false when it is not one of a character's.
+    const CHAR_FORMATS = {
+        bold: (f, v) => (v ? (f.b = true) : delete f.b),
+        italic: (f, v) => (v ? (f.i = true) : delete f.i),
+        underline: (f, v) => (v && v !== "none" ? (f.u = v === true ? "single" : v) : delete f.u),
+        strike: (f, v) => (v ? (f.s = true) : delete f.s),
+        fontName: (f, v) => v && (f.name = v),
+        fontSize: (f, v) => v && (f.size = v),
+        color: (f, v) => (v ? (f.color = v) : delete f.color),
+        superscript: (f, v) => (v ? (f.va = "superscript") : f.va === "superscript" && delete f.va),
+        subscript: (f, v) => (v ? (f.va = "subscript") : f.va === "subscript" && delete f.va),
+    };
+    function formatChars(set) {
+        const keys = Object.keys(set);
+        if (!keys.length || !keys.every((k) => CHAR_FORMATS[k]) || !charTarget()) return false;
+        if (!entry.rich) toRich();
+        const [a, b] = document.activeElement === red || !entry.sel ? richSel() : entry.sel;
+        const change = (f) => {
+            for (const k of keys) CHAR_FORMATS[k](f, set[k]);
+            return f;
+        };
+        const base = cellFont();
+        if (a === b) {
+            // What is typed here next.
+            entry.pending = { at: a, f: change({ ...(entry.pending && entry.pending.at === a ? entry.pending.f : fontAt(entry.runs, a) || base) }) };
+        } else {
+            entry.undo.push({ runs: entry.runs, sel: [a, b] });
+            entry.redo = [];
+            entry.runs = restyleRuns(entry.runs, a, b, change, base);
+        }
+        red.focus({ preventScroll: true });
+        richDraw(a, b);
+        richPlace(a, b);
+        placeEditor();
+        showTools();
+        return true;
+    }
+    // The font of the characters a format is given to (the first selected, or what is typed
+    // next), as a run's.
+    function charFont() {
+        if (!entry.rich) return fontAt(tidyRuns([{ t: entryInput().value, f: null }]), 0) || cellFont();
+        const [a, b] = document.activeElement === red || !entry.sel ? richSel() : entry.sel;
+        if (a === b && entry.pending && entry.pending.at === a) return entry.pending.f;
+        return (a === b ? fontAt(entry.runs, a) : fontOfChar(entry.runs, a)) || cellFont();
+    }
+    // Ctrl+1 while a cell is typed into: "セルの書式設定" of its characters, the フォント page
+    // only (as Excel's): for those selected, or those typed next.
+    function askCharFont() {
+        if (!entry || !charTarget()) return;
+        if (!entry.rich) toRich();
+        const kept = richSel();
+        entry.sel = kept;
+        const f = { ...cellFont(), ...charFont() };
+        const form = openDialog(T("セルの書式設定", "Format Cells"), "charfont");
+        form.appendChild(el("div", "tabs1 tablist")).appendChild(el("span", "on", T("フォント", "Font")));
+        const name = field(form, T("フォント名:", "Font:"));
+        name.value = f.name || "";
+        name.dataset.field = "fontName";
+        const styleLine = form.appendChild(el("label"));
+        styleLine.appendChild(el("span", "lbl", T("スタイル:", "Font style:")));
+        const style = styleLine.appendChild(el("select"));
+        for (const [v, label] of [["normal", T("標準", "Regular")], ["italic", T("斜体", "Italic")], ["bold", T("太字", "Bold")], ["boldItalic", T("太字 斜体", "Bold Italic")]]) style.appendChild(el("option", null, label)).value = v;
+        style.value = f.b && f.i ? "boldItalic" : f.b ? "bold" : f.i ? "italic" : "normal";
+        style.dataset.field = "fontStyle";
+        const size = field(form, T("サイズ:", "Size:"), "number");
+        size.min = "1";
+        size.max = "409";
+        size.step = "0.5";
+        size.value = String(f.size || 11);
+        size.dataset.field = "fontSize";
+        const uLine = form.appendChild(el("label"));
+        uLine.appendChild(el("span", "lbl", T("下線:", "Underline:")));
+        const under = uLine.appendChild(el("select"));
+        for (const [v, label] of UNDERLINES) under.appendChild(el("option", null, label)).value = v;
+        under.value = f.u || "none";
+        under.dataset.field = "underline";
+        // 色: the palette's (自動: the cell's color).
+        let color = f.color || null;
+        const cLine = form.appendChild(el("div", "crow"));
+        cLine.appendChild(el("span", "lbl", T("色:", "Color:")));
+        const pick = cLine.appendChild(el("button", "pcolor"));
+        pick.type = "button";
+        pick.dataset.field = "fontColor";
+        const swatch = pick.appendChild(el("span", "sw"));
+        const label = pick.appendChild(el("span", null));
+        const showColor = () => {
+            swatch.style.background = color || "#000000";
+            label.textContent = color || T("自動", "Automatic");
+        };
+        showColor();
+        pick.addEventListener("click", () =>
+            openColors(pick, "color", T("自動", "Automatic"), (c) => {
+                color = c;
+                showColor();
+            }),
+        );
+        form.appendChild(el("div", "sub", T("文字飾り", "Effects")));
+        const strike = check(form, T("取り消し線", "Strikethrough"), !!f.s);
+        const sup = check(form, T("上付き", "Superscript"), f.va === "superscript");
+        const sub = check(form, T("下付き", "Subscript"), f.va === "subscript");
+        sup.addEventListener("change", () => sup.checked && (sub.checked = false));
+        sub.addEventListener("change", () => sub.checked && (sup.checked = false));
+        const preview = form.appendChild(el("div", "charpreview"));
+        const sample = preview.appendChild(el("span", null, T("Aaあぁアァ亜宇", "AaBbCcYyZz")));
+        const showSample = () => {
+            sample.style.cssText = runCss({
+                name: name.value.trim() || f.name,
+                size: Math.min(26, +size.value || 11),
+                b: /bold/.test(style.value),
+                i: /italic/i.test(style.value),
+                u: under.value === "none" ? undefined : under.value,
+                s: strike.checked,
+                color: color || undefined,
+                va: sup.checked ? "superscript" : sub.checked ? "subscript" : undefined,
+            });
+        };
+        for (const x of [name, style, size, under, strike, sup, sub]) x.addEventListener("input", showSample);
+        pick.addEventListener("click", showSample);
+        showSample();
+        dialogButtons(form);
+        form.cancel = () => {
+            closeDialog();
+            if (entry) richPlace(kept[0], kept[1]);
+        };
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            const pt = Number(size.value);
+            if (!(pt >= 1 && pt <= 409)) {
+                size.setCustomValidity(T("1 から 409 の数値を指定してください", "Enter a number from 1 to 409"));
+                size.reportValidity();
+                return;
+            }
+            closeDialog();
+            if (!entry) return;
+            entry.sel = kept;
+            formatChars({
+                fontName: name.value.trim() || f.name,
+                fontSize: pt,
+                bold: /bold/.test(style.value),
+                italic: /italic/i.test(style.value),
+                underline: under.value,
+                color,
+                strike: strike.checked,
+                superscript: sup.checked,
+                subscript: sub.checked && !sup.checked,
+            });
+        });
+        size.addEventListener("input", () => size.setCustomValidity(""));
+        name.focus();
+        name.select();
+    }
+    // The runs a cell is entered with (none: plain text).
+    function entryRuns(e, text) {
+        if (!e.runs || /^=/.test(text)) return null;
+        const runs = tidyRuns(e.runs);
+        if (runsText(runs) !== text || !runs.some((r) => r.f)) return null;
+        return runs.map((r) => (r.f ? { t: r.t, f: r.f } : { t: r.t }));
+    }
+    // The dialog open (Excel's), and a dialog over it (the format of a conditional format's rule).
+    let dialog = null;
+    let subDialog = null;
+    // (Not while a dialog is open: it keeps the focus.)
+    const focusGrid = () => {
+        if (dialog) return;
+        if (entry && entry.rich) {
+            if (document.activeElement !== red) {
+                red.focus({ preventScroll: true });
+                if (entry.sel) richPlace(entry.sel[0], entry.sel[1]);
+            }
+        } else if (!entry || entry.where === "cell") ed.focus({ preventScroll: true });
+    };
+    const onGrid = () => {
+        const a = document.activeElement;
+        return !a || a === document.body || a === ed || a === red || a === bar || a === $("grid");
+    };
+
+    function placeEditor() {
+        if (!view || !sel) return;
+        if (ed.parentNode !== view.wrap) view.wrap.insertBefore(ed, view.refs);
+        if (red.parentNode !== view.wrap) view.wrap.insertBefore(red, view.refs);
+        const o = ownerOf(sel.ar, sel.ac) || [sel.ar, sel.ac, sel.ar, sel.ac];
+        const b = boxOf(o[0], o[1], o[2], o[3]);
+        if (!b) return;
+        const on = !!entry && entry.where === "cell";
+        const rich = on && !!entry.rich;
+        // (The box typed into: of the characters' formats, or the plain one.)
+        const box = rich ? red : ed;
+        ed.classList.toggle("on", on && !rich);
+        red.classList.toggle("on", rich);
+        for (const t of [ed, red]) {
+            Object.assign(t.style, { left: `${b.x}px`, top: `${b.y}px`, width: "", height: "", font: "", paddingTop: "", color: "" });
+            pinTo(t, pinOf(view, b));
+        }
+        view.selbox.classList.remove("overx", "overy");
+        if (!on) return;
+        const style = activeTd ? getComputedStyle(activeTd) : null;
+        if (style) box.style.font = cssFont(style);
+        if (style && rich) box.style.color = style.color;
+        // As wide and as tall as what is typed, the cell at least.
+        box.style.width = `${b.w + 1}px`;
+        box.style.width = `${Math.max(b.w + 1, box.scrollWidth + 10)}px`;
+        // What is typed stands where the cell shows it (at the bottom, unless the cell says
+        // otherwise): it does not move when it is entered.
+        box.style.paddingTop = "0px";
+        box.style.height = "0px";
+        const textH = box.scrollHeight;
+        const valign = style ? style.verticalAlign : "bottom";
+        const room = b.h - textH;
+        const pad = room <= 0 || valign === "top" ? 0 : valign === "middle" ? room / 2 : room;
+        box.style.paddingTop = `${pad}px`;
+        box.style.height = `${pad > 0 ? b.h + 1 : Math.max(b.h + 1, textH + 2)}px`;
+        // (Not filled from while typed into: the fill handle is not there.)
+        view.fillh.hidden = true;
+        // What is typed past the cell runs over the right (bottom) side of its border, as Excel
+        // shows it: the border stays on the cell.
+        view.selbox.classList.toggle("overx", parseFloat(box.style.width) > b.w + 1);
+        view.selbox.classList.toggle("overy", parseFloat(box.style.height) > b.h + 1);
+        placePaint();
+    }
+
+    // What is typed in a formula, its references in their colors in the cell and in the bar (as
+    // Excel colors them while one is typed): a layer over the box typed into, of the same text in
+    // the same place, the box's own text not seen (its caret and its selection are).
+    const edPaint = el("div", "paint");
+    const barPaint = el("div", "paint");
+    // While an input method composes, the box shows its own text (the layer would not have it).
+    let composing = false;
+    function paintEntry(refs) {
+        const input = entry && entryInput();
+        const on = !!input && input !== richBox && !composing && refs.length > 0;
+        for (const t of [ed, bar]) t.classList.toggle("painted", on && t === input);
+        const paint = input === bar ? barPaint : edPaint;
+        for (const p of [edPaint, barPaint]) if (!on || p !== paint) p.remove();
+        if (!on) return;
+        if (paint.previousSibling !== input) input.after(paint);
+        refSpans(paint, input.value, refs, "");
+        placePaint();
+    }
+    // The layer where the box is, of its font, scrolled as it is.
+    function placePaint() {
+        const input = entry && entryInput();
+        const paint = input === bar ? barPaint : edPaint;
+        if (!input || paint.previousSibling !== input) return;
+        const s = getComputedStyle(input);
+        Object.assign(paint.style, {
+            left: `${input.offsetLeft}px`,
+            top: `${input.offsetTop}px`,
+            width: `${input.offsetWidth}px`,
+            height: `${input.offsetHeight}px`,
+            padding: s.padding,
+            fontFamily: s.fontFamily,
+            fontSize: s.fontSize,
+            fontWeight: s.fontWeight,
+            fontStyle: s.fontStyle,
+            lineHeight: s.lineHeight,
+            letterSpacing: s.letterSpacing,
+            textAlign: s.textAlign,
+        });
+        // (On the panes frozen, as the box.)
+        if (input.dataset.pin) pinTo(paint, input.dataset.pin);
+        else pinTo(paint, "");
+        paint.scrollLeft = input.scrollLeft;
+        paint.scrollTop = input.scrollTop;
+    }
+    for (const t of [ed, bar]) {
+        t.addEventListener("scroll", placePaint);
+        t.addEventListener("compositionstart", () => {
+            composing = true;
+            if (entry) paintEntry([]);
+        });
+        t.addEventListener("compositionend", () => {
+            composing = false;
+            if (entry) entryRefs();
+        });
+    }
+
+    function beginEntry(mode, text, where) {
+        if (!editable || busy || !sel || !view) return false;
+        if (view.sheet.protection && lockedAt(sel.ar, sel.ac)) {
+            showError(PROTECTED);
+            return false;
+        }
+        closeMenu();
+        const cell = (activeTd && activeTd.cell) || {};
+        const original = cell.f || cell.v || cell.t || "";
+        // `point`: the reference being pointed at (clicked, or moved to by the arrows) while a
+        // formula is typed: { start, end } in the text, `anchor` and `cur` its corners [r, c].
+        entry = { mode, where, original, point: null };
+        // The characters' formats of the text edited (not of a text typed over the cell).
+        if (text === null && cell.rt && !cell.f) {
+            entry.runs = tidyRuns(cell.rt.map((r) => ({ t: r.t, f: r.f || null })));
+            entry.originalRuns = JSON.stringify(entry.runs);
+            entry.lastText = runsText(entry.runs);
+        }
+        entry.undo = [];
+        entry.redo = [];
+        entry.deco = activeTd ? activeTd.style.textDecoration || "" : "";
+        if (entry.deco === "none") entry.deco = "";
+        if (text === null) text = original;
+        const fx = $("fx");
+        fx.textContent = "";
+        if (where === "bar") {
+            fx.appendChild(bar);
+            bar.value = text;
+            bar.focus();
+            bar.setSelectionRange(text.length, text.length);
+        } else {
+            fx.textContent = text;
+            reveal(sel.ar, sel.ac);
+            if (entry.runs && entry.runs.some((r) => r.f)) {
+                ed.value = "";
+                entry.rich = true;
+                placeEditor();
+                red.focus({ preventScroll: true });
+                richDraw(text.length);
+                richPlace(text.length);
+                placeEditor();
+            } else {
+                // (What an input method is composing in the box stays as it is.)
+                if (ed.value !== text) ed.value = text;
+                placeEditor();
+                ed.focus({ preventScroll: true });
+                ed.setSelectionRange(text.length, text.length);
+            }
+        }
+        document.body.classList.add("typing");
+        entryRefs();
+        placeList();
+        showMode();
+        return true;
+    }
+
+    function endEntry() {
+        const was = entry;
+        entry = null;
+        richComposing = null;
+        red.classList.remove("on");
+        red.textContent = "";
+        if (was && was.rich && document.activeElement === red) ed.focus({ preventScroll: true });
+        closeAssist();
+        showMode();
+        ed.value = "";
+        bar.remove();
+        paintEntry([]);
+        document.body.classList.remove("typing");
+        if (view && sel) paint(false);
+        focusGrid();
+    }
+    const cancelEntry = endEntry;
+
+    // Enters what was typed: `how` is { move: [rows, columns] } (Enter, Tab), { fill: true }
+    // (Ctrl+Enter: into every cell of the selection) or null (the cell is left by the mouse).
+    function commit(how) {
+        const e = entry;
+        if (!e || !sel) return;
+        const box = entryInput();
+        const text = box.value;
+        // What the rule of the cell (データの入力規則) says of it, as Excel checks it: a value it
+        // does not allow is asked about (再試行: typed on; キャンセル: undone); one worked out by
+        // the editor (a formula, a rule of a formula) is checked there, after it is entered.
+        const rule = listAt(sel.ar, sel.ac);
+        const verdict = rule && rule.showError && text !== e.original ? judge(rule, text) : null;
+        if (verdict === "no") {
+            askRefused(rule, (answer) => {
+                if (answer === "enter") enter(e, how, text, false);
+                else if (answer === "retry") {
+                    box.focus();
+                    box.select();
+                } else cancelEntry();
+            });
+            return;
+        }
+        enter(e, how, text, verdict === "editor" && rule.errorStyle === "stop");
+    }
+    // Enters `text` (`validate`: the editor checks it against the cell's rule).
+    function enter(e, how, text, validate) {
+        if (!sel || !view) return;
+        const fill = !!(how && how.fill) && (!single(sel) || areas.length > 0);
+        const at = address(sel.ar, sel.ac);
+        const ranges = fill ? allAreas().map(rangeText) : [at];
+        const sheet = view.sheet.name;
+        // The characters' formats, and whether they changed.
+        if (e.runs && e.where === "bar") e.runs = followRuns(e.runs, e.lastText, text);
+        const runs = entryRuns(e, text);
+        const runsChanged = JSON.stringify(runs ? tidyRuns(runs.map((r) => ({ t: r.t, f: r.f || null }))) : null) !== (e.originalRuns || "null");
+        const [ar, ac] = [sel.ar, sel.ac];
+        endEntry();
+        if (how && how.move) move(how.move[0], how.move[1], false);
+        if (text === e.original && !fill && !runsChanged) return;
+        const ops = ranges.map((range) => (text === "" ? { op: "clear", sheet, range } : runs ? { op: "set", sheet, range, text, runs } : { op: "set", sheet, range, text }));
+        if (validate && text !== "") ops.push({ op: "validate", sheet, range: at });
+        // A row Excel fits to its fonts fits to those of the characters too.
+        if (runs && view && !(view.sheet.protection && !(view.sheet.protection.allow || {}).formatRows)) {
+            const v = view.sheet;
+            const cells = (v.cells || []).filter((c) => c.r === ar && !(c.c === ac));
+            const css = (c) => (c.s ? v.styles[c.s] : "");
+            const mine = cellOf(ar, ac);
+            let px = fitOfRuns(v, mine ? css(mine) : cssOf(v, ar, ac, null), runs);
+            for (const c of cells) px = Math.max(px, fitOfRuns(v, css(c), c.rt));
+            if (!(v.customRows || []).includes(ar) && height(v, ar) > 0 && px > height(v, ar)) ops.push({ op: "fit", sheet, rows: [[ar, px]] });
+        }
+        postEdit(ops);
+    }
+
+    ed.addEventListener("input", () => {
+        if (!entry) {
+            // The first character typed starts an entry that replaces the cell's content.
+            if (!beginEntry("enter", ed.value, "cell")) ed.value = "";
+            return;
+        }
+        // Typing ends the pointing.
+        entry.point = null;
+        if (entry.runs) {
+            entry.runs = followRuns(entry.runs, entry.lastText || "", ed.value);
+            entry.lastText = ed.value;
+        }
+        $("fx").textContent = ed.value;
+        placeEditor();
+        entryRefs();
+        showMode();
+        updateAssist();
+    });
+    bar.addEventListener("input", () => {
+        if (!entry) return;
+        entry.point = null;
+        entryRefs();
+        showMode();
+        updateAssist();
+    });
+    // The caret moved: the arguments it is in.
+    for (const t of [ed, bar]) {
+        t.addEventListener("click", () => entry && updateAssist());
+        t.addEventListener("keyup", (e) => {
+            if (entry && /^(ArrowLeft|ArrowRight|Home|End)$/.test(e.key)) updateAssist();
+        });
+    }
+    ed.addEventListener("compositionstart", () => {
+        if (!entry && !beginEntry("enter", ed.value, "cell")) ed.blur();
+    });
+    $("fx").addEventListener("mousedown", (e) => {
+        if (!editable || busy || !sel || e.target === bar) return;
+        e.preventDefault();
+        if (entry && entry.where === "cell") {
+            // Goes on in the bar (the characters' formats follow what is typed there).
+            const text = entryInput().value;
+            if (entry.rich) {
+                entry.rich = false;
+                entry.lastText = text;
+                red.classList.remove("on");
+                red.textContent = "";
+            }
+            entry.where = "bar";
+            entry.mode = "edit";
+            ed.value = "";
+            placeEditor();
+            $("fx").textContent = "";
+            $("fx").appendChild(bar);
+            bar.value = text;
+            bar.focus();
+            entryRefs();
+        } else if (!entry) {
+            beginEntry("edit", null, "bar");
+        }
+    });
+
+    // ---- formulas typed: pointing at cells (a click, a drag, the arrows), F4, the references
+
+    const entryInput = () => (entry && entry.where === "bar" ? bar : entry && entry.rich ? richBox : ed);
+    // A reference may be pointed at: in a formula, after an operator, a parenthesis or a comma.
+    function pointable() {
+        if (!entry || !view) return false;
+        const input = entryInput();
+        const text = input.value;
+        if (!/^[=+-]/.test(text)) return false;
+        if (entry.point) return true;
+        if (input.selectionStart !== input.selectionEnd) return false;
+        return /[=(,+\-*/^&<>:;\s]$/.test(text.slice(0, input.selectionStart));
+    }
+    // The text of a reference from the corner a to the corner b ([r, c]); `kind`: cells, rows, cols.
+    function refText(a, b, kind) {
+        const [r1, r2] = [Math.min(a[0], b[0]), Math.max(a[0], b[0])];
+        const [c1, c2] = [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
+        if (kind === "rows") return `${r1 + 1}:${r2 + 1}`;
+        if (kind === "cols") return `${colName(c1)}:${colName(c2)}`;
+        // A merged cell whole.
+        const o1 = ownerOf(r1, c1) || [r1, c1, r1, c1];
+        const o2 = ownerOf(r2, c2) || [r2, c2, r2, c2];
+        const [x1, y1, x2, y2] = [Math.min(o1[0], o2[0]), Math.min(o1[1], o2[1]), Math.max(o1[2], o2[2]), Math.max(o1[3], o2[3])];
+        return x1 === x2 && y1 === y2 ? address(x1, y1) : `${address(x1, y1)}:${address(x2, y2)}`;
+    }
+    function pointTo(anchor, cur, kind) {
+        const input = entryInput();
+        let p = entry.point;
+        if (!p) {
+            const at = input.selectionStart;
+            p = entry.point = { start: at, end: at };
+        }
+        const text = refText(anchor, cur, kind || "cells");
+        input.setRangeText(text, p.start, p.end, "end");
+        Object.assign(p, { end: p.start + text.length, anchor, cur, kind: kind || "cells" });
+        if (entry.where === "cell") $("fx").textContent = input.value;
+        placeEditor();
+        entryRefs();
+        showMode();
+        updateAssist();
+    }
+    // The references of what is typed, as boxes in their colors; the one pointed at dashed.
+    // (In the cell and in the bar, the references in the same colors.)
+    function entryRefs() {
+        if (!view || !entry) return;
+        view.refs.textContent = "";
+        const text = entryInput().value;
+        const refs = /^[=+-]/.test(text) ? colorRefs(view.sheet, text, references(text)) : [];
+        const p = entry.point;
+        const ref = p && refs.find((r) => r.start === p.start && r.end === p.end);
+        if (ref && ref.box) ref.box.classList.add("pointing");
+        if (entry.where === "cell") refSpans($("fx"), text, refs, "ref");
+        paintEntry(refs);
+    }
+    // F4: the reference at the caret, $ by $ (A1, $A$1, A$1, $A1).
+    function toggleAbsolute() {
+        const input = entryInput();
+        const text = input.value;
+        if (!/^[=+-]/.test(text)) return;
+        const at = input.selectionStart;
+        const refs = references(text);
+        const ref = refs.find((r) => at >= r.start && at <= r.end) || refs.filter((r) => r.end <= at).pop();
+        if (!ref) return;
+        const part = text.slice(ref.start, ref.end);
+        const bang = part.lastIndexOf("!");
+        const head = part.slice(0, bang + 1);
+        const ends = part.slice(bang + 1).split(":").map((t) => /^(\$?)([A-Z]*)(\$?)([0-9]*)$/.exec(t));
+        if (ends.some((m) => !m)) return;
+        const [m] = ends;
+        let state;
+        if (m[2] && m[4]) {
+            // Both: column and row; next as Excel goes round.
+            const now = `${m[1] ? 1 : 0}${m[3] ? 1 : 0}`;
+            state = { "00": [1, 1], "11": [0, 1], "01": [1, 0], "10": [0, 0] }[now];
+        } else {
+            const abs = m[2] ? !!m[1] : !!m[3];
+            state = [abs ? 0 : 1, abs ? 0 : 1];
+        }
+        const body = ends.map((e) => `${e[2] && state[0] ? "$" : ""}${e[2]}${e[4] && state[1] ? "$" : ""}${e[4]}`).join(":");
+        const next = head + body;
+        input.setRangeText(next, ref.start, ref.end, "end");
+        if (entry.point && entry.point.start === ref.start) entry.point.end = ref.start + next.length;
+        if (entry.where === "cell") $("fx").textContent = input.value;
+        placeEditor();
+        entryRefs();
+    }
+
+    // ---- formulas typed: the functions (and names) that begin with what is typed, and the
+    // arguments of the function the caret is in, as Excel shows them
+
+    const FUNCTIONS = (data.functions || []).map(([name, sig, desc]) => ({ name, sig, desc }));
+    const byName = new Map(FUNCTIONS.map((f) => [f.name, f]));
+    const fnlist = el("div", "fnlist");
+    const fnhint = el("div", "fnhint");
+    fnlist.hidden = fnhint.hidden = true;
+    document.body.append(fnlist, fnhint);
+    // The list shown: { items: [{ name, fn, sig, desc }], at (the one chosen), start, end (of the word) }.
+    let assist = null;
+    function closeAssist() {
+        assist = null;
+        fnlist.hidden = fnhint.hidden = true;
+    }
+    // What the text before the caret is: outside strings, the word being typed and the calls
+    // still open ([{ name, arg }], the innermost last).
+    function scanFormula(before) {
+        const calls = [];
+        let inString = false;
+        let word = "";
+        let wordStart = 0;
+        for (let i = 0; i < before.length; i++) {
+            const ch = before[i];
+            if (inString) {
+                if (ch === '"') inString = false;
+                continue;
+            }
+            if (ch === '"') {
+                inString = true;
+                word = "";
+                continue;
+            }
+            if (/[\p{L}\p{N}_.]/u.test(ch)) {
+                if (!word) wordStart = i;
+                word += ch;
+                continue;
+            }
+            if (ch === "(") calls.push({ name: word.toUpperCase(), arg: 0 });
+            else if (ch === ")") calls.pop();
+            else if (ch === "," && calls.length) calls[calls.length - 1].arg++;
+            // ("{" "}" of array constants: commas there are not arguments.)
+            else if (ch === "{") calls.push({ name: "{", arg: 0 });
+            else if (ch === "}" && calls.length && calls[calls.length - 1].name === "{") calls.pop();
+            word = "";
+        }
+        return { inString, word, wordStart, calls };
+    }
+    function updateAssist() {
+        if (!entry || !view || !FUNCTIONS.length) return closeAssist();
+        const input = entryInput();
+        const text = input.value;
+        if (!/^[=+-]/.test(text) || input.selectionStart !== input.selectionEnd) return closeAssist();
+        const caret = input.selectionStart;
+        const scan = scanFormula(text.slice(0, caret));
+        const r = entryInput().getBoundingClientRect();
+        // The functions (then the names) that begin with the word, unless it is a reference
+        // or a number, or follows a sheet's name.
+        const w = scan.word;
+        const prev = text[scan.wordStart - 1] || "";
+        const items = [];
+        if (!scan.inString && w && /^[\p{L}_]/u.test(w) && prev !== "!" && prev !== "$" && !/^[A-Z]{1,3}\d+$/i.test(w) && caret === scan.wordStart + w.length && !/^[\p{L}\p{N}_.(]/u.test(text[caret] || "")) {
+            const up = w.toUpperCase();
+            for (const f of FUNCTIONS) if (f.name.startsWith(up)) items.push({ name: f.name, fn: true, desc: f.desc });
+            for (const n of namesOf(view.sheet)) if (n.name.toUpperCase().startsWith(up)) items.push({ name: n.name, fn: false, desc: n.ref });
+        }
+        if (items.length) {
+            const was = assist && assist.items[assist.at] && assist.items[assist.at].name;
+            const at = Math.max(0, items.findIndex((x) => x.name === was));
+            assist = { items, at, start: scan.wordStart, end: caret };
+            drawList(r);
+        } else {
+            assist = null;
+            fnlist.hidden = true;
+        }
+        // The arguments of the innermost call to a function.
+        const call = [...scan.calls].reverse().find((c) => c.name !== "{");
+        const f = call && byName.get(call.name.replace(/^_XLFN\./, ""));
+        if (f && !scan.inString) {
+            fnhint.textContent = "";
+            const m = /^([^(]*)\((.*)\)$/.exec(f.sig);
+            const args = m ? splitArgs(m[2]) : [];
+            fnhint.appendChild(document.createTextNode(`${m ? m[1] : f.name}(`));
+            // Past the last named argument of a function that takes more: the last named one.
+            const named = args.filter((a) => a !== "...");
+            const current = call.arg < named.length ? call.arg : args.includes("...") ? named.length - 1 : -1;
+            args.forEach((a, i) => {
+                if (i) fnhint.appendChild(document.createTextNode(", "));
+                const span = fnhint.appendChild(el("span", i === current ? "on" : null, a));
+                span.title = a;
+            });
+            fnhint.appendChild(document.createTextNode(")"));
+            fnhint.hidden = false;
+            Object.assign(fnhint.style, { left: `${Math.max(0, r.left)}px`, top: `${r.bottom + 2}px` });
+            if (!fnlist.hidden) fnlist.style.top = `${r.bottom + 4 + fnhint.offsetHeight}px`;
+        } else {
+            fnhint.hidden = true;
+        }
+    }
+    // The arguments of a signature, split at the commas outside brackets.
+    function splitArgs(list) {
+        const out = [];
+        let depth = 0;
+        let cur = "";
+        for (const ch of list) {
+            if (ch === "[" || ch === "(") depth++;
+            if (ch === "]" || ch === ")") depth--;
+            if (ch === "," && depth === 0) {
+                out.push(cur.trim());
+                cur = "";
+            } else cur += ch;
+        }
+        if (cur.trim()) out.push(cur.trim());
+        return out;
+    }
+    function drawList(r) {
+        fnlist.textContent = "";
+        const shown = assist.items.slice(0, 200);
+        shown.forEach((item, i) => {
+            const row = fnlist.appendChild(el("div", i === assist.at ? "item on" : "item"));
+            row.appendChild(el("span", item.fn ? "fx" : "nm", item.fn ? "fx" : T("名", "N")));
+            row.appendChild(el("span", "name", item.name));
+            row.addEventListener("mousedown", (e) => {
+                e.preventDefault();
+                assist.at = i;
+                complete();
+            });
+        });
+        const on = assist.items[assist.at];
+        fnlist.appendChild(el("div", "desc", on ? on.desc : ""));
+        fnlist.hidden = false;
+        Object.assign(fnlist.style, { left: `${Math.max(0, r.left)}px`, top: `${r.bottom + (fnhint.hidden ? 2 : 4 + fnhint.offsetHeight)}px` });
+        const row = fnlist.querySelector(".item.on");
+        if (row) row.scrollIntoView({ block: "nearest" });
+    }
+    // Tab (or a click): the function chosen, with its parenthesis, in place of the word.
+    function complete() {
+        const a = assist;
+        if (!a || !entry) return;
+        const item = a.items[a.at];
+        const input = entryInput();
+        const text = item.fn ? `${item.name}(` : item.name;
+        input.setRangeText(text, a.start, a.end, "end");
+        input.dispatchEvent(new Event("input"));
+    }
+    // The keys of the list while it is open: true when one was taken.
+    function assistKey(e) {
+        if (!assist) return false;
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            assist.at = Math.max(0, Math.min(assist.items.length - 1, assist.at + (e.key === "ArrowDown" ? 1 : -1)));
+            drawList((entry.where === "bar" ? bar : ed).getBoundingClientRect());
+            return true;
+        }
+        if (e.key === "Tab") {
+            complete();
+            return true;
+        }
+        if (e.key === "Escape") {
+            assist = null;
+            fnlist.hidden = true;
+            return true;
+        }
+        return false;
+    }
+

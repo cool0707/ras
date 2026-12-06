@@ -16,6 +16,7 @@ use serde_json::Value as Json;
 use super::insert::{Sheet, place, tree};
 use super::scan::{self, Edits, El};
 use super::{Pack, Result, WORKBOOK, sheet_parts};
+use crate::rules::{ERROR_STYLES, IME_MODES, OPERATORS, VALIDATION_KINDS, cleared, ranges, sqref};
 
 /// An input rule.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -49,39 +50,6 @@ pub struct Validation {
     /// The cells it is on (read from the file; not written from here).
     pub ranges: Vec<RangeRef>,
 }
-
-const KINDS: &[&str] = &[
-    "",
-    "whole",
-    "decimal",
-    "list",
-    "date",
-    "time",
-    "textLength",
-    "custom",
-];
-const OPERATORS: &[&str] = &[
-    "between",
-    "notBetween",
-    "equal",
-    "notEqual",
-    "greaterThan",
-    "lessThan",
-    "greaterThanOrEqual",
-    "lessThanOrEqual",
-];
-const STYLES: &[&str] = &["stop", "warning", "information"];
-const IMES: &[&str] = &[
-    "noControl",
-    "on",
-    "off",
-    "disabled",
-    "hiragana",
-    "fullKatakana",
-    "halfKatakana",
-    "fullAlpha",
-    "halfAlpha",
-];
 
 impl Validation {
     /// The rule of an edit's JSON (`{ type, operator, formula1, formula2, allowBlank,
@@ -141,7 +109,7 @@ impl Validation {
         one_of(
             ras_i18n::tr!("入力規則の種類", "The validation type"),
             &self.kind,
-            KINDS,
+            VALIDATION_KINDS,
         )?;
         one_of(
             ras_i18n::tr!("入力規則の `operator`", "The validation `operator`"),
@@ -151,9 +119,13 @@ impl Validation {
         one_of(
             ras_i18n::tr!("エラー メッセージのスタイル", "The error message style"),
             &self.error_style,
-            STYLES,
+            ERROR_STYLES,
         )?;
-        one_of(ras_i18n::tr!("日本語入力", "The IME mode"), &self.ime, IMES)?;
+        one_of(
+            ras_i18n::tr!("日本語入力", "The IME mode"),
+            &self.ime,
+            IME_MODES,
+        )?;
         if !self.kind.is_empty() && self.formula1.is_empty() {
             return Err(match self.kind.as_str() {
                 "list" => ras_i18n::tr!(
@@ -224,7 +196,7 @@ impl Validation {
     }
 
     /// The rule compares with two values (between, not between).
-    fn two(&self) -> bool {
+    pub(crate) fn two(&self) -> bool {
         matches!(
             self.kind.as_str(),
             "whole" | "decimal" | "date" | "time" | "textLength"
@@ -232,7 +204,7 @@ impl Validation {
     }
 
     /// The rule compares the cell's value with values (an operator applies).
-    fn compares(&self) -> bool {
+    pub(crate) fn compares(&self) -> bool {
         matches!(
             self.kind.as_str(),
             "whole" | "decimal" | "date" | "time" | "textLength"
@@ -373,34 +345,6 @@ impl Validation {
     }
 }
 
-/// The ranges of a `sqref` (`A1:B2 D5`).
-fn ranges(sqref: &str) -> Vec<RangeRef> {
-    sqref
-        .split_whitespace()
-        .filter_map(|r| RangeRef::parse(&r.replace('$', "")))
-        .collect()
-}
-
-fn sqref(list: &[RangeRef]) -> String {
-    list.iter().map(RangeRef::a1).collect::<Vec<_>>().join(" ")
-}
-
-/// The ranges of `sqref` without the cells of `clear`; None when they keep all their cells.
-fn cleared(refs: &str, clear: &[RangeRef]) -> Option<Vec<RangeRef>> {
-    let list = ranges(refs);
-    if !list.iter().any(|a| clear.iter().any(|b| a.intersects(b))) {
-        return None;
-    }
-    let mut left = list;
-    for b in clear {
-        left = left
-            .into_iter()
-            .flat_map(|a| super::conditional::subtract(a, b))
-            .collect();
-    }
-    Some(left)
-}
-
 /// The input rules of the sheets, by name: those of the sheet first, then those of Excel 2010.
 pub(crate) fn rules_of(bytes: &[u8]) -> Result<HashMap<String, Vec<Validation>>> {
     let mut pack = Pack::open(bytes)?;
@@ -497,7 +441,13 @@ pub(super) fn validation(
             }
         }
     }
-    clear_x14(&sdoc, &root, on, &mut edits)?;
+    super::conditional::clear_ext(
+        &sdoc,
+        &root,
+        on,
+        ("dataValidations", "dataValidation"),
+        &mut edits,
+    )?;
     let new = rule.map(|r| r.xml(&p, &sqref(on)));
     if let Some(r) = rule {
         r.check()?;
@@ -541,56 +491,4 @@ pub(super) fn validation(
     let doc = edits.apply(&sdoc);
     tree(&doc, &s.part)?;
     s.finish(Some(doc))
-}
-
-/// The edits that take the cells `on` out of Excel 2010's input rules in the sheet's `extLst`.
-fn clear_x14(doc: &str, root: &El, on: &[RangeRef], edits: &mut Edits) -> Result<()> {
-    let Some(ext_list) = root.child("extLst") else {
-        return Ok(());
-    };
-    let text = &doc[ext_list.span()];
-    let base = ext_list.open.start;
-    let list = scan::tree(text, &[]).ok_or(ras_i18n::tr!(
-        "シートの extLst を読み取れません",
-        "Cannot read the extLst of the sheet"
-    ))?;
-    let shift = |r: std::ops::Range<usize>| r.start + base..r.end + base;
-    let mut exts_left = 0;
-    for ext in list.children.iter().filter(|c| c.local() == "ext") {
-        let Some(dvs) = ext.child("dataValidations") else {
-            exts_left += 1;
-            continue;
-        };
-        let mut dvs_left = 0;
-        for dv in dvs
-            .children
-            .iter()
-            .filter(|c| c.local() == "dataValidation")
-        {
-            let Some(refs) = dv.child("sqref") else {
-                dvs_left += 1;
-                continue;
-            };
-            match cleared(&refs.text(text), on) {
-                None => dvs_left += 1,
-                Some(rest) if rest.is_empty() => edits.replace(shift(dv.span()), ""),
-                Some(rest) => {
-                    dvs_left += 1;
-                    edits.replace(shift(refs.inner.clone()), sqref(&rest));
-                }
-            }
-        }
-        if dvs_left == 0 {
-            edits.replace(shift(ext.span()), "");
-        } else {
-            exts_left += 1;
-            if let Some(span) = scan::attr_span(text, dvs.open.clone(), "count") {
-                edits.replace(shift(span), dvs_left.to_string());
-            }
-        }
-    }
-    if exts_left == 0 {
-        edits.replace(ext_list.span(), "");
-    }
-    Ok(())
 }

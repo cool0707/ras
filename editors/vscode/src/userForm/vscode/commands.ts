@@ -3,12 +3,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { displayLanguage, setDisplayLanguage, t } from "./i18n";
-import { formatJson } from "./jsonSource";
-import { projectContentLanguage } from "./projectLanguage";
-import { designerViewType, FORM_SUFFIX } from "./provider";
-import { newFormSpec } from "./spec";
-import { systemUiFont } from "./systemFont";
+import { displayLanguage, setDisplayLanguage, t } from "../i18n";
+import { formatJson } from "../jsonSource";
+import { projectContentLanguage } from "../projectLanguage";
+import { designerViewType, FORM_SUFFIX } from "../formFiles";
+import { newFormSpec } from "../spec";
+import { systemUiFont } from "../systemFont";
 
 /** A VBA identifier usable as a component name (at most 31 characters). */
 export function formNameError(name: string): string | undefined {

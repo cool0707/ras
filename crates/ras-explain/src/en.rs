@@ -20,6 +20,7 @@ pub const EN: &[(&str, &str, &str, Option<&str>)] = &[
     ("E0107", "Range of an enum value", "The values of an enum must be integers that fit in an `int` (32-bit).", None),
     ("E0108", "Generic type alias", "Type aliases with type parameters, like `type Pair<T> = ...`, are not supported. Make a `struct` / `interface` generic, or write the concrete type.", None),
     ("E0109", "Placement of `namespace`", "`declare namespace` can only be used in type definition files (`types/*.d.ras`). In an ordinary module, the file itself is the namespace (`src/m.ras` is `M.foo()`, or `import * as m from \"src/m\"`).", None),
+    ("E0110", "Name of a built-in type", "The names of the basic types such as `int` and `string`, and of the built-in types such as `Array`, `Map` and `Error`, cannot name a class, interface, struct, enum or type alias (the built-in type would be used anyway). Give it another name.", None),
     ("E0120", "Module of a `vba:` import not found", "`import ... from \"vba:Module1\"` imports the public `Sub`s / `Function`s, `Public` constants and variables and enums of `vba/Module1.bas`, a standard module of VBA that RAS does not manage. That file does not exist. Extract it from the workbook with `ras unpack` or `ras sync --pull`, or check the module name (case is ignored). Class, form and sheet modules cannot be imported.", None),
     (
         "E0121",

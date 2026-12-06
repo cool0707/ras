@@ -13,7 +13,7 @@ RAS をブラウザで書いて VBA に変換し、Excel なしで実行・テ�
 | `src/complete.ts` | 補完: 言語サーバーと同じ候補（`.` の後のメンバー、スコープ内の名前、未インポートの名前と `import` の自動追加、`(`・`,` の後の名前付き引数の引数名）を、wasm の `Analysis` から CodeMirror に出します。`fx` の数式の中は `src/formula.ts`（Excel の関数） |
 | `src/hover.ts` | ホバー（名前にマウスを置くと型・シグネチャ・説明）とパラメーター情報（`(`・`,` を打つと、呼び出しのシグネチャと書いている引数を呼び出しの上に表示。Ctrl+Shift+Space で開き、Esc で閉じる）。どちらも wasm の `Analysis` の答えです |
 | `src/explorer.ts` | エクスプローラー: プロジェクトのファイルを VS Code のようなフォルダーのツリーで表示し、開く・追加（標準モジュール・ファイル・フォーム。標準モジュールは VS Code 拡張の［新しい標準モジュール］と同じく `module1` などの名前を示します）・名前の変更・削除をその場で行います（右クリックのメニュー、↑↓←→・Enter・F2・Delete）。エディタのタブ（`main.ts`）は開いているファイルです |
-| `src/designer.ts` | ユーザーフォームのデザイナー。VS Code 拡張のデザイナー（`editors/vscode/webview/userFormDesigner`）を `designer.html` のフレームに表示し、拡張のプロバイダー（`src/userForm/provider.ts`）が VS Code のドキュメントで行うことを、ページのファイルで行います |
+| `src/designer.ts` | ユーザーフォームのデザイナー。VS Code 拡張のデザイナー（`editors/vscode/webview/userFormDesigner`）を `designer.html` のフレームに表示し、拡張のプロバイダー（`src/userForm/vscode/provider.ts`）が VS Code のドキュメントで行うことを、ページのファイルで行います |
 | `src/forms.ts` | 実行中のユーザーフォームの表示。VS Code 拡張のフォームのパネル（`webview/formRunner`）を `runner.html` のフレームでページの上に表示し、ユーザーの操作を Worker に返します（Worker は `Atomics.wait` で待ちます） |
 | `src/worker.ts` | 実行用の Web Worker。止まらないプログラムでもページは固まらず、「停止」で終了します |
 | `src/runtime/` | ブラウザの中の小さな Node.js（`fs` はメモリ上、`require`、`process`）。`ras build --target js` が出力したデバッグ用の JavaScript（`ras-main.js` / `ras-test-main.js` とランタイム）を、CLI と同じものをそのまま動かします。`ras_book` アドオンの代わりは wasm の `Book` です。各モジュールの Source Map は `.ras` の本文を入れた `data:` URL にして付け直し（`inlineSourceMap`）、ブラウザの開発者ツールで `.ras` のままデバッグできるようにします。デバッグ実行（`RunJob.debug`）では、選んだ関数を始める前に `debugger;` で止めます（仕様 §14.10.10） |

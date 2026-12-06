@@ -20,7 +20,7 @@
 use std::path::{Path, PathBuf};
 
 use ras_compiler::vba::VModuleKind;
-use ras_compiler::{BuildOptions, Config, Context, ModuleKind, Severity, SourceInput};
+use ras_compiler::{BuildOptions, Config, FileKind, Project, Severity};
 use ras_i18n::trf;
 use ras_workbook::{book, diff, js, view};
 use serde_json::{Value as Json, json};
@@ -37,55 +37,6 @@ pub fn set_language(tag: &str) -> String {
 
 /// The directory the debug build is written to, relative to the project (as `ras run` does).
 const DEBUG_DIR: &str = "build/debug";
-
-fn source_of(path: &str, text: &str) -> Option<SourceInput> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text).to_string();
-    if let Some(rel) = path.strip_prefix("objects/") {
-        let name = rel.strip_suffix(".ras")?;
-        return Some(ras_compiler::object_source(PathBuf::from(path), name, text));
-    }
-    if let Some(rel) = path.strip_prefix("forms/") {
-        // The code-behind of a form (`forms/<Name>.ras`); its design is read by `read_input`.
-        let name = rel
-            .strip_suffix(".ras")
-            .filter(|n| !n.contains(['.', '/']))?;
-        return Some(ras_compiler::form_source(PathBuf::from(path), name, text));
-    }
-    let (dir, rel) = path.split_once('/')?;
-    let kind = match dir {
-        "src" => ModuleKind::User,
-        "types" => ModuleKind::TypeDef,
-        _ => return None,
-    };
-    let key = rel.strip_suffix(".ras")?.to_string();
-    Some(SourceInput {
-        path: PathBuf::from(path),
-        rel_path: path.to_string(),
-        kind: if rel.ends_with(".d.ras") {
-            ModuleKind::TypeDef
-        } else {
-            kind
-        },
-        key,
-        text,
-    })
-}
-
-/// A test file or a helper of `test/`, as `load_project_with_tests` reads them (spec §14.12.2).
-fn test_source(path: &str, text: &str) -> Option<SourceInput> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text).to_string();
-    Some(SourceInput {
-        key: format!(
-            "{}{}",
-            ras_compiler::collect::TEST_KEY_PREFIX,
-            path.strip_suffix(".ras")?
-        ),
-        rel_path: path.to_string(),
-        path: PathBuf::from(path),
-        kind: ModuleKind::User,
-        text,
-    })
-}
 
 fn severity(s: Severity) -> &'static str {
     match s {
@@ -121,14 +72,10 @@ pub fn compile(input: &str) -> String {
     compile_json(input).to_string()
 }
 
-/// The project of an input of [`compile`]: its configuration, its sources and its tests.
+/// The project of an input of [`compile`], with its tests.
 struct Input {
     json: Json,
-    config: Config,
-    /// The sheets of the workbook, the forms and the test files.
-    context: Context,
-    sources: Vec<SourceInput>,
-    tests: Vec<SourceInput>,
+    project: Project,
     /// The designs of the forms (`forms/<Name>.form.json`).
     forms: Vec<ras_form::workspace::LoadedForm>,
 }
@@ -138,7 +85,8 @@ fn read_input(input: &str) -> Result<Input, String> {
         .map_err(|e| trf!("入力を読み取れません: {e}", "Cannot read the input: {e}"))?;
     let config = Config::from_toml(input["toml"].as_str().unwrap_or_default())
         .map_err(|e| format!("ras.toml: {e}"))?;
-    let mut context = Context::default();
+    let mut project = Project::new(config);
+    let context = &mut project.context;
     if let Some(sheets) = input["sheets"].as_array() {
         context.sheet_code_names = sheets
             .iter()
@@ -165,47 +113,24 @@ fn read_input(input: &str) -> Result<Input, String> {
             .collect();
         context.sheet_controls_known = true;
     }
-    // The VBA is built without the tests (`ras build`); they are checked and run (`ras check`,
-    // `ras test`) with the rest.
-    let mut sources = Vec::new();
-    let mut tests = Vec::new();
     let mut forms = Vec::new();
     for f in input["files"].as_array().into_iter().flatten() {
         let (Some(path), Some(text)) = (f["path"].as_str(), f["text"].as_str()) else {
             continue;
         };
-        if let Some(file_name) = path
-            .strip_prefix("forms/")
-            .filter(|n| n.ends_with(".form.json") && !n.contains('/'))
+        if let Some(FileKind::FormDesign { .. }) = project.add_file(path, PathBuf::from(path), text)
         {
-            let form = ras_form::workspace::loaded(Path::new("forms"), file_name, text.to_string());
-            if let Some(mut decl) = ras_compiler::FormDecl::from_form_json(&form.text) {
-                // The file name is the form's name (a mismatch is reported by the form checks).
-                decl.name = form.name.clone();
-                context.forms.push(decl);
-            }
-            forms.push(form);
-            continue;
-        }
-        let is_test = config.test.is_test_file(path);
-        if is_test || path.starts_with("test/") {
-            if path.ends_with(".d.ras") {
-                continue;
-            }
-            if is_test {
-                context.test_files.push(path.to_string());
-            }
-            tests.extend(test_source(path, text));
-        } else {
-            sources.extend(source_of(path, text));
+            let file_name = &path["forms/".len()..];
+            forms.push(ras_form::workspace::loaded(
+                Path::new("forms"),
+                file_name,
+                text.to_string(),
+            ));
         }
     }
     Ok(Input {
         json: input,
-        config,
-        context,
-        sources,
-        tests,
+        project,
         forms,
     })
 }
@@ -213,10 +138,7 @@ fn read_input(input: &str) -> Result<Input, String> {
 fn compile_json(input: &str) -> Json {
     let Input {
         json: input,
-        config,
-        context,
-        mut sources,
-        tests,
+        project,
         forms,
     } = match read_input(input) {
         Ok(i) => i,
@@ -226,51 +148,37 @@ fn compile_json(input: &str) -> Json {
         release: input["release"].as_bool().unwrap_or(false),
         ..BuildOptions::default()
     };
-    let build_prog = (!tests.is_empty()).then(|| {
-        let mut c = context.clone();
-        c.test_files.clear();
-        ras_compiler::analyze(sources.clone(), config.clone(), c)
-    });
-    let has_tests = !tests.is_empty();
-    sources.extend(tests);
-    let prog = ras_compiler::analyze(sources, config, context);
-    let out = ras_compiler::build(build_prog.as_ref().unwrap_or(&prog), &opts);
+    // The VBA is built without the tests (`ras build`); they are checked and run (`ras check`,
+    // `ras test`) with the rest.
+    let has_tests = project.has_tests();
+    let analysis = project.analyze_for_editor();
+    let out = analysis.build(&opts);
+    let prog = analysis.prog;
     let js = (input["js"].as_bool().unwrap_or(false)
         && !prog.diagnostics.iter().any(|d| d.is_error()))
     .then(|| ras_compiler::build_js(&prog, "../../"));
-    // The diagnostics of the build are those of the program it built.
-    let built = build_prog.as_ref().unwrap_or(&prog);
-    let mut diags: Vec<(&ras_compiler::Program, &ras_compiler::Diagnostic)> = prog
+    let mut diags: Vec<&ras_compiler::Diagnostic> = prog
         .diagnostics
         .iter()
-        .map(|d| (&prog, d))
-        .chain(out.diagnostics.iter().map(|d| (built, d)))
-        .chain(js.iter().flat_map(|j| &j.diagnostics).map(|d| (&prog, d)))
-        // (The warnings of the bundled libraries are not the project's to fix: `ras check` does
-        // not show them either.)
-        .filter(|(p, d)| {
-            d.is_error()
-                || d.module
-                    .is_none_or(|m| !p.modules[m].rel_path.starts_with("<stdlib>/"))
-        })
+        .chain(&out.diagnostics)
+        .chain(js.iter().flat_map(|j| &j.diagnostics))
+        .filter(|d| prog.shows(d))
         .collect();
-    let at = |p: &ras_compiler::Program, d: &ras_compiler::Diagnostic| {
+    let at = |d: &ras_compiler::Diagnostic| {
         d.module
-            .map(|m| (p.modules[m].rel_path.clone(), u32::from(d.span.start())))
+            .map(|m| (prog.modules[m].rel_path.clone(), u32::from(d.span.start())))
     };
-    diags.sort_by_key(|(p, d)| (at(p, d), d.severity));
-    diags.dedup_by(|a, b| {
-        a.1.code == b.1.code && a.1.message == b.1.message && at(a.0, a.1) == at(b.0, b.1)
-    });
-    let codepage = built.config.target.codepage;
+    diags.sort_by_key(|d| (at(d), d.severity));
+    diags.dedup_by(|a, b| a.code == b.code && a.message == b.message && at(a) == at(b));
+    let codepage = prog.config.target.codepage;
     let mut diagnostics: Vec<Json> = diags
         .iter()
-        .map(|(p, d)| {
+        .map(|d| {
             let Some(m) = d.module else {
                 return json!({ "path": null, "line": 0, "col": 0, "endLine": 0, "endCol": 0,
                     "severity": severity(d.severity), "code": d.code, "message": d.message });
             };
-            let md = &p.modules[m];
+            let md = &prog.modules[m];
             let (line, col) = md.line_col_utf16(u32::from(d.span.start()));
             let (end_line, end_col) = md.line_col_utf16(u32::from(d.span.end()));
             json!({ "path": md.rel_path, "line": line, "col": col, "endLine": end_line, "endCol": end_col,
@@ -366,17 +274,18 @@ impl Analysis {
     /// Analyses the project `input` (as for [`compile`]), with its tests.
     #[wasm_bindgen(constructor)]
     pub fn new(input: &str) -> Result<Analysis, JsError> {
-        let Input {
-            config,
-            context,
-            mut sources,
-            tests,
-            ..
-        } = read_input(input).map_err(err)?;
-        sources.extend(tests);
+        let Input { project, .. } = read_input(input).map_err(err)?;
         Ok(Analysis {
-            prog: ras_compiler::analyze(sources, config, context),
+            prog: project.analyze(),
         })
+    }
+
+    /// What a new standard module `<stem>.ras` would be in the project. Returns JSON:
+    /// `{ vbaName, error }` (`error` is null when it can be made).
+    #[wasm_bindgen(js_name = newModuleName)]
+    pub fn new_module_name(&self, stem: &str) -> String {
+        let m = ras_compiler::new_module(&self.prog, stem);
+        json!({ "vbaName": m.vba_name, "error": m.error }).to_string()
     }
 
     /// The completion at a position of the file `path` (line and column from 0, the column in
@@ -494,17 +403,13 @@ pub fn generate_test(input: &str, path: &str, name: &str) -> String {
 fn generate_test_json(input: &str, path: &str, name: &str) -> Json {
     let Input {
         json: input,
-        config,
-        context,
-        mut sources,
-        tests,
+        project,
         ..
     } = match read_input(input) {
         Ok(i) => i,
         Err(e) => return json!({ "error": e }),
     };
-    sources.extend(tests);
-    let prog = ras_compiler::analyze(sources, config, context);
+    let prog = project.analyze();
     let Some(f) = prog
         .modules
         .iter()
@@ -608,37 +513,29 @@ impl PackedBook {
     }
 }
 
-fn to_ovba_kind(k: &VModuleKind) -> ras_ovba::ModuleKind {
-    match k {
-        VModuleKind::Standard => ras_ovba::ModuleKind::Standard,
-        VModuleKind::Class => ras_ovba::ModuleKind::Class,
-        VModuleKind::Document => ras_ovba::ModuleKind::Document,
-        VModuleKind::Form => ras_ovba::ModuleKind::Form,
-    }
-}
-
 /// `ras pack --overwrite` in memory: writes the VBA of the project (`input` as for [`compile`])
 /// into the workbook `bytes` named `name`, and returns the new workbook (a `.xlsx` becomes a
-/// `.xlsm`). Modules that RAS generated earlier and the project no longer has are removed;
-/// modules of the same name are replaced. The user forms of the project are written with their
+/// `.xlsm`), by the rules of `ras pack` ([`ras_plan`]). Modules that RAS generated earlier and
+/// the project no longer has are removed, and so is the generated code of sheets that no longer
+/// have a file; modules of the same name are replaced. The user forms of the project are written with their
 /// code (forms with pictures cannot be: the playground has no picture files).
 #[wasm_bindgen(js_name = packBook)]
 pub fn pack_book(input: &str, bytes: &[u8], name: &str) -> Result<PackedBook, JsError> {
-    let mut i = read_input(input).map_err(err)?;
+    let i = read_input(input).map_err(err)?;
+    let mut project = i.project.without_tests();
     let existing = ras_ovba::unpack_bytes(bytes.to_vec()).map_err(|e| err(e.to_string()))?;
-    i.context.sheet_code_names = existing
+    project.context.sheet_code_names = existing
         .code_names
         .sheets
         .iter()
         .map(|s| s.code_name.clone())
         .collect();
-    i.context.test_files.clear();
     if let Ok(Some(sheets)) = ras_ovba::workbook_sheet_controls_bytes(bytes.to_vec()) {
-        i.context.sheet_controls = sheet_decls(sheets);
-        i.context.sheet_controls_known = true;
+        project.context.sheet_controls = sheet_decls(sheets);
+        project.context.sheet_controls_known = true;
     }
-    let codepage = i.config.target.codepage;
-    let prog = ras_compiler::analyze(i.sources, i.config, i.context);
+    let codepage = project.config.target.codepage;
+    let prog = project.analyze();
     let out = ras_compiler::build(&prog, &BuildOptions::default());
     let user_forms = build_forms(&i.forms, codepage, &out.files);
     if user_forms.errors() > 0 {
@@ -667,52 +564,21 @@ pub fn pack_book(input: &str, bytes: &[u8], name: &str) -> Result<PackedBook, Js
             ras_compiler::render_diagnostics(&prog, &prog.diagnostics)
         )));
     }
-    let generated: Vec<&str> = out
-        .files
-        .iter()
-        .filter(|f| f.kind != VModuleKind::Form && f.kind != VModuleKind::Document)
-        .map(|f| f.name.as_str())
-        .collect();
-    let modules: Vec<&ras_ovba::VbaModule> =
-        existing.project.iter().flat_map(|p| &p.modules).collect();
-    let mut remove = Vec::new();
-    let mut replaced = Vec::new();
-    for m in &modules {
-        if !matches!(
-            m.kind,
-            ras_ovba::ModuleKind::Standard | ras_ovba::ModuleKind::Class
-        ) {
-            continue;
-        }
-        let ours = ras_compiler::emit::has_drifted(&m.source).is_some();
-        let kept = generated.iter().any(|g| g.eq_ignore_ascii_case(&m.name));
-        if ours && !kept {
-            remove.push(m.name.clone());
-        } else if !ours && kept {
-            replaced.push(m.name.clone());
-        }
-    }
-    let workbook_name = existing.code_names.workbook.clone();
-    let mut document_code = Vec::new();
-    let mut module_list = Vec::new();
-    for f in &out.files {
-        match f.kind {
-            VModuleKind::Form => {}
-            VModuleKind::Document => document_code.push(ras_ovba::DocumentCode {
-                code_name: if f.name.eq_ignore_ascii_case("ThisWorkbook") {
-                    workbook_name.clone()
-                } else {
-                    f.name.clone()
-                },
-                code: f.code.clone(),
-            }),
-            _ => module_list.push(ras_ovba::VbaModule {
-                name: f.name.clone(),
-                kind: to_ovba_kind(&f.kind),
-                source: f.stream_text(),
-            }),
-        }
-    }
+    // `ras pack --overwrite`: what RAS generated earlier and hand-written modules of the same
+    // name are replaced. The playground keeps no record of what it wrote.
+    let opts = ras_plan::SyncOptions {
+        overwrite: true,
+        ..ras_plan::SyncOptions::default()
+    };
+    let plan = ras_plan::plan(
+        &ras_plan::Book::of_file(&existing),
+        &out.files,
+        &user_forms.forms,
+        &opts,
+    )
+    .map_err(|e| err(e.to_string()))?;
+    let replaced = plan.report.replaced.clone();
+    let parts = plan.pack_parts();
     let book = PathBuf::from(name);
     let output = match book.extension().and_then(|e| e.to_str()) {
         Some(e) if e.eq_ignore_ascii_case("xlsx") => book.with_extension("xlsm"),
@@ -725,12 +591,12 @@ pub fn pack_book(input: &str, bytes: &[u8], name: &str) -> Result<PackedBook, Js
         convert: true,
         codepage,
         project_name: None,
-        modules: module_list,
-        document_code,
-        remove_modules: remove,
+        modules: parts.modules,
+        document_code: parts.document_code,
+        remove_modules: parts.remove_modules,
         rename_modules: Vec::new(),
         prune_documents: false,
-        forms: user_forms.forms,
+        forms: parts.forms,
         custom_ui: None,
         backup_dir: None,
         backup_generations: 0,

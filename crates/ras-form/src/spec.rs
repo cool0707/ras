@@ -310,7 +310,7 @@ pub struct FormSpecColor {
     pub value: String,
 }
 
-const SYSTEM_COLORS: &[(&str, u32)] = &[
+pub(crate) const SYSTEM_COLORS: &[(&str, u32)] = &[
     ("scrollBar", 0),
     ("desktop", 1),
     ("activeCaption", 2),

@@ -1,0 +1,1117 @@
+// The grid of `ras book view` (and of the editor's sheet panel): draws the sheets of DATA.
+// (A sheet: `filter` is its filter's range, `filterColumns` { offset: { values, blanks } | { other } } the columns filtered.)
+// DATA = { editable?: true, host?: "parent", functions?, iconSets?: { set: [SVG] }, file, sheets: [sheet_view...], images: [data URL], diff: { before, structure: [text], changes: { sheet: [{ a, before, after }] } } | null, active: name | null, focus?: true }
+// (`focus`: `active` was asked for (`ras book view --sheet`) and comes before the sheet shown last time.)
+//
+// The grid goes on past the cells as Excel's does: empty rows and columns are added while the
+// sheet is scrolled to its end. The objects of the sheet's drawing (shapes, pictures, controls)
+// lie over the cells, placed by their anchors on the grid as it is drawn.
+"use strict";
+(function () {
+    // The display language: the page's `<html lang>` (set by `view::page` from the display
+    // language of RAS), Japanese or English. `T(ja, en)`: the text in it.
+    const LANG = /^ja\b/i.test(document.documentElement.lang || "ja") ? "ja" : "en";
+    const T = (ja, en) => (LANG === "ja" ? ja : en);
+    const data = window.DATA;
+    const $ = (id) => document.getElementById(id);
+    const el = (tag, cls, text) => {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text !== undefined) e.textContent = text;
+        return e;
+    };
+    const colName = (c) => {
+        let s = "";
+        for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+        return s;
+    };
+    const address = (r, c) => colName(c) + (r + 1);
+    const parse = (a) => {
+        const m = /^([A-Z]+)(\d+)$/.exec(a);
+        if (!m) return null;
+        let c = 0;
+        for (const ch of m[1]) c = c * 26 + ch.charCodeAt(0) - 64;
+        return [+m[2] - 1, c - 1];
+    };
+    const changes = (data.diff && data.diff.changes) || {};
+    const KEY = 16384;
+    // The height of the column headers, until it is measured (px).
+    const HEAD_H = 24;
+    // How far past the visible part the grid is kept drawn (px).
+    const AHEAD = 400;
+
+    // What is kept when the page is drawn again (the editor redraws it at every stop).
+    // The editor is VS Code's (its webview), or, with `host: "parent"`, the page that holds this
+    // one in a frame (the playground): what is posted goes to it as `{ rasView: message }`, and
+    // what is kept is kept in the session's storage.
+    const parentHost = () => {
+        const key = "ras-view-state";
+        return {
+            postMessage: (m) => window.parent.postMessage({ rasView: m }, "*"),
+            getState: () => {
+                try {
+                    return JSON.parse(sessionStorage.getItem(key) || "null");
+                } catch {
+                    return null;
+                }
+            },
+            setState: (state) => {
+                try {
+                    sessionStorage.setItem(key, JSON.stringify(state));
+                } catch {
+                    // Then it is not kept.
+                }
+            },
+        };
+    };
+    const vscode =
+        typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : data.host === "parent" && window.parent !== window ? parentHost() : null;
+    const saved = (vscode && vscode.getState()) || {};
+    const remember = (patch) => {
+        Object.assign(saved, patch);
+        if (vscode) vscode.setState(saved);
+    };
+
+    let current = null;
+    // The object (a shape, a control) selected, and the cell of the active cell.
+    let selected = null;
+    let selectedObj = null;
+    // The other objects selected with it (Ctrl or Shift and a click), as Excel selects several.
+    let others = [];
+    let activeTd = null;
+    // The sheet as drawn: its table, the rows and columns so far, where they are.
+    let view = null;
+
+    // Cells are edited only in the editor's panel, on a page made for it: the editor writes the
+    // workbook file and draws the page again.
+    const editable = !!(data.editable && vscode);
+    const MAXR = 1048576;
+    const MAXC = 16384;
+    // The selection: { kind: "cells" | "rows" | "cols" | "all", nr, nc (where it was started), fr, fc
+    // (where it reaches), ar, ac (the active cell), r1, c1, r2, c2 }. Kept by sheet.
+    let sel = null;
+    // The other areas of a selection made with Ctrl: [{ kind, r1, c1, r2, c2 }] (sel is the last).
+    let areas = [];
+    const sels = saved.sels || {};
+    // What is being typed: { mode: "enter" | "edit", where: "cell" | "bar", original }.
+    let entry = null;
+    // An edit was posted: nothing more until the page is drawn again, or the edit is refused.
+    let busy = false;
+    let drag = null;
+    // An object moved or sized and sent, until the sheet is drawn again: it back as it was if the
+    // edit is not made.
+    let undrag = null;
+    // The cells copied or cut: { sheet, kind, r1, c1, r2, c2, cut, text }.
+    let clip = saved.clip || null;
+
+    function clearSelection() {
+        for (const box of [selected, ...others.map((o) => o.box)]) unmark(box);
+        selected = null;
+        selectedObj = null;
+        others = [];
+        refreshEventButton();
+        refreshShapeTools();
+        if (activeTd) activeTd.classList.remove("sel");
+        activeTd = null;
+        if (view) {
+            view.refs.textContent = "";
+            view.selbox.hidden = view.selshade.hidden = true;
+            view.fillh.hidden = true;
+            for (const th of view.hl) th.classList.remove("hs");
+            view.hl = [];
+        }
+    }
+
+    // ---- formulas: the references in them, colored as Excel colors them while one is edited
+
+    const REF_COLORS = ["#2f6fdb", "#d64545", "#7b3fb8", "#2e9e4f", "#c46a00", "#0097a7", "#c0398a"];
+    const REF = /(?<![\p{L}\p{N}_.$\]])((?:'(?:[^']|'')+'|[\p{L}_][\p{L}\p{N}_.]*)!)?(\$?[A-Z]{1,3}\$?[0-9]+(?::\$?[A-Z]{1,3}\$?[0-9]+)?|\$?[A-Z]{1,3}:\$?[A-Z]{1,3}|\$?[0-9]+:\$?[0-9]+)(?![\p{L}\p{N}_(!])/gu;
+    const colNumber = (letters) => {
+        let c = 0;
+        for (const ch of letters) c = c * 26 + ch.charCodeAt(0) - 64;
+        return c - 1;
+    };
+    // A reference as rows and columns: [r1, c1, r2, c2] (whole columns and rows to the ends).
+    function area(text) {
+        const ends = text.replace(/\$/g, "").split(":");
+        const one = (t) => {
+            const m = /^([A-Z]*)([0-9]*)$/.exec(t);
+            return m ? [m[2] ? +m[2] - 1 : null, m[1] ? colNumber(m[1]) : null] : [null, null];
+        };
+        const [a, b] = [one(ends[0]), one(ends[1] || ends[0])];
+        const rows = [a[0], b[0]].map((x, i) => (x === null ? (i ? 1048575 : 0) : x));
+        const cols = [a[1], b[1]].map((x, i) => (x === null ? (i ? 16383 : 0) : x));
+        return [Math.min(...rows), Math.min(...cols), Math.max(...rows), Math.max(...cols)];
+    }
+    // The references of a formula outside its strings: [{ start, end, sheet, area }].
+    function references(formula) {
+        const out = [];
+        // Strings ("..." with "" inside) are left out.
+        const masked = formula.replace(/"(?:[^"]|"")*"/g, (m) => " ".repeat(m.length));
+        for (const m of masked.matchAll(REF)) {
+            const sheet = m[1] ? m[1].slice(0, -1).replace(/^'(.*)'$/, "$1").replace(/''/g, "'") : null;
+            out.push({ start: m.index, end: m.index + m[0].length, sheet, area: area(m[2]) });
+        }
+        return out;
+    }
+
+    // The colors of the references of a formula, and their boxes on the grid (those of this sheet).
+    function colorRefs(sheet, formula, refs) {
+        const colors = new Map();
+        for (const ref of refs) {
+            const key = `${ref.sheet || ""}!${ref.area.join(",")}`;
+            if (!colors.has(key)) colors.set(key, REF_COLORS[colors.size % REF_COLORS.length]);
+            ref.color = colors.get(key);
+            if (!ref.sheet || ref.sheet === sheet.name) ref.box = outline(ref.area, ref.color);
+        }
+        return refs;
+    }
+
+    // `text` into `box`, its references (colorRefs) in their colors (spans of the class `cls`).
+    function refSpans(box, text, refs, cls) {
+        box.textContent = "";
+        let at = 0;
+        for (const ref of refs) {
+            box.appendChild(document.createTextNode(text.slice(at, ref.start)));
+            box.appendChild(el("span", cls, text.slice(ref.start, ref.end))).style.color = ref.color;
+            at = ref.end;
+        }
+        box.appendChild(document.createTextNode(text.slice(at)));
+    }
+
+    // The name box and the formula bar for the active cell.
+    function showCell(sheet, cell, r, c) {
+        cell = cell || {};
+        view.refs.textContent = "";
+        showName(sheet, r, c);
+        const fx = $("fx");
+        fx.textContent = "";
+        const spill = !cell.f && spillAt(sheet, r, c);
+        const anchor = spill && view && view.cells.get(spill[0] * KEY + spill[1]);
+        if (cell.f) {
+            // The references in colors, the same on the grid.
+            refSpans(fx, cell.f, colorRefs(sheet, cell.f, references(cell.f)), "ref");
+        } else if (anchor && anchor.f) {
+            // A cell a formula spilled into: the formula, grayed, as Excel shows it.
+            fx.appendChild(el("span", "spilled", anchor.f));
+        } else {
+            fx.textContent = cell.v || cell.t || "";
+        }
+        const was = (changes[sheet.name] || []).find((x) => x.a === address(r, c));
+        if (was) fx.appendChild(el("span", "was", T(`変更前: ${was.before}`, `Before: ${was.before}`)));
+    }
+
+    // The range a dynamic-array formula spilled into that holds the cell: [r1, c1, r2, c2].
+    function spillAt(sheet, r, c) {
+        return (sheet.spills || []).find(([r1, c1, r2, c2]) => r >= r1 && r <= r2 && c >= c1 && c <= c2) || null;
+    }
+
+    // A box around the cells of a reference on the grid (as far as it is drawn).
+    function outline([r1, c1, r2, c2], color) {
+        const v = view;
+        if (!v || r1 >= v.nrows || c1 >= v.ncols) return;
+        r2 = Math.min(r2, v.nrows - 1);
+        c2 = Math.min(c2, v.ncols - 1);
+        const x = columnLeft(v, c1),
+            y = rowTop(v, r1);
+        const x2 = columnLeft(v, c2 + 1),
+            y2 = rowTop(v, r2 + 1);
+        const box = v.refs.appendChild(el("div", "refbox"));
+        Object.assign(box.style, { left: `${x}px`, top: `${y}px`, width: `${Math.max(2, x2 - x + 1)}px`, height: `${Math.max(2, y2 - y + 1)}px`, borderColor: color, background: `${color}14` });
+        pinTo(box, pinOf(v, { x, y, w: x2 - x, h: y2 - y }));
+        return box;
+    }
+
+    // ---- the formula view (Excel's 数式の表示): formulas in the cells, columns twice as wide
+
+    let formulas = !!saved.formulas;
+    function showFormulas(on) {
+        formulas = on;
+        remember({ formulas: on });
+        $("formulas").classList.toggle("on", on);
+        $("formulas").setAttribute("aria-pressed", String(on));
+        if (current) {
+            const grid = $("grid");
+            const [x, y] = [grid.scrollLeft, grid.scrollTop];
+            draw(current);
+            scrollTo(x, y);
+        }
+    }
+
+    // `add` (Ctrl or Shift held): added to the objects selected, or taken out of them if it is
+    // one (as Excel selects several shapes and controls; only those that can be moved).
+    function selectObject(box, obj, add) {
+        if (add && selected && selectedObj && movable(selectedObj) && movable(obj)) {
+            if (entry) cancelEntry();
+            if (obj === selectedObj || others.includes(obj)) {
+                unmark(box);
+                if (obj === selectedObj) {
+                    const next = others.pop();
+                    [selected, selectedObj] = next ? [next.box, next] : [null, null];
+                } else others = others.filter((o) => o !== obj);
+                if (!selectedObj) {
+                    clearSelection();
+                    if (sel) setSel(sel, false);
+                    return;
+                }
+            } else {
+                others.push(selectedObj);
+                [selected, selectedObj] = [box, obj];
+                mark(box, obj);
+            }
+            refreshEventButton();
+            refreshShapeTools();
+            showObjectName();
+            return;
+        }
+        if (entry) cancelEntry();
+        clearSelection();
+        selected = box;
+        selectedObj = obj;
+        mark(box, obj);
+        refreshEventButton();
+        refreshShapeTools();
+        showObjectName();
+    }
+    function mark(box, obj) {
+        box.classList.add("on");
+        addHandles(box, obj);
+    }
+    function unmark(box) {
+        if (!box) return;
+        box.classList.remove("on");
+        box.classList.remove("framed");
+        for (const f of box.querySelectorAll(".objframe")) f.remove();
+    }
+    function showObjectName() {
+        const obj = selectedObj;
+        $("name").value = obj.name || "";
+        $("fx").textContent = obj.macro ? T(`${eventName(obj)}イベント: ${obj.macro}`, `${eventName(obj)} event: ${obj.macro}`) : "";
+    }
+    // The objects selected (the one selected last first); `isSelected`: one of them.
+    const selectedObjects = () => (selected && selectedObj ? [selectedObj, ...others] : []);
+    const isSelected = (obj) => !!selected && (obj === selectedObj || others.includes(obj));
+
+    // The width of a column and the height of a row (px), drawn or not.
+    function width(sheet, c) {
+        const k = formulas ? 2 : 1;
+        if (c < sheet.cols) return sheet.colWidths[c] * k;
+        const w = sheet.moreWidths && sheet.moreWidths[c];
+        return (w !== undefined ? w : sheet.defaultWidth) * k;
+    }
+    function height(sheet, r) {
+        if (r < sheet.rows) {
+            const h = sheet.rowHeights[r];
+            return h === null ? fitHeight(sheet, r) : h;
+        }
+        const h = sheet.moreHeights && sheet.moreHeights[r];
+        return h !== undefined ? h : sheet.rowStyles && sheet.rowStyles[r] !== undefined ? fitHeight(sheet, r) : sheet.defaultHeight;
+    }
+
+    // ---- the fonts of the cells, and the heights of the rows Excel fits to them
+
+    // The CSS font-family of an Excel font name (as the workbook writes it: Japanese names also
+    // by their English names).
+    const FONT_ALIASES = {
+        "游ゴシック": "Yu Gothic",
+        "游ゴシック Light": "Yu Gothic Light",
+        "游ゴシック Medium": "Yu Gothic Medium",
+        "游明朝": "Yu Mincho",
+        "ＭＳ Ｐゴシック": "MS PGothic",
+        "ＭＳ ゴシック": "MS Gothic",
+        "ＭＳ Ｐ明朝": "MS PMincho",
+        "ＭＳ 明朝": "MS Mincho",
+        "メイリオ": "Meiryo",
+        "BIZ UDゴシック": "BIZ UDGothic",
+        "BIZ UDPゴシック": "BIZ UDPGothic",
+        "BIZ UD明朝 Medium": "BIZ UDMincho Medium",
+        "BIZ UDP明朝 Medium": "BIZ UDPMincho Medium",
+    };
+    function fontFamily(name) {
+        const quote = (s) => `'${s.replace(/['\\;"]/g, "")}'`;
+        let out = quote(name);
+        if (FONT_ALIASES[name]) out += `,${quote(FONT_ALIASES[name])}`;
+        // (Aptos, which a browser does not have: Corbel is about as wide; see font_family in Rust.)
+        if (/^Aptos/.test(name)) out += ",Corbel,Calibri";
+        return out + (/明朝|Mincho/.test(name) ? ",'Yu Mincho',serif" : ",'Yu Gothic',Meiryo,sans-serif");
+    }
+    // The workbook's font: that of the cells without one of their own.
+    const bookFont = (sheet) => sheet.font || { name: "游ゴシック", size: 11, css: fontFamily("游ゴシック") };
+    // The font of the cells drawn with the CSS `css`: { family, pt, name }.
+    function fontOfCss(sheet, css) {
+        const f = bookFont(sheet);
+        const family = (/font-family:([^;]+)/.exec(css || "") || [])[1] || f.css;
+        const pt = +(/font-size:([\d.]+)pt/.exec(css || "") || [])[1] || f.size;
+        const name = (/font-family:'([^']*)'/.exec(css || "") || [])[1] || f.name;
+        return { family, pt, name };
+    }
+    // The ascent and descent of a font `px` high (as the browser rounds them).
+    const fontMetrics = new Map();
+    function metricsOf(family, px) {
+        const k = `${px}|${family}`;
+        let m = fontMetrics.get(k);
+        if (!m) {
+            measurer.font = `${px}px ${family}`;
+            const t = measurer.measureText("x");
+            m = t.fontBoundingBoxAscent !== undefined ? [t.fontBoundingBoxAscent, t.fontBoundingBoxDescent] : [Math.round(px * 0.9), Math.round(px * 0.25)];
+            fontMetrics.set(k, m);
+        }
+        return m;
+    }
+    // The height of a line of the cells drawn with `css` (px): the rows Excel fits are no taller,
+    // so the text does not make the row grow.
+    function lineHeight(sheet, css) {
+        const { family, pt } = fontOfCss(sheet, css);
+        const [a, d] = metricsOf(family, (pt * 96) / 72);
+        return a + d;
+    }
+    // The height Excel fits a row to for a cell with `css` (px): the font's ascent and descent at
+    // its size in whole pixels, and 2 px (Calibri 11: 20, Arial 11: 19, Arial 10: 17). The
+    // workbook's font: the sheet's default height.
+    function fitOfCss(sheet, css) {
+        const f = bookFont(sheet);
+        const { family, pt } = fontOfCss(sheet, css);
+        if (family === f.css && pt === f.size) return sheet.defaultHeight;
+        const [a, d] = metricsOf(family, Math.round((pt * 96) / 72));
+        return Math.min(545, a + d + 2);
+    }
+    // The height Excel fits a row to for a cell with `css` whose text is in `runs` (its
+    // characters' fonts, the tallest counts).
+    function fitOfRuns(sheet, css, runs) {
+        let px = fitOfCss(sheet, css);
+        for (const r of runs || []) if (r.f && (r.f.name || r.f.size) && !r.f.va) px = Math.max(px, fitOfCss(sheet, withRunFont(css, r.f)));
+        return px;
+    }
+    // The CSS of a cell with the font name and size of a run.
+    function withRunFont(css, f) {
+        let out = css || "";
+        const put = (prop, value) => (out = new RegExp(`${prop}:[^;]*;?`).test(out) ? out.replace(new RegExp(`${prop}:[^;]*;?`), `${prop}:${value};`) : `${out}${prop}:${value};`);
+        if (f.name) put("font-family", fontFamily(f.name));
+        if (f.size) put("font-size", `${f.size}pt`);
+        return out;
+    }
+    // ---- text whose characters have formats of their own (rich text): its runs, [{ t, f }],
+    // `f` the font of the run ({ name, size, b, i, u, s, color, va }; none: the cell's)
+
+    // The CSS of a run (`deco`: the cell's text-decoration, for the runs of its font: a span
+    // cannot take off what its cell draws).
+    function runCss(f, deco) {
+        if (!f) return deco ? `text-decoration:${deco};` : "";
+        let css = "";
+        if (f.name) css += `font-family:${fontFamily(f.name)};`;
+        if (f.va) css += `vertical-align:${f.va === "subscript" ? "sub" : "super"};font-size:${f.size ? `${(f.size * 0.75).toFixed(2)}pt` : "75%"};`;
+        else if (f.size) css += `font-size:${f.size}pt;`;
+        css += `font-weight:${f.b ? "bold" : "normal"};font-style:${f.i ? "italic" : "normal"};`;
+        const lines = [f.u ? "underline" : "", f.s ? "line-through" : ""].filter(Boolean).join(" ");
+        css += `text-decoration:${lines || "none"};`;
+        if (f.u && /double/i.test(f.u)) css += "text-decoration-style:double;";
+        if (f.color) css += `color:${f.color};`;
+        return css;
+    }
+    // The text of a cell into `node`: its runs as spans (`td`: the cell, whose underline and
+    // strikethrough then go to the runs of its font), else as it is.
+    function putText(node, text, cell, td) {
+        const runs = cell && cell.rt && !formulas && !cell.hv && text === cell.t ? cell.rt : null;
+        if (!runs) {
+            node.textContent = text;
+            return node;
+        }
+        const deco = td ? td.style.textDecoration || td.style.textDecorationLine : "";
+        if (td && deco) td.style.textDecoration = "none";
+        node.textContent = "";
+        for (const r of runs) node.appendChild(el("span", null, r.t)).style.cssText = runCss(r.f, deco && deco !== "none" ? deco : "");
+        return node;
+    }
+    // A row not given a height: as tall as the tallest font of its cells (merged cells left out,
+    // as Excel), or the default height without cells.
+    // Every cell of the merged ranges: Excel fits a row's height to none of them.
+    function mergedCells(sheet) {
+        const out = new Set();
+        for (const [r1, c1, r2, c2] of sheet.merges) for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) out.add(r * KEY + c);
+        return out;
+    }
+    function fitHeight(sheet, r) {
+        if (!sheet.fits) {
+            const fits = (sheet.fits = new Map());
+            const merged = mergedCells(sheet);
+            const take = (row, css, runs) => fits.set(row, Math.max(fits.get(row) || 0, fitOfRuns(sheet, css, runs)));
+            for (const cell of sheet.cells) if (!merged.has(cell.r * KEY + cell.c)) take(cell.r, cell.s ? sheet.styles[cell.s] : "", cell.rt);
+            for (const [row, s] of Object.entries(sheet.rowStyles || {})) take(+row, sheet.styles[s]);
+        }
+        return sheet.fits.get(r) || sheet.defaultHeight;
+    }
+    // The rows a change of the font of `areas` fits again: [[row, px]] of those it makes taller
+    // or shorter. `font(css)` is the CSS of a cell after the change (`null`: as it is).
+    function refit(sheet, areaList, font) {
+        const custom = new Set(sheet.customRows || []);
+        const cells = new Map();
+        for (const cell of sheet.cells) {
+            if (!cells.has(cell.r)) cells.set(cell.r, []);
+            cells.get(cell.r).push(cell);
+        }
+        const merged = mergedCells(sheet);
+        const last = Math.max(sheet.rows, view ? view.nrows : 0) - 1;
+        const rows = new Set();
+        for (const a of areaList) for (let r = a.r1; r <= Math.min(a.r2, last); r++) rows.add(r);
+        const out = [];
+        for (const r of rows) {
+            const now = height(sheet, r);
+            if (custom.has(r) || !(now > 0) || (r >= sheet.rows && sheet.moreHeights && sheet.moreHeights[r] !== undefined)) continue;
+            const inside = (c) => areaList.some((a) => r >= a.r1 && r <= a.r2 && c >= a.c1 && c <= a.c2);
+            const rowCss = sheet.rowStyles && sheet.rowStyles[r] !== undefined ? sheet.styles[sheet.rowStyles[r]] : "";
+            let px = 0;
+            const had = new Set();
+            for (const cell of cells.get(r) || []) {
+                had.add(cell.c);
+                if (merged.has(r * KEY + cell.c)) continue;
+                const css = cell.s ? sheet.styles[cell.s] : "";
+                px = Math.max(px, fitOfRuns(sheet, inside(cell.c) ? font(css) : css, cell.rt));
+            }
+            // The empty cells changed: formatted now, they count.
+            const empty = areaList.some((a) => r >= a.r1 && r <= a.r2 && a.c2 - a.c1 + 1 > [...had].filter((c) => c >= a.c1 && c <= a.c2).length);
+            if (empty) px = Math.max(px, fitOfCss(sheet, font(rowCss)));
+            else if (rowCss) px = Math.max(px, fitOfCss(sheet, rowCss));
+            if (!px) px = sheet.defaultHeight;
+            if (px !== now) out.push([r, px]);
+        }
+        return out;
+    }
+
+    // Numbers that do not fit their column, as Excel shows them: the General format with fewer
+    // digits, the others (and General when nothing fits) as #### across the cell.
+    const measurer = document.createElement("canvas").getContext("2d");
+    const fonts = new Map(); // sheet and style -> the CSS font of its cells
+    // The font of a computed style as the `font` shorthand (which reads "" from a cell:
+    // `font-variant-emoji` is not one of the shorthand's values).
+    function cssFont(style) {
+        return `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    }
+    function textWidth(td, cell, text) {
+        const k = `${current.name}\u0000${cell.s || 0}`;
+        let font = fonts.get(k);
+        if (font === undefined) {
+            font = cssFont(getComputedStyle(td));
+            fonts.set(k, font);
+        }
+        measurer.font = font;
+        return measurer.measureText(text).width;
+    }
+    // The room for text in the cell at column c (merged: to its last column): a column n
+    // characters wide has n digits' room, the rest is the cell's padding.
+    function roomOf(c, merged) {
+        let px = 0;
+        for (let x = c; x <= (merged ? merged[1] : c); x++) px += width(current, x);
+        return px - 5;
+    }
+    // "Shrink to fit": a smaller font, until the text fits the cell.
+    function shrinkToFit(td, cell, text, c, merged) {
+        const w = textWidth(td, cell, text);
+        const room = roomOf(c, merged);
+        if (w > room && w > 0) td.style.fontSize = `${(parseFloat(getComputedStyle(td).fontSize) * room) / w}px`;
+    }
+    function fitNumber(td, cell, c, merged) {
+        const room = roomOf(c, merged);
+        const fits = (s) => textWidth(td, cell, s) <= room;
+        if (fits(cell.t)) return;
+        const shown = typeof cell.x === "number" && !cell.n ? generalFit(cell.x, fits) : null;
+        if (shown !== null) {
+            td.textContent = shown;
+            return;
+        }
+        const n = Math.max(0, Math.floor(room / textWidth(td, cell, "#")));
+        td.textContent = "#".repeat(n);
+        td.style.textAlign = "left";
+    }
+    // What the General format shows of n where `fits` says what fits: fewer decimals, then
+    // scientific notation, then 0 (as Excel narrows it); null when nothing fits. At most 11
+    // characters besides the sign; under 1E-4 fixed notation only with all the digits.
+    function generalFit(n, fits) {
+        if (n === 0) return fits("0") ? "0" : null;
+        const sign = n < 0 ? "-" : "";
+        const a = Number(Math.abs(n).toPrecision(15));
+        const trim = (s) => (s.includes(".") ? s.replace(/0+$/, "").replace(/\.$/, "") : s);
+        const ok = (s) => s.length - sign.length <= 11 && fits(s);
+        const [mant, ex] = a.toExponential(14).split("e");
+        const e = Number(ex);
+        if (e >= -4) {
+            for (let d = Math.max(0, 10 - Math.max(e, 0)); d >= 0; d--) {
+                const s = sign + trim(a.toFixed(d));
+                if (/[1-9]/.test(s) && ok(s)) return s;
+            }
+        } else {
+            const s = `${sign}0.${"0".repeat(-e - 1)}${mant.replace(".", "").replace(/0+$/, "")}`;
+            if (ok(s)) return s;
+        }
+        for (let d = 5; d >= 0; d--) {
+            const [m, x] = a.toExponential(d).split("e");
+            const s = `${sign}${trim(m)}E${Number(x) < 0 ? "-" : "+"}${String(Math.abs(Number(x))).padStart(2, "0")}`;
+            if (ok(s)) return s;
+        }
+        if (a < 1 && fits(`${sign}0`)) return `${sign}0`;
+        return null;
+    }
+
+    function draw(sheet) {
+        // What was being typed on the sheet shown before is dropped.
+        entry = null;
+        red.classList.remove("on");
+        red.textContent = "";
+        ed.value = "";
+        bar.remove();
+        if (sheet !== current) others = [];
+        current = sheet;
+        selected = null;
+        activeTd = null;
+        remember({ sheet: sheet.name });
+        const grid = $("grid");
+        grid.textContent = "";
+        $("name").value = "";
+        fillNames(sheet);
+        $("fx").textContent = "";
+        $("note").hidden = !sheet.truncated;
+        $("note").textContent = sheet.truncated ? T(`使用範囲 ${sheet.usedRange} のうち、${sheet.rows} 行 × ${sheet.cols} 列までを表示しています（--all ですべて表示します）`, `Showing up to ${sheet.rows} rows × ${sheet.cols} columns of the used range ${sheet.usedRange} (--all shows everything)`) : "";
+        for (const b of $("tabs").children) b.classList.toggle("on", b.sheet === sheet);
+        const cells = new Map();
+        const filled = new Set();
+        for (const c of sheet.cells) {
+            cells.set(c.r * KEY + c.c, c);
+            if (c.t !== undefined && c.t !== "") filled.add(c.r * KEY + c.c);
+        }
+        // Cells covered by a merged cell are not drawn; its first cell spans them.
+        const span = new Map();
+        const covered = new Set();
+        // Every cell of a merged cell -> the merged cell.
+        const owner = new Map();
+        for (const m of sheet.merges) {
+            const [r1, c1, r2, c2] = m;
+            span.set(r1 * KEY + c1, [r2, c2]);
+            for (let r = r1; r <= r2; r++)
+                for (let c = c1; c <= c2; c++) {
+                    owner.set(r * KEY + c, m);
+                    if (r !== r1 || c !== c1) covered.add(r * KEY + c);
+                }
+        }
+        const changed = new Map((changes[sheet.name] || []).map((x) => [x.a, x]));
+        const filter = sheet.filter ? sheet.filter.split(":").map(parse) : null;
+        const notes = new Map((sheet.notes || []).map((n) => [n.r * KEY + n.c, n]));
+        const links = new Map((sheet.links || []).map((l) => [l.r * KEY + l.c, l]));
+        // The buttons of the tables' headings (drawn; the grid filters only the sheet's filter).
+        const tableButtons = new Map((sheet.tableFilters || []).map(([r, c, f]) => [r * KEY + c, f]));
+        // The panes frozen: the rows above fr and the columns left of fc stay on the screen.
+        const [fr, fc] = sheet.frozen || [0, 0];
+
+        const wrap = el("div", "sheetwrap");
+        const table = el("table");
+        // The workbook's font, for the cells without one of their own.
+        const lines = new Map();
+        const lineOf = (css) => {
+            if (!lines.has(css)) lines.set(css, lineHeight(sheet, css));
+            return lines.get(css);
+        };
+        table.style.font = `${bookFont(sheet).size}pt ${bookFont(sheet).css}`;
+        table.style.lineHeight = `${lineOf("")}px`;
+        if (sheet.gridLines === false) table.classList.add("nogrid");
+        // 表示 > 見出し off: no row and column headers, as Excel draws the sheet then.
+        const noHeads = sheet.headings === false;
+        if (noHeads) table.classList.add("noheads");
+        const group = el("colgroup");
+        const corner = group.appendChild(el("col"));
+        table.appendChild(group);
+        const head = table.appendChild(el("thead")).appendChild(el("tr"));
+        head.appendChild(el("th", "corner"));
+        const body = table.appendChild(el("tbody"));
+        wrap.appendChild(table);
+        // 改ページ プレビュー: the pages, over the cells and under the objects.
+        const pages = wrap.appendChild(el("div", "pbpages"));
+        const layer = wrap.appendChild(el("div", "objs"));
+        const refs = wrap.appendChild(el("div", "refs"));
+        const marks = wrap.appendChild(el("div", "refs"));
+        // (The shade of the range: all of it but the active cell, which stays as it is, as Excel's.)
+        const selshade = marks.appendChild(el("div", "selshade"));
+        // (The border of the range a formula spilled into, while one of its cells is active.)
+        const spillbox = marks.appendChild(el("div", "spillbox"));
+        const selbox = marks.appendChild(el("div", "selbox"));
+        const clipbox = marks.appendChild(el("div", "clipbox"));
+        const fillbox = marks.appendChild(el("div", "fillbox"));
+        const fillh = marks.appendChild(el("div", "fillhandle"));
+        // The button of a list (an input rule) and its message, at the active cell.
+        const dropbtn = marks.appendChild(el("div", "dropbtn"));
+        dropbtn.appendChild(el("span", "chev"));
+        const promptbox = marks.appendChild(el("div", "promptbox"));
+        // The lines under the rows and right of the columns frozen.
+        const frzh = marks.appendChild(el("div", "frzline h"));
+        const frzv = marks.appendChild(el("div", "frzline v"));
+        selshade.hidden = spillbox.hidden = selbox.hidden = clipbox.hidden = fillbox.hidden = fillh.hidden = dropbtn.hidden = promptbox.hidden = true;
+        frzh.hidden = !fr;
+        frzv.hidden = !fc;
+        // (Under the marks: the border of the selection stays on the cell while what is typed runs over.)
+        wrap.insertBefore(ed, refs);
+        grid.appendChild(wrap);
+
+        const v = (view = {
+            sheet,
+            wrap,
+            table,
+            body,
+            cells,
+            filled,
+            owner,
+            selbox,
+            selshade,
+            spillbox,
+            clipbox,
+            fillbox,
+            fillh,
+            dropbtn,
+            promptbox,
+            frzh,
+            frzv,
+            notes,
+            fr,
+            fc,
+            filter, // the filter's corners: [[r, c], [r, c]]
+            hl: [], // the headers of the selection
+
+            layer,
+            pages,
+            cols: [], // the visible columns drawn, in order
+            rows: [], // the visible rows drawn: [row, tr]
+            trs: new Map(), // row -> tr
+            ths: new Map(), // column -> its header
+            ncols: 0, // columns drawn (visible or not)
+            nrows: 0,
+            width: 0, // of the cells (without the row headers)
+            refs, // the boxes of the references of the selected formula
+            head: 28, // the width of the row headers
+            // Where the frozen rows start (px from the table's top, under the column headers),
+            // and the frozen columns (px from the row headers).
+            tops: [],
+            lefts: [],
+            byAddress: new Map(),
+            // Right gridlines hidden under text that runs over empty cells: key -> true.
+            noRight: new Set(),
+            pats: new Set(), // the cells of pattern fills (td.pat)
+        });
+        // (Again when the cells move: a row or a column of another size, shown or hidden.)
+        if (typeof ResizeObserver === "function")
+            new ResizeObserver(() => {
+                alignPatterns(v);
+                placePages(v);
+            }).observe(table);
+
+        function makeCell(tr, r, c, i) {
+            const key = r * KEY + c;
+            if (covered.has(key)) return;
+            const cell = cells.get(key);
+            const td = tr.appendChild(el("td"));
+            td.cell = cell;
+            td.r = r;
+            td.c = c;
+            if (r < fr || c < fc) {
+                td.classList.add("frz");
+                if (r < fr) td.classList.add("fzr");
+                if (c < fc) td.classList.add("fzc");
+            }
+            if (notes.has(key)) {
+                td.classList.add("hasnote");
+                td.note = notes.get(key);
+            }
+            td.link = links.get(key) || formulaLink(cell);
+            if (td.link) td.classList.add("haslink");
+            if (cell) {
+                if (cell.s) td.style.cssText = sheet.styles[cell.s];
+                // The formula view: formulas (left, as text) and the values as they are typed.
+                const shown = formulas ? cell.f || cell.v || cell.t : cell.hv ? "" : cell.t;
+                if (formulas && cell.f) {
+                    td.style.textAlign = "left";
+                    td.classList.add("fml");
+                }
+                if (shown !== undefined) {
+                    // Text runs over the empty cells to its right (right-aligned text, to its
+                    // left), as in Excel: a cell with a format but no value does not stop it.
+                    const next = v.cols[i + 1] !== undefined ? v.cols[i + 1] : c + 1;
+                    const prev = i > 0 ? v.cols[i - 1] : c - 1;
+                    const filled = (k) => {
+                        const x = cells.get(k);
+                        return !!x && x.t !== undefined && x.t !== "";
+                    };
+                    const text = cell.k === "string" || (formulas && cell.f);
+                    // (A heading of the filter keeps its text by its button.)
+                    const head = (filter && filter[0] && filter[1] && r === filter[0][0] && c >= filter[0][1] && c <= filter[1][1]) || tableButtons.has(key);
+                    const plain = text && !head && !/pre-wrap|--shrink|--rot/.test(td.style.cssText) && !span.has(key);
+                    if (plain && (!/text-align/.test(td.style.cssText) || (formulas && cell.f)) && !filled(r * KEY + next)) {
+                        td.classList.add("ov");
+                        td.appendChild(el("div", "ovt")).appendChild(putText(el("span"), shown, cell, td));
+                    } else if (plain && !formulas && /text-align:\s*right/.test(td.style.cssText) && prev >= 0 && !filled(r * KEY + prev)) {
+                        td.classList.add("ov", "ovl");
+                        td.appendChild(el("div", "ovt")).appendChild(putText(el("span"), shown, cell, td));
+                    } else if (/pre-wrap/.test(td.style.cssText)) {
+                        // Wrapped text is cut at the row's height (a table row would grow to it),
+                        // from its first line, as Excel draws it.
+                        let h = 0;
+                        for (let x = r; x <= (span.has(key) ? span.get(key)[0] : r); x++) h += height(sheet, x);
+                        const box = td.appendChild(putText(el("div", "wr"), shown, cell, td));
+                        box.style.maxHeight = `${Math.max(0, h - 1)}px`;
+                    } else {
+                        putText(td, shown, cell, td);
+                        const rot = td.style.getPropertyValue("--rot");
+                        if (rot) {
+                            td.textContent = "";
+                            td.appendChild(putText(el("span", "rot"), shown, cell, td)).style.transform = `rotate(${-Number(rot)}deg)`;
+                        } else if (td.style.getPropertyValue("--shrink")) {
+                            shrinkToFit(td, cell, shown, c, span.get(key));
+                        } else if (!formulas && (cell.k === "number" || cell.k === "date")) {
+                            fitNumber(td, cell, c, span.get(key));
+                        }
+                    }
+                }
+                if (cell.bar && !formulas) {
+                    // A data bar under the value, 2px in from the cell's edges.
+                    td.classList.add("cfb");
+                    const bar = td.appendChild(el("div", "cfbar"));
+                    bar.style.left = `calc(2px + (100% - 4px) * ${cell.bar.x})`;
+                    bar.style.width = `calc((100% - 4px) * ${cell.bar.w})`;
+                    bar.style.background = cell.bar.bg;
+                    if (cell.bar.bd) bar.style.border = `1px solid ${cell.bar.bd}`;
+                    if (typeof cell.bar.axis === "number") {
+                        const axis = td.appendChild(el("div", "cfaxis"));
+                        axis.style.left = `calc(2px + (100% - 4px) * ${cell.bar.axis})`;
+                        if (cell.bar.ac) axis.style.borderLeftColor = cell.bar.ac;
+                    }
+                }
+                if (td.link) td.title = T(`${td.link.tip || td.link.url || td.link.to} - クリックするとリンク先に移動します。\nクリックしたままにすると、セルを選択します。`, `${td.link.tip || td.link.url || td.link.to} - Click once to follow. Click and hold to select this cell.`);
+                if (cell.ic && !formulas && sheet.icons && sheet.icons[cell.ic]) {
+                    // An icon of an icon set, at the left of the cell, as high as the text.
+                    td.classList.add("cfi");
+                    const icon = td.appendChild(el("span", "cficon"));
+                    const valign = td.style.verticalAlign;
+                    if (valign === "middle" || valign === "top") icon.classList.add(valign === "top" ? "top" : "mid");
+                    icon.innerHTML = sheet.icons[cell.ic];
+                }
+                if (cell.f && !formulas && !td.title) td.title = cell.f;
+            }
+            // Empty cells have their row's or column's format; the lines of text are no taller
+            // than the font (not as tall as the browser's "normal") nor than the row.
+            const css = cell ? (cell.s && sheet.styles[cell.s]) || "" : cssOf(sheet, r, c, null);
+            if (!cell && css) td.style.cssText = css;
+            // (Shaded by "ロックされたセルを表示" unless unlocked.)
+            if (/--unlocked:1/.test(css)) td.classList.add("unlk");
+            // A pattern fill, drawn over the gridlines above and left of it (see view.css), its
+            // tiles from the table's corner.
+            if (/--fill:/.test(css)) {
+                td.classList.add("pat");
+                v.pats.add(td);
+                alignPatterns(v);
+            }
+            const merged = span.get(key);
+            let line = lineOf(css);
+            if (!(merged && merged[0] > r)) line = Math.max(0, Math.min(line, height(sheet, r) - 1));
+            if (line !== lineOf("")) td.style.lineHeight = `${line}px`;
+            if (v.noRight.has(key)) td.classList.add("nogr");
+            if (merged) {
+                td.rowSpan = merged[0] - r + 1;
+                td.colSpan = v.cols.filter((x) => x >= c && x <= merged[1]).length || 1;
+            }
+            const a = address(r, c);
+            const was = changed.get(a);
+            if (was) {
+                td.classList.add("chg");
+                td.title = T(`変更前: ${was.before}`, `Before: ${was.before}`);
+            }
+            if (filter && filter[0] && filter[1] && r === filter[0][0] && c >= filter[0][1] && c <= filter[1][1]) {
+                td.classList.add("filter");
+                if ((sheet.filterColumns || {})[c - filter[0][1]]) td.classList.add("filtered");
+            } else if (tableButtons.has(key)) {
+                td.classList.add("tfilter");
+                if (tableButtons.get(key)) td.classList.add("filtered");
+            }
+            if (td.note) td.appendChild(el("span", "notemark"));
+            // Excel's error check: a formula giving an error value is marked at its corner.
+            if (cell && cell.f && cell.k === "error" && !formulas) {
+                td.classList.add("haserr");
+                td.appendChild(el("span", "errmark"));
+            }
+            if (r < fr || c < fc) pinCell(td);
+            if (cell || was || merged || td.note) v.byAddress.set(a, td);
+        }
+
+        // A cell of the panes frozen: where it stays (known once the cells before it are drawn).
+        function pinCell(td) {
+            if (td.r < fr) td.style.top = `${v.tops[td.r] || 0}px`;
+            if (td.c < fc) td.style.left = `${(v.lefts[td.c] || 0) + v.head}px`;
+        }
+
+        function addRow(r) {
+            v.nrows = r + 1;
+            const h = height(sheet, r);
+            if (!(h > 0)) {
+                // A hidden row: the row before it is marked.
+                const last = v.rows[v.rows.length - 1];
+                if (last) last[1].classList.add("gap");
+                return;
+            }
+            const tr = body.appendChild(el("tr"));
+            tr.style.height = `${h}px`;
+            const th = tr.appendChild(el("th", null, String(r + 1)));
+            th.r = r;
+            if (r < fr) {
+                th.classList.add("fzr");
+                th.style.top = `${v.tops[r] || 0}px`;
+            }
+            v.cols.forEach((c, i) => makeCell(tr, r, c, i));
+            v.rows.push([r, tr]);
+            v.trs.set(r, tr);
+        }
+
+        function addCol(c) {
+            v.ncols = c + 1;
+            const w = width(sheet, c);
+            if (!(w > 0)) {
+                const last = head.lastChild;
+                if (last && last !== head.firstChild) last.classList.add("gap");
+                return;
+            }
+            group.appendChild(el("col")).style.width = `${w}px`;
+            const th = head.appendChild(el("th", null, colName(c)));
+            th.c = c;
+            if (c < fc) {
+                th.classList.add("fzc");
+                th.style.left = `${(v.lefts[c] || 0) + v.head}px`;
+            }
+            v.ths.set(c, th);
+            const i = v.cols.length;
+            v.cols.push(c);
+            v.width += w;
+            for (const [r, tr] of v.rows) makeCell(tr, r, c, i);
+        }
+
+        // The row headers as wide as Excel draws them for the largest row number: 29 px with their
+        // line up to 3 digits, 8 px more for each digit after that (Excel 2021 at 100%).
+        function sizeHead() {
+            const digits = String(v.nrows).length;
+            const was = v.head;
+            v.head = noHeads ? 0 : 28 + 8 * Math.max(0, digits - 3);
+            corner.style.width = `${v.head}px`;
+            table.style.width = `${v.head + v.width}px`;
+            // The frozen columns stay right of the row headers.
+            if (fc && v.head !== was) for (const x of table.querySelectorAll("td.fzc, th.fzc")) x.style.left = `${(v.lefts[x.c] || 0) + v.head}px`;
+        }
+
+        // The frozen rows and columns: where each starts (hidden ones take no room).
+        for (let r = 0, y = noHeads ? 0 : HEAD_H; r < fr; r++) {
+            v.tops[r] = y;
+            y += Math.max(0, height(sheet, r));
+        }
+        for (let c = 0, x = 0; c < fc; c++) {
+            v.lefts[c] = x;
+            x += Math.max(0, width(sheet, c));
+        }
+        // The cells of the sheet, then as many empty ones as the window shows.
+        for (let c = 0; c < sheet.cols; c++) addCol(c);
+        for (let r = 0; r < sheet.rows; r++) addRow(r);
+        sizeHead();
+        Object.assign(v, { addRow, addCol, sizeHead });
+        v.fill = function fill() {
+            let more = false;
+            const z = v.zoom || 1;
+            const right = (grid.scrollLeft + grid.clientWidth + AHEAD) / z;
+            while (v.ncols < sheet.maxCols && v.head + v.width < right) {
+                addCol(v.ncols);
+                more = true;
+            }
+            const bottom = (grid.scrollTop + grid.clientHeight + AHEAD) / z;
+            let tall = table.offsetHeight;
+            while (v.nrows < sheet.maxRows && tall < bottom) {
+                const before = v.rows.length;
+                addRow(v.nrows);
+                if (v.rows.length > before) tall += height(sheet, v.nrows - 1);
+                more = true;
+            }
+            if (more) sizeHead();
+        };
+        v.fill();
+        // The frozen rows start under the column headers, as tall as they are drawn.
+        const headH = table.tHead.offsetHeight;
+        if (fr && headH !== HEAD_H) {
+            for (let r = 0, y = headH; r < fr; r++) {
+                v.tops[r] = y;
+                y += Math.max(0, height(sheet, r));
+            }
+            for (const x of table.querySelectorAll("td.fzr, th.fzr")) x.style.top = `${v.tops[x.r] || 0}px`;
+        }
+        overflow(v);
+        placeObjects(v);
+        placeFrozenLines(v);
+        placePages(v);
+        showViewMode();
+        // The zoom the sheet had here, else the file's.
+        const zoom = zooms[sheet.name] || sheet.zoom || 100;
+        if (zoom !== 100) setZoom(zoom, false, true);
+        else showZoom();
+        draw.find = (a) => v.byAddress.get(a);
+        // The selection the sheet had (at first, the one saved in the file, else A1).
+        let was = sels[sheet.name];
+        if (!was && sheet.selection) {
+            const [ar, ac, r1, c1, r2, c2] = sheet.selection;
+            was = { kind: "cells", nr: ar, nc: ac, fr: ar === r1 ? r2 : r1, fc: ac === c1 ? c2 : c1 };
+        }
+        setSel(was || { kind: "cells", nr: 0, nc: 0, fr: 0, fc: 0 }, false);
+    }
+
+    // Text that runs over empty cells hides their gridlines, as far as it reaches; it stops at the
+    // first cell that is not empty.
+    function overflow(v) {
+        const sheet = v.sheet;
+        const cells = new Set(sheet.cells.filter((c) => c.t !== undefined && c.t !== "").map((c) => c.r * KEY + c.c));
+        const runs = [];
+        for (const [r, tr] of v.rows) {
+            for (const td of tr.querySelectorAll("td.ov")) {
+                const c = td.c;
+                const left = td.classList.contains("ovl");
+                let room = width(sheet, c) - 6;
+                const over = [];
+                const step = left ? -1 : 1;
+                for (let n = c + step; n >= 0 && n < Math.min(sheet.maxCols, c + 60) && n > c - 60 && !cells.has(r * KEY + n); n += step) {
+                    room += width(sheet, n);
+                    over.push(n);
+                }
+                const div = td.firstChild;
+                div.style.width = `${Math.max(0, room)}px`;
+                // (Right-aligned: the box reaches out to the left, its text at the cell's right.)
+                if (left) div.style.marginLeft = `${-Math.max(0, room - (width(sheet, c) - 6))}px`;
+                runs.push({ r, c, td, span: div.firstChild, over, left });
+            }
+        }
+        // Read every width, then mark the cells.
+        for (const run of runs) run.text = run.span.offsetWidth;
+        for (const { r, c, td, text, over, left } of runs) {
+            let reach = width(sheet, c) - 3;
+            if (text <= reach) continue;
+            if (left) {
+                // The gridlines right of the cells it runs over to the left.
+                for (const n of over) {
+                    v.noRight.add(r * KEY + n);
+                    const cell = v.trs.get(r) && Array.from(v.trs.get(r).children).find((x) => x.c === n);
+                    if (cell) cell.classList.add("nogr");
+                    reach += width(sheet, n);
+                    if (text <= reach) break;
+                }
+                continue;
+            }
+            td.classList.add("nogr");
+            v.noRight.add(r * KEY + c);
+            for (const n of over) {
+                reach += width(sheet, n);
+                if (text <= reach) break;
+                v.noRight.add(r * KEY + n);
+                const next = v.trs.get(r) && Array.from(v.trs.get(r).children).find((x) => x.c === n);
+                if (next) next.classList.add("nogr");
+            }
+        }
+    }
+
+    // The tiles of the pattern fills, from one point (the table's corner) for all the cells, so
+    // that a pattern runs on from a cell to the next as Excel draws it: where each cell's box of
+    // the pattern (1px above and left of the cell) is, the other way. (Once the cells are laid.)
+    function alignPatterns(v) {
+        if (v.aligning) return;
+        v.aligning = true;
+        requestAnimationFrame(() => {
+            v.aligning = false;
+            const at = [];
+            for (const td of v.pats) {
+                if (!td.isConnected) v.pats.delete(td);
+                else at.push([td, td.offsetLeft + td.clientLeft - 1, td.offsetTop + td.clientTop - 1]);
+            }
+            for (const [td, x, y] of at) {
+                td.style.setProperty("--px", `${-x}px`);
+                td.style.setProperty("--py", `${-y}px`);
+            }
+        });
+    }
+
+    // ---- zoom: the sheet drawn larger or smaller (CSS zoom on it). Inside it, sizes are those at
+    // 100%; the window's scrolling is zoomed: z turns one into the other.
+
+    const ZOOMS = [10, 25, 50, 75, 100, 125, 150, 200, 300, 400];
+    const zooms = saved.zooms || {};
+    const Z = () => (view && view.zoom) || 1;
+    // `quiet`: as the sheet is drawn (the workbook keeps the zoom it has); else the workbook is
+    // given it once it has settled, as Excel saves it.
+    function setZoom(pct, keep, quiet) {
+        const v = view;
+        if (!v) return;
+        pct = Math.max(10, Math.min(400, Math.round(pct)));
+        if (!quiet) saveZoomSoon(pct);
+        const g = $("grid");
+        const was = Z();
+        const z = pct / 100;
+        // The cell at the top left stays there.
+        const [x, y] = [g.scrollLeft / was, g.scrollTop / was];
+        v.zoom = z;
+        v.wrap.style.zoom = z === 1 ? "" : String(z);
+        // (Pattern fills keep their pixels: their tiles are drawn 1/z as large.)
+        if (z === 1) v.wrap.style.removeProperty("--pz");
+        else v.wrap.style.setProperty("--pz", String(1 / z));
+        zooms[v.sheet.name] = pct;
+        remember({ zooms });
+        showZoom();
+        if (keep !== false) scrollTo(x * z, y * z);
+        // (Smaller: more of the grid in the window.)
+        else more();
+    }
+    let zoomTimer = 0;
+    function saveZoomSoon(pct) {
+        clearTimeout(zoomTimer);
+        if (!editable || runMode) return;
+        const sheet = view.sheet;
+        zoomTimer = setTimeout(() => {
+            if (view && view.sheet === sheet && (sheet.zoom || 100) !== pct && !busy && !entry && !moving) saveView({ zoom: pct });
+        }, 1200);
+    }
+    function showZoom() {
+        const pct = Math.round(Z() * 100);
+        $("zoomlabel").textContent = `${pct}%`;
+        $("zoomrange").value = String(pct);
+    }
+    function zoomStep(up) {
+        const pct = Math.round(Z() * 100);
+        const next = up ? ZOOMS.find((x) => x > pct) : [...ZOOMS].reverse().find((x) => x < pct);
+        if (next) setZoom(next);
+    }
+    (function makeZoom() {
+        const box = $("zoom");
+        const minus = box.appendChild(el("button", null, "−"));
+        minus.type = "button";
+        minus.title = T("縮小", "Zoom Out");
+        minus.addEventListener("click", () => zoomStep(false));
+        const range = box.appendChild(el("input"));
+        range.id = "zoomrange";
+        range.type = "range";
+        range.min = "10";
+        range.max = "400";
+        range.step = "5";
+        range.title = T("ズーム", "Zoom");
+        range.addEventListener("input", () => setZoom(+range.value));
+        const plus = box.appendChild(el("button", null, "+"));
+        plus.type = "button";
+        plus.title = T("拡大", "Zoom In");
+        plus.addEventListener("click", () => zoomStep(true));
+        const label = box.appendChild(el("button", "pct", "100%"));
+        label.id = "zoomlabel";
+        label.type = "button";
+        label.title = T("100% に戻す", "Reset to 100%");
+        label.addEventListener("click", () => setZoom(100));
+        for (const b of box.querySelectorAll("button, input")) b.addEventListener("mouseup", () => setTimeout(focusGrid));
+    })();
+    // Ctrl+wheel, as in Excel.
+    $("grid").addEventListener(
+        "wheel",
+        (e) => {
+            if (!(e.ctrlKey || e.metaKey) || !view) return;
+            e.preventDefault();
+            setZoom(Z() * 100 + (e.deltaY < 0 ? 10 : -10));
+        },
+        { passive: false },
+    );
+

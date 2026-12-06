@@ -296,6 +296,7 @@ impl Book {
             components: project.object("VBComponents", &[])?,
             app: self.app.clone(),
             book,
+            code_name: self.code_name()?,
         })
     }
 
@@ -609,6 +610,8 @@ pub struct Project {
     app: Obj,
     /// `Workbook.Name`, to qualify that helper.
     book: String,
+    /// `Workbook.CodeName`.
+    code_name: String,
 }
 
 /// Name of the temporary module that unloads forms before they are replaced.
@@ -765,6 +768,10 @@ impl Project {
 }
 
 impl VbProject for Project {
+    fn workbook_code_name(&mut self) -> Result<String, SyncError> {
+        Ok(self.code_name.clone())
+    }
+
     fn components(&mut self) -> Result<Vec<Component>, SyncError> {
         let count = self.components.get("Count", &[])?.int().unwrap_or(0);
         let mut out = Vec::with_capacity(count as usize);

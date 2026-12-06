@@ -1536,6 +1536,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ras-plan"
+version = "0.2.0"
+dependencies = [
+ "ras-compiler",
+ "ras-i18n",
+ "ras-ovba",
+]
+
+[[package]]
 name = "ras-sync"
 version = "0.2.0"
 dependencies = [
@@ -1544,6 +1553,7 @@ dependencies = [
  "ras-form",
  "ras-i18n",
  "ras-ovba",
+ "ras-plan",
  "windows",
 ]
 
@@ -1567,6 +1577,7 @@ dependencies = [
  "ras-form",
  "ras-i18n",
  "ras-ovba",
+ "ras-plan",
  "ras-syntax",
  "ras-workbook",
  "serde_json",

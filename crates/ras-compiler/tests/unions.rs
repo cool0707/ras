@@ -556,3 +556,42 @@ export function pick(): int {
         "Public Function RAS_Rebase1(ByRef v As Variant) As Variant\n",
     );
 }
+
+/// `instanceof` tests for the type the checker resolved: through an alias, and with the
+/// instantiation of a generic class.
+#[test]
+fn instanceof_uses_the_checked_type() {
+    let src = r#"
+class Circle { r: double = 1; }
+class Box<T> { v: T; constructor(v: T) { this.v = v; } }
+type C = Circle;
+
+export function f(x: Circle | Box<int>): string {
+    if (x instanceof C) return "circle";
+    if (x instanceof Box<int>) return "box";
+    return "none";
+}
+"#;
+    let (_, out) = compile(src);
+    let m = code(&out, "M");
+    assert_contains(&m, "If (TypeOf x Is Circle_) Then");
+    assert_contains(&m, "If (TypeOf x Is Box__Long) Then");
+}
+
+/// A type cannot be named like a built-in one (the built-in one would always win).
+#[test]
+fn a_type_cannot_take_a_built_in_name() {
+    let src = r#"
+class Map { n: int = 0; }
+struct Array { n: int; }
+enum Error { A }
+type int = string;
+class Box { n: int = 0; }
+"#;
+    let codes: Vec<&str> = diagnostics(src)
+        .into_iter()
+        .filter(|(c, _)| *c == "E0110")
+        .map(|(c, _)| c)
+        .collect();
+    assert_eq!(codes, ["E0110"; 4]);
+}

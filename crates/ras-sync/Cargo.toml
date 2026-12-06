@@ -11,6 +11,8 @@ description = "Live sync of generated VBA into a workbook that is open in Excel 
 ras-i18n.workspace = true
 ras-compiler.workspace = true
 ras-ovba.workspace = true
+# What a sync writes (shared with `ras pack` and the playground).
+ras-plan.workspace = true
 # Taking over the hand-written VBA of the workbook into the project (spec §14.7.1).
 ras-form.workspace = true
 ras-excel.workspace = true

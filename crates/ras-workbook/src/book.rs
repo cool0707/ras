@@ -1069,6 +1069,11 @@ impl Book {
 
     // ---- sheets
 
+    /// The theme of the workbook (its colors).
+    pub(crate) fn theme(&self) -> &umya_spreadsheet::drawing::Theme {
+        self.file.theme()
+    }
+
     pub fn sheet_count(&self) -> usize {
         self.model.sheets.len()
     }
