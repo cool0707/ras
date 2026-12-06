@@ -105,7 +105,10 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | 新しいブック | ✗ | ✓ `ras book new`（CSV・JSON から） | ✓ `Workbooks.add`・`saveAs` |
 | 表示の設定（倍率・枠線・見出し・改ページ プレビュー・ページ レイアウト）の保存 | ✓（改ページ プレビューはページの区切りも描く。ページ レイアウトはシートを用紙ごとに表示する） | ✓ `view` | ✓ `Window` |
 | 印刷範囲 | ✓ | ✓ `printArea` | ✓ `PageSetup.printArea` |
-| ページ設定（用紙・向き・拡大縮小とページ数に合わせる・余白・ページ中央・ヘッダーとフッター・印刷タイトル・枠線と見出しの印刷・ページの方向・白黒・先頭ページ番号） | ✓ ページ レイアウト タブ（余白・印刷の向き・サイズ・印刷タイトル・拡大縮小印刷・シートのオプション）、ページ設定ダイアログ | ✓ `pageSetup` | ✓ `PageSetup`（`orientation`・`paperSize`・`zoom`・`fitToPagesWide` / `fitToPagesTall`・`leftMargin` など・`centerHorizontally` / `centerVertically`・`leftHeader` など・`printTitleRows` / `printTitleColumns`・`printGridlines`・`printHeadings`・`order`・`blackAndWhite`・`firstPageNumber`。簡易印刷・コメントとエラーの印刷・先頭ページや奇数偶数で別のヘッダーは ✗（値を覚えるだけ）） |
+| ページ設定（用紙・向き・拡大縮小とページ数に合わせる・余白・ページ中央・ヘッダーとフッター・印刷タイトル・枠線と見出しの印刷・ページの方向・白黒・先頭ページ番号） | ✓ ページ レイアウト タブ（余白・印刷の向き・サイズ・印刷タイトル・拡大縮小印刷・シートのオプション）、ページ設定ダイアログ | ✓ `pageSetup` | ✓ `PageSetup`（`orientation`・`paperSize`・`zoom`・`fitToPagesWide` / `fitToPagesTall`・`leftMargin` など・`centerHorizontally` / `centerVertically`・`leftHeader` など・`printTitleRows` / `printTitleColumns`・`printGridlines`・`printHeadings`・`order`・`blackAndWhite`・`firstPageNumber`） |
+| 簡易印刷・コメントとメモの印刷・セルのエラーの印刷 | ✓ ページ設定ダイアログのシート（ページ レイアウト表示・印刷プレビューに描く。画面表示イメージのメモは描かない） | ✓ `pageSetup` の `draft`・`printComments`・`printErrors` | ✓ `PageSetup.draft`・`printComments`・`printNotes`・`printErrors` |
+| 先頭ページ・奇数/偶数ページで別のヘッダーとフッター | ✓ ページ設定ダイアログのヘッダー/フッター（偶数ページ・先頭ページ） | ✓ `pageSetup` の `differentFirst`・`differentOddEven`・`firstHeader` など・`scaleWithDoc`・`alignWithMargins` | ✓ `PageSetup.differentFirstPageHeaderFooter`・`oddAndEvenPagesHeaderFooter`・`firstPage` / `evenPage` |
+| ヘッダー・フッターの画像 | ✓ ページ設定ダイアログのヘッダー/フッターの「図…」 | ✓ `pageSetup` の `pictures` | ✓ `PageSetup.leftHeaderPicture` など・`HeaderFooter.picture`（`Graphic.filename`・`height`・`width`） |
 | 印刷プレビュー・印刷 | ✓ ページ レイアウト → 印刷プレビュー（Ctrl+P）。印刷はブラウザーの印刷（VS Code ではブラウザーで開く） | ✗ | ✗ `printOut`・`printPreview` |
 | 改ページ（挿入・解除・移動） | ✓（改ページ プレビューで見て、区切りと印刷範囲の端をドラッグする） | ✓ `pageBreak`（`move` で移動） | ✓ `HPageBreaks` / `VPageBreaks`（`add`・`HPageBreak.location` の設定・`dragOff`・`delete`）・`Range.pageBreak`・`resetAllPageBreaks` |
 | 外部リンクの更新・変更・解除 | ✓ データ → リンクの編集 | ✓ `externalLink` | ✓ `Workbook.updateLink` / `changeLink` / `breakLink`・`linkSources`・`linkInfo` |

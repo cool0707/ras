@@ -131,6 +131,16 @@ body { display: flex; flex-direction: column; background: var(--surface); color:
 #paged .pagednote { padding: 0 16px 12px; color: #444; }
 .paper { position: relative; flex: none; overflow: hidden; background: #fff; color: #000; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
 .paper .ppbody { position: absolute; transform-origin: 0 0; }
+.paper .ppnotes { position: absolute; }
+.dlg.pagedlg .hfoptions { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; margin-bottom: 6px; }
+.dlg.pagedlg .hfpick { display: flex; gap: 4px; margin-bottom: 4px; }
+.dlg.pagedlg .hfpick button { min-width: 0; padding: 2px 10px; }
+.dlg.pagedlg .hfpick button.on { background: var(--selected); border-color: var(--accent); }
+.dlg.pagedlg .hfpick button[hidden], .dlg.pagedlg .hfgroup[hidden] { display: none; }
+.dlg.pagedlg .hfpic { display: block; margin: -2px 0 4px 4.5em; font-size: 11px; color: #555; }
+.dlg.pagedlg .hfpic:empty { display: none; }
+.dlg.pagedlg .hfpic button { min-width: 0; margin-left: 6px; padding: 0 6px; }
+.paper .ppnote { margin-bottom: 1em; white-space: pre-wrap; overflow-wrap: anywhere; }
 .paper .ppiece { position: absolute; overflow: hidden; }
 .paper .ppiece table { background: #fff; }
 .paper .ppiece table.pgrid td { background-image: linear-gradient(#000, #000), linear-gradient(#000, #000); }

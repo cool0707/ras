@@ -5192,7 +5192,7 @@ fn the_stand_in_sets_the_rest_of_the_page_setup_as_excel_does() {
         return;
     }
     let dir = project(
-        "standin-pagesetup",
+        "standin-pagesetup-rest",
         &mut sales(),
         &[(
             "src/main.ras",
