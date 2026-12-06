@@ -25,6 +25,7 @@ mod comments;
 mod conditional;
 mod controls;
 mod drawing;
+mod headers;
 mod insert;
 mod macros;
 mod metadata;
@@ -47,6 +48,11 @@ pub(crate) use comments::threads_of;
 pub(crate) use conditional::rules_of as conditional_rules;
 pub(crate) use conditional::unsaid_operators;
 
+/// The media type of a picture (`image/png` when it is not known).
+pub(crate) fn picture_mime(data: &[u8]) -> &'static str {
+    drawing::picture_info(data).map_or("image/png", |i| i.1)
+}
+
 /// The size of a picture in pixels of 96 dpi, as Excel sizes it (`drawing::picture_info`).
 pub(crate) fn picture_size(data: &[u8]) -> Option<(f64, f64)> {
     drawing::picture_info(data).map(|i| i.2)
@@ -54,6 +60,7 @@ pub(crate) fn picture_size(data: &[u8]) -> Option<(f64, f64)> {
 pub(crate) use chart::read as read_chart;
 pub use chart::{Chart, ChartEdit, ChartKind, ChartSeries, ChartTitle};
 pub use conditional::{CondFormat, CondRule, Managed, Threshold};
+pub(crate) use headers::page_extras;
 pub(crate) use names::names_of;
 pub use names::{NameChange, NameDef};
 pub use objects::Find;
@@ -62,11 +69,14 @@ pub(crate) use outline::{sheet_extras, summary as outline_summary, summary_with_
 pub use page::{BreakChange, ViewChange, ViewMode};
 pub(crate) use page::{advanced_sheets, filter_criterion};
 use scan::Edits;
+pub use setup::{
+    COMMENTS, ERRORS, HeaderPicture, PICTURE_PLACES, PageExtra, PictureChange, SetupChange,
+    TitleLines, join_parts, picture_key,
+};
 pub(crate) use setup::{
     MARGIN_NAMES, MARGINS_NORMAL, PAPERS, changed_header, paper_known, split_header, titles_of,
     titles_text,
 };
-pub use setup::{SetupChange, TitleLines};
 pub use tabs::BookProtect;
 
 /// The icon sets of conditional formats, as the file names them (`XlIconSet` 1 to 20).

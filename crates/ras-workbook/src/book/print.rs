@@ -8,8 +8,8 @@ use umya_spreadsheet::structs::OrientationValues;
 
 use super::{Book, Result};
 use crate::patch::{
-    MARGINS_NORMAL, SetupChange, TitleLines, changed_header, paper_known, split_header, titles_of,
-    titles_text,
+    MARGINS_NORMAL, PageExtra, SetupChange, TitleLines, changed_header, join_parts, paper_known,
+    split_header, titles_of, titles_text,
 };
 
 /// The name Excel keeps the title rows and columns of a sheet in.
@@ -20,7 +20,10 @@ impl Book {
     /// orientation, scale, fit, fitWide, fitTall (0: automatic), margins: [left, right, top,
     /// bottom, header, footer] (inches), centerHorizontally, centerVertically, printGridlines,
     /// printHeadings, order, blackAndWhite, firstPageNumber (null: automatic), header: [left,
-    /// center, right], footer, titleRows: [first, last] | null, titleColumns }`.
+    /// center, right], footer, titleRows: [first, last] | null, titleColumns, draft,
+    /// printComments, printErrors, differentFirst, differentOddEven, scaleWithDoc,
+    /// alignWithMargins, firstHeader, firstFooter, evenHeader, evenFooter, pictures: { LH |
+    /// CFFIRST | …: { title, width, height } } }`.
     pub fn page_setup(&self, si: usize) -> Result<Json> {
         self.check_sheet(si)?;
         let ws = self.file.sheet(si).map_err(|e| e.to_string())?;
@@ -72,6 +75,69 @@ impl Book {
             "titleRows": pair(rows),
             "titleColumns": pair(cols),
         }))
+        .map(|mut out| {
+            let x = self.page_extra(si);
+            out["draft"] = json!(x.draft);
+            out["printComments"] = json!(x.comments);
+            out["printErrors"] = json!(x.errors);
+            out["differentFirst"] = json!(x.different_first);
+            out["differentOddEven"] = json!(x.different_odd_even);
+            out["scaleWithDoc"] = json!(x.scale_with_doc);
+            out["alignWithMargins"] = json!(x.align_with_margins);
+            out["firstHeader"] = json!(x.first_header);
+            out["firstFooter"] = json!(x.first_footer);
+            out["evenHeader"] = json!(x.even_header);
+            out["evenFooter"] = json!(x.even_footer);
+            let mut pictures = serde_json::Map::new();
+            for p in &x.pictures {
+                pictures.insert(
+                    p.at.clone(),
+                    json!({ "title": p.title, "width": p.width, "height": p.height }),
+                );
+            }
+            out["pictures"] = Json::Object(pictures);
+            out
+        })
+    }
+
+    /// What the model does not hold of how sheet `si` is printed.
+    pub fn page_extra(&self, si: usize) -> PageExtra {
+        self.model
+            .sheet(si)
+            .and_then(|s| self.page_extras.get(&s.uid.get()))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The pictures of the headers and footers of sheet `si` as data URLs, by section (`LH`).
+    pub fn header_pictures(&self, si: usize) -> Vec<(String, String)> {
+        use base64::Engine;
+        self.page_extra(si)
+            .pictures
+            .iter()
+            .map(|p| {
+                let kind = crate::patch::picture_mime(&p.data);
+                let data = base64::engine::general_purpose::STANDARD.encode(&p.data);
+                (p.at.clone(), format!("data:{kind};base64,{data}"))
+            })
+            .collect()
+    }
+
+    /// The settings the file has that the model does not hold (`patch::page_extras`), when the
+    /// workbook is opened.
+    pub(super) fn read_page_extras(&mut self, data: &[u8]) {
+        let Ok(extras) = crate::patch::page_extras(data) else {
+            return;
+        };
+        for (name, x) in extras {
+            if let Some(uid) = self
+                .find_sheet(&name)
+                .and_then(|si| self.model.sheet(si))
+                .map(|s| s.uid.get())
+            {
+                self.page_extras.insert(uid, x);
+            }
+        }
     }
 
     /// Changes how sheet `si` is printed.
@@ -90,14 +156,34 @@ impl Book {
             ));
         }
         // (Checked before anything is changed.)
-        let (header, footer) = {
+        let extra = self.page_extra(si);
+        let (odd_header, odd_footer) = {
             let ws = self.file.sheet(si).map_err(|e| e.to_string())?;
             let hf = ws.header_footer();
             (
-                changed_header(hf.odd_header().value(), &change.header)?,
-                changed_header(hf.odd_footer().value(), &change.footer)?,
+                hf.odd_header().value().to_string(),
+                hf.odd_footer().value().to_string(),
             )
         };
+        let now = [
+            odd_header.clone(),
+            odd_footer.clone(),
+            join_parts(&extra.even_header),
+            join_parts(&extra.even_footer),
+            join_parts(&extra.first_header),
+            join_parts(&extra.first_footer),
+        ];
+        let sections = change.section_changes(&now);
+        let header = changed_header(&odd_header, &sections[0])?;
+        let footer = changed_header(&odd_footer, &sections[1])?;
+        let extra_change = SetupChange {
+            even_header: sections[2].clone(),
+            even_footer: sections[3].clone(),
+            first_header: sections[4].clone(),
+            first_footer: sections[5].clone(),
+            ..change.clone()
+        };
+        let new_extra = extra.changed(&extra_change)?;
         let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
         {
             let setup = ws.page_setup_mut();
@@ -184,11 +270,19 @@ impl Book {
                 options.set_headings(b);
             }
         }
-        if change.header.iter().any(Option::is_some) {
+        if sections[0].iter().any(Option::is_some) {
             ws.header_footer_mut().odd_header_mut().set_value(header);
         }
-        if change.footer.iter().any(Option::is_some) {
+        if sections[1].iter().any(Option::is_some) {
             ws.header_footer_mut().odd_footer_mut().set_value(footer);
+        }
+        if new_extra != extra {
+            // (Written into the file when it is saved: the model does not hold it.)
+            let uid = self.model.sheet(si).expect("checked").uid.get();
+            let mut op = new_extra.to_json();
+            op["op"] = json!("pageSetup");
+            self.page_extras.insert(uid, new_extra);
+            self.set_saved_op(si, "pageSetup", Some(op))?;
         }
         if change.title_rows.is_some() || change.title_cols.is_some() {
             let (rows, cols) = self.print_titles(si);

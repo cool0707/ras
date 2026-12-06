@@ -1673,7 +1673,7 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
     ws.range("A1").font.bold = true;
     ws.range("A1").interior.themeColor = 5;
     ws.pageSetup.printArea = "A1:B2";
-    ws.pageSetup.draft = true;
+    ws.tab.themeColor = 5;
     ws.shapes.item(1).duplicate();
     ws.shapes.item(1).topLeftCell.row;
     application.worksheetFunction.vLookup(1, ws.range("A1:B2"), 2, false);
@@ -5179,6 +5179,157 @@ export function main() {
         ],
         "{out}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The rest of `PageSetup` (簡易印刷, the notes and the errors, the headers and footers of the
+/// first and the even pages, the pictures of headers and footers), as the same program sets it
+/// in Excel 2021 (the lines are Excel's, run with the pictures' full paths), saved with the
+/// workbook.
+#[test]
+fn the_stand_in_sets_the_rest_of_the_page_setup_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project(
+        "standin-pagesetup",
+        &mut sales(),
+        &[(
+            "src/main.ras",
+            r##"function log(s: string) {
+    debug.print(s);
+}
+
+function tryIt(what: string, f: () => string) {
+    try {
+        log(`${what} ${f()}`);
+    } catch (e) {
+        log(`${what} error ${e.code}`);
+    }
+}
+
+export function main() {
+    const ws = Sheet1;
+    const ps = ws.pageSetup;
+    const folder = "";
+    log(`defaults ${ps.draft} ${ps.printComments} ${ps.printErrors} ${ps.printNotes} ${ps.differentFirstPageHeaderFooter} ${ps.oddAndEvenPagesHeaderFooter} ${ps.scaleWithDocHeaderFooter} ${ps.alignMarginsHeaderFooter}`);
+    tryIt("draft true", () => { ps.draft = true; return `${ps.draft}`; });
+    tryIt("draft 5", () => { ps.draft = 5 as any; return `${ps.draft}`; });
+    tryIt("draft 0", () => { ps.draft = 0 as any; return `${ps.draft}`; });
+    tryIt("draft text", () => { ps.draft = "x" as any; return `${ps.draft}`; });
+    tryIt("comments 1", () => { ps.printComments = xlPrintSheetEnd; return `${ps.printComments} ${ps.printNotes}`; });
+    tryIt("comments 16", () => { ps.printComments = xlPrintInPlace; return `${ps.printComments} ${ps.printNotes}`; });
+    tryIt("comments 2", () => { ps.printComments = 2 as any; return `${ps.printComments}`; });
+    tryIt("comments none", () => { ps.printComments = xlPrintNoComments; return `${ps.printComments} ${ps.printNotes}`; });
+    tryIt("notes true", () => { ps.printNotes = true; return `${ps.printComments} ${ps.printNotes}`; });
+    tryIt("notes false", () => { ps.printNotes = false; return `${ps.printComments} ${ps.printNotes}`; });
+    tryIt("errors blank", () => { ps.printErrors = xlPrintErrorsBlank; return `${ps.printErrors}`; });
+    tryIt("errors dash", () => { ps.printErrors = xlPrintErrorsDash; return `${ps.printErrors}`; });
+    tryIt("errors NA", () => { ps.printErrors = xlPrintErrorsNA; return `${ps.printErrors}`; });
+    tryIt("errors 4", () => { ps.printErrors = 4 as any; return `${ps.printErrors}`; });
+    tryIt("errors -1", () => { ps.printErrors = -1 as any; return `${ps.printErrors}`; });
+    tryIt("first page", () => { ps.differentFirstPageHeaderFooter = true; ps.firstPage.centerHeader.text = "First &P"; ps.firstPage.leftFooter.text = "FL"; return `${ps.differentFirstPageHeaderFooter} [${ps.firstPage.centerHeader.text}] [${ps.firstPage.leftFooter.text}] [${ps.firstPage.rightHeader.text}]`; });
+    tryIt("even page", () => { ps.oddAndEvenPagesHeaderFooter = true; ps.evenPage.rightHeader.text = "Even &P"; ps.evenPage.centerFooter.text = "EF"; ps.centerHeader = "Odd &P"; return `${ps.oddAndEvenPagesHeaderFooter} [${ps.evenPage.rightHeader.text}] [${ps.evenPage.centerFooter.text}] [${ps.centerHeader}]`; });
+    tryIt("first off keeps", () => { ps.differentFirstPageHeaderFooter = false; return `[${ps.firstPage.centerHeader.text}]`; });
+    tryIt("set while off", () => { ps.firstPage.rightHeader.text = "FR"; return `[${ps.firstPage.rightHeader.text}] ${ps.differentFirstPageHeaderFooter}`; });
+    tryIt("first page again", () => { ps.differentFirstPageHeaderFooter = true; ps.firstPage.rightHeader.text = ""; return `[${ps.firstPage.rightHeader.text}]`; });
+    tryIt("even 256", () => { ps.evenPage.centerHeader.text = "a".repeat(256); return "ok"; });
+    tryIt("even 253", () => { ps.evenPage.centerHeader.text = "a".repeat(253); return `${ps.evenPage.centerHeader.text.length}`; });
+    ps.evenPage.centerHeader.text = "";
+    tryIt("odd page", () => `[${ps.oddPage.centerHeader.text}]`);
+    tryIt("scale align", () => { ps.scaleWithDocHeaderFooter = false; ps.alignMarginsHeaderFooter = false; return `${ps.scaleWithDocHeaderFooter} ${ps.alignMarginsHeaderFooter}`; });
+    ps.scaleWithDocHeaderFooter = true;
+    ps.alignMarginsHeaderFooter = true;
+    // Pictures.
+    tryIt("picture before", () => `[${ps.leftHeaderPicture.filename}]`);
+    tryIt("picture", () => { ps.leftHeaderPicture.filename = folder + "red.png"; return `[${ps.leftHeaderPicture.filename}] ${ps.leftHeaderPicture.height} ${ps.leftHeaderPicture.width} [${ps.leftHeader}]`; });
+    tryIt("code", () => { ps.leftHeader = "&G"; return `[${ps.leftHeader}]`; });
+    tryIt("height 30", () => { ps.leftHeaderPicture.height = 30; return `${ps.leftHeaderPicture.height} ${ps.leftHeaderPicture.width}`; });
+    tryIt("width 30", () => { ps.leftHeaderPicture.width = 30; return `${ps.leftHeaderPicture.height} ${ps.leftHeaderPicture.width}`; });
+    tryIt("missing", () => { ps.rightHeaderPicture.filename = folder + "nope.png"; return `[${ps.rightHeaderPicture.filename}]`; });
+    tryIt("footer picture", () => { ps.centerFooterPicture.filename = folder + "blue.png"; ps.centerFooter = "Page &P &G"; return `[${ps.centerFooterPicture.filename}] ${ps.centerFooterPicture.height}`; });
+    tryIt("first page picture", () => { ps.firstPage.centerHeader.picture.filename = folder + "blue.png"; ps.firstPage.centerHeader.text = "&G"; return `[${ps.firstPage.centerHeader.picture.filename}] ${ps.firstPage.centerHeader.picture.width}`; });
+    tryIt("removed", () => { ps.centerFooterPicture.filename = ""; return `[${ps.centerFooterPicture.filename}] [${ps.centerFooter}]`; });
+    ps.printComments = xlPrintSheetEnd;
+    ps.printErrors = xlPrintErrorsDash;
+    ps.draft = true;
+    thisWorkbook.save();
+}
+"##,
+        )],
+    );
+    // Pictures of 40 × 20 and 30 × 30 pixels.
+    let png = |w: u32, h: u32| {
+        let mut data = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
+        data.extend(b"IHDR");
+        data.extend(w.to_be_bytes());
+        data.extend(h.to_be_bytes());
+        data.extend([8, 2, 0, 0, 0, 0, 0, 0, 0]);
+        data.extend([0, 0, 0, 0]);
+        data.extend(b"IEND");
+        data.extend([0xAE, 0x42, 0x60, 0x82]);
+        data
+    };
+    std::fs::write(dir.join("red.png"), png(40, 20)).unwrap();
+    std::fs::write(dir.join("blue.png"), png(30, 30)).unwrap();
+    let (code, out, err) = ras(&dir, &["run", "main", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "defaults false -4142 0 false false false true true",
+            "draft true true",
+            "draft 5 true",
+            "draft 0 false",
+            "draft text error 13",
+            "comments 1 1 true",
+            "comments 16 16 true",
+            "comments 2 error 1004",
+            "comments none -4142 false",
+            "notes true 1 true",
+            "notes false -4142 false",
+            "errors blank 1",
+            "errors dash 2",
+            "errors NA 3",
+            "errors 4 error 5",
+            "errors -1 error 5",
+            "first page true [First &P] [FL] []",
+            "even page true [Even &P] [EF] [Odd &P]",
+            "first off keeps [First &P]",
+            "set while off [FR] false",
+            "first page again []",
+            "even 256 error 1004",
+            "even 253 error 7",
+            "odd page error 438",
+            "scale align false false",
+            "picture before error 1004",
+            "picture [red.png] 15 30 []",
+            "code [&G]",
+            "height 30 30 60",
+            "width 30 15 30",
+            "missing error 1004",
+            "footer picture [blue.png] 22.5",
+            "first page picture [blue.png] 22.5",
+            "removed [] [Page &P &G]",
+        ],
+        "{out}"
+    );
+    // Saved: Excel 2021 reads the same workbook as the one it saved itself (p7/ps/check.ps1).
+    let saved = std::fs::read(dir.join("build/debug/workbooks/Book.xlsx")).unwrap();
+    let again = Book::open_bytes(&saved).unwrap();
+    let p = again.page_setup(0).unwrap();
+    assert_eq!(p["draft"], serde_json::json!(true));
+    assert_eq!(p["printComments"], serde_json::json!("atEnd"));
+    assert_eq!(p["printErrors"], serde_json::json!("dash"));
+    assert_eq!(p["firstHeader"], serde_json::json!(["", "&G", ""]));
+    assert_eq!(p["evenHeader"], serde_json::json!(["", "", "Even &P"]));
+    assert_eq!(
+        p["pictures"]["LH"],
+        serde_json::json!({ "title": "red", "width": 30.0, "height": 15.0 })
+    );
+    assert_eq!(p["pictures"]["CHFIRST"]["title"], serde_json::json!("blue"));
+    assert!(p["pictures"].get("CF").is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

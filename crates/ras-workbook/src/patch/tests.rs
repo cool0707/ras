@@ -6385,3 +6385,171 @@ fn a_sort_by_color_or_icon() {
         assert!(parse_ops(&o, Some("Data")).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn the_rest_of_the_page_setup_is_written_as_excel_writes_it() {
+    let sheet = |bytes: &[u8]| part(bytes, "xl/worksheets/sheet1.xml");
+    let hf = |bytes: &[u8]| {
+        let xml = sheet(bytes);
+        let a = xml.find("<headerFooter").unwrap_or_else(|| panic!("{xml}"));
+        let b = xml.find("</headerFooter>").unwrap() + "</headerFooter>".len();
+        xml[a..b].to_string()
+    };
+    // As Excel 2021 writes the same settings (p7/ps/probe1: ps1, ps2, ps3).
+    let one = apply(
+        BOOK,
+        &ops(r#"{"op":"pageSetup","draft":true,"printComments":"atEnd","printErrors":"dash","differentFirst":true,"differentOddEven":true,"header":{"center":"Odd &P"},"evenHeader":{"right":"Even &P"},"evenFooter":{"center":"EF"},"firstHeader":{"center":"First &P"},"firstFooter":"&LFL"}"#),
+    )
+    .unwrap();
+    assert!(
+        tag_has(
+            &sheet(&one),
+            "<pageSetup",
+            &[
+                r#"draft="1""#,
+                r#"cellComments="atEnd""#,
+                r#"errors="dash""#
+            ]
+        ),
+        "{}",
+        sheet(&one)
+    );
+    assert_eq!(
+        hf(&one),
+        "<headerFooter differentOddEven=\"1\" differentFirst=\"1\"><oddHeader>&amp;COdd &amp;P</oddHeader><evenHeader>&amp;REven &amp;P</evenHeader><evenFooter>&amp;CEF</evenFooter><firstHeader>&amp;CFirst &amp;P</firstHeader><firstFooter>&amp;LFL</firstFooter></headerFooter>"
+    );
+    let two = apply(
+        &one,
+        &ops(r#"{"op":"pageSetup","printComments":"asDisplayed","printErrors":"NA","scaleWithDoc":false,"alignWithMargins":false}"#),
+    )
+    .unwrap();
+    assert!(tag_has(
+        &sheet(&two),
+        "<pageSetup",
+        &[r#"cellComments="asDisplayed""#, r#"errors="NA""#]
+    ));
+    assert!(hf(&two).starts_with("<headerFooter differentOddEven=\"1\" differentFirst=\"1\" scaleWithDoc=\"0\" alignWithMargins=\"0\">"), "{}", hf(&two));
+    // Turned off, the first and even pages' texts stay (as Excel keeps them).
+    let three = apply(
+        &two,
+        &ops(r#"{"op":"pageSetup","draft":false,"printErrors":"blank","differentFirst":false,"differentOddEven":false}"#),
+    )
+    .unwrap();
+    assert!(!sheet(&three).contains("draft="));
+    assert!(tag_has(
+        &sheet(&three),
+        "<pageSetup",
+        &[r#"cellComments="asDisplayed""#, r#"errors="blank""#]
+    ));
+    assert_eq!(
+        hf(&three),
+        "<headerFooter scaleWithDoc=\"0\" alignWithMargins=\"0\"><oddHeader>&amp;COdd &amp;P</oddHeader><evenHeader>&amp;REven &amp;P</evenHeader><evenFooter>&amp;CEF</evenFooter><firstHeader>&amp;CFirst &amp;P</firstHeader><firstFooter>&amp;LFL</firstFooter></headerFooter>"
+    );
+    // Read back.
+    let book = Book::open_bytes(&two).unwrap();
+    let p = book.page_setup(0).unwrap();
+    for (key, want) in [
+        ("draft", json!(true)),
+        ("printComments", json!("asDisplayed")),
+        ("printErrors", json!("NA")),
+        ("differentFirst", json!(true)),
+        ("differentOddEven", json!(true)),
+        ("scaleWithDoc", json!(false)),
+        ("alignWithMargins", json!(false)),
+        ("evenHeader", json!(["", "", "Even &P"])),
+        ("firstFooter", json!(["FL", "", ""])),
+    ] {
+        assert_eq!(p[key], want, "{key}");
+    }
+
+    // A picture: a VML drawing of the sheet's (legacyDrawingHF), its image, `&G` in the section.
+    let png = crate::view::drawing::base64(PNG);
+    let pic = apply(
+        &one,
+        &ops(&format!(
+            r#"{{"op":"pageSetup","pictures":{{"leftHeader":{{"data":"{png}","height":30}},"firstCenterHeader":{{"data":"{png}","title":"logo"}}}}}}"#
+        )),
+    )
+    .unwrap();
+    let xml = sheet(&pic);
+    assert!(xml.contains("<legacyDrawingHF r:id="), "{xml}");
+    assert!(
+        hf(&pic).contains("<oddHeader>&amp;L&amp;G&amp;COdd &amp;P</oddHeader>")
+            || hf(&pic).contains("<oddHeader>&amp;COdd &amp;P&amp;L&amp;G</oddHeader>"),
+        "{}",
+        hf(&pic)
+    );
+    assert!(
+        hf(&pic).contains("<firstHeader>&amp;CFirst &amp;P&amp;G</firstHeader>"),
+        "{}",
+        hf(&pic)
+    );
+    // (A drawing of its own, besides the one of the notes and the buttons.)
+    let vml = parts(&pic)
+        .into_iter()
+        .filter(|(k, _)| k.ends_with(".vml"))
+        .map(|(_, v)| String::from_utf8(v).unwrap())
+        .find(|v| v.contains("id=\"LH\""))
+        .expect("the drawing of the pictures");
+    assert!(
+        vml.contains("<o:idmap v:ext=\"edit\" data=\"2\"/>"),
+        "{vml}"
+    );
+    // (3 × 2 pixels: 2.25 × 1.5 points; 30 high keeps the proportions.)
+    assert!(
+        vml.contains("<v:shape id=\"LH\"") && vml.contains("width:45pt;height:30pt;"),
+        "{vml}"
+    );
+    assert!(
+        vml.contains("<v:shape id=\"CHFIRST\"")
+            && vml.contains("width:2.25pt;height:1.5pt;")
+            && vml.contains("o:title=\"logo\""),
+        "{vml}"
+    );
+    assert!(part(&pic, "[Content_Types].xml").contains("Extension=\"vml\""));
+    assert!(parts(&pic).keys().any(|k| k.starts_with("xl/media/image")));
+    // Read back, kept when the workbook is saved, and changed there.
+    let mut book = Book::open_bytes(&pic).unwrap();
+    let p = book.page_setup(0).unwrap();
+    assert_eq!(p["pictures"]["LH"]["height"], json!(30.0));
+    assert_eq!(p["pictures"]["CHFIRST"]["title"], json!("logo"));
+    assert_eq!(book.header_pictures(0).len(), 2);
+    let change = SetupChange {
+        draft: Some(false),
+        ..SetupChange::default()
+    };
+    book.set_page_setup(0, &change).unwrap();
+    let saved = book.to_bytes().unwrap();
+    let again = Book::open_bytes(&saved).unwrap();
+    let p = again.page_setup(0).unwrap();
+    assert_eq!(p["draft"], json!(false));
+    assert_eq!(p["pictures"]["LH"]["width"], json!(45.0));
+    assert_eq!(p["printComments"], json!("atEnd"));
+    // Taken away: the drawing goes when no picture is left, and `&G` with it.
+    let none = apply(
+        &pic,
+        &ops(r#"{"op":"pageSetup","pictures":{"leftHeader":false,"firstCenterHeader":false}}"#),
+    )
+    .unwrap();
+    assert!(
+        !sheet(&none).contains("legacyDrawingHF"),
+        "{}",
+        sheet(&none)
+    );
+    assert!(!hf(&none).contains("&amp;G"), "{}", hf(&none));
+    assert_eq!(
+        parts(&none).keys().collect::<Vec<_>>(),
+        parts(&one).keys().collect::<Vec<_>>()
+    );
+    // What it does not take.
+    for bad in [
+        r#"{"op":"pageSetup","printComments":"end"}"#,
+        r#"{"op":"pageSetup","printErrors":"zero"}"#,
+        r#"{"op":"pageSetup","draft":1}"#,
+        r#"{"op":"pageSetup","pictures":{"topHeader":false}}"#,
+        r#"{"op":"pageSetup","pictures":{"leftHeader":{"data":"AAAA"}}}"#,
+    ] {
+        let o: Json = serde_json::from_str(bad).unwrap();
+        assert!(parse_ops(&o, Some("Data")).is_err(), "{bad}");
+    }
+}

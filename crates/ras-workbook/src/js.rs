@@ -540,6 +540,7 @@ pub const METHODS: &[&str] = &[
     "movePageBreak",
     "pageSetup",
     "setPageSetup",
+    "headerPicture",
     "addName",
     "deleteName",
     "calculate",
@@ -1266,6 +1267,19 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             let i = sheet(b, a.u(0))?;
             let change = crate::patch::SetupChange::of_json(a.at(1))?;
             b.set_page_setup(i, &change).map(|_| Json::Null)
+        }
+        // The picture of a section of a header or a footer (`LH`): its bytes in base64.
+        "headerPicture" => {
+            use base64::Engine;
+            let i = sheet(b, a.u(0))?;
+            let at = a.at(1).as_str().unwrap_or_default();
+            Ok(b.page_extra(i)
+                .pictures
+                .iter()
+                .find(|p| p.at == at)
+                .map_or(Json::Null, |p| {
+                    json!(base64::engine::general_purpose::STANDARD.encode(&p.data))
+                }))
         }
         "printArea" => {
             let i = sheet(b, a.u(0))?;

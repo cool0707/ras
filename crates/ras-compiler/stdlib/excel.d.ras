@@ -4779,9 +4779,112 @@ declare namespace Excel {
         DifferentFirstPageHeaderFooter: boolean;
         ScaleWithDocHeaderFooter: boolean;
         AlignMarginsHeaderFooter: boolean;
+        PrintNotes: boolean;
         PrintQuality(index?: any): any;
+
+        /**
+         * 先頭ページのヘッダーとフッター（`DifferentFirstPageHeaderFooter` が True のとき使われる）。
+         * @en The header and footer of the first page (used when `DifferentFirstPageHeaderFooter` is True).
+         * @see https://learn.microsoft.com/office/vba/api/excel.pagesetup.firstpage
+         */
+        readonly FirstPage: Page;
+
+        /**
+         * 偶数ページのヘッダーとフッター（`OddAndEvenPagesHeaderFooter` が True のとき使われる）。
+         * @en The header and footer of the even pages (used when `OddAndEvenPagesHeaderFooter` is True).
+         * @see https://learn.microsoft.com/office/vba/api/excel.pagesetup.evenpage
+         */
+        readonly EvenPage: Page;
+        readonly OddPage: Page;
+
+        /**
+         * ヘッダー左側の画像（文字列の `&G` の位置に印刷される）。
+         * @en The picture of the left section of the header (printed where its text has `&G`).
+         * @see https://learn.microsoft.com/office/vba/api/excel.pagesetup.leftheaderpicture
+         */
+        readonly LeftHeaderPicture: Graphic;
+        readonly CenterHeaderPicture: Graphic;
+        readonly RightHeaderPicture: Graphic;
+        readonly LeftFooterPicture: Graphic;
+        readonly CenterFooterPicture: Graphic;
+        readonly RightFooterPicture: Graphic;
         readonly Application: Application;
         readonly Parent: Worksheet | Chart;
+    }
+
+    /**
+     * 先頭ページ・偶数ページ・奇数ページのヘッダーとフッター。
+     * @en The header and footer of the first, the even or the odd pages.
+     * @see https://learn.microsoft.com/office/vba/api/excel.page
+     */
+    interface Page {
+        readonly LeftHeader: HeaderFooter;
+        readonly CenterHeader: HeaderFooter;
+        readonly RightHeader: HeaderFooter;
+        readonly LeftFooter: HeaderFooter;
+        readonly CenterFooter: HeaderFooter;
+        readonly RightFooter: HeaderFooter;
+    }
+
+    /**
+     * ヘッダーまたはフッターの 1 つの部分（左・中央・右）。
+     * @en A section (left, center or right) of a header or a footer.
+     * @see https://learn.microsoft.com/office/vba/api/excel.headerfooter
+     */
+    interface HeaderFooter {
+        /**
+         * その部分の文字列（`&P` などのコードを含む）。
+         * @en The text of the section (with codes such as `&P`).
+         * @see https://learn.microsoft.com/office/vba/api/excel.headerfooter.text
+         */
+        Text: string;
+
+        /**
+         * その部分の画像。
+         * @en The picture of the section.
+         * @see https://learn.microsoft.com/office/vba/api/excel.headerfooter.picture
+         */
+        readonly Picture: Graphic;
+    }
+
+    /**
+     * ヘッダー・フッターの画像。
+     * @en A picture of a header or a footer.
+     * @see https://learn.microsoft.com/office/vba/api/excel.graphic
+     */
+    interface Graphic {
+        /**
+         * 画像のファイル（設定するとその画像を入れる。"" で外す）。
+         * @en The picture's file (setting it puts that picture in; "" takes it away).
+         * @see https://learn.microsoft.com/office/vba/api/excel.graphic.filename
+         */
+        Filename: string;
+
+        /**
+         * 高さ（ポイント）。
+         * @en The height (points).
+         * @see https://learn.microsoft.com/office/vba/api/excel.graphic.height
+         */
+        Height: double;
+
+        /**
+         * 幅（ポイント）。
+         * @en The width (points).
+         * @see https://learn.microsoft.com/office/vba/api/excel.graphic.width
+         */
+        Width: double;
+
+        // その他のメンバー
+        LockAspectRatio: Office.MsoTriState;
+        Brightness: float;
+        Contrast: float;
+        ColorType: int;
+        CropBottom: float;
+        CropLeft: float;
+        CropRight: float;
+        CropTop: float;
+        readonly Application: Application;
+        readonly Parent: object;
     }
 
     /**

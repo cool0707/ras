@@ -1337,6 +1337,12 @@ impl Book {
         out["outline"] = self.outline_view(si).unwrap_or(Json::Null);
         // How it is printed (ページ レイアウト > ページ設定).
         out["page"] = self.page_setup(si).unwrap_or(Json::Null);
+        // (The pictures of the headers and footers, to draw them.)
+        for (at, src) in self.header_pictures(si) {
+            if let Some(p) = out["page"]["pictures"].get_mut(&at) {
+                p["src"] = json!(src);
+            }
+        }
         out["printArea"] = json!(self.print_area(si));
         // スレッド形式のコメント (校閲 > 新しいコメント).
         out["threads"] = self.threads(si).unwrap_or(Json::Null);
