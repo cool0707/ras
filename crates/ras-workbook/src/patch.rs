@@ -64,7 +64,10 @@ pub(crate) use setup::{
     titles_text,
 };
 pub use setup::{SetupChange, TitleLines};
-pub(crate) use tabs::{hidden_headings, protections};
+pub use tabs::BookProtect;
+pub(crate) use tabs::{
+    book_protection, hash_fits, hashed, hidden_headings, protections, wrong_book_password,
+};
 pub use validation::Validation;
 pub(crate) use validation::rules_of as validation_rules;
 
@@ -404,6 +407,8 @@ pub enum Op {
         sheet: String,
         change: OutlineChange,
     },
+    /// 校閲 > ブックの保護: the structure of the workbook (its sheets) protected, or no longer.
+    ProtectWorkbook { change: BookProtect },
     /// ページ レイアウト > ページ設定: how the sheet is printed (the paper, the orientation, the
     /// scale, the margins, the header and footer, the title rows and columns).
     PageSetup {
@@ -668,6 +673,7 @@ impl Op {
                 | Op::View { .. }
                 | Op::PrintArea { .. }
                 | Op::PageSetup { .. }
+                | Op::ProtectWorkbook { .. }
                 | Op::PageBreak { .. }
                 | Op::Outline {
                     change: OutlineChange::Summary { .. },
@@ -1736,6 +1742,16 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     },
                 }
             }
+            "protectWorkbook" => {
+                let password = text("password").unwrap_or_default();
+                Op::ProtectWorkbook {
+                    change: if o.get("on").and_then(Json::as_bool).unwrap_or(true) {
+                        BookProtect::On { password }
+                    } else {
+                        BookProtect::Off { password }
+                    },
+                }
+            }
             "removeDuplicates" => Op::RemoveDuplicates {
                 sheet,
                 range: range_of(o, "range")?,
@@ -2588,6 +2604,7 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
             }
             Op::PageBreak { sheet, change } => page::breaks(&bytes, sheet, change)?,
             Op::PageSetup { sheet, change } => setup::setup(&bytes, sheet, change)?,
+            Op::ProtectWorkbook { change } => tabs::protect_book(&bytes, change)?,
             Op::Outline {
                 sheet,
                 change: OutlineChange::Summary { below, right },
@@ -3631,6 +3648,7 @@ fn run(
         | Op::View { .. }
         | Op::PrintArea { .. }
         | Op::PageSetup { .. }
+        | Op::ProtectWorkbook { .. }
         | Op::PageBreak { .. }
         | Op::Outline {
             change: OutlineChange::Summary { .. },

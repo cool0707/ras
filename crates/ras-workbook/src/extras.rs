@@ -21,6 +21,7 @@ pub enum Kind {
     PageSetup,
     Protection,
     ExternalLink,
+    BookProtection,
 }
 
 impl Kind {
@@ -34,6 +35,7 @@ impl Kind {
             Kind::PageSetup => ras_i18n::tr!("ページ設定", "Page setup"),
             Kind::Protection => ras_i18n::tr!("シートの保護", "Sheet protection"),
             Kind::ExternalLink => ras_i18n::tr!("外部リンク", "External link"),
+            Kind::BookProtection => ras_i18n::tr!("ブックの保護", "Workbook protection"),
         }
     }
 
@@ -47,6 +49,7 @@ impl Kind {
             Kind::PageSetup => "pageSetup",
             Kind::Protection => "protection",
             Kind::ExternalLink => "externalLink",
+            Kind::BookProtection => "protection",
         }
     }
 }
@@ -113,9 +116,10 @@ pub fn sheet_items(book: &Book, bytes: &[u8], si: usize) -> Vec<Item> {
     out
 }
 
-/// The other workbooks the workbook file `bytes` links to (`dir`: its folder).
+/// What the workbook file `bytes` has beside its sheets: the other workbooks it links to
+/// (`dir`: its folder), and the protection of its structure.
 pub fn book_items(bytes: &[u8], dir: &str) -> Vec<Item> {
-    crate::external::workbook_links(bytes, dir)
+    let mut out: Vec<Item> = crate::external::workbook_links(bytes, dir)
         .into_iter()
         .map(|path| Item {
             kind: Kind::ExternalLink,
@@ -123,7 +127,25 @@ pub fn book_items(bytes: &[u8], dir: &str) -> Vec<Item> {
             text: path.clone(),
             json: json!(path),
         })
-        .collect()
+        .collect();
+    if let Ok(Some(p)) = crate::patch::book_protection(bytes) {
+        let password = p["password"] == json!(true);
+        out.push(Item {
+            kind: Kind::BookProtection,
+            key: String::new(),
+            text: if password {
+                ras_i18n::tr!(
+                    "シート構成（パスワードあり）",
+                    "structure (with a password)"
+                )
+                .into()
+            } else {
+                ras_i18n::tr!("シート構成（パスワードなし）", "structure (no password)").into()
+            },
+            json: p,
+        });
+    }
+    out
 }
 
 fn kind_label(kind: &str) -> &'static str {

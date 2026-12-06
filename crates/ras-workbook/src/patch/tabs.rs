@@ -512,12 +512,36 @@ pub(crate) fn hidden_headings(bytes: &[u8]) -> Result<HashSet<String>> {
 /// The password is the one the sheet was protected with (any, when it has none).
 fn password_fits(doc: &str, tag: std::ops::Range<usize>, password: &str) -> bool {
     let attr = |k: &str| scan::attr(doc, tag.clone(), k).filter(|v| !v.is_empty());
-    if let (Some(hash), Some(salt)) = (attr("hashValue"), attr("saltValue")) {
-        let spin = attr("spinCount").and_then(|s| s.parse().ok()).unwrap_or(0);
-        let Some(salt) = unbase64(&salt) else {
+    hash_fits(
+        password,
+        attr("algorithmName").as_deref(),
+        attr("hashValue").as_deref(),
+        attr("saltValue").as_deref(),
+        attr("spinCount").and_then(|s| s.parse().ok()),
+        attr("password").as_deref(),
+    )
+}
+
+/// `password` is the one hashed as a protection keeps it: ECMA-376's salted hash (`algorithm`,
+/// `hash`, `salt`, `spin`), or the 16-bit hash of older files (`legacy`). Any fits when the
+/// protection keeps none.
+pub(crate) fn hash_fits(
+    password: &str,
+    algorithm: Option<&str>,
+    hash: Option<&str>,
+    salt: Option<&str>,
+    spin: Option<u32>,
+    legacy: Option<&str>,
+) -> bool {
+    fn some(v: Option<&str>) -> Option<&str> {
+        v.filter(|v| !v.is_empty())
+    }
+    if let (Some(hash), Some(salt)) = (some(hash), some(salt)) {
+        let spin = spin.unwrap_or(0);
+        let Some(salt) = unbase64(salt) else {
             return false;
         };
-        let algorithm = attr("algorithmName")
+        let algorithm = algorithm
             .unwrap_or_default()
             .to_uppercase()
             .replace('-', "");
@@ -529,10 +553,167 @@ fn password_fits(doc: &str, tag: std::ops::Range<usize>, password: &str) -> bool
         };
         return base64(&ours) == hash.trim();
     }
-    match attr("password") {
+    match some(legacy) {
         Some(old) => u16::from_str_radix(old.trim(), 16).is_ok_and(|h| h == legacy_hash(password)),
         None => true,
     }
+}
+
+/// A password hashed as Excel writes it (SHA-512, salted, 100000 times): the hash and the
+/// salt, in base64.
+pub(crate) fn hashed(password: &str) -> (String, String) {
+    let salt = salt();
+    (
+        base64(&sha512_spun(&salt, password, 100_000)),
+        base64(&salt),
+    )
+}
+
+/// What Excel says when the password of the workbook's protection is not the one given.
+pub(crate) fn wrong_book_password() -> &'static str {
+    ras_i18n::tr!(
+        "入力したパスワードが間違っています。CapsLock キーの状態に注意して、大文字と小文字が正しく使われていることを確認してください。",
+        "The password you supplied is not correct. Verify that the CAPS LOCK key is off and be sure to use the correct capitalization."
+    )
+}
+
+/// The protection of the workbook as an edit gives it (校閲 > ブックの保護, シート構成): on
+/// (with the password, empty for none) or off (with the password it was given).
+#[derive(Clone, Debug, PartialEq)]
+pub enum BookProtect {
+    On { password: String },
+    Off { password: String },
+}
+
+/// The attributes of `workbookProtection` that are the protection of the structure and its
+/// password (the others are of the revisions of a shared workbook).
+const BOOK_KEYS: [&str; 7] = [
+    "workbookAlgorithmName",
+    "workbookHashValue",
+    "workbookSaltValue",
+    "workbookSpinCount",
+    "workbookPassword",
+    "lockStructure",
+    "lockWindows",
+];
+
+/// The file with the structure of the workbook protected or no longer, as Excel 2021 writes
+/// it: `workbookProtection lockStructure="1"`, with the password's SHA-512 hash when it has one.
+pub(super) fn protect_book(bytes: &[u8], change: &BookProtect) -> Result<Vec<u8>> {
+    let mut pack = Pack::open(bytes)?;
+    let doc = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
+        "xl/workbook.xml がありません",
+        "xl/workbook.xml is missing"
+    ))?;
+    let root = scan::tree(&doc, &[]).ok_or(ras_i18n::tr!(
+        "xl/workbook.xml を読み取れません",
+        "Cannot read xl/workbook.xml"
+    ))?;
+    let p = scan::prefix(root.name);
+    let old = root.child("workbookProtection");
+    let mut edits = Edits::default();
+    let mut changes: Vec<(&str, Option<String>)> = BOOK_KEYS.iter().map(|k| (*k, None)).collect();
+    match change {
+        BookProtect::Off { password } => {
+            let Some(old) = old else {
+                return Ok(bytes.to_vec());
+            };
+            let attr = |k: &str| old.attr(&doc, k);
+            if !attr("lockStructure").is_some_and(|v| v == "1" || v == "true") {
+                return Ok(bytes.to_vec());
+            }
+            if !hash_fits(
+                password,
+                attr("workbookAlgorithmName").as_deref(),
+                attr("workbookHashValue").as_deref(),
+                attr("workbookSaltValue").as_deref(),
+                attr("workbookSpinCount").and_then(|s| s.parse().ok()),
+                attr("workbookPassword").as_deref(),
+            ) {
+                return Err(wrong_book_password().into());
+            }
+        }
+        BookProtect::On { password } => {
+            let mut set = |key: &str, value: String| {
+                if let Some(c) = changes.iter_mut().find(|(k, _)| *k == key) {
+                    c.1 = Some(value);
+                }
+            };
+            if !password.is_empty() {
+                let (hash, salt) = hashed(password);
+                set("workbookAlgorithmName", "SHA-512".into());
+                set("workbookHashValue", hash);
+                set("workbookSaltValue", salt);
+                set("workbookSpinCount", "100000".into());
+            }
+            set("lockStructure", "1".into());
+        }
+    }
+    match old {
+        Some(el) => {
+            let tag = super::page::retag(&doc, el, &changes);
+            if tag == format!("<{}/>", el.name) {
+                edits.replace(el.span(), "");
+            } else {
+                edits.replace(el.open.clone(), tag);
+            }
+        }
+        None => {
+            let mut tag = format!("<{p}workbookProtection");
+            for (k, v) in &changes {
+                if let Some(v) = v {
+                    tag.push_str(&format!(" {k}=\"{}\"", scan::escape(v)));
+                }
+            }
+            tag.push_str("/>");
+            // Before the views of the workbook, where Excel writes it: after the workbook's
+            // properties, and after the path and the revision Excel keeps behind them (Excel
+            // does not open the file with them the other way round).
+            const BEFORE: [&str; 5] = [
+                "fileVersion",
+                "fileSharing",
+                "workbookPr",
+                "AlternateContent",
+                "revisionPtr",
+            ];
+            let at = match root.child("bookViews") {
+                Some(views) => views.open.start,
+                None => root
+                    .children
+                    .iter()
+                    .take_while(|c| BEFORE.contains(&c.local()))
+                    .last()
+                    .map_or(root.inner.start, |c| c.end),
+            };
+            edits.insert(at, tag);
+        }
+    }
+    let mut replace = BTreeMap::new();
+    replace.insert(WORKBOOK.to_string(), edits.apply(&doc).into_bytes());
+    pack.rewrite(&replace, &HashSet::new())
+}
+
+/// The protection of the workbook's structure in the file: `{ structure: true, password }`
+/// (whether it has a password), None when it is not protected.
+pub(crate) fn book_protection(bytes: &[u8]) -> Result<Option<serde_json::Value>> {
+    let mut pack = Pack::open(bytes)?;
+    let Some(doc) = pack.text(WORKBOOK)? else {
+        return Ok(None);
+    };
+    let Some(tag) =
+        scan::tags(&doc, 0).find(|t| !t.is_close() && t.local() == "workbookProtection")
+    else {
+        return Ok(None);
+    };
+    let span = tag.start..tag.end;
+    let attr = |k: &str| scan::attr(&doc, span.clone(), k).filter(|v| !v.is_empty());
+    if !attr("lockStructure").is_some_and(|v| v == "1" || v == "true") {
+        return Ok(None);
+    }
+    let password = attr("workbookHashValue").is_some() || attr("workbookPassword").is_some();
+    Ok(Some(
+        serde_json::json!({ "structure": true, "password": password }),
+    ))
 }
 
 fn sha512_spun(salt: &[u8], password: &str, spin: u32) -> Vec<u8> {

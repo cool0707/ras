@@ -9,7 +9,7 @@ description: VS Code のシートプレビュー・プレイグラウンドの�
 
 ## グリッドでの操作
 
-VS Code のシートプレビュー（「RAS: ブックをシートプレビューで表示」「RAS: シートプレビューを表示」）では、ブックのファイルを Excel と同じ操作で編集できます。操作は Excel のリボン（ホーム・挿入・ページ レイアウト・数式・データ・表示・開発のタブ）と同じ配置で、タブをダブルクリックするとリボンを折りたたみます。RAND・NOW などの揮発性関数は、Excel と同じくセルの編集で再計算し、図形の移動・サイズや文字・書式の変更、表示の切り替えでは再計算しません（編集用の表示はファイルに保存された値を表示します。読み取り専用の `ras book view` は Excel でブックを開いたときと同じく再計算します）。
+VS Code のシートプレビュー（「RAS: ブックをシートプレビューで表示」「RAS: シートプレビューを表示」）では、ブックのファイルを Excel と同じ操作で編集できます。操作は Excel のリボン（ホーム・挿入・ページ レイアウト・数式・データ・校閲・表示・開発のタブ）と同じ配置で、タブをダブルクリックするとリボンを折りたたみます。RAND・NOW などの揮発性関数は、Excel と同じくセルの編集で再計算し、図形の移動・サイズや文字・書式の変更、表示の切り替えでは再計算しません（編集用の表示はファイルに保存された値を表示します。読み取り専用の `ras book view` は Excel でブックを開いたときと同じく再計算します）。
 
 | 操作 | キー・マウス |
 |---|---|
@@ -39,6 +39,7 @@ VS Code のシートプレビュー（「RAS: ブックをシートプレビュ�
 | 印刷範囲・改ページ | ページ レイアウトの「印刷範囲」（印刷範囲の設定（選んだ範囲。複数の範囲も）・クリア）、「改ページ」（改ページの挿入（アクティブセルの上と左）・改ページの解除・すべての改ページを解除）。改ページ プレビューでは、改ページの線をドラッグして移動できます（Excel と同じく、動かした改ページは手動（実線）になり、通り越した手動の改ページは消えます。1 ページに収まらない位置まで下・右へ動かすと、収まるように拡大/縮小が小さくなります。印刷範囲の外へドラッグすると解除します。Esc で取り消し）。印刷範囲の青い枠の辺をドラッグすると、印刷範囲を変更します。横・縦のページ数に合わせて印刷しているシートでは、その向きの改ページは動かせません |
 | ページ設定 | ページ レイアウトの「余白」（標準・広い・狭い・ユーザー設定の余白）、「印刷の向き」（縦・横）、「サイズ」（A4・A3・A5・B4・B5・レター・リーガル・はがき）、「印刷タイトル」、拡大縮小印刷の「横」「縦」（収めるページ数。自動のほうは必要なだけ）と「拡大/縮小」（10〜400%）、シートのオプションの枠線・見出しの「表示」「印刷」。グループの右下のボタンと各メニューの「…」から、Excel と同じ「ページ設定」ダイアログを開きます: ページ（向き・拡大縮小・次のページ数に合わせて印刷・用紙サイズ・先頭ページ番号）、余白（上下左右・ヘッダー・フッターを cm で。ページ中央の水平・垂直）、ヘッダー/フッター（左側・中央部・右側。ページ番号 `&P`・ページ数 `&N`・日付 `&D`・時刻 `&T`・ファイル名 `&F`・シート名 `&A` を挿入するボタン）、シート（印刷範囲・タイトル行・タイトル列・枠線・白黒印刷・行列番号・ページの方向）。Excel と同じくブックに保存します |
 | ページ レイアウト表示 | 表示の「ページ レイアウト」は、シートを印刷される用紙ごとに並べて表示します（用紙・余白・拡大縮小・ヘッダーとフッター・印刷タイトル・枠線と見出しの印刷を反映します）。ヘッダーかフッターをクリックすると、ページ設定のヘッダー/フッターを開きます。セルをクリックすると選択でき（Shift+クリックで範囲）、数式バーでの入力・リボンの書式・コピーと貼り付け・Delete が使えます。セルに直接入力するには、セルをダブルクリックして標準の表示に戻ります |
+| 保護 | 校閲の「シートの保護」（ホームの書式・シート見出しの右クリックからも。パスワードと、許可する操作）と「ブックの保護」（シート構成。パスワードは省略可で、入力すると確認のためにもう一度聞きます）。ブックを保護している間は、Excel と同じく、シートの挿入・削除・名前の変更・移動・コピー・非表示・再表示・見出しの色の変更を「ブックは保護されています。変更できません。」と断ります（セルの編集はできます）。保護している間は「ブックの保護」が押された状態になり、もう一度押すと（パスワードがあれば入力して）解除します |
 | 印刷 | ページ レイアウトの「印刷プレビュー」（Ctrl+P。VS Code では Ctrl+P はエディターのキーなので、ボタンから）は、印刷されるページを 1 ページずつ表示します（◀ ▶・PageUp / PageDown・ホイールでページを移動）。「印刷」でブラウザーの印刷ダイアログを開きます（用紙のサイズと向きはページ設定のとおり）。VS Code のシートプレビューは印刷できないので、印刷するページを既定のブラウザーで開いて、そこで印刷します。ページの区切りは改ページ プレビューと同じ計算で、プリンターによって Excel と 1 行・1 列ずれることがあります |
 | テーブル | 挿入の「テーブル」、Ctrl+T / Ctrl+L（範囲と、先頭行を見出しにするかを選ぶ。見出しが無ければ「列1」… の行を挿入します） |
 | ハイパーリンク | 挿入の「リンク」、Ctrl+K、右クリックの「リンク」（Web ページ・ファイル・メールか、ブック内のセル・名前。表示文字列とヒント）。右クリックの「リンクの編集」「リンクの削除」 |
@@ -96,7 +97,7 @@ ras book edit Book.xlsm --set A1=x -o build/edited.xlsm                 # 別の
 | データ | `sort`・`filter`・`filterBy`・`advancedFilter`・`showAll`・`removeDuplicates`・`textToColumns`（区切り位置）・`table`・`validation`・`validate`・`name`（名前の定義） |
 | リンク・メモ | `link`・`note`・`externalLink`（ほかのブックへのリンクの解除・変更・更新） |
 | 図形・画像・コントロール・グラフ | `shape`・`picture`・`chart`（グラフ）・`object`・`control`・`activeX`・`macro`（マクロの登録） |
-| シート | `sheet`（`add` / `copy` / `remove` / `rename`）・`tabColor`・`sheetVisible`・`moveSheet`・`protect`・`standardWidth`・`view`（表示）・`printArea`・`pageSetup`（ページ設定）・`pageBreak` |
+| シート | `sheet`（`add` / `copy` / `remove` / `rename`）・`tabColor`・`sheetVisible`・`moveSheet`・`protect`・`protectWorkbook`（ブックの保護）・`standardWidth`・`view`（表示）・`printArea`・`pageSetup`（ページ設定）・`pageBreak` |
 
 例:
 
@@ -135,6 +136,7 @@ ras book edit Book.xlsm --op '{"op":"advancedFilter","sheet":"Sheet1","range":"A
 ras book edit Book.xlsm --op '{"op":"view","sheet":"Sheet1","view":"pageBreakPreview","zoom":70,"gridlines":false,"headings":false}'   # 表示の設定（"view": normal / pageBreakPreview / pageLayout）
 ras book edit Book.xlsm --op '{"op":"printArea","sheet":"Sheet1","range":"A1:H40"}'   # 印刷範囲（"A1:H40 J1:K5" で複数、"off":true でクリア）
 ras book edit Book.xlsm --op '{"op":"pageSetup","sheet":"Sheet1","orientation":"landscape","paperSize":"a4","fitToPages":{"wide":1,"tall":0},"margins":"narrow","header":{"center":"&A"},"footer":{"right":"&P / &N"},"titleRows":"1:2"}'   # ページ設定（指定したものだけ変わる。"orientation": portrait / landscape、"paperSize": a4 / a3 / a5 / b4 / b5 / letter / legal / hagaki か XlPaperSize の番号、"scale": 10〜400（%）か "fitToPages": {"wide":横のページ数,"tall":縦のページ数}（0 は自動。false で解除）、"margins": normal / wide / narrow か {"left":1.8,"right":1.8,"top":1.9,"bottom":1.9,"header":0.8,"footer":0.8}（cm。"unit":"mm" / "in" / "pt" も）、"centerHorizontally"・"centerVertically"、"header"・"footer": {"left":…,"center":…,"right":…}（&P ページ番号・&N ページ数・&D 日付・&T 時刻・&F ファイル名・&A シート名。false で消す）、"titleRows":"1:2"・"titleColumns":"A:B"（false で解除）、"printGridlines"・"printHeadings"・"blackAndWhite"、"order": downThenOver / overThenDown、"firstPageNumber": 番号 / "auto"）
+ras book edit Book.xlsm --op '{"op":"protectWorkbook","password":"secret"}'   # ブックの保護（シート構成。"password" は省略可。{"op":"protectWorkbook","on":false,"password":"secret"} で解除（パスワードが違えばエラー）。`ras book edit` 自身は、保護しているブックでもシートを変える編集を断りません）
 ras book edit Book.xlsm --op '{"op":"pageBreak","sheet":"Sheet1","at":"A21"}'   # 改ページ（セルの上と左。"off":true で解除、"reset":true ですべて解除。{"op":"pageBreak","move":"row","from":"A40","to":"A30"} で、40 行目から始まるページの改ページを 30 行目へ移動（列は "move":"column" と "I1" などのセル。"to" の代わりに "off":true で範囲の外へ））
 ras book edit Book.xlsm --op '{"op":"fit","sheet":"Sheet1","range":"A:D"}'   # 列の幅の自動調整（"3:10" で行の高さ。"range":"A1:D20","columns":true でそのセルだけに合わせる。文字の幅はフォントの名前と大きさから見積もる）
 ras book edit Book.xlsm --op '{"op":"group","sheet":"Sheet1","range":"2:9"}'   # 行のグループ化（"B:D" で列。重ねると 1 レベル深くなる。8 レベルまで。{"op":"ungroup",…} で解除）

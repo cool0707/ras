@@ -36,6 +36,10 @@
         }
         if (tools.showGrid) tools.showGrid.checked = view.sheet.gridLines !== false;
         if (tools.showHeadings) tools.showHeadings.checked = view.sheet.headings !== false;
+        if (tools.protectSheet) {
+            tools.protectSheet.classList.toggle("on", !!view.sheet.protection);
+            tools.protectSheet.setAttribute("aria-pressed", String(!!view.sheet.protection));
+        }
         showPageTools();
     }
     // 改ページ プレビュー: outside the pages gray; the pages framed in blue, the breaks Excel
@@ -465,6 +469,8 @@
         paperSize: '<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3"/><path d="M5.5 12.5h5M5.5 11.5v2M10.5 11.5v2" stroke-opacity=".7"/>',
         printTitles: '<rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 6h13M5.5 2.5v11"/><path d="M1.5 2.5h13v3.5h-13zM1.5 6h4v7.5h-4z" fill="currentColor" fill-opacity=".25" stroke="none"/>',
         printPreview: '<path d="M4.5 6.5v-5h7v5"/><rect x="1.5" y="6.5" width="13" height="5"/><path d="M4.5 9.5h7v5h-7z" fill="var(--surface, #fff)"/><path d="M6 11.5h4M6 13h2.5"/>',
+        protectSheet: '<rect x="1.5" y="2.5" width="10" height="11"/><path d="M1.5 6h10M5 2.5v11" stroke-opacity=".6"/><rect x="8.5" y="9.5" width="6" height="5" rx="1" fill="var(--surface, #fff)"/><path d="M10 9.5V8a1.5 1.5 0 0 1 3 0v1.5"/>',
+        protectBook: '<path d="M2.5 2.5h8v11h-8z"/><path d="M4.5 2.5v11" stroke-opacity=".6"/><rect x="8.5" y="9.5" width="6" height="5" rx="1" fill="var(--surface, #fff)"/><path d="M10 9.5V8a1.5 1.5 0 0 1 3 0v1.5"/>',
         printArea: '<rect x="2.5" y="1.5" width="11" height="13"/><rect x="4.5" y="4" width="7" height="6" stroke-dasharray="1.5 1"/><path d="M4.5 12h7"/>',
         pageBreaks: '<path d="M3.5 1.5h9v5h-9zM3.5 9.5h9v5h-9z"/><path d="M1 8h14" stroke-dasharray="2 1.2"/>',
         chart: '<path d="M1.5 1.5v13h13"/><rect x="4" y="8" width="2.5" height="6.5" fill="currentColor" stroke="none"/><rect x="7.5" y="4" width="2.5" height="10.5" fill="currentColor" stroke="none"/><rect x="11" y="6.5" width="2.5" height="8" fill="currentColor" stroke="none"/>',
@@ -1422,6 +1428,35 @@
         stack();
         button("showDetail", { icon: "showDetail", label: T("詳細データの表示", "Show Detail"), showLabel: true, title: T("詳細データの表示: 折りたたまれているグループの行・列を表示します", "Show Detail: shows the rows or columns of a collapsed group"), edits: true, act: () => showDetail(true) });
         button("hideDetail", { icon: "hideDetail", label: T("詳細を表示しない", "Hide Detail"), showLabel: true, title: T("詳細を表示しない: グループの行・列を折りたたみます", "Hide Detail: collapses the rows or columns of a group"), edits: true, act: () => showDetail(false) });
+
+        // ---- 校閲
+        const reviewTab = tab("review", T("校閲", "Review"));
+        group(reviewTab, T("保護", "Protect"));
+        button("protectSheet", {
+            icon: "protectSheet",
+            label: T("シートの\n保護", "Protect\nSheet"),
+            large: true,
+            cls: "two",
+            edits: true,
+            title: T("シートの保護: ロックしたセルの内容をほかの人が変更できないようにします（保護しているシートでは、保護を解除します）", "Protect Sheet: keeps others from changing the locked cells (on a protected sheet: takes the protection off)"),
+            act: () => {
+                const sheet = view && view.sheet;
+                if (!sheet) return;
+                if (sheet.protection) askUnprotect(sheet);
+                else askProtect(sheet);
+            },
+        });
+        button("protectBook", {
+            icon: "protectBook",
+            label: T("ブックの\n保護", "Protect\nWorkbook"),
+            large: true,
+            cls: "two",
+            edits: true,
+            title: T("ブックの保護: シートの追加・削除・名前の変更・移動・コピー・非表示など、ブックの構成をほかの人が変更できないようにします（保護しているブックでは、保護を解除します）", "Protect Workbook: keeps others from changing the structure of the workbook, such as adding, deleting, renaming, moving, copying and hiding sheets (on a protected workbook: takes the protection off)"),
+            act: askProtectBook,
+        });
+        tools.protectBook.classList.toggle("on", !!bookProtection);
+        tools.protectBook.setAttribute("aria-pressed", String(!!bookProtection));
 
         // ---- 表示
         const viewTab = tab("view", T("表示", "View"));

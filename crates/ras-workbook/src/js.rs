@@ -481,6 +481,9 @@ pub const METHODS: &[&str] = &[
     "names",
     "printArea",
     "setPrintArea",
+    "bookProtection",
+    "protectBook",
+    "unprotectBook",
     "movePageBreak",
     "pageSetup",
     "setPageSetup",
@@ -1031,6 +1034,17 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             b.set_page_break(i, a.b(1), a.u(2), a.b(3))
                 .map(|()| Json::Null)
         }
+        // `Workbook.ProtectStructure` (and whether the protection has a password), `Protect` and
+        // `Unprotect` (an error when the password is not the one it was protected with).
+        "bookProtection" => {
+            let (structure, password) = b.book_protection();
+            Ok(json!({ "structure": structure, "password": password }))
+        }
+        "protectBook" => {
+            b.protect_book(&a.s(0));
+            Ok(Json::Null)
+        }
+        "unprotectBook" => b.unprotect_book(&a.s(0)).map(|()| Json::Null),
         // `HPageBreak.Location` set / `DragOff`: the break of the rows (columns) that starts a
         // page at `from` moved to `to` (null: dragged off the area).
         "movePageBreak" => {

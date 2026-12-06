@@ -5914,3 +5914,88 @@ fn a_page_break_dragged_to_another_row() {
         assert!(parse_ops(&o, Some("Data")).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn the_structure_of_the_workbook_protected() {
+    let workbook = |bytes: &[u8]| part(bytes, "xl/workbook.xml");
+    // With a password: its hash as Excel writes it, before the views of the workbook.
+    let on = apply(BOOK, &ops(r#"{"op":"protectWorkbook","password":"pw"}"#)).unwrap();
+    let xml = workbook(&on);
+    assert!(
+        tag_has(
+            &xml,
+            "<workbookProtection ",
+            &[
+                r#"workbookAlgorithmName="SHA-512""#,
+                r#"workbookSpinCount="100000""#,
+                "workbookHashValue=\"",
+                "workbookSaltValue=\"",
+                r#"lockStructure="1""#
+            ]
+        ),
+        "{xml}"
+    );
+    let at = |name: &str| xml.find(&format!("<{name}")).unwrap_or(usize::MAX);
+    assert!(
+        at("workbookPr") < at("workbookProtection") && at("workbookProtection") < at("bookViews"),
+        "{xml}"
+    );
+    assert_eq!(
+        book_protection(&on).unwrap(),
+        Some(json!({ "structure": true, "password": true }))
+    );
+    assert_eq!(
+        Book::open_bytes(&on).unwrap().book_protection(),
+        (true, true)
+    );
+    // Taken off with its password only (Excel's message for another).
+    let wrong = apply(
+        &on,
+        &ops(r#"{"op":"protectWorkbook","on":false,"password":"PW"}"#),
+    )
+    .unwrap_err();
+    assert!(
+        wrong.contains("入力したパスワードが間違っています"),
+        "{wrong}"
+    );
+    assert!(apply(&on, &ops(r#"{"op":"protectWorkbook","on":false}"#)).is_err());
+    let off = apply(
+        &on,
+        &ops(r#"{"op":"protectWorkbook","on":false,"password":"pw"}"#),
+    )
+    .unwrap();
+    assert!(!workbook(&off).contains("workbookProtection"));
+    assert_eq!(book_protection(&off).unwrap(), None);
+    // Without a password: any takes it off. A workbook not protected stays as it is.
+    let plain = apply(BOOK, &ops(r#"{"op":"protectWorkbook"}"#)).unwrap();
+    assert!(workbook(&plain).contains(r#"<workbookProtection lockStructure="1"/>"#));
+    assert_eq!(
+        book_protection(&plain).unwrap(),
+        Some(json!({ "structure": true, "password": false }))
+    );
+    let off = apply(
+        &plain,
+        &ops(r#"{"op":"protectWorkbook","on":false,"password":"any"}"#),
+    )
+    .unwrap();
+    assert!(!workbook(&off).contains("workbookProtection"));
+    let same = apply(BOOK, &ops(r#"{"op":"protectWorkbook","on":false}"#)).unwrap();
+    assert_eq!(workbook(&same), workbook(BOOK));
+    // Protected again with another password: the new one is the password from then on.
+    let again = apply(&on, &ops(r#"{"op":"protectWorkbook","password":"other"}"#)).unwrap();
+    assert_eq!(workbook(&again).matches("workbookProtection").count(), 1);
+    assert!(
+        apply(
+            &again,
+            &ops(r#"{"op":"protectWorkbook","on":false,"password":"pw"}"#)
+        )
+        .is_err()
+    );
+    assert!(
+        apply(
+            &again,
+            &ops(r#"{"op":"protectWorkbook","on":false,"password":"other"}"#)
+        )
+        .is_ok()
+    );
+}

@@ -802,6 +802,7 @@
     // `show`: the sheet shown when the page is drawn again.
     function postSheet(m, show) {
         if (!editable || busy) return;
+        if (structureLocked()) return;
         if (runMode) {
             showError(RUN_ONLY);
             return;
@@ -813,6 +814,7 @@
     }
     // "挿入": a new sheet after `after`, its name, code name and color asked at once.
     function askNewSheet(after) {
+        if (structureLocked()) return;
         if (!editable || busy) return;
         if (entry) commit(null);
         const form = openDialog(T("シートの挿入", "Insert Sheet"), "sheetdlg");
@@ -863,6 +865,7 @@
     // "名前の変更" (a double click on the tab): the name edited on the tab; Enter (or a click
     // elsewhere) changes it, Esc does not.
     function renameTab(b) {
+        if (structureLocked()) return;
         if (!editable || busy || b.querySelector("input")) return;
         if (entry) commit(null);
         closeMenu();
@@ -916,6 +919,7 @@
         input.select();
     }
     function removeSheet(sheet) {
+        if (structureLocked()) return;
         if (data.sheets.filter((s) => s !== sheet && s.visible === "visible").length === 0) {
             showError(T("表示されているシートがほかに無いため、削除できません。", "There are no other visible sheets, so this one cannot be deleted."));
             return;

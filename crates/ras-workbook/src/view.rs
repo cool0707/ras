@@ -219,8 +219,16 @@ pub fn data_with(
         .into_iter()
         .map(|p| json!({ "path": p, "status": book.link_status(&p) }))
         .collect();
+    // ブックの保護 (シート構成): `{ structure, password }`, as the file has it.
+    let protection = match source {
+        Some(b) => crate::patch::book_protection(b).ok().flatten(),
+        None => {
+            let (structure, password) = book.book_protection();
+            structure.then(|| json!({ "structure": true, "password": password }))
+        }
+    };
     Ok(
-        json!({ "file": file, "sheets": sheets, "names": names, "externalLinks": external, "diff": diff, "active": Json::Null, "images": images.into_inner().list }),
+        json!({ "file": file, "sheets": sheets, "names": names, "externalLinks": external, "protection": protection, "diff": diff, "active": Json::Null, "images": images.into_inner().list }),
     )
 }
 

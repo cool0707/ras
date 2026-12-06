@@ -1667,6 +1667,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         set Name(v) {
             const name = rt.cstr(v);
+            this.$wb.$structure();
             this.$wb.$changed();
             book(() => this.$wb.$book.renameSheet(this.$index(), name));
         }
@@ -1681,6 +1682,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         set Visible(v) {
             const n = typeof v === "boolean" ? (v ? -1 : 0) : rt.cnum(v);
+            this.$wb.$structure();
             this.$wb.$changed();
             book(() => this.$wb.$book.setVisible(this.$index(), n === 0 ? 0 : n === 2 ? 2 : -1));
         }
@@ -1797,6 +1799,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         Delete() {
             const wb = this.$wb;
+            wb.$structure();
             if (wb.$project) raise([this.CodeName], "BeforeDelete", [], this);
             wb.$changed();
             const i = this.$index();
@@ -1825,9 +1828,11 @@ module.exports = function createExcel(rt, addon, options) {
         Move(before, after) {
             const b = opt(before);
             const a = opt(after);
+            this.$wb.$structure();
             if (b === undefined && a === undefined) return sheetElsewhere(this, null, 0, true);
             const target = b !== undefined ? b : a;
             if (!(target instanceof Worksheet)) fail(L("移動先がワークシートではありません", "the destination is not a worksheet"));
+            target.$wb.$structure();
             if (target.$wb !== this.$wb) return sheetElsewhere(this, target.$wb, target.$index() + (b !== undefined ? 0 : 1), true);
             const from = this.$index();
             let to = target.$index() + (b !== undefined ? 0 : 1);
@@ -1849,6 +1854,8 @@ module.exports = function createExcel(rt, addon, options) {
             const wb = this.$wb;
             if (!(target instanceof Worksheet)) fail(L("コピー先がワークシートではありません", "the destination is not a worksheet"));
             const at = target.$index() + (b !== undefined ? 0 : 1);
+            // (A sheet of a protected workbook is copied to another workbook, not within it.)
+            target.$wb.$structure();
             if (target.$wb !== wb) return sheetElsewhere(this, target.$wb, at, false);
             const active = wb.$sheets[wb.$active];
             wb.$changed();
@@ -2034,6 +2041,7 @@ module.exports = function createExcel(rt, addon, options) {
                     return c === null ? false : c;
                 },
                 set Color(v) {
+                    sheet.$wb.$structure();
                     sheet.$wb.$changed();
                     book(() => sheet.$wb.$book.setTabColor(sheet.$index(), v === false || opt(v) === undefined ? null : rt.cnum(v)));
                 },
@@ -2167,6 +2175,7 @@ module.exports = function createExcel(rt, addon, options) {
             const wb = this.$wb;
             let at = b instanceof Worksheet ? b.$index() : a instanceof Worksheet ? a.$index() + 1 : wb.$active;
             let added = null;
+            wb.$structure();
             wb.$changed();
             for (let k = 0; k < n; k++) {
                 const active = wb.$sheets[wb.$active];
@@ -3783,6 +3792,46 @@ module.exports = function createExcel(rt, addon, options) {
         }
         get ReadOnly() {
             return this.$readOnly === true;
+        }
+        /**
+         * ブックの保護 (シート構成): while the structure is protected, sheets are not added,
+         * deleted, renamed, moved, copied within the workbook, hidden or shown, and their tabs
+         * not colored (Excel's error 1004). Kept in the saved workbook, the password as Excel
+         * hashes it.
+         */
+        get ProtectStructure() {
+            return book(() => this.$book.bookProtection()).structure;
+        }
+        /** (Excel no longer protects the windows of a workbook: always False.) */
+        get ProtectWindows() {
+            return false;
+        }
+        /** What changes the sheets of the workbook is refused while its structure is protected. */
+        $structure() {
+            if (this.ProtectStructure) throw new RasError(L("ブックは保護されています。変更できません。", "Workbook is protected and cannot be changed."), 1004, "Microsoft Excel");
+        }
+        /**
+         * `Protect(Password, Structure, Windows)`: the structure protected (unless `Structure`
+         * is False). On a workbook already protected it takes the protection off, as Excel
+         * does: the password must be the one it was protected with.
+         */
+        Protect(password, structure, windows) {
+            const text = opt(password) === undefined ? "" : rt.cstr(password);
+            if (this.ProtectStructure) {
+                this.$changed();
+                book(() => this.$book.unprotectBook(text));
+                return;
+            }
+            if (opt(structure) !== undefined && !rt.cbool(structure)) return;
+            this.$changed();
+            book(() => this.$book.protectBook(text));
+        }
+        /** `Unprotect(Password)`: error 1004 when the password is not the one (any, when it has none). */
+        Unprotect(password) {
+            if (!this.ProtectStructure) return;
+            const text = opt(password) === undefined ? "" : rt.cstr(password);
+            this.$changed();
+            book(() => this.$book.unprotectBook(text));
         }
         get FileFormat() {
             return /\.xlsm$/i.test(this.$name) ? 52 : 51;

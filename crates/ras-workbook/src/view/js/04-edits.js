@@ -2,6 +2,11 @@
 
     function postEdit(ops, keepClip) {
         if (!editable || busy) return false;
+        // (ブックの保護: the sheets stay as they are.)
+        if (bookProtection && ops.some((o) => STRUCTURE_OPS.includes(o.op))) {
+            showError(BOOK_PROTECTED);
+            return false;
+        }
         if (refusedByProtection(ops)) {
             showError(PROTECTED);
             return false;

@@ -277,11 +277,13 @@ pub fn outline(book: &mut Book, file: &str, opts: &Options) -> Result<String, St
         sheets.push((info, regions));
     }
     let names = book.names();
-    let links: Vec<extras::Item> = opts
+    let (links, protection): (Vec<extras::Item>, Vec<extras::Item>) = opts
         .file
         .as_ref()
         .map(|f| extras::book_items(&f.0, &f.1))
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter()
+        .partition(|i| i.kind == Kind::ExternalLink);
     let scope =
         |book: &Book, s: Option<usize>| s.and_then(|i| book.sheet_name(i).map(str::to_string));
     if opts.format == Format::Json {
@@ -297,7 +299,7 @@ pub fn outline(book: &mut Book, file: &str, opts: &Options) -> Result<String, St
         return Ok(format!(
             "{}\n",
             serde_json::to_string_pretty(
-                &json!({ "file": file, "sheets": sheets, "names": names, "externalLinks": links.iter().map(|l| l.json.clone()).collect::<Vec<_>>() })
+                &json!({ "file": file, "sheets": sheets, "names": names, "externalLinks": links.iter().map(|l| l.json.clone()).collect::<Vec<_>>(), "protection": protection.first().map(|p| p.json.clone()) })
             )
             .unwrap_or_default()
         ));
@@ -395,6 +397,14 @@ pub fn outline(book: &mut Book, file: &str, opts: &Options) -> Result<String, St
                 format!("  {}\n", l.text)
             });
         }
+    }
+    // ブックの保護 (シート構成).
+    if let Some(p) = protection.first() {
+        out.push_str(&if md {
+            format!("\n## {}\n\n- {}\n", p.kind.label(), p.text)
+        } else {
+            format!("{}: {}\n", p.kind.label(), p.text)
+        });
     }
     Ok(out)
 }

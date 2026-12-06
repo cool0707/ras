@@ -4341,6 +4341,148 @@ export function go() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `Workbook.Protect` / `Unprotect` / `ProtectStructure` (spec §14.10.8): the same program gave
+/// these lines on Excel 2021 (the passwords, `Protect` on a protected workbook taking the
+/// protection off, and what a protected structure refuses).
+#[test]
+fn the_stand_in_protects_the_workbook_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let mut book = sales();
+    book.add_sheet(1, Some("Sheet2")).unwrap();
+    book.add_sheet(2, Some("Sheet3")).unwrap();
+    let dir = project("standin-protectbook", &mut book, &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r##"function log(s: string) {
+    debug.print(s);
+}
+
+function state(): string {
+    return `${thisWorkbook.protectStructure} ${thisWorkbook.protectWindows} ${thisWorkbook.worksheets.count}`;
+}
+
+export function go() {
+    const wb = thisWorkbook;
+    log(`new ${state()}`);
+    wb.protect();
+    log(`protect ${state()}`);
+    wb.unprotect();
+    log(`unprotect ${state()}`);
+    wb.unprotect();
+    log(`again ${state()}`);
+    wb.protect("pw");
+    log(`password ${state()}`);
+    try { wb.unprotect("wrong"); log("wrong ok"); } catch (e) { log(`wrong ${e.code} ${e.description}`); }
+    try { wb.unprotect(); log("none ok"); } catch (e) { log(`none ${e.code}`); }
+    try { wb.protect("other"); log("other ok"); } catch (e) { log(`other ${e.code}`); }
+    log(`still ${state()}`);
+    // Protected again with its password: the protection goes, as Excel has it.
+    wb.protect("pw");
+    log(`toggle ${state()}`);
+    wb.protect("pw", false);
+    log(`no structure ${state()}`);
+    wb.protect("", true);
+    log(`empty ${state()}`);
+    wb.unprotect("anything");
+    log(`any ${state()}`);
+    wb.protect("pw", true, true);
+    log(`both ${state()}`);
+    // What a protected structure refuses.
+    const ws = Sheet1;
+    try { wb.worksheets.add(); log("add ok"); } catch (e) { log(`add ${e.code}`); }
+    try { ws.name = "Renamed"; log("rename ok"); } catch (e) { log(`rename ${e.code}`); }
+    try { ws.delete(); log("delete ok"); } catch (e) { log(`delete ${e.code}`); }
+    try { ws.move(after: Sheet3); log("move ok"); } catch (e) { log(`move ${e.code}`); }
+    try { ws.copy(after: Sheet3); log("copy ok"); } catch (e) { log(`copy ${e.code}`); }
+    try { ws.visible = xlSheetHidden; log("hide ok"); } catch (e) { log(`hide ${e.code}`); }
+    try { ws.tab.color = 255; log("tab ok"); } catch (e) { log(`tab ${e.code}`); }
+    log(`sheets ${state()} ${ws.name} ${ws.index} ${ws.visible}`);
+    // What it does not.
+    ws.range("H1").value = 5;
+    ws.rows(1).insert();
+    log(`cells ${ws.range("H2").value}`);
+    ws.rows(1).delete();
+    wb.names.add("probe", "=Sheet1!$A$1");
+    log(`name ${wb.names("probe").refersTo}`);
+    wb.names("probe").delete();
+    Sheet2.activate();
+    log(`active ${activeSheet.name}`);
+    Sheet1.activate();
+    wb.unprotect("pw");
+    wb.worksheets.add(after: Sheet3);
+    log(`end ${state()}`);
+}
+
+export function keep() {
+    thisWorkbook.protect("pw");
+}
+"##,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "new false false 3",
+            "protect true false 3",
+            "unprotect false false 3",
+            "again false false 3",
+            "password true false 3",
+            "wrong 1004 入力したパスワードが間違っています。CapsLock キーの状態に注意して、大文字と小文字が正しく使われていることを確認してください。",
+            "none 1004",
+            "other 1004",
+            "still true false 3",
+            "toggle false false 3",
+            "no structure false false 3",
+            "empty true false 3",
+            "any false false 3",
+            "both true false 3",
+            "add 1004",
+            "rename 1004",
+            "delete 1004",
+            "move 1004",
+            "copy 1004",
+            "hide 1004",
+            "tab 1004",
+            "sheets true false 3 Sheet1 1 -1",
+            "cells 5",
+            "name =Sheet1!$A$1",
+            "active Sheet2",
+            "end false false 4",
+        ],
+        "{out}"
+    );
+    // The protection is saved with the workbook, the password as Excel hashes it.
+    let (code, out, err) = ras(&dir, &["run", "keep", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    std::fs::copy(
+        dir.join("build/debug/workbooks/Book.xlsx"),
+        dir.join("Saved.xlsx"),
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["book", "dump", "Saved.xlsx"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("ブックの保護: シート構成（パスワードあり）"),
+        "{out}"
+    );
+    let off = r#"{"op":"protectWorkbook","on":false,"password":"bad"}"#;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Saved.xlsx", "--op", off]);
+    assert_ne!(code, 0);
+    assert!(err.contains("入力したパスワードが間違っています"), "{err}");
+    let off = r#"{"op":"protectWorkbook","on":false,"password":"pw"}"#;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Saved.xlsx", "--op", off]);
+    assert_eq!(code, 0, "{err}");
+    let (_, out, _) = ras(&dir, &["book", "dump", "Saved.xlsx"]);
+    assert!(!out.contains("ブックの保護"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn dialogs_are_answered_without_being_shown() {
     if !has_node() {

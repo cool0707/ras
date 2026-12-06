@@ -201,6 +201,73 @@ impl Book {
         Ok(())
     }
 
+    /// `Workbook.ProtectStructure`, and whether the protection has a password.
+    pub fn book_protection(&self) -> (bool, bool) {
+        match self.file.workbook_protection() {
+            Some(p) if p.lock_structure() => (
+                true,
+                !p.workbook_hash_value().is_empty() || !p.workbook_password_raw().is_empty(),
+            ),
+            _ => (false, false),
+        }
+    }
+
+    /// The structure of the workbook protected, with a password (empty: none), as Excel 2021
+    /// writes it.
+    pub fn protect_book(&mut self, password: &str) {
+        let p = self.file.workbook_protection_mut();
+        p.set_lock_structure(true);
+        p.remove_workbook_password_raw();
+        if password.is_empty() {
+            p.set_workbook_algorithm_name("");
+            p.set_workbook_hash_value("");
+            p.set_workbook_salt_value("");
+            p.set_workbook_spin_count(0);
+        } else {
+            let (hash, salt) = crate::patch::hashed(password);
+            p.set_workbook_algorithm_name("SHA-512");
+            p.set_workbook_hash_value(hash);
+            p.set_workbook_salt_value(salt);
+            p.set_workbook_spin_count(100_000);
+        }
+    }
+
+    /// The protection of the structure taken off: an error when it has a password and
+    /// `password` is not it. A workbook that is not protected stays as it is.
+    pub fn unprotect_book(&mut self, password: &str) -> Result<()> {
+        let Some(p) = self.file.workbook_protection() else {
+            return Ok(());
+        };
+        if !p.lock_structure() {
+            return Ok(());
+        }
+        let some = |s: &str| (!s.is_empty()).then(|| s.to_string());
+        let spin = p.workbook_spin_count();
+        if !crate::patch::hash_fits(
+            password,
+            some(p.workbook_algorithm_name()).as_deref(),
+            some(p.workbook_hash_value()).as_deref(),
+            some(p.workbook_salt_value()).as_deref(),
+            Some(spin),
+            some(p.workbook_password_raw()).as_deref(),
+        ) {
+            return Err(crate::patch::wrong_book_password().into());
+        }
+        let keeps_revisions = p.lock_revision();
+        if keeps_revisions {
+            let p = self.file.workbook_protection_mut();
+            p.set_lock_structure(false);
+            p.remove_workbook_password_raw();
+            p.set_workbook_algorithm_name("");
+            p.set_workbook_hash_value("");
+            p.set_workbook_salt_value("");
+            p.set_workbook_spin_count(0);
+        } else {
+            self.file.remove_workbook_protection();
+        }
+        Ok(())
+    }
+
     /// `PageSetup.PrintTitleRows` / `PrintTitleColumns` of sheet `si`: the first and last of the
     /// rows, and of the columns, repeated on every page (from 0).
     pub fn print_titles(&self, si: usize) -> (TitleLines, TitleLines) {
@@ -323,6 +390,28 @@ mod tests {
         assert_eq!(again.print_area(0), "$A$1:$C$9");
         assert_eq!(again.print_titles(0), (Some((0, 1)), None));
         assert_eq!(again.print_area(1), "");
+    }
+
+    #[test]
+    fn the_protection_of_the_workbook_is_kept_in_the_saved_workbook() {
+        let mut b = Book::new_book();
+        assert_eq!(b.book_protection(), (false, false));
+        b.unprotect_book("any").unwrap();
+        b.protect_book("pw");
+        let mut again = Book::open_bytes(&b.to_bytes().unwrap()).unwrap();
+        assert_eq!(again.book_protection(), (true, true));
+        assert!(again.unprotect_book("wrong").is_err());
+        assert!(again.unprotect_book("").is_err());
+        again.unprotect_book("pw").unwrap();
+        assert_eq!(again.book_protection(), (false, false));
+        // Without a password: any password takes it off.
+        again.protect_book("");
+        let mut third = Book::open_bytes(&again.to_bytes().unwrap()).unwrap();
+        assert_eq!(third.book_protection(), (true, false));
+        third.unprotect_book("anything").unwrap();
+        assert_eq!(third.book_protection(), (false, false));
+        let bytes = third.to_bytes().unwrap();
+        assert_eq!(crate::patch::book_protection(&bytes).unwrap(), None);
     }
 
     #[test]
