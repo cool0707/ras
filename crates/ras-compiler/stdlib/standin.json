@@ -500,7 +500,8 @@
    "Top",
    "TopLeftCell",
    "Visible",
-   "Width"
+   "Width",
+   "progID"
   ],
   "excel": []
  },
@@ -905,6 +906,51 @@
   ],
   "excel": []
  },
+ "DisplayFormat": {
+  "members": [
+   "Borders",
+   "Font",
+   "Interior",
+   "NumberFormat"
+  ],
+  "excel": []
+ },
+ "SeriesCollection": {
+  "members": [
+   "Count",
+   "Item"
+  ],
+  "excel": []
+ },
+ "ChartTitle": {
+  "members": [
+   "Caption",
+   "Delete",
+   "Text"
+  ],
+  "excel": []
+ },
+ "Legend": {
+  "members": [
+   "Delete",
+   "Position"
+  ],
+  "excel": []
+ },
+ "OLEFormat": {
+  "members": [
+   "Object",
+   "progID"
+  ],
+  "excel": []
+ },
+ "GroupShapes": {
+  "members": [
+   "Count",
+   "Item"
+  ],
+  "excel": []
+ },
  "FileDialog": {
   "members": [
    "AllowMultiSelect",
@@ -988,6 +1034,11 @@
    "rightmargin",
    "topmargin",
    "zoom"
+  ]
+ },
+ "Tab": {
+  "saved": [
+   "color"
   ]
  },
  "VBA": {

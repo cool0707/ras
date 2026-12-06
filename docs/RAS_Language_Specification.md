@@ -367,6 +367,7 @@ End Function
 * **`getOpenFilename` の配列:** Excel が返す配列は 1 始まりだが、RAS の配列はすべて 0 始まりのため（§13.3）、生成する VBA はランタイム `RAS_Rebase1` で 0 始まりに直す。`typeof` は `"Variant()"`。
 * **既存のコード:** `const ws: Excel.Worksheet = activeSheet;` や `activeSheet.cells(1, 1)` はそのままコンパイルでき、警告（`W0306` / `W0305`）が出る。
 * **ユニオン型にしていないもの:** 値が引数や状況でさまざまに変わるもの（`selection`、`application.inputBox`・`evaluate`・`run`・`caller`、`Range.value` など）、`Null` を返しうるもの、引数の有無で単体とコレクションが変わるもの（`chartObjects(...)` など）は `object` / `any` のまま。セルのエラー値を返しうるもの（`Range.value` など）は `cellValue`（§2.6.6）。
+* **クラスが 1 つに決まっているもの:** タイプ ライブラリでは Object を返すが、返るオブジェクトのクラスが 1 つに決まっているもの（`ChartObjects.item`・`OLEObjects.item`・`FormatConditions.add`）は、そのクラス（`Excel.ChartObject` など）にしている。
 
 ```typescript
 const f = application.getOpenFilename("Excel ブック,*.xlsx", 1, "開くブック", "開く", true);
@@ -4228,10 +4229,10 @@ ras book samples test/fixtures/samples.json --check    # ファイルがレシ�
   | `W0510` | Excel 互換レイヤーが再現するオブジェクト（`Application` / `Workbook` / `Worksheet` / `Range` / `Characters` / `Window` / `SortFields` / `ListRows` / `FileDialog` など。一覧は「Excel 互換レイヤーの対応状況」）にないメンバー、互換レイヤーに無いオブジェクトの型（`Excel.Chart` / `Excel.ChartObject` / `Excel.ChartObjects`）を書いたところ、互換レイヤーが計算できないワークシート関数（`WorksheetFunction`）、ランタイムにない VBA の標準関数 | 438（VBA の標準関数は 445） |
   | `W0511` | Excel そのものが必要な操作（`application.run`（文字列でプロジェクトの関数を指定したものを除く）と `types/*.d.ras` の手書き VBA、`getOpenFilename` / `getSaveAsFilename` / `fileDialog`） | 445 |
   | `W0512` | 作れない COM オブジェクト（`createObject("...")` に文字列リテラルで書いた ProgID、`new` するホストのクラス。`Scripting.FileSystemObject`・`Scripting.Dictionary`・`VBScript.RegExp`・`ADODB.Stream`・`Excel.Application` 以外）、得られないオブジェクト（`getObject` に文字列リテラルで書いたクラス。Excel のもの以外。パスが `""` なら作れるもの以外） | 429 |
-  | `W0513` | 互換レイヤーがブックに保存しない書式の設定（`Font` / `Interior` / `Borders` / `Border` / `PageSetup` のうち、保存するもの以外。設定はできるが、実行中に設定した値を返すだけで、ブックの元の値は読めない） | なし |
+  | `W0513` | 互換レイヤーがブックに保存しない書式の設定（`Font` / `Interior` / `Borders` / `Border` / `PageSetup` / `Tab` のうち、保存するもの以外。設定はできるが、実行中に設定した値を返すだけで、ブックの元の値は読めない） | なし |
   | `W0514` | 互換レイヤーで使えない引数の値（`sortFields.add` / `add2` の `sortOn` の値以外（色・アイコン））。数値・列挙型のメンバーで書いた引数だけを検査する | 1004 |
 
-  互換レイヤーにあるメンバーの一覧（`crates/ras-compiler/stdlib/standin.json`）は、互換レイヤーの実装から `tools/standin/members.js` で作り、自動テストで実装と一致することを確かめる。`Font` / `Interior` / `Border` / `PageSetup` について、ブックに保存する設定の一覧も同じく作る。検査するのは、型の分かっているメンバーの参照だけである（`any` / `object` のメンバー（型定義で `object` を返す `Range.areas` などが返すオブジェクトのメンバーを含む）と、ユニオン型の値のメンバーは検査しない）。互換レイヤーに無いオブジェクト（`Excel.Chart` など）は、そのメンバーではなく、型を書いたところ（変数・引数の型、`as`）で 1 回警告する（そのオブジェクトを返すメンバー（`ws.chartObjects()` など）は、そのメンバーが警告される）。引数の値は、上の `W0514` のものだけを検査する（ほかのシートを参照する数式のあるシートの別のブックへのコピー（Excel では外部参照になる）など、ブックの中身によるものは実行するまで分からないため検査しない）。
+  互換レイヤーにあるメンバーの一覧（`crates/ras-compiler/stdlib/standin.json`）は、互換レイヤーの実装から `tools/standin/members.js` で作り、自動テストで実装と一致することを確かめる。`Font` / `Interior` / `Border` / `PageSetup` / `Tab` について、ブックに保存する設定の一覧も同じく作る。検査するのは、型の分かっているメンバーの参照だけである（`any` / `object` のメンバー（型定義で `object` を返すメンバー（互換レイヤーに無いオブジェクトを返す `Worksheet.queryTables` など、値によって種類の変わる `selection`・`FormatConditions.item` など、引数の有無で単体とコレクションが変わる `Worksheet.chartObjects(...)` など。§2.6.5）が返すオブジェクトのメンバーを含む）と、ユニオン型の値のメンバーは検査しない）。互換レイヤーに無いオブジェクト（`Excel.Chart` など）は、そのメンバーではなく、型を書いたところ（変数・引数の型、`as`）で 1 回警告する（そのオブジェクトを返すメンバー（`ws.chartObjects()` など）は、そのメンバーが警告される）。引数の値は、上の `W0514` のものだけを検査する（ほかのシートを参照する数式のあるシートの別のブックへのコピー（Excel では外部参照になる）など、ブックの中身によるものは実行するまで分からないため検査しない）。
 
 ### 14.16 シートの追加・複製・削除・名前の変更（`ras sheet`）
 

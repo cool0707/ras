@@ -50,7 +50,7 @@ description: 言語仕様（Draft v0.7）とコマンドの実装状況、仕様
 | §7 CLI・VS Code 拡張 | 一部 | 上の表のとおり |
 | §15 プロジェクト構成・`ras.toml`・同梱の型定義 | 一部 | Excel / VBA / Office の型定義を同梱し、メンバーとグローバルを camelCase で参照する（§15.3.1）。`Scripting`（`FileSystemObject`・`Dictionary`）と `VBScript.RegExp` の型定義も同梱し、VBA には遅延バインディングで出力する（§15.3）。プロジェクトの間で共有するモジュール（`[[shared]]`、§15.2.1）は実装済み。`ras typegen`（§15.3）と `vba:` インポート（§14.7.6）も実装済み |
 | §14.13 CLI からの実行（`ras run`） | 実装済み | Excel 互換レイヤーでだけ実行する（実際の Excel に対する実行は `ras excel run`（§14.17、Windows のみ）か VS Code のデバッグ実行を使う）。ユーザーフォームの表示はエラーになる。引数のある関数・`@udf` の呼び出し（`--arg`）と、利用者の操作による `@on` のハンドラの起動（`--event`、テストでは `simulate`）は実装済み |
-| §14.15 機械可読の診断・エラーの説明・互換レイヤーで使えない API の警告 | 一部 | `--message-format json`、`ras explain`（すべてのコード）、`ras check --target stand-in`（W0510〜W0514。互換レイヤーが作る `Characters`・`Window`・`SortFields`・`ListRows` などのメンバーと、互換レイヤーに無い `Excel.Chart` などの型も警告する。型定義で `object` を返すメンバーが返すもののメンバーは検査しない）は実装。診断の「関連する位置」（`related`）は、二重の宣言（`E0101`）の最初の宣言を出す。ユーザーフォームの検査の結果も JSON で出す。`ras doc`（API を CLI で引く、互換レイヤーの対応状況の一覧 `--stand-in`）と、言語サーバーのクイック情報への互換レイヤーで使えるかの表示は実装 |
+| §14.15 機械可読の診断・エラーの説明・互換レイヤーで使えない API の警告 | 一部 | `--message-format json`、`ras explain`（すべてのコード）、`ras check --target stand-in`（W0510〜W0514。互換レイヤーが作る `Characters`・`Window`・`SortFields`・`ListRows` などのメンバーと、互換レイヤーに無い `Excel.Chart` などの型も警告する。`Range.areas`・`Worksheet.hPageBreaks`・`tab`・`Range.displayFormat` などが返すもののメンバーも検査する。型定義で `object` を返すメンバー（互換レイヤーに無いオブジェクトを返すもの、値や引数の有無で種類が変わるもの）が返すもののメンバーは検査しない）は実装。診断の「関連する位置」（`related`）は、二重の宣言（`E0101`）の最初の宣言を出す。ユーザーフォームの検査の結果も JSON で出す。`ras doc`（API を CLI で引く、互換レイヤーの対応状況の一覧 `--stand-in`）と、言語サーバーのクイック情報への互換レイヤーで使えるかの表示は実装 |
 
 ### Excel との連携（同期・書き込み・ユーザーフォーム・Excel での実行）
 
