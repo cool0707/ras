@@ -1160,6 +1160,17 @@ impl<'p> Lowerer<'p> {
         VExpr::Name(qualifier).member(name)
     }
 
+    /// `Module.name` for a name the compiler makes, one of its kind in the project (`New_Circle_`,
+    /// a static field `Circle__count`): where the module's name means something else, the name
+    /// is written alone.
+    pub(crate) fn module_generated_member(&mut self, module: ModuleId, name: String) -> VExpr {
+        let qualifier = &self.prog.modules[module].vba_name;
+        if self.hides_name(qualifier) && !self.hides_name(&name) {
+            return VExpr::Name(name);
+        }
+        self.module_member(module, name)
+    }
+
     /// Whether `name` means a member of the class or the module being written, or a local of
     /// the procedure (compared without case, as VBA does).
     fn hides_name(&self, name: &str) -> bool {
@@ -1191,6 +1202,18 @@ impl<'p> Lowerer<'p> {
             return false;
         }
         let md = &self.prog.modules[self.pc.emit_module];
+        // In a sheet's, the workbook's or a form's module, VBA reads the name as `Me.<name>`
+        // when the object has a member or a control of the name (`Shapes`, `Names`, `Controls`).
+        if let Some(object) = &md.form {
+            if names::is_document_member(name, object.kind)
+                || object
+                    .decl
+                    .as_ref()
+                    .is_some_and(|d| d.controls.iter().any(|c| eq(&c.name)))
+            {
+                return true;
+            }
+        }
         md.fns.iter().any(|&f| {
             !matches!(self.prog.fns[f].kind, FnKind::Main | FnKind::ModInit)
                 && eq(self.prog.fns[f].vba_name())
@@ -2369,8 +2392,7 @@ impl<'p> Lowerer<'p> {
         let fname = names::member_ident(&fld.name);
         if fld.is_static {
             let sname = format!("{}_{}", names::member_ident(&def.name), fld.name);
-            let md = &self.prog.modules[def.module];
-            return VExpr::Name(md.vba_name.clone()).member(sname);
+            return self.module_generated_member(def.module, sname);
         }
         let public_array = fld.vis == Visibility::Public && fty.is_array();
         match object {

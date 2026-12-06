@@ -2477,7 +2477,10 @@ module.exports = function createExcel(rt, addon, options) {
                 return this.$must[key];
             },
             set(v) {
-                this.$set(key, text ? rt.cstr(v) : rt.cbool(v));
+                const value = text ? rt.cstr(v) : rt.cbool(v);
+                // Excel's VBA takes 254 characters of an input message, though a file may hold 255.
+                if (key === "prompt" && value.length > 254) fail(L("入力時メッセージは 254 文字までです", "the input message is at most 254 characters"));
+                this.$set(key, value);
             },
             configurable: true,
         });
@@ -2516,8 +2519,12 @@ module.exports = function createExcel(rt, addon, options) {
             const kind = { 1: "cellIs", 2: "expression" }[rt.cnum(type)];
             if (kind === undefined) rt.unsupported(L("FormatConditions.Add の xlCellValue・xlExpression 以外の種類（AddColorScale・AddDatabar なども）", "kinds of FormatConditions.Add other than xlCellValue and xlExpression (and AddColorScale, AddDatabar, ...)"));
             if (r.$rest.length) rt.unsupported(L("複数の範囲への FormatConditions.Add", "FormatConditions.Add on a range of several areas"));
-            const op = opt(operator) === undefined ? "between" : keyOf(OPERATORS, rt.cnum(operator));
+            // Excel: a cell value rule needs its comparison, and between / not between two values
+            // (error 449, "Argument not optional"); a comparison it does not know is error 5.
+            if (kind === "cellIs" && opt(operator) === undefined) rt.raise(449);
+            const op = kind === "cellIs" ? keyOf(OPERATORS, rt.cnum(operator)) : "between";
             if (op === undefined) rt.raise(5);
+            if ((op === "between" || op === "notBetween") && kind === "cellIs" && opt(formula2) === undefined) rt.raise(449);
             r.$sheet.$wb.$changed();
             const priority = book(() => r.$book.addCondition(r.$i, ...r.$bounds(), { type: kind, operator: op, formula1: ruleFormula(formula1, false), formula2: ruleFormula(formula2, false) }));
             return new FormatCondition(r.$sheet, priority);

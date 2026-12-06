@@ -331,6 +331,9 @@ fn escape(text: &str, quotes: bool) -> String {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' if quotes => out.push_str("&quot;"),
+            // In an attribute, a parser reads a tab or a line feed as a blank.
+            '\t' if quotes => out.push_str("&#9;"),
+            '\n' if quotes => out.push_str("&#10;"),
             '\t' | '\n' => out.push(c),
             '\r' => out.push_str("&#13;"),
             c if (c as u32) < 0x20 || c == '\u{FFFE}' || c == '\u{FFFF}' => {}
@@ -345,12 +348,64 @@ pub fn escape_text(text: &str) -> String {
     escape(text, false)
 }
 
-/// `text` as the value of an attribute in double quotes. (It is right as the content of an
-/// element too.)
-// A tab and a line feed are written as they are, which a parser reads as blanks in an attribute:
-// ROADMAP 40.
+/// `text` as the value of an attribute in double quotes, tabs and line feeds as character
+/// references. (It is right as the content of an element too.)
 pub fn escape_attr(text: &str) -> String {
     escape(text, true)
+}
+
+/// A string as Excel writes it in its parts (`ST_Xstring`): `_xHHHH_` is the character HHHH
+/// (`_x000a_` a line feed, `_x005F_` an underscore that would start such an escape).
+pub fn decode_xstring(text: &str) -> String {
+    if !text.contains("_x") {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("_x") {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        match xstring_escape(tail) {
+            Some(c) => {
+                out.push(c);
+                rest = &tail[7..];
+            }
+            None => {
+                out.push_str("_x");
+                rest = &tail[2..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The character of the `_xHHHH_` that `text` starts with.
+fn xstring_escape(text: &str) -> Option<char> {
+    let b = text.as_bytes();
+    if b.len() < 7 || !text.starts_with("_x") || b[6] != b'_' {
+        return None;
+    }
+    let hex = &text[2..6];
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    char::from_u32(u32::from_str_radix(hex, 16).ok()?)
+}
+
+/// `text` with Excel's escapes ([`decode_xstring`]), for a writer that leaves control characters
+/// as they are (an attribute's line feed would be read as a blank): control characters as
+/// `_xHHHH_`, and a `_` that would start such an escape as `_x005F_`.
+pub fn encode_xstring(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (i, c) in text.char_indices() {
+        if (c == '_' && xstring_escape(&text[i..]).is_some()) || (c as u32) < 0x20 {
+            out.push_str(&format!("_x{:04X}_", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// An element and where it is.
@@ -615,6 +670,19 @@ mod tests {
         assert_eq!(escape_attr("a\"<&>"), "a&quot;&lt;&amp;&gt;");
         assert_eq!(escape_text("a\"<&>"), "a\"&lt;&amp;&gt;");
         assert_eq!(escape_text("a\r\n\u{1}b"), "a&#13;\nb");
+        assert_eq!(escape_attr("a\nb\tc"), "a&#10;b&#9;c");
+        assert_eq!(
+            decode_xstring("x1_x000a_x2_x0009_t _x005F_x000a_ _xZZ_"),
+            "x1\nx2\tt _x000a_ _xZZ_"
+        );
+        assert_eq!(
+            encode_xstring("a\nb_x000a_c_d"),
+            "a_x000A_b_x005F_x000a_c_d"
+        );
+        assert_eq!(
+            decode_xstring(&encode_xstring("a\nb_x000a_c_d")),
+            "a\nb_x000a_c_d"
+        );
         assert_eq!(
             unescape("&lt;&amp;&#x41;&#66; & b; &nosuch;"),
             "<&AB & b; &nosuch;"

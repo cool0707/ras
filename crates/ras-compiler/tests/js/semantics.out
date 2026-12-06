@@ -5,6 +5,7 @@ sort 1,2,3
 div 3 3.5 -3 1 1024
 str x=0.3 y=1.5 z=true n=1E+20
 class 12.566 2 true cool 5
+generic true false true
 struct 3 4
 map 1 0 true 2 ab
 caught 11 0 で除算しました。

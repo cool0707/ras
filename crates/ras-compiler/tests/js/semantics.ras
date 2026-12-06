@@ -9,6 +9,10 @@ class Circle implements Shape {
     area(): double { return Math.PI * this.r * this.r; }
     get radius(): double { return this.r; }
 }
+class Box<T> {
+    value: T;
+    constructor(v: T) { this.value = v; }
+}
 struct Point { x: int; y: int; }
 struct Pt { x: int; y: int; tag?: string; }
 function label(a: int, b: int = 2, c: string = "x"): string { return `${a}/${b}/${c}`; }
@@ -83,6 +87,10 @@ export function run() {
     console.log("str", `x=${0.1 + 0.2} y=${1.5} z=${true} n=${100000000000000000000.0}`);
     const c = new Circle(2);
     console.log("class", c.area().toFixed(3), c.radius, c instanceof Circle, describe(Color.Blue), Color.Green);
+    // VBA has a class for each type argument (`Box__Long`): a `Box<string>` is not a `Box<int>`.
+    const bi: object = new Box<int>(1);
+    const bs: object = new Box<string>("a");
+    console.log("generic", bi instanceof Box<int>, bs instanceof Box<int>, bs instanceof Box<string>);
     let p: Point;
     p.x = 3;
     let q = p;

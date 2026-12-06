@@ -246,7 +246,7 @@ impl Validation {
             ("prompt", &self.prompt),
         ] {
             if !v.is_empty() {
-                attr(k, v);
+                attr(k, &ras_ovba::xml::encode_xstring(v));
             }
         }
         attr("sqref", refs);
@@ -301,12 +301,12 @@ impl Validation {
             allow_blank: flag("allowBlank"),
             no_drop_down: flag("showDropDown"),
             show_input: flag("showInputMessage"),
-            prompt_title: text("promptTitle"),
-            prompt: text("prompt"),
+            prompt_title: ras_ovba::xml::decode_xstring(&text("promptTitle")),
+            prompt: ras_ovba::xml::decode_xstring(&text("prompt")),
             show_error: flag("showErrorMessage"),
             error_style: text("errorStyle"),
-            error_title: text("errorTitle"),
-            error: text("error"),
+            error_title: ras_ovba::xml::decode_xstring(&text("errorTitle")),
+            error: ras_ovba::xml::decode_xstring(&text("error")),
             ime: text("imeMode"),
             ranges: ranges(&sqref),
         }

@@ -1364,7 +1364,7 @@ impl Book {
                 let mut j = json!({ "r": at.row, "c": at.col });
                 j[if h.location() { "to" } else { "url" }] = json!(h.url());
                 if !h.tooltip().is_empty() {
-                    j["tip"] = json!(h.tooltip());
+                    j["tip"] = json!(ras_ovba::xml::decode_xstring(h.tooltip()));
                 }
                 Some(j)
             })

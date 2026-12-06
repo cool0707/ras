@@ -71,7 +71,7 @@ pub(crate) fn names_of(bytes: &[u8]) -> Result<Vec<Json>> {
             j["sheet"] = json!(s);
         }
         if let Some(c) = n.attr(&doc, "comment").filter(|c| !c.is_empty()) {
-            j["comment"] = json!(c);
+            j["comment"] = json!(ras_ovba::xml::decode_xstring(&c));
         }
         out.push(j);
     }
@@ -230,7 +230,10 @@ pub(super) fn change(bytes: &[u8], change: &NameChange) -> Result<Vec<u8>> {
                 Some(el) => {
                     let mut tag = format!("<{} name=\"{}\"", el.name, scan::escape(name));
                     if !new.comment.is_empty() {
-                        tag.push_str(&format!(" comment=\"{}\"", scan::escape(&new.comment)));
+                        tag.push_str(&format!(
+                            " comment=\"{}\"",
+                            scan::escape(&ras_ovba::xml::encode_xstring(&new.comment))
+                        ));
                     }
                     for (key, span) in scan::attrs(&doc, el.open.clone()) {
                         if key != "name" && key != "comment" {
@@ -245,7 +248,10 @@ pub(super) fn change(bytes: &[u8], change: &NameChange) -> Result<Vec<u8>> {
                 None => {
                     let mut tag = format!("<{p}definedName name=\"{}\"", scan::escape(name));
                     if !new.comment.is_empty() {
-                        tag.push_str(&format!(" comment=\"{}\"", scan::escape(&new.comment)));
+                        tag.push_str(&format!(
+                            " comment=\"{}\"",
+                            scan::escape(&ras_ovba::xml::encode_xstring(&new.comment))
+                        ));
                     }
                     if let Some(i) = scope {
                         tag.push_str(&format!(" localSheetId=\"{i}\""));
