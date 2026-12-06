@@ -242,6 +242,86 @@
         popItem(pop, T("先頭列の固定", "Freeze First Column"), () => freeze("B1")).dataset.freeze = "col";
     }
 
+    // ---- 表示 > 分割: the window split above and to the left of the active cell (counted from
+    // the top left cell the workbook shows), or no longer
+
+    function toggleSplit() {
+        if (!editable || busy || !view) return;
+        const sheet = view.sheet.name;
+        if (view.sheet.split) postEdit([{ op: "split", sheet, off: true }]);
+        else if (sel && (sel.ar > 0 || sel.ac > 0)) postEdit([{ op: "split", sheet, at: address(sel.ar, sel.ac) }]);
+    }
+
+    // ---- データ > リンクの編集: the other workbooks the workbook links to — 値の更新, リンク元の
+    // 変更, リンクの解除 (as Excel's dialog; one link at a time)
+
+    function editLinks(chosen) {
+        if (!editable || busy || !view) return;
+        const links = data.externalLinks || [];
+        if (!links.length) return;
+        let at = Math.min(chosen || 0, links.length - 1);
+        const form = openDialog(T("リンクの編集", "Edit Links"), "namemgr linkmgr");
+        const table = form.appendChild(el("div", "namelist"));
+        const head = table.appendChild(el("div", "namehead"));
+        for (const t of [T("リンク元", "Source"), T("種類", "Type"), T("状態", "Status")]) head.appendChild(el("span", null, t));
+        const state = (s) => (s === 0 ? "OK" : s === 1 ? T("エラー: ソースが見つかりません", "Error: Source not found") : T("不明", "Unknown"));
+        links.forEach((l, i) => {
+            const row = table.appendChild(el("div", `namerow${i === at ? " on" : ""}`));
+            row.dataset.link = l.path;
+            for (const t of [l.path, T("ワークシート", "Worksheet"), state(l.status)]) row.appendChild(el("span", null, t)).title = t;
+            row.addEventListener("mousedown", () => {
+                at = i;
+                for (const x of table.querySelectorAll(".namerow.on")) x.classList.remove("on");
+                row.classList.add("on");
+            });
+        });
+        const tools = form.appendChild(el("div", "condtools"));
+        const tool = (label, key, act) => {
+            const b = tools.appendChild(el("button", null, label));
+            b.type = "button";
+            b.dataset.act = key;
+            b.addEventListener("click", act);
+            return b;
+        };
+        const sheet = view.sheet.name;
+        tool(T("値の更新", "Update Values"), "update", () => {
+            closeDialog();
+            postEdit([{ op: "externalLink", sheet, action: "update", link: links[at].path }]);
+        });
+        tool(T("リンク元の変更…", "Change Source…"), "change", () => {
+            const was = links[at].path;
+            const ask = openDialog(T("リンク元の変更", "Change Source"), "linkchange", () => editLinks(at));
+            const input = field(ask, T("新しいリンク元のブック（パス）:", "The workbook to link to (its path):"));
+            input.value = was;
+            dialogButtons(ask);
+            ask.addEventListener("submit", (e) => {
+                e.preventDefault();
+                const to = input.value.trim();
+                if (!to) return;
+                closeDialog();
+                if (to !== was) postEdit([{ op: "externalLink", sheet, action: "change", link: was, to }]);
+            });
+            input.focus();
+            input.select();
+        });
+        tool(T("リンクの解除", "Break Link"), "break", () => {
+            const was = links[at].path;
+            const ask = openDialog(T("リンクの解除", "Break Links"), "linkbreak", () => editLinks(at));
+            ask.appendChild(el("p", null, T("リンクを解除すると、そのブックを参照する数式と外部参照はすべて現在の値に変換されます。この操作は元に戻せないので、ブックを別の名前で保存しておくことをお勧めします。", "Breaking links permanently converts formulas and external references to their existing values. Because this cannot be undone, you may want to save a version of this file with a new name.")));
+            ask.appendChild(el("p", null, was));
+            dialogButtons(ask, T("リンクの解除", "Break Links"));
+            ask.addEventListener("submit", (e) => {
+                e.preventDefault();
+                closeDialog();
+                postEdit([{ op: "externalLink", sheet, action: "break", link: was }]);
+            });
+        });
+        const buttons = form.appendChild(el("div", "buttons"));
+        const close = buttons.appendChild(el("button", null, T("閉じる", "Close")));
+        close.type = "button";
+        close.addEventListener("click", () => closeDialog());
+    }
+
     // ---- the keys
 
     // The rows a page key moves by.

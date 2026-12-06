@@ -12,3 +12,9 @@ Copyright (c) 2013-2026 John McNamara; the licence text is there, `LICENSE-XlsxW
 `excel-smartart-object.xlsx` was saved by Excel 2021 (Japanese, Windows 11): a SmartArt process
 of three steps and a text file embedded as an icon (挿入 → オブジェクト → ファイルから, アイコンで
 表示). The author and the paths in the embedded package were replaced (`RAS`, `user0000`).
+
+`links/links.xlsx` was saved by Excel 2021 with formulas that use the workbooks beside it
+(`links/src.xlsx`, `links/src2.xlsx`; a name refers to one, an array formula uses one); the
+absolute paths Excel writes beside its links (`xxl21:alternateUrls`) were taken out, so that its
+links are to the workbooks beside it wherever it is. The tests of the external links
+(`book/ext_links.rs`, `ras book edit`'s `links`) read it.

@@ -781,7 +781,9 @@ fn edit_file(
     let mut edit_args = EditArgs { ..*args };
     let sheet = args.sheet.map(str::to_string).or(first);
     edit_args.sheet = sheet.as_deref();
-    let ops = edit_ops(&edit_args)?;
+    let mut ops = edit_ops(&edit_args)?;
+    // The links to other workbooks are from the folder of the workbook.
+    patch::in_folder(&mut ops, file.parent().unwrap_or(Path::new(".")));
     let locked = || {
         trf!(
             "{} は Excel で開かれているため、ファイルを書き換えられません（Excel でブックを閉じてから行ってください）",
@@ -896,8 +898,9 @@ pub fn samples_cmd(recipe: &Path, check: bool, only: &[String]) -> Result<ExitCo
             continue;
         }
         let output = dir.join(name);
-        let ops =
+        let mut ops =
             sample_ops(&sample["edits"], first.as_deref()).map_err(|e| format!("{name}: {e}"))?;
+        patch::in_folder(&mut ops, source.parent().unwrap_or(dir));
         let new = patch::apply(&bytes, &ops).map_err(|e| format!("{name}: {e}"))?;
         if check {
             let fresh = std::env::temp_dir().join(format!(

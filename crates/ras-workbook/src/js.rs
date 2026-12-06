@@ -467,6 +467,12 @@ pub const METHODS: &[&str] = &[
     "addName",
     "deleteName",
     "calculate",
+    "setFolder",
+    "linkSources",
+    "breakLink",
+    "changeLink",
+    "updateLink",
+    "linkStatus",
 ];
 
 /// The arguments of a call (a missing one, or one of another type, as 0, false or "").
@@ -884,6 +890,18 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             Ok(json!([c, dx, r, dy]))
         }
         "names" => Ok(names_json(b)),
+        "setFolder" => {
+            b.set_folder(&a.s(0));
+            Ok(Json::Null)
+        }
+        "linkSources" => Ok(json!(b.link_sources())),
+        "breakLink" => b.break_link(&a.s(0)).map(|()| Json::Null),
+        "changeLink" => b.change_link(&a.s(0), &a.s(1)).map(|()| Json::Null),
+        "updateLink" => {
+            let name = a.at(0).as_str().map(str::to_string);
+            b.update_link(name.as_deref()).map(|()| Json::Null)
+        }
+        "linkStatus" => Ok(b.link_status(&a.s(0)).map_or(Json::Null, |s| json!(s))),
         "printArea" => {
             let i = sheet(b, a.u(0))?;
             Ok(json!(b.print_area(i)))

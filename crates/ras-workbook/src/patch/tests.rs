@@ -315,7 +315,8 @@ fn cells_inserted_and_deleted_move_their_row_or_column_only() {
     assert_eq!(
         cells(&out, "Data", "A2:D4", Read::Formula),
         [
-            ["120", "3", "=A2*B2", "42"],
+            // (The formula the stand-in keeps by its value, as Excel shows it.)
+            ["120", "3", "=A2*B2", "=MYUDF(C2)"],
             ["80", "10", "=A3*B3", ""],
             ["ぶどう", "500", "2", "=B4*C4"],
         ]
@@ -5218,4 +5219,104 @@ fn the_view_the_print_area_and_the_page_breaks_of_a_sheet() {
     assert!(!doc.contains("rowBreaks") && doc.contains("<colBreaks"));
     let none = apply(&out, &ops(r#"{"op":"pageBreak","reset":true}"#)).unwrap();
     assert!(!part(&none, "xl/worksheets/sheet1.xml").contains("Breaks"));
+}
+
+/// The workbook with links to other workbooks (`tests/data/links`), in a folder of its own.
+fn links_book(name: &str) -> (std::path::PathBuf, Vec<u8>) {
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/links");
+    let dir = std::env::temp_dir().join(format!("ras-patch-links-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in ["links.xlsx", "src.xlsx", "src2.xlsx"] {
+        std::fs::copy(from.join(f), dir.join(f)).unwrap();
+    }
+    let bytes = std::fs::read(dir.join("links.xlsx")).unwrap();
+    (dir, bytes)
+}
+
+fn link_ops(json: &str, dir: &std::path::Path) -> Vec<Op> {
+    let mut ops = parse_ops(&serde_json::from_str(json).unwrap(), Some("Sheet1")).unwrap();
+    in_folder(&mut ops, dir);
+    ops
+}
+
+#[test]
+fn external_links_broken_and_changed_as_excel_does() {
+    let (dir, bytes) = links_book("edit");
+    // Broken: the formulas that use the link are their values, the name that refers to it
+    // refers to #REF!, and it goes; the formulas of the other one name it [1] now.
+    let out = apply(
+        &bytes,
+        &link_ops(
+            r#"{"op":"externalLink","action":"break","link":"src.xlsx"}"#,
+            &dir,
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        cells(&out, "Sheet1", "A1:A2", Read::Formula),
+        [["10"], ["21"]]
+    );
+    assert_eq!(cell(&out, "Sheet1", "A4", Read::Formula), "=A1+5");
+    assert_eq!(crate::external::link_parts(&out).len(), 1);
+    assert!(part(&out, "xl/workbook.xml").contains(">#REF!</definedName>"));
+    assert!(part(&out, SHEET1).contains("<f>[1]Sheet1!A1</f>"));
+    assert!(!parts(&out).keys().any(|k| k.contains("externalLink1.xml")));
+    assert!(!part(&out, "[Content_Types].xml").contains("externalLink1.xml"));
+    // The other one: no link is left.
+    let out = apply(
+        &out,
+        &link_ops(
+            r#"{"op":"externalLink","action":"break","link":"src2.xlsx"}"#,
+            &dir,
+        ),
+    )
+    .unwrap();
+    assert!(crate::external::link_parts(&out).is_empty());
+    assert!(!part(&out, "xl/workbook.xml").contains("externalReferences"));
+    // Changed to the other workbook: one link, the values read from it.
+    let out = apply(
+        &bytes,
+        &link_ops(
+            r#"{"op":"externalLink","action":"change","link":"src.xlsx","to":"src2.xlsx"}"#,
+            &dir,
+        ),
+    )
+    .unwrap();
+    assert_eq!(crate::external::link_parts(&out).len(), 1);
+    assert_eq!(
+        cells(&out, "Sheet1", "A1:A4", Read::Value2),
+        [["100"], ["201"], ["300"], ["105"]]
+    );
+    assert!(part(&out, SHEET1).contains("<f>[1]Sheet1!A1*2+1</f>"));
+    // A link it does not have.
+    let err = apply(
+        &bytes,
+        &link_ops(
+            r#"{"op":"externalLink","action":"update","link":"nope.xlsx"}"#,
+            &dir,
+        ),
+    )
+    .unwrap_err();
+    assert!(err.contains("nope.xlsx"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_window_split_as_excel_splits_it() {
+    let out = edit(r#"{"op":"split","at":"C4"}"#);
+    let sheet = part(&out, SHEET1);
+    assert!(sheet.contains("<pane xSplit="), "{sheet}");
+    assert!(!sheet.contains("state="), "{sheet}");
+    let w = Book::open_bytes(&out).unwrap().window_of(0).unwrap();
+    assert_eq!(
+        (w["split"].clone(), w["frozen"].clone()),
+        (json!(true), json!(false))
+    );
+    assert_eq!(
+        (w["splitRow"].clone(), w["splitColumn"].clone()),
+        (json!(3), json!(2))
+    );
+    let out = apply(&out, &ops(r#"{"op":"split","off":true}"#)).unwrap();
+    assert!(!part(&out, SHEET1).contains("<pane"));
 }

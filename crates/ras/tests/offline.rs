@@ -4133,3 +4133,99 @@ fn book_grep_finds_cells_in_every_sheet() {
     assert_eq!(code, 1);
     assert!(err.contains("「sum」は見つかりませんでした"), "{err}");
 }
+
+/// The links to other workbooks and the split window on the stand-in (roadmap 25): a workbook
+/// saved by Excel 2021 with formulas that use two others (`ras-workbook/tests/data/links`). The
+/// lines are what Excel 2021 gives for the same program.
+#[test]
+fn the_stand_in_breaks_changes_and_updates_links_and_splits_the_window() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("links", &mut sales(), &[]);
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ras-workbook/tests/data/links");
+    for f in ["links.xlsx", "src.xlsx", "src2.xlsx"] {
+        std::fs::copy(data.join(f), dir.join(f)).unwrap();
+    }
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"export function go() {
+    const wb = workbooks.open(projectDir() + "/links.xlsx");
+    const s = wb.worksheets(1);
+    debug.print(uBound(wb.linkSources(xlExcelLinks)), wb.linkInfo("src.xlsx", xlLinkInfoStatus), isError(wb.linkInfo("nope.xlsx", xlLinkInfoStatus)));
+    debug.print(inStr(s.range("A2").formula, "[src.xlsx]Sheet1'!A1*2+1") > 0, s.range("A5").formula);
+    try {
+        wb.breakLink("nope.xlsx", xlLinkTypeExcelLinks);
+    } catch (e) {
+        debug.print("break", e.code);
+    }
+    try {
+        wb.changeLink("nope.xlsx", "x.xlsx", xlLinkTypeExcelLinks);
+    } catch (e) {
+        debug.print("change", e.code, e.message);
+    }
+    wb.changeLink("src.xlsx", "src2.xlsx", xlLinkTypeExcelLinks);
+    debug.print(uBound(wb.linkSources(xlExcelLinks)), s.range("A2").value, s.range("A4").value, s.range("A5").value, s.range("A7").value);
+    wb.breakLink("src2.xlsx", xlLinkTypeExcelLinks);
+    debug.print(s.range("A2").formula, s.range("A5").formula, uBound(wb.linkSources(xlExcelLinks)));
+
+    s.activate();
+    s.range("C4").select();
+    const w = application.activeWindow;
+    w.split = true;
+    debug.print(w.split, w.splitRow, w.splitColumn, w.splitVertical, w.splitHorizontal, w.freezePanes);
+    w.freezePanes = true;
+    debug.print(w.freezePanes, w.splitRow, w.scrollRow);
+    w.freezePanes = false;
+    debug.print(w.split, w.splitRow, w.freezePanes);
+    w.splitRow = 2.5;
+    debug.print(w.splitRow, w.splitVertical);
+    application.displayAlerts = false;
+    wb.saveAs(projectDir() + "/out.xlsx", xlOpenXMLWorkbook);
+    wb.close(false);
+    const again = workbooks.open(projectDir() + "/out.xlsx");
+    const w2 = again.windows(1);
+    debug.print(w2.split, w2.splitRow, w2.splitColumn);
+    w2.split = false;
+    debug.print(w2.split, w2.splitRow);
+    again.close(false);
+}
+
+function projectDir(): string {
+    return thisWorkbook.path;
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            // Two links; not brought up to date since the workbook was opened (3); no such link.
+            "2 3 true",
+            // The formulas that use them, as Excel shows them while those workbooks are closed.
+            "true =Ext",
+            "break 1004",
+            "change 1004 Workbook クラスの ChangeLink プロパティを取得できません。",
+            // One link now, the values read from it: through a name, and a formula that uses
+            // one that does.
+            "1 201 105 100 401",
+            // Broken: the formulas are their values; the name still refers to the link.
+            "201 100 1",
+            // Split above and to the left of C4: 3 rows of 18.75 pt, 2 columns of 54 pt.
+            "true 3 2 56.25 108 false",
+            "true 3 4",
+            // Frozen at the split, and split there again.
+            "true 3 false",
+            // Within a row: the part of it, in whole pixels.
+            "2.52 47.25",
+            "true 2.52 2",
+            "false 0",
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

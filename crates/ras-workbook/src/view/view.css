@@ -960,6 +960,10 @@ body.panesizing { cursor: col-resize; user-select: none; }
 .dlg.namemgr .condnone { padding: 12px; color: var(--muted-fg); }
 .dlg.namemgr .nameref { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .dlg.namemgr .nameref input { flex: 1; min-width: 0; }
+.dlg.namemgr.linkmgr .namehead, .dlg.namemgr.linkmgr .namerow { grid-template-columns: minmax(0, 3.5fr) minmax(0, .8fr) minmax(0, 1.4fr); }
+.dlg.namemgr.linkmgr .namelist { height: 160px; }
+.dlg.linkbreak, .dlg.linkchange { width: 520px; max-width: calc(100vw - 32px); }
+.dlg.linkbreak p { margin: 0 0 8px; overflow-wrap: anywhere; }
 .dlg.namedlg { width: 400px; }
 .dlg.namedlg .lbl { flex: none; width: 72px; }
 .dlg.namedlg label:has(textarea) { align-items: flex-start; }
