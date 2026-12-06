@@ -1916,6 +1916,65 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
 }
 
 /// `ras typegen` (spec §15.3): the type definitions of a COM type library.
+/// What the bundled type definitions and the project's `types/*.d.ras` other than `output`
+/// declare: enum members, and the types of the namespace `lib`.
+fn declared_names(root: Option<&Path>, output: &Path, lib: &str) -> typegen::Declared {
+    let mut sources = Vec::new();
+    if let Some(dir) = root.map(|r| r.join("types")) {
+        let same = |p: &Path| std::fs::canonicalize(p).ok() == std::fs::canonicalize(output).ok();
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if !name.ends_with(".d.ras") || same(&path) {
+                continue;
+            }
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                sources.push(ras_compiler::SourceInput {
+                    rel_path: format!("types/{name}"),
+                    key: format!("types/{}", name.trim_end_matches(".ras")),
+                    path,
+                    kind: ras_compiler::ModuleKind::TypeDef,
+                    text,
+                });
+            }
+        }
+    }
+    let prog = ras_compiler::analyze(
+        sources,
+        ras_compiler::Config::default(),
+        ras_compiler::Context::default(),
+    );
+    let mut declared = typegen::Declared::default();
+    for e in &prog.enums {
+        let md = &prog.modules[e.module];
+        if md.kind != ras_compiler::ModuleKind::TypeDef {
+            continue;
+        }
+        let at = if md.rel_path.starts_with("<stdlib>") {
+            e.name.clone()
+        } else {
+            format!("{} ({})", e.name, md.rel_path)
+        };
+        for m in &e.members {
+            declared
+                .members
+                .entry(m.name.to_lowercase())
+                .or_insert_with(|| at.clone());
+        }
+    }
+    if let Some((_, types)) = prog
+        .namespaces
+        .iter()
+        .find(|(ns, _)| ns.eq_ignore_ascii_case(lib))
+    {
+        declared.types = types.keys().map(|n| n.to_lowercase()).collect();
+    }
+    declared
+}
+
 fn cmd_typegen(
     project: Option<&Path>,
     typelib: &Path,
@@ -1928,18 +1987,21 @@ fn cmd_typegen(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let text = typegen::generate(&lib, &file_name);
+    let root = find_root(project).ok();
+    let path = match output {
+        Some(p) => p.to_path_buf(),
+        None => root
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("types")
+            .join(format!("{}.d.ras", lib.name)),
+    };
+    let declared = declared_names(root.as_deref(), &path, &lib.name);
+    let text = typegen::generate(&lib, &file_name, &declared);
     if stdout {
         print!("{text}");
         return Ok(ExitCode::SUCCESS);
     }
-    let path = match output {
-        Some(p) => p.to_path_buf(),
-        None => {
-            let root = find_root(project).unwrap_or_else(|_| PathBuf::from("."));
-            root.join("types").join(format!("{}.d.ras", lib.name))
-        }
-    };
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }

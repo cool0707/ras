@@ -12,8 +12,8 @@ This page summarizes what is and is not implemented compared with the language s
 | `init` / `check` / `build` / `build --target js` / `watch` / `pack` / `unpack` / `fmt` / `lsp --stdio` | Implemented |
 | `form new` / `form check` / `form pull` | Implemented |
 | `sync` | Implemented (Windows only. Applies modules and user forms to a workbook open in Excel. `--pull` takes the workbook file into `vba/`, on any OS) |
-| `typegen` | Implemented (spec §15.3; automated tests with type libraries made by MIDL and a PE file that has one; not yet checked with the Office libraries) |
-| `setup` / `pack --via-excel` | Implemented (Windows only. `setup` sets "Trust access to the VBA project object model" (the registry value `AccessVBOM`); RASBridge is not used, so it installs none. Both are checked only by compiling for Windows and by their behavior on Linux (saying they are for Windows); not yet checked with real Excel) |
+| `typegen` | Implemented (spec §15.3; automated tests with type libraries made by MIDL and a PE file that has one; the Office 2021 libraries of Word, PowerPoint, Outlook and Access were generated and checked together, and Access was run from Excel) |
+| `setup` / `pack --via-excel` | Implemented (Windows only. `setup` sets "Trust access to the VBA project object model" (the registry value `AccessVBOM`); RASBridge is not used, so it installs none. Both were checked with Excel 2021: `setup` turning the setting on and off and `--check`, and `pack --via-excel` writing and saving, on a workbook with a renamed code name, leaving no Excel behind) |
 | `run` / `book dump` / `book diff` / `book view` / `book edit` / `book samples` / `book new` | Implemented (spec §14.13, §14.14) |
 | `explain` / `cheatsheet` / `doc` | Implemented (spec §14.15) |
 | `test` | Implemented (spec §14.12. `--excel` is Windows only) |

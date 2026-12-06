@@ -51,12 +51,12 @@ fn rule_of(v: &DataValidation) -> Validation {
         allow_blank: v.allow_blank(),
         no_drop_down: v.show_drop_down(),
         show_input: v.show_input_message(),
-        prompt_title: v.prompt_title().to_string(),
-        prompt: v.prompt().to_string(),
+        prompt_title: ras_ovba::xml::decode_xstring(v.prompt_title()),
+        prompt: ras_ovba::xml::decode_xstring(v.prompt()),
         show_error: v.show_error_message(),
         error_style: v.error_style().value_string().to_string(),
-        error_title: v.error_title().to_string(),
-        error: v.error_message().to_string(),
+        error_title: ras_ovba::xml::decode_xstring(v.error_title()),
+        error: ras_ovba::xml::decode_xstring(v.error_message()),
         ime: v.ime_mode().value_string().to_string(),
         ranges: ranges(&v.sequence_of_references().get_sqref()),
     };
@@ -86,8 +86,8 @@ fn rule_of_2010(v: &DataValidation2010) -> Validation {
             .unwrap_or_default(),
         allow_blank: v.allow_blank(),
         show_input: v.show_input_message(),
-        prompt_title: v.prompt_title().to_string(),
-        prompt: v.prompt().to_string(),
+        prompt_title: ras_ovba::xml::decode_xstring(v.prompt_title()),
+        prompt: ras_ovba::xml::decode_xstring(v.prompt()),
         show_error: v.show_error_message(),
         ranges: ranges(&v.reference_sequence().sqref()),
         ..Validation::default()
@@ -135,10 +135,10 @@ fn umya_rule(rule: &Validation, on: &[RangeRef]) -> DataValidation {
     }
     v.set_show_input_message(rule.show_input);
     v.set_show_error_message(rule.show_error);
-    v.set_prompt_title(rule.prompt_title.clone());
-    v.set_prompt(rule.prompt.clone());
-    v.set_error_title(rule.error_title.clone());
-    v.set_error_message(rule.error.clone());
+    v.set_prompt_title(ras_ovba::xml::encode_xstring(&rule.prompt_title));
+    v.set_prompt(ras_ovba::xml::encode_xstring(&rule.prompt));
+    v.set_error_title(ras_ovba::xml::encode_xstring(&rule.error_title));
+    v.set_error_message(ras_ovba::xml::encode_xstring(&rule.error));
     v.set_sequence_of_references(refs(on));
     v
 }

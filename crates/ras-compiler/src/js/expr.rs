@@ -377,10 +377,16 @@ impl<'p> Gen<'p> {
             ExprKind::InstanceOf { expr, .. } => {
                 let v = self.expr(expr);
                 match self.info().instanceof_types.get(&e.id) {
-                    Some(Type::Class(c, _)) => {
+                    Some(Type::Class(c, targs)) => {
                         let c = *c;
+                        let key = generic_key(self.prog, targs);
                         let d = &self.prog.classes[c];
                         match d.kind {
+                            ClassKind::Class if key.is_some() => format!(
+                                "$rt.instanceOfArgs({v}, {}, {})",
+                                self.class_ref(c),
+                                js_str(key.as_deref().unwrap_or_default())
+                            ),
                             ClassKind::Class => format!("({v} instanceof {})", self.class_ref(c)),
                             ClassKind::Interface => {
                                 format!("$rt.implements({v}, {})", js_str(&d.name))
@@ -1396,13 +1402,17 @@ impl<'p> Gen<'p> {
                     .filter(|(_, t)| matches!(t, Type::Struct(_)))
                     .map(|(p, t)| format!("{}: () => {}", js_ident(&p.name), self.zero(t)))
                     .collect();
-                if zeros.is_empty() {
+                let mut extra = Vec::new();
+                if !zeros.is_empty() {
+                    extra.push(format!("$zero: {{ {} }}", zeros.join(", ")));
+                }
+                if let Some(key) = generic_key(self.prog, &targs) {
+                    extra.push(format!("$targs: {}", js_str(&key)));
+                }
+                if extra.is_empty() {
                     created
                 } else {
-                    format!(
-                        "Object.assign({created}, {{ $zero: {{ {} }} }})",
-                        zeros.join(", ")
-                    )
+                    format!("Object.assign({created}, {{ {} }})", extra.join(", "))
                 }
             }
             _ => "null".into(),
@@ -1901,4 +1911,19 @@ impl Gen<'_> {
             }
         }
     }
+}
+
+/// What tells the instantiations of a generic class apart (`int`, `string`), for `instanceof`:
+/// `None` without type arguments, or when one is a type parameter not known here.
+fn generic_key(prog: &Program, targs: &[Type]) -> Option<String> {
+    if targs.is_empty() || targs.iter().any(Type::contains_param) {
+        return None;
+    }
+    Some(
+        targs
+            .iter()
+            .map(|t| prog.show(t))
+            .collect::<Vec<_>>()
+            .join(", "),
+    )
 }

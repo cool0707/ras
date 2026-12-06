@@ -267,8 +267,8 @@ impl Book {
                 return SyncError::from(e);
             }
             SyncError::Failed(trf!(
-                "VBA プロジェクトにアクセスできません。Excel の［ファイル］→［オプション］→［トラスト センター］→［トラスト センターの設定］→［マクロの設定］で「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」を有効にしてください。有効になっている場合は、プログラムから起動された Excel（以前のバージョンの RAS のデバッグ実行が起動したものなど）の可能性があります。Excel を終了し、ブックを開き直してください（{}）",
-                "Cannot access the VBA project. In Excel, turn on \"Trust access to the VBA project object model\" in File > Options > Trust Center > Trust Center Settings > Macro Settings. If it is on, this may be an Excel started by a program (such as one started by the debugging of an earlier version of RAS): quit Excel and open the workbook again ({})",
+                "VBA プロジェクトにアクセスできません。`ras setup` を実行するか、Excel の［ファイル］→［オプション］→［トラスト センター］→［トラスト センターの設定］→［マクロの設定］で「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」を有効にしてください。有効になっている場合は、プログラムから起動された Excel（以前のバージョンの RAS のデバッグ実行が起動したものなど）の可能性があります。Excel を終了し、ブックを開き直してください（{}）",
+                "Cannot access the VBA project. Run `ras setup`, or in Excel turn on \"Trust access to the VBA project object model\" in File > Options > Trust Center > Trust Center Settings > Macro Settings. If it is on, this may be an Excel started by a program (such as one started by the debugging of an earlier version of RAS): quit Excel and open the workbook again ({})",
                 e.description
             ))
         })?;

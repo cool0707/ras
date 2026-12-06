@@ -3,7 +3,8 @@
 //! its interfaces (properties and methods spelled as in the library), and the coclasses as
 //! interfaces with their ProgID (`@progId`), which `new` and `createObject` use.
 
-use std::collections::{BTreeMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::typelib::*;
@@ -12,9 +13,33 @@ use crate::typelib::*;
 const IUNKNOWN: &str = "{00000000-0000-0000-C000-000000000046}";
 const IDISPATCH: &str = "{00020400-0000-0000-C000-000000000046}";
 
+/// What the project declares already, besides what `ras typegen` writes: from the bundled type
+/// definitions and the project's other `types/*.d.ras`.
+#[derive(Default)]
+pub struct Declared {
+    /// Enum members (lowercase name → where): enum members are global names.
+    pub members: HashMap<String, String>,
+    /// Types of the library's namespace (lowercase): `ADODB.Stream` comes with RAS.
+    pub types: HashSet<String>,
+}
+
 /// The text of the `.d.ras` of `lib`. `source` names the file it was read from (for the header).
-pub fn generate(lib: &TypeLib, source: &str) -> String {
-    let g = Gen { lib };
+/// What `declared` has already — an enum member of that name, or of a name an earlier enum of
+/// the library used (Word has many `emptyenum`), a type of that name — is left out with a
+/// comment.
+pub fn generate(lib: &TypeLib, source: &str, declared: &Declared) -> String {
+    let g = Gen {
+        lib,
+        taken: &declared.members,
+        seen: RefCell::default(),
+    };
+    let declared_type = |out: &mut String, kind: &str, t: &TypeInfo| {
+        let taken = declared.types.contains(&ident(&t.name).to_lowercase());
+        if taken {
+            let _ = writeln!(out, "    // (declared already) {kind} {}", ident(&t.name));
+        }
+        taken
+    };
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -54,18 +79,24 @@ pub fn generate(lib: &TypeLib, source: &str) -> String {
     };
     for t in lib.types.iter().filter(|t| t.kind == TypeKind::Enum) {
         sep(&mut out);
-        g.enumeration(&mut out, t);
+        if !declared_type(&mut out, "enum", t) {
+            g.enumeration(&mut out, t);
+        }
     }
     for t in lib.types.iter().filter(|t| {
         matches!(t.kind, TypeKind::Interface | TypeKind::Dispatch)
             && t.flags & TYPEFLAG_FRESTRICTED == 0
     }) {
         sep(&mut out);
-        g.interface(&mut out, t);
+        if !declared_type(&mut out, "interface", t) {
+            g.interface(&mut out, t);
+        }
     }
     for t in lib.types.iter().filter(|t| t.kind == TypeKind::CoClass) {
         sep(&mut out);
-        g.coclass(&mut out, t);
+        if !declared_type(&mut out, "interface", t) {
+            g.coclass(&mut out, t);
+        }
     }
     out.push_str("}\n");
     out
@@ -73,6 +104,9 @@ pub fn generate(lib: &TypeLib, source: &str) -> String {
 
 struct Gen<'a> {
     lib: &'a TypeLib,
+    taken: &'a HashMap<String, String>,
+    /// The enum members written so far (lowercase name → its enum).
+    seen: RefCell<HashMap<String, String>>,
 }
 
 /// A name usable as an identifier of RAS.
@@ -214,18 +248,40 @@ impl Gen<'_> {
     fn enumeration(&self, out: &mut String, t: &TypeInfo) {
         doc_comment(out, "    ", &t.doc.iter().cloned().collect::<Vec<_>>());
         let _ = writeln!(out, "    enum {} {{", ident(&t.name));
-        let members: Vec<&Var> = t
-            .vars
-            .iter()
-            .filter(|v| matches!(v.value, Some(Value::Int(_))))
-            .collect();
-        for (i, v) in members.iter().enumerate() {
-            doc_comment(out, "        ", &v.doc.iter().cloned().collect::<Vec<_>>());
+        let mut members = Vec::new();
+        for v in &t.vars {
             let Some(Value::Int(n)) = v.value else {
                 continue;
             };
-            let comma = if i + 1 < members.len() { "," } else { "" };
-            let _ = writeln!(out, "        {} = {n}{comma}", ident(&v.name));
+            let name = ident(&v.name);
+            let lower = name.to_lowercase();
+            let earlier = self.taken.get(&lower).cloned().or_else(|| {
+                self.seen
+                    .borrow()
+                    .get(&lower)
+                    .map(|e| format!("{}.{e}", self.lib.name))
+            });
+            match earlier {
+                Some(at) => members.push(Err(format!("{name} = {n}: {at}"))),
+                None => {
+                    self.seen.borrow_mut().insert(lower, t.name.clone());
+                    members.push(Ok((v, name, n)));
+                }
+            }
+        }
+        let last = members.iter().rposition(Result::is_ok);
+        for (i, m) in members.iter().enumerate() {
+            match m {
+                Ok((v, name, n)) => {
+                    doc_comment(out, "        ", &v.doc.iter().cloned().collect::<Vec<_>>());
+                    let comma = if Some(i) == last { "" } else { "," };
+                    let _ = writeln!(out, "        {name} = {n}{comma}");
+                }
+                // Enum members are global names: one cannot be declared twice.
+                Err(note) => {
+                    let _ = writeln!(out, "        // (declared already) {note}");
+                }
+            }
         }
         out.push_str("    }\n");
     }

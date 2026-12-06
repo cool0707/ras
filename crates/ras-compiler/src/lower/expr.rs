@@ -2561,8 +2561,7 @@ impl<'p> Lowerer<'p> {
                         return VExpr::Call(Box::new(factory), argv);
                     }
                 }
-                let factory = VExpr::Name(self.prog.modules[def.module].vba_name.clone())
-                    .member(format!("New_{cname}"));
+                let factory = self.module_generated_member(def.module, format!("New_{cname}"));
                 let argv = match def.ctor {
                     Some(ctor) => self.call_args(ctor, 0, args, &[]),
                     None => Vec::new(),

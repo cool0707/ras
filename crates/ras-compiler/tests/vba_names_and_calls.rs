@@ -64,6 +64,30 @@ fn a_module_hidden_by_a_member_of_the_same_name_is_not_written_as_a_qualifier() 
 }
 
 #[test]
+fn a_module_named_like_a_member_of_the_sheet_is_not_written_as_a_qualifier_there() {
+    // In a sheet's module, `Shapes` is the sheet's `Shapes` (error 438 in Excel, ROADMAP 42).
+    let shapes = "export class Bell {\n    ring(): int { return 1; }\n}\nexport function twice(n: int): int { return n * 2; }\n";
+    let sheet = "import { Bell, twice } from \"src/shapes\";\nexport function f(): int {\n    const b = new Bell();\n    return b.ring() + twice(1);\n}\n";
+    let main = "import { Bell, twice } from \"src/shapes\";\nexport function g(): int {\n    return new Bell().ring() + twice(1);\n}\n";
+    let (prog, out) = compile(&[
+        ("shapes", shapes),
+        ("objects/Sheet1", sheet),
+        ("main", main),
+    ]);
+    assert!(errors(&prog, &out).is_empty(), "{:?}", errors(&prog, &out));
+    let doc = code(&out, "Sheet1");
+    assert!(doc.contains("= New_Bell()"), "{doc}");
+    assert!(doc.contains("twice(1&)"), "{doc}");
+    assert!(!doc.contains("Shapes."), "{doc}");
+    // Elsewhere the module is still the qualifier.
+    let m = code(&out, "Main");
+    assert!(
+        m.contains("Shapes.New_Bell()") && m.contains("Shapes.twice(1&)"),
+        "{m}"
+    );
+}
+
+#[test]
 fn a_property_read_as_a_statement_goes_to_a_temporary() {
     let src = "export function touch(ws: Excel.Worksheet) {\n    ws.range(\"A1\");\n}\n";
     let (prog, out) = compile(&[("m", src)]);

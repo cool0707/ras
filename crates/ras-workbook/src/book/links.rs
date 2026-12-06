@@ -38,7 +38,7 @@ fn info(at: CellRef, h: &Hyperlink) -> LinkInfo {
         at,
         address,
         sub_address,
-        tip: h.tooltip().to_string(),
+        tip: ras_ovba::xml::decode_xstring(h.tooltip()),
     }
 }
 
@@ -114,7 +114,7 @@ impl Book {
             h.set_target_location(sub_address);
             h.set_location(false);
         }
-        h.set_tooltip(tip);
+        h.set_tooltip(ras_ovba::xml::encode_xstring(tip));
         Ok(())
     }
 

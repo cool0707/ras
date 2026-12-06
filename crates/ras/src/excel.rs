@@ -174,6 +174,17 @@ pub fn vba_entry(build: &Path, codepage: u16, entry: &str) -> String {
     entry.to_string()
 }
 
+/// What `Application.Run` is given for the procedure `vba` (`Module.proc`) of the workbook
+/// `book_name`: `'Book.xlsm'!Module.proc`. A procedure of its module's name (`Cf2.cf2`) is not
+/// found that way (nor alone), so the name is quoted: `'Book.xlsm'!'Cf2.cf2'` (Excel 2021).
+pub fn run_name(book_name: &str, vba: &str) -> String {
+    let book = book_name.replace('\'', "''");
+    match vba.split_once('.') {
+        Some((module, proc)) if module.eq_ignore_ascii_case(proc) => format!("'{book}'!'{vba}'"),
+        _ => format!("'{book}'!{vba}"),
+    }
+}
+
 /// The error a RAS macro entry reports itself (a `MsgBox` titled "RAS", spec §12.4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RasError {
@@ -683,7 +694,7 @@ mod win {
     /// (0: no limit).
     fn invoke(excel: &Excel, book_name: &str, vba: &str, args: &[String], timeout: u64) -> Invoked {
         let app = excel.app();
-        let macro_name = format!("'{}'!{vba}", book_name.replace('\'', "''"));
+        let macro_name = run_name(book_name, vba);
         let mut call_args = vec![Arg::Str(&macro_name)];
         call_args.extend(args.iter().map(|a| arg(a)));
         // The watchdog: an Excel that is still busy after `timeout` is ended.
@@ -835,7 +846,7 @@ mod win {
         out: &mut Outcome,
     ) -> bool {
         let app = excel.app();
-        let macro_name = format!("'{}'!{vba}", book_name.replace('\'', "''"));
+        let macro_name = run_name(book_name, vba);
         for a in answers {
             let given = {
                 let _guard = CallGuard::new();
@@ -865,7 +876,7 @@ mod win {
             .collect();
         let mut answered: Vec<String> = Vec::new();
         if asked && watch::is_running(excel.pid) {
-            let macro_name = format!("'{}'!{vba}", book_name.replace('\'', "''"));
+            let macro_name = run_name(book_name, vba);
             let told = {
                 let _guard = CallGuard::new();
                 excel
@@ -1009,7 +1020,7 @@ mod win {
     }
 
     fn trust_hint() -> String {
-        tr!("。Excel の［トラスト センター］→［マクロの設定］で「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」をオンにしてください", ". Turn on \"Trust access to the VBA project object model\" in Excel's Trust Center > Macro Settings").into()
+        tr!("。`ras setup` を実行するか、Excel の［トラスト センター］→［マクロの設定］で「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」をオンにしてください", ". Run `ras setup`, or turn on \"Trust access to the VBA project object model\" in Excel's Trust Center > Macro Settings").into()
     }
 
     /// A workbook open after a run, and the copy saved of it.
@@ -1604,6 +1615,11 @@ mod tests {
         assert_eq!(vba_entry(&dir, 932, "Main.hello"), "Main.hello");
         assert_eq!(vba_entry(&dir, 932, "Other.hello"), "Other.hello");
         assert_eq!(vba_entry(&dir, 932, "missing"), "missing");
+        assert_eq!(
+            run_name("Book.xlsm", "Main.hello"),
+            "'Book.xlsm'!Main.hello"
+        );
+        assert_eq!(run_name("It's.xlsm", "Cf2.cf2"), "'It''s.xlsm'!'Cf2.cf2'");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

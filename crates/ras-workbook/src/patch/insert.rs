@@ -415,7 +415,10 @@ pub(super) fn link(
                 el.push_str(&format!(" display=\"{}\"", scan::escape(&l.display)));
             }
             if !l.tip.is_empty() {
-                el.push_str(&format!(" tooltip=\"{}\"", scan::escape(&l.tip)));
+                el.push_str(&format!(
+                    " tooltip=\"{}\"",
+                    scan::escape(&ras_ovba::xml::encode_xstring(&l.tip))
+                ));
             }
             if !l.location {
                 let id = s.add_rel("hyperlink", &l.target, true)?;

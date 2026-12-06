@@ -35,6 +35,7 @@ const MESSAGES_JA = {
     401: "モーダル フォームが表示されている間は、モードレス フォームを表示できません。",
     424: "オブジェクトが必要です。",
     438: "オブジェクトは、このプロパティまたはメソッドをサポートしていません。",
+    449: "引数は省略できません。",
     2110: "フォーカスを移動できません。",
 };
 const MESSAGES_EN = {
@@ -57,6 +58,7 @@ const MESSAGES_EN = {
     401: "Can't show non-modal form when modal form is displayed",
     424: "Object required",
     438: "Object doesn't support this property or method",
+    449: "Argument not optional",
     2110: "Can't move focus to the control",
 };
 /** The messages of VBA's run-time errors, in the display language. */
@@ -1991,6 +1993,14 @@ function typeName(v, num) {
 function typeIs(v, name) {
     return v != null && typeof v === "object" && typeName(v) === name;
 }
+/**
+ * `v instanceof C<args>`: VBA makes a class for each type argument (`Box__Long`), so an object made
+ * with other type arguments (`$targs`, set by `new`) is not one. An object made where they were
+ * not known (in a generic function) is taken to be one.
+ */
+function instanceOfArgs(v, cls, targs) {
+    return v instanceof cls && (v.$targs === undefined || v.$targs === targs);
+}
 function implements_(v, name) {
     return v != null && v.constructor != null && Array.isArray(v.constructor.$impl) && v.constructor.$impl.includes(name);
 }
@@ -3541,7 +3551,7 @@ module.exports = {
     date, clone, eqCond, eqValue, i32, i64, idiv, imod, div, fmod, indexOf, pow, sqrt, log, post, round, bankersRound, numStr, toFixed, val,
     cnum, cint, clng, toInt, toLong, cbool, cdate, cstr, str, dyn, cmp, eq, unionEq, errorToNull,
     consoleTime, consoleTimeLog, trim, trimChars, repeat, replace, split, splitRe, charCode, ix, ixEnd, charEnd, range, step, cols, transpose, rows, rect, pushRow, pop, find, join, sort, newArray, mapGet, mapSet,
-    configure, contentJa, hooks, note, standIn: stand, global, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, newHost, regExp, sharedRegExp, runMacro,
+    configure, contentJa, hooks, note, standIn: stand, global, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, instanceOfArgs, newHost, regExp, sharedRegExp, runMacro,
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,
     vba, declare, module: module_, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, runEvents, bridgeTestCalls, runVbaTest, eventOf, serve, form, newForm, projectMacro, idle, serveInstance,

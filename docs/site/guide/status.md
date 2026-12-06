@@ -12,8 +12,8 @@ description: 言語仕様（Draft v0.7）とコマンドの実装状況、仕様
 | `init` / `check` / `build` / `build --target js` / `watch` / `pack` / `unpack` / `fmt` / `lsp --stdio` | 実装済み |
 | `form new` / `form check` / `form pull` | 実装済み |
 | `sync` | 実装済み（Windows のみ。Excel で開いているブックへ、モジュールとユーザーフォームを反映する。`--pull` はブックのファイルから `vba/` に取り込む（どの OS でも動く）） |
-| `typegen` | 実装済み（仕様 §15.3。MIDL が作ったタイプ ライブラリと、それを持つ PE ファイルで自動テスト。Office のライブラリではまだ確かめていない） |
-| `setup` / `pack --via-excel` | 実装済み（Windows のみ。`setup` は「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」（レジストリの `AccessVBOM`）を設定する。RASBridge は使わないのでインストールしない。どちらも Windows 向けのコンパイルの確認と Linux での動作（Windows のみである旨の表示）の確認だけで、Excel の実機では未検証） |
+| `typegen` | 実装済み（仕様 §15.3。MIDL が作ったタイプ ライブラリと、それを持つ PE ファイルで自動テスト。Office 2021 の Word・PowerPoint・Outlook・Access のライブラリを生成して検査が通ることと、Access を Excel から動かせることを確認した） |
+| `setup` / `pack --via-excel` | 実装済み（Windows のみ。`setup` は「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」（レジストリの `AccessVBOM`）を設定する。RASBridge は使わないのでインストールしない。どちらも Excel 2021 で確認した（`setup` の有効・無効・`--check`、`pack --via-excel` の書き込みと保存、コード名を変えたブック、Excel が残らないこと）） |
 | `run` / `book dump` / `book diff` / `book view` / `book edit` / `book samples` / `book new` | 実装済み（仕様 §14.13、§14.14） |
 | `explain` / `cheatsheet` / `doc` | 実装済み（仕様 §14.15） |
 | `test` | 実装済み（仕様 §14.12。`--excel` は Windows のみ） |
