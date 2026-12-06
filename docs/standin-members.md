@@ -1,8 +1,10 @@
 # Excel 互換レイヤーの対応状況
 
-RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。ここに無いオブジェクト（`Chart`・`Characters`・`PivotTable` など）のメンバーは検査しません。
+RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。型定義で `object` を返すメンバー（`Range.areas`・`Worksheet.hPageBreaks` など）が返すオブジェクトのメンバーは、型が分からないため検査しません。
 
-636 / 951 個のメンバーを互換レイヤーで使えます。
+互換レイヤーに無いオブジェクト（`Excel.Chart`・`Excel.ChartObject`・`Excel.ChartObjects`）は、RAS 上の実行では得られません。プログラムにその型を書くと `ras check --target stand-in` で警告されます。
+
+719 / 1090 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -146,6 +148,21 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `worksheetFunction` | `Application.WorksheetFunction` | ✓ |
 | `worksheets` | `Application.Worksheets` | ✓ |
 
+## Excel.AutoFilter
+
+6 / 8 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `AutoFilter.Application` | ✗ |
+| `applyFilter` | `AutoFilter.ApplyFilter` | ✓ |
+| `filterMode` | `AutoFilter.FilterMode` | ✓ |
+| `filters` | `AutoFilter.Filters` | ✓ |
+| `parent` | `AutoFilter.Parent` | ✗ |
+| `range` | `AutoFilter.Range` | ✓ |
+| `showAllData` | `AutoFilter.ShowAllData` | ✓ |
+| `sort` | `AutoFilter.Sort` | ✓ |
+
 ## Excel.Border
 
 4 / 8 個
@@ -178,6 +195,22 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `tintAndShade` | `Borders.TintAndShade` | 保存なし |
 | `value` | `Borders.Value` | 保存なし |
 | `weight` | `Borders.Weight` | ✓ |
+
+## Excel.Characters
+
+7 / 9 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Characters.Application` | ✗ |
+| `caption` | `Characters.Caption` | ✓ |
+| `count` | `Characters.Count` | ✓ |
+| `delete` | `Characters.Delete` | ✓ |
+| `font` | `Characters.Font` | ✓ |
+| `insert` | `Characters.Insert` | ✓ |
+| `parent` | `Characters.Parent` | ✓ |
+| `phoneticCharacters` | `Characters.PhoneticCharacters` | ✗ |
+| `text` | `Characters.Text` | ✓ |
 
 ## Excel.Comment
 
@@ -320,6 +353,18 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `total` | `ListColumn.Total` | ✓ |
 | `totalsCalculation` | `ListColumn.TotalsCalculation` | ✗ |
 
+## Excel.ListColumns
+
+3 / 5 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `ListColumns.Add` | ✗ |
+| `application` | `ListColumns.Application` | ✗ |
+| `count` | `ListColumns.Count` | ✓ |
+| `item` | `ListColumns.Item` | ✓ |
+| `parent` | `ListColumns.Parent` | ✓ |
+
 ## Excel.ListObject
 
 13 / 31 個
@@ -369,6 +414,30 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `count` | `ListObjects.Count` | ✓ |
 | `item` | `ListObjects.Item` | ✓ |
 | `parent` | `ListObjects.Parent` | ✓ |
+
+## Excel.ListRow
+
+3 / 5 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `ListRow.Application` | ✗ |
+| `delete` | `ListRow.Delete` | ✗ |
+| `index` | `ListRow.Index` | ✓ |
+| `parent` | `ListRow.Parent` | ✓ |
+| `range` | `ListRow.Range` | ✓ |
+
+## Excel.ListRows
+
+3 / 5 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `ListRows.Add` | ✗ |
+| `application` | `ListRows.Application` | ✗ |
+| `count` | `ListRows.Count` | ✓ |
+| `item` | `ListRows.Item` | ✓ |
+| `parent` | `ListRows.Parent` | ✓ |
 
 ## Excel.Name
 
@@ -695,6 +764,38 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `sortFields` | `Sort.SortFields` | ✓ |
 | `sortMethod` | `Sort.SortMethod` | ✗ |
 
+## Excel.SortField
+
+3 / 11 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `SortField.Application` | ✗ |
+| `customOrder` | `SortField.CustomOrder` | ✗ |
+| `dataOption` | `SortField.DataOption` | ✗ |
+| `delete` | `SortField.Delete` | ✗ |
+| `key` | `SortField.Key` | ✓ |
+| `modifyKey` | `SortField.ModifyKey` | ✗ |
+| `order` | `SortField.Order` | ✓ |
+| `parent` | `SortField.Parent` | ✗ |
+| `priority` | `SortField.Priority` | ✗ |
+| `sortOn` | `SortField.SortOn` | ✓ |
+| `sortOnValue` | `SortField.SortOnValue` | ✗ |
+
+## Excel.SortFields
+
+5 / 7 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `SortFields.Add` | ✓ |
+| `add2` | `SortFields.Add2` | ✓ |
+| `application` | `SortFields.Application` | ✗ |
+| `clear` | `SortFields.Clear` | ✓ |
+| `count` | `SortFields.Count` | ✓ |
+| `item` | `SortFields.Item` | ✓ |
+| `parent` | `SortFields.Parent` | ✗ |
+
 ## Excel.Validation
 
 18 / 20 個
@@ -721,6 +822,80 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `showInput` | `Validation.ShowInput` | ✓ |
 | `type` | `Validation.Type` | ✓ |
 | `value` | `Validation.Value` | ✗ |
+
+## Excel.Window
+
+34 / 55 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `activate` | `Window.Activate` | ✓ |
+| `activateNext` | `Window.ActivateNext` | ✗ |
+| `activatePrevious` | `Window.ActivatePrevious` | ✗ |
+| `activeCell` | `Window.ActiveCell` | ✓ |
+| `activeChart` | `Window.ActiveChart` | ✗ |
+| `activeSheet` | `Window.ActiveSheet` | ✓ |
+| `application` | `Window.Application` | ✓ |
+| `caption` | `Window.Caption` | ✓ |
+| `close` | `Window.Close` | ✓ |
+| `displayFormulas` | `Window.DisplayFormulas` | ✗ |
+| `displayGridlines` | `Window.DisplayGridlines` | ✓ |
+| `displayHeadings` | `Window.DisplayHeadings` | ✓ |
+| `displayHorizontalScrollBar` | `Window.DisplayHorizontalScrollBar` | ✓ |
+| `displayOutline` | `Window.DisplayOutline` | ✓ |
+| `displayVerticalScrollBar` | `Window.DisplayVerticalScrollBar` | ✓ |
+| `displayWorkbookTabs` | `Window.DisplayWorkbookTabs` | ✓ |
+| `displayZeros` | `Window.DisplayZeros` | ✓ |
+| `enableResize` | `Window.EnableResize` | ✓ |
+| `freezePanes` | `Window.FreezePanes` | ✓ |
+| `gridlineColor` | `Window.GridlineColor` | ✓ |
+| `gridlineColorIndex` | `Window.GridlineColorIndex` | ✓ |
+| `height` | `Window.Height` | ✗ |
+| `hwnd` | `Window.Hwnd` | ✗ |
+| `index` | `Window.Index` | ✓ |
+| `largeScroll` | `Window.LargeScroll` | ✗ |
+| `left` | `Window.Left` | ✗ |
+| `newWindow` | `Window.NewWindow` | ✗ |
+| `parent` | `Window.Parent` | ✓ |
+| `pointsToScreenPixelsX` | `Window.PointsToScreenPixelsX` | ✗ |
+| `pointsToScreenPixelsY` | `Window.PointsToScreenPixelsY` | ✗ |
+| `rangeFromPoint` | `Window.RangeFromPoint` | ✗ |
+| `rangeSelection` | `Window.RangeSelection` | ✓ |
+| `scrollColumn` | `Window.ScrollColumn` | ✓ |
+| `scrollIntoView` | `Window.ScrollIntoView` | ✗ |
+| `scrollRow` | `Window.ScrollRow` | ✓ |
+| `selectedSheets` | `Window.SelectedSheets` | ✗ |
+| `selection` | `Window.Selection` | ✓ |
+| `smallScroll` | `Window.SmallScroll` | ✓ |
+| `split` | `Window.Split` | ✓ |
+| `splitColumn` | `Window.SplitColumn` | ✓ |
+| `splitHorizontal` | `Window.SplitHorizontal` | ✗ |
+| `splitRow` | `Window.SplitRow` | ✓ |
+| `splitVertical` | `Window.SplitVertical` | ✗ |
+| `tabRatio` | `Window.TabRatio` | ✓ |
+| `top` | `Window.Top` | ✗ |
+| `type` | `Window.Type` | ✓ |
+| `usableHeight` | `Window.UsableHeight` | ✗ |
+| `usableWidth` | `Window.UsableWidth` | ✗ |
+| `view` | `Window.View` | ✓ |
+| `visible` | `Window.Visible` | ✓ |
+| `visibleRange` | `Window.VisibleRange` | ✗ |
+| `width` | `Window.Width` | ✗ |
+| `windowNumber` | `Window.WindowNumber` | ✓ |
+| `windowState` | `Window.WindowState` | ✓ |
+| `zoom` | `Window.Zoom` | ✓ |
+
+## Excel.Windows
+
+3 / 5 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Windows.Application` | ✓ |
+| `arrange` | `Windows.Arrange` | ✗ |
+| `count` | `Windows.Count` | ✓ |
+| `item` | `Windows.Item` | ✓ |
+| `parent` | `Windows.Parent` | ✗ |
 
 ## Excel.Workbook
 
@@ -987,6 +1162,18 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `xLookup` | `WorksheetFunction.XLookup` | ✓ |
 | `xMatch` | `WorksheetFunction.XMatch` | ✓ |
 
+## Office.ColorFormat
+
+1 / 5 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `brightness` | `ColorFormat.Brightness` | ✗ |
+| `objectThemeColor` | `ColorFormat.ObjectThemeColor` | ✗ |
+| `rgb` | `ColorFormat.RGB` | ✓ |
+| `tintAndShade` | `ColorFormat.TintAndShade` | ✗ |
+| `type` | `ColorFormat.Type` | ✗ |
+
 ## Office.FileDialog
 
 11 / 14 個
@@ -1007,6 +1194,58 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `selectedItems` | `FileDialog.SelectedItems` | ✓ |
 | `show` | `FileDialog.Show` | ✓ |
 | `title` | `FileDialog.Title` | ✓ |
+
+## Office.FileDialogFilter
+
+2 / 4 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `FileDialogFilter.Application` | ✗ |
+| `description` | `FileDialogFilter.Description` | ✓ |
+| `extensions` | `FileDialogFilter.Extensions` | ✓ |
+| `parent` | `FileDialogFilter.Parent` | ✗ |
+
+## Office.FileDialogFilters
+
+5 / 7 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `FileDialogFilters.Add` | ✓ |
+| `application` | `FileDialogFilters.Application` | ✗ |
+| `clear` | `FileDialogFilters.Clear` | ✓ |
+| `count` | `FileDialogFilters.Count` | ✓ |
+| `delete` | `FileDialogFilters.Delete` | ✓ |
+| `item` | `FileDialogFilters.Item` | ✓ |
+| `parent` | `FileDialogFilters.Parent` | ✗ |
+
+## Office.FileDialogSelectedItems
+
+2 / 4 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `FileDialogSelectedItems.Application` | ✗ |
+| `count` | `FileDialogSelectedItems.Count` | ✓ |
+| `item` | `FileDialogSelectedItems.Item` | ✓ |
+| `parent` | `FileDialogSelectedItems.Parent` | ✗ |
+
+## Office.LineFormat
+
+6 / 9 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `backColor` | `LineFormat.BackColor` | ✗ |
+| `beginArrowheadStyle` | `LineFormat.BeginArrowheadStyle` | ✓ |
+| `dashStyle` | `LineFormat.DashStyle` | ✓ |
+| `endArrowheadStyle` | `LineFormat.EndArrowheadStyle` | ✓ |
+| `foreColor` | `LineFormat.ForeColor` | ✓ |
+| `style` | `LineFormat.Style` | ✗ |
+| `transparency` | `LineFormat.Transparency` | ✗ |
+| `visible` | `LineFormat.Visible` | ✓ |
+| `weight` | `LineFormat.Weight` | ✓ |
 
 ## Excel (global)
 

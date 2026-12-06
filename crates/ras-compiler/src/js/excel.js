@@ -1650,13 +1650,18 @@ module.exports = function createExcel(rt, addon, options) {
             calculated(wb, false);
             return true;
         }
+        /**
+         * `Move`: within the workbook; before or after a sheet of another workbook, or without a
+         * destination into a new workbook (`sheetElsewhere`).
+         */
         Move(before, after) {
-            const from = this.$index();
             const b = opt(before);
             const a = opt(after);
-            if (b === undefined && a === undefined) return needsExcel(L("移動先のない Worksheet.Move（新しいブックへの移動）", "Worksheet.Move without a destination (moving to a new workbook)"));
+            if (b === undefined && a === undefined) return sheetElsewhere(this, null, 0, true);
             const target = b !== undefined ? b : a;
-            if (!(target instanceof Worksheet) || target.$wb !== this.$wb) return needsExcel(L("別のブックへの Worksheet.Move", "Worksheet.Move to another workbook"));
+            if (!(target instanceof Worksheet)) fail(L("移動先がワークシートではありません", "the destination is not a worksheet"));
+            if (target.$wb !== this.$wb) return sheetElsewhere(this, target.$wb, target.$index() + (b !== undefined ? 0 : 1), true);
+            const from = this.$index();
             let to = target.$index() + (b !== undefined ? 0 : 1);
             if (to > from) to -= 1;
             const active = this.$wb.$sheets[this.$wb.$active];
@@ -1667,14 +1672,16 @@ module.exports = function createExcel(rt, addon, options) {
             this.$wb.$active = this.$wb.$sheets.indexOf(active);
             keepTab(this.$wb);
         }
+        /** `Copy`: within the workbook; to another workbook, or without a destination into a new one (`sheetElsewhere`). */
         Copy(before, after) {
             const b = opt(before);
             const a = opt(after);
-            if (b === undefined && a === undefined) return needsExcel(L("コピー先のない Worksheet.Copy（新しいブックへのコピー）", "Worksheet.Copy without a destination (copying to a new workbook)"));
+            if (b === undefined && a === undefined) return sheetElsewhere(this, null, 0, false);
             const target = b !== undefined ? b : a;
             const wb = this.$wb;
-            if (!(target instanceof Worksheet) || target.$wb !== wb) return needsExcel(L("別のブックへの Worksheet.Copy", "Worksheet.Copy to another workbook"));
+            if (!(target instanceof Worksheet)) fail(L("コピー先がワークシートではありません", "the destination is not a worksheet"));
             const at = target.$index() + (b !== undefined ? 0 : 1);
+            if (target.$wb !== wb) return sheetElsewhere(this, target.$wb, at, false);
             const active = wb.$sheets[wb.$active];
             wb.$changed();
             const i = book(() => wb.$book.copySheet(this.$index(), at));
@@ -1876,6 +1883,71 @@ module.exports = function createExcel(rt, addon, options) {
                 parent: this.$wb,
             };
         }
+    }
+
+    /**
+     * `Worksheet.Copy` / `Move` to another workbook `target` (before position `at`), or without a
+     * destination into a new workbook (`target` null), as Excel does it (measured with Excel
+     * 2021; the workbook's `importSheet`): the workbook gets active, and the copy its active
+     * sheet; a new workbook is named as `Workbooks.Add` names one. Moving the only sheet of a
+     * workbook closes it. What would make external references (`exportProblem`) needs Excel.
+     */
+    function sheetElsewhere(sheet, target, at, moving) {
+        const src = sheet.$wb;
+        const si = sheet.$index();
+        const what = moving ? L("別のブックへの Worksheet.Move", "Worksheet.Move to another workbook") : L("別のブックへの Worksheet.Copy", "Worksheet.Copy to another workbook");
+        if (!("importSheet" in src.$book)) return needsExcel(what);
+        const why = book(() => src.$book.exportProblem(si, moving));
+        if (why) return needsExcel(why);
+        const last = src.$sheets.length === 1;
+        if (moving) {
+            if (last && src.$project) return needsExcel(L("マクロのブックの最後のシートの移動（ブックが閉じる）", "Moving the last sheet of the macros' workbook (which closes it)"));
+            if (!last && src.$sheets.every((s) => s === sheet || s.Visible !== -1)) {
+                throw new RasError(L("ブックには、表示するシートが少なくとも 1 つ必要です。", "A workbook must contain at least one visible worksheet."), 1004, "Microsoft Excel");
+            }
+        }
+        const data = Buffer.from(book(() => src.$book.toBytes())).toString("base64");
+        let wb = target;
+        const copy = moving ? sheet : new Worksheet(null);
+        if (wb === null) {
+            const handle = Book.create();
+            book(() => handle.importSheet(data, si, 0, true));
+            wb = new Workbook(handle, null, false);
+            wb.$dirty = true;
+            wb.$rev++;
+            wb.$sheets[0] = copy;
+            app.$books.push(wb);
+        } else {
+            const active = wb.$sheets[wb.$active];
+            wb.$changed();
+            const i = book(() => wb.$book.importSheet(data, si, at, false));
+            wb.$sheets.splice(i, 0, copy);
+            wb.$active = wb.$sheets.indexOf(active);
+        }
+        if (moving) {
+            if (last) {
+                src.$sheets = [];
+                src.Close(false);
+            } else {
+                const active = src.$sheets[src.$active];
+                src.$changed();
+                book(() => src.$book.removeMovedSheet(si));
+                src.$sheets.splice(si, 1);
+                if (clip !== null && clip.range.$sheet === sheet) clip = null;
+                src.$active = active === sheet ? Math.min(si, src.$sheets.length - 1) : src.$sheets.indexOf(active);
+                keepTab(src);
+                calculated(src, false);
+            }
+            // The object of the sheet is the sheet moved, in its new workbook.
+            sheet.$sort = null;
+            sheet.$ctls = undefined;
+            sheet.$shapes = undefined;
+        }
+        copy.$wb = wb;
+        // Excel raises no NewSheet: the workbook gets active, then the sheet.
+        wb.Activate();
+        copy.Activate();
+        return moving ? undefined : true;
     }
 
     /** `Worksheets` / `Sheets` of a workbook. */
@@ -5994,13 +6066,44 @@ module.exports = function createExcel(rt, addon, options) {
     }
 
     // The objects of the stand-in by the name of their Excel class (what `tools/standin/members.js` lists).
-    const classes = { Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, Comments, Comment, ListObjects, ListObject, ListColumn, Validation, FormatConditions, FormatCondition, OLEObjects, OLEObject, Shapes, Shape: FormControl, ControlFormat, Window, Windows };
+    const classes = {
+        Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, Comments, Comment, ListObjects, ListObject, ListColumn, Validation,
+        FormatConditions, FormatCondition, OLEObjects, OLEObject, Shapes, Shape: FormControl, ControlFormat, Window, Windows, Characters: CellCharacters,
+        HPageBreaks: PageBreaks, VPageBreaks: PageBreaks, HPageBreak: PageBreak, VPageBreak: PageBreak,
+    };
+    // The objects the stand-in makes as it goes (not of a class): one of each, made without a
+    // workbook, by the name of their class (Excel's, or Office's).
+    const getter = (cls, name, self) => Object.getOwnPropertyDescriptor(cls.prototype, name).get.call(self);
+    const samples = () => {
+        const sortFields = getter(SortState, "SortFields", { $fields: [] });
+        const table = { $d: { columns: [] }, $body: [1, 1], $rows: () => null };
+        const autoFilter = getter(Worksheet, "AutoFilter", { $wb: { $book: { autoFilter: () => ({ range: [1, 1, 2, 1], fields: [] }) } }, $index: () => 0 });
+        const line = getter(DrawingShape, "Line", { $d: {} });
+        const dialog = new FileDialog(3);
+        return {
+            Areas: getter(Range, "Areas", { $list: () => [] }),
+            SortFields: sortFields,
+            SortField: sortFields.Add(Object.create(Range.prototype)),
+            AutoFilter: autoFilter,
+            Filters: autoFilter.Filters,
+            Filter: autoFilter.Filters.Item(1),
+            ListColumns: getter(ListObject, "ListColumns", table),
+            ListRows: getter(ListObject, "ListRows", table),
+            ListRow: getter(ListObject, "ListRows", table).Item(1),
+            LineFormat: line,
+            ColorFormat: line.ForeColor,
+            FileDialogFilters: dialog.Filters,
+            FileDialogFilter: dialog.Filters.Add("", ""),
+            FileDialogSelectedItems: dialog.SelectedItems,
+        };
+    };
     // For tools/standin/members.js: the other kinds of `Shape` (`Shapes.Item` gives all four),
     // `FileDialog`, and the formats whose settings are saved in the workbook (the others are
     // only remembered while the program runs).
     const listed = {
         shapes: [ControlShape, DrawingShape, CommentShape],
         fileDialog: () => new FileDialog(3),
+        samples,
         saved: { Font: [...FONT], Interior: [...INTERIOR], Border: [...BORDER], Borders: [...BORDER], PageSetup: ["printarea"] },
     };
     return { application, global, runMacro, runOnTime, nextOnTime, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshotBooks, saveSnapshot, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };

@@ -421,6 +421,9 @@ pub const METHODS: &[&str] = &[
     "tabColor",
     "setTabColor",
     "copySheet",
+    "exportProblem",
+    "importSheet",
+    "removeMovedSheet",
     "setManual",
     "savedManual",
     "recalculate",
@@ -725,6 +728,22 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
         "copySheet" => {
             let i = sheet(b, a.u(0))?;
             b.copy_sheet(i, a.u(1) as usize).map(|n| json!(n))
+        }
+        "exportProblem" => {
+            let i = sheet(b, a.u(0))?;
+            b.export_problem(i, a.b(1)).map(|w| json!(w))
+        }
+        "importSheet" => {
+            use base64::Engine;
+            let data = base64::engine::general_purpose::STANDARD
+                .decode(a.s(0))
+                .map_err(|e| e.to_string())?;
+            b.import_sheet(&data, a.u(1) as usize, a.u(2) as usize, a.b(3))
+                .map(|n| json!(n))
+        }
+        "removeMovedSheet" => {
+            let i = sheet(b, a.u(0))?;
+            b.remove_moved_sheet(i).map(|()| Json::Null)
         }
         "setManual" => {
             b.set_manual(a.b(0));

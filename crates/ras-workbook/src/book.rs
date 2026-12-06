@@ -1294,14 +1294,7 @@ impl Book {
             .sheet(si)
             .map(|s| s.name.clone())
             .unwrap_or_default();
-        let name = (2..)
-            .map(|i| {
-                let suffix = format!(" ({i})");
-                let base: String = old.chars().take(31 - suffix.chars().count()).collect();
-                format!("{base}{suffix}")
-            })
-            .find(|n| self.model.sheet_index(n).is_none())
-            .unwrap_or_default();
+        let name = self.copy_name(&old, false);
         self.flush();
         self.store();
         let code = {
@@ -2726,6 +2719,7 @@ mod sheet_view;
 pub mod snapshot;
 mod sort;
 pub(crate) mod tables;
+mod transfer;
 mod valid;
 pub mod view;
 mod window;
