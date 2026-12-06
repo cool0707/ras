@@ -36,6 +36,7 @@
         }
         if (tools.showGrid) tools.showGrid.checked = view.sheet.gridLines !== false;
         if (tools.showHeadings) tools.showHeadings.checked = view.sheet.headings !== false;
+        showPageTools();
     }
     // 改ページ プレビュー: outside the pages gray; the pages framed in blue, the breaks Excel
     // works out dashed and those set by hand solid, "1 ページ" in the middle of each (numbered
@@ -361,6 +362,12 @@
         advancedFilter: '<path d="M2 2.5h10L8.2 7v5l-2.4-1.2V7z"/><path d="M11 9.5h4M11 12h4M11 14.5h4"/>',
         normalView: '<rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 6.2h13M1.5 9.8h13M5.8 2.5v11M10.2 2.5v11"/>',
         pageBreakView: '<rect x="1.5" y="1.5" width="13" height="13" fill="#a0a0a0" stroke="none"/><rect x="2.5" y="2.5" width="8" height="11" fill="#fff" stroke="#0000d0"/><path d="M2.5 8h8" stroke="#0000d0" stroke-dasharray="1.5 1"/>',
+        pageLayoutView: '<rect x="1.5" y="1.5" width="13" height="13" fill="#a0a0a0" stroke="none"/><rect x="3.5" y="2.5" width="9" height="11" fill="#fff" stroke="#606060"/><path d="M5 5h6M5 7h6M5 9h6M5 11h4" stroke="#606060"/>',
+        margins: '<rect x="2.5" y="1.5" width="11" height="13"/><path d="M5 1.5v13M11 1.5v13M2.5 4h11M2.5 12h11" stroke-opacity=".6" stroke-dasharray="1.5 1"/>',
+        orientation: '<rect x="1.5" y="3.5" width="6" height="9"/><rect x="6.5" y="7.5" width="8" height="6" fill="var(--surface, #fff)"/>',
+        paperSize: '<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3"/><path d="M5.5 12.5h5M5.5 11.5v2M10.5 11.5v2" stroke-opacity=".7"/>',
+        printTitles: '<rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 6h13M5.5 2.5v11"/><path d="M1.5 2.5h13v3.5h-13zM1.5 6h4v7.5h-4z" fill="currentColor" fill-opacity=".25" stroke="none"/>',
+        printPreview: '<path d="M4.5 6.5v-5h7v5"/><rect x="1.5" y="6.5" width="13" height="5"/><path d="M4.5 9.5h7v5h-7z" fill="var(--surface, #fff)"/><path d="M6 11.5h4M6 13h2.5"/>',
         printArea: '<rect x="2.5" y="1.5" width="11" height="13"/><rect x="4.5" y="4" width="7" height="6" stroke-dasharray="1.5 1"/><path d="M4.5 12h7"/>',
         pageBreaks: '<path d="M3.5 1.5h9v5h-9zM3.5 9.5h9v5h-9z"/><path d="M1 8h14" stroke-dasharray="2 1.2"/>',
         chart: '<path d="M1.5 1.5v13h13"/><rect x="4" y="8" width="2.5" height="6.5" fill="currentColor" stroke="none"/><rect x="7.5" y="4" width="2.5" height="10.5" fill="currentColor" stroke="none"/><rect x="11" y="6.5" width="2.5" height="8" fill="currentColor" stroke="none"/>',
@@ -1110,6 +1117,134 @@
         group(insertTab, T("記号と特殊文字", "Symbols and Special Characters"));
         button("symbol", { icon: "symbol", label: T("記号と\n特殊文字", "Symbols &\nSpecial Characters"), large: true, cls: "two", title: T("記号と特殊文字: 入力中のセル（またはアクティブなセル）に記号を入力します", "Symbols & Special Characters: enters a symbol into the cell being edited (or the active cell)"), edits: true, keepEntry: true, act: askSymbol });
 
+        // ---- ページ レイアウト
+        const layoutTab = tab("layout", T("ページ レイアウト", "Page Layout"));
+        group(layoutTab, T("ページ設定", "Page Setup"));
+        launcher(T("ページ設定: 用紙・余白・ヘッダーとフッター・印刷タイトルなど、印刷の設定をまとめて行います", "Page Setup: the paper, the margins, the header and footer, the print titles and the other settings of printing"), () => askPageSetup("page"));
+        button("margins", {
+            icon: "margins",
+            label: T("余白", "Margins"),
+            large: true,
+            edits: true,
+            title: T("余白: 印刷するページの余白を設定します", "Margins: sets the margins of the printed pages"),
+            menu: (anchor) => {
+                const pop = openPop(anchor, "margins");
+                const now = pageOf(view.sheet).margins;
+                for (const [key, label, m] of MARGINS) {
+                    const text = T(`${label}（上下 ${cm(m[2])} cm、左右 ${cm(m[0])} cm、ヘッダー・フッター ${cm(m[4])} cm）`, `${label} (top and bottom ${cm(m[2])} cm, left and right ${cm(m[0])} cm, header and footer ${cm(m[4])} cm)`);
+                    const b = item(pop, text, () => setPage({ margins: key }));
+                    if (m.every((x, i) => Math.abs(x - now[i]) < 1e-6)) b.classList.add("on");
+                }
+                item(pop, T("ユーザー設定の余白…", "Custom Margins…"), () => askPageSetup("margins"));
+            },
+        });
+        button("orientation", {
+            icon: "orientation",
+            label: T("印刷の\n向き", "Orientation"),
+            large: true,
+            cls: "two",
+            edits: true,
+            title: T("印刷の向き: ページを縦にするか横にするかを切り替えます", "Orientation: portrait or landscape pages"),
+            menu: (anchor) => {
+                const pop = openPop(anchor, "orientations");
+                const now = pageOf(view.sheet).orientation === "landscape";
+                for (const [value, label] of [["portrait", T("縦", "Portrait")], ["landscape", T("横", "Landscape")]]) {
+                    const b = item(pop, label, () => setPage({ orientation: value }));
+                    if ((value === "landscape") === now) b.classList.add("on");
+                }
+            },
+        });
+        button("paperSize", {
+            icon: "paperSize",
+            label: T("サイズ", "Size"),
+            large: true,
+            edits: true,
+            title: T("サイズ: 印刷する用紙のサイズを選びます", "Size: the size of the paper"),
+            menu: (anchor) => {
+                const pop = openPop(anchor, "papers");
+                const now = pageOf(view.sheet).paperSize;
+                for (const [n, key, label] of PAPERS) {
+                    const b = item(pop, label, () => setPage({ paperSize: key }));
+                    if (n === now) b.classList.add("on");
+                }
+                item(pop, T("その他の用紙サイズ…", "More Paper Sizes…"), () => askPageSetup("page"));
+            },
+        });
+        button("printArea", {
+            icon: "printArea",
+            label: T("印刷範囲", "Print\nArea"),
+            large: true,
+            edits: true,
+            title: T("印刷範囲: 印刷するシートの範囲を設定します", "Print Area: marks the area of the sheet to print"),
+            menu: (anchor) => {
+                const pop = openPop(anchor, "printareas");
+                item(pop, T("印刷範囲の設定", "Set Print Area"), () => setPrintArea(false));
+                item(pop, T("印刷範囲のクリア", "Clear Print Area"), () => setPrintArea(true));
+            },
+        });
+        button("pageBreaks", {
+            icon: "pageBreaks",
+            label: T("改ページ", "Breaks"),
+            large: true,
+            edits: true,
+            title: T("改ページ: 選択したセルの上と左で次のページを始めます", "Breaks: starts a new page above and to the left of the selected cell"),
+            menu: (anchor) => {
+                const pop = openPop(anchor, "breaks");
+                item(pop, T("改ページの挿入", "Insert Page Break"), () => pageBreak("insert")).disabled = !!(sel && sel.ar === 0 && sel.ac === 0);
+                item(pop, T("改ページの解除", "Remove Page Break"), () => pageBreak("remove")).disabled = !breakAtActive();
+                item(pop, T("すべての改ページを解除", "Reset All Page Breaks"), () => pageBreak("reset")).disabled = !(view && view.sheet.pages && (view.sheet.pages.manualRows.length || view.sheet.pages.manualCols.length));
+            },
+        });
+        button("printTitles", { icon: "printTitles", label: T("印刷\nタイトル", "Print\nTitles"), large: true, cls: "two", edits: true, title: T("印刷タイトル: すべてのページに繰り返して印刷する行と列を設定します", "Print Titles: the rows and columns repeated on every printed page"), act: askPrintTitles });
+        group(layoutTab, T("拡大縮小印刷", "Scale to Fit"));
+        launcher(T("ページ設定: ページ", "Page Setup: Page"), () => askPageSetup("page"));
+        stack();
+        const fitOptions = [["0", T("自動", "Automatic")]].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [String(n), T(`${n} ページ`, n === 1 ? "1 page" : `${n} pages`)]));
+        const fitted = () => {
+            const [wide, tall] = [Number(tools.fitWide.value), Number(tools.fitTall.value)];
+            setPage(wide || tall ? { fitToPages: { wide, tall } } : { fitToPages: false });
+            closeOpen();
+            focusGrid();
+        };
+        const labeled = (text, make) => {
+            const was = into;
+            into = was.appendChild(el("label", "rfield"));
+            into.appendChild(el("span", null, text));
+            const made = make();
+            into = was;
+            return made;
+        };
+        labeled(T("横:", "Width:"), () => select("fitWide", T("横: 印刷を横何ページに収めるか", "Width: the pages across the printout is shrunk to fit"), fitOptions, "rfit")).addEventListener("change", fitted);
+        labeled(T("縦:", "Height:"), () => select("fitTall", T("縦: 印刷を縦何ページに収めるか", "Height: the pages down the printout is shrunk to fit"), fitOptions, "rfit")).addEventListener("change", fitted);
+        labeled(T("拡大/縮小:", "Scale:"), () => {
+            const input = into.appendChild(el("input", "rfit"));
+            Object.assign(input, { type: "number", min: "10", max: "400", step: "5", title: T("拡大/縮小: 印刷する倍率（%）。横・縦が「自動」のときに指定できます", "Scale: the percentage the printout is scaled to, with Width and Height automatic") });
+            input.dataset.tool = "printScale";
+            if (!editable) input.disabled = true;
+            tools.printScale = input;
+            into.appendChild(el("span", null, "%"));
+            input.addEventListener("change", () => {
+                const n = Math.floor(Number(input.value));
+                if (n >= 10 && n <= 400) setPage({ scale: n });
+                else showPageTools();
+                closeOpen();
+                focusGrid();
+            });
+            return input;
+        });
+        group(layoutTab, T("シートのオプション", "Sheet Options"));
+        launcher(T("ページ設定: シート", "Page Setup: Sheet"), () => askPageSetup("sheet"));
+        stack();
+        into.appendChild(el("div", "rhead", T("枠線", "Gridlines")));
+        checkbox("viewGrid", T("表示", "View"), T("セルの間の線を表示します", "Shows the lines between the cells"), (on) => saveView({ gridlines: on }));
+        checkbox("printGrid", T("印刷", "Print"), T("セルの間の線を印刷します", "Prints the lines between the cells"), (on) => setPage({ printGridlines: on })).disabled = !editable;
+        stack();
+        into.appendChild(el("div", "rhead", T("見出し", "Headings")));
+        checkbox("viewHeadings", T("表示", "View"), T("行と列の見出しを表示します", "Shows the row and column headings"), (on) => saveView({ headings: on }));
+        checkbox("printHeadings", T("印刷", "Print"), T("行と列の見出しを印刷します", "Prints the row and column headings"), (on) => setPage({ printHeadings: on })).disabled = !editable;
+        group(layoutTab, T("印刷", "Print"));
+        button("printPreview", { icon: "printPreview", label: T("印刷\nプレビュー", "Print\nPreview"), large: true, cls: "two", title: T("印刷プレビュー（Ctrl+P）: 印刷されるページを確認し、印刷します", "Print Preview (Ctrl+P): shows the pages as they are printed, and prints them"), act: openPrint });
+
         // ---- 数式
         const formulasTab = tab("formulas", T("数式", "Formulas"));
         group(formulasTab, T("ワークシート分析", "Formula Auditing"));
@@ -1196,41 +1331,16 @@
         group(viewTab, T("ブックの表示", "Workbook Views"));
         button("normalView", { icon: "normalView", label: T("標準", "Normal"), large: true, title: T("標準: シートを標準の表示で表示します", "Normal: shows the sheet in the normal view"), act: () => saveView({ view: "normal" }) }).dataset.view = "normal";
         button("pageBreakView", { icon: "pageBreakView", label: T("改ページ\nプレビュー", "Page Break\nPreview"), large: true, cls: "two", title: T("改ページ プレビュー: 印刷したときにページが区切られる位置を表示します", "Page Break Preview: shows where the pages break when the sheet is printed"), act: () => saveView({ view: "pageBreakPreview" }) }).dataset.view = "pageBreakPreview";
+        button("pageLayoutView", { icon: "pageLayoutView", label: T("ページ\nレイアウト", "Page\nLayout"), large: true, cls: "two", title: T("ページ レイアウト: 印刷されるページの形でシートを表示します。ヘッダーとフッターをクリックして編集できます", "Page Layout: shows the sheet as its printed pages; click the header or the footer to edit it"), act: () => saveView({ view: "pageLayout" }) }).dataset.view = "pageLayout";
         group(viewTab, T("表示", "Show"));
         stack();
         checkbox("showGrid", T("目盛線", "Gridlines"), T("セルの間の線を表示します", "Shows the lines between the cells"), (on) => saveView({ gridlines: on }));
         checkbox("showHeadings", T("見出し", "Headings"), T("行と列の見出しを表示します", "Shows the row and column headings"), (on) => saveView({ headings: on }));
-        // (Excel's ページ レイアウト > ページ設定, here with the views of the pages.)
-        group(viewTab, T("ページ設定", "Page Setup"));
-        button("printArea", {
-            icon: "printArea",
-            label: T("印刷範囲", "Print\nArea"),
-            large: true,
-            edits: true,
-            title: T("印刷範囲: 印刷するシートの範囲を設定します", "Print Area: marks the area of the sheet to print"),
-            menu: (anchor) => {
-                const pop = openPop(anchor, "printareas");
-                item(pop, T("印刷範囲の設定", "Set Print Area"), () => setPrintArea(false));
-                item(pop, T("印刷範囲のクリア", "Clear Print Area"), () => setPrintArea(true));
-            },
-        });
-        button("pageBreaks", {
-            icon: "pageBreaks",
-            label: T("改ページ", "Breaks"),
-            large: true,
-            edits: true,
-            title: T("改ページ: 選択したセルの上と左で次のページを始めます", "Breaks: starts a new page above and to the left of the selected cell"),
-            menu: (anchor) => {
-                const pop = openPop(anchor, "breaks");
-                item(pop, T("改ページの挿入", "Insert Page Break"), () => pageBreak("insert")).disabled = !!(sel && sel.ar === 0 && sel.ac === 0);
-                item(pop, T("改ページの解除", "Remove Page Break"), () => pageBreak("remove")).disabled = !breakAtActive();
-                item(pop, T("すべての改ページを解除", "Reset All Page Breaks"), () => pageBreak("reset")).disabled = !(view && view.sheet.pages && (view.sheet.pages.manualRows.length || view.sheet.pages.manualCols.length));
-            },
-        });
         group(viewTab, T("ズーム", "Zoom"));
         // (And in the status bar, left of the zoom, as Excel's.)
         for (const [mode, name, label] of [
             ["pageBreakPreview", "pageBreakView", T("改ページ プレビュー", "Page Break Preview")],
+            ["pageLayout", "pageLayoutView", T("ページ レイアウト", "Page Layout")],
             ["normal", "normalView", T("標準", "Normal")],
         ]) {
             const b = $("zoom").insertBefore(el("button", "viewbtn"), $("zoom").firstChild);

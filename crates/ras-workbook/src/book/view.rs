@@ -1322,6 +1322,9 @@ impl Book {
         out["split"] = split.unwrap_or(Json::Null);
         // The groups of rows and columns (データ > アウトライン).
         out["outline"] = self.outline_view(si).unwrap_or(Json::Null);
+        // How it is printed (ページ レイアウト > ページ設定).
+        out["page"] = self.page_setup(si).unwrap_or(Json::Null);
+        out["printArea"] = json!(self.print_area(si));
         Ok(out)
     }
 

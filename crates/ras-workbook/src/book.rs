@@ -1387,6 +1387,15 @@ impl Book {
             }
         }
         self.model.names.extend(added);
+        // Its print area and its title rows and columns too (Excel's own names of the sheet).
+        let area = self.print_area(source);
+        if !area.is_empty() {
+            self.set_print_area(at, &area)?;
+        }
+        let (rows, cols) = self.print_titles(source);
+        if rows.is_some() || cols.is_some() {
+            self.set_print_titles(at, rows, cols);
+        }
         self.relayout(at);
         self.names = Names::default();
         self.rebuild = true;
@@ -2826,6 +2835,7 @@ mod notes;
 mod outline;
 mod pages;
 mod paste;
+mod print;
 pub mod rich;
 mod rules;
 pub mod search;

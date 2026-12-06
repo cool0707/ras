@@ -2,7 +2,7 @@
 
 RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。型定義で `object` を返すメンバー（`Range.areas`・`Worksheet.hPageBreaks` など）が返すオブジェクトのメンバーは、型が分からないため検査しません。
 
-765 / 1175 個のメンバーを互換レイヤーで使えます。
+793 / 1175 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -13,7 +13,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Application
 
-69 / 128 個
+71 / 128 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -42,7 +42,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `caption` | `Application.Caption` | ✓ |
 | `cellDragAndDrop` | `Application.CellDragAndDrop` | ✗ |
 | `cells` | `Application.Cells` | ✓ |
-| `centimetersToPoints` | `Application.CentimetersToPoints` | ✗ |
+| `centimetersToPoints` | `Application.CentimetersToPoints` | ✓ |
 | `charts` | `Application.Charts` | ✗ |
 | `checkSpelling` | `Application.CheckSpelling` | ✗ |
 | `columns` | `Application.Columns` | ✓ |
@@ -75,7 +75,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `goto` | `Application.Goto` | ✓ |
 | `height` | `Application.Height` | ✗ |
 | `hwnd` | `Application.Hwnd` | ✓ |
-| `inchesToPoints` | `Application.InchesToPoints` | ✗ |
+| `inchesToPoints` | `Application.InchesToPoints` | ✓ |
 | `index` | `Application.Index` | ✓ |
 | `inputBox` | `Application.InputBox` | ✓ |
 | `interactive` | `Application.Interactive` | ✓ |
@@ -577,47 +577,47 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.PageSetup
 
-1 / 37 個
+27 / 37 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
 | `alignMarginsHeaderFooter` | `PageSetup.AlignMarginsHeaderFooter` | 保存なし |
 | `application` | `PageSetup.Application` | 保存なし |
-| `blackAndWhite` | `PageSetup.BlackAndWhite` | 保存なし |
-| `bottomMargin` | `PageSetup.BottomMargin` | 保存なし |
-| `centerFooter` | `PageSetup.CenterFooter` | 保存なし |
-| `centerHeader` | `PageSetup.CenterHeader` | 保存なし |
-| `centerHorizontally` | `PageSetup.CenterHorizontally` | 保存なし |
-| `centerVertically` | `PageSetup.CenterVertically` | 保存なし |
+| `blackAndWhite` | `PageSetup.BlackAndWhite` | ✓ |
+| `bottomMargin` | `PageSetup.BottomMargin` | ✓ |
+| `centerFooter` | `PageSetup.CenterFooter` | ✓ |
+| `centerHeader` | `PageSetup.CenterHeader` | ✓ |
+| `centerHorizontally` | `PageSetup.CenterHorizontally` | ✓ |
+| `centerVertically` | `PageSetup.CenterVertically` | ✓ |
 | `differentFirstPageHeaderFooter` | `PageSetup.DifferentFirstPageHeaderFooter` | 保存なし |
 | `draft` | `PageSetup.Draft` | 保存なし |
-| `firstPageNumber` | `PageSetup.FirstPageNumber` | 保存なし |
-| `fitToPagesTall` | `PageSetup.FitToPagesTall` | 保存なし |
-| `fitToPagesWide` | `PageSetup.FitToPagesWide` | 保存なし |
-| `footerMargin` | `PageSetup.FooterMargin` | 保存なし |
-| `headerMargin` | `PageSetup.HeaderMargin` | 保存なし |
-| `leftFooter` | `PageSetup.LeftFooter` | 保存なし |
-| `leftHeader` | `PageSetup.LeftHeader` | 保存なし |
-| `leftMargin` | `PageSetup.LeftMargin` | 保存なし |
+| `firstPageNumber` | `PageSetup.FirstPageNumber` | ✓ |
+| `fitToPagesTall` | `PageSetup.FitToPagesTall` | ✓ |
+| `fitToPagesWide` | `PageSetup.FitToPagesWide` | ✓ |
+| `footerMargin` | `PageSetup.FooterMargin` | ✓ |
+| `headerMargin` | `PageSetup.HeaderMargin` | ✓ |
+| `leftFooter` | `PageSetup.LeftFooter` | ✓ |
+| `leftHeader` | `PageSetup.LeftHeader` | ✓ |
+| `leftMargin` | `PageSetup.LeftMargin` | ✓ |
 | `oddAndEvenPagesHeaderFooter` | `PageSetup.OddAndEvenPagesHeaderFooter` | 保存なし |
-| `order` | `PageSetup.Order` | 保存なし |
-| `orientation` | `PageSetup.Orientation` | 保存なし |
-| `paperSize` | `PageSetup.PaperSize` | 保存なし |
+| `order` | `PageSetup.Order` | ✓ |
+| `orientation` | `PageSetup.Orientation` | ✓ |
+| `paperSize` | `PageSetup.PaperSize` | ✓ |
 | `parent` | `PageSetup.Parent` | 保存なし |
 | `printArea` | `PageSetup.PrintArea` | ✓ |
 | `printComments` | `PageSetup.PrintComments` | 保存なし |
 | `printErrors` | `PageSetup.PrintErrors` | 保存なし |
-| `printGridlines` | `PageSetup.PrintGridlines` | 保存なし |
-| `printHeadings` | `PageSetup.PrintHeadings` | 保存なし |
+| `printGridlines` | `PageSetup.PrintGridlines` | ✓ |
+| `printHeadings` | `PageSetup.PrintHeadings` | ✓ |
 | `printQuality` | `PageSetup.PrintQuality` | 保存なし |
-| `printTitleColumns` | `PageSetup.PrintTitleColumns` | 保存なし |
-| `printTitleRows` | `PageSetup.PrintTitleRows` | 保存なし |
-| `rightFooter` | `PageSetup.RightFooter` | 保存なし |
-| `rightHeader` | `PageSetup.RightHeader` | 保存なし |
-| `rightMargin` | `PageSetup.RightMargin` | 保存なし |
+| `printTitleColumns` | `PageSetup.PrintTitleColumns` | ✓ |
+| `printTitleRows` | `PageSetup.PrintTitleRows` | ✓ |
+| `rightFooter` | `PageSetup.RightFooter` | ✓ |
+| `rightHeader` | `PageSetup.RightHeader` | ✓ |
+| `rightMargin` | `PageSetup.RightMargin` | ✓ |
 | `scaleWithDocHeaderFooter` | `PageSetup.ScaleWithDocHeaderFooter` | 保存なし |
-| `topMargin` | `PageSetup.TopMargin` | 保存なし |
-| `zoom` | `PageSetup.Zoom` | 保存なし |
+| `topMargin` | `PageSetup.TopMargin` | ✓ |
+| `zoom` | `PageSetup.Zoom` | ✓ |
 
 ## Excel.Range
 

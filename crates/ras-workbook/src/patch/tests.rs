@@ -5691,3 +5691,149 @@ fn texts_taken_apart_into_columns() {
         .is_err()
     );
 }
+
+#[test]
+fn the_page_setup_is_written_as_excel_writes_it() {
+    let sheet = |bytes: &[u8]| part(bytes, "xl/worksheets/sheet1.xml");
+    let names = |bytes: &[u8]| {
+        let wb = part(bytes, "xl/workbook.xml");
+        match (wb.find("<definedNames>"), wb.find("</definedNames>")) {
+            (Some(a), Some(b)) => wb[a..b].to_string(),
+            _ => String::new(),
+        }
+    };
+    let out = apply(
+        BOOK,
+        &ops(r#"{"op":"pageSetup","orientation":"landscape","paperSize":"a3","fitToPages":{"wide":1,"tall":0},"margins":{"left":2.54,"right":1,"unit":"cm"},"centerHorizontally":true,"printGridlines":true,"order":"overThenDown","blackAndWhite":true,"firstPageNumber":3,"header":{"center":"&A","right":"&P / &N"},"footer":"&L&D&R&F","titleRows":"1:2","titleColumns":"A:A"}"#),
+    )
+    .unwrap();
+    let xml = sheet(&out);
+    assert!(xml.contains(r#"<pageSetUpPr fitToPage="1"/>"#), "{xml}");
+    assert!(
+        xml.contains(r#"<printOptions horizontalCentered="1" gridLines="1"/>"#),
+        "{xml}"
+    );
+    assert!(
+        tag_has(
+            &xml,
+            "<pageMargins",
+            &[
+                r#"left="1""#,
+                r#"right="0.39370078740157477""#,
+                r#"top="0.75""#,
+                r#"footer="0.3""#
+            ]
+        ),
+        "{xml}"
+    );
+    assert!(
+        tag_has(
+            &xml,
+            "<pageSetup ",
+            &[
+                r#"paperSize="8""#,
+                r#"orientation="landscape""#,
+                r#"fitToHeight="0""#,
+                r#"pageOrder="overThenDown""#,
+                r#"blackAndWhite="1""#,
+                r#"firstPageNumber="3""#,
+                r#"useFirstPageNumber="1""#
+            ]
+        ),
+        "{xml}"
+    );
+    assert!(!xml.contains("fitToWidth"), "{xml}");
+    assert!(xml.contains("<headerFooter><oddHeader>&amp;C&amp;A&amp;R&amp;P / &amp;N</oddHeader><oddFooter>&amp;L&amp;D&amp;R&amp;F</oddFooter></headerFooter>"), "{xml}");
+    assert!(
+        names(&out).contains(r#"<definedName name="_xlnm.Print_Titles" localSheetId="0">Data!$A:$A,Data!$1:$2</definedName>"#),
+        "{}",
+        names(&out)
+    );
+    // In the order of a sheet's elements: after the cells.
+    let at = |name: &str| xml.find(&format!("<{name}")).unwrap_or(usize::MAX);
+    assert!(
+        at("sheetData") < at("printOptions")
+            && at("printOptions") < at("pageMargins")
+            && at("pageMargins") < at("pageSetup ")
+            && at("pageSetup ") < at("headerFooter"),
+        "{xml}"
+    );
+    // Read back.
+    let book = Book::open_bytes(&out).unwrap();
+    let p = book.page_setup(0).unwrap();
+    assert_eq!(p["orientation"], "landscape");
+    assert_eq!(
+        (p["fit"].clone(), p["fitWide"].clone(), p["fitTall"].clone()),
+        (json!(true), json!(1), json!(0))
+    );
+    assert_eq!(p["header"], json!(["", "&A", "&P / &N"]));
+    assert_eq!(p["titleRows"], json!([0, 1]));
+    assert_eq!(p["titleColumns"], json!([0, 0]));
+    // Each setting taken back: what is as a new sheet has it is not written.
+    let back = apply(
+        &out,
+        &ops(r#"{"op":"pageSetup","scale":100,"margins":"normal","centerHorizontally":false,"printGridlines":false,"order":"downThenOver","blackAndWhite":false,"firstPageNumber":"auto","header":false,"footer":{"left":"","right":""},"titleRows":false,"titleColumns":false}"#),
+    )
+    .unwrap();
+    let xml = sheet(&back);
+    assert!(
+        !xml.contains("pageSetUpPr")
+            && !xml.contains("printOptions")
+            && !xml.contains("headerFooter"),
+        "{xml}"
+    );
+    assert!(
+        tag_has(&xml, "<pageMargins", &[r#"left="0.7""#, r#"right="0.7""#]),
+        "{xml}"
+    );
+    assert!(
+        !xml.contains("blackAndWhite")
+            && !xml.contains("pageOrder")
+            && !xml.contains("firstPageNumber")
+            && !xml.contains("scale="),
+        "{xml}"
+    );
+    assert!(!names(&back).contains("Print_Titles"), "{}", names(&back));
+    // A scale on a sheet that says nothing of its paper names A4 (Excel would read Letter).
+    let scaled = apply(BOOK, &ops(r#"{"op":"pageSetup","scale":65}"#)).unwrap();
+    assert!(
+        tag_has(
+            &sheet(&scaled),
+            "<pageSetup ",
+            &[r#"paperSize="9""#, r#"scale="65""#]
+        ),
+        "{}",
+        sheet(&scaled)
+    );
+    // One section of a header set again comes after the others, as Excel keeps it.
+    let twice = apply(
+        &out,
+        &ops(r#"{"op":"pageSetup","header":{"center":"top&Rright now"}}"#),
+    )
+    .unwrap();
+    assert!(
+        sheet(&twice).contains("<oddHeader>&amp;R&amp;P / &amp;Nright now&amp;Ctop</oddHeader>"),
+        "{}",
+        sheet(&twice)
+    );
+    // What it does not take.
+    for bad in [
+        r#"{"op":"pageSetup"}"#,
+        r#"{"op":"pageSetup","scale":5}"#,
+        r#"{"op":"pageSetup","scale":80,"fitToPages":{"wide":1}}"#,
+        r#"{"op":"pageSetup","paperSize":"a9"}"#,
+        r#"{"op":"pageSetup","orientation":"sideways"}"#,
+        r#"{"op":"pageSetup","margins":{"inner":1}}"#,
+        r#"{"op":"pageSetup","titleRows":"A:B"}"#,
+        r#"{"op":"pageSetup","titleColumns":"1:2"}"#,
+        r#"{"op":"pageSetup","firstPageNumber":-1}"#,
+    ] {
+        let o: Json = serde_json::from_str(bad).unwrap();
+        assert!(parse_ops(&o, Some("Data")).is_err(), "{bad}");
+    }
+    let long = format!(
+        r#"{{"op":"pageSetup","header":{{"center":"{}"}}}}"#,
+        "x".repeat(260)
+    );
+    assert!(refused(&long).contains("255"));
+}

@@ -481,6 +481,8 @@ pub const METHODS: &[&str] = &[
     "names",
     "printArea",
     "setPrintArea",
+    "pageSetup",
+    "setPageSetup",
     "addName",
     "deleteName",
     "calculate",
@@ -1090,6 +1092,14 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             b.update_link(name.as_deref()).map(|()| Json::Null)
         }
         "linkStatus" => Ok(b.link_status(&a.s(0)).map_or(Json::Null, |s| json!(s))),
+        // `PageSetup`: how the sheet is printed (`Book::page_setup`), and a change to it as the
+        // edit `pageSetup` writes it (`SetupChange::of_json`).
+        "pageSetup" => b.page_setup(sheet(b, a.u(0))?),
+        "setPageSetup" => {
+            let i = sheet(b, a.u(0))?;
+            let change = crate::patch::SetupChange::of_json(a.at(1))?;
+            b.set_page_setup(i, &change).map(|_| Json::Null)
+        }
         "printArea" => {
             let i = sheet(b, a.u(0))?;
             Ok(json!(b.print_area(i)))

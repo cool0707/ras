@@ -1,0 +1,354 @@
+//! ページ設定 (`PageSetup`): how a sheet of the workbook is printed — the paper, its orientation,
+//! the scale or the pages it is fitted to, the margins, the header and footer, the title rows
+//! and columns, and what is printed with the cells. Kept as the file keeps them; the rules for
+//! what a setting takes are Excel 2021's (see `patch::setup`, which writes the same into a file).
+
+use serde_json::{Value as Json, json};
+use umya_spreadsheet::structs::OrientationValues;
+
+use super::{Book, Result};
+use crate::patch::{
+    MARGINS_NORMAL, SetupChange, TitleLines, changed_header, paper_known, split_header, titles_of,
+    titles_text,
+};
+
+/// The name Excel keeps the title rows and columns of a sheet in.
+const PRINT_TITLES: &str = "_xlnm.Print_Titles";
+
+impl Book {
+    /// How sheet `si` is printed: `{ paperSize, paper: [width, height] (points, as it is turned),
+    /// orientation, scale, fit, fitWide, fitTall (0: automatic), margins: [left, right, top,
+    /// bottom, header, footer] (inches), centerHorizontally, centerVertically, printGridlines,
+    /// printHeadings, order, blackAndWhite, firstPageNumber (null: automatic), header: [left,
+    /// center, right], footer, titleRows: [first, last] | null, titleColumns }`.
+    pub fn page_setup(&self, si: usize) -> Result<Json> {
+        self.check_sheet(si)?;
+        let ws = self.file.sheet(si).map_err(|e| e.to_string())?;
+        let setup = ws.page_setup();
+        let m = ws.page_margins();
+        let options = ws.print_options();
+        let landscape = matches!(setup.orientation(), OrientationValues::Landscape);
+        // (A sheet that names no paper is printed on the printer's: A4 here.)
+        let paper_size = match setup.paper_size() {
+            0 => 9,
+            n => n,
+        };
+        let (mut w, mut h) = super::pages::paper(paper_size);
+        if landscape {
+            std::mem::swap(&mut w, &mut h);
+        }
+        let d = MARGINS_NORMAL;
+        let pick = |has: bool, v: f64, default: f64| if has { v } else { default };
+        let (rows, cols) = self.print_titles(si);
+        let pair = |p: Option<(u32, u32)>| p.map_or(Json::Null, |(a, b)| json!([a, b]));
+        Ok(json!({
+            "paperSize": paper_size,
+            "paper": [w, h],
+            "orientation": if landscape { "landscape" } else { "portrait" },
+            "scale": match setup.scale() {
+                s @ 10..=400 => s,
+                _ => 100,
+            },
+            "fit": setup.fit_to_page(),
+            "fitWide": if setup.has_fit_to_width() { setup.fit_to_width() } else { 1 },
+            "fitTall": if setup.has_fit_to_height() { setup.fit_to_height() } else { 1 },
+            "margins": [
+                pick(m.has_left(), m.left(), d[0]),
+                pick(m.has_right(), m.right(), d[1]),
+                pick(m.has_top(), m.top(), d[2]),
+                pick(m.has_bottom(), m.bottom(), d[3]),
+                pick(m.has_header(), m.header(), d[4]),
+                pick(m.has_footer(), m.footer(), d[5]),
+            ],
+            "centerHorizontally": options.horizontal_centered(),
+            "centerVertically": options.vertical_centered(),
+            "printGridlines": options.grid_lines(),
+            "printHeadings": options.headings(),
+            "order": setup.page_order(),
+            "blackAndWhite": setup.black_and_white(),
+            "firstPageNumber": setup.first_page_number(),
+            "header": split_header(ws.header_footer().odd_header().value()),
+            "footer": split_header(ws.header_footer().odd_footer().value()),
+            "titleRows": pair(rows),
+            "titleColumns": pair(cols),
+        }))
+    }
+
+    /// Changes how sheet `si` is printed.
+    pub fn set_page_setup(&mut self, si: usize, change: &SetupChange) -> Result<()> {
+        self.check_sheet(si)?;
+        if let Some(n) = change.scale.filter(|n| !(10..=400).contains(n)) {
+            return Err(ras_i18n::trf!(
+                "拡大/縮小 {n} は指定できません（10 から 400）",
+                "The scale {n} is not allowed (10 to 400)"
+            ));
+        }
+        if let Some(n) = change.paper.filter(|n| !paper_known(*n)) {
+            return Err(ras_i18n::trf!(
+                "用紙サイズ {n} は指定できません",
+                "The paper size {n} is not allowed"
+            ));
+        }
+        // (Checked before anything is changed.)
+        let (header, footer) = {
+            let ws = self.file.sheet(si).map_err(|e| e.to_string())?;
+            let hf = ws.header_footer();
+            (
+                changed_header(hf.odd_header().value(), &change.header)?,
+                changed_header(hf.odd_footer().value(), &change.footer)?,
+            )
+        };
+        let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
+        {
+            let setup = ws.page_setup_mut();
+            if let Some(landscape) = change.landscape {
+                setup.set_orientation(if landscape {
+                    OrientationValues::Landscape
+                } else {
+                    OrientationValues::Portrait
+                });
+            }
+            if let Some(n) = change.paper {
+                setup.set_paper_size(n);
+            }
+            if let Some(n) = change.scale {
+                setup.set_scale(n);
+            }
+            if let Some(fit) = change.fit {
+                setup.set_fit_to_page(fit);
+            }
+            if let Some(n) = change.fit_wide {
+                setup.set_fit_to_width(n);
+            }
+            if let Some(n) = change.fit_tall {
+                setup.set_fit_to_height(n);
+            }
+            if let Some(across) = change.across {
+                setup.set_page_order(if across {
+                    "overThenDown"
+                } else {
+                    "downThenOver"
+                });
+            }
+            if let Some(b) = change.black_and_white {
+                setup.set_black_and_white(b);
+            }
+            if let Some(first) = change.first_page {
+                setup.set_first_page_number(first);
+            }
+            // (Excel reads a `pageSetup` that names no paper as Letter; a sheet without one is
+            // printed on the printer's paper, taken as A4 here: what is written says so.)
+            let written = change.landscape.is_some()
+                || change.scale.is_some()
+                || change.fit_wide.is_some()
+                || change.fit_tall.is_some()
+                || change.across == Some(true)
+                || change.black_and_white == Some(true)
+                || matches!(change.first_page, Some(Some(_)));
+            if written && setup.paper_size() == 0 {
+                setup.set_paper_size(9);
+            }
+        }
+        if change.margins.iter().any(Option::is_some) {
+            // (All six are written: those the sheet did not say get Excel's.)
+            let m = ws.page_margins_mut();
+            let d = MARGINS_NORMAL;
+            let now = [
+                if m.has_left() { m.left() } else { d[0] },
+                if m.has_right() { m.right() } else { d[1] },
+                if m.has_top() { m.top() } else { d[2] },
+                if m.has_bottom() { m.bottom() } else { d[3] },
+                if m.has_header() { m.header() } else { d[4] },
+                if m.has_footer() { m.footer() } else { d[5] },
+            ];
+            let v = |i: usize| change.margins[i].unwrap_or(now[i]);
+            m.set_left(v(0));
+            m.set_right(v(1));
+            m.set_top(v(2));
+            m.set_bottom(v(3));
+            m.set_header(v(4));
+            m.set_footer(v(5));
+        }
+        {
+            let options = ws.print_options_mut();
+            if let Some(b) = change.center_h {
+                options.set_horizontal_centered(b);
+            }
+            if let Some(b) = change.center_v {
+                options.set_vertical_centered(b);
+            }
+            if let Some(b) = change.gridlines {
+                options.set_grid_lines(b);
+            }
+            if let Some(b) = change.headings {
+                options.set_headings(b);
+            }
+        }
+        if change.header.iter().any(Option::is_some) {
+            ws.header_footer_mut().odd_header_mut().set_value(header);
+        }
+        if change.footer.iter().any(Option::is_some) {
+            ws.header_footer_mut().odd_footer_mut().set_value(footer);
+        }
+        if change.title_rows.is_some() || change.title_cols.is_some() {
+            let (rows, cols) = self.print_titles(si);
+            self.set_print_titles(
+                si,
+                change.title_rows.unwrap_or(rows),
+                change.title_cols.unwrap_or(cols),
+            );
+        }
+        Ok(())
+    }
+
+    /// `PageSetup.PrintTitleRows` / `PrintTitleColumns` of sheet `si`: the first and last of the
+    /// rows, and of the columns, repeated on every page (from 0).
+    pub fn print_titles(&self, si: usize) -> (TitleLines, TitleLines) {
+        let is_titles = |d: &umya_spreadsheet::DefinedName, local: bool| {
+            d.name().eq_ignore_ascii_case(PRINT_TITLES)
+                && (local || (d.has_local_sheet_id() && d.local_sheet_id() as usize == si))
+        };
+        let found = self
+            .file
+            .defined_names()
+            .iter()
+            .find(|d| is_titles(d, false))
+            .or_else(|| {
+                self.file
+                    .sheet(si)
+                    .ok()?
+                    .defined_names()
+                    .iter()
+                    .find(|d| is_titles(d, true))
+            });
+        found.map(|d| titles_of(&d.address())).unwrap_or_default()
+    }
+
+    pub(super) fn set_print_titles(
+        &mut self,
+        si: usize,
+        rows: Option<(u32, u32)>,
+        cols: Option<(u32, u32)>,
+    ) {
+        let local = |d: &umya_spreadsheet::DefinedName| {
+            d.name().eq_ignore_ascii_case(PRINT_TITLES)
+                && d.has_local_sheet_id()
+                && d.local_sheet_id() as usize == si
+        };
+        self.file.defined_names_mut().retain(|d| !local(d));
+        if let Ok(ws) = self.file.sheet_mut(si) {
+            ws.defined_names_mut()
+                .retain(|d| !d.name().eq_ignore_ascii_case(PRINT_TITLES));
+        }
+        let sheet = self.sheet_name(si).unwrap_or_default().to_string();
+        if let Some(text) = titles_text(&sheet, rows, cols) {
+            let mut d = umya_spreadsheet::DefinedName::default();
+            d.set_name(PRINT_TITLES);
+            d.set_address(text);
+            d.set_local_sheet_id(si as u32);
+            self.file.defined_names_mut().push(d);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_of_a_sheet_is_printed_as_the_sheet_is() {
+        let mut b = Book::new_book();
+        b.add_sheet(1, Some("Second")).unwrap();
+        b.set_print_area(1, "$A$1:$C$9").unwrap();
+        let titles =
+            SetupChange::of_json(&json!({ "titleRows": "1:2", "orientation": "landscape" }))
+                .unwrap();
+        b.set_page_setup(1, &titles).unwrap();
+        // A copy of the first sheet before the second: the second keeps what it has.
+        let at = b.copy_sheet(0, 1).unwrap();
+        assert_eq!(at, 1);
+        assert_eq!(b.print_area(1), "");
+        assert_eq!(b.print_area(2), "$A$1:$C$9");
+        assert_eq!(b.print_titles(2), (Some((0, 1)), None));
+        // A copy of the second: its print area, its titles and its paper too.
+        let at = b.copy_sheet(2, 3).unwrap();
+        assert_eq!(b.print_area(at), "$A$1:$C$9");
+        assert_eq!(b.print_titles(at), (Some((0, 1)), None));
+        assert_eq!(b.page_setup(at).unwrap()["orientation"], json!("landscape"));
+        let again = Book::open_bytes(&b.to_bytes().unwrap()).unwrap();
+        assert_eq!(again.print_titles(2), (Some((0, 1)), None));
+        assert_eq!(again.print_titles(3), (Some((0, 1)), None));
+        assert_eq!(again.print_area(3), "$A$1:$C$9");
+        assert_eq!(again.print_area(1), "");
+    }
+
+    #[test]
+    fn the_page_setup_is_kept_in_the_saved_workbook() {
+        let mut b = Book::new_book();
+        let p = b.page_setup(0).unwrap();
+        assert_eq!(p["paperSize"], json!(9));
+        assert_eq!(p["orientation"], json!("portrait"));
+        assert_eq!(p["scale"], json!(100));
+        assert_eq!(p["fit"], json!(false));
+        assert_eq!(p["margins"], json!([0.7, 0.7, 0.75, 0.75, 0.3, 0.3]));
+        assert_eq!(p["firstPageNumber"], Json::Null);
+        assert_eq!(p["titleRows"], Json::Null);
+        let change = SetupChange::of_json(&json!({
+            "orientation": "landscape",
+            "paperSize": "a3",
+            "fitToPages": { "wide": 1, "tall": 0 },
+            "margins": { "left": 36, "unit": "pt" },
+            "centerHorizontally": true,
+            "printGridlines": true,
+            "order": "overThenDown",
+            "blackAndWhite": true,
+            "firstPageNumber": 3,
+            "header": { "center": "&A", "right": "&P / &N" },
+            "footer": "&L&D",
+            "titleRows": "1:2",
+            "titleColumns": "B:B",
+        }))
+        .unwrap();
+        b.set_page_setup(0, &change).unwrap();
+        let mut again = Book::open_bytes(&b.to_bytes().unwrap()).unwrap();
+        let p = again.page_setup(0).unwrap();
+        assert_eq!(p["paperSize"], json!(8));
+        assert_eq!(p["orientation"], json!("landscape"));
+        assert_eq!(p["paper"][0].as_f64().unwrap().round(), 1191.0);
+        assert_eq!(
+            (p["fit"].clone(), p["fitWide"].clone(), p["fitTall"].clone()),
+            (json!(true), json!(1), json!(0))
+        );
+        assert_eq!(p["margins"], json!([0.5, 0.7, 0.75, 0.75, 0.3, 0.3]));
+        assert_eq!(p["centerHorizontally"], json!(true));
+        assert_eq!(p["printGridlines"], json!(true));
+        assert_eq!(p["order"], json!("overThenDown"));
+        assert_eq!(p["blackAndWhite"], json!(true));
+        assert_eq!(p["firstPageNumber"], json!(3));
+        assert_eq!(p["header"], json!(["", "&A", "&P / &N"]));
+        assert_eq!(p["footer"], json!(["&D", "", ""]));
+        assert_eq!(p["titleRows"], json!([0, 1]));
+        assert_eq!(p["titleColumns"], json!([1, 1]));
+        // One of the titles taken away, a scale (which ends the fitting).
+        let change = SetupChange::of_json(&json!({ "titleRows": false, "scale": 80 })).unwrap();
+        again.set_page_setup(0, &change).unwrap();
+        let p = again.page_setup(0).unwrap();
+        assert_eq!(p["titleRows"], Json::Null);
+        assert_eq!(p["titleColumns"], json!([1, 1]));
+        assert_eq!(
+            (p["fit"].clone(), p["scale"].clone()),
+            (json!(false), json!(80))
+        );
+        assert!(
+            again
+                .set_page_setup(
+                    0,
+                    &SetupChange {
+                        scale: Some(5),
+                        ..Default::default()
+                    }
+                )
+                .is_err()
+        );
+    }
+}

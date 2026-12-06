@@ -322,7 +322,7 @@ pub(super) fn advanced_list(bytes: &[u8], sheet: &str) -> Result<Option<RangeRef
 
 /// What the sheet's own name `name` (`_xlnm._FilterDatabase`...) refers to, as the file writes
 /// it.
-fn own_name(bytes: &[u8], sheet: &str, name: &str) -> Result<Option<String>> {
+pub(super) fn own_name(bytes: &[u8], sheet: &str, name: &str) -> Result<Option<String>> {
     let mut pack = Pack::open(bytes)?;
     let doc = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
         "xl/workbook.xml がありません",
@@ -393,6 +393,36 @@ pub(super) fn set_own_name(
     areas: Option<(&str, &[RangeRef])>,
     hidden: bool,
 ) -> Result<Vec<u8>> {
+    set_own_with(bytes, sheet, name, hidden, &|exact| match areas {
+        Some((on, areas)) => Ok(Some(refers(&exact(on)?, areas))),
+        None => Ok(None),
+    })
+}
+
+/// The same for a name that refers to what `text` gives for the sheet's name as the workbook
+/// writes it (`_xlnm.Print_Titles`: whole rows and columns), or taken away (None).
+pub(super) fn set_own_text(
+    bytes: &[u8],
+    sheet: &str,
+    name: &str,
+    hidden: bool,
+    text: &dyn Fn(&str) -> Option<String>,
+) -> Result<Vec<u8>> {
+    set_own_with(bytes, sheet, name, hidden, &|exact| {
+        Ok(text(&exact(sheet)?))
+    })
+}
+
+/// `text_of`: what the name refers to, given the names of the sheets as the workbook writes
+/// them.
+#[allow(clippy::type_complexity)]
+fn set_own_with(
+    bytes: &[u8],
+    sheet: &str,
+    name: &str,
+    hidden: bool,
+    text_of: &dyn Fn(&dyn Fn(&str) -> Result<String>) -> Result<Option<String>>,
+) -> Result<Vec<u8>> {
     let mut pack = Pack::open(bytes)?;
     let doc = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
         "xl/workbook.xml がありません",
@@ -404,23 +434,20 @@ pub(super) fn set_own_name(
     ))?;
     let p = scan::prefix(root.name);
     let index = sheet_index(&doc, &root, sheet)?;
-    let text = match areas {
-        Some((on, areas)) => {
-            let at = sheet_index(&doc, &root, on)?;
-            let exact = root
-                .child("sheets")
-                .and_then(|s| {
-                    s.children
-                        .iter()
-                        .filter(|c| c.local() == "sheet")
-                        .nth(at)
-                        .and_then(|c| c.attr(&doc, "name"))
-                })
-                .unwrap_or_else(|| on.to_string());
-            Some(refers(&exact, areas))
-        }
-        None => None,
+    let exact = |on: &str| -> Result<String> {
+        let at = sheet_index(&doc, &root, on)?;
+        Ok(root
+            .child("sheets")
+            .and_then(|s| {
+                s.children
+                    .iter()
+                    .filter(|c| c.local() == "sheet")
+                    .nth(at)
+                    .and_then(|c| c.attr(&doc, "name"))
+            })
+            .unwrap_or_else(|| on.to_string()))
     };
+    let text = text_of(&exact)?;
     let text = text.as_deref();
     let names = root.child("definedNames");
     let list: Vec<&El> = names

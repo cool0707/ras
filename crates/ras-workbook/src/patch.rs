@@ -33,6 +33,7 @@ mod outline;
 mod page;
 mod panes;
 mod scan;
+mod setup;
 mod structure;
 mod styles;
 mod tabs;
@@ -58,6 +59,11 @@ pub(crate) use outline::{sheet_extras, summary as outline_summary, summary_with_
 pub(crate) use page::advanced_sheets;
 pub use page::{BreakChange, ViewChange, ViewMode};
 use scan::Edits;
+pub(crate) use setup::{
+    MARGIN_NAMES, MARGINS_NORMAL, PAPERS, changed_header, paper_known, split_header, titles_of,
+    titles_text,
+};
+pub use setup::{SetupChange, TitleLines};
 pub(crate) use tabs::{hidden_headings, protections};
 pub use validation::Validation;
 pub(crate) use validation::rules_of as validation_rules;
@@ -398,6 +404,12 @@ pub enum Op {
         sheet: String,
         change: OutlineChange,
     },
+    /// ページ レイアウト > ページ設定: how the sheet is printed (the paper, the orientation, the
+    /// scale, the margins, the header and footer, the title rows and columns).
+    PageSetup {
+        sheet: String,
+        change: Box<SetupChange>,
+    },
     /// 挿入 > グラフ: a chart of a range of data put on the sheet, or one of its charts changed
     /// (its kind, its data, its title, its legend).
     Chart { sheet: String, edit: Box<ChartEdit> },
@@ -655,6 +667,7 @@ impl Op {
                 | Op::ShowAll { .. }
                 | Op::View { .. }
                 | Op::PrintArea { .. }
+                | Op::PageSetup { .. }
                 | Op::PageBreak { .. }
                 | Op::Outline {
                     change: OutlineChange::Summary { .. },
@@ -1797,6 +1810,16 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     areas
                 },
             },
+            "pageSetup" => {
+                let change = SetupChange::of_json(o)?;
+                if change.is_empty() {
+                    return Err(ras_i18n::tr!("`orientation`・`paperSize`・`scale`・`fitToPages`・`margins`・`header`・`footer`・`titleRows`・`titleColumns`・`centerHorizontally`・`centerVertically`・`printGridlines`・`printHeadings`・`order`・`blackAndWhite`・`firstPageNumber` のどれかを指定してください", "Give one of `orientation`, `paperSize`, `scale`, `fitToPages`, `margins`, `header`, `footer`, `titleRows`, `titleColumns`, `centerHorizontally`, `centerVertically`, `printGridlines`, `printHeadings`, `order`, `blackAndWhite` and `firstPageNumber`").into());
+                }
+                Op::PageSetup {
+                    sheet,
+                    change: Box::new(change),
+                }
+            }
             "pageBreak" => Op::PageBreak {
                 sheet,
                 change: if o.get("reset").and_then(Json::as_bool).unwrap_or(false) {
@@ -2521,6 +2544,7 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
                 false,
             )?,
             Op::PageBreak { sheet, change } => page::breaks(&bytes, sheet, change)?,
+            Op::PageSetup { sheet, change } => setup::setup(&bytes, sheet, change)?,
             Op::Outline {
                 sheet,
                 change: OutlineChange::Summary { below, right },
@@ -3563,6 +3587,7 @@ fn run(
         | Op::Validation { .. }
         | Op::View { .. }
         | Op::PrintArea { .. }
+        | Op::PageSetup { .. }
         | Op::PageBreak { .. }
         | Op::Outline {
             change: OutlineChange::Summary { .. },

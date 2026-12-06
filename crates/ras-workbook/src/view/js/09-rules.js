@@ -1045,6 +1045,7 @@
                 case "name":
                 case "view":
                 case "printArea":
+                case "pageSetup":
                 case "pageBreak":
                     return false;
                 // (Excel offers neither on a protected sheet.)

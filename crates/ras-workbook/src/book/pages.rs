@@ -18,15 +18,21 @@ use super::Book;
 use super::view::Sizes;
 
 /// The width × height of a paper (`paperSize`) in points; A4 for the others (and none).
-fn paper(size: u32) -> (f64, f64) {
+pub(crate) fn paper(size: u32) -> (f64, f64) {
     let mm = |w: f64, h: f64| (w * 72.0 / 25.4, h * 72.0 / 25.4);
     match size {
         1 => (612.0, 792.0),
+        3 => (792.0, 1224.0),
+        4 => (1224.0, 792.0),
         5 => (612.0, 1008.0),
+        6 => (396.0, 612.0),
+        7 => (522.0, 756.0),
         8 => mm(297.0, 420.0),
         11 => mm(148.0, 210.0),
         12 => mm(257.0, 364.0),
         13 => mm(182.0, 257.0),
+        43 => mm(100.0, 148.0),
+        70 => mm(105.0, 148.0),
         _ => mm(210.0, 297.0),
     }
 }
@@ -36,15 +42,31 @@ const COLUMN_PRINTED: f64 = 1.025;
 const ROW_PRINTED: f64 = 0.987;
 
 /// The starts of the pages after the first along `lines` (from `first` to `last`), each
-/// `size` long, on pages `room` long; `manual`: where a page starts by hand.
-fn starts(first: u32, last: u32, size: impl Fn(u32) -> f64, room: f64, manual: &[u32]) -> Vec<u32> {
+/// `size` long, on pages `room` long; `manual`: where a page starts by hand; `titles`: the
+/// lines repeated (印刷タイトル) on the pages that start after them, which take their room.
+fn starts(
+    first: u32,
+    last: u32,
+    size: impl Fn(u32) -> f64,
+    room: f64,
+    manual: &[u32],
+    titles: Option<(u32, u32)>,
+) -> Vec<u32> {
+    let repeated: f64 = titles.map_or(0.0, |(a, b)| (a..=b).map(&size).sum());
+    let room_from = |start: u32| match titles {
+        // (At least a line fits under the titles.)
+        Some((_, end)) if start > end => (room - repeated).max(0.0),
+        _ => room,
+    };
     let mut out = Vec::new();
     let mut used = 0.0;
+    let mut room_now = room_from(first);
     for i in first..=last {
         let s = size(i);
-        if i > first && (manual.contains(&i) || (used > 0.0 && used + s > room + 0.01)) {
+        if i > first && (manual.contains(&i) || (used > 0.0 && used + s > room_now + 0.01)) {
             out.push(i);
             used = 0.0;
+            room_now = room_from(i);
         }
         used += s;
     }
@@ -54,8 +76,11 @@ fn starts(first: u32, last: u32, size: impl Fn(u32) -> f64, room: f64, manual: &
 impl Book {
     /// The pages of the sheet `si` (`used`: the cells and objects it has), for the page break
     /// preview: `{ areas: [{ r1, c1, r2, c2, rows: [...], cols: [...] }], manualRows,
-    /// manualCols, across }` (rows and columns from 0; `rows` / `cols` where a page starts after
-    /// the first; `across`: the pages are numbered across, then down). None: nothing to print.
+    /// manualCols, across, scale, printed: [columns, rows], room: [width, height] }` (rows and
+    /// columns from 0; `rows` / `cols` where a page starts after the first; `across`: the pages
+    /// are numbered across, then down; `scale`: what the cells are printed at, 1 for 100%;
+    /// `printed`: how much wider and taller than on the screen they print; `room`: the points
+    /// of the paper inside its margins). None: nothing to print.
     pub(crate) fn pages(&self, si: usize, used: Option<RangeRef>, sizes: &Sizes) -> Option<Json> {
         let ws = self.file.sheet(si).ok()?;
         let areas: Vec<RangeRef> = {
@@ -135,6 +160,7 @@ impl Book {
                 _ => 1.0,
             }
         };
+        let (title_rows, title_cols) = self.print_titles(si);
         let list: Vec<Json> = areas
             .iter()
             .map(|a| {
@@ -143,8 +169,8 @@ impl Book {
                     "c1": a.start.col,
                     "r2": a.end.row,
                     "c2": a.end.col,
-                    "rows": starts(a.start.row, a.end.row, height, room_h / scale, &manual_rows),
-                    "cols": starts(a.start.col, a.end.col, width, room_w / scale, &manual_cols),
+                    "rows": starts(a.start.row, a.end.row, height, room_h / scale, &manual_rows, title_rows),
+                    "cols": starts(a.start.col, a.end.col, width, room_w / scale, &manual_cols, title_cols),
                 })
             })
             .collect();
@@ -153,6 +179,9 @@ impl Book {
             "manualRows": manual_rows,
             "manualCols": manual_cols,
             "across": setup.page_order() == "overThenDown",
+            "scale": scale,
+            "printed": [COLUMN_PRINTED, ROW_PRINTED],
+            "room": [room_w, room_h],
         }))
     }
 }
@@ -294,5 +323,31 @@ mod tests {
         assert_eq!(again.page_breaks(0).unwrap()["rows"][0], json!([19, true]));
         again.reset_page_breaks(0).unwrap();
         assert_eq!(again.page_breaks(0).unwrap()["rows"], json!([[40, false]]));
+    }
+
+    #[test]
+    fn title_rows_take_their_room_on_the_pages_after_them() {
+        // A4 across with a row of titles and 120 rows of 18.75pt: Excel 2021 starts the pages at
+        // the rows 27, 52, 77 and 102 (25 rows under the title repeated, 26 on the first page).
+        let mut b = Book::new_book();
+        let fmt = b.file.sheet_mut(0).unwrap().sheet_format_properties_mut();
+        fmt.set_default_row_height(18.75);
+        fmt.set_default_column_width(8.38);
+        let y = vec![super::super::Val::Text("y".into())];
+        b.set_values(0, RangeRef::cell(CellRef::new(119, 11)), &[y])
+            .unwrap();
+        let change = crate::patch::SetupChange::of_json(&json!({
+            "orientation": "landscape",
+            "fitToPages": { "wide": 1, "tall": 0 },
+            "titleRows": "1:1",
+        }))
+        .unwrap();
+        b.set_page_setup(0, &change).unwrap();
+        let sizes = b.sizes(0).unwrap();
+        let used = b.used_range(0);
+        let p = b.pages(0, used, &sizes).unwrap();
+        assert_eq!(p["areas"][0]["rows"], json!([26, 51, 76, 101]));
+        assert_eq!(p["areas"][0]["cols"], json!([]));
+        assert_eq!(p["scale"], json!(1.0));
     }
 }

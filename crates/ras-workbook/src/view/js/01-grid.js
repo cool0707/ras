@@ -945,6 +945,7 @@
         placeFrozenLines(v);
         placePages(v);
         placeOutline(v);
+        placePaged(v);
         showViewMode();
         // The zoom the sheet had here, else the file's.
         const zoom = zooms[sheet.name] || sheet.zoom || 100;
@@ -1059,6 +1060,7 @@
         remember({ zooms });
         showZoom();
         placeOutline(v);
+        zoomPaged();
         if (keep !== false) scrollTo(x * z, y * z);
         // (Smaller: more of the grid in the window.)
         else more();

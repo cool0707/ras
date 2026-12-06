@@ -102,8 +102,10 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | シートの保護 | ✓ | ✓ `protect` | ✓ `protect` / `unprotect` |
 | ブックの保護 | ✗ | ✗ | ✗ `Workbook.protect` |
 | 新しいブック | ✗ | ✓ `ras book new`（CSV・JSON から） | ✓ `Workbooks.add`・`saveAs` |
-| 表示の設定（倍率・枠線・見出し・改ページ プレビュー）の保存 | ✓（改ページ プレビューはページの区切りも描く） | ✓ `view` | ✓ `Window` |
-| 印刷範囲 | ✓ | ✓ `printArea` | ✓ `PageSetup.printArea`（ほかのページ設定は保存しない） |
+| 表示の設定（倍率・枠線・見出し・改ページ プレビュー・ページ レイアウト）の保存 | ✓（改ページ プレビューはページの区切りも描く。ページ レイアウトはシートを用紙ごとに表示する） | ✓ `view` | ✓ `Window` |
+| 印刷範囲 | ✓ | ✓ `printArea` | ✓ `PageSetup.printArea` |
+| ページ設定（用紙・向き・拡大縮小とページ数に合わせる・余白・ページ中央・ヘッダーとフッター・印刷タイトル・枠線と見出しの印刷・ページの方向・白黒・先頭ページ番号） | ✓ ページ レイアウト タブ（余白・印刷の向き・サイズ・印刷タイトル・拡大縮小印刷・シートのオプション）、ページ設定ダイアログ | ✓ `pageSetup` | ✓ `PageSetup`（`orientation`・`paperSize`・`zoom`・`fitToPagesWide` / `fitToPagesTall`・`leftMargin` など・`centerHorizontally` / `centerVertically`・`leftHeader` など・`printTitleRows` / `printTitleColumns`・`printGridlines`・`printHeadings`・`order`・`blackAndWhite`・`firstPageNumber`。簡易印刷・コメントとエラーの印刷・先頭ページや奇数偶数で別のヘッダーは ✗（値を覚えるだけ）） |
+| 印刷プレビュー・印刷 | ✓ ページ レイアウト → 印刷プレビュー（Ctrl+P）。印刷はブラウザーの印刷（VS Code ではブラウザーで開く） | ✗ | ✗ `printOut`・`printPreview` |
 | 改ページ | ✓（改ページ プレビューで見る） | ✓ `pageBreak` | ✓ `HPageBreaks` / `VPageBreaks`・`Range.pageBreak`・`resetAllPageBreaks` |
 | 外部リンクの更新・変更・解除 | ✓ データ → リンクの編集 | ✓ `externalLink` | ✓ `Workbook.updateLink` / `changeLink` / `breakLink`・`linkSources`・`linkInfo` |
 
@@ -121,6 +123,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | ハイパーリンク | ✓ | ✓ | ✓ |
 | 図形・画像・コントロール・グラフ | ✓ | ✓（種類・名前・位置・文字、グラフの種類・系列・タイトル・凡例。図形の書式は ✗） | ✓ `Shapes`・`OLEObjects`・`ChartObjects`（グラフは種類・系列・タイトル・凡例） |
 | ウィンドウ枠の固定・分割・表示の設定 | ✓ | ✓ | ✓ `Window` |
+| ページ設定 | ✓（ページ レイアウト表示・印刷プレビューに描く） | ✓（既定と違う設定） | ✓ `PageSetup` |
 | グループ化・アウトライン | ✓（グループの線とボタンを描く） | ✓（行と列のレベル・詳細を表示していない集計行と集計列・集計の位置） | ✓ `outlineLevel`・`showDetail`・`Worksheet.outline` |
 | シートの保護の状態 | ✓ | ✓ | ✓ `protectContents` |
 | 外部リンク | ✓ データ → リンクの編集 | ✓ | ✓ `linkSources`・`linkInfo`、数式の `formula` |

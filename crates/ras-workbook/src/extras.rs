@@ -18,6 +18,7 @@ pub enum Kind {
     Object,
     Window,
     Outline,
+    PageSetup,
     Protection,
     ExternalLink,
 }
@@ -30,6 +31,7 @@ impl Kind {
             Kind::Object => ras_i18n::tr!("オブジェクト", "Object"),
             Kind::Window => ras_i18n::tr!("表示", "View"),
             Kind::Outline => ras_i18n::tr!("アウトライン", "Outline"),
+            Kind::PageSetup => ras_i18n::tr!("ページ設定", "Page setup"),
             Kind::Protection => ras_i18n::tr!("シートの保護", "Sheet protection"),
             Kind::ExternalLink => ras_i18n::tr!("外部リンク", "External link"),
         }
@@ -42,6 +44,7 @@ impl Kind {
             Kind::Object => "object",
             Kind::Window => "window",
             Kind::Outline => "outline",
+            Kind::PageSetup => "pageSetup",
             Kind::Protection => "protection",
             Kind::ExternalLink => "externalLink",
         }
@@ -96,6 +99,9 @@ pub fn sheet_items(book: &Book, bytes: &[u8], si: usize) -> Vec<Item> {
         }
     }
     if let Some(item) = book.outline_view(si).and_then(|v| outline(&v)) {
+        out.push(item);
+    }
+    if let Some(item) = book.page_setup(si).ok().and_then(|p| page_setup(&p)) {
         out.push(item);
     }
     if let Some(p) = crate::patch::protections(bytes)
@@ -524,6 +530,157 @@ fn outline(v: &Json) -> Option<Item> {
     }
     (!parts.is_empty()).then(|| Item {
         kind: Kind::Outline,
+        key: String::new(),
+        text: parts.join(ras_i18n::tr!("、", ", ")),
+        json: j,
+    })
+}
+
+/// How the sheet is printed (`Book::page_setup`), where it is not as a new sheet is: as the edit
+/// `pageSetup` of `ras book edit` writes it (the margins in centimetres).
+fn page_setup(p: &Json) -> Option<Item> {
+    let sep = ras_i18n::tr!("・", ", ");
+    let mut parts: Vec<String> = Vec::new();
+    let mut j = json!({});
+    let paper = p["paperSize"].as_u64().unwrap_or(9) as u32;
+    let landscape = p["orientation"] == json!("landscape");
+    if paper != 9 || landscape {
+        let name = crate::patch::PAPERS
+            .iter()
+            .find(|(_, n)| *n == paper)
+            .map(|(name, _)| name.to_uppercase());
+        parts.push(format!(
+            "{} {}",
+            name.clone()
+                .unwrap_or_else(|| ras_i18n::trf!("用紙 {paper}", "paper {paper}")),
+            if landscape {
+                ras_i18n::tr!("横", "landscape")
+            } else {
+                ras_i18n::tr!("縦", "portrait")
+            }
+        ));
+        if paper != 9 {
+            j["paperSize"] = name.map_or(json!(paper), |n| json!(n.to_lowercase()));
+        }
+        if landscape {
+            j["orientation"] = json!("landscape");
+        }
+    }
+    if p["fit"] == json!(true) {
+        let pages = |v: &Json| match v.as_u64() {
+            Some(0) | None => ras_i18n::tr!("自動", "automatic").to_string(),
+            Some(n) => n.to_string(),
+        };
+        parts.push(ras_i18n::trf!(
+            "横 {} × 縦 {} ページに合わせる",
+            "fitted to {} page(s) wide by {} tall",
+            pages(&p["fitWide"]),
+            pages(&p["fitTall"])
+        ));
+        j["fitToPages"] = json!({ "wide": p["fitWide"], "tall": p["fitTall"] });
+    } else if p["scale"] != json!(100) {
+        parts.push(ras_i18n::trf!("拡大/縮小 {}%", "scale {}%", p["scale"]));
+        j["scale"] = p["scale"].clone();
+    }
+    // The margins that are not a new sheet's, in centimetres.
+    let cm = |inches: f64| (inches * 2.54 * 100.0).round() / 100.0;
+    let labels = [
+        ras_i18n::tr!("左", "left"),
+        ras_i18n::tr!("右", "right"),
+        ras_i18n::tr!("上", "top"),
+        ras_i18n::tr!("下", "bottom"),
+        ras_i18n::tr!("ヘッダー", "header"),
+        ras_i18n::tr!("フッター", "footer"),
+    ];
+    let mut margins = Vec::new();
+    for (i, name) in crate::patch::MARGIN_NAMES.iter().enumerate() {
+        let v = p["margins"][i]
+            .as_f64()
+            .unwrap_or(crate::patch::MARGINS_NORMAL[i]);
+        if (v - crate::patch::MARGINS_NORMAL[i]).abs() > 1e-9 {
+            margins.push(format!("{} {} cm", labels[i], cm(v)));
+            j["margins"][*name] = json!(cm(v));
+        }
+    }
+    if !margins.is_empty() {
+        parts.push(format!(
+            "{} {}",
+            ras_i18n::tr!("余白", "margins"),
+            margins.join(sep)
+        ));
+    }
+    for (key, label) in [
+        ("header", ras_i18n::tr!("ヘッダー", "header")),
+        ("footer", ras_i18n::tr!("フッター", "footer")),
+    ] {
+        let sections = [
+            ("left", ras_i18n::tr!("左", "left")),
+            ("center", ras_i18n::tr!("中央", "center")),
+            ("right", ras_i18n::tr!("右", "right")),
+        ];
+        let mut texts = Vec::new();
+        for (i, (name, shown)) in sections.iter().enumerate() {
+            let text = p[key][i].as_str().unwrap_or_default();
+            if !text.is_empty() {
+                texts.push(ras_i18n::trf!("{}「{}」", "{} \"{}\"", shown, text));
+                j[key][*name] = json!(text);
+            }
+        }
+        if !texts.is_empty() {
+            parts.push(format!("{label} {}", texts.join(sep)));
+        }
+    }
+    let col = |c: u64| gridcraft_core::addr::col_to_letters(c as u32);
+    if let (Some(a), Some(b)) = (p["titleRows"][0].as_u64(), p["titleRows"][1].as_u64()) {
+        let text = format!("{}:{}", a + 1, b + 1);
+        parts.push(ras_i18n::trf!("タイトル行 {text}", "title rows {text}"));
+        j["titleRows"] = json!(text);
+    }
+    if let (Some(a), Some(b)) = (p["titleColumns"][0].as_u64(), p["titleColumns"][1].as_u64()) {
+        let text = format!("{}:{}", col(a), col(b));
+        parts.push(ras_i18n::trf!("タイトル列 {text}", "title columns {text}"));
+        j["titleColumns"] = json!(text);
+    }
+    for (key, text) in [
+        (
+            "centerHorizontally",
+            ras_i18n::tr!("水平方向の中央", "centered horizontally"),
+        ),
+        (
+            "centerVertically",
+            ras_i18n::tr!("垂直方向の中央", "centered vertically"),
+        ),
+        (
+            "printGridlines",
+            ras_i18n::tr!("枠線を印刷", "gridlines printed"),
+        ),
+        (
+            "printHeadings",
+            ras_i18n::tr!("見出しを印刷", "headings printed"),
+        ),
+        (
+            "blackAndWhite",
+            ras_i18n::tr!("白黒印刷", "black and white"),
+        ),
+    ] {
+        if p[key] == json!(true) {
+            parts.push(text.to_string());
+            j[key] = json!(true);
+        }
+    }
+    if p["order"] == json!("overThenDown") {
+        parts.push(ras_i18n::tr!("ページの方向は上から下", "pages over, then down").into());
+        j["order"] = json!("overThenDown");
+    }
+    if let Some(n) = p["firstPageNumber"].as_u64() {
+        parts.push(ras_i18n::trf!(
+            "先頭ページ番号 {n}",
+            "first page number {n}"
+        ));
+        j["firstPageNumber"] = json!(n);
+    }
+    (!parts.is_empty()).then(|| Item {
+        kind: Kind::PageSetup,
         key: String::new(),
         text: parts.join(ras_i18n::tr!("、", ", ")),
         json: j,

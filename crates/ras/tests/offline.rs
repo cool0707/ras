@@ -1673,7 +1673,7 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
     ws.range("A1").font.bold = true;
     ws.range("A1").interior.themeColor = 5;
     ws.pageSetup.printArea = "A1:B2";
-    ws.pageSetup.orientation = xlLandscape;
+    ws.pageSetup.draft = true;
     ws.shapes.item(1).duplicate();
     ws.shapes.item(1).topLeftCell.row;
     application.worksheetFunction.vLookup(1, ws.range("A1:B2"), 2, false);
@@ -4000,6 +4000,200 @@ export function events() {
     assert_eq!(code, 0, "{out}{err}");
     let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
     assert_eq!(printed, ["done 1", "done 2", "done 3",], "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `PageSetup` (spec §14.10.8): the same program gave these lines on Excel 2021 (the paper and
+/// its orientation, the scale and the pages fitted to, the margins, the header and the footer,
+/// the title rows and columns, what Excel refuses, and the copy of a sheet).
+#[test]
+fn the_stand_in_keeps_the_page_setup_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-pagesetup", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r##"function log(s: string) {
+    debug.print(s);
+}
+
+function state(ps: Excel.PageSetup): string {
+    return `${ps.orientation} ${ps.paperSize} z ${ps.zoom} ${ps.fitToPagesWide} ${ps.fitToPagesTall} m ${ps.leftMargin} ${ps.rightMargin} ${ps.topMargin} ${ps.bottomMargin} ${ps.headerMargin} ${ps.footerMargin} c ${ps.centerHorizontally} ${ps.centerVertically} g ${ps.printGridlines} ${ps.printHeadings} o ${ps.order} ${ps.blackAndWhite} ${ps.firstPageNumber} h [${ps.leftHeader}|${ps.centerHeader}|${ps.rightHeader}] f [${ps.leftFooter}|${ps.centerFooter}|${ps.rightFooter}] t [${ps.printTitleRows}|${ps.printTitleColumns}]`;
+}
+
+export function go() {
+    const ws = thisWorkbook.worksheets.add();
+    ws.name = "P";
+    const ps = ws.pageSetup;
+    log(`new ${state(ps)}`);
+    log(`others ${ps.draft} ${ps.printComments} ${ps.printErrors} ${ps.scaleWithDocHeaderFooter} ${ps.alignMarginsHeaderFooter} ${ps.differentFirstPageHeaderFooter} ${ps.oddAndEvenPagesHeaderFooter}`);
+    // 印刷の向き・サイズ
+    ps.orientation = xlLandscape;
+    log(`landscape ${ps.orientation}`);
+    try { ps.orientation = 3; log("orientation 3 ok"); } catch (e) { log(`orientation 3: ${e.code}`); }
+    ps.paperSize = xlPaperA3;
+    log(`a3 ${ps.paperSize}`);
+    try { ps.paperSize = 0; log("paper 0 ok"); } catch (e) { log(`paper 0: ${e.code}`); }
+    ps.paperSize = xlPaperA4;
+    // 拡大縮小
+    ps.zoom = 80;
+    log(`zoom ${ps.zoom} ${ps.fitToPagesWide} ${ps.fitToPagesTall}`);
+    try { ps.zoom = 9; log("zoom 9 ok"); } catch (e) { log(`zoom 9: ${e.code}`); }
+    try { ps.zoom = 401; log("zoom 401 ok"); } catch (e) { log(`zoom 401: ${e.code}`); }
+    try { ps.zoom = true; log("zoom true ok"); } catch (e) { log(`zoom true: ${e.code}`); }
+    ps.zoom = 55.6;
+    log(`zoom 55.6 ${ps.zoom}`);
+    ps.fitToPagesWide = 2;
+    log(`wide 2 ${ps.zoom} ${ps.fitToPagesWide} ${ps.fitToPagesTall}`);
+    ps.zoom = false;
+    log(`fit ${ps.zoom} ${ps.fitToPagesWide} ${ps.fitToPagesTall}`);
+    ps.fitToPagesTall = false;
+    log(`tall auto ${ps.zoom} ${ps.fitToPagesWide} ${ps.fitToPagesTall}`);
+    try { ps.fitToPagesWide = 0; log("wide 0 ok"); } catch (e) { log(`wide 0: ${e.code}`); }
+    try { ps.fitToPagesWide = true; log("wide true ok"); } catch (e) { log(`wide true: ${e.code}`); }
+    ps.fitToPagesWide = 1.6;
+    log(`wide 1.6 ${ps.fitToPagesWide}`);
+    ps.zoom = 70;
+    log(`zoom again ${ps.zoom} ${ps.fitToPagesWide} ${ps.fitToPagesTall}`);
+    // 余白
+    ps.leftMargin = 36;
+    ps.rightMargin = application.centimetersToPoints(1);
+    ps.topMargin = application.inchesToPoints(1);
+    ps.bottomMargin = 10.3;
+    ps.headerMargin = 0;
+    ps.footerMargin = 14.4;
+    log(`margins ${ps.leftMargin} ${ps.rightMargin} ${ps.topMargin} ${ps.bottomMargin} ${ps.headerMargin} ${ps.footerMargin}`);
+    // ページ中央・枠線・見出し・順序
+    ps.centerHorizontally = true;
+    ps.centerVertically = true;
+    ps.printGridlines = true;
+    ps.printHeadings = true;
+    ps.blackAndWhite = true;
+    ps.order = xlOverThenDown;
+    try { ps.order = 3; log("order 3 ok"); } catch (e) { log(`order 3: ${e.code}`); }
+    ps.firstPageNumber = 3;
+    log(`first ${ps.firstPageNumber}`);
+    ps.firstPageNumber = xlAutomatic;
+    log(`first auto ${ps.firstPageNumber}`);
+    ps.firstPageNumber = 5;
+    // ヘッダーとフッター
+    ps.leftHeader = "left &D x";
+    ps.centerHeader = "&A";
+    ps.rightHeader = "&P / &N";
+    ps.leftFooter = "&\"Arial,Bold\"&14Big";
+    ps.centerFooter = "a && b &Z&F";
+    ps.rightFooter = "12&T";
+    log(`headers [${ps.leftHeader}|${ps.centerHeader}|${ps.rightHeader}] [${ps.leftFooter}|${ps.centerFooter}|${ps.rightFooter}]`);
+    try { ps.centerHeader = string(250, "x"); log("long ok"); } catch (e) { log(`long: ${e.code}`); }
+    ps.centerHeader = "top&Rright now";
+    log(`moved [${ps.leftHeader}|${ps.centerHeader}|${ps.rightHeader}]`);
+    ps.centerHeader = "";
+    ps.rightHeader = "";
+    log(`cleared [${ps.leftHeader}|${ps.centerHeader}|${ps.rightHeader}]`);
+    // 印刷タイトル
+    ps.printTitleRows = "$1:$2";
+    ps.printTitleColumns = "A:B";
+    log(`titles [${ps.printTitleRows}|${ps.printTitleColumns}]`);
+    ps.printTitleRows = "3:3";
+    log(`3:3 [${ps.printTitleRows}]`);
+    ps.printTitleRows = "A1:B2";
+    log(`A1:B2 [${ps.printTitleRows}]`);
+    ps.printTitleColumns = "B2";
+    log(`B2 [${ps.printTitleColumns}]`);
+    try { ps.printTitleRows = "3"; log("rows 3 ok"); } catch (e) { log(`rows 3: ${e.code}`); }
+    try { ps.printTitleRows = "A:B"; log("rows A:B ok"); } catch (e) { log(`rows A:B: ${e.code}`); }
+    try { ps.printTitleRows = "xyz"; log("rows xyz ok"); } catch (e) { log(`rows xyz: ${e.code}`); }
+    try { ps.printTitleRows = "Sheet1!1:1"; log("rows other ok"); } catch (e) { log(`rows other: ${e.code}`); }
+    try { ps.printTitleRows = "1:2,5:6"; log("rows two ok"); } catch (e) { log(`rows two: ${e.code}`); }
+    try { ps.printTitleColumns = "1:2"; log("cols 1:2 ok"); } catch (e) { log(`cols 1:2: ${e.code}`); }
+    ps.printTitleRows = "";
+    log(`rows off [${ps.printTitleRows}|${ps.printTitleColumns}]`);
+    ps.printTitleColumns = "";
+    log(`cols off [${ps.printTitleRows}|${ps.printTitleColumns}]`);
+    ps.printTitleRows = "$1:$1";
+    log(`end ${state(ps)}`);
+    // A copy of the sheet is printed the same way.
+    ws.copy(after: ws);
+    const copy = thisWorkbook.worksheets(ws.index + 1);
+    log(`copy ${state(copy.pageSetup)}`);
+    // Another sheet is as it was.
+    log(`other ${state(Sheet1.pageSetup)}`);
+}
+"##,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "new 1 9 z 100 1 1 m 50.4 50.4 54 54 21.6 21.6 c false false g false false o 1 false -4105 h [||] f [||] t [|]",
+            "others false -4142 0 true true false false",
+            "landscape 2",
+            "orientation 3: 1004",
+            "a3 8",
+            "paper 0: 1004",
+            "zoom 80 1 1",
+            "zoom 9: 1004",
+            "zoom 401: 1004",
+            "zoom true: 1004",
+            "zoom 55.6 55",
+            "wide 2 55 2 1",
+            "fit false 2 1",
+            "tall auto false 2 false",
+            "wide 0: 1004",
+            "wide true: 1004",
+            "wide 1.6 1",
+            "zoom again 70 1 false",
+            "margins 36 28.3464566929134 72 10.3 0 14.4",
+            "order 3: 1004",
+            "first 3",
+            "first auto -4105",
+            "headers [left &D x|&A|&P / &N] [&\"Arial,Bold\"&14Big|a && b &Z&F|12&T]",
+            "long: 1004",
+            "moved [left &D x|top|&P / &Nright now]",
+            "cleared [left &D x||]",
+            "titles [$1:$2|$A:$B]",
+            "3:3 [$3:$3]",
+            "A1:B2 [$1:$2]",
+            "B2 [$B:$B]",
+            "rows 3: 1004",
+            "rows A:B: 1004",
+            "rows xyz: 1004",
+            "rows other: 1004",
+            "rows two: 1004",
+            "cols 1:2: 1004",
+            "rows off [|$B:$B]",
+            "cols off [|]",
+            "end 2 9 z 70 1 false m 36 28.3464566929134 72 10.3 0 14.4 c true true g true true o 2 true 5 h [left &D x||] f [&\"Arial,Bold\"&14Big|a && b &Z&F|12&T] t [$1:$1|]",
+            "copy 2 9 z 70 1 false m 36 28.3464566929134 72 10.3 0 14.4 c true true g true true o 2 true 5 h [left &D x||] f [&\"Arial,Bold\"&14Big|a && b &Z&F|12&T] t [$1:$1|]",
+            "other 1 9 z 100 1 1 m 50.4 50.4 54 54 21.6 21.6 c false false g false false o 1 false -4105 h [||] f [||] t [|]",
+        ],
+        "{out}"
+    );
+    // What was set is in the workbook the run saved.
+    let saved = dir.join("build/debug/workbooks/Book.xlsx");
+    let (code, out, err) = ras(
+        &dir,
+        &["book", "dump", saved.to_str().unwrap(), "--format", "json"],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    let dump: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let sheet = dump["sheets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "P")
+        .unwrap();
+    let setup = &sheet["pageSetup"];
+    assert_eq!(setup["orientation"], "landscape", "{setup}");
+    assert_eq!(setup["scale"], 70, "{setup}");
+    assert_eq!(setup["titleRows"], "1:1", "{setup}");
+    assert_eq!(setup["header"]["left"], "left &D x", "{setup}");
+    assert_eq!(setup["firstPageNumber"], 5, "{setup}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -45,6 +45,44 @@ const REMEMBERED = { themecolor: null, tintandshade: 0, themefont: 0, fontstyle:
 const WORKBOOK = ["Workbook", "ThisWorkbook"];
 // What `Range.TextToColumns` was last told (Excel keeps it for the calls that do not say).
 const textColumns = { dataType: 1, qualifier: 1, consecutive: false, tab: true, semicolon: false, comma: false, space: false, other: false, otherChar: "" };
+// The settings of `PageSetup` kept in the workbook: how each reads the sheet's page setup
+// (`Book.pageSetup`) and what change (the edit `pageSetup` of `ras book edit`) a value makes
+// of it (undefined: Excel refuses the value).
+const PAGE_SETUP = (() => {
+    const number = (v) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+    const whole = (v) => (number(v) === undefined ? undefined : Math.trunc(v));
+    const flag = (v) => (typeof v === "boolean" ? v : number(v) === undefined ? undefined : v !== 0);
+    const out = {};
+    const add = (name, get, set) => (out[name.toLowerCase()] = { name, get, set });
+    add("Orientation", (p) => (p.orientation === "landscape" ? 2 : 1), (v) => (v === 1 ? { orientation: "portrait" } : v === 2 ? { orientation: "landscape" } : undefined));
+    add("PaperSize", (p) => p.paperSize, (v) => (whole(v) >= 1 ? { paperSize: whole(v) } : undefined));
+    // (False: the sheet is fitted to the pages of FitToPagesWide and FitToPagesTall.)
+    add("Zoom", (p) => (p.fit ? false : p.scale), (v) => (v === false ? { fitToPages: true } : whole(v) >= 10 && whole(v) <= 400 ? { scale: whole(v) } : undefined));
+    for (const [name, key] of [["FitToPagesWide", "fitWide"], ["FitToPagesTall", "fitTall"]])
+        add(name, (p) => (p[key] === 0 ? false : p[key]), (v) => (v === false ? { [key]: 0 } : whole(v) >= 1 ? { [key]: whole(v) } : undefined));
+    ["Left", "Right", "Top", "Bottom", "Header", "Footer"].forEach((side, i) =>
+        add(`${side}Margin`, (p) => p.margins[i] * 72, (v) => (number(v) === undefined ? undefined : { margins: { [side.toLowerCase()]: v, unit: "pt" } })),
+    );
+    for (const [name, key] of [["CenterHorizontally", "centerHorizontally"], ["CenterVertically", "centerVertically"], ["PrintGridlines", "printGridlines"], ["PrintHeadings", "printHeadings"], ["BlackAndWhite", "blackAndWhite"]])
+        add(name, (p) => p[key], (v) => (flag(v) === undefined ? undefined : { [key]: flag(v) }));
+    add("Order", (p) => (p.order === "overThenDown" ? 2 : 1), (v) => (v === 1 ? { order: "downThenOver" } : v === 2 ? { order: "overThenDown" } : undefined));
+    // (xlAutomatic: numbered from 1, or on from the sheet printed before.)
+    add("FirstPageNumber", (p) => (p.firstPageNumber === null ? -4105 : p.firstPageNumber), (v) => (v === -4105 ? { firstPageNumber: "auto" } : whole(v) === undefined ? undefined : { firstPageNumber: whole(v) }));
+    for (const [key, part] of [["header", "Header"], ["footer", "Footer"]])
+        ["Left", "Center", "Right"].forEach((side, i) =>
+            add(`${side}${part}`, (p) => p[key][i], (v) => (typeof v === "string" || typeof v === "number" ? { [key]: { [side.toLowerCase()]: String(v) } } : undefined)),
+        );
+    const letters = (c) => {
+        let s = "";
+        for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+        return s;
+    };
+    add("PrintTitleRows", (p) => (p.titleRows ? `$${p.titleRows[0] + 1}:$${p.titleRows[1] + 1}` : ""), (v) => (v === false || v === "" ? { titleRows: false } : typeof v === "string" ? { titleRows: v } : undefined));
+    add("PrintTitleColumns", (p) => (p.titleColumns ? `$${letters(p.titleColumns[0])}:$${letters(p.titleColumns[1])}` : ""), (v) => (v === false || v === "" ? { titleColumns: false } : typeof v === "string" ? { titleColumns: v } : undefined));
+    return out;
+})();
+// What the settings of `PageSetup` that are only remembered give before they are set.
+const PAGE_DEFAULTS = { draft: false, printcomments: -4142, printerrors: 0, printnotes: false, differentfirstpageheaderfooter: false, oddandevenpagesheaderfooter: false, scalewithdocheaderfooter: true, alignmarginsheaderfooter: true };
 // `NumberFormatLocal` of a Japanese Excel, where it is not `NumberFormat`: the short date of the
 // system (the built-in formats 14 and 22) is spelled by `NumberFormat` as the United States do.
 const LOCAL_FORMATS = { General: "G/標準", "m/d/yyyy": "yyyy/m/d", "m/d/yyyy h:mm": "yyyy/m/d h:mm" };
@@ -1941,9 +1979,11 @@ module.exports = function createExcel(rt, addon, options) {
             return 8.38;
         }
         /**
-         * `PageSetup`: `PrintArea` is the workbook's (the name `_xlnm.Print_Area` of the sheet);
-         * every other setting is accepted and gives back what was set while the program runs
-         * (nothing is printed).
+         * `PageSetup`: the paper, the orientation, the scale, the margins, the header and footer,
+         * the title rows and columns and the other settings of `PAGE_SETUP` are the workbook's
+         * (saved with it, with what Excel 2021 refuses refused: error 1004); `PrintArea` is the
+         * name `_xlnm.Print_Area` of the sheet. Every other setting is accepted and gives back
+         * what was set while the program runs (nothing is printed).
          */
         get PageSetup() {
             const sheet = this;
@@ -1955,14 +1995,28 @@ module.exports = function createExcel(rt, addon, options) {
                     const k = String(prop).toLowerCase();
                     if (k === "printarea") return book(() => sheet.$wb.$book.printArea(sheet.$index()));
                     if (k === "parent") return sheet;
-                    return memory.has(k) ? memory.get(k) : null;
+                    const m = PAGE_SETUP[k];
+                    if (m) return m.get(book(() => sheet.$wb.$book.pageSetup(sheet.$index())));
+                    if (memory.has(k)) return memory.get(k);
+                    return k in PAGE_DEFAULTS ? PAGE_DEFAULTS[k] : null;
                 },
                 set(t, prop, v) {
                     const k = String(prop).toLowerCase();
+                    const m = PAGE_SETUP[k];
                     if (k === "printarea") {
                         sheet.$wb.$changed();
                         const text = v === false || opt(v) === undefined ? "" : rt.cstr(v);
                         book(() => sheet.$wb.$book.setPrintArea(sheet.$index(), text));
+                    } else if (m) {
+                        // (Whatever the setting does not take is Excel's one error.)
+                        try {
+                            const change = m.set(v);
+                            if (change === undefined) throw new Error("not allowed");
+                            sheet.$wb.$changed();
+                            sheet.$wb.$book.setPageSetup(sheet.$index(), change);
+                        } catch {
+                            throw new RasError(L(`PageSetup クラスの ${m.name} プロパティを設定できません。`, `Unable to set the ${m.name} property of the PageSetup class`), 1004, "Microsoft Excel");
+                        }
                     } else {
                         memory.set(k, v);
                     }
@@ -4442,6 +4496,13 @@ module.exports = function createExcel(rt, addon, options) {
         Columns(i) {
             return activeSheet().Columns(i);
         }
+        /** Centimetres and inches in points (the unit of the margins of `PageSetup`). */
+        CentimetersToPoints(centimeters) {
+            return (rt.cnum(centimeters) / 2.54) * 72;
+        }
+        InchesToPoints(inches) {
+            return rt.cnum(inches) * 72;
+        }
         Intersect(...ranges) {
             const rs = ranges.map(opt).filter((r) => r !== undefined);
             if (rs.length < 2 || rs.some((r) => !(r instanceof Range))) rt.raise(13);
@@ -6767,7 +6828,7 @@ module.exports = function createExcel(rt, addon, options) {
         shapes: [ControlShape, DrawingShape, CommentShape],
         fileDialog: () => new FileDialog(3),
         samples,
-        saved: { Font: [...FONT], Interior: [...INTERIOR], Border: [...BORDER], Borders: [...BORDER], PageSetup: ["printarea"] },
+        saved: { Font: [...FONT], Interior: [...INTERIOR], Border: [...BORDER], Borders: [...BORDER], PageSetup: ["printarea", ...Object.keys(PAGE_SETUP)] },
     };
     return { application, global, runMacro, runOnTime, nextOnTime, openedBook, openHidden, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshotBooks, saveSnapshot, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };
 };
