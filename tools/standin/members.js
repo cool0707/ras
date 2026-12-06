@@ -21,7 +21,8 @@ function list(protos, own) {
     const excel = new Set();
     for (let p of protos) for (; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
         for (const key of Object.getOwnPropertyNames(p)) {
-            if (key === "constructor" || key.startsWith("$") || !/^[A-Z]/.test(key)) continue;
+            // (Excel's type library spells `progID` with a small letter first.)
+            if (key === "constructor" || key.startsWith("$") || !(/^[A-Z]/.test(key) || key === "progID")) continue;
             members.add(key);
             const d = Object.getOwnPropertyDescriptor(p, key);
             const source = String(d.value || d.get || "");

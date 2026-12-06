@@ -7275,6 +7275,12 @@ module.exports = function createExcel(rt, addon, options) {
             IconSet: iconSets.Item(1),
             Icon: iconSets.Item(1).Item(1),
             Author: authorOf(""),
+            DisplayFormat: getter(Range, "DisplayFormat", {}),
+            SeriesCollection: Chart.prototype.SeriesCollection.call({ $m: { series: [] } }),
+            ChartTitle: getter(Chart, "ChartTitle", { $m: { title: "", series: [] } }),
+            Legend: getter(Chart, "Legend", { $m: { legend: "right" } }),
+            OLEFormat: getter(ControlShape, "OLEFormat", { $c: {} }),
+            GroupShapes: getter(DrawingShape, "GroupItems", { $d: {} }),
         };
     };
     // For tools/standin/members.js: the other kinds of `Shape` (`Shapes.Item` gives all four),
@@ -7284,7 +7290,7 @@ module.exports = function createExcel(rt, addon, options) {
         shapes: [ControlShape, DrawingShape, CommentShape],
         fileDialog: () => new FileDialog(3),
         samples,
-        saved: { Font: [...FONT], Interior: [...INTERIOR], Border: [...BORDER], Borders: [...BORDER], PageSetup: ["printarea", ...Object.keys(PAGE_SETUP)] },
+        saved: { Font: [...FONT], Interior: [...INTERIOR], Border: [...BORDER], Borders: [...BORDER], PageSetup: ["printarea", ...Object.keys(PAGE_SETUP)], Tab: ["color"] },
     };
     return { application, global, runMacro, runOnTime, nextOnTime, openedBook, openHidden, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshotBooks, saveSnapshot, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };
 };

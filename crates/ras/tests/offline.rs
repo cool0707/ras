@@ -1725,6 +1725,71 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The members of the objects the type definitions type by their class (`Range.Areas`,
+/// `Worksheet.HPageBreaks`, `Worksheet.Tab`, `Range.DisplayFormat`…): what the stand-in lacks
+/// warns, what it has does not.
+#[test]
+fn check_warns_about_members_of_page_breaks_areas_tabs_and_other_objects() {
+    let source = r#"export function f() {
+    const ws = Sheet1;
+    ws.hPageBreaks.item(1).dragOff(xlDown, 1);
+    debug.print(ws.hPageBreaks(1).location.row, ws.vPageBreaks.item(1).extent, ws.hPageBreaks.count);
+    ws.range("A1").areas.item(1).value = 1;
+    debug.print(ws.range("A1").areas.parent);
+    ws.tab.color = rgb(1, 2, 3);
+    ws.tab.colorIndex = 3;
+    debug.print(ws.range("A1").displayFormat.font.bold, ws.range("A1").displayFormat.numberFormat);
+    debug.print(ws.range("A1").displayFormat.wrapText);
+    ws.outline.showLevels(1);
+    debug.print(ws.autoFilter.filters.item(1).on, ws.autoFilter.filters(1).criteria1);
+    ws.shapes.item(1).controlFormat.dropDownLines = 8;
+    ws.range("A1").formatConditions.add(xlExpression, formula1: "=1").stopIfTrue = true;
+    ws.range("A1").formatConditions.add(xlExpression, formula1: "=1").setFirstPriority();
+    for (const a of ws.range("A1").areas) a.value = 2;
+    const s: Excel.SeriesCollection = ws.chartObjects(1).chart.seriesCollection();
+    debug.print(s.item(1).formula, s.item(1).markerSize, ws.oleObjects().item(1).linkedCell);
+}
+"#;
+    let dir = project("standin-typed", &mut sales(), &[("src/main.ras", source)]);
+    let (code, out, _) = ras(
+        &dir,
+        &["check", "--target", "stand-in", "--message-format", "json"],
+    );
+    assert_eq!(code, 0, "warnings only: {out}");
+    let found: Vec<(String, i64)> = out
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|d| d["code"].as_str().is_some_and(|c| c.starts_with("W051")))
+        .map(|d| {
+            (
+                d["code"].as_str().unwrap().to_string(),
+                d["range"]["start"]["line"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            // `Areas.Parent`
+            ("W0510".to_string(), 6),
+            // `Tab.ColorIndex` is only remembered while the program runs.
+            ("W0513".to_string(), 8),
+            // `DisplayFormat.WrapText`
+            ("W0510".to_string(), 10),
+            // `Filter.Criteria1`
+            ("W0510".to_string(), 12),
+            // `ControlFormat.DropDownLines`
+            ("W0510".to_string(), 13),
+            // `FormatCondition.SetFirstPriority`
+            ("W0510".to_string(), 15),
+            // `Series.MarkerSize`
+            ("W0510".to_string(), 18),
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `Worksheet.Copy` / `Move` to another workbook or a new one on the stand-in, as Excel 2021
 /// does them: the new workbook's name, the copy's name, the names that come with it, the
 /// active workbook and sheet; moving the only sheet of a workbook closes it; what would make an
