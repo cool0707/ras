@@ -2,7 +2,7 @@
 
 RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。型定義で `object` を返すメンバー（互換レイヤーに無いオブジェクトを返す `Worksheet.queryTables` など、値によって種類の変わる `selection`・`FormatConditions.item` など、引数の有無で単体とコレクションが変わる `Worksheet.chartObjects(...)` など）が返すオブジェクトのメンバーは、型が分からないため検査しません。
 
-933 / 1513 個のメンバーを互換レイヤーで使えます。
+939 / 1514 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -1348,21 +1348,22 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.SortField
 
-3 / 11 個
+9 / 12 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
 | `application` | `SortField.Application` | ✗ |
 | `customOrder` | `SortField.CustomOrder` | ✗ |
-| `dataOption` | `SortField.DataOption` | ✗ |
-| `delete` | `SortField.Delete` | ✗ |
+| `dataOption` | `SortField.DataOption` | ✓ |
+| `delete` | `SortField.Delete` | ✓ |
 | `key` | `SortField.Key` | ✓ |
-| `modifyKey` | `SortField.ModifyKey` | ✗ |
+| `modifyKey` | `SortField.ModifyKey` | ✓ |
 | `order` | `SortField.Order` | ✓ |
 | `parent` | `SortField.Parent` | ✗ |
-| `priority` | `SortField.Priority` | ✗ |
+| `priority` | `SortField.Priority` | ✓ |
+| `setIcon` | `SortField.SetIcon` | ✓ |
 | `sortOn` | `SortField.SortOn` | ✓ |
-| `sortOnValue` | `SortField.SortOnValue` | ✗ |
+| `sortOnValue` | `SortField.SortOnValue` | ✓ |
 
 ## Excel.SortFields
 

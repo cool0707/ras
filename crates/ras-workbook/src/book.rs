@@ -2894,7 +2894,7 @@ pub use inspect::{
 pub use links::LinkInfo;
 pub use notes::NoteInfo;
 pub use paste::{Paste, PasteOp, PasteWhat};
-pub use sort::{SortKey, Special, split_criterion};
+pub use sort::{SortKey, SortOn, Special, split_criterion};
 pub use valid::REFUSED;
 pub use view::{VIEW_COLS, VIEW_ROWS};
 

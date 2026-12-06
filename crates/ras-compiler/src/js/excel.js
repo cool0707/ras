@@ -1106,13 +1106,16 @@ module.exports = function createExcel(rt, addon, options) {
             this.$sort(keys, number(header, 2), flag(matchCase, false), number(orientation, 1) === XL.leftToRight);
             return true;
         }
-        /** Sorts by `keys` (`{ key: a range or its address, descending }`); `header` is `XlYesNoGuess`. */
+        /**
+         * Sorts by `keys` (`{ key: a range or its address, descending, on }`, `on` what a key by a
+         * color or an icon sorts by, as `SortField.$on` gives it); `header` is `XlYesNoGuess`.
+         */
         $sort(keys, header, matchCase, across) {
             let r = this.$single();
             if (r.Count === 1) r = r.CurrentRegion;
-            const list = keys.map(({ key, descending }) => {
+            const list = keys.map(({ key, descending, on }) => {
                 const k = key instanceof Range ? key : this.$sheet.$range(key);
-                return [across ? k.$r1 : k.$c1, descending];
+                return on ? [across ? k.$r1 : k.$c1, descending, on] : [across ? k.$r1 : k.$c1, descending];
             });
             if (list.length === 0) list.push([across ? r.$r1 : r.$c1, false]);
             const headed = header === XL.yes || (header === XL.guess && !across && book(() => r.$book.guessHeader(r.$i, ...r.$bounds())));
@@ -1651,6 +1654,108 @@ module.exports = function createExcel(rt, addon, options) {
 
     // ------------------------------------------------------------------------ Worksheet
 
+    /**
+     * A key of `Worksheet.Sort`: by values, or by a color or an icon (`SortOn`), what the cells
+     * show going first (last, with `xlDescending`), as Excel 2021 sorts. `SortOnValue` is the
+     * color (an `Interior` or a `Font`: no fill and the automatic black until one is set) or
+     * the icon (`SetIcon`; Nothing until one is set: the cells with no icon). A value out of
+     * range for `SortOn` or `Order` is error 5 (1004 when given to `Add`).
+     */
+    class SortField {
+        constructor(fields, key, on, order) {
+            this.$fields = fields;
+            this.Key = key;
+            this.$sortOn = on;
+            this.$order = order;
+            this.$value = null;
+            this.DataOption = 0;
+            this.$reset();
+        }
+        get $typeName() {
+            return "SortField";
+        }
+        $reset() {
+            const on = this.$sortOn;
+            if (on === 1) {
+                let color = 16777215;
+                let pattern = -4142;
+                this.$value = {
+                    $typeName: "Interior",
+                    get Color() {
+                        return color;
+                    },
+                    set Color(v) {
+                        color = rt.cnum(v);
+                        pattern = 1;
+                    },
+                    get Pattern() {
+                        return pattern;
+                    },
+                    set Pattern(v) {
+                        pattern = rt.cnum(v) === -4142 ? -4142 : 1;
+                    },
+                };
+            } else if (on === 2) {
+                let color = 0;
+                this.$value = {
+                    $typeName: "Font",
+                    get Color() {
+                        return color;
+                    },
+                    set Color(v) {
+                        color = rt.cnum(v);
+                    },
+                };
+            } else this.$value = null;
+        }
+        get SortOn() {
+            return this.$sortOn;
+        }
+        set SortOn(v) {
+            const on = rt.cnum(v);
+            if (![0, 1, 2, 3].includes(on)) rt.raise(5);
+            this.$sortOn = on;
+            this.$reset();
+        }
+        get Order() {
+            return this.$order;
+        }
+        set Order(v) {
+            const o = rt.cnum(v);
+            if (o !== 1 && o !== 2) rt.raise(5);
+            this.$order = o;
+        }
+        get SortOnValue() {
+            // (A key by values has none: error 1004.)
+            if (this.$sortOn === 0) fail();
+            return this.$value;
+        }
+        /** `SetIcon`: the icon (of `Workbook.IconSets`) a key by an icon sorts by. */
+        SetIcon(icon) {
+            if (this.$sortOn !== 3 || !(icon && icon.$typeName === "Icon")) fail();
+            this.$value = icon;
+        }
+        get Priority() {
+            return this.$fields.indexOf(this) + 1;
+        }
+        Delete() {
+            const i = this.$fields.indexOf(this);
+            if (i >= 0) this.$fields.splice(i, 1);
+        }
+        ModifyKey(key) {
+            if (!(opt(key) instanceof Range)) rt.raise(13);
+            this.Key = key;
+        }
+        /** What the key sorts by, as `$sort` takes it (null: values). */
+        $on() {
+            const v = this.$value;
+            if (this.$sortOn === 1) return { kind: "fill", color: v.Pattern === -4142 ? null : v.Color };
+            if (this.$sortOn === 2) return { kind: "font", color: v.Color };
+            if (this.$sortOn === 3) return v ? { kind: "icon", set: v.$set, index: v.Index } : { kind: "icon" };
+            return null;
+        }
+    }
+
     /** `Worksheet.Sort`: the keys and range the program sets, sorted by `Apply`. */
     class SortState {
         constructor(sheet) {
@@ -1667,10 +1772,14 @@ module.exports = function createExcel(rt, addon, options) {
         }
         get SortFields() {
             const fields = this.$fields;
-            const add = (key, sortOn, order) => {
+            const add = (key, sortOn, order, customOrder, dataOption) => {
                 if (!(opt(key) instanceof Range)) rt.raise(13);
-                if (number(sortOn, 0) !== 0) fail(L("値以外（色・アイコン）による並べ替えには対応していません", "sorting by anything but values (colors, icons) is not supported"));
-                const field = { $typeName: "SortField", Key: key, Order: number(order, 1), SortOn: 0 };
+                const on = number(sortOn, 0);
+                const o = number(order, 1);
+                if (![0, 1, 2, 3].includes(on) || (o !== 1 && o !== 2)) fail();
+                if (opt(customOrder) !== undefined) fail(L("ユーザー設定リストによる並べ替え（CustomOrder）には対応していません", "sorting by a custom list (CustomOrder) is not supported"));
+                if (number(dataOption, 0) === 1) fail(L("数値に見える文字列を数値として並べ替えること（xlSortTextAsNumbers）には対応していません", "sorting text that looks like numbers as numbers (xlSortTextAsNumbers) is not supported"));
+                const field = new SortField(fields, key, on, o);
                 fields.push(field);
                 return field;
             };
@@ -1699,7 +1808,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         Apply() {
             if (this.$range === null) fail(L("並べ替える範囲が設定されていません（SetRange）", "no range to sort is set (SetRange)"));
-            const keys = this.$fields.map((f) => ({ key: f.Key, descending: rt.cnum(f.Order) === XL.descending }));
+            const keys = this.$fields.map((f) => ({ key: f.Key, descending: f.Order === XL.descending, on: f.$on() }));
             this.$range.$sort(keys, rt.cnum(this.Header), rt.cbool(this.MatchCase), rt.cnum(this.Orientation) === XL.leftToRight);
         }
     }

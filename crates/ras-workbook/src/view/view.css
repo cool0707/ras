@@ -803,6 +803,11 @@ td.fzr.fzc { z-index: 4; }
 .dlg.sortdlg .level.on { background: var(--selected); }
 .dlg.sortdlg .level .lbl { width: 120px; }
 .dlg.sortdlg .level select.col { flex: 1; min-width: 0; }
+.dlg.sortdlg .level .swatch { flex: none; display: inline-block; width: 28px; height: 14px; border: 1px solid #8a8a8a; box-sizing: border-box; }
+.dlg.sortdlg .level .swatch.icon { width: 16px; height: 16px; border: none; }
+.dlg.sortdlg .level .swatch.icon svg { width: 16px; height: 16px; }
+.dlg.sortdlg .level .swatch.none { background: linear-gradient(to top right, #fff calc(50% - 1px), #c00000, #fff calc(50% + 1px)); }
+.dlg.sortdlg .level [hidden] { display: none; }
 
 /* The selection's border: moved by dragging (Ctrl: copied). */
 table.mv td { cursor: move; }

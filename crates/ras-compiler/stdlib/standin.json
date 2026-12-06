@@ -774,9 +774,15 @@
  },
  "SortField": {
   "members": [
+   "DataOption",
+   "Delete",
    "Key",
+   "ModifyKey",
    "Order",
-   "SortOn"
+   "Priority",
+   "SetIcon",
+   "SortOn",
+   "SortOnValue"
   ],
   "excel": []
  },

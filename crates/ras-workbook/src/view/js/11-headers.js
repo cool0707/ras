@@ -220,6 +220,75 @@
         }
         return b;
     };
+    // What a cell looks like (with what the conditional formats give it): its fill and its
+    // font's color (#RRGGBB, null: none / automatic) and its icon ("set:index from 0").
+    function looksOf(sheet, r, c, cell) {
+        const css = cssOf(sheet, r, c, cell);
+        const fill = /(?:^|;)background:(#[0-9A-Fa-f]{6})/.exec(css);
+        const font = /(?:^|;)color:(#[0-9A-Fa-f]{6})/.exec(css);
+        return { fill: fill ? fill[1].toUpperCase() : null, font: font ? font[1].toUpperCase() : null, icon: (cell && cell.ic) || null };
+    }
+    // The fills, the font colors and the icons the cells of rows r1..r2 of column `c` show, as
+    // Excel offers them to filter and sort by.
+    function looksIn(v, r1, r2, c) {
+        const shows = { fills: new Set(), fonts: new Set(), icons: new Set(), noFill: false, autoFont: false, noIcon: false };
+        for (let r = r1; r <= r2; r++) {
+            const look = looksOf(v.sheet, r, c, v.cells.get(r * KEY + c));
+            if (look.fill) shows.fills.add(look.fill);
+            else shows.noFill = true;
+            if (look.font) shows.fonts.add(look.font);
+            else shows.autoFont = true;
+            if (look.icon) shows.icons.add(look.icon);
+            else shows.noIcon = true;
+        }
+        return shows;
+    }
+    // What a look is to the `sort` and `filterBy` edits (`kind`: "fill", "font", "icon").
+    function lookEdit(kind, value) {
+        if (kind === "fill") return { fillColor: value || "none" };
+        if (kind === "font") return { fontColor: value || "auto" };
+        if (!value) return { icon: "none" };
+        const [set, index] = value.split(":");
+        return { icon: { set, index: Number(index) + 1 } };
+    }
+    // The colors or icons of `shows` to choose from, in the menu `sub` (as "色フィルター" and
+    // "色で並べ替え" list them); `pick(kind, value)`, `on(kind, value)`: the one chosen now.
+    function lookItems(sub, sheet, shows, titles, pick, on) {
+        sub.classList.add("colorfilters");
+        const section = (title) => sub.appendChild(el("div", "phead", title));
+        const swatch = (label, color, kind, value) => {
+            const b = popItem(sub, label, () => pick(kind, value));
+            const mark = el("i", "swatch");
+            if (color) mark.style.background = color;
+            else mark.classList.add("none");
+            b.insertBefore(mark, b.firstChild);
+            if (on(kind, value)) b.classList.add("on");
+            return b;
+        };
+        if (shows.fills.size > 0) {
+            section(titles[0]);
+            for (const c of shows.fills) swatch(c, c, "fill", c);
+            if (shows.noFill) swatch(T("塗りつぶしなし", "No Fill"), null, "fill", null);
+        }
+        if (shows.fonts.size > 0) {
+            section(titles[1]);
+            for (const c of shows.fonts) swatch(c, c, "font", c);
+            if (shows.autoFont) swatch(T("自動", "Automatic"), "#000000", "font", null);
+        }
+        if (shows.icons.size > 0) {
+            section(titles[2]);
+            for (const key of [...shows.icons].sort()) {
+                const index = Number(key.split(":")[1]);
+                const b = popItem(sub, T(`アイコン ${index + 1}`, `Icon ${index + 1}`), () => pick("icon", key));
+                const mark = el("i", "swatch icon");
+                mark.innerHTML = (sheet.icons || {})[key] || "";
+                b.insertBefore(mark, b.firstChild);
+                if (on("icon", key)) b.classList.add("on");
+            }
+            if (shows.noIcon) swatch(T("セルのアイコンなし", "No Cell Icon"), null, "icon", null);
+        }
+    }
+    const colored = (shows) => shows.fills.size > 0 || shows.fonts.size > 0 || shows.icons.size > 0;
     function openFilter(at) {
         const v = view;
         const sheet = v.sheet;
@@ -258,7 +327,25 @@
         const sort = (desc) => postEdit([{ op: "sort", sheet: sheet.name, range: sheet.filter, by: column, desc, header: true }]);
         filterItem(pop, "asc", T("昇順", "Sort Ascending"), "S", () => sort(false)).dataset.sort = "asc";
         filterItem(pop, "desc", T("降順", "Sort Descending"), "O", () => sort(true)).dataset.sort = "desc";
-        filterSub(pop, T("色で並べ替え", "Sort by Color"), "T");
+        // 色で並べ替え: the cells that show the color or the icon chosen go first.
+        const shows = looksIn(v, r1 + 1, r2, at.c);
+        const sortMenu = filterSub(
+            pop,
+            T("色で並べ替え", "Sort by Color"),
+            "T",
+            colored(shows)
+                ? (sub) =>
+                      lookItems(
+                          sub,
+                          sheet,
+                          shows,
+                          [T("セルの色で並べ替え", "Sort by Cell Color"), T("フォントの色で並べ替え", "Sort by Font Color"), T("セルのアイコンで並べ替え", "Sort by Cell Icon")],
+                          (kind, value) => postEdit([{ op: "sort", sheet: sheet.name, range: sheet.filter, keys: [{ by: column, ...lookEdit(kind, value) }], header: true }]),
+                          () => false,
+                      )
+                : null,
+        );
+        sortMenu.dataset.sort = "color";
         pop.appendChild(el("hr"));
         filterSub(pop, T("シート ビュー", "Sheet View"), "V");
         pop.appendChild(el("hr"));
@@ -268,62 +355,27 @@
         if (now) clear.dataset.clear = "1";
         // 色フィルター: the fills, the font colors and the icons the cells of the column show
         // (with what the conditional formats give them), as Excel offers them.
-        const shows = { fills: new Set(), fonts: new Set(), icons: new Set(), noFill: false, autoFont: false, noIcon: false };
-        for (let r = r1 + 1; r <= r2; r++) {
-            const cell = v.cells.get(r * KEY + at.c);
-            const css = cssOf(sheet, r, at.c, cell);
-            const fill = /(?:^|;)background:(#[0-9A-Fa-f]{6})/.exec(css);
-            if (fill) shows.fills.add(fill[1].toUpperCase());
-            else shows.noFill = true;
-            const font = /(?:^|;)color:(#[0-9A-Fa-f]{6})/.exec(css);
-            if (font) shows.fonts.add(font[1].toUpperCase());
-            else shows.autoFont = true;
-            if (cell && cell.ic) shows.icons.add(cell.ic);
-            else shows.noIcon = true;
-        }
-        const byColor = (change) => () => postEdit([{ op: "filterBy", sheet: sheet.name, column, ...change }]);
-        const colored = shows.fills.size > 0 || shows.fonts.size > 0 || shows.icons.size > 0;
         const colorMenu = filterSub(
             pop,
             T("色フィルター", "Filter by Color"),
             "I",
-            colored
-                ? (sub) => {
-                      sub.classList.add("colorfilters");
-                      const section = (title) => sub.appendChild(el("div", "phead", title));
-                      const swatch = (label, color, act, on) => {
-                          const b = popItem(sub, label, act);
-                          const mark = el("i", "swatch");
-                          if (color) mark.style.background = color;
-                          else mark.classList.add("none");
-                          b.insertBefore(mark, b.firstChild);
-                          if (on) b.classList.add("on");
-                          return b;
-                      };
-                      if (shows.fills.size > 0) {
-                          section(T("セルの色でフィルター", "Filter by Cell Color"));
-                          for (const c of shows.fills) swatch(c, c, byColor({ fillColor: c }), !!now && now.fill === c);
-                          if (shows.noFill) swatch(T("塗りつぶしなし", "No Fill"), null, byColor({ fillColor: "none" }), !!now && now.fill === null);
-                      }
-                      if (shows.fonts.size > 0) {
-                          section(T("フォントの色でフィルター", "Filter by Font Color"));
-                          for (const c of shows.fonts) swatch(c, c, byColor({ fontColor: c }), !!now && now.font === c);
-                          if (shows.autoFont) swatch(T("自動", "Automatic"), "#000000", byColor({ fontColor: "auto" }), !!now && now.font === null);
-                      }
-                      if (shows.icons.size > 0) {
-                          section(T("セルのアイコンでフィルター", "Filter by Cell Icon"));
-                          for (const key of [...shows.icons].sort()) {
-                              const [set, index] = key.split(":");
-                              const on = !!now && !!now.icon && now.icon.set === set && now.icon.index === Number(index);
-                              const b = popItem(sub, T(`アイコン ${Number(index) + 1}`, `Icon ${Number(index) + 1}`), byColor({ icon: { set, index: Number(index) + 1 } }));
-                              const mark = el("i", "swatch icon");
-                              mark.innerHTML = (sheet.icons || {})[key] || "";
-                              b.insertBefore(mark, b.firstChild);
-                              if (on) b.classList.add("on");
-                          }
-                          if (shows.noIcon) swatch(T("セルのアイコンなし", "No Cell Icon"), null, byColor({ icon: "none" }), !!now && now.icon === null);
-                      }
-                  }
+            colored(shows)
+                ? (sub) =>
+                      lookItems(
+                          sub,
+                          sheet,
+                          shows,
+                          [T("セルの色でフィルター", "Filter by Cell Color"), T("フォントの色でフィルター", "Filter by Font Color"), T("セルのアイコンでフィルター", "Filter by Cell Icon")],
+                          (kind, value) => postEdit([{ op: "filterBy", sheet: sheet.name, column, ...lookEdit(kind, value) }]),
+                          (kind, value) => {
+                              if (!now) return false;
+                              if (kind === "fill") return now.fill === value;
+                              if (kind === "font") return now.font === value;
+                              if (value === null) return now.icon === null;
+                              const [set, index] = value.split(":");
+                              return !!now.icon && now.icon.set === set && now.icon.index === Number(index);
+                          },
+                      )
                 : null,
         );
         if (now && (now.fill !== undefined || now.font !== undefined || now.icon !== undefined)) colorMenu.classList.add("set");
@@ -866,10 +918,62 @@
             col.className = "col";
             for (let x = c1; x <= c2; x++) col.appendChild(el("option", null, columnLabel(x))).value = colName(x);
             col.value = colName(c);
+            // 並べ替えのキー: the values, or a color or an icon (as Excel's dialog).
+            const on = row.appendChild(el("select"));
+            on.className = "on";
+            for (const [value, label] of [["values", T("セルの値", "Cell Values")], ["fill", T("セルの色", "Cell Color")], ["font", T("フォントの色", "Font Color")], ["icon", T("条件付き書式のアイコン", "Conditional Formatting Icon")]]) on.appendChild(el("option", null, label)).value = value;
             const order = row.appendChild(el("select"));
             order.className = "order";
             for (const [value, label] of [["asc", T("昇順", "Sort Ascending")], ["desc", T("降順", "Sort Descending")]]) order.appendChild(el("option", null, label)).value = value;
             order.value = desc ? "desc" : "asc";
+            // By a color or an icon: the one (of those the column's cells show) and where it goes.
+            const mark = row.appendChild(el("i", "swatch"));
+            const look = row.appendChild(el("select"));
+            look.className = "look";
+            const place = row.appendChild(el("select"));
+            place.className = "place";
+            for (const [value, label] of [["top", T("上", "On Top")], ["bottom", T("下", "On Bottom")]]) place.appendChild(el("option", null, label)).value = value;
+            const showMark = () => {
+                const o = look.selectedOptions[0];
+                mark.className = "swatch";
+                mark.innerHTML = "";
+                mark.style.background = "";
+                if (!o) return;
+                if (on.value === "icon") {
+                    mark.classList.add("icon");
+                    if (o.value) mark.innerHTML = (v.sheet.icons || {})[o.value] || "";
+                    else mark.classList.add("none");
+                } else if (o.value) mark.style.background = o.value;
+                else if (on.value === "font") mark.style.background = "#000000";
+                else mark.classList.add("none");
+            };
+            const fillLooks = () => {
+                const shows = looksIn(v, head.checked ? r1 + 1 : r1, r2, colNumber(col.value));
+                look.textContent = "";
+                const add = (value, label) => (look.appendChild(el("option", null, label)).value = value);
+                if (on.value === "fill") {
+                    for (const c of shows.fills) add(c, c);
+                    if (shows.noFill || shows.fills.size === 0) add("", T("塗りつぶしなし", "No Fill"));
+                } else if (on.value === "font") {
+                    for (const c of shows.fonts) add(c, c);
+                    if (shows.autoFont || shows.fonts.size === 0) add("", T("自動", "Automatic"));
+                } else if (on.value === "icon") {
+                    for (const key of [...shows.icons].sort()) add(key, T(`アイコン ${Number(key.split(":")[1]) + 1}`, `Icon ${Number(key.split(":")[1]) + 1}`));
+                    if (shows.noIcon || shows.icons.size === 0) add("", T("セルのアイコンなし", "No Cell Icon"));
+                }
+                showMark();
+            };
+            const showKind = () => {
+                const byValues = on.value === "values";
+                order.hidden = !byValues;
+                mark.hidden = look.hidden = place.hidden = byValues;
+                if (!byValues) fillLooks();
+            };
+            on.addEventListener("change", showKind);
+            col.addEventListener("change", () => on.value !== "values" && fillLooks());
+            look.addEventListener("change", showMark);
+            row.refill = () => on.value !== "values" && fillLooks();
+            showKind();
             row.addEventListener("mousedown", () => {
                 if (chosen) chosen.classList.remove("on");
                 chosen = row;
@@ -880,6 +984,7 @@
         level(sel.ac >= c1 && sel.ac <= c2 ? sel.ac : c1, false);
         head.addEventListener("change", () => {
             for (const s of levels.querySelectorAll("select.col")) for (const o of s.options) o.textContent = columnLabel(colNumber(o.value));
+            for (const row of levels.children) row.refill();
         });
         add.addEventListener("click", () => {
             if (levels.children.length < 64) level(c1, false);
@@ -899,7 +1004,13 @@
             e.preventDefault();
             const keys = [...levels.children].map((row) => {
                 const k = { by: row.querySelector("select.col").value };
-                if (row.querySelector("select.order").value === "desc") k.desc = true;
+                const on = row.querySelector("select.on").value;
+                if (on === "values") {
+                    if (row.querySelector("select.order").value === "desc") k.desc = true;
+                    return k;
+                }
+                Object.assign(k, lookEdit(on, row.querySelector("select.look").value || null));
+                if (row.querySelector("select.place").value === "bottom") k.desc = true;
                 return k;
             });
             closeDialog();

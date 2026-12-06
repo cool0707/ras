@@ -18,7 +18,7 @@ use ras_ovba::package::{self, Package};
 use serde_json::Value as Json;
 
 use crate::book::snapshot::{CellState, Raw, Snapshot, Styles};
-use crate::book::{Book, MAX_COLS, MAX_ROWS, Paste, PasteOp, PasteWhat, SortKey, Val};
+use crate::book::{Book, MAX_COLS, MAX_ROWS, Paste, PasteOp, PasteWhat, SortKey, SortOn, Val};
 
 mod chart;
 mod comments;
@@ -207,13 +207,13 @@ pub enum Op {
         across: bool,
         on: bool,
     },
-    /// The rows of `range` sorted by the columns of `keys` (each descending or not), the first
-    /// first. A single cell stands for the data around it; `header`: its first row is headings
+    /// The rows of `range` sorted by the columns of `keys` (each descending or not, by values,
+    /// a color or an icon), the first first. A single cell stands for the data around it; `header`: its first row is headings
     /// (None: guessed).
     Sort {
         sheet: String,
         range: RangeRef,
-        keys: Vec<(u32, bool)>,
+        keys: Vec<(u32, bool, SortOn)>,
         header: Option<bool>,
     },
     /// The sheet's filter put on `range` (a single cell: the data around it), or taken away.
@@ -769,6 +769,25 @@ fn column_of(o: &Json, key: &str) -> Result<u32> {
     })
 }
 
+/// A key of `sort`: the column `by`, `desc`, and what it sorts by when not the values:
+/// `fillColor`, `fontColor` or `icon` (as `filterBy` takes them; the cells that show it go
+/// first, last when `desc`).
+fn sort_key_of(k: &Json) -> Result<(u32, bool, SortOn)> {
+    let on = if ["fillColor", "fontColor", "icon"]
+        .iter()
+        .any(|key| k.get(key).is_some())
+    {
+        SortOn::of_criterion(criterion_of(k)?)
+    } else {
+        SortOn::Values
+    };
+    Ok((
+        column_of(k, "by")?,
+        k.get("desc").and_then(Json::as_bool).unwrap_or(false),
+        on,
+    ))
+}
+
 /// What a column of the filter shows: `values` (and `blanks`), `criteria` (one or two
 /// comparisons `[op, value]`, op one of = <> > >= < <=, the value with `*` and `?`; `and`),
 /// `top` / `bottom` (how many, `percent`), or what the cells look like: `fillColor` (`#RRGGBB`,
@@ -1270,19 +1289,9 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                         if list.is_empty() || list.len() > 64 {
                             return Err(ras_i18n::tr!("`keys` には 1〜64 個の列を指定してください", "`keys` must have 1 to 64 columns").into());
                         }
-                        list.iter()
-                            .map(|k| {
-                                Ok((
-                                    column_of(k, "by")?,
-                                    k.get("desc").and_then(Json::as_bool).unwrap_or(false),
-                                ))
-                            })
-                            .collect::<Result<Vec<_>>>()?
+                        list.iter().map(sort_key_of).collect::<Result<Vec<_>>>()?
                     }
-                    None => vec![(
-                        column_of(o, "by")?,
-                        o.get("desc").and_then(Json::as_bool).unwrap_or(false),
-                    )],
+                    None => vec![sort_key_of(o)?],
                 },
                 header: o.get("header").and_then(Json::as_bool),
             },
@@ -3707,7 +3716,7 @@ fn run(
             let mut rows = around(book, si, *range);
             if keys
                 .iter()
-                .any(|(by, _)| !(rows.start.col..=rows.end.col).contains(by))
+                .any(|(by, _, _)| !(rows.start.col..=rows.end.col).contains(by))
             {
                 return Err(ras_i18n::tr!("並べ替えの列が、並べ替える範囲の外です", "The sort column is outside the range to sort").into());
             }
@@ -3719,9 +3728,10 @@ fn run(
             }
             let keys: Vec<SortKey> = keys
                 .iter()
-                .map(|(index, descending)| SortKey {
+                .map(|(index, descending, on)| SortKey {
                     index: *index,
                     descending: *descending,
+                    on: on.clone(),
                 })
                 .collect();
             book.sort(si, rows, &keys, false, false)?;

@@ -1681,8 +1681,8 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
     ws.copy(after: ws);
     ws.range("A1").autoFilter(1, rgb(255, 0, 0), xlFilterCellColor);
     ws.range("A1").autoFilter(1, ">1", xlAnd);
+    ws.sort.sortFields.add(ws.range("A1"), xlSortOnValues, xlAscending, "a,b");
     ws.sort.sortFields.add(ws.range("A1"), xlSortOnCellColor);
-    ws.sort.sortFields.add(ws.range("A1"), xlSortOnValues);
     ws.range("A1").characters(1, 2).font.bold = true;
     ws.range("A1").characters(1, 2).phoneticCharacters = "a";
     ws.sort.sortFields.item(1).dataOption = xlSortNormal;
@@ -1713,11 +1713,12 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
             ("W0513".to_string(), 4),
             ("W0513".to_string(), 6),
             ("W0510".to_string(), 7),
-            // `ws.copy()` makes a new workbook on RAS too; a filter by a color is the stand-in's.
+            // `ws.copy()` makes a new workbook on RAS too; a filter and a sort by a color are
+            // the stand-in's, a sort by a custom list is not.
             ("W0514".to_string(), 14),
-            // The objects of the stand-in made as it goes (`Characters`, `SortField`, `ListRows`).
+            // The objects of the stand-in made as it goes (`Characters`, `ListRows`; a
+            // `SortField` has `dataOption`).
             ("W0510".to_string(), 17),
-            ("W0510".to_string(), 18),
             ("W0510".to_string(), 19),
         ],
         "{out}"
@@ -4981,6 +4982,203 @@ export function keep() {
         view["filterColumns"]
     );
     assert!(again.filter_mode(0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Sorting by a color or an icon (`Worksheet.Sort` with `SortOn`), as the same program sorts in
+/// Excel 2021 (the lines are Excel's).
+#[test]
+fn the_stand_in_sorts_by_color_and_icon_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project(
+        "standin-colorsort",
+        &mut sales(),
+        &[(
+            "src/main.ras",
+            r##"function log(s: string) {
+    debug.print(s);
+}
+
+function names(ws: Excel.Worksheet): string {
+    let out = "";
+    for (let r = 2; r <= 11; r++) out += `${ws.cells(r, 5).value} `;
+    return out.trim();
+}
+
+// Fills (3, 8 yellow; 5, 10 red), font colors (4, 9 red; 6 blue) in E; numbers in F, a
+// conditional format's fill on F > 8; values for 3 arrows in G (text in row 5).
+function fill(ws: Excel.Worksheet) {
+    const icons: any[] = [9, 2, 11, "x", 5, 3, 10, 6, 7, 4];
+    ws.range("E1:G1").value = [["name", "n", "icon"]];
+    ws.range("E2:G11").interior.pattern = xlNone;
+    ws.range("E2:G11").font.colorIndex = xlColorIndexAutomatic;
+    for (let r = 2; r <= 11; r++) {
+        ws.cells(r, 5).value = `r${r}`;
+        ws.cells(r, 6).value = r;
+        ws.cells(r, 7).value = icons[r - 2];
+    }
+    ws.range("E3").interior.color = 65535;
+    ws.range("E8").interior.color = 65535;
+    ws.range("E5").interior.color = 255;
+    ws.range("E10").interior.color = 255;
+    ws.range("E4").font.color = 255;
+    ws.range("E9").font.color = 255;
+    ws.range("E6").font.color = 16711680;
+}
+
+function apply(ws: Excel.Worksheet): string {
+    ws.sort.setRange(ws.range("E1:G11"));
+    ws.sort.header = xlYes;
+    ws.sort.apply();
+    const out = names(ws);
+    fill(ws);
+    return out;
+}
+
+function byColor(ws: Excel.Worksheet, column: string, on: Excel.XlSortOn, color: any, order: Excel.XlSortOrder): string {
+    ws.sort.sortFields.clear();
+    const f = ws.sort.sortFields.add(ws.range(column + "2:" + column + "11"), on, order);
+    if (color !== null) f.sortOnValue.color = color;
+    return apply(ws);
+}
+
+function byIcon(ws: Excel.Worksheet, index: int, set: int, order: Excel.XlSortOrder): string {
+    ws.sort.sortFields.clear();
+    const f = ws.sort.sortFields.add(ws.range("G2:G11"), xlSortOnIcon, order);
+    if (index > 0) f.setIcon(thisWorkbook.iconSets(set).item(index));
+    return apply(ws);
+}
+
+function tryIt(what: string, f: () => string) {
+    try {
+        log(`${what} ${f()}`);
+    } catch (e) {
+        log(`${what} error ${e.code}`);
+    }
+}
+
+export function main() {
+    // (The conditional formats are in the workbook: F2:F11 > 8 green, 3 arrows on G2:G11.)
+    const ws = Sheet1;
+    fill(ws);
+    log(`yellow top ${byColor(ws, "E", xlSortOnCellColor, 65535, xlAscending)}`);
+    log(`yellow bottom ${byColor(ws, "E", xlSortOnCellColor, 65535, xlDescending)}`);
+    log(`red font top ${byColor(ws, "E", xlSortOnFontColor, 255, xlAscending)}`);
+    log(`red font bottom ${byColor(ws, "E", xlSortOnFontColor, 255, xlDescending)}`);
+    log(`no fill top ${byColor(ws, "E", xlSortOnCellColor, null, xlAscending)}`);
+    log(`automatic font top ${byColor(ws, "E", xlSortOnFontColor, null, xlAscending)}`);
+    log(`black font top ${byColor(ws, "E", xlSortOnFontColor, 0, xlAscending)}`);
+    log(`white top ${byColor(ws, "E", xlSortOnCellColor, 16777215, xlAscending)}`);
+    log(`absent top ${byColor(ws, "E", xlSortOnCellColor, 123, xlAscending)}`);
+    log(`shown green top ${byColor(ws, "F", xlSortOnCellColor, 5296274, xlAscending)}`);
+    // Several keys.
+    ws.sort.sortFields.clear();
+    ws.sort.sortFields.add(ws.range("E2:E11"), xlSortOnCellColor, xlAscending).sortOnValue.color = 255;
+    ws.sort.sortFields.add(ws.range("E2:E11"), xlSortOnCellColor, xlAscending).sortOnValue.color = 65535;
+    log(`red then yellow ${apply(ws)}`);
+    ws.sort.sortFields.clear();
+    ws.sort.sortFields.add(ws.range("E2:E11"), xlSortOnCellColor, xlAscending).sortOnValue.color = 255;
+    ws.sort.sortFields.add(ws.range("F2:F11"), xlSortOnValues, xlDescending);
+    log(`red then values ${apply(ws)}`);
+    // Icons.
+    log(`icon 1 top ${byIcon(ws, 1, 1, xlAscending)}`);
+    log(`icon 3 top ${byIcon(ws, 3, 1, xlAscending)}`);
+    log(`icon 2 bottom ${byIcon(ws, 2, 1, xlDescending)}`);
+    log(`no icon top ${byIcon(ws, 0, 1, xlAscending)}`);
+    log(`no icon bottom ${byIcon(ws, 0, 1, xlDescending)}`);
+    log(`other set ${byIcon(ws, 1, 4, xlAscending)}`);
+    // What the fields read.
+    ws.sort.sortFields.clear();
+    const f = ws.sort.sortFields.add(ws.range("E2:E11"), xlSortOnCellColor, xlDescending);
+    log(`fill before ${f.sortOnValue.color} ${f.sortOnValue.pattern}`);
+    f.sortOnValue.color = 255;
+    log(`fill after ${f.sortOn} ${f.order} ${f.sortOnValue.color} ${f.sortOnValue.pattern} ${typeName(f.sortOnValue)}`);
+    const g = ws.sort.sortFields.add(ws.range("E2:E11"), xlSortOnFontColor, xlAscending);
+    log(`font ${g.sortOnValue.color} ${typeName(g.sortOnValue)} ${g.priority}`);
+    const v = ws.sort.sortFields.add(ws.range("E2:E11"), xlSortOnValues, xlAscending);
+    tryIt("values sortOnValue", () => `${v.sortOnValue === null} ${ws.sort.sortFields.count}`);
+    const i = ws.sort.sortFields.add(ws.range("G2:G11"), xlSortOnIcon, xlAscending);
+    tryIt("icon before", () => `${i.sortOnValue === null}`);
+    i.setIcon(thisWorkbook.iconSets(1).item(2));
+    log(`icon after ${typeName(i.sortOnValue)} ${i.sortOnValue.index}`);
+    // What is refused.
+    tryIt("sortOn 4", () => `${ws.sort.sortFields.add(ws.range("E2:E11"), 4, xlAscending).sortOn}`);
+    tryIt("order 3", () => `${ws.sort.sortFields.add(ws.range("E2:E11"), xlSortOnValues, 3).order}`);
+    tryIt("setIcon on a fill key", () => {
+        f.setIcon(thisWorkbook.iconSets(1).item(1));
+        return "ok";
+    });
+    tryIt("set sortOn 7", () => {
+        v.sortOn = 7;
+        return "ok";
+    });
+    tryIt("set order 3", () => {
+        v.order = 3;
+        return "ok";
+    });
+    v.sortOn = xlSortOnCellColor;
+    log(`changed to fill ${typeName(v.sortOnValue)}`);
+    v.delete();
+    log(`deleted ${ws.sort.sortFields.count} ${i.priority}`);
+}
+"##,
+        )],
+    );
+    // The conditional formats (the stand-in does not make icon sets).
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "book",
+            "edit",
+            "--sheet",
+            "Sheet1",
+            "--op",
+            r##"[{"op":"conditional","range":"F2:F11","type":"cellIs","operator":"greaterThan","values":["8"],"format":{"fill":"#92D050"}},{"op":"conditional","range":"G2:G11","type":"iconSet","icons":"3Arrows"}]"##,
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    let (code, out, err) = ras(&dir, &["run", "main", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "yellow top r3 r8 r2 r4 r5 r6 r7 r9 r10 r11",
+            "yellow bottom r2 r4 r5 r6 r7 r9 r10 r11 r3 r8",
+            "red font top r4 r9 r2 r3 r5 r6 r7 r8 r10 r11",
+            "red font bottom r2 r3 r5 r6 r7 r8 r10 r11 r4 r9",
+            "no fill top r2 r4 r6 r7 r9 r11 r3 r5 r8 r10",
+            "automatic font top r2 r3 r5 r7 r8 r10 r11 r4 r6 r9",
+            "black font top r2 r3 r5 r7 r8 r10 r11 r4 r6 r9",
+            "white top r2 r3 r4 r5 r6 r7 r8 r9 r10 r11",
+            "absent top r2 r3 r4 r5 r6 r7 r8 r9 r10 r11",
+            "shown green top r9 r10 r11 r2 r3 r4 r5 r6 r7 r8",
+            "red then yellow r5 r10 r3 r8 r2 r4 r6 r7 r9 r11",
+            "red then values r10 r5 r11 r9 r8 r7 r6 r4 r3 r2",
+            "icon 1 top r3 r7 r11 r2 r4 r5 r6 r8 r9 r10",
+            "icon 3 top r2 r4 r8 r3 r5 r6 r7 r9 r10 r11",
+            "icon 2 bottom r2 r3 r4 r5 r7 r8 r11 r6 r9 r10",
+            "no icon top r5 r2 r3 r4 r6 r7 r8 r9 r10 r11",
+            "no icon bottom r2 r3 r4 r6 r7 r8 r9 r10 r11 r5",
+            "other set r2 r3 r4 r5 r6 r7 r8 r9 r10 r11",
+            "fill before 16777215 -4142",
+            "fill after 1 2 255 1 Interior",
+            "font 0 Font 2",
+            "values sortOnValue error 1004",
+            "icon before true",
+            "icon after Icon 2",
+            "sortOn 4 error 1004",
+            "order 3 error 1004",
+            "setIcon on a fill key error 1004",
+            "set sortOn 7 error 5",
+            "set order 3 error 5",
+            "changed to fill Interior",
+            "deleted 3 3",
+        ],
+        "{out}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

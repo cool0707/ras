@@ -59,7 +59,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | 並べ替え（複数キー） | ✓ | ✓ `sort` | ✓ `Range.sort`・`Worksheet.sort` |
 | フィルター（値・条件・トップテン） | ✓ | ✓ `filter`・`filterBy` | ✓ `autoFilter`・`showAllData` |
 | 色・アイコンでの絞り込み | ✓ 見出しの ▾ → 色フィルター（セルの色・フォントの色・セルのアイコン。条件付き書式が表示する色とアイコンを含む） | ✓ `filterBy` の `fillColor`・`fontColor`・`icon` | ✓ `autoFilter` の `xlFilterCellColor`・`xlFilterFontColor`・`xlFilterNoFill`・`xlFilterAutomaticFontColor`・`xlFilterIcon`・`xlFilterNoIcon`（`Workbook.iconSets`）。ブックに保存する |
-| 色・アイコンでの並べ替え | ✗ | ✗ | ✗（`W0514`） |
+| 色・アイコンでの並べ替え | ✓ 見出しの ▾ → 色で並べ替え、右クリック → 選択したセルの色（フォントの色・アイコン）を上に表示、並べ替えのダイアログの並べ替えのキー（セルの色・フォントの色・条件付き書式のアイコン。上・下） | ✓ `sort` のキーの `fillColor`・`fontColor`・`icon`（`desc` で下に置く） | ✓ `Worksheet.sort.sortFields.add` の `xlSortOnCellColor`・`xlSortOnFontColor`・`xlSortOnIcon`、`SortField.sortOnValue`・`setIcon` |
 | フィルターオプション | ✓ | ✓ `advancedFilter`・`showAll` | ✓ `advancedFilter`・`showAllData` |
 | テーブルの作成 | ✓ Ctrl+T | ✓ `table` | ✗ `listObjects.add`（読むのは ✓） |
 | 入力規則の作成・編集 | ✓ | ✓ `validation`・`validate` | ✓ `Range.validation`（`add`・`modify`・`delete`・プロパティ） |
@@ -138,6 +138,6 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 2. **CLI に無いもの（シートプレビューにはある）:** 置換。
 3. **`ras book dump` / `diff` が出さないもの:** 配置などの書式、図形の書式（塗りつぶし・線など）、グラフの書式（色・軸の設定など）。
 4. **CLI の入口が分かれているもの:** シートの追加・複製・削除・名前の変更は `ras sheet`（`objects/` のファイルも変える）と `ras book edit --op sheet`（ブックだけ）、セルの編集は `--set` などのフラグと `--op` の 2 通りがある。使い分けは `ras book edit --help`・`ras sheet --help` と [ブックを編集する](site/guide/book-edit.md#どれを使うか) に書き、プロジェクトのブックに `--op sheet` を使うと警告を出す。
-5. **どこにも無いもの:** 小計、色・アイコンでの並べ替え。入れるときは `Op` に足し、3 つの入口に同時に出す。
+5. **どこにも無いもの:** 小計。入れるときは `Op` に足し、3 つの入口に同時に出す。
 
 新しい操作を足すときは、`Op`（`ras book edit`）→ シートプレビューの画面 → 互換レイヤーのメンバーの順に、この表の 3 つの列を埋めます。

@@ -23,7 +23,7 @@ use serde_json::{Value as Json, json};
 
 use crate::book::{
     self, Book, Dir, FilterCriterion, MAX_COLS, MAX_ROWS, Paste, PasteOp, PasteWhat, Read, Result,
-    SortKey, Special, Val,
+    SortKey, SortOn, Special, Val,
 };
 use crate::{CellRef, RangeRef, Value};
 
@@ -277,8 +277,16 @@ pub fn what(s: &str) -> Result<Read> {
     })
 }
 
-/// `Range.Sort` keys: `[[column, descending], ...]`, columns from 1.
+/// `Range.Sort` keys: `[[column, descending, on?], ...]`, columns from 1; `on` is what a key
+/// sorts by when not values, as `criterion` takes a filter by a color or an icon
+/// (`{ kind: "fill", color }`, ...).
 pub fn sort_keys(keys: &Json) -> Vec<SortKey> {
+    let on = |o: Option<&Json>| -> SortOn {
+        match o.map(criterion) {
+            Some(Ok(Some(c))) => SortOn::of_criterion(c),
+            _ => SortOn::Values,
+        }
+    };
     keys.as_array()
         .map(|a| {
             a.iter()
@@ -286,6 +294,7 @@ pub fn sort_keys(keys: &Json) -> Vec<SortKey> {
                     Some(SortKey {
                         index: (k.get(0)?.as_f64()? as u32).checked_sub(1)?,
                         descending: k.get(1)?.as_bool()?,
+                        on: on(k.get(2)),
                     })
                 })
                 .collect()

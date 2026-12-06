@@ -6281,3 +6281,107 @@ fn a_filter_by_color_or_icon() {
         assert!(parse_ops(&o, Some("Data")).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn a_sort_by_color_or_icon() {
+    // The data of the check with Excel 2021: fills (3, 8 yellow; 5, 10 red) and font colors
+    // (4, 9 red; 6 blue) in M, a conditional format's fill in N (> 8), 3 arrows in O.
+    let icons = ["9", "2", "11", "\"x\"", "5", "3", "10", "6", "7", "4"];
+    let mut rows = String::from(r#"[["name","n","icon"]"#);
+    for r in 2..=11 {
+        rows.push_str(&format!(r#",["r{r}",{r},{}]"#, icons[r - 2]));
+    }
+    rows.push(']');
+    let made = apply(
+        BOOK,
+        &ops(&format!(
+            r##"[{{"op":"values","at":"M1","rows":{rows}}},
+            {{"op":"format","range":"M3","set":{{"fill":"#FFFF00"}}}},{{"op":"format","range":"M8","set":{{"fill":"#FFFF00"}}}},
+            {{"op":"format","range":"M5","set":{{"fill":"#FF0000"}}}},{{"op":"format","range":"M10","set":{{"fill":"#FF0000"}}}},
+            {{"op":"format","range":"M4","set":{{"color":"#FF0000"}}}},{{"op":"format","range":"M9","set":{{"color":"#FF0000"}}}},{{"op":"format","range":"M6","set":{{"color":"#0000FF"}}}},
+            {{"op":"conditional","range":"N2:N11","type":"cellIs","operator":"greaterThan","values":["8"],"format":{{"fill":"#92D050"}}}},
+            {{"op":"conditional","range":"O2:O11","type":"iconSet","icons":"3Arrows"}}]"##
+        )),
+    )
+    .unwrap();
+    let by = |keys: &str| {
+        let out = apply(
+            &made,
+            &ops(&format!(
+                r#"{{"op":"sort","range":"M1:O11","header":true,"keys":[{keys}]}}"#
+            )),
+        )
+        .unwrap();
+        cells(&out, "Data", "M2:M11", Read::Value)
+            .into_iter()
+            .map(|r| r[0].clone())
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    // The orders Excel 2021 gives.
+    assert_eq!(
+        by(r##"{"by":"M","fillColor":"#FFFF00"}"##),
+        "r3,r8,r2,r4,r5,r6,r7,r9,r10,r11"
+    );
+    assert_eq!(
+        by(r##"{"by":"M","fillColor":"#FFFF00","desc":true}"##),
+        "r2,r4,r5,r6,r7,r9,r10,r11,r3,r8"
+    );
+    assert_eq!(
+        by(r##"{"by":"M","fontColor":"#FF0000"}"##),
+        "r4,r9,r2,r3,r5,r6,r7,r8,r10,r11"
+    );
+    assert_eq!(
+        by(r#"{"by":"M","fillColor":"none"}"#),
+        "r2,r4,r6,r7,r9,r11,r3,r5,r8,r10"
+    );
+    assert_eq!(
+        by(r#"{"by":"M","fontColor":"auto"}"#),
+        "r2,r3,r5,r7,r8,r10,r11,r4,r6,r9"
+    );
+    assert_eq!(
+        by(r##"{"by":"M","fillColor":"#FFFFFF"}"##),
+        "r2,r3,r4,r5,r6,r7,r8,r9,r10,r11"
+    );
+    assert_eq!(
+        by(r##"{"by":"M","fillColor":"#FF0000"},{"by":"M","fillColor":"#FFFF00"}"##),
+        "r5,r10,r3,r8,r2,r4,r6,r7,r9,r11"
+    );
+    assert_eq!(
+        by(r##"{"by":"M","fillColor":"#FF0000"},{"by":"N","desc":true}"##),
+        "r10,r5,r11,r9,r8,r7,r6,r4,r3,r2"
+    );
+    // What a conditional format shows counts.
+    assert_eq!(
+        by(r##"{"by":"N","fillColor":"#92D050"}"##),
+        "r9,r10,r11,r2,r3,r4,r5,r6,r7,r8"
+    );
+    // The icons, from the one of the lowest values; text has none.
+    assert_eq!(
+        by(r#"{"by":"O","icon":{"set":"3Arrows","index":1}}"#),
+        "r3,r7,r11,r2,r4,r5,r6,r8,r9,r10"
+    );
+    assert_eq!(
+        by(r#"{"by":"O","icon":{"set":"3Arrows","index":3}}"#),
+        "r2,r4,r8,r3,r5,r6,r7,r9,r10,r11"
+    );
+    assert_eq!(
+        by(r#"{"by":"O","icon":{"set":"3Arrows","index":2},"desc":true}"#),
+        "r2,r3,r4,r5,r7,r8,r11,r6,r9,r10"
+    );
+    assert_eq!(
+        by(r#"{"by":"O","icon":"none"}"#),
+        "r5,r2,r3,r4,r6,r7,r8,r9,r10,r11"
+    );
+    assert_eq!(
+        by(r#"{"by":"O","icon":{"set":"3TrafficLights1","index":1}}"#),
+        "r2,r3,r4,r5,r6,r7,r8,r9,r10,r11"
+    );
+    for bad in [
+        r#"{"op":"sort","range":"M1:O11","by":"M","fillColor":"red"}"#,
+        r#"{"op":"sort","range":"M1:O11","by":"M","icon":{"set":"3Arrows","index":0}}"#,
+    ] {
+        let o: Json = serde_json::from_str(bad).unwrap();
+        assert!(parse_ops(&o, Some("Data")).is_err(), "{bad}");
+    }
+}

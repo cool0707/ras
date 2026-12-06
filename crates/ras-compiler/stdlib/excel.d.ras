@@ -5282,9 +5282,22 @@ declare namespace Excel {
          */
         DataOption: XlSortDataOption;
 
+        /**
+         * 色・アイコンで並べ替えるときの色（セルの色は `Interior`、フォントの色は `Font` の `Color`）かアイコン（`SetIcon` で指定する）。
+         * @en The color (`Color` of an `Interior` for the cell color, of a `Font` for the font color) or the icon (set with `SetIcon`) to sort by.
+         * @see https://learn.microsoft.com/office/vba/api/excel.sortfield.sortonvalue
+         */
+        readonly SortOnValue: object;
+
+        /**
+         * アイコンで並べ替えるときのアイコン（`Workbook.IconSets(…).Item(…)`）を指定する。
+         * @en Sets the icon (`Workbook.IconSets(…).Item(…)`) to sort by.
+         * @see https://learn.microsoft.com/office/vba/api/excel.sortfield.seticon
+         */
+        SetIcon(icon: Icon): void;
+
         // その他のメンバー
         Priority: int;
-        readonly SortOnValue: object;
         Delete(): void;
         ModifyKey(key: Range): void;
         readonly Application: Application;
