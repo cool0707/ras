@@ -19,14 +19,36 @@ fn part(zr: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<Node> {
 
 /// The relationships of a part (`xl/_rels/workbook.xml.rels`...): id → target.
 fn relationships(zr: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str) -> Vec<(String, String)> {
+    typed_relationships(zr, name)
+        .into_iter()
+        .map(|(id, target, _)| (id, target))
+        .collect()
+}
+
+/// The relationships of a part: id, target and type.
+fn typed_relationships(
+    zr: &mut zip::ZipArchive<Cursor<&[u8]>>,
+    name: &str,
+) -> Vec<(String, String, String)> {
     part(zr, name)
         .map(|rels| {
             rels.children("Relationship")
-                .filter_map(|r| Some((r.attr("Id")?.to_string(), r.attr("Target")?.to_string())))
+                .filter_map(|r| {
+                    Some((
+                        r.attr("Id")?.to_string(),
+                        r.attr("Target")?.to_string(),
+                        r.attr("Type").unwrap_or_default().to_string(),
+                    ))
+                })
                 .collect()
         })
         .unwrap_or_default()
 }
+
+/// The type of the relationship of a link to a workbook that had never been saved when the link
+/// was made (its target is the workbook's name, `Book2`).
+pub const PATH_MISSING: &str =
+    "http://schemas.microsoft.com/office/2006/relationships/xlExternalLinkPath/xlPathMissing";
 
 /// `%20` and the like of a URI.
 fn unescape(s: &str) -> String {
@@ -114,6 +136,8 @@ pub struct LinkPart {
     pub target: Option<String>,
     /// The absolute path Excel 2021 writes beside it (`xxl21:alternateUrls`).
     pub absolute: Option<String>,
+    /// The workbook it links to had never been saved (`xlPathMissing`): `target` is its name.
+    pub unsaved: bool,
     /// The sheets of the workbook it links to, as the part keeps them (`sheetNames`).
     pub sheets: Vec<String>,
     /// The values of its cells the part keeps (`sheetDataSet`): (sheet, cell) → value.
@@ -125,6 +149,9 @@ impl LinkPart {
     /// with the link; without one, a relative target is shown as it is written).
     pub fn path(&self, dir: Option<&str>) -> Option<String> {
         let to = self.absolute.as_deref().or(self.target.as_deref())?;
+        if self.unsaved {
+            return Some(unescape(to));
+        }
         Some(match dir {
             Some(dir) => link_path(to, dir),
             None => {
@@ -188,12 +215,17 @@ pub fn link_parts(data: &[u8]) -> Vec<LinkPart> {
         }
         let node = part(&mut zr, &link.part);
         if let Some(book) = node.as_ref().and_then(|n| n.child("externalBook")) {
-            let link_rels = relationships(&mut zr, &package::rels_part_for(&link.part));
+            let link_rels = typed_relationships(&mut zr, &package::rels_part_for(&link.part));
             let target_of = |rid: Option<&str>| {
-                rid.and_then(|rid| link_rels.iter().find(|(i, _)| i == rid))
-                    .map(|(_, t)| t.clone())
+                rid.and_then(|rid| link_rels.iter().find(|(i, _, _)| i == rid))
+                    .map(|(_, t, _)| t.clone())
             };
             link.target = target_of(book.attr("id"));
+            link.unsaved = book.attr("id").is_some_and(|rid| {
+                link_rels
+                    .iter()
+                    .any(|(i, _, ty)| i == rid && ty.eq_ignore_ascii_case(PATH_MISSING))
+            });
             // The absolute path Excel 2021 writes beside the link is what it shows: a link
             // saved as `/folder/…` is on that path's drive (`Z:`), not the workbook's.
             link.absolute = target_of(

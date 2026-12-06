@@ -1,8 +1,8 @@
 # Excel 互換レイヤーの対応状況
 
-RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。型定義で `object` を返すメンバー（`Range.areas`・`Worksheet.hPageBreaks` など）が返すオブジェクトのメンバーは、型が分からないため検査しません。
+RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。型定義で `object` を返すメンバー（互換レイヤーに無いオブジェクトを返す `Worksheet.queryTables` など、値によって種類の変わる `selection`・`FormatConditions.item` など、引数の有無で単体とコレクションが変わる `Worksheet.chartObjects(...)` など）が返すオブジェクトのメンバーは、型が分からないため検査しません。
 
-827 / 1206 個のメンバーを互換レイヤーで使えます。
+933 / 1513 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -145,6 +145,17 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `workbooks` | `Application.Workbooks` | ✓ |
 | `worksheetFunction` | `Application.WorksheetFunction` | ✓ |
 | `worksheets` | `Application.Worksheets` | ✓ |
+
+## Excel.Areas
+
+2 / 4 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Areas.Application` | ✗ |
+| `count` | `Areas.Count` | ✓ |
+| `item` | `Areas.Item` | ✓ |
+| `parent` | `Areas.Parent` | ✗ |
 
 ## Excel.Author
 
@@ -327,6 +338,39 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `parent` | `ChartObjects.Parent` | ✗ |
 | `select` | `ChartObjects.Select` | ✗ |
 
+## Excel.ChartTitle
+
+3 / 26 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `ChartTitle.Application` | ✗ |
+| `caption` | `ChartTitle.Caption` | ✓ |
+| `characters` | `ChartTitle.Characters` | ✗ |
+| `delete` | `ChartTitle.Delete` | ✓ |
+| `format` | `ChartTitle.Format` | ✗ |
+| `formula` | `ChartTitle.Formula` | ✗ |
+| `formulaLocal` | `ChartTitle.FormulaLocal` | ✗ |
+| `formulaR1C1` | `ChartTitle.FormulaR1C1` | ✗ |
+| `formulaR1C1Local` | `ChartTitle.FormulaR1C1Local` | ✗ |
+| `getProperty` | `ChartTitle.GetProperty` | ✗ |
+| `height` | `ChartTitle.Height` | ✗ |
+| `horizontalAlignment` | `ChartTitle.HorizontalAlignment` | ✗ |
+| `includeInLayout` | `ChartTitle.IncludeInLayout` | ✗ |
+| `left` | `ChartTitle.Left` | ✗ |
+| `name` | `ChartTitle.Name` | ✗ |
+| `orientation` | `ChartTitle.Orientation` | ✗ |
+| `parent` | `ChartTitle.Parent` | ✗ |
+| `position` | `ChartTitle.Position` | ✗ |
+| `readingOrder` | `ChartTitle.ReadingOrder` | ✗ |
+| `select` | `ChartTitle.Select` | ✗ |
+| `setProperty` | `ChartTitle.SetProperty` | ✗ |
+| `shadow` | `ChartTitle.Shadow` | ✗ |
+| `text` | `ChartTitle.Text` | ✓ |
+| `top` | `ChartTitle.Top` | ✗ |
+| `verticalAlignment` | `ChartTitle.VerticalAlignment` | ✗ |
+| `width` | `ChartTitle.Width` | ✗ |
+
 ## Excel.Comment
 
 9 / 9 個
@@ -383,6 +427,85 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `item` | `CommentsThreaded.Item` | ✓ |
 | `parent` | `CommentsThreaded.Parent` | ✓ |
 
+## Excel.ControlFormat
+
+14 / 20 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `addItem` | `ControlFormat.AddItem` | ✓ |
+| `application` | `ControlFormat.Application` | ✗ |
+| `dropDownLines` | `ControlFormat.DropDownLines` | ✗ |
+| `enabled` | `ControlFormat.Enabled` | ✓ |
+| `largeChange` | `ControlFormat.LargeChange` | ✓ |
+| `linkedCell` | `ControlFormat.LinkedCell` | ✓ |
+| `list` | `ControlFormat.List` | ✓ |
+| `listCount` | `ControlFormat.ListCount` | ✓ |
+| `listFillRange` | `ControlFormat.ListFillRange` | ✓ |
+| `listIndex` | `ControlFormat.ListIndex` | ✓ |
+| `lockedText` | `ControlFormat.LockedText` | ✗ |
+| `max` | `ControlFormat.Max` | ✓ |
+| `min` | `ControlFormat.Min` | ✓ |
+| `multiSelect` | `ControlFormat.MultiSelect` | ✗ |
+| `parent` | `ControlFormat.Parent` | ✗ |
+| `printObject` | `ControlFormat.PrintObject` | ✗ |
+| `removeAllItems` | `ControlFormat.RemoveAllItems` | ✓ |
+| `removeItem` | `ControlFormat.RemoveItem` | ✓ |
+| `smallChange` | `ControlFormat.SmallChange` | ✓ |
+| `value` | `ControlFormat.Value` | ✓ |
+
+## Excel.DisplayFormat
+
+4 / 20 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `addIndent` | `DisplayFormat.AddIndent` | ✗ |
+| `application` | `DisplayFormat.Application` | ✗ |
+| `borders` | `DisplayFormat.Borders` | ✓ |
+| `characters` | `DisplayFormat.Characters` | ✗ |
+| `font` | `DisplayFormat.Font` | ✓ |
+| `formulaHidden` | `DisplayFormat.FormulaHidden` | ✗ |
+| `horizontalAlignment` | `DisplayFormat.HorizontalAlignment` | ✗ |
+| `indentLevel` | `DisplayFormat.IndentLevel` | ✗ |
+| `interior` | `DisplayFormat.Interior` | ✓ |
+| `locked` | `DisplayFormat.Locked` | ✗ |
+| `mergeCells` | `DisplayFormat.MergeCells` | ✗ |
+| `numberFormat` | `DisplayFormat.NumberFormat` | ✓ |
+| `numberFormatLocal` | `DisplayFormat.NumberFormatLocal` | ✗ |
+| `orientation` | `DisplayFormat.Orientation` | ✗ |
+| `parent` | `DisplayFormat.Parent` | ✗ |
+| `readingOrder` | `DisplayFormat.ReadingOrder` | ✗ |
+| `shrinkToFit` | `DisplayFormat.ShrinkToFit` | ✗ |
+| `style` | `DisplayFormat.Style` | ✗ |
+| `verticalAlignment` | `DisplayFormat.VerticalAlignment` | ✗ |
+| `wrapText` | `DisplayFormat.WrapText` | ✗ |
+
+## Excel.Filter
+
+1 / 7 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Filter.Application` | ✗ |
+| `count` | `Filter.Count` | ✗ |
+| `criteria1` | `Filter.Criteria1` | ✗ |
+| `criteria2` | `Filter.Criteria2` | ✗ |
+| `on` | `Filter.On` | ✓ |
+| `operator` | `Filter.Operator` | ✗ |
+| `parent` | `Filter.Parent` | ✗ |
+
+## Excel.Filters
+
+2 / 4 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Filters.Application` | ✗ |
+| `count` | `Filters.Count` | ✓ |
+| `item` | `Filters.Item` | ✓ |
+| `parent` | `Filters.Parent` | ✗ |
+
 ## Excel.Font
 
 10 / 17 個
@@ -407,6 +530,36 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `tintAndShade` | `Font.TintAndShade` | 保存なし |
 | `underline` | `Font.Underline` | ✓ |
 
+## Excel.FormatCondition
+
+13 / 23 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `FormatCondition.Application` | ✗ |
+| `appliesTo` | `FormatCondition.AppliesTo` | ✓ |
+| `borders` | `FormatCondition.Borders` | ✗ |
+| `dateOperator` | `FormatCondition.DateOperator` | ✗ |
+| `delete` | `FormatCondition.Delete` | ✓ |
+| `font` | `FormatCondition.Font` | ✓ |
+| `formula1` | `FormatCondition.Formula1` | ✓ |
+| `formula2` | `FormatCondition.Formula2` | ✓ |
+| `interior` | `FormatCondition.Interior` | ✓ |
+| `modify` | `FormatCondition.Modify` | ✗ |
+| `modifyAppliesToRange` | `FormatCondition.ModifyAppliesToRange` | ✗ |
+| `numberFormat` | `FormatCondition.NumberFormat` | ✓ |
+| `operator` | `FormatCondition.Operator` | ✓ |
+| `parent` | `FormatCondition.Parent` | ✓ |
+| `priority` | `FormatCondition.Priority` | ✓ |
+| `ptCondition` | `FormatCondition.PTCondition` | ✗ |
+| `scopeType` | `FormatCondition.ScopeType` | ✗ |
+| `setFirstPriority` | `FormatCondition.SetFirstPriority` | ✗ |
+| `setLastPriority` | `FormatCondition.SetLastPriority` | ✗ |
+| `stopIfTrue` | `FormatCondition.StopIfTrue` | ✓ |
+| `text` | `FormatCondition.Text` | ✓ |
+| `textOperator` | `FormatCondition.TextOperator` | ✗ |
+| `type` | `FormatCondition.Type` | ✓ |
+
 ## Excel.FormatConditions
 
 5 / 12 個
@@ -425,6 +578,44 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `delete` | `FormatConditions.Delete` | ✓ |
 | `item` | `FormatConditions.Item` | ✓ |
 | `parent` | `FormatConditions.Parent` | ✓ |
+
+## Excel.GroupShapes
+
+2 / 5 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `GroupShapes.Application` | ✗ |
+| `count` | `GroupShapes.Count` | ✓ |
+| `item` | `GroupShapes.Item` | ✓ |
+| `parent` | `GroupShapes.Parent` | ✗ |
+| `range` | `GroupShapes.Range` | ✗ |
+
+## Excel.HPageBreak
+
+7 / 7 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `HPageBreak.Application` | ✓ |
+| `delete` | `HPageBreak.Delete` | ✓ |
+| `dragOff` | `HPageBreak.DragOff` | ✓ |
+| `extent` | `HPageBreak.Extent` | ✓ |
+| `location` | `HPageBreak.Location` | ✓ |
+| `parent` | `HPageBreak.Parent` | ✓ |
+| `type` | `HPageBreak.Type` | ✓ |
+
+## Excel.HPageBreaks
+
+5 / 5 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `HPageBreaks.Add` | ✓ |
+| `application` | `HPageBreaks.Application` | ✓ |
+| `count` | `HPageBreaks.Count` | ✓ |
+| `item` | `HPageBreaks.Item` | ✓ |
+| `parent` | `HPageBreaks.Parent` | ✓ |
 
 ## Excel.Hyperlink
 
@@ -508,6 +699,30 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `patternTintAndShade` | `Interior.PatternTintAndShade` | 保存なし |
 | `themeColor` | `Interior.ThemeColor` | 保存なし |
 | `tintAndShade` | `Interior.TintAndShade` | 保存なし |
+
+## Excel.Legend
+
+2 / 17 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Legend.Application` | ✗ |
+| `clear` | `Legend.Clear` | ✗ |
+| `delete` | `Legend.Delete` | ✓ |
+| `format` | `Legend.Format` | ✗ |
+| `getProperty` | `Legend.GetProperty` | ✗ |
+| `height` | `Legend.Height` | ✗ |
+| `includeInLayout` | `Legend.IncludeInLayout` | ✗ |
+| `left` | `Legend.Left` | ✗ |
+| `legendEntries` | `Legend.LegendEntries` | ✗ |
+| `name` | `Legend.Name` | ✗ |
+| `parent` | `Legend.Parent` | ✗ |
+| `position` | `Legend.Position` | ✓ |
+| `select` | `Legend.Select` | ✗ |
+| `setProperty` | `Legend.SetProperty` | ✗ |
+| `shadow` | `Legend.Shadow` | ✗ |
+| `top` | `Legend.Top` | ✗ |
+| `width` | `Legend.Width` | ✗ |
 
 ## Excel.ListColumn
 
@@ -643,6 +858,114 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `count` | `Names.Count` | ✓ |
 | `item` | `Names.Item` | ✓ |
 | `parent` | `Names.Parent` | ✗ |
+
+## Excel.OLEFormat
+
+2 / 6 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `activate` | `OLEFormat.Activate` | ✗ |
+| `application` | `OLEFormat.Application` | ✗ |
+| `object` | `OLEFormat.Object` | ✓ |
+| `parent` | `OLEFormat.Parent` | ✗ |
+| `progID` | `progID` | ✓ |
+| `verb` | `OLEFormat.Verb` | ✗ |
+
+## Excel.OLEObject
+
+15 / 39 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `activate` | `OLEObject.Activate` | ✗ |
+| `application` | `OLEObject.Application` | ✗ |
+| `autoLoad` | `OLEObject.AutoLoad` | ✗ |
+| `autoUpdate` | `OLEObject.AutoUpdate` | ✗ |
+| `border` | `OLEObject.Border` | ✗ |
+| `bottomRightCell` | `OLEObject.BottomRightCell` | ✓ |
+| `bringToFront` | `OLEObject.BringToFront` | ✗ |
+| `copy` | `OLEObject.Copy` | ✗ |
+| `copyPicture` | `OLEObject.CopyPicture` | ✗ |
+| `cut` | `OLEObject.Cut` | ✗ |
+| `delete` | `OLEObject.Delete` | ✗ |
+| `duplicate` | `OLEObject.Duplicate` | ✗ |
+| `enabled` | `OLEObject.Enabled` | ✓ |
+| `height` | `OLEObject.Height` | ✓ |
+| `index` | `OLEObject.Index` | ✗ |
+| `interior` | `OLEObject.Interior` | ✗ |
+| `left` | `OLEObject.Left` | ✓ |
+| `linkedCell` | `OLEObject.LinkedCell` | ✓ |
+| `listFillRange` | `OLEObject.ListFillRange` | ✓ |
+| `locked` | `OLEObject.Locked` | ✗ |
+| `name` | `OLEObject.Name` | ✓ |
+| `object` | `OLEObject.Object` | ✓ |
+| `oleType` | `OLEObject.OLEType` | ✗ |
+| `parent` | `OLEObject.Parent` | ✓ |
+| `placement` | `OLEObject.Placement` | ✓ |
+| `printObject` | `OLEObject.PrintObject` | ✗ |
+| `progID` | `progID` | ✓ |
+| `select` | `OLEObject.Select` | ✗ |
+| `sendToBack` | `OLEObject.SendToBack` | ✗ |
+| `shadow` | `OLEObject.Shadow` | ✗ |
+| `shapeRange` | `OLEObject.ShapeRange` | ✗ |
+| `sourceName` | `OLEObject.SourceName` | ✗ |
+| `top` | `OLEObject.Top` | ✓ |
+| `topLeftCell` | `OLEObject.TopLeftCell` | ✓ |
+| `update` | `OLEObject.Update` | ✗ |
+| `verb` | `OLEObject.Verb` | ✗ |
+| `visible` | `OLEObject.Visible` | ✓ |
+| `width` | `OLEObject.Width` | ✓ |
+| `zOrder` | `OLEObject.ZOrder` | ✗ |
+
+## Excel.OLEObjects
+
+3 / 29 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `OLEObjects.Add` | ✓ |
+| `application` | `OLEObjects.Application` | ✗ |
+| `autoLoad` | `OLEObjects.AutoLoad` | ✗ |
+| `border` | `OLEObjects.Border` | ✗ |
+| `bringToFront` | `OLEObjects.BringToFront` | ✗ |
+| `copy` | `OLEObjects.Copy` | ✗ |
+| `copyPicture` | `OLEObjects.CopyPicture` | ✗ |
+| `count` | `OLEObjects.Count` | ✓ |
+| `cut` | `OLEObjects.Cut` | ✗ |
+| `delete` | `OLEObjects.Delete` | ✗ |
+| `duplicate` | `OLEObjects.Duplicate` | ✗ |
+| `enabled` | `OLEObjects.Enabled` | ✗ |
+| `height` | `OLEObjects.Height` | ✗ |
+| `interior` | `OLEObjects.Interior` | ✗ |
+| `item` | `OLEObjects.Item` | ✓ |
+| `left` | `OLEObjects.Left` | ✗ |
+| `locked` | `OLEObjects.Locked` | ✗ |
+| `parent` | `OLEObjects.Parent` | ✗ |
+| `placement` | `OLEObjects.Placement` | ✗ |
+| `printObject` | `OLEObjects.PrintObject` | ✗ |
+| `select` | `OLEObjects.Select` | ✗ |
+| `sendToBack` | `OLEObjects.SendToBack` | ✗ |
+| `shadow` | `OLEObjects.Shadow` | ✗ |
+| `shapeRange` | `OLEObjects.ShapeRange` | ✗ |
+| `sourceName` | `OLEObjects.SourceName` | ✗ |
+| `top` | `OLEObjects.Top` | ✗ |
+| `visible` | `OLEObjects.Visible` | ✗ |
+| `width` | `OLEObjects.Width` | ✗ |
+| `zOrder` | `OLEObjects.ZOrder` | ✗ |
+
+## Excel.Outline
+
+6 / 6 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Outline.Application` | ✓ |
+| `automaticStyles` | `Outline.AutomaticStyles` | ✓ |
+| `parent` | `Outline.Parent` | ✓ |
+| `showLevels` | `Outline.ShowLevels` | ✓ |
+| `summaryColumn` | `Outline.SummaryColumn` | ✓ |
+| `summaryRow` | `Outline.SummaryRow` | ✓ |
 
 ## Excel.PageSetup
 
@@ -828,6 +1151,91 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `worksheet` | `Range.Worksheet` | ✓ |
 | `wrapText` | `Range.WrapText` | ✓ |
 
+## Excel.Series
+
+6 / 63 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Series.Application` | ✗ |
+| `applyDataLabels` | `Series.ApplyDataLabels` | ✗ |
+| `applyPictToEnd` | `Series.ApplyPictToEnd` | ✗ |
+| `applyPictToFront` | `Series.ApplyPictToFront` | ✗ |
+| `applyPictToSides` | `Series.ApplyPictToSides` | ✗ |
+| `axisGroup` | `Series.AxisGroup` | ✗ |
+| `barShape` | `Series.BarShape` | ✗ |
+| `bubbleSizes` | `Series.BubbleSizes` | ✗ |
+| `chartType` | `Series.ChartType` | ✗ |
+| `clearFormats` | `Series.ClearFormats` | ✗ |
+| `copy` | `Series.Copy` | ✗ |
+| `dataLabels` | `Series.DataLabels` | ✗ |
+| `delete` | `Series.Delete` | ✓ |
+| `errorBar` | `Series.ErrorBar` | ✗ |
+| `errorBars` | `Series.ErrorBars` | ✗ |
+| `explosion` | `Series.Explosion` | ✗ |
+| `format` | `Series.Format` | ✗ |
+| `formula` | `Series.Formula` | ✓ |
+| `formulaLocal` | `Series.FormulaLocal` | ✗ |
+| `formulaR1C1` | `Series.FormulaR1C1` | ✗ |
+| `formulaR1C1Local` | `Series.FormulaR1C1Local` | ✗ |
+| `geoMappingLevel` | `Series.GeoMappingLevel` | ✗ |
+| `geoProjectionType` | `Series.GeoProjectionType` | ✗ |
+| `getProperty` | `Series.GetProperty` | ✗ |
+| `has3DEffect` | `Series.Has3DEffect` | ✗ |
+| `hasDataLabels` | `Series.HasDataLabels` | ✗ |
+| `hasErrorBars` | `Series.HasErrorBars` | ✗ |
+| `hasLeaderLines` | `Series.HasLeaderLines` | ✗ |
+| `invertColor` | `Series.InvertColor` | ✗ |
+| `invertColorIndex` | `Series.InvertColorIndex` | ✗ |
+| `invertIfNegative` | `Series.InvertIfNegative` | ✗ |
+| `isFiltered` | `Series.IsFiltered` | ✗ |
+| `leaderLines` | `Series.LeaderLines` | ✗ |
+| `markerBackgroundColor` | `Series.MarkerBackgroundColor` | ✗ |
+| `markerBackgroundColorIndex` | `Series.MarkerBackgroundColorIndex` | ✗ |
+| `markerForegroundColor` | `Series.MarkerForegroundColor` | ✗ |
+| `markerForegroundColorIndex` | `Series.MarkerForegroundColorIndex` | ✗ |
+| `markerSize` | `Series.MarkerSize` | ✗ |
+| `markerStyle` | `Series.MarkerStyle` | ✗ |
+| `name` | `Series.Name` | ✓ |
+| `parent` | `Series.Parent` | ✗ |
+| `parentDataLabelOption` | `Series.ParentDataLabelOption` | ✗ |
+| `paste` | `Series.Paste` | ✗ |
+| `pictureType` | `Series.PictureType` | ✗ |
+| `pictureUnit2` | `Series.PictureUnit2` | ✗ |
+| `plotColorIndex` | `Series.PlotColorIndex` | ✗ |
+| `plotOrder` | `Series.PlotOrder` | ✓ |
+| `points` | `Series.Points` | ✗ |
+| `quartileCalculationInclusiveMedian` | `Series.QuartileCalculationInclusiveMedian` | ✗ |
+| `regionLabelOption` | `Series.RegionLabelOption` | ✗ |
+| `select` | `Series.Select` | ✗ |
+| `seriesColorGradientStyle` | `Series.SeriesColorGradientStyle` | ✗ |
+| `seriesColorMaxGradientStop` | `Series.SeriesColorMaxGradientStop` | ✗ |
+| `seriesColorMidGradientStop` | `Series.SeriesColorMidGradientStop` | ✗ |
+| `seriesColorMinGradientStop` | `Series.SeriesColorMinGradientStop` | ✗ |
+| `setProperty` | `Series.SetProperty` | ✗ |
+| `shadow` | `Series.Shadow` | ✗ |
+| `smooth` | `Series.Smooth` | ✗ |
+| `trendlines` | `Series.Trendlines` | ✗ |
+| `type` | `Series.Type` | ✗ |
+| `values` | `Series.Values` | ✓ |
+| `valueSortOrder` | `Series.ValueSortOrder` | ✗ |
+| `xValues` | `Series.XValues` | ✓ |
+
+## Excel.SeriesCollection
+
+2 / 8 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `SeriesCollection.Add` | ✗ |
+| `application` | `SeriesCollection.Application` | ✗ |
+| `count` | `SeriesCollection.Count` | ✓ |
+| `extend` | `SeriesCollection.Extend` | ✗ |
+| `item` | `SeriesCollection.Item` | ✓ |
+| `newSeries` | `SeriesCollection.NewSeries` | ✗ |
+| `parent` | `SeriesCollection.Parent` | ✗ |
+| `paste` | `SeriesCollection.Paste` | ✗ |
+
 ## Excel.Shape
 
 32 / 47 個
@@ -903,18 +1311,18 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Sheets
 
-5 / 13 個
+9 / 13 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
 | `add` | `Sheets.Add` | ✓ |
-| `application` | `Sheets.Application` | ✗ |
-| `copy` | `Sheets.Copy` | ✗ |
+| `application` | `Sheets.Application` | ✓ |
+| `copy` | `Sheets.Copy` | ✓ |
 | `count` | `Sheets.Count` | ✓ |
-| `delete` | `Sheets.Delete` | ✗ |
+| `delete` | `Sheets.Delete` | ✓ |
 | `fillAcrossSheets` | `Sheets.FillAcrossSheets` | ✗ |
 | `item` | `Sheets.Item` | ✓ |
-| `move` | `Sheets.Move` | ✗ |
+| `move` | `Sheets.Move` | ✓ |
 | `parent` | `Sheets.Parent` | ✓ |
 | `printOut` | `Sheets.PrintOut` | ✗ |
 | `printPreview` | `Sheets.PrintPreview` | ✗ |
@@ -969,6 +1377,45 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `count` | `SortFields.Count` | ✓ |
 | `item` | `SortFields.Item` | ✓ |
 | `parent` | `SortFields.Parent` | ✗ |
+
+## Excel.Tab
+
+1 / 6 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Tab.Application` | 保存なし |
+| `color` | `Tab.Color` | ✓ |
+| `colorIndex` | `Tab.ColorIndex` | 保存なし |
+| `parent` | `Tab.Parent` | 保存なし |
+| `themeColor` | `Tab.ThemeColor` | 保存なし |
+| `tintAndShade` | `Tab.TintAndShade` | 保存なし |
+
+## Excel.VPageBreak
+
+7 / 7 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `VPageBreak.Application` | ✓ |
+| `delete` | `VPageBreak.Delete` | ✓ |
+| `dragOff` | `VPageBreak.DragOff` | ✓ |
+| `extent` | `VPageBreak.Extent` | ✓ |
+| `location` | `VPageBreak.Location` | ✓ |
+| `parent` | `VPageBreak.Parent` | ✓ |
+| `type` | `VPageBreak.Type` | ✓ |
+
+## Excel.VPageBreaks
+
+5 / 5 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `VPageBreaks.Add` | ✓ |
+| `application` | `VPageBreaks.Application` | ✓ |
+| `count` | `VPageBreaks.Count` | ✓ |
+| `item` | `VPageBreaks.Item` | ✓ |
+| `parent` | `VPageBreaks.Parent` | ✓ |
 
 ## Excel.Validation
 

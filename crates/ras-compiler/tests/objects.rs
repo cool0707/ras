@@ -674,7 +674,8 @@ fn debug_build() {
     assert!(sheet.contains("$rt.module(\"Sheet1\""), "{sheet}");
     assert!(sheet.contains("{ target: \"Sheet1\", event: \"Change\", reentrant: false, fn: ($a) => onChange($a[0].v) }"), "{sheet}");
     assert!(sheet.contains("{ target: \"Sheet1\", event: \"BeforeDoubleClick\", reentrant: false, fn: ($a) => onDoubleClick($a[0].v, $a[1]) }"), "{sheet}");
-    assert!(sheet.contains("$rt.global(\"Sheet1\")"), "{sheet}");
+    // `this`: the sheet, or the copy a handler runs for.
+    assert!(sheet.contains("$rt.me(\"Sheet1\")"), "{sheet}");
     let book = &out
         .files
         .iter()

@@ -294,9 +294,10 @@ impl<'p> Gen<'p> {
                 Some(Res::Local(l)) => self.local_js(*l),
                 // In a form's code-behind, `this` is the form (its only instance, spec §14.10.7).
                 _ if self.prog.modules[self.module].is_form() => "$me".into(),
-                // In the file of a sheet (of `ThisWorkbook`), `this` is that sheet (workbook).
+                // In the file of a sheet (of `ThisWorkbook`), `this` is that sheet (workbook);
+                // while a handler runs for a copy of the sheet, the copy (spec §14.10.8).
                 _ if self.prog.modules[self.module].document().is_some() => format!(
-                    "$rt.global({})",
+                    "$rt.me({})",
                     js_str(&self.prog.modules[self.module].vba_name)
                 ),
                 _ => "this".into(),
@@ -1097,10 +1098,26 @@ impl<'p> Gen<'p> {
 
     // ------------------------------------------------------------------ calls
 
+    /// The arguments of a call whose callee is known only when it runs: those given by
+    /// position, then the named ones as `$rt.named({ name: value })`, which the run time puts in
+    /// the places of the callee's parameters of those names (VBA's named arguments).
     fn plain_args(&mut self, args: &[Expr]) -> String {
-        let mut vals: Vec<String> = args.iter().map(|a| self.expr(a)).collect();
+        let mut vals: Vec<String> = Vec::new();
+        let mut named: Vec<String> = Vec::new();
+        for a in args {
+            match &a.kind {
+                ExprKind::NamedArg { name, value, .. } => {
+                    let v = self.expr(value);
+                    named.push(format!("{}: {v}", js_str(&name.text)));
+                }
+                _ => vals.push(self.expr(a)),
+            }
+        }
         while vals.last().is_some_and(|v| v == "undefined") {
             vals.pop();
+        }
+        if !named.is_empty() {
+            vals.push(format!("$rt.named({{ {} }})", named.join(", ")));
         }
         vals.join(", ")
     }

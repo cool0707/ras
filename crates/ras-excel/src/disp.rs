@@ -86,6 +86,31 @@ pub fn dispid(disp: &IDispatch, name: &str) -> windows::core::Result<i32> {
     }
 }
 
+/// The DISPIDs of the parameters `params` of the member `name` of `disp` (for its named
+/// arguments).
+pub fn param_dispids(
+    disp: &IDispatch,
+    name: &str,
+    params: &[&str],
+) -> windows::core::Result<Vec<i32>> {
+    let words: Vec<Vec<u16>> = std::iter::once(name)
+        .chain(params.iter().copied())
+        .map(wide)
+        .collect();
+    let names: Vec<PCWSTR> = words.iter().map(|w| PCWSTR(w.as_ptr())).collect();
+    let mut ids = vec![0i32; names.len()];
+    unsafe {
+        disp.GetIDsOfNames(
+            &GUID::zeroed(),
+            names.as_ptr(),
+            names.len() as u32,
+            LCID,
+            ids.as_mut_ptr(),
+        )
+    }?;
+    Ok(ids[1..].to_vec())
+}
+
 /// The DISPID of `name` in the type information of `disp`. A sheet or `ThisWorkbook` whose
 /// module has code answers `GetIDsOfNames` through VBA, which fails (error 40036,
 /// `0x800A9C64`) while the project does not compile; the members of Excel's own type library
@@ -156,6 +181,8 @@ pub struct Call<'a> {
     /// Last to first, as `Invoke` takes them.
     args: Vec<Variant>,
     put: bool,
+    /// The DISPIDs of the named arguments, last to first (they are the last of `args`).
+    named: Vec<i32>,
 }
 
 impl<'a> Call<'a> {
@@ -174,6 +201,23 @@ impl<'a> Call<'a> {
             flags,
             args,
             put,
+            named: Vec::new(),
+        }
+    }
+
+    /// A call whose last arguments are named: `named` are the DISPIDs of their parameters, in
+    /// call order.
+    pub fn with_named(
+        disp: &'a IDispatch,
+        id: i32,
+        flags: DISPATCH_FLAGS,
+        args: Vec<Variant>,
+        mut named: Vec<i32>,
+    ) -> Call<'a> {
+        named.reverse();
+        Call {
+            named,
+            ..Call::new(disp, id, flags, args, false)
         }
     }
 
@@ -189,11 +233,13 @@ impl<'a> Call<'a> {
             },
             rgdispidNamedArgs: if self.put {
                 &mut named
+            } else if !self.named.is_empty() {
+                self.named.as_mut_ptr()
             } else {
                 std::ptr::null_mut()
             },
             cArgs: self.args.len() as u32,
-            cNamedArgs: if self.put { 1 } else { 0 },
+            cNamedArgs: if self.put { 1 } else { self.named.len() as u32 },
         };
         let mut result = Variant::empty();
         let mut ex = EXCEPINFO::default();

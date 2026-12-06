@@ -1725,10 +1725,247 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The members of the objects the type definitions type by their class (`Range.Areas`,
+/// `Worksheet.HPageBreaks`, `Worksheet.Tab`, `Range.DisplayFormat`…): what the stand-in lacks
+/// warns, what it has does not.
+#[test]
+fn check_warns_about_members_of_page_breaks_areas_tabs_and_other_objects() {
+    let source = r#"export function f() {
+    const ws = Sheet1;
+    ws.hPageBreaks.item(1).dragOff(xlDown, 1);
+    debug.print(ws.hPageBreaks(1).location.row, ws.vPageBreaks.item(1).extent, ws.hPageBreaks.count);
+    ws.range("A1").areas.item(1).value = 1;
+    debug.print(ws.range("A1").areas.parent);
+    ws.tab.color = rgb(1, 2, 3);
+    ws.tab.colorIndex = 3;
+    debug.print(ws.range("A1").displayFormat.font.bold, ws.range("A1").displayFormat.numberFormat);
+    debug.print(ws.range("A1").displayFormat.wrapText);
+    ws.outline.showLevels(1);
+    debug.print(ws.autoFilter.filters.item(1).on, ws.autoFilter.filters(1).criteria1);
+    ws.shapes.item(1).controlFormat.dropDownLines = 8;
+    ws.range("A1").formatConditions.add(xlExpression, formula1: "=1").stopIfTrue = true;
+    ws.range("A1").formatConditions.add(xlExpression, formula1: "=1").setFirstPriority();
+    for (const a of ws.range("A1").areas) a.value = 2;
+    const s: Excel.SeriesCollection = ws.chartObjects(1).chart.seriesCollection();
+    debug.print(s.item(1).formula, s.item(1).markerSize, ws.oleObjects().item(1).linkedCell);
+}
+"#;
+    let dir = project("standin-typed", &mut sales(), &[("src/main.ras", source)]);
+    let (code, out, _) = ras(
+        &dir,
+        &["check", "--target", "stand-in", "--message-format", "json"],
+    );
+    assert_eq!(code, 0, "warnings only: {out}");
+    let found: Vec<(String, i64)> = out
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|d| d["code"].as_str().is_some_and(|c| c.starts_with("W051")))
+        .map(|d| {
+            (
+                d["code"].as_str().unwrap().to_string(),
+                d["range"]["start"]["line"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            // `Areas.Parent`
+            ("W0510".to_string(), 6),
+            // `Tab.ColorIndex` is only remembered while the program runs.
+            ("W0513".to_string(), 8),
+            // `DisplayFormat.WrapText`
+            ("W0510".to_string(), 10),
+            // `Filter.Criteria1`
+            ("W0510".to_string(), 12),
+            // `ControlFormat.DropDownLines`
+            ("W0510".to_string(), 13),
+            // `FormatCondition.SetFirstPriority`
+            ("W0510".to_string(), 15),
+            // `Series.MarkerSize`
+            ("W0510".to_string(), 18),
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Named arguments of calls whose callee is known only when it runs (`any`): put in the places
+/// of the parameters of those names, as VBA does; a name the callee has not is Excel's error
+/// 1004 for Excel's objects and 448 for the others (measured with Excel 2021).
+#[test]
+fn late_bound_calls_take_named_arguments() {
+    if !has_node() {
+        return;
+    }
+    let source = r#"class Calc {
+    minus(a: int, b: int): int {
+        return a - b;
+    }
+}
+
+function names(wb: Excel.Workbook): string {
+    let out = "";
+    for (const ws of wb.worksheets) out += ws.name + ",";
+    return out;
+}
+
+export function go() {
+    const wb = workbooks.add();
+    while (wb.worksheets.count < 3) wb.worksheets.add();
+    const first: any = wb.worksheets(1);
+    first.copy(after: wb.worksheets(3));
+    debug.print(names(wb));
+    const r: any = wb.worksheets(1).range("A1:A3");
+    r.offset(columnOffset: 1, rowOffset: 1).value = 7;
+    debug.print(wb.worksheets(1).range("B2").value, isEmpty(wb.worksheets(1).range("C2").value));
+    const c: any = new Calc();
+    debug.print(c.minus(b: 1, a: 5));
+    try {
+        first.copy(where: wb.worksheets(1));
+    } catch (e) {
+        debug.print(e.code);
+    }
+    try {
+        c.minus(z: 1, a: 5);
+    } catch (e) {
+        debug.print(e.code);
+    }
+    wb.close(false);
+}
+"#;
+    let dir = project(
+        "standin-named-args",
+        &mut sales(),
+        &[("src/main.ras", source)],
+    );
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "Sheet3,Sheet2,Sheet1,Sheet3 (2),",
+            "7 true",
+            "4",
+            "1004",
+            "448",
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `Sheets(Array(...))` on the stand-in, as Excel 2021 does it: copied and moved in the order
+/// of the workbook, their references to each other the copies'; a copy of a sheet with code
+/// has its events, with `this` the copy and the module's variables its own (those of the
+/// sheet when it was copied).
+#[test]
+fn the_stand_in_copies_groups_of_sheets_and_the_code_of_sheets() {
+    if !has_node() {
+        return;
+    }
+    let sheet1 = r#"let count = 0;
+
+@on("Worksheet.Change")
+function onChange(target: Excel.Range) {
+    count = count + 1;
+    application.enableEvents = false;
+    this.range("Z1").value = `${this.name}:${target.address(false, false)}:${count}`;
+    application.enableEvents = true;
+}
+
+@on("Worksheet.Activate")
+function onActivate() {
+    this.range("Z2").value = `activated ${this.name}`;
+}
+"#;
+    let source = r#"function group(wb: Excel.Workbook, a: any): Excel.Sheets {
+    const g: any = wb.worksheets(a);
+    return g;
+}
+
+function names(wb: Excel.Workbook): string {
+    let out = "";
+    for (const ws of wb.worksheets) out += ws.name + ",";
+    return out;
+}
+
+export function go() {
+    const ws = Sheet1;
+    ws.range("A1").value = 1;
+    ws.copy(after: ws);
+    const c = thisWorkbook.worksheets(2);
+    debug.print(c.name, c.range("Z2").value);
+    c.range("B2").value = 5;
+    debug.print(c.range("Z1").value, ws.range("Z1").value);
+    ws.range("A2").value = 2;
+    debug.print(ws.range("Z1").value);
+    c.delete();
+
+    const wb = workbooks.add();
+    wb.worksheets(1).name = "A";
+    wb.worksheets.add(after: wb.worksheets(1)).name = "B";
+    wb.worksheets.add(after: wb.worksheets(2)).name = "C";
+    wb.worksheets("A").range("A1").formula = "=B!A1+C!A1";
+    wb.worksheets("B").range("A1").value = 10;
+    wb.worksheets("C").range("A1").value = 5;
+    const g = group(wb, array("C", "A"));
+    debug.print(g.count, g.item(1).name);
+    g.copy(after: wb.worksheets("B"));
+    debug.print(names(wb), activeSheet.name, wb.worksheets("A (2)").range("A1").formula);
+    group(wb, array("A", "C")).move(after: wb.worksheets(wb.worksheets.count));
+    debug.print(names(wb));
+    group(wb, array("A (2)", "C (2)")).delete();
+    debug.print(names(wb));
+    group(wb, array("A", "B")).copy();
+    const n = activeWorkbook;
+    debug.print(names(n), n.worksheets("A").range("A1").formula, n.worksheets("A").range("A1").value);
+    group(wb, array("A", "C")).move(before: n.worksheets(1));
+    debug.print(names(n), names(wb), wb.worksheets("B").parent.name);
+    try {
+        group(wb, array("B", "Z"));
+    } catch (e) {
+        debug.print(e.code);
+    }
+}
+"#;
+    let dir = project(
+        "standin-sheet-groups",
+        &mut sales(),
+        &[("src/main.ras", source), ("objects/Sheet1.ras", sheet1)],
+    );
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            // The copy is activated, with the code of Sheet1.
+            "Sheet1 (2) activated Sheet1 (2)",
+            // Its own count, from Sheet1's (1).
+            "Sheet1 (2):B2:2 Sheet1:A1:1",
+            "Sheet1:A2:2",
+            "2 C",
+            // In the order of the workbook; A (2) refers to C (2).
+            "A,B,A (2),C (2),C, A (2) =B!A1+'C (2)'!A1",
+            "B,A (2),C (2),A,C,",
+            "B,A,C,",
+            // Into a new workbook (B then A): C is in the first one.
+            "B,A, =B!A1+[Book1]C!A1 15",
+            // Before B of that workbook: A is `A (2)` there.
+            "A (2),C,B,A, B, Book1",
+            "9",
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `Worksheet.Copy` / `Move` to another workbook or a new one on the stand-in, as Excel 2021
 /// does them: the new workbook's name, the copy's name, the names that come with it, the
-/// active workbook and sheet; moving the only sheet of a workbook closes it; what would make an
-/// external reference needs Excel.
+/// active workbook and sheet; moving the only sheet of a workbook closes it; what refers to the
+/// first workbook is an external reference.
 #[test]
 fn the_stand_in_copies_and_moves_sheets_to_other_workbooks() {
     if !has_node() {
@@ -1748,16 +1985,9 @@ fn the_stand_in_copies_and_moves_sheets_to_other_workbooks() {
     debug.print(thisWorkbook.worksheets.count, n.worksheets(1).name, n.worksheets(1).range("A1").value, t.parent.name, activeWorkbook.name, activeSheet.name);
     const u = thisWorkbook.worksheets.add();
     u.range("A1").formula = "=Sheet1!A2";
-    try {
-        u.copy();
-    } catch (e) {
-        debug.print(e.code, workbooks.count);
-    }
-    try {
-        ws.move();
-    } catch (e) {
-        debug.print(e.code);
-    }
+    u.copy();
+    debug.print(workbooks.count, activeWorkbook.name, activeSheet.range("A1").formula, activeSheet.range("A1").value, ubound(activeWorkbook.linkSources(xlExcelLinks)));
+    activeWorkbook.close(false);
     const m = workbooks.add();
     m.worksheets(1).move(after: n.worksheets(n.worksheets.count));
     debug.print(workbooks.count, n.worksheets.count, n.worksheets(4).name, activeWorkbook.name);
@@ -1780,9 +2010,8 @@ fn the_stand_in_copies_and_moves_sheets_to_other_workbooks() {
             "2 Sheet1 (2) Book1 =B2*100 2",
             // Moved: the object is the sheet in its new workbook, which is active.
             "1 Sheet2 5 Book1 Book1 Sheet2",
-            // A reference to another sheet would be an external one; so would `合計` in a move.
-            "445 2",
-            "445",
+            // A reference to another sheet is an external one, to the workbook still open.
+            "3 Book2 =[Book.xlsx]Sheet1!A2 りんご 1",
             "2 4 Sheet1 (3) Book1",
         ],
         "{out}"

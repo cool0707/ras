@@ -326,18 +326,41 @@ module.exports = function createExcel(rt, addon, options) {
         if (hooks.eventError) hooks.eventError(e, h);
         else console.error(`[ras] ${h.target}.${h.event}: ${L("実行時エラー", "run-time error")} ${e.code}: ${e.description}${at}`);
     }
-    /** An event of a sheet of the project's workbook, and the workbook's event for it. */
+    /**
+     * An event of a sheet for the handlers of its module: those of the project's sheet, or, for
+     * a copy of one (`$code`, in any workbook), those of the sheet it is a copy of, run for the
+     * copy (`this` is the copy, the module's variables its own; spec §14.10.8).
+     */
+    function ownEvent(sheet, event, args) {
+        const copy = sheet.$code;
+        if (copy && typeof options.asDocument === "function") return options.asDocument(copy.module, sheet, copy, () => raise([copy.module], event, args, sheet));
+        if (sheet.$wb.$project) return raise([sheet.CodeName], event, args, sheet);
+        return args.map((v) => ({ v }));
+    }
+    /** An event of a sheet (of the project's workbook, or a copy of one of its sheets), and the workbook's event for it. */
     function sheetEvent(sheet, event, args) {
-        if (!sheet.$wb.$project || sheet.$wb.$closed) return;
-        raise([sheet.CodeName], event, args, sheet);
-        raise(WORKBOOK, `Sheet${event}`, [sheet, ...args], sheet.$wb);
+        if (sheet.$wb.$closed || (!sheet.$wb.$project && !sheet.$code)) return;
+        ownEvent(sheet, event, args);
+        if (sheet.$wb.$project) raise(WORKBOOK, `Sheet${event}`, [sheet, ...args], sheet.$wb);
+    }
+    /**
+     * What a copy of `sheet` gets of its code (`Worksheet.Copy` / `Move`, as Excel 2021 does
+     * it): the module of the sheet (of the sheet it is a copy of), with its variables as they
+     * are now.
+     */
+    function codeOfCopy(sheet) {
+        const state = (module, now) => (typeof options.documentState === "function" ? options.documentState(module, now) : undefined);
+        if (sheet.$code) return { module: sheet.$code.module, state: state(sheet.$code.module, sheet.$code.state) };
+        if (!sheet.$wb || !sheet.$wb.$project) return null;
+        const module = sheet.CodeName;
+        return module ? { module, state: state(module) } : null;
     }
     function bookEvent(wb, event, args) {
         return wb.$project ? raise(WORKBOOK, event, args, wb) : args.map((v) => ({ v }));
     }
     /** `Calculate` for the sheets whose formulas the last change had calculated. */
     function calculated(wb, always) {
-        if (!wb.$project || wb.$closed || !listens("Calculate", "SheetCalculate")) {
+        if (wb.$closed || (!wb.$project && !wb.$sheets.some((s) => s.$code)) || !listens("Calculate", "SheetCalculate")) {
             if (always) book(() => wb.$book.recalculate());
             return;
         }
@@ -345,8 +368,8 @@ module.exports = function createExcel(rt, addon, options) {
         for (const i of book(() => wb.$book.calculatedSheets())) {
             const sheet = wb.$sheets[i];
             if (sheet === undefined) continue;
-            raise([sheet.CodeName], "Calculate", [], sheet);
-            raise(WORKBOOK, "SheetCalculate", [sheet], wb);
+            ownEvent(sheet, "Calculate", []);
+            if (wb.$project) raise(WORKBOOK, "SheetCalculate", [sheet], wb);
         }
     }
     /** Cells of a range changed: `Calculate`, then `Change`. */
@@ -585,6 +608,7 @@ module.exports = function createExcel(rt, addon, options) {
             return this.$sheet.$wb.$book;
         }
         $get(what) {
+            if (/^formula/i.test(what)) openBooks(this.$sheet.$wb);
             return fromBook(book(() => this.$book.get(this.$i, this.$r1, this.$c1, this.$r2, this.$c2, what)));
         }
         $read(what) {
@@ -1836,7 +1860,7 @@ module.exports = function createExcel(rt, addon, options) {
         Delete() {
             const wb = this.$wb;
             wb.$structure();
-            if (wb.$project) raise([this.CodeName], "BeforeDelete", [], this);
+            if (wb.$project || this.$code) ownEvent(this, "BeforeDelete", []);
             wb.$changed();
             const i = this.$index();
             const active = wb.$sheets[wb.$active];
@@ -1859,17 +1883,17 @@ module.exports = function createExcel(rt, addon, options) {
         }
         /**
          * `Move`: within the workbook; before or after a sheet of another workbook, or without a
-         * destination into a new workbook (`sheetElsewhere`).
+         * destination into a new workbook (`sheetsElsewhere`).
          */
         Move(before, after) {
             const b = opt(before);
             const a = opt(after);
             this.$wb.$structure();
-            if (b === undefined && a === undefined) return sheetElsewhere(this, null, 0, true);
+            if (b === undefined && a === undefined) return sheetsElsewhere([this], null, 0, true);
             const target = b !== undefined ? b : a;
             if (!(target instanceof Worksheet)) fail(L("移動先がワークシートではありません", "the destination is not a worksheet"));
             target.$wb.$structure();
-            if (target.$wb !== this.$wb) return sheetElsewhere(this, target.$wb, target.$index() + (b !== undefined ? 0 : 1), true);
+            if (target.$wb !== this.$wb) return sheetsElsewhere([this], target.$wb, target.$index() + (b !== undefined ? 0 : 1), true);
             const from = this.$index();
             let to = target.$index() + (b !== undefined ? 0 : 1);
             if (to > from) to -= 1;
@@ -1881,22 +1905,24 @@ module.exports = function createExcel(rt, addon, options) {
             this.$wb.$active = this.$wb.$sheets.indexOf(active);
             keepTab(this.$wb);
         }
-        /** `Copy`: within the workbook; to another workbook, or without a destination into a new one (`sheetElsewhere`). */
+        /** `Copy`: within the workbook; to another workbook, or without a destination into a new one (`sheetsElsewhere`). */
         Copy(before, after) {
             const b = opt(before);
             const a = opt(after);
-            if (b === undefined && a === undefined) return sheetElsewhere(this, null, 0, false);
+            if (b === undefined && a === undefined) return sheetsElsewhere([this], null, 0, false);
             const target = b !== undefined ? b : a;
             const wb = this.$wb;
             if (!(target instanceof Worksheet)) fail(L("コピー先がワークシートではありません", "the destination is not a worksheet"));
             const at = target.$index() + (b !== undefined ? 0 : 1);
             // (A sheet of a protected workbook is copied to another workbook, not within it.)
             target.$wb.$structure();
-            if (target.$wb !== wb) return sheetElsewhere(this, target.$wb, at, false);
+            if (target.$wb !== wb) return sheetsElsewhere([this], target.$wb, at, false);
             const active = wb.$sheets[wb.$active];
             wb.$changed();
+            const code = codeOfCopy(this);
             const i = book(() => wb.$book.copySheet(this.$index(), at));
             const copy = new Worksheet(wb);
+            copy.$code = code;
             wb.$sheets.splice(i, 0, copy);
             wb.$active = wb.$sheets.indexOf(active);
             // Excel raises no NewSheet for a copy; the copy becomes the active sheet.
@@ -2143,84 +2169,124 @@ module.exports = function createExcel(rt, addon, options) {
         }
     }
 
+    /** Tells `wb` the other workbooks open: a formula shows a link to one of them by its file name, as Excel does. */
+    function openBooks(wb) {
+        if (typeof wb.$book.setOpenBooks !== "function") return;
+        const open = app.$books.filter((b) => b !== wb && !b.$closed).map((b) => linkTo(b).target);
+        book(() => wb.$book.setOpenBooks(open));
+    }
+    /** The workbook a link to `wb` is to (`Worksheet.Copy` / `Move` to another workbook): its file, or its name. */
+    function linkTo(wb) {
+        return wb.$file ? { target: path.resolve(root, wb.$file), saved: true } : { target: wb.$name, saved: false };
+    }
     /**
-     * `Worksheet.Copy` / `Move` to another workbook `target` (before position `at`), or without a
-     * destination into a new workbook (`target` null), as Excel does it (measured with Excel
-     * 2021; the workbook's `importSheet`): the workbook gets active, and the copy its active
-     * sheet; a new workbook is named as `Workbooks.Add` names one. Moving the only sheet of a
-     * workbook closes it. What would make external references (`exportProblem`) needs Excel.
+     * `Worksheet.Copy` / `Move` and `Sheets(Array(...)).Copy` / `Move` to another workbook
+     * `target` (before position `at`), or without a destination into a new workbook (`target`
+     * null), as Excel does it (measured with Excel 2021; the workbook's `importSheets`): the
+     * sheets go in the order of their workbook; the workbook gets active, and the first copy
+     * its active sheet; a new workbook is named as `Workbooks.Add` names one. What the sheets
+     * refer to in their workbook is an external reference there, and what is left that refers
+     * to sheets moved refers to where they went. Moving all the sheets of a workbook closes it.
      */
-    function sheetElsewhere(sheet, target, at, moving) {
-        const src = sheet.$wb;
-        const si = sheet.$index();
+    function sheetsElsewhere(list, target, at, moving) {
+        const src = list[0].$wb;
+        const sheets = src.$sheets.filter((s) => list.includes(s));
+        const sis = sheets.map((s) => s.$index());
         const what = moving ? L("別のブックへの Worksheet.Move", "Worksheet.Move to another workbook") : L("別のブックへの Worksheet.Copy", "Worksheet.Copy to another workbook");
-        if (!("importSheet" in src.$book)) return needsExcel(what);
-        const why = book(() => src.$book.exportProblem(si, moving));
+        if (!("importSheets" in src.$book)) return needsExcel(what);
+        const why = book(() => src.$book.exportProblems(sis, moving));
         if (why) return needsExcel(why);
-        const last = src.$sheets.length === 1;
+        const all = sheets.length === src.$sheets.length;
         if (moving) {
-            if (last && src.$project) return needsExcel(L("マクロのブックの最後のシートの移動（ブックが閉じる）", "Moving the last sheet of the macros' workbook (which closes it)"));
-            if (!last && src.$sheets.every((s) => s === sheet || s.Visible !== -1)) {
+            if (all && src.$project) return needsExcel(L("マクロのブックのすべてのシートの移動（ブックが閉じる）", "Moving all the sheets of the macros' workbook (which closes it)"));
+            if (!all && src.$sheets.every((s) => sheets.includes(s) || s.Visible !== -1)) {
                 throw new RasError(L("ブックには、表示するシートが少なくとも 1 つ必要です。", "A workbook must contain at least one visible worksheet."), 1004, "Microsoft Excel");
             }
         }
         const data = Buffer.from(book(() => src.$book.toBytes())).toString("base64");
+        const from = linkTo(src);
         let wb = target;
-        const copy = moving ? sheet : new Worksheet(null);
+        const copies = moving ? sheets : sheets.map(() => new Worksheet(null));
+        let first;
         if (wb === null) {
             const handle = Book.create();
-            book(() => handle.importSheet(data, si, 0, true));
+            book(() => handle.importSheets(data, sis, 0, true, from));
             wb = new Workbook(handle, null, false);
             wb.$dirty = true;
             wb.$rev++;
-            wb.$sheets[0] = copy;
+            wb.$sheets.splice(0, copies.length, ...copies);
             app.$books.push(wb);
+            first = 0;
         } else {
             const active = wb.$sheets[wb.$active];
             wb.$changed();
-            const i = book(() => wb.$book.importSheet(data, si, at, false));
-            wb.$sheets.splice(i, 0, copy);
+            first = book(() => wb.$book.importSheets(data, sis, at, false, from));
+            wb.$sheets.splice(first, 0, ...copies);
             wb.$active = wb.$sheets.indexOf(active);
         }
+        // (The code of a sheet of the project calls its other modules: in another workbook it
+        // does not compile, and its events are not raised.)
+        for (const copy of copies) {
+            copy.$wb = wb;
+            copy.$code = null;
+        }
         if (moving) {
-            if (last) {
+            if (all) {
                 src.$sheets = [];
                 src.Close(false);
             } else {
                 const active = src.$sheets[src.$active];
                 src.$changed();
-                book(() => src.$book.removeMovedSheet(si));
-                src.$sheets.splice(si, 1);
-                if (clip !== null && clip.range.$sheet === sheet) clip = null;
-                src.$active = active === sheet ? Math.min(si, src.$sheets.length - 1) : src.$sheets.indexOf(active);
+                const news = copies.map((c) => c.Name);
+                const names = wb.$sheets.map((s) => s.Name);
+                book(() => src.$book.removeMovedSheets(sis, linkTo(wb), names, news));
+                src.$sheets = src.$sheets.filter((s) => !sheets.includes(s));
+                if (clip !== null && sheets.includes(clip.range.$sheet)) clip = null;
+                src.$active = sheets.includes(active) ? Math.min(sis[0], src.$sheets.length - 1) : src.$sheets.indexOf(active);
                 keepTab(src);
                 calculated(src, false);
             }
-            // The object of the sheet is the sheet moved, in its new workbook.
-            sheet.$sort = null;
-            sheet.$ctls = undefined;
-            sheet.$shapes = undefined;
+            // The objects of the sheets are the sheets moved, in their new workbook.
+            for (const sheet of sheets) {
+                sheet.$sort = null;
+                sheet.$ctls = undefined;
+                sheet.$shapes = undefined;
+            }
         }
-        copy.$wb = wb;
         // Excel raises no NewSheet: the workbook gets active, then the sheet.
         wb.Activate();
-        copy.Activate();
+        wb.$sheets[first].Activate();
         return moving ? undefined : true;
     }
 
-    /** `Worksheets` / `Sheets` of a workbook. */
+    /**
+     * `Worksheets` / `Sheets` of a workbook, or some of its sheets (`Sheets(Array("A", "B"))`:
+     * `picked`, as the array names them).
+     */
     class Sheets {
-        constructor(wb) {
+        constructor(wb, picked) {
             this.$wb = wb;
+            this.$picked = picked || null;
         }
         get $typeName() {
             return "Sheets";
         }
+        /** Its sheets that are still there, each once, in the order of the workbook. */
+        $members() {
+            const all = this.$wb.$sheets;
+            return this.$picked === null ? all.slice() : all.filter((s) => this.$picked.includes(s));
+        }
         get Count() {
-            return this.$wb.$sheets.length;
+            return this.$picked === null ? this.$wb.$sheets.length : this.$picked.length;
         }
         Item(index) {
-            const sheets = this.$wb.$sheets;
+            // `Sheets(Array(...))`: the sheets it names (by name or number).
+            if (index instanceof rt.VbArray || Array.isArray(index)) {
+                const items = index instanceof rt.VbArray ? index.toNested().flat(Infinity) : index.flat(Infinity);
+                if (!items.length) rt.raise(9);
+                return new Sheets(this.$wb, items.map((x) => this.Item(x)));
+            }
+            const sheets = this.$picked === null ? this.$wb.$sheets : this.$picked;
             if (typeof index === "string") {
                 const found = sheets.find((s) => sameName(s.Name, index));
                 if (found === undefined) rt.raise(9, index);
@@ -2251,14 +2317,97 @@ module.exports = function createExcel(rt, addon, options) {
             added.Activate();
             return added;
         }
+        /** `Select`: its first sheet gets active (the stand-in has no group of selected sheets). */
         Select() {
+            const first = this.$picked === null ? this.$wb.$sheets[0] : this.$picked[0];
+            if (first) first.Activate();
+            return true;
+        }
+        /**
+         * `Copy`: the sheets, in the order of the workbook, before or after a sheet of the
+         * workbook (their references to each other refer to the copies; the first copy gets
+         * active), or of another workbook, or without a destination into a new workbook.
+         */
+        Copy(before, after) {
+            const sheets = this.$members();
+            if (sheets.length === 1) return sheets[0].Copy(before, after);
+            const b = opt(before);
+            const a = opt(after);
+            if (b === undefined && a === undefined) return sheetsElsewhere(sheets, null, 0, false);
+            const target = b !== undefined ? b : a;
+            if (!(target instanceof Worksheet)) fail(L("コピー先がワークシートではありません", "the destination is not a worksheet"));
+            const at = target.$index() + (b !== undefined ? 0 : 1);
+            target.$wb.$structure();
+            const wb = this.$wb;
+            if (target.$wb !== wb) return sheetsElsewhere(sheets, target.$wb, at, false);
+            const codes = sheets.map(codeOfCopy);
+            const active = wb.$sheets[wb.$active];
+            wb.$changed();
+            const placed = book(() => wb.$book.copySheets(sheets.map((s) => s.$index()), at));
+            placed.forEach((i, j) => {
+                const copy = new Worksheet(wb);
+                copy.$code = codes[j];
+                wb.$sheets.splice(i, 0, copy);
+            });
+            wb.$active = wb.$sheets.indexOf(active);
+            wb.$sheets[placed[0]].Activate();
+            return true;
+        }
+        /**
+         * `Move`: the sheets, in the order of the workbook, together before or after a sheet of
+         * the workbook, or to another workbook, or without a destination into a new workbook.
+         */
+        Move(before, after) {
+            const sheets = this.$members();
+            if (sheets.length === 1) return sheets[0].Move(before, after);
+            const b = opt(before);
+            const a = opt(after);
+            const wb = this.$wb;
+            wb.$structure();
+            if (b === undefined && a === undefined) return sheetsElsewhere(sheets, null, 0, true);
+            const target = b !== undefined ? b : a;
+            if (!(target instanceof Worksheet)) fail(L("移動先がワークシートではありません", "the destination is not a worksheet"));
+            target.$wb.$structure();
+            if (target.$wb !== wb) return sheetsElsewhere(sheets, target.$wb, target.$index() + (b !== undefined ? 0 : 1), true);
+            const rest = wb.$sheets.filter((s) => !sheets.includes(s));
+            // (Before or after one of the sheets moved: where the sheets after it are.)
+            let at = rest.indexOf(target);
+            if (at < 0) {
+                const i = target.$index() + (b !== undefined ? 0 : 1);
+                at = rest.filter((s) => s.$index() < i).length;
+            } else if (b === undefined) {
+                at++;
+            }
+            const order = [...rest.slice(0, at), ...sheets, ...rest.slice(at)];
+            const active = wb.$sheets[wb.$active];
+            wb.$changed();
+            order.forEach((s, i) => {
+                const from = wb.$sheets.indexOf(s);
+                if (from === i) return;
+                book(() => wb.$book.moveSheet(from, i));
+                wb.$sheets.splice(from, 1);
+                wb.$sheets.splice(i, 0, s);
+            });
+            wb.$active = wb.$sheets.indexOf(active);
+            keepTab(wb);
+        }
+        /** `Delete`: the sheets, one after the other. */
+        Delete() {
+            const sheets = this.$members();
+            if (sheets.length === this.$wb.$sheets.length) {
+                throw new RasError(L("ブックには、表示するシートが少なくとも 1 つ必要です。", "A workbook must contain at least one visible worksheet."), 1004, "Microsoft Excel");
+            }
+            for (const s of sheets) s.Delete();
             return true;
         }
         get Parent() {
             return this.$wb;
         }
+        get Application() {
+            return appProxy;
+        }
         *[Symbol.iterator]() {
-            yield* this.$wb.$sheets.slice();
+            yield* (this.$picked === null ? this.$wb.$sheets : this.$picked).slice();
         }
     }
 
@@ -4086,7 +4235,14 @@ module.exports = function createExcel(rt, addon, options) {
                 if (target === null || isProtected(target)) {
                     saveCopy(this, true);
                 } else {
+                    const old = linkTo(this).target;
+                    // (Its links to workbooks in its new folder are written by their names.)
+                    if (typeof this.$book.setFolder === "function") book(() => this.$book.setFolder(path.dirname(target)));
                     const written = book(() => this.$book.save(target));
+                    // The links of the other workbooks to it are to its file now.
+                    for (const b of app.$books) {
+                        if (b !== this && typeof b.$book.relinkBook === "function") book(() => b.$book.relinkBook(old, written));
+                    }
                     this.$file = written;
                     if (typeof this.$book.setFolder === "function") book(() => this.$book.setFolder(path.dirname(written)));
                     this.$name = path.basename(written);
@@ -4864,10 +5020,10 @@ module.exports = function createExcel(rt, addon, options) {
             clip = null;
             for (const b of this.$books.slice()) {
                 book(() => b.$book.calculate());
-                if (b.$project && listens("Calculate", "SheetCalculate")) {
+                if ((b.$project || b.$sheets.some((s) => s.$code)) && listens("Calculate", "SheetCalculate")) {
                     for (const sheet of b.$sheets) {
-                        raise([sheet.CodeName], "Calculate", [], sheet);
-                        raise(WORKBOOK, "SheetCalculate", [sheet], sheet.$wb);
+                        ownEvent(sheet, "Calculate", []);
+                        if (b.$project) raise(WORKBOOK, "SheetCalculate", [sheet], sheet.$wb);
                     }
                 }
             }
@@ -7076,8 +7232,9 @@ module.exports = function createExcel(rt, addon, options) {
         },
     };
     function cancelled(sheet, event, range) {
-        if (!sheet.$wb.$project) return false;
-        const a = raise([sheet.CodeName], event, [range, false], sheet);
+        if (!sheet.$wb.$project && !sheet.$code) return false;
+        const a = ownEvent(sheet, event, [range, false]);
+        if (!sheet.$wb.$project) return rt.cbool(a[1].v);
         const b = raise(WORKBOOK, `Sheet${event}`, [sheet, range, a[1].v], sheet.$wb);
         return rt.cbool(a[1].v) || rt.cbool(b[2].v);
     }
@@ -7118,16 +7275,39 @@ module.exports = function createExcel(rt, addon, options) {
             IconSet: iconSets.Item(1),
             Icon: iconSets.Item(1).Item(1),
             Author: authorOf(""),
+            DisplayFormat: getter(Range, "DisplayFormat", {}),
+            SeriesCollection: Chart.prototype.SeriesCollection.call({ $m: { series: [] } }),
+            ChartTitle: getter(Chart, "ChartTitle", { $m: { title: "", series: [] } }),
+            Legend: getter(Chart, "Legend", { $m: { legend: "right" } }),
+            OLEFormat: getter(ControlShape, "OLEFormat", { $c: {} }),
+            GroupShapes: getter(DrawingShape, "GroupItems", { $d: {} }),
         };
     };
     // For tools/standin/members.js: the other kinds of `Shape` (`Shapes.Item` gives all four),
     // `FileDialog`, and the formats whose settings are saved in the workbook (the others are
     // only remembered while the program runs).
+    // The names of the classes of the objects the stand-in makes (`isExcelObject`).
+    let excelNames = null;
+    /** Whether `o` is an object of the stand-in (one of Excel's). */
+    function isExcelObject(o) {
+        if (o === null || typeof o !== "object") return false;
+        if (Object.values(classes).some((c) => o instanceof c)) return true;
+        if (excelNames === null) {
+            excelNames = new Set(Object.keys(classes));
+            try {
+                for (const k of Object.keys(samples())) excelNames.add(k);
+            } catch {
+                // (The names of the classes are enough.)
+            }
+            for (const k of ["Tab", "DisplayFormat", "Font", "Interior", "Border", "PageSetup", "TextFrame", "FillFormat"]) excelNames.add(k);
+        }
+        return typeof o.$typeName === "string" && excelNames.has(o.$typeName);
+    }
     const listed = {
         shapes: [ControlShape, DrawingShape, CommentShape],
         fileDialog: () => new FileDialog(3),
         samples,
-        saved: { Font: [...FONT], Interior: [...INTERIOR], Border: [...BORDER], Borders: [...BORDER], PageSetup: ["printarea", ...Object.keys(PAGE_SETUP)] },
+        saved: { Font: [...FONT], Interior: [...INTERIOR], Border: [...BORDER], Borders: [...BORDER], PageSetup: ["printarea", ...Object.keys(PAGE_SETUP)], Tab: ["color"] },
     };
-    return { application, global, runMacro, runOnTime, nextOnTime, openedBook, openHidden, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshotBooks, saveSnapshot, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };
+    return { isExcelObject, application, global, runMacro, runOnTime, nextOnTime, openedBook, openHidden, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshotBooks, saveSnapshot, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };
 };

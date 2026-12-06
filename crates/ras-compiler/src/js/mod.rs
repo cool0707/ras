@@ -914,8 +914,25 @@ impl<'p> Gen<'p> {
             .map(|n| js_str(n))
             .collect::<Vec<_>>()
             .join(", ");
+        // The variables of a sheet's module: a copy of the sheet has its own (spec §14.10.8).
+        let state: Vec<String> = if md.document().is_some_and(|d| d.kind == ObjectKind::Sheet) {
+            md.vars
+                .iter()
+                .map(|&v| &prog.vars[v])
+                .filter(|d| !d.declared)
+                .map(|d| js_ident(&d.name))
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.w(format!("$rt.module({}, {{", js_str(&md.vba_name)));
         self.w(format!("    file: {},", js_str(&md.rel_path)));
+        if !state.is_empty() {
+            let list = state.join(", ");
+            self.w(format!(
+                "    state: {{ get: () => [{list}], set: ($s) => {{ [{list}] = $s; }} }},"
+            ));
+        }
         self.w(format!("    init: {init},"));
         self.w(format!("    inits: [{}],", inits.join(", ")));
         self.w(format!("    entries: {{ {entries} }},"));

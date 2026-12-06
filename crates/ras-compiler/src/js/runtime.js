@@ -37,6 +37,7 @@ const MESSAGES_JA = {
     429: "ActiveX コンポーネントはオブジェクトを作成できません。",
     432: "オートメーションの操作中にファイル名またはクラス名を見つけられませんでした。",
     438: "オブジェクトは、このプロパティまたはメソッドをサポートしていません。",
+    448: "名前付き引数が見つかりません。",
     449: "引数は省略できません。",
     2110: "フォーカスを移動できません。",
 };
@@ -62,6 +63,7 @@ const MESSAGES_EN = {
     429: "ActiveX component can't create object",
     432: "File name or class name not found during Automation operation",
     438: "Object doesn't support this property or method",
+    448: "Named argument not found",
     449: "Argument not optional",
     2110: "Can't move focus to the control",
 };
@@ -1507,7 +1509,7 @@ function isValued(v) {
 function stand() {
     if (mock !== null || bookAddon === null || (com !== null && !noExcel)) return null;
     if (excelHost === null) {
-        excelHost = require("./ras-excel.js")(module.exports, bookAddon, { workbook: config.manifest.workbook, root: config.root, handlers: documentHandlers, controlHandlers, outDir: config.workbooksDir || null, instance: config.instance || null });
+        excelHost = require("./ras-excel.js")(module.exports, bookAddon, { workbook: config.manifest.workbook, root: config.root, handlers: documentHandlers, controlHandlers, documentState, asDocument, outDir: config.workbooksDir || null, instance: config.instance || null });
     }
     return excelHost;
 }
@@ -2069,18 +2071,115 @@ function put(o, name, v) {
     return v;
 }
 /** Method call (or property read with arguments, as VBA does not distinguish them). */
+/**
+ * The named arguments of a call whose callee is known only when it runs (`obj.copy(after: s)`
+ * on an `any`): the last of its arguments, after those given by position.
+ */
+class NamedArgs {
+    constructor(map) {
+        this.map = map;
+    }
+}
+function named(map) {
+    return new NamedArgs(map);
+}
+function namedOf(args) {
+    return args.length && args[args.length - 1] instanceof NamedArgs ? args[args.length - 1].map : null;
+}
+const paramCache = new WeakMap();
+/** The names of the parameters of a function, as its source writes them (lower case). */
+function paramNames(fn) {
+    let names = paramCache.get(fn);
+    if (names !== undefined) return names;
+    const src = Function.prototype.toString.call(fn);
+    const open = src.indexOf("(");
+    const arrow = src.indexOf("=>");
+    names = [];
+    if (arrow >= 0 && (open < 0 || arrow < open)) {
+        names = [src.slice(0, arrow).replace(/^async\s+/, "").trim()];
+    } else if (open >= 0) {
+        // To the parenthesis that closes the list (defaults may hold calls and texts).
+        let depth = 0;
+        let quote = null;
+        let end = src.length;
+        for (let i = open; i < src.length; i++) {
+            const c = src[i];
+            if (quote) {
+                if (c === "\\") i++;
+                else if (c === quote) quote = null;
+            } else if (c === '"' || c === "'" || c === "`") quote = c;
+            else if (c === "(" || c === "[" || c === "{") depth++;
+            else if (c === ")" || c === "]" || c === "}") {
+                depth--;
+                if (depth === 0) {
+                    end = i;
+                    break;
+                }
+            }
+        }
+        let part = "";
+        depth = 0;
+        for (const c of src.slice(open + 1, end)) {
+            if (c === "(" || c === "[" || c === "{") depth++;
+            else if (c === ")" || c === "]" || c === "}") depth--;
+            if (c === "," && depth === 0) {
+                names.push(part);
+                part = "";
+            } else part += c;
+        }
+        names.push(part);
+    }
+    names = names
+        .map((p) => p.replace(/\/\*[\s\S]*?\*\//g, "").split("=")[0].replace(/^\s*\.\.\./, "").trim().replace(/\$$/, "").toLowerCase())
+        .filter((p) => p !== "");
+    paramCache.set(fn, names);
+    return names;
+}
+/**
+ * The arguments of a call of `fn` (a member of `o`) with its named arguments (`named`) put in
+ * the places of the parameters of those names. A name it has not is error 448, as in VBA; of an
+ * object of the stand-in for Excel, Excel's 1004 (as VBA reports it for Excel's objects).
+ */
+function placeArgs(fn, args, o) {
+    const map = namedOf(args);
+    if (map === null) return args;
+    const out = args.slice(0, -1);
+    const names = paramNames(fn);
+    for (const [k, v] of Object.entries(map)) {
+        const i = names.indexOf(k.toLowerCase());
+        if (i < 0 || i < args.length - 1) {
+            if (excelHost !== null && excelHost.isExcelObject(o)) {
+                throw new RasError(L("アプリケーション定義またはオブジェクト定義のエラーです。", "Application-defined or object-defined error"), 1004, "Microsoft Excel");
+            }
+            raise(448);
+        }
+        out[i] = v;
+    }
+    return out;
+}
+/** A call of a COM object's member with named arguments, through `IDispatch`. */
+function comCall(o, name, args) {
+    const map = namedOf(args);
+    if (map === null) return o.call(name, args.map(toCom));
+    const names = Object.keys(map);
+    return o.callNamed(name, [...args.slice(0, -1), ...names.map((k) => map[k])].map(toCom), names);
+}
 function call(o, name, args) {
     if (o == null) raise(91, name);
-    if (isCom(o)) return fromCom(comTry(() => o.call(name, args.map(toCom)), o));
+    if (isCom(o)) return fromCom(comTry(() => comCall(o, name, args), o));
     const v = jsMember(o, name);
-    if (isCallable(v)) return v.apply(o, args);
+    if (isCallable(v)) return v.apply(o, placeArgs(v, args, o));
     return args.length ? item(v, args) : v;
 }
 /** Default member: `Worksheets("Sheet1")`, `coll(i)`. */
 function item(o, args) {
     if (o == null) raise(91);
-    if (isCom(o)) return fromCom(comTry(() => o.call("", args.map(toCom)), o));
-    if (isCallable(o)) return o(...args);
+    if (isCom(o)) return fromCom(comTry(() => comCall(o, "", args), o));
+    if (isCallable(o)) return o(...placeArgs(o, args));
+    if (namedOf(args) !== null) {
+        if (typeof o === "object" && isCallable(o.Item)) return o.Item(...placeArgs(o.Item, args, o));
+        raise(448);
+    }
     if (o instanceof Map) return mapGet(o, args[0], null);
     if (o instanceof VbArray) return o.data[o.offset(args)];
     if (Array.isArray(o)) {
@@ -2143,7 +2242,7 @@ function putIndexed(o, name, args, v) {
     return v;
 }
 function invoke(f, args) {
-    return isCallable(f) ? f(...args) : item(f, args);
+    return isCallable(f) ? f(...placeArgs(f, args)) : item(f, args);
 }
 /** The members of a host collection (`For Each`). */
 function iter(o) {
@@ -3058,6 +3157,47 @@ function documentHandlers() {
     for (const e of eventSources) out.push(e);
     return out;
 }
+/**
+ * The copies of a sheet with code (`Worksheet.Copy`, spec §14.10.8): as in Excel, a copy has
+ * the code of the sheet's module and variables of its own (those of the sheet when it was
+ * copied). While a handler runs for a copy, `this` of the module (`me`) is the copy, and the
+ * module's variables are the copy's: they are put in for the call and taken out after it.
+ */
+const instances = [];
+function documentModule(code) {
+    const lower = String(code).toLowerCase();
+    for (const [k, m] of modules) if (k.toLowerCase() === lower) return m;
+    return undefined;
+}
+/** The variables of a sheet's module now (the sheet's own, or `state` of a copy): a copy of them. */
+function documentState(code, state) {
+    if (state !== undefined) return clone(state);
+    const m = documentModule(code);
+    return m && m.state ? clone(m.state.get()) : undefined;
+}
+/** Runs `fn` for `sheet`, a copy of the sheet whose module is `code` with variables `copy.state`. */
+function asDocument(code, sheet, copy, fn) {
+    const m = documentModule(code);
+    const st = m && m.state && copy.state !== undefined ? m.state : null;
+    const saved = st ? st.get() : undefined;
+    if (st) st.set(copy.state);
+    instances.push({ code: String(code).toLowerCase(), sheet });
+    try {
+        return fn();
+    } finally {
+        instances.pop();
+        if (st) {
+            copy.state = st.get();
+            st.set(saved);
+        }
+    }
+}
+/** `this` in the file of a sheet (of `ThisWorkbook`): the sheet, or the copy a handler runs for. */
+function me(code) {
+    const lower = String(code).toLowerCase();
+    for (let i = instances.length - 1; i >= 0; i--) if (instances[i].code === lower) return instances[i].sheet;
+    return global(code);
+}
 /** The `@on` handlers of the controls and shapes of a sheet (`@on("CheckBox1.Click")`), by its code name. */
 function controlHandlers(codeName) {
     const lower = String(codeName).toLowerCase();
@@ -3783,10 +3923,10 @@ module.exports = {
     date, clone, eqCond, eqValue, i32, i64, idiv, imod, div, fmod, indexOf, pow, sqrt, log, post, round, bankersRound, numStr, toFixed, val,
     cnum, cint, clng, toInt, toLong, cbool, cdate, cstr, str, dyn, cmp, eq, unionEq, errorToNull,
     consoleTime, consoleTimeLog, trim, trimChars, repeat, replace, split, splitRe, charCode, ix, ixEnd, charEnd, range, step, cols, transpose, rows, rect, pushRow, pop, find, join, sort, newArray, mapGet, mapSet,
-    configure, contentJa, hooks, note, standIn: stand, global, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, instanceOfArgs, newHost, regExp, sharedRegExp, runMacro,
+    configure, contentJa, hooks, note, standIn: stand, global, me, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, instanceOfArgs, newHost, regExp, sharedRegExp, runMacro,
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,
-    vba, declare, module: module_, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, runEvents, bridgeTestCalls, runVbaTest, eventOf, serve, form, newForm, projectMacro, idle, serveInstance,
+    vba, declare, module: module_, named, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, runEvents, bridgeTestCalls, runVbaTest, eventOf, serve, form, newForm, projectMacro, idle, serveInstance,
     // The `Public` variables of the modules of `vba/` (`import … from "vba:Module1"`): the debug
     // run keeps them here, by `Module1.name`.
     vbaVars: {},

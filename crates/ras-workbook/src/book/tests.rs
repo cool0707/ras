@@ -1409,6 +1409,151 @@ fn sheets_are_copied_to_other_workbooks_as_excel_copies_them() {
     assert!(!names_of(&s).iter().any(|n| n.contains("Loc")));
 }
 
+/// A workbook of three sheets A, B and C that refer to each other (as the measurements with
+/// Excel 2021 had them).
+fn linked_book() -> Book {
+    let mut b = Book::new_book();
+    b.rename_sheet(0, "A").unwrap();
+    b.add_sheet(1, Some("B")).unwrap();
+    b.add_sheet(2, Some("C")).unwrap();
+    let set = |b: &mut Book, si: usize, a1: &str, f: &str| {
+        b.set_formulas(si, rng(a1), &[vec![text(f)]], false)
+            .unwrap();
+    };
+    set(&mut b, 0, "A1", "1");
+    set(&mut b, 0, "A2", "=B!A1+1");
+    set(&mut b, 0, "A3", "=C!A1*2");
+    set(&mut b, 0, "A4", "=SUM(C!A1:A2)");
+    set(&mut b, 0, "A5", "=nm+1");
+    set(&mut b, 1, "A1", "10");
+    set(&mut b, 1, "A2", "=A!A1");
+    set(&mut b, 2, "A1", "5");
+    set(&mut b, 2, "A2", "7");
+    set(&mut b, 2, "B1", "txt");
+    set(&mut b, 2, "A3", "=A!A1+B!A1");
+    b.add_name("nm", None, "=C!$A$1").unwrap();
+    b
+}
+
+fn formula_at(b: &mut Book, si: usize, a1: &str) -> Val {
+    b.get(si, rng(a1), Read::Formula)
+        .unwrap()
+        .remove(0)
+        .remove(0)
+}
+
+#[test]
+fn sheets_copied_to_other_workbooks_refer_back_by_links() {
+    let mut s = linked_book();
+    let data = s.to_bytes().unwrap();
+    // Without links, what refers to other sheets needs Excel; with them, not.
+    assert!(s.export_problems(&[0, 1], false, false).unwrap().is_some());
+    assert_eq!(s.export_problems(&[1, 0], false, true).unwrap(), None);
+
+    // A and B (named in another order) into a new workbook: they refer to each other there,
+    // to C by the link.
+    let from = LinkTo {
+        target: "C:\\dir\\src.xlsx".into(),
+        saved: true,
+    };
+    let mut n = Book::new_book();
+    assert_eq!(
+        n.import_sheets(&data, &[1, 0], 0, true, Some(&from))
+            .unwrap(),
+        0
+    );
+    assert_eq!((n.sheet_name(0), n.sheet_name(1)), (Some("A"), Some("B")));
+    assert_eq!(formula_at(&mut n, 0, "A2"), text("=B!A1+1"));
+    assert_eq!(
+        formula_at(&mut n, 0, "A3"),
+        text("='C:\\dir\\[src.xlsx]C'!A1*2")
+    );
+    assert_eq!(formula_at(&mut n, 1, "A2"), text("=A!A1"));
+    let values = n.get(0, rng("A2:A5"), Read::Value).unwrap();
+    assert_eq!(
+        values,
+        vec![
+            vec![num(11.0)],
+            vec![num(10.0)],
+            vec![num(12.0)],
+            vec![num(6.0)]
+        ]
+    );
+    assert_eq!(n.link_sources(), ["C:\\dir\\src.xlsx"]);
+    assert_eq!(names_of(&n), ["nm=[1]C!$A$1"]);
+    // While it is open, by its file name.
+    n.set_open_books(vec!["C:\\dir\\src.xlsx".into()]);
+    assert_eq!(formula_at(&mut n, 0, "A4"), text("=SUM([src.xlsx]C!A1:A2)"));
+    // The file: the formulas and the link as Excel writes them.
+    let bytes = n.to_bytes().unwrap();
+    let parts = crate::external::link_parts(&bytes);
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].sheets, ["A", "B", "C"]);
+    assert_eq!(parts[0].values.len(), 2);
+    let m = Book::open_bytes(&bytes).unwrap();
+    let ws = m.file.sheet(0).unwrap();
+    let f = |a1: &str| ws.cell(a1).unwrap().formula().to_string();
+    assert_eq!(
+        (f("A3"), f("A4")),
+        ("[1]C!A1*2".to_string(), "SUM([1]C!A1:A2)".to_string())
+    );
+
+    // One sheet into a workbook never saved: the link is to its name.
+    let book2 = LinkTo {
+        target: "Book2".into(),
+        saved: false,
+    };
+    let mut t = Book::new_book();
+    t.import_sheets(&data, &[0], 0, false, Some(&book2))
+        .unwrap();
+    assert_eq!(formula_at(&mut t, 0, "A2"), text("=[Book2]B!A1+1"));
+    assert_eq!(t.link_sources(), ["Book2"]);
+    // Saved as a file, the link follows it.
+    t.relink_book("Book2", "C:\\dir\\b2.xlsx");
+    assert_eq!(t.link_sources(), ["C:\\dir\\b2.xlsx"]);
+    let parts = crate::external::link_parts(&t.to_bytes().unwrap());
+    assert!(!parts[0].unsaved);
+}
+
+#[test]
+fn what_is_left_refers_to_the_sheets_moved_by_a_link() {
+    let mut s = linked_book();
+    assert!(s.export_problems(&[0, 1], true, false).unwrap().is_some());
+    assert_eq!(s.export_problems(&[0, 1], true, true).unwrap(), None);
+    let to = LinkTo {
+        target: "Book3".into(),
+        saved: false,
+    };
+    let sheets = ["A".to_string(), "B".to_string()];
+    s.remove_moved_sheets(&[0, 1], Some(&to), &sheets, &sheets)
+        .unwrap();
+    assert_eq!(s.sheet_count(), 1);
+    assert_eq!(
+        formula_at(&mut s, 0, "A3"),
+        text("=[Book3]A!A1+[Book3]B!A1")
+    );
+    assert_eq!(
+        s.get(0, rng("A3"), Read::Value).unwrap(),
+        vec![vec![num(11.0)]]
+    );
+    assert_eq!(names_of(&s), ["nm='C'!$A$1"]);
+    let parts = crate::external::link_parts(&s.to_bytes().unwrap());
+    assert_eq!(parts[0].sheets, sheets);
+    assert!(parts[0].unsaved);
+}
+
+#[test]
+fn several_sheets_copied_within_the_workbook_refer_to_each_other() {
+    let mut s = linked_book();
+    // C and A after B: in the order of the workbook, A (2) then C (2).
+    assert_eq!(s.copy_sheets(&[2, 0], 2).unwrap(), [2, 3]);
+    let order: Vec<&str> = (0..5).map(|i| s.sheet_name(i).unwrap()).collect();
+    assert_eq!(order, ["A", "B", "A (2)", "C (2)", "C"]);
+    assert_eq!(formula_at(&mut s, 2, "A3"), text("='C (2)'!A1*2"));
+    assert_eq!(formula_at(&mut s, 2, "A2"), text("=B!A1+1"));
+    assert_eq!(formula_at(&mut s, 3, "A3"), text("='A (2)'!A1+B!A1"));
+}
+
 /// The bytes of a workbook with the `sheetFormatPr` of its sheets taken out (as files that
 /// other programs write may have them: `ras init --workbook`).
 fn without_sheet_format(bytes: &[u8]) -> Vec<u8> {

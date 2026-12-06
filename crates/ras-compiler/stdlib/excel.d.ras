@@ -1330,7 +1330,7 @@ declare namespace Excel {
          * @en The sheet tab (its color and so on).
          * @see https://learn.microsoft.com/office/vba/api/excel.worksheet.tab
          */
-        readonly Tab: object;
+        readonly Tab: Tab;
 
         /**
          * 親オブジェクト（通常はブック）。
@@ -1409,10 +1409,10 @@ declare namespace Excel {
         readonly ProtectionMode: boolean;
         readonly ProtectDrawingObjects: boolean;
         readonly ProtectScenarios: boolean;
-        readonly Outline: object;
+        readonly Outline: Outline;
         readonly QueryTables: object;
-        readonly HPageBreaks: object;
-        readonly VPageBreaks: object;
+        readonly HPageBreaks: HPageBreaks;
+        readonly VPageBreaks: VPageBreaks;
         ScrollArea: string;
         DisplayPageBreaks: boolean;
         EnableSelection: XlEnableSelection;
@@ -1611,7 +1611,7 @@ declare namespace Excel {
          * @en The collection of areas of a multiple-selection range.
          * @see https://learn.microsoft.com/office/vba/api/excel.range.areas
          */
-        readonly Areas: object;
+        readonly Areas: Areas;
 
         /**
          * 範囲があるワークシート。
@@ -2061,7 +2061,7 @@ declare namespace Excel {
         readonly Precedents: Range;
         readonly DirectPrecedents: Range;
         readonly FormatConditions: FormatConditions;
-        readonly DisplayFormat: object;
+        readonly DisplayFormat: DisplayFormat;
         readonly PivotTable: object;
         readonly QueryTable: object;
         ClearNotes(): void;
@@ -2086,6 +2086,91 @@ declare namespace Excel {
         PrintPreview(enableChanges?: any): void;
         ExportAsFixedFormat(type: XlFixedFormatType, filename?: any, quality?: any, includeDocProperties?: any, ignorePrintAreas?: any, from?: any, to?: any, openAfterPublish?: any, fixedFormatExtClassPtr?: any): void;
         CheckSpelling(customDictionary?: any, ignoreUppercase?: any, alwaysSuggest?: any, spellLang?: any): any;
+    }
+
+    /**
+     * 複数の領域からなる範囲の、各領域（連続したセル範囲）のコレクション。
+     * @en The collection of the areas (contiguous cell ranges) of a range made of several areas.
+     * @see https://learn.microsoft.com/office/vba/api/excel.areas
+     */
+    interface Areas {
+        /**
+         * インデックスで領域を返す（既定メンバー）。
+         * @en Returns an area by index (default member).
+         * @see https://learn.microsoft.com/office/vba/api/excel.areas.item
+         */
+        (index: int): Range;
+
+        /**
+         * インデックスで領域を返す。
+         * @en Returns an area by index.
+         * @see https://learn.microsoft.com/office/vba/api/excel.areas.item
+         */
+        Item(index: int): Range;
+
+        /**
+         * 領域の数。
+         * @en The number of areas.
+         * @see https://learn.microsoft.com/office/vba/api/excel.areas.count
+         */
+        readonly Count: int;
+
+        // その他のメンバー
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * セルの表示どおりの書式（条件付き書式の結果を含む）。読み取り専用。
+     * @en The formatting of cells as they are shown (including what conditional formats give them). Read only.
+     * @see https://learn.microsoft.com/office/vba/api/excel.displayformat
+     */
+    interface DisplayFormat {
+        /**
+         * 表示どおりのフォント。
+         * @en The font as shown.
+         * @see https://learn.microsoft.com/office/vba/api/excel.displayformat.font
+         */
+        readonly Font: Font;
+
+        /**
+         * 表示どおりの塗りつぶし。
+         * @en The fill as shown.
+         * @see https://learn.microsoft.com/office/vba/api/excel.displayformat.interior
+         */
+        readonly Interior: Interior;
+
+        /**
+         * 表示どおりの表示形式。
+         * @en The number format as shown.
+         * @see https://learn.microsoft.com/office/vba/api/excel.displayformat.numberformat
+         */
+        readonly NumberFormat: any;
+
+        /**
+         * 表示どおりの罫線。
+         * @en The borders as shown.
+         * @see https://learn.microsoft.com/office/vba/api/excel.displayformat.borders
+         */
+        readonly Borders: Borders;
+
+        // その他のメンバー
+        Characters(start?: any, length?: any): Characters;
+        readonly Style: any;
+        readonly AddIndent: any;
+        readonly FormulaHidden: any;
+        readonly HorizontalAlignment: any;
+        readonly IndentLevel: any;
+        readonly Locked: any;
+        readonly MergeCells: any;
+        readonly NumberFormatLocal: any;
+        readonly Orientation: any;
+        readonly ReadingOrder: int;
+        readonly ShrinkToFit: any;
+        readonly VerticalAlignment: any;
+        readonly WrapText: any;
+        readonly Application: Application;
+        readonly Parent: object;
     }
 
     /**
@@ -3715,9 +3800,9 @@ declare namespace Excel {
         readonly TextFrame2: object;
         readonly Fill: object;
         readonly Hyperlink: Hyperlink;
-        readonly ControlFormat: object;
-        readonly OLEFormat: object;
-        readonly GroupItems: object;
+        readonly ControlFormat: ControlFormat;
+        readonly OLEFormat: OLEFormat;
+        readonly GroupItems: GroupShapes;
         Cut(): void;
         CopyPicture(appearance?: any, format?: any): void;
         ScaleWidth(factor: float, relativeToOriginalSize: Office.MsoTriState, scale?: any): void;
@@ -3732,24 +3817,331 @@ declare namespace Excel {
     }
 
     /**
+     * シート上の ActiveX コントロールと OLE オブジェクトのコレクション。
+     * @en The collection of ActiveX controls and OLE objects on a sheet.
+     * @see https://learn.microsoft.com/office/vba/api/excel.oleobjects
+     */
+    interface OLEObjects {
+        /**
+         * インデックスまたは名前で OLE オブジェクトを返す。戻り値はタイプ ライブラリでは Object 型。
+         * @en Returns an OLE object by index or name. The return value is of type Object in the type library.
+         * @see https://learn.microsoft.com/office/vba/api/excel.oleobjects.item
+         */
+        Item(index: any): OLEObject;
+
+        /**
+         * OLE オブジェクトの数。
+         * @en The number of OLE objects.
+         * @see https://learn.microsoft.com/office/vba/api/excel.oleobjects.count
+         */
+        readonly Count: int;
+
+        /**
+         * ActiveX コントロールまたは OLE オブジェクトを追加する。
+         * @en Adds an ActiveX control or an OLE object.
+         * @see https://learn.microsoft.com/office/vba/api/excel.oleobjects.add
+         */
+        Add(classType?: any, filename?: any, link?: any, displayAsIcon?: any, iconFileName?: any, iconIndex?: any, iconLabel?: any, left?: any, top?: any, width?: any, height?: any): OLEObject;
+
+        // その他のメンバー
+        BringToFront(): void;
+        Copy(): void;
+        CopyPicture(appearance?: XlPictureAppearance, format?: XlCopyPictureFormat): void;
+        Cut(): void;
+        Delete(): void;
+        Duplicate(): object;
+        Enabled: boolean;
+        Height: double;
+        Left: double;
+        Locked: boolean;
+        Placement: any;
+        PrintObject: boolean;
+        Select(replace?: any): void;
+        SendToBack(): void;
+        Top: double;
+        Visible: boolean;
+        Width: double;
+        readonly ZOrder: int;
+        readonly ShapeRange: object;
+        readonly Border: Border;
+        readonly Interior: Interior;
+        Shadow: boolean;
+        AutoLoad: boolean;
+        SourceName: string;
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * シート上の ActiveX コントロールまたは OLE オブジェクトを表す。
+     * @en Represents an ActiveX control or an OLE object on a sheet.
+     * @see https://learn.microsoft.com/office/vba/api/excel.oleobject
+     */
+    interface OLEObject {
+        /**
+         * オブジェクトの名前。
+         * @en The name of the object.
+         * @see https://learn.microsoft.com/office/vba/api/excel.oleobject.name
+         */
+        Name: string;
+
+        /**
+         * ActiveX コントロールそのもの（`Value`・`Caption` などはこちら）。
+         * @en The ActiveX control itself (`Value`, `Caption` and so on are on it).
+         * @see https://learn.microsoft.com/office/vba/api/excel.oleobject.object
+         */
+        readonly Object: object;
+
+        /**
+         * 値をリンクするセル（A1 形式の文字列）。
+         * @en The cell the value is linked to (an A1-style string).
+         * @see https://learn.microsoft.com/office/vba/api/excel.oleobject.linkedcell
+         */
+        LinkedCell: string;
+
+        /**
+         * リストの項目を取るセル範囲（A1 形式の文字列）。
+         * @en The cell range the list's items come from (an A1-style string).
+         * @see https://learn.microsoft.com/office/vba/api/excel.oleobject.listfillrange
+         */
+        ListFillRange: string;
+
+        /**
+         * 左端の位置（ポイント）。
+         * @en The left edge (points).
+         * @see https://learn.microsoft.com/office/vba/api/excel.oleobject.left
+         */
+        Left: double;
+
+        /**
+         * 上端の位置（ポイント）。
+         * @en The top edge (points).
+         * @see https://learn.microsoft.com/office/vba/api/excel.oleobject.top
+         */
+        Top: double;
+
+        /**
+         * 幅（ポイント）。
+         * @en The width (points).
+         * @see https://learn.microsoft.com/office/vba/api/excel.oleobject.width
+         */
+        Width: double;
+
+        /**
+         * 高さ（ポイント）。
+         * @en The height (points).
+         * @see https://learn.microsoft.com/office/vba/api/excel.oleobject.height
+         */
+        Height: double;
+
+        /**
+         * 表示するかどうか。
+         * @en Whether it is shown.
+         * @see https://learn.microsoft.com/office/vba/api/excel.oleobject.visible
+         */
+        Visible: boolean;
+
+        /**
+         * 使えるかどうか。
+         * @en Whether it is enabled.
+         * @see https://learn.microsoft.com/office/vba/api/excel.oleobject.enabled
+         */
+        Enabled: boolean;
+
+        // その他のメンバー
+        readonly BottomRightCell: Range;
+        readonly TopLeftCell: Range;
+        readonly Index: int;
+        readonly ZOrder: int;
+        Placement: any;
+        Locked: boolean;
+        PrintObject: boolean;
+        Shadow: boolean;
+        AutoLoad: boolean;
+        AutoUpdate: boolean;
+        readonly OLEType: any;
+        SourceName: string;
+        readonly progID: string;
+        readonly ShapeRange: object;
+        readonly Border: Border;
+        readonly Interior: Interior;
+        Activate(): void;
+        BringToFront(): void;
+        SendToBack(): void;
+        Copy(): void;
+        CopyPicture(appearance?: XlPictureAppearance, format?: XlCopyPictureFormat): void;
+        Cut(): void;
+        Delete(): void;
+        Duplicate(): object;
+        Select(replace?: any): void;
+        Update(): void;
+        Verb(verb?: any): void;
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * フォーム コントロールの設定（値・リスト・リンクするセルなど）。`Shape.ControlFormat` で得る。
+     * @en The settings of a form control (its value, list, linked cell and so on), from `Shape.ControlFormat`.
+     * @see https://learn.microsoft.com/office/vba/api/excel.controlformat
+     */
+    interface ControlFormat {
+        /**
+         * コントロールの値（チェック ボックスの状態、リストで選んだ位置、スクロール バーの値など）。
+         * @en The control's value (a check box's state, the position chosen in a list, a scroll bar's value and so on).
+         * @see https://learn.microsoft.com/office/vba/api/excel.controlformat.value
+         */
+        Value: int;
+
+        /**
+         * 値をリンクするセル（A1 形式の文字列）。
+         * @en The cell the value is linked to (an A1-style string).
+         * @see https://learn.microsoft.com/office/vba/api/excel.controlformat.linkedcell
+         */
+        LinkedCell: string;
+
+        /**
+         * リストの項目を取るセル範囲（A1 形式の文字列）。
+         * @en The cell range the list's items come from (an A1-style string).
+         * @see https://learn.microsoft.com/office/vba/api/excel.controlformat.listfillrange
+         */
+        ListFillRange: string;
+
+        /**
+         * リストで選ばれている項目の位置（1 始まり。選ばれていなければ 0）。
+         * @en The position of the item chosen in the list (1-based; 0 when none is).
+         * @see https://learn.microsoft.com/office/vba/api/excel.controlformat.listindex
+         */
+        ListIndex: int;
+
+        /**
+         * リストの項目の数。
+         * @en The number of items in the list.
+         * @see https://learn.microsoft.com/office/vba/api/excel.controlformat.listcount
+         */
+        ListCount: int;
+
+        /**
+         * リストの項目（位置を省略すると全項目の配列）。
+         * @en An item of the list (without a position, the array of all the items).
+         * @see https://learn.microsoft.com/office/vba/api/excel.controlformat.list
+         */
+        List(index?: any): any;
+
+        /**
+         * リストに項目を追加する。
+         * @en Adds an item to the list.
+         * @see https://learn.microsoft.com/office/vba/api/excel.controlformat.additem
+         */
+        AddItem(text: string, index?: any): void;
+
+        /**
+         * リストから項目を削除する。
+         * @en Removes items from the list.
+         * @see https://learn.microsoft.com/office/vba/api/excel.controlformat.removeitem
+         */
+        RemoveItem(index: int, count?: any): void;
+
+        /**
+         * リストの項目をすべて削除する。
+         * @en Removes all the items of the list.
+         * @see https://learn.microsoft.com/office/vba/api/excel.controlformat.removeallitems
+         */
+        RemoveAllItems(): void;
+
+        // その他のメンバー
+        DropDownLines: int;
+        Enabled: boolean;
+        LargeChange: int;
+        SmallChange: int;
+        LockedText: boolean;
+        Max: int;
+        Min: int;
+        MultiSelect: int;
+        PrintObject: boolean;
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * 図形の中の OLE オブジェクト（ActiveX コントロールなど）を表す。`Shape.OLEFormat` で得る。
+     * @en Represents the OLE object (an ActiveX control and so on) in a shape, from `Shape.OLEFormat`.
+     * @see https://learn.microsoft.com/office/vba/api/excel.oleformat
+     */
+    interface OLEFormat {
+        /**
+         * OLE オブジェクト（ActiveX コントロールなら `OLEObject`）。
+         * @en The OLE object (an `OLEObject` for an ActiveX control).
+         * @see https://learn.microsoft.com/office/vba/api/excel.oleformat.object
+         */
+        readonly Object: object;
+
+        /**
+         * OLE オブジェクトのプログラム ID（`Forms.CommandButton.1` など）。
+         * @en The programmatic identifier of the OLE object (`Forms.CommandButton.1` and so on).
+         * @see https://learn.microsoft.com/office/vba/api/excel.oleformat.progid
+         */
+        readonly progID: string;
+
+        // その他のメンバー
+        Activate(): void;
+        Verb(verb?: any): void;
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * グループ化した図形の中の図形のコレクション。`Shape.GroupItems` で得る。
+     * @en The collection of the shapes in a group, from `Shape.GroupItems`.
+     * @see https://learn.microsoft.com/office/vba/api/excel.groupshapes
+     */
+    interface GroupShapes {
+        /**
+         * インデックスまたは名前で図形を返す（既定メンバー）。
+         * @en Returns a shape by index or name (default member).
+         * @see https://learn.microsoft.com/office/vba/api/excel.groupshapes.item
+         */
+        (index: any): Shape;
+
+        /**
+         * インデックスまたは名前で図形を返す。
+         * @en Returns a shape by index or name.
+         * @see https://learn.microsoft.com/office/vba/api/excel.groupshapes.item
+         */
+        Item(index: any): Shape;
+
+        /**
+         * 図形の数。
+         * @en The number of shapes.
+         * @see https://learn.microsoft.com/office/vba/api/excel.groupshapes.count
+         */
+        readonly Count: int;
+
+        // その他のメンバー
+        Range(index: any): object;
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
      * シート上の埋め込みグラフのコレクション。
      * @en The collection of embedded charts on a sheet.
      * @see https://learn.microsoft.com/office/vba/api/excel.chartobjects
      */
     interface ChartObjects {
         /**
-         * インデックスまたは名前で埋め込みグラフを返す（既定メンバー）。戻り値は Object 型。
-         * @en Returns an embedded chart by index or name (default member). The return value is of type Object.
+         * インデックスまたは名前で埋め込みグラフを返す（既定メンバー）。戻り値はタイプ ライブラリでは Object 型。
+         * @en Returns an embedded chart by index or name (default member). The return value is of type Object in the type library.
          * @see https://learn.microsoft.com/office/vba/api/excel.chartobjects.item
          */
-        (index: any): object;
+        (index: any): ChartObject;
 
         /**
          * インデックスまたは名前で埋め込みグラフを返す。
          * @en Returns an embedded chart by index or name.
          * @see https://learn.microsoft.com/office/vba/api/excel.chartobjects.item
          */
-        Item(index: any): object;
+        Item(index: any): ChartObject;
 
         /**
          * 埋め込みグラフの数。
@@ -3908,7 +4300,7 @@ declare namespace Excel {
          * @en The chart title.
          * @see https://learn.microsoft.com/office/vba/api/excel.chart.charttitle
          */
-        readonly ChartTitle: object;
+        readonly ChartTitle: ChartTitle;
 
         /**
          * 凡例を表示するかどうか。
@@ -3922,7 +4314,7 @@ declare namespace Excel {
          * @en The legend.
          * @see https://learn.microsoft.com/office/vba/api/excel.chart.legend
          */
-        readonly Legend: object;
+        readonly Legend: Legend;
 
         /**
          * データ系列を 1 つ、または全体のコレクションを返す。
@@ -4003,6 +4395,247 @@ declare namespace Excel {
         ExportAsFixedFormat(type: XlFixedFormatType, filename?: any, quality?: any, includeDocProperties?: any, ignorePrintAreas?: any, from?: any, to?: any, openAfterPublish?: any, fixedFormatExtClassPtr?: any): void;
         readonly Application: Application;
         readonly Parent: Workbook | ChartObject;
+    }
+
+    /**
+     * グラフのタイトルを表す。
+     * @en Represents the title of a chart.
+     * @see https://learn.microsoft.com/office/vba/api/excel.charttitle
+     */
+    interface ChartTitle {
+        /**
+         * タイトルの文字列。
+         * @en The text of the title.
+         * @see https://learn.microsoft.com/office/vba/api/excel.charttitle.text
+         */
+        Text: string;
+
+        /**
+         * タイトルの文字列（`Text` と同じ）。
+         * @en The text of the title (the same as `Text`).
+         * @see https://learn.microsoft.com/office/vba/api/excel.charttitle.caption
+         */
+        Caption: string;
+
+        /**
+         * タイトルを削除する。
+         * @en Deletes the title.
+         * @see https://learn.microsoft.com/office/vba/api/excel.charttitle.delete
+         */
+        Delete(): void;
+
+        // その他のメンバー
+        readonly Name: string;
+        Select(): void;
+        Characters(start?: any, length?: any): Characters;
+        HorizontalAlignment: any;
+        VerticalAlignment: any;
+        Orientation: any;
+        Left: double;
+        Top: double;
+        readonly Height: double;
+        readonly Width: double;
+        Shadow: boolean;
+        ReadingOrder: int;
+        IncludeInLayout: boolean;
+        Position: int;
+        readonly Format: object;
+        Formula: string;
+        FormulaR1C1: string;
+        FormulaLocal: string;
+        FormulaR1C1Local: string;
+        SetProperty(id: string, value: any): void;
+        GetProperty(id: string): any;
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * グラフの凡例を表す。
+     * @en Represents the legend of a chart.
+     * @see https://learn.microsoft.com/office/vba/api/excel.legend
+     */
+    interface Legend {
+        /**
+         * 凡例の位置。
+         * @en The position of the legend.
+         * @see https://learn.microsoft.com/office/vba/api/excel.legend.position
+         */
+        Position: XlLegendPosition;
+
+        /**
+         * 凡例を削除する。
+         * @en Deletes the legend.
+         * @see https://learn.microsoft.com/office/vba/api/excel.legend.delete
+         */
+        Delete(): void;
+
+        // その他のメンバー
+        readonly Name: string;
+        Select(): void;
+        Clear(): void;
+        LegendEntries(index?: any): object;
+        Shadow: boolean;
+        Height: double;
+        Left: double;
+        Top: double;
+        Width: double;
+        IncludeInLayout: boolean;
+        readonly Format: object;
+        SetProperty(id: string, value: any): void;
+        GetProperty(id: string): any;
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * グラフのデータ系列のコレクション。`Chart.SeriesCollection()` で得る。
+     * @en The collection of a chart's data series, from `Chart.SeriesCollection()`.
+     * @see https://learn.microsoft.com/office/vba/api/excel.seriescollection
+     */
+    interface SeriesCollection {
+        /**
+         * インデックスまたは名前で系列を返す（既定メンバー）。
+         * @en Returns a series by index or name (default member).
+         * @see https://learn.microsoft.com/office/vba/api/excel.seriescollection.item
+         */
+        (index: any): Series;
+
+        /**
+         * インデックスまたは名前で系列を返す。
+         * @en Returns a series by index or name.
+         * @see https://learn.microsoft.com/office/vba/api/excel.seriescollection.item
+         */
+        Item(index: any): Series;
+
+        /**
+         * 系列の数。
+         * @en The number of series.
+         * @see https://learn.microsoft.com/office/vba/api/excel.seriescollection.count
+         */
+        readonly Count: int;
+
+        /**
+         * 系列を追加する。
+         * @en Adds a series.
+         * @see https://learn.microsoft.com/office/vba/api/excel.seriescollection.newseries
+         */
+        NewSeries(): Series;
+
+        // その他のメンバー
+        Add(source: any, rowcol?: XlRowCol, seriesLabels?: any, categoryLabels?: any, replace?: any): Series;
+        Extend(source: any, rowcol?: any, categoryLabels?: any): void;
+        Paste(rowcol?: XlRowCol, seriesLabels?: any, categoryLabels?: any, replace?: any, newSeries?: any): void;
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * グラフのデータ系列 1 つを表す。
+     * @en Represents one data series of a chart.
+     * @see https://learn.microsoft.com/office/vba/api/excel.series(object)
+     */
+    interface Series {
+        /**
+         * 系列の名前。
+         * @en The name of the series.
+         * @see https://learn.microsoft.com/office/vba/api/excel.series.name
+         */
+        Name: string;
+
+        /**
+         * 系列の値（セル範囲または値の配列）。
+         * @en The values of the series (a cell range or an array of values).
+         * @see https://learn.microsoft.com/office/vba/api/excel.series.values
+         */
+        Values: any;
+
+        /**
+         * 項目（X 軸）の値（セル範囲または値の配列）。
+         * @en The category (X-axis) values (a cell range or an array of values).
+         * @see https://learn.microsoft.com/office/vba/api/excel.series.xvalues
+         */
+        XValues: any;
+
+        /**
+         * 系列を表す `=SERIES(...)` の数式。
+         * @en The `=SERIES(...)` formula of the series.
+         * @see https://learn.microsoft.com/office/vba/api/excel.series.formula
+         */
+        Formula: string;
+
+        /**
+         * 系列の描画順。
+         * @en The plot order of the series.
+         * @see https://learn.microsoft.com/office/vba/api/excel.series.plotorder
+         */
+        PlotOrder: int;
+
+        /**
+         * 系列を削除する。
+         * @en Deletes the series.
+         * @see https://learn.microsoft.com/office/vba/api/excel.series.delete
+         */
+        Delete(): void;
+
+        // その他のメンバー
+        AxisGroup: XlAxisGroup;
+        ClearFormats(): void;
+        Copy(): void;
+        DataLabels(index?: any): object;
+        ErrorBar(direction: int, include: int, type: int, amount?: any, minusValues?: any): void;
+        readonly ErrorBars: object;
+        Explosion: int;
+        FormulaLocal: string;
+        FormulaR1C1: string;
+        FormulaR1C1Local: string;
+        HasDataLabels: boolean;
+        HasErrorBars: boolean;
+        InvertIfNegative: boolean;
+        MarkerBackgroundColor: int;
+        MarkerBackgroundColorIndex: XlColorIndex;
+        MarkerForegroundColor: int;
+        MarkerForegroundColorIndex: XlColorIndex;
+        MarkerSize: int;
+        MarkerStyle: int;
+        Paste(): void;
+        PictureType: int;
+        Points(index?: any): object;
+        Select(): void;
+        Smooth: boolean;
+        Trendlines(index?: any): object;
+        Type: int;
+        ChartType: XlChartType;
+        BubbleSizes: any;
+        BarShape: int;
+        ApplyPictToSides: boolean;
+        ApplyPictToFront: boolean;
+        ApplyPictToEnd: boolean;
+        Has3DEffect: boolean;
+        Shadow: boolean;
+        HasLeaderLines: boolean;
+        readonly LeaderLines: object;
+        ApplyDataLabels(type?: any, legendKey?: any, autoText?: any, hasLeaderLines?: any, showSeriesName?: any, showCategoryName?: any, showValue?: any, showPercentage?: any, showBubbleSize?: any, separator?: any): void;
+        PictureUnit2: double;
+        readonly Format: object;
+        readonly PlotColorIndex: int;
+        InvertColor: int;
+        InvertColorIndex: int;
+        IsFiltered: boolean;
+        ParentDataLabelOption: int;
+        QuartileCalculationInclusiveMedian: boolean;
+        ValueSortOrder: int;
+        GeoProjectionType: int;
+        GeoMappingLevel: int;
+        RegionLabelOption: int;
+        SeriesColorGradientStyle: int;
+        readonly SeriesColorMinGradientStop: object;
+        readonly SeriesColorMidGradientStop: object;
+        readonly SeriesColorMaxGradientStop: object;
+        SetProperty(id: string, value: any): void;
+        GetProperty(id: string): any;
+        readonly Application: Application;
+        readonly Parent: object;
     }
 
     // ---------------------------------------------------------------------
@@ -4152,6 +4785,236 @@ declare namespace Excel {
     }
 
     /**
+     * シートの水平な改ページ（行の区切り）のコレクション。
+     * @en The collection of a sheet's horizontal page breaks (between rows).
+     * @see https://learn.microsoft.com/office/vba/api/excel.hpagebreaks
+     */
+    interface HPageBreaks {
+        /**
+         * インデックスで改ページを返す（既定メンバー）。
+         * @en Returns a page break by index (default member).
+         * @see https://learn.microsoft.com/office/vba/api/excel.hpagebreaks.item
+         */
+        (index: int): HPageBreak;
+
+        /**
+         * インデックスで改ページを返す。
+         * @en Returns a page break by index.
+         * @see https://learn.microsoft.com/office/vba/api/excel.hpagebreaks.item
+         */
+        Item(index: int): HPageBreak;
+
+        /**
+         * 改ページの数（自動の改ページを含む）。
+         * @en The number of page breaks (automatic ones included).
+         * @see https://learn.microsoft.com/office/vba/api/excel.hpagebreaks.count
+         */
+        readonly Count: int;
+
+        /**
+         * 指定したセルの上に改ページを追加する。
+         * @en Adds a page break above the given cell.
+         * @see https://learn.microsoft.com/office/vba/api/excel.hpagebreaks.add
+         */
+        Add(before: object): HPageBreak;
+
+        // その他のメンバー
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * 水平な改ページ 1 つを表す。
+     * @en Represents one horizontal page break.
+     * @see https://learn.microsoft.com/office/vba/api/excel.hpagebreak
+     */
+    interface HPageBreak {
+        /**
+         * 改ページの位置（改ページのすぐ下のセル）。
+         * @en Where the page break is (the cell just below it).
+         * @see https://learn.microsoft.com/office/vba/api/excel.hpagebreak.location
+         */
+        Location: Range;
+
+        /**
+         * 手動の改ページか自動の改ページか。
+         * @en Whether the page break is manual or automatic.
+         * @see https://learn.microsoft.com/office/vba/api/excel.hpagebreak.type
+         */
+        Type: XlPageBreak;
+
+        /**
+         * 印刷範囲全体の改ページか、一部の改ページか。
+         * @en Whether the page break spans the whole print area or a part of it.
+         * @see https://learn.microsoft.com/office/vba/api/excel.hpagebreak.extent
+         */
+        readonly Extent: XlPageBreakExtent;
+
+        /**
+         * 改ページを削除する。
+         * @en Deletes the page break.
+         * @see https://learn.microsoft.com/office/vba/api/excel.hpagebreak.delete
+         */
+        Delete(): void;
+
+        /**
+         * 改ページを印刷範囲の外へドラッグして消す。
+         * @en Drags the page break out of the print area (removing it).
+         * @see https://learn.microsoft.com/office/vba/api/excel.hpagebreak.dragoff
+         */
+        DragOff(direction: XlDirection, regionIndex: int): void;
+
+        // その他のメンバー
+        readonly Application: Application;
+        readonly Parent: Worksheet;
+    }
+
+    /**
+     * シートの垂直な改ページ（列の区切り）のコレクション。
+     * @en The collection of a sheet's vertical page breaks (between columns).
+     * @see https://learn.microsoft.com/office/vba/api/excel.vpagebreaks
+     */
+    interface VPageBreaks {
+        /**
+         * インデックスで改ページを返す（既定メンバー）。
+         * @en Returns a page break by index (default member).
+         * @see https://learn.microsoft.com/office/vba/api/excel.vpagebreaks.item
+         */
+        (index: int): VPageBreak;
+
+        /**
+         * インデックスで改ページを返す。
+         * @en Returns a page break by index.
+         * @see https://learn.microsoft.com/office/vba/api/excel.vpagebreaks.item
+         */
+        Item(index: int): VPageBreak;
+
+        /**
+         * 改ページの数（自動の改ページを含む）。
+         * @en The number of page breaks (automatic ones included).
+         * @see https://learn.microsoft.com/office/vba/api/excel.vpagebreaks.count
+         */
+        readonly Count: int;
+
+        /**
+         * 指定したセルの左に改ページを追加する。
+         * @en Adds a page break to the left of the given cell.
+         * @see https://learn.microsoft.com/office/vba/api/excel.vpagebreaks.add
+         */
+        Add(before: object): VPageBreak;
+
+        // その他のメンバー
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * 垂直な改ページ 1 つを表す。
+     * @en Represents one vertical page break.
+     * @see https://learn.microsoft.com/office/vba/api/excel.vpagebreak
+     */
+    interface VPageBreak {
+        /**
+         * 改ページの位置（改ページのすぐ右のセル）。
+         * @en Where the page break is (the cell just to its right).
+         * @see https://learn.microsoft.com/office/vba/api/excel.vpagebreak.location
+         */
+        Location: Range;
+
+        /**
+         * 手動の改ページか自動の改ページか。
+         * @en Whether the page break is manual or automatic.
+         * @see https://learn.microsoft.com/office/vba/api/excel.vpagebreak.type
+         */
+        Type: XlPageBreak;
+
+        /**
+         * 印刷範囲全体の改ページか、一部の改ページか。
+         * @en Whether the page break spans the whole print area or a part of it.
+         * @see https://learn.microsoft.com/office/vba/api/excel.vpagebreak.extent
+         */
+        readonly Extent: XlPageBreakExtent;
+
+        /**
+         * 改ページを削除する。
+         * @en Deletes the page break.
+         * @see https://learn.microsoft.com/office/vba/api/excel.vpagebreak.delete
+         */
+        Delete(): void;
+
+        /**
+         * 改ページを印刷範囲の外へドラッグして消す。
+         * @en Drags the page break out of the print area (removing it).
+         * @see https://learn.microsoft.com/office/vba/api/excel.vpagebreak.dragoff
+         */
+        DragOff(direction: XlDirection, regionIndex: int): void;
+
+        // その他のメンバー
+        readonly Application: Application;
+        readonly Parent: Worksheet;
+    }
+
+    /**
+     * シートのアウトライン（行と列のグループ化）を表す。
+     * @en Represents a sheet's outline (the grouping of rows and columns).
+     * @see https://learn.microsoft.com/office/vba/api/excel.outline
+     */
+    interface Outline {
+        /**
+         * 指定したレベルまでの行・列を表示する（それより深いレベルは折りたたむ）。
+         * @en Shows the rows and columns down to the given levels (folding deeper ones).
+         * @see https://learn.microsoft.com/office/vba/api/excel.outline.showlevels
+         */
+        ShowLevels(rowLevels?: any, columnLevels?: any): void;
+
+        /**
+         * 集計行が詳細行の下にあるか上にあるか。
+         * @en Whether the summary rows are below or above the detail rows.
+         * @see https://learn.microsoft.com/office/vba/api/excel.outline.summaryrow
+         */
+        SummaryRow: XlSummaryRow;
+
+        /**
+         * 集計列が詳細列の右にあるか左にあるか。
+         * @en Whether the summary columns are to the right or to the left of the detail columns.
+         * @see https://learn.microsoft.com/office/vba/api/excel.outline.summarycolumn
+         */
+        SummaryColumn: XlSummaryColumn;
+
+        // その他のメンバー
+        AutomaticStyles: boolean;
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * シート見出し（タブ）の色を表す。
+     * @en Represents the color of a sheet tab.
+     * @see https://learn.microsoft.com/office/vba/api/excel.tab
+     */
+    interface Tab {
+        /**
+         * 見出しの色（RGB 値）。色がなければ `false`。`false` を代入すると色を消す。
+         * @en The tab color (an RGB value); `false` when it has none. Assigning `false` removes it.
+         * @see https://learn.microsoft.com/office/vba/api/excel.tab.color
+         */
+        Color: any;
+
+        /**
+         * 見出しの色（カラー パレットのインデックス）。
+         * @en The tab color (a color palette index).
+         * @see https://learn.microsoft.com/office/vba/api/excel.tab.colorindex
+         */
+        ColorIndex: XlColorIndex;
+
+        // その他のメンバー
+        ThemeColor: XlThemeColor;
+        TintAndShade: any;
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
      * ワークシートまたはテーブルのオートフィルターを表す。
      * @en Represents the AutoFilter of a worksheet or table.
      * @see https://learn.microsoft.com/office/vba/api/excel.autofilter
@@ -4169,7 +5032,7 @@ declare namespace Excel {
          * @en The collection of filter criteria for each column.
          * @see https://learn.microsoft.com/office/vba/api/excel.autofilter.filters
          */
-        readonly Filters: object;
+        readonly Filters: Filters;
 
         /**
          * 絞り込まれた状態かどうか。
@@ -4200,6 +5063,78 @@ declare namespace Excel {
         ShowAllData(): void;
 
         // その他のメンバー
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * オートフィルターの各列の条件のコレクション。
+     * @en The collection of the criteria of each column of an AutoFilter.
+     * @see https://learn.microsoft.com/office/vba/api/excel.filters
+     */
+    interface Filters {
+        /**
+         * 列の位置（1 始まり）で条件を返す（既定メンバー）。
+         * @en Returns the criteria of a column by its position (1-based) (default member).
+         * @see https://learn.microsoft.com/office/vba/api/excel.filters.item
+         */
+        (index: int): Filter;
+
+        /**
+         * 列の位置（1 始まり）で条件を返す。
+         * @en Returns the criteria of a column by its position (1-based).
+         * @see https://learn.microsoft.com/office/vba/api/excel.filters.item
+         */
+        Item(index: int): Filter;
+
+        /**
+         * 列の数。
+         * @en The number of columns.
+         * @see https://learn.microsoft.com/office/vba/api/excel.filters.count
+         */
+        readonly Count: int;
+
+        // その他のメンバー
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * オートフィルターの 1 列の条件を表す。
+     * @en Represents the criteria of one column of an AutoFilter.
+     * @see https://learn.microsoft.com/office/vba/api/excel.filter
+     */
+    interface Filter {
+        /**
+         * その列で絞り込んでいるかどうか。
+         * @en Whether the column is filtered.
+         * @see https://learn.microsoft.com/office/vba/api/excel.filter.on
+         */
+        readonly On: boolean;
+
+        /**
+         * 1 つ目の条件。
+         * @en The first criterion.
+         * @see https://learn.microsoft.com/office/vba/api/excel.filter.criteria1
+         */
+        readonly Criteria1: any;
+
+        /**
+         * 2 つ目の条件。
+         * @en The second criterion.
+         * @see https://learn.microsoft.com/office/vba/api/excel.filter.criteria2
+         */
+        readonly Criteria2: any;
+
+        /**
+         * 2 つの条件の組み合わせ方など、条件の種類。
+         * @en The kind of criteria, such as how the two criteria are combined.
+         * @see https://learn.microsoft.com/office/vba/api/excel.filter.operator
+         */
+        Operator: XlAutoFilterOperator;
+
+        // その他のメンバー
+        readonly Count: int;
         readonly Application: Application;
         readonly Parent: object;
     }
@@ -4388,7 +5323,7 @@ declare namespace Excel {
          * @en Adds a conditional format.
          * @see https://learn.microsoft.com/office/vba/api/excel.formatconditions.add
          */
-        Add(type: XlFormatConditionType, operator?: any, formula1?: any, formula2?: any): object;
+        Add(type: XlFormatConditionType, operator?: any, formula1?: any, formula2?: any, string?: any, textOperator?: any, dateOperator?: any, scopeType?: any): FormatCondition;
 
         /**
          * 範囲の条件付き書式をすべて削除する。
@@ -4404,6 +5339,104 @@ declare namespace Excel {
         AddTop10(): object;
         AddAboveAverage(): object;
         AddUniqueValues(): object;
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * セルの値または数式による条件付き書式 1 つを表す。
+     * @en Represents one conditional format by cell value or by formula.
+     * @see https://learn.microsoft.com/office/vba/api/excel.formatcondition
+     */
+    interface FormatCondition {
+        /**
+         * 条件の種類（`XlFormatConditionType` の値）。
+         * @en The kind of condition (a value of `XlFormatConditionType`).
+         * @see https://learn.microsoft.com/office/vba/api/excel.formatcondition.type
+         */
+        readonly Type: int;
+
+        /**
+         * 比較の演算子（`XlFormatConditionOperator` の値）。
+         * @en The comparison operator (a value of `XlFormatConditionOperator`).
+         * @see https://learn.microsoft.com/office/vba/api/excel.formatcondition.operator
+         */
+        readonly Operator: int;
+
+        /**
+         * 1 つ目の値または数式。
+         * @en The first value or formula.
+         * @see https://learn.microsoft.com/office/vba/api/excel.formatcondition.formula1
+         */
+        readonly Formula1: string;
+
+        /**
+         * 2 つ目の値または数式（間・間以外のとき）。
+         * @en The second value or formula (for between / not between).
+         * @see https://learn.microsoft.com/office/vba/api/excel.formatcondition.formula2
+         */
+        readonly Formula2: string;
+
+        /**
+         * 条件を満たすときのフォント。
+         * @en The font when the condition is met.
+         * @see https://learn.microsoft.com/office/vba/api/excel.formatcondition.font
+         */
+        readonly Font: Font;
+
+        /**
+         * 条件を満たすときの塗りつぶし。
+         * @en The fill when the condition is met.
+         * @see https://learn.microsoft.com/office/vba/api/excel.formatcondition.interior
+         */
+        readonly Interior: Interior;
+
+        /**
+         * 条件を満たすときの表示形式。
+         * @en The number format when the condition is met.
+         * @see https://learn.microsoft.com/office/vba/api/excel.formatcondition.numberformat
+         */
+        NumberFormat: any;
+
+        /**
+         * 条件付き書式を当てているセル範囲。
+         * @en The cell range the conditional format applies to.
+         * @see https://learn.microsoft.com/office/vba/api/excel.formatcondition.appliesto
+         */
+        readonly AppliesTo: Range;
+
+        /**
+         * 優先順位（1 が最も高い）。
+         * @en The priority (1 is the highest).
+         * @see https://learn.microsoft.com/office/vba/api/excel.formatcondition.priority
+         */
+        Priority: int;
+
+        /**
+         * 条件を満たしたら、優先順位の低い条件付き書式を評価しないかどうか。
+         * @en Whether lower-priority conditional formats are skipped when the condition is met.
+         * @see https://learn.microsoft.com/office/vba/api/excel.formatcondition.stopiftrue
+         */
+        StopIfTrue: boolean;
+
+        /**
+         * 条件付き書式を削除する。
+         * @en Deletes the conditional format.
+         * @see https://learn.microsoft.com/office/vba/api/excel.formatcondition.delete
+         */
+        Delete(): void;
+
+        // その他のメンバー
+        readonly Borders: Borders;
+        Modify(type: XlFormatConditionType, operator?: any, formula1?: any, formula2?: any, string?: any, operator2?: any): void;
+        Text: string;
+        TextOperator: int;
+        DateOperator: int;
+        ModifyAppliesToRange(range: Range): void;
+        SetFirstPriority(): void;
+        SetLastPriority(): void;
+        readonly PTCondition: boolean;
+        ScopeType: int;
         readonly Application: Application;
         readonly Parent: object;
     }
