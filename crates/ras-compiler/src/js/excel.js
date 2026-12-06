@@ -4071,21 +4071,26 @@ module.exports = function createExcel(rt, addon, options) {
     /**
      * Calls the macros `OnTime` asked for whose time has come (spec §14.10.8): at `DoEvents` and
      * when the program is idle. An error of one is reported as one of an event handler's.
+     * Returns how many were called.
      */
     function runOnTime() {
+        let called = 0;
         for (let due = dueOnTime(); due !== null; due = dueOnTime()) {
             if (due.latest !== null && nowOa() > due.latest) continue;
+            called++;
             try {
                 appProxy.Run(due.name);
             } catch (err) {
                 failed(err, { target: "Application", event: `OnTime(${due.name})` });
             }
         }
+        return called;
     }
     /** Milliseconds until the time of the next call `OnTime` was asked for (0 when it has come); null when none. */
     function nextOnTime() {
         if (app.$onTime.length === 0) return null;
-        return Math.max(0, (Math.min(...app.$onTime.map((x) => x.at)) - nowOa()) * 86400000);
+        // (Up to the whole millisecond: a timer of the time to the fraction may come just before it.)
+        return Math.max(0, Math.ceil((Math.min(...app.$onTime.map((x) => x.at)) - nowOa()) * 86400000));
     }
     /** Whether `name` (`Book.xlsm` of `'Book.xlsm'!Module.proc`, or its full path) is the project's workbook. */
     function isProjectBook(name) {

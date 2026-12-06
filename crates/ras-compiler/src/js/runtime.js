@@ -3510,15 +3510,17 @@ function serve(dir) {
             timer = null;
             errors = [];
             const reply = { id: 0, ok: true, onTime: true };
+            let called = 1;
             try {
                 ensureInit();
-                host.runOnTime();
+                called = host.runOnTime();
             } catch (err) {
                 const e = caught(err);
                 reply.ok = false;
                 reply.error = { code: e.code, description: e.description, file: e.rasFile || null, line: e.rasLine || 0 };
             }
-            answer(finish(reply));
+            // (The timer may come a little early, before anything is due: no reply then.)
+            if (called > 0) answer(finish(reply));
             arm();
         }, Math.min(Math.max(ms, 0), 2147483647));
     };
