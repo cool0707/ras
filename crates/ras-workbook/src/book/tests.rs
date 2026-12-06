@@ -1204,14 +1204,20 @@ fn validations_pasted_with_xl_paste_validation() {
 fn ranges_and_anchors_are_placed_in_points() {
     use umya_spreadsheet::drawingml::anchor::Anchor;
     let mut b = Book::new_book();
-    // Columns 72 px (54 pt) wide, rows 18 px (13.5 pt) high, as the new workbook has them.
-    assert_eq!(b.range_box(0, rng("B3")).unwrap(), [54.0, 27.0, 54.0, 13.5]);
+    // Columns 72 px (54 pt) wide, rows 25 px (18.75 pt) high, as the new workbook has them.
+    assert_eq!(
+        b.range_box(0, rng("B3")).unwrap(),
+        [54.0, 37.5, 54.0, 18.75]
+    );
     assert_eq!(
         b.range_box(0, rng("A1:C2")).unwrap(),
-        [0.0, 0.0, 162.0, 27.0]
+        [0.0, 0.0, 162.0, 37.5]
     );
     b.set_format(0, rng("A1"), "rowheight", &num(30.0)).unwrap();
-    assert_eq!(b.range_box(0, rng("B3")).unwrap(), [54.0, 43.5, 54.0, 13.5]);
+    assert_eq!(
+        b.range_box(0, rng("B3")).unwrap(),
+        [54.0, 48.75, 54.0, 18.75]
+    );
     // Two cells and the offsets in them (EMU: 12700 to the point).
     let two = Anchor {
         from: Some((1, 12700, 1, 0)),
@@ -1221,7 +1227,7 @@ fn ranges_and_anchors_are_placed_in_points() {
     };
     assert_eq!(
         b.anchor_box(0, &two).unwrap(),
-        Some([55.0, 30.0, 53.0, 27.5])
+        Some([55.0, 30.0, 53.0, 38.0])
     );
     // One cell and a size; a place on the sheet and a size.
     let one = Anchor {
@@ -1401,4 +1407,63 @@ fn sheets_are_copied_to_other_workbooks_as_excel_copies_them() {
     assert_eq!(s.export_problem(2, true).unwrap(), None);
     s.remove_moved_sheet(0).unwrap();
     assert!(!names_of(&s).iter().any(|n| n.contains("Loc")));
+}
+
+/// The bytes of a workbook with the `sheetFormatPr` of its sheets taken out (as files that
+/// other programs write may have them: `ras init --workbook`).
+fn without_sheet_format(bytes: &[u8]) -> Vec<u8> {
+    use std::io::{Read as _, Write as _};
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..z.len() {
+        let mut f = z.by_index(i).unwrap();
+        let name = f.name().to_string();
+        let mut data = Vec::new();
+        f.read_to_end(&mut data).unwrap();
+        if name.starts_with("xl/worksheets/sheet") {
+            let text = String::from_utf8(data).unwrap();
+            let start = text.find("<sheetFormatPr").unwrap();
+            let end = start + text[start..].find("/>").unwrap() + 2;
+            data = format!("{}{}", &text[..start], &text[end..]).into_bytes();
+        }
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        out.write_all(&data).unwrap();
+    }
+    out.finish().unwrap().into_inner()
+}
+
+/// A sheet without a default row height of its own is saved with the Normal font's (18.75):
+/// umya-spreadsheet would write 14.25, and the sheet read again would be drawn with rows of
+/// 19 pixels (Excel ignores that and shows 18.75).
+#[test]
+fn a_sheet_without_a_default_row_height_keeps_its_rows_when_saved() {
+    let bytes = without_sheet_format(&Book::new_book().to_bytes().unwrap());
+    let mut b = Book::open_bytes(&bytes).unwrap();
+    let before = b.sizes(0).unwrap();
+    put(&mut b, "A1", num(1.0));
+    let bytes = b.to_bytes().unwrap();
+    let text = {
+        use std::io::Read as _;
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+        let mut s = String::new();
+        z.by_name("xl/worksheets/sheet1.xml")
+            .unwrap()
+            .read_to_string(&mut s)
+            .unwrap();
+        s
+    };
+    assert!(text.contains(r#"defaultRowHeight="18.75""#), "{text}");
+    let b = Book::open_bytes(&bytes).unwrap();
+    assert!(b.sizes(0).unwrap() == before);
+}
+
+/// A new workbook (`Workbooks.Add`) has Excel's rows: 18.75 points.
+#[test]
+fn a_new_workbook_has_excels_rows() {
+    let mut b = Book::new_book();
+    assert_eq!(
+        b.format_of(0, rng("A1"), "rowheight").unwrap(),
+        Some(num(18.75))
+    );
 }

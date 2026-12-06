@@ -3330,11 +3330,11 @@ export function go() {
             // their number less one.
             "Rounded Rectangle 2 1 10,20,100,50 A2 1 5 新しい",
             "Line Callout 1 3 2 30,40,60,60 A3 1",
-            "TextBox 4 17 50,60,80,30 A5 1",
+            "TextBox 4 17 50,60,80,30 A4 1",
             "Straight Connector 5 9 100,10,100,50 B1 1 -1 0",
             // The controls from 1025, on whole pixels.
-            "Button 1 8 99.75,99.75,72,24 B8 1",
-            "Check Box 2 8 99.75,129.75,72,24 B10 2 -4146",
+            "Button 1 8 99.75,99.75,72,24 B6 1",
+            "Check Box 2 8 99.75,129.75,72,24 B7 2 -4146",
             "edit box 1004",
             "CommandButton1 CommandButton1 300 19.5 2 CommandButton2",
             "330 10",
@@ -4269,9 +4269,9 @@ fn the_stand_in_places_shapes_on_the_rows_and_columns() {
     assert_eq!(
         printed,
         [
-            // (The workbook's rows are 13.5 pt (18 px) high, its columns 54 pt (72 px) wide.)
-            "61.5 30.75 75 37.5 B3 C6",
-            "54 27 108 27",
+            // (The workbook's rows are 18.75 pt (25 px) high, its columns 54 pt (72 px) wide.)
+            "61.5 41.25 75 37.5 B3 C5",
+            "54 37.5 108 37.5",
             // Rows 1 and 2 of 30 pt, column A of 20 characters (165 px).
             "131.25 63.75 75 37.5 B3",
             "0 C1 D2",

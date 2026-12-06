@@ -68,7 +68,9 @@ pub(crate) fn width_of_px(px: f64) -> f64 {
     };
     ((chars * 100.0 + 0.5).trunc() / 100.0).max(0.0)
 }
-const DEFAULT_ROW_HEIGHT: f64 = 18.75;
+/// The height of a row of Excel's Normal font (游ゴシック 11), in points: what a sheet without
+/// a default height of its own has.
+pub(crate) const DEFAULT_ROW_HEIGHT: f64 = 18.75;
 const DEFAULT_FONT: &str = "游ゴシック";
 const NONE: f64 = -4142.0;
 const AUTOMATIC: f64 = -4105.0;

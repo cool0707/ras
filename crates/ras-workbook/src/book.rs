@@ -750,6 +750,9 @@ impl Book {
         let mut file = umya_spreadsheet::new_file();
         if let Ok(ws) = file.sheet_mut(0) {
             ws.set_code_name("Sheet1");
+            // Excel's rows (umya-spreadsheet's new file has 13.5).
+            ws.sheet_format_properties_mut()
+                .set_default_row_height(format::DEFAULT_ROW_HEIGHT);
         }
         Book::from_file(file, true)
     }
@@ -2397,6 +2400,12 @@ impl Book {
             let default = ws.sheet_format_properties().default_column_width();
             let columns = ws.column_dimensions().to_vec();
             kept.push((default, columns));
+            // Without a default height of its own, umya-spreadsheet writes 14.25: the height
+            // the sheet is shown with (and Excel too, which ignores that) is the Normal font's.
+            if ws.sheet_format_properties().default_row_height() <= 0.0 {
+                ws.sheet_format_properties_mut()
+                    .set_default_row_height(format::DEFAULT_ROW_HEIGHT);
+            }
             if default > 0.0 {
                 ws.sheet_format_properties_mut()
                     .set_default_column_width(format::width_to_file(default));
@@ -2747,7 +2756,7 @@ mod edit;
 mod era;
 mod ext_links;
 mod format;
-pub(crate) use format::width_of_px;
+pub(crate) use format::{DEFAULT_ROW_HEIGHT, width_of_px};
 mod inspect;
 mod links;
 mod notes;
