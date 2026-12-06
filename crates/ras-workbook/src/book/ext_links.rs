@@ -290,13 +290,15 @@ impl Book {
                 continue;
             };
             let (dir, file) = split_path(&p);
+            // The separator of the path (`\` on Windows, `/` elsewhere).
+            let sep = dir.map_or("\\", |d| &p[d.len()..d.len() + 1]);
             let quoted = span.start > 0 && text.as_bytes()[span.start - 1] == b'\'';
             let rest = &text[span.end..];
             let q = |s: &str| s.replace('\'', "''");
             if quoted {
                 out.push_str(&text[last..span.start]);
                 match dir {
-                    Some(d) => out.push_str(&format!("{}\\[{}]", q(d), q(file))),
+                    Some(d) => out.push_str(&format!("{}{sep}[{}]", q(d), q(file))),
                     None => out.push_str(&format!("[{}]", q(file))),
                 }
                 last = span.end;
@@ -309,7 +311,7 @@ impl Book {
                 let sheet = &text[span.end..end];
                 out.push_str(&text[last..span.start]);
                 match dir {
-                    Some(d) => out.push_str(&format!("'{}\\[{}]{}'", q(d), q(file), q(sheet))),
+                    Some(d) => out.push_str(&format!("'{}{sep}[{}]{}'", q(d), q(file), q(sheet))),
                     None => out.push_str(&format!("[{file}]{sheet}")),
                 }
                 last = end;
