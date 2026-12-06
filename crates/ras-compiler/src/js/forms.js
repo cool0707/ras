@@ -1596,7 +1596,7 @@ parentPort.on("message", (line) => socket.write(line + "\\n"));
     function pump(cond) {
         while (cond()) {
             for (const f of loaded) f.$flush();
-            const msg = host().receive();
+            const msg = held.length ? held.shift() : host().receive();
             if (!msg) continue;
             if (!handle(msg)) return;
         }
@@ -1636,7 +1636,7 @@ parentPort.on("message", (line) => socket.write(line + "\\n"));
         for (const f of loaded) f.$flush();
         if (typeof channel.poll !== "function") return;
         for (let n = 0; n < 100; n++) {
-            const msg = channel.poll();
+            const msg = held.length ? held.shift() : channel.poll();
             if (!msg || !handle(msg)) return;
         }
     }
@@ -1672,6 +1672,47 @@ parentPort.on("message", (line) => socket.write(line + "\\n"));
         if (entry.def.ctor && form.$loaded) enter(form, () => entry.def.ctor(...args));
         return form;
     }
+    // ------------------------------------------------------------------ the forms of another Excel
+
+    /** What the host said of this process's forms while it was asked for another Excel's: handed to them first. */
+    const held = [];
+    /**
+     * The forms of another Excel the program started (spec §14.10.8), drawn by this process's
+     * host: their ids are moved by `base` there, and what the host says of them is handed back
+     * (`next`); what it says of this process's own forms meanwhile is kept for them (`held`).
+     */
+    function relay(base) {
+        const theirs = (id) => typeof id === "number" && id > base && id < base + 1000000;
+        return {
+            /** Whether this process has a host to draw forms with. */
+            available() {
+                try {
+                    return !host().closed;
+                } catch {
+                    return false;
+                }
+            },
+            send(msg) {
+                host().send(typeof msg.id === "number" ? Object.assign({}, msg, { id: msg.id + base }) : msg);
+            },
+            /** What the host says of the other Excel's forms next: waiting for it when `wait`, else null when nothing yet. */
+            next(wait) {
+                for (;;) {
+                    const c = host();
+                    if (c.closed) return { t: "disconnected" };
+                    const msg = wait ? c.receive() : typeof c.poll === "function" ? c.poll() : null;
+                    if (!msg) return null;
+                    if (msg.t === "disconnected") {
+                        held.push(msg);
+                        return msg;
+                    }
+                    if (theirs(msg.id)) return Object.assign({}, msg, { id: msg.id - base });
+                    held.push(msg);
+                }
+            },
+        };
+    }
+
     /** After the entry point: modeless forms stay up until they are closed, as in Excel. */
     function idle() {
         const open = () => [...loaded].some((f) => f.$visible);
@@ -1698,5 +1739,5 @@ parentPort.on("message", (line) => socket.write(line + "\\n"));
             return { $picture: data, Handle: 1, Type: 1 };
         },
     };
-    return { register, names, instance, create, idle, doEvents, msforms, UserForm };
+    return { register, names, instance, create, idle, doEvents, relay, msforms, UserForm };
 };

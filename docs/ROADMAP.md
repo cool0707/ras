@@ -49,7 +49,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
 | 25 | P3 | 外部リンクの更新・変更・解除（`BreakLink` など）、固定していない分割の保存 | |
-| 26 | P3 | 別の Excel のユーザーフォームの表示（今はモーダルのフォームに応答できない）、別の Excel へのこの Excel のオブジェクトの受け渡し、`GetObject` で動いている Excel につなぐ、シートプレビューの実行モードでの `OnTime` | |
+| 26 | P3 | 実機の VS Code での確認: 別の Excel のフォームをデバッグ実行のパネルに出して応答する、シートプレビューの実行モードで `OnTime` のマクロが変えたところを描き直す | 作りは済み（下の 26）。自動テストはフォームの表示先・実行モードの応答をまねたもので、VS Code のパネル自体では確かめていない |
 | 5 | P3 | 型定義にあって互換レイヤーに無いオブジェクト（`Characters`・`Validation` など）のメンバーの警告、実行するまで分からない引数（別のブックへのシートのコピーなど） | `ras check --target stand-in` の残り |
 
 シートプレビュー・`ras book edit` にあって互換レイヤーに無い操作は、下の「3 つの入口を揃える」にあります。Excel と違う結果になる既知の点は [検証状況](site/guide/status.md#検証状況) にあります。
@@ -118,7 +118,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 23 | 中断された `ras test --excel` の Excel の後片付け | テスト | §14.12.7 |
 | 24 | プロジェクトの間で共有するモジュール（`ras.toml` の `[[shared]]`） | CLI | §15.2.1、[プロジェクトの構成](site/guide/project.md) |
 | 25 | 互換レイヤーのウィンドウの情報（`Window`・外部リンク・テーブルのフィルターの `FilterMode`） | 互換レイヤー | §14.10.8 |
-| 26 | 互換レイヤーの別の Excel（`CreateObject("Excel.Application")`）・`Application.OnTime`・`Application.Run` でプロジェクトの関数を呼ぶ（残りは上） | 互換レイヤー | §14.10.8 |
+| 26 | 互換レイヤーの別の Excel（`CreateObject("Excel.Application")`）・`Application.OnTime`・`Application.Run` でプロジェクトの関数を呼ぶ。`GetObject`（動いている Excel・開いているブック・閉じたブックを隠して開く）、別の Excel へのこの Excel のオブジェクトの受け渡し（呼び出し中に呼び返す）、別の Excel のフォーム・`MsgBox` などを起動したプログラムの表示先・応答で扱う、シートプレビューの実行モード（VS Code・プレイグラウンド）での `OnTime`。Excel 2021 で測った（2026-12-06。残りは上） | 互換レイヤー | §14.10.8 |
 | 27 | `ras book edit` / `ras book samples` の図形の複製（`duplicate`）、文字・位置で図形を選ぶ（`find`） | ブックのツール | §14.14、[ブックを編集する](site/guide/book-edit.md) |
 | 33 | ブックの全シートの検索（`ras book grep`）、プロジェクトの名前の変更（`ras project rename`） | CLI・ブックのツール | §7.3、§14.14、[ブックを見る・比べる](site/guide/book.md) |
 | 34 | 互換レイヤーで図形・画像・コントロールを追加する（`Shapes.AddShape` / `AddTextbox` / `AddLine` / `AddPicture` / `AddFormControl`、`OLEObjects.Add`）、回転・重なり順（実行中だけ。保存は上の対応表） | 互換レイヤー | §14.10.8 |

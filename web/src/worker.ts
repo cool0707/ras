@@ -29,7 +29,9 @@ export type FromWorker =
     | { type: "done"; result: ReturnType<typeof runJob>; ms: number }
     | { type: "failed"; message: string }
     /** The answer of a request of the run mode (`id`: the request's; 0 for `start`). */
-    | { type: "reply"; id: number; reply: ServeReply; snapshot: ServeSnapshot | null; exited?: boolean };
+    | { type: "reply"; id: number; reply: ServeReply; snapshot: ServeSnapshot | null; exited?: boolean }
+    /** What the macros `Application.OnTime` asked for did between the requests of the run mode. */
+    | { type: "onTime"; reply: ServeReply; snapshot: ServeSnapshot | null };
 
 const post = (m: FromWorker, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(m, transfer);
 
@@ -103,6 +105,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
             await start(m);
             const output = (stream: "stdout" | "stderr", text: string) => post({ type: "output", stream, text });
             session = new ServeSession(Book as unknown as WasmBookClass, m.job, output, m.shared ? asker(m.shared) : undefined, m.forms ? formChannel(m.forms) : undefined);
+            session.onTime = (r, snapshot) => post({ type: "onTime", reply: r, snapshot }, snapshot ? [snapshot.bytes.buffer] : []);
             reply(0, { op: "start" });
         } catch (err) {
             post({ type: "failed", message: String((err && (err as Error).stack) || err) });

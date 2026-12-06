@@ -3773,26 +3773,12 @@ module.exports = function createExcel(rt, addon, options) {
         }
         Open(fileName, updateLinks, readOnly) {
             const file = path.resolve(root, rt.cstr(fileName));
-            const open = app.$books.find((b) => b.$file && path.resolve(b.$file).toLowerCase() === file.toLowerCase());
+            const open = openedBook(file);
             if (open) {
                 open.Activate();
                 return open;
             }
-            if (!fs.existsSync(file)) throw new RasError(L(`'${file}' が見つかりません。`, `'${file}' could not be found.`), 1004, "Microsoft Excel");
-            // The other Excel the program started, opening the project's workbook: the program runs in it.
-            const own = projectFile();
-            const isProject = Boolean(options.instance) && project === null && own !== null && file.toLowerCase() === own.toLowerCase();
-            const wb = new Workbook(book(() => Book.open(file)), file, isProject);
-            wb.$readOnly = opt(readOnly) !== undefined && rt.cbool(readOnly);
-            app.$sources.push(file);
-            app.$books.push(wb);
-            if (isProject) project = wb;
-            wb.Activate();
-            if (isProject) {
-                rt.ensureInit();
-                bookEvent(wb, "Open", []);
-            }
-            return wb;
+            return openBook(file, opt(readOnly) !== undefined && rt.cbool(readOnly), true);
         }
         Close() {
             for (const b of app.$books.slice()) b.Close();
@@ -3800,6 +3786,37 @@ module.exports = function createExcel(rt, addon, options) {
         *[Symbol.iterator]() {
             yield* app.$books.slice();
         }
+    }
+    /** The workbook open with file `file` (a full path), or null. */
+    function openedBook(file) {
+        const full = path.resolve(root, String(file)).toLowerCase();
+        return app.$books.find((b) => b.$file && path.resolve(b.$file).toLowerCase() === full) || null;
+    }
+    /**
+     * Opens workbook `file` (a full path): made the active one when `shown`; else with its window
+     * hidden, the active workbook staying active (`GetObject(file)`, as Excel 2021 opens it).
+     */
+    function openBook(file, readOnly, shown) {
+        if (!fs.existsSync(file)) throw new RasError(L(`'${file}' が見つかりません。`, `'${file}' could not be found.`), 1004, "Microsoft Excel");
+        // The other Excel the program started, opening the project's workbook: the program runs in it.
+        const own = projectFile();
+        const isProject = Boolean(options.instance) && project === null && own !== null && file.toLowerCase() === own.toLowerCase();
+        const wb = new Workbook(book(() => Book.open(file)), file, isProject);
+        wb.$readOnly = readOnly;
+        app.$sources.push(file);
+        app.$books.push(wb);
+        if (isProject) project = wb;
+        if (shown) wb.Activate();
+        else wb.$window.Visible = false;
+        if (isProject) {
+            rt.ensureInit();
+            bookEvent(wb, "Open", []);
+        }
+        return wb;
+    }
+    /** `GetObject(file)`: workbook `file` (a full path) opened with its window hidden. */
+    function openHidden(file) {
+        return openBook(path.resolve(root, String(file)), false, false);
     }
 
     // ------------------------------------------------------------------------ worksheet functions
@@ -6003,5 +6020,5 @@ module.exports = function createExcel(rt, addon, options) {
         fileDialog: () => new FileDialog(3),
         saved: { Font: [...FONT], Interior: [...INTERIOR], Border: [...BORDER], Borders: [...BORDER], PageSetup: ["printarea"] },
     };
-    return { application, global, runMacro, runOnTime, nextOnTime, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshotBooks, saveSnapshot, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };
+    return { application, global, runMacro, runOnTime, nextOnTime, openedBook, openHidden, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshotBooks, saveSnapshot, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };
 };

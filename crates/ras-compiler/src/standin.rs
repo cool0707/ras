@@ -114,6 +114,32 @@ const CREATABLE: &[&str] = &[
     "excel.application",
 ];
 
+/// The literal `pathName` and `className` of `getObject(...)` (by position or by name).
+fn get_object_args(args: &[Expr]) -> (Option<&str>, Option<&str>) {
+    let (mut path, mut class) = (None, None);
+    for (i, a) in args.iter().enumerate() {
+        let (slot, value) = match &a.kind {
+            ExprKind::NamedArg { name, value, .. } => (
+                if name.text.eq_ignore_ascii_case("className") {
+                    1
+                } else {
+                    0
+                },
+                value.peel(),
+            ),
+            _ => (i, a.peel()),
+        };
+        if let ExprKind::Str(s) = &value.kind {
+            match slot {
+                0 => path = Some(s.as_str()),
+                1 => class = Some(s.as_str()),
+                _ => {}
+            }
+        }
+    }
+    (path, class)
+}
+
 /// Whether a member works on the Excel stand-in (`ras run`, `ras test`, the debug run without Excel).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Availability {
@@ -489,6 +515,19 @@ impl<'a> Visit<'a> for Walker<'_> {
                 {
                     if !CREATABLE.contains(&id.trim().to_lowercase().as_str()) {
                         self.warn(callee.span, "W0512", ras_i18n::trf!("`createObject(\"{id}\")` は RAS 上の実行では作成できません（実行時エラー 429 になります）。テストでは `mockCreateObject`、`ras run` では `--replace-object` で置き換えられます", "`createObject(\"{id}\")` cannot be created when running on RAS (it raises run-time error 429). Replace it with `mockCreateObject` in tests and `--replace-object` in `ras run`"));
+                    }
+                }
+                // getObject(className: "Word.Application"): on RAS only Excel (and, with the
+                // path "", what createObject makes).
+                let is_get = matches!(info.calls.get(&e.id).map(|c| &c.target), Some(CallTarget::Host(f)) if prog.fns[*f].vba_name() == "GetObject" && prog.modules[prog.fns[*f].module].key == "vba.d");
+                if is_get {
+                    let (path, class) = get_object_args(args);
+                    if let Some(id) = class {
+                        let lower = id.trim().to_lowercase();
+                        let creates = path == Some("") && CREATABLE.contains(&lower.as_str());
+                        if !lower.starts_with("excel.") && !creates {
+                            self.warn(callee.span, "W0512", ras_i18n::trf!("`getObject` の `\"{id}\"` は RAS 上の実行では得られません（実行時エラー 429 になります。RAS 上で得られるのは Excel のオブジェクトと、パスが \"\" のとき createObject で作れるもの）", "`getObject` of `\"{id}\"` cannot be got when running on RAS (it raises run-time error 429; on RAS only Excel's objects, and with the path \"\" what createObject makes, can be got)"));
+                        }
                     }
                 }
             }

@@ -25,7 +25,7 @@ import { FormPanels } from "./forms";
 import { type Ask, type Item, rasCompletions } from "./complete";
 import { type Asks, type HoverInfo, rasHints, type SignatureInfo } from "./hover";
 import { rasLanguage } from "./formula";
-import type { Dialog, RunJob, RunResult, ServeReply } from "./runtime/run";
+import type { Dialog, RunJob, RunResult, ServeReply, ServeSnapshot } from "./runtime/run";
 import samples from "virtual:samples";
 import type { FromWorker, ToWorker } from "./worker";
 import { versioned } from "./versioned";
@@ -1583,6 +1583,8 @@ async function switchBookMode(on: boolean, frame: Window) {
                 formPanels.wait();
             } else if (m.type === "formPoll") {
                 formPanels.poll();
+            } else if (m.type === "onTime") {
+                if (bookRun === session) bookRunOnTime(session, m.reply, m.snapshot);
             } else if (m.type === "reply") {
                 const done = session.waiting.get(m.id);
                 session.waiting.delete(m.id);
@@ -1675,6 +1677,23 @@ async function bookRunEvent(m: { id: number; [key: string]: unknown }, frame: Wi
     }
     frame.postMessage({ type: "runDone", id, cancel: r.reply.cancel === true }, "*");
     if (errors.length) frame.postMessage({ type: "error", message: errors.join("\n") }, "*");
+}
+
+/** The macros `Application.OnTime` asked for ran between what was done on the sheet: the page drawn again when they changed the workbook. */
+function bookRunOnTime(session: BookRun, reply: ServeReply, snapshot: ServeSnapshot | null) {
+    const errors = runReport(reply);
+    const sheet = reply.where?.sheet ?? session.sheet;
+    if (snapshot || sheet !== session.sheet) {
+        if (snapshot) {
+            session.bytes = snapshot.bytes;
+            session.controls = snapshot.controls;
+        }
+        session.sheet = sheet;
+        session.report.push(...errors);
+        renderBook();
+        return;
+    }
+    for (const e of errors) session.console.append(el("span", "stderr", `${e}\n`));
 }
 
 /** The run mode ends: the program is stopped, the workbook shown again (`render`). */

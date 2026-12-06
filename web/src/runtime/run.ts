@@ -280,6 +280,8 @@ export interface ServeReply {
     controlsRev?: number;
     cancel?: boolean;
     snapshotError?: string;
+    /** A reply that answers no request: the macros `Application.OnTime` asked for were called. */
+    onTime?: boolean;
 }
 
 /** The project's workbook as the program has it after a request (when it changed). */
@@ -308,6 +310,8 @@ export class ServeSession {
     private controlsRev = -1;
     /** The exit code when the program ended (by itself), or null. */
     exited: number | null = null;
+    /** Told when the program says what changed without being asked (`Application.OnTime`), with the workbook when it changed. */
+    onTime: ((reply: ServeReply, snapshot: ServeSnapshot | null) => void) | null = null;
 
     constructor(Book: WasmBookClass, job: RunJob, onOutput: (stream: "stdout" | "stderr", text: string) => void, ask?: Ask, forms?: FormChannel) {
         this.out = onOutput;
@@ -343,7 +347,9 @@ export class ServeSession {
         }
         if (at > 0) this.out("stdout", `${text.slice(0, at)}\n`);
         try {
-            this.reply = JSON.parse(text.slice(at + SERVE_MARK.length)) as ServeReply;
+            const reply = JSON.parse(text.slice(at + SERVE_MARK.length)) as ServeReply;
+            if (reply.onTime === true) this.onTime?.(reply, this.snapshot(reply));
+            else this.reply = reply;
         } catch {
             // (Not an answer after all.)
         }

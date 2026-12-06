@@ -1610,6 +1610,7 @@ fn check_warns_about_what_the_stand_in_lacks() {
     debug.print(format(now(), "yyyy"), file, dict.count);
     application.run("main.f");
     application.onTime(now(), "f");
+    debug.print(getObject(className: "Excel.Application").name, getObject("", "Scripting.Dictionary").count, getObject(className: "Word.Application").name);
 }
 "#;
     let dir = project("standin", &mut sales(), &[("src/main.ras", source)]);
@@ -1641,7 +1642,8 @@ fn check_warns_about_what_the_stand_in_lacks() {
             ("W0510".to_string(), 6),
             ("W0511".to_string(), 7),
             ("W0511".to_string(), 8),
-            ("W0512".to_string(), 9)
+            ("W0512".to_string(), 9),
+            ("W0512".to_string(), 14)
         ],
         "{out}"
     );
@@ -3737,6 +3739,309 @@ export function leftOpen() {
         err.contains("Quit しなかった Excel を終了しました"),
         "{err}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `GetObject` and the objects of this Excel passed to another one on the stand-in, as Excel 2021
+/// does them: `GetObject(, "Excel.Application")` is the Excel that started the program (in
+/// another Excel too), `GetObject(file)` the workbook open with that file or the file opened
+/// with its window hidden (error 432 for no workbook), `GetObject("", class)` a new object; an
+/// object passed to the other Excel's macro is called back in this one, and comes back as itself.
+/// The other Excel's message boxes are answered as this one's, and its forms drawn by this
+/// one's host.
+#[test]
+fn the_stand_in_gets_objects_and_passes_them_to_another_excel() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("getobject", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"import { choose, answerDialog } from "dialog";
+
+export function getting() {
+    const a: object = getObject(className: "Excel.Application");
+    debug.print(a == application, typeName(a), getObject(thisWorkbook.fullName) == thisWorkbook);
+    const wb = workbooks.add();
+    wb.worksheets(1).range("A1").value = "data";
+    application.displayAlerts = false;
+    wb.saveAs(thisWorkbook.path + "\\data.xlsx");
+    wb.close(false);
+    const n = workbooks.count;
+    const b: object = getObject(thisWorkbook.path + "\\data.xlsx");
+    debug.print(typeName(b), b.name, n, workbooks.count, b.windows(1).visible, application.activeWorkbook.name, b.worksheets(1).range("A1").value);
+    debug.print(getObject(thisWorkbook.path + "\\data.xlsx") == b, workbooks.count);
+    for (const f of ["\\nosuch.xlsx", "\\src\\main.ras", "\\src"]) {
+        try {
+            getObject(thisWorkbook.path + f);
+        } catch (e) {
+            debug.print(f, e.code);
+        }
+    }
+    try {
+        getObject(className: "Word.Application");
+    } catch (e) {
+        debug.print("word", e.code);
+    }
+    try {
+        getObject("");
+    } catch (e) {
+        debug.print("empty", e.code);
+    }
+    const d: object = getObject("", "Scripting.Dictionary");
+    const x: object = getObject("", "Excel.Application");
+    debug.print(typeName(d), x == application, x.visible, x.workbooks.count);
+    x.quit();
+}
+
+export function passing() {
+    const xl: object = createObject("Excel.Application");
+    xl.workbooks.open(thisWorkbook.fullName, 0, true);
+    const ws = thisWorkbook.worksheets(1);
+    debug.print(xl.run("main.took", ws, ws.range("B2")));
+    debug.print(ws.range("A1").value);
+    const back: object = xl.run("main.giveBack", ws);
+    debug.print(back == ws, typeName(back));
+    const d: object = createObject("Scripting.Dictionary");
+    debug.print(xl.run("main.countOf", d), d.count);
+    const o = workbooks.add();
+    application.displayAlerts = false;
+    o.saveAs(thisWorkbook.path + "\\other.xlsx");
+    debug.print(xl.run("main.inOther", o.fullName));
+    debug.print(xl.run("main.asking"));
+    xl.run("main.answering", "別名");
+    debug.print("choose", xl.run("main.choosing"));
+    xl.quit();
+}
+
+export function took(ws: object, r: object): string {
+    ws.range("A1").value = "set by other";
+    return `${typeName(ws)} ${ws.name} ${typeName(r)} ${r.address()} ${ws.parent.name} ${ws.application == application}`;
+}
+
+export function giveBack(ws: object): object {
+    return ws;
+}
+
+export function countOf(d: object): string {
+    d.add("k", 1);
+    return `${typeName(d)} ${d.count}`;
+}
+
+export function inOther(file: string): string {
+    const a: object = getObject(className: "Excel.Application");
+    const g: object = getObject(file);
+    return `${a == application} ${a.workbooks.count} ${g.application == application} ${workbooks.count}`;
+}
+
+export function asking(): string {
+    return `${msgBox("続けますか？", vbYesNo)}`;
+}
+
+export function answering(a: string) {
+    answerDialog(a);
+}
+
+export function choosing(): int {
+    return choose("保存しますか？", ["保存", "別名", "やめる"], title: "保存");
+}
+
+export function shown() {
+    const xl: object = createObject("Excel.Application");
+    xl.workbooks.open(thisWorkbook.fullName, 0, true);
+    const r = xl.run("main.choosing");
+    xl.quit();
+    debug.print("shown", r);
+}
+"#,
+    )
+    .unwrap();
+    let printed = |args: &[&str]| {
+        let (code, out, err) = ras(&dir, args);
+        assert_eq!(code, 0, "{out}{err}");
+        out.lines()
+            .filter(|l| !l.starts_with("[ras]"))
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    let out = printed(&["run", "getting", "--no-diff"]);
+    assert_eq!(
+        out,
+        [
+            "true Application true",
+            "Workbook data.xlsx 1 2 false Book.xlsx data",
+            "true 2",
+            "\\nosuch.xlsx 432",
+            "\\src\\main.ras 432",
+            "\\src 432",
+            "word 429",
+            "empty 5",
+            "Dictionary false false 0",
+        ],
+        "{out:?}"
+    );
+    let out = printed(&["run", "passing", "--no-diff", "--msgbox", "vbNo"]);
+    assert_eq!(
+        out,
+        [
+            "Worksheet Sheet1 Range $B$2 Book.xlsx false",
+            "set by other",
+            "true Worksheet",
+            "Dictionary 1 1",
+            "false 2 false 1",
+            "[MsgBox] 続けますか？ → vbNo",
+            "7",
+            "choose 1",
+        ],
+        "{out:?}"
+    );
+    // The other Excel's modal form, drawn by this one's host (here a stand-in for VS Code's,
+    // which presses the second button).
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let host = std::thread::spawn(move || {
+        use std::io::{BufRead, Write};
+        let (socket, _) = listener.accept().unwrap();
+        let mut writer = socket.try_clone().unwrap();
+        let mut seen = Vec::new();
+        for line in std::io::BufReader::new(socket).lines() {
+            let Ok(line) = line else { break };
+            let msg: serde_json::Value = serde_json::from_str(&line).unwrap();
+            let t = msg["t"].as_str().unwrap_or("").to_string();
+            if t == "show" {
+                seen.push(format!(
+                    "show {} {}",
+                    msg["id"].as_i64().unwrap_or(0) >= 1_000_000,
+                    msg["modal"]
+                ));
+                writeln!(
+                    writer,
+                    "{}",
+                    serde_json::json!({ "t": "click", "control": "btn2", "id": msg["id"] })
+                )
+                .unwrap();
+            } else if t == "hide" {
+                seen.push("hide".into());
+                break;
+            }
+        }
+        seen
+    });
+    let out = Command::new(env!("CARGO_BIN_EXE_ras"))
+        .args(["run", "shown", "--no-diff"])
+        .current_dir(&dir)
+        .env_remove("RAS_NODE")
+        .env("RAS_LANG", "ja")
+        .env("RAS_BOOK_ADDON", addon())
+        .env("RAS_FORM_HOST", port.to_string())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(
+        out.status.success(),
+        "{text}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("shown 2"), "{text}");
+    assert_eq!(host.join().unwrap(), ["show true true", "hide"]);
+    // Without a host, the other Excel's modal form cannot be answered (as this one's).
+    let (code, _, err) = ras(&dir, &["run", "shown", "--no-diff"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("429"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The run mode of the sheet preview (`ras-main.js --serve`) calls the macros `Application.OnTime`
+/// asked for between the requests, and tells it by a reply of its own (`id` 0, `onTime`).
+#[test]
+fn the_run_mode_calls_on_time() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("serve-ontime", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"export function schedule() {
+    application.onTime(now() + timeSerial(0, 0, 1), "main.tick");
+}
+
+export function tick() {
+    Sheet1.range("E1").value = "ticked";
+    debug.print("tick");
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["build", "--target", "js"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let mut child = Command::new("node")
+        .arg(dir.join("build/debug/ras-main.js"))
+        .arg("--serve")
+        .arg(dir.join("snap"))
+        .current_dir(&dir)
+        .env("RAS_BOOK_ADDON", addon())
+        .env("RAS_LANG", "ja")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("node");
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    {
+        use std::io::Write;
+        writeln!(stdin, r#"{{"id":1,"op":"start"}}"#).unwrap();
+        writeln!(
+            stdin,
+            r#"{{"id":2,"op":"macro","sheet":"Sheet1","object":"","macro":"main.schedule"}}"#
+        )
+        .unwrap();
+        stdin.flush().unwrap();
+    }
+    let mut seen = Vec::new();
+    let mut pushed = None;
+    while pushed.is_none() {
+        let line = rx
+            .recv_timeout(std::time::Duration::from_secs(15))
+            .unwrap_or_else(|_| panic!("no reply of OnTime: {seen:?}"));
+        match line.strip_prefix("\u{1e}RAS ") {
+            Some(json) => {
+                let reply = serde_json::from_str::<serde_json::Value>(json).unwrap();
+                if reply["onTime"] == true {
+                    pushed = Some(reply);
+                } else {
+                    seen.push(format!("reply {} {}", reply["id"], reply["ok"]));
+                }
+            }
+            None if !line.starts_with("[ras]") => seen.push(line),
+            None => {}
+        }
+    }
+    drop(stdin);
+    let _ = child.wait();
+    assert_eq!(seen, ["reply 1 true", "reply 2 true", "tick"]);
+    let reply = pushed.unwrap();
+    assert_eq!(reply["id"], 0);
+    assert_eq!(reply["ok"], true);
+    // The workbook written for the panel has what the macro changed.
+    let (code, dump, err) = ras(
+        &dir,
+        &["book", "dump", "snap/book-0.xlsx", "--sheet", "Sheet1"],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(dump.contains("ticked"), "{dump}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
