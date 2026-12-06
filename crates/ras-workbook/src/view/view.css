@@ -711,6 +711,12 @@ td.haserr { position: relative; }
 td .errmark { position: absolute; top: 0; left: 0; width: 0; height: 0; border-style: solid; border-width: 6px 6px 0 0; border-color: #008000 transparent transparent transparent; pointer-events: none; }
 td .notemark { position: absolute; top: 0; right: 0; width: 0; height: 0; border-style: solid; border-width: 0 6px 6px 0; border-color: transparent #d00 transparent transparent; pointer-events: none; }
 .notebox { position: fixed; z-index: 12; max-width: 260px; padding: 4px 6px; background: #ffffe1; border: 1px solid #767676; box-shadow: 2px 2px 4px rgba(0, 0, 0, .25); color: #000; font: 9pt var(--ui-font); white-space: pre-wrap; pointer-events: none; }
+/* 色フィルター: the colors and the icons of a column, each with its swatch. */
+.menu.colorfilters button { display: flex; align-items: center; gap: 8px; }
+.menu.colorfilters .swatch { flex: none; display: inline-block; width: 28px; height: 14px; border: 1px solid #8a8a8a; box-sizing: border-box; }
+.menu.colorfilters .swatch.none { background: linear-gradient(to top right, #fff calc(50% - 1px), #c00 calc(50% - 1px), #c00 calc(50% + 1px), #fff calc(50% + 1px)); }
+.menu.colorfilters .swatch.icon { width: 16px; height: 16px; border: 0; }
+.menu.colorfilters .swatch.icon svg { width: 16px; height: 16px; }
 .notebox b { display: block; }
 /* スレッド形式のコメント: the mark of the cell (purple, as Excel's), the thread while the mouse
    is on the cell, and the dialog of the thread. */

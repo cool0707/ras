@@ -68,6 +68,30 @@ pub(crate) use setup::{
 };
 pub use setup::{SetupChange, TitleLines};
 pub use tabs::BookProtect;
+
+/// The icon sets of conditional formats, as the file names them (`XlIconSet` 1 to 20).
+pub const ICON_SETS: [&str; 20] = [
+    "3Arrows",
+    "3ArrowsGray",
+    "3Flags",
+    "3TrafficLights1",
+    "3TrafficLights2",
+    "3Signs",
+    "3Symbols",
+    "3Symbols2",
+    "4Arrows",
+    "4ArrowsGray",
+    "4RedToBlack",
+    "4Rating",
+    "4TrafficLights",
+    "5Arrows",
+    "5ArrowsGray",
+    "5Rating",
+    "5Quarters",
+    "3Stars",
+    "3Triangles",
+    "5Boxes",
+];
 pub(crate) use tabs::{
     book_protection, hash_fits, hashed, hidden_headings, protections, wrong_book_password,
 };
@@ -746,14 +770,76 @@ fn column_of(o: &Json, key: &str) -> Result<u32> {
 }
 
 /// What a column of the filter shows: `values` (and `blanks`), `criteria` (one or two
-/// comparisons `[op, value]`, op one of = <> > >= < <=, the value with `*` and `?`; `and`), or
-/// `top` / `bottom` (how many, `percent`).
+/// comparisons `[op, value]`, op one of = <> > >= < <=, the value with `*` and `?`; `and`),
+/// `top` / `bottom` (how many, `percent`), or what the cells look like: `fillColor` (`#RRGGBB`,
+/// or `none` for no fill), `fontColor` (`#RRGGBB`, or `auto` for the automatic color), `icon`
+/// (`{ set, index }`, the icon of a conditional format's icon set from 1, or `none`).
 fn criterion_of(o: &Json) -> Result<crate::book::FilterCriterion> {
     use crate::book::FilterCriterion as C;
     let text = |v: &Json| match v {
         Json::String(s) => s.clone(),
         other => other.to_string(),
     };
+    for (key, plain) in [("fillColor", "none"), ("fontColor", "auto")] {
+        let Some(v) = o.get(key) else {
+            continue;
+        };
+        let color = match v.as_str() {
+            Some(s) if s == plain => gridcraft_model::Color::Auto,
+            Some(s) => {
+                let hex = s.trim_start_matches('#');
+                (hex.len() == 6)
+                    .then(|| gridcraft_model::Color::from_hex(hex))
+                    .flatten()
+                    .ok_or_else(|| {
+                        ras_i18n::trf!(
+                            "`{key}` は #RRGGBB か `{plain}` です",
+                            "`{key}` is #RRGGBB or `{plain}`"
+                        )
+                    })?
+            }
+            None => {
+                return Err(ras_i18n::trf!(
+                    "`{key}` は #RRGGBB か `{plain}` です",
+                    "`{key}` is #RRGGBB or `{plain}`"
+                ));
+            }
+        };
+        return Ok(if key == "fillColor" {
+            C::FillColor(color)
+        } else {
+            C::FontColor(color)
+        });
+    }
+    if let Some(v) = o.get("icon") {
+        let wrong = || {
+            ras_i18n::tr!("`icon` は { \"set\": \"3TrafficLights1\", \"index\": 1 }（アイコン セットの名前と、値の小さいほうから数えた番号）か \"none\" です", "`icon` is { \"set\": \"3TrafficLights1\", \"index\": 1 } (the name of the icon set, and the icon's number from the lowest values) or \"none\"").to_string()
+        };
+        if v.as_str() == Some("none") {
+            return Ok(C::Icon {
+                set: "3Arrows".to_string(),
+                id: None,
+            });
+        }
+        let set = v.get("set").and_then(Json::as_str).ok_or_else(wrong)?;
+        if !crate::patch::ICON_SETS.contains(&set) {
+            return Err(ras_i18n::trf!(
+                "アイコン セット `{set}` はありません（{}）",
+                "There is no icon set `{set}` ({})",
+                crate::patch::ICON_SETS.join(ras_i18n::tr!("・", ", "))
+            ));
+        }
+        let count = set.as_bytes()[0] - b'0';
+        let index = v
+            .get("index")
+            .and_then(Json::as_u64)
+            .filter(|n| (1..=u64::from(count)).contains(n))
+            .ok_or_else(wrong)?;
+        return Ok(C::Icon {
+            set: set.to_string(),
+            id: Some(index as u32 - 1),
+        });
+    }
     if let Some(list) = o.get("criteria").and_then(Json::as_array) {
         let test = |v: &Json| -> Result<(String, String)> {
             let pair = v.as_array().filter(|p| p.len() == 2);
@@ -811,8 +897,8 @@ fn criterion_of(o: &Json) -> Result<crate::book::FilterCriterion> {
             .get("values")
             .and_then(Json::as_array)
             .ok_or(ras_i18n::tr!(
-                "`values`・`criteria`・`top`・`bottom` のどれかを指定してください",
-                "Give one of `values`, `criteria`, `top` or `bottom`"
+                "`values`・`criteria`・`top`・`bottom`・`fillColor`・`fontColor`・`icon` のどれかを指定してください",
+                "Give one of `values`, `criteria`, `top`, `bottom`, `fillColor`, `fontColor` or `icon`"
             ))?
             .iter()
             .map(text)
@@ -2422,6 +2508,7 @@ pub fn apply(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
 
 fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
     let mut bytes = bytes.to_vec();
+    FILTER_FORMATS.with(|f| f.set(false));
     // Edits that move no cells are made together; one that does (an insertion, a deletion) on
     // its own: where the cells of the file go is then one plain mapping.
     let mut at = 0;
@@ -2726,7 +2813,18 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
         };
         at = end;
     }
+    // A filter by a color names a format of the styles: written once the cells are, when a
+    // filter that has one was written (`structure::filter`).
+    if FILTER_FORMATS.with(|f| f.replace(false)) {
+        bytes = conditional::filter_formats(&bytes)?;
+    }
     Ok(bytes)
+}
+
+thread_local! {
+    /// A sheet's filter was written with a criterion by color whose format is still to be put
+    /// into the styles (`conditional::filter_formats`).
+    pub(crate) static FILTER_FORMATS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// For edits that give cells a cell style (`format`'s `style`: `Hyperlink`, `Normal`): the

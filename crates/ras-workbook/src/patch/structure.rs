@@ -629,6 +629,10 @@ pub(super) fn filter(
             }
         }
     }
+    // (A criterion by color: its format goes into the styles once the sheets are written.)
+    if columns.contains("dxfId=\"@") {
+        super::FILTER_FORMATS.with(|f| f.set(true));
+    }
     if columns.is_empty() {
         xml.push_str("/>");
     } else {

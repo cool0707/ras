@@ -266,7 +266,67 @@
         const name = head && head.t ? `"${head.t}"` : T(`"(列 ${column})"`, `"(Column ${column})"`);
         const clear = filterItem(pop, "clear", T(`${name} からフィルターをクリア`, `Clear Filter From ${name}`), "C", now ? () => postEdit([{ op: "filterBy", sheet: sheet.name, column, clear: true }]) : null);
         if (now) clear.dataset.clear = "1";
-        filterSub(pop, T("色フィルター", "Filter by Color"), "I");
+        // 色フィルター: the fills, the font colors and the icons the cells of the column show
+        // (with what the conditional formats give them), as Excel offers them.
+        const shows = { fills: new Set(), fonts: new Set(), icons: new Set(), noFill: false, autoFont: false, noIcon: false };
+        for (let r = r1 + 1; r <= r2; r++) {
+            const cell = v.cells.get(r * KEY + at.c);
+            const css = cssOf(sheet, r, at.c, cell);
+            const fill = /(?:^|;)background:(#[0-9A-Fa-f]{6})/.exec(css);
+            if (fill) shows.fills.add(fill[1].toUpperCase());
+            else shows.noFill = true;
+            const font = /(?:^|;)color:(#[0-9A-Fa-f]{6})/.exec(css);
+            if (font) shows.fonts.add(font[1].toUpperCase());
+            else shows.autoFont = true;
+            if (cell && cell.ic) shows.icons.add(cell.ic);
+            else shows.noIcon = true;
+        }
+        const byColor = (change) => () => postEdit([{ op: "filterBy", sheet: sheet.name, column, ...change }]);
+        const colored = shows.fills.size > 0 || shows.fonts.size > 0 || shows.icons.size > 0;
+        const colorMenu = filterSub(
+            pop,
+            T("色フィルター", "Filter by Color"),
+            "I",
+            colored
+                ? (sub) => {
+                      sub.classList.add("colorfilters");
+                      const section = (title) => sub.appendChild(el("div", "phead", title));
+                      const swatch = (label, color, act, on) => {
+                          const b = popItem(sub, label, act);
+                          const mark = el("i", "swatch");
+                          if (color) mark.style.background = color;
+                          else mark.classList.add("none");
+                          b.insertBefore(mark, b.firstChild);
+                          if (on) b.classList.add("on");
+                          return b;
+                      };
+                      if (shows.fills.size > 0) {
+                          section(T("セルの色でフィルター", "Filter by Cell Color"));
+                          for (const c of shows.fills) swatch(c, c, byColor({ fillColor: c }), !!now && now.fill === c);
+                          if (shows.noFill) swatch(T("塗りつぶしなし", "No Fill"), null, byColor({ fillColor: "none" }), !!now && now.fill === null);
+                      }
+                      if (shows.fonts.size > 0) {
+                          section(T("フォントの色でフィルター", "Filter by Font Color"));
+                          for (const c of shows.fonts) swatch(c, c, byColor({ fontColor: c }), !!now && now.font === c);
+                          if (shows.autoFont) swatch(T("自動", "Automatic"), "#000000", byColor({ fontColor: "auto" }), !!now && now.font === null);
+                      }
+                      if (shows.icons.size > 0) {
+                          section(T("セルのアイコンでフィルター", "Filter by Cell Icon"));
+                          for (const key of [...shows.icons].sort()) {
+                              const [set, index] = key.split(":");
+                              const on = !!now && !!now.icon && now.icon.set === set && now.icon.index === Number(index);
+                              const b = popItem(sub, T(`アイコン ${Number(index) + 1}`, `Icon ${Number(index) + 1}`), byColor({ icon: { set, index: Number(index) + 1 } }));
+                              const mark = el("i", "swatch icon");
+                              mark.innerHTML = (sheet.icons || {})[key] || "";
+                              b.insertBefore(mark, b.firstChild);
+                              if (on) b.classList.add("on");
+                          }
+                          if (shows.noIcon) swatch(T("セルのアイコンなし", "No Cell Icon"), null, byColor({ icon: "none" }), !!now && now.icon === null);
+                      }
+                  }
+                : null,
+        );
+        if (now && (now.fill !== undefined || now.font !== undefined || now.icon !== undefined)) colorMenu.classList.add("set");
         // The filters of the column's kind, as Excel's submenu: each opens the comparisons
         // ("オートフィルター オプション") with its comparison chosen.
         const custom = (preset) => () => askCustomFilter(column, now, allTexts, preset);

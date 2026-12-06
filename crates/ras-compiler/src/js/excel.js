@@ -1135,6 +1135,21 @@ module.exports = function createExcel(rt, addon, options) {
             let criterion = null;
             if (op >= 3 && op <= 6) {
                 criterion = { kind: "top", bottom: op === 4 || op === 6, percent: op >= 5, count: number(criteria1, 10) };
+            } else if (op === 8 || op === 9) {
+                // xlFilterCellColor / xlFilterFontColor: the rows whose cell shows the color
+                // (its own, or the one a conditional format gives it).
+                if (c1 === undefined) fail(L("AutoFilter の Criteria1（色）", "Criteria1 (the color) of AutoFilter"));
+                criterion = { kind: op === 8 ? "fill" : "font", color: rt.cnum(c1) };
+            } else if (op === 12 || op === 13) {
+                // xlFilterNoFill / xlFilterAutomaticFontColor.
+                criterion = { kind: op === 12 ? "fill" : "font", color: null };
+            } else if (op === 10) {
+                // xlFilterIcon: an icon of `Workbook.IconSets`.
+                if (!(c1 && c1.$typeName === "Icon")) fail(L("AutoFilter の Criteria1（アイコン）", "Criteria1 (the icon) of AutoFilter"));
+                criterion = { kind: "icon", set: c1.$set, index: c1.Index };
+            } else if (op === 14) {
+                // xlFilterNoIcon.
+                criterion = { kind: "icon" };
             } else if (Array.isArray(c1)) {
                 const values = c1.flat().map((v) => rt.cstr(v).replace(/^=/, ""));
                 criterion = { kind: "values", values: values.filter((v) => v !== ""), blanks: values.includes("") };
@@ -1142,7 +1157,7 @@ module.exports = function createExcel(rt, addon, options) {
                 const c2 = opt(criteria2);
                 criterion = { kind: "custom", a: comparison(c1), b: c2 === undefined ? null : comparison(c2), and: op !== 2 };
             } else if (op > 7) {
-                fail(L("色やアイコンによるフィルターには対応していません", "filtering by color or icon is not supported"));
+                fail(L("日付などの動的なフィルター（xlFilterDynamic）には対応していません", "dynamic filters (xlFilterDynamic) are not supported"));
             }
             book(() => b.setFilter(i, f, criterion));
             calculated(sheet.$wb, false);
@@ -3146,6 +3161,32 @@ module.exports = function createExcel(rt, addon, options) {
     // `CommentThreaded`, `Worksheet.CommentsThreaded`, as Microsoft 365 has them. (Excel 2021
     // does not offer them to VBA: there they raise error 1004, and the comments show as notes.)
     // They are the workbook's, saved with it.
+    // The icon sets of conditional formats (`Workbook.IconSets`, by `XlIconSet`), each with its
+    // icons from the one of the lowest values.
+    const iconSets = (() => {
+        const counts = [3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 3, 3, 5];
+        const sets = counts.map((count, i) => {
+            const set = { $typeName: "IconSet", ID: i + 1, Count: count, Application: null };
+            set.Item = (n) => {
+                const index = rt.cnum(n);
+                if (!(index >= 1 && index <= count)) rt.raise(9);
+                return { $typeName: "Icon", $set: i + 1, Index: Math.floor(index), Parent: set };
+            };
+            return set;
+        });
+        return {
+            $typeName: "IconSets",
+            Count: sets.length,
+            Item: (n) => {
+                const index = rt.cnum(n);
+                if (!(index >= 1 && index <= sets.length)) rt.raise(9);
+                return sets[Math.floor(index) - 1];
+            },
+            *[Symbol.iterator]() {
+                yield* sets;
+            },
+        };
+    })();
     // An author of comments: a user of the computer, by name.
     const authorOf = (name) => ({ $typeName: "Author", Name: name, UserID: name, ProviderID: "None", Application: appProxy });
     function threadsOf(sheet) {
@@ -3975,6 +4016,10 @@ module.exports = function createExcel(rt, addon, options) {
          */
         get ProtectStructure() {
             return book(() => this.$book.bookProtection()).structure;
+        }
+        /** `IconSets`: the icon sets of conditional formats (`XlIconSet`), for `AutoFilter` with `xlFilterIcon`. */
+        get IconSets() {
+            return iconSets;
         }
         /** (Excel no longer protects the windows of a workbook: always False.) */
         get ProtectWindows() {
@@ -7069,6 +7114,9 @@ module.exports = function createExcel(rt, addon, options) {
             FileDialogFilter: dialog.Filters.Add("", ""),
             FileDialogSelectedItems: dialog.SelectedItems,
             CommentsThreaded: getter(Worksheet, "CommentsThreaded", {}),
+            IconSets: iconSets,
+            IconSet: iconSets.Item(1),
+            Icon: iconSets.Item(1).Item(1),
             Author: authorOf(""),
         };
     };

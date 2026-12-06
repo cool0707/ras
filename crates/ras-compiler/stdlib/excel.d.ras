@@ -810,6 +810,13 @@ declare namespace Excel {
         readonly Names: Names;
 
         /**
+         * 条件付き書式のアイコン セットのコレクション（`XlIconSet` で引く。アイコンでのフィルターに使う）。
+         * @en The icon sets of conditional formats (indexed by `XlIconSet`; used to filter by an icon).
+         * @see https://learn.microsoft.com/office/vba/api/excel.workbook.iconsets
+         */
+        readonly IconSets: IconSets;
+
+        /**
          * ブックを表示しているウィンドウのコレクション。
          * @en The collection of windows showing the workbook.
          * @see https://learn.microsoft.com/office/vba/api/excel.workbook.windows
@@ -5603,6 +5610,39 @@ declare namespace Excel {
     }
 
     /**
+     * 条件付き書式のアイコン セットのコレクション。
+     * @en The collection of the icon sets of conditional formats.
+     * @see https://learn.microsoft.com/office/vba/api/excel.iconsets
+     */
+    interface IconSets {
+        (index: any): IconSet;
+        Item(index: any): IconSet;
+        readonly Count: int;
+    }
+
+    /**
+     * 条件付き書式のアイコン セット。
+     * @en An icon set of conditional formats.
+     * @see https://learn.microsoft.com/office/vba/api/excel.iconset
+     */
+    interface IconSet {
+        (index: any): Icon;
+        Item(index: any): Icon;
+        readonly Count: int;
+        readonly ID: int;
+    }
+
+    /**
+     * アイコン セットのアイコン（値の小さいほうから 1、2、…）。
+     * @en An icon of an icon set (1, 2, … from the lowest values).
+     * @see https://learn.microsoft.com/office/vba/api/excel.icon
+     */
+    interface Icon {
+        readonly Index: int;
+        readonly Parent: IconSet;
+    }
+
+    /**
      * オートフィルターで 2 つの条件を結ぶ演算子や、フィルターの種類を指定する。
      * @en Specifies the operator that joins two AutoFilter criteria, or the type of filter.
      * @see https://learn.microsoft.com/office/vba/api/excel.xlautofilteroperator
@@ -5611,10 +5651,13 @@ declare namespace Excel {
         xlAnd = 1,
         xlBottom10Items = 4,
         xlBottom10Percent = 6,
+        xlFilterAutomaticFontColor = 13,
         xlFilterCellColor = 8,
         xlFilterDynamic = 11,
         xlFilterFontColor = 9,
         xlFilterIcon = 10,
+        xlFilterNoFill = 12,
+        xlFilterNoIcon = 14,
         xlFilterValues = 7,
         xlOr = 2,
         xlTop10Items = 3,

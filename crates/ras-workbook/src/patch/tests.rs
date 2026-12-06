@@ -6151,3 +6151,133 @@ fn threaded_comments_written_as_microsoft_365_writes_them() {
         "{notes}"
     );
 }
+
+#[test]
+fn a_filter_by_color_or_icon() {
+    // Ten rows as in the check with Excel 2021: fills and font colors in M, a conditional
+    // format's fill in N, traffic lights in O.
+    let mut rows = String::from(r#"[["name","n","icon"]"#);
+    for r in 2..=11 {
+        rows.push_str(&format!(r#",["r{r}",{r},{r}]"#));
+    }
+    rows.push(']');
+    let made = apply(
+        BOOK,
+        &ops(&format!(
+            r##"[{{"op":"values","at":"M1","rows":{rows}}},
+            {{"op":"format","range":"M2","set":{{"fill":"#FFFF00"}}}},{{"op":"format","range":"M5","set":{{"fill":"#FFFF00","color":"#FF0000"}}}},
+            {{"op":"format","range":"M3","set":{{"fill":"#FF0000"}}}},{{"op":"format","range":"M4","set":{{"color":"#FF0000"}}}},{{"op":"format","range":"M6","set":{{"color":"#0000FF"}}}},
+            {{"op":"conditional","range":"N2:N11","type":"cellIs","operator":"greaterThan","values":["8"],"format":{{"fill":"#92D050"}}}},{{"op":"format","range":"N2","set":{{"fill":"#92D050"}}}},
+            {{"op":"conditional","range":"O2:O11","type":"iconSet","icons":"3TrafficLights1"}},
+            {{"op":"filter","range":"M1:O11"}}]"##
+        )),
+    )
+    .unwrap();
+    // The rows of M2:M11 left shown (as Excel 2021 leaves them for the same filters).
+    let shown = |bytes: &[u8]| -> Vec<u32> {
+        let book = Book::open_bytes(bytes).unwrap();
+        (2..=11)
+            .filter(|r| book.hidden(0, false, r - 1, r - 1) != Some(true))
+            .collect()
+    };
+    let by = |from: &[u8], column: &str, what: &str| {
+        apply(
+            from,
+            &ops(&format!(
+                r##"{{"op":"filterBy","column":"{column}",{what}}}"##
+            )),
+        )
+        .unwrap()
+    };
+    let yellow = by(&made, "M", r##""fillColor":"#FFFF00""##);
+    assert_eq!(shown(&yellow), [2, 5]);
+    // Written as Excel writes it: the criterion names a format of the styles.
+    let xml = part(&yellow, "xl/worksheets/sheet1.xml");
+    let dxf = xml
+        .split(r#"<filterColumn colId="0"><colorFilter dxfId=""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or_else(|| panic!("{xml}"));
+    let styles = part(&yellow, "xl/styles.xml");
+    let formats: Vec<&str> = styles.split("<dxf>").skip(1).collect();
+    assert!(
+        formats[dxf].starts_with(r#"<fill><patternFill patternType="solid"><fgColor rgb="FFFFFF00"/><bgColor rgb="FFFFFFFF"/></patternFill></fill></dxf>"#),
+        "{styles}"
+    );
+    assert_eq!(shown(&by(&made, "M", r##""fillColor":"#FF0000""##)), [3]);
+    assert_eq!(
+        shown(&by(&made, "M", r##""fillColor":"#123456""##)),
+        [] as [u32; 0]
+    );
+    assert_eq!(
+        shown(&by(&made, "M", r#""fillColor":"none""#)),
+        [4, 6, 7, 8, 9, 10, 11]
+    );
+    let red = by(&made, "M", r##""fontColor":"#FF0000""##);
+    assert_eq!(shown(&red), [4, 5]);
+    assert!(part(&red, "xl/worksheets/sheet1.xml").contains(r#"" cellColor="0"/>"#));
+    assert_eq!(
+        shown(&by(&made, "M", r#""fontColor":"auto""#)),
+        [2, 3, 7, 8, 9, 10, 11]
+    );
+    // What a conditional format shows counts.
+    assert_eq!(
+        shown(&by(&made, "N", r##""fillColor":"#92D050""##)),
+        [2, 9, 10, 11]
+    );
+    assert_eq!(
+        shown(&by(&made, "N", r#""fillColor":"none""#)),
+        [3, 4, 5, 6, 7, 8]
+    );
+    // The icons, from the one of the lowest values.
+    let low = by(&made, "O", r#""icon":{"set":"3TrafficLights1","index":1}"#);
+    assert_eq!(shown(&low), [2, 3, 4]);
+    assert!(part(&low, "xl/worksheets/sheet1.xml").contains(r#"<filterColumn colId="2"><iconFilter iconSet="3TrafficLights1" iconId="0"/></filterColumn>"#));
+    assert_eq!(
+        shown(&by(
+            &made,
+            "O",
+            r#""icon":{"set":"3TrafficLights1","index":3}"#
+        )),
+        [9, 10, 11]
+    );
+    assert_eq!(
+        shown(&by(&made, "O", r#""icon":{"set":"3Arrows","index":1}"#)),
+        [] as [u32; 0]
+    );
+    assert_eq!(shown(&by(&made, "O", r#""icon":"none""#)), [] as [u32; 0]);
+    // Read back from the file, the filters go on from each other: another column, and cleared.
+    let both = by(&yellow, "N", r#""criteria":[[">=","5"]]"#);
+    assert_eq!(shown(&both), [5]);
+    let xml = part(&both, "xl/worksheets/sheet1.xml");
+    assert!(
+        xml.contains("<colorFilter dxfId=") && xml.contains("<customFilters"),
+        "{xml}"
+    );
+    let book = Book::open_bytes(&both).unwrap();
+    assert!(book.filter_mode(0));
+    let cleared = apply(
+        &both,
+        &ops(r#"{"op":"filterBy","column":"N","clear":true}"#),
+    )
+    .unwrap();
+    assert_eq!(shown(&cleared), [2, 5]);
+    let none = apply(
+        &cleared,
+        &ops(r#"{"op":"filterBy","column":"M","clear":true}"#),
+    )
+    .unwrap();
+    assert_eq!(shown(&none), [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    assert!(!part(&none, "xl/worksheets/sheet1.xml").contains("colorFilter"));
+    // What it does not take.
+    for bad in [
+        r#"{"op":"filterBy","column":"M","fillColor":"yellow"}"#,
+        r#"{"op":"filterBy","column":"M","fontColor":"none"}"#,
+        r#"{"op":"filterBy","column":"M","icon":{"set":"3Lights","index":1}}"#,
+        r#"{"op":"filterBy","column":"M","icon":{"set":"3Arrows","index":4}}"#,
+    ] {
+        let o: Json = serde_json::from_str(bad).unwrap();
+        assert!(parse_ops(&o, Some("Data")).is_err(), "{bad}");
+    }
+}

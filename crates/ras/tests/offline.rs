@@ -1713,8 +1713,7 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
             ("W0513".to_string(), 4),
             ("W0513".to_string(), 6),
             ("W0510".to_string(), 7),
-            // `ws.copy()` makes a new workbook on RAS too.
-            ("W0514".to_string(), 12),
+            // `ws.copy()` makes a new workbook on RAS too; a filter by a color is the stand-in's.
             ("W0514".to_string(), 14),
             // The objects of the stand-in made as it goes (`Characters`, `SortField`, `ListRows`).
             ("W0510".to_string(), 17),
@@ -4621,6 +4620,138 @@ export function keep() {
         1,
         "{dump}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `Range.AutoFilter` by a color (spec §14.10.8): the same program gave these lines on Excel
+/// 2021 (the fill and the font's color of the cells, no fill, the automatic font color, what a
+/// conditional format shows, with a filter of another column, replaced by a filter by values).
+#[test]
+fn the_stand_in_filters_by_color_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-colorfilter", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r##"function log(s: string) {
+    debug.print(s);
+}
+
+function shown(ws: Excel.Worksheet): string {
+    let out = "";
+    for (let r = 2; r <= 11; r++) if (!ws.rows(r).hidden) out += `${r} `;
+    return `[${out.trim()}] ${ws.filterMode}`;
+}
+
+export function go() {
+    const ws = thisWorkbook.worksheets.add();
+    ws.name = "C";
+    ws.range("A1:C1").value = [["name", "n", "icon"]];
+    for (let r = 2; r <= 11; r++) {
+        ws.cells(r, 1).value = `r${r}`;
+        ws.cells(r, 2).value = r;
+        ws.cells(r, 3).value = r;
+    }
+    ws.range("A2").interior.color = 65535;
+    ws.range("A5").interior.color = 65535;
+    ws.range("A3").interior.color = 255;
+    ws.range("A7").interior.color = 12874308;
+    ws.range("A4").font.color = 255;
+    ws.range("A5").font.color = 255;
+    ws.range("A6").font.color = 16711680;
+    const fc = ws.range("B2:B11").formatConditions.add(xlCellValue, xlGreater, "=8");
+    fc.interior.color = 5296274;
+    ws.range("B2").interior.color = 5296274;
+    const rng = ws.range("A1:C11");
+    rng.autoFilter(1, 65535, xlFilterCellColor);
+    log(`yellow ${shown(ws)}`);
+    rng.autoFilter(1, 255, xlFilterCellColor);
+    log(`red ${shown(ws)}`);
+    rng.autoFilter(1, ws.range("A7").interior.color, xlFilterCellColor);
+    log(`theme ${shown(ws)}`);
+    rng.autoFilter(1, 123, xlFilterCellColor);
+    log(`no such color ${shown(ws)}`);
+    rng.autoFilter(field: 1, operator: xlFilterNoFill);
+    log(`no fill ${shown(ws)}`);
+    rng.autoFilter(1, 255, xlFilterFontColor);
+    log(`font red ${shown(ws)}`);
+    rng.autoFilter(field: 1, operator: xlFilterAutomaticFontColor);
+    log(`font automatic ${shown(ws)}`);
+    rng.autoFilter(1, 0, xlFilterFontColor);
+    log(`font black ${shown(ws)}`);
+    rng.autoFilter(1);
+    log(`cleared ${shown(ws)}`);
+    // What a conditional format shows counts.
+    rng.autoFilter(2, 5296274, xlFilterCellColor);
+    log(`shown green ${shown(ws)}`);
+    rng.autoFilter(field: 2, operator: xlFilterNoFill);
+    log(`shown no fill ${shown(ws)}`);
+    rng.autoFilter(2);
+    // With another column, and a filter by values in its place.
+    rng.autoFilter(1, 65535, xlFilterCellColor);
+    rng.autoFilter(2, ">=5");
+    log(`both ${shown(ws)}`);
+    rng.autoFilter(1, "r5");
+    log(`values ${shown(ws)}`);
+    ws.showAllData();
+    log(`all ${shown(ws)}`);
+    rng.autoFilter(1, 65535, xlFilterCellColor);
+    ws.range("A9").interior.color = 65535;
+    log(`not applied again ${shown(ws)}`);
+    ws.autoFilterMode = false;
+    log(`off ${shown(ws)}`);
+}
+
+export function keep() {
+    const ws = Sheet1;
+    ws.range("A1:B1").value = [["k", "v"]];
+    for (let r = 2; r <= 6; r++) ws.cells(r, 1).value = r;
+    ws.range("A3").interior.color = 65535;
+    ws.range("A5").interior.color = 65535;
+    ws.range("A1:B6").autoFilter(1, 65535, xlFilterCellColor);
+}
+"##,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "yellow [2 5] true",
+            "red [3] true",
+            "theme [7] true",
+            "no such color [] true",
+            "no fill [4 6 8 9 10 11] true",
+            "font red [4 5] true",
+            "font automatic [2 3 7 8 9 10 11] true",
+            "font black [] true",
+            "cleared [2 3 4 5 6 7 8 9 10 11] false",
+            "shown green [2 9 10 11] true",
+            "shown no fill [3 4 5 6 7 8] true",
+            "both [5] true",
+            "values [5] true",
+            "all [2 3 4 5 6 7 8 9 10 11] false",
+            "not applied again [2 5] true",
+            "off [2 3 4 5 6 7 8 9 10 11] false",
+        ],
+        "{out}"
+    );
+    // Saved with the workbook: the filter says the color, as Excel writes it.
+    let (code, out, err) = ras(&dir, &["run", "keep", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let saved = std::fs::read(dir.join("build/debug/workbooks/Book.xlsx")).unwrap();
+    let mut again = Book::open_bytes(&saved).unwrap();
+    let view = again.sheet_view(0, 50, 20, None).unwrap();
+    assert_eq!(
+        view["filterColumns"]["0"]["fill"], "#FFFF00",
+        "{}",
+        view["filterColumns"]
+    );
+    assert!(again.filter_mode(0));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

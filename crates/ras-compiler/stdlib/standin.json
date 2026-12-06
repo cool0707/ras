@@ -101,6 +101,7 @@
    "FileFormat",
    "FollowHyperlink",
    "FullName",
+   "IconSets",
    "LinkInfo",
    "LinkSources",
    "Name",
@@ -868,6 +869,29 @@
    "Application",
    "Count",
    "Item",
+   "Parent"
+  ],
+  "excel": []
+ },
+ "IconSets": {
+  "members": [
+   "Count",
+   "Item"
+  ],
+  "excel": []
+ },
+ "IconSet": {
+  "members": [
+   "Application",
+   "Count",
+   "ID",
+   "Item"
+  ],
+  "excel": []
+ },
+ "Icon": {
+  "members": [
+   "Index",
    "Parent"
   ],
   "excel": []

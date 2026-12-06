@@ -2,7 +2,7 @@
 
 RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。型定義で `object` を返すメンバー（`Range.areas`・`Worksheet.hPageBreaks` など）が返すオブジェクトのメンバーは、型が分からないため検査しません。
 
-819 / 1198 個のメンバーを互換レイヤーで使えます。
+827 / 1206 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -460,6 +460,34 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `delete` | `Hyperlinks.Delete` | ✓ |
 | `item` | `Hyperlinks.Item` | ✓ |
 | `parent` | `Hyperlinks.Parent` | ✓ |
+
+## Excel.Icon
+
+2 / 2 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `index` | `Icon.Index` | ✓ |
+| `parent` | `Icon.Parent` | ✓ |
+
+## Excel.IconSet
+
+3 / 3 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `count` | `IconSet.Count` | ✓ |
+| `id` | `IconSet.ID` | ✓ |
+| `item` | `IconSet.Item` | ✓ |
+
+## Excel.IconSets
+
+2 / 2 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `count` | `IconSets.Count` | ✓ |
+| `item` | `IconSets.Item` | ✓ |
 
 ## Excel.Interior
 
@@ -1045,7 +1073,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Workbook
 
-29 / 59 個
+30 / 60 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -1073,6 +1101,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `fullName` | `Workbook.FullName` | ✓ |
 | `hasPassword` | `Workbook.HasPassword` | ✗ |
 | `hasVBProject` | `Workbook.HasVBProject` | ✗ |
+| `iconSets` | `Workbook.IconSets` | ✓ |
 | `isAddin` | `Workbook.IsAddin` | ✗ |
 | `linkInfo` | `Workbook.LinkInfo` | ✓ |
 | `linkSources` | `Workbook.LinkSources` | ✓ |

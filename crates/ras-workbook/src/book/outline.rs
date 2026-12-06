@@ -174,6 +174,7 @@ impl Book {
 
     /// The summaries as the file has them (`patch::sheet_extras`), when the workbook is opened.
     pub(super) fn read_summaries(&mut self, data: &[u8]) {
+        self.read_color_filters(data);
         let Ok(extras) = crate::patch::sheet_extras(data) else {
             return;
         };

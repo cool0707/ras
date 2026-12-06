@@ -40,14 +40,41 @@ pub enum OutlineChange {
 pub struct SheetExtra {
     /// The summaries of the groups are below their rows, and right of their columns.
     pub summary: (bool, bool),
+    /// The columns of the sheet's filter (counted from its first) that show a color or an
+    /// icon (`colorFilter`, `iconFilter`).
+    pub filters: Vec<(u32, crate::book::FilterCriterion)>,
 }
 
 impl Default for SheetExtra {
     fn default() -> SheetExtra {
         SheetExtra {
             summary: (true, true),
+            filters: Vec::new(),
         }
     }
+}
+
+/// The color a filter shows, from the format of the styles' `dxfs` it names: a fill's
+/// (`font`: read as the font's), None for one that is not a plain color (a theme's).
+fn filter_color(styles: &str, dxf: usize, font: bool) -> Option<gridcraft_model::Color> {
+    let root = scan::tree(styles, &[])?;
+    let d = root
+        .child("dxfs")?
+        .children
+        .iter()
+        .filter(|c| c.local() == "dxf")
+        .nth(dxf)?;
+    let fill = d.child("fill")?.child("patternFill")?;
+    let fg = fill.child("fgColor");
+    if fill.attr(styles, "patternType").as_deref() == Some("none")
+        || (font && fg.is_some_and(|c| c.attr(styles, "auto").is_some()))
+    {
+        return Some(gridcraft_model::Color::Auto);
+    }
+    let rgb = fg
+        .and_then(|c| c.attr(styles, "rgb"))
+        .or_else(|| fill.child("bgColor").and_then(|c| c.attr(styles, "rgb")))?;
+    gridcraft_model::Color::from_hex(&rgb)
 }
 
 /// What Excel does not do (error 1004 in VBA; its dialog does nothing).
@@ -76,21 +103,58 @@ pub(crate) fn sheet_extras(bytes: &[u8]) -> Result<HashMap<String, SheetExtra>> 
         };
         // (`sheetPr` is the first element of a sheet.)
         let head = &doc[..doc.find("sheetData").unwrap_or(doc.len())];
-        if !head.contains("outlinePr") {
+        let filtered = doc.contains("colorFilter") || doc.contains("iconFilter");
+        if !head.contains("outlinePr") && !filtered {
             continue;
         }
         let Some(root) = scan::tree(&doc, &["sheetData", "extLst"]) else {
             continue;
         };
-        let Some(pr) = root.child("sheetPr").and_then(|p| p.child("outlinePr")) else {
-            continue;
-        };
-        let extra = SheetExtra {
-            summary: (
+        let mut extra = SheetExtra::default();
+        if let Some(pr) = root.child("sheetPr").and_then(|p| p.child("outlinePr")) {
+            extra.summary = (
                 !off(pr.attr(&doc, "summaryBelow")),
                 !off(pr.attr(&doc, "summaryRight")),
-            ),
-        };
+            );
+        }
+        if let Some(filter) = root.child("autoFilter").filter(|_| filtered) {
+            let styles = pack
+                .text("xl/styles.xml")
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            for column in filter
+                .children
+                .iter()
+                .filter(|c| c.local() == "filterColumn")
+            {
+                let Some(offset) = column.attr(&doc, "colId").and_then(|i| i.parse().ok()) else {
+                    continue;
+                };
+                let criterion = if let Some(c) = column.child("colorFilter") {
+                    let font = off(c.attr(&doc, "cellColor"));
+                    let dxf = c.attr(&doc, "dxfId").and_then(|i| i.parse().ok());
+                    dxf.and_then(|d| filter_color(&styles, d, font))
+                        .map(|color| {
+                            if font {
+                                crate::book::FilterCriterion::FontColor(color)
+                            } else {
+                                crate::book::FilterCriterion::FillColor(color)
+                            }
+                        })
+                } else {
+                    column
+                        .child("iconFilter")
+                        .map(|c| crate::book::FilterCriterion::Icon {
+                            set: c.attr(&doc, "iconSet").unwrap_or_else(|| "3Arrows".into()),
+                            id: c.attr(&doc, "iconId").and_then(|i| i.parse().ok()),
+                        })
+                };
+                if let Some(criterion) = criterion {
+                    extra.filters.push((offset, criterion));
+                }
+            }
+        }
         if extra != SheetExtra::default() {
             out.insert(name, extra);
         }

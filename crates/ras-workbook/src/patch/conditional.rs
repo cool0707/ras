@@ -12,7 +12,7 @@
 //! solid or gradient, the border, 自動 for the least and the greatest), joined to it by an id;
 //! an icon set of Excel 2010 (三角形・星・ボックス) is in the `extLst` alone.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
 use gridcraft_core::{CellRef, RangeRef};
@@ -894,6 +894,74 @@ const STYLE_ORDER: [&str; 11] = [
     "colors",
     "extLst",
 ];
+
+/// The file with the formats of its filters by color written: a criterion the workbook wrote
+/// as `<colorFilter dxfId="@RRGGBB"/>` (`@none`: no fill, `@auto`: the automatic font color)
+/// gets the number of a format added to the styles' `dxfs`, as Excel 2021 writes those formats
+/// (a fill for the font's color too).
+pub(super) fn filter_formats(bytes: &[u8]) -> Result<Vec<u8>> {
+    const MARK: &str = "dxfId=\"@";
+    const STYLES: &str = "xl/styles.xml";
+    let mut pack = Pack::open(bytes)?;
+    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
+        "xl/workbook.xml がありません",
+        "xl/workbook.xml is missing"
+    ))?;
+    let mut styles: Option<String> = None;
+    let mut out = BTreeMap::new();
+    for (_, part) in super::sheet_parts(&mut pack, &workbook)? {
+        let Some(name) = pack.find(&part) else {
+            continue;
+        };
+        let Some(mut doc) = pack.text(&name)? else {
+            continue;
+        };
+        if !doc.contains(MARK) {
+            continue;
+        }
+        while let Some(at) = doc.find(MARK) {
+            let start = at + MARK.len();
+            let end = start + doc[start..].find('"').unwrap_or(0);
+            let key = doc[start..end].to_string();
+            let fill = match key.as_str() {
+                "none" => "<patternFill patternType=\"none\"><fgColor indexed=\"64\"/><bgColor indexed=\"65\"/></patternFill>".to_string(),
+                "auto" => "<patternFill patternType=\"solid\"><fgColor auto=\"1\"/><bgColor indexed=\"65\"/></patternFill>".to_string(),
+                rgb => format!("<patternFill patternType=\"solid\"><fgColor rgb=\"FF{rgb}\"/><bgColor rgb=\"FFFFFFFF\"/></patternFill>"),
+            };
+            let now = match styles.take() {
+                Some(s) => s,
+                None => pack.text(STYLES)?.ok_or(ras_i18n::tr!(
+                    "xl/styles.xml がありません",
+                    "xl/styles.xml is missing"
+                ))?,
+            };
+            // (The format the styles have for it already, else a new one.)
+            let dxf = format!("<dxf><fill>{fill}</fill></dxf>");
+            let had = scan::tree(&now, &[]).and_then(|root| {
+                root.child("dxfs")?
+                    .children
+                    .iter()
+                    .filter(|c| c.local() == "dxf")
+                    .position(|c| now[c.span()] == dxf)
+            });
+            let (next, id) = match had {
+                Some(i) => (now, i as u32),
+                None => with_dxf(&now, &dxf)?,
+            };
+            styles = Some(next);
+            doc.replace_range(at..end, &format!("dxfId=\"{id}"));
+        }
+        out.insert(name, doc.into_bytes());
+    }
+    let Some(styles) = styles else {
+        return Ok(bytes.to_vec());
+    };
+    out.insert(
+        pack.find(STYLES).unwrap_or_else(|| STYLES.to_string()),
+        styles.into_bytes(),
+    );
+    pack.rewrite(&out, &HashSet::new())
+}
 
 /// The styles with the format `dxf` added to their `dxfs`, and its number.
 fn with_dxf(doc: &str, dxf: &str) -> Result<(String, u32)> {

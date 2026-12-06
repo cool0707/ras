@@ -1236,6 +1236,19 @@ impl Book {
                             } => {
                                 json!({ "top": { "bottom": bottom, "percent": percent, "count": count } })
                             }
+                            // By a color (`#RRGGBB`; null: no fill, the automatic font color)
+                            // or an icon (its set and its number from 0; null: no icon).
+                            gridcraft_model::FilterCriterion::FillColor(c) => json!({ "fill": match c {
+                                gridcraft_model::Color::Rgb(rgb) => json!(format!("#{rgb:06X}")),
+                                _ => Json::Null,
+                            } }),
+                            gridcraft_model::FilterCriterion::FontColor(c) => json!({ "font": match c {
+                                gridcraft_model::Color::Rgb(rgb) => json!(format!("#{rgb:06X}")),
+                                _ => Json::Null,
+                            } }),
+                            gridcraft_model::FilterCriterion::Icon { set, id } => {
+                                json!({ "icon": id.map(|i| json!({ "set": set, "index": i })) })
+                            }
                             _ => json!({ "other": true }),
                         };
                         (offset.to_string(), shown)

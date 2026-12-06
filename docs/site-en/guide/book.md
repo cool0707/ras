@@ -32,7 +32,7 @@ Names:
   Total = Sheet1!$C$5
 ```
 
-Formulas of the same shape that were copied down or to the right are combined into one line. Hyperlinks, shapes and controls (the name, the top-left and bottom-right cells and the text: the names `object` and `find` of `ras book edit` take), the view such as frozen panes, the outline (the grouped rows and columns), the sheet protection and the external links are printed too (for example `Object: shape "Rectangle 1" H2:J4 text "Heading"`). A large sheet is printed by default up to 200 rows × 50 columns, and the range where it was cut off is shown (`--max-rows` / `--max-cols` / `--all`).
+Formulas of the same shape that were copied down or to the right are combined into one line. Hyperlinks, shapes and controls (the name, the top-left and bottom-right cells and the text: the names `object` and `find` of `ras book edit` take), the view such as frozen panes, the outline (the grouped rows and columns), the page setup (where not the default), the threaded comments, the sheet protection, the external links and the protection of the workbook are printed too (for example `Object: shape "Rectangle 1" H2:J4 text "Heading"`). A large sheet is printed by default up to 200 rows × 50 columns, and the range where it was cut off is shown (`--max-rows` / `--max-cols` / `--all`).
 
 With `--styles`, the cells whose format (font, fill, borders) differs from the workbook's default are printed after the cell values, cells with the same format together. Only what differs from the default is printed, so even a heavily formatted sheet stays short.
 
@@ -52,7 +52,7 @@ ras book diff Book.xlsm build/debug/workbooks/Book.xlsm   # differences in cells
 ras book diff before.xlsx after.xlsx --styles             # also the differences in formats (font, fill, borders)
 ```
 
-It also prints the addition, deletion and renaming of sheets, the insertion and deletion of rows and columns (at several places too; inferred), and hyperlinks, shapes and controls, views, outlines, sheet protection and external links added (`+`), deleted (`-`) and changed (`~`). Shapes are matched by their number in the drawing, so a renamed shape is a change. The exit code is 0 if there is no difference and 1 if there is (spec §14.14).
+It also prints the addition, deletion and renaming of sheets, the insertion and deletion of rows and columns (at several places too; inferred), and hyperlinks, shapes and controls, views, outlines, page setups, comments, sheet protection, external links and the protection of the workbook added (`+`), deleted (`-`) and changed (`~`). Shapes are matched by their number in the drawing, so a renamed shape is a change. The exit code is 0 if there is no difference and 1 if there is (spec §14.14).
 
 With `--styles`, cells whose format changed are printed too (cells that have only a format and no value are compared as well).
 

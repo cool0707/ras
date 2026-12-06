@@ -218,6 +218,26 @@ fn criterion_xml(c: &gm::FilterCriterion) -> Option<String> {
             if *bottom { " top=\"0\"" } else { "" },
             if *percent { " percent=\"1\"" } else { "" }
         ),
+        // A color: the number of its format among the styles' `dxfs`, which the writer of the
+        // file puts in the place of `@…` (`patch::filter_formats`).
+        gm::FilterCriterion::FillColor(c) => format!(
+            "<colorFilter dxfId=\"@{}\"/>",
+            match c {
+                gm::Color::Rgb(rgb) => format!("{rgb:06X}"),
+                _ => "none".to_string(),
+            }
+        ),
+        gm::FilterCriterion::FontColor(c) => format!(
+            "<colorFilter dxfId=\"@{}\" cellColor=\"0\"/>",
+            match c {
+                gm::Color::Rgb(rgb) => format!("{rgb:06X}"),
+                _ => "auto".to_string(),
+            }
+        ),
+        gm::FilterCriterion::Icon { set, id } => match id {
+            Some(id) => format!("<iconFilter iconSet=\"{}\" iconId=\"{id}\"/>", attr(set)),
+            None => format!("<iconFilter iconSet=\"{}\"/>", attr(set)),
+        },
         _ => return None,
     })
 }

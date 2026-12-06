@@ -222,6 +222,44 @@ pub fn criterion(v: &Json) -> Result<Option<FilterCriterion>> {
             percent: flag("percent"),
             count: v.get("count").and_then(Json::as_u64).unwrap_or(10) as u32,
         },
+        // By what the cells show: `color` is the color as VBA has it (blue first), null for no
+        // fill / the automatic font color; an icon is its set (`XlIconSet`) and its number
+        // from 1, without them the cells with no icon.
+        Some(kind @ ("fill" | "font")) => {
+            let color = match v.get("color").and_then(Json::as_f64) {
+                Some(n) => {
+                    // (VBA's color has blue first.)
+                    let c = n as u32;
+                    gridcraft_model::Color::Rgb(
+                        ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF),
+                    )
+                }
+                None => gridcraft_model::Color::Auto,
+            };
+            if kind == "fill" {
+                FilterCriterion::FillColor(color)
+            } else {
+                FilterCriterion::FontColor(color)
+            }
+        }
+        Some("icon") => match (
+            v.get("set").and_then(Json::as_u64),
+            v.get("index").and_then(Json::as_u64),
+        ) {
+            (Some(set), Some(index)) => {
+                let name = crate::patch::ICON_SETS
+                    .get((set as usize).wrapping_sub(1))
+                    .ok_or_else(wrong)?;
+                FilterCriterion::Icon {
+                    set: name.to_string(),
+                    id: Some((index as u32).saturating_sub(1)),
+                }
+            }
+            _ => FilterCriterion::Icon {
+                set: "3Arrows".to_string(),
+                id: None,
+            },
+        },
         _ => return Err(wrong()),
     }))
 }
