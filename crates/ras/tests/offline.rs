@@ -1790,6 +1790,72 @@ fn check_warns_about_members_of_page_breaks_areas_tabs_and_other_objects() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Named arguments of calls whose callee is known only when it runs (`any`): put in the places
+/// of the parameters of those names, as VBA does; a name the callee has not is Excel's error
+/// 1004 for Excel's objects and 448 for the others (measured with Excel 2021).
+#[test]
+fn late_bound_calls_take_named_arguments() {
+    if !has_node() {
+        return;
+    }
+    let source = r#"class Calc {
+    minus(a: int, b: int): int {
+        return a - b;
+    }
+}
+
+function names(wb: Excel.Workbook): string {
+    let out = "";
+    for (const ws of wb.worksheets) out += ws.name + ",";
+    return out;
+}
+
+export function go() {
+    const wb = workbooks.add();
+    while (wb.worksheets.count < 3) wb.worksheets.add();
+    const first: any = wb.worksheets(1);
+    first.copy(after: wb.worksheets(3));
+    debug.print(names(wb));
+    const r: any = wb.worksheets(1).range("A1:A3");
+    r.offset(columnOffset: 1, rowOffset: 1).value = 7;
+    debug.print(wb.worksheets(1).range("B2").value, isEmpty(wb.worksheets(1).range("C2").value));
+    const c: any = new Calc();
+    debug.print(c.minus(b: 1, a: 5));
+    try {
+        first.copy(where: wb.worksheets(1));
+    } catch (e) {
+        debug.print(e.code);
+    }
+    try {
+        c.minus(z: 1, a: 5);
+    } catch (e) {
+        debug.print(e.code);
+    }
+    wb.close(false);
+}
+"#;
+    let dir = project(
+        "standin-named-args",
+        &mut sales(),
+        &[("src/main.ras", source)],
+    );
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "Sheet3,Sheet2,Sheet1,Sheet3 (2),",
+            "7 true",
+            "4",
+            "1004",
+            "448",
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `Sheets(Array(...))` on the stand-in, as Excel 2021 does it: copied and moved in the order
 /// of the workbook, their references to each other the copies'; a copy of a sheet with code
 /// has its events, with `this` the copy and the module's variables its own (those of the

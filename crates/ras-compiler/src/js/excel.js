@@ -7286,11 +7286,28 @@ module.exports = function createExcel(rt, addon, options) {
     // For tools/standin/members.js: the other kinds of `Shape` (`Shapes.Item` gives all four),
     // `FileDialog`, and the formats whose settings are saved in the workbook (the others are
     // only remembered while the program runs).
+    // The names of the classes of the objects the stand-in makes (`isExcelObject`).
+    let excelNames = null;
+    /** Whether `o` is an object of the stand-in (one of Excel's). */
+    function isExcelObject(o) {
+        if (o === null || typeof o !== "object") return false;
+        if (Object.values(classes).some((c) => o instanceof c)) return true;
+        if (excelNames === null) {
+            excelNames = new Set(Object.keys(classes));
+            try {
+                for (const k of Object.keys(samples())) excelNames.add(k);
+            } catch {
+                // (The names of the classes are enough.)
+            }
+            for (const k of ["Tab", "DisplayFormat", "Font", "Interior", "Border", "PageSetup", "TextFrame", "FillFormat"]) excelNames.add(k);
+        }
+        return typeof o.$typeName === "string" && excelNames.has(o.$typeName);
+    }
     const listed = {
         shapes: [ControlShape, DrawingShape, CommentShape],
         fileDialog: () => new FileDialog(3),
         samples,
         saved: { Font: [...FONT], Interior: [...INTERIOR], Border: [...BORDER], Borders: [...BORDER], PageSetup: ["printarea", ...Object.keys(PAGE_SETUP)], Tab: ["color"] },
     };
-    return { application, global, runMacro, runOnTime, nextOnTime, openedBook, openHidden, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshotBooks, saveSnapshot, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };
+    return { isExcelObject, application, global, runMacro, runOnTime, nextOnTime, openedBook, openHidden, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshotBooks, saveSnapshot, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };
 };

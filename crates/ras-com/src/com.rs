@@ -490,7 +490,11 @@ fn invoke(
     args: Vec<Var>,
     put: bool,
 ) -> Result<Var> {
-    let mut call = Call::new(disp, id, flags, args, put);
+    run_call(Call::new(disp, id, flags, args, put), name)
+}
+
+/// A call made, again while Excel rejects it because it is busy.
+fn run_call(mut call: Call, name: &str) -> Result<Var> {
     // From here until the call returns, the dialog watcher looks for what Excel is waiting for.
     let outstanding = crate::watch::CallGuard::new();
     let outcome = call.run(BUSY_TIMEOUT, || outstanding.rejected());
@@ -572,6 +576,49 @@ impl ComObject {
             convert_args(env, args)?,
             false,
         )?;
+        from_variant(env, &r.0)
+    }
+
+    /// Calls a method with named arguments (VBA's `obj.Copy After:=s` on an object known only
+    /// when it runs): the last `names.len()` of `args` are the arguments of the parameters
+    /// `names`. A name the member has not is error 448, as in VBA.
+    #[napi]
+    pub fn call_named(
+        &self,
+        env: Env,
+        name: String,
+        args: Vec<JsUnknown>,
+        names: Vec<String>,
+    ) -> Result<JsUnknown> {
+        let id = self.dispid(&name)?;
+        let params: Vec<&str> = names.iter().map(String::as_str).collect();
+        let named = disp::param_dispids(&self.ptr, &name, &params).map_err(|_| {
+            // (Excel's objects report it as an error of their own, as VBA shows it.)
+            if self.is_excel() {
+                com_error(
+                    1004,
+                    "Microsoft Excel",
+                    tr!(
+                        "アプリケーション定義またはオブジェクト定義のエラーです。",
+                        "Application-defined or object-defined error"
+                    ),
+                )
+            } else {
+                com_error(
+                    448,
+                    "",
+                    tr!("名前付き引数が見つかりません。", "Named argument not found"),
+                )
+            }
+        })?;
+        let call = Call::with_named(
+            &self.ptr,
+            id,
+            DISPATCH_METHOD | DISPATCH_PROPERTYGET,
+            convert_args(env, args)?,
+            named,
+        );
+        let r = run_call(call, &name)?;
         from_variant(env, &r.0)
     }
 
@@ -662,6 +709,25 @@ impl ComObject {
             out.push(from_variant(env, &v.0)?);
         }
         Ok(out)
+    }
+
+    /// Whether the object is one of Excel's (its type information is of Excel's type library).
+    fn is_excel(&self) -> bool {
+        unsafe {
+            let Ok(info) = self.ptr.GetTypeInfo(0, LCID) else {
+                return false;
+            };
+            let mut lib = None;
+            let mut index = 0u32;
+            if info.GetContainingTypeLib(&mut lib, &mut index).is_err() {
+                return false;
+            }
+            let Some(lib) = lib else { return false };
+            let mut name = BSTR::new();
+            lib.GetDocumentation(-1, Some(&mut name), None, std::ptr::null_mut(), None)
+                .is_ok()
+                && name.to_string().eq_ignore_ascii_case("Excel")
+        }
     }
 
     /// The class name, as VBA's `TypeName` reports it (`Worksheet`, `Range`).
