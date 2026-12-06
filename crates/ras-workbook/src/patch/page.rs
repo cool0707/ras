@@ -70,6 +70,21 @@ pub enum BreakChange {
     Insert(CellRef),
     Remove(CellRef),
     Reset,
+    /// The break that starts a page at the row `from` (`columns`: at the column) dragged to
+    /// `to`, or off the area printed (None), as the page break preview does it
+    /// (`Book::plan_break_move`).
+    Move {
+        columns: bool,
+        from: u32,
+        to: Option<u32>,
+    },
+    /// The breaks of the rows (`columns`: of the columns) set by hand at `remove` taken away,
+    /// one put at `add`.
+    Edit {
+        columns: bool,
+        remove: Vec<u32>,
+        add: Vec<u32>,
+    },
 }
 
 /// The attributes of a start tag (as written, values escaped), each set (Some) or taken away.
@@ -227,6 +242,20 @@ pub(super) fn breaks(bytes: &[u8], sheet: &str, change: &BreakChange) -> Result<
             rows.clear();
             cols.clear();
         }
+        BreakChange::Edit {
+            columns,
+            remove,
+            add,
+        } => {
+            let list = if *columns { &mut cols } else { &mut rows };
+            list.retain(|(id, man)| !(*man && remove.contains(id)));
+            for at in add.iter().filter(|at| **at > 0) {
+                list.retain(|(id, _)| id != at);
+                list.push((*at, true));
+            }
+        }
+        // (Worked out on the workbook: `apply` makes it an `Edit`.)
+        BreakChange::Move { .. } => {}
     }
     rows.sort();
     cols.sort();

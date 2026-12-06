@@ -57,14 +57,27 @@
         };
         const shade = put("pbshade", x0, y0, W, H);
         const p = v.sheet.pages || { areas: [], manualRows: [], manualCols: [] };
+        // What is dragged (the breaks, the edges of the areas printed), over the lines.
+        const grabs = [];
+        const drags = editable && !runMode;
+        // (Fitted to a number of pages, Excel works the breaks out itself.)
+        const [fitWide, fitTall] = p.fit || [0, 0];
         let holes = "";
         let n = 0;
-        for (const a of p.areas) {
+        p.areas.forEach((a, index) => {
             const b = boxOf(a.r1, a.c1, a.r2, a.c2);
-            if (!b) continue;
+            if (!b) return;
             holes += ` M${b.x - x0} ${b.y - y0}h${b.w}v${b.h}h${-b.w}z`;
-            for (const r of a.rows.filter((r) => r < v.nrows)) put(`pbbreak h${p.manualRows.includes(r) ? " man" : ""}`, b.x, rowTop(v, r), b.w, 0);
-            for (const c of a.cols.filter((c) => c < v.ncols)) put(`pbbreak v${p.manualCols.includes(c) ? " man" : ""}`, columnLeft(v, c), b.y, 0, b.h);
+            for (const r of a.rows.filter((r) => r < v.nrows)) {
+                put(`pbbreak h${p.manualRows.includes(r) ? " man" : ""}`, b.x, rowTop(v, r), b.w, 0);
+                if (!fitTall) grabs.push(["pbgrab h", b.x, rowTop(v, r), b.w, 0, { kind: "break", columns: false, at: r, area: index }]);
+            }
+            for (const c of a.cols.filter((c) => c < v.ncols)) {
+                put(`pbbreak v${p.manualCols.includes(c) ? " man" : ""}`, columnLeft(v, c), b.y, 0, b.h);
+                if (!fitWide) grabs.push(["pbgrab v", columnLeft(v, c), b.y, 0, b.h, { kind: "break", columns: true, at: c, area: index }]);
+            }
+            for (const [cls, x, y, w, h, columns, end] of [["h", b.x, b.y, b.w, 0, false, false], ["h", b.x, b.y + b.h, b.w, 0, false, true], ["v", b.x, b.y, 0, b.h, true, false], ["v", b.x + b.w, b.y, 0, b.h, true, true]])
+                grabs.push([`pbgrab edge ${cls}`, x, y, w, h, { kind: "edge", columns, end, area: index }]);
             put("pbarea", b.x, b.y, b.w, b.h);
             const spans = (starts, last) => starts.map((x, i) => [x, (i + 1 < starts.length ? starts[i + 1] : last + 1) - 1]);
             const rows = spans([a.r1, ...a.rows], a.r2);
@@ -75,8 +88,92 @@
                 const pb = boxOf(r1, c1, r2, c2);
                 if (pb) put("pblabel", pb.x, pb.y, pb.w, pb.h).textContent = T(`${n} ページ`, `Page ${n}`);
             }
-        }
+        });
         shade.style.clipPath = `path(evenodd, "M0 0H${W}V${H}H0Z${holes}")`;
+        if (drags)
+            for (const [cls, x, y, w, h, what] of grabs) {
+                const g = put(cls, x, y, w, h);
+                g.title = what.kind === "edge" ? T("ドラッグして印刷範囲を変更", "Drag to change the print area") : T("ドラッグして改ページを移動（範囲の外へドラッグすると解除）", "Drag to move the page break (off the area to remove it)");
+                g.addEventListener("mousedown", (e) => dragPageLine(e, v, p, what));
+            }
+    }
+    // 改ページ プレビュー: a break, or an edge of an area printed, dragged to another row or
+    // column, as in Excel. A break moved becomes one set by hand (those it passes go); moved
+    // down or right past what a page holds, the sheet is printed smaller; dragged off the area,
+    // it goes. An edge dragged changes the print area.
+    function dragPageLine(e, v, p, what) {
+        if (e.button !== 0 || busy) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (entry) commit(null);
+        if (entry) return;
+        const a = p.areas[what.area];
+        const sheet = v.sheet;
+        const columns = what.columns;
+        // Where each row (column) starts, from the first one drawn to after the last.
+        const count = columns ? v.ncols : v.nrows;
+        const starts = [columns ? columnLeft(v, 0) : rowTop(v, 0)];
+        for (let i = 0; i < count; i++) starts.push(starts[i] + Math.max(0, (columns ? width : height)(sheet, i)));
+        // A break stays in its area (one line past it: off); an edge goes anywhere on the sheet.
+        const [first, last] = columns ? [a.c1, a.c2] : [a.r1, a.r2];
+        const [lo, hi] = what.kind === "break" ? [first, Math.min(count, last + 1)] : [0, count];
+        const box = boxOf(a.r1, a.c1, a.r2, a.c2);
+        const guide = v.pages.appendChild(el("div", `pbguide ${columns ? "v" : "h"}`));
+        const from = what.kind === "break" ? what.at : what.end ? last + 1 : first;
+        let at = from;
+        const show = () => {
+            const [x0, y0] = [columnLeft(v, 0), rowTop(v, 0)];
+            const whole = what.kind === "edge";
+            if (columns) Object.assign(guide.style, { left: `${starts[at]}px`, top: `${whole ? y0 : box.y}px`, width: "0", height: `${whole ? rowTop(v, v.nrows) - y0 : box.h}px` });
+            else Object.assign(guide.style, { top: `${starts[at]}px`, left: `${whole ? x0 : box.x}px`, height: "0", width: `${whole ? columnLeft(v, v.ncols) - x0 : box.w}px` });
+        };
+        const move = (ev) => {
+            const r = v.wrap.getBoundingClientRect();
+            const k = v.wrap.offsetWidth ? r.width / v.wrap.offsetWidth : 1;
+            const pos = columns ? (ev.clientX - r.left) / k : (ev.clientY - r.top) / k;
+            // The line nearest the mouse.
+            let best = lo;
+            for (let i = lo; i <= hi; i++) if (Math.abs(starts[i] - pos) < Math.abs(starts[best] - pos)) best = i;
+            at = best;
+            show();
+        };
+        const stop = (ev, cancel) => {
+            document.removeEventListener("mousemove", move);
+            document.removeEventListener("mouseup", up);
+            document.removeEventListener("keydown", key, true);
+            document.body.classList.remove("pbdragging", "v", "h");
+            guide.remove();
+            if (cancel || at === from) return;
+            const cellOf = (i) => (columns ? address(a.r1, i) : address(i, a.c1));
+            if (what.kind === "break") {
+                const op = { op: "pageBreak", sheet: sheet.name, move: columns ? "column" : "row", from: cellOf(from) };
+                // (Past the last line of the area: off it. At its first: the break goes too.)
+                if (at > last) op.off = true;
+                else op.to = cellOf(at);
+                postEdit([op]);
+                return;
+            }
+            // An edge: the area from the line it was dragged to (not past its other edge).
+            const now = { r1: a.r1, c1: a.c1, r2: a.r2, c2: a.c2 };
+            if (columns && what.end) now.c2 = Math.max(a.c1, at - 1);
+            else if (columns) now.c1 = Math.min(a.c2, at);
+            else if (what.end) now.r2 = Math.max(a.r1, at - 1);
+            else now.r1 = Math.min(a.r2, at);
+            const text = (x) => `${address(x.r1, x.c1)}:${address(x.r2, x.c2)}`;
+            postEdit([{ op: "printArea", sheet: sheet.name, range: p.areas.map((x, i) => text(i === what.area ? now : x)).join(" ") }]);
+        };
+        const up = (ev) => stop(ev, false);
+        const key = (ev) => {
+            if (ev.key !== "Escape") return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            stop(ev, true);
+        };
+        document.addEventListener("mousemove", move);
+        document.addEventListener("mouseup", up);
+        document.addEventListener("keydown", key, true);
+        document.body.classList.add("pbdragging", columns ? "v" : "h");
+        show();
     }
 
     // ---- ページ レイアウト: the print area and the page breaks

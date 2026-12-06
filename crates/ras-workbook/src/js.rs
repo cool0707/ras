@@ -481,6 +481,7 @@ pub const METHODS: &[&str] = &[
     "names",
     "printArea",
     "setPrintArea",
+    "movePageBreak",
     "pageSetup",
     "setPageSetup",
     "addName",
@@ -1028,6 +1029,17 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
         "setPageBreak" => {
             let i = sheet(b, a.u(0))?;
             b.set_page_break(i, a.b(1), a.u(2), a.b(3))
+                .map(|()| Json::Null)
+        }
+        // `HPageBreak.Location` set / `DragOff`: the break of the rows (columns) that starts a
+        // page at `from` moved to `to` (null: dragged off the area).
+        "movePageBreak" => {
+            let i = sheet(b, a.u(0))?;
+            let to = match a.at(3) {
+                Json::Null => None,
+                v => Some(v.as_f64().unwrap_or(0.0).max(0.0) as u32),
+            };
+            b.move_page_break(i, a.b(1), a.u(2), to)
                 .map(|()| Json::Null)
         }
         "resetPageBreaks" => {

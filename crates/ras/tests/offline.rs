@@ -4197,6 +4197,150 @@ export function go() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `HPageBreak.Location` set and `DragOff` (spec §14.10.8), what dragging a break in the page
+/// break preview does: the same program gave these lines on Excel 2021 (the breaks moved, those
+/// passed taken away, the scale lowered when a page is made longer, the print area, the title
+/// rows, a sheet fitted to pages).
+#[test]
+fn the_stand_in_moves_page_breaks_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-breakmove", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r##"function log(s: string) {
+    debug.print(s);
+}
+
+function rows(ws: Excel.Worksheet): string {
+    let out = "";
+    for (const b of ws.hPageBreaks) out += `${b.location.row}${b.type === xlPageBreakManual ? "m" : "a"} `;
+    return `${out}zoom ${ws.pageSetup.zoom}`;
+}
+
+function fresh(name: string): Excel.Worksheet {
+    const ws = thisWorkbook.worksheets.add();
+    ws.name = name;
+    ws.rows("1:120").rowHeight = 18.75;
+    ws.range("A1").value = 1;
+    ws.range("C120").value = 1;
+    ws.activate();
+    activeWindow.view = xlPageBreakPreview;
+    return ws;
+}
+
+export function go() {
+    let ws = fresh("A");
+    log(`start ${rows(ws)}`);
+    ws.hPageBreaks(1).location = ws.range("A30");
+    log(`up 30 ${rows(ws)}`);
+    ws.hPageBreaks(1).location = ws.range("A35");
+    log(`35 ${rows(ws)}`);
+    ws.hPageBreaks(1).location = ws.range("A50");
+    log(`50 ${rows(ws)}`);
+    ws.hPageBreaks(1).location = ws.range("C45");
+    log(`C45 ${rows(ws)}`);
+    ws.hPageBreaks(1).location = ws.range("A1");
+    log(`row 1 ${rows(ws)}`);
+    try { ws.hPageBreaks(1).location = ws.range("A121"); log("row121 ok"); } catch (e) { log(`row121 ${e.code}`); }
+    // Past the breaks set by hand.
+    ws = fresh("D");
+    ws.hPageBreaks.add(ws.range("A20"));
+    ws.hPageBreaks.add(ws.range("A30"));
+    log(`two ${rows(ws)}`);
+    ws.hPageBreaks(1).location = ws.range("A33");
+    log(`20 to 33 ${rows(ws)}`);
+    ws.hPageBreaks(2).location = ws.range("A30");
+    log(`72 to 30 ${rows(ws)}`);
+    ws.hPageBreaks(2).location = ws.range("A60");
+    log(`69 to 60 ${rows(ws)}`);
+    // Dragged off.
+    ws.hPageBreaks(1).dragOff(xlUp, 1);
+    log(`off 30 ${rows(ws)}`);
+    ws.hPageBreaks(2).dragOff(xlUp, 1);
+    log(`off 60 ${rows(ws)}`);
+    ws.hPageBreaks(2).dragOff(xlUp, 1);
+    log(`auto up ${rows(ws)}`);
+    // A later break moved down: the pages before it stay.
+    ws.hPageBreaks(2).location = ws.range("A100");
+    log(`79 to 100 ${rows(ws)}`);
+    ws.hPageBreaks(2).location = ws.range("A120");
+    log(`100 to 120 ${rows(ws)}`);
+    ws = fresh("G");
+    ws.hPageBreaks(1).dragOff(xlDown, 1);
+    log(`auto down ${ws.hPageBreaks.count} ${ws.pageSetup.zoom}`);
+    // In a print area.
+    ws = fresh("E");
+    ws.pageSetup.printArea = "$A$5:$C$100";
+    log(`area ${rows(ws)}`);
+    ws.hPageBreaks(1).location = ws.range("B20");
+    log(`20 ${rows(ws)}`);
+    ws.hPageBreaks(1).location = ws.range("B60");
+    log(`60 ${rows(ws)}`);
+    try { ws.hPageBreaks(1).location = ws.range("B3"); log("row3 ok"); } catch (e) { log(`row3 ${e.code}`); }
+    try { ws.hPageBreaks(1).location = ws.range("B101"); log("row101 ok"); } catch (e) { log(`row101 ${e.code}`); }
+    ws.hPageBreaks(1).location = ws.range("B5");
+    log(`5 ${rows(ws)}`);
+    // With title rows.
+    ws = fresh("J");
+    ws.pageSetup.printTitleRows = "$1:$3";
+    log(`titles ${rows(ws)}`);
+    ws.hPageBreaks(1).location = ws.range("A45");
+    log(`45 ${rows(ws)}`);
+    ws.hPageBreaks(2).location = ws.range("A95");
+    log(`95 ${rows(ws)}`);
+    // Fitted to one page across.
+    ws = fresh("F");
+    ws.pageSetup.zoom = false;
+    ws.pageSetup.fitToPagesWide = 1;
+    ws.pageSetup.fitToPagesTall = false;
+    ws.hPageBreaks(1).location = ws.range("A20");
+    log(`fit ${ws.hPageBreaks(1).location.row}${ws.hPageBreaks(1).type === xlPageBreakManual ? "m" : "a"} ${ws.pageSetup.zoom} ${ws.pageSetup.fitToPagesWide} ${ws.pageSetup.fitToPagesTall}`);
+}
+"##,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "start 40a 79a 118a zoom 100",
+            "up 30 30m 69a 108a zoom 100",
+            "35 35m 74a 113a zoom 100",
+            "50 50m 99a zoom 80",
+            "C45 45m 94a zoom 80",
+            "row 1 50a 99a zoom 80",
+            "row121 1004",
+            "two 20m 30m 69a 108a zoom 100",
+            "20 to 33 33m 72a 111a zoom 100",
+            "72 to 30 30m 69a 108a zoom 100",
+            "69 to 60 30m 60m 99a zoom 100",
+            "off 30 40a 60m 99a zoom 100",
+            "off 60 40a 79a 118a zoom 100",
+            "auto up 40a 79a 118a zoom 100",
+            "79 to 100 40m 100m zoom 65",
+            "100 to 120 40m 120m zoom 49",
+            "auto down 0 32",
+            "area 44a 83a zoom 100",
+            "20 20m 59a 98a zoom 100",
+            "60 60m zoom 72",
+            "row3 1004",
+            "row101 1004",
+            "5 60a zoom 72",
+            "titles 40a 76a 112a zoom 100",
+            "45 45m 89a zoom 84",
+            "95 45m 95m zoom 74",
+            "fit 20m false 1 false",
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn dialogs_are_answered_without_being_shown() {
     if !has_node() {

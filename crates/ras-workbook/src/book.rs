@@ -1300,8 +1300,30 @@ impl Book {
         let last = self.file.sheet_collection().len() - 1;
         self.file.sheet_collection_mut()[at..=last].rotate_right(1);
         self.model.sheets.insert(at, Arc::new(gm::Sheet::new(name)));
+        // The names of the sheets after it stay those sheets'.
+        self.renumber_sheet_names(|i| if i >= at && i < last { i + 1 } else { i });
+        self.names = Names::default();
         self.rebuild = true;
         Ok(at)
+    }
+
+    /// The names that belong to a sheet (those of the model, and Excel's own in the file:
+    /// `_xlnm.Print_Area`, `_xlnm.Print_Titles`…) follow their sheets when the sheets are put
+    /// in another order: `to` gives the place of the sheet that was at a place.
+    fn renumber_sheet_names(&mut self, to: impl Fn(usize) -> usize) {
+        for n in &mut self.model.names {
+            if let Some(s) = n.scope.as_mut() {
+                *s = to(*s);
+            }
+        }
+        let builtin = |d: &umya_spreadsheet::DefinedName| {
+            d.has_local_sheet_id() && d.name().to_ascii_lowercase().starts_with("_xlnm.")
+        };
+        for d in self.file.defined_names_mut().iter_mut() {
+            if builtin(d) {
+                d.set_local_sheet_id(to(d.local_sheet_id() as usize) as u32);
+            }
+        }
     }
 
     pub fn delete_sheet(&mut self, si: usize) -> Result<()> {
@@ -1417,6 +1439,18 @@ impl Book {
             sheets[to..=from].rotate_right(1);
             self.model.sheets[to..=from].rotate_right(1);
         }
+        self.renumber_sheet_names(|i| {
+            if i == from {
+                to
+            } else if from < to && i > from && i <= to {
+                i - 1
+            } else if to < from && i >= to && i < from {
+                i + 1
+            } else {
+                i
+            }
+        });
+        self.names = Names::default();
         self.rebuild = true;
         Ok(())
     }
@@ -2834,6 +2868,7 @@ mod links;
 mod notes;
 mod outline;
 mod pages;
+pub use pages::BreakMove;
 mod paste;
 mod print;
 pub mod rich;

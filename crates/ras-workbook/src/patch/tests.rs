@@ -5837,3 +5837,80 @@ fn the_page_setup_is_written_as_excel_writes_it() {
     );
     assert!(refused(&long).contains("255"));
 }
+
+#[test]
+fn a_page_break_dragged_to_another_row() {
+    // A sheet of 120 rows of 18.75pt: where its pages start, as the workbook works them out.
+    let long = apply(
+        BOOK,
+        &ops(r#"[{"op":"size","range":"1:120","px":25},{"op":"set","range":"C120","text":"x"}]"#),
+    )
+    .unwrap();
+    let rows = |bytes: &[u8]| {
+        let mut book = Book::open_bytes(bytes).unwrap();
+        book.page_breaks(0).unwrap()["rows"].clone()
+    };
+    let scale =
+        |bytes: &[u8]| Book::open_bytes(bytes).unwrap().page_setup(0).unwrap()["scale"].clone();
+    assert_eq!(rows(&long), json!([[39, false], [78, false], [117, false]]));
+    // Up: a break set by hand there, written as Excel writes it.
+    let up = apply(
+        &long,
+        &ops(r#"{"op":"pageBreak","move":"row","from":"A40","to":"B30"}"#),
+    )
+    .unwrap();
+    assert_eq!(rows(&up), json!([[29, true], [68, false], [107, false]]));
+    let xml = part(&up, "xl/worksheets/sheet1.xml");
+    assert!(xml.contains(r#"<rowBreaks count="1" manualBreakCount="1"><brk id="29" max="16383" man="1"/></rowBreaks>"#), "{xml}");
+    // Down past what the page holds: the sheet is printed smaller, as Excel 2021 does it.
+    let down = apply(
+        &up,
+        &ops(r#"{"op":"pageBreak","move":"row","from":"A30","to":"A50"}"#),
+    )
+    .unwrap();
+    assert_eq!(rows(&down), json!([[49, true], [98, false]]));
+    assert_eq!(scale(&down), json!(80));
+    assert!(tag_has(
+        &part(&down, "xl/worksheets/sheet1.xml"),
+        "<pageSetup ",
+        &[r#"scale="80""#]
+    ));
+    // Off the area: the break set by hand goes; the one Excel worked out takes the rest with it.
+    let off = apply(
+        &down,
+        &ops(r#"{"op":"pageBreak","move":"row","from":"A50","off":true}"#),
+    )
+    .unwrap();
+    assert_eq!(rows(&off), json!([[49, false], [98, false]]));
+    assert!(!part(&off, "xl/worksheets/sheet1.xml").contains("rowBreaks"));
+    let all = apply(
+        &long,
+        &ops(r#"{"op":"pageBreak","move":"row","from":"A40","off":true}"#),
+    )
+    .unwrap();
+    assert_eq!((rows(&all), scale(&all)), (json!([]), json!(32)));
+    // To the first row: gone. Where no page starts, and out of the area: refused.
+    let gone = apply(
+        &up,
+        &ops(r#"{"op":"pageBreak","move":"row","from":"A30","to":"A1"}"#),
+    )
+    .unwrap();
+    assert_eq!(rows(&gone), json!([[39, false], [78, false], [117, false]]));
+    let refused_in = |json: &str| apply(&long, &ops(json)).unwrap_err();
+    assert!(
+        refused_in(r#"{"op":"pageBreak","move":"row","from":"A12","to":"A20"}"#)
+            .contains("行 12 から始まるページはありません")
+    );
+    assert!(
+        refused_in(r#"{"op":"pageBreak","move":"row","from":"A40","to":"A200"}"#)
+            .contains("印刷する範囲の外")
+    );
+    for bad in [
+        r#"{"op":"pageBreak","move":"row","from":"A40"}"#,
+        r#"{"op":"pageBreak","move":"across","from":"A40","to":"A30"}"#,
+        r#"{"op":"pageBreak","move":"row","from":"A40","to":"A30","off":true}"#,
+    ] {
+        let o: Json = serde_json::from_str(bad).unwrap();
+        assert!(parse_ops(&o, Some("Data")).is_err(), "{bad}");
+    }
+}

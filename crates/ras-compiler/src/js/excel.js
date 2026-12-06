@@ -3217,6 +3217,32 @@ module.exports = function createExcel(rt, addon, options) {
             const [r, c] = this.$manual ? [0, 0] : this.$first;
             return this.$columns ? new Range(this.$sheet, r + 1, this.$at + 1, r + 1, this.$at + 1) : new Range(this.$sheet, this.$at + 1, c + 1, this.$at + 1, c + 1);
         }
+        /**
+         * The break moved to the row (column) of a cell, as dragging it in the page break
+         * preview does: it is set by hand from then on, the breaks set by hand it passes go, at
+         * the start of the area printed it goes itself, and a page made longer than the paper
+         * prints the sheet smaller (`PageSetup.Zoom`). Out of the area printed: error 1004.
+         */
+        set Location(cell) {
+            if (!(cell instanceof Range) || cell.$sheet !== this.$sheet) rt.raise(13);
+            const to = this.$columns ? cell.$c1 - 1 : cell.$r1 - 1;
+            this.$sheet.$wb.$changed();
+            refused(L(`${this.$typeName} クラスの Location プロパティを設定できません。`, `Unable to set the Location property of the ${this.$typeName} class`), () => this.$sheet.$wb.$book.movePageBreak(this.$sheet.$index(), this.$columns, this.$at, to));
+            this.$at = to;
+            this.$manual = true;
+        }
+        /**
+         * `DragOff(Direction, RegionIndex)`: the break dragged out of the area printed. One set
+         * by hand goes. One Excel worked out, dragged down or to the right, takes the pages
+         * after it with it: the sheet is printed small enough for them to be one page (dragged
+         * up or to the left, nothing happens).
+         */
+        DragOff(direction, regionIndex) {
+            const d = rt.cnum(direction);
+            if (!this.$manual && (d === XL.up || d === XL.toLeft)) return;
+            this.$sheet.$wb.$changed();
+            refused(L(`${this.$typeName} クラスの DragOff メソッドが失敗しました。`, `DragOff method of ${this.$typeName} class failed`), () => this.$sheet.$wb.$book.movePageBreak(this.$sheet.$index(), this.$columns, this.$at, null));
+        }
         get Type() {
             return this.$manual ? PAGE_BREAK_MANUAL : PAGE_BREAK_AUTOMATIC;
         }

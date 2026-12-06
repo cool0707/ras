@@ -283,6 +283,49 @@ mod tests {
     }
 
     #[test]
+    fn the_print_area_and_the_names_of_a_sheet_follow_it() {
+        let mut b = Book::new_book();
+        b.set_print_area(0, "$A$1:$C$9").unwrap();
+        let titles = SetupChange::of_json(&json!({ "titleRows": "1:2" })).unwrap();
+        b.set_page_setup(0, &titles).unwrap();
+        b.add_name("mine", Some(0), "=$A$1").unwrap();
+        let scope = |b: &Book| {
+            b.model
+                .names
+                .iter()
+                .find(|n| n.name == "mine")
+                .unwrap()
+                .scope
+        };
+        // A sheet added before it, and after it.
+        b.add_sheet(0, Some("First")).unwrap();
+        b.add_sheet(2, Some("Last")).unwrap();
+        assert_eq!(b.print_area(0), "");
+        assert_eq!(b.print_area(1), "$A$1:$C$9");
+        assert_eq!(b.print_titles(1), (Some((0, 1)), None));
+        assert_eq!(scope(&b), Some(1));
+        // Moved to the end, and back to the front.
+        b.move_sheet(1, 2).unwrap();
+        assert_eq!(b.print_area(2), "$A$1:$C$9");
+        assert_eq!(b.print_titles(2), (Some((0, 1)), None));
+        assert_eq!(b.print_area(1), "");
+        assert_eq!(scope(&b), Some(2));
+        b.move_sheet(2, 0).unwrap();
+        assert_eq!(b.print_area(0), "$A$1:$C$9");
+        assert_eq!(scope(&b), Some(0));
+        // Another sheet deleted before it.
+        b.move_sheet(0, 1).unwrap();
+        b.delete_sheet(0).unwrap();
+        assert_eq!(b.print_area(0), "$A$1:$C$9");
+        assert_eq!(b.print_titles(0), (Some((0, 1)), None));
+        assert_eq!(scope(&b), Some(0));
+        let again = Book::open_bytes(&b.to_bytes().unwrap()).unwrap();
+        assert_eq!(again.print_area(0), "$A$1:$C$9");
+        assert_eq!(again.print_titles(0), (Some((0, 1)), None));
+        assert_eq!(again.print_area(1), "");
+    }
+
+    #[test]
     fn the_page_setup_is_kept_in_the_saved_workbook() {
         let mut b = Book::new_book();
         let p = b.page_setup(0).unwrap();

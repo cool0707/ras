@@ -1824,6 +1824,23 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 sheet,
                 change: if o.get("reset").and_then(Json::as_bool).unwrap_or(false) {
                     BreakChange::Reset
+                } else if let Some(way) = o.get("move") {
+                    // The break of a row or a column dragged to another, or off the area.
+                    let columns = match way.as_str() {
+                        Some("row") => false,
+                        Some("column") => true,
+                        _ => return Err(ras_i18n::tr!("`move` は row（行の改ページ）か column（列の改ページ）です", "`move` is row (a break between rows) or column (between columns)").into()),
+                    };
+                    let line = |c: CellRef| if columns { c.col } else { c.row };
+                    let from = line(range_of(o, "from")?.start);
+                    let off = o.get("off").and_then(Json::as_bool).unwrap_or(false);
+                    let to = match o.get("to") {
+                        None | Some(Json::Null) if off => None,
+                        None | Some(Json::Null) => return Err(ras_i18n::tr!("`to`（動かす先のセル）がありません（\"off\":true で範囲の外へ）", "`to` (the cell to move it to) is missing (\"off\":true drags it off the area)").into()),
+                        Some(_) if off => return Err(ras_i18n::tr!("`to` と `off` は同時に指定できません", "`to` and `off` cannot be given together").into()),
+                        Some(_) => Some(line(range_of(o, "to")?.start)),
+                    };
+                    BreakChange::Move { columns, from, to }
                 } else {
                     let at = range_of(o, "at")?.start;
                     if o.get("off").and_then(Json::as_bool).unwrap_or(false) {
@@ -2543,6 +2560,32 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
                 (!areas.is_empty()).then_some((sheet.as_str(), areas.as_slice())),
                 false,
             )?,
+            Op::PageBreak {
+                sheet,
+                change: BreakChange::Move { columns, from, to },
+            } => {
+                // What the move does is worked out on the workbook (its pages), then written.
+                let mut book = Book::open_bytes(&bytes)?;
+                let si = sheet_index(&book, sheet)?;
+                let plan = book.plan_break_move(si, *columns, *from, *to)?;
+                let edit = BreakChange::Edit {
+                    columns: plan.columns,
+                    remove: plan.remove,
+                    add: plan.add,
+                };
+                let out = page::breaks(&bytes, sheet, &edit)?;
+                match plan.scale {
+                    Some(scale) => {
+                        let change = SetupChange {
+                            scale: Some(scale),
+                            fit: Some(false),
+                            ..Default::default()
+                        };
+                        setup::setup(&out, sheet, &change)?
+                    }
+                    None => out,
+                }
+            }
             Op::PageBreak { sheet, change } => page::breaks(&bytes, sheet, change)?,
             Op::PageSetup { sheet, change } => setup::setup(&bytes, sheet, change)?,
             Op::Outline {

@@ -1139,6 +1139,17 @@ body.panesizing { cursor: col-resize; user-select: none; }
 .pbbreak.h { border-top: calc(2px * var(--pz, 1)) dashed #0000d0; margin-top: calc(-1px * var(--pz, 1)); }
 .pbbreak.v { border-left: calc(2px * var(--pz, 1)) dashed #0000d0; margin-left: calc(-1px * var(--pz, 1)); }
 .pbbreak.man { border-style: solid; }
+/* What is dragged in the page break preview: a band over each break and each edge of an area
+   printed, and the line shown where it would go. */
+.pbgrab { pointer-events: auto; z-index: 1; }
+.pbgrab.h { height: calc(8px * var(--pz, 1)) !important; margin-top: calc(-4px * var(--pz, 1)); cursor: row-resize; }
+.pbgrab.v { width: calc(8px * var(--pz, 1)) !important; margin-left: calc(-4px * var(--pz, 1)); cursor: col-resize; }
+.pbguide { pointer-events: none; z-index: 2; }
+.pbguide.h { border-top: calc(3px * var(--pz, 1)) solid #5a5a5a; margin-top: calc(-1.5px * var(--pz, 1)); }
+.pbguide.v { border-left: calc(3px * var(--pz, 1)) solid #5a5a5a; margin-left: calc(-1.5px * var(--pz, 1)); }
+body.pbdragging.h, body.pbdragging.h * { cursor: row-resize !important; }
+body.pbdragging.v, body.pbdragging.v * { cursor: col-resize !important; }
+body.pbdragging { user-select: none; }
 .pblabel { display: flex; align-items: center; justify-content: center; overflow: hidden; color: #969696; font: 44px/1 "Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif; white-space: nowrap; }
 /* A check box of the ribbon (表示 > 目盛線). */
 #ribbon .rcheck { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 6px; border-radius: var(--r-sm); color: var(--fg); cursor: pointer; white-space: nowrap; }
