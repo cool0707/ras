@@ -1222,40 +1222,24 @@ impl Book {
                 f.criteria
                     .iter()
                     .map(|(offset, c)| {
-                        let shown = match c {
-                            gridcraft_model::FilterCriterion::Values { values, blanks } => {
-                                json!({ "values": values, "blanks": blanks })
-                            }
-                            gridcraft_model::FilterCriterion::Custom { a, b, and } => {
-                                json!({ "custom": { "a": [a.0, a.1], "b": b.as_ref().map(|b| json!([b.0, b.1])), "and": and } })
-                            }
-                            gridcraft_model::FilterCriterion::Top10 {
-                                bottom,
-                                percent,
-                                count,
-                            } => {
-                                json!({ "top": { "bottom": bottom, "percent": percent, "count": count } })
-                            }
-                            // By a color (`#RRGGBB`; null: no fill, the automatic font color)
-                            // or an icon (its set and its number from 0; null: no icon).
-                            gridcraft_model::FilterCriterion::FillColor(c) => json!({ "fill": match c {
-                                gridcraft_model::Color::Rgb(rgb) => json!(format!("#{rgb:06X}")),
-                                _ => Json::Null,
-                            } }),
-                            gridcraft_model::FilterCriterion::FontColor(c) => json!({ "font": match c {
-                                gridcraft_model::Color::Rgb(rgb) => json!(format!("#{rgb:06X}")),
-                                _ => Json::Null,
-                            } }),
-                            gridcraft_model::FilterCriterion::Icon { set, id } => {
-                                json!({ "icon": id.map(|i| json!({ "set": set, "index": i })) })
-                            }
-                            _ => json!({ "other": true }),
-                        };
+                        let shown = criterion_view(c);
                         (offset.to_string(), shown)
                     })
                     .collect()
             })
             .unwrap_or_default();
+        // The filters of the tables: their names, ranges and what their columns filter by.
+        let table_ranges: Vec<Json> = self
+            .table_filters(si)
+            .into_iter()
+            .map(|(name, r, criteria)| {
+                let columns: serde_json::Map<String, Json> = criteria
+                    .iter()
+                    .map(|(offset, c)| (offset.to_string(), criterion_view(c)))
+                    .collect();
+                json!({ "name": name, "range": [r.start.row, r.start.col, r.end.row, r.end.col], "columns": columns })
+            })
+            .collect();
         // The buttons of the tables' headings: [row, column, filtered (0 / 1)].
         let table_filters: Vec<Json> = match self.file.sheet(si) {
             Ok(ws) => ws
@@ -1333,6 +1317,7 @@ impl Book {
             "tabColor": self.tab_color(si).map(|c| { let c = c as u32; format!("#{:02x}{:02x}{:02x}", c & 0xff, (c >> 8) & 0xff, (c >> 16) & 0xff) }),
         });
         out["split"] = split.unwrap_or(Json::Null);
+        out["tables"] = json!(table_ranges);
         // The groups of rows and columns (データ > アウトライン).
         out["outline"] = self.outline_view(si).unwrap_or(Json::Null);
         // How it is printed (ページ レイアウト > ページ設定).
@@ -1565,5 +1550,38 @@ impl Book {
             d.images,
             d.controls.and_then(|c| c.get(sheet)),
         )
+    }
+}
+
+/// What a column of a filter filters by, for the page (`filterColumns`).
+fn criterion_view(c: &gridcraft_model::FilterCriterion) -> Json {
+    match c {
+        gridcraft_model::FilterCriterion::Values { values, blanks } => {
+            json!({ "values": values, "blanks": blanks })
+        }
+        gridcraft_model::FilterCriterion::Custom { a, b, and } => {
+            json!({ "custom": { "a": [a.0, a.1], "b": b.as_ref().map(|b| json!([b.0, b.1])), "and": and } })
+        }
+        gridcraft_model::FilterCriterion::Top10 {
+            bottom,
+            percent,
+            count,
+        } => {
+            json!({ "top": { "bottom": bottom, "percent": percent, "count": count } })
+        }
+        // By a color (`#RRGGBB`; null: no fill, the automatic font color)
+        // or an icon (its set and its number from 0; null: no icon).
+        gridcraft_model::FilterCriterion::FillColor(c) => json!({ "fill": match c {
+                gridcraft_model::Color::Rgb(rgb) => json!(format!("#{rgb:06X}")),
+                _ => Json::Null,
+            } }),
+        gridcraft_model::FilterCriterion::FontColor(c) => json!({ "font": match c {
+                gridcraft_model::Color::Rgb(rgb) => json!(format!("#{rgb:06X}")),
+                _ => Json::Null,
+            } }),
+        gridcraft_model::FilterCriterion::Icon { set, id } => {
+            json!({ "icon": id.map(|i| json!({ "set": set, "index": i })) })
+        }
+        _ => json!({ "other": true }),
     }
 }

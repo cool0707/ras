@@ -929,20 +929,18 @@ impl Book {
             .collect()
     }
 
-    /// Hides the rows of the filter that do not pass what it filters by, and shows the others.
-    fn apply_filter(&mut self, si: usize) {
-        self.flush();
-        let Some(f) = self.model.sheet(si).and_then(|s| s.autofilter.clone()) else {
-            return;
-        };
-        let last = self
-            .used_range(si)
-            .map_or(f.range.start.row, |u| u.end.row)
-            .min(f.range.end.row);
-        let rows: Vec<u32> = (f.range.start.row + 1..=last).collect();
+    /// Which of `rows` pass what the columns of a filter (from `start`, by their offsets) filter
+    /// by.
+    fn passing(
+        &mut self,
+        si: usize,
+        rows: &[u32],
+        start: u32,
+        criteria: &[(u32, gm::FilterCriterion)],
+    ) -> Vec<bool> {
         let mut pass = vec![true; rows.len()];
-        for (offset, criterion) in &f.criteria {
-            let col = f.range.start.col + offset;
+        for (offset, criterion) in criteria {
+            let col = start + offset;
             let cells: Vec<Shown> = rows
                 .iter()
                 .map(|row| self.shown(si, CellRef::new(*row, col)))
@@ -1050,6 +1048,149 @@ impl Book {
                 }
             }
         }
+        pass
+    }
+
+    /// The filters of the tables of sheet `si` (テーブルの見出しのボタン): the table's name, the
+    /// range of its filter (its headings and its rows, without the totals), and what its
+    /// columns filter by (by their offsets).
+    pub fn table_filters(
+        &self,
+        si: usize,
+    ) -> Vec<(String, RangeRef, Vec<(u32, gm::FilterCriterion)>)> {
+        let Ok(ws) = self.file.sheet(si) else {
+            return Vec::new();
+        };
+        ws.tables()
+            .iter()
+            .filter_map(|t| {
+                let (range, _, _) = super::sheet_view::table_filter(t)?;
+                let criteria = t
+                    .auto_filter()
+                    .filter_columns()
+                    .iter()
+                    .filter_map(|c| Some((c.column_id(), super::file_criterion(c.criteria()?)?)))
+                    .collect();
+                Some((t.display_name().to_string(), range, criteria))
+            })
+            .collect()
+    }
+
+    /// Filters the rows of the table `name` of sheet `si` by its column `offset` (None: that
+    /// column no longer filters), as its heading's button does; the rows of the table that do
+    /// not pass what its columns filter by are hidden, the others shown. Kept in the table's
+    /// filter in the file (by values, comparisons and the largest or smallest; not yet by a
+    /// color or an icon).
+    pub fn set_table_filter(
+        &mut self,
+        si: usize,
+        name: &str,
+        offset: u32,
+        criterion: Option<gm::FilterCriterion>,
+    ) -> Result<()> {
+        self.check_sheet(si)?;
+        self.flush();
+        let Some((_, range, _)) = self
+            .table_filters(si)
+            .into_iter()
+            .find(|(n, _, _)| n.eq_ignore_ascii_case(name))
+        else {
+            return Err(ras_i18n::trf!(
+                "フィルターのあるテーブル `{name}` はありません",
+                "No table `{name}` with a filter"
+            ));
+        };
+        if offset >= range.width() {
+            return Err(ras_i18n::tr!(
+                "フィルターの範囲の外の列です",
+                "The column is outside the range of the filter"
+            )
+            .into());
+        }
+        let mut column = umya_spreadsheet::FilterColumn::default();
+        column.set_column_id(offset);
+        match &criterion {
+            None => {}
+            Some(gm::FilterCriterion::Values { values, blanks }) => {
+                column.set_values(values.clone(), *blanks);
+            }
+            Some(gm::FilterCriterion::Custom { a, b, and }) => {
+                let mut tests = vec![(a.0.clone(), a.1.clone())];
+                tests.extend(b.iter().cloned());
+                column.set_custom(tests, *and);
+            }
+            Some(gm::FilterCriterion::Top10 {
+                bottom,
+                percent,
+                count,
+            }) => {
+                column.set_top10(!*bottom, *percent, f64::from(*count));
+            }
+            Some(_) => {
+                return Err(ras_i18n::tr!(
+                    "テーブルのフィルターでは、色・アイコンなどでの絞り込みにはまだ対応していません",
+                    "Filtering a table by a color, an icon and the like is not supported yet"
+                )
+                .into());
+            }
+        }
+        let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
+        if let Some(t) = ws
+            .tables_mut()
+            .iter_mut()
+            .find(|t| t.display_name().eq_ignore_ascii_case(name))
+        {
+            let columns = t.auto_filter_mut().filter_columns_mut();
+            // (A button hidden stays hidden.)
+            let hidden = columns
+                .iter()
+                .any(|c| c.column_id() == offset && c.hidden_button());
+            columns.retain(|c| c.column_id() != offset);
+            if hidden {
+                column.set_hidden_button(true);
+            }
+            if criterion.is_some() || hidden {
+                columns.push(column);
+                columns.sort_by_key(|c| c.column_id());
+            }
+        }
+        self.apply_table_filter(si, name);
+        Ok(())
+    }
+
+    /// Hides the rows of the table `name` that do not pass what its filter filters by, and
+    /// shows the others.
+    fn apply_table_filter(&mut self, si: usize, name: &str) {
+        let Some((_, range, criteria)) = self
+            .table_filters(si)
+            .into_iter()
+            .find(|(n, _, _)| n.eq_ignore_ascii_case(name))
+        else {
+            return;
+        };
+        let rows: Vec<u32> = (range.start.row + 1..=range.end.row).collect();
+        let pass = self.passing(si, &rows, range.start.col, &criteria);
+        let mut changed = false;
+        for (row, show) in rows.into_iter().zip(pass) {
+            changed |= self.hide(si, false, row, !show);
+        }
+        if changed {
+            self.rebuild = true;
+        }
+    }
+
+    /// Hides the rows of the filter that do not pass what it filters by, and shows the others.
+    fn apply_filter(&mut self, si: usize) {
+        self.flush();
+        let Some(f) = self.model.sheet(si).and_then(|s| s.autofilter.clone()) else {
+            return;
+        };
+        let last = self
+            .used_range(si)
+            .map_or(f.range.start.row, |u| u.end.row)
+            .min(f.range.end.row);
+        let rows: Vec<u32> = (f.range.start.row + 1..=last).collect();
+        let pass = self.passing(si, &rows, f.range.start.col, &f.criteria);
         let mut changed = false;
         for (row, show) in rows.into_iter().zip(pass) {
             changed |= self.hide(si, false, row, !show);

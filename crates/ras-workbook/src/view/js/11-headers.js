@@ -170,11 +170,19 @@
     // The button (▾) of a heading of the filter under the mouse: { r, c }.
     function filterButton(e) {
         if (!editable || busy || !view) return null;
-        const td = e.target.closest && e.target.closest("td.filter");
+        const td = e.target.closest && e.target.closest("td.filter, td.tfilter");
         if (!td || !view.table.contains(td)) return null;
         const b = td.getBoundingClientRect();
-        return b.right - e.clientX <= 20 ? { r: td.r, c: td.c, td } : null;
+        if (b.right - e.clientX > 20) return null;
+        // (The button of a table's heading: the table's filter.)
+        const table = td.classList.contains("tfilter") ? (view.sheet.tables || []).find((t) => t.range[0] === td.r && td.c >= t.range[1] && td.c <= t.range[3]) || null : null;
+        if (td.classList.contains("tfilter") && !table) return null;
+        return { r: td.r, c: td.c, td, table };
     }
+    // The table whose filter the menu open is of (its name), or null for the sheet's filter;
+    // the edits `filterBy` of the menu and its dialogs name it.
+    let filterTable = null;
+    const filterEdit = (op) => (filterTable ? { ...op, table: filterTable } : op);
     // The icons of the filter's menu (as Excel's).
     const FILTER_ICONS = {
         asc: '<text x="1" y="7" font-size="7.5" font-weight="bold" fill="currentColor" stroke="none">A</text><text x="1" y="15" font-size="7.5" font-weight="bold" fill="currentColor" stroke="none">Z</text><path d="M12 2v11.5M9.5 11 12 13.5 14.5 11"/>',
@@ -292,9 +300,12 @@
     function openFilter(at) {
         const v = view;
         const sheet = v.sheet;
-        const [[r1, c1], [r2]] = v.filter;
+        const table = at.table || null;
+        filterTable = table ? table.name : null;
+        const [[r1, c1], [r2]] = table ? [[table.range[0], table.range[1]], [table.range[2], table.range[3]]] : v.filter;
+        const filterRange = table ? `${address(r1, c1)}:${address(r2, table.range[3])}` : sheet.filter;
         const column = colName(at.c);
-        const now = (sheet.filterColumns || {})[at.c - c1] || null;
+        const now = ((table ? table.columns : sheet.filterColumns) || {})[at.c - c1] || null;
         // The texts the column shows, each once; empty cells last. Dates go by year, month, day.
         const texts = new Set();
         const days = new Map(); // "yyyy-mm-dd" → { y, m, d, texts }
@@ -324,7 +335,7 @@
         const numeric = !dated && numbers * 2 > texts.size && numbers > 0;
         const allTexts = list.concat([...days.values()].flatMap((x) => [...x.texts]));
         const pop = openPop(at.td, "filterpop");
-        const sort = (desc) => postEdit([{ op: "sort", sheet: sheet.name, range: sheet.filter, by: column, desc, header: true }]);
+        const sort = (desc) => postEdit([{ op: "sort", sheet: sheet.name, range: filterRange, by: column, desc, header: true }]);
         filterItem(pop, "asc", T("昇順", "Sort Ascending"), "S", () => sort(false)).dataset.sort = "asc";
         filterItem(pop, "desc", T("降順", "Sort Descending"), "O", () => sort(true)).dataset.sort = "desc";
         // 色で並べ替え: the cells that show the color or the icon chosen go first.
@@ -340,7 +351,7 @@
                           sheet,
                           shows,
                           [T("セルの色で並べ替え", "Sort by Cell Color"), T("フォントの色で並べ替え", "Sort by Font Color"), T("セルのアイコンで並べ替え", "Sort by Cell Icon")],
-                          (kind, value) => postEdit([{ op: "sort", sheet: sheet.name, range: sheet.filter, keys: [{ by: column, ...lookEdit(kind, value) }], header: true }]),
+                          (kind, value) => postEdit([{ op: "sort", sheet: sheet.name, range: filterRange, keys: [{ by: column, ...lookEdit(kind, value) }], header: true }]),
                           () => false,
                       )
                 : null,
@@ -351,7 +362,7 @@
         pop.appendChild(el("hr"));
         const head = v.cells.get(r1 * KEY + at.c);
         const name = head && head.t ? `"${head.t}"` : T(`"(列 ${column})"`, `"(Column ${column})"`);
-        const clear = filterItem(pop, "clear", T(`${name} からフィルターをクリア`, `Clear Filter From ${name}`), "C", now ? () => postEdit([{ op: "filterBy", sheet: sheet.name, column, clear: true }]) : null);
+        const clear = filterItem(pop, "clear", T(`${name} からフィルターをクリア`, `Clear Filter From ${name}`), "C", now ? () => postEdit([filterEdit({ op: "filterBy", sheet: sheet.name, column, clear: true })]) : null);
         if (now) clear.dataset.clear = "1";
         // 色フィルター: the fills, the font colors and the icons the cells of the column show
         // (with what the conditional formats give them), as Excel offers them.
@@ -359,14 +370,14 @@
             pop,
             T("色フィルター", "Filter by Color"),
             "I",
-            colored(shows)
+            colored(shows) && !table
                 ? (sub) =>
                       lookItems(
                           sub,
                           sheet,
                           shows,
                           [T("セルの色でフィルター", "Filter by Cell Color"), T("フォントの色でフィルター", "Filter by Font Color"), T("セルのアイコンでフィルター", "Filter by Cell Icon")],
-                          (kind, value) => postEdit([{ op: "filterBy", sheet: sheet.name, column, ...lookEdit(kind, value) }]),
+                          (kind, value) => postEdit([filterEdit({ op: "filterBy", sheet: sheet.name, column, ...lookEdit(kind, value) })]),
                           (kind, value) => {
                               if (!now) return false;
                               if (kind === "fill") return now.fill === value;
@@ -557,10 +568,10 @@
             focusGrid();
             if (!on.length) return;
             if (on.length === leaves.length) {
-                if (now) postEdit([{ op: "filterBy", sheet: sheet.name, column, clear: true }]);
+                if (now) postEdit([filterEdit({ op: "filterBy", sheet: sheet.name, column, clear: true })]);
                 return;
             }
-            const op = { op: "filterBy", sheet: sheet.name, column, values: on.filter((l) => !l.blank).flatMap((l) => l.values) };
+            const op = filterEdit({ op: "filterBy", sheet: sheet.name, column, values: on.filter((l) => !l.blank).flatMap((l) => l.values) });
             if (on.some((l) => l.blank)) op.blanks = true;
             postEdit([op]);
         });
@@ -654,7 +665,7 @@
                 if (kind) criteria.push(comparisonOf(kind, String(f.get(`v${i}`) || "")));
             }
             closeDialog();
-            if (criteria.length) postEdit([{ op: "filterBy", sheet, column, criteria, and: f.get("join") !== "or" }]);
+            if (criteria.length) postEdit([filterEdit({ op: "filterBy", sheet, column, criteria, and: f.get("join") !== "or" })]);
         });
         first.focus();
     }
@@ -696,7 +707,7 @@
                 return;
             }
             closeDialog();
-            postEdit([{ op: "filterBy", sheet, column, [which.value]: n, percent }]);
+            postEdit([filterEdit({ op: "filterBy", sheet, column, [which.value]: n, percent })]);
         });
         count.addEventListener("input", () => count.setCustomValidity(""));
         count.focus();

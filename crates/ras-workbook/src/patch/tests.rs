@@ -6553,3 +6553,72 @@ fn the_rest_of_the_page_setup_is_written_as_excel_writes_it() {
         assert!(parse_ops(&o, Some("Data")).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn a_table_is_filtered_by_its_headings_buttons() {
+    let made = apply(
+        BOOK,
+        &ops(r#"[{"op":"values","at":"M1","rows":[["name","n"],["a",1],["b",2],["c",3],["d",4]]},{"op":"table","range":"M1:N5","name":"T"}]"#),
+    )
+    .unwrap();
+    let shown = |bytes: &[u8]| -> Vec<u32> {
+        let book = Book::open_bytes(bytes).unwrap();
+        (2..=5)
+            .filter(|r| book.hidden(0, false, r - 1, r - 1) != Some(true))
+            .collect()
+    };
+    let big = apply(
+        &made,
+        &ops(r#"{"op":"filterBy","table":"T","column":"N","criteria":[[">=","3"]]}"#),
+    )
+    .unwrap();
+    assert_eq!(shown(&big), [4, 5]);
+    // Kept in the table's filter, and read back: another column filters with it.
+    let table = parts(&big)
+        .into_iter()
+        .filter(|(k, _)| k.starts_with("xl/tables/"))
+        .map(|(_, v)| String::from_utf8(v).unwrap())
+        .find(|t| t.contains("displayName=\"T\""))
+        .unwrap();
+    assert!(
+        table.contains("<filterColumn colId=\"1\"><customFilters")
+            && table.contains("<customFilter operator=\"greaterThanOrEqual\" val=\"3\"/>"),
+        "{table}"
+    );
+    let book = Book::open_bytes(&big).unwrap();
+    assert!(book.filter_mode(0));
+    let mine = |b: &Book| b.table_filters(0).into_iter().find(|t| t.0 == "T").unwrap();
+    assert_eq!(mine(&book).2.len(), 1);
+    let both = apply(
+        &big,
+        &ops(r#"{"op":"filterBy","table":"T","column":"M","values":["c","a"]}"#),
+    )
+    .unwrap();
+    assert_eq!(shown(&both), [4]);
+    let cleared = apply(
+        &both,
+        &ops(r#"[{"op":"filterBy","table":"T","column":"N","clear":true},{"op":"filterBy","table":"T","column":"M","clear":true}]"#),
+    )
+    .unwrap();
+    assert_eq!(shown(&cleared), [2, 3, 4, 5]);
+    assert!(!Book::open_bytes(&cleared).unwrap().filter_mode(0));
+    // The page: the table, its range and what its columns filter by.
+    let v = view(&big);
+    let t = v["sheets"][0]["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == json!("T"))
+        .unwrap()
+        .clone();
+    assert_eq!(t["range"], json!([0, 12, 4, 13]));
+    assert!(t["columns"]["1"]["custom"].is_object(), "{t}");
+    // What it does not do.
+    for bad in [
+        r#"{"op":"filterBy","table":"X","column":"M","values":["a"]}"#,
+        r#"{"op":"filterBy","table":"T","column":"A","values":["a"]}"#,
+        r##"{"op":"filterBy","table":"T","column":"M","fillColor":"#FFFF00"}"##,
+    ] {
+        assert!(apply(&made, &ops(bad)).is_err(), "{bad}");
+    }
+}

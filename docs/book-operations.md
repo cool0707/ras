@@ -58,6 +58,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 |---|---|---|---|
 | 並べ替え（複数キー） | ✓ | ✓ `sort` | ✓ `Range.sort`・`Worksheet.sort` |
 | フィルター（値・条件・トップテン） | ✓ | ✓ `filter`・`filterBy` | ✓ `autoFilter`・`showAllData` |
+| テーブルのフィルター（見出しのボタン。値・条件・トップテン） | ✓ テーブルの見出しの ▾（並べ替えも） | ✓ `filterBy` の `table` | ✗（`ListObject.Range.AutoFilter` は無い。`ShowAllData` での解除は ✓） |
 | 色・アイコンでの絞り込み | ✓ 見出しの ▾ → 色フィルター（セルの色・フォントの色・セルのアイコン。条件付き書式が表示する色とアイコンを含む） | ✓ `filterBy` の `fillColor`・`fontColor`・`icon` | ✓ `autoFilter` の `xlFilterCellColor`・`xlFilterFontColor`・`xlFilterNoFill`・`xlFilterAutomaticFontColor`・`xlFilterIcon`・`xlFilterNoIcon`（`Workbook.iconSets`）。ブックに保存する |
 | 色・アイコンでの並べ替え | ✓ 見出しの ▾ → 色で並べ替え、右クリック → 選択したセルの色（フォントの色・アイコン）を上に表示、並べ替えのダイアログの並べ替えのキー（セルの色・フォントの色・条件付き書式のアイコン。上・下） | ✓ `sort` のキーの `fillColor`・`fontColor`・`icon`（`desc` で下に置く） | ✓ `Worksheet.sort.sortFields.add` の `xlSortOnCellColor`・`xlSortOnFontColor`・`xlSortOnIcon`、`SortField.sortOnValue`・`setIcon` |
 | フィルターオプション | ✓ | ✓ `advancedFilter`・`showAll` | ✓ `advancedFilter`・`showAllData` |
