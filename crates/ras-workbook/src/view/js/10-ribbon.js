@@ -469,6 +469,8 @@
         paperSize: '<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3"/><path d="M5.5 12.5h5M5.5 11.5v2M10.5 11.5v2" stroke-opacity=".7"/>',
         printTitles: '<rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 6h13M5.5 2.5v11"/><path d="M1.5 2.5h13v3.5h-13zM1.5 6h4v7.5h-4z" fill="currentColor" fill-opacity=".25" stroke="none"/>',
         printPreview: '<path d="M4.5 6.5v-5h7v5"/><rect x="1.5" y="6.5" width="13" height="5"/><path d="M4.5 9.5h7v5h-7z" fill="var(--surface, #fff)"/><path d="M6 11.5h4M6 13h2.5"/>',
+        comment: '<path d="M2.5 3.5h11v7h-6l-3 3v-3h-2z"/><path d="M5 6h6M5 8h4" stroke-opacity=".7"/>',
+        commentDelete: '<path d="M2.5 3.5h11v7h-6l-3 3v-3h-2z"/><path d="M6 5.3l4 3.4M10 5.3l-4 3.4" stroke="#c00"/>',
         protectSheet: '<rect x="1.5" y="2.5" width="10" height="11"/><path d="M1.5 6h10M5 2.5v11" stroke-opacity=".6"/><rect x="8.5" y="9.5" width="6" height="5" rx="1" fill="var(--surface, #fff)"/><path d="M10 9.5V8a1.5 1.5 0 0 1 3 0v1.5"/>',
         protectBook: '<path d="M2.5 2.5h8v11h-8z"/><path d="M4.5 2.5v11" stroke-opacity=".6"/><rect x="8.5" y="9.5" width="6" height="5" rx="1" fill="var(--surface, #fff)"/><path d="M10 9.5V8a1.5 1.5 0 0 1 3 0v1.5"/>',
         printArea: '<rect x="2.5" y="1.5" width="11" height="13"/><rect x="4.5" y="4" width="7" height="6" stroke-dasharray="1.5 1"/><path d="M4.5 12h7"/>',
@@ -1431,6 +1433,30 @@
 
         // ---- 校閲
         const reviewTab = tab("review", T("校閲", "Review"));
+        group(reviewTab, T("コメント", "Comments"));
+        button("newComment", {
+            icon: "comment",
+            label: T("新しい\nコメント", "New\nComment"),
+            large: true,
+            cls: "two",
+            edits: true,
+            title: T("新しいコメント（Ctrl+Shift+F2）: 選択したセルにコメントを付けて、返信でやり取りします（コメントのあるセルでは、コメントを開いて返信・解決・編集・削除します）", "New Comment (Ctrl+Shift+F2): adds a comment to the selected cell, to be replied to (on a cell with a comment: opens it to reply, resolve, edit or delete)"),
+            act: askComment,
+        });
+        button("deleteComment", { icon: "commentDelete", label: T("削除", "Delete"), large: true, edits: true, title: T("コメントの削除: 選択したセルのコメントを返信ごと削除します", "Delete Comment: deletes the comments of the selected cells, with their replies"), act: removeComments });
+        group(reviewTab, T("メモ", "Notes"));
+        button("reviewNote", {
+            icon: "note",
+            label: T("メモ", "Notes"),
+            large: true,
+            edits: true,
+            menu: (anchor) => {
+                const pop = openPop(anchor, "notes");
+                const has = !!(sel && noteAt(sel.ar, sel.ac));
+                item(pop, has ? T("メモの編集", "Edit Note") : T("新しいメモ", "New Note"), askNote, "Shift+F2");
+                item(pop, T("メモの削除", "Delete Note"), removeNote).disabled = !(sel && view && notesIn());
+            },
+        });
         group(reviewTab, T("保護", "Protect"));
         button("protectSheet", {
             icon: "protectSheet",

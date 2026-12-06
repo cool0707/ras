@@ -522,6 +522,7 @@
             else setSel(cellSel(r, sel.ac), true);
         } else if (ctrl && (key === "a" || key === "A")) setSel({ kind: "all", nr: 0, nc: 0, fr: 0, fc: 0 }, false);
         else if (key === "Escape") setClip(null);
+        else if (key === "F2" && e.shiftKey && ctrl) askComment();
         else if (key === "F2" && e.shiftKey && !ctrl) askNote();
         else if (key === "F2") beginEntry("edit", null, "cell");
         else if (key === "Delete" || key === "Backspace") clearSel();

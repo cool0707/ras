@@ -2,7 +2,7 @@
 
 RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。型定義で `object` を返すメンバー（`Range.areas`・`Worksheet.hPageBreaks` など）が返すオブジェクトのメンバーは、型が分からないため検査しません。
 
-797 / 1175 個のメンバーを互換レイヤーで使えます。
+819 / 1198 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -145,6 +145,18 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `workbooks` | `Application.Workbooks` | ✓ |
 | `worksheetFunction` | `Application.WorksheetFunction` | ✓ |
 | `worksheets` | `Application.Worksheets` | ✓ |
+
+## Excel.Author
+
+4 / 5 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Author.Application` | ✓ |
+| `name` | `Author.Name` | ✓ |
+| `parent` | `Author.Parent` | ✗ |
+| `providerID` | `Author.ProviderID` | ✓ |
+| `userID` | `Author.UserID` | ✓ |
 
 ## Excel.AutoFilter
 
@@ -331,6 +343,24 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `text` | `Comment.Text` | ✓ |
 | `visible` | `Comment.Visible` | ✓ |
 
+## Excel.CommentThreaded
+
+11 / 11 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `addReply` | `CommentThreaded.AddReply` | ✓ |
+| `application` | `CommentThreaded.Application` | ✓ |
+| `author` | `CommentThreaded.Author` | ✓ |
+| `date` | `CommentThreaded.Date` | ✓ |
+| `delete` | `CommentThreaded.Delete` | ✓ |
+| `next` | `CommentThreaded.Next` | ✓ |
+| `parent` | `CommentThreaded.Parent` | ✓ |
+| `previous` | `CommentThreaded.Previous` | ✓ |
+| `replies` | `CommentThreaded.Replies` | ✓ |
+| `resolved` | `CommentThreaded.Resolved` | ✓ |
+| `text` | `CommentThreaded.Text` | ✓ |
+
 ## Excel.Comments
 
 4 / 4 個
@@ -341,6 +371,17 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `count` | `Comments.Count` | ✓ |
 | `item` | `Comments.Item` | ✓ |
 | `parent` | `Comments.Parent` | ✓ |
+
+## Excel.CommentsThreaded
+
+4 / 4 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `CommentsThreaded.Application` | ✓ |
+| `count` | `CommentsThreaded.Count` | ✓ |
+| `item` | `CommentsThreaded.Item` | ✓ |
+| `parent` | `CommentsThreaded.Parent` | ✓ |
 
 ## Excel.Font
 
@@ -621,12 +662,13 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Range
 
-99 / 131 個
+101 / 133 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
 | `activate` | `Range.Activate` | ✓ |
 | `addComment` | `Range.AddComment` | ✓ |
+| `addCommentThreaded` | `Range.AddCommentThreaded` | ✓ |
 | `addIndent` | `Range.AddIndent` | ✗ |
 | `address` | `Range.Address` | ✓ |
 | `addressLocal` | `Range.AddressLocal` | ✓ |
@@ -654,6 +696,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `columns` | `Range.Columns` | ✓ |
 | `columnWidth` | `Range.ColumnWidth` | ✓ |
 | `comment` | `Range.Comment` | ✓ |
+| `commentThreaded` | `Range.CommentThreaded` | ✓ |
 | `copy` | `Range.Copy` | ✓ |
 | `copyFromRecordset` | `Range.CopyFromRecordset` | ✗ |
 | `copyPicture` | `Range.CopyPicture` | ✗ |
@@ -1084,7 +1127,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Worksheet
 
-46 / 65 個
+47 / 66 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -1100,6 +1143,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `codeName` | `Worksheet.CodeName` | ✓ |
 | `columns` | `Worksheet.Columns` | ✓ |
 | `comments` | `Worksheet.Comments` | ✓ |
+| `commentsThreaded` | `Worksheet.CommentsThreaded` | ✓ |
 | `copy` | `Worksheet.Copy` | ✓ |
 | `delete` | `Worksheet.Delete` | ✓ |
 | `displayPageBreaks` | `Worksheet.DisplayPageBreaks` | ✗ |

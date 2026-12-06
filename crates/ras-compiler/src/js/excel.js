@@ -1299,24 +1299,45 @@ module.exports = function createExcel(rt, addon, options) {
             const e = noteAt(this.$sheet, this.$r1, this.$c1);
             return e === undefined ? null : new Comment(this.$sheet, this.$r1, this.$c1);
         }
+        /** `CommentThreaded`: the threaded comment of the first cell, Nothing when it has none. */
+        get CommentThreaded() {
+            const t = threadAt(this.$sheet, this.$r1, this.$c1);
+            return t === undefined ? null : new CommentThreaded(this.$sheet, this.$r1, this.$c1, null);
+        }
+        /**
+         * `AddCommentThreaded(Text)`: a threaded comment (校閲 > 新しいコメント) on the first cell,
+         * by the user (`Application.UserName`), now. A cell that has a comment or a note
+         * refuses it (error 1004).
+         */
+        AddCommentThreaded(text) {
+            const sheet = this.$sheet;
+            if (threadAt(sheet, this.$r1, this.$c1) !== undefined) fail(L("セルにはすでにコメントがあります", "the cell already has a comment"));
+            if (noteAt(sheet, this.$r1, this.$c1) !== undefined) fail(L("セルにはすでにメモがあります", "the cell already has a note"));
+            changeThread(sheet, this.$r1, this.$c1, { add: true, text: rt.cstr(text) });
+            return new CommentThreaded(sheet, this.$r1, this.$c1, null);
+        }
         /** `AddComment`: a note on the first cell (Excel refuses a cell that has one). */
         AddComment(text) {
             const sheet = this.$sheet;
             if (noteAt(sheet, this.$r1, this.$c1) !== undefined) fail(L("セルにはすでにメモがあります", "the cell already has a comment"));
+            if (threadAt(sheet, this.$r1, this.$c1) !== undefined) fail(L("セルにはすでにコメントがあります", "the cell already has a threaded comment"));
             sheet.$wb.$changed();
             const t = opt(text) === undefined ? "" : rt.cstr(text);
             book(() => this.$book.setNote(this.$i, this.$r1, this.$c1, t, rt.cstr(app.UserName)));
             notesOf(this.$sheet).added(this.$r1, this.$c1);
             return new Comment(sheet, this.$r1, this.$c1);
         }
-        /** `ClearComments`: the notes of the cells taken away. */
+        /** `ClearComments`: the notes and the threaded comments of the cells taken away. */
         ClearComments() {
             const sheet = this.$sheet;
+            const inside = (row, col) => this.$list().some((a) => row >= a.$r1 && row <= a.$r2 && col >= a.$c1 && col <= a.$c2);
             const notes = book(() => this.$book.notes(this.$i));
-            const gone = notes.filter((n) => this.$list().some((a) => n.row >= a.$r1 && n.row <= a.$r2 && n.col >= a.$c1 && n.col <= a.$c2));
-            if (gone.length === 0) return;
+            const gone = notes.filter((n) => inside(n.row, n.col));
+            const threads = threadsOf(sheet).filter((t) => inside(t.r + 1, t.c + 1));
+            if (gone.length === 0 && threads.length === 0) return;
             sheet.$wb.$changed();
             for (const n of gone) book(() => this.$book.setNote(this.$i, n.row, n.col, null, ""));
+            for (const t of threads) changeThread(sheet, t.r + 1, t.c + 1, { off: true });
         }
 
         // ---- where the cells are (points), from the widths of the columns and the heights of the rows
@@ -1902,6 +1923,32 @@ module.exports = function createExcel(rt, addon, options) {
         /** `Comments`: the notes of the sheet's cells. */
         get Comments() {
             return new Comments(this);
+        }
+        /** `CommentsThreaded`: the threaded comments of the sheet's cells, by rows. */
+        get CommentsThreaded() {
+            const sheet = this;
+            const all = () => threadsOf(sheet).map((t) => new CommentThreaded(sheet, t.r + 1, t.c + 1, null));
+            return {
+                $typeName: "CommentsThreaded",
+                get Count() {
+                    return all().length;
+                },
+                Item(index) {
+                    const list = all();
+                    const i = rt.cnum(index);
+                    if (!(i >= 1 && i <= list.length)) rt.raise(9);
+                    return list[Math.floor(i) - 1];
+                },
+                get Parent() {
+                    return sheet;
+                },
+                get Application() {
+                    return appProxy;
+                },
+                *[Symbol.iterator]() {
+                    yield* all();
+                },
+            };
         }
         /** `Paste`: what was cut or copied, on `destination` (the selection without one). */
         Paste(destination) {
@@ -3094,6 +3141,133 @@ module.exports = function createExcel(rt, addon, options) {
     /** The note of the cell `row`, `col` of `sheet` (`{ row, col, text, author, visible }`), or undefined. */
     function noteAt(sheet, row, col) {
         return book(() => sheet.$wb.$book.notes(sheet.$index())).find((n) => n.row === row && n.col === col);
+    }
+    // ---- スレッド形式のコメント (校閲 > 新しいコメント): `Range.AddCommentThreaded`,
+    // `CommentThreaded`, `Worksheet.CommentsThreaded`, as Microsoft 365 has them. (Excel 2021
+    // does not offer them to VBA: there they raise error 1004, and the comments show as notes.)
+    // They are the workbook's, saved with it.
+    // An author of comments: a user of the computer, by name.
+    const authorOf = (name) => ({ $typeName: "Author", Name: name, UserID: name, ProviderID: "None", Application: appProxy });
+    function threadsOf(sheet) {
+        return book(() => sheet.$wb.$book.threads(sheet.$index()));
+    }
+    function threadAt(sheet, row, col) {
+        return threadsOf(sheet).find((t) => t.r === row - 1 && t.c === col - 1);
+    }
+    // The thread of a cell changed (`Change::of_json`), by the user, now (UTC, as the file keeps it).
+    function changeThread(sheet, row, col, change) {
+        sheet.$wb.$changed();
+        const now = new Date().toISOString().replace(/(\.\d\d)\dZ$/, "$1");
+        book(() => sheet.$wb.$book.changeThread(sheet.$index(), row, col, change, rt.cstr(app.UserName), now));
+    }
+    /**
+     * A threaded comment, or (`reply`: its number from 1) a reply to it: read from the workbook
+     * each time, so that it is what the cell has now. One that is gone raises error 424.
+     */
+    class CommentThreaded {
+        constructor(sheet, row, col, reply) {
+            this.$sheet = sheet;
+            this.$row = row;
+            this.$col = col;
+            this.$reply = reply;
+            // (A reply is the one it was made for, whatever its number becomes.)
+            this.$id = this.$entry.id;
+        }
+        get $typeName() {
+            return "CommentThreaded";
+        }
+        get $thread() {
+            const t = threadAt(this.$sheet, this.$row, this.$col);
+            if (t === undefined) rt.raise(424, L("コメント", "comment"));
+            return t;
+        }
+        get $entry() {
+            const t = this.$thread;
+            if (this.$reply === null) return t;
+            const e = this.$id === undefined ? t.replies[this.$reply - 1] : t.replies.find((r) => r.id === this.$id);
+            if (e === undefined) rt.raise(424, L("返信", "reply"));
+            return e;
+        }
+        /** The number of the reply now (from 1). */
+        get $index() {
+            return this.$thread.replies.findIndex((r) => r.id === this.$id) + 1;
+        }
+        /** `Text([Text])`: the text; with `Text`, it is written again. */
+        Text(text) {
+            if (opt(text) !== undefined) {
+                const change = { text: rt.cstr(text) };
+                if (this.$reply !== null) change.replyIndex = this.$index;
+                changeThread(this.$sheet, this.$row, this.$col, change);
+            }
+            return this.$entry.text;
+        }
+        get Author() {
+            return authorOf(this.$entry.author);
+        }
+        /** When it was written (the computer's time). */
+        get Date() {
+            const d = new Date(`${this.$entry.date}Z`);
+            if (Number.isNaN(d.getTime())) return new RDate(0);
+            const local = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds());
+            return new RDate(local / 86400000 + 25569);
+        }
+        /** `Resolved`: of the thread (a reply is resolved when its thread is). */
+        get Resolved() {
+            return this.$thread.resolved;
+        }
+        set Resolved(v) {
+            changeThread(this.$sheet, this.$row, this.$col, { resolved: rt.cbool(v) });
+        }
+        /** `AddReply(Text)`: a reply to the thread (of a reply: to its thread too). */
+        AddReply(text) {
+            changeThread(this.$sheet, this.$row, this.$col, { reply: rt.cstr(text) });
+            return new CommentThreaded(this.$sheet, this.$row, this.$col, this.$thread.replies.length);
+        }
+        /** `Replies`: the replies to the thread, in the order they were written. */
+        get Replies() {
+            const [sheet, row, col] = [this.$sheet, this.$row, this.$col];
+            const all = () => (this.$reply === null ? this.$thread.replies.map((_, i) => new CommentThreaded(sheet, row, col, i + 1)) : []);
+            return {
+                $typeName: "CommentsThreaded",
+                get Count() {
+                    return all().length;
+                },
+                Item(index) {
+                    const list = all();
+                    const i = rt.cnum(index);
+                    if (!(i >= 1 && i <= list.length)) rt.raise(9);
+                    return list[Math.floor(i) - 1];
+                },
+                *[Symbol.iterator]() {
+                    yield* all();
+                },
+            };
+        }
+        /** The cell of a comment; the comment of a reply. */
+        get Parent() {
+            return this.$reply === null ? new Range(this.$sheet, this.$row, this.$col, this.$row, this.$col) : new CommentThreaded(this.$sheet, this.$row, this.$col, null);
+        }
+        /** `Delete`: the comment with its replies, or the reply. */
+        Delete() {
+            const change = { off: true };
+            if (this.$reply !== null) change.replyIndex = this.$index;
+            changeThread(this.$sheet, this.$row, this.$col, change);
+        }
+        Next() {
+            const list = threadsOf(this.$sheet);
+            const i = list.findIndex((t) => t.r === this.$row - 1 && t.c === this.$col - 1);
+            const n = list[i + 1];
+            return this.$reply === null && n !== undefined ? new CommentThreaded(this.$sheet, n.r + 1, n.c + 1, null) : null;
+        }
+        Previous() {
+            const list = threadsOf(this.$sheet);
+            const i = list.findIndex((t) => t.r === this.$row - 1 && t.c === this.$col - 1);
+            const n = i > 0 ? list[i - 1] : undefined;
+            return this.$reply === null && n !== undefined ? new CommentThreaded(this.$sheet, n.r + 1, n.c + 1, null) : null;
+        }
+        get Application() {
+            return appProxy;
+        }
     }
     /**
      * The note of a cell (`Comment`, Excel's "メモ"): read from the workbook each time, so that it
@@ -6865,7 +7039,7 @@ module.exports = function createExcel(rt, addon, options) {
 
     // The objects of the stand-in by the name of their Excel class (what `tools/standin/members.js` lists).
     const classes = {
-        Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, Comments, Comment, ListObjects, ListObject, ListColumn, Validation,
+        Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, Comments, Comment, CommentThreaded, ListObjects, ListObject, ListColumn, Validation,
         FormatConditions, FormatCondition, OLEObjects, OLEObject, Shapes, Shape: FormControl, ControlFormat, Window, Windows, Characters: CellCharacters,
         HPageBreaks: PageBreaks, VPageBreaks: PageBreaks, HPageBreak: PageBreak, VPageBreak: PageBreak, Outline,
         ChartObjects, ChartObject, Chart, Series,
@@ -6894,6 +7068,8 @@ module.exports = function createExcel(rt, addon, options) {
             FileDialogFilters: dialog.Filters,
             FileDialogFilter: dialog.Filters.Add("", ""),
             FileDialogSelectedItems: dialog.SelectedItems,
+            CommentsThreaded: getter(Worksheet, "CommentsThreaded", {}),
+            Author: authorOf(""),
         };
     };
     // For tools/standin/members.js: the other kinds of `Shape` (`Shapes.Item` gives all four),

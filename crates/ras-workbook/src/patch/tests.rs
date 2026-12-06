@@ -5999,3 +5999,155 @@ fn the_structure_of_the_workbook_protected() {
         .is_ok()
     );
 }
+
+#[test]
+fn threaded_comments_written_as_microsoft_365_writes_them() {
+    let wrote = apply(
+        BOOK,
+        &ops(r#"[{"op":"comment","range":"H2","text":"first <1>","author":"田中","date":"2026-12-06T01:02:03.00"},{"op":"comment","range":"H2","reply":"a reply","author":"Sato","date":"2026-12-06T02:00:00.00"},{"op":"comment","range":"J4","text":"another","author":"田中","date":"2026-12-06T03:00:00.00"}]"#),
+    )
+    .unwrap();
+    let files = parts(&wrote);
+    let name = files
+        .keys()
+        .find(|k| k.starts_with("xl/threadedComments/"))
+        .expect("a part of threaded comments")
+        .clone();
+    let xml = part(&wrote, &name);
+    assert!(xml.contains(r#"<ThreadedComments xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments""#), "{xml}");
+    assert!(
+        xml.contains(r#"<threadedComment ref="H2" dT="2026-12-06T01:02:03.00" personId="{"#),
+        "{xml}"
+    );
+    assert!(xml.contains("<text>first &lt;1&gt;</text>"), "{xml}");
+    assert!(
+        xml.contains("parentId=\"{") && xml.contains("<text>a reply</text>"),
+        "{xml}"
+    );
+    // The authors, the relationships and the content types.
+    let persons = part(&wrote, "xl/persons/person.xml");
+    assert_eq!(persons.matches("<person ").count(), 2, "{persons}");
+    assert!(
+        persons.contains(r#"displayName="田中""#) && persons.contains(r#"providerId="None""#),
+        "{persons}"
+    );
+    assert!(part(&wrote, "xl/_rels/workbook.xml.rels").contains(r#"Type="http://schemas.microsoft.com/office/2017/10/relationships/person" Target="persons/person.xml""#));
+    assert!(
+        part(&wrote, "xl/worksheets/_rels/sheet1.xml.rels")
+            .contains("relationships/threadedComment")
+    );
+    let types = part(&wrote, "[Content_Types].xml");
+    assert!(
+        types.contains("application/vnd.ms-excel.threadedcomments+xml")
+            && types.contains("application/vnd.ms-excel.person+xml"),
+        "{types}"
+    );
+    // Beside each thread, the note Excel versions without threads show: its author is the thread.
+    let t = threads_of(&wrote, "Data").unwrap();
+    let top = t.top(CellRef::new(1, 7)).unwrap().clone();
+    assert_eq!(t.replies(&top.id).len(), 1);
+    let notes = files
+        .keys()
+        .find(|k| k.starts_with("xl/comments"))
+        .map(|k| part(&wrote, k))
+        .unwrap();
+    assert!(
+        notes.contains(&format!("<author>tc={}</author>", top.id)),
+        "{notes}"
+    );
+    assert!(
+        notes.contains("[スレッド化されたコメント]")
+            && notes.contains("コメント:&#10;    first &lt;1&gt;&#10;返信:&#10;    a reply"),
+        "{notes}"
+    );
+    // The workbook reads them; the notes beside them are not its notes.
+    let book = Book::open_bytes(&wrote).unwrap();
+    let j = book.threads(0).unwrap();
+    assert_eq!(j[0]["cell"], "H2");
+    assert_eq!(
+        (j[0]["author"].clone(), j[0]["replies"][0]["author"].clone()),
+        (json!("田中"), json!("Sato"))
+    );
+    assert_eq!(j[1]["cell"], "J4");
+    assert!(
+        book.notes_of(0)
+            .unwrap()
+            .iter()
+            .all(|n| n.at != CellRef::new(1, 7))
+    );
+    // Edited, resolved, a reply taken away: the note follows.
+    let edited = apply(
+        &wrote,
+        &ops(r#"[{"op":"comment","range":"H2","text":"changed"},{"op":"comment","range":"H2","resolved":true},{"op":"comment","range":"H2","replyIndex":1,"off":true}]"#),
+    )
+    .unwrap();
+    let t = threads_of(&edited, "Data").unwrap();
+    let top = t.top(CellRef::new(1, 7)).unwrap();
+    assert_eq!(
+        (top.text.as_str(), top.done, t.replies(&top.id).len()),
+        ("changed", true, 0)
+    );
+    assert_eq!(top.date, "2026-12-06T01:02:03.00");
+    let notes = parts(&edited)
+        .keys()
+        .find(|k| k.starts_with("xl/comments"))
+        .map(|k| part(&edited, k))
+        .unwrap();
+    assert!(
+        notes.contains("コメント:&#10;    changed</t>") && !notes.contains("a reply"),
+        "{notes}"
+    );
+    // A cell takes a note or a comment, not both.
+    assert!(
+        apply(&wrote, &ops(r#"{"op":"note","at":"H2","text":"a note"}"#))
+            .unwrap_err()
+            .contains("スレッド形式のコメント")
+    );
+    let noted = apply(BOOK, &ops(r#"{"op":"note","at":"K9","text":"a note"}"#)).unwrap();
+    assert!(
+        apply(&noted, &ops(r#"{"op":"comment","range":"K9","text":"x"}"#))
+            .unwrap_err()
+            .contains("メモがあります")
+    );
+    // What there is not.
+    assert!(
+        apply(BOOK, &ops(r#"{"op":"comment","range":"H2","reply":"x"}"#))
+            .unwrap_err()
+            .contains("コメントはありません")
+    );
+    assert!(
+        apply(
+            &wrote,
+            &ops(r#"{"op":"comment","range":"H2","replyIndex":4,"off":true}"#)
+        )
+        .unwrap_err()
+        .contains("4 番目の返信")
+    );
+    for bad in [
+        r#"{"op":"comment","range":"H2"}"#,
+        r#"{"op":"comment","range":"H2:H3","text":"x"}"#,
+        r#"{"op":"comment","range":"H2","text":"x","replyIndex":0}"#,
+    ] {
+        let o: Json = serde_json::from_str(bad).unwrap();
+        assert!(parse_ops(&o, Some("Data")).is_err(), "{bad}");
+    }
+    // The last thread taken away: its part goes, with what refers to it and its note.
+    let none = apply(
+        &wrote,
+        &ops(r#"[{"op":"comment","range":"H2","off":true},{"op":"comment","range":"J4","off":true}]"#),
+    )
+    .unwrap();
+    let files = parts(&none);
+    assert!(!files.keys().any(|k| k.starts_with("xl/threadedComments/")));
+    assert!(!part(&none, "xl/worksheets/_rels/sheet1.xml.rels").contains("threadedComment"));
+    assert!(!part(&none, "[Content_Types].xml").contains("threadedcomments"));
+    let notes = files
+        .keys()
+        .find(|k| k.starts_with("xl/comments"))
+        .map(|k| part(&none, k))
+        .unwrap_or_default();
+    assert!(
+        !notes.contains("<comment ref=\"H2\"") && !notes.contains("<comment ref=\"J4\""),
+        "{notes}"
+    );
+}

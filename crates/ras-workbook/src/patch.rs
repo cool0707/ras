@@ -21,6 +21,7 @@ use crate::book::snapshot::{CellState, Raw, Snapshot, Styles};
 use crate::book::{Book, MAX_COLS, MAX_ROWS, Paste, PasteOp, PasteWhat, SortKey, Val};
 
 mod chart;
+mod comments;
 mod conditional;
 mod controls;
 mod drawing;
@@ -41,6 +42,8 @@ mod tabs;
 mod tests;
 mod validation;
 
+#[cfg(test)]
+pub(crate) use comments::threads_of;
 pub(crate) use conditional::rules_of as conditional_rules;
 pub(crate) use conditional::unsaid_operators;
 
@@ -407,6 +410,15 @@ pub enum Op {
         sheet: String,
         change: OutlineChange,
     },
+    /// 校閲 > 新しいコメント: the threaded comment of a cell written, replied to, resolved or
+    /// taken away (by `author` at `date`: the user of the computer, now, when None).
+    Comment {
+        sheet: String,
+        at: CellRef,
+        change: crate::threads::Change,
+        author: Option<String>,
+        date: Option<String>,
+    },
     /// 校閲 > ブックの保護: the structure of the workbook (its sheets) protected, or no longer.
     ProtectWorkbook { change: BookProtect },
     /// ページ レイアウト > ページ設定: how the sheet is printed (the paper, the orientation, the
@@ -673,6 +685,7 @@ impl Op {
                 | Op::View { .. }
                 | Op::PrintArea { .. }
                 | Op::PageSetup { .. }
+                | Op::Comment { .. }
                 | Op::ProtectWorkbook { .. }
                 | Op::PageBreak { .. }
                 | Op::Outline {
@@ -1742,6 +1755,19 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     },
                 }
             }
+            "comment" => {
+                let at = range_of(o, "range")?;
+                if !at.is_single() {
+                    return Err(ras_i18n::tr!("`range` はセル 1 つで指定してください", "`range` must be a single cell").into());
+                }
+                Op::Comment {
+                    sheet,
+                    at: at.start,
+                    change: crate::threads::Change::of_json(o)?,
+                    author: text("author"),
+                    date: text("date"),
+                }
+            }
             "protectWorkbook" => {
                 let password = text("password").unwrap_or_default();
                 Op::ProtectWorkbook {
@@ -2605,6 +2631,20 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
             Op::PageBreak { sheet, change } => page::breaks(&bytes, sheet, change)?,
             Op::PageSetup { sheet, change } => setup::setup(&bytes, sheet, change)?,
             Op::ProtectWorkbook { change } => tabs::protect_book(&bytes, change)?,
+            Op::Comment {
+                sheet,
+                at,
+                change,
+                author,
+                date,
+            } => comments::comment(
+                &bytes,
+                sheet,
+                *at,
+                change,
+                author.as_deref(),
+                date.as_deref(),
+            )?,
             Op::Outline {
                 sheet,
                 change: OutlineChange::Summary { below, right },
@@ -3648,6 +3688,7 @@ fn run(
         | Op::View { .. }
         | Op::PrintArea { .. }
         | Op::PageSetup { .. }
+        | Op::Comment { .. }
         | Op::ProtectWorkbook { .. }
         | Op::PageBreak { .. }
         | Op::Outline {

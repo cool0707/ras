@@ -1277,6 +1277,13 @@ declare namespace Excel {
         readonly Comments: Comments;
 
         /**
+         * シート上のスレッド形式のコメントのコレクション（Microsoft 365）。
+         * @en The collection of threaded comments on the sheet (Microsoft 365).
+         * @see https://learn.microsoft.com/office/vba/api/excel.worksheet.commentsthreaded
+         */
+        readonly CommentsThreaded: CommentsThreaded;
+
+        /**
          * ページ設定。
          * @en The page setup.
          * @see https://learn.microsoft.com/office/vba/api/excel.worksheet.pagesetup
@@ -1782,6 +1789,13 @@ declare namespace Excel {
         readonly Comment: Comment;
 
         /**
+         * セルのスレッド形式のコメント（無ければ Nothing。Microsoft 365）。
+         * @en The threaded comment of the cell (Nothing when it has none; Microsoft 365).
+         * @see https://learn.microsoft.com/office/vba/api/excel.range.commentthreaded
+         */
+        readonly CommentThreaded: CommentThreaded;
+
+        /**
          * 入力規則。
          * @en The data validation.
          * @see https://learn.microsoft.com/office/vba/api/excel.range.validation
@@ -1983,6 +1997,13 @@ declare namespace Excel {
          * @see https://learn.microsoft.com/office/vba/api/excel.range.addcomment
          */
         AddComment(text?: any): Comment;
+
+        /**
+         * セルにスレッド形式のコメントを付ける（Microsoft 365。Excel 2021 以前では実行時エラー 1004）。
+         * @en Adds a threaded comment to the cell (Microsoft 365; run-time error 1004 in Excel 2021 and earlier).
+         * @see https://learn.microsoft.com/office/vba/api/excel.range.addcommentthreaded
+         */
+        AddCommentThreaded(text: string): CommentThreaded;
 
         /**
          * セル内の文字列の一部を表す Characters を返す（文字単位の書式設定用）。
@@ -2412,6 +2433,113 @@ declare namespace Excel {
         // その他のメンバー
         Next(): Comment;
         Previous(): Comment;
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * スレッド形式のコメント、またはその返信（Microsoft 365）。
+     * @en A threaded comment, or a reply to one (Microsoft 365).
+     * @see https://learn.microsoft.com/office/vba/api/excel.commentthreaded
+     */
+    interface CommentThreaded {
+        /**
+         * コメントの文字列を取得または設定する。
+         * @en Gets or sets the text of the comment.
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentthreaded.text
+         */
+        Text(text?: any, start?: any, overwrite?: any): string;
+
+        /**
+         * コメントの作成者。
+         * @en The author of the comment.
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentthreaded.author
+         */
+        readonly Author: Author;
+
+        /**
+         * コメントが書かれた日時。
+         * @en When the comment was written.
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentthreaded.date
+         */
+        readonly Date: date;
+
+        /**
+         * スレッドが解決済みかどうか。
+         * @en Whether the thread is resolved.
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentthreaded.resolved
+         */
+        Resolved: boolean;
+
+        /**
+         * スレッドに返信を追加する。
+         * @en Adds a reply to the thread.
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentthreaded.addreply
+         */
+        AddReply(text: string): CommentThreaded;
+
+        /**
+         * コメントへの返信のコレクション。
+         * @en The replies to the comment.
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentthreaded.replies
+         */
+        readonly Replies: CommentsThreaded;
+
+        /**
+         * コメント（返信を含む）、または返信を削除する。
+         * @en Deletes the comment with its replies, or the reply.
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentthreaded.delete
+         */
+        Delete(): void;
+
+        // その他のメンバー
+        Next(): CommentThreaded;
+        Previous(): CommentThreaded;
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * スレッド形式のコメントのコレクション（Microsoft 365）。
+     * @en A collection of threaded comments (Microsoft 365).
+     * @see https://learn.microsoft.com/office/vba/api/excel.commentsthreaded
+     */
+    interface CommentsThreaded {
+        /**
+         * インデックスでコメントを返す（既定メンバー）。
+         * @en Returns a comment by index (default member).
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentsthreaded.item
+         */
+        (index: any): CommentThreaded;
+
+        /**
+         * インデックスでコメントを返す。
+         * @en Returns a comment by index.
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentsthreaded.item
+         */
+        Item(index: any): CommentThreaded;
+
+        /**
+         * コメントの数。
+         * @en The number of comments.
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentsthreaded.count
+         */
+        readonly Count: int;
+
+        // その他のメンバー
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * スレッド形式のコメントの作成者（Microsoft 365）。
+     * @en The author of a threaded comment (Microsoft 365).
+     * @see https://learn.microsoft.com/office/vba/api/excel.author
+     */
+    interface Author {
+        readonly Name: string;
+        readonly UserID: string;
+        readonly ProviderID: string;
         readonly Application: Application;
         readonly Parent: object;
     }

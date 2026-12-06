@@ -332,15 +332,37 @@
     const notebox = el("div", "notebox");
     notebox.hidden = true;
     document.body.appendChild(notebox);
+    // When a comment was written, in the time of the computer (the file keeps it in UTC).
+    const threadDate = (text) => {
+        const d = new Date(`${text}Z`);
+        return Number.isNaN(d.getTime()) ? "" : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+    };
+    // A comment or a reply: who, when, what.
+    function threadEntry(into, e) {
+        const box = into.appendChild(el("div", "tentry"));
+        const head = box.appendChild(el("div", "thead"));
+        head.appendChild(el("b", null, e.author || T("(作成者なし)", "(no author)")));
+        head.appendChild(el("span", "tdate", threadDate(e.date)));
+        box.appendChild(el("div", "ttext", e.text));
+        return box;
+    }
     $("grid").addEventListener("mouseover", (e) => {
         const td = e.target.closest && e.target.closest("td");
-        if (!td || !td.note || drag || filling || resizing) {
+        if (!td || !(td.note || td.thread) || drag || filling || resizing) {
             if (!(e.target.closest && e.target.closest(".notebox"))) notebox.hidden = true;
             return;
         }
         notebox.textContent = "";
-        if (td.note.author) notebox.appendChild(el("b", null, `${td.note.author}:`));
-        notebox.appendChild(el("div", null, td.note.text));
+        notebox.classList.toggle("thread", !!td.thread);
+        if (td.thread) {
+            // The comment of the cell with its replies (a click on 校閲 > コメント edits it).
+            if (td.thread.resolved) notebox.appendChild(el("div", "tdone", T("解決済み", "Resolved")));
+            threadEntry(notebox, td.thread);
+            for (const r of td.thread.replies) threadEntry(notebox, r);
+        } else {
+            if (td.note.author) notebox.appendChild(el("b", null, `${td.note.author}:`));
+            notebox.appendChild(el("div", null, td.note.text));
+        }
         notebox.hidden = false;
         const b = td.getBoundingClientRect();
         const x = Math.min(b.right + 12, window.innerWidth - notebox.offsetWidth - 4);

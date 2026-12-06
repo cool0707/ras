@@ -1145,6 +1145,9 @@
                     return !unlockedRange(o.range);
                 case "link":
                     return !allow.insertHyperlinks || !unlockedRange(o.range);
+                // (Comments are objects of the sheet, as notes are.)
+                case "comment":
+                    return !allow.objects;
                 case "format":
                 case "clearFormats":
                 case "merge":

@@ -481,6 +481,8 @@ pub const METHODS: &[&str] = &[
     "names",
     "printArea",
     "setPrintArea",
+    "threads",
+    "changeThread",
     "bookProtection",
     "protectBook",
     "unprotectBook",
@@ -1032,6 +1034,28 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
         "setPageBreak" => {
             let i = sheet(b, a.u(0))?;
             b.set_page_break(i, a.b(1), a.u(2), a.b(3))
+                .map(|()| Json::Null)
+        }
+        // スレッド形式のコメント: the threads of a sheet (`Threads::json`), and the thread of a
+        // cell changed (`Change::of_json`: `{ text } | { reply } | { resolved } | { off }`, with
+        // `add: true` for a comment a cell that has one refuses), by an author at a time.
+        "threads" => b.threads(sheet(b, a.u(0))?),
+        "changeThread" => {
+            let i = sheet(b, a.u(0))?;
+            let at = cell(a.f(1), a.f(2))?;
+            let o = a.at(3);
+            let change = match (
+                o.get("add").and_then(Json::as_bool),
+                o.get("text").and_then(Json::as_str),
+            ) {
+                (Some(true), Some(text)) => crate::threads::Change::Add(text.to_string()),
+                _ => crate::threads::Change::of_json(o)?,
+            };
+            let text = |i: usize| match a.at(i) {
+                Json::String(s) if !s.is_empty() => Some(s.clone()),
+                _ => None,
+            };
+            b.change_thread(i, at, &change, text(4).as_deref(), text(5).as_deref())
                 .map(|()| Json::Null)
         }
         // `Workbook.ProtectStructure` (and whether the protection has a password), `Protect` and

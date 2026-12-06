@@ -44,6 +44,7 @@ VS Code のシートプレビュー（「RAS: ブックをシートプレビュ�
 | テーブル | 挿入の「テーブル」、Ctrl+T / Ctrl+L（範囲と、先頭行を見出しにするかを選ぶ。見出しが無ければ「列1」… の行を挿入します） |
 | ハイパーリンク | 挿入の「リンク」、Ctrl+K、右クリックの「リンク」（Web ページ・ファイル・メールか、ブック内のセル・名前。表示文字列とヒント）。右クリックの「リンクの編集」「リンクの削除」 |
 | メモ | 挿入の「メモ」、Shift+F2、右クリックの「新しいメモ」「メモの編集」「メモの削除」（Ctrl+Enter で確定） |
+| コメント（スレッド形式） | 校閲の「新しいコメント」（Ctrl+Shift+F2、右クリックの「新しいコメント」）で、選んでいるセルにコメントを付けます。コメントのあるセルでは、スレッドを開いて、返信・「スレッドを解決する」/「もう一度開く」・各コメントの「編集」「削除」ができます（Ctrl+Enter で投稿）。校閲の「削除」と右クリックの「コメントの削除」は、選んでいるセルのコメントを返信ごと削除します。コメントのあるセルは右上に紫の印（解決済みは灰色）が付き、マウスを置くとスレッド（作成者・日時・本文・返信）を表示します。作成者は、コンピューターのユーザー名です。メモのあるセルにはコメントを付けられず、コメントのあるセルにはメモを付けられません（Excel と同じ）。Microsoft 365 の Excel ではコメントとして、スレッドを扱えない Excel（2021 以前）では「[スレッド化されたコメント]…」というメモとして表示されます |
 | 記号と特殊文字 | 挿入の「記号と特殊文字」（入力中のセルのカーソルの位置、入力中でなければアクティブセルの内容の後ろに入れて編集を始めます） |
 | 図形・テキスト ボックス | 挿入の「図形」（線・四角形・基本図形・ブロック矢印・星・吹き出し）・「テキスト ボックス」を選び、シートをドラッグして描く（クリックで既定の大きさ。Shift で縦横を同じに。Esc で取り消し）。テキスト ボックスは描いた後に文字を入力する |
 | 画像 | 挿入の「画像」（PNG・JPEG・GIF・BMP。アクティブセルの位置に入ります）、クリップボードの画像（スクリーンショットなど）の貼り付け（Ctrl+V） |
@@ -95,7 +96,7 @@ ras book edit Book.xlsm --set A1=x -o build/edited.xlsm                 # 別の
 | 書式 | `format`・`clearFormats`・`merge` / `unmerge`・`conditional`・`conditionalRules` |
 | 行と列 | `size`・`fit`・`hide`・`freeze`・`split`（分割）・`group` / `ungroup`・`outline`（アウトライン） |
 | データ | `sort`・`filter`・`filterBy`・`advancedFilter`・`showAll`・`removeDuplicates`・`textToColumns`（区切り位置）・`table`・`validation`・`validate`・`name`（名前の定義） |
-| リンク・メモ | `link`・`note`・`externalLink`（ほかのブックへのリンクの解除・変更・更新） |
+| リンク・メモ | `link`・`note`・`comment`（スレッド形式のコメント）・`externalLink`（ほかのブックへのリンクの解除・変更・更新） |
 | 図形・画像・コントロール・グラフ | `shape`・`picture`・`chart`（グラフ）・`object`・`control`・`activeX`・`macro`（マクロの登録） |
 | シート | `sheet`（`add` / `copy` / `remove` / `rename`）・`tabColor`・`sheetVisible`・`moveSheet`・`protect`・`protectWorkbook`（ブックの保護）・`standardWidth`・`view`（表示）・`printArea`・`pageSetup`（ページ設定）・`pageBreak` |
 
@@ -111,6 +112,7 @@ ras book edit Book.xlsm --op '{"op":"externalLink","action":"break","link":"元.
 ras book edit Book.xlsm --op '{"op":"table","sheet":"Sheet1","range":"A1:D20"}'    # テーブルにする（"header":false で見出しの行を挿入、"name" で名前）
 ras book edit Book.xlsm --op '{"op":"link","sheet":"Sheet1","range":"B2","url":"https://example.com"}'   # ハイパーリンク（"to":"Sheet2!A1" でブック内、"off":true で削除）
 ras book edit Book.xlsm --op '{"op":"note","sheet":"Sheet1","at":"B2","text":"確認済み"}'   # メモ（"off":true で削除）
+ras book edit Book.xlsm --op '{"op":"comment","sheet":"Sheet1","range":"B2","text":"金額を確認してください"}'   # スレッド形式のコメント（"text": 新しいコメント（コメントのあるセルでは本文の書き換え）、"reply": 返信、"resolved": true / false（解決・もう一度開く）、"off": true（スレッドの削除）。"replyIndex": 2 を付けると 2 番目の返信の書き換え・削除。"author"（省略するとコンピューターのユーザー名）・"date"（省略すると現在の日時。UTC の "2026-12-06T01:02:03.00"））
 ras book edit Book.xlsm --op '{"op":"conditional","sheet":"Sheet1","range":"D2:D20","type":"cellIs","operator":"greaterThan","values":["1000"],"format":{"color":"#9C0006","fill":"#FFC7CE"}}'   # 条件付き書式（dataBar・colorScale・iconSet・expression なども。"clear":true でルールのクリア。conditionalRules で並べ替え・削除・編集）
 ras book edit Book.xlsm --op '{"op":"validation","sheet":"Sheet1","range":"C2:C20","type":"whole","operator":"between","formula1":"1","formula2":"100","error":"1〜100 を入力してください"}'   # 入力規則（list・date・custom なども。"formula1":"\"赤,青\"" でリストの値、"clear":true でクリア。{"op":"validate","range":"C2"} を入力の後に置くと、規則に合わない値で編集を止める）
 ras book edit Book.xlsm --op '{"op":"shape","sheet":"Sheet1","shape":"roundRect","at":"B2","width":120,"height":40,"text":"集計"}'   # 図形（"range":"B2:D4" で範囲に重ねる。textBox・line・arrow なども）
@@ -152,4 +154,4 @@ ras book edit Book.xlsm --op '{"op":"outline","sheet":"Sheet1","clear":true}'   
 - Excel で開いているブックは書き換えません（エラーになります。Excel で閉じてから行ってください）。
 - テーブルの列をまたぐ列の挿入・削除と、ピボットテーブルのあるシートでの挿入・削除は、ファイルの書き換えでは行えません（Excel で行ってください）。
 - 新しい書式は、元のスタイル（`xl/styles.xml`）の末尾に足します。既存の書式の番号は変わりません。
-- 条件付き書式のアイコンを 1 つずつ選んだアイコン セットの作成、色・アイコンでの絞り込み、スレッド形式のコメントの編集、図形のグラデーション・線の種類・影（外側）・光彩・反射のほかの効果（ぼかし・3-D など）・文字の書式、グラフの挿入、数式の入力中にほかのシートのセルをクリックして参照を入れることは、まだ行えません。`ras book view` が作る HTML（ブラウザーで開くもの）は読み取り専用です。グリッド・`ras book edit`・Excel 互換レイヤー（`ras run`・`ras test` のプログラム）のそれぞれでできる操作は、[ブックの操作の対応表](../../book-operations.md) にまとめています。
+- 条件付き書式のアイコンを 1 つずつ選んだアイコン セットの作成、色・アイコンでの絞り込み、コメントのメンション（@）、図形のグラデーション・線の種類・影（外側）・光彩・反射のほかの効果（ぼかし・3-D など）・文字の書式、3-D・株価・複合などのグラフの挿入、数式の入力中にほかのシートのセルをクリックして参照を入れることは、まだ行えません。`ras book view` が作る HTML（ブラウザーで開くもの）は読み取り専用です。グリッド・`ras book edit`・Excel 互換レイヤー（`ras run`・`ras test` のプログラム）のそれぞれでできる操作は、[ブックの操作の対応表](../../book-operations.md) にまとめています。

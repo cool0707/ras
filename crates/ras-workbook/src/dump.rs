@@ -169,6 +169,7 @@ fn sheet_json(s: &SheetInfo) -> Json {
         "window": of_kind(s, Kind::Window).pop(),
         "outline": of_kind(s, Kind::Outline).pop(),
         "pageSetup": of_kind(s, Kind::PageSetup).pop(),
+        "comments": of_kind(s, Kind::Comment),
         "protection": of_kind(s, Kind::Protection).pop(),
     })
 }

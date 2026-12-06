@@ -15,7 +15,7 @@ use ras_ovba::package::{self, content_types};
 
 const REL_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
-const CONTENT_TYPES: &str = content_types::PART;
+pub(super) const CONTENT_TYPES: &str = content_types::PART;
 
 /// The children of a worksheet, in the order the schema has them (`CT_Worksheet`).
 const ORDER: [&str; 38] = [
@@ -177,21 +177,34 @@ impl<'a> Sheet<'a> {
         target: &str,
         external: bool,
     ) -> Result<String> {
+        self.add_rel_typed_of(owner, &format!("{REL}{kind}"), target, external)
+    }
+
+    /// A relationship of a type outside the standard's (Microsoft's own) added to `owner`.
+    pub(super) fn add_rel_typed(
+        &mut self,
+        owner: &str,
+        kind: &str,
+        target: &str,
+    ) -> Result<String> {
+        self.add_rel_typed_of(owner, kind, target, false)
+    }
+
+    fn add_rel_typed_of(
+        &mut self,
+        owner: &str,
+        kind: &str,
+        target: &str,
+        external: bool,
+    ) -> Result<String> {
         let part = package::rels_part_for(owner);
         let doc = self
             .text(&part)?
             .unwrap_or_else(|| package::rels::EMPTY.to_string());
         let id = package::rels::unused_id(&doc);
         let mut edits = Edits::default();
-        package::rels::add(
-            &doc,
-            &id,
-            &format!("{REL}{kind}"),
-            target,
-            external,
-            &mut edits,
-        )
-        .ok_or_else(|| ras_i18n::trf!("{part} を読み取れません", "Cannot read {part}"))?;
+        package::rels::add(&doc, &id, kind, target, external, &mut edits)
+            .ok_or_else(|| ras_i18n::trf!("{part} を読み取れません", "Cannot read {part}"))?;
         let text = edits.apply(&doc);
         self.put(&part, text);
         Ok(id)
@@ -456,17 +469,32 @@ pub(super) fn note(
     text: Option<&str>,
     author: &str,
 ) -> Result<Vec<u8>> {
+    note_of(bytes, sheet, at, text, author, false)
+}
+
+/// `threaded`: the note is the one kept beside a threaded comment of the cell (written by
+/// `comments::comment`, with the author `tc={id}`); a note of its own is refused on such a cell.
+pub(super) fn note_of(
+    bytes: &[u8],
+    sheet: &str,
+    at: CellRef,
+    text: Option<&str>,
+    author: &str,
+    threaded: bool,
+) -> Result<Vec<u8>> {
     let mut s = Sheet::open(bytes, sheet)?;
     let rels = s.rels()?;
     let a1 = at.a1();
-    // A comment of the threads ("コメント") is Excel's to change: its note is a copy of it.
-    for (_, kind, part, _) in rels.iter().filter(|r| r.1.ends_with("/threadedComment")) {
-        if let Some(doc) = s.text(part)? {
-            if doc.contains(&format!("ref=\"{a1}\"")) {
-                return Err(ras_i18n::trf!(
-                    "{a1} にはスレッド形式のコメントがあります。Excel で編集してください（{kind}）",
-                    "{a1} has a threaded comment. Edit it in Excel ({kind})"
-                ));
+    // The note of a comment of the threads ("コメント") is a copy of the comment.
+    if !threaded {
+        for (_, _, part, _) in rels.iter().filter(|r| r.1.ends_with("/threadedComment")) {
+            if let Some(doc) = s.text(part)? {
+                if doc.contains(&format!("ref=\"{a1}\"")) {
+                    return Err(ras_i18n::trf!(
+                        "{a1} にはスレッド形式のコメントがあります（comment で編集します。メモは付けられません）",
+                        "{a1} has a threaded comment (edited with comment; it cannot take a note)"
+                    ));
+                }
             }
         }
     }

@@ -1325,6 +1325,8 @@ impl Book {
         // How it is printed (ページ レイアウト > ページ設定).
         out["page"] = self.page_setup(si).unwrap_or(Json::Null);
         out["printArea"] = json!(self.print_area(si));
+        // スレッド形式のコメント (校閲 > 新しいコメント).
+        out["threads"] = self.threads(si).unwrap_or(Json::Null);
         Ok(out)
     }
 

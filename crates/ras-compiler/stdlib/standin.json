@@ -148,6 +148,7 @@
    "CodeName",
    "Columns",
    "Comments",
+   "CommentsThreaded",
    "Copy",
    "Delete",
    "EnableCalculation",
@@ -191,6 +192,7 @@
   "members": [
    "Activate",
    "AddComment",
+   "AddCommentThreaded",
    "Address",
    "AddressLocal",
    "AdvancedFilter",
@@ -214,6 +216,7 @@
    "ColumnWidth",
    "Columns",
    "Comment",
+   "CommentThreaded",
    "Copy",
    "Count",
    "CountLarge",
@@ -366,6 +369,22 @@
    "Shape",
    "Text",
    "Visible"
+  ],
+  "excel": []
+ },
+ "CommentThreaded": {
+  "members": [
+   "AddReply",
+   "Application",
+   "Author",
+   "Date",
+   "Delete",
+   "Next",
+   "Parent",
+   "Previous",
+   "Replies",
+   "Resolved",
+   "Text"
   ],
   "excel": []
  },
@@ -841,6 +860,24 @@
   "members": [
    "Count",
    "Item"
+  ],
+  "excel": []
+ },
+ "CommentsThreaded": {
+  "members": [
+   "Application",
+   "Count",
+   "Item",
+   "Parent"
+  ],
+  "excel": []
+ },
+ "Author": {
+  "members": [
+   "Application",
+   "Name",
+   "ProviderID",
+   "UserID"
   ],
   "excel": []
  },

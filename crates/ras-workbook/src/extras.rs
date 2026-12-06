@@ -19,6 +19,7 @@ pub enum Kind {
     Window,
     Outline,
     PageSetup,
+    Comment,
     Protection,
     ExternalLink,
     BookProtection,
@@ -33,6 +34,7 @@ impl Kind {
             Kind::Window => ras_i18n::tr!("表示", "View"),
             Kind::Outline => ras_i18n::tr!("アウトライン", "Outline"),
             Kind::PageSetup => ras_i18n::tr!("ページ設定", "Page setup"),
+            Kind::Comment => ras_i18n::tr!("コメント", "Comment"),
             Kind::Protection => ras_i18n::tr!("シートの保護", "Sheet protection"),
             Kind::ExternalLink => ras_i18n::tr!("外部リンク", "External link"),
             Kind::BookProtection => ras_i18n::tr!("ブックの保護", "Workbook protection"),
@@ -47,6 +49,7 @@ impl Kind {
             Kind::Window => "window",
             Kind::Outline => "outline",
             Kind::PageSetup => "pageSetup",
+            Kind::Comment => "comment",
             Kind::Protection => "protection",
             Kind::ExternalLink => "externalLink",
             Kind::BookProtection => "protection",
@@ -106,6 +109,40 @@ pub fn sheet_items(book: &Book, bytes: &[u8], si: usize) -> Vec<Item> {
     }
     if let Some(item) = book.page_setup(si).ok().and_then(|p| page_setup(&p)) {
         out.push(item);
+    }
+    // スレッド形式のコメント: the comment of each cell with its replies.
+    for t in book
+        .threads(si)
+        .ok()
+        .and_then(|t| t.as_array().cloned())
+        .unwrap_or_default()
+    {
+        let cell = t["cell"].as_str().unwrap_or_default().to_string();
+        let said = |e: &Json| {
+            format!(
+                "{}: {}",
+                e["author"].as_str().unwrap_or_default(),
+                e["text"].as_str().unwrap_or_default().replace('\n', " ")
+            )
+        };
+        let mut text = format!("{cell} {}", said(&t));
+        for r in t["replies"].as_array().into_iter().flatten() {
+            text.push_str(&ras_i18n::trf!(" ／ 返信 {}", " / reply {}", said(r)));
+        }
+        if t["resolved"] == json!(true) {
+            text.push_str(ras_i18n::tr!("（解決済み）", " (resolved)"));
+        }
+        let mut j = t.clone();
+        if let Some(o) = j.as_object_mut() {
+            o.remove("r");
+            o.remove("c");
+        }
+        out.push(Item {
+            kind: Kind::Comment,
+            key: cell,
+            text,
+            json: j,
+        });
     }
     if let Some(p) = crate::patch::protections(bytes)
         .ok()

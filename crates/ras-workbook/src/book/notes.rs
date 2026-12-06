@@ -55,9 +55,11 @@ impl Book {
         let Ok(ws) = self.file.sheet(si) else {
             return Ok(Vec::new());
         };
+        // (The note Excel keeps beside a threaded comment is the comment's, not a note.)
         let mut out: Vec<NoteInfo> = ws
             .comments()
             .iter()
+            .filter(|c| !crate::threads::is_placeholder(c.author()))
             .map(|c| NoteInfo {
                 at: note_at(c),
                 text: note_text(c),

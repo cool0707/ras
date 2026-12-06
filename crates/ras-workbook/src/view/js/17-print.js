@@ -191,7 +191,7 @@
             copy.classList.remove("gap");
             body.appendChild(copy);
         }
-        for (const mark of table.querySelectorAll(".notemark, .errmark")) mark.remove();
+        for (const mark of table.querySelectorAll(".notemark, .errmark, .threadmark")) mark.remove();
         // The objects, from the corner of the piece.
         if (v.layer.children.length) {
             const objs = box.appendChild(v.layer.cloneNode(true));

@@ -4483,6 +4483,147 @@ export function keep() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// スレッド形式のコメント (spec §14.10.8): `Range.AddCommentThreaded`, `CommentThreaded` and
+/// `Worksheet.CommentsThreaded` as Microsoft 365 documents them (Excel 2021 refuses them to
+/// VBA, so there is nothing to compare with on it), kept in the saved workbook with the note
+/// Excel shows in their place.
+#[test]
+fn the_stand_in_keeps_threaded_comments() {
+    if !has_node() {
+        return;
+    }
+    let mut book = sales();
+    book.add_sheet(1, Some("Sheet2")).unwrap();
+    book.set_note(0, at("B2").start, Some("a note"), "me")
+        .unwrap();
+    let dir = project("standin-threads", &mut book, &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r##"function log(s: string) {
+    debug.print(s);
+}
+
+function show(ws: Excel.Worksheet): string {
+    let out = `${ws.commentsThreaded.count}:`;
+    for (const c of ws.commentsThreaded) {
+        out += ` ${(c.parent as Excel.Range).address(false, false)}=${c.text()}(${c.replies.count}${c.resolved ? ",done" : ""})`;
+    }
+    return out;
+}
+
+export function go() {
+    const ws = Sheet1;
+    log(`none ${ws.range("C3").commentThreaded === null} ${show(ws)}`);
+    const c = ws.range("C3").addCommentThreaded("first comment");
+    log(`added ${c.text()} by ${c.author.name === application.userName} ${c.resolved} ${c.replies.count} ${typeName(c.date)} ${show(ws)}`);
+    try { ws.range("C3").addCommentThreaded("again"); log("again ok"); } catch (e) { log(`again ${e.code}`); }
+    try { ws.range("B2").addCommentThreaded("on a note"); log("note ok"); } catch (e) { log(`on a note ${e.code}`); }
+    try { ws.range("C3").addComment("a note"); log("add note ok"); } catch (e) { log(`note on a comment ${e.code}`); }
+    const r = c.addReply("a reply");
+    c.addReply("another");
+    log(`replies ${c.replies.count} ${c.replies(1).text()} ${c.replies(2).text()} parent ${(r.parent as Excel.CommentThreaded).text()}`);
+    r.addReply("to the reply");
+    log(`nested ${c.replies.count} ${c.replies(3).text()}`);
+    c.text("edited");
+    r.text("reply edited");
+    log(`edited ${ws.range("C3").commentThreaded.text()} ${c.replies(1).text()}`);
+    c.resolved = true;
+    log(`resolved ${c.resolved} ${show(ws)}`);
+    c.resolved = false;
+    c.replies(2).delete();
+    log(`reply gone ${c.replies.count} ${c.replies(1).text()} ${c.replies(2).text()}`);
+    ws.range("E5").addCommentThreaded("second");
+    ws.range("A9").addCommentThreaded("third");
+    log(`three ${show(ws)} notes ${ws.comments.count}`);
+    log(`item ${ws.commentsThreaded(2).text()} next ${ws.commentsThreaded(1).next().text()}`);
+    try { log(`${ws.commentsThreaded(9).text()}`); } catch (e) { log(`item 9: ${e.code}`); }
+    ws.range("E5").commentThreaded.delete();
+    log(`deleted ${ws.range("E5").commentThreaded === null} ${show(ws)}`);
+    ws.range("A8:A10").clearComments();
+    log(`cleared ${show(ws)}`);
+    try { c.replies(5).text(); } catch (e) { log(`reply 5: ${e.code}`); }
+    ws.range("C3").commentThreaded.delete();
+    try { log(c.text()); } catch (e) { log(`gone ${e.code}`); }
+    log(`end ${show(ws)} notes ${ws.comments.count}`);
+}
+
+export function keep() {
+    const c = Sheet1.range("C3").addCommentThreaded("kept");
+    c.addReply("with a reply");
+    Sheet2.range("A1").addCommentThreaded("done").resolved = true;
+}
+"##,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "none true 0:",
+            "added first comment by true false 0 Date 1: C3=first comment(0)",
+            "again 1004",
+            "on a note 1004",
+            "note on a comment 1004",
+            "replies 2 a reply another parent first comment",
+            // (A reply to a reply is a reply to the thread.)
+            "nested 3 to the reply",
+            "edited edited reply edited",
+            "resolved true 1: C3=edited(3,done)",
+            "reply gone 2 reply edited to the reply",
+            // (The notes Excel keeps beside the threads are not among the sheet's notes.)
+            "three 3: C3=edited(2) E5=second(0) A9=third(0) notes 1",
+            "item second next second",
+            "item 9: 9",
+            "deleted true 2: C3=edited(2) A9=third(0)",
+            "cleared 1: C3=edited(2)",
+            "reply 5: 9",
+            "gone 424",
+            "end 0: notes 1",
+        ],
+        "{out}"
+    );
+    // Saved with the workbook: `ras book dump` lists them, `ras book edit` goes on from them.
+    let (code, out, err) = ras(&dir, &["run", "keep", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    std::fs::copy(
+        dir.join("build/debug/workbooks/Book.xlsx"),
+        dir.join("Saved.xlsx"),
+    )
+    .unwrap();
+    let ops = r#"[{"op":"comment","sheet":"Sheet1","range":"C3","reply":"from the edit","author":"Sato","date":"2026-12-06T03:04:05.00"},{"op":"comment","sheet":"Sheet2","range":"A1","resolved":false}]"#;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Saved.xlsx", "--op", ops]);
+    assert_eq!(code, 0, "{err}");
+    let (code, out, err) = ras(&dir, &["book", "dump", "Saved.xlsx", "--format", "json"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let dump: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let first = &dump["sheets"][0]["comments"][0];
+    assert_eq!(first["cell"], "C3", "{first}");
+    assert_eq!(first["text"], "kept", "{first}");
+    assert_eq!(first["replies"][0]["text"], "with a reply", "{first}");
+    assert_eq!(first["replies"][1]["text"], "from the edit", "{first}");
+    assert_eq!(first["replies"][1]["author"], "Sato", "{first}");
+    assert_eq!(
+        first["replies"][1]["date"], "2026-12-06T03:04:05.00",
+        "{first}"
+    );
+    let second = &dump["sheets"][1]["comments"][0];
+    assert_eq!(
+        (second["text"].clone(), second["resolved"].clone()),
+        (serde_json::json!("done"), serde_json::json!(false)),
+        "{second}"
+    );
+    // (The notes of the sheet: its own only.)
+    assert_eq!(
+        dump["sheets"][0]["notes"].as_array().unwrap().len(),
+        1,
+        "{dump}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn dialogs_are_answered_without_being_shown() {
     if !has_node() {
