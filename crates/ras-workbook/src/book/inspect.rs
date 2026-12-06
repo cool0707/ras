@@ -104,11 +104,13 @@ impl Book {
         at.dedup();
         let mut out = Vec::with_capacity(at.len());
         for c in at {
+            // (Or one of the file the engine keeps by its value: one that uses another workbook...)
             let has_formula = self
                 .model
                 .sheet(si)
                 .and_then(|s| s.cell(c))
-                .is_some_and(|x| x.formula.is_some());
+                .is_some_and(|x| x.formula.is_some())
+                || self.kept_formula(si, c).is_some();
             let text_of = |v: Val| match v {
                 Val::Text(s) => s,
                 _ => String::new(),
@@ -225,8 +227,8 @@ impl Book {
         let used_range = self.used_range(si);
         let (mut cell_count, mut formula_count) = (0, 0);
         if let Some(sh) = self.model.sheet(si) {
-            for (_, cell) in sh.cells.iter() {
-                if cell.formula.is_some() {
+            for (at, cell) in sh.cells.iter() {
+                if cell.formula.is_some() || self.kept_formula(si, at).is_some() {
                     formula_count += 1;
                     cell_count += 1;
                 } else if !cell.value.is_empty() {

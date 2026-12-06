@@ -993,6 +993,7 @@ declare namespace Excel {
         ChangeLink(name: string, newName: string, type?: XlLinkType): void;
         BreakLink(name: string, type: XlLinkType): void;
         LinkSources(type?: any): any;
+        LinkInfo(name: string, linkInfo: XlLinkInfo, type?: any, editionRef?: any): any;
         UpdateLink(name?: any, type?: any): void;
         RunAutoMacros(which: XlRunAutoMacro): void;
         FollowHyperlink(address: string, subAddress?: any, newWindow?: any, addHistory?: any, extraInfo?: any, method?: any, headerInfo?: any): void;
@@ -2936,8 +2937,8 @@ declare namespace Excel {
         readonly UsableWidth: double;
         readonly UsableHeight: double;
         Split: boolean;
-        SplitRow: int;
-        SplitColumn: int;
+        SplitRow: double;
+        SplitColumn: double;
         SplitHorizontal: double;
         SplitVertical: double;
         TabRatio: double;
@@ -5626,6 +5627,48 @@ declare namespace Excel {
     enum XlLinkType {
         xlLinkTypeExcelLinks = 1,
         xlLinkTypeOLELinks = 2
+    }
+
+    /**
+     * ブックのリンクの種類を指定する（`LinkSources`・`LinkInfo`）。
+     * @en Specifies the type of link of a workbook (`LinkSources`, `LinkInfo`).
+     * @see https://learn.microsoft.com/office/vba/api/excel.xllink
+     */
+    enum XlLink {
+        xlExcelLinks = 1,
+        xlOLELinks = 2,
+        xlPublishers = 5,
+        xlSubscribers = 6
+    }
+
+    /**
+     * `LinkInfo` で取得するリンクの情報の種類を指定する。
+     * @en Specifies the type of information `LinkInfo` returns about a link.
+     * @see https://learn.microsoft.com/office/vba/api/excel.xllinkinfo
+     */
+    enum XlLinkInfo {
+        xlEditionDate = 2,
+        xlLinkInfoStatus = 3,
+        xlUpdateState = 1
+    }
+
+    /**
+     * リンクの状態を表す（`LinkInfo(name, xlLinkInfoStatus)` の値）。
+     * @en The status of a link (what `LinkInfo(name, xlLinkInfoStatus)` returns).
+     * @see https://learn.microsoft.com/office/vba/api/excel.xllinkstatus
+     */
+    enum XlLinkStatus {
+        xlLinkStatusCopiedValues = 10,
+        xlLinkStatusIndeterminate = 5,
+        xlLinkStatusInvalidName = 7,
+        xlLinkStatusMissingFile = 1,
+        xlLinkStatusMissingSheet = 2,
+        xlLinkStatusNotStarted = 6,
+        xlLinkStatusOK = 0,
+        xlLinkStatusOld = 3,
+        xlLinkStatusSourceNotCalculated = 4,
+        xlLinkStatusSourceNotOpen = 8,
+        xlLinkStatusSourceOpen = 9
     }
 
     /**

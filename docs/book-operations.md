@@ -49,6 +49,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | 非表示・再表示 | ✓ | ✓ `hide` | ✓ `hidden` |
 | 既定の幅 | ✓ | ✓ `standardWidth` | ✓ `standardWidth` |
 | ウィンドウ枠の固定 | ✓ | ✓ `freeze` | ✓ `Window.freezePanes` |
+| ウィンドウの分割（固定しない） | ✓ 表示 → 分割（グリッドは分割して表示しない） | ✓ `split` | ✓ `Window.split` / `splitRow` / `splitColumn` / `splitVertical` / `splitHorizontal` |
 | グループ化・アウトライン | ✗ | ✗ | ✗ `Range.group` / `outlineLevel` |
 
 ### データ
@@ -104,7 +105,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | 表示の設定（倍率・枠線・見出し・改ページ プレビュー）の保存 | ✓（改ページ プレビューはページの区切りも描く） | ✓ `view` | ✓ `Window` |
 | 印刷範囲 | ✓ | ✓ `printArea` | ✓ `PageSetup.printArea`（ほかのページ設定は保存しない） |
 | 改ページ | ✓（改ページ プレビューで見る） | ✓ `pageBreak` | ✓ `HPageBreaks` / `VPageBreaks`・`Range.pageBreak`・`resetAllPageBreaks` |
-| 外部リンクの更新・変更・解除 | ✗ | ✗ | ✗（一覧の `linkSources` は ✓） |
+| 外部リンクの更新・変更・解除 | ✓ データ → リンクの編集 | ✓ `externalLink` | ✓ `Workbook.updateLink` / `changeLink` / `breakLink`・`linkSources`・`linkInfo` |
 
 ## 読み取り
 
@@ -119,9 +120,9 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | メモ | ✓ | ✓ | ✓ |
 | ハイパーリンク | ✓ | ✓ | ✓ |
 | 図形・画像・コントロール・グラフ | ✓ | ✓（種類・名前・位置・文字。図形の書式とグラフの中身は ✗） | △ `Shapes`・`OLEObjects`（グラフは ✗） |
-| ウィンドウ枠の固定・表示の設定 | ✓ | ✓ | ✓ `Window` |
+| ウィンドウ枠の固定・分割・表示の設定 | ✓ | ✓ | ✓ `Window` |
 | シートの保護の状態 | ✓ | ✓ | ✓ `protectContents` |
-| 外部リンク | ✗ | ✓ | ✓ `linkSources` |
+| 外部リンク | ✓ データ → リンクの編集 | ✓ | ✓ `linkSources`・`linkInfo`、数式の `formula` |
 
 ## 揃っていないところ
 

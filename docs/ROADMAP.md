@@ -48,7 +48,6 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
-| 25 | P3 | 外部リンクの更新・変更・解除（`BreakLink` など）、固定していない分割の保存 | |
 | 26 | P3 | 実機の VS Code での確認: 別の Excel のフォームをデバッグ実行のパネルに出して応答する、シートプレビューの実行モードで `OnTime` のマクロが変えたところを描き直す | 作りは済み（下の 26）。自動テストはフォームの表示先・実行モードの応答をまねたもので、VS Code のパネル自体では確かめていない |
 | 5 | P3 | 型定義で `object` を返すメンバー（`Range.areas`・`Worksheet.hPageBreaks`・`tab`・`displayFormat` など）の型を定めて、そのメンバーも検査する。ほかのシートを参照するシートの別のブックへのコピー・移動（Excel では外部参照になる。今はエラー 445）、`Sheets(Array(...)).Copy` / `Move`（互換レイヤーにシートの配列が無い）、コピーしたシートのモジュールのイベント | `ras check --target stand-in` の残り。外部参照は、互換レイヤーが外部参照の数式とリンクのパートを作れるようになってから。ブックの中身によるため静的には分からない |
 
@@ -117,7 +116,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 22 | `ras excel run` / `compare` がマクロ入口・イベントのエラーを `RAS_LastError` で受け取る（ダイアログを出さない） | テスト | §14.17 |
 | 23 | 中断された `ras test --excel` の Excel の後片付け | テスト | §14.12.7 |
 | 24 | プロジェクトの間で共有するモジュール（`ras.toml` の `[[shared]]`） | CLI | §15.2.1、[プロジェクトの構成](site/guide/project.md) |
-| 25 | 互換レイヤーのウィンドウの情報（`Window`・外部リンク・テーブルのフィルターの `FilterMode`） | 互換レイヤー | §14.10.8 |
+| 25 | 互換レイヤーのウィンドウの情報（`Window`・外部リンク・テーブルのフィルターの `FilterMode`）。外部リンクの解除・変更・更新（`BreakLink`・`ChangeLink`・`UpdateLink`・`LinkInfo`、ほかのブックを参照する数式を残して保存する）と固定していない分割の保存（`Split`・`SplitRow`・`SplitVertical` など）を、`ras book edit` の `externalLink`・`split` とシートプレビューの「リンクの編集」・「分割」にも。Excel 2021 で確認（2026-12-06） | 互換レイヤー・ブックのツール | §14.10.8、§14.14 |
 | 26 | 互換レイヤーの別の Excel（`CreateObject("Excel.Application")`）・`Application.OnTime`・`Application.Run` でプロジェクトの関数を呼ぶ。`GetObject`（動いている Excel・開いているブック・閉じたブックを隠して開く）、別の Excel へのこの Excel のオブジェクトの受け渡し（呼び出し中に呼び返す）、別の Excel のフォーム・`MsgBox` などを起動したプログラムの表示先・応答で扱う、シートプレビューの実行モード（VS Code・プレイグラウンド）での `OnTime`。Excel 2021 で測った（2026-12-06。残りは上） | 互換レイヤー | §14.10.8 |
 | 27 | `ras book edit` / `ras book samples` の図形の複製（`duplicate`）、文字・位置で図形を選ぶ（`find`） | ブックのツール | §14.14、[ブックを編集する](site/guide/book-edit.md) |
 | 33 | ブックの全シートの検索（`ras book grep`）、プロジェクトの名前の変更（`ras project rename`） | CLI・ブックのツール | §7.3、§14.14、[ブックを見る・比べる](site/guide/book.md) |

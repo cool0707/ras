@@ -199,6 +199,18 @@ pub enum Op {
     /// The rows above `at` and the columns to its left frozen ("ウィンドウ枠の固定"); None (or
     /// A1): no longer frozen.
     Freeze { sheet: String, at: Option<CellRef> },
+    /// The window split above `at` and to the left of it, counted from the top left cell shown
+    /// (Excel's 表示 → 分割 there); None (or the top left cell): no longer split.
+    Split { sheet: String, at: Option<CellRef> },
+    /// A link to another workbook (`link`: its path as `ras book dump` lists it, or its file
+    /// name) broken, changed to the workbook `to` or brought up to date ("リンクの編集"). The
+    /// paths are from `folder`, the folder of the workbook edited (`ras book edit` gives it).
+    ExternalLink {
+        action: LinkAction,
+        link: String,
+        to: String,
+        folder: Option<String>,
+    },
     /// A hyperlink given to the cells of `range` (in place of the ones they have): Excel's
     /// "リンクの挿入"; None: their hyperlinks taken away ("ハイパーリンクの削除").
     Link {
@@ -537,6 +549,30 @@ pub enum Order {
 }
 
 /// Where a hyperlink goes.
+/// What `externalLink` does to a link.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LinkAction {
+    /// The formulas that use it become their values (`Workbook.BreakLink`).
+    Break,
+    /// Its formulas use another workbook (`Workbook.ChangeLink`).
+    Change,
+    /// Its values read again from the workbook (`Workbook.UpdateLink`).
+    Update,
+}
+
+/// The edits of the external links (`externalLink`) with the folder of the workbook edited:
+/// the links relative to it are there, and so are the workbooks they are changed to.
+pub fn in_folder(ops: &mut [Op], folder: &std::path::Path) {
+    let dir = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
+    for op in ops {
+        if let Op::ExternalLink { folder, .. } = op
+            && folder.is_none()
+        {
+            *folder = Some(dir.to_string_lossy().into_owned());
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Link {
     /// A web page or a file (`https://...`, `mailto:...`), or (`location`) a place in the
@@ -557,6 +593,8 @@ impl Op {
                 | Op::Delete { .. }
                 | Op::Macro { .. }
                 | Op::Freeze { .. }
+                | Op::Split { .. }
+                | Op::ExternalLink { .. }
                 | Op::Link { .. }
                 | Op::Note { .. }
                 | Op::Table { .. }
@@ -1134,6 +1172,32 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     Some(at.start)
                 },
             },
+            "split" => Op::Split {
+                sheet,
+                at: if o.get("off").and_then(Json::as_bool).unwrap_or(false) {
+                    None
+                } else {
+                    let at = range_of(o, "at")?;
+                    if !at.is_single() {
+                        return Err(ras_i18n::tr!("`at` はセル 1 つで指定してください（C4 なら、表示されている左上のセルから 3 行と 2 列で分割します）", "`at` must be a single cell (C4 splits the window 3 rows and 2 columns from the top left cell shown)").into());
+                    }
+                    Some(at.start)
+                },
+            },
+            "externalLink" => {
+                let action = match text("action").as_deref() {
+                    Some("break") => LinkAction::Break,
+                    Some("change") => LinkAction::Change,
+                    Some("update") => LinkAction::Update,
+                    _ => return Err(ras_i18n::tr!("外部リンクの `action` は break・change・update のどれかです", "The `action` of an external link is break, change or update").into()),
+                };
+                let link = text("link").filter(|l| !l.trim().is_empty()).ok_or(ras_i18n::tr!("`link`（リンク元のブック）がありません", "`link` (the workbook linked to) is missing"))?;
+                let to = text("to").unwrap_or_default();
+                if action == LinkAction::Change && to.trim().is_empty() {
+                    return Err(ras_i18n::tr!("`to`（新しいリンク元のブック）がありません", "`to` (the workbook to link to) is missing").into());
+                }
+                Op::ExternalLink { action, link, to, folder: text("folder") }
+            }
             "link" => Op::Link {
                 sheet,
                 range: range_of(o, "range")?,
@@ -2169,6 +2233,13 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
                 name,
             } => macros::assign(&bytes, sheet, object, *shape, name)?,
             Op::Freeze { sheet, at } => panes::freeze(&bytes, sheet, *at)?,
+            Op::Split { sheet, at } => panes::split(&bytes, sheet, *at)?,
+            Op::ExternalLink {
+                action,
+                link,
+                to,
+                folder,
+            } => external_link(&bytes, *action, link, to, folder.as_deref())?,
             Op::Sheet { edit } => {
                 let out = tabs::edit(&bytes, edit)?;
                 // The formulas that used the sheet are `#REF!` now: their values as Excel has them.
@@ -3331,6 +3402,8 @@ fn run(
         // (Made on the file by `apply`: it changes no cell.)
         Op::Macro { .. }
         | Op::Freeze { .. }
+        | Op::Split { .. }
+        | Op::ExternalLink { .. }
         | Op::Link { .. }
         | Op::Note { .. }
         | Op::Table { .. }
@@ -3548,6 +3621,33 @@ fn rename_name_uses(bytes: &[u8], old: &str, new: &str, scope: Option<&str>) -> 
     let out = write(bytes, &before, &after, &styles, plain, None)?;
     verify(&out, &after)?;
     Ok(out)
+}
+
+/// The file with a link to another workbook broken, changed or brought up to date: the cells
+/// whose formulas use it written again, and the file's links as the workbook has them after.
+fn external_link(
+    bytes: &[u8],
+    action: LinkAction,
+    link: &str,
+    to: &str,
+    folder: Option<&str>,
+) -> Result<Vec<u8>> {
+    let mut styles = Styles::default();
+    let before = Book::open_bytes(bytes)?.snapshot(&mut styles, &[]);
+    let mut book = Book::open_bytes(bytes)?;
+    if let Some(dir) = folder {
+        book.set_folder(dir);
+    }
+    match action {
+        LinkAction::Break => book.break_link(link)?,
+        LinkAction::Change => book.change_link(link, to)?,
+        LinkAction::Update => book.update_link(Some(link))?,
+    }
+    let after = book.snapshot(&mut styles, &[]);
+    let plain = styles.plain();
+    let out = write(bytes, &before, &after, &styles, plain, None)?;
+    verify(&out, &after)?;
+    book.write_links(&out)
 }
 
 /// The file with every formula calculated again (`CalculateFull`), the values written.

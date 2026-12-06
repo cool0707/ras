@@ -4,7 +4,7 @@ Which members of the objects the Excel stand-in of the runs on RAS (`ras run`, `
 
 The stand-in has no objects of `Excel.Chart`, `Excel.ChartObject`, `Excel.ChartObjects`: they are not had when running on RAS. `ras check --target stand-in` warns where the program writes those types.
 
-719 of 1090 members work on the stand-in.
+725 of 1091 members work on the stand-in.
 
 | Mark | Meaning |
 |---|---|
@@ -825,7 +825,7 @@ The stand-in has no objects of `Excel.Chart`, `Excel.ChartObject`, `Excel.ChartO
 
 ## Excel.Window
 
-34 of 55
+36 of 55
 
 | Member | VBA | Stand-in |
 |---|---|---|
@@ -869,9 +869,9 @@ The stand-in has no objects of `Excel.Chart`, `Excel.ChartObject`, `Excel.ChartO
 | `smallScroll` | `Window.SmallScroll` | ✓ |
 | `split` | `Window.Split` | ✓ |
 | `splitColumn` | `Window.SplitColumn` | ✓ |
-| `splitHorizontal` | `Window.SplitHorizontal` | ✗ |
+| `splitHorizontal` | `Window.SplitHorizontal` | ✓ |
 | `splitRow` | `Window.SplitRow` | ✓ |
-| `splitVertical` | `Window.SplitVertical` | ✗ |
+| `splitVertical` | `Window.SplitVertical` | ✓ |
 | `tabRatio` | `Window.TabRatio` | ✓ |
 | `top` | `Window.Top` | ✗ |
 | `type` | `Window.Type` | ✓ |
@@ -899,7 +899,7 @@ The stand-in has no objects of `Excel.Chart`, `Excel.ChartObject`, `Excel.ChartO
 
 ## Excel.Workbook
 
-21 of 58
+25 of 59
 
 | Member | VBA | Stand-in |
 |---|---|---|
@@ -908,10 +908,10 @@ The stand-in has no objects of `Excel.Chart`, `Excel.ChartObject`, `Excel.ChartO
 | `activeSheet` | `Workbook.ActiveSheet` | ✓ |
 | `application` | `Workbook.Application` | ✓ |
 | `autoSaveOn` | `Workbook.AutoSaveOn` | ✗ |
-| `breakLink` | `Workbook.BreakLink` | ✗ |
+| `breakLink` | `Workbook.BreakLink` | ✓ |
 | `builtinDocumentProperties` | `Workbook.BuiltinDocumentProperties` | ✗ |
 | `changeFileAccess` | `Workbook.ChangeFileAccess` | ✗ |
-| `changeLink` | `Workbook.ChangeLink` | ✗ |
+| `changeLink` | `Workbook.ChangeLink` | ✓ |
 | `charts` | `Workbook.Charts` | ✗ |
 | `checkCompatibility` | `Workbook.CheckCompatibility` | ✗ |
 | `close` | `Workbook.Close` | ✓ |
@@ -928,6 +928,7 @@ The stand-in has no objects of `Excel.Chart`, `Excel.ChartObject`, `Excel.ChartO
 | `hasPassword` | `Workbook.HasPassword` | ✗ |
 | `hasVBProject` | `Workbook.HasVBProject` | ✗ |
 | `isAddin` | `Workbook.IsAddin` | ✗ |
+| `linkInfo` | `Workbook.LinkInfo` | ✓ |
 | `linkSources` | `Workbook.LinkSources` | ✓ |
 | `multiUserEditing` | `Workbook.MultiUserEditing` | ✗ |
 | `name` | `Workbook.Name` | ✓ |
@@ -955,7 +956,7 @@ The stand-in has no objects of `Excel.Chart`, `Excel.ChartObject`, `Excel.ChartO
 | `sheets` | `Workbook.Sheets` | ✓ |
 | `styles` | `Workbook.Styles` | ✗ |
 | `unprotect` | `Workbook.Unprotect` | ✗ |
-| `updateLink` | `Workbook.UpdateLink` | ✗ |
+| `updateLink` | `Workbook.UpdateLink` | ✓ |
 | `updateLinks` | `Workbook.UpdateLinks` | ✗ |
 | `vbProject` | `Workbook.VBProject` | ✗ |
 | `windows` | `Workbook.Windows` | ✓ |

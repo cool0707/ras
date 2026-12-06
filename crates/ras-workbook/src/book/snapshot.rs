@@ -285,9 +285,11 @@ impl Book {
             };
             for c in ws.cells() {
                 let at = at_of(c);
+                // (`store` keeps such a formula in the file's cell with the value it has now.)
+                let held = kept.remove(&(si, at));
                 let formula = match c.formula_obj() {
                     Some(f) => Some(formula_of(f)),
-                    None => kept.remove(&(si, at)),
+                    None => held,
                 };
                 let value = match c.raw_value() {
                     CellRawValue::Empty => Raw::Empty,

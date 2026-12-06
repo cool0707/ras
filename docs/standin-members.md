@@ -4,7 +4,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 互換レイヤーに無いオブジェクト（`Excel.Chart`・`Excel.ChartObject`・`Excel.ChartObjects`）は、RAS 上の実行では得られません。プログラムにその型を書くと `ras check --target stand-in` で警告されます。
 
-719 / 1090 個のメンバーを互換レイヤーで使えます。
+725 / 1091 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -825,7 +825,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Window
 
-34 / 55 個
+36 / 55 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -869,9 +869,9 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `smallScroll` | `Window.SmallScroll` | ✓ |
 | `split` | `Window.Split` | ✓ |
 | `splitColumn` | `Window.SplitColumn` | ✓ |
-| `splitHorizontal` | `Window.SplitHorizontal` | ✗ |
+| `splitHorizontal` | `Window.SplitHorizontal` | ✓ |
 | `splitRow` | `Window.SplitRow` | ✓ |
-| `splitVertical` | `Window.SplitVertical` | ✗ |
+| `splitVertical` | `Window.SplitVertical` | ✓ |
 | `tabRatio` | `Window.TabRatio` | ✓ |
 | `top` | `Window.Top` | ✗ |
 | `type` | `Window.Type` | ✓ |
@@ -899,7 +899,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Workbook
 
-21 / 58 個
+25 / 59 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -908,10 +908,10 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `activeSheet` | `Workbook.ActiveSheet` | ✓ |
 | `application` | `Workbook.Application` | ✓ |
 | `autoSaveOn` | `Workbook.AutoSaveOn` | ✗ |
-| `breakLink` | `Workbook.BreakLink` | ✗ |
+| `breakLink` | `Workbook.BreakLink` | ✓ |
 | `builtinDocumentProperties` | `Workbook.BuiltinDocumentProperties` | ✗ |
 | `changeFileAccess` | `Workbook.ChangeFileAccess` | ✗ |
-| `changeLink` | `Workbook.ChangeLink` | ✗ |
+| `changeLink` | `Workbook.ChangeLink` | ✓ |
 | `charts` | `Workbook.Charts` | ✗ |
 | `checkCompatibility` | `Workbook.CheckCompatibility` | ✗ |
 | `close` | `Workbook.Close` | ✓ |
@@ -928,6 +928,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `hasPassword` | `Workbook.HasPassword` | ✗ |
 | `hasVBProject` | `Workbook.HasVBProject` | ✗ |
 | `isAddin` | `Workbook.IsAddin` | ✗ |
+| `linkInfo` | `Workbook.LinkInfo` | ✓ |
 | `linkSources` | `Workbook.LinkSources` | ✓ |
 | `multiUserEditing` | `Workbook.MultiUserEditing` | ✗ |
 | `name` | `Workbook.Name` | ✓ |
@@ -955,7 +956,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `sheets` | `Workbook.Sheets` | ✓ |
 | `styles` | `Workbook.Styles` | ✗ |
 | `unprotect` | `Workbook.Unprotect` | ✗ |
-| `updateLink` | `Workbook.UpdateLink` | ✗ |
+| `updateLink` | `Workbook.UpdateLink` | ✓ |
 | `updateLinks` | `Workbook.UpdateLinks` | ✗ |
 | `vbProject` | `Workbook.VBProject` | ✗ |
 | `windows` | `Workbook.Windows` | ✓ |

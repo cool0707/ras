@@ -101,10 +101,67 @@ pub fn link_path(target: &str, dir: &str) -> String {
     format!("{lead}{}", parts.join(&sep.to_string()))
 }
 
-/// The workbooks the workbook file `data` links to, in the order of its external links, as
-/// `Workbook.LinkSources(xlExcelLinks)` lists them; `dir` is the folder of the workbook (for
-/// the links relative to it). The links to other programs (DDE, OLE) are not among them.
-pub fn workbook_links(data: &[u8], dir: &str) -> Vec<String> {
+/// An external link of a workbook file (`xl/externalLinks/externalLinkN.xml`). The formulas
+/// name the links by their place among the workbook's `externalReferences`: `[1]Sheet1!A1`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LinkPart {
+    /// The relationship of the workbook to the part.
+    pub rel_id: String,
+    /// The part (`xl/externalLinks/externalLink1.xml`).
+    pub part: String,
+    /// Of a link to a workbook (`externalBook`): the target it names, as written (relative to
+    /// the workbook's folder, or a `file:///` URL). None for a link to another program (DDE, OLE).
+    pub target: Option<String>,
+    /// The absolute path Excel 2021 writes beside it (`xxl21:alternateUrls`).
+    pub absolute: Option<String>,
+    /// The sheets of the workbook it links to, as the part keeps them (`sheetNames`).
+    pub sheets: Vec<String>,
+    /// The values of its cells the part keeps (`sheetDataSet`): (sheet, cell) → value.
+    pub values: Vec<(usize, gridcraft_core::CellRef, gridcraft_core::Value)>,
+}
+
+impl LinkPart {
+    /// The path Excel shows for the workbook it links to (`dir`: the folder of the workbook
+    /// with the link; without one, a relative target is shown as it is written).
+    pub fn path(&self, dir: Option<&str>) -> Option<String> {
+        let to = self.absolute.as_deref().or(self.target.as_deref())?;
+        Some(match dir {
+            Some(dir) => link_path(to, dir),
+            None => {
+                let rooted = to.starts_with("file:///")
+                    || to.starts_with("\\\\")
+                    || to.as_bytes().get(1) == Some(&b':');
+                if rooted {
+                    link_path(to, "C:\\")
+                } else {
+                    unescape(to)
+                }
+            }
+        })
+    }
+}
+
+/// The value of a cell the part of a link keeps.
+fn cached_value(cell: &Node) -> gridcraft_core::Value {
+    use gridcraft_core::{CellError, Value};
+    let Some(v) = cell.child("v").map(|v| v.text.clone()) else {
+        return Value::Empty;
+    };
+    match cell.attr("t") {
+        Some("str" | "s" | "inlineStr") => Value::text(v),
+        Some("b") => Value::Bool(v == "1" || v.eq_ignore_ascii_case("true")),
+        Some("e") => Value::Error(CellError::parse(&v).unwrap_or(CellError::Ref)),
+        _ => v
+            .trim()
+            .parse::<f64>()
+            .map(Value::number)
+            .unwrap_or(Value::text(v)),
+    }
+}
+
+/// The external links of the workbook file `data`, in the order of its `externalReferences`
+/// (`[1]` is the first). A link whose part cannot be read is there without a target.
+pub fn link_parts(data: &[u8]) -> Vec<LinkPart> {
     let Ok(mut zr) = zip::ZipArchive::new(Cursor::new(data)) else {
         return Vec::new();
     };
@@ -120,34 +177,74 @@ pub fn workbook_links(data: &[u8], dir: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default();
-    let mut out: Vec<String> = Vec::new();
+    let mut out = Vec::new();
     for id in ids {
-        let Some((_, target)) = rels.iter().find(|(i, _)| *i == id) else {
-            continue;
+        let mut link = LinkPart {
+            rel_id: id.clone(),
+            ..LinkPart::default()
         };
-        let name = package::resolve_target("xl/workbook.xml", target);
-        let Some(link) = part(&mut zr, &name) else {
-            continue;
-        };
-        let Some(book) = link.child("externalBook") else {
-            continue;
-        };
-        // The absolute path Excel 2021 writes beside the link (`xxl21:alternateUrls`) is what it
-        // shows: a link saved as `/folder/…` is on that path's drive (`Z:`), not the workbook's.
-        let Some(book_id) = book
-            .child("alternateUrls")
-            .and_then(|a| a.child("absoluteUrl"))
-            .and_then(|u| u.attr("id"))
-            .or_else(|| book.attr("id"))
-        else {
-            continue;
-        };
-        let link_rels = relationships(&mut zr, &package::rels_part_for(&name));
-        if let Some((_, to)) = link_rels.iter().find(|(i, _)| i == book_id) {
-            let p = link_path(to, dir);
-            if !out.contains(&p) {
-                out.push(p);
+        if let Some((_, target)) = rels.iter().find(|(i, _)| *i == id) {
+            link.part = package::resolve_target("xl/workbook.xml", target);
+        }
+        let node = part(&mut zr, &link.part);
+        if let Some(book) = node.as_ref().and_then(|n| n.child("externalBook")) {
+            let link_rels = relationships(&mut zr, &package::rels_part_for(&link.part));
+            let target_of = |rid: Option<&str>| {
+                rid.and_then(|rid| link_rels.iter().find(|(i, _)| i == rid))
+                    .map(|(_, t)| t.clone())
+            };
+            link.target = target_of(book.attr("id"));
+            // The absolute path Excel 2021 writes beside the link is what it shows: a link
+            // saved as `/folder/…` is on that path's drive (`Z:`), not the workbook's.
+            link.absolute = target_of(
+                book.child("alternateUrls")
+                    .and_then(|a| a.child("absoluteUrl"))
+                    .and_then(|u| u.attr("id")),
+            );
+            link.sheets = book
+                .child("sheetNames")
+                .map(|s| {
+                    s.children("sheetName")
+                        .filter_map(|n| n.attr("val").map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(set) = book.child("sheetDataSet") {
+                for data in set.children("sheetData") {
+                    let Some(si) = data.attr("sheetId").and_then(|s| s.parse::<usize>().ok())
+                    else {
+                        continue;
+                    };
+                    for row in data.children("row") {
+                        for cell in row.children("cell") {
+                            if let Some(at) =
+                                cell.attr("r").and_then(gridcraft_core::CellRef::parse)
+                            {
+                                link.values.push((si, at, cached_value(cell)));
+                            }
+                        }
+                    }
+                }
             }
+        }
+        out.push(link);
+    }
+    out
+}
+
+/// The workbooks the workbook file `data` links to, in the order of its external links, as
+/// `Workbook.LinkSources(xlExcelLinks)` lists them; `dir` is the folder of the workbook (for
+/// the links relative to it). The links to other programs (DDE, OLE) are not among them.
+pub fn workbook_links(data: &[u8], dir: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for link in link_parts(data) {
+        if link.target.is_none() {
+            continue;
+        }
+        if let Some(p) = link.path(Some(dir))
+            && !out.contains(&p)
+        {
+            out.push(p);
         }
     }
     out
