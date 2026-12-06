@@ -421,6 +421,9 @@ pub const METHODS: &[&str] = &[
     "tabColor",
     "setTabColor",
     "copySheet",
+    "exportProblem",
+    "importSheet",
+    "removeMovedSheet",
     "setManual",
     "savedManual",
     "recalculate",
@@ -467,6 +470,12 @@ pub const METHODS: &[&str] = &[
     "addName",
     "deleteName",
     "calculate",
+    "setFolder",
+    "linkSources",
+    "breakLink",
+    "changeLink",
+    "updateLink",
+    "linkStatus",
 ];
 
 /// The arguments of a call (a missing one, or one of another type, as 0, false or "").
@@ -726,6 +735,22 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             let i = sheet(b, a.u(0))?;
             b.copy_sheet(i, a.u(1) as usize).map(|n| json!(n))
         }
+        "exportProblem" => {
+            let i = sheet(b, a.u(0))?;
+            b.export_problem(i, a.b(1)).map(|w| json!(w))
+        }
+        "importSheet" => {
+            use base64::Engine;
+            let data = base64::engine::general_purpose::STANDARD
+                .decode(a.s(0))
+                .map_err(|e| e.to_string())?;
+            b.import_sheet(&data, a.u(1) as usize, a.u(2) as usize, a.b(3))
+                .map(|n| json!(n))
+        }
+        "removeMovedSheet" => {
+            let i = sheet(b, a.u(0))?;
+            b.remove_moved_sheet(i).map(|()| Json::Null)
+        }
         "setManual" => {
             b.set_manual(a.b(0));
             none
@@ -884,6 +909,18 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             Ok(json!([c, dx, r, dy]))
         }
         "names" => Ok(names_json(b)),
+        "setFolder" => {
+            b.set_folder(&a.s(0));
+            Ok(Json::Null)
+        }
+        "linkSources" => Ok(json!(b.link_sources())),
+        "breakLink" => b.break_link(&a.s(0)).map(|()| Json::Null),
+        "changeLink" => b.change_link(&a.s(0), &a.s(1)).map(|()| Json::Null),
+        "updateLink" => {
+            let name = a.at(0).as_str().map(str::to_string);
+            b.update_link(name.as_deref()).map(|()| Json::Null)
+        }
+        "linkStatus" => Ok(b.link_status(&a.s(0)).map_or(Json::Null, |s| json!(s))),
         "printArea" => {
             let i = sheet(b, a.u(0))?;
             Ok(json!(b.print_area(i)))

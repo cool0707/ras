@@ -648,6 +648,11 @@ impl Sizes {
         self.widths.get(&(c + 1)).copied().unwrap_or(self.default_w)
     }
 
+    /// The height of a row the sheet gives none (pixels at 100%).
+    pub(crate) fn default_h(&self) -> f64 {
+        self.default_h
+    }
+
     pub(crate) fn h(&self, r: u32) -> f64 {
         self.heights
             .get(&(r + 1))
@@ -1258,7 +1263,13 @@ impl Book {
         // The panes frozen (rows, columns), as the file keeps them.
         let screen = self.file.sheet(si).ok();
         let frozen = screen.and_then(super::sheet_view::frozen);
-        Ok(json!({
+        // A split that is not frozen (表示 > 分割): the rows and columns above and to its left.
+        let split = self
+            .window_of(si)
+            .ok()
+            .filter(|w| w["split"] == true && w["frozen"] != true)
+            .map(|w| json!([w["splitRow"], w["splitColumn"]]));
+        let mut out = json!({
             "frozen": frozen.map(|(r, c)| json!([r, c])),
             "zoom": screen.and_then(super::sheet_view::zoom),
             // 表示 > 改ページ プレビュー (or ページ レイアウト), and the pages it shows.
@@ -1307,7 +1318,9 @@ impl Book {
             "tableFilters": table_filters,
             // The sheet protected (シートの保護): with a password, and what it still allows.
             "tabColor": self.tab_color(si).map(|c| { let c = c as u32; format!("#{:02x}{:02x}{:02x}", c & 0xff, (c >> 8) & 0xff, (c >> 16) & 0xff) }),
-        }))
+        });
+        out["split"] = split.unwrap_or(Json::Null);
+        Ok(out)
     }
 
     /// The workbook's default font (the Normal style's name and size).

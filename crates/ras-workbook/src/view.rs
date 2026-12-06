@@ -208,8 +208,15 @@ pub fn data_with(
             })
             .collect(),
     };
+    // The other workbooks it links to, with their state (データ > リンクの編集): 0 up to date,
+    // 1 not found, 3 not read again.
+    let external: Vec<Json> = book
+        .link_sources()
+        .into_iter()
+        .map(|p| json!({ "path": p, "status": book.link_status(&p) }))
+        .collect();
     Ok(
-        json!({ "file": file, "sheets": sheets, "names": names, "diff": diff, "active": Json::Null, "images": images.into_inner().list }),
+        json!({ "file": file, "sheets": sheets, "names": names, "externalLinks": external, "diff": diff, "active": Json::Null, "images": images.into_inner().list }),
     )
 }
 

@@ -654,6 +654,13 @@ fn unsupported(wb: &gm::Workbook, sheet: usize, e: &Expr) -> bool {
                 SheetSel::Current => false,
             },
             Expr::Name(n) => {
+                // A name that refers to another workbook.
+                if wb
+                    .name(n, sheet)
+                    .is_some_and(|d| !ext_links::link_refs(&d.formula).is_empty())
+                {
+                    return true;
+                }
                 let (scope, bare) = match n.rsplit_once('!') {
                     Some((s, _)) if external(s) => return true,
                     Some((s, bare)) => (
@@ -733,6 +740,8 @@ pub struct Book {
     advanced: HashMap<u64, RangeRef>,
     /// The built-in number format ids the file defines itself (see `style_shown_code`).
     own_formats: HashSet<u32>,
+    /// The links to other workbooks (`ext_links`).
+    links: ext_links::Links,
 }
 
 impl Book {
@@ -741,6 +750,9 @@ impl Book {
         let mut file = umya_spreadsheet::new_file();
         if let Ok(ws) = file.sheet_mut(0) {
             ws.set_code_name("Sheet1");
+            // Excel's rows (umya-spreadsheet's new file has 13.5).
+            ws.sheet_format_properties_mut()
+                .set_default_row_height(format::DEFAULT_ROW_HEIGHT);
         }
         Book::from_file(file, true)
     }
@@ -759,6 +771,13 @@ impl Book {
         if let Ok(d) = std::fs::read(path) {
             book.own_formats = own_formats(&d);
             book.fix_operators(&d);
+            book.links = ext_links::Links::read(&d);
+        }
+        if let Some(dir) = std::path::absolute(path)
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
+        {
+            book.set_folder(&dir);
         }
         Ok(book)
     }
@@ -783,6 +802,13 @@ impl Book {
         if let Ok(d) = std::fs::read(path) {
             book.own_formats = own_formats(&d);
             book.fix_operators(&d);
+            book.links = ext_links::Links::read(&d);
+        }
+        if let Some(dir) = std::path::absolute(path)
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
+        {
+            book.set_folder(&dir);
         }
         Ok(book)
     }
@@ -799,6 +825,7 @@ impl Book {
         let mut book = Book::from_file(file, volatile);
         book.own_formats = own_formats(data);
         book.fix_operators(data);
+        book.links = ext_links::Links::read(data);
         Ok(book)
     }
 
@@ -886,6 +913,7 @@ impl Book {
             manual: false,
             advanced: HashMap::new(),
             own_formats: HashSet::new(),
+            links: ext_links::Links::default(),
         };
         let mut legacy: Vec<Vec<CellRef>> = vec![Vec::new(); book.model.sheets.len()];
         let mut fresh = Vec::new();
@@ -1294,14 +1322,7 @@ impl Book {
             .sheet(si)
             .map(|s| s.name.clone())
             .unwrap_or_default();
-        let name = (2..)
-            .map(|i| {
-                let suffix = format!(" ({i})");
-                let base: String = old.chars().take(31 - suffix.chars().count()).collect();
-                format!("{base}{suffix}")
-            })
-            .find(|n| self.model.sheet_index(n).is_none())
-            .unwrap_or_default();
+        let name = self.copy_name(&old, false);
         self.flush();
         self.store();
         let code = {
@@ -1701,6 +1722,11 @@ impl Book {
             .and_then(|s| s.cell(at))
             .and_then(|c| c.formula.clone());
         let Some(f) = formula else {
+            // A formula of the file the engine keeps by its value (one that uses another
+            // workbook...).
+            if let Some(kept) = self.kept_formula(si, at) {
+                return kept;
+            }
             // A cell without a formula: its value as it would be typed.
             let own = self
                 .model
@@ -1781,6 +1807,12 @@ impl Book {
     /// Notes that a cell changed.
     fn touch(&mut self, si: usize, at: CellRef) {
         self.pending.push((si, at));
+        // A formula of the file the engine kept by its value is gone with what was written.
+        if let Ok(ws) = self.file.sheet_mut(si)
+            && ws.cell(coord(at)).is_some_and(|c| c.is_formula())
+        {
+            ws.cell_mut(coord(at)).cell_value_mut().remove_formula();
+        }
     }
 
     /// Writes values into the cells of `r`, as `Range.Value = ...` does: `rows` is laid over the
@@ -2353,6 +2385,7 @@ impl Book {
                 path.display()
             )
         })?;
+        let buf = self.write_links(&buf)?;
         Ok((path, buf))
     }
 
@@ -2367,6 +2400,12 @@ impl Book {
             let default = ws.sheet_format_properties().default_column_width();
             let columns = ws.column_dimensions().to_vec();
             kept.push((default, columns));
+            // Without a default height of its own, umya-spreadsheet writes 14.25: the height
+            // the sheet is shown with (and Excel too, which ignores that) is the Normal font's.
+            if ws.sheet_format_properties().default_row_height() <= 0.0 {
+                ws.sheet_format_properties_mut()
+                    .set_default_row_height(format::DEFAULT_ROW_HEIGHT);
+            }
             if default > 0.0 {
                 ws.sheet_format_properties_mut()
                     .set_default_column_width(format::width_to_file(default));
@@ -2407,7 +2446,7 @@ impl Book {
         let written = umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf);
         self.widths_back(kept);
         written.map_err(|e| ras_i18n::trf!("保存できません（{e}）", "Cannot save ({e})"))?;
-        Ok(buf)
+        self.write_links(&buf)
     }
 
     /// Copies the cells of the engine's model into the file.
@@ -2529,6 +2568,9 @@ impl Book {
                             set_result(c, &value);
                         }
                     }
+                    // A formula of the file the engine keeps by its value (one that uses another
+                    // workbook...) stays, with the value the cell has now.
+                    None if c.is_formula() => set_result(c, &value),
                     None => set_plain(c, &value),
                 }
             }
@@ -2712,8 +2754,9 @@ fn to_array(rows: &[Vec<Val>]) -> Array {
 pub(crate) mod cond;
 mod edit;
 mod era;
+mod ext_links;
 mod format;
-pub(crate) use format::width_of_px;
+pub(crate) use format::{DEFAULT_ROW_HEIGHT, width_of_px};
 mod inspect;
 mod links;
 mod notes;
@@ -2726,6 +2769,7 @@ mod sheet_view;
 pub mod snapshot;
 mod sort;
 pub(crate) mod tables;
+mod transfer;
 mod valid;
 pub mod view;
 mod window;

@@ -1204,14 +1204,20 @@ fn validations_pasted_with_xl_paste_validation() {
 fn ranges_and_anchors_are_placed_in_points() {
     use umya_spreadsheet::drawingml::anchor::Anchor;
     let mut b = Book::new_book();
-    // Columns 72 px (54 pt) wide, rows 18 px (13.5 pt) high, as the new workbook has them.
-    assert_eq!(b.range_box(0, rng("B3")).unwrap(), [54.0, 27.0, 54.0, 13.5]);
+    // Columns 72 px (54 pt) wide, rows 25 px (18.75 pt) high, as the new workbook has them.
+    assert_eq!(
+        b.range_box(0, rng("B3")).unwrap(),
+        [54.0, 37.5, 54.0, 18.75]
+    );
     assert_eq!(
         b.range_box(0, rng("A1:C2")).unwrap(),
-        [0.0, 0.0, 162.0, 27.0]
+        [0.0, 0.0, 162.0, 37.5]
     );
     b.set_format(0, rng("A1"), "rowheight", &num(30.0)).unwrap();
-    assert_eq!(b.range_box(0, rng("B3")).unwrap(), [54.0, 43.5, 54.0, 13.5]);
+    assert_eq!(
+        b.range_box(0, rng("B3")).unwrap(),
+        [54.0, 48.75, 54.0, 18.75]
+    );
     // Two cells and the offsets in them (EMU: 12700 to the point).
     let two = Anchor {
         from: Some((1, 12700, 1, 0)),
@@ -1221,7 +1227,7 @@ fn ranges_and_anchors_are_placed_in_points() {
     };
     assert_eq!(
         b.anchor_box(0, &two).unwrap(),
-        Some([55.0, 30.0, 53.0, 27.5])
+        Some([55.0, 30.0, 53.0, 38.0])
     );
     // One cell and a size; a place on the sheet and a size.
     let one = Anchor {
@@ -1280,4 +1286,184 @@ fn notes_are_written_changed_and_taken_away() {
     // Rows inserted above: the note moves with its cell.
     b.insert_cells(0, rng("1:2"), false, false).unwrap();
     assert_eq!(b.notes_of(0).unwrap()[0].at, at("C4"));
+}
+
+/// The workbook of the sheets copied to another (measured with Excel 2021): `Data` with
+/// formulas on itself and names, `Sheet2` that a name refers to, `Tbl` without either.
+fn source_book() -> Book {
+    let mut b = Book::new_book();
+    b.rename_sheet(0, "Data").unwrap();
+    b.add_sheet(1, Some("Sheet2")).unwrap();
+    b.add_sheet(2, Some("Tbl")).unwrap();
+    b.set_values(0, rng("A1:A2"), &[vec![num(1.0)], vec![num(7.0)]])
+        .unwrap();
+    b.set_values(1, rng("A1"), &[vec![num(5.0)]]).unwrap();
+    b.add_name("Rate", None, "=Data!$A$1").unwrap();
+    b.add_name("Other", None, "=Sheet2!$A$1").unwrap();
+    b.add_name("Unused", None, "=Data!$A$2").unwrap();
+    b.add_name("Konst", None, "=10").unwrap();
+    b.add_name("Loc", Some(0), "=Data!$A$2").unwrap();
+    for (a1, f) in [
+        ("B1", "=A1*2"),
+        ("D1", "=Rate*2"),
+        ("F1", "=Loc"),
+        ("G1", "=Konst"),
+        ("H1", "=Data!A2"),
+    ] {
+        formula(&mut b, a1, f);
+    }
+    b.set_formulas(1, rng("B1"), &[vec![text("=Other")]], false)
+        .unwrap();
+    b
+}
+
+fn names_of(b: &Book) -> Vec<String> {
+    let mut v: Vec<String> = b
+        .names()
+        .into_iter()
+        .map(|(n, scope, f)| match scope {
+            Some(s) => format!("{}!{n}={f}", b.sheet_name(s).unwrap()),
+            None => format!("{n}={f}"),
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn sheets_are_copied_to_other_workbooks_as_excel_copies_them() {
+    let mut s = source_book();
+    let data = s.to_bytes().unwrap();
+    assert_eq!(s.export_problem(0, false).unwrap(), None);
+
+    // Into a new workbook: the copy alone, with its name, the names that refer to it and those
+    // a formula uses (`Other` refers to another sheet: left behind).
+    let mut n = Book::new_book();
+    assert_eq!(n.import_sheet(&data, 0, 0, true).unwrap(), 0);
+    assert_eq!((n.sheet_count(), n.sheet_name(0)), (1, Some("Data")));
+    assert_eq!(
+        names_of(&n),
+        [
+            "Data!Loc=Data!$A$2",
+            "Konst=10",
+            "Rate=Data!$A$1",
+            "Unused=Data!$A$2"
+        ]
+    );
+    let row = n.get(0, rng("B1:H1"), Read::Value).unwrap().remove(0);
+    assert_eq!(
+        row,
+        [
+            num(2.0),
+            Val::Empty,
+            num(2.0),
+            Val::Empty,
+            num(7.0),
+            num(10.0),
+            num(7.0)
+        ]
+    );
+
+    // Into a workbook with a sheet of the name and another `Rate`: `Data (2)`, whose names refer
+    // to it; the other `Rate` makes the copy's its own.
+    let mut t = Book::new_book();
+    t.rename_sheet(0, "Data").unwrap();
+    t.set_values(0, rng("B5"), &[vec![num(100.0)]]).unwrap();
+    t.add_name("Rate", None, "=Data!$B$5").unwrap();
+    assert_eq!(t.import_sheet(&data, 0, 1, false).unwrap(), 1);
+    assert_eq!(t.sheet_name(1), Some("Data (2)"));
+    assert_eq!(
+        names_of(&t),
+        [
+            "Data (2)!Loc='Data (2)'!$A$2",
+            "Data (2)!Rate='Data (2)'!$A$1",
+            "Konst=10",
+            "Rate=Data!$B$5",
+            "Unused='Data (2)'!$A$2"
+        ]
+    );
+    assert_eq!(
+        t.get(1, rng("H1"), Read::Formula).unwrap(),
+        vec![vec![text("='Data (2)'!A2")]]
+    );
+    assert_eq!(
+        t.get(1, rng("D1"), Read::Value).unwrap(),
+        vec![vec![num(2.0)]]
+    );
+    // Again, first: `Data (3)`; `Unused` is there otherwise now.
+    assert_eq!(t.import_sheet(&data, 0, 0, false).unwrap(), 0);
+    assert_eq!(t.sheet_name(0), Some("Data (3)"));
+    assert!(names_of(&t).contains(&"Data (3)!Unused='Data (3)'!$A$2".to_string()));
+    assert!(names_of(&t).contains(&"Data (2)!Loc='Data (2)'!$A$2".to_string()));
+    let codes: HashSet<String> = (0..3).filter_map(|i| t.code_name(i)).collect();
+    assert_eq!(codes.len(), 3);
+
+    // What refers to other sheets would be an external reference: Excel's.
+    s.set_formulas(0, rng("C1"), &[vec![text("=Sheet2!A1")]], false)
+        .unwrap();
+    assert!(s.export_problem(0, false).unwrap().is_some());
+    // A move leaves what refers to the sheet: `Other` refers to `Sheet2`.
+    assert!(s.export_problem(1, true).unwrap().is_some());
+    assert_eq!(s.export_problem(2, true).unwrap(), None);
+    s.remove_moved_sheet(0).unwrap();
+    assert!(!names_of(&s).iter().any(|n| n.contains("Loc")));
+}
+
+/// The bytes of a workbook with the `sheetFormatPr` of its sheets taken out (as files that
+/// other programs write may have them: `ras init --workbook`).
+fn without_sheet_format(bytes: &[u8]) -> Vec<u8> {
+    use std::io::{Read as _, Write as _};
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..z.len() {
+        let mut f = z.by_index(i).unwrap();
+        let name = f.name().to_string();
+        let mut data = Vec::new();
+        f.read_to_end(&mut data).unwrap();
+        if name.starts_with("xl/worksheets/sheet") {
+            let text = String::from_utf8(data).unwrap();
+            let start = text.find("<sheetFormatPr").unwrap();
+            let end = start + text[start..].find("/>").unwrap() + 2;
+            data = format!("{}{}", &text[..start], &text[end..]).into_bytes();
+        }
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        out.write_all(&data).unwrap();
+    }
+    out.finish().unwrap().into_inner()
+}
+
+/// A sheet without a default row height of its own is saved with the Normal font's (18.75):
+/// umya-spreadsheet would write 14.25, and the sheet read again would be drawn with rows of
+/// 19 pixels (Excel ignores that and shows 18.75).
+#[test]
+fn a_sheet_without_a_default_row_height_keeps_its_rows_when_saved() {
+    let bytes = without_sheet_format(&Book::new_book().to_bytes().unwrap());
+    let mut b = Book::open_bytes(&bytes).unwrap();
+    let before = b.sizes(0).unwrap();
+    put(&mut b, "A1", num(1.0));
+    let bytes = b.to_bytes().unwrap();
+    let text = {
+        use std::io::Read as _;
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+        let mut s = String::new();
+        z.by_name("xl/worksheets/sheet1.xml")
+            .unwrap()
+            .read_to_string(&mut s)
+            .unwrap();
+        s
+    };
+    assert!(text.contains(r#"defaultRowHeight="18.75""#), "{text}");
+    let b = Book::open_bytes(&bytes).unwrap();
+    assert!(b.sizes(0).unwrap() == before);
+}
+
+/// A new workbook (`Workbooks.Add`) has Excel's rows: 18.75 points.
+#[test]
+fn a_new_workbook_has_excels_rows() {
+    let mut b = Book::new_book();
+    assert_eq!(
+        b.format_of(0, rng("A1"), "rowheight").unwrap(),
+        Some(num(18.75))
+    );
 }

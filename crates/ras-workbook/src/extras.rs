@@ -350,6 +350,18 @@ fn window(w: &Json) -> Option<Item> {
         parts.push(ras_i18n::trf!("ウィンドウ枠の固定 {at}", "frozen at {at}"));
         j["freeze"] = json!(at);
     }
+    if w["frozen"].as_bool() != Some(true) && w["split"].as_bool() == Some(true) {
+        // The cell below and to the right of the split (Excel's 分割 there), from the top left
+        // cell shown; a split within a row or a column at the cell it is in.
+        let n = |k: &str| w[k].as_f64().unwrap_or(0.0);
+        let at = CellRef::new(
+            (n("scrollRow") - 1.0 + n("splitRow").ceil()).max(0.0) as u32,
+            (n("scrollColumn") - 1.0 + n("splitColumn").ceil()).max(0.0) as u32,
+        )
+        .a1();
+        parts.push(ras_i18n::trf!("分割 {at}", "split at {at}"));
+        j["split"] = json!(at);
+    }
     let zoom = w["zoom"].as_u64().unwrap_or(100);
     let view = w["view"].as_i64().unwrap_or(1);
     // (A page break preview opens at 60% when the file does not say.)

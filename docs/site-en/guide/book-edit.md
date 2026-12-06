@@ -74,9 +74,9 @@ For `--op`, write the edit as JSON (one edit, or an array of them; `--op` can be
 |---|---|
 | Cells | `set` (enter), `values` (paste values row by row), `clear`, `insert` / `delete`, `copy`, `move`, `fill`, `autofill`, `pasteSpecial` |
 | Formatting | `format`, `clearFormats`, `merge` / `unmerge`, `conditional`, `conditionalRules` |
-| Rows and columns | `size`, `fit`, `hide`, `freeze` |
+| Rows and columns | `size`, `fit`, `hide`, `freeze`, `split` |
 | Data | `sort`, `filter`, `filterBy`, `advancedFilter`, `showAll`, `removeDuplicates`, `table`, `validation`, `validate`, `name` (define a name) |
-| Links and notes | `link`, `note` |
+| Links and notes | `link`, `note`, `externalLink` (break, change or update a link to another workbook) |
 | Shapes, pictures, controls | `shape`, `picture`, `object`, `control`, `activeX`, `macro` (Assign Macro) |
 | Sheets | `sheet` (`add` / `copy` / `remove` / `rename`), `tabColor`, `sheetVisible`, `moveSheet`, `protect`, `standardWidth`, `view` (how it is shown), `printArea`, `pageBreak` |
 
@@ -87,6 +87,8 @@ ras book edit Book.xlsm --op '{"op":"copy","sheet":"Sheet1","from":"A1:B2","to":
 ras book edit Book.xlsm --op '{"op":"format","sheet":"Sheet1","range":"A1:D1","set":{"bold":true,"fill":"#DDEEFF","border":"all"}}'   # formatting
 ras book edit Book.xlsm --op '{"op":"sort","sheet":"Sheet1","range":"A1","by":"B","desc":true}'    # sort (filter / filterBy / size / hide / merge / autofill are similar)
 ras book edit Book.xlsm --op '{"op":"freeze","sheet":"Sheet1","at":"B2"}'    # freeze panes (row 1 and column A. "off":true unfreezes)
+ras book edit Book.xlsm --op '{"op":"split","sheet":"Sheet1","at":"C4"}'    # split the window (3 rows and 2 columns from the top left shown. "off":true removes it)
+ras book edit Book.xlsm --op '{"op":"externalLink","action":"break","link":"source.xlsx"}'   # break a link to another workbook ("change" with "to" changes it, "update" reads its values again)
 ras book edit Book.xlsm --op '{"op":"table","sheet":"Sheet1","range":"A1:D20"}'    # make a table ("header":false inserts a header row, "name" gives the name)
 ras book edit Book.xlsm --op '{"op":"link","sheet":"Sheet1","range":"B2","url":"https://example.com"}'   # hyperlink ("to":"Sheet2!A1" for a place in the workbook, "off":true removes it)
 ras book edit Book.xlsm --op '{"op":"note","sheet":"Sheet1","at":"B2","text":"Checked"}'   # note ("off":true removes it)

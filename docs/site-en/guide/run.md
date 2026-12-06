@@ -40,7 +40,7 @@ Instead of Excel, it loads the workbook file and reads and writes its cells. `ra
 - Formulas are calculated by GridCraft's calculation engine, the same as xljs, and when a cell is rewritten they are recalculated as with Excel's automatic calculation.
 - It supports inserting and deleting cells, cut / copy / paste, sorting and filtering, formatting (stored; not rendered), hyperlinks (`Follow` also calls the `FollowHyperlink` handler), and manual calculation, and workbook and sheet events triggered by the program's own operations call the `@on` handlers.
 - `Scripting.FileSystemObject`, `Scripting.Dictionary` and `VBScript.RegExp` can also be used (other COM objects cannot be created).
-- Operations that need Excel itself, such as calling handwritten VBA and file selection dialogs, cause an error. The macros asked for with `Application.OnTime` are called after the function has ended, waiting for their times. `CreateObject("Excel.Application")` starts another Excel that runs the same program.
+- Operations that need Excel itself, such as calling handwritten VBA and file selection dialogs, cause an error. The macros asked for with `Application.OnTime` are called after the function has ended, waiting for their times. `CreateObject("Excel.Application")` starts another Excel that runs the same program (this Excel's sheets and cells can be passed to it as arguments of `Run`). `GetObject(, "Excel.Application")` is this Excel, and `GetObject("file")` that workbook (opened without showing its window when it is not open).
 
 You can check before running whether the APIs you use exist in the stand-in.
 

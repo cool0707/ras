@@ -1650,13 +1650,18 @@ module.exports = function createExcel(rt, addon, options) {
             calculated(wb, false);
             return true;
         }
+        /**
+         * `Move`: within the workbook; before or after a sheet of another workbook, or without a
+         * destination into a new workbook (`sheetElsewhere`).
+         */
         Move(before, after) {
-            const from = this.$index();
             const b = opt(before);
             const a = opt(after);
-            if (b === undefined && a === undefined) return needsExcel(L("移動先のない Worksheet.Move（新しいブックへの移動）", "Worksheet.Move without a destination (moving to a new workbook)"));
+            if (b === undefined && a === undefined) return sheetElsewhere(this, null, 0, true);
             const target = b !== undefined ? b : a;
-            if (!(target instanceof Worksheet) || target.$wb !== this.$wb) return needsExcel(L("別のブックへの Worksheet.Move", "Worksheet.Move to another workbook"));
+            if (!(target instanceof Worksheet)) fail(L("移動先がワークシートではありません", "the destination is not a worksheet"));
+            if (target.$wb !== this.$wb) return sheetElsewhere(this, target.$wb, target.$index() + (b !== undefined ? 0 : 1), true);
+            const from = this.$index();
             let to = target.$index() + (b !== undefined ? 0 : 1);
             if (to > from) to -= 1;
             const active = this.$wb.$sheets[this.$wb.$active];
@@ -1667,14 +1672,16 @@ module.exports = function createExcel(rt, addon, options) {
             this.$wb.$active = this.$wb.$sheets.indexOf(active);
             keepTab(this.$wb);
         }
+        /** `Copy`: within the workbook; to another workbook, or without a destination into a new one (`sheetElsewhere`). */
         Copy(before, after) {
             const b = opt(before);
             const a = opt(after);
-            if (b === undefined && a === undefined) return needsExcel(L("コピー先のない Worksheet.Copy（新しいブックへのコピー）", "Worksheet.Copy without a destination (copying to a new workbook)"));
+            if (b === undefined && a === undefined) return sheetElsewhere(this, null, 0, false);
             const target = b !== undefined ? b : a;
             const wb = this.$wb;
-            if (!(target instanceof Worksheet) || target.$wb !== wb) return needsExcel(L("別のブックへの Worksheet.Copy", "Worksheet.Copy to another workbook"));
+            if (!(target instanceof Worksheet)) fail(L("コピー先がワークシートではありません", "the destination is not a worksheet"));
             const at = target.$index() + (b !== undefined ? 0 : 1);
+            if (target.$wb !== wb) return sheetElsewhere(this, target.$wb, at, false);
             const active = wb.$sheets[wb.$active];
             wb.$changed();
             const i = book(() => wb.$book.copySheet(this.$index(), at));
@@ -1876,6 +1883,71 @@ module.exports = function createExcel(rt, addon, options) {
                 parent: this.$wb,
             };
         }
+    }
+
+    /**
+     * `Worksheet.Copy` / `Move` to another workbook `target` (before position `at`), or without a
+     * destination into a new workbook (`target` null), as Excel does it (measured with Excel
+     * 2021; the workbook's `importSheet`): the workbook gets active, and the copy its active
+     * sheet; a new workbook is named as `Workbooks.Add` names one. Moving the only sheet of a
+     * workbook closes it. What would make external references (`exportProblem`) needs Excel.
+     */
+    function sheetElsewhere(sheet, target, at, moving) {
+        const src = sheet.$wb;
+        const si = sheet.$index();
+        const what = moving ? L("別のブックへの Worksheet.Move", "Worksheet.Move to another workbook") : L("別のブックへの Worksheet.Copy", "Worksheet.Copy to another workbook");
+        if (!("importSheet" in src.$book)) return needsExcel(what);
+        const why = book(() => src.$book.exportProblem(si, moving));
+        if (why) return needsExcel(why);
+        const last = src.$sheets.length === 1;
+        if (moving) {
+            if (last && src.$project) return needsExcel(L("マクロのブックの最後のシートの移動（ブックが閉じる）", "Moving the last sheet of the macros' workbook (which closes it)"));
+            if (!last && src.$sheets.every((s) => s === sheet || s.Visible !== -1)) {
+                throw new RasError(L("ブックには、表示するシートが少なくとも 1 つ必要です。", "A workbook must contain at least one visible worksheet."), 1004, "Microsoft Excel");
+            }
+        }
+        const data = Buffer.from(book(() => src.$book.toBytes())).toString("base64");
+        let wb = target;
+        const copy = moving ? sheet : new Worksheet(null);
+        if (wb === null) {
+            const handle = Book.create();
+            book(() => handle.importSheet(data, si, 0, true));
+            wb = new Workbook(handle, null, false);
+            wb.$dirty = true;
+            wb.$rev++;
+            wb.$sheets[0] = copy;
+            app.$books.push(wb);
+        } else {
+            const active = wb.$sheets[wb.$active];
+            wb.$changed();
+            const i = book(() => wb.$book.importSheet(data, si, at, false));
+            wb.$sheets.splice(i, 0, copy);
+            wb.$active = wb.$sheets.indexOf(active);
+        }
+        if (moving) {
+            if (last) {
+                src.$sheets = [];
+                src.Close(false);
+            } else {
+                const active = src.$sheets[src.$active];
+                src.$changed();
+                book(() => src.$book.removeMovedSheet(si));
+                src.$sheets.splice(si, 1);
+                if (clip !== null && clip.range.$sheet === sheet) clip = null;
+                src.$active = active === sheet ? Math.min(si, src.$sheets.length - 1) : src.$sheets.indexOf(active);
+                keepTab(src);
+                calculated(src, false);
+            }
+            // The object of the sheet is the sheet moved, in its new workbook.
+            sheet.$sort = null;
+            sheet.$ctls = undefined;
+            sheet.$shapes = undefined;
+        }
+        copy.$wb = wb;
+        // Excel raises no NewSheet: the workbook gets active, then the sheet.
+        wb.Activate();
+        copy.Activate();
+        return moving ? undefined : true;
     }
 
     /** `Worksheets` / `Sheets` of a workbook. */
@@ -3294,8 +3366,9 @@ module.exports = function createExcel(rt, addon, options) {
             for (let i = 0; i < n; i++) this.$sheets.push(new Worksheet(this));
             this.$active = openingSheet(handle);
             this.$window = new Window(this);
-            this.$links = undefined;
             this.$closed = false;
+            // The links relative to the workbook's file are in its folder.
+            if (file && typeof handle.setFolder === "function") book(() => handle.setFolder(path.dirname(path.resolve(root, file))));
             handle.setManual(app.$state.Calculation === XL.manual);
         }
         get $typeName() {
@@ -3339,18 +3412,71 @@ module.exports = function createExcel(rt, addon, options) {
             return needsExcel(L("Workbook.NewWindow（2 つ目のウィンドウ）", "Workbook.NewWindow (a second window)"));
         }
         /**
-         * `LinkSources(xlExcelLinks)`: the other workbooks the workbook's file links to, as Excel
-         * lists them (an array from 1), or Empty. Read from the file the workbook was opened from;
-         * the links of other kinds (`xlOLELinks`...) are Empty.
+         * `LinkSources(xlExcelLinks)`: the other workbooks the workbook links to, as Excel lists
+         * them (an array from 1), or Empty. The links of other kinds (`xlOLELinks`...) are Empty.
          */
         LinkSources(type) {
             const t = opt(type) === undefined ? 1 : rt.cnum(type);
-            if (t !== 1) return undefined;
-            if (this.$links === undefined) {
-                const file = this.$controlFile || this.$file;
-                this.$links = file && typeof Book.links === "function" && fs.existsSync(file) ? book(() => Book.links(file)) : [];
+            if (t !== 1 || typeof this.$book.linkSources !== "function") return undefined;
+            const links = book(() => this.$book.linkSources());
+            return links.length ? new rt.VbArray([1], [links.length], links.slice()) : undefined;
+        }
+        /**
+         * The link `name` of a link method (only workbooks, `xlExcelLinks`). Excel 2021 raises
+         * the plain 1004 for BreakLink, and names ChangeLink and UpdateLink, for a link it does
+         * not have.
+         */
+        $link(method, name, type, plain) {
+            const refuse = () => {
+                if (plain) fail();
+                throw new RasError(L(`Workbook クラスの ${method} プロパティを取得できません。`, `Unable to get the ${method} property of the Workbook class`), 1004, "Microsoft Excel");
+            };
+            const t = opt(type) === undefined ? 1 : rt.cnum(type);
+            if (t !== 1) refuse();
+            const n = rt.cstr(name);
+            if (book(() => this.$book.linkStatus(n)) === null) refuse();
+            return n;
+        }
+        /**
+         * `BreakLink(name, xlExcelLinks)`: the formulas that use the workbook `name` (its path as
+         * `LinkSources` lists it, or its file name) become their values; the link goes from the
+         * workbook when no name refers to it either.
+         */
+        BreakLink(name, type) {
+            const n = this.$link("BreakLink", name, type, true);
+            book(() => this.$book.breakLink(n));
+            this.$changed();
+        }
+        /**
+         * `ChangeLink(name, newName, xlExcelLinks)`: the formulas use the workbook `newName`, and
+         * their values are read from it (`#REF!` when it is not there).
+         */
+        ChangeLink(name, newName, type) {
+            const n = this.$link("ChangeLink", name, type, false);
+            book(() => this.$book.changeLink(n, rt.cstr(newName)));
+            this.$changed();
+        }
+        /** `UpdateLink(name, xlExcelLinks)`: the values read again from the workbook (from every one, without a name). */
+        UpdateLink(name, type) {
+            if (opt(name) === undefined) {
+                if (opt(type) !== undefined && rt.cnum(type) !== 1) this.$link("UpdateLink", "", type, false);
+                if (!book(() => this.$book.linkSources()).length) return;
+                book(() => this.$book.updateLink(null));
+            } else {
+                const n = this.$link("UpdateLink", name, type, false);
+                book(() => this.$book.updateLink(n));
             }
-            return this.$links.length ? new rt.VbArray([1], [this.$links.length], this.$links.slice()) : undefined;
+            this.$changed();
+        }
+        /**
+         * `LinkInfo(name, xlLinkInfoStatus)`: 0 up to date, 1 the file is not there, 3 not read
+         * again since the workbook was opened; `#VALUE!` for no such link. What else Excel tells
+         * of a workbook's link is `#N/A`.
+         */
+        LinkInfo(name, info) {
+            if (rt.cnum(info) !== 3) return new CVErr(2042);
+            const s = book(() => this.$book.linkStatus(rt.cstr(name)));
+            return s === null ? new CVErr(2015) : s;
         }
         /**
          * `Workbook.FollowHyperlink`: a place of this workbook (`#Sheet2!A1`, or `subAddress`
@@ -3419,6 +3545,7 @@ module.exports = function createExcel(rt, addon, options) {
                 } else {
                     const written = book(() => this.$book.save(target));
                     this.$file = written;
+                    if (typeof this.$book.setFolder === "function") book(() => this.$book.setFolder(path.dirname(written)));
                     this.$name = path.basename(written);
                     this.$project = false;
                 }
@@ -3491,15 +3618,13 @@ module.exports = function createExcel(rt, addon, options) {
     };
     /**
      * `Window`: the one window of a workbook (spec §14.10.8). It shows the active sheet: the
-     * zoom, the view, the gridlines and headings, the frozen panes, where it is scrolled to are
-     * that sheet's view as the workbook keeps it (`Book.window`), so changing them changes the
-     * sheet's view, which is saved with the workbook (as Excel saves it). A split that is not
-     * frozen is only remembered (`SplitRow` / `SplitColumn`; `FreezePanes` freezes there).
+     * zoom, the view, the gridlines and headings, the panes frozen or split, where it is scrolled
+     * to are that sheet's view as the workbook keeps it (`Book.window`), so changing them changes
+     * the sheet's view, which is saved with the workbook (as Excel saves it).
      */
     class Window {
         constructor(wb) {
             this.$wb = wb;
-            this.$split = null;
             this.$state = { ...WINDOW_REMEMBERED, Caption: null };
         }
         get $typeName() {
@@ -3511,7 +3636,7 @@ module.exports = function createExcel(rt, addon, options) {
             return s;
         }
         get $view() {
-            return viewOf(this.$sheet) || { zoom: 100, view: 1, gridlines: true, headings: true, zeros: true, frozen: false, splitRow: 0, splitColumn: 0, scrollRow: 1, scrollColumn: 1, activeCell: [1, 1], selection: [1, 1, 1, 1] };
+            return viewOf(this.$sheet) || { zoom: 100, view: 1, gridlines: true, headings: true, zeros: true, frozen: false, split: false, splitRow: 0, splitColumn: 0, splitVertical: 0, splitHorizontal: 0, scrollRow: 1, scrollColumn: 1, activeCell: [1, 1], selection: [1, 1, 1, 1] };
         }
         $set(prop, value) {
             const b = this.$wb.$book;
@@ -3555,7 +3680,8 @@ module.exports = function createExcel(rt, addon, options) {
         }
         /**
          * `FreezePanes`: True freezes the rows and columns of the split (`SplitRow` /
-         * `SplitColumn`), else those above and to the left of the active cell in the window.
+         * `SplitColumn`, rounded), else those above and to the left of the active cell in the
+         * window. False: panes frozen at a split are split there again; others go.
          */
         get FreezePanes() {
             return this.$view.frozen;
@@ -3564,53 +3690,79 @@ module.exports = function createExcel(rt, addon, options) {
             const view = this.$view;
             if (!rt.cbool(v)) {
                 if (view.frozen) this.$set("freeze", [0, 0]);
-                this.$split = null;
                 return;
             }
             if (view.frozen) return;
-            let [rows, cols] = this.$split || [0, 0];
-            if (rows === 0 && cols === 0) {
+            let rows = 0;
+            let cols = 0;
+            if (view.split) {
+                rows = Math.round(view.splitRow);
+                cols = Math.round(view.splitColumn);
+            } else {
                 const at = app.ActiveCell;
                 rows = Math.max(0, at.$r1 - view.scrollRow);
                 cols = Math.max(0, at.$c1 - view.scrollColumn);
             }
             if (rows === 0 && cols === 0) return needsExcel(L("左上のセルでの Window.FreezePanes（ウィンドウの中央で固定する）", "Window.FreezePanes at the top left cell (frozen at the middle of the window)"));
             this.$set("freeze", [rows, cols]);
-            this.$split = null;
         }
+        /** `Split`: whether the window is split (or its panes frozen). True splits it above and to the left of the active cell; False takes the split (and frozen panes) away. */
         get Split() {
-            const view = this.$view;
-            return view.frozen || (this.$split !== null && (this.$split[0] > 0 || this.$split[1] > 0));
+            return this.$view.split;
         }
         set Split(v) {
-            if (!rt.cbool(v)) {
-                this.$split = null;
-                if (this.$view.frozen) this.$set("freeze", [0, 0]);
-            }
-        }
-        /** `SplitRow` / `SplitColumn`: the rows / columns above / to the left of the split (or of the frozen panes). */
-        get SplitRow() {
             const view = this.$view;
-            return view.frozen ? view.splitRow : this.$split ? this.$split[0] : 0;
+            if (!rt.cbool(v)) {
+                if (view.split) this.$set("split", [0, 0]);
+                return;
+            }
+            if (view.split) return;
+            const at = app.ActiveCell;
+            const rows = Math.max(0, at.$r1 - view.scrollRow);
+            const cols = Math.max(0, at.$c1 - view.scrollColumn);
+            if (rows === 0 && cols === 0) return needsExcel(L("左上のセルでの Window.Split = True（ウィンドウの中央で分割する）", "Window.Split = True at the top left cell (split at the middle of the window)"));
+            this.$set("split", [rows, cols]);
+        }
+        /** `SplitRow` / `SplitColumn`: the rows / columns above / to the left of the split (or of the frozen panes); a split within a row counts part of it. */
+        get SplitRow() {
+            return this.$view.splitRow;
         }
         set SplitRow(v) {
             this.$split$(0, v);
         }
         get SplitColumn() {
-            const view = this.$view;
-            return view.frozen ? view.splitColumn : this.$split ? this.$split[1] : 0;
+            return this.$view.splitColumn;
         }
         set SplitColumn(v) {
             this.$split$(1, v);
         }
         $split$(i, v) {
-            const n = Math.max(0, Math.round(rt.cnum(v)));
+            const n = Math.max(0, rt.cnum(v));
             const view = this.$view;
-            const now = view.frozen ? [view.splitRow, view.splitColumn] : this.$split || [0, 0];
-            const next = now.slice();
+            const next = [view.splitRow, view.splitColumn];
             next[i] = n;
-            if (view.frozen) this.$set("freeze", next);
-            else this.$split = next;
+            if (view.frozen) this.$set("freeze", next.map((x) => Math.round(x)));
+            else this.$set("split", next);
+        }
+        /** `SplitVertical` / `SplitHorizontal`: the height of the panes above / the width of those to the left of the split, in points. */
+        get SplitVertical() {
+            return this.$view.splitVertical;
+        }
+        set SplitVertical(v) {
+            this.$splitPoints(0, v);
+        }
+        get SplitHorizontal() {
+            return this.$view.splitHorizontal;
+        }
+        set SplitHorizontal(v) {
+            this.$splitPoints(1, v);
+        }
+        $splitPoints(i, v) {
+            const view = this.$view;
+            if (view.frozen) return needsExcel(L("枠を固定したウィンドウの SplitVertical / SplitHorizontal の変更", "changing SplitVertical / SplitHorizontal of a window with frozen panes"));
+            const next = [view.splitVertical, view.splitHorizontal];
+            next[i] = Math.max(0, rt.cnum(v));
+            this.$set("splitPoints", next);
         }
         /** `ScrollRow` / `ScrollColumn`: the first row / column shown (of the pane that scrolls, with frozen panes). */
         get ScrollRow() {
@@ -3773,26 +3925,12 @@ module.exports = function createExcel(rt, addon, options) {
         }
         Open(fileName, updateLinks, readOnly) {
             const file = path.resolve(root, rt.cstr(fileName));
-            const open = app.$books.find((b) => b.$file && path.resolve(b.$file).toLowerCase() === file.toLowerCase());
+            const open = openedBook(file);
             if (open) {
                 open.Activate();
                 return open;
             }
-            if (!fs.existsSync(file)) throw new RasError(L(`'${file}' が見つかりません。`, `'${file}' could not be found.`), 1004, "Microsoft Excel");
-            // The other Excel the program started, opening the project's workbook: the program runs in it.
-            const own = projectFile();
-            const isProject = Boolean(options.instance) && project === null && own !== null && file.toLowerCase() === own.toLowerCase();
-            const wb = new Workbook(book(() => Book.open(file)), file, isProject);
-            wb.$readOnly = opt(readOnly) !== undefined && rt.cbool(readOnly);
-            app.$sources.push(file);
-            app.$books.push(wb);
-            if (isProject) project = wb;
-            wb.Activate();
-            if (isProject) {
-                rt.ensureInit();
-                bookEvent(wb, "Open", []);
-            }
-            return wb;
+            return openBook(file, opt(readOnly) !== undefined && rt.cbool(readOnly), true);
         }
         Close() {
             for (const b of app.$books.slice()) b.Close();
@@ -3800,6 +3938,37 @@ module.exports = function createExcel(rt, addon, options) {
         *[Symbol.iterator]() {
             yield* app.$books.slice();
         }
+    }
+    /** The workbook open with file `file` (a full path), or null. */
+    function openedBook(file) {
+        const full = path.resolve(root, String(file)).toLowerCase();
+        return app.$books.find((b) => b.$file && path.resolve(b.$file).toLowerCase() === full) || null;
+    }
+    /**
+     * Opens workbook `file` (a full path): made the active one when `shown`; else with its window
+     * hidden, the active workbook staying active (`GetObject(file)`, as Excel 2021 opens it).
+     */
+    function openBook(file, readOnly, shown) {
+        if (!fs.existsSync(file)) throw new RasError(L(`'${file}' が見つかりません。`, `'${file}' could not be found.`), 1004, "Microsoft Excel");
+        // The other Excel the program started, opening the project's workbook: the program runs in it.
+        const own = projectFile();
+        const isProject = Boolean(options.instance) && project === null && own !== null && file.toLowerCase() === own.toLowerCase();
+        const wb = new Workbook(book(() => Book.open(file)), file, isProject);
+        wb.$readOnly = readOnly;
+        app.$sources.push(file);
+        app.$books.push(wb);
+        if (isProject) project = wb;
+        if (shown) wb.Activate();
+        else wb.$window.Visible = false;
+        if (isProject) {
+            rt.ensureInit();
+            bookEvent(wb, "Open", []);
+        }
+        return wb;
+    }
+    /** `GetObject(file)`: workbook `file` (a full path) opened with its window hidden. */
+    function openHidden(file) {
+        return openBook(path.resolve(root, String(file)), false, false);
     }
 
     // ------------------------------------------------------------------------ worksheet functions
@@ -3902,21 +4071,26 @@ module.exports = function createExcel(rt, addon, options) {
     /**
      * Calls the macros `OnTime` asked for whose time has come (spec §14.10.8): at `DoEvents` and
      * when the program is idle. An error of one is reported as one of an event handler's.
+     * Returns how many were called.
      */
     function runOnTime() {
+        let called = 0;
         for (let due = dueOnTime(); due !== null; due = dueOnTime()) {
             if (due.latest !== null && nowOa() > due.latest) continue;
+            called++;
             try {
                 appProxy.Run(due.name);
             } catch (err) {
                 failed(err, { target: "Application", event: `OnTime(${due.name})` });
             }
         }
+        return called;
     }
     /** Milliseconds until the time of the next call `OnTime` was asked for (0 when it has come); null when none. */
     function nextOnTime() {
         if (app.$onTime.length === 0) return null;
-        return Math.max(0, (Math.min(...app.$onTime.map((x) => x.at)) - nowOa()) * 86400000);
+        // (Up to the whole millisecond: a timer of the time to the fraction may come just before it.)
+        return Math.max(0, Math.ceil((Math.min(...app.$onTime.map((x) => x.at)) - nowOa()) * 86400000));
     }
     /** Whether `name` (`Book.xlsm` of `'Book.xlsm'!Module.proc`, or its full path) is the project's workbook. */
     function isProjectBook(name) {
@@ -4423,7 +4597,7 @@ module.exports = function createExcel(rt, addon, options) {
             sheet.$notes = undefined;
         }
         wb.$active = openingSheet(handle);
-        wb.$links = undefined;
+        if (wb.$file && typeof handle.setFolder === "function") book(() => handle.setFolder(path.dirname(path.resolve(root, wb.$file))));
         handle.setManual(app.$state.Calculation === XL.manual);
         wb.$rev++;
         wb.$dirty = false;
@@ -5994,14 +6168,45 @@ module.exports = function createExcel(rt, addon, options) {
     }
 
     // The objects of the stand-in by the name of their Excel class (what `tools/standin/members.js` lists).
-    const classes = { Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, Comments, Comment, ListObjects, ListObject, ListColumn, Validation, FormatConditions, FormatCondition, OLEObjects, OLEObject, Shapes, Shape: FormControl, ControlFormat, Window, Windows };
+    const classes = {
+        Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, Comments, Comment, ListObjects, ListObject, ListColumn, Validation,
+        FormatConditions, FormatCondition, OLEObjects, OLEObject, Shapes, Shape: FormControl, ControlFormat, Window, Windows, Characters: CellCharacters,
+        HPageBreaks: PageBreaks, VPageBreaks: PageBreaks, HPageBreak: PageBreak, VPageBreak: PageBreak,
+    };
+    // The objects the stand-in makes as it goes (not of a class): one of each, made without a
+    // workbook, by the name of their class (Excel's, or Office's).
+    const getter = (cls, name, self) => Object.getOwnPropertyDescriptor(cls.prototype, name).get.call(self);
+    const samples = () => {
+        const sortFields = getter(SortState, "SortFields", { $fields: [] });
+        const table = { $d: { columns: [] }, $body: [1, 1], $rows: () => null };
+        const autoFilter = getter(Worksheet, "AutoFilter", { $wb: { $book: { autoFilter: () => ({ range: [1, 1, 2, 1], fields: [] }) } }, $index: () => 0 });
+        const line = getter(DrawingShape, "Line", { $d: {} });
+        const dialog = new FileDialog(3);
+        return {
+            Areas: getter(Range, "Areas", { $list: () => [] }),
+            SortFields: sortFields,
+            SortField: sortFields.Add(Object.create(Range.prototype)),
+            AutoFilter: autoFilter,
+            Filters: autoFilter.Filters,
+            Filter: autoFilter.Filters.Item(1),
+            ListColumns: getter(ListObject, "ListColumns", table),
+            ListRows: getter(ListObject, "ListRows", table),
+            ListRow: getter(ListObject, "ListRows", table).Item(1),
+            LineFormat: line,
+            ColorFormat: line.ForeColor,
+            FileDialogFilters: dialog.Filters,
+            FileDialogFilter: dialog.Filters.Add("", ""),
+            FileDialogSelectedItems: dialog.SelectedItems,
+        };
+    };
     // For tools/standin/members.js: the other kinds of `Shape` (`Shapes.Item` gives all four),
     // `FileDialog`, and the formats whose settings are saved in the workbook (the others are
     // only remembered while the program runs).
     const listed = {
         shapes: [ControlShape, DrawingShape, CommentShape],
         fileDialog: () => new FileDialog(3),
+        samples,
         saved: { Font: [...FONT], Interior: [...INTERIOR], Border: [...BORDER], Borders: [...BORDER], PageSetup: ["printarea"] },
     };
-    return { application, global, runMacro, runOnTime, nextOnTime, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshotBooks, saveSnapshot, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };
+    return { application, global, runMacro, runOnTime, nextOnTime, openedBook, openHidden, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshotBooks, saveSnapshot, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };
 };

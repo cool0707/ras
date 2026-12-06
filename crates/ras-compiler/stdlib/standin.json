@@ -91,12 +91,15 @@
    "Activate",
    "ActiveSheet",
    "Application",
+   "BreakLink",
    "Calculate",
+   "ChangeLink",
    "Close",
    "CodeName",
    "FileFormat",
    "FollowHyperlink",
    "FullName",
+   "LinkInfo",
    "LinkSources",
    "Name",
    "Names",
@@ -109,6 +112,7 @@
    "SaveCopyAs",
    "Saved",
    "Sheets",
+   "UpdateLink",
    "Windows",
    "Worksheets"
   ],
@@ -565,7 +569,9 @@
    "SmallScroll",
    "Split",
    "SplitColumn",
+   "SplitHorizontal",
    "SplitRow",
+   "SplitVertical",
    "TabRatio",
    "Type",
    "View",
@@ -579,6 +585,174 @@
  "Windows": {
   "members": [
    "Application",
+   "Count",
+   "Item"
+  ],
+  "excel": []
+ },
+ "Characters": {
+  "members": [
+   "Caption",
+   "Count",
+   "Delete",
+   "Font",
+   "Insert",
+   "Parent",
+   "Text"
+  ],
+  "excel": []
+ },
+ "HPageBreaks": {
+  "members": [
+   "Add",
+   "Application",
+   "Count",
+   "Item",
+   "Parent"
+  ],
+  "excel": []
+ },
+ "VPageBreaks": {
+  "members": [
+   "Add",
+   "Application",
+   "Count",
+   "Item",
+   "Parent"
+  ],
+  "excel": []
+ },
+ "HPageBreak": {
+  "members": [
+   "Application",
+   "Delete",
+   "Extent",
+   "Location",
+   "Parent",
+   "Type"
+  ],
+  "excel": []
+ },
+ "VPageBreak": {
+  "members": [
+   "Application",
+   "Delete",
+   "Extent",
+   "Location",
+   "Parent",
+   "Type"
+  ],
+  "excel": []
+ },
+ "Areas": {
+  "members": [
+   "Count",
+   "Item"
+  ],
+  "excel": []
+ },
+ "SortFields": {
+  "members": [
+   "Add",
+   "Add2",
+   "Clear",
+   "Count",
+   "Item"
+  ],
+  "excel": []
+ },
+ "SortField": {
+  "members": [
+   "Key",
+   "Order",
+   "SortOn"
+  ],
+  "excel": []
+ },
+ "AutoFilter": {
+  "members": [
+   "ApplyFilter",
+   "FilterMode",
+   "Filters",
+   "Range",
+   "ShowAllData",
+   "Sort"
+  ],
+  "excel": []
+ },
+ "Filters": {
+  "members": [
+   "Count",
+   "Item"
+  ],
+  "excel": []
+ },
+ "Filter": {
+  "members": [
+   "On"
+  ],
+  "excel": []
+ },
+ "ListColumns": {
+  "members": [
+   "Count",
+   "Item",
+   "Parent"
+  ],
+  "excel": []
+ },
+ "ListRows": {
+  "members": [
+   "Count",
+   "Item",
+   "Parent"
+  ],
+  "excel": []
+ },
+ "ListRow": {
+  "members": [
+   "Index",
+   "Parent",
+   "Range"
+  ],
+  "excel": []
+ },
+ "LineFormat": {
+  "members": [
+   "BeginArrowheadStyle",
+   "DashStyle",
+   "EndArrowheadStyle",
+   "ForeColor",
+   "Visible",
+   "Weight"
+  ],
+  "excel": []
+ },
+ "ColorFormat": {
+  "members": [
+   "RGB"
+  ],
+  "excel": []
+ },
+ "FileDialogFilters": {
+  "members": [
+   "Add",
+   "Clear",
+   "Count",
+   "Delete",
+   "Item"
+  ],
+  "excel": []
+ },
+ "FileDialogFilter": {
+  "members": [
+   "Description",
+   "Extensions"
+  ],
+  "excel": []
+ },
+ "FileDialogSelectedItems": {
+  "members": [
    "Count",
    "Item"
   ],

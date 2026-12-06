@@ -1610,6 +1610,7 @@ fn check_warns_about_what_the_stand_in_lacks() {
     debug.print(format(now(), "yyyy"), file, dict.count);
     application.run("main.f");
     application.onTime(now(), "f");
+    debug.print(getObject(className: "Excel.Application").name, getObject("", "Scripting.Dictionary").count, getObject(className: "Word.Application").name);
 }
 "#;
     let dir = project("standin", &mut sales(), &[("src/main.ras", source)]);
@@ -1641,7 +1642,8 @@ fn check_warns_about_what_the_stand_in_lacks() {
             ("W0510".to_string(), 6),
             ("W0511".to_string(), 7),
             ("W0511".to_string(), 8),
-            ("W0512".to_string(), 9)
+            ("W0512".to_string(), 9),
+            ("W0512".to_string(), 14)
         ],
         "{out}"
     );
@@ -1681,6 +1683,15 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
     ws.range("A1").autoFilter(1, ">1", xlAnd);
     ws.sort.sortFields.add(ws.range("A1"), xlSortOnCellColor);
     ws.sort.sortFields.add(ws.range("A1"), xlSortOnValues);
+    ws.range("A1").characters(1, 2).font.bold = true;
+    ws.range("A1").characters(1, 2).phoneticCharacters = "a";
+    ws.sort.sortFields.item(1).dataOption = xlSortNormal;
+    ws.listObjects.item(1).listRows.add();
+    activeWindow.zoom = 80;
+}
+
+function g(ch: Excel.Chart): string {
+    return ch.name;
 }
 "#;
     let dir = project("standin-more", &mut sales(), &[("src/main.ras", source)]);
@@ -1706,9 +1717,80 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
             ("W0513".to_string(), 4),
             ("W0513".to_string(), 6),
             ("W0510".to_string(), 7),
-            ("W0511".to_string(), 10),
+            // `ws.copy()` makes a new workbook on RAS too.
             ("W0514".to_string(), 12),
             ("W0514".to_string(), 14),
+            // The objects of the stand-in made as it goes (`Characters`, `SortField`, `ListRows`).
+            ("W0510".to_string(), 17),
+            ("W0510".to_string(), 18),
+            ("W0510".to_string(), 19),
+            // An object it has none of: where its type is written, not at its members.
+            ("W0510".to_string(), 23),
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `Worksheet.Copy` / `Move` to another workbook or a new one on the stand-in, as Excel 2021
+/// does them: the new workbook's name, the copy's name, the names that come with it, the
+/// active workbook and sheet; moving the only sheet of a workbook closes it; what would make an
+/// external reference needs Excel.
+#[test]
+fn the_stand_in_copies_and_moves_sheets_to_other_workbooks() {
+    if !has_node() {
+        return;
+    }
+    let source = r#"export function go() {
+    const ws = Sheet1;
+    ws.copy();
+    const n = activeWorkbook;
+    debug.print(workbooks.count, n.name, n.worksheets.count, activeSheet.name, n.worksheets(1).range("C5").value, n.names.count, n.names(1).refersTo);
+    ws.copy(after: n.worksheets(1));
+    debug.print(n.worksheets.count, activeSheet.name, activeSheet.parent.name, activeSheet.range("C2").formula, n.names.count);
+    const t = thisWorkbook.worksheets.add();
+    t.range("A1").value = 5;
+    thisWorkbook.activate();
+    t.move(before: n.worksheets(1));
+    debug.print(thisWorkbook.worksheets.count, n.worksheets(1).name, n.worksheets(1).range("A1").value, t.parent.name, activeWorkbook.name, activeSheet.name);
+    const u = thisWorkbook.worksheets.add();
+    u.range("A1").formula = "=Sheet1!A2";
+    try {
+        u.copy();
+    } catch (e) {
+        debug.print(e.code, workbooks.count);
+    }
+    try {
+        ws.move();
+    } catch (e) {
+        debug.print(e.code);
+    }
+    const m = workbooks.add();
+    m.worksheets(1).move(after: n.worksheets(n.worksheets.count));
+    debug.print(workbooks.count, n.worksheets.count, n.worksheets(4).name, activeWorkbook.name);
+}
+"#;
+    let dir = project(
+        "standin-sheet-copy",
+        &mut sales(),
+        &[("src/main.ras", source)],
+    );
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            // The copy alone in `Book1`, with the name that refers to it.
+            "2 Book1 1 Sheet1 1000 1 =Sheet1!$C$5",
+            // Again: `Sheet1 (2)`, its `合計` its own (the workbook has another).
+            "2 Sheet1 (2) Book1 =B2*100 2",
+            // Moved: the object is the sheet in its new workbook, which is active.
+            "1 Sheet2 5 Book1 Book1 Sheet2",
+            // A reference to another sheet would be an external one; so would `合計` in a move.
+            "445 2",
+            "445",
+            "2 4 Sheet1 (3) Book1",
         ],
         "{out}"
     );
@@ -3248,11 +3330,11 @@ export function go() {
             // their number less one.
             "Rounded Rectangle 2 1 10,20,100,50 A2 1 5 新しい",
             "Line Callout 1 3 2 30,40,60,60 A3 1",
-            "TextBox 4 17 50,60,80,30 A5 1",
+            "TextBox 4 17 50,60,80,30 A4 1",
             "Straight Connector 5 9 100,10,100,50 B1 1 -1 0",
             // The controls from 1025, on whole pixels.
-            "Button 1 8 99.75,99.75,72,24 B8 1",
-            "Check Box 2 8 99.75,129.75,72,24 B10 2 -4146",
+            "Button 1 8 99.75,99.75,72,24 B6 1",
+            "Check Box 2 8 99.75,129.75,72,24 B7 2 -4146",
             "edit box 1004",
             "CommandButton1 CommandButton1 300 19.5 2 CommandButton2",
             "330 10",
@@ -3740,6 +3822,309 @@ export function leftOpen() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `GetObject` and the objects of this Excel passed to another one on the stand-in, as Excel 2021
+/// does them: `GetObject(, "Excel.Application")` is the Excel that started the program (in
+/// another Excel too), `GetObject(file)` the workbook open with that file or the file opened
+/// with its window hidden (error 432 for no workbook), `GetObject("", class)` a new object; an
+/// object passed to the other Excel's macro is called back in this one, and comes back as itself.
+/// The other Excel's message boxes are answered as this one's, and its forms drawn by this
+/// one's host.
+#[test]
+fn the_stand_in_gets_objects_and_passes_them_to_another_excel() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("getobject", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"import { choose, answerDialog } from "dialog";
+
+export function getting() {
+    const a: object = getObject(className: "Excel.Application");
+    debug.print(a == application, typeName(a), getObject(thisWorkbook.fullName) == thisWorkbook);
+    const wb = workbooks.add();
+    wb.worksheets(1).range("A1").value = "data";
+    application.displayAlerts = false;
+    wb.saveAs(thisWorkbook.path + "/data.xlsx");
+    wb.close(false);
+    const n = workbooks.count;
+    const b: object = getObject(thisWorkbook.path + "/data.xlsx");
+    debug.print(typeName(b), b.name, n, workbooks.count, b.windows(1).visible, application.activeWorkbook.name, b.worksheets(1).range("A1").value);
+    debug.print(getObject(thisWorkbook.path + "/data.xlsx") == b, workbooks.count);
+    for (const f of ["/nosuch.xlsx", "/src/main.ras", "/src"]) {
+        try {
+            getObject(thisWorkbook.path + f);
+        } catch (e) {
+            debug.print(f, e.code);
+        }
+    }
+    try {
+        getObject(className: "Word.Application");
+    } catch (e) {
+        debug.print("word", e.code);
+    }
+    try {
+        getObject("");
+    } catch (e) {
+        debug.print("empty", e.code);
+    }
+    const d: object = getObject("", "Scripting.Dictionary");
+    const x: object = getObject("", "Excel.Application");
+    debug.print(typeName(d), x == application, x.visible, x.workbooks.count);
+    x.quit();
+}
+
+export function passing() {
+    const xl: object = createObject("Excel.Application");
+    xl.workbooks.open(thisWorkbook.fullName, 0, true);
+    const ws = thisWorkbook.worksheets(1);
+    debug.print(xl.run("main.took", ws, ws.range("B2")));
+    debug.print(ws.range("A1").value);
+    const back: object = xl.run("main.giveBack", ws);
+    debug.print(back == ws, typeName(back));
+    const d: object = createObject("Scripting.Dictionary");
+    debug.print(xl.run("main.countOf", d), d.count);
+    const o = workbooks.add();
+    application.displayAlerts = false;
+    o.saveAs(thisWorkbook.path + "/other.xlsx");
+    debug.print(xl.run("main.inOther", o.fullName));
+    debug.print(xl.run("main.asking"));
+    xl.run("main.answering", "別名");
+    debug.print("choose", xl.run("main.choosing"));
+    xl.quit();
+}
+
+export function took(ws: object, r: object): string {
+    ws.range("A1").value = "set by other";
+    return `${typeName(ws)} ${ws.name} ${typeName(r)} ${r.address()} ${ws.parent.name} ${ws.application == application}`;
+}
+
+export function giveBack(ws: object): object {
+    return ws;
+}
+
+export function countOf(d: object): string {
+    d.add("k", 1);
+    return `${typeName(d)} ${d.count}`;
+}
+
+export function inOther(file: string): string {
+    const a: object = getObject(className: "Excel.Application");
+    const g: object = getObject(file);
+    return `${a == application} ${a.workbooks.count} ${g.application == application} ${workbooks.count}`;
+}
+
+export function asking(): string {
+    return `${msgBox("続けますか？", vbYesNo)}`;
+}
+
+export function answering(a: string) {
+    answerDialog(a);
+}
+
+export function choosing(): int {
+    return choose("保存しますか？", ["保存", "別名", "やめる"], title: "保存");
+}
+
+export function shown() {
+    const xl: object = createObject("Excel.Application");
+    xl.workbooks.open(thisWorkbook.fullName, 0, true);
+    const r = xl.run("main.choosing");
+    xl.quit();
+    debug.print("shown", r);
+}
+"#,
+    )
+    .unwrap();
+    let printed = |args: &[&str]| {
+        let (code, out, err) = ras(&dir, args);
+        assert_eq!(code, 0, "{out}{err}");
+        out.lines()
+            .filter(|l| !l.starts_with("[ras]"))
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    let out = printed(&["run", "getting", "--no-diff"]);
+    assert_eq!(
+        out,
+        [
+            "true Application true",
+            "Workbook data.xlsx 1 2 false Book.xlsx data",
+            "true 2",
+            "/nosuch.xlsx 432",
+            "/src/main.ras 432",
+            "/src 432",
+            "word 429",
+            "empty 5",
+            "Dictionary false false 0",
+        ],
+        "{out:?}"
+    );
+    let out = printed(&["run", "passing", "--no-diff", "--msgbox", "vbNo"]);
+    assert_eq!(
+        out,
+        [
+            "Worksheet Sheet1 Range $B$2 Book.xlsx false",
+            "set by other",
+            "true Worksheet",
+            "Dictionary 1 1",
+            "false 2 false 1",
+            "[MsgBox] 続けますか？ → vbNo",
+            "7",
+            "choose 1",
+        ],
+        "{out:?}"
+    );
+    // The other Excel's modal form, drawn by this one's host (here a stand-in for VS Code's,
+    // which presses the second button).
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let host = std::thread::spawn(move || {
+        use std::io::{BufRead, Write};
+        let (socket, _) = listener.accept().unwrap();
+        let mut writer = socket.try_clone().unwrap();
+        let mut seen = Vec::new();
+        for line in std::io::BufReader::new(socket).lines() {
+            let Ok(line) = line else { break };
+            let msg: serde_json::Value = serde_json::from_str(&line).unwrap();
+            let t = msg["t"].as_str().unwrap_or("").to_string();
+            if t == "show" {
+                seen.push(format!(
+                    "show {} {}",
+                    msg["id"].as_i64().unwrap_or(0) >= 1_000_000,
+                    msg["modal"]
+                ));
+                writeln!(
+                    writer,
+                    "{}",
+                    serde_json::json!({ "t": "click", "control": "btn2", "id": msg["id"] })
+                )
+                .unwrap();
+            } else if t == "hide" {
+                seen.push("hide".into());
+                break;
+            }
+        }
+        seen
+    });
+    let out = Command::new(env!("CARGO_BIN_EXE_ras"))
+        .args(["run", "shown", "--no-diff"])
+        .current_dir(&dir)
+        .env_remove("RAS_NODE")
+        .env("RAS_LANG", "ja")
+        .env("RAS_BOOK_ADDON", addon())
+        .env("RAS_FORM_HOST", port.to_string())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(
+        out.status.success(),
+        "{text}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("shown 2"), "{text}");
+    assert_eq!(host.join().unwrap(), ["show true true", "hide"]);
+    // Without a host, the other Excel's modal form cannot be answered (as this one's).
+    let (code, _, err) = ras(&dir, &["run", "shown", "--no-diff"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("429"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The run mode of the sheet preview (`ras-main.js --serve`) calls the macros `Application.OnTime`
+/// asked for between the requests, and tells it by a reply of its own (`id` 0, `onTime`).
+#[test]
+fn the_run_mode_calls_on_time() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("serve-ontime", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"export function schedule() {
+    application.onTime(now() + timeSerial(0, 0, 1), "main.tick");
+}
+
+export function tick() {
+    Sheet1.range("E1").value = "ticked";
+    debug.print("tick");
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["build", "--target", "js"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let mut child = Command::new("node")
+        .arg(dir.join("build/debug/ras-main.js"))
+        .arg("--serve")
+        .arg(dir.join("snap"))
+        .current_dir(&dir)
+        .env("RAS_BOOK_ADDON", addon())
+        .env("RAS_LANG", "ja")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("node");
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    {
+        use std::io::Write;
+        writeln!(stdin, r#"{{"id":1,"op":"start"}}"#).unwrap();
+        writeln!(
+            stdin,
+            r#"{{"id":2,"op":"macro","sheet":"Sheet1","object":"","macro":"main.schedule"}}"#
+        )
+        .unwrap();
+        stdin.flush().unwrap();
+    }
+    let mut seen = Vec::new();
+    let mut pushed = None;
+    while pushed.is_none() {
+        let line = rx
+            .recv_timeout(std::time::Duration::from_secs(15))
+            .unwrap_or_else(|_| panic!("no reply of OnTime: {seen:?}"));
+        match line.strip_prefix("\u{1e}RAS ") {
+            Some(json) => {
+                let reply = serde_json::from_str::<serde_json::Value>(json).unwrap();
+                if reply["onTime"] == true {
+                    pushed = Some(reply);
+                } else {
+                    seen.push(format!("reply {} {}", reply["id"], reply["ok"]));
+                }
+            }
+            None if !line.starts_with("[ras]") => seen.push(line),
+            None => {}
+        }
+    }
+    drop(stdin);
+    let _ = child.wait();
+    assert_eq!(seen, ["reply 1 true", "reply 2 true", "tick"]);
+    let reply = pushed.unwrap();
+    assert_eq!(reply["id"], 0);
+    assert_eq!(reply["ok"], true);
+    // The workbook written for the panel has what the macro changed.
+    let (code, dump, err) = ras(
+        &dir,
+        &["book", "dump", "snap/book-0.xlsx", "--sheet", "Sheet1"],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(dump.contains("ticked"), "{dump}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The published list of what the stand-in has (`docs/standin-members.md`) is what
 /// `ras doc --stand-in` makes now: regenerate it with
 /// `RAS_LANG=ja ras doc --stand-in > docs/standin-members.md` (and `en` → `docs/en/`).
@@ -3884,9 +4269,9 @@ fn the_stand_in_places_shapes_on_the_rows_and_columns() {
     assert_eq!(
         printed,
         [
-            // (The workbook's rows are 13.5 pt (18 px) high, its columns 54 pt (72 px) wide.)
-            "61.5 30.75 75 37.5 B3 C6",
-            "54 27 108 27",
+            // (The workbook's rows are 18.75 pt (25 px) high, its columns 54 pt (72 px) wide.)
+            "61.5 41.25 75 37.5 B3 C5",
+            "54 37.5 108 37.5",
             // Rows 1 and 2 of 30 pt, column A of 20 characters (165 px).
             "131.25 63.75 75 37.5 B3",
             "0 C1 D2",
@@ -4132,4 +4517,100 @@ fn book_grep_finds_cells_in_every_sheet() {
     let (code, _, err) = ras(&dir, &["book", "grep", "sum", "--match-case"]);
     assert_eq!(code, 1);
     assert!(err.contains("「sum」は見つかりませんでした"), "{err}");
+}
+
+/// The links to other workbooks and the split window on the stand-in (roadmap 25): a workbook
+/// saved by Excel 2021 with formulas that use two others (`ras-workbook/tests/data/links`). The
+/// lines are what Excel 2021 gives for the same program.
+#[test]
+fn the_stand_in_breaks_changes_and_updates_links_and_splits_the_window() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("links", &mut sales(), &[]);
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ras-workbook/tests/data/links");
+    for f in ["links.xlsx", "src.xlsx", "src2.xlsx"] {
+        std::fs::copy(data.join(f), dir.join(f)).unwrap();
+    }
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"export function go() {
+    const wb = workbooks.open(projectDir() + "/links.xlsx");
+    const s = wb.worksheets(1);
+    debug.print(uBound(wb.linkSources(xlExcelLinks)), wb.linkInfo("src.xlsx", xlLinkInfoStatus), isError(wb.linkInfo("nope.xlsx", xlLinkInfoStatus)));
+    debug.print(inStr(s.range("A2").formula, "[src.xlsx]Sheet1'!A1*2+1") > 0, s.range("A5").formula);
+    try {
+        wb.breakLink("nope.xlsx", xlLinkTypeExcelLinks);
+    } catch (e) {
+        debug.print("break", e.code);
+    }
+    try {
+        wb.changeLink("nope.xlsx", "x.xlsx", xlLinkTypeExcelLinks);
+    } catch (e) {
+        debug.print("change", e.code, e.message);
+    }
+    wb.changeLink("src.xlsx", "src2.xlsx", xlLinkTypeExcelLinks);
+    debug.print(uBound(wb.linkSources(xlExcelLinks)), s.range("A2").value, s.range("A4").value, s.range("A5").value, s.range("A7").value);
+    wb.breakLink("src2.xlsx", xlLinkTypeExcelLinks);
+    debug.print(s.range("A2").formula, s.range("A5").formula, uBound(wb.linkSources(xlExcelLinks)));
+
+    s.activate();
+    s.range("C4").select();
+    const w = application.activeWindow;
+    w.split = true;
+    debug.print(w.split, w.splitRow, w.splitColumn, w.splitVertical, w.splitHorizontal, w.freezePanes);
+    w.freezePanes = true;
+    debug.print(w.freezePanes, w.splitRow, w.scrollRow);
+    w.freezePanes = false;
+    debug.print(w.split, w.splitRow, w.freezePanes);
+    w.splitRow = 2.5;
+    debug.print(w.splitRow, w.splitVertical);
+    application.displayAlerts = false;
+    wb.saveAs(projectDir() + "/out.xlsx", xlOpenXMLWorkbook);
+    wb.close(false);
+    const again = workbooks.open(projectDir() + "/out.xlsx");
+    const w2 = again.windows(1);
+    debug.print(w2.split, w2.splitRow, w2.splitColumn);
+    w2.split = false;
+    debug.print(w2.split, w2.splitRow);
+    again.close(false);
+}
+
+function projectDir(): string {
+    return thisWorkbook.path;
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            // Two links; not brought up to date since the workbook was opened (3); no such link.
+            "2 3 true",
+            // The formulas that use them, as Excel shows them while those workbooks are closed.
+            "true =Ext",
+            "break 1004",
+            "change 1004 Workbook クラスの ChangeLink プロパティを取得できません。",
+            // One link now, the values read from it: through a name, and a formula that uses
+            // one that does.
+            "1 201 105 100 401",
+            // Broken: the formulas are their values; the name still refers to the link.
+            "201 100 1",
+            // Split above and to the left of C4: 3 rows of 18.75 pt, 2 columns of 54 pt.
+            "true 3 2 56.25 108 false",
+            "true 3 4",
+            // Frozen at the split, and split there again.
+            "true 3 false",
+            // Within a row: the part of it, in whole pixels.
+            "2.52 47.25",
+            "true 2.52 2",
+            "false 0",
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

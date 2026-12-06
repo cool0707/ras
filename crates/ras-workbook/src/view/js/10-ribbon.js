@@ -328,6 +328,8 @@
         zoom100: '<rect x="1.5" y="3.5" width="13" height="9"/><text x="3" y="10.5" font-size="5.5" stroke="none" fill="currentColor" font-family="sans-serif">100</text>',
         zoomSel: '<rect x="1.5" y="1.5" width="13" height="13" stroke-dasharray="2 1.5"/><rect x="4.5" y="4.5" width="7" height="7"/>',
         freeze: '<rect x="1.5" y="1.5" width="13" height="13"/><path d="M1.5 5.5h13M5.5 1.5v13" stroke-width="2"/>',
+        split: '<rect x="1.5" y="1.5" width="13" height="13"/><path d="M1.5 7.5h13M7.5 1.5v13" stroke-dasharray="2 1"/>',
+        editLinks: '<rect x="1.5" y="3.5" width="5" height="7"/><rect x="9.5" y="5.5" width="5" height="7"/><path d="M6.5 7h3"/>',
         code: '<path d="M5 4 1.5 8 5 12M11 4l3.5 4L11 12M9.5 2.5l-3 11"/>',
         gotoCell: '<path d="M2 8h9M8 4.5 11.5 8 8 11.5"/><path d="M13.5 2v12"/>',
         table: '<rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 6h13" stroke-width="2.2"/><path d="M1.5 9.5h13M6 6v7.5M10.5 6v7.5"/>',
@@ -1113,6 +1115,8 @@
         stack();
         button("filterClear", { icon: "filterClear", label: T("クリア", "Clear"), showLabel: true, title: T("フィルターの条件をすべてクリア", "Clear all filter criteria"), edits: true, act: clearFilters });
         button("advancedFilter", { icon: "advancedFilter", label: T("詳細設定", "Advanced"), showLabel: true, title: T("詳細設定: 検索条件範囲の条件で行を絞り込むか、ほかの場所に抽出します", "Advanced: filters the rows by the criteria of a range, or copies them to another place"), edits: true, act: askAdvancedFilter });
+        group(dataTab, T("クエリと接続", "Queries & Connections"));
+        button("editLinks", { icon: "editLinks", label: T("リンクの\n編集", "Edit\nLinks"), large: true, cls: "two", title: T("リンクの編集: このブックがリンクしているほかのブックの値を更新し、リンク元を変更し、リンクを解除します", "Edit Links: updates the values from the other workbooks this workbook links to, changes their source, breaks the links"), edits: true, act: () => editLinks() });
         group(dataTab, T("データ ツール", "Data Tools"));
         button("removeDuplicates", { icon: "removeDuplicates", label: T("重複の\n削除", "Remove\nDuplicates"), large: true, cls: "two", title: T("重複の削除: 選択した列で、前の行と同じ値の行を削除します", "Remove Duplicates: deletes the rows whose values in the columns chosen repeat a row before them"), edits: true, act: askRemoveDuplicates });
         button("validation", {
@@ -1190,6 +1194,7 @@
         button("zoomSel", { icon: "zoomSel", label: T("選択範囲に合わせて\n拡大/縮小", "Zoom to\nSelection"), large: true, cls: "two", act: zoomToSelection });
         group(viewTab, T("ウィンドウ", "Window"));
         button("freeze", { icon: "freeze", label: T("ウィンドウ枠の\n固定", "Freeze\nPanes"), large: true, cls: "two", edits: true, menu: (anchor) => openFreeze(anchor) });
+        button("split", { icon: "split", label: T("分割", "Split"), large: true, title: T("分割: ウィンドウを選択したセルの上と左で分割します（もう一度押すと分割を解除します）", "Split: splits the window above and to the left of the selected cell (press again to remove the split)"), edits: true, act: () => toggleSplit() });
 
         // ---- 図形の書式 (shown while a shape, a picture or a chart is selected)
         const shapeTab = tab("shapeFormat", T("図形の書式", "Shape Format"));
@@ -1390,6 +1395,8 @@
         tools.filter.classList.toggle("on", !!view.sheet.filter);
         tools.filterClear.disabled = !editable || !(view.sheet.advancedFilter || (view.sheet.filter && Object.keys(view.sheet.filterColumns || {}).length));
         tools.freeze.classList.toggle("on", !!(view.fr || view.fc));
+        tools.split.classList.toggle("on", !!view.sheet.split);
+        tools.editLinks.disabled = !editable || !(data.externalLinks || []).length;
     }
     makeRibbon();
     setRunMode(runMode);

@@ -74,9 +74,9 @@ ras book edit Book.xlsm --set A1=x -o build/edited.xlsm                 # 別の
 |---|---|
 | セル | `set`（入力）・`values`（行ごとの値の貼り付け）・`clear`・`insert` / `delete`・`copy`・`move`・`fill`・`autofill`・`pasteSpecial` |
 | 書式 | `format`・`clearFormats`・`merge` / `unmerge`・`conditional`・`conditionalRules` |
-| 行と列 | `size`・`fit`・`hide`・`freeze` |
+| 行と列 | `size`・`fit`・`hide`・`freeze`・`split`（分割） |
 | データ | `sort`・`filter`・`filterBy`・`advancedFilter`・`showAll`・`removeDuplicates`・`table`・`validation`・`validate`・`name`（名前の定義） |
-| リンク・メモ | `link`・`note` |
+| リンク・メモ | `link`・`note`・`externalLink`（ほかのブックへのリンクの解除・変更・更新） |
 | 図形・画像・コントロール | `shape`・`picture`・`object`・`control`・`activeX`・`macro`（マクロの登録） |
 | シート | `sheet`（`add` / `copy` / `remove` / `rename`）・`tabColor`・`sheetVisible`・`moveSheet`・`protect`・`standardWidth`・`view`（表示）・`printArea`・`pageBreak` |
 
@@ -87,6 +87,8 @@ ras book edit Book.xlsm --op '{"op":"copy","sheet":"Sheet1","from":"A1:B2","to":
 ras book edit Book.xlsm --op '{"op":"format","sheet":"Sheet1","range":"A1:D1","set":{"bold":true,"fill":"#DDEEFF","border":"all"}}'   # 書式
 ras book edit Book.xlsm --op '{"op":"sort","sheet":"Sheet1","range":"A1","by":"B","desc":true}'    # 並べ替え（filter / filterBy / size / hide / merge / autofill も同様）
 ras book edit Book.xlsm --op '{"op":"freeze","sheet":"Sheet1","at":"B2"}'    # ウィンドウ枠の固定（1 行目と A 列。"off":true で解除）
+ras book edit Book.xlsm --op '{"op":"split","sheet":"Sheet1","at":"C4"}'    # ウィンドウの分割（表示している左上から 3 行と 2 列。"off":true で解除）
+ras book edit Book.xlsm --op '{"op":"externalLink","action":"break","link":"元.xlsx"}'   # ほかのブックへのリンクの解除（"change" と "to" で変更、"update" で値の更新）
 ras book edit Book.xlsm --op '{"op":"table","sheet":"Sheet1","range":"A1:D20"}'    # テーブルにする（"header":false で見出しの行を挿入、"name" で名前）
 ras book edit Book.xlsm --op '{"op":"link","sheet":"Sheet1","range":"B2","url":"https://example.com"}'   # ハイパーリンク（"to":"Sheet2!A1" でブック内、"off":true で削除）
 ras book edit Book.xlsm --op '{"op":"note","sheet":"Sheet1","at":"B2","text":"確認済み"}'   # メモ（"off":true で削除）

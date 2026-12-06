@@ -474,6 +474,8 @@ interface RunReply {
 	controlsRev?: number;
 	cancel?: boolean;
 	snapshotError?: string;
+	/** A reply that answers no request: the macros `Application.OnTime` asked for were called. */
+	onTime?: boolean;
 }
 
 /** What starts an answer of `ras-main.js --serve` on its standard output. */
@@ -490,6 +492,8 @@ class RunSession {
 	sheet: string | undefined;
 	/** Called when the program ends by itself (not by `stop`). */
 	onExit: ((code: number | null) => void) | undefined;
+	/** Called when the program says what changed without being asked (`Application.OnTime`). */
+	onTime: ((reply: RunReply) => void) | undefined;
 	private child: cp.ChildProcess | undefined;
 	private readonly waiting = new Map<number, (reply: RunReply) => void>();
 	private next = 1;
@@ -574,6 +578,10 @@ class RunSession {
 			}
 			try {
 				const reply = JSON.parse(line.slice(at + SERVE_MARK.length)) as RunReply;
+				if (reply.onTime === true) {
+					this.onTime?.(reply);
+					return;
+				}
 				const done = this.waiting.get(reply.id);
 				this.waiting.delete(reply.id);
 				done?.(reply);
@@ -709,6 +717,21 @@ async function switchMode(what: Shown, run: boolean): Promise<string | undefined
 				})
 				.catch(() => undefined);
 		};
+		// The macros `Application.OnTime` asked for ran between the page's events: drawn as one of them.
+		session.onTime = (reply) => {
+			queue = queue
+				.then(async () => {
+					if (what.run !== session) {
+						return;
+					}
+					reportRun(reply);
+					const html = await changedPage(what, session, reply);
+					if (html !== undefined && panel !== undefined && shown === what) {
+						panel.webview.html = html;
+					}
+				})
+				.catch(() => undefined);
+		};
 		return runPage(what, session);
 	}
 	const session = what.run;
@@ -728,6 +751,19 @@ async function switchMode(what: Shown, run: boolean): Promise<string | undefined
 	return editPage(what.root, what.file);
 }
 
+/** The page drawn again when the reply says the workbook, its controls or the sheet shown changed; else undefined. */
+async function changedPage(what: Shown, session: RunSession, reply: RunReply): Promise<string | undefined> {
+	const sheet = reply.where?.sheet ?? undefined;
+	const controlsRev = reply.controlsRev ?? session.controlsRev;
+	if (reply.rev !== undefined && (reply.rev !== session.rev || controlsRev !== session.controlsRev || (sheet !== undefined && sheet !== session.sheet))) {
+		session.rev = reply.rev;
+		session.controlsRev = controlsRev;
+		session.sheet = sheet;
+		return runPage(what, session);
+	}
+	return undefined;
+}
+
 /** What was done on the page in run mode: its events raised, the page drawn again when the workbook changed. */
 async function runEvent(what: Shown, m: RunMessage): Promise<string | undefined> {
 	const session = what.run;
@@ -737,13 +773,9 @@ async function runEvent(what: Shown, m: RunMessage): Promise<string | undefined>
 	const { type: _type, id, ...request } = m;
 	const reply = await session.request(request);
 	reportRun(reply);
-	const sheet = reply.where?.sheet ?? undefined;
-	const controlsRev = reply.controlsRev ?? session.controlsRev;
-	if (reply.rev !== undefined && (reply.rev !== session.rev || controlsRev !== session.controlsRev || (sheet !== undefined && sheet !== session.sheet))) {
-		session.rev = reply.rev;
-		session.controlsRev = controlsRev;
-		session.sheet = sheet;
-		return runPage(what, session);
+	const html = await changedPage(what, session, reply);
+	if (html !== undefined) {
+		return html;
 	}
 	if (panel !== undefined && shown === what) {
 		void panel.webview.postMessage({ type: "runDone", id, cancel: reply.cancel === true });

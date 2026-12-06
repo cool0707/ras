@@ -35,6 +35,8 @@ for (const [name, cls] of Object.entries(host.classes)) {
     const protos = [cls.prototype, ...(name === "Shape" ? host.listed.shapes.map((c) => c.prototype) : [])];
     out[name] = list(protos, []);
 }
+// The objects it makes as it goes (not of a class), from one of each.
+for (const [name, sample] of Object.entries(host.listed.samples())) out[name] = list([sample], []);
 const dialog = host.listed.fileDialog();
 out.FileDialog = list([Object.getPrototypeOf(dialog)], Object.keys(dialog).filter((k) => /^[A-Z]/.test(k)));
 // The formats take every setting; only these are saved in the workbook.

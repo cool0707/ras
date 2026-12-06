@@ -11,11 +11,12 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-use ras_syntax::ast::{Expr, ExprKind, Span};
+use ras_syntax::ast::{Expr, ExprKind, Ident, Span};
 
 use crate::astutil::{visit_module, Visit};
 use crate::diag::{Diagnostic, Severity};
 use crate::model::*;
+use crate::refs::Target;
 
 const MEMBERS_JSON: &str = include_str!("../stdlib/standin.json");
 
@@ -60,49 +61,40 @@ fn table() -> &'static HashMap<String, Members> {
     })
 }
 
-/// The object of the stand-in for a host class (`Excel.Worksheets` are its `Sheets`).
+/// The object of the stand-in for a host class of Excel or Office, by its class's name
+/// (`Excel.Worksheets` are its `Sheets`).
 fn stand_in_class(def: &ClassDef) -> Option<&'static str> {
     if def.kind != ClassKind::Host {
         return None;
     }
-    if def.namespace.as_deref() == Some("Office") && def.name == "FileDialog" {
-        return Some("FileDialog");
-    }
-    if def.namespace.as_deref() != Some("Excel") {
-        return None;
-    }
-    Some(match def.name.as_str() {
-        "Application" => "Application",
-        "Workbooks" => "Workbooks",
-        "Workbook" => "Workbook",
-        "Sheets" | "Worksheets" => "Sheets",
-        "Worksheet" => "Worksheet",
-        "Range" => "Range",
-        "Names" => "Names",
-        "Name" => "Name",
-        "Sort" => "Sort",
-        "Hyperlinks" => "Hyperlinks",
-        "Hyperlink" => "Hyperlink",
-        "Comments" => "Comments",
-        "Comment" => "Comment",
-        "ListObjects" => "ListObjects",
-        "ListObject" => "ListObject",
-        "ListColumn" => "ListColumn",
-        "Validation" => "Validation",
-        "FormatConditions" => "FormatConditions",
-        "OLEObjects" => "OLEObjects",
-        "OLEObject" => "OLEObject",
-        "Shapes" => "Shapes",
-        "Shape" => "Shape",
-        "ControlFormat" => "ControlFormat",
-        "Font" => "Font",
-        "Interior" => "Interior",
-        "Borders" => "Borders",
-        "Border" => "Border",
-        "PageSetup" => "PageSetup",
-        "WorksheetFunction" => "WorksheetFunction",
+    let name = match (def.namespace.as_deref(), def.name.as_str()) {
+        (Some("Excel"), "Worksheets") => "Sheets",
+        (Some("Excel"), "WorksheetFunction") => return Some("WorksheetFunction"),
+        (Some("Excel" | "Office"), n) => n,
         _ => return None,
-    })
+    };
+    table().get_key_value(name).map(|(k, _)| k.as_str())
+}
+
+/// A class of Excel the stand-in has no object for (`Chart`): a value of it is never had on
+/// the stand-in.
+fn absent_class(def: &ClassDef) -> bool {
+    def.kind == ClassKind::Host
+        && def.namespace.as_deref() == Some("Excel")
+        && stand_in_class(def).is_none()
+}
+
+/// The classes of Excel the stand-in has no object for (`Excel.Chart`…), by name.
+pub fn absent_classes(prog: &Program) -> Vec<String> {
+    let mut v: Vec<String> = prog
+        .classes
+        .iter()
+        .filter(|d| absent_class(d))
+        .map(|d| format!("Excel.{}", d.name))
+        .collect();
+    v.sort();
+    v.dedup();
+    v
 }
 
 /// The ProgIDs the run time makes without COM.
@@ -113,6 +105,32 @@ const CREATABLE: &[&str] = &[
     "adodb.stream",
     "excel.application",
 ];
+
+/// The literal `pathName` and `className` of `getObject(...)` (by position or by name).
+fn get_object_args(args: &[Expr]) -> (Option<&str>, Option<&str>) {
+    let (mut path, mut class) = (None, None);
+    for (i, a) in args.iter().enumerate() {
+        let (slot, value) = match &a.kind {
+            ExprKind::NamedArg { name, value, .. } => (
+                if name.text.eq_ignore_ascii_case("className") {
+                    1
+                } else {
+                    0
+                },
+                value.peel(),
+            ),
+            _ => (i, a.peel()),
+        };
+        if let ExprKind::Str(s) = &value.kind {
+            match slot {
+                0 => path = Some(s.as_str()),
+                1 => class = Some(s.as_str()),
+                _ => {}
+            }
+        }
+    }
+    (path, class)
+}
 
 /// Whether a member works on the Excel stand-in (`ras run`, `ras test`, the debug run without Excel).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,6 +237,9 @@ pub fn fn_availability(prog: &Program, f: FnId) -> Option<Availability> {
     let d = &prog.fns[f];
     match d.kind {
         FnKind::Host { class: Some(c) } => {
+            if absent_class(&prog.classes[c]) {
+                return Some(Availability::Missing);
+            }
             let class = stand_in_class(&prog.classes[c])?;
             member_status(&worksheet_functions(prog), class, d.vba_name())
         }
@@ -238,6 +259,9 @@ pub fn fn_availability(prog: &Program, f: FnId) -> Option<Availability> {
 
 /// Whether property `i` of host class `c` works on the stand-in, when the stand-in models it.
 pub fn field_availability(prog: &Program, c: ClassId, i: usize) -> Option<Availability> {
+    if absent_class(&prog.classes[c]) {
+        return Some(Availability::Missing);
+    }
     let class = stand_in_class(&prog.classes[c])?;
     member_status(
         &worksheet_functions(prog),
@@ -362,10 +386,6 @@ impl Walker<'_> {
         };
         let method = d.vba_name();
         match (class.name.as_str(), method) {
-            ("Worksheet", "Copy" | "Move") if args.is_empty() => {
-                let shown = &d.name;
-                self.warn(span, "W0511", ras_i18n::trf!("移動先・コピー先のない `{shown}()` は新しいブックを作るため、Excel が必要です（RAS 上の実行では実行時エラー 445 になります）。`before` か `after` に同じブックのシートを指定すると RAS 上でも実行できます", "`{shown}()` without a destination makes a new workbook and needs Excel (when running on RAS it raises run-time error 445). Give a sheet of the same workbook as `before` or `after` to run it on RAS too"));
-            }
             ("Range", "AutoFilter") => {
                 let op = arg(2, "operator").and_then(|e| self.int(e));
                 if op.is_some_and(|op| (8..=10).contains(&op)) {
@@ -424,6 +444,19 @@ impl Walker<'_> {
 }
 
 impl<'a> Visit<'a> for Walker<'_> {
+    /// A type of Excel the stand-in has no object for (`Excel.Chart`), written in the program:
+    /// a value of it is had only from Excel.
+    fn named_type(&mut self, path: &'a [Ident], span: Span, tps: &[&'a str]) {
+        let Some(Target::Class(c)) = crate::refs::type_target(self.prog, self.module, path, tps)
+        else {
+            return;
+        };
+        if absent_class(&self.prog.classes[c]) {
+            let shown = format!("Excel.{}", self.prog.classes[c].name);
+            self.warn(span, "W0510", ras_i18n::trf!("`{shown}` は Excel 互換レイヤーにありません（RAS 上の実行ではこのオブジェクトを得られず、メンバーを使うと実行時エラーになります）", "`{shown}` is not in the Excel stand-in (when running on RAS no such object is had, and using its members raises a run-time error)"));
+        }
+    }
+
     fn expr(&mut self, e: &'a Expr) {
         let prog = self.prog;
         let info = &prog.modules[self.module].info;
@@ -489,6 +522,19 @@ impl<'a> Visit<'a> for Walker<'_> {
                 {
                     if !CREATABLE.contains(&id.trim().to_lowercase().as_str()) {
                         self.warn(callee.span, "W0512", ras_i18n::trf!("`createObject(\"{id}\")` は RAS 上の実行では作成できません（実行時エラー 429 になります）。テストでは `mockCreateObject`、`ras run` では `--replace-object` で置き換えられます", "`createObject(\"{id}\")` cannot be created when running on RAS (it raises run-time error 429). Replace it with `mockCreateObject` in tests and `--replace-object` in `ras run`"));
+                    }
+                }
+                // getObject(className: "Word.Application"): on RAS only Excel (and, with the
+                // path "", what createObject makes).
+                let is_get = matches!(info.calls.get(&e.id).map(|c| &c.target), Some(CallTarget::Host(f)) if prog.fns[*f].vba_name() == "GetObject" && prog.modules[prog.fns[*f].module].key == "vba.d");
+                if is_get {
+                    let (path, class) = get_object_args(args);
+                    if let Some(id) = class {
+                        let lower = id.trim().to_lowercase();
+                        let creates = path == Some("") && CREATABLE.contains(&lower.as_str());
+                        if !lower.starts_with("excel.") && !creates {
+                            self.warn(callee.span, "W0512", ras_i18n::trf!("`getObject` の `\"{id}\"` は RAS 上の実行では得られません（実行時エラー 429 になります。RAS 上で得られるのは Excel のオブジェクトと、パスが \"\" のとき createObject で作れるもの）", "`getObject` of `\"{id}\"` cannot be got when running on RAS (it raises run-time error 429; on RAS only Excel's objects, and with the path \"\" what createObject makes, can be got)"));
+                        }
                     }
                 }
             }

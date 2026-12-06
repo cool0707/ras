@@ -553,7 +553,11 @@ pub(super) fn defaults(doc: &str, root: &El, p: &str, width: f64, height: f64, e
         None => {
             let mut xml = format!(
                 "<{p}sheetFormatPr defaultRowHeight=\"{}\"",
-                super::number(if height > 0.0 { height } else { 15.0 })
+                super::number(if height > 0.0 {
+                    height
+                } else {
+                    crate::book::DEFAULT_ROW_HEIGHT
+                })
             );
             if height > 0.0 {
                 xml.push_str(" customHeight=\"1\"");
