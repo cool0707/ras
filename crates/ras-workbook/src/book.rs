@@ -1685,6 +1685,40 @@ impl Book {
         code != "General" && self.format(&code).is_date()
     }
 
+    /// Whether `Range.Value` of a number in the cell is a `Date`: its format shows a year, a
+    /// month, a day or an era. A time alone (`h:mm`, `[h]:mm`, `mm:ss`) and a weekday alone
+    /// (`aaa`) leave it a `Double`, as Excel 2021 gives them. ([`Read::Value`] has a
+    /// [`Val::Date`] for every number shown as a date or a time: what the grid and the edits
+    /// go by.)
+    pub(crate) fn is_date_value(&mut self, si: usize, at: CellRef) -> bool {
+        let code = self.number_format_code(si, at);
+        code != "General" && self.format(&code).is_date() && has_date_part(&code)
+    }
+
+    /// The numbers typed into cells of `r` that are shown as dates or times, as `Range.Formula`
+    /// gives them in Excel: the number itself (`46024`, `0.4375`), where [`Read::Formula`] has
+    /// what the formula bar shows (`2026/1/2`).
+    pub(crate) fn date_constants(&mut self, si: usize, r: RangeRef) -> Vec<(CellRef, String)> {
+        let mut found: Vec<(CellRef, f64)> = match self.model.sheet(si) {
+            Some(sh) => sh
+                .cells
+                .iter()
+                .filter(|(at, c)| r.contains(*at) && c.formula.is_none())
+                .filter_map(|(at, c)| match c.value {
+                    Value::Number(n) => Some((at, n)),
+                    _ => None,
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        found
+            .retain(|(at, _)| self.is_date_format(si, *at) && self.kept_formula(si, *at).is_none());
+        found
+            .into_iter()
+            .map(|(at, n)| (at, Value::Number(n).display()))
+            .collect()
+    }
+
     /// The value of a cell (what it shows: its own value, or what a formula spilled into it).
     pub fn value(&mut self, si: usize, at: CellRef) -> Value {
         self.flush();
@@ -2778,6 +2812,7 @@ fn to_array(rows: &[Vec<Val>]) -> Array {
 }
 
 mod charts;
+mod columns;
 pub(crate) mod cond;
 mod edit;
 mod era;
@@ -2803,6 +2838,7 @@ mod valid;
 pub mod view;
 mod window;
 
+pub use columns::{FieldFormat, TextColumns};
 pub(crate) use edit::{adjusted, moved};
 pub use gridcraft_model::FilterCriterion;
 pub use inspect::{
@@ -2817,6 +2853,55 @@ pub use view::{VIEW_COLS, VIEW_ROWS};
 
 #[cfg(test)]
 mod tests;
+
+/// Whether a number format that shows dates or times (`NumberFormat::is_date`) shows a part of
+/// the date: a year (`y`), a day (`d`), an era (`g`, `e`) or a month (`m` that is not minutes:
+/// not after hours, not before seconds).
+fn has_date_part(code: &str) -> bool {
+    // The letters outside quotes, brackets and escapes.
+    let mut letters = String::new();
+    let mut chars = code.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                for q in chars.by_ref() {
+                    if q == '"' {
+                        break;
+                    }
+                }
+            }
+            '[' => {
+                // (`[h]`, `[mm]`, `[s]`: the time elapsed; colors and conditions are left out.)
+                let inside: String = chars.by_ref().take_while(|q| *q != ']').collect();
+                let inside = inside.to_ascii_lowercase();
+                if !inside.is_empty() && inside.chars().all(|q| matches!(q, 'h' | 'm' | 's')) {
+                    letters.push_str(&inside);
+                }
+            }
+            '\\' | '_' | '*' => {
+                chars.next();
+            }
+            ';' => break,
+            c if c.is_ascii_alphabetic() => letters.push(c.to_ascii_lowercase()),
+            _ => {}
+        }
+    }
+    // (AM/PM and A/P are of the time.)
+    let letters = letters.replace("ampm", "").replace("ap", "");
+    if letters.contains(['y', 'd', 'g', 'e']) {
+        return true;
+    }
+    // Runs of the same letter, in order: `h`, `m`, `s`.
+    let mut runs: Vec<char> = Vec::new();
+    for c in letters.chars() {
+        if runs.last() != Some(&c) {
+            runs.push(c);
+        }
+    }
+    runs.iter()
+        .enumerate()
+        .any(|(i, c)| *c == 'm' && !(i > 0 && runs[i - 1] == 'h') && runs.get(i + 1) != Some(&'s'))
+}
 
 /// The name Excel keeps the print area of a sheet in.
 const PRINT_AREA: &str = "_xlnm.Print_Area";

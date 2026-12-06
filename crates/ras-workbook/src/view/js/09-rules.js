@@ -1057,6 +1057,9 @@
                 case "set":
                 case "clear":
                     return !unlockedRange(o.range);
+                // (What it writes beside its cells is not checked: Excel does not offer it at all.)
+                case "textToColumns":
+                    return true;
                 case "values":
                     return !unlockedRange(o.at, [o.rows.length, Math.max(1, ...o.rows.map((row) => row.length))]);
                 case "copy":

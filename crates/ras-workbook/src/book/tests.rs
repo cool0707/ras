@@ -1467,3 +1467,27 @@ fn a_new_workbook_has_excels_rows() {
         Some(num(18.75))
     );
 }
+
+#[test]
+fn a_time_alone_is_not_a_date_value() {
+    // (As Excel 2021 gives `Range.Value` of a number in these formats.)
+    for (code, date) in [
+        ("h:mm", false),
+        ("yyyy/m/d h:mm", true),
+        ("h:mm:ss", false),
+        ("[h]:mm", false),
+        ("m/d", true),
+        ("h:mm AM/PM", false),
+        ("mm:ss", false),
+        ("ggge\"年\"m\"月\"d\"日\"", true),
+        ("aaa", false),
+        ("h\"時\"mm\"分\"", false),
+        ("d", true),
+        ("s", false),
+        ("mm:ss.0", false),
+        ("mmm", true),
+        ("[$-411]ge.m.d", true),
+    ] {
+        assert_eq!(super::has_date_part(code), date, "{code}");
+    }
+}

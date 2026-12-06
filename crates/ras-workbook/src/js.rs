@@ -411,6 +411,7 @@ pub const METHODS: &[&str] = &[
     "setHidden",
     "autoFit",
     "hidden",
+    "textToColumns",
     "chartSeries",
     "chartValues",
     "setSavedOp",
@@ -575,7 +576,29 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
         }
         "get" => {
             let (i, r) = a.sheet_range(b, 0)?;
-            b.get(i, r, what(&a.s(5))?).map(|rows| rows_json(&rows))
+            let what = what(&a.s(5))?;
+            let mut rows = b.get(i, r, what)?;
+            // `Range.Value` of a time alone is a number, as in Excel.
+            if what == Read::Value {
+                for (dr, row) in rows.iter_mut().enumerate() {
+                    for (dc, v) in row.iter_mut().enumerate() {
+                        if let Val::Date(n) = *v {
+                            let at = CellRef::new(r.start.row + dr as u32, r.start.col + dc as u32);
+                            if !b.is_date_value(i, at) {
+                                *v = Val::Num(n);
+                            }
+                        }
+                    }
+                }
+            }
+            // `Range.Formula` of a date typed into a cell is its number, as in Excel.
+            if matches!(what, Read::Formula | Read::Formula2 | Read::FormulaR1C1) {
+                for (at, text) in b.date_constants(i, r) {
+                    rows[(at.row - r.start.row) as usize][(at.col - r.start.col) as usize] =
+                        Val::Text(text);
+                }
+            }
+            Ok(rows_json(&rows))
         }
         "setValues" => {
             let (i, r) = a.sheet_range(b, 0)?;
@@ -698,6 +721,21 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
                 a.u(2).saturating_sub(1),
                 a.u(3).saturating_sub(1)
             )))
+        }
+        // `Range.TextToColumns`: the source, the cell written from (null: the source's first)
+        // and how the texts are taken apart (`TextColumns::of_json`); the cells written.
+        "textToColumns" => {
+            let (i, r) = a.sheet_range(b, 0)?;
+            let to = match a.at(5) {
+                Json::Array(at) if at.len() == 2 => Some(cell(
+                    at[0].as_f64().unwrap_or(0.0),
+                    at[1].as_f64().unwrap_or(0.0),
+                )?),
+                _ => None,
+            };
+            let how = book::TextColumns::of_json(a.at(6))?;
+            b.text_to_columns(i, r, to, &how)
+                .map(|w| w.map_or(Json::Null, bounds))
         }
         // Charts: the series of a range of data (`byRows` null: as Excel chooses), the values of
         // the cells a series refers to, and the edits that save the stand-in's charts.

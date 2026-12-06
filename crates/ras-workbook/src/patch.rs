@@ -401,6 +401,14 @@ pub enum Op {
     /// 挿入 > グラフ: a chart of a range of data put on the sheet, or one of its charts changed
     /// (its kind, its data, its title, its legend).
     Chart { sheet: String, edit: Box<ChartEdit> },
+    /// データ > 区切り位置: the texts of the cells of `range` (one column) taken apart at
+    /// delimiters or fixed widths and entered from `to` on (None: over them).
+    TextToColumns {
+        sheet: String,
+        range: RangeRef,
+        to: Option<CellRef>,
+        how: Box<crate::book::TextColumns>,
+    },
 }
 
 /// Where an object of the drawing goes.
@@ -1806,6 +1814,23 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 sheet,
                 edit: Box::new(ChartEdit::of_json(o, place_of(o)?)?),
             },
+            "textToColumns" => {
+                let how = crate::book::TextColumns::of_json(o)?;
+                // (None of them said: nothing asked for. All of them false: one field a cell.)
+                let said = ["tab", "comma", "semicolon", "space", "other", "fixedWidth"].iter().any(|k| o.get(*k).is_some());
+                if !said {
+                    return Err(ras_i18n::tr!("区切り文字（`tab`・`comma`・`semicolon`・`space`・`other`）か、固定長の `fixedWidth` を指定してください", "Give a delimiter (`tab`, `comma`, `semicolon`, `space`, `other`) or `fixedWidth` for fixed widths").into());
+                }
+                Op::TextToColumns {
+                    sheet,
+                    range: range_of(o, "range")?,
+                    to: match o.get("to") {
+                        None | Some(Json::Null) => None,
+                        Some(_) => Some(range_of(o, "to")?.start),
+                    },
+                    how: Box::new(how),
+                }
+            }
             "group" | "ungroup" => {
                 let (range, columns) = lines_of(o)?;
                 Op::Group {
@@ -3546,6 +3571,18 @@ fn run(
         | Op::Chart { .. }
         // (Checked by `apply_group`, which reads the rules of the file.)
         | Op::Validate { .. } => {}
+        Op::TextToColumns {
+            sheet,
+            range,
+            to,
+            how,
+        } => {
+            let si = sheet_index(book, sheet)?;
+            if let Some(cells) = book.text_to_columns(si, *range, *to, how)? {
+                limit(cells.count())?;
+                written.push((si, cells));
+            }
+        }
         Op::Group {
             sheet,
             range,

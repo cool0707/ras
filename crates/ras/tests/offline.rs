@@ -1601,7 +1601,7 @@ fn check_warns_about_what_the_stand_in_lacks() {
     const ws = Sheet1;
     ws.range("A1").value = application.max(1, 2) + worksheets.count;
     ws.range("A1").font.bold = true;
-    ws.range("A1").textToColumns();
+    ws.range("A1").removeSubtotal();
     ws.pivotTables().count;
     const file = application.getOpenFilename();
     application.run("Legacy");
@@ -1657,7 +1657,7 @@ fn check_warns_about_what_the_stand_in_lacks() {
     let (_, _, err) = ras(&dir, &["check"]);
     assert!(
         err.contains(
-            "warning[W0510]: `textToColumns` は Excel 互換レイヤーの `Range` にありません"
+            "warning[W0510]: `removeSubtotal` は Excel 互換レイヤーの `Range` にありません"
         ),
         "{err}"
     );
@@ -3095,7 +3095,7 @@ fn doc_looks_up_the_api() {
     );
     assert!(out.contains("条件に一致する最初のセルを返す"), "{out}");
 
-    let (_, out, _) = ras(&dir, &["doc", "range.texttocolumns"]);
+    let (_, out, _) = ras(&dir, &["doc", "range.removesubtotal"]);
     assert!(out.contains("無い（実行時エラー 438）"), "{out}");
 
     let (code, out, _) = ras(&dir, &["doc", "--list", "Excel.Shape"]);
@@ -3859,6 +3859,147 @@ export function go() {
         ],
         "{out}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `Range.TextToColumns` (spec §14.10.8): the same program gave these lines on Excel 2021
+/// (what the cells hold, as `Formula`, the kind of `Value` and `NumberFormat` tell it; a time
+/// alone is a number there, and the `Formula` of a date its number).
+#[test]
+fn the_stand_in_takes_texts_apart_into_columns_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project(
+        "standin-ttc",
+        &mut sales(),
+        &[(
+            "objects/Sheet1.ras",
+            r#"import { log } from "src/main";
+
+@on("Worksheet.Change")
+function changed(target: Excel.Range) {
+    log(`Change ${target.address(false, false)}`);
+}
+"#,
+        )],
+    );
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r##"export function log(s: string) {
+    debug.print(s);
+}
+
+function cells(ws: Excel.Worksheet, a: string): string {
+    let out = "";
+    for (const c of ws.range(a).cells) {
+        const v = c.value;
+        const kind = isEmpty(v) ? "" : typeName(v) === "String" ? "s" : typeName(v) === "Boolean" ? "b" : typeName(v) === "Date" ? "d" : "n";
+        out += `${c.formula}:${kind}${c.numberFormat === "General" ? "" : `{${c.numberFormat}}`} | `;
+    }
+    return out;
+}
+
+export function go() {
+    const ws = thisWorkbook.worksheets.add();
+    ws.name = "T";
+    const data = ["a,b,c", "1,2.5,x y", "2026/1/2,10:30,-5", "\"q,1\",'s,2',z", "a,,b,", "001,1e3,=1+2", "TRUE,50%,z", " lead, trail ,x"];
+    ws.range("A1:A8").numberFormat = "@";
+    for (let i = 0; i < 8; i++) ws.cells(i + 1, 1).value = data[i];
+    try { ws.range("A1:A8").textToColumns(); log("default ok"); } catch (e) { log(`default ${e.code} ${e.description}`); }
+    log(cells(ws, "A2:C2"));
+    ws.range("A1:A8").textToColumns(comma: true, tab: false);
+    for (let r = 1; r <= 8; r++) log(`r${r} ${cells(ws, `A${r}:E${r}`)}`);
+    // What was given is remembered.
+    ws.range("G1").value = "1,2;3";
+    ws.range("G1").textToColumns();
+    log(`again ${cells(ws, "G1:I1")}`);
+    ws.range("G2").value = "a  b||c d";
+    ws.range("G2").textToColumns(destination: ws.range("I2"), consecutiveDelimiter: true, comma: false, space: true, other: true, otherChar: "|");
+    log(`consecutive ${cells(ws, "G2:M2")}`);
+    ws.range("G3").value = "a  b||c d";
+    ws.range("G3").textToColumns(destination: ws.range("I3"), consecutiveDelimiter: false);
+    log(`each ${cells(ws, "G3:O3")}`);
+    ws.range("G4").value = "\"q 1\" 's 2' z";
+    ws.range("G4").textToColumns(destination: ws.range("I4"), textQualifier: xlTextQualifierSingleQuote, other: false);
+    log(`single ${cells(ws, "I4:M4")}`);
+    ws.range("G5").value = "\"q 1\" 's 2' z";
+    ws.range("G5").textToColumns(destination: ws.range("I5"), textQualifier: xlTextQualifierNone);
+    log(`none ${cells(ws, "I5:N5")}`);
+    ws.range("G6").value = "001 002 003 1/2/26";
+    ws.range("G6").textToColumns(destination: ws.range("I6"), textQualifier: xlTextQualifierDoubleQuote, fieldInfo: [[1, xlTextFormat], [2, xlSkipColumn], [3, xlGeneralFormat], [4, xlMDYFormat]]);
+    log(`fields ${cells(ws, "I6:L6")}`);
+    ws.range("G7").value = "abc12345xyz";
+    ws.range("G7").textToColumns(destination: ws.range("I7"), dataType: xlFixedWidth, fieldInfo: [[0, 1], [3, 1], [8, 2]]);
+    log(`fixed ${cells(ws, "I7:L7")}`);
+    try { ws.range("A1:B8").textToColumns(dataType: xlDelimited, comma: true, space: false); log("two ok"); } catch (e) { log(`two ${e.code} ${e.description}`); }
+    try { ws.range("U1:U3").textToColumns(); log("empty ok"); } catch (e) { log(`empty ${e.code} ${e.description}`); }
+    // A formula, a number, an empty cell; a whole column.
+    ws.range("Q1").formula = "=1+1";
+    ws.range("Q2").value = "12,5";
+    ws.range("Q4").value = "x,y";
+    ws.range("R4").value = "old";
+    ws.columns("Q").textToColumns();
+    for (let r = 1; r <= 4; r++) log(`Q${r} ${cells(ws, `Q${r}:S${r}`)}`);
+}
+
+export function events() {
+    const ws = Sheet1;
+    application.enableEvents = false;
+    ws.range("K1:Q9").clear();
+    ws.range("K1").value = "a,b,c";
+    ws.range("K2").value = "1,2";
+    ws.range("K4").value = "x";
+    ws.range("M6").value = "p;q";
+    application.enableEvents = true;
+    ws.range("K1:K4").textToColumns(dataType: xlDelimited, comma: true, tab: false, semicolon: false, space: false, other: false);
+    log("done 1");
+    ws.range("M6").textToColumns(destination: ws.range("O8"), semicolon: true);
+    log("done 2");
+    ws.range("K4").textToColumns();
+    log("done 3");
+}
+"##,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "default ok",
+            "1,2.5,x y:s{@} | : | : | ",
+            "r1 a:s{@} | b:s | c:s | : | : | ",
+            "r2 1:n{@} | 2.5:n | x y:s | : | : | ",
+            "r3 46024:d{m/d/yyyy} | 0.4375:n{h:mm} | -5:n | : | : | ",
+            "r4 q:s{@} | 1:n | 's:s | 2':s | z:s | ",
+            "r5 a:s{@} | : | b:s | : | : | ",
+            "r6 1:n{@} | 1000:n{0.00E+00} | =1+2:n | : | : | ",
+            "r7 TRUE:b{@} | 0.5:n{0%} | z:s | : | : | ",
+            "r8  lead:s{@} |  trail :s | x:s | : | : | ",
+            "again 1:n | 2;3:s | : | ",
+            "consecutive a  b||c d:s | : | a:s | b:s | c:s | d:s | : | ",
+            "each a  b||c d:s | : | a:s | : | b:s | : | c:s | d:s | : | ",
+            "single \"q:s | 1\":s | s 2:s | z:s | : | ",
+            "none \"q:s | 1\":s | 's:s | 2':s | z:s | : | ",
+            "fields 001:s{@} | 3:n | 46024:d{m/d/yyyy} | : | ",
+            "fixed abc:s | 12345:n | xyz:s{@} | : | ",
+            "two 1004 一度に変換できるのは 1 列だけです。範囲には複数の行を選択できますが、列は 1 列しか選択できません。1 列だけのセル範囲を選択し、再度実行してください。",
+            "empty 1004 データが選択されていません。",
+            "Q1 =1+1:n | : | : | ",
+            "Q2 12,5:s | : | : | ",
+            "Q3 : | : | : | ",
+            "Q4 x,y:s | old:s | : | ",
+        ],
+        "{out}"
+    );
+    // No `Change` for the cells written, as in Excel.
+    let (code, out, err) = ras(&dir, &["run", "events", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(printed, ["done 1", "done 2", "done 3",], "{out}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

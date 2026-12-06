@@ -43,6 +43,8 @@ const INTERIOR = new Set(["color", "colorindex", "pattern", "patterncolor"]);
 const BORDER = new Set(["linestyle", "weight", "color", "colorindex"]);
 const REMEMBERED = { themecolor: null, tintandshade: 0, themefont: 0, fontstyle: "標準", patterncolorindex: -4105, patterntintandshade: 0, style: "Normal" };
 const WORKBOOK = ["Workbook", "ThisWorkbook"];
+// What `Range.TextToColumns` was last told (Excel keeps it for the calls that do not say).
+const textColumns = { dataType: 1, qualifier: 1, consecutive: false, tab: true, semicolon: false, comma: false, space: false, other: false, otherChar: "" };
 // `NumberFormatLocal` of a Japanese Excel, where it is not `NumberFormat`: the short date of the
 // system (the built-in formats 14 and 22) is spelled by `NumberFormat` as the United States do.
 const LOCAL_FORMATS = { General: "G/標準", "m/d/yyyy": "yyyy/m/d", "m/d/yyyy h:mm": "yyyy/m/d h:mm" };
@@ -1366,6 +1368,42 @@ module.exports = function createExcel(rt, addon, options) {
             // The objects of the sheet are placed on the sizes as they were.
             objectsOf(this.$sheet);
             this.$each((a, b, i) => b.autoFit(i, ...a.$bounds(), columns), true);
+            return true;
+        }
+        /**
+         * `TextToColumns`: the texts of one column taken apart at delimiters (`xlDelimited`) or
+         * at fixed widths (`xlFixedWidth`, the starts of the fields in `FieldInfo`) and entered
+         * from `Destination` on (over the column without one), as if typed. What is not given
+         * is as the call before left it, as in Excel (at first: at tabs, with the qualifier `"`).
+         */
+        TextToColumns(destination, dataType, textQualifier, consecutiveDelimiter, tab, semicolon, comma, space, other, otherChar, fieldInfo) {
+            // (Kept for the next call once this one has worked.)
+            const m = { ...textColumns };
+            const given = { dataType: [dataType, rt.cnum], qualifier: [textQualifier, rt.cnum], consecutive: [consecutiveDelimiter, rt.cbool], tab: [tab, rt.cbool], semicolon: [semicolon, rt.cbool], comma: [comma, rt.cbool], space: [space, rt.cbool], other: [other, rt.cbool], otherChar: [otherChar, rt.cstr] };
+            for (const [key, [v, read]] of Object.entries(given)) if (opt(v) !== undefined) m[key] = read(v);
+            // `FieldInfo`: pairs of a field's number (xlDelimited; a start, xlFixedWidth) and its XlColumnDataType.
+            const pairs = (opt(fieldInfo) === undefined ? [] : fieldInfo instanceof rt.VbArray ? fieldInfo.toNested() : fieldInfo).map((p) => (p instanceof rt.VbArray ? p.toNested() : p).map((x) => rt.cnum(x)));
+            const format = (t) => ({ 1: "general", 2: "text", 3: "mdy", 4: "dmy", 5: "ymd", 6: "myd", 7: "dym", 8: "ydm", 9: "skip" })[t] || "general";
+            const how = { consecutive: m.consecutive, qualifier: m.qualifier === 2 ? "'" : m.qualifier === -4142 ? "none" : '"', formats: [] };
+            if (m.dataType === 2) {
+                how.fixedWidth = pairs.map((p) => p[0]).filter((start) => start > 0);
+                how.formats = pairs.map((p) => format(p[1]));
+            } else {
+                Object.assign(how, { tab: m.tab, semicolon: m.semicolon, comma: m.comma, space: m.space });
+                if (m.other && m.otherChar !== "") how.other = m.otherChar[0];
+                for (const [n, t] of pairs) if (n >= 1) how.formats[n - 1] = format(t);
+                how.formats = Array.from(how.formats, (f) => f || "general");
+            }
+            const dest = opt(destination);
+            if (dest !== undefined && !(dest instanceof Range && dest.$sheet === this.$sheet)) fail(L("表示先がこのシートの範囲ではありません", "the destination is not a range of this sheet"));
+            // (Several columns: of the first area, as Excel says it.)
+            const source = this.$single();
+            clip = null;
+            this.$sheet.$wb.$changed();
+            const written = book(() => source.$book.textToColumns(source.$i, ...source.$bounds(), dest ? [dest.$r1, dest.$c1] : null, how));
+            Object.assign(textColumns, m);
+            // (Excel raises no `Change` for the cells written.)
+            if (written) calculated(this.$sheet.$wb, false);
             return true;
         }
         Merge(across) {

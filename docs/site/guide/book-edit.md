@@ -31,6 +31,7 @@ VS Code のシートプレビュー（「RAS: ブックをシートプレビュ�
 | 列の幅・行の高さ | 列見出し・行番号の境目をドラッグ（ダブルクリックで内容に合わせる）。ホームの「書式」・見出しの右クリックで数値の指定・自動調整・非表示・再表示 |
 | グループ化・アウトライン | データの「グループ化」（Shift+Alt+→）・「グループ解除」（Shift+Alt+←。▾ から「アウトラインのクリア」）・「詳細データの表示」「詳細を表示しない」。行・列全体を選んでいればその行・列を、セルを選んでいれば行か列かを聞くダイアログで選びます。グループ化すると、行番号の左（列は列見出しの上）に Excel と同じ線とボタンが出ます: − で折りたたみ、＋ で展開、1 2 3 でそのレベルまで表示。アウトライン グループ右下のボタンで、集計行をデータの下に置くか・集計列をデータの右に置くかを設定します（テーブルのあるシートでは変更できません。Excel と同じ）。保護したシートではグループ化・折りたたみはできません |
 | 並べ替え・フィルター | ホームの「並べ替えとフィルター」、データの昇順・降順・並べ替え（複数の列で）・フィルター（Ctrl+Shift+L）・クリア、見出しの ▾ から並べ替え・値を選んで絞り込み、数値フィルター・テキスト フィルター（2 つまでの条件）・トップテン。データの「詳細設定」（フィルター オプションの設定: リスト範囲・検索条件範囲・抽出範囲、選択範囲内か指定した範囲か、重複するレコードは無視する。選択範囲内で絞り込んだ行は「クリア」で再表示）。データの「重複の削除」（列を選び、先頭行を見出しとして使うか。削除した数と残った数を Excel と同じメッセージで表示） |
+| 区切り位置 | データの「区切り位置」で、選んでいる 1 列のセルの文字を区切り文字（タブ・セミコロン・コンマ・スペース・その他の 1 文字）か固定長（区切る位置を先頭からの文字数で指定）で切り分け、右の列へ入れます。「連続した区切り文字は 1 文字として扱う」、文字列の引用符（`"`・`'`・なし）、列のデータ形式（G/標準・文字列）、表示先を選べ、切り分けた結果をプレビューで確かめられます。G/標準では、セルに入力したときと同じに読みます（数値・日付・数式）。空でないセルに上書きするときは確認します。数式のセルは、値ではなく数式の文字を切り分けます（Excel と同じ） |
 | シート | 見出しの右クリック（挿入…・削除・名前の変更・コピーを作成・シート見出しの色…）、見出しのダブルクリックで名前をその場で変更、右端の ＋ で挿入（シート名・コード名・見出しの色を 1 つのダイアログで指定） |
 | データの入力規則 | データの「データの入力規則」（設定: すべての値・整数・小数点数・リスト・日付・時刻・文字列 (長さ指定)・ユーザー設定と、次の値の間などの条件・空白を無視する・ドロップダウン リスト、入力時メッセージ、エラー メッセージ（停止・注意・情報）、日本語入力。すべてクリア、同じ入力規則のすべてのセルに適用）。入力したセルを Excel と同じく確かめ、規則に合わない値は「再試行／キャンセル」「続けますか?」で聞きます（数式で書いた条件・ユーザー設定の規則・数式の入力は、書き込むときに確かめ、停止のスタイルだけ断ります）。▾ から「無効データのマーク」（赤い丸）と「入力規則マークのクリア」 |
 | ウィンドウ枠の固定 | 表示の「ウィンドウ枠の固定」（アクティブセルの上と左・先頭行・先頭列・解除） |
@@ -89,7 +90,7 @@ ras book edit Book.xlsm --set A1=x -o build/edited.xlsm                 # 別の
 | セル | `set`（入力）・`values`（行ごとの値の貼り付け）・`clear`・`insert` / `delete`・`copy`・`move`・`fill`・`autofill`・`pasteSpecial` |
 | 書式 | `format`・`clearFormats`・`merge` / `unmerge`・`conditional`・`conditionalRules` |
 | 行と列 | `size`・`fit`・`hide`・`freeze`・`split`（分割）・`group` / `ungroup`・`outline`（アウトライン） |
-| データ | `sort`・`filter`・`filterBy`・`advancedFilter`・`showAll`・`removeDuplicates`・`table`・`validation`・`validate`・`name`（名前の定義） |
+| データ | `sort`・`filter`・`filterBy`・`advancedFilter`・`showAll`・`removeDuplicates`・`textToColumns`（区切り位置）・`table`・`validation`・`validate`・`name`（名前の定義） |
 | リンク・メモ | `link`・`note`・`externalLink`（ほかのブックへのリンクの解除・変更・更新） |
 | 図形・画像・コントロール・グラフ | `shape`・`picture`・`chart`（グラフ）・`object`・`control`・`activeX`・`macro`（マクロの登録） |
 | シート | `sheet`（`add` / `copy` / `remove` / `rename`）・`tabColor`・`sheetVisible`・`moveSheet`・`protect`・`standardWidth`・`view`（表示）・`printArea`・`pageBreak` |
@@ -126,6 +127,7 @@ ras book edit Book.xlsm --op '{"op":"object","sheet":"Sheet1","name":"Button 1",
 ras book edit Book.xlsm --op '{"op":"sort","sheet":"Sheet1","range":"A1","keys":[{"by":"C"},{"by":"D","desc":true}]}'    # 複数の列で並べ替える
 ras book edit Book.xlsm --op '{"op":"filterBy","sheet":"Sheet1","column":"D","criteria":[[">=","100"],["<","500"]]}'   # 数値フィルター（"top":10 でトップテン）
 ras book edit Book.xlsm --op '{"op":"removeDuplicates","sheet":"Sheet1","range":"A1","columns":["A","C"]}'   # 重複の削除（A 列と C 列が前の行と同じ行を削除。"header" で先頭行を見出しにするか。省略すると推測）
+ras book edit Book.xlsm --op '{"op":"textToColumns","sheet":"Sheet1","range":"A2:A50","comma":true}'   # 区切り位置（1 列の文字をコンマで切り分けて右の列へ。"tab"・"semicolon"・"space"・"other":"|"、"consecutive"（連続した区切り文字を 1 つに）、"qualifier": "\"" / "'" / "none"、"fixedWidth":[3,8]（固定長。区切る位置）、"formats":["general","text","skip","ymd"]（列ごとの形式。日付は年月日の並び）、"to":"C2"（表示先））
 ras book edit Book.xlsm --op '{"op":"advancedFilter","sheet":"Sheet1","range":"A1:D20","criteria":"F1:G2"}'   # フィルター オプション（検索条件範囲の条件で絞り込む。"copyTo":"Sheet2!A1" で抽出、"unique":true で重複を無視。{"op":"showAll"} で再表示）
 ras book edit Book.xlsm --op '{"op":"view","sheet":"Sheet1","view":"pageBreakPreview","zoom":70,"gridlines":false,"headings":false}'   # 表示の設定（"view": normal / pageBreakPreview / pageLayout）
 ras book edit Book.xlsm --op '{"op":"printArea","sheet":"Sheet1","range":"A1:H40"}'   # 印刷範囲（"A1:H40 J1:K5" で複数、"off":true でクリア）

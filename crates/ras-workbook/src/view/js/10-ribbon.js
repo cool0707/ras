@@ -367,6 +367,7 @@
         chartData: '<rect x="1.5" y="2.5" width="8" height="11"/><path d="M1.5 6h8M1.5 9.5h8M5.5 2.5v11"/><path d="M11 5.5h3.5M11 8h3.5M11 10.5h3.5"/>',
         chartTitle: '<rect x="1.5" y="1.5" width="13" height="13"/><path d="M4.5 4.5h7" stroke-width="1.8"/><path d="M4 12V9M7 12V7.5M10 12v-2M12.5 12V8.5" stroke-opacity=".6"/>',
         chartLegend: '<rect x="1.5" y="1.5" width="13" height="13"/><path d="M4 11V8M6.5 11V5.5M9 11V7" stroke-opacity=".6"/><rect x="11" y="5" width="1.5" height="1.5" fill="currentColor"/><rect x="11" y="8" width="1.5" height="1.5" fill="currentColor"/>',
+        textToColumns: '<rect x="1.5" y="2.5" width="5" height="11"/><path d="M1.5 6h5M1.5 9.5h5"/><path d="M8 8h2.5M9.3 6.6 10.7 8 9.3 9.4"/><rect x="11.5" y="2.5" width="3" height="11"/><path d="M11.5 6h3M11.5 9.5h3M13 2.5v11" stroke-opacity=".7"/>',
         group: '<path d="M6.5 3h8M6.5 6.5h8M6.5 10h8M6.5 13.5h8"/><path d="M4 6.5H2.5v7H4"/><path d="M1 3h3M2.5 1.5v3" stroke-width="1.4"/>',
         ungroup: '<path d="M6.5 3h8M6.5 6.5h8M6.5 10h8M6.5 13.5h8"/><path d="M4 6.5H2.5v7H4"/><path d="M1 3h3" stroke-width="1.4"/>',
         showDetail: '<rect x="1.5" y="1.5" width="6" height="6"/><path d="M3 4.5h3M4.5 3v3"/><path d="M10 4.5h4.5M10 9h4.5M10 13h4.5M4.5 9v4h2.5"/>',
@@ -1135,6 +1136,7 @@
         group(dataTab, T("クエリと接続", "Queries & Connections"));
         button("editLinks", { icon: "editLinks", label: T("リンクの\n編集", "Edit\nLinks"), large: true, cls: "two", title: T("リンクの編集: このブックがリンクしているほかのブックの値を更新し、リンク元を変更し、リンクを解除します", "Edit Links: updates the values from the other workbooks this workbook links to, changes their source, breaks the links"), edits: true, act: () => editLinks() });
         group(dataTab, T("データ ツール", "Data Tools"));
+        button("textToColumns", { icon: "textToColumns", label: T("区切り位置", "Text to\nColumns"), large: true, title: T("区切り位置: 1 列の文字列を、コンマ・タブなどの区切り文字や固定の幅で複数の列に分けます", "Text to Columns: splits the text of one column into several columns at delimiters such as commas and tabs, or at fixed widths"), edits: true, act: askTextToColumns });
         button("removeDuplicates", { icon: "removeDuplicates", label: T("重複の\n削除", "Remove\nDuplicates"), large: true, cls: "two", title: T("重複の削除: 選択した列で、前の行と同じ値の行を削除します", "Remove Duplicates: deletes the rows whose values in the columns chosen repeat a row before them"), edits: true, act: askRemoveDuplicates });
         button("validation", {
             icon: "validation",

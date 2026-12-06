@@ -2,7 +2,7 @@
 
 RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。型定義で `object` を返すメンバー（`Range.areas`・`Worksheet.hPageBreaks` など）が返すオブジェクトのメンバーは、型が分からないため検査しません。
 
-764 / 1175 個のメンバーを互換レイヤーで使えます。
+765 / 1175 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -621,7 +621,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Range
 
-98 / 131 個
+99 / 131 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -743,7 +743,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `style` | `Range.Style` | ✓ |
 | `subtotal` | `Range.Subtotal` | ✗ |
 | `text` | `Range.Text` | ✓ |
-| `textToColumns` | `Range.TextToColumns` | ✗ |
+| `textToColumns` | `Range.TextToColumns` | ✓ |
 | `top` | `Range.Top` | ✓ |
 | `ungroup` | `Range.Ungroup` | ✓ |
 | `unMerge` | `Range.UnMerge` | ✓ |

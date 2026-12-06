@@ -5648,3 +5648,46 @@ fn charts_put_on_a_sheet_and_changed() {
         .is_err()
     );
 }
+
+#[test]
+fn texts_taken_apart_into_columns() {
+    // The texts of a column at their commas: numbers and dates are read as typed, an empty
+    // field clears its cell.
+    let typed = r#"[{"op":"values","at":"G1","rows":[["a,b"],["1,2026/1/2,x"],["p,,q"]]},{"op":"set","range":"H3","text":"old"}]"#;
+    let with = apply(BOOK, &ops(typed)).unwrap();
+    let out = apply(
+        &with,
+        &ops(r#"{"op":"textToColumns","range":"G1:G3","comma":true}"#),
+    )
+    .unwrap();
+    assert_eq!(
+        cells(&out, "Data", "G1:I3", Read::Text),
+        [["a", "b", ""], ["1", "2026/1/2", "x"], ["p", "", "q"]]
+    );
+    assert_eq!(
+        cells(&out, "Data", "H2:H2", Read::NumberFormat),
+        [["m/d/yyyy"]]
+    );
+    // To another place, as texts, at fixed widths.
+    let fixed = apply(&with, &ops(r#"{"op":"textToColumns","range":"G2","to":"K5","fixedWidth":[2],"formats":["text","skip"]}"#)).unwrap();
+    assert_eq!(cells(&fixed, "Data", "K5:L5", Read::Value), [["1,", ""]]);
+    assert_eq!(
+        cells(&fixed, "Data", "G2:G2", Read::Value),
+        [["1,2026/1/2,x"]]
+    );
+    assert_eq!(cells(&fixed, "Data", "K5:K5", Read::NumberFormat), [["@"]]);
+    // One column at a time; something to take apart; a way to do it.
+    assert!(refused(r#"{"op":"textToColumns","range":"A1:B5","comma":true}"#).contains("1 列だけ"));
+    assert!(
+        refused(r#"{"op":"textToColumns","range":"T1:T5","comma":true}"#)
+            .contains("データが選択されていません")
+    );
+    assert!(parse_ops(&json!({"op":"textToColumns","range":"A1:A5"}), Some("Data")).is_err());
+    assert!(
+        parse_ops(
+            &json!({"op":"textToColumns","range":"A1:A5","other":"ab"}),
+            Some("Data")
+        )
+        .is_err()
+    );
+}
