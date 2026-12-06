@@ -105,6 +105,12 @@ pub struct Dialog {
     pub has_edit: bool,
     /// The window of the text box (0: none, or not known).
     pub edit: isize,
+    /// The file name box of a file dialog (0: it is not one).
+    pub file_name: isize,
+    /// The file dialog saves (its file name box is that of the save dialog).
+    pub saving: bool,
+    /// How many windows it has (while Windows builds it, the number grows).
+    pub windows: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +125,9 @@ pub enum Kind {
     Message,
     /// A dialog whose controls are not windows (most dialogs of Excel itself).
     Other,
+    /// The open or save dialog of Windows (`GetOpenFilename`, `GetSaveAsFilename`,
+    /// `FileDialog`): it has a file name box.
+    File,
 }
 
 /// What `Mode::Dismiss` does with a dialog.
@@ -128,6 +137,9 @@ pub enum Action {
     Click(usize),
     /// Ask the window to close, which Office dialogs treat as Cancel.
     Close,
+    /// Press Enter in the text box: the OK of an Office dialog whose buttons are not windows
+    /// (`Application.InputBox`).
+    Enter,
     /// No answer is safe to give on the user's behalf.
     Leave,
 }
@@ -140,6 +152,8 @@ pub enum Given {
     Button(i32),
     /// Type this into the text box and press OK.
     Text(String),
+    /// Type this into the file name box of a file dialog and press Open / Save (`false`: Cancel).
+    File(String),
 }
 
 fn access_key(text: &str) -> Option<char> {
@@ -221,6 +235,9 @@ impl Dialog {
         }
         if standard && self.title.contains("Microsoft Visual Basic") && !self.has_edit {
             return Kind::VbeMessage;
+        }
+        if standard && self.file_name != 0 {
+            return Kind::File;
         }
         if self.has_edit {
             return Kind::Input;
@@ -304,7 +321,11 @@ impl Dialog {
         };
         match (self.kind(), given) {
             (Kind::Message, Given::Button(id)) => by_id(*id),
-            (Kind::Input, Given::Text(_)) => by_id(ID_OK),
+            // `Application.InputBox` draws its buttons: Enter is its OK.
+            (Kind::Input, Given::Text(_)) => by_id(ID_OK)
+                .or_else(|| (self.edit != 0 && self.class != "#32770").then_some(Action::Enter)),
+            (Kind::File, Given::File(path)) if path == "false" => by_id(ID_CANCEL),
+            (Kind::File, Given::File(_)) => by_id(ID_OK),
             _ => None,
         }
     }
@@ -361,6 +382,7 @@ impl Dialog {
                 "VBE dialog (a compile error or the like)"
             ),
             Kind::Input => tr!("入力ダイアログ", "input dialog"),
+            Kind::File => tr!("ファイルのダイアログ", "file dialog"),
             Kind::Message | Kind::Other => tr!("ダイアログ", "dialog"),
         }
     }
@@ -389,12 +411,14 @@ impl Dialog {
             return match action {
                 Action::Click(i) => format!("{LOG_PREFIX}Excel {} closed with \"{}\": {}", self.what(), self.buttons[*i].label(), self.summary()),
                 Action::Close => format!("{LOG_PREFIX}Excel {} closed: {}", self.what(), self.summary()),
+                Action::Enter => format!("{LOG_PREFIX}Excel {} closed with Enter: {}", self.what(), self.summary()),
                 Action::Leave => format!("{LOG_PREFIX}Excel shows its {} and waits for an answer (it cannot be answered automatically): {}  — answer it in Excel", self.what(), self.summary()),
             };
         }
         match action {
             Action::Click(i) => format!("{LOG_PREFIX}Excel の{}を「{}」で閉じました: {}", spaced(self.what()), self.buttons[*i].label(), self.summary()),
             Action::Close => format!("{LOG_PREFIX}Excel の{}を閉じました: {}", spaced(self.what()), self.summary()),
+            Action::Enter => format!("{LOG_PREFIX}Excel の{}を Enter で閉じました: {}", spaced(self.what()), self.summary()),
             Action::Leave => format!("{LOG_PREFIX}Excel が{}を表示して応答を待っています（自動では閉じられません）: {}  — Excel 側で応答してください", spaced(self.what()), self.summary()),
         }
     }
@@ -424,6 +448,9 @@ mod tests {
             buttons,
             has_edit: false,
             edit: 0,
+            file_name: 0,
+            saving: false,
+            windows: 0,
         }
     }
 
@@ -588,6 +615,42 @@ mod tests {
             ],
         );
         assert_eq!(error.given_action(&Given::Button(1)), None);
+    }
+
+    #[test]
+    fn file_dialogs_and_office_input_boxes_take_their_answers() {
+        // GetOpenFilename / GetSaveAsFilename: Open (Save) is IDOK, `false` cancels.
+        let mut open = dialog(
+            "#32770",
+            "ファイルを選択",
+            vec![
+                button(10, "開く(&O)", ID_OK),
+                button(11, "キャンセル", ID_CANCEL),
+            ],
+        );
+        open.has_edit = true;
+        open.file_name = 20;
+        assert_eq!(open.kind(), Kind::File);
+        assert_eq!(
+            open.given_action(&Given::File("C:/a.xlsx".into())),
+            Some(Action::Click(0))
+        );
+        assert_eq!(
+            open.given_action(&Given::File("false".into())),
+            Some(Action::Click(1))
+        );
+        // Its text box is not an InputBox's.
+        assert_eq!(open.given_action(&Given::Text("x".into())), None);
+        assert_eq!(open.dismissal(), Action::Click(1));
+        // Application.InputBox: the buttons are drawn, Enter is OK.
+        let mut office = dialog("bosa_sdm_XL9", "題", vec![button(0, "OK", 0)]);
+        office.has_edit = true;
+        office.edit = 30;
+        assert_eq!(office.kind(), Kind::Input);
+        assert_eq!(
+            office.given_action(&Given::Text("42".into())),
+            Some(Action::Enter)
+        );
     }
 
     #[test]

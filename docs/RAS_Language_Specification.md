@@ -3591,7 +3591,7 @@ export function rebuild() {
   * フォームを作ってコントロールを並べ（表示はしない）、値をコントロールに入れ（表示中の入力と同じく `onChange` が動く）、ボタンを押したときと同じ処理（規則の検証・`onSubmit`）をする。閉じなければ（検証のエラー・`onSubmit` が `false`）、理由（項目とエラー）を付けたエラー 5 にする。見出し・ボタン・選択肢が無いときもエラー 5。Excel の中でも同じ VBA（MSForms のコントロールとイベント）を通る。
   * `answeredDialogs(): string[]` は応答したダイアログ（`「タイトル」 メッセージ → ボタン`）、`unusedDialogAnswers(): string[]` は使わなかった応答を返し、記録を消す。`ras run` / `ras excel run` は両方を表示する（`[Dialog] …`・「使わなかった応答」。`--json` では `dialogs` の `kind: "dialog"`、`ras excel run` は `answeredDialogs`・`unusedAnswers`）。
   * `answerDialog` と、`ras excel run` が読む `RAS_DialogReport` は、プロジェクトが呼ばなくても VBA に出力する（`RAS_Dialog` のコードが参照する）。
-  * `ras test --excel` で VBA にしたテストファイル（§14.12.7）では、応答で閉じないときのエラーは `Dialog` のクラスの中で起きるため、VBE の「クラス モジュールで中断」によって `Application.Run` のエラー 40040 になる（`toThrow(5)` では確かめられない）。`Progress` は応答の対象ではない（モードレスで待たない）。
+  * `ras test --excel` で VBA にしたテストファイル（§14.12.7）でも、応答で閉じないときのエラー 5 を `toThrow(5)` で確かめられる。`Progress` は応答の対象ではない（モードレスで待たない）。
 * **制限:** 配置は 1 列だけで、項目の大きさは文字数からの目安（フォームのフォントの Yu Gothic UI 10pt）。項目の追加・削除は表示する前だけ。複数選択のリストはリスト ボックスではなくチェック ボックスの並び（RAS では `ListBox.Selected(i)` に代入できないため）。
 
 #### 14.11.16 アンカー（`anchor`）
@@ -3877,12 +3877,12 @@ ras test --watch                  # 変更を監視して、影響するテス�
 | `--inspect-brk[=[<host>:]<port>]` | テストファイルを実行する Node をインスペクター付き（既定 `127.0.0.1:0`）で起動し、デバッガーが接続するまで最初の行で止める。タイムアウトは無効になる。インスペクターのアドレスは、`--reporter json` では `{ "type": "inspector", "file", "url", "pid" }` のイベントで、ほかでは標準エラー出力に出す。VS Code 拡張のテストのデバッグ実行（§14.12.10）が使う |
 
 * **`--excel`:** テストの JavaScript を、Excel 互換レイヤーの代わりに `ras_com.node`（§14.10.3）を介して実際の Excel に対して実行する。
-  * **Excel とブック:** `ras excel`（§14.17）と同じく、そのためだけに Excel を起動し（最小化して表示する。非表示の Excel は `Worksheet.Activate` でブックが切り替わらないなど動作が異なるため）、`project.workbook` のコピーにプロジェクトを書き込んだもの（`build/test/excel/<ブック名>`。`.xlsx` は `.xlsm`）を開く。ユーザーの Excel と元のブックは使わない。`@on` のハンドラは、書き込んだ VBA として Excel が呼ぶ。
+  * **Excel とブック:** `ras excel`（§14.17）と同じく、そのためだけに Excel を起動し（画面の外に表示し、VBE のエラー トラップを「エラー処理対象外のエラーで中断」にする。§14.17）、`project.workbook` のコピーにプロジェクトを書き込んだもの（`build/test/excel/<ブック名>`。`.xlsx` は `.xlsm`）を開く。ユーザーの Excel と元のブックは使わない。`@on` のハンドラは、書き込んだ VBA として Excel が呼ぶ。
   * **テストファイルを VBA で実行する:** テストの API のうち次のものだけを使うテストファイルは、ファイルごと VBA にしてコピーに書き込み、テストを 1 つずつ Excel の中で実行する（`[test]` `excel-calls = "vba"`、既定）。テストもフックもプロジェクトのコード（クラス・モジュールの変数を含む）もすべて `ras pack` が書くのと同じ VBA を通るので、VBA への変換の誤りもテストで見つかる。
     * **使えるもの:** `describe` / `test` / `it`（`.skip` / `.only` / `.todo` / `.each`）、`beforeAll` / `afterAll` / `beforeEach` / `afterEach`、`expect(…)` に続けて書いたマッチャ（`.not` を含む。`toMatchSnapshot` を除く）、`tempDir`、`projectDir`。`expect` と、マッチャに渡す値は構造体でないもの。
     * **使えないもの（ファイルごと JavaScript で実行する）:** `mock*`・`printed`・`simulate`・`useWorkbook`・`toMatchSnapshot`、`expect(…)` を変数に入れてから判定を書く形、構造体の `expect`。理由はファイルの結果の後に表示する（下の「JavaScript で実行したファイルの表示」）。
     * **しくみ:** テストファイルの `describe` / `test` / フックは、コピーに加えるモジュール `RAS_Test` の呼び出しになり（マッチャは `RAS_Test.Match "toBe", 否定, 実際の値, ファイル, 行, 期待値`）、ファイルのトップレベルの文は VBA のモジュールの `Main` になる。JavaScript の側は今までどおりテストを記録して番号を付け、テストごとにブックを開き直してから `Application.Run` で `RAS_TestRun`（`Main`、テストの番号、テストの数、`projectDir`、`tempDir`）を呼ぶ。`RAS_TestRun` は `Main` でテストを記録し直し、そのテストを囲む `describe` の `beforeAll`・`beforeEach` を外側から、テストの本体、`afterEach`・`afterAll` を内側から実行して、結果（成功・失敗、失敗したマッチャの期待値と実際の値、`.ras` のファイルと行）を返す。テストの記録の数が JavaScript の側と違えば、テストを失敗にする。
-    * **JavaScript で実行するときとの違い:** テストごとにブックを開き直すので、VBA の状態（モジュールの変数）はテストをまたいで残らない。そのため、`beforeAll` / `afterAll` はテストごとに、そのテストの前後に実行する。テストの本体・フックのアロー関数で起きたエラーは、そのアロー関数のクラスで記録し（`RAS_TestTrap`）、クラスの外へ送らない（VBE の既定の「クラス モジュールで中断」では、クラスから処理されずに出るエラーでそこで中断し、`Application.Run` がエラー 40040 で失敗するため）。エラーの位置は、エラーを記録した関数の `.ras` の位置か、無ければアロー関数の中の行（`[build] erl` が要る）。
+    * **JavaScript で実行するときとの違い:** テストごとにブックを開き直すので、VBA の状態（モジュールの変数）はテストをまたいで残らない。そのため、`beforeAll` / `afterAll` はテストごとに、そのテストの前後に実行する。テストの本体・フックのアロー関数で起きたエラーは、そのアロー関数のクラスで記録する（`RAS_TestTrap`）。プロジェクトや `dialog` モジュールのクラスのメソッドから出るエラーも、`toThrow` で確かめられる（起動した Excel では VBE のエラー トラップを「エラー処理対象外のエラーで中断」にするので、クラスで中断せず呼び出し元に届く。§14.17）。エラーの位置は、エラーを記録した関数の `.ras` の位置か、無ければアロー関数の中の行（`[build] erl` が要る）。
   * **プロジェクトの関数の呼び出し:** テストファイルを VBA で実行できないとき、テストから呼ぶ `src/` のモジュールの関数は、JavaScript ではなく、コピーに書き込んだ VBA として Excel の中で実行する（`[test]` `excel-calls = "vba"`、既定）。セルを 1 つずつ COM で読み書きする代わりに、呼び出し 1 回が `Application.Run` 1 回になり、VBA と同じ速さで動く（様式2Eチェッカーの報告書の確認 1 件が 154 秒から 9 秒）。出荷する VBA そのものを確かめることにもなる。
     * **ブリッジ:** `ras test` はコピーにモジュール `RAS_TestBridge` を加える（プロジェクトのブックと `build/` には書かない）。`export` された関数（`@on` のハンドラ、ジェネリック、アクセサー、拡張メソッドを除く）のうち、引数と戻り値が数値・文字列・`boolean`・日付・列挙型・`any` / `cellValue`・Excel のオブジェクト（`Excel.*`）だけのもの（`byref` と残余引数は除く）に、それを呼ぶプロシージャを 1 つずつ置く。プロシージャはマクロと同じくプロジェクトを初期化し（§12.3）、渡された数の引数で関数を呼ぶ（省略できる引数は省略できる）。配列・`Map`・構造体・RAS のクラスを受け渡す関数は JavaScript で実行する。
     * **テストファイルごとの判断:** テストファイル（とそれが `import` するテスト用のモジュール）が、プロジェクトのモジュールを、ブリッジで呼べる関数を呼ぶことでしか使わないときに限り、そのファイルの呼び出しを VBA にする。プロジェクトのクラスの生成・ほかの関数・モジュールの変数を使うファイル、置き換え（`mock*`）・`printed`・`simulate` を使うファイルは、すべて JavaScript で実行する（プロジェクトのコードの一部を VBA、一部を JavaScript で実行すると、モジュールの変数が別々になるため。`printed` は VBA の `Debug.Print` を受け取れないため）。`--inspect-brk` でも JavaScript で実行する（ブレークポイントのため）。オブジェクトリテラル（`{ timeout: 120000 }` など）のためにコンパイラが作るクラス（`RAS_Obj1`）がほかのテストファイルに置かれているだけのときは、そのファイルの `import` はたどらない。
@@ -4242,17 +4242,21 @@ ras excel run checkReport "C:\data\報告書.xlsx" 3 --json
 ras excel run Hand.boom --book Hand.xlsm --timeout 60
 ras excel run ask --msgbox vbNo --inputbox 山田       # MsgBox・InputBox に応答する
 ras excel run exportSheet --dialog "形式=TSV|OK"      # dialog モジュールのダイアログに応答する
+ras excel run importData --open-file "C:\data\入力.xlsx" --save-file "C:\out\結果.csv"   # ファイルのダイアログに応答する
 ```
 
 * **ブック:** `--book`、なければ `ras.toml` の `project.workbook`。ブックそのものは書き換えない。`build/excel/run-<時刻>/` にコピーし、オフライン書き込み（`ras pack` と同じ。§14.9）でプロジェクトを書き込んだもの（`.xlsx` は `.xlsm` に変換する）を開く。書き込めない場合（コンパイル エラー、ドリフト・同名の手書きモジュール。`--overwrite` で上書きする）は何もしない。実行の前の状態を `before/` に、実行の後に開いているブックを `after/` に保存する。フォルダーは新しい 5 回分を残す。
-* **Excel:** 新しいインスタンスを起動する（ユーザーが開いている Excel は使わない）。既定では最小化して表示する（`--visible` で通常の大きさで表示。非表示にしないのは、非表示の Excel では `Worksheet.Activate` でブックが切り替わらないなど動作が異なるため）。`AutomationSecurity` を低にしてブックのマクロ（`Workbook_Open` を含む）を動かす。終わったらブックを保存せずに閉じて終了させ、終了しなければプロセスを終わらせる（`--keep-open` は `--visible` のときに Excel を残す）。
+* **Excel:** 新しいインスタンスを起動する（ユーザーが開いている Excel は使わない）。既定では、通常の大きさのまま画面の外に置いて表示する（`--visible` で画面の中に表示）。非表示にしないのは、非表示の Excel では `Worksheet.Activate` でブックが切り替わらないなど動作が異なるため。最小化しないのは、最小化した Excel では `Validation.Add` がエラー 1004 になるため（Excel 2021）。画面の外の窓はフォーカスを取らず、Excel は終了時にその位置を覚えない。
+  * 起動する間だけ、VBE のエラー トラップ（レジストリの `HKCU\Software\Microsoft\VBA\7.1\Common` の `BreakOnServerErrors`）を「エラー処理対象外のエラーで中断」にし、VBE が読んだらすぐ元の値に戻す（VBE はこの値を起動時に一度読み、書き戻さないので、その Excel だけが変わる）。既定の「クラス モジュールで中断」では、クラス モジュール（プロジェクトのクラス、`Dialog`、テストのアロー関数）から処理されずに出るエラーは、呼び出し元にハンドラがあってもそこで中断し、`Application.Run` がエラー 40040 になるため。JavaScript で実行するときと同じく、エラーは呼び出し元の `try` / `catch` とマクロ入口のハンドラに届く。`AutomationSecurity` を低にしてブックのマクロ（`Workbook_Open` を含む）を動かす。終わったらブックを保存せずに閉じて終了させ、終了しなければプロセスを終わらせる（`--keep-open` は `--visible` のときに Excel を残す）。
 * **ダイアログ:** 呼び出しの間は §14.10.6 のダイアログ監視を「位置の取得」の応答で動かす。表示されたダイアログの内容を読み取り、次のように応答して、結果に含める。
   * `MsgBox` など: 既定の応答（§14.10.6 の `dismiss` と同じ）。`--msgbox <vbYes など>` を与えると、`MsgBox`（標準のメッセージ ボックス）に表示された順にその結果のボタンを押す（ボタンの ID が `vbOK` 1〜`vbNo` 7 と同じ）。既定の応答では閉じられない「はい・いいえ」のダイアログも、これで先へ進める。
-  * `InputBox`（VBA の `InputBox`。Excel の `Application.InputBox` は対象外）: `--inputbox <文字列>` を与えると、表示された順に入力欄にその文字列を入れて OK を押す。与えなければ既定の応答（キャンセル）。
-  * `dialog` モジュールの `choose` / `Dialog.show()`: `--dialog <応答>` を与えると、関数を呼ぶ前に `Application.Run` で `RAS_Dialogs.answerDialog` に渡し、ダイアログは表示せずに応答する（§14.11.15）。実行の後に、応答したダイアログと使わなかった応答を表示する。使わなかった `--msgbox` / `--inputbox` も表示する。
+  * `InputBox`（VBA の `InputBox` と Excel の `Application.InputBox`）: `--inputbox <文字列>` を与えると、表示された順に入力欄にその文字列を入れて OK を押す（`Application.InputBox` はボタンが窓でないので Enter）。与えなければ既定の応答（キャンセル）。
+  * ファイルのダイアログ（`GetOpenFilename`・`GetSaveAsFilename`・`Application.FileDialog`）: `--open-file <パス>`（開くダイアログ）・`--save-file <パス>`（保存のダイアログ）を与えると、表示された順にファイル名の欄にそのパスを入れて「開く」「保存」を押す。`false` はキャンセル。与えなければ既定の応答（キャンセル）。
+  * ダイアログは、現れてから中身（子ウィンドウの数）が 0.3 秒変わらなくなるのを待ってから読んで応答する（最長 3 秒）。Windows はファイルのダイアログを少しずつ作るため（開くダイアログの直後の保存のダイアログは、ファイル名の欄がボタンより後にできる）。
+  * `dialog` モジュールの `choose` / `Dialog.show()`: `--dialog <応答>` を与えると、関数を呼ぶ前に `Application.Run` で `RAS_Dialogs.answerDialog` に渡し、ダイアログは表示せずに応答する（§14.11.15）。実行の後に、応答したダイアログと使わなかった応答を表示する。使わなかった `--msgbox` / `--inputbox` / `--open-file` / `--save-file` も表示する。
   * VBA の実行時エラー: 「デバッグ」を押し、VBE の選択位置（`ActiveCodePane.GetSelection`）からモジュール・行・その行のコードを読み取ってから、VBA プロジェクトをリセットする（VBE の「リセット」）。`Application.Run` は「デバッグ」を押した時点でエラー（40040）を返して中断モードが残るため、読み取りとリセットは呼び出し側でも行う。
   * コンパイル エラー（VBE のメッセージ）: 「OK」で閉じ、同じく位置を読み取ってリセットする。
-  * RAS のエラー表示（`erl` を有効にしたマクロ入口の `MsgBox`。タイトル「RAS」。§12.4）: 「OK」で閉じ、メッセージからエラー番号・説明・`.ras` の位置を読み取る。
+  * RAS のエラー（マクロ入口・イベントのハンドラに届いたもの。§12.4）: 関数を呼ぶ前に `RAS_ErrorDialogs False`（§12.4.1）でダイアログを出さないようにし、呼んだ後に `RAS_LastError` でエラー番号・説明・マクロ名（イベント名）・`.ras` の位置を受け取る。ダイアログを待たずに済む。RAS のランタイムの無いブック（`compare` の元のブック）では、従来どおり RAS のエラー表示（タイトル「RAS」の `MsgBox`）を「OK」で閉じてメッセージから読み取る。
   * 位置の読み取りには Excel の「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」が必要。無い場合は、位置が読めない旨を示して続ける。
 * **位置:** VBA のモジュールと行は `build/<モジュール>.rasmap`（§14.8）で `.ras` のファイルと行に変換する（その行に対応が無ければ、上の最も近い行）。手書き VBA のモジュールは VBA の位置だけを示す。
 * **`run`:** `Application.Run "'<ブック名>'!<モジュール>.<関数>"` で呼ぶ。VBA の予約語と同じ名前の関数（`write` → `write_` など）は、生成したモジュールから VBA の名前を探して呼ぶ。引数は、整数と `true` / `false` はその型で、それ以外は文字列で渡す。戻り値は文字列にして表示する（`Empty` は表示しない）。`--timeout <秒>`（既定 600、0 で無制限）を過ぎても終わらなければ Excel を終わらせる。実行の後、開いているブックそれぞれのコピーを保存し、開いたときのファイルとの差分（§14.14 の `diff` と同じ形式）を表示する。保存されていない新しいブックは名前だけを示す。
@@ -4263,11 +4267,12 @@ ras excel run exportSheet --dialog "形式=TSV|OK"      # dialog モジュール
   ras excel compare Main.run --baseline 元.xlsm --baseline-entry Module1.Run --ignore "エラー!G1" --ignore 履歴
   ```
   * それぞれを、そのためだけに起動した Excel で、`run` と同じく実行する（ダイアログの扱いも同じ）。元のブックで実行するマクロは `--baseline-entry`（省略時は関数と同じ名前）。
+  * 応答は `run` と同じく指定する。`--msgbox` / `--inputbox` / `--open-file` / `--save-file` は両方の実行で、それぞれ最初から表示された順に使う。`--dialog` は移植の側だけ（`dialog` モジュールがある）。
   * 両方とも、ブックを `build/excel/run-<時刻>/book/` に、ファイルである引数をそのコピー `files/` に置いて実行する（どちらの実行も元のファイルから改めてコピーする）。マクロが書き出す `ThisWorkbook.Path` や入力ファイルのパスが、両方で同じになる。
-  * 比べるもの: 実行の結果（戻り値・エラー番号・時間切れ）、表示されたダイアログ（種類・文・応答の順。VBA の止まった位置は比べない）、実行の後に開いているブック（実行したブックどうし、ほかは名前で対応付ける。§14.14 の `diff` と同じ形式で「元 → 移植」の差分を表示する）。`--ignore <シート名>` / `--ignore <シート名>!<範囲>` に当たるセルは比べない（日時など毎回変わるもの）。
+  * 比べるもの: 実行の結果（戻り値・エラー番号・時間切れ。元のブックの実行時エラーはダイアログの番号、移植の RAS のエラーは `RAS_LastError` の番号で比べる）、表示されたダイアログ（種類・文・応答の順。エラーのダイアログはエラー番号で比べるので含めない。VBA の止まった位置は比べない）、実行の後に開いているブック（実行したブックどうし、ほかは名前で対応付ける。§14.14 の `diff` と同じ形式で「元 → 移植」の差分を表示する）。`--ignore <シート名>` / `--ignore <シート名>!<範囲>` に当たるセルは比べない（日時など毎回変わるもの）。
   * `--json` は `entry`・`args`・`baseline` / `port`（`workbook`・`macro`・`seconds`・`timedOut`・`returned`・`error`・`failed`・`openError`・`dialogs`）・`workbooks`（`name`・`role`: `main` / `other`・`same`・`diff`・`note`）・`same` を出力する。
   * 終了コードは、同じなら 0、違いがあれば 1、どちらかのブックを開けない・プロジェクトを書き込めないなどで比べられなければ 2。
-* **`--json`:** `workbook`（開いたコピー）・`ok`・`dialogs`（`kind`: `message` / `input` / `runtimeError` / `compileError` / `rasError` / `other`、`title`・`texts`・`answer`・`reset`・`error`（`number`・`description`）・`location`（`module`・`line`・`code`・`ras`（`file`・`line`）））・`entry`・`args`・`seconds`・`returned`・`error`・`timedOut`・`workbooks`（`name`・`path`・`changed`・`saved`・`diff`）・`compiled`・`answeredDialogs`（`--dialog` で応答したダイアログ）・`unusedAnswers`（使わなかった応答）を 1 つのオブジェクトで出力する。
+* **`--json`:** `workbook`（開いたコピー）・`ok`・`dialogs`（`kind`: `message` / `input` / `file` / `runtimeError` / `compileError` / `rasError` / `other`、`title`・`texts`・`answer`・`reset`・`error`（`number`・`description`）・`location`（`module`・`line`・`code`・`ras`（`file`・`line`）））・`entry`・`args`・`seconds`・`returned`・`error`（`number`・`description`。`RAS_LastError` で受け取ったものは `procedure`・`ras`（`file`・`line`）も）・`timedOut`・`workbooks`（`name`・`path`・`changed`・`saved`・`diff`）・`compiled`・`answeredDialogs`（`--dialog` で応答したダイアログ）・`unusedAnswers`（使わなかった応答）を 1 つのオブジェクトで出力する。
 * **終了コード:** 正常に終われば 0、実行時エラー・コンパイル エラーで止まった、または時間切れで終わらせた場合は 1、書き込めない・Excel を起動できないなどで実行できなければ 2。
 
 ## 15. プロジェクト構成
