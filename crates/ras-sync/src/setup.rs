@@ -149,6 +149,51 @@ mod imp {
             .collect())
     }
 
+    /// Sets the DWORD `name` of `HKEY_CURRENT_USER\<path>` (the key exists).
+    pub fn set_existing(path: &str, name: &str, data: u32) -> bool {
+        let key_name = wide(path);
+        let mut key = HKEY::default();
+        let opened = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(key_name.as_ptr()),
+                None,
+                KEY_SET_VALUE,
+                &mut key,
+            )
+        };
+        if opened != ERROR_SUCCESS {
+            return false;
+        }
+        let value = wide(name);
+        let bytes = data.to_le_bytes();
+        let status =
+            unsafe { RegSetValueExW(key, PCWSTR(value.as_ptr()), None, REG_DWORD, Some(&bytes)) };
+        unsafe {
+            let _ = RegCloseKey(key);
+        }
+        status == ERROR_SUCCESS
+    }
+
+    /// The VBE's error trapping set to Break on Unhandled Errors while `start` runs, and back
+    /// to what it was.
+    pub fn break_on_unhandled<T>(start: impl FnOnce() -> T) -> T {
+        // VBA 7.1 (Office 2010 and later) and VBA 6 (Office 2007).
+        let keys: Vec<&str> = [
+            "Software\\Microsoft\\VBA\\7.1\\Common",
+            "Software\\Microsoft\\VBA\\6.0\\Common",
+        ]
+        .into_iter()
+        .filter(|k| dword(HKEY_CURRENT_USER, k, "BreakOnServerErrors") == Some(1))
+        .filter(|k| set_existing(k, "BreakOnServerErrors", 0))
+        .collect();
+        let started = start();
+        for k in keys {
+            set_existing(k, "BreakOnServerErrors", 1);
+        }
+        started
+    }
+
     pub fn set(version: &str, on: bool) -> Result<(), SyncError> {
         let path = key_path(version);
         let key_name = wide(&path);
@@ -199,6 +244,22 @@ pub fn vbom_settings() -> Result<Vec<VbomSetting>, SyncError> {
     #[cfg(not(windows))]
     {
         Err(SyncError::Unsupported)
+    }
+}
+
+/// Runs `start` (which starts an Excel and has its VBE read its options) with the VBE's error
+/// trapping set to "Break on Unhandled Errors", then sets the user's option back. The VBE reads
+/// the option once and does not write it back, so only that Excel has it. With the default
+/// "Break in Class Module", an error that leaves a class module stops there even when the
+/// caller handles it, and `Application.Run` then fails with error 40040 (spec §14.12.7).
+pub fn with_break_on_unhandled_errors<T>(start: impl FnOnce() -> T) -> T {
+    #[cfg(windows)]
+    {
+        imp::break_on_unhandled(start)
+    }
+    #[cfg(not(windows))]
+    {
+        start()
     }
 }
 

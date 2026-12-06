@@ -26,12 +26,12 @@ use windows::Win32::UI::Accessibility::{
     AccessibleObjectFromWindow, CUIAutomation, IUIAutomation, TreeScope_Descendants,
     UIA_ButtonControlTypeId, UIA_TextControlTypeId,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+use windows::Win32::UI::Input::KeyboardAndMouse::{IsWindowEnabled, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumWindows, FindWindowExW, GetClassNameW, GetDlgCtrlID, GetWindow,
-    GetWindowTextW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, PostMessageW,
+    EnumChildWindows, EnumWindows, FindWindowExW, GetClassNameW, GetDlgCtrlID, GetParent,
+    GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, PostMessageW,
     SendMessageTimeoutW, SetForegroundWindow, BM_CLICK, GW_OWNER, SMTO_ABORTIFHUNG, WM_CLOSE,
-    WM_COMMAND, WM_GETTEXT, WM_SETTEXT,
+    WM_COMMAND, WM_GETTEXT, WM_KEYDOWN, WM_KEYUP, WM_SETTEXT,
 };
 
 use crate::dialog::{is_dialog_class, Action, Button, Dialog, Given, Kind, Mode, LOG_PREFIX};
@@ -45,6 +45,12 @@ const POLL: Duration = Duration::from_millis(120);
 const BUSY_HINT_MS: u64 = 3_000;
 /// Pause between attempts to answer a dialog that is still there.
 const RETRY_MS: u64 = 700;
+/// How long a dialog's windows must have stayed the same before it is read and answered:
+/// Windows builds the file dialogs bit by bit (the save dialog that follows an open dialog has
+/// its buttons before its file name box), and an answer chosen from the half-built window is
+/// wrong. A dialog that keeps changing is answered after `SETTLE_MAX_MS`.
+const SETTLE_MS: u64 = 300;
+const SETTLE_MAX_MS: u64 = 3_000;
 const MAX_ATTEMPTS: u32 = 3;
 
 struct Config {
@@ -213,7 +219,8 @@ fn describe(window: HWND, uia: Option<&IUIAutomation>) -> Dialog {
             LPARAM(&mut children as *mut Vec<isize> as isize),
         );
     }
-    for child in children.into_iter().take(64).map(hwnd) {
+    d.windows = children.len();
+    for child in children.iter().take(64).map(|c| hwnd(*c)) {
         let class = class_name(child);
         if class.eq_ignore_ascii_case("Button") {
             let text = window_text(child, true);
@@ -228,17 +235,33 @@ fn describe(window: HWND, uia: Option<&IUIAutomation>) -> Dialog {
             }
         } else if class.eq_ignore_ascii_case("Static") {
             let text = window_text(child, true);
-            if !text.trim().is_empty() {
+            // The caption of the folder tree of a file dialog is not a text of the dialog.
+            if !text.trim().is_empty() && text != "Namespace Tree Control" {
                 d.texts.push(text);
             }
         } else if class.eq_ignore_ascii_case("Edit")
             || class.to_ascii_lowercase().starts_with("richedit")
+            // The text box of Office's own dialogs (`Application.InputBox`).
+            || class.eq_ignore_ascii_case("EDTBX")
         {
             d.has_edit = true;
             if d.edit == 0 {
                 d.edit = child.0 as isize;
             }
         }
+    }
+    // The file name box of the open dialog (1148, in a ComboBoxEx32) and of the save dialog
+    // (1001, in a ComboBox), among all the windows of the dialog (the save dialog has many).
+    if d.class == "#32770" {
+        let name = children.iter().map(|c| hwnd(*c)).find(|c| {
+            let id = unsafe { GetDlgCtrlID(*c) };
+            (id == 1148 || id == 1001)
+                && class_name(*c).eq_ignore_ascii_case("Edit")
+                && unsafe { GetParent(*c) }
+                    .is_ok_and(|p| class_name(p).eq_ignore_ascii_case("ComboBox"))
+        });
+        d.file_name = name.map_or(0, |c| c.0 as isize);
+        d.saving = name.is_some_and(|c| unsafe { GetDlgCtrlID(c) } == 1001);
     }
     // Office draws its own dialogs without child windows; UI Automation still knows their content.
     if d.texts.is_empty() && d.buttons.is_empty() && d.visible {
@@ -335,6 +358,12 @@ fn act(dialog: &Dialog, action: &Action, attempt: u32) {
         Action::Click(i) => click(dialog, &dialog.buttons[*i], attempt),
         Action::Close => unsafe {
             let _ = PostMessageW(Some(hwnd(dialog.handle)), WM_CLOSE, WPARAM(0), LPARAM(0));
+        },
+        Action::Enter => unsafe {
+            let edit = Some(hwnd(dialog.edit));
+            let key = WPARAM(VK_RETURN.0 as usize);
+            let _ = PostMessageW(edit, WM_KEYDOWN, key, LPARAM(0));
+            let _ = PostMessageW(edit, WM_KEYUP, key, LPARAM(0));
         },
         Action::Leave => {}
     }
@@ -537,6 +566,9 @@ fn run() {
         unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok();
     let mut seq = 0u64;
     let mut seen: Vec<Seen> = Vec::new();
+    // Each dialog not answered yet: when it was found, how many windows it had last, and since
+    // when it has had that many.
+    let mut found: Vec<(isize, u64, usize, u64)> = Vec::new();
     let mut hinted = false;
     // A compile error or a run-time error answered during this call (VBA is then in break mode).
     let mut pending: Option<Pending> = None;
@@ -550,6 +582,7 @@ fn run() {
         if current != seq {
             seq = current;
             seen.clear();
+            found.clear();
             hinted = false;
             pending = None;
         }
@@ -589,10 +622,29 @@ fn run() {
             }
             continue;
         }
+        found.retain(|(h, ..)| dialogs.iter().any(|d| d.handle == *h));
         for d in &dialogs {
             let answering = matches!(mode, Mode::Dismiss | Mode::Locate);
             match seen.iter_mut().find(|s| s.handle == d.handle) {
                 None => {
+                    let (first, same_since) = match found.iter_mut().find(|(h, ..)| *h == d.handle)
+                    {
+                        Some(f) => {
+                            if f.2 != d.windows {
+                                (f.2, f.3) = (d.windows, now);
+                            }
+                            (f.1, f.3)
+                        }
+                        None => {
+                            found.push((d.handle, now, d.windows, now));
+                            (now, now)
+                        }
+                    };
+                    if now.saturating_sub(same_since) < SETTLE_MS
+                        && now.saturating_sub(first) < SETTLE_MAX_MS
+                    {
+                        continue;
+                    }
                     let (action, text) = match answering.then(|| take_given(d)).flatten() {
                         Some((action, text)) => (action, text),
                         None => (d.answer(mode), None),
@@ -611,6 +663,10 @@ fn run() {
                             None => d.buttons[*i].label(),
                         }),
                         Action::Close => Some(String::new()),
+                        Action::Enter => Some(match &text {
+                            Some(t) => format!("OK ({t})"),
+                            None => "OK".into(),
+                        }),
                         Action::Leave => None,
                     };
                     let event = record(Event {
@@ -672,22 +728,41 @@ fn run() {
 
 /// The answers given in advance (`give_answers`): the MsgBox results and the InputBox texts,
 /// each used by the next dialog of its kind.
-static GIVEN: Mutex<(VecDeque<i32>, VecDeque<String>)> =
-    Mutex::new((VecDeque::new(), VecDeque::new()));
+/// The MsgBox results, the InputBox texts, the paths of open dialogs and of save dialogs.
+type Answers = (
+    VecDeque<i32>,
+    VecDeque<String>,
+    VecDeque<String>,
+    VecDeque<String>,
+);
+static GIVEN: Mutex<Answers> = Mutex::new((
+    VecDeque::new(),
+    VecDeque::new(),
+    VecDeque::new(),
+    VecDeque::new(),
+));
 
 /// Answers the next message boxes with these MsgBox results (`vbYes` = 6 …) and the next input
 /// boxes with these texts, in the order they are shown (`ras excel run --msgbox` / `--inputbox`).
 /// The dialogs after them get the answer of the mode.
-pub fn give_answers(msgbox: Vec<i32>, inputbox: Vec<String>) {
+/// The open and save dialogs get the paths of `open` and `save` (`false`: Cancel).
+pub fn give_answers(msgbox: Vec<i32>, inputbox: Vec<String>, open: Vec<String>, save: Vec<String>) {
     let mut g = GIVEN.lock().unwrap_or_else(|e| e.into_inner());
     g.0 = msgbox.into();
     g.1 = inputbox.into();
+    g.2 = open.into();
+    g.3 = save.into();
 }
 
 /// The answers given that no dialog used, and forgets them.
-pub fn unused_answers() -> (Vec<i32>, Vec<String>) {
+pub fn unused_answers() -> (Vec<i32>, Vec<String>, Vec<String>, Vec<String>) {
     let mut g = GIVEN.lock().unwrap_or_else(|e| e.into_inner());
-    (g.0.drain(..).collect(), g.1.drain(..).collect())
+    (
+        g.0.drain(..).collect(),
+        g.1.drain(..).collect(),
+        g.2.drain(..).collect(),
+        g.3.drain(..).collect(),
+    )
 }
 
 /// The next given answer for `d`, taken from the list, with the text to type; None when there
@@ -697,13 +772,16 @@ fn take_given(d: &Dialog) -> Option<(Action, Option<String>)> {
     let given = match d.kind() {
         Kind::Message => Given::Button(g.0.pop_front()?),
         Kind::Input => Given::Text(g.1.pop_front()?),
+        Kind::File if d.saving => Given::File(g.3.pop_front()?),
+        Kind::File => Given::File(g.2.pop_front()?),
         _ => return None,
     };
     match d.given_action(&given) {
         Some(action) => Some((
             action,
             match given {
-                Given::Text(t) => Some(t),
+                Given::File(t) if t == "false" => None,
+                Given::Text(t) | Given::File(t) => Some(t),
                 Given::Button(_) => None,
             },
         )),
@@ -722,15 +800,20 @@ fn take_given(d: &Dialog) -> Option<(Action, Option<String>)> {
     }
 }
 
-/// Puts `text` into the text box of an input box.
+/// Puts `text` into the text box of an input box, or into the file name box of a file dialog.
 fn type_text(d: &Dialog, text: &str) {
-    if d.edit == 0 {
+    let edit = if d.file_name != 0 {
+        d.file_name
+    } else {
+        d.edit
+    };
+    if edit == 0 {
         return;
     }
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     unsafe {
         let _ = SendMessageTimeoutW(
-            hwnd(d.edit),
+            hwnd(edit),
             WM_SETTEXT,
             WPARAM(0),
             LPARAM(wide.as_ptr() as isize),

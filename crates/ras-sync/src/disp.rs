@@ -12,7 +12,7 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Variant::{
     VariantChangeTypeEx, VARIANT_ALPHABOOL, VT_ARRAY, VT_BOOL, VT_BSTR, VT_DISPATCH, VT_EMPTY,
-    VT_ERROR, VT_I4, VT_NULL,
+    VT_ERROR, VT_I4, VT_NULL, VT_VARIANT,
 };
 
 use crate::SyncError;
@@ -82,6 +82,34 @@ impl Value {
             return String::new();
         }
         unsafe { self.0 .0.Anonymous.Anonymous.Anonymous.bstrVal.to_string() }
+    }
+
+    /// The elements of a one-dimensional array of `Variant` (`Array(...)`); `None` for anything
+    /// else.
+    pub fn elements(&self) -> Option<Vec<Value>> {
+        use windows::Win32::System::Ole::{
+            SafeArrayGetDim, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound,
+        };
+        if self.vt() != (VT_ARRAY.0 | VT_VARIANT.0) {
+            return None;
+        }
+        unsafe {
+            let psa = self.0 .0.Anonymous.Anonymous.Anonymous.parray;
+            if psa.is_null() || SafeArrayGetDim(psa) != 1 {
+                return None;
+            }
+            let (lb, ub) = (
+                SafeArrayGetLBound(psa, 1).ok()?,
+                SafeArrayGetUBound(psa, 1).ok()?,
+            );
+            let mut out = Vec::new();
+            for i in lb..=ub {
+                let mut v = Variant::empty();
+                SafeArrayGetElement(psa, &i, &mut v.0 as *mut _ as *mut std::ffi::c_void).ok()?;
+                out.push(Value(v));
+            }
+            Some(out)
+        }
     }
 
     /// The value as VBA's `CStr` writes it (in English (United States)); `None` for Empty.

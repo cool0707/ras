@@ -50,6 +50,9 @@ pub enum ExcelCommand {
         /// 比べないセル（シート名、または シート名!A1:C3。繰り返し指定できる）
         #[arg(long, value_name = "SHEET[!RANGE]")]
         ignore: Vec<String>,
+        /// 応答（--msgbox・--inputbox は両方の実行で表示された順に使う。--dialog は移植の dialog モジュールに渡す）
+        #[command(flatten)]
+        answers: Answers,
         #[command(flatten)]
         common: Common,
     },
@@ -61,9 +64,15 @@ pub struct Answers {
     /// MsgBox の応答（vbYes など。表示された順に使う。指定がなければ既定の応答）
     #[arg(long, value_name = "RESULT")]
     msgbox: Vec<String>,
-    /// InputBox の応答（入力する文字列。表示された順に使い、OK を押す）
+    /// InputBox・Application.InputBox の応答（入力する文字列。表示された順に使い、OK を押す）
     #[arg(long, value_name = "TEXT")]
     inputbox: Vec<String>,
+    /// ファイルを開くダイアログ（GetOpenFilename・FileDialog）の応答（パス。表示された順に使い、開くを押す。false でキャンセル）
+    #[arg(long, value_name = "PATH")]
+    open_file: Vec<String>,
+    /// 名前を付けて保存するダイアログ（GetSaveAsFilename など）の応答（パス。表示された順に使い、保存を押す。false でキャンセル）
+    #[arg(long, value_name = "PATH")]
+    save_file: Vec<String>,
     /// dialog モジュールの choose / Dialog.show() の応答（押すボタン、または 見出し=値|…|ボタン。複数指定すると表示された順に使う）
     #[arg(long, value_name = "ANSWER")]
     dialog: Vec<String>,
@@ -276,6 +285,7 @@ pub struct Comparison<'a> {
     pub baseline: &'a Path,
     pub baseline_entry: Option<&'a str>,
     pub ignore: &'a [String],
+    pub answers: &'a Answers,
 }
 
 /// `ras excel run` / `ras excel compile`.
@@ -459,6 +469,7 @@ mod win {
                 baseline,
                 baseline_entry,
                 ignore,
+                answers,
                 common,
             } => {
                 return compare(
@@ -469,6 +480,7 @@ mod win {
                         baseline,
                         baseline_entry: baseline_entry.as_deref(),
                         ignore,
+                        answers,
                     },
                     common,
                 )
@@ -556,7 +568,18 @@ mod win {
 
     /// A new Excel of our own (not the user's), minimized unless `visible`.
     pub fn start_excel(visible: bool, keep_open: bool) -> Result<Excel, String> {
-        let app = Obj::create("Excel.Application").map_err(|e| {
+        // Errors that leave a class module (a class of the project, `Dialog`, a test's arrow
+        // function) go on to the caller's handler, as they do in JavaScript, instead of stopping
+        // VBA in the class.
+        let app = ras_sync::setup::with_break_on_unhandled_errors(|| {
+            let app = Obj::create("Excel.Application")?;
+            // The VBE reads its options when it is first reached.
+            let _ = app
+                .object("VBE", &[])
+                .and_then(|vbe| vbe.get("Version", &[]));
+            Ok::<_, ComError>(app)
+        })
+        .map_err(|e| {
             trf!(
                 "Excel を起動できませんでした: {}",
                 "Could not start Excel: {}",
@@ -571,13 +594,18 @@ mod win {
             keep_open,
         };
         let app = excel.app();
-        // Shown even when not asked to, minimized: a hidden Excel behaves differently
-        // (`Worksheet.Activate` does not switch to its workbook, and `Range.Select` then fails).
-        let _ = app.put("Visible", Arg::Bool(true));
+        // Shown even when not asked to: a hidden Excel behaves differently (`Worksheet.Activate`
+        // does not switch to its workbook, and `Range.Select` then fails). Not minimized either:
+        // a minimized Excel fails `Validation.Add` with error 1004 (Excel 2021). Out of sight
+        // instead, at its normal size off the screen, placed before it is shown (it does not
+        // take the focus, and Excel does not keep the place for the next start).
         if !visible {
-            // xlMinimized
-            let _ = app.put("WindowState", Arg::Int(-4140));
+            // xlNormal
+            let _ = app.put("WindowState", Arg::Int(-4143));
+            let _ = app.put("Left", Arg::Int(-30000));
+            let _ = app.put("Top", Arg::Int(-30000));
         }
+        let _ = app.put("Visible", Arg::Bool(true));
         // msoAutomationSecurityLow: the macros of the workbook run, as they do in the user's Excel.
         let _ = app.put("AutomationSecurity", Arg::Int(1));
         Ok(excel)
@@ -675,6 +703,43 @@ mod win {
         events: Vec<Event>,
         seconds: f64,
         timed_out: bool,
+        /// The error RAS caught at a macro entry or an event, told by `RAS_LastError` (spec
+        /// §12.4.1) instead of a dialog.
+        last_error: Option<LastError>,
+    }
+
+    /// `RAS_LastError()`: `Array(number, description, macro or event, .ras file, line)`.
+    #[derive(Clone, Debug, PartialEq)]
+    struct LastError {
+        number: i32,
+        description: String,
+        procedure: String,
+        file: String,
+        line: i32,
+    }
+
+    impl LastError {
+        fn of(v: &ras_sync::disp::Value) -> Option<LastError> {
+            let e = v.elements()?;
+            let text = |i: usize| e.get(i).and_then(|v| v.text()).unwrap_or_default();
+            let int = |i: usize| text(i).trim().parse::<i32>().unwrap_or(0);
+            Some(LastError {
+                number: int(0),
+                description: text(1),
+                procedure: text(2),
+                file: text(3),
+                line: int(4),
+            })
+        }
+
+        fn json(&self) -> Json {
+            json!({
+                "number": self.number,
+                "description": self.description,
+                "procedure": self.procedure,
+                "ras": (!self.file.is_empty()).then(|| json!({"file": self.file, "line": self.line})),
+            })
+        }
     }
 
     impl Invoked {
@@ -683,6 +748,7 @@ mod win {
         fn failed(&self) -> bool {
             self.timed_out
                 || self.result.is_err()
+                || self.last_error.is_some()
                 || self.events.iter().any(|e| {
                     e.dialog.kind() == Kind::RuntimeError
                         || ras_error(&e.dialog.title, &e.dialog.texts.join("\n")).is_some()
@@ -713,6 +779,35 @@ mod win {
                 }
             });
         }
+        // RAS's own error dialogs are turned off, and the error read afterwards (spec §12.4.1):
+        // `Run` returns without waiting for a dialog. A workbook without the RAS runtime (the
+        // baseline of `compare`) has no such procedures: its dialogs are read as before.
+        let quiet = {
+            let _guard = CallGuard::new();
+            app.call_patiently(
+                "Run",
+                &[
+                    Arg::Str(&run_name(book_name, "RAS_ErrorDialogs")),
+                    Arg::Bool(false),
+                ],
+                10_000,
+            )
+            .is_ok()
+        };
+        let last_error = || {
+            let _guard = CallGuard::new();
+            app.call_patiently(
+                "Run",
+                &[Arg::Str(&run_name(book_name, "RAS_LastError"))],
+                10_000,
+            )
+            .ok()
+            .and_then(|v| LastError::of(&v))
+        };
+        if quiet {
+            // What opening the workbook left (its dialog was shown then).
+            let _ = last_error();
+        }
         let started = std::time::Instant::now();
         let result = {
             let _guard = CallGuard::new();
@@ -721,6 +816,11 @@ mod win {
         let _ = done.send(());
         let seconds = started.elapsed().as_secs_f64();
         let timed_out = timed_out.load(std::sync::atomic::Ordering::SeqCst);
+        let last_error = if quiet && !timed_out && excel.is_running() {
+            last_error()
+        } else {
+            None
+        };
         let mut events = watch::take_events();
         // `Run` returns as soon as Debug is pressed, leaving VBA in break mode, before the watcher
         // gets to it: where it stopped is read here, and the project reset.
@@ -742,6 +842,7 @@ mod win {
             events,
             seconds,
             timed_out,
+            last_error,
         }
     }
 
@@ -761,18 +862,20 @@ mod win {
         let codepage = ras_compiler::load_config(root)
             .map(|cfg| cfg.target.codepage)
             .unwrap_or(932);
-        let mut msgbox = Vec::new();
-        for m in &answers.msgbox {
-            match crate::run::msgbox_answer(m) {
-                Ok(v) => msgbox.push(v as i32),
-                Err(e) => {
-                    out.failed = true;
-                    out.lines.push(e);
-                    return;
-                }
+        let msgbox = match msgbox_answers(answers) {
+            Ok(m) => m,
+            Err(e) => {
+                out.failed = true;
+                out.lines.push(e);
+                return;
             }
-        }
-        watch::give_answers(msgbox, answers.inputbox.clone());
+        };
+        watch::give_answers(
+            msgbox,
+            answers.inputbox.clone(),
+            answers.open_file.clone(),
+            answers.save_file.clone(),
+        );
         let build = root.join("build");
         let answer_fn = vba_entry(&build, codepage, "RAS_Dialogs.answerDialog");
         let report_fn = vba_entry(&build, codepage, "RAS_Dialogs.RAS_DialogReport");
@@ -791,6 +894,19 @@ mod win {
             ran.seconds
         ));
         report(root, &ran.events, out);
+        if let Some(e) = &ran.last_error {
+            out.lines.push(trf!(
+                "エラー {}: {}（{}）",
+                "Error {}: {} ({})",
+                e.number,
+                e.description,
+                e.procedure
+            ));
+            if !e.file.is_empty() {
+                out.lines.push(format!("    {}:{}", e.file, e.line));
+            }
+            out.json.insert("error".into(), e.json());
+        }
         dialog_report(
             excel,
             book_name,
@@ -836,6 +952,27 @@ mod win {
         }
     }
 
+    /// The `--msgbox` / `--inputbox` / `--open-file` / `--save-file` answers no dialog used.
+    fn unused_answers() -> Vec<String> {
+        let (msgbox, inputbox, open, save) = watch::unused_answers();
+        msgbox
+            .iter()
+            .map(|v| format!("--msgbox {}", crate::run::msgbox_name(*v as i64)))
+            .chain(inputbox.iter().map(|t| format!("--inputbox {t}")))
+            .chain(open.iter().map(|t| format!("--open-file {t}")))
+            .chain(save.iter().map(|t| format!("--save-file {t}")))
+            .collect()
+    }
+
+    /// The `--msgbox` answers as the results of `MsgBox` (`vbYes` → 6).
+    fn msgbox_answers(answers: &Answers) -> Result<Vec<i32>, String> {
+        answers
+            .msgbox
+            .iter()
+            .map(|m| crate::run::msgbox_answer(m).map(|v| v as i32))
+            .collect()
+    }
+
     /// Gives `--dialog` to the `dialog` module of the workbook (`RAS_Dialogs.answerDialog`):
     /// false when it cannot (the project does not use the module).
     fn give_dialog_answers(
@@ -868,12 +1005,7 @@ mod win {
     /// The dialogs of the `dialog` module answered from `--dialog`, and the answers not used
     /// (`RAS_Dialogs.RAS_DialogReport`), with the MsgBox / InputBox answers not used.
     fn dialog_report(excel: &Excel, book_name: &str, vba: &str, asked: bool, out: &mut Outcome) {
-        let (msgbox, inputbox) = watch::unused_answers();
-        let mut unused: Vec<String> = msgbox
-            .iter()
-            .map(|v| format!("--msgbox {}", crate::run::msgbox_name(*v as i64)))
-            .chain(inputbox.iter().map(|t| format!("--inputbox {t}")))
-            .collect();
+        let mut unused = unused_answers();
         let mut answered: Vec<String> = Vec::new();
         if asked && watch::is_running(excel.pid) {
             let macro_name = run_name(book_name, vba);
@@ -938,6 +1070,7 @@ mod win {
                 Kind::RuntimeError => "runtimeError",
                 Kind::VbeMessage => "compileError",
                 Kind::Input => "input",
+                Kind::File => "file",
                 Kind::Message => "message",
                 Kind::Other => "other",
             };
@@ -1144,6 +1277,8 @@ mod win {
         book: &Path,
         vba: &str,
         args: &[String],
+        answers: &Answers,
+        dialog: Option<&str>,
         after: &Path,
     ) -> Side {
         let mut side = Side {
@@ -1172,9 +1307,33 @@ mod win {
             Ok(wb) => {
                 let name = wb.get("Name", &[]).map(|v| v.string()).unwrap_or_default();
                 let mut events = watch::take_events();
+                // Each run uses the answers from the first.
+                watch::give_answers(
+                    msgbox_answers(answers).unwrap_or_default(),
+                    answers.inputbox.clone(),
+                    answers.open_file.clone(),
+                    answers.save_file.clone(),
+                );
+                let given = match dialog {
+                    Some(answer_fn) if !answers.dialog.is_empty() => {
+                        give_dialog_answers(&excel, &name, answer_fn, &answers.dialog, &mut out)
+                    }
+                    _ => true,
+                };
                 let ran = invoke(&excel, &name, vba, args, common.timeout);
                 events.extend(ran.events.iter().cloned());
                 report(root, &events, &mut out);
+                if !given {
+                    side.error = out.lines.last().cloned();
+                }
+                let unused = unused_answers();
+                if !unused.is_empty() {
+                    out.lines.push(trf!(
+                        "使わなかった応答: {}",
+                        "Answers not used: {}",
+                        unused.join(", ")
+                    ));
+                }
                 if excel.is_running() {
                     side.books = save_books(&excel, after, &mut out);
                 }
@@ -1224,10 +1383,19 @@ mod win {
         match (&side.error, &side.ran) {
             (Some(e), _) => e.clone(),
             (None, Some(r)) if r.timed_out => tr!("時間切れ", "timed out").into(),
-            (None, Some(r)) => match &r.result {
-                Ok(Some(t)) => trf!("戻り値 {}", "returned {}", t),
-                Ok(None) => tr!("戻り値なし", "no return value").into(),
-                Err(e) => trf!("エラー {}", "error {}", e.number),
+            (None, Some(r)) => match (&r.last_error, &r.result) {
+                (Some(e), _) => trf!("エラー {}", "error {}", e.number),
+                (None, Ok(Some(t))) => trf!("戻り値 {}", "returned {}", t),
+                (None, Ok(None)) => tr!("戻り値なし", "no return value").into(),
+                // `Run` fails with 40040 once Debug is pressed: the dialog has the number.
+                (None, Err(e)) => {
+                    let shown = r.events.iter().find_map(|e| e.dialog.runtime_error());
+                    trf!(
+                        "エラー {}",
+                        "error {}",
+                        shown.map(|(n, _)| n).unwrap_or(e.number)
+                    )
+                }
             },
             (None, None) => String::new(),
         }
@@ -1241,7 +1409,11 @@ mod win {
             "seconds": ran.map(|r| r.seconds),
             "timedOut": ran.is_some_and(|r| r.timed_out),
             "returned": ran.and_then(|r| r.result.as_ref().ok().cloned().flatten()),
-            "error": ran.and_then(|r| r.result.as_ref().err()).map(|e| json!({"number": e.number, "description": e.description})),
+            "error": ran.and_then(|r| match (&r.last_error, &r.result) {
+                (Some(e), _) => Some(e.json()),
+                (None, Err(e)) => Some(json!({"number": e.number, "description": e.description})),
+                _ => None,
+            }),
             "failed": ran.is_some_and(Invoked::failed),
             "openError": side.error,
             "dialogs": side.dialogs,
@@ -1277,6 +1449,13 @@ mod win {
             return Ok(ExitCode::from(2));
         };
         let port_vba = vba_entry(&root.join("build"), cfg.target.codepage, c.entry);
+        let answer_fn = vba_entry(
+            &root.join("build"),
+            cfg.target.codepage,
+            "RAS_Dialogs.answerDialog",
+        );
+        // A wrong --msgbox stops before Excel is started.
+        msgbox_answers(c.answers)?;
         let base_vba = c.baseline_entry.unwrap_or(c.entry).to_string();
         // Both sides run with the workbook and the input files at the same paths (what a
         // macro writes of `ThisWorkbook.Path` or of its inputs is then the same), copied
@@ -1328,7 +1507,9 @@ mod win {
             for (from, to) in &inputs {
                 std::fs::copy(from, to).map_err(|e| format!("{}: {e}", from.display()))?;
             }
-            // The baseline's modules are not the project's: its locations stay in VBA.
+            // The baseline's modules are not the project's: its locations stay in VBA. Only the
+            // port has the `dialog` module that takes `--dialog`.
+            let dialog = (label == "port").then_some(answer_fn.as_str());
             sides.push(run_side(
                 maps,
                 label.to_string(),
@@ -1336,6 +1517,8 @@ mod win {
                 &target,
                 vba,
                 &args,
+                c.answers,
+                dialog,
                 &dir.join(label).join("after"),
             ));
         }
@@ -1389,11 +1572,16 @@ mod win {
                 b
             ));
         }
-        // The dialogs, in order.
-        let (ka, kb): (Vec<String>, Vec<String>) = (
-            base.dialogs.iter().map(dialog_key).collect(),
-            port.dialogs.iter().map(dialog_key).collect(),
-        );
+        // The dialogs, in order. Those of an error are not: the error is the result above (the
+        // baseline shows VBA's, the port RAS's or none, spec §12.4.1).
+        let keys = |side: &Side| -> Vec<String> {
+            side.dialogs
+                .iter()
+                .filter(|d| !matches!(d["kind"].as_str(), Some("runtimeError" | "rasError")))
+                .map(dialog_key)
+                .collect()
+        };
+        let (ka, kb) = (keys(base), keys(port));
         if ka == kb {
             out.lines.push(trf!(
                 "ダイアログ: 同じ（{} 件）",

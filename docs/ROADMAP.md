@@ -33,12 +33,9 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
 | 16・21 | P3 | VBA で実行するテストファイルで `mock*`・`printed`・`toMatchSnapshot`・`useWorkbook`・`simulate` を使えるようにする | 今はこれらを使うファイルを、ファイルごと JavaScript から COM で実行する（遅く、`ras pack` と同じ VBA を通らない）。`mock*` には、生成する VBA の呼び出しを差し替え可能にする必要がある |
-| 22 | P3 | `ras excel run` がエラーを `RAS_LastError` で受け取る | 今はエラーのダイアログを読み取って知る。ダイアログを待たずに済む |
-| 31 | P3 | ダイアログの応答の残り | VBA にしたテストでは、応答で閉じないときのエラーが 40040 になる（クラスのメソッドで起きたエラー全般の制限）。`Application.InputBox`・`GetOpenFilename` など Office 自身のダイアログには応答できない。`ras excel compare` に応答の指定が無い |
-| 44 | P3 | 最小化した Excel での `ras excel run` の止まり | 最小化した Excel では、255 文字を超えるリストの `Validation.Add` がエラー 1004 になり、そのあとの入力規則の操作で時間切れまで止まった（`--visible` では止まらず、`Add` も通る。Excel 2021、2026-12-06）。Excel 側の動きで、原因は分かっていない。同じことがほかの操作でも起きるか確かめる |
 | 10 | P3 | Windows の Excel への橋渡し（`ras agent`） | Mac・Linux で作ったものを本物の Excel で確かめる。Windows の機械に常駐させ、ネットワーク越しに同期・マクロの実行・`ras test --excel`・結果のブックの取得を行う。self-hosted runner の CI の例は [テスト](site/guide/test.md) に書いた。見送り: 1 台の Excel を複数人で使う無人の自動操作は、Microsoft がサポートしておらず、ライセンスも使う人ごとに要る。1 対 1 ならその Windows で開発すればよい |
 
-16 で調べて採らなかったもの: Excel を非表示にすると COM の呼び出しが 2〜4 倍速いが、`Worksheet.Activate` の違い（§14.12.7）のため最小化して表示したままにした。`ScreenUpdating = False` と、`IEnumVARIANT::Next` でのまとめ取りは効果が無かった。
+16 で調べて採らなかったもの: Excel を非表示にすると COM の呼び出しが 2〜4 倍速いが、`Worksheet.Activate` の違い（§14.12.7）のため表示したままにした（今は画面の外に置く。最小化すると `Validation.Add` が 1004 になるため。44）。`ScreenUpdating = False` と、`IEnumVARIANT::Next` でのまとめ取りは効果が無かった。
 
 ## Excel との同期・ユーザーフォーム
 
@@ -117,6 +114,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 19 | 互換レイヤーの図形・コントロールの位置とメモ（`Placement`、セルの挿入・削除での移動。`tools/standin-check` で Excel と突き合わせ） | 互換レイヤー | §14.10.8 |
 | 21 | `ras test --excel` で `ras pack` と同じ VBA を通す、JavaScript で実行したファイルと理由の表示 | テスト | §14.12.7 |
 | 22 | 非対話のエラー（`RAS_ErrorDialogs`・`RAS_LastError`） | 言語 | §12.4.1 |
+| 22 | `ras excel run` / `compare` がマクロ入口・イベントのエラーを `RAS_LastError` で受け取る（ダイアログを出さない） | テスト | §14.17 |
 | 23 | 中断された `ras test --excel` の Excel の後片付け | テスト | §14.12.7 |
 | 24 | プロジェクトの間で共有するモジュール（`ras.toml` の `[[shared]]`） | CLI | §15.2.1、[プロジェクトの構成](site/guide/project.md) |
 | 25 | 互換レイヤーのウィンドウの情報（`Window`・外部リンク・テーブルのフィルターの `FilterMode`） | 互換レイヤー | §14.10.8 |
@@ -131,14 +129,15 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 40 | 属性に書く文字列の改行・タブ（`&#10;`・`_x000A_`）と、Excel が書いた `_xHHHH_` の読み取り（入力規則のメッセージ・名前のコメント・ハイパーリンクのヒント） | ブックのツール・互換レイヤー | §14.14 |
 | 42 | シート・ブック・フォームのメンバーやコントロールと同じ名前の標準モジュールを、そのモジュールから呼ぶ（修飾を付けずに書く。決まらなければ `E0644`） | コンパイラ | §13.6 |
 | 43 | ジェネリック クラスの `instanceof` を JavaScript でも型引数で区別する | 互換レイヤー | §14.10.8 |
-| 44 | `ras excel run` でモジュールと同じ名前の関数を呼ぶ、VBA プロジェクトにアクセスできないときに `ras setup` を案内する（残りは上） | テスト | §14.17 |
+| 44 | `ras excel run` でモジュールと同じ名前の関数を呼ぶ、VBA プロジェクトにアクセスできないときに `ras setup` を案内する、最小化していた Excel を画面の外に置いて `Validation.Add` を通す | テスト | §14.17 |
 | 45 | 入力規則・条件付き書式の互換レイヤーのエラーを Excel に揃える（入力時メッセージ 254 文字、`FormatConditions.Add` のエラー 449・5） | 互換レイヤー | §14.10.8 |
 | 46 | `ras typegen` で Office のライブラリ（Word・PowerPoint）の型定義を作る、`ADODB` を同梱の `Stream` と重ならずに作る（既にある型・定数を省く） | CLI | §15.3 |
 | 28 | 2 次元配列の行の取り出し（`m[i]`）・`for...of`・`push` | 言語 | §4.5 の「2 次元配列の行」 |
 | 29 | VBA の 1 プロシージャ 64KB の上限の事前検出（`W0903`、インライン展開の打ち切り） | コンパイラ | §8.2、§13.8 |
 | 30 | 互換レイヤーの残りの違い（`strConv`・`format` の日付・メモの枠と番号・`DisplayFormat`・図形の名前を VBA と同じ英語に） | 互換レイヤー | §14.10.8 |
 | 31 | ダイアログを Excel で通しで確かめる（`answerDialog`、`ras run --dialog`、`ras excel run --dialog` / `--msgbox` / `--inputbox`） | テスト | §14.11.15、§14.17 |
+| 31 | `ras excel run` の `Application.InputBox`・ファイルのダイアログ（`--open-file` / `--save-file`）への応答、`ras excel compare` の応答の指定、VBA にしたテストでクラスから出るエラー（`Dialog` のエラー 5 など）を `toThrow` で確かめる（起動した Excel だけ VBE のエラー トラップを変える） | テスト | §14.17、§14.11.15 |
 
 項目の 16〜33 は、業務のマクロ（様式2Eチェッカーと、同じ作りの 5 つのチェッカー）を RAS に移植し、提出された報告書（数百冊）を Excel と突き合わせた作業（2026-12-01〜04）から出たものです。
 
-項目の 40・42〜46 は、コードの整理（PR #192・#193）のあとに Excel 2021 と VS Code で確かめた作業（2026-12-06）から出たもので、44 のほかは直しました。
+項目の 40・42〜46 は、コードの整理（PR #192・#193）のあとに Excel 2021 と VS Code で確かめた作業（2026-12-06）から出たものです。
