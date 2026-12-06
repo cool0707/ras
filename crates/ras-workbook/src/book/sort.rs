@@ -22,6 +22,10 @@ pub struct SortKey {
     pub on: SortOn,
 }
 
+/// The filter of a table: its name, its range (headings and rows, without the totals) and what
+/// its columns filter by (by their offsets).
+pub type TableFilter = (String, RangeRef, Vec<(u32, gm::FilterCriterion)>);
+
 /// What a key sorts by (`XlSortOn`). By a color or an icon, the cells that show it go first
 /// (last, when descending) and the others keep their order, as Excel 2021 sorts.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1054,10 +1058,7 @@ impl Book {
     /// The filters of the tables of sheet `si` (テーブルの見出しのボタン): the table's name, the
     /// range of its filter (its headings and its rows, without the totals), and what its
     /// columns filter by (by their offsets).
-    pub fn table_filters(
-        &self,
-        si: usize,
-    ) -> Vec<(String, RangeRef, Vec<(u32, gm::FilterCriterion)>)> {
+    pub fn table_filters(&self, si: usize) -> Vec<TableFilter> {
         let Ok(ws) = self.file.sheet(si) else {
             return Vec::new();
         };
