@@ -1491,3 +1491,67 @@ fn a_time_alone_is_not_a_date_value() {
         assert_eq!(super::has_date_part(code), date, "{code}");
     }
 }
+
+#[test]
+fn a_filter_by_color_is_not_applied_again_when_saved() {
+    let mut b = Book::new_book();
+    let text = |t: &str| Val::Text(t.into());
+    let rows: Vec<Vec<Val>> = ["k", "a", "b", "c", "d"]
+        .iter()
+        .map(|t| vec![text(t)])
+        .collect();
+    b.set_values(0, RangeRef::parse("A1:A5").unwrap(), &rows)
+        .unwrap();
+    let yellow = Val::Num(65535.0);
+    for cell in ["A2", "A4"] {
+        b.set_format(0, RangeRef::parse(cell).unwrap(), "interior.color", &yellow)
+            .unwrap();
+    }
+    b.set_auto_filter(0, Some(RangeRef::parse("A1:A5").unwrap()))
+        .unwrap();
+    b.set_filter(
+        0,
+        0,
+        Some(FilterCriterion::FillColor(gm::Color::Rgb(0xFFFF00))),
+    )
+    .unwrap();
+    let hidden = |b: &Book| -> Vec<u32> {
+        (1..5)
+            .filter(|r| b.hidden(0, false, *r, *r) == Some(true))
+            .collect()
+    };
+    assert_eq!(hidden(&b), [2, 4]);
+    // A cell colored and one cleared after the filter: the rows stay, as in Excel.
+    b.set_format(0, RangeRef::parse("A3").unwrap(), "interior.color", &yellow)
+        .unwrap();
+    b.set_format(
+        0,
+        RangeRef::parse("A2").unwrap(),
+        "interior.pattern",
+        &Val::Num(-4142.0),
+    )
+    .unwrap();
+    assert_eq!(hidden(&b), [2, 4]);
+    // Saved so: the filter says the color, the rows are those the workbook had.
+    let bytes = b.to_bytes().unwrap();
+    let mut again = Book::open_bytes(&bytes).unwrap();
+    assert_eq!(hidden(&again), [2, 4]);
+    assert!(again.filter_mode(0));
+    let view = again.sheet_view(0, 20, 5, None).unwrap();
+    assert_eq!(
+        view["filterColumns"]["0"]["fill"], "#FFFF00",
+        "{}",
+        view["filterColumns"]
+    );
+    // Saved again without a change, the same; applied again (a filter set), it follows the cells.
+    let mut third = Book::open_bytes(&again.to_bytes().unwrap()).unwrap();
+    assert_eq!(hidden(&third), [2, 4]);
+    third
+        .set_filter(
+            0,
+            0,
+            Some(FilterCriterion::FillColor(gm::Color::Rgb(0xFFFF00))),
+        )
+        .unwrap();
+    assert_eq!(hidden(&third), [1, 4]);
+}

@@ -301,6 +301,60 @@ pub(super) fn breaks(bytes: &[u8], sheet: &str, change: &BreakChange) -> Result<
     s.finish(Some(doc))
 }
 
+/// The file with what the column `column` of the sheet's filter shows written into the filter,
+/// and nothing else: the rows stay shown or hidden as the file has them (a filter is not
+/// applied again when it is saved, as in Excel). For the filters the workbook held cannot
+/// write itself (by a color, an icon); a sheet without a filter over the column stays as it is.
+pub(crate) fn filter_criterion(
+    bytes: &[u8],
+    sheet: &str,
+    column: u32,
+    criterion: &crate::book::FilterCriterion,
+) -> Result<Vec<u8>> {
+    let Some(inner) = crate::book::snapshot::criterion_xml(criterion) else {
+        return Ok(bytes.to_vec());
+    };
+    let s = Sheet::open(bytes, sheet)?;
+    let root = read_sheet(&s)?;
+    let p = scan::prefix(root.name);
+    let doc = &s.doc;
+    let Some(filter) = root.child("autoFilter") else {
+        return Ok(bytes.to_vec());
+    };
+    let range = filter
+        .attr(doc, "ref")
+        .and_then(|r| RangeRef::parse(&r.replace('$', "")))
+        .filter(|r| r.start.col <= column && column <= r.end.col);
+    let Some(range) = range else {
+        return Ok(bytes.to_vec());
+    };
+    let offset = column - range.start.col;
+    let xml = format!("<{p}filterColumn colId=\"{offset}\">{inner}</{p}filterColumn>");
+    let columns: Vec<&El> = filter
+        .children
+        .iter()
+        .filter(|c| c.local() == "filterColumn")
+        .collect();
+    let id = |c: &El| c.attr(doc, "colId").and_then(|i| i.parse::<u32>().ok());
+    let mut edits = Edits::default();
+    if let Some(old) = columns.iter().find(|c| id(c) == Some(offset)) {
+        edits.replace(old.span(), xml);
+    } else if filter.open.end == filter.end {
+        let open = doc[filter.open.clone()].trim_end_matches("/>").trim_end();
+        edits.replace(filter.span(), format!("{open}>{xml}</{}>", filter.name));
+    } else {
+        // (The columns in their order, before what else the filter holds.)
+        let at = match columns.iter().find(|c| id(c).is_some_and(|i| i > offset)) {
+            Some(next) => next.open.start,
+            None => columns.last().map_or(filter.inner.start, |c| c.end),
+        };
+        edits.insert(at, xml);
+    }
+    let doc = edits.apply(doc);
+    let out = s.finish(Some(doc))?;
+    super::conditional::filter_formats(&out)
+}
+
 /// The file with the sheet in filter mode or no longer (`sheetPr filterMode`): Excel's
 /// "クリア" (`ShowAllData`) is offered while it is.
 pub(super) fn filter_mode(bytes: &[u8], sheet: &str, on: bool) -> Result<Vec<u8>> {

@@ -177,7 +177,7 @@ fn attr(text: &str) -> String {
 }
 
 /// A criterion of a filter as the file writes it.
-fn criterion_xml(c: &gm::FilterCriterion) -> Option<String> {
+pub(crate) fn criterion_xml(c: &gm::FilterCriterion) -> Option<String> {
     Some(match c {
         gm::FilterCriterion::Values { values, blanks } => {
             let mut xml = String::from(if *blanks {

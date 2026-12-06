@@ -59,8 +59,8 @@ pub use names::{NameChange, NameDef};
 pub use objects::Find;
 pub use outline::{OutlineChange, SheetExtra};
 pub(crate) use outline::{sheet_extras, summary as outline_summary, summary_with_table};
-pub(crate) use page::advanced_sheets;
 pub use page::{BreakChange, ViewChange, ViewMode};
+pub(crate) use page::{advanced_sheets, filter_criterion};
 use scan::Edits;
 pub(crate) use setup::{
     MARGIN_NAMES, MARGINS_NORMAL, PAPERS, changed_header, paper_known, split_header, titles_of,

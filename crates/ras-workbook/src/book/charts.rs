@@ -202,19 +202,39 @@ impl Book {
     /// are no longer there left out).
     pub(super) fn write_saved_ops(&self, bytes: Vec<u8>) -> Result<Vec<u8>> {
         let mut list = Vec::new();
-        for (uid, _, edit) in &self.saved_ops {
+        // (The filters by a color or an icon, `filter:<column>`: after the others.)
+        let mut filters = Vec::new();
+        for (uid, key, edit) in &self.saved_ops {
             let Some(sheet) = self.model.sheets.iter().find(|s| s.uid.get() == *uid) else {
                 continue;
             };
             let mut edit = edit.clone();
             edit["sheet"] = serde_json::Value::String(sheet.name.clone());
-            list.push(edit);
+            if key.starts_with("filter:") {
+                filters.push(edit);
+            } else {
+                list.push(edit);
+            }
         }
-        if list.is_empty() {
-            return Ok(bytes);
+        let mut bytes = bytes;
+        if !list.is_empty() {
+            let ops = crate::patch::parse_ops(&serde_json::Value::Array(list), None)?;
+            bytes = crate::patch::apply(&bytes, &ops)?;
         }
-        let ops = crate::patch::parse_ops(&serde_json::Value::Array(list), None)?;
-        crate::patch::apply(&bytes, &ops)
+        // What a filter shows is written into it, and nothing else: the rows stay as the
+        // workbook has them (Excel does not apply a filter again when it saves; cells whose
+        // color changed since stay shown or hidden as they were).
+        for op in crate::patch::parse_ops(&serde_json::Value::Array(filters), None)? {
+            if let crate::patch::Op::FilterBy {
+                sheet,
+                column,
+                show: Some(criterion),
+            } = op
+            {
+                bytes = crate::patch::filter_criterion(&bytes, &sheet, column, &criterion)?;
+            }
+        }
+        Ok(bytes)
     }
 }
 
