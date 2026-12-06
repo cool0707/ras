@@ -306,6 +306,10 @@ impl Book {
     fn link_path(&self, i: usize) -> Option<String> {
         let l = self.links.list.get(i)?;
         l.part.target.as_ref()?;
+        // A link made since: the path it was made with (as this system writes paths).
+        if let Some(to) = &l.fresh {
+            return Some(to.target.clone());
+        }
         match &l.to {
             Some(to) => Some(to.clone()),
             None => l.part.path(self.links.folder.as_deref()),
