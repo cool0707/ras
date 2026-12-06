@@ -594,6 +594,8 @@
         const changed = new Map((changes[sheet.name] || []).map((x) => [x.a, x]));
         const filter = sheet.filter ? sheet.filter.split(":").map(parse) : null;
         const notes = new Map((sheet.notes || []).map((n) => [n.r * KEY + n.c, n]));
+        // スレッド形式のコメント (校閲 > 新しいコメント): a mark at the corner of the cell.
+        const threads = new Map((sheet.threads || []).map((t) => [t.r * KEY + t.c, t]));
         const links = new Map((sheet.links || []).map((l) => [l.r * KEY + l.c, l]));
         // The buttons of the tables' headings (drawn; the grid filters only the sheet's filter).
         const tableButtons = new Map((sheet.tableFilters || []).map(([r, c, f]) => [r * KEY + c, f]));
@@ -697,6 +699,7 @@
             new ResizeObserver(() => {
                 alignPatterns(v);
                 placePages(v);
+                placeOutline(v);
             }).observe(table);
 
         function makeCell(tr, r, c, i) {
@@ -715,6 +718,10 @@
             if (notes.has(key)) {
                 td.classList.add("hasnote");
                 td.note = notes.get(key);
+            }
+            if (threads.has(key)) {
+                td.classList.add("hasthread");
+                td.thread = threads.get(key);
             }
             td.link = links.get(key) || formulaLink(cell);
             if (td.link) td.classList.add("haslink");
@@ -826,13 +833,14 @@
                 if (tableButtons.get(key)) td.classList.add("filtered");
             }
             if (td.note) td.appendChild(el("span", "notemark"));
+            if (td.thread) td.appendChild(el("span", `threadmark${td.thread.resolved ? " done" : ""}`));
             // Excel's error check: a formula giving an error value is marked at its corner.
             if (cell && cell.f && cell.k === "error" && !formulas) {
                 td.classList.add("haserr");
                 td.appendChild(el("span", "errmark"));
             }
             if (r < fr || c < fc) pinCell(td);
-            if (cell || was || merged || td.note) v.byAddress.set(a, td);
+            if (cell || was || merged || td.note || td.thread) v.byAddress.set(a, td);
         }
 
         // A cell of the panes frozen: where it stays (known once the cells before it are drawn).
@@ -943,6 +951,8 @@
         placeObjects(v);
         placeFrozenLines(v);
         placePages(v);
+        placeOutline(v);
+        placePaged(v);
         showViewMode();
         // The zoom the sheet had here, else the file's.
         const zoom = zooms[sheet.name] || sheet.zoom || 100;
@@ -1056,6 +1066,8 @@
         zooms[v.sheet.name] = pct;
         remember({ zooms });
         showZoom();
+        placeOutline(v);
+        zoomPaged();
         if (keep !== false) scrollTo(x * z, y * z);
         // (Smaller: more of the grid in the window.)
         else more();

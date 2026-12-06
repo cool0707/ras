@@ -416,5 +416,17 @@ pub(crate) fn chart_spec(
         axes.push(Json::Object(o));
     }
     out.insert("axes".into(), json!(axes));
+    // The chart as `ras book edit`'s `chart` changes it (none for the charts it does not make).
+    if let Some(model) = model(parts, part) {
+        out.insert("model".into(), model);
+    }
     Some(Json::Object(out))
+}
+
+/// The chart of the part `part` as `ras book edit`'s `chart` and the stand-in tell it
+/// (`patch::Chart::json`): its kind, series, title and legend. None for the charts that are not
+/// made here.
+pub(crate) fn model(parts: &Parts, part: &str) -> Option<Json> {
+    let doc = String::from_utf8_lossy(parts.bytes(part)?);
+    crate::patch::read_chart(&doc).map(|c| c.json())
 }

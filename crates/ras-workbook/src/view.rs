@@ -82,7 +82,11 @@ const JS: &str = concat!(
     include_str!("view/js/11-headers.js"),
     include_str!("view/js/12-move.js"),
     include_str!("view/js/13-cells.js"),
-    include_str!("view/js/14-keys.js"),
+    include_str!("view/js/14-outline.js"),
+    include_str!("view/js/15-charts.js"),
+    include_str!("view/js/16-data.js"),
+    include_str!("view/js/17-print.js"),
+    include_str!("view/js/18-keys.js"),
 );
 const CHART_JS: &str = include_str!("view/chart.js");
 
@@ -215,8 +219,16 @@ pub fn data_with(
         .into_iter()
         .map(|p| json!({ "path": p, "status": book.link_status(&p) }))
         .collect();
+    // ブックの保護 (シート構成): `{ structure, password }`, as the file has it.
+    let protection = match source {
+        Some(b) => crate::patch::book_protection(b).ok().flatten(),
+        None => {
+            let (structure, password) = book.book_protection();
+            structure.then(|| json!({ "structure": true, "password": password }))
+        }
+    };
     Ok(
-        json!({ "file": file, "sheets": sheets, "names": names, "externalLinks": external, "diff": diff, "active": Json::Null, "images": images.into_inner().list }),
+        json!({ "file": file, "sheets": sheets, "names": names, "externalLinks": external, "protection": protection, "diff": diff, "active": Json::Null, "images": images.into_inner().list }),
     )
 }
 
@@ -428,7 +440,7 @@ pub fn page(data: &Json) -> String {
         "<!doctype html>\n<html lang=\"{lang}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title}</title>\n<style>\n{CSS}</style>\n</head>\n<body>\n\
          <div id=\"ribbon\"></div>\n\
          <div id=\"bar\"><input id=\"name\" type=\"text\" list=\"names\" autocomplete=\"off\" spellcheck=\"false\" aria-label=\"{name_label}\" title=\"{name_tip}\"><datalist id=\"names\"></datalist><span id=\"fxlabel\" aria-hidden=\"true\">fx</span><div id=\"fx\"></div></div>\n\
-         <div id=\"main\"><div id=\"grid\"></div><div id=\"side\"></div></div>\n\
+         <div id=\"main\"><div id=\"gridbox\"><div id=\"olcorner\" hidden></div><div id=\"olcols\" hidden></div><div id=\"olrows\" hidden></div><div id=\"grid\"></div></div><div id=\"side\"></div></div>\n\
          <div id=\"note\" hidden></div>\n<div id=\"tabs\"></div>\n<div id=\"status\"><span id=\"mode\"></span><span id=\"summary\"></span><span id=\"stats\"></span><span id=\"zoom\"></span></div>\n\
          <script>window.DATA = {embedded};</script>\n<script>\n{CHART_JS}</script>\n<script>\n{JS}</script>\n</body>\n</html>\n"
     )

@@ -13,6 +13,7 @@ pub mod extras;
 pub mod js;
 pub mod patch;
 pub(crate) mod rules;
+pub mod threads;
 pub mod view;
 
 pub use gridcraft_core::{CellRef, RangeRef, Value};

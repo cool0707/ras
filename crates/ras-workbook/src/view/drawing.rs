@@ -2018,9 +2018,23 @@ pub(crate) fn sheet_shapes(parts: &Parts, sheet: &str) -> Vec<serde_json::Value>
         let Some(drawing) = parts.xml(&d) else {
             continue;
         };
+        // The charts' parts, for what the stand-in is told of a chart (`Shape.Chart`).
+        let rels = parts.rels(&d);
+        let charted = |a: &Node, mut entry: serde_json::Value| {
+            let model = a
+                .find("graphicData")
+                .and_then(|g| g.children.iter().find(|c| c.name == "chart"))
+                .and_then(|c| c.attr("id"))
+                .and_then(|id| rels.get(id))
+                .and_then(|(_, part)| super::chart::model(parts, part));
+            if let Some(model) = model {
+                entry["chart"] = model;
+            }
+            entry
+        };
         for a in &drawing.children {
             if a.name.ends_with("Anchor") {
-                out.extend(shape_entry(a, &theme));
+                out.extend(shape_entry(a, &theme).map(|e| charted(a, e)));
             } else if a.name == "AlternateContent" {
                 // The mirror of a control (in mc:Choice) is the control's: where it is, and
                 // its place in the order of the objects.

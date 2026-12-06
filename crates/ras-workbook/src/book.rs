@@ -742,6 +742,14 @@ pub struct Book {
     own_formats: HashSet<u32>,
     /// The links to other workbooks (`ext_links`).
     links: ext_links::Links,
+    /// Where the summaries of the groups of a sheet (by its id in the model) are, when not
+    /// below and to the right (`outline`): (below, right, changed since the file was read).
+    summaries: HashMap<u64, (bool, bool, bool)>,
+    /// Edits of the file (`ras book edit`'s, as JSON without their sheet) made when the workbook
+    /// is saved, for what the stand-in keeps of a sheet (by its id in the model) outside this
+    /// workbook: the charts its program adds and changes (`charts`). (sheet, key, edit), in
+    /// the order they were first given.
+    saved_ops: Vec<(u64, String, serde_json::Value)>,
 }
 
 impl Book {
@@ -772,6 +780,7 @@ impl Book {
             book.own_formats = own_formats(&d);
             book.fix_operators(&d);
             book.links = ext_links::Links::read(&d);
+            book.read_summaries(&d);
         }
         if let Some(dir) = std::path::absolute(path)
             .ok()
@@ -803,6 +812,7 @@ impl Book {
             book.own_formats = own_formats(&d);
             book.fix_operators(&d);
             book.links = ext_links::Links::read(&d);
+            book.read_summaries(&d);
         }
         if let Some(dir) = std::path::absolute(path)
             .ok()
@@ -826,6 +836,7 @@ impl Book {
         book.own_formats = own_formats(data);
         book.fix_operators(data);
         book.links = ext_links::Links::read(data);
+        book.read_summaries(data);
         Ok(book)
     }
 
@@ -914,6 +925,8 @@ impl Book {
             advanced: HashMap::new(),
             own_formats: HashSet::new(),
             links: ext_links::Links::default(),
+            summaries: HashMap::new(),
+            saved_ops: Vec::new(),
         };
         let mut legacy: Vec<Vec<CellRef>> = vec![Vec::new(); book.model.sheets.len()];
         let mut fresh = Vec::new();
@@ -1266,6 +1279,15 @@ impl Book {
                 i += 1;
             }
         };
+        // Its rows are as high as those of the workbook's other sheets (the Normal style's font),
+        // as Excel makes a new sheet (umya-spreadsheet's has 13.5).
+        let row_height = self
+            .file
+            .sheet_collection()
+            .iter()
+            .map(|ws| ws.sheet_format_properties().default_row_height())
+            .find(|h| *h > 0.0)
+            .unwrap_or(format::DEFAULT_ROW_HEIGHT);
         let ws = self.file.new_sheet(name.clone()).map_err(|e| {
             ras_i18n::trf!(
                 "シートを追加できません（{e}）",
@@ -1273,11 +1295,35 @@ impl Book {
             )
         })?;
         ws.set_code_name(code);
+        ws.sheet_format_properties_mut()
+            .set_default_row_height(row_height);
         let last = self.file.sheet_collection().len() - 1;
         self.file.sheet_collection_mut()[at..=last].rotate_right(1);
         self.model.sheets.insert(at, Arc::new(gm::Sheet::new(name)));
+        // The names of the sheets after it stay those sheets'.
+        self.renumber_sheet_names(|i| if i >= at && i < last { i + 1 } else { i });
+        self.names = Names::default();
         self.rebuild = true;
         Ok(at)
+    }
+
+    /// The names that belong to a sheet (those of the model, and Excel's own in the file:
+    /// `_xlnm.Print_Area`, `_xlnm.Print_Titles`…) follow their sheets when the sheets are put
+    /// in another order: `to` gives the place of the sheet that was at a place.
+    fn renumber_sheet_names(&mut self, to: impl Fn(usize) -> usize) {
+        for n in &mut self.model.names {
+            if let Some(s) = n.scope.as_mut() {
+                *s = to(*s);
+            }
+        }
+        let builtin = |d: &umya_spreadsheet::DefinedName| {
+            d.has_local_sheet_id() && d.name().to_ascii_lowercase().starts_with("_xlnm.")
+        };
+        for d in self.file.defined_names_mut().iter_mut() {
+            if builtin(d) {
+                d.set_local_sheet_id(to(d.local_sheet_id() as usize) as u32);
+            }
+        }
     }
 
     pub fn delete_sheet(&mut self, si: usize) -> Result<()> {
@@ -1363,6 +1409,15 @@ impl Book {
             }
         }
         self.model.names.extend(added);
+        // Its print area and its title rows and columns too (Excel's own names of the sheet).
+        let area = self.print_area(source);
+        if !area.is_empty() {
+            self.set_print_area(at, &area)?;
+        }
+        let (rows, cols) = self.print_titles(source);
+        if rows.is_some() || cols.is_some() {
+            self.set_print_titles(at, rows, cols);
+        }
         self.relayout(at);
         self.names = Names::default();
         self.rebuild = true;
@@ -1384,6 +1439,18 @@ impl Book {
             sheets[to..=from].rotate_right(1);
             self.model.sheets[to..=from].rotate_right(1);
         }
+        self.renumber_sheet_names(|i| {
+            if i == from {
+                to
+            } else if from < to && i > from && i <= to {
+                i - 1
+            } else if to < from && i >= to && i < from {
+                i + 1
+            } else {
+                i
+            }
+        });
+        self.names = Names::default();
         self.rebuild = true;
         Ok(())
     }
@@ -1659,6 +1726,40 @@ impl Book {
     fn is_date_format(&mut self, si: usize, at: CellRef) -> bool {
         let code = self.number_format_code(si, at);
         code != "General" && self.format(&code).is_date()
+    }
+
+    /// Whether `Range.Value` of a number in the cell is a `Date`: its format shows a year, a
+    /// month, a day or an era. A time alone (`h:mm`, `[h]:mm`, `mm:ss`) and a weekday alone
+    /// (`aaa`) leave it a `Double`, as Excel 2021 gives them. ([`Read::Value`] has a
+    /// [`Val::Date`] for every number shown as a date or a time: what the grid and the edits
+    /// go by.)
+    pub(crate) fn is_date_value(&mut self, si: usize, at: CellRef) -> bool {
+        let code = self.number_format_code(si, at);
+        code != "General" && self.format(&code).is_date() && has_date_part(&code)
+    }
+
+    /// The numbers typed into cells of `r` that are shown as dates or times, as `Range.Formula`
+    /// gives them in Excel: the number itself (`46024`, `0.4375`), where [`Read::Formula`] has
+    /// what the formula bar shows (`2026/1/2`).
+    pub(crate) fn date_constants(&mut self, si: usize, r: RangeRef) -> Vec<(CellRef, String)> {
+        let mut found: Vec<(CellRef, f64)> = match self.model.sheet(si) {
+            Some(sh) => sh
+                .cells
+                .iter()
+                .filter(|(at, c)| r.contains(*at) && c.formula.is_none())
+                .filter_map(|(at, c)| match c.value {
+                    Value::Number(n) => Some((at, n)),
+                    _ => None,
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        found
+            .retain(|(at, _)| self.is_date_format(si, *at) && self.kept_formula(si, *at).is_none());
+        found
+            .into_iter()
+            .map(|(at, n)| (at, Value::Number(n).display()))
+            .collect()
     }
 
     /// The value of a cell (what it shows: its own value, or what a formula spilled into it).
@@ -2385,7 +2486,7 @@ impl Book {
                 path.display()
             )
         })?;
-        let buf = self.write_links(&buf)?;
+        let buf = self.write_saved_ops(self.write_summaries(self.write_links(&buf)?)?)?;
         Ok((path, buf))
     }
 
@@ -2415,6 +2516,8 @@ impl Book {
                     && c.width() == format::DEFAULT_COLUMN_WIDTH
                     && !c.hidden()
                     && !c.best_fit()
+                    && c.outline_level() == 0
+                    && !c.collapsed()
                     && *c.style() == umya_spreadsheet::Style::default()
             };
             let columns = ws.column_dimensions_mut();
@@ -2446,7 +2549,7 @@ impl Book {
         let written = umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf);
         self.widths_back(kept);
         written.map_err(|e| ras_i18n::trf!("保存できません（{e}）", "Cannot save ({e})"))?;
-        self.write_links(&buf)
+        self.write_saved_ops(self.write_summaries(self.write_links(&buf)?)?)
     }
 
     /// Copies the cells of the engine's model into the file.
@@ -2751,6 +2854,8 @@ fn to_array(rows: &[Vec<Val>]) -> Array {
     Array::new(height, width, data).unwrap_or_else(|| Array::scalar(Value::Empty))
 }
 
+mod charts;
+mod columns;
 pub(crate) mod cond;
 mod edit;
 mod era;
@@ -2761,8 +2866,11 @@ pub(crate) use format::{DEFAULT_ROW_HEIGHT, width_of_px};
 mod inspect;
 mod links;
 mod notes;
+mod outline;
 mod pages;
+pub use pages::BreakMove;
 mod paste;
+mod print;
 pub mod rich;
 mod rules;
 pub mod search;
@@ -2770,11 +2878,13 @@ mod sheet_view;
 pub mod snapshot;
 mod sort;
 pub(crate) mod tables;
+mod threads;
 mod transfer;
 mod valid;
 pub mod view;
 mod window;
 
+pub use columns::{FieldFormat, TextColumns};
 pub(crate) use edit::{adjusted, moved};
 pub use gridcraft_model::FilterCriterion;
 pub use inspect::{
@@ -2789,6 +2899,55 @@ pub use view::{VIEW_COLS, VIEW_ROWS};
 
 #[cfg(test)]
 mod tests;
+
+/// Whether a number format that shows dates or times (`NumberFormat::is_date`) shows a part of
+/// the date: a year (`y`), a day (`d`), an era (`g`, `e`) or a month (`m` that is not minutes:
+/// not after hours, not before seconds).
+fn has_date_part(code: &str) -> bool {
+    // The letters outside quotes, brackets and escapes.
+    let mut letters = String::new();
+    let mut chars = code.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                for q in chars.by_ref() {
+                    if q == '"' {
+                        break;
+                    }
+                }
+            }
+            '[' => {
+                // (`[h]`, `[mm]`, `[s]`: the time elapsed; colors and conditions are left out.)
+                let inside: String = chars.by_ref().take_while(|q| *q != ']').collect();
+                let inside = inside.to_ascii_lowercase();
+                if !inside.is_empty() && inside.chars().all(|q| matches!(q, 'h' | 'm' | 's')) {
+                    letters.push_str(&inside);
+                }
+            }
+            '\\' | '_' | '*' => {
+                chars.next();
+            }
+            ';' => break,
+            c if c.is_ascii_alphabetic() => letters.push(c.to_ascii_lowercase()),
+            _ => {}
+        }
+    }
+    // (AM/PM and A/P are of the time.)
+    let letters = letters.replace("ampm", "").replace("ap", "");
+    if letters.contains(['y', 'd', 'g', 'e']) {
+        return true;
+    }
+    // Runs of the same letter, in order: `h`, `m`, `s`.
+    let mut runs: Vec<char> = Vec::new();
+    for c in letters.chars() {
+        if runs.last() != Some(&c) {
+            runs.push(c);
+        }
+    }
+    runs.iter()
+        .enumerate()
+        .any(|(i, c)| *c == 'm' && !(i > 0 && runs[i - 1] == 'h') && runs.get(i + 1) != Some(&'s'))
+}
 
 /// The name Excel keeps the print area of a sheet in.
 const PRINT_AREA: &str = "_xlnm.Print_Area";

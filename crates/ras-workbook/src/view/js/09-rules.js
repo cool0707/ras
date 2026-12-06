@@ -831,7 +831,76 @@
         input.select();
     }
     // "シートを表示しない": the next visible sheet is shown in its place.
+    // ---- 校閲 > ブックの保護 (シート構成): while the structure of the workbook is protected,
+    // its sheets are not added, deleted, renamed, moved, copied, hidden or shown, nor their
+    // tabs colored, as in Excel.
+    const bookProtection = data.protection || null;
+    const BOOK_PROTECTED = T("ブックは保護されています。変更できません。", "Workbook is protected and cannot be changed.");
+    const STRUCTURE_OPS = ["sheet", "moveSheet", "sheetVisible", "tabColor"];
+    function structureLocked() {
+        if (!bookProtection) return false;
+        showError(BOOK_PROTECTED);
+        return true;
+    }
+    // "シート構成とウィンドウの保護": a password (asked again); on a protected workbook, the
+    // protection is taken off (with its password, when it has one).
+    function askProtectBook() {
+        if (!editable || busy || runMode) return;
+        if (entry) commit(null);
+        if (bookProtection) {
+            const op = { op: "protectWorkbook", on: false, password: "" };
+            if (!bookProtection.password) {
+                postEdit([op]);
+                return;
+            }
+            const form = openDialog(T("ブック保護の解除", "Unprotect Workbook"), "protectdlg");
+            const input = field(form, T("パスワード", "Password"), "password");
+            dialogButtons(form);
+            form.addEventListener("submit", (e) => {
+                e.preventDefault();
+                closeDialog();
+                postEdit([{ ...op, password: input.value }]);
+            });
+            input.focus();
+            return;
+        }
+        const form = openDialog(T("シート構成とウィンドウの保護", "Protect Structure and Windows"), "protectdlg");
+        const password = field(form, T("パスワード (省略可)", "Password (optional)"), "password");
+        password.autocomplete = "new-password";
+        form.appendChild(el("div", "lbl", T("保護対象", "Protect workbook for")));
+        const structure = check(form, T("シート構成", "Structure"), true);
+        // (Excel 2013 and later do not protect the windows.)
+        check(form, T("ウィンドウ", "Windows"), false).disabled = true;
+        const ok = dialogButtons(form).querySelector(".ok");
+        structure.addEventListener("change", () => (ok.disabled = !structure.checked));
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            const op = { op: "protectWorkbook", password: password.value };
+            if (!password.value) {
+                closeDialog();
+                postEdit([op]);
+                return;
+            }
+            // "パスワードの確認".
+            const again = openDialog(T("パスワードの確認", "Confirm Password"), "protectdlg");
+            const input = field(again, T("パスワードをもう一度入力してください。", "Reenter password to proceed."), "password");
+            again.appendChild(el("div", "note", T("注意: 忘れてしまったパスワードは回復できません。パスワードとそれに対応するブック名とシート名を一覧にして、安全な場所に保管することをお勧めします (パスワードは大文字と小文字が区別されることに注意してください)。", "Caution: If you lose or forget the password, it cannot be recovered. It is advisable to keep a list of passwords and their corresponding workbook and sheet names in a safe place. (Remember that passwords are case-sensitive.)")));
+            dialogButtons(again);
+            again.addEventListener("submit", (e2) => {
+                e2.preventDefault();
+                closeDialog();
+                if (input.value !== password.value) {
+                    showError(T("確認のパスワードが一致しません。", "Confirmation password is not identical."));
+                    return;
+                }
+                postEdit([op]);
+            });
+            input.focus();
+        });
+        password.focus();
+    }
     function hideSheet(sheet) {
+        if (structureLocked()) return;
         if (!editable || busy) return;
         const visible = data.sheets.filter((s) => s.visible === "visible");
         if (sheet.visible !== "visible") return;
@@ -846,6 +915,7 @@
     }
     // "シートの再表示": the hidden sheets, any of them shown again.
     function askUnhideSheets() {
+        if (structureLocked()) return;
         if (!editable || busy) return;
         const hidden = data.sheets.filter((s) => s.visible !== "visible");
         if (!hidden.length) return;
@@ -870,6 +940,7 @@
     }
     // "シートの移動またはコピー": before which sheet (or at the end), moved or a copy.
     function askMoveOrCopy(sheet) {
+        if (structureLocked()) return;
         if (!editable || busy) return;
         if (entry) commit(null);
         const form = openDialog(T("シートの移動またはコピー", "Move or Copy"), "movedlg");
@@ -1039,19 +1110,29 @@
             if (o.sheet && o.sheet !== sheet.name) return false;
             switch (o.op) {
                 case "protect":
+                case "protectWorkbook":
                 case "sheetVisible":
                 case "moveSheet":
                 case "tabColor":
                 case "name":
                 case "view":
                 case "printArea":
+                case "pageSetup":
                 case "pageBreak":
                     return false;
+                // (Excel offers neither on a protected sheet.)
+                case "group":
+                case "ungroup":
+                case "outline":
+                    return true;
                 case "showAll":
                     return !allow.autoFilter;
                 case "set":
                 case "clear":
                     return !unlockedRange(o.range);
+                // (What it writes beside its cells is not checked: Excel does not offer it at all.)
+                case "textToColumns":
+                    return true;
                 case "values":
                     return !unlockedRange(o.at, [o.rows.length, Math.max(1, ...o.rows.map((row) => row.length))]);
                 case "copy":
@@ -1064,6 +1145,9 @@
                     return !unlockedRange(o.range);
                 case "link":
                     return !allow.insertHyperlinks || !unlockedRange(o.range);
+                // (Comments are objects of the sheet, as notes are.)
+                case "comment":
+                    return !allow.objects;
                 case "format":
                 case "clearFormats":
                 case "merge":

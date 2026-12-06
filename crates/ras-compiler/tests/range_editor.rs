@@ -155,7 +155,7 @@ fn hover_tells_whether_the_stand_in_has_the_member() {
     let src = r#"
 export function g(r: Excel.Range) {
     r.clearContents();
-    r.textToColumns();
+    r.removeSubtotal();
     const v = r.value;
 }
 "#;
@@ -164,7 +164,7 @@ export function g(r: Excel.Range) {
         h.contains("Excel 互換レイヤー（RAS 上の実行）: 使える"),
         "{h}"
     );
-    let h = hover(src, "r.textToC");
+    let h = hover(src, "r.removeSub");
     assert!(
         h.contains("Excel 互換レイヤー（RAS 上の実行）: 無い（実行時エラー 438）"),
         "{h}"

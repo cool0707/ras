@@ -96,6 +96,28 @@ pub fn split_criterion(text: &str) -> (&str, &str) {
     ("", text)
 }
 
+/// A filter by a color or an icon as the edit `filterBy` of `ras book edit` says it (None for
+/// the other criteria, which the file model holds).
+pub(crate) fn filter_edit(column: u32, c: &gm::FilterCriterion) -> Option<serde_json::Value> {
+    use serde_json::json;
+    let hex = |c: &gm::Color, none: &str| match c {
+        gm::Color::Rgb(rgb) => format!("#{rgb:06X}"),
+        _ => none.to_string(),
+    };
+    let mut op = match c {
+        gm::FilterCriterion::FillColor(c) => json!({ "fillColor": hex(c, "none") }),
+        gm::FilterCriterion::FontColor(c) => json!({ "fontColor": hex(c, "auto") }),
+        gm::FilterCriterion::Icon { set, id: Some(id) } => {
+            json!({ "icon": { "set": set, "index": id + 1 } })
+        }
+        gm::FilterCriterion::Icon { id: None, .. } => json!({ "icon": "none" }),
+        _ => return None,
+    };
+    op["op"] = json!("filterBy");
+    op["column"] = json!(gridcraft_core::addr::col_to_letters(column));
+    Some(op)
+}
+
 /// A cell as filters see it.
 struct Shown {
     value: Value,
@@ -165,7 +187,7 @@ impl Book {
 
     // ---- hidden rows and columns
 
-    fn hide(&mut self, si: usize, columns: bool, index: u32, hidden: bool) -> bool {
+    pub(super) fn hide(&mut self, si: usize, columns: bool, index: u32, hidden: bool) -> bool {
         let Some(sh) = self.model.sheet_mut(si) else {
             return false;
         };
@@ -230,6 +252,7 @@ impl Book {
         if changed {
             // SUBTOTAL and AGGREGATE leave hidden rows out.
             self.rebuild = true;
+            self.outline_hidden(si, columns, lo, hi);
         }
         Ok(())
     }
@@ -608,6 +631,7 @@ impl Book {
     pub fn set_auto_filter(&mut self, si: usize, r: Option<RangeRef>) -> Result<()> {
         self.check_sheet(si)?;
         self.show_all(si)?;
+        self.forget_color_filters(si);
         if let Some(sh) = self.model.sheet_mut(si) {
             sh.autofilter = r.map(|range| gm::AutoFilter {
                 range,
@@ -641,12 +665,64 @@ impl Book {
             .into());
         }
         f.criteria.retain(|(c, _)| *c != offset);
+        let column = f.range.start.col + offset;
+        // A filter by a color or an icon is written into the saved file as the edit of
+        // `ras book edit` writes it (umya-spreadsheet has no place for it).
+        let kept = criterion.as_ref().and_then(|c| filter_edit(column, c));
         if let Some(c) = criterion {
             f.criteria.push((offset, c));
             f.criteria.sort_by_key(|(c, _)| *c);
         }
+        self.set_saved_op(si, &format!("filter:{offset}"), kept)?;
         self.apply_filter(si);
         Ok(())
+    }
+
+    /// The filters by a color or an icon the file `data` has (umya-spreadsheet keeps them as
+    /// read, without telling what they are): the filters of the sheets get them, and they are
+    /// written again when the workbook is saved.
+    pub(super) fn read_color_filters(&mut self, data: &[u8]) {
+        let Ok(extras) = crate::patch::sheet_extras(data) else {
+            return;
+        };
+        for (name, x) in extras {
+            let Some(si) = self.find_sheet(&name) else {
+                continue;
+            };
+            // (What stood for a filter the file did not tell of goes: it is told now.)
+            let unknown = gm::FilterCriterion::Values {
+                values: Vec::new(),
+                blanks: false,
+            };
+            if let Some(f) = self.model.sheet_mut(si).and_then(|s| s.autofilter.as_mut()) {
+                if !x.filters.is_empty() && f.criteria == [(0, unknown)] {
+                    f.criteria.clear();
+                }
+            }
+            for (offset, c) in x.filters {
+                let Some(f) = self.model.sheet_mut(si).and_then(|s| s.autofilter.as_mut()) else {
+                    continue;
+                };
+                if offset >= f.range.width() || f.criteria.iter().any(|(o, _)| *o == offset) {
+                    continue;
+                }
+                let column = f.range.start.col + offset;
+                let kept = filter_edit(column, &c);
+                f.criteria.push((offset, c));
+                f.criteria.sort_by_key(|(c, _)| *c);
+                let _ = self.set_saved_op(si, &format!("filter:{offset}"), kept);
+            }
+        }
+    }
+
+    /// The filters by a color or an icon are no longer to be written (the filter is gone, or
+    /// shows every row).
+    fn forget_color_filters(&mut self, si: usize) {
+        let Some(uid) = self.model.sheet(si).map(|s| s.uid.get()) else {
+            return;
+        };
+        self.saved_ops
+            .retain(|(s, key, _)| !(*s == uid && key.starts_with("filter:")));
     }
 
     /// Whether rows of the sheet are filtered (`Worksheet.FilterMode`).
@@ -678,6 +754,7 @@ impl Book {
         if let Some(r) = self.advanced.remove(&uid) {
             self.set_hidden(si, false, r.start.row, r.end.row, false)?;
         }
+        self.forget_color_filters(si);
         let filtered = self
             .model
             .sheet_mut(si)
@@ -816,7 +893,84 @@ impl Book {
                         pass[i] &= matches!(c.value, Value::Number(x) if (x > mean) == *above && x != mean);
                     }
                 }
-                _ => {}
+                // By what the cells show: the fill, the font's color or the icon the
+                // conditional formats give them, else the cells' own (as Excel 2021 filters).
+                gm::FilterCriterion::FillColor(_)
+                | gm::FilterCriterion::FontColor(_)
+                | gm::FilterCriterion::Icon { .. } => {
+                    let Some((first, end)) = rows.first().zip(rows.last()) else {
+                        continue;
+                    };
+                    let column = RangeRef::new(CellRef::new(*first, col), CellRef::new(*end, col));
+                    let theme = self.file.theme().clone();
+                    let fx = self.cond_effects(si, column, &|c| super::view::css_color(c, &theme));
+                    let hex = |s: &str| u32::from_str_radix(s.trim_start_matches('#'), 16).ok();
+                    let own = |book: &mut Book, at: CellRef, prop: &str| -> Option<f64> {
+                        match book.format_of(si, RangeRef::cell(at), prop) {
+                            Ok(Some(super::Val::Num(n))) => Some(n),
+                            _ => None,
+                        }
+                    };
+                    // (The formats give colors as VBA does, blue first.)
+                    let rgb = |n: f64| super::format::bgr(n as u32) as u32;
+                    for (i, row) in rows.iter().enumerate() {
+                        let at = CellRef::new(*row, col);
+                        let f = fx.get(&(at.row, at.col));
+                        pass[i] &= match criterion {
+                            gm::FilterCriterion::FillColor(wanted) => {
+                                let shown = match f.and_then(|f| f.fill.as_deref()) {
+                                    Some(css) => hex(css),
+                                    // xlNone: no fill.
+                                    None if own(self, at, "interior.pattern") == Some(-4142.0) => {
+                                        None
+                                    }
+                                    None => own(self, at, "interior.color").map(rgb),
+                                };
+                                match wanted {
+                                    gm::Color::Rgb(c) => shown == Some(*c),
+                                    _ => shown.is_none(),
+                                }
+                            }
+                            gm::FilterCriterion::FontColor(wanted) => {
+                                let shown = match f.and_then(|f| f.color.as_deref()) {
+                                    Some(css) => hex(css),
+                                    // The font has no color of its own: none, the automatic one,
+                                    // or the text color of the theme, which is what a font is
+                                    // given when nothing is chosen (Excel 2021 takes all three
+                                    // for "自動").
+                                    None if {
+                                        let style = self.style_at(si, at);
+                                        style.font().map(|f| f.color()).is_none_or(|c| {
+                                            !c.has_value()
+                                                || c.automatic()
+                                                || (c.theme_index() == 1
+                                                    && c.tint() == 0.0
+                                                    && c.indexed() == 0)
+                                        })
+                                    } =>
+                                    {
+                                        None
+                                    }
+                                    None => own(self, at, "font.color").map(rgb),
+                                };
+                                match wanted {
+                                    gm::Color::Rgb(c) => shown == Some(*c),
+                                    _ => shown.is_none(),
+                                }
+                            }
+                            gm::FilterCriterion::Icon { set, id } => {
+                                let icon = f.and_then(|f| f.icon.as_ref());
+                                match id {
+                                    Some(id) => {
+                                        icon.is_some_and(|(s, i)| s == set && *i == *id as usize)
+                                    }
+                                    None => icon.is_none(),
+                                }
+                            }
+                            _ => true,
+                        };
+                    }
+                }
             }
         }
         let mut changed = false;

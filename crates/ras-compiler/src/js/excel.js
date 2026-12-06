@@ -43,6 +43,46 @@ const INTERIOR = new Set(["color", "colorindex", "pattern", "patterncolor"]);
 const BORDER = new Set(["linestyle", "weight", "color", "colorindex"]);
 const REMEMBERED = { themecolor: null, tintandshade: 0, themefont: 0, fontstyle: "標準", patterncolorindex: -4105, patterntintandshade: 0, style: "Normal" };
 const WORKBOOK = ["Workbook", "ThisWorkbook"];
+// What `Range.TextToColumns` was last told (Excel keeps it for the calls that do not say).
+const textColumns = { dataType: 1, qualifier: 1, consecutive: false, tab: true, semicolon: false, comma: false, space: false, other: false, otherChar: "" };
+// The settings of `PageSetup` kept in the workbook: how each reads the sheet's page setup
+// (`Book.pageSetup`) and what change (the edit `pageSetup` of `ras book edit`) a value makes
+// of it (undefined: Excel refuses the value).
+const PAGE_SETUP = (() => {
+    const number = (v) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+    const whole = (v) => (number(v) === undefined ? undefined : Math.trunc(v));
+    const flag = (v) => (typeof v === "boolean" ? v : number(v) === undefined ? undefined : v !== 0);
+    const out = {};
+    const add = (name, get, set) => (out[name.toLowerCase()] = { name, get, set });
+    add("Orientation", (p) => (p.orientation === "landscape" ? 2 : 1), (v) => (v === 1 ? { orientation: "portrait" } : v === 2 ? { orientation: "landscape" } : undefined));
+    add("PaperSize", (p) => p.paperSize, (v) => (whole(v) >= 1 ? { paperSize: whole(v) } : undefined));
+    // (False: the sheet is fitted to the pages of FitToPagesWide and FitToPagesTall.)
+    add("Zoom", (p) => (p.fit ? false : p.scale), (v) => (v === false ? { fitToPages: true } : whole(v) >= 10 && whole(v) <= 400 ? { scale: whole(v) } : undefined));
+    for (const [name, key] of [["FitToPagesWide", "fitWide"], ["FitToPagesTall", "fitTall"]])
+        add(name, (p) => (p[key] === 0 ? false : p[key]), (v) => (v === false ? { [key]: 0 } : whole(v) >= 1 ? { [key]: whole(v) } : undefined));
+    ["Left", "Right", "Top", "Bottom", "Header", "Footer"].forEach((side, i) =>
+        add(`${side}Margin`, (p) => p.margins[i] * 72, (v) => (number(v) === undefined ? undefined : { margins: { [side.toLowerCase()]: v, unit: "pt" } })),
+    );
+    for (const [name, key] of [["CenterHorizontally", "centerHorizontally"], ["CenterVertically", "centerVertically"], ["PrintGridlines", "printGridlines"], ["PrintHeadings", "printHeadings"], ["BlackAndWhite", "blackAndWhite"]])
+        add(name, (p) => p[key], (v) => (flag(v) === undefined ? undefined : { [key]: flag(v) }));
+    add("Order", (p) => (p.order === "overThenDown" ? 2 : 1), (v) => (v === 1 ? { order: "downThenOver" } : v === 2 ? { order: "overThenDown" } : undefined));
+    // (xlAutomatic: numbered from 1, or on from the sheet printed before.)
+    add("FirstPageNumber", (p) => (p.firstPageNumber === null ? -4105 : p.firstPageNumber), (v) => (v === -4105 ? { firstPageNumber: "auto" } : whole(v) === undefined ? undefined : { firstPageNumber: whole(v) }));
+    for (const [key, part] of [["header", "Header"], ["footer", "Footer"]])
+        ["Left", "Center", "Right"].forEach((side, i) =>
+            add(`${side}${part}`, (p) => p[key][i], (v) => (typeof v === "string" || typeof v === "number" ? { [key]: { [side.toLowerCase()]: String(v) } } : undefined)),
+        );
+    const letters = (c) => {
+        let s = "";
+        for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+        return s;
+    };
+    add("PrintTitleRows", (p) => (p.titleRows ? `$${p.titleRows[0] + 1}:$${p.titleRows[1] + 1}` : ""), (v) => (v === false || v === "" ? { titleRows: false } : typeof v === "string" ? { titleRows: v } : undefined));
+    add("PrintTitleColumns", (p) => (p.titleColumns ? `$${letters(p.titleColumns[0])}:$${letters(p.titleColumns[1])}` : ""), (v) => (v === false || v === "" ? { titleColumns: false } : typeof v === "string" ? { titleColumns: v } : undefined));
+    return out;
+})();
+// What the settings of `PageSetup` that are only remembered give before they are set.
+const PAGE_DEFAULTS = { draft: false, printcomments: -4142, printerrors: 0, printnotes: false, differentfirstpageheaderfooter: false, oddandevenpagesheaderfooter: false, scalewithdocheaderfooter: true, alignmarginsheaderfooter: true };
 // `NumberFormatLocal` of a Japanese Excel, where it is not `NumberFormat`: the short date of the
 // system (the built-in formats 14 and 22) is spelled by `NumberFormat` as the United States do.
 const LOCAL_FORMATS = { General: "G/標準", "m/d/yyyy": "yyyy/m/d", "m/d/yyyy h:mm": "yyyy/m/d h:mm" };
@@ -138,6 +178,15 @@ module.exports = function createExcel(rt, addon, options) {
         } catch (e) {
             if (e instanceof RasError) throw e;
             throw new RasError(String((e && e.message) || e), 1004, "Microsoft Excel");
+        }
+    }
+    /** Runs `f`; what the workbook refuses is Excel's run-time error 1004 saying `message`. */
+    function refused(message, f) {
+        try {
+            return f();
+        } catch (e) {
+            if (e instanceof RasError && e.code !== 1004) throw e;
+            throw new RasError(message, 1004, "Microsoft Excel");
         }
     }
     function toBook(v) {
@@ -1086,6 +1135,21 @@ module.exports = function createExcel(rt, addon, options) {
             let criterion = null;
             if (op >= 3 && op <= 6) {
                 criterion = { kind: "top", bottom: op === 4 || op === 6, percent: op >= 5, count: number(criteria1, 10) };
+            } else if (op === 8 || op === 9) {
+                // xlFilterCellColor / xlFilterFontColor: the rows whose cell shows the color
+                // (its own, or the one a conditional format gives it).
+                if (c1 === undefined) fail(L("AutoFilter の Criteria1（色）", "Criteria1 (the color) of AutoFilter"));
+                criterion = { kind: op === 8 ? "fill" : "font", color: rt.cnum(c1) };
+            } else if (op === 12 || op === 13) {
+                // xlFilterNoFill / xlFilterAutomaticFontColor.
+                criterion = { kind: op === 12 ? "fill" : "font", color: null };
+            } else if (op === 10) {
+                // xlFilterIcon: an icon of `Workbook.IconSets`.
+                if (!(c1 && c1.$typeName === "Icon")) fail(L("AutoFilter の Criteria1（アイコン）", "Criteria1 (the icon) of AutoFilter"));
+                criterion = { kind: "icon", set: c1.$set, index: c1.Index };
+            } else if (op === 14) {
+                // xlFilterNoIcon.
+                criterion = { kind: "icon" };
             } else if (Array.isArray(c1)) {
                 const values = c1.flat().map((v) => rt.cstr(v).replace(/^=/, ""));
                 criterion = { kind: "values", values: values.filter((v) => v !== ""), blanks: values.includes("") };
@@ -1093,7 +1157,7 @@ module.exports = function createExcel(rt, addon, options) {
                 const c2 = opt(criteria2);
                 criterion = { kind: "custom", a: comparison(c1), b: c2 === undefined ? null : comparison(c2), and: op !== 2 };
             } else if (op > 7) {
-                fail(L("色やアイコンによるフィルターには対応していません", "filtering by color or icon is not supported"));
+                fail(L("日付などの動的なフィルター（xlFilterDynamic）には対応していません", "dynamic filters (xlFilterDynamic) are not supported"));
             }
             book(() => b.setFilter(i, f, criterion));
             calculated(sheet.$wb, false);
@@ -1250,24 +1314,45 @@ module.exports = function createExcel(rt, addon, options) {
             const e = noteAt(this.$sheet, this.$r1, this.$c1);
             return e === undefined ? null : new Comment(this.$sheet, this.$r1, this.$c1);
         }
+        /** `CommentThreaded`: the threaded comment of the first cell, Nothing when it has none. */
+        get CommentThreaded() {
+            const t = threadAt(this.$sheet, this.$r1, this.$c1);
+            return t === undefined ? null : new CommentThreaded(this.$sheet, this.$r1, this.$c1, null);
+        }
+        /**
+         * `AddCommentThreaded(Text)`: a threaded comment (校閲 > 新しいコメント) on the first cell,
+         * by the user (`Application.UserName`), now. A cell that has a comment or a note
+         * refuses it (error 1004).
+         */
+        AddCommentThreaded(text) {
+            const sheet = this.$sheet;
+            if (threadAt(sheet, this.$r1, this.$c1) !== undefined) fail(L("セルにはすでにコメントがあります", "the cell already has a comment"));
+            if (noteAt(sheet, this.$r1, this.$c1) !== undefined) fail(L("セルにはすでにメモがあります", "the cell already has a note"));
+            changeThread(sheet, this.$r1, this.$c1, { add: true, text: rt.cstr(text) });
+            return new CommentThreaded(sheet, this.$r1, this.$c1, null);
+        }
         /** `AddComment`: a note on the first cell (Excel refuses a cell that has one). */
         AddComment(text) {
             const sheet = this.$sheet;
             if (noteAt(sheet, this.$r1, this.$c1) !== undefined) fail(L("セルにはすでにメモがあります", "the cell already has a comment"));
+            if (threadAt(sheet, this.$r1, this.$c1) !== undefined) fail(L("セルにはすでにコメントがあります", "the cell already has a threaded comment"));
             sheet.$wb.$changed();
             const t = opt(text) === undefined ? "" : rt.cstr(text);
             book(() => this.$book.setNote(this.$i, this.$r1, this.$c1, t, rt.cstr(app.UserName)));
             notesOf(this.$sheet).added(this.$r1, this.$c1);
             return new Comment(sheet, this.$r1, this.$c1);
         }
-        /** `ClearComments`: the notes of the cells taken away. */
+        /** `ClearComments`: the notes and the threaded comments of the cells taken away. */
         ClearComments() {
             const sheet = this.$sheet;
+            const inside = (row, col) => this.$list().some((a) => row >= a.$r1 && row <= a.$r2 && col >= a.$c1 && col <= a.$c2);
             const notes = book(() => this.$book.notes(this.$i));
-            const gone = notes.filter((n) => this.$list().some((a) => n.row >= a.$r1 && n.row <= a.$r2 && n.col >= a.$c1 && n.col <= a.$c2));
-            if (gone.length === 0) return;
+            const gone = notes.filter((n) => inside(n.row, n.col));
+            const threads = threadsOf(sheet).filter((t) => inside(t.r + 1, t.c + 1));
+            if (gone.length === 0 && threads.length === 0) return;
             sheet.$wb.$changed();
             for (const n of gone) book(() => this.$book.setNote(this.$i, n.row, n.col, null, ""));
+            for (const t of threads) changeThread(sheet, t.r + 1, t.c + 1, { off: true });
         }
 
         // ---- where the cells are (points), from the widths of the columns and the heights of the rows
@@ -1359,6 +1444,42 @@ module.exports = function createExcel(rt, addon, options) {
             this.$each((a, b, i) => b.autoFit(i, ...a.$bounds(), columns), true);
             return true;
         }
+        /**
+         * `TextToColumns`: the texts of one column taken apart at delimiters (`xlDelimited`) or
+         * at fixed widths (`xlFixedWidth`, the starts of the fields in `FieldInfo`) and entered
+         * from `Destination` on (over the column without one), as if typed. What is not given
+         * is as the call before left it, as in Excel (at first: at tabs, with the qualifier `"`).
+         */
+        TextToColumns(destination, dataType, textQualifier, consecutiveDelimiter, tab, semicolon, comma, space, other, otherChar, fieldInfo) {
+            // (Kept for the next call once this one has worked.)
+            const m = { ...textColumns };
+            const given = { dataType: [dataType, rt.cnum], qualifier: [textQualifier, rt.cnum], consecutive: [consecutiveDelimiter, rt.cbool], tab: [tab, rt.cbool], semicolon: [semicolon, rt.cbool], comma: [comma, rt.cbool], space: [space, rt.cbool], other: [other, rt.cbool], otherChar: [otherChar, rt.cstr] };
+            for (const [key, [v, read]] of Object.entries(given)) if (opt(v) !== undefined) m[key] = read(v);
+            // `FieldInfo`: pairs of a field's number (xlDelimited; a start, xlFixedWidth) and its XlColumnDataType.
+            const pairs = (opt(fieldInfo) === undefined ? [] : fieldInfo instanceof rt.VbArray ? fieldInfo.toNested() : fieldInfo).map((p) => (p instanceof rt.VbArray ? p.toNested() : p).map((x) => rt.cnum(x)));
+            const format = (t) => ({ 1: "general", 2: "text", 3: "mdy", 4: "dmy", 5: "ymd", 6: "myd", 7: "dym", 8: "ydm", 9: "skip" })[t] || "general";
+            const how = { consecutive: m.consecutive, qualifier: m.qualifier === 2 ? "'" : m.qualifier === -4142 ? "none" : '"', formats: [] };
+            if (m.dataType === 2) {
+                how.fixedWidth = pairs.map((p) => p[0]).filter((start) => start > 0);
+                how.formats = pairs.map((p) => format(p[1]));
+            } else {
+                Object.assign(how, { tab: m.tab, semicolon: m.semicolon, comma: m.comma, space: m.space });
+                if (m.other && m.otherChar !== "") how.other = m.otherChar[0];
+                for (const [n, t] of pairs) if (n >= 1) how.formats[n - 1] = format(t);
+                how.formats = Array.from(how.formats, (f) => f || "general");
+            }
+            const dest = opt(destination);
+            if (dest !== undefined && !(dest instanceof Range && dest.$sheet === this.$sheet)) fail(L("表示先がこのシートの範囲ではありません", "the destination is not a range of this sheet"));
+            // (Several columns: of the first area, as Excel says it.)
+            const source = this.$single();
+            clip = null;
+            this.$sheet.$wb.$changed();
+            const written = book(() => source.$book.textToColumns(source.$i, ...source.$bounds(), dest ? [dest.$r1, dest.$c1] : null, how));
+            Object.assign(textColumns, m);
+            // (Excel raises no `Change` for the cells written.)
+            if (written) calculated(this.$sheet.$wb, false);
+            return true;
+        }
         Merge(across) {
             const each = flag(across, false);
             this.$each((a, b, i) => b.merge(i, ...a.$bounds(), each));
@@ -1389,6 +1510,77 @@ module.exports = function createExcel(rt, addon, options) {
             objectsOf(this.$sheet);
             this.$each((a, b, i) => b.setHidden(i, columns, ...span(a), hidden), true);
             calculated(this.$sheet.$wb, false);
+        }
+        // ---- the outline (データ > アウトライン): groups of whole rows or columns
+        /**
+         * Whether an outline member is about the columns: of `Rows` / `Columns`, or of whole rows
+         * or columns. Of other cells null (`loose`: the columns, as `Group` takes them in Excel).
+         */
+        $outlineColumns(loose) {
+            if (this.$mode === "rows") return false;
+            if (this.$mode === "cols") return true;
+            if (this.$isRows()) return false;
+            if (this.$isCols()) return true;
+            return loose ? true : null;
+        }
+        $grouped(on) {
+            const columns = this.$outlineColumns(true);
+            objectsOf(this.$sheet);
+            const message = on ? L("Range クラスの Group メソッドが失敗しました。", "Group method of Range class failed") : L("Range クラスの Ungroup メソッドが失敗しました。", "Ungroup method of Range class failed");
+            refused(message, () => this.$each((a, b, i) => b.groupLines(i, columns, ...(columns ? [a.$c1, a.$c2] : [a.$r1, a.$r2]), on), true));
+            return true;
+        }
+        /** `Group`: the rows (the columns) one level deeper in the outline; of cells, their columns. */
+        Group() {
+            return this.$grouped(true);
+        }
+        Ungroup() {
+            return this.$grouped(false);
+        }
+        /** `OutlineLevel`: 1 (in no group) to 8, of rows or columns; Null when they differ. */
+        get OutlineLevel() {
+            const columns = this.$outlineColumns(false);
+            if (columns === null) throw new RasError(L("Range クラスの OutlineLevel プロパティを取得できません。", "Unable to get the OutlineLevel property of the Range class"), 1004, "Microsoft Excel");
+            const level = book(() => this.$book.outlineLevel(this.$i, columns, ...(columns ? [this.$c1, this.$c2] : [this.$r1, this.$r2])));
+            return level === null ? rt.Null : level;
+        }
+        set OutlineLevel(v) {
+            const columns = this.$outlineColumns(false);
+            const message = L("Range クラスの OutlineLevel プロパティを設定できません。", "Unable to set the OutlineLevel property of the Range class");
+            if (columns === null) throw new RasError(message, 1004, "Microsoft Excel");
+            const level = rt.cnum(v);
+            objectsOf(this.$sheet);
+            refused(message, () => this.$each((a, b, i) => b.setOutlineLevel(i, columns, ...(columns ? [a.$c1, a.$c2] : [a.$r1, a.$r2]), level), true));
+        }
+        /**
+         * `ShowDetail` of one row or column: false when the rows (columns) it sums up are
+         * hidden. Set, they are hidden or shown again; a row of a group stands for the row that
+         * sums the group up.
+         */
+        $detailLine(message) {
+            const columns = this.$outlineColumns(false);
+            const one = columns === null ? false : this.$rest.length === 0 && (columns ? this.$c1 === this.$c2 : this.$r1 === this.$r2);
+            if (!one) throw new RasError(message, 1004, "Microsoft Excel");
+            return [columns, columns ? this.$c1 : this.$r1];
+        }
+        get ShowDetail() {
+            const [columns, at] = this.$detailLine(L("Range クラスの ShowDetail プロパティを取得できません。", "Unable to get the ShowDetail property of the Range class"));
+            return book(() => this.$book.showDetail(this.$i, columns, at));
+        }
+        set ShowDetail(v) {
+            const message = L("Range クラスの ShowDetail プロパティを設定できません。", "Unable to set the ShowDetail property of the Range class");
+            const [columns, at] = this.$detailLine(message);
+            const show = rt.cbool(v);
+            objectsOf(this.$sheet);
+            refused(message, () => this.$each((a, b, i) => b.setShowDetail(i, columns, at, show), true));
+            calculated(this.$sheet.$wb, false);
+        }
+        /** `ClearOutline`: the rows and columns of the range (of one cell: of the sheet) in no group. */
+        ClearOutline() {
+            objectsOf(this.$sheet);
+            this.$each((a, b, i) => b.clearOutline(i, a.$bounds()), true);
+            calculated(this.$sheet.$wb, false);
+            return true;
         }
         get Style() {
             const v = remembered(this.$sheet.$formats, this.$key).get("style");
@@ -1511,6 +1703,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         set Name(v) {
             const name = rt.cstr(v);
+            this.$wb.$structure();
             this.$wb.$changed();
             book(() => this.$wb.$book.renameSheet(this.$index(), name));
         }
@@ -1525,6 +1718,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         set Visible(v) {
             const n = typeof v === "boolean" ? (v ? -1 : 0) : rt.cnum(v);
+            this.$wb.$structure();
             this.$wb.$changed();
             book(() => this.$wb.$book.setVisible(this.$index(), n === 0 ? 0 : n === 2 ? 2 : -1));
         }
@@ -1595,6 +1789,11 @@ module.exports = function createExcel(rt, addon, options) {
         get Shapes() {
             return new Shapes(this);
         }
+        /** `ChartObjects`: the charts on the sheet. */
+        ChartObjects(index) {
+            const all = new ChartObjects(this);
+            return opt(index) === undefined ? all : all.Item(index);
+        }
         Cells(row, col) {
             const all = new Range(this, 1, 1, MAX_ROWS, MAX_COLS);
             return opt(row) === undefined && opt(col) === undefined ? all : all.Item(row, col);
@@ -1636,6 +1835,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         Delete() {
             const wb = this.$wb;
+            wb.$structure();
             if (wb.$project) raise([this.CodeName], "BeforeDelete", [], this);
             wb.$changed();
             const i = this.$index();
@@ -1664,9 +1864,11 @@ module.exports = function createExcel(rt, addon, options) {
         Move(before, after) {
             const b = opt(before);
             const a = opt(after);
+            this.$wb.$structure();
             if (b === undefined && a === undefined) return sheetElsewhere(this, null, 0, true);
             const target = b !== undefined ? b : a;
             if (!(target instanceof Worksheet)) fail(L("移動先がワークシートではありません", "the destination is not a worksheet"));
+            target.$wb.$structure();
             if (target.$wb !== this.$wb) return sheetElsewhere(this, target.$wb, target.$index() + (b !== undefined ? 0 : 1), true);
             const from = this.$index();
             let to = target.$index() + (b !== undefined ? 0 : 1);
@@ -1688,6 +1890,8 @@ module.exports = function createExcel(rt, addon, options) {
             const wb = this.$wb;
             if (!(target instanceof Worksheet)) fail(L("コピー先がワークシートではありません", "the destination is not a worksheet"));
             const at = target.$index() + (b !== undefined ? 0 : 1);
+            // (A sheet of a protected workbook is copied to another workbook, not within it.)
+            target.$wb.$structure();
             if (target.$wb !== wb) return sheetElsewhere(this, target.$wb, at, false);
             const active = wb.$sheets[wb.$active];
             wb.$changed();
@@ -1723,6 +1927,10 @@ module.exports = function createExcel(rt, addon, options) {
             this.$wb.$changed();
             book(() => this.$wb.$book.resetPageBreaks(this.$index()));
         }
+        /** `Outline`: the groups of the sheet's rows and columns. */
+        get Outline() {
+            return new Outline(this);
+        }
         /** `ListObjects`: the tables of the sheet. */
         get ListObjects() {
             return new ListObjects(this);
@@ -1730,6 +1938,32 @@ module.exports = function createExcel(rt, addon, options) {
         /** `Comments`: the notes of the sheet's cells. */
         get Comments() {
             return new Comments(this);
+        }
+        /** `CommentsThreaded`: the threaded comments of the sheet's cells, by rows. */
+        get CommentsThreaded() {
+            const sheet = this;
+            const all = () => threadsOf(sheet).map((t) => new CommentThreaded(sheet, t.r + 1, t.c + 1, null));
+            return {
+                $typeName: "CommentsThreaded",
+                get Count() {
+                    return all().length;
+                },
+                Item(index) {
+                    const list = all();
+                    const i = rt.cnum(index);
+                    if (!(i >= 1 && i <= list.length)) rt.raise(9);
+                    return list[Math.floor(i) - 1];
+                },
+                get Parent() {
+                    return sheet;
+                },
+                get Application() {
+                    return appProxy;
+                },
+                *[Symbol.iterator]() {
+                    yield* all();
+                },
+            };
         }
         /** `Paste`: what was cut or copied, on `destination` (the selection without one). */
         Paste(destination) {
@@ -1814,9 +2048,11 @@ module.exports = function createExcel(rt, addon, options) {
             return 8.38;
         }
         /**
-         * `PageSetup`: `PrintArea` is the workbook's (the name `_xlnm.Print_Area` of the sheet);
-         * every other setting is accepted and gives back what was set while the program runs
-         * (nothing is printed).
+         * `PageSetup`: the paper, the orientation, the scale, the margins, the header and footer,
+         * the title rows and columns and the other settings of `PAGE_SETUP` are the workbook's
+         * (saved with it, with what Excel 2021 refuses refused: error 1004); `PrintArea` is the
+         * name `_xlnm.Print_Area` of the sheet. Every other setting is accepted and gives back
+         * what was set while the program runs (nothing is printed).
          */
         get PageSetup() {
             const sheet = this;
@@ -1828,14 +2064,28 @@ module.exports = function createExcel(rt, addon, options) {
                     const k = String(prop).toLowerCase();
                     if (k === "printarea") return book(() => sheet.$wb.$book.printArea(sheet.$index()));
                     if (k === "parent") return sheet;
-                    return memory.has(k) ? memory.get(k) : null;
+                    const m = PAGE_SETUP[k];
+                    if (m) return m.get(book(() => sheet.$wb.$book.pageSetup(sheet.$index())));
+                    if (memory.has(k)) return memory.get(k);
+                    return k in PAGE_DEFAULTS ? PAGE_DEFAULTS[k] : null;
                 },
                 set(t, prop, v) {
                     const k = String(prop).toLowerCase();
+                    const m = PAGE_SETUP[k];
                     if (k === "printarea") {
                         sheet.$wb.$changed();
                         const text = v === false || opt(v) === undefined ? "" : rt.cstr(v);
                         book(() => sheet.$wb.$book.setPrintArea(sheet.$index(), text));
+                    } else if (m) {
+                        // (Whatever the setting does not take is Excel's one error.)
+                        try {
+                            const change = m.set(v);
+                            if (change === undefined) throw new Error("not allowed");
+                            sheet.$wb.$changed();
+                            sheet.$wb.$book.setPageSetup(sheet.$index(), change);
+                        } catch {
+                            throw new RasError(L(`PageSetup クラスの ${m.name} プロパティを設定できません。`, `Unable to set the ${m.name} property of the PageSetup class`), 1004, "Microsoft Excel");
+                        }
                     } else {
                         memory.set(k, v);
                     }
@@ -1853,6 +2103,7 @@ module.exports = function createExcel(rt, addon, options) {
                     return c === null ? false : c;
                 },
                 set Color(v) {
+                    sheet.$wb.$structure();
                     sheet.$wb.$changed();
                     book(() => sheet.$wb.$book.setTabColor(sheet.$index(), v === false || opt(v) === undefined ? null : rt.cnum(v)));
                 },
@@ -1986,6 +2237,7 @@ module.exports = function createExcel(rt, addon, options) {
             const wb = this.$wb;
             let at = b instanceof Worksheet ? b.$index() : a instanceof Worksheet ? a.$index() + 1 : wb.$active;
             let added = null;
+            wb.$structure();
             wb.$changed();
             for (let k = 0; k < n; k++) {
                 const active = wb.$sheets[wb.$active];
@@ -2905,6 +3157,159 @@ module.exports = function createExcel(rt, addon, options) {
     function noteAt(sheet, row, col) {
         return book(() => sheet.$wb.$book.notes(sheet.$index())).find((n) => n.row === row && n.col === col);
     }
+    // ---- スレッド形式のコメント (校閲 > 新しいコメント): `Range.AddCommentThreaded`,
+    // `CommentThreaded`, `Worksheet.CommentsThreaded`, as Microsoft 365 has them. (Excel 2021
+    // does not offer them to VBA: there they raise error 1004, and the comments show as notes.)
+    // They are the workbook's, saved with it.
+    // The icon sets of conditional formats (`Workbook.IconSets`, by `XlIconSet`), each with its
+    // icons from the one of the lowest values.
+    const iconSets = (() => {
+        const counts = [3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 3, 3, 5];
+        const sets = counts.map((count, i) => {
+            const set = { $typeName: "IconSet", ID: i + 1, Count: count, Application: null };
+            set.Item = (n) => {
+                const index = rt.cnum(n);
+                if (!(index >= 1 && index <= count)) rt.raise(9);
+                return { $typeName: "Icon", $set: i + 1, Index: Math.floor(index), Parent: set };
+            };
+            return set;
+        });
+        return {
+            $typeName: "IconSets",
+            Count: sets.length,
+            Item: (n) => {
+                const index = rt.cnum(n);
+                if (!(index >= 1 && index <= sets.length)) rt.raise(9);
+                return sets[Math.floor(index) - 1];
+            },
+            *[Symbol.iterator]() {
+                yield* sets;
+            },
+        };
+    })();
+    // An author of comments: a user of the computer, by name.
+    const authorOf = (name) => ({ $typeName: "Author", Name: name, UserID: name, ProviderID: "None", Application: appProxy });
+    function threadsOf(sheet) {
+        return book(() => sheet.$wb.$book.threads(sheet.$index()));
+    }
+    function threadAt(sheet, row, col) {
+        return threadsOf(sheet).find((t) => t.r === row - 1 && t.c === col - 1);
+    }
+    // The thread of a cell changed (`Change::of_json`), by the user, now (UTC, as the file keeps it).
+    function changeThread(sheet, row, col, change) {
+        sheet.$wb.$changed();
+        const now = new Date().toISOString().replace(/(\.\d\d)\dZ$/, "$1");
+        book(() => sheet.$wb.$book.changeThread(sheet.$index(), row, col, change, rt.cstr(app.UserName), now));
+    }
+    /**
+     * A threaded comment, or (`reply`: its number from 1) a reply to it: read from the workbook
+     * each time, so that it is what the cell has now. One that is gone raises error 424.
+     */
+    class CommentThreaded {
+        constructor(sheet, row, col, reply) {
+            this.$sheet = sheet;
+            this.$row = row;
+            this.$col = col;
+            this.$reply = reply;
+            // (A reply is the one it was made for, whatever its number becomes.)
+            this.$id = this.$entry.id;
+        }
+        get $typeName() {
+            return "CommentThreaded";
+        }
+        get $thread() {
+            const t = threadAt(this.$sheet, this.$row, this.$col);
+            if (t === undefined) rt.raise(424, L("コメント", "comment"));
+            return t;
+        }
+        get $entry() {
+            const t = this.$thread;
+            if (this.$reply === null) return t;
+            const e = this.$id === undefined ? t.replies[this.$reply - 1] : t.replies.find((r) => r.id === this.$id);
+            if (e === undefined) rt.raise(424, L("返信", "reply"));
+            return e;
+        }
+        /** The number of the reply now (from 1). */
+        get $index() {
+            return this.$thread.replies.findIndex((r) => r.id === this.$id) + 1;
+        }
+        /** `Text([Text])`: the text; with `Text`, it is written again. */
+        Text(text) {
+            if (opt(text) !== undefined) {
+                const change = { text: rt.cstr(text) };
+                if (this.$reply !== null) change.replyIndex = this.$index;
+                changeThread(this.$sheet, this.$row, this.$col, change);
+            }
+            return this.$entry.text;
+        }
+        get Author() {
+            return authorOf(this.$entry.author);
+        }
+        /** When it was written (the computer's time). */
+        get Date() {
+            const d = new Date(`${this.$entry.date}Z`);
+            if (Number.isNaN(d.getTime())) return new RDate(0);
+            const local = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds());
+            return new RDate(local / 86400000 + 25569);
+        }
+        /** `Resolved`: of the thread (a reply is resolved when its thread is). */
+        get Resolved() {
+            return this.$thread.resolved;
+        }
+        set Resolved(v) {
+            changeThread(this.$sheet, this.$row, this.$col, { resolved: rt.cbool(v) });
+        }
+        /** `AddReply(Text)`: a reply to the thread (of a reply: to its thread too). */
+        AddReply(text) {
+            changeThread(this.$sheet, this.$row, this.$col, { reply: rt.cstr(text) });
+            return new CommentThreaded(this.$sheet, this.$row, this.$col, this.$thread.replies.length);
+        }
+        /** `Replies`: the replies to the thread, in the order they were written. */
+        get Replies() {
+            const [sheet, row, col] = [this.$sheet, this.$row, this.$col];
+            const all = () => (this.$reply === null ? this.$thread.replies.map((_, i) => new CommentThreaded(sheet, row, col, i + 1)) : []);
+            return {
+                $typeName: "CommentsThreaded",
+                get Count() {
+                    return all().length;
+                },
+                Item(index) {
+                    const list = all();
+                    const i = rt.cnum(index);
+                    if (!(i >= 1 && i <= list.length)) rt.raise(9);
+                    return list[Math.floor(i) - 1];
+                },
+                *[Symbol.iterator]() {
+                    yield* all();
+                },
+            };
+        }
+        /** The cell of a comment; the comment of a reply. */
+        get Parent() {
+            return this.$reply === null ? new Range(this.$sheet, this.$row, this.$col, this.$row, this.$col) : new CommentThreaded(this.$sheet, this.$row, this.$col, null);
+        }
+        /** `Delete`: the comment with its replies, or the reply. */
+        Delete() {
+            const change = { off: true };
+            if (this.$reply !== null) change.replyIndex = this.$index;
+            changeThread(this.$sheet, this.$row, this.$col, change);
+        }
+        Next() {
+            const list = threadsOf(this.$sheet);
+            const i = list.findIndex((t) => t.r === this.$row - 1 && t.c === this.$col - 1);
+            const n = list[i + 1];
+            return this.$reply === null && n !== undefined ? new CommentThreaded(this.$sheet, n.r + 1, n.c + 1, null) : null;
+        }
+        Previous() {
+            const list = threadsOf(this.$sheet);
+            const i = list.findIndex((t) => t.r === this.$row - 1 && t.c === this.$col - 1);
+            const n = i > 0 ? list[i - 1] : undefined;
+            return this.$reply === null && n !== undefined ? new CommentThreaded(this.$sheet, n.r + 1, n.c + 1, null) : null;
+        }
+        get Application() {
+            return appProxy;
+        }
+    }
     /**
      * The note of a cell (`Comment`, Excel's "メモ"): read from the workbook each time, so that it
      * is what the cell has now. One whose cell has lost it raises error 424. Its box is not drawn;
@@ -2914,6 +3319,67 @@ module.exports = function createExcel(rt, addon, options) {
 
     const PAGE_BREAK_MANUAL = -4135;
     const PAGE_BREAK_AUTOMATIC = -4105;
+    /**
+     * `Worksheet.Outline`: the levels of the groups shown (`ShowLevels`) and where the rows and
+     * columns that sum the groups up are (`SummaryRow`, `SummaryColumn`).
+     */
+    class Outline {
+        constructor(sheet) {
+            this.$sheet = sheet;
+        }
+        get $typeName() {
+            return "Outline";
+        }
+        get Parent() {
+            return this.$sheet;
+        }
+        get Application() {
+            return appProxy;
+        }
+        get $summary() {
+            return book(() => this.$sheet.$wb.$book.outlineSummary(this.$sheet.$index()));
+        }
+        /** (On a sheet with a table Excel refuses both, error 1004.) */
+        $setSummary(below, right) {
+            this.$sheet.$wb.$changed();
+            const message = below === null ? L("Outline クラスの SummaryColumn プロパティを設定できません。", "Unable to set the SummaryColumn property of the Outline class") : L("Outline クラスの SummaryRow プロパティを設定できません。", "Unable to set the SummaryRow property of the Outline class");
+            refused(message, () => book(() => this.$sheet.$wb.$book.setOutlineSummary(this.$sheet.$index(), below, right)));
+        }
+        /** `ShowLevels`: the rows and the columns down to a level (1 to 8) shown; 0 or nothing leaves them. */
+        ShowLevels(rowLevels, columnLevels) {
+            const message = L("Outline クラスの ShowLevels メソッドが失敗しました。", "ShowLevels method of Outline class failed");
+            if (opt(rowLevels) === undefined && opt(columnLevels) === undefined) throw new RasError(message, 1004, "Microsoft Excel");
+            const [rows, cols] = [number(rowLevels, 0), number(columnLevels, 0)];
+            objectsOf(this.$sheet);
+            this.$sheet.$wb.$changed();
+            refused(message, () => book(() => this.$sheet.$wb.$book.showLevels(this.$sheet.$index(), rows, cols)));
+            calculated(this.$sheet.$wb, false);
+            return true;
+        }
+        /** `SummaryRow`: xlSummaryBelow 1 (the rows that sum a group up are below it) or xlSummaryAbove 0. */
+        get SummaryRow() {
+            return this.$summary[0] ? 1 : 0;
+        }
+        set SummaryRow(v) {
+            // (Excel takes any other number as xlSummaryBelow.)
+            this.$setSummary(rt.cnum(v) !== 0, null);
+        }
+        /** `SummaryColumn`: xlSummaryOnRight -4152 or xlSummaryOnLeft -4131. */
+        get SummaryColumn() {
+            return this.$summary[1] ? -4152 : -4131;
+        }
+        set SummaryColumn(v) {
+            this.$setSummary(null, rt.cnum(v) !== -4131);
+        }
+        /** `AutomaticStyles`: kept while the program runs (the styles of the levels are Excel's). */
+        get AutomaticStyles() {
+            return !!this.$sheet.$outlineStyles;
+        }
+        set AutomaticStyles(v) {
+            this.$sheet.$outlineStyles = rt.cbool(v);
+        }
+    }
+
     /**
      * `HPageBreaks` (`VPageBreaks`): where each page after the first starts, of the first area
      * printed — those Excel works out (`xlPageBreakAutomatic`) and those set by hand
@@ -2974,6 +3440,32 @@ module.exports = function createExcel(rt, addon, options) {
         get Location() {
             const [r, c] = this.$manual ? [0, 0] : this.$first;
             return this.$columns ? new Range(this.$sheet, r + 1, this.$at + 1, r + 1, this.$at + 1) : new Range(this.$sheet, this.$at + 1, c + 1, this.$at + 1, c + 1);
+        }
+        /**
+         * The break moved to the row (column) of a cell, as dragging it in the page break
+         * preview does: it is set by hand from then on, the breaks set by hand it passes go, at
+         * the start of the area printed it goes itself, and a page made longer than the paper
+         * prints the sheet smaller (`PageSetup.Zoom`). Out of the area printed: error 1004.
+         */
+        set Location(cell) {
+            if (!(cell instanceof Range) || cell.$sheet !== this.$sheet) rt.raise(13);
+            const to = this.$columns ? cell.$c1 - 1 : cell.$r1 - 1;
+            this.$sheet.$wb.$changed();
+            refused(L(`${this.$typeName} クラスの Location プロパティを設定できません。`, `Unable to set the Location property of the ${this.$typeName} class`), () => this.$sheet.$wb.$book.movePageBreak(this.$sheet.$index(), this.$columns, this.$at, to));
+            this.$at = to;
+            this.$manual = true;
+        }
+        /**
+         * `DragOff(Direction, RegionIndex)`: the break dragged out of the area printed. One set
+         * by hand goes. One Excel worked out, dragged down or to the right, takes the pages
+         * after it with it: the sheet is printed small enough for them to be one page (dragged
+         * up or to the left, nothing happens).
+         */
+        DragOff(direction, regionIndex) {
+            const d = rt.cnum(direction);
+            if (!this.$manual && (d === XL.up || d === XL.toLeft)) return;
+            this.$sheet.$wb.$changed();
+            refused(L(`${this.$typeName} クラスの DragOff メソッドが失敗しました。`, `DragOff method of ${this.$typeName} class failed`), () => this.$sheet.$wb.$book.movePageBreak(this.$sheet.$index(), this.$columns, this.$at, null));
         }
         get Type() {
             return this.$manual ? PAGE_BREAK_MANUAL : PAGE_BREAK_AUTOMATIC;
@@ -3515,6 +4007,50 @@ module.exports = function createExcel(rt, addon, options) {
         }
         get ReadOnly() {
             return this.$readOnly === true;
+        }
+        /**
+         * ブックの保護 (シート構成): while the structure is protected, sheets are not added,
+         * deleted, renamed, moved, copied within the workbook, hidden or shown, and their tabs
+         * not colored (Excel's error 1004). Kept in the saved workbook, the password as Excel
+         * hashes it.
+         */
+        get ProtectStructure() {
+            return book(() => this.$book.bookProtection()).structure;
+        }
+        /** `IconSets`: the icon sets of conditional formats (`XlIconSet`), for `AutoFilter` with `xlFilterIcon`. */
+        get IconSets() {
+            return iconSets;
+        }
+        /** (Excel no longer protects the windows of a workbook: always False.) */
+        get ProtectWindows() {
+            return false;
+        }
+        /** What changes the sheets of the workbook is refused while its structure is protected. */
+        $structure() {
+            if (this.ProtectStructure) throw new RasError(L("ブックは保護されています。変更できません。", "Workbook is protected and cannot be changed."), 1004, "Microsoft Excel");
+        }
+        /**
+         * `Protect(Password, Structure, Windows)`: the structure protected (unless `Structure`
+         * is False). On a workbook already protected it takes the protection off, as Excel
+         * does: the password must be the one it was protected with.
+         */
+        Protect(password, structure, windows) {
+            const text = opt(password) === undefined ? "" : rt.cstr(password);
+            if (this.ProtectStructure) {
+                this.$changed();
+                book(() => this.$book.unprotectBook(text));
+                return;
+            }
+            if (opt(structure) !== undefined && !rt.cbool(structure)) return;
+            this.$changed();
+            book(() => this.$book.protectBook(text));
+        }
+        /** `Unprotect(Password)`: error 1004 when the password is not the one (any, when it has none). */
+        Unprotect(password) {
+            if (!this.ProtectStructure) return;
+            const text = opt(password) === undefined ? "" : rt.cstr(password);
+            this.$changed();
+            book(() => this.$book.unprotectBook(text));
         }
         get FileFormat() {
             return /\.xlsm$/i.test(this.$name) ? 52 : 51;
@@ -4253,6 +4789,13 @@ module.exports = function createExcel(rt, addon, options) {
         }
         Columns(i) {
             return activeSheet().Columns(i);
+        }
+        /** Centimetres and inches in points (the unit of the margins of `PageSetup`). */
+        CentimetersToPoints(centimeters) {
+            return (rt.cnum(centimeters) / 2.54) * 72;
+        }
+        InchesToPoints(inches) {
+            return rt.cnum(inches) * 72;
         }
         Intersect(...ranges) {
             const rs = ranges.map(opt).filter((r) => r !== undefined);
@@ -5631,6 +6174,8 @@ module.exports = function createExcel(rt, addon, options) {
             this.$at = group || !d.anchor ? null : new Anchored(sheet, d.anchor, d.editAs);
             this.$name = d.vbaName || d.name;
             this.$fileName = d.name;
+            // (The name the file has for it: a chart of the file is changed by it.)
+            this.$fileName0 = d.name;
             this.$visible = !d.hidden;
             this.$macro = d.macro || "";
         }
@@ -5643,6 +6188,7 @@ module.exports = function createExcel(rt, addon, options) {
         set Name(v) {
             this.$name = rt.cstr(v);
             this.$fileName = this.$name;
+            if (this.$chartNew) chartChanged(this);
         }
         /** Whether it is called `name`: as VBA names it, or by the name Excel shows (and the file has). */
         $named(name) {
@@ -5703,6 +6249,7 @@ module.exports = function createExcel(rt, addon, options) {
             if (this.$at) this.$at.box = box;
             // (An object of a group: where the program put it.)
             else this.$moved = box;
+            if (this.$chartNew) chartChanged(this);
         }
         get Left() {
             return this.$box[0];
@@ -5831,6 +6378,341 @@ module.exports = function createExcel(rt, addon, options) {
             const list = this.$sheet.$drawn;
             const i = list.indexOf(this);
             if (i >= 0) list.splice(i, 1);
+            if (this.$d.kind === "chart") chartGone(this);
+        }
+        /** `HasChart`: msoTrue for a chart. */
+        get HasChart() {
+            return this.$d.kind === "chart" ? -1 : 0;
+        }
+        /** `Chart`: the chart of a chart's shape (Excel's error for another shape). */
+        get Chart() {
+            if (this.$d.kind !== "chart") throw new RasError(L("このメンバーは、グラフ オブジェクトだけにアクセスできます。", "This member can only be accessed for a chart object."), -2147024809, "Microsoft Excel");
+            return new Chart(this);
+        }
+    }
+
+    // ---- charts (`ChartObjects`, `Shapes.AddChart2`, `Chart`): of the kinds `ras book edit`'s
+    // `chart` makes. What the program makes and changes of them is given to the workbook as
+    // edits of its file (`Book.setSavedOp`), made when it is saved: the charts are saved, where
+    // the other changes of the drawing objects are kept only while the program runs.
+
+    // XlChartType of the kinds made here (`patch::chart::KINDS`).
+    const CHART_TYPES = {
+        51: "column", 52: "columnStacked", 53: "columnStacked100", 57: "bar", 58: "barStacked", 59: "barStacked100",
+        4: "line", 63: "lineStacked", 64: "lineStacked100", 65: "lineMarkers", 66: "lineMarkersStacked", 67: "lineMarkersStacked100",
+        5: "pie", [-4120]: "doughnut", 1: "area", 76: "areaStacked", 77: "areaStacked100",
+        [-4169]: "scatter", 74: "scatterLines", 75: "scatterLinesNoMarkers", 72: "scatterSmooth", 73: "scatterSmoothNoMarkers",
+        [-4151]: "radar", 81: "radarMarkers", 82: "radarFilled",
+    };
+    // XlLegendPosition by the legend's place in an edit.
+    const LEGENDS = { bottom: -4107, topRight: 2, left: -4131, right: -4152, top: -4160 };
+    /**
+     * What is kept of a chart (`d.chart` of its shape): `{ xlType, series: [{ name, categories,
+     * values }], title: false | true | text, legend: null | "bottom" | ..., byRows }`. A chart of
+     * the file of a kind that is not made here has none: its members raise error 445.
+     */
+    function chartOf(shape) {
+        const m = shape.$d.chart;
+        if (!m) return needsExcel(L("このグラフ（複合グラフ・3-D・株価・バブルなど）の操作", "Working with this chart (combined, 3-D, stock, bubble charts and so on)"));
+        return m;
+    }
+    /** The chart's edit of the file, given to the workbook again after a change. */
+    function chartChanged(shape) {
+        const m = shape.$d.chart;
+        const sheet = shape.$sheet;
+        if (!m || typeof sheet.$wb.$book.setSavedOp !== "function") return;
+        sheet.$wb.$changed();
+        const edit = { op: "chart", type: CHART_TYPES[m.xlType], series: m.series, title: m.title, legend: m.legend === null ? false : m.legend };
+        if (shape.$chartNew) {
+            // (Points to pixels, from the top left of the sheet.)
+            const [left, top, width, height] = shape.$box.map((v) => Math.round((v / 0.75) * 100) / 100);
+            Object.assign(edit, { name: shape.$fileName, id: shape.$d.id, at: "A1", dx: left, dy: top, width, height });
+        } else edit.chart = shape.$fileName0;
+        book(() => sheet.$wb.$book.setSavedOp(sheet.$index(), `chart:${shape.$d.id}`, edit));
+    }
+    /** A chart deleted: one of the file is deleted from it, one the program added is not saved. */
+    function chartGone(shape) {
+        const sheet = shape.$sheet;
+        if (typeof sheet.$wb.$book.setSavedOp !== "function") return;
+        sheet.$wb.$changed();
+        const edit = shape.$chartNew ? null : { op: "object", name: shape.$fileName0, delete: true };
+        book(() => sheet.$wb.$book.setSavedOp(sheet.$index(), `chart:${shape.$d.id}`, edit));
+    }
+    /** A chart added at `box` (points) of the kind `xlType`, with Excel's title and legend or without. */
+    function addChart(sheet, xlType, box, modern) {
+        if (CHART_TYPES[xlType] === undefined) rt.unsupported(L(`グラフの種類 ${xlType}`, `the chart type ${xlType}`));
+        const radar = xlType === -4151 || xlType === 81 || xlType === 82;
+        const chart = { xlType, series: [], title: modern, legend: modern ? (radar ? "top" : "bottom") : "right", byRows: null };
+        const s = addDrawn(sheet, "chart", addedObject("graphicFrame"), box, { chart });
+        s.$chartNew = true;
+        chartChanged(s);
+        return s;
+    }
+    /** `Chart`: the chart of a chart object. */
+    class Chart {
+        constructor(shape) {
+            this.$shape = shape;
+        }
+        get $typeName() {
+            return "Chart";
+        }
+        get $m() {
+            return chartOf(this.$shape);
+        }
+        get Parent() {
+            return new ChartObject(this.$shape);
+        }
+        get Application() {
+            return appProxy;
+        }
+        get Name() {
+            return `${this.$shape.$sheet.Name} ${this.$shape.Name}`;
+        }
+        get ChartType() {
+            return this.$m.xlType;
+        }
+        set ChartType(v) {
+            const t = rt.cnum(v);
+            if (CHART_TYPES[t] === undefined) rt.unsupported(L(`グラフの種類 ${t}`, `the chart type ${t}`));
+            this.$m.xlType = t;
+            chartChanged(this.$shape);
+        }
+        /** `PlotBy`: xlRows 1 when the series are the rows of the data, xlColumns 2. */
+        get PlotBy() {
+            return this.$m.byRows ? 1 : 2;
+        }
+        /**
+         * `SetSourceData`: the series of the cells of `source`, as Excel takes them (a first row
+         * and column of texts as names and categories). Without `plotBy`, the rows when the data
+         * is wider than tall; a chart that has series keeps its direction.
+         */
+        SetSourceData(source, plotBy) {
+            const m = this.$m;
+            if (!(source instanceof Range)) rt.raise(13);
+            const by = opt(plotBy) === undefined ? null : rt.cnum(plotBy) === 1;
+            const one = source.$r1 === source.$r2 || source.$c1 === source.$c2;
+            const rows = by !== null ? by : m.series.length && !one ? !!m.byRows : null;
+            const xy = /^scatter/.test(CHART_TYPES[m.xlType]);
+            const r = book(() => source.$book.chartSeries(source.$i, ...source.$bounds(), rows, xy));
+            m.series = r.series;
+            m.byRows = r.byRows;
+            chartChanged(this.$shape);
+        }
+        get HasTitle() {
+            return this.$m.title !== false;
+        }
+        set HasTitle(v) {
+            const on = rt.cbool(v);
+            if (on === (this.$m.title !== false)) return;
+            this.$m.title = on;
+            chartChanged(this.$shape);
+        }
+        /** `ChartTitle`: its `Text` (Excel's own while none is given: the name of the only series, else "グラフ タイトル"). */
+        get ChartTitle() {
+            const chart = this;
+            const m = this.$m;
+            if (m.title === false) throw new RasError(L("このオブジェクトにはタイトルがありません。", "This object has no title."), -2147024809, "Microsoft Excel");
+            const title = {
+                $typeName: "ChartTitle",
+                get Text() {
+                    if (typeof m.title === "string") return m.title;
+                    return m.series.length === 1 ? new Series(chart, 0).Name : L("グラフ タイトル", "Chart Title");
+                },
+                set Text(v) {
+                    m.title = rt.cstr(v);
+                    chartChanged(chart.$shape);
+                },
+                get Caption() {
+                    return title.Text;
+                },
+                set Caption(v) {
+                    title.Text = v;
+                },
+                Delete() {
+                    m.title = false;
+                    chartChanged(chart.$shape);
+                },
+            };
+            return title;
+        }
+        get HasLegend() {
+            return this.$m.legend !== null;
+        }
+        set HasLegend(v) {
+            const on = rt.cbool(v);
+            if (on === (this.$m.legend !== null)) return;
+            this.$m.legend = on ? "right" : null;
+            chartChanged(this.$shape);
+        }
+        /** `Legend`: its `Position` (XlLegendPosition). */
+        get Legend() {
+            const chart = this;
+            const m = this.$m;
+            if (m.legend === null) throw new RasError(L("このオブジェクトには凡例がありません。", "This object has no legend."), 1004, "Microsoft Excel");
+            return {
+                $typeName: "Legend",
+                get Position() {
+                    return LEGENDS[m.legend] ?? -4152;
+                },
+                set Position(v) {
+                    const n = rt.cnum(v);
+                    const place = Object.keys(LEGENDS).find((k) => LEGENDS[k] === n);
+                    if (place === undefined) rt.raise(5);
+                    m.legend = place;
+                    chartChanged(chart.$shape);
+                },
+                Delete() {
+                    m.legend = null;
+                    chartChanged(chart.$shape);
+                },
+            };
+        }
+        /** `SeriesCollection`: the series (`Count`, `Item`, `For Each`); with an index, one of them. */
+        SeriesCollection(index) {
+            const chart = this;
+            const list = () => this.$m.series.map((_, i) => new Series(chart, i));
+            const all = {
+                $typeName: "SeriesCollection",
+                get Count() {
+                    return chart.$m.series.length;
+                },
+                Item(i) {
+                    const series = list();
+                    if (typeof i === "string") return series.find((s) => sameName(s.Name, i)) || fail(`SeriesCollection("${i}")`);
+                    const n = Math.floor(rt.cnum(i));
+                    if (!(n >= 1 && n <= series.length)) fail(`SeriesCollection(${i})`);
+                    return series[n - 1];
+                },
+                *[Symbol.iterator]() {
+                    yield* list();
+                },
+            };
+            return opt(index) === undefined ? all : all.Item(index);
+        }
+    }
+    /** `Series`: a series of a chart, by the cells of its name, categories and values. */
+    class Series {
+        constructor(chart, index) {
+            this.$chart = chart;
+            this.$n = index;
+        }
+        get $typeName() {
+            return "Series";
+        }
+        get $s() {
+            return this.$chart.$m.series[this.$n] || fail(L("系列がありません", "there is no such series"));
+        }
+        $cells(reference) {
+            const sheet = this.$chart.$shape.$sheet;
+            return reference ? book(() => sheet.$wb.$book.chartValues(sheet.$index(), reference)) : null;
+        }
+        get Name() {
+            const cells = this.$cells(this.$s.name);
+            const text = cells ? cells.filter((v) => v !== null).map((v) => rt.cstr(v)).join(" ") : "";
+            return text !== "" ? text : L(`系列${this.$n + 1}`, `Series${this.$n + 1}`);
+        }
+        /** `Formula`: `=SERIES(name, categories, values, order)`, as Excel writes it. */
+        get Formula() {
+            const s = this.$s;
+            return `=SERIES(${s.name || ""},${s.categories || ""},${s.values},${this.$n + 1})`;
+        }
+        get PlotOrder() {
+            return this.$n + 1;
+        }
+        /** `Values` / `XValues`: what the cells hold, as an array from 1. */
+        get Values() {
+            const list = (this.$cells(this.$s.values) || []).map((v) => (v === null ? undefined : v));
+            return new rt.VbArray([1], [list.length], list);
+        }
+        get XValues() {
+            const cells = this.$cells(this.$s.categories);
+            // (Without categories: 1, 2, 3, ..., as Excel numbers the points.)
+            const list = cells ? cells.map((v) => (v === null ? undefined : v)) : (this.$cells(this.$s.values) || []).map((_, i) => i + 1);
+            return new rt.VbArray([1], [list.length], list);
+        }
+        Delete() {
+            this.$s;
+            this.$chart.$m.series.splice(this.$n, 1);
+            chartChanged(this.$chart.$shape);
+        }
+    }
+    /** `ChartObject`: a chart on a sheet, placed as its shape is. */
+    class ChartObject {
+        constructor(shape) {
+            this.$shape = shape;
+        }
+        get $typeName() {
+            return "ChartObject";
+        }
+        get Chart() {
+            return new Chart(this.$shape);
+        }
+        get Parent() {
+            return this.$shape.$sheet;
+        }
+        get Application() {
+            return appProxy;
+        }
+        get Index() {
+            return new ChartObjects(this.$shape.$sheet).$list.indexOf(this.$shape) + 1;
+        }
+        get TopLeftCell() {
+            return this.$shape.TopLeftCell;
+        }
+        get BottomRightCell() {
+            return this.$shape.BottomRightCell;
+        }
+        Delete() {
+            this.$shape.Delete();
+        }
+    }
+    // (Placed, named, shown and hidden as its shape is.)
+    for (const prop of ["Name", "Left", "Top", "Width", "Height", "Visible", "Placement"]) {
+        Object.defineProperty(ChartObject.prototype, prop, {
+            get() {
+                return prop === "Visible" ? this.$shape.Visible !== 0 : this.$shape[prop];
+            },
+            set(v) {
+                this.$shape[prop] = v;
+            },
+            configurable: true,
+        });
+    }
+    /** `Worksheet.ChartObjects`: the charts of the sheet, in the order of its drawing. */
+    class ChartObjects {
+        constructor(sheet) {
+            this.$sheet = sheet;
+        }
+        get $typeName() {
+            return "ChartObjects";
+        }
+        get $list() {
+            return new Shapes(this.$sheet).$objects.filter((o) => o instanceof DrawingShape && o.$d.kind === "chart");
+        }
+        get Count() {
+            return this.$list.length;
+        }
+        Item(index) {
+            const all = this.$list;
+            // (Excel's errors: its own for a name, 1004 for a number.)
+            if (typeof index === "string") {
+                const hit = all.find((c) => c.$named(index));
+                if (hit === undefined) throw new RasError(L("指定した名前のアイテムが見つかりませんでした。", "The item with the specified name wasn't found."), -2147024809, "Microsoft Excel");
+                return new ChartObject(hit);
+            }
+            const i = Math.floor(rt.cnum(index));
+            if (!(i >= 1 && i <= all.length)) throw new RasError(L("'ChartObjects' メソッドは失敗しました: '_Worksheet' オブジェクト", "Method 'ChartObjects' of object '_Worksheet' failed"), 1004, "Microsoft Excel");
+            return new ChartObject(all[i - 1]);
+        }
+        /** `Add`: an empty clustered column chart (without a title, its legend at the right, as Excel makes it). */
+        Add(left, top, width, height) {
+            return new ChartObject(addChart(this.$sheet, 51, [left, top, width, height], false));
+        }
+        Delete() {
+            for (const c of this.$list) c.Delete();
+        }
+        *[Symbol.iterator]() {
+            for (const c of this.$list) yield new ChartObject(c);
         }
     }
     // ---- objects added by the program (`Shapes.AddShape`, `AddTextbox`, `AddLine`,
@@ -6041,6 +6923,32 @@ module.exports = function createExcel(rt, addon, options) {
             }
             return addDrawn(this.$sheet, "picture", addedObject("pic"), [left, top, w, h], {});
         }
+        /**
+         * `AddChart2`: a chart of the cells selected on the sheet (of one cell: the data around
+         * it), as 挿入 > グラフ makes it; an empty one when they hold nothing. Without a place,
+         * 360 × 216 points in the middle of a window (Excel: of its own window).
+         */
+        AddChart2(style, xlChartType, left, top, width, height) {
+            const t = opt(xlChartType) === undefined || rt.cnum(xlChartType) === -1 ? 51 : rt.cnum(xlChartType);
+            const box = [number(left, 300), number(top, 162), number(width, 360), number(height, 216)];
+            const s = addChart(this.$sheet, t, box, true);
+            const sel = app.$selection;
+            if (sel instanceof Range && sel.$sheet === this.$sheet) {
+                const data = sel.Count === 1 ? sel.CurrentRegion : sel.$single();
+                const filled = data.$get("Formula").some((row) => row.some((v) => v !== "" && v !== null));
+                if (filled) new Chart(s).SetSourceData(data);
+            }
+            // (Without data Excel's chart has no legend.)
+            if (!s.$d.chart.series.length) {
+                s.$d.chart.legend = null;
+                chartChanged(s);
+            }
+            return s;
+        }
+        /** `AddChart`: as `AddChart2`, by the kind first. */
+        AddChart(xlChartType, left, top, width, height) {
+            return this.AddChart2(undefined, xlChartType, left, top, width, height);
+        }
         /** `AddFormControl`: a form control (XlFormControl; not an edit box, as in Excel) named as Excel names it ("Button 5"). */
         AddFormControl(type, left, top, width, height) {
             return addFormControl(this.$sheet, type, left, top, width, height);
@@ -6176,9 +7084,10 @@ module.exports = function createExcel(rt, addon, options) {
 
     // The objects of the stand-in by the name of their Excel class (what `tools/standin/members.js` lists).
     const classes = {
-        Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, Comments, Comment, ListObjects, ListObject, ListColumn, Validation,
+        Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, Comments, Comment, CommentThreaded, ListObjects, ListObject, ListColumn, Validation,
         FormatConditions, FormatCondition, OLEObjects, OLEObject, Shapes, Shape: FormControl, ControlFormat, Window, Windows, Characters: CellCharacters,
-        HPageBreaks: PageBreaks, VPageBreaks: PageBreaks, HPageBreak: PageBreak, VPageBreak: PageBreak,
+        HPageBreaks: PageBreaks, VPageBreaks: PageBreaks, HPageBreak: PageBreak, VPageBreak: PageBreak, Outline,
+        ChartObjects, ChartObject, Chart, Series,
     };
     // The objects the stand-in makes as it goes (not of a class): one of each, made without a
     // workbook, by the name of their class (Excel's, or Office's).
@@ -6204,6 +7113,11 @@ module.exports = function createExcel(rt, addon, options) {
             FileDialogFilters: dialog.Filters,
             FileDialogFilter: dialog.Filters.Add("", ""),
             FileDialogSelectedItems: dialog.SelectedItems,
+            CommentsThreaded: getter(Worksheet, "CommentsThreaded", {}),
+            IconSets: iconSets,
+            IconSet: iconSets.Item(1),
+            Icon: iconSets.Item(1).Item(1),
+            Author: authorOf(""),
         };
     };
     // For tools/standin/members.js: the other kinds of `Shape` (`Shapes.Item` gives all four),
@@ -6213,7 +7127,7 @@ module.exports = function createExcel(rt, addon, options) {
         shapes: [ControlShape, DrawingShape, CommentShape],
         fileDialog: () => new FileDialog(3),
         samples,
-        saved: { Font: [...FONT], Interior: [...INTERIOR], Border: [...BORDER], Borders: [...BORDER], PageSetup: ["printarea"] },
+        saved: { Font: [...FONT], Interior: [...INTERIOR], Border: [...BORDER], Borders: [...BORDER], PageSetup: ["printarea", ...Object.keys(PAGE_SETUP)] },
     };
     return { application, global, runMacro, runOnTime, nextOnTime, openedBook, openHidden, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshotBooks, saveSnapshot, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };
 };

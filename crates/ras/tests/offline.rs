@@ -1601,8 +1601,8 @@ fn check_warns_about_what_the_stand_in_lacks() {
     const ws = Sheet1;
     ws.range("A1").value = application.max(1, 2) + worksheets.count;
     ws.range("A1").font.bold = true;
-    ws.range("A1").textToColumns();
-    ws.chartObjects().count;
+    ws.range("A1").removeSubtotal();
+    ws.pivotTables().count;
     const file = application.getOpenFilename();
     application.run("Legacy");
     const conn = createObject("ADODB.Connection");
@@ -1657,7 +1657,7 @@ fn check_warns_about_what_the_stand_in_lacks() {
     let (_, _, err) = ras(&dir, &["check"]);
     assert!(
         err.contains(
-            "warning[W0510]: `textToColumns` は Excel 互換レイヤーの `Range` にありません"
+            "warning[W0510]: `removeSubtotal` は Excel 互換レイヤーの `Range` にありません"
         ),
         "{err}"
     );
@@ -1673,7 +1673,7 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
     ws.range("A1").font.bold = true;
     ws.range("A1").interior.themeColor = 5;
     ws.pageSetup.printArea = "A1:B2";
-    ws.pageSetup.orientation = xlLandscape;
+    ws.pageSetup.draft = true;
     ws.shapes.item(1).duplicate();
     ws.shapes.item(1).topLeftCell.row;
     application.worksheetFunction.vLookup(1, ws.range("A1:B2"), 2, false);
@@ -1688,10 +1688,6 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
     ws.sort.sortFields.item(1).dataOption = xlSortNormal;
     ws.listObjects.item(1).listRows.add();
     activeWindow.zoom = 80;
-}
-
-function g(ch: Excel.Chart): string {
-    return ch.name;
 }
 "#;
     let dir = project("standin-more", &mut sales(), &[("src/main.ras", source)]);
@@ -1717,15 +1713,12 @@ function g(ch: Excel.Chart): string {
             ("W0513".to_string(), 4),
             ("W0513".to_string(), 6),
             ("W0510".to_string(), 7),
-            // `ws.copy()` makes a new workbook on RAS too.
-            ("W0514".to_string(), 12),
+            // `ws.copy()` makes a new workbook on RAS too; a filter by a color is the stand-in's.
             ("W0514".to_string(), 14),
             // The objects of the stand-in made as it goes (`Characters`, `SortField`, `ListRows`).
             ("W0510".to_string(), 17),
             ("W0510".to_string(), 18),
             ("W0510".to_string(), 19),
-            // An object it has none of: where its type is written, not at its members.
-            ("W0510".to_string(), 23),
         ],
         "{out}"
     );
@@ -3101,7 +3094,7 @@ fn doc_looks_up_the_api() {
     );
     assert!(out.contains("条件に一致する最初のセルを返す"), "{out}");
 
-    let (_, out, _) = ras(&dir, &["doc", "range.texttocolumns"]);
+    let (_, out, _) = ras(&dir, &["doc", "range.removesubtotal"]);
     assert!(out.contains("無い（実行時エラー 438）"), "{out}");
 
     let (code, out, _) = ras(&dir, &["doc", "--list", "Excel.Shape"]);
@@ -3524,6 +3517,1241 @@ export function go() {
         ],
         "{out}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The outline of a sheet (spec §14.10.8): the same program gave these lines on Excel 2021.
+/// `ras book edit` makes the same groups, and `ras book dump` lists them.
+#[test]
+fn the_stand_in_groups_rows_and_columns_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-outline", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"function log(s: string) {
+    debug.print(s);
+}
+
+function rowsOf(ws: Excel.Worksheet, a: int, b: int): string {
+    let out = "";
+    for (let i = a; i <= b; i++) {
+        const r = ws.rows(i);
+        out += ` ${i}:${r.outlineLevel}${r.hidden ? "h" : ""}${r.showDetail ? "" : "+"}`;
+    }
+    return out;
+}
+
+export function go() {
+    const ws = Sheet1;
+    // Of cells, `Group` takes the columns; of `Rows`, the rows.
+    ws.range("A2:B4").group();
+    log(`${ws.columns(1).outlineLevel} ${ws.columns(2).outlineLevel} ${ws.rows(2).outlineLevel}`);
+    ws.range("A2:B4").ungroup();
+    try { ws.range("A2:B4").ungroup(); } catch (e) { log(`ungroup ${e.code} ${e.description}`); }
+    try { log(`${ws.range("A3").outlineLevel}`); } catch (e) { log(`cell ${e.code}`); }
+    // Details under their subtotals (rows 5 and 9) and the total (row 10).
+    ws.rows("2:9").group();
+    ws.range("A2:A4").rows.group();
+    ws.rows("6:8").group();
+    log(`${ws.rows("2:4").outlineLevel} ${isNull(ws.rows("4:5").outlineLevel)}`);
+    ws.rows(3).showDetail = false;
+    log(rowsOf(ws, 1, 11));
+    ws.rows(10).showDetail = false;
+    ws.rows(10).showDetail = true;
+    log(rowsOf(ws, 1, 11));
+    try { ws.rows(10).showDetail = true; } catch (e) { log(`shown ${e.code}`); }
+    try { ws.rows(11).showDetail = false; } catch (e) { log(`none ${e.code}`); }
+    ws.outline.showLevels(2);
+    log(rowsOf(ws, 1, 11));
+    ws.outline.showLevels(1);
+    log(rowsOf(ws, 1, 11));
+    try { ws.outline.showLevels(9); } catch (e) { log(`levels ${e.code} ${e.description}`); }
+    ws.outline.showLevels(8);
+    for (let i = 0; i < 5; i++) ws.rows(3).group();
+    try { ws.rows(3).group(); } catch (e) { log(`deep ${e.code} ${ws.rows(3).outlineLevel}`); }
+    ws.rows(3).outlineLevel = 3;
+    // The summaries above: row 5 sums up the rows under it.
+    ws.outline.summaryRow = xlSummaryAbove;
+    ws.rows(5).showDetail = false;
+    log(`${ws.outline.summaryRow} ${ws.outline.summaryColumn}${rowsOf(ws, 4, 9)}`);
+    ws.rows(5).showDetail = true;
+    ws.outline.summaryRow = xlSummaryBelow;
+    ws.range("A6:A7").clearOutline();
+    log(rowsOf(ws, 1, 11));
+}
+
+export function keep() {
+    const ws = Sheet1;
+    ws.rows("2:3").group();
+    ws.columns("B:C").group();
+    ws.rows(4).showDetail = false;
+    ws.outline.summaryColumn = xlSummaryOnLeft;
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "2 2 1",
+            "ungroup 1004 Range クラスの Ungroup メソッドが失敗しました。",
+            "cell 1004",
+            "3 true",
+            // A row of a group stands for the row that sums the group up.
+            " 1:1 2:3h 3:3h 4:3h 5:2+ 6:3 7:3 8:3 9:2 10:1 11:1",
+            // The group collapsed inside stays so when the outer one is shown again.
+            " 1:1 2:3h 3:3h 4:3h 5:2+ 6:3 7:3 8:3 9:2 10:1 11:1",
+            "shown 1004",
+            "none 1004",
+            " 1:1 2:3h 3:3h 4:3h 5:2+ 6:3h 7:3h 8:3h 9:2+ 10:1 11:1",
+            // (The subtotals hidden with their rows stay marked collapsed.)
+            " 1:1 2:3h 3:3h 4:3h 5:2h+ 6:3h 7:3h 8:3h 9:2h+ 10:1+ 11:1",
+            "levels 1004 Outline クラスの ShowLevels メソッドが失敗しました。",
+            "deep 1004 8",
+            "0 -4152 4:3 5:2+ 6:3h 7:3h 8:3h 9:2",
+            " 1:1 2:3 3:3 4:3 5:2 6:1 7:1 8:3 9:2 10:1 11:1",
+        ],
+        "{out}"
+    );
+    // Saved by the program: `ras book dump` lists the outline; `ras book edit` goes on from it.
+    let (code, out, err) = ras(&dir, &["run", "keep", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    // (The workbook the program changed is saved beside the build, not over the project's.)
+    std::fs::copy(
+        dir.join("build/debug/workbooks/Book.xlsx"),
+        dir.join("Book.xlsx"),
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["book", "dump", "Book.xlsx"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("アウトライン: 行 2:3（レベル 2）、列 B:C（レベル 2）、詳細を表示しない 4:4、集計列は詳細の左"),
+        "{out}"
+    );
+    let ops = r#"[{"op":"outline","range":"4:4","show":true},{"op":"group","range":"3:3"},{"op":"outline","range":"A:A","show":false},{"op":"outline","summaryRight":true}]"#;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Book.xlsx", "--op", ops]);
+    assert_eq!(code, 0, "{err}");
+    let (code, out, err) = ras(&dir, &["book", "dump", "Book.xlsx", "--format", "json"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let dump: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        dump["sheets"][0]["outline"],
+        serde_json::json!({
+            "rows": [{ "range": "2:2", "level": 2 }, { "range": "3:3", "level": 3 }],
+            "columns": [{ "range": "B:C", "level": 2 }],
+            "collapsed": ["A:A"],
+        }),
+        "{out}"
+    );
+    let book = Book::open(&dir.join("Book.xlsx")).unwrap();
+    assert_eq!(book.hidden(0, true, 1, 2), Some(true));
+    assert_eq!(book.hidden(0, false, 1, 2), Some(false));
+    let (code, _, err) = ras(
+        &dir,
+        &[
+            "book",
+            "edit",
+            "Book.xlsx",
+            "--op",
+            r#"{"op":"ungroup","range":"8:9"}"#,
+        ],
+    );
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("グループ化されていない"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Charts (spec §14.10.8): the same program gave these lines on Excel 2021. The charts the
+/// program leaves are saved with the workbook.
+#[test]
+fn the_stand_in_makes_and_changes_charts_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-charts", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"function log(s: string) {
+    debug.print(s);
+}
+
+function series(ch: object): string {
+    let out = `n=${ch.seriesCollection().count} by=${ch.plotBy}`;
+    for (const s of ch.seriesCollection()) out += ` | ${s.name} ${s.formula}`;
+    return out;
+}
+
+export function go() {
+    const ws = thisWorkbook.worksheets.add();
+    ws.name = "G";
+    ws.range("A1:D1").value = [["月", "東京", "大阪", "福岡"]];
+    for (let r = 2; r <= 5; r++) {
+        ws.cells(r, 1).value = `${r - 1}月`;
+        for (let c = 2; c <= 4; c++) ws.cells(r, c).value = (r - 1) * 10 * (c - 1) + (c - 1);
+    }
+    ws.range("H1").select();
+    const co = ws.chartObjects().add(100, 50, 300, 200);
+    const ch = co.chart;
+    log(`add ${co.name} type=${ch.chartType} title=${ch.hasTitle} legend=${ch.hasLegend} pos=${ch.legend.position} idx=${co.index} n=${ws.chartObjects().count} shapes=${ws.shapes.count}`);
+    const rect = ws.shapes.addShape(msoShapeRectangle, 400, 1, 10, 10);
+    try { log(`rect chart ${typeName(rect.chart)}`); } catch (e) { log(`rect chart ${e.code} ${e.description}`); }
+    log(`box ${co.left} ${co.top} ${co.width} ${co.height} ${co.topLeftCell.address(false, false)} ${co.bottomRightCell.address(false, false)}`);
+    log(`shape ${ws.shapes.item(1).name} ${ws.shapes.item(1).type} ${ws.shapes.item(1).hasChart} ${ws.shapes.item(2).hasChart} ${typeName(ws.shapes.item(1).chart)} ${typeName(co)} ${typeName(ch)} ${typeName(ws.chartObjects())}`);
+    ch.setSourceData(ws.range("A1:D5"));
+    log(`A1:D5 ${series(ch)}`);
+    ch.setSourceData(ws.range("A1:D5"), xlRows);
+    log(`A1:D5 rows ${series(ch)}`);
+    ch.setSourceData(ws.range("B2:D5"), xlColumns);
+    log(`B2:D5 cols ${series(ch)}`);
+    ch.setSourceData(ws.range("A2:D5"), xlColumns);
+    log(`A2:D5 cols ${series(ch)}`);
+    ch.setSourceData(ws.range("B1:D5"), xlColumns);
+    log(`B1:D5 cols ${series(ch)}`);
+    ch.setSourceData(ws.range("A1:B5"), xlColumns);
+    log(`A1:B5 cols ${series(ch)} title=${ch.hasTitle}`);
+    ch.setSourceData(ws.range("B2:B5"), xlColumns);
+    log(`B2:B5 ${series(ch)}`);
+    ch.setSourceData(ws.range("A1:D5"), xlColumns);
+    const s1 = ch.seriesCollection(1);
+    const vals = s1.values;
+    const xs = s1.xValues;
+    log(`series ${typeName(s1)} ${s1.name} ${vals[1]} ${vals[4]} ${xs[1]} ${xs[4]} ${ch.seriesCollection("大阪").formula}`);
+    try { ch.seriesCollection(9); log("series 9 ok"); } catch (e) { log(`series 9 ${e.code}`); }
+    ch.chartType = xlLineMarkers;
+    log(`type ${ch.chartType}`);
+    try { log(`title ${ch.chartTitle.text}`); } catch (e) { log(`no title ${e.code}`); }
+    ch.hasTitle = true;
+    log(`title on ${ch.hasTitle} [${ch.chartTitle.text}]`);
+    ch.chartTitle.text = "売上";
+    log(`title set [${ch.chartTitle.text}] [${ch.chartTitle.caption}]`);
+    ch.hasTitle = false;
+    log(`title off ${ch.hasTitle}`);
+    ch.legend.position = xlLegendPositionBottom;
+    log(`legend ${ch.legend.position}`);
+    ch.hasLegend = false;
+    try { log(`legend off ${ch.hasLegend} ${ch.legend.position}`); } catch (e) { log(`no legend ${e.code}`); }
+    ch.hasLegend = true;
+    log(`legend on ${ch.legend.position}`);
+    co.name = "売上グラフ";
+    co.left = 200;
+    log(`renamed ${ws.chartObjects("売上グラフ").name} ${ws.shapes.item("売上グラフ").left} ${ws.chartObjects(1).name}`);
+    // AddChart2: of the selection
+    ws.range("A1:D5").select();
+    const sh = ws.shapes.addChart2(-1, xlBarStacked, 10, 300, 240, 160);
+    log(`addChart2 ${sh.name} type=${sh.chart.chartType} title=${sh.chart.hasTitle} [${sh.chart.chartTitle.text}] legend=${sh.chart.legend.position} ${series(sh.chart)} n=${ws.chartObjects().count}`);
+    ws.range("B3").select();
+    const sh2 = ws.shapes.addChart2(-1, xlPie);
+    log(`addChart2 cell ${sh2.name} type=${sh2.chart.chartType} ${sh2.width}x${sh2.height} ${series(sh2.chart)}`);
+    ws.range("H20").select();
+    const sh3 = ws.shapes.addChart2(-1, xlXYScatter);
+    log(`addChart2 empty ${sh3.name} n=${sh3.chart.seriesCollection().count} title=${sh3.chart.hasTitle} legend=${sh3.chart.hasLegend}`);
+    sh3.chart.setSourceData(ws.range("B2:D5"));
+    log(`scatter type=${sh3.chart.chartType} ${series(sh3.chart)} legend=${sh3.chart.hasLegend}`);
+    ws.range("A1:D5").select();
+    const sh4 = ws.shapes.addChart2(-1, xlRadar, 300, 300);
+    log(`radar legend=${sh4.chart.legend.position} ${sh4.width}x${sh4.height}`);
+    let names = "";
+    for (const c of ws.chartObjects()) names += `${c.name};`;
+    log(`all ${names} ${ws.chartObjects().count}`);
+    sh2.delete();
+    ws.chartObjects(1).delete();
+    names = "";
+    for (const c of ws.chartObjects()) names += `${c.name};`;
+    log(`after delete ${names} ${ws.chartObjects().count}`);
+    try { ws.chartObjects("nope"); log("nope ok"); } catch (e) { log(`nope ${e.code} ${e.description}`); }
+    try { ws.chartObjects(99); log("99 ok"); } catch (e) { log(`99 ${e.code} ${e.description}`); }
+    try { sh.chart.seriesCollection("なし"); log("ser ok"); } catch (e) { log(`ser ${e.code}`); }
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "add Chart 1 type=51 title=false legend=true pos=-4152 idx=1 n=1 shapes=1",
+            "rect chart -2147024809 このメンバーは、グラフ オブジェクトだけにアクセスできます。",
+            "box 100 50 300 200 B3 H14",
+            "shape Chart 1 3 -1 0 Chart ChartObject Chart ChartObjects",
+            "A1:D5 n=3 by=2 | 東京 =SERIES(G!$B$1,G!$A$2:$A$5,G!$B$2:$B$5,1) | 大阪 =SERIES(G!$C$1,G!$A$2:$A$5,G!$C$2:$C$5,2) | 福岡 =SERIES(G!$D$1,G!$A$2:$A$5,G!$D$2:$D$5,3)",
+            "A1:D5 rows n=4 by=1 | 1月 =SERIES(G!$A$2,G!$B$1:$D$1,G!$B$2:$D$2,1) | 2月 =SERIES(G!$A$3,G!$B$1:$D$1,G!$B$3:$D$3,2) | 3月 =SERIES(G!$A$4,G!$B$1:$D$1,G!$B$4:$D$4,3) | 4月 =SERIES(G!$A$5,G!$B$1:$D$1,G!$B$5:$D$5,4)",
+            "B2:D5 cols n=3 by=2 | 系列1 =SERIES(,,G!$B$2:$B$5,1) | 系列2 =SERIES(,,G!$C$2:$C$5,2) | 系列3 =SERIES(,,G!$D$2:$D$5,3)",
+            "A2:D5 cols n=3 by=2 | 系列1 =SERIES(,G!$A$2:$A$5,G!$B$2:$B$5,1) | 系列2 =SERIES(,G!$A$2:$A$5,G!$C$2:$C$5,2) | 系列3 =SERIES(,G!$A$2:$A$5,G!$D$2:$D$5,3)",
+            "B1:D5 cols n=3 by=2 | 東京 =SERIES(G!$B$1,,G!$B$2:$B$5,1) | 大阪 =SERIES(G!$C$1,,G!$C$2:$C$5,2) | 福岡 =SERIES(G!$D$1,,G!$D$2:$D$5,3)",
+            "A1:B5 cols n=1 by=2 | 東京 =SERIES(G!$B$1,G!$A$2:$A$5,G!$B$2:$B$5,1) title=false",
+            "B2:B5 n=1 by=2 | 系列1 =SERIES(,,G!$B$2:$B$5,1)",
+            "series Series 東京 11 41 1月 4月 =SERIES(G!$C$1,G!$A$2:$A$5,G!$C$2:$C$5,2)",
+            "series 9 1004",
+            "type 65",
+            "no title -2147024809",
+            "title on true [グラフ タイトル]",
+            "title set [売上] [売上]",
+            "title off false",
+            "legend -4107",
+            "no legend 1004",
+            "legend on -4152",
+            "renamed 売上グラフ 200 売上グラフ",
+            "addChart2 Chart 3 type=58 title=true [グラフ タイトル] legend=-4107 n=3 by=2 | 東京 =SERIES(G!$B$1,G!$A$2:$A$5,G!$B$2:$B$5,1) | 大阪 =SERIES(G!$C$1,G!$A$2:$A$5,G!$C$2:$C$5,2) | 福岡 =SERIES(G!$D$1,G!$A$2:$A$5,G!$D$2:$D$5,3) n=2",
+            "addChart2 cell Chart 4 type=5 360x216 n=3 by=2 | 東京 =SERIES(G!$B$1,G!$A$2:$A$5,G!$B$2:$B$5,1) | 大阪 =SERIES(G!$C$1,G!$A$2:$A$5,G!$C$2:$C$5,2) | 福岡 =SERIES(G!$D$1,G!$A$2:$A$5,G!$D$2:$D$5,3)",
+            "addChart2 empty Chart 5 n=0 title=true legend=false",
+            "scatter type=-4169 n=2 by=2 | 系列1 =SERIES(,G!$B$2:$B$5,G!$C$2:$C$5,1) | 系列2 =SERIES(,G!$B$2:$B$5,G!$D$2:$D$5,2) legend=false",
+            "radar legend=-4160 360x216",
+            "all 売上グラフ;Chart 3;Chart 4;Chart 5;Chart 6; 5",
+            "after delete Chart 3;Chart 5;Chart 6; 3",
+            "nope -2147024809 指定した名前のアイテムが見つかりませんでした。",
+            "99 1004 'ChartObjects' メソッドは失敗しました: '_Worksheet' オブジェクト",
+            "ser 1004",
+        ],
+        "{out}"
+    );
+    // Saved: the three charts left, as `ras book dump` lists them.
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "book",
+            "dump",
+            "build/debug/workbooks/Book.xlsx",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    let dump: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let sheet = dump["sheets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "G")
+        .expect("the sheet added");
+    let charts: Vec<(String, String, usize)> = sheet["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["kind"] == "chart")
+        .map(|o| {
+            (
+                o["vbaName"]
+                    .as_str()
+                    .or(o["name"].as_str())
+                    .unwrap()
+                    .to_string(),
+                o["chart"]["type"].as_str().unwrap().to_string(),
+                o["chart"]["series"].as_array().unwrap().len(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        charts,
+        [
+            ("Chart 3".to_string(), "barStacked".to_string(), 3),
+            ("Chart 5".to_string(), "scatter".to_string(), 2),
+            ("Chart 6".to_string(), "radar".to_string(), 3),
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `Range.TextToColumns` (spec §14.10.8): the same program gave these lines on Excel 2021
+/// (what the cells hold, as `Formula`, the kind of `Value` and `NumberFormat` tell it; a time
+/// alone is a number there, and the `Formula` of a date its number).
+#[test]
+fn the_stand_in_takes_texts_apart_into_columns_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project(
+        "standin-ttc",
+        &mut sales(),
+        &[(
+            "objects/Sheet1.ras",
+            r#"import { log } from "src/main";
+
+@on("Worksheet.Change")
+function changed(target: Excel.Range) {
+    log(`Change ${target.address(false, false)}`);
+}
+"#,
+        )],
+    );
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r##"export function log(s: string) {
+    debug.print(s);
+}
+
+function cells(ws: Excel.Worksheet, a: string): string {
+    let out = "";
+    for (const c of ws.range(a).cells) {
+        const v = c.value;
+        const kind = isEmpty(v) ? "" : typeName(v) === "String" ? "s" : typeName(v) === "Boolean" ? "b" : typeName(v) === "Date" ? "d" : "n";
+        out += `${c.formula}:${kind}${c.numberFormat === "General" ? "" : `{${c.numberFormat}}`} | `;
+    }
+    return out;
+}
+
+export function go() {
+    const ws = thisWorkbook.worksheets.add();
+    ws.name = "T";
+    const data = ["a,b,c", "1,2.5,x y", "2026/1/2,10:30,-5", "\"q,1\",'s,2',z", "a,,b,", "001,1e3,=1+2", "TRUE,50%,z", " lead, trail ,x"];
+    ws.range("A1:A8").numberFormat = "@";
+    for (let i = 0; i < 8; i++) ws.cells(i + 1, 1).value = data[i];
+    try { ws.range("A1:A8").textToColumns(); log("default ok"); } catch (e) { log(`default ${e.code} ${e.description}`); }
+    log(cells(ws, "A2:C2"));
+    ws.range("A1:A8").textToColumns(comma: true, tab: false);
+    for (let r = 1; r <= 8; r++) log(`r${r} ${cells(ws, `A${r}:E${r}`)}`);
+    // What was given is remembered.
+    ws.range("G1").value = "1,2;3";
+    ws.range("G1").textToColumns();
+    log(`again ${cells(ws, "G1:I1")}`);
+    ws.range("G2").value = "a  b||c d";
+    ws.range("G2").textToColumns(destination: ws.range("I2"), consecutiveDelimiter: true, comma: false, space: true, other: true, otherChar: "|");
+    log(`consecutive ${cells(ws, "G2:M2")}`);
+    ws.range("G3").value = "a  b||c d";
+    ws.range("G3").textToColumns(destination: ws.range("I3"), consecutiveDelimiter: false);
+    log(`each ${cells(ws, "G3:O3")}`);
+    ws.range("G4").value = "\"q 1\" 's 2' z";
+    ws.range("G4").textToColumns(destination: ws.range("I4"), textQualifier: xlTextQualifierSingleQuote, other: false);
+    log(`single ${cells(ws, "I4:M4")}`);
+    ws.range("G5").value = "\"q 1\" 's 2' z";
+    ws.range("G5").textToColumns(destination: ws.range("I5"), textQualifier: xlTextQualifierNone);
+    log(`none ${cells(ws, "I5:N5")}`);
+    ws.range("G6").value = "001 002 003 1/2/26";
+    ws.range("G6").textToColumns(destination: ws.range("I6"), textQualifier: xlTextQualifierDoubleQuote, fieldInfo: [[1, xlTextFormat], [2, xlSkipColumn], [3, xlGeneralFormat], [4, xlMDYFormat]]);
+    log(`fields ${cells(ws, "I6:L6")}`);
+    ws.range("G7").value = "abc12345xyz";
+    ws.range("G7").textToColumns(destination: ws.range("I7"), dataType: xlFixedWidth, fieldInfo: [[0, 1], [3, 1], [8, 2]]);
+    log(`fixed ${cells(ws, "I7:L7")}`);
+    try { ws.range("A1:B8").textToColumns(dataType: xlDelimited, comma: true, space: false); log("two ok"); } catch (e) { log(`two ${e.code} ${e.description}`); }
+    try { ws.range("U1:U3").textToColumns(); log("empty ok"); } catch (e) { log(`empty ${e.code} ${e.description}`); }
+    // A formula, a number, an empty cell; a whole column.
+    ws.range("Q1").formula = "=1+1";
+    ws.range("Q2").value = "12,5";
+    ws.range("Q4").value = "x,y";
+    ws.range("R4").value = "old";
+    ws.columns("Q").textToColumns();
+    for (let r = 1; r <= 4; r++) log(`Q${r} ${cells(ws, `Q${r}:S${r}`)}`);
+}
+
+export function events() {
+    const ws = Sheet1;
+    application.enableEvents = false;
+    ws.range("K1:Q9").clear();
+    ws.range("K1").value = "a,b,c";
+    ws.range("K2").value = "1,2";
+    ws.range("K4").value = "x";
+    ws.range("M6").value = "p;q";
+    application.enableEvents = true;
+    ws.range("K1:K4").textToColumns(dataType: xlDelimited, comma: true, tab: false, semicolon: false, space: false, other: false);
+    log("done 1");
+    ws.range("M6").textToColumns(destination: ws.range("O8"), semicolon: true);
+    log("done 2");
+    ws.range("K4").textToColumns();
+    log("done 3");
+}
+"##,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "default ok",
+            "1,2.5,x y:s{@} | : | : | ",
+            "r1 a:s{@} | b:s | c:s | : | : | ",
+            "r2 1:n{@} | 2.5:n | x y:s | : | : | ",
+            "r3 46024:d{m/d/yyyy} | 0.4375:n{h:mm} | -5:n | : | : | ",
+            "r4 q:s{@} | 1:n | 's:s | 2':s | z:s | ",
+            "r5 a:s{@} | : | b:s | : | : | ",
+            "r6 1:n{@} | 1000:n{0.00E+00} | =1+2:n | : | : | ",
+            "r7 TRUE:b{@} | 0.5:n{0%} | z:s | : | : | ",
+            "r8  lead:s{@} |  trail :s | x:s | : | : | ",
+            "again 1:n | 2;3:s | : | ",
+            "consecutive a  b||c d:s | : | a:s | b:s | c:s | d:s | : | ",
+            "each a  b||c d:s | : | a:s | : | b:s | : | c:s | d:s | : | ",
+            "single \"q:s | 1\":s | s 2:s | z:s | : | ",
+            "none \"q:s | 1\":s | 's:s | 2':s | z:s | : | ",
+            "fields 001:s{@} | 3:n | 46024:d{m/d/yyyy} | : | ",
+            "fixed abc:s | 12345:n | xyz:s{@} | : | ",
+            "two 1004 一度に変換できるのは 1 列だけです。範囲には複数の行を選択できますが、列は 1 列しか選択できません。1 列だけのセル範囲を選択し、再度実行してください。",
+            "empty 1004 データが選択されていません。",
+            "Q1 =1+1:n | : | : | ",
+            "Q2 12,5:s | : | : | ",
+            "Q3 : | : | : | ",
+            "Q4 x,y:s | old:s | : | ",
+        ],
+        "{out}"
+    );
+    // No `Change` for the cells written, as in Excel.
+    let (code, out, err) = ras(&dir, &["run", "events", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(printed, ["done 1", "done 2", "done 3",], "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `PageSetup` (spec §14.10.8): the same program gave these lines on Excel 2021 (the paper and
+/// its orientation, the scale and the pages fitted to, the margins, the header and the footer,
+/// the title rows and columns, what Excel refuses, and the copy of a sheet).
+#[test]
+fn the_stand_in_keeps_the_page_setup_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-pagesetup", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r##"function log(s: string) {
+    debug.print(s);
+}
+
+function state(ps: Excel.PageSetup): string {
+    return `${ps.orientation} ${ps.paperSize} z ${ps.zoom} ${ps.fitToPagesWide} ${ps.fitToPagesTall} m ${ps.leftMargin} ${ps.rightMargin} ${ps.topMargin} ${ps.bottomMargin} ${ps.headerMargin} ${ps.footerMargin} c ${ps.centerHorizontally} ${ps.centerVertically} g ${ps.printGridlines} ${ps.printHeadings} o ${ps.order} ${ps.blackAndWhite} ${ps.firstPageNumber} h [${ps.leftHeader}|${ps.centerHeader}|${ps.rightHeader}] f [${ps.leftFooter}|${ps.centerFooter}|${ps.rightFooter}] t [${ps.printTitleRows}|${ps.printTitleColumns}]`;
+}
+
+export function go() {
+    const ws = thisWorkbook.worksheets.add();
+    ws.name = "P";
+    const ps = ws.pageSetup;
+    log(`new ${state(ps)}`);
+    log(`others ${ps.draft} ${ps.printComments} ${ps.printErrors} ${ps.scaleWithDocHeaderFooter} ${ps.alignMarginsHeaderFooter} ${ps.differentFirstPageHeaderFooter} ${ps.oddAndEvenPagesHeaderFooter}`);
+    // 印刷の向き・サイズ
+    ps.orientation = xlLandscape;
+    log(`landscape ${ps.orientation}`);
+    try { ps.orientation = 3; log("orientation 3 ok"); } catch (e) { log(`orientation 3: ${e.code}`); }
+    ps.paperSize = xlPaperA3;
+    log(`a3 ${ps.paperSize}`);
+    try { ps.paperSize = 0; log("paper 0 ok"); } catch (e) { log(`paper 0: ${e.code}`); }
+    ps.paperSize = xlPaperA4;
+    // 拡大縮小
+    ps.zoom = 80;
+    log(`zoom ${ps.zoom} ${ps.fitToPagesWide} ${ps.fitToPagesTall}`);
+    try { ps.zoom = 9; log("zoom 9 ok"); } catch (e) { log(`zoom 9: ${e.code}`); }
+    try { ps.zoom = 401; log("zoom 401 ok"); } catch (e) { log(`zoom 401: ${e.code}`); }
+    try { ps.zoom = true; log("zoom true ok"); } catch (e) { log(`zoom true: ${e.code}`); }
+    ps.zoom = 55.6;
+    log(`zoom 55.6 ${ps.zoom}`);
+    ps.fitToPagesWide = 2;
+    log(`wide 2 ${ps.zoom} ${ps.fitToPagesWide} ${ps.fitToPagesTall}`);
+    ps.zoom = false;
+    log(`fit ${ps.zoom} ${ps.fitToPagesWide} ${ps.fitToPagesTall}`);
+    ps.fitToPagesTall = false;
+    log(`tall auto ${ps.zoom} ${ps.fitToPagesWide} ${ps.fitToPagesTall}`);
+    try { ps.fitToPagesWide = 0; log("wide 0 ok"); } catch (e) { log(`wide 0: ${e.code}`); }
+    try { ps.fitToPagesWide = true; log("wide true ok"); } catch (e) { log(`wide true: ${e.code}`); }
+    ps.fitToPagesWide = 1.6;
+    log(`wide 1.6 ${ps.fitToPagesWide}`);
+    ps.zoom = 70;
+    log(`zoom again ${ps.zoom} ${ps.fitToPagesWide} ${ps.fitToPagesTall}`);
+    // 余白
+    ps.leftMargin = 36;
+    ps.rightMargin = application.centimetersToPoints(1);
+    ps.topMargin = application.inchesToPoints(1);
+    ps.bottomMargin = 10.3;
+    ps.headerMargin = 0;
+    ps.footerMargin = 14.4;
+    log(`margins ${ps.leftMargin} ${ps.rightMargin} ${ps.topMargin} ${ps.bottomMargin} ${ps.headerMargin} ${ps.footerMargin}`);
+    // ページ中央・枠線・見出し・順序
+    ps.centerHorizontally = true;
+    ps.centerVertically = true;
+    ps.printGridlines = true;
+    ps.printHeadings = true;
+    ps.blackAndWhite = true;
+    ps.order = xlOverThenDown;
+    try { ps.order = 3; log("order 3 ok"); } catch (e) { log(`order 3: ${e.code}`); }
+    ps.firstPageNumber = 3;
+    log(`first ${ps.firstPageNumber}`);
+    ps.firstPageNumber = xlAutomatic;
+    log(`first auto ${ps.firstPageNumber}`);
+    ps.firstPageNumber = 5;
+    // ヘッダーとフッター
+    ps.leftHeader = "left &D x";
+    ps.centerHeader = "&A";
+    ps.rightHeader = "&P / &N";
+    ps.leftFooter = "&\"Arial,Bold\"&14Big";
+    ps.centerFooter = "a && b &Z&F";
+    ps.rightFooter = "12&T";
+    log(`headers [${ps.leftHeader}|${ps.centerHeader}|${ps.rightHeader}] [${ps.leftFooter}|${ps.centerFooter}|${ps.rightFooter}]`);
+    try { ps.centerHeader = string(250, "x"); log("long ok"); } catch (e) { log(`long: ${e.code}`); }
+    ps.centerHeader = "top&Rright now";
+    log(`moved [${ps.leftHeader}|${ps.centerHeader}|${ps.rightHeader}]`);
+    ps.centerHeader = "";
+    ps.rightHeader = "";
+    log(`cleared [${ps.leftHeader}|${ps.centerHeader}|${ps.rightHeader}]`);
+    // 印刷タイトル
+    ps.printTitleRows = "$1:$2";
+    ps.printTitleColumns = "A:B";
+    log(`titles [${ps.printTitleRows}|${ps.printTitleColumns}]`);
+    ps.printTitleRows = "3:3";
+    log(`3:3 [${ps.printTitleRows}]`);
+    ps.printTitleRows = "A1:B2";
+    log(`A1:B2 [${ps.printTitleRows}]`);
+    ps.printTitleColumns = "B2";
+    log(`B2 [${ps.printTitleColumns}]`);
+    try { ps.printTitleRows = "3"; log("rows 3 ok"); } catch (e) { log(`rows 3: ${e.code}`); }
+    try { ps.printTitleRows = "A:B"; log("rows A:B ok"); } catch (e) { log(`rows A:B: ${e.code}`); }
+    try { ps.printTitleRows = "xyz"; log("rows xyz ok"); } catch (e) { log(`rows xyz: ${e.code}`); }
+    try { ps.printTitleRows = "Sheet1!1:1"; log("rows other ok"); } catch (e) { log(`rows other: ${e.code}`); }
+    try { ps.printTitleRows = "1:2,5:6"; log("rows two ok"); } catch (e) { log(`rows two: ${e.code}`); }
+    try { ps.printTitleColumns = "1:2"; log("cols 1:2 ok"); } catch (e) { log(`cols 1:2: ${e.code}`); }
+    ps.printTitleRows = "";
+    log(`rows off [${ps.printTitleRows}|${ps.printTitleColumns}]`);
+    ps.printTitleColumns = "";
+    log(`cols off [${ps.printTitleRows}|${ps.printTitleColumns}]`);
+    ps.printTitleRows = "$1:$1";
+    log(`end ${state(ps)}`);
+    // A copy of the sheet is printed the same way.
+    ws.copy(after: ws);
+    const copy = thisWorkbook.worksheets(ws.index + 1);
+    log(`copy ${state(copy.pageSetup)}`);
+    // Another sheet is as it was.
+    log(`other ${state(Sheet1.pageSetup)}`);
+}
+"##,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "new 1 9 z 100 1 1 m 50.4 50.4 54 54 21.6 21.6 c false false g false false o 1 false -4105 h [||] f [||] t [|]",
+            "others false -4142 0 true true false false",
+            "landscape 2",
+            "orientation 3: 1004",
+            "a3 8",
+            "paper 0: 1004",
+            "zoom 80 1 1",
+            "zoom 9: 1004",
+            "zoom 401: 1004",
+            "zoom true: 1004",
+            "zoom 55.6 55",
+            "wide 2 55 2 1",
+            "fit false 2 1",
+            "tall auto false 2 false",
+            "wide 0: 1004",
+            "wide true: 1004",
+            "wide 1.6 1",
+            "zoom again 70 1 false",
+            "margins 36 28.3464566929134 72 10.3 0 14.4",
+            "order 3: 1004",
+            "first 3",
+            "first auto -4105",
+            "headers [left &D x|&A|&P / &N] [&\"Arial,Bold\"&14Big|a && b &Z&F|12&T]",
+            "long: 1004",
+            "moved [left &D x|top|&P / &Nright now]",
+            "cleared [left &D x||]",
+            "titles [$1:$2|$A:$B]",
+            "3:3 [$3:$3]",
+            "A1:B2 [$1:$2]",
+            "B2 [$B:$B]",
+            "rows 3: 1004",
+            "rows A:B: 1004",
+            "rows xyz: 1004",
+            "rows other: 1004",
+            "rows two: 1004",
+            "cols 1:2: 1004",
+            "rows off [|$B:$B]",
+            "cols off [|]",
+            "end 2 9 z 70 1 false m 36 28.3464566929134 72 10.3 0 14.4 c true true g true true o 2 true 5 h [left &D x||] f [&\"Arial,Bold\"&14Big|a && b &Z&F|12&T] t [$1:$1|]",
+            "copy 2 9 z 70 1 false m 36 28.3464566929134 72 10.3 0 14.4 c true true g true true o 2 true 5 h [left &D x||] f [&\"Arial,Bold\"&14Big|a && b &Z&F|12&T] t [$1:$1|]",
+            "other 1 9 z 100 1 1 m 50.4 50.4 54 54 21.6 21.6 c false false g false false o 1 false -4105 h [||] f [||] t [|]",
+        ],
+        "{out}"
+    );
+    // What was set is in the workbook the run saved.
+    let saved = dir.join("build/debug/workbooks/Book.xlsx");
+    let (code, out, err) = ras(
+        &dir,
+        &["book", "dump", saved.to_str().unwrap(), "--format", "json"],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    let dump: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let sheet = dump["sheets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "P")
+        .unwrap();
+    let setup = &sheet["pageSetup"];
+    assert_eq!(setup["orientation"], "landscape", "{setup}");
+    assert_eq!(setup["scale"], 70, "{setup}");
+    assert_eq!(setup["titleRows"], "1:1", "{setup}");
+    assert_eq!(setup["header"]["left"], "left &D x", "{setup}");
+    assert_eq!(setup["firstPageNumber"], 5, "{setup}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `HPageBreak.Location` set and `DragOff` (spec §14.10.8), what dragging a break in the page
+/// break preview does: the same program gave these lines on Excel 2021 (the breaks moved, those
+/// passed taken away, the scale lowered when a page is made longer, the print area, the title
+/// rows, a sheet fitted to pages).
+#[test]
+fn the_stand_in_moves_page_breaks_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-breakmove", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r##"function log(s: string) {
+    debug.print(s);
+}
+
+function rows(ws: Excel.Worksheet): string {
+    let out = "";
+    for (const b of ws.hPageBreaks) out += `${b.location.row}${b.type === xlPageBreakManual ? "m" : "a"} `;
+    return `${out}zoom ${ws.pageSetup.zoom}`;
+}
+
+function fresh(name: string): Excel.Worksheet {
+    const ws = thisWorkbook.worksheets.add();
+    ws.name = name;
+    ws.rows("1:120").rowHeight = 18.75;
+    ws.range("A1").value = 1;
+    ws.range("C120").value = 1;
+    ws.activate();
+    activeWindow.view = xlPageBreakPreview;
+    return ws;
+}
+
+export function go() {
+    let ws = fresh("A");
+    log(`start ${rows(ws)}`);
+    ws.hPageBreaks(1).location = ws.range("A30");
+    log(`up 30 ${rows(ws)}`);
+    ws.hPageBreaks(1).location = ws.range("A35");
+    log(`35 ${rows(ws)}`);
+    ws.hPageBreaks(1).location = ws.range("A50");
+    log(`50 ${rows(ws)}`);
+    ws.hPageBreaks(1).location = ws.range("C45");
+    log(`C45 ${rows(ws)}`);
+    ws.hPageBreaks(1).location = ws.range("A1");
+    log(`row 1 ${rows(ws)}`);
+    try { ws.hPageBreaks(1).location = ws.range("A121"); log("row121 ok"); } catch (e) { log(`row121 ${e.code}`); }
+    // Past the breaks set by hand.
+    ws = fresh("D");
+    ws.hPageBreaks.add(ws.range("A20"));
+    ws.hPageBreaks.add(ws.range("A30"));
+    log(`two ${rows(ws)}`);
+    ws.hPageBreaks(1).location = ws.range("A33");
+    log(`20 to 33 ${rows(ws)}`);
+    ws.hPageBreaks(2).location = ws.range("A30");
+    log(`72 to 30 ${rows(ws)}`);
+    ws.hPageBreaks(2).location = ws.range("A60");
+    log(`69 to 60 ${rows(ws)}`);
+    // Dragged off.
+    ws.hPageBreaks(1).dragOff(xlUp, 1);
+    log(`off 30 ${rows(ws)}`);
+    ws.hPageBreaks(2).dragOff(xlUp, 1);
+    log(`off 60 ${rows(ws)}`);
+    ws.hPageBreaks(2).dragOff(xlUp, 1);
+    log(`auto up ${rows(ws)}`);
+    // A later break moved down: the pages before it stay.
+    ws.hPageBreaks(2).location = ws.range("A100");
+    log(`79 to 100 ${rows(ws)}`);
+    ws.hPageBreaks(2).location = ws.range("A120");
+    log(`100 to 120 ${rows(ws)}`);
+    ws = fresh("G");
+    ws.hPageBreaks(1).dragOff(xlDown, 1);
+    log(`auto down ${ws.hPageBreaks.count} ${ws.pageSetup.zoom}`);
+    // In a print area.
+    ws = fresh("E");
+    ws.pageSetup.printArea = "$A$5:$C$100";
+    log(`area ${rows(ws)}`);
+    ws.hPageBreaks(1).location = ws.range("B20");
+    log(`20 ${rows(ws)}`);
+    ws.hPageBreaks(1).location = ws.range("B60");
+    log(`60 ${rows(ws)}`);
+    try { ws.hPageBreaks(1).location = ws.range("B3"); log("row3 ok"); } catch (e) { log(`row3 ${e.code}`); }
+    try { ws.hPageBreaks(1).location = ws.range("B101"); log("row101 ok"); } catch (e) { log(`row101 ${e.code}`); }
+    ws.hPageBreaks(1).location = ws.range("B5");
+    log(`5 ${rows(ws)}`);
+    // With title rows.
+    ws = fresh("J");
+    ws.pageSetup.printTitleRows = "$1:$3";
+    log(`titles ${rows(ws)}`);
+    ws.hPageBreaks(1).location = ws.range("A45");
+    log(`45 ${rows(ws)}`);
+    ws.hPageBreaks(2).location = ws.range("A95");
+    log(`95 ${rows(ws)}`);
+    // Fitted to one page across.
+    ws = fresh("F");
+    ws.pageSetup.zoom = false;
+    ws.pageSetup.fitToPagesWide = 1;
+    ws.pageSetup.fitToPagesTall = false;
+    ws.hPageBreaks(1).location = ws.range("A20");
+    log(`fit ${ws.hPageBreaks(1).location.row}${ws.hPageBreaks(1).type === xlPageBreakManual ? "m" : "a"} ${ws.pageSetup.zoom} ${ws.pageSetup.fitToPagesWide} ${ws.pageSetup.fitToPagesTall}`);
+}
+"##,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "start 40a 79a 118a zoom 100",
+            "up 30 30m 69a 108a zoom 100",
+            "35 35m 74a 113a zoom 100",
+            "50 50m 99a zoom 80",
+            "C45 45m 94a zoom 80",
+            "row 1 50a 99a zoom 80",
+            "row121 1004",
+            "two 20m 30m 69a 108a zoom 100",
+            "20 to 33 33m 72a 111a zoom 100",
+            "72 to 30 30m 69a 108a zoom 100",
+            "69 to 60 30m 60m 99a zoom 100",
+            "off 30 40a 60m 99a zoom 100",
+            "off 60 40a 79a 118a zoom 100",
+            "auto up 40a 79a 118a zoom 100",
+            "79 to 100 40m 100m zoom 65",
+            "100 to 120 40m 120m zoom 49",
+            "auto down 0 32",
+            "area 44a 83a zoom 100",
+            "20 20m 59a 98a zoom 100",
+            "60 60m zoom 72",
+            "row3 1004",
+            "row101 1004",
+            "5 60a zoom 72",
+            "titles 40a 76a 112a zoom 100",
+            "45 45m 89a zoom 84",
+            "95 45m 95m zoom 74",
+            "fit 20m false 1 false",
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `Workbook.Protect` / `Unprotect` / `ProtectStructure` (spec §14.10.8): the same program gave
+/// these lines on Excel 2021 (the passwords, `Protect` on a protected workbook taking the
+/// protection off, and what a protected structure refuses).
+#[test]
+fn the_stand_in_protects_the_workbook_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let mut book = sales();
+    book.add_sheet(1, Some("Sheet2")).unwrap();
+    book.add_sheet(2, Some("Sheet3")).unwrap();
+    let dir = project("standin-protectbook", &mut book, &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r##"function log(s: string) {
+    debug.print(s);
+}
+
+function state(): string {
+    return `${thisWorkbook.protectStructure} ${thisWorkbook.protectWindows} ${thisWorkbook.worksheets.count}`;
+}
+
+export function go() {
+    const wb = thisWorkbook;
+    log(`new ${state()}`);
+    wb.protect();
+    log(`protect ${state()}`);
+    wb.unprotect();
+    log(`unprotect ${state()}`);
+    wb.unprotect();
+    log(`again ${state()}`);
+    wb.protect("pw");
+    log(`password ${state()}`);
+    try { wb.unprotect("wrong"); log("wrong ok"); } catch (e) { log(`wrong ${e.code} ${e.description}`); }
+    try { wb.unprotect(); log("none ok"); } catch (e) { log(`none ${e.code}`); }
+    try { wb.protect("other"); log("other ok"); } catch (e) { log(`other ${e.code}`); }
+    log(`still ${state()}`);
+    // Protected again with its password: the protection goes, as Excel has it.
+    wb.protect("pw");
+    log(`toggle ${state()}`);
+    wb.protect("pw", false);
+    log(`no structure ${state()}`);
+    wb.protect("", true);
+    log(`empty ${state()}`);
+    wb.unprotect("anything");
+    log(`any ${state()}`);
+    wb.protect("pw", true, true);
+    log(`both ${state()}`);
+    // What a protected structure refuses.
+    const ws = Sheet1;
+    try { wb.worksheets.add(); log("add ok"); } catch (e) { log(`add ${e.code}`); }
+    try { ws.name = "Renamed"; log("rename ok"); } catch (e) { log(`rename ${e.code}`); }
+    try { ws.delete(); log("delete ok"); } catch (e) { log(`delete ${e.code}`); }
+    try { ws.move(after: Sheet3); log("move ok"); } catch (e) { log(`move ${e.code}`); }
+    try { ws.copy(after: Sheet3); log("copy ok"); } catch (e) { log(`copy ${e.code}`); }
+    try { ws.visible = xlSheetHidden; log("hide ok"); } catch (e) { log(`hide ${e.code}`); }
+    try { ws.tab.color = 255; log("tab ok"); } catch (e) { log(`tab ${e.code}`); }
+    log(`sheets ${state()} ${ws.name} ${ws.index} ${ws.visible}`);
+    // What it does not.
+    ws.range("H1").value = 5;
+    ws.rows(1).insert();
+    log(`cells ${ws.range("H2").value}`);
+    ws.rows(1).delete();
+    wb.names.add("probe", "=Sheet1!$A$1");
+    log(`name ${wb.names("probe").refersTo}`);
+    wb.names("probe").delete();
+    Sheet2.activate();
+    log(`active ${activeSheet.name}`);
+    Sheet1.activate();
+    wb.unprotect("pw");
+    wb.worksheets.add(after: Sheet3);
+    log(`end ${state()}`);
+}
+
+export function keep() {
+    thisWorkbook.protect("pw");
+}
+"##,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "new false false 3",
+            "protect true false 3",
+            "unprotect false false 3",
+            "again false false 3",
+            "password true false 3",
+            "wrong 1004 入力したパスワードが間違っています。CapsLock キーの状態に注意して、大文字と小文字が正しく使われていることを確認してください。",
+            "none 1004",
+            "other 1004",
+            "still true false 3",
+            "toggle false false 3",
+            "no structure false false 3",
+            "empty true false 3",
+            "any false false 3",
+            "both true false 3",
+            "add 1004",
+            "rename 1004",
+            "delete 1004",
+            "move 1004",
+            "copy 1004",
+            "hide 1004",
+            "tab 1004",
+            "sheets true false 3 Sheet1 1 -1",
+            "cells 5",
+            "name =Sheet1!$A$1",
+            "active Sheet2",
+            "end false false 4",
+        ],
+        "{out}"
+    );
+    // The protection is saved with the workbook, the password as Excel hashes it.
+    let (code, out, err) = ras(&dir, &["run", "keep", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    std::fs::copy(
+        dir.join("build/debug/workbooks/Book.xlsx"),
+        dir.join("Saved.xlsx"),
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["book", "dump", "Saved.xlsx"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("ブックの保護: シート構成（パスワードあり）"),
+        "{out}"
+    );
+    let off = r#"{"op":"protectWorkbook","on":false,"password":"bad"}"#;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Saved.xlsx", "--op", off]);
+    assert_ne!(code, 0);
+    assert!(err.contains("入力したパスワードが間違っています"), "{err}");
+    let off = r#"{"op":"protectWorkbook","on":false,"password":"pw"}"#;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Saved.xlsx", "--op", off]);
+    assert_eq!(code, 0, "{err}");
+    let (_, out, _) = ras(&dir, &["book", "dump", "Saved.xlsx"]);
+    assert!(!out.contains("ブックの保護"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// スレッド形式のコメント (spec §14.10.8): `Range.AddCommentThreaded`, `CommentThreaded` and
+/// `Worksheet.CommentsThreaded` as Microsoft 365 documents them (Excel 2021 refuses them to
+/// VBA, so there is nothing to compare with on it), kept in the saved workbook with the note
+/// Excel shows in their place.
+#[test]
+fn the_stand_in_keeps_threaded_comments() {
+    if !has_node() {
+        return;
+    }
+    let mut book = sales();
+    book.add_sheet(1, Some("Sheet2")).unwrap();
+    book.set_note(0, at("B2").start, Some("a note"), "me")
+        .unwrap();
+    let dir = project("standin-threads", &mut book, &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r##"function log(s: string) {
+    debug.print(s);
+}
+
+function show(ws: Excel.Worksheet): string {
+    let out = `${ws.commentsThreaded.count}:`;
+    for (const c of ws.commentsThreaded) {
+        out += ` ${(c.parent as Excel.Range).address(false, false)}=${c.text()}(${c.replies.count}${c.resolved ? ",done" : ""})`;
+    }
+    return out;
+}
+
+export function go() {
+    const ws = Sheet1;
+    log(`none ${ws.range("C3").commentThreaded === null} ${show(ws)}`);
+    const c = ws.range("C3").addCommentThreaded("first comment");
+    log(`added ${c.text()} by ${c.author.name === application.userName} ${c.resolved} ${c.replies.count} ${typeName(c.date)} ${show(ws)}`);
+    try { ws.range("C3").addCommentThreaded("again"); log("again ok"); } catch (e) { log(`again ${e.code}`); }
+    try { ws.range("B2").addCommentThreaded("on a note"); log("note ok"); } catch (e) { log(`on a note ${e.code}`); }
+    try { ws.range("C3").addComment("a note"); log("add note ok"); } catch (e) { log(`note on a comment ${e.code}`); }
+    const r = c.addReply("a reply");
+    c.addReply("another");
+    log(`replies ${c.replies.count} ${c.replies(1).text()} ${c.replies(2).text()} parent ${(r.parent as Excel.CommentThreaded).text()}`);
+    r.addReply("to the reply");
+    log(`nested ${c.replies.count} ${c.replies(3).text()}`);
+    c.text("edited");
+    r.text("reply edited");
+    log(`edited ${ws.range("C3").commentThreaded.text()} ${c.replies(1).text()}`);
+    c.resolved = true;
+    log(`resolved ${c.resolved} ${show(ws)}`);
+    c.resolved = false;
+    c.replies(2).delete();
+    log(`reply gone ${c.replies.count} ${c.replies(1).text()} ${c.replies(2).text()}`);
+    ws.range("E5").addCommentThreaded("second");
+    ws.range("A9").addCommentThreaded("third");
+    log(`three ${show(ws)} notes ${ws.comments.count}`);
+    log(`item ${ws.commentsThreaded(2).text()} next ${ws.commentsThreaded(1).next().text()}`);
+    try { log(`${ws.commentsThreaded(9).text()}`); } catch (e) { log(`item 9: ${e.code}`); }
+    ws.range("E5").commentThreaded.delete();
+    log(`deleted ${ws.range("E5").commentThreaded === null} ${show(ws)}`);
+    ws.range("A8:A10").clearComments();
+    log(`cleared ${show(ws)}`);
+    try { c.replies(5).text(); } catch (e) { log(`reply 5: ${e.code}`); }
+    ws.range("C3").commentThreaded.delete();
+    try { log(c.text()); } catch (e) { log(`gone ${e.code}`); }
+    log(`end ${show(ws)} notes ${ws.comments.count}`);
+}
+
+export function keep() {
+    const c = Sheet1.range("C3").addCommentThreaded("kept");
+    c.addReply("with a reply");
+    Sheet2.range("A1").addCommentThreaded("done").resolved = true;
+}
+"##,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "none true 0:",
+            "added first comment by true false 0 Date 1: C3=first comment(0)",
+            "again 1004",
+            "on a note 1004",
+            "note on a comment 1004",
+            "replies 2 a reply another parent first comment",
+            // (A reply to a reply is a reply to the thread.)
+            "nested 3 to the reply",
+            "edited edited reply edited",
+            "resolved true 1: C3=edited(3,done)",
+            "reply gone 2 reply edited to the reply",
+            // (The notes Excel keeps beside the threads are not among the sheet's notes.)
+            "three 3: C3=edited(2) E5=second(0) A9=third(0) notes 1",
+            "item second next second",
+            "item 9: 9",
+            "deleted true 2: C3=edited(2) A9=third(0)",
+            "cleared 1: C3=edited(2)",
+            "reply 5: 9",
+            "gone 424",
+            "end 0: notes 1",
+        ],
+        "{out}"
+    );
+    // Saved with the workbook: `ras book dump` lists them, `ras book edit` goes on from them.
+    let (code, out, err) = ras(&dir, &["run", "keep", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    std::fs::copy(
+        dir.join("build/debug/workbooks/Book.xlsx"),
+        dir.join("Saved.xlsx"),
+    )
+    .unwrap();
+    let ops = r#"[{"op":"comment","sheet":"Sheet1","range":"C3","reply":"from the edit","author":"Sato","date":"2026-12-06T03:04:05.00"},{"op":"comment","sheet":"Sheet2","range":"A1","resolved":false}]"#;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Saved.xlsx", "--op", ops]);
+    assert_eq!(code, 0, "{err}");
+    let (code, out, err) = ras(&dir, &["book", "dump", "Saved.xlsx", "--format", "json"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let dump: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let first = &dump["sheets"][0]["comments"][0];
+    assert_eq!(first["cell"], "C3", "{first}");
+    assert_eq!(first["text"], "kept", "{first}");
+    assert_eq!(first["replies"][0]["text"], "with a reply", "{first}");
+    assert_eq!(first["replies"][1]["text"], "from the edit", "{first}");
+    assert_eq!(first["replies"][1]["author"], "Sato", "{first}");
+    assert_eq!(
+        first["replies"][1]["date"], "2026-12-06T03:04:05.00",
+        "{first}"
+    );
+    let second = &dump["sheets"][1]["comments"][0];
+    assert_eq!(
+        (second["text"].clone(), second["resolved"].clone()),
+        (serde_json::json!("done"), serde_json::json!(false)),
+        "{second}"
+    );
+    // (The notes of the sheet: its own only.)
+    assert_eq!(
+        dump["sheets"][0]["notes"].as_array().unwrap().len(),
+        1,
+        "{dump}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `Range.AutoFilter` by a color (spec §14.10.8): the same program gave these lines on Excel
+/// 2021 (the fill and the font's color of the cells, no fill, the automatic font color, what a
+/// conditional format shows, with a filter of another column, replaced by a filter by values).
+#[test]
+fn the_stand_in_filters_by_color_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-colorfilter", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r##"function log(s: string) {
+    debug.print(s);
+}
+
+function shown(ws: Excel.Worksheet): string {
+    let out = "";
+    for (let r = 2; r <= 11; r++) if (!ws.rows(r).hidden) out += `${r} `;
+    return `[${out.trim()}] ${ws.filterMode}`;
+}
+
+export function go() {
+    const ws = thisWorkbook.worksheets.add();
+    ws.name = "C";
+    ws.range("A1:C1").value = [["name", "n", "icon"]];
+    for (let r = 2; r <= 11; r++) {
+        ws.cells(r, 1).value = `r${r}`;
+        ws.cells(r, 2).value = r;
+        ws.cells(r, 3).value = r;
+    }
+    ws.range("A2").interior.color = 65535;
+    ws.range("A5").interior.color = 65535;
+    ws.range("A3").interior.color = 255;
+    ws.range("A7").interior.color = 12874308;
+    ws.range("A4").font.color = 255;
+    ws.range("A5").font.color = 255;
+    ws.range("A6").font.color = 16711680;
+    const fc = ws.range("B2:B11").formatConditions.add(xlCellValue, xlGreater, "=8");
+    fc.interior.color = 5296274;
+    ws.range("B2").interior.color = 5296274;
+    const rng = ws.range("A1:C11");
+    rng.autoFilter(1, 65535, xlFilterCellColor);
+    log(`yellow ${shown(ws)}`);
+    rng.autoFilter(1, 255, xlFilterCellColor);
+    log(`red ${shown(ws)}`);
+    rng.autoFilter(1, ws.range("A7").interior.color, xlFilterCellColor);
+    log(`theme ${shown(ws)}`);
+    rng.autoFilter(1, 123, xlFilterCellColor);
+    log(`no such color ${shown(ws)}`);
+    rng.autoFilter(field: 1, operator: xlFilterNoFill);
+    log(`no fill ${shown(ws)}`);
+    rng.autoFilter(1, 255, xlFilterFontColor);
+    log(`font red ${shown(ws)}`);
+    rng.autoFilter(field: 1, operator: xlFilterAutomaticFontColor);
+    log(`font automatic ${shown(ws)}`);
+    rng.autoFilter(1, 0, xlFilterFontColor);
+    log(`font black ${shown(ws)}`);
+    rng.autoFilter(1);
+    log(`cleared ${shown(ws)}`);
+    // What a conditional format shows counts.
+    rng.autoFilter(2, 5296274, xlFilterCellColor);
+    log(`shown green ${shown(ws)}`);
+    rng.autoFilter(field: 2, operator: xlFilterNoFill);
+    log(`shown no fill ${shown(ws)}`);
+    rng.autoFilter(2);
+    // With another column, and a filter by values in its place.
+    rng.autoFilter(1, 65535, xlFilterCellColor);
+    rng.autoFilter(2, ">=5");
+    log(`both ${shown(ws)}`);
+    rng.autoFilter(1, "r5");
+    log(`values ${shown(ws)}`);
+    ws.showAllData();
+    log(`all ${shown(ws)}`);
+    rng.autoFilter(1, 65535, xlFilterCellColor);
+    ws.range("A9").interior.color = 65535;
+    log(`not applied again ${shown(ws)}`);
+    ws.autoFilterMode = false;
+    log(`off ${shown(ws)}`);
+}
+
+export function keep() {
+    const ws = Sheet1;
+    ws.range("A1:B1").value = [["k", "v"]];
+    for (let r = 2; r <= 6; r++) ws.cells(r, 1).value = r;
+    ws.range("A3").interior.color = 65535;
+    ws.range("A5").interior.color = 65535;
+    ws.range("A1:B6").autoFilter(1, 65535, xlFilterCellColor);
+}
+"##,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "yellow [2 5] true",
+            "red [3] true",
+            "theme [7] true",
+            "no such color [] true",
+            "no fill [4 6 8 9 10 11] true",
+            "font red [4 5] true",
+            "font automatic [2 3 7 8 9 10 11] true",
+            "font black [] true",
+            "cleared [2 3 4 5 6 7 8 9 10 11] false",
+            "shown green [2 9 10 11] true",
+            "shown no fill [3 4 5 6 7 8] true",
+            "both [5] true",
+            "values [5] true",
+            "all [2 3 4 5 6 7 8 9 10 11] false",
+            "not applied again [2 5] true",
+            "off [2 3 4 5 6 7 8 9 10 11] false",
+        ],
+        "{out}"
+    );
+    // Saved with the workbook: the filter says the color, as Excel writes it.
+    let (code, out, err) = ras(&dir, &["run", "keep", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let saved = std::fs::read(dir.join("build/debug/workbooks/Book.xlsx")).unwrap();
+    let mut again = Book::open_bytes(&saved).unwrap();
+    let view = again.sheet_view(0, 50, 20, None).unwrap();
+    assert_eq!(
+        view["filterColumns"]["0"]["fill"], "#FFFF00",
+        "{}",
+        view["filterColumns"]
+    );
+    assert!(again.filter_mode(0));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

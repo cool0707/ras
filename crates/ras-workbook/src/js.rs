@@ -222,6 +222,44 @@ pub fn criterion(v: &Json) -> Result<Option<FilterCriterion>> {
             percent: flag("percent"),
             count: v.get("count").and_then(Json::as_u64).unwrap_or(10) as u32,
         },
+        // By what the cells show: `color` is the color as VBA has it (blue first), null for no
+        // fill / the automatic font color; an icon is its set (`XlIconSet`) and its number
+        // from 1, without them the cells with no icon.
+        Some(kind @ ("fill" | "font")) => {
+            let color = match v.get("color").and_then(Json::as_f64) {
+                Some(n) => {
+                    // (VBA's color has blue first.)
+                    let c = n as u32;
+                    gridcraft_model::Color::Rgb(
+                        ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF),
+                    )
+                }
+                None => gridcraft_model::Color::Auto,
+            };
+            if kind == "fill" {
+                FilterCriterion::FillColor(color)
+            } else {
+                FilterCriterion::FontColor(color)
+            }
+        }
+        Some("icon") => match (
+            v.get("set").and_then(Json::as_u64),
+            v.get("index").and_then(Json::as_u64),
+        ) {
+            (Some(set), Some(index)) => {
+                let name = crate::patch::ICON_SETS
+                    .get((set as usize).wrapping_sub(1))
+                    .ok_or_else(wrong)?;
+                FilterCriterion::Icon {
+                    set: name.to_string(),
+                    id: Some((index as u32).saturating_sub(1)),
+                }
+            }
+            _ => FilterCriterion::Icon {
+                set: "3Arrows".to_string(),
+                id: None,
+            },
+        },
         _ => return Err(wrong()),
     }))
 }
@@ -411,6 +449,19 @@ pub const METHODS: &[&str] = &[
     "setHidden",
     "autoFit",
     "hidden",
+    "textToColumns",
+    "chartSeries",
+    "chartValues",
+    "setSavedOp",
+    "groupLines",
+    "outlineLevel",
+    "setOutlineLevel",
+    "showDetail",
+    "setShowDetail",
+    "showLevels",
+    "clearOutline",
+    "outlineSummary",
+    "setOutlineSummary",
     "visibleAreas",
     "specialCells",
     "format",
@@ -468,6 +519,14 @@ pub const METHODS: &[&str] = &[
     "names",
     "printArea",
     "setPrintArea",
+    "threads",
+    "changeThread",
+    "bookProtection",
+    "protectBook",
+    "unprotectBook",
+    "movePageBreak",
+    "pageSetup",
+    "setPageSetup",
     "addName",
     "deleteName",
     "calculate",
@@ -563,7 +622,29 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
         }
         "get" => {
             let (i, r) = a.sheet_range(b, 0)?;
-            b.get(i, r, what(&a.s(5))?).map(|rows| rows_json(&rows))
+            let what = what(&a.s(5))?;
+            let mut rows = b.get(i, r, what)?;
+            // `Range.Value` of a time alone is a number, as in Excel.
+            if what == Read::Value {
+                for (dr, row) in rows.iter_mut().enumerate() {
+                    for (dc, v) in row.iter_mut().enumerate() {
+                        if let Val::Date(n) = *v {
+                            let at = CellRef::new(r.start.row + dr as u32, r.start.col + dc as u32);
+                            if !b.is_date_value(i, at) {
+                                *v = Val::Num(n);
+                            }
+                        }
+                    }
+                }
+            }
+            // `Range.Formula` of a date typed into a cell is its number, as in Excel.
+            if matches!(what, Read::Formula | Read::Formula2 | Read::FormulaR1C1) {
+                for (at, text) in b.date_constants(i, r) {
+                    rows[(at.row - r.start.row) as usize][(at.col - r.start.col) as usize] =
+                        Val::Text(text);
+                }
+            }
+            Ok(rows_json(&rows))
         }
         "setValues" => {
             let (i, r) = a.sheet_range(b, 0)?;
@@ -686,6 +767,135 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
                 a.u(2).saturating_sub(1),
                 a.u(3).saturating_sub(1)
             )))
+        }
+        // `Range.TextToColumns`: the source, the cell written from (null: the source's first)
+        // and how the texts are taken apart (`TextColumns::of_json`); the cells written.
+        "textToColumns" => {
+            let (i, r) = a.sheet_range(b, 0)?;
+            let to = match a.at(5) {
+                Json::Array(at) if at.len() == 2 => Some(cell(
+                    at[0].as_f64().unwrap_or(0.0),
+                    at[1].as_f64().unwrap_or(0.0),
+                )?),
+                _ => None,
+            };
+            let how = book::TextColumns::of_json(a.at(6))?;
+            b.text_to_columns(i, r, to, &how)
+                .map(|w| w.map_or(Json::Null, bounds))
+        }
+        // Charts: the series of a range of data (`byRows` null: as Excel chooses), the values of
+        // the cells a series refers to, and the edits that save the stand-in's charts.
+        "chartSeries" => {
+            let (i, r) = a.sheet_range(b, 0)?;
+            let (series, rows) = b.chart_series(i, r, a.at(5).as_bool(), a.b(6));
+            let list: Vec<Json> = series
+                .iter()
+                .map(|s| json!({ "name": s.name, "categories": s.cats, "values": s.vals }))
+                .collect();
+            Ok(json!({ "series": list, "byRows": rows }))
+        }
+        "chartValues" => {
+            let i = sheet(b, a.u(0))?;
+            Ok(match b.chart_points(i, &a.s(1)) {
+                Some(points) => Json::Array(
+                    points
+                        .into_iter()
+                        .map(|p| match p.number {
+                            Some(n) => json!(n),
+                            None if p.text.is_empty() => Json::Null,
+                            None => json!(p.text),
+                        })
+                        .collect(),
+                ),
+                None => Json::Null,
+            })
+        }
+        "setSavedOp" => {
+            let i = sheet(b, a.u(0))?;
+            let edit = Some(a.at(2).clone()).filter(|e| !e.is_null());
+            b.set_saved_op(i, &a.s(1), edit).map(|()| Json::Null)
+        }
+        // The outline: lines (rows, or columns with `columns`) numbered from 1.
+        "groupLines" => {
+            let i = sheet(b, a.u(0))?;
+            b.group_lines(
+                i,
+                a.b(1),
+                a.u(2).saturating_sub(1),
+                a.u(3).saturating_sub(1),
+                a.b(4),
+            )
+            .map(|()| Json::Null)
+        }
+        "outlineLevel" => {
+            let i = sheet(b, a.u(0))?;
+            b.outline_level(
+                i,
+                a.b(1),
+                a.u(2).saturating_sub(1),
+                a.u(3).saturating_sub(1),
+            )
+            .map(|l| json!(l))
+        }
+        "setOutlineLevel" => {
+            let i = sheet(b, a.u(0))?;
+            let level = a.f(4);
+            if !(1.0..=8.0).contains(&level) || level.fract() != 0.0 {
+                return Err(ras_i18n::tr!(
+                    "アウトラインのレベルは 1 から 8 です",
+                    "An outline level is 1 to 8"
+                )
+                .into());
+            }
+            b.set_outline_level(
+                i,
+                a.b(1),
+                a.u(2).saturating_sub(1),
+                a.u(3).saturating_sub(1),
+                level as u8,
+            )
+            .map(|()| Json::Null)
+        }
+        "showDetail" => {
+            let i = sheet(b, a.u(0))?;
+            b.show_detail(i, a.b(1), a.u(2).saturating_sub(1))
+                .map(|d| json!(d))
+        }
+        "setShowDetail" => {
+            let i = sheet(b, a.u(0))?;
+            b.set_show_detail(i, a.b(1), a.u(2).saturating_sub(1), a.b(3))
+                .map(|()| Json::Null)
+        }
+        "showLevels" => {
+            let i = sheet(b, a.u(0))?;
+            let level = |n: f64| -> Result<u8> {
+                if (0.0..=8.0).contains(&n) && n.fract() == 0.0 {
+                    Ok(n as u8)
+                } else {
+                    Err(ras_i18n::tr!(
+                        "アウトラインのレベルは 1 から 8 です",
+                        "An outline level is 1 to 8"
+                    )
+                    .into())
+                }
+            };
+            b.show_levels(i, level(a.f(1))?, level(a.f(2))?)
+                .map(|()| Json::Null)
+        }
+        "clearOutline" => {
+            let i = sheet(b, a.u(0))?;
+            let r = range_json(a.at(1), false)?.map(|(_, r)| r);
+            b.clear_outline(i, r).map(|()| Json::Null)
+        }
+        "outlineSummary" => {
+            let i = sheet(b, a.u(0))?;
+            let (below, right) = b.outline_summary(i);
+            Ok(json!([below, right]))
+        }
+        "setOutlineSummary" => {
+            let i = sheet(b, a.u(0))?;
+            b.set_outline_summary(i, a.at(1).as_bool(), a.at(2).as_bool())
+                .map(|()| Json::Null)
         }
         "visibleAreas" => {
             let (i, r) = a.sheet_range(b, 0)?;
@@ -864,6 +1074,50 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             b.set_page_break(i, a.b(1), a.u(2), a.b(3))
                 .map(|()| Json::Null)
         }
+        // スレッド形式のコメント: the threads of a sheet (`Threads::json`), and the thread of a
+        // cell changed (`Change::of_json`: `{ text } | { reply } | { resolved } | { off }`, with
+        // `add: true` for a comment a cell that has one refuses), by an author at a time.
+        "threads" => b.threads(sheet(b, a.u(0))?),
+        "changeThread" => {
+            let i = sheet(b, a.u(0))?;
+            let at = cell(a.f(1), a.f(2))?;
+            let o = a.at(3);
+            let change = match (
+                o.get("add").and_then(Json::as_bool),
+                o.get("text").and_then(Json::as_str),
+            ) {
+                (Some(true), Some(text)) => crate::threads::Change::Add(text.to_string()),
+                _ => crate::threads::Change::of_json(o)?,
+            };
+            let text = |i: usize| match a.at(i) {
+                Json::String(s) if !s.is_empty() => Some(s.clone()),
+                _ => None,
+            };
+            b.change_thread(i, at, &change, text(4).as_deref(), text(5).as_deref())
+                .map(|()| Json::Null)
+        }
+        // `Workbook.ProtectStructure` (and whether the protection has a password), `Protect` and
+        // `Unprotect` (an error when the password is not the one it was protected with).
+        "bookProtection" => {
+            let (structure, password) = b.book_protection();
+            Ok(json!({ "structure": structure, "password": password }))
+        }
+        "protectBook" => {
+            b.protect_book(&a.s(0));
+            Ok(Json::Null)
+        }
+        "unprotectBook" => b.unprotect_book(&a.s(0)).map(|()| Json::Null),
+        // `HPageBreak.Location` set / `DragOff`: the break of the rows (columns) that starts a
+        // page at `from` moved to `to` (null: dragged off the area).
+        "movePageBreak" => {
+            let i = sheet(b, a.u(0))?;
+            let to = match a.at(3) {
+                Json::Null => None,
+                v => Some(v.as_f64().unwrap_or(0.0).max(0.0) as u32),
+            };
+            b.move_page_break(i, a.b(1), a.u(2), to)
+                .map(|()| Json::Null)
+        }
         "resetPageBreaks" => {
             let i = sheet(b, a.u(0))?;
             b.reset_page_breaks(i).map(|()| Json::Null)
@@ -926,6 +1180,14 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             b.update_link(name.as_deref()).map(|()| Json::Null)
         }
         "linkStatus" => Ok(b.link_status(&a.s(0)).map_or(Json::Null, |s| json!(s))),
+        // `PageSetup`: how the sheet is printed (`Book::page_setup`), and a change to it as the
+        // edit `pageSetup` writes it (`SetupChange::of_json`).
+        "pageSetup" => b.page_setup(sheet(b, a.u(0))?),
+        "setPageSetup" => {
+            let i = sheet(b, a.u(0))?;
+            let change = crate::patch::SetupChange::of_json(a.at(1))?;
+            b.set_page_setup(i, &change).map(|_| Json::Null)
+        }
         "printArea" => {
             let i = sheet(b, a.u(0))?;
             Ok(json!(b.print_area(i)))

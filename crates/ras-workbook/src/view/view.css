@@ -84,7 +84,120 @@ body { display: flex; flex-direction: column; background: var(--surface); color:
 #fxlabel { flex: none; align-self: center; padding: 0 8px; border-right: 1px solid var(--line); color: var(--muted-fg); font: italic 13px/1 Georgia, "Times New Roman", serif; }
 #main { flex: 1; display: flex; min-height: 0; }
 /* (The grid's area is the sheet's: white where it has no cells.) */
-#grid { flex: 1; overflow: auto; background: #fff; }
+#grid { grid-area: 2 / 2; min-width: 0; min-height: 0; overflow: auto; background: #fff; }
+/* The gutters of the outline (データ > アウトライン): above the grid and left of it, with the
+   buttons of the levels beside the headers; they follow the grid as it is scrolled. */
+#gridbox { flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+#olcorner, #olcols, #olrows { position: relative; overflow: hidden; background: var(--head); user-select: none; }
+#olcorner { grid-area: 1 / 1; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+#olcols { grid-area: 1 / 2; border-bottom: 1px solid var(--line); }
+#olrows { grid-area: 2 / 1; border-right: 1px solid var(--line); }
+#olcorner[hidden], #olcols[hidden], #olrows[hidden] { display: none; }
+.ollevels { position: absolute; left: 0; top: 0; z-index: 2; background: var(--head); }
+#olrows .ollevels { width: 100%; border-bottom: 1px solid var(--line); }
+#olcols .ollevels { height: 100%; border-right: 1px solid var(--line); }
+.ollevel, .olbtn { position: absolute; box-sizing: border-box; width: 13px; height: 13px; margin: 0; padding: 0; border: 1px solid var(--head-text); border-radius: 1px; background: var(--surface); color: var(--fg); font: 10px/11px "Segoe UI", Arial, sans-serif; text-align: center; cursor: pointer; }
+.ollevel:disabled, .olbtn:disabled { cursor: default; }
+.ollevel:hover:enabled, .olbtn:hover:enabled { border-color: var(--accent); color: var(--accent); }
+#olrows .ollevel { bottom: 5px; }
+#olcols .ollevel { right: 7px; }
+.olbtn { font: bold 12px/10px "Segoe UI", Arial, sans-serif; }
+.ollane { position: absolute; inset: 0; overflow: hidden; }
+.olmoving, .olfrozen { position: absolute; left: 0; top: 0; }
+#olrows .olmoving, #olrows .olfrozen { width: 100%; }
+#olcols .olmoving, #olcols .olfrozen { height: 100%; }
+.olfrozen { z-index: 1; background: var(--head); }
+/* The line of a group: along it, with a tick at the end away from its summary. */
+.olline { position: absolute; box-sizing: border-box; pointer-events: none; }
+#olrows .olline { width: 5px; border-left: 1px solid var(--head-text); border-top: 1px solid var(--head-text); }
+#olrows .olline.before { border-top: 0; border-bottom: 1px solid var(--head-text); }
+#olcols .olline { height: 5px; border-top: 1px solid var(--head-text); border-left: 1px solid var(--head-text); }
+#olcols .olline.before { border-left: 0; border-right: 1px solid var(--head-text); }
+.dlg.groupdlg label.radio, .dlg.outlinedlg label, .dlg.chartdlg label.radio, .dlg.ttcdlg label.radio { display: block; margin: 4px 0; }
+/* 区切り位置: the delimiters, and the preview of the fields. */
+.dlg.ttcdlg { width: 520px; max-width: 94vw; }
+.dlg.ttcdlg fieldset { margin: 6px 0; padding: 4px 8px 6px; border: 1px solid var(--line); border-radius: 4px; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+.dlg.ttcdlg fieldset[hidden], .dlg.ttcdlg .ttcwidths[hidden] { display: none; }
+.dlg.ttcdlg fieldset legend { padding: 0 4px; color: var(--muted-fg); }
+.dlg.ttcdlg fieldset label { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
+.dlg.ttcdlg .ttcother { width: 2.2em; text-align: center; }
+.dlg.ttcdlg .ttcpreview { max-height: 180px; overflow: auto; border: 1px solid var(--line); background: var(--surface); }
+.dlg.ttcdlg .ttcpreview table { border-collapse: collapse; font: 12px/1.5 Consolas, "MS Gothic", monospace; }
+.dlg.ttcdlg .ttcpreview td { padding: 0 8px; border-right: 1px solid var(--line); white-space: pre; height: 18px; }
+/* ページ レイアウト: the sheet as its pages (表示 > ページ レイアウト, over the grid), a page on
+   its paper (the print preview's and the printed ones too), and ページ設定. */
+#paged { grid-area: 2 / 2; z-index: 20; min-width: 0; min-height: 0; overflow: auto; background: #d9d9dc; }
+#paged .papers { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 16px; padding: 16px; width: max-content; min-width: 100%; box-sizing: border-box; }
+#paged .pagednote { padding: 0 16px 12px; color: #444; }
+.paper { position: relative; flex: none; overflow: hidden; background: #fff; color: #000; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
+.paper .ppbody { position: absolute; transform-origin: 0 0; }
+.paper .ppiece { position: absolute; overflow: hidden; }
+.paper .ppiece table { background: #fff; }
+.paper .ppiece table.pgrid td { background-image: linear-gradient(#000, #000), linear-gradient(#000, #000); }
+.paper .ppiece .objs { pointer-events: none; }
+.paper .ppheads { position: absolute; display: flex; box-sizing: border-box; font: 11pt/1 "Yu Gothic", Meiryo, sans-serif; color: #000; }
+.paper .ppheads.r { flex-direction: column; }
+.paper .ppheads div { flex: none; display: flex; align-items: center; justify-content: center; box-sizing: border-box; overflow: hidden; border-right: 1px solid #000; border-bottom: 1px solid #000; }
+.paper .ppheads.c div { height: 24px; }
+.paper .ppheads.corner { border-right: 1px solid #000; border-bottom: 1px solid #000; }
+.paper .pphead, .paper .ppfoot { position: absolute; display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; gap: 8px; white-space: pre; }
+.paper .ppfoot { align-items: end; }
+.paper .pphead .c, .paper .ppfoot .c { text-align: center; }
+.paper .pphead .r, .paper .ppfoot .r { text-align: right; }
+#paged .paper .pphead, #paged .paper .ppfoot { cursor: pointer; border-radius: 2px; }
+#paged .paper .pphead:hover, #paged .paper .ppfoot:hover { outline: 1px dashed #8a8a8a; background: rgba(0, 0, 0, .03); }
+#paged .paper .pphead.empty:hover::after, #paged .paper .ppfoot.empty:hover::after { content: attr(data-hint); position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #777; font: 12px var(--ui-font); }
+#paged .ppiece td.psel { box-shadow: inset 0 0 0 9999px rgba(20, 110, 60, .12); }
+#paged .ppiece td.pact { outline: 2px solid var(--accent, #217346); outline-offset: -2px; box-shadow: none; }
+#printroot { display: none; }
+body.printing { display: block; height: auto; background: #fff; }
+body.printing > *:not(#printroot) { display: none !important; }
+body.printing #printroot { display: block; }
+body.printing .paper, #printroot .paper { box-shadow: none; break-after: page; break-inside: avoid; }
+@media print {
+    html, body { height: auto !important; background: #fff !important; }
+    body { display: block !important; }
+    body > *:not(#printroot) { display: none !important; }
+    #printroot { display: block; }
+}
+.dlgback.printback { background: rgba(40, 40, 44, .82); align-items: stretch; justify-content: stretch; }
+.printview { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; outline: none; }
+.printbar { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.printbar button { height: 28px; min-width: 32px; padding: 0 12px; border: 1px solid var(--input); border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; cursor: pointer; }
+.printbar button:hover:not(:disabled) { background: var(--hover); }
+.printbar button:disabled { color: var(--disabled-fg); cursor: default; }
+.printbar button.ok { border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
+.printbar button.ok:hover { filter: brightness(1.08); background: var(--accent); }
+.printbar .printgap { flex: 1; }
+.printbar .printcount { min-width: 96px; text-align: center; font-variant-numeric: tabular-nums; }
+.printbar .printinfo { color: var(--muted-fg); margin-right: 8px; white-space: nowrap; }
+.printstage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: auto; }
+.dlg.pagedlg { width: 500px; max-width: calc(100vw - 32px); box-sizing: border-box; }
+.dlg.pagedlg .tablist { margin-bottom: 10px; }
+.dlg.pagedlg .dlgpage { min-height: 250px; }
+.dlg.pagedlg .dlgpage[hidden] { display: none; }
+.dlg.pagedlg fieldset { margin: 0 0 10px; padding: 4px 12px 8px; border: 1px solid var(--border); border-radius: var(--r-md); }
+.dlg.pagedlg legend { padding: 0 4px; color: var(--muted-fg); font-size: 12px; font-weight: 500; }
+.dlg.pagedlg label.radio { display: flex; flex-wrap: wrap; }
+.dlg.pagedlg input.num { flex: none; width: 72px; margin: 0; }
+.dlg.pagedlg label.radio { justify-content: flex-start; }
+.dlg.pagedlg input.short { width: 96px; flex: none; }
+.dlg.pagedlg .lbl { flex: none; min-width: 7em; }
+.dlg.pagedlg fieldset.margins { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; }
+.dlg.pagedlg fieldset.margins .lbl { min-width: 5em; }
+.dlg.pagedlg fieldset.hfset label { align-items: flex-start; }
+.dlg.pagedlg fieldset.hfset .lbl { min-width: 4em; padding-top: 4px; }
+.dlg.pagedlg textarea { flex: 1; min-width: 0; resize: vertical; font: 12px/1.4 Consolas, "MS Gothic", monospace; }
+.dlg.pagedlg .hfcodes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dlg.pagedlg .hfcodes .lbl { min-width: 0; }
+.dlg.pagedlg .hfcodes button { min-width: 0; height: 24px; padding: 0 8px; }
+.dlg.pagedlg .hint { margin: 8px 0 0; color: var(--muted-fg); font-size: 12px; }
+.dlg.pagedlg span.hint { margin: 0 0 0 4px; }
+#ribbon .rfield { display: flex; align-items: center; gap: 4px; height: 24px; white-space: nowrap; }
+#ribbon .rfield > span:first-child { min-width: 5.2em; }
+#ribbon select.rfit, #ribbon input.rfit { width: 84px; box-sizing: border-box; }
+#ribbon input.rfit { height: 24px; margin: 0; padding: 0 4px; border: 1px solid var(--input); border-radius: var(--r-sm); background-color: var(--surface); color: var(--fg); font: inherit; }
+#ribbon .rhead { height: 20px; line-height: 20px; padding: 0 4px; color: var(--muted-fg); }
 #side { width: 280px; border-left: 1px solid var(--line); overflow: auto; padding: 6px 8px; }
 #side h2 { font-size: 13px; margin: 4px 0 6px; }
 #side .sheet { margin: 8px 0 2px; font-weight: bold; }
@@ -598,7 +711,32 @@ td.haserr { position: relative; }
 td .errmark { position: absolute; top: 0; left: 0; width: 0; height: 0; border-style: solid; border-width: 6px 6px 0 0; border-color: #008000 transparent transparent transparent; pointer-events: none; }
 td .notemark { position: absolute; top: 0; right: 0; width: 0; height: 0; border-style: solid; border-width: 0 6px 6px 0; border-color: transparent #d00 transparent transparent; pointer-events: none; }
 .notebox { position: fixed; z-index: 12; max-width: 260px; padding: 4px 6px; background: #ffffe1; border: 1px solid #767676; box-shadow: 2px 2px 4px rgba(0, 0, 0, .25); color: #000; font: 9pt var(--ui-font); white-space: pre-wrap; pointer-events: none; }
+/* 色フィルター: the colors and the icons of a column, each with its swatch. */
+.menu.colorfilters button { display: flex; align-items: center; gap: 8px; }
+.menu.colorfilters .swatch { flex: none; display: inline-block; width: 28px; height: 14px; border: 1px solid #8a8a8a; box-sizing: border-box; }
+.menu.colorfilters .swatch.none { background: linear-gradient(to top right, #fff calc(50% - 1px), #c00 calc(50% - 1px), #c00 calc(50% + 1px), #fff calc(50% + 1px)); }
+.menu.colorfilters .swatch.icon { width: 16px; height: 16px; border: 0; }
+.menu.colorfilters .swatch.icon svg { width: 16px; height: 16px; }
 .notebox b { display: block; }
+/* スレッド形式のコメント: the mark of the cell (purple, as Excel's), the thread while the mouse
+   is on the cell, and the dialog of the thread. */
+td.hasthread { position: relative; }
+td .threadmark { position: absolute; top: 0; right: 0; width: 8px; height: 6px; background: #7a3ab8; clip-path: polygon(0 0, 100% 0, 100% 100%, 55% 55%, 0 55%); pointer-events: none; }
+td .threadmark.done { background: #9a9aa0; }
+.notebox.thread { max-width: 300px; padding: 6px 8px; background: #fff; border-color: #c8c8cc; border-radius: 4px; font-size: 12px; }
+.tentry { padding: 4px 0; }
+.tentry + .tentry { border-top: 1px solid #e4e4e7; }
+.tentry .thead { display: flex; align-items: baseline; gap: 8px; }
+.tentry .thead b { display: inline; }
+.tentry .tdate { color: #71717a; font-size: 11px; }
+.tentry .ttext { white-space: pre-wrap; overflow-wrap: anywhere; }
+.tdone { margin-bottom: 4px; color: #71717a; font-size: 11px; }
+.dlg.threaddlg { width: 420px; max-width: calc(100vw - 32px); box-sizing: border-box; }
+.dlg.threaddlg textarea { display: block; width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }
+.dlg.threaddlg .tlist { max-height: 46vh; overflow: auto; margin-bottom: 8px; }
+.dlg.threaddlg .tentry .ttools { margin-left: auto; display: inline-flex; gap: 4px; }
+.dlg.threaddlg .tentry .ttools button { min-width: 0; height: 22px; padding: 0 8px; font-size: 11px; }
+.dlg.threaddlg .buttons button:first-child:not(.ok) { margin-right: auto; }
 
 /* Lists of input rules: the button beside the active cell, the message under it, the list. */
 .dropbtn { position: absolute; width: 17px; height: 17px; display: flex; align-items: center; justify-content: center; background: #fff; border: 1px solid #d4d4d8; border-radius: 2px; pointer-events: auto; cursor: default; }
@@ -1026,6 +1164,17 @@ body.panesizing { cursor: col-resize; user-select: none; }
 .pbbreak.h { border-top: calc(2px * var(--pz, 1)) dashed #0000d0; margin-top: calc(-1px * var(--pz, 1)); }
 .pbbreak.v { border-left: calc(2px * var(--pz, 1)) dashed #0000d0; margin-left: calc(-1px * var(--pz, 1)); }
 .pbbreak.man { border-style: solid; }
+/* What is dragged in the page break preview: a band over each break and each edge of an area
+   printed, and the line shown where it would go. */
+.pbgrab { pointer-events: auto; z-index: 1; }
+.pbgrab.h { height: calc(8px * var(--pz, 1)) !important; margin-top: calc(-4px * var(--pz, 1)); cursor: row-resize; }
+.pbgrab.v { width: calc(8px * var(--pz, 1)) !important; margin-left: calc(-4px * var(--pz, 1)); cursor: col-resize; }
+.pbguide { pointer-events: none; z-index: 2; }
+.pbguide.h { border-top: calc(3px * var(--pz, 1)) solid #5a5a5a; margin-top: calc(-1.5px * var(--pz, 1)); }
+.pbguide.v { border-left: calc(3px * var(--pz, 1)) solid #5a5a5a; margin-left: calc(-1.5px * var(--pz, 1)); }
+body.pbdragging.h, body.pbdragging.h * { cursor: row-resize !important; }
+body.pbdragging.v, body.pbdragging.v * { cursor: col-resize !important; }
+body.pbdragging { user-select: none; }
 .pblabel { display: flex; align-items: center; justify-content: center; overflow: hidden; color: #969696; font: 44px/1 "Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif; white-space: nowrap; }
 /* A check box of the ribbon (表示 > 目盛線). */
 #ribbon .rcheck { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 6px; border-radius: var(--r-sm); color: var(--fg); cursor: pointer; white-space: nowrap; }

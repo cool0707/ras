@@ -5383,3 +5383,901 @@ fn the_window_split_as_excel_splits_it() {
     let out = apply(&out, &ops(r#"{"op":"split","off":true}"#)).unwrap();
     assert!(!part(&out, SHEET1).contains("<pane"));
 }
+
+/// Whether the tag that starts with `start` has the attributes `attrs` (in any order).
+fn tag_has(doc: &str, start: &str, attrs: &[&str]) -> bool {
+    doc.find(start).is_some_and(|at| {
+        let tag = &doc[at..at + doc[at..].find('>').unwrap_or(0)];
+        attrs.iter().all(|a| tag.contains(a))
+    })
+}
+
+#[test]
+fn rows_and_columns_grouped_and_their_details_hidden() {
+    // Rows 2:5 under the total of row 6, and columns B:C; written as Excel writes them.
+    let out = edit(
+        r#"[{"op":"group","range":"2:5"},{"op":"group","range":"3:4"},{"op":"group","range":"B:C"}]"#,
+    );
+    let doc = part(&out, "xl/worksheets/sheet1.xml");
+    assert!(
+        doc.contains(
+            r#"<sheetFormatPr defaultRowHeight="15" outlineLevelRow="2" outlineLevelCol="1"/>"#
+        ),
+        "{doc}"
+    );
+    assert!(doc.contains(r#"<row r="2" outlineLevel="1">"#), "{doc}");
+    assert!(doc.contains(r#"<row r="3" outlineLevel="2">"#), "{doc}");
+    assert!(
+        doc.contains(r#"<col min="2" max="3" width="9.140625" outlineLevel="1"/>"#),
+        "{doc}"
+    );
+    let sheet = &view(&out)["sheets"][0];
+    assert_eq!(
+        sheet["outline"]["rows"],
+        json!([[1, 1, 0], [2, 2, 0], [3, 2, 0], [4, 1, 0]])
+    );
+    assert_eq!(sheet["outline"]["cols"], json!([[1, 1, 0], [2, 1, 0]]));
+    // The details of row 6 hidden, and those of row 5 from a row of its group; shown again.
+    let shut = apply(&out, &ops(r#"{"op":"outline","range":"6:6","show":false}"#)).unwrap();
+    let doc = part(&shut, "xl/worksheets/sheet1.xml");
+    assert!(
+        tag_has(
+            &doc,
+            r#"<row r="2""#,
+            &[r#"hidden="1""#, r#"outlineLevel="1""#]
+        ),
+        "{doc}"
+    );
+    assert!(
+        tag_has(
+            &doc,
+            r#"<row r="5""#,
+            &[r#"hidden="1""#, r#"outlineLevel="1""#]
+        ),
+        "{doc}"
+    );
+    assert!(doc.contains(r#"<row r="6" collapsed="1">"#), "{doc}");
+    assert_eq!(view(&shut)["sheets"][0]["rowHeights"][2], json!(0.0));
+    let open = apply(&shut, &ops(r#"{"op":"outline","range":"6:6","show":true}"#)).unwrap();
+    assert_eq!(
+        view(&open)["sheets"][0]["outline"],
+        view(&out)["sheets"][0]["outline"]
+    );
+    assert!(!part(&open, "xl/worksheets/sheet1.xml").contains("hidden"));
+    let inner = apply(&out, &ops(r#"{"op":"outline","range":"3:3","show":false}"#)).unwrap();
+    let doc = part(&inner, "xl/worksheets/sheet1.xml");
+    assert!(doc.contains(r#"<row r="2" outlineLevel="1">"#), "{doc}");
+    assert!(
+        tag_has(
+            &doc,
+            r#"<row r="4""#,
+            &[r#"hidden="1""#, r#"outlineLevel="2""#]
+        ),
+        "{doc}"
+    );
+    assert!(
+        tag_has(
+            &doc,
+            r#"<row r="5""#,
+            &[r#"outlineLevel="1""#, r#"collapsed="1""#]
+        ),
+        "{doc}"
+    );
+    let levels = apply(
+        &out,
+        &ops(r#"{"op":"outline","rowLevels":2,"columnLevels":1}"#),
+    )
+    .unwrap();
+    let doc = part(&levels, "xl/worksheets/sheet1.xml");
+    assert!(doc.contains(r#"<row r="2" outlineLevel="1">"#), "{doc}");
+    assert!(
+        tag_has(
+            &doc,
+            r#"<row r="3""#,
+            &[r#"hidden="1""#, r#"outlineLevel="2""#]
+        ),
+        "{doc}"
+    );
+    assert!(
+        tag_has(
+            &doc,
+            r#"<row r="5""#,
+            &[r#"outlineLevel="1""#, r#"collapsed="1""#]
+        ),
+        "{doc}"
+    );
+    assert!(
+        tag_has(
+            &doc,
+            r#"<col min="2" max="3""#,
+            &[r#"hidden="1""#, r#"outlineLevel="1""#]
+        ),
+        "{doc}"
+    );
+    assert!(
+        tag_has(
+            &doc,
+            r#"<col min="4" max="4""#,
+            &[r#"style="1""#, r#"collapsed="1""#]
+        ),
+        "{doc}"
+    );
+    // The summaries above and to the left; a level given; the outline cleared.
+    let above = apply(&out, &ops(r#"[{"op":"outline","summaryBelow":false,"summaryRight":false},{"op":"outline","range":"8:9","level":3}]"#)).unwrap();
+    let doc = part(&above, "xl/worksheets/sheet1.xml");
+    assert!(
+        doc.contains(
+            r#"<sheetPr codeName="Sheet1"><outlinePr summaryBelow="0" summaryRight="0"/></sheetPr>"#
+        ),
+        "{doc}"
+    );
+    assert!(
+        doc.contains(r#"<row r="8" outlineLevel="2">"#)
+            && doc.contains(r#"<row r="9" outlineLevel="2"/>"#),
+        "{doc}"
+    );
+    let sheet = &view(&above)["sheets"][0];
+    assert_eq!(
+        (
+            sheet["outline"]["below"].clone(),
+            sheet["outline"]["right"].clone()
+        ),
+        (json!(false), json!(false))
+    );
+    let shut = apply(
+        &above,
+        &ops(r#"{"op":"outline","range":"A:A","show":false}"#),
+    )
+    .unwrap();
+    assert_eq!(
+        view(&shut)["sheets"][0]["outline"]["cols"][0],
+        json!([0, 0, 1])
+    );
+    let clear = apply(&above, &ops(r#"{"op":"outline","clear":true}"#)).unwrap();
+    let doc = part(&clear, "xl/worksheets/sheet1.xml");
+    assert!(!doc.contains("outlineLevel"), "{doc}");
+    assert_eq!(view(&clear)["sheets"][0]["outline"], json!(null));
+    // What cannot be done says why.
+    assert!(refused(r#"{"op":"ungroup","range":"2:5"}"#).contains("グループ化されていない"));
+    assert!(refused(r#"{"op":"outline","range":"9:9","show":false}"#).contains("集計行"));
+    assert!(parse_ops(&json!({"op":"group","range":"A1:B2"}), Some("Data")).is_err());
+    assert!(parse_ops(&json!({"op":"outline","rowLevels":9}), Some("Data")).is_err());
+    assert!(parse_ops(&json!({"op":"outline"}), Some("Data")).is_err());
+}
+
+#[test]
+fn charts_put_on_a_sheet_and_changed() {
+    // A clustered column chart of the data, as Excel's ribbon makes it: the first row the names
+    // of its series, the first column its categories; where it is asked, 480 × 288 pixels.
+    let out = edit(r#"{"op":"chart","source":"A1:C5","at":"G2"}"#);
+    assert_eq!(
+        changed(BOOK, &out),
+        [
+            "[Content_Types].xml",
+            "xl/charts/chart2.xml",
+            "xl/drawings/_rels/drawing1.xml.rels",
+            "xl/drawings/drawing1.xml",
+        ]
+    );
+    let doc = part(&out, "xl/charts/chart2.xml");
+    assert!(
+        doc.contains(r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>"#),
+        "{doc}"
+    );
+    assert!(doc.contains(r#"<c:tx><c:strRef><c:f>Data!$B$1</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>単価</c:v></c:pt></c:strCache></c:strRef></c:tx>"#), "{doc}");
+    assert!(
+        doc.contains(r#"<c:cat><c:strRef><c:f>Data!$A$2:$A$5</c:f>"#),
+        "{doc}"
+    );
+    assert!(doc.contains(r#"<c:val><c:numRef><c:f>Data!$C$2:$C$5</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="4"/><c:pt idx="0"><c:v>3</c:v></c:pt>"#), "{doc}");
+    assert!(part(&out, "[Content_Types].xml").contains(r#"<Override PartName="/xl/charts/chart2.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>"#));
+    let sheet = &view(&out)["sheets"][0];
+    let chart = sheet["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["name"] == "グラフ 2")
+        .expect("the chart");
+    assert_eq!(chart["chart"]["model"]["type"], json!("column"));
+    assert_eq!(
+        chart["chart"]["model"]["series"][1]["values"],
+        json!("Data!$C$2:$C$5")
+    );
+    assert_eq!(chart["chart"]["model"]["title"], json!(true));
+    assert_eq!(chart["chart"]["model"]["legend"], json!("bottom"));
+    assert_eq!(
+        (chart["from"][0].clone(), chart["from"][2].clone()),
+        (json!(6), json!(1))
+    );
+    assert_eq!(
+        chart["chart"]["groups"][0]["series"][0]["val"],
+        json!([120.0, 80.0, 500.0, 300.0])
+    );
+    // Changed: a line chart of the rows, with a title and without a legend; by the name VBA
+    // has for it too.
+    let line = apply(&out, &ops(r#"[{"op":"chart","chart":"グラフ 2","type":"lineMarkers","plotBy":"rows","source":"A1:C3","title":"売上 & 数量"},{"op":"chart","chart":"Chart 2","legend":false}]"#)).unwrap();
+    assert_eq!(changed(&out, &line), ["xl/charts/chart2.xml"]);
+    let shown = view(&line);
+    let model = &shown["sheets"][0]["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["name"] == "グラフ 2")
+        .unwrap()["chart"]["model"];
+    assert_eq!(model["type"], json!("lineMarkers"));
+    assert_eq!(
+        model["series"],
+        json!([
+            { "name": "Data!$A$2", "categories": "Data!$B$1:$C$1", "values": "Data!$B$2:$C$2" },
+            { "name": "Data!$A$3", "categories": "Data!$B$1:$C$1", "values": "Data!$B$3:$C$3" },
+        ])
+    );
+    assert_eq!(model["title"], json!("売上 & 数量"));
+    assert_eq!(model["legend"], json!(null));
+    // Moved and deleted as the other objects are: its part goes with it.
+    let moved = apply(
+        &line,
+        &ops(r#"{"op":"object","name":"グラフ 2","at":"A12"}"#),
+    )
+    .unwrap();
+    assert_eq!(changed(&line, &moved), ["xl/drawings/drawing1.xml"]);
+    let gone = apply(
+        &line,
+        &ops(r#"{"op":"object","name":"グラフ 2","delete":true}"#),
+    )
+    .unwrap();
+    assert!(!parts(&gone).contains_key("xl/charts/chart2.xml"));
+    // What cannot be made says why.
+    assert!(refused(r#"{"op":"chart","at":"G2"}"#).contains("source"));
+    assert!(
+        refused(r#"{"op":"chart","chart":"なし","type":"line"}"#)
+            .contains("グラフ `なし` はありません")
+    );
+    assert!(
+        parse_ops(
+            &json!({"op":"chart","type":"cone","source":"A1:B2"}),
+            Some("Data")
+        )
+        .is_err()
+    );
+    assert!(
+        parse_ops(
+            &json!({"op":"chart","source":"A1:B2","legend":"middle"}),
+            Some("Data")
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn texts_taken_apart_into_columns() {
+    // The texts of a column at their commas: numbers and dates are read as typed, an empty
+    // field clears its cell.
+    let typed = r#"[{"op":"values","at":"G1","rows":[["a,b"],["1,2026/1/2,x"],["p,,q"]]},{"op":"set","range":"H3","text":"old"}]"#;
+    let with = apply(BOOK, &ops(typed)).unwrap();
+    let out = apply(
+        &with,
+        &ops(r#"{"op":"textToColumns","range":"G1:G3","comma":true}"#),
+    )
+    .unwrap();
+    assert_eq!(
+        cells(&out, "Data", "G1:I3", Read::Text),
+        [["a", "b", ""], ["1", "2026/1/2", "x"], ["p", "", "q"]]
+    );
+    assert_eq!(
+        cells(&out, "Data", "H2:H2", Read::NumberFormat),
+        [["m/d/yyyy"]]
+    );
+    // To another place, as texts, at fixed widths.
+    let fixed = apply(&with, &ops(r#"{"op":"textToColumns","range":"G2","to":"K5","fixedWidth":[2],"formats":["text","skip"]}"#)).unwrap();
+    assert_eq!(cells(&fixed, "Data", "K5:L5", Read::Value), [["1,", ""]]);
+    assert_eq!(
+        cells(&fixed, "Data", "G2:G2", Read::Value),
+        [["1,2026/1/2,x"]]
+    );
+    assert_eq!(cells(&fixed, "Data", "K5:K5", Read::NumberFormat), [["@"]]);
+    // One column at a time; something to take apart; a way to do it.
+    assert!(refused(r#"{"op":"textToColumns","range":"A1:B5","comma":true}"#).contains("1 列だけ"));
+    assert!(
+        refused(r#"{"op":"textToColumns","range":"T1:T5","comma":true}"#)
+            .contains("データが選択されていません")
+    );
+    assert!(parse_ops(&json!({"op":"textToColumns","range":"A1:A5"}), Some("Data")).is_err());
+    assert!(
+        parse_ops(
+            &json!({"op":"textToColumns","range":"A1:A5","other":"ab"}),
+            Some("Data")
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn the_page_setup_is_written_as_excel_writes_it() {
+    let sheet = |bytes: &[u8]| part(bytes, "xl/worksheets/sheet1.xml");
+    let names = |bytes: &[u8]| {
+        let wb = part(bytes, "xl/workbook.xml");
+        match (wb.find("<definedNames>"), wb.find("</definedNames>")) {
+            (Some(a), Some(b)) => wb[a..b].to_string(),
+            _ => String::new(),
+        }
+    };
+    let out = apply(
+        BOOK,
+        &ops(r#"{"op":"pageSetup","orientation":"landscape","paperSize":"a3","fitToPages":{"wide":1,"tall":0},"margins":{"left":2.54,"right":1,"unit":"cm"},"centerHorizontally":true,"printGridlines":true,"order":"overThenDown","blackAndWhite":true,"firstPageNumber":3,"header":{"center":"&A","right":"&P / &N"},"footer":"&L&D&R&F","titleRows":"1:2","titleColumns":"A:A"}"#),
+    )
+    .unwrap();
+    let xml = sheet(&out);
+    assert!(xml.contains(r#"<pageSetUpPr fitToPage="1"/>"#), "{xml}");
+    assert!(
+        xml.contains(r#"<printOptions horizontalCentered="1" gridLines="1"/>"#),
+        "{xml}"
+    );
+    assert!(
+        tag_has(
+            &xml,
+            "<pageMargins",
+            &[
+                r#"left="1""#,
+                r#"right="0.39370078740157477""#,
+                r#"top="0.75""#,
+                r#"footer="0.3""#
+            ]
+        ),
+        "{xml}"
+    );
+    assert!(
+        tag_has(
+            &xml,
+            "<pageSetup ",
+            &[
+                r#"paperSize="8""#,
+                r#"orientation="landscape""#,
+                r#"fitToHeight="0""#,
+                r#"pageOrder="overThenDown""#,
+                r#"blackAndWhite="1""#,
+                r#"firstPageNumber="3""#,
+                r#"useFirstPageNumber="1""#
+            ]
+        ),
+        "{xml}"
+    );
+    assert!(!xml.contains("fitToWidth"), "{xml}");
+    assert!(xml.contains("<headerFooter><oddHeader>&amp;C&amp;A&amp;R&amp;P / &amp;N</oddHeader><oddFooter>&amp;L&amp;D&amp;R&amp;F</oddFooter></headerFooter>"), "{xml}");
+    assert!(
+        names(&out).contains(r#"<definedName name="_xlnm.Print_Titles" localSheetId="0">Data!$A:$A,Data!$1:$2</definedName>"#),
+        "{}",
+        names(&out)
+    );
+    // In the order of a sheet's elements: after the cells.
+    let at = |name: &str| xml.find(&format!("<{name}")).unwrap_or(usize::MAX);
+    assert!(
+        at("sheetData") < at("printOptions")
+            && at("printOptions") < at("pageMargins")
+            && at("pageMargins") < at("pageSetup ")
+            && at("pageSetup ") < at("headerFooter"),
+        "{xml}"
+    );
+    // Read back.
+    let book = Book::open_bytes(&out).unwrap();
+    let p = book.page_setup(0).unwrap();
+    assert_eq!(p["orientation"], "landscape");
+    assert_eq!(
+        (p["fit"].clone(), p["fitWide"].clone(), p["fitTall"].clone()),
+        (json!(true), json!(1), json!(0))
+    );
+    assert_eq!(p["header"], json!(["", "&A", "&P / &N"]));
+    assert_eq!(p["titleRows"], json!([0, 1]));
+    assert_eq!(p["titleColumns"], json!([0, 0]));
+    // Each setting taken back: what is as a new sheet has it is not written.
+    let back = apply(
+        &out,
+        &ops(r#"{"op":"pageSetup","scale":100,"margins":"normal","centerHorizontally":false,"printGridlines":false,"order":"downThenOver","blackAndWhite":false,"firstPageNumber":"auto","header":false,"footer":{"left":"","right":""},"titleRows":false,"titleColumns":false}"#),
+    )
+    .unwrap();
+    let xml = sheet(&back);
+    assert!(
+        !xml.contains("pageSetUpPr")
+            && !xml.contains("printOptions")
+            && !xml.contains("headerFooter"),
+        "{xml}"
+    );
+    assert!(
+        tag_has(&xml, "<pageMargins", &[r#"left="0.7""#, r#"right="0.7""#]),
+        "{xml}"
+    );
+    assert!(
+        !xml.contains("blackAndWhite")
+            && !xml.contains("pageOrder")
+            && !xml.contains("firstPageNumber")
+            && !xml.contains("scale="),
+        "{xml}"
+    );
+    assert!(!names(&back).contains("Print_Titles"), "{}", names(&back));
+    // A scale on a sheet that says nothing of its paper names A4 (Excel would read Letter).
+    let scaled = apply(BOOK, &ops(r#"{"op":"pageSetup","scale":65}"#)).unwrap();
+    assert!(
+        tag_has(
+            &sheet(&scaled),
+            "<pageSetup ",
+            &[r#"paperSize="9""#, r#"scale="65""#]
+        ),
+        "{}",
+        sheet(&scaled)
+    );
+    // One section of a header set again comes after the others, as Excel keeps it.
+    let twice = apply(
+        &out,
+        &ops(r#"{"op":"pageSetup","header":{"center":"top&Rright now"}}"#),
+    )
+    .unwrap();
+    assert!(
+        sheet(&twice).contains("<oddHeader>&amp;R&amp;P / &amp;Nright now&amp;Ctop</oddHeader>"),
+        "{}",
+        sheet(&twice)
+    );
+    // What it does not take.
+    for bad in [
+        r#"{"op":"pageSetup"}"#,
+        r#"{"op":"pageSetup","scale":5}"#,
+        r#"{"op":"pageSetup","scale":80,"fitToPages":{"wide":1}}"#,
+        r#"{"op":"pageSetup","paperSize":"a9"}"#,
+        r#"{"op":"pageSetup","orientation":"sideways"}"#,
+        r#"{"op":"pageSetup","margins":{"inner":1}}"#,
+        r#"{"op":"pageSetup","titleRows":"A:B"}"#,
+        r#"{"op":"pageSetup","titleColumns":"1:2"}"#,
+        r#"{"op":"pageSetup","firstPageNumber":-1}"#,
+    ] {
+        let o: Json = serde_json::from_str(bad).unwrap();
+        assert!(parse_ops(&o, Some("Data")).is_err(), "{bad}");
+    }
+    let long = format!(
+        r#"{{"op":"pageSetup","header":{{"center":"{}"}}}}"#,
+        "x".repeat(260)
+    );
+    assert!(refused(&long).contains("255"));
+}
+
+#[test]
+fn a_page_break_dragged_to_another_row() {
+    // A sheet of 120 rows of 18.75pt: where its pages start, as the workbook works them out.
+    let long = apply(
+        BOOK,
+        &ops(r#"[{"op":"size","range":"1:120","px":25},{"op":"set","range":"C120","text":"x"}]"#),
+    )
+    .unwrap();
+    let rows = |bytes: &[u8]| {
+        let mut book = Book::open_bytes(bytes).unwrap();
+        book.page_breaks(0).unwrap()["rows"].clone()
+    };
+    let scale =
+        |bytes: &[u8]| Book::open_bytes(bytes).unwrap().page_setup(0).unwrap()["scale"].clone();
+    assert_eq!(rows(&long), json!([[39, false], [78, false], [117, false]]));
+    // Up: a break set by hand there, written as Excel writes it.
+    let up = apply(
+        &long,
+        &ops(r#"{"op":"pageBreak","move":"row","from":"A40","to":"B30"}"#),
+    )
+    .unwrap();
+    assert_eq!(rows(&up), json!([[29, true], [68, false], [107, false]]));
+    let xml = part(&up, "xl/worksheets/sheet1.xml");
+    assert!(xml.contains(r#"<rowBreaks count="1" manualBreakCount="1"><brk id="29" max="16383" man="1"/></rowBreaks>"#), "{xml}");
+    // Down past what the page holds: the sheet is printed smaller, as Excel 2021 does it.
+    let down = apply(
+        &up,
+        &ops(r#"{"op":"pageBreak","move":"row","from":"A30","to":"A50"}"#),
+    )
+    .unwrap();
+    assert_eq!(rows(&down), json!([[49, true], [98, false]]));
+    assert_eq!(scale(&down), json!(80));
+    assert!(tag_has(
+        &part(&down, "xl/worksheets/sheet1.xml"),
+        "<pageSetup ",
+        &[r#"scale="80""#]
+    ));
+    // Off the area: the break set by hand goes; the one Excel worked out takes the rest with it.
+    let off = apply(
+        &down,
+        &ops(r#"{"op":"pageBreak","move":"row","from":"A50","off":true}"#),
+    )
+    .unwrap();
+    assert_eq!(rows(&off), json!([[49, false], [98, false]]));
+    assert!(!part(&off, "xl/worksheets/sheet1.xml").contains("rowBreaks"));
+    let all = apply(
+        &long,
+        &ops(r#"{"op":"pageBreak","move":"row","from":"A40","off":true}"#),
+    )
+    .unwrap();
+    assert_eq!((rows(&all), scale(&all)), (json!([]), json!(32)));
+    // To the first row: gone. Where no page starts, and out of the area: refused.
+    let gone = apply(
+        &up,
+        &ops(r#"{"op":"pageBreak","move":"row","from":"A30","to":"A1"}"#),
+    )
+    .unwrap();
+    assert_eq!(rows(&gone), json!([[39, false], [78, false], [117, false]]));
+    let refused_in = |json: &str| apply(&long, &ops(json)).unwrap_err();
+    assert!(
+        refused_in(r#"{"op":"pageBreak","move":"row","from":"A12","to":"A20"}"#)
+            .contains("行 12 から始まるページはありません")
+    );
+    assert!(
+        refused_in(r#"{"op":"pageBreak","move":"row","from":"A40","to":"A200"}"#)
+            .contains("印刷する範囲の外")
+    );
+    for bad in [
+        r#"{"op":"pageBreak","move":"row","from":"A40"}"#,
+        r#"{"op":"pageBreak","move":"across","from":"A40","to":"A30"}"#,
+        r#"{"op":"pageBreak","move":"row","from":"A40","to":"A30","off":true}"#,
+    ] {
+        let o: Json = serde_json::from_str(bad).unwrap();
+        assert!(parse_ops(&o, Some("Data")).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn the_structure_of_the_workbook_protected() {
+    let workbook = |bytes: &[u8]| part(bytes, "xl/workbook.xml");
+    // With a password: its hash as Excel writes it, before the views of the workbook.
+    let on = apply(BOOK, &ops(r#"{"op":"protectWorkbook","password":"pw"}"#)).unwrap();
+    let xml = workbook(&on);
+    assert!(
+        tag_has(
+            &xml,
+            "<workbookProtection ",
+            &[
+                r#"workbookAlgorithmName="SHA-512""#,
+                r#"workbookSpinCount="100000""#,
+                "workbookHashValue=\"",
+                "workbookSaltValue=\"",
+                r#"lockStructure="1""#
+            ]
+        ),
+        "{xml}"
+    );
+    let at = |name: &str| xml.find(&format!("<{name}")).unwrap_or(usize::MAX);
+    assert!(
+        at("workbookPr") < at("workbookProtection") && at("workbookProtection") < at("bookViews"),
+        "{xml}"
+    );
+    assert_eq!(
+        book_protection(&on).unwrap(),
+        Some(json!({ "structure": true, "password": true }))
+    );
+    assert_eq!(
+        Book::open_bytes(&on).unwrap().book_protection(),
+        (true, true)
+    );
+    // Taken off with its password only (Excel's message for another).
+    let wrong = apply(
+        &on,
+        &ops(r#"{"op":"protectWorkbook","on":false,"password":"PW"}"#),
+    )
+    .unwrap_err();
+    assert!(
+        wrong.contains("入力したパスワードが間違っています"),
+        "{wrong}"
+    );
+    assert!(apply(&on, &ops(r#"{"op":"protectWorkbook","on":false}"#)).is_err());
+    let off = apply(
+        &on,
+        &ops(r#"{"op":"protectWorkbook","on":false,"password":"pw"}"#),
+    )
+    .unwrap();
+    assert!(!workbook(&off).contains("workbookProtection"));
+    assert_eq!(book_protection(&off).unwrap(), None);
+    // Without a password: any takes it off. A workbook not protected stays as it is.
+    let plain = apply(BOOK, &ops(r#"{"op":"protectWorkbook"}"#)).unwrap();
+    assert!(workbook(&plain).contains(r#"<workbookProtection lockStructure="1"/>"#));
+    assert_eq!(
+        book_protection(&plain).unwrap(),
+        Some(json!({ "structure": true, "password": false }))
+    );
+    let off = apply(
+        &plain,
+        &ops(r#"{"op":"protectWorkbook","on":false,"password":"any"}"#),
+    )
+    .unwrap();
+    assert!(!workbook(&off).contains("workbookProtection"));
+    let same = apply(BOOK, &ops(r#"{"op":"protectWorkbook","on":false}"#)).unwrap();
+    assert_eq!(workbook(&same), workbook(BOOK));
+    // Protected again with another password: the new one is the password from then on.
+    let again = apply(&on, &ops(r#"{"op":"protectWorkbook","password":"other"}"#)).unwrap();
+    assert_eq!(workbook(&again).matches("workbookProtection").count(), 1);
+    assert!(
+        apply(
+            &again,
+            &ops(r#"{"op":"protectWorkbook","on":false,"password":"pw"}"#)
+        )
+        .is_err()
+    );
+    assert!(
+        apply(
+            &again,
+            &ops(r#"{"op":"protectWorkbook","on":false,"password":"other"}"#)
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn threaded_comments_written_as_microsoft_365_writes_them() {
+    let wrote = apply(
+        BOOK,
+        &ops(r#"[{"op":"comment","range":"H2","text":"first <1>","author":"田中","date":"2026-12-06T01:02:03.00"},{"op":"comment","range":"H2","reply":"a reply","author":"Sato","date":"2026-12-06T02:00:00.00"},{"op":"comment","range":"J4","text":"another","author":"田中","date":"2026-12-06T03:00:00.00"}]"#),
+    )
+    .unwrap();
+    let files = parts(&wrote);
+    let name = files
+        .keys()
+        .find(|k| k.starts_with("xl/threadedComments/"))
+        .expect("a part of threaded comments")
+        .clone();
+    let xml = part(&wrote, &name);
+    assert!(xml.contains(r#"<ThreadedComments xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments""#), "{xml}");
+    assert!(
+        xml.contains(r#"<threadedComment ref="H2" dT="2026-12-06T01:02:03.00" personId="{"#),
+        "{xml}"
+    );
+    assert!(xml.contains("<text>first &lt;1&gt;</text>"), "{xml}");
+    assert!(
+        xml.contains("parentId=\"{") && xml.contains("<text>a reply</text>"),
+        "{xml}"
+    );
+    // The authors, the relationships and the content types.
+    let persons = part(&wrote, "xl/persons/person.xml");
+    assert_eq!(persons.matches("<person ").count(), 2, "{persons}");
+    assert!(
+        persons.contains(r#"displayName="田中""#) && persons.contains(r#"providerId="None""#),
+        "{persons}"
+    );
+    assert!(part(&wrote, "xl/_rels/workbook.xml.rels").contains(r#"Type="http://schemas.microsoft.com/office/2017/10/relationships/person" Target="persons/person.xml""#));
+    assert!(
+        part(&wrote, "xl/worksheets/_rels/sheet1.xml.rels")
+            .contains("relationships/threadedComment")
+    );
+    let types = part(&wrote, "[Content_Types].xml");
+    assert!(
+        types.contains("application/vnd.ms-excel.threadedcomments+xml")
+            && types.contains("application/vnd.ms-excel.person+xml"),
+        "{types}"
+    );
+    // Beside each thread, the note Excel versions without threads show: its author is the thread.
+    let t = threads_of(&wrote, "Data").unwrap();
+    let top = t.top(CellRef::new(1, 7)).unwrap().clone();
+    assert_eq!(t.replies(&top.id).len(), 1);
+    let notes = files
+        .keys()
+        .find(|k| k.starts_with("xl/comments"))
+        .map(|k| part(&wrote, k))
+        .unwrap();
+    assert!(
+        notes.contains(&format!("<author>tc={}</author>", top.id)),
+        "{notes}"
+    );
+    assert!(
+        notes.contains("[スレッド化されたコメント]")
+            && notes.contains("コメント:&#10;    first &lt;1&gt;&#10;返信:&#10;    a reply"),
+        "{notes}"
+    );
+    // The workbook reads them; the notes beside them are not its notes.
+    let book = Book::open_bytes(&wrote).unwrap();
+    let j = book.threads(0).unwrap();
+    assert_eq!(j[0]["cell"], "H2");
+    assert_eq!(
+        (j[0]["author"].clone(), j[0]["replies"][0]["author"].clone()),
+        (json!("田中"), json!("Sato"))
+    );
+    assert_eq!(j[1]["cell"], "J4");
+    assert!(
+        book.notes_of(0)
+            .unwrap()
+            .iter()
+            .all(|n| n.at != CellRef::new(1, 7))
+    );
+    // Edited, resolved, a reply taken away: the note follows.
+    let edited = apply(
+        &wrote,
+        &ops(r#"[{"op":"comment","range":"H2","text":"changed"},{"op":"comment","range":"H2","resolved":true},{"op":"comment","range":"H2","replyIndex":1,"off":true}]"#),
+    )
+    .unwrap();
+    let t = threads_of(&edited, "Data").unwrap();
+    let top = t.top(CellRef::new(1, 7)).unwrap();
+    assert_eq!(
+        (top.text.as_str(), top.done, t.replies(&top.id).len()),
+        ("changed", true, 0)
+    );
+    assert_eq!(top.date, "2026-12-06T01:02:03.00");
+    let notes = parts(&edited)
+        .keys()
+        .find(|k| k.starts_with("xl/comments"))
+        .map(|k| part(&edited, k))
+        .unwrap();
+    assert!(
+        notes.contains("コメント:&#10;    changed</t>") && !notes.contains("a reply"),
+        "{notes}"
+    );
+    // A cell takes a note or a comment, not both.
+    assert!(
+        apply(&wrote, &ops(r#"{"op":"note","at":"H2","text":"a note"}"#))
+            .unwrap_err()
+            .contains("スレッド形式のコメント")
+    );
+    let noted = apply(BOOK, &ops(r#"{"op":"note","at":"K9","text":"a note"}"#)).unwrap();
+    assert!(
+        apply(&noted, &ops(r#"{"op":"comment","range":"K9","text":"x"}"#))
+            .unwrap_err()
+            .contains("メモがあります")
+    );
+    // What there is not.
+    assert!(
+        apply(BOOK, &ops(r#"{"op":"comment","range":"H2","reply":"x"}"#))
+            .unwrap_err()
+            .contains("コメントはありません")
+    );
+    assert!(
+        apply(
+            &wrote,
+            &ops(r#"{"op":"comment","range":"H2","replyIndex":4,"off":true}"#)
+        )
+        .unwrap_err()
+        .contains("4 番目の返信")
+    );
+    for bad in [
+        r#"{"op":"comment","range":"H2"}"#,
+        r#"{"op":"comment","range":"H2:H3","text":"x"}"#,
+        r#"{"op":"comment","range":"H2","text":"x","replyIndex":0}"#,
+    ] {
+        let o: Json = serde_json::from_str(bad).unwrap();
+        assert!(parse_ops(&o, Some("Data")).is_err(), "{bad}");
+    }
+    // The last thread taken away: its part goes, with what refers to it and its note.
+    let none = apply(
+        &wrote,
+        &ops(r#"[{"op":"comment","range":"H2","off":true},{"op":"comment","range":"J4","off":true}]"#),
+    )
+    .unwrap();
+    let files = parts(&none);
+    assert!(!files.keys().any(|k| k.starts_with("xl/threadedComments/")));
+    assert!(!part(&none, "xl/worksheets/_rels/sheet1.xml.rels").contains("threadedComment"));
+    assert!(!part(&none, "[Content_Types].xml").contains("threadedcomments"));
+    let notes = files
+        .keys()
+        .find(|k| k.starts_with("xl/comments"))
+        .map(|k| part(&none, k))
+        .unwrap_or_default();
+    assert!(
+        !notes.contains("<comment ref=\"H2\"") && !notes.contains("<comment ref=\"J4\""),
+        "{notes}"
+    );
+}
+
+#[test]
+fn a_filter_by_color_or_icon() {
+    // Ten rows as in the check with Excel 2021: fills and font colors in M, a conditional
+    // format's fill in N, traffic lights in O.
+    let mut rows = String::from(r#"[["name","n","icon"]"#);
+    for r in 2..=11 {
+        rows.push_str(&format!(r#",["r{r}",{r},{r}]"#));
+    }
+    rows.push(']');
+    let made = apply(
+        BOOK,
+        &ops(&format!(
+            r##"[{{"op":"values","at":"M1","rows":{rows}}},
+            {{"op":"format","range":"M2","set":{{"fill":"#FFFF00"}}}},{{"op":"format","range":"M5","set":{{"fill":"#FFFF00","color":"#FF0000"}}}},
+            {{"op":"format","range":"M3","set":{{"fill":"#FF0000"}}}},{{"op":"format","range":"M4","set":{{"color":"#FF0000"}}}},{{"op":"format","range":"M6","set":{{"color":"#0000FF"}}}},
+            {{"op":"conditional","range":"N2:N11","type":"cellIs","operator":"greaterThan","values":["8"],"format":{{"fill":"#92D050"}}}},{{"op":"format","range":"N2","set":{{"fill":"#92D050"}}}},
+            {{"op":"conditional","range":"O2:O11","type":"iconSet","icons":"3TrafficLights1"}},
+            {{"op":"filter","range":"M1:O11"}}]"##
+        )),
+    )
+    .unwrap();
+    // The rows of M2:M11 left shown (as Excel 2021 leaves them for the same filters).
+    let shown = |bytes: &[u8]| -> Vec<u32> {
+        let book = Book::open_bytes(bytes).unwrap();
+        (2..=11)
+            .filter(|r| book.hidden(0, false, r - 1, r - 1) != Some(true))
+            .collect()
+    };
+    let by = |from: &[u8], column: &str, what: &str| {
+        apply(
+            from,
+            &ops(&format!(
+                r##"{{"op":"filterBy","column":"{column}",{what}}}"##
+            )),
+        )
+        .unwrap()
+    };
+    let yellow = by(&made, "M", r##""fillColor":"#FFFF00""##);
+    assert_eq!(shown(&yellow), [2, 5]);
+    // Written as Excel writes it: the criterion names a format of the styles.
+    let xml = part(&yellow, "xl/worksheets/sheet1.xml");
+    let dxf = xml
+        .split(r#"<filterColumn colId="0"><colorFilter dxfId=""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or_else(|| panic!("{xml}"));
+    let styles = part(&yellow, "xl/styles.xml");
+    let formats: Vec<&str> = styles.split("<dxf>").skip(1).collect();
+    assert!(
+        formats[dxf].starts_with(r#"<fill><patternFill patternType="solid"><fgColor rgb="FFFFFF00"/><bgColor rgb="FFFFFFFF"/></patternFill></fill></dxf>"#),
+        "{styles}"
+    );
+    assert_eq!(shown(&by(&made, "M", r##""fillColor":"#FF0000""##)), [3]);
+    assert_eq!(
+        shown(&by(&made, "M", r##""fillColor":"#123456""##)),
+        [] as [u32; 0]
+    );
+    assert_eq!(
+        shown(&by(&made, "M", r#""fillColor":"none""#)),
+        [4, 6, 7, 8, 9, 10, 11]
+    );
+    let red = by(&made, "M", r##""fontColor":"#FF0000""##);
+    assert_eq!(shown(&red), [4, 5]);
+    assert!(part(&red, "xl/worksheets/sheet1.xml").contains(r#"" cellColor="0"/>"#));
+    assert_eq!(
+        shown(&by(&made, "M", r#""fontColor":"auto""#)),
+        [2, 3, 7, 8, 9, 10, 11]
+    );
+    // What a conditional format shows counts.
+    assert_eq!(
+        shown(&by(&made, "N", r##""fillColor":"#92D050""##)),
+        [2, 9, 10, 11]
+    );
+    assert_eq!(
+        shown(&by(&made, "N", r#""fillColor":"none""#)),
+        [3, 4, 5, 6, 7, 8]
+    );
+    // The icons, from the one of the lowest values.
+    let low = by(&made, "O", r#""icon":{"set":"3TrafficLights1","index":1}"#);
+    assert_eq!(shown(&low), [2, 3, 4]);
+    assert!(part(&low, "xl/worksheets/sheet1.xml").contains(r#"<filterColumn colId="2"><iconFilter iconSet="3TrafficLights1" iconId="0"/></filterColumn>"#));
+    assert_eq!(
+        shown(&by(
+            &made,
+            "O",
+            r#""icon":{"set":"3TrafficLights1","index":3}"#
+        )),
+        [9, 10, 11]
+    );
+    assert_eq!(
+        shown(&by(&made, "O", r#""icon":{"set":"3Arrows","index":1}"#)),
+        [] as [u32; 0]
+    );
+    assert_eq!(shown(&by(&made, "O", r#""icon":"none""#)), [] as [u32; 0]);
+    // Read back from the file, the filters go on from each other: another column, and cleared.
+    let both = by(&yellow, "N", r#""criteria":[[">=","5"]]"#);
+    assert_eq!(shown(&both), [5]);
+    let xml = part(&both, "xl/worksheets/sheet1.xml");
+    assert!(
+        xml.contains("<colorFilter dxfId=") && xml.contains("<customFilters"),
+        "{xml}"
+    );
+    let book = Book::open_bytes(&both).unwrap();
+    assert!(book.filter_mode(0));
+    let cleared = apply(
+        &both,
+        &ops(r#"{"op":"filterBy","column":"N","clear":true}"#),
+    )
+    .unwrap();
+    assert_eq!(shown(&cleared), [2, 5]);
+    let none = apply(
+        &cleared,
+        &ops(r#"{"op":"filterBy","column":"M","clear":true}"#),
+    )
+    .unwrap();
+    assert_eq!(shown(&none), [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    assert!(!part(&none, "xl/worksheets/sheet1.xml").contains("colorFilter"));
+    // What it does not take.
+    for bad in [
+        r#"{"op":"filterBy","column":"M","fillColor":"yellow"}"#,
+        r#"{"op":"filterBy","column":"M","fontColor":"none"}"#,
+        r#"{"op":"filterBy","column":"M","icon":{"set":"3Lights","index":1}}"#,
+        r#"{"op":"filterBy","column":"M","icon":{"set":"3Arrows","index":4}}"#,
+    ] {
+        let o: Json = serde_json::from_str(bad).unwrap();
+        assert!(parse_ops(&o, Some("Data")).is_err(), "{bad}");
+    }
+}

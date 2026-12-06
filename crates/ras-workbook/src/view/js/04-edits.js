@@ -2,6 +2,11 @@
 
     function postEdit(ops, keepClip) {
         if (!editable || busy) return false;
+        // (ブックの保護: the sheets stay as they are.)
+        if (bookProtection && ops.some((o) => STRUCTURE_OPS.includes(o.op))) {
+            showError(BOOK_PROTECTED);
+            return false;
+        }
         if (refusedByProtection(ops)) {
             showError(PROTECTED);
             return false;
@@ -676,11 +681,113 @@
     }
     const linksIn = () => allAreas().some((a) => (view.sheet.links || []).some((l) => l.r >= a.r1 && l.r <= a.r2 && l.c >= a.c1 && l.c <= a.c2));
 
+    // ---- 校閲 > 新しいコメント: the threaded comment of the active cell — written, replied to,
+    // resolved, edited, taken away (each is an edit of its own; the author is the user of the
+    // computer).
+    const threadAt = (r, c) => (view ? (view.sheet.threads || []).find((t) => t.r === r && t.c === c) : null);
+    function askComment() {
+        if (!editable || busy || !sel || !view || sel.kind !== "cells") return;
+        if (entry) commit(null);
+        const [r, c] = [sel.ar, sel.ac];
+        const a1 = address(r, c);
+        const sheet = view.sheet.name;
+        const thread = threadAt(r, c);
+        const post = (change) => {
+            closeDialog();
+            postEdit([{ op: "comment", sheet, range: a1, ...change }]);
+        };
+        if (!thread && noteAt(r, c)) {
+            showError(T("このセルにはメモがあります。コメントを付けるには、先にメモを削除してください。", "This cell has a note. Delete the note before adding a comment."));
+            return;
+        }
+        const form = openDialog(T(`コメント（${a1}）`, `Comment (${a1})`), "threaddlg");
+        // Ctrl+Enter posts what the box holds (Enter starts a new line in it).
+        const box = (rows, value) => {
+            const text = form.appendChild(el("textarea"));
+            text.rows = rows;
+            text.value = value || "";
+            text.spellcheck = false;
+            text.addEventListener("keydown", (e) => {
+                if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    form.requestSubmit();
+                }
+            });
+            return text;
+        };
+        if (!thread) {
+            const text = box(4);
+            text.placeholder = T("会話を始める", "Start a conversation");
+            dialogButtons(form, T("投稿", "Post"));
+            form.addEventListener("submit", (e) => {
+                e.preventDefault();
+                if (text.value.trim() === "") return;
+                post({ text: text.value });
+            });
+            text.focus();
+            return;
+        }
+        if (thread.resolved) form.appendChild(el("div", "tdone", T("このスレッドは解決済みです。", "This thread is resolved.")));
+        const list = form.appendChild(el("div", "tlist"));
+        // Each comment with its own 編集 and 削除.
+        [thread, ...thread.replies].forEach((entry, i) => {
+            const node = threadEntry(list, entry);
+            const tools = node.querySelector(".thead").appendChild(el("span", "ttools"));
+            const tool = (label, act) => {
+                const b = tools.appendChild(el("button", null, label));
+                b.type = "button";
+                b.addEventListener("click", act);
+            };
+            tool(T("編集", "Edit"), () => {
+                const sub = openDialog(T(`コメントの編集（${a1}）`, `Edit Comment (${a1})`), "threaddlg", askComment);
+                const text = sub.appendChild(el("textarea"));
+                text.rows = 4;
+                text.value = entry.text;
+                dialogButtons(sub, T("保存", "Save"));
+                sub.addEventListener("submit", (e) => {
+                    e.preventDefault();
+                    if (text.value === entry.text) return askComment();
+                    post(i === 0 ? { text: text.value } : { text: text.value, replyIndex: i });
+                });
+                text.focus();
+            });
+            tool(i === 0 ? T("スレッドの削除", "Delete thread") : T("削除", "Delete"), () => post(i === 0 ? { off: true } : { off: true, replyIndex: i }));
+        });
+        const reply = box(2);
+        reply.placeholder = thread.resolved ? T("返信するには、スレッドをもう一度開きます", "Reopen the thread to reply") : T("返信", "Reply");
+        reply.disabled = !!thread.resolved;
+        const buttons = dialogButtons(form, T("返信", "Reply"));
+        const ok = buttons.querySelector(".ok");
+        ok.disabled = !!thread.resolved;
+        const resolve = buttons.insertBefore(el("button", null, thread.resolved ? T("もう一度開く", "Reopen") : T("スレッドを解決する", "Resolve thread")), buttons.firstChild);
+        resolve.type = "button";
+        resolve.addEventListener("click", () => post({ resolved: !thread.resolved }));
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            if (reply.value.trim() === "") return;
+            post({ reply: reply.value });
+        });
+        (thread.resolved ? resolve : reply).focus();
+    }
+    // "コメントの削除": the threads of the cells selected.
+    const threadsIn = () => !!(view && sel && (view.sheet.threads || []).some((t) => allAreas().some((a) => t.r >= a.r1 && t.r <= a.r2 && t.c >= a.c1 && t.c <= a.c2)));
+    function removeComments() {
+        if (!editable || busy || !sel || !view) return;
+        const sheet = view.sheet.name;
+        const ops = (view.sheet.threads || [])
+            .filter((t) => allAreas().some((a) => t.r >= a.r1 && t.r <= a.r2 && t.c >= a.c1 && t.c <= a.c2))
+            .map((t) => ({ op: "comment", sheet, range: address(t.r, t.c), off: true }));
+        if (ops.length) postEdit(ops);
+    }
     // Shift+F2: "新しいメモ" (of a cell that has one, "メモの編集").
     function askNote() {
         if (!editable || busy || !sel || !view || sel.kind !== "cells") return;
         if (entry) commit(null);
         const [r, c] = [sel.ar, sel.ac];
+        if (threadAt(r, c)) {
+            showError(T("このセルにはコメントがあります。メモは付けられません。", "This cell has a comment and cannot take a note."));
+            return;
+        }
         const now = noteAt(r, c);
         const form = openDialog(T(`${now ? "メモの編集" : "新しいメモ"}（${address(r, c)}）`, `${now ? "Edit Note" : "New Note"} (${address(r, c)})`), "notedlg");
         const text = form.appendChild(el("textarea"));

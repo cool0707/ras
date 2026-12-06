@@ -309,6 +309,7 @@
         showTools();
         showStats();
         showMode();
+        markPaged(!!scroll);
     }
 
     // The border of the cells selected (one cell too), 2px as Excel's: 1px over the gridline

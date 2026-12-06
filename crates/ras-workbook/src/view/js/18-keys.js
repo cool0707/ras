@@ -432,6 +432,18 @@
             openFind((key === "h" || key === "H") && editable);
             return;
         }
+        // Ctrl+P: 印刷プレビュー.
+        if (view && ctrl && !e.altKey && !e.shiftKey && (key === "p" || key === "P")) {
+            e.preventDefault();
+            openPrint();
+            return;
+        }
+        // ページ レイアウト: a cell is typed into in 標準 (a double click on it goes there) or in
+        // the formula bar.
+        if (pagedKey(e) && onGrid()) {
+            e.preventDefault();
+            return;
+        }
         // Ctrl+F3: 名前の管理.
         if (view && editable && ctrl && key === "F3" && !e.altKey && !e.shiftKey) {
             e.preventDefault();
@@ -492,6 +504,8 @@
         let done = true;
         if (e.altKey && ctrl && (key === "v" || key === "V")) askPasteSpecial();
         else if (e.altKey && key === "ArrowDown" && (listAt(sel.ar, sel.ac) || {}).type === "list") openList();
+        // (Excel's Shift+Alt+→ and Shift+Alt+←.)
+        else if (e.altKey && e.shiftKey && !ctrl && (key === "ArrowRight" || key === "ArrowLeft")) groupSel(key === "ArrowRight");
         else if (e.altKey) done = false;
         else if (arrows[key]) move(arrows[key][0], arrows[key][1], e.shiftKey, ctrl);
         else if (key === "Tab") move(0, e.shiftKey ? -1 : 1, false);
@@ -508,6 +522,7 @@
             else setSel(cellSel(r, sel.ac), true);
         } else if (ctrl && (key === "a" || key === "A")) setSel({ kind: "all", nr: 0, nc: 0, fr: 0, fc: 0 }, false);
         else if (key === "Escape") setClip(null);
+        else if (key === "F2" && e.shiftKey && ctrl) askComment();
         else if (key === "F2" && e.shiftKey && !ctrl) askNote();
         else if (key === "F2") beginEntry("edit", null, "cell");
         else if (key === "Delete" || key === "Backspace") clearSel();
@@ -552,11 +567,13 @@
             if (view.nrows !== before[0] || view.ncols !== before[1] || view.head !== before[2]) placeFrozenLines(view);
             // Whole rows and columns selected reach as far as the grid is drawn.
             if (view.nrows !== before[0] || view.ncols !== before[1] || view.head !== before[2]) drawBoxes();
+            if (view.nrows !== before[0] || view.ncols !== before[1] || view.head !== before[2]) placeOutline(view);
             remember({ scroll: { sheet: view.sheet.name, x: $("grid").scrollLeft, y: $("grid").scrollTop } });
         });
     };
     $("grid").addEventListener("scroll", more, { passive: true });
     $("grid").addEventListener("scroll", repin, { passive: true });
+    $("grid").addEventListener("scroll", followOutline, { passive: true });
     window.addEventListener("resize", more);
 
     // Columns added after text that runs over them: their gridlines too.
@@ -786,6 +803,7 @@
     // `show`: the sheet shown when the page is drawn again.
     function postSheet(m, show) {
         if (!editable || busy) return;
+        if (structureLocked()) return;
         if (runMode) {
             showError(RUN_ONLY);
             return;
@@ -797,6 +815,7 @@
     }
     // "挿入": a new sheet after `after`, its name, code name and color asked at once.
     function askNewSheet(after) {
+        if (structureLocked()) return;
         if (!editable || busy) return;
         if (entry) commit(null);
         const form = openDialog(T("シートの挿入", "Insert Sheet"), "sheetdlg");
@@ -847,6 +866,7 @@
     // "名前の変更" (a double click on the tab): the name edited on the tab; Enter (or a click
     // elsewhere) changes it, Esc does not.
     function renameTab(b) {
+        if (structureLocked()) return;
         if (!editable || busy || b.querySelector("input")) return;
         if (entry) commit(null);
         closeMenu();
@@ -900,6 +920,7 @@
         input.select();
     }
     function removeSheet(sheet) {
+        if (structureLocked()) return;
         if (data.sheets.filter((s) => s !== sheet && s.visible === "visible").length === 0) {
             showError(T("表示されているシートがほかに無いため、削除できません。", "There are no other visible sheets, so this one cannot be deleted."));
             return;

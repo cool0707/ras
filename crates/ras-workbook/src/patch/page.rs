@@ -70,10 +70,25 @@ pub enum BreakChange {
     Insert(CellRef),
     Remove(CellRef),
     Reset,
+    /// The break that starts a page at the row `from` (`columns`: at the column) dragged to
+    /// `to`, or off the area printed (None), as the page break preview does it
+    /// (`Book::plan_break_move`).
+    Move {
+        columns: bool,
+        from: u32,
+        to: Option<u32>,
+    },
+    /// The breaks of the rows (`columns`: of the columns) set by hand at `remove` taken away,
+    /// one put at `add`.
+    Edit {
+        columns: bool,
+        remove: Vec<u32>,
+        add: Vec<u32>,
+    },
 }
 
 /// The attributes of a start tag (as written, values escaped), each set (Some) or taken away.
-fn retag(doc: &str, el: &El, changes: &[(&str, Option<String>)]) -> String {
+pub(super) fn retag(doc: &str, el: &El, changes: &[(&str, Option<String>)]) -> String {
     let mut attrs: Vec<(String, String)> = scan::attrs(doc, el.open.clone())
         .into_iter()
         .map(|(k, v)| (k.to_string(), doc[v].to_string()))
@@ -99,7 +114,7 @@ fn retag(doc: &str, el: &El, changes: &[(&str, Option<String>)]) -> String {
     tag
 }
 
-fn read_sheet<'a>(sheet: &'a Sheet) -> Result<El<'a>> {
+pub(super) fn read_sheet<'a>(sheet: &'a Sheet) -> Result<El<'a>> {
     scan::tree(&sheet.doc, &["sheetData", "extLst"])
         .ok_or_else(|| ras_i18n::trf!("{} を読み取れません", "Cannot read {}", sheet.part))
 }
@@ -227,6 +242,20 @@ pub(super) fn breaks(bytes: &[u8], sheet: &str, change: &BreakChange) -> Result<
             rows.clear();
             cols.clear();
         }
+        BreakChange::Edit {
+            columns,
+            remove,
+            add,
+        } => {
+            let list = if *columns { &mut cols } else { &mut rows };
+            list.retain(|(id, man)| !(*man && remove.contains(id)));
+            for at in add.iter().filter(|at| **at > 0) {
+                list.retain(|(id, _)| id != at);
+                list.push((*at, true));
+            }
+        }
+        // (Worked out on the workbook: `apply` makes it an `Edit`.)
+        BreakChange::Move { .. } => {}
     }
     rows.sort();
     cols.sort();
@@ -270,6 +299,60 @@ pub(super) fn breaks(bytes: &[u8], sheet: &str, change: &BreakChange) -> Result<
     }
     let doc = edits.apply(doc);
     s.finish(Some(doc))
+}
+
+/// The file with what the column `column` of the sheet's filter shows written into the filter,
+/// and nothing else: the rows stay shown or hidden as the file has them (a filter is not
+/// applied again when it is saved, as in Excel). For the filters the workbook held cannot
+/// write itself (by a color, an icon); a sheet without a filter over the column stays as it is.
+pub(crate) fn filter_criterion(
+    bytes: &[u8],
+    sheet: &str,
+    column: u32,
+    criterion: &crate::book::FilterCriterion,
+) -> Result<Vec<u8>> {
+    let Some(inner) = crate::book::snapshot::criterion_xml(criterion) else {
+        return Ok(bytes.to_vec());
+    };
+    let s = Sheet::open(bytes, sheet)?;
+    let root = read_sheet(&s)?;
+    let p = scan::prefix(root.name);
+    let doc = &s.doc;
+    let Some(filter) = root.child("autoFilter") else {
+        return Ok(bytes.to_vec());
+    };
+    let range = filter
+        .attr(doc, "ref")
+        .and_then(|r| RangeRef::parse(&r.replace('$', "")))
+        .filter(|r| r.start.col <= column && column <= r.end.col);
+    let Some(range) = range else {
+        return Ok(bytes.to_vec());
+    };
+    let offset = column - range.start.col;
+    let xml = format!("<{p}filterColumn colId=\"{offset}\">{inner}</{p}filterColumn>");
+    let columns: Vec<&El> = filter
+        .children
+        .iter()
+        .filter(|c| c.local() == "filterColumn")
+        .collect();
+    let id = |c: &El| c.attr(doc, "colId").and_then(|i| i.parse::<u32>().ok());
+    let mut edits = Edits::default();
+    if let Some(old) = columns.iter().find(|c| id(c) == Some(offset)) {
+        edits.replace(old.span(), xml);
+    } else if filter.open.end == filter.end {
+        let open = doc[filter.open.clone()].trim_end_matches("/>").trim_end();
+        edits.replace(filter.span(), format!("{open}>{xml}</{}>", filter.name));
+    } else {
+        // (The columns in their order, before what else the filter holds.)
+        let at = match columns.iter().find(|c| id(c).is_some_and(|i| i > offset)) {
+            Some(next) => next.open.start,
+            None => columns.last().map_or(filter.inner.start, |c| c.end),
+        };
+        edits.insert(at, xml);
+    }
+    let doc = edits.apply(doc);
+    let out = s.finish(Some(doc))?;
+    super::conditional::filter_formats(&out)
 }
 
 /// The file with the sheet in filter mode or no longer (`sheetPr filterMode`): Excel's
@@ -322,7 +405,7 @@ pub(super) fn advanced_list(bytes: &[u8], sheet: &str) -> Result<Option<RangeRef
 
 /// What the sheet's own name `name` (`_xlnm._FilterDatabase`...) refers to, as the file writes
 /// it.
-fn own_name(bytes: &[u8], sheet: &str, name: &str) -> Result<Option<String>> {
+pub(super) fn own_name(bytes: &[u8], sheet: &str, name: &str) -> Result<Option<String>> {
     let mut pack = Pack::open(bytes)?;
     let doc = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
         "xl/workbook.xml がありません",
@@ -393,6 +476,36 @@ pub(super) fn set_own_name(
     areas: Option<(&str, &[RangeRef])>,
     hidden: bool,
 ) -> Result<Vec<u8>> {
+    set_own_with(bytes, sheet, name, hidden, &|exact| match areas {
+        Some((on, areas)) => Ok(Some(refers(&exact(on)?, areas))),
+        None => Ok(None),
+    })
+}
+
+/// The same for a name that refers to what `text` gives for the sheet's name as the workbook
+/// writes it (`_xlnm.Print_Titles`: whole rows and columns), or taken away (None).
+pub(super) fn set_own_text(
+    bytes: &[u8],
+    sheet: &str,
+    name: &str,
+    hidden: bool,
+    text: &dyn Fn(&str) -> Option<String>,
+) -> Result<Vec<u8>> {
+    set_own_with(bytes, sheet, name, hidden, &|exact| {
+        Ok(text(&exact(sheet)?))
+    })
+}
+
+/// `text_of`: what the name refers to, given the names of the sheets as the workbook writes
+/// them.
+#[allow(clippy::type_complexity)]
+fn set_own_with(
+    bytes: &[u8],
+    sheet: &str,
+    name: &str,
+    hidden: bool,
+    text_of: &dyn Fn(&dyn Fn(&str) -> Result<String>) -> Result<Option<String>>,
+) -> Result<Vec<u8>> {
     let mut pack = Pack::open(bytes)?;
     let doc = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
         "xl/workbook.xml がありません",
@@ -404,23 +517,20 @@ pub(super) fn set_own_name(
     ))?;
     let p = scan::prefix(root.name);
     let index = sheet_index(&doc, &root, sheet)?;
-    let text = match areas {
-        Some((on, areas)) => {
-            let at = sheet_index(&doc, &root, on)?;
-            let exact = root
-                .child("sheets")
-                .and_then(|s| {
-                    s.children
-                        .iter()
-                        .filter(|c| c.local() == "sheet")
-                        .nth(at)
-                        .and_then(|c| c.attr(&doc, "name"))
-                })
-                .unwrap_or_else(|| on.to_string());
-            Some(refers(&exact, areas))
-        }
-        None => None,
+    let exact = |on: &str| -> Result<String> {
+        let at = sheet_index(&doc, &root, on)?;
+        Ok(root
+            .child("sheets")
+            .and_then(|s| {
+                s.children
+                    .iter()
+                    .filter(|c| c.local() == "sheet")
+                    .nth(at)
+                    .and_then(|c| c.attr(&doc, "name"))
+            })
+            .unwrap_or_else(|| on.to_string()))
     };
+    let text = text_of(&exact)?;
     let text = text.as_deref();
     let names = root.child("definedNames");
     let list: Vec<&El> = names

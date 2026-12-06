@@ -125,6 +125,9 @@ pub struct ColState {
     pub sized: bool,
     pub hidden: bool,
     pub style: usize,
+    /// Its level in the outline (0: in no group), and its group collapsed.
+    pub level: u8,
+    pub collapsed: bool,
 }
 
 /// What a whole row is given.
@@ -136,6 +139,9 @@ pub struct RowState {
     pub custom: bool,
     pub hidden: bool,
     pub style: usize,
+    /// Its level in the outline (0: in no group), and its group collapsed.
+    pub level: u8,
+    pub collapsed: bool,
 }
 
 /// The filter of a sheet.
@@ -171,7 +177,7 @@ fn attr(text: &str) -> String {
 }
 
 /// A criterion of a filter as the file writes it.
-fn criterion_xml(c: &gm::FilterCriterion) -> Option<String> {
+pub(crate) fn criterion_xml(c: &gm::FilterCriterion) -> Option<String> {
     Some(match c {
         gm::FilterCriterion::Values { values, blanks } => {
             let mut xml = String::from(if *blanks {
@@ -212,6 +218,26 @@ fn criterion_xml(c: &gm::FilterCriterion) -> Option<String> {
             if *bottom { " top=\"0\"" } else { "" },
             if *percent { " percent=\"1\"" } else { "" }
         ),
+        // A color: the number of its format among the styles' `dxfs`, which the writer of the
+        // file puts in the place of `@…` (`patch::filter_formats`).
+        gm::FilterCriterion::FillColor(c) => format!(
+            "<colorFilter dxfId=\"@{}\"/>",
+            match c {
+                gm::Color::Rgb(rgb) => format!("{rgb:06X}"),
+                _ => "none".to_string(),
+            }
+        ),
+        gm::FilterCriterion::FontColor(c) => format!(
+            "<colorFilter dxfId=\"@{}\" cellColor=\"0\"/>",
+            match c {
+                gm::Color::Rgb(rgb) => format!("{rgb:06X}"),
+                _ => "auto".to_string(),
+            }
+        ),
+        gm::FilterCriterion::Icon { set, id } => match id {
+            Some(id) => format!("<iconFilter iconSet=\"{}\" iconId=\"{id}\"/>", attr(set)),
+            None => format!("<iconFilter iconSet=\"{}\"/>", attr(set)),
+        },
         _ => return None,
     })
 }
@@ -343,6 +369,8 @@ impl Book {
                     && c.width() == DEFAULT_COLUMN_WIDTH
                     && !c.hidden()
                     && !c.best_fit()
+                    && c.outline_level() == 0
+                    && !c.collapsed()
                     && *c.style() == plain;
                 if c.col_num() > 0 && !untouched {
                     sheet.cols.insert(
@@ -352,6 +380,8 @@ impl Book {
                             sized: default > 0.0 || c.width() != DEFAULT_COLUMN_WIDTH,
                             hidden: c.hidden(),
                             style: styles.intern(c.style()),
+                            level: c.outline_level(),
+                            collapsed: c.collapsed(),
                         },
                     );
                 }
@@ -362,9 +392,16 @@ impl Book {
                     custom: r.custom_height(),
                     hidden: r.hidden(),
                     style: styles.intern(r.style()),
+                    level: r.outline_level(),
+                    collapsed: r.collapsed(),
                 };
                 if r.row_num() > 0
-                    && (state.custom || state.height > 0.0 || state.hidden || *r.style() != plain)
+                    && (state.custom
+                        || state.height > 0.0
+                        || state.hidden
+                        || state.level > 0
+                        || state.collapsed
+                        || *r.style() != plain)
                 {
                     sheet.rows.insert(r.row_num() - 1, state);
                 }

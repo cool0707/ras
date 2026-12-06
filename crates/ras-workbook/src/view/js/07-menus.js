@@ -27,7 +27,10 @@
             if (kind === "cells") {
                 items.push(null);
                 const note = noteAt(sel.ar, sel.ac);
-                items.push([note ? T("メモの編集", "Edit Note") : T("新しいメモ", "New Note"), askNote, "Shift+F2"]);
+                const thread = threadAt(sel.ar, sel.ac);
+                if (!note) items.push([thread ? T("コメントの表示・返信", "Show Comment and Reply") : T("新しいコメント", "New Comment"), askComment, "Ctrl+Shift+F2"]);
+                if (threadsIn()) items.push([T("コメントの削除", "Delete Comment"), removeComments, ""]);
+                if (!thread) items.push([note ? T("メモの編集", "Edit Note") : T("新しいメモ", "New Note"), askNote, "Shift+F2"]);
                 if (notesIn()) items.push([T("メモの削除", "Delete Note"), removeNote, ""]);
                 items.push([linkAt(sel.ar, sel.ac) ? T("リンクの編集", "Edit Link") : T("リンク", "Link"), askLink, "Ctrl+K"]);
                 if (linksIn()) items.push([T("リンクの削除", "Remove Link"), removeLinks, ""]);

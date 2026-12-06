@@ -15,6 +15,7 @@
    "Calculation",
    "Caption",
    "Cells",
+   "CentimetersToPoints",
    "Columns",
    "Cursor",
    "CutCopyMode",
@@ -33,6 +34,7 @@
    "Goto",
    "HinstancePtr",
    "Hwnd",
+   "InchesToPoints",
    "InputBox",
    "Interactive",
    "Intersect",
@@ -99,6 +101,7 @@
    "FileFormat",
    "FollowHyperlink",
    "FullName",
+   "IconSets",
    "LinkInfo",
    "LinkSources",
    "Name",
@@ -106,12 +109,16 @@
    "NewWindow",
    "Parent",
    "Path",
+   "Protect",
+   "ProtectStructure",
+   "ProtectWindows",
    "ReadOnly",
    "Save",
    "SaveAs",
    "SaveCopyAs",
    "Saved",
    "Sheets",
+   "Unprotect",
    "UpdateLink",
    "Windows",
    "Worksheets"
@@ -138,9 +145,11 @@
    "AutoFilterMode",
    "Calculate",
    "Cells",
+   "ChartObjects",
    "CodeName",
    "Columns",
    "Comments",
+   "CommentsThreaded",
    "Copy",
    "Delete",
    "EnableCalculation",
@@ -155,6 +164,7 @@
    "Names",
    "Next",
    "OLEObjects",
+   "Outline",
    "PageSetup",
    "Parent",
    "Paste",
@@ -183,6 +193,7 @@
   "members": [
    "Activate",
    "AddComment",
+   "AddCommentThreaded",
    "Address",
    "AddressLocal",
    "AdvancedFilter",
@@ -201,10 +212,12 @@
    "ClearContents",
    "ClearFormats",
    "ClearHyperlinks",
+   "ClearOutline",
    "Column",
    "ColumnWidth",
    "Columns",
    "Comment",
+   "CommentThreaded",
    "Copy",
    "Count",
    "CountLarge",
@@ -229,6 +242,7 @@
    "FormulaHidden",
    "FormulaLocal",
    "FormulaR1C1",
+   "Group",
    "HasFormula",
    "Height",
    "Hidden",
@@ -248,6 +262,7 @@
    "NumberFormatLocal",
    "Offset",
    "Orientation",
+   "OutlineLevel",
    "PageBreak",
    "Parent",
    "PasteSpecial",
@@ -260,13 +275,16 @@
    "Rows",
    "Select",
    "Show",
+   "ShowDetail",
    "ShrinkToFit",
    "Sort",
    "SpecialCells",
    "Style",
    "Text",
+   "TextToColumns",
    "Top",
    "UnMerge",
+   "Ungroup",
    "Validation",
    "Value",
    "Value2",
@@ -352,6 +370,22 @@
    "Shape",
    "Text",
    "Visible"
+  ],
+  "excel": []
+ },
+ "CommentThreaded": {
+  "members": [
+   "AddReply",
+   "Application",
+   "Author",
+   "Date",
+   "Delete",
+   "Next",
+   "Parent",
+   "Previous",
+   "Replies",
+   "Resolved",
+   "Text"
   ],
   "excel": []
  },
@@ -472,6 +506,8 @@
  },
  "Shapes": {
   "members": [
+   "AddChart",
+   "AddChart2",
    "AddFormControl",
    "AddLine",
    "AddPicture",
@@ -486,12 +522,14 @@
   "members": [
    "AutoShapeType",
    "BottomRightCell",
+   "Chart",
    "Connector",
    "ControlFormat",
    "Delete",
    "Fill",
    "FormControlType",
    "GroupItems",
+   "HasChart",
    "Height",
    "HorizontalFlip",
    "IncrementLeft",
@@ -626,6 +664,7 @@
   "members": [
    "Application",
    "Delete",
+   "DragOff",
    "Extent",
    "Location",
    "Parent",
@@ -637,10 +676,77 @@
   "members": [
    "Application",
    "Delete",
+   "DragOff",
    "Extent",
    "Location",
    "Parent",
    "Type"
+  ],
+  "excel": []
+ },
+ "Outline": {
+  "members": [
+   "Application",
+   "AutomaticStyles",
+   "Parent",
+   "ShowLevels",
+   "SummaryColumn",
+   "SummaryRow"
+  ],
+  "excel": []
+ },
+ "ChartObjects": {
+  "members": [
+   "Add",
+   "Count",
+   "Delete",
+   "Item"
+  ],
+  "excel": []
+ },
+ "ChartObject": {
+  "members": [
+   "Application",
+   "BottomRightCell",
+   "Chart",
+   "Delete",
+   "Height",
+   "Index",
+   "Left",
+   "Name",
+   "Parent",
+   "Placement",
+   "Top",
+   "TopLeftCell",
+   "Visible",
+   "Width"
+  ],
+  "excel": []
+ },
+ "Chart": {
+  "members": [
+   "Application",
+   "ChartTitle",
+   "ChartType",
+   "HasLegend",
+   "HasTitle",
+   "Legend",
+   "Name",
+   "Parent",
+   "PlotBy",
+   "SeriesCollection",
+   "SetSourceData"
+  ],
+  "excel": []
+ },
+ "Series": {
+  "members": [
+   "Delete",
+   "Formula",
+   "Name",
+   "PlotOrder",
+   "Values",
+   "XValues"
   ],
   "excel": []
  },
@@ -758,6 +864,47 @@
   ],
   "excel": []
  },
+ "CommentsThreaded": {
+  "members": [
+   "Application",
+   "Count",
+   "Item",
+   "Parent"
+  ],
+  "excel": []
+ },
+ "IconSets": {
+  "members": [
+   "Count",
+   "Item"
+  ],
+  "excel": []
+ },
+ "IconSet": {
+  "members": [
+   "Application",
+   "Count",
+   "ID",
+   "Item"
+  ],
+  "excel": []
+ },
+ "Icon": {
+  "members": [
+   "Index",
+   "Parent"
+  ],
+  "excel": []
+ },
+ "Author": {
+  "members": [
+   "Application",
+   "Name",
+   "ProviderID",
+   "UserID"
+  ],
+  "excel": []
+ },
  "FileDialog": {
   "members": [
    "AllowMultiSelect",
@@ -814,7 +961,33 @@
  },
  "PageSetup": {
   "saved": [
-   "printarea"
+   "blackandwhite",
+   "bottommargin",
+   "centerfooter",
+   "centerheader",
+   "centerhorizontally",
+   "centervertically",
+   "firstpagenumber",
+   "fittopagestall",
+   "fittopageswide",
+   "footermargin",
+   "headermargin",
+   "leftfooter",
+   "leftheader",
+   "leftmargin",
+   "order",
+   "orientation",
+   "papersize",
+   "printarea",
+   "printgridlines",
+   "printheadings",
+   "printtitlecolumns",
+   "printtitlerows",
+   "rightfooter",
+   "rightheader",
+   "rightmargin",
+   "topmargin",
+   "zoom"
   ]
  },
  "VBA": {

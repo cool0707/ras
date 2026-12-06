@@ -20,6 +20,8 @@ use serde_json::Value as Json;
 use crate::book::snapshot::{CellState, Raw, Snapshot, Styles};
 use crate::book::{Book, MAX_COLS, MAX_ROWS, Paste, PasteOp, PasteWhat, SortKey, Val};
 
+mod chart;
+mod comments;
 mod conditional;
 mod controls;
 mod drawing;
@@ -28,9 +30,11 @@ mod macros;
 mod metadata;
 mod names;
 mod objects;
+mod outline;
 mod page;
 mod panes;
 mod scan;
+mod setup;
 mod structure;
 mod styles;
 mod tabs;
@@ -38,6 +42,8 @@ mod tabs;
 mod tests;
 mod validation;
 
+#[cfg(test)]
+pub(crate) use comments::threads_of;
 pub(crate) use conditional::rules_of as conditional_rules;
 pub(crate) use conditional::unsaid_operators;
 
@@ -45,14 +51,50 @@ pub(crate) use conditional::unsaid_operators;
 pub(crate) fn picture_size(data: &[u8]) -> Option<(f64, f64)> {
     drawing::picture_info(data).map(|i| i.2)
 }
+pub(crate) use chart::read as read_chart;
+pub use chart::{Chart, ChartEdit, ChartKind, ChartSeries, ChartTitle};
 pub use conditional::{CondFormat, CondRule, Managed, Threshold};
 pub(crate) use names::names_of;
 pub use names::{NameChange, NameDef};
 pub use objects::Find;
-pub(crate) use page::advanced_sheets;
+pub use outline::{OutlineChange, SheetExtra};
+pub(crate) use outline::{sheet_extras, summary as outline_summary, summary_with_table};
 pub use page::{BreakChange, ViewChange, ViewMode};
+pub(crate) use page::{advanced_sheets, filter_criterion};
 use scan::Edits;
-pub(crate) use tabs::{hidden_headings, protections};
+pub(crate) use setup::{
+    MARGIN_NAMES, MARGINS_NORMAL, PAPERS, changed_header, paper_known, split_header, titles_of,
+    titles_text,
+};
+pub use setup::{SetupChange, TitleLines};
+pub use tabs::BookProtect;
+
+/// The icon sets of conditional formats, as the file names them (`XlIconSet` 1 to 20).
+pub const ICON_SETS: [&str; 20] = [
+    "3Arrows",
+    "3ArrowsGray",
+    "3Flags",
+    "3TrafficLights1",
+    "3TrafficLights2",
+    "3Signs",
+    "3Symbols",
+    "3Symbols2",
+    "4Arrows",
+    "4ArrowsGray",
+    "4RedToBlack",
+    "4Rating",
+    "4TrafficLights",
+    "5Arrows",
+    "5ArrowsGray",
+    "5Rating",
+    "5Quarters",
+    "3Stars",
+    "3Triangles",
+    "5Boxes",
+];
+pub(crate) use tabs::{
+    book_protection, hash_fits, hashed, hidden_headings, protections, wrong_book_password,
+};
 pub use validation::Validation;
 pub(crate) use validation::rules_of as validation_rules;
 
@@ -378,6 +420,48 @@ pub enum Op {
     PrintArea { sheet: String, areas: Vec<RangeRef> },
     /// ページ レイアウト > 改ページ.
     PageBreak { sheet: String, change: BreakChange },
+    /// データ > グループ化 (`on`) / グループ解除: whole rows or columns one level deeper in the
+    /// outline of the sheet, or one less.
+    Group {
+        sheet: String,
+        range: RangeRef,
+        columns: bool,
+        on: bool,
+    },
+    /// データ > アウトライン: the details of a group hidden or shown, the levels shown, a level
+    /// given, the outline cleared, where the summaries are.
+    Outline {
+        sheet: String,
+        change: OutlineChange,
+    },
+    /// 校閲 > 新しいコメント: the threaded comment of a cell written, replied to, resolved or
+    /// taken away (by `author` at `date`: the user of the computer, now, when None).
+    Comment {
+        sheet: String,
+        at: CellRef,
+        change: crate::threads::Change,
+        author: Option<String>,
+        date: Option<String>,
+    },
+    /// 校閲 > ブックの保護: the structure of the workbook (its sheets) protected, or no longer.
+    ProtectWorkbook { change: BookProtect },
+    /// ページ レイアウト > ページ設定: how the sheet is printed (the paper, the orientation, the
+    /// scale, the margins, the header and footer, the title rows and columns).
+    PageSetup {
+        sheet: String,
+        change: Box<SetupChange>,
+    },
+    /// 挿入 > グラフ: a chart of a range of data put on the sheet, or one of its charts changed
+    /// (its kind, its data, its title, its legend).
+    Chart { sheet: String, edit: Box<ChartEdit> },
+    /// データ > 区切り位置: the texts of the cells of `range` (one column) taken apart at
+    /// delimiters or fixed widths and entered from `to` on (None: over them).
+    TextToColumns {
+        sheet: String,
+        range: RangeRef,
+        to: Option<CellRef>,
+        how: Box<crate::book::TextColumns>,
+    },
 }
 
 /// Where an object of the drawing goes.
@@ -624,7 +708,15 @@ impl Op {
                 | Op::ShowAll { .. }
                 | Op::View { .. }
                 | Op::PrintArea { .. }
+                | Op::PageSetup { .. }
+                | Op::Comment { .. }
+                | Op::ProtectWorkbook { .. }
                 | Op::PageBreak { .. }
+                | Op::Outline {
+                    change: OutlineChange::Summary { .. },
+                    ..
+                }
+                | Op::Chart { .. }
         )
     }
 }
@@ -678,14 +770,76 @@ fn column_of(o: &Json, key: &str) -> Result<u32> {
 }
 
 /// What a column of the filter shows: `values` (and `blanks`), `criteria` (one or two
-/// comparisons `[op, value]`, op one of = <> > >= < <=, the value with `*` and `?`; `and`), or
-/// `top` / `bottom` (how many, `percent`).
+/// comparisons `[op, value]`, op one of = <> > >= < <=, the value with `*` and `?`; `and`),
+/// `top` / `bottom` (how many, `percent`), or what the cells look like: `fillColor` (`#RRGGBB`,
+/// or `none` for no fill), `fontColor` (`#RRGGBB`, or `auto` for the automatic color), `icon`
+/// (`{ set, index }`, the icon of a conditional format's icon set from 1, or `none`).
 fn criterion_of(o: &Json) -> Result<crate::book::FilterCriterion> {
     use crate::book::FilterCriterion as C;
     let text = |v: &Json| match v {
         Json::String(s) => s.clone(),
         other => other.to_string(),
     };
+    for (key, plain) in [("fillColor", "none"), ("fontColor", "auto")] {
+        let Some(v) = o.get(key) else {
+            continue;
+        };
+        let color = match v.as_str() {
+            Some(s) if s == plain => gridcraft_model::Color::Auto,
+            Some(s) => {
+                let hex = s.trim_start_matches('#');
+                (hex.len() == 6)
+                    .then(|| gridcraft_model::Color::from_hex(hex))
+                    .flatten()
+                    .ok_or_else(|| {
+                        ras_i18n::trf!(
+                            "`{key}` は #RRGGBB か `{plain}` です",
+                            "`{key}` is #RRGGBB or `{plain}`"
+                        )
+                    })?
+            }
+            None => {
+                return Err(ras_i18n::trf!(
+                    "`{key}` は #RRGGBB か `{plain}` です",
+                    "`{key}` is #RRGGBB or `{plain}`"
+                ));
+            }
+        };
+        return Ok(if key == "fillColor" {
+            C::FillColor(color)
+        } else {
+            C::FontColor(color)
+        });
+    }
+    if let Some(v) = o.get("icon") {
+        let wrong = || {
+            ras_i18n::tr!("`icon` は { \"set\": \"3TrafficLights1\", \"index\": 1 }（アイコン セットの名前と、値の小さいほうから数えた番号）か \"none\" です", "`icon` is { \"set\": \"3TrafficLights1\", \"index\": 1 } (the name of the icon set, and the icon's number from the lowest values) or \"none\"").to_string()
+        };
+        if v.as_str() == Some("none") {
+            return Ok(C::Icon {
+                set: "3Arrows".to_string(),
+                id: None,
+            });
+        }
+        let set = v.get("set").and_then(Json::as_str).ok_or_else(wrong)?;
+        if !crate::patch::ICON_SETS.contains(&set) {
+            return Err(ras_i18n::trf!(
+                "アイコン セット `{set}` はありません（{}）",
+                "There is no icon set `{set}` ({})",
+                crate::patch::ICON_SETS.join(ras_i18n::tr!("・", ", "))
+            ));
+        }
+        let count = set.as_bytes()[0] - b'0';
+        let index = v
+            .get("index")
+            .and_then(Json::as_u64)
+            .filter(|n| (1..=u64::from(count)).contains(n))
+            .ok_or_else(wrong)?;
+        return Ok(C::Icon {
+            set: set.to_string(),
+            id: Some(index as u32 - 1),
+        });
+    }
     if let Some(list) = o.get("criteria").and_then(Json::as_array) {
         let test = |v: &Json| -> Result<(String, String)> {
             let pair = v.as_array().filter(|p| p.len() == 2);
@@ -743,8 +897,8 @@ fn criterion_of(o: &Json) -> Result<crate::book::FilterCriterion> {
             .get("values")
             .and_then(Json::as_array)
             .ok_or(ras_i18n::tr!(
-                "`values`・`criteria`・`top`・`bottom` のどれかを指定してください",
-                "Give one of `values`, `criteria`, `top` or `bottom`"
+                "`values`・`criteria`・`top`・`bottom`・`fillColor`・`fontColor`・`icon` のどれかを指定してください",
+                "Give one of `values`, `criteria`, `top`, `bottom`, `fillColor`, `fontColor` or `icon`"
             ))?
             .iter()
             .map(text)
@@ -1687,6 +1841,29 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     },
                 }
             }
+            "comment" => {
+                let at = range_of(o, "range")?;
+                if !at.is_single() {
+                    return Err(ras_i18n::tr!("`range` はセル 1 つで指定してください", "`range` must be a single cell").into());
+                }
+                Op::Comment {
+                    sheet,
+                    at: at.start,
+                    change: crate::threads::Change::of_json(o)?,
+                    author: text("author"),
+                    date: text("date"),
+                }
+            }
+            "protectWorkbook" => {
+                let password = text("password").unwrap_or_default();
+                Op::ProtectWorkbook {
+                    change: if o.get("on").and_then(Json::as_bool).unwrap_or(true) {
+                        BookProtect::On { password }
+                    } else {
+                        BookProtect::Off { password }
+                    },
+                }
+            }
             "removeDuplicates" => Op::RemoveDuplicates {
                 sheet,
                 range: range_of(o, "range")?,
@@ -1761,10 +1938,37 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     areas
                 },
             },
+            "pageSetup" => {
+                let change = SetupChange::of_json(o)?;
+                if change.is_empty() {
+                    return Err(ras_i18n::tr!("`orientation`・`paperSize`・`scale`・`fitToPages`・`margins`・`header`・`footer`・`titleRows`・`titleColumns`・`centerHorizontally`・`centerVertically`・`printGridlines`・`printHeadings`・`order`・`blackAndWhite`・`firstPageNumber` のどれかを指定してください", "Give one of `orientation`, `paperSize`, `scale`, `fitToPages`, `margins`, `header`, `footer`, `titleRows`, `titleColumns`, `centerHorizontally`, `centerVertically`, `printGridlines`, `printHeadings`, `order`, `blackAndWhite` and `firstPageNumber`").into());
+                }
+                Op::PageSetup {
+                    sheet,
+                    change: Box::new(change),
+                }
+            }
             "pageBreak" => Op::PageBreak {
                 sheet,
                 change: if o.get("reset").and_then(Json::as_bool).unwrap_or(false) {
                     BreakChange::Reset
+                } else if let Some(way) = o.get("move") {
+                    // The break of a row or a column dragged to another, or off the area.
+                    let columns = match way.as_str() {
+                        Some("row") => false,
+                        Some("column") => true,
+                        _ => return Err(ras_i18n::tr!("`move` は row（行の改ページ）か column（列の改ページ）です", "`move` is row (a break between rows) or column (between columns)").into()),
+                    };
+                    let line = |c: CellRef| if columns { c.col } else { c.row };
+                    let from = line(range_of(o, "from")?.start);
+                    let off = o.get("off").and_then(Json::as_bool).unwrap_or(false);
+                    let to = match o.get("to") {
+                        None | Some(Json::Null) if off => None,
+                        None | Some(Json::Null) => return Err(ras_i18n::tr!("`to`（動かす先のセル）がありません（\"off\":true で範囲の外へ）", "`to` (the cell to move it to) is missing (\"off\":true drags it off the area)").into()),
+                        Some(_) if off => return Err(ras_i18n::tr!("`to` と `off` は同時に指定できません", "`to` and `off` cannot be given together").into()),
+                        Some(_) => Some(line(range_of(o, "to")?.start)),
+                    };
+                    BreakChange::Move { columns, from, to }
                 } else {
                     let at = range_of(o, "at")?.start;
                     if o.get("off").and_then(Json::as_bool).unwrap_or(false) {
@@ -1774,6 +1978,78 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     }
                 },
             },
+            "chart" => Op::Chart {
+                sheet,
+                edit: Box::new(ChartEdit::of_json(o, place_of(o)?)?),
+            },
+            "textToColumns" => {
+                let how = crate::book::TextColumns::of_json(o)?;
+                // (None of them said: nothing asked for. All of them false: one field a cell.)
+                let said = ["tab", "comma", "semicolon", "space", "other", "fixedWidth"].iter().any(|k| o.get(*k).is_some());
+                if !said {
+                    return Err(ras_i18n::tr!("区切り文字（`tab`・`comma`・`semicolon`・`space`・`other`）か、固定長の `fixedWidth` を指定してください", "Give a delimiter (`tab`, `comma`, `semicolon`, `space`, `other`) or `fixedWidth` for fixed widths").into());
+                }
+                Op::TextToColumns {
+                    sheet,
+                    range: range_of(o, "range")?,
+                    to: match o.get("to") {
+                        None | Some(Json::Null) => None,
+                        Some(_) => Some(range_of(o, "to")?.start),
+                    },
+                    how: Box::new(how),
+                }
+            }
+            "group" | "ungroup" => {
+                let (range, columns) = lines_of(o)?;
+                Op::Group {
+                    sheet,
+                    range,
+                    columns,
+                    on: kind == "group",
+                }
+            }
+            "outline" => {
+                let flag = |key: &str| -> Result<Option<bool>> {
+                    match o.get(key) {
+                        None | Some(Json::Null) => Ok(None),
+                        Some(Json::Bool(b)) => Ok(Some(*b)),
+                        Some(_) => Err(ras_i18n::trf!("`{key}` は true か false です", "`{key}` is true or false")),
+                    }
+                };
+                let level = |key: &str| -> Result<Option<u8>> {
+                    match o.get(key) {
+                        None | Some(Json::Null) => Ok(None),
+                        Some(v) => Ok(Some(v.as_u64().filter(|n| (1..=8).contains(n)).ok_or_else(|| ras_i18n::trf!("`{key}` は 1 から 8 のレベルです", "`{key}` is a level from 1 to 8"))? as u8)),
+                    }
+                };
+                let (rows, cols) = (level("rowLevels")?, level("columnLevels")?);
+                let (below, right) = (flag("summaryBelow")?, flag("summaryRight")?);
+                let change = if o.get("clear").and_then(Json::as_bool).unwrap_or(false) {
+                    OutlineChange::Clear {
+                        range: match o.get("range") {
+                            None | Some(Json::Null) => None,
+                            Some(_) => Some(range_of(o, "range")?),
+                        },
+                    }
+                } else if let Some(show) = flag("show")? {
+                    let (range, columns) = lines_of(o)?;
+                    let (lo, hi) = if columns { (range.start.col, range.end.col) } else { (range.start.row, range.end.row) };
+                    if lo != hi {
+                        return Err(ras_i18n::tr!("`show` には、行か列を 1 つ指定してください（例: \"range\": \"6:6\"）", "Give one row or column with `show` (e.g. \"range\": \"6:6\")").into());
+                    }
+                    OutlineChange::Detail { at: lo, columns, show }
+                } else if let Some(level) = level("level")? {
+                    let (range, columns) = lines_of(o)?;
+                    OutlineChange::Level { range, columns, level }
+                } else if rows.is_some() || cols.is_some() {
+                    OutlineChange::Levels { rows, cols }
+                } else if below.is_some() || right.is_some() {
+                    OutlineChange::Summary { below, right }
+                } else {
+                    return Err(ras_i18n::tr!("`show`・`rowLevels`・`columnLevels`・`level`・`clear`・`summaryBelow`・`summaryRight` のどれかを指定してください", "Give one of `show`, `rowLevels`, `columnLevels`, `level`, `clear`, `summaryBelow` and `summaryRight`").into());
+                };
+                Op::Outline { sheet, change }
+            }
             "standardWidth" => Op::StandardWidth {
                 sheet,
                 width: o
@@ -2232,6 +2508,7 @@ pub fn apply(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
 
 fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
     let mut bytes = bytes.to_vec();
+    FILTER_FORMATS.with(|f| f.set(false));
     // Edits that move no cells are made together; one that does (an insertion, a deletion) on
     // its own: where the cells of the file go is then one plain mapping.
     let mut at = 0;
@@ -2412,7 +2689,54 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
                 (!areas.is_empty()).then_some((sheet.as_str(), areas.as_slice())),
                 false,
             )?,
+            Op::PageBreak {
+                sheet,
+                change: BreakChange::Move { columns, from, to },
+            } => {
+                // What the move does is worked out on the workbook (its pages), then written.
+                let mut book = Book::open_bytes(&bytes)?;
+                let si = sheet_index(&book, sheet)?;
+                let plan = book.plan_break_move(si, *columns, *from, *to)?;
+                let edit = BreakChange::Edit {
+                    columns: plan.columns,
+                    remove: plan.remove,
+                    add: plan.add,
+                };
+                let out = page::breaks(&bytes, sheet, &edit)?;
+                match plan.scale {
+                    Some(scale) => {
+                        let change = SetupChange {
+                            scale: Some(scale),
+                            fit: Some(false),
+                            ..Default::default()
+                        };
+                        setup::setup(&out, sheet, &change)?
+                    }
+                    None => out,
+                }
+            }
             Op::PageBreak { sheet, change } => page::breaks(&bytes, sheet, change)?,
+            Op::PageSetup { sheet, change } => setup::setup(&bytes, sheet, change)?,
+            Op::ProtectWorkbook { change } => tabs::protect_book(&bytes, change)?,
+            Op::Comment {
+                sheet,
+                at,
+                change,
+                author,
+                date,
+            } => comments::comment(
+                &bytes,
+                sheet,
+                *at,
+                change,
+                author.as_deref(),
+                date.as_deref(),
+            )?,
+            Op::Outline {
+                sheet,
+                change: OutlineChange::Summary { below, right },
+            } => outline::summary(&bytes, sheet, *below, *right)?,
+            Op::Chart { sheet, edit } => chart::chart(&bytes, sheet, edit)?,
             Op::AdvancedFilter {
                 sheet,
                 list,
@@ -2489,7 +2813,18 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
         };
         at = end;
     }
+    // A filter by a color names a format of the styles: written once the cells are, when a
+    // filter that has one was written (`structure::filter`).
+    if FILTER_FORMATS.with(|f| f.replace(false)) {
+        bytes = conditional::filter_formats(&bytes)?;
+    }
     Ok(bytes)
+}
+
+thread_local! {
+    /// A sheet's filter was written with a criterion by color whose format is still to be put
+    /// into the styles (`conditional::filter_formats`).
+    pub(crate) static FILTER_FORMATS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// For edits that give cells a cell style (`format`'s `style`: `Hyperlink`, `Normal`): the
@@ -3450,9 +3785,68 @@ fn run(
         | Op::Validation { .. }
         | Op::View { .. }
         | Op::PrintArea { .. }
+        | Op::PageSetup { .. }
+        | Op::Comment { .. }
+        | Op::ProtectWorkbook { .. }
         | Op::PageBreak { .. }
+        | Op::Outline {
+            change: OutlineChange::Summary { .. },
+            ..
+        }
+        | Op::Chart { .. }
         // (Checked by `apply_group`, which reads the rules of the file.)
         | Op::Validate { .. } => {}
+        Op::TextToColumns {
+            sheet,
+            range,
+            to,
+            how,
+        } => {
+            let si = sheet_index(book, sheet)?;
+            if let Some(cells) = book.text_to_columns(si, *range, *to, how)? {
+                limit(cells.count())?;
+                written.push((si, cells));
+            }
+        }
+        Op::Group {
+            sheet,
+            range,
+            columns,
+            on,
+        } => {
+            let si = sheet_index(book, sheet)?;
+            let (lo, hi) = if *columns {
+                (range.start.col, range.end.col)
+            } else {
+                (range.start.row, range.end.row)
+            };
+            book.group_lines(si, *columns, lo, hi, *on)?;
+        }
+        Op::Outline { sheet, change } => {
+            let si = sheet_index(book, sheet)?;
+            match change {
+                OutlineChange::Detail { at, columns, show } => {
+                    book.set_show_detail(si, *columns, *at, *show)?
+                }
+                OutlineChange::Levels { rows, cols } => {
+                    book.show_levels(si, rows.unwrap_or(0), cols.unwrap_or(0))?
+                }
+                OutlineChange::Level {
+                    range,
+                    columns,
+                    level,
+                } => {
+                    let (lo, hi) = if *columns {
+                        (range.start.col, range.end.col)
+                    } else {
+                        (range.start.row, range.end.row)
+                    };
+                    book.set_outline_level(si, *columns, lo, hi, *level)?
+                }
+                OutlineChange::Clear { range } => book.clear_outline(si, *range)?,
+                OutlineChange::Summary { .. } => {}
+            }
+        }
         Op::StandardWidth { sheet, width } => {
             let si = sheet_index(book, sheet)?;
             book.set_standard_width(si, *width)?;
@@ -4256,6 +4650,14 @@ fn rewrite_sheet(
     let filter_changed = still && a.filter != b.filter;
     let defaults_changed =
         still && (a.default_width != b.default_width || a.default_height != b.default_height);
+    // The deepest levels of the outline, which the sheet says too (`sheetFormatPr`).
+    let deepest = |s: &crate::book::snapshot::SheetState| {
+        (
+            s.rows.values().map(|r| r.level).max().unwrap_or(0),
+            s.cols.values().map(|c| c.level).max().unwrap_or(0),
+        )
+    };
+    let levels_changed = still && deepest(a) != deepest(b);
     let layout_changed = rows_changed || cols_changed || filter_changed || defaults_changed;
     let merges_changed = {
         let set = |m: &[RangeRef]| m.iter().map(RangeRef::a1).collect::<HashSet<String>>();
@@ -4445,6 +4847,15 @@ fn rewrite_sheet(
                 } else {
                     attrs.remove("hidden");
                 }
+                match now.map_or(0, |n| n.level) {
+                    0 => attrs.remove("outlineLevel"),
+                    level => attrs.set("outlineLevel", &level.to_string()),
+                }
+                if now.is_some_and(|n| n.collapsed) {
+                    attrs.set("collapsed", "1");
+                } else {
+                    attrs.remove("collapsed");
+                }
                 let style = now.map_or(plain, |n| n.style);
                 if style != was.map_or(plain, |w| w.style) {
                     if style == plain {
@@ -4506,7 +4917,7 @@ fn rewrite_sheet(
     if merges_changed {
         structure::merges(&root, p, &a.merges, &mut edits);
     }
-    if cols_changed || defaults_changed {
+    if cols_changed || defaults_changed || levels_changed {
         let columns: std::collections::BTreeSet<u32> =
             a.cols.keys().chain(b.cols.keys()).copied().collect();
         let mut changes = Vec::new();
@@ -4529,12 +4940,18 @@ fn rewrite_sheet(
                     } else {
                         structure::Width::Other
                     };
-                    (width, n.hidden, xf)
+                    (width, n.hidden, xf, n.level, n.collapsed)
                 }),
             ));
         }
-        if defaults_changed {
-            structure::defaults(doc, &root, p, a.default_width, a.default_height, &mut edits);
+        if defaults_changed || levels_changed {
+            let (width, height) = if defaults_changed {
+                (a.default_width, a.default_height)
+            } else {
+                (0.0, 0.0)
+            };
+            let levels = levels_changed.then(|| deepest(a));
+            structure::defaults(doc, &root, p, width, height, levels, &mut edits);
         }
         // (9.140625: the width of a column of a new workbook, in the file's units.)
         let other = if a.default_width > 0.0 {

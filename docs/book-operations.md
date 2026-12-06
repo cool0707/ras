@@ -29,7 +29,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | 検索 | ✓ Ctrl+F | ✓ `ras book grep` | ✓ `Range.find` / `findNext` |
 | 置換 | ✓ Ctrl+H | ✗ | ✓ `Range.replace`（書式の置換は ✗） |
 | 重複の削除 | ✓ | ✓ `removeDuplicates` | ✓ `removeDuplicates` |
-| 区切り位置 | ✗ | ✗ | ✗ `textToColumns` |
+| 区切り位置 | ✓ データ → 区切り位置（区切り文字・固定長、引用符、G/標準・文字列、表示先、プレビュー） | ✓ `textToColumns` | ✓ `Range.textToColumns`（`fieldInfo` の列ごとの形式・日付の並び・削除を含む） |
 
 ### 書式
 
@@ -50,7 +50,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | 既定の幅 | ✓ | ✓ `standardWidth` | ✓ `standardWidth` |
 | ウィンドウ枠の固定 | ✓ | ✓ `freeze` | ✓ `Window.freezePanes` |
 | ウィンドウの分割（固定しない） | ✓ 表示 → 分割（グリッドは分割して表示しない） | ✓ `split` | ✓ `Window.split` / `splitRow` / `splitColumn` / `splitVertical` / `splitHorizontal` |
-| グループ化・アウトライン | ✗ | ✗ | ✗ `Range.group` / `outlineLevel` |
+| グループ化・アウトライン | ✓ データ → アウトライン（グループ化・グループ解除・詳細データの表示と非表示・アウトラインのクリア・設定）、行番号の左と列見出しの上のボタン（1 2 3・＋・−） | ✓ `group` / `ungroup`・`outline` | ✓ `Range.group` / `ungroup` / `outlineLevel` / `showDetail` / `clearOutline`・`Worksheet.outline`（`showLevels`・`summaryRow` / `summaryColumn`）。自動アウトライン（`autoOutline`）・小計（`subtotal`）は ✗ |
 
 ### データ
 
@@ -58,7 +58,8 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 |---|---|---|---|
 | 並べ替え（複数キー） | ✓ | ✓ `sort` | ✓ `Range.sort`・`Worksheet.sort` |
 | フィルター（値・条件・トップテン） | ✓ | ✓ `filter`・`filterBy` | ✓ `autoFilter`・`showAllData` |
-| 色・アイコンでの絞り込みと並べ替え | ✗ | ✗ | ✗（`W0514`） |
+| 色・アイコンでの絞り込み | ✓ 見出しの ▾ → 色フィルター（セルの色・フォントの色・セルのアイコン。条件付き書式が表示する色とアイコンを含む） | ✓ `filterBy` の `fillColor`・`fontColor`・`icon` | ✓ `autoFilter` の `xlFilterCellColor`・`xlFilterFontColor`・`xlFilterNoFill`・`xlFilterAutomaticFontColor`・`xlFilterIcon`・`xlFilterNoIcon`（`Workbook.iconSets`）。ブックに保存する |
+| 色・アイコンでの並べ替え | ✗ | ✗ | ✗（`W0514`） |
 | フィルターオプション | ✓ | ✓ `advancedFilter`・`showAll` | ✓ `advancedFilter`・`showAllData` |
 | テーブルの作成 | ✓ Ctrl+T | ✓ `table` | ✗ `listObjects.add`（読むのは ✓） |
 | 入力規則の作成・編集 | ✓ | ✓ `validation`・`validate` | ✓ `Range.validation`（`add`・`modify`・`delete`・プロパティ） |
@@ -71,7 +72,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 |---|---|---|---|
 | ハイパーリンクの追加・編集・削除 | ✓ | ✓ `link` | ✓ `Hyperlinks.add` / `delete` |
 | メモの追加・編集・削除 | ✓ | ✓ `note` | ✓ `addComment`・`Comment.text` / `delete` |
-| スレッド形式のコメント | ✗ | ✗ | ✗ |
+| スレッド形式のコメント（コメント・返信・解決・編集・削除） | ✓ 校閲 → 新しいコメント（Ctrl+Shift+F2）・削除、右クリック。セルの右上に紫の印、マウスを置くとスレッドを表示 | ✓ `comment` | ✓ `Range.addCommentThreaded`・`commentThreaded`・`Worksheet.commentsThreaded`・`CommentThreaded`（`text`・`addReply`・`replies`・`resolved`・`author`・`date`・`delete`）。Microsoft 365 の仕様に合わせている（Excel 2021 の VBA には無い） |
 
 ### 図形・画像・コントロール
 
@@ -88,7 +89,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | コントロールの値・リンクするセル・入力範囲 | ✓ | ✓ `object` | ✓ `ControlFormat`・`OLEObject` |
 | マクロの登録 | ✓ | ✓ `macro` | ✓ `Shape.onAction` |
 | 図形の複製、文字・位置で図形を選ぶ | ✗ | ✓ `duplicate`・`object` などの `find` | ✗ `Shape.duplicate` |
-| グラフの挿入 | ✗ | ✗ | ✗ `addChart2`・`chartObjects` |
+| グラフの挿入・変更（種類・データ・タイトル・凡例） | ✓ 挿入 → グラフ、図形の書式 → グラフ（グラフの種類の変更・データの選択・グラフ タイトル・凡例） | ✓ `chart` | ✓ `ChartObjects.add`・`Shapes.addChart2` / `addChart`・`Chart`（`chartType`・`setSourceData`・`hasTitle` / `chartTitle`・`hasLegend` / `legend`・`seriesCollection`）。ブックに保存する。集合縦棒・折れ線・円・散布図など 25 種類（3-D・株価・複合グラフなどは ✗） |
 | 図形・コントロールの名前の変更 | ✓ 右のペインの「コード」の名前 | ✓ `object` の `rename` | △ `Shape.name`（実行中だけ） |
 
 ### シート・ブック
@@ -100,11 +101,13 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | シート見出しの色 | ✓ | ✓ `tabColor` | ✓ `Worksheet.tab` |
 | シートの非表示・再表示 | ✓ | ✓ `sheetVisible` | ✓ `Worksheet.visible` |
 | シートの保護 | ✓ | ✓ `protect` | ✓ `protect` / `unprotect` |
-| ブックの保護 | ✗ | ✗ | ✗ `Workbook.protect` |
+| ブックの保護（シート構成） | ✓ 校閲 → ブックの保護（パスワード。保護している間は、シートの追加・削除・名前の変更・移動・コピー・非表示・再表示・見出しの色を断る） | ✓ `protectWorkbook` | ✓ `Workbook.protect` / `unprotect`・`protectStructure`（保護している間は、シートを変える操作がエラー 1004。保存する） |
 | 新しいブック | ✗ | ✓ `ras book new`（CSV・JSON から） | ✓ `Workbooks.add`・`saveAs` |
-| 表示の設定（倍率・枠線・見出し・改ページ プレビュー）の保存 | ✓（改ページ プレビューはページの区切りも描く） | ✓ `view` | ✓ `Window` |
-| 印刷範囲 | ✓ | ✓ `printArea` | ✓ `PageSetup.printArea`（ほかのページ設定は保存しない） |
-| 改ページ | ✓（改ページ プレビューで見る） | ✓ `pageBreak` | ✓ `HPageBreaks` / `VPageBreaks`・`Range.pageBreak`・`resetAllPageBreaks` |
+| 表示の設定（倍率・枠線・見出し・改ページ プレビュー・ページ レイアウト）の保存 | ✓（改ページ プレビューはページの区切りも描く。ページ レイアウトはシートを用紙ごとに表示する） | ✓ `view` | ✓ `Window` |
+| 印刷範囲 | ✓ | ✓ `printArea` | ✓ `PageSetup.printArea` |
+| ページ設定（用紙・向き・拡大縮小とページ数に合わせる・余白・ページ中央・ヘッダーとフッター・印刷タイトル・枠線と見出しの印刷・ページの方向・白黒・先頭ページ番号） | ✓ ページ レイアウト タブ（余白・印刷の向き・サイズ・印刷タイトル・拡大縮小印刷・シートのオプション）、ページ設定ダイアログ | ✓ `pageSetup` | ✓ `PageSetup`（`orientation`・`paperSize`・`zoom`・`fitToPagesWide` / `fitToPagesTall`・`leftMargin` など・`centerHorizontally` / `centerVertically`・`leftHeader` など・`printTitleRows` / `printTitleColumns`・`printGridlines`・`printHeadings`・`order`・`blackAndWhite`・`firstPageNumber`。簡易印刷・コメントとエラーの印刷・先頭ページや奇数偶数で別のヘッダーは ✗（値を覚えるだけ）） |
+| 印刷プレビュー・印刷 | ✓ ページ レイアウト → 印刷プレビュー（Ctrl+P）。印刷はブラウザーの印刷（VS Code ではブラウザーで開く） | ✗ | ✗ `printOut`・`printPreview` |
+| 改ページ（挿入・解除・移動） | ✓（改ページ プレビューで見て、区切りと印刷範囲の端をドラッグする） | ✓ `pageBreak`（`move` で移動） | ✓ `HPageBreaks` / `VPageBreaks`（`add`・`HPageBreak.location` の設定・`dragOff`・`delete`）・`Range.pageBreak`・`resetAllPageBreaks` |
 | 外部リンクの更新・変更・解除 | ✓ データ → リンクの編集 | ✓ `externalLink` | ✓ `Workbook.updateLink` / `changeLink` / `breakLink`・`linkSources`・`linkInfo` |
 
 ## 読み取り
@@ -118,9 +121,12 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | 入力規則 | ✓ | ✓ | ✓ `Range.validation` |
 | 条件付き書式 | ✓（結果を描く） | ✓（ルール） | ✓ `formatConditions`・結果の `displayFormat` |
 | メモ | ✓ | ✓ | ✓ |
+| スレッド形式のコメント | ✓ | ✓（セル・作成者・日時・本文・返信・解決済み） | ✓ `commentsThreaded` |
 | ハイパーリンク | ✓ | ✓ | ✓ |
-| 図形・画像・コントロール・グラフ | ✓ | ✓（種類・名前・位置・文字。図形の書式とグラフの中身は ✗） | △ `Shapes`・`OLEObjects`（グラフは ✗） |
+| 図形・画像・コントロール・グラフ | ✓ | ✓（種類・名前・位置・文字、グラフの種類・系列・タイトル・凡例。図形の書式は ✗） | ✓ `Shapes`・`OLEObjects`・`ChartObjects`（グラフは種類・系列・タイトル・凡例） |
 | ウィンドウ枠の固定・分割・表示の設定 | ✓ | ✓ | ✓ `Window` |
+| ページ設定 | ✓（ページ レイアウト表示・印刷プレビューに描く） | ✓（既定と違う設定） | ✓ `PageSetup` |
+| グループ化・アウトライン | ✓（グループの線とボタンを描く） | ✓（行と列のレベル・詳細を表示していない集計行と集計列・集計の位置） | ✓ `outlineLevel`・`showDetail`・`Worksheet.outline` |
 | シートの保護の状態 | ✓ | ✓ | ✓ `protectContents` |
 | 外部リンク | ✓ データ → リンクの編集 | ✓ | ✓ `linkSources`・`linkInfo`、数式の `formula` |
 
@@ -128,10 +134,10 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 
 上の表から、揃えるための作業を取り出したものです。優先度と状態は [ROADMAP](ROADMAP.md#3-つの入口を揃える) に置きます。
 
-1. **互換レイヤーに無い編集（シートプレビューと `ras book edit` にはある）:** テーブルの作成と変更（`ListObjects.add` など。読むのはできる）、カラー スケール・データ バー・アイコン セットの条件付き書式の追加。互換レイヤーで追加した図形・コントロールと回転・重なり順は、実行中だけでブックに保存しない。同じ編集の実装（`crates/ras-workbook` の `book` と `patch`）があるので、互換レイヤーのメンバーから呼ぶ。
+1. **互換レイヤーに無い編集（シートプレビューと `ras book edit` にはある）:** テーブルの作成と変更（`ListObjects.add` など。読むのはできる）、カラー スケール・データ バー・アイコン セットの条件付き書式の追加。互換レイヤーで追加した図形・コントロールと回転・重なり順は、実行中だけでブックに保存しない（グラフは保存する。保存のときに `ras book edit` の `chart` と同じ編集をファイルに行う）。同じ編集の実装（`crates/ras-workbook` の `book` と `patch`）があるので、互換レイヤーのメンバーから呼ぶ。
 2. **CLI に無いもの（シートプレビューにはある）:** 置換。
-3. **`ras book dump` / `diff` が出さないもの:** 配置などの書式、図形の書式（塗りつぶし・線など）とグラフの中身。
+3. **`ras book dump` / `diff` が出さないもの:** 配置などの書式、図形の書式（塗りつぶし・線など）、グラフの書式（色・軸の設定など）。
 4. **CLI の入口が分かれているもの:** シートの追加・複製・削除・名前の変更は `ras sheet`（`objects/` のファイルも変える）と `ras book edit --op sheet`（ブックだけ）、セルの編集は `--set` などのフラグと `--op` の 2 通りがある。使い分けは `ras book edit --help`・`ras sheet --help` と [ブックを編集する](site/guide/book-edit.md#どれを使うか) に書き、プロジェクトのブックに `--op sheet` を使うと警告を出す。
-5. **どこにも無いもの:** グループ化・アウトライン、区切り位置、小計、グラフの挿入、ブックの保護、スレッド形式のコメント、色・アイコンでの絞り込み。入れるときは `Op` に足し、3 つの入口に同時に出す。
+5. **どこにも無いもの:** 小計、色・アイコンでの並べ替え。入れるときは `Op` に足し、3 つの入口に同時に出す。
 
 新しい操作を足すときは、`Op`（`ras book edit`）→ シートプレビューの画面 → 互換レイヤーのメンバーの順に、この表の 3 つの列を埋めます。

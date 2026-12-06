@@ -385,20 +385,11 @@ impl Walker<'_> {
                 .filter(|a| !matches!(a.kind, ExprKind::NamedArg { .. }))
         };
         let method = d.vba_name();
-        match (class.name.as_str(), method) {
-            ("Range", "AutoFilter") => {
-                let op = arg(2, "operator").and_then(|e| self.int(e));
-                if op.is_some_and(|op| (8..=10).contains(&op)) {
-                    self.warn(span, "W0514", ras_i18n::trf!("色・アイコンによるフィルターは Excel 互換レイヤーにありません（RAS 上の実行では実行時エラー 1004 になります）", "Filtering by colour or icon is not in the Excel stand-in (when running on RAS it raises run-time error 1004)"));
-                }
+        if class.name == "SortFields" && matches!(method, "Add" | "Add2") {
+            let on = arg(1, "sortOn").and_then(|e| self.int(e));
+            if on.is_some_and(|on| on != 0) {
+                self.warn(span, "W0514", ras_i18n::trf!("値以外（色・アイコン）による並べ替えは Excel 互換レイヤーにありません（RAS 上の実行では実行時エラー 1004 になります）", "Sorting by anything but values (colours, icons) is not in the Excel stand-in (when running on RAS it raises run-time error 1004)"));
             }
-            ("SortFields", "Add" | "Add2") => {
-                let on = arg(1, "sortOn").and_then(|e| self.int(e));
-                if on.is_some_and(|on| on != 0) {
-                    self.warn(span, "W0514", ras_i18n::trf!("値以外（色・アイコン）による並べ替えは Excel 互換レイヤーにありません（RAS 上の実行では実行時エラー 1004 になります）", "Sorting by anything but values (colours, icons) is not in the Excel stand-in (when running on RAS it raises run-time error 1004)"));
-                }
-            }
-            _ => {}
         }
     }
 

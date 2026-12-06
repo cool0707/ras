@@ -1200,6 +1200,8 @@
         tools.shapeLine.disabled = tools.shapeLineMore.disabled = !all.some(canLine);
         for (const key of ["forward", "forwardMore", "backward", "backwardMore"]) tools[key].disabled = all.every(isControl);
         tools.rotate.disabled = !all.some(canTurn);
+        // グラフ: for one chart of a kind `chart` changes.
+        tools.chartGroup.hidden = !(all.length === 1 && chartModel(obj));
         const b = boxOfObject(selected);
         tools.objHeight.setCm(cmOf(b.h));
         tools.objWidth.setCm(cmOf(b.w));

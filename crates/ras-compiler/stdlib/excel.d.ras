@@ -810,6 +810,13 @@ declare namespace Excel {
         readonly Names: Names;
 
         /**
+         * 条件付き書式のアイコン セットのコレクション（`XlIconSet` で引く。アイコンでのフィルターに使う）。
+         * @en The icon sets of conditional formats (indexed by `XlIconSet`; used to filter by an icon).
+         * @see https://learn.microsoft.com/office/vba/api/excel.workbook.iconsets
+         */
+        readonly IconSets: IconSets;
+
+        /**
          * ブックを表示しているウィンドウのコレクション。
          * @en The collection of windows showing the workbook.
          * @see https://learn.microsoft.com/office/vba/api/excel.workbook.windows
@@ -1275,6 +1282,13 @@ declare namespace Excel {
          * @see https://learn.microsoft.com/office/vba/api/excel.worksheet.comments
          */
         readonly Comments: Comments;
+
+        /**
+         * シート上のスレッド形式のコメントのコレクション（Microsoft 365）。
+         * @en The collection of threaded comments on the sheet (Microsoft 365).
+         * @see https://learn.microsoft.com/office/vba/api/excel.worksheet.commentsthreaded
+         */
+        readonly CommentsThreaded: CommentsThreaded;
 
         /**
          * ページ設定。
@@ -1782,6 +1796,13 @@ declare namespace Excel {
         readonly Comment: Comment;
 
         /**
+         * セルのスレッド形式のコメント（無ければ Nothing。Microsoft 365）。
+         * @en The threaded comment of the cell (Nothing when it has none; Microsoft 365).
+         * @see https://learn.microsoft.com/office/vba/api/excel.range.commentthreaded
+         */
+        readonly CommentThreaded: CommentThreaded;
+
+        /**
          * 入力規則。
          * @en The data validation.
          * @see https://learn.microsoft.com/office/vba/api/excel.range.validation
@@ -1983,6 +2004,13 @@ declare namespace Excel {
          * @see https://learn.microsoft.com/office/vba/api/excel.range.addcomment
          */
         AddComment(text?: any): Comment;
+
+        /**
+         * セルにスレッド形式のコメントを付ける（Microsoft 365。Excel 2021 以前では実行時エラー 1004）。
+         * @en Adds a threaded comment to the cell (Microsoft 365; run-time error 1004 in Excel 2021 and earlier).
+         * @see https://learn.microsoft.com/office/vba/api/excel.range.addcommentthreaded
+         */
+        AddCommentThreaded(text: string): CommentThreaded;
 
         /**
          * セル内の文字列の一部を表す Characters を返す（文字単位の書式設定用）。
@@ -2412,6 +2440,113 @@ declare namespace Excel {
         // その他のメンバー
         Next(): Comment;
         Previous(): Comment;
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * スレッド形式のコメント、またはその返信（Microsoft 365）。
+     * @en A threaded comment, or a reply to one (Microsoft 365).
+     * @see https://learn.microsoft.com/office/vba/api/excel.commentthreaded
+     */
+    interface CommentThreaded {
+        /**
+         * コメントの文字列を取得または設定する。
+         * @en Gets or sets the text of the comment.
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentthreaded.text
+         */
+        Text(text?: any, start?: any, overwrite?: any): string;
+
+        /**
+         * コメントの作成者。
+         * @en The author of the comment.
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentthreaded.author
+         */
+        readonly Author: Author;
+
+        /**
+         * コメントが書かれた日時。
+         * @en When the comment was written.
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentthreaded.date
+         */
+        readonly Date: date;
+
+        /**
+         * スレッドが解決済みかどうか。
+         * @en Whether the thread is resolved.
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentthreaded.resolved
+         */
+        Resolved: boolean;
+
+        /**
+         * スレッドに返信を追加する。
+         * @en Adds a reply to the thread.
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentthreaded.addreply
+         */
+        AddReply(text: string): CommentThreaded;
+
+        /**
+         * コメントへの返信のコレクション。
+         * @en The replies to the comment.
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentthreaded.replies
+         */
+        readonly Replies: CommentsThreaded;
+
+        /**
+         * コメント（返信を含む）、または返信を削除する。
+         * @en Deletes the comment with its replies, or the reply.
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentthreaded.delete
+         */
+        Delete(): void;
+
+        // その他のメンバー
+        Next(): CommentThreaded;
+        Previous(): CommentThreaded;
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * スレッド形式のコメントのコレクション（Microsoft 365）。
+     * @en A collection of threaded comments (Microsoft 365).
+     * @see https://learn.microsoft.com/office/vba/api/excel.commentsthreaded
+     */
+    interface CommentsThreaded {
+        /**
+         * インデックスでコメントを返す（既定メンバー）。
+         * @en Returns a comment by index (default member).
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentsthreaded.item
+         */
+        (index: any): CommentThreaded;
+
+        /**
+         * インデックスでコメントを返す。
+         * @en Returns a comment by index.
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentsthreaded.item
+         */
+        Item(index: any): CommentThreaded;
+
+        /**
+         * コメントの数。
+         * @en The number of comments.
+         * @see https://learn.microsoft.com/office/vba/api/excel.commentsthreaded.count
+         */
+        readonly Count: int;
+
+        // その他のメンバー
+        readonly Application: Application;
+        readonly Parent: object;
+    }
+
+    /**
+     * スレッド形式のコメントの作成者（Microsoft 365）。
+     * @en The author of a threaded comment (Microsoft 365).
+     * @see https://learn.microsoft.com/office/vba/api/excel.author
+     */
+    interface Author {
+        readonly Name: string;
+        readonly UserID: string;
+        readonly ProviderID: string;
         readonly Application: Application;
         readonly Parent: object;
     }
@@ -5475,6 +5610,39 @@ declare namespace Excel {
     }
 
     /**
+     * 条件付き書式のアイコン セットのコレクション。
+     * @en The collection of the icon sets of conditional formats.
+     * @see https://learn.microsoft.com/office/vba/api/excel.iconsets
+     */
+    interface IconSets {
+        (index: any): IconSet;
+        Item(index: any): IconSet;
+        readonly Count: int;
+    }
+
+    /**
+     * 条件付き書式のアイコン セット。
+     * @en An icon set of conditional formats.
+     * @see https://learn.microsoft.com/office/vba/api/excel.iconset
+     */
+    interface IconSet {
+        (index: any): Icon;
+        Item(index: any): Icon;
+        readonly Count: int;
+        readonly ID: int;
+    }
+
+    /**
+     * アイコン セットのアイコン（値の小さいほうから 1、2、…）。
+     * @en An icon of an icon set (1, 2, … from the lowest values).
+     * @see https://learn.microsoft.com/office/vba/api/excel.icon
+     */
+    interface Icon {
+        readonly Index: int;
+        readonly Parent: IconSet;
+    }
+
+    /**
      * オートフィルターで 2 つの条件を結ぶ演算子や、フィルターの種類を指定する。
      * @en Specifies the operator that joins two AutoFilter criteria, or the type of filter.
      * @see https://learn.microsoft.com/office/vba/api/excel.xlautofilteroperator
@@ -5483,10 +5651,13 @@ declare namespace Excel {
         xlAnd = 1,
         xlBottom10Items = 4,
         xlBottom10Percent = 6,
+        xlFilterAutomaticFontColor = 13,
         xlFilterCellColor = 8,
         xlFilterDynamic = 11,
         xlFilterFontColor = 9,
         xlFilterIcon = 10,
+        xlFilterNoFill = 12,
+        xlFilterNoIcon = 14,
         xlFilterValues = 7,
         xlOr = 2,
         xlTop10Items = 3,
@@ -5981,6 +6152,16 @@ declare namespace Excel {
     enum XlSummaryRow {
         xlSummaryAbove = 0,
         xlSummaryBelow = 1
+    }
+
+    /**
+     * 集計列をデータの左右どちらに置くかを指定する。
+     * @en Specifies whether summary columns go to the left or to the right of the data.
+     * @see https://learn.microsoft.com/office/vba/api/excel.xlsummarycolumn
+     */
+    enum XlSummaryColumn {
+        xlSummaryOnLeft = -4131,
+        xlSummaryOnRight = -4152
     }
 
     /**

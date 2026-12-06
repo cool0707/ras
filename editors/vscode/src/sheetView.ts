@@ -401,6 +401,21 @@ function receive(message: unknown): void {
 		}
 		return;
 	}
+	if (type === "print") {
+		// The pages of a sheet as a document to print: a view of the editor cannot print, so the
+		// browser opens it (and its print dialog).
+		const html = (message as { html?: unknown }).html;
+		if (typeof html === "string") {
+			try {
+				const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ras-print-")), "print.html");
+				fs.writeFileSync(file, html, "utf8");
+				void vscode.env.openExternal(vscode.Uri.file(file));
+			} catch (e) {
+				void vscode.window.showErrorMessage(e instanceof Error ? e.message : String(e));
+			}
+		}
+		return;
+	}
 	if (type !== "edit" && type !== "undo" && type !== "redo" && type !== "event" && type !== "sheet" && type !== "mode" && type !== "run") {
 		return;
 	}

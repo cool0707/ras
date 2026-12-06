@@ -2,9 +2,7 @@
 
 RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。型定義で `object` を返すメンバー（`Range.areas`・`Worksheet.hPageBreaks` など）が返すオブジェクトのメンバーは、型が分からないため検査しません。
 
-互換レイヤーに無いオブジェクト（`Excel.Chart`・`Excel.ChartObject`・`Excel.ChartObjects`）は、RAS 上の実行では得られません。プログラムにその型を書くと `ras check --target stand-in` で警告されます。
-
-725 / 1091 個のメンバーを互換レイヤーで使えます。
+827 / 1206 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -15,7 +13,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Application
 
-69 / 128 個
+71 / 128 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -44,7 +42,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `caption` | `Application.Caption` | ✓ |
 | `cellDragAndDrop` | `Application.CellDragAndDrop` | ✗ |
 | `cells` | `Application.Cells` | ✓ |
-| `centimetersToPoints` | `Application.CentimetersToPoints` | ✗ |
+| `centimetersToPoints` | `Application.CentimetersToPoints` | ✓ |
 | `charts` | `Application.Charts` | ✗ |
 | `checkSpelling` | `Application.CheckSpelling` | ✗ |
 | `columns` | `Application.Columns` | ✓ |
@@ -77,7 +75,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `goto` | `Application.Goto` | ✓ |
 | `height` | `Application.Height` | ✗ |
 | `hwnd` | `Application.Hwnd` | ✓ |
-| `inchesToPoints` | `Application.InchesToPoints` | ✗ |
+| `inchesToPoints` | `Application.InchesToPoints` | ✓ |
 | `index` | `Application.Index` | ✓ |
 | `inputBox` | `Application.InputBox` | ✓ |
 | `interactive` | `Application.Interactive` | ✓ |
@@ -148,6 +146,18 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `worksheetFunction` | `Application.WorksheetFunction` | ✓ |
 | `worksheets` | `Application.Worksheets` | ✓ |
 
+## Excel.Author
+
+4 / 5 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `Author.Application` | ✓ |
+| `name` | `Author.Name` | ✓ |
+| `parent` | `Author.Parent` | ✗ |
+| `providerID` | `Author.ProviderID` | ✓ |
+| `userID` | `Author.UserID` | ✓ |
+
 ## Excel.AutoFilter
 
 6 / 8 個
@@ -212,6 +222,111 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `phoneticCharacters` | `Characters.PhoneticCharacters` | ✗ |
 | `text` | `Characters.Text` | ✓ |
 
+## Excel.Chart
+
+11 / 48 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `activate` | `Chart.Activate` | ✗ |
+| `application` | `Chart.Application` | ✓ |
+| `applyChartTemplate` | `Chart.ApplyChartTemplate` | ✗ |
+| `applyLayout` | `Chart.ApplyLayout` | ✗ |
+| `axes` | `Chart.Axes` | ✗ |
+| `chartArea` | `Chart.ChartArea` | ✗ |
+| `chartGroups` | `Chart.ChartGroups` | ✗ |
+| `chartObjects` | `Chart.ChartObjects` | ✗ |
+| `chartStyle` | `Chart.ChartStyle` | ✗ |
+| `chartTitle` | `Chart.ChartTitle` | ✓ |
+| `chartType` | `Chart.ChartType` | ✓ |
+| `clearToMatchStyle` | `Chart.ClearToMatchStyle` | ✗ |
+| `codeName` | `Chart.CodeName` | ✗ |
+| `copy` | `Chart.Copy` | ✗ |
+| `copyPicture` | `Chart.CopyPicture` | ✗ |
+| `dataTable` | `Chart.DataTable` | ✗ |
+| `delete` | `Chart.Delete` | ✗ |
+| `displayBlanksAs` | `Chart.DisplayBlanksAs` | ✗ |
+| `evaluate` | `Chart.Evaluate` | ✗ |
+| `export` | `Chart.Export` | ✗ |
+| `exportAsFixedFormat` | `Chart.ExportAsFixedFormat` | ✗ |
+| `fullSeriesCollection` | `Chart.FullSeriesCollection` | ✗ |
+| `hasDataTable` | `Chart.HasDataTable` | ✗ |
+| `hasLegend` | `Chart.HasLegend` | ✓ |
+| `hasTitle` | `Chart.HasTitle` | ✓ |
+| `index` | `Chart.Index` | ✗ |
+| `legend` | `Chart.Legend` | ✓ |
+| `location` | `Chart.Location` | ✗ |
+| `move` | `Chart.Move` | ✗ |
+| `name` | `Chart.Name` | ✓ |
+| `pageSetup` | `Chart.PageSetup` | ✗ |
+| `parent` | `Chart.Parent` | ✓ |
+| `paste` | `Chart.Paste` | ✗ |
+| `plotArea` | `Chart.PlotArea` | ✗ |
+| `plotBy` | `Chart.PlotBy` | ✓ |
+| `plotVisibleOnly` | `Chart.PlotVisibleOnly` | ✗ |
+| `printOut` | `Chart.PrintOut` | ✗ |
+| `printPreview` | `Chart.PrintPreview` | ✗ |
+| `protect` | `Chart.Protect` | ✗ |
+| `protectContents` | `Chart.ProtectContents` | ✗ |
+| `refresh` | `Chart.Refresh` | ✗ |
+| `saveChartTemplate` | `Chart.SaveChartTemplate` | ✗ |
+| `select` | `Chart.Select` | ✗ |
+| `seriesCollection` | `Chart.SeriesCollection` | ✓ |
+| `setSourceData` | `Chart.SetSourceData` | ✓ |
+| `shapes` | `Chart.Shapes` | ✗ |
+| `unprotect` | `Chart.Unprotect` | ✗ |
+| `visible` | `Chart.Visible` | ✗ |
+
+## Excel.ChartObject
+
+14 / 29 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `activate` | `ChartObject.Activate` | ✗ |
+| `application` | `ChartObject.Application` | ✓ |
+| `bottomRightCell` | `ChartObject.BottomRightCell` | ✓ |
+| `bringToFront` | `ChartObject.BringToFront` | ✗ |
+| `chart` | `ChartObject.Chart` | ✓ |
+| `copy` | `ChartObject.Copy` | ✗ |
+| `copyPicture` | `ChartObject.CopyPicture` | ✗ |
+| `cut` | `ChartObject.Cut` | ✗ |
+| `delete` | `ChartObject.Delete` | ✓ |
+| `duplicate` | `ChartObject.Duplicate` | ✗ |
+| `height` | `ChartObject.Height` | ✓ |
+| `index` | `ChartObject.Index` | ✓ |
+| `left` | `ChartObject.Left` | ✓ |
+| `locked` | `ChartObject.Locked` | ✗ |
+| `name` | `ChartObject.Name` | ✓ |
+| `parent` | `ChartObject.Parent` | ✓ |
+| `placement` | `ChartObject.Placement` | ✓ |
+| `printObject` | `ChartObject.PrintObject` | ✗ |
+| `protectChartObject` | `ChartObject.ProtectChartObject` | ✗ |
+| `roundedCorners` | `ChartObject.RoundedCorners` | ✗ |
+| `select` | `ChartObject.Select` | ✗ |
+| `sendToBack` | `ChartObject.SendToBack` | ✗ |
+| `shadow` | `ChartObject.Shadow` | ✗ |
+| `shapeRange` | `ChartObject.ShapeRange` | ✗ |
+| `top` | `ChartObject.Top` | ✓ |
+| `topLeftCell` | `ChartObject.TopLeftCell` | ✓ |
+| `visible` | `ChartObject.Visible` | ✓ |
+| `width` | `ChartObject.Width` | ✓ |
+| `zOrder` | `ChartObject.ZOrder` | ✗ |
+
+## Excel.ChartObjects
+
+4 / 7 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `add` | `ChartObjects.Add` | ✓ |
+| `application` | `ChartObjects.Application` | ✗ |
+| `count` | `ChartObjects.Count` | ✓ |
+| `delete` | `ChartObjects.Delete` | ✓ |
+| `item` | `ChartObjects.Item` | ✓ |
+| `parent` | `ChartObjects.Parent` | ✗ |
+| `select` | `ChartObjects.Select` | ✗ |
+
 ## Excel.Comment
 
 9 / 9 個
@@ -228,6 +343,24 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `text` | `Comment.Text` | ✓ |
 | `visible` | `Comment.Visible` | ✓ |
 
+## Excel.CommentThreaded
+
+11 / 11 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `addReply` | `CommentThreaded.AddReply` | ✓ |
+| `application` | `CommentThreaded.Application` | ✓ |
+| `author` | `CommentThreaded.Author` | ✓ |
+| `date` | `CommentThreaded.Date` | ✓ |
+| `delete` | `CommentThreaded.Delete` | ✓ |
+| `next` | `CommentThreaded.Next` | ✓ |
+| `parent` | `CommentThreaded.Parent` | ✓ |
+| `previous` | `CommentThreaded.Previous` | ✓ |
+| `replies` | `CommentThreaded.Replies` | ✓ |
+| `resolved` | `CommentThreaded.Resolved` | ✓ |
+| `text` | `CommentThreaded.Text` | ✓ |
+
 ## Excel.Comments
 
 4 / 4 個
@@ -238,6 +371,17 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `count` | `Comments.Count` | ✓ |
 | `item` | `Comments.Item` | ✓ |
 | `parent` | `Comments.Parent` | ✓ |
+
+## Excel.CommentsThreaded
+
+4 / 4 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `application` | `CommentsThreaded.Application` | ✓ |
+| `count` | `CommentsThreaded.Count` | ✓ |
+| `item` | `CommentsThreaded.Item` | ✓ |
+| `parent` | `CommentsThreaded.Parent` | ✓ |
 
 ## Excel.Font
 
@@ -316,6 +460,34 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `delete` | `Hyperlinks.Delete` | ✓ |
 | `item` | `Hyperlinks.Item` | ✓ |
 | `parent` | `Hyperlinks.Parent` | ✓ |
+
+## Excel.Icon
+
+2 / 2 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `index` | `Icon.Index` | ✓ |
+| `parent` | `Icon.Parent` | ✓ |
+
+## Excel.IconSet
+
+3 / 3 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `count` | `IconSet.Count` | ✓ |
+| `id` | `IconSet.ID` | ✓ |
+| `item` | `IconSet.Item` | ✓ |
+
+## Excel.IconSets
+
+2 / 2 個
+
+| メンバー | VBA | 互換レイヤー |
+|---|---|---|
+| `count` | `IconSets.Count` | ✓ |
+| `item` | `IconSets.Item` | ✓ |
 
 ## Excel.Interior
 
@@ -474,56 +646,57 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.PageSetup
 
-1 / 37 個
+27 / 37 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
 | `alignMarginsHeaderFooter` | `PageSetup.AlignMarginsHeaderFooter` | 保存なし |
 | `application` | `PageSetup.Application` | 保存なし |
-| `blackAndWhite` | `PageSetup.BlackAndWhite` | 保存なし |
-| `bottomMargin` | `PageSetup.BottomMargin` | 保存なし |
-| `centerFooter` | `PageSetup.CenterFooter` | 保存なし |
-| `centerHeader` | `PageSetup.CenterHeader` | 保存なし |
-| `centerHorizontally` | `PageSetup.CenterHorizontally` | 保存なし |
-| `centerVertically` | `PageSetup.CenterVertically` | 保存なし |
+| `blackAndWhite` | `PageSetup.BlackAndWhite` | ✓ |
+| `bottomMargin` | `PageSetup.BottomMargin` | ✓ |
+| `centerFooter` | `PageSetup.CenterFooter` | ✓ |
+| `centerHeader` | `PageSetup.CenterHeader` | ✓ |
+| `centerHorizontally` | `PageSetup.CenterHorizontally` | ✓ |
+| `centerVertically` | `PageSetup.CenterVertically` | ✓ |
 | `differentFirstPageHeaderFooter` | `PageSetup.DifferentFirstPageHeaderFooter` | 保存なし |
 | `draft` | `PageSetup.Draft` | 保存なし |
-| `firstPageNumber` | `PageSetup.FirstPageNumber` | 保存なし |
-| `fitToPagesTall` | `PageSetup.FitToPagesTall` | 保存なし |
-| `fitToPagesWide` | `PageSetup.FitToPagesWide` | 保存なし |
-| `footerMargin` | `PageSetup.FooterMargin` | 保存なし |
-| `headerMargin` | `PageSetup.HeaderMargin` | 保存なし |
-| `leftFooter` | `PageSetup.LeftFooter` | 保存なし |
-| `leftHeader` | `PageSetup.LeftHeader` | 保存なし |
-| `leftMargin` | `PageSetup.LeftMargin` | 保存なし |
+| `firstPageNumber` | `PageSetup.FirstPageNumber` | ✓ |
+| `fitToPagesTall` | `PageSetup.FitToPagesTall` | ✓ |
+| `fitToPagesWide` | `PageSetup.FitToPagesWide` | ✓ |
+| `footerMargin` | `PageSetup.FooterMargin` | ✓ |
+| `headerMargin` | `PageSetup.HeaderMargin` | ✓ |
+| `leftFooter` | `PageSetup.LeftFooter` | ✓ |
+| `leftHeader` | `PageSetup.LeftHeader` | ✓ |
+| `leftMargin` | `PageSetup.LeftMargin` | ✓ |
 | `oddAndEvenPagesHeaderFooter` | `PageSetup.OddAndEvenPagesHeaderFooter` | 保存なし |
-| `order` | `PageSetup.Order` | 保存なし |
-| `orientation` | `PageSetup.Orientation` | 保存なし |
-| `paperSize` | `PageSetup.PaperSize` | 保存なし |
+| `order` | `PageSetup.Order` | ✓ |
+| `orientation` | `PageSetup.Orientation` | ✓ |
+| `paperSize` | `PageSetup.PaperSize` | ✓ |
 | `parent` | `PageSetup.Parent` | 保存なし |
 | `printArea` | `PageSetup.PrintArea` | ✓ |
 | `printComments` | `PageSetup.PrintComments` | 保存なし |
 | `printErrors` | `PageSetup.PrintErrors` | 保存なし |
-| `printGridlines` | `PageSetup.PrintGridlines` | 保存なし |
-| `printHeadings` | `PageSetup.PrintHeadings` | 保存なし |
+| `printGridlines` | `PageSetup.PrintGridlines` | ✓ |
+| `printHeadings` | `PageSetup.PrintHeadings` | ✓ |
 | `printQuality` | `PageSetup.PrintQuality` | 保存なし |
-| `printTitleColumns` | `PageSetup.PrintTitleColumns` | 保存なし |
-| `printTitleRows` | `PageSetup.PrintTitleRows` | 保存なし |
-| `rightFooter` | `PageSetup.RightFooter` | 保存なし |
-| `rightHeader` | `PageSetup.RightHeader` | 保存なし |
-| `rightMargin` | `PageSetup.RightMargin` | 保存なし |
+| `printTitleColumns` | `PageSetup.PrintTitleColumns` | ✓ |
+| `printTitleRows` | `PageSetup.PrintTitleRows` | ✓ |
+| `rightFooter` | `PageSetup.RightFooter` | ✓ |
+| `rightHeader` | `PageSetup.RightHeader` | ✓ |
+| `rightMargin` | `PageSetup.RightMargin` | ✓ |
 | `scaleWithDocHeaderFooter` | `PageSetup.ScaleWithDocHeaderFooter` | 保存なし |
-| `topMargin` | `PageSetup.TopMargin` | 保存なし |
-| `zoom` | `PageSetup.Zoom` | 保存なし |
+| `topMargin` | `PageSetup.TopMargin` | ✓ |
+| `zoom` | `PageSetup.Zoom` | ✓ |
 
 ## Excel.Range
 
-93 / 131 個
+101 / 133 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
 | `activate` | `Range.Activate` | ✓ |
 | `addComment` | `Range.AddComment` | ✓ |
+| `addCommentThreaded` | `Range.AddCommentThreaded` | ✓ |
 | `addIndent` | `Range.AddIndent` | ✗ |
 | `address` | `Range.Address` | ✓ |
 | `addressLocal` | `Range.AddressLocal` | ✓ |
@@ -545,12 +718,13 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `clearFormats` | `Range.ClearFormats` | ✓ |
 | `clearHyperlinks` | `Range.ClearHyperlinks` | ✓ |
 | `clearNotes` | `Range.ClearNotes` | ✗ |
-| `clearOutline` | `Range.ClearOutline` | ✗ |
+| `clearOutline` | `Range.ClearOutline` | ✓ |
 | `column` | `Range.Column` | ✓ |
 | `columnDifferences` | `Range.ColumnDifferences` | ✗ |
 | `columns` | `Range.Columns` | ✓ |
 | `columnWidth` | `Range.ColumnWidth` | ✓ |
 | `comment` | `Range.Comment` | ✓ |
+| `commentThreaded` | `Range.CommentThreaded` | ✓ |
 | `copy` | `Range.Copy` | ✓ |
 | `copyFromRecordset` | `Range.CopyFromRecordset` | ✗ |
 | `copyPicture` | `Range.CopyPicture` | ✗ |
@@ -585,7 +759,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `formulaLocal` | `Range.FormulaLocal` | ✓ |
 | `formulaR1C1` | `Range.FormulaR1C1` | ✓ |
 | `formulaR1C1Local` | `Range.FormulaR1C1Local` | ✗ |
-| `group` | `Range.Group` | ✗ |
+| `group` | `Range.Group` | ✓ |
 | `hasArray` | `Range.HasArray` | ✗ |
 | `hasFormula` | `Range.HasFormula` | ✓ |
 | `height` | `Range.Height` | ✓ |
@@ -611,7 +785,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `numberFormatLocal` | `Range.NumberFormatLocal` | ✓ |
 | `offset` | `Range.Offset` | ✓ |
 | `orientation` | `Range.Orientation` | ✓ |
-| `outlineLevel` | `Range.OutlineLevel` | ✗ |
+| `outlineLevel` | `Range.OutlineLevel` | ✓ |
 | `pageBreak` | `Range.PageBreak` | ✓ |
 | `parent` | `Range.Parent` | ✓ |
 | `pasteSpecial` | `Range.PasteSpecial` | ✓ |
@@ -633,16 +807,16 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `rows` | `Range.Rows` | ✓ |
 | `select` | `Range.Select` | ✓ |
 | `show` | `Range.Show` | ✓ |
-| `showDetail` | `Range.ShowDetail` | ✗ |
+| `showDetail` | `Range.ShowDetail` | ✓ |
 | `shrinkToFit` | `Range.ShrinkToFit` | ✓ |
 | `sort` | `Range.Sort` | ✓ |
 | `specialCells` | `Range.SpecialCells` | ✓ |
 | `style` | `Range.Style` | ✓ |
 | `subtotal` | `Range.Subtotal` | ✗ |
 | `text` | `Range.Text` | ✓ |
-| `textToColumns` | `Range.TextToColumns` | ✗ |
+| `textToColumns` | `Range.TextToColumns` | ✓ |
 | `top` | `Range.Top` | ✓ |
-| `ungroup` | `Range.Ungroup` | ✗ |
+| `ungroup` | `Range.Ungroup` | ✓ |
 | `unMerge` | `Range.UnMerge` | ✓ |
 | `useStandardHeight` | `Range.UseStandardHeight` | ✗ |
 | `useStandardWidth` | `Range.UseStandardWidth` | ✗ |
@@ -656,7 +830,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Shape
 
-30 / 47 個
+32 / 47 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -664,7 +838,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `application` | `Shape.Application` | ✗ |
 | `autoShapeType` | `Shape.AutoShapeType` | ✓ |
 | `bottomRightCell` | `Shape.BottomRightCell` | ✓ |
-| `chart` | `Shape.Chart` | ✗ |
+| `chart` | `Shape.Chart` | ✓ |
 | `connector` | `Shape.Connector` | ✓ |
 | `controlFormat` | `Shape.ControlFormat` | ✓ |
 | `copy` | `Shape.Copy` | ✗ |
@@ -674,7 +848,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `duplicate` | `Shape.Duplicate` | ✗ |
 | `fill` | `Shape.Fill` | ✓ |
 | `groupItems` | `Shape.GroupItems` | ✓ |
-| `hasChart` | `Shape.HasChart` | ✗ |
+| `hasChart` | `Shape.HasChart` | ✓ |
 | `height` | `Shape.Height` | ✓ |
 | `horizontalFlip` | `Shape.HorizontalFlip` | ✓ |
 | `hyperlink` | `Shape.Hyperlink` | ✗ |
@@ -710,11 +884,11 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Shapes
 
-7 / 12 個
+8 / 12 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
-| `addChart2` | `Shapes.AddChart2` | ✗ |
+| `addChart2` | `Shapes.AddChart2` | ✓ |
 | `addFormControl` | `Shapes.AddFormControl` | ✓ |
 | `addLine` | `Shapes.AddLine` | ✓ |
 | `addPicture` | `Shapes.AddPicture` | ✓ |
@@ -899,7 +1073,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Workbook
 
-25 / 59 個
+30 / 60 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -927,6 +1101,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `fullName` | `Workbook.FullName` | ✓ |
 | `hasPassword` | `Workbook.HasPassword` | ✗ |
 | `hasVBProject` | `Workbook.HasVBProject` | ✗ |
+| `iconSets` | `Workbook.IconSets` | ✓ |
 | `isAddin` | `Workbook.IsAddin` | ✗ |
 | `linkInfo` | `Workbook.LinkInfo` | ✓ |
 | `linkSources` | `Workbook.LinkSources` | ✓ |
@@ -940,9 +1115,9 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `precisionAsDisplayed` | `Workbook.PrecisionAsDisplayed` | ✗ |
 | `printOut` | `Workbook.PrintOut` | ✗ |
 | `printPreview` | `Workbook.PrintPreview` | ✗ |
-| `protect` | `Workbook.Protect` | ✗ |
-| `protectStructure` | `Workbook.ProtectStructure` | ✗ |
-| `protectWindows` | `Workbook.ProtectWindows` | ✗ |
+| `protect` | `Workbook.Protect` | ✓ |
+| `protectStructure` | `Workbook.ProtectStructure` | ✓ |
+| `protectWindows` | `Workbook.ProtectWindows` | ✓ |
 | `queries` | `Workbook.Queries` | ✗ |
 | `readOnly` | `Workbook.ReadOnly` | ✓ |
 | `readOnlyRecommended` | `Workbook.ReadOnlyRecommended` | ✗ |
@@ -955,7 +1130,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `saved` | `Workbook.Saved` | ✓ |
 | `sheets` | `Workbook.Sheets` | ✓ |
 | `styles` | `Workbook.Styles` | ✗ |
-| `unprotect` | `Workbook.Unprotect` | ✗ |
+| `unprotect` | `Workbook.Unprotect` | ✓ |
 | `updateLink` | `Workbook.UpdateLink` | ✓ |
 | `updateLinks` | `Workbook.UpdateLinks` | ✗ |
 | `vbProject` | `Workbook.VBProject` | ✗ |
@@ -981,7 +1156,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Worksheet
 
-44 / 65 個
+47 / 66 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -991,12 +1166,13 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `autoFilterMode` | `Worksheet.AutoFilterMode` | ✓ |
 | `calculate` | `Worksheet.Calculate` | ✓ |
 | `cells` | `Worksheet.Cells` | ✓ |
-| `chartObjects` | `Worksheet.ChartObjects` | ✗ |
+| `chartObjects` | `Worksheet.ChartObjects` | ✓ |
 | `checkSpelling` | `Worksheet.CheckSpelling` | ✗ |
 | `circularReference` | `Worksheet.CircularReference` | ✗ |
 | `codeName` | `Worksheet.CodeName` | ✓ |
 | `columns` | `Worksheet.Columns` | ✓ |
 | `comments` | `Worksheet.Comments` | ✓ |
+| `commentsThreaded` | `Worksheet.CommentsThreaded` | ✓ |
 | `copy` | `Worksheet.Copy` | ✓ |
 | `delete` | `Worksheet.Delete` | ✓ |
 | `displayPageBreaks` | `Worksheet.DisplayPageBreaks` | ✗ |
@@ -1017,7 +1193,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `names` | `Worksheet.Names` | ✓ |
 | `next` | `Worksheet.Next` | ✓ |
 | `oleObjects` | `Worksheet.OLEObjects` | ✓ |
-| `outline` | `Worksheet.Outline` | ✗ |
+| `outline` | `Worksheet.Outline` | ✓ |
 | `pageSetup` | `Worksheet.PageSetup` | ✓ |
 | `parent` | `Worksheet.Parent` | ✓ |
 | `paste` | `Worksheet.Paste` | ✓ |

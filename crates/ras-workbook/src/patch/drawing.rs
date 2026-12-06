@@ -193,7 +193,7 @@ pub(super) fn ns_prefix(doc: &str, root: &El, ns: &str) -> Option<String> {
 
 /// The drawing with a new anchor (`make` writes it with the drawing's prefix for the
 /// spreadsheet drawing and `a:` for DrawingML, and the id its object gets) at its end.
-fn append(doc: &str, make: impl FnOnce(&str, &str, u32) -> String) -> Result<String> {
+pub(super) fn append(doc: &str, make: impl FnOnce(&str, &str, u32) -> String) -> Result<String> {
     let root = scan::tree(doc, &[]).ok_or(ras_i18n::tr!(
         "描画のパートを読み取れません",
         "Cannot read the drawing part"
@@ -225,6 +225,15 @@ fn append(doc: &str, make: impl FnOnce(&str, &str, u32) -> String) -> Result<Str
 /// the controls' mirrors from 1025).
 pub(super) fn next_id(doc: &str) -> u32 {
     free_ids(doc, 1)[0]
+}
+
+/// Whether an object of the drawing has the id `id`.
+pub(super) fn has_id(doc: &str, id: u32) -> bool {
+    scan::tags(doc, 0)
+        .filter(|t| !t.is_close() && t.local() == "cNvPr")
+        .any(|t| {
+            scan::attr(doc, t.start..t.end, "id").and_then(|v| v.parse::<u32>().ok()) == Some(id)
+        })
 }
 
 /// The `n` smallest ids from 2 that no object of the drawing has.
