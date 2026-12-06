@@ -94,8 +94,8 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 
 | 操作 | シートプレビュー | `ras book edit` | Excel 互換レイヤー |
 |---|---|---|---|
-| シートの追加・複製・削除・名前の変更 | ✓ | ✓ `sheet`（プロジェクトのブックは `ras sheet` で `objects/` のファイルも一緒に変える） | ✓ `Sheets.add`・`Worksheet.copy` / `delete` / `name`（移動先のない `copy()` は ✗、`W0511`） |
-| シートの移動 | ✓ | ✓ `moveSheet` | ✓ `Worksheet.move` |
+| シートの追加・複製・削除・名前の変更 | ✓ | ✓ `sheet`（プロジェクトのブックは `ras sheet` で `objects/` のファイルも一緒に変える） | ✓ `Sheets.add`・`Worksheet.copy` / `delete` / `name`（別のブック・新しいブックへのコピーも。ほかのシートを参照するシート（外部参照になる）は ✗、エラー 445） |
+| シートの移動 | ✓ | ✓ `moveSheet` | ✓ `Worksheet.move`（別のブック・新しいブックへも。外部参照になるものは ✗、エラー 445） |
 | シート見出しの色 | ✓ | ✓ `tabColor` | ✓ `Worksheet.tab` |
 | シートの非表示・再表示 | ✓ | ✓ `sheetVisible` | ✓ `Worksheet.visible` |
 | シートの保護 | ✓ | ✓ `protect` | ✓ `protect` / `unprotect` |

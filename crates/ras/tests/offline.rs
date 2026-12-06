@@ -1683,6 +1683,15 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
     ws.range("A1").autoFilter(1, ">1", xlAnd);
     ws.sort.sortFields.add(ws.range("A1"), xlSortOnCellColor);
     ws.sort.sortFields.add(ws.range("A1"), xlSortOnValues);
+    ws.range("A1").characters(1, 2).font.bold = true;
+    ws.range("A1").characters(1, 2).phoneticCharacters = "a";
+    ws.sort.sortFields.item(1).dataOption = xlSortNormal;
+    ws.listObjects.item(1).listRows.add();
+    activeWindow.zoom = 80;
+}
+
+function g(ch: Excel.Chart): string {
+    return ch.name;
 }
 "#;
     let dir = project("standin-more", &mut sales(), &[("src/main.ras", source)]);
@@ -1708,9 +1717,80 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
             ("W0513".to_string(), 4),
             ("W0513".to_string(), 6),
             ("W0510".to_string(), 7),
-            ("W0511".to_string(), 10),
+            // `ws.copy()` makes a new workbook on RAS too.
             ("W0514".to_string(), 12),
             ("W0514".to_string(), 14),
+            // The objects of the stand-in made as it goes (`Characters`, `SortField`, `ListRows`).
+            ("W0510".to_string(), 17),
+            ("W0510".to_string(), 18),
+            ("W0510".to_string(), 19),
+            // An object it has none of: where its type is written, not at its members.
+            ("W0510".to_string(), 23),
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `Worksheet.Copy` / `Move` to another workbook or a new one on the stand-in, as Excel 2021
+/// does them: the new workbook's name, the copy's name, the names that come with it, the
+/// active workbook and sheet; moving the only sheet of a workbook closes it; what would make an
+/// external reference needs Excel.
+#[test]
+fn the_stand_in_copies_and_moves_sheets_to_other_workbooks() {
+    if !has_node() {
+        return;
+    }
+    let source = r#"export function go() {
+    const ws = Sheet1;
+    ws.copy();
+    const n = activeWorkbook;
+    debug.print(workbooks.count, n.name, n.worksheets.count, activeSheet.name, n.worksheets(1).range("C5").value, n.names.count, n.names(1).refersTo);
+    ws.copy(after: n.worksheets(1));
+    debug.print(n.worksheets.count, activeSheet.name, activeSheet.parent.name, activeSheet.range("C2").formula, n.names.count);
+    const t = thisWorkbook.worksheets.add();
+    t.range("A1").value = 5;
+    thisWorkbook.activate();
+    t.move(before: n.worksheets(1));
+    debug.print(thisWorkbook.worksheets.count, n.worksheets(1).name, n.worksheets(1).range("A1").value, t.parent.name, activeWorkbook.name, activeSheet.name);
+    const u = thisWorkbook.worksheets.add();
+    u.range("A1").formula = "=Sheet1!A2";
+    try {
+        u.copy();
+    } catch (e) {
+        debug.print(e.code, workbooks.count);
+    }
+    try {
+        ws.move();
+    } catch (e) {
+        debug.print(e.code);
+    }
+    const m = workbooks.add();
+    m.worksheets(1).move(after: n.worksheets(n.worksheets.count));
+    debug.print(workbooks.count, n.worksheets.count, n.worksheets(4).name, activeWorkbook.name);
+}
+"#;
+    let dir = project(
+        "standin-sheet-copy",
+        &mut sales(),
+        &[("src/main.ras", source)],
+    );
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            // The copy alone in `Book1`, with the name that refers to it.
+            "2 Book1 1 Sheet1 1000 1 =Sheet1!$C$5",
+            // Again: `Sheet1 (2)`, its `合計` its own (the workbook has another).
+            "2 Sheet1 (2) Book1 =B2*100 2",
+            // Moved: the object is the sheet in its new workbook, which is active.
+            "1 Sheet2 5 Book1 Book1 Sheet2",
+            // A reference to another sheet would be an external one; so would `合計` in a move.
+            "445 2",
+            "445",
+            "2 4 Sheet1 (3) Book1",
         ],
         "{out}"
     );

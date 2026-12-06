@@ -1281,3 +1281,124 @@ fn notes_are_written_changed_and_taken_away() {
     b.insert_cells(0, rng("1:2"), false, false).unwrap();
     assert_eq!(b.notes_of(0).unwrap()[0].at, at("C4"));
 }
+
+/// The workbook of the sheets copied to another (measured with Excel 2021): `Data` with
+/// formulas on itself and names, `Sheet2` that a name refers to, `Tbl` without either.
+fn source_book() -> Book {
+    let mut b = Book::new_book();
+    b.rename_sheet(0, "Data").unwrap();
+    b.add_sheet(1, Some("Sheet2")).unwrap();
+    b.add_sheet(2, Some("Tbl")).unwrap();
+    b.set_values(0, rng("A1:A2"), &[vec![num(1.0)], vec![num(7.0)]])
+        .unwrap();
+    b.set_values(1, rng("A1"), &[vec![num(5.0)]]).unwrap();
+    b.add_name("Rate", None, "=Data!$A$1").unwrap();
+    b.add_name("Other", None, "=Sheet2!$A$1").unwrap();
+    b.add_name("Unused", None, "=Data!$A$2").unwrap();
+    b.add_name("Konst", None, "=10").unwrap();
+    b.add_name("Loc", Some(0), "=Data!$A$2").unwrap();
+    for (a1, f) in [
+        ("B1", "=A1*2"),
+        ("D1", "=Rate*2"),
+        ("F1", "=Loc"),
+        ("G1", "=Konst"),
+        ("H1", "=Data!A2"),
+    ] {
+        formula(&mut b, a1, f);
+    }
+    b.set_formulas(1, rng("B1"), &[vec![text("=Other")]], false)
+        .unwrap();
+    b
+}
+
+fn names_of(b: &Book) -> Vec<String> {
+    let mut v: Vec<String> = b
+        .names()
+        .into_iter()
+        .map(|(n, scope, f)| match scope {
+            Some(s) => format!("{}!{n}={f}", b.sheet_name(s).unwrap()),
+            None => format!("{n}={f}"),
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn sheets_are_copied_to_other_workbooks_as_excel_copies_them() {
+    let mut s = source_book();
+    let data = s.to_bytes().unwrap();
+    assert_eq!(s.export_problem(0, false).unwrap(), None);
+
+    // Into a new workbook: the copy alone, with its name, the names that refer to it and those
+    // a formula uses (`Other` refers to another sheet: left behind).
+    let mut n = Book::new_book();
+    assert_eq!(n.import_sheet(&data, 0, 0, true).unwrap(), 0);
+    assert_eq!((n.sheet_count(), n.sheet_name(0)), (1, Some("Data")));
+    assert_eq!(
+        names_of(&n),
+        [
+            "Data!Loc=Data!$A$2",
+            "Konst=10",
+            "Rate=Data!$A$1",
+            "Unused=Data!$A$2"
+        ]
+    );
+    let row = n.get(0, rng("B1:H1"), Read::Value).unwrap().remove(0);
+    assert_eq!(
+        row,
+        [
+            num(2.0),
+            Val::Empty,
+            num(2.0),
+            Val::Empty,
+            num(7.0),
+            num(10.0),
+            num(7.0)
+        ]
+    );
+
+    // Into a workbook with a sheet of the name and another `Rate`: `Data (2)`, whose names refer
+    // to it; the other `Rate` makes the copy's its own.
+    let mut t = Book::new_book();
+    t.rename_sheet(0, "Data").unwrap();
+    t.set_values(0, rng("B5"), &[vec![num(100.0)]]).unwrap();
+    t.add_name("Rate", None, "=Data!$B$5").unwrap();
+    assert_eq!(t.import_sheet(&data, 0, 1, false).unwrap(), 1);
+    assert_eq!(t.sheet_name(1), Some("Data (2)"));
+    assert_eq!(
+        names_of(&t),
+        [
+            "Data (2)!Loc='Data (2)'!$A$2",
+            "Data (2)!Rate='Data (2)'!$A$1",
+            "Konst=10",
+            "Rate=Data!$B$5",
+            "Unused='Data (2)'!$A$2"
+        ]
+    );
+    assert_eq!(
+        t.get(1, rng("H1"), Read::Formula).unwrap(),
+        vec![vec![text("='Data (2)'!A2")]]
+    );
+    assert_eq!(
+        t.get(1, rng("D1"), Read::Value).unwrap(),
+        vec![vec![num(2.0)]]
+    );
+    // Again, first: `Data (3)`; `Unused` is there otherwise now.
+    assert_eq!(t.import_sheet(&data, 0, 0, false).unwrap(), 0);
+    assert_eq!(t.sheet_name(0), Some("Data (3)"));
+    assert!(names_of(&t).contains(&"Data (3)!Unused='Data (3)'!$A$2".to_string()));
+    assert!(names_of(&t).contains(&"Data (2)!Loc='Data (2)'!$A$2".to_string()));
+    let codes: HashSet<String> = (0..3).filter_map(|i| t.code_name(i)).collect();
+    assert_eq!(codes.len(), 3);
+
+    // What refers to other sheets would be an external reference: Excel's.
+    s.set_formulas(0, rng("C1"), &[vec![text("=Sheet2!A1")]], false)
+        .unwrap();
+    assert!(s.export_problem(0, false).unwrap().is_some());
+    // A move leaves what refers to the sheet: `Other` refers to `Sheet2`.
+    assert!(s.export_problem(1, true).unwrap().is_some());
+    assert_eq!(s.export_problem(2, true).unwrap(), None);
+    s.remove_moved_sheet(0).unwrap();
+    assert!(!names_of(&s).iter().any(|n| n.contains("Loc")));
+}

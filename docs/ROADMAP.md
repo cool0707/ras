@@ -50,7 +50,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 |---|---|---|---|
 | 25 | P3 | 外部リンクの更新・変更・解除（`BreakLink` など）、固定していない分割の保存 | |
 | 26 | P3 | 実機の VS Code での確認: 別の Excel のフォームをデバッグ実行のパネルに出して応答する、シートプレビューの実行モードで `OnTime` のマクロが変えたところを描き直す | 作りは済み（下の 26）。自動テストはフォームの表示先・実行モードの応答をまねたもので、VS Code のパネル自体では確かめていない |
-| 5 | P3 | 型定義にあって互換レイヤーに無いオブジェクト（`Characters`・`Validation` など）のメンバーの警告、実行するまで分からない引数（別のブックへのシートのコピーなど） | `ras check --target stand-in` の残り |
+| 5 | P3 | 型定義で `object` を返すメンバー（`Range.areas`・`Worksheet.hPageBreaks`・`tab`・`displayFormat` など）の型を定めて、そのメンバーも検査する。ほかのシートを参照するシートの別のブックへのコピー・移動（Excel では外部参照になる。今はエラー 445）、`Sheets(Array(...)).Copy` / `Move`（互換レイヤーにシートの配列が無い）、コピーしたシートのモジュールのイベント | `ras check --target stand-in` の残り。外部参照は、互換レイヤーが外部参照の数式とリンクのパートを作れるようになってから。ブックの中身によるため静的には分からない |
 
 シートプレビュー・`ras book edit` にあって互換レイヤーに無い操作は、下の「3 つの入口を揃える」にあります。Excel と違う結果になる既知の点は [検証状況](site/guide/status.md#検証状況) にあります。
 
@@ -92,7 +92,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 2 | CLI からの実行（`ras run`。`--arg`・`--event`） | CLI | §14.13、[Excel なしで動かす](site/guide/run.md) |
 | 3 | ブックをテキストで見る・比べる（`ras book dump` / `diff`。`--styles`） | ブックのツール | §14.14、[ブックを見る・比べる](site/guide/book.md) |
 | 4 | 機械可読の診断（`--message-format json`）とエラーの説明（`ras explain`） | CLI | §14.15 |
-| 5 | 互換レイヤーで使えない API の事前警告（`ras check --target stand-in`） | 互換レイヤー | §14.15 |
+| 5 | 互換レイヤーで使えない API の事前警告（`ras check --target stand-in`）。互換レイヤーが作るオブジェクト（`Characters`・`Window`・`SortFields`・`ListRows`・`AutoFilter`・`FileDialogFilters` など）のメンバーと、互換レイヤーに無いオブジェクト（`Excel.Chart` など）の型の警告。別のブック・新しいブックへのシートのコピー・移動を互換レイヤーで実行（Excel 2021 で測ったとおり） | 互換レイヤー | §14.15、§14.10.8 |
 | 6 | ダイアログ・外部呼び出しの置き換え（`ras run` のオプション、`launch.json` の `answers`） | 実行 | §14.13、[Excel なしで動かす](site/guide/run.md) |
 | 7 | シートの表示と編集（シートプレビュー、`ras book view` / `edit`）。すべての編集を Excel で開いて確認（残りは上） | シートプレビュー | §14.14、[ブックを編集する](site/guide/book-edit.md) |
 | 8 | AI 向けの短いドキュメント（`AGENTS.md`・[早見表](cheatsheet.md)・`llms.txt`） | CLI | [AI エージェントと使う](site/guide/ai.md) |
