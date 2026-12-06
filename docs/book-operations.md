@@ -50,7 +50,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | 既定の幅 | ✓ | ✓ `standardWidth` | ✓ `standardWidth` |
 | ウィンドウ枠の固定 | ✓ | ✓ `freeze` | ✓ `Window.freezePanes` |
 | ウィンドウの分割（固定しない） | ✓ 表示 → 分割（グリッドは分割して表示しない） | ✓ `split` | ✓ `Window.split` / `splitRow` / `splitColumn` / `splitVertical` / `splitHorizontal` |
-| グループ化・アウトライン | ✗ | ✗ | ✗ `Range.group` / `outlineLevel` |
+| グループ化・アウトライン | ✓ データ → アウトライン（グループ化・グループ解除・詳細データの表示と非表示・アウトラインのクリア・設定）、行番号の左と列見出しの上のボタン（1 2 3・＋・−） | ✓ `group` / `ungroup`・`outline` | ✓ `Range.group` / `ungroup` / `outlineLevel` / `showDetail` / `clearOutline`・`Worksheet.outline`（`showLevels`・`summaryRow` / `summaryColumn`）。自動アウトライン（`autoOutline`）・小計（`subtotal`）は ✗ |
 
 ### データ
 
@@ -121,6 +121,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | ハイパーリンク | ✓ | ✓ | ✓ |
 | 図形・画像・コントロール・グラフ | ✓ | ✓（種類・名前・位置・文字。図形の書式とグラフの中身は ✗） | △ `Shapes`・`OLEObjects`（グラフは ✗） |
 | ウィンドウ枠の固定・分割・表示の設定 | ✓ | ✓ | ✓ `Window` |
+| グループ化・アウトライン | ✓（グループの線とボタンを描く） | ✓（行と列のレベル・詳細を表示していない集計行と集計列・集計の位置） | ✓ `outlineLevel`・`showDetail`・`Worksheet.outline` |
 | シートの保護の状態 | ✓ | ✓ | ✓ `protectContents` |
 | 外部リンク | ✓ データ → リンクの編集 | ✓ | ✓ `linkSources`・`linkInfo`、数式の `formula` |
 
@@ -132,6 +133,6 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 2. **CLI に無いもの（シートプレビューにはある）:** 置換。
 3. **`ras book dump` / `diff` が出さないもの:** 配置などの書式、図形の書式（塗りつぶし・線など）とグラフの中身。
 4. **CLI の入口が分かれているもの:** シートの追加・複製・削除・名前の変更は `ras sheet`（`objects/` のファイルも変える）と `ras book edit --op sheet`（ブックだけ）、セルの編集は `--set` などのフラグと `--op` の 2 通りがある。使い分けは `ras book edit --help`・`ras sheet --help` と [ブックを編集する](site/guide/book-edit.md#どれを使うか) に書き、プロジェクトのブックに `--op sheet` を使うと警告を出す。
-5. **どこにも無いもの:** グループ化・アウトライン、区切り位置、小計、グラフの挿入、ブックの保護、スレッド形式のコメント、色・アイコンでの絞り込み。入れるときは `Op` に足し、3 つの入口に同時に出す。
+5. **どこにも無いもの:** 区切り位置、小計、グラフの挿入、ブックの保護、スレッド形式のコメント、色・アイコンでの絞り込み。入れるときは `Op` に足し、3 つの入口に同時に出す。
 
 新しい操作を足すときは、`Op`（`ras book edit`）→ シートプレビューの画面 → 互換レイヤーのメンバーの順に、この表の 3 つの列を埋めます。

@@ -165,7 +165,7 @@ impl Book {
 
     // ---- hidden rows and columns
 
-    fn hide(&mut self, si: usize, columns: bool, index: u32, hidden: bool) -> bool {
+    pub(super) fn hide(&mut self, si: usize, columns: bool, index: u32, hidden: bool) -> bool {
         let Some(sh) = self.model.sheet_mut(si) else {
             return false;
         };
@@ -230,6 +230,7 @@ impl Book {
         if changed {
             // SUBTOTAL and AGGREGATE leave hidden rows out.
             self.rebuild = true;
+            self.outline_hidden(si, columns, lo, hi);
         }
         Ok(())
     }

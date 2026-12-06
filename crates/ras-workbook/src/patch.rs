@@ -28,6 +28,7 @@ mod macros;
 mod metadata;
 mod names;
 mod objects;
+mod outline;
 mod page;
 mod panes;
 mod scan;
@@ -49,6 +50,8 @@ pub use conditional::{CondFormat, CondRule, Managed, Threshold};
 pub(crate) use names::names_of;
 pub use names::{NameChange, NameDef};
 pub use objects::Find;
+pub use outline::{OutlineChange, SheetExtra};
+pub(crate) use outline::{sheet_extras, summary as outline_summary, summary_with_table};
 pub(crate) use page::advanced_sheets;
 pub use page::{BreakChange, ViewChange, ViewMode};
 use scan::Edits;
@@ -378,6 +381,20 @@ pub enum Op {
     PrintArea { sheet: String, areas: Vec<RangeRef> },
     /// ページ レイアウト > 改ページ.
     PageBreak { sheet: String, change: BreakChange },
+    /// データ > グループ化 (`on`) / グループ解除: whole rows or columns one level deeper in the
+    /// outline of the sheet, or one less.
+    Group {
+        sheet: String,
+        range: RangeRef,
+        columns: bool,
+        on: bool,
+    },
+    /// データ > アウトライン: the details of a group hidden or shown, the levels shown, a level
+    /// given, the outline cleared, where the summaries are.
+    Outline {
+        sheet: String,
+        change: OutlineChange,
+    },
 }
 
 /// Where an object of the drawing goes.
@@ -625,6 +642,10 @@ impl Op {
                 | Op::View { .. }
                 | Op::PrintArea { .. }
                 | Op::PageBreak { .. }
+                | Op::Outline {
+                    change: OutlineChange::Summary { .. },
+                    ..
+                }
         )
     }
 }
@@ -1774,6 +1795,57 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     }
                 },
             },
+            "group" | "ungroup" => {
+                let (range, columns) = lines_of(o)?;
+                Op::Group {
+                    sheet,
+                    range,
+                    columns,
+                    on: kind == "group",
+                }
+            }
+            "outline" => {
+                let flag = |key: &str| -> Result<Option<bool>> {
+                    match o.get(key) {
+                        None | Some(Json::Null) => Ok(None),
+                        Some(Json::Bool(b)) => Ok(Some(*b)),
+                        Some(_) => Err(ras_i18n::trf!("`{key}` は true か false です", "`{key}` is true or false")),
+                    }
+                };
+                let level = |key: &str| -> Result<Option<u8>> {
+                    match o.get(key) {
+                        None | Some(Json::Null) => Ok(None),
+                        Some(v) => Ok(Some(v.as_u64().filter(|n| (1..=8).contains(n)).ok_or_else(|| ras_i18n::trf!("`{key}` は 1 から 8 のレベルです", "`{key}` is a level from 1 to 8"))? as u8)),
+                    }
+                };
+                let (rows, cols) = (level("rowLevels")?, level("columnLevels")?);
+                let (below, right) = (flag("summaryBelow")?, flag("summaryRight")?);
+                let change = if o.get("clear").and_then(Json::as_bool).unwrap_or(false) {
+                    OutlineChange::Clear {
+                        range: match o.get("range") {
+                            None | Some(Json::Null) => None,
+                            Some(_) => Some(range_of(o, "range")?),
+                        },
+                    }
+                } else if let Some(show) = flag("show")? {
+                    let (range, columns) = lines_of(o)?;
+                    let (lo, hi) = if columns { (range.start.col, range.end.col) } else { (range.start.row, range.end.row) };
+                    if lo != hi {
+                        return Err(ras_i18n::tr!("`show` には、行か列を 1 つ指定してください（例: \"range\": \"6:6\"）", "Give one row or column with `show` (e.g. \"range\": \"6:6\")").into());
+                    }
+                    OutlineChange::Detail { at: lo, columns, show }
+                } else if let Some(level) = level("level")? {
+                    let (range, columns) = lines_of(o)?;
+                    OutlineChange::Level { range, columns, level }
+                } else if rows.is_some() || cols.is_some() {
+                    OutlineChange::Levels { rows, cols }
+                } else if below.is_some() || right.is_some() {
+                    OutlineChange::Summary { below, right }
+                } else {
+                    return Err(ras_i18n::tr!("`show`・`rowLevels`・`columnLevels`・`level`・`clear`・`summaryBelow`・`summaryRight` のどれかを指定してください", "Give one of `show`, `rowLevels`, `columnLevels`, `level`, `clear`, `summaryBelow` and `summaryRight`").into());
+                };
+                Op::Outline { sheet, change }
+            }
             "standardWidth" => Op::StandardWidth {
                 sheet,
                 width: o
@@ -2413,6 +2485,10 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
                 false,
             )?,
             Op::PageBreak { sheet, change } => page::breaks(&bytes, sheet, change)?,
+            Op::Outline {
+                sheet,
+                change: OutlineChange::Summary { below, right },
+            } => outline::summary(&bytes, sheet, *below, *right)?,
             Op::AdvancedFilter {
                 sheet,
                 list,
@@ -3451,8 +3527,51 @@ fn run(
         | Op::View { .. }
         | Op::PrintArea { .. }
         | Op::PageBreak { .. }
+        | Op::Outline {
+            change: OutlineChange::Summary { .. },
+            ..
+        }
         // (Checked by `apply_group`, which reads the rules of the file.)
         | Op::Validate { .. } => {}
+        Op::Group {
+            sheet,
+            range,
+            columns,
+            on,
+        } => {
+            let si = sheet_index(book, sheet)?;
+            let (lo, hi) = if *columns {
+                (range.start.col, range.end.col)
+            } else {
+                (range.start.row, range.end.row)
+            };
+            book.group_lines(si, *columns, lo, hi, *on)?;
+        }
+        Op::Outline { sheet, change } => {
+            let si = sheet_index(book, sheet)?;
+            match change {
+                OutlineChange::Detail { at, columns, show } => {
+                    book.set_show_detail(si, *columns, *at, *show)?
+                }
+                OutlineChange::Levels { rows, cols } => {
+                    book.show_levels(si, rows.unwrap_or(0), cols.unwrap_or(0))?
+                }
+                OutlineChange::Level {
+                    range,
+                    columns,
+                    level,
+                } => {
+                    let (lo, hi) = if *columns {
+                        (range.start.col, range.end.col)
+                    } else {
+                        (range.start.row, range.end.row)
+                    };
+                    book.set_outline_level(si, *columns, lo, hi, *level)?
+                }
+                OutlineChange::Clear { range } => book.clear_outline(si, *range)?,
+                OutlineChange::Summary { .. } => {}
+            }
+        }
         Op::StandardWidth { sheet, width } => {
             let si = sheet_index(book, sheet)?;
             book.set_standard_width(si, *width)?;
@@ -4256,6 +4375,14 @@ fn rewrite_sheet(
     let filter_changed = still && a.filter != b.filter;
     let defaults_changed =
         still && (a.default_width != b.default_width || a.default_height != b.default_height);
+    // The deepest levels of the outline, which the sheet says too (`sheetFormatPr`).
+    let deepest = |s: &crate::book::snapshot::SheetState| {
+        (
+            s.rows.values().map(|r| r.level).max().unwrap_or(0),
+            s.cols.values().map(|c| c.level).max().unwrap_or(0),
+        )
+    };
+    let levels_changed = still && deepest(a) != deepest(b);
     let layout_changed = rows_changed || cols_changed || filter_changed || defaults_changed;
     let merges_changed = {
         let set = |m: &[RangeRef]| m.iter().map(RangeRef::a1).collect::<HashSet<String>>();
@@ -4445,6 +4572,15 @@ fn rewrite_sheet(
                 } else {
                     attrs.remove("hidden");
                 }
+                match now.map_or(0, |n| n.level) {
+                    0 => attrs.remove("outlineLevel"),
+                    level => attrs.set("outlineLevel", &level.to_string()),
+                }
+                if now.is_some_and(|n| n.collapsed) {
+                    attrs.set("collapsed", "1");
+                } else {
+                    attrs.remove("collapsed");
+                }
                 let style = now.map_or(plain, |n| n.style);
                 if style != was.map_or(plain, |w| w.style) {
                     if style == plain {
@@ -4506,7 +4642,7 @@ fn rewrite_sheet(
     if merges_changed {
         structure::merges(&root, p, &a.merges, &mut edits);
     }
-    if cols_changed || defaults_changed {
+    if cols_changed || defaults_changed || levels_changed {
         let columns: std::collections::BTreeSet<u32> =
             a.cols.keys().chain(b.cols.keys()).copied().collect();
         let mut changes = Vec::new();
@@ -4529,12 +4665,18 @@ fn rewrite_sheet(
                     } else {
                         structure::Width::Other
                     };
-                    (width, n.hidden, xf)
+                    (width, n.hidden, xf, n.level, n.collapsed)
                 }),
             ));
         }
-        if defaults_changed {
-            structure::defaults(doc, &root, p, a.default_width, a.default_height, &mut edits);
+        if defaults_changed || levels_changed {
+            let (width, height) = if defaults_changed {
+                (a.default_width, a.default_height)
+            } else {
+                (0.0, 0.0)
+            };
+            let levels = levels_changed.then(|| deepest(a));
+            structure::defaults(doc, &root, p, width, height, levels, &mut edits);
         }
         // (9.140625: the width of a column of a new workbook, in the file's units.)
         let other = if a.default_width > 0.0 {

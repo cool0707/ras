@@ -3527,6 +3527,153 @@ export function go() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The outline of a sheet (spec §14.10.8): the same program gave these lines on Excel 2021.
+/// `ras book edit` makes the same groups, and `ras book dump` lists them.
+#[test]
+fn the_stand_in_groups_rows_and_columns_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-outline", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"function log(s: string) {
+    debug.print(s);
+}
+
+function rowsOf(ws: Excel.Worksheet, a: int, b: int): string {
+    let out = "";
+    for (let i = a; i <= b; i++) {
+        const r = ws.rows(i);
+        out += ` ${i}:${r.outlineLevel}${r.hidden ? "h" : ""}${r.showDetail ? "" : "+"}`;
+    }
+    return out;
+}
+
+export function go() {
+    const ws = Sheet1;
+    // Of cells, `Group` takes the columns; of `Rows`, the rows.
+    ws.range("A2:B4").group();
+    log(`${ws.columns(1).outlineLevel} ${ws.columns(2).outlineLevel} ${ws.rows(2).outlineLevel}`);
+    ws.range("A2:B4").ungroup();
+    try { ws.range("A2:B4").ungroup(); } catch (e) { log(`ungroup ${e.code} ${e.description}`); }
+    try { log(`${ws.range("A3").outlineLevel}`); } catch (e) { log(`cell ${e.code}`); }
+    // Details under their subtotals (rows 5 and 9) and the total (row 10).
+    ws.rows("2:9").group();
+    ws.range("A2:A4").rows.group();
+    ws.rows("6:8").group();
+    log(`${ws.rows("2:4").outlineLevel} ${isNull(ws.rows("4:5").outlineLevel)}`);
+    ws.rows(3).showDetail = false;
+    log(rowsOf(ws, 1, 11));
+    ws.rows(10).showDetail = false;
+    ws.rows(10).showDetail = true;
+    log(rowsOf(ws, 1, 11));
+    try { ws.rows(10).showDetail = true; } catch (e) { log(`shown ${e.code}`); }
+    try { ws.rows(11).showDetail = false; } catch (e) { log(`none ${e.code}`); }
+    ws.outline.showLevels(2);
+    log(rowsOf(ws, 1, 11));
+    ws.outline.showLevels(1);
+    log(rowsOf(ws, 1, 11));
+    try { ws.outline.showLevels(9); } catch (e) { log(`levels ${e.code} ${e.description}`); }
+    ws.outline.showLevels(8);
+    for (let i = 0; i < 5; i++) ws.rows(3).group();
+    try { ws.rows(3).group(); } catch (e) { log(`deep ${e.code} ${ws.rows(3).outlineLevel}`); }
+    ws.rows(3).outlineLevel = 3;
+    // The summaries above: row 5 sums up the rows under it.
+    ws.outline.summaryRow = xlSummaryAbove;
+    ws.rows(5).showDetail = false;
+    log(`${ws.outline.summaryRow} ${ws.outline.summaryColumn}${rowsOf(ws, 4, 9)}`);
+    ws.rows(5).showDetail = true;
+    ws.outline.summaryRow = xlSummaryBelow;
+    ws.range("A6:A7").clearOutline();
+    log(rowsOf(ws, 1, 11));
+}
+
+export function keep() {
+    const ws = Sheet1;
+    ws.rows("2:3").group();
+    ws.columns("B:C").group();
+    ws.rows(4).showDetail = false;
+    ws.outline.summaryColumn = xlSummaryOnLeft;
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "2 2 1",
+            "ungroup 1004 Range クラスの Ungroup メソッドが失敗しました。",
+            "cell 1004",
+            "3 true",
+            // A row of a group stands for the row that sums the group up.
+            " 1:1 2:3h 3:3h 4:3h 5:2+ 6:3 7:3 8:3 9:2 10:1 11:1",
+            // The group collapsed inside stays so when the outer one is shown again.
+            " 1:1 2:3h 3:3h 4:3h 5:2+ 6:3 7:3 8:3 9:2 10:1 11:1",
+            "shown 1004",
+            "none 1004",
+            " 1:1 2:3h 3:3h 4:3h 5:2+ 6:3h 7:3h 8:3h 9:2+ 10:1 11:1",
+            // (The subtotals hidden with their rows stay marked collapsed.)
+            " 1:1 2:3h 3:3h 4:3h 5:2h+ 6:3h 7:3h 8:3h 9:2h+ 10:1+ 11:1",
+            "levels 1004 Outline クラスの ShowLevels メソッドが失敗しました。",
+            "deep 1004 8",
+            "0 -4152 4:3 5:2+ 6:3h 7:3h 8:3h 9:2",
+            " 1:1 2:3 3:3 4:3 5:2 6:1 7:1 8:3 9:2 10:1 11:1",
+        ],
+        "{out}"
+    );
+    // Saved by the program: `ras book dump` lists the outline; `ras book edit` goes on from it.
+    let (code, out, err) = ras(&dir, &["run", "keep", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    // (The workbook the program changed is saved beside the build, not over the project's.)
+    std::fs::copy(
+        dir.join("build/debug/workbooks/Book.xlsx"),
+        dir.join("Book.xlsx"),
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["book", "dump", "Book.xlsx"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("アウトライン: 行 2:3（レベル 2）、列 B:C（レベル 2）、詳細を表示しない 4:4、集計列は詳細の左"),
+        "{out}"
+    );
+    let ops = r#"[{"op":"outline","range":"4:4","show":true},{"op":"group","range":"3:3"},{"op":"outline","range":"A:A","show":false},{"op":"outline","summaryRight":true}]"#;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Book.xlsx", "--op", ops]);
+    assert_eq!(code, 0, "{err}");
+    let (code, out, err) = ras(&dir, &["book", "dump", "Book.xlsx", "--format", "json"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let dump: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        dump["sheets"][0]["outline"],
+        serde_json::json!({
+            "rows": [{ "range": "2:2", "level": 2 }, { "range": "3:3", "level": 3 }],
+            "columns": [{ "range": "B:C", "level": 2 }],
+            "collapsed": ["A:A"],
+        }),
+        "{out}"
+    );
+    let book = Book::open(&dir.join("Book.xlsx")).unwrap();
+    assert_eq!(book.hidden(0, true, 1, 2), Some(true));
+    assert_eq!(book.hidden(0, false, 1, 2), Some(false));
+    let (code, _, err) = ras(
+        &dir,
+        &[
+            "book",
+            "edit",
+            "Book.xlsx",
+            "--op",
+            r#"{"op":"ungroup","range":"8:9"}"#,
+        ],
+    );
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("グループ化されていない"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn dialogs_are_answered_without_being_shown() {
     if !has_node() {

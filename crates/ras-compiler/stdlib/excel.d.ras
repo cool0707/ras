@@ -5984,6 +5984,16 @@ declare namespace Excel {
     }
 
     /**
+     * 集計列をデータの左右どちらに置くかを指定する。
+     * @en Specifies whether summary columns go to the left or to the right of the data.
+     * @see https://learn.microsoft.com/office/vba/api/excel.xlsummarycolumn
+     */
+    enum XlSummaryColumn {
+        xlSummaryOnLeft = -4131,
+        xlSummaryOnRight = -4152
+    }
+
+    /**
      * フィルター オプションで、抽出結果を同じ場所に表示するか別の場所にコピーするかを指定する。
      * @en Specifies whether an advanced filter shows the results in place or copies them to another location.
      * @see https://learn.microsoft.com/office/vba/api/excel.xlfilteraction

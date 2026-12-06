@@ -1320,6 +1320,8 @@ impl Book {
             "tabColor": self.tab_color(si).map(|c| { let c = c as u32; format!("#{:02x}{:02x}{:02x}", c & 0xff, (c >> 8) & 0xff, (c >> 16) & 0xff) }),
         });
         out["split"] = split.unwrap_or(Json::Null);
+        // The groups of rows and columns (データ > アウトライン).
+        out["outline"] = self.outline_view(si).unwrap_or(Json::Null);
         Ok(out)
     }
 

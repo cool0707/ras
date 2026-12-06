@@ -1,7 +1,8 @@
 //! What `ras book dump` and `ras book diff` show of a sheet besides its cells and the rules on
 //! them: the hyperlinks of its cells, its drawing objects and controls (by the names `ras book
 //! edit`'s `object` and `find` take), how its window shows it (frozen panes, zoom, gridlines,
-//! headings, view) and its protection; and the other workbooks the workbook links to. Each is an
+//! headings, view), its outline (the groups of its rows and columns) and its protection; and the
+//! other workbooks the workbook links to. Each is an
 //! [`Item`] with a key to compare it by (`diff`), a line of text and its JSON.
 
 use std::collections::HashMap;
@@ -16,6 +17,7 @@ pub enum Kind {
     Link,
     Object,
     Window,
+    Outline,
     Protection,
     ExternalLink,
 }
@@ -27,6 +29,7 @@ impl Kind {
             Kind::Link => ras_i18n::tr!("ハイパーリンク", "Hyperlink"),
             Kind::Object => ras_i18n::tr!("オブジェクト", "Object"),
             Kind::Window => ras_i18n::tr!("表示", "View"),
+            Kind::Outline => ras_i18n::tr!("アウトライン", "Outline"),
             Kind::Protection => ras_i18n::tr!("シートの保護", "Sheet protection"),
             Kind::ExternalLink => ras_i18n::tr!("外部リンク", "External link"),
         }
@@ -38,6 +41,7 @@ impl Kind {
             Kind::Link => "hyperlink",
             Kind::Object => "object",
             Kind::Window => "window",
+            Kind::Outline => "outline",
             Kind::Protection => "protection",
             Kind::ExternalLink => "externalLink",
         }
@@ -56,7 +60,8 @@ pub struct Item {
 }
 
 /// The items of sheet `si` of `book`, whose file is `bytes` (the objects and the protection are
-/// read from it): its links, its objects, its window and its protection, in that order.
+/// read from it): its links, its objects, its window, its outline and its protection, in that
+/// order.
 pub fn sheet_items(book: &Book, bytes: &[u8], si: usize) -> Vec<Item> {
     let mut out = Vec::new();
     let all = RangeRef::new(
@@ -89,6 +94,9 @@ pub fn sheet_items(book: &Book, bytes: &[u8], si: usize) -> Vec<Item> {
         if let Some(item) = window(&w) {
             out.push(item);
         }
+    }
+    if let Some(item) = book.outline_view(si).and_then(|v| outline(&v)) {
+        out.push(item);
     }
     if let Some(p) = crate::patch::protections(bytes)
         .ok()
@@ -399,6 +407,106 @@ fn window(w: &Json) -> Option<Item> {
     })
 }
 
+/// The groups of the sheet's rows and columns (`Book::outline_view`): the rows and columns side by
+/// side at the same level (`OutlineLevel`: 2 for the first level of groups), the summaries
+/// whose details are hidden, and the summaries above or to the left.
+fn outline(v: &Json) -> Option<Item> {
+    let col = |c: u32| gridcraft_core::addr::col_to_letters(c);
+    let mut parts = Vec::new();
+    let mut j = json!({});
+    let mut collapsed: Vec<String> = Vec::new();
+    for (key, columns) in [("rows", false), ("cols", true)] {
+        let name = |lo: u32, hi: u32| {
+            if columns {
+                format!("{}:{}", col(lo), col(hi))
+            } else {
+                format!("{}:{}", lo + 1, hi + 1)
+            }
+        };
+        let lines: Vec<(u32, u64, bool)> = v[key]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|l| {
+                        Some((l[0].as_u64()? as u32, l[1].as_u64()?, l[2].as_u64()? == 1))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut runs: Vec<(u32, u32, u64)> = Vec::new();
+        for (i, level, shut) in &lines {
+            if *shut {
+                collapsed.push(name(*i, *i));
+            }
+            if *level == 0 {
+                continue;
+            }
+            match runs.last_mut() {
+                Some(last) if last.1 + 1 == *i && last.2 == *level => last.1 = *i,
+                _ => runs.push((*i, *i, *level)),
+            }
+        }
+        if runs.is_empty() {
+            continue;
+        }
+        // (The first of them in the text; all of them in the JSON.)
+        let mut shown: Vec<String> = runs
+            .iter()
+            .take(12)
+            .map(|(lo, hi, level)| {
+                ras_i18n::trf!(
+                    "{}（レベル {}）",
+                    "{} (level {})",
+                    name(*lo, *hi),
+                    level + 1
+                )
+            })
+            .collect();
+        if runs.len() > 12 {
+            shown.push("…".into());
+        }
+        parts.push(format!(
+            "{} {}",
+            if columns {
+                ras_i18n::tr!("列", "columns")
+            } else {
+                ras_i18n::tr!("行", "rows")
+            },
+            shown.join(ras_i18n::tr!("・", ", "))
+        ));
+        j[if columns { "columns" } else { "rows" }] = runs
+            .iter()
+            .map(|(lo, hi, level)| json!({ "range": name(*lo, *hi), "level": level + 1 }))
+            .collect();
+    }
+    if !collapsed.is_empty() {
+        let mut shown: Vec<&str> = collapsed.iter().take(12).map(String::as_str).collect();
+        if collapsed.len() > 12 {
+            shown.push("…");
+        }
+        parts.push(ras_i18n::trf!(
+            "詳細を表示しない {}",
+            "detail hidden at {}",
+            shown.join(ras_i18n::tr!("・", ", "))
+        ));
+        j["collapsed"] = json!(collapsed);
+    }
+    if v["below"].as_bool() == Some(false) {
+        parts.push(ras_i18n::tr!("集計行は詳細の上", "summary rows above the detail").into());
+        j["summaryBelow"] = json!(false);
+    }
+    if v["right"].as_bool() == Some(false) {
+        parts.push(ras_i18n::tr!("集計列は詳細の左", "summary columns left of the detail").into());
+        j["summaryRight"] = json!(false);
+    }
+    (!parts.is_empty()).then(|| Item {
+        kind: Kind::Outline,
+        key: String::new(),
+        text: parts.join(ras_i18n::tr!("、", ", ")),
+        json: j,
+    })
+}
+
 /// A protected sheet: whether it has a password, and what it still allows besides selecting cells.
 fn protection(p: &Json) -> Item {
     let password = p["password"].as_bool() == Some(true);
@@ -481,6 +589,7 @@ mod tests {
         assert_eq!(shape["topLeftCell"], "F3");
         assert_eq!(data["window"]["freeze"], "B2");
         assert_eq!(data["protection"]["password"], false);
+        assert_eq!(data["outline"], serde_json::Value::Null);
 
         let mut a = Book::open_bytes(&before).unwrap();
         let d = diff_files(

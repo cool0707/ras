@@ -1047,6 +1047,11 @@
                 case "printArea":
                 case "pageBreak":
                     return false;
+                // (Excel offers neither on a protected sheet.)
+                case "group":
+                case "ungroup":
+                case "outline":
+                    return true;
                 case "showAll":
                     return !allow.autoFilter;
                 case "set":

@@ -73,7 +73,7 @@ pub enum BreakChange {
 }
 
 /// The attributes of a start tag (as written, values escaped), each set (Some) or taken away.
-fn retag(doc: &str, el: &El, changes: &[(&str, Option<String>)]) -> String {
+pub(super) fn retag(doc: &str, el: &El, changes: &[(&str, Option<String>)]) -> String {
     let mut attrs: Vec<(String, String)> = scan::attrs(doc, el.open.clone())
         .into_iter()
         .map(|(k, v)| (k.to_string(), doc[v].to_string()))
@@ -99,7 +99,7 @@ fn retag(doc: &str, el: &El, changes: &[(&str, Option<String>)]) -> String {
     tag
 }
 
-fn read_sheet<'a>(sheet: &'a Sheet) -> Result<El<'a>> {
+pub(super) fn read_sheet<'a>(sheet: &'a Sheet) -> Result<El<'a>> {
     scan::tree(&sheet.doc, &["sheetData", "extLst"])
         .ok_or_else(|| ras_i18n::trf!("{} を読み取れません", "Cannot read {}", sheet.part))
 }

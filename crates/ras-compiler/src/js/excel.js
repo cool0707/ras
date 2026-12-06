@@ -140,6 +140,15 @@ module.exports = function createExcel(rt, addon, options) {
             throw new RasError(String((e && e.message) || e), 1004, "Microsoft Excel");
         }
     }
+    /** Runs `f`; what the workbook refuses is Excel's run-time error 1004 saying `message`. */
+    function refused(message, f) {
+        try {
+            return f();
+        } catch (e) {
+            if (e instanceof RasError && e.code !== 1004) throw e;
+            throw new RasError(message, 1004, "Microsoft Excel");
+        }
+    }
     function toBook(v) {
         if (v === undefined || v === null) return null;
         switch (typeof v) {
@@ -1390,6 +1399,77 @@ module.exports = function createExcel(rt, addon, options) {
             this.$each((a, b, i) => b.setHidden(i, columns, ...span(a), hidden), true);
             calculated(this.$sheet.$wb, false);
         }
+        // ---- the outline (データ > アウトライン): groups of whole rows or columns
+        /**
+         * Whether an outline member is about the columns: of `Rows` / `Columns`, or of whole rows
+         * or columns. Of other cells null (`loose`: the columns, as `Group` takes them in Excel).
+         */
+        $outlineColumns(loose) {
+            if (this.$mode === "rows") return false;
+            if (this.$mode === "cols") return true;
+            if (this.$isRows()) return false;
+            if (this.$isCols()) return true;
+            return loose ? true : null;
+        }
+        $grouped(on) {
+            const columns = this.$outlineColumns(true);
+            objectsOf(this.$sheet);
+            const message = on ? L("Range クラスの Group メソッドが失敗しました。", "Group method of Range class failed") : L("Range クラスの Ungroup メソッドが失敗しました。", "Ungroup method of Range class failed");
+            refused(message, () => this.$each((a, b, i) => b.groupLines(i, columns, ...(columns ? [a.$c1, a.$c2] : [a.$r1, a.$r2]), on), true));
+            return true;
+        }
+        /** `Group`: the rows (the columns) one level deeper in the outline; of cells, their columns. */
+        Group() {
+            return this.$grouped(true);
+        }
+        Ungroup() {
+            return this.$grouped(false);
+        }
+        /** `OutlineLevel`: 1 (in no group) to 8, of rows or columns; Null when they differ. */
+        get OutlineLevel() {
+            const columns = this.$outlineColumns(false);
+            if (columns === null) throw new RasError(L("Range クラスの OutlineLevel プロパティを取得できません。", "Unable to get the OutlineLevel property of the Range class"), 1004, "Microsoft Excel");
+            const level = book(() => this.$book.outlineLevel(this.$i, columns, ...(columns ? [this.$c1, this.$c2] : [this.$r1, this.$r2])));
+            return level === null ? rt.Null : level;
+        }
+        set OutlineLevel(v) {
+            const columns = this.$outlineColumns(false);
+            const message = L("Range クラスの OutlineLevel プロパティを設定できません。", "Unable to set the OutlineLevel property of the Range class");
+            if (columns === null) throw new RasError(message, 1004, "Microsoft Excel");
+            const level = rt.cnum(v);
+            objectsOf(this.$sheet);
+            refused(message, () => this.$each((a, b, i) => b.setOutlineLevel(i, columns, ...(columns ? [a.$c1, a.$c2] : [a.$r1, a.$r2]), level), true));
+        }
+        /**
+         * `ShowDetail` of one row or column: false when the rows (columns) it sums up are
+         * hidden. Set, they are hidden or shown again; a row of a group stands for the row that
+         * sums the group up.
+         */
+        $detailLine(message) {
+            const columns = this.$outlineColumns(false);
+            const one = columns === null ? false : this.$rest.length === 0 && (columns ? this.$c1 === this.$c2 : this.$r1 === this.$r2);
+            if (!one) throw new RasError(message, 1004, "Microsoft Excel");
+            return [columns, columns ? this.$c1 : this.$r1];
+        }
+        get ShowDetail() {
+            const [columns, at] = this.$detailLine(L("Range クラスの ShowDetail プロパティを取得できません。", "Unable to get the ShowDetail property of the Range class"));
+            return book(() => this.$book.showDetail(this.$i, columns, at));
+        }
+        set ShowDetail(v) {
+            const message = L("Range クラスの ShowDetail プロパティを設定できません。", "Unable to set the ShowDetail property of the Range class");
+            const [columns, at] = this.$detailLine(message);
+            const show = rt.cbool(v);
+            objectsOf(this.$sheet);
+            refused(message, () => this.$each((a, b, i) => b.setShowDetail(i, columns, at, show), true));
+            calculated(this.$sheet.$wb, false);
+        }
+        /** `ClearOutline`: the rows and columns of the range (of one cell: of the sheet) in no group. */
+        ClearOutline() {
+            objectsOf(this.$sheet);
+            this.$each((a, b, i) => b.clearOutline(i, a.$bounds()), true);
+            calculated(this.$sheet.$wb, false);
+            return true;
+        }
         get Style() {
             const v = remembered(this.$sheet.$formats, this.$key).get("style");
             return v === undefined ? "Normal" : v;
@@ -1722,6 +1802,10 @@ module.exports = function createExcel(rt, addon, options) {
         ResetAllPageBreaks() {
             this.$wb.$changed();
             book(() => this.$wb.$book.resetPageBreaks(this.$index()));
+        }
+        /** `Outline`: the groups of the sheet's rows and columns. */
+        get Outline() {
+            return new Outline(this);
         }
         /** `ListObjects`: the tables of the sheet. */
         get ListObjects() {
@@ -2914,6 +2998,67 @@ module.exports = function createExcel(rt, addon, options) {
 
     const PAGE_BREAK_MANUAL = -4135;
     const PAGE_BREAK_AUTOMATIC = -4105;
+    /**
+     * `Worksheet.Outline`: the levels of the groups shown (`ShowLevels`) and where the rows and
+     * columns that sum the groups up are (`SummaryRow`, `SummaryColumn`).
+     */
+    class Outline {
+        constructor(sheet) {
+            this.$sheet = sheet;
+        }
+        get $typeName() {
+            return "Outline";
+        }
+        get Parent() {
+            return this.$sheet;
+        }
+        get Application() {
+            return appProxy;
+        }
+        get $summary() {
+            return book(() => this.$sheet.$wb.$book.outlineSummary(this.$sheet.$index()));
+        }
+        /** (On a sheet with a table Excel refuses both, error 1004.) */
+        $setSummary(below, right) {
+            this.$sheet.$wb.$changed();
+            const message = below === null ? L("Outline クラスの SummaryColumn プロパティを設定できません。", "Unable to set the SummaryColumn property of the Outline class") : L("Outline クラスの SummaryRow プロパティを設定できません。", "Unable to set the SummaryRow property of the Outline class");
+            refused(message, () => book(() => this.$sheet.$wb.$book.setOutlineSummary(this.$sheet.$index(), below, right)));
+        }
+        /** `ShowLevels`: the rows and the columns down to a level (1 to 8) shown; 0 or nothing leaves them. */
+        ShowLevels(rowLevels, columnLevels) {
+            const message = L("Outline クラスの ShowLevels メソッドが失敗しました。", "ShowLevels method of Outline class failed");
+            if (opt(rowLevels) === undefined && opt(columnLevels) === undefined) throw new RasError(message, 1004, "Microsoft Excel");
+            const [rows, cols] = [number(rowLevels, 0), number(columnLevels, 0)];
+            objectsOf(this.$sheet);
+            this.$sheet.$wb.$changed();
+            refused(message, () => book(() => this.$sheet.$wb.$book.showLevels(this.$sheet.$index(), rows, cols)));
+            calculated(this.$sheet.$wb, false);
+            return true;
+        }
+        /** `SummaryRow`: xlSummaryBelow 1 (the rows that sum a group up are below it) or xlSummaryAbove 0. */
+        get SummaryRow() {
+            return this.$summary[0] ? 1 : 0;
+        }
+        set SummaryRow(v) {
+            // (Excel takes any other number as xlSummaryBelow.)
+            this.$setSummary(rt.cnum(v) !== 0, null);
+        }
+        /** `SummaryColumn`: xlSummaryOnRight -4152 or xlSummaryOnLeft -4131. */
+        get SummaryColumn() {
+            return this.$summary[1] ? -4152 : -4131;
+        }
+        set SummaryColumn(v) {
+            this.$setSummary(null, rt.cnum(v) !== -4131);
+        }
+        /** `AutomaticStyles`: kept while the program runs (the styles of the levels are Excel's). */
+        get AutomaticStyles() {
+            return !!this.$sheet.$outlineStyles;
+        }
+        set AutomaticStyles(v) {
+            this.$sheet.$outlineStyles = rt.cbool(v);
+        }
+    }
+
     /**
      * `HPageBreaks` (`VPageBreaks`): where each page after the first starts, of the first area
      * printed — those Excel works out (`xlPageBreakAutomatic`) and those set by hand
@@ -6178,7 +6323,7 @@ module.exports = function createExcel(rt, addon, options) {
     const classes = {
         Application, Workbooks, Workbook, Sheets, Worksheet, Range, Names, Name, Sort: SortState, Hyperlinks, Hyperlink, Comments, Comment, ListObjects, ListObject, ListColumn, Validation,
         FormatConditions, FormatCondition, OLEObjects, OLEObject, Shapes, Shape: FormControl, ControlFormat, Window, Windows, Characters: CellCharacters,
-        HPageBreaks: PageBreaks, VPageBreaks: PageBreaks, HPageBreak: PageBreak, VPageBreak: PageBreak,
+        HPageBreaks: PageBreaks, VPageBreaks: PageBreaks, HPageBreak: PageBreak, VPageBreak: PageBreak, Outline,
     };
     // The objects the stand-in makes as it goes (not of a class): one of each, made without a
     // workbook, by the name of their class (Excel's, or Office's).

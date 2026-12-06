@@ -84,7 +84,36 @@ body { display: flex; flex-direction: column; background: var(--surface); color:
 #fxlabel { flex: none; align-self: center; padding: 0 8px; border-right: 1px solid var(--line); color: var(--muted-fg); font: italic 13px/1 Georgia, "Times New Roman", serif; }
 #main { flex: 1; display: flex; min-height: 0; }
 /* (The grid's area is the sheet's: white where it has no cells.) */
-#grid { flex: 1; overflow: auto; background: #fff; }
+#grid { grid-area: 2 / 2; min-width: 0; min-height: 0; overflow: auto; background: #fff; }
+/* The gutters of the outline (データ > アウトライン): above the grid and left of it, with the
+   buttons of the levels beside the headers; they follow the grid as it is scrolled. */
+#gridbox { flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+#olcorner, #olcols, #olrows { position: relative; overflow: hidden; background: var(--head); user-select: none; }
+#olcorner { grid-area: 1 / 1; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+#olcols { grid-area: 1 / 2; border-bottom: 1px solid var(--line); }
+#olrows { grid-area: 2 / 1; border-right: 1px solid var(--line); }
+#olcorner[hidden], #olcols[hidden], #olrows[hidden] { display: none; }
+.ollevels { position: absolute; left: 0; top: 0; z-index: 2; background: var(--head); }
+#olrows .ollevels { width: 100%; border-bottom: 1px solid var(--line); }
+#olcols .ollevels { height: 100%; border-right: 1px solid var(--line); }
+.ollevel, .olbtn { position: absolute; box-sizing: border-box; width: 13px; height: 13px; margin: 0; padding: 0; border: 1px solid var(--head-text); border-radius: 1px; background: var(--surface); color: var(--fg); font: 10px/11px "Segoe UI", Arial, sans-serif; text-align: center; cursor: pointer; }
+.ollevel:disabled, .olbtn:disabled { cursor: default; }
+.ollevel:hover:enabled, .olbtn:hover:enabled { border-color: var(--accent); color: var(--accent); }
+#olrows .ollevel { bottom: 5px; }
+#olcols .ollevel { right: 7px; }
+.olbtn { font: bold 12px/10px "Segoe UI", Arial, sans-serif; }
+.ollane { position: absolute; inset: 0; overflow: hidden; }
+.olmoving, .olfrozen { position: absolute; left: 0; top: 0; }
+#olrows .olmoving, #olrows .olfrozen { width: 100%; }
+#olcols .olmoving, #olcols .olfrozen { height: 100%; }
+.olfrozen { z-index: 1; background: var(--head); }
+/* The line of a group: along it, with a tick at the end away from its summary. */
+.olline { position: absolute; box-sizing: border-box; pointer-events: none; }
+#olrows .olline { width: 5px; border-left: 1px solid var(--head-text); border-top: 1px solid var(--head-text); }
+#olrows .olline.before { border-top: 0; border-bottom: 1px solid var(--head-text); }
+#olcols .olline { height: 5px; border-top: 1px solid var(--head-text); border-left: 1px solid var(--head-text); }
+#olcols .olline.before { border-left: 0; border-right: 1px solid var(--head-text); }
+.dlg.groupdlg label.radio, .dlg.outlinedlg label { display: block; margin: 4px 0; }
 #side { width: 280px; border-left: 1px solid var(--line); overflow: auto; padding: 6px 8px; }
 #side h2 { font-size: 13px; margin: 4px 0 6px; }
 #side .sheet { margin: 8px 0 2px; font-weight: bold; }

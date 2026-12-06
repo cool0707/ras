@@ -411,6 +411,15 @@ pub const METHODS: &[&str] = &[
     "setHidden",
     "autoFit",
     "hidden",
+    "groupLines",
+    "outlineLevel",
+    "setOutlineLevel",
+    "showDetail",
+    "setShowDetail",
+    "showLevels",
+    "clearOutline",
+    "outlineSummary",
+    "setOutlineSummary",
     "visibleAreas",
     "specialCells",
     "format",
@@ -686,6 +695,88 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
                 a.u(2).saturating_sub(1),
                 a.u(3).saturating_sub(1)
             )))
+        }
+        // The outline: lines (rows, or columns with `columns`) numbered from 1.
+        "groupLines" => {
+            let i = sheet(b, a.u(0))?;
+            b.group_lines(
+                i,
+                a.b(1),
+                a.u(2).saturating_sub(1),
+                a.u(3).saturating_sub(1),
+                a.b(4),
+            )
+            .map(|()| Json::Null)
+        }
+        "outlineLevel" => {
+            let i = sheet(b, a.u(0))?;
+            b.outline_level(
+                i,
+                a.b(1),
+                a.u(2).saturating_sub(1),
+                a.u(3).saturating_sub(1),
+            )
+            .map(|l| json!(l))
+        }
+        "setOutlineLevel" => {
+            let i = sheet(b, a.u(0))?;
+            let level = a.f(4);
+            if !(1.0..=8.0).contains(&level) || level.fract() != 0.0 {
+                return Err(ras_i18n::tr!(
+                    "アウトラインのレベルは 1 から 8 です",
+                    "An outline level is 1 to 8"
+                )
+                .into());
+            }
+            b.set_outline_level(
+                i,
+                a.b(1),
+                a.u(2).saturating_sub(1),
+                a.u(3).saturating_sub(1),
+                level as u8,
+            )
+            .map(|()| Json::Null)
+        }
+        "showDetail" => {
+            let i = sheet(b, a.u(0))?;
+            b.show_detail(i, a.b(1), a.u(2).saturating_sub(1))
+                .map(|d| json!(d))
+        }
+        "setShowDetail" => {
+            let i = sheet(b, a.u(0))?;
+            b.set_show_detail(i, a.b(1), a.u(2).saturating_sub(1), a.b(3))
+                .map(|()| Json::Null)
+        }
+        "showLevels" => {
+            let i = sheet(b, a.u(0))?;
+            let level = |n: f64| -> Result<u8> {
+                if (0.0..=8.0).contains(&n) && n.fract() == 0.0 {
+                    Ok(n as u8)
+                } else {
+                    Err(ras_i18n::tr!(
+                        "アウトラインのレベルは 1 から 8 です",
+                        "An outline level is 1 to 8"
+                    )
+                    .into())
+                }
+            };
+            b.show_levels(i, level(a.f(1))?, level(a.f(2))?)
+                .map(|()| Json::Null)
+        }
+        "clearOutline" => {
+            let i = sheet(b, a.u(0))?;
+            let r = range_json(a.at(1), false)?.map(|(_, r)| r);
+            b.clear_outline(i, r).map(|()| Json::Null)
+        }
+        "outlineSummary" => {
+            let i = sheet(b, a.u(0))?;
+            let (below, right) = b.outline_summary(i);
+            Ok(json!([below, right]))
+        }
+        "setOutlineSummary" => {
+            let i = sheet(b, a.u(0))?;
+            b.set_outline_summary(i, a.at(1).as_bool(), a.at(2).as_bool())
+                .map(|()| Json::Null)
         }
         "visibleAreas" => {
             let (i, r) = a.sheet_range(b, 0)?;

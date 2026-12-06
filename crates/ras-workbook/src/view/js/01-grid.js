@@ -697,6 +697,7 @@
             new ResizeObserver(() => {
                 alignPatterns(v);
                 placePages(v);
+                placeOutline(v);
             }).observe(table);
 
         function makeCell(tr, r, c, i) {
@@ -943,6 +944,7 @@
         placeObjects(v);
         placeFrozenLines(v);
         placePages(v);
+        placeOutline(v);
         showViewMode();
         // The zoom the sheet had here, else the file's.
         const zoom = zooms[sheet.name] || sheet.zoom || 100;
@@ -1056,6 +1058,7 @@
         zooms[v.sheet.name] = pct;
         remember({ zooms });
         showZoom();
+        placeOutline(v);
         if (keep !== false) scrollTo(x * z, y * z);
         // (Smaller: more of the grid in the window.)
         else more();

@@ -34,7 +34,7 @@
             pane = el("div");
             pane.id = "pane";
             pane.dataset.vscodeContext = JSON.stringify({ preventDefaultContextMenuItems: true });
-            $("main").insertBefore(pane, $("grid").nextSibling);
+            $("main").insertBefore(pane, $("gridbox").nextSibling);
         }
         // (A field being typed into keeps what is typed until the object changes; the cells'
         // formats change only as the page is drawn again.)

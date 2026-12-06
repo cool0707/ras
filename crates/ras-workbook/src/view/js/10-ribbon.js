@@ -363,6 +363,10 @@
         pageBreakView: '<rect x="1.5" y="1.5" width="13" height="13" fill="#a0a0a0" stroke="none"/><rect x="2.5" y="2.5" width="8" height="11" fill="#fff" stroke="#0000d0"/><path d="M2.5 8h8" stroke="#0000d0" stroke-dasharray="1.5 1"/>',
         printArea: '<rect x="2.5" y="1.5" width="11" height="13"/><rect x="4.5" y="4" width="7" height="6" stroke-dasharray="1.5 1"/><path d="M4.5 12h7"/>',
         pageBreaks: '<path d="M3.5 1.5h9v5h-9zM3.5 9.5h9v5h-9z"/><path d="M1 8h14" stroke-dasharray="2 1.2"/>',
+        group: '<path d="M6.5 3h8M6.5 6.5h8M6.5 10h8M6.5 13.5h8"/><path d="M4 6.5H2.5v7H4"/><path d="M1 3h3M2.5 1.5v3" stroke-width="1.4"/>',
+        ungroup: '<path d="M6.5 3h8M6.5 6.5h8M6.5 10h8M6.5 13.5h8"/><path d="M4 6.5H2.5v7H4"/><path d="M1 3h3" stroke-width="1.4"/>',
+        showDetail: '<rect x="1.5" y="1.5" width="6" height="6"/><path d="M3 4.5h3M4.5 3v3"/><path d="M10 4.5h4.5M10 9h4.5M10 13h4.5M4.5 9v4h2.5"/>',
+        hideDetail: '<rect x="1.5" y="1.5" width="6" height="6"/><path d="M3 4.5h3"/><path d="M10 4.5h4.5"/>',
         controls: '<rect x="1.5" y="2.5" width="6" height="4" rx=".8"/><rect x="9.5" y="2.5" width="5" height="5"/><path d="m10.5 5 1.2 1.2 1.8-2.2"/><circle cx="4.5" cy="11.5" r="2.5"/><rect x="9" y="9.5" width="5.5" height="4"/>',
     };
     function icon(name, large) {
@@ -1136,6 +1140,41 @@
                 item(pop, T("入力規則マークのクリア", "Clear Validation Circles"), () => markInvalid(false));
             },
         });
+        group(dataTab, T("アウトライン", "Outline"));
+        launcher(T("アウトラインの設定: 集計行・集計列をデータの下・右に置くかどうかを設定します", "Outline settings: whether the summary rows and columns are below and to the right of the detail"), askOutlineSettings);
+        button("group", {
+            icon: "group",
+            label: T("グループ化", "Group"),
+            large: true,
+            split: true,
+            edits: true,
+            title: T("グループ化（Shift+Alt+→）: 選択した行または列をグループにまとめ、折りたたんだり展開したりできるようにします", "Group (Shift+Alt+Right): groups the selected rows or columns so that they can be collapsed and expanded"),
+            moreTitle: T("グループ化", "Group"),
+            act: () => groupSel(true),
+            menu: (anchor) => {
+                const pop = openPop(anchor, "groups");
+                item(pop, T("グループ化…", "Group…"), () => groupSel(true), "Shift+Alt+→");
+            },
+        });
+        button("ungroup", {
+            icon: "ungroup",
+            label: T("グループ\n解除", "Ungroup"),
+            large: true,
+            split: true,
+            cls: "two",
+            edits: true,
+            title: T("グループ解除（Shift+Alt+←）: 選択した行または列のグループを解除します", "Ungroup (Shift+Alt+Left): ungroups the selected rows or columns"),
+            moreTitle: T("グループ解除", "Ungroup"),
+            act: () => groupSel(false),
+            menu: (anchor) => {
+                const pop = openPop(anchor, "groups");
+                item(pop, T("グループ解除…", "Ungroup…"), () => groupSel(false), "Shift+Alt+←");
+                item(pop, T("アウトラインのクリア", "Clear Outline"), clearOutline).disabled = !(view && view.sheet.outline);
+            },
+        });
+        stack();
+        button("showDetail", { icon: "showDetail", label: T("詳細データの表示", "Show Detail"), showLabel: true, title: T("詳細データの表示: 折りたたまれているグループの行・列を表示します", "Show Detail: shows the rows or columns of a collapsed group"), edits: true, act: () => showDetail(true) });
+        button("hideDetail", { icon: "hideDetail", label: T("詳細を表示しない", "Hide Detail"), showLabel: true, title: T("詳細を表示しない: グループの行・列を折りたたみます", "Hide Detail: collapses the rows or columns of a group"), edits: true, act: () => showDetail(false) });
 
         // ---- 表示
         const viewTab = tab("view", T("表示", "View"));

@@ -5383,3 +5383,164 @@ fn the_window_split_as_excel_splits_it() {
     let out = apply(&out, &ops(r#"{"op":"split","off":true}"#)).unwrap();
     assert!(!part(&out, SHEET1).contains("<pane"));
 }
+
+/// Whether the tag that starts with `start` has the attributes `attrs` (in any order).
+fn tag_has(doc: &str, start: &str, attrs: &[&str]) -> bool {
+    doc.find(start).is_some_and(|at| {
+        let tag = &doc[at..at + doc[at..].find('>').unwrap_or(0)];
+        attrs.iter().all(|a| tag.contains(a))
+    })
+}
+
+#[test]
+fn rows_and_columns_grouped_and_their_details_hidden() {
+    // Rows 2:5 under the total of row 6, and columns B:C; written as Excel writes them.
+    let out = edit(
+        r#"[{"op":"group","range":"2:5"},{"op":"group","range":"3:4"},{"op":"group","range":"B:C"}]"#,
+    );
+    let doc = part(&out, "xl/worksheets/sheet1.xml");
+    assert!(
+        doc.contains(
+            r#"<sheetFormatPr defaultRowHeight="15" outlineLevelRow="2" outlineLevelCol="1"/>"#
+        ),
+        "{doc}"
+    );
+    assert!(doc.contains(r#"<row r="2" outlineLevel="1">"#), "{doc}");
+    assert!(doc.contains(r#"<row r="3" outlineLevel="2">"#), "{doc}");
+    assert!(
+        doc.contains(r#"<col min="2" max="3" width="9.140625" outlineLevel="1"/>"#),
+        "{doc}"
+    );
+    let sheet = &view(&out)["sheets"][0];
+    assert_eq!(
+        sheet["outline"]["rows"],
+        json!([[1, 1, 0], [2, 2, 0], [3, 2, 0], [4, 1, 0]])
+    );
+    assert_eq!(sheet["outline"]["cols"], json!([[1, 1, 0], [2, 1, 0]]));
+    // The details of row 6 hidden, and those of row 5 from a row of its group; shown again.
+    let shut = apply(&out, &ops(r#"{"op":"outline","range":"6:6","show":false}"#)).unwrap();
+    let doc = part(&shut, "xl/worksheets/sheet1.xml");
+    assert!(
+        tag_has(
+            &doc,
+            r#"<row r="2""#,
+            &[r#"hidden="1""#, r#"outlineLevel="1""#]
+        ),
+        "{doc}"
+    );
+    assert!(
+        tag_has(
+            &doc,
+            r#"<row r="5""#,
+            &[r#"hidden="1""#, r#"outlineLevel="1""#]
+        ),
+        "{doc}"
+    );
+    assert!(doc.contains(r#"<row r="6" collapsed="1">"#), "{doc}");
+    assert_eq!(view(&shut)["sheets"][0]["rowHeights"][2], json!(0.0));
+    let open = apply(&shut, &ops(r#"{"op":"outline","range":"6:6","show":true}"#)).unwrap();
+    assert_eq!(
+        view(&open)["sheets"][0]["outline"],
+        view(&out)["sheets"][0]["outline"]
+    );
+    assert!(!part(&open, "xl/worksheets/sheet1.xml").contains("hidden"));
+    let inner = apply(&out, &ops(r#"{"op":"outline","range":"3:3","show":false}"#)).unwrap();
+    let doc = part(&inner, "xl/worksheets/sheet1.xml");
+    assert!(doc.contains(r#"<row r="2" outlineLevel="1">"#), "{doc}");
+    assert!(
+        tag_has(
+            &doc,
+            r#"<row r="4""#,
+            &[r#"hidden="1""#, r#"outlineLevel="2""#]
+        ),
+        "{doc}"
+    );
+    assert!(
+        tag_has(
+            &doc,
+            r#"<row r="5""#,
+            &[r#"outlineLevel="1""#, r#"collapsed="1""#]
+        ),
+        "{doc}"
+    );
+    let levels = apply(
+        &out,
+        &ops(r#"{"op":"outline","rowLevels":2,"columnLevels":1}"#),
+    )
+    .unwrap();
+    let doc = part(&levels, "xl/worksheets/sheet1.xml");
+    assert!(doc.contains(r#"<row r="2" outlineLevel="1">"#), "{doc}");
+    assert!(
+        tag_has(
+            &doc,
+            r#"<row r="3""#,
+            &[r#"hidden="1""#, r#"outlineLevel="2""#]
+        ),
+        "{doc}"
+    );
+    assert!(
+        tag_has(
+            &doc,
+            r#"<row r="5""#,
+            &[r#"outlineLevel="1""#, r#"collapsed="1""#]
+        ),
+        "{doc}"
+    );
+    assert!(
+        tag_has(
+            &doc,
+            r#"<col min="2" max="3""#,
+            &[r#"hidden="1""#, r#"outlineLevel="1""#]
+        ),
+        "{doc}"
+    );
+    assert!(
+        tag_has(
+            &doc,
+            r#"<col min="4" max="4""#,
+            &[r#"style="1""#, r#"collapsed="1""#]
+        ),
+        "{doc}"
+    );
+    // The summaries above and to the left; a level given; the outline cleared.
+    let above = apply(&out, &ops(r#"[{"op":"outline","summaryBelow":false,"summaryRight":false},{"op":"outline","range":"8:9","level":3}]"#)).unwrap();
+    let doc = part(&above, "xl/worksheets/sheet1.xml");
+    assert!(
+        doc.contains(
+            r#"<sheetPr codeName="Sheet1"><outlinePr summaryBelow="0" summaryRight="0"/></sheetPr>"#
+        ),
+        "{doc}"
+    );
+    assert!(
+        doc.contains(r#"<row r="8" outlineLevel="2">"#)
+            && doc.contains(r#"<row r="9" outlineLevel="2"/>"#),
+        "{doc}"
+    );
+    let sheet = &view(&above)["sheets"][0];
+    assert_eq!(
+        (
+            sheet["outline"]["below"].clone(),
+            sheet["outline"]["right"].clone()
+        ),
+        (json!(false), json!(false))
+    );
+    let shut = apply(
+        &above,
+        &ops(r#"{"op":"outline","range":"A:A","show":false}"#),
+    )
+    .unwrap();
+    assert_eq!(
+        view(&shut)["sheets"][0]["outline"]["cols"][0],
+        json!([0, 0, 1])
+    );
+    let clear = apply(&above, &ops(r#"{"op":"outline","clear":true}"#)).unwrap();
+    let doc = part(&clear, "xl/worksheets/sheet1.xml");
+    assert!(!doc.contains("outlineLevel"), "{doc}");
+    assert_eq!(view(&clear)["sheets"][0]["outline"], json!(null));
+    // What cannot be done says why.
+    assert!(refused(r#"{"op":"ungroup","range":"2:5"}"#).contains("グループ化されていない"));
+    assert!(refused(r#"{"op":"outline","range":"9:9","show":false}"#).contains("集計行"));
+    assert!(parse_ops(&json!({"op":"group","range":"A1:B2"}), Some("Data")).is_err());
+    assert!(parse_ops(&json!({"op":"outline","rowLevels":9}), Some("Data")).is_err());
+    assert!(parse_ops(&json!({"op":"outline"}), Some("Data")).is_err());
+}

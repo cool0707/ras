@@ -409,8 +409,8 @@ pub(super) enum Width {
 }
 
 /// A change of what a column is given: the column, and what it has now (its width, hidden, the
-/// `xf` of its format) or nothing.
-pub(super) type ColumnChange = (u32, Option<(Width, bool, Option<u32>)>);
+/// `xf` of its format, its level in the outline, its group collapsed) or nothing.
+pub(super) type ColumnChange = (u32, Option<(Width, bool, Option<u32>, u8, bool)>);
 
 fn col_runs(doc: &str, cols: &El) -> Vec<(u32, u32, String)> {
     let mut runs = Vec::new();
@@ -486,7 +486,7 @@ pub(super) fn columns_set(
         }
     }
     for (c, now) in changes {
-        let Some((width, hidden, xf)) = now else {
+        let Some((width, hidden, xf, level, collapsed)) = now else {
             continue;
         };
         let had = runs
@@ -515,6 +515,15 @@ pub(super) fn columns_set(
             Some(xf) => attrs.set("style", &xf.to_string()),
             None => attrs.remove("style"),
         }
+        match level {
+            0 => attrs.remove("outlineLevel"),
+            level => attrs.set("outlineLevel", &level.to_string()),
+        }
+        if *collapsed {
+            attrs.set("collapsed", "1");
+        } else {
+            attrs.remove("collapsed");
+        }
         out.push((*c, *c, attrs.text()));
     }
     let xml = cols_xml(p, out);
@@ -526,44 +535,51 @@ pub(super) fn columns_set(
     }
 }
 
-/// The width of the columns and the height of the rows that are given none (`sheetFormatPr`).
-pub(super) fn defaults(doc: &str, root: &El, p: &str, width: f64, height: f64, edits: &mut Edits) {
+/// The width of the columns and the height of the rows that are given none, and (`levels`) the
+/// deepest levels of the outline of the rows and of the columns (`sheetFormatPr`).
+pub(super) fn defaults(
+    doc: &str,
+    root: &El,
+    p: &str,
+    width: f64,
+    height: f64,
+    levels: Option<(u8, u8)>,
+    edits: &mut Edits,
+) {
+    let mut changes: Vec<(&str, Option<String>)> = Vec::new();
+    if width > 0.0 {
+        changes.push(("defaultColWidth", Some(super::number(width))));
+    }
+    if height > 0.0 {
+        changes.push(("defaultRowHeight", Some(super::number(height))));
+        changes.push(("customHeight", Some("1".to_string())));
+    }
+    if let Some((rows, cols)) = levels {
+        changes.push(("outlineLevelRow", (rows > 0).then(|| rows.to_string())));
+        changes.push(("outlineLevelCol", (cols > 0).then(|| cols.to_string())));
+    }
     match root.child("sheetFormatPr") {
         Some(el) => {
-            if width > 0.0 {
-                scan::set_attr(
-                    doc,
-                    el.open.clone(),
-                    "defaultColWidth",
-                    &super::number(width),
-                    edits,
-                );
-            }
-            if height > 0.0 {
-                scan::set_attr(
-                    doc,
-                    el.open.clone(),
-                    "defaultRowHeight",
-                    &super::number(height),
-                    edits,
-                );
-                scan::set_attr(doc, el.open.clone(), "customHeight", "1", edits);
+            let tag = super::page::retag(doc, el, &changes);
+            if tag != doc[el.open.clone()] {
+                edits.replace(el.open.clone(), tag);
             }
         }
         None => {
-            let mut xml = format!(
-                "<{p}sheetFormatPr defaultRowHeight=\"{}\"",
-                super::number(if height > 0.0 {
-                    height
-                } else {
-                    crate::book::DEFAULT_ROW_HEIGHT
-                })
-            );
-            if height > 0.0 {
-                xml.push_str(" customHeight=\"1\"");
+            if height <= 0.0 {
+                changes.insert(
+                    0,
+                    (
+                        "defaultRowHeight",
+                        Some(super::number(crate::book::DEFAULT_ROW_HEIGHT)),
+                    ),
+                );
             }
-            if width > 0.0 {
-                xml.push_str(&format!(" defaultColWidth=\"{}\"", super::number(width)));
+            let mut xml = format!("<{p}sheetFormatPr");
+            for (k, v) in &changes {
+                if let Some(v) = v {
+                    xml.push_str(&format!(" {k}=\"{v}\""));
+                }
             }
             xml.push_str("/>");
             if let Some(next) = root.child("cols").or_else(|| root.child("sheetData")) {

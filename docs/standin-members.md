@@ -4,7 +4,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 互換レイヤーに無いオブジェクト（`Excel.Chart`・`Excel.ChartObject`・`Excel.ChartObjects`）は、RAS 上の実行では得られません。プログラムにその型を書くと `ras check --target stand-in` で警告されます。
 
-725 / 1091 個のメンバーを互換レイヤーで使えます。
+731 / 1091 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -518,7 +518,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Range
 
-93 / 131 個
+98 / 131 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -545,7 +545,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `clearFormats` | `Range.ClearFormats` | ✓ |
 | `clearHyperlinks` | `Range.ClearHyperlinks` | ✓ |
 | `clearNotes` | `Range.ClearNotes` | ✗ |
-| `clearOutline` | `Range.ClearOutline` | ✗ |
+| `clearOutline` | `Range.ClearOutline` | ✓ |
 | `column` | `Range.Column` | ✓ |
 | `columnDifferences` | `Range.ColumnDifferences` | ✗ |
 | `columns` | `Range.Columns` | ✓ |
@@ -585,7 +585,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `formulaLocal` | `Range.FormulaLocal` | ✓ |
 | `formulaR1C1` | `Range.FormulaR1C1` | ✓ |
 | `formulaR1C1Local` | `Range.FormulaR1C1Local` | ✗ |
-| `group` | `Range.Group` | ✗ |
+| `group` | `Range.Group` | ✓ |
 | `hasArray` | `Range.HasArray` | ✗ |
 | `hasFormula` | `Range.HasFormula` | ✓ |
 | `height` | `Range.Height` | ✓ |
@@ -611,7 +611,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `numberFormatLocal` | `Range.NumberFormatLocal` | ✓ |
 | `offset` | `Range.Offset` | ✓ |
 | `orientation` | `Range.Orientation` | ✓ |
-| `outlineLevel` | `Range.OutlineLevel` | ✗ |
+| `outlineLevel` | `Range.OutlineLevel` | ✓ |
 | `pageBreak` | `Range.PageBreak` | ✓ |
 | `parent` | `Range.Parent` | ✓ |
 | `pasteSpecial` | `Range.PasteSpecial` | ✓ |
@@ -633,7 +633,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `rows` | `Range.Rows` | ✓ |
 | `select` | `Range.Select` | ✓ |
 | `show` | `Range.Show` | ✓ |
-| `showDetail` | `Range.ShowDetail` | ✗ |
+| `showDetail` | `Range.ShowDetail` | ✓ |
 | `shrinkToFit` | `Range.ShrinkToFit` | ✓ |
 | `sort` | `Range.Sort` | ✓ |
 | `specialCells` | `Range.SpecialCells` | ✓ |
@@ -642,7 +642,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `text` | `Range.Text` | ✓ |
 | `textToColumns` | `Range.TextToColumns` | ✗ |
 | `top` | `Range.Top` | ✓ |
-| `ungroup` | `Range.Ungroup` | ✗ |
+| `ungroup` | `Range.Ungroup` | ✓ |
 | `unMerge` | `Range.UnMerge` | ✓ |
 | `useStandardHeight` | `Range.UseStandardHeight` | ✗ |
 | `useStandardWidth` | `Range.UseStandardWidth` | ✗ |
@@ -981,7 +981,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.Worksheet
 
-44 / 65 個
+45 / 65 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
@@ -1017,7 +1017,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `names` | `Worksheet.Names` | ✓ |
 | `next` | `Worksheet.Next` | ✓ |
 | `oleObjects` | `Worksheet.OLEObjects` | ✓ |
-| `outline` | `Worksheet.Outline` | ✗ |
+| `outline` | `Worksheet.Outline` | ✓ |
 | `pageSetup` | `Worksheet.PageSetup` | ✓ |
 | `parent` | `Worksheet.Parent` | ✓ |
 | `paste` | `Worksheet.Paste` | ✓ |

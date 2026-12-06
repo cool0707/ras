@@ -167,6 +167,7 @@ fn sheet_json(s: &SheetInfo) -> Json {
         "hyperlinks": of_kind(s, Kind::Link),
         "objects": of_kind(s, Kind::Object),
         "window": of_kind(s, Kind::Window).pop(),
+        "outline": of_kind(s, Kind::Outline).pop(),
         "protection": of_kind(s, Kind::Protection).pop(),
     })
 }

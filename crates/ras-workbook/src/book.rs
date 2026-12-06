@@ -742,6 +742,9 @@ pub struct Book {
     own_formats: HashSet<u32>,
     /// The links to other workbooks (`ext_links`).
     links: ext_links::Links,
+    /// Where the summaries of the groups of a sheet (by its id in the model) are, when not
+    /// below and to the right (`outline`): (below, right, changed since the file was read).
+    summaries: HashMap<u64, (bool, bool, bool)>,
 }
 
 impl Book {
@@ -772,6 +775,7 @@ impl Book {
             book.own_formats = own_formats(&d);
             book.fix_operators(&d);
             book.links = ext_links::Links::read(&d);
+            book.read_summaries(&d);
         }
         if let Some(dir) = std::path::absolute(path)
             .ok()
@@ -803,6 +807,7 @@ impl Book {
             book.own_formats = own_formats(&d);
             book.fix_operators(&d);
             book.links = ext_links::Links::read(&d);
+            book.read_summaries(&d);
         }
         if let Some(dir) = std::path::absolute(path)
             .ok()
@@ -826,6 +831,7 @@ impl Book {
         book.own_formats = own_formats(data);
         book.fix_operators(data);
         book.links = ext_links::Links::read(data);
+        book.read_summaries(data);
         Ok(book)
     }
 
@@ -914,6 +920,7 @@ impl Book {
             advanced: HashMap::new(),
             own_formats: HashSet::new(),
             links: ext_links::Links::default(),
+            summaries: HashMap::new(),
         };
         let mut legacy: Vec<Vec<CellRef>> = vec![Vec::new(); book.model.sheets.len()];
         let mut fresh = Vec::new();
@@ -2385,7 +2392,7 @@ impl Book {
                 path.display()
             )
         })?;
-        let buf = self.write_links(&buf)?;
+        let buf = self.write_summaries(self.write_links(&buf)?)?;
         Ok((path, buf))
     }
 
@@ -2415,6 +2422,8 @@ impl Book {
                     && c.width() == format::DEFAULT_COLUMN_WIDTH
                     && !c.hidden()
                     && !c.best_fit()
+                    && c.outline_level() == 0
+                    && !c.collapsed()
                     && *c.style() == umya_spreadsheet::Style::default()
             };
             let columns = ws.column_dimensions_mut();
@@ -2446,7 +2455,7 @@ impl Book {
         let written = umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf);
         self.widths_back(kept);
         written.map_err(|e| ras_i18n::trf!("保存できません（{e}）", "Cannot save ({e})"))?;
-        self.write_links(&buf)
+        self.write_summaries(self.write_links(&buf)?)
     }
 
     /// Copies the cells of the engine's model into the file.
@@ -2761,6 +2770,7 @@ pub(crate) use format::{DEFAULT_ROW_HEIGHT, width_of_px};
 mod inspect;
 mod links;
 mod notes;
+mod outline;
 mod pages;
 mod paste;
 pub mod rich;

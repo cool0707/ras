@@ -125,6 +125,9 @@ pub struct ColState {
     pub sized: bool,
     pub hidden: bool,
     pub style: usize,
+    /// Its level in the outline (0: in no group), and its group collapsed.
+    pub level: u8,
+    pub collapsed: bool,
 }
 
 /// What a whole row is given.
@@ -136,6 +139,9 @@ pub struct RowState {
     pub custom: bool,
     pub hidden: bool,
     pub style: usize,
+    /// Its level in the outline (0: in no group), and its group collapsed.
+    pub level: u8,
+    pub collapsed: bool,
 }
 
 /// The filter of a sheet.
@@ -343,6 +349,8 @@ impl Book {
                     && c.width() == DEFAULT_COLUMN_WIDTH
                     && !c.hidden()
                     && !c.best_fit()
+                    && c.outline_level() == 0
+                    && !c.collapsed()
                     && *c.style() == plain;
                 if c.col_num() > 0 && !untouched {
                     sheet.cols.insert(
@@ -352,6 +360,8 @@ impl Book {
                             sized: default > 0.0 || c.width() != DEFAULT_COLUMN_WIDTH,
                             hidden: c.hidden(),
                             style: styles.intern(c.style()),
+                            level: c.outline_level(),
+                            collapsed: c.collapsed(),
                         },
                     );
                 }
@@ -362,9 +372,16 @@ impl Book {
                     custom: r.custom_height(),
                     hidden: r.hidden(),
                     style: styles.intern(r.style()),
+                    level: r.outline_level(),
+                    collapsed: r.collapsed(),
                 };
                 if r.row_num() > 0
-                    && (state.custom || state.height > 0.0 || state.hidden || *r.style() != plain)
+                    && (state.custom
+                        || state.height > 0.0
+                        || state.hidden
+                        || state.level > 0
+                        || state.collapsed
+                        || *r.style() != plain)
                 {
                     sheet.rows.insert(r.row_num() - 1, state);
                 }

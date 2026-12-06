@@ -492,6 +492,8 @@
         let done = true;
         if (e.altKey && ctrl && (key === "v" || key === "V")) askPasteSpecial();
         else if (e.altKey && key === "ArrowDown" && (listAt(sel.ar, sel.ac) || {}).type === "list") openList();
+        // (Excel's Shift+Alt+→ and Shift+Alt+←.)
+        else if (e.altKey && e.shiftKey && !ctrl && (key === "ArrowRight" || key === "ArrowLeft")) groupSel(key === "ArrowRight");
         else if (e.altKey) done = false;
         else if (arrows[key]) move(arrows[key][0], arrows[key][1], e.shiftKey, ctrl);
         else if (key === "Tab") move(0, e.shiftKey ? -1 : 1, false);
@@ -552,11 +554,13 @@
             if (view.nrows !== before[0] || view.ncols !== before[1] || view.head !== before[2]) placeFrozenLines(view);
             // Whole rows and columns selected reach as far as the grid is drawn.
             if (view.nrows !== before[0] || view.ncols !== before[1] || view.head !== before[2]) drawBoxes();
+            if (view.nrows !== before[0] || view.ncols !== before[1] || view.head !== before[2]) placeOutline(view);
             remember({ scroll: { sheet: view.sheet.name, x: $("grid").scrollLeft, y: $("grid").scrollTop } });
         });
     };
     $("grid").addEventListener("scroll", more, { passive: true });
     $("grid").addEventListener("scroll", repin, { passive: true });
+    $("grid").addEventListener("scroll", followOutline, { passive: true });
     window.addEventListener("resize", more);
 
     // Columns added after text that runs over them: their gridlines too.

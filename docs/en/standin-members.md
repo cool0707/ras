@@ -4,7 +4,7 @@ Which members of the objects the Excel stand-in of the runs on RAS (`ras run`, `
 
 The stand-in has no objects of `Excel.Chart`, `Excel.ChartObject`, `Excel.ChartObjects`: they are not had when running on RAS. `ras check --target stand-in` warns where the program writes those types.
 
-725 of 1091 members work on the stand-in.
+731 of 1091 members work on the stand-in.
 
 | Mark | Meaning |
 |---|---|
@@ -518,7 +518,7 @@ The stand-in has no objects of `Excel.Chart`, `Excel.ChartObject`, `Excel.ChartO
 
 ## Excel.Range
 
-93 of 131
+98 of 131
 
 | Member | VBA | Stand-in |
 |---|---|---|
@@ -545,7 +545,7 @@ The stand-in has no objects of `Excel.Chart`, `Excel.ChartObject`, `Excel.ChartO
 | `clearFormats` | `Range.ClearFormats` | ✓ |
 | `clearHyperlinks` | `Range.ClearHyperlinks` | ✓ |
 | `clearNotes` | `Range.ClearNotes` | ✗ |
-| `clearOutline` | `Range.ClearOutline` | ✗ |
+| `clearOutline` | `Range.ClearOutline` | ✓ |
 | `column` | `Range.Column` | ✓ |
 | `columnDifferences` | `Range.ColumnDifferences` | ✗ |
 | `columns` | `Range.Columns` | ✓ |
@@ -585,7 +585,7 @@ The stand-in has no objects of `Excel.Chart`, `Excel.ChartObject`, `Excel.ChartO
 | `formulaLocal` | `Range.FormulaLocal` | ✓ |
 | `formulaR1C1` | `Range.FormulaR1C1` | ✓ |
 | `formulaR1C1Local` | `Range.FormulaR1C1Local` | ✗ |
-| `group` | `Range.Group` | ✗ |
+| `group` | `Range.Group` | ✓ |
 | `hasArray` | `Range.HasArray` | ✗ |
 | `hasFormula` | `Range.HasFormula` | ✓ |
 | `height` | `Range.Height` | ✓ |
@@ -611,7 +611,7 @@ The stand-in has no objects of `Excel.Chart`, `Excel.ChartObject`, `Excel.ChartO
 | `numberFormatLocal` | `Range.NumberFormatLocal` | ✓ |
 | `offset` | `Range.Offset` | ✓ |
 | `orientation` | `Range.Orientation` | ✓ |
-| `outlineLevel` | `Range.OutlineLevel` | ✗ |
+| `outlineLevel` | `Range.OutlineLevel` | ✓ |
 | `pageBreak` | `Range.PageBreak` | ✓ |
 | `parent` | `Range.Parent` | ✓ |
 | `pasteSpecial` | `Range.PasteSpecial` | ✓ |
@@ -633,7 +633,7 @@ The stand-in has no objects of `Excel.Chart`, `Excel.ChartObject`, `Excel.ChartO
 | `rows` | `Range.Rows` | ✓ |
 | `select` | `Range.Select` | ✓ |
 | `show` | `Range.Show` | ✓ |
-| `showDetail` | `Range.ShowDetail` | ✗ |
+| `showDetail` | `Range.ShowDetail` | ✓ |
 | `shrinkToFit` | `Range.ShrinkToFit` | ✓ |
 | `sort` | `Range.Sort` | ✓ |
 | `specialCells` | `Range.SpecialCells` | ✓ |
@@ -642,7 +642,7 @@ The stand-in has no objects of `Excel.Chart`, `Excel.ChartObject`, `Excel.ChartO
 | `text` | `Range.Text` | ✓ |
 | `textToColumns` | `Range.TextToColumns` | ✗ |
 | `top` | `Range.Top` | ✓ |
-| `ungroup` | `Range.Ungroup` | ✗ |
+| `ungroup` | `Range.Ungroup` | ✓ |
 | `unMerge` | `Range.UnMerge` | ✓ |
 | `useStandardHeight` | `Range.UseStandardHeight` | ✗ |
 | `useStandardWidth` | `Range.UseStandardWidth` | ✗ |
@@ -981,7 +981,7 @@ The stand-in has no objects of `Excel.Chart`, `Excel.ChartObject`, `Excel.ChartO
 
 ## Excel.Worksheet
 
-44 of 65
+45 of 65
 
 | Member | VBA | Stand-in |
 |---|---|---|
@@ -1017,7 +1017,7 @@ The stand-in has no objects of `Excel.Chart`, `Excel.ChartObject`, `Excel.ChartO
 | `names` | `Worksheet.Names` | ✓ |
 | `next` | `Worksheet.Next` | ✓ |
 | `oleObjects` | `Worksheet.OLEObjects` | ✓ |
-| `outline` | `Worksheet.Outline` | ✗ |
+| `outline` | `Worksheet.Outline` | ✓ |
 | `pageSetup` | `Worksheet.PageSetup` | ✓ |
 | `parent` | `Worksheet.Parent` | ✓ |
 | `paste` | `Worksheet.Paste` | ✓ |
