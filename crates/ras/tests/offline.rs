@@ -3846,13 +3846,13 @@ export function getting() {
     const wb = workbooks.add();
     wb.worksheets(1).range("A1").value = "data";
     application.displayAlerts = false;
-    wb.saveAs(thisWorkbook.path + "\\data.xlsx");
+    wb.saveAs(thisWorkbook.path + "/data.xlsx");
     wb.close(false);
     const n = workbooks.count;
-    const b: object = getObject(thisWorkbook.path + "\\data.xlsx");
+    const b: object = getObject(thisWorkbook.path + "/data.xlsx");
     debug.print(typeName(b), b.name, n, workbooks.count, b.windows(1).visible, application.activeWorkbook.name, b.worksheets(1).range("A1").value);
-    debug.print(getObject(thisWorkbook.path + "\\data.xlsx") == b, workbooks.count);
-    for (const f of ["\\nosuch.xlsx", "\\src\\main.ras", "\\src"]) {
+    debug.print(getObject(thisWorkbook.path + "/data.xlsx") == b, workbooks.count);
+    for (const f of ["/nosuch.xlsx", "/src/main.ras", "/src"]) {
         try {
             getObject(thisWorkbook.path + f);
         } catch (e) {
@@ -3887,7 +3887,7 @@ export function passing() {
     debug.print(xl.run("main.countOf", d), d.count);
     const o = workbooks.add();
     application.displayAlerts = false;
-    o.saveAs(thisWorkbook.path + "\\other.xlsx");
+    o.saveAs(thisWorkbook.path + "/other.xlsx");
     debug.print(xl.run("main.inOther", o.fullName));
     debug.print(xl.run("main.asking"));
     xl.run("main.answering", "別名");
@@ -3952,9 +3952,9 @@ export function shown() {
             "true Application true",
             "Workbook data.xlsx 1 2 false Book.xlsx data",
             "true 2",
-            "\\nosuch.xlsx 432",
-            "\\src\\main.ras 432",
-            "\\src 432",
+            "/nosuch.xlsx 432",
+            "/src/main.ras 432",
+            "/src 432",
             "word 429",
             "empty 5",
             "Dictionary false false 0",
