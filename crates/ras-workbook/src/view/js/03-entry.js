@@ -707,6 +707,7 @@
         document.body.classList.add("typing");
         entryRefs();
         placeList();
+        placeCard();
         showMode();
         return true;
     }

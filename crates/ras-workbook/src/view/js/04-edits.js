@@ -681,93 +681,273 @@
     }
     const linksIn = () => allAreas().some((a) => (view.sheet.links || []).some((l) => l.r >= a.r1 && l.r <= a.r2 && l.c >= a.c1 && l.c <= a.c2));
 
-    // ---- 校閲 > 新しいコメント: the threaded comment of the active cell — written, replied to,
-    // resolved, edited, taken away (each is an edit of its own; the author is the user of the
-    // computer).
+    // ---- コメント（スレッド形式）, as Excel 365 shows them: the card of the active cell's thread
+    // beside the cell while it is selected (not over the sheet: the cells are worked on with it
+    // shown), and 校閲 > コメントの表示, the pane of all the comments of the sheet (where they are
+    // shown instead of the card). A resolved thread is replied to as well, and stays resolved, as
+    // in Excel. Each change is an edit of its own; the author is the user of the computer.
     const threadAt = (r, c) => (view ? (view.sheet.threads || []).find((t) => t.r === r && t.c === c) : null);
+    // The threads of the sheet in its order: by rows, then by columns.
+    const sheetThreads = () => (view ? (view.sheet.threads || []).slice().sort((a, b) => a.r - b.r || a.c - b.c) : []);
+    // The cell whose new comment is being written (新しいコメント on a cell without one): "Sheet!A1".
+    let newComment = null;
+    const cellKey = (r, c) => `${view.sheet.name}!${address(r, c)}`;
+    const THREAD_ICONS = {
+        resolve: '<path d="m3 8.5 3 3 7-7"/>',
+        reopen: '<path d="M4 6h6.5a3 3 0 0 1 0 6H7.5"/><path d="M6.5 3.5 4 6l2.5 2.5"/>',
+        trash: '<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v4M9 7v4"/>',
+        edit: '<path d="m10.5 2.5 3 3-7.5 7.5H3v-3z"/><path d="m9 4 3 3"/>',
+        send: '<path d="M2.5 7.8 13.5 2.5l-3.2 11-2.6-4.4z"/><path d="m7.7 9.1 5.8-6.6"/>',
+        close: '<path d="m4 4 8 8M12 4l-8 8"/>',
+    };
+    function threadButton(into, name, title, act) {
+        const b = into.appendChild(el("button", `tbtn ${name}`));
+        b.type = "button";
+        b.title = title;
+        b.setAttribute("aria-label", title);
+        b.innerHTML = `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${THREAD_ICONS[name]}</svg>`;
+        b.addEventListener("click", act);
+        return b;
+    }
+    // A box to write a comment in: its 投稿 (or Ctrl+Enter) gives `post` the text, its キャンセル
+    // (or Esc) calls `cancel`. (Its keys are its own, not the grid's.)
+    function threadBox(into, placeholder, value, post, cancel) {
+        const wrap = into.appendChild(el("div", "treply"));
+        const text = wrap.appendChild(el("textarea"));
+        text.rows = 1;
+        text.placeholder = placeholder;
+        text.value = value || "";
+        text.spellcheck = false;
+        const foot = wrap.appendChild(el("div", "tfoot"));
+        foot.appendChild(el("span", "thint", T("ヒント: Ctrl+Enter を押して投稿します。", "Tip: Press Ctrl+Enter to post.")));
+        const send = threadButton(foot, "send", T("投稿する（Ctrl+Enter）", "Post (Ctrl+Enter)"), () => {
+            if (text.value.trim() !== "") post(text.value);
+        });
+        send.classList.add("primary");
+        threadButton(foot, "close", T("キャンセル", "Cancel"), () => cancel(text));
+        // (It grows with what is written in it.)
+        const typed = () => {
+            wrap.classList.toggle("typed", text.value !== "");
+            send.disabled = text.value.trim() === "";
+            text.style.height = "auto";
+            if (text.scrollHeight) text.style.height = `${Math.min(text.scrollHeight + 2, 160)}px`;
+        };
+        text.addEventListener("input", typed);
+        text.addEventListener("focus", typed);
+        text.addEventListener("keydown", (e) => {
+            e.stopPropagation();
+            if (e.isComposing) return;
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                send.click();
+            } else if (e.key === "Escape") {
+                e.preventDefault();
+                cancel(text);
+            }
+        });
+        typed();
+        return text;
+    }
+    // A reply box emptied and left: the grid has the keys again.
+    const leaveBox = (text) => {
+        text.value = "";
+        text.dispatchEvent(new Event("input"));
+        focusGrid();
+    };
+    // The round mark of an author: the first letter of the name, in a color of the name.
+    function authorMark(name) {
+        const mark = el("span", "tavatar", [...name.trim()][0] || "?");
+        let h = 0;
+        for (const ch of name) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+        mark.style.background = ["#0f6cbd", "#5c2e91", "#c239b3", "#498205", "#ca5010", "#038387", "#8764b8", "#986f0b"][h % 8];
+        return mark;
+    }
+    // A thread as the card and the pane show it: whether it is resolved (解決 / もう一度開く,
+    // スレッドの削除), the comment and its replies (each edited, a reply deleted), and the box to
+    // reply in (also to a resolved thread).
+    function threadView(into, thread, sheet) {
+        const a1 = address(thread.r, thread.c);
+        const post = (change) => postEdit([{ op: "comment", sheet, range: a1, ...change }]);
+        const card = into.appendChild(el("div", `tthread${thread.resolved ? " resolved" : ""}`));
+        if (thread.resolved || editable) {
+            const head = card.appendChild(el("div", "tchead"));
+            head.appendChild(el("span", "tstate", thread.resolved ? T("✓ 解決済み", "✓ Resolved") : ""));
+            if (editable) {
+                if (thread.resolved) threadButton(head, "reopen", T("スレッドをもう一度開く", "Reopen thread"), () => post({ resolved: false }));
+                else threadButton(head, "resolve", T("スレッドを解決する", "Resolve thread"), () => post({ resolved: true }));
+                threadButton(head, "trash", T("スレッドの削除", "Delete thread"), () => post({ off: true }));
+            }
+        }
+        [thread, ...thread.replies].forEach((entry, i) => {
+            const node = card.appendChild(el("div", `tentry${i ? " reply" : ""}`));
+            const name = entry.author || T("(作成者なし)", "(no author)");
+            node.appendChild(authorMark(name));
+            const main = node.appendChild(el("div", "tmain"));
+            const head = main.appendChild(el("div", "thead"));
+            head.appendChild(el("b", null, name));
+            if (i === 0) head.appendChild(el("span", "tcell", a1));
+            main.appendChild(el("div", "tdate", threadDate(entry.date)));
+            const text = main.appendChild(el("div", "ttext", entry.text));
+            if (!editable) return;
+            const tools = head.appendChild(el("span", "ttools"));
+            threadButton(tools, "edit", T("コメントの編集", "Edit comment"), () => {
+                if (main.querySelector(".treply")) return;
+                text.hidden = true;
+                const back = () => {
+                    box.parentNode.remove();
+                    text.hidden = false;
+                };
+                const box = threadBox(main, "", entry.text, (value) => (value === entry.text ? back() : post(i === 0 ? { text: value } : { text: value, replyIndex: i })), back);
+                box.focus();
+                box.setSelectionRange(box.value.length, box.value.length);
+            });
+            if (i > 0) threadButton(tools, "trash", T("返信の削除", "Delete reply"), () => post({ off: true, replyIndex: i }));
+        });
+        if (editable) threadBox(card, T("返信", "Reply"), "", (value) => post({ reply: value }), leaveBox);
+        return card;
+    }
+    // The first comment of a thread, written on the cell `key` ("Sheet!A1").
+    function newThreadView(into, r, c) {
+        const sheet = view.sheet.name;
+        const card = into.appendChild(el("div", "tthread new"));
+        const head = card.appendChild(el("div", "tchead"));
+        head.appendChild(el("span", "tstate", T(`新しいコメント（${address(r, c)}）`, `New comment (${address(r, c)})`)));
+        threadBox(card, T("会話を始める", "Start a conversation"), "", (value) => postEdit([{ op: "comment", sheet, range: address(r, c), text: value }]), () => {
+            newComment = null;
+            placeCard();
+            if (paneMode() === "comments") renderPane();
+            focusGrid();
+        });
+        return card;
+    }
+
+    const commentCard = el("div", "tcard");
+    commentCard.hidden = true;
+    document.body.appendChild(commentCard);
+    // The card beside the active cell, drawn again only when what it shows changes (what is
+    // being written in it stays while the selection moves in the cell, or the page scrolls).
+    function placeCard() {
+        const v = view;
+        const one = !!(v && sel && sel.kind === "cells" && !selected && !entry && !paged);
+        const key = one ? cellKey(sel.ar, sel.ac) : null;
+        if (newComment && newComment !== key && !(paneMode() === "comments" && document.activeElement && $("pane") && $("pane").contains(document.activeElement))) newComment = null;
+        if (paneMode() === "comments" && v) {
+            markThreads();
+            commentCard.hidden = true;
+            return;
+        }
+        const thread = one ? threadAt(sel.ar, sel.ac) : null;
+        if (!thread && !(one && newComment === key)) {
+            commentCard.hidden = true;
+            commentCard.dataset.key = "";
+            return;
+        }
+        const what = `${key}|${editable}|${JSON.stringify(thread || "new")}`;
+        if (commentCard.dataset.key !== what) {
+            commentCard.dataset.key = what;
+            commentCard.textContent = "";
+            if (thread) threadView(commentCard, thread, v.sheet.name);
+            else newThreadView(commentCard, sel.ar, sel.ac);
+        }
+        moveCard();
+    }
+    // Beside the cell, at its right (at its left where the window ends); not while the cell is
+    // scrolled away.
+    function moveCard() {
+        if (commentCard.dataset.key === "" || !view || !sel) return;
+        const td = tdAt(sel.ar, sel.ac);
+        const g = $("grid").getBoundingClientRect();
+        const b = td && td.getBoundingClientRect();
+        const away = !b || b.right <= g.left || b.left >= g.right || b.bottom <= g.top || b.top >= g.bottom;
+        commentCard.hidden = away;
+        if (away) return;
+        // (The thread shown while the mouse is on the cell gives way to it.)
+        notebox.hidden = true;
+        const [w, h] = [commentCard.offsetWidth, commentCard.offsetHeight];
+        let x = b.right + 10;
+        if (x + w > window.innerWidth - 4) x = Math.max(4, b.left - w - 10);
+        const y = Math.max(4, Math.min(Math.max(b.top, g.top), window.innerHeight - h - 4));
+        Object.assign(commentCard.style, { left: `${x}px`, top: `${y}px` });
+    }
+    $("grid").addEventListener("scroll", moveCard, { passive: true });
+    window.addEventListener("resize", moveCard);
+
+    // 校閲 > 新しいコメント (Ctrl+Shift+F2): the box of the card (or of the pane) to write in —
+    // the first comment of a cell without one, or a reply.
     function askComment() {
         if (!editable || busy || !sel || !view || sel.kind !== "cells") return;
         if (entry) commit(null);
+        if (entry) return;
         const [r, c] = [sel.ar, sel.ac];
-        const a1 = address(r, c);
-        const sheet = view.sheet.name;
         const thread = threadAt(r, c);
-        const post = (change) => {
-            closeDialog();
-            postEdit([{ op: "comment", sheet, range: a1, ...change }]);
-        };
         if (!thread && noteAt(r, c)) {
             showError(T("このセルにはメモがあります。コメントを付けるには、先にメモを削除してください。", "This cell has a note. Delete the note before adding a comment."));
             return;
         }
-        const form = openDialog(T(`コメント（${a1}）`, `Comment (${a1})`), "threaddlg");
-        // Ctrl+Enter posts what the box holds (Enter starts a new line in it).
-        const box = (rows, value) => {
-            const text = form.appendChild(el("textarea"));
-            text.rows = rows;
-            text.value = value || "";
-            text.spellcheck = false;
-            text.addEventListener("keydown", (e) => {
-                if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                    e.preventDefault();
-                    form.requestSubmit();
-                }
-            });
-            return text;
-        };
-        if (!thread) {
-            const text = box(4);
-            text.placeholder = T("会話を始める", "Start a conversation");
-            dialogButtons(form, T("投稿", "Post"));
-            form.addEventListener("submit", (e) => {
-                e.preventDefault();
-                if (text.value.trim() === "") return;
-                post({ text: text.value });
-            });
-            text.focus();
-            return;
+        if (!thread) newComment = cellKey(r, c);
+        let into = commentCard;
+        if (paneMode() === "comments") {
+            renderPane();
+            into = $("pane");
+        } else placeCard();
+        const card = into && (thread ? into.querySelector(`.tthread[data-cell="${r},${c}"]`) || into : into.querySelector(".tthread.new"));
+        const box = card && [...card.querySelectorAll(".treply textarea")].pop();
+        if (!box) return;
+        if (into !== commentCard) card.scrollIntoView({ block: "nearest" });
+        // (After the ribbon or the menu gives the grid the focus back.)
+        box.focus();
+        setTimeout(() => box.isConnected && box.focus(), 0);
+    }
+    // 校閲 > 前のコメント / 次のコメント: the cell of the thread before or after the active cell.
+    function stepComment(dir) {
+        const list = sheetThreads();
+        if (!list.length || !sel) return;
+        const at = (t) => t.r - sel.ar || t.c - sel.ac;
+        const t = dir > 0 ? list.find((x) => at(x) > 0) || list[0] : list.slice().reverse().find((x) => at(x) < 0) || list[list.length - 1];
+        goTo(address(t.r, t.c));
+        focusGrid();
+    }
+    // 校閲 > コメントの表示: the pane of the comments, opened or closed.
+    function toggleComments() {
+        if (paneMode() === "comments") closePane();
+        else openPane("comments");
+        placeCard();
+    }
+    // The pane: 新規, how many, and every thread of the sheet (a click on one selects its cell).
+    function commentsPane(body) {
+        const bar = body.appendChild(el("div", "ptbar"));
+        if (editable) {
+            const b = bar.appendChild(el("button", "pnew", T("＋ 新規", "＋ New")));
+            b.type = "button";
+            b.title = T("新しいコメント（Ctrl+Shift+F2）", "New Comment (Ctrl+Shift+F2)");
+            b.addEventListener("click", askComment);
         }
-        if (thread.resolved) form.appendChild(el("div", "tdone", T("このスレッドは解決済みです。", "This thread is resolved.")));
-        const list = form.appendChild(el("div", "tlist"));
-        // Each comment with its own 編集 and 削除.
-        [thread, ...thread.replies].forEach((entry, i) => {
-            const node = threadEntry(list, entry);
-            const tools = node.querySelector(".thead").appendChild(el("span", "ttools"));
-            const tool = (label, act) => {
-                const b = tools.appendChild(el("button", null, label));
-                b.type = "button";
-                b.addEventListener("click", act);
-            };
-            tool(T("編集", "Edit"), () => {
-                const sub = openDialog(T(`コメントの編集（${a1}）`, `Edit Comment (${a1})`), "threaddlg", askComment);
-                const text = sub.appendChild(el("textarea"));
-                text.rows = 4;
-                text.value = entry.text;
-                dialogButtons(sub, T("保存", "Save"));
-                sub.addEventListener("submit", (e) => {
-                    e.preventDefault();
-                    if (text.value === entry.text) return askComment();
-                    post(i === 0 ? { text: text.value } : { text: text.value, replyIndex: i });
-                });
-                text.focus();
+        const list = sheetThreads();
+        bar.appendChild(el("span", "pcount", T(`${list.length} 個のアイテム`, list.length === 1 ? "1 item" : `${list.length} items`)));
+        const fresh = newComment && newComment.startsWith(`${view.sheet.name}!`) && sel && newComment === cellKey(sel.ar, sel.ac);
+        if (fresh) newThreadView(body, sel.ar, sel.ac).classList.add("pthread");
+        if (!list.length && !fresh) body.appendChild(el("div", "pnone", T("このシートにはコメントがありません", "There are no comments on this sheet")));
+        for (const t of list) {
+            const card = threadView(body, t, view.sheet.name);
+            card.classList.add("pthread");
+            card.dataset.cell = `${t.r},${t.c}`;
+            card.addEventListener("click", (e) => {
+                if (e.target.closest("button, textarea")) return;
+                if (!(sel && sel.ar === t.r && sel.ac === t.c && sel.kind === "cells")) goTo(address(t.r, t.c));
             });
-            tool(i === 0 ? T("スレッドの削除", "Delete thread") : T("削除", "Delete"), () => post(i === 0 ? { off: true } : { off: true, replyIndex: i }));
-        });
-        const reply = box(2);
-        reply.placeholder = thread.resolved ? T("返信するには、スレッドをもう一度開きます", "Reopen the thread to reply") : T("返信", "Reply");
-        reply.disabled = !!thread.resolved;
-        const buttons = dialogButtons(form, T("返信", "Reply"));
-        const ok = buttons.querySelector(".ok");
-        ok.disabled = !!thread.resolved;
-        const resolve = buttons.insertBefore(el("button", null, thread.resolved ? T("もう一度開く", "Reopen") : T("スレッドを解決する", "Resolve thread")), buttons.firstChild);
-        resolve.type = "button";
-        resolve.addEventListener("click", () => post({ resolved: !thread.resolved }));
-        form.addEventListener("submit", (e) => {
-            e.preventDefault();
-            if (reply.value.trim() === "") return;
-            post({ reply: reply.value });
-        });
-        (thread.resolved ? resolve : reply).focus();
+        }
+        markThreads();
+    }
+    // The thread of the active cell, marked in the pane (and scrolled to when it changes).
+    function markThreads() {
+        const pane = $("pane");
+        if (!pane || pane.hidden) return;
+        const at = sel && sel.kind === "cells" ? `${sel.ar},${sel.ac}` : "";
+        for (const card of pane.querySelectorAll(".pthread[data-cell]")) {
+            const on = card.dataset.cell === at;
+            if (on && !card.classList.contains("on")) card.scrollIntoView({ block: "nearest" });
+            card.classList.toggle("on", on);
+        }
     }
     // "コメントの削除": the threads of the cells selected.
     const threadsIn = () => !!(view && sel && (view.sheet.threads || []).some((t) => allAreas().some((a) => t.r >= a.r1 && t.r <= a.r2 && t.c >= a.c1 && t.c <= a.c2)));

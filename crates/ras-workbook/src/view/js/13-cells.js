@@ -348,14 +348,16 @@
     }
     $("grid").addEventListener("mouseover", (e) => {
         const td = e.target.closest && e.target.closest("td");
-        if (!td || !(td.note || td.thread) || drag || filling || resizing) {
+        // (Not the thread of the card beside the active cell, nor of the pane of the comments.)
+        const shown = td && td.thread && ((!commentCard.hidden && td === tdAt(sel.ar, sel.ac)) || paneMode() === "comments");
+        if (!td || !(td.note || td.thread) || shown || drag || filling || resizing) {
             if (!(e.target.closest && e.target.closest(".notebox"))) notebox.hidden = true;
             return;
         }
         notebox.textContent = "";
         notebox.classList.toggle("thread", !!td.thread);
         if (td.thread) {
-            // The comment of the cell with its replies (a click on 校閲 > コメント edits it).
+            // The comment of the cell with its replies (the card of the cell selected answers it).
             if (td.thread.resolved) notebox.appendChild(el("div", "tdone", T("解決済み", "Resolved")));
             threadEntry(notebox, td.thread);
             for (const r of td.thread.replies) threadEntry(notebox, r);

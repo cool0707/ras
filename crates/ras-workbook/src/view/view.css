@@ -729,7 +729,7 @@ td .notemark { position: absolute; top: 0; right: 0; width: 0; height: 0; border
 .menu.colorfilters .swatch.icon svg { width: 16px; height: 16px; }
 .notebox b { display: block; }
 /* スレッド形式のコメント: the mark of the cell (purple, as Excel's), the thread while the mouse
-   is on the cell, and the dialog of the thread. */
+   is on the cell (the card and the pane of the comments are below). */
 td.hasthread { position: relative; }
 td .threadmark { position: absolute; top: 0; right: 0; width: 8px; height: 6px; background: #7a3ab8; clip-path: polygon(0 0, 100% 0, 100% 100%, 55% 55%, 0 55%); pointer-events: none; }
 td .threadmark.done { background: #9a9aa0; }
@@ -741,12 +741,44 @@ td .threadmark.done { background: #9a9aa0; }
 .tentry .tdate { color: #71717a; font-size: 11px; }
 .tentry .ttext { white-space: pre-wrap; overflow-wrap: anywhere; }
 .tdone { margin-bottom: 4px; color: #71717a; font-size: 11px; }
-.dlg.threaddlg { width: 420px; max-width: calc(100vw - 32px); box-sizing: border-box; }
-.dlg.threaddlg textarea { display: block; width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }
-.dlg.threaddlg .tlist { max-height: 46vh; overflow: auto; margin-bottom: 8px; }
-.dlg.threaddlg .tentry .ttools { margin-left: auto; display: inline-flex; gap: 4px; }
-.dlg.threaddlg .tentry .ttools button { min-width: 0; height: 22px; padding: 0 8px; font-size: 11px; }
-.dlg.threaddlg .buttons button:first-child:not(.ok) { margin-right: auto; }
+/* The card of the thread beside the active cell (as Excel 365's), and the threads of the pane
+   コメント: the state of the thread and its tools, each comment with the mark of its author, the
+   box to reply in (its hint and buttons while it is written in). */
+.tcard { position: fixed; z-index: 11; width: 300px; max-height: calc(100vh - 8px); overflow: auto; box-sizing: border-box; background: var(--surface); border: 1px solid #7a3ab8; border-radius: var(--r-md); box-shadow: var(--shadow-lg); color: var(--fg); font: 12px var(--ui-font); }
+.tthread { padding: 6px 10px 8px; }
+.tthread .tchead { display: flex; align-items: center; gap: 2px; min-height: 26px; margin: -2px -4px 2px 0; border-bottom: 1px solid var(--border); }
+.tthread .tstate { flex: 1; font-weight: 600; }
+.tthread .tbtn { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--icon); cursor: pointer; }
+.tthread .tbtn:hover:not(:disabled) { background: var(--hover); }
+.tthread .tbtn:disabled { opacity: .4; cursor: default; }
+.tthread .tentry { display: flex; gap: 8px; padding: 6px 0; border: 0; }
+.tthread .tentry.reply { padding-left: 14px; }
+.tthread .tavatar { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; color: #fff; font-size: 11px; }
+.tthread .tmain { flex: 1; min-width: 0; }
+.tthread .thead { display: flex; align-items: center; gap: 6px; min-height: 20px; }
+.tthread .thead b { font-size: 13px; }
+.tthread .tcell { color: var(--muted-fg); font-size: 11px; }
+.tthread .ttools { margin-left: auto; display: inline-flex; visibility: hidden; }
+.tthread .ttools .tbtn { width: 22px; height: 22px; }
+.tthread .tentry:hover .ttools, .tthread .ttools:focus-within { visibility: visible; }
+.tthread .tcell + .ttools { margin-left: auto; }
+.tthread .tdate { color: var(--muted-fg); font-size: 11px; }
+.tthread .ttext { margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tthread .treply { margin-top: 4px; }
+.tthread .treply textarea { display: block; width: 100%; box-sizing: border-box; min-height: 28px; padding: 4px 6px; resize: none; border: 1px solid var(--input); border-radius: var(--r-sm); background: var(--surface); color: var(--fg); font: inherit; }
+.tthread .treply textarea:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+.tthread .tfoot { display: none; align-items: center; gap: 4px; margin-top: 4px; }
+.tthread .treply:focus-within .tfoot, .tthread .treply.typed .tfoot { display: flex; }
+.tthread .thint { flex: 1; color: var(--muted-fg); font-size: 11px; }
+.tthread .tfoot .tbtn { width: 32px; height: 26px; border: 1px solid var(--input); }
+.tthread .tfoot .tbtn.primary { border-color: var(--primary); background: var(--primary); color: var(--primary-fg); }
+.tthread .tfoot .tbtn.primary:hover:not(:disabled) { background: var(--primary-hover); }
+#pane .ptbar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+#pane .pnew { height: 26px; padding: 0 10px; border: 1px solid var(--input); border-radius: var(--r-sm); background: var(--surface); color: var(--fg); font: inherit; cursor: pointer; }
+#pane .pnew:hover { background: var(--hover); }
+#pane .pcount { flex: 1; text-align: right; color: var(--muted-fg); }
+#pane .pthread { margin-bottom: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); cursor: default; }
+#pane .pthread.on { border-color: #7a3ab8; box-shadow: 0 0 0 1px #7a3ab8; }
 
 /* Lists of input rules: the button beside the active cell, the message under it, the list. */
 .dropbtn { position: absolute; width: 17px; height: 17px; display: flex; align-items: center; justify-content: center; background: #fff; border: 1px solid #d4d4d8; border-radius: 2px; pointer-events: auto; cursor: default; }

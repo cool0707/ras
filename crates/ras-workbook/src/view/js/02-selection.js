@@ -373,6 +373,7 @@
         if (b) Object.assign(v.fillh.style, { left: `${b.x + b.w - 3}px`, top: `${b.y + b.h - 3}px` });
         pinTo(v.fillh, pinOf(v, b));
         placeList();
+        placeCard();
         placeInvalid();
     }
 
