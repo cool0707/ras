@@ -709,6 +709,7 @@ fn sorting_orders_rows_as_excel_does() {
         &[SortKey {
             index: 2,
             descending: true,
+            on: SortOn::Values,
         }],
         false,
         false,
@@ -748,10 +749,12 @@ fn sorting_orders_rows_as_excel_does() {
             SortKey {
                 index: 1,
                 descending: false,
+                on: SortOn::Values,
             },
             SortKey {
                 index: 2,
                 descending: false,
+                on: SortOn::Values,
             },
         ],
         false,

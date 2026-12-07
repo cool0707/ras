@@ -229,6 +229,7 @@ impl Book {
                 sheet,
                 column,
                 show: Some(criterion),
+                table: None,
             } = op
             {
                 bytes = crate::patch::filter_criterion(&bytes, &sheet, column, &criterion)?;

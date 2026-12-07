@@ -6281,3 +6281,390 @@ fn a_filter_by_color_or_icon() {
         assert!(parse_ops(&o, Some("Data")).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn a_sort_by_color_or_icon() {
+    // The data of the check with Excel 2021: fills (3, 8 yellow; 5, 10 red) and font colors
+    // (4, 9 red; 6 blue) in M, a conditional format's fill in N (> 8), 3 arrows in O.
+    let icons = ["9", "2", "11", "\"x\"", "5", "3", "10", "6", "7", "4"];
+    let mut rows = String::from(r#"[["name","n","icon"]"#);
+    for r in 2..=11 {
+        rows.push_str(&format!(r#",["r{r}",{r},{}]"#, icons[r - 2]));
+    }
+    rows.push(']');
+    let made = apply(
+        BOOK,
+        &ops(&format!(
+            r##"[{{"op":"values","at":"M1","rows":{rows}}},
+            {{"op":"format","range":"M3","set":{{"fill":"#FFFF00"}}}},{{"op":"format","range":"M8","set":{{"fill":"#FFFF00"}}}},
+            {{"op":"format","range":"M5","set":{{"fill":"#FF0000"}}}},{{"op":"format","range":"M10","set":{{"fill":"#FF0000"}}}},
+            {{"op":"format","range":"M4","set":{{"color":"#FF0000"}}}},{{"op":"format","range":"M9","set":{{"color":"#FF0000"}}}},{{"op":"format","range":"M6","set":{{"color":"#0000FF"}}}},
+            {{"op":"conditional","range":"N2:N11","type":"cellIs","operator":"greaterThan","values":["8"],"format":{{"fill":"#92D050"}}}},
+            {{"op":"conditional","range":"O2:O11","type":"iconSet","icons":"3Arrows"}}]"##
+        )),
+    )
+    .unwrap();
+    let by = |keys: &str| {
+        let out = apply(
+            &made,
+            &ops(&format!(
+                r#"{{"op":"sort","range":"M1:O11","header":true,"keys":[{keys}]}}"#
+            )),
+        )
+        .unwrap();
+        cells(&out, "Data", "M2:M11", Read::Value)
+            .into_iter()
+            .map(|r| r[0].clone())
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    // The orders Excel 2021 gives.
+    assert_eq!(
+        by(r##"{"by":"M","fillColor":"#FFFF00"}"##),
+        "r3,r8,r2,r4,r5,r6,r7,r9,r10,r11"
+    );
+    assert_eq!(
+        by(r##"{"by":"M","fillColor":"#FFFF00","desc":true}"##),
+        "r2,r4,r5,r6,r7,r9,r10,r11,r3,r8"
+    );
+    assert_eq!(
+        by(r##"{"by":"M","fontColor":"#FF0000"}"##),
+        "r4,r9,r2,r3,r5,r6,r7,r8,r10,r11"
+    );
+    assert_eq!(
+        by(r#"{"by":"M","fillColor":"none"}"#),
+        "r2,r4,r6,r7,r9,r11,r3,r5,r8,r10"
+    );
+    assert_eq!(
+        by(r#"{"by":"M","fontColor":"auto"}"#),
+        "r2,r3,r5,r7,r8,r10,r11,r4,r6,r9"
+    );
+    assert_eq!(
+        by(r##"{"by":"M","fillColor":"#FFFFFF"}"##),
+        "r2,r3,r4,r5,r6,r7,r8,r9,r10,r11"
+    );
+    assert_eq!(
+        by(r##"{"by":"M","fillColor":"#FF0000"},{"by":"M","fillColor":"#FFFF00"}"##),
+        "r5,r10,r3,r8,r2,r4,r6,r7,r9,r11"
+    );
+    assert_eq!(
+        by(r##"{"by":"M","fillColor":"#FF0000"},{"by":"N","desc":true}"##),
+        "r10,r5,r11,r9,r8,r7,r6,r4,r3,r2"
+    );
+    // What a conditional format shows counts.
+    assert_eq!(
+        by(r##"{"by":"N","fillColor":"#92D050"}"##),
+        "r9,r10,r11,r2,r3,r4,r5,r6,r7,r8"
+    );
+    // The icons, from the one of the lowest values; text has none.
+    assert_eq!(
+        by(r#"{"by":"O","icon":{"set":"3Arrows","index":1}}"#),
+        "r3,r7,r11,r2,r4,r5,r6,r8,r9,r10"
+    );
+    assert_eq!(
+        by(r#"{"by":"O","icon":{"set":"3Arrows","index":3}}"#),
+        "r2,r4,r8,r3,r5,r6,r7,r9,r10,r11"
+    );
+    assert_eq!(
+        by(r#"{"by":"O","icon":{"set":"3Arrows","index":2},"desc":true}"#),
+        "r2,r3,r4,r5,r7,r8,r11,r6,r9,r10"
+    );
+    assert_eq!(
+        by(r#"{"by":"O","icon":"none"}"#),
+        "r5,r2,r3,r4,r6,r7,r8,r9,r10,r11"
+    );
+    assert_eq!(
+        by(r#"{"by":"O","icon":{"set":"3TrafficLights1","index":1}}"#),
+        "r2,r3,r4,r5,r6,r7,r8,r9,r10,r11"
+    );
+    for bad in [
+        r#"{"op":"sort","range":"M1:O11","by":"M","fillColor":"red"}"#,
+        r#"{"op":"sort","range":"M1:O11","by":"M","icon":{"set":"3Arrows","index":0}}"#,
+    ] {
+        let o: Json = serde_json::from_str(bad).unwrap();
+        assert!(parse_ops(&o, Some("Data")).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn the_rest_of_the_page_setup_is_written_as_excel_writes_it() {
+    let sheet = |bytes: &[u8]| part(bytes, "xl/worksheets/sheet1.xml");
+    let hf = |bytes: &[u8]| {
+        let xml = sheet(bytes);
+        let a = xml.find("<headerFooter").unwrap_or_else(|| panic!("{xml}"));
+        let b = xml.find("</headerFooter>").unwrap() + "</headerFooter>".len();
+        xml[a..b].to_string()
+    };
+    // As Excel 2021 writes the same settings (p7/ps/probe1: ps1, ps2, ps3).
+    let one = apply(
+        BOOK,
+        &ops(r#"{"op":"pageSetup","draft":true,"printComments":"atEnd","printErrors":"dash","differentFirst":true,"differentOddEven":true,"header":{"center":"Odd &P"},"evenHeader":{"right":"Even &P"},"evenFooter":{"center":"EF"},"firstHeader":{"center":"First &P"},"firstFooter":"&LFL"}"#),
+    )
+    .unwrap();
+    assert!(
+        tag_has(
+            &sheet(&one),
+            "<pageSetup",
+            &[
+                r#"draft="1""#,
+                r#"cellComments="atEnd""#,
+                r#"errors="dash""#
+            ]
+        ),
+        "{}",
+        sheet(&one)
+    );
+    assert_eq!(
+        hf(&one),
+        "<headerFooter differentOddEven=\"1\" differentFirst=\"1\"><oddHeader>&amp;COdd &amp;P</oddHeader><evenHeader>&amp;REven &amp;P</evenHeader><evenFooter>&amp;CEF</evenFooter><firstHeader>&amp;CFirst &amp;P</firstHeader><firstFooter>&amp;LFL</firstFooter></headerFooter>"
+    );
+    let two = apply(
+        &one,
+        &ops(r#"{"op":"pageSetup","printComments":"asDisplayed","printErrors":"NA","scaleWithDoc":false,"alignWithMargins":false}"#),
+    )
+    .unwrap();
+    assert!(tag_has(
+        &sheet(&two),
+        "<pageSetup",
+        &[r#"cellComments="asDisplayed""#, r#"errors="NA""#]
+    ));
+    assert!(hf(&two).starts_with("<headerFooter differentOddEven=\"1\" differentFirst=\"1\" scaleWithDoc=\"0\" alignWithMargins=\"0\">"), "{}", hf(&two));
+    // Turned off, the first and even pages' texts stay (as Excel keeps them).
+    let three = apply(
+        &two,
+        &ops(r#"{"op":"pageSetup","draft":false,"printErrors":"blank","differentFirst":false,"differentOddEven":false}"#),
+    )
+    .unwrap();
+    assert!(!sheet(&three).contains("draft="));
+    assert!(tag_has(
+        &sheet(&three),
+        "<pageSetup",
+        &[r#"cellComments="asDisplayed""#, r#"errors="blank""#]
+    ));
+    assert_eq!(
+        hf(&three),
+        "<headerFooter scaleWithDoc=\"0\" alignWithMargins=\"0\"><oddHeader>&amp;COdd &amp;P</oddHeader><evenHeader>&amp;REven &amp;P</evenHeader><evenFooter>&amp;CEF</evenFooter><firstHeader>&amp;CFirst &amp;P</firstHeader><firstFooter>&amp;LFL</firstFooter></headerFooter>"
+    );
+    // Read back.
+    let book = Book::open_bytes(&two).unwrap();
+    let p = book.page_setup(0).unwrap();
+    for (key, want) in [
+        ("draft", json!(true)),
+        ("printComments", json!("asDisplayed")),
+        ("printErrors", json!("NA")),
+        ("differentFirst", json!(true)),
+        ("differentOddEven", json!(true)),
+        ("scaleWithDoc", json!(false)),
+        ("alignWithMargins", json!(false)),
+        ("evenHeader", json!(["", "", "Even &P"])),
+        ("firstFooter", json!(["FL", "", ""])),
+    ] {
+        assert_eq!(p[key], want, "{key}");
+    }
+
+    // A picture: a VML drawing of the sheet's (legacyDrawingHF), its image, `&G` in the section.
+    let png = crate::view::drawing::base64(PNG);
+    let pic = apply(
+        &one,
+        &ops(&format!(
+            r#"{{"op":"pageSetup","pictures":{{"leftHeader":{{"data":"{png}","height":30}},"firstCenterHeader":{{"data":"{png}","title":"logo"}}}}}}"#
+        )),
+    )
+    .unwrap();
+    let xml = sheet(&pic);
+    assert!(xml.contains("<legacyDrawingHF r:id="), "{xml}");
+    assert!(
+        hf(&pic).contains("<oddHeader>&amp;L&amp;G&amp;COdd &amp;P</oddHeader>")
+            || hf(&pic).contains("<oddHeader>&amp;COdd &amp;P&amp;L&amp;G</oddHeader>"),
+        "{}",
+        hf(&pic)
+    );
+    assert!(
+        hf(&pic).contains("<firstHeader>&amp;CFirst &amp;P&amp;G</firstHeader>"),
+        "{}",
+        hf(&pic)
+    );
+    // (A drawing of its own, besides the one of the notes and the buttons.)
+    let vml = parts(&pic)
+        .into_iter()
+        .filter(|(k, _)| k.ends_with(".vml"))
+        .map(|(_, v)| String::from_utf8(v).unwrap())
+        .find(|v| v.contains("id=\"LH\""))
+        .expect("the drawing of the pictures");
+    assert!(
+        vml.contains("<o:idmap v:ext=\"edit\" data=\"2\"/>"),
+        "{vml}"
+    );
+    // (3 × 2 pixels: 2.25 × 1.5 points; 30 high keeps the proportions.)
+    assert!(
+        vml.contains("<v:shape id=\"LH\"") && vml.contains("width:45pt;height:30pt;"),
+        "{vml}"
+    );
+    assert!(
+        vml.contains("<v:shape id=\"CHFIRST\"")
+            && vml.contains("width:2.25pt;height:1.5pt;")
+            && vml.contains("o:title=\"logo\""),
+        "{vml}"
+    );
+    assert!(part(&pic, "[Content_Types].xml").contains("Extension=\"vml\""));
+    assert!(parts(&pic).keys().any(|k| k.starts_with("xl/media/image")));
+    // Read back, kept when the workbook is saved, and changed there.
+    let mut book = Book::open_bytes(&pic).unwrap();
+    let p = book.page_setup(0).unwrap();
+    assert_eq!(p["pictures"]["LH"]["height"], json!(30.0));
+    assert_eq!(p["pictures"]["CHFIRST"]["title"], json!("logo"));
+    assert_eq!(book.header_pictures(0).len(), 2);
+    let change = SetupChange {
+        draft: Some(false),
+        ..SetupChange::default()
+    };
+    book.set_page_setup(0, &change).unwrap();
+    let saved = book.to_bytes().unwrap();
+    let again = Book::open_bytes(&saved).unwrap();
+    let p = again.page_setup(0).unwrap();
+    assert_eq!(p["draft"], json!(false));
+    assert_eq!(p["pictures"]["LH"]["width"], json!(45.0));
+    assert_eq!(p["printComments"], json!("atEnd"));
+    // Taken away: the drawing goes when no picture is left, and `&G` with it.
+    let none = apply(
+        &pic,
+        &ops(r#"{"op":"pageSetup","pictures":{"leftHeader":false,"firstCenterHeader":false}}"#),
+    )
+    .unwrap();
+    assert!(
+        !sheet(&none).contains("legacyDrawingHF"),
+        "{}",
+        sheet(&none)
+    );
+    assert!(!hf(&none).contains("&amp;G"), "{}", hf(&none));
+    assert_eq!(
+        parts(&none).keys().collect::<Vec<_>>(),
+        parts(&one).keys().collect::<Vec<_>>()
+    );
+    // What it does not take.
+    for bad in [
+        r#"{"op":"pageSetup","printComments":"end"}"#,
+        r#"{"op":"pageSetup","printErrors":"zero"}"#,
+        r#"{"op":"pageSetup","draft":1}"#,
+        r#"{"op":"pageSetup","pictures":{"topHeader":false}}"#,
+        r#"{"op":"pageSetup","pictures":{"leftHeader":{"data":"AAAA"}}}"#,
+    ] {
+        let o: Json = serde_json::from_str(bad).unwrap();
+        assert!(parse_ops(&o, Some("Data")).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_table_is_filtered_by_its_headings_buttons() {
+    let made = apply(
+        BOOK,
+        &ops(r#"[{"op":"values","at":"M1","rows":[["name","n"],["a",1],["b",2],["c",3],["d",4]]},{"op":"table","range":"M1:N5","name":"T"}]"#),
+    )
+    .unwrap();
+    let shown = |bytes: &[u8]| -> Vec<u32> {
+        let book = Book::open_bytes(bytes).unwrap();
+        (2..=5)
+            .filter(|r| book.hidden(0, false, r - 1, r - 1) != Some(true))
+            .collect()
+    };
+    let big = apply(
+        &made,
+        &ops(r#"{"op":"filterBy","table":"T","column":"N","criteria":[[">=","3"]]}"#),
+    )
+    .unwrap();
+    assert_eq!(shown(&big), [4, 5]);
+    // Kept in the table's filter, and read back: another column filters with it.
+    let table = parts(&big)
+        .into_iter()
+        .filter(|(k, _)| k.starts_with("xl/tables/"))
+        .map(|(_, v)| String::from_utf8(v).unwrap())
+        .find(|t| t.contains("displayName=\"T\""))
+        .unwrap();
+    assert!(
+        table.contains("<filterColumn colId=\"1\"><customFilters")
+            && table.contains("<customFilter operator=\"greaterThanOrEqual\" val=\"3\"/>"),
+        "{table}"
+    );
+    let book = Book::open_bytes(&big).unwrap();
+    assert!(book.filter_mode(0));
+    let mine = |b: &Book| b.table_filters(0).into_iter().find(|t| t.0 == "T").unwrap();
+    assert_eq!(mine(&book).2.len(), 1);
+    let both = apply(
+        &big,
+        &ops(r#"{"op":"filterBy","table":"T","column":"M","values":["c","a"]}"#),
+    )
+    .unwrap();
+    assert_eq!(shown(&both), [4]);
+    let cleared = apply(
+        &both,
+        &ops(r#"[{"op":"filterBy","table":"T","column":"N","clear":true},{"op":"filterBy","table":"T","column":"M","clear":true}]"#),
+    )
+    .unwrap();
+    assert_eq!(shown(&cleared), [2, 3, 4, 5]);
+    assert!(!Book::open_bytes(&cleared).unwrap().filter_mode(0));
+    // The page: the table, its range and what its columns filter by.
+    let v = view(&big);
+    let t = v["sheets"][0]["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == json!("T"))
+        .unwrap()
+        .clone();
+    assert_eq!(t["range"], json!([0, 12, 4, 13]));
+    assert!(t["columns"]["1"]["custom"].is_object(), "{t}");
+    // What it does not do.
+    for bad in [
+        r#"{"op":"filterBy","table":"X","column":"M","values":["a"]}"#,
+        r#"{"op":"filterBy","table":"T","column":"A","values":["a"]}"#,
+        r##"{"op":"filterBy","table":"T","column":"M","fillColor":"#FFFF00"}"##,
+    ] {
+        assert!(apply(&made, &ops(bad)).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_table_grows_and_its_calculated_columns_go_on() {
+    let made = apply(
+        BOOK,
+        &ops(r#"[{"op":"values","at":"M1","rows":[["name","n","x"],["a",1,null],["b",2,null]]},{"op":"table","range":"M1:O3","name":"T"},{"op":"set","range":"O2:O3","text":"=[@n]*10"},{"op":"set","range":"S1","text":"=SUM(T[n])"}]"#),
+    )
+    .unwrap();
+    // A row typed below, then the table grown over it (as the sheet's page sends them).
+    let out = apply(
+        &made,
+        &ops(r#"[{"op":"tableResize","table":"T","range":"M1:O4"},{"op":"set","range":"M4","text":"c"},{"op":"set","range":"N4","text":"3"},{"op":"set","range":"P1","text":"合計"},{"op":"tableResize","table":"T","range":"M1:P4"}]"#),
+    )
+    .unwrap();
+    assert_eq!(cell(&out, "Data", "O4", Read::Formula), "=[@n]*10");
+    assert_eq!(cell(&out, "Data", "O4", Read::Value), "30");
+    assert_eq!(cell(&out, "Data", "S1", Read::Value), "6");
+    let table = parts(&out)
+        .into_values()
+        .map(|v| String::from_utf8_lossy(&v).into_owned())
+        .find(|t| t.contains("displayName=\"T\""))
+        .unwrap();
+    assert!(
+        table.contains("ref=\"M1:P4\"") && table.contains("<autoFilter ref=\"M1:P4\""),
+        "{table}"
+    );
+    assert!(
+        table.contains("<tableColumns count=\"4\">") && table.contains("name=\"合計\""),
+        "{table}"
+    );
+    // A column added without a heading gets one, written into its cell.
+    let wider = apply(
+        &out,
+        &ops(r#"{"op":"tableResize","table":"T","range":"M1:Q4"}"#),
+    )
+    .unwrap();
+    assert_eq!(cell(&wider, "Data", "Q1", Read::Value), "列1");
+    // What it does not take.
+    for bad in [
+        r#"{"op":"tableResize","table":"X","range":"M1:O4"}"#,
+        r#"{"op":"tableResize","table":"T","range":"M2:O4"}"#,
+        r#"{"op":"tableResize","table":"T","range":"M1:O1"}"#,
+    ] {
+        assert!(apply(&made, &ops(bad)).is_err(), "{bad}");
+    }
+}

@@ -39,6 +39,9 @@
                 if (!single(sel)) items.push([T("セルの結合", "Merge Cells"), () => merge("merge"), ""]);
                 items.push([T("昇順で並べ替え", "Sort Ascending"), () => sortBy(false), ""]);
                 items.push([T("降順で並べ替え", "Sort Descending"), () => sortBy(true), ""]);
+                items.push([T("選択したセルの色を上に表示", "Put Selected Cell Color On Top"), () => sortByLook("fill"), ""]);
+                items.push([T("選択したセルのフォントの色を上に表示", "Put Selected Font Color On Top"), () => sortByLook("font"), ""]);
+                items.push([T("選択したセルのアイコンを上に表示", "Put Selected Cell Icon On Top"), () => sortByLook("icon"), ""]);
                 items.push([T("ユーザー設定の並べ替え…", "Custom Sort…"), askSort, ""]);
             } else {
                 items.push(null);

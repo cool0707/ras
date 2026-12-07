@@ -550,10 +550,17 @@
 
     function placeEditor() {
         if (!view || !sel) return;
-        if (ed.parentNode !== view.wrap) view.wrap.insertBefore(ed, view.refs);
-        if (red.parentNode !== view.wrap) view.wrap.insertBefore(red, view.refs);
         const o = ownerOf(sel.ar, sel.ac) || [sel.ar, sel.ac, sel.ar, sel.ac];
-        const b = boxOf(o[0], o[1], o[2], o[3]);
+        // (In ページ レイアウト, over the cell on its page.)
+        const onPage = pagedBox(o[0], o[1]);
+        for (const t of [ed, red]) {
+            if (onPage ? t.parentNode === onPage.body : t.parentNode === view.wrap) continue;
+            const focused = document.activeElement === t;
+            if (onPage) onPage.body.appendChild(t);
+            else view.wrap.insertBefore(t, view.refs);
+            if (focused) t.focus({ preventScroll: true });
+        }
+        const b = onPage || boxOf(o[0], o[1], o[2], o[3]);
         if (!b) return;
         const on = !!entry && entry.where === "cell";
         const rich = on && !!entry.rich;
@@ -563,7 +570,7 @@
         red.classList.toggle("on", rich);
         for (const t of [ed, red]) {
             Object.assign(t.style, { left: `${b.x}px`, top: `${b.y}px`, width: "", height: "", font: "", paddingTop: "", color: "" });
-            pinTo(t, pinOf(view, b));
+            pinTo(t, onPage ? "" : pinOf(view, b));
         }
         view.selbox.classList.remove("overx", "overy");
         if (!on) return;
@@ -762,6 +769,7 @@
         if (how && how.move) move(how.move[0], how.move[1], false);
         if (text === e.original && !fill && !runsChanged) return;
         const ops = ranges.map((range) => (text === "" ? { op: "clear", sheet, range } : runs ? { op: "set", sheet, range, text, runs } : { op: "set", sheet, range, text }));
+        if (!fill && text !== "") tableEntry(ops, ar, ac, text);
         if (validate && text !== "") ops.push({ op: "validate", sheet, range: at });
         // A row Excel fits to its fonts fits to those of the characters too.
         if (runs && view && !(view.sheet.protection && !(view.sheet.protection.allow || {}).formatRows)) {
@@ -774,6 +782,76 @@
             if (!(v.customRows || []).includes(ar) && height(v, ar) > 0 && px > height(v, ar)) ops.push({ op: "fit", sheet, rows: [[ar, px]] });
         }
         postEdit(ops);
+    }
+
+    // What Excel does to a table when a cell is typed into (オートコレクトの「テーブルに新しい行と
+    // 列を含める」「数式をテーブルに入力して集計列を作成する」): typed in the row just below it
+    // (without a row of totals) or the column just right of it, the table grows over it (the
+    // calculated columns go on into the new row: `tableResize`); a formula typed into a column
+    // of the table whose other rows are empty fills the whole column.
+    function tableEntry(ops, r, c, text) {
+        const sheet = view.sheet.name;
+        for (const t of view.sheet.tables || []) {
+            const [r1, c1, r2, c2] = t.ref;
+            const first = r1 + (t.header ? 1 : 0);
+            const last = r2 - (t.totals || 0);
+            const ref = (a, b, x, y) => `${address(a, b)}:${address(x, y)}`;
+            if (r === r2 + 1 && !t.totals && c >= c1 && c <= c2) {
+                // (Grown first: then what was typed takes the place of a calculated column's
+                // formula in that cell.)
+                ops.unshift({ op: "tableResize", sheet, table: t.name, range: ref(r1, c1, r2 + 1, c2) });
+                return;
+            }
+            if (c === c2 + 1 && r >= r1 && r <= last) {
+                // (A formula in a row of data: the new column is a calculated one.)
+                if (text.startsWith("=") && r >= first) {
+                    let empty = true;
+                    for (let y = first; y <= last && empty; y++) if (y !== r && view.filled.has(y * KEY + c)) empty = false;
+                    if (empty) ops[0].range = ref(first, c, last, c);
+                }
+                ops.push({ op: "tableResize", sheet, table: t.name, range: ref(r1, c1, r2, c2 + 1) });
+                return;
+            }
+            if (text.startsWith("=") && c >= c1 && c <= c2 && r >= first && r <= last && last > first) {
+                let empty = true;
+                for (let y = first; y <= last && empty; y++) if (y !== r && view.filled.has(y * KEY + c)) empty = false;
+                if (empty) ops[0].range = ref(first, c, last, c);
+                return;
+            }
+        }
+    }
+    // A reference to cells of a table as Excel puts it into a formula pointed at (構造化参照):
+    // cells of the row the formula is typed into, of the same table, `[@列]`; all the rows of
+    // data of columns, `テーブル[列]` (without the table's name inside it). Null: an A1 one.
+    function structuredRef(a, b, kind) {
+        if (kind && kind !== "cells" || !sel) return null;
+        const [y1, y2] = [Math.min(a[0], b[0]), Math.max(a[0], b[0])];
+        const [x1, x2] = [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
+        // (A name with what a reference cannot hold as it is in brackets of its own; ' [ ] # are
+        // written after a ' .)
+        const quote = (n) => String(n).replace(/['#[\]]/g, "'$&");
+        const plain = (n) => /^[\p{L}\p{N}_]+$/u.test(n);
+        for (const t of view.sheet.tables || []) {
+            const [r1, c1, r2, c2] = t.ref;
+            if (x1 < c1 || x2 > c2 || !t.names) continue;
+            const first = r1 + (t.header ? 1 : 0);
+            const last = r2 - (t.totals || 0);
+            const n1 = t.names[x1 - c1];
+            const n2 = t.names[x2 - c1];
+            if (n1 === undefined || n2 === undefined) continue;
+            const inside = sel.ar >= r1 && sel.ar <= r2 && sel.ac >= c1 && sel.ac <= c2;
+            // (From outside the table, in the same row: with the table's name.)
+            if (y1 === y2 && y1 === sel.ar && y1 >= first && y1 <= last) {
+                const name = inside ? "" : t.name;
+                if (x1 === x2) return name + (plain(n1) ? `[@${quote(n1)}]` : `[@[${quote(n1)}]]`);
+                return `${name}[@[${quote(n1)}]:[${quote(n2)}]]`;
+            }
+            if (y1 === first && y2 === last && last >= first) {
+                const cols = x1 === x2 ? `[${quote(n1)}]` : `[[${quote(n1)}]:[${quote(n2)}]]`;
+                return (inside ? "" : t.name) + cols;
+            }
+        }
+        return null;
     }
 
     ed.addEventListener("input", () => {
@@ -869,7 +947,7 @@
             const at = input.selectionStart;
             p = entry.point = { start: at, end: at };
         }
-        const text = refText(anchor, cur, kind || "cells");
+        const text = structuredRef(anchor, cur, kind) || refText(anchor, cur, kind || "cells");
         input.setRangeText(text, p.start, p.end, "end");
         Object.assign(p, { end: p.start + text.length, anchor, cur, kind: kind || "cells" });
         if (entry.where === "cell") $("fx").textContent = input.value;

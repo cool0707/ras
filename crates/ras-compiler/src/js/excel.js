@@ -79,10 +79,32 @@ const PAGE_SETUP = (() => {
     };
     add("PrintTitleRows", (p) => (p.titleRows ? `$${p.titleRows[0] + 1}:$${p.titleRows[1] + 1}` : ""), (v) => (v === false || v === "" ? { titleRows: false } : typeof v === "string" ? { titleRows: v } : undefined));
     add("PrintTitleColumns", (p) => (p.titleColumns ? `$${letters(p.titleColumns[0])}:$${letters(p.titleColumns[1])}` : ""), (v) => (v === false || v === "" ? { titleColumns: false } : typeof v === "string" ? { titleColumns: v } : undefined));
+    for (const [name, key] of [["Draft", "draft"], ["DifferentFirstPageHeaderFooter", "differentFirst"], ["OddAndEvenPagesHeaderFooter", "differentOddEven"], ["ScaleWithDocHeaderFooter", "scaleWithDoc"], ["AlignMarginsHeaderFooter", "alignWithMargins"]])
+        add(name, (p) => p[key], (v) => (flag(v) === undefined ? undefined : { [key]: flag(v) }));
+    // コメントとメモ: xlPrintNoComments, xlPrintSheetEnd, xlPrintInPlace (PrintNotes: at the end, or none).
+    const comments = [[-4142, "none"], [1, "atEnd"], [16, "asDisplayed"]];
+    add("PrintComments", (p) => comments.find((c) => c[1] === p.printComments)[0], (v) => {
+        const c = comments.find((c) => c[0] === v);
+        return c && { printComments: c[1] };
+    });
+    add("PrintNotes", (p) => p.printComments !== "none", (v) => (flag(v) === undefined ? undefined : { printComments: flag(v) ? "atEnd" : "none" }));
+    // セルのエラー: xlPrintErrorsDisplayed, Blank, Dash, NA (another value: error 5, `$range`).
+    const errors = ["displayed", "blank", "dash", "NA"];
+    add("PrintErrors", (p) => Math.max(0, errors.indexOf(p.printErrors)), (v) => (Number.isInteger(v) && v >= 0 && v <= 3 ? { printErrors: errors[v] } : undefined)).$range = (v) => !(typeof v === "number" && v >= 0 && v <= 3);
     return out;
 })();
 // What the settings of `PageSetup` that are only remembered give before they are set.
-const PAGE_DEFAULTS = { draft: false, printcomments: -4142, printerrors: 0, printnotes: false, differentfirstpageheaderfooter: false, oddandevenpagesheaderfooter: false, scalewithdocheaderfooter: true, alignmarginsheaderfooter: true };
+const PAGE_DEFAULTS = {};
+// The headers and footers of `PageSetup.FirstPage` / `EvenPage` (`Page`), their sections, and the
+// pictures of the sections (as the file names them: `LH`, `CFFIRST`).
+const PAGE_SECTIONS = ["LeftHeader", "CenterHeader", "RightHeader", "LeftFooter", "CenterFooter", "RightFooter"];
+const sectionPlace = (section, page) => section[0] + (section.includes("Header") ? "H" : "F") + (page === "first" ? "FIRST" : page === "even" ? "EVEN" : "");
+const placeKey = (at) => {
+    const side = { L: "left", C: "center", R: "right" }[at[0]];
+    const part = at[1] === "H" ? "Header" : "Footer";
+    const rest = at.slice(2);
+    return rest === "" ? side + part : (rest === "FIRST" ? "first" : "even") + side[0].toUpperCase() + side.slice(1) + part;
+};
 // `NumberFormatLocal` of a Japanese Excel, where it is not `NumberFormat`: the short date of the
 // system (the built-in formats 14 and 22) is spelled by `NumberFormat` as the United States do.
 const LOCAL_FORMATS = { General: "G/標準", "m/d/yyyy": "yyyy/m/d", "m/d/yyyy h:mm": "yyyy/m/d h:mm" };
@@ -1106,13 +1128,16 @@ module.exports = function createExcel(rt, addon, options) {
             this.$sort(keys, number(header, 2), flag(matchCase, false), number(orientation, 1) === XL.leftToRight);
             return true;
         }
-        /** Sorts by `keys` (`{ key: a range or its address, descending }`); `header` is `XlYesNoGuess`. */
+        /**
+         * Sorts by `keys` (`{ key: a range or its address, descending, on }`, `on` what a key by a
+         * color or an icon sorts by, as `SortField.$on` gives it); `header` is `XlYesNoGuess`.
+         */
         $sort(keys, header, matchCase, across) {
             let r = this.$single();
             if (r.Count === 1) r = r.CurrentRegion;
-            const list = keys.map(({ key, descending }) => {
+            const list = keys.map(({ key, descending, on }) => {
                 const k = key instanceof Range ? key : this.$sheet.$range(key);
-                return [across ? k.$r1 : k.$c1, descending];
+                return on ? [across ? k.$r1 : k.$c1, descending, on] : [across ? k.$r1 : k.$c1, descending];
             });
             if (list.length === 0) list.push([across ? r.$r1 : r.$c1, false]);
             const headed = header === XL.yes || (header === XL.guess && !across && book(() => r.$book.guessHeader(r.$i, ...r.$bounds())));
@@ -1651,6 +1676,108 @@ module.exports = function createExcel(rt, addon, options) {
 
     // ------------------------------------------------------------------------ Worksheet
 
+    /**
+     * A key of `Worksheet.Sort`: by values, or by a color or an icon (`SortOn`), what the cells
+     * show going first (last, with `xlDescending`), as Excel 2021 sorts. `SortOnValue` is the
+     * color (an `Interior` or a `Font`: no fill and the automatic black until one is set) or
+     * the icon (`SetIcon`; Nothing until one is set: the cells with no icon). A value out of
+     * range for `SortOn` or `Order` is error 5 (1004 when given to `Add`).
+     */
+    class SortField {
+        constructor(fields, key, on, order) {
+            this.$fields = fields;
+            this.Key = key;
+            this.$sortOn = on;
+            this.$order = order;
+            this.$value = null;
+            this.DataOption = 0;
+            this.$reset();
+        }
+        get $typeName() {
+            return "SortField";
+        }
+        $reset() {
+            const on = this.$sortOn;
+            if (on === 1) {
+                let color = 16777215;
+                let pattern = -4142;
+                this.$value = {
+                    $typeName: "Interior",
+                    get Color() {
+                        return color;
+                    },
+                    set Color(v) {
+                        color = rt.cnum(v);
+                        pattern = 1;
+                    },
+                    get Pattern() {
+                        return pattern;
+                    },
+                    set Pattern(v) {
+                        pattern = rt.cnum(v) === -4142 ? -4142 : 1;
+                    },
+                };
+            } else if (on === 2) {
+                let color = 0;
+                this.$value = {
+                    $typeName: "Font",
+                    get Color() {
+                        return color;
+                    },
+                    set Color(v) {
+                        color = rt.cnum(v);
+                    },
+                };
+            } else this.$value = null;
+        }
+        get SortOn() {
+            return this.$sortOn;
+        }
+        set SortOn(v) {
+            const on = rt.cnum(v);
+            if (![0, 1, 2, 3].includes(on)) rt.raise(5);
+            this.$sortOn = on;
+            this.$reset();
+        }
+        get Order() {
+            return this.$order;
+        }
+        set Order(v) {
+            const o = rt.cnum(v);
+            if (o !== 1 && o !== 2) rt.raise(5);
+            this.$order = o;
+        }
+        get SortOnValue() {
+            // (A key by values has none: error 1004.)
+            if (this.$sortOn === 0) fail();
+            return this.$value;
+        }
+        /** `SetIcon`: the icon (of `Workbook.IconSets`) a key by an icon sorts by. */
+        SetIcon(icon) {
+            if (this.$sortOn !== 3 || !(icon && icon.$typeName === "Icon")) fail();
+            this.$value = icon;
+        }
+        get Priority() {
+            return this.$fields.indexOf(this) + 1;
+        }
+        Delete() {
+            const i = this.$fields.indexOf(this);
+            if (i >= 0) this.$fields.splice(i, 1);
+        }
+        ModifyKey(key) {
+            if (!(opt(key) instanceof Range)) rt.raise(13);
+            this.Key = key;
+        }
+        /** What the key sorts by, as `$sort` takes it (null: values). */
+        $on() {
+            const v = this.$value;
+            if (this.$sortOn === 1) return { kind: "fill", color: v.Pattern === -4142 ? null : v.Color };
+            if (this.$sortOn === 2) return { kind: "font", color: v.Color };
+            if (this.$sortOn === 3) return v ? { kind: "icon", set: v.$set, index: v.Index } : { kind: "icon" };
+            return null;
+        }
+    }
+
     /** `Worksheet.Sort`: the keys and range the program sets, sorted by `Apply`. */
     class SortState {
         constructor(sheet) {
@@ -1667,10 +1794,14 @@ module.exports = function createExcel(rt, addon, options) {
         }
         get SortFields() {
             const fields = this.$fields;
-            const add = (key, sortOn, order) => {
+            const add = (key, sortOn, order, customOrder, dataOption) => {
                 if (!(opt(key) instanceof Range)) rt.raise(13);
-                if (number(sortOn, 0) !== 0) fail(L("値以外（色・アイコン）による並べ替えには対応していません", "sorting by anything but values (colors, icons) is not supported"));
-                const field = { $typeName: "SortField", Key: key, Order: number(order, 1), SortOn: 0 };
+                const on = number(sortOn, 0);
+                const o = number(order, 1);
+                if (![0, 1, 2, 3].includes(on) || (o !== 1 && o !== 2)) fail();
+                if (opt(customOrder) !== undefined) fail(L("ユーザー設定リストによる並べ替え（CustomOrder）には対応していません", "sorting by a custom list (CustomOrder) is not supported"));
+                if (number(dataOption, 0) === 1) fail(L("数値に見える文字列を数値として並べ替えること（xlSortTextAsNumbers）には対応していません", "sorting text that looks like numbers as numbers (xlSortTextAsNumbers) is not supported"));
+                const field = new SortField(fields, key, on, o);
                 fields.push(field);
                 return field;
             };
@@ -1699,7 +1830,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         Apply() {
             if (this.$range === null) fail(L("並べ替える範囲が設定されていません（SetRange）", "no range to sort is set (SetRange)"));
-            const keys = this.$fields.map((f) => ({ key: f.Key, descending: rt.cnum(f.Order) === XL.descending }));
+            const keys = this.$fields.map((f) => ({ key: f.Key, descending: f.Order === XL.descending, on: f.$on() }));
             this.$range.$sort(keys, rt.cnum(this.Header), rt.cbool(this.MatchCase), rt.cnum(this.Orientation) === XL.leftToRight);
         }
     }
@@ -2083,6 +2214,105 @@ module.exports = function createExcel(rt, addon, options) {
         get PageSetup() {
             const sheet = this;
             const memory = remembered(this.$formats, "pagesetup");
+            const setup = () => book(() => sheet.$wb.$book.pageSetup(sheet.$index()));
+            const change = (c) => {
+                sheet.$wb.$changed();
+                book(() => sheet.$wb.$book.setPageSetup(sheet.$index(), c));
+            };
+            // A picture of a section (`Graphic`): `Filename` a picture file put there (saved
+            // with the workbook; "" takes it away), its size in points.
+            const graphic = (at) => {
+                const now = () => (setup().pictures || {})[at] || null;
+                const put = (picture) => change({ pictures: { [placeKey(at)]: picture }, pictureCodes: false });
+                return {
+                    $typeName: "Graphic",
+                    // (Without a picture: error 1004, until one is put there and taken away.)
+                    get Filename() {
+                        const p = now();
+                        const set = memory.get(`picture:${at}`);
+                        if (set === undefined && !p) fail();
+                        return set ?? p.title;
+                    },
+                    set Filename(v) {
+                        const file = rt.cstr(v);
+                        if (file === "") {
+                            memory.set(`picture:${at}`, "");
+                            if (now()) put(false);
+                            return;
+                        }
+                        let data;
+                        try {
+                            data = fs.readFileSync(path.resolve(root, file)).toString("base64");
+                        } catch {
+                            fail();
+                        }
+                        const title = path.basename(file).replace(/\.[^.]*$/, "");
+                        try {
+                            put({ data, title });
+                        } catch {
+                            fail();
+                        }
+                        memory.set(`picture:${at}`, file);
+                    },
+                    get Height() {
+                        const p = now();
+                        return p ? p.height : null;
+                    },
+                    set Height(v) {
+                        const p = now();
+                        if (!p) fail();
+                        const h = rt.cnum(v);
+                        change({ pictures: { [placeKey(at)]: { data: pictureData(at), title: p.title, height: h, width: (p.width * h) / p.height } }, pictureCodes: false });
+                    },
+                    get Width() {
+                        const p = now();
+                        return p ? p.width : null;
+                    },
+                    set Width(v) {
+                        const p = now();
+                        if (!p) fail();
+                        const w = rt.cnum(v);
+                        change({ pictures: { [placeKey(at)]: { data: pictureData(at), title: p.title, width: w, height: (p.height * w) / p.width } }, pictureCodes: false });
+                    },
+                    get LockAspectRatio() {
+                        return now() ? -1 : null;
+                    },
+                };
+            };
+            const pictureData = (at) => book(() => sheet.$wb.$book.headerPicture(sheet.$index(), at));
+            // `FirstPage` / `EvenPage` / `OddPage`: the sections of that page's header and footer.
+            // (Excel 2021's `OddPage` sections have no `Text`: error 438.)
+            const page = (which) => {
+                const out = { $typeName: "Page" };
+                PAGE_SECTIONS.forEach((section, i) => {
+                    const key = (which === "first" ? "first" : which === "even" ? "even" : "") + (i < 3 ? "Header" : "Footer");
+                    const field = key.charAt(0).toLowerCase() + key.slice(1);
+                    const side = ["left", "center", "right"][i % 3];
+                    out[section] = {
+                        $typeName: "HeaderFooter",
+                        get Text() {
+                            if (which === "odd") rt.raise(438);
+                            return setup()[field][i % 3];
+                        },
+                        set Text(v) {
+                            if (which === "odd") rt.raise(438);
+                            const text = rt.cstr(v);
+                            // (A section longer than a header takes: 1004; the header with the
+                            // others too long: error 7, as Excel 2021 raises it.)
+                            if (text.length + 2 > 255) fail();
+                            try {
+                                change({ [field]: { [side]: text } });
+                            } catch {
+                                rt.raise(7);
+                            }
+                        },
+                        get Picture() {
+                            return graphic(sectionPlace(section, which));
+                        },
+                    };
+                });
+                return out;
+            };
             return new Proxy({ $typeName: "PageSetup" }, {
                 has: () => true,
                 get(t, prop) {
@@ -2090,6 +2320,11 @@ module.exports = function createExcel(rt, addon, options) {
                     const k = String(prop).toLowerCase();
                     if (k === "printarea") return book(() => sheet.$wb.$book.printArea(sheet.$index()));
                     if (k === "parent") return sheet;
+                    if (k === "firstpage") return page("first");
+                    if (k === "evenpage") return page("even");
+                    if (k === "oddpage") return page("odd");
+                    const section = PAGE_SECTIONS.find((s) => `${s}Picture`.toLowerCase() === k);
+                    if (section) return graphic(sectionPlace(section, "odd"));
                     const m = PAGE_SETUP[k];
                     if (m) return m.get(book(() => sheet.$wb.$book.pageSetup(sheet.$index())));
                     if (memory.has(k)) return memory.get(k);
@@ -2103,6 +2338,8 @@ module.exports = function createExcel(rt, addon, options) {
                         const text = v === false || opt(v) === undefined ? "" : rt.cstr(v);
                         book(() => sheet.$wb.$book.setPrintArea(sheet.$index(), text));
                     } else if (m) {
+                        // (A value out of the range of an enumeration: error 5.)
+                        if (m.$range && m.$range(v)) rt.raise(5);
                         // (Whatever the setting does not take is Excel's one error.)
                         try {
                             const change = m.set(v);

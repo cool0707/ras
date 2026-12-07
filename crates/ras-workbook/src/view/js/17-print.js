@@ -25,7 +25,25 @@
     ];
     const MARGIN_KEYS = ["left", "right", "top", "bottom", "header", "footer"];
     const pageOf = (sheet) =>
-        sheet.page || { paperSize: 9, paper: [595.28, 841.89], orientation: "portrait", scale: 100, fit: false, fitWide: 1, fitTall: 1, margins: MARGINS[0][2], header: ["", "", ""], footer: ["", "", ""], titleRows: null, titleColumns: null, order: "downThenOver", firstPageNumber: null };
+        sheet.page || { paperSize: 9, paper: [595.28, 841.89], orientation: "portrait", scale: 100, fit: false, fitWide: 1, fitTall: 1, margins: MARGINS[0][2], header: ["", "", ""], footer: ["", "", ""], titleRows: null, titleColumns: null, order: "downThenOver", firstPageNumber: null, draft: false, printComments: "none", printErrors: "displayed", differentFirst: false, differentOddEven: false, scaleWithDoc: true, alignWithMargins: true, firstHeader: ["", "", ""], firstFooter: ["", "", ""], evenHeader: ["", "", ""], evenFooter: ["", "", ""], pictures: {} };
+    // The headers and footers (the edit's names, and the pages they are of) and their sections,
+    // as the pictures' places name them (`LH`, `CFFIRST`).
+    const HF_KINDS = [
+        ["header", "H", ""],
+        ["footer", "F", ""],
+        ["evenHeader", "H", "EVEN"],
+        ["evenFooter", "F", "EVEN"],
+        ["firstHeader", "H", "FIRST"],
+        ["firstFooter", "F", "FIRST"],
+    ];
+    const SIDES = ["left", "center", "right"];
+    // The name `pictures` of the edit gives a place (`leftHeader`, `firstCenterFooter`).
+    const pictureKey = (at) => {
+        const side = SIDES["LCR".indexOf(at[0])];
+        const part = at[1] === "H" ? "Header" : "Footer";
+        const rest = at.slice(2);
+        return rest === "" ? side + part : (rest === "FIRST" ? "first" : "even") + side[0].toUpperCase() + side.slice(1) + part;
+    };
     const cm = (inches) => Math.round(inches * CM * 100) / 100;
     function setPage(change) {
         if (!view) return;
@@ -33,6 +51,33 @@
     }
     const rowsText = (p) => (p ? `$${p[0] + 1}:$${p[1] + 1}` : "");
     const colsText = (p) => (p ? `$${colName(p[0])}:$${colName(p[1])}` : "");
+
+    // The pages printed: the sheet's, and after them (コメントとメモ: シートの末尾) the notes of
+    // the cells printed, as many to a page as its lines hold: [{ notes: [{ r, c, text }] }].
+    function printedPages(v) {
+        const list = pageList(v.sheet);
+        const setup = pageOf(v.sheet);
+        if (setup.printComments !== "atEnd") return list;
+        const inside = (n) => list.some((p) => n.r >= p.r1 && n.r <= p.r2 && n.c >= p.c1 && n.c <= p.c2);
+        const notes = (v.sheet.notes || []).filter(inside).sort((a, b) => a.r - b.r || a.c - b.c);
+        const H = setup.paper[1] * PX;
+        const [, , mt, mb] = setup.margins.map((x) => x * 72 * PX);
+        const room = Math.max(1, Math.floor((H - mt - mb) / (bookFont(v.sheet).size * PX * 1.5)));
+        const out = list.slice();
+        let page = null;
+        let used = 0;
+        for (const n of notes) {
+            const lines = 3 + String(n.text || "").split("\n").length;
+            if (!page || (used + lines > room && page.notes.length)) {
+                page = { notes: [] };
+                out.push(page);
+                used = 0;
+            }
+            page.notes.push(n);
+            used += lines;
+        }
+        return out;
+    }
 
     // The pages of the sheet in the order they are printed: [{ r1, c1, r2, c2 }].
     function pageList(sheet) {
@@ -141,7 +186,19 @@
                         st.x = st.x === way ? 0 : way;
                         break;
                     }
-                    // (&Z the folder, &G a picture: not known here.)
+                    // The section's picture (ヘッダーの画像), at its size.
+                    case "G": {
+                        flush();
+                        const pic = ctx.picture;
+                        if (pic && pic.src) {
+                            const img = node.appendChild(el("img"));
+                            img.src = pic.src;
+                            img.alt = pic.title || "";
+                            Object.assign(img.style, { width: `${pic.width * PX}px`, height: `${pic.height * PX}px`, verticalAlign: "bottom" });
+                        }
+                        break;
+                    }
+                    // (&Z the folder: not known here.)
                     default:
                         break;
                 }
@@ -168,7 +225,10 @@
         for (const m of sheet.merges) if (m[0] < r1 && m[2] >= r1) r0 = Math.min(r0, m[0]);
         const [x, y] = [sum(width, 0, c1 - 1), sum(height, r0, r1 - 1)];
         const table = box.appendChild(v.table.cloneNode(false));
-        table.className = setup.printGridlines ? "pgrid" : "nogrid";
+        // (簡易印刷: no gridlines, no objects.)
+        table.className = setup.printGridlines && !setup.draft ? "pgrid" : "nogrid";
+        // セルのエラー: as they show, or printed blank, as -- or as #N/A.
+        const errorAs = { blank: "", dash: "--", NA: "#N/A" }[setup.printErrors];
         Object.assign(table.style, { width: `${v.width}px`, marginLeft: `${-x}px`, marginTop: `${-y}px` });
         const group = table.appendChild(v.table.querySelector("colgroup").cloneNode(true));
         group.firstChild.remove();
@@ -186,6 +246,8 @@
                 if (td.classList.contains("frz")) td.style.top = td.style.left = "";
                 td.classList.remove("chg", "filter", "tfilter", "filtered", "frz", "fzr", "fzc", "unlk", "haserr");
                 td.removeAttribute("title");
+                const cell = tr.children[i].cell;
+                if (errorAs !== undefined && cell && cell.k === "error") td.textContent = errorAs;
             }
             copy.firstChild.remove();
             copy.classList.remove("gap");
@@ -193,7 +255,7 @@
         }
         for (const mark of table.querySelectorAll(".notemark, .errmark, .threadmark")) mark.remove();
         // The objects, from the corner of the piece.
-        if (v.layer.children.length) {
+        if (v.layer.children.length && !setup.draft) {
             const objs = box.appendChild(v.layer.cloneNode(true));
             objs.style.left = `${-(v.head + x)}px`;
             objs.style.top = `${-(v.table.tHead.offsetHeight + sum(height, 0, r1 - 1))}px`;
@@ -228,16 +290,32 @@
         paper.page = n;
         const first = setup.firstPageNumber === null || setup.firstPageNumber === undefined ? 1 : setup.firstPageNumber;
         const ctx = { page: first + n, pages: total, sheet: sheet.name, file: document.title };
+        // The header and footer of the page: the first page's (先頭ページのみ別指定), the even
+        // pages' (奇数/偶数ページ別指定), or the others'.
+        const which = setup.differentFirst && n === 0 ? "FIRST" : setup.differentOddEven && n % 2 === 1 ? "EVEN" : "";
         for (const [key, cls, at] of [["header", "pphead", mh], ["footer", "ppfoot", mf]]) {
+            const [name, letter] = HF_KINDS.find((k) => k[1] === (key === "header" ? "H" : "F") && k[2] === which);
+            const texts = setup[name] || ["", "", ""];
             const line = paper.appendChild(el("div", cls));
             Object.assign(line.style, { left: `${ml}px`, right: `${mr}px`, [key === "header" ? "top" : "bottom"]: `${at}px` });
             line.style.font = `${bookFont(sheet).size}pt ${bookFont(sheet).css}`;
             line.style.minHeight = `${Math.max(8, (key === "header" ? mt : mb) - at - 4)}px`;
-            (setup[key] || []).forEach((text, i) => headerText(line.appendChild(el("div", ["l", "c", "r"][i])), text || "", ctx));
-            if (!(setup[key] || []).some(Boolean)) line.classList.add("empty");
+            texts.forEach((text, i) => headerText(line.appendChild(el("div", ["l", "c", "r"][i])), text || "", { ...ctx, picture: (setup.pictures || {})["LCR"[i] + letter + which] }));
+            if (!texts.some(Boolean)) line.classList.add("empty");
             line.dataset.hint = key === "header" ? T("ヘッダーの追加", "Add header") : T("フッターの追加", "Add footer");
         }
         if (!page) return paper;
+        // A page of the notes (コメントとメモ: シートの末尾): each cell and its note.
+        if (page.notes) {
+            const list = paper.appendChild(el("div", "ppnotes"));
+            Object.assign(list.style, { left: `${ml}px`, right: `${mr}px`, top: `${mt}px`, font: `${bookFont(sheet).size}pt ${bookFont(sheet).css}` });
+            for (const note of page.notes) {
+                const item = list.appendChild(el("div", "ppnote"));
+                item.appendChild(el("div", null, T(`セル: ${address(note.r, note.c)}`, `Cell: ${address(note.r, note.c)}`)));
+                item.appendChild(el("div", null, T(`コメント: ${note.text || ""}`, `Comment: ${note.text || ""}`)));
+            }
+            return paper;
+        }
         // The pieces: the titles above and left of the page's own cells, where it starts after them.
         const tr = setup.titleRows && page.r1 > setup.titleRows[1] ? setup.titleRows : null;
         const tc = setup.titleColumns && page.c1 > setup.titleColumns[1] ? setup.titleColumns : null;
@@ -280,8 +358,9 @@
     }
 
     // ---- 表示 > ページ レイアウト: the pages in place of the grid. A click on a cell selects it
-    // (the formula bar and the ribbon work on it), a double click goes back to 標準 to type in
-    // it; a click on the header or the footer opens ページ設定 there.
+    // (the formula bar and the ribbon work on it); it is typed into where it is on its page, as
+    // in 標準 (the box typed into is put over it: `pagedBox`); a click on the header or the
+    // footer opens ページ設定 there.
 
     let paged = null;
     const pagedScroll = {};
@@ -297,17 +376,31 @@
         host.id = "paged";
         const papers = host.appendChild(el("div", "papers"));
         const list = pageList(v.sheet);
-        // (A sheet with nothing to print still has a page: its header and footer.)
+        // (A sheet with nothing to print still has a page: its header and footer. The pages of
+        // the notes are printed, not shown here; &N counts them.)
         const shown = list.length ? list.slice(0, 200) : [null];
-        shown.forEach((page, n) => papers.appendChild(paperOf(v, page, n, Math.max(1, list.length))));
+        const total = Math.max(1, printedPages(v).length);
+        shown.forEach((page, n) => papers.appendChild(paperOf(v, page, n, total)));
         if (list.length > shown.length) host.appendChild(el("div", "pagednote", T(`${list.length} ページのうち ${shown.length} ページを表示しています`, `Showing ${shown.length} of ${list.length} pages`)));
-        paged = { host, papers, sheet: v.sheet.name };
+        // (The first copy of each cell, where it is typed into.)
+        const cells = new Map();
+        for (const td of papers.querySelectorAll(".ppiece td")) {
+            const key = td.r * KEY + td.c;
+            if (td.r !== undefined && !cells.has(key)) cells.set(key, td);
+        }
+        paged = { host, papers, sheet: v.sheet.name, cells };
         zoomPaged();
         host.addEventListener("mousedown", (e) => {
             if (e.button !== 0) return;
             const td = e.target.closest("td");
             if (td && td.r !== undefined) {
                 e.preventDefault();
+                // A formula being typed: the cell clicked goes into it (Shift: the range to it).
+                if (entry && pointable()) {
+                    const p = entry.point;
+                    pointTo(e.shiftKey && p ? p.anchor : [td.r, td.c], [td.r, td.c], "cells");
+                    return;
+                }
                 if (entry) commit(null);
                 if (!entry) setSel(e.shiftKey && sel ? { kind: "cells", nr: sel.ar, nc: sel.ac, fr: td.r, fc: td.c } : { kind: "cells", nr: td.r, nc: td.c, fr: td.r, fc: td.c }, false);
                 focusGrid();
@@ -319,7 +412,15 @@
         });
         host.addEventListener("dblclick", (e) => {
             const td = e.target.closest("td");
-            if (td && td.r !== undefined) saveView({ view: "normal" });
+            if (!td || td.r === undefined || entry) return;
+            // Run mode: `BeforeDoubleClick` first, as on the grid.
+            if (runMode && view && sel) {
+                postRun({ op: "doubleClick", sheet: view.sheet.name, range: address(sel.ar, sel.ac) }, (m) => {
+                    if (!m.cancel && !entry) beginEntry("edit", null, "cell");
+                });
+                return;
+            }
+            beginEntry("edit", null, "cell");
         });
         const at = pagedScroll[v.sheet.name];
         if (at) host.scrollTo(at[0], at[1]);
@@ -344,14 +445,25 @@
             if (scroll) active.scrollIntoView({ block: "nearest", inline: "nearest" });
         }
     }
-    // The keys of the grid that would type into a cell not shown: left out on the pages.
-    const pagedKey = (e) => !!paged && !(e.ctrlKey || e.metaKey) && !e.altKey && (e.key.length === 1 || e.key === "F2" || e.key === "Backspace" || e.key === "Enter" || e.key === "Tab");
+    // Where the cell r, c is on the pages (its first copy): the body of its page, and its box
+    // there in the body's own units (the page's scale and the zoom apply to what is put in it).
+    function pagedBox(r, c) {
+        const td = paged && paged.cells.get(r * KEY + c);
+        if (!td) return null;
+        const body = td.closest(".ppbody");
+        let [x, y] = [0, 0];
+        for (let n = td; n && n !== body; n = n.offsetParent) {
+            x += n.offsetLeft;
+            y += n.offsetTop;
+        }
+        return { body, x, y, w: td.offsetWidth, h: td.offsetHeight };
+    }
 
     // ---- 印刷プレビュー and printing
 
     // The pages as a document to print: each paper a page of its size.
     function printRoot(v) {
-        const list = pageList(v.sheet);
+        const list = printedPages(v);
         const root = el("div");
         root.id = "printroot";
         (list.length ? list : [null]).forEach((page, n) => root.appendChild(paperOf(v, page, n, Math.max(1, list.length))));
@@ -392,7 +504,7 @@
         if (entry) return;
         closeMenu();
         closeDialog();
-        const list = pageList(v.sheet);
+        const list = printedPages(v);
         const total = Math.max(1, list.length);
         dialog = document.body.appendChild(el("div", "dlgback printback"));
         const form = dialog.appendChild(el("form", "printview"));
@@ -551,25 +663,82 @@
         const centerH = check(centerSet, T("水平", "Horizontally"), !!p.centerHorizontally);
         const centerV = check(centerSet, T("垂直", "Vertically"), !!p.centerVertically);
 
-        // ヘッダー/フッター
+        // ヘッダー/フッター: those of every page (of the odd pages, when the even pages have
+        // their own), of the even pages and of the first page, each chosen above them.
         const hf = tabPage("header", T("ヘッダー/フッター", "Header/Footer"));
         const sections = [T("左側:", "Left:"), T("中央部:", "Center:"), T("右側:", "Right:")];
-        const hfInputs = { header: [], footer: [] };
+        const hfInputs = {};
+        // The pictures of the sections as they will be: { at: { src, title, width, height } |
+        // null (taken away) }, and those changed (the edit's `pictures`).
+        const pictures = { ...(p.pictures || {}) };
+        const picturesChanged = {};
         let lastBox = null;
-        for (const [key, label] of [["header", T("ヘッダー", "Header")], ["footer", T("フッター", "Footer")]]) {
-            const set = fieldset(hf, label);
-            set.classList.add("hfset");
-            sections.forEach((text, i) => {
-                const line = set.appendChild(el("label"));
-                line.appendChild(el("span", "lbl", text));
-                const input = line.appendChild(el("textarea"));
-                input.rows = 2;
-                input.spellcheck = false;
-                input.value = p[key][i] || "";
-                input.addEventListener("focus", () => (lastBox = input));
-                hfInputs[key][i] = input;
-            });
+        const options = hf.appendChild(el("div", "hfoptions"));
+        const oddEven = check(options, T("奇数/偶数ページ別指定", "Different odd and even pages"), !!p.differentOddEven);
+        const firstOwn = check(options, T("先頭ページのみ別指定", "Different first page"), !!p.differentFirst);
+        const scaleDoc = check(options, T("ドキュメントに合わせて拡大/縮小", "Scale with document"), p.scaleWithDoc !== false);
+        const alignMargins = check(options, T("ページ余白に合わせて配置", "Align with page margins"), p.alignWithMargins !== false);
+        const pick = hf.appendChild(el("div", "hfpick"));
+        pick.setAttribute("role", "tablist");
+        const groups = {};
+        const showGroup = (which) => {
+            for (const [k, g] of Object.entries(groups)) {
+                g.box.hidden = k !== which;
+                g.tab.classList.toggle("on", k === which);
+            }
+        };
+        for (const [which, label] of [["", T("ヘッダー/フッター", "Header/Footer")], ["EVEN", T("偶数ページ", "Even page")], ["FIRST", T("先頭ページ", "First page")]]) {
+            const tab = pick.appendChild(el("button", null, label));
+            tab.type = "button";
+            tab.dataset.page = which || "odd";
+            tab.addEventListener("click", () => showGroup(which));
+            const box = hf.appendChild(el("div", "hfgroup"));
+            groups[which] = { tab, box };
+            for (const [key, letter, page] of HF_KINDS.filter((k) => k[2] === which)) {
+                const set = fieldset(box, letter === "H" ? (which ? (which === "EVEN" ? T("偶数ページのヘッダー", "Even Page Header") : T("先頭ページのヘッダー", "First Page Header")) : oddEven.checked ? T("奇数ページのヘッダー", "Odd Page Header") : T("ヘッダー", "Header")) : which ? (which === "EVEN" ? T("偶数ページのフッター", "Even Page Footer") : T("先頭ページのフッター", "First Page Footer")) : oddEven.checked ? T("奇数ページのフッター", "Odd Page Footer") : T("フッター", "Footer"));
+                set.classList.add("hfset");
+                hfInputs[key] = [];
+                sections.forEach((text, i) => {
+                    const line = set.appendChild(el("label"));
+                    line.appendChild(el("span", "lbl", text));
+                    const input = line.appendChild(el("textarea"));
+                    input.rows = 2;
+                    input.spellcheck = false;
+                    input.value = (p[key] || [])[i] || "";
+                    input.at = "LCR"[i] + letter + page;
+                    input.addEventListener("focus", () => (lastBox = input));
+                    hfInputs[key][i] = input;
+                    // The section's picture: its name and size, and a button that takes it away.
+                    const mark = set.appendChild(el("span", "hfpic"));
+                    input.showPicture = () => {
+                        mark.textContent = "";
+                        const pic = pictures[input.at];
+                        if (!pic) return;
+                        mark.appendChild(document.createTextNode(T(`図: ${pic.title} (${Math.round(pic.width)}×${Math.round(pic.height)} pt)`, `Picture: ${pic.title} (${Math.round(pic.width)}×${Math.round(pic.height)} pt)`)));
+                        const off = mark.appendChild(el("button", null, "×"));
+                        off.type = "button";
+                        off.title = T("図の削除", "Remove picture");
+                        off.addEventListener("click", () => {
+                            pictures[input.at] = null;
+                            picturesChanged[input.at] = false;
+                            input.value = input.value.replace(/&G/gi, "");
+                            input.showPicture();
+                        });
+                    };
+                    input.showPicture();
+                });
+            }
         }
+        // (The even and first pages' are chosen when their own are on.)
+        const pickable = () => {
+            groups.EVEN.tab.hidden = !oddEven.checked;
+            groups.FIRST.tab.hidden = !firstOwn.checked;
+            if ((groups.EVEN.tab.classList.contains("on") && !oddEven.checked) || (groups.FIRST.tab.classList.contains("on") && !firstOwn.checked)) showGroup("");
+        };
+        oddEven.addEventListener("change", pickable);
+        firstOwn.addEventListener("change", pickable);
+        showGroup("");
+        pickable();
         const codes = hf.appendChild(el("div", "hfcodes"));
         codes.appendChild(el("span", "lbl", T("挿入:", "Insert:")));
         for (const [code, label] of [["&P", T("ページ番号", "Page Number")], ["&N", T("ページ数", "Number of Pages")], ["&D", T("日付", "Date")], ["&T", T("時刻", "Time")], ["&F", T("ファイル名", "File Name")], ["&A", T("シート名", "Sheet Name")]]) {
@@ -577,11 +746,42 @@
             b.type = "button";
             b.title = code;
             b.addEventListener("click", () => {
-                const box = lastBox || hfInputs.header[1];
+                const box = lastBox && !lastBox.closest("[hidden]") ? lastBox : hfInputs.header[1];
                 box.setRangeText(code, box.selectionStart, box.selectionEnd, "end");
                 box.focus();
             });
         }
+        // 図: a picture file put in the section (its &G, where it is printed, with it).
+        const picButton = codes.appendChild(el("button", null, T("図…", "Picture…")));
+        picButton.type = "button";
+        picButton.title = "&G";
+        const picFile = codes.appendChild(el("input"));
+        picFile.type = "file";
+        picFile.accept = "image/png,image/jpeg,image/gif,image/bmp";
+        picFile.hidden = true;
+        picButton.addEventListener("click", () => picFile.click());
+        picFile.addEventListener("change", () => {
+            const file = picFile.files && picFile.files[0];
+            if (!file) return;
+            const box = lastBox && !lastBox.closest("[hidden]") ? lastBox : hfInputs.header[1];
+            const reader = new FileReader();
+            reader.addEventListener("load", () => {
+                const src = String(reader.result);
+                const img = new Image();
+                img.addEventListener("load", () => {
+                    // (At 96 to the inch, as Excel sizes a picture put in.)
+                    const title = file.name.replace(/\.[^.]*$/, "");
+                    pictures[box.at] = { src, title, width: img.naturalWidth * 0.75, height: img.naturalHeight * 0.75 };
+                    picturesChanged[box.at] = { data: src, title };
+                    if (!/&G/i.test(box.value)) box.setRangeText("&G", box.selectionStart, box.selectionEnd, "end");
+                    box.showPicture();
+                    box.focus();
+                });
+                img.src = src;
+            });
+            reader.readAsDataURL(file);
+            picFile.value = "";
+        });
         hf.appendChild(el("p", "hint", T("&P はページ番号、&N は総ページ数、&D は日付、&T は時刻、&F はファイル名、&A はシート名になります。& は && と入力します。", "&P is the page number, &N the number of pages, &D the date, &T the time, &F the file name and &A the sheet name. Type && for an ampersand.")));
 
         // シート
@@ -599,7 +799,18 @@
         const printSet = fieldset(sh, T("印刷", "Print"));
         const gridlines = check(printSet, T("枠線", "Gridlines"), !!p.printGridlines);
         const mono = check(printSet, T("白黒印刷", "Black and white"), !!p.blackAndWhite);
+        const draft = check(printSet, T("簡易印刷", "Draft quality"), !!p.draft);
         const headings = check(printSet, T("行列番号", "Row and column headings"), !!p.printHeadings);
+        const choice = (into, label, list, now) => {
+            const line = into.appendChild(el("label"));
+            line.appendChild(el("span", "lbl", label));
+            const select = line.appendChild(el("select"));
+            for (const [value, text] of list) select.appendChild(el("option", null, text)).value = value;
+            select.value = now;
+            return select;
+        };
+        const comments = choice(printSet, T("コメントとメモ:", "Comments and notes:"), [["none", T("(なし)", "(None)")], ["atEnd", T("シートの末尾", "At end of sheet")], ["asDisplayed", T("画面表示イメージ", "As displayed on sheet")]], p.printComments || "none");
+        const errors = choice(printSet, T("セルのエラー:", "Cell errors as:"), [["displayed", T("表示する", "displayed")], ["blank", T("<空白>", "<blank>")], ["dash", "--"], ["NA", "#N/A"]], p.printErrors || "displayed");
         const orderSet = fieldset(sh, T("ページの方向", "Page order"));
         const down = radio(orderSet, "order", "downThenOver", T("左から右", "Down, then over"), p.order !== "overThenDown");
         radio(orderSet, "order", "overThenDown", T("上から下", "Over, then down"), p.order === "overThenDown");
@@ -644,12 +855,22 @@
             if (Object.keys(margins).length) c.margins = margins;
             if (centerH.checked !== !!p.centerHorizontally) c.centerHorizontally = centerH.checked;
             if (centerV.checked !== !!p.centerVertically) c.centerVertically = centerV.checked;
-            for (const key of ["header", "footer"]) {
+            for (const [key] of HF_KINDS) {
                 const change = {};
-                ["left", "center", "right"].forEach((name, i) => {
-                    if (hfInputs[key][i].value !== (p[key][i] || "")) change[name] = hfInputs[key][i].value;
+                SIDES.forEach((name, i) => {
+                    if (hfInputs[key][i].value !== ((p[key] || [])[i] || "")) change[name] = hfInputs[key][i].value;
                 });
                 if (Object.keys(change).length) c[key] = change;
+            }
+            for (const [input, key, was] of [[oddEven, "differentOddEven", !!p.differentOddEven], [firstOwn, "differentFirst", !!p.differentFirst], [scaleDoc, "scaleWithDoc", p.scaleWithDoc !== false], [alignMargins, "alignWithMargins", p.alignWithMargins !== false], [draft, "draft", !!p.draft]])
+                if (input.checked !== was) c[key] = input.checked;
+            if (comments.value !== (p.printComments || "none")) c.printComments = comments.value;
+            if (errors.value !== (p.printErrors || "displayed")) c.printErrors = errors.value;
+            // (The texts say where the pictures are: their &G is in them already.)
+            if (Object.keys(picturesChanged).length) {
+                c.pictures = {};
+                for (const [at, pic] of Object.entries(picturesChanged)) c.pictures[pictureKey(at)] = pic && { ...pic, code: false };
+                c.pictureCodes = false;
             }
             const lines = (input, columns, was) => {
                 const text = input.value.trim().replace(/\$/g, "");

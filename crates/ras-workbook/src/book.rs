@@ -750,6 +750,9 @@ pub struct Book {
     /// workbook: the charts its program adds and changes (`charts`). (sheet, key, edit), in
     /// the order they were first given.
     saved_ops: Vec<(u64, String, serde_json::Value)>,
+    /// What the model does not hold of how a sheet (by its id in the model) is printed: read
+    /// from the file, and written into it when changed (a `pageSetup` edit of `saved_ops`).
+    page_extras: HashMap<u64, crate::patch::PageExtra>,
 }
 
 impl Book {
@@ -927,6 +930,7 @@ impl Book {
             links: ext_links::Links::default(),
             summaries: HashMap::new(),
             saved_ops: Vec::new(),
+            page_extras: HashMap::new(),
         };
         let mut legacy: Vec<Vec<CellRef>> = vec![Vec::new(); book.model.sheets.len()];
         let mut fresh = Vec::new();
@@ -2894,7 +2898,7 @@ pub use inspect::{
 pub use links::LinkInfo;
 pub use notes::NoteInfo;
 pub use paste::{Paste, PasteOp, PasteWhat};
-pub use sort::{SortKey, Special, split_criterion};
+pub use sort::{SortKey, SortOn, Special, split_criterion};
 pub use valid::REFUSED;
 pub use view::{VIEW_COLS, VIEW_ROWS};
 

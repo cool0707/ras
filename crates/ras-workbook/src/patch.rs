@@ -18,13 +18,14 @@ use ras_ovba::package::{self, Package};
 use serde_json::Value as Json;
 
 use crate::book::snapshot::{CellState, Raw, Snapshot, Styles};
-use crate::book::{Book, MAX_COLS, MAX_ROWS, Paste, PasteOp, PasteWhat, SortKey, Val};
+use crate::book::{Book, MAX_COLS, MAX_ROWS, Paste, PasteOp, PasteWhat, SortKey, SortOn, Val};
 
 mod chart;
 mod comments;
 mod conditional;
 mod controls;
 mod drawing;
+mod headers;
 mod insert;
 mod macros;
 mod metadata;
@@ -47,6 +48,11 @@ pub(crate) use comments::threads_of;
 pub(crate) use conditional::rules_of as conditional_rules;
 pub(crate) use conditional::unsaid_operators;
 
+/// The media type of a picture (`image/png` when it is not known).
+pub(crate) fn picture_mime(data: &[u8]) -> &'static str {
+    drawing::picture_info(data).map_or("image/png", |i| i.1)
+}
+
 /// The size of a picture in pixels of 96 dpi, as Excel sizes it (`drawing::picture_info`).
 pub(crate) fn picture_size(data: &[u8]) -> Option<(f64, f64)> {
     drawing::picture_info(data).map(|i| i.2)
@@ -54,6 +60,7 @@ pub(crate) fn picture_size(data: &[u8]) -> Option<(f64, f64)> {
 pub(crate) use chart::read as read_chart;
 pub use chart::{Chart, ChartEdit, ChartKind, ChartSeries, ChartTitle};
 pub use conditional::{CondFormat, CondRule, Managed, Threshold};
+pub(crate) use headers::page_extras;
 pub(crate) use names::names_of;
 pub use names::{NameChange, NameDef};
 pub use objects::Find;
@@ -62,11 +69,14 @@ pub(crate) use outline::{sheet_extras, summary as outline_summary, summary_with_
 pub use page::{BreakChange, ViewChange, ViewMode};
 pub(crate) use page::{advanced_sheets, filter_criterion};
 use scan::Edits;
+pub use setup::{
+    COMMENTS, ERRORS, HeaderPicture, PICTURE_PLACES, PageExtra, PictureChange, SetupChange,
+    TitleLines, join_parts, picture_key,
+};
 pub(crate) use setup::{
     MARGIN_NAMES, MARGINS_NORMAL, PAPERS, changed_header, paper_known, split_header, titles_of,
     titles_text,
 };
-pub use setup::{SetupChange, TitleLines};
 pub use tabs::BookProtect;
 
 /// The icon sets of conditional formats, as the file names them (`XlIconSet` 1 to 20).
@@ -207,13 +217,13 @@ pub enum Op {
         across: bool,
         on: bool,
     },
-    /// The rows of `range` sorted by the columns of `keys` (each descending or not), the first
-    /// first. A single cell stands for the data around it; `header`: its first row is headings
+    /// The rows of `range` sorted by the columns of `keys` (each descending or not, by values,
+    /// a color or an icon), the first first. A single cell stands for the data around it; `header`: its first row is headings
     /// (None: guessed).
     Sort {
         sheet: String,
         range: RangeRef,
-        keys: Vec<(u32, bool)>,
+        keys: Vec<(u32, bool, SortOn)>,
         header: Option<bool>,
     },
     /// The sheet's filter put on `range` (a single cell: the data around it), or taken away.
@@ -228,6 +238,8 @@ pub enum Op {
         sheet: String,
         column: u32,
         show: Option<crate::book::FilterCriterion>,
+        /// The table whose filter it is (its heading's button), else the sheet's filter.
+        table: Option<String>,
     },
     /// The fill handle: `from` continued over `to` (a series of numbers or dates, texts that
     /// end in a number, formulas with their references moved; anything else repeated).
@@ -356,6 +368,12 @@ pub enum Op {
         range: RangeRef,
         header: bool,
         name: Option<String>,
+    },
+    /// The table `table` made to cover `range` (テーブルのサイズ変更): see `insert::table_resize`.
+    TableResize {
+        sheet: String,
+        table: String,
+        range: RangeRef,
     },
     /// A conditional format put on the cells of `ranges` (ホーム > 条件付き書式), first in
     /// priority; None: the rules of those cells cleared ("選択したセルからルールをクリア",
@@ -680,7 +698,8 @@ impl Op {
     fn structural(&self) -> bool {
         matches!(
             self,
-            Op::Insert { .. }
+            Op::FilterBy { table: Some(_), .. }
+                | Op::Insert { .. }
                 | Op::Delete { .. }
                 | Op::Macro { .. }
                 | Op::Freeze { .. }
@@ -689,6 +708,7 @@ impl Op {
                 | Op::Link { .. }
                 | Op::Note { .. }
                 | Op::Table { .. }
+                | Op::TableResize { .. }
                 | Op::Shape { .. }
                 | Op::Picture { .. }
                 | Op::Object { .. }
@@ -767,6 +787,25 @@ fn column_of(o: &Json, key: &str) -> Result<u32> {
             "Cannot read the column `{text}` (write it like B)"
         )
     })
+}
+
+/// A key of `sort`: the column `by`, `desc`, and what it sorts by when not the values:
+/// `fillColor`, `fontColor` or `icon` (as `filterBy` takes them; the cells that show it go
+/// first, last when `desc`).
+fn sort_key_of(k: &Json) -> Result<(u32, bool, SortOn)> {
+    let on = if ["fillColor", "fontColor", "icon"]
+        .iter()
+        .any(|key| k.get(key).is_some())
+    {
+        SortOn::of_criterion(criterion_of(k)?)
+    } else {
+        SortOn::Values
+    };
+    Ok((
+        column_of(k, "by")?,
+        k.get("desc").and_then(Json::as_bool).unwrap_or(false),
+        on,
+    ))
 }
 
 /// What a column of the filter shows: `values` (and `blanks`), `criteria` (one or two
@@ -1270,19 +1309,9 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                         if list.is_empty() || list.len() > 64 {
                             return Err(ras_i18n::tr!("`keys` には 1〜64 個の列を指定してください", "`keys` must have 1 to 64 columns").into());
                         }
-                        list.iter()
-                            .map(|k| {
-                                Ok((
-                                    column_of(k, "by")?,
-                                    k.get("desc").and_then(Json::as_bool).unwrap_or(false),
-                                ))
-                            })
-                            .collect::<Result<Vec<_>>>()?
+                        list.iter().map(sort_key_of).collect::<Result<Vec<_>>>()?
                     }
-                    None => vec![(
-                        column_of(o, "by")?,
-                        o.get("desc").and_then(Json::as_bool).unwrap_or(false),
-                    )],
+                    None => vec![sort_key_of(o)?],
                 },
                 header: o.get("header").and_then(Json::as_bool),
             },
@@ -1296,6 +1325,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
             },
             "filterBy" => Op::FilterBy {
                 sheet,
+                table: o.get("table").and_then(Json::as_str).map(str::to_string),
                 column: column_of(o, "column")?,
                 show: if o.get("clear").and_then(Json::as_bool).unwrap_or(false) {
                     None
@@ -1408,6 +1438,11 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     author: text("author").unwrap_or_default(),
                 }
             }
+            "tableResize" => Op::TableResize {
+                sheet,
+                table: text("table").filter(|n| !n.trim().is_empty()).ok_or(ras_i18n::tr!("テーブルの名前 `table` がありません", "The name of the table, `table`, is missing"))?,
+                range: range_of(o, "range")?,
+            },
             "table" => Op::Table {
                 sheet,
                 range: range_of(o, "range")?,
@@ -2528,6 +2563,16 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
                 name,
             } => macros::assign(&bytes, sheet, object, *shape, name)?,
             Op::Freeze { sheet, at } => panes::freeze(&bytes, sheet, *at)?,
+            // The rows hidden and shown, and the table's filter in its part.
+            Op::FilterBy {
+                sheet,
+                column,
+                show,
+                table: Some(name),
+            } => {
+                let out = cells(&bytes, &ops[at..end])?;
+                table_filter(&out, sheet, name, *column, show.as_ref())?
+            }
             Op::Split { sheet, at } => panes::split(&bytes, sheet, *at)?,
             Op::ExternalLink {
                 action,
@@ -2681,6 +2726,11 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
                 };
                 insert::table(&bytes, sheet, range, name.as_deref())?
             }
+            Op::TableResize {
+                sheet,
+                table,
+                range,
+            } => insert::table_resize(&bytes, sheet, table, *range)?,
             Op::View { sheet, change } => page::view(&bytes, sheet, change)?,
             Op::PrintArea { sheet, areas } => page::set_own_name(
                 &bytes,
@@ -2959,6 +3009,104 @@ fn paste(
         }
     }
     Ok(target)
+}
+
+/// The file with what the column `column` (of the sheet) of the filter of the table `name`
+/// filters by written into the table's part (`filterColumn` of its `autoFilter`), or taken out.
+fn table_filter(
+    bytes: &[u8],
+    sheet: &str,
+    name: &str,
+    column: u32,
+    criterion: Option<&crate::book::FilterCriterion>,
+) -> Result<Vec<u8>> {
+    let mut s = insert::Sheet::open(bytes, sheet)?;
+    let mut found = None;
+    for (_, kind, part, _) in s.rels()? {
+        if !kind.ends_with("/table") {
+            continue;
+        }
+        let Some(doc) = s.text(&part)? else {
+            continue;
+        };
+        let Some(root) = scan::tree(&doc, &[]) else {
+            continue;
+        };
+        if root
+            .attr(&doc, "displayName")
+            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+        {
+            found = Some((part, doc));
+            break;
+        }
+    }
+    let Some((part, doc)) = found else {
+        return Err(ras_i18n::trf!(
+            "テーブル `{name}` がありません",
+            "No table `{name}`"
+        ));
+    };
+    let root = scan::tree(&doc, &[])
+        .ok_or_else(|| ras_i18n::trf!("{part} を読み取れません", "Cannot read {part}"))?;
+    let Some(filter) = root.child("autoFilter") else {
+        return Ok(bytes.to_vec());
+    };
+    let p = scan::prefix(root.name);
+    let start = filter
+        .attr(&doc, "ref")
+        .and_then(|r| RangeRef::parse(&r.replace('$', "")))
+        .map_or(0, |r| r.start.col);
+    let offset = column.saturating_sub(start);
+    // The columns as they are, that one put in its place (a hidden button stays).
+    let mut columns: Vec<(u32, String)> = Vec::new();
+    let mut hidden = false;
+    for c in filter
+        .children
+        .iter()
+        .filter(|c| c.local() == "filterColumn")
+    {
+        let id: u32 = c
+            .attr(&doc, "colId")
+            .and_then(|i| i.parse().ok())
+            .unwrap_or(0);
+        if id == offset {
+            hidden = matches!(c.attr(&doc, "hiddenButton").as_deref(), Some("1" | "true"));
+        } else {
+            columns.push((id, doc[c.span()].to_string()));
+        }
+    }
+    let inner = criterion.and_then(crate::book::snapshot::criterion_xml);
+    let hide = if hidden { " hiddenButton=\"1\"" } else { "" };
+    match inner {
+        Some(inner) => columns.push((
+            offset,
+            format!("<{p}filterColumn colId=\"{offset}\"{hide}>{inner}</{p}filterColumn>"),
+        )),
+        None if hidden => columns.push((
+            offset,
+            format!("<{p}filterColumn colId=\"{offset}\"{hide}/>"),
+        )),
+        None => {}
+    }
+    columns.sort_by_key(|c| c.0);
+    let open = &doc[filter.open.clone()];
+    let head = open
+        .strip_suffix("/>")
+        .map_or(open.to_string(), |t| format!("{t}>"));
+    let xml = if columns.is_empty() {
+        format!("{}/>", head.trim_end_matches('>'))
+    } else {
+        format!(
+            "{head}{}</{}>",
+            columns.into_iter().map(|c| c.1).collect::<String>(),
+            filter.name
+        )
+    };
+    let mut edits = Edits::default();
+    edits.replace(filter.span(), xml);
+    let text = edits.apply(&doc);
+    s.put(&part, text);
+    s.finish(None)
 }
 
 /// The data a single cell stands for: the filter's range when the cell is in it, else the
@@ -3707,7 +3855,7 @@ fn run(
             let mut rows = around(book, si, *range);
             if keys
                 .iter()
-                .any(|(by, _)| !(rows.start.col..=rows.end.col).contains(by))
+                .any(|(by, _, _)| !(rows.start.col..=rows.end.col).contains(by))
             {
                 return Err(ras_i18n::tr!("並べ替えの列が、並べ替える範囲の外です", "The sort column is outside the range to sort").into());
             }
@@ -3719,9 +3867,10 @@ fn run(
             }
             let keys: Vec<SortKey> = keys
                 .iter()
-                .map(|(index, descending)| SortKey {
+                .map(|(index, descending, on)| SortKey {
                     index: *index,
                     descending: *descending,
+                    on: on.clone(),
                 })
                 .collect();
             book.sort(si, rows, &keys, false, false)?;
@@ -3742,6 +3891,29 @@ fn run(
             sheet,
             column,
             show,
+            table: Some(name),
+        } => {
+            let si = sheet_index(book, sheet)?;
+            let Some((_, range, _)) = book
+                .table_filters(si)
+                .into_iter()
+                .find(|(n, _, _)| n.eq_ignore_ascii_case(name))
+            else {
+                return Err(ras_i18n::trf!("フィルターのあるテーブル `{name}` はありません", "No table `{name}` with a filter"));
+            };
+            let Some(offset) = column
+                .checked_sub(range.start.col)
+                .filter(|o| *o < range.width())
+            else {
+                return Err(ras_i18n::tr!("フィルターの範囲の外の列です", "The column is outside the range of the filter").into());
+            };
+            book.set_table_filter(si, name, offset, show.clone())?;
+        }
+        Op::FilterBy {
+            sheet,
+            column,
+            show,
+            table: None,
         } => {
             let si = sheet_index(book, sheet)?;
             let Some((range, _)) = book.auto_filter(si) else {
@@ -3768,6 +3940,7 @@ fn run(
         | Op::Link { .. }
         | Op::Note { .. }
         | Op::Table { .. }
+        | Op::TableResize { .. }
         | Op::Shape { .. }
         | Op::Picture { .. }
         | Op::Object { .. }

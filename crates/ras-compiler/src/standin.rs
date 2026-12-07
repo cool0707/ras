@@ -361,7 +361,7 @@ impl Walker<'_> {
     }
 
     /// What the stand-in cannot do by the values of the arguments of a call of the host's
-    /// method `f` (`ws.move()` makes a new workbook; filtering and sorting by colour).
+    /// method `f` (`ws.move()` makes a new workbook; sorting by a custom list).
     fn arguments(&mut self, span: Span, f: FnId, args: &[Expr]) {
         let prog = self.prog;
         let d = &prog.fns[f];
@@ -386,9 +386,11 @@ impl Walker<'_> {
         };
         let method = d.vba_name();
         if class.name == "SortFields" && matches!(method, "Add" | "Add2") {
-            let on = arg(1, "sortOn").and_then(|e| self.int(e));
-            if on.is_some_and(|on| on != 0) {
-                self.warn(span, "W0514", ras_i18n::trf!("値以外（色・アイコン）による並べ替えは Excel 互換レイヤーにありません（RAS 上の実行では実行時エラー 1004 になります）", "Sorting by anything but values (colours, icons) is not in the Excel stand-in (when running on RAS it raises run-time error 1004)"));
+            if arg(3, "customOrder").is_some() {
+                self.warn(span, "W0514", ras_i18n::trf!("ユーザー設定リストによる並べ替え（customOrder）は Excel 互換レイヤーにありません（RAS 上の実行では実行時エラー 1004 になります）", "Sorting by a custom list (customOrder) is not in the Excel stand-in (when running on RAS it raises run-time error 1004)"));
+            }
+            if arg(4, "dataOption").and_then(|e| self.int(e)) == Some(1) {
+                self.warn(span, "W0514", ras_i18n::trf!("数値に見える文字列を数値として並べ替えること（xlSortTextAsNumbers）は Excel 互換レイヤーにありません（RAS 上の実行では実行時エラー 1004 になります）", "Sorting text that looks like numbers as numbers (xlSortTextAsNumbers) is not in the Excel stand-in (when running on RAS it raises run-time error 1004)"));
             }
         }
     }

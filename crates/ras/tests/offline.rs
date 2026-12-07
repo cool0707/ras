@@ -1673,7 +1673,7 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
     ws.range("A1").font.bold = true;
     ws.range("A1").interior.themeColor = 5;
     ws.pageSetup.printArea = "A1:B2";
-    ws.pageSetup.draft = true;
+    ws.tab.themeColor = 5;
     ws.shapes.item(1).duplicate();
     ws.shapes.item(1).topLeftCell.row;
     application.worksheetFunction.vLookup(1, ws.range("A1:B2"), 2, false);
@@ -1681,8 +1681,8 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
     ws.copy(after: ws);
     ws.range("A1").autoFilter(1, rgb(255, 0, 0), xlFilterCellColor);
     ws.range("A1").autoFilter(1, ">1", xlAnd);
+    ws.sort.sortFields.add(ws.range("A1"), xlSortOnValues, xlAscending, "a,b");
     ws.sort.sortFields.add(ws.range("A1"), xlSortOnCellColor);
-    ws.sort.sortFields.add(ws.range("A1"), xlSortOnValues);
     ws.range("A1").characters(1, 2).font.bold = true;
     ws.range("A1").characters(1, 2).phoneticCharacters = "a";
     ws.sort.sortFields.item(1).dataOption = xlSortNormal;
@@ -1713,11 +1713,12 @@ fn check_warns_about_formats_shapes_functions_and_arguments() {
             ("W0513".to_string(), 4),
             ("W0513".to_string(), 6),
             ("W0510".to_string(), 7),
-            // `ws.copy()` makes a new workbook on RAS too; a filter by a color is the stand-in's.
+            // `ws.copy()` makes a new workbook on RAS too; a filter and a sort by a color are
+            // the stand-in's, a sort by a custom list is not.
             ("W0514".to_string(), 14),
-            // The objects of the stand-in made as it goes (`Characters`, `SortField`, `ListRows`).
+            // The objects of the stand-in made as it goes (`Characters`, `ListRows`; a
+            // `SortField` has `dataOption`).
             ("W0510".to_string(), 17),
-            ("W0510".to_string(), 18),
             ("W0510".to_string(), 19),
         ],
         "{out}"
@@ -4981,6 +4982,354 @@ export function keep() {
         view["filterColumns"]
     );
     assert!(again.filter_mode(0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Sorting by a color or an icon (`Worksheet.Sort` with `SortOn`), as the same program sorts in
+/// Excel 2021 (the lines are Excel's).
+#[test]
+fn the_stand_in_sorts_by_color_and_icon_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project(
+        "standin-colorsort",
+        &mut sales(),
+        &[(
+            "src/main.ras",
+            r##"function log(s: string) {
+    debug.print(s);
+}
+
+function names(ws: Excel.Worksheet): string {
+    let out = "";
+    for (let r = 2; r <= 11; r++) out += `${ws.cells(r, 5).value} `;
+    return out.trim();
+}
+
+// Fills (3, 8 yellow; 5, 10 red), font colors (4, 9 red; 6 blue) in E; numbers in F, a
+// conditional format's fill on F > 8; values for 3 arrows in G (text in row 5).
+function fill(ws: Excel.Worksheet) {
+    const icons: any[] = [9, 2, 11, "x", 5, 3, 10, 6, 7, 4];
+    ws.range("E1:G1").value = [["name", "n", "icon"]];
+    ws.range("E2:G11").interior.pattern = xlNone;
+    ws.range("E2:G11").font.colorIndex = xlColorIndexAutomatic;
+    for (let r = 2; r <= 11; r++) {
+        ws.cells(r, 5).value = `r${r}`;
+        ws.cells(r, 6).value = r;
+        ws.cells(r, 7).value = icons[r - 2];
+    }
+    ws.range("E3").interior.color = 65535;
+    ws.range("E8").interior.color = 65535;
+    ws.range("E5").interior.color = 255;
+    ws.range("E10").interior.color = 255;
+    ws.range("E4").font.color = 255;
+    ws.range("E9").font.color = 255;
+    ws.range("E6").font.color = 16711680;
+}
+
+function apply(ws: Excel.Worksheet): string {
+    ws.sort.setRange(ws.range("E1:G11"));
+    ws.sort.header = xlYes;
+    ws.sort.apply();
+    const out = names(ws);
+    fill(ws);
+    return out;
+}
+
+function byColor(ws: Excel.Worksheet, column: string, on: Excel.XlSortOn, color: any, order: Excel.XlSortOrder): string {
+    ws.sort.sortFields.clear();
+    const f = ws.sort.sortFields.add(ws.range(column + "2:" + column + "11"), on, order);
+    if (color !== null) f.sortOnValue.color = color;
+    return apply(ws);
+}
+
+function byIcon(ws: Excel.Worksheet, index: int, set: int, order: Excel.XlSortOrder): string {
+    ws.sort.sortFields.clear();
+    const f = ws.sort.sortFields.add(ws.range("G2:G11"), xlSortOnIcon, order);
+    if (index > 0) f.setIcon(thisWorkbook.iconSets(set).item(index));
+    return apply(ws);
+}
+
+function tryIt(what: string, f: () => string) {
+    try {
+        log(`${what} ${f()}`);
+    } catch (e) {
+        log(`${what} error ${e.code}`);
+    }
+}
+
+export function main() {
+    // (The conditional formats are in the workbook: F2:F11 > 8 green, 3 arrows on G2:G11.)
+    const ws = Sheet1;
+    fill(ws);
+    log(`yellow top ${byColor(ws, "E", xlSortOnCellColor, 65535, xlAscending)}`);
+    log(`yellow bottom ${byColor(ws, "E", xlSortOnCellColor, 65535, xlDescending)}`);
+    log(`red font top ${byColor(ws, "E", xlSortOnFontColor, 255, xlAscending)}`);
+    log(`red font bottom ${byColor(ws, "E", xlSortOnFontColor, 255, xlDescending)}`);
+    log(`no fill top ${byColor(ws, "E", xlSortOnCellColor, null, xlAscending)}`);
+    log(`automatic font top ${byColor(ws, "E", xlSortOnFontColor, null, xlAscending)}`);
+    log(`black font top ${byColor(ws, "E", xlSortOnFontColor, 0, xlAscending)}`);
+    log(`white top ${byColor(ws, "E", xlSortOnCellColor, 16777215, xlAscending)}`);
+    log(`absent top ${byColor(ws, "E", xlSortOnCellColor, 123, xlAscending)}`);
+    log(`shown green top ${byColor(ws, "F", xlSortOnCellColor, 5296274, xlAscending)}`);
+    // Several keys.
+    ws.sort.sortFields.clear();
+    ws.sort.sortFields.add(ws.range("E2:E11"), xlSortOnCellColor, xlAscending).sortOnValue.color = 255;
+    ws.sort.sortFields.add(ws.range("E2:E11"), xlSortOnCellColor, xlAscending).sortOnValue.color = 65535;
+    log(`red then yellow ${apply(ws)}`);
+    ws.sort.sortFields.clear();
+    ws.sort.sortFields.add(ws.range("E2:E11"), xlSortOnCellColor, xlAscending).sortOnValue.color = 255;
+    ws.sort.sortFields.add(ws.range("F2:F11"), xlSortOnValues, xlDescending);
+    log(`red then values ${apply(ws)}`);
+    // Icons.
+    log(`icon 1 top ${byIcon(ws, 1, 1, xlAscending)}`);
+    log(`icon 3 top ${byIcon(ws, 3, 1, xlAscending)}`);
+    log(`icon 2 bottom ${byIcon(ws, 2, 1, xlDescending)}`);
+    log(`no icon top ${byIcon(ws, 0, 1, xlAscending)}`);
+    log(`no icon bottom ${byIcon(ws, 0, 1, xlDescending)}`);
+    log(`other set ${byIcon(ws, 1, 4, xlAscending)}`);
+    // What the fields read.
+    ws.sort.sortFields.clear();
+    const f = ws.sort.sortFields.add(ws.range("E2:E11"), xlSortOnCellColor, xlDescending);
+    log(`fill before ${f.sortOnValue.color} ${f.sortOnValue.pattern}`);
+    f.sortOnValue.color = 255;
+    log(`fill after ${f.sortOn} ${f.order} ${f.sortOnValue.color} ${f.sortOnValue.pattern} ${typeName(f.sortOnValue)}`);
+    const g = ws.sort.sortFields.add(ws.range("E2:E11"), xlSortOnFontColor, xlAscending);
+    log(`font ${g.sortOnValue.color} ${typeName(g.sortOnValue)} ${g.priority}`);
+    const v = ws.sort.sortFields.add(ws.range("E2:E11"), xlSortOnValues, xlAscending);
+    tryIt("values sortOnValue", () => `${v.sortOnValue === null} ${ws.sort.sortFields.count}`);
+    const i = ws.sort.sortFields.add(ws.range("G2:G11"), xlSortOnIcon, xlAscending);
+    tryIt("icon before", () => `${i.sortOnValue === null}`);
+    i.setIcon(thisWorkbook.iconSets(1).item(2));
+    log(`icon after ${typeName(i.sortOnValue)} ${i.sortOnValue.index}`);
+    // What is refused.
+    tryIt("sortOn 4", () => `${ws.sort.sortFields.add(ws.range("E2:E11"), 4, xlAscending).sortOn}`);
+    tryIt("order 3", () => `${ws.sort.sortFields.add(ws.range("E2:E11"), xlSortOnValues, 3).order}`);
+    tryIt("setIcon on a fill key", () => {
+        f.setIcon(thisWorkbook.iconSets(1).item(1));
+        return "ok";
+    });
+    tryIt("set sortOn 7", () => {
+        v.sortOn = 7;
+        return "ok";
+    });
+    tryIt("set order 3", () => {
+        v.order = 3;
+        return "ok";
+    });
+    v.sortOn = xlSortOnCellColor;
+    log(`changed to fill ${typeName(v.sortOnValue)}`);
+    v.delete();
+    log(`deleted ${ws.sort.sortFields.count} ${i.priority}`);
+}
+"##,
+        )],
+    );
+    // The conditional formats (the stand-in does not make icon sets).
+    let (code, out, err) = ras(
+        &dir,
+        &[
+            "book",
+            "edit",
+            "--sheet",
+            "Sheet1",
+            "--op",
+            r##"[{"op":"conditional","range":"F2:F11","type":"cellIs","operator":"greaterThan","values":["8"],"format":{"fill":"#92D050"}},{"op":"conditional","range":"G2:G11","type":"iconSet","icons":"3Arrows"}]"##,
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    let (code, out, err) = ras(&dir, &["run", "main", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "yellow top r3 r8 r2 r4 r5 r6 r7 r9 r10 r11",
+            "yellow bottom r2 r4 r5 r6 r7 r9 r10 r11 r3 r8",
+            "red font top r4 r9 r2 r3 r5 r6 r7 r8 r10 r11",
+            "red font bottom r2 r3 r5 r6 r7 r8 r10 r11 r4 r9",
+            "no fill top r2 r4 r6 r7 r9 r11 r3 r5 r8 r10",
+            "automatic font top r2 r3 r5 r7 r8 r10 r11 r4 r6 r9",
+            "black font top r2 r3 r5 r7 r8 r10 r11 r4 r6 r9",
+            "white top r2 r3 r4 r5 r6 r7 r8 r9 r10 r11",
+            "absent top r2 r3 r4 r5 r6 r7 r8 r9 r10 r11",
+            "shown green top r9 r10 r11 r2 r3 r4 r5 r6 r7 r8",
+            "red then yellow r5 r10 r3 r8 r2 r4 r6 r7 r9 r11",
+            "red then values r10 r5 r11 r9 r8 r7 r6 r4 r3 r2",
+            "icon 1 top r3 r7 r11 r2 r4 r5 r6 r8 r9 r10",
+            "icon 3 top r2 r4 r8 r3 r5 r6 r7 r9 r10 r11",
+            "icon 2 bottom r2 r3 r4 r5 r7 r8 r11 r6 r9 r10",
+            "no icon top r5 r2 r3 r4 r6 r7 r8 r9 r10 r11",
+            "no icon bottom r2 r3 r4 r6 r7 r8 r9 r10 r11 r5",
+            "other set r2 r3 r4 r5 r6 r7 r8 r9 r10 r11",
+            "fill before 16777215 -4142",
+            "fill after 1 2 255 1 Interior",
+            "font 0 Font 2",
+            "values sortOnValue error 1004",
+            "icon before true",
+            "icon after Icon 2",
+            "sortOn 4 error 1004",
+            "order 3 error 1004",
+            "setIcon on a fill key error 1004",
+            "set sortOn 7 error 5",
+            "set order 3 error 5",
+            "changed to fill Interior",
+            "deleted 3 3",
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The rest of `PageSetup` (簡易印刷, the notes and the errors, the headers and footers of the
+/// first and the even pages, the pictures of headers and footers), as the same program sets it
+/// in Excel 2021 (the lines are Excel's, run with the pictures' full paths), saved with the
+/// workbook.
+#[test]
+fn the_stand_in_sets_the_rest_of_the_page_setup_as_excel_does() {
+    if !has_node() {
+        return;
+    }
+    let dir = project(
+        "standin-pagesetup-rest",
+        &mut sales(),
+        &[(
+            "src/main.ras",
+            r##"function log(s: string) {
+    debug.print(s);
+}
+
+function tryIt(what: string, f: () => string) {
+    try {
+        log(`${what} ${f()}`);
+    } catch (e) {
+        log(`${what} error ${e.code}`);
+    }
+}
+
+export function main() {
+    const ws = Sheet1;
+    const ps = ws.pageSetup;
+    const folder = "";
+    log(`defaults ${ps.draft} ${ps.printComments} ${ps.printErrors} ${ps.printNotes} ${ps.differentFirstPageHeaderFooter} ${ps.oddAndEvenPagesHeaderFooter} ${ps.scaleWithDocHeaderFooter} ${ps.alignMarginsHeaderFooter}`);
+    tryIt("draft true", () => { ps.draft = true; return `${ps.draft}`; });
+    tryIt("draft 5", () => { ps.draft = 5 as any; return `${ps.draft}`; });
+    tryIt("draft 0", () => { ps.draft = 0 as any; return `${ps.draft}`; });
+    tryIt("draft text", () => { ps.draft = "x" as any; return `${ps.draft}`; });
+    tryIt("comments 1", () => { ps.printComments = xlPrintSheetEnd; return `${ps.printComments} ${ps.printNotes}`; });
+    tryIt("comments 16", () => { ps.printComments = xlPrintInPlace; return `${ps.printComments} ${ps.printNotes}`; });
+    tryIt("comments 2", () => { ps.printComments = 2 as any; return `${ps.printComments}`; });
+    tryIt("comments none", () => { ps.printComments = xlPrintNoComments; return `${ps.printComments} ${ps.printNotes}`; });
+    tryIt("notes true", () => { ps.printNotes = true; return `${ps.printComments} ${ps.printNotes}`; });
+    tryIt("notes false", () => { ps.printNotes = false; return `${ps.printComments} ${ps.printNotes}`; });
+    tryIt("errors blank", () => { ps.printErrors = xlPrintErrorsBlank; return `${ps.printErrors}`; });
+    tryIt("errors dash", () => { ps.printErrors = xlPrintErrorsDash; return `${ps.printErrors}`; });
+    tryIt("errors NA", () => { ps.printErrors = xlPrintErrorsNA; return `${ps.printErrors}`; });
+    tryIt("errors 4", () => { ps.printErrors = 4 as any; return `${ps.printErrors}`; });
+    tryIt("errors -1", () => { ps.printErrors = -1 as any; return `${ps.printErrors}`; });
+    tryIt("first page", () => { ps.differentFirstPageHeaderFooter = true; ps.firstPage.centerHeader.text = "First &P"; ps.firstPage.leftFooter.text = "FL"; return `${ps.differentFirstPageHeaderFooter} [${ps.firstPage.centerHeader.text}] [${ps.firstPage.leftFooter.text}] [${ps.firstPage.rightHeader.text}]`; });
+    tryIt("even page", () => { ps.oddAndEvenPagesHeaderFooter = true; ps.evenPage.rightHeader.text = "Even &P"; ps.evenPage.centerFooter.text = "EF"; ps.centerHeader = "Odd &P"; return `${ps.oddAndEvenPagesHeaderFooter} [${ps.evenPage.rightHeader.text}] [${ps.evenPage.centerFooter.text}] [${ps.centerHeader}]`; });
+    tryIt("first off keeps", () => { ps.differentFirstPageHeaderFooter = false; return `[${ps.firstPage.centerHeader.text}]`; });
+    tryIt("set while off", () => { ps.firstPage.rightHeader.text = "FR"; return `[${ps.firstPage.rightHeader.text}] ${ps.differentFirstPageHeaderFooter}`; });
+    tryIt("first page again", () => { ps.differentFirstPageHeaderFooter = true; ps.firstPage.rightHeader.text = ""; return `[${ps.firstPage.rightHeader.text}]`; });
+    tryIt("even 256", () => { ps.evenPage.centerHeader.text = "a".repeat(256); return "ok"; });
+    tryIt("even 253", () => { ps.evenPage.centerHeader.text = "a".repeat(253); return `${ps.evenPage.centerHeader.text.length}`; });
+    ps.evenPage.centerHeader.text = "";
+    tryIt("odd page", () => `[${ps.oddPage.centerHeader.text}]`);
+    tryIt("scale align", () => { ps.scaleWithDocHeaderFooter = false; ps.alignMarginsHeaderFooter = false; return `${ps.scaleWithDocHeaderFooter} ${ps.alignMarginsHeaderFooter}`; });
+    ps.scaleWithDocHeaderFooter = true;
+    ps.alignMarginsHeaderFooter = true;
+    // Pictures.
+    tryIt("picture before", () => `[${ps.leftHeaderPicture.filename}]`);
+    tryIt("picture", () => { ps.leftHeaderPicture.filename = folder + "red.png"; return `[${ps.leftHeaderPicture.filename}] ${ps.leftHeaderPicture.height} ${ps.leftHeaderPicture.width} [${ps.leftHeader}]`; });
+    tryIt("code", () => { ps.leftHeader = "&G"; return `[${ps.leftHeader}]`; });
+    tryIt("height 30", () => { ps.leftHeaderPicture.height = 30; return `${ps.leftHeaderPicture.height} ${ps.leftHeaderPicture.width}`; });
+    tryIt("width 30", () => { ps.leftHeaderPicture.width = 30; return `${ps.leftHeaderPicture.height} ${ps.leftHeaderPicture.width}`; });
+    tryIt("missing", () => { ps.rightHeaderPicture.filename = folder + "nope.png"; return `[${ps.rightHeaderPicture.filename}]`; });
+    tryIt("footer picture", () => { ps.centerFooterPicture.filename = folder + "blue.png"; ps.centerFooter = "Page &P &G"; return `[${ps.centerFooterPicture.filename}] ${ps.centerFooterPicture.height}`; });
+    tryIt("first page picture", () => { ps.firstPage.centerHeader.picture.filename = folder + "blue.png"; ps.firstPage.centerHeader.text = "&G"; return `[${ps.firstPage.centerHeader.picture.filename}] ${ps.firstPage.centerHeader.picture.width}`; });
+    tryIt("removed", () => { ps.centerFooterPicture.filename = ""; return `[${ps.centerFooterPicture.filename}] [${ps.centerFooter}]`; });
+    ps.printComments = xlPrintSheetEnd;
+    ps.printErrors = xlPrintErrorsDash;
+    ps.draft = true;
+    thisWorkbook.save();
+}
+"##,
+        )],
+    );
+    // Pictures of 40 × 20 and 30 × 30 pixels.
+    let png = |w: u32, h: u32| {
+        let mut data = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
+        data.extend(b"IHDR");
+        data.extend(w.to_be_bytes());
+        data.extend(h.to_be_bytes());
+        data.extend([8, 2, 0, 0, 0, 0, 0, 0, 0]);
+        data.extend([0, 0, 0, 0]);
+        data.extend(b"IEND");
+        data.extend([0xAE, 0x42, 0x60, 0x82]);
+        data
+    };
+    std::fs::write(dir.join("red.png"), png(40, 20)).unwrap();
+    std::fs::write(dir.join("blue.png"), png(30, 30)).unwrap();
+    let (code, out, err) = ras(&dir, &["run", "main", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "defaults false -4142 0 false false false true true",
+            "draft true true",
+            "draft 5 true",
+            "draft 0 false",
+            "draft text error 13",
+            "comments 1 1 true",
+            "comments 16 16 true",
+            "comments 2 error 1004",
+            "comments none -4142 false",
+            "notes true 1 true",
+            "notes false -4142 false",
+            "errors blank 1",
+            "errors dash 2",
+            "errors NA 3",
+            "errors 4 error 5",
+            "errors -1 error 5",
+            "first page true [First &P] [FL] []",
+            "even page true [Even &P] [EF] [Odd &P]",
+            "first off keeps [First &P]",
+            "set while off [FR] false",
+            "first page again []",
+            "even 256 error 1004",
+            "even 253 error 7",
+            "odd page error 438",
+            "scale align false false",
+            "picture before error 1004",
+            "picture [red.png] 15 30 []",
+            "code [&G]",
+            "height 30 30 60",
+            "width 30 15 30",
+            "missing error 1004",
+            "footer picture [blue.png] 22.5",
+            "first page picture [blue.png] 22.5",
+            "removed [] [Page &P &G]",
+        ],
+        "{out}"
+    );
+    // Saved: Excel 2021 reads the same workbook as the one it saved itself (p7/ps/check.ps1).
+    let saved = std::fs::read(dir.join("build/debug/workbooks/Book.xlsx")).unwrap();
+    let again = Book::open_bytes(&saved).unwrap();
+    let p = again.page_setup(0).unwrap();
+    assert_eq!(p["draft"], serde_json::json!(true));
+    assert_eq!(p["printComments"], serde_json::json!("atEnd"));
+    assert_eq!(p["printErrors"], serde_json::json!("dash"));
+    assert_eq!(p["firstHeader"], serde_json::json!(["", "&G", ""]));
+    assert_eq!(p["evenHeader"], serde_json::json!(["", "", "Even &P"]));
+    assert_eq!(
+        p["pictures"]["LH"],
+        serde_json::json!({ "title": "red", "width": 30.0, "height": 15.0 })
+    );
+    assert_eq!(p["pictures"]["CHFIRST"]["title"], serde_json::json!("blue"));
+    assert!(p["pictures"].get("CF").is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

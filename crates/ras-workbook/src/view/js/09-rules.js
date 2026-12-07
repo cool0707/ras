@@ -331,6 +331,13 @@
     function sortBy(desc) {
         if (sel && view && oneArea()) postEdit([{ op: "sort", sheet: view.sheet.name, range: rangeOrCell(), by: colName(sel.ac), desc }]);
     }
+    // "選択したセルの色を上に表示" (and the font's color, the icon): the cells that look as the
+    // active cell does go first.
+    function sortByLook(kind) {
+        if (!sel || !view || !oneArea()) return;
+        const look = looksOf(view.sheet, sel.ar, sel.ac, view.cells.get(sel.ar * KEY + sel.ac));
+        postEdit([{ op: "sort", sheet: view.sheet.name, range: rangeOrCell(), keys: [{ by: colName(sel.ac), ...lookEdit(kind, look[kind]) }] }]);
+    }
     function toggleFilter() {
         if (!editable || !sel || !view || !oneArea()) return;
         const sheet = view.sheet.name;

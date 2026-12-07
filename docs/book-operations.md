@@ -58,10 +58,13 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 |---|---|---|---|
 | 並べ替え（複数キー） | ✓ | ✓ `sort` | ✓ `Range.sort`・`Worksheet.sort` |
 | フィルター（値・条件・トップテン） | ✓ | ✓ `filter`・`filterBy` | ✓ `autoFilter`・`showAllData` |
+| テーブルのフィルター（見出しのボタン。値・条件・トップテン） | ✓ テーブルの見出しの ▾（並べ替えも） | ✓ `filterBy` の `table` | ✗（`ListObject.Range.AutoFilter` は無い。`ShowAllData` での解除は ✓） |
 | 色・アイコンでの絞り込み | ✓ 見出しの ▾ → 色フィルター（セルの色・フォントの色・セルのアイコン。条件付き書式が表示する色とアイコンを含む） | ✓ `filterBy` の `fillColor`・`fontColor`・`icon` | ✓ `autoFilter` の `xlFilterCellColor`・`xlFilterFontColor`・`xlFilterNoFill`・`xlFilterAutomaticFontColor`・`xlFilterIcon`・`xlFilterNoIcon`（`Workbook.iconSets`）。ブックに保存する |
-| 色・アイコンでの並べ替え | ✗ | ✗ | ✗（`W0514`） |
+| 色・アイコンでの並べ替え | ✓ 見出しの ▾ → 色で並べ替え、右クリック → 選択したセルの色（フォントの色・アイコン）を上に表示、並べ替えのダイアログの並べ替えのキー（セルの色・フォントの色・条件付き書式のアイコン。上・下） | ✓ `sort` のキーの `fillColor`・`fontColor`・`icon`（`desc` で下に置く） | ✓ `Worksheet.sort.sortFields.add` の `xlSortOnCellColor`・`xlSortOnFontColor`・`xlSortOnIcon`、`SortField.sortOnValue`・`setIcon` |
 | フィルターオプション | ✓ | ✓ `advancedFilter`・`showAll` | ✓ `advancedFilter`・`showAllData` |
 | テーブルの作成 | ✓ Ctrl+T | ✓ `table` | ✗ `listObjects.add`（読むのは ✓） |
+| テーブルのサイズ変更・自動拡張・集計列 | ✓ すぐ下の行・すぐ右の列への入力で広がる、空の列への数式で集計列 | ✓ `tableResize`（集計列は新しい行に続く） | ✗ `ListObject.resize` |
+| 構造化参照の入力 | ✓ 数式の入力中のクリック（`[@列]`・`テーブル[@列]`・`テーブル[列]`） | ―（数式の文字列で書く） | ―（計算は ✓） |
 | 入力規則の作成・編集 | ✓ | ✓ `validation`・`validate` | ✓ `Range.validation`（`add`・`modify`・`delete`・プロパティ） |
 | 名前の定義 | ✓ | ✓ `name` | ✓ `Names.add`・`Name.delete`（コメントは ✗） |
 | 小計・ピボットテーブル | ✗ | ✗ | ✗ |
@@ -105,7 +108,10 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 | 新しいブック | ✗ | ✓ `ras book new`（CSV・JSON から） | ✓ `Workbooks.add`・`saveAs` |
 | 表示の設定（倍率・枠線・見出し・改ページ プレビュー・ページ レイアウト）の保存 | ✓（改ページ プレビューはページの区切りも描く。ページ レイアウトはシートを用紙ごとに表示する） | ✓ `view` | ✓ `Window` |
 | 印刷範囲 | ✓ | ✓ `printArea` | ✓ `PageSetup.printArea` |
-| ページ設定（用紙・向き・拡大縮小とページ数に合わせる・余白・ページ中央・ヘッダーとフッター・印刷タイトル・枠線と見出しの印刷・ページの方向・白黒・先頭ページ番号） | ✓ ページ レイアウト タブ（余白・印刷の向き・サイズ・印刷タイトル・拡大縮小印刷・シートのオプション）、ページ設定ダイアログ | ✓ `pageSetup` | ✓ `PageSetup`（`orientation`・`paperSize`・`zoom`・`fitToPagesWide` / `fitToPagesTall`・`leftMargin` など・`centerHorizontally` / `centerVertically`・`leftHeader` など・`printTitleRows` / `printTitleColumns`・`printGridlines`・`printHeadings`・`order`・`blackAndWhite`・`firstPageNumber`。簡易印刷・コメントとエラーの印刷・先頭ページや奇数偶数で別のヘッダーは ✗（値を覚えるだけ）） |
+| ページ設定（用紙・向き・拡大縮小とページ数に合わせる・余白・ページ中央・ヘッダーとフッター・印刷タイトル・枠線と見出しの印刷・ページの方向・白黒・先頭ページ番号） | ✓ ページ レイアウト タブ（余白・印刷の向き・サイズ・印刷タイトル・拡大縮小印刷・シートのオプション）、ページ設定ダイアログ | ✓ `pageSetup` | ✓ `PageSetup`（`orientation`・`paperSize`・`zoom`・`fitToPagesWide` / `fitToPagesTall`・`leftMargin` など・`centerHorizontally` / `centerVertically`・`leftHeader` など・`printTitleRows` / `printTitleColumns`・`printGridlines`・`printHeadings`・`order`・`blackAndWhite`・`firstPageNumber`） |
+| 簡易印刷・コメントとメモの印刷・セルのエラーの印刷 | ✓ ページ設定ダイアログのシート（ページ レイアウト表示・印刷プレビューに描く。画面表示イメージのメモは描かない） | ✓ `pageSetup` の `draft`・`printComments`・`printErrors` | ✓ `PageSetup.draft`・`printComments`・`printNotes`・`printErrors` |
+| 先頭ページ・奇数/偶数ページで別のヘッダーとフッター | ✓ ページ設定ダイアログのヘッダー/フッター（偶数ページ・先頭ページ） | ✓ `pageSetup` の `differentFirst`・`differentOddEven`・`firstHeader` など・`scaleWithDoc`・`alignWithMargins` | ✓ `PageSetup.differentFirstPageHeaderFooter`・`oddAndEvenPagesHeaderFooter`・`firstPage` / `evenPage` |
+| ヘッダー・フッターの画像 | ✓ ページ設定ダイアログのヘッダー/フッターの「図…」 | ✓ `pageSetup` の `pictures` | ✓ `PageSetup.leftHeaderPicture` など・`HeaderFooter.picture`（`Graphic.filename`・`height`・`width`） |
 | 印刷プレビュー・印刷 | ✓ ページ レイアウト → 印刷プレビュー（Ctrl+P）。印刷はブラウザーの印刷（VS Code ではブラウザーで開く） | ✗ | ✗ `printOut`・`printPreview` |
 | 改ページ（挿入・解除・移動） | ✓（改ページ プレビューで見て、区切りと印刷範囲の端をドラッグする） | ✓ `pageBreak`（`move` で移動） | ✓ `HPageBreaks` / `VPageBreaks`（`add`・`HPageBreak.location` の設定・`dragOff`・`delete`）・`Range.pageBreak`・`resetAllPageBreaks` |
 | 外部リンクの更新・変更・解除 | ✓ データ → リンクの編集 | ✓ `externalLink` | ✓ `Workbook.updateLink` / `changeLink` / `breakLink`・`linkSources`・`linkInfo` |
@@ -138,6 +144,6 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 2. **CLI に無いもの（シートプレビューにはある）:** 置換。
 3. **`ras book dump` / `diff` が出さないもの:** 配置などの書式、図形の書式（塗りつぶし・線など）、グラフの書式（色・軸の設定など）。
 4. **CLI の入口が分かれているもの:** シートの追加・複製・削除・名前の変更は `ras sheet`（`objects/` のファイルも変える）と `ras book edit --op sheet`（ブックだけ）、セルの編集は `--set` などのフラグと `--op` の 2 通りがある。使い分けは `ras book edit --help`・`ras sheet --help` と [ブックを編集する](site/guide/book-edit.md#どれを使うか) に書き、プロジェクトのブックに `--op sheet` を使うと警告を出す。
-5. **どこにも無いもの:** 小計、色・アイコンでの並べ替え。入れるときは `Op` に足し、3 つの入口に同時に出す。
+5. **どこにも無いもの:** 小計。入れるときは `Op` に足し、3 つの入口に同時に出す。
 
 新しい操作を足すときは、`Op`（`ras book edit`）→ シートプレビューの画面 → 互換レイヤーのメンバーの順に、この表の 3 つの列を埋めます。

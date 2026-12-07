@@ -13,11 +13,57 @@ use super::paste::{Paste, PasteOp, PasteWhat};
 use super::{Book, Result, coord};
 
 /// One key of a sort.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SortKey {
     /// The column of the key (the row, when sorting columns), on the sheet.
     pub index: u32,
+    /// By values: from the largest. By a color or an icon: the cells that show it go last.
     pub descending: bool,
+    pub on: SortOn,
+}
+
+/// The filter of a table: its name, its range (headings and rows, without the totals) and what
+/// its columns filter by (by their offsets).
+pub type TableFilter = (String, RangeRef, Vec<(u32, gm::FilterCriterion)>);
+
+/// What a key sorts by (`XlSortOn`). By a color or an icon, the cells that show it go first
+/// (last, when descending) and the others keep their order, as Excel 2021 sorts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum SortOn {
+    #[default]
+    Values,
+    /// The fill the cells show (0xRRGGBB), or no fill.
+    Fill(Option<u32>),
+    /// The font's color the cells show (0xRRGGBB); an automatic font is black.
+    Font(u32),
+    /// The icon the cells show (the icon set and the icon's number from 0), or none.
+    Icon(Option<(String, u32)>),
+}
+
+impl SortOn {
+    /// By what a filter by a color or an icon shows (values for the other filters). A font
+    /// without a color of its own is black.
+    pub fn of_criterion(c: gm::FilterCriterion) -> SortOn {
+        match c {
+            gm::FilterCriterion::FillColor(gm::Color::Rgb(c)) => SortOn::Fill(Some(c)),
+            gm::FilterCriterion::FillColor(_) => SortOn::Fill(None),
+            gm::FilterCriterion::FontColor(gm::Color::Rgb(c)) => SortOn::Font(c),
+            gm::FilterCriterion::FontColor(_) => SortOn::Font(0),
+            gm::FilterCriterion::Icon { set, id } => SortOn::Icon(id.map(|id| (set, id))),
+            _ => SortOn::Values,
+        }
+    }
+}
+
+/// What a cell looks like, as filters and sorts by color and icon see it: what the
+/// conditional formats give it, else its own format.
+struct Looks {
+    /// The fill (0xRRGGBB), None without one.
+    fill: Option<u32>,
+    /// The font's color (0xRRGGBB), None when the font is automatic (or the theme's text color).
+    font: Option<u32>,
+    /// The icon set and the icon's number from 0.
+    icon: Option<(String, usize)>,
 }
 
 /// What `Range.SpecialCells` looks for (`XlCellType`).
@@ -533,6 +579,27 @@ impl Book {
                 CellRef::new(line, key)
             }
         };
+        // By a color or an icon: whether each line's cell shows it.
+        let mut marked: HashMap<(usize, u32), bool> = HashMap::new();
+        for (i, k) in keys.iter().enumerate() {
+            if k.on == SortOn::Values {
+                continue;
+            }
+            let cells: Vec<CellRef> = lines.iter().map(|l| at(*l, k.index)).collect();
+            for (line, looks) in lines.iter().zip(self.looks(si, &cells)) {
+                let shows = match &k.on {
+                    SortOn::Fill(c) => looks.fill == *c,
+                    SortOn::Font(c) => looks.font.unwrap_or(0) == *c,
+                    SortOn::Icon(Some((set, id))) => looks
+                        .icon
+                        .is_some_and(|(s, n)| s == *set && n == *id as usize),
+                    SortOn::Icon(None) => looks.icon.is_none(),
+                    SortOn::Values => false,
+                };
+                marked.insert((i, *line), shows);
+            }
+        }
+        let sh = self.model.sheet(si).expect("checked");
         let values: HashMap<u32, Vec<Value>> = lines
             .iter()
             .map(|l| {
@@ -547,6 +614,14 @@ impl Book {
         let mut sorted = lines.clone();
         sorted.sort_by(|a, b| {
             for (i, k) in keys.iter().enumerate() {
+                if k.on != SortOn::Values {
+                    let o = marked[&(i, *b)].cmp(&marked[&(i, *a)]);
+                    let o = if k.descending { o.reverse() } else { o };
+                    if o != Ordering::Equal {
+                        return o;
+                    }
+                    continue;
+                }
                 let (x, y) = (&values[a][i], &values[b][i]);
                 let mut o = sort_compare(x, y);
                 if o == Ordering::Equal
@@ -800,20 +875,76 @@ impl Book {
         Ok(())
     }
 
-    /// Hides the rows of the filter that do not pass what it filters by, and shows the others.
-    fn apply_filter(&mut self, si: usize) {
-        self.flush();
-        let Some(f) = self.model.sheet(si).and_then(|s| s.autofilter.clone()) else {
-            return;
+    /// What `cells` look like: the fill, the font's color or the icon the conditional formats
+    /// give them, else the cells' own (as Excel 2021 filters and sorts by them).
+    fn looks(&mut self, si: usize, cells: &[CellRef]) -> Vec<Looks> {
+        let Some(first) = cells.first() else {
+            return Vec::new();
         };
-        let last = self
-            .used_range(si)
-            .map_or(f.range.start.row, |u| u.end.row)
-            .min(f.range.end.row);
-        let rows: Vec<u32> = (f.range.start.row + 1..=last).collect();
+        let mut bounds = RangeRef::cell(*first);
+        for at in cells {
+            bounds = bounds.union(&RangeRef::cell(*at));
+        }
+        let theme = self.file.theme().clone();
+        let fx = self.cond_effects(si, bounds, &|c| super::view::css_color(c, &theme));
+        let hex = |s: &str| u32::from_str_radix(s.trim_start_matches('#'), 16).ok();
+        let own = |book: &mut Book, at: CellRef, prop: &str| -> Option<f64> {
+            match book.format_of(si, RangeRef::cell(at), prop) {
+                Ok(Some(super::Val::Num(n))) => Some(n),
+                _ => None,
+            }
+        };
+        // (The formats give colors as VBA does, blue first.)
+        let rgb = |n: f64| super::format::bgr(n as u32) as u32;
+        cells
+            .iter()
+            .map(|at| {
+                let f = fx.get(&(at.row, at.col));
+                let fill = match f.and_then(|f| f.fill.as_deref()) {
+                    Some(css) => hex(css),
+                    // xlNone: no fill.
+                    None if own(self, *at, "interior.pattern") == Some(-4142.0) => None,
+                    None => own(self, *at, "interior.color").map(rgb),
+                };
+                let font = match f.and_then(|f| f.color.as_deref()) {
+                    Some(css) => hex(css),
+                    // The font has no color of its own: none, the automatic one, or the text
+                    // color of the theme, which is what a font is given when nothing is chosen
+                    // (Excel 2021 takes all three for "自動").
+                    None if {
+                        let style = self.style_at(si, *at);
+                        style.font().map(|f| f.color()).is_none_or(|c| {
+                            !c.has_value()
+                                || c.automatic()
+                                || (c.theme_index() == 1 && c.tint() == 0.0 && c.indexed() == 0)
+                        })
+                    } =>
+                    {
+                        None
+                    }
+                    None => own(self, *at, "font.color").map(rgb),
+                };
+                Looks {
+                    fill,
+                    font,
+                    icon: f.and_then(|f| f.icon.clone()),
+                }
+            })
+            .collect()
+    }
+
+    /// Which of `rows` pass what the columns of a filter (from `start`, by their offsets) filter
+    /// by.
+    fn passing(
+        &mut self,
+        si: usize,
+        rows: &[u32],
+        start: u32,
+        criteria: &[(u32, gm::FilterCriterion)],
+    ) -> Vec<bool> {
         let mut pass = vec![true; rows.len()];
-        for (offset, criterion) in &f.criteria {
-            let col = f.range.start.col + offset;
+        for (offset, criterion) in criteria {
+            let col = start + offset;
             let cells: Vec<Shown> = rows
                 .iter()
                 .map(|row| self.shown(si, CellRef::new(*row, col)))
@@ -898,81 +1029,169 @@ impl Book {
                 gm::FilterCriterion::FillColor(_)
                 | gm::FilterCriterion::FontColor(_)
                 | gm::FilterCriterion::Icon { .. } => {
-                    let Some((first, end)) = rows.first().zip(rows.last()) else {
-                        continue;
-                    };
-                    let column = RangeRef::new(CellRef::new(*first, col), CellRef::new(*end, col));
-                    let theme = self.file.theme().clone();
-                    let fx = self.cond_effects(si, column, &|c| super::view::css_color(c, &theme));
-                    let hex = |s: &str| u32::from_str_radix(s.trim_start_matches('#'), 16).ok();
-                    let own = |book: &mut Book, at: CellRef, prop: &str| -> Option<f64> {
-                        match book.format_of(si, RangeRef::cell(at), prop) {
-                            Ok(Some(super::Val::Num(n))) => Some(n),
-                            _ => None,
-                        }
-                    };
-                    // (The formats give colors as VBA does, blue first.)
-                    let rgb = |n: f64| super::format::bgr(n as u32) as u32;
-                    for (i, row) in rows.iter().enumerate() {
-                        let at = CellRef::new(*row, col);
-                        let f = fx.get(&(at.row, at.col));
+                    let cells: Vec<CellRef> = rows.iter().map(|r| CellRef::new(*r, col)).collect();
+                    for (i, looks) in self.looks(si, &cells).into_iter().enumerate() {
                         pass[i] &= match criterion {
-                            gm::FilterCriterion::FillColor(wanted) => {
-                                let shown = match f.and_then(|f| f.fill.as_deref()) {
-                                    Some(css) => hex(css),
-                                    // xlNone: no fill.
-                                    None if own(self, at, "interior.pattern") == Some(-4142.0) => {
-                                        None
-                                    }
-                                    None => own(self, at, "interior.color").map(rgb),
-                                };
-                                match wanted {
-                                    gm::Color::Rgb(c) => shown == Some(*c),
-                                    _ => shown.is_none(),
-                                }
-                            }
-                            gm::FilterCriterion::FontColor(wanted) => {
-                                let shown = match f.and_then(|f| f.color.as_deref()) {
-                                    Some(css) => hex(css),
-                                    // The font has no color of its own: none, the automatic one,
-                                    // or the text color of the theme, which is what a font is
-                                    // given when nothing is chosen (Excel 2021 takes all three
-                                    // for "自動").
-                                    None if {
-                                        let style = self.style_at(si, at);
-                                        style.font().map(|f| f.color()).is_none_or(|c| {
-                                            !c.has_value()
-                                                || c.automatic()
-                                                || (c.theme_index() == 1
-                                                    && c.tint() == 0.0
-                                                    && c.indexed() == 0)
-                                        })
-                                    } =>
-                                    {
-                                        None
-                                    }
-                                    None => own(self, at, "font.color").map(rgb),
-                                };
-                                match wanted {
-                                    gm::Color::Rgb(c) => shown == Some(*c),
-                                    _ => shown.is_none(),
-                                }
-                            }
-                            gm::FilterCriterion::Icon { set, id } => {
-                                let icon = f.and_then(|f| f.icon.as_ref());
-                                match id {
-                                    Some(id) => {
-                                        icon.is_some_and(|(s, i)| s == set && *i == *id as usize)
-                                    }
-                                    None => icon.is_none(),
-                                }
-                            }
+                            gm::FilterCriterion::FillColor(wanted) => match wanted {
+                                gm::Color::Rgb(c) => looks.fill == Some(*c),
+                                _ => looks.fill.is_none(),
+                            },
+                            gm::FilterCriterion::FontColor(wanted) => match wanted {
+                                gm::Color::Rgb(c) => looks.font == Some(*c),
+                                _ => looks.font.is_none(),
+                            },
+                            gm::FilterCriterion::Icon { set, id } => match id {
+                                Some(id) => looks
+                                    .icon
+                                    .is_some_and(|(s, i)| s == *set && i == *id as usize),
+                                None => looks.icon.is_none(),
+                            },
                             _ => true,
                         };
                     }
                 }
             }
         }
+        pass
+    }
+
+    /// The filters of the tables of sheet `si` (テーブルの見出しのボタン): the table's name, the
+    /// range of its filter (its headings and its rows, without the totals), and what its
+    /// columns filter by (by their offsets).
+    pub fn table_filters(&self, si: usize) -> Vec<TableFilter> {
+        let Ok(ws) = self.file.sheet(si) else {
+            return Vec::new();
+        };
+        ws.tables()
+            .iter()
+            .filter_map(|t| {
+                let (range, _, _) = super::sheet_view::table_filter(t)?;
+                let criteria = t
+                    .auto_filter()
+                    .filter_columns()
+                    .iter()
+                    .filter_map(|c| Some((c.column_id(), super::file_criterion(c.criteria()?)?)))
+                    .collect();
+                Some((t.display_name().to_string(), range, criteria))
+            })
+            .collect()
+    }
+
+    /// Filters the rows of the table `name` of sheet `si` by its column `offset` (None: that
+    /// column no longer filters), as its heading's button does; the rows of the table that do
+    /// not pass what its columns filter by are hidden, the others shown. Kept in the table's
+    /// filter in the file (by values, comparisons and the largest or smallest; not yet by a
+    /// color or an icon).
+    pub fn set_table_filter(
+        &mut self,
+        si: usize,
+        name: &str,
+        offset: u32,
+        criterion: Option<gm::FilterCriterion>,
+    ) -> Result<()> {
+        self.check_sheet(si)?;
+        self.flush();
+        let Some((_, range, _)) = self
+            .table_filters(si)
+            .into_iter()
+            .find(|(n, _, _)| n.eq_ignore_ascii_case(name))
+        else {
+            return Err(ras_i18n::trf!(
+                "フィルターのあるテーブル `{name}` はありません",
+                "No table `{name}` with a filter"
+            ));
+        };
+        if offset >= range.width() {
+            return Err(ras_i18n::tr!(
+                "フィルターの範囲の外の列です",
+                "The column is outside the range of the filter"
+            )
+            .into());
+        }
+        let mut column = umya_spreadsheet::FilterColumn::default();
+        column.set_column_id(offset);
+        match &criterion {
+            None => {}
+            Some(gm::FilterCriterion::Values { values, blanks }) => {
+                column.set_values(values.clone(), *blanks);
+            }
+            Some(gm::FilterCriterion::Custom { a, b, and }) => {
+                let mut tests = vec![(a.0.clone(), a.1.clone())];
+                tests.extend(b.iter().cloned());
+                column.set_custom(tests, *and);
+            }
+            Some(gm::FilterCriterion::Top10 {
+                bottom,
+                percent,
+                count,
+            }) => {
+                column.set_top10(!*bottom, *percent, f64::from(*count));
+            }
+            Some(_) => {
+                return Err(ras_i18n::tr!(
+                    "テーブルのフィルターでは、色・アイコンなどでの絞り込みにはまだ対応していません",
+                    "Filtering a table by a color, an icon and the like is not supported yet"
+                )
+                .into());
+            }
+        }
+        let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
+        if let Some(t) = ws
+            .tables_mut()
+            .iter_mut()
+            .find(|t| t.display_name().eq_ignore_ascii_case(name))
+        {
+            let columns = t.auto_filter_mut().filter_columns_mut();
+            // (A button hidden stays hidden.)
+            let hidden = columns
+                .iter()
+                .any(|c| c.column_id() == offset && c.hidden_button());
+            columns.retain(|c| c.column_id() != offset);
+            if hidden {
+                column.set_hidden_button(true);
+            }
+            if criterion.is_some() || hidden {
+                columns.push(column);
+                columns.sort_by_key(|c| c.column_id());
+            }
+        }
+        self.apply_table_filter(si, name);
+        Ok(())
+    }
+
+    /// Hides the rows of the table `name` that do not pass what its filter filters by, and
+    /// shows the others.
+    fn apply_table_filter(&mut self, si: usize, name: &str) {
+        let Some((_, range, criteria)) = self
+            .table_filters(si)
+            .into_iter()
+            .find(|(n, _, _)| n.eq_ignore_ascii_case(name))
+        else {
+            return;
+        };
+        let rows: Vec<u32> = (range.start.row + 1..=range.end.row).collect();
+        let pass = self.passing(si, &rows, range.start.col, &criteria);
+        let mut changed = false;
+        for (row, show) in rows.into_iter().zip(pass) {
+            changed |= self.hide(si, false, row, !show);
+        }
+        if changed {
+            self.rebuild = true;
+        }
+    }
+
+    /// Hides the rows of the filter that do not pass what it filters by, and shows the others.
+    fn apply_filter(&mut self, si: usize) {
+        self.flush();
+        let Some(f) = self.model.sheet(si).and_then(|s| s.autofilter.clone()) else {
+            return;
+        };
+        let last = self
+            .used_range(si)
+            .map_or(f.range.start.row, |u| u.end.row)
+            .min(f.range.end.row);
+        let rows: Vec<u32> = (f.range.start.row + 1..=last).collect();
+        let pass = self.passing(si, &rows, f.range.start.col, &f.criteria);
         let mut changed = false;
         for (row, show) in rows.into_iter().zip(pass) {
             changed |= self.hide(si, false, row, !show);

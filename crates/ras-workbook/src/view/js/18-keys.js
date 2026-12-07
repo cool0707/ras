@@ -438,12 +438,6 @@
             openPrint();
             return;
         }
-        // ページ レイアウト: a cell is typed into in 標準 (a double click on it goes there) or in
-        // the formula bar.
-        if (pagedKey(e) && onGrid()) {
-            e.preventDefault();
-            return;
-        }
         // Ctrl+F3: 名前の管理.
         if (view && editable && ctrl && key === "F3" && !e.altKey && !e.shiftKey) {
             e.preventDefault();

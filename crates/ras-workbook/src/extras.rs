@@ -671,6 +671,22 @@ fn page_setup(p: &Json) -> Option<Item> {
     for (key, label) in [
         ("header", ras_i18n::tr!("ヘッダー", "header")),
         ("footer", ras_i18n::tr!("フッター", "footer")),
+        (
+            "firstHeader",
+            ras_i18n::tr!("先頭ページのヘッダー", "first page header"),
+        ),
+        (
+            "firstFooter",
+            ras_i18n::tr!("先頭ページのフッター", "first page footer"),
+        ),
+        (
+            "evenHeader",
+            ras_i18n::tr!("偶数ページのヘッダー", "even page header"),
+        ),
+        (
+            "evenFooter",
+            ras_i18n::tr!("偶数ページのフッター", "even page footer"),
+        ),
     ] {
         let sections = [
             ("left", ras_i18n::tr!("左", "left")),
@@ -721,11 +737,90 @@ fn page_setup(p: &Json) -> Option<Item> {
             "blackAndWhite",
             ras_i18n::tr!("白黒印刷", "black and white"),
         ),
+        ("draft", ras_i18n::tr!("簡易印刷", "draft quality")),
+        (
+            "differentFirst",
+            ras_i18n::tr!("先頭ページのみ別指定", "different first page"),
+        ),
+        (
+            "differentOddEven",
+            ras_i18n::tr!("奇数/偶数ページ別指定", "different odd and even pages"),
+        ),
     ] {
         if p[key] == json!(true) {
             parts.push(text.to_string());
             j[key] = json!(true);
         }
+    }
+    for (key, text) in [
+        (
+            "scaleWithDoc",
+            ras_i18n::tr!(
+                "ヘッダー/フッターをドキュメントに合わせて拡大/縮小しない",
+                "header and footer not scaled with the document"
+            ),
+        ),
+        (
+            "alignWithMargins",
+            ras_i18n::tr!(
+                "ヘッダー/フッターをページ余白に合わせて配置しない",
+                "header and footer not aligned with the margins"
+            ),
+        ),
+    ] {
+        if p[key] == json!(false) {
+            parts.push(text.to_string());
+            j[key] = json!(false);
+        }
+    }
+    match p["printComments"].as_str() {
+        Some("atEnd") => parts.push(
+            ras_i18n::tr!(
+                "メモはシートの末尾に印刷",
+                "notes printed at the end of the sheet"
+            )
+            .into(),
+        ),
+        Some("asDisplayed") => parts.push(
+            ras_i18n::tr!("メモは画面表示イメージで印刷", "notes printed as displayed").into(),
+        ),
+        _ => {}
+    }
+    if let Some(c) = p["printComments"].as_str().filter(|c| *c != "none") {
+        j["printComments"] = json!(c);
+    }
+    if let Some(c) = p["printErrors"].as_str().filter(|c| *c != "displayed") {
+        let shown = match c {
+            "blank" => ras_i18n::tr!("<空白>", "<blank>"),
+            "dash" => "--",
+            _ => "#N/A",
+        };
+        parts.push(ras_i18n::trf!(
+            "セルのエラーは {shown}",
+            "cell errors as {shown}"
+        ));
+        j["printErrors"] = json!(c);
+    }
+    // The pictures of the headers and footers: where, by name and size.
+    if let Some(pictures) = p["pictures"].as_object().filter(|m| !m.is_empty()) {
+        let mut list: Vec<String> = pictures
+            .iter()
+            .map(|(at, v)| {
+                format!(
+                    "{} \"{}\" {}×{} pt",
+                    crate::patch::picture_key(at),
+                    v["title"].as_str().unwrap_or_default(),
+                    v["width"],
+                    v["height"]
+                )
+            })
+            .collect();
+        list.sort();
+        parts.push(format!(
+            "{} {}",
+            ras_i18n::tr!("ヘッダー/フッターの画像", "header/footer pictures"),
+            list.join(sep)
+        ));
     }
     if p["order"] == json!("overThenDown") {
         parts.push(ras_i18n::tr!("ページの方向は上から下", "pages over, then down").into());

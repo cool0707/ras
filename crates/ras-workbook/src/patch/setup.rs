@@ -1,9 +1,11 @@
 //! ページ レイアウト > ページ設定: how a sheet is printed — the paper and its orientation, the
 //! scale (or the pages it is fitted to), the margins, the header and the footer, the rows and
 //! columns repeated on every page (印刷タイトル), and what is printed with the cells (the
-//! gridlines, the headings). Written as Excel 2021 writes them: `printOptions`, `pageMargins`,
-//! `pageSetup`, `headerFooter` and `sheetPr/pageSetUpPr` of the sheet, and its name
-//! `_xlnm.Print_Titles` in the workbook.
+//! gridlines, the headings, the notes, how errors show), the headers and footers of the first
+//! page and of even pages, and their pictures. Written as Excel 2021 writes them: `printOptions`,
+//! `pageMargins`, `pageSetup`, `headerFooter` and `sheetPr/pageSetUpPr` of the sheet, its name
+//! `_xlnm.Print_Titles` in the workbook, and the pictures in a VML drawing of the sheet's
+//! (`legacyDrawingHF`, see `headers`).
 
 use serde_json::Value as Json;
 
@@ -41,6 +43,262 @@ pub const PAPERS: &[(&str, u32)] = &[
 /// The first and the last of the rows (or columns) repeated on every page (from 0), if any.
 pub type TitleLines = Option<(u32, u32)>;
 
+/// コメントとメモ (`cellComments`): none, at the end of the sheet, as they are shown.
+pub const COMMENTS: [&str; 3] = ["none", "atEnd", "asDisplayed"];
+/// セルのエラー (`errors`): as they are shown, blank, `--`, `#N/A`.
+pub const ERRORS: [&str; 4] = ["displayed", "blank", "dash", "NA"];
+/// The headers and footers of a sheet as the file names them, and as an edit does: the ones of
+/// odd pages (all pages), of the first page, and of even pages.
+pub const HEADER_KINDS: [(&str, &str); 6] = [
+    ("oddHeader", "header"),
+    ("oddFooter", "footer"),
+    ("evenHeader", "evenHeader"),
+    ("evenFooter", "evenFooter"),
+    ("firstHeader", "firstHeader"),
+    ("firstFooter", "firstFooter"),
+];
+
+/// A picture of a header or a footer (`&G` in a section's text shows it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeaderPicture {
+    /// The section, as the VML drawing names its shape: L, C or R, H or F, and FIRST or EVEN
+    /// for the first and the even pages (`LH`, `CFFIRST`).
+    pub at: String,
+    /// What Excel shows as its file's name (`Graphic.Filename` of a workbook read: the name
+    /// without the folder and the extension).
+    pub title: String,
+    /// Points.
+    pub width: f64,
+    pub height: f64,
+    pub data: Vec<u8>,
+}
+
+/// The settings of a sheet's printing that the workbook model does not hold: read from the
+/// file (`headers::page_extras`), and written into it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageExtra {
+    /// 簡易印刷.
+    pub draft: bool,
+    /// One of [`COMMENTS`].
+    pub comments: String,
+    /// One of [`ERRORS`].
+    pub errors: String,
+    /// 先頭ページのみ別指定, 奇数/偶数ページ別指定.
+    pub different_first: bool,
+    pub different_odd_even: bool,
+    /// ドキュメントに合わせて拡大/縮小, ページ余白に合わせて配置.
+    pub scale_with_doc: bool,
+    pub align_with_margins: bool,
+    /// The left, center and right sections of the first page's header and footer, and of the
+    /// even pages'.
+    pub first_header: [String; 3],
+    pub first_footer: [String; 3],
+    pub even_header: [String; 3],
+    pub even_footer: [String; 3],
+    pub pictures: Vec<HeaderPicture>,
+}
+
+impl Default for PageExtra {
+    fn default() -> Self {
+        PageExtra {
+            draft: false,
+            comments: "none".into(),
+            errors: "displayed".into(),
+            different_first: false,
+            different_odd_even: false,
+            scale_with_doc: true,
+            align_with_margins: true,
+            first_header: Default::default(),
+            first_footer: Default::default(),
+            even_header: Default::default(),
+            even_footer: Default::default(),
+            pictures: Vec::new(),
+        }
+    }
+}
+
+impl PageExtra {
+    /// The extra with `change` made (the pictures' codes left to the caller).
+    pub fn changed(&self, change: &SetupChange) -> Result<PageExtra> {
+        let mut x = self.clone();
+        if let Some(b) = change.draft {
+            x.draft = b;
+        }
+        if let Some(c) = &change.comments {
+            x.comments = c.clone();
+        }
+        if let Some(c) = &change.errors {
+            x.errors = c.clone();
+        }
+        if let Some(b) = change.different_first {
+            x.different_first = b;
+        }
+        if let Some(b) = change.different_odd_even {
+            x.different_odd_even = b;
+        }
+        if let Some(b) = change.scale_with_doc {
+            x.scale_with_doc = b;
+        }
+        if let Some(b) = change.align_with_margins {
+            x.align_with_margins = b;
+        }
+        for (now, ch) in [
+            (&mut x.first_header, &change.first_header),
+            (&mut x.first_footer, &change.first_footer),
+            (&mut x.even_header, &change.even_header),
+            (&mut x.even_footer, &change.even_footer),
+        ] {
+            if ch.iter().any(Option::is_some) {
+                *now = split_header(&changed_header(&join_parts(now), ch)?);
+            }
+        }
+        for (at, picture) in &change.pictures {
+            x.pictures.retain(|p| p.at != *at);
+            if let Some(p) = picture {
+                x.pictures.push(HeaderPicture {
+                    at: at.clone(),
+                    ..p.picture.clone()
+                });
+            }
+        }
+        Ok(x)
+    }
+
+    /// As a `pageSetup` edit writes it, the whole of it (the pictures' data in base64; the
+    /// sections' texts left as they are).
+    pub fn to_json(&self) -> Json {
+        let parts =
+            |p: &[String; 3]| serde_json::json!({ "left": p[0], "center": p[1], "right": p[2] });
+        let mut pictures = serde_json::Map::new();
+        for at in PICTURE_PLACES {
+            let key = picture_key(at);
+            pictures.insert(
+                key,
+                match self.pictures.iter().find(|p| p.at == *at) {
+                    Some(p) => serde_json::json!({
+                        "data": base64_of(&p.data),
+                        "title": p.title,
+                        "width": p.width,
+                        "height": p.height,
+                        "code": false,
+                    }),
+                    None => Json::Bool(false),
+                },
+            );
+        }
+        serde_json::json!({
+            "draft": self.draft,
+            "printComments": self.comments,
+            "printErrors": self.errors,
+            "differentFirst": self.different_first,
+            "differentOddEven": self.different_odd_even,
+            "scaleWithDoc": self.scale_with_doc,
+            "alignWithMargins": self.align_with_margins,
+            "firstHeader": parts(&self.first_header),
+            "firstFooter": parts(&self.first_footer),
+            "evenHeader": parts(&self.even_header),
+            "evenFooter": parts(&self.even_footer),
+            "pictures": pictures,
+            "pictureCodes": false,
+        })
+    }
+}
+
+fn base64_of(data: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(data)
+}
+
+/// The sections a picture can be in, as the VML drawing names them.
+pub const PICTURE_PLACES: [&str; 18] = [
+    "LH", "CH", "RH", "LF", "CF", "RF", "LHFIRST", "CHFIRST", "RHFIRST", "LFFIRST", "CFFIRST",
+    "RFFIRST", "LHEVEN", "CHEVEN", "RHEVEN", "LFEVEN", "CFEVEN", "RFEVEN",
+];
+
+/// The name an edit gives the section of a picture (`leftHeader`, `firstCenterFooter`).
+pub fn picture_key(at: &str) -> String {
+    let b = at.as_bytes();
+    let side = match b[0] {
+        b'L' => "left",
+        b'C' => "center",
+        _ => "right",
+    };
+    let part = if b[1] == b'H' { "Header" } else { "Footer" };
+    match &at[2..] {
+        "FIRST" => format!("first{}{part}", capital(side)),
+        "EVEN" => format!("even{}{part}", capital(side)),
+        _ => format!("{side}{part}"),
+    }
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+        .unwrap_or_default()
+}
+
+/// The sections as one text (`&L…&C…&R…`).
+pub fn join_parts(parts: &[String; 3]) -> String {
+    let list: Vec<(usize, String)> = parts.iter().cloned().enumerate().collect();
+    join_sections(&list)
+}
+
+impl SetupChange {
+    /// The changes of the sections of the six headers and footers ([`HEADER_KINDS`]), with
+    /// `&G` put in (taken out of) the sections whose picture changes when `picture_codes`;
+    /// `now`: their texts as they are.
+    pub fn section_changes(&self, now: &[String; 6]) -> [[Option<String>; 3]; 6] {
+        let mut out = [
+            self.header.clone(),
+            self.footer.clone(),
+            self.even_header.clone(),
+            self.even_footer.clone(),
+            self.first_header.clone(),
+            self.first_footer.clone(),
+        ];
+        for (at, picture) in &self.pictures {
+            let code = match picture {
+                Some(p) => p.code,
+                None => self.picture_codes,
+            };
+            if !code || !self.picture_codes {
+                continue;
+            }
+            let b = at.as_bytes();
+            let kind = usize::from(b[1] == b'F')
+                + match &at[2..] {
+                    "EVEN" => 2,
+                    "FIRST" => 4,
+                    _ => 0,
+                };
+            let section = match b[0] {
+                b'L' => 0,
+                b'C' => 1,
+                _ => 2,
+            };
+            let text = out[kind][section]
+                .clone()
+                .unwrap_or_else(|| split_header(&now[kind])[section].clone());
+            let has = text.contains("&G") || text.contains("&g");
+            out[kind][section] = match picture {
+                Some(_) if !has => Some(text + "&G"),
+                None if has => Some(text.replace("&G", "").replace("&g", "")),
+                _ => continue,
+            };
+        }
+        out
+    }
+}
+
+/// A picture to put in a section: `code` puts `&G` in the section's text (and taking the
+/// picture away takes it out), as the header's dialog does (`Graphic.Filename` does not).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PictureChange {
+    pub picture: HeaderPicture,
+    pub code: bool,
+}
+
 /// Changes to how a sheet is printed: None leaves a setting as it is.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SetupChange {
@@ -75,6 +333,27 @@ pub struct SetupChange {
     /// タイトル行 / タイトル列: the first and the last of them (from 0), or none.
     pub title_rows: Option<Option<(u32, u32)>>,
     pub title_cols: Option<Option<(u32, u32)>>,
+    /// 簡易印刷.
+    pub draft: Option<bool>,
+    /// コメントとメモ, one of [`COMMENTS`]; セルのエラー, one of [`ERRORS`].
+    pub comments: Option<String>,
+    pub errors: Option<String>,
+    /// 先頭ページのみ別指定, 奇数/偶数ページ別指定, ドキュメントに合わせて拡大/縮小, ページ余白に
+    /// 合わせて配置.
+    pub different_first: Option<bool>,
+    pub different_odd_even: Option<bool>,
+    pub scale_with_doc: Option<bool>,
+    pub align_with_margins: Option<bool>,
+    /// The sections of the first page's header and footer, and of the even pages'.
+    pub first_header: [Option<String>; 3],
+    pub first_footer: [Option<String>; 3],
+    pub even_header: [Option<String>; 3],
+    pub even_footer: [Option<String>; 3],
+    /// The pictures of sections (by [`PICTURE_PLACES`]): put, or taken away (None). `remove`:
+    /// with `code`, whether `&G` is taken out of the section's text.
+    pub pictures: Vec<(String, Option<PictureChange>)>,
+    /// Whether `&G` is put in (taken out of) the sections whose picture changes.
+    pub picture_codes: bool,
 }
 
 /// The sections of a header or a footer as the file writes it (`&Lleft&Ccenter&Rright`), in the
@@ -297,7 +576,11 @@ impl SetupChange {
     /// "narrow" | { left, right, top, bottom, header, footer, unit: "cm" | "in" | "pt" },
     /// centerHorizontally, centerVertically, printGridlines, printHeadings, blackAndWhite,
     /// order: "downThenOver" | "overThenDown", firstPageNumber: 3 | "auto", header: "&C&A" |
-    /// { left, center, right }, footer, titleRows: "1:2" | false, titleColumns: "A:B" | false }`.
+    /// { left, center, right }, footer, titleRows: "1:2" | false, titleColumns: "A:B" | false,
+    /// draft, printComments: "none" | "atEnd" | "asDisplayed", printErrors: "displayed" | "blank"
+    /// | "dash" | "NA", differentFirst, differentOddEven, scaleWithDoc, alignWithMargins,
+    /// firstHeader, firstFooter, evenHeader, evenFooter (as header), pictures: { leftHeader |
+    /// firstCenterFooter | …: { file | data, width, height, title, code } | false } }`.
     pub fn of_json(o: &Json) -> Result<SetupChange> {
         let mut c = SetupChange::default();
         let flag = |key: &str| -> Result<Option<bool>> {
@@ -504,7 +787,14 @@ impl SetupChange {
                 ))? as u32));
             }
         }
-        for (key, into) in [("header", &mut c.header), ("footer", &mut c.footer)] {
+        for (key, into) in [
+            ("header", &mut c.header),
+            ("footer", &mut c.footer),
+            ("firstHeader", &mut c.first_header),
+            ("firstFooter", &mut c.first_footer),
+            ("evenHeader", &mut c.even_header),
+            ("evenFooter", &mut c.even_footer),
+        ] {
             match o.get(key) {
                 None | Some(Json::Null) => {}
                 // (The whole of it, as the file writes it: the sections it does not name are
@@ -573,8 +863,130 @@ impl SetupChange {
                 c.title_rows = Some(lines);
             }
         }
+        c.draft = flag("draft")?;
+        c.different_first = flag("differentFirst")?;
+        c.different_odd_even = flag("differentOddEven")?;
+        c.scale_with_doc = flag("scaleWithDoc")?;
+        c.align_with_margins = flag("alignWithMargins")?;
+        for (key, list, into) in [
+            ("printComments", &COMMENTS[..], &mut c.comments),
+            ("printErrors", &ERRORS[..], &mut c.errors),
+        ] {
+            match o.get(key) {
+                None | Some(Json::Null) => {}
+                Some(Json::String(s)) if list.contains(&s.as_str()) => *into = Some(s.clone()),
+                Some(_) => {
+                    return Err(ras_i18n::trf!(
+                        "`{key}` は {} のどれかです",
+                        "`{key}` is one of {}",
+                        list.join(ras_i18n::tr!("・", ", "))
+                    ));
+                }
+            }
+        }
+        match o.get("pictures") {
+            None | Some(Json::Null) => {}
+            Some(Json::Object(m)) => {
+                // (`pictureCodes`: false leaves the sections' texts as they are.)
+                c.picture_codes = o
+                    .get("pictureCodes")
+                    .and_then(Json::as_bool)
+                    .unwrap_or(true);
+                for (key, v) in m {
+                    let Some(at) = PICTURE_PLACES.iter().find(|at| picture_key(at) == *key) else {
+                        return Err(ras_i18n::trf!(
+                            "`pictures` に `{key}` はありません（leftHeader・centerFooter・firstRightHeader・evenLeftFooter など）",
+                            "`pictures` has no `{key}` (leftHeader, centerFooter, firstRightHeader, evenLeftFooter, ...)"
+                        ));
+                    };
+                    let change = match v {
+                        Json::Bool(false) | Json::Null => None,
+                        Json::Object(p) => Some(picture_of(key, p)?),
+                        _ => {
+                            return Err(ras_i18n::trf!(
+                                "`pictures` の `{key}` は {{ \"file\": … }} か {{ \"data\": … }}、外すときは false です",
+                                "`{key}` of `pictures` is {{ \"file\": … }} or {{ \"data\": … }}, or false to take it away"
+                            ));
+                        }
+                    };
+                    c.pictures.push((at.to_string(), change));
+                }
+            }
+            Some(_) => {
+                return Err(ras_i18n::tr!(
+                    "`pictures` は { \"leftHeader\": { \"file\": \"logo.png\" }, … } です",
+                    "`pictures` is { \"leftHeader\": { \"file\": \"logo.png\" }, … }"
+                )
+                .into());
+            }
+        }
         Ok(c)
     }
+}
+
+/// A picture of `pictures`: `file` (a path) or `data` (base64, or a data URL), `width` and
+/// `height` in points (one given: the other keeps the picture's proportions; none: its size at
+/// 96 dpi), `title` (else the file's name), `code` (`&G` put in the section; true unless said).
+fn picture_of(key: &str, p: &serde_json::Map<String, Json>) -> Result<PictureChange> {
+    let text = |k: &str| p.get(k).and_then(Json::as_str).map(str::to_string);
+    let (data, name) = match (text("data"), text("file")) {
+        (Some(data), None) => (super::drawing::base64_decode(&data)?, None),
+        (None, Some(file)) => (
+            std::fs::read(&file).map_err(|e| format!("{file}: {e}"))?,
+            Some(file),
+        ),
+        _ => {
+            return Err(ras_i18n::trf!(
+                "`pictures` の `{key}` は、画像を `data`（base64）か `file`（ファイルのパス）のどちらか一方で指定してください",
+                "Give the picture of `{key}` of `pictures` either as `data` (base64) or as `file` (a file path)"
+            ));
+        }
+    };
+    let (w, h) = super::drawing::picture_info(&data)
+        .map(|i| i.2)
+        .ok_or_else(|| {
+            ras_i18n::trf!(
+                "`pictures` の `{key}` の画像を読み取れません（PNG・JPEG・GIF・BMP）",
+                "Cannot read the picture of `{key}` of `pictures` (PNG, JPEG, GIF, BMP)"
+            )
+        })?;
+    // (Pixels of 96 dpi as points.)
+    let (w, h) = (w * 0.75, h * 0.75);
+    let size = |k: &str| -> Result<Option<f64>> {
+        match p.get(k) {
+            None | Some(Json::Null) => Ok(None),
+            Some(v) => v.as_f64().filter(|n| *n > 0.0).map(Some).ok_or_else(|| {
+                ras_i18n::trf!(
+                    "`pictures` の `{key}` の `{k}` は正の数（ポイント）です",
+                    "`{k}` of `{key}` of `pictures` is a positive number (points)"
+                )
+            }),
+        }
+    };
+    let (width, height) = match (size("width")?, size("height")?) {
+        (Some(a), Some(b)) => (a, b),
+        (Some(a), None) => (a, h * a / w.max(f64::EPSILON)),
+        (None, Some(b)) => (w * b / h.max(f64::EPSILON), b),
+        (None, None) => (w, h),
+    };
+    let title = text("title").unwrap_or_else(|| {
+        name.as_deref()
+            .map(|f| {
+                let base = f.rsplit(['/', '\\']).next().unwrap_or(f);
+                base.rsplit_once('.').map_or(base, |(b, _)| b).to_string()
+            })
+            .unwrap_or_else(|| "image".to_string())
+    });
+    Ok(PictureChange {
+        picture: HeaderPicture {
+            at: String::new(),
+            title,
+            width,
+            height,
+            data,
+        },
+        code: p.get("code").and_then(Json::as_bool).unwrap_or(true),
+    })
 }
 
 /// Whether Excel knows the paper (`XlPaperSize`: 1 to 41 on every printer's list, the others
@@ -712,6 +1124,15 @@ pub(super) fn setup(bytes: &[u8], sheet: &str, change: &SetupChange) -> Result<V
     if let Some(b) = change.black_and_white {
         page.push(("blackAndWhite", on(b)));
     }
+    if let Some(b) = change.draft {
+        page.push(("draft", on(b)));
+    }
+    if let Some(c) = &change.comments {
+        page.push(("cellComments", (c != "none").then(|| c.clone())));
+    }
+    if let Some(c) = &change.errors {
+        page.push(("errors", (c != "displayed").then(|| c.clone())));
+    }
     // (Excel reads a `pageSetup` that names no paper as Letter; a sheet without one is printed
     // on the printer's paper, taken as A4 here: the new element says so.)
     if root.child("pageSetup").is_none()
@@ -765,51 +1186,72 @@ pub(super) fn setup(bytes: &[u8], sheet: &str, change: &SetupChange) -> Result<V
         }
     }
 
-    // headerFooter: oddHeader, oddFooter
-    let some = |h: &[Option<String>; 3]| h.iter().any(Option::is_some);
-    if some(&change.header) || some(&change.footer) {
-        let found = root.child("headerFooter");
-        let text_of = |name: &str| {
-            found
-                .and_then(|h| h.child(name))
-                .map(|e| scan::unescape(&doc[e.inner.clone()]))
-                .unwrap_or_default()
-        };
-        let header = changed_header(&text_of("oddHeader"), &change.header)?;
-        let footer = changed_header(&text_of("oddFooter"), &change.footer)?;
-        let part = |name: &str, text: &str| {
-            if text.is_empty() {
-                String::new()
-            } else {
-                format!("<{p}{name}>{}</{p}{name}>", scan::escape(text))
+    // headerFooter: its six headers and footers (in the schema's order) and its options
+    let found = root.child("headerFooter");
+    let now: [String; 6] = HEADER_KINDS.map(|(name, _)| {
+        found
+            .and_then(|h| h.child(name))
+            .map(|e| scan::unescape(&doc[e.inner.clone()]))
+            .unwrap_or_default()
+    });
+    let sections = change.section_changes(&now);
+    let options = [
+        ("differentOddEven", change.different_odd_even, false),
+        ("differentFirst", change.different_first, false),
+        ("scaleWithDoc", change.scale_with_doc, true),
+        ("alignWithMargins", change.align_with_margins, true),
+    ];
+    if sections.iter().flatten().any(Option::is_some) || options.iter().any(|o| o.1.is_some()) {
+        let mut texts = now.clone();
+        for (i, s) in sections.iter().enumerate() {
+            if s.iter().any(Option::is_some) {
+                texts[i] = changed_header(&now[i], s)?;
             }
-        };
-        let both = part("oddHeader", &header) + &part("oddFooter", &footer);
-        match found {
-            Some(h) => {
-                let others: Vec<_> = h
-                    .children
-                    .iter()
-                    .filter(|c| !matches!(c.local(), "oddHeader" | "oddFooter"))
-                    .collect();
-                let open = &doc[h.open.clone()];
-                let bare =
-                    open.trim_end_matches("/>").trim_end_matches('>') == format!("<{}", h.name);
-                if both.is_empty() && others.is_empty() && bare {
-                    edits.replace(h.span(), "");
-                } else {
-                    let rest: String = others.iter().map(|c| &doc[c.span()]).collect();
-                    let start = open
-                        .strip_suffix("/>")
-                        .map_or(open.to_string(), |t| format!("{t}>"));
-                    edits.replace(h.span(), format!("{start}{both}{rest}</{}>", h.name));
+        }
+        let inner: String = HEADER_KINDS
+            .iter()
+            .zip(&texts)
+            .filter(|(_, t)| !t.is_empty())
+            .map(|((name, _), t)| format!("<{p}{name}>{}</{p}{name}>", scan::escape(t)))
+            .collect();
+        // (The options as they are, those changed written as Excel writes them: only when
+        // they are not the default.)
+        let attrs: Vec<(&str, Option<String>)> = options
+            .iter()
+            .filter_map(|(name, set, default)| {
+                set.map(|b| {
+                    (
+                        *name,
+                        (b != *default).then(|| if b { "1" } else { "0" }.to_string()),
+                    )
+                })
+            })
+            .collect();
+        let open = match found {
+            Some(h) => retag(doc, h, &attrs),
+            None => {
+                let mut tag = format!("<{p}headerFooter");
+                for (k, v) in &attrs {
+                    if let Some(v) = v {
+                        tag.push_str(&format!(" {k}=\"{v}\""));
+                    }
                 }
+                tag + ">"
             }
-            None if both.is_empty() => {}
-            None => edits.insert(
-                place(&root, "headerFooter"),
-                format!("<{p}headerFooter>{both}</{p}headerFooter>"),
-            ),
+        };
+        let start = open
+            .strip_suffix("/>")
+            .map_or(open.clone(), |t| format!("{t}>"));
+        let bare = start == format!("<{p}headerFooter>");
+        let new = if inner.is_empty() && bare {
+            String::new()
+        } else {
+            format!("{start}{inner}</{p}headerFooter>")
+        };
+        match found {
+            Some(h) => edits.replace(h.span(), new),
+            None if new.is_empty() => {}
+            None => edits.insert(place(&root, "headerFooter"), new),
         }
     }
 
@@ -819,6 +1261,9 @@ pub(super) fn setup(bytes: &[u8], sheet: &str, change: &SetupChange) -> Result<V
         let doc = edits.apply(doc);
         s.finish(Some(doc))?
     };
+    if !change.pictures.is_empty() {
+        out = super::headers::set_pictures(&out, sheet, &change.pictures)?;
+    }
 
     // 印刷タイトル: the sheet's name `_xlnm.Print_Titles`.
     if change.title_rows.is_some() || change.title_cols.is_some() {

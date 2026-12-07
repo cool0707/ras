@@ -2,7 +2,9 @@
 
 RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実行）の Excel 互換レイヤーが再現するオブジェクトの、メンバーごとの対応状況です。互換レイヤーの実装から作った一覧（`crates/ras-compiler/stdlib/standin.json`）と同梱の型定義から `ras doc --stand-in` で生成しています。使えないメンバーは `ras check --target stand-in` で警告され、言語サーバーのクイック情報と `ras doc` にも表示されます。型定義で `object` を返すメンバー（互換レイヤーに無いオブジェクトを返す `Worksheet.queryTables` など、値によって種類の変わる `selection`・`FormatConditions.item` など、引数の有無で単体とコレクションが変わる `Worksheet.chartObjects(...)` など）が返すオブジェクトのメンバーは、型が分からないため検査しません。
 
-933 / 1513 個のメンバーを互換レイヤーで使えます。
+互換レイヤーに無いオブジェクト（`Excel.Graphic`・`Excel.HeaderFooter`・`Excel.Page`）は、RAS 上の実行では得られません。プログラムにその型を書くと `ras check --target stand-in` で警告されます。
+
+947 / 1524 個のメンバーを互換レイヤーで使えます。
 
 | 記号 | 意味 |
 |---|---|
@@ -969,45 +971,55 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.PageSetup
 
-27 / 37 個
+35 / 47 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
-| `alignMarginsHeaderFooter` | `PageSetup.AlignMarginsHeaderFooter` | 保存なし |
+| `alignMarginsHeaderFooter` | `PageSetup.AlignMarginsHeaderFooter` | ✓ |
 | `application` | `PageSetup.Application` | 保存なし |
 | `blackAndWhite` | `PageSetup.BlackAndWhite` | ✓ |
 | `bottomMargin` | `PageSetup.BottomMargin` | ✓ |
 | `centerFooter` | `PageSetup.CenterFooter` | ✓ |
+| `centerFooterPicture` | `PageSetup.CenterFooterPicture` | 保存なし |
 | `centerHeader` | `PageSetup.CenterHeader` | ✓ |
+| `centerHeaderPicture` | `PageSetup.CenterHeaderPicture` | 保存なし |
 | `centerHorizontally` | `PageSetup.CenterHorizontally` | ✓ |
 | `centerVertically` | `PageSetup.CenterVertically` | ✓ |
-| `differentFirstPageHeaderFooter` | `PageSetup.DifferentFirstPageHeaderFooter` | 保存なし |
-| `draft` | `PageSetup.Draft` | 保存なし |
+| `differentFirstPageHeaderFooter` | `PageSetup.DifferentFirstPageHeaderFooter` | ✓ |
+| `draft` | `PageSetup.Draft` | ✓ |
+| `evenPage` | `PageSetup.EvenPage` | 保存なし |
+| `firstPage` | `PageSetup.FirstPage` | 保存なし |
 | `firstPageNumber` | `PageSetup.FirstPageNumber` | ✓ |
 | `fitToPagesTall` | `PageSetup.FitToPagesTall` | ✓ |
 | `fitToPagesWide` | `PageSetup.FitToPagesWide` | ✓ |
 | `footerMargin` | `PageSetup.FooterMargin` | ✓ |
 | `headerMargin` | `PageSetup.HeaderMargin` | ✓ |
 | `leftFooter` | `PageSetup.LeftFooter` | ✓ |
+| `leftFooterPicture` | `PageSetup.LeftFooterPicture` | 保存なし |
 | `leftHeader` | `PageSetup.LeftHeader` | ✓ |
+| `leftHeaderPicture` | `PageSetup.LeftHeaderPicture` | 保存なし |
 | `leftMargin` | `PageSetup.LeftMargin` | ✓ |
-| `oddAndEvenPagesHeaderFooter` | `PageSetup.OddAndEvenPagesHeaderFooter` | 保存なし |
+| `oddAndEvenPagesHeaderFooter` | `PageSetup.OddAndEvenPagesHeaderFooter` | ✓ |
+| `oddPage` | `PageSetup.OddPage` | 保存なし |
 | `order` | `PageSetup.Order` | ✓ |
 | `orientation` | `PageSetup.Orientation` | ✓ |
 | `paperSize` | `PageSetup.PaperSize` | ✓ |
 | `parent` | `PageSetup.Parent` | 保存なし |
 | `printArea` | `PageSetup.PrintArea` | ✓ |
-| `printComments` | `PageSetup.PrintComments` | 保存なし |
-| `printErrors` | `PageSetup.PrintErrors` | 保存なし |
+| `printComments` | `PageSetup.PrintComments` | ✓ |
+| `printErrors` | `PageSetup.PrintErrors` | ✓ |
 | `printGridlines` | `PageSetup.PrintGridlines` | ✓ |
 | `printHeadings` | `PageSetup.PrintHeadings` | ✓ |
+| `printNotes` | `PageSetup.PrintNotes` | ✓ |
 | `printQuality` | `PageSetup.PrintQuality` | 保存なし |
 | `printTitleColumns` | `PageSetup.PrintTitleColumns` | ✓ |
 | `printTitleRows` | `PageSetup.PrintTitleRows` | ✓ |
 | `rightFooter` | `PageSetup.RightFooter` | ✓ |
+| `rightFooterPicture` | `PageSetup.RightFooterPicture` | 保存なし |
 | `rightHeader` | `PageSetup.RightHeader` | ✓ |
+| `rightHeaderPicture` | `PageSetup.RightHeaderPicture` | 保存なし |
 | `rightMargin` | `PageSetup.RightMargin` | ✓ |
-| `scaleWithDocHeaderFooter` | `PageSetup.ScaleWithDocHeaderFooter` | 保存なし |
+| `scaleWithDocHeaderFooter` | `PageSetup.ScaleWithDocHeaderFooter` | ✓ |
 | `topMargin` | `PageSetup.TopMargin` | ✓ |
 | `zoom` | `PageSetup.Zoom` | ✓ |
 
@@ -1348,21 +1360,22 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 
 ## Excel.SortField
 
-3 / 11 個
+9 / 12 個
 
 | メンバー | VBA | 互換レイヤー |
 |---|---|---|
 | `application` | `SortField.Application` | ✗ |
 | `customOrder` | `SortField.CustomOrder` | ✗ |
-| `dataOption` | `SortField.DataOption` | ✗ |
-| `delete` | `SortField.Delete` | ✗ |
+| `dataOption` | `SortField.DataOption` | ✓ |
+| `delete` | `SortField.Delete` | ✓ |
 | `key` | `SortField.Key` | ✓ |
-| `modifyKey` | `SortField.ModifyKey` | ✗ |
+| `modifyKey` | `SortField.ModifyKey` | ✓ |
 | `order` | `SortField.Order` | ✓ |
 | `parent` | `SortField.Parent` | ✗ |
-| `priority` | `SortField.Priority` | ✗ |
+| `priority` | `SortField.Priority` | ✓ |
+| `setIcon` | `SortField.SetIcon` | ✓ |
 | `sortOn` | `SortField.SortOn` | ✓ |
-| `sortOnValue` | `SortField.SortOnValue` | ✗ |
+| `sortOnValue` | `SortField.SortOnValue` | ✓ |
 
 ## Excel.SortFields
 
