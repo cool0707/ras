@@ -70,6 +70,7 @@ erl = true              # Add line numbers (the .ras location of errors)
 
 [pack]
 backup-generations = 5
+web = false             # true: embed the sources in the workbook for RAS on web (as ras pack --web)
 
 [sync]
 pull-unmanaged = true   # On sync and ras pack, convert handwritten VBA in the workbook to RAS and import it

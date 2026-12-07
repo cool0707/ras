@@ -92,7 +92,7 @@ Excel / VBA members are written with JavaScript naming conventions (camelCase), 
 
 ## Try it in the browser
 
-In the [playground](https://cool0707.github.io/ras/playground/) you can write RAS without installing anything, see the VBA it converts to, and run and test it without Excel. You can also download the code you wrote as an `.xlsm`. Everything runs in the browser, and neither your source nor your workbooks are sent anywhere (see [what you can do](https://cool0707.github.io/ras/en/guide/playground.html)).
+In the [playground](https://cool0707.github.io/ras/playground/) you can write RAS without installing anything, see the VBA it converts to, and run and test it without Excel. You can also download the code you wrote as an `.xlsm`. Everything runs in the browser, and neither your source nor your workbooks are sent anywhere (see [what you can do](https://cool0707.github.io/ras/en/guide/playground.html)). A workbook written with `ras pack --web`, which embeds the sources, opens with its macros running in [RAS on web](https://cool0707.github.io/ras/en/guide/web.html), where there is no Excel.
 
 ## Installation
 

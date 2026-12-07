@@ -178,6 +178,8 @@ impl Config {
 pub struct PackCfg {
     pub backup_generations: usize,
     pub sign: Option<String>,
+    /// `ras pack` embeds the sources for RAS on web (`--web`, spec §14.9.7).
+    pub web: bool,
 }
 
 impl Default for PackCfg {
@@ -185,6 +187,7 @@ impl Default for PackCfg {
         PackCfg {
             backup_generations: 5,
             sign: None,
+            web: false,
         }
     }
 }

@@ -92,7 +92,7 @@ Excel / VBA のメンバーは JavaScript の命名規則（camelCase）で書�
 
 ## ブラウザで試す
 
-[プレイグラウンド](https://cool0707.github.io/ras/playground/) では、インストールせずに RAS を書いて VBA への変換を見たり、Excel なしで実行・テストしたりできます。書いたコードを `.xlsm` でダウンロードすることもできます。すべてブラウザの中で動き、ソースもブックも外へ送りません（[できること](https://cool0707.github.io/ras/guide/playground.html)）。
+[プレイグラウンド](https://cool0707.github.io/ras/playground/) では、インストールせずに RAS を書いて VBA への変換を見たり、Excel なしで実行・テストしたりできます。書いたコードを `.xlsm` でダウンロードすることもできます。すべてブラウザの中で動き、ソースもブックも外へ送りません（[できること](https://cool0707.github.io/ras/guide/playground.html)）。`ras pack --web` でソースを埋め込んだブックは、Excel の無い環境でも [RAS on web](https://cool0707.github.io/ras/guide/web.html) で開いてマクロを動かせます。
 
 ## インストール
 

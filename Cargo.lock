@@ -1432,10 +1432,12 @@ dependencies = [
  "ras-i18n",
  "ras-lsp",
  "ras-ovba",
+ "ras-plan",
  "ras-sync",
  "ras-syntax",
  "ras-workbook",
  "serde_json",
+ "toml",
  "winresource",
 ]
 
@@ -1527,10 +1529,12 @@ dependencies = [
 name = "ras-ovba"
 version = "0.3.0"
 dependencies = [
+ "base64",
  "cfb 0.16.0",
  "encoding_rs",
  "ovba",
  "ras-i18n",
+ "sha2",
  "umya-spreadsheet",
  "zip 2.6.1",
 ]
@@ -1542,6 +1546,8 @@ dependencies = [
  "ras-compiler",
  "ras-i18n",
  "ras-ovba",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]

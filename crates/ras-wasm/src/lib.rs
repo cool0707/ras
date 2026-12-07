@@ -518,9 +518,11 @@ impl PackedBook {
 /// `.xlsm`), by the rules of `ras pack` ([`ras_plan`]). Modules that RAS generated earlier and
 /// the project no longer has are removed, and so is the generated code of sheets that no longer
 /// have a file; modules of the same name are replaced. The user forms of the project are written with their
-/// code (forms with pictures cannot be: the playground has no picture files).
+/// code (forms with pictures cannot be: the playground has no picture files). With `web`, the
+/// sources are embedded for RAS on web (`ras pack --web`, spec §14.9.7); without it, sources
+/// embedded earlier are taken away.
 #[wasm_bindgen(js_name = packBook)]
-pub fn pack_book(input: &str, bytes: &[u8], name: &str) -> Result<PackedBook, JsError> {
+pub fn pack_book(input: &str, bytes: &[u8], name: &str, web: bool) -> Result<PackedBook, JsError> {
     let i = read_input(input).map_err(err)?;
     let mut project = i.project.without_tests();
     let existing = ras_ovba::unpack_bytes(bytes.to_vec()).map_err(|e| err(e.to_string()))?;
@@ -579,6 +581,67 @@ pub fn pack_book(input: &str, bytes: &[u8], name: &str) -> Result<PackedBook, Js
     .map_err(|e| err(e.to_string()))?;
     let replaced = plan.report.replaced.clone();
     let parts = plan.pack_parts();
+    let web = if web {
+        let js = ras_compiler::build_js(&prog, "../../");
+        if js.diagnostics.iter().any(|d| d.is_error()) {
+            return Err(err(trf!(
+                "RAS on web 用の変換（JavaScript）でエラーがあるため、ソースを埋め込めません:\n{}",
+                "Cannot embed the sources: the build for RAS on web (JavaScript) has errors:\n{}",
+                ras_compiler::render_diagnostics(&prog, &js.diagnostics)
+            )));
+        }
+        let others: Vec<(String, Vec<u8>)> = i.json["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|f| {
+                let path = f["path"].as_str()?;
+                path.ends_with(".form.json").then(|| {
+                    (
+                        path.to_string(),
+                        f["text"].as_str().unwrap_or_default().as_bytes().to_vec(),
+                    )
+                })
+            })
+            .collect();
+        let files = ras_plan::web::web_files(
+            &i.project,
+            i.json["toml"].as_str().unwrap_or_default(),
+            others,
+        )
+        .map_err(err)?;
+        let written = parts
+            .modules
+            .iter()
+            .map(|m| (m.name.as_str(), m.source.as_str()))
+            .chain(
+                parts
+                    .document_code
+                    .iter()
+                    .map(|d| (d.code_name.as_str(), d.code.as_str())),
+            )
+            .chain(
+                parts
+                    .forms
+                    .iter()
+                    .map(|f| (f.name.as_str(), f.code.as_str())),
+            );
+        let modules = ras_plan::web::module_hashes(written);
+        let archive = ras_plan::web::web_archive(
+            &files,
+            &prog.config.project.name,
+            codepage,
+            &modules,
+            RAS_VERSION,
+        )
+        .map_err(err)?;
+        ras_ovba::WebChange::Set {
+            archive,
+            ras: RAS_VERSION.into(),
+        }
+    } else {
+        ras_ovba::WebChange::Remove
+    };
     let book = PathBuf::from(name);
     let output = match book.extension().and_then(|e| e.to_str()) {
         Some(e) if e.eq_ignore_ascii_case("xlsx") => book.with_extension("xlsm"),
@@ -598,6 +661,7 @@ pub fn pack_book(input: &str, bytes: &[u8], name: &str) -> Result<PackedBook, Js
         prune_documents: false,
         forms: parts.forms,
         custom_ui: None,
+        web,
         backup_dir: None,
         backup_generations: 0,
     };
@@ -613,9 +677,81 @@ pub fn pack_book(input: &str, bytes: &[u8], name: &str) -> Result<PackedBook, Js
             "unchanged": rep.unchanged,
             "warnings": rep.warnings,
             "replaced": replaced,
+            "web": match rep.web {
+                ras_ovba::WebOutcome::Written => "written",
+                ras_ovba::WebOutcome::Removed => "removed",
+                ras_ovba::WebOutcome::Unchanged => "unchanged",
+            },
         })
         .to_string(),
     })
+}
+
+/// The version of RAS (of the compiler in this module), which the embedded sources record.
+const RAS_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The version of RAS this module was built from.
+#[wasm_bindgen(js_name = rasVersion)]
+pub fn ras_version() -> String {
+    RAS_VERSION.into()
+}
+
+/// What RAS on web needs of a workbook (spec §14.10.11), as JSON: `{ embedded: false, vba,
+/// handwritten }` without embedded sources (`vba`: it has a VBA project; `handwritten`: its
+/// modules with code that RAS did not generate); with them, also `files` (`{ path, text }`, or
+/// `{ path, bytes }` for a file that is not UTF-8), `manifest`, `ras` (the version that wrote
+/// them), `sha256` (of the embedding) and `freshness` (how its VBA stands to them: `ras_plan::web::freshness`). `{ error }`
+/// when the workbook or the embedding cannot be read.
+#[wasm_bindgen(js_name = readWeb)]
+pub fn read_web(bytes: &[u8]) -> String {
+    let unpacked = match ras_ovba::unpack_bytes(bytes.to_vec()) {
+        Ok(u) => u,
+        Err(e) => return json!({ "error": e.to_string() }).to_string(),
+    };
+    let handwritten: Vec<String> = unpacked
+        .project
+        .iter()
+        .flat_map(|p| &p.modules)
+        .filter(|m| {
+            ras_compiler::emit::recorded_hash(&m.source).is_none() && ras_plan::has_code(&m.source)
+        })
+        .map(|m| m.name.clone())
+        .collect();
+    let vba = unpacked.project.is_some();
+    match ras_plan::web::read_embedded(bytes) {
+        Err(e) => json!({ "error": e, "vba": vba }).to_string(),
+        Ok(None) => {
+            json!({ "embedded": false, "vba": vba, "handwritten": handwritten }).to_string()
+        }
+        Ok(Some(e)) => {
+            let files: Vec<Json> = e
+                .files
+                .iter()
+                .map(|(path, data)| match std::str::from_utf8(data) {
+                    Ok(text) => json!({ "path": path, "text": text }),
+                    Err(_) => json!({ "path": path, "bytes": data }),
+                })
+                .collect();
+            json!({
+                "embedded": true,
+                "vba": vba,
+                "handwritten": handwritten,
+                "files": files,
+                "manifest": e.manifest,
+                "ras": e.ras,
+                "sha256": e.sha256,
+                "freshness": ras_plan::web::freshness(&e.manifest, &unpacked),
+            })
+            .to_string()
+        }
+    }
+}
+
+/// The workbook `saved` (the stand-in's `Book.toBytes` of the workbook `original` was read
+/// from) with the embedded sources and the ribbon of `original` kept: what RAS on web saves.
+#[wasm_bindgen(js_name = keepParts)]
+pub fn keep_parts(original: &[u8], saved: &[u8]) -> Result<Vec<u8>, JsError> {
+    ras_ovba::carry_parts(original, saved).map_err(|e| err(e.to_string()))
 }
 
 /// The ActiveX controls of the sheets as the compiler takes them (one entry per sheet with any).
@@ -934,7 +1070,8 @@ mod tests {
             "toml": "[project]\nname = \"P\"\n",
         })
         .to_string();
-        let packed = pack_book(&input, &xlsx, "Book.xlsx").unwrap_or_else(|_| panic!("pack"));
+        let packed =
+            pack_book(&input, &xlsx, "Book.xlsx", false).unwrap_or_else(|_| panic!("pack"));
         assert_eq!(packed.name(), "Book.xlsm");
         let report: Json = serde_json::from_str(&packed.report()).unwrap();
         assert!(
@@ -976,8 +1113,8 @@ mod tests {
             "toml": "[project]\nname = \"P\"\n",
         })
         .to_string();
-        let again =
-            pack_book(&input, &packed.bytes(), "Book.xlsm").unwrap_or_else(|_| panic!("pack"));
+        let again = pack_book(&input, &packed.bytes(), "Book.xlsm", false)
+            .unwrap_or_else(|_| panic!("pack"));
         let report: Json = serde_json::from_str(&again.report()).unwrap();
         assert!(
             report["removed"]
@@ -1085,5 +1222,56 @@ mod tests {
             json!({ "from": 5, "to": 15, "doc": "幅" })
         );
         assert_eq!(a.signature_help("src/main.ras", 7, 0), "null");
+    }
+
+    #[test]
+    fn a_saved_workbook_keeps_its_vba_ribbon_and_embedded_sources() {
+        let book = ras_ovba::create_workbook(ras_ovba::BookKind::Xlsm, &["Sheet1"]);
+        let req = ras_ovba::PackRequest {
+            book: "Book.xlsm".into(),
+            output: Some("Book.xlsm".into()),
+            modules: vec![ras_ovba::VbaModule {
+                name: "Main".into(),
+                kind: ras_ovba::ModuleKind::Standard,
+                source: "Attribute VB_Name = \"Main\"\r\n' RAS-GENERATED hash=00000000\r\nSub F()\r\nEnd Sub\r\n".into(),
+            }],
+            custom_ui: Some("<customUI xmlns=\"http://schemas.microsoft.com/office/2009/07/customui\"><ribbon/></customUI>".into()),
+            web: ras_ovba::WebChange::Set {
+                archive: ras_ovba::web_archive(&[("ras.toml".into(), b"x".to_vec())]).unwrap(),
+                ras: "0.3.0".into(),
+            },
+            ..Default::default()
+        };
+        let (packed, _) = ras_ovba::pack_bytes(&req, book).unwrap();
+        let mut b = book::Book::open_bytes(&packed).unwrap();
+        let saved = b.to_bytes().unwrap();
+        let names = |bytes: &[u8]| {
+            ras_ovba::package::Package::open(bytes.to_vec())
+                .unwrap()
+                .names()
+                .to_vec()
+        };
+        let kept = ras_ovba::carry_parts(&packed, &saved).unwrap();
+        // What was lost is put back.
+        let (bare, _) = ras_ovba::edit_web_bytes(&saved, &ras_ovba::WebChange::Remove).unwrap();
+        assert!(
+            ras_ovba::read_web(&ras_ovba::carry_parts(&packed, &bare).unwrap())
+                .unwrap()
+                .is_some()
+        );
+        let vba = ras_ovba::unpack_bytes(kept.clone())
+            .unwrap()
+            .project
+            .unwrap();
+        assert!(vba.modules.iter().any(|m| m.name == "Main"));
+        assert!(ras_ovba::read_web(&kept).unwrap().unwrap().intact);
+        let mut p = ras_ovba::package::Package::open(kept.clone()).unwrap();
+        assert!(
+            p.read("customUI/customUI14.xml").unwrap().is_some(),
+            "{:?}",
+            names(&kept)
+        );
+        // The workbook still opens.
+        book::Book::open_bytes(&kept).unwrap();
     }
 }

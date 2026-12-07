@@ -151,7 +151,7 @@ test("asks the dialogs, and reports a run-time error at its line of RAS", () => 
 test("writes the VBA into a workbook (.xlsx → .xlsm)", async () => {
     const { packBook } = await import("../pkg/ras_wasm.js");
     const p = project(hello);
-    const packed = packBook(JSON.stringify({ files: p.files, toml: p.toml }), book(), "Hello.xlsx");
+    const packed = packBook(JSON.stringify({ files: p.files, toml: p.toml }), book(), "Hello.xlsx", false);
     assert.equal(packed.name, "Hello.xlsm");
     const report = JSON.parse(packed.report);
     assert.ok(report.created.includes("Main"), packed.report);
@@ -198,7 +198,7 @@ test("compiles, checks and writes the forms of forms/", async () => {
     const broken = p.files.map((f) => (f.path.endsWith(".form.json") ? { ...f, text: f.text.replace('"name": "txtName"', '"name": "btnOK"') } : f));
     const bad = JSON.parse(compile(JSON.stringify({ files: broken, toml: p.toml, sheets: ["Sheet1"], js: true })));
     assert.ok(bad.diagnostics.some((d: { path: string; severity: string }) => d.path === "forms/frmInput.form.json" && d.severity === "error"), JSON.stringify(bad.diagnostics));
-    const packed = packBook(JSON.stringify({ files: p.files, toml: p.toml }), book(), "Book.xlsx");
+    const packed = packBook(JSON.stringify({ files: p.files, toml: p.toml }), book(), "Book.xlsx", false);
     assert.ok(JSON.parse(packed.report).created.includes("frmInput"), packed.report);
 });
 
@@ -272,4 +272,45 @@ test("the run mode of the book tab: the program serves what is done on the sheet
     const again = session.request({ op: "activate", sheet: "Sheet1" });
     assert.equal(again.snapshot, null);
     assert.equal(session.exited, null);
+});
+
+test("RAS on web: the embedded sources are read, run by name and kept when saved", async () => {
+    const { keepParts, packBook, readWeb } = await import("../pkg/ras_wasm.js");
+    const toml = '[project]\nname = "Web"\nworkbook = "C:/work/Web.xlsx"\n';
+    const files = [{ path: "src/main.ras", text: 'export function fill() {\n    Sheet1.range("B2").value = "filled";\n}\n' }];
+    const packed = packBook(JSON.stringify({ files, toml }), book(), "Web.xlsx", true);
+    assert.equal(JSON.parse(packed.report).web, "written");
+    const original = packed.bytes;
+    const info = JSON.parse(readWeb(original));
+    assert.equal(info.embedded, true);
+    assert.equal(info.vba, true);
+    assert.match(info.sha256, /^[0-9a-f]{64}$/);
+    assert.equal(info.freshness.fresh, true, JSON.stringify(info.freshness));
+    assert.deepEqual(info.files.map((f: { path: string }) => f.path), ["ras.toml", "src/main.ras"]);
+    // The workbook's path on the machine that wrote it is not embedded.
+    const embeddedToml = info.files[0].text as string;
+    assert.ok(!embeddedToml.includes("workbook"), embeddedToml);
+    // As the page compiles and runs them: with `workbook` naming the workbook opened.
+    const runToml = embeddedToml.replace(/^\[project\][^\n]*\n/m, (h) => `${h}workbook = "Web.xlsm"\n`);
+    const out = JSON.parse(compile(JSON.stringify({ files: info.files.filter((f: { path: string }) => f.path.endsWith(".ras")), toml: runToml, sheets: ["Sheet1"], js: true })));
+    assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
+    const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [{ path: "ras.toml", data: runToml }, ...files.map((f) => ({ path: f.path, data: f.text })), { path: "Web.xlsm", data: original }], target: "" }, () => {});
+    const start = session.request({ op: "start" });
+    assert.equal(start.reply.ok, true, JSON.stringify(start.reply));
+    assert.ok(((start.reply as { entries?: string[] }).entries ?? []).includes("Main.fill"), JSON.stringify(start.reply));
+    const ran = session.request({ op: "run", entry: "Main.fill" });
+    assert.equal(ran.reply.ok, true, JSON.stringify(ran.reply));
+    assert.ok(ran.snapshot, "the macro changed the workbook");
+    assert.match(diffText(original, ran.snapshot!.bytes, 20), /B2\t.*filled/);
+    // An unknown macro is an error of the request, not of the session.
+    assert.equal(session.request({ op: "run", entry: "Main.nope" }).reply.ok, false);
+    // Saved: the stand-in's workbook with the VBA project and the sources of the original.
+    const saved = keepParts(original, ran.snapshot!.bytes);
+    const after = JSON.parse(readWeb(saved));
+    assert.equal(after.vba, true);
+    assert.equal(after.sha256, info.sha256);
+    assert.equal(after.freshness.fresh, true, JSON.stringify(after.freshness));
+    assert.match(diffText(original, saved, 20), /B2\t.*filled/);
+    // A workbook without them is read as such.
+    assert.equal(JSON.parse(readWeb(packBook(JSON.stringify({ files, toml }), book(), "Web.xlsx", false).bytes)).embedded, false);
 });

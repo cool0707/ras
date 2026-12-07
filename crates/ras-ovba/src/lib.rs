@@ -49,6 +49,7 @@ mod pack;
 pub mod package;
 mod sheets;
 mod source;
+mod web;
 mod workbook;
 pub mod xml;
 
@@ -75,6 +76,10 @@ pub use umya_spreadsheet::vba::compression;
 pub use umya_spreadsheet::vba::{
     DocumentKind, DocumentSpec, FormFiles, ModuleKind, ProjectEdit, UserForm, VbaModule,
     VbaProjectInfo,
+};
+pub use web::{
+    carry_parts, edit_web_bytes, parse_web_xml, read_web, read_web_archive, web_archive, web_hash,
+    web_part_xml, WebChange, WebEmbed, WebOutcome, WEB_FORMAT, WEB_NAMESPACE,
 };
 pub use workbook::{create_workbook, create_workbook_with_font, BookKind, DefaultFont};
 
@@ -209,6 +214,8 @@ pub struct PackRequest {
     pub forms: Vec<UserForm>,
     /// The ribbon XML (`customUI`) to give the workbook; `None` keeps the one it has.
     pub custom_ui: Option<String>,
+    /// What to do to the RAS sources embedded for RAS on web ([`WebChange`]).
+    pub web: WebChange,
     /// Directory that receives a copy of the file that is about to be
     /// replaced; `None` disables backups.
     pub backup_dir: Option<PathBuf>,
@@ -233,6 +240,7 @@ impl Default for PackRequest {
             prune_documents: false,
             forms: Vec::new(),
             custom_ui: None,
+            web: WebChange::Keep,
             backup_dir: None,
             backup_generations: 0,
         }
@@ -257,4 +265,6 @@ pub struct PackReport {
     pub warnings: Vec<String>,
     /// The ribbon XML of the request was written (the workbook had another or none).
     pub custom_ui_written: bool,
+    /// What was done to the embedded sources ([`PackRequest::web`]).
+    pub web: WebOutcome,
 }

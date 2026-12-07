@@ -1,0 +1,98 @@
+/* RAS on web (app/index.html): the playground's style.css, and the parts of its own. */
+.webapp-main {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+}
+.webapp .book-frames {
+    flex: 1;
+}
+.welcome {
+    margin: auto;
+    max-width: 560px;
+    padding: 32px;
+    text-align: center;
+    border: 2px dashed transparent;
+    border-radius: 12px;
+}
+.welcome h1 {
+    font-size: 22px;
+    margin: 0 0 12px;
+}
+.welcome p {
+    color: var(--muted);
+}
+.webapp.dragging .welcome,
+.webapp.dragging .book-frames {
+    border-color: var(--accent);
+    outline: 2px dashed var(--accent);
+    outline-offset: -6px;
+}
+/* The bar of the workbook's state: its macros disabled, or why they cannot run. */
+.notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    padding: 6px 16px;
+    background: #fff4ce;
+    color: #3b2f00;
+    border-bottom: 1px solid #e8d48a;
+    font-size: 13px;
+}
+.notice.error {
+    background: #fde7e9;
+    color: #5c0b0b;
+    border-bottom-color: #f1b5b9;
+}
+.notice.ok {
+    background: #e6f4ea;
+    color: #0b3d1e;
+    border-bottom-color: #b5dcc2;
+}
+.notice-text {
+    white-space: pre-line;
+}
+.notice-buttons {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+}
+.notice label {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+}
+.output-panel {
+    flex: none;
+    height: 30%;
+    min-height: 120px;
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--line);
+    background: var(--panel);
+}
+.output-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--line);
+    font-weight: 600;
+}
+.output-text {
+    flex: 1;
+    margin: 0;
+    padding: 8px 12px;
+    overflow: auto;
+    font: 13px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace;
+    white-space: pre-wrap;
+}
+.output-text .stderr {
+    color: var(--stderr);
+}
+#output-toggle[aria-pressed="true"] {
+    background: var(--accent-soft);
+}

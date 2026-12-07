@@ -2676,3 +2676,23 @@ export function f(x: Circle | Square): boolean {
         .text;
     assert!(js.contains("(x instanceof Circle)"), "{js}");
 }
+
+/// A late-bound member (of an `any`) reaches the members of the object and of its class, not
+/// what JavaScript gives every object: `constructor` would reach `Function` (RAS on web runs
+/// programs of workbooks from others).
+#[test]
+fn late_bound_members_do_not_reach_javascript_itself() {
+    let a = "class Greeter {\n    name = \"x\";\n    greet(): string {\n        return \"hi \" + this.name;\n    }\n}\nexport function run() {\n    const g: any = new Greeter();\n    console.log(g.GREET(), g.Name);\n    for (const name of [\"constructor\", \"__proto__\", \"toString\", \"hasOwnProperty\"]) {\n        try {\n            const v: any = callByName(g, name, VBA.VbCallType.VbGet);\n            console.log(\"reached \" + name);\n        } catch (e) {\n            console.log(name + \" \" + e.code);\n        }\n    }\n    try {\n        const c: any = g.constructor;\n        console.log(\"reached\");\n    } catch (e) {\n        console.log(\"constructor \" + e.code);\n    }\n}\n";
+    let files = [("a", a)];
+    let (_, out) = compile(&files);
+    if !has_node() {
+        return;
+    }
+    let p = Project::new("hidden_members", &files, &out);
+    let (stdout, stderr, ok) = p.run("A.run", None);
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        stdout,
+        "hi x x\nconstructor 438\n__proto__ 438\ntoString 438\nhasOwnProperty 438\nconstructor 438\n"
+    );
+}

@@ -634,6 +634,15 @@ impl Session {
         self.live.as_ref().expect("connected").edit_sheet(edit)
     }
 
+    /// Makes `change` to the sources the open workbook embeds for RAS on web (spec §14.9.7).
+    pub fn set_web(
+        &mut self,
+        change: &ras_ovba::WebChange,
+    ) -> Result<ras_ovba::WebOutcome, SyncError> {
+        self.connect()?;
+        self.live.as_ref().expect("connected").set_web(change)
+    }
+
     /// Writes a copy of the open workbook, as it is in Excel, to `path`.
     pub fn save_copy(&mut self, path: &Path) -> Result<(), SyncError> {
         self.connect()?;
@@ -713,6 +722,13 @@ impl Session {
         &mut self,
         _edit: &ras_ovba::SheetEdit,
     ) -> Result<ras_ovba::SheetEditReport, SyncError> {
+        Err(SyncError::Unsupported)
+    }
+
+    pub fn set_web(
+        &mut self,
+        _change: &ras_ovba::WebChange,
+    ) -> Result<ras_ovba::WebOutcome, SyncError> {
         Err(SyncError::Unsupported)
     }
 

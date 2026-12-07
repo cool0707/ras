@@ -2027,20 +2027,42 @@ const EXCEL_GLOBALS = new Set(["ActiveWorkbook", "ActiveSheet", "ActiveCell", "A
 function isCallable(v) {
     return typeof v === "function" && !/^class\s/.test(Function.prototype.toString.call(v));
 }
-/** The key of `o` that VBA would find for `name`: member names are not case-sensitive there. */
+/**
+ * Names a member is never found by: what JavaScript itself gives every object and function
+ * (`constructor` would reach `Function`, which makes code of a text). A program on RAS on web
+ * may come from someone else's workbook (spec §14.10.11), so a late-bound call reaches only the
+ * members of the objects themselves and of their classes.
+ */
+const HIDDEN_MEMBERS = new Set(["constructor", "__proto__", "prototype", "__definegetter__", "__definesetter__", "__lookupgetter__", "__lookupsetter__", "caller", "callee", "arguments"]);
+/** The prototypes whose members no late-bound call reaches. */
+const isBase = (p) => p === Object.prototype || p === Function.prototype;
+/**
+ * The key of `o` that VBA would find for `name` (member names are not case-sensitive there);
+ * undefined for one of `HIDDEN_MEMBERS`, and for a name that only `Object.prototype` or
+ * `Function.prototype` has (`toString`, `call`, `bind`...: JavaScript's, not the object's).
+ */
 function memberKey(o, name) {
-    if (name in Object(o)) return name;
-    const lower = String(name).toLowerCase();
-    for (let p = Object(o); p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
-        const hit = Object.getOwnPropertyNames(p).find((k) => k.toLowerCase() === lower);
-        if (hit !== undefined) return hit;
+    const text = String(name);
+    const lower = text.toLowerCase();
+    if (HIDDEN_MEMBERS.has(lower)) return undefined;
+    const obj = Object(o);
+    let key;
+    if (text in obj) key = text;
+    else {
+        for (let p = obj; p && !isBase(p) && key === undefined; p = Object.getPrototypeOf(p)) key = Object.getOwnPropertyNames(p).find((k) => k.toLowerCase() === lower);
+        // (Not found: the name as it is, which an object of the stand-in may still answer.)
+        if (key === undefined) key = text;
     }
-    return name;
+    if (key in Function.prototype) {
+        for (let p = obj; p && !isBase(p); p = Object.getPrototypeOf(p)) if (Object.prototype.hasOwnProperty.call(p, key)) return key;
+        return undefined;
+    }
+    return key;
 }
 function jsMember(o, name) {
     const key = memberKey(o, name);
-    const v = o[key];
-    if (v === undefined && !(key in Object(o))) {
+    const v = key === undefined ? undefined : o[key];
+    if (v === undefined && (key === undefined || !(key in Object(o)))) {
         // A member an object of the stand-in has by name (a sheet's controls: `Sheet1.CheckBox1`).
         const named = o !== null && typeof o === "object" && typeof o.$member === "function" ? o.$member(String(name)) : undefined;
         if (named !== undefined) return named;
@@ -2067,7 +2089,11 @@ function getOpt(o, name) {
 function put(o, name, v) {
     if (o == null) raise(91, name);
     if (isCom(o)) comTry(() => o.put(name, [], toCom(v)), o);
-    else o[memberKey(o, name)] = v;
+    else {
+        const key = memberKey(o, name);
+        if (key === undefined) raise(438, name);
+        o[key] = v;
+    }
     return v;
 }
 /** Method call (or property read with arguments, as VBA does not distinguish them). */
@@ -2224,7 +2250,8 @@ function putIndexed(o, name, args, v) {
         comTry(() => o.put(name, args.map(toCom), toCom(v)), o);
         return v;
     }
-    const setter = o[memberKey(o, `$set_${name}`)];
+    const setterKey = memberKey(o, `$set_${name}`);
+    const setter = setterKey === undefined ? undefined : o[setterKey];
     if (isCallable(setter)) {
         setter.call(o, ...args, v);
         return v;
@@ -3489,7 +3516,8 @@ function run(entry, { breakOnEntry = false, args = null } = {}) {
  * (what the program prints goes there too, between them). After each request the workbooks
  * are written into `dir` (`snapshot.json`, `book-<n>.xlsx`) for the panel to draw them.
  *
- *   start                                  `Workbook.Open`
+ *   start                                  `Workbook.Open`; answers the macros of the list (`entries`)
+ *   run { entry }                          a macro chosen from the list of macros (`Module.proc`)
  *   activate { sheet }                     `Deactivate`, `Activate`
  *   select { sheet, range, active }        `SelectionChange`
  *   enter { sheet, ranges, text }          `Change` (text typed in; "" clears the cells)
@@ -3548,7 +3576,11 @@ function userOps(host, call) {
     return {
         start() {
             host.user.open();
+            // The macros the user can run (RAS on web's list of macros, Alt+F8).
+            return { entries: entries() };
         },
+        /** A macro run from the list of macros (`Module.proc`, or a form's `<Form>.show`). */
+        run: (m) => findEntry(m.entry)(),
         activate: (m) => host.user.activate(m.sheet),
         select: (m) => host.user.select(m.sheet, m.range, m.active),
         enter(m) {

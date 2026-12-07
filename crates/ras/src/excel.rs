@@ -386,6 +386,8 @@ pub fn pack_copy(
             overwrite,
             quiet: true,
             test_bridge,
+            web: None,
+            keep_web: true,
         },
     )?;
     Ok((code == ExitCode::SUCCESS).then_some(packed))

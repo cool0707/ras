@@ -22,9 +22,11 @@ description: ras のコマンドの一覧（init・check・build・pack・sync�
 | コマンド | 内容 |
 |---|---|
 | `ras pack [<ブック>] [--overwrite]` | Excel を起動せず、ブックの VBA プロジェクトへ直接書き込む |
+| `ras pack --web` | VBA と一緒に、テスト以外のソースをブックに埋め込む（[RAS on web](web.md) で動かせるブックにする。`--no-web` で外す） |
 | `ras pack --via-excel` | 画面に表示しない Excel を起動し、その Excel から書き込んで保存する（Windows のみ。ブックのマクロは実行しない） |
 | `ras setup [--check] [--yes] [--disable]` | Excel の「VBA プロジェクト オブジェクト モデルへのアクセスを信頼する」を有効にする（`ras sync`・`--via-excel` に必要。Windows のみ） |
 | `ras unpack [<ブック>]` | ブック内の手書き VBA を `vba/` に取り出す |
+| `ras unpack --web [--out <フォルダー>] <ブック>` | `ras pack --web` で埋め込んだソースを、プロジェクトのフォルダーとして取り出す |
 | `ras sync --pull` | ブックのファイルの手書き VBA を `vba/` に取り込む（`vba/` 側だけの変更は残す。[同期](sync.md#手書きの-vba-を-vba-のまま管理する)） |
 | `ras sync` | Excel で開いているブックへ反映する（Windows のみ） |
 | `ras form new <名前>` / `ras form pull` / `ras form check` | ユーザーフォームの雛形の作成・ブックからの取り出し・検査（[ユーザーフォーム](forms.md)） |
