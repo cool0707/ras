@@ -14,10 +14,10 @@ The prebuilt `ras` can be downloaded from [Releases](https://github.com/cool0707
 
 | File | Contents |
 |---|---|
-| `ras-v0.2.0-windows-x64.zip` | `ras.exe`, `ras_com.node`, `ras_book.node` (Windows x64) |
-| `ras-v0.2.0-windows-arm64.zip` | `ras.exe`, `ras_com.node`, `ras_book.node` (Windows arm64) |
-| `ras-v0.2.0-linux-x64.zip` | `ras` and `ras_book.node` (Linux x64. For building, checking, offline writing, and debugging without Excel) |
-| `ras-v0.2.0-macos-arm64.zip` | `ras` and `ras_book.node` (macOS arm64. Same as above) |
+| `ras-v0.3.0-windows-x64.zip` | `ras.exe`, `ras_com.node`, `ras_book.node` (Windows x64) |
+| `ras-v0.3.0-windows-arm64.zip` | `ras.exe`, `ras_com.node`, `ras_book.node` (Windows arm64) |
+| `ras-v0.3.0-linux-x64.zip` | `ras` and `ras_book.node` (Linux x64. For building, checking, offline writing, and debugging without Excel) |
+| `ras-v0.3.0-macos-arm64.zip` | `ras` and `ras_book.node` (macOS arm64. Same as above) |
 
 `ras` is a single binary with no runtime dependencies. Put it somewhere on your PATH. `ras run` and `ras test` convert the program to JavaScript and run it, so they need Node.js (`node` on the PATH; if there is none, the VS Code executable is used) and `ras_book.node` placed in the same folder as `ras`.
 

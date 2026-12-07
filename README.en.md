@@ -99,7 +99,7 @@ In the [playground](https://cool0707.github.io/ras/playground/) you can write RA
 Download the prebuilt `ras` (CLI) and the VS Code extension from [Releases](https://github.com/cool0707/ras/releases/latest).
 
 1. Open the [latest release](https://github.com/cool0707/ras/releases/latest)
-2. From **Assets**, download the one for your platform, such as `ras-v0.2.0-windows-x64.zip`, and `ras-vscode-0.2.0.vsix` for the VS Code extension, and extract the zip
+2. From **Assets**, download the one for your platform, such as `ras-v0.3.0-windows-x64.zip`, and `ras-vscode-0.3.0.vsix` for the VS Code extension, and extract the zip
 3. Put `ras` somewhere on your PATH (or point to it with the VS Code setting `ras.path`), and install the extension from the Extensions view's `…` → "Install from VSIX"
 
 The list of files, and what `ras run` / `ras test` need (Node.js and `ras_book.node`), are in [Getting started with RAS (command line)](https://cool0707.github.io/ras/en/guide/first-steps-cli.html#download).
