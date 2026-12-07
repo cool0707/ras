@@ -6,6 +6,8 @@
 //! writes nothing: the live sync carries a [`Plan`] out over COM (`ras_sync::plan::apply`), and
 //! `ras pack` and the playground write it into the workbook file ([`Plan::pack_parts`]).
 
+pub mod web;
+
 use ras_compiler::emit::{has_drifted, same_code, OutputFile};
 use ras_compiler::vba::VModuleKind;
 use ras_i18n::trf;

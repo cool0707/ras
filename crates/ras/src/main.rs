@@ -21,6 +21,7 @@ mod test;
 mod typegen;
 mod typelib;
 mod unmanaged;
+mod web;
 use ras_compiler::vba::VModuleKind;
 use ras_compiler::{BuildOptions, BuildOutput, Config, Diagnostic, ModuleKind, Program, Severity};
 
@@ -98,11 +99,23 @@ enum Command {
         /// 画面に表示しない Excel を起動して、その Excel から書き込む（Windows のみ。ブックのマクロは実行しない）
         #[arg(long)]
         via_excel: bool,
+        /// RAS on web で動かせるよう、テスト以外のソースをブックに埋め込む（ras.toml の pack.web = true と同じ）
+        #[arg(long, conflicts_with = "no_web")]
+        web: bool,
+        /// ras.toml の pack.web = true を打ち消し、埋め込まれたソースを取り除く
+        #[arg(long)]
+        no_web: bool,
     },
     /// Excel を起動せず、ブックファイルから VBA ソースを vba/ に取り出す
     Unpack {
         /// 対象ブック（省略時は ras.toml の project.workbook）
         book: Option<PathBuf>,
+        /// VBA の代わりに、ras pack --web で埋め込んだソースをプロジェクトとして取り出す
+        #[arg(long)]
+        web: bool,
+        /// --web の取り出し先のフォルダー（省略時はブックと同じフォルダーの <ブック名>/）
+        #[arg(long, value_name = "DIR", requires = "web")]
+        out: Option<PathBuf>,
     },
     /// ソースを整形する
     Fmt {
@@ -695,6 +708,10 @@ struct PackArgs<'a> {
     /// `ras test --excel`: also write the module through which the tests call the project's VBA
     /// (`ras_compiler::testbridge`), and what it calls into `ras-test-bridge.json` next to `output`.
     test_bridge: bool,
+    /// `--web` (`Some(true)`) / `--no-web` (`Some(false)`); `None`: `[pack] web`. `ras test
+    /// --excel`'s copy keeps what the workbook has (`keep_web`).
+    web: Option<bool>,
+    keep_web: bool,
 }
 
 /// `ras test --excel`: writes what the tests can call through the module `RAS_TestBridge`
@@ -844,6 +861,23 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
     };
     modules.extend(write_back.modules.iter().cloned());
     let custom_ui = ribbon::load(root, &prog)?;
+    // The sources for RAS on web, with the hashes of the modules written now (spec §14.9.7).
+    let web = if p.keep_web {
+        ras_ovba::WebChange::Keep
+    } else if web::wanted(p.web, &cfg) {
+        let written = modules
+            .iter()
+            .map(|m| (m.name.as_str(), m.source.as_str()))
+            .chain(
+                document_code
+                    .iter()
+                    .map(|d| (d.code_name.as_str(), d.code.as_str())),
+            )
+            .chain(forms.iter().map(|f| (f.name.as_str(), f.code.as_str())));
+        web::embedding(root, &book, &prog, written)?
+    } else {
+        ras_ovba::WebChange::Remove
+    };
     let req = ras_ovba::PackRequest {
         book: book.clone(),
         output: p.output.map(Path::to_path_buf),
@@ -857,6 +891,7 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
         prune_documents: false,
         forms,
         custom_ui,
+        web,
         backup_dir: Some(root.join("build").join("backup")),
         backup_generations: prog.config.pack.backup_generations,
     };
@@ -890,6 +925,7 @@ fn cmd_pack(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCode, Str
             if rep.custom_ui_written && !p.quiet {
                 println!("{}", trf!("{} をブックのリボンに書き込みました", "Wrote {} into the ribbon of the workbook", ribbon::FILE));
             }
+            web::tell(rep.web, p.quiet);
             Ok(ExitCode::SUCCESS)
         }
         Err(ras_ovba::OvbaError::Locked) => Err(locked()),
@@ -1002,6 +1038,26 @@ fn sync_session(
     if !matches!(how, SyncHow::ViaExcel { record: false }) {
         ras_sync::save_written(root, &out.files, &not_written)?;
     }
+    // The sources for RAS on web (spec §14.9.7). `ras pack --via-excel` writes them into the
+    // saved file afterwards, with the ribbon.
+    if matches!(how, SyncHow::Live) {
+        let change = if cfg.pack.web {
+            let written = out.files.iter().map(|f| (f.name.as_str(), f.code.as_str()));
+            web::embedding(root, book, &prog, written)?
+        } else {
+            ras_ovba::WebChange::Remove
+        };
+        match session.set_web(&change) {
+            Ok(outcome) => web::tell(outcome, false),
+            Err(e) => eprintln!(
+                "warning: {}",
+                trf!(
+                    "RAS on web 用のソースをブックに書き込めませんでした: {e}",
+                    "Could not write the sources for RAS on web into the workbook: {e}"
+                )
+            ),
+        }
+    }
     for foreign in &rep.foreign {
         eprintln!("warning: {}", foreign.warning(command));
     }
@@ -1074,14 +1130,31 @@ fn pack_via_excel(root: &Path, args: &BuildArgs, p: &PackArgs) -> Result<ExitCod
     closed.map_err(|e| e.to_string())?;
     let target = p.output.map(Path::to_path_buf).unwrap_or(book);
     if let Some(prog) = &synced.prog {
-        if let Some(custom_ui) = ribbon::load(root, prog)? {
+        let custom_ui = ribbon::load(root, prog)?;
+        // The sources for RAS on web, with the hashes of the modules Excel saved (spec §14.9.7).
+        let web = if web::wanted(p.web, &cfg) {
+            let saved =
+                ras_ovba::unpack(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+            let modules: Vec<(&str, &str)> = saved
+                .project
+                .iter()
+                .flat_map(|p| &p.modules)
+                .map(|m| (m.name.as_str(), m.source.as_str()))
+                .collect();
+            web::embedding(root, &target, prog, modules)?
+        } else {
+            ras_ovba::WebChange::Remove
+        };
+        if custom_ui.is_some() || web != ras_ovba::WebChange::Keep {
             let req = ras_ovba::PackRequest {
                 book: target.clone(),
                 codepage: prog.config.target.codepage,
-                custom_ui: Some(custom_ui),
+                custom_ui,
+                web,
                 ..Default::default()
             };
             let rep = ras_ovba::pack(&req).map_err(|e| format!("{}: {e}", target.display()))?;
+            web::tell(rep.web, p.quiet);
             if rep.custom_ui_written && !p.quiet {
                 println!(
                     "{}",
@@ -1548,6 +1621,8 @@ fn cmd_watch(root: &Path, args: &BuildArgs) -> Result<ExitCode, String> {
                         overwrite: false,
                         quiet: false,
                         test_bridge: false,
+                        web: None,
+                        keep_web: false,
                     },
                 ),
                 Err(e) => Err(e),
@@ -1742,14 +1817,26 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         Command::Build { build, target: Target::Vba } => cmd_build(&find_root(project)?, build),
         Command::Build { build, target: Target::Js } => cmd_build_js(&find_root(project)?, build),
         Command::Watch(args) => cmd_watch(&find_root(project)?, args),
-        Command::Pack { book, build, convert, output, overwrite, via_excel } => {
-            let args = PackArgs { book: book.as_deref(), convert: *convert, output: output.as_deref(), overwrite: *overwrite, quiet: false, test_bridge: false };
+        Command::Pack { book, build, convert, output, overwrite, via_excel, web: with_web, no_web } => {
+            let args = PackArgs { book: book.as_deref(), convert: *convert, output: output.as_deref(), overwrite: *overwrite, quiet: false, test_bridge: false, web: web::flag(*with_web, *no_web), keep_web: false };
             if *via_excel {
                 return pack_via_excel(&find_root(project)?, build, &args);
             }
             cmd_pack(&find_root(project)?, build, &args)
         }
-        Command::Unpack { book } => cmd_unpack(&find_root(project)?, book.as_deref()),
+        Command::Unpack { book, web: true, out } => {
+            let book = match book {
+                Some(b) => b.clone(),
+                None => {
+                    let root = find_root(project)?;
+                    let cfg = ras_compiler::load_config(&root)?;
+                    workbook_path(&root, &cfg, None).ok_or_else(|| tr!("対象ブックが指定されていません", "No workbook specified").to_string())?
+                }
+            };
+            let out = out.clone().unwrap_or_else(|| book.with_extension(""));
+            web::unpack(&book, &out)
+        }
+        Command::Unpack { book, .. } => cmd_unpack(&find_root(project)?, book.as_deref()),
         Command::Fmt { files, check } => cmd_fmt(project, files, *check),
         Command::Form { action: FormCommand::New { name } } => {
             let root = find_root(project)?;

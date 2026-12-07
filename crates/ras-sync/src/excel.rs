@@ -527,6 +527,54 @@ impl Book {
         Ok(report)
     }
 
+    /// Makes `change` to the sources embedded for RAS on web (spec §14.9.7), through
+    /// `Workbook.CustomXMLParts`: the parts in the namespace of the embedding are deleted and,
+    /// for new sources, one is added. Nothing changes when the workbook has them already.
+    pub fn set_web(&self, change: &ras_ovba::WebChange) -> Result<ras_ovba::WebOutcome, SyncError> {
+        use ras_ovba::{WebChange, WebOutcome};
+        if *change == WebChange::Keep {
+            return Ok(WebOutcome::Unchanged);
+        }
+        let parts = self.workbook.object("CustomXMLParts", &[])?;
+        let found = parts.object("SelectByNamespace", &[Arg::Str(ras_ovba::WEB_NAMESPACE)])?;
+        let count = found.get("Count", &[])?.int().unwrap_or(0);
+        if let WebChange::Set { archive, ras } = change {
+            if count == 1 {
+                let xml = found
+                    .object("Item", &[Arg::Int(1)])?
+                    .get("XML", &[])?
+                    .string();
+                let same = ras_ovba::parse_web_xml(&xml).is_some_and(|e| {
+                    e.intact
+                        && e.archive == *archive
+                        && e.ras == *ras
+                        && e.format == ras_ovba::WEB_FORMAT
+                });
+                if same {
+                    return Ok(WebOutcome::Unchanged);
+                }
+            }
+        } else if count == 0 {
+            return Ok(WebOutcome::Unchanged);
+        }
+        for i in (1..=count).rev() {
+            found
+                .object("Item", &[Arg::Int(i)])?
+                .call("Delete", &[])
+                .map_err(excel_refused)?;
+        }
+        match change {
+            WebChange::Set { archive, ras } => {
+                let xml = ras_ovba::web_part_xml(archive, ras);
+                parts
+                    .call("Add", &[Arg::Str(&xml)])
+                    .map_err(excel_refused)?;
+                Ok(WebOutcome::Written)
+            }
+            _ => Ok(WebOutcome::Removed),
+        }
+    }
+
     /// Writes a copy of the open workbook, as it is in Excel, to `path` (`SaveCopyAs`): the
     /// workbook itself stays as it is, unsaved changes and all.
     pub fn save_copy(&self, path: &std::path::Path) -> Result<(), SyncError> {

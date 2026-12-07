@@ -742,6 +742,7 @@ fn pack_package(
     if let Some(custom_ui) = &req.custom_ui {
         report.custom_ui_written = opc::plan_custom_ui(&mut package, custom_ui, &mut edits)?;
     }
+    report.web = crate::web::plan_web(&mut package, &layout, &req.web, &mut edits)?;
     let package_changed = project_changed
         || !edits.replace.is_empty()
         || !edits.remove.is_empty()

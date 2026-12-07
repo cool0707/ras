@@ -46,6 +46,11 @@ fn translate(mut cmd: Command) -> Command {
 
 /// (the Japanese of a doc comment, its English).
 const EN: &[(&str, &str)] = &[
+    // RAS on web
+    ("RAS on web で動かせるよう、テスト以外のソースをブックに埋め込む（ras.toml の pack.web = true と同じ）", "Embed the sources other than the tests in the workbook so that RAS on web can run it (the same as pack.web = true in ras.toml)"),
+    ("ras.toml の pack.web = true を打ち消し、埋め込まれたソースを取り除く", "Override pack.web = true of ras.toml and remove the embedded sources"),
+    ("VBA の代わりに、ras pack --web で埋め込んだソースをプロジェクトとして取り出す", "Instead of the VBA, extract the sources ras pack --web embedded as a project"),
+    ("--web の取り出し先のフォルダー（省略時はブックと同じフォルダーの <ブック名>/）", "The folder --web extracts into (when omitted, <workbook name>/ in the workbook's folder)"),
     // ras
     ("RAS: TypeScript ライクな構文から VBA へトランスパイルする Better VBA", "RAS: a better VBA, transpiled to VBA from a TypeScript-like syntax"),
     ("プロジェクトのルート（ras.toml のあるディレクトリ）。省略時はカレントディレクトリから上へ探す", "The root of the project (the directory with ras.toml). Searched upward from the current directory when omitted"),

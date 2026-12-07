@@ -1424,3 +1424,119 @@ fn setup_and_pack_via_excel_need_windows() {
     assert!(!ok && out.contains("--convert"), "{out}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn pack_web_embeds_the_sources_and_unpack_web_takes_them_out() {
+    let base = temp_dir("web");
+    let dir = base.join("proj");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (ok, out) = ras(&dir, &["init", ".", "--workbook", "Book.xlsm"]);
+    assert!(ok, "{out}");
+    std::fs::write(
+        dir.join("src/report.ras"),
+        "/** 日本語の説明。 */\nexport function fill() {\n    Sheet1.cells(1, 1).value = 2;\n}\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("test")).unwrap();
+    std::fs::write(
+        dir.join("test/report.test.ras"),
+        "import { fill } from \"src/report\";\ntest(\"fill\", () => {\n    fill();\n});\n",
+    )
+    .unwrap();
+    let book = dir.join("Book.xlsm");
+
+    let (ok, out) = ras(&dir, &["pack", "--web"]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("RAS on web 用に、ソースをブックに埋め込みました"),
+        "{out}"
+    );
+    let bytes = std::fs::read(&book).unwrap();
+    let embedded = ras_plan_read(&bytes);
+    let paths: Vec<&str> = embedded.0.iter().map(|(p, _)| p.as_str()).collect();
+    assert!(paths.contains(&"ras.toml"), "{paths:?}");
+    assert!(paths.contains(&"src/report.ras"), "{paths:?}");
+    assert!(!paths.iter().any(|p| p.starts_with("test/")), "{paths:?}");
+    let toml =
+        String::from_utf8_lossy(&embedded.0.iter().find(|(p, _)| p == "ras.toml").unwrap().1)
+            .into_owned();
+    assert!(!toml.contains("workbook"), "{toml}");
+    // The manifest records the modules just written.
+    assert!(
+        embedded.1["modules"]["Report"].is_string(),
+        "{}",
+        embedded.1
+    );
+    // The VBA is what it would be without --web.
+    let vba = ras_ovba::unpack(&book).unwrap().project.unwrap();
+    assert!(vba.modules.iter().any(|m| m.name == "Report"));
+
+    // The same sources again: the workbook does not change.
+    let (ok, out) = ras(&dir, &["pack", "--web"]);
+    assert!(ok, "{out}");
+    assert!(!out.contains("埋め込みました"), "{out}");
+    assert_eq!(std::fs::read(&book).unwrap(), bytes);
+
+    // `ras unpack --web` gives back a project that builds.
+    let out_dir = base.join("restored");
+    let (ok, out) = ras(
+        &dir,
+        &["unpack", "--web", "--out", out_dir.to_str().unwrap()],
+    );
+    assert!(ok, "{out}");
+    assert_eq!(
+        std::fs::read_to_string(out_dir.join("src/report.ras")).unwrap(),
+        std::fs::read_to_string(dir.join("src/report.ras")).unwrap()
+    );
+    let restored = std::fs::read_to_string(out_dir.join("ras.toml")).unwrap();
+    assert!(restored.contains("Book.xlsm"), "{restored}");
+    let (ok, out) = ras(&out_dir, &["check"]);
+    assert!(ok, "{out}");
+    // Not over files that are there.
+    let (ok, out) = ras(
+        &dir,
+        &["unpack", "--web", "--out", out_dir.to_str().unwrap()],
+    );
+    assert!(!ok, "{out}");
+
+    // Without --web the sources are taken away, unless `[pack] web = true`.
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("取り除きました"), "{out}");
+    assert!(ras_ovba::read_web(&std::fs::read(&book).unwrap())
+        .unwrap()
+        .is_none());
+    let toml = std::fs::read_to_string(dir.join("ras.toml")).unwrap();
+    let toml = if toml.contains("[pack]\n") {
+        toml.replacen("[pack]\n", "[pack]\nweb = true\n", 1)
+    } else {
+        format!("{toml}\n[pack]\nweb = true\n")
+    };
+    std::fs::write(dir.join("ras.toml"), toml).unwrap();
+    let (ok, out) = ras(&dir, &["pack"]);
+    assert!(ok, "{out}");
+    assert!(ras_ovba::read_web(&std::fs::read(&book).unwrap())
+        .unwrap()
+        .is_some());
+    let (ok, out) = ras(&dir, &["pack", "--no-web"]);
+    assert!(ok, "{out}");
+    assert!(ras_ovba::read_web(&std::fs::read(&book).unwrap())
+        .unwrap()
+        .is_none());
+    let (ok, out) = ras(&dir, &["unpack", "--web"]);
+    assert!(!ok, "{out}");
+    assert!(out.contains("埋め込まれていません"), "{out}");
+}
+
+/// The files and the manifest embedded in a workbook.
+fn ras_plan_read(bytes: &[u8]) -> (Vec<(String, Vec<u8>)>, serde_json::Value) {
+    let embed = ras_ovba::read_web(bytes).unwrap().expect("embedded");
+    assert!(embed.intact);
+    let mut files = ras_ovba::read_web_archive(&embed.archive).unwrap();
+    let i = files
+        .iter()
+        .position(|(p, _)| p == "manifest.json")
+        .expect("manifest");
+    let manifest = serde_json::from_slice(&files.remove(i).1).unwrap();
+    (files, manifest)
+}

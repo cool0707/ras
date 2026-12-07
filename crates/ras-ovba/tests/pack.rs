@@ -1205,3 +1205,44 @@ fn project_name_and_code_page_changes_are_applied() {
     let (text, _, _) = encoding_rs::SHIFT_JIS.decode(&project_stream);
     assert!(text.contains("Name=\"売上管理\"\r\n"));
 }
+
+/// RAS on web saves the workbook of the stand-in, which has no VBA project: `carry_parts` puts
+/// it back from the file the workbook was read from, with the embedded sources.
+#[test]
+fn carry_parts_puts_back_the_vba_project_and_the_embedded_sources() {
+    let dir = fresh_dir("carry_parts");
+    let book = new_book(&dir, "Web.xlsx", BookKind::Xlsx, &["Sheet1"]);
+    let archive = ras_ovba::web_archive(&[(
+        "ras.toml".to_string(),
+        b"[project]\nname = \"W\"\n".to_vec(),
+    )])
+    .unwrap();
+    let req = PackRequest {
+        modules: vec![standard("Main", JP_SOURCE)],
+        convert: true,
+        output: Some(dir.join("Web.xlsm")),
+        web: ras_ovba::WebChange::Set {
+            archive: archive.clone(),
+            ras: "0.3.0".into(),
+        },
+        ..request(&book)
+    };
+    let (original, _) = ras_ovba::pack_bytes(&req, fs::read(&book).unwrap()).unwrap();
+    // What another writer saved: a plain .xlsx of the same sheets.
+    let saved = create_workbook(BookKind::Xlsx, &["Sheet1"]);
+    let out = ras_ovba::carry_parts(&original, &saved).unwrap();
+    let path = dir.join("Saved.xlsm");
+    fs::write(&path, &out).unwrap();
+    assert!(source_of(&path, "Main").contains("合計"));
+    let types = zip_text(&path, "[Content_Types].xml");
+    assert!(types.contains(CT_XLSM), "{types}");
+    assert!(types.contains(CT_VBA), "{types}");
+    let rels = zip_text(&path, "xl/_rels/workbook.xml.rels");
+    assert!(rels.contains(REL_VBA), "{rels}");
+    assert_eq!(ras_ovba::read_web(&out).unwrap().unwrap().archive, archive);
+    // A workbook that kept them is left as it is.
+    assert_eq!(
+        ras_ovba::carry_parts(&original, &original).unwrap(),
+        original
+    );
+}

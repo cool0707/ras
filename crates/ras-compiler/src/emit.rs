@@ -467,7 +467,7 @@ pub fn same_code(a: &str, b: &str) -> bool {
 /// the casing of identifiers (unified across the project, e.g. `Err.Source` -> `Err.source`
 /// once a class declares `source`) and the spelling of numeric literals (`0.1#` -> `0.1`,
 /// `1.0E+20` -> `1E+20`). String literals and comments are hashed as written.
-fn drift_hash(code: &str) -> u32 {
+pub fn drift_hash(code: &str) -> u32 {
     let mut out = String::with_capacity(code.len());
     for line in code.split("\r\n") {
         // `Attribute` lines (the `VB_Description` of a procedure, written by `ras pack`) are in

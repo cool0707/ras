@@ -29,6 +29,7 @@ import type { Dialog, RunJob, RunResult, ServeReply, ServeSnapshot } from "./run
 import samples from "virtual:samples";
 import type { FromWorker, ToWorker } from "./worker";
 import { versioned } from "./versioned";
+import { $, answer, download, el, pick, showDialog } from "./ui";
 import { contentLanguage, lang, t, translatePage } from "./i18n";
 import { gutterTests, showTestGutter, testGutter, type TestNode, type TestOutcome } from "./testGutter";
 import { type CodeLens, codeLenses, showCodeLenses } from "./codeLens";
@@ -70,7 +71,6 @@ interface Workbook {
     bytes: Uint8Array;
 }
 
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const STORE = "ras-playground:v1";
 
 // ---------------------------------------------------------------------------- state
@@ -988,97 +988,9 @@ function showTab(name: string) {
     if (name === "book") renderBook();
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
-    const e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (text !== undefined) e.textContent = text;
-    return e;
-}
 
-/** Shows a dialog of the program and returns the answer (`ask` of the worker). */
-function showDialog(d: Dialog): Promise<number | string | false> {
-    const dialog = $<HTMLDialogElement>("dialog");
-    const input = $<HTMLInputElement>("dialog-input");
-    const buttons = $("dialog-buttons");
-    buttons.textContent = "";
-    $("dialog-title").textContent = d.title || "Microsoft Excel";
-    $("dialog-prompt").textContent = d.prompt;
-    return new Promise((resolve) => {
-        const done = (v: number | string | false) => {
-            dialog.onclose = null;
-            dialog.close();
-            resolve(v);
-        };
-        const add = (label: string, value: () => number | string | false, focus: boolean) => {
-            const b = el("button", undefined, label);
-            b.type = "button";
-            b.onclick = () => done(value());
-            buttons.append(b);
-            if (focus) setTimeout(() => b.focus(), 0);
-            return b;
-        };
-        if (d.kind === "msgBox") {
-            input.hidden = true;
-            // The buttons' captions are those of the display language, as Windows shows them.
-            const [cancelText, abortText, retryText, ignoreText, yesText, noText] =
-                lang === "ja" ? ["キャンセル", "中止", "再試行", "無視", "はい", "いいえ"] : ["Cancel", "Abort", "Retry", "Ignore", "Yes", "No"];
-            const sets: [string, number][][] = [
-                [["OK", 1]],
-                [["OK", 1], [cancelText, 2]],
-                [[abortText, 3], [retryText, 4], [ignoreText, 5]],
-                [[yesText, 6], [noText, 7], [cancelText, 2]],
-                [[yesText, 6], [noText, 7]],
-                [[retryText, 4], [cancelText, 2]],
-            ];
-            const set = sets[d.buttons & 7] || sets[0];
-            const def = Math.min((d.buttons >> 8) & 3, set.length - 1);
-            set.forEach(([label, v], i) => add(label, () => v, i === def));
-            // Escape: the cancelling button (or OK, as Windows does).
-            const cancel = set.find(([, v]) => v === 2) || (set.length === 1 ? set[0] : null);
-            dialog.oncancel = (e) => {
-                e.preventDefault();
-                if (cancel) done(cancel[1]);
-            };
-        } else {
-            input.hidden = false;
-            input.value = d.default ?? "";
-            setTimeout(() => input.select(), 0);
-            const ok = add("OK", () => input.value, false);
-            ok.classList.add("primary");
-            add(t("キャンセル", "Cancel"), () => false, false);
-            input.onkeydown = (e) => {
-                if (e.key === "Enter") {
-                    e.preventDefault();
-                    done(input.value);
-                }
-            };
-            dialog.oncancel = (e) => {
-                e.preventDefault();
-                done(false);
-            };
-        }
-        dialog.showModal();
-    });
-}
 
-function download(name: string, data: string | Uint8Array, type: string) {
-    const url = URL.createObjectURL(new Blob([data as BlobPart], { type }));
-    const a = el("a");
-    a.href = url;
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
 
-/** Hands the run (waiting on `shared`) a value as JSON: [0] 1 when given, [1] its length, then its bytes. */
-function answer(shared: SharedArrayBuffer, value: unknown) {
-    const bytes = new TextEncoder().encode(JSON.stringify(value));
-    const state = new Int32Array(shared, 0, 2);
-    new Uint8Array(shared, 8).set(bytes.subarray(0, 65536));
-    state[1] = Math.min(bytes.length, 65536);
-    Atomics.store(state, 0, 1);
-    Atomics.notify(state, 0);
-}
 
 function stopRun() {
     if (!running) return;
@@ -1898,34 +1810,6 @@ async function objectEvent(m: ObjectEvent) {
     hooks.openCode(target.file, bodyLineOf(hooks.text(target.file) ?? "", target.name));
 }
 
-/** Asks for one of the items (the Designer's and the sheets' menus of events and macros). */
-function pick(title: string, items: { label: string; description?: string; detail?: string }[]): Promise<number | undefined> {
-    const dialog = $<HTMLDialogElement>("picker");
-    const list = $("picker-list");
-    $("picker-title").textContent = title;
-    list.textContent = "";
-    return new Promise((resolve) => {
-        let chosen: number | undefined;
-        items.forEach((item, i) => {
-            const b = el("button", "pick");
-            b.type = "button";
-            b.append(el("span", "pick-label", item.label));
-            if (item.description) b.append(el("span", "pick-desc", item.description));
-            if (item.detail) b.append(el("span", "pick-detail", item.detail));
-            b.onclick = () => {
-                chosen = i;
-                dialog.close();
-            };
-            list.append(b);
-        });
-        dialog.onclose = () => {
-            dialog.onclose = null;
-            resolve(chosen);
-        };
-        dialog.showModal();
-        (list.firstElementChild as HTMLElement | null)?.focus();
-    });
-}
 
 /** The project's files as the Designer and the events of the sheets use them. */
 const hooks: DesignerHooks = {
@@ -1989,11 +1873,13 @@ async function readWorkbook(file: File) {
  * `ras pack`: the VBA written into a workbook, saved as .xlsm. The book is the one the book tab
  * shows: the one read into the page (or a new one), or after the run, if there was one.
  */
-function packWorkbook(book: Workbook) {
+function packWorkbook(book: Workbook, web = false) {
+    // With `web`, the project's files go into the workbook too (`ras pack --web`), so RAS on web
+    // can run it.
     const input = { files: sourceFiles(), toml: toml() };
     let packed;
     try {
-        packed = packBook(JSON.stringify(input), book.bytes, book.name);
+        packed = packBook(JSON.stringify(input), book.bytes, book.name, web);
     } catch (e) {
         toast(String((e as Error).message || e).split("\n")[0]);
         showTab("problems");
@@ -2009,6 +1895,7 @@ function packWorkbook(book: Workbook) {
                 `Wrote the VBA into ${name} (created ${report.created.length} / updated ${report.updated.length} / removed ${report.removed.length})`,
             ),
         ];
+        if (web) parts.push(t("RAS on web で開けるよう、ソースを埋め込みました", "Embedded the sources so that RAS on web can open it"));
         if (report.replaced.length) parts.push(t(`手書きの同名モジュールを置き換えました: ${report.replaced.join(", ")}`, `Replaced hand-written modules of the same name: ${report.replaced.join(", ")}`));
         toast(parts.join(t("。", ". ")));
     } finally {
@@ -2389,6 +2276,7 @@ async function main() {
     $("book-download").onclick = () => packWorkbook(lastRun && !showBefore ? lastRun.after : workbook);
     splitMenu($("book-download-more"), () => [
         { label: t(".xlsm でダウンロード", "Download as .xlsm"), icon: "download-gift", run: () => $("book-download").click() },
+        { label: t("RAS on web 用に .xlsm でダウンロード（ソースを埋め込む）", "Download as .xlsm for RAS on web (with the sources)"), icon: "globe", run: () => packWorkbook(lastRun && !showBefore ? lastRun.after : workbook, true) },
         { label: t("共有用の URL をコピー", "Copy Link to Share"), icon: "link", run: () => void shareProject() },
     ]);
     document.addEventListener("keydown", (e) => {

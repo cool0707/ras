@@ -70,6 +70,7 @@ erl = true              # 行番号付与（エラーの .ras の位置）
 
 [pack]
 backup-generations = 5
+web = false             # true: RAS on web 用にソースをブックに埋め込む（ras pack --web と同じ。RAS on web のページ）
 
 [sync]
 pull-unmanaged = true   # 同期・ras pack のときに、ブックの手書きの VBA を RAS に変換して取り込む
