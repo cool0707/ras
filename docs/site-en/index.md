@@ -8,7 +8,7 @@ description: Reference for RAS. Develop Excel macros with type checking and test
 <div class="badges"><span class="badge strong">TypeScript-like syntax</span><span class="badge">Converts to VBA (.bas / .cls)</span><span class="badge">Run and test without Excel</span></div>
 <h1 class="hero-title">Another language<br>for Excel VBA</h1>
 <p class="lead">RAS is a scripting language you write with TypeScript-like syntax and compile to Excel VBA code.</p>
-<div class="cta"><a class="button release" href="https://github.com/cool0707/ras/releases/latest"><span class="release-icon" aria-hidden="true">↓</span>Download v0.2.0</a><a class="button primary" href="/playground/">Try it in the browser</a><a class="button" href="guide/first-steps-vscode.md">Your first RAS project</a><a class="button" href="guide/cheatsheet.md">Cheat sheet</a></div>
+<div class="cta"><a class="button release" href="https://github.com/cool0707/ras/releases/latest"><span class="release-icon" aria-hidden="true">↓</span>Download v0.3.0</a><a class="button primary" href="/playground/">Try it in the browser</a><a class="button" href="guide/first-steps-vscode.md">Your first RAS project</a><a class="button" href="guide/cheatsheet.md">Cheat sheet</a></div>
 </div>
 <img class="hero-logo" src="../../editors/vscode/images/icon.png" alt="">
 </div>

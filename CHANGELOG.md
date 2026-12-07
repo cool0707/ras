@@ -2,6 +2,61 @@
 
 リリースごとの変更です。各リリースのファイルは [Releases](https://github.com/cool0707/ras/releases) からダウンロードできます。
 
+## 0.3.0
+
+シートプレビュー・`ras book edit`・Excel 互換レイヤーに Excel の機能を大きく足し、VBA の取り込みとリボン・プロジェクトの間の共有を加えたリリースです。言語仕様: [docs/RAS_Language_Specification.md](https://github.com/cool0707/ras/blob/v0.3.0/docs/RAS_Language_Specification.md)
+
+### 不具合の修正
+
+- 日本語の名前で始まる行でのパニック、`lastIndexOf` の位置、`Friend` の手続きの 64KB の検査、`--watch` の監視対象などを直した
+- `Map` の `keys()`・`values()` を `for...of` で回す VBA の制御変数を常に `Variant` にした
+- 型が `any` の値のメソッド呼び出しの名前付き引数を、JavaScript での実行でも名前で渡す
+- 既定の行の高さの無いシートを保存すると行が低く描かれるのを直した
+- 外部リンクの数式の表示とリンクのパスを、Linux・macOS でも正しい区切りにした
+- ドリフトの判定で、省略した引数のカンマの間に VBE が入れる空白を無視する
+- `ras test` が止められても、起動した Excel と Node を残さない
+- シートに置く ActiveX と、フォーム・フレーム・コントロールの既定のフォントを Yu Gothic UI 10pt にした
+
+### 言語・検査
+
+- 2 次元配列の行の取り出し・`push` と、VBA の 64KB の上限の事前検出
+- 呼び出し元がエラーを受け取る `RAS_ErrorDialogs`・`RAS_LastError`（§12.4.1）
+- 型定義で `object` だったメンバー（`Range.Areas`・`Worksheet.HPageBreaks`・`Tab`・`DisplayFormat` など）に型を付け、互換レイヤーの検査の対象にした
+- 組み込みのメンバーと関数を 1 つの表にし、検査と補完が同じ表を読む
+
+### VBA・Excel との連携
+
+- VBA の取り込み、`vba/` の書き戻しと `ras sync --pull`、`ras setup`、`ras pack --via-excel`
+- `ras typegen`: タイプライブラリから型定義を作る（`@progId`）
+- リボン（`ribbon.xml` と `@ribbon` のコールバック、`ribbonUI()`）
+- プロジェクトの間で共有するモジュール（`ras.toml` の `[[shared]]`）
+- `ras project rename`（プロジェクトの名前の変更）、`ras book grep`（全シートの検索）
+- `ras excel` のエラーの受け取り・ダイアログの応答・Excel の起動を直した
+
+### テスト
+
+- `ras test --excel`: テストファイルをファイルごと VBA にして Excel の中で実行する
+- 失敗の差分の表示を直した
+
+### Excel 互換レイヤー
+
+- 別の Excel（`CreateObject("Excel.Application")`）・`GetObject`・オブジェクトの受け渡し、`Application.OnTime`（実行モードも）
+- 図形の追加・テーブル（`ListObjects`）・入力規則・条件付き書式、フィル・置換・文字の書式、重複の削除・フィルター オプション
+- ウィンドウ・ダイアログの応答、外部リンクの解除・変更・更新、シートの配列のコピー・移動、別のブックへのシートのコピーとコピーしたシートのイベント
+- 互換レイヤーが作るオブジェクトのメンバーも検査する
+
+### シートプレビュー・`ras book edit`
+
+（多くは互換レイヤーにも入れた）
+
+- 行と列のグループ化・アウトライン、グラフの挿入と変更、区切り位置
+- 印刷・ページ レイアウト表示（セルの直接編集も）・ページ設定（簡易印刷・コメントとエラーの印刷・先頭ページと奇数偶数で別のヘッダー/フッター・ヘッダーの画像まで）、改ページ プレビューでの区切りのドラッグ
+- ブックの保護、スレッド形式のコメント（Microsoft 365 の Excel に揃えた表示）
+- 色・アイコンでの絞り込みと並べ替え、テーブルの見出しのフィルター ボタン、テーブルの自動拡張・集計列・構造化参照の入力
+- 表示の保存・印刷範囲・改ページ プレビュー、固定していない分割の保存
+- `fit` と `Range.AutoFit` で行の高さ・列の幅を自動調整する
+- 図形の複製、文字と位置で図形を選ぶ。`ras book dump` / `diff` にリンク・図形を追加
+
 ## 0.2.0
 
 不具合の修正と、Excel での実行・テスト・ブックのツールの追加です。言語仕様: [docs/RAS_Language_Specification.md](https://github.com/cool0707/ras/blob/v0.2.0/docs/RAS_Language_Specification.md)
