@@ -1189,6 +1189,7 @@
     // (a shape, a picture, a chart, a control).
     function refreshShapeTools() {
         renderPane();
+        placeCard();
         const ribbon = $("ribbon");
         if (!ribbon || !ribbon.showShapeTab) return;
         const obj = selected && movable(selectedObj) ? selectedObj : null;

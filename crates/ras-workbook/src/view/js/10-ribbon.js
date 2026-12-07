@@ -470,6 +470,9 @@
         printTitles: '<rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 6h13M5.5 2.5v11"/><path d="M1.5 2.5h13v3.5h-13zM1.5 6h4v7.5h-4z" fill="currentColor" fill-opacity=".25" stroke="none"/>',
         printPreview: '<path d="M4.5 6.5v-5h7v5"/><rect x="1.5" y="6.5" width="13" height="5"/><path d="M4.5 9.5h7v5h-7z" fill="var(--surface, #fff)"/><path d="M6 11.5h4M6 13h2.5"/>',
         comment: '<path d="M2.5 3.5h11v7h-6l-3 3v-3h-2z"/><path d="M5 6h6M5 8h4" stroke-opacity=".7"/>',
+        commentPrev: '<path d="M2.5 3.5h11v7h-6l-3 3v-3h-2z"/><path d="M9.5 5 7 7l2.5 2"/>',
+        commentNext: '<path d="M2.5 3.5h11v7h-6l-3 3v-3h-2z"/><path d="M6.5 5 9 7l-2.5 2"/>',
+        comments: '<path d="M1.5 2.5h9v6h-5l-2.5 2.5v-2.5h-1.5z"/><path d="M12.5 5.5h2v6H13v2.5l-2.5-2.5h-4v-1.5"/>',
         commentDelete: '<path d="M2.5 3.5h11v7h-6l-3 3v-3h-2z"/><path d="M6 5.3l4 3.4M10 5.3l-4 3.4" stroke="#c00"/>',
         protectSheet: '<rect x="1.5" y="2.5" width="10" height="11"/><path d="M1.5 6h10M5 2.5v11" stroke-opacity=".6"/><rect x="8.5" y="9.5" width="6" height="5" rx="1" fill="var(--surface, #fff)"/><path d="M10 9.5V8a1.5 1.5 0 0 1 3 0v1.5"/>',
         protectBook: '<path d="M2.5 2.5h8v11h-8z"/><path d="M4.5 2.5v11" stroke-opacity=".6"/><rect x="8.5" y="9.5" width="6" height="5" rx="1" fill="var(--surface, #fff)"/><path d="M10 9.5V8a1.5 1.5 0 0 1 3 0v1.5"/>',
@@ -1440,10 +1443,15 @@
             large: true,
             cls: "two",
             edits: true,
-            title: T("新しいコメント（Ctrl+Shift+F2）: 選択したセルにコメントを付けて、返信でやり取りします（コメントのあるセルでは、コメントを開いて返信・解決・編集・削除します）", "New Comment (Ctrl+Shift+F2): adds a comment to the selected cell, to be replied to (on a cell with a comment: opens it to reply, resolve, edit or delete)"),
+            title: T("新しいコメント（Ctrl+Shift+F2）: 選択したセルにコメントを付けて、返信でやり取りします（コメントのあるセルでは、セルの横のコメントに返信を書きます）", "New Comment (Ctrl+Shift+F2): adds a comment to the selected cell, to be replied to (on a cell with a comment: writes a reply in the comment beside the cell)"),
             act: askComment,
         });
         button("deleteComment", { icon: "commentDelete", label: T("削除", "Delete"), large: true, edits: true, title: T("コメントの削除: 選択したセルのコメントを返信ごと削除します", "Delete Comment: deletes the comments of the selected cells, with their replies"), act: removeComments });
+        stack();
+        button("prevComment", { icon: "commentPrev", label: T("前のコメント", "Previous Comment"), showLabel: true, title: T("前のコメント: シートの 1 つ前のコメントのセルを選択します", "Previous Comment: selects the cell of the comment before this one on the sheet"), act: () => stepComment(-1) });
+        button("nextComment", { icon: "commentNext", label: T("次のコメント", "Next Comment"), showLabel: true, title: T("次のコメント: シートの次のコメントのセルを選択します", "Next Comment: selects the cell of the next comment on the sheet"), act: () => stepComment(1) });
+        into = into.closest(".rcontent");
+        button("showComments", { icon: "comments", label: T("コメントの\n表示", "Show\nComments"), large: true, cls: "two", title: T("コメントの表示: シートのすべてのコメントを右のウィンドウに表示します（もう一度押すと閉じます）", "Show Comments: lists all the comments of the sheet in the pane at the right (press again to close it)"), act: toggleComments });
         group(reviewTab, T("メモ", "Notes"));
         button("reviewNote", {
             icon: "note",

@@ -75,7 +75,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 |---|---|---|---|
 | ハイパーリンクの追加・編集・削除 | ✓ | ✓ `link` | ✓ `Hyperlinks.add` / `delete` |
 | メモの追加・編集・削除 | ✓ | ✓ `note` | ✓ `addComment`・`Comment.text` / `delete` |
-| スレッド形式のコメント（コメント・返信・解決・編集・削除） | ✓ 校閲 → 新しいコメント（Ctrl+Shift+F2）・削除、右クリック。セルの右上に紫の印、マウスを置くとスレッドを表示 | ✓ `comment` | ✓ `Range.addCommentThreaded`・`commentThreaded`・`Worksheet.commentsThreaded`・`CommentThreaded`（`text`・`addReply`・`replies`・`resolved`・`author`・`date`・`delete`）。Microsoft 365 の仕様に合わせている（Excel 2021 の VBA には無い） |
+| スレッド形式のコメント（コメント・返信・解決・編集・削除） | ✓ 校閲 → 新しいコメント（Ctrl+Shift+F2）・削除・前のコメント・次のコメント・コメントの表示（すべてのコメントを右のウィンドウに）、右クリック。セルを選ぶとセルの横にスレッドのカード（解決済みにも返信できる）。セルの右上に紫の印、マウスを置くとスレッドを表示 | ✓ `comment` | ✓ `Range.addCommentThreaded`・`commentThreaded`・`Worksheet.commentsThreaded`・`CommentThreaded`（`text`・`addReply`・`replies`・`resolved`・`author`・`date`・`delete`）。Microsoft 365 の仕様に合わせている（Excel 2021 の VBA には無い） |
 
 ### 図形・画像・コントロール
 
