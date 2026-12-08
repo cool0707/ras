@@ -143,7 +143,8 @@ body { display: flex; flex-direction: column; background: var(--surface); color:
 .paper .ppnote { margin-bottom: 1em; white-space: pre-wrap; overflow-wrap: anywhere; }
 .paper .ppiece { position: absolute; overflow: hidden; }
 .paper .ppiece table { background: #fff; }
-.paper .ppiece table.pgrid td { background-image: linear-gradient(#000, #000), linear-gradient(#000, #000); }
+.paper .ppiece table.pgrid td { background-image: var(--bdi, none), linear-gradient(#000, #000), linear-gradient(#000, #000); }
+.paper .ppiece table.pgrid td.nogr { background-image: var(--bdi, none), linear-gradient(#000, #000); }
 .paper .ppiece .objs { pointer-events: none; }
 .paper .ppheads { position: absolute; display: flex; box-sizing: border-box; font: 11pt/1 "Yu Gothic", Meiryo, sans-serif; color: #000; }
 .paper .ppheads.r { flex-direction: column; }
@@ -229,16 +230,18 @@ tbody th { left: 0; line-height: 0; }
 tbody th.fzr { z-index: 7; }
 thead th.fzc { z-index: 9; }
 thead th:first-child { left: 0; z-index: 10; }
-/* The gridlines are the cells' backgrounds (right and bottom): a fill hides them, as in Excel. */
+/* The gridlines are the cells' backgrounds (right and bottom): a fill hides them, as in Excel.
+   The borders are drawn over them, as the first layers (--bdi, --bdp, --bds: paintBorders in
+   view.js). */
 td {
     padding: 0 3px; overflow: hidden; white-space: nowrap; vertical-align: bottom;
-    background-image: linear-gradient(var(--grid), var(--grid)), linear-gradient(var(--grid), var(--grid));
-    background-size: 1px 100%, 100% 1px; background-position: right top, left bottom; background-repeat: no-repeat;
+    background-image: var(--bdi, none), linear-gradient(var(--grid), var(--grid)), linear-gradient(var(--grid), var(--grid));
+    background-size: var(--bds, auto), 1px 100%, 100% 1px; background-position: var(--bdp, 0 0), right top, left bottom; background-repeat: no-repeat;
     /* Excel draws emoji in cells in one color, the text's (in shapes, in their colors). The
        digits stand on the line (Corbel, Aptos's stand-in, has old-style ones). */
     font-variant-emoji: text; font-variant-numeric: lining-nums;
 }
-table.nogrid td { background-image: none; }
+table.nogrid td { background-image: var(--bdi, none); background-size: var(--bds, auto); background-position: var(--bdp, 0 0); }
 table.noheads thead tr { visibility: collapse; }
 table.noheads th { border: 0; box-shadow: none; font-size: 0; }
 td .wr { overflow: hidden; }
@@ -262,8 +265,13 @@ td.frz.ov { z-index: 3; }
    corner: --px and --py, alignPatterns in view.js). */
 td.pat { position: relative; z-index: 0; }
 td.pat::before { content: ""; position: absolute; left: -1px; top: -1px; right: 0; bottom: 0; z-index: -1; background: var(--fill); image-rendering: pixelated; pointer-events: none; }
-td.nogr { background-image: linear-gradient(var(--grid), var(--grid)); background-size: 100% 1px; background-position: left bottom; }
-table.nogrid td.nogr { background-image: none; }
+/* (Its borders over it; not over a border left or above it.) */
+td.pat:not(.filter):not(.tfilter)::after { content: ""; position: absolute; inset: 0; background-image: var(--bdi, none); background-size: var(--bds, auto); background-position: var(--bdp, 0 0); background-repeat: no-repeat; pointer-events: none; }
+td.pat.bl::before { left: 0; }
+td.pat.bt::before { top: 0; }
+/* Text runs over the cell's right edge: no gridline there (nor border). */
+td.nogr { background-image: var(--bdi, none), linear-gradient(var(--grid), var(--grid)); background-size: var(--bds, auto), 100% 1px; background-position: var(--bdp, 0 0), left bottom; }
+table.nogrid td.nogr { background-image: var(--bdi, none); background-size: var(--bds, auto); background-position: var(--bdp, 0 0); }
 /* A changed cell keeps its own fill: a line around it and a corner mark. */
 td.chg { position: relative; outline: 1px solid var(--changed-line); outline-offset: -1px; }
 td.chg::before { content: ""; position: absolute; top: 0; right: 0; border: 4px solid; border-color: var(--changed-line) var(--changed-line) transparent transparent; }
