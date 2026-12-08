@@ -2285,13 +2285,17 @@ fn form_controls_in_vml_put_moved_and_deleted() {
         (json!([7, 0.0, 17, 0.0]), json!([8, 28.0, 18, 2.0]))
     );
 
-    // A sheet without VML gets a drawing of its own, numbered in a block no other has.
+    // A sheet without VML gets a drawing of its own, numbered in a block no other has; without
+    // controls in VML alone, the control is written as Excel 2010 and later save it (named).
     let out = edit(
         r#"{"op":"control","sheet":"Summary","control":"button","at":"C2","macro":"Module1.run"}"#,
     );
     assert_eq!(
         changed(BOOK, &out),
         [
+            "[Content_Types].xml",
+            "xl/ctrlProps/ctrlProp1.xml",
+            "xl/drawings/drawing2.xml",
             "xl/drawings/vmlDrawing2.vml",
             "xl/worksheets/_rels/sheet2.xml.rels",
             "xl/worksheets/sheet2.xml"
@@ -2306,8 +2310,22 @@ fn form_controls_in_vml_put_moved_and_deleted() {
         vml.contains("<x:FmlaMacro>[0]!Module1.run</x:FmlaMacro>")
             && vml.contains(">ボタン 1</font>")
     );
-    assert!(part(&out, SHEET2).contains(r#"<legacyDrawing r:id="rId1"/></worksheet>"#));
-    assert_eq!(controls_of(&out, 1)[0].1, 2049);
+    let sheet2 = part(&out, SHEET2);
+    assert!(
+        sheet2.contains(r#"<legacyDrawing r:id="rId1"/><controls>"#),
+        "{sheet2}"
+    );
+    assert!(
+        sheet2.contains(r#"<control shapeId="2049" r:id="rId2" name="ボタン 1">"#),
+        "{sheet2}"
+    );
+    assert_eq!(
+        (
+            controls_of(&out, 1)[0].0.as_str(),
+            controls_of(&out, 1)[0].1
+        ),
+        ("ボタン 1", 2049)
+    );
 
     // Moved: its VML anchor and style; deleted: its shape (the note's box stays).
     let moved = edit(r#"{"op":"object","shape":1025,"at":"B12","dx":4}"#);

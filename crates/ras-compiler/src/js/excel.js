@@ -5806,6 +5806,24 @@ module.exports = function createExcel(rt, addon, options) {
      * control on a sheet (`$at`, from the mirror of the control in the drawing); a control the
      * drawing has no mirror of has no place (error 445).
      */
+    /**
+     * A control's state (`$state`) with where the program put it (`anchor`), when it moved or
+     * sized it, and with what the page draws a control the program added by (`added`: its
+     * kind, its number, its linked cell, items and macro), which the file does not have.
+     */
+    function placedState(c, j) {
+        if (c.$at && c.$at.$moved) j.anchor = c.$at.$anchor();
+        if (c.$added) {
+            j.added = true;
+            j.activex = c instanceof SheetControl;
+            j.type = c instanceof SheetControl ? c.$type : c.$kind;
+            j.shapeId = c.$shapeId;
+            j.linkedCell = c.$link;
+            j.listFillRange = c.$fill;
+            if (c instanceof FormControl) j.macro = c.$macro;
+        }
+        return j;
+    }
     function placedControl(cls, control) {
         const at = (self) => {
             const c = control(self);
@@ -6151,7 +6169,7 @@ module.exports = function createExcel(rt, addon, options) {
             else if (this.$type === "SpinButton" || this.$type === "ScrollBar") j.position = v;
             else if (this.$type === "TextBox" || LISTS.includes(this.$type)) j.value = v === null ? "" : rt.cstr(v);
             if (LISTS.includes(this.$type)) j.list = this.$list();
-            return j;
+            return placedState(this, j);
         }
     }
     // The members Excel's controls have that change nothing here: remembered.
@@ -6378,7 +6396,7 @@ module.exports = function createExcel(rt, addon, options) {
             if (this.$kind === "CheckBox" || this.$kind === "Radio") j.checked = v === XL_ON ? 1 : v === XL_MIXED ? 2 : 0;
             else if (this.$kind === "List" || this.$kind === "Drop") j.sel = v;
             else j.value = v;
-            return j;
+            return placedState(this, j);
         }
     }
     /** `Shape.ControlFormat`: a form control's value, linked cell and items. */
@@ -6613,7 +6631,19 @@ module.exports = function createExcel(rt, addon, options) {
         }
         set box(b) {
             this.$place(b, null);
+            this.$moved = true;
             controlsRev++;
+        }
+        /**
+         * Where it is, as the drawing's anchor (`Book.controls`' state of a control the program
+         * placed: the page draws it there): its markers (EMU), its size (EMU) when it only moves
+         * with the cells, its place (EMU) when it does neither.
+         */
+        $anchor() {
+            const emu = (v) => Math.round(v * 12700);
+            if (this.$fixed) return { pos: [emu(this.$fixed[0]), emu(this.$fixed[1])], ext: [emu(this.$fixed[2]), emu(this.$fixed[3])] };
+            if (this.$size) return { from: this.$from.slice(), ext: [emu(this.$size[0]), emu(this.$size[1])] };
+            return { from: this.$from.slice(), to: this.$to.slice() };
         }
         get placement() {
             return PLACEMENTS[this.$mode];
@@ -6624,6 +6654,7 @@ module.exports = function createExcel(rt, addon, options) {
             const box = this.box;
             this.$mode = mode;
             this.$place(box, null);
+            this.$moved = true;
             controlsRev++;
         }
         /** The cell of its top left corner: that of its first marker (the cell under the point when it has none). */
@@ -7386,6 +7417,7 @@ module.exports = function createExcel(rt, addon, options) {
         c.$at = new Anchored(sheet, null, k.editAs);
         c.$at.box = [toPixel(left, Math.floor), toPixel(top, Math.floor), toPixel(width, Math.round), toPixel(height, Math.round)];
         c.$shapeId = id;
+        c.$added = true;
         c.$order = lastOrder(sheet);
         sheet.$controls.push(c);
         return c;
@@ -7406,6 +7438,7 @@ module.exports = function createExcel(rt, addon, options) {
         c.$at = new Anchored(sheet, null, "oneCell");
         c.$at.box = [at(left, 0), at(top, 0), at(width, 72), at(height, 24)];
         c.$shapeId = newControlId(sheet);
+        c.$added = true;
         c.$order = lastOrder(sheet);
         sheet.$controls.push(c);
         return c;

@@ -504,6 +504,93 @@ test("RAS on web: the cell a check box is linked to, written by the program, dra
     assert.equal(session.exited, null);
 });
 
+test("RAS on web: a check box put on a sheet is named, checked by the program, and its sheet's objects drawn again", () => {
+    const toml = '[project]\nname = "Boxed"\nworkbook = "Boxed.xlsx"\n';
+    const files = [{ path: "src/main.ras", text: 'export function check() {\n    Sheet1.shapes(1).controlFormat.value = xlOn;\n}\n' }];
+    const out = JSON.parse(compile(JSON.stringify({ files, toml, sheets: ["Sheet1", "Sheet2"], js: true })));
+    assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
+    const file = editBook(
+        book(),
+        JSON.stringify([
+            { op: "control", sheet: "Sheet1", control: "checkBox", at: "C3", width: 100, height: 22, text: "済み" },
+            { op: "sheet", action: "add", name: "Sheet2" },
+            { op: "set", sheet: "Sheet2", range: "A1", text: "other" },
+        ]),
+    );
+    // (Named, as Excel 2010 and later save it.)
+    const controls = JSON.parse(Book.controls(file, JSON.stringify(["Sheet1"]))) as Record<string, { name: string }[]>;
+    assert.deepEqual(
+        controls.Sheet1.map((c) => c.name),
+        ["チェック 1"],
+    );
+    const view = { name: "Boxed.xlsx", excel: true, run: true, drawings: file };
+    const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Boxed.xlsx", data: file }], target: "" }, () => {}, undefined, undefined, undefined, view);
+    type Sheet = { name: string; objects?: { name?: string; html: string }[]; head?: { objects?: { name?: string; html: string }[] } };
+    const sheets = (json: string) => (JSON.parse(json) as { sheets: Sheet[] }).sheets;
+    const start = session.request({ op: "start" });
+    assert.equal(start.reply.ok, true, JSON.stringify(start.reply));
+    const box = sheets(start.snapshot!.view!.json)[0].objects![0];
+    const checked = session.request({ op: "run", entry: "Main.check" });
+    assert.equal(checked.reply.ok, true, JSON.stringify(checked.reply));
+    assert.equal(checked.snapshot!.view!.full, false);
+    const patch = sheets(checked.snapshot!.view!.json);
+    assert.deepEqual(
+        patch.map((s) => s.name),
+        ["Sheet1"],
+    );
+    assert.ok(patch[0].head!.objects, JSON.stringify(patch[0].head));
+    assert.notEqual(patch[0].head!.objects![0].html, box.html);
+});
+
+test("RAS on web: the controls the program adds and moves are drawn while it runs", () => {
+    const toml = '[project]\nname = "Added"\nworkbook = "Added.xlsx"\n';
+    const files = [
+        {
+            path: "src/main.ras",
+            text: [
+                "export function add() {",
+                "    const c = Sheet1.shapes.addFormControl(xlCheckBox, 100, 30, 80, 18);",
+                '    c.controlFormat.linkedCell = "A1";',
+                '    Sheet1.oleObjects.add("Forms.CommandButton.1", undefined, undefined, undefined, undefined, undefined, undefined, 100, 80, 90, 24);',
+                "}",
+                "export function move() {",
+                "    Sheet1.shapes(1).left = 200;",
+                "}",
+                "",
+            ].join("\n"),
+        },
+    ];
+    const out = JSON.parse(compile(JSON.stringify({ files, toml, sheets: ["Sheet1"], js: true })));
+    assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
+    const file = book();
+    const view = { name: "Added.xlsx", excel: true, run: true, drawings: file };
+    const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Added.xlsx", data: file }], target: "" }, () => {}, undefined, undefined, undefined, view);
+    type Obj = { name?: string; left?: number; html: string };
+    type Sheet = { name: string; objects?: Obj[]; head?: { objects?: Obj[] } };
+    const objects = (r: ReturnType<typeof session.request>) => {
+        const s = (JSON.parse(r.snapshot!.view!.json) as { sheets: Sheet[] }).sheets.find((x) => x.name === "Sheet1")!;
+        return (s.head?.objects ?? s.objects)!;
+    };
+    assert.equal(session.request({ op: "start" }).reply.ok, true);
+    const added = session.request({ op: "run", entry: "Main.add" });
+    assert.equal(added.reply.ok, true, JSON.stringify(added.reply));
+    const drawn = objects(added);
+    assert.deepEqual(
+        drawn.map((o) => o.name),
+        ["Check Box 1", "CommandButton1"],
+        JSON.stringify(drawn).slice(0, 2000),
+    );
+    // Clicked on the page: the program's control.
+    const clicked = session.request({ op: "macro", sheet: "Sheet1", object: "Check Box 1", macro: "", action: null });
+    assert.equal(clicked.reply.ok, true, JSON.stringify(clicked.reply));
+    const moved = session.request({ op: "run", entry: "Main.move" });
+    assert.equal(moved.reply.ok, true, JSON.stringify(moved.reply));
+    assert.equal(moved.snapshot!.view!.full, false);
+    const now = objects(moved);
+    assert.notDeepEqual(now[0], drawn[0]);
+    assert.equal(session.exited, null);
+});
+
 test("RAS on web: file dialogs, OnKey, the ribbon and the files the macros write", () => {
     const toml = '[project]\nname = "Entry"\nworkbook = "Entry.xlsx"\n';
     const files = [
