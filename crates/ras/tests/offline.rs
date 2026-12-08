@@ -2022,9 +2022,10 @@ fn the_stand_in_copies_and_moves_sheets_to_other_workbooks() {
 
 /// `window.DATA` of a page of `ras book view`.
 fn view_data(page: &str) -> serde_json::Value {
-    let start = page.find("window.DATA = ").expect("the data of the page") + "window.DATA = ".len();
-    let end = page[start..].find(";</script>").unwrap() + start;
-    serde_json::from_str(&page[start..end].replace("<\\/", "</")).unwrap()
+    let tag = "<script id=\"ras-data\" type=\"application/json\">";
+    let start = page.find(tag).expect("the data of the page") + tag.len();
+    let end = page[start..].find("</script>").unwrap() + start;
+    serde_json::from_str(&page[start..end]).unwrap()
 }
 
 #[test]

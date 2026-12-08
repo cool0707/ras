@@ -114,41 +114,184 @@ pub fn data_with(
     changes: Option<(&str, &Diff)>,
     controls: Option<&Json>,
 ) -> Result<Json, String> {
+    data_cached(book, file, source, limits, changes, controls, None)
+}
+
+/// The sheets drawn before (what [`data_cached`] gives of each, by name), to be taken again
+/// for those an edit left as they were.
+#[derive(Default)]
+pub struct SheetCache {
+    /// The sheets of the workbook drawn last that can be taken again: those whose drawing
+    /// depends on nothing but their cells (no objects, no conditional formats).
+    pub sheets: std::collections::HashMap<String, Json>,
+    /// Of them, those to take again now.
+    pub reuse: std::collections::HashSet<String>,
+}
+
+/// [`data_with`], taking the sheets of `cache` it says to take again (as drawn of the
+/// same workbook before an edit that left them as they were), and keeping in it those that can
+/// be taken again next time.
+pub fn data_cached(
+    book: &mut Book,
+    file: &str,
+    source: Option<&[u8]>,
+    limits: Option<(u32, u32)>,
+    changes: Option<(&str, &Diff)>,
+    controls: Option<&Json>,
+    cache: Option<&mut SheetCache>,
+) -> Result<Json, String> {
+    data_parted(book, file, source, limits, changes, controls, cache, None)
+}
+
+/// What the sheets of a workbook drawn in parts share: the numbers of the pictures and of the
+/// SVG markers ([`data_first`], then [`sheets_part`]).
+#[derive(Default)]
+pub struct Parted {
+    ids: Cell<usize>,
+    images: RefCell<drawing::Images>,
+    /// The pictures given so far.
+    given: Cell<usize>,
+}
+
+/// The pictures of `parted` not given yet: `(the number of the first, them)`.
+fn new_images(parted: &Parted) -> (usize, Vec<String>) {
+    let from = parted.given.get();
+    let list = parted.images.borrow().list[from..].to_vec();
+    parted.given.set(from + list.len());
+    (from, list)
+}
+
+/// [`data_cached`] of the sheet `first` only: the others as they are before they are read
+/// (`pending`, with no cells), to draw the workbook sooner. [`sheets_part`] gives them then.
+#[allow(clippy::too_many_arguments)]
+pub fn data_first(
+    book: &mut Book,
+    file: &str,
+    source: Option<&[u8]>,
+    limits: Option<(u32, u32)>,
+    controls: Option<&Json>,
+    cache: Option<&mut SheetCache>,
+    first: &str,
+    parted: &Parted,
+) -> Result<Json, String> {
+    let mut data = data_parted(
+        book,
+        file,
+        source,
+        limits,
+        None,
+        controls,
+        cache,
+        Some((first, parted)),
+    )?;
+    data["images"] = json!(new_images(parted).1);
+    Ok(data)
+}
+
+/// The sheets `names` of a workbook drawn first with [`data_first`] (as it gives them):
+/// `{ sheets, images, imagesFrom }`, with the pictures they add to those given before. Those
+/// that can be taken again are kept in `cache`.
+pub fn sheets_part(
+    book: &mut Book,
+    source: &[u8],
+    limits: Option<(u32, u32)>,
+    controls: Option<&Json>,
+    cache: Option<&mut SheetCache>,
+    names: &[String],
+    parted: &Parted,
+) -> Result<Json, String> {
+    let (rows, cols) = limits.unwrap_or((crate::book::MAX_ROWS, crate::book::MAX_COLS));
+    let parts = Parts::read(source);
+    let drawing = Drawing {
+        controls,
+        parts: &parts,
+        ids: &parted.ids,
+        images: &parted.images,
+    };
+    let mut sheets = Vec::new();
+    let mut kept = Vec::new();
+    for si in 0..book.sheet_count() {
+        let name = book.sheet_name(si).unwrap_or_default().to_string();
+        if !names.contains(&name) {
+            continue;
+        }
+        let sheet = book.sheet_view(si, rows, cols, Some(&drawing))?;
+        if sheet["objects"].as_array().is_none_or(Vec::is_empty)
+            && !book.has_conditional_formats(si)
+        {
+            kept.push((name, sheet.clone()));
+        }
+        sheets.push((si, sheet));
+    }
+    if let Some(c) = cache {
+        c.sheets.extend(kept);
+    }
+    let wanted = names.iter().cloned().collect();
+    crate::patch::with_sheets_read(wanted, || decorate(book, Some(source), &mut sheets));
+    let (from, images) = new_images(parted);
+    let sheets: Vec<Json> = sheets.into_iter().map(|(_, s)| s).collect();
+    Ok(json!({ "sheets": sheets, "images": images, "imagesFrom": from }))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn data_parted(
+    book: &mut Book,
+    file: &str,
+    source: Option<&[u8]>,
+    limits: Option<(u32, u32)>,
+    changes: Option<(&str, &Diff)>,
+    controls: Option<&Json>,
+    mut cache: Option<&mut SheetCache>,
+    first: Option<(&str, &Parted)>,
+) -> Result<Json, String> {
     let (rows, cols) = limits.unwrap_or((crate::book::MAX_ROWS, crate::book::MAX_COLS));
     let parts = source.map(Parts::read);
-    let (ids, images) = (Cell::new(0), RefCell::new(drawing::Images::default()));
+    let own = Parted::default();
+    let shared = first.map_or(&own, |(_, p)| p);
     let drawing = parts.as_ref().map(|parts| Drawing {
         controls,
         parts,
-        ids: &ids,
-        images: &images,
+        ids: &shared.ids,
+        images: &shared.images,
     });
     let mut sheets = Vec::new();
+    let mut kept = std::collections::HashMap::new();
     for si in 0..book.sheet_count() {
-        sheets.push(book.sheet_view(si, rows, cols, drawing.as_ref())?);
-    }
-    // The conditional formats of the sheets, for "条件付き書式ルールの管理".
-    if let Some(mut rules) =
-        source.and_then(|b| crate::patch::conditional_rules(b, book.theme()).ok())
-    {
-        for sheet in &mut sheets {
-            let name = sheet["name"].as_str().unwrap_or_default().to_string();
-            if let Some(list) = rules.remove(&name) {
-                sheet["condRules"] = Json::Array(list);
-            }
+        let name = book.sheet_name(si).unwrap_or_default().to_string();
+        if first.is_some_and(|(f, _)| f != name) {
+            // (Not read yet: its tab only.)
+            sheets.push((si, book.sheet_stub(si)));
+            continue;
         }
-    }
-    // The input rules of the sheets (データの入力規則), and the cells with values they do not
-    // allow ("無効データのマーク").
-    if let Some(rules) = source.and_then(|b| crate::patch::validation_rules(b).ok()) {
-        for (si, sheet) in sheets.iter_mut().enumerate() {
-            let name = sheet["name"].as_str().unwrap_or_default().to_string();
-            if let Some(list) = rules.get(&name) {
-                sheet["lists"] = Json::Array(book.rules_view(si, &name, list));
-                sheet["invalid"] = Json::Array(book.invalid_cells(si, list));
-            }
+        let again = cache
+            .as_deref_mut()
+            .filter(|c| c.reuse.contains(&name))
+            .and_then(|c| c.sheets.remove(&name));
+        let sheet = match again {
+            Some(sheet) => sheet,
+            None => book.sheet_view(si, rows, cols, drawing.as_ref())?,
+        };
+        // (A sheet with objects has numbers of the workbook's images and of the objects in it;
+        // one with conditional formats may show what other sheets hold.)
+        if cache.is_some()
+            && sheet["objects"].as_array().is_none_or(Vec::is_empty)
+            && !book.has_conditional_formats(si)
+        {
+            kept.insert(name, sheet.clone());
         }
+        sheets.push((si, sheet));
     }
+    if let Some(c) = cache {
+        c.sheets = kept;
+        c.reuse.clear();
+    }
+    match first {
+        Some((f, _)) => crate::patch::with_sheets_read([f.to_string()].into(), || {
+            decorate(book, source, &mut sheets)
+        }),
+        None => decorate(book, source, &mut sheets),
+    }
+    let sheets: Vec<Json> = sheets.into_iter().map(|(_, s)| s).collect();
     let diff = changes.map(|(before, d)| {
         let mut by_sheet = serde_json::Map::new();
         for c in &d.cells {
@@ -166,31 +309,6 @@ pub fn data_with(
         }
         json!({ "before": before, "structure": diff::structure_lines(d), "changes": by_sheet })
     });
-    // The sheets that hide their row and column headings (表示 > 見出し).
-    if let Some(hidden) = source.and_then(|b| crate::patch::hidden_headings(b).ok()) {
-        for sheet in &mut sheets {
-            if hidden.contains(sheet["name"].as_str().unwrap_or_default()) {
-                sheet["headings"] = json!(false);
-            }
-        }
-    }
-    // The sheets an advanced filter filters in place (データ > クリア shows their rows again).
-    if let Some(list) = source.and_then(|b| crate::patch::advanced_sheets(b).ok()) {
-        for sheet in &mut sheets {
-            if list.contains(sheet["name"].as_str().unwrap_or_default()) {
-                sheet["advancedFilter"] = json!(true);
-            }
-        }
-    }
-    // The sheets protected (シートの保護), as the file has them.
-    if let Some(mut list) = source.and_then(|b| crate::patch::protections(b).ok()) {
-        for sheet in &mut sheets {
-            let name = sheet["name"].as_str().unwrap_or_default().to_string();
-            if let Some(p) = list.remove(&name) {
-                sheet["protection"] = p;
-            }
-        }
-    }
     // The names defined, for the name box and "ジャンプ" (F5): those of a sheet with its name.
     let sheet_names: Vec<String> = sheets
         .iter()
@@ -221,6 +339,11 @@ pub fn data_with(
         .into_iter()
         .map(|p| json!({ "path": p, "status": book.link_status(&p) }))
         .collect();
+    // (Drawn in parts: those given with the sheets drawn.)
+    let images = match first {
+        Some(_) => Json::Null,
+        None => json!(std::mem::take(&mut shared.images.borrow_mut().list)),
+    };
     // ブックの保護 (シート構成): `{ structure, password }`, as the file has it.
     let protection = match source {
         Some(b) => crate::patch::book_protection(b).ok().flatten(),
@@ -230,8 +353,61 @@ pub fn data_with(
         }
     };
     Ok(
-        json!({ "file": file, "sheets": sheets, "names": names, "externalLinks": external, "protection": protection, "diff": diff, "active": Json::Null, "images": images.into_inner().list }),
+        json!({ "file": file, "sheets": sheets, "names": names, "externalLinks": external, "protection": protection, "diff": diff, "active": Json::Null, "images": images }),
     )
+}
+
+/// What the page has of the sheets `sheets` (with their numbers) from the file `source`: their
+/// rules, their protections, ...
+fn decorate(book: &mut Book, source: Option<&[u8]>, sheets: &mut [(usize, Json)]) {
+    // The conditional formats of the sheets, for "条件付き書式ルールの管理".
+    if let Some(mut rules) =
+        source.and_then(|b| crate::patch::conditional_rules(b, book.theme()).ok())
+    {
+        for (_, sheet) in sheets.iter_mut() {
+            let name = sheet["name"].as_str().unwrap_or_default().to_string();
+            if let Some(list) = rules.remove(&name) {
+                sheet["condRules"] = Json::Array(list);
+            }
+        }
+    }
+    // The input rules of the sheets (データの入力規則), and the cells with values they do not
+    // allow ("無効データのマーク").
+    if let Some(rules) = source.and_then(|b| crate::patch::validation_rules(b).ok()) {
+        for (si, sheet) in sheets.iter_mut() {
+            let si = *si;
+            let name = sheet["name"].as_str().unwrap_or_default().to_string();
+            if let Some(list) = rules.get(&name) {
+                sheet["lists"] = Json::Array(book.rules_view(si, &name, list));
+                sheet["invalid"] = Json::Array(book.invalid_cells(si, list));
+            }
+        }
+    }
+    // The sheets that hide their row and column headings (表示 > 見出し).
+    if let Some(hidden) = source.and_then(|b| crate::patch::hidden_headings(b).ok()) {
+        for (_, sheet) in sheets.iter_mut() {
+            if hidden.contains(sheet["name"].as_str().unwrap_or_default()) {
+                sheet["headings"] = json!(false);
+            }
+        }
+    }
+    // The sheets an advanced filter filters in place (データ > クリア shows their rows again).
+    if let Some(list) = source.and_then(|b| crate::patch::advanced_sheets(b).ok()) {
+        for (_, sheet) in sheets.iter_mut() {
+            if list.contains(sheet["name"].as_str().unwrap_or_default()) {
+                sheet["advancedFilter"] = json!(true);
+            }
+        }
+    }
+    // The sheets protected (シートの保護), as the file has them.
+    if let Some(mut list) = source.and_then(|b| crate::patch::protections(b).ok()) {
+        for (_, sheet) in sheets.iter_mut() {
+            let name = sheet["name"].as_str().unwrap_or_default().to_string();
+            if let Some(p) = list.remove(&name) {
+                sheet["protection"] = p;
+            }
+        }
+    }
 }
 
 /// The icons of the icon sets as the grid draws them, for the menu and the dialogs of
@@ -424,12 +600,20 @@ fn escape(s: &str) -> String {
 
 /// The page for `data`: everything in one file (no network, no other files).
 pub fn page(data: &Json) -> String {
-    // `</script>` inside the data would end the script element.
-    let embedded = data
-        .to_string()
-        .replace("</", "<\\/")
-        .replace("<!--", "<\\!--");
-    let title = escape(data["file"].as_str().unwrap_or("workbook"));
+    page_of_text(
+        &data.to_string(),
+        data["file"].as_str().unwrap_or("workbook"),
+    )
+}
+
+/// [`page`] of the data as JSON text (`data`), for the workbook file `file`. The data is in a
+/// JSON script element the page reads with `JSON.parse` (quicker than a script that is the
+/// object: a large workbook's data is megabytes).
+pub fn page_of_text(data: &str, file: &str) -> String {
+    // `</script>` (or `<!--`) inside the data would end the element: `<` is only ever in the
+    // JSON's strings, where `\u003c` is the same.
+    let embedded = data.replace("</", "\\u003c/").replace("<!--", "\\u003c!--");
+    let title = escape(file);
     // The display language: the page's script shows its UI in it (`<html lang>`), and the CSS picks the UI
     // fonts by it.
     let lang = ras_i18n::lang().tag();
@@ -444,6 +628,6 @@ pub fn page(data: &Json) -> String {
          <div id=\"bar\"><input id=\"name\" type=\"text\" list=\"names\" autocomplete=\"off\" spellcheck=\"false\" aria-label=\"{name_label}\" title=\"{name_tip}\"><datalist id=\"names\"></datalist><span id=\"fxlabel\" aria-hidden=\"true\">fx</span><div id=\"fx\"></div></div>\n\
          <div id=\"main\"><div id=\"gridbox\"><div id=\"olcorner\" hidden></div><div id=\"olcols\" hidden></div><div id=\"olrows\" hidden></div><div id=\"grid\"></div></div><div id=\"side\"></div></div>\n\
          <div id=\"note\" hidden></div>\n<div id=\"tabs\"></div>\n<div id=\"status\"><span id=\"mode\"></span><span id=\"summary\"></span><span id=\"stats\"></span><span id=\"zoom\"></span></div>\n\
-         <script>window.DATA = {embedded};</script>\n<script>\n{CHART_JS}</script>\n<script>\n{JS}</script>\n</body>\n</html>\n"
+         <script id=\"ras-data\" type=\"application/json\">{embedded}</script>\n<script>window.DATA = JSON.parse(document.getElementById(\"ras-data\").textContent);</script>\n<script>\n{CHART_JS}</script>\n<script>\n{JS}</script>\n</body>\n</html>\n"
     )
 }

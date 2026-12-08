@@ -919,6 +919,8 @@ impl Book {
                 format_colors.insert((c.at.row, c.at.col), color);
             }
         }
+        // (Most cells share a few formats: each worked out once.)
+        let mut style_cache = StyleCache::default();
         let mut out_cells: Vec<Json> = Vec::new();
         let col_w: Vec<f64> = (0..=end.col).map(|c| sizes.w(c)).collect();
         let font = self.default_font();
@@ -973,7 +975,7 @@ impl Book {
                     .get(&(row, col))
                     .map(|t| table_css(t, &theme))
                     .unwrap_or_default();
-                css.push_str(&style_css(&style, &theme, kind));
+                css.push_str(&style_cache.css(&style, kind, |st| style_css(st, &theme, kind)));
                 if let Some(color) = format_colors.get(&(row, col)) {
                     css.push_str(&format!("color:#{color};"));
                 }
@@ -983,7 +985,7 @@ impl Book {
                 }
                 let s = intern(css);
                 let mut cell = json!({ "r": row, "c": col });
-                let fm = intern_format(&style);
+                let fm = style_cache.format(&style, &mut intern_format);
                 if fm != 0 {
                     cell["fm"] = json!(fm);
                 }
@@ -1053,8 +1055,9 @@ impl Book {
         }
         // The formats of whole rows and columns: their empty cells have them (a row's before a
         // column's, as Excel).
-        let (mut row_styles, mut col_styles) = (serde_json::Map::new(), serde_json::Map::new());
-        let (mut row_formats, mut col_formats) = (serde_json::Map::new(), serde_json::Map::new());
+        let (mut row_styles, mut row_formats) = (serde_json::Map::new(), serde_json::Map::new());
+        let (mut col_styles, mut col_formats): (Vec<[u32; 3]>, Vec<[u32; 3]>) =
+            (Vec::new(), Vec::new());
         if let Ok(ws) = self.file.sheet(si) {
             let plain = Style::default();
             for r in ws.row_dimensions() {
@@ -1067,14 +1070,30 @@ impl Book {
                     );
                 }
             }
-            for c in ws.column_dimensions() {
-                if c.col_num() > 0 && *c.style() != plain {
-                    let s = intern(style_css(c.style(), &theme, "empty"));
-                    col_styles.insert((c.col_num() - 1).to_string(), json!(s));
-                    col_formats.insert(
-                        (c.col_num() - 1).to_string(),
-                        json!(intern_format(c.style())),
-                    );
+            // (As runs of columns, `[first, last, index]`: a file gives the formats of columns as
+            // ranges, read as one column each, often to the 16,384th. Each format is worked out
+            // once for the columns next to each other that have it.)
+            let mut last: Option<(&Style, usize, usize)> = None;
+            let mut dims: Vec<_> = ws.column_dimensions().iter().collect();
+            dims.sort_by_key(|c| c.col_num());
+            for c in dims {
+                if c.col_num() == 0 || *c.style() == plain {
+                    continue;
+                }
+                let col = c.col_num() - 1;
+                let (s, fm) = match last.filter(|(st, _, _)| *st == c.style()) {
+                    Some((_, s, fm)) => (s, fm),
+                    None => (
+                        intern(style_css(c.style(), &theme, "empty")),
+                        intern_format(c.style()),
+                    ),
+                };
+                last = Some((c.style(), s, fm));
+                for (runs, v) in [(&mut col_styles, s), (&mut col_formats, fm)] {
+                    match runs.last_mut() {
+                        Some([_, to, was]) if *to + 1 == col && *was == v as u32 => *to = col,
+                        _ => runs.push([col, col, v as u32]),
+                    }
                 }
             }
         }
@@ -1363,6 +1382,37 @@ impl Book {
         Ok(out)
     }
 
+    /// A sheet as the page has it before it is read (`pending`): its tab (name, visibility,
+    /// colour) and an empty grid, drawn as [`Book::sheet_view`] draws it.
+    pub fn sheet_stub(&mut self, si: usize) -> Json {
+        let font = self.default_font();
+        let mut out = json!({
+            "name": self.sheet_name(si).unwrap_or_default(),
+            "codeName": self.code_name(si),
+            "visible": crate::dump::visible_name(self.visible(si)),
+            "tabColor": self.tab_color(si).map(|c| { let c = c as u32; format!("#{:02x}{:02x}{:02x}", c & 0xff, (c >> 8) & 0xff, (c >> 16) & 0xff) }),
+            "pending": true,
+            "font": { "name": font.0, "size": font.1, "css": font_family(&font.0) },
+        });
+        // (The rest: an empty grid. Parsed, as too long for `json!`.)
+        let rest: Json = serde_json::from_str(concat!(
+            r#"{"frozen": null, "zoom": null, "view": null, "pages": null, "selection": null,"#,
+            r#""split": null, "notes": [], "links": [], "usedRange": null, "rows": 1, "cols": 1,"#,
+            r#""truncated": false, "colWidths": [64.0], "rowHeights": [null], "rowStyles": {},"#,
+            r#""colStyles": [], "baseStyle": null, "rowFormats": {}, "colFormats": [],"#,
+            r#""customRows": [], "defaultWidth": 64.0, "defaultHeight": 20.0, "moreWidths": {},"#,
+            r#""moreHeights": {}, "maxRows": 1, "maxCols": 1, "gridLines": true, "objects": [],"#,
+            r#""styles": [""], "formats": [{}], "icons": {}, "cells": [], "merges": [],"#,
+            r#""spills": [], "filter": null, "filterColumns": {}, "tableFilters": [], "tables": [],"#,
+            r#""outline": null, "page": null, "printArea": "", "threads": []}"#
+        ))
+        .expect("the JSON of an empty grid");
+        if let (Some(o), Json::Object(rest)) = (out.as_object_mut(), rest) {
+            o.extend(rest);
+        }
+        out
+    }
+
     /// The workbook's default font (the Normal style's name and size).
     pub fn default_font(&self) -> (String, f64) {
         self.file
@@ -1612,5 +1662,46 @@ fn criterion_view(c: &gridcraft_model::FilterCriterion) -> Json {
             json!({ "icon": id.map(|i| json!({ "set": set, "index": i })) })
         }
         _ => json!({ "other": true }),
+    }
+}
+
+/// The CSS and the number in the sheet's `formats` of each format met, worked out once: by
+/// [`super::snapshot::style_hash`], the formats of a bucket compared themselves.
+#[derive(Default)]
+struct StyleCache {
+    css: HashMap<(u64, &'static str), Vec<(Style, String)>>,
+    formats: HashMap<u64, Vec<(Style, usize)>>,
+}
+
+impl StyleCache {
+    fn css(
+        &mut self,
+        style: &Style,
+        kind: &'static str,
+        make: impl FnOnce(&Style) -> String,
+    ) -> String {
+        let bucket = self
+            .css
+            .entry((super::snapshot::style_hash(style), kind))
+            .or_default();
+        if let Some((_, css)) = bucket.iter().find(|(s, _)| s == style) {
+            return css.clone();
+        }
+        let css = make(style);
+        bucket.push((style.clone(), css.clone()));
+        css
+    }
+
+    fn format(&mut self, style: &Style, make: &mut impl FnMut(&Style) -> usize) -> usize {
+        let bucket = self
+            .formats
+            .entry(super::snapshot::style_hash(style))
+            .or_default();
+        if let Some((_, i)) = bucket.iter().find(|(s, _)| s == style) {
+            return *i;
+        }
+        let i = make(style);
+        bucket.push((style.clone(), i));
+        i
     }
 }

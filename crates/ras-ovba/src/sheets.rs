@@ -629,6 +629,11 @@ fn read_text(package: &mut Package, part: &str) -> Result<String, OvbaError> {
 /// Lists the sheets of a workbook file, in order.
 pub fn workbook_sheets(book: &Path) -> Result<Vec<SheetInfo>, OvbaError> {
     let bytes = std::fs::read(book).map_err(pack::map_open_error)?;
+    workbook_sheets_bytes(bytes)
+}
+
+/// [`workbook_sheets`] of the bytes of a workbook file (without reading its sheets).
+pub fn workbook_sheets_bytes(bytes: Vec<u8>) -> Result<Vec<SheetInfo>, OvbaError> {
     let mut package = Package::open(bytes)?;
     let layout = opc::analyze(&mut package)?;
     let listed = if layout.binary {

@@ -1587,6 +1587,7 @@ dependencies = [
  "ras-plan",
  "ras-syntax",
  "ras-workbook",
+ "serde",
  "serde_json",
  "wasm-bindgen",
 ]

@@ -45,15 +45,54 @@ pub struct CellState {
     pub style: usize,
 }
 
+/// A hash of the parts of a format that tell most formats apart (equal formats have the same).
+pub(crate) fn style_hash(style: &Style) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let color = |c: &umya_spreadsheet::Color, h: &mut std::collections::hash_map::DefaultHasher| {
+        let a = c.argb();
+        (a.a, a.r, a.g, a.b, c.theme_index(), c.tint().to_bits()).hash(h);
+    };
+    if let Some(f) = style.font() {
+        (
+            f.name(),
+            f.size().to_bits(),
+            f.bold(),
+            f.italic(),
+            f.underline(),
+        )
+            .hash(&mut h);
+        color(f.color(), &mut h);
+    }
+    if let Some(p) = style.fill().and_then(|f| f.pattern_fill()) {
+        if let Some(c) = p.foreground_color() {
+            color(c, &mut h);
+        }
+    }
+    if let Some(b) = style.borders() {
+        for x in [b.left(), b.right(), b.top(), b.bottom()] {
+            x.border_style().hash(&mut h);
+        }
+    }
+    if let Some(a) = style.alignment() {
+        (a.wrap_text(), a.indent(), a.text_rotation()).hash(&mut h);
+    }
+    if let Some(n) = style.number_format() {
+        n.format_code().hash(&mut h);
+    }
+    h.finish()
+}
+
 /// The formats met so far, each once.
 #[derive(Default)]
 pub struct Styles {
     list: Vec<Style>,
-    /// The number of a format by its `Debug` text: a workbook has a few hundred formats and tens of
-    /// thousands of cells, so comparing each cell's format with every one known took seconds.
-    /// (`Style` has no `Hash`: it holds floats.) The text is only an index: the number of a text
-    /// met for the first time is found by comparing the formats themselves, as before.
-    seen: std::collections::HashMap<String, usize>,
+    /// The numbers of the formats by a hash of what they hold that is cheap to work out (a
+    /// workbook has a few hundred formats and tens of thousands of cells, so comparing each
+    /// cell's format with every one known took seconds; `Style` has no `Hash`: it holds floats).
+    /// The hash is only an index: the formats of a bucket are compared themselves, and a format
+    /// found in none is looked for among all of them, as before.
+    seen: HashMap<u64, Vec<usize>>,
     /// The format given last: neighbouring cells, and the columns a file gives as one range (read
     /// as 16,384 columns), mostly have the same format.
     last: Option<usize>,
@@ -70,8 +109,10 @@ impl Styles {
     }
 
     fn intern_new(&mut self, style: &Style) -> usize {
-        let key = format!("{style:?}");
-        if let Some(&i) = self.seen.get(&key) {
+        let key = style_hash(style);
+        if let Some(bucket) = self.seen.get(&key)
+            && let Some(&i) = bucket.iter().find(|&&i| self.list[i] == *style)
+        {
             return i;
         }
         let i = match self.list.iter().position(|s| s == style) {
@@ -81,7 +122,7 @@ impl Styles {
                 self.list.len() - 1
             }
         };
-        self.seen.insert(key, i);
+        self.seen.entry(key).or_default().push(i);
         i
     }
 
@@ -154,7 +195,7 @@ pub struct FilterState {
     pub columns: Vec<(u32, Option<String>)>,
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct SheetState {
     pub name: String,
     pub cells: HashMap<CellRef, CellState>,

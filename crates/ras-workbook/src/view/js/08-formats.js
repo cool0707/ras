@@ -8,7 +8,7 @@
     // The CSS of a cell: its own format, or (empty, without one) its row's or column's.
     function cssOf(sheet, r, c, cell) {
         if (cell) return (cell.s && sheet.styles[cell.s]) || "";
-        let s = sheet.rowStyles && sheet.rowStyles[r] !== undefined ? sheet.rowStyles[r] : sheet.colStyles && sheet.colStyles[c];
+        let s = sheet.rowStyles && sheet.rowStyles[r] !== undefined ? sheet.rowStyles[r] : colRun(sheet.colStyles, c);
         // (Else the Normal style's fill.)
         if (s === undefined && sheet.baseStyle) s = sheet.baseStyle;
         return (s !== undefined && sheet.styles[s]) || "";

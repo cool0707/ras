@@ -20,6 +20,7 @@ ras-ovba.workspace = true
 ras-plan.workspace = true
 ras-form.workspace = true
 ras-workbook.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 wasm-bindgen = "=0.2.130"
 

@@ -10,7 +10,7 @@
 // The macros run only after the user enables them (the trust bar), and in a worker that the
 // service worker (sw.js) gives a Content-Security-Policy without network access.
 
-import init, { Book, compile, editBook, keepParts, rasVersion, readWeb, set_language as setLanguage, sheetControls, viewPageData, viewPageOf, viewRunData } from "../../pkg/ras_wasm.js";
+import init, { Book, compile, editBook, keepParts, rasVersion, readWeb, release, set_language as setLanguage, sheetControls, viewPageData, viewPageFirst, viewPageOf, viewPageSheets, viewRunData } from "../../pkg/ras_wasm.js";
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
@@ -184,8 +184,12 @@ function trust(sha: string) {
 async function openFile(file: File, handle: FileSystemFileHandle | null = null) {
     if (dirty && !confirm(t(`${book?.name} の変更は保存されていません。破棄して ${file.name} を開きますか？`, `The changes to ${book?.name} are not saved. Discard them and open ${file.name}?`))) return;
     const bytes = new Uint8Array(await file.arrayBuffer());
+    // (Read as the page draws it: a file that cannot be read is refused before the workbook open
+    // is left, and the page drawn first is drawn of what was read.)
+    let data: string;
     try {
-        Book.fromBytes(bytes).free();
+        // (The sheet shown first with its cells, the others read once it is drawn: `filling`.)
+        data = viewPageFirst(bytes, file.name, true);
     } catch (e) {
         toast(t(`ブックを読み込めません: ${(e as Error).message}`, `Cannot read the workbook: ${(e as Error).message}`));
         return;
@@ -208,6 +212,7 @@ async function openFile(file: File, handle: FileSystemFileHandle | null = null) 
     const page = pageFor(web);
     if (page && (await handOver(page, file.name, bytes, handle))) return;
     book = { id: ++bookIds, name: file.name, bytes, handle, web };
+    prepared = { bytes, data };
     dirty = false;
     $("output").textContent = "";
     $("welcome").hidden = true;
@@ -663,13 +668,79 @@ let incoming: HTMLIFrameElement | null = null;
  */
 let drawn: { key: string; frame: Window | null; ready: boolean; sheets: Map<string, string> } | null = null;
 
+/** What the last edit no longer needs, dropped once the page is drawn (it takes a while for a large workbook). */
+let releasing = false;
+function releaseLater() {
+    if (releasing) return;
+    releasing = true;
+    const go = () => {
+        releasing = false;
+        release();
+    };
+    if (typeof requestIdleCallback === "function") requestIdleCallback(go, { timeout: 2000 });
+    else setTimeout(go, 200);
+}
+
+/** The data of the page of a workbook just read (`viewPageFirst`), drawn first. */
+let prepared: { bytes: Uint8Array; data: string } | null = null;
+
+/**
+ * The sheets of the workbook drawn first (`viewPageFirst`) still to be read (`pending` on the
+ * page), read one at a time once it is drawn and posted to it (`{ type: "sheets", ... }`), the
+ * page staying usable in between. Left when the workbook changes.
+ */
+let filling: { bytes: Uint8Array; names: string[]; timer: number } | null = null;
+
+function fillLater(first = false) {
+    const f = filling;
+    if (!f || f.timer) return;
+    // (The first after the page is painted.)
+    if (first) f.timer = requestAnimationFrame(() => (f.timer = window.setTimeout(fillStep, 0)));
+    else f.timer = window.setTimeout(fillStep, 0);
+}
+
+function fillStep() {
+    const f = filling;
+    if (!f) return;
+    f.timer = 0;
+    const d = drawn;
+    if (!book || book.bytes !== f.bytes || session || !d || !d.ready || !d.frame) {
+        filling = null;
+        return;
+    }
+    const name = f.names.shift();
+    if (name === undefined) {
+        filling = null;
+        return;
+    }
+    let part: { sheets: { name: string }[]; images: string[]; imagesFrom: number };
+    try {
+        part = JSON.parse(viewPageSheets(f.bytes, [name], true));
+    } catch {
+        // (Out of step: drawn again whole.)
+        filling = null;
+        drawn = null;
+        renderBook();
+        return;
+    }
+    for (const s of part.sheets) d.sheets.set(s.name, JSON.stringify(s));
+    d.frame.postMessage({ type: "sheets", ...part }, "*");
+    if (f.names.length) fillLater();
+    else filling = null;
+}
+
 function renderBook() {
     if (!book) return;
+    releaseLater();
     const key = `${book.id}:${session ? `${session.id}:${running}` : "-"}`;
     let json: string | null = null;
     let html: string;
+    const ready = prepared && !session && prepared.bytes === book.bytes ? prepared.data : null;
+    prepared = null;
+    if (filling) clearTimeout(filling.timer);
+    filling = null;
     try {
-        json = session ? viewRunData(session.bytes, book.name, book.bytes, session.sheet ?? undefined, session.controls ?? undefined, running, true) : viewPageData(book.bytes, book.name, undefined, "", true, true);
+        json = ready ?? (session ? viewRunData(session.bytes, book.name, book.bytes, session.sheet ?? undefined, session.controls ?? undefined, running, true) : viewPageData(book.bytes, book.name, undefined, "", true, true));
         html = "";
     } catch (e) {
         html = `<p style="font-family:sans-serif">${t("ブックを表示できません", "Cannot show the workbook")}: ${String((e as Error).message).replace(/[<&]/g, (c) => (c === "<" ? "&lt;" : "&amp;"))}</p>`;
@@ -677,8 +748,11 @@ function renderBook() {
     const shown = $<HTMLIFrameElement>("book");
     let sheets = new Map<string, string>();
     if (json !== null) {
-        const data = JSON.parse(json) as { sheets: { name: string }[] };
+        const data = JSON.parse(json) as { sheets: { name: string; pending?: boolean; visible?: string }[] };
         sheets = new Map(data.sheets.map((x) => [x.name, JSON.stringify(x)]));
+        // (Drawn first: the visible sheets read first, in the order of their tabs.)
+        const pending = data.sheets.filter((x) => x.pending);
+        if (ready && pending.length) filling = { bytes: book.bytes, names: [...pending.filter((x) => x.visible === "visible"), ...pending.filter((x) => x.visible !== "visible")].map((x) => x.name), timer: 0 };
         const was = drawn;
         if (was && was.key === key && was.ready && was.frame && !incoming && shown.offsetParent && shown.contentWindow === was.frame) {
             const before = was.sheets;
@@ -691,7 +765,7 @@ function renderBook() {
         html = viewPageOf(json);
     }
     // (Before the page's own script: what it kept when it was drawn last.)
-    if (viewState !== null) html = html.replace("<script>window.DATA = ", () => `<script>window.RAS_VIEW_STATE = ${JSON.stringify(viewState).replace(/</g, "\\u003c")};</script>\n<script>window.DATA = `);
+    if (viewState !== null) html = html.replace('<script id="ras-data" ', () => `<script>window.RAS_VIEW_STATE = ${JSON.stringify(viewState).replace(/</g, "\\u003c")};</script>\n<script id="ras-data" `);
     incoming?.remove();
     incoming = null;
     if (!shown.srcdoc || !shown.offsetParent) {
@@ -961,8 +1035,17 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         renderBook();
         return;
     }
+    if (m.type === "needSheet") {
+        // (A sheet not read yet shown: read before the others.)
+        const f = filling;
+        if (f && typeof m.name === "string" && f.names.includes(m.name)) f.names = [m.name, ...f.names.filter((n) => n !== m.name)];
+        return;
+    }
     if (m.type === "ready") {
-        if (drawn && drawn.frame === frame) drawn.ready = true;
+        if (drawn && drawn.frame === frame) {
+            drawn.ready = true;
+            fillLater(true);
+        }
         // With the macros enabled, the ribbon has the switch of the run mode.
         // (While the program runs, every edit is made on the workbook it runs on, in both modes.)
         if (program) {

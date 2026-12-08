@@ -555,6 +555,7 @@
             if (!view) return;
             const before = [view.nrows, view.ncols, view.head];
             view.fill();
+            view.hydrate();
             if (view.ncols !== before[1]) refreshOverflow(view, before[1]);
             // Wider row headers (more digits) move the columns: the objects follow.
             if (view.head !== before[2]) placeObjects(view);
@@ -1065,7 +1066,7 @@
             paintTab(b, sheet.tabColor);
         }
         b.addEventListener("click", () => {
-            if (!b.querySelector("input")) draw(sheet);
+            if (!b.querySelector("input")) draw(b.sheet);
         });
         if (editable) {
             b.title = T("ダブルクリックで名前を変更", "Double-click to rename");
@@ -1078,7 +1079,7 @@
                 e.preventDefault();
                 e.stopPropagation();
                 if (busy) return;
-                if (view && view.sheet !== sheet) draw(sheet);
+                if (view && view.sheet !== b.sheet) draw(b.sheet);
                 openTabMenu(e.clientX, e.clientY, b);
             });
         }
