@@ -348,7 +348,7 @@ test("RAS on web: the program's workbook is drawn by the worker, its cells typed
     assert.equal(start.snapshot!.bytes.length, 0);
     assert.equal(sheets(start.snapshot!.view!.json)[0].name, "Sheet1");
     // Typed: only the cell, and the number to take it back with.
-    const typed = session.request({ op: "enter", sheet: "Sheet1", ranges: ["A1"], text: "typed" });
+    const typed = session.request({ op: "edit", edits: JSON.stringify([{ op: "set", sheet: "Sheet1", range: "A1", text: "typed" }]), changes: [{ sheet: "Sheet1", ranges: ["A1"] }] });
     assert.equal(typed.snapshot!.view!.full, false);
     assert.deepEqual(sheets(typed.snapshot!.view!.json)[0].cells.map((x) => [x.r, x.c, x.t]), [[0, 0, "typed"]]);
     assert.equal(typeof typed.undo, "number");
@@ -357,11 +357,11 @@ test("RAS on web: the program's workbook is drawn by the worker, its cells typed
     assert.equal(shown(sheets(back.snapshot!.view!.json)[0], 0, 0), undefined);
     assert.equal(session.request({ op: "restore", undo: back.undo }).reply.ok, true);
     // A handler that writes elsewhere: no step takes the typing back.
-    const handled = session.request({ op: "enter", sheet: "Sheet1", ranges: ["B2"], text: "x" });
+    const handled = session.request({ op: "edit", edits: JSON.stringify([{ op: "set", sheet: "Sheet1", range: "B2", text: "x" }]), changes: [{ sheet: "Sheet1", ranges: ["B2"] }] });
     assert.equal(shown(sheets(handled.snapshot!.view!.json)[0], 0, 7)?.t, "elsewhere");
     assert.equal(handled.undo, null);
     // A format given to cells: on the workbook itself, and taken back.
-    const bold = session.request({ op: "format", edits: JSON.stringify([{ op: "format", sheet: "Sheet1", range: "A1:B1", set: { bold: true } }]) });
+    const bold = session.request({ op: "edit", edits: JSON.stringify([{ op: "format", sheet: "Sheet1", range: "A1:B1", set: { bold: true } }]) });
     assert.equal(bold.reply.ok, true, JSON.stringify(bold.reply));
     assert.equal(bold.snapshot!.view!.full, false);
     // (Only how the cells look: not the cells, the numbers of their styles.)
@@ -375,14 +375,14 @@ test("RAS on web: the program's workbook is drawn by the worker, its cells typed
     assert.notEqual(styleOf(undone, 0, 0), styleOf(patch, 0, 0));
     assert.equal(session.request({ op: "restore", undo: plain.undo }).reply.ok, true);
     // The format of a whole column too (the column's own), and taken back.
-    const column = session.request({ op: "format", edits: JSON.stringify([{ op: "format", sheet: "Sheet1", range: "A:A", set: { italic: true } }]) });
+    const column = session.request({ op: "edit", edits: JSON.stringify([{ op: "format", sheet: "Sheet1", range: "A:A", set: { italic: true } }]) });
     assert.equal(column.reply.ok, true, JSON.stringify(column.reply));
     assert.equal(column.snapshot!.view!.full, false);
     const slanted = sheets(column.snapshot!.view!.json)[0];
     assert.match(slanted.styles![styleOf(slanted, 0, 0)! - (slanted.stylesFrom ?? 0)], /font-style:italic/);
     assert.equal(session.request({ op: "restore", undo: column.undo }).reply.ok, true);
     // Other edits are not taken: they are made on the file.
-    const other = session.request({ op: "format", edits: JSON.stringify([{ op: "clearFormats", sheet: "Sheet1", range: "A1:B2" }]) });
+    const other = session.request({ op: "edit", edits: JSON.stringify([{ op: "insert", sheet: "Sheet1", range: "5:5" }]) });
     assert.equal(other.reply.taken, false);
     assert.equal(other.snapshot, null);
     // A macro: the cells it wrote to.
@@ -588,6 +588,43 @@ test("RAS on web: the controls the program adds and moves are drawn while it run
     assert.equal(moved.snapshot!.view!.full, false);
     const now = objects(moved);
     assert.notDeepEqual(now[0], drawn[0]);
+    assert.equal(session.exited, null);
+});
+
+test("RAS on web: cells typed into the program's workbook are made in place as without it: its input rules, Calculate then Change", () => {
+    const toml = '[project]\nname = "Typed"\nworkbook = "Typed.xlsx"\n';
+    const files = [
+        {
+            path: "objects/Sheet1.ras",
+            text: '@on("Worksheet.Calculate")\nfunction calculated() {\n    console.log("calculate");\n}\n@on("Worksheet.Change")\nfunction changed(target: Excel.Range) {\n    console.log(`change ${target.address}`);\n}\n',
+        },
+    ];
+    const out = JSON.parse(compile(JSON.stringify({ files, toml, sheets: ["Sheet1"], js: true })));
+    assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
+    const file = editBook(
+        book(),
+        JSON.stringify([
+            { op: "set", sheet: "Sheet1", range: "C1", text: "=A1*2" },
+            { op: "validation", sheet: "Sheet1", range: "A5", type: "whole", operator: "between", formula1: "1", formula2: "100" },
+        ]),
+    );
+    const printed: string[] = [];
+    const view = { name: "Typed.xlsx", excel: true, run: true, drawings: file };
+    const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Typed.xlsx", data: file }], target: "" }, (_s, t) => printed.push(t), undefined, undefined, undefined, view);
+    assert.equal(session.request({ op: "start" }).reply.ok, true);
+    printed.length = 0;
+    const typed = session.request({ op: "edit", edits: JSON.stringify([{ op: "set", sheet: "Sheet1", range: "A1", text: "3" }]), changes: [{ sheet: "Sheet1", ranges: ["A1"] }] });
+    assert.equal(typed.reply.ok, true, JSON.stringify(typed.reply));
+    assert.deepEqual(printed.join("").trim().split("\n"), ["calculate", "change $A$1"]);
+    const cells = (JSON.parse(typed.snapshot!.view!.json) as { sheets: { cells: { r: number; c: number; t: string }[] }[] }).sheets[0].cells;
+    assert.equal(cells.find((x) => x.r === 0 && x.c === 2)?.t, "6");
+    assert.equal(typeof typed.undo, "number");
+    // What its input rule does not take: refused, nothing changed, no event.
+    printed.length = 0;
+    const refused = session.request({ op: "edit", edits: JSON.stringify([{ op: "set", sheet: "Sheet1", range: "A5", text: "abc" }, { op: "validate", sheet: "Sheet1", range: "A5" }]), changes: [{ sheet: "Sheet1", ranges: ["A5"] }] });
+    assert.equal(refused.reply.taken, false);
+    assert.ok(refused.reply.refused, JSON.stringify(refused.reply));
+    assert.equal(printed.join(""), "");
     assert.equal(session.exited, null);
 });
 

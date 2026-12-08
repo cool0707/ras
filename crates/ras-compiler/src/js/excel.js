@@ -7656,10 +7656,12 @@ module.exports = function createExcel(rt, addon, options) {
         },
         /**
          * The cells of the project's workbook were changed by its host on the workbook itself
-         * (RAS on web: what was typed is undone, formats are given to cells): the workbook
-         * changed. `formats`: the formats of cells did, and what the sheets remember of the
-         * formats the program gave is forgotten (as when the workbook is read again). Returns
-         * its count of changes.
+         * (RAS on web: the page's edits made in place, and undone): the workbook changed.
+         * `formats`: the formats of cells may have, and what the sheets remember of the formats
+         * the program gave is forgotten (as when the workbook is read again). Then, for the
+         * cells whose contents the edit changed (`changes`: [{ sheet, ranges }]), `Calculate`
+         * for the sheets it calculated and `Change`, as typing into them raises them. Returns
+         * its count of changes before the events (to tell what their handlers changed).
          */
         refresh(formats, changes) {
             const wb = projectBook();
@@ -7668,6 +7670,7 @@ module.exports = function createExcel(rt, addon, options) {
             wb.$dirty = true;
             app.$lastFind = null;
             const rev = wb.$rev;
+            if (changes && changes.length) calculated(wb, false);
             for (const c of changes || []) {
                 const sheet = userSheet(c.sheet);
                 for (const r of c.ranges || []) sheetEvent(sheet, "Change", [sheet.Range(rt.cstr(r))]);

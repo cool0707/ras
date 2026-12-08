@@ -13,15 +13,96 @@ pub struct Live {
     /// The file the workbook was read from, or written last ([`Live::write`]).
     base: Vec<u8>,
     kept: Kept,
-    /// The cells written to since the workbook was read.
-    written: Vec<(usize, RangeRef)>,
+    editing: Editing,
     /// The sizes of the rows and columns as the file has them.
     sizes: Vec<Option<crate::book::view::Sizes>>,
-    /// The input rules of the file, once they were read.
-    rules: Option<HashMap<String, Vec<Validation>>>,
-    japanese: bool,
     /// The workbook is no longer what the file has.
     dirty: bool,
+}
+
+/// The edits made in place on a workbook, the same whether a program has it open (RAS on
+/// web's macros) or not ([`Live`]): the input rules of the file it was read from (`base`, given
+/// to each edit), once they are read, whether it is a Japanese workbook, and the cells written
+/// to since it was read.
+pub struct Editing {
+    rules: Option<HashMap<String, Vec<Validation>>>,
+    japanese: bool,
+    written: Vec<(usize, RangeRef)>,
+    /// The sheets whose formulas the edits had calculated, not told yet
+    /// ([`Editing::take_calculated`]): noted for a program's workbook only
+    /// ([`Editing::for_program`]).
+    calculated: Option<Vec<usize>>,
+}
+
+impl Editing {
+    /// For a workbook read from the file `base`.
+    pub fn new(base: &[u8]) -> Editing {
+        Editing {
+            rules: None,
+            japanese: japanese_book(base),
+            written: Vec::new(),
+            calculated: None,
+        }
+    }
+
+    /// For the workbook a program has open (RAS on web's macros), read from the file `base`:
+    /// the sheets its edits calculate are noted for its `Calculate` events.
+    pub fn for_program(base: &[u8]) -> Editing {
+        Editing {
+            calculated: Some(Vec::new()),
+            ..Editing::new(base)
+        }
+    }
+
+    /// The sheets whose formulas the edits made since this was last asked had calculated (as
+    /// [`Book::calculated_sheets`] tells of the cells written otherwise): for the `Calculate`
+    /// events of a program that has the workbook open.
+    pub fn take_calculated(&mut self) -> Vec<usize> {
+        self.calculated
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    /// Whether the edits `ops` are made in place on `book` as it is now ([`takes_on`]).
+    pub fn takes(&self, book: &mut Book, ops: &[Op]) -> bool {
+        takes_on(book, ops)
+    }
+
+    /// Makes the edits `ops` (those [`Editing::takes`]) on `book`, read from the file `base`:
+    /// what to undo them with, and the cells that changed. An edit refused (an input rule, a
+    /// formula that cannot be read) leaves the workbook as it was.
+    pub fn edit(&mut self, book: &mut Book, base: &[u8], ops: &[Op]) -> Result<(Undo, Changes)> {
+        let rules = Rules {
+            base,
+            japanese: self.japanese,
+            list: &mut self.rules,
+        };
+        let tell = self.calculated.is_some();
+        let (undo, changes, calculated) = edit_on(book, ops, rules, &mut self.written, tell)?;
+        if let Some(list) = &mut self.calculated {
+            for si in calculated {
+                if !list.contains(&si) {
+                    list.push(si);
+                }
+            }
+        }
+        Ok((undo, changes))
+    }
+
+    /// Puts the cells back as they were before the edits `undo` is of: what to make the edits
+    /// again with (as it undoes them: given to this again), and the cells that changed. The
+    /// edits are undone from the last one, and made again in their order.
+    pub fn undo(&mut self, book: &mut Book, undo: Undo) -> (Undo, Changes) {
+        self.written.extend(undo.ranges());
+        // (Taken in the order they were put back: undone in turn from the last, they are put
+        // back in the order the edits were made.)
+        let sized = undo.sized();
+        let again = undo.restore(book);
+        let mut changes = book.take_changes();
+        changes.sized = sized;
+        (again, changes)
+    }
 }
 
 /// What a group of edits changed, as it was before it, to undo it ([`Live::undo`]): in the
@@ -280,7 +361,7 @@ fn restyle(
 
 /// [`Live::takes`] of `book` as it is now (a workbook kept open, or one a program has open): see
 /// [`Live::takes_now`].
-pub fn takes_on(book: &mut Book, ops: &[Op]) -> bool {
+fn takes_on(book: &mut Book, ops: &[Op]) -> bool {
     Live::takes(ops)
         && !ops.iter().any(|op| match op {
             Op::Size {
@@ -309,57 +390,7 @@ pub fn takes_on(book: &mut Book, ops: &[Op]) -> bool {
         })
 }
 
-/// Whether the edits `ops` only change formats, of cells there are few enough of
-/// ([`format_cells`] makes them): formats given to cells, to whole rows or columns, and the
-/// formats of whole rows or columns cleared.
-pub fn formats_only(book: &mut Book, ops: &[Op]) -> bool {
-    !ops.is_empty()
-        && ops.iter().all(|op| match (styles(op), op) {
-            (Some(range), Op::Format { sheet, .. } | Op::ClearFormats { sheet, .. }) => {
-                sheet_index(book, sheet).is_ok_and(|si| styled_now(book, si, range))
-            }
-            _ => false,
-        })
-}
-
-/// Makes the edits `ops` (those [`formats_only`] tells of) on `book`, a workbook a program has
-/// open: what puts the formats back ([`Undo::restore`]). What changed is noted
-/// ([`Book::take_changes`]). An edit refused leaves the workbook as it was.
-pub fn format_cells(book: &mut Book, ops: &[Op]) -> Result<Undo> {
-    let mut undo = Undo {
-        steps: Vec::new(),
-        formats: false,
-        sized: Vec::new(),
-        styled: Vec::new(),
-        looks: ops.iter().all(looks),
-    };
-    let mut written = Vec::new();
-    for op in ops {
-        if let Err(e) = restyle(book, op, &mut undo, &mut written) {
-            // (As it was: the formats given so far put back.)
-            undo.restore(book);
-            return Err(e);
-        }
-    }
-    Ok(undo)
-}
-
 impl Undo {
-    /// The cells of `ranges` of `book` as they are now, to put them back after they were
-    /// written to otherwise than by [`Live::edit`] (a program that has the workbook open).
-    pub fn of(book: &Book, ranges: &[(usize, RangeRef)]) -> Undo {
-        Undo {
-            steps: ranges
-                .iter()
-                .map(|(si, r)| Step::Cells(book.save_cells(*si, *r)))
-                .collect(),
-            formats: false,
-            sized: Vec::new(),
-            styled: Vec::new(),
-            looks: false,
-        }
-    }
-
     /// Puts back in `book` what the edits changed, from what they changed last: what to put it
     /// back again with as it was just before (redo).
     pub fn restore(self, book: &mut Book) -> Undo {
@@ -407,14 +438,12 @@ impl Live {
         let sizes = (0..kept.book.sheet_count())
             .map(|si| kept.book.sizes(si))
             .collect();
-        let japanese = japanese_book(&base);
+        let editing = Editing::new(&base);
         Live {
             base,
             kept,
-            written: Vec::new(),
+            editing,
             sizes,
-            rules: None,
-            japanese,
             dirty: false,
         }
     }
@@ -443,7 +472,7 @@ impl Live {
     /// where they are grouped (which folds or unfolds the groups) are made on the file, as are
     /// formats given to more cells than are kept to undo it ([`styled_now`]).
     pub fn takes_now(&mut self, ops: &[Op]) -> bool {
-        takes_on(&mut self.kept.book, ops)
+        self.editing.takes(&mut self.kept.book, ops)
     }
 
     /// The file the workbook was read from (or written last).
@@ -492,28 +521,16 @@ impl Live {
     /// and the cells that changed. An edit refused (an input rule, a formula that cannot be
     /// read) leaves the workbook as it was.
     pub fn edit(&mut self, ops: &[Op]) -> Result<(Undo, Changes)> {
-        let rules = Rules {
-            base: &self.base,
-            japanese: self.japanese,
-            list: &mut self.rules,
-        };
-        let out = edit_on(&mut self.kept.book, ops, rules, &mut self.written)?;
+        let out = self.editing.edit(&mut self.kept.book, &self.base, ops)?;
         self.dirty = true;
         Ok(out)
     }
 
-    /// Puts the cells back as they were before the edits `undo` is of: the cells that changed,
-    /// and what to make the edits again with (as it undoes them: given to this again).
+    /// Puts the cells back as they were before the edits `undo` is of ([`Editing::undo`]).
     pub fn undo(&mut self, undo: Undo) -> (Undo, Changes) {
-        self.written.extend(undo.ranges());
-        // (Taken in the order they were put back: undone in turn from the last, they are put
-        // back in the order the edits were made.)
-        let sized = undo.sized();
-        let again = undo.restore(&mut self.kept.book);
+        let out = self.editing.undo(&mut self.kept.book, undo);
         self.dirty = true;
-        let mut changes = self.kept.book.take_changes();
-        changes.sized = sized;
-        (again, changes)
+        out
     }
 
     /// The file with what was typed since it was read: written as [`apply`] writes an edit (only
@@ -533,12 +550,12 @@ impl Live {
             }
         };
         let book = &mut self.kept.book;
-        let after = book.snapshot(&mut styles, &self.written);
+        let after = book.snapshot(&mut styles, &self.editing.written);
         // (The snapshot calculates and stores: nothing of it is a change to draw.)
         book.take_changes();
         let resized = (0..book.sheet_count()).any(|si| self.sizes.get(si) != Some(&book.sizes(si)));
         let plain = styles.plain();
-        let was = JAPANESE_BOOK.with(|j| j.replace(self.japanese));
+        let was = JAPANESE_BOOK.with(|j| j.replace(self.editing.japanese));
         let out = write(&self.base, &before, &after, &styles, plain, None)
             .and_then(|out| verify(&out, &after).map(|()| out))
             .and_then(|out| {
@@ -562,7 +579,7 @@ impl Live {
         self.sizes = (0..self.kept.book.sheet_count())
             .map(|si| self.kept.book.sizes(si))
             .collect();
-        self.rules = None;
+        self.editing.rules = None;
         self.dirty = false;
         Ok(out)
     }
@@ -577,30 +594,23 @@ impl Live {
 
 /// What the edits of a workbook read of the file it was read from: its input rules (once they
 /// are read), and whether it is a Japanese workbook.
-pub struct Rules<'a> {
-    pub base: &'a [u8],
-    pub japanese: bool,
-    pub list: &'a mut Option<HashMap<String, Vec<Validation>>>,
+struct Rules<'a> {
+    base: &'a [u8],
+    japanese: bool,
+    list: &'a mut Option<HashMap<String, Vec<Validation>>>,
 }
 
-impl Rules<'_> {
-    /// Whether the workbook of the file `base` is a Japanese one (the edits write what Excel
-    /// writes in it).
-    pub fn japanese(base: &[u8]) -> bool {
-        japanese_book(base)
-    }
-}
-
-/// Makes the edits `ops` (those [`Live::takes`]) on `book` (a workbook kept open, or one a
-/// program has open): what to undo them with, and the cells that changed. The cells written
-/// to are added to `written`. An edit refused (an input rule, a formula that cannot be read)
-/// leaves the workbook as it was.
-pub fn edit_on(
+/// Makes the edits `ops` (those [`Live::takes`]) on `book`: what to undo them with, and the
+/// cells that changed, and the sheets whose formulas they calculated (when `tell`). The cells
+/// written to are added to `written`. An edit refused (an input rule, a formula that cannot
+/// be read) leaves the workbook as it was.
+fn edit_on(
     book: &mut Book,
     ops: &[Op],
     rules: Rules,
     written: &mut Vec<(usize, RangeRef)>,
-) -> Result<(Undo, Changes)> {
+    tell: bool,
+) -> Result<(Undo, Changes, Vec<usize>)> {
     let before = JAPANESE_BOOK.with(|j| j.replace(rules.japanese));
     let mut undo = Undo {
         steps: Vec::new(),
@@ -616,9 +626,15 @@ pub fn edit_on(
     JAPANESE_BOOK.with(|j| j.set(before));
     match out {
         Ok(()) => {
+            // (What it calculates, before it is calculated.)
+            let calculated = if tell {
+                book.calculated_sheets()
+            } else {
+                Vec::new()
+            };
             let mut changes = book.take_changes();
             changes.sized = undo.sized();
-            Ok((undo, changes))
+            Ok((undo, changes, calculated))
         }
         Err(e) => {
             // (As it was: what was changed so far put back.)

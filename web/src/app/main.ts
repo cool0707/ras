@@ -124,18 +124,17 @@ let viewState: unknown = null;
  */
 const history: { undo: Step[]; redo: Step[] } = { undo: [], redo: [] };
 /**
- * A step to undo: the workbook as it was, as a file; or the number of what was typed into its
- * cells on the workbook kept open (`editLive`), which `undoLive` takes back; or, while the
- * program runs, the number its worker keeps the cells typed into under as they were before
- * (`cells`: the `restore` request puts them back).
+ * A step to undo: the workbook as it was, as a file; or the number of an edit made in place
+ * (`kept`: `inPlace`), which `undoInPlace` takes back, on the workbook kept open or, while the
+ * program runs, on the program's (its worker keeps it; the steps are dropped when the program
+ * starts and ends).
  */
-type Step = { bytes: Uint8Array } | { live: number } | { cells: number };
+type Step = { bytes: Uint8Array } | { kept: number };
 
 /** The steps to undo and to redo dropped (those of the workbook kept open too). */
 function clearHistory(which: "all" | "redo" = "all") {
     const steps = which === "all" ? [...history.undo, ...history.redo] : history.redo;
-    const live = steps.flatMap((x) => ("live" in x ? [x.live] : []));
-    if (live.length) forgetLive(new Uint32Array(live));
+    forgetKept(steps);
     if (which === "all") history.undo = [];
     history.redo = [];
 }
@@ -1061,15 +1060,6 @@ interface EditOp {
     rows?: unknown[][];
 }
 
-/** Cells typed into or cleared, all with one text: what the program is told as typing (`enter`). */
-function typedOf(ops: EditOp[]): { sheet: string; ranges: string[]; text: string } | null {
-    const cells = ops.filter((o) => o.op !== "validate");
-    const text = (o: EditOp) => (o.op === "clear" ? "" : (o.text ?? ""));
-    if (!cells.length || !cells.every((o) => (o.op === "set" || o.op === "clear") && typeof o.range === "string" && o.sheet === cells[0].sheet && text(o) === text(cells[0]))) return null;
-    if (typeof cells[0].sheet !== "string") return null;
-    return { sheet: cells[0].sheet, ranges: cells.map((o) => o.range!), text: text(cells[0]) };
-}
-
 /** A1 as (row, column), from 0. */
 function cellOf(a: string): [number, number] | null {
     const m = /^\$?([A-Z]{1,3})\$?(\d+)$/i.exec(a.trim());
@@ -1147,44 +1137,32 @@ function remember(before: Step) {
     history.undo.push(before);
     if (history.undo.length > 50) {
         const old = history.undo.shift()!;
-        if ("live" in old) forgetLive(new Uint32Array([old.live]));
+        forgetKept([old]);
     }
     clearHistory("redo");
     setDirty(true);
 }
 
-/** Cells typed into, pasted into, moved, cleared or given formats, rows and columns given a size or hidden: the edits made on the workbook kept open (`editLive`, which tells whether it made them), or on the program's (`edit`). */
+/** Cells typed into, pasted into, moved, cleared or given formats, rows and columns given a size or hidden: the edits made in place (`inPlace`), which tells whether it made them. */
 function typing(ops: EditOp[]): boolean {
     const cells = ["set", "values", "clear", "format", "size", "fit", "copy", "pasteSpecial", "fill", "autofill", "clearFormats", "merge", "unmerge", "move", "hide"];
     return ops.some((o) => cells.includes(o.op ?? "")) && ops.every((o) => cells.includes(o.op ?? "") || o.op === "validate");
 }
 
 /**
- * An edit made on the page: on the workbook's bytes, as a step to undo. While the program runs,
- * on the workbook it runs on (the one mode of editing): cells typed into or cleared are typed
- * in on it (`Change`), formats are given to cells on it, and cells pasted, filled, merged or
- * moved, rows and columns sized or hidden on it (`Change` for the cells whose contents they
- * changed); the other edits are made on the file, which the program reads again (keeping its
- * objects), then told of the cells they changed.
+ * An edit made on the page, as a step to undo. Cells typed into, pasted, filled, merged, moved
+ * or given formats, rows and columns sized or hidden are made in place (`inPlace`), with the
+ * program or without it; the other edits are made on the workbook's file, which the program
+ * (when it runs) reads again (keeping its objects), then told of the cells they changed.
  */
 async function edit(ops: unknown, frame: Window | null) {
     if (!book) return;
     const list = (Array.isArray(ops) ? ops : [ops]) as EditOp[];
     const shownOnly = list.length > 0 && list.every((o) => o.op === "view");
     const s = session;
+    if (typing(list) && (await inPlace(s, list, frame))) return;
+    if (session !== s) return;
     if (!s) {
-        // What is typed into the cells is typed into the workbook kept open, and only what
-        // it changed is drawn again: its file is not written and read for each cell.
-        if (typing(list)) {
-            const text = editLive(book.bytes, JSON.stringify(list), book.name, true);
-            const out = JSON.parse(text) as { live: boolean; undo: number; patch?: { sheets: { name: string }[] }; data?: boolean };
-            if (out.live) {
-                book.typed = true;
-                remember({ live: out.undo });
-                showLive(out);
-                return;
-            }
-        }
         const before = settle();
         const bytes = editBook(before, JSON.stringify(list));
         if (!shownOnly) remember({ bytes: before });
@@ -1192,49 +1170,84 @@ async function edit(ops: unknown, frame: Window | null) {
         if (!showEdit(bytes)) renderBook();
         return;
     }
-    const typed = typedOf(list);
-    let r: Extract<FromWorker, { type: "reply" }>;
-    let before: Uint8Array | null = null;
-    let made: Extract<FromWorker, { type: "reply" }> | null = null;
-    if (!typed && list.length > 0 && list.every((o) => o.op === "format" || o.op === "clearFormats")) {
-        // (Formats given to cells, to whole rows and columns, and those of whole rows and
-        // columns cleared: on the workbook the program has too, when it takes them.)
-        const r = await request(s, { op: "format", edits: JSON.stringify(list) });
-        if (session !== s) return;
-        if (r.exited || r.reply.taken !== false) made = r;
-    } else if (!typed && typing(list)) {
-        // (Cells pasted, filled, merged or moved, rows and columns sized or hidden: on the
-        // workbook the program has too, when it takes them; its file is not written for them.)
-        const r = await request(s, { op: "edit", edits: JSON.stringify(list), changes: changesOf(list) });
-        if (session !== s) return;
-        if (r.reply.refused) throw new Error(r.reply.refused);
-        if (r.exited || r.reply.taken !== false) made = r;
-    }
-    if (made) {
-        r = made;
-    } else if (typed) {
-        // (Typed into the workbook the program has: its file is not written for it.)
-        r = await request(s, { op: "enter", ...typed });
-    } else {
-        before = await current();
-        if (session !== s) return;
-        // (Made on the file first: an edit it refuses throws before anything is changed.)
-        const next = editBook(before, JSON.stringify(list));
-        r = await reload(s, next, changesOf(list));
-    }
+    const before = await current();
+    if (session !== s) return;
+    // (Made on the file first: an edit it refuses throws before anything is changed.)
+    const next = editBook(before, JSON.stringify(list));
+    const r = await reload(s, next, changesOf(list));
     if (session !== s) return;
     if (r.exited) return void endSession(t("マクロのプログラムが終了しました。", "The program of the macros ended."));
     const redrawn = changed(s, r.reply, r.snapshot, frame, true);
-    if (before) {
-        if (!shownOnly) remember({ bytes: before });
-    } else if (typeof r.undo === "number") {
-        // (Taken back by its cells, which the worker keeps as they were.)
-        remember({ cells: r.undo });
-    } else if (r.snapshot) {
-        // (The program wrote to other cells too: no step takes that back, as a macro clears Excel's.)
-        clearHistory();
-    }
+    if (!shownOnly) remember({ bytes: before });
     if (!redrawn) frame?.postMessage({ type: "idle" }, "*");
+}
+
+/**
+ * The edits `list` made in place on the workbook, without its file being written and read
+ * again, and only what they changed drawn again: on the workbook kept open (`editLive`), or,
+ * while the program runs (`s`), on the program's (its worker's `edit` request), which is then
+ * told of the cells whose contents they changed (`Calculate`, `Change`). False when the
+ * workbook does not take them in place (they are made on its file); an edit refused (an input
+ * rule) throws, having changed nothing.
+ */
+async function inPlace(s: Session | null, list: EditOp[], frame: Window | null): Promise<boolean> {
+    if (!book) return false;
+    if (!s) {
+        const out = JSON.parse(editLive(book.bytes, JSON.stringify(list), book.name, true)) as { live: boolean; undo: number; patch?: Patch; data?: boolean };
+        if (!out.live) return false;
+        book.typed = true;
+        remember({ kept: out.undo });
+        showLive(out);
+        return true;
+    }
+    const r = await request(s, { op: "edit", edits: JSON.stringify(list), changes: changesOf(list) });
+    if (session !== s) return true;
+    if (r.reply.refused) throw new Error(r.reply.refused);
+    if (!r.exited && r.reply.taken === false) return false;
+    if (r.exited) {
+        void endSession(t("マクロのプログラムが終了しました。", "The program of the macros ended."));
+        return true;
+    }
+    const redrawn = changed(s, r.reply, r.snapshot, frame, true);
+    if (typeof r.undo === "number") remember({ kept: r.undo });
+    // (The program wrote to other cells too: no step takes that back, as a macro clears Excel's.)
+    else if (r.snapshot) clearHistory();
+    if (!redrawn) frame?.postMessage({ type: "idle" }, "*");
+    return true;
+}
+
+/**
+ * Undoes the edit made in place that `kept` is the number of (`inPlace`), or makes it again:
+ * the number to make it again with (to undo it again with). Its cells are put back on the
+ * workbook kept open, or on the program's while it runs (which is told that it changed).
+ */
+async function undoInPlace(kept: number, frame: Window): Promise<number | null> {
+    if (!book) return null;
+    const s = session;
+    if (!s) {
+        const out = JSON.parse(undoLive(book.bytes, kept, book.name, true)) as { undo: number; patch?: Patch; data?: boolean };
+        book.typed = true;
+        setDirty(true);
+        showLive(out);
+        return out.undo;
+    }
+    const r = await request(s, { op: "restore", undo: kept });
+    if (session !== s) return null;
+    if (r.exited) {
+        void endSession(t("マクロのプログラムが終了しました。", "The program of the macros ended."));
+        return null;
+    }
+    if (!r.reply.ok) throw new Error(r.reply.error?.description ?? t("この操作はもう元に戻せません。", "This step can no longer be undone."));
+    setDirty(true);
+    if (!changed(s, r.reply, r.snapshot, frame, true)) frame.postMessage({ type: "idle" }, "*");
+    return typeof r.undo === "number" ? r.undo : null;
+}
+
+/** The steps of edits made in place among `steps`, forgotten (of the workbook kept open: the program's go with its worker). */
+function forgetKept(steps: Step[]) {
+    if (session) return;
+    const kept = steps.flatMap((x) => ("kept" in x ? [x.kept] : []));
+    if (kept.length) forgetLive(new Uint32Array(kept));
 }
 
 /**
@@ -1280,33 +1293,15 @@ async function undo(redo: boolean, frame: Window) {
     const step = from.pop();
     if (!step) return frame.postMessage({ type: "error", message: redo ? t("やり直す操作はありません。", "Nothing to redo.") : t("元に戻す操作はありません。", "Nothing to undo.") }, "*");
     const s = session;
-    if ("live" in step) {
-        // (What was typed into the workbook kept open: its cells put back as they were. The
-        // program does not run then: its steps are dropped when it starts.)
-        if (s) return frame.postMessage({ type: "idle" }, "*");
-        let out: { undo: number; patch?: { sheets: { name: string }[] }; data?: boolean };
+    if ("kept" in step) {
+        let again: number | null;
         try {
-            out = JSON.parse(undoLive(book.bytes, step.live, book.name, true));
+            again = await undoInPlace(step.kept, frame);
         } catch (e) {
             from.push(step);
             throw e;
         }
-        to.push({ live: out.undo });
-        book.typed = true;
-        setDirty(true);
-        showLive(out);
-        return;
-    }
-    if ("cells" in step) {
-        // (What was typed while the program runs: its cells put back by the worker. The steps
-        // are dropped when the program ends.)
-        if (!s) return frame.postMessage({ type: "idle" }, "*");
-        const r = await request(s, { op: "restore", undo: step.cells });
-        if (session !== s) return;
-        if (r.exited) return void endSession(t("マクロのプログラムが終了しました。", "The program of the macros ended."));
-        if (r.reply.ok && typeof r.undo === "number") to.push({ cells: r.undo });
-        setDirty(true);
-        if (!changed(s, r.reply, r.snapshot, frame, true)) frame.postMessage({ type: "idle" }, "*");
+        if (again !== null) to.push({ kept: again });
         return;
     }
     const bytes = step.bytes;
