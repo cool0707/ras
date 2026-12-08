@@ -853,8 +853,8 @@
         // gridlines are; the left and top ones only at the sheet's edges (or a printed page's).
         // (The borders of a table whose borders collapse would be drawn a pixel off the
         // gridlines, the gridline left beside them, and over the text that runs over a cell.)
-        // Two borders on one edge: the wider one, else the one of the cell right or below (drawn
-        // after the other).
+        // Two borders on one edge: the one of the cell right or below, drawn after the other (as
+        // Excel shows them).
         const scratch = document.createElement("div");
         const sidesCache = new Map();
         function sideOf(style, side) {
@@ -881,7 +881,7 @@
         const nextRow = (r, step = 1) => {
             for (let n = r + step; n >= 0 && n < sheet.maxRows && Math.abs(n - r) < 1024; n += step) if (height(sheet, n) > 0) return n;
         };
-        const pick = (mine, next) => (!mine ? next : !next ? mine : mine.width > next.width ? mine : next);
+        const pick = (mine, next) => next || mine;
         // The line on each edge of a cell (merged: of its cells at the edge, from its first row
         // and column). `ends`: also on its left and top edges.
         function edgesOf(td, ends) {
