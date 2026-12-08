@@ -509,7 +509,7 @@ impl Book {
             }
         }
         if changed {
-            self.rebuild = true;
+            self.rebuild_all();
         }
     }
 
@@ -574,7 +574,7 @@ impl Book {
             changed = true;
         }
         if changed {
-            self.rebuild = true;
+            self.rebuild_all();
         }
         for &i in ids.iter().rev() {
             if !self.link_used(i) {

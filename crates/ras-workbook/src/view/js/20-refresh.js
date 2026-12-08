@@ -94,11 +94,14 @@
     // else all of it, where it was scrolled to. False when out of step.
     //
     // What of a sheet may differ (`head`) while its rows are drawn again in place: how far it
-    // goes (with the sizes of its rows and columns, when those drawn keep theirs), and what is
-    // read of the sheet when it is needed.
+    // goes (with the sizes of its rows and columns, when those drawn keep theirs), what is read
+    // of the sheet when it is needed, and its objects (drawn again over the cells: a chart, a
+    // control linked to a cell that changed), with the pictures they add (`images` from
+    // `imagesFrom`).
     const PATCH_SIZES = ["rows", "cols", "colWidths", "rowHeights", "moreWidths", "moreHeights", "maxRows", "maxCols", "customRows"];
     const PATCH_READ = ["usedRange", "spills", "lists", "invalid", "pages", "selection"];
     function patchSheets(patch) {
+        if (patch.images && patch.images.length && patch.imagesFrom !== (data.images || []).length) return false;
         const list = [];
         for (const p of patch.sheets || []) {
             const sheet = data.sheets.find((s) => s.name === p.name);
@@ -107,6 +110,10 @@
             if (sheet.pending) continue;
             if ((p.cells || p.restyled) && (sheet.styles.length !== p.stylesFrom || sheet.formats.length !== p.formatsFrom)) return false;
             list.push([sheet, p]);
+        }
+        if (patch.images && patch.images.length) {
+            const images = data.images || (data.images = []);
+            for (const src of patch.images) images.push(src);
         }
         // (As when the workbook is posted again: nothing waited for is answered now.)
         runWait = null;
@@ -128,7 +135,7 @@
             };
             // (Not a sheet shown in part: its note tells how far it goes.)
             // (Nor one shown as its pages, which are drawn of copies of the cells.)
-            let inPlace = !!v && v.drawn && !sheet.truncated && viewMode(sheet) !== "pageLayout" && head.every((k) => PATCH_SIZES.includes(k) || PATCH_READ.includes(k));
+            let inPlace = !!v && v.drawn && !sheet.truncated && viewMode(sheet) !== "pageLayout" && head.every((k) => PATCH_SIZES.includes(k) || PATCH_READ.includes(k) || k === "objects");
             const before = inPlace ? sizes() : null;
             const rows = new Set();
             if (p.restyled) {
@@ -241,6 +248,7 @@
                 v.redraw([...rows].sort((a, b) => a - b));
                 // (改ページ プレビュー: the pages drawn over the cells.)
                 if (head.includes("pages")) placePages(v);
+                if (head.includes("objects")) placeObjects(v);
             } else again = true;
         }
         if (again) {

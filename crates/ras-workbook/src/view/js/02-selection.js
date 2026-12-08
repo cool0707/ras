@@ -79,9 +79,19 @@
     function placeObjects(v) {
         undrag = null;
         const objects = v.sheet.objects || [];
-        if (!objects.length) return;
         const layer = v.layer;
+        // (None now: those drawn before go.)
+        if (!objects.length) {
+            if (layer.children.length) layer.textContent = "";
+            return;
+        }
         layer.textContent = "";
+        // (Drawn again as they are now, a sheet's objects are others: those selected stay so,
+        // a control by its shape, another object by its name.)
+        const same = (x, o) => x.kind === o.kind && (o.shapeId !== undefined ? x.shapeId === o.shapeId : !!o.name && x.name === o.name);
+        const now = (o) => (o && !objects.includes(o) ? objects.find((x) => same(x, o)) || o : o);
+        selectedObj = now(selectedObj);
+        others = others.map(now);
         const at = (m) => [columnLeft(v, m[0]) + m[1], rowTop(v, m[2]) + m[3]];
         for (const obj of objects) {
             let x, y;

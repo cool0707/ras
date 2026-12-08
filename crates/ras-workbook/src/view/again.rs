@@ -102,15 +102,26 @@ fn plain_key(key: &str) -> bool {
 /// The cells are those that changed and those the conditional formats of their sheets give
 /// something else since (a rule may read any cell).
 ///
-/// None when the page has to take the sheets again ([`live_data`]): a cell changed that an
-/// object is drawn from (a chart, a control linked to a cell), too many cells, everything
-/// calculated again.
+/// The objects of a sheet are drawn again, and given whole in `head` (`objects`), when a cell
+/// they are drawn from changed (a chart, a control linked to a cell), when its rows or columns
+/// were given other sizes, and for the sheets `redraw` names (their controls are in another
+/// state: `controls`, as [`super::data_with`] takes it). The pictures they add to those the page
+/// has come with them:
+///
+/// ```json
+/// { "sheets": [...], "images": ["data:..."], "imagesFrom": 3 }
+/// ```
+///
+/// None when the page has to take the sheets again ([`live_data`]): too many cells, everything
+/// calculated again, objects to draw without the file they are read from.
 pub fn patch(
     book: &mut Book,
     source: Option<&[u8]>,
     limits: Option<(u32, u32)>,
     cache: &mut SheetCache,
     changes: &Changes,
+    controls: Option<&Json>,
+    redraw: &[String],
 ) -> Result<Option<Json>, String> {
     if changes.all {
         return Ok(None);
@@ -180,12 +191,14 @@ pub fn patch(
         }
     }
     counted(&mut by_sheet);
+    // The sheets whose objects are drawn again.
+    let mut objects: HashSet<usize> = HashSet::new();
     // The rows or columns of a sheet given other sizes: what tells them is drawn again (no cell
-    // is); its objects stand elsewhere, drawn again with it.
+    // is); its objects stand elsewhere (and are sized otherwise), drawn again.
     for si in &changes.sized {
         let name = book.sheet_name(*si).unwrap_or_default();
         if cache.shapes.get(name).is_some_and(|s| s.meta.objects) {
-            return Ok(None);
+            objects.insert(*si);
         }
         by_sheet.entry(*si).or_default();
     }
@@ -202,8 +215,20 @@ pub fn patch(
     };
     // (Not when the cells only look otherwise: an object is drawn from what they hold and
     // show.)
-    if !looks && cache.shapes.values().any(|s| s.meta.reads.iter().any(read)) {
+    for si in 0..book.sheet_count() {
+        let name = book.sheet_name(si).unwrap_or_default();
+        let Some(shape) = cache.shapes.get(name) else {
+            continue;
+        };
+        if redraw.iter().any(|r| r == name) || (!looks && shape.meta.reads.iter().any(read)) {
+            objects.insert(si);
+        }
+    }
+    if !objects.is_empty() && source.is_none() {
         return Ok(None);
+    }
+    for si in &objects {
+        by_sheet.entry(*si).or_default();
     }
     // What the conditional formats give the cells now: a rule may read any cell, of any sheet
     // (what the cells hold, not how they look).
@@ -221,7 +246,11 @@ pub fn patch(
                     list.push(*at);
                 }
             }
-            if list.is_empty() && !changes.sized.contains(&si) && !changes.styled.contains(&si) {
+            if list.is_empty()
+                && !changes.sized.contains(&si)
+                && !changes.styled.contains(&si)
+                && !objects.contains(&si)
+            {
                 by_sheet.remove(&si);
             }
             if counted(&mut by_sheet) > MOST {
@@ -234,6 +263,13 @@ pub fn patch(
     }
     let mut out: Vec<Json> = Vec::new();
     let mut done: HashSet<String> = HashSet::new();
+    // (What the objects are drawn with: the parts of the file, the numbers of the pictures and
+    // of the markers the page has.)
+    let parts = match source {
+        Some(s) if !objects.is_empty() => Some(cache.parts_of(s)),
+        _ => None,
+    };
+    let parted = cache.parted.clone();
     for (si, cells) in &by_sheet {
         let name = book.sheet_name(*si).unwrap_or_default().to_string();
         // (Not drawn yet: the page takes it whole later, as it is then.)
@@ -247,19 +283,36 @@ pub fn patch(
             .and_then(Json::as_object)
             .cloned()
             .unwrap_or_default();
+        // (Its objects drawn again: how far they reach is theirs now.)
+        let with_objects = objects.contains(si);
         let again = Again {
             cells: &list,
             styles: shape.list("styles"),
             formats: shape.list("formats"),
             icons: &icons,
-            objects: shape.meta.objects,
-            reach: shape.meta.reach,
+            objects: shape.meta.objects && !with_objects,
+            reach: if with_objects { None } else { shape.meta.reach },
             cond: shape.meta.cond.as_ref(),
             looks,
         };
-        let drawn = book.sheet_drawn(*si, rows, cols, None, Some(&again))?;
+        let drawing = match (&parts, with_objects) {
+            (Some(parts), true) => Some(crate::book::view::Drawing {
+                controls,
+                parts,
+                ids: &parted.ids,
+                images: &parted.images,
+            }),
+            _ => None,
+        };
+        let mut drawn = book.sheet_drawn(*si, rows, cols, drawing.as_ref(), Some(&again))?;
+        let meta = with_objects.then(|| Meta::of(&mut drawn, false));
         let Json::Object(mut sheet) = drawn.sheet else {
             return Ok(None);
+        };
+        let objects_now = if with_objects {
+            sheet.remove("objects")
+        } else {
+            None
         };
         let take = |sheet: &mut Map<String, Json>, key: &str| match sheet.remove(key) {
             Some(Json::Array(list)) => list,
@@ -313,6 +366,16 @@ pub fn patch(
             if plain_key(&key) && shape.head.get(&key) != Some(&value) {
                 head.insert(key, value);
             }
+        }
+        if let Some(meta) = meta {
+            shape.meta.objects = meta.objects;
+            shape.meta.reach = meta.reach;
+            shape.meta.reads = meta.reads;
+        }
+        if let Some(now) = objects_now
+            && shape.head.get("objects") != Some(&now)
+        {
+            head.insert("objects".into(), now);
         }
         // Kept as the page has the sheet now.
         for (key, value) in &head {
@@ -393,7 +456,13 @@ pub fn patch(
             }
         }
     }
-    Ok(Some(json!({ "sheets": out })))
+    let mut patch = json!({ "sheets": out });
+    let (from, images) = super::new_images(&parted);
+    if !images.is_empty() {
+        patch["images"] = json!(images);
+        patch["imagesFrom"] = json!(from);
+    }
+    Ok(Some(patch))
 }
 
 /// `all` (the cells of a sheet, by rows) with the cells `now` (by rows too) as they are now and

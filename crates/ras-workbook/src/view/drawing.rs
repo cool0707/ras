@@ -340,8 +340,12 @@ pub struct Obj {
 /// (`<img data-img="N">`).
 #[derive(Default)]
 pub struct Images {
+    /// The pictures not taken out yet ([`Images::take`]): those from the number `taken` on.
     pub list: Vec<String>,
     by_part: HashMap<String, usize>,
+    /// How many pictures were taken out of `list` (given to the page): the numbers of the
+    /// pictures go on from there.
+    pub(crate) taken: usize,
 }
 
 impl Images {
@@ -351,8 +355,25 @@ impl Images {
         }
         self.list
             .push(format!("data:{mime};base64,{}", base64(data)));
-        self.by_part.insert(part.to_string(), self.list.len() - 1);
-        self.list.len() - 1
+        let i = self.taken + self.list.len() - 1;
+        self.by_part.insert(part.to_string(), i);
+        i
+    }
+
+    /// How many pictures there are (taken out or not).
+    pub(crate) fn count(&self) -> usize {
+        self.taken + self.list.len()
+    }
+
+    /// The pictures not taken out yet, taken out: their numbers stay theirs.
+    pub(crate) fn take(&mut self) -> Vec<String> {
+        self.taken += self.list.len();
+        std::mem::take(&mut self.list)
+    }
+
+    /// The pictures from the number `from` on (those not taken out of them).
+    pub(crate) fn since(&self, from: usize) -> &[String] {
+        &self.list[from.saturating_sub(self.taken).min(self.list.len())..]
     }
 }
 

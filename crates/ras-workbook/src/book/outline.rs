@@ -176,6 +176,15 @@ impl Book {
         Ok(())
     }
 
+    /// Whether the rows (`columns`: the columns) of the sheet are grouped (データ > グループ化):
+    /// hiding some of them may fold or unfold the groups around them.
+    pub fn lines_grouped(&self, si: usize, columns: bool) -> bool {
+        self.lines(si, columns)
+            .of
+            .values()
+            .any(|l| l.level > 0 || l.collapsed)
+    }
+
     fn lines(&self, si: usize, columns: bool) -> Lines {
         let mut of = BTreeMap::new();
         let (below, right) = self.outline_summary(si);
@@ -250,7 +259,7 @@ impl Book {
         }
         if hidden_changed {
             // SUBTOTAL and AGGREGATE leave hidden rows out.
-            self.rebuild = true;
+            self.rebuild_all();
         }
     }
 

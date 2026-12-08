@@ -348,7 +348,7 @@ test("RAS on web: the program's workbook is drawn by the worker, its cells typed
     assert.equal(start.snapshot!.bytes.length, 0);
     assert.equal(sheets(start.snapshot!.view!.json)[0].name, "Sheet1");
     // Typed: only the cell, and the number to take it back with.
-    const typed = session.request({ op: "enter", sheet: "Sheet1", ranges: ["A1"], text: "typed" });
+    const typed = session.request({ op: "edit", edits: JSON.stringify([{ op: "set", sheet: "Sheet1", range: "A1", text: "typed" }]), changes: [{ sheet: "Sheet1", ranges: ["A1"] }] });
     assert.equal(typed.snapshot!.view!.full, false);
     assert.deepEqual(sheets(typed.snapshot!.view!.json)[0].cells.map((x) => [x.r, x.c, x.t]), [[0, 0, "typed"]]);
     assert.equal(typeof typed.undo, "number");
@@ -357,11 +357,11 @@ test("RAS on web: the program's workbook is drawn by the worker, its cells typed
     assert.equal(shown(sheets(back.snapshot!.view!.json)[0], 0, 0), undefined);
     assert.equal(session.request({ op: "restore", undo: back.undo }).reply.ok, true);
     // A handler that writes elsewhere: no step takes the typing back.
-    const handled = session.request({ op: "enter", sheet: "Sheet1", ranges: ["B2"], text: "x" });
+    const handled = session.request({ op: "edit", edits: JSON.stringify([{ op: "set", sheet: "Sheet1", range: "B2", text: "x" }]), changes: [{ sheet: "Sheet1", ranges: ["B2"] }] });
     assert.equal(shown(sheets(handled.snapshot!.view!.json)[0], 0, 7)?.t, "elsewhere");
     assert.equal(handled.undo, null);
     // A format given to cells: on the workbook itself, and taken back.
-    const bold = session.request({ op: "format", edits: JSON.stringify([{ op: "format", sheet: "Sheet1", range: "A1:B1", set: { bold: true } }]) });
+    const bold = session.request({ op: "edit", edits: JSON.stringify([{ op: "format", sheet: "Sheet1", range: "A1:B1", set: { bold: true } }]) });
     assert.equal(bold.reply.ok, true, JSON.stringify(bold.reply));
     assert.equal(bold.snapshot!.view!.full, false);
     // (Only how the cells look: not the cells, the numbers of their styles.)
@@ -375,14 +375,14 @@ test("RAS on web: the program's workbook is drawn by the worker, its cells typed
     assert.notEqual(styleOf(undone, 0, 0), styleOf(patch, 0, 0));
     assert.equal(session.request({ op: "restore", undo: plain.undo }).reply.ok, true);
     // The format of a whole column too (the column's own), and taken back.
-    const column = session.request({ op: "format", edits: JSON.stringify([{ op: "format", sheet: "Sheet1", range: "A:A", set: { italic: true } }]) });
+    const column = session.request({ op: "edit", edits: JSON.stringify([{ op: "format", sheet: "Sheet1", range: "A:A", set: { italic: true } }]) });
     assert.equal(column.reply.ok, true, JSON.stringify(column.reply));
     assert.equal(column.snapshot!.view!.full, false);
     const slanted = sheets(column.snapshot!.view!.json)[0];
     assert.match(slanted.styles![styleOf(slanted, 0, 0)! - (slanted.stylesFrom ?? 0)], /font-style:italic/);
     assert.equal(session.request({ op: "restore", undo: column.undo }).reply.ok, true);
     // Other edits are not taken: they are made on the file.
-    const other = session.request({ op: "format", edits: JSON.stringify([{ op: "clearFormats", sheet: "Sheet1", range: "A1:B2" }]) });
+    const other = session.request({ op: "edit", edits: JSON.stringify([{ op: "insert", sheet: "Sheet1", range: "5:5" }]) });
     assert.equal(other.reply.taken, false);
     assert.equal(other.snapshot, null);
     // A macro: the cells it wrote to.
@@ -398,6 +398,233 @@ test("RAS on web: the program's workbook is drawn by the worker, its cells typed
     assert.equal(whole.view!.full, true);
     const sheet = sheets(whole.view!.json)[0];
     assert.match(sheet.styles![shown(sheet, 0, 0)!.s!], /font-weight:bold/);
+    assert.equal(session.exited, null);
+});
+
+test("RAS on web: cells pasted, moved and rows hidden on the program's workbook, its Change raised", () => {
+    const toml = '[project]\nname = "Pasted"\nworkbook = "Pasted.xlsx"\n';
+    const files = [
+        {
+            path: "objects/Sheet1.ras",
+            text: '@on("Worksheet.Change")\nfunction changed(target: Excel.Range) {\n    this.range("H2").value = "changed " + target.address;\n    if (target.address == "$B$2") this.range("H1").value = "elsewhere";\n}\n',
+        },
+        { path: "src/main.ras", text: "export function nothing() {}\n" },
+    ];
+    const out = JSON.parse(compile(JSON.stringify({ files, toml, sheets: ["Sheet1"], js: true })));
+    assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
+    const file = editBook(book(), JSON.stringify([{ op: "values", sheet: "Sheet1", at: "A1", rows: [["1"], ["2"], ["3"], ["4"]] }, { op: "set", sheet: "Sheet1", range: "C1", text: "=SUBTOTAL(109,A1:A4)" }]));
+    const view = { name: "Pasted.xlsx", excel: true, run: true, drawings: file };
+    const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Pasted.xlsx", data: file }], target: "" }, () => {}, undefined, undefined, undefined, view);
+    type Sheet = { name: string; cells?: { r: number; c: number; t: string; f?: string }[]; head?: Record<string, unknown> };
+    const sheets = (json: string) => (JSON.parse(json) as { sheets: Sheet[] }).sheets;
+    const shown = (sheet: Sheet, r: number, c: number) => (sheet.cells ?? []).find((x) => x.r === r && x.c === c);
+    const edit = (ops: unknown[], changes: unknown[] = []) => session.request({ op: "edit", edits: JSON.stringify(ops), changes });
+    const start = session.request({ op: "start" });
+    assert.equal(start.reply.ok, true, JSON.stringify(start.reply));
+    // Pasted: in part, the cells pasted and the `Change` its handler wrote; taken back.
+    const pasted = edit([{ op: "copy", sheet: "Sheet1", from: "A1:A2", to: "E1" }], [{ sheet: "Sheet1", ranges: ["E1:E2"] }]);
+    assert.equal(pasted.reply.ok, true, JSON.stringify(pasted.reply));
+    assert.equal(pasted.snapshot!.view!.full, false);
+    const p = sheets(pasted.snapshot!.view!.json)[0];
+    assert.equal(shown(p, 1, 4)?.t, "2");
+    assert.equal(shown(p, 1, 7)?.t, "changed $E$1:$E$2");
+    // (Its handler wrote to the workbook: no step takes the paste back.)
+    assert.equal(pasted.undo, null);
+    // Moved: the formula that reads them follows; the cells it leaves are emptied.
+    const moved = edit([{ op: "move", sheet: "Sheet1", fromSheet: "Sheet1", from: "A3:A4", to: "B3" }]);
+    assert.equal(moved.reply.ok, true, JSON.stringify(moved.reply));
+    assert.equal(moved.snapshot!.view!.full, false);
+    const m = sheets(moved.snapshot!.view!.json)[0];
+    assert.equal(shown(m, 2, 1)?.t, "3");
+    assert.equal(shown(m, 0, 2)?.f, "=SUBTOTAL(109,A1:A4)");
+    assert.equal(typeof moved.undo, "number");
+    const back = session.request({ op: "restore", undo: moved.undo });
+    assert.equal(back.reply.ok, true, JSON.stringify(back.reply));
+    assert.equal(shown(sheets(back.snapshot!.view!.json)[0], 2, 0)?.t, "3");
+    // Rows hidden: what SUBTOTAL leaves out, and the heights of the rows.
+    const hidden = edit([{ op: "hide", sheet: "Sheet1", range: "1:2", hidden: true }]);
+    assert.equal(hidden.reply.ok, true, JSON.stringify(hidden.reply));
+    assert.equal(hidden.snapshot!.view!.full, false);
+    const h = sheets(hidden.snapshot!.view!.json)[0];
+    assert.equal(shown(h, 0, 2)?.t, "7");
+    assert.ok(h.head && "rowHeights" in h.head, JSON.stringify(h.head));
+    const shownAgain = session.request({ op: "restore", undo: hidden.undo });
+    assert.equal(shown(sheets(shownAgain.snapshot!.view!.json)[0], 0, 2)?.t, "10");
+    // Other edits are made on the file; an edit refused changes nothing.
+    const other = edit([{ op: "insert", sheet: "Sheet1", range: "2:2" }]);
+    assert.equal(other.reply.taken, false);
+    assert.equal(other.snapshot, null);
+    const refused = edit([{ op: "values", sheet: "Sheet1", at: "J1", rows: [["=SUM("]] }]);
+    assert.equal(typeof refused.reply.refused, "string");
+    assert.equal(refused.snapshot, null);
+    // The file, when it is asked for, has it all.
+    const text = diffText(file, session.bytes()!, 20);
+    assert.match(text, /E2\t.*2/);
+    assert.equal(session.exited, null);
+});
+
+test("RAS on web: the cell a check box is linked to, written by the program, draws its sheet's objects again, not the workbook", () => {
+    const toml = '[project]\nname = "Checked"\nworkbook = "Checked.xlsx"\n';
+    const files = [{ path: "src/main.ras", text: 'export function check() {\n    Sheet1.range("A1").value = true;\n}\nexport function other() {\n    Sheet1.range("D9").value = 4;\n}\n' }];
+    const out = JSON.parse(compile(JSON.stringify({ files, toml, sheets: ["Sheet1", "Sheet2"], js: true })));
+    assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
+    const file = editBook(
+        book(),
+        JSON.stringify([
+            { op: "set", sheet: "Sheet1", range: "A1", text: "FALSE" },
+            { op: "control", sheet: "Sheet1", control: "checkBox", at: "C3", width: 100, height: 22, link: "$A$1", text: "済み" },
+            { op: "sheet", action: "add", name: "Sheet2" },
+            { op: "set", sheet: "Sheet2", range: "A1", text: "other" },
+        ]),
+    );
+    const view = { name: "Checked.xlsx", excel: true, run: true, drawings: file };
+    const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Checked.xlsx", data: file }], target: "" }, () => {}, undefined, undefined, undefined, view);
+    type Sheet = { name: string; objects?: { html: string }[]; cells?: { r: number; c: number; t: string }[]; head?: { objects?: { html: string }[] } };
+    const sheets = (json: string) => (JSON.parse(json) as { sheets: Sheet[] }).sheets;
+    const start = session.request({ op: "start" });
+    assert.equal(start.reply.ok, true, JSON.stringify(start.reply));
+    const box = sheets(start.snapshot!.view!.json)[0].objects![0];
+    assert.ok(box);
+    // Checked: the cell and the check box, of its sheet only.
+    const checked = session.request({ op: "run", entry: "Main.check" });
+    assert.equal(checked.reply.ok, true, JSON.stringify(checked.reply));
+    assert.equal(checked.snapshot!.view!.full, false);
+    const patch = sheets(checked.snapshot!.view!.json);
+    assert.deepEqual(
+        patch.map((s) => s.name),
+        ["Sheet1"],
+    );
+    assert.equal(patch[0].cells!.find((c) => c.r === 0 && c.c === 0)?.t, "TRUE");
+    assert.ok(patch[0].head!.objects, JSON.stringify(patch[0].head));
+    assert.notEqual(patch[0].head!.objects![0].html, box.html);
+    // A cell no control reads: the cell alone.
+    const other = session.request({ op: "run", entry: "Main.other" });
+    assert.equal(other.snapshot!.view!.full, false);
+    assert.equal(sheets(other.snapshot!.view!.json)[0].head?.objects, undefined);
+    assert.equal(session.exited, null);
+});
+
+test("RAS on web: a check box put on a sheet is named, checked by the program, and its sheet's objects drawn again", () => {
+    const toml = '[project]\nname = "Boxed"\nworkbook = "Boxed.xlsx"\n';
+    const files = [{ path: "src/main.ras", text: 'export function check() {\n    Sheet1.shapes(1).controlFormat.value = xlOn;\n}\n' }];
+    const out = JSON.parse(compile(JSON.stringify({ files, toml, sheets: ["Sheet1", "Sheet2"], js: true })));
+    assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
+    const file = editBook(
+        book(),
+        JSON.stringify([
+            { op: "control", sheet: "Sheet1", control: "checkBox", at: "C3", width: 100, height: 22, text: "済み" },
+            { op: "sheet", action: "add", name: "Sheet2" },
+            { op: "set", sheet: "Sheet2", range: "A1", text: "other" },
+        ]),
+    );
+    // (Named, as Excel 2010 and later save it.)
+    const controls = JSON.parse(Book.controls(file, JSON.stringify(["Sheet1"]))) as Record<string, { name: string }[]>;
+    assert.deepEqual(
+        controls.Sheet1.map((c) => c.name),
+        ["チェック 1"],
+    );
+    const view = { name: "Boxed.xlsx", excel: true, run: true, drawings: file };
+    const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Boxed.xlsx", data: file }], target: "" }, () => {}, undefined, undefined, undefined, view);
+    type Sheet = { name: string; objects?: { name?: string; html: string }[]; head?: { objects?: { name?: string; html: string }[] } };
+    const sheets = (json: string) => (JSON.parse(json) as { sheets: Sheet[] }).sheets;
+    const start = session.request({ op: "start" });
+    assert.equal(start.reply.ok, true, JSON.stringify(start.reply));
+    const box = sheets(start.snapshot!.view!.json)[0].objects![0];
+    const checked = session.request({ op: "run", entry: "Main.check" });
+    assert.equal(checked.reply.ok, true, JSON.stringify(checked.reply));
+    assert.equal(checked.snapshot!.view!.full, false);
+    const patch = sheets(checked.snapshot!.view!.json);
+    assert.deepEqual(
+        patch.map((s) => s.name),
+        ["Sheet1"],
+    );
+    assert.ok(patch[0].head!.objects, JSON.stringify(patch[0].head));
+    assert.notEqual(patch[0].head!.objects![0].html, box.html);
+});
+
+test("RAS on web: the controls the program adds and moves are drawn while it runs", () => {
+    const toml = '[project]\nname = "Added"\nworkbook = "Added.xlsx"\n';
+    const files = [
+        {
+            path: "src/main.ras",
+            text: [
+                "export function add() {",
+                "    const c = Sheet1.shapes.addFormControl(xlCheckBox, 100, 30, 80, 18);",
+                '    c.controlFormat.linkedCell = "A1";',
+                '    Sheet1.oleObjects.add("Forms.CommandButton.1", undefined, undefined, undefined, undefined, undefined, undefined, 100, 80, 90, 24);',
+                "}",
+                "export function move() {",
+                "    Sheet1.shapes(1).left = 200;",
+                "}",
+                "",
+            ].join("\n"),
+        },
+    ];
+    const out = JSON.parse(compile(JSON.stringify({ files, toml, sheets: ["Sheet1"], js: true })));
+    assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
+    const file = book();
+    const view = { name: "Added.xlsx", excel: true, run: true, drawings: file };
+    const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Added.xlsx", data: file }], target: "" }, () => {}, undefined, undefined, undefined, view);
+    type Obj = { name?: string; left?: number; html: string };
+    type Sheet = { name: string; objects?: Obj[]; head?: { objects?: Obj[] } };
+    const objects = (r: ReturnType<typeof session.request>) => {
+        const s = (JSON.parse(r.snapshot!.view!.json) as { sheets: Sheet[] }).sheets.find((x) => x.name === "Sheet1")!;
+        return (s.head?.objects ?? s.objects)!;
+    };
+    assert.equal(session.request({ op: "start" }).reply.ok, true);
+    const added = session.request({ op: "run", entry: "Main.add" });
+    assert.equal(added.reply.ok, true, JSON.stringify(added.reply));
+    const drawn = objects(added);
+    assert.deepEqual(
+        drawn.map((o) => o.name),
+        ["Check Box 1", "CommandButton1"],
+        JSON.stringify(drawn).slice(0, 2000),
+    );
+    // Clicked on the page: the program's control.
+    const clicked = session.request({ op: "macro", sheet: "Sheet1", object: "Check Box 1", macro: "", action: null });
+    assert.equal(clicked.reply.ok, true, JSON.stringify(clicked.reply));
+    const moved = session.request({ op: "run", entry: "Main.move" });
+    assert.equal(moved.reply.ok, true, JSON.stringify(moved.reply));
+    assert.equal(moved.snapshot!.view!.full, false);
+    const now = objects(moved);
+    assert.notDeepEqual(now[0], drawn[0]);
+    assert.equal(session.exited, null);
+});
+
+test("RAS on web: cells typed into the program's workbook are made in place as without it: its input rules, Calculate then Change", () => {
+    const toml = '[project]\nname = "Typed"\nworkbook = "Typed.xlsx"\n';
+    const files = [
+        {
+            path: "objects/Sheet1.ras",
+            text: '@on("Worksheet.Calculate")\nfunction calculated() {\n    console.log("calculate");\n}\n@on("Worksheet.Change")\nfunction changed(target: Excel.Range) {\n    console.log(`change ${target.address}`);\n}\n',
+        },
+    ];
+    const out = JSON.parse(compile(JSON.stringify({ files, toml, sheets: ["Sheet1"], js: true })));
+    assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
+    const file = editBook(
+        book(),
+        JSON.stringify([
+            { op: "set", sheet: "Sheet1", range: "C1", text: "=A1*2" },
+            { op: "validation", sheet: "Sheet1", range: "A5", type: "whole", operator: "between", formula1: "1", formula2: "100" },
+        ]),
+    );
+    const printed: string[] = [];
+    const view = { name: "Typed.xlsx", excel: true, run: true, drawings: file };
+    const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Typed.xlsx", data: file }], target: "" }, (_s, t) => printed.push(t), undefined, undefined, undefined, view);
+    assert.equal(session.request({ op: "start" }).reply.ok, true);
+    printed.length = 0;
+    const typed = session.request({ op: "edit", edits: JSON.stringify([{ op: "set", sheet: "Sheet1", range: "A1", text: "3" }]), changes: [{ sheet: "Sheet1", ranges: ["A1"] }] });
+    assert.equal(typed.reply.ok, true, JSON.stringify(typed.reply));
+    assert.deepEqual(printed.join("").trim().split("\n"), ["calculate", "change $A$1"]);
+    const cells = (JSON.parse(typed.snapshot!.view!.json) as { sheets: { cells: { r: number; c: number; t: string }[] }[] }).sheets[0].cells;
+    assert.equal(cells.find((x) => x.r === 0 && x.c === 2)?.t, "6");
+    assert.equal(typeof typed.undo, "number");
+    // What its input rule does not take: refused, nothing changed, no event.
+    printed.length = 0;
+    const refused = session.request({ op: "edit", edits: JSON.stringify([{ op: "set", sheet: "Sheet1", range: "A5", text: "abc" }, { op: "validate", sheet: "Sheet1", range: "A5" }]), changes: [{ sheet: "Sheet1", ranges: ["A5"] }] });
+    assert.equal(refused.reply.taken, false);
+    assert.ok(refused.reply.refused, JSON.stringify(refused.reply));
+    assert.equal(printed.join(""), "");
     assert.equal(session.exited, null);
 });
 

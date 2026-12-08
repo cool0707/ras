@@ -202,7 +202,7 @@ impl Book {
         self.relayout(si);
         self.names = Names::default();
         self.pending.clear();
-        self.rebuild = true;
+        self.rebuild_all();
         Ok(())
     }
 
@@ -327,12 +327,22 @@ impl Book {
                     Some((at, new))
                 })
                 .collect();
+            let mut written = Vec::with_capacity(changes.len());
             for (at, formula) in changes {
                 if let Some(c) = sh.cells.get_mut(at) {
-                    c.formula = Some(Arc::new(formula));
+                    let old = c.formula.replace(Arc::new(formula));
+                    if let Some(kept) = &mut self.refs_kept {
+                        kept.cells.push((si, at, old));
+                    }
+                    written.push(at);
                 }
             }
+            // (Their formulas are written otherwise: drawn again.)
+            if let Some(t) = &mut self.touched {
+                t.extend(written.into_iter().map(|at| (si, at)));
+            }
         }
+        let names_before = self.model.names.clone();
         for n in &mut self.model.names {
             let host = n
                 .scope
@@ -346,7 +356,17 @@ impl Book {
             }
         }
         self.names = Names::default();
-        self.rebuild = true;
+        if self.model.names == names_before {
+            self.rebuild_values();
+        } else {
+            // (The names the page lists are others.)
+            if let Some(kept) = &mut self.refs_kept
+                && kept.names.is_none()
+            {
+                kept.names = Some(names_before);
+            }
+            self.rebuild_all();
+        }
     }
 
     /// Gives the cells inserted the format of the line before them (above, or to the left), or

@@ -5,8 +5,9 @@
 //! LibreOffice read), and, as Excel 2010 and later save it, an entry of the sheet's `<controls>`
 //! (its name and anchor), its properties (`xl/ctrlProps/ctrlProp<n>.xml`) and a hidden mirror in
 //! the sheet's drawing (`a14:compatExt`). A control is changed in all the places it is in. A new
-//! one is written as the sheet keeps the others: in VML alone on a sheet without `<controls>`
-//! (as Excel 2007 and XlsxWriter write them), in all four on one with them.
+//! one is written as the sheet keeps the others: in VML alone on a sheet whose controls are in
+//! VML alone (as Excel 2007 and XlsxWriter write them), else in all four as Excel 2010 and later
+//! save it (its name is kept in `<controls>` and in its mirror: one in VML alone has none).
 //!
 //! An ActiveX control (開発 > 挿入 > ActiveX コントロール) is kept in its part
 //! (`xl/activeX/activeX<n>.xml`) and data (`activeX<n>.bin`), an entry of `<controls>` and a
@@ -2586,7 +2587,7 @@ pub(super) fn add(bytes: &[u8], sheet: &str, c: &FormControl) -> Result<Vec<u8>>
     let b = box_of(&sizes, &c.place, k.size);
     let b = (b.0, b.1, b.2.max(b.0 + 1.0), b.3.max(b.1 + 1.0));
     let mut s = Sheet::open(bytes, sheet)?;
-    let full = sheet_controls(&tree(&s.doc, &s.part)?).is_some();
+    let full = sheet_controls(&tree(&s.doc, &s.part)?).is_some() || !in_vml_alone(&mut s)?;
 
     // Its VML shape, after the others.
     let n = new_shape(&mut s)?;
@@ -2677,6 +2678,20 @@ pub(super) fn add(bytes: &[u8], sheet: &str, c: &FormControl) -> Result<Vec<u8>>
     }
     let doc = s.doc.clone();
     s.finish(Some(doc))
+}
+
+/// Whether the sheet has form controls in its VML drawing alone (no `<controls>`: as Excel 2007
+/// and XlsxWriter write them), which a new one is written as.
+fn in_vml_alone(s: &mut Sheet) -> Result<bool> {
+    let (_, doc) = vml_now(s)?;
+    let Some(root) = scan::tree(&doc, &[]) else {
+        return Ok(false);
+    };
+    let mut shapes = Vec::new();
+    vml_shapes(&root, &mut shapes);
+    Ok(shapes
+        .iter()
+        .any(|sh| !matches!(object_type(&doc, sh).as_str(), "" | "Note" | "Pict")))
 }
 
 /// A new control's place in the sheet's VML drawing: the drawing and its text, its shape number

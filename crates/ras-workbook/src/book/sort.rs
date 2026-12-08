@@ -274,8 +274,9 @@ impl Book {
             changed |= self.hide(si, columns, i, hidden);
         }
         if changed {
-            // SUBTOTAL and AGGREGATE leave hidden rows out.
-            self.rebuild = true;
+            // SUBTOTAL and AGGREGATE leave hidden rows out: what they give changes, nothing
+            // else.
+            self.rebuild_values();
             self.outline_hidden(si, columns, lo, hi);
         }
         Ok(())
@@ -1091,7 +1092,7 @@ impl Book {
             changed |= self.hide(si, false, row, !show);
         }
         if changed {
-            self.rebuild = true;
+            self.rebuild_all();
         }
     }
 
@@ -1129,7 +1130,7 @@ impl Book {
             }
         }
         if changed {
-            self.rebuild = true;
+            self.rebuild_all();
         }
     }
 
@@ -1237,7 +1238,7 @@ impl Book {
                 );
             }
             if changed {
-                self.rebuild = true;
+                self.rebuild_all();
             }
             return Ok(());
         };
