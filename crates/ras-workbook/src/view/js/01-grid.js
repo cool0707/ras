@@ -43,7 +43,9 @@
     // What is kept when the page is drawn again (the editor redraws it at every stop).
     // The editor is VS Code's (its webview), or, with `host: "parent"`, the page that holds this
     // one in a frame (the playground): what is posted goes to it as `{ rasView: message }`, and
-    // what is kept is kept in the session's storage.
+    // what is kept is kept in the session's storage. In a frame without storage (RAS on web's,
+    // sandboxed), the page that holds it keeps it: posted (`{ type: "state", state }`), and
+    // given back to the page drawn again (`window.RAS_VIEW_STATE`).
     const parentHost = () => {
         const key = "ras-view-state";
         return {
@@ -52,14 +54,14 @@
                 try {
                     return JSON.parse(sessionStorage.getItem(key) || "null");
                 } catch {
-                    return null;
+                    return window.RAS_VIEW_STATE || null;
                 }
             },
             setState: (state) => {
                 try {
                     sessionStorage.setItem(key, JSON.stringify(state));
                 } catch {
-                    // Then it is not kept.
+                    window.parent.postMessage({ rasView: { type: "state", state } }, "*");
                 }
             },
         };
@@ -569,7 +571,8 @@
         fillNames(sheet);
         $("fx").textContent = "";
         $("note").hidden = !sheet.truncated;
-        $("note").textContent = sheet.truncated ? T(`使用範囲 ${sheet.usedRange} のうち、${sheet.rows} 行 × ${sheet.cols} 列までを表示しています（--all ですべて表示します）`, `Showing up to ${sheet.rows} rows × ${sheet.cols} columns of the used range ${sheet.usedRange} (--all shows everything)`) : "";
+        const all = data.excel ? "" : T("（--all ですべて表示します）", " (--all shows everything)");
+        $("note").textContent = sheet.truncated ? T(`使用範囲 ${sheet.usedRange} のうち、${sheet.rows} 行 × ${sheet.cols} 列までを表示しています${all}`, `Showing up to ${sheet.rows} rows × ${sheet.cols} columns of the used range ${sheet.usedRange}${all}`) : "";
         for (const b of $("tabs").children) b.classList.toggle("on", b.sheet === sheet);
         const cells = new Map();
         const filled = new Set();
@@ -839,8 +842,54 @@
                 td.classList.add("haserr");
                 td.appendChild(el("span", "errmark"));
             }
-            if (r < fr || c < fc) pinCell(td);
+            if (r < fr || c < fc) {
+                pinCell(td);
+                frozenBorders(td, i);
+            }
             if (cell || was || merged || td.note || td.thread) v.byAddress.set(a, td);
+        }
+
+        // A cell of the panes frozen draws its borders itself, as shadows inside it: the
+        // borders of a table whose borders collapse are drawn where the cell would be without
+        // scrolling, and what scrolls under the panes would show through them. Its right and
+        // bottom borders (or the left and top ones of the cells next to it) are drawn on its
+        // last pixels, as the gridlines are; the left and top ones only at the sheet's edges
+        // (the cells before it draw them). Dashed and dotted lines are drawn solid.
+        const scratch = document.createElement("div");
+        function sideOf(style, side) {
+            const kind = style[`border${side}Style`];
+            if (!kind || kind === "none" || kind === "hidden") return null;
+            return { kind, width: parseFloat(style[`border${side}Width`]) || 1, color: style[`border${side}Color`] || "#000" };
+        }
+        function sideAt(r, c, side) {
+            const cell = cells.get(r * KEY + c);
+            if (!cell || !cell.s) return null;
+            scratch.style.cssText = sheet.styles[cell.s];
+            return sideOf(scratch.style, side);
+        }
+        function frozenBorders(td, i) {
+            const own = td.style;
+            const next = v.cols[i + (td.colSpan || 1)];
+            const sides = [
+                [sideOf(own, "Right") || (next !== undefined ? sideAt(td.r, next, "Left") : null), -1, 0],
+                [sideOf(own, "Bottom") || sideAt(td.r + (td.rowSpan || 1), td.c, "Top"), 0, -1],
+                [i === 0 ? sideOf(own, "Left") : null, 1, 0],
+                [td.r === 0 ? sideOf(own, "Top") : null, 0, 1],
+            ];
+            const shadows = [];
+            const fill = own.backgroundColor || "#fff";
+            for (const [b, dx, dy] of sides) {
+                if (!b) continue;
+                const line = (w, color) => shadows.push(`inset ${dx * w}px ${dy * w}px 0 0 ${color}`);
+                if (b.kind === "double") {
+                    // (Two lines: the cell's fill between them.)
+                    line(1, b.color);
+                    line(2, fill);
+                    line(3, b.color);
+                } else line(Math.round(b.width), b.color);
+            }
+            own.borderStyle = "hidden";
+            if (shadows.length) own.boxShadow = [own.boxShadow, ...shadows].filter((x) => x && x !== "none").join(", ");
         }
 
         // A cell of the panes frozen: where it stays (known once the cells before it are drawn).
@@ -914,13 +963,13 @@
             v.lefts[c] = x;
             x += Math.max(0, width(sheet, c));
         }
-        // The cells of the sheet, then as many empty ones as the window shows.
-        for (let c = 0; c < sheet.cols; c++) addCol(c);
-        for (let r = 0; r < sheet.rows; r++) addRow(r);
+        // As many rows and columns as the window shows (of the cells, then empty ones), more as
+        // the sheet is scrolled: a large sheet is drawn as far as it is seen.
         sizeHead();
         Object.assign(v, { addRow, addCol, sizeHead });
         v.fill = function fill() {
             let more = false;
+            const rowsBefore = v.nrows;
             const z = v.zoom || 1;
             const right = (grid.scrollLeft + grid.clientWidth + AHEAD) / z;
             while (v.ncols < sheet.maxCols && v.head + v.width < right) {
@@ -936,6 +985,8 @@
                 more = true;
             }
             if (more) sizeHead();
+            // (Text of the rows added runs over their empty cells; at the first drawing, after it.)
+            if (v.nrows !== rowsBefore && v.drawn) overflow(v, rowsBefore);
         };
         v.fill();
         // The frozen rows start under the column headers, as tall as they are drawn.
@@ -948,6 +999,7 @@
             for (const x of table.querySelectorAll("td.fzr, th.fzr")) x.style.top = `${v.tops[x.r] || 0}px`;
         }
         overflow(v);
+        v.drawn = true;
         placeObjects(v);
         placeFrozenLines(v);
         placePages(v);
@@ -970,11 +1022,13 @@
 
     // Text that runs over empty cells hides their gridlines, as far as it reaches; it stops at the
     // first cell that is not empty.
-    function overflow(v) {
+    // `from`: the rows from it (those drawn after the others).
+    function overflow(v, from = 0) {
         const sheet = v.sheet;
-        const cells = new Set(sheet.cells.filter((c) => c.t !== undefined && c.t !== "").map((c) => c.r * KEY + c.c));
+        const cells = v.filled;
         const runs = [];
         for (const [r, tr] of v.rows) {
+            if (r < from) continue;
             for (const td of tr.querySelectorAll("td.ov")) {
                 const c = td.c;
                 const left = td.classList.contains("ovl");
@@ -1075,7 +1129,7 @@
     let zoomTimer = 0;
     function saveZoomSoon(pct) {
         clearTimeout(zoomTimer);
-        if (!editable || runMode) return;
+        if (!editable || runLocked()) return;
         const sheet = view.sheet;
         zoomTimer = setTimeout(() => {
             if (view && view.sheet === sheet && (sheet.zoom || 100) !== pct && !busy && !entry && !moving) saveView({ zoom: pct });

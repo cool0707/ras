@@ -6,7 +6,13 @@
 // RAS on web (app/) runs the macros of workbooks from others: its page and its worker get a
 // Content-Security-Policy too. The worker, where the macros run, reaches nothing outside the
 // page (no network, no other scripts); the page's frames are of the same origin.
+//
+// What is loaded is kept (the cache `ras-offline`), and given when the network cannot: the pages
+// open offline once they were opened (RAS on web installed as an app). The network comes first,
+// so a new build is used as soon as it is published; the files of an earlier build (`?v=<id>`)
+// are dropped when those of a new one are kept.
 const APP = new URL("app/", self.registration.scope).pathname;
+const CACHE = "ras-offline";
 const APP_PAGE = [
     "default-src 'self'",
     "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
@@ -24,12 +30,38 @@ const APP_PAGE = [
 const APP_WORKER = ["default-src 'none'", "script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'", "connect-src 'none'", "worker-src 'none'"].join("; ");
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+
+/** Keeps a response of the site for offline use, in place of the same file of another build. */
+async function keep(request, response) {
+    const cache = await caches.open(CACHE);
+    const url = new URL(request.url);
+    for (const old of await cache.keys()) {
+        const o = new URL(old.url);
+        if (o.pathname === url.pathname && o.search !== url.search) await cache.delete(old);
+    }
+    await cache.put(request, response);
+}
+
+/** The network's response, else the one kept (offline). */
+async function load(event) {
+    const request = event.request;
+    try {
+        const response = await fetch(request);
+        if (request.method === "GET" && response.ok && response.type === "basic" && !request.headers.has("range")) event.waitUntil(keep(request, response.clone()).catch(() => {}));
+        return response;
+    } catch (e) {
+        const kept = request.method === "GET" ? await caches.match(request) : undefined;
+        if (!kept) throw e;
+        return kept;
+    }
+}
+
 self.addEventListener("fetch", (event) => {
     const request = event.request;
     if (request.cache === "only-if-cached" && request.mode !== "same-origin") return;
     if (new URL(request.url).origin !== self.location.origin) return;
     event.respondWith(
-        fetch(request).then((response) => {
+        load(event).then((response) => {
             if (response.status === 0) return response;
             const headers = new Headers(response.headers);
             headers.set("Cross-Origin-Embedder-Policy", "require-corp");

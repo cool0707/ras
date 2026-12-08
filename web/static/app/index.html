@@ -10,6 +10,8 @@
 <meta name="description" content="RAS で作ったマクロ有効ブック（ras pack --web）を、Excel なしでブラウザーの中で開いて動かします。" data-i18n-content="Open and run macro-enabled workbooks made with RAS (ras pack --web) in the browser, without Excel.">
 <link rel="icon" type="image/png" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
+<!-- Installed (PWA): opened offline, and the workbooks of the system opened with it (file_handlers). -->
+<link rel="manifest" href="app/manifest.webmanifest">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="webapp.css">
 </head>
@@ -20,6 +22,7 @@
     <button id="open" title="ブックを開く（Ctrl+O）" data-i18n-title="Open a workbook (Ctrl+O)" data-i18n="Open…">開く…</button>
     <button id="save" title="ブックを保存する（Ctrl+S）" data-i18n-title="Save the workbook (Ctrl+S)" data-i18n="Save" disabled>保存</button>
     <button id="macros" title="マクロの一覧から実行する（Alt+F8）" data-i18n-title="Run a macro from the list (Alt+F8)" data-i18n="Macros…" disabled>マクロ…</button>
+    <button id="files" title="マクロが作ったファイルをダウンロードする" data-i18n-title="Download the files the macros made" hidden>ファイル</button>
     <button id="output-toggle" title="プログラムの出力（debug.print）とエラーを表示する" data-i18n-title="Show the program's output (debug.print) and errors" aria-pressed="false" data-i18n="Output">出力</button>
   </div>
   <span id="book-name" class="book-name"></span>
@@ -30,6 +33,7 @@
 <div id="notice" class="notice" role="status" hidden>
   <span id="notice-text" class="notice-text"></span>
   <span id="notice-buttons" class="notice-buttons"></span>
+  <button id="notice-close" class="notice-close" type="button" aria-label="閉じる" data-i18n-aria-label="Close" title="閉じる" data-i18n-title="Close">×</button>
 </div>
 <main class="webapp-main">
   <section id="welcome" class="welcome">

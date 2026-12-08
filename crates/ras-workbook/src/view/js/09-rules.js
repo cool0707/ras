@@ -852,7 +852,7 @@
     // "シート構成とウィンドウの保護": a password (asked again); on a protected workbook, the
     // protection is taken off (with its password, when it has one).
     function askProtectBook() {
-        if (!editable || busy || runMode) return;
+        if (!editable || busy || runLocked()) return;
         if (entry) commit(null);
         if (bookProtection) {
             const op = { op: "protectWorkbook", on: false, password: "" };
@@ -920,11 +920,19 @@
         remember({ sheet: next.name });
         postEdit([{ op: "sheetVisible", sheet: sheet.name, visible: false }]);
     }
+    // A sheet with a tab: all of them, except the hidden ones where the workbook is used as in
+    // Excel (`data.excel`: RAS on web), whose "再表示…" shows them again but never the very hidden.
+    function hasTab(sheet) {
+        return !data.excel || sheet.visible === "visible";
+    }
+    function unhidable(sheet) {
+        return data.excel ? sheet.visible === "hidden" : sheet.visible !== "visible";
+    }
     // "シートの再表示": the hidden sheets, any of them shown again.
     function askUnhideSheets() {
         if (structureLocked()) return;
         if (!editable || busy) return;
-        const hidden = data.sheets.filter((s) => s.visible !== "visible");
+        const hidden = data.sheets.filter(unhidable);
         if (!hidden.length) return;
         const form = openDialog(T("再表示", "Unhide"), "unhidedlg");
         form.appendChild(el("div", "lbl", T("表示するシートを選択してください:", "Unhide sheet:")));

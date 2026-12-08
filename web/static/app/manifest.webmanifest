@@ -1,0 +1,22 @@
+{
+  "name": "RAS on web",
+  "short_name": "RAS on web",
+  "description": "Open and run macro-enabled workbooks made with RAS (ras pack --web) in the browser, without Excel.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#e4501a",
+  "icons": [{ "src": "../icon.png", "sizes": "256x256", "type": "image/png", "purpose": "any" }],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "application/vnd.ms-excel.sheet.macroEnabled.12": [".xlsm"],
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"]
+      },
+      "launch_type": "single-client"
+    }
+  ]
+}

@@ -11,7 +11,7 @@
             showError(PROTECTED);
             return false;
         }
-        if (runMode) return runEdit(ops);
+        if (runLocked()) return runEdit(ops);
         if (!keepClip) setClip(null);
         setBusy(true);
         vscode.postMessage({ type: "edit", ops });
@@ -19,7 +19,7 @@
     }
     function postHistory(type) {
         if (!editable || busy) return;
-        if (runMode) {
+        if (runLocked()) {
             showError(T("実行モードでは、元に戻す・やり直しはできません。", "Undo and redo are not available in run mode."));
             return;
         }
@@ -61,7 +61,13 @@
         const m = e.data;
         if (m && m.type === "events") {
             if (m.on) enableEvents();
+            // (The host makes every edit on the workbook the program runs on: RAS on web.)
+            runEdits = !!m.edits;
+            if (Array.isArray(m.keys)) onKeys = new Set(m.keys);
             setRunMode(!!m.run, m.session);
+        } else if (m && m.type === "keys") {
+            // The keys `Application.OnKey` was asked for (RAS on web): pressed, the host is told.
+            onKeys = new Set(Array.isArray(m.keys) ? m.keys : []);
         } else if (m && m.type === "runDone") {
             runDone(m);
         } else if (m && m.type === "fonts") {

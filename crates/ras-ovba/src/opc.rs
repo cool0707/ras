@@ -877,6 +877,12 @@ pub fn workbook_custom_ui(book: &std::path::Path) -> Result<Option<String>, Ovba
     read_custom_ui(&mut package)
 }
 
+/// The ribbon XML (`customUI`) of a workbook's bytes, `None` when it has none (RAS on web draws it).
+pub fn workbook_custom_ui_bytes(bytes: &[u8]) -> Result<Option<String>, OvbaError> {
+    let mut package = Package::open(bytes.to_vec())?;
+    read_custom_ui(&mut package)
+}
+
 /// The class ids of the Microsoft Forms controls a sheet can have: (class id, the name of the
 /// control). The one table of them: what reads a workbook's controls for the compiler (here)
 /// and the Excel compatibility layer (`ras-workbook`) both take it.

@@ -2,17 +2,19 @@
 // run in the browser. Its embedded sources are compiled here (the debug build, JavaScript) and the
 // program runs in a worker on the stand-in for Excel, as the run mode of the playground's book tab
 // runs it (`ras-main.js --serve`): what is done on the sheet raises its events, its buttons and
-// controls run its macros, and the list of macros (Alt+F8) runs one by name. The workbook is
-// saved with its VBA project, its ribbon and the embedded sources kept.
+// controls run its macros, and the list of macros (Alt+F8) runs one by name. While it runs, the
+// page's edits are made on the workbook it runs on (typed in, or made on the file and read again),
+// without stopping it. The workbook is saved with its VBA project, its ribbon, its drawings and
+// the embedded sources kept.
 //
 // The macros run only after the user enables them (the trust bar), and in a worker that the
 // service worker (sw.js) gives a Content-Security-Policy without network access.
 
-import init, { Book, compile, editBook, keepParts, rasVersion, readWeb, set_language as setLanguage, sheetControls, viewPage, viewRunPage } from "../../pkg/ras_wasm.js";
+import init, { Book, compile, editBook, keepParts, rasVersion, readWeb, set_language as setLanguage, sheetControls, viewPageData, viewPageOf, viewRunData } from "../../pkg/ras_wasm.js";
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
-import type { ServeReply, ServeSnapshot } from "../runtime/run";
+import type { PrintRequest, ServeReply, ServeSnapshot, WrittenFile } from "../runtime/run";
 import { $, answer, download, el, pick, showDialog } from "../ui";
 import { versioned } from "../versioned";
 import type { FromWorker, ToWorker } from "../worker";
@@ -32,11 +34,15 @@ interface WebInfo {
 
 /** The workbook open in the page. */
 interface OpenBook {
+    /** Counted: each workbook opened has its own. */
+    id: number;
     name: string;
-    /** As it is now (the edits made with the macros disabled, what the program left in it). */
+    /**
+     * As it is now, as a file; while the program runs, the file of the last edit made on the
+     * page: what the program does not write (its drawings, its VBA project) comes from it, its
+     * cells from the program (`current`).
+     */
     bytes: Uint8Array;
-    /** As it was read: the parts a save keeps (the embedded sources, the ribbon) come from it. */
-    original: Uint8Array;
     /** Where it came from, where the browser can write it back (File System Access API). */
     handle: FileSystemFileHandle | null;
     web: WebInfo;
@@ -54,6 +60,16 @@ interface Session {
     next: number;
     /** The errors to show on the page drawn again. */
     report: string[];
+    /** The keys the program's `Application.OnKey` takes (`ctrl+shift+A`): the sheet's page tells when one is pressed. */
+    keys: string[];
+    /**
+     * The workbook's ribbon: what its callbacks gave (null: to be asked again, as the program's
+     * `Invalidate` asks) and what the user changed of its controls (a toggle pressed, an item
+     * chosen; the page takes back what a callback answers again), whether its `onLoad` was called, the revision the program told last.
+     */
+    ribbon: { values: Record<string, unknown> | null; local: Record<string, unknown>; loaded: boolean; rev: number };
+    /** The sheets the program printed (`PrintOut`, `PrintPreview`), for the page drawn to print once it is ready. */
+    prints: PrintRequest[];
 }
 
 const TRUSTED = "ras-web:trusted";
@@ -61,13 +77,29 @@ const XLSM = "application/vnd.ms-excel.sheet.macroEnabled.12";
 
 let wasmModule: WebAssembly.Module;
 let book: OpenBook | null = null;
+let bookIds = 0;
 /** The macros of the open workbook: compiled (enabled) or not. */
 let program: { js: { path: string; text: string }[]; entries: string[] } | null = null;
 let session: Session | null = null;
 let sessionIds = 0;
 let formPanels: FormPanels | null = null;
 let dirty = false;
+/**
+ * What the sheet's page keeps when it is drawn again (the tab of the ribbon, where it was
+ * scrolled to…): it cannot keep it itself (the frame is sandboxed, without storage), so it
+ * posts it here, and it is given to the next page drawn (`window.RAS_VIEW_STATE`).
+ */
+let viewState: unknown = null;
+/**
+ * The workbook as it was before each edit (as a file), to undo and redo. What the macros change
+ * (a macro run, a button clicked, the handler of an event other than `Change`) clears them, as
+ * a macro clears Excel's.
+ */
 const history: { undo: Uint8Array[]; redo: Uint8Array[] } = { undo: [], redo: [] };
+/** While the program runs: the run mode of the page (what is done raises its events), else its design mode (the objects are edited). */
+let running = true;
+/** The files of the edits handed to the program (`reload`), counted. */
+let editFiles = 0;
 
 // ---------------------------------------------------------------------------- the bars
 
@@ -116,9 +148,11 @@ function renderTitle() {
     const name = book ? `${book.name}${dirty ? " *" : ""}` : "";
     $("book-name").textContent = book
         ? session
-            ? t(`${name}（マクロ有効・実行モード）`, `${name} (macros enabled, run mode)`)
+            ? running
+                ? t(`${name}（マクロ有効・実行モード）`, `${name} (macros enabled, run mode)`)
+                : t(`${name}（マクロ有効・デザイン モード）`, `${name} (macros enabled, design mode)`)
             : program
-              ? t(`${name}（マクロ有効・編集モード）`, `${name} (macros enabled, edit mode)`)
+              ? t(`${name}（マクロ有効・停止中）`, `${name} (macros enabled, stopped)`)
               : name
         : "";
     document.title = book ? `${name} - RAS on web` : "RAS on web";
@@ -160,13 +194,20 @@ async function openFile(file: File, handle: FileSystemFileHandle | null = null) 
     program = null;
     history.undo = [];
     history.redo = [];
+    macroFiles.clear();
+    chosenFiles = [];
+    renderFiles();
+    viewState = null;
     let web: WebInfo;
     try {
         web = JSON.parse(readWeb(bytes)) as WebInfo;
     } catch (e) {
         web = { error: String((e as Error).message || e) };
     }
-    book = { name: file.name, bytes, original: bytes, handle, web };
+    // Packed by an earlier version whose page the site keeps: opened there (as that version compiles it).
+    const page = pageFor(web);
+    if (page && (await handOver(page, file.name, bytes, handle))) return;
+    book = { id: ++bookIds, name: file.name, bytes, handle, web };
     dirty = false;
     $("output").textContent = "";
     $("welcome").hidden = true;
@@ -175,6 +216,86 @@ async function openFile(file: File, handle: FileSystemFileHandle | null = null) 
     renderBook();
     if (web.embedded && web.sha256 && trustedList().includes(web.sha256)) await enableMacros(false);
     else showTrustBar();
+}
+
+// ---------------------------------------------------------------------------- the pages of the versions
+
+/**
+ * The pages of RAS on web of the earlier versions the site keeps (`app/versions.json`, made where
+ * the site is built: web/scripts/versions.mjs): by the minor version, the page (from app/).
+ */
+let versions: Record<string, { version: string; page: string }> = {};
+const minorOf = (v: string) => v.split(".").slice(0, 2).join(".");
+
+async function loadVersions() {
+    try {
+        const r = await fetch("app/versions.json", { cache: "no-cache" });
+        if (r.ok) versions = ((await r.json()) as { versions?: typeof versions }).versions ?? {};
+    } catch {
+        // (None: the page of this version only.)
+    }
+}
+
+/** The page of the version that packed the workbook (its manifest.json's `ras`), when it is not this one and the site keeps it. */
+function pageFor(web: WebInfo): string | null {
+    if (!web.embedded || !web.ras) return null;
+    const v = minorOf(web.ras);
+    if (v === minorOf(rasVersion())) return null;
+    return versions[v]?.page ?? null;
+}
+
+const HANDOVER_DB = "ras-web";
+const HANDOVER = "handover";
+
+function handoverDb(): Promise<IDBDatabase> {
+    return new Promise((resolve, reject) => {
+        const open = indexedDB.open(HANDOVER_DB, 1);
+        open.onupgradeneeded = () => open.result.createObjectStore(HANDOVER);
+        open.onsuccess = () => resolve(open.result);
+        open.onerror = () => reject(open.error);
+    });
+}
+
+/** A workbook handed to another version's page (`page`, from app/): kept for it (same origin), then that page opened. False if it cannot be. */
+async function handOver(page: string, name: string, bytes: Uint8Array, handle: FileSystemFileHandle | null): Promise<boolean> {
+    try {
+        const db = await handoverDb();
+        const key = crypto.randomUUID();
+        await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(HANDOVER, "readwrite");
+            tx.objectStore(HANDOVER).put({ name, bytes, handle, at: Date.now() }, key);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+        dirty = false;
+        location.assign(`app/${page}${location.search}#open=${key}`);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** The workbook another version's page handed to this one (`#open=<key>`), taken out of where it was kept. */
+async function takeHandedOver(key: string): Promise<{ name: string; bytes: Uint8Array; handle: FileSystemFileHandle | null } | null> {
+    try {
+        const db = await handoverDb();
+        const got = await new Promise<{ name: string; bytes: Uint8Array; handle: FileSystemFileHandle | null; at: number } | undefined>((resolve, reject) => {
+            const tx = db.transaction(HANDOVER, "readwrite");
+            const store = tx.objectStore(HANDOVER);
+            const req = store.get(key);
+            req.onsuccess = () => {
+                // (Taken once; and what was left there by a page that did not open, dropped.)
+                store.delete(key);
+                resolve(req.result);
+            };
+            tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+        return got ? { name: got.name, bytes: got.bytes, handle: got.handle ?? null } : null;
+    } catch {
+        return null;
+    }
 }
 
 /** What the bar says of the workbook's macros before they are enabled. */
@@ -324,7 +445,7 @@ async function startSession() {
     const panels = formPanels;
     // (The page's own worker URL under app/: sw.js gives it the Content-Security-Policy of RAS on web.)
     const worker = new Worker(versioned("app/worker.js"), { type: "module" });
-    const s: Session = { id: ++sessionIds, worker, bytes: opened.bytes, controls: null, sheet: null, waiting: new Map(), next: 1, report: [] };
+    const s: Session = { id: ++sessionIds, worker, bytes: opened.bytes, controls: null, sheet: null, waiting: new Map(), next: 1, report: [], keys: [], ribbon: { values: null, local: {}, loaded: false, rev: 0 }, prints: [] };
     const started = new Promise<Extract<FromWorker, { type: "reply" }>>((resolve, reject) => {
         s.waiting.set(0, resolve);
         worker.onmessage = async (e: MessageEvent<FromWorker>) => {
@@ -333,6 +454,8 @@ async function startSession() {
                 print(m.text, m.stream);
             } else if (m.type === "dialog") {
                 answer(shared, { value: await showDialog(m.dialog) });
+            } else if (m.type === "files") {
+                await fileDialog(shared, m);
             } else if (m.type === "form") {
                 panels.receive(m.message as RuntimeMessage);
             } else if (m.type === "formWait") {
@@ -355,7 +478,7 @@ async function startSession() {
             if (session === s) endSession(t(`マクロのプログラムが止まりました: ${e.message}`, `The program of the macros stopped: ${e.message}`));
         };
     });
-    worker.postMessage({ type: "serve", module: wasmModule, job: { kind: "serve", js: program.js, files: runFiles(opened), target: "" }, shared, forms, lang } satisfies ToWorker);
+    worker.postMessage({ type: "serve", module: wasmModule, job: { kind: "serve", js: program.js, files: runFiles(opened), target: "" }, shared, forms, lang, files: true } satisfies ToWorker);
     let r: Extract<FromWorker, { type: "reply" }>;
     try {
         r = await started;
@@ -379,6 +502,7 @@ async function startSession() {
     const entries = (r.reply as ServeReply & { entries?: unknown }).entries;
     if (Array.isArray(entries) && program) program.entries = entries.filter((x): x is string => typeof x === "string");
     session = s;
+    running = true;
     changed(s, r.reply, r.snapshot, null);
     s.report.push(...errors);
     renderTitle();
@@ -399,15 +523,37 @@ function runReport(reply: ServeReply): string[] {
 /**
  * What a reply changed: the workbook as the program has it (then unsaved), the sheet it made
  * active. True when the page has to be drawn again (`frame`: the page to tell the errors
- * otherwise).
+ * otherwise). `edited`: the reply of an edit made on the page (it does not clear the steps to
+ * undo, as what the macros did does).
  */
-function changed(s: Session, reply: ServeReply, snapshot: ServeSnapshot | null, frame: Window | null): boolean {
+function changed(s: Session, reply: ServeReply, snapshot: ServeSnapshot | null, frame: Window | null, edited = false): boolean {
+    if (reply.files) for (const f of reply.files) wrote(f);
+    const sheetPage = () => (session === s ? $<HTMLIFrameElement>("book").contentWindow : null);
+    const keys = reply.keys;
+    if (Array.isArray(keys) && keys.join("\n") !== s.keys.join("\n")) {
+        s.keys = keys;
+        sheetPage()?.postMessage({ type: "keys", keys }, "*");
+    }
+    // The program asked for the ribbon's callbacks again (`Invalidate`), or for one of its tabs.
+    const invalid = reply.ribbonRev !== undefined && reply.ribbonRev !== s.ribbon.rev;
+    if (invalid) {
+        s.ribbon.rev = reply.ribbonRev!;
+        s.ribbon.values = null;
+    }
+    if (invalid || reply.ribbonTab) sheetPage()?.postMessage({ type: "ribbonState", values: s.ribbon.values, tab: reply.ribbonTab ?? null }, "*");
+    // `ThisWorkbook.Save`: saved as the page saves it, once the workbook is as the program left it.
+    if (reply.saved && session === s) setTimeout(() => void saveBook(false, true), 0);
     const errors = runReport(reply);
     for (const e of errors) print(`${e}\n`, "stderr");
+    if (reply.prints?.length) s.prints.push(...reply.prints);
     const sheet = reply.where?.sheet ?? s.sheet;
     const redraw = !!snapshot || sheet !== s.sheet;
     if (snapshot) {
-        if (s.controls !== null || s.bytes !== book?.bytes) setDirty(true);
+        if (!edited) {
+            history.undo = [];
+            history.redo = [];
+        }
+        if (edited || s.controls !== null || s.bytes !== book?.bytes) setDirty(true);
         s.bytes = snapshot.bytes;
         s.controls = snapshot.controls;
     }
@@ -420,33 +566,65 @@ function changed(s: Session, reply: ServeReply, snapshot: ServeSnapshot | null, 
     } else if (errors.length) {
         toast(errors.join("\n"));
     }
+    if (session === s) flushPrints();
     return redraw;
 }
 
-/** A request to the program (what was done on the sheet, a macro run from the list). */
-function request(s: Session, req: Record<string, unknown>): Promise<Extract<FromWorker, { type: "reply" }>> {
+/** The sheets the program printed, printed by the page drawn once it is ready. */
+function flushPrints() {
+    const s = session;
+    if (!s || !s.prints.length || !drawn || !drawn.ready || !drawn.frame) return;
+    for (const p of s.prints.splice(0)) drawn.frame.postMessage({ type: "print", sheet: p.sheet, how: p.how, pages: p.pages ?? null }, "*");
+}
+
+/**
+ * A request to the program (what was done on the sheet, a macro run from the list); `file`: a
+ * workbook put where the program reads it, its path given as `req.file`.
+ */
+function request(s: Session, req: Record<string, unknown>, file?: { name: string; bytes: Uint8Array }): Promise<Extract<FromWorker, { type: "reply" }>> {
     const n = s.next++;
     return new Promise((resolve) => {
         s.waiting.set(n, resolve);
-        s.worker.postMessage({ type: "request", id: n, request: req } satisfies ToWorker);
+        s.worker.postMessage({ type: "request", id: n, request: req, file } satisfies ToWorker);
     });
 }
 
 /**
- * The program stopped (the run mode left, another workbook, an error). What it did to the
- * workbook stays in it, as a macro's changes stay in Excel's.
+ * The workbook as it is now, as a file: while the program runs, its cells as the program has
+ * them, with what it does not write (the drawings, the VBA project, the embedded sources) from
+ * the file of the last edit.
+ */
+function current(): Uint8Array {
+    if (!book) throw new Error("no workbook");
+    const s = session;
+    if (!s || s.bytes === book.bytes) return book.bytes;
+    return keepParts(book.bytes, s.bytes);
+}
+
+/** The program's workbook read again from `bytes` (an edit, an undo), then `Change` for `changes`. */
+function reload(s: Session, bytes: Uint8Array, changes: { sheet: string; ranges: string[] }[]): Promise<Extract<FromWorker, { type: "reply" }>> {
+    book!.bytes = bytes;
+    const ext = /\.xl[st]m$/i.test(book!.name) ? ".xlsm" : ".xlsx";
+    return request(s, { op: "reload", changes }, { name: `edit-${++editFiles}${ext}`, bytes: bytes.slice() });
+}
+
+/**
+ * The program stopped (it ended, another workbook, an error). What it did to the workbook
+ * stays in it, as a macro's changes stay in Excel's.
  */
 function endSession(message: string | null, render = true) {
     const s = session;
     if (!s) return;
+    if (book && s.bytes !== book.bytes) {
+        try {
+            book.bytes = current();
+        } catch {
+            book.bytes = s.bytes;
+        }
+    }
     session = null;
     s.worker.terminate();
     formPanels?.end();
-    if (book && s.bytes !== book.bytes) {
-        book.bytes = s.bytes;
-        history.undo = [];
-        history.redo = [];
-    }
     if (message) print(`${message}\n`);
     renderTitle();
     if (render) renderBook();
@@ -477,20 +655,48 @@ async function runMacro() {
 
 /** The page drawn again, made under the one shown: it takes its place when it is drawn. */
 let incoming: HTMLIFrameElement | null = null;
+/**
+ * The page drawn last: what for (`key`: the workbook, the program, its mode), its window, whether
+ * it said it is ready, its sheets as JSON by name. Drawn again for the same, it is given the data
+ * instead of being made again (`{ type: "data", data }`; the sheets that did not change only by
+ * their names), and draws again in place what changed.
+ */
+let drawn: { key: string; frame: Window | null; ready: boolean; sheets: Map<string, string> } | null = null;
 
 function renderBook() {
     if (!book) return;
+    const key = `${book.id}:${session ? `${session.id}:${running}` : "-"}`;
+    let json: string | null = null;
     let html: string;
     try {
-        html = session ? viewRunPage(session.bytes, book.name, book.bytes, session.sheet ?? undefined, session.controls ?? undefined) : viewPage(book.bytes, book.name, undefined, "", true);
+        json = session ? viewRunData(session.bytes, book.name, book.bytes, session.sheet ?? undefined, session.controls ?? undefined, running, true) : viewPageData(book.bytes, book.name, undefined, "", true, true);
+        html = "";
     } catch (e) {
         html = `<p style="font-family:sans-serif">${t("ブックを表示できません", "Cannot show the workbook")}: ${String((e as Error).message).replace(/[<&]/g, (c) => (c === "<" ? "&lt;" : "&amp;"))}</p>`;
     }
     const shown = $<HTMLIFrameElement>("book");
+    let sheets = new Map<string, string>();
+    if (json !== null) {
+        const data = JSON.parse(json) as { sheets: { name: string }[] };
+        sheets = new Map(data.sheets.map((x) => [x.name, JSON.stringify(x)]));
+        const was = drawn;
+        if (was && was.key === key && was.ready && was.frame && !incoming && shown.offsetParent && shown.contentWindow === was.frame) {
+            const before = was.sheets;
+            const out = { ...data, sheets: data.sheets.map((x) => (before.get(x.name) === sheets.get(x.name) ? { name: x.name, same: true } : x)) };
+            was.sheets = sheets;
+            was.frame.postMessage({ type: "data", data: out }, "*");
+            if (session && session.report.length) was.frame.postMessage({ type: "error", message: session.report.splice(0).join("\n") }, "*");
+            return;
+        }
+        html = viewPageOf(json);
+    }
+    // (Before the page's own script: what it kept when it was drawn last.)
+    if (viewState !== null) html = html.replace("<script>window.DATA = ", () => `<script>window.RAS_VIEW_STATE = ${JSON.stringify(viewState).replace(/</g, "\\u003c")};</script>\n<script>window.DATA = `);
     incoming?.remove();
     incoming = null;
     if (!shown.srcdoc || !shown.offsetParent) {
         shown.srcdoc = html;
+        drawn = { key, frame: shown.contentWindow, ready: false, sheets };
         return;
     }
     const next = shown.cloneNode(false) as HTMLIFrameElement;
@@ -512,6 +718,7 @@ function renderBook() {
     next.srcdoc = html;
     incoming = next;
     shown.after(next);
+    drawn = { key, frame: next.contentWindow, ready: false, sheets };
 }
 
 function frameOf(source: MessageEventSource | null): Window | null {
@@ -521,19 +728,195 @@ function frameOf(source: MessageEventSource | null): Window | null {
     return null;
 }
 
-/** An edit made with the macros not running: on the workbook's bytes, as a step to undo. */
-function edit(ops: unknown) {
-    if (!book) return;
-    const bytes = editBook(book.bytes, JSON.stringify(ops));
-    const shownOnly = Array.isArray(ops) && ops.length > 0 && ops.every((o) => (o as { op?: unknown }).op === "view");
-    if (!shownOnly) {
-        history.undo.push(book.bytes);
-        if (history.undo.length > 50) history.undo.shift();
-        history.redo = [];
-        setDirty(true);
+/** An edit of the page's: `{ op, sheet, ... }` (as `ras book edit` takes them). */
+interface EditOp {
+    op?: string;
+    sheet?: string;
+    range?: string;
+    text?: string;
+    from?: string;
+    to?: string;
+    at?: string;
+    rows?: unknown[][];
+}
+
+/** Cells typed into or cleared, all with one text: what the program is told as typing (`enter`). */
+function typedOf(ops: EditOp[]): { sheet: string; ranges: string[]; text: string } | null {
+    const cells = ops.filter((o) => o.op !== "validate");
+    const text = (o: EditOp) => (o.op === "clear" ? "" : (o.text ?? ""));
+    if (!cells.length || !cells.every((o) => (o.op === "set" || o.op === "clear") && typeof o.range === "string" && o.sheet === cells[0].sheet && text(o) === text(cells[0]))) return null;
+    if (typeof cells[0].sheet !== "string") return null;
+    return { sheet: cells[0].sheet, ranges: cells.map((o) => o.range!), text: text(cells[0]) };
+}
+
+/** A1 as (row, column), from 0. */
+function cellOf(a: string): [number, number] | null {
+    const m = /^\$?([A-Z]{1,3})\$?(\d+)$/i.exec(a.trim());
+    if (!m) return null;
+    const col = [...m[1].toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+    return [Number(m[2]) - 1, col];
+}
+
+function addressOf(r: number, c: number): string {
+    let col = "";
+    for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) col = String.fromCharCode(65 + ((n - 1) % 26)) + col;
+    return `${col}${r + 1}`;
+}
+
+/** The range of `rows` × `cols` cells from the cell `at` (`A1:B2`), or null. */
+function rangeFrom(at: string, rows: number, cols: number): string | null {
+    const a = cellOf(at.split(":")[0]);
+    if (!a || rows < 1 || cols < 1) return null;
+    return `${addressOf(a[0], a[1])}:${addressOf(a[0] + rows - 1, a[1] + cols - 1)}`;
+}
+
+/** The size of a range (`A1:B3`: 3 × 2), or null (whole rows or columns). */
+function sizeOf(range: string): [number, number] | null {
+    const [a, b] = range.split(":");
+    const p = cellOf(a);
+    const q = cellOf(b ?? a);
+    if (!p || !q) return null;
+    return [Math.abs(q[0] - p[0]) + 1, Math.abs(q[1] - p[1]) + 1];
+}
+
+/**
+ * The cells whose contents an edit made on the file changes, by sheet: the program is told
+ * of them by `Change`, as Excel tells of a paste, a fill, rows inserted or a sort.
+ */
+function changesOf(ops: EditOp[]): { sheet: string; ranges: string[] }[] {
+    const by = new Map<string, string[]>();
+    const add = (sheet: string | undefined, range: string | null | undefined) => {
+        if (!sheet || !range) return;
+        by.set(sheet, [...(by.get(sheet) ?? []), range]);
+    };
+    for (const o of ops) {
+        switch (o.op) {
+            case "set":
+            case "clear":
+            case "insert":
+            case "delete":
+            case "fill":
+            case "sort":
+            case "removeDuplicates":
+            case "textToColumns":
+                add(o.sheet, o.range);
+                break;
+            case "values":
+                if (o.at && Array.isArray(o.rows)) add(o.sheet, rangeFrom(o.at, o.rows.length, Math.max(0, ...o.rows.map((r) => (Array.isArray(r) ? r.length : 0)))));
+                break;
+            case "copy":
+            case "pasteSpecial":
+            case "autofill":
+                add(o.sheet, o.to);
+                break;
+            case "move": {
+                const size = o.from ? sizeOf(o.from) : null;
+                add((o as { fromSheet?: string }).fromSheet ?? o.sheet, o.from);
+                if (size && o.to) add(o.sheet, rangeFrom(o.to, size[0], size[1]));
+                break;
+            }
+        }
     }
-    book.bytes = bytes;
-    renderBook();
+    // (The cells of one sheet in one `Change`, as a paste raises one.)
+    return [...by].map(([sheet, ranges]) => ({ sheet, ranges: [ranges.join(",")] }));
+}
+
+/** A step to undo: the workbook as it was before an edit. */
+function remember(before: Uint8Array) {
+    history.undo.push(before);
+    if (history.undo.length > 50) history.undo.shift();
+    history.redo = [];
+    setDirty(true);
+}
+
+/**
+ * An edit made on the page: on the workbook's bytes, as a step to undo. While the program runs,
+ * on the workbook it runs on (the one mode of editing): cells typed into or cleared are typed
+ * in on it (`Change`); the other edits are made on the file, which the program reads again
+ * (keeping its objects), then told of the cells they changed.
+ */
+async function edit(ops: unknown, frame: Window | null) {
+    if (!book) return;
+    const list = (Array.isArray(ops) ? ops : [ops]) as EditOp[];
+    const shownOnly = list.length > 0 && list.every((o) => o.op === "view");
+    const s = session;
+    if (!s) {
+        const bytes = editBook(book.bytes, JSON.stringify(list));
+        if (!shownOnly) remember(book.bytes);
+        book.bytes = bytes;
+        renderBook();
+        return;
+    }
+    const before = current();
+    const typed = typedOf(list);
+    let r: Extract<FromWorker, { type: "reply" }>;
+    if (typed) {
+        r = await request(s, { op: "enter", ...typed });
+    } else {
+        // (Made on the file first: an edit it refuses throws before anything is changed.)
+        const next = editBook(before, JSON.stringify(list));
+        r = await reload(s, next, changesOf(list));
+    }
+    if (session !== s) return;
+    if (r.exited) return endSession(t("マクロのプログラムが終了しました。", "The program of the macros ended."));
+    if (!shownOnly) remember(before);
+    if (!changed(s, r.reply, r.snapshot, frame, true)) frame?.postMessage({ type: "idle" }, "*");
+}
+
+/**
+ * The workbook's ribbon, drawn by the sheet's page: what its callbacks give (`calls`, with its
+ * `onLoad` the first time), kept until the program asks for them again; a control clicked
+ * (`action`).
+ */
+async function ribbon(m: Record<string, unknown>, frame: Window) {
+    const s = session;
+    if (!s) return frame.postMessage({ type: "error", message: t("このブックのマクロが有効になっていないため、リボンのボタンは動きません。", "The buttons of the ribbon do not work: the macros of this workbook are not enabled.") }, "*");
+    // (What the click changed of the control, kept for the page drawn again.)
+    if (m.state && typeof m.state === "object") {
+        for (const [k, v] of Object.entries(m.state)) {
+            if (v === null) delete s.ribbon.local[k];
+            else s.ribbon.local[k] = v;
+        }
+    }
+    if (m.action) {
+        const r = await request(s, { op: "ribbon", action: m.action });
+        if (session !== s) return;
+        if (r.exited) return endSession(t("マクロのプログラムが終了しました。", "The program of the macros ended."));
+        changed(s, r.reply, r.snapshot, frame);
+        return;
+    }
+    if (!Array.isArray(m.calls)) return;
+    const onLoad = !s.ribbon.loaded && typeof m.onLoad === "string" ? m.onLoad : null;
+    s.ribbon.loaded = true;
+    const r = await request(s, { op: "ribbon", onLoad, calls: m.calls });
+    if (session !== s) return;
+    if (r.exited) return endSession(t("マクロのプログラムが終了しました。", "The program of the macros ended."));
+    // (The values are those of the ribbon as the program has it now: `onLoad`'s `Invalidate` is answered by them.)
+    if (r.reply.ribbonRev !== undefined) s.ribbon.rev = r.reply.ribbonRev;
+    s.ribbon.values = r.reply.ok ? (r.reply.values ?? {}) : {};
+    // (A page made again is given them as it starts; one drawn again in place, or not, now.)
+    const redrawn = changed(s, r.reply, r.snapshot, frame);
+    if (!redrawn || (drawn && drawn.frame === frame && drawn.ready)) frame.postMessage({ type: "ribbonState", values: s.ribbon.values, tab: r.reply.ribbonTab ?? null }, "*");
+}
+
+/** Undo (redo): the workbook as it was before the last edit (after the one undone). */
+async function undo(redo: boolean, frame: Window) {
+    if (!book) return;
+    const [from, to] = redo ? [history.redo, history.undo] : [history.undo, history.redo];
+    const bytes = from.pop();
+    if (!bytes) return frame.postMessage({ type: "error", message: redo ? t("やり直す操作はありません。", "Nothing to redo.") : t("元に戻す操作はありません。", "Nothing to undo.") }, "*");
+    const s = session;
+    to.push(current());
+    setDirty(true);
+    if (!s) {
+        book.bytes = bytes;
+        renderBook();
+        return;
+    }
+    const r = await reload(s, bytes, []);
+    if (session !== s) return;
+    if (r.exited) return endSession(t("マクロのプログラムが終了しました。", "The program of the macros ended."));
+    if (!changed(s, r.reply, r.snapshot, frame, true)) frame.postMessage({ type: "idle" }, "*");
 }
 
 /** What the workbook's page posts (as `{ rasView: message }`). */
@@ -543,24 +926,65 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         if (typeof m.url === "string" && /^(https?:\/\/|mailto:)/i.test(m.url)) window.open(m.url, "_blank", "noopener,noreferrer");
         return;
     }
+    if (m.type === "state") {
+        viewState = m.state ?? null;
+        return;
+    }
+    if (m.type === "shortcut") {
+        // (Ctrl+S, Ctrl+Shift+S, Ctrl+O, Alt+F8 pressed on the sheet: the page's, not the browser's.)
+        if (m.key === "save" || m.key === "saveAs") await saveBook(m.key === "saveAs");
+        else if (m.key === "open") await chooseFile();
+        else if (m.key === "macros") await runMacro();
+        return;
+    }
+    if (m.type === "openFile") {
+        if (m.file instanceof File) await openFile(m.file);
+        return;
+    }
+    if (m.type === "ribbon") {
+        await ribbon(m, frame);
+        return;
+    }
+    if (m.type === "key") {
+        // A key `Application.OnKey` takes, pressed on the sheet: its macro runs.
+        const s = session;
+        if (!s || typeof m.key !== "string") return;
+        const r = await request(s, { op: "key", key: m.key });
+        if (session !== s) return;
+        if (r.exited) return endSession(t("マクロのプログラムが終了しました。", "The program of the macros ended."));
+        changed(s, r.reply, r.snapshot, frame);
+        return;
+    }
+    if (m.type === "redraw") {
+        // (The page drawn in place was out of step: made again.)
+        drawn = null;
+        renderBook();
+        return;
+    }
     if (m.type === "ready") {
+        if (drawn && drawn.frame === frame) drawn.ready = true;
         // With the macros enabled, the ribbon has the switch of the run mode.
+        // (While the program runs, every edit is made on the workbook it runs on, in both modes.)
         if (program) {
-            frame.postMessage({ type: "events", on: true, run: !!session, session: session?.id }, "*");
+            frame.postMessage({ type: "events", on: true, run: !!session && running, session: session?.id, edits: !!session, keys: session?.keys ?? [], ribbon: session?.ribbon.values ?? null, ribbonLocal: session?.ribbon.local ?? {} }, "*");
             if (session && session.report.length) fail(session.report.splice(0).join("\n"));
         }
+        flushPrints();
         return;
     }
     if (m.type === "mode") {
-        if (m.run === true) {
-            if (session) return frame.postMessage({ type: "idle" }, "*");
+        // The design mode and the run mode: the program keeps running in both (the objects are
+        // edited in one, clicked in the other, as Excel's design mode).
+        if (m.run === true && !session) {
             try {
                 await startSession();
             } catch (e) {
                 fail(String((e as Error).message || e));
             }
         } else if (session) {
-            endSession(t("実行モードを終了しました（マクロが変えたブックはそのまま残ります）。", "Left run mode (what the macros changed stays in the workbook)."));
+            running = m.run === true;
+            renderTitle();
+            renderBook();
         } else {
             frame.postMessage({ type: "idle" }, "*");
         }
@@ -573,13 +997,12 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         const r = await request(s, req);
         if (session !== s) return;
         if (r.exited) {
-            endSession(t("マクロのプログラムが終了しました。編集モードに戻ります。", "The program of the macros ended. Back to edit mode."));
+            endSession(t("マクロのプログラムが終了しました。マクロを止めて編集を続けます。", "The program of the macros ended. Editing goes on with the macros stopped."));
             return;
         }
         if (!changed(s, r.reply, r.snapshot, frame)) frame.postMessage({ type: "runDone", id, cancel: r.reply.cancel === true }, "*");
         return;
     }
-    if (session) return fail(t("実行モードでは編集できません。リボンの右端のスイッチで「編集」モードに切り替えてください。", "You cannot edit in run mode. Switch to edit mode with the switch at the right end of the ribbon."));
     if (m.type === "event") {
         return fail(
             program
@@ -588,14 +1011,11 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         );
     }
     if (m.type === "undo" || m.type === "redo") {
-        if (!book) return;
-        const [from, to] = m.type === "redo" ? [history.redo, history.undo] : [history.undo, history.redo];
-        const bytes = from.pop();
-        if (!bytes) return fail(m.type === "redo" ? t("やり直す操作はありません。", "Nothing to redo.") : t("元に戻す操作はありません。", "Nothing to undo."));
-        to.push(book.bytes);
-        book.bytes = bytes;
-        setDirty(true);
-        renderBook();
+        try {
+            await undo(m.type === "redo", frame);
+        } catch (e) {
+            fail(String((e as Error).message || e));
+        }
         return;
     }
     try {
@@ -604,25 +1024,194 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
             if (s.action === "remove" && !confirm(t(`シート「${s.sheet}」を削除しますか？`, `Delete the sheet "${s.sheet}"?`))) return frame.postMessage({ type: "idle" }, "*");
             const ops: unknown[] = [{ op: "sheet", action: s.action, sheet: s.sheet, name: s.name ?? "", codeName: s.action === "add" ? (s.codeName ?? "") : "", before: s.before ?? "", after: s.after ?? "" }];
             if (s.action === "add" && s.name && s.color) ops.push({ op: "tabColor", sheet: s.name, color: s.color });
-            edit(ops);
+            await edit(ops, frame);
         } else if (m.type === "edit") {
-            edit(m.ops ?? []);
+            await edit(m.ops ?? [], frame);
         }
     } catch (e) {
         fail(String((e as Error).message || e));
     }
 }
 
-// ---------------------------------------------------------------------------- saving
+// ---------------------------------------------------------------------------- the program's files
 
-/** The workbook as it is saved: as it is now, with the parts of the file it was read from kept. */
-function savedBytes(): Uint8Array | null {
-    if (!book) return null;
-    const now = session ? session.bytes : book.bytes;
-    return keepParts(book.original, now);
+/** The files the program wrote (`SaveAs`, `SaveCopyAs`, `fs`…), by their path: the page's ［ファイル］ lists them to download. */
+const macroFiles = new Map<string, { name: string; bytes: Uint8Array }>();
+/** The files chosen in the program's last open file dialog. */
+let chosenFiles: Uint8Array[] = [];
+
+function baseName(p: string): string {
+    return p.split("/").pop() || p;
 }
 
-async function saveBook(as = false) {
+/** A file the program wrote: listed; downloaded at once when it was saved under a name the user chose to save as. */
+function wrote(f: WrittenFile) {
+    const name = baseName(f.path);
+    macroFiles.set(f.path, { name, bytes: f.bytes });
+    if (f.chosen) download(name, f.bytes, "application/octet-stream");
+    renderFiles();
+}
+
+function renderFiles() {
+    const b = $("files");
+    b.hidden = macroFiles.size === 0;
+    b.textContent = t(`ファイル（${macroFiles.size}）`, `Files (${macroFiles.size})`);
+}
+
+/** ［ファイル］: one of the files the program wrote, downloaded. */
+async function downloadFiles() {
+    const list = [...macroFiles.entries()];
+    if (!list.length) return;
+    const size = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+    const i = await pick(
+        t("マクロが作ったファイル（選ぶとダウンロードします）", "Files the macros made (choose one to download it)"),
+        list.map(([p, f]) => ({ label: f.name, description: size(f.bytes.length), detail: p })),
+    );
+    if (i === undefined) return;
+    const [, f] = list[i];
+    download(f.name, f.bytes, "application/octet-stream");
+}
+
+/** The extensions of an Excel filter (`"CSV (*.csv),*.csv"`) as the file input's `accept`: "" when one is not a plain `*.ext`. */
+function acceptOf(filter: string | null): string {
+    if (!filter) return "";
+    const parts = filter.split(",");
+    const exts: string[] = [];
+    for (let i = 1; i < parts.length; i += 2) {
+        for (const p of parts[i].split(";")) {
+            const x = p.trim();
+            if (x === "*.*" || x === "*") return "";
+            const m = /^\*(\.[^.*?]+)$/.exec(x);
+            if (!m) return "";
+            exts.push(m[1]);
+        }
+    }
+    return exts.join(",");
+}
+
+/**
+ * Asks with the page's dialog: `title`, `prompt`, then its buttons (the first one the default).
+ * `act`: what clicking one does (resolving with its value, or not yet when it returns false).
+ */
+function askWith<T>(title: string, prompt: string, buttons: { label: string; value: T; primary?: boolean; act?: (done: (v: T) => void) => boolean }[], cancel: T): Promise<T> {
+    const dialog = $<HTMLDialogElement>("dialog");
+    $<HTMLInputElement>("dialog-input").hidden = true;
+    const row = $("dialog-buttons");
+    row.textContent = "";
+    $("dialog-title").textContent = title;
+    $("dialog-prompt").textContent = prompt;
+    return new Promise((resolve) => {
+        const done = (v: T) => {
+            dialog.oncancel = null;
+            dialog.close();
+            resolve(v);
+        };
+        for (const b of buttons) {
+            const button = el("button", b.primary ? "primary" : undefined, b.label);
+            button.type = "button";
+            button.onclick = () => {
+                if (!b.act || b.act(done)) done(b.value);
+            };
+            row.append(button);
+        }
+        dialog.oncancel = (e) => {
+            e.preventDefault();
+            done(cancel);
+        };
+        dialog.showModal();
+        setTimeout(() => (row.firstElementChild as HTMLElement | null)?.focus(), 0);
+    });
+}
+
+/** A file dialog of the program (`GetOpenFilename`, `GetSaveAsFilename`, `FileDialog`), answered on `shared`. */
+async function fileDialog(shared: SharedArrayBuffer, m: Extract<FromWorker, { type: "files" }>) {
+    if (m.ask === "read") {
+        const file = chosenFiles[m.index] ?? new Uint8Array(0);
+        answerBytes(shared, file.subarray(m.offset, m.offset + 65536));
+        return;
+    }
+    if (m.ask === "saveAs") {
+        const name = await showDialog({
+            kind: "inputBox",
+            title: m.title || t("名前を付けて保存", "Save As"),
+            prompt: t("マクロが保存するファイルの名前を指定してください。保存されたファイルはダウンロードされます。", "Name the file the macro saves. The file saved is downloaded."),
+            default: m.initial,
+        });
+        answer(shared, { value: name === false || String(name).trim() === "" ? false : String(name).trim() });
+        return;
+    }
+    if (m.folder) {
+        const ok = await askWith(
+            m.title || t("フォルダーの選択", "Choose a folder"),
+            t("マクロがフォルダーを選ぼうとしています。ブラウザーではページの中のフォルダーを使います。マクロが作ったファイルは［ファイル］からダウンロードできます。", "The macro asks for a folder. In the browser it uses a folder in the page: the files the macro makes can be downloaded from Files."),
+            [
+                { label: "OK", value: true, primary: true },
+                { label: t("キャンセル", "Cancel"), value: false },
+            ],
+            false,
+        );
+        answer(shared, { value: ok });
+        return;
+    }
+    const input = el("input") as HTMLInputElement;
+    input.type = "file";
+    input.multiple = m.multiSelect;
+    input.accept = acceptOf(m.filter);
+    const picked = await askWith<File[] | false>(
+        m.title || t("ファイルを開く", "Open"),
+        t("マクロがファイルを開こうとしています。［選ぶ］で開くファイルを選んでください。ファイルはこのページの中でだけ使われます。", "The macro wants to open a file. Choose it with Choose. The file is only used in this page."),
+        [
+            {
+                label: t("選ぶ…", "Choose…"),
+                value: false,
+                primary: true,
+                // (The browser's file chooser needs the click: it is opened from it.)
+                act: (done) => {
+                    input.onchange = () => {
+                        if (input.files && input.files.length) done([...input.files]);
+                    };
+                    input.click();
+                    return false;
+                },
+            },
+            { label: t("キャンセル", "Cancel"), value: false },
+        ],
+        false,
+    );
+    if (picked === false) {
+        answer(shared, { value: false });
+        return;
+    }
+    chosenFiles = await Promise.all(picked.map(async (f) => new Uint8Array(await f.arrayBuffer())));
+    answer(shared, { value: picked.map((f, i) => ({ name: f.name, size: chosenFiles[i].length })) });
+}
+
+/** Hands the run (waiting on `shared`) bytes as they are: [0] 1 when given, [1] their length, then them. */
+function answerBytes(shared: SharedArrayBuffer, bytes: Uint8Array) {
+    const state = new Int32Array(shared, 0, 2);
+    const n = Math.min(bytes.length, shared.byteLength - 8);
+    new Uint8Array(shared, 8).set(bytes.subarray(0, n));
+    state[1] = n;
+    Atomics.store(state, 0, 1);
+    Atomics.notify(state, 0);
+}
+
+// ---------------------------------------------------------------------------- saving
+
+/**
+ * The workbook as it is saved: as it is now, with the parts of the file it was read from kept
+ * (the edits keep them: the embedded sources, the VBA project, the ribbon).
+ */
+function savedBytes(): Uint8Array | null {
+    if (!book) return null;
+    return current();
+}
+
+/**
+ * Saves the workbook. `byMacro`: the program asked (`ThisWorkbook.Save`): written back over its
+ * file when the browser can, else downloaded (no dialog in the middle of a macro).
+ */
+async function saveBook(as = false, byMacro = false) {
     if (!book) return;
     let bytes: Uint8Array | null;
     try {
@@ -635,7 +1224,7 @@ async function saveBook(as = false) {
     const picker = (window as unknown as { showSaveFilePicker?: (o: unknown) => Promise<FileSystemFileHandle> }).showSaveFilePicker;
     try {
         let handle = as ? null : book.handle;
-        if (!handle && picker) {
+        if (!handle && picker && !byMacro) {
             handle = await picker({ suggestedName: book.name, types: [{ description: t("Excel マクロ有効ブック", "Excel Macro-Enabled Workbook"), accept: { [XLSM]: [".xlsm"] } }] });
         }
         if (handle) {
@@ -692,13 +1281,16 @@ async function main() {
     wasmModule = await (WebAssembly.compileStreaming ? WebAssembly.compileStreaming(response) : response.then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)));
     await init({ module_or_path: wasmModule });
     setLanguage(lang);
+    await loadVersions();
     renderTitle();
     $("open").onclick = () => void chooseFile();
     $("welcome-open").onclick = () => void chooseFile();
     $("save").onclick = () => void saveBook();
     $("macros").onclick = () => void runMacro();
+    $("files").onclick = () => void downloadFiles();
     $("output-toggle").onclick = () => showOutput($("output-panel").hidden);
     $("output-close").onclick = () => showOutput(false);
+    $("notice-close").onclick = () => ($("notice").hidden = true);
     $("output-clear").onclick = () => ($("output").textContent = "");
     $<HTMLInputElement>("file").onchange = (e) => {
         const input = e.target as HTMLInputElement;
@@ -742,6 +1334,16 @@ async function main() {
         e.preventDefault();
         void openFile(file);
     });
+    // A workbook handed over by the page of another version (it was packed by this one).
+    const handed = /^#open=([\w-]+)$/.exec(location.hash);
+    if (handed) {
+        window.history.replaceState(null, "", location.pathname + location.search);
+        const got = await takeHandedOver(handed[1]);
+        if (got) {
+            await openFile(new File([got.bytes as Uint8Array<ArrayBuffer>], got.name), got.handle);
+            toast(t(`このブックは RAS ${book?.web.ras ?? ""} で書き込まれているため、RAS ${rasVersion()} のページで開きました。`, `This workbook was written by RAS ${book?.web.ras ?? ""}: it was opened in the page of RAS ${rasVersion()}.`));
+        }
+    }
     // The workbook opened from the system (an installed page's file handler).
     const launch = (window as unknown as { launchQueue?: { setConsumer(f: (p: { files: FileSystemFileHandle[] }) => void): void } }).launchQueue;
     launch?.setConsumer(async (p) => {

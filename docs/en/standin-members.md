@@ -4,7 +4,7 @@ Which members of the objects the Excel stand-in of the runs on RAS (`ras run`, `
 
 The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Page`: they are not had when running on RAS. `ras check --target stand-in` warns where the program writes those types.
 
-947 of 1524 members work on the stand-in.
+949 of 1524 members work on the stand-in.
 
 | Mark | Meaning |
 |---|---|
@@ -1616,7 +1616,7 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 
 ## Excel.Worksheet
 
-47 of 66
+49 of 66
 
 | Member | VBA | Stand-in |
 |---|---|---|
@@ -1660,8 +1660,8 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 | `pasteSpecial` | `Worksheet.PasteSpecial` | ✓ |
 | `pivotTables` | `Worksheet.PivotTables` | ✗ |
 | `previous` | `Worksheet.Previous` | ✓ |
-| `printOut` | `Worksheet.PrintOut` | ✗ |
-| `printPreview` | `Worksheet.PrintPreview` | ✗ |
+| `printOut` | `Worksheet.PrintOut` | ✓ |
+| `printPreview` | `Worksheet.PrintPreview` | ✓ |
 | `protect` | `Worksheet.Protect` | ✓ |
 | `protectContents` | `Worksheet.ProtectContents` | ✓ |
 | `protectDrawingObjects` | `Worksheet.ProtectDrawingObjects` | ✗ |

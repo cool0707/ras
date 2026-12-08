@@ -191,6 +191,14 @@
     // clicked (its macro). The editor draws the page again when the program changed the workbook.
 
     let runMode = !!(data.run && editable);
+    // The host takes every edit in run mode too (RAS on web, where the program runs on the
+    // workbook as it is edited); otherwise only cells typed into and cleared (`runEdit`).
+    let runEdits = false;
+    /** The keys the program's `Application.OnKey` takes (named as `keyName` names them; RAS on web). */
+    let onKeys = new Set();
+    function runLocked() {
+        return runMode && !runEdits;
+    }
     // The object pressed (the mouse down on it), and the ActiveX control that has the focus.
     let runPress = null;
     // What waits for its answer: { id, after }.
@@ -207,6 +215,15 @@
                 const pressed = (b.dataset.mode === "run") === runMode;
                 b.classList.toggle("on", pressed);
                 b.setAttribute("aria-pressed", String(pressed));
+                // Where the program keeps running in both (RAS on web), the other is its design
+                // mode, as Excel's: the objects are edited there, clicked in the run mode.
+                if (!runEdits) continue;
+                if (b.dataset.mode === "run") {
+                    b.title = T("実行モード: セルの選択・入力、シートの切り替え、ボタン・コントロールのクリックでマクロのイベントを起こします。書式などの編集も、動いているブックにそのまま加わります", "Run mode: selecting and entering cells, switching sheets, and clicking buttons and controls raise the macros' events. Other edits, such as formats, are made on the running workbook too");
+                } else {
+                    b.title = T("デザイン モード: 図形・ボタン・コントロールを選択して動かせます。マクロは動いたままです", "Design mode: shapes, buttons and controls can be selected and moved. The macros keep running");
+                    b.lastChild.textContent = T("デザイン", "Design");
+                }
             }
         }
         if (!runMode) return;

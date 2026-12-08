@@ -42,6 +42,7 @@
 #![forbid(unsafe_code)]
 
 mod biff12;
+mod carry;
 mod error;
 mod forms;
 mod opc;
@@ -60,7 +61,7 @@ pub use forms::{
 };
 pub use opc::{
     custom_ui_callbacks, msforms_class, msforms_class_id, workbook_code_names, workbook_custom_ui,
-    workbook_sheet_controls, workbook_sheet_controls_bytes,
+    workbook_custom_ui_bytes, workbook_sheet_controls, workbook_sheet_controls_bytes,
 };
 pub use pack::{pack, pack_bytes, replace_workbook, unpack, unpack_bytes};
 pub use sheets::{

@@ -33,14 +33,40 @@ web = true
 
 ## Opening and running
 
-1. Open the workbook with “Open…” (Ctrl+O), or drop it on the page. Opening it does not run its macros.
+1. Open the workbook with “Open…” (Ctrl+O), or drop it on the page (on the sheet too). Opening it does not run its macros. Hidden sheets have no tabs, as in Excel (“Unhide…” of a tab's context menu shows them).
 2. “Enable macros” on the bar “Security warning: this workbook has macros” runs them (`Workbook_Open` is raised). Enable them only for a workbook you trust. With “Don't ask again for this workbook”, a workbook of the same content is not asked about again.
 3. Pressing the buttons and controls on the sheets, typing into cells and switching sheets run the macros and events as in Excel. “Macros…” (Alt+F8) runs a macro chosen from the list.
-4. “Save” (Ctrl+S) saves it. Browsers that support it (Chrome, Edge) save over the file opened; others download it. The macros of the saved workbook run in Excel as before.
+4. “Save” (Ctrl+S, on the sheet too) saves it. Browsers that support it (Chrome, Edge) save over the file opened; others download it. The macros of the saved workbook run in Excel as before.
 
-The switch at the right end of the ribbon turns to “Edit” mode, for edits such as formats and inserting rows (the macros stop). Back in “Run” mode, the macros start again.
+With the macros running, the workbook can be edited as it is: formats, pastes, inserted rows, sorts, new sheets and the like (Ctrl+Z undoes them). Typing into cells, and pastes and fills that change the contents of cells, raise the `Change` event. When a macro changes the workbook, the edits made before it can no longer be undone (as in Excel).
+
+The switch at the right end of the ribbon turns to “Design” mode, where clicking a button or a shape does not run its macro: it is selected, to be moved or resized (as Excel's design mode). The macros do not stop: back in “Run” mode, they go on where they were.
+
+The bar at the top of the page (the question about the macros, notes) closes with the × at its right end.
+
+### The ribbon, keys and files
+
+- When the workbook has the ribbon of a `ribbon.xml`, its tabs are on the ribbon. Its buttons run the `@ribbon` functions, and what `getLabel` and the like give changes as in Excel (`ribbonUI().invalidate()` draws them again). The pictures of the buttons (`imageMso`) are not drawn: they all have the same mark.
+- A key given to `Application.OnKey`, pressed on the sheet, runs its macro (before the page's keys such as Ctrl+S).
+- When a macro chooses a file with `Application.GetOpenFilename` or `FileDialog`, a dialog says “The macro wants to open a file”: choose it with “Choose…”. The file is only used in the page.
+- The files a macro makes with `SaveAs`, `SaveCopyAs` and the like can be downloaded from “Files” at the top of the page. A file named with `GetSaveAsFilename` is downloaded when it is saved. A macro's `ThisWorkbook.Save` is the page's “Save”.
 
 The output of `debug.print` and the errors of the macros are in “Output”.
+
+### Printing
+
+- Check the pages as the page setup makes them in the print preview of “File” (Ctrl+P), and print them from the browser's print dialog with “Print” (they can be saved as a PDF too).
+- A macro's `Worksheet.PrintOut` prints the sheet (the browser's print dialog opens), and `PrintPreview` shows the print preview.
+
+### Using it as an app
+
+- In Chrome and Edge, the install button of the address bar installs the page as an app. Installed, it opens `.xlsm` and `.xlsx` files with “Open with” RAS on web.
+- A page opened once opens and runs macros offline too.
+- A large sheet (up to 100,000 rows × 1,000 columns) opens at once: what is in view is drawn first. When a macro changes cells, only the sheets that changed are drawn again (where it is scrolled to and the selection stay as they are).
+
+### Workbooks made with an earlier RAS
+
+A workbook carries the version of `ras` that wrote it. The site keeps a page for each earlier version (0.3 and so on), and a workbook written by an earlier `ras` is opened in that version's page (its macros run with that version's compiler, so they keep working when the language changes). The page it was opened in says “it was opened in the page of RAS 0.3”. The pages of the versions are made from the releases after this was added.
 
 ## Notes on the bar
 
@@ -54,11 +80,11 @@ The output of `debug.print` and the errors of the macros are in “Output”.
 
 ## What it cannot do
 
-- A custom ribbon (`ribbon.xml`) is not shown. Shortcuts of `Application.OnKey`, `@udf` functions called from cell formulas, and the dialogs that choose files (`Application.GetOpenFilename` and the like) are not available.
-- A workbook a macro saves with `ThisWorkbook.Save` or `SaveAs` does not become a file on your computer: save it with the page's “Save”.
+- `@udf` functions called from cell formulas are not available (they are `#NAME?`).
 - Hand-written VBA does not run. What the Excel stand-in does not have is an error, as with `ras run` ([stand-in coverage](standin.md)).
 - Saving on the web removes the VBA signature. Formats the stand-in does not handle (theme colors and the like) may be lost.
-- A large sheet is shown up to 500 rows × 100 columns.
+- A large sheet is shown up to 100,000 rows × 1,000 columns.
+- Only sheets are printed (`Worksheet.PrintOut`): `Range.PrintOut` and `Workbook.PrintOut` are errors.
 
 ## Safety
 

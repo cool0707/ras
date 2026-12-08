@@ -6,8 +6,8 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { Book, compile, diffText, explain, format, generateTest, initSync } from "../pkg/ras_wasm.js";
-import { type RunResult, runJob, ServeSession, type WasmBookClass } from "../src/runtime/run";
+import { Book, compile, diffText, editBook, explain, format, generateTest, initSync } from "../pkg/ras_wasm.js";
+import { type FileHost, type RunResult, runJob, ServeSession, type WasmBookClass } from "../src/runtime/run";
 
 const web = join(fileURLToPath(import.meta.url), "..", "..");
 initSync({ module: readFileSync(join(web, "pkg", "ras_wasm_bg.wasm")) });
@@ -272,6 +272,209 @@ test("the run mode of the book tab: the program serves what is done on the sheet
     const again = session.request({ op: "activate", sheet: "Sheet1" });
     assert.equal(again.snapshot, null);
     assert.equal(session.exited, null);
+});
+
+test("RAS on web: the workbook edited on the page is read again, its objects kept", () => {
+    const toml = '[project]\nname = "Reload"\nworkbook = "Reload.xlsx"\n';
+    const files = [
+        {
+            path: "objects/Sheet1.ras",
+            text: '@on("Worksheet.Change")\nfunction changed(target: Excel.Range) {\n    if (target.column == 8) return;\n    this.range("H1").value = `changed ${target.address}`;\n}\n',
+        },
+        {
+            path: "src/main.ras",
+            text: 'let held: Excel.Worksheet;\nexport function hold() {\n    held = Sheet1;\n}\nexport function tell() {\n    held.range("H2").value = held.name;\n}\n',
+        },
+    ];
+    const out = JSON.parse(compile(JSON.stringify({ files, toml, sheets: ["Sheet1"], js: true })));
+    assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
+    const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Reload.xlsx", data: book() }], target: "" }, () => {});
+    const start = session.request({ op: "start" });
+    assert.equal(start.reply.ok, true, JSON.stringify(start.reply));
+    assert.equal(session.request({ op: "run", entry: "Main.hold" }).reply.ok, true);
+    // The page's edit: the sheet renamed, A1:A2 filled in, a bold format (made on the file).
+    const edited = editBook(start.snapshot!.bytes, JSON.stringify([
+        { op: "set", sheet: "Sheet1", range: "A1", text: "1" },
+        { op: "fill", sheet: "Sheet1", range: "A1:A2", dir: "down" },
+        { op: "format", sheet: "Sheet1", range: "A1", set: { bold: true } },
+        { op: "sheet", action: "rename", sheet: "Sheet1", name: "売上" },
+    ]));
+    const file = session.put("edit-1.xlsx", edited);
+    const reloaded = session.request({ op: "reload", file, changes: [{ sheet: "売上", ranges: ["A1:A2"] }] });
+    assert.equal(reloaded.reply.ok, true, JSON.stringify(reloaded.reply));
+    assert.equal(typeof (reloaded.reply as { reloaded?: unknown }).reloaded, "number");
+    assert.ok(reloaded.snapshot, "the workbook changed");
+    const diff = diffText(start.snapshot!.bytes, reloaded.snapshot!.bytes, 20);
+    // The edit is in the program's workbook, and `Change` was raised for the cells it filled.
+    assert.match(diff, /A2\t.*1/);
+    assert.match(diff, /H1\t.*changed \$A\$1:\$A\$2/);
+    // The sheet the program held is the same object, renamed.
+    const told = session.request({ op: "run", entry: "Main.tell" });
+    assert.equal(told.reply.ok, true, JSON.stringify(told.reply));
+    assert.match(diffText(reloaded.snapshot!.bytes, told.snapshot!.bytes, 20), /H2\t.*売上/);
+    // Typing into it still raises its `Change`.
+    const typed = session.request({ op: "enter", sheet: "売上", ranges: ["C3"], text: "x" });
+    assert.match(diffText(told.snapshot!.bytes, typed.snapshot!.bytes, 20), /changed \$C\$3/);
+    assert.equal(session.request({ op: "reload", file: "/tmp/nowhere.xlsx", changes: [] }).reply.ok, false);
+});
+
+test("RAS on web: file dialogs, OnKey, the ribbon and the files the macros write", () => {
+    const toml = '[project]\nname = "Entry"\nworkbook = "Entry.xlsx"\n';
+    const files = [
+        {
+            path: "src/main.ras",
+            text: [
+                "let detail = false;",
+                "export function setup() {",
+                '    application.onKey("^m", "Main.marked");',
+                '    application.onKey("+{F2}", "");',
+                "}",
+                "export function marked() {",
+                '    Sheet1.range("A1").value = "key";',
+                "}",
+                "export function pick() {",
+                '    const f = application.getOpenFilename("Excel (*.xlsx),*.xlsx");',
+                '    if (typeof f == "Boolean") return;',
+                "    const wb = workbooks.open(f);",
+                '    Sheet1.range("B1").value = wb.worksheets(1).range("A2").value;',
+                "    wb.close(false);",
+                "}",
+                "export function saveCopy() {",
+                '    const name = application.getSaveAsFilename("out.xlsx");',
+                '    if (typeof name == "Boolean") return;',
+                "    thisWorkbook.saveCopyAs(name);",
+                "}",
+                "export function saveIt() {",
+                "    thisWorkbook.save();",
+                "}",
+                "@ribbon",
+                "function onLoad(ribbon: Office.IRibbonUI) {",
+                '    Sheet1.range("C1").value = "loaded";',
+                "}",
+                "@ribbon",
+                "function run(control: Office.IRibbonControl) {",
+                '    Sheet1.range("C2").value = `${control.id}:${control.tag}`;',
+                "}",
+                "@ribbon",
+                "function toggle(control: Office.IRibbonControl, pressed: boolean) {",
+                "    detail = pressed;",
+                "    const r = ribbonUI();",
+                '    if (r !== null) { r.invalidateControl("detail"); }',
+                "}",
+                "@ribbon",
+                "function label(control: Office.IRibbonControl): string {",
+                '    return detail ? "on" : "off";',
+                "}",
+                "@ribbon",
+                "function count(control: Office.IRibbonControl): int {",
+                "    return 2;",
+                "}",
+                "@ribbon",
+                "function itemLabel(control: Office.IRibbonControl, index: int): string {",
+                "    return `item ${index}`;",
+                "}",
+            ].join("\n"),
+        },
+    ];
+    const out = JSON.parse(compile(JSON.stringify({ files, toml, sheets: ["Sheet1"], js: true })));
+    assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
+    const data = editBook(book(), JSON.stringify([{ op: "set", sheet: "Sheet1", range: "A2", text: "42" }]));
+    const asked: string[] = [];
+    const printed: string[] = [];
+    // The page's answers: a workbook chosen (read 1000 bytes at a time), "copy.xlsx" to save as.
+    const host: FileHost = {
+        open: (d) => {
+            asked.push(`open ${d.filter}`);
+            return [{ name: "data.xlsx", size: data.length }];
+        },
+        read: (_index, offset) => data.subarray(offset, offset + 1000),
+        saveAs: (d) => {
+            asked.push(`saveAs ${d.initial}`);
+            return "copy.xlsx";
+        },
+    };
+    const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Entry.xlsx", data: book() }], target: "" }, (_s, text) => printed.push(text), undefined, undefined, host);
+    const start = session.request({ op: "start" });
+    assert.equal(start.reply.ok, true, `${JSON.stringify(start.reply)}\n${printed.join("")}`);
+    assert.deepEqual(start.reply.keys, []);
+    assert.equal(start.reply.ribbonRev, 0);
+    // OnKey: the keys told, a key pressed runs its macro; "" takes the key and does nothing.
+    const setup = session.request({ op: "run", entry: "Main.setup" });
+    assert.deepEqual(setup.reply.keys, ["ctrl+M", "shift+F2"]);
+    const key = session.request({ op: "key", key: "ctrl+M" });
+    assert.equal((key.reply as { handled?: boolean }).handled, true);
+    assert.match(diffText(start.snapshot!.bytes, key.snapshot!.bytes, 20), /A1\t.*key/);
+    assert.equal((session.request({ op: "key", key: "shift+F2" }).reply as { handled?: boolean }).handled, true);
+    assert.equal((session.request({ op: "key", key: "ctrl+Q" }).reply as { handled?: boolean }).handled, false);
+    // The file chosen to open is read into the program's world.
+    const picked = session.request({ op: "run", entry: "Main.pick" });
+    assert.equal(picked.reply.ok, true, JSON.stringify(picked.reply));
+    assert.match(diffText(key.snapshot!.bytes, picked.snapshot!.bytes, 20), /B1\t.*42/);
+    assert.equal(picked.reply.files, undefined, "a file read in is not one the program wrote");
+    // Saved under the name chosen: told, to be downloaded.
+    const copied = session.request({ op: "run", entry: "Main.saveCopy" });
+    assert.equal(copied.reply.ok, true, JSON.stringify(copied.reply));
+    assert.deepEqual(asked, ["open Excel (*.xlsx),*.xlsx", "saveAs out.xlsx"]);
+    assert.deepEqual(copied.reply.files?.map((f) => [f.path, f.chosen]), [["/files/copy.xlsx", true]]);
+    Book.fromBytes(copied.reply.files![0].bytes).free();
+    // `ThisWorkbook.Save`: the page saves the workbook (not a file of the list).
+    const saved = session.request({ op: "run", entry: "Main.saveIt" });
+    assert.equal(saved.reply.saved, true);
+    assert.equal(saved.reply.files, undefined);
+    // The ribbon: `onLoad` once, the values of the callbacks, a list's items; a click.
+    const calls = [
+        { key: "0:getLabel", callback: "label", id: "detail", tag: "" },
+        { key: "1:items", id: "list", tag: "", items: { count: "count", label: "itemLabel", itemId: null } },
+    ];
+    const loaded = session.request({ op: "ribbon", onLoad: "onLoad", calls });
+    assert.equal(loaded.reply.ok, true, JSON.stringify(loaded.reply));
+    assert.deepEqual(loaded.reply.values, { "0:getLabel": "off", "1:items": { count: 2, labels: ["item 0", "item 1"], ids: null } });
+    assert.match(diffText(saved.snapshot?.bytes ?? picked.snapshot!.bytes, loaded.snapshot!.bytes, 20), /C1\t.*loaded/);
+    const clicked = session.request({ op: "ribbon", action: { callback: "run", id: "go", tag: "t1", args: [] } });
+    assert.match(diffText(loaded.snapshot!.bytes, clicked.snapshot!.bytes, 20), /C2\t.*go:t1/);
+    // A toggle's callback asks for the callbacks again (`InvalidateControl`), which now give another label.
+    const toggled = session.request({ op: "ribbon", action: { callback: "toggle", id: "detail", tag: "", args: [true] } });
+    assert.equal(toggled.reply.ok, true, JSON.stringify(toggled.reply));
+    assert.equal(toggled.reply.ribbonRev, 1);
+    assert.deepEqual(session.request({ op: "ribbon", calls: calls.slice(0, 1) }).reply.values, { "0:getLabel": "on" });
+    assert.equal(session.request({ op: "ribbon", action: { callback: "nope", id: "x", tag: "", args: [] } }).reply.ok, false);
+});
+
+test("RAS on web: the sheets printed, and the workbook's data drawn as far as it reaches", async () => {
+    const { viewPageData, viewPageOf, viewRunData } = await import("../pkg/ras_wasm.js");
+    const toml = '[project]\nname = "Prints"\nworkbook = "Prints.xlsx"\n';
+    const files = [
+        {
+            path: "src/main.ras",
+            text: ["export function printIt() {", "    Sheet1.printOut(2, 3);", "}", "export function preview() {", "    Sheet1.printPreview();", "}"].join("\n"),
+        },
+    ];
+    const out = JSON.parse(compile(JSON.stringify({ files, toml, sheets: ["Sheet1"], js: true })));
+    assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
+    // A sheet of 2000 rows: more than `ras book view` draws, all of it on RAS on web's page.
+    const rows = Array.from({ length: 2000 }, (_, i) => [i + 1, `row ${i + 1}`]);
+    const bytes = editBook(book(), JSON.stringify([{ op: "values", sheet: "Sheet1", at: "A1", rows }]));
+    const host: FileHost = { open: () => null, read: () => new Uint8Array(), saveAs: () => null };
+    const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Prints.xlsx", data: bytes }], target: "" }, () => {}, undefined, undefined, host);
+    assert.equal(session.request({ op: "start" }).reply.ok, true);
+    // Printed: told to the page, which prints (or previews) the sheet.
+    const printed = session.request({ op: "run", entry: "Main.printIt" });
+    assert.equal(printed.reply.ok, true, JSON.stringify(printed.reply));
+    assert.deepEqual(printed.reply.prints, [{ sheet: "Sheet1", how: "print", pages: { from: 2, to: 3 } }]);
+    assert.deepEqual(session.request({ op: "run", entry: "Main.preview" }).reply.prints, [{ sheet: "Sheet1", how: "preview", pages: null }]);
+    assert.equal(session.request({ op: "run", entry: "Main.preview" }).reply.prints?.length, 1, "told once");
+    // The page's data: every row on RAS on web's page (`excel`), 500 on the others.
+    const web = JSON.parse(viewPageData(bytes, "Prints.xlsx", undefined, "", true, true));
+    assert.equal(web.sheets[0].rows, 2000);
+    assert.equal(web.sheets[0].truncated, false);
+    assert.equal(JSON.parse(viewPageData(bytes, "Prints.xlsx", undefined, "", true, false)).sheets[0].rows, 500);
+    const run = JSON.parse(viewRunData(bytes, "Prints.xlsx", bytes, "Sheet1", undefined, true, true));
+    assert.equal(run.focus, true);
+    assert.equal(run.run, true);
+    // The page made from the data draws it.
+    const html = viewPageOf(JSON.stringify(web));
+    assert.match(html, /<script>window\.DATA = /);
+    assert.match(html, /row 2000/);
 });
 
 test("RAS on web: the embedded sources are read, run by name and kept when saved", async () => {

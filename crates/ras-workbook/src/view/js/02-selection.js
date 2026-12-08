@@ -214,6 +214,7 @@
         if (v.nrows === before[0] && v.ncols === before[1]) return;
         v.sizeHead();
         if (v.ncols !== before[1]) refreshOverflow(v, before[1]);
+        if (v.nrows !== before[0]) overflow(v, before[0]);
         if (v.head !== before[2]) placeObjects(v);
     }
 
@@ -414,6 +415,7 @@
             tall += Math.max(0, height(v.sheet, v.nrows - 1));
         }
         v.sizeHead();
+        if (v.nrows !== before[0]) overflow(v, before[0]);
         g.scrollLeft = x;
         g.scrollTop = y;
         v.fill();

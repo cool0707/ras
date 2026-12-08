@@ -76,6 +76,23 @@ export interface RunJob {
     debug?: boolean;
 }
 
+/** Where the files chosen in the program's file dialogs are (RAS on web, `FileHost`). */
+export const FILES_DIR = "/files";
+
+/**
+ * The program's file dialogs answered by the page (RAS on web): `GetOpenFilename`,
+ * `GetSaveAsFilename`, `FileDialog`. The files chosen to open are read into `FILES_DIR`, as are
+ * those the program saves under the names chosen to save as.
+ */
+export interface FileHost {
+    /** The files the user chose (their names and sizes), or false when cancelled. `folder`: a folder is asked for (true: chosen). */
+    open(d: { title: string | null; filter: string | null; multiSelect: boolean; folder: boolean }): { name: string; size: number }[] | boolean;
+    /** The bytes from `offset` of the `index`th file chosen by the last `open` (as many as the page gives at once; none at the end). */
+    read(index: number, offset: number): Uint8Array;
+    /** The name to save as, or false when cancelled. */
+    saveAs(d: { title: string | null; filter: string | null; initial: string | null }): string | false;
+}
+
 /** A dialog the program shows (`msgBox`, `inputBox`, `application.inputBox`). */
 export type Dialog =
     | { kind: "msgBox"; prompt: string; title: string | null; buttons: number }
@@ -127,6 +144,67 @@ function askingHooks(hooks: Record<string, unknown>, ask: Ask, say: (text: strin
     }
 }
 
+/** A file name with no folder in it (the page's own, which may hold anything). */
+function baseName(name: string): string {
+    const base = name.split(/[\\/]/).pop() || "";
+    return base === "." || base === ".." || base === "" ? "file" : base;
+}
+
+/**
+ * The program's file dialogs answered by `host` (RAS on web): the files chosen are read into
+ * `FILES_DIR`; their paths are the answers (an array when several can be chosen). `chosen`:
+ * the paths given to save as.
+ */
+function fileHooks(hooks: Record<string, unknown>, host: FileHost, fs: MemFs, chosen: Set<string>) {
+    const text = (v: unknown) => (v === undefined || v === null || v === "" ? null : String(v));
+    const open = (filter: unknown, _index: unknown, title: unknown, _button: unknown, multiSelect: unknown, kind: unknown) => {
+        const folder = kind === "folder";
+        const picked = host.open({ title: text(title), filter: text(filter), multiSelect: !!multiSelect, folder });
+        if (picked === false) return false;
+        fs.mkdirSync(FILES_DIR, { recursive: true });
+        if (folder || picked === true) return FILES_DIR;
+        const paths = picked.map((f, i) => {
+            const parts: Uint8Array[] = [];
+            let got = 0;
+            while (got < f.size) {
+                const part = host.read(i, got);
+                if (part.length === 0) break;
+                parts.push(part);
+                got += part.length;
+            }
+            const bytes = new Uint8Array(got);
+            let at = 0;
+            for (const part of parts) {
+                bytes.set(part, at);
+                at += part.length;
+            }
+            const file = `${FILES_DIR}/${baseName(f.name)}`;
+            // (Read in, not written by the program: not one of the files it wrote.)
+            const written = fs.written;
+            fs.written = null;
+            fs.writeFileSync(file, bytes);
+            fs.written = written;
+            return file;
+        });
+        return multiSelect ? paths : paths[0];
+    };
+    const saveAs = (initial: unknown, filter: unknown, _index: unknown, title: unknown) => {
+        const name = host.saveAs({ title: text(title), filter: text(filter), initial: text(initial) === null ? null : baseName(String(initial)) });
+        if (name === false) return false;
+        fs.mkdirSync(FILES_DIR, { recursive: true });
+        const file = `${FILES_DIR}/${baseName(name)}`;
+        chosen.add(file);
+        return file;
+    };
+    for (const [name, f] of [
+        ["getOpenFilename", open],
+        ["getSaveAsFilename", saveAs],
+    ] as const) {
+        // (Set before main.js sets its own, which answer as `ras run` does.)
+        Object.defineProperty(hooks, name, { configurable: true, enumerable: true, get: () => f, set() {} });
+    }
+}
+
 export interface RunResult {
     exitCode: number;
     /** What was printed, in order. */
@@ -160,7 +238,7 @@ function allowWaiting() {
 let waiting = false;
 
 /** The program's world: the project in a `MemFs`, `ras-main.js` (or `ras-test-main.js`) to run. */
-function prepare(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "stdout" | "stderr", text: string) => void, ask?: Ask, forms?: FormChannel) {
+function prepare(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "stdout" | "stderr", text: string) => void, ask?: Ask, forms?: FormChannel, files?: FileHost) {
     if (!waiting) {
         allowWaiting();
         waiting = true;
@@ -203,9 +281,24 @@ function prepare(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "stdout" 
         const hooks = (exports as { hooks: Record<string, unknown> }).hooks;
         if (ask) askingHooks(hooks, ask, (text) => out("stdout", `${text}\n`));
         if (forms) hooks.formHost = forms;
+        if (files) fileHooks(hooks, files, fs, chosen);
+        // A sheet of the project's workbook printed (`PrintOut`, `PrintPreview`): the page prints it (RAS on web).
+        if (files)
+            hooks.print = (p: PrintRequest) => {
+                if (!p || !p.project) return undefined;
+                printed.push({ sheet: p.sheet, how: p.how, pages: p.pages ?? null });
+                return true;
+            };
+        // The project's workbook saved by the program (`ThisWorkbook.Save`): RAS on web saves it as the page does.
+        hooks.saved = (info: { project?: boolean }) => {
+            if (info && info.project) savedProject.saved = true;
+        };
     };
+    const chosen = new Set<string>();
+    const savedProject = { saved: false };
+    const printed: PrintRequest[] = [];
     const world = new NodeWorld({ fs, out, env, argv, extra: { ras_book: bookAddon(Book, fs) }, loaded });
-    return { fs, world, script, output, out, reportFile, eventsFile };
+    return { fs, world, script, output, out, reportFile, eventsFile, chosen, savedProject, printed };
 }
 
 /** Calls `f` with `console` printing into `out` (as the program's standard output and error). */
@@ -262,6 +355,8 @@ export function runJob(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "st
 
 /** Where `ras-main.js --serve` writes the workbooks after each request. */
 const SERVE_DIR = "/tmp/ras-serve";
+/** Where the workbooks the page edited are put for the program (`ServeSession.put`). */
+const EDIT_DIR = "/tmp/ras-edit";
 /** What starts an answer of `ras-main.js --serve` on its standard output. */
 const SERVE_MARK = "\u001eRAS ";
 
@@ -282,6 +377,37 @@ export interface ServeReply {
     snapshotError?: string;
     /** A reply that answers no request: the macros `Application.OnTime` asked for were called. */
     onTime?: boolean;
+    /** The files the program wrote meanwhile (RAS on web; not those of the run time itself). */
+    files?: WrittenFile[];
+    /** The program saved the project's workbook (`ThisWorkbook.Save`; RAS on web). */
+    saved?: boolean;
+    /** The keys `Application.OnKey` was asked for (`ctrl+shift+A`): the `key` request presses one. */
+    keys?: string[];
+    /** The revision of the workbook's ribbon: its callbacks are to be called again when it changes (`IRibbonUI.Invalidate`). */
+    ribbonRev?: number;
+    /** The tab of the ribbon the program asked to show (`IRibbonUI.ActivateTab`; `mso:` and the `idMso` of Excel's). */
+    ribbonTab?: string;
+    /** The `ribbon` request: what the callbacks gave, by the keys of the calls. */
+    values?: Record<string, unknown>;
+    /** The sheets of the project's workbook the program printed meanwhile (`PrintOut`, `PrintPreview`; RAS on web). */
+    prints?: PrintRequest[];
+}
+
+/** A sheet printed: `how` "print" (`PrintOut`) or "preview" (`PrintPreview`, `PrintOut Preview:=True`), `pages` its pages `from` to `to` (1-based; `to` null: to the end). */
+export interface PrintRequest {
+    project?: boolean;
+    sheet: string;
+    how: "print" | "preview";
+    pages?: { from: number; to: number | null } | null;
+}
+
+/** A file the program wrote (`SaveAs`, `SaveCopyAs`, `fs`, `Open … For Output`). */
+export interface WrittenFile {
+    /** Its path in the program's world. */
+    path: string;
+    bytes: Uint8Array;
+    /** Written under a name chosen to save as (`GetSaveAsFilename`, `FileDialog`): the page downloads it. */
+    chosen: boolean;
 }
 
 /** The project's workbook as the program has it after a request (when it changed). */
@@ -312,14 +438,21 @@ export class ServeSession {
     exited: number | null = null;
     /** Told when the program says what changed without being asked (`Application.OnTime`), with the workbook when it changed. */
     onTime: ((reply: ServeReply, snapshot: ServeSnapshot | null) => void) | null = null;
+    private readonly chosen: Set<string>;
+    private readonly savedProject: { saved: boolean };
+    private readonly printed: PrintRequest[];
 
-    constructor(Book: WasmBookClass, job: RunJob, onOutput: (stream: "stdout" | "stderr", text: string) => void, ask?: Ask, forms?: FormChannel) {
+    constructor(Book: WasmBookClass, job: RunJob, onOutput: (stream: "stdout" | "stderr", text: string) => void, ask?: Ask, forms?: FormChannel, files?: FileHost) {
         this.out = onOutput;
         // (The answers are not printed: they are taken from the lines written.)
         const print = (stream: "stdout" | "stderr", text: string) => (stream === "stdout" ? this.lines(text) : onOutput(stream, text));
-        const p = prepare(Book, { ...job, kind: "serve" }, print, ask, forms);
+        const p = prepare(Book, { ...job, kind: "serve" }, print, ask, forms, files);
         this.world = p.world;
         this.fs = p.fs;
+        this.chosen = p.chosen;
+        this.savedProject = p.savedProject;
+        this.printed = p.printed;
+        this.fs.written = new Set();
         const input = this.input;
         const stdin = {
             setEncoding: () => stdin,
@@ -347,7 +480,7 @@ export class ServeSession {
         }
         if (at > 0) this.out("stdout", `${text.slice(0, at)}\n`);
         try {
-            const reply = JSON.parse(text.slice(at + SERVE_MARK.length)) as ServeReply;
+            const reply = this.wrote(JSON.parse(text.slice(at + SERVE_MARK.length)) as ServeReply);
             if (reply.onTime === true) this.onTime?.(reply, this.snapshot(reply));
             else this.reply = reply;
         } catch {
@@ -371,6 +504,56 @@ export class ServeSession {
         }
         const reply = this.reply ?? { id: 0, ok: false, error: { code: 0, description: t("プログラムから応答がありませんでした。", "The program did not answer."), file: null, line: 0 } };
         return { reply, snapshot: this.snapshot(reply) };
+    }
+
+    /**
+     * Puts a file where the program can read it: the workbook the page edited, which the
+     * `reload` request reads again (RAS on web). Its path.
+     */
+    put(name: string, bytes: Uint8Array): string {
+        const file = `${EDIT_DIR}/${name}`;
+        this.fs.mkdirSync(EDIT_DIR, { recursive: true });
+        this.fs.writeFileSync(file, bytes);
+        return file;
+    }
+
+    /**
+     * `reply` with the files the program wrote since the last reply (not the run time's own: the
+     * workbooks for the page, the files under /tmp) and whether it saved the project's workbook.
+     */
+    private wrote(reply: ServeReply): ServeReply {
+        const written = this.fs.written;
+        if (written === null) return reply;
+        this.fs.written = new Set();
+        const files: WrittenFile[] = [];
+        for (const file of written) {
+            if (file.startsWith("/tmp/") || (file.startsWith(`${DEBUG_DIR}/`) && !file.startsWith(`${DEBUG_DIR}/workbooks/`)) || !this.fs.existsSync(file)) continue;
+            // (The project's workbook saved: the page saves it, as `saved` tells.)
+            if (this.savedProject.saved && file.startsWith(`${DEBUG_DIR}/workbooks/`) && this.projectCopy(file)) continue;
+            try {
+                files.push({ path: file, bytes: new Uint8Array(this.fs.readFileSync(file) as Buffer), chosen: this.chosen.has(file) });
+            } catch {
+                // (A folder.)
+            }
+        }
+        if (files.length) reply.files = files;
+        if (this.savedProject.saved) {
+            reply.saved = true;
+            this.savedProject.saved = false;
+        }
+        if (this.printed.length) reply.prints = this.printed.splice(0);
+        return reply;
+    }
+
+    /** Whether `file` is where the run time saves the project's workbook (build/debug/workbooks/<its name>). */
+    private projectCopy(file: string): boolean {
+        try {
+            const list = JSON.parse(this.fs.readFileSync(`${SERVE_DIR}/snapshot.json`, "utf8") as string) as { books: { name?: string; project: boolean }[] };
+            const own = list.books.find((b) => b.project);
+            return !!own && !!own.name && path.basename(file).toLowerCase() === own.name.toLowerCase();
+        } catch {
+            return false;
+        }
     }
 
     /** What the program printed on its standard output: its answers, and the rest (shown). */

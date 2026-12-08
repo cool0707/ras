@@ -81,13 +81,25 @@ function toBytes(data: unknown, encoding?: unknown): Uint8Array {
 }
 
 export class MemFs {
-    private nodes = new Map<string, Node>();
+    /** The paths of the files written since this was set (`ServeSession`'s list of the files the macros wrote), when set. */
+    written: Set<string> | null = null;
+    private nodes = this.tracked(new Map<string, Node>());
     private fds = new Map<number, { file: string; append: boolean }>();
     private nextFd = 10;
     private tmpCount = 0;
 
     constructor(readonly cwd = "/project") {
         this.nodes.set("/", { kind: "dir", mtime: new Date() });
+    }
+
+    /** The map of the nodes, each file put into it noted in `written`. */
+    private tracked(map: Map<string, Node>): Map<string, Node> {
+        const set = map.set.bind(map);
+        map.set = (key: string, node: Node) => {
+            if (node.kind === "file") this.written?.add(key);
+            return set(key, node);
+        };
+        return map;
     }
 
     abs(p: unknown): string {
