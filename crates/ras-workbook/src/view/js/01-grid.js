@@ -842,55 +842,124 @@
                 td.classList.add("haserr");
                 td.appendChild(el("span", "errmark"));
             }
-            if (r < fr || c < fc) {
-                pinCell(td);
-                frozenBorders(td, i);
-            }
+            if (r < fr || c < fc) pinCell(td);
+            paintBorders(td);
             if (cell || was || merged || td.note || td.thread) v.byAddress.set(a, td);
         }
 
-        // A cell of the panes frozen draws its borders itself, as shadows inside it: the
-        // borders of a table whose borders collapse are drawn where the cell would be without
-        // scrolling, and what scrolls under the panes would show through them. Its right and
-        // bottom borders (or the left and top ones of the cells next to it) are drawn on its
-        // last pixels, as the gridlines are; the left and top ones only at the sheet's edges
-        // (the cells before it draw them). Dashed and dotted lines are drawn solid.
+        // The borders are drawn by the cells as images over their gridlines, as Excel draws them
+        // on the gridlines: a cell draws the line on its right and bottom edges (its own border
+        // there, or the left or top one of the cell next to it), on its last pixels, where its
+        // gridlines are; the left and top ones only at the sheet's edges (or a printed page's).
+        // (The borders of a table whose borders collapse would be drawn a pixel off the
+        // gridlines, the gridline left beside them, and over the text that runs over a cell.)
+        // Two borders on one edge: the wider one, else the one of the cell right or below (drawn
+        // after the other).
         const scratch = document.createElement("div");
+        const sidesCache = new Map();
         function sideOf(style, side) {
             const kind = style[`border${side}Style`];
             if (!kind || kind === "none" || kind === "hidden") return null;
             return { kind, width: parseFloat(style[`border${side}Width`]) || 1, color: style[`border${side}Color`] || "#000" };
         }
-        function sideAt(r, c, side) {
-            const cell = cells.get(r * KEY + c);
-            if (!cell || !cell.s) return null;
-            scratch.style.cssText = sheet.styles[cell.s];
-            return sideOf(scratch.style, side);
-        }
-        function frozenBorders(td, i) {
-            const own = td.style;
-            const next = v.cols[i + (td.colSpan || 1)];
-            const sides = [
-                [sideOf(own, "Right") || (next !== undefined ? sideAt(td.r, next, "Left") : null), -1, 0],
-                [sideOf(own, "Bottom") || sideAt(td.r + (td.rowSpan || 1), td.c, "Top"), 0, -1],
-                [i === 0 ? sideOf(own, "Left") : null, 1, 0],
-                [td.r === 0 ? sideOf(own, "Top") : null, 0, 1],
-            ];
-            const shadows = [];
-            const fill = own.backgroundColor || "#fff";
-            for (const [b, dx, dy] of sides) {
-                if (!b) continue;
-                const line = (w, color) => shadows.push(`inset ${dx * w}px ${dy * w}px 0 0 ${color}`);
-                if (b.kind === "double") {
-                    // (Two lines: the cell's fill between them.)
-                    line(1, b.color);
-                    line(2, fill);
-                    line(3, b.color);
-                } else line(Math.round(b.width), b.color);
+        // The four sides of a cell's CSS.
+        function sidesOf(css) {
+            let sides = sidesCache.get(css);
+            if (!sides) {
+                scratch.style.cssText = css;
+                sides = {};
+                for (const side of ["Top", "Right", "Bottom", "Left"]) sides[side] = sideOf(scratch.style, side);
+                sidesCache.set(css, sides);
             }
-            own.borderStyle = "hidden";
-            if (shadows.length) own.boxShadow = [own.boxShadow, ...shadows].filter((x) => x && x !== "none").join(", ");
+            return sides;
         }
+        const sideAt = (r, c, side) => (r === undefined || c === undefined ? null : sidesOf(cssOf(sheet, r, c, cells.get(r * KEY + c)))[side]);
+        // The rows and columns shown next to one (hidden ones are skipped).
+        const nextCol = (c, step = 1) => {
+            for (let n = c + step; n >= 0 && n < sheet.maxCols && Math.abs(n - c) < 256; n += step) if (width(sheet, n) > 0) return n;
+        };
+        const nextRow = (r, step = 1) => {
+            for (let n = r + step; n >= 0 && n < sheet.maxRows && Math.abs(n - r) < 1024; n += step) if (height(sheet, n) > 0) return n;
+        };
+        const pick = (mine, next) => (!mine ? next : !next ? mine : mine.width > next.width ? mine : next);
+        // The line on each edge of a cell (merged: of its cells at the edge, from its first row
+        // and column). `ends`: also on its left and top edges.
+        function edgesOf(td, ends) {
+            const [r, c] = [td.r, td.c];
+            const [r2, c2] = span.get(r * KEY + c) || [r, c];
+            const below = nextRow(r2);
+            const right = nextCol(c2);
+            const above = nextRow(r, -1);
+            const left = nextCol(c, -1);
+            return {
+                Right: v.noRight.has(r * KEY + c) || (c2 !== c && v.noRight.has(r * KEY + c2)) ? null : pick(sideAt(r, c2, "Right"), sideAt(r, right, "Left")),
+                Bottom: pick(sideAt(r2, c, "Bottom"), sideAt(below, c, "Top")),
+                // (Those the cells before draw, for the fills that would cover them.)
+                Left: v.noRight.has(r * KEY + left) ? null : pick(sideAt(r, left, "Right"), sideAt(r, c, "Left")),
+                Top: pick(sideAt(above, c, "Bottom"), sideAt(r, c, "Top")),
+                ends: ends || { left: left === undefined || c === v.cols[0], top: above === undefined || r === (v.rows[0] ? v.rows[0][0] : r) },
+            };
+        }
+        // A line as layers of a background: [image, position, size] (the image a gradient, dashes
+        // a repeating one).
+        function lineLayers(b, side) {
+            const vertical = side === "Right" || side === "Left";
+            const edge = side.toLowerCase();
+            const w = Math.max(1, Math.round(b.width));
+            const image = (n) => {
+                if (b.kind === "dotted" || b.kind === "dashed") {
+                    const [on, off] = b.kind === "dotted" ? [n, n] : [3 * n, n];
+                    return `repeating-linear-gradient(${vertical ? "to bottom" : "to right"}, ${b.color} 0 ${on}px, transparent ${on}px ${on + off}px)`;
+                }
+                return `linear-gradient(${b.color}, ${b.color})`;
+            };
+            const at = (off) => (vertical ? `${edge} ${off}px top 0px` : `left 0px ${edge} ${off}px`);
+            const size = (n) => (vertical ? `${n}px 100%` : `100% ${n}px`);
+            // (Double: two lines of a pixel, the cell's fill between them.)
+            if (b.kind === "double") return [[image(1), at(0), size(1)], [image(1), at(2), size(1)]];
+            return [[image(w), at(0), size(w)]];
+        }
+        // Draws a cell's borders (again: when the text that runs over it hides its right edge).
+        // `ends`: { left, top }, the edges to draw on its first pixels (a printed page's edges).
+        function paintBorders(td, ends) {
+            const own = td.style;
+            const e = edgesOf(td, ends);
+            const layers = [];
+            if (e.Right) layers.push(...lineLayers(e.Right, "Right"));
+            if (e.Bottom) layers.push(...lineLayers(e.Bottom, "Bottom"));
+            if (e.ends.left && e.Left) layers.push(...lineLayers(e.Left, "Left"));
+            if (e.ends.top && e.Top) layers.push(...lineLayers(e.Top, "Top"));
+            own.borderStyle = "hidden";
+            if (layers.length) {
+                own.setProperty("--bdi", layers.map((l) => l[0]).join(", "));
+                own.setProperty("--bdp", layers.map((l) => l[1]).join(", "));
+                own.setProperty("--bds", layers.map((l) => l[2]).join(", "));
+            } else for (const p of ["--bdi", "--bdp", "--bds"]) own.removeProperty(p);
+            // A cell with a background of its own (a fill, which hides the gridlines; diagonal
+            // lines): the borders over it.
+            if (td.ownImage === undefined) {
+                const image = own.backgroundImage;
+                td.ownImage = image && image !== "initial" && image !== "none" ? [image, own.backgroundPosition && own.backgroundPosition !== "initial" ? own.backgroundPosition : "0 0", own.backgroundSize && own.backgroundSize !== "initial" ? own.backgroundSize : "auto"] : image ? [] : null;
+            }
+            if (td.ownImage) {
+                const all = [...layers, ...(td.ownImage.length ? [td.ownImage] : [])];
+                own.backgroundImage = all.map((l) => l[0]).join(", ") || "none";
+                own.backgroundPosition = all.map((l) => l[1]).join(", ") || "0 0";
+                own.backgroundSize = all.map((l) => l[2]).join(", ") || "auto";
+                own.backgroundRepeat = "no-repeat";
+            }
+            // A fill drawn over the gridlines left and above it leaves the lines there (the
+            // cells before drew them).
+            td.classList.toggle("bl", !!e.Left);
+            td.classList.toggle("bt", !!e.Top);
+            if (td.spill === undefined) td.spill = /box-shadow:\s*-1px 0/.test(own.cssText) ? own.backgroundColor : null;
+            if (td.spill) {
+                const c = td.spill;
+                const shadows = [!e.Left && `-1px 0 ${c}`, !e.Top && `0 -1px ${c}`, !e.Left && !e.Top && `-1px -1px ${c}`].filter(Boolean);
+                own.boxShadow = shadows.join(", ") || "none";
+            }
+        }
+        v.paintBorders = paintBorders;
 
         // A cell of the panes frozen: where it stays (known once the cells before it are drawn).
         function pinCell(td) {
@@ -1056,7 +1125,10 @@
                 for (const n of over) {
                     v.noRight.add(r * KEY + n);
                     const cell = v.trs.get(r) && Array.from(v.trs.get(r).children).find((x) => x.c === n);
-                    if (cell) cell.classList.add("nogr");
+                    if (cell) {
+                        cell.classList.add("nogr");
+                        v.paintBorders(cell);
+                    }
                     reach += width(sheet, n);
                     if (text <= reach) break;
                 }
@@ -1064,12 +1136,16 @@
             }
             td.classList.add("nogr");
             v.noRight.add(r * KEY + c);
+            v.paintBorders(td);
             for (const n of over) {
                 reach += width(sheet, n);
                 if (text <= reach) break;
                 v.noRight.add(r * KEY + n);
                 const next = v.trs.get(r) && Array.from(v.trs.get(r).children).find((x) => x.c === n);
-                if (next) next.classList.add("nogr");
+                if (next) {
+                    next.classList.add("nogr");
+                    v.paintBorders(next);
+                }
             }
         }
     }

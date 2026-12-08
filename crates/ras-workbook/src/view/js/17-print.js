@@ -250,6 +250,9 @@
                 td.removeAttribute("title");
                 const cell = tr.children[i].cell;
                 if (errorAs !== undefined && cell && cell.k === "error") td.textContent = errorAs;
+                // The borders at the page's left and top edges (the cells before them, which
+                // draw them on the screen, are not printed).
+                if (td.c === c1 || td.r === r1) v.paintBorders(td, { left: td.c === c1, top: td.r === r1 });
             }
             copy.firstChild.remove();
             copy.classList.remove("gap");

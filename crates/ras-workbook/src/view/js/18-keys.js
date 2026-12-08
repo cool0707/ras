@@ -578,7 +578,10 @@
             if (c < from) continue;
             const tr = v.trs.get(Math.floor(key / KEY));
             const td = tr && Array.from(tr.children).find((x) => x.c === c);
-            if (td) td.classList.add("nogr");
+            if (td) {
+                td.classList.add("nogr");
+                v.paintBorders(td);
+            }
         }
     }
 
