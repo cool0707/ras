@@ -330,7 +330,27 @@ function renderTitle() {
               ? t(`${name}（マクロ有効・停止中）`, `${name} (macros enabled, stopped)`)
               : name
         : "";
+    // (The URL first: the browser keeps the title of the page's URL in its history, which is
+    // then the workbook's own, not that of the page for every workbook.)
+    showInUrl(book ? book.name : null);
     document.title = book ? `${name} - RAS on web` : "RAS on web";
+}
+
+/**
+ * The workbook open in the page's URL (`?book=<name>`, the page's other parameters kept), so
+ * that the browser's history and the address bar's suggestions tell the workbooks apart. The
+ * entry is replaced, not added: Back does not go to another workbook. (Opened from the URL
+ * again, the page asks for the workbook: the file is not kept.)
+ */
+function showInUrl(name: string | null) {
+    try {
+        const url = new URL(location.href);
+        if (name) url.searchParams.set("book", name);
+        else url.searchParams.delete("book");
+        if (url.href !== location.href) window.history.replaceState(window.history.state, "", url);
+    } catch {
+        // (A page that cannot change its URL keeps it.)
+    }
 }
 
 // ---------------------------------------------------------------------------- opening
