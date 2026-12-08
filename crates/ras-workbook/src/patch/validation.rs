@@ -6,7 +6,7 @@
 //! cleared too.
 //!
 //! The rules of the sheets as the grid reads them ([`rules_of`]): the file's attributes as they
-//! are (umya-spreadsheet reads a missing `operator` as `lessThan`, where it means `between`).
+//! are.
 
 use std::collections::HashMap;
 

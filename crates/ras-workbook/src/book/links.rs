@@ -42,24 +42,11 @@ fn info(at: CellRef, h: &Hyperlink) -> LinkInfo {
     }
 }
 
-/// The cell at `at` again, without its hyperlink (umya-spreadsheet cannot take one away).
+/// Takes the hyperlink of the cell at `at` away.
 fn unlink(ws: &mut Worksheet, at: CellRef) {
-    let Some(c) = ws.cell(coord(at)) else {
-        return;
-    };
-    if c.hyperlink().is_none() {
-        return;
+    if ws.cell(coord(at)).is_some_and(|c| c.hyperlink().is_some()) {
+        ws.cell_mut(coord(at)).remove_hyperlink();
     }
-    let (value, style) = (c.cell_value().clone(), c.style().clone());
-    let (cell_meta, value_meta, phonetic) =
-        (c.cell_meta_index(), c.value_meta_index(), c.show_phonetic());
-    ws.remove_cell(coord(at));
-    let c = ws.cell_mut(coord(at));
-    c.set_cell_value(value);
-    c.set_style(style);
-    c.set_cell_meta_index(cell_meta);
-    c.set_value_meta_index(value_meta);
-    c.set_show_phonetic(phonetic);
 }
 
 impl Book {

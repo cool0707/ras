@@ -46,7 +46,6 @@ mod validation;
 #[cfg(test)]
 pub(crate) use comments::threads_of;
 pub(crate) use conditional::rules_of as conditional_rules;
-pub(crate) use conditional::unsaid_operators;
 
 /// The media type of a picture (`image/png` when it is not known).
 pub(crate) fn picture_mime(data: &[u8]) -> &'static str {
@@ -64,10 +63,10 @@ pub(crate) use headers::page_extras;
 pub(crate) use names::names_of;
 pub use names::{NameChange, NameDef};
 pub use objects::Find;
-pub use outline::{OutlineChange, SheetExtra};
-pub(crate) use outline::{sheet_extras, summary as outline_summary, summary_with_table};
+pub use outline::OutlineChange;
+pub(crate) use outline::summary_with_table;
 pub use page::{BreakChange, ViewChange, ViewMode};
-pub(crate) use page::{advanced_sheets, filter_criterion};
+pub(crate) use page::advanced_sheets;
 use scan::Edits;
 pub use setup::{
     COMMENTS, ERRORS, HeaderPicture, PICTURE_PLACES, PageExtra, PictureChange, SetupChange,
@@ -3076,6 +3075,10 @@ fn table_filter(
         }
     }
     let inner = criterion.and_then(crate::book::snapshot::criterion_xml);
+    // (A filter by a color names its format once the styles have it.)
+    if inner.as_ref().is_some_and(|x| x.contains("dxfId=\"@")) {
+        FILTER_FORMATS.with(|f| f.set(true));
+    }
     let hide = if hidden { " hiddenButton=\"1\"" } else { "" };
     match inner {
         Some(inner) => columns.push((

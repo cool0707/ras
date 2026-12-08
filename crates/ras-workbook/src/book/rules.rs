@@ -26,21 +26,17 @@ fn bounds(r: RangeRef) -> [u32; 4] {
     ]
 }
 
-/// The cells of `list` as the file keeps them (umya-spreadsheet's `set_sqref` adds to what
-/// there is).
+/// The cells of `list` as the file keeps them.
 fn refs(list: &[RangeRef]) -> umya_spreadsheet::SequenceOfReferences {
     let mut out = umya_spreadsheet::SequenceOfReferences::default();
-    if !list.is_empty() {
-        out.set_sqref(sqref(list));
-    }
+    out.set_sqref(sqref(list));
     out
 }
 
 /// An input rule of umya-spreadsheet as the file side has it.
 fn rule_of(v: &DataValidation) -> Validation {
     let kind = match v.get_type().value_string() {
-        // (umya-spreadsheet's spelling of `none`.)
-        "iso_8859_8_i" | "none" => "",
+        "none" => "",
         k => k,
     };
     let mut rule = Validation {
@@ -70,7 +66,7 @@ fn rule_of(v: &DataValidation) -> Validation {
 /// file side has it.
 fn rule_of_2010(v: &DataValidation2010) -> Validation {
     let kind = match v.get_type().value_string() {
-        "iso_8859_8_i" | "none" => "",
+        "none" => "",
         k => k,
     };
     let mut rule = Validation {
@@ -102,13 +98,12 @@ fn rule_of_2010(v: &DataValidation2010) -> Validation {
 fn umya_rule(rule: &Validation, on: &[RangeRef]) -> DataValidation {
     use std::str::FromStr;
     let mut v = DataValidation::default();
-    // "すべての値" has no `type` (umya-spreadsheet would write `none` as `iso_8859_8_i`).
+    // "すべての値" has no `type`, as Excel writes it.
     if let Ok(k) = DataValidationValues::from_str(&rule.kind) {
         if !rule.kind.is_empty() {
             v.set_type(k);
         }
     }
-    // Always given where it applies: umya-spreadsheet reads a missing one as `lessThan`.
     if rule.compares() {
         v.set_operator(
             DataValidationOperatorValues::from_str(rule.op())
@@ -197,36 +192,6 @@ impl Book {
             })
             .collect();
         Ok(Json::Array(list))
-    }
-
-    /// Gives the input rules of the file that do not say their operator `between` (what Excel
-    /// leaves out, and umya-spreadsheet reads as `lessThan`), from `data`, the file.
-    /// The conditional formats too ([`Book::fix_cond_operators`]).
-    pub(super) fn fix_operators(&mut self, data: &[u8]) {
-        self.fix_cond_operators(data);
-        let Ok(rules) = crate::patch::validation_rules(data) else {
-            return;
-        };
-        for (name, list) in rules {
-            let Some(si) = self.find_sheet(&name) else {
-                continue;
-            };
-            let Ok(ws) = self.file.sheet_mut(si) else {
-                continue;
-            };
-            let Some(d) = ws.data_validations_mut() else {
-                continue;
-            };
-            for v in d.data_validation_list_mut() {
-                let at = ranges(&v.sequence_of_references().get_sqref());
-                if list
-                    .iter()
-                    .any(|r| r.ranges == at && matches!(r.operator.as_str(), "" | "between"))
-                {
-                    v.set_operator(DataValidationOperatorValues::Between);
-                }
-            }
-        }
     }
 
     /// Takes the input rules off the cells of `r` (`Validation.Delete`), those of Excel 2010
@@ -376,32 +341,6 @@ fn halves(list: &[ConditionalFormatting]) -> HashSet<String> {
 }
 
 impl Book {
-    /// Gives the rules of the file that do not say the operator of their comparison `between`
-    /// (as Excel's dialog and the edits of the file read them; umya-spreadsheet reads
-    /// `lessThan`), from `data`, the file.
-    fn fix_cond_operators(&mut self, data: &[u8]) {
-        let Ok(rules) = crate::patch::unsaid_operators(data) else {
-            return;
-        };
-        for (name, list) in rules {
-            let Some(si) = self.find_sheet(&name) else {
-                continue;
-            };
-            let Ok(ws) = self.file.sheet_mut(si) else {
-                continue;
-            };
-            let mut all = ws.conditional_formatting_collection().to_vec();
-            for x in all
-                .iter_mut()
-                .flat_map(|cf| cf.conditional_collection_mut())
-            {
-                if list.contains(&i64::from(x.priority())) {
-                    x.set_operator(ConditionalFormattingOperatorValues::Between);
-                }
-            }
-            ws.set_conditional_formatting_collection(all);
-        }
-    }
 
     /// The conditional formats of sheet `si` changed by `f`: those of the sheet, and those of
     /// Excel 2010. A rule left without cells goes, and with it its half of Excel 2010.

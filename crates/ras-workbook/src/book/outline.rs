@@ -145,10 +145,11 @@ impl Book {
     /// Where the summaries of the groups of sheet `si` are: (below the rows, right of the
     /// columns). Excel's default is both.
     pub fn outline_summary(&self, si: usize) -> (bool, bool) {
-        self.model
+        self.file
             .sheet(si)
-            .and_then(|s| self.summaries.get(&s.uid.get()))
-            .map_or((true, true), |s| (s.0, s.1))
+            .ok()
+            .and_then(|ws| ws.outline_properties())
+            .map_or((true, true), |p| (p.summary_below(), p.summary_right()))
     }
 
     /// `Outline.SummaryRow` / `SummaryColumn` (None: as it is). Excel refuses them on a sheet
@@ -162,48 +163,17 @@ impl Book {
         self.check_sheet(si)?;
         let now = self.outline_summary(si);
         let next = (below.unwrap_or(now.0), right.unwrap_or(now.1));
-        if self.file.sheet(si).is_ok_and(|ws| !ws.tables().is_empty()) {
+        let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
+        if !ws.tables().is_empty() {
             return Err(crate::patch::summary_with_table().to_string());
         }
         if next != now {
-            let uid = self.model.sheet(si).expect("checked").uid.get();
-            self.summaries.insert(uid, (next.0, next.1, true));
+            // (As Excel writes them: what is not the default.)
+            let mut pr = ws.outline_properties().cloned().unwrap_or_default();
+            pr.set_summary_below(next.0).set_summary_right(next.1);
+            ws.set_outline_properties(Some(pr));
         }
         Ok(())
-    }
-
-    /// The summaries as the file has them (`patch::sheet_extras`), when the workbook is opened.
-    pub(super) fn read_summaries(&mut self, data: &[u8]) {
-        self.read_color_filters(data);
-        self.read_page_extras(data);
-        let Ok(extras) = crate::patch::sheet_extras(data) else {
-            return;
-        };
-        for (name, x) in extras {
-            if x.summary == (true, true) {
-                continue;
-            }
-            if let Some(uid) = self
-                .find_sheet(&name)
-                .and_then(|si| self.model.sheet(si))
-                .map(|s| s.uid.get())
-            {
-                self.summaries
-                    .insert(uid, (x.summary.0, x.summary.1, false));
-            }
-        }
-    }
-
-    /// The bytes of the saved file with the summaries changed since it was read written into
-    /// its sheets (umya-spreadsheet keeps `outlinePr` as it read it).
-    pub(super) fn write_summaries(&self, mut bytes: Vec<u8>) -> Result<Vec<u8>> {
-        for sh in &self.model.sheets {
-            if let Some((below, right, true)) = self.summaries.get(&sh.uid.get()) {
-                bytes =
-                    crate::patch::outline_summary(&bytes, &sh.name, Some(*below), Some(*right))?;
-            }
-        }
-        Ok(bytes)
     }
 
     fn lines(&self, si: usize, columns: bool) -> Lines {

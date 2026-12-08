@@ -447,7 +447,7 @@ fn make(c: &Cell) -> Made {
 }
 
 /// What a sheet has besides its cells that formulas depend on: tables, merged cells, hidden rows.
-fn layout(ws: &Worksheet, id: &mut u32) -> gm::Sheet {
+fn layout(file: &umya_spreadsheet::Workbook, ws: &Worksheet, id: &mut u32) -> gm::Sheet {
     let mut sh = gm::Sheet::new(ws.name());
     let range = |s: &str| RangeRef::parse(&s.replace('$', ""));
     for m in ws.merge_cells() {
@@ -496,11 +496,11 @@ fn layout(ws: &Worksheet, id: &mut u32) -> gm::Sheet {
         let mut criteria: Vec<(u32, gm::FilterCriterion)> = f
             .filter_columns()
             .iter()
-            .filter_map(|c| Some((c.column_id(), file_criterion(c.criteria()?)?)))
+            .filter_map(|c| Some((c.column_id(), file_criterion(file, c.criteria()?)?)))
             .collect();
         if criteria.is_empty() && filtered(&r) {
-            // Filtered by something the file's reader does not keep (colours, icons): the rows
-            // it hides are filtered rows all the same.
+            // Filtered by something the file's reader does not tell (dates grouped, dynamic
+            // filters): the rows it hides are filtered rows all the same.
             criteria = criterion();
         }
         sh.autofilter = Some(gm::AutoFilter { range: r, criteria });
@@ -556,8 +556,63 @@ fn layout(ws: &Worksheet, id: &mut u32) -> gm::Sheet {
     sh
 }
 
+/// The color a filter by a color shows: the fill of the differential format `dxf` (`font`: as
+/// the text's color); None for one that is not a plain color (a theme's).
+fn filter_color(
+    file: &umya_spreadsheet::Workbook,
+    dxf: u32,
+    font: bool,
+) -> Option<gm::Color> {
+    let style = file.differential_format(dxf)?;
+    let fill = style.fill()?.pattern_fill()?;
+    let fg = fill.foreground_color();
+    if *fill.pattern_type() == umya_spreadsheet::PatternValues::None
+        || (font && fg.is_some_and(umya_spreadsheet::Color::automatic))
+    {
+        return Some(gm::Color::Auto);
+    }
+    let rgb = |c: &umya_spreadsheet::Color| {
+        let argb = c.argb_str();
+        (argb.len() >= 6).then(|| argb[argb.len() - 6..].to_string())
+    };
+    let hex = fg
+        .and_then(rgb)
+        .or_else(|| fill.background_color().and_then(rgb))?;
+    gm::Color::from_hex(&hex)
+}
+
+/// The differential format a filter by the color `color` filters by, as Excel writes it: a
+/// solid fill of the color on white; no fill for a cell without one, the automatic color for
+/// text of it.
+fn filter_format(color: &gm::Color) -> umya_spreadsheet::Style {
+    let mut style = umya_spreadsheet::Style::default();
+    let fill = style.fill_mut().pattern_fill_mut();
+    match color {
+        gm::Color::Rgb(rgb) => {
+            fill.set_pattern_type(umya_spreadsheet::PatternValues::Solid);
+            fill.foreground_color_mut()
+                .set_argb_str(format!("FF{rgb:06X}"));
+            fill.background_color_mut().set_argb_str("FFFFFFFF");
+        }
+        gm::Color::Auto => {
+            fill.set_pattern_type(umya_spreadsheet::PatternValues::Solid);
+            fill.foreground_color_mut().set_automatic(true);
+            fill.background_color_mut().set_indexed(65);
+        }
+        _ => {
+            fill.set_pattern_type(umya_spreadsheet::PatternValues::None);
+            fill.foreground_color_mut().set_indexed(64);
+            fill.background_color_mut().set_indexed(65);
+        }
+    }
+    style
+}
+
 /// What a column of a filter of the file shows, for the engine.
-fn file_criterion(c: &umya_spreadsheet::FilterCriteria) -> Option<gm::FilterCriterion> {
+fn file_criterion(
+    file: &umya_spreadsheet::Workbook,
+    c: &umya_spreadsheet::FilterCriteria,
+) -> Option<gm::FilterCriterion> {
     use umya_spreadsheet::FilterCriteria as F;
     Some(match c {
         F::Values { values, blank } => gm::FilterCriterion::Values {
@@ -573,6 +628,18 @@ fn file_criterion(c: &umya_spreadsheet::FilterCriteria) -> Option<gm::FilterCrit
             bottom: !*top,
             percent: *percent,
             count: *val as u32,
+        },
+        F::Color { dxf_id, cell_color } => {
+            let color = filter_color(file, (*dxf_id)?, !*cell_color)?;
+            if *cell_color {
+                gm::FilterCriterion::FillColor(color)
+            } else {
+                gm::FilterCriterion::FontColor(color)
+            }
+        }
+        F::Icon { icon_set, icon_id } => gm::FilterCriterion::Icon {
+            set: icon_set.clone(),
+            id: *icon_id,
         },
     })
 }
@@ -593,7 +660,7 @@ fn outline(file: &umya_spreadsheet::Workbook, date1904: bool) -> gm::Workbook {
     let mut id = 0;
     wb.sheets = sheets
         .iter()
-        .map(|ws| Arc::new(layout(ws, &mut id)))
+        .map(|ws| Arc::new(layout(file, ws, &mut id)))
         .collect();
     let mut seen: HashSet<(String, Option<usize>)> = HashSet::new();
     let global = file.defined_names().iter().map(|d| (None, d));
@@ -742,17 +809,15 @@ pub struct Book {
     own_formats: HashSet<u32>,
     /// The links to other workbooks (`ext_links`).
     links: ext_links::Links,
-    /// Where the summaries of the groups of a sheet (by its id in the model) are, when not
-    /// below and to the right (`outline`): (below, right, changed since the file was read).
-    summaries: HashMap<u64, (bool, bool, bool)>,
     /// Edits of the file (`ras book edit`'s, as JSON without their sheet) made when the workbook
     /// is saved, for what the stand-in keeps of a sheet (by its id in the model) outside this
     /// workbook: the charts its program adds and changes (`charts`). (sheet, key, edit), in
     /// the order they were first given.
     saved_ops: Vec<(u64, String, serde_json::Value)>,
-    /// What the model does not hold of how a sheet (by its id in the model) is printed: read
-    /// from the file, and written into it when changed (a `pageSetup` edit of `saved_ops`).
-    page_extras: HashMap<u64, crate::patch::PageExtra>,
+    /// The pictures of the headers and footers of a sheet (by its id in the model): read from
+    /// the file, and written into it when changed (a `pageSetup` edit of `saved_ops`), since
+    /// umya-spreadsheet keeps their drawing as it read it.
+    header_pictures: HashMap<u64, Vec<crate::patch::HeaderPicture>>,
 }
 
 impl Book {
@@ -781,9 +846,8 @@ impl Book {
         let mut book = Book::from_file(file, true);
         if let Ok(d) = std::fs::read(path) {
             book.own_formats = own_formats(&d);
-            book.fix_operators(&d);
             book.links = ext_links::Links::read(&d);
-            book.read_summaries(&d);
+            book.read_header_pictures(&d);
         }
         if let Some(dir) = std::path::absolute(path)
             .ok()
@@ -813,9 +877,8 @@ impl Book {
         let mut book = Book::from_file(file, false);
         if let Ok(d) = std::fs::read(path) {
             book.own_formats = own_formats(&d);
-            book.fix_operators(&d);
             book.links = ext_links::Links::read(&d);
-            book.read_summaries(&d);
+            book.read_header_pictures(&d);
         }
         if let Some(dir) = std::path::absolute(path)
             .ok()
@@ -837,9 +900,8 @@ impl Book {
             })?;
         let mut book = Book::from_file(file, volatile);
         book.own_formats = own_formats(data);
-        book.fix_operators(data);
         book.links = ext_links::Links::read(data);
-        book.read_summaries(data);
+        book.read_header_pictures(data);
         Ok(book)
     }
 
@@ -928,9 +990,8 @@ impl Book {
             advanced: HashMap::new(),
             own_formats: HashSet::new(),
             links: ext_links::Links::default(),
-            summaries: HashMap::new(),
             saved_ops: Vec::new(),
-            page_extras: HashMap::new(),
+            header_pictures: HashMap::new(),
         };
         let mut legacy: Vec<Vec<CellRef>> = vec![Vec::new(); book.model.sheets.len()];
         let mut fresh = Vec::new();
@@ -2490,7 +2551,7 @@ impl Book {
                 path.display()
             )
         })?;
-        let buf = self.write_saved_ops(self.write_summaries(self.write_links(&buf)?)?)?;
+        let buf = self.write_saved_ops(self.write_links(&buf)?)?;
         Ok((path, buf))
     }
 
@@ -2553,7 +2614,7 @@ impl Book {
         let written = umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf);
         self.widths_back(kept);
         written.map_err(|e| ras_i18n::trf!("保存できません（{e}）", "Cannot save ({e})"))?;
-        self.write_saved_ops(self.write_summaries(self.write_links(&buf)?)?)
+        self.write_saved_ops(self.write_links(&buf)?)
     }
 
     /// Copies the cells of the engine's model into the file.
@@ -2695,6 +2756,11 @@ impl Book {
         let Some(filter) = self.model.sheet(si).map(|s| s.autofilter.clone()) else {
             return;
         };
+        let columns: Vec<umya_spreadsheet::FilterColumn> = filter
+            .iter()
+            .flat_map(|f| &f.criteria)
+            .filter_map(|(offset, c)| file_filter_column(&mut self.file, *offset, c))
+            .collect();
         let Ok(ws) = self.file.sheet_mut(si) else {
             return;
         };
@@ -2703,34 +2769,53 @@ impl Book {
             return;
         };
         ws.set_auto_filter(f.range.a1());
-        let Some(out) = ws.auto_filter_mut() else {
-            return;
-        };
-        for (offset, criterion) in &f.criteria {
-            let mut column = umya_spreadsheet::FilterColumn::default();
-            column.set_column_id(*offset);
-            match criterion {
-                gm::FilterCriterion::Values { values, blanks } => {
-                    column.set_values(values.clone(), *blanks);
-                }
-                gm::FilterCriterion::Custom { a, b, and } => {
-                    let mut tests = vec![(a.0.clone(), a.1.clone())];
-                    tests.extend(b.iter().cloned());
-                    column.set_custom(tests, *and);
-                }
-                gm::FilterCriterion::Top10 {
-                    bottom,
-                    percent,
-                    count,
-                } => {
-                    column.set_top10(!*bottom, *percent, f64::from(*count));
-                }
-                // Kept in the file as it was read, when it was.
-                _ => continue,
+        if let Some(out) = ws.auto_filter_mut() {
+            for column in columns {
+                out.add_filter_column(column);
             }
-            out.add_filter_column(column);
         }
     }
+}
+
+/// The column `offset` of a filter of the file filtering by `c` (the differential format of a
+/// filter by a color added to the workbook's); None for what the file keeps as it was read.
+pub(super) fn file_filter_column(
+    file: &mut umya_spreadsheet::Workbook,
+    offset: u32,
+    c: &gm::FilterCriterion,
+) -> Option<umya_spreadsheet::FilterColumn> {
+    let mut column = umya_spreadsheet::FilterColumn::default();
+    column.set_column_id(offset);
+    match c {
+        gm::FilterCriterion::Values { values, blanks } => {
+            column.set_values(values.clone(), *blanks);
+        }
+        gm::FilterCriterion::Custom { a, b, and } => {
+            let mut tests = vec![(a.0.clone(), a.1.clone())];
+            tests.extend(b.iter().cloned());
+            column.set_custom(tests, *and);
+        }
+        gm::FilterCriterion::Top10 {
+            bottom,
+            percent,
+            count,
+        } => {
+            column.set_top10(!*bottom, *percent, f64::from(*count));
+        }
+        gm::FilterCriterion::FillColor(color) => {
+            let dxf = file.add_differential_format(&filter_format(color));
+            column.set_color(Some(dxf), true);
+        }
+        gm::FilterCriterion::FontColor(color) => {
+            let dxf = file.add_differential_format(&filter_format(color));
+            column.set_color(Some(dxf), false);
+        }
+        gm::FilterCriterion::Icon { set, id } => {
+            column.set_icon(set.clone(), *id);
+        }
+        _ => return None,
+    }
+    Some(column)
 }
 
 /// Rewrites the R1C1 references of a formula as A1 references for the cell `at`
