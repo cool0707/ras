@@ -60,6 +60,21 @@
     gap: 6px;
     align-items: center;
 }
+/* (The bar is closed until the next thing it tells.) */
+.notice-close {
+    margin-left: auto;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-size: 16px;
+    line-height: 1;
+    padding: 2px 6px;
+    cursor: pointer;
+    opacity: 0.7;
+}
+.notice-close:hover {
+    opacity: 1;
+}
 .notice label {
     display: inline-flex;
     gap: 4px;

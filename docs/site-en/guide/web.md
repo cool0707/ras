@@ -38,7 +38,11 @@ web = true
 3. Pressing the buttons and controls on the sheets, typing into cells and switching sheets run the macros and events as in Excel. “Macros…” (Alt+F8) runs a macro chosen from the list.
 4. “Save” (Ctrl+S) saves it. Browsers that support it (Chrome, Edge) save over the file opened; others download it. The macros of the saved workbook run in Excel as before.
 
-The switch at the right end of the ribbon turns to “Edit” mode, for edits such as formats and inserting rows (the macros stop). Back in “Run” mode, the macros start again.
+With the macros running, the workbook can be edited as it is: formats, pastes, inserted rows, sorts, new sheets and the like (Ctrl+Z undoes them). Typing into cells, and pastes and fills that change the contents of cells, raise the `Change` event. When a macro changes the workbook, the edits made before it can no longer be undone (as in Excel).
+
+The switch at the right end of the ribbon turns to “Design” mode, where clicking a button or a shape does not run its macro: it is selected, to be moved or resized (as Excel's design mode). The macros do not stop: back in “Run” mode, they go on where they were.
+
+The bar at the top of the page (the question about the macros, notes) closes with the × at its right end.
 
 The output of `debug.print` and the errors of the macros are in “Output”.
 

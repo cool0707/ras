@@ -6,7 +6,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { Book, compile, diffText, explain, format, generateTest, initSync } from "../pkg/ras_wasm.js";
+import { Book, compile, diffText, editBook, explain, format, generateTest, initSync } from "../pkg/ras_wasm.js";
 import { type RunResult, runJob, ServeSession, type WasmBookClass } from "../src/runtime/run";
 
 const web = join(fileURLToPath(import.meta.url), "..", "..");
@@ -272,6 +272,50 @@ test("the run mode of the book tab: the program serves what is done on the sheet
     const again = session.request({ op: "activate", sheet: "Sheet1" });
     assert.equal(again.snapshot, null);
     assert.equal(session.exited, null);
+});
+
+test("RAS on web: the workbook edited on the page is read again, its objects kept", () => {
+    const toml = '[project]\nname = "Reload"\nworkbook = "Reload.xlsx"\n';
+    const files = [
+        {
+            path: "objects/Sheet1.ras",
+            text: '@on("Worksheet.Change")\nfunction changed(target: Excel.Range) {\n    if (target.column == 8) return;\n    this.range("H1").value = `changed ${target.address}`;\n}\n',
+        },
+        {
+            path: "src/main.ras",
+            text: 'let held: Excel.Worksheet;\nexport function hold() {\n    held = Sheet1;\n}\nexport function tell() {\n    held.range("H2").value = held.name;\n}\n',
+        },
+    ];
+    const out = JSON.parse(compile(JSON.stringify({ files, toml, sheets: ["Sheet1"], js: true })));
+    assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
+    const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Reload.xlsx", data: book() }], target: "" }, () => {});
+    const start = session.request({ op: "start" });
+    assert.equal(start.reply.ok, true, JSON.stringify(start.reply));
+    assert.equal(session.request({ op: "run", entry: "Main.hold" }).reply.ok, true);
+    // The page's edit: the sheet renamed, A1:A2 filled in, a bold format (made on the file).
+    const edited = editBook(start.snapshot!.bytes, JSON.stringify([
+        { op: "set", sheet: "Sheet1", range: "A1", text: "1" },
+        { op: "fill", sheet: "Sheet1", range: "A1:A2", dir: "down" },
+        { op: "format", sheet: "Sheet1", range: "A1", set: { bold: true } },
+        { op: "sheet", action: "rename", sheet: "Sheet1", name: "売上" },
+    ]));
+    const file = session.put("edit-1.xlsx", edited);
+    const reloaded = session.request({ op: "reload", file, changes: [{ sheet: "売上", ranges: ["A1:A2"] }] });
+    assert.equal(reloaded.reply.ok, true, JSON.stringify(reloaded.reply));
+    assert.equal(typeof (reloaded.reply as { reloaded?: unknown }).reloaded, "number");
+    assert.ok(reloaded.snapshot, "the workbook changed");
+    const diff = diffText(start.snapshot!.bytes, reloaded.snapshot!.bytes, 20);
+    // The edit is in the program's workbook, and `Change` was raised for the cells it filled.
+    assert.match(diff, /A2\t.*1/);
+    assert.match(diff, /H1\t.*changed \$A\$1:\$A\$2/);
+    // The sheet the program held is the same object, renamed.
+    const told = session.request({ op: "run", entry: "Main.tell" });
+    assert.equal(told.reply.ok, true, JSON.stringify(told.reply));
+    assert.match(diffText(reloaded.snapshot!.bytes, told.snapshot!.bytes, 20), /H2\t.*売上/);
+    // Typing into it still raises its `Change`.
+    const typed = session.request({ op: "enter", sheet: "売上", ranges: ["C3"], text: "x" });
+    assert.match(diffText(told.snapshot!.bytes, typed.snapshot!.bytes, 20), /changed \$C\$3/);
+    assert.equal(session.request({ op: "reload", file: "/tmp/nowhere.xlsx", changes: [] }).reply.ok, false);
 });
 
 test("RAS on web: the embedded sources are read, run by name and kept when saved", async () => {

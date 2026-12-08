@@ -3528,6 +3528,10 @@ function run(entry, { breakOnEntry = false, args = null } = {}) {
  *                                          its events, the text typed into it
  *   macro { sheet, object, macro, action } a shape or a form control clicked: what it changes,
  *                                          its `@on("<name>.Click")` handlers, else its macro
+ *   reload { file, changes: [{ sheet, ranges }] }   the workbook read again from a file the user
+ *                                          edited (RAS on web), the workbook and sheet objects
+ *                                          kept; `Change` for `changes`. Answers `reloaded`: the
+ *                                          count of changes before the events
  *
  * The macros `Application.OnTime` asked for are called between the requests when their time
  * comes, and told by a reply that answers no request (`{ id: 0, onTime: true, ... }`).
@@ -3586,6 +3590,8 @@ function userOps(host, call) {
         enter(m) {
             for (const r of m.ranges || []) host.user.enter(m.sheet, r, m.text);
         },
+        /** The workbook read again from a file the page edited (RAS on web), then `Change` for `changes`. */
+        reload: (m) => ({ reloaded: host.user.reload(m.file, m.changes) }),
         doubleClick: (m) => ({ cancel: host.user.beforeDoubleClick(m.sheet, m.range) }),
         rightClick: (m) => ({ cancel: host.user.beforeRightClick(m.sheet, m.range) }),
         control(m) {

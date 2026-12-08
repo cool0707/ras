@@ -16,8 +16,12 @@ export type ToWorker =
     | { type: "run"; module: WebAssembly.Module; job: RunJob; shared: SharedArrayBuffer | null; forms: SharedArrayBuffer | null; lang: string }
     /** The run mode of the book tab: the program started (`ras-main.js --serve`), then its `start` request. */
     | { type: "serve"; module: WebAssembly.Module; job: RunJob; shared: SharedArrayBuffer | null; forms: SharedArrayBuffer | null; lang: string }
-    /** What was done on the sheet in run mode (`$rt.serve`'s requests). */
-    | { type: "request"; id: number; request: Record<string, unknown> };
+    /**
+     * What was done on the sheet in run mode (`$rt.serve`'s requests). `file`: a workbook put
+     * where the program reads it first (`ServeSession.put`), its path given to the request as
+     * `request.file` (RAS on web's `reload`).
+     */
+    | { type: "request"; id: number; request: Record<string, unknown>; file?: { name: string; bytes: Uint8Array } };
 export type FromWorker =
     | { type: "output"; stream: "stdout" | "stderr"; text: string }
     | { type: "dialog"; dialog: Dialog }
@@ -94,7 +98,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     const m = e.data;
     if (m.type === "request") {
         try {
-            reply(m.id, m.request);
+            reply(m.id, m.file ? { ...m.request, file: session!.put(m.file.name, m.file.bytes) } : m.request);
         } catch (err) {
             post({ type: "reply", id: m.id, reply: { id: 0, ok: false, error: { code: 0, description: String((err && (err as Error).message) || err), file: null, line: 0 } }, snapshot: null });
         }

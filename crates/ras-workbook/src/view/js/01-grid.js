@@ -1075,7 +1075,7 @@
     let zoomTimer = 0;
     function saveZoomSoon(pct) {
         clearTimeout(zoomTimer);
-        if (!editable || runMode) return;
+        if (!editable || runLocked()) return;
         const sheet = view.sheet;
         zoomTimer = setTimeout(() => {
             if (view && view.sheet === sheet && (sheet.zoom || 100) !== pct && !busy && !entry && !moving) saveView({ zoom: pct });

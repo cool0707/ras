@@ -852,7 +852,7 @@
     // "シート構成とウィンドウの保護": a password (asked again); on a protected workbook, the
     // protection is taken off (with its password, when it has one).
     function askProtectBook() {
-        if (!editable || busy || runMode) return;
+        if (!editable || busy || runLocked()) return;
         if (entry) commit(null);
         if (bookProtection) {
             const op = { op: "protectWorkbook", on: false, password: "" };

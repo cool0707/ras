@@ -447,7 +447,8 @@ pub fn edit_web_bytes(
 /// `saved` (the workbook `original` written again by another writer: RAS on web saves the
 /// workbook of the Excel stand-in) with what it must keep of `original`: the embedded sources
 /// and the ribbon are put back when they were lost or changed, and so is the VBA project (the
-/// stand-in writes a workbook without it).
+/// stand-in writes a workbook without it), and the drawings of the sheets (their shapes,
+/// buttons and controls) the writer did not write.
 pub fn carry_parts(original: &[u8], saved: &[u8]) -> Result<Vec<u8>, OvbaError> {
     let mut out = saved.to_vec();
     if let Some(embed) = read_web(original)? {
@@ -505,7 +506,7 @@ pub fn carry_parts(original: &[u8], saved: &[u8]) -> Result<Vec<u8>, OvbaError> 
             }
         }
     }
-    Ok(out)
+    crate::carry::carry_drawings(original, out)
 }
 
 /// The content type of the workbook part of a macro-enabled package (`.xlsm` unless it says

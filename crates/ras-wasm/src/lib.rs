@@ -938,7 +938,9 @@ pub fn view_page(
 /// The page of the run mode (`ras book view --editable --run`): the project's workbook as the
 /// program left it (`bytes`), drawn with the drawings of the workbook file (`drawings`) and the
 /// controls in the state the program gave them (`controls`, JSON as `Book.controls` gives it),
-/// at the sheet `sheet` (its code name or name) when given.
+/// at the sheet `sheet` (its code name or name) when given. `run`: false draws it in the edit
+/// mode (the design mode of RAS on web, where the program keeps running); true or not given, in
+/// the run mode.
 #[wasm_bindgen(js_name = viewRunPage)]
 pub fn view_run_page(
     bytes: &[u8],
@@ -946,6 +948,7 @@ pub fn view_run_page(
     drawings: &[u8],
     sheet: Option<String>,
     controls: Option<String>,
+    run: Option<bool>,
 ) -> Result<String, JsError> {
     let mut b = book::Book::open_bytes_as(bytes, false).map_err(err)?;
     let controls: Option<Json> = match controls {
@@ -983,7 +986,7 @@ pub fn view_run_page(
     data["host"] = "parent".into();
     data["functions"] = view::functions();
     data["iconSets"] = view::icon_sets();
-    data["run"] = true.into();
+    data["run"] = run.unwrap_or(true).into();
     Ok(view::page(&data))
 }
 

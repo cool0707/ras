@@ -262,6 +262,8 @@ export function runJob(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "st
 
 /** Where `ras-main.js --serve` writes the workbooks after each request. */
 const SERVE_DIR = "/tmp/ras-serve";
+/** Where the workbooks the page edited are put for the program (`ServeSession.put`). */
+const EDIT_DIR = "/tmp/ras-edit";
 /** What starts an answer of `ras-main.js --serve` on its standard output. */
 const SERVE_MARK = "\u001eRAS ";
 
@@ -371,6 +373,17 @@ export class ServeSession {
         }
         const reply = this.reply ?? { id: 0, ok: false, error: { code: 0, description: t("プログラムから応答がありませんでした。", "The program did not answer."), file: null, line: 0 } };
         return { reply, snapshot: this.snapshot(reply) };
+    }
+
+    /**
+     * Puts a file where the program can read it: the workbook the page edited, which the
+     * `reload` request reads again (RAS on web). Its path.
+     */
+    put(name: string, bytes: Uint8Array): string {
+        const file = `${EDIT_DIR}/${name}`;
+        this.fs.mkdirSync(EDIT_DIR, { recursive: true });
+        this.fs.writeFileSync(file, bytes);
+        return file;
     }
 
     /** What the program printed on its standard output: its answers, and the rest (shown). */

@@ -408,7 +408,7 @@
         });
         host.addEventListener("click", (e) => {
             const line = e.target.closest(".pphead, .ppfoot");
-            if (line && editable && !runMode) askPageSetup("header");
+            if (line && editable && !runLocked()) askPageSetup("header");
         });
         host.addEventListener("dblclick", (e) => {
             const td = e.target.closest("td");
@@ -520,7 +520,7 @@
             return b;
         };
         button(T("印刷", "Print"), T("印刷: ブラウザーの印刷ダイアログを開きます", "Print: opens the browser's print dialog"), () => printPages(), "ok");
-        if (editable && !runMode) button(T("ページ設定…", "Page Setup…"), null, () => askPageSetup("page"));
+        if (editable && !runLocked()) button(T("ページ設定…", "Page Setup…"), null, () => askPageSetup("page"));
         bar.appendChild(el("span", "printgap"));
         const prev = button("◀", T("前のページ", "Previous page"), () => show(at - 1));
         const count = bar.appendChild(el("span", "printcount"));
@@ -571,7 +571,7 @@
     // ---- ページ設定: the dialog (ページ, 余白, ヘッダー/フッター, シート)
 
     function askPageSetup(tabKey) {
-        if (!editable || busy || runMode || !view) return;
+        if (!editable || busy || runLocked() || !view) return;
         if (entry) commit(null);
         if (entry) return;
         const v = view;

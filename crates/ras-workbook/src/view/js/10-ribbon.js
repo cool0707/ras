@@ -7,7 +7,7 @@
     function saveView(change) {
         if (!view) return;
         const sheet = view.sheet;
-        if (editable && !runMode && !busy) {
+        if (editable && !runLocked() && !busy) {
             if (change.view) {
                 // (The view chosen shows at the zoom the workbook keeps for it.)
                 delete zooms[sheet.name];
@@ -63,7 +63,7 @@
         const p = v.sheet.pages || { areas: [], manualRows: [], manualCols: [] };
         // What is dragged (the breaks, the edges of the areas printed), over the lines.
         const grabs = [];
-        const drags = editable && !runMode;
+        const drags = editable && !runLocked();
         // (Fitted to a number of pages, Excel works the breaks out itself.)
         const [fitWide, fitTall] = p.fit || [0, 0];
         let holes = "";

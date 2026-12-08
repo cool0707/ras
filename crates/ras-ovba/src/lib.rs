@@ -42,6 +42,7 @@
 #![forbid(unsafe_code)]
 
 mod biff12;
+mod carry;
 mod error;
 mod forms;
 mod opc;

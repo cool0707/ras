@@ -798,7 +798,7 @@
     function postSheet(m, show) {
         if (!editable || busy) return;
         if (structureLocked()) return;
-        if (runMode) {
+        if (runLocked()) {
             showError(RUN_ONLY);
             return;
         }

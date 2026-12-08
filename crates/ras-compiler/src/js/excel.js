@@ -7467,6 +7467,64 @@ module.exports = function createExcel(rt, addon, options) {
         open() {
             bookEvent(projectBook(), "Open", []);
         },
+        /**
+         * The project's workbook read again from `file`: what the user changed on it other
+         * than typing into cells (formats, rows inserted, sheets added, shapes moved…), made on
+         * the file (RAS on web). The workbook and the sheets the program holds stay the same
+         * objects (the sheets by their names); then `Change` for the cells whose contents the
+         * edit changed (`changes`: [{ sheet, ranges }]). Returns the workbook's count of changes
+         * before the events (to tell what their handlers changed).
+         */
+        reload(file, changes) {
+            const wb = projectBook();
+            if (!fs.existsSync(file)) throw new RasError(L(`'${file}' が見つかりません。`, `'${file}' could not be found.`), 1004, "Microsoft Excel");
+            const handle = book(() => Book.open(file));
+            const old = wb.$sheets.map((sheet, i) => ({ sheet, name: sheet.Name, codeName: wb.$codeName(i) }));
+            const active = wb.$sheets[wb.$active];
+            wb.$book = handle;
+            wb.$codeNames = null;
+            // Its controls and shapes are those of that file.
+            wb.$controlFile = file;
+            wb.$controlData = undefined;
+            wb.$shapeData = undefined;
+            const used = new Set();
+            const sheets = [];
+            const n = handle.sheetCount();
+            for (let i = 0; i < n; i++) {
+                const info = book(() => handle.sheetInfo(i));
+                // (By its name, else by its code name: a sheet renamed.)
+                const same = old.find((o) => !used.has(o) && sameName(o.name, info.name)) || old.find((o) => !used.has(o) && o.codeName && sameName(o.codeName, info.codeName || ""));
+                if (same) used.add(same);
+                sheets.push(same ? same.sheet : new Worksheet(wb));
+            }
+            wb.$sheets.length = 0;
+            wb.$sheets.push(...sheets);
+            for (const sheet of wb.$sheets) {
+                sheet.$formats = new Map();
+                sheet.$sort = null;
+                sheet.$ctls = undefined;
+                sheet.$shapes = undefined;
+                sheet.$notes = undefined;
+            }
+            const at = wb.$sheets.indexOf(active);
+            wb.$active = at >= 0 ? at : openingSheet(handle);
+            if (wb.$file && typeof handle.setFolder === "function") book(() => handle.setFolder(path.dirname(path.resolve(root, wb.$file))));
+            handle.setManual(app.$state.Calculation === XL.manual);
+            wb.$rev++;
+            wb.$dirty = true;
+            controlsRev++;
+            const gone = (r) => r instanceof Range && !wb.$sheets.includes(r.$sheet) && r.$sheet.$wb === wb;
+            if (clip !== null && clip.range.$sheet.$wb === wb) clip = null;
+            if (gone(app.$selection)) app.$selection = null;
+            if (gone(app.$activeCell)) app.$activeCell = null;
+            app.$lastFind = null;
+            const rev = wb.$rev;
+            for (const c of changes || []) {
+                const sheet = userSheet(c.sheet);
+                for (const r of c.ranges || []) sheetEvent(sheet, "Change", [sheet.Range(rt.cstr(r))]);
+            }
+            return rev;
+        },
     };
     function cancelled(sheet, event, range) {
         if (!sheet.$wb.$project && !sheet.$code) return false;
