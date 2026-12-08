@@ -265,9 +265,14 @@
         if (!ref) return false;
         if (entry) commit(null);
         if (ref.sheet !== view.sheet) draw(ref.sheet);
-        if (ref.kind === "rows") setSel({ kind: "rows", nr: ref.r1, nc: 0, fr: ref.r2, fc: 0 }, true);
-        else if (ref.kind === "cols") setSel({ kind: "cols", nr: 0, nc: ref.c1, fr: 0, fc: ref.c2 }, true);
-        else setSel(areaSel(ref.r1, ref.c1, ref.r2, ref.c2), true);
+        if (ref.kind === "rows") setSel({ kind: "rows", nr: ref.r1, nc: 0, fr: ref.r2, fc: 0 }, false);
+        else if (ref.kind === "cols") setSel({ kind: "cols", nr: 0, nc: ref.c1, fr: 0, fc: ref.c2 }, false);
+        else setSel(areaSel(ref.r1, ref.c1, ref.r2, ref.c2), false);
+        // (Its first cell is shown, as Excel shows it: not its last one, which may be the
+        // last of the sheet.)
+        reveal(sel.kind === "cols" ? null : sel.ar, sel.kind === "rows" ? null : sel.ac);
+        drawBoxes();
+        placeEditor();
         return true;
     }
     // The name box: the active cell, or the name of the cells selected when they have one.

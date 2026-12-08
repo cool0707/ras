@@ -801,6 +801,11 @@ pub struct Book {
     /// The ranges noted as changed otherwise than by what their cells hold (their formats),
     /// while the cells that change are listed ([`Book::mark_changed`]).
     marked: Vec<(usize, RangeRef)>,
+    /// How many of `marked` are cells that only look otherwise ([`Book::mark_looks`]).
+    marked_looks: usize,
+    /// The sheets whose rows or columns were given other formats, noted likewise
+    /// ([`Book::mark_styled`]).
+    marked_styled: Vec<usize>,
     /// Every formula was calculated again since [`Book::take_changes`] was last asked.
     all_changed: bool,
     names: Names,
@@ -998,6 +1003,8 @@ impl Book {
             rebuild: false,
             touched: None,
             marked: Vec::new(),
+            marked_looks: 0,
+            marked_styled: Vec::new(),
             all_changed: false,
             names: Names::default(),
             formats: HashMap::new(),
@@ -1987,6 +1994,11 @@ impl Book {
 
     /// The color the number format of a cell gives what it shows (`[Red]`), as RRGGBB.
     pub fn format_color(&mut self, si: usize, at: CellRef) -> Option<String> {
+        // (A color is a section in brackets, `[Red]`: most formats have none, and what the cell
+        // shows is not worked out again to tell so.)
+        if !self.shown_format_code(si, at).contains('[') {
+            return None;
+        }
         let value = self.value(si, at);
         let [r, g, b] = self.formatted(si, at, &value).color?.rgb()?;
         Some(format!("{r:02X}{g:02X}{b:02X}"))

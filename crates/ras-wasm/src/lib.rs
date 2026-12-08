@@ -927,6 +927,7 @@ impl Book {
         let more = self.inner.take_changes();
         changes.all |= more.all;
         changes.cells.extend(more.cells);
+        changes.styled.extend(more.styled);
         let b = &mut self.inner;
         let focus = focus_of(b, sheet);
         let data = view::live_data(
@@ -1062,19 +1063,11 @@ impl Book {
         else {
             return Ok(None);
         };
-        if !live::formats_only(&ops) {
+        if !live::formats_only(&mut self.inner, &ops) {
             return Ok(None);
         }
-        let ranges = live::format_ranges(&self.inner, &ops).map_err(err)?;
-        let undo = Undo::of_formats(&self.inner, &ranges);
-        match live::format_cells(&mut self.inner, &ops) {
-            Ok(()) => Ok(Some(keep_undo(undo))),
-            Err(e) => {
-                // (As it was: the formats given so far put back.)
-                undo.restore(&mut self.inner);
-                Err(err(e))
-            }
-        }
+        let undo = live::format_cells(&mut self.inner, &ops).map_err(err)?;
+        Ok(Some(keep_undo(undo)))
     }
 
     #[wasm_bindgen(js_name = isFunction)]
@@ -2142,14 +2135,37 @@ mod tests {
         };
         let page = ok(view_page_first(&bytes, "b.xlsx", Some(true), None));
         assert_eq!(cell(&page, 1, 1), "r1");
-        // An edit of another kind is not taken (the format of a column is the column's).
+        // An edit of another kind is not taken (rows hidden: made on the file).
         let no = ok(edit_live(
+            &bytes,
+            r#"[{"op":"hide","range":"2:3","hidden":true}]"#,
+            "b.xlsx",
+            Some(true),
+        ));
+        assert_eq!(no["live"], false);
+        // The format of a whole column is: only how its cells look is given back (four numbers
+        // for each), and it is taken back.
+        let bold = ok(edit_live(
             &bytes,
             r#"[{"op":"format","range":"A:A","set":{"bold":true}}]"#,
             "b.xlsx",
             Some(true),
         ));
-        assert_eq!(no["live"], false);
+        assert_eq!(bold["live"], true, "{bold}");
+        let looks = &bold["patch"]["sheets"][0];
+        assert_eq!(
+            looks["restyled"].as_array().map(Vec::len),
+            Some(20),
+            "{bold}"
+        );
+        assert!(looks.get("cells").is_none(), "{bold}");
+        let plain = ok(undo_live(
+            &bytes,
+            bold["undo"].as_u64().unwrap() as u32,
+            "b.xlsx",
+            Some(true),
+        ));
+        assert_eq!(plain["live"], true, "{plain}");
         // Typed: only the cell is given back, and the file is as it was.
         let typed = ok(edit_live(
             &bytes,
@@ -2324,11 +2340,14 @@ mod tests {
         let css = |patch: &Json, r: u32, c: u32| {
             let sheet = &patch["sheets"][0];
             let from = sheet["stylesFrom"].as_u64().unwrap_or(0);
-            sheet["cells"]
+            // (Formats that leave what the cells show: four numbers for each cell.)
+            sheet["restyled"]
                 .as_array()
-                .and_then(|cells| cells.iter().find(|x| x["r"] == r && x["c"] == c))
-                .and_then(|x| x["s"].as_u64())
-                .and_then(|s| sheet["styles"][(s.saturating_sub(from)) as usize].as_str())
+                .and_then(|cells| cells.chunks_exact(4).find(|x| x[0] == r && x[1] == c))
+                .and_then(|x| x[2].as_u64())
+                // (One of those the patch adds.)
+                .and_then(|s| s.checked_sub(from))
+                .and_then(|s| sheet["styles"][s as usize].as_str())
                 .unwrap_or_default()
                 .to_string()
         };
@@ -2343,21 +2362,47 @@ mod tests {
         let patch = ok(own
             .view_changes(None, Some(true), None, None)
             .map(Option::unwrap_or_default));
-        assert_eq!(cell(&patch["sheets"][0], 1, 0), "21", "{patch}");
+        let back = patch["sheets"][0]["restyled"].as_array().unwrap();
+        assert!(
+            back.chunks_exact(4).any(|x| x[0] == 1 && x[1] == 0),
+            "{patch}"
+        );
         // (Its style is one the page has already: none is added.)
         assert_eq!(patch["sheets"][0]["styles"], json!([]), "{patch}");
         own.restore_cells(again).unwrap_or_default();
         let patch = ok(own
             .view_changes(None, Some(true), None, None)
             .map(Option::unwrap_or_default));
+        assert!(css(&patch, 1, 0).is_empty(), "{patch}");
         assert!(
-            patch["sheets"][0]["cells"]
+            patch["sheets"][0]["restyled"]
                 .as_array()
                 .is_some_and(|c| !c.is_empty())
         );
-        // Other edits, and the formats of whole columns, are made on the file.
+        // The format of a whole column too (the column's own): only how its cells look is
+        // drawn again, and it is taken back.
+        let edits = r##"{"op":"format","sheet":"Sheet1","range":"A:A","set":{"bold":true}}"##;
+        let undo = own.format_cells(edits).unwrap_or_default().unwrap();
+        let patch = ok(own
+            .view_changes(None, Some(true), None, None)
+            .map(Option::unwrap_or_default));
+        let looks = &patch["sheets"][0];
+        assert!(
+            looks["restyled"].as_array().is_some_and(|c| !c.is_empty()),
+            "{patch}"
+        );
+        assert!(looks["head"].get("colStyles").is_some(), "{patch}");
+        // (A2.)
+        let bold = |own: &mut Book| call(own, "format", json!([0, 2, 1, 2, 1, "font.bold"]));
+        assert_eq!(bold(&mut own), "true");
+        own.restore_cells(undo).unwrap_or_default();
+        assert_eq!(bold(&mut own), "false");
+        let patch = ok(own
+            .view_changes(None, Some(true), None, None)
+            .map(Option::unwrap_or_default));
+        assert!(patch["sheets"][0]["restyled"].is_array(), "{patch}");
+        // Other edits are made on the file.
         for edits in [
-            r##"{"op":"format","sheet":"Sheet1","range":"A:A","set":{"bold":true}}"##,
             r##"{"op":"insert","sheet":"Sheet1","range":"2:2"}"##,
             "not JSON",
         ] {

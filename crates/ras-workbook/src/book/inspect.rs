@@ -122,6 +122,38 @@ impl Book {
         self.cell_infos(si, at)
     }
 
+    /// [`Book::cells_at`] with the values of the cells only (what they are: numbers, texts,
+    /// dates...), not what they show nor their formulas: for drawing how they look.
+    pub(crate) fn cells_held_at(&mut self, si: usize, list: &[CellRef]) -> Result<Vec<CellInfo>> {
+        self.check_sheet(si)?;
+        self.flush();
+        let mut at: Vec<CellRef> = Vec::new();
+        if let Some(sh) = self.model.sheet(si) {
+            for c in list {
+                let filled = sh
+                    .cell(*c)
+                    .is_some_and(|cell| cell.formula.is_some() || !cell.value.is_empty())
+                    || sh.spill.get(c).is_some_and(|v| !v.is_empty());
+                if filled {
+                    at.push(*c);
+                }
+            }
+        }
+        at.sort_by_key(|c| (c.row, c.col));
+        at.dedup();
+        Ok(at
+            .into_iter()
+            .map(|c| CellInfo {
+                at: c,
+                value: self.read(si, c, Read::Value),
+                formula: None,
+                r1c1: None,
+                number_format: String::new(),
+                text: String::new(),
+            })
+            .collect())
+    }
+
     /// What the cells `at` (those with content) hold, row by row.
     fn cell_infos(&mut self, si: usize, mut at: Vec<CellRef>) -> Result<Vec<CellInfo>> {
         at.sort_by_key(|c| (c.row, c.col));

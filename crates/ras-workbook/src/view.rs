@@ -20,6 +20,7 @@ mod emf;
 pub(crate) mod tests;
 pub(crate) mod xml;
 
+pub(crate) use again::MOST as PATCH_MOST;
 pub use again::{live_data, patch};
 pub use drawing::Parts;
 
@@ -133,6 +134,9 @@ pub struct SheetCache {
     pub(crate) shapes: std::collections::HashMap<String, again::Shape>,
     /// The input rules of the file the sheets were drawn with, once they were read.
     pub(crate) rules: Option<std::collections::HashMap<String, Vec<crate::patch::Validation>>>,
+    /// What the page has of the sheets from the file itself ([`decorate`]), of the file read
+    /// last: a workbook kept open is drawn again and again with the same file.
+    extras: Option<Extras>,
     /// The sheets that can be taken again are not copied into `sheets` when they are drawn:
     /// the caller gives them once it has written the data ([`SheetCache::keep_lent`]), as they
     /// are in it (with what the file they were drawn with adds to them: for sheets always
@@ -276,7 +280,7 @@ pub fn sheets_part(
         sheets.push((si, sheet));
     }
     let wanted = names.iter().cloned().collect();
-    crate::patch::with_sheets_read(wanted, || decorate(book, Some(source), &mut sheets));
+    crate::patch::with_sheets_read(wanted, || decorate(book, Some(source), &mut sheets, None));
     if let Some(c) = cache {
         c.sheets.extend(kept);
         for ((_, sheet), meta) in sheets.iter().zip(metas) {
@@ -361,9 +365,14 @@ fn data_parted(
     }
     match first {
         Some((f, _)) => crate::patch::with_sheets_read([f.to_string()].into(), || {
-            decorate(book, source, &mut sheets)
+            decorate(book, source, &mut sheets, None)
         }),
-        None => decorate(book, source, &mut sheets),
+        None => decorate(
+            book,
+            source,
+            &mut sheets,
+            cache.as_deref_mut().map(|c| &mut c.extras),
+        ),
     }
     if let Some(c) = cache {
         c.sheets = kept;
@@ -444,23 +453,78 @@ fn data_parted(
     Ok(data)
 }
 
+/// What the page has of the sheets from the file itself (what [`decorate`] reads of it).
+struct Extras {
+    /// The file it was read from: how long it is, and a number made of it.
+    of: (usize, u64),
+    /// The conditional formats of the sheets, for "条件付き書式ルールの管理".
+    cond: Option<std::collections::HashMap<String, Vec<Json>>>,
+    /// The input rules of the sheets (データの入力規則).
+    rules: Option<std::collections::HashMap<String, Vec<crate::patch::Validation>>>,
+    /// The sheets that hide their row and column headings (表示 > 見出し).
+    hidden: Option<std::collections::HashSet<String>>,
+    /// The sheets an advanced filter filters in place (データ > クリア shows their rows again).
+    advanced: Option<std::collections::HashSet<String>>,
+    /// The sheets protected (シートの保護), as the file has them.
+    protections: Option<std::collections::HashMap<String, Json>>,
+}
+
+impl Extras {
+    fn key(source: &[u8]) -> (usize, u64) {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        source.hash(&mut h);
+        (source.len(), h.finish())
+    }
+
+    fn read(book: &Book, source: &[u8], of: (usize, u64)) -> Extras {
+        Extras {
+            of,
+            cond: crate::patch::conditional_rules(source, book.theme()).ok(),
+            rules: crate::patch::validation_rules(source).ok(),
+            hidden: crate::patch::hidden_headings(source).ok(),
+            advanced: crate::patch::advanced_sheets(source).ok(),
+            protections: crate::patch::protections(source).ok(),
+        }
+    }
+}
+
 /// What the page has of the sheets `sheets` (with their numbers) from the file `source`: their
-/// rules, their protections, ...
-fn decorate(book: &mut Book, source: Option<&[u8]>, sheets: &mut [(usize, Json)]) {
-    // The conditional formats of the sheets, for "条件付き書式ルールの管理".
-    if let Some(mut rules) =
-        source.and_then(|b| crate::patch::conditional_rules(b, book.theme()).ok())
-    {
+/// rules, their protections, ... `kept`: what was read of the file drawn with last, taken
+/// again when `source` is that file (and kept of it when not).
+fn decorate(
+    book: &mut Book,
+    source: Option<&[u8]>,
+    sheets: &mut [(usize, Json)],
+    kept: Option<&mut Option<Extras>>,
+) {
+    let Some(source) = source else {
+        return;
+    };
+    let own;
+    let extras: &Extras = match kept {
+        Some(slot) => {
+            let key = Extras::key(source);
+            if slot.as_ref().is_none_or(|e| e.of != key) {
+                *slot = Some(Extras::read(book, source, key));
+            }
+            slot.as_ref().expect("read just before")
+        }
+        None => {
+            own = Extras::read(book, source, (0, 0));
+            &own
+        }
+    };
+    if let Some(rules) = &extras.cond {
         for (_, sheet) in sheets.iter_mut() {
-            let name = sheet["name"].as_str().unwrap_or_default().to_string();
-            if let Some(list) = rules.remove(&name) {
-                sheet["condRules"] = Json::Array(list);
+            let name = sheet["name"].as_str().unwrap_or_default();
+            if let Some(list) = rules.get(name) {
+                sheet["condRules"] = Json::Array(list.clone());
             }
         }
     }
-    // The input rules of the sheets (データの入力規則), and the cells with values they do not
-    // allow ("無効データのマーク").
-    if let Some(rules) = source.and_then(|b| crate::patch::validation_rules(b).ok()) {
+    // (With the cells with values the input rules do not allow, "無効データのマーク".)
+    if let Some(rules) = &extras.rules {
         for (si, sheet) in sheets.iter_mut() {
             let si = *si;
             let name = sheet["name"].as_str().unwrap_or_default().to_string();
@@ -470,28 +534,25 @@ fn decorate(book: &mut Book, source: Option<&[u8]>, sheets: &mut [(usize, Json)]
             }
         }
     }
-    // The sheets that hide their row and column headings (表示 > 見出し).
-    if let Some(hidden) = source.and_then(|b| crate::patch::hidden_headings(b).ok()) {
+    if let Some(hidden) = &extras.hidden {
         for (_, sheet) in sheets.iter_mut() {
             if hidden.contains(sheet["name"].as_str().unwrap_or_default()) {
                 sheet["headings"] = json!(false);
             }
         }
     }
-    // The sheets an advanced filter filters in place (データ > クリア shows their rows again).
-    if let Some(list) = source.and_then(|b| crate::patch::advanced_sheets(b).ok()) {
+    if let Some(list) = &extras.advanced {
         for (_, sheet) in sheets.iter_mut() {
             if list.contains(sheet["name"].as_str().unwrap_or_default()) {
                 sheet["advancedFilter"] = json!(true);
             }
         }
     }
-    // The sheets protected (シートの保護), as the file has them.
-    if let Some(mut list) = source.and_then(|b| crate::patch::protections(b).ok()) {
+    if let Some(list) = &extras.protections {
         for (_, sheet) in sheets.iter_mut() {
-            let name = sheet["name"].as_str().unwrap_or_default().to_string();
-            if let Some(p) = list.remove(&name) {
-                sheet["protection"] = p;
+            let name = sheet["name"].as_str().unwrap_or_default();
+            if let Some(p) = list.get(name) {
+                sheet["protection"] = p.clone();
             }
         }
     }

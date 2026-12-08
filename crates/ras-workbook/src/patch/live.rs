@@ -4,7 +4,7 @@
 //! a large workbook, or making it bold, does not then read and write all of it.
 
 use super::*;
-use crate::book::live::{Changes, Saved, SavedLines, SavedMerges, around};
+use crate::book::live::{Changes, Saved, SavedLines, SavedMerges, SavedStyles, around};
 
 /// A workbook read from a file, and what was typed into its cells since.
 pub struct Live {
@@ -22,20 +22,66 @@ pub struct Live {
     dirty: bool,
 }
 
-/// The cells a group of edits wrote to as they were before it, to undo it ([`Live::undo`]).
+/// What a group of edits changed, as it was before it, to undo it ([`Live::undo`]): in the
+/// order it was kept, which is the order the edits were made in.
 pub struct Undo {
-    saved: Vec<Saved>,
+    steps: Vec<Step>,
     /// The formats of the cells were changed: the cells around them are drawn again as well
     /// (they draw the borders between them).
     formats: bool,
-    /// The sizes of rows and columns as they were before it.
-    lines: Vec<SavedLines>,
-    /// The merged cells of sheets as they were before it.
-    merges: Vec<SavedMerges>,
+    /// The sheets whose rows or columns it gives their sizes back.
+    sized: Vec<usize>,
+    /// The sheets whose rows or columns it gives their formats back.
+    styled: Vec<usize>,
+    /// It only gives cells their formats back, and they hold and show what they do
+    /// ([`looks`]).
+    looks: bool,
+}
+
+/// One thing an edit changed, as it was before.
+enum Step {
+    /// The cells written to.
+    Cells(Saved),
+    /// The sizes of rows and columns (and their formats).
+    Lines(SavedLines),
+    /// The merged cells of a sheet.
+    Merges(SavedMerges),
+    /// The formats of cells (of edits that change formats only).
+    Styles(SavedStyles),
+}
+
+impl Step {
+    /// Puts it back: what puts it back again as it was just before. `looks`: the formats put
+    /// back leave what the cells hold and show as it is.
+    fn restore(self, book: &mut Book, formats: bool, looks: bool) -> Step {
+        match self {
+            Step::Cells(s) => {
+                if formats {
+                    let (si, range) = s.at();
+                    book.mark_changed(si, around(range));
+                }
+                Step::Cells(book.restore_cells(s))
+            }
+            Step::Lines(l) => Step::Lines(book.restore_lines(l)),
+            Step::Merges(m) => Step::Merges(book.restore_merges(m)),
+            Step::Styles(s) => {
+                let (si, range) = s.at();
+                if looks {
+                    book.mark_looks(si, drawn_again(range));
+                } else {
+                    book.mark_changed(si, drawn_again(range));
+                }
+                Step::Styles(book.restore_styles(s))
+            }
+        }
+    }
 }
 
 /// The most rows or columns given a size on the workbook kept open (more: on the file).
 const LINES_MOST: u32 = 4096;
+/// The most rows fitted to their fonts on it (those of the cells given another font, which
+/// may be those of the whole sheet).
+const FITTED_MOST: usize = 200_000;
 
 /// Whether `op` gives rows or columns a size and nothing else (it hides none: 0 does; nor all
 /// of them, whose size is the sheet's own).
@@ -51,19 +97,88 @@ fn sizes(op: &Op) -> bool {
             };
             *px > 0.0 && lines <= LINES_MOST
         }
-        Op::Fit { rows, .. } => rows.len() as u32 <= LINES_MOST,
+        Op::Fit { rows, .. } => rows.len() <= FITTED_MOST,
         _ => false,
     }
 }
 
-/// The most cells whose formats are changed on the workbook kept open (more: on the file).
+/// The most cells pasted, filled or merged on the workbook kept open (more: on the file).
 const FORMATS_MOST: u64 = 20_000;
 
-/// Whether `op` gives formats to cells and to nothing else (no whole row or column, whose format
-/// is the row's or the column's own).
-fn formats(op: &Op) -> bool {
-    matches!(op, Op::Format { range, .. }
-        if !range.is_full_rows() && !range.is_full_cols() && range.count() <= FORMATS_MOST)
+/// The most cells whose formats are changed on the workbook kept open (more: on the file):
+/// every cell of a range, and of whole rows or columns those within the cells used
+/// ([`Book::styled_cells`]).
+const STYLED_MOST: u64 = 2_000_000;
+/// (Of a range that is not whole rows or columns, whose cells each keep a format of their own.)
+const STYLED_CELLS_MOST: u64 = 500_000;
+/// The most whole rows given a format on the workbook kept open (each keeps it).
+const STYLED_ROWS_MOST: u32 = 200_000;
+
+/// The range whose formats `op` changes, when it changes nothing else: formats given to cells,
+/// to whole rows or columns (which keep them as theirs), and the formats of whole rows or
+/// columns cleared. Undone by putting the formats back ([`Book::save_styles`]), which reads
+/// only the cells there are.
+fn styles(op: &Op) -> Option<RangeRef> {
+    match op {
+        Op::Format { range, .. } => Some(*range),
+        Op::ClearFormats { range, .. } if range.is_full_rows() || range.is_full_cols() => {
+            Some(*range)
+        }
+        _ => None,
+    }
+}
+
+/// Whether `op` gives cells formats that leave what they hold and show as it is: how they
+/// look only (not a number format, nor a cell style, which may bring one).
+fn looks(op: &Op) -> bool {
+    const KEYS: [&str; 21] = [
+        "bold",
+        "italic",
+        "underline",
+        "strike",
+        "superscript",
+        "subscript",
+        "fontName",
+        "fontSize",
+        "color",
+        "fill",
+        "pattern",
+        "align",
+        "valign",
+        "wrap",
+        "shrink",
+        "indent",
+        "orientation",
+        "readingOrder",
+        "border",
+        "borders",
+        "locked",
+    ];
+    matches!(op, Op::Format { set, .. } if set.iter().all(|(key, _)| KEYS.contains(&key.as_str())))
+}
+
+/// The cells drawn again when the formats of `range` change: with those around it (they draw
+/// the borders between them), which the page draws again itself where the cells are many (it
+/// draws the rows before and after those of the cells whose formats changed).
+fn drawn_again(range: RangeRef) -> RangeRef {
+    if range.is_full_rows() || range.is_full_cols() || range.count() > 4096 {
+        range
+    } else {
+        around(range)
+    }
+}
+
+/// Whether the formats of `range` are changed on the workbook kept open: not those of more
+/// cells than it is to keep ([`STYLED_MOST`]).
+fn styled_now(book: &mut Book, si: usize, range: RangeRef) -> bool {
+    let whole = range.is_full_rows() || range.is_full_cols();
+    if !whole && range.count() > STYLED_CELLS_MOST {
+        return false;
+    }
+    if !range.is_full_cols() && range.is_full_rows() && range.height() > STYLED_ROWS_MOST {
+        return false;
+    }
+    book.styled_cells(si, range) <= STYLED_MOST
 }
 
 /// Whether `op` pastes cells, fills them, clears their formats or merges them, and writes so to
@@ -104,35 +219,80 @@ fn pasted(op: &Op) -> Option<RangeRef> {
     }
 }
 
-/// Whether the edits `ops` only give formats to cells ([`format_cells`] makes them).
-pub fn formats_only(ops: &[Op]) -> bool {
-    !ops.is_empty() && ops.iter().all(formats)
+/// Makes `op`, which changes formats only ([`styles`]), on `book`: what puts the formats back
+/// is added to `undo`, and what is to be drawn again is noted ([`Book::take_changes`]).
+fn restyle(
+    book: &mut Book,
+    op: &Op,
+    undo: &mut Undo,
+    written: &mut Vec<(usize, RangeRef)>,
+) -> Result<()> {
+    let (Some(range), Op::Format { sheet, .. } | Op::ClearFormats { sheet, .. }) = (styles(op), op)
+    else {
+        return Ok(());
+    };
+    let si = sheet_index(book, sheet)?;
+    undo.steps.push(Step::Styles(book.save_styles(si, range)));
+    // The formats of whole rows and columns are the rows' and the columns' own.
+    if range.is_full_cols() {
+        undo.steps.push(Step::Lines(book.save_lines(si, true, &[])));
+    } else if range.is_full_rows() {
+        let rows: Vec<u32> = (range.start.row..=range.end.row).collect();
+        undo.steps
+            .push(Step::Lines(book.save_lines(si, false, &rows)));
+    }
+    if range.is_full_cols() || range.is_full_rows() {
+        if !undo.styled.contains(&si) {
+            undo.styled.push(si);
+        }
+        book.mark_styled(si);
+        // (Clearing the formats takes merged cells apart.)
+        if matches!(op, Op::ClearFormats { .. }) {
+            undo.steps.push(Step::Merges(book.save_merges(si)));
+        }
+    }
+    run(book, op, written, &mut None)?;
+    if looks(op) {
+        book.mark_looks(si, drawn_again(range));
+    } else {
+        book.mark_changed(si, drawn_again(range));
+    }
+    Ok(())
 }
 
-/// The cells the edits `ops` (those [`formats_only`] tells of) give formats to.
-pub fn format_ranges(book: &Book, ops: &[Op]) -> Result<Vec<(usize, RangeRef)>> {
-    ops.iter()
-        .filter_map(|op| match op {
-            Op::Format { sheet, range, .. } => Some((sheet, *range)),
-            _ => None,
+/// Whether the edits `ops` only change formats, of cells there are few enough of
+/// ([`format_cells`] makes them): formats given to cells, to whole rows or columns, and the
+/// formats of whole rows or columns cleared.
+pub fn formats_only(book: &mut Book, ops: &[Op]) -> bool {
+    !ops.is_empty()
+        && ops.iter().all(|op| match (styles(op), op) {
+            (Some(range), Op::Format { sheet, .. } | Op::ClearFormats { sheet, .. }) => {
+                sheet_index(book, sheet).is_ok_and(|si| styled_now(book, si, range))
+            }
+            _ => false,
         })
-        .map(|(sheet, range)| Ok((sheet_index(book, sheet)?, range)))
-        .collect()
 }
 
 /// Makes the edits `ops` (those [`formats_only`] tells of) on `book`, a workbook a program has
-/// open: the cells are noted as changed ([`Book::take_changes`]). [`Undo::of`] of
-/// [`format_ranges`], taken before, puts the formats back.
-pub fn format_cells(book: &mut Book, ops: &[Op]) -> Result<()> {
-    let (mut written, mut moved) = (Vec::new(), None);
+/// open: what puts the formats back ([`Undo::restore`]). What changed is noted
+/// ([`Book::take_changes`]). An edit refused leaves the workbook as it was.
+pub fn format_cells(book: &mut Book, ops: &[Op]) -> Result<Undo> {
+    let mut undo = Undo {
+        steps: Vec::new(),
+        formats: false,
+        sized: Vec::new(),
+        styled: Vec::new(),
+        looks: ops.iter().all(looks),
+    };
+    let mut written = Vec::new();
     for op in ops {
-        if let Op::Format { sheet, range, .. } = op {
-            let si = sheet_index(book, sheet)?;
-            run(book, op, &mut written, &mut moved)?;
-            book.mark_changed(si, around(*range));
+        if let Err(e) = restyle(book, op, &mut undo, &mut written) {
+            // (As it was: the formats given so far put back.)
+            undo.restore(book);
+            return Err(e);
         }
     }
-    Ok(())
+    Ok(undo)
 }
 
 impl Undo {
@@ -140,65 +300,52 @@ impl Undo {
     /// written to otherwise than by [`Live::edit`] (a program that has the workbook open).
     pub fn of(book: &Book, ranges: &[(usize, RangeRef)]) -> Undo {
         Undo {
-            saved: ranges
+            steps: ranges
                 .iter()
-                .map(|(si, r)| book.save_cells(*si, *r))
+                .map(|(si, r)| Step::Cells(book.save_cells(*si, *r)))
                 .collect(),
             formats: false,
-            lines: Vec::new(),
-            merges: Vec::new(),
+            sized: Vec::new(),
+            styled: Vec::new(),
+            looks: false,
         }
     }
 
-    /// [`Undo::of`], of cells whose formats are changed.
-    pub fn of_formats(book: &Book, ranges: &[(usize, RangeRef)]) -> Undo {
-        Undo {
-            formats: true,
-            ..Undo::of(book, ranges)
-        }
-    }
-
-    /// Puts the cells back in `book`: what to put them back again with as they were just before
-    /// (redo).
+    /// Puts back in `book` what the edits changed, from what they changed last: what to put it
+    /// back again with as it was just before (redo).
     pub fn restore(self, book: &mut Book) -> Undo {
-        let formats = self.formats;
+        let (formats, looks) = (self.formats, self.looks);
+        for si in &self.styled {
+            book.mark_styled(*si);
+        }
         Undo {
-            saved: self
-                .saved
+            steps: self
+                .steps
                 .into_iter()
                 .rev()
-                .map(|s| {
-                    if formats {
-                        let (si, range) = s.at();
-                        book.mark_changed(si, around(range));
-                    }
-                    book.restore_cells(s)
-                })
+                .map(|s| s.restore(book, formats, looks))
                 .collect(),
             formats,
-            lines: self
-                .lines
-                .into_iter()
-                .rev()
-                .map(|l| book.restore_lines(l))
-                .collect(),
-            merges: self
-                .merges
-                .into_iter()
-                .rev()
-                .map(|m| book.restore_merges(m))
-                .collect(),
+            sized: self.sized,
+            styled: self.styled,
+            looks: self.looks,
         }
     }
 
     /// The sheets whose rows or columns it gives their sizes back.
     pub fn sized(&self) -> Vec<usize> {
-        self.lines.iter().map(SavedLines::sheet).collect()
+        self.sized.clone()
     }
 
-    /// The ranges it puts back.
+    /// The ranges of the cells it puts back.
     pub fn ranges(&self) -> Vec<(usize, RangeRef)> {
-        self.saved.iter().map(Saved::at).collect()
+        self.steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Cells(s) => Some(s.at()),
+                _ => None,
+            })
+            .collect()
     }
 }
 
@@ -224,14 +371,14 @@ impl Live {
     }
 
     /// Whether the edits `ops` are made on the workbook kept open: what is typed into cells
-    /// (and cells cleared), the formats given to cells, cells pasted, filled or merged
-    /// ([`pastes`]), which change nothing but those cells and what is calculated from them;
-    /// and the sizes given to rows and columns ([`sizes`]), also with them (the rows fitted
-    /// to what was typed).
+    /// (and cells cleared), the formats given to cells, to rows and to columns ([`styles`]),
+    /// cells pasted, filled or merged ([`pastes`]), which change nothing but those cells and
+    /// what is calculated from them; and the sizes given to rows and columns ([`sizes`]), also
+    /// with them (the rows fitted to what was typed).
     pub fn takes(ops: &[Op]) -> bool {
         let cells = |op: &Op| {
             matches!(op, Op::Set { .. } | Op::Values { .. } | Op::Clear { .. })
-                || formats(op)
+                || styles(op).is_some()
                 || pastes(op)
                 || sizes(op)
         };
@@ -242,9 +389,10 @@ impl Live {
     }
 
     /// [`Live::takes`] of the workbook as it is now: a size given to hidden rows or columns
-    /// shows them again, which is made on the file (what is calculated leaves hidden rows out).
+    /// shows them again, which is made on the file (what is calculated leaves hidden rows out),
+    /// as are formats given to more cells than are kept to undo it ([`styled_now`]).
     pub fn takes_now(&mut self, ops: &[Op]) -> bool {
-        let book = &self.kept.book;
+        let book = &mut self.kept.book;
         Live::takes(ops)
             && !ops.iter().any(|op| match op {
                 Op::Size {
@@ -260,6 +408,11 @@ impl Live {
                     };
                     book.lines_hidden(si, *columns, lo, hi)
                 }),
+                Op::Format { sheet, range, .. } | Op::ClearFormats { sheet, range }
+                    if styles(op).is_some() =>
+                {
+                    sheet_index(book, sheet).is_ok_and(|si| !styled_now(book, si, *range))
+                }
                 _ => false,
             })
     }
@@ -281,9 +434,9 @@ impl Live {
     /// The cells the edit `op` writes to.
     fn target(book: &Book, op: &Op) -> Result<Option<(usize, RangeRef)>> {
         Ok(match op {
-            Op::Set { sheet, range, .. }
-            | Op::Clear { sheet, range }
-            | Op::Format { sheet, range, .. } => Some((sheet_index(book, sheet)?, *range)),
+            Op::Set { sheet, range, .. } | Op::Clear { sheet, range } => {
+                Some((sheet_index(book, sheet)?, *range))
+            }
             Op::Fill { sheet, .. }
             | Op::ClearFormats { sheet, .. }
             | Op::Merge { sheet, .. }
@@ -311,51 +464,35 @@ impl Live {
     /// read) leaves the workbook as it was.
     pub fn edit(&mut self, ops: &[Op]) -> Result<(Undo, Changes)> {
         let before = JAPANESE_BOOK.with(|j| j.replace(self.japanese));
-        let mut saved: Vec<Saved> = Vec::new();
-        let mut lines: Vec<SavedLines> = Vec::new();
-        let mut merges: Vec<SavedMerges> = Vec::new();
-        let out = self.run(ops, &mut saved, &mut lines, &mut merges);
+        let mut undo = Undo {
+            steps: Vec::new(),
+            formats: ops.iter().any(pastes),
+            sized: Vec::new(),
+            styled: Vec::new(),
+            // (With the rows fitted to the fonts, which are no cells.)
+            looks: ops
+                .iter()
+                .all(|op| looks(op) || matches!(op, Op::Fit { .. })),
+        };
+        let out = self.run(ops, &mut undo);
         JAPANESE_BOOK.with(|j| j.set(before));
-        let formats = ops.iter().any(|op| formats(op) || pastes(op));
         match out {
             Ok(()) => {
                 self.dirty = true;
                 let mut changes = self.kept.book.take_changes();
-                changes.sized = lines.iter().map(SavedLines::sheet).collect();
-                Ok((
-                    Undo {
-                        saved,
-                        formats,
-                        lines,
-                        merges,
-                    },
-                    changes,
-                ))
+                changes.sized = undo.sized();
+                Ok((undo, changes))
             }
             Err(e) => {
-                // (As it was: the cells written so far put back, the sizes, the merged cells.)
-                for s in saved.into_iter().rev() {
-                    self.kept.book.restore_cells(s);
-                }
-                for l in lines.into_iter().rev() {
-                    self.kept.book.restore_lines(l);
-                }
-                for m in merges.into_iter().rev() {
-                    self.kept.book.restore_merges(m);
-                }
+                // (As it was: what was changed so far put back.)
+                undo.restore(&mut self.kept.book);
                 self.kept.book.take_changes();
                 Err(e)
             }
         }
     }
 
-    fn run(
-        &mut self,
-        ops: &[Op],
-        saved: &mut Vec<Saved>,
-        lines: &mut Vec<SavedLines>,
-        merges: &mut Vec<SavedMerges>,
-    ) -> Result<()> {
+    fn run(&mut self, ops: &[Op], undo: &mut Undo) -> Result<()> {
         let mut moved = None;
         for op in ops {
             let book = &mut self.kept.book;
@@ -369,11 +506,17 @@ impl Live {
                 } => {
                     let rows: Vec<u32> = (range.start.row..=range.end.row).collect();
                     let rows = if *columns { &[][..] } else { &rows[..] };
-                    lines.push(book.save_lines(sheet_index(book, sheet)?, *columns, rows));
+                    let si = sheet_index(book, sheet)?;
+                    let lines = book.save_lines(si, *columns, rows);
+                    undo.steps.push(Step::Lines(lines));
+                    undo.sized.push(si);
                 }
                 Op::Fit { sheet, rows } => {
                     let rows: Vec<u32> = rows.iter().map(|(r, _)| *r).collect();
-                    lines.push(book.save_lines(sheet_index(book, sheet)?, false, &rows));
+                    let si = sheet_index(book, sheet)?;
+                    let lines = book.save_lines(si, false, &rows);
+                    undo.steps.push(Step::Lines(lines));
+                    undo.sized.push(si);
                 }
                 _ => {}
             }
@@ -391,22 +534,28 @@ impl Live {
                 }
                 continue;
             }
+            // Formats only: the formats of the cells there are, and those of the rows or the
+            // columns when they are given to them (whole rows, whole columns).
+            if styles(op).is_some() {
+                restyle(book, op, undo, &mut self.written)?;
+                continue;
+            }
             if let Some((si, range)) = Live::target(book, op)? {
                 // (A clearing saves only the cells there are; what is typed, every cell of its
                 // range, which is checked before.)
                 if !matches!(op, Op::Clear { .. }) {
                     limit(range.count())?;
                 }
-                saved.push(book.save_cells(si, range));
+                undo.steps.push(Step::Cells(book.save_cells(si, range)));
                 // (Cells pasted bring their merged cells, and take apart those they are
                 // pasted on.)
                 if pastes(op) {
-                    merges.push(book.save_merges(si));
+                    undo.steps.push(Step::Merges(book.save_merges(si)));
                 }
             }
             run(book, op, &mut self.written, &mut moved)?;
             // (The cells are not noted as written to where their formats only differ.)
-            if (matches!(op, Op::Format { .. }) || pastes(op))
+            if pastes(op)
                 && let Some((si, range)) = Live::target(book, op)?
             {
                 book.mark_changed(si, around(range));
@@ -418,9 +567,7 @@ impl Live {
     /// Puts the cells back as they were before the edits `undo` is of: the cells that changed,
     /// and what to make the edits again with (as it undoes them: given to this again).
     pub fn undo(&mut self, undo: Undo) -> (Undo, Changes) {
-        for s in &undo.saved {
-            self.written.push(s.at());
-        }
+        self.written.extend(undo.ranges());
         // (Taken in the order they were put back: undone in turn from the last, they are put
         // back in the order the edits were made.)
         let sized = undo.sized();

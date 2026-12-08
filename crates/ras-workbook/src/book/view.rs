@@ -18,6 +18,29 @@ use umya_spreadsheet::drawingml::anchor::Anchor;
 
 use super::*;
 
+/// The cells of a sheet by their row and column: looked up for every cell drawn, with a hash
+/// that is a few instructions (the standard one is made to stand untrusted keys).
+type AtMap<V> = HashMap<(u32, u32), V, std::hash::BuildHasherDefault<AtHasher>>;
+
+#[derive(Default)]
+struct AtHasher(u64);
+
+impl std::hash::Hasher for AtHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.write_u32(u32::from(*b));
+        }
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(n)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
 /// The rows and columns of a sheet drawn at most.
 pub const VIEW_ROWS: u32 = 500;
 pub const VIEW_COLS: u32 = 100;
@@ -826,6 +849,35 @@ impl Book {
         self.cond_effects(si, shown, &|c| css_color(c, &theme))
     }
 
+    /// The last cell [`Book::sheet_drawn`] draws of the sheet now (of at most `rows` rows and
+    /// `cols` columns): how far its cells and its merged cells go, and `reach`, the cell its
+    /// objects reach to.
+    pub(crate) fn drawn_end(
+        &mut self,
+        si: usize,
+        rows: u32,
+        cols: u32,
+        reach: Option<CellRef>,
+    ) -> CellRef {
+        let mut used = self
+            .used_range(si)
+            .unwrap_or(RangeRef::cell(CellRef::new(0, 0)));
+        if let Ok(ws) = self.file.sheet(si) {
+            for m in ws.merge_cells() {
+                if let Some(m) = RangeRef::parse(&m.range().replace('$', "")) {
+                    used = used.union(&m);
+                }
+            }
+        }
+        if let Some(p) = reach {
+            used = used.union(&RangeRef::cell(p));
+        }
+        CellRef::new(
+            used.end.row.min(rows.saturating_sub(1)),
+            used.end.col.min(cols.saturating_sub(1)),
+        )
+    }
+
     /// [`Book::sheet_view`], with what drawing the sheet again in part needs of it
     /// ([`SheetDrawn`]). `again`: only the cells it lists are drawn (the others are left out of
     /// `cells`; `objects` is empty), with the `styles`, `formats` and `icons` it gives and
@@ -893,12 +945,13 @@ impl Book {
             list.dedup();
             list
         });
+        let looks = again.is_some_and(|a| a.looks);
         let cells = match &only {
+            Some(list) if looks => self.cells_held_at(si, list)?,
             Some(list) => self.cells_at(si, list)?,
             None => self.cells(si, shown)?,
         };
-        let mut by_at: HashMap<(u32, u32), &CellInfo> =
-            cells.iter().map(|c| ((c.at.row, c.at.col), c)).collect();
+        let mut by_at: AtMap<&CellInfo> = cells.iter().map(|c| ((c.at.row, c.at.col), c)).collect();
 
         let theme = self.file.theme().clone();
         let mut styles: Vec<String> = match again {
@@ -984,7 +1037,7 @@ impl Book {
         // The workbook's own table styles.
         let custom = super::tables::custom_styles(&self.file);
         // The colors number formats give what the cells show (`[Red]`).
-        let mut format_colors: HashMap<(u32, u32), String> = HashMap::new();
+        let mut format_colors: AtMap<String> = AtMap::default();
         for c in &cells {
             if let Some(color) = self.format_color(si, c.at) {
                 format_colors.insert((c.at.row, c.at.col), color);
@@ -1014,16 +1067,34 @@ impl Book {
             });
             // The tables' styles under the cells' own formats.
             let tables = super::tables::overlays(ws, &custom);
-            let mut at: Vec<(u32, u32)> = by_at.keys().copied().collect();
+            // (By rows, as `cells` is: sorted below with those added after them, two runs.)
+            let mut at: Vec<(u32, u32)> = cells.iter().map(|c| (c.at.row, c.at.col)).collect();
+            // (A cell without a format in a row or a column that has one keeps theirs away: it
+            // is drawn too, as the cell without a format it is.)
+            let lined_rows: HashSet<u32> = ws
+                .row_dimensions()
+                .iter()
+                .filter(|r| *r.style() != plain)
+                .map(|r| r.row_num())
+                .collect();
+            let lined_cols: HashSet<u32> = ws
+                .column_dimensions()
+                .iter()
+                .filter(|c| *c.style() != plain)
+                .map(|c| c.col_num())
+                .collect();
+            let own = |c: &umya_spreadsheet::Cell| {
+                *c.style() != plain
+                    || lined_rows.contains(&c.coordinate().row_num())
+                    || lined_cols.contains(&c.coordinate().col_num())
+            };
             match &only {
                 Some(list) => {
                     // (Of the cells asked for: the same ones.)
                     for p in list {
                         let key = (p.row, p.col);
                         if !by_at.contains_key(&key)
-                            && (ws
-                                .cell((p.col + 1, p.row + 1))
-                                .is_some_and(|c| *c.style() != plain)
+                            && (ws.cell((p.col + 1, p.row + 1)).is_some_and(own)
                                 || tables.contains_key(&key)
                                 || cond.contains_key(&key))
                         {
@@ -1034,10 +1105,7 @@ impl Book {
                 None => {
                     for c in ws.cells() {
                         let p = at_of(c);
-                        if shown.contains(p)
-                            && !by_at.contains_key(&(p.row, p.col))
-                            && *c.style() != plain
-                        {
+                        if shown.contains(p) && !by_at.contains_key(&(p.row, p.col)) && own(c) {
                             at.push((p.row, p.col));
                         }
                     }
@@ -1051,33 +1119,61 @@ impl Book {
             }
             at.sort();
             at.dedup();
+            // (The format met last for each kind of value, with its numbers.)
+            let mut last: Vec<(Style, &'static str, usize, usize)> = Vec::new();
             for (row, col) in at {
                 let info = by_at.remove(&(row, col));
                 let kind = info
                     .map(|c| crate::dump::type_name(&c.value))
                     .unwrap_or("empty");
-                let mut style = match ws.cell((col + 1, row + 1)) {
-                    Some(c) => c.style().clone(),
-                    None => self.style_at(si, CellRef::new(row, col)),
+                let held;
+                let style = match ws.cell((col + 1, row + 1)) {
+                    Some(c) => c.style(),
+                    None => {
+                        held = self.style_at(si, CellRef::new(row, col));
+                        &held
+                    }
                 };
-                if let Some(n) = normal.as_ref().filter(|_| style == plain) {
-                    style = n.clone();
-                }
-                let mut css = tables
-                    .get(&(row, col))
-                    .map(|t| table_css(t, &theme))
-                    .unwrap_or_default();
-                css.push_str(&style_cache.css(&style, kind, |st| style_css(st, &theme, kind)));
-                if let Some(color) = format_colors.get(&(row, col)) {
-                    css.push_str(&format!("color:#{color};"));
-                }
+                let style = match normal.as_ref() {
+                    Some(n) if *style == plain => n,
+                    _ => style,
+                };
+                let table = tables.get(&(row, col));
+                let color = format_colors.get(&(row, col));
                 let fx = cond.get(&(row, col));
-                if let Some(fx) = fx {
-                    css.push_str(&cond_css(fx, &style));
+                // (A cell drawn by its format alone, as the one before it: the same numbers.)
+                let alone = table.is_none() && color.is_none() && fx.is_none();
+                let memo = last.iter().position(|(_, k, ..)| *k == kind);
+                let (s, fm) = match memo.map(|i| &last[i]) {
+                    Some((st, _, s, fm)) if alone && st == style => (*s, *fm),
+                    _ => {
+                        let mut css = table.map(|t| table_css(t, &theme)).unwrap_or_default();
+                        css.push_str(
+                            &style_cache.css(style, kind, |st| style_css(st, &theme, kind)),
+                        );
+                        if let Some(color) = color {
+                            css.push_str(&format!("color:#{color};"));
+                        }
+                        if let Some(fx) = fx {
+                            css.push_str(&cond_css(fx, style));
+                        }
+                        let s = intern(css);
+                        let fm = style_cache.format(style, &mut intern_format);
+                        if alone {
+                            let now = (style.clone(), kind, s, fm);
+                            match memo {
+                                Some(i) => last[i] = now,
+                                None => last.push(now),
+                            }
+                        }
+                        (s, fm)
+                    }
+                };
+                if looks {
+                    out_cells.extend([row.into(), col.into(), s.into(), fm.into()]);
+                    continue;
                 }
-                let s = intern(css);
                 let mut cell = json!({ "r": row, "c": col });
-                let fm = style_cache.format(&style, &mut intern_format);
                 if fm != 0 {
                     cell["fm"] = json!(fm);
                 }
@@ -1776,6 +1872,11 @@ pub(crate) struct Again<'a> {
     /// What the conditional formats give the cells now, when it was worked out already
     /// ([`Book::cond_shown`]).
     pub cond: Option<&'a HashMap<(u32, u32), super::cond::CondFx>>,
+    /// Only how the cells look is asked for (they were given other formats, and hold and show
+    /// what they did): `cells` is then four numbers for each cell drawn, its row, its column
+    /// and the numbers of its style and of its format (`s`, `fm`; 0: none), and what the cells
+    /// show is not worked out.
+    pub looks: bool,
 }
 
 /// What a column of a filter filters by, for the page (`filterColumns`).

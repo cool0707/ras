@@ -85,7 +85,11 @@
     // formatsFrom, formats, icons, head }] } }`. `cells` are the cells that changed as they are
     // now, `gone` those no longer drawn (`[r, c]`); `styles` and `formats` are added to the
     // sheet's (from `stylesFrom`, `formatsFrom`: the cells refer to them); `head` is what else
-    // of the sheet differs, by its key. Put into the sheets the page has. Of the one shown, only
+    // of the sheet differs, by its key. Cells that were only given other formats come as
+    // `restyled` in place of `cells`: four numbers for each (its row, its column, the numbers of
+    // its style and of its format; 0: none; an array or, of many cells, a `Uint32Array` the host
+    // hands over), which the cells the page has are given, the others being cells with nothing
+    // else. Put into the sheets the page has. Of the one shown, only
     // the rows of those cells are drawn again when its rows and columns stay where they are,
     // else all of it, where it was scrolled to. False when out of step.
     //
@@ -101,7 +105,7 @@
             if (!sheet) return false;
             // (Not read yet: it is given whole later, as it is then.)
             if (sheet.pending) continue;
-            if (p.cells && (sheet.styles.length !== p.stylesFrom || sheet.formats.length !== p.formatsFrom)) return false;
+            if ((p.cells || p.restyled) && (sheet.styles.length !== p.stylesFrom || sheet.formats.length !== p.formatsFrom)) return false;
             list.push([sheet, p]);
         }
         // (As when the workbook is posted again: nothing waited for is answered now.)
@@ -127,6 +131,57 @@
             let inPlace = !!v && v.drawn && !sheet.truncated && viewMode(sheet) !== "pageLayout" && head.every((k) => PATCH_SIZES.includes(k) || PATCH_READ.includes(k));
             const before = inPlace ? sizes() : null;
             const rows = new Set();
+            if (p.restyled) {
+                for (const s of p.styles) sheet.styles.push(s);
+                for (const f of p.formats) sheet.formats.push(f);
+                const gone = new Set((p.gone || []).map(([r, c]) => r * KEY + c));
+                const re = p.restyled;
+                const out = [];
+                // (As below: a border or a fill that changes is drawn by the rows next to it.)
+                const styled = (r) => {
+                    if (rows.has(r)) return;
+                    rows.add(r);
+                    for (const step of [-1, 1]) for (let n = r + step; n >= 0 && Math.abs(n - r) < 1024; n += step) if (height(sheet, n) > 0) {
+                        rows.add(n);
+                        break;
+                    }
+                };
+                const give = (cell, i) => {
+                    if (re[i + 2]) cell.s = re[i + 2];
+                    else delete cell.s;
+                    if (re[i + 3]) cell.fm = re[i + 3];
+                    else delete cell.fm;
+                    styled(cell.r);
+                    return cell;
+                };
+                const fresh = (i) => {
+                    const cell = give({ r: re[i], c: re[i + 1] }, i);
+                    if (v) v.cells.set(key(cell), cell);
+                    return cell;
+                };
+                let i = 0;
+                for (const old of sheet.cells) {
+                    const k = key(old);
+                    while (i < re.length && re[i] * KEY + re[i + 1] < k) {
+                        out.push(fresh(i));
+                        i += 4;
+                    }
+                    if (i < re.length && re[i] * KEY + re[i + 1] === k) {
+                        // (The cell the view has, as it is: with its style.)
+                        if ((old.s || 0) !== re[i + 2] || (old.fm || 0) !== re[i + 3]) give(old, i);
+                        out.push(old);
+                        i += 4;
+                    } else if (gone.has(k)) {
+                        styled(old.r);
+                        if (v) {
+                            v.cells.delete(k);
+                            v.filled.delete(k);
+                        }
+                    } else out.push(old);
+                }
+                for (; i < re.length; i += 4) out.push(fresh(i));
+                sheet.cells = out;
+            }
             if (p.cells) {
                 for (const s of p.styles) sheet.styles.push(s);
                 for (const f of p.formats) sheet.formats.push(f);

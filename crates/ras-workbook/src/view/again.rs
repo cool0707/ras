@@ -2,7 +2,7 @@
 //! page was given, for it to draw only that ([`patch`]) instead of taking the whole workbook
 //! again.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{Map, Value as Json, json};
 
@@ -14,7 +14,9 @@ use crate::book::view::{Again, SheetDrawn};
 use crate::{CellRef, RangeRef};
 
 /// The most cells drawn again in part: an edit that changes more has the sheets drawn again.
-const MOST: usize = 20_000;
+pub(crate) const MOST: usize = 100_000;
+/// (Of cells that only look otherwise, [`Changes::looks`]: little is worked out of each.)
+const LOOKS_MOST: usize = 2_000_000;
 
 /// What [`SheetDrawn`] tells of a sheet besides what the page is given.
 #[derive(Default)]
@@ -92,6 +94,11 @@ fn plain_key(key: &str) -> bool {
 ///     "head": { "usedRange": "A1:B2" } }] } // what else of the sheet differs, by its key
 /// ```
 ///
+/// Cells that were only given other formats ([`Changes::looks`]) are told by `restyled` in
+/// place of `cells`: four numbers for each, its row, its column and the numbers of its style and
+/// of its format (`s` and `fm` of a cell; 0: none), `[0, 0, 3, 1, 0, 1, 3, 1]`. Those the page
+/// has keep what else they have; the others are cells with nothing but formats.
+///
 /// The cells are those that changed and those the conditional formats of their sheets give
 /// something else since (a rule may read any cell).
 ///
@@ -109,31 +116,70 @@ pub fn patch(
         return Ok(None);
     }
     let (rows, cols) = limits.unwrap_or((crate::book::MAX_ROWS, crate::book::MAX_COLS));
+    let looks = changes.looks;
+    let most = if looks { LOOKS_MOST } else { MOST };
     // The cells that changed, by sheet (those that can be drawn).
-    let mut by_sheet: BTreeMap<usize, BTreeSet<(u32, u32)>> = BTreeMap::new();
+    // (Lists by rows, each cell once when [`counted`]: a range is thousands of cells, mostly the
+    // only one of its sheet.)
+    let mut by_sheet: BTreeMap<usize, Vec<(u32, u32)>> = BTreeMap::new();
+    let counted = |by_sheet: &mut BTreeMap<usize, Vec<(u32, u32)>>| {
+        let mut count = 0usize;
+        for list in by_sheet.values_mut() {
+            list.sort_unstable();
+            list.dedup();
+            count += list.len();
+        }
+        count
+    };
     let mut count = 0usize;
+    // How far the sheets are drawn, now or before (the rows and columns past it have no cells
+    // to draw: whole rows and columns given a format reach to the end of the sheet).
+    let mut ends: HashMap<usize, (u32, u32)> = HashMap::new();
     for (si, range) in &changes.cells {
+        let (rows, cols) = if range.count() <= 4096 {
+            (rows, cols)
+        } else {
+            *ends.entry(*si).or_insert_with(|| {
+                let name = book.sheet_name(*si).unwrap_or_default().to_string();
+                let shape = cache.shapes.get(&name);
+                let was = |key: &str| {
+                    shape
+                        .and_then(|s| s.head.get(key))
+                        .and_then(Json::as_u64)
+                        .unwrap_or(0) as u32
+                };
+                let reach = shape.and_then(|s| s.meta.reach);
+                let now = book.drawn_end(*si, rows, cols, reach);
+                (
+                    was("rows").max(now.row + 1).min(rows),
+                    was("cols").max(now.col + 1).min(cols),
+                )
+            })
+        };
         if range.start.row >= rows || range.start.col >= cols {
             continue;
         }
         let end = CellRef::new(range.end.row.min(rows - 1), range.end.col.min(cols - 1));
         let cells =
             (u64::from(end.row - range.start.row) + 1) * (u64::from(end.col - range.start.col) + 1);
-        if cells > MOST as u64 {
+        if cells > most as u64 {
             return Ok(None);
         }
-        let set = by_sheet.entry(*si).or_default();
+        let list = by_sheet.entry(*si).or_default();
+        list.reserve(cells as usize);
         for row in range.start.row..=end.row {
-            for col in range.start.col..=end.col {
-                if set.insert((row, col)) {
-                    count += 1;
-                }
+            list.extend((range.start.col..=end.col).map(|col| (row, col)));
+        }
+        count += cells as usize;
+        // (Ranges may be over one another: the cells counted once.)
+        if count > most {
+            count = counted(&mut by_sheet);
+            if count > most {
+                return Ok(None);
             }
         }
-        if count > MOST {
-            return Ok(None);
-        }
     }
+    counted(&mut by_sheet);
     // The rows or columns of a sheet given other sizes: what tells them is drawn again (no cell
     // is); its objects stand elsewhere, drawn again with it.
     for si in &changes.sized {
@@ -143,6 +189,10 @@ pub fn patch(
         }
         by_sheet.entry(*si).or_default();
     }
+    // The rows or columns of a sheet given other formats: what tells them is drawn again.
+    for si in &changes.styled {
+        by_sheet.entry(*si).or_default();
+    }
     // An object drawn from a cell that changed is drawn again, with its sheet.
     let read = |(si, range): &(usize, RangeRef)| {
         changes
@@ -150,11 +200,14 @@ pub fn patch(
             .iter()
             .any(|(ci, c)| ci == si && c.intersects(range))
     };
-    if cache.shapes.values().any(|s| s.meta.reads.iter().any(read)) {
+    // (Not when the cells only look otherwise: an object is drawn from what they hold and
+    // show.)
+    if !looks && cache.shapes.values().any(|s| s.meta.reads.iter().any(read)) {
         return Ok(None);
     }
-    // What the conditional formats give the cells now: a rule may read any cell, of any sheet.
-    if !changes.cells.is_empty() {
+    // What the conditional formats give the cells now: a rule may read any cell, of any sheet
+    // (what the cells hold, not how they look).
+    if !changes.cells.is_empty() && !looks {
         let limit = RangeRef::new(CellRef::new(0, 0), CellRef::new(rows - 1, cols - 1));
         for si in 0..book.sheet_count() {
             let name = book.sheet_name(si).unwrap_or_default().to_string();
@@ -162,17 +215,17 @@ pub fn patch(
                 continue;
             };
             let now = book.cond_shown(si, limit);
-            let set = by_sheet.entry(si).or_default();
+            let list = by_sheet.entry(si).or_default();
             for at in was.keys().chain(now.keys()) {
-                if was.get(at) != now.get(at) && set.insert(*at) {
-                    count += 1;
+                if was.get(at) != now.get(at) {
+                    list.push(*at);
                 }
             }
-            if count > MOST {
-                return Ok(None);
-            }
-            if set.is_empty() && !changes.sized.contains(&si) {
+            if list.is_empty() && !changes.sized.contains(&si) && !changes.styled.contains(&si) {
                 by_sheet.remove(&si);
+            }
+            if counted(&mut by_sheet) > MOST {
+                return Ok(None);
             }
             if let Some(shape) = cache.shapes.get_mut(&name) {
                 shape.meta.cond = Some(now);
@@ -202,6 +255,7 @@ pub fn patch(
             objects: shape.meta.objects,
             reach: shape.meta.reach,
             cond: shape.meta.cond.as_ref(),
+            looks,
         };
         let drawn = book.sheet_drawn(*si, rows, cols, None, Some(&again))?;
         let Json::Object(mut sheet) = drawn.sheet else {
@@ -224,10 +278,22 @@ pub fn patch(
                 c["c"].as_u64().unwrap_or(0) as u32,
             )
         };
-        let present: HashSet<(u32, u32)> = now.iter().map(at).collect();
+        let number = |v: &Json| v.as_u64().unwrap_or(0) as u32;
+        // (Both by rows: the cells asked for that are not among those drawn.)
+        let present: Vec<(u32, u32)> = if looks {
+            now.chunks_exact(4)
+                .map(|c| (number(&c[0]), number(&c[1])))
+                .collect()
+        } else {
+            now.iter().map(at).collect()
+        };
+        let mut drawn = present.iter().peekable();
         let gone: Vec<(u32, u32)> = cells
             .iter()
-            .filter(|p| !present.contains(p))
+            .filter(|p| {
+                while drawn.next_if(|k| k < p).is_some() {}
+                drawn.peek() != Some(p)
+            })
             .copied()
             .collect();
         let Some(shape) = cache.shapes.get_mut(&name) else {
@@ -263,25 +329,31 @@ pub fn patch(
                 whole.insert(key.clone(), value.clone());
             }
             if let Some(Json::Array(all)) = whole.get_mut("cells") {
-                put_cells(all, &now, &gone);
+                if looks {
+                    restyle_cells(all, &now, &gone);
+                } else {
+                    put_cells(all, &now, &gone);
+                }
             }
         }
         done.insert(name.clone());
-        out.push(json!({
-            "name": name,
-            "cells": now,
-            "gone": gone,
-            "stylesFrom": styles_from,
-            "styles": new_styles,
-            "formatsFrom": formats_from,
-            "formats": new_formats,
-            "icons": new_icons,
-            "head": head,
-        }));
+        // (Put together of what there is: `json!` would copy the cells.)
+        let mut sheet = Map::new();
+        sheet.insert("name".into(), Json::String(name));
+        let cells = if looks { "restyled" } else { "cells" };
+        sheet.insert(cells.into(), Json::Array(now));
+        sheet.insert("gone".into(), json!(gone));
+        sheet.insert("stylesFrom".into(), styles_from.into());
+        sheet.insert("styles".into(), Json::Array(new_styles));
+        sheet.insert("formatsFrom".into(), formats_from.into());
+        sheet.insert("formats".into(), Json::Array(new_formats));
+        sheet.insert("icons".into(), Json::Object(new_icons));
+        sheet.insert("head".into(), Json::Object(head));
+        out.push(Json::Object(sheet));
     }
     // What the input rules give of the cells, of any sheet (a list may be on another one): the
     // values of their lists, the cells they do not allow.
-    if !by_sheet.is_empty() {
+    if !by_sheet.is_empty() && !looks {
         if cache.rules.is_none() {
             cache.rules = Some(
                 source
@@ -366,6 +438,58 @@ fn put_cells(all: &mut Vec<Json>, now: &[Json], gone: &[(u32, u32)]) {
     *all = out;
 }
 
+/// `all` (the cells of a sheet, by rows) with the cells of `restyled` (fours of numbers, by rows
+/// too: row, column, style, format) given their styles and formats, those of them it has not
+/// being cells with nothing else, and without the cells `gone`.
+fn restyle_cells(all: &mut Vec<Json>, restyled: &[Json], gone: &[(u32, u32)]) {
+    let at = |c: &Json| {
+        (
+            c["r"].as_u64().unwrap_or(0) as u32,
+            c["c"].as_u64().unwrap_or(0) as u32,
+        )
+    };
+    let number = |v: &Json| v.as_u64().unwrap_or(0) as u32;
+    let key = |c: &[Json]| (number(&c[0]), number(&c[1]));
+    let set = |cell: &mut Json, c: &[Json]| {
+        let Some(o) = cell.as_object_mut() else {
+            return;
+        };
+        for (name, v) in [("s", &c[2]), ("fm", &c[3])] {
+            if number(v) == 0 {
+                o.remove(name);
+            } else if let Some(was) = o.get_mut(name) {
+                *was = v.clone();
+            } else {
+                o.insert(name.into(), v.clone());
+            }
+        }
+    };
+    let fresh = |c: &[Json]| {
+        let mut cell = json!({ "r": c[0], "c": c[1] });
+        set(&mut cell, c);
+        cell
+    };
+    let gone: HashSet<(u32, u32)> = gone.iter().copied().collect();
+    let mut out = Vec::with_capacity(all.len() + restyled.len() / 4);
+    let mut new = restyled.chunks_exact(4).peekable();
+    for mut old in all.drain(..) {
+        let k = at(&old);
+        while let Some(c) = new.next_if(|c| key(c) < k) {
+            out.push(fresh(c));
+        }
+        match new.next_if(|c| key(c) == k) {
+            Some(c) => {
+                set(&mut old, c);
+                out.push(old);
+            }
+            None if gone.contains(&k) => {}
+            None => out.push(old),
+        }
+    }
+    out.extend(new.map(fresh));
+    *all = out;
+}
+
 /// [`super::data_cached`] of a workbook kept open after an edit that changed `changes`, when
 /// [`patch`] gives None: the sheets that can be taken again (`cache`) and that the edit left as
 /// they were are, the others are drawn again.
@@ -383,6 +507,7 @@ pub fn live_data(
         .iter()
         .map(|(si, _)| si)
         .chain(&changes.sized)
+        .chain(&changes.styled)
         .filter_map(|si| book.sheet_name(*si).map(str::to_string))
         .collect();
     cache.reuse = if changes.all {

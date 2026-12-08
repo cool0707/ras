@@ -332,9 +332,15 @@ test("RAS on web: the program's workbook is drawn by the worker, its cells typed
     const file = book();
     const view = { name: "Shown.xlsx", excel: true, run: true, drawings: file };
     const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Shown.xlsx", data: file }], target: "" }, () => {}, undefined, undefined, undefined, view);
-    type Sheet = { name: string; cells: { r: number; c: number; t: string; s?: number }[]; styles?: string[]; stylesFrom?: number };
+    type Sheet = { name: string; cells: { r: number; c: number; t: string; s?: number }[]; restyled?: number[]; styles?: string[]; stylesFrom?: number };
     const sheets = (json: string) => (JSON.parse(json) as { sheets: Sheet[] }).sheets;
     const shown = (sheet: Sheet, r: number, c: number) => sheet.cells.find((x) => x.r === r && x.c === c);
+    // (Of cells that only look otherwise, told as four numbers each: the number of the style.)
+    const styleOf = (sheet: Sheet, r: number, c: number) => {
+        const re = sheet.restyled ?? [];
+        for (let i = 0; i < re.length; i += 4) if (re[i] === r && re[i + 1] === c) return re[i + 2];
+        return undefined;
+    };
     // The workbook as the page draws it, not its file.
     const start = session.request({ op: "start" });
     assert.equal(start.reply.ok, true, JSON.stringify(start.reply));
@@ -358,17 +364,27 @@ test("RAS on web: the program's workbook is drawn by the worker, its cells typed
     const bold = session.request({ op: "format", edits: JSON.stringify([{ op: "format", sheet: "Sheet1", range: "A1:B1", set: { bold: true } }]) });
     assert.equal(bold.reply.ok, true, JSON.stringify(bold.reply));
     assert.equal(bold.snapshot!.view!.full, false);
+    // (Only how the cells look: not the cells, the numbers of their styles.)
     const patch = sheets(bold.snapshot!.view!.json)[0];
-    const a1 = shown(patch, 0, 0)!;
-    assert.match(patch.styles![a1.s! - (patch.stylesFrom ?? 0)], /font-weight:bold/);
+    assert.equal(patch.cells, undefined);
+    assert.match(patch.styles![styleOf(patch, 0, 0)! - (patch.stylesFrom ?? 0)], /font-weight:bold/);
     assert.equal(typeof bold.undo, "number");
     const plain = session.request({ op: "restore", undo: bold.undo });
-    assert.equal(shown(sheets(plain.snapshot!.view!.json)[0], 0, 0)?.t, "typed");
+    const undone = sheets(plain.snapshot!.view!.json)[0];
+    assert.notEqual(styleOf(undone, 0, 0), undefined);
+    assert.notEqual(styleOf(undone, 0, 0), styleOf(patch, 0, 0));
     assert.equal(session.request({ op: "restore", undo: plain.undo }).reply.ok, true);
+    // The format of a whole column too (the column's own), and taken back.
+    const column = session.request({ op: "format", edits: JSON.stringify([{ op: "format", sheet: "Sheet1", range: "A:A", set: { italic: true } }]) });
+    assert.equal(column.reply.ok, true, JSON.stringify(column.reply));
+    assert.equal(column.snapshot!.view!.full, false);
+    const slanted = sheets(column.snapshot!.view!.json)[0];
+    assert.match(slanted.styles![styleOf(slanted, 0, 0)! - (slanted.stylesFrom ?? 0)], /font-style:italic/);
+    assert.equal(session.request({ op: "restore", undo: column.undo }).reply.ok, true);
     // Other edits are not taken: they are made on the file.
-    const column = session.request({ op: "format", edits: JSON.stringify([{ op: "format", sheet: "Sheet1", range: "A:A", set: { bold: true } }]) });
-    assert.equal(column.reply.taken, false);
-    assert.equal(column.snapshot, null);
+    const other = session.request({ op: "format", edits: JSON.stringify([{ op: "clearFormats", sheet: "Sheet1", range: "A1:B2" }]) });
+    assert.equal(other.reply.taken, false);
+    assert.equal(other.snapshot, null);
     // A macro: the cells it wrote to.
     const ran = session.request({ op: "run", entry: "Main.fill" });
     assert.equal(shown(sheets(ran.snapshot!.view!.json)[0], 2, 0)?.t, "filled");

@@ -3629,18 +3629,22 @@ fn format(book: &mut Book, si: usize, range: RangeRef, key: &str, value: &Json) 
                     .to_vec(),
                 _ => return Err(wrong()),
             };
+            // (Set together: each is of every cell of its side of the range.)
+            let mut props: Vec<(&str, &str, Val)> = Vec::new();
             for (side, (linestyle, weight)) in sides {
-                set(&format!("borders.{side}.linestyle"), Val::Num(linestyle))?;
+                props.push((side, "linestyle", Val::Num(linestyle)));
                 if linestyle == NONE {
                     continue;
                 }
-                set(&format!("borders.{side}.weight"), Val::Num(weight))?;
-                set(&format!("borders.{side}.colorindex"), Val::Num(-4105.0))?;
+                props.push((side, "weight", Val::Num(weight)));
+                props.push((side, "colorindex", Val::Num(-4105.0)));
                 if let Some(c) = color {
-                    set(&format!("borders.{side}.color"), Val::Num(c))?;
+                    props.push((side, "color", Val::Num(c)));
                 }
             }
-            Ok(())
+            let props: Vec<(&str, &str, &Val)> =
+                props.iter().map(|(s, w, v)| (*s, *w, v)).collect();
+            book.set_borders(si, range, &props)
         }
         _ => Err(ras_i18n::trf!(
             "書式 `{key}` はありません",
@@ -4484,7 +4488,7 @@ fn apply_group(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, bool)> {
 }
 
 /// The most cells [`changed_cells`] lists.
-const CHANGED_MOST: usize = 20_000;
+const CHANGED_MOST: usize = crate::view::PATCH_MOST;
 
 /// What differs between two snapshots of a workbook with the same sheets: the cells that are
 /// others, and the sheets (`sized`) whose rows, columns, merged cells or filter are. None when

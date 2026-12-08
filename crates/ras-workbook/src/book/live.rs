@@ -3,6 +3,7 @@
 //! before one, to put them back ([`Book::save_cells`], [`Book::restore_cells`]).
 
 use super::*;
+use umya_spreadsheet::Style;
 
 /// What changed in the workbook since it was last asked ([`Book::take_changes`]).
 #[derive(Debug, Default)]
@@ -18,6 +19,12 @@ pub struct Changes {
     /// The sheets whose rows or columns were given other sizes (the workbook does not note
     /// them: who gives the sizes tells).
     pub sized: Vec<usize>,
+    /// The sheets whose rows or columns were given other formats ([`Book::mark_styled`]).
+    pub styled: Vec<usize>,
+    /// The cells of `cells` were given other formats and nothing else changed: they hold and
+    /// show what they did (no number format is another), and only how they look is drawn again
+    /// ([`Book::mark_looks`]).
+    pub looks: bool,
 }
 
 /// The sizes of the columns of a sheet, or of some of its rows, as they were
@@ -41,6 +48,24 @@ pub struct SavedMerges {
     si: usize,
     file: Vec<umya_spreadsheet::Range>,
     model: Vec<RangeRef>,
+}
+
+/// The formats of the cells of a range as they were ([`Book::save_styles`]).
+pub struct SavedStyles {
+    si: usize,
+    range: RangeRef,
+    /// The formats, each once.
+    styles: Vec<Style>,
+    /// The cells the sheet had there (in the order of their rows), with the number of their
+    /// format in `styles`.
+    cells: Vec<(CellRef, u32)>,
+}
+
+impl SavedStyles {
+    /// The sheet and the range.
+    pub fn at(&self) -> (usize, RangeRef) {
+        (self.si, self.range)
+    }
 }
 
 /// The cells of a range as they were ([`Book::save_cells`]): their contents and their formats.
@@ -86,6 +111,8 @@ impl Book {
     pub fn untrack_changes(&mut self) {
         self.touched = None;
         self.marked.clear();
+        self.marked_looks = 0;
+        self.marked_styled.clear();
         self.calc.changes = None;
     }
 
@@ -94,6 +121,22 @@ impl Book {
     pub fn mark_changed(&mut self, si: usize, r: RangeRef) {
         if self.touched.is_some() {
             self.marked.push((si, r));
+        }
+    }
+
+    /// [`Book::mark_changed`] of cells given formats that leave what they hold and show as it
+    /// is: when nothing else changed, [`Book::take_changes`] tells so ([`Changes::looks`]).
+    pub fn mark_looks(&mut self, si: usize, r: RangeRef) {
+        if self.touched.is_some() {
+            self.marked.push((si, r));
+            self.marked_looks += 1;
+        }
+    }
+
+    /// Notes that rows or columns of the sheet were given other formats ([`Changes::styled`]).
+    pub fn mark_styled(&mut self, si: usize) {
+        if self.touched.is_some() && !self.marked_styled.contains(&si) {
+            self.marked_styled.push(si);
         }
     }
 
@@ -123,11 +166,15 @@ impl Book {
         if let Some(log) = &mut self.calc.changes {
             cells.append(log);
         }
+        // (Only how cells look: every range listed is one noted so.)
+        let looks = std::mem::take(&mut self.marked_looks);
         Changes {
+            looks: looks > 0 && looks == cells.len(),
             cells,
             all: std::mem::take(&mut self.all_changed),
             written,
             sized: Vec::new(),
+            styled: std::mem::take(&mut self.marked_styled),
         }
     }
 
@@ -185,7 +232,7 @@ impl Book {
     }
 
     /// The cells of the file in `r` (those it has).
-    fn file_cells_in(&self, si: usize, r: RangeRef) -> Vec<CellRef> {
+    pub(super) fn file_cells_in(&self, si: usize, r: RangeRef) -> Vec<CellRef> {
         let Ok(ws) = self.file.sheet(si) else {
             return Vec::new();
         };
@@ -200,6 +247,108 @@ impl Book {
                 .filter(|at| r.contains(*at))
                 .collect()
         }
+    }
+
+    /// How many cells an edit of the formats of `r` writes to: every cell of a range, and of
+    /// whole rows or columns those within the cells used (the others have the format of their
+    /// row or column).
+    pub fn styled_cells(&mut self, si: usize, r: RangeRef) -> u64 {
+        if r.is_full_cols() || r.is_full_rows() {
+            self.used_range(si)
+                .and_then(|u| u.intersection(&r))
+                .map_or(0, |x| x.count())
+        } else {
+            r.count()
+        }
+    }
+
+    /// The formats of the cells of `r` as they are now (of the cells the sheet has there), for
+    /// [`Book::restore_styles`] to put them back after they were given others: what an edit of
+    /// the formats changes of the cells, which keep what they hold.
+    pub fn save_styles(&self, si: usize, r: RangeRef) -> SavedStyles {
+        let mut out = SavedStyles {
+            si,
+            range: r,
+            styles: Vec::new(),
+            cells: Vec::new(),
+        };
+        let Ok(ws) = self.file.sheet(si) else {
+            return out;
+        };
+        let mut at: Vec<CellRef> = self.file_cells_in(si, r);
+        at.sort_by_key(|at| (at.row, at.col));
+        out.cells.reserve(at.len());
+        // (Most cells share a few formats: the one of the cell before, or one of the first.)
+        let mut last: Option<u32> = None;
+        for at in at {
+            let Some(cell) = ws.cell(coord(at)) else {
+                continue;
+            };
+            let style = cell.style();
+            let i = match last.filter(|i| out.styles[*i as usize] == *style) {
+                Some(i) => i,
+                None => match out.styles.iter().take(64).position(|s| s == style) {
+                    Some(i) => i as u32,
+                    None => {
+                        out.styles.push(style.clone());
+                        out.styles.len() as u32 - 1
+                    }
+                },
+            };
+            last = Some(i);
+            out.cells.push((at, i));
+        }
+        out
+    }
+
+    /// Puts the formats of the cells of a range back as [`Book::save_styles`] took them: a
+    /// cell the sheet did not have then, and that holds nothing, is no longer one of its cells
+    /// (it was made to keep a format). Gives the formats as they were just before, to put
+    /// those back in turn (redo). The rows and columns are given their formats back first
+    /// ([`Book::restore_lines`]).
+    pub fn restore_styles(&mut self, saved: SavedStyles) -> SavedStyles {
+        let before = self.save_styles(saved.si, saved.range);
+        let SavedStyles {
+            si,
+            range: _,
+            styles,
+            cells,
+        } = saved;
+        let Ok(ws) = self.file.sheet_mut(si) else {
+            return before;
+        };
+        let plain = Style::default();
+        let was: HashMap<CellRef, u32> = cells.iter().copied().collect();
+        for (at, _) in &before.cells {
+            if was.contains_key(at) {
+                continue;
+            }
+            let holds = ws.cell(coord(*at)).is_some_and(|c| {
+                !matches!(c.raw_value(), CellRawValue::Empty) || c.formula_obj().is_some()
+            });
+            if !holds {
+                ws.remove_cell(coord(*at));
+                continue;
+            }
+            // (A cell written since: the format of its row or column, as a cell typed into
+            // has.)
+            let line = ws
+                .row_dimension(at.row + 1)
+                .map(|r| r.style())
+                .filter(|s| **s != plain)
+                .or_else(|| ws.column_dimension_by_number(at.col + 1).map(|c| c.style()))
+                .cloned()
+                .unwrap_or_default();
+            ws.cell_mut(coord(*at)).set_style(line);
+        }
+        for (at, i) in cells {
+            let style = &styles[i as usize];
+            let cell = ws.cell_mut(coord(at));
+            if cell.style() != style {
+                cell.set_style(style.clone());
+            }
+        }
+        before
     }
 
     /// The cells of `r` as they are now, for [`Book::restore_cells`] to put them back after

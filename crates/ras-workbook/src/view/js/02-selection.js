@@ -418,11 +418,14 @@
         const g = $("grid");
         const before = [v.nrows, v.ncols, v.head];
         const z = Z();
-        while (v.ncols < v.sheet.maxCols && v.head + v.width < (x + g.clientWidth) / z) v.addCol(v.ncols);
+        // (Read once: asked for again after a column or a row was added, the size of the grid
+        // has the browser lay all of them out each time, thousands of times far down a sheet.)
+        const [wide, high] = [g.clientWidth, g.clientHeight];
+        while (v.ncols < v.sheet.maxCols && v.head + v.width < (x + wide) / z) v.addCol(v.ncols);
         let tall = v.table.offsetHeight;
-        while (v.nrows < v.sheet.maxRows && tall < (y + g.clientHeight) / z) {
+        while (v.nrows < v.sheet.maxRows && tall < (y + high) / z) {
             // (Those far above where it was without their cells.)
-            v.addRow(v.nrows, tall < y / z - 2 * g.clientHeight / z - AHEAD);
+            v.addRow(v.nrows, tall < y / z - 2 * high / z - AHEAD);
             tall += Math.max(0, height(v.sheet, v.nrows - 1));
         }
         v.sizeHead();

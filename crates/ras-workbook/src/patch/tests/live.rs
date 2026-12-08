@@ -37,6 +37,8 @@ struct Page {
     live: Live,
     cache: SheetCache,
     data: Json,
+    /// The patch drawn last told only how cells look (`restyled`).
+    restyled: bool,
 }
 
 impl Page {
@@ -54,7 +56,12 @@ impl Page {
             Some(&mut cache),
         )
         .unwrap();
-        Page { live, cache, data }
+        Page {
+            live,
+            cache,
+            data,
+            restyled: false,
+        }
     }
 
     fn ops(json: &str) -> Vec<Op> {
@@ -64,7 +71,7 @@ impl Page {
     /// Makes the edits and draws what they changed: whether in part.
     fn edit(&mut self, json: &str) -> (Undo, bool) {
         let ops = Page::ops(json);
-        assert!(Live::takes(&ops), "{json}");
+        assert!(self.live.takes_now(&ops), "{json}");
         let (undo, changes) = self.live.edit(&ops).unwrap();
         (undo, self.draw(&changes))
     }
@@ -84,8 +91,12 @@ impl Page {
             changes,
         )
         .unwrap();
+        self.restyled = false;
         match patch {
             Some(patch) => {
+                let sheets = patch["sheets"].as_array().unwrap();
+                self.restyled = sheets.iter().any(|s| s.get("restyled").is_some());
+                assert!(!self.restyled || sheets.iter().all(|s| s.get("cells").is_none()));
                 put(&mut self.data, &patch);
                 true
             }
@@ -149,14 +160,36 @@ fn put(data: &mut Json, patch: &Json) {
             .find(|s| s["name"] == p["name"])
             .unwrap();
         let at = |c: &Json| (c["r"].as_u64().unwrap(), c["c"].as_u64().unwrap());
-        if let Some(cells) = p["cells"].as_array() {
+        // (Cells that only look otherwise: their styles and formats, by their numbers.)
+        let restyled: Option<Vec<Json>> = p["restyled"].as_array().map(|flat| {
+            flat.chunks_exact(4)
+                .map(|c| serde_json::json!({ "r": c[0], "c": c[1], "s": c[2], "fm": c[3] }))
+                .collect()
+        });
+        if let Some(cells) = p["cells"].as_array().or(restyled.as_ref()) {
             let all = sheet["cells"].as_array_mut().unwrap();
             for gone in p["gone"].as_array().unwrap() {
                 let gone = (gone[0].as_u64().unwrap(), gone[1].as_u64().unwrap());
                 all.retain(|c| at(c) != gone);
             }
             for cell in cells {
-                match all.binary_search_by_key(&at(cell), at) {
+                let found = all.binary_search_by_key(&at(cell), at);
+                if restyled.is_some() {
+                    let i = found.unwrap_or_else(|i| {
+                        all.insert(i, serde_json::json!({ "r": cell["r"], "c": cell["c"] }));
+                        i
+                    });
+                    let old = all[i].as_object_mut().unwrap();
+                    for key in ["s", "fm"] {
+                        if cell[key] == 0 {
+                            old.remove(key);
+                        } else {
+                            old.insert(key.into(), cell[key].clone());
+                        }
+                    }
+                    continue;
+                }
+                match found {
                     Ok(i) => all[i] = cell.clone(),
                     Err(i) => all.insert(i, cell.clone()),
                 }
@@ -506,13 +539,87 @@ fn formats_given_to_cells_are_drawn_in_part_and_undone() {
     }
     assert_eq!(normal(&page.data), edited);
     page.check();
-    // The formats of whole rows and columns are the rows' and the columns': on the file.
-    assert!(!Live::takes(&Page::ops(
-        r#"{"op":"format","range":"A:A","set":{"bold":true}}"#
-    )));
-    assert!(!Live::takes(&Page::ops(
-        r#"{"op":"format","range":"2:3","set":{"bold":true}}"#
-    )));
+}
+
+#[test]
+fn formats_of_whole_rows_columns_and_sheets_are_drawn_in_part_and_undone() {
+    let bytes = plain();
+    let mut page = Page::open(&bytes);
+    let first = normal(&page.data);
+    // (Columns and rows with cells and without, the whole sheet, a column that has a format,
+    // with what is typed; the lines of borders, which are those of every cell of a whole row
+    // or column.)
+    let edits = [
+        r##"{"op":"format","range":"B:B","set":{"bold":true}}"##,
+        r##"{"op":"format","range":"2:3","set":{"fill":"#DDEEFF"}}"##,
+        r##"{"op":"format","range":"A:XFD","set":{"fontSize":12}}"##,
+        r##"{"op":"format","range":"C:D","set":{"border":"all"}}"##,
+        r##"{"op":"format","range":"6:7","set":{"border":"all"}}"##,
+        r##"{"op":"format","range":"J:K","set":{"border":"outline"}}"##,
+        r##"{"op":"format","range":"9:9","set":{"border":"thick"}}"##,
+        r##"[{"op":"set","range":"A6","text":"x"},{"op":"format","range":"A:A","set":{"italic":true}},{"op":"set","range":"A7","text":"y"}]"##,
+        r##"{"op":"format","range":"H:H","set":{"italic":false,"color":"#FF0000"}}"##,
+        r##"{"op":"format","range":"A:B","set":{"numberFormat":"0.00"}}"##,
+        r##"{"op":"clearFormats","range":"B:B"}"##,
+        r##"{"op":"clearFormats","range":"2:2"}"##,
+        r##"{"op":"format","range":"A:XFD","set":{"border":"all"}}"##,
+        r##"{"op":"format","range":"A1:D4","set":{"border":"none"}}"##,
+    ];
+    let widthless = |bytes: &[u8]| {
+        let mut sheets = normal(&view(bytes));
+        for sheet in &mut sheets {
+            sheet.as_object_mut().unwrap().remove("colWidths");
+        }
+        sheets
+    };
+    let mut undos = Vec::new();
+    let mut file = bytes.clone();
+    for edit in edits {
+        let (undo, part) = page.edit(edit);
+        assert!(part, "{edit}");
+        // Formats that only change how the cells look are told as numbers, those that change
+        // what they show (a number format, with something typed) as the cells.
+        let looks = !["numberFormat", "clearFormats", r#""op":"set""#]
+            .iter()
+            .any(|k| edit.contains(k));
+        assert_eq!(page.restyled, looks, "{edit}");
+        undos.push(undo);
+        file = apply(&file, &Page::ops(edit)).unwrap();
+        // The file written is the one the edit of the file gives.
+        let out = page.check();
+        if edit.contains("clearFormats") {
+            // (A column that lost its format is no longer one the file tells of; the file
+            // edited still tells its width, the one every column has.)
+            same(&widthless(&file), &widthless(&out));
+            file = out;
+        } else {
+            assert_eq!(changed(&file, &out), Vec::<String>::new(), "{edit}");
+        }
+        // No cell is made down to the end of the sheet to keep a line.
+        let used = page.live.book().used_range(0).unwrap();
+        assert!(used.end.row < 20 && used.end.col < 20, "{edit}: {used:?}");
+    }
+    let edited = normal(&page.data);
+    // Undone from the last, the page shows the workbook as it was read, and the file has what
+    // it had.
+    let mut again = Vec::new();
+    while let Some(undo) = undos.pop() {
+        let (redo, part) = page.undo(undo);
+        assert!(part);
+        again.push(redo);
+        page.check();
+    }
+    assert_eq!(normal(&page.data), first);
+    let out = page.check();
+    same(&contents(&view(&out)), &contents(&view(&bytes)));
+    // And made again.
+    while let Some(redo) = again.pop() {
+        let (_, part) = page.undo(redo);
+        assert!(part);
+    }
+    assert_eq!(normal(&page.data), edited);
+    let out = page.check();
+    same(&widthless(&file), &widthless(&out));
 }
 
 /// [`plain`] with conditional formats (rules of their own cells, of the whole range, of other
@@ -594,6 +701,14 @@ fn conditional_formats_and_charts_are_drawn_in_part() {
     // (And in part again from there.)
     let (_, part) = page.edit(r#"{"op":"set","range":"J6","text":"0"}"#);
     assert!(part);
+    page.check();
+    // How the cells the chart is drawn from look is not what it is drawn from: in part. What
+    // they show (a number format) is.
+    let (_, part) = page.edit(r##"{"op":"format","range":"A:B","set":{"bold":true}}"##);
+    assert!(part && page.restyled);
+    page.check();
+    let (_, part) = page.edit(r##"{"op":"format","range":"B2","set":{"numberFormat":"0.0"}}"##);
+    assert!(!part);
     page.check();
 }
 

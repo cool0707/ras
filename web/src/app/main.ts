@@ -725,6 +725,26 @@ async function current(): Promise<Uint8Array> {
     return s.bytes === of.bytes ? of.bytes : keepParts(of.bytes, s.bytes);
 }
 
+/** What changed of the sheets drawn, as the page takes it (`{ type: "patch" }`). */
+type Patch = { sheets: { name: string; restyled?: number[] | Uint32Array }[] };
+
+/**
+ * Posts `patch` to the page. The numbers of the cells that only look otherwise (`restyled`:
+ * four for each cell, hundreds of thousands of cells when a whole sheet is given a format) go as
+ * a typed array that is handed over, not copied: as an array of numbers they took longer to
+ * reach the page than to work out.
+ */
+function postPatch(frame: Window, patch: Patch) {
+    const moved: ArrayBuffer[] = [];
+    for (const p of patch.sheets) {
+        if (!Array.isArray(p.restyled) || p.restyled.length < 4096) continue;
+        const numbers = Uint32Array.from(p.restyled);
+        p.restyled = numbers;
+        moved.push(numbers.buffer);
+    }
+    frame.postMessage({ type: "patch", patch }, "*", moved);
+}
+
 /**
  * What changed of the program's workbook (`ServeSnapshot.view`, not `full`), posted to the page
  * drawn, which draws it again in place; the page made again when it is not there to take it.
@@ -733,10 +753,10 @@ function showPatch(s: Session, json: string) {
     const d = drawn;
     const shown = $<HTMLIFrameElement>("book");
     if (!d || d.key !== pageKey() || !d.ready || !d.frame || incoming || !shown.offsetParent || shown.contentWindow !== d.frame) return renderBook();
-    const patch = JSON.parse(json) as { sheets: { name: string }[] };
+    const patch = JSON.parse(json) as Patch;
     // (No longer the sheets posted: compared again when the workbook is.)
     for (const p of patch.sheets) d.sheets.delete(p.name);
-    d.frame.postMessage({ type: "patch", patch }, "*");
+    postPatch(d.frame, patch);
     if (s.report.length) d.frame.postMessage({ type: "error", message: s.report.splice(0).join("\n") }, "*");
 }
 
@@ -985,13 +1005,13 @@ function pageKey(): string {
  * cells that changed posted to the page (`{ type: "patch" }`), which draws them again in place;
  * else the workbook drawn again.
  */
-function showLive(out: { patch?: { sheets: { name: string }[] }; data?: boolean }) {
+function showLive(out: { patch?: Patch; data?: boolean }) {
     const d = drawn;
     const shown = $<HTMLIFrameElement>("book");
     if (out.patch && d && d.key === pageKey() && d.ready && d.frame && !incoming && shown.offsetParent && shown.contentWindow === d.frame) {
         // (No longer the sheets posted: compared again when the workbook is.)
         for (const p of out.patch.sheets) d.sheets.delete(p.name);
-        d.frame.postMessage({ type: "patch", patch: out.patch }, "*");
+        postPatch(d.frame, out.patch);
         releaseLater();
         return;
     }
@@ -1014,10 +1034,10 @@ function showEdit(bytes: Uint8Array): boolean {
     if (filling || !d || d.key !== pageKey() || !d.ready || !d.frame || incoming || !shown.offsetParent || shown.contentWindow !== d.frame) return false;
     const json = takeEditPatch(bytes);
     if (!json) return false;
-    const patch = JSON.parse(json) as { sheets: { name: string }[] };
+    const patch = JSON.parse(json) as Patch;
     // (No longer the sheets posted: compared again when the workbook is.)
     for (const p of patch.sheets) d.sheets.delete(p.name);
-    d.frame.postMessage({ type: "patch", patch }, "*");
+    postPatch(d.frame, patch);
     releaseLater();
     return true;
 }
@@ -1174,8 +1194,9 @@ async function edit(ops: unknown, frame: Window | null) {
     let r: Extract<FromWorker, { type: "reply" }>;
     let before: Uint8Array | null = null;
     let made: Extract<FromWorker, { type: "reply" }> | null = null;
-    if (!typed && list.length > 0 && list.every((o) => o.op === "format")) {
-        // (Formats given to cells: on the workbook the program has too, when it takes them.)
+    if (!typed && list.length > 0 && list.every((o) => o.op === "format" || o.op === "clearFormats")) {
+        // (Formats given to cells, to whole rows and columns, and those of whole rows and
+        // columns cleared: on the workbook the program has too, when it takes them.)
         const r = await request(s, { op: "format", edits: JSON.stringify(list) });
         if (session !== s) return;
         if (r.exited || r.reply.taken !== false) made = r;
