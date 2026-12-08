@@ -1032,6 +1032,25 @@
     // The tabs of the sheets (again when the workbook is drawn again in place).
     function makeTabs() {
     $("tabs").textContent = "";
+    // ☰ at the left end (kept in view while the tabs scroll): the sheets in a list, one chosen
+    // shown, as Excel's list of the sheets (the right click on its arrows) does.
+    const list = $("tabs").appendChild(el("button", "sheetlist"));
+    list.type = "button";
+    list.title = T("シートの一覧", "All sheets");
+    list.setAttribute("aria-label", T("シートの一覧", "All sheets"));
+    list.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>';
+    list.addEventListener("click", () => {
+        const sheets = data.sheets.filter(hasTab);
+        const r = list.getBoundingClientRect();
+        showMenu(r.left, r.top, sheets.map((sheet) => [sheet.visible === "visible" ? sheet.name : T(`${sheet.name}（非表示）`, `${sheet.name} (hidden)`), () => draw(sheet), ""]));
+        if (!menu) return;
+        menu.classList.add("sheetlist");
+        sheets.forEach((sheet, i) => menu.children[i].classList.toggle("on", !!view && view.sheet === sheet));
+        // (Above the button.)
+        menu.style.top = `${Math.max(0, r.top - menu.offsetHeight - 2)}px`;
+        const on = menu.querySelector("button.on");
+        if (on) on.scrollIntoView({ block: "nearest" });
+    });
     for (const sheet of data.sheets) {
         // (Where the workbook is used as in Excel, a hidden sheet has no tab.)
         if (!hasTab(sheet)) continue;
