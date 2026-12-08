@@ -262,8 +262,11 @@ pub fn sheets_part(
         if !names.contains(&name) {
             continue;
         }
-        let drawn = book.sheet_drawn(si, rows, cols, Some(&drawing), None)?;
-        metas.push(again::Meta::of(&drawn, book.has_conditional_formats(si)));
+        let mut drawn = book.sheet_drawn(si, rows, cols, Some(&drawing), None)?;
+        metas.push(again::Meta::of(
+            &mut drawn,
+            book.has_conditional_formats(si),
+        ));
         let sheet = drawn.sheet;
         if sheet["objects"].as_array().is_none_or(Vec::is_empty)
             && !book.has_conditional_formats(si)
@@ -334,9 +337,9 @@ fn data_parted(
                 sheet
             }
             None => {
-                let drawn = book.sheet_drawn(si, rows, cols, drawing.as_ref(), None)?;
+                let mut drawn = book.sheet_drawn(si, rows, cols, drawing.as_ref(), None)?;
                 metas.push(Some(again::Meta::of(
-                    &drawn,
+                    &mut drawn,
                     book.has_conditional_formats(si),
                 )));
                 drawn.sheet

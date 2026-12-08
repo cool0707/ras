@@ -509,3 +509,85 @@ fn formats_given_to_cells_are_drawn_in_part_and_undone() {
         r#"{"op":"format","range":"2:3","set":{"bold":true}}"#
     )));
 }
+
+/// [`plain`] with conditional formats (rules of their own cells, of the whole range, of other
+/// cells and of another sheet) and a chart of A1:B3.
+fn ruled() -> Vec<u8> {
+    apply(
+        &plain(),
+        &Page::ops(
+            r##"[{"op":"values","at":"J1","rows":[["5"],["8"],["3"],["9"],["1"],["7"]]},
+            {"op":"conditional","range":"J1:J6","type":"colorScale","colors":["F8696B","FFEB84","63BE7B"]},
+            {"op":"conditional","range":"J1:J6","type":"iconSet","icons":"3Arrows"},
+            {"op":"conditional","range":"K1:K6","type":"dataBar","colors":["#638EC6"]},
+            {"op":"conditional","range":"J1:J6","type":"top10","rank":2,"format":{"bold":true}},
+            {"op":"conditional","range":"C2:C3","type":"cellIs","operator":"greaterThan","values":["5"],"format":{"fill":"#FFC7CE","numberFormat":"0.0"}},
+            {"op":"conditional","range":"E2:E4","type":"expression","formula":"$C$2>4","format":{"fill":"#C6EFCE","border":"FF0000"}},
+            {"op":"conditional","sheet":"Other","range":"B1:B2","type":"expression","formula":"Sheet1!$C$3>10","format":{"italic":true}},
+            {"op":"values","sheet":"Other","at":"B1","rows":[["x"]]},
+            {"op":"chart","source":"A1:B3","at":"N2"}]"##,
+        ),
+    )
+    .unwrap()
+}
+
+#[test]
+fn conditional_formats_and_charts_are_drawn_in_part() {
+    let bytes = ruled();
+    let mut page = Page::open(&bytes);
+    let first = normal(&page.data);
+    let css = |page: &Page, sheet: usize, r: u32, c: u32| {
+        let sheet = &page.data["sheets"][sheet];
+        sheet["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["r"] == r && x["c"] == c)
+            .and_then(|x| x["s"].as_u64())
+            .and_then(|s| sheet["styles"][s as usize].as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    // (Empty cells within the cells used: drawn once the rule gives them a fill.)
+    assert!(!css(&page, 0, 1, 4).contains("#C6EFCE"));
+    // A value of the scale: the colors, icons and ranks of the other cells of the range follow;
+    // a cell another rule reads: the cells of that rule, an empty one too; a rule of another
+    // sheet; a cell that gets a bar; a rule whose number format shows the cell otherwise.
+    let edits = [
+        r#"{"op":"set","range":"J3","text":"100"}"#,
+        r#"{"op":"set","range":"C2","text":"6"}"#,
+        r#"{"op":"set","range":"C3","text":"50"}"#,
+        r#"{"op":"values","at":"K1","rows":[["1"],["2"],["4"]]}"#,
+        r#"{"op":"clear","range":"J1:J2"}"#,
+        r##"{"op":"format","range":"J4:K5","set":{"fill":"#EEEEEE"}}"##,
+    ];
+    let mut undos = Vec::new();
+    let mut file = bytes.clone();
+    for edit in edits {
+        let (undo, part) = page.edit(edit);
+        assert!(part, "{edit}");
+        undos.push(undo);
+        file = apply(&file, &Page::ops(edit)).unwrap();
+        let out = page.check();
+        assert_eq!(changed(&file, &out), Vec::<String>::new(), "{edit}");
+    }
+    assert!(css(&page, 0, 1, 4).contains("#C6EFCE"));
+    assert!(css(&page, 0, 3, 4).contains("#C6EFCE"));
+    assert!(css(&page, 1, 0, 1).contains("italic"));
+    assert_eq!(page.shown("Sheet1", "C2"), "6.0");
+    // Undone: as it was.
+    while let Some(undo) = undos.pop() {
+        let (_, part) = page.undo(undo);
+        assert!(part);
+        page.check();
+    }
+    assert_eq!(normal(&page.data), first);
+    // A cell the chart is drawn from: the sheet is drawn again, with its chart.
+    let (_, part) = page.edit(r#"{"op":"set","range":"B2","text":"999"}"#);
+    assert!(!part);
+    page.check();
+    // (And in part again from there.)
+    let (_, part) = page.edit(r#"{"op":"set","range":"J6","text":"0"}"#);
+    assert!(part);
+    page.check();
+}

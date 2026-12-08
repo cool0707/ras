@@ -815,6 +815,17 @@ impl Book {
         Ok(self.sheet_drawn(si, rows, cols, drawing, None)?.sheet)
     }
 
+    /// What the conditional formats of the sheet give its cells (those of `shown`), as
+    /// [`Book::sheet_drawn`] works it out.
+    pub(crate) fn cond_shown(
+        &mut self,
+        si: usize,
+        shown: RangeRef,
+    ) -> HashMap<(u32, u32), super::cond::CondFx> {
+        let theme = self.file.theme().clone();
+        self.cond_effects(si, shown, &|c| css_color(c, &theme))
+    }
+
     /// [`Book::sheet_view`], with what drawing the sheet again in part needs of it
     /// ([`SheetDrawn`]). `again`: only the cells it lists are drawn (the others are left out of
     /// `cells`; `objects` is empty), with the `styles`, `formats` and `icons` it gives and
@@ -847,7 +858,7 @@ impl Book {
         // The objects of the drawing; the grid reaches to them.
         let (objects, reads) = match drawing {
             Some(d) => self.drawn(si, &info.name, d, &sizes),
-            None => (Vec::new(), false),
+            None => (Vec::new(), Vec::new()),
         };
         printed |= !objects.is_empty() || again.is_some_and(|a| a.objects);
         // (The cell the objects reach to, of those drawn now or before.)
@@ -951,11 +962,16 @@ impl Book {
             format_index.insert(key, formats.len() - 1);
             formats.len() - 1
         };
-        // The color scales and data bars of the conditional formats.
-        let cond = self.cond_effects(si, shown, &|c| css_color(c, &theme));
+        // The color scales and data bars of the conditional formats (worked out before, for a
+        // sheet drawn again in part).
+        let cond_own = match again.and_then(|a| a.cond) {
+            Some(_) => HashMap::new(),
+            None => self.cond_effects(si, shown, &|c| css_color(c, &theme)),
+        };
+        let cond = again.and_then(|a| a.cond).unwrap_or(&cond_own);
         // What the cells show in the number formats the conditional formats give them.
         let mut cond_texts: HashMap<(u32, u32), String> = HashMap::new();
-        for ((row, col), fx) in &cond {
+        for ((row, col), fx) in cond {
             if let Some(code) = &fx.num_fmt
                 && by_at.contains_key(&(*row, *col))
             {
@@ -1463,6 +1479,7 @@ impl Book {
             reach,
             objects: !objects_none,
             reads,
+            cond: cond_own,
         })
     }
 
@@ -1618,12 +1635,20 @@ impl Book {
         sheet: &str,
         d: &Drawing,
         sizes: &Sizes,
-    ) -> (Vec<crate::view::drawing::Obj>, bool) {
+    ) -> (Vec<crate::view::drawing::Obj>, Vec<(usize, RangeRef)>) {
         use crate::view::drawing::{Env, sheet_objects};
         let font = self.default_font();
         let me = std::cell::RefCell::new(&mut *self);
-        // (Whether an object was drawn from the cells: a chart, a control linked to a cell.)
-        let reads = std::cell::Cell::new(false);
+        // (The cells the objects were drawn from: a chart, a control linked to a cell.)
+        let reads: std::cell::RefCell<Vec<(usize, RangeRef)>> = Default::default();
+        let read = |at: Option<(usize, RangeRef)>| {
+            if let Some(at) = at {
+                let mut list = reads.borrow_mut();
+                if !list.contains(&at) {
+                    list.push(at);
+                }
+            }
+        };
         // A reference of a control (`$A$1:$A$5`, `Sheet2!A1:A3`): its sheet and its range.
         let resolve = |r: &str| -> Option<(usize, RangeRef)> {
             let (sheet, body) = gridcraft_core::split_sheet(r.trim().trim_start_matches('='));
@@ -1634,7 +1659,7 @@ impl Book {
             Some((at, RangeRef::parse(&body.replace('$', ""))?))
         };
         let texts = |r: &str| -> Vec<String> {
-            reads.set(true);
+            read(resolve(r));
             let Some((at, range)) = resolve(r).filter(|(_, g)| g.count() <= 1000) else {
                 return Vec::new();
             };
@@ -1651,7 +1676,7 @@ impl Book {
                 .collect()
         };
         let value = |r: &str| -> Option<String> {
-            reads.set(true);
+            read(resolve(r));
             let (at, range) = resolve(r)?;
             let cells = me
                 .borrow_mut()
@@ -1670,7 +1695,7 @@ impl Book {
         };
         let range = |r: &str| -> Option<Vec<Vec<crate::view::chart::Point>>> {
             use crate::view::chart::Point;
-            reads.set(true);
+            read(resolve(r));
             let (at, range) = resolve(r).filter(|(_, g)| g.count() <= 100_000)?;
             let cells = me.borrow_mut().cells(at, range).ok()?;
             let by: HashMap<(u32, u32), CellInfo> = cells
@@ -1718,7 +1743,7 @@ impl Book {
             d.images,
             d.controls.and_then(|c| c.get(sheet)),
         );
-        (objects, reads.get())
+        (objects, reads.into_inner())
     }
 }
 
@@ -1730,8 +1755,11 @@ pub(crate) struct SheetDrawn {
     pub reach: Option<CellRef>,
     /// It has objects.
     pub objects: bool,
-    /// Some of them were drawn from the cells (a chart, a control linked to a cell).
-    pub reads: bool,
+    /// The cells some of them were drawn from (a chart, a control linked to a cell), by sheet.
+    pub reads: Vec<(usize, RangeRef)>,
+    /// What the conditional formats give the cells (empty for a sheet drawn again in part with
+    /// [`Again::cond`]).
+    pub cond: HashMap<(u32, u32), super::cond::CondFx>,
 }
 
 /// What a sheet drawn before is drawn again in part from ([`Book::sheet_drawn`]).
@@ -1745,6 +1773,9 @@ pub(crate) struct Again<'a> {
     /// It has objects (which are not drawn again), reaching to the cell `reach`.
     pub objects: bool,
     pub reach: Option<CellRef>,
+    /// What the conditional formats give the cells now, when it was worked out already
+    /// ([`Book::cond_shown`]).
+    pub cond: Option<&'a HashMap<(u32, u32), super::cond::CondFx>>,
 }
 
 /// What a column of a filter filters by, for the page (`filterColumns`).

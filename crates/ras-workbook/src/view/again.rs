@@ -2,35 +2,41 @@
 //! page was given, for it to draw only that ([`patch`]) instead of taking the whole workbook
 //! again.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde_json::{Map, Value as Json, json};
 
 use super::SheetCache;
-use crate::CellRef;
 use crate::book::Book;
+use crate::book::cond::CondFx;
 use crate::book::live::Changes;
 use crate::book::view::{Again, SheetDrawn};
+use crate::{CellRef, RangeRef};
 
 /// The most cells drawn again in part: an edit that changes more has the sheets drawn again.
 const MOST: usize = 20_000;
 
 /// What [`SheetDrawn`] tells of a sheet besides what the page is given.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 pub(crate) struct Meta {
     reach: Option<CellRef>,
     objects: bool,
-    /// Its drawing depends on other cells than each cell's own: it has conditional formats, or
-    /// objects drawn from the cells (a chart, a control linked to a cell).
-    bound: bool,
+    /// The cells its objects were drawn from (a chart, a control linked to a cell), by sheet:
+    /// when one of them changes, the objects are drawn again (with the sheet).
+    reads: Vec<(usize, RangeRef)>,
+    /// What its conditional formats give its cells (None: it has none): a cell they give
+    /// something else after an edit is drawn again, as the cells that changed are.
+    cond: Option<HashMap<(u32, u32), CondFx>>,
 }
 
 impl Meta {
-    pub(crate) fn of(drawn: &SheetDrawn, conditional: bool) -> Meta {
+    /// (Takes what it keeps out of `drawn`.)
+    pub(crate) fn of(drawn: &mut SheetDrawn, conditional: bool) -> Meta {
         Meta {
             reach: drawn.reach,
             objects: drawn.objects,
-            bound: conditional || drawn.reads,
+            reads: std::mem::take(&mut drawn.reads),
+            cond: conditional.then(|| std::mem::take(&mut drawn.cond)),
         }
     }
 }
@@ -86,9 +92,12 @@ fn plain_key(key: &str) -> bool {
 ///     "head": { "usedRange": "A1:B2" } }] } // what else of the sheet differs, by its key
 /// ```
 ///
-/// None when the page has to take the sheets again ([`live_data`]): a sheet whose drawing
-/// depends on other cells (conditional formats, a chart, a control linked to a cell), too many
-/// cells, everything calculated again.
+/// The cells are those that changed and those the conditional formats of their sheets give
+/// something else since (a rule may read any cell).
+///
+/// None when the page has to take the sheets again ([`live_data`]): a cell changed that an
+/// object is drawn from (a chart, a control linked to a cell), too many cells, everything
+/// calculated again.
 pub fn patch(
     book: &mut Book,
     source: Option<&[u8]>,
@@ -125,9 +134,41 @@ pub fn patch(
             return Ok(None);
         }
     }
-    // A sheet whose drawing depends on other cells may show any of them.
-    if !by_sheet.is_empty() && cache.shapes.values().any(|s| s.meta.bound) {
+    // An object drawn from a cell that changed is drawn again, with its sheet.
+    let read = |(si, range): &(usize, RangeRef)| {
+        changes
+            .cells
+            .iter()
+            .any(|(ci, c)| ci == si && c.intersects(range))
+    };
+    if cache.shapes.values().any(|s| s.meta.reads.iter().any(read)) {
         return Ok(None);
+    }
+    // What the conditional formats give the cells now: a rule may read any cell, of any sheet.
+    if !changes.cells.is_empty() {
+        let limit = RangeRef::new(CellRef::new(0, 0), CellRef::new(rows - 1, cols - 1));
+        for si in 0..book.sheet_count() {
+            let name = book.sheet_name(si).unwrap_or_default().to_string();
+            let Some(was) = cache.shapes.get(&name).and_then(|s| s.meta.cond.as_ref()) else {
+                continue;
+            };
+            let now = book.cond_shown(si, limit);
+            let set = by_sheet.entry(si).or_default();
+            for at in was.keys().chain(now.keys()) {
+                if was.get(at) != now.get(at) && set.insert(*at) {
+                    count += 1;
+                }
+            }
+            if count > MOST {
+                return Ok(None);
+            }
+            if set.is_empty() {
+                by_sheet.remove(&si);
+            }
+            if let Some(shape) = cache.shapes.get_mut(&name) {
+                shape.meta.cond = Some(now);
+            }
+        }
     }
     let mut out: Vec<Json> = Vec::new();
     let mut done: HashSet<String> = HashSet::new();
@@ -151,6 +192,7 @@ pub fn patch(
             icons: &icons,
             objects: shape.meta.objects,
             reach: shape.meta.reach,
+            cond: shape.meta.cond.as_ref(),
         };
         let drawn = book.sheet_drawn(*si, rows, cols, None, Some(&again))?;
         let Json::Object(mut sheet) = drawn.sheet else {

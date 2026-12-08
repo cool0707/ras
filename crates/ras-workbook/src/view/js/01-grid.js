@@ -970,6 +970,34 @@
             if (b.kind === "double") return [[image(1), at(0), size(1)], [image(1), at(2), size(1)]];
             return [[image(w), at(0), size(w)]];
         }
+        // The corner at the end of a cell's last pixels, where the line on the right edge of the
+        // cell below meets the one on the bottom edge of the cell on its right (the top left
+        // corner of a box): neither is this cell's, and without it they would not join.
+        function cornerLayers(td, e) {
+            const [r, c] = [td.r, td.c];
+            const [r2, c2] = span.get(r * KEY + c) || [r, c];
+            const below = nextRow(r2);
+            const right = nextCol(c2);
+            // (A cell inside a merged one: at most one of the two lines goes along it.)
+            if (below === undefined || right === undefined || covered.has(below * KEY + right)) return [];
+            const down = v.noRight.has(below * KEY + c2) ? null : pick(sideAt(below, c2, "Right"), sideAt(below, right, "Left"));
+            const across = pick(sideAt(r2, right, "Bottom"), sideAt(below, right, "Top"));
+            if (!down || !across) return [];
+            const wide = (b) => (b.kind === "double" ? 3 : Math.max(1, Math.round(b.width)));
+            const [w, h] = [wide(down), wide(across)];
+            // (Its own lines, as wide, go through the corner.)
+            if ((e.Right && wide(e.Right) >= w) || (e.Bottom && wide(e.Bottom) >= h)) return [];
+            const image = (b) => `linear-gradient(${b.color}, ${b.color})`;
+            // (Double lines: the outer ones around the corner, the inner ones met in it.)
+            if (down.kind === "double" && across.kind === "double") {
+                return [
+                    [image(across), "right 0px bottom 2px", "3px 1px"],
+                    [image(down), "right 2px bottom 0px", "1px 3px"],
+                    [image(across), "right 0px bottom 0px", "1px 1px"],
+                ];
+            }
+            return [[image(across.kind === "double" ? down : across), "right 0px bottom 0px", `${w}px ${h}px`]];
+        }
         // Draws a cell's borders (again: when the text that runs over it hides its right edge).
         // `ends`: { left, top }, the edges to draw on its first pixels (a printed page's edges).
         function paintBorders(td, ends) {
@@ -978,6 +1006,7 @@
             const layers = [];
             if (e.Right) layers.push(...lineLayers(e.Right, "Right"));
             if (e.Bottom) layers.push(...lineLayers(e.Bottom, "Bottom"));
+            layers.push(...cornerLayers(td, e));
             if (e.ends.left && e.Left) layers.push(...lineLayers(e.Left, "Left"));
             if (e.ends.top && e.Top) layers.push(...lineLayers(e.Top, "Top"));
             own.borderStyle = "hidden";
@@ -1031,9 +1060,46 @@
         v.ys = []; // the top of each row from the first's (as far as drawn)
         v.tall = 0; // of the rows drawn
         v.wets = new Set(); // the blocks with rows drawn with their cells
+        // A block whose rows are all without their cells is laid out as one row (`v.flat`: by
+        // block, its first row drawn, made as tall as all of them, the others not laid out):
+        // what the browser lays out of the table when a cell changes is then what is near the
+        // window, however far the sheet was scrolled (a row each, typing into a cell 10,000
+        // rows down took four times as long as into one at the top).
+        v.flat = new Map(); // block → { head: its first row drawn, r: that row's, tall }
+        function flatten(b) {
+            if (v.flat.has(b) || keepWet.has(b)) return;
+            const rows = [];
+            for (let r = b * DRY; r < (b + 1) * DRY && r < v.nrows; r++) {
+                const tr = v.trs.get(r);
+                if (!tr) continue;
+                if (!tr.dry) return;
+                rows.push([r, tr]);
+            }
+            if (rows.length < 2) return;
+            const f = { head: rows[0][1], r: rows[0][0], tall: 0 };
+            for (const [, tr] of rows) {
+                f.tall += tr.tall;
+                if (tr !== f.head) tr.style.display = "none";
+            }
+            f.head.style.height = `${f.tall}px`;
+            f.head.classList.add("flat");
+            v.flat.set(b, f);
+        }
+        function unflatten(b) {
+            const f = v.flat.get(b);
+            if (!f) return;
+            v.flat.delete(b);
+            for (let r = b * DRY; r < (b + 1) * DRY && r < v.nrows; r++) {
+                const tr = v.trs.get(r);
+                if (tr) tr.style.display = "";
+            }
+            f.head.style.height = `${f.head.tall}px`;
+            f.head.classList.remove("flat");
+        }
 
         // The rows r1..r2 drawn with their cells (those drawn without them).
         function wet(r1, r2) {
+            for (let b = Math.floor(Math.max(0, r1) / DRY); b <= Math.floor(r2 / DRY); b++) unflatten(b);
             let lo = -1;
             for (let r = Math.max(0, r1); r <= r2 && r < v.nrows; r++) {
                 const tr = v.trs.get(r);
@@ -1059,6 +1125,7 @@
                 tr.dry = true;
             }
             v.wets.delete(b);
+            flatten(b);
         }
         // The rows `list` drawn again with their cells as they are now (`patchSheets`: the cells
         // of `v.cells` that changed, on a sheet whose rows and columns are where they were).
@@ -1104,6 +1171,8 @@
 
         // `dry`: without its cells (a row far from the window).
         function addRow(r, dry = false) {
+            // (The block before, when all its rows were added without their cells.)
+            if (r > 0 && r % DRY === 0) flatten(r / DRY - 1);
             v.nrows = r + 1;
             v.ys[r] = v.tall;
             const h = height(sheet, r);
@@ -1116,6 +1185,7 @@
             v.tall += h;
             const tr = body.appendChild(el("tr"));
             tr.style.height = `${h}px`;
+            tr.tall = h;
             const th = tr.appendChild(el("th", null, String(r + 1)));
             th.r = r;
             if (r < fr) {

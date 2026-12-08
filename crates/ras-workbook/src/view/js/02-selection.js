@@ -56,13 +56,21 @@
         for (let i = k + 1; i < c; i++) x += width(v.sheet, i);
         return x;
     }
-    function rowTop(v, r) {
+    // (A row of a block laid out as one row, `v.flat`: from where the block starts, by the
+    // heights of the rows before it.)
+    function rowBox(v, r) {
         const tr = v.trs.get(r);
-        if (tr) return exact(v, tr).y;
+        const f = v.flat.get(Math.floor(r / DRY));
+        if (!f) return exact(v, tr);
+        const at = exact(v, f.head);
+        return { y: at.y + (v.ys[r] - v.ys[f.r]), h: tr.tall };
+    }
+    function rowTop(v, r) {
+        if (v.trs.has(r)) return rowBox(v, r).y;
         // Hidden or not drawn: after the row drawn before it.
         let k = r - 1;
         while (k >= 0 && !v.trs.has(k)) k--;
-        const before = k >= 0 && exact(v, v.trs.get(k));
+        const before = k >= 0 && rowBox(v, k);
         let y = before ? before.y + before.h : v.table.tHead.offsetHeight;
         for (let i = k + 1; i < r; i++) y += height(v.sheet, i);
         return y;

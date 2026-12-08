@@ -135,11 +135,15 @@
                 const gone = new Set((p.gone || []).map(([r, c]) => r * KEY + c));
                 const cells = p.cells;
                 const out = [];
-                // (A border or a fill that changes is drawn by the cells next to it too.)
+                // (A border or a fill that changes is drawn by the cells next to it too: those
+                // of the rows shown before and after, past the hidden ones.)
+                const shownNext = (r, step) => {
+                    for (let n = r + step; n >= 0 && Math.abs(n - r) < 1024; n += step) if (height(sheet, n) > 0) return n;
+                    return -1;
+                };
                 const styled = (r) => {
                     rows.add(r);
-                    if (r > 0) rows.add(r - 1);
-                    rows.add(r + 1);
+                    for (const n of [shownNext(r, -1), shownNext(r, 1)]) if (n >= 0) rows.add(n);
                 };
                 let i = 0;
                 const put = (cell, old) => {
