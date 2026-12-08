@@ -436,7 +436,7 @@ impl Book {
     pub(super) fn relayout(&mut self, si: usize) {
         let Ok(ws) = self.file.sheet(si) else { return };
         let mut id = 0;
-        let fresh = layout(ws, &mut id);
+        let fresh = layout(&self.file, ws, &mut id);
         let mut next = self
             .model
             .sheets

@@ -1019,10 +1019,35 @@ const sheets = new Map();
 function bookClass(addon) {
     const B = addon.Book;
     const methods = new Set(B.methods());
-    const wrap = (w) =>
-        new Proxy(w, {
+    // The formulas call the project's `@udf` functions (crates/ras-workbook/src/js.rs): a method
+    // answers the calls that wait for them, which are run (`udfRunner`, the stand-in's) and
+    // answered before the method is called again, or before its result is taken.
+    const asks = (r) => r !== null && typeof r === "object" && !Array.isArray(r) && Array.isArray(r.$udf);
+    const call = (t, proxy, name, args) => {
+        let r = t.call(name, args);
+        let rounds = 0;
+        while (asks(r)) {
+            let x = r;
+            while (asks(x)) {
+                if (++rounds > 10000) throw new RasError(L("ユーザー定義関数の計算が終わりません", "The user-defined functions do not finish calculating"), 1004, "Microsoft Excel");
+                const results = udfRunner === null ? x.$udf.map((c) => [c.id, { $t: "error", v: 2029 }]) : udfRunner(proxy, x.$udf);
+                x = t.call("udfResults", [results]);
+            }
+            if ("$then" in r) return r.$then;
+            r = t.call(name, args);
+        }
+        return r;
+    };
+    let named = false;
+    const nameUdfs = () => {
+        if (named || typeof B.setUserFunctions !== "function") return;
+        named = true;
+        B.setUserFunctions([...udfs().keys()]);
+    };
+    const wrap = (w) => {
+        const proxy = new Proxy(w, {
             get(t, name) {
-                if (typeof name === "string" && methods.has(name)) return (...args) => t.call(name, args.map((a) => (a === undefined ? null : a)));
+                if (typeof name === "string" && methods.has(name)) return (...args) => call(t, proxy, name, args.map((a) => (a === undefined ? null : a)));
                 const v = t[name];
                 return typeof v === "function" ? v.bind(t) : v;
             },
@@ -1030,10 +1055,12 @@ function bookClass(addon) {
                 return (typeof name === "string" && methods.has(name)) || name in t;
             },
         });
+        return proxy;
+    };
     const Book = {
-        open: (file) => wrap(B.open(file)),
-        fromBytes: (data) => wrap(B.fromBytes(data)),
-        create: () => wrap(B.create()),
+        open: (file) => (nameUdfs(), wrap(B.open(file))),
+        fromBytes: (data) => (nameUdfs(), wrap(B.fromBytes(data))),
+        create: () => (nameUdfs(), wrap(B.create())),
     };
     for (const k of ["isFunction", "controls", "shapes", "addedObject", "pictureSize", "links"]) {
         if (typeof B[k] === "function") Book[k] = (...args) => B[k](...args);
@@ -2033,7 +2060,9 @@ function isCallable(v) {
  * may come from someone else's workbook (spec §14.10.11), so a late-bound call reaches only the
  * members of the objects themselves and of their classes.
  */
-const HIDDEN_MEMBERS = new Set(["constructor", "__proto__", "prototype", "__definegetter__", "__definesetter__", "__lookupgetter__", "__lookupsetter__", "caller", "callee", "arguments"]);
+const HIDDEN_MEMBERS = new Set(["constructor", "__proto__", "prototype", "__definegetter__", "__definesetter__", "__lookupgetter__", "__lookupsetter__"]);
+/** A function's own that are JavaScript's (an object of the stand-in may have them: `Application.Caller`). */
+const HIDDEN_FUNCTION_MEMBERS = new Set(["caller", "callee", "arguments"]);
 /** The prototypes whose members no late-bound call reaches. */
 const isBase = (p) => p === Object.prototype || p === Function.prototype;
 /**
@@ -2044,7 +2073,7 @@ const isBase = (p) => p === Object.prototype || p === Function.prototype;
 function memberKey(o, name) {
     const text = String(name);
     const lower = text.toLowerCase();
-    if (HIDDEN_MEMBERS.has(lower)) return undefined;
+    if (HIDDEN_MEMBERS.has(lower) || (typeof o === "function" && HIDDEN_FUNCTION_MEMBERS.has(lower))) return undefined;
     const obj = Object(o);
     let key;
     if (text in obj) key = text;
@@ -3169,6 +3198,20 @@ let initialised = false;
 function module_(name, definition) {
     modules.set(name, definition);
 }
+/** The project's `@udf` functions, which the formulas of the cells call: `{ fn, params }` by their name in capitals. */
+function udfs() {
+    const out = new Map();
+    for (const m of modules.values()) for (const [f, c] of Object.entries(m.udfs || {})) out.set(f.toUpperCase(), c);
+    return out;
+}
+/**
+ * What runs the calls of the `@udf` functions the formulas of a workbook wait for (the stand-in
+ * for Excel's): `(book, calls)` gives `[id, value]` for each (crates/ras-workbook/src/book/udf.rs).
+ */
+let udfRunner = null;
+function setUdfRunner(f) {
+    udfRunner = f;
+}
 /**
  * The `@on` handlers of the workbook and its sheets, in the order they are declared. The
  * stand-in for Excel raises their events (spec §14.10.8); with a real Excel they are not called.
@@ -3436,6 +3479,28 @@ function argValue(text, type) {
             if (/^(true|false)$/i.test(s)) return /^true$/i.test(s);
             return s;
         }
+    }
+}
+/** A value of a cell as a parameter of type `type` (of one value) takes it: VBA's conversions (a `@udf`'s argument). */
+function udfArgValue(v, type) {
+    switch (String(type)) {
+        case "string":
+            return cstr(v);
+        case "boolean":
+            return cbool(v);
+        case "byte":
+            return cint(v, 0, 255);
+        case "short":
+            return cint(v, -32768, 32767);
+        case "int":
+            return cint(v);
+        case "long":
+            return clng(v);
+        case "Date":
+        case "date":
+            return cdate(v);
+        default:
+            return cnum(v);
     }
 }
 /**
@@ -4084,7 +4149,7 @@ module.exports = {
     configure, contentJa, hooks, note, standIn: stand, global, me, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, instanceOfArgs, newHost, regExp, sharedRegExp, runMacro,
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,
-    vba, declare, module: module_, named, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, ribbonUI, runEvents, bridgeTestCalls, runVbaTest, eventOf, serve, form, newForm, projectMacro, idle, serveInstance,
+    vba, declare, module: module_, udfs, setUdfRunner, udfArgValue, named, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, ribbonUI, runEvents, bridgeTestCalls, runVbaTest, eventOf, serve, form, newForm, projectMacro, idle, serveInstance,
     // The `Public` variables of the modules of `vba/` (`import … from "vba:Module1"`): the debug
     // run keeps them here, by `Module1.name`.
     vbaVars: {},

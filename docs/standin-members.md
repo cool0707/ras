@@ -40,7 +40,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `calculationInterruptKey` | `Application.CalculationInterruptKey` | ✗ |
 | `calculationState` | `Application.CalculationState` | ✗ |
 | `calculationVersion` | `Application.CalculationVersion` | ✗ |
-| `caller` | `Application.Caller` | ✗ |
+| `caller` | `Application.Caller` | Excel |
 | `caption` | `Application.Caption` | ✓ |
 | `cellDragAndDrop` | `Application.CellDragAndDrop` | ✗ |
 | `cells` | `Application.Cells` | ✓ |
@@ -122,7 +122,7 @@ RAS 上の実行（`ras run`・`ras test`・Excel を使わないデバッグ実
 | `startupPath` | `Application.StartupPath` | ✗ |
 | `statusBar` | `Application.StatusBar` | ✓ |
 | `templatesPath` | `Application.TemplatesPath` | ✗ |
-| `thisCell` | `Application.ThisCell` | ✗ |
+| `thisCell` | `Application.ThisCell` | Excel |
 | `thisWorkbook` | `Application.ThisWorkbook` | ✓ |
 | `thousandsSeparator` | `Application.ThousandsSeparator` | ✓ |
 | `top` | `Application.Top` | ✗ |

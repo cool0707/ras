@@ -895,7 +895,8 @@ const STYLE_ORDER: [&str; 11] = [
     "extLst",
 ];
 
-/// The file with the formats of its filters by color written: a criterion the workbook wrote
+/// The file with the formats of its filters by color written (those of sheets and tables): a
+/// criterion the workbook wrote
 /// as `<colorFilter dxfId="@RRGGBB"/>` (`@none`: no fill, `@auto`: the automatic font color)
 /// gets the number of a format added to the styles' `dxfs`, as Excel 2021 writes those formats
 /// (a fill for the font's color too).
@@ -909,7 +910,17 @@ pub(super) fn filter_formats(bytes: &[u8]) -> Result<Vec<u8>> {
     ))?;
     let mut styles: Option<String> = None;
     let mut out = BTreeMap::new();
-    for (_, part) in super::sheet_parts(&mut pack, &workbook)? {
+    // The sheets' filters, and the tables'.
+    let mut parts: Vec<String> = super::sheet_parts(&mut pack, &workbook)?
+        .into_values()
+        .collect();
+    parts.extend(
+        pack.names()
+            .iter()
+            .filter(|n| n.starts_with("xl/tables/") && n.ends_with(".xml"))
+            .cloned(),
+    );
+    for part in parts {
         let Some(name) = pack.find(&part) else {
             continue;
         };
@@ -1658,49 +1669,6 @@ pub(crate) fn rules_of(bytes: &[u8], theme: &Theme) -> Result<HashMap<String, Ve
             .listed()
             .into_iter()
             .map(|f| describe(&doc, f, rules.half(f), &dxfs, theme))
-            .collect();
-        if !list.is_empty() {
-            out.insert(name, list);
-        }
-    }
-    Ok(out)
-}
-
-/// The priorities of the rules of cell values (`cellIs`) that do not say their `operator`, by
-/// the names of the sheets: `between`, as the dialog reads them (umya-spreadsheet reads them
-/// as `lessThan`).
-pub(crate) fn unsaid_operators(bytes: &[u8]) -> Result<HashMap<String, Vec<i64>>> {
-    let mut pack = Pack::open(bytes)?;
-    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
-        "xl/workbook.xml がありません",
-        "xl/workbook.xml is missing"
-    ))?;
-    let mut out = HashMap::new();
-    for (name, part) in sheet_parts(&mut pack, &workbook)? {
-        let Some(doc) = pack.find(&part).and_then(|p| pack.text(&p).ok().flatten()) else {
-            continue;
-        };
-        if !doc.contains("cellIs") {
-            continue;
-        }
-        let Ok(root) = tree(&doc, &part) else {
-            continue;
-        };
-        let Ok(rules) = find(&doc, &root) else {
-            continue;
-        };
-        let list: Vec<i64> = rules
-            .main
-            .iter()
-            .filter(|f| {
-                let open = scan::tags(&doc, f.rule.start).next();
-                open.is_some_and(|t| {
-                    let at = t.start..t.end;
-                    scan::attr(&doc, at.clone(), "type").as_deref() == Some("cellIs")
-                        && scan::attr(&doc, at, "operator").is_none()
-                })
-            })
-            .map(|f| f.priority)
             .collect();
         if !list.is_empty() {
             out.insert(name, list);

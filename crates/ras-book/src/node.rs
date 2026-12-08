@@ -109,6 +109,13 @@ impl JsBook {
         book::Book::is_function(&name)
     }
 
+    /// The names of the program's `@udf` functions, which the formulas of the workbooks opened
+    /// after this call (`ras_workbook::js`).
+    #[napi]
+    pub fn set_user_functions(names: Vec<String>) {
+        book::Book::set_user_functions(&names);
+    }
+
     /// A method of the workbook ([`js::call`]): `args` its arguments; returns its result.
     #[napi]
     pub fn call(&mut self, method: String, args: Vec<Json>) -> Result<Json> {

@@ -863,6 +863,13 @@ impl Book {
         book::Book::is_function(name)
     }
 
+    /// The names of the program's `@udf` functions, which the formulas of the workbooks opened
+    /// after this call (`ras_workbook::js`).
+    #[wasm_bindgen(js_name = setUserFunctions)]
+    pub fn set_user_functions(names: Vec<String>) {
+        book::Book::set_user_functions(&names);
+    }
+
     /// The names of the methods `call` takes, as a JSON array.
     pub fn methods() -> String {
         json!(js::METHODS).to_string()

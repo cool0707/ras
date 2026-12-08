@@ -6617,10 +6617,27 @@ fn a_table_is_filtered_by_its_headings_buttons() {
     for bad in [
         r#"{"op":"filterBy","table":"X","column":"M","values":["a"]}"#,
         r#"{"op":"filterBy","table":"T","column":"A","values":["a"]}"#,
-        r##"{"op":"filterBy","table":"T","column":"M","fillColor":"#FFFF00"}"##,
     ] {
         assert!(apply(&made, &ops(bad)).is_err(), "{bad}");
     }
+    // By a color too: the table's filter keeps it, with the format Excel writes for it.
+    let colored = apply(
+        &made,
+        &ops(r##"{"op":"filterBy","table":"T","column":"M","fillColor":"#FFFF00"}"##),
+    )
+    .unwrap();
+    let book = Book::open_bytes(&colored).unwrap();
+    assert_eq!(
+        book.table_filters(0)
+            .into_iter()
+            .find(|(n, _, _)| n == "T")
+            .unwrap()
+            .2,
+        [(
+            0,
+            gridcraft_model::FilterCriterion::FillColor(gridcraft_model::Color::Rgb(0xFFFF00))
+        )]
+    );
 }
 
 #[test]

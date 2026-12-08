@@ -100,13 +100,33 @@ impl Book {
         })
     }
 
-    /// What the model does not hold of how sheet `si` is printed.
+    /// What sheet `si` prints besides the paper and the scale: draft, comments, errors, the
+    /// headers and footers of the first and even pages and their pictures.
     pub fn page_extra(&self, si: usize) -> PageExtra {
-        self.model
+        let mut x = PageExtra::default();
+        if let Ok(ws) = self.file.sheet(si) {
+            let setup = ws.page_setup();
+            let hf = ws.header_footer();
+            x.draft = setup.draft();
+            x.comments = setup.cell_comments().to_string();
+            x.errors = setup.errors().to_string();
+            x.different_first = hf.different_first();
+            x.different_odd_even = hf.different_odd_even();
+            x.scale_with_doc = hf.scale_with_doc();
+            x.align_with_margins = hf.align_with_margins();
+            x.first_header = split_header(hf.first_header());
+            x.first_footer = split_header(hf.first_footer());
+            x.even_header = split_header(hf.even_header());
+            x.even_footer = split_header(hf.even_footer());
+        }
+        if let Some(p) = self
+            .model
             .sheet(si)
-            .and_then(|s| self.page_extras.get(&s.uid.get()))
-            .cloned()
-            .unwrap_or_default()
+            .and_then(|s| self.header_pictures.get(&s.uid.get()))
+        {
+            x.pictures = p.clone();
+        }
+        x
     }
 
     /// The pictures of the headers and footers of sheet `si` as data URLs, by section (`LH`).
@@ -123,9 +143,9 @@ impl Book {
             .collect()
     }
 
-    /// The settings the file has that the model does not hold (`patch::page_extras`), when the
-    /// workbook is opened.
-    pub(super) fn read_page_extras(&mut self, data: &[u8]) {
+    /// The pictures of the headers and footers the file has (`patch::page_extras`), when the
+    /// workbook is opened: umya-spreadsheet keeps their drawing as it read it.
+    pub(super) fn read_header_pictures(&mut self, data: &[u8]) {
         let Ok(extras) = crate::patch::page_extras(data) else {
             return;
         };
@@ -134,8 +154,9 @@ impl Book {
                 .find_sheet(&name)
                 .and_then(|si| self.model.sheet(si))
                 .map(|s| s.uid.get())
+                .filter(|_| !x.pictures.is_empty())
             {
-                self.page_extras.insert(uid, x);
+                self.header_pictures.insert(uid, x.pictures);
             }
         }
     }
@@ -276,12 +297,53 @@ impl Book {
         if sections[1].iter().any(Option::is_some) {
             ws.header_footer_mut().odd_footer_mut().set_value(footer);
         }
-        if new_extra != extra {
-            // (Written into the file when it is saved: the model does not hold it.)
+        if new_extra.different_first != extra.different_first {
+            ws.header_footer_mut()
+                .set_different_first(new_extra.different_first);
+        }
+        if new_extra.different_odd_even != extra.different_odd_even {
+            ws.header_footer_mut()
+                .set_different_odd_even(new_extra.different_odd_even);
+        }
+        if new_extra.scale_with_doc != extra.scale_with_doc {
+            ws.header_footer_mut()
+                .set_scale_with_doc(new_extra.scale_with_doc);
+        }
+        if new_extra.align_with_margins != extra.align_with_margins {
+            ws.header_footer_mut()
+                .set_align_with_margins(new_extra.align_with_margins);
+        }
+        {
+            let hf = ws.header_footer_mut();
+            if new_extra.first_header != extra.first_header {
+                hf.set_first_header(join_parts(&new_extra.first_header));
+            }
+            if new_extra.first_footer != extra.first_footer {
+                hf.set_first_footer(join_parts(&new_extra.first_footer));
+            }
+            if new_extra.even_header != extra.even_header {
+                hf.set_even_header(join_parts(&new_extra.even_header));
+            }
+            if new_extra.even_footer != extra.even_footer {
+                hf.set_even_footer(join_parts(&new_extra.even_footer));
+            }
+        }
+        if new_extra.draft != extra.draft {
+            ws.page_setup_mut().set_draft(new_extra.draft);
+        }
+        if new_extra.comments != extra.comments {
+            ws.page_setup_mut().set_cell_comments(&new_extra.comments);
+        }
+        if new_extra.errors != extra.errors {
+            ws.page_setup_mut().set_errors(&new_extra.errors);
+        }
+        if new_extra.pictures != extra.pictures {
+            // (Their drawing is written into the file when it is saved: umya-spreadsheet keeps
+            // the drawing it read as it is.)
             let uid = self.model.sheet(si).expect("checked").uid.get();
-            let mut op = new_extra.to_json();
-            op["op"] = json!("pageSetup");
-            self.page_extras.insert(uid, new_extra);
+            let pictures = new_extra.to_json()["pictures"].take();
+            let op = json!({ "op": "pageSetup", "pictures": pictures, "pictureCodes": false });
+            self.header_pictures.insert(uid, new_extra.pictures);
             self.set_saved_op(si, "pageSetup", Some(op))?;
         }
         if change.title_rows.is_some() || change.title_cols.is_some() {

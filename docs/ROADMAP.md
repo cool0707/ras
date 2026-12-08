@@ -76,14 +76,12 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
-| 65 | P2 | セルの数式からの `@udf` | 計算エンジン（GridCraft。xljs の vendor）の `Host` に、名前の分からない関数を呼ぶ口（`fn user_function(name, args) -> Option<Value>`）を足し、互換レイヤーが `@udf` の関数を登録して JavaScript を呼ぶ。`ras run`・`ras test` でも同じに使える。xljs の側の変更が要る |
 | 64 | P3 | Excel の実機での確認 | 埋め込みが Excel 2021・Microsoft 365・Excel for the web での保存（上書き・名前を付けて・`.xlsb`）で残ること、`ras sync` での `CustomXMLParts` の書き込み |
 
 ## 開発の基盤
 
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
-| 20 | P3 | gridcraft-core の修正を xljs に戻す | `vendor/gridcraft-core` は xljs のものに 2 つの修正を加えたもの（[README](../vendor/gridcraft-core/README.md)）。xljs に同じ修正を入れたら、`vendor/` と `Cargo.toml` の `[patch]` を外す |
 | 41 | P3 | VBA の構文解析をクレートに分ける | `ras-compiler/src/vba2ras/` は compiler の `analyze`・`model`・イベントの表を使い、compiler も `declarations`・`vba_name_of` を使うので、そのままでは別のクレートにできない。字句解析と構文解析（`lex.rs`・`ast.rs`・`parse.rs`）を依存の無いクレート（`ras-vba` など）に出し、`declarations` をその上に作り直してから、出力（`emit/`）を分けるか決める |
 | — | P3 | 32bit Office・macOS での検証 | `RAS_Rebase` の 32bit 側のオフセット、macOS での `ras run`・`ras test` |
 
@@ -117,6 +115,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 17 | 落ちやすい変換の警告（`W0315`） | コンパイラ | §2.6.6 |
 | 18 | シートの名前・見出しの部分一致の警告（`W0316`・`W0317`） | コンパイラ | §13.4 |
 | 19 | 互換レイヤーの図形・コントロールの位置とメモ（`Placement`、セルの挿入・削除での移動。`tools/standin-check` で Excel と突き合わせ） | 互換レイヤー | §14.10.8 |
+| 20 | gridcraft-core の修正（wasm32 での `js-sys`、午前・午後の読み取り）を xljs に戻し、`vendor/gridcraft-core` と `Cargo.toml` の `[patch]` を外した | 開発の基盤 | `crates/ras-workbook/Cargo.toml` |
 | 21 | `ras test --excel` で `ras pack` と同じ VBA を通す、JavaScript で実行したファイルと理由の表示 | テスト | §14.12.7 |
 | 22 | 非対話のエラー（`RAS_ErrorDialogs`・`RAS_LastError`） | 言語 | §12.4.1 |
 | 22 | `ras excel run` / `compare` がマクロ入口・イベントのエラーを `RAS_LastError` で受け取る（ダイアログを出さない） | テスト | §14.17 |
@@ -160,6 +159,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 61 | 編集を 1 つのモードに（RAS on web）: マクロを有効にした後は、実行中の互換レイヤーの `Book` だけを正にし、ページの編集をすべてそこに加える（プログラムは止まらない）。セルへの入力は互換レイヤーで（`Change`）、それ以外の編集はファイルへの `patch::apply` と読み込み直し（`--serve` の `reload`。ブックとシートのオブジェクトは保つ）で、セルの内容を変えた範囲に `Change` を起こす。元に戻すはファイルの読み込み直しで、マクロがブックを変えると消える。スイッチはデザイン／実行（Excel のデザインモード）。保存と読み込み直しで、互換レイヤーが書き出さない図形・フォームコントロール・ActiveX コントロールをファイルから写す | RAS on web | §14.10.11、[RAS on web](site/guide/web.md) |
 | 62 | 入口を Excel と揃える（RAS on web）: ブックのリボン（`customUI`）のタブとグループを描き、コールバック（`onLoad`・`get…`・`onAction`・`onChange`）を `--serve` の `ribbon` で呼ぶ（`Invalidate` で呼び直す。`ribbonUI()` は `onLoad` に渡したもの）。`Application.OnKey` のキーをシートの画面から `--serve` の `key` で起こす。`GetOpenFilename`・`FileDialog` はページのダイアログからブラウザーのファイル選択を開き、選んだファイルを Worker のメモリ上のファイルに置く。マクロが書いたファイルは［ファイル］からダウンロードし、`ThisWorkbook.Save` はページの保存にする。描き直したシートの画面は、ページが預かった表示の状態（リボンのタブ・スクロール）を保つ | RAS on web | §14.10.11、[RAS on web](site/guide/web.md) |
 | 63 | 大きなブックと日常の利用（RAS on web）: ブックが変わったときは画面を作り直さず、表示のデータを送って変わったシートだけを描き直す（変わらないシートは名前だけ）。グリッドは見えている範囲の行と列だけを描き、スクロール・移動・印刷で描き足す（表示は 1 シート 100,000 行 × 1,000 列まで）。`Worksheet.PrintOut`・`PrintPreview` をページの印刷プレビューとブラウザーの印刷に渡す。PWA（`manifest.webmanifest` の `file_handlers`、サービス ワーカーのオフラインのキャッシュ）。リリースにページの zip を付け、サイトが前のマイナー版ごとのページを `app/<版>/app/` に置き、最新のページが埋め込みの `ras` に合う版のページにブックを渡す（IndexedDB） | RAS on web | §14.10.11、[RAS on web](site/guide/web.md) |
+| 65 | セルの数式からの `@udf`: 互換レイヤー（`ras run`・`ras test`・RAS on web）で、ブックの数式とプログラムが書き込む数式から `@udf` の関数を呼ぶ。計算エンジン（GridCraft。xljs の vendor）に、名前の分からない関数をホストに尋ねる口（`Calc::user_functions`）を足し、互換レイヤーは計算の待っている呼び出しを JavaScript で実行して結果を返す（同じ引数の呼び出しは前の結果を使う）。`Application.Caller`・`ThisCell`・`Application.Volatile` | 互換レイヤー | §14.10.8 |
 
 項目の 16〜33 は、業務のマクロ（様式2Eチェッカーと、同じ作りの 5 つのチェッカー）を RAS に移植し、提出された報告書（数百冊）を Excel と突き合わせた作業（2026-12-01〜04）から出たものです。
 

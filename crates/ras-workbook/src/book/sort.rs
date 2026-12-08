@@ -142,28 +142,6 @@ pub fn split_criterion(text: &str) -> (&str, &str) {
     ("", text)
 }
 
-/// A filter by a color or an icon as the edit `filterBy` of `ras book edit` says it (None for
-/// the other criteria, which the file model holds).
-pub(crate) fn filter_edit(column: u32, c: &gm::FilterCriterion) -> Option<serde_json::Value> {
-    use serde_json::json;
-    let hex = |c: &gm::Color, none: &str| match c {
-        gm::Color::Rgb(rgb) => format!("#{rgb:06X}"),
-        _ => none.to_string(),
-    };
-    let mut op = match c {
-        gm::FilterCriterion::FillColor(c) => json!({ "fillColor": hex(c, "none") }),
-        gm::FilterCriterion::FontColor(c) => json!({ "fontColor": hex(c, "auto") }),
-        gm::FilterCriterion::Icon { set, id: Some(id) } => {
-            json!({ "icon": { "set": set, "index": id + 1 } })
-        }
-        gm::FilterCriterion::Icon { id: None, .. } => json!({ "icon": "none" }),
-        _ => return None,
-    };
-    op["op"] = json!("filterBy");
-    op["column"] = json!(gridcraft_core::addr::col_to_letters(column));
-    Some(op)
-}
-
 /// A cell as filters see it.
 struct Shown {
     value: Value,
@@ -706,7 +684,6 @@ impl Book {
     pub fn set_auto_filter(&mut self, si: usize, r: Option<RangeRef>) -> Result<()> {
         self.check_sheet(si)?;
         self.show_all(si)?;
-        self.forget_color_filters(si);
         if let Some(sh) = self.model.sheet_mut(si) {
             sh.autofilter = r.map(|range| gm::AutoFilter {
                 range,
@@ -740,64 +717,12 @@ impl Book {
             .into());
         }
         f.criteria.retain(|(c, _)| *c != offset);
-        let column = f.range.start.col + offset;
-        // A filter by a color or an icon is written into the saved file as the edit of
-        // `ras book edit` writes it (umya-spreadsheet has no place for it).
-        let kept = criterion.as_ref().and_then(|c| filter_edit(column, c));
         if let Some(c) = criterion {
             f.criteria.push((offset, c));
             f.criteria.sort_by_key(|(c, _)| *c);
         }
-        self.set_saved_op(si, &format!("filter:{offset}"), kept)?;
         self.apply_filter(si);
         Ok(())
-    }
-
-    /// The filters by a color or an icon the file `data` has (umya-spreadsheet keeps them as
-    /// read, without telling what they are): the filters of the sheets get them, and they are
-    /// written again when the workbook is saved.
-    pub(super) fn read_color_filters(&mut self, data: &[u8]) {
-        let Ok(extras) = crate::patch::sheet_extras(data) else {
-            return;
-        };
-        for (name, x) in extras {
-            let Some(si) = self.find_sheet(&name) else {
-                continue;
-            };
-            // (What stood for a filter the file did not tell of goes: it is told now.)
-            let unknown = gm::FilterCriterion::Values {
-                values: Vec::new(),
-                blanks: false,
-            };
-            if let Some(f) = self.model.sheet_mut(si).and_then(|s| s.autofilter.as_mut()) {
-                if !x.filters.is_empty() && f.criteria == [(0, unknown)] {
-                    f.criteria.clear();
-                }
-            }
-            for (offset, c) in x.filters {
-                let Some(f) = self.model.sheet_mut(si).and_then(|s| s.autofilter.as_mut()) else {
-                    continue;
-                };
-                if offset >= f.range.width() || f.criteria.iter().any(|(o, _)| *o == offset) {
-                    continue;
-                }
-                let column = f.range.start.col + offset;
-                let kept = filter_edit(column, &c);
-                f.criteria.push((offset, c));
-                f.criteria.sort_by_key(|(c, _)| *c);
-                let _ = self.set_saved_op(si, &format!("filter:{offset}"), kept);
-            }
-        }
-    }
-
-    /// The filters by a color or an icon are no longer to be written (the filter is gone, or
-    /// shows every row).
-    fn forget_color_filters(&mut self, si: usize) {
-        let Some(uid) = self.model.sheet(si).map(|s| s.uid.get()) else {
-            return;
-        };
-        self.saved_ops
-            .retain(|(s, key, _)| !(*s == uid && key.starts_with("filter:")));
     }
 
     /// Whether rows of the sheet are filtered (`Worksheet.FilterMode`).
@@ -829,7 +754,6 @@ impl Book {
         if let Some(r) = self.advanced.remove(&uid) {
             self.set_hidden(si, false, r.start.row, r.end.row, false)?;
         }
-        self.forget_color_filters(si);
         let filtered = self
             .model
             .sheet_mut(si)
@@ -1070,7 +994,12 @@ impl Book {
                     .auto_filter()
                     .filter_columns()
                     .iter()
-                    .filter_map(|c| Some((c.column_id(), super::file_criterion(c.criteria()?)?)))
+                    .filter_map(|c| {
+                        Some((
+                            c.column_id(),
+                            super::file_criterion(&self.file, c.criteria()?)?,
+                        ))
+                    })
                     .collect();
                 Some((t.display_name().to_string(), range, criteria))
             })
@@ -1080,8 +1009,7 @@ impl Book {
     /// Filters the rows of the table `name` of sheet `si` by its column `offset` (None: that
     /// column no longer filters), as its heading's button does; the rows of the table that do
     /// not pass what its columns filter by are hidden, the others shown. Kept in the table's
-    /// filter in the file (by values, comparisons and the largest or smallest; not yet by a
-    /// color or an icon).
+    /// filter in the file.
     pub fn set_table_filter(
         &mut self,
         si: usize,
@@ -1108,33 +1036,20 @@ impl Book {
             )
             .into());
         }
-        let mut column = umya_spreadsheet::FilterColumn::default();
-        column.set_column_id(offset);
-        match &criterion {
-            None => {}
-            Some(gm::FilterCriterion::Values { values, blanks }) => {
-                column.set_values(values.clone(), *blanks);
-            }
-            Some(gm::FilterCriterion::Custom { a, b, and }) => {
-                let mut tests = vec![(a.0.clone(), a.1.clone())];
-                tests.extend(b.iter().cloned());
-                column.set_custom(tests, *and);
-            }
-            Some(gm::FilterCriterion::Top10 {
-                bottom,
-                percent,
-                count,
-            }) => {
-                column.set_top10(!*bottom, *percent, f64::from(*count));
-            }
-            Some(_) => {
-                return Err(ras_i18n::tr!(
-                    "テーブルのフィルターでは、色・アイコンなどでの絞り込みにはまだ対応していません",
-                    "Filtering a table by a color, an icon and the like is not supported yet"
+        let mut column = match &criterion {
+            Some(c) => super::file_filter_column(&mut self.file, offset, c).ok_or_else(|| {
+                ras_i18n::tr!(
+                    "テーブルのフィルターでは、この絞り込みにはまだ対応していません",
+                    "Filtering a table so is not supported yet"
                 )
-                .into());
+                .to_string()
+            })?,
+            None => {
+                let mut column = umya_spreadsheet::FilterColumn::default();
+                column.set_column_id(offset);
+                column
             }
-        }
+        };
         let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
         if let Some(t) = ws
             .tables_mut()

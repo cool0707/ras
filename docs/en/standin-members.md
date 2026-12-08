@@ -40,7 +40,7 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 | `calculationInterruptKey` | `Application.CalculationInterruptKey` | ✗ |
 | `calculationState` | `Application.CalculationState` | ✗ |
 | `calculationVersion` | `Application.CalculationVersion` | ✗ |
-| `caller` | `Application.Caller` | ✗ |
+| `caller` | `Application.Caller` | Excel |
 | `caption` | `Application.Caption` | ✓ |
 | `cellDragAndDrop` | `Application.CellDragAndDrop` | ✗ |
 | `cells` | `Application.Cells` | ✓ |
@@ -122,7 +122,7 @@ The stand-in has no objects of `Excel.Graphic`, `Excel.HeaderFooter`, `Excel.Pag
 | `startupPath` | `Application.StartupPath` | ✗ |
 | `statusBar` | `Application.StatusBar` | ✓ |
 | `templatesPath` | `Application.TemplatesPath` | ✗ |
-| `thisCell` | `Application.ThisCell` | ✗ |
+| `thisCell` | `Application.ThisCell` | Excel |
 | `thisWorkbook` | `Application.ThisWorkbook` | ✓ |
 | `thousandsSeparator` | `Application.ThousandsSeparator` | ✓ |
 | `top` | `Application.Top` | ✗ |

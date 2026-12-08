@@ -63,11 +63,6 @@ codegen-units = 4
 strip = true
 panic = "abort"
 
-# The stand-in for Excel in the browser (crates/ras-wasm) needs a fix of gridcraft-core: see
-# vendor/gridcraft-core/README.md.
-[patch."https://github.com/cool0707/xljs"]
-gridcraft-core = { path = "vendor/gridcraft-core" }
-
 # umya-spreadsheet: the fork xljs uses, on the same branch (excel-compat), which holds the reading
 # and writing of workbooks that xljs and RAS share. CI builds against the fork's branch of the same
 # name as the RAS branch instead, when there is one (.github/scripts/umya-branch.sh). To try a
