@@ -1351,7 +1351,7 @@
         checkbox("viewHeadings", T("表示", "View"), T("行と列の見出しを表示します", "Shows the row and column headings"), (on) => saveView({ headings: on }));
         checkbox("printHeadings", T("印刷", "Print"), T("行と列の見出しを印刷します", "Prints the row and column headings"), (on) => setPage({ printHeadings: on })).disabled = !editable;
         group(layoutTab, T("印刷", "Print"));
-        button("printPreview", { icon: "printPreview", label: T("印刷\nプレビュー", "Print\nPreview"), large: true, cls: "two", title: T("印刷プレビュー（Ctrl+P）: 印刷されるページを確認し、印刷します", "Print Preview (Ctrl+P): shows the pages as they are printed, and prints them"), act: openPrint });
+        button("printPreview", { icon: "printPreview", label: T("印刷\nプレビュー", "Print\nPreview"), large: true, cls: "two", title: T("印刷プレビュー（Ctrl+P）: 印刷されるページを確認し、印刷します", "Print Preview (Ctrl+P): shows the pages as they are printed, and prints them"), act: () => openPrint() });
 
         // ---- 数式
         const formulasTab = tab("formulas", T("数式", "Formulas"));

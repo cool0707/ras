@@ -571,7 +571,8 @@
         fillNames(sheet);
         $("fx").textContent = "";
         $("note").hidden = !sheet.truncated;
-        $("note").textContent = sheet.truncated ? T(`使用範囲 ${sheet.usedRange} のうち、${sheet.rows} 行 × ${sheet.cols} 列までを表示しています（--all ですべて表示します）`, `Showing up to ${sheet.rows} rows × ${sheet.cols} columns of the used range ${sheet.usedRange} (--all shows everything)`) : "";
+        const all = data.excel ? "" : T("（--all ですべて表示します）", " (--all shows everything)");
+        $("note").textContent = sheet.truncated ? T(`使用範囲 ${sheet.usedRange} のうち、${sheet.rows} 行 × ${sheet.cols} 列までを表示しています${all}`, `Showing up to ${sheet.rows} rows × ${sheet.cols} columns of the used range ${sheet.usedRange}${all}`) : "";
         for (const b of $("tabs").children) b.classList.toggle("on", b.sheet === sheet);
         const cells = new Map();
         const filled = new Set();
@@ -962,13 +963,13 @@
             v.lefts[c] = x;
             x += Math.max(0, width(sheet, c));
         }
-        // The cells of the sheet, then as many empty ones as the window shows.
-        for (let c = 0; c < sheet.cols; c++) addCol(c);
-        for (let r = 0; r < sheet.rows; r++) addRow(r);
+        // As many rows and columns as the window shows (of the cells, then empty ones), more as
+        // the sheet is scrolled: a large sheet is drawn as far as it is seen.
         sizeHead();
         Object.assign(v, { addRow, addCol, sizeHead });
         v.fill = function fill() {
             let more = false;
+            const rowsBefore = v.nrows;
             const z = v.zoom || 1;
             const right = (grid.scrollLeft + grid.clientWidth + AHEAD) / z;
             while (v.ncols < sheet.maxCols && v.head + v.width < right) {
@@ -984,6 +985,8 @@
                 more = true;
             }
             if (more) sizeHead();
+            // (Text of the rows added runs over their empty cells; at the first drawing, after it.)
+            if (v.nrows !== rowsBefore && v.drawn) overflow(v, rowsBefore);
         };
         v.fill();
         // The frozen rows start under the column headers, as tall as they are drawn.
@@ -996,6 +999,7 @@
             for (const x of table.querySelectorAll("td.fzr, th.fzr")) x.style.top = `${v.tops[x.r] || 0}px`;
         }
         overflow(v);
+        v.drawn = true;
         placeObjects(v);
         placeFrozenLines(v);
         placePages(v);
@@ -1018,11 +1022,13 @@
 
     // Text that runs over empty cells hides their gridlines, as far as it reaches; it stops at the
     // first cell that is not empty.
-    function overflow(v) {
+    // `from`: the rows from it (those drawn after the others).
+    function overflow(v, from = 0) {
         const sheet = v.sheet;
-        const cells = new Set(sheet.cells.filter((c) => c.t !== undefined && c.t !== "").map((c) => c.r * KEY + c.c));
+        const cells = v.filled;
         const runs = [];
         for (const [r, tr] of v.rows) {
+            if (r < from) continue;
             for (const td of tr.querySelectorAll("td.ov")) {
                 const c = td.c;
                 const left = td.classList.contains("ovl");

@@ -230,13 +230,55 @@ jobs:
           path: editors/vscode/*.vsix
           if-no-files-found: error
 
+  # RAS on web of the release (web/dist): the release keeps it (ras-web-vX.Y.Z.zip), and the site
+  # serves it as the page of that version (app/X.Y/, web/scripts/versions.mjs).
+  web:
+    name: RAS on web
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+      - name: Use the umya-spreadsheet fork's branch of the same name
+        shell: bash
+        run: .github/scripts/umya-branch.sh "${{ github.head_ref || github.ref_name }}"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm
+      # wasm-bindgen-cli must be the version of the wasm-bindgen crate in Cargo.lock.
+      - name: wasm-bindgen version
+        id: wbg
+        run: echo "version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wbg.outputs.version }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build
+        working-directory: web
+        run: |
+          npm ci
+          npm run wasm
+          npm run build
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ras-web
+          path: web/dist/
+          if-no-files-found: error
+
   # Pushing a tag vX.Y.Z publishes the GitHub Release vX.Y.Z with the build's files
   # (the version in Cargo.toml and editors/vscode/package.json must be X.Y.Z).
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    needs: [test, build, vscode]
+    needs: [test, build, vscode, web]
     permissions:
       contents: write
     steps:
@@ -264,6 +306,7 @@ jobs:
             (cd "ras-$name" && zip -r "$RUNNER_TEMP/release/ras-$GITHUB_REF_NAME-$name.zip" .)
           done
           cp ras-vscode/*.vsix "$RUNNER_TEMP/release/"
+          (cd ras-web && zip -r "$RUNNER_TEMP/release/ras-web-$GITHUB_REF_NAME.zip" .)
           ls -l "$RUNNER_TEMP/release"
       - name: Create the release
         env:

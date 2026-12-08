@@ -562,6 +562,7 @@
             // Whole rows and columns selected reach as far as the grid is drawn.
             if (view.nrows !== before[0] || view.ncols !== before[1] || view.head !== before[2]) drawBoxes();
             if (view.nrows !== before[0] || view.ncols !== before[1] || view.head !== before[2]) placeOutline(view);
+            if (view.nrows !== before[0] || view.ncols !== before[1]) placePages(view);
             remember({ scroll: { sheet: view.sheet.name, x: $("grid").scrollLeft, y: $("grid").scrollTop } });
         });
     };
@@ -1028,6 +1029,9 @@
         const n = (changes[sheet.name] || []).length;
         if (n) b.appendChild(el("span", "badge", String(n)));
     }
+    // The tabs of the sheets (again when the workbook is drawn again in place).
+    function makeTabs() {
+    $("tabs").textContent = "";
     for (const sheet of data.sheets) {
         // (Where the workbook is used as in Excel, a hidden sheet has no tab.)
         if (!hasTab(sheet)) continue;
@@ -1071,6 +1075,8 @@
             if (after) askNewSheet(after);
         });
     }
+    }
+    makeTabs();
     const side = $("side");
     if (data.diff && (total || data.diff.structure.length)) {
         side.appendChild(el("h2", null, T("変更されたセル", "Changed cells")));
@@ -1109,6 +1115,12 @@
         if (list.length && saved.sheet !== first.name) go(first.name, list[0].a);
         // Drawn again (after an edit, at a stop of the debugger): where it was.
         if (again) scrollTo(again.x, again.y);
+        afterDrawn(first);
+    } else {
+        $("grid").appendChild(el("div", "empty", T("シートがありません", "No sheets")));
+    }
+    // What the page does once the sheet is drawn, the first time or again (after an edit).
+    function afterDrawn(first) {
         if (view && !runMode) pickObject(view);
         focusGrid();
         // The box of find and replace, open again after a replacement.
@@ -1125,6 +1137,4 @@
         }
         // Fonts that come late change the heights of rows: the objects follow them.
         if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => view && view.sheet === first && placeObjects(view));
-    } else {
-        $("grid").appendChild(el("div", "empty", T("シートがありません", "No sheets")));
     }

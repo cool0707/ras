@@ -917,6 +917,51 @@ pub fn view_page(
     editable: bool,
     excel: Option<bool>,
 ) -> Result<String, JsError> {
+    let data = view_page_json(bytes, name, before, before_name, editable, excel)?;
+    Ok(view::page(&data))
+}
+
+/// What [`view_page`] draws, as JSON (the page's `DATA`): RAS on web draws the page with
+/// [`view_page_of`], and then posts it to the page drawn (`{ type: "data", data }`), which draws
+/// again in place what changed.
+#[wasm_bindgen(js_name = viewPageData)]
+pub fn view_page_data(
+    bytes: &[u8],
+    name: &str,
+    before: Option<Vec<u8>>,
+    before_name: &str,
+    editable: bool,
+    excel: Option<bool>,
+) -> Result<String, JsError> {
+    let data = view_page_json(bytes, name, before, before_name, editable, excel)?;
+    Ok(data.to_string())
+}
+
+/// The page of the data [`view_page_data`] or [`view_run_data`] gave.
+#[wasm_bindgen(js_name = viewPageOf)]
+pub fn view_page_of(data: &str) -> Result<String, JsError> {
+    let data: Json = serde_json::from_str(data).map_err(|e| err(e.to_string()))?;
+    Ok(view::page(&data))
+}
+
+/// The rows and columns of a sheet drawn at most: RAS on web's (`excel`) draws them as far as
+/// they are seen, more of them.
+fn view_limits(excel: Option<bool>) -> (u32, u32) {
+    if excel == Some(true) {
+        (book::WEB_ROWS, book::WEB_COLS)
+    } else {
+        (book::VIEW_ROWS, book::VIEW_COLS)
+    }
+}
+
+fn view_page_json(
+    bytes: &[u8],
+    name: &str,
+    before: Option<Vec<u8>>,
+    before_name: &str,
+    editable: bool,
+    excel: Option<bool>,
+) -> Result<Json, JsError> {
     // (The page that edits the workbook: RAND, NOW and the like as the file has them, as
     // `ras book view --editable` shows them.)
     let mut b = book::Book::open_bytes_as(bytes, !editable).map_err(err)?;
@@ -928,7 +973,7 @@ pub fn view_page(
         &mut b,
         name,
         Some(bytes),
-        Some((book::VIEW_ROWS, book::VIEW_COLS)),
+        Some(view_limits(excel)),
         changes.as_ref().map(|d| (before_name, d)),
     )
     .map_err(err)?;
@@ -943,7 +988,7 @@ pub fn view_page(
     if excel == Some(true) {
         excel_data(&mut data, bytes);
     }
-    Ok(view::page(&data))
+    Ok(data)
 }
 
 /// What the page of RAS on web draws as Excel draws it (`excel`): the hidden sheets without
@@ -972,6 +1017,34 @@ pub fn view_run_page(
     run: Option<bool>,
     excel: Option<bool>,
 ) -> Result<String, JsError> {
+    let data = view_run_json(bytes, name, drawings, sheet, controls, run, excel)?;
+    Ok(view::page(&data))
+}
+
+/// What [`view_run_page`] draws, as JSON (as [`view_page_data`]'s).
+#[wasm_bindgen(js_name = viewRunData)]
+pub fn view_run_data(
+    bytes: &[u8],
+    name: &str,
+    drawings: &[u8],
+    sheet: Option<String>,
+    controls: Option<String>,
+    run: Option<bool>,
+    excel: Option<bool>,
+) -> Result<String, JsError> {
+    let data = view_run_json(bytes, name, drawings, sheet, controls, run, excel)?;
+    Ok(data.to_string())
+}
+
+fn view_run_json(
+    bytes: &[u8],
+    name: &str,
+    drawings: &[u8],
+    sheet: Option<String>,
+    controls: Option<String>,
+    run: Option<bool>,
+    excel: Option<bool>,
+) -> Result<Json, JsError> {
     let mut b = book::Book::open_bytes_as(bytes, false).map_err(err)?;
     let controls: Option<Json> = match controls {
         Some(t) => Some(serde_json::from_str(&t).map_err(|e| err(e.to_string()))?),
@@ -995,7 +1068,7 @@ pub fn view_run_page(
         &mut b,
         name,
         Some(drawings),
-        Some((book::VIEW_ROWS, book::VIEW_COLS)),
+        Some(view_limits(excel)),
         None,
         controls.as_ref(),
     )
@@ -1012,7 +1085,7 @@ pub fn view_run_page(
     if excel == Some(true) {
         excel_data(&mut data, drawings);
     }
-    Ok(view::page(&data))
+    Ok(data)
 }
 
 /// `ras book edit`: the bytes of the workbook with the edits the page posted (JSON: one edit or

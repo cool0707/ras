@@ -282,6 +282,13 @@ function prepare(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "stdout" 
         if (ask) askingHooks(hooks, ask, (text) => out("stdout", `${text}\n`));
         if (forms) hooks.formHost = forms;
         if (files) fileHooks(hooks, files, fs, chosen);
+        // A sheet of the project's workbook printed (`PrintOut`, `PrintPreview`): the page prints it (RAS on web).
+        if (files)
+            hooks.print = (p: PrintRequest) => {
+                if (!p || !p.project) return undefined;
+                printed.push({ sheet: p.sheet, how: p.how, pages: p.pages ?? null });
+                return true;
+            };
         // The project's workbook saved by the program (`ThisWorkbook.Save`): RAS on web saves it as the page does.
         hooks.saved = (info: { project?: boolean }) => {
             if (info && info.project) savedProject.saved = true;
@@ -289,8 +296,9 @@ function prepare(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "stdout" 
     };
     const chosen = new Set<string>();
     const savedProject = { saved: false };
+    const printed: PrintRequest[] = [];
     const world = new NodeWorld({ fs, out, env, argv, extra: { ras_book: bookAddon(Book, fs) }, loaded });
-    return { fs, world, script, output, out, reportFile, eventsFile, chosen, savedProject };
+    return { fs, world, script, output, out, reportFile, eventsFile, chosen, savedProject, printed };
 }
 
 /** Calls `f` with `console` printing into `out` (as the program's standard output and error). */
@@ -381,6 +389,16 @@ export interface ServeReply {
     ribbonTab?: string;
     /** The `ribbon` request: what the callbacks gave, by the keys of the calls. */
     values?: Record<string, unknown>;
+    /** The sheets of the project's workbook the program printed meanwhile (`PrintOut`, `PrintPreview`; RAS on web). */
+    prints?: PrintRequest[];
+}
+
+/** A sheet printed: `how` "print" (`PrintOut`) or "preview" (`PrintPreview`, `PrintOut Preview:=True`), `pages` its pages `from` to `to` (1-based; `to` null: to the end). */
+export interface PrintRequest {
+    project?: boolean;
+    sheet: string;
+    how: "print" | "preview";
+    pages?: { from: number; to: number | null } | null;
 }
 
 /** A file the program wrote (`SaveAs`, `SaveCopyAs`, `fs`, `Open … For Output`). */
@@ -422,6 +440,7 @@ export class ServeSession {
     onTime: ((reply: ServeReply, snapshot: ServeSnapshot | null) => void) | null = null;
     private readonly chosen: Set<string>;
     private readonly savedProject: { saved: boolean };
+    private readonly printed: PrintRequest[];
 
     constructor(Book: WasmBookClass, job: RunJob, onOutput: (stream: "stdout" | "stderr", text: string) => void, ask?: Ask, forms?: FormChannel, files?: FileHost) {
         this.out = onOutput;
@@ -432,6 +451,7 @@ export class ServeSession {
         this.fs = p.fs;
         this.chosen = p.chosen;
         this.savedProject = p.savedProject;
+        this.printed = p.printed;
         this.fs.written = new Set();
         const input = this.input;
         const stdin = {
@@ -521,6 +541,7 @@ export class ServeSession {
             reply.saved = true;
             this.savedProject.saved = false;
         }
+        if (this.printed.length) reply.prints = this.printed.splice(0);
         return reply;
     }
 

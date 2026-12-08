@@ -191,6 +191,15 @@ module.exports = function createExcel(rt, addon, options) {
         throw new RasError(L("インデックスが有効範囲にありません。", "Subscript out of range"), 9, "RAS");
     }
 
+    /** A sheet printed (`how`: "print" or "preview"), pages `from` to `to` when given. */
+    function printSheet(ws, how, from, to) {
+        const sheet = ws.Name;
+        const pages = from !== undefined || to !== undefined ? { from: from === undefined ? 1 : rt.toInt(from), to: to === undefined ? null : rt.toInt(to) } : null;
+        if (hooks.print && hooks.print({ workbook: ws.$wb.$name, project: !!ws.$wb.$project, sheet, how, pages }) !== undefined) return true;
+        console.log(`[${how === "preview" ? "PrintPreview" : "PrintOut"}] ${ws.$wb.$name}!${sheet}`);
+        return true;
+    }
+
     function needsExcel(what) {
         throw new RasError(L(`${what} には Excel が必要です（RAS 上の実行では使えません）`, `${what} needs Excel (not available when running on RAS)`), 445, "RAS");
     }
@@ -1988,6 +1997,18 @@ module.exports = function createExcel(rt, addon, options) {
         }
         Select() {
             return this.Activate();
+        }
+        /**
+         * `PrintOut`: the sheet printed where the host prints it (RAS on web: the browser's print
+         * dialog, the pages as the page's print preview has them; `Preview`: its preview first).
+         * Without one, what would be printed is told on the output.
+         */
+        PrintOut(from, to, copies, preview) {
+            return printSheet(this, opt(preview) !== undefined && rt.cbool(preview) ? "preview" : "print", opt(from), opt(to));
+        }
+        /** `PrintPreview`: the sheet's print preview, where the host shows one. */
+        PrintPreview() {
+            return printSheet(this, "preview");
         }
         Delete() {
             const wb = this.$wb;

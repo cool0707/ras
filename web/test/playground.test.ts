@@ -440,6 +440,43 @@ test("RAS on web: file dialogs, OnKey, the ribbon and the files the macros write
     assert.equal(session.request({ op: "ribbon", action: { callback: "nope", id: "x", tag: "", args: [] } }).reply.ok, false);
 });
 
+test("RAS on web: the sheets printed, and the workbook's data drawn as far as it reaches", async () => {
+    const { viewPageData, viewPageOf, viewRunData } = await import("../pkg/ras_wasm.js");
+    const toml = '[project]\nname = "Prints"\nworkbook = "Prints.xlsx"\n';
+    const files = [
+        {
+            path: "src/main.ras",
+            text: ["export function printIt() {", "    Sheet1.printOut(2, 3);", "}", "export function preview() {", "    Sheet1.printPreview();", "}"].join("\n"),
+        },
+    ];
+    const out = JSON.parse(compile(JSON.stringify({ files, toml, sheets: ["Sheet1"], js: true })));
+    assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
+    // A sheet of 2000 rows: more than `ras book view` draws, all of it on RAS on web's page.
+    const rows = Array.from({ length: 2000 }, (_, i) => [i + 1, `row ${i + 1}`]);
+    const bytes = editBook(book(), JSON.stringify([{ op: "values", sheet: "Sheet1", at: "A1", rows }]));
+    const host: FileHost = { open: () => null, read: () => new Uint8Array(), saveAs: () => null };
+    const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Prints.xlsx", data: bytes }], target: "" }, () => {}, undefined, undefined, host);
+    assert.equal(session.request({ op: "start" }).reply.ok, true);
+    // Printed: told to the page, which prints (or previews) the sheet.
+    const printed = session.request({ op: "run", entry: "Main.printIt" });
+    assert.equal(printed.reply.ok, true, JSON.stringify(printed.reply));
+    assert.deepEqual(printed.reply.prints, [{ sheet: "Sheet1", how: "print", pages: { from: 2, to: 3 } }]);
+    assert.deepEqual(session.request({ op: "run", entry: "Main.preview" }).reply.prints, [{ sheet: "Sheet1", how: "preview", pages: null }]);
+    assert.equal(session.request({ op: "run", entry: "Main.preview" }).reply.prints?.length, 1, "told once");
+    // The page's data: every row on RAS on web's page (`excel`), 500 on the others.
+    const web = JSON.parse(viewPageData(bytes, "Prints.xlsx", undefined, "", true, true));
+    assert.equal(web.sheets[0].rows, 2000);
+    assert.equal(web.sheets[0].truncated, false);
+    assert.equal(JSON.parse(viewPageData(bytes, "Prints.xlsx", undefined, "", true, false)).sheets[0].rows, 500);
+    const run = JSON.parse(viewRunData(bytes, "Prints.xlsx", bytes, "Sheet1", undefined, true, true));
+    assert.equal(run.focus, true);
+    assert.equal(run.run, true);
+    // The page made from the data draws it.
+    const html = viewPageOf(JSON.stringify(web));
+    assert.match(html, /<script>window\.DATA = /);
+    assert.match(html, /row 2000/);
+});
+
 test("RAS on web: the embedded sources are read, run by name and kept when saved", async () => {
     const { keepParts, packBook, readWeb } = await import("../pkg/ras_wasm.js");
     const toml = '[project]\nname = "Web"\nworkbook = "C:/work/Web.xlsx"\n';

@@ -133,6 +133,11 @@ await build({ ...common, entryPoints: [join(web, "src", "worker.ts")], outfile: 
 await build({ ...common, entryPoints: [join(web, "src", "app", "main.ts")], outfile: join(dist, "webapp.js"), plugins: [browserModules], nodePaths: [join(web, "node_modules")] });
 mkdirSync(join(dist, "app"), { recursive: true });
 copyFileSync(join(dist, "worker.js"), join(dist, "app", "worker.js"));
+// Installed as an app (PWA): its manifest (the workbooks of the system opened with it).
+copyFileSync(join(web, "static", "app", "manifest.webmanifest"), join(dist, "app", "manifest.webmanifest"));
+// The pages of the earlier versions: none here (scripts/versions.mjs adds them where the site is built).
+const rasVersion = /^version = "([^"]+)"/m.exec(readFileSync(join(root, "Cargo.toml"), "utf8"))[1];
+writeFileSync(join(dist, "app", "versions.json"), `${JSON.stringify({ current: rasVersion.split(".").slice(0, 2).join("."), versions: {} }, null, 2)}\n`);
 copyFileSync(join(web, "pkg", "ras_wasm_bg.wasm"), join(dist, "ras_wasm_bg.wasm"));
 for (const f of ["style.css", "sw.js", "frame.css", "webapp.css"]) copyFileSync(join(web, "static", f), join(dist, f));
 // The pages refer to the scripts and styles with the build's id (`app.js?v=<id>`).
@@ -146,7 +151,7 @@ writeFileSync(join(dist, ".nojekyll"), "");
 console.log(`web/dist/ を作成しました（${readdirSync(dist).join(", ")}）`);
 
 if (!production) {
-    const types = { ".png": "image/png", ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json" };
+    const types = { ".png": "image/png", ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json", ".webmanifest": "application/manifest+json" };
     createServer((req, res) => {
         const url = new URL(req.url, "http://localhost");
         let file = join(dist, decodeURIComponent(url.pathname));

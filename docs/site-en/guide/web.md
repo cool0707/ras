@@ -53,6 +53,21 @@ The bar at the top of the page (the question about the macros, notes) closes wit
 
 The output of `debug.print` and the errors of the macros are in “Output”.
 
+### Printing
+
+- Check the pages as the page setup makes them in the print preview of “File” (Ctrl+P), and print them from the browser's print dialog with “Print” (they can be saved as a PDF too).
+- A macro's `Worksheet.PrintOut` prints the sheet (the browser's print dialog opens), and `PrintPreview` shows the print preview.
+
+### Using it as an app
+
+- In Chrome and Edge, the install button of the address bar installs the page as an app. Installed, it opens `.xlsm` and `.xlsx` files with “Open with” RAS on web.
+- A page opened once opens and runs macros offline too.
+- A large sheet (up to 100,000 rows × 1,000 columns) opens at once: what is in view is drawn first. When a macro changes cells, only the sheets that changed are drawn again (where it is scrolled to and the selection stay as they are).
+
+### Workbooks made with an earlier RAS
+
+A workbook carries the version of `ras` that wrote it. The site keeps a page for each earlier version (0.3 and so on), and a workbook written by an earlier `ras` is opened in that version's page (its macros run with that version's compiler, so they keep working when the language changes). The page it was opened in says “it was opened in the page of RAS 0.3”. The pages of the versions are made from the releases after this was added.
+
 ## Notes on the bar
 
 | Note | Meaning |
@@ -68,7 +83,8 @@ The output of `debug.print` and the errors of the macros are in “Output”.
 - `@udf` functions called from cell formulas are not available (they are `#NAME?`).
 - Hand-written VBA does not run. What the Excel stand-in does not have is an error, as with `ras run` ([stand-in coverage](standin.md)).
 - Saving on the web removes the VBA signature. Formats the stand-in does not handle (theme colors and the like) may be lost.
-- A large sheet is shown up to 500 rows × 100 columns.
+- A large sheet is shown up to 100,000 rows × 1,000 columns.
+- Only sheets are printed (`Worksheet.PrintOut`): `Range.PrintOut` and `Workbook.PrintOut` are errors.
 
 ## Safety
 

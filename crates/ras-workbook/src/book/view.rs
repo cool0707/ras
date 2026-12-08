@@ -21,6 +21,10 @@ use super::*;
 /// The rows and columns of a sheet drawn at most.
 pub const VIEW_ROWS: u32 = 500;
 pub const VIEW_COLS: u32 = 100;
+/// Those of RAS on web, where a workbook is used as in Excel (the grid draws them as far as
+/// they are seen).
+pub const WEB_ROWS: u32 = 100_000;
+pub const WEB_COLS: u32 = 1_000;
 
 /// Points in a pixel at 100% (96 pixels to the inch).
 const PT_PX: f64 = 0.75;

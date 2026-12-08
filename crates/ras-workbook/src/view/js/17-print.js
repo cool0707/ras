@@ -212,6 +212,8 @@
     // rows, clipped to the columns, with the objects over them.
     function pagePiece(v, r1, r2, c1, c2, setup) {
         const sheet = v.sheet;
+        // (The grid is drawn as far as it is seen: as far as the piece, first.)
+        if (v === view && (r2 >= v.nrows || c2 >= v.ncols)) grow(r2, c2);
         const sum = (size, a, b) => {
             let s = 0;
             for (let i = a; i <= b; i++) s += Math.max(0, size(sheet, i));
@@ -461,12 +463,17 @@
 
     // ---- 印刷プレビュー and printing
 
-    // The pages as a document to print: each paper a page of its size.
-    function printRoot(v) {
+    // The pages as a document to print: each paper a page of its size (`pages`: those from
+    // `from` to `to`, numbered from 1; `to` null, to the end).
+    function printRoot(v, pages) {
         const list = printedPages(v);
         const root = el("div");
         root.id = "printroot";
-        (list.length ? list : [null]).forEach((page, n) => root.appendChild(paperOf(v, page, n, Math.max(1, list.length))));
+        const from = pages ? Math.max(1, pages.from || 1) : 1;
+        const to = pages && pages.to ? pages.to : Infinity;
+        (list.length ? list : [null]).forEach((page, n) => {
+            if (n + 1 >= from && n + 1 <= to) root.appendChild(paperOf(v, page, n, Math.max(1, list.length)));
+        });
         const [w, h] = pageOf(v.sheet).paper;
         const style = el("style");
         style.textContent = `@page { size: ${w}pt ${h}pt; margin: 0; }`;
@@ -475,10 +482,10 @@
     // Prints the sheet: the browser's print dialog, with the pages as Excel would print them.
     // Inside VS Code (whose views cannot print) the pages are handed to the editor, which opens
     // them in the browser.
-    function printPages() {
+    function printPages(pages) {
         const v = view;
         if (!v) return;
-        const [root, style] = printRoot(v);
+        const [root, style] = printRoot(v, pages);
         if (typeof acquireVsCodeApi === "function" && vscode) {
             const css = [...document.querySelectorAll("style")].map((s) => s.textContent).join("\n");
             const html = `<!doctype html>\n<html><head><meta charset="utf-8"><title>${document.title.replace(/[<&]/g, "")}</title><style>${css}</style>${style.outerHTML}</head><body class="printing">${root.outerHTML}<scr${"ipt"}>addEventListener("load", () => setTimeout(() => print(), 200));</scr${"ipt"}></body></html>`;
@@ -496,8 +503,9 @@
         window.addEventListener("afterprint", done, { once: true });
         window.print();
     }
-    // ファイル > 印刷 (Ctrl+P): the pages one at a time, as they will be printed.
-    function openPrint() {
+    // ファイル > 印刷 (Ctrl+P): the pages one at a time, as they will be printed (from the page
+    // `start`, numbered from 1).
+    function openPrint(start) {
         const v = view;
         if (!v) return;
         if (entry) commit(null);
@@ -564,7 +572,7 @@
             },
             { passive: false },
         );
-        show(0);
+        show((start || 1) - 1);
         form.focus();
     }
 

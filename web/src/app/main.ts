@@ -10,11 +10,11 @@
 // The macros run only after the user enables them (the trust bar), and in a worker that the
 // service worker (sw.js) gives a Content-Security-Policy without network access.
 
-import init, { Book, compile, editBook, keepParts, rasVersion, readWeb, set_language as setLanguage, sheetControls, viewPage, viewRunPage } from "../../pkg/ras_wasm.js";
+import init, { Book, compile, editBook, keepParts, rasVersion, readWeb, set_language as setLanguage, sheetControls, viewPageData, viewPageOf, viewRunData } from "../../pkg/ras_wasm.js";
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
-import type { ServeReply, ServeSnapshot, WrittenFile } from "../runtime/run";
+import type { PrintRequest, ServeReply, ServeSnapshot, WrittenFile } from "../runtime/run";
 import { $, answer, download, el, pick, showDialog } from "../ui";
 import { versioned } from "../versioned";
 import type { FromWorker, ToWorker } from "../worker";
@@ -34,6 +34,8 @@ interface WebInfo {
 
 /** The workbook open in the page. */
 interface OpenBook {
+    /** Counted: each workbook opened has its own. */
+    id: number;
     name: string;
     /**
      * As it is now, as a file; while the program runs, the file of the last edit made on the
@@ -66,6 +68,8 @@ interface Session {
      * chosen; the page takes back what a callback answers again), whether its `onLoad` was called, the revision the program told last.
      */
     ribbon: { values: Record<string, unknown> | null; local: Record<string, unknown>; loaded: boolean; rev: number };
+    /** The sheets the program printed (`PrintOut`, `PrintPreview`), for the page drawn to print once it is ready. */
+    prints: PrintRequest[];
 }
 
 const TRUSTED = "ras-web:trusted";
@@ -73,6 +77,7 @@ const XLSM = "application/vnd.ms-excel.sheet.macroEnabled.12";
 
 let wasmModule: WebAssembly.Module;
 let book: OpenBook | null = null;
+let bookIds = 0;
 /** The macros of the open workbook: compiled (enabled) or not. */
 let program: { js: { path: string; text: string }[]; entries: string[] } | null = null;
 let session: Session | null = null;
@@ -199,7 +204,10 @@ async function openFile(file: File, handle: FileSystemFileHandle | null = null) 
     } catch (e) {
         web = { error: String((e as Error).message || e) };
     }
-    book = { name: file.name, bytes, handle, web };
+    // Packed by an earlier version whose page the site keeps: opened there (as that version compiles it).
+    const page = pageFor(web);
+    if (page && (await handOver(page, file.name, bytes, handle))) return;
+    book = { id: ++bookIds, name: file.name, bytes, handle, web };
     dirty = false;
     $("output").textContent = "";
     $("welcome").hidden = true;
@@ -208,6 +216,86 @@ async function openFile(file: File, handle: FileSystemFileHandle | null = null) 
     renderBook();
     if (web.embedded && web.sha256 && trustedList().includes(web.sha256)) await enableMacros(false);
     else showTrustBar();
+}
+
+// ---------------------------------------------------------------------------- the pages of the versions
+
+/**
+ * The pages of RAS on web of the earlier versions the site keeps (`app/versions.json`, made where
+ * the site is built: web/scripts/versions.mjs): by the minor version, the page (from app/).
+ */
+let versions: Record<string, { version: string; page: string }> = {};
+const minorOf = (v: string) => v.split(".").slice(0, 2).join(".");
+
+async function loadVersions() {
+    try {
+        const r = await fetch("app/versions.json", { cache: "no-cache" });
+        if (r.ok) versions = ((await r.json()) as { versions?: typeof versions }).versions ?? {};
+    } catch {
+        // (None: the page of this version only.)
+    }
+}
+
+/** The page of the version that packed the workbook (its manifest.json's `ras`), when it is not this one and the site keeps it. */
+function pageFor(web: WebInfo): string | null {
+    if (!web.embedded || !web.ras) return null;
+    const v = minorOf(web.ras);
+    if (v === minorOf(rasVersion())) return null;
+    return versions[v]?.page ?? null;
+}
+
+const HANDOVER_DB = "ras-web";
+const HANDOVER = "handover";
+
+function handoverDb(): Promise<IDBDatabase> {
+    return new Promise((resolve, reject) => {
+        const open = indexedDB.open(HANDOVER_DB, 1);
+        open.onupgradeneeded = () => open.result.createObjectStore(HANDOVER);
+        open.onsuccess = () => resolve(open.result);
+        open.onerror = () => reject(open.error);
+    });
+}
+
+/** A workbook handed to another version's page (`page`, from app/): kept for it (same origin), then that page opened. False if it cannot be. */
+async function handOver(page: string, name: string, bytes: Uint8Array, handle: FileSystemFileHandle | null): Promise<boolean> {
+    try {
+        const db = await handoverDb();
+        const key = crypto.randomUUID();
+        await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(HANDOVER, "readwrite");
+            tx.objectStore(HANDOVER).put({ name, bytes, handle, at: Date.now() }, key);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+        dirty = false;
+        location.assign(`app/${page}${location.search}#open=${key}`);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** The workbook another version's page handed to this one (`#open=<key>`), taken out of where it was kept. */
+async function takeHandedOver(key: string): Promise<{ name: string; bytes: Uint8Array; handle: FileSystemFileHandle | null } | null> {
+    try {
+        const db = await handoverDb();
+        const got = await new Promise<{ name: string; bytes: Uint8Array; handle: FileSystemFileHandle | null; at: number } | undefined>((resolve, reject) => {
+            const tx = db.transaction(HANDOVER, "readwrite");
+            const store = tx.objectStore(HANDOVER);
+            const req = store.get(key);
+            req.onsuccess = () => {
+                // (Taken once; and what was left there by a page that did not open, dropped.)
+                store.delete(key);
+                resolve(req.result);
+            };
+            tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+        return got ? { name: got.name, bytes: got.bytes, handle: got.handle ?? null } : null;
+    } catch {
+        return null;
+    }
 }
 
 /** What the bar says of the workbook's macros before they are enabled. */
@@ -357,7 +445,7 @@ async function startSession() {
     const panels = formPanels;
     // (The page's own worker URL under app/: sw.js gives it the Content-Security-Policy of RAS on web.)
     const worker = new Worker(versioned("app/worker.js"), { type: "module" });
-    const s: Session = { id: ++sessionIds, worker, bytes: opened.bytes, controls: null, sheet: null, waiting: new Map(), next: 1, report: [], keys: [], ribbon: { values: null, local: {}, loaded: false, rev: 0 } };
+    const s: Session = { id: ++sessionIds, worker, bytes: opened.bytes, controls: null, sheet: null, waiting: new Map(), next: 1, report: [], keys: [], ribbon: { values: null, local: {}, loaded: false, rev: 0 }, prints: [] };
     const started = new Promise<Extract<FromWorker, { type: "reply" }>>((resolve, reject) => {
         s.waiting.set(0, resolve);
         worker.onmessage = async (e: MessageEvent<FromWorker>) => {
@@ -457,6 +545,7 @@ function changed(s: Session, reply: ServeReply, snapshot: ServeSnapshot | null, 
     if (reply.saved && session === s) setTimeout(() => void saveBook(false, true), 0);
     const errors = runReport(reply);
     for (const e of errors) print(`${e}\n`, "stderr");
+    if (reply.prints?.length) s.prints.push(...reply.prints);
     const sheet = reply.where?.sheet ?? s.sheet;
     const redraw = !!snapshot || sheet !== s.sheet;
     if (snapshot) {
@@ -477,7 +566,15 @@ function changed(s: Session, reply: ServeReply, snapshot: ServeSnapshot | null, 
     } else if (errors.length) {
         toast(errors.join("\n"));
     }
+    if (session === s) flushPrints();
     return redraw;
+}
+
+/** The sheets the program printed, printed by the page drawn once it is ready. */
+function flushPrints() {
+    const s = session;
+    if (!s || !s.prints.length || !drawn || !drawn.ready || !drawn.frame) return;
+    for (const p of s.prints.splice(0)) drawn.frame.postMessage({ type: "print", sheet: p.sheet, how: p.how, pages: p.pages ?? null }, "*");
 }
 
 /**
@@ -558,22 +655,48 @@ async function runMacro() {
 
 /** The page drawn again, made under the one shown: it takes its place when it is drawn. */
 let incoming: HTMLIFrameElement | null = null;
+/**
+ * The page drawn last: what for (`key`: the workbook, the program, its mode), its window, whether
+ * it said it is ready, its sheets as JSON by name. Drawn again for the same, it is given the data
+ * instead of being made again (`{ type: "data", data }`; the sheets that did not change only by
+ * their names), and draws again in place what changed.
+ */
+let drawn: { key: string; frame: Window | null; ready: boolean; sheets: Map<string, string> } | null = null;
 
 function renderBook() {
     if (!book) return;
+    const key = `${book.id}:${session ? `${session.id}:${running}` : "-"}`;
+    let json: string | null = null;
     let html: string;
     try {
-        html = session ? viewRunPage(session.bytes, book.name, book.bytes, session.sheet ?? undefined, session.controls ?? undefined, running, true) : viewPage(book.bytes, book.name, undefined, "", true, true);
+        json = session ? viewRunData(session.bytes, book.name, book.bytes, session.sheet ?? undefined, session.controls ?? undefined, running, true) : viewPageData(book.bytes, book.name, undefined, "", true, true);
+        html = "";
     } catch (e) {
         html = `<p style="font-family:sans-serif">${t("ブックを表示できません", "Cannot show the workbook")}: ${String((e as Error).message).replace(/[<&]/g, (c) => (c === "<" ? "&lt;" : "&amp;"))}</p>`;
     }
+    const shown = $<HTMLIFrameElement>("book");
+    let sheets = new Map<string, string>();
+    if (json !== null) {
+        const data = JSON.parse(json) as { sheets: { name: string }[] };
+        sheets = new Map(data.sheets.map((x) => [x.name, JSON.stringify(x)]));
+        const was = drawn;
+        if (was && was.key === key && was.ready && was.frame && !incoming && shown.offsetParent && shown.contentWindow === was.frame) {
+            const before = was.sheets;
+            const out = { ...data, sheets: data.sheets.map((x) => (before.get(x.name) === sheets.get(x.name) ? { name: x.name, same: true } : x)) };
+            was.sheets = sheets;
+            was.frame.postMessage({ type: "data", data: out }, "*");
+            if (session && session.report.length) was.frame.postMessage({ type: "error", message: session.report.splice(0).join("\n") }, "*");
+            return;
+        }
+        html = viewPageOf(json);
+    }
     // (Before the page's own script: what it kept when it was drawn last.)
     if (viewState !== null) html = html.replace("<script>window.DATA = ", () => `<script>window.RAS_VIEW_STATE = ${JSON.stringify(viewState).replace(/</g, "\\u003c")};</script>\n<script>window.DATA = `);
-    const shown = $<HTMLIFrameElement>("book");
     incoming?.remove();
     incoming = null;
     if (!shown.srcdoc || !shown.offsetParent) {
         shown.srcdoc = html;
+        drawn = { key, frame: shown.contentWindow, ready: false, sheets };
         return;
     }
     const next = shown.cloneNode(false) as HTMLIFrameElement;
@@ -595,6 +718,7 @@ function renderBook() {
     next.srcdoc = html;
     incoming = next;
     shown.after(next);
+    drawn = { key, frame: next.contentWindow, ready: false, sheets };
 }
 
 function frameOf(source: MessageEventSource | null): Window | null {
@@ -770,7 +894,9 @@ async function ribbon(m: Record<string, unknown>, frame: Window) {
     // (The values are those of the ribbon as the program has it now: `onLoad`'s `Invalidate` is answered by them.)
     if (r.reply.ribbonRev !== undefined) s.ribbon.rev = r.reply.ribbonRev;
     s.ribbon.values = r.reply.ok ? (r.reply.values ?? {}) : {};
-    if (!changed(s, r.reply, r.snapshot, frame)) frame.postMessage({ type: "ribbonState", values: s.ribbon.values, tab: r.reply.ribbonTab ?? null }, "*");
+    // (A page made again is given them as it starts; one drawn again in place, or not, now.)
+    const redrawn = changed(s, r.reply, r.snapshot, frame);
+    if (!redrawn || (drawn && drawn.frame === frame && drawn.ready)) frame.postMessage({ type: "ribbonState", values: s.ribbon.values, tab: r.reply.ribbonTab ?? null }, "*");
 }
 
 /** Undo (redo): the workbook as it was before the last edit (after the one undone). */
@@ -829,13 +955,21 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         changed(s, r.reply, r.snapshot, frame);
         return;
     }
+    if (m.type === "redraw") {
+        // (The page drawn in place was out of step: made again.)
+        drawn = null;
+        renderBook();
+        return;
+    }
     if (m.type === "ready") {
+        if (drawn && drawn.frame === frame) drawn.ready = true;
         // With the macros enabled, the ribbon has the switch of the run mode.
         // (While the program runs, every edit is made on the workbook it runs on, in both modes.)
         if (program) {
             frame.postMessage({ type: "events", on: true, run: !!session && running, session: session?.id, edits: !!session, keys: session?.keys ?? [], ribbon: session?.ribbon.values ?? null, ribbonLocal: session?.ribbon.local ?? {} }, "*");
             if (session && session.report.length) fail(session.report.splice(0).join("\n"));
         }
+        flushPrints();
         return;
     }
     if (m.type === "mode") {
@@ -1147,6 +1281,7 @@ async function main() {
     wasmModule = await (WebAssembly.compileStreaming ? WebAssembly.compileStreaming(response) : response.then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)));
     await init({ module_or_path: wasmModule });
     setLanguage(lang);
+    await loadVersions();
     renderTitle();
     $("open").onclick = () => void chooseFile();
     $("welcome-open").onclick = () => void chooseFile();
@@ -1199,6 +1334,16 @@ async function main() {
         e.preventDefault();
         void openFile(file);
     });
+    // A workbook handed over by the page of another version (it was packed by this one).
+    const handed = /^#open=([\w-]+)$/.exec(location.hash);
+    if (handed) {
+        window.history.replaceState(null, "", location.pathname + location.search);
+        const got = await takeHandedOver(handed[1]);
+        if (got) {
+            await openFile(new File([got.bytes as Uint8Array<ArrayBuffer>], got.name), got.handle);
+            toast(t(`このブックは RAS ${book?.web.ras ?? ""} で書き込まれているため、RAS ${rasVersion()} のページで開きました。`, `This workbook was written by RAS ${book?.web.ras ?? ""}: it was opened in the page of RAS ${rasVersion()}.`));
+        }
+    }
     // The workbook opened from the system (an installed page's file handler).
     const launch = (window as unknown as { launchQueue?: { setConsumer(f: (p: { files: FileSystemFileHandle[] }) => void): void } }).launchQueue;
     launch?.setConsumer(async (p) => {

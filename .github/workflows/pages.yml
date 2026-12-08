@@ -66,6 +66,13 @@ jobs:
       - name: Build
         working-directory: web
         run: npm run build
+      # RAS on web of the earlier releases (their ras-web-vX.Y.Z.zip), as their pages (app/X.Y/).
+      - name: The pages of the earlier versions
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        working-directory: web
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/versions.mjs
       # The reference site, with the playground in playground/ (_site/).
       - name: Build and check the reference site
         working-directory: tools/docs
