@@ -764,6 +764,7 @@
             td.cell = cell;
             td.r = r;
             td.c = c;
+            if (v.pbAreas && outsidePages(v, r, c)) td.classList.add("pbout");
             if (r < fr || c < fc) {
                 td.classList.add("frz");
                 if (r < fr) td.classList.add("fzr");

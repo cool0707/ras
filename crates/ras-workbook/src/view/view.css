@@ -1224,7 +1224,14 @@ body.panesizing { cursor: col-resize; user-select: none; }
    keep their pixels at any zoom (--pz). */
 .pbpages { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
 .pbpages > div { position: absolute; box-sizing: border-box; }
-.pbshade { background: #a0a0a0; }
+/* (Under the cells, as Excel draws what is not printed: the cells there show their text and
+   their borders on the gray, without their fills and gridlines, td.pbout; the objects are over
+   it.) */
+.sheetwrap.pbview { isolation: isolate; }
+.pbshade { background: #a0a0a0; z-index: -1; }
+.pbview td.pbout { background-color: transparent !important; background-image: var(--bdi, none) !important; background-size: var(--bds, auto) !important; background-position: var(--bdp, 0 0) !important; box-shadow: none !important; }
+.pbview td.frz.pbout { background-color: #a0a0a0 !important; }
+.pbview td.pbout.pat::before { display: none; }
 .pbarea { outline: calc(3px * var(--pz, 1)) solid #0000d0; outline-offset: calc(-1.5px * var(--pz, 1)); }
 .pbbreak.h { border-top: calc(2px * var(--pz, 1)) dashed #0000d0; margin-top: calc(-1px * var(--pz, 1)); }
 .pbbreak.v { border-left: calc(2px * var(--pz, 1)) dashed #0000d0; margin-left: calc(-1px * var(--pz, 1)); }

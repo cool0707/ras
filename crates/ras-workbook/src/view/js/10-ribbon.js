@@ -47,6 +47,20 @@
         }
         showPageTools();
     }
+    // 改ページ プレビュー: the cells outside the areas printed (td.pbout), which show their text
+    // and borders on the gray without their fills and gridlines, as Excel's. `areas`: null when
+    // the sheet is not shown so.
+    function markOutside(v, areas) {
+        const list = areas ? areas.map((a) => [a.r1, a.c1, a.r2, a.c2]) : null;
+        const key = list ? JSON.stringify(list) : "";
+        if ((v.pbKey || "") === key) return;
+        v.pbKey = key;
+        v.pbAreas = list;
+        for (const td of v.wrap.querySelectorAll("tbody td")) td.classList.toggle("pbout", !!list && outsidePages(v, td.r, td.c));
+    }
+    function outsidePages(v, r, c) {
+        return !v.pbAreas.some(([r1, c1, r2, c2]) => r >= r1 && r <= r2 && c >= c1 && c <= c2);
+    }
     // 改ページ プレビュー: outside the pages gray; the pages framed in blue, the breaks Excel
     // works out dashed and those set by hand solid, "1 ページ" in the middle of each (numbered
     // down, then across, as the page order says).
@@ -56,6 +70,7 @@
         layer.textContent = "";
         const on = viewMode(v.sheet) === "pageBreakPreview";
         v.wrap.classList.toggle("pbview", on);
+        markOutside(v, on ? (v.sheet.pages || { areas: [] }).areas : null);
         if (!on || !v.nrows || !v.ncols) return;
         const [x0, y0] = [columnLeft(v, 0), rowTop(v, 0)];
         const [W, H] = [columnLeft(v, v.ncols) - x0, rowTop(v, v.nrows) - y0];
@@ -518,6 +533,18 @@
         const tabs = ribbon.appendChild(el("div", "rtabs"));
         tabs.setAttribute("role", "tablist");
         const body = ribbon.appendChild(el("div", "rbody"));
+        // ファイル (RAS on web, `window.RAS_FILE_MENU`): the page that holds this one opens its
+        // menu (open, save, the macros…) under the tab, as Excel's ファイル.
+        if (window.RAS_FILE_MENU && vscode) {
+            const file = tabs.appendChild(el("button", "rtab file", T("ファイル", "File")));
+            file.type = "button";
+            file.setAttribute("aria-haspopup", "menu");
+            file.addEventListener("click", () => {
+                if (entry) commit(null);
+                const r = file.getBoundingClientRect();
+                vscode.postMessage({ type: "fileMenu", x: r.left, y: r.bottom });
+            });
+        }
         // The grid keeps the keys: a click on a button does not take them.
         ribbon.addEventListener("mousedown", (e) => {
             if (!e.target.closest("select, input")) e.preventDefault();

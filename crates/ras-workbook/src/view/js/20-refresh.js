@@ -269,7 +269,8 @@
     // A sheet the program printed (`PrintOut`, `PrintPreview`; RAS on web): shown, then its
     // print preview, or the browser's print dialog with its pages.
     function printSheet(m) {
-        const sheet = data.sheets.find((s) => s.name === m.sheet);
+        // (No sheet named: the one shown, as ファイル > 印刷 of RAS on web's menu.)
+        const sheet = m.sheet == null && view ? view.sheet : data.sheets.find((s) => s.name === m.sheet);
         if (!sheet) return;
         if (!view || view.sheet !== sheet) {
             if (!hasTab(sheet)) return;
