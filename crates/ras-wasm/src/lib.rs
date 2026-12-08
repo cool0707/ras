@@ -947,6 +947,94 @@ pub fn view_page_data(
     Ok(data.to_string())
 }
 
+/// [`view_page_data`] of the editable page (`editable`: true, no `before`) drawn sooner: only the
+/// sheet `sheet` (else the first visible) with its cells, the others `pending` until
+/// [`view_page_sheets`] gives them.
+#[wasm_bindgen(js_name = viewPageFirst)]
+pub fn view_page_first(
+    bytes: &[u8],
+    name: &str,
+    excel: Option<bool>,
+    sheet: Option<String>,
+) -> Result<String, JsError> {
+    let mut b = saved_book(bytes)?;
+    let count = b.book.sheet_count();
+    let named = |i: usize| b.book.sheet_name(i).unwrap_or_default().to_string();
+    let first = sheet
+        .filter(|s| (0..count).any(|i| named(i) == *s))
+        .or_else(|| (0..count).find(|&i| b.book.visible(i) == -1).map(named))
+        .unwrap_or_else(|| named(0));
+    let limits = view_limits(excel);
+    let mut drawn = Drawn {
+        bytes: bytes.to_vec(),
+        key: drawn_key(limits, None),
+        cache: Default::default(),
+    };
+    let parted = view::Parted::default();
+    let mut data = view::data_first(
+        &mut b.book,
+        name,
+        Some(bytes),
+        Some(limits),
+        None,
+        Some(&mut drawn.cache),
+        &first,
+        &parted,
+    )
+    .map_err(err)?;
+    data["editable"] = true.into();
+    data["host"] = "parent".into();
+    data["functions"] = view::functions();
+    data["iconSets"] = view::icon_sets();
+    if excel == Some(true) {
+        excel_data(&mut data, bytes);
+    }
+    DRAWN.with(|d| *d.borrow_mut() = Some(drawn));
+    PARTED.with(|p| *p.borrow_mut() = Some((bytes.to_vec(), parted)));
+    keep_read(bytes, b);
+    Ok(data.to_string())
+}
+
+/// The sheets `names` of the workbook [`view_page_first`] drew of the file `bytes`, as
+/// `{ sheets, images, imagesFrom }` (the pictures they add to those given before). An error
+/// when it drew another file since (the page is then drawn again whole).
+#[wasm_bindgen(js_name = viewPageSheets)]
+pub fn view_page_sheets(
+    bytes: &[u8],
+    names: Vec<String>,
+    excel: Option<bool>,
+) -> Result<String, JsError> {
+    let parted = PARTED
+        .with(|p| p.borrow_mut().take())
+        .filter(|(b, _)| b.as_slice() == bytes);
+    let read = READ
+        .with(|r| r.borrow_mut().take())
+        .filter(|(b, _)| b.as_slice() == bytes);
+    let (Some((pb, parted)), Some((rb, mut kept))) = (parted, read) else {
+        return Err(JsError::new("the workbook drawn changed"));
+    };
+    let limits = view_limits(excel);
+    let key = drawn_key(limits, None);
+    let mut drawn = DRAWN
+        .with(|d| d.borrow_mut().take())
+        .filter(|d| d.key == key && d.bytes.as_slice() == bytes);
+    let out = view::sheets_part(
+        &mut kept.book,
+        bytes,
+        Some(limits),
+        None,
+        drawn.as_mut().map(|d| &mut d.cache),
+        &names,
+        &parted,
+    );
+    if drawn.is_some() {
+        DRAWN.with(|d| *d.borrow_mut() = drawn);
+    }
+    PARTED.with(|p| *p.borrow_mut() = Some((pb, parted)));
+    READ.with(|r| *r.borrow_mut() = Some((rb, kept)));
+    Ok(out.map_err(err)?.to_string())
+}
+
 /// The page of the data [`view_page_data`] or [`view_run_data`] gave.
 #[wasm_bindgen(js_name = viewPageOf)]
 pub fn view_page_of(data: &str) -> Result<String, JsError> {
@@ -1178,6 +1266,8 @@ thread_local! {
     static READ: std::cell::RefCell<Option<(Vec<u8>, Kept)>> = const { std::cell::RefCell::new(None) };
     /// The sheets of the workbook drawn last, for drawing it again after an edit.
     static DRAWN: std::cell::RefCell<Option<Drawn>> = const { std::cell::RefCell::new(None) };
+    /// The file drawn first in part ([`view_page_first`]), and what its parts share.
+    static PARTED: std::cell::RefCell<Option<(Vec<u8>, view::Parted)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The sheets drawn of a workbook file (`bytes`), as drawn with `key` (the rows and columns
@@ -1186,6 +1276,14 @@ struct Drawn {
     bytes: Vec<u8>,
     key: String,
     cache: ras_workbook::view::SheetCache,
+}
+
+/// What the sheets kept in [`DRAWN`] were drawn with: the rows and columns, the controls.
+fn drawn_key(limits: (u32, u32), controls: Option<&Json>) -> String {
+    format!(
+        "{limits:?}\n{}",
+        controls.map(Json::to_string).unwrap_or_default()
+    )
 }
 
 /// `view::data_with` of the page drawn after an edit: the sheets the edit left as they were
@@ -1197,10 +1295,7 @@ fn data_drawn(
     limits: (u32, u32),
     controls: Option<&Json>,
 ) -> Result<Json, JsError> {
-    let key = format!(
-        "{limits:?}\n{}",
-        controls.map(Json::to_string).unwrap_or_default()
-    );
+    let key = drawn_key(limits, controls);
     let mut drawn = DRAWN
         .with(|d| d.borrow_mut().take())
         .filter(|d| d.key == key && d.bytes.as_slice() == bytes)
@@ -1230,8 +1325,15 @@ fn keep_read(bytes: &[u8], b: Kept) {
         let mut r = r.borrow_mut();
         // (The bytes of the file kept before, when they are the same: not copied again.)
         let bytes = match r.take() {
-            Some((was, _)) if was.as_slice() == bytes => was,
-            _ => bytes.to_vec(),
+            Some((was, old)) => {
+                ras_workbook::patch::release_later(old.book);
+                if was.as_slice() == bytes {
+                    was
+                } else {
+                    bytes.to_vec()
+                }
+            }
+            None => bytes.to_vec(),
         };
         *r = Some((bytes, b));
     });
@@ -1312,6 +1414,50 @@ mod tests {
                 .unwrap()
                 .contains(&json!("Main.hello"))
         );
+    }
+
+    #[test]
+    fn draws_the_sheets_in_parts_as_whole() {
+        use ras_workbook::RangeRef;
+        let mut b = book::Book::new_book();
+        for (i, name) in ["B", "C"].iter().enumerate() {
+            b.add_sheet(i + 1, Some(name)).unwrap();
+        }
+        for si in 0..3 {
+            let rows: Vec<Vec<book::Val>> = (0..40)
+                .map(|r| {
+                    vec![
+                        book::Val::Num((r * (si + 1)) as f64),
+                        book::Val::Text(format!("s{si}r{r}")),
+                    ]
+                })
+                .collect();
+            b.set_values(si, RangeRef::parse("A1:B40").unwrap(), &rows)
+                .unwrap();
+        }
+        let bytes = b.to_bytes().unwrap();
+        let whole: Json = serde_json::from_str(
+            &view_page_data(&bytes, "b.xlsx", None, "", true, Some(true)).unwrap_or_default(),
+        )
+        .unwrap();
+        let first: Json = serde_json::from_str(
+            &view_page_first(&bytes, "b.xlsx", Some(true), None).unwrap_or_default(),
+        )
+        .unwrap();
+        let sheets = first["sheets"].as_array().unwrap();
+        assert_eq!(sheets.len(), 3);
+        // The first visible sheet with its cells, the others to come.
+        assert_eq!(sheets[0], whole["sheets"][0]);
+        assert!(sheets[1]["pending"] == true && sheets[2]["pending"] == true);
+        assert_eq!(sheets[1]["name"], "B");
+        for (i, name) in ["B", "C"].iter().enumerate() {
+            let part: Json = serde_json::from_str(
+                &view_page_sheets(&bytes, vec![name.to_string()], Some(true)).unwrap_or_default(),
+            )
+            .unwrap();
+            assert_eq!(part["sheets"][0], whole["sheets"][i + 1], "{name}");
+            assert_eq!(part["imagesFrom"], 0);
+        }
     }
 
     #[test]

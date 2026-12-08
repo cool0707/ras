@@ -210,7 +210,8 @@
         const v = view;
         const before = [v.nrows, v.ncols, v.head];
         while (v.ncols <= c && v.ncols < v.sheet.maxCols) v.addCol(v.ncols);
-        while (v.nrows <= r && v.nrows < v.sheet.maxRows) v.addRow(v.nrows);
+        // (The rows far before r without their cells: drawn with them as they are scrolled to.)
+        while (v.nrows <= r && v.nrows < v.sheet.maxRows) v.addRow(v.nrows, v.nrows < r - 2 * DRY);
         if (v.nrows === before[0] && v.ncols === before[1]) return;
         v.sizeHead();
         if (v.ncols !== before[1]) refreshOverflow(v, before[1]);
@@ -223,6 +224,7 @@
         if (o) [r, c] = o;
         const tr = view.trs.get(r);
         if (!tr) return null;
+        if (tr.dry) view.wetRow(r);
         for (const td of tr.children) if (td.c === c) return td;
         return null;
     }
@@ -411,7 +413,8 @@
         while (v.ncols < v.sheet.maxCols && v.head + v.width < (x + g.clientWidth) / z) v.addCol(v.ncols);
         let tall = v.table.offsetHeight;
         while (v.nrows < v.sheet.maxRows && tall < (y + g.clientHeight) / z) {
-            v.addRow(v.nrows);
+            // (Those far above where it was without their cells.)
+            v.addRow(v.nrows, tall < y / z - 2 * g.clientHeight / z - AHEAD);
             tall += Math.max(0, height(v.sheet, v.nrows - 1));
         }
         v.sizeHead();
@@ -419,6 +422,7 @@
         g.scrollLeft = x;
         g.scrollTop = y;
         v.fill();
+        v.hydrate();
         if (v.ncols !== before[1]) refreshOverflow(v, before[1]);
         if (v.head !== before[2]) placeObjects(v);
         drawBoxes();

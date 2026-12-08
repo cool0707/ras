@@ -53,6 +53,8 @@
     const HEAD_H = 24;
     // How far past the visible part the grid is kept drawn (px).
     const AHEAD = 400;
+    // The rows of a block drawn with or without its cells together (see `v.hydrate`).
+    const DRY = 64;
 
     // What is kept when the page is drawn again (the editor redraws it at every stop).
     // The editor is VS Code's (its webview), or, with `host: "parent"`, the page that holds this
@@ -587,6 +589,12 @@
         $("note").hidden = !sheet.truncated;
         const all = data.excel ? "" : T("（--all ですべて表示します）", " (--all shows everything)");
         $("note").textContent = sheet.truncated ? T(`使用範囲 ${sheet.usedRange} のうち、${sheet.rows} 行 × ${sheet.cols} 列までを表示しています${all}`, `Showing up to ${sheet.rows} rows × ${sheet.cols} columns of the used range ${sheet.usedRange}${all}`) : "";
+        if (sheet.pending) {
+            // (Not read yet: the host reads it first, and posts it to be drawn.)
+            $("note").hidden = false;
+            $("note").textContent = T("シートを読み込んでいます…", "Loading the sheet…");
+            vscode.postMessage({ type: "needSheet", name: sheet.name });
+        }
         for (const b of $("tabs").children) b.classList.toggle("on", b.sheet === sheet);
         const cells = new Map();
         const filled = new Set();
@@ -981,8 +989,74 @@
             if (td.c < fc) td.style.left = `${(v.lefts[td.c] || 0) + v.head}px`;
         }
 
-        function addRow(r) {
+        // ---- a large sheet: the rows far from the window without their cells (`dry`), drawn
+        // with them again as they come near it (`v.wet`), so that the grid stays as light as what
+        // is seen whatever was scrolled through. By blocks of DRY rows; never the blocks a merged
+        // cell reaches into from another one, nor those of the frozen rows.
+        const keepWet = new Set();
+        for (const m of sheet.merges) {
+            const [b1, b2] = [Math.floor(m[0] / DRY), Math.floor(m[2] / DRY)];
+            if (b1 !== b2) for (let b = b1; b <= b2; b++) keepWet.add(b);
+        }
+        for (let b = 0; b * DRY < fr; b++) keepWet.add(b);
+        v.ys = []; // the top of each row from the first's (as far as drawn)
+        v.tall = 0; // of the rows drawn
+        v.wets = new Set(); // the blocks with rows drawn with their cells
+
+        // The rows r1..r2 drawn with their cells (those drawn without them).
+        function wet(r1, r2) {
+            let lo = -1;
+            for (let r = Math.max(0, r1); r <= r2 && r < v.nrows; r++) {
+                const tr = v.trs.get(r);
+                if (!tr || !tr.dry) continue;
+                tr.dry = false;
+                v.cols.forEach((c, i) => makeCell(tr, r, c, i));
+                v.wets.add(Math.floor(r / DRY));
+                if (lo < 0) lo = r;
+            }
+            if (lo >= 0 && v.drawn) overflow(v, lo, r2);
+        }
+        // The block b's rows without their cells.
+        function dry(b) {
+            for (let r = b * DRY; r < (b + 1) * DRY && r < v.nrows; r++) {
+                const tr = v.trs.get(r);
+                if (!tr || tr.dry) continue;
+                while (tr.lastChild && tr.lastChild !== tr.firstChild) {
+                    const td = tr.lastChild;
+                    v.byAddress.delete(address(td.r, td.c));
+                    v.pats.delete(td);
+                    td.remove();
+                }
+                tr.dry = true;
+            }
+            v.wets.delete(b);
+        }
+        // The row r's block drawn with its cells.
+        v.wetRow = (r) => wet(Math.floor(r / DRY) * DRY, Math.floor(r / DRY) * DRY + DRY - 1);
+        v.wetRows = wet;
+        // The blocks near the window drawn with their cells, those far from it without.
+        v.hydrate = function hydrate() {
+            if (v.nrows <= DRY * 8) return;
+            const z = v.zoom || 1;
+            const [top, bottom] = [grid.scrollTop / z, (grid.scrollTop + grid.clientHeight) / z];
+            const screen = grid.clientHeight / z;
+            const near = (b, by) => {
+                const e = (b + 1) * DRY;
+                return (e < v.nrows ? v.ys[e] : v.tall) >= top - by && v.ys[b * DRY] <= bottom + by;
+            };
+            const n = Math.ceil(v.nrows / DRY);
+            for (let b = 0; b < n; b++) if (near(b, screen + AHEAD)) wet(b * DRY, b * DRY + DRY - 1);
+            // (Not the active cell's, nor the one typed into.)
+            const pinned = new Set();
+            if (sel) pinned.add(Math.floor((sel.ar !== undefined ? sel.ar : sel.nr) / DRY));
+            if (activeTd) pinned.add(Math.floor(activeTd.r / DRY));
+            for (const b of [...v.wets]) if (!keepWet.has(b) && !pinned.has(b) && !near(b, 4 * screen + AHEAD)) dry(b);
+        };
+
+        // `dry`: without its cells (a row far from the window).
+        function addRow(r, dry = false) {
             v.nrows = r + 1;
+            v.ys[r] = v.tall;
             const h = height(sheet, r);
             if (!(h > 0)) {
                 // A hidden row: the row before it is marked.
@@ -990,6 +1064,7 @@
                 if (last) last[1].classList.add("gap");
                 return;
             }
+            v.tall += h;
             const tr = body.appendChild(el("tr"));
             tr.style.height = `${h}px`;
             const th = tr.appendChild(el("th", null, String(r + 1)));
@@ -998,7 +1073,11 @@
                 th.classList.add("fzr");
                 th.style.top = `${v.tops[r] || 0}px`;
             }
-            v.cols.forEach((c, i) => makeCell(tr, r, c, i));
+            if (dry && !keepWet.has(Math.floor(r / DRY))) tr.dry = true;
+            else {
+                v.cols.forEach((c, i) => makeCell(tr, r, c, i));
+                v.wets.add(Math.floor(r / DRY));
+            }
             v.rows.push([r, tr]);
             v.trs.set(r, tr);
         }
@@ -1022,7 +1101,7 @@
             const i = v.cols.length;
             v.cols.push(c);
             v.width += w;
-            for (const [r, tr] of v.rows) makeCell(tr, r, c, i);
+            for (const [r, tr] of v.rows) if (!tr.dry) makeCell(tr, r, c, i);
         }
 
         // The row headers as wide as Excel draws them for the largest row number: 29 px with their
@@ -1093,7 +1172,11 @@
         const zoom = zooms[sheet.name] || sheet.zoom || 100;
         if (zoom !== 100) setZoom(zoom, false, true);
         else showZoom();
-        draw.find = (a) => v.byAddress.get(a);
+        draw.find = (a) => {
+            const at = !v.byAddress.has(a) && parse(a);
+            if (at) v.wetRow(at[0]);
+            return v.byAddress.get(a);
+        };
         // The selection the sheet had (at first, the one saved in the file, else A1).
         let was = sels[sheet.name];
         if (!was && sheet.selection) {
@@ -1105,13 +1188,13 @@
 
     // Text that runs over empty cells hides their gridlines, as far as it reaches; it stops at the
     // first cell that is not empty.
-    // `from`: the rows from it (those drawn after the others).
-    function overflow(v, from = 0) {
+    // `from`: the rows from it (those drawn after the others), to `to`.
+    function overflow(v, from = 0, to = Infinity) {
         const sheet = v.sheet;
         const cells = v.filled;
         const runs = [];
         for (const [r, tr] of v.rows) {
-            if (r < from) continue;
+            if (r < from || r > to || tr.dry) continue;
             for (const td of tr.querySelectorAll("td.ov")) {
                 const c = td.c;
                 const left = td.classList.contains("ovl");

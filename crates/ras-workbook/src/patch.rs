@@ -2598,7 +2598,20 @@ impl Kept {
     }
 }
 
-/// Drops the workbooks the edits were done with ([`apply_keeping_book`]).
+/// Keeps `book` to be dropped later ([`release_garbage`]), when the page is idle: dropping a
+/// large workbook takes long.
+pub fn release_later(book: Book) {
+    // (A few at most: where nothing drops them, the oldest now.)
+    let old = GARBAGE.with(|g| {
+        let mut g = g.borrow_mut();
+        g.push(book);
+        let over = g.len().saturating_sub(3);
+        g.drain(..over).collect::<Vec<_>>()
+    });
+    drop(old);
+}
+
+/// Drops the workbooks kept to be dropped later ([`release_later`], the edits').
 pub fn release_garbage() {
     let list = GARBAGE.with(|g| std::mem::take(&mut *g.borrow_mut()));
     drop(list);
@@ -4343,7 +4356,7 @@ fn apply_group(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, bool)> {
     )?;
     verify(&out, &after)?;
     if KEEP_VERIFIED.with(|k| k.get()) {
-        GARBAGE.with(|g| g.borrow_mut().push(book));
+        release_later(book);
     }
     Ok((out, resized))
 }
@@ -4547,6 +4560,20 @@ impl<'a> Pack<'a> {
 
 const WORKBOOK: &str = "xl/workbook.xml";
 
+thread_local! {
+    /// The sheets what reads the sheets of a file for the page reads ([`with_sheets_read`]).
+    static SHEETS_READ: std::cell::RefCell<Option<HashSet<String>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `f`, with what reads the sheets of a file (the rules, the protections, ... of the page)
+/// reading only the sheets `names` (the others as if they had none).
+pub(crate) fn with_sheets_read<T>(names: HashSet<String>, f: impl FnOnce() -> T) -> T {
+    let was = SHEETS_READ.with(|s| s.replace(Some(names)));
+    let out = f();
+    SHEETS_READ.with(|s| *s.borrow_mut() = was);
+    out
+}
+
 /// The parts of the sheets, by the names on their tabs.
 fn sheet_parts(pack: &mut Pack, workbook: &str) -> Result<HashMap<String, String>> {
     let rels = pack.rels(WORKBOOK)?;
@@ -4559,6 +4586,9 @@ fn sheet_parts(pack: &mut Pack, workbook: &str) -> Result<HashMap<String, String
         ) else {
             continue;
         };
+        if !SHEETS_READ.with(|s| s.borrow().as_ref().is_none_or(|s| s.contains(&name))) {
+            continue;
+        }
         if let Some((_, _, part)) = rels.iter().find(|r| r.0 == id) {
             out.insert(name, part.clone());
         }

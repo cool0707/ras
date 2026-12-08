@@ -51,6 +51,34 @@
         afterDrawn(target);
         return true;
     }
+    // The sheets read after the page was drawn (RAS on web draws the workbook with the sheet
+    // shown first, the others `pending`): `{ type: "sheets", sheets, images, imagesFrom }`, in
+    // place of them; the one shown drawn again. False when out of step.
+    function fillSheets(m) {
+        const images = data.images || (data.images = []);
+        if (m.imagesFrom !== images.length) return false;
+        for (const src of m.images || []) images.push(src);
+        let shown = null;
+        for (const s of m.sheets) {
+            const i = data.sheets.findIndex((x) => x.name === s.name && x.pending);
+            if (i < 0) continue;
+            const was = data.sheets[i];
+            if (view && view.sheet === was) shown = s;
+            data.sheets[i] = s;
+            // (The tabs as they are, scrolled as they are: the sheet of its tab.)
+            for (const b of $("tabs").children) if (b.sheet === was) b.sheet = s;
+        }
+        if (shown) {
+            const g = $("grid");
+            const at = [g.scrollLeft, g.scrollTop];
+            draw(shown);
+            scrollTo(at[0], at[1]);
+            afterDrawn(shown);
+        } else if (view) {
+            for (const b of $("tabs").children) b.classList.toggle("on", b.sheet === view.sheet);
+        }
+        return true;
+    }
     // A sheet the program printed (`PrintOut`, `PrintPreview`; RAS on web): shown, then its
     // print preview, or the browser's print dialog with its pages.
     function printSheet(m) {
@@ -67,6 +95,10 @@
     window.addEventListener("message", (e) => {
         const m = e.data;
         if (m && m.type === "print") return printSheet(m);
+        if (m && m.type === "sheets" && Array.isArray(m.sheets)) {
+            if (!fillSheets(m)) vscode.postMessage({ type: "redraw" });
+            return;
+        }
         if (!m || m.type !== "data" || !m.data || !Array.isArray(m.data.sheets)) return;
         // (Out of step: the host makes the page again.)
         if (!refresh(m.data)) vscode.postMessage({ type: "redraw" });

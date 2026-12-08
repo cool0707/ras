@@ -235,6 +235,8 @@
         const group = table.appendChild(v.table.querySelector("colgroup").cloneNode(true));
         group.firstChild.remove();
         const body = table.appendChild(el("tbody"));
+        // (The rows without their cells drawn with them, to be copied.)
+        if (v.wetRows) v.wetRows(r0, r2);
         for (let r = r0; r <= r2; r++) {
             const tr = v.trs.get(r);
             if (!tr) continue;

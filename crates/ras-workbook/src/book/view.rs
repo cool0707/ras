@@ -1382,6 +1382,37 @@ impl Book {
         Ok(out)
     }
 
+    /// A sheet as the page has it before it is read (`pending`): its tab (name, visibility,
+    /// colour) and an empty grid, drawn as [`Book::sheet_view`] draws it.
+    pub fn sheet_stub(&mut self, si: usize) -> Json {
+        let font = self.default_font();
+        let mut out = json!({
+            "name": self.sheet_name(si).unwrap_or_default(),
+            "codeName": self.code_name(si),
+            "visible": crate::dump::visible_name(self.visible(si)),
+            "tabColor": self.tab_color(si).map(|c| { let c = c as u32; format!("#{:02x}{:02x}{:02x}", c & 0xff, (c >> 8) & 0xff, (c >> 16) & 0xff) }),
+            "pending": true,
+            "font": { "name": font.0, "size": font.1, "css": font_family(&font.0) },
+        });
+        // (The rest: an empty grid. Parsed, as too long for `json!`.)
+        let rest: Json = serde_json::from_str(concat!(
+            r#"{"frozen": null, "zoom": null, "view": null, "pages": null, "selection": null,"#,
+            r#""split": null, "notes": [], "links": [], "usedRange": null, "rows": 1, "cols": 1,"#,
+            r#""truncated": false, "colWidths": [64.0], "rowHeights": [null], "rowStyles": {},"#,
+            r#""colStyles": [], "baseStyle": null, "rowFormats": {}, "colFormats": [],"#,
+            r#""customRows": [], "defaultWidth": 64.0, "defaultHeight": 20.0, "moreWidths": {},"#,
+            r#""moreHeights": {}, "maxRows": 1, "maxCols": 1, "gridLines": true, "objects": [],"#,
+            r#""styles": [""], "formats": [{}], "icons": {}, "cells": [], "merges": [],"#,
+            r#""spills": [], "filter": null, "filterColumns": {}, "tableFilters": [], "tables": [],"#,
+            r#""outline": null, "page": null, "printArea": "", "threads": []}"#
+        ))
+        .expect("the JSON of an empty grid");
+        if let (Some(o), Json::Object(rest)) = (out.as_object_mut(), rest) {
+            o.extend(rest);
+        }
+        out
+    }
+
     /// The workbook's default font (the Normal style's name and size).
     pub fn default_font(&self) -> (String, f64) {
         self.file
