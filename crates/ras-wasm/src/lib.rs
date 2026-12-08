@@ -809,12 +809,36 @@ fn err(e: String) -> JsError {
     JsError::new(&e)
 }
 
+/// `v` as JSON text (written straight into the text: quicker than `to_string` for the
+/// megabytes of a large workbook's cells).
+fn text(v: &Json) -> String {
+    serde_json::to_string(v).unwrap_or_default()
+}
+
 /// The workbook of the stand-in for Excel: the `Book` of the `ras_book` addon, for the browser.
 /// Files are bytes here (`fromBytes`, `toBytes`, `saveBytes`); the playground keeps them.
 #[wasm_bindgen]
 pub struct Book {
     inner: book::Book,
     saved_path: String,
+    /// What a page was given of the workbook to draw ([`Book::view_data`]), to give it only
+    /// what changes then ([`Book::view_changes`]).
+    viewed: Option<Viewed>,
+}
+
+/// What a page draws of a [`Book`] a program has open (RAS on web's macros).
+struct Viewed {
+    /// The workbook's name, and the file its drawings and input rules are read from.
+    name: String,
+    source: Vec<u8>,
+    /// What the sheets were drawn with (the rows and columns, the controls).
+    key: String,
+    cache: view::SheetCache,
+    /// The changes [`Book::view_changes`] could not give in part, for [`Book::view_data`] to
+    /// draw again only the sheets they are of.
+    left: Option<book::live::Changes>,
+    /// Whether nothing but the cells last given to [`Book::view_changes`] was written to.
+    only: bool,
 }
 
 #[wasm_bindgen]
@@ -824,6 +848,7 @@ impl Book {
         Ok(Book {
             inner: book::Book::open_bytes(data).map_err(err)?,
             saved_path: String::new(),
+            viewed: None,
         })
     }
 
@@ -831,6 +856,7 @@ impl Book {
         Book {
             inner: book::Book::new_book(),
             saved_path: String::new(),
+            viewed: None,
         }
     }
 
@@ -857,9 +883,198 @@ impl Book {
     /// its arguments; returns the JSON of its result.
     pub fn call(&mut self, method: &str, args: &str) -> Result<String, JsError> {
         let args: Vec<Json> = serde_json::from_str(args).map_err(|e| err(e.to_string()))?;
-        js::call(&mut self.inner, method, &args)
-            .map(|v| v.to_string())
+        // (What the call changed of the workbook's drawing is noted in it, when a page draws it.)
+        js::call_noting(&mut self.inner, method, &args)
+            .map(|v| text(&v))
             .map_err(err)
+    }
+
+    /// What a page draws of the workbook as it is now (as [`view_run_data`] gives it of its
+    /// file), for a program that has it open (RAS on web: the macros of a workbook): `drawings`
+    /// is the file its drawings are read from, `controls` the state the program gave its
+    /// controls. From then on what changes of the workbook is listed, for
+    /// [`Book::view_changes`] to give only that.
+    #[wasm_bindgen(js_name = viewData)]
+    pub fn view_data(
+        &mut self,
+        name: &str,
+        drawings: &[u8],
+        sheet: Option<String>,
+        controls: Option<String>,
+        run: Option<bool>,
+        excel: Option<bool>,
+    ) -> Result<String, JsError> {
+        let controls = controls_json(controls)?;
+        let limits = view_limits(excel);
+        let key = drawn_key(limits, controls.as_ref());
+        self.inner.track_changes();
+        // The sheets drawn before that did not change since are taken again.
+        let mut viewed = match self.viewed.take() {
+            Some(v) if v.key == key && v.name == name && v.source == drawings => v,
+            _ => Viewed {
+                name: name.to_string(),
+                source: drawings.to_vec(),
+                key,
+                cache: view::SheetCache::lending(),
+                left: Some(book::live::Changes {
+                    all: true,
+                    ..Default::default()
+                }),
+                only: false,
+            },
+        };
+        let mut changes = viewed.left.take().unwrap_or_default();
+        let more = self.inner.take_changes();
+        changes.all |= more.all;
+        changes.cells.extend(more.cells);
+        let b = &mut self.inner;
+        let focus = focus_of(b, sheet);
+        let data = view::live_data(
+            b,
+            name,
+            Some(drawings),
+            Some(limits),
+            controls.as_ref(),
+            &mut viewed.cache,
+            &changes,
+        )
+        .map_err(err);
+        // (Drawing calculates: nothing of it is a change to draw.)
+        b.take_changes();
+        let mut data = data?;
+        run_data(&mut data, focus, run, excel, drawings);
+        let out = text(&data);
+        // (Kept as they were written, not copied: megabytes for a large workbook.)
+        viewed.cache.keep_lent(&mut data);
+        self.viewed = Some(viewed);
+        Ok(out)
+    }
+
+    /// What changed of the workbook since the page was last given it ([`Book::view_data`], or
+    /// this): `{ "sheets": [...] }`, which the page draws again in part
+    /// (`{ type: "patch", patch }`; [`ras_workbook::view::patch`]). None when it has to be
+    /// given all of it again ([`Book::view_data`]): the controls are in another state, a sheet
+    /// is drawn from other cells, something else than cells changed.
+    ///
+    /// `sheet` and `ranges` (`"A1:B2,D4"`): the cells the user typed into, for
+    /// [`Book::view_only`] to tell whether the program wrote to others.
+    #[wasm_bindgen(js_name = viewChanges)]
+    pub fn view_changes(
+        &mut self,
+        controls: Option<String>,
+        excel: Option<bool>,
+        sheet: Option<String>,
+        ranges: Option<String>,
+    ) -> Result<Option<String>, JsError> {
+        let controls = controls_json(controls)?;
+        let limits = view_limits(excel);
+        let Some(mut viewed) = self.viewed.take() else {
+            return Ok(None);
+        };
+        let changes = self.inner.take_changes();
+        let typed: Vec<(usize, ras_workbook::RangeRef)> = match (&sheet, &ranges) {
+            (Some(sheet), Some(ranges)) => sheet_ranges(&self.inner, sheet, ranges),
+            _ => Vec::new(),
+        };
+        viewed.only = !changes.all
+            && changes.written.iter().all(|(si, r)| {
+                typed
+                    .iter()
+                    .any(|(ti, t)| ti == si && t.contains(r.start) && t.contains(r.end))
+            });
+        let patch = if viewed.key == drawn_key(limits, controls.as_ref()) {
+            view::patch(
+                &mut self.inner,
+                Some(&viewed.source),
+                Some(limits),
+                &mut viewed.cache,
+                &changes,
+            )
+            .map_err(err)
+        } else {
+            Ok(None)
+        };
+        self.inner.take_changes();
+        let out = match patch {
+            Ok(Some(patch)) => Ok(Some(text(&patch))),
+            Ok(None) => {
+                viewed.left = Some(changes);
+                Ok(None)
+            }
+            Err(e) => {
+                viewed.left = Some(book::live::Changes {
+                    all: true,
+                    ..Default::default()
+                });
+                Err(e)
+            }
+        };
+        self.viewed = Some(viewed);
+        out
+    }
+
+    /// Whether the program wrote to no other cells than those [`Book::view_changes`] was last
+    /// told the user typed into: what was typed can then be taken back by putting those cells
+    /// back ([`Book::restore_cells`]).
+    #[wasm_bindgen(getter, js_name = viewOnly)]
+    pub fn view_only(&self) -> bool {
+        self.viewed.as_ref().is_some_and(|v| v.only)
+    }
+
+    /// The cells of `ranges` (`"A1:B2,D4"`) of the sheet `sheet` as they are now, kept under
+    /// the number given: [`Book::restore_cells`] puts them back.
+    #[wasm_bindgen(js_name = saveCells)]
+    pub fn save_cells(&mut self, sheet: &str, ranges: &str) -> Result<u32, JsError> {
+        let list = sheet_ranges(&self.inner, sheet, ranges);
+        if list.is_empty() || list.iter().map(|(_, r)| r.count()).sum::<u64>() > 1_000_000 {
+            return Err(err(trf!(
+                "このセルの範囲は元に戻せません。",
+                "These cells cannot be put back."
+            )));
+        }
+        Ok(keep_undo(Undo::of(&self.inner, &list)))
+    }
+
+    /// Puts back the cells kept under `undo` ([`Book::save_cells`]; the formulas are calculated
+    /// again): the number to put them back with as they were just before (redo).
+    #[wasm_bindgen(js_name = restoreCells)]
+    pub fn restore_cells(&mut self, undo: u32) -> Result<u32, JsError> {
+        let Some(step) = UNDOS.with(|u| u.borrow_mut().1.remove(&undo)) else {
+            return Err(err(trf!(
+                "この操作はもう元に戻せません。",
+                "This step can no longer be undone."
+            )));
+        };
+        Ok(keep_undo(step.restore(&mut self.inner)))
+    }
+
+    /// Makes the edits `ops` (the page's, as [`edit_book`] takes them) on the workbook itself
+    /// when they only give formats to cells: the number to put the formats back with
+    /// ([`Book::restore_cells`]). None when they are other edits, which are made on the file.
+    #[wasm_bindgen(js_name = formatCells)]
+    pub fn format_cells(&mut self, ops: &str) -> Result<Option<u32>, JsError> {
+        use ras_workbook::patch::live;
+        let first = self.inner.sheet_name(0).map(str::to_string);
+        // (What cannot be read is told by the edit of the file.)
+        let Some(ops) = serde_json::from_str::<Json>(ops)
+            .ok()
+            .and_then(|json| ras_workbook::patch::parse_ops(&json, first.as_deref()).ok())
+        else {
+            return Ok(None);
+        };
+        if !live::formats_only(&ops) {
+            return Ok(None);
+        }
+        let ranges = live::format_ranges(&self.inner, &ops).map_err(err)?;
+        let undo = Undo::of_formats(&self.inner, &ranges);
+        match live::format_cells(&mut self.inner, &ops) {
+            Ok(()) => Ok(Some(keep_undo(undo))),
+            Err(e) => {
+                // (As it was: the formats given so far put back.)
+                undo.restore(&mut self.inner);
+                Err(err(e))
+            }
+        }
     }
 
     #[wasm_bindgen(js_name = isFunction)]
@@ -945,7 +1160,7 @@ pub fn view_page_data(
     excel: Option<bool>,
 ) -> Result<String, JsError> {
     let data = view_page_json(bytes, name, before, before_name, editable, excel)?;
-    Ok(data.to_string())
+    Ok(text(&data))
 }
 
 /// [`view_page_data`] of the editable page (`editable`: true, no `before`) drawn sooner: only the
@@ -993,7 +1208,7 @@ pub fn view_page_first(
     DRAWN.with(|d| *d.borrow_mut() = Some(drawn));
     PARTED.with(|p| *p.borrow_mut() = Some((bytes.to_vec(), parted)));
     keep_read(bytes, b);
-    Ok(data.to_string())
+    Ok(text(&data))
 }
 
 /// The sheets `names` of the workbook [`view_page_first`] drew of the file `bytes`, as
@@ -1055,7 +1270,7 @@ pub fn view_page_sheets(
     if read.is_some() {
         READ.with(|r| *r.borrow_mut() = read);
     }
-    Ok(out.map_err(err)?.to_string())
+    Ok(text(&out.map_err(err)?))
 }
 
 /// The page of the data [`view_page_data`] or [`view_run_data`] gave.
@@ -1172,7 +1387,7 @@ pub fn view_run_data(
     excel: Option<bool>,
 ) -> Result<String, JsError> {
     let data = view_run_json(bytes, name, drawings, sheet, controls, run, excel)?;
-    Ok(data.to_string())
+    Ok(text(&data))
 }
 
 fn view_run_json(
@@ -1186,24 +1401,8 @@ fn view_run_json(
 ) -> Result<Json, JsError> {
     let mut kept = saved_book(bytes)?;
     let b = &mut kept.book;
-    let controls: Option<Json> = match controls {
-        Some(t) => Some(serde_json::from_str(&t).map_err(|e| err(e.to_string()))?),
-        None => None,
-    };
-    let focus = sheet.and_then(|wanted| {
-        let count = b.sheet_count();
-        let by_code = (0..count).find(|&si| {
-            b.code_name(si)
-                .is_some_and(|c| c.eq_ignore_ascii_case(&wanted))
-        });
-        let si = by_code.or_else(|| {
-            (0..count).find(|&si| {
-                b.sheet_name(si)
-                    .is_some_and(|n| n.eq_ignore_ascii_case(&wanted))
-            })
-        })?;
-        b.sheet_name(si).map(str::to_string)
-    });
+    let controls = controls_json(controls)?;
+    let focus = focus_of(b, sheet);
     // (The sheets of the program's workbook taken again only when it is also the file the
     // drawings are read from: the file of an edit made on the page.)
     let mut data = if bytes == drawings {
@@ -1219,6 +1418,50 @@ fn view_run_json(
         )
         .map_err(err)?
     };
+    run_data(&mut data, focus, run, excel, drawings);
+    keep_read(bytes, kept);
+    Ok(data)
+}
+
+/// The state of the controls a program gave (JSON, as `Book.controls` gives it).
+fn controls_json(controls: Option<String>) -> Result<Option<Json>, JsError> {
+    match controls {
+        Some(t) => Ok(Some(
+            serde_json::from_str(&t).map_err(|e| err(e.to_string()))?,
+        )),
+        None => Ok(None),
+    }
+}
+
+/// The name of the sheet `sheet` names (by its code name, else by its name).
+fn sheet_named(b: &book::Book, wanted: &str) -> Option<usize> {
+    let count = b.sheet_count();
+    let by_code = (0..count).find(|&si| {
+        b.code_name(si)
+            .is_some_and(|c| c.eq_ignore_ascii_case(wanted))
+    });
+    by_code.or_else(|| {
+        (0..count).find(|&si| {
+            b.sheet_name(si)
+                .is_some_and(|n| n.eq_ignore_ascii_case(wanted))
+        })
+    })
+}
+
+/// The sheet the page of the run mode shows: `sheet` (its code name or name), by its name.
+fn focus_of(b: &book::Book, sheet: Option<String>) -> Option<String> {
+    let si = sheet_named(b, &sheet?)?;
+    b.sheet_name(si).map(str::to_string)
+}
+
+/// What the page of the run mode is given besides the workbook's sheets.
+fn run_data(
+    data: &mut Json,
+    focus: Option<String>,
+    run: Option<bool>,
+    excel: Option<bool>,
+    drawings: &[u8],
+) {
     if let Some(focus) = focus {
         data["active"] = focus.into();
         data["focus"] = true.into();
@@ -1229,10 +1472,28 @@ fn view_run_json(
     data["iconSets"] = view::icon_sets();
     data["run"] = run.unwrap_or(true).into();
     if excel == Some(true) {
-        excel_data(&mut data, drawings);
+        excel_data(data, drawings);
     }
-    keep_read(bytes, kept);
-    Ok(data)
+}
+
+/// The ranges `ranges` (`"A1:B2,D4"`) of the sheet `sheet` (its name, else its code name):
+/// those that can be read.
+fn sheet_ranges(b: &book::Book, sheet: &str, ranges: &str) -> Vec<(usize, ras_workbook::RangeRef)> {
+    let count = b.sheet_count();
+    let si = (0..count)
+        .find(|&si| {
+            b.sheet_name(si)
+                .is_some_and(|n| n.eq_ignore_ascii_case(sheet))
+        })
+        .or_else(|| sheet_named(b, sheet));
+    let Some(si) = si else {
+        return Vec::new();
+    };
+    ranges
+        .split(',')
+        .filter_map(|r| ras_workbook::RangeRef::parse(r.trim().replace('$', "").as_str()))
+        .map(|r| (si, r))
+        .collect()
 }
 
 /// `ras book edit`: the bytes of the workbook with the edits the page posted (JSON: one edit or
@@ -1317,6 +1578,40 @@ thread_local! {
 #[wasm_bindgen(js_name = takeLiveData)]
 pub fn take_live_data() -> Option<String> {
     LIVE_DATA.with(|d| d.borrow_mut().take())
+}
+
+/// The code names of the sheets of the workbook of the file `bytes`, in their order, as a JSON
+/// array (null for a sheet without one): of the workbook kept open of the file when there is
+/// one (the one drawn, the one typed into), which is not read again for it.
+#[wasm_bindgen(js_name = sheetCodeNames)]
+pub fn sheet_code_names(bytes: &[u8]) -> Result<String, JsError> {
+    let names = |b: &book::Book| -> String {
+        json!(
+            (0..b.sheet_count())
+                .map(|si| b.code_name(si))
+                .collect::<Vec<_>>()
+        )
+        .to_string()
+    };
+    let live = LIVE.with(|l| {
+        l.borrow_mut()
+            .as_mut()
+            .filter(|l| l.base() == bytes)
+            .map(|l| names(l.book()))
+    });
+    if let Some(out) = live {
+        return Ok(out);
+    }
+    let read = READ.with(|r| {
+        r.borrow()
+            .as_ref()
+            .filter(|(of, _)| of.as_slice() == bytes)
+            .map(|(_, k)| names(&k.book))
+    });
+    if let Some(out) = read {
+        return Ok(out);
+    }
+    Ok(names(&open(bytes)?))
 }
 
 /// The steps to undo kept at most (the page keeps 50 of each kind: twice that, and those it
@@ -1450,7 +1745,7 @@ fn live_drawn(
         // (Drawn whole: no sheet is left to be given in part.)
         PARTED.with(|p| *p.borrow_mut() = None);
         // (Large: taken apart from the answer, which the page reads as JSON.)
-        LIVE_DATA.with(|d| *d.borrow_mut() = Some(data.to_string()));
+        LIVE_DATA.with(|d| *d.borrow_mut() = Some(text(&data)));
         out["data"] = true.into();
     }
     drawn.cache.reuse.clear();
@@ -1500,7 +1795,7 @@ pub fn edit_live(
             Ok(Some(out))
         });
     LIVE.with(|l| *l.borrow_mut() = Some(live));
-    Ok(made?.unwrap_or_else(|| json!({ "live": false })).to_string())
+    Ok(text(&made?.unwrap_or_else(|| json!({ "live": false }))))
 }
 
 /// Undoes the edit [`edit_live`] gave the number `undo` for (or makes again the one
@@ -1528,7 +1823,7 @@ pub fn undo_live(
         out
     });
     LIVE.with(|l| *l.borrow_mut() = Some(live));
-    Ok(out?.to_string())
+    Ok(text(&out?))
 }
 
 /// Forgets the steps to undo `undos` (the page no longer keeps them).
@@ -1771,7 +2066,12 @@ mod tests {
         };
         let mut b = book::Book::new_book();
         let rows: Vec<Vec<book::Val>> = (0..5)
-            .map(|r| vec![book::Val::Num(f64::from(r)), book::Val::Text(format!("r{r}"))])
+            .map(|r| {
+                vec![
+                    book::Val::Num(f64::from(r)),
+                    book::Val::Text(format!("r{r}")),
+                ]
+            })
             .collect();
         b.set_values(0, RangeRef::parse("A1:B5").unwrap(), &rows)
             .unwrap();
@@ -1784,10 +2084,10 @@ mod tests {
         };
         let page = ok(view_page_first(&bytes, "b.xlsx", Some(true), None));
         assert_eq!(cell(&page, 1, 1), "r1");
-        // An edit of another kind is not taken.
+        // An edit of another kind is not taken (the format of a column is the column's).
         let no = ok(edit_live(
             &bytes,
-            r#"[{"op":"format","range":"A1","set":{"bold":true}}]"#,
+            r#"[{"op":"format","range":"A:A","set":{"bold":true}}]"#,
             "b.xlsx",
             Some(true),
         ));
@@ -1802,8 +2102,16 @@ mod tests {
         assert_eq!(typed["live"], true, "{typed}");
         let cells = typed["patch"]["sheets"][0]["cells"].as_array().unwrap();
         assert_eq!(cells.len(), 2, "{typed}");
-        assert!(cells.iter().any(|c| c["r"] == 1 && c["c"] == 1 && c["t"] == "typed"));
-        assert!(cells.iter().any(|c| c["r"] == 0 && c["c"] == 2 && c["t"] == "11"));
+        assert!(
+            cells
+                .iter()
+                .any(|c| c["r"] == 1 && c["c"] == 1 && c["t"] == "typed")
+        );
+        assert!(
+            cells
+                .iter()
+                .any(|c| c["r"] == 0 && c["c"] == 2 && c["t"] == "11")
+        );
         // Undone, and made again.
         let undone = ok(undo_live(
             &bytes,
@@ -1852,7 +2160,186 @@ mod tests {
             "b.xlsx",
             Some(true),
         ));
-        assert_eq!(more["patch"]["sheets"][0]["gone"], json!([[1, 1]]), "{more}");
+        assert_eq!(
+            more["patch"]["sheets"][0]["gone"],
+            json!([[1, 1]]),
+            "{more}"
+        );
+    }
+
+    #[test]
+    fn a_program_s_workbook_is_drawn_again_in_part() {
+        use ras_workbook::RangeRef;
+        let mut b = book::Book::new_book();
+        b.add_sheet(1, Some("Other")).unwrap();
+        let rows: Vec<Vec<book::Val>> = (0..5)
+            .map(|r| {
+                vec![
+                    book::Val::Num(f64::from(r)),
+                    book::Val::Text(format!("r{r}")),
+                ]
+            })
+            .collect();
+        b.set_values(0, RangeRef::parse("A1:B5").unwrap(), &rows)
+            .unwrap();
+        b.set_formulas(
+            0,
+            RangeRef::parse("C1").unwrap(),
+            &[vec![book::Val::Text("=A2*2".into())]],
+            false,
+        )
+        .unwrap();
+        let file = b.to_bytes().unwrap();
+        let mut own = Book::from_bytes(&file).unwrap_or_else(|_| panic!("opens"));
+        let ok = |r: Result<String, JsError>| -> Json {
+            serde_json::from_str(&r.unwrap_or_default()).unwrap()
+        };
+        let cell = |sheet: &Json, r: u64, c: u64| -> Json {
+            sheet["cells"]
+                .as_array()
+                .and_then(|l| l.iter().find(|x| x["r"] == r && x["c"] == c))
+                .map_or(Json::Null, |x| x["t"].clone())
+        };
+        let call = |own: &mut Book, method: &str, args: Json| {
+            own.call(method, &args.to_string()).unwrap_or_default()
+        };
+        let page = ok(own.view_data("b.xlsm", &file, None, None, None, Some(true)));
+        assert_eq!(page["run"], true);
+        assert_eq!(cell(&page["sheets"][0], 0, 2), "2");
+        // Nothing changed: nothing to draw.
+        let none = own
+            .view_changes(None, Some(true), None, None)
+            .unwrap_or_default();
+        assert_eq!(none.as_deref(), Some(r#"{"sheets":[]}"#));
+        // The cell typed into (as the run time writes it) and what is calculated from it.
+        let undo = own.save_cells("Sheet1", "A2").unwrap_or_default();
+        call(&mut own, "get", json!([0, 2, 1, 2, 1, "Value"]));
+        call(
+            &mut own,
+            "setWindow",
+            json!([0, "select", [3, 1, 3, 1, 3, 1]]),
+        );
+        call(&mut own, "setValues", json!([0, 2, 1, 2, 1, [[21]]]));
+        let patch = ok(own
+            .view_changes(None, Some(true), Some("Sheet1".into()), Some("A2".into()))
+            .map(Option::unwrap_or_default));
+        let sheet = &patch["sheets"][0];
+        assert_eq!(cell(sheet, 1, 0), "21", "{patch}");
+        assert_eq!(cell(sheet, 0, 2), "42", "{patch}");
+        assert_eq!(sheet["cells"].as_array().unwrap().len(), 2, "{patch}");
+        assert!(own.view_only());
+        // Put back, and typed again.
+        let again = own.restore_cells(undo).unwrap_or_default();
+        let patch = ok(own
+            .view_changes(None, Some(true), None, None)
+            .map(Option::unwrap_or_default));
+        assert_eq!(cell(&patch["sheets"][0], 1, 0), "1", "{patch}");
+        assert_eq!(cell(&patch["sheets"][0], 0, 2), "2", "{patch}");
+        own.restore_cells(again).unwrap_or_default();
+        let patch = ok(own
+            .view_changes(None, Some(true), None, None)
+            .map(Option::unwrap_or_default));
+        assert_eq!(cell(&patch["sheets"][0], 0, 2), "42", "{patch}");
+        // A handler that writes elsewhere: the typing cannot be taken back by its cells.
+        call(&mut own, "setValues", json!([0, 3, 1, 3, 1, [[5]]]));
+        call(
+            &mut own,
+            "setValues",
+            json!([0, 4, 2, 4, 2, [["by the program"]]]),
+        );
+        own.view_changes(None, Some(true), Some("Sheet1".into()), Some("A3".into()))
+            .unwrap_or_default();
+        assert!(!own.view_only());
+        // A format: the cells of its range again, with the format added to the sheet's.
+        call(
+            &mut own,
+            "setFormat",
+            json!([0, 2, 2, 2, 2, "font.bold", true]),
+        );
+        let patch = ok(own
+            .view_changes(None, Some(true), None, None)
+            .map(Option::unwrap_or_default));
+        let sheet = &patch["sheets"][0];
+        assert_eq!(cell(sheet, 1, 1), "r1", "{patch}");
+        assert_eq!(sheet["styles"].as_array().unwrap().len(), 1, "{patch}");
+        // The formats the page gives to cells: made on the workbook, and taken back.
+        let css = |patch: &Json, r: u32, c: u32| {
+            let sheet = &patch["sheets"][0];
+            let from = sheet["stylesFrom"].as_u64().unwrap_or(0);
+            sheet["cells"]
+                .as_array()
+                .and_then(|cells| cells.iter().find(|x| x["r"] == r && x["c"] == c))
+                .and_then(|x| x["s"].as_u64())
+                .and_then(|s| sheet["styles"][(s.saturating_sub(from)) as usize].as_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+        let edits = r##"[{"op":"format","sheet":"Sheet1","range":"A2:B2","set":{"italic":true,"fill":"#FFEE00"}}]"##;
+        let undo = own.format_cells(edits).unwrap_or_default().unwrap();
+        let patch = ok(own
+            .view_changes(None, Some(true), None, None)
+            .map(Option::unwrap_or_default));
+        assert!(css(&patch, 1, 0).contains("italic"), "{patch}");
+        assert!(css(&patch, 1, 0).contains("#FFEE00"), "{patch}");
+        let again = own.restore_cells(undo).unwrap_or_default();
+        let patch = ok(own
+            .view_changes(None, Some(true), None, None)
+            .map(Option::unwrap_or_default));
+        assert_eq!(cell(&patch["sheets"][0], 1, 0), "21", "{patch}");
+        // (Its style is one the page has already: none is added.)
+        assert_eq!(patch["sheets"][0]["styles"], json!([]), "{patch}");
+        own.restore_cells(again).unwrap_or_default();
+        let patch = ok(own
+            .view_changes(None, Some(true), None, None)
+            .map(Option::unwrap_or_default));
+        assert!(
+            patch["sheets"][0]["cells"]
+                .as_array()
+                .is_some_and(|c| !c.is_empty())
+        );
+        // Other edits, and the formats of whole columns, are made on the file.
+        for edits in [
+            r##"{"op":"format","sheet":"Sheet1","range":"A:A","set":{"bold":true}}"##,
+            r##"{"op":"insert","sheet":"Sheet1","range":"2:2"}"##,
+            "not JSON",
+        ] {
+            assert_eq!(own.format_cells(edits).unwrap_or_default(), None, "{edits}");
+        }
+        // Something else (a sheet added): all of it again, the sheets left as they were taken
+        // as they are.
+        call(&mut own, "addSheet", json!([2, "New"]));
+        assert_eq!(
+            own.view_changes(None, Some(true), None, None)
+                .unwrap_or_default(),
+            None
+        );
+        let page = ok(own.view_data(
+            "b.xlsm",
+            &file,
+            Some("New".into()),
+            None,
+            Some(false),
+            Some(true),
+        ));
+        assert_eq!(page["sheets"].as_array().unwrap().len(), 3);
+        assert_eq!(page["active"], "New");
+        assert_eq!(page["run"], false);
+        assert_eq!(cell(&page["sheets"][0], 3, 1), "by the program");
+        // The file, when it is asked for, has it all.
+        let written = own.to_bytes().unwrap_or_default();
+        let read: Json = serde_json::from_str(
+            &view_page_data(&written, "b.xlsx", None, "", true, Some(true)).unwrap_or_default(),
+        )
+        .unwrap();
+        assert_eq!(cell(&read["sheets"][0], 3, 1), "by the program");
+        assert_eq!(cell(&read["sheets"][0], 0, 2), "42");
+        let a2 = read["sheets"][0]["cells"]
+            .as_array()
+            .and_then(|cells| cells.iter().find(|x| x["r"] == 1 && x["c"] == 0))
+            .and_then(|x| x["s"].as_u64())
+            .and_then(|s| read["sheets"][0]["styles"][s as usize].as_str())
+            .unwrap_or_default();
+        assert!(a2.contains("italic") && a2.contains("#FFEE00"), "{a2}");
     }
 
     #[test]

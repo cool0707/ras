@@ -76,9 +76,14 @@ impl Page {
 
     fn draw(&mut self, changes: &crate::book::live::Changes) -> bool {
         let base = self.live.base().to_vec();
-        let patch =
-            crate::view::patch(self.live.book(), Some(&base), None, &mut self.cache, changes)
-                .unwrap();
+        let patch = crate::view::patch(
+            self.live.book(),
+            Some(&base),
+            None,
+            &mut self.cache,
+            changes,
+        )
+        .unwrap();
         match patch {
             Some(patch) => {
                 put(&mut self.data, &patch);
@@ -386,9 +391,8 @@ fn an_edit_refused_leaves_the_workbook_as_it_was() {
     assert!(page.live.edit(&ops).is_err());
     assert_eq!(page.live.write().unwrap(), bytes);
     // A value the rule allows: the cells it no longer refuses are told.
-    let (_, part) = page.edit(
-        r#"[{"op":"set","range":"C2","text":"50"},{"op":"validate","range":"C2"}]"#,
-    );
+    let (_, part) =
+        page.edit(r#"[{"op":"set","range":"C2","text":"50"},{"op":"validate","range":"C2"}]"#);
     assert!(part);
     page.check();
 }
@@ -413,7 +417,8 @@ fn the_file_written_is_the_one_an_edit_of_the_file_gives() {
     // Written once more with nothing typed since: the same file.
     assert_eq!(live.write().unwrap(), out);
     // And edited further from there.
-    live.edit(&ops(r#"{"op":"set","range":"C2","text":"3"}"#)).unwrap();
+    live.edit(&ops(r#"{"op":"set","range":"C2","text":"3"}"#))
+        .unwrap();
     let out = live.write().unwrap();
     let file = apply(&file, &ops(r#"{"op":"set","range":"C2","text":"3"}"#)).unwrap();
     assert_eq!(changed(&file, &out), Vec::<String>::new());
@@ -435,4 +440,72 @@ fn sheets_drawn_from_other_cells_are_drawn_whole() {
     } else {
         assert_eq!(normal(&page.data), normal(&fresh));
     }
+}
+
+#[test]
+fn formats_given_to_cells_are_drawn_in_part_and_undone() {
+    let bytes = plain();
+    let mut page = Page::open(&bytes);
+    let first = normal(&page.data);
+    // (Cells with values, empty cells, a cell next to formats of its own.)
+    let edits = [
+        r##"{"op":"format","range":"B2:C3","set":{"bold":true,"fill":"#DDEEFF"}}"##,
+        r##"{"op":"format","range":"A2:E5","set":{"border":"all"}}"##,
+        r##"[{"op":"set","range":"G2","text":"0.5"},{"op":"format","range":"G2","set":{"numberFormat":"0%"}}]"##,
+        r##"{"op":"format","range":"A1:B1","set":{"bold":false,"fontSize":14}}"##,
+    ];
+    let mut undos = Vec::new();
+    let mut file = bytes.clone();
+    for edit in edits {
+        let (undo, part) = page.edit(edit);
+        assert!(part, "{edit}");
+        undos.push(undo);
+        file = apply(&file, &Page::ops(edit)).unwrap();
+        // The file written is the one the edit of the file gives.
+        let out = page.check();
+        assert_eq!(changed(&file, &out), Vec::<String>::new(), "{edit}");
+    }
+    assert_eq!(page.shown("Sheet1", "G2"), "50%");
+    let edited = normal(&page.data);
+    // Undone from the last, the page shows the workbook as it was read.
+    let mut again = Vec::new();
+    while let Some(undo) = undos.pop() {
+        let (redo, part) = page.undo(undo);
+        assert!(part);
+        again.push(redo);
+        page.check();
+    }
+    assert_eq!(normal(&page.data), first);
+    // The file has the cells as it had them (a cell that had a format for a while has the
+    // workbook's own written out, which shows the same).
+    let out = page.check();
+    let written = view(&out);
+    same(&contents(&written), &contents(&view(&bytes)));
+    let sheet = &written["sheets"][0];
+    for cell in sheet["cells"].as_array().unwrap() {
+        if cell["r"] == 0 {
+            continue;
+        }
+        let css = cell["s"]
+            .as_u64()
+            .and_then(|s| sheet["styles"][s as usize].as_str())
+            .unwrap_or_default();
+        assert!(
+            !css.contains("bold") && !css.contains("border"),
+            "{cell}: {css}"
+        );
+    }
+    // And made again.
+    while let Some(redo) = again.pop() {
+        page.undo(redo);
+    }
+    assert_eq!(normal(&page.data), edited);
+    page.check();
+    // The formats of whole rows and columns are the rows' and the columns': on the file.
+    assert!(!Live::takes(&Page::ops(
+        r#"{"op":"format","range":"A:A","set":{"bold":true}}"#
+    )));
+    assert!(!Live::takes(&Page::ops(
+        r#"{"op":"format","range":"2:3","set":{"bold":true}}"#
+    )));
 }

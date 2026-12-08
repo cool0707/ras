@@ -1,10 +1,10 @@
-//! A workbook kept open by the page that edits it (RAS on web): what is typed into the cells is
-//! written into the workbook read, not into its file, which is written once it is needed (to
-//! save it, for an edit of something else than cells). Typing into a cell of a large workbook
-//! does not then read and write all of it.
+//! A workbook kept open by the page that edits it (RAS on web): what is typed into the cells and
+//! the formats given to them are written into the workbook read, not into its file, which is
+//! written once it is needed (to save it, for an edit of something else). Typing into a cell of
+//! a large workbook, or making it bold, does not then read and write all of it.
 
 use super::*;
-use crate::book::live::{Changes, Saved};
+use crate::book::live::{Changes, Saved, around};
 
 /// A workbook read from a file, and what was typed into its cells since.
 pub struct Live {
@@ -25,6 +25,98 @@ pub struct Live {
 /// The cells a group of edits wrote to as they were before it, to undo it ([`Live::undo`]).
 pub struct Undo {
     saved: Vec<Saved>,
+    /// The formats of the cells were changed: the cells around them are drawn again as well
+    /// (they draw the borders between them).
+    formats: bool,
+}
+
+/// The most cells whose formats are changed on the workbook kept open (more: on the file).
+const FORMATS_MOST: u64 = 20_000;
+
+/// Whether `op` gives formats to cells and to nothing else (no whole row or column, whose format
+/// is the row's or the column's own).
+fn formats(op: &Op) -> bool {
+    matches!(op, Op::Format { range, .. }
+        if !range.is_full_rows() && !range.is_full_cols() && range.count() <= FORMATS_MOST)
+}
+
+/// Whether the edits `ops` only give formats to cells ([`format_cells`] makes them).
+pub fn formats_only(ops: &[Op]) -> bool {
+    !ops.is_empty() && ops.iter().all(formats)
+}
+
+/// The cells the edits `ops` (those [`formats_only`] tells of) give formats to.
+pub fn format_ranges(book: &Book, ops: &[Op]) -> Result<Vec<(usize, RangeRef)>> {
+    ops.iter()
+        .filter_map(|op| match op {
+            Op::Format { sheet, range, .. } => Some((sheet, *range)),
+            _ => None,
+        })
+        .map(|(sheet, range)| Ok((sheet_index(book, sheet)?, range)))
+        .collect()
+}
+
+/// Makes the edits `ops` (those [`formats_only`] tells of) on `book`, a workbook a program has
+/// open: the cells are noted as changed ([`Book::take_changes`]). [`Undo::of`] of
+/// [`format_ranges`], taken before, puts the formats back.
+pub fn format_cells(book: &mut Book, ops: &[Op]) -> Result<()> {
+    let (mut written, mut moved) = (Vec::new(), None);
+    for op in ops {
+        if let Op::Format { sheet, range, .. } = op {
+            let si = sheet_index(book, sheet)?;
+            run(book, op, &mut written, &mut moved)?;
+            book.mark_changed(si, around(*range));
+        }
+    }
+    Ok(())
+}
+
+impl Undo {
+    /// The cells of `ranges` of `book` as they are now, to put them back after they were
+    /// written to otherwise than by [`Live::edit`] (a program that has the workbook open).
+    pub fn of(book: &Book, ranges: &[(usize, RangeRef)]) -> Undo {
+        Undo {
+            saved: ranges
+                .iter()
+                .map(|(si, r)| book.save_cells(*si, *r))
+                .collect(),
+            formats: false,
+        }
+    }
+
+    /// [`Undo::of`], of cells whose formats are changed.
+    pub fn of_formats(book: &Book, ranges: &[(usize, RangeRef)]) -> Undo {
+        Undo {
+            formats: true,
+            ..Undo::of(book, ranges)
+        }
+    }
+
+    /// Puts the cells back in `book`: what to put them back again with as they were just before
+    /// (redo).
+    pub fn restore(self, book: &mut Book) -> Undo {
+        let formats = self.formats;
+        Undo {
+            saved: self
+                .saved
+                .into_iter()
+                .rev()
+                .map(|s| {
+                    if formats {
+                        let (si, range) = s.at();
+                        book.mark_changed(si, around(range));
+                    }
+                    book.restore_cells(s)
+                })
+                .collect(),
+            formats,
+        }
+    }
+
+    /// The ranges it puts back.
+    pub fn ranges(&self) -> Vec<(usize, RangeRef)> {
+        self.saved.iter().map(Saved::at).collect()
+    }
 }
 
 impl Live {
@@ -49,17 +141,16 @@ impl Live {
     }
 
     /// Whether the edits `ops` are made on the workbook kept open: what is typed into cells
-    /// (and cells cleared), which changes nothing but those cells and what is calculated from
-    /// them.
+    /// (and cells cleared) and the formats given to cells, which change nothing but those cells
+    /// and what is calculated from them.
     pub fn takes(ops: &[Op]) -> bool {
-        ops.iter()
-            .any(|op| matches!(op, Op::Set { .. } | Op::Values { .. } | Op::Clear { .. }))
-            && ops.iter().all(|op| {
-                matches!(
-                    op,
-                    Op::Set { .. } | Op::Values { .. } | Op::Clear { .. } | Op::Validate { .. }
-                )
-            })
+        let cells = |op: &Op| {
+            matches!(op, Op::Set { .. } | Op::Values { .. } | Op::Clear { .. }) || formats(op)
+        };
+        ops.iter().any(cells)
+            && ops
+                .iter()
+                .all(|op| cells(op) || matches!(op, Op::Validate { .. }))
     }
 
     /// The file the workbook was read from (or written last).
@@ -79,9 +170,9 @@ impl Live {
     /// The cells the edit `op` writes to.
     fn target(book: &Book, op: &Op) -> Result<Option<(usize, RangeRef)>> {
         Ok(match op {
-            Op::Set { sheet, range, .. } | Op::Clear { sheet, range } => {
-                Some((sheet_index(book, sheet)?, *range))
-            }
+            Op::Set { sheet, range, .. }
+            | Op::Clear { sheet, range }
+            | Op::Format { sheet, range, .. } => Some((sheet_index(book, sheet)?, *range)),
             Op::Values { sheet, at, rows } => {
                 let width = rows.iter().map(Vec::len).max().unwrap_or(0);
                 if width == 0 {
@@ -103,10 +194,11 @@ impl Live {
         let mut saved: Vec<Saved> = Vec::new();
         let out = self.run(ops, &mut saved);
         JAPANESE_BOOK.with(|j| j.set(before));
+        let formats = ops.iter().any(formats);
         match out {
             Ok(()) => {
                 self.dirty = true;
-                Ok((Undo { saved }, self.kept.book.take_changes()))
+                Ok((Undo { saved, formats }, self.kept.book.take_changes()))
             }
             Err(e) => {
                 // (As it was: the cells written so far put back.)
@@ -146,6 +238,12 @@ impl Live {
                 saved.push(book.save_cells(si, range));
             }
             run(book, op, &mut self.written, &mut moved)?;
+            // (The cells are not noted as written to: their formats only differ.)
+            if let Op::Format { range, .. } = op
+                && let Some((si, _)) = Live::target(book, op)?
+            {
+                book.mark_changed(si, around(*range));
+            }
         }
         Ok(())
     }
@@ -153,15 +251,14 @@ impl Live {
     /// Puts the cells back as they were before the edits `undo` is of: the cells that changed,
     /// and what to make the edits again with (as it undoes them: given to this again).
     pub fn undo(&mut self, undo: Undo) -> (Undo, Changes) {
-        let mut again: Vec<Saved> = Vec::new();
-        for s in undo.saved.into_iter().rev() {
+        for s in &undo.saved {
             self.written.push(s.at());
-            again.push(self.kept.book.restore_cells(s));
         }
         // (Taken in the order they were put back: undone in turn from the last, they are put
         // back in the order the edits were made.)
+        let again = undo.restore(&mut self.kept.book);
         self.dirty = true;
-        (Undo { saved: again }, self.kept.book.take_changes())
+        (again, self.kept.book.take_changes())
     }
 
     /// The file with what was typed since it was read: written as [`apply`] writes an edit (only

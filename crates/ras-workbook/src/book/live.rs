@@ -9,8 +9,12 @@ use super::*;
 pub struct Changes {
     /// The cells written to, and those whose values the calculation changed.
     pub cells: Vec<(usize, RangeRef)>,
-    /// Every formula was calculated again (a sheet, a name changed): any cell may differ.
+    /// Every formula was calculated again (a sheet, a name changed), or something else than
+    /// cells changed ([`Book::mark_all`]): any cell may differ.
     pub all: bool,
+    /// Of `cells`, those written to (not those the calculation changed), and the ranges noted
+    /// ([`Book::mark_changed`]).
+    pub written: Vec<(usize, RangeRef)>,
 }
 
 /// The cells of a range as they were ([`Book::save_cells`]): their contents and their formats.
@@ -19,6 +23,18 @@ pub struct Saved {
     range: RangeRef,
     model: Vec<(CellRef, gm::Cell)>,
     file: Vec<Cell>,
+}
+
+/// `r` and the cells around it: those drawn again when the formats of the cells of `r` change
+/// (the cells next to them draw the borders between them).
+pub fn around(r: RangeRef) -> RangeRef {
+    RangeRef::new(
+        CellRef::new(r.start.row.saturating_sub(1), r.start.col.saturating_sub(1)),
+        CellRef::new(
+            r.end.row.saturating_add(1).min(super::MAX_ROWS - 1),
+            r.end.col.saturating_add(1).min(super::MAX_COLS - 1),
+        ),
+    )
 }
 
 impl Saved {
@@ -43,7 +59,24 @@ impl Book {
     /// The cells that change are no longer listed.
     pub fn untrack_changes(&mut self) {
         self.touched = None;
+        self.marked.clear();
         self.calc.changes = None;
+    }
+
+    /// Notes that the cells of `r` changed otherwise than by what they hold (their formats),
+    /// for [`Book::take_changes`] to list them: what the workbook does not note itself.
+    pub fn mark_changed(&mut self, si: usize, r: RangeRef) {
+        if self.touched.is_some() {
+            self.marked.push((si, r));
+        }
+    }
+
+    /// Notes that something else than cells changed (a sheet, the sizes of rows, a table…):
+    /// [`Book::take_changes`] tells that any cell may differ.
+    pub fn mark_all(&mut self) {
+        if self.touched.is_some() {
+            self.all_changed = true;
+        }
     }
 
     /// The cells that changed since this was last asked (since [`Book::track_changes`]): those
@@ -59,12 +92,15 @@ impl Book {
             .into_iter()
             .map(|(si, at)| (si, RangeRef::cell(at)))
             .collect();
+        cells.append(&mut self.marked);
+        let written = cells.clone();
         if let Some(log) = &mut self.calc.changes {
             cells.append(log);
         }
         Changes {
             cells,
             all: std::mem::take(&mut self.all_changed),
+            written,
         }
     }
 
@@ -74,7 +110,9 @@ impl Book {
             return Vec::new();
         };
         if r.count() <= 4096 {
-            r.iter().filter(|at| ws.cell(coord(*at)).is_some()).collect()
+            r.iter()
+                .filter(|at| ws.cell(coord(*at)).is_some())
+                .collect()
         } else {
             ws.cells()
                 .into_iter()
@@ -91,7 +129,12 @@ impl Book {
         let model = self
             .model
             .sheet(si)
-            .map(|s| s.cells.iter_range(r).map(|(at, c)| (at, c.clone())).collect())
+            .map(|s| {
+                s.cells
+                    .iter_range(r)
+                    .map(|(at, c)| (at, c.clone()))
+                    .collect()
+            })
             .unwrap_or_default();
         let file = match self.file.sheet(si) {
             Ok(ws) => self

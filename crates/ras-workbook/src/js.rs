@@ -656,6 +656,63 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
     Ok(out)
 }
 
+/// What a call of a method may change of what is drawn of the workbook ([`effect`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Effect {
+    /// Nothing: it reads the workbook, or changes what is not drawn of it.
+    None,
+    /// What cells hold: the workbook lists them itself ([`Book::take_changes`]).
+    Cells,
+    /// The formats of the cells of a range (and of those next to it, which draw its borders).
+    Range(usize, RangeRef),
+    /// Anything else: all of it is drawn again.
+    All,
+}
+
+/// What a call of `method` with `args` may change of what is drawn of the workbook, for a page
+/// that draws again only what changed ([`Book::mark_changed`], [`Book::mark_all`]). A method
+/// not known here changes anything.
+pub fn effect(b: &Book, method: &str, args: &[Json]) -> Effect {
+    let a = Args(args);
+    match method {
+        "sheetCount" | "sheetInfo" | "sheetIndex" | "get" | "guessHeader" | "autoFilter"
+        | "filterMode" | "hidden" | "chartSeries" | "chartValues" | "outlineLevel"
+        | "showDetail" | "outlineSummary" | "visibleAreas" | "specialCells" | "format"
+        | "displayFormat" | "mergeArea" | "tabColor" | "exportProblem" | "exportProblems"
+        | "savedManual" | "usedRange" | "end" | "currentRegion" | "evaluate" | "resolve"
+        | "hyperlinks" | "notes" | "runs" | "pageBreaks" | "tables" | "validations"
+        | "conditions" | "activeTab" | "window" | "rangeBox" | "anchorBox" | "cellAt"
+        | "markerAt" | "names" | "printArea" | "threads" | "bookProtection" | "pageSetup"
+        | "headerPicture" | "linkSources" | "linkStatus" => Effect::None,
+        // (The sheet the workbook opens at and its selection: the page has its own.)
+        "setActiveTab" => Effect::None,
+        "setWindow" if a.s(1) == "select" => Effect::None,
+        "setValues" | "setFormulas" | "setFormulasR1C1" | "recalculate" | "calculate"
+        | "calculatedSheets" | "udfResults" | "touchVolatile" => Effect::Cells,
+        "setFormat" | "setNumberFormat" | "clearFormats" | "clear" | "setRich" => {
+            match a.sheet_range(b, 0) {
+                Ok((si, r)) => Effect::Range(si, crate::book::live::around(r)),
+                // (The call fails as well.)
+                Err(_) => Effect::None,
+            }
+        }
+        _ => Effect::All,
+    }
+}
+
+/// [`call`], noting in the workbook what the call changed that it does not list itself
+/// ([`effect`]): for a workbook whose changes are drawn ([`Book::track_changes`]).
+pub fn call_noting(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
+    let effect = effect(b, method, args);
+    let out = call(b, method, args);
+    match effect {
+        Effect::None | Effect::Cells => {}
+        Effect::Range(si, r) => b.mark_changed(si, r),
+        Effect::All => b.mark_all(),
+    }
+    out
+}
+
 fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
     let a = Args(args);
     let none = Ok(Json::Null);

@@ -1005,7 +1005,9 @@ impl Book {
                     for p in list {
                         let key = (p.row, p.col);
                         if !by_at.contains_key(&key)
-                            && (ws.cell((p.col + 1, p.row + 1)).is_some_and(|c| *c.style() != plain)
+                            && (ws
+                                .cell((p.col + 1, p.row + 1))
+                                .is_some_and(|c| *c.style() != plain)
                                 || tables.contains_key(&key)
                                 || cond.contains_key(&key))
                         {
@@ -1401,11 +1403,7 @@ impl Book {
             "maxRows": if end.row < used.end.row { end.row + 1 } else { MAX_ROWS },
             "maxCols": if end.col < used.end.col { end.col + 1 } else { MAX_COLS },
             "gridLines": grid_lines,
-            "objects": objects,
             "styles": styles,
-            "formats": formats,
-            "icons": icons,
-            "cells": out_cells,
             "merges": merges,
             "spills": spills,
             "filter": info.filter,
@@ -1415,6 +1413,12 @@ impl Book {
             "tabColor": self.tab_color(si).map(|c| { let c = c as u32; format!("#{:02x}{:02x}{:02x}", c & 0xff, (c >> 8) & 0xff, (c >> 16) & 0xff) }),
         });
         out["split"] = split.unwrap_or(Json::Null);
+        // (Put in as they are: written into the object above, the cells of a large sheet would
+        // all be copied.)
+        out["objects"] = Json::Array(objects);
+        out["formats"] = Json::Array(formats);
+        out["icons"] = Json::Object(icons);
+        out["cells"] = Json::Array(out_cells);
         // Every table: its name, its range (`ref`), whether it has a row of headings and how
         // many rows of totals, its columns' names; with a filter, the filter's (`range`,
         // `columns`).

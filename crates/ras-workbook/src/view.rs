@@ -133,9 +133,40 @@ pub struct SheetCache {
     pub(crate) shapes: std::collections::HashMap<String, again::Shape>,
     /// The input rules of the file the sheets were drawn with, once they were read.
     pub(crate) rules: Option<std::collections::HashMap<String, Vec<crate::patch::Validation>>>,
+    /// The sheets that can be taken again are not copied into `sheets` when they are drawn:
+    /// the caller gives them once it has written the data ([`SheetCache::keep_lent`]), as they
+    /// are in it (with what the file they were drawn with adds to them: for sheets always
+    /// drawn with the same file).
+    lend: bool,
+    /// The names of the sheets to be given so.
+    lent: Vec<String>,
 }
 
 impl SheetCache {
+    /// A cache of sheets always drawn with the same file, which keeps the sheets given to it
+    /// after the data was written ([`SheetCache::keep_lent`]) instead of copies of them.
+    pub fn lending() -> SheetCache {
+        SheetCache {
+            lend: true,
+            ..Default::default()
+        }
+    }
+
+    /// Takes out of `data` (what [`data_cached`] gave with this cache, once it is written) the
+    /// sheets that can be taken again: kept, they are not copied.
+    pub fn keep_lent(&mut self, data: &mut Json) {
+        let names = std::mem::take(&mut self.lent);
+        let Some(sheets) = data.get_mut("sheets").and_then(Json::as_array_mut) else {
+            return;
+        };
+        for sheet in sheets {
+            let name = again::name_of(sheet);
+            if names.contains(&name) {
+                self.sheets.insert(name, sheet.take());
+            }
+        }
+    }
+
     /// The file the sheets are drawn with is another one (an edit of it): what was read of it
     /// is read again.
     pub fn file_changed(&mut self) {
@@ -252,7 +283,10 @@ pub fn sheets_part(
     }
     let (from, images) = new_images(parted);
     let sheets: Vec<Json> = sheets.into_iter().map(|(_, s)| s).collect();
-    Ok(json!({ "sheets": sheets, "images": images, "imagesFrom": from }))
+    let mut out = json!({ "images": images, "imagesFrom": from });
+    // (Put in as they are: written into the object above, every cell would be copied.)
+    out["sheets"] = Json::Array(sheets);
+    Ok(out)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -278,6 +312,7 @@ fn data_parted(
     });
     let mut sheets = Vec::new();
     let mut kept = std::collections::HashMap::new();
+    let mut lent: Vec<String> = Vec::new();
     // (What drawing each again in part needs; None: not drawn, its tab only.)
     let mut metas: Vec<Option<again::Meta>> = Vec::new();
     for si in 0..book.sheet_count() {
@@ -309,11 +344,15 @@ fn data_parted(
         };
         // (A sheet with objects has numbers of the workbook's images and of the objects in it;
         // one with conditional formats may show what other sheets hold.)
-        if cache.is_some()
+        if let Some(c) = cache.as_deref()
             && sheet["objects"].as_array().is_none_or(Vec::is_empty)
             && !book.has_conditional_formats(si)
         {
-            kept.insert(name, sheet.clone());
+            if c.lend {
+                lent.push(name);
+            } else {
+                kept.insert(name, sheet.clone());
+            }
         }
         sheets.push((si, sheet));
     }
@@ -325,6 +364,7 @@ fn data_parted(
     }
     if let Some(c) = cache {
         c.sheets = kept;
+        c.lent = lent;
         c.reuse.clear();
         c.shapes = sheets
             .iter()
@@ -395,9 +435,10 @@ fn data_parted(
             structure.then(|| json!({ "structure": true, "password": password }))
         }
     };
-    Ok(
-        json!({ "file": file, "sheets": sheets, "names": names, "externalLinks": external, "protection": protection, "diff": diff, "active": Json::Null, "images": images }),
-    )
+    let mut data = json!({ "file": file, "names": names, "externalLinks": external, "protection": protection, "diff": diff, "active": Json::Null, "images": images });
+    // (Put in as they are: written into the object above, every cell would be copied.)
+    data["sheets"] = Json::Array(sheets);
+    Ok(data)
 }
 
 /// What the page has of the sheets `sheets` (with their numbers) from the file `source`: their

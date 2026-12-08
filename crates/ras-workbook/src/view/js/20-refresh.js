@@ -92,7 +92,7 @@
     // goes (with the sizes of its rows and columns, when those drawn keep theirs), and what is
     // read of the sheet when it is needed.
     const PATCH_SIZES = ["rows", "cols", "colWidths", "rowHeights", "moreWidths", "moreHeights", "maxRows", "maxCols", "customRows"];
-    const PATCH_READ = ["usedRange", "spills", "lists", "invalid", "pages"];
+    const PATCH_READ = ["usedRange", "spills", "lists", "invalid", "pages", "selection"];
     function patchSheets(patch) {
         const list = [];
         for (const p of patch.sheets || []) {

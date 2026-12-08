@@ -108,8 +108,8 @@ pub fn patch(
             continue;
         }
         let end = CellRef::new(range.end.row.min(rows - 1), range.end.col.min(cols - 1));
-        let cells = (u64::from(end.row - range.start.row) + 1)
-            * (u64::from(end.col - range.start.col) + 1);
+        let cells =
+            (u64::from(end.row - range.start.row) + 1) * (u64::from(end.col - range.start.col) + 1);
         if cells > MOST as u64 {
             return Ok(None);
         }
@@ -182,8 +182,7 @@ pub fn patch(
         let Some(shape) = cache.shapes.get_mut(&name) else {
             continue;
         };
-        let (styles_from, formats_from) =
-            (shape.list("styles").len(), shape.list("formats").len());
+        let (styles_from, formats_from) = (shape.list("styles").len(), shape.list("formats").len());
         let new_styles: Vec<Json> = styles.iter().skip(styles_from).cloned().collect();
         let new_formats: Vec<Json> = formats.iter().skip(formats_from).cloned().collect();
         let new_icons: Map<String, Json> = icons_now

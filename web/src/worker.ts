@@ -6,7 +6,7 @@
 
 import init, { Book, set_language as setLanguage } from "../pkg/ras_wasm.js";
 import { setLang } from "./i18n";
-import { runJob, ServeSession, type Ask, type Dialog, type FileHost, type FormChannel, type RunJob, type ServeReply, type ServeSnapshot, type WasmBookClass } from "./runtime/run";
+import { runJob, ServeSession, type Ask, type Dialog, type FileHost, type FormChannel, type RunJob, type ServeReply, type ServeSnapshot, type ServeView, type WasmBookClass } from "./runtime/run";
 
 /**
  * `shared`: the dialogs' answers; `forms`: what the user does on the forms (both as `asker` lays
@@ -15,13 +15,22 @@ import { runJob, ServeSession, type Ask, type Dialog, type FileHost, type FormCh
 export type ToWorker =
     | { type: "run"; module: WebAssembly.Module; job: RunJob; shared: SharedArrayBuffer | null; forms: SharedArrayBuffer | null; lang: string }
     /** The run mode of the book tab: the program started (`ras-main.js --serve`), then its `start` request. */
-    | { type: "serve"; module: WebAssembly.Module; job: RunJob; shared: SharedArrayBuffer | null; forms: SharedArrayBuffer | null; lang: string; files?: boolean }
+    /**
+     * `view`: the page is given what it draws of the workbook, not its file (RAS on web, `ServeSession`'s
+     * view mode): `name` the workbook's, `drawings` the file its drawings are read from, `run`
+     * whether its page is in the run mode.
+     */
+    | { type: "serve"; module: WebAssembly.Module; job: RunJob; shared: SharedArrayBuffer | null; forms: SharedArrayBuffer | null; lang: string; files?: boolean; view?: ServeView & { drawings: Uint8Array } }
     /**
      * What was done on the sheet in run mode (`$rt.serve`'s requests). `file`: a workbook put
      * where the program reads it first (`ServeSession.put`), its path given to the request as
      * `request.file` (RAS on web's `reload`).
      */
-    | { type: "request"; id: number; request: Record<string, unknown>; file?: { name: string; bytes: Uint8Array } };
+    | { type: "request"; id: number; request: Record<string, unknown>; file?: { name: string; bytes: Uint8Array } }
+    /** The view mode: the project's workbook as a file, as the program has it now (answered by `bytes`). */
+    | { type: "bytes"; id: number }
+    /** The view mode: all the page draws of the workbook as it is now (answered by `view`). */
+    | { type: "view"; id: number; run: boolean };
 export type FromWorker =
     | { type: "output"; stream: "stdout" | "stderr"; text: string }
     | { type: "dialog"; dialog: Dialog }
@@ -41,7 +50,9 @@ export type FromWorker =
     | { type: "done"; result: ReturnType<typeof runJob>; ms: number }
     | { type: "failed"; message: string }
     /** The answer of a request of the run mode (`id`: the request's; 0 for `start`). */
-    | { type: "reply"; id: number; reply: ServeReply; snapshot: ServeSnapshot | null; exited?: boolean }
+    | { type: "reply"; id: number; reply: ServeReply; snapshot: ServeSnapshot | null; exited?: boolean; undo?: number | null }
+    | { type: "bytes"; id: number; bytes: Uint8Array | null; error?: string }
+    | { type: "view"; id: number; snapshot: ServeSnapshot | null; error?: string }
     /** What the macros `Application.OnTime` asked for did between the requests of the run mode. */
     | { type: "onTime"; reply: ServeReply; snapshot: ServeSnapshot | null };
 
@@ -120,6 +131,8 @@ function reply(id: number, request: Record<string, unknown>) {
     post({ type: "reply", id, ...r, exited: session!.exited !== null }, r.snapshot ? [r.snapshot.bytes.buffer] : []);
 }
 
+const message = (err: unknown) => String((err && (err as Error).message) || err);
+
 self.onmessage = async (e: MessageEvent<ToWorker>) => {
     const m = e.data;
     if (m.type === "request") {
@@ -130,13 +143,30 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
         }
         return;
     }
+    if (m.type === "bytes") {
+        try {
+            const bytes = session!.bytes();
+            post({ type: "bytes", id: m.id, bytes }, bytes ? [bytes.buffer] : []);
+        } catch (err) {
+            post({ type: "bytes", id: m.id, bytes: null, error: message(err) });
+        }
+        return;
+    }
+    if (m.type === "view") {
+        try {
+            post({ type: "view", id: m.id, snapshot: session!.redraw(m.run) });
+        } catch (err) {
+            post({ type: "view", id: m.id, snapshot: null, error: message(err) });
+        }
+        return;
+    }
     if (m.type === "serve") {
         try {
             await start(m);
             const output = (stream: "stdout" | "stderr", text: string) => post({ type: "output", stream, text });
             // `files`: the file dialogs answered by the page (RAS on web), on the dialogs' buffer.
             const files = m.files && m.shared ? fileHost(m.shared) : undefined;
-            session = new ServeSession(Book as unknown as WasmBookClass, m.job, output, m.shared ? asker(m.shared) : undefined, m.forms ? formChannel(m.forms) : undefined, files);
+            session = new ServeSession(Book as unknown as WasmBookClass, m.job, output, m.shared ? asker(m.shared) : undefined, m.forms ? formChannel(m.forms) : undefined, files, m.view);
             session.onTime = (r, snapshot) => post({ type: "onTime", reply: r, snapshot }, snapshot ? [snapshot.bytes.buffer] : []);
             reply(0, { op: "start" });
         } catch (err) {

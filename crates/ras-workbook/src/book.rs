@@ -797,6 +797,9 @@ pub struct Book {
     /// The cells written to since [`Book::take_changes`] was last asked, when they are listed
     /// ([`Book::track_changes`]).
     touched: Option<Vec<(usize, CellRef)>>,
+    /// The ranges noted as changed otherwise than by what their cells hold (their formats),
+    /// while the cells that change are listed ([`Book::mark_changed`]).
+    marked: Vec<(usize, RangeRef)>,
     /// Every formula was calculated again since [`Book::take_changes`] was last asked.
     all_changed: bool,
     names: Names,
@@ -993,6 +996,7 @@ impl Book {
             pending: Vec::new(),
             rebuild: false,
             touched: None,
+            marked: Vec::new(),
             all_changed: false,
             names: Names::default(),
             formats: HashMap::new(),
