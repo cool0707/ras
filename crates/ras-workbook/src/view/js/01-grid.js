@@ -33,6 +33,20 @@
         for (const ch of m[1]) c = c * 26 + ch.charCodeAt(0) - 64;
         return [+m[2] - 1, c - 1];
     };
+    // What a list of runs of columns (`[first, last, value]`, in order: a sheet's `colStyles`,
+    // `colFormats`) gives the column `c`.
+    const colRun = (runs, c) => {
+        if (!runs) return undefined;
+        let [lo, hi] = [0, runs.length - 1];
+        while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            const [a, b, v] = runs[mid];
+            if (c < a) hi = mid - 1;
+            else if (c > b) lo = mid + 1;
+            else return v;
+        }
+        return undefined;
+    };
     const changes = (data.diff && data.diff.changes) || {};
     const KEY = 16384;
     // The height of the column headers, until it is measured (px).

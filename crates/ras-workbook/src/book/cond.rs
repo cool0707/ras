@@ -432,6 +432,13 @@ enum Eff {
 impl Book {
     /// What the conditional formats of sheet `si` give its cells within `shown`. `css` turns a
     /// color into #RRGGBB.
+    /// Whether the sheet `si` has conditional formats.
+    pub fn has_conditional_formats(&self, si: usize) -> bool {
+        self.file
+            .sheet(si)
+            .is_ok_and(|ws| !sheet_rules(ws, &|_| None).is_empty())
+    }
+
     pub(super) fn cond_effects(
         &mut self,
         si: usize,

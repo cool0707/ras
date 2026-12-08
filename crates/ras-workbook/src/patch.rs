@@ -694,6 +694,31 @@ pub struct Link {
 }
 
 impl Op {
+    /// An edit whose effects on every sheet are in what [`Book::snapshot`] gives of it (the
+    /// cells, their formats, the sizes of rows and columns, merged cells).
+    fn cells_only(&self) -> bool {
+        matches!(
+            self,
+            Op::Set { .. }
+                | Op::Values { .. }
+                | Op::Clear { .. }
+                | Op::Format { .. }
+                | Op::ClearFormats { .. }
+                | Op::Fill { .. }
+                | Op::Copy { .. }
+                | Op::PasteSpecial { .. }
+                | Op::Move { .. }
+                | Op::Autofill { .. }
+                | Op::Merge { .. }
+                | Op::Rich { .. }
+                | Op::Validate { .. }
+                | Op::Size { .. }
+                | Op::Hide { .. }
+                | Op::Fit { .. }
+                | Op::AutoFit { .. }
+        )
+    }
+
     fn structural(&self) -> bool {
         matches!(
             self,
@@ -2530,6 +2555,84 @@ fn japanese_default_font(styles: &str) -> bool {
         .any(|f| lower.starts_with(f))
 }
 
+thread_local! {
+    /// [`apply_keeping_book`] is running: the workbook [`verify`] read back is kept.
+    static KEEP_VERIFIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The file [`verify`] read back last, the workbook it read (with the values the file has),
+    /// and the sheets the edit left as they were ([`apply_group`]'s, else None).
+    static VERIFIED: std::cell::RefCell<Option<(Vec<u8>, Kept)>> = const { std::cell::RefCell::new(None) };
+    /// The sheets [`apply_group`] left as they were, for [`verify`] to keep with the workbook.
+    static UNCHANGED: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+    /// A workbook read of a file before (with the values it has), for [`apply_group`] to edit
+    /// instead of reading the file again when it edits that file ([`apply_reading`]).
+    static READ: std::cell::RefCell<Option<(Vec<u8>, Kept)>> = const { std::cell::RefCell::new(None) };
+    /// The workbooks the edits are done with, to be dropped when there is time
+    /// ([`release_garbage`]): dropping one of a large workbook takes a while.
+    static GARBAGE: std::cell::RefCell<Vec<Book>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// How many times [`apply_group`] ran in [`apply_keeping_book`].
+    static GROUPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// What [`apply_keeping_book`] gives besides the file.
+pub struct Kept {
+    /// The workbook of the file, as [`Book::open_bytes_as`] reads it (with the values the file
+    /// has).
+    pub book: Book,
+    /// The sheets the edit left as they were, those of other sheets being only their cells:
+    /// their cells, formats, sizes and merged cells are the same, and so are the names. None:
+    /// not known.
+    pub unchanged: Option<Vec<String>>,
+    /// What [`Book::snapshot`] gave of the workbook as read, with its formats.
+    snapshot: Option<(Snapshot, Styles)>,
+}
+
+impl Kept {
+    /// A workbook read with [`Book::open_bytes_as`] (with the values the file has), to be edited
+    /// with [`apply_reading`].
+    pub fn of(book: Book) -> Kept {
+        Kept {
+            book,
+            unchanged: None,
+            snapshot: None,
+        }
+    }
+}
+
+/// Drops the workbooks the edits were done with ([`apply_keeping_book`]).
+pub fn release_garbage() {
+    let list = GARBAGE.with(|g| std::mem::take(&mut *g.borrow_mut()));
+    drop(list);
+}
+
+/// [`apply`], with the workbook of the file made as [`Book::open_bytes_as`] reads it (`volatile`
+/// false: the values the file has), when the check of the file read it back already: a page
+/// that draws the workbook after an edit does not read it again.
+/// [`apply_keeping_book`] with `read`, the workbook of the file `bytes` as
+/// [`Book::open_bytes_as`] read it (with the values the file has; drawn since), edited instead of
+/// reading the file again.
+pub fn apply_reading(bytes: &[u8], ops: &[Op], read: Kept) -> Result<(Vec<u8>, Option<Kept>)> {
+    READ.with(|r| *r.borrow_mut() = Some((bytes.to_vec(), read)));
+    let out = apply_keeping_book(bytes, ops);
+    READ.with(|r| *r.borrow_mut() = None);
+    out
+}
+
+pub fn apply_keeping_book(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, Option<Kept>)> {
+    let was = KEEP_VERIFIED.with(|k| k.replace(true));
+    GROUPS.with(|g| g.set(0));
+    let out = apply(bytes, ops);
+    KEEP_VERIFIED.with(|k| k.set(was));
+    let kept = VERIFIED.with(|v| v.borrow_mut().take());
+    let out = out?;
+    // (The sheets left as they were are known of one group of edits of the cells only.)
+    let one = GROUPS.with(|g| g.get()) == 1 && ops.iter().all(Op::cells_only);
+    let kept = kept.filter(|(b, _)| *b == out).map(|(_, mut kept)| {
+        kept.unchanged = kept.unchanged.filter(|_| one);
+        kept
+    });
+    Ok((out, kept))
+}
+
 /// The workbook file `bytes` (.xlsx / .xlsm) with `ops` made, in order. The default fonts of
 /// the controls and notes it adds are those of the workbook's language ([`japanese_book`]).
 pub fn apply(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
@@ -4131,7 +4234,11 @@ fn run(
 /// cells where they were).
 fn cells(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
     let (out, resized) = match with_cell_styles(bytes, ops)? {
-        Some((styled, group)) => apply_group(&styled, &group)?,
+        Some((styled, group)) => {
+            // (A cell style changed: what other sheets show may differ.)
+            GROUPS.with(|g| g.set(g.get() + 1));
+            apply_group(&styled, &group)?
+        }
         None => apply_group(bytes, ops)?,
     };
     // Only where a column or row changed its size or place do the objects move.
@@ -4164,9 +4271,33 @@ fn apply_group(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, bool)> {
     let mut styles = Styles::default();
     // The workbook as it was read, saved the way the edited one is: what differs between the
     // two is the edit, and nothing else of the file is written again.
-    let mut was = Book::open_bytes(bytes)?;
-    let before = was.snapshot(&mut styles, &[]);
-    let mut book = Book::open_bytes(bytes)?;
+    // (One reading: the snapshot of the workbook as read is taken before it is edited.)
+    let read = READ
+        .with(|r| r.borrow_mut().take())
+        .filter(|(b, _)| b.as_slice() == bytes);
+    let (mut book, before) = match read {
+        Some((
+            _,
+            Kept {
+                book,
+                snapshot: Some((before, kept_styles)),
+                ..
+            },
+        )) => {
+            styles = kept_styles;
+            (book, before)
+        }
+        Some((_, Kept { mut book, .. })) => {
+            let before = book.snapshot(&mut styles, &[]);
+            (book, before)
+        }
+        None => {
+            let mut book = Book::open_bytes(bytes)?;
+            let before = book.snapshot(&mut styles, &[]);
+            (book, before)
+        }
+    };
+    let sizes_before: Vec<_> = (0..book.sheet_count()).map(|si| book.sizes(si)).collect();
     let (mut written, mut moved) = (Vec::new(), None);
     let mut rules = None;
     for op in ops {
@@ -4187,8 +4318,20 @@ fn apply_group(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, bool)> {
         run(&mut book, op, &mut written, &mut moved)?;
     }
     let after = book.snapshot(&mut styles, &written);
-    let resized = was.sheet_count() != book.sheet_count()
-        || (0..book.sheet_count()).any(|si| was.sizes(si) != book.sizes(si));
+    GROUPS.with(|g| g.set(g.get() + 1));
+    if KEEP_VERIFIED.with(|k| k.get()) {
+        let same = before.names == after.names && before.sheets.len() == after.sheets.len();
+        let list = before
+            .sheets
+            .iter()
+            .zip(&after.sheets)
+            .filter(|(a, b)| same && a == b)
+            .map(|(a, _)| a.name.clone())
+            .collect();
+        UNCHANGED.with(|u| *u.borrow_mut() = Some(list));
+    }
+    let resized = sizes_before.len() != book.sheet_count()
+        || (0..book.sheet_count()).any(|si| sizes_before[si] != book.sizes(si));
     let plain = styles.plain();
     let out = write(
         bytes,
@@ -4199,6 +4342,9 @@ fn apply_group(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, bool)> {
         moved.as_ref().map(|(si, e)| (*si, e)),
     )?;
     verify(&out, &after)?;
+    if KEEP_VERIFIED.with(|k| k.get()) {
+        GARBAGE.with(|g| g.borrow_mut().push(book));
+    }
     Ok((out, resized))
 }
 
@@ -4262,14 +4408,15 @@ fn calculated(bytes: &[u8]) -> Result<Vec<u8>> {
 /// Reads the new file back: its cells are those of the edited workbook, or nothing is written.
 fn verify(bytes: &[u8], want: &Snapshot) -> Result<()> {
     let mut styles = Styles::default();
-    let got = Book::open_bytes(bytes)
-        .map_err(|e| {
-            ras_i18n::trf!(
-                "書き換えたブックを読み戻せませんでした（{e}）。ファイルは変更していません",
-                "Could not read back the rewritten workbook ({e}). The file was not changed"
-            )
-        })?
-        .snapshot(&mut styles, &[]);
+    // (With the values the file has: only the cells without a formula are compared, and the
+    // workbook read is then that of the file as a page draws it, kept for it.)
+    let mut book = Book::open_bytes_as(bytes, false).map_err(|e| {
+        ras_i18n::trf!(
+            "書き換えたブックを読み戻せませんでした（{e}）。ファイルは変更していません",
+            "Could not read back the rewritten workbook ({e}). The file was not changed"
+        )
+    })?;
+    let got = book.snapshot(&mut styles, &[]);
     let blank = CellState {
         formula: None,
         value: Raw::Empty,
@@ -4298,6 +4445,15 @@ fn verify(bytes: &[u8], want: &Snapshot) -> Result<()> {
         }
     }
     if wrong.is_empty() {
+        if KEEP_VERIFIED.with(|k| k.get()) {
+            let unchanged = UNCHANGED.with(|u| u.borrow_mut().take());
+            let kept = Kept {
+                book,
+                unchanged,
+                snapshot: Some((got, styles)),
+            };
+            VERIFIED.with(|v| *v.borrow_mut() = Some((bytes.to_vec(), kept)));
+        }
         return Ok(());
     }
     wrong.sort();

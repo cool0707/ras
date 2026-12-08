@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use ras_compiler::vba::VModuleKind;
 use ras_compiler::{BuildOptions, Config, FileKind, Project, Severity};
 use ras_i18n::trf;
+use ras_workbook::patch::Kept;
 use ras_workbook::{book, diff, js, view};
 use serde_json::{Value as Json, json};
 use wasm_bindgen::prelude::*;
@@ -30,6 +31,8 @@ use wasm_bindgen::prelude::*;
 /// browser's `navigator.language`: Japanese for `ja…`, English otherwise. Returns `"ja"` / `"en"`.
 #[wasm_bindgen]
 pub fn set_language(tag: &str) -> String {
+    // (What is drawn is in the language.)
+    DRAWN.with(|d| *d.borrow_mut() = None);
     let lang = ras_i18n::Lang::from_tag(tag);
     ras_i18n::set_lang(lang);
     lang.tag().to_string()
@@ -947,8 +950,16 @@ pub fn view_page_data(
 /// The page of the data [`view_page_data`] or [`view_run_data`] gave.
 #[wasm_bindgen(js_name = viewPageOf)]
 pub fn view_page_of(data: &str) -> Result<String, JsError> {
-    let data: Json = serde_json::from_str(data).map_err(|e| err(e.to_string()))?;
-    Ok(view::page(&data))
+    // (Only the file's name is read of it: the data goes into the page as it is.)
+    #[derive(serde::Deserialize)]
+    struct Head {
+        file: Option<String>,
+    }
+    let head: Head = serde_json::from_str(data).map_err(|e| err(e.to_string()))?;
+    Ok(view::page_of_text(
+        data,
+        head.file.as_deref().unwrap_or("workbook"),
+    ))
 }
 
 /// The rows and columns of a sheet drawn at most: RAS on web's (`excel`) draws them as far as
@@ -971,19 +982,26 @@ fn view_page_json(
 ) -> Result<Json, JsError> {
     // (The page that edits the workbook: RAND, NOW and the like as the file has them, as
     // `ras book view --editable` shows them.)
-    let mut b = book::Book::open_bytes_as(bytes, !editable).map_err(err)?;
+    let mut b = if editable {
+        saved_book(bytes)?
+    } else {
+        Kept::of(book::Book::open_bytes_as(bytes, true).map_err(err)?)
+    };
     let changes = match before {
-        Some(old) => Some(diff::diff(&mut open(&old)?, &mut b).map_err(err)?),
+        Some(old) => Some(diff::diff(&mut open(&old)?, &mut b.book).map_err(err)?),
         None => None,
     };
-    let mut data = view::data(
-        &mut b,
-        name,
-        Some(bytes),
-        Some(view_limits(excel)),
-        changes.as_ref().map(|d| (before_name, d)),
-    )
-    .map_err(err)?;
+    let mut data = match changes {
+        None if editable => data_drawn(&mut b.book, name, bytes, view_limits(excel), None)?,
+        _ => view::data(
+            &mut b.book,
+            name,
+            Some(bytes),
+            Some(view_limits(excel)),
+            changes.as_ref().map(|d| (before_name, d)),
+        )
+        .map_err(err)?,
+    };
     if editable {
         data["editable"] = true.into();
         data["host"] = "parent".into();
@@ -994,6 +1012,9 @@ fn view_page_json(
     }
     if excel == Some(true) {
         excel_data(&mut data, bytes);
+    }
+    if editable {
+        keep_read(bytes, b);
     }
     Ok(data)
 }
@@ -1052,7 +1073,8 @@ fn view_run_json(
     run: Option<bool>,
     excel: Option<bool>,
 ) -> Result<Json, JsError> {
-    let mut b = book::Book::open_bytes_as(bytes, false).map_err(err)?;
+    let mut kept = saved_book(bytes)?;
+    let b = &mut kept.book;
     let controls: Option<Json> = match controls {
         Some(t) => Some(serde_json::from_str(&t).map_err(|e| err(e.to_string()))?),
         None => None,
@@ -1071,15 +1093,21 @@ fn view_run_json(
         })?;
         b.sheet_name(si).map(str::to_string)
     });
-    let mut data = view::data_with(
-        &mut b,
-        name,
-        Some(drawings),
-        Some(view_limits(excel)),
-        None,
-        controls.as_ref(),
-    )
-    .map_err(err)?;
+    // (The sheets of the program's workbook taken again only when it is also the file the
+    // drawings are read from: the file of an edit made on the page.)
+    let mut data = if bytes == drawings {
+        data_drawn(b, name, bytes, view_limits(excel), controls.as_ref())?
+    } else {
+        view::data_with(
+            b,
+            name,
+            Some(drawings),
+            Some(view_limits(excel)),
+            None,
+            controls.as_ref(),
+        )
+        .map_err(err)?
+    };
     if let Some(focus) = focus {
         data["active"] = focus.into();
         data["focus"] = true.into();
@@ -1092,6 +1120,7 @@ fn view_run_json(
     if excel == Some(true) {
         excel_data(&mut data, drawings);
     }
+    keep_read(bytes, kept);
     Ok(data)
 }
 
@@ -1099,7 +1128,11 @@ fn view_run_json(
 /// an array of them; those that name no sheet are of the first sheet).
 #[wasm_bindgen(js_name = editBook)]
 pub fn edit_book(bytes: &[u8], ops: &str) -> Result<Vec<u8>, JsError> {
-    let first = open(bytes)?.sheet_name(0).map(str::to_string);
+    // (The first worksheet's name, from the workbook's list: not the whole workbook read.)
+    let first = match ras_ovba::workbook_sheets_bytes(bytes.to_vec()) {
+        Ok(list) => list.into_iter().find(|s| s.worksheet).map(|s| s.name),
+        Err(_) => open(bytes)?.sheet_name(0).map(str::to_string),
+    };
     let json: Json = serde_json::from_str(ops).map_err(|e| {
         err(trf!(
             "編集の JSON を読み取れません: {e}",
@@ -1107,7 +1140,122 @@ pub fn edit_book(bytes: &[u8], ops: &str) -> Result<Vec<u8>, JsError> {
         ))
     })?;
     let ops = ras_workbook::patch::parse_ops(&json, first.as_deref()).map_err(err)?;
-    ras_workbook::patch::apply(bytes, &ops).map_err(err)
+    // (What an edit before left to drop, if the page did not have the time.)
+    ras_workbook::patch::release_garbage();
+    // (The workbook drawn last, when it is that of `bytes`: edited without reading it again.)
+    let read = READ
+        .with(|r| r.borrow_mut().take())
+        .filter(|(b, _)| b.as_slice() == bytes);
+    let (out, kept) = match read {
+        Some((_, kept)) => ras_workbook::patch::apply_reading(bytes, &ops, kept),
+        None => ras_workbook::patch::apply_keeping_book(bytes, &ops),
+    }
+    .map_err(err)?;
+    // The sheets drawn of the workbook before the edit that it left as they were are drawn the
+    // same of the workbook edited.
+    let unchanged = kept.as_ref().and_then(|k| k.unchanged.clone());
+    DRAWN.with(|d| {
+        let mut d = d.borrow_mut();
+        match (d.as_mut(), unchanged) {
+            (Some(drawn), Some(list)) if drawn.bytes.as_slice() == bytes => {
+                drawn.bytes = out.clone();
+                drawn.cache.sheets.retain(|name, _| list.contains(name));
+            }
+            _ => *d = None,
+        }
+    });
+    // (The page draws the workbook edited next: with the workbook read to check the file.)
+    EDITED.with(|e| *e.borrow_mut() = kept.map(|k| (out.clone(), k)));
+    Ok(out)
+}
+
+thread_local! {
+    /// The file [`edit_book`] made last and its workbook as read (with the values the file has),
+    /// until the page drawn after the edit takes it ([`saved_book`]).
+    static EDITED: std::cell::RefCell<Option<(Vec<u8>, Kept)>> = const { std::cell::RefCell::new(None) };
+    /// The workbook drawn last (with the values its file has), and its file: the next edit of
+    /// the file edits it.
+    static READ: std::cell::RefCell<Option<(Vec<u8>, Kept)>> = const { std::cell::RefCell::new(None) };
+    /// The sheets of the workbook drawn last, for drawing it again after an edit.
+    static DRAWN: std::cell::RefCell<Option<Drawn>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The sheets drawn of a workbook file (`bytes`), as drawn with `key` (the rows and columns
+/// drawn, the state of the controls).
+struct Drawn {
+    bytes: Vec<u8>,
+    key: String,
+    cache: ras_workbook::view::SheetCache,
+}
+
+/// `view::data_with` of the page drawn after an edit: the sheets the edit left as they were
+/// taken from those drawn before (when `bytes` is the file the edit made of it).
+fn data_drawn(
+    b: &mut book::Book,
+    name: &str,
+    bytes: &[u8],
+    limits: (u32, u32),
+    controls: Option<&Json>,
+) -> Result<Json, JsError> {
+    let key = format!(
+        "{limits:?}\n{}",
+        controls.map(Json::to_string).unwrap_or_default()
+    );
+    let mut drawn = DRAWN
+        .with(|d| d.borrow_mut().take())
+        .filter(|d| d.key == key && d.bytes.as_slice() == bytes)
+        .unwrap_or_else(|| Drawn {
+            bytes: bytes.to_vec(),
+            key,
+            cache: Default::default(),
+        });
+    drawn.cache.reuse = drawn.cache.sheets.keys().cloned().collect();
+    let data = view::data_cached(
+        b,
+        name,
+        Some(bytes),
+        Some(limits),
+        None,
+        controls,
+        Some(&mut drawn.cache),
+    )
+    .map_err(err)?;
+    DRAWN.with(|d| *d.borrow_mut() = Some(drawn));
+    Ok(data)
+}
+
+/// Keeps `b`, the workbook of the file `bytes` just drawn, for the next edit of the file.
+fn keep_read(bytes: &[u8], b: Kept) {
+    READ.with(|r| {
+        let mut r = r.borrow_mut();
+        // (The bytes of the file kept before, when they are the same: not copied again.)
+        let bytes = match r.take() {
+            Some((was, _)) if was.as_slice() == bytes => was,
+            _ => bytes.to_vec(),
+        };
+        *r = Some((bytes, b));
+    });
+}
+
+/// The workbook of the file `bytes` with the values it has (`Book::open_bytes_as(bytes, false)`):
+/// the one [`edit_book`] read when it made the file, else read now.
+fn saved_book(bytes: &[u8]) -> Result<Kept, JsError> {
+    if let Some((_, k)) = EDITED
+        .with(|e| e.borrow_mut().take())
+        .filter(|(made, _)| made.as_slice() == bytes)
+    {
+        return Ok(k);
+    }
+    Ok(Kept::of(
+        book::Book::open_bytes_as(bytes, false).map_err(err)?,
+    ))
+}
+
+/// Drops what the last edit no longer needs (the workbooks it was done with): the page calls it
+/// once the workbook edited is drawn, so that this does not delay the drawing.
+#[wasm_bindgen]
+pub fn release() {
+    ras_workbook::patch::release_garbage();
 }
 
 #[cfg(test)]

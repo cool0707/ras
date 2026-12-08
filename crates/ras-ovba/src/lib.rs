@@ -66,7 +66,8 @@ pub use opc::{
 pub use pack::{pack, pack_bytes, replace_workbook, unpack, unpack_bytes};
 pub use sheets::{
     edit_sheet_bytes, edit_sheets, sheet_references, valid_code_name, valid_sheet_name,
-    workbook_sheets, Place, SheetEdit, SheetEditReport, SheetEditRequest, SheetError, SheetInfo,
+    workbook_sheets, workbook_sheets_bytes, Place, SheetEdit, SheetEditReport, SheetEditRequest,
+    SheetError, SheetInfo,
 };
 pub use source::{
     extract_managed_region, merge_managed_region, replace_document_code, strip_hand_written,

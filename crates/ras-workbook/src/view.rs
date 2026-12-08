@@ -114,6 +114,32 @@ pub fn data_with(
     changes: Option<(&str, &Diff)>,
     controls: Option<&Json>,
 ) -> Result<Json, String> {
+    data_cached(book, file, source, limits, changes, controls, None)
+}
+
+/// The sheets drawn before (what [`data_cached`] gives of each, by name), to be taken again
+/// for those an edit left as they were.
+#[derive(Default)]
+pub struct SheetCache {
+    /// The sheets of the workbook drawn last that can be taken again: those whose drawing
+    /// depends on nothing but their cells (no objects, no conditional formats).
+    pub sheets: std::collections::HashMap<String, Json>,
+    /// Of them, those to take again now.
+    pub reuse: std::collections::HashSet<String>,
+}
+
+/// [`data_with`], taking the sheets of `cache` it says to take again (as drawn of the
+/// same workbook before an edit that left them as they were), and keeping in it those that can
+/// be taken again next time.
+pub fn data_cached(
+    book: &mut Book,
+    file: &str,
+    source: Option<&[u8]>,
+    limits: Option<(u32, u32)>,
+    changes: Option<(&str, &Diff)>,
+    controls: Option<&Json>,
+    mut cache: Option<&mut SheetCache>,
+) -> Result<Json, String> {
     let (rows, cols) = limits.unwrap_or((crate::book::MAX_ROWS, crate::book::MAX_COLS));
     let parts = source.map(Parts::read);
     let (ids, images) = (Cell::new(0), RefCell::new(drawing::Images::default()));
@@ -124,8 +150,30 @@ pub fn data_with(
         images: &images,
     });
     let mut sheets = Vec::new();
+    let mut kept = std::collections::HashMap::new();
     for si in 0..book.sheet_count() {
-        sheets.push(book.sheet_view(si, rows, cols, drawing.as_ref())?);
+        let name = book.sheet_name(si).unwrap_or_default().to_string();
+        let again = cache
+            .as_deref_mut()
+            .filter(|c| c.reuse.contains(&name))
+            .and_then(|c| c.sheets.remove(&name));
+        let sheet = match again {
+            Some(sheet) => sheet,
+            None => book.sheet_view(si, rows, cols, drawing.as_ref())?,
+        };
+        // (A sheet with objects has numbers of the workbook's images and of the objects in it;
+        // one with conditional formats may show what other sheets hold.)
+        if cache.is_some()
+            && sheet["objects"].as_array().is_none_or(Vec::is_empty)
+            && !book.has_conditional_formats(si)
+        {
+            kept.insert(name, sheet.clone());
+        }
+        sheets.push(sheet);
+    }
+    if let Some(c) = cache {
+        c.sheets = kept;
+        c.reuse.clear();
     }
     // The conditional formats of the sheets, for "条件付き書式ルールの管理".
     if let Some(mut rules) =
@@ -424,12 +472,20 @@ fn escape(s: &str) -> String {
 
 /// The page for `data`: everything in one file (no network, no other files).
 pub fn page(data: &Json) -> String {
-    // `</script>` inside the data would end the script element.
-    let embedded = data
-        .to_string()
-        .replace("</", "<\\/")
-        .replace("<!--", "<\\!--");
-    let title = escape(data["file"].as_str().unwrap_or("workbook"));
+    page_of_text(
+        &data.to_string(),
+        data["file"].as_str().unwrap_or("workbook"),
+    )
+}
+
+/// [`page`] of the data as JSON text (`data`), for the workbook file `file`. The data is in a
+/// JSON script element the page reads with `JSON.parse` (quicker than a script that is the
+/// object: a large workbook's data is megabytes).
+pub fn page_of_text(data: &str, file: &str) -> String {
+    // `</script>` (or `<!--`) inside the data would end the element: `<` is only ever in the
+    // JSON's strings, where `\u003c` is the same.
+    let embedded = data.replace("</", "\\u003c/").replace("<!--", "\\u003c!--");
+    let title = escape(file);
     // The display language: the page's script shows its UI in it (`<html lang>`), and the CSS picks the UI
     // fonts by it.
     let lang = ras_i18n::lang().tag();
@@ -444,6 +500,6 @@ pub fn page(data: &Json) -> String {
          <div id=\"bar\"><input id=\"name\" type=\"text\" list=\"names\" autocomplete=\"off\" spellcheck=\"false\" aria-label=\"{name_label}\" title=\"{name_tip}\"><datalist id=\"names\"></datalist><span id=\"fxlabel\" aria-hidden=\"true\">fx</span><div id=\"fx\"></div></div>\n\
          <div id=\"main\"><div id=\"gridbox\"><div id=\"olcorner\" hidden></div><div id=\"olcols\" hidden></div><div id=\"olrows\" hidden></div><div id=\"grid\"></div></div><div id=\"side\"></div></div>\n\
          <div id=\"note\" hidden></div>\n<div id=\"tabs\"></div>\n<div id=\"status\"><span id=\"mode\"></span><span id=\"summary\"></span><span id=\"stats\"></span><span id=\"zoom\"></span></div>\n\
-         <script>window.DATA = {embedded};</script>\n<script>\n{CHART_JS}</script>\n<script>\n{JS}</script>\n</body>\n</html>\n"
+         <script id=\"ras-data\" type=\"application/json\">{embedded}</script>\n<script>window.DATA = JSON.parse(document.getElementById(\"ras-data\").textContent);</script>\n<script>\n{CHART_JS}</script>\n<script>\n{JS}</script>\n</body>\n</html>\n"
     )
 }

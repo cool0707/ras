@@ -965,7 +965,7 @@
         const s = view.sheet;
         const list = s.formats || [{}];
         const cell = cellOf(r, c);
-        const i = cell ? cell.fm || 0 : s.rowFormats && s.rowFormats[r] !== undefined ? s.rowFormats[r] : s.colFormats && s.colFormats[c] !== undefined ? s.colFormats[c] : 0;
+        const i = cell ? cell.fm || 0 : s.rowFormats && s.rowFormats[r] !== undefined ? s.rowFormats[r] : colRun(s.colFormats, c) !== undefined ? colRun(s.colFormats, c) : 0;
         return list[i] || {};
     }
     // The number format of a cell, [as in the file, as Japanese Excel shows it (when not the
