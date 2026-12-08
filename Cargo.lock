@@ -637,7 +637,7 @@ dependencies = [
 [[package]]
 name = "gridcraft-calc"
 version = "0.19.1"
-source = "git+https://github.com/cool0707/xljs?rev=b09a511#b09a511e90e36e9b92242fa591bfb4c14679d074"
+source = "git+https://github.com/cool0707/xljs?rev=d24a51e#d24a51e0b4fd6f5934f181c594c5658736226de4"
 dependencies = [
  "gridcraft-core",
  "gridcraft-formula",
@@ -650,7 +650,7 @@ dependencies = [
 [[package]]
 name = "gridcraft-core"
 version = "0.19.1"
-source = "git+https://github.com/cool0707/xljs?rev=b09a511#b09a511e90e36e9b92242fa591bfb4c14679d074"
+source = "git+https://github.com/cool0707/xljs?rev=d24a51e#d24a51e0b4fd6f5934f181c594c5658736226de4"
 dependencies = [
  "chrono",
  "js-sys",
@@ -661,7 +661,7 @@ dependencies = [
 [[package]]
 name = "gridcraft-formula"
 version = "0.19.1"
-source = "git+https://github.com/cool0707/xljs?rev=b09a511#b09a511e90e36e9b92242fa591bfb4c14679d074"
+source = "git+https://github.com/cool0707/xljs?rev=d24a51e#d24a51e0b4fd6f5934f181c594c5658736226de4"
 dependencies = [
  "gridcraft-core",
  "serde",
@@ -671,7 +671,7 @@ dependencies = [
 [[package]]
 name = "gridcraft-functions"
 version = "0.19.1"
-source = "git+https://github.com/cool0707/xljs?rev=b09a511#b09a511e90e36e9b92242fa591bfb4c14679d074"
+source = "git+https://github.com/cool0707/xljs?rev=d24a51e#d24a51e0b4fd6f5934f181c594c5658736226de4"
 dependencies = [
  "gridcraft-core",
  "regex",
@@ -680,7 +680,7 @@ dependencies = [
 [[package]]
 name = "gridcraft-model"
 version = "0.19.1"
-source = "git+https://github.com/cool0707/xljs?rev=b09a511#b09a511e90e36e9b92242fa591bfb4c14679d074"
+source = "git+https://github.com/cool0707/xljs?rev=d24a51e#d24a51e0b4fd6f5934f181c594c5658736226de4"
 dependencies = [
  "gridcraft-core",
  "gridcraft-formula",
@@ -693,7 +693,7 @@ dependencies = [
 [[package]]
 name = "gridcraft-numfmt"
 version = "0.19.1"
-source = "git+https://github.com/cool0707/xljs?rev=b09a511#b09a511e90e36e9b92242fa591bfb4c14679d074"
+source = "git+https://github.com/cool0707/xljs?rev=d24a51e#d24a51e0b4fd6f5934f181c594c5658736226de4"
 dependencies = [
  "gridcraft-core",
 ]
@@ -701,7 +701,7 @@ dependencies = [
 [[package]]
 name = "gridcraft-xlsx-formulas"
 version = "0.19.1"
-source = "git+https://github.com/cool0707/xljs?rev=b09a511#b09a511e90e36e9b92242fa591bfb4c14679d074"
+source = "git+https://github.com/cool0707/xljs?rev=d24a51e#d24a51e0b4fd6f5934f181c594c5658736226de4"
 dependencies = [
  "gridcraft-core",
  "gridcraft-formula",
@@ -1988,7 +1988,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 [[package]]
 name = "umya-spreadsheet"
 version = "3.1.1"
-source = "git+https://github.com/cool0707/umya-spreadsheet?branch=excel-compat#d4067ea07f032f88d2615294e97e77bda10c23d2"
+source = "git+https://github.com/cool0707/umya-spreadsheet?branch=excel-compat#b97f6b27950a5221e74c4694c8eb2e3126931f7c"
 dependencies = [
  "aes",
  "base64",

@@ -15,6 +15,18 @@ export interface WasmBook {
     readonly savedPath: string;
     call(method: string, args: string): string;
     free(): void;
+    /** What the page draws of the workbook as it is now (`ServeSession` in its view mode: crates/ras-wasm, `Book.viewData`). */
+    viewData(name: string, drawings: Uint8Array, sheet?: string, controls?: string, run?: boolean, excel?: boolean): string;
+    /** What changed of it since it was drawn, for the page to draw again in part; undefined when it has to be drawn again. */
+    viewChanges(controls?: string, excel?: boolean, sheet?: string, ranges?: string): string | undefined;
+    /** Whether nothing but the cells `viewChanges` was given were written to since the workbook was drawn. */
+    readonly viewOnly: boolean;
+    /** The cells of `ranges` as they are, kept under a number to put them back with (`restoreCells`). */
+    saveCells(sheet: string, ranges: string): number;
+    /** Puts back the cells kept under `undo`: the number to put back what they were just before. */
+    restoreCells(undo: number): number;
+    /** Makes the page's edits `ops` (JSON) on the workbook when they only give formats to cells: the number to put the formats back with (`restoreCells`); undefined for other edits. */
+    formatCells(ops: string): number | undefined;
 }
 export interface WasmBookClass {
     fromBytes(data: Uint8Array): WasmBook;
@@ -33,10 +45,16 @@ export const DEBUG_DIR = `${ROOT}/build/debug`;
  * The `ras_book` addon as the run time requires it (crates/ras-book/src/node.rs): a workbook's
  * `call`, `toBytes` and `save`; the run time gives its methods (`runtime.js`, `bookClass`).
  */
-export function bookAddon(Book: WasmBookClass, fs: MemFs) {
+/**
+ * `held`: the workbooks the run time would write for the page after each request (`saveSnapshot`
+ * of the stand-in), kept here by the names of their files instead (`keep`): the page is given
+ * what it draws of them, not their files (`ServeSession` in its view mode).
+ */
+export function bookAddon(Book: WasmBookClass, fs: MemFs, held?: Map<string, WasmBook>) {
     const wrap = (w: WasmBook) => ({
         call: (method: string, args: unknown[]) => JSON.parse(w.call(method, JSON.stringify(args, (_k, v) => (v === undefined ? null : v)))),
         toBytes: () => Buffer.from(w.toBytes()),
+        ...(held ? { keep: (file: string) => void held.set(file, w) } : {}),
         save: (p: string) => {
             const bytes = w.saveBytes(fs.abs(p));
             const written = w.savedPath;
@@ -241,7 +259,7 @@ function allowWaiting() {
 let waiting = false;
 
 /** The program's world: the project in a `MemFs`, `ras-main.js` (or `ras-test-main.js`) to run. */
-function prepare(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "stdout" | "stderr", text: string) => void, ask?: Ask, forms?: FormChannel, files?: FileHost) {
+function prepare(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "stdout" | "stderr", text: string) => void, ask?: Ask, forms?: FormChannel, files?: FileHost, held?: Map<string, WasmBook>) {
     if (!waiting) {
         allowWaiting();
         waiting = true;
@@ -300,7 +318,7 @@ function prepare(Book: WasmBookClass, job: RunJob, onOutput?: (stream: "stdout" 
     const chosen = new Set<string>();
     const savedProject = { saved: false };
     const printed: PrintRequest[] = [];
-    const world = new NodeWorld({ fs, out, env, argv, extra: { ras_book: bookAddon(Book, fs) }, loaded });
+    const world = new NodeWorld({ fs, out, env, argv, extra: { ras_book: bookAddon(Book, fs, held) }, loaded });
     return { fs, world, script, output, out, reportFile, eventsFile, chosen, savedProject, printed };
 }
 
@@ -377,6 +395,8 @@ export interface ServeReply {
     /** The revision of the state of the controls (their values, captions, items). */
     controlsRev?: number;
     cancel?: boolean;
+    /** The `format` request: false when the edits are not ones made on the workbook itself. */
+    taken?: boolean;
     snapshotError?: string;
     /** A reply that answers no request: the macros `Application.OnTime` asked for were called. */
     onTime?: boolean;
@@ -415,9 +435,27 @@ export interface WrittenFile {
 
 /** The project's workbook as the program has it after a request (when it changed). */
 export interface ServeSnapshot {
+    /** As a file (empty in the view mode, where the page asks for it when it needs it: `ServeSession.bytes`). */
     bytes: Uint8Array;
     /** The controls as the program has them (JSON, as `Book.controls` gives it), or null. */
     controls: string | null;
+    /**
+     * The view mode (RAS on web): what the page draws of the workbook, as JSON. `full`: all of
+     * it (as `viewRunData` gives it, without `run`); else what changed since it was last given
+     * (`{ sheets }`, which the page takes as `{ type: "patch" }`).
+     */
+    view?: { full: boolean; json: string };
+}
+
+/**
+ * The view mode of a `ServeSession`: the workbook's name (the title of its page), whether it is
+ * drawn as Excel draws it (RAS on web), and whether its page is in the run mode (false: its
+ * design mode, where the objects are edited).
+ */
+export interface ServeView {
+    name: string;
+    excel: boolean;
+    run: boolean;
 }
 
 /**
@@ -444,12 +482,28 @@ export class ServeSession {
     private readonly chosen: Set<string>;
     private readonly savedProject: { saved: boolean };
     private readonly printed: PrintRequest[];
+    /**
+     * The view mode (RAS on web): the page is given what it draws of the project's workbook as
+     * the program has it (`ServeSnapshot.view`), drawn here of the workbook itself, and no
+     * file of it, which is written only when the page asks (`bytes`). Null: its file after each
+     * request (the playground).
+     */
+    private readonly view: ServeView | null;
+    /** The workbooks of the program, by the names the run time lists them under (`snapshot.json`). */
+    private readonly held = new Map<string, WasmBook>();
+    /** The workbook the page has the drawing of, and the sheet active then. */
+    private viewed: WasmBook | null = null;
+    private sheet: string | null = null;
+    /** The file the drawings of the workbook are read from: the project's, then that of each edit the page made (`put`). */
+    private drawings: Uint8Array = new Uint8Array(0);
 
-    constructor(Book: WasmBookClass, job: RunJob, onOutput: (stream: "stdout" | "stderr", text: string) => void, ask?: Ask, forms?: FormChannel, files?: FileHost) {
+    constructor(Book: WasmBookClass, job: RunJob, onOutput: (stream: "stdout" | "stderr", text: string) => void, ask?: Ask, forms?: FormChannel, files?: FileHost, view?: ServeView & { drawings: Uint8Array }) {
         this.out = onOutput;
+        this.view = view ? { name: view.name, excel: view.excel, run: view.run } : null;
+        if (view) this.drawings = view.drawings;
         // (The answers are not printed: they are taken from the lines written.)
         const print = (stream: "stdout" | "stderr", text: string) => (stream === "stdout" ? this.lines(text) : onOutput(stream, text));
-        const p = prepare(Book, { ...job, kind: "serve" }, print, ask, forms, files);
+        const p = prepare(Book, { ...job, kind: "serve" }, print, ask, forms, files, view ? this.held : undefined);
         this.world = p.world;
         this.fs = p.fs;
         this.chosen = p.chosen;
@@ -491,10 +545,55 @@ export class ServeSession {
         }
     }
 
-    /** Hands the program a request; gives its answer, with the workbook when it changed. */
-    request(m: Record<string, unknown>): { reply: ServeReply; snapshot: ServeSnapshot | null } {
+    /**
+     * Hands the program a request; gives its answer, with the workbook when it changed.
+     *
+     * In the view mode, `undo` is the number to take back what was typed with (the `enter`
+     * request; a `restore` request `{ op: "restore", undo }` puts the cells back, and answers the
+     * number to type it again with): null when the program wrote to other cells meanwhile (its
+     * `Change` handlers), which a step of the page cannot take back. A `format` request
+     * `{ op: "format", edits }` (the page's edits, as JSON) gives formats to cells on the
+     * workbook itself, taken back the same way; it answers `taken: false`, having done nothing,
+     * for other edits (which are made on the file, then `reload`).
+     */
+    request(m: Record<string, unknown>): { reply: ServeReply; snapshot: ServeSnapshot | null; undo?: number | null } {
         const ended = (description: string): { reply: ServeReply; snapshot: null } => ({ reply: { id: 0, ok: false, error: { code: 0, description, file: null, line: 0 } }, snapshot: null });
         if (this.exited !== null) return ended(t(`プログラムが終了しました（終了コード ${this.exited}）。`, `The program ended (exit code ${this.exited}).`));
+        // The cells typed into, as they are before: what the page undoes the typing with.
+        let undo: number | null = null;
+        let typed: { sheet: string; ranges: string } | undefined;
+        const own = this.view ? this.own() : null;
+        if (own && m.op === "enter" && typeof m.sheet === "string" && Array.isArray(m.ranges)) {
+            typed = { sheet: m.sheet, ranges: m.ranges.join(",") };
+            try {
+                undo = own.saveCells(typed.sheet, typed.ranges);
+            } catch {
+                undo = null;
+            }
+        } else if (own && m.op === "restore" && typeof m.undo === "number") {
+            // (Put back on the workbook itself; the program is told that it changed.)
+            try {
+                undo = own.restoreCells(m.undo);
+            } catch (e) {
+                return ended(String((e as Error).message || e));
+            }
+            m = { op: "refresh" };
+        } else if (m.op === "format") {
+            // (Formats given to cells: on the workbook itself too. Other edits are made on its file.)
+            const not = { reply: { id: 0, ok: true, taken: false }, snapshot: null };
+            if (!own || typeof m.edits !== "string") return not;
+            let made: number | undefined;
+            try {
+                made = own.formatCells(m.edits);
+            } catch (e) {
+                return ended(String((e as Error).message || e));
+            }
+            if (made === undefined) return not;
+            undo = made;
+            m = { op: "refresh", formats: true };
+        }
+        this.typed = typed;
+        this.only = false;
         this.reply = null;
         const code = printing(this.print, () =>
             this.world.guard(() => {
@@ -506,7 +605,51 @@ export class ServeSession {
             if (this.reply === null) return ended(t(`プログラムが終了しました（終了コード ${this.exited}）。`, `The program ended (exit code ${this.exited}).`));
         }
         const reply = this.reply ?? { id: 0, ok: false, error: { code: 0, description: t("プログラムから応答がありませんでした。", "The program did not answer."), file: null, line: 0 } };
-        return { reply, snapshot: this.snapshot(reply) };
+        const snapshot = this.snapshot(reply);
+        this.typed = undefined;
+        if (!this.view) return { reply, snapshot };
+        // (What was typed is undone by its cells only when nothing else was written.)
+        if (typed && snapshot && !this.only) undo = null;
+        return { reply, snapshot, undo };
+    }
+    /** The cells of the `enter` request being answered, and whether nothing else was written since the workbook was drawn (the view mode). */
+    private typed: { sheet: string; ranges: string } | undefined;
+    private only = false;
+
+    /** The project's workbook as the program has it (the view mode), once the run time listed it. */
+    private own(): WasmBook | null {
+        try {
+            const list = JSON.parse(this.fs.readFileSync(`${SERVE_DIR}/snapshot.json`, "utf8") as string) as { books: { file: string; project: boolean }[] };
+            const own = list.books.find((b) => b.project);
+            return (own && this.held.get(own.file)) || null;
+        } catch {
+            return null;
+        }
+    }
+
+    /** The project's workbook as a file, as the program has it now (the view mode: the page saves it, edits it); null when there is none. */
+    bytes(): Uint8Array | null {
+        const own = this.own();
+        return own ? own.toBytes() : null;
+    }
+
+    /** All the page draws of the project's workbook as it is now (the view mode: the page is made again), in the run mode or not (`run`). */
+    redraw(run: boolean): ServeSnapshot | null {
+        const own = this.own();
+        if (!own || !this.view) return null;
+        this.view.run = run;
+        return this.drawn(own, this.controls());
+    }
+
+    private controls(): string | null {
+        const file = `${SERVE_DIR}/controls.json`;
+        return this.fs.existsSync(file) ? (this.fs.readFileSync(file, "utf8") as string) : null;
+    }
+
+    private drawn(own: WasmBook, controls: string | null): ServeSnapshot {
+        const json = own.viewData(this.view!.name, this.drawings, this.sheet ?? undefined, controls ?? undefined, this.view!.run, this.view!.excel);
+        this.viewed = own;
+        return { bytes: new Uint8Array(0), controls, view: { full: true, json } };
     }
 
     /**
@@ -517,6 +660,8 @@ export class ServeSession {
         const file = `${EDIT_DIR}/${name}`;
         this.fs.mkdirSync(EDIT_DIR, { recursive: true });
         this.fs.writeFileSync(file, bytes);
+        // (The workbook is read again from it: its drawings are that file's from now on.)
+        if (this.view) this.drawings = bytes;
         return file;
     }
 
@@ -571,6 +716,29 @@ export class ServeSession {
     private snapshot(reply: ServeReply): ServeSnapshot | null {
         if (reply.rev === undefined) return null;
         const controlsRev = reply.controlsRev ?? this.controlsRev;
+        if (this.view) {
+            // The view mode: what the page draws, of the workbook itself. Only what changed
+            // when the page has the drawing of this workbook, with these controls, at this sheet.
+            const sheet = reply.where?.sheet ?? this.sheet;
+            if (reply.rev === this.rev && controlsRev === this.controlsRev && sheet === this.sheet) return null;
+            try {
+                const own = this.own();
+                if (!own) return null;
+                const controls = this.controls();
+                const same = own === this.viewed && controlsRev === this.controlsRev && sheet === this.sheet;
+                this.rev = reply.rev;
+                this.controlsRev = controlsRev;
+                this.sheet = sheet;
+                const excel = this.view.excel;
+                const json = same ? own.viewChanges(controls ?? undefined, excel, this.typed?.sheet, this.typed?.ranges) : undefined;
+                this.only = same && own.viewOnly;
+                if (json !== undefined) return { bytes: new Uint8Array(0), controls, view: { full: false, json } };
+                return this.drawn(own, controls);
+            } catch (e) {
+                reply.snapshotError = String((e as Error).message || e);
+                return null;
+            }
+        }
         if (reply.rev === this.rev && controlsRev === this.controlsRev) return null;
         try {
             const list = JSON.parse(this.fs.readFileSync(`${SERVE_DIR}/snapshot.json`, "utf8") as string) as { books: { file: string; project: boolean }[] };

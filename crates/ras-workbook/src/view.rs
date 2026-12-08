@@ -10,6 +10,7 @@ use crate::book::Book;
 use crate::book::view::Drawing;
 use crate::diff::{self, Diff};
 
+mod again;
 pub mod chart;
 mod controls;
 pub(crate) mod default_names;
@@ -19,6 +20,8 @@ mod emf;
 pub(crate) mod tests;
 pub(crate) mod xml;
 
+pub(crate) use again::MOST as PATCH_MOST;
+pub use again::{live_data, patch};
 pub use drawing::Parts;
 
 /// The controls of the sheets `sheets` of the workbook file `data` (its bytes), as the stand-in
@@ -126,6 +129,53 @@ pub struct SheetCache {
     pub sheets: std::collections::HashMap<String, Json>,
     /// Of them, those to take again now.
     pub reuse: std::collections::HashSet<String>,
+    /// What the page was given of each sheet drawn, for giving it only what an edit of the
+    /// cells changes of it ([`patch`]).
+    pub(crate) shapes: std::collections::HashMap<String, again::Shape>,
+    /// The input rules of the file the sheets were drawn with, once they were read.
+    pub(crate) rules: Option<std::collections::HashMap<String, Vec<crate::patch::Validation>>>,
+    /// What the page has of the sheets from the file itself ([`decorate`]), of the file read
+    /// last: a workbook kept open is drawn again and again with the same file.
+    extras: Option<Extras>,
+    /// The sheets that can be taken again are not copied into `sheets` when they are drawn:
+    /// the caller gives them once it has written the data ([`SheetCache::keep_lent`]), as they
+    /// are in it (with what the file they were drawn with adds to them: for sheets always
+    /// drawn with the same file).
+    lend: bool,
+    /// The names of the sheets to be given so.
+    lent: Vec<String>,
+}
+
+impl SheetCache {
+    /// A cache of sheets always drawn with the same file, which keeps the sheets given to it
+    /// after the data was written ([`SheetCache::keep_lent`]) instead of copies of them.
+    pub fn lending() -> SheetCache {
+        SheetCache {
+            lend: true,
+            ..Default::default()
+        }
+    }
+
+    /// Takes out of `data` (what [`data_cached`] gave with this cache, once it is written) the
+    /// sheets that can be taken again: kept, they are not copied.
+    pub fn keep_lent(&mut self, data: &mut Json) {
+        let names = std::mem::take(&mut self.lent);
+        let Some(sheets) = data.get_mut("sheets").and_then(Json::as_array_mut) else {
+            return;
+        };
+        for sheet in sheets {
+            let name = again::name_of(sheet);
+            if names.contains(&name) {
+                self.sheets.insert(name, sheet.take());
+            }
+        }
+    }
+
+    /// The file the sheets are drawn with is another one (an edit of it): what was read of it
+    /// is read again.
+    pub fn file_changed(&mut self) {
+        self.rules = None;
+    }
 }
 
 /// [`data_with`], taking the sheets of `cache` it says to take again (as drawn of the
@@ -210,12 +260,18 @@ pub fn sheets_part(
     };
     let mut sheets = Vec::new();
     let mut kept = Vec::new();
+    let mut metas = Vec::new();
     for si in 0..book.sheet_count() {
         let name = book.sheet_name(si).unwrap_or_default().to_string();
         if !names.contains(&name) {
             continue;
         }
-        let sheet = book.sheet_view(si, rows, cols, Some(&drawing))?;
+        let mut drawn = book.sheet_drawn(si, rows, cols, Some(&drawing), None)?;
+        metas.push(again::Meta::of(
+            &mut drawn,
+            book.has_conditional_formats(si),
+        ));
+        let sheet = drawn.sheet;
         if sheet["objects"].as_array().is_none_or(Vec::is_empty)
             && !book.has_conditional_formats(si)
         {
@@ -223,14 +279,21 @@ pub fn sheets_part(
         }
         sheets.push((si, sheet));
     }
+    let wanted = names.iter().cloned().collect();
+    crate::patch::with_sheets_read(wanted, || decorate(book, Some(source), &mut sheets, None));
     if let Some(c) = cache {
         c.sheets.extend(kept);
+        for ((_, sheet), meta) in sheets.iter().zip(metas) {
+            c.shapes
+                .insert(again::name_of(sheet), again::Shape::of(sheet, meta));
+        }
     }
-    let wanted = names.iter().cloned().collect();
-    crate::patch::with_sheets_read(wanted, || decorate(book, Some(source), &mut sheets));
     let (from, images) = new_images(parted);
     let sheets: Vec<Json> = sheets.into_iter().map(|(_, s)| s).collect();
-    Ok(json!({ "sheets": sheets, "images": images, "imagesFrom": from }))
+    let mut out = json!({ "images": images, "imagesFrom": from });
+    // (Put in as they are: written into the object above, every cell would be copied.)
+    out["sheets"] = Json::Array(sheets);
+    Ok(out)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -256,11 +319,15 @@ fn data_parted(
     });
     let mut sheets = Vec::new();
     let mut kept = std::collections::HashMap::new();
+    let mut lent: Vec<String> = Vec::new();
+    // (What drawing each again in part needs; None: not drawn, its tab only.)
+    let mut metas: Vec<Option<again::Meta>> = Vec::new();
     for si in 0..book.sheet_count() {
         let name = book.sheet_name(si).unwrap_or_default().to_string();
         if first.is_some_and(|(f, _)| f != name) {
             // (Not read yet: its tab only.)
             sheets.push((si, book.sheet_stub(si)));
+            metas.push(None);
             continue;
         }
         let again = cache
@@ -268,28 +335,56 @@ fn data_parted(
             .filter(|c| c.reuse.contains(&name))
             .and_then(|c| c.sheets.remove(&name));
         let sheet = match again {
-            Some(sheet) => sheet,
-            None => book.sheet_view(si, rows, cols, drawing.as_ref())?,
+            // (One taken again has no objects and no conditional formats.)
+            Some(sheet) => {
+                metas.push(Some(again::Meta::default()));
+                sheet
+            }
+            None => {
+                let mut drawn = book.sheet_drawn(si, rows, cols, drawing.as_ref(), None)?;
+                metas.push(Some(again::Meta::of(
+                    &mut drawn,
+                    book.has_conditional_formats(si),
+                )));
+                drawn.sheet
+            }
         };
         // (A sheet with objects has numbers of the workbook's images and of the objects in it;
         // one with conditional formats may show what other sheets hold.)
-        if cache.is_some()
+        if let Some(c) = cache.as_deref()
             && sheet["objects"].as_array().is_none_or(Vec::is_empty)
             && !book.has_conditional_formats(si)
         {
-            kept.insert(name, sheet.clone());
+            if c.lend {
+                lent.push(name);
+            } else {
+                kept.insert(name, sheet.clone());
+            }
         }
         sheets.push((si, sheet));
     }
-    if let Some(c) = cache {
-        c.sheets = kept;
-        c.reuse.clear();
-    }
     match first {
         Some((f, _)) => crate::patch::with_sheets_read([f.to_string()].into(), || {
-            decorate(book, source, &mut sheets)
+            decorate(book, source, &mut sheets, None)
         }),
-        None => decorate(book, source, &mut sheets),
+        None => decorate(
+            book,
+            source,
+            &mut sheets,
+            cache.as_deref_mut().map(|c| &mut c.extras),
+        ),
+    }
+    if let Some(c) = cache {
+        c.sheets = kept;
+        c.lent = lent;
+        c.reuse.clear();
+        c.shapes = sheets
+            .iter()
+            .zip(metas)
+            .filter_map(|((_, sheet), meta)| {
+                Some((again::name_of(sheet), again::Shape::of(sheet, meta?)))
+            })
+            .collect();
     }
     let sheets: Vec<Json> = sheets.into_iter().map(|(_, s)| s).collect();
     let diff = changes.map(|(before, d)| {
@@ -352,28 +447,84 @@ fn data_parted(
             structure.then(|| json!({ "structure": true, "password": password }))
         }
     };
-    Ok(
-        json!({ "file": file, "sheets": sheets, "names": names, "externalLinks": external, "protection": protection, "diff": diff, "active": Json::Null, "images": images }),
-    )
+    let mut data = json!({ "file": file, "names": names, "externalLinks": external, "protection": protection, "diff": diff, "active": Json::Null, "images": images });
+    // (Put in as they are: written into the object above, every cell would be copied.)
+    data["sheets"] = Json::Array(sheets);
+    Ok(data)
+}
+
+/// What the page has of the sheets from the file itself (what [`decorate`] reads of it).
+struct Extras {
+    /// The file it was read from: how long it is, and a number made of it.
+    of: (usize, u64),
+    /// The conditional formats of the sheets, for "条件付き書式ルールの管理".
+    cond: Option<std::collections::HashMap<String, Vec<Json>>>,
+    /// The input rules of the sheets (データの入力規則).
+    rules: Option<std::collections::HashMap<String, Vec<crate::patch::Validation>>>,
+    /// The sheets that hide their row and column headings (表示 > 見出し).
+    hidden: Option<std::collections::HashSet<String>>,
+    /// The sheets an advanced filter filters in place (データ > クリア shows their rows again).
+    advanced: Option<std::collections::HashSet<String>>,
+    /// The sheets protected (シートの保護), as the file has them.
+    protections: Option<std::collections::HashMap<String, Json>>,
+}
+
+impl Extras {
+    fn key(source: &[u8]) -> (usize, u64) {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        source.hash(&mut h);
+        (source.len(), h.finish())
+    }
+
+    fn read(book: &Book, source: &[u8], of: (usize, u64)) -> Extras {
+        Extras {
+            of,
+            cond: crate::patch::conditional_rules(source, book.theme()).ok(),
+            rules: crate::patch::validation_rules(source).ok(),
+            hidden: crate::patch::hidden_headings(source).ok(),
+            advanced: crate::patch::advanced_sheets(source).ok(),
+            protections: crate::patch::protections(source).ok(),
+        }
+    }
 }
 
 /// What the page has of the sheets `sheets` (with their numbers) from the file `source`: their
-/// rules, their protections, ...
-fn decorate(book: &mut Book, source: Option<&[u8]>, sheets: &mut [(usize, Json)]) {
-    // The conditional formats of the sheets, for "条件付き書式ルールの管理".
-    if let Some(mut rules) =
-        source.and_then(|b| crate::patch::conditional_rules(b, book.theme()).ok())
-    {
+/// rules, their protections, ... `kept`: what was read of the file drawn with last, taken
+/// again when `source` is that file (and kept of it when not).
+fn decorate(
+    book: &mut Book,
+    source: Option<&[u8]>,
+    sheets: &mut [(usize, Json)],
+    kept: Option<&mut Option<Extras>>,
+) {
+    let Some(source) = source else {
+        return;
+    };
+    let own;
+    let extras: &Extras = match kept {
+        Some(slot) => {
+            let key = Extras::key(source);
+            if slot.as_ref().is_none_or(|e| e.of != key) {
+                *slot = Some(Extras::read(book, source, key));
+            }
+            slot.as_ref().expect("read just before")
+        }
+        None => {
+            own = Extras::read(book, source, (0, 0));
+            &own
+        }
+    };
+    if let Some(rules) = &extras.cond {
         for (_, sheet) in sheets.iter_mut() {
-            let name = sheet["name"].as_str().unwrap_or_default().to_string();
-            if let Some(list) = rules.remove(&name) {
-                sheet["condRules"] = Json::Array(list);
+            let name = sheet["name"].as_str().unwrap_or_default();
+            if let Some(list) = rules.get(name) {
+                sheet["condRules"] = Json::Array(list.clone());
             }
         }
     }
-    // The input rules of the sheets (データの入力規則), and the cells with values they do not
-    // allow ("無効データのマーク").
-    if let Some(rules) = source.and_then(|b| crate::patch::validation_rules(b).ok()) {
+    // (With the cells with values the input rules do not allow, "無効データのマーク".)
+    if let Some(rules) = &extras.rules {
         for (si, sheet) in sheets.iter_mut() {
             let si = *si;
             let name = sheet["name"].as_str().unwrap_or_default().to_string();
@@ -383,28 +534,25 @@ fn decorate(book: &mut Book, source: Option<&[u8]>, sheets: &mut [(usize, Json)]
             }
         }
     }
-    // The sheets that hide their row and column headings (表示 > 見出し).
-    if let Some(hidden) = source.and_then(|b| crate::patch::hidden_headings(b).ok()) {
+    if let Some(hidden) = &extras.hidden {
         for (_, sheet) in sheets.iter_mut() {
             if hidden.contains(sheet["name"].as_str().unwrap_or_default()) {
                 sheet["headings"] = json!(false);
             }
         }
     }
-    // The sheets an advanced filter filters in place (データ > クリア shows their rows again).
-    if let Some(list) = source.and_then(|b| crate::patch::advanced_sheets(b).ok()) {
+    if let Some(list) = &extras.advanced {
         for (_, sheet) in sheets.iter_mut() {
             if list.contains(sheet["name"].as_str().unwrap_or_default()) {
                 sheet["advancedFilter"] = json!(true);
             }
         }
     }
-    // The sheets protected (シートの保護), as the file has them.
-    if let Some(mut list) = source.and_then(|b| crate::patch::protections(b).ok()) {
+    if let Some(list) = &extras.protections {
         for (_, sheet) in sheets.iter_mut() {
-            let name = sheet["name"].as_str().unwrap_or_default().to_string();
-            if let Some(p) = list.remove(&name) {
-                sheet["protection"] = p;
+            let name = sheet["name"].as_str().unwrap_or_default();
+            if let Some(p) = list.get(name) {
+                sheet["protection"] = p.clone();
             }
         }
     }

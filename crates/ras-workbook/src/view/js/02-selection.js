@@ -56,13 +56,21 @@
         for (let i = k + 1; i < c; i++) x += width(v.sheet, i);
         return x;
     }
-    function rowTop(v, r) {
+    // (A row of a block laid out as one row, `v.flat`: from where the block starts, by the
+    // heights of the rows before it.)
+    function rowBox(v, r) {
         const tr = v.trs.get(r);
-        if (tr) return exact(v, tr).y;
+        const f = v.flat.get(Math.floor(r / DRY));
+        if (!f) return exact(v, tr);
+        const at = exact(v, f.head);
+        return { y: at.y + (v.ys[r] - v.ys[f.r]), h: tr.tall };
+    }
+    function rowTop(v, r) {
+        if (v.trs.has(r)) return rowBox(v, r).y;
         // Hidden or not drawn: after the row drawn before it.
         let k = r - 1;
         while (k >= 0 && !v.trs.has(k)) k--;
-        const before = k >= 0 && exact(v, v.trs.get(k));
+        const before = k >= 0 && rowBox(v, k);
         let y = before ? before.y + before.h : v.table.tHead.offsetHeight;
         for (let i = k + 1; i < r; i++) y += height(v.sheet, i);
         return y;
@@ -410,11 +418,14 @@
         const g = $("grid");
         const before = [v.nrows, v.ncols, v.head];
         const z = Z();
-        while (v.ncols < v.sheet.maxCols && v.head + v.width < (x + g.clientWidth) / z) v.addCol(v.ncols);
+        // (Read once: asked for again after a column or a row was added, the size of the grid
+        // has the browser lay all of them out each time, thousands of times far down a sheet.)
+        const [wide, high] = [g.clientWidth, g.clientHeight];
+        while (v.ncols < v.sheet.maxCols && v.head + v.width < (x + wide) / z) v.addCol(v.ncols);
         let tall = v.table.offsetHeight;
-        while (v.nrows < v.sheet.maxRows && tall < (y + g.clientHeight) / z) {
+        while (v.nrows < v.sheet.maxRows && tall < (y + high) / z) {
             // (Those far above where it was without their cells.)
-            v.addRow(v.nrows, tall < y / z - 2 * g.clientHeight / z - AHEAD);
+            v.addRow(v.nrows, tall < y / z - 2 * high / z - AHEAD);
             tall += Math.max(0, height(v.sheet, v.nrows - 1));
         }
         v.sizeHead();

@@ -5742,9 +5742,14 @@ module.exports = function createExcel(rt, addon, options) {
         fs.mkdirSync(dir, { recursive: true });
         const books = [];
         app.$books.forEach((wb, i) => {
-            if (wb.$snap === undefined || wb.$snap.rev !== wb.$rev) wb.$snap = { rev: wb.$rev, bytes: book(() => wb.$book.toBytes()) };
             const file = `book-${i}.xlsx`;
-            fs.writeFileSync(path.join(dir, file), wb.$snap.bytes);
+            // (A host that draws the workbooks itself keeps them by these names, and no file is
+            // written of them: RAS on web, `ServeSession`'s view mode.)
+            if (typeof wb.$book.keep === "function") wb.$book.keep(file);
+            else {
+                if (wb.$snap === undefined || wb.$snap.rev !== wb.$rev) wb.$snap = { rev: wb.$rev, bytes: book(() => wb.$book.toBytes()) };
+                fs.writeFileSync(path.join(dir, file), wb.$snap.bytes);
+            }
             const active = wb.$sheets[wb.$active];
             books.push({ name: wb.$name, file, project: wb.$project, rev: wb.$rev, source: wb.$file || null, activeSheet: active ? active.Name : null, active: app.$activeBook === wb });
         });
@@ -7615,6 +7620,21 @@ module.exports = function createExcel(rt, addon, options) {
         /** `Workbook.Open`: the workbook opened with its macros (run mode started). */
         open() {
             bookEvent(projectBook(), "Open", []);
+        },
+        /**
+         * The cells of the project's workbook were changed by its host on the workbook itself
+         * (RAS on web: what was typed is undone, formats are given to cells): the workbook
+         * changed. `formats`: the formats of cells did, and what the sheets remember of the
+         * formats the program gave is forgotten (as when the workbook is read again). Returns
+         * its count of changes.
+         */
+        refresh(formats) {
+            const wb = projectBook();
+            if (formats) for (const sheet of wb.$sheets) sheet.$formats = new Map();
+            wb.$rev++;
+            wb.$dirty = true;
+            app.$lastFind = null;
+            return wb.$rev;
         },
         /**
          * The project's workbook read again from `file`: what the user changed on it other

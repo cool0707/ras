@@ -24,7 +24,12 @@
         }
         if (change.gridlines !== undefined) sheet.gridLines = change.gridlines;
         if (change.headings !== undefined) sheet.headings = change.headings;
-        if (change.view || change.gridlines !== undefined || change.headings !== undefined) draw(sheet);
+        if (change.view || change.gridlines !== undefined || change.headings !== undefined) {
+            const g = $("grid");
+            const at = [g.scrollLeft, g.scrollTop];
+            draw(sheet);
+            scrollTo(at[0], at[1]);
+        }
     }
     // The buttons of the view (the ribbon's, the status bar's) and the boxes of 表示.
     function showViewMode() {

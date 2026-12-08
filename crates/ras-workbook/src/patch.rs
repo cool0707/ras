@@ -17,6 +17,7 @@ use gridcraft_formula::adjust::{Axis, Edit};
 use ras_ovba::package::{self, Package};
 use serde_json::Value as Json;
 
+use crate::book::live::Changes;
 use crate::book::snapshot::{CellState, Raw, Snapshot, Styles};
 use crate::book::{Book, MAX_COLS, MAX_ROWS, Paste, PasteOp, PasteWhat, SortKey, SortOn, Val};
 
@@ -27,6 +28,7 @@ mod controls;
 mod drawing;
 mod headers;
 mod insert;
+pub mod live;
 mod macros;
 mod metadata;
 mod names;
@@ -717,6 +719,14 @@ impl Op {
                 | Op::Fit { .. }
                 | Op::AutoFit { .. }
         )
+    }
+
+    /// An edit whose effects on what a page draws of every sheet are told by the cells that
+    /// differ and by the rows, columns, merged cells and filter of the sheets that do
+    /// ([`changed_cells`]): the edits of the cells, the sheet's filter put on, taken away, or
+    /// given the rows to show.
+    fn told_by_cells(&self) -> bool {
+        self.cells_only() || matches!(self, Op::Filter { .. } | Op::FilterBy { table: None, .. })
     }
 
     fn structural(&self) -> bool {
@@ -2563,6 +2573,9 @@ thread_local! {
     static VERIFIED: std::cell::RefCell<Option<(Vec<u8>, Kept)>> = const { std::cell::RefCell::new(None) };
     /// The sheets [`apply_group`] left as they were, for [`verify`] to keep with the workbook.
     static UNCHANGED: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+    /// What the edits [`apply_group`] made changed of the sheets, when that is told by their
+    /// cells ([`changed_cells`]), for [`verify`] to keep with the workbook.
+    static CHANGED: std::cell::RefCell<Option<Changes>> = const { std::cell::RefCell::new(None) };
     /// A workbook read of a file before (with the values it has), for [`apply_group`] to edit
     /// instead of reading the file again when it edits that file ([`apply_reading`]).
     static READ: std::cell::RefCell<Option<(Vec<u8>, Kept)>> = const { std::cell::RefCell::new(None) };
@@ -2571,6 +2584,30 @@ thread_local! {
     static GARBAGE: std::cell::RefCell<Vec<Book>> = const { std::cell::RefCell::new(Vec::new()) };
     /// How many times [`apply_group`] ran in [`apply_keeping_book`].
     static GROUPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// The edit [`apply_group`] makes is followed by another insertion or deletion
+    /// ([`apply_ops`]): its file is not read back, the workbook edited is kept for the next.
+    static FOLLOWED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The workbook [`apply_group`] edited last and did not read back, for the edit after it.
+    static CHAIN: std::cell::RefCell<Option<Chain>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A workbook edited whose file was written and not read back: the insertion or deletion after
+/// it is made on it, and the file of the last one is read back ([`verify`]) against what all of
+/// them left. Rows or columns deleted in several places are then one reading of the file.
+struct Chain {
+    /// The file written of it.
+    bytes: Vec<u8>,
+    book: Book,
+    /// What [`Book::snapshot`] gave of it, with its formats.
+    snapshot: Snapshot,
+    styles: Styles,
+}
+
+/// Drops the workbook kept for the edit after ([`CHAIN`]).
+fn unchain() {
+    if let Some(c) = CHAIN.with(|c| c.borrow_mut().take()) {
+        release_later(c.book);
+    }
 }
 
 /// What [`apply_keeping_book`] gives besides the file.
@@ -2582,6 +2619,12 @@ pub struct Kept {
     /// their cells, formats, sizes and merged cells are the same, and so are the names. None:
     /// not known.
     pub unchanged: Option<Vec<String>>,
+    /// What the edit changed of the sheets, when their cells tell it (edits of the cells only,
+    /// made together, that changed few cells): the cells that are others (`cells`), and the
+    /// sheets whose rows, columns, merged cells or filter are (`sized`). A page that drew the
+    /// workbook before the edit draws only these again ([`crate::view::patch`]). None: not
+    /// known.
+    pub changed: Option<Changes>,
     /// What [`Book::snapshot`] gave of the workbook as read, with its formats.
     snapshot: Option<(Snapshot, Styles)>,
 }
@@ -2593,6 +2636,7 @@ impl Kept {
         Kept {
             book,
             unchanged: None,
+            changed: None,
             snapshot: None,
         }
     }
@@ -2639,8 +2683,11 @@ pub fn apply_keeping_book(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, Option<K
     let out = out?;
     // (The sheets left as they were are known of one group of edits of the cells only.)
     let one = GROUPS.with(|g| g.get()) == 1 && ops.iter().all(Op::cells_only);
+    // (So are the cells that changed, and with the sheet's filter put on or off.)
+    let told = GROUPS.with(|g| g.get()) == 1 && ops.iter().all(Op::told_by_cells);
     let kept = kept.filter(|(b, _)| *b == out).map(|(_, mut kept)| {
         kept.unchanged = kept.unchanged.filter(|_| one);
+        kept.changed = kept.changed.filter(|_| told);
         kept
     });
     Ok((out, kept))
@@ -2657,6 +2704,14 @@ pub fn apply(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
 }
 
 fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
+    unchain();
+    let out = apply_each(bytes, ops);
+    FOLLOWED.with(|f| f.set(false));
+    unchain();
+    out
+}
+
+fn apply_each(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
     let mut bytes = bytes.to_vec();
     FILTER_FORMATS.with(|f| f.set(false));
     // Edits that move no cells are made together; one that does (an insertion, a deletion) on
@@ -2974,7 +3029,14 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
                 let out = cells(&bytes, &group)?;
                 page::filter_mode(&out, sheet, false)?
             }
-            _ => cells(&bytes, &ops[at..end])?,
+            _ => {
+                // (Rows or columns inserted or deleted one after the other.)
+                let moves = |op: &Op| matches!(op, Op::Insert { .. } | Op::Delete { .. });
+                FOLLOWED.with(|f| f.set(moves(&ops[at]) && ops.get(end).is_some_and(moves)));
+                let out = cells(&bytes, &ops[at..end]);
+                FOLLOWED.with(|f| f.set(false));
+                out?
+            }
         };
         at = end;
     }
@@ -3091,16 +3153,18 @@ fn copy(book: &mut Book, fi: usize, from: RangeRef, ti: usize, to: RangeRef) -> 
     paste(book, fi, from, ti, to, &Paste::all())
 }
 
-/// What `p` says of `from` pasted at `to`, repeated over it when it is a multiple of `from`
-/// (turned, when the rows and columns are swapped).
-fn paste(
-    book: &mut Book,
-    fi: usize,
-    from: RangeRef,
-    ti: usize,
-    to: RangeRef,
-    p: &Paste,
-) -> Result<RangeRef> {
+/// Where [`paste`] writes a range pasted at another.
+struct PasteTarget {
+    /// The cells written to.
+    cells: RangeRef,
+    /// The rows and columns of one copy.
+    size: (u32, u32),
+    /// How many copies down and across.
+    copies: (u32, u32),
+}
+
+/// Where [`paste`] writes `from` pasted at `to`.
+fn paste_target(from: RangeRef, to: RangeRef, p: &Paste) -> Result<PasteTarget> {
     let (h, w) = if p.transpose {
         (from.width(), from.height())
     } else {
@@ -3111,12 +3175,34 @@ fn paste(
     } else {
         (1, 1)
     };
-    let target = sized(to.start, h * rows, w * cols)?;
+    let cells = sized(to.start, h * rows, w * cols)?;
     if u64::from(rows) * u64::from(cols) > 10_000 {
         return Err(
             ras_i18n::tr!("貼り付け先が大きすぎます", "The paste area is too large").into(),
         );
     }
+    Ok(PasteTarget {
+        cells,
+        size: (h, w),
+        copies: (rows, cols),
+    })
+}
+
+/// What `p` says of `from` pasted at `to`, repeated over it when it is a multiple of `from`
+/// (turned, when the rows and columns are swapped).
+fn paste(
+    book: &mut Book,
+    fi: usize,
+    from: RangeRef,
+    ti: usize,
+    to: RangeRef,
+    p: &Paste,
+) -> Result<RangeRef> {
+    let PasteTarget {
+        cells: target,
+        size: (h, w),
+        copies: (rows, cols),
+    } = paste_target(from, to, p)?;
     for r in 0..rows {
         for c in 0..cols {
             let at = CellRef::new(to.start.row + r * h, to.start.col + c * w);
@@ -3543,18 +3629,22 @@ fn format(book: &mut Book, si: usize, range: RangeRef, key: &str, value: &Json) 
                     .to_vec(),
                 _ => return Err(wrong()),
             };
+            // (Set together: each is of every cell of its side of the range.)
+            let mut props: Vec<(&str, &str, Val)> = Vec::new();
             for (side, (linestyle, weight)) in sides {
-                set(&format!("borders.{side}.linestyle"), Val::Num(linestyle))?;
+                props.push((side, "linestyle", Val::Num(linestyle)));
                 if linestyle == NONE {
                     continue;
                 }
-                set(&format!("borders.{side}.weight"), Val::Num(weight))?;
-                set(&format!("borders.{side}.colorindex"), Val::Num(-4105.0))?;
+                props.push((side, "weight", Val::Num(weight)));
+                props.push((side, "colorindex", Val::Num(-4105.0)));
                 if let Some(c) = color {
-                    set(&format!("borders.{side}.color"), Val::Num(c))?;
+                    props.push((side, "color", Val::Num(c)));
                 }
             }
-            Ok(())
+            let props: Vec<(&str, &str, &Val)> =
+                props.iter().map(|(s, w, v)| (*s, *w, v)).collect();
+            book.set_borders(si, range, &props)
         }
         _ => Err(ras_i18n::trf!(
             "書式 `{key}` はありません",
@@ -4255,11 +4345,18 @@ fn cells(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
         None => apply_group(bytes, ops)?,
     };
     // Only where a column or row changed its size or place do the objects move.
-    if resized {
-        drawing::keep_placed(bytes, out)
+    let out = if resized {
+        drawing::keep_placed(bytes, out)?
     } else {
-        Ok(out)
-    }
+        out
+    };
+    // (The workbook kept for the edit after is that of this file.)
+    CHAIN.with(|c| {
+        if let Some(c) = c.borrow_mut().as_mut() {
+            c.bytes.clone_from(&out);
+        }
+    });
+    Ok(out)
 }
 
 /// The list of an advanced filter: a single cell stands for the data around it; it ends with
@@ -4288,23 +4385,37 @@ fn apply_group(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, bool)> {
     let read = READ
         .with(|r| r.borrow_mut().take())
         .filter(|(b, _)| b.as_slice() == bytes);
-    let (mut book, before) = match read {
-        Some((
-            _,
-            Kept {
-                book,
-                snapshot: Some((before, kept_styles)),
-                ..
-            },
-        )) => {
+    // (Or the workbook the edit before left, whose file this is.)
+    let chained = match read {
+        Some(_) => None,
+        None => CHAIN
+            .with(|c| c.borrow_mut().take())
+            .filter(|c| c.bytes.as_slice() == bytes),
+    };
+    let (mut book, before) = match (read, chained) {
+        (_, Some(c)) => {
+            styles = c.styles;
+            (c.book, c.snapshot)
+        }
+        (
+            Some((
+                _,
+                Kept {
+                    book,
+                    snapshot: Some((before, kept_styles)),
+                    ..
+                },
+            )),
+            None,
+        ) => {
             styles = kept_styles;
             (book, before)
         }
-        Some((_, Kept { mut book, .. })) => {
+        (Some((_, Kept { mut book, .. })), None) => {
             let before = book.snapshot(&mut styles, &[]);
             (book, before)
         }
-        None => {
+        (None, None) => {
             let mut book = Book::open_bytes(bytes)?;
             let before = book.snapshot(&mut styles, &[]);
             (book, before)
@@ -4342,6 +4453,8 @@ fn apply_group(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, bool)> {
             .map(|(a, _)| a.name.clone())
             .collect();
         UNCHANGED.with(|u| *u.borrow_mut() = Some(list));
+        let changed = same.then(|| changed_cells(&before, &after)).flatten();
+        CHANGED.with(|c| *c.borrow_mut() = changed);
     }
     let resized = sizes_before.len() != book.sheet_count()
         || (0..book.sheet_count()).any(|si| sizes_before[si] != book.sizes(si));
@@ -4354,11 +4467,65 @@ fn apply_group(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, bool)> {
         plain,
         moved.as_ref().map(|(si, e)| (*si, e)),
     )?;
+    // (Followed by another insertion or deletion: made on this workbook, and the file of the
+    // last one is read back.)
+    if FOLLOWED.with(|f| f.get()) {
+        CHAIN.with(|c| {
+            *c.borrow_mut() = Some(Chain {
+                bytes: out.clone(),
+                book,
+                snapshot: after,
+                styles,
+            })
+        });
+        return Ok((out, resized));
+    }
     verify(&out, &after)?;
     if KEEP_VERIFIED.with(|k| k.get()) {
         release_later(book);
     }
     Ok((out, resized))
+}
+
+/// The most cells [`changed_cells`] lists.
+const CHANGED_MOST: usize = crate::view::PATCH_MOST;
+
+/// What differs between two snapshots of a workbook with the same sheets: the cells that are
+/// others, and the sheets (`sized`) whose rows, columns, merged cells or filter are. None when
+/// more than [`CHANGED_MOST`] cells differ.
+fn changed_cells(before: &Snapshot, after: &Snapshot) -> Option<Changes> {
+    let mut out = Changes::default();
+    for (si, (a, b)) in before.sheets.iter().zip(&after.sheets).enumerate() {
+        if a == b {
+            continue;
+        }
+        let from = out.cells.len();
+        for (at, state) in &b.cells {
+            if a.cells.get(at) != Some(state) {
+                out.cells.push((si, RangeRef::new(*at, *at)));
+            }
+        }
+        for at in a.cells.keys() {
+            if !b.cells.contains_key(at) {
+                out.cells.push((si, RangeRef::new(*at, *at)));
+            }
+        }
+        if out.cells.len() > CHANGED_MOST {
+            return None;
+        }
+        // (In the order of the cells: the maps give them in any.)
+        out.cells[from..].sort_by_key(|(_, r)| (r.start.row, r.start.col));
+        let lines = a.merges != b.merges
+            || a.cols != b.cols
+            || a.rows != b.rows
+            || a.default_width != b.default_width
+            || a.default_height != b.default_height
+            || a.filter != b.filter;
+        if lines {
+            out.sized.push(si);
+        }
+    }
+    Some(out)
 }
 
 /// The file with the formulas that use the name `old` (of the sheet `scope`) made to use `new`.
@@ -4460,9 +4627,11 @@ fn verify(bytes: &[u8], want: &Snapshot) -> Result<()> {
     if wrong.is_empty() {
         if KEEP_VERIFIED.with(|k| k.get()) {
             let unchanged = UNCHANGED.with(|u| u.borrow_mut().take());
+            let changed = CHANGED.with(|c| c.borrow_mut().take());
             let kept = Kept {
                 book,
                 unchanged,
+                changed,
                 snapshot: Some((got, styles)),
             };
             VERIFIED.with(|v| *v.borrow_mut() = Some((bytes.to_vec(), kept)));

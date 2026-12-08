@@ -498,9 +498,10 @@ fn layout(file: &umya_spreadsheet::Workbook, ws: &Worksheet, id: &mut u32) -> gm
             .iter()
             .filter_map(|c| Some((c.column_id(), file_criterion(file, c.criteria()?)?)))
             .collect();
-        if criteria.is_empty() && filtered(&r) {
+        if criteria.is_empty() && !f.filter_columns().is_empty() && filtered(&r) {
             // Filtered by something the file's reader does not tell (dates grouped, dynamic
-            // filters): the rows it hides are filtered rows all the same.
+            // filters): the rows it hides are filtered rows all the same. (A filter that
+            // filters by no column hides none: rows hidden in its range were hidden by hand.)
             criteria = criterion();
         }
         sh.autofilter = Some(gm::AutoFilter { range: r, criteria });
@@ -794,6 +795,19 @@ pub struct Book {
     pending: Vec<gridcraft_calc::Key>,
     /// Something other than cells changed (sheets, names): the graph is built again.
     rebuild: bool,
+    /// The cells written to since [`Book::take_changes`] was last asked, when they are listed
+    /// ([`Book::track_changes`]).
+    touched: Option<Vec<(usize, CellRef)>>,
+    /// The ranges noted as changed otherwise than by what their cells hold (their formats),
+    /// while the cells that change are listed ([`Book::mark_changed`]).
+    marked: Vec<(usize, RangeRef)>,
+    /// How many of `marked` are cells that only look otherwise ([`Book::mark_looks`]).
+    marked_looks: usize,
+    /// The sheets whose rows or columns were given other formats, noted likewise
+    /// ([`Book::mark_styled`]).
+    marked_styled: Vec<usize>,
+    /// Every formula was calculated again since [`Book::take_changes`] was last asked.
+    all_changed: bool,
     names: Names,
     /// Number formats parsed so far.
     formats: HashMap<String, NumberFormat>,
@@ -987,6 +1001,11 @@ impl Book {
             calc,
             pending: Vec::new(),
             rebuild: false,
+            touched: None,
+            marked: Vec::new(),
+            marked_looks: 0,
+            marked_styled: Vec::new(),
+            all_changed: false,
             names: Names::default(),
             formats: HashMap::new(),
             manual: false,
@@ -1116,6 +1135,7 @@ impl Book {
         if self.rebuild {
             self.rebuild = false;
             self.pending.clear();
+            self.all_changed = true;
             self.calc.recalc_all(&mut self.model);
         } else if !self.pending.is_empty() {
             let keys = std::mem::take(&mut self.pending);
@@ -1174,6 +1194,7 @@ impl Book {
         self.udf_forget();
         self.pending.clear();
         self.rebuild = false;
+        self.all_changed = true;
         self.calc.recalc_all(&mut self.model);
     }
 
@@ -1973,6 +1994,11 @@ impl Book {
 
     /// The color the number format of a cell gives what it shows (`[Red]`), as RRGGBB.
     pub fn format_color(&mut self, si: usize, at: CellRef) -> Option<String> {
+        // (A color is a section in brackets, `[Red]`: most formats have none, and what the cell
+        // shows is not worked out again to tell so.)
+        if !self.shown_format_code(si, at).contains('[') {
+            return None;
+        }
         let value = self.value(si, at);
         let [r, g, b] = self.formatted(si, at, &value).color?.rgb()?;
         Some(format!("{r:02X}{g:02X}{b:02X}"))
@@ -1981,6 +2007,9 @@ impl Book {
     /// Notes that a cell changed.
     fn touch(&mut self, si: usize, at: CellRef) {
         self.pending.push((si, at));
+        if let Some(t) = &mut self.touched {
+            t.push((si, at));
+        }
         // A formula of the file the engine kept by its value is gone with what was written.
         if let Ok(ws) = self.file.sheet_mut(si)
             && ws.cell(coord(at)).is_some_and(|c| c.is_formula())
@@ -2968,6 +2997,7 @@ mod format;
 pub(crate) use format::{DEFAULT_ROW_HEIGHT, width_of_px};
 mod inspect;
 mod links;
+pub mod live;
 mod notes;
 mod outline;
 mod pages;

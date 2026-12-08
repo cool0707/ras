@@ -310,6 +310,52 @@ fn columns_inserted_and_deleted() {
 }
 
 #[test]
+fn rows_and_columns_inserted_and_deleted_one_after_the_other() {
+    // (Made on the workbook the one before left, its file read back after the last one: the
+    // file is the one they give made one at a time.)
+    for list in [
+        vec![
+            r#"{"op":"delete","range":"D:D"}"#,
+            r#"{"op":"delete","range":"B:B"}"#,
+        ],
+        vec![
+            r#"{"op":"delete","range":"4:4"}"#,
+            r#"{"op":"delete","range":"2:2"}"#,
+            r#"{"op":"insert","range":"B:B"}"#,
+        ],
+        vec![
+            r#"{"op":"insert","range":"5:6"}"#,
+            r#"{"op":"insert","range":"2:2"}"#,
+            r#"{"op":"set","range":"A2","text":"x"}"#,
+            r#"{"op":"delete","range":"C:C"}"#,
+        ],
+        vec![
+            r#"{"op":"insert","range":"E2:E3","shift":"down"}"#,
+            r#"{"op":"delete","range":"A:A"}"#,
+            r#"{"op":"delete","range":"3:3"}"#,
+        ],
+    ] {
+        let together = edit(&format!("[{}]", list.join(",")));
+        let mut one_by_one = BOOK.to_vec();
+        for op in &list {
+            one_by_one = apply(&one_by_one, &ops(op)).unwrap();
+        }
+        assert_eq!(
+            changed(&together, &one_by_one),
+            Vec::<String>::new(),
+            "{list:?}"
+        );
+    }
+    // One that is refused leaves nothing kept of those before it.
+    let message = refused(
+        r#"[{"op":"delete","range":"E:E"},{"op":"insert","range":"B2:B3","shift":"down"}]"#,
+    );
+    assert!(!message.is_empty());
+    let out = edit(r#"{"op":"delete","range":"B:B"}"#);
+    assert_eq!(cell(&out, "Data", "B2", Read::Formula), "3");
+}
+
+#[test]
 fn cells_inserted_and_deleted_move_their_row_or_column_only() {
     let out = edit(r#"{"op":"delete","range":"A2:A3","shift":"left"}"#);
     assert_eq!(
@@ -6685,3 +6731,4 @@ fn a_table_grows_and_its_calculated_columns_go_on() {
         assert!(apply(&made, &ops(bad)).is_err(), "{bad}");
     }
 }
+mod live;

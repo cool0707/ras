@@ -296,23 +296,28 @@ impl Book {
         if !whole_cols && !whole_rows && r.count() > 5_000_000 {
             return Err(ras_i18n::tr!("範囲が大きすぎます", "The range is too large").into());
         }
+        // Of whole rows and columns, and of a large range: the cells the file stores are given
+        // the format in one pass over them (looking each up reads its row and its column), the
+        // others, which are to be made, one by one.
+        let passed = whole_cols || whole_rows || r.count() > 4096;
         let cells: Vec<CellRef> = if whole_cols || whole_rows {
-            let mut cells: Vec<CellRef> = self
-                .model
+            // (Those the engine holds that the file does not store yet.)
+            let ws = self.file.sheet(si).ok();
+            self.model
                 .sheet(si)
-                .map(|s| s.cells.iter_range(r).map(|(at, _)| at).collect())
-                .unwrap_or_default();
-            if let Ok(ws) = self.file.sheet(si) {
-                cells.extend(
-                    ws.cells()
-                        .iter()
-                        .map(|c| at_of(c))
-                        .filter(|at| r.contains(*at)),
-                );
-            }
-            cells.sort_by_key(|at| (at.row, at.col));
-            cells.dedup();
-            cells
+                .map(|s| {
+                    s.cells
+                        .iter_range(r)
+                        .map(|(at, _)| at)
+                        .filter(|at| ws.is_none_or(|ws| ws.cell(coord(*at)).is_none()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else if passed {
+            let ws = self.file.sheet(si).ok();
+            r.iter()
+                .filter(|at| ws.is_none_or(|ws| ws.cell(coord(*at)).is_none()))
+                .collect()
         } else {
             r.iter().collect()
         };
@@ -330,12 +335,34 @@ impl Book {
             return Ok(());
         };
         if whole_cols {
+            // (Each column once: looking one up reads the list of them.)
+            let columns = ws.column_dimensions_mut();
+            let mut have = vec![false; r.width() as usize];
+            for c in columns.iter_mut() {
+                let n = c.col_num();
+                if n > r.start.col && n <= r.end.col + 1 {
+                    have[(n - 1 - r.start.col) as usize] = true;
+                    from_normal(c.style_mut());
+                }
+            }
             for col in r.start.col..=r.end.col {
-                from_normal(ws.column_dimension_by_number_mut(col + 1).style_mut());
+                if !have[(col - r.start.col) as usize] {
+                    let mut c = umya_spreadsheet::Column::default();
+                    c.set_col_num(col + 1);
+                    from_normal(c.style_mut());
+                    columns.push(c);
+                }
             }
         } else if whole_rows {
             for row in r.start.row..=r.end.row {
                 from_normal(ws.row_dimension_mut(row + 1).style_mut());
+            }
+        }
+        if passed {
+            for c in ws.cells_mut() {
+                if r.contains(at_of(c)) {
+                    from_normal(c.style_mut());
+                }
             }
         }
         for at in cells {
@@ -711,6 +738,11 @@ impl Book {
             |row: u32| RangeRef::new(CellRef::new(row, r.start.col), CellRef::new(row, r.end.col));
         let col =
             |col: u32| RangeRef::new(CellRef::new(r.start.row, col), CellRef::new(r.end.row, col));
+        // Whole columns and whole rows keep their formats as such (a part of them that is not
+        // would give every cell down to the sheet's last one a format of its own): the lines
+        // between their cells are those of every cell, and nothing is drawn at the end of the
+        // sheet.
+        let (cols, rows) = (r.is_full_cols(), r.is_full_rows());
         Ok(match index {
             "all" => vec![
                 (r, Side::Left),
@@ -718,10 +750,16 @@ impl Book {
                 (r, Side::Top),
                 (r, Side::Bottom),
             ],
+            "7" if cols && rows => Vec::new(),
+            "8" if cols && rows => Vec::new(),
+            "9" if cols => Vec::new(),
+            "10" if rows => Vec::new(),
             "7" => vec![(col(r.start.col), Side::Left)],
             "10" => vec![(col(r.end.col), Side::Right)],
             "8" => vec![(row(r.start.row), Side::Top)],
             "9" => vec![(row(r.end.row), Side::Bottom)],
+            "11" if rows => vec![(r, Side::Left), (r, Side::Right)],
+            "12" if cols => vec![(r, Side::Top), (r, Side::Bottom)],
             "11" if r.width() > 1 => {
                 vec![
                     (
@@ -989,22 +1027,7 @@ impl Book {
                         "罫線の指定が正しくありません",
                         "Invalid border specification"
                     ))?;
-                    let what = what.to_string();
-                    for (cells, side) in Self::border_parts(r, index)? {
-                        // Checked on a scratch border first: `restyle` cannot fail half way.
-                        Self::set_border_prop(&mut Border::default(), &what, v)?;
-                        self.restyle(si, cells, &|style| {
-                            let _ = Self::set_border_prop(border_mut(style, side), &what, v);
-                            // A diagonal without a line: no diagonal (both share the one line).
-                            if matches!(side, Side::DiagonalDown | Side::DiagonalUp) {
-                                let b = style.borders_mut();
-                                if matches!(b.diagonal().border_style(), "" | "none") {
-                                    b.set_diagonal_down(false);
-                                    b.set_diagonal_up(false);
-                                }
-                            }
-                        })?;
-                    }
+                    self.set_borders(si, r, &[(index, what, v)])?;
                 } else {
                     Self::set_style_prop(&mut Style::default(), prop, v)?;
                     self.restyle(si, r, &|style| {
@@ -1012,6 +1035,48 @@ impl Book {
                     })?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Sets properties of the borders of `r`: (`Borders` index, property, value), as
+    /// `Range.Borders(index).property = value` sets each in turn. Those of the same cells are
+    /// set together (a preset of the ribbon sets a dozen, each of every cell of its range).
+    pub fn set_borders(
+        &mut self,
+        si: usize,
+        r: RangeRef,
+        props: &[(&str, &str, &Val)],
+    ) -> Result<()> {
+        self.check_sheet(si)?;
+        // (The sides of a cell are set by one index each, so the order of the cells does not
+        // matter; that of the properties of a side does.)
+        type Sides<'a> = Vec<(Side, &'a str, &'a Val)>;
+        let mut parts: Vec<(RangeRef, Sides)> = Vec::new();
+        for (index, what, v) in props {
+            // Checked on a scratch border first: `restyle` cannot fail half way.
+            Self::set_border_prop(&mut Border::default(), what, v)?;
+            for (cells, side) in Self::border_parts(r, index)? {
+                match parts.iter_mut().find(|(c, _)| *c == cells) {
+                    Some((_, list)) => list.push((side, what, v)),
+                    None => parts.push((cells, vec![(side, what, v)])),
+                }
+            }
+        }
+        for (cells, list) in parts {
+            self.restyle(si, cells, &|style| {
+                for (side, what, v) in &list {
+                    let _ = Self::set_border_prop(border_mut(style, *side), what, v);
+                    // A diagonal without a line: no diagonal (both share the one line).
+                    if matches!(side, Side::DiagonalDown | Side::DiagonalUp) {
+                        let b = style.borders_mut();
+                        if matches!(b.diagonal().border_style(), "" | "none") {
+                            b.set_diagonal_down(false);
+                            b.set_diagonal_up(false);
+                        }
+                    }
+                }
+            })?;
         }
         Ok(())
     }
@@ -1033,6 +1098,30 @@ impl Book {
                 for row in r.start.row..=r.end.row {
                     if ws.row_dimension(row + 1).is_some() {
                         ws.row_dimension_mut(row + 1).set_style(Style::default());
+                    }
+                }
+            }
+        }
+        // A cell that holds nothing and has no format is no cell, where its row and its column
+        // have no format either (there it keeps theirs away): as the file read again has it.
+        if r.is_full_cols() || r.is_full_rows() {
+            let stored = self.file_cells_in(si, r);
+            if let Ok(ws) = self.file.sheet_mut(si) {
+                let plain = Style::default();
+                for at in stored {
+                    let empty = ws.cell(coord(at)).is_some_and(|c| {
+                        *c.style() == plain
+                            && matches!(c.raw_value(), umya_spreadsheet::CellRawValue::Empty)
+                            && c.formula_obj().is_none()
+                    });
+                    let lined = ws
+                        .row_dimension(at.row + 1)
+                        .is_some_and(|x| *x.style() != plain)
+                        || ws
+                            .column_dimension_by_number(at.col + 1)
+                            .is_some_and(|x| *x.style() != plain);
+                    if empty && !lined {
+                        ws.remove_cell(coord(at));
                     }
                 }
             }

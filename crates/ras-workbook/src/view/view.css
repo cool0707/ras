@@ -227,6 +227,8 @@ th { position: sticky; background: var(--head); color: var(--head-text); font: 1
 thead th { top: 0; height: 24px; z-index: 8; box-shadow: inset -1px -1px 0 var(--line), inset 0 1px 0 var(--line); }
 /* (Row numbers taller than their row do not make it grow: centered on a line of no height.) */
 tbody th { left: 0; line-height: 0; }
+/* A block of rows far from the window laid out as one row (v.flat in 01-grid.js): its number is not one row's. */
+tr.flat th { color: transparent; }
 tbody th.fzr { z-index: 7; }
 thead th.fzc { z-index: 9; }
 thead th:first-child { left: 0; z-index: 10; }
