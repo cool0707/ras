@@ -6685,3 +6685,4 @@ fn a_table_grows_and_its_calculated_columns_go_on() {
         assert!(apply(&made, &ops(bad)).is_err(), "{bad}");
     }
 }
+mod live;

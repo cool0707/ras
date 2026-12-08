@@ -23,6 +23,7 @@ use ras_compiler::vba::VModuleKind;
 use ras_compiler::{BuildOptions, Config, FileKind, Project, Severity};
 use ras_i18n::trf;
 use ras_workbook::patch::Kept;
+use ras_workbook::patch::live::{Live, Undo};
 use ras_workbook::{book, diff, js, view};
 use serde_json::{Value as Json, json};
 use wasm_bindgen::prelude::*;
@@ -1007,10 +1008,17 @@ pub fn view_page_sheets(
     let parted = PARTED
         .with(|p| p.borrow_mut().take())
         .filter(|(b, _)| b.as_slice() == bytes);
-    let read = READ
-        .with(|r| r.borrow_mut().take())
-        .filter(|(b, _)| b.as_slice() == bytes);
-    let (Some((pb, parted)), Some((rb, mut kept))) = (parted, read) else {
+    // (The workbook typed into since it was drawn: its sheets as they are now.)
+    let mut live = LIVE
+        .with(|l| l.borrow_mut().take())
+        .filter(|l| l.base() == bytes);
+    let read = match live {
+        Some(_) => None,
+        None => READ
+            .with(|r| r.borrow_mut().take())
+            .filter(|(b, _)| b.as_slice() == bytes),
+    };
+    let (Some((pb, parted)), true) = (parted, live.is_some() || read.is_some()) else {
         return Err(JsError::new("the workbook drawn changed"));
     };
     let limits = view_limits(excel);
@@ -1018,8 +1026,14 @@ pub fn view_page_sheets(
     let mut drawn = DRAWN
         .with(|d| d.borrow_mut().take())
         .filter(|d| d.key == key && d.bytes.as_slice() == bytes);
+    let mut read = read;
+    let book = match (&mut live, &mut read) {
+        (Some(l), _) => l.book(),
+        (None, Some((_, kept))) => &mut kept.book,
+        (None, None) => unreachable!(),
+    };
     let out = view::sheets_part(
-        &mut kept.book,
+        book,
         bytes,
         Some(limits),
         None,
@@ -1027,11 +1041,20 @@ pub fn view_page_sheets(
         &names,
         &parted,
     );
+    if let Some(l) = &mut live {
+        // (Drawing calculates nothing new: what it is told to have changed was drawn.)
+        l.book().take_changes();
+    }
     if drawn.is_some() {
         DRAWN.with(|d| *d.borrow_mut() = drawn);
     }
     PARTED.with(|p| *p.borrow_mut() = Some((pb, parted)));
-    READ.with(|r| *r.borrow_mut() = Some((rb, kept)));
+    if live.is_some() {
+        LIVE.with(|l| *l.borrow_mut() = live);
+    }
+    if read.is_some() {
+        READ.with(|r| *r.borrow_mut() = read);
+    }
     Ok(out.map_err(err)?.to_string())
 }
 
@@ -1216,11 +1239,7 @@ fn view_run_json(
 /// an array of them; those that name no sheet are of the first sheet).
 #[wasm_bindgen(js_name = editBook)]
 pub fn edit_book(bytes: &[u8], ops: &str) -> Result<Vec<u8>, JsError> {
-    // (The first worksheet's name, from the workbook's list: not the whole workbook read.)
-    let first = match ras_ovba::workbook_sheets_bytes(bytes.to_vec()) {
-        Ok(list) => list.into_iter().find(|s| s.worksheet).map(|s| s.name),
-        Err(_) => open(bytes)?.sheet_name(0).map(str::to_string),
-    };
+    let first = first_sheet(bytes)?;
     let json: Json = serde_json::from_str(ops).map_err(|e| {
         err(trf!(
             "編集の JSON を読み取れません: {e}",
@@ -1231,9 +1250,10 @@ pub fn edit_book(bytes: &[u8], ops: &str) -> Result<Vec<u8>, JsError> {
     // (What an edit before left to drop, if the page did not have the time.)
     ras_workbook::patch::release_garbage();
     // (The workbook drawn last, when it is that of `bytes`: edited without reading it again.)
-    let read = READ
-        .with(|r| r.borrow_mut().take())
-        .filter(|(b, _)| b.as_slice() == bytes);
+    let read = live_closed(bytes).map(|k| (Vec::new(), k)).or_else(|| {
+        READ.with(|r| r.borrow_mut().take())
+            .filter(|(b, _)| b.as_slice() == bytes)
+    });
     let (out, kept) = match read {
         Some((_, kept)) => ras_workbook::patch::apply_reading(bytes, &ops, kept),
         None => ras_workbook::patch::apply_keeping_book(bytes, &ops),
@@ -1248,6 +1268,7 @@ pub fn edit_book(bytes: &[u8], ops: &str) -> Result<Vec<u8>, JsError> {
             (Some(drawn), Some(list)) if drawn.bytes.as_slice() == bytes => {
                 drawn.bytes = out.clone();
                 drawn.cache.sheets.retain(|name, _| list.contains(name));
+                drawn.cache.file_changed();
             }
             _ => *d = None,
         }
@@ -1255,6 +1276,15 @@ pub fn edit_book(bytes: &[u8], ops: &str) -> Result<Vec<u8>, JsError> {
     // (The page draws the workbook edited next: with the workbook read to check the file.)
     EDITED.with(|e| *e.borrow_mut() = kept.map(|k| (out.clone(), k)));
     Ok(out)
+}
+
+/// The first worksheet's name, from the workbook's list (not the whole workbook read): the
+/// sheet of the edits that name none.
+fn first_sheet(bytes: &[u8]) -> Result<Option<String>, JsError> {
+    Ok(match ras_ovba::workbook_sheets_bytes(bytes.to_vec()) {
+        Ok(list) => list.into_iter().find(|s| s.worksheet).map(|s| s.name),
+        Err(_) => open(bytes)?.sheet_name(0).map(str::to_string),
+    })
 }
 
 thread_local! {
@@ -1268,6 +1298,276 @@ thread_local! {
     static DRAWN: std::cell::RefCell<Option<Drawn>> = const { std::cell::RefCell::new(None) };
     /// The file drawn first in part ([`view_page_first`]), and what its parts share.
     static PARTED: std::cell::RefCell<Option<(Vec<u8>, view::Parted)>> = const { std::cell::RefCell::new(None) };
+    /// The workbook typed into ([`edit_live`]): kept open with what was typed since its file
+    /// was read, which is written only when the file is needed ([`live_bytes`]).
+    static LIVE: std::cell::RefCell<Option<Live>> = const { std::cell::RefCell::new(None) };
+    /// What to undo (and to make again) the edits of [`LIVE`] with, by the numbers the page
+    /// was given.
+    static UNDOS: std::cell::RefCell<(u32, std::collections::HashMap<u32, Undo>)> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
+}
+
+thread_local! {
+    /// The workbook to draw again that [`edit_live`] or [`undo_live`] answered with last, until
+    /// the page takes it ([`take_live_data`]).
+    static LIVE_DATA: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The workbook to draw again (as [`view_page_data`] gives it) after the edit [`edit_live`] or
+/// [`undo_live`] answered `"data": true` for.
+#[wasm_bindgen(js_name = takeLiveData)]
+pub fn take_live_data() -> Option<String> {
+    LIVE_DATA.with(|d| d.borrow_mut().take())
+}
+
+/// The steps to undo kept at most (the page keeps 50 of each kind: twice that, and those it
+/// forgot to tell).
+const UNDOS_KEPT: usize = 200;
+
+/// Keeps `undo` under a number for the page to undo with.
+fn keep_undo(undo: Undo) -> u32 {
+    UNDOS.with(|u| {
+        let mut u = u.borrow_mut();
+        u.0 += 1;
+        let id = u.0;
+        u.1.insert(id, undo);
+        if u.1.len() > UNDOS_KEPT
+            && let Some(oldest) = u.1.keys().min().copied()
+        {
+            u.1.remove(&oldest);
+        }
+        id
+    })
+}
+
+/// The workbook kept open for typing, when it is that of the file `bytes` and nothing was
+/// typed since the file was read or written: taken to be edited as a file is.
+fn live_closed(bytes: &[u8]) -> Option<Kept> {
+    let live = LIVE.with(|l| l.borrow_mut().take())?;
+    if live.base() == bytes && !live.dirty() {
+        return Some(live.close().1);
+    }
+    if live.base() == bytes {
+        // (Typed into and not written: the page asks for its file first. Kept.)
+        LIVE.with(|l| *l.borrow_mut() = Some(live));
+        return None;
+    }
+    // Of another file (the page went back to an earlier one, opened another): no longer needed.
+    ras_workbook::patch::release_later(live.close().1.book);
+    None
+}
+
+/// [`LIVE`] for the file `bytes`: the one there is, else made of the workbook drawn of the file
+/// (read now when there is none).
+fn live_of(bytes: &[u8]) -> Result<Live, JsError> {
+    if let Some(live) = LIVE.with(|l| l.borrow_mut().take()) {
+        if live.base() == bytes {
+            return Ok(live);
+        }
+        ras_workbook::patch::release_later(live.close().1.book);
+    }
+    let read = READ
+        .with(|r| r.borrow_mut().take())
+        .filter(|(b, _)| b.as_slice() == bytes);
+    Ok(match read {
+        Some((base, kept)) => Live::new(base, kept),
+        None => Live::new(bytes.to_vec(), saved_book(bytes)?),
+    })
+}
+
+/// What the page draws of an edit made on `live` that changed `changes`: `{ patch }` (the
+/// cells that changed, [`view::patch`]) when the sheets drawn can be drawn again in part, else
+/// `{ data: true }`, the workbook (as [`view_page_data`] gives it) being kept for
+/// [`take_live_data`].
+fn live_drawn(
+    live: &mut Live,
+    name: &str,
+    excel: Option<bool>,
+    changes: &ras_workbook::book::live::Changes,
+) -> Result<Json, JsError> {
+    let limits = view_limits(excel);
+    let key = drawn_key(limits, None);
+    let base = live.base().to_vec();
+    let drawn = DRAWN
+        .with(|d| d.borrow_mut().take())
+        .filter(|d| d.key == key && d.bytes == base);
+    let mut out = json!({});
+    let mut drawn = match drawn {
+        Some(mut drawn) => {
+            let patch = view::patch(
+                live.book(),
+                Some(&base),
+                Some(limits),
+                &mut drawn.cache,
+                changes,
+            )
+            .map_err(err)?;
+            match patch {
+                Some(patch) => out["patch"] = patch,
+                None => {
+                    out["data"] = view::live_data(
+                        live.book(),
+                        name,
+                        Some(&base),
+                        Some(limits),
+                        None,
+                        &mut drawn.cache,
+                        changes,
+                    )
+                    .map_err(err)?
+                }
+            }
+            drawn
+        }
+        None => {
+            let mut drawn = Drawn {
+                bytes: base.clone(),
+                key,
+                cache: Default::default(),
+            };
+            out["data"] = view::data_cached(
+                live.book(),
+                name,
+                Some(&base),
+                Some(limits),
+                None,
+                None,
+                Some(&mut drawn.cache),
+            )
+            .map_err(err)?;
+            drawn
+        }
+    };
+    // (Drawing calculated nothing that was not drawn.)
+    live.book().take_changes();
+    if let Some(mut data) = out.get_mut("data").map(Json::take) {
+        data["editable"] = true.into();
+        data["host"] = "parent".into();
+        data["functions"] = view::functions();
+        data["iconSets"] = view::icon_sets();
+        if excel == Some(true) {
+            excel_data(&mut data, &base);
+        }
+        // (Drawn whole: no sheet is left to be given in part.)
+        PARTED.with(|p| *p.borrow_mut() = None);
+        // (Large: taken apart from the answer, which the page reads as JSON.)
+        LIVE_DATA.with(|d| *d.borrow_mut() = Some(data.to_string()));
+        out["data"] = true.into();
+    }
+    drawn.cache.reuse.clear();
+    DRAWN.with(|d| *d.borrow_mut() = Some(drawn));
+    Ok(out)
+}
+
+/// What is typed into the cells of the workbook of the file `bytes` (`ops`: the edits the page
+/// posted, as [`edit_book`] takes them), made on the workbook kept open and not on its file:
+/// typing into a cell of a large workbook does not read and write all of it. Gives JSON:
+///
+/// - `{ "live": false }`: the edits are of another kind (formats, rows inserted…), to be made
+///   with [`edit_book`] on the file ([`live_bytes`] gives it);
+/// - `{ "live": true, "undo": 3, "patch": { … } }` or `{ …, "data": true }`: made. `undo` is the
+///   number to undo it with ([`undo_live`]); `patch` what changed of the sheets drawn, which the
+///   page draws again in part (`{ type: "patch", patch }`); with `data`, that cannot be, and
+///   [`take_live_data`] gives the workbook to draw again (as [`view_page_data`] gives it).
+///
+/// The file is `bytes` until [`live_bytes`] writes what was typed: every other function given
+/// the file is to be given that one.
+#[wasm_bindgen(js_name = editLive)]
+pub fn edit_live(
+    bytes: &[u8],
+    ops: &str,
+    name: &str,
+    excel: Option<bool>,
+) -> Result<String, JsError> {
+    let json: Json = serde_json::from_str(ops).map_err(|e| {
+        err(trf!(
+            "編集の JSON を読み取れません: {e}",
+            "Cannot read the JSON of the edits: {e}"
+        ))
+    })?;
+    ras_workbook::patch::release_garbage();
+    let first = first_sheet(bytes)?;
+    let mut live = live_of(bytes)?;
+    let made = ras_workbook::patch::parse_ops(&json, first.as_deref())
+        .map_err(err)
+        .and_then(|ops| {
+            if !Live::takes(&ops) {
+                return Ok(None);
+            }
+            let (undo, changes) = live.edit(&ops).map_err(err)?;
+            let mut out = live_drawn(&mut live, name, excel, &changes)?;
+            out["live"] = true.into();
+            out["undo"] = keep_undo(undo).into();
+            Ok(Some(out))
+        });
+    LIVE.with(|l| *l.borrow_mut() = Some(live));
+    Ok(made?.unwrap_or_else(|| json!({ "live": false })).to_string())
+}
+
+/// Undoes the edit [`edit_live`] gave the number `undo` for (or makes again the one
+/// [`undo_live`] gave it for): as [`edit_live`] answers, `undo` being the number to make it
+/// again with (to undo it again with). The edits are undone from the last one, and made again
+/// in their order.
+#[wasm_bindgen(js_name = undoLive)]
+pub fn undo_live(
+    bytes: &[u8],
+    undo: u32,
+    name: &str,
+    excel: Option<bool>,
+) -> Result<String, JsError> {
+    let Some(step) = UNDOS.with(|u| u.borrow_mut().1.remove(&undo)) else {
+        return Err(err(trf!(
+            "この操作はもう元に戻せません。",
+            "This step can no longer be undone."
+        )));
+    };
+    let mut live = live_of(bytes)?;
+    let (again, changes) = live.undo(step);
+    let out = live_drawn(&mut live, name, excel, &changes).map(|mut out| {
+        out["live"] = true.into();
+        out["undo"] = keep_undo(again).into();
+        out
+    });
+    LIVE.with(|l| *l.borrow_mut() = Some(live));
+    Ok(out?.to_string())
+}
+
+/// Forgets the steps to undo `undos` (the page no longer keeps them).
+#[wasm_bindgen(js_name = forgetLive)]
+pub fn forget_live(undos: Vec<u32>) {
+    UNDOS.with(|u| {
+        let mut u = u.borrow_mut();
+        for id in undos {
+            u.1.remove(&id);
+        }
+    });
+}
+
+/// The file of the workbook kept open for typing ([`edit_live`]) with what was typed since
+/// `bytes` was read: `bytes` when nothing was. The file given is the workbook's from then on.
+#[wasm_bindgen(js_name = liveBytes)]
+pub fn live_bytes(bytes: &[u8]) -> Result<Vec<u8>, JsError> {
+    let Some(mut live) = LIVE
+        .with(|l| l.borrow_mut().take())
+        .filter(|l| l.base() == bytes)
+    else {
+        return Ok(bytes.to_vec());
+    };
+    let out = live.write().map_err(err);
+    LIVE.with(|l| *l.borrow_mut() = Some(live));
+    let out = out?;
+    // What was drawn of the workbook is drawn of this file.
+    DRAWN.with(|d| {
+        if let Some(d) = d.borrow_mut().as_mut().filter(|d| d.bytes == bytes) {
+            d.bytes = out.clone();
+            d.cache.file_changed();
+        }
+    });
+    PARTED.with(|p| {
+        if let Some(p) = p.borrow_mut().as_mut().filter(|p| p.0 == bytes) {
+            p.0 = out.clone();
+        }
+    });
+    Ok(out)
 }
 
 /// The sheets drawn of a workbook file (`bytes`), as drawn with `key` (the rows and columns
@@ -1346,6 +1646,9 @@ fn saved_book(bytes: &[u8]) -> Result<Kept, JsError> {
         .with(|e| e.borrow_mut().take())
         .filter(|(made, _)| made.as_slice() == bytes)
     {
+        return Ok(k);
+    }
+    if let Some(k) = live_closed(bytes) {
         return Ok(k);
     }
     Ok(Kept::of(
@@ -1458,6 +1761,98 @@ mod tests {
             assert_eq!(part["sheets"][0], whole["sheets"][i + 1], "{name}");
             assert_eq!(part["imagesFrom"], 0);
         }
+    }
+
+    #[test]
+    fn typing_is_made_on_the_workbook_kept_open_and_written_when_asked() {
+        use ras_workbook::RangeRef;
+        let ok = |r: Result<String, JsError>| -> Json {
+            serde_json::from_str(&r.unwrap_or_default()).unwrap()
+        };
+        let mut b = book::Book::new_book();
+        let rows: Vec<Vec<book::Val>> = (0..5)
+            .map(|r| vec![book::Val::Num(f64::from(r)), book::Val::Text(format!("r{r}"))])
+            .collect();
+        b.set_values(0, RangeRef::parse("A1:B5").unwrap(), &rows)
+            .unwrap();
+        let bytes = b.to_bytes().unwrap();
+        let cell = |data: &Json, r: u64, c: u64| -> Json {
+            data["sheets"][0]["cells"]
+                .as_array()
+                .and_then(|l| l.iter().find(|x| x["r"] == r && x["c"] == c))
+                .map_or(Json::Null, |x| x["t"].clone())
+        };
+        let page = ok(view_page_first(&bytes, "b.xlsx", Some(true), None));
+        assert_eq!(cell(&page, 1, 1), "r1");
+        // An edit of another kind is not taken.
+        let no = ok(edit_live(
+            &bytes,
+            r#"[{"op":"format","range":"A1","set":{"bold":true}}]"#,
+            "b.xlsx",
+            Some(true),
+        ));
+        assert_eq!(no["live"], false);
+        // Typed: only the cell is given back, and the file is as it was.
+        let typed = ok(edit_live(
+            &bytes,
+            r#"[{"op":"set","range":"B2","text":"typed"},{"op":"set","range":"C1","text":"=A2+10"}]"#,
+            "b.xlsx",
+            Some(true),
+        ));
+        assert_eq!(typed["live"], true, "{typed}");
+        let cells = typed["patch"]["sheets"][0]["cells"].as_array().unwrap();
+        assert_eq!(cells.len(), 2, "{typed}");
+        assert!(cells.iter().any(|c| c["r"] == 1 && c["c"] == 1 && c["t"] == "typed"));
+        assert!(cells.iter().any(|c| c["r"] == 0 && c["c"] == 2 && c["t"] == "11"));
+        // Undone, and made again.
+        let undone = ok(undo_live(
+            &bytes,
+            typed["undo"].as_u64().unwrap() as u32,
+            "b.xlsx",
+            Some(true),
+        ));
+        let back = &undone["patch"]["sheets"][0];
+        assert!(
+            back["cells"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["r"] == 1 && c["c"] == 1 && c["t"] == "r1"),
+            "{undone}"
+        );
+        assert_eq!(back["gone"], json!([[0, 2]]), "{undone}");
+        let again = ok(undo_live(
+            &bytes,
+            undone["undo"].as_u64().unwrap() as u32,
+            "b.xlsx",
+            Some(true),
+        ));
+        assert_eq!(again["live"], true);
+        // The file with what was typed: the workbook's from then on, drawn as typed.
+        let written = live_bytes(&bytes).unwrap_or_default();
+        assert_ne!(written, bytes);
+        let mut read = book::Book::open_bytes(&written).unwrap();
+        let shown = format!(
+            "{:?} {:?}",
+            read.value(0, ras_workbook::CellRef::new(1, 1)),
+            read.value(0, ras_workbook::CellRef::new(0, 2))
+        );
+        assert!(shown.contains("typed") && shown.contains("11"), "{shown}");
+        assert_eq!(live_bytes(&written).unwrap_or_default(), written);
+        let page: Json = serde_json::from_str(
+            &view_page_data(&written, "b.xlsx", None, "", true, Some(true)).unwrap_or_default(),
+        )
+        .unwrap();
+        assert_eq!(cell(&page, 1, 1), "typed");
+        assert_eq!(cell(&page, 0, 2), "11");
+        // Typed again after the file was written.
+        let more = ok(edit_live(
+            &written,
+            r#"[{"op":"clear","range":"B2"}]"#,
+            "b.xlsx",
+            Some(true),
+        ));
+        assert_eq!(more["patch"]["sheets"][0]["gone"], json!([[1, 1]]), "{more}");
     }
 
     #[test]

@@ -458,6 +458,31 @@
         }
         return sheet.fits.get(r) || sheet.defaultHeight;
     }
+    // The heights the rows `rows` are fitted to, worked out again of their cells as they are now
+    // (those `fitHeight` keeps, once it worked them out).
+    function refitRows(sheet, rows) {
+        const fits = sheet.fits;
+        if (!fits) return;
+        const merged = sheet.merges.length ? mergedCells(sheet) : null;
+        const cells = sheet.cells;
+        for (const r of rows) {
+            let [lo, hi] = [0, cells.length];
+            while (lo < hi) {
+                const mid = (lo + hi) >> 1;
+                if (cells[mid].r < r) lo = mid + 1;
+                else hi = mid;
+            }
+            let fit = 0;
+            for (let i = lo; i < cells.length && cells[i].r === r; i++) {
+                const cell = cells[i];
+                if (!merged || !merged.has(r * KEY + cell.c)) fit = Math.max(fit, fitOfRuns(sheet, cell.s ? sheet.styles[cell.s] : "", cell.rt));
+            }
+            const s = (sheet.rowStyles || {})[r];
+            if (s !== undefined) fit = Math.max(fit, fitOfRuns(sheet, sheet.styles[s]));
+            if (fit) fits.set(r, fit);
+            else fits.delete(r);
+        }
+    }
     // The rows a change of the font of `areas` fits again: [[row, px]] of those it makes taller
     // or shorter. `font(css)` is the CSS of a cell after the change (`null`: as it is).
     function refit(sheet, areaList, font) {
@@ -583,6 +608,10 @@
         remember({ sheet: sheet.name });
         const grid = $("grid");
         grid.textContent = "";
+        // (From its first cell: the box typed into, left where the active cell was, would keep
+        // the grid scrolled that far, and every row down to there would be drawn with its cells.)
+        Object.assign(ed.style, { left: "0px", top: "0px" });
+        grid.scrollLeft = grid.scrollTop = 0;
         $("name").value = "";
         fillNames(sheet);
         $("fx").textContent = "";
@@ -1031,6 +1060,26 @@
             }
             v.wets.delete(b);
         }
+        // The rows `list` drawn again with their cells as they are now (`patchSheets`: the cells
+        // of `v.cells` that changed, on a sheet whose rows and columns are where they were).
+        v.redraw = (list) => {
+            let [lo, hi] = [Infinity, -1];
+            for (const r of list) {
+                const tr = v.trs.get(r);
+                if (!tr || tr.dry) continue;
+                while (tr.lastChild && tr.lastChild !== tr.firstChild) {
+                    const td = tr.lastChild;
+                    v.byAddress.delete(address(td.r, td.c));
+                    v.pats.delete(td);
+                    td.remove();
+                }
+                // (The gridlines under the text that ran over its empty cells: found again.)
+                for (const c of v.cols) v.noRight.delete(r * KEY + c);
+                v.cols.forEach((c, i) => makeCell(tr, r, c, i));
+                [lo, hi] = [Math.min(lo, r), Math.max(hi, r)];
+            }
+            if (hi >= 0 && v.drawn) overflow(v, lo, hi);
+        };
         // The row r's block drawn with its cells.
         v.wetRow = (r) => wet(Math.floor(r / DRY) * DRY, Math.floor(r / DRY) * DRY + DRY - 1);
         v.wetRows = wet;

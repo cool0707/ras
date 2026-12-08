@@ -10,6 +10,7 @@ use crate::book::Book;
 use crate::book::view::Drawing;
 use crate::diff::{self, Diff};
 
+mod again;
 pub mod chart;
 mod controls;
 pub(crate) mod default_names;
@@ -19,6 +20,7 @@ mod emf;
 pub(crate) mod tests;
 pub(crate) mod xml;
 
+pub use again::{live_data, patch};
 pub use drawing::Parts;
 
 /// The controls of the sheets `sheets` of the workbook file `data` (its bytes), as the stand-in
@@ -126,6 +128,19 @@ pub struct SheetCache {
     pub sheets: std::collections::HashMap<String, Json>,
     /// Of them, those to take again now.
     pub reuse: std::collections::HashSet<String>,
+    /// What the page was given of each sheet drawn, for giving it only what an edit of the
+    /// cells changes of it ([`patch`]).
+    pub(crate) shapes: std::collections::HashMap<String, again::Shape>,
+    /// The input rules of the file the sheets were drawn with, once they were read.
+    pub(crate) rules: Option<std::collections::HashMap<String, Vec<crate::patch::Validation>>>,
+}
+
+impl SheetCache {
+    /// The file the sheets are drawn with is another one (an edit of it): what was read of it
+    /// is read again.
+    pub fn file_changed(&mut self) {
+        self.rules = None;
+    }
 }
 
 /// [`data_with`], taking the sheets of `cache` it says to take again (as drawn of the
@@ -210,12 +225,15 @@ pub fn sheets_part(
     };
     let mut sheets = Vec::new();
     let mut kept = Vec::new();
+    let mut metas = Vec::new();
     for si in 0..book.sheet_count() {
         let name = book.sheet_name(si).unwrap_or_default().to_string();
         if !names.contains(&name) {
             continue;
         }
-        let sheet = book.sheet_view(si, rows, cols, Some(&drawing))?;
+        let drawn = book.sheet_drawn(si, rows, cols, Some(&drawing), None)?;
+        metas.push(again::Meta::of(&drawn, book.has_conditional_formats(si)));
+        let sheet = drawn.sheet;
         if sheet["objects"].as_array().is_none_or(Vec::is_empty)
             && !book.has_conditional_formats(si)
         {
@@ -223,11 +241,15 @@ pub fn sheets_part(
         }
         sheets.push((si, sheet));
     }
-    if let Some(c) = cache {
-        c.sheets.extend(kept);
-    }
     let wanted = names.iter().cloned().collect();
     crate::patch::with_sheets_read(wanted, || decorate(book, Some(source), &mut sheets));
+    if let Some(c) = cache {
+        c.sheets.extend(kept);
+        for ((_, sheet), meta) in sheets.iter().zip(metas) {
+            c.shapes
+                .insert(again::name_of(sheet), again::Shape::of(sheet, meta));
+        }
+    }
     let (from, images) = new_images(parted);
     let sheets: Vec<Json> = sheets.into_iter().map(|(_, s)| s).collect();
     Ok(json!({ "sheets": sheets, "images": images, "imagesFrom": from }))
@@ -256,11 +278,14 @@ fn data_parted(
     });
     let mut sheets = Vec::new();
     let mut kept = std::collections::HashMap::new();
+    // (What drawing each again in part needs; None: not drawn, its tab only.)
+    let mut metas: Vec<Option<again::Meta>> = Vec::new();
     for si in 0..book.sheet_count() {
         let name = book.sheet_name(si).unwrap_or_default().to_string();
         if first.is_some_and(|(f, _)| f != name) {
             // (Not read yet: its tab only.)
             sheets.push((si, book.sheet_stub(si)));
+            metas.push(None);
             continue;
         }
         let again = cache
@@ -268,8 +293,19 @@ fn data_parted(
             .filter(|c| c.reuse.contains(&name))
             .and_then(|c| c.sheets.remove(&name));
         let sheet = match again {
-            Some(sheet) => sheet,
-            None => book.sheet_view(si, rows, cols, drawing.as_ref())?,
+            // (One taken again has no objects and no conditional formats.)
+            Some(sheet) => {
+                metas.push(Some(again::Meta::default()));
+                sheet
+            }
+            None => {
+                let drawn = book.sheet_drawn(si, rows, cols, drawing.as_ref(), None)?;
+                metas.push(Some(again::Meta::of(
+                    &drawn,
+                    book.has_conditional_formats(si),
+                )));
+                drawn.sheet
+            }
         };
         // (A sheet with objects has numbers of the workbook's images and of the objects in it;
         // one with conditional formats may show what other sheets hold.)
@@ -281,15 +317,22 @@ fn data_parted(
         }
         sheets.push((si, sheet));
     }
-    if let Some(c) = cache {
-        c.sheets = kept;
-        c.reuse.clear();
-    }
     match first {
         Some((f, _)) => crate::patch::with_sheets_read([f.to_string()].into(), || {
             decorate(book, source, &mut sheets)
         }),
         None => decorate(book, source, &mut sheets),
+    }
+    if let Some(c) = cache {
+        c.sheets = kept;
+        c.reuse.clear();
+        c.shapes = sheets
+            .iter()
+            .zip(metas)
+            .filter_map(|((_, sheet), meta)| {
+                Some((again::name_of(sheet), again::Shape::of(sheet, meta?)))
+            })
+            .collect();
     }
     let sheets: Vec<Json> = sheets.into_iter().map(|(_, s)| s).collect();
     let diff = changes.map(|(before, d)| {

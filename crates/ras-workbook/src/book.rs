@@ -794,6 +794,11 @@ pub struct Book {
     pending: Vec<gridcraft_calc::Key>,
     /// Something other than cells changed (sheets, names): the graph is built again.
     rebuild: bool,
+    /// The cells written to since [`Book::take_changes`] was last asked, when they are listed
+    /// ([`Book::track_changes`]).
+    touched: Option<Vec<(usize, CellRef)>>,
+    /// Every formula was calculated again since [`Book::take_changes`] was last asked.
+    all_changed: bool,
     names: Names,
     /// Number formats parsed so far.
     formats: HashMap<String, NumberFormat>,
@@ -987,6 +992,8 @@ impl Book {
             calc,
             pending: Vec::new(),
             rebuild: false,
+            touched: None,
+            all_changed: false,
             names: Names::default(),
             formats: HashMap::new(),
             manual: false,
@@ -1116,6 +1123,7 @@ impl Book {
         if self.rebuild {
             self.rebuild = false;
             self.pending.clear();
+            self.all_changed = true;
             self.calc.recalc_all(&mut self.model);
         } else if !self.pending.is_empty() {
             let keys = std::mem::take(&mut self.pending);
@@ -1174,6 +1182,7 @@ impl Book {
         self.udf_forget();
         self.pending.clear();
         self.rebuild = false;
+        self.all_changed = true;
         self.calc.recalc_all(&mut self.model);
     }
 
@@ -1981,6 +1990,9 @@ impl Book {
     /// Notes that a cell changed.
     fn touch(&mut self, si: usize, at: CellRef) {
         self.pending.push((si, at));
+        if let Some(t) = &mut self.touched {
+            t.push((si, at));
+        }
         // A formula of the file the engine kept by its value is gone with what was written.
         if let Ok(ws) = self.file.sheet_mut(si)
             && ws.cell(coord(at)).is_some_and(|c| c.is_formula())
@@ -2968,6 +2980,7 @@ mod format;
 pub(crate) use format::{DEFAULT_ROW_HEIGHT, width_of_px};
 mod inspect;
 mod links;
+pub mod live;
 mod notes;
 mod outline;
 mod pages;

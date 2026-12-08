@@ -27,6 +27,7 @@ mod controls;
 mod drawing;
 mod headers;
 mod insert;
+pub mod live;
 mod macros;
 mod metadata;
 mod names;

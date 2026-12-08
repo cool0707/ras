@@ -79,6 +79,125 @@
         }
         return true;
     }
+    // What an edit of the cells changed (RAS on web, which then does not post the workbook
+    // again): `{ type: "patch", patch: { sheets: [{ name, cells, gone, stylesFrom, styles,
+    // formatsFrom, formats, icons, head }] } }`. `cells` are the cells that changed as they are
+    // now, `gone` those no longer drawn (`[r, c]`); `styles` and `formats` are added to the
+    // sheet's (from `stylesFrom`, `formatsFrom`: the cells refer to them); `head` is what else
+    // of the sheet differs, by its key. Put into the sheets the page has. Of the one shown, only
+    // the rows of those cells are drawn again when its rows and columns stay where they are,
+    // else all of it, where it was scrolled to. False when out of step.
+    //
+    // What of a sheet may differ (`head`) while its rows are drawn again in place: how far it
+    // goes (with the sizes of its rows and columns, when those drawn keep theirs), and what is
+    // read of the sheet when it is needed.
+    const PATCH_SIZES = ["rows", "cols", "colWidths", "rowHeights", "moreWidths", "moreHeights", "maxRows", "maxCols", "customRows"];
+    const PATCH_READ = ["usedRange", "spills", "lists", "invalid", "pages"];
+    function patchSheets(patch) {
+        const list = [];
+        for (const p of patch.sheets || []) {
+            const sheet = data.sheets.find((s) => s.name === p.name);
+            if (!sheet) return false;
+            // (Not read yet: it is given whole later, as it is then.)
+            if (sheet.pending) continue;
+            if (p.cells && (sheet.styles.length !== p.stylesFrom || sheet.formats.length !== p.formatsFrom)) return false;
+            list.push([sheet, p]);
+        }
+        // (As when the workbook is posted again: nothing waited for is answered now.)
+        runWait = null;
+        setBusy(false);
+        dragNotMade();
+        closeMenu();
+        if (entry) cancelEntry();
+        let again = false;
+        for (const [sheet, p] of list) {
+            const v = view && view.sheet === sheet ? view : null;
+            const key = (c) => c.r * KEY + c.c;
+            const head = Object.keys(p.head || {});
+            // The sheet shown: where its rows and columns are, to tell whether they stay there.
+            const sizes = () => {
+                const out = [];
+                for (let c = 0; c < v.ncols; c++) out.push(width(sheet, c));
+                for (let r = 0; r < v.nrows; r++) out.push(height(sheet, r));
+                return out;
+            };
+            // (Not a sheet shown in part: its note tells how far it goes.)
+            // (Nor one shown as its pages, which are drawn of copies of the cells.)
+            let inPlace = !!v && v.drawn && !sheet.truncated && viewMode(sheet) !== "pageLayout" && head.every((k) => PATCH_SIZES.includes(k) || PATCH_READ.includes(k));
+            const before = inPlace ? sizes() : null;
+            const rows = new Set();
+            if (p.cells) {
+                for (const s of p.styles) sheet.styles.push(s);
+                for (const f of p.formats) sheet.formats.push(f);
+                Object.assign(sheet.icons || (sheet.icons = {}), p.icons || {});
+                // The cells stay in the order of their rows: those that changed in place of
+                // what they were, the others as they are.
+                const gone = new Set((p.gone || []).map(([r, c]) => r * KEY + c));
+                const cells = p.cells;
+                const out = [];
+                // (A border or a fill that changes is drawn by the cells next to it too.)
+                const styled = (r) => {
+                    rows.add(r);
+                    if (r > 0) rows.add(r - 1);
+                    rows.add(r + 1);
+                };
+                let i = 0;
+                const put = (cell, old) => {
+                    out.push(cell);
+                    if ((old ? old.s : undefined) !== cell.s) styled(cell.r);
+                    else rows.add(cell.r);
+                    if (v) {
+                        const k = key(cell);
+                        v.cells.set(k, cell);
+                        if (cell.t !== undefined && cell.t !== "") v.filled.add(k);
+                        else v.filled.delete(k);
+                    }
+                };
+                for (const old of sheet.cells) {
+                    const k = key(old);
+                    while (i < cells.length && key(cells[i]) < k) put(cells[i++], null);
+                    if (i < cells.length && key(cells[i]) === k) put(cells[i++], old);
+                    else if (gone.has(k)) {
+                        if (old.s) styled(old.r);
+                        else rows.add(old.r);
+                        if (v) {
+                            v.cells.delete(k);
+                            v.filled.delete(k);
+                        }
+                    } else out.push(old);
+                }
+                while (i < cells.length) put(cells[i++], null);
+                sheet.cells = out;
+            }
+            for (const k of head) sheet[k] = p.head[k];
+            // (The heights of the rows fitted to their fonts.)
+            refitRows(sheet, rows);
+            if (!v) continue;
+            if (inPlace) {
+                const after = sizes();
+                inPlace = before.length === after.length && before.every((x, n) => x === after[n]);
+            }
+            if (inPlace) {
+                v.redraw([...rows].sort((a, b) => a - b));
+                // (改ページ プレビュー: the pages drawn over the cells.)
+                if (head.includes("pages")) placePages(v);
+            } else again = true;
+        }
+        if (again) {
+            const sheet = view.sheet;
+            const g = $("grid");
+            const at = [g.scrollLeft, g.scrollTop];
+            draw(sheet);
+            scrollTo(at[0], at[1]);
+            afterDrawn(sheet);
+        } else if (view) {
+            // (The cells of the selection are others now: marked again, with what the active
+            // cell holds.)
+            paint(false);
+            focusGrid();
+        }
+        return true;
+    }
     // A sheet the program printed (`PrintOut`, `PrintPreview`; RAS on web): shown, then its
     // print preview, or the browser's print dialog with its pages.
     function printSheet(m) {
@@ -97,6 +216,10 @@
         if (m && m.type === "print") return printSheet(m);
         if (m && m.type === "sheets" && Array.isArray(m.sheets)) {
             if (!fillSheets(m)) vscode.postMessage({ type: "redraw" });
+            return;
+        }
+        if (m && m.type === "patch" && m.patch) {
+            if (!patchSheets(m.patch)) vscode.postMessage({ type: "redraw" });
             return;
         }
         if (!m || m.type !== "data" || !m.data || !Array.isArray(m.data.sheets)) return;

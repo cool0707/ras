@@ -1,0 +1,347 @@
+//! A sheet drawn again in part (RAS on web): what an edit of the cells changed of the sheets the
+//! page was given, for it to draw only that ([`patch`]) instead of taking the whole workbook
+//! again.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+use serde_json::{Map, Value as Json, json};
+
+use super::SheetCache;
+use crate::CellRef;
+use crate::book::Book;
+use crate::book::live::Changes;
+use crate::book::view::{Again, SheetDrawn};
+
+/// The most cells drawn again in part: an edit that changes more has the sheets drawn again.
+const MOST: usize = 20_000;
+
+/// What [`SheetDrawn`] tells of a sheet besides what the page is given.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Meta {
+    reach: Option<CellRef>,
+    objects: bool,
+    /// Its drawing depends on other cells than each cell's own: it has conditional formats, or
+    /// objects drawn from the cells (a chart, a control linked to a cell).
+    bound: bool,
+}
+
+impl Meta {
+    pub(crate) fn of(drawn: &SheetDrawn, conditional: bool) -> Meta {
+        Meta {
+            reach: drawn.reach,
+            objects: drawn.objects,
+            bound: conditional || drawn.reads,
+        }
+    }
+}
+
+/// What the page was given of a sheet: all of it but its cells.
+pub(crate) struct Shape {
+    head: Map<String, Json>,
+    meta: Meta,
+}
+
+pub(crate) fn name_of(sheet: &Json) -> String {
+    sheet["name"].as_str().unwrap_or_default().to_string()
+}
+
+impl Shape {
+    pub(crate) fn of(sheet: &Json, meta: Meta) -> Shape {
+        let head = sheet
+            .as_object()
+            .map(|o| {
+                o.iter()
+                    .filter(|(k, _)| k.as_str() != "cells")
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Shape { head, meta }
+    }
+
+    fn list(&self, key: &str) -> &[Json] {
+        self.head
+            .get(key)
+            .and_then(Json::as_array)
+            .map_or(&[], Vec::as_slice)
+    }
+}
+
+/// What of a sheet's drawing is not a cell's own nor numbered by the cells (the keys of what
+/// [`Book::sheet_view`] gives that are compared as they are).
+fn plain_key(key: &str) -> bool {
+    !matches!(key, "cells" | "styles" | "formats" | "icons" | "objects")
+}
+
+/// What an edit that changed `changes` (the cells written to, those calculated again) changed
+/// of the sheets drawn of `book` (those `cache` has), as the page takes it to draw them again
+/// in part:
+///
+/// ```json
+/// { "sheets": [{ "name": "Sheet1",
+///     "cells": [{ "r": 0, "c": 0, ... }],   // the cells as they are now (as `sheet.cells`)
+///     "gone": [[0, 1]],                     // the cells that are no longer drawn
+///     "styles": ["..."], "formats": [{}],   // added to the sheet's (the cells refer to them)
+///     "icons": {},
+///     "head": { "usedRange": "A1:B2" } }] } // what else of the sheet differs, by its key
+/// ```
+///
+/// None when the page has to take the sheets again ([`live_data`]): a sheet whose drawing
+/// depends on other cells (conditional formats, a chart, a control linked to a cell), too many
+/// cells, everything calculated again.
+pub fn patch(
+    book: &mut Book,
+    source: Option<&[u8]>,
+    limits: Option<(u32, u32)>,
+    cache: &mut SheetCache,
+    changes: &Changes,
+) -> Result<Option<Json>, String> {
+    if changes.all {
+        return Ok(None);
+    }
+    let (rows, cols) = limits.unwrap_or((crate::book::MAX_ROWS, crate::book::MAX_COLS));
+    // The cells that changed, by sheet (those that can be drawn).
+    let mut by_sheet: BTreeMap<usize, BTreeSet<(u32, u32)>> = BTreeMap::new();
+    let mut count = 0usize;
+    for (si, range) in &changes.cells {
+        if range.start.row >= rows || range.start.col >= cols {
+            continue;
+        }
+        let end = CellRef::new(range.end.row.min(rows - 1), range.end.col.min(cols - 1));
+        let cells = (u64::from(end.row - range.start.row) + 1)
+            * (u64::from(end.col - range.start.col) + 1);
+        if cells > MOST as u64 {
+            return Ok(None);
+        }
+        let set = by_sheet.entry(*si).or_default();
+        for row in range.start.row..=end.row {
+            for col in range.start.col..=end.col {
+                if set.insert((row, col)) {
+                    count += 1;
+                }
+            }
+        }
+        if count > MOST {
+            return Ok(None);
+        }
+    }
+    // A sheet whose drawing depends on other cells may show any of them.
+    if !by_sheet.is_empty() && cache.shapes.values().any(|s| s.meta.bound) {
+        return Ok(None);
+    }
+    let mut out: Vec<Json> = Vec::new();
+    let mut done: HashSet<String> = HashSet::new();
+    for (si, cells) in &by_sheet {
+        let name = book.sheet_name(*si).unwrap_or_default().to_string();
+        // (Not drawn yet: the page takes it whole later, as it is then.)
+        let Some(shape) = cache.shapes.get(&name) else {
+            continue;
+        };
+        let list: Vec<CellRef> = cells.iter().map(|(r, c)| CellRef::new(*r, *c)).collect();
+        let icons = shape
+            .head
+            .get("icons")
+            .and_then(Json::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let again = Again {
+            cells: &list,
+            styles: shape.list("styles"),
+            formats: shape.list("formats"),
+            icons: &icons,
+            objects: shape.meta.objects,
+            reach: shape.meta.reach,
+        };
+        let drawn = book.sheet_drawn(*si, rows, cols, None, Some(&again))?;
+        let Json::Object(mut sheet) = drawn.sheet else {
+            return Ok(None);
+        };
+        let take = |sheet: &mut Map<String, Json>, key: &str| match sheet.remove(key) {
+            Some(Json::Array(list)) => list,
+            _ => Vec::new(),
+        };
+        let now = take(&mut sheet, "cells");
+        let styles = take(&mut sheet, "styles");
+        let formats = take(&mut sheet, "formats");
+        let icons_now = match sheet.remove("icons") {
+            Some(Json::Object(o)) => o,
+            _ => Map::new(),
+        };
+        let at = |c: &Json| {
+            (
+                c["r"].as_u64().unwrap_or(0) as u32,
+                c["c"].as_u64().unwrap_or(0) as u32,
+            )
+        };
+        let present: HashSet<(u32, u32)> = now.iter().map(at).collect();
+        let gone: Vec<(u32, u32)> = cells
+            .iter()
+            .filter(|p| !present.contains(p))
+            .copied()
+            .collect();
+        let Some(shape) = cache.shapes.get_mut(&name) else {
+            continue;
+        };
+        let (styles_from, formats_from) =
+            (shape.list("styles").len(), shape.list("formats").len());
+        let new_styles: Vec<Json> = styles.iter().skip(styles_from).cloned().collect();
+        let new_formats: Vec<Json> = formats.iter().skip(formats_from).cloned().collect();
+        let new_icons: Map<String, Json> = icons_now
+            .iter()
+            .filter(|(k, _)| !icons.contains_key(*k))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        // What else differs of the sheet.
+        let mut head = Map::new();
+        for (key, value) in sheet {
+            if plain_key(&key) && shape.head.get(&key) != Some(&value) {
+                head.insert(key, value);
+            }
+        }
+        // Kept as the page has the sheet now.
+        for (key, value) in &head {
+            shape.head.insert(key.clone(), value.clone());
+        }
+        shape.head.insert("styles".into(), Json::Array(styles));
+        shape.head.insert("formats".into(), Json::Array(formats));
+        shape.head.insert("icons".into(), Json::Object(icons_now));
+        if let Some(Json::Object(whole)) = cache.sheets.get_mut(&name) {
+            for key in ["styles", "formats", "icons"] {
+                whole.insert(key.into(), shape.head[key].clone());
+            }
+            for (key, value) in &head {
+                whole.insert(key.clone(), value.clone());
+            }
+            if let Some(Json::Array(all)) = whole.get_mut("cells") {
+                put_cells(all, &now, &gone);
+            }
+        }
+        done.insert(name.clone());
+        out.push(json!({
+            "name": name,
+            "cells": now,
+            "gone": gone,
+            "stylesFrom": styles_from,
+            "styles": new_styles,
+            "formatsFrom": formats_from,
+            "formats": new_formats,
+            "icons": new_icons,
+            "head": head,
+        }));
+    }
+    // What the input rules give of the cells, of any sheet (a list may be on another one): the
+    // values of their lists, the cells they do not allow.
+    if !by_sheet.is_empty() {
+        if cache.rules.is_none() {
+            cache.rules = Some(
+                source
+                    .and_then(|b| crate::patch::validation_rules(b).ok())
+                    .unwrap_or_default(),
+            );
+        }
+        let rules = cache.rules.as_ref().filter(|r| !r.is_empty());
+        for si in 0..book.sheet_count() {
+            let name = book.sheet_name(si).unwrap_or_default().to_string();
+            let (Some(list), Some(shape)) = (
+                rules.and_then(|r| r.get(&name)),
+                cache.shapes.get_mut(&name),
+            ) else {
+                continue;
+            };
+            let mut head = Map::new();
+            for (key, value) in [
+                ("lists", Json::Array(book.rules_view(si, &name, list))),
+                ("invalid", Json::Array(book.invalid_cells(si, list))),
+            ] {
+                if shape.head.get(key) != Some(&value) {
+                    shape.head.insert(key.into(), value.clone());
+                    head.insert(key.into(), value);
+                }
+            }
+            if head.is_empty() {
+                continue;
+            }
+            match out.iter_mut().find(|s| s["name"] == name.as_str()) {
+                Some(s) => {
+                    if let Some(h) = s["head"].as_object_mut() {
+                        h.extend(head);
+                    }
+                }
+                None => out.push(json!({ "name": name, "head": head })),
+            }
+        }
+    }
+    Ok(Some(json!({ "sheets": out })))
+}
+
+/// `all` (the cells of a sheet, by rows) with the cells `now` (by rows too) as they are now and
+/// without the cells `gone`: in one pass over them.
+fn put_cells(all: &mut Vec<Json>, now: &[Json], gone: &[(u32, u32)]) {
+    let at = |c: &Json| {
+        (
+            c["r"].as_u64().unwrap_or(0) as u32,
+            c["c"].as_u64().unwrap_or(0) as u32,
+        )
+    };
+    // (A few cells in a large sheet: each in its place.)
+    if now.len() + gone.len() <= 8 {
+        for p in gone {
+            if let Ok(i) = all.binary_search_by_key(p, at) {
+                all.remove(i);
+            }
+        }
+        for cell in now {
+            match all.binary_search_by_key(&at(cell), at) {
+                Ok(i) => all[i] = cell.clone(),
+                Err(i) => all.insert(i, cell.clone()),
+            }
+        }
+        return;
+    }
+    let gone: HashSet<(u32, u32)> = gone.iter().copied().collect();
+    let mut out = Vec::with_capacity(all.len() + now.len());
+    let mut new = now.iter().peekable();
+    for old in all.drain(..) {
+        let key = at(&old);
+        while let Some(cell) = new.next_if(|c| at(c) < key) {
+            out.push(cell.clone());
+        }
+        match new.next_if(|c| at(c) == key) {
+            Some(cell) => out.push(cell.clone()),
+            None if gone.contains(&key) => {}
+            None => out.push(old),
+        }
+    }
+    out.extend(new.cloned());
+    *all = out;
+}
+
+/// [`super::data_cached`] of a workbook kept open after an edit that changed `changes`, when
+/// [`patch`] gives None: the sheets that can be taken again (`cache`) and that the edit left as
+/// they were are, the others are drawn again.
+pub fn live_data(
+    book: &mut Book,
+    file: &str,
+    source: Option<&[u8]>,
+    limits: Option<(u32, u32)>,
+    controls: Option<&Json>,
+    cache: &mut SheetCache,
+    changes: &Changes,
+) -> Result<Json, String> {
+    let changed: HashSet<String> = changes
+        .cells
+        .iter()
+        .filter_map(|(si, _)| book.sheet_name(*si).map(str::to_string))
+        .collect();
+    cache.reuse = if changes.all {
+        HashSet::new()
+    } else {
+        cache
+            .sheets
+            .keys()
+            .filter(|name| !changed.contains(*name))
+            .cloned()
+            .collect()
+    };
+    super::data_cached(book, file, source, limits, None, controls, Some(cache))
+}

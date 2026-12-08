@@ -100,6 +100,30 @@ impl Book {
                 }
             }
         }
+        self.cell_infos(si, at)
+    }
+
+    /// [`Book::cells`] of the cells `list` only (those of them with content), row by row.
+    pub(crate) fn cells_at(&mut self, si: usize, list: &[CellRef]) -> Result<Vec<CellInfo>> {
+        self.check_sheet(si)?;
+        self.flush();
+        let mut at: Vec<CellRef> = Vec::new();
+        if let Some(sh) = self.model.sheet(si) {
+            for c in list {
+                let filled = sh
+                    .cell(*c)
+                    .is_some_and(|cell| cell.formula.is_some() || !cell.value.is_empty())
+                    || sh.spill.get(c).is_some_and(|v| !v.is_empty());
+                if filled {
+                    at.push(*c);
+                }
+            }
+        }
+        self.cell_infos(si, at)
+    }
+
+    /// What the cells `at` (those with content) hold, row by row.
+    fn cell_infos(&mut self, si: usize, mut at: Vec<CellRef>) -> Result<Vec<CellInfo>> {
         at.sort_by_key(|c| (c.row, c.col));
         at.dedup();
         let mut out = Vec::with_capacity(at.len());
@@ -222,11 +246,21 @@ impl Book {
 
     /// The sheet and what is on it besides the cells.
     pub fn sheet_summary(&mut self, si: usize) -> Result<SheetInfo> {
+        self.summary(si, true)
+    }
+
+    /// [`Book::sheet_summary`] without the numbers of its cells and formulas (0), which take
+    /// every cell to be looked at: what the drawing of a sheet needs of it.
+    pub(crate) fn sheet_head(&mut self, si: usize) -> Result<SheetInfo> {
+        self.summary(si, false)
+    }
+
+    fn summary(&mut self, si: usize, counted: bool) -> Result<SheetInfo> {
         self.check_sheet(si)?;
         self.flush();
         let used_range = self.used_range(si);
         let (mut cell_count, mut formula_count) = (0, 0);
-        if let Some(sh) = self.model.sheet(si) {
+        if let Some(sh) = self.model.sheet(si).filter(|_| counted) {
             for (at, cell) in sh.cells.iter() {
                 if cell.formula.is_some() || self.kept_formula(si, at).is_some() {
                     formula_count += 1;

@@ -446,15 +446,16 @@ impl Book {
         css: &dyn Fn(&Color) -> Option<String>,
     ) -> HashMap<(u32, u32), CondFx> {
         let mut out: HashMap<(u32, u32), CondFx> = HashMap::new();
-        let used = self
-            .sheet_summary(si)
-            .ok()
-            .and_then(|s| s.used_range)
-            .unwrap_or(RangeRef::cell(CellRef::new(0, 0)));
         let rules = match self.file.sheet(si) {
             Ok(ws) => sheet_rules(ws, css),
             Err(_) => return out,
         };
+        if rules.is_empty() {
+            return out;
+        }
+        let used = self
+            .used_range(si)
+            .unwrap_or(RangeRef::cell(CellRef::new(0, 0)));
         let mut values: HashMap<CellRef, Value> = HashMap::new();
         for placed in &rules {
             let rule = &placed.rule;
