@@ -134,6 +134,15 @@ pub fn patch(
             return Ok(None);
         }
     }
+    // The rows or columns of a sheet given other sizes: what tells them is drawn again (no cell
+    // is); its objects stand elsewhere, drawn again with it.
+    for si in &changes.sized {
+        let name = book.sheet_name(*si).unwrap_or_default();
+        if cache.shapes.get(name).is_some_and(|s| s.meta.objects) {
+            return Ok(None);
+        }
+        by_sheet.entry(*si).or_default();
+    }
     // An object drawn from a cell that changed is drawn again, with its sheet.
     let read = |(si, range): &(usize, RangeRef)| {
         changes
@@ -162,7 +171,7 @@ pub fn patch(
             if count > MOST {
                 return Ok(None);
             }
-            if set.is_empty() {
+            if set.is_empty() && !changes.sized.contains(&si) {
                 by_sheet.remove(&si);
             }
             if let Some(shape) = cache.shapes.get_mut(&name) {
@@ -372,7 +381,9 @@ pub fn live_data(
     let changed: HashSet<String> = changes
         .cells
         .iter()
-        .filter_map(|(si, _)| book.sheet_name(*si).map(str::to_string))
+        .map(|(si, _)| si)
+        .chain(&changes.sized)
+        .filter_map(|si| book.sheet_name(*si).map(str::to_string))
         .collect();
     cache.reuse = if changes.all {
         HashSet::new()

@@ -2572,6 +2572,30 @@ thread_local! {
     static GARBAGE: std::cell::RefCell<Vec<Book>> = const { std::cell::RefCell::new(Vec::new()) };
     /// How many times [`apply_group`] ran in [`apply_keeping_book`].
     static GROUPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// The edit [`apply_group`] makes is followed by another insertion or deletion
+    /// ([`apply_ops`]): its file is not read back, the workbook edited is kept for the next.
+    static FOLLOWED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The workbook [`apply_group`] edited last and did not read back, for the edit after it.
+    static CHAIN: std::cell::RefCell<Option<Chain>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A workbook edited whose file was written and not read back: the insertion or deletion after
+/// it is made on it, and the file of the last one is read back ([`verify`]) against what all of
+/// them left. Rows or columns deleted in several places are then one reading of the file.
+struct Chain {
+    /// The file written of it.
+    bytes: Vec<u8>,
+    book: Book,
+    /// What [`Book::snapshot`] gave of it, with its formats.
+    snapshot: Snapshot,
+    styles: Styles,
+}
+
+/// Drops the workbook kept for the edit after ([`CHAIN`]).
+fn unchain() {
+    if let Some(c) = CHAIN.with(|c| c.borrow_mut().take()) {
+        release_later(c.book);
+    }
 }
 
 /// What [`apply_keeping_book`] gives besides the file.
@@ -2658,6 +2682,14 @@ pub fn apply(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
 }
 
 fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
+    unchain();
+    let out = apply_each(bytes, ops);
+    FOLLOWED.with(|f| f.set(false));
+    unchain();
+    out
+}
+
+fn apply_each(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
     let mut bytes = bytes.to_vec();
     FILTER_FORMATS.with(|f| f.set(false));
     // Edits that move no cells are made together; one that does (an insertion, a deletion) on
@@ -2975,7 +3007,14 @@ fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
                 let out = cells(&bytes, &group)?;
                 page::filter_mode(&out, sheet, false)?
             }
-            _ => cells(&bytes, &ops[at..end])?,
+            _ => {
+                // (Rows or columns inserted or deleted one after the other.)
+                let moves = |op: &Op| matches!(op, Op::Insert { .. } | Op::Delete { .. });
+                FOLLOWED.with(|f| f.set(moves(&ops[at]) && ops.get(end).is_some_and(moves)));
+                let out = cells(&bytes, &ops[at..end]);
+                FOLLOWED.with(|f| f.set(false));
+                out?
+            }
         };
         at = end;
     }
@@ -4256,11 +4295,18 @@ fn cells(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
         None => apply_group(bytes, ops)?,
     };
     // Only where a column or row changed its size or place do the objects move.
-    if resized {
-        drawing::keep_placed(bytes, out)
+    let out = if resized {
+        drawing::keep_placed(bytes, out)?
     } else {
-        Ok(out)
-    }
+        out
+    };
+    // (The workbook kept for the edit after is that of this file.)
+    CHAIN.with(|c| {
+        if let Some(c) = c.borrow_mut().as_mut() {
+            c.bytes.clone_from(&out);
+        }
+    });
+    Ok(out)
 }
 
 /// The list of an advanced filter: a single cell stands for the data around it; it ends with
@@ -4289,23 +4335,37 @@ fn apply_group(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, bool)> {
     let read = READ
         .with(|r| r.borrow_mut().take())
         .filter(|(b, _)| b.as_slice() == bytes);
-    let (mut book, before) = match read {
-        Some((
-            _,
-            Kept {
-                book,
-                snapshot: Some((before, kept_styles)),
-                ..
-            },
-        )) => {
+    // (Or the workbook the edit before left, whose file this is.)
+    let chained = match read {
+        Some(_) => None,
+        None => CHAIN
+            .with(|c| c.borrow_mut().take())
+            .filter(|c| c.bytes.as_slice() == bytes),
+    };
+    let (mut book, before) = match (read, chained) {
+        (_, Some(c)) => {
+            styles = c.styles;
+            (c.book, c.snapshot)
+        }
+        (
+            Some((
+                _,
+                Kept {
+                    book,
+                    snapshot: Some((before, kept_styles)),
+                    ..
+                },
+            )),
+            None,
+        ) => {
             styles = kept_styles;
             (book, before)
         }
-        Some((_, Kept { mut book, .. })) => {
+        (Some((_, Kept { mut book, .. })), None) => {
             let before = book.snapshot(&mut styles, &[]);
             (book, before)
         }
-        None => {
+        (None, None) => {
             let mut book = Book::open_bytes(bytes)?;
             let before = book.snapshot(&mut styles, &[]);
             (book, before)
@@ -4355,6 +4415,19 @@ fn apply_group(bytes: &[u8], ops: &[Op]) -> Result<(Vec<u8>, bool)> {
         plain,
         moved.as_ref().map(|(si, e)| (*si, e)),
     )?;
+    // (Followed by another insertion or deletion: made on this workbook, and the file of the
+    // last one is read back.)
+    if FOLLOWED.with(|f| f.get()) {
+        CHAIN.with(|c| {
+            *c.borrow_mut() = Some(Chain {
+                bytes: out.clone(),
+                book,
+                snapshot: after,
+                styles,
+            })
+        });
+        return Ok((out, resized));
+    }
     verify(&out, &after)?;
     if KEEP_VERIFIED.with(|k| k.get()) {
         release_later(book);

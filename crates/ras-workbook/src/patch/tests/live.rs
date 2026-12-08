@@ -591,3 +591,81 @@ fn conditional_formats_and_charts_are_drawn_in_part() {
     assert!(part);
     page.check();
 }
+
+#[test]
+fn sizes_of_rows_and_columns_are_given_in_part_and_undone() {
+    let bytes = plain();
+    let mut page = Page::open(&bytes);
+    let first = normal(&page.data);
+    let edits = [
+        r#"{"op":"size","range":"B:C","px":160}"#,
+        r#"{"op":"size","range":"3:4","px":40}"#,
+        r#"{"op":"fit","rows":[[1,30]]}"#,
+        r#"[{"op":"size","range":"B:B","px":50},{"op":"size","range":"6:6","px":12}]"#,
+    ];
+    let mut undos = Vec::new();
+    let mut file = bytes.clone();
+    for edit in edits {
+        let (undo, part) = page.edit(edit);
+        assert!(part, "{edit}");
+        undos.push(undo);
+        file = apply(&file, &Page::ops(edit)).unwrap();
+        // The file written is the one the edit of the file gives.
+        let out = page.check();
+        assert_eq!(changed(&file, &out), Vec::<String>::new(), "{edit}");
+    }
+    let sheet = &page.data["sheets"][0];
+    assert_eq!(sheet["colWidths"][1], 50.0, "{}", sheet["colWidths"]);
+    assert_eq!(sheet["colWidths"][2], 160.0, "{}", sheet["colWidths"]);
+    assert_eq!(sheet["rowHeights"][2], 40.0, "{}", sheet["rowHeights"]);
+    let edited = normal(&page.data);
+    assert_ne!(edited, first);
+    // Undone from the last, the page shows the workbook as it was read, and its file has the
+    // sizes it had.
+    let mut again = Vec::new();
+    while let Some(undo) = undos.pop() {
+        let (redo, part) = page.undo(undo);
+        assert!(part);
+        again.push(redo);
+        page.check();
+    }
+    assert_eq!(normal(&page.data), first);
+    let out = page.check();
+    let (was, now) = (view(&bytes), view(&out));
+    for key in ["colWidths", "rowHeights", "customRows"] {
+        assert_eq!(was["sheets"][0][key], now["sheets"][0][key], "{key}");
+    }
+    // And made again.
+    while let Some(redo) = again.pop() {
+        let (_, part) = page.undo(redo);
+        assert!(part);
+    }
+    assert_eq!(normal(&page.data), edited);
+    page.check();
+    // Rows hidden, and those a size shows again, are made on the file (what is calculated
+    // leaves hidden rows out); so is the size of every row or column, the sheet's own.
+    assert!(!Live::takes(&Page::ops(
+        r#"{"op":"hide","range":"2:3","hidden":true}"#
+    )));
+    assert!(!Live::takes(&Page::ops(
+        r#"{"op":"size","range":"2:3","px":0}"#
+    )));
+    assert!(!Live::takes(&Page::ops(
+        r#"{"op":"size","range":"A:XFD","px":90}"#
+    )));
+    let hidden = apply(
+        &bytes,
+        &Page::ops(r#"{"op":"hide","range":"2:3","hidden":true}"#),
+    )
+    .unwrap();
+    let mut page = Page::open(&hidden);
+    assert!(
+        !page
+            .live
+            .takes_now(&Page::ops(r#"{"op":"size","range":"1:5","px":30}"#))
+    );
+    assert!(
+        page.live
+            .takes_now(&Page::ops(r#"{"op":"size","range":"4:5","px":30}"#))
+    );
+}

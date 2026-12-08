@@ -1785,7 +1785,7 @@ pub fn edit_live(
     let made = ras_workbook::patch::parse_ops(&json, first.as_deref())
         .map_err(err)
         .and_then(|ops| {
-            if !Live::takes(&ops) {
+            if !live.takes_now(&ops) {
                 return Ok(None);
             }
             let (undo, changes) = live.edit(&ops).map_err(err)?;

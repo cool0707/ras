@@ -360,21 +360,47 @@
     }
 
     // `how`: "shift" (the cells move right or down / left or up), "rows", "cols".
+    // The rows (columns) of the areas selected as runs of lines, from the last to the first: an
+    // insertion or a deletion of each leaves those before it where they are. Those that overlap
+    // are one run (`touching`: those next to each other too, deleted as one).
+    function lineRuns(rows, touching) {
+        const runs = allAreas()
+            .map((a) => (rows ? [a.r1, a.r2] : [a.c1, a.c2]))
+            .sort((a, b) => a[0] - b[0]);
+        const out = [];
+        for (const [from, to] of runs) {
+            const last = out[out.length - 1];
+            if (last && from <= last[1] + (touching ? 1 : 0)) last[1] = Math.max(last[1], to);
+            else out.push([from, to]);
+        }
+        return out.reverse();
+    }
     function structure(insert, how, across) {
-        if (!sel || !view || sel.kind === "all" || !oneArea()) return;
+        if (!sel || !view || sel.kind === "all") return;
+        // Whole rows or columns of several areas are inserted and deleted, as Excel does; cells
+        // of one area only.
+        const several = areas.length > 0 && (how === "rows" || how === "cols");
+        if (!several && !oneArea()) return;
         const sheet = view.sheet.name;
         const rows = `${sel.r1 + 1}:${sel.r2 + 1}`;
         const cols = `${colName(sel.c1)}:${colName(sel.c2)}`;
         const op = insert ? "insert" : "delete";
         const range = how === "rows" ? rows : how === "cols" ? cols : rangeText(sel);
         const shift = how === "rows" ? (insert ? "down" : "up") : how === "cols" ? (insert ? "right" : "left") : insert ? (across ? "right" : "down") : across ? "left" : "up";
+        if (several) {
+            const lines = ([a, b]) => (how === "rows" ? `${a + 1}:${b + 1}` : `${colName(a)}:${colName(b)}`);
+            postEdit(lineRuns(how === "rows", !insert).map((run) => ({ op, sheet, range: lines(run), shift })));
+            return;
+        }
         // The rows and columns stay selected, as Excel leaves them.
         if (how === "rows" && sel.kind === "cells") setSel({ kind: "rows", nr: sel.r1, nc: 0, fr: sel.r2, fc: 0 }, false);
         if (how === "cols" && sel.kind === "cells") setSel({ kind: "cols", nr: 0, nc: sel.c1, fr: 0, fc: sel.c2 }, false);
         postEdit([{ op, sheet, range, shift }]);
     }
     function insertOrDelete(insert) {
-        if (!editable || busy || !sel || sel.kind === "all" || !oneArea()) return;
+        if (!editable || busy || !sel || sel.kind === "all") return;
+        // (Several areas: whole rows, or whole columns.)
+        if (areas.length && !allAreas().every((a) => a.kind === sel.kind && (a.kind === "rows" || a.kind === "cols")) && !oneArea()) return;
         if (sel.kind === "rows") structure(insert, "rows");
         else if (sel.kind === "cols") structure(insert, "cols");
         else askShift(insert);

@@ -4,7 +4,7 @@
 //! a large workbook, or making it bold, does not then read and write all of it.
 
 use super::*;
-use crate::book::live::{Changes, Saved, around};
+use crate::book::live::{Changes, Saved, SavedLines, around};
 
 /// A workbook read from a file, and what was typed into its cells since.
 pub struct Live {
@@ -28,6 +28,30 @@ pub struct Undo {
     /// The formats of the cells were changed: the cells around them are drawn again as well
     /// (they draw the borders between them).
     formats: bool,
+    /// The sizes of rows and columns as they were before it.
+    lines: Vec<SavedLines>,
+}
+
+/// The most rows or columns given a size on the workbook kept open (more: on the file).
+const LINES_MOST: u32 = 4096;
+
+/// Whether `op` gives rows or columns a size and nothing else (it hides none: 0 does; nor all
+/// of them, whose size is the sheet's own).
+fn sizes(op: &Op) -> bool {
+    match op {
+        Op::Size {
+            range, columns, px, ..
+        } => {
+            let lines = if *columns {
+                range.width()
+            } else {
+                range.height()
+            };
+            *px > 0.0 && lines <= LINES_MOST
+        }
+        Op::Fit { rows, .. } => rows.len() as u32 <= LINES_MOST,
+        _ => false,
+    }
 }
 
 /// The most cells whose formats are changed on the workbook kept open (more: on the file).
@@ -81,6 +105,7 @@ impl Undo {
                 .map(|(si, r)| book.save_cells(*si, *r))
                 .collect(),
             formats: false,
+            lines: Vec::new(),
         }
     }
 
@@ -110,7 +135,18 @@ impl Undo {
                 })
                 .collect(),
             formats,
+            lines: self
+                .lines
+                .into_iter()
+                .rev()
+                .map(|l| book.restore_lines(l))
+                .collect(),
         }
+    }
+
+    /// The sheets whose rows or columns it gives their sizes back.
+    pub fn sized(&self) -> Vec<usize> {
+        self.lines.iter().map(SavedLines::sheet).collect()
     }
 
     /// The ranges it puts back.
@@ -147,10 +183,34 @@ impl Live {
         let cells = |op: &Op| {
             matches!(op, Op::Set { .. } | Op::Values { .. } | Op::Clear { .. }) || formats(op)
         };
-        ops.iter().any(cells)
+        (ops.iter().any(cells)
             && ops
                 .iter()
-                .all(|op| cells(op) || matches!(op, Op::Validate { .. }))
+                .all(|op| cells(op) || matches!(op, Op::Validate { .. })))
+            || (!ops.is_empty() && ops.iter().all(sizes))
+    }
+
+    /// [`Live::takes`] of the workbook as it is now: a size given to hidden rows or columns
+    /// shows them again, which is made on the file (what is calculated leaves hidden rows out).
+    pub fn takes_now(&mut self, ops: &[Op]) -> bool {
+        let book = &self.kept.book;
+        Live::takes(ops)
+            && !ops.iter().any(|op| match op {
+                Op::Size {
+                    sheet,
+                    range,
+                    columns,
+                    ..
+                } => sheet_index(book, sheet).is_ok_and(|si| {
+                    let (lo, hi) = if *columns {
+                        (range.start.col, range.end.col)
+                    } else {
+                        (range.start.row, range.end.row)
+                    };
+                    book.lines_hidden(si, *columns, lo, hi)
+                }),
+                _ => false,
+            })
     }
 
     /// The file the workbook was read from (or written last).
@@ -192,18 +252,31 @@ impl Live {
     pub fn edit(&mut self, ops: &[Op]) -> Result<(Undo, Changes)> {
         let before = JAPANESE_BOOK.with(|j| j.replace(self.japanese));
         let mut saved: Vec<Saved> = Vec::new();
-        let out = self.run(ops, &mut saved);
+        let mut lines: Vec<SavedLines> = Vec::new();
+        let out = self.run(ops, &mut saved, &mut lines);
         JAPANESE_BOOK.with(|j| j.set(before));
         let formats = ops.iter().any(formats);
         match out {
             Ok(()) => {
                 self.dirty = true;
-                Ok((Undo { saved, formats }, self.kept.book.take_changes()))
+                let mut changes = self.kept.book.take_changes();
+                changes.sized = lines.iter().map(SavedLines::sheet).collect();
+                Ok((
+                    Undo {
+                        saved,
+                        formats,
+                        lines,
+                    },
+                    changes,
+                ))
             }
             Err(e) => {
-                // (As it was: the cells written so far put back.)
+                // (As it was: the cells written so far put back, and the sizes.)
                 for s in saved.into_iter().rev() {
                     self.kept.book.restore_cells(s);
+                }
+                for l in lines.into_iter().rev() {
+                    self.kept.book.restore_lines(l);
                 }
                 self.kept.book.take_changes();
                 Err(e)
@@ -211,10 +284,33 @@ impl Live {
         }
     }
 
-    fn run(&mut self, ops: &[Op], saved: &mut Vec<Saved>) -> Result<()> {
+    fn run(
+        &mut self,
+        ops: &[Op],
+        saved: &mut Vec<Saved>,
+        lines: &mut Vec<SavedLines>,
+    ) -> Result<()> {
         let mut moved = None;
         for op in ops {
             let book = &mut self.kept.book;
+            // (The sizes of the rows and columns as they are, to give them back.)
+            match op {
+                Op::Size {
+                    sheet,
+                    range,
+                    columns,
+                    ..
+                } => {
+                    let rows: Vec<u32> = (range.start.row..=range.end.row).collect();
+                    let rows = if *columns { &[][..] } else { &rows[..] };
+                    lines.push(book.save_lines(sheet_index(book, sheet)?, *columns, rows));
+                }
+                Op::Fit { sheet, rows } => {
+                    let rows: Vec<u32> = rows.iter().map(|(r, _)| *r).collect();
+                    lines.push(book.save_lines(sheet_index(book, sheet)?, false, &rows));
+                }
+                _ => {}
+            }
             if let Op::Validate { sheet, range } = op {
                 let rules = match &mut self.rules {
                     Some(r) => r,
@@ -256,9 +352,12 @@ impl Live {
         }
         // (Taken in the order they were put back: undone in turn from the last, they are put
         // back in the order the edits were made.)
+        let sized = undo.sized();
         let again = undo.restore(&mut self.kept.book);
         self.dirty = true;
-        (again, self.kept.book.take_changes())
+        let mut changes = self.kept.book.take_changes();
+        changes.sized = sized;
+        (again, changes)
     }
 
     /// The file with what was typed since it was read: written as [`apply`] writes an edit (only

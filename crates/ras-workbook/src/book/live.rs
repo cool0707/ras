@@ -15,6 +15,25 @@ pub struct Changes {
     /// Of `cells`, those written to (not those the calculation changed), and the ranges noted
     /// ([`Book::mark_changed`]).
     pub written: Vec<(usize, RangeRef)>,
+    /// The sheets whose rows or columns were given other sizes (the workbook does not note
+    /// them: who gives the sizes tells).
+    pub sized: Vec<usize>,
+}
+
+/// The sizes of the columns of a sheet, or of some of its rows, as they were
+/// ([`Book::save_lines`]).
+pub struct SavedLines {
+    si: usize,
+    /// Every column the sheet gives a size (None: rows).
+    columns: Option<Vec<umya_spreadsheet::Column>>,
+    /// The rows (1-based), with what the sheet has of each (None: nothing).
+    rows: Vec<(u32, Option<Box<umya_spreadsheet::Row>>)>,
+}
+
+impl SavedLines {
+    pub fn sheet(&self) -> usize {
+        self.si
+    }
 }
 
 /// The cells of a range as they were ([`Book::save_cells`]): their contents and their formats.
@@ -101,7 +120,61 @@ impl Book {
             cells,
             all: std::mem::take(&mut self.all_changed),
             written,
+            sized: Vec::new(),
         }
+    }
+
+    /// Whether one of the rows `lo..=hi` (`columns`: of the columns) of the sheet is hidden.
+    pub fn lines_hidden(&self, si: usize, columns: bool, lo: u32, hi: u32) -> bool {
+        self.model.sheet(si).is_some_and(|sh| {
+            let lines = if columns { &sh.cols } else { &sh.rows };
+            lines.range(lo..=hi).any(|(_, l)| l.hidden)
+        })
+    }
+
+    /// The sizes of the columns of the sheet (`columns`), or of its rows `rows` (0-based), as
+    /// they are now, for [`Book::restore_lines`] to put them back after they were given others.
+    pub fn save_lines(&self, si: usize, columns: bool, rows: &[u32]) -> SavedLines {
+        let ws = self.file.sheet(si).ok();
+        SavedLines {
+            si,
+            columns: columns.then(|| {
+                ws.map(|ws| ws.column_dimensions().to_vec())
+                    .unwrap_or_default()
+            }),
+            rows: if columns {
+                Vec::new()
+            } else {
+                let map = ws.map(|ws| ws.row_dimensions_to_hashmap());
+                rows.iter()
+                    .map(|r| (r + 1, map.and_then(|m| m.get(&(r + 1)).cloned())))
+                    .collect()
+            },
+        }
+    }
+
+    /// Puts the sizes back as [`Book::save_lines`] took them: what puts them back again as they
+    /// were just before.
+    pub fn restore_lines(&mut self, saved: SavedLines) -> SavedLines {
+        let rows: Vec<u32> = saved.rows.iter().map(|(r, _)| r - 1).collect();
+        let now = self.save_lines(saved.si, saved.columns.is_some(), &rows);
+        if let Ok(ws) = self.file.sheet_mut(saved.si) {
+            if let Some(columns) = saved.columns {
+                *ws.column_dimensions_mut() = columns;
+            }
+            let map = ws.row_dimensions_to_hashmap_mut();
+            for (r, row) in saved.rows {
+                match row {
+                    Some(row) => {
+                        map.insert(r, row);
+                    }
+                    None => {
+                        map.remove(&r);
+                    }
+                }
+            }
+        }
+        now
     }
 
     /// The cells of the file in `r` (those it has).

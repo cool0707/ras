@@ -1111,9 +1111,9 @@ function remember(before: Step) {
     setDirty(true);
 }
 
-/** Cells typed into, pasted into, cleared or given formats: the edits made on the workbook kept open (`editLive`, which tells whether it made them). */
+/** Cells typed into, pasted into, cleared or given formats, rows and columns given a size: the edits made on the workbook kept open (`editLive`, which tells whether it made them). */
 function typing(ops: EditOp[]): boolean {
-    const cells = ["set", "values", "clear", "format"];
+    const cells = ["set", "values", "clear", "format", "size", "fit"];
     return ops.some((o) => cells.includes(o.op ?? "")) && ops.every((o) => cells.includes(o.op ?? "") || o.op === "validate");
 }
 
