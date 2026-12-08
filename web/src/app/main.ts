@@ -10,7 +10,7 @@
 // The macros run only after the user enables them (the trust bar), and in a worker that the
 // service worker (sw.js) gives a Content-Security-Policy without network access.
 
-import init, { compile, editBook, editLive, forgetLive, keepParts, liveBytes, rasVersion, readWeb, release, set_language as setLanguage, sheetCodeNames, sheetControls, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageSheets, viewRunData } from "../../pkg/ras_wasm.js";
+import init, { compile, editBook, editLive, forgetLive, keepParts, liveBytes, rasVersion, readWeb, release, set_language as setLanguage, sheetCodeNames, sheetControls, takeEditPatch, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageSheets, viewRunData } from "../../pkg/ras_wasm.js";
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
@@ -935,7 +935,8 @@ function renderBook(given: string | null = null) {
         const was = drawn;
         if (was && was.key === key && was.ready && was.frame && !incoming && shown.offsetParent && shown.contentWindow === was.frame) {
             const before = was.sheets;
-            const out = { ...data, sheets: data.sheets.map((x) => (before.get(x.name) === sheets.get(x.name) ? { name: x.name, same: true } : x)) };
+            // (A sheet that changed as its JSON: text is posted sooner than the cells it holds.)
+            const out = { ...data, sheets: data.sheets.map((x) => (before.get(x.name) === sheets.get(x.name) ? { name: x.name, same: true } : { name: x.name, text: sheets.get(x.name) })) };
             was.sheets = sheets;
             was.frame.postMessage({ type: "data", data: out }, "*");
             if (session && session.report.length) was.frame.postMessage({ type: "error", message: session.report.splice(0).join("\n") }, "*");
@@ -998,6 +999,27 @@ function showLive(out: { patch?: { sheets: { name: string }[] }; data?: boolean 
     // (The page is not there to take the cells: drawn again of the workbook's file.)
     if (!data) drawn = null;
     renderBook(data ?? null);
+}
+
+/**
+ * What an edit of the workbook's file (`editBook`, which made `bytes`) changed of the sheets
+ * drawn, posted to the page as `showLive` does when the edit left the cells where they are and
+ * changed few of them (rows hidden, a filter, cells moved): false when the workbook is to be
+ * drawn again.
+ */
+function showEdit(bytes: Uint8Array): boolean {
+    const d = drawn;
+    const shown = $<HTMLIFrameElement>("book");
+    // (Not while sheets are still to be read: they are read of the file drawn.)
+    if (filling || !d || d.key !== pageKey() || !d.ready || !d.frame || incoming || !shown.offsetParent || shown.contentWindow !== d.frame) return false;
+    const json = takeEditPatch(bytes);
+    if (!json) return false;
+    const patch = JSON.parse(json) as { sheets: { name: string }[] };
+    // (No longer the sheets posted: compared again when the workbook is.)
+    for (const p of patch.sheets) d.sheets.delete(p.name);
+    d.frame.postMessage({ type: "patch", patch }, "*");
+    releaseLater();
+    return true;
 }
 
 function frameOf(source: MessageEventSource | null): Window | null {
@@ -1113,7 +1135,7 @@ function remember(before: Step) {
 
 /** Cells typed into, pasted into, cleared or given formats, rows and columns given a size: the edits made on the workbook kept open (`editLive`, which tells whether it made them). */
 function typing(ops: EditOp[]): boolean {
-    const cells = ["set", "values", "clear", "format", "size", "fit"];
+    const cells = ["set", "values", "clear", "format", "size", "fit", "copy", "pasteSpecial", "fill", "autofill", "clearFormats", "merge", "unmerge"];
     return ops.some((o) => cells.includes(o.op ?? "")) && ops.every((o) => cells.includes(o.op ?? "") || o.op === "validate");
 }
 
@@ -1145,7 +1167,7 @@ async function edit(ops: unknown, frame: Window | null) {
         const bytes = editBook(before, JSON.stringify(list));
         if (!shownOnly) remember({ bytes: before });
         book.bytes = bytes;
-        renderBook();
+        if (!showEdit(bytes)) renderBook();
         return;
     }
     const typed = typedOf(list);

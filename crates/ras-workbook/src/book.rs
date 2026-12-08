@@ -498,9 +498,10 @@ fn layout(file: &umya_spreadsheet::Workbook, ws: &Worksheet, id: &mut u32) -> gm
             .iter()
             .filter_map(|c| Some((c.column_id(), file_criterion(file, c.criteria()?)?)))
             .collect();
-        if criteria.is_empty() && filtered(&r) {
+        if criteria.is_empty() && !f.filter_columns().is_empty() && filtered(&r) {
             // Filtered by something the file's reader does not tell (dates grouped, dynamic
-            // filters): the rows it hides are filtered rows all the same.
+            // filters): the rows it hides are filtered rows all the same. (A filter that
+            // filters by no column hides none: rows hidden in its range were hidden by hand.)
             criteria = criterion();
         }
         sh.autofilter = Some(gm::AutoFilter { range: r, criteria });

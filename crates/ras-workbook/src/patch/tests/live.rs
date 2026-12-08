@@ -229,6 +229,11 @@ fn contents(data: &Json) -> Vec<Json> {
         for key in ["name", "merges", "spills", "lists", "invalid"] {
             o.insert(key.into(), sheet[key].clone());
         }
+        // (The merged cells in the order of their cells: a file lists them so, the workbook in
+        // the order they were merged.)
+        if let Some(list) = o["merges"].as_array_mut() {
+            list.sort_by_key(|m| (m[0].as_u64(), m[1].as_u64()));
+        }
         out.push(Json::Object(o));
     }
     out
@@ -601,6 +606,8 @@ fn sizes_of_rows_and_columns_are_given_in_part_and_undone() {
         r#"{"op":"size","range":"B:C","px":160}"#,
         r#"{"op":"size","range":"3:4","px":40}"#,
         r#"{"op":"fit","rows":[[1,30]]}"#,
+        // (With what is typed: the row fitted to it.)
+        r#"[{"op":"set","range":"A7","text":"tall"},{"op":"format","range":"A7","set":{"fontSize":20}},{"op":"fit","rows":[[6,34]]}]"#,
         r#"[{"op":"size","range":"B:B","px":50},{"op":"size","range":"6:6","px":12}]"#,
     ];
     let mut undos = Vec::new();
@@ -668,4 +675,264 @@ fn sizes_of_rows_and_columns_are_given_in_part_and_undone() {
         page.live
             .takes_now(&Page::ops(r#"{"op":"size","range":"4:5","px":30}"#))
     );
+}
+
+#[test]
+fn cells_pasted_filled_and_merged_are_drawn_in_part_and_undone() {
+    let bytes = apply(
+        &plain(),
+        &Page::ops(
+            r##"[{"op":"values","at":"A6","rows":[["a","1"],["b","2"],["a","3"]]},
+            {"op":"merge","range":"A9:B9"},
+            {"op":"format","range":"A6:B6","set":{"borders":{"bottom":"thin"},"fill":"#DDEBF7"}}]"##,
+        ),
+    )
+    .unwrap();
+    let mut page = Page::open(&bytes);
+    let first = normal(&page.data);
+    let edits = [
+        // Copied with their formats and their merged cells, onto cells of another size too.
+        r#"{"op":"copy","from":"A6:B9","to":"J1"}"#,
+        r#"{"op":"copy","from":"A2:D2","to":"A12:D15"}"#,
+        r#"{"op":"copy","sheet":"Other","fromSheet":"Sheet1","from":"A1:D4","to":"B2"}"#,
+        r#"{"op":"pasteSpecial","from":"D2:D4","to":"L1","paste":"values"}"#,
+        r#"{"op":"pasteSpecial","from":"A1:D1","to":"L6","paste":"formats"}"#,
+        r#"{"op":"pasteSpecial","from":"B2:B3","to":"C2","paste":"values","operation":"add"}"#,
+        // Filled down, and continued as a series.
+        r#"{"op":"fill","range":"D3:D5"}"#,
+        r#"{"op":"autofill","from":"B6:B8","to":"B6:B11"}"#,
+        // Merged, taken apart, their formats cleared (the merged cells with them).
+        r#"{"op":"merge","range":"F6:G7"}"#,
+        r#"{"op":"unmerge","range":"A9:B9"}"#,
+        r#"{"op":"clearFormats","range":"A1:K8"}"#,
+    ];
+    let mut undos = Vec::new();
+    let mut file = bytes.clone();
+    for edit in edits {
+        let (undo, part) = page.edit(edit);
+        assert!(part, "{edit}");
+        undos.push(undo);
+        file = apply(&file, &Page::ops(edit)).unwrap();
+        // The file written is the one the edit of the file gives.
+        let out = page.check();
+        assert_eq!(changed(&file, &out), Vec::<String>::new(), "{edit}");
+    }
+    let edited = normal(&page.data);
+    assert_ne!(edited, first);
+    // Undone from the last, the page shows the workbook as it was read.
+    let mut again = Vec::new();
+    while let Some(undo) = undos.pop() {
+        let (redo, part) = page.undo(undo);
+        assert!(part);
+        again.push(redo);
+        page.check();
+    }
+    assert_eq!(normal(&page.data), first);
+    // (So does its file.)
+    let out = page.check();
+    same(&normal(&view(&out)), &normal(&view(&bytes)));
+    // And made again.
+    while let Some(redo) = again.pop() {
+        let (_, part) = page.undo(redo);
+        assert!(part);
+    }
+    assert_eq!(normal(&page.data), edited);
+    let out = page.check();
+    same(&contents(&view(&out)), &contents(&view(&file)));
+    // Whole rows and columns, the widths of columns, cells moved (the formulas that read them
+    // follow): made on the file.
+    for edit in [
+        r#"{"op":"copy","from":"A:A","to":"N1"}"#,
+        r#"{"op":"fill","range":"2:4"}"#,
+        r#"{"op":"pasteSpecial","from":"A1:B2","to":"N1","paste":"columnWidths"}"#,
+        r#"{"op":"move","from":"A1:B2","to":"N1"}"#,
+    ] {
+        assert!(!Live::takes(&Page::ops(edit)), "{edit}");
+    }
+    // An edit refused leaves the workbook as it was: its cells and its merged cells.
+    let before = normal(&page.data);
+    let refused = page.live.edit(&Page::ops(
+        r#"[{"op":"copy","from":"A6:B9","to":"J20"},{"op":"set","range":"A1","text":"=SUM("}]"#,
+    ));
+    assert!(refused.is_err());
+    let nothing = crate::book::live::Changes::default();
+    assert!(page.draw(&nothing));
+    assert_eq!(normal(&page.data), before);
+    page.check();
+}
+
+/// What a page has of a workbook it edits by its file ([`apply_reading`]).
+struct Filed {
+    bytes: Vec<u8>,
+    kept: Option<Kept>,
+    cache: SheetCache,
+    data: Json,
+}
+
+impl Filed {
+    fn open(bytes: &[u8]) -> Filed {
+        let mut book = Book::open_bytes_as(bytes, false).unwrap();
+        let mut cache = SheetCache::default();
+        let data = data_cached(
+            &mut book,
+            "book.xlsx",
+            Some(bytes),
+            None,
+            None,
+            None,
+            Some(&mut cache),
+        )
+        .unwrap();
+        Filed {
+            bytes: bytes.to_vec(),
+            kept: Some(Kept::of(book)),
+            cache,
+            data,
+        }
+    }
+
+    /// Makes the edits on the file and draws what they changed (whether in part): the page then
+    /// shows what the file read again does.
+    #[track_caller]
+    fn edit(&mut self, json: &str) -> bool {
+        let ops = Page::ops(json);
+        let (out, kept) = apply_reading(&self.bytes, &ops, self.kept.take().unwrap()).unwrap();
+        let mut kept = kept.unwrap_or_else(|| Kept::of(Book::open_bytes_as(&out, false).unwrap()));
+        self.cache.file_changed();
+        let patch = kept.changed.take().and_then(|changes| {
+            crate::view::patch(&mut kept.book, Some(&out), None, &mut self.cache, &changes).unwrap()
+        });
+        let part = patch.is_some();
+        match patch {
+            Some(patch) => put(&mut self.data, &patch),
+            None => {
+                self.cache = SheetCache::default();
+                self.data = data_cached(
+                    &mut kept.book,
+                    "book.xlsx",
+                    Some(&out),
+                    None,
+                    None,
+                    None,
+                    Some(&mut self.cache),
+                )
+                .unwrap();
+            }
+        }
+        let mut book = Book::open_bytes_as(&out, false).unwrap();
+        let fresh = crate::view::data(&mut book, "book.xlsx", Some(&out), None, None).unwrap();
+        same(&normal(&self.data), &normal(&fresh));
+        self.bytes = out;
+        self.kept = Some(kept);
+        part
+    }
+
+    /// The workbook drawn again whole, with the sheets kept of it that are taken again as they
+    /// are: what its file read again shows.
+    #[track_caller]
+    fn whole(&mut self) {
+        let kept = self.kept.as_mut().unwrap();
+        self.cache.reuse = self.cache.sheets.keys().cloned().collect();
+        self.data = data_cached(
+            &mut kept.book,
+            "book.xlsx",
+            Some(&self.bytes),
+            None,
+            None,
+            None,
+            Some(&mut self.cache),
+        )
+        .unwrap();
+        self.cache.reuse.clear();
+        let mut book = Book::open_bytes_as(&self.bytes, false).unwrap();
+        let fresh =
+            crate::view::data(&mut book, "book.xlsx", Some(&self.bytes), None, None).unwrap();
+        same(&normal(&self.data), &normal(&fresh));
+    }
+}
+
+#[test]
+fn edits_of_the_file_are_drawn_in_part() {
+    let bytes = apply(
+        &plain(),
+        &Page::ops(
+            r##"[{"op":"values","at":"A6","rows":[["a","1"],["b","2"],["a","3"],["c","4"],["b","5"]]},
+            {"op":"set","range":"D10","text":"=SUBTOTAL(109,B6:B10)"},
+            {"op":"conditional","range":"B6:B10","type":"cellIs","operator":"greaterThan","values":["3"],"format":{"fill":"#FFC7CE"}}]"##,
+        ),
+    )
+    .unwrap();
+    let mut page = Filed::open(&bytes);
+    let sheet = |page: &Filed, key: &str| page.data["sheets"][0][key].clone();
+    for edit in [
+        // Rows hidden and shown again (what is calculated leaves them out).
+        r#"{"op":"hide","range":"7:8","hidden":true}"#,
+        r#"{"op":"hide","range":"7:8","hidden":false}"#,
+        r#"{"op":"hide","range":"G:H","columns":true,"hidden":true}"#,
+        // Cells filled, copied, moved, merged.
+        r#"{"op":"fill","range":"B6:C10","dir":"right"}"#,
+        r#"{"op":"copy","from":"A6:B7","to":"J1"}"#,
+        r#"{"op":"move","from":"J1:K2","to":"J4"}"#,
+        r#"{"op":"autofill","from":"B6:B10","to":"B6:B14"}"#,
+        r#"{"op":"merge","range":"J8:K9"}"#,
+        r#"{"op":"unmerge","range":"J8:K9"}"#,
+        r#"{"op":"clearFormats","range":"A1:B1"}"#,
+        // The sheet's filter put on, given the rows to show, taken away.
+        r#"{"op":"filter","range":"A5:B10"}"#,
+        r#"{"op":"filterBy","column":"A","values":["a"]}"#,
+        r#"{"op":"filterBy","column":"A","clear":true}"#,
+        r#"{"op":"filter","off":true}"#,
+    ] {
+        assert!(page.edit(edit), "{edit}");
+    }
+    assert_eq!(sheet(&page, "filter"), Json::Null);
+    page.whole();
+    // The cells of another sheet: that sheet only, and the sheets kept are still what the
+    // file shows.
+    assert!(page.edit(r#"{"op":"fill","sheet":"Other","range":"A1:A3"}"#));
+    page.whole();
+    // Rows inserted move the cells: drawn again whole.
+    assert!(!page.edit(r#"{"op":"insert","range":"3:3","shift":"down"}"#));
+    assert!(page.edit(r#"{"op":"hide","range":"2:2","hidden":true}"#));
+    page.whole();
+}
+
+#[test]
+fn a_filter_put_on_rows_hidden_by_hand_filters_by_no_column() {
+    let bytes = apply(
+        &plain(),
+        &Page::ops(
+            r##"[{"op":"values","at":"A6","rows":[["k","n"],["a","1"],["b","2"],["a","3"],["c","4"],["b","5"]]},
+            {"op":"hide","range":"8:9","hidden":true},
+            {"op":"filter","range":"A6:B11"}]"##,
+        ),
+    )
+    .unwrap();
+    // The rows stay hidden, and no heading's button tells of a filter.
+    let sheet = |b: &[u8]| view(b)["sheets"][0].clone();
+    let hidden = |s: &Json| -> Vec<usize> {
+        let heights = s["rowHeights"].as_array().unwrap();
+        (0..heights.len()).filter(|r| heights[*r] == 0.0).collect()
+    };
+    let s = sheet(&bytes);
+    assert_eq!(s["filter"], "A6:B11");
+    assert_eq!(s["filterColumns"], serde_json::json!({}));
+    assert_eq!(hidden(&s), [7, 8]);
+    // Filtered by a column and no longer: every row of the filter shows again.
+    let by = apply(
+        &bytes,
+        &Page::ops(r#"{"op":"filterBy","column":"B","criteria":[[">","3"]]}"#),
+    )
+    .unwrap();
+    let s = sheet(&by);
+    assert_eq!(hidden(&s), [6, 7, 8]);
+    assert_eq!(s["filterColumns"].as_object().unwrap().len(), 1);
+    let clear = apply(
+        &by,
+        &Page::ops(r#"{"op":"filterBy","column":"B","clear":true}"#),
+    )
+    .unwrap();
+    let s = sheet(&clear);
+    assert_eq!(hidden(&s), Vec::<usize>::new());
+    assert_eq!(s["filterColumns"], serde_json::json!({}));
 }

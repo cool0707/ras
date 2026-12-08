@@ -1184,6 +1184,7 @@ pub fn view_page_first(
     let mut drawn = Drawn {
         bytes: bytes.to_vec(),
         key: drawn_key(limits, None),
+        limits,
         cache: Default::default(),
     };
     let parted = view::Parted::default();
@@ -1520,23 +1521,76 @@ pub fn edit_book(bytes: &[u8], ops: &str) -> Result<Vec<u8>, JsError> {
         None => ras_workbook::patch::apply_keeping_book(bytes, &ops),
     }
     .map_err(err)?;
+    let mut kept = kept;
+    // An edit of few cells: what it changed of the sheets drawn, for the page to draw only
+    // that again ([`take_edit_patch`]).
+    let changed = kept.as_mut().and_then(|k| k.changed.take());
+    let mut patch = None;
     // The sheets drawn of the workbook before the edit that it left as they were are drawn the
     // same of the workbook edited.
     let unchanged = kept.as_ref().and_then(|k| k.unchanged.clone());
     DRAWN.with(|d| {
         let mut d = d.borrow_mut();
-        match (d.as_mut(), unchanged) {
-            (Some(drawn), Some(list)) if drawn.bytes.as_slice() == bytes => {
+        let Some(drawn) = d.as_mut().filter(|d| d.bytes.as_slice() == bytes) else {
+            *d = None;
+            return;
+        };
+        drawn.cache.file_changed();
+        if let (Some(k), Some(changes), true) = (
+            kept.as_mut(),
+            &changed,
+            drawn.key == drawn_key(drawn.limits, None),
+        ) {
+            patch = view::patch(
+                &mut k.book,
+                Some(&out),
+                Some(drawn.limits),
+                &mut drawn.cache,
+                changes,
+            )
+            .ok()
+            .flatten();
+        }
+        match (&patch, unchanged) {
+            (Some(_), _) => drawn.bytes = out.clone(),
+            (None, Some(list)) => {
                 drawn.bytes = out.clone();
                 drawn.cache.sheets.retain(|name, _| list.contains(name));
-                drawn.cache.file_changed();
             }
-            _ => *d = None,
+            (None, None) => *d = None,
         }
     });
+    EDIT_PATCH.with(|p| *p.borrow_mut() = patch.map(|p| (out.clone(), text(&p))));
     // (The page draws the workbook edited next: with the workbook read to check the file.)
     EDITED.with(|e| *e.borrow_mut() = kept.map(|k| (out.clone(), k)));
     Ok(out)
+}
+
+thread_local! {
+    /// What the last [`edit_book`] changed of the sheets drawn (the file it made, the patch),
+    /// until the page takes it ([`take_edit_patch`]).
+    static EDIT_PATCH: std::cell::RefCell<Option<(Vec<u8>, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// What the edit that made the file `bytes` ([`edit_book`], the last one) changed of the sheets
+/// drawn of the workbook before it, as [`edit_live`] gives it (`patch`): the page that drew
+/// them draws again only that (`{ type: "patch", patch }`). None when the workbook is to be
+/// drawn again ([`view_page_data`]): an edit of something else than cells, of many cells, of a
+/// cell an object is drawn from, or nothing drawn of the workbook before.
+#[wasm_bindgen(js_name = takeEditPatch)]
+pub fn take_edit_patch(bytes: &[u8]) -> Option<String> {
+    let patch = EDIT_PATCH
+        .with(|p| p.borrow_mut().take())
+        .filter(|(made, _)| made.as_slice() == bytes)
+        .map(|(_, patch)| patch)?;
+    // (The workbook read to check the file is the one drawn now: kept for the edit after.)
+    if let Some((_, k)) = EDITED
+        .with(|e| e.borrow_mut().take())
+        .filter(|(made, _)| made.as_slice() == bytes)
+    {
+        keep_read(bytes, k);
+    }
+    Some(patch)
 }
 
 /// The first worksheet's name, from the workbook's list (not the whole workbook read): the
@@ -1717,6 +1771,7 @@ fn live_drawn(
             let mut drawn = Drawn {
                 bytes: base.clone(),
                 key,
+                limits,
                 cache: Default::default(),
             };
             out["data"] = view::data_cached(
@@ -1870,6 +1925,8 @@ pub fn live_bytes(bytes: &[u8]) -> Result<Vec<u8>, JsError> {
 struct Drawn {
     bytes: Vec<u8>,
     key: String,
+    /// The rows and columns drawn at most.
+    limits: (u32, u32),
     cache: ras_workbook::view::SheetCache,
 }
 
@@ -1897,6 +1954,7 @@ fn data_drawn(
         .unwrap_or_else(|| Drawn {
             bytes: bytes.to_vec(),
             key,
+            limits,
             cache: Default::default(),
         });
     drawn.cache.reuse = drawn.cache.sheets.keys().cloned().collect();

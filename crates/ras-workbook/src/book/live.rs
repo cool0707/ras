@@ -36,6 +36,13 @@ impl SavedLines {
     }
 }
 
+/// The merged cells of a sheet as they were ([`Book::save_merges`]).
+pub struct SavedMerges {
+    si: usize,
+    file: Vec<umya_spreadsheet::Range>,
+    model: Vec<RangeRef>,
+}
+
 /// The cells of a range as they were ([`Book::save_cells`]): their contents and their formats.
 pub struct Saved {
     si: usize,
@@ -223,6 +230,39 @@ impl Book {
             model,
             file,
         }
+    }
+
+    /// The merged cells of a sheet as they are now, to put them back ([`Book::restore_merges`])
+    /// after an edit that may merge cells or take merged cells apart (cells pasted, formats
+    /// cleared).
+    pub fn save_merges(&self, si: usize) -> SavedMerges {
+        SavedMerges {
+            si,
+            file: self
+                .file
+                .sheet(si)
+                .map(|ws| ws.merge_cells().to_vec())
+                .unwrap_or_default(),
+            model: self
+                .model
+                .sheet(si)
+                .map(|s| s.merges.clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Puts the merged cells of a sheet back as [`Book::save_merges`] took them. Gives them as
+    /// they were just before, to put those back in turn (redo).
+    pub fn restore_merges(&mut self, saved: SavedMerges) -> SavedMerges {
+        let before = self.save_merges(saved.si);
+        let SavedMerges { si, file, model } = saved;
+        if let Ok(ws) = self.file.sheet_mut(si) {
+            *ws.merge_cells_mut() = file;
+        }
+        if let Some(sh) = self.model.sheet_mut(si) {
+            sh.merges = model;
+        }
+        before
     }
 
     /// Puts the cells of a range back as [`Book::save_cells`] took them (the formulas are

@@ -4,7 +4,7 @@
 //! a large workbook, or making it bold, does not then read and write all of it.
 
 use super::*;
-use crate::book::live::{Changes, Saved, SavedLines, around};
+use crate::book::live::{Changes, Saved, SavedLines, SavedMerges, around};
 
 /// A workbook read from a file, and what was typed into its cells since.
 pub struct Live {
@@ -30,6 +30,8 @@ pub struct Undo {
     formats: bool,
     /// The sizes of rows and columns as they were before it.
     lines: Vec<SavedLines>,
+    /// The merged cells of sheets as they were before it.
+    merges: Vec<SavedMerges>,
 }
 
 /// The most rows or columns given a size on the workbook kept open (more: on the file).
@@ -62,6 +64,44 @@ const FORMATS_MOST: u64 = 20_000;
 fn formats(op: &Op) -> bool {
     matches!(op, Op::Format { range, .. }
         if !range.is_full_rows() && !range.is_full_cols() && range.count() <= FORMATS_MOST)
+}
+
+/// Whether `op` pastes cells, fills them, clears their formats or merges them, and writes so to
+/// the cells of a range only (not to whole rows or columns, whose formats are their own; not
+/// the widths of columns nor input rules): the cells [`pasted`] tells, and the merged cells of
+/// their sheet.
+fn pastes(op: &Op) -> bool {
+    let fine = |r: &RangeRef| !r.is_full_rows() && !r.is_full_cols() && r.count() <= FORMATS_MOST;
+    match op {
+        Op::Fill { range, .. } | Op::ClearFormats { range, .. } | Op::Merge { range, .. } => {
+            fine(range)
+        }
+        Op::Autofill { from, to, .. } => fine(from) && fine(to),
+        Op::Copy { from, .. } => fine(from) && pasted(op).is_some_and(|r| fine(&r)),
+        Op::PasteSpecial { from, paste, .. } => {
+            !matches!(paste.what, PasteWhat::ColumnWidths | PasteWhat::Validation)
+                && fine(from)
+                && pasted(op).is_some_and(|r| fine(&r))
+        }
+        _ => false,
+    }
+}
+
+/// The cells an edit [`pastes`] tells of writes to (on the sheet it names).
+fn pasted(op: &Op) -> Option<RangeRef> {
+    match op {
+        Op::Fill { range, .. } | Op::ClearFormats { range, .. } | Op::Merge { range, .. } => {
+            Some(*range)
+        }
+        Op::Autofill { to, .. } => Some(*to),
+        Op::Copy { from, to, .. } => paste_target(*from, *to, &Paste::all())
+            .ok()
+            .map(|t| t.cells),
+        Op::PasteSpecial {
+            from, to, paste, ..
+        } => paste_target(*from, *to, paste).ok().map(|t| t.cells),
+        _ => None,
+    }
 }
 
 /// Whether the edits `ops` only give formats to cells ([`format_cells`] makes them).
@@ -106,6 +146,7 @@ impl Undo {
                 .collect(),
             formats: false,
             lines: Vec::new(),
+            merges: Vec::new(),
         }
     }
 
@@ -140,6 +181,12 @@ impl Undo {
                 .into_iter()
                 .rev()
                 .map(|l| book.restore_lines(l))
+                .collect(),
+            merges: self
+                .merges
+                .into_iter()
+                .rev()
+                .map(|m| book.restore_merges(m))
                 .collect(),
         }
     }
@@ -177,17 +224,21 @@ impl Live {
     }
 
     /// Whether the edits `ops` are made on the workbook kept open: what is typed into cells
-    /// (and cells cleared) and the formats given to cells, which change nothing but those cells
-    /// and what is calculated from them.
+    /// (and cells cleared), the formats given to cells, cells pasted, filled or merged
+    /// ([`pastes`]), which change nothing but those cells and what is calculated from them;
+    /// and the sizes given to rows and columns ([`sizes`]), also with them (the rows fitted
+    /// to what was typed).
     pub fn takes(ops: &[Op]) -> bool {
         let cells = |op: &Op| {
-            matches!(op, Op::Set { .. } | Op::Values { .. } | Op::Clear { .. }) || formats(op)
+            matches!(op, Op::Set { .. } | Op::Values { .. } | Op::Clear { .. })
+                || formats(op)
+                || pastes(op)
+                || sizes(op)
         };
-        (ops.iter().any(cells)
+        ops.iter().any(cells)
             && ops
                 .iter()
-                .all(|op| cells(op) || matches!(op, Op::Validate { .. })))
-            || (!ops.is_empty() && ops.iter().all(sizes))
+                .all(|op| cells(op) || matches!(op, Op::Validate { .. }))
     }
 
     /// [`Live::takes`] of the workbook as it is now: a size given to hidden rows or columns
@@ -233,6 +284,15 @@ impl Live {
             Op::Set { sheet, range, .. }
             | Op::Clear { sheet, range }
             | Op::Format { sheet, range, .. } => Some((sheet_index(book, sheet)?, *range)),
+            Op::Fill { sheet, .. }
+            | Op::ClearFormats { sheet, .. }
+            | Op::Merge { sheet, .. }
+            | Op::Autofill { sheet, .. }
+            | Op::Copy { sheet, .. }
+            | Op::PasteSpecial { sheet, .. } => match pasted(op) {
+                Some(range) => Some((sheet_index(book, sheet)?, range)),
+                None => None,
+            },
             Op::Values { sheet, at, rows } => {
                 let width = rows.iter().map(Vec::len).max().unwrap_or(0);
                 if width == 0 {
@@ -253,9 +313,10 @@ impl Live {
         let before = JAPANESE_BOOK.with(|j| j.replace(self.japanese));
         let mut saved: Vec<Saved> = Vec::new();
         let mut lines: Vec<SavedLines> = Vec::new();
-        let out = self.run(ops, &mut saved, &mut lines);
+        let mut merges: Vec<SavedMerges> = Vec::new();
+        let out = self.run(ops, &mut saved, &mut lines, &mut merges);
         JAPANESE_BOOK.with(|j| j.set(before));
-        let formats = ops.iter().any(formats);
+        let formats = ops.iter().any(|op| formats(op) || pastes(op));
         match out {
             Ok(()) => {
                 self.dirty = true;
@@ -266,17 +327,21 @@ impl Live {
                         saved,
                         formats,
                         lines,
+                        merges,
                     },
                     changes,
                 ))
             }
             Err(e) => {
-                // (As it was: the cells written so far put back, and the sizes.)
+                // (As it was: the cells written so far put back, the sizes, the merged cells.)
                 for s in saved.into_iter().rev() {
                     self.kept.book.restore_cells(s);
                 }
                 for l in lines.into_iter().rev() {
                     self.kept.book.restore_lines(l);
+                }
+                for m in merges.into_iter().rev() {
+                    self.kept.book.restore_merges(m);
                 }
                 self.kept.book.take_changes();
                 Err(e)
@@ -289,6 +354,7 @@ impl Live {
         ops: &[Op],
         saved: &mut Vec<Saved>,
         lines: &mut Vec<SavedLines>,
+        merges: &mut Vec<SavedMerges>,
     ) -> Result<()> {
         let mut moved = None;
         for op in ops {
@@ -332,13 +398,18 @@ impl Live {
                     limit(range.count())?;
                 }
                 saved.push(book.save_cells(si, range));
+                // (Cells pasted bring their merged cells, and take apart those they are
+                // pasted on.)
+                if pastes(op) {
+                    merges.push(book.save_merges(si));
+                }
             }
             run(book, op, &mut self.written, &mut moved)?;
-            // (The cells are not noted as written to: their formats only differ.)
-            if let Op::Format { range, .. } = op
-                && let Some((si, _)) = Live::target(book, op)?
+            // (The cells are not noted as written to where their formats only differ.)
+            if (matches!(op, Op::Format { .. }) || pastes(op))
+                && let Some((si, range)) = Live::target(book, op)?
             {
-                book.mark_changed(si, around(*range));
+                book.mark_changed(si, around(range));
             }
         }
         Ok(())

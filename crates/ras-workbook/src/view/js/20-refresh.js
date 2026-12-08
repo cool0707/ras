@@ -1,7 +1,8 @@
 
     // ---- drawn again in place (RAS on web): the host posts the workbook's data again
     // (`{ type: "data", data }`, as DATA has it; a sheet that did not change only as `{ name,
-    // same: true }`) instead of making the page again. The sheet shown is drawn again where it
+    // same: true }`, one that changed also as its JSON, `{ name, text }`, which is posted sooner
+    // than its cells are) instead of making the page again. The sheet shown is drawn again where it
     // was scrolled to, the others when they are shown; what the page keeps (the ribbon, the
     // panes, the selections, find) stays as it is.
     function refresh(next) {
@@ -11,7 +12,7 @@
             const old = s && s.same ? before.get(s.name) : null;
             // (A sheet said to be the same that the page does not have: the host is out of step.)
             if (s && s.same && !old) return false;
-            sheets.push(old || s);
+            sheets.push(old || (s && typeof s.text === "string" ? JSON.parse(s.text) : s));
         }
         for (const key of Object.keys(data)) if (!(key in next)) delete data[key];
         Object.assign(data, next, { sheets });
