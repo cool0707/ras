@@ -36,7 +36,6 @@ cd web && npm ci && npm run wasm && npm test && npm run serve   # プレイグ�
 | `crates/ras-wasm` | コンパイラーとExcel 互換レイヤーの WebAssembly 版（プレイグラウンド用） |
 | `editors/vscode` | VS Code 拡張 |
 | `web` | プレイグラウンド（GitHub Pages） |
-| `vendor/gridcraft-core` | wasm でビルドできるようにした xljs の `gridcraft-core`（[README](vendor/gridcraft-core/README.md)） |
 | `examples/sales-report` | サンプルプロジェクト |
 | `docs` | 言語仕様・早見表・ROADMAP・ブックの操作の対応表（`book-operations.md`）と、リファレンスサイトの原稿（`docs/site`） |
 | `tools` | リファレンスサイトのビルド（`tools/docs`）、実際の Excel との突き合わせ |
