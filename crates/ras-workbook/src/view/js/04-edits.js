@@ -63,7 +63,11 @@
             if (m.on) enableEvents();
             // (The host makes every edit on the workbook the program runs on: RAS on web.)
             runEdits = !!m.edits;
+            if (Array.isArray(m.keys)) onKeys = new Set(m.keys);
             setRunMode(!!m.run, m.session);
+        } else if (m && m.type === "keys") {
+            // The keys `Application.OnKey` was asked for (RAS on web): pressed, the host is told.
+            onKeys = new Set(Array.isArray(m.keys) ? m.keys : []);
         } else if (m && m.type === "runDone") {
             runDone(m);
         } else if (m && m.type === "fonts") {

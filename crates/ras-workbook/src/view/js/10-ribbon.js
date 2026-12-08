@@ -1699,6 +1699,8 @@
             b.addEventListener("click", () => askMode(key === "run"));
         }
         tools.modeSwitch = mode;
+        // For the workbook's own ribbon (`customRibbon`): its tabs added after these.
+        ribbon.api = { tab, show, panels, tabs, closeOpen, shown: () => shown };
 
         if (!panels[shown] || panels[shown].tab.hidden) shown = "home";
         show(shown, true);

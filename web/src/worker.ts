@@ -6,7 +6,7 @@
 
 import init, { Book, set_language as setLanguage } from "../pkg/ras_wasm.js";
 import { setLang } from "./i18n";
-import { runJob, ServeSession, type Ask, type Dialog, type FormChannel, type RunJob, type ServeReply, type ServeSnapshot, type WasmBookClass } from "./runtime/run";
+import { runJob, ServeSession, type Ask, type Dialog, type FileHost, type FormChannel, type RunJob, type ServeReply, type ServeSnapshot, type WasmBookClass } from "./runtime/run";
 
 /**
  * `shared`: the dialogs' answers; `forms`: what the user does on the forms (both as `asker` lays
@@ -15,7 +15,7 @@ import { runJob, ServeSession, type Ask, type Dialog, type FormChannel, type Run
 export type ToWorker =
     | { type: "run"; module: WebAssembly.Module; job: RunJob; shared: SharedArrayBuffer | null; forms: SharedArrayBuffer | null; lang: string }
     /** The run mode of the book tab: the program started (`ras-main.js --serve`), then its `start` request. */
-    | { type: "serve"; module: WebAssembly.Module; job: RunJob; shared: SharedArrayBuffer | null; forms: SharedArrayBuffer | null; lang: string }
+    | { type: "serve"; module: WebAssembly.Module; job: RunJob; shared: SharedArrayBuffer | null; forms: SharedArrayBuffer | null; lang: string; files?: boolean }
     /**
      * What was done on the sheet in run mode (`$rt.serve`'s requests). `file`: a workbook put
      * where the program reads it first (`ServeSession.put`), its path given to the request as
@@ -25,6 +25,14 @@ export type ToWorker =
 export type FromWorker =
     | { type: "output"; stream: "stdout" | "stderr"; text: string }
     | { type: "dialog"; dialog: Dialog }
+    /**
+     * A file dialog of the program (RAS on web, `FileHost`): `open` answered with the files chosen
+     * (`[{ name, size }]`, true for a folder, false), `saveAs` with the name; `read` with the bytes
+     * of a file chosen, from `offset` (as many as fit; `answerBytes`).
+     */
+    | { type: "files"; ask: "open"; title: string | null; filter: string | null; multiSelect: boolean; folder: boolean }
+    | { type: "files"; ask: "saveAs"; title: string | null; filter: string | null; initial: string | null }
+    | { type: "files"; ask: "read"; index: number; offset: number }
     /** A form's state for the page to draw (spec §14.10.7). */
     | { type: "form"; message: unknown }
     /** The run waits for what the user does next on the forms. */
@@ -50,6 +58,24 @@ function asker(shared: SharedArrayBuffer): Ask {
         const text = new TextDecoder().decode(bytes.slice(0, state[1]));
         const answer = JSON.parse(text) as { value: number | string | false | null };
         return answer.value === null ? undefined : answer.value;
+    };
+}
+
+/** The file dialogs answered by the page (RAS on web), on the dialogs' shared buffer. */
+function fileHost(shared: SharedArrayBuffer): FileHost {
+    const state = new Int32Array(shared, 0, 2);
+    const bytes = new Uint8Array(shared, 8);
+    const wait = (m: FromWorker) => {
+        Atomics.store(state, 0, 0);
+        post(m);
+        Atomics.wait(state, 0, 0);
+        return bytes.slice(0, state[1]);
+    };
+    const json = (m: FromWorker) => JSON.parse(new TextDecoder().decode(wait(m))) as { value: unknown };
+    return {
+        open: (d) => json({ type: "files", ask: "open", ...d }).value as ReturnType<FileHost["open"]>,
+        saveAs: (d) => json({ type: "files", ask: "saveAs", ...d }).value as string | false,
+        read: (index, offset) => wait({ type: "files", ask: "read", index, offset }),
     };
 }
 
@@ -108,7 +134,9 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
         try {
             await start(m);
             const output = (stream: "stdout" | "stderr", text: string) => post({ type: "output", stream, text });
-            session = new ServeSession(Book as unknown as WasmBookClass, m.job, output, m.shared ? asker(m.shared) : undefined, m.forms ? formChannel(m.forms) : undefined);
+            // `files`: the file dialogs answered by the page (RAS on web), on the dialogs' buffer.
+            const files = m.files && m.shared ? fileHost(m.shared) : undefined;
+            session = new ServeSession(Book as unknown as WasmBookClass, m.job, output, m.shared ? asker(m.shared) : undefined, m.forms ? formChannel(m.forms) : undefined, files);
             session.onTime = (r, snapshot) => post({ type: "onTime", reply: r, snapshot }, snapshot ? [snapshot.bytes.buffer] : []);
             reply(0, { op: "start" });
         } catch (err) {

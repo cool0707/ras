@@ -194,6 +194,8 @@
     // The host takes every edit in run mode too (RAS on web, where the program runs on the
     // workbook as it is edited); otherwise only cells typed into and cleared (`runEdit`).
     let runEdits = false;
+    /** The keys the program's `Application.OnKey` takes (named as `keyName` names them; RAS on web). */
+    let onKeys = new Set();
     function runLocked() {
         return runMode && !runEdits;
     }

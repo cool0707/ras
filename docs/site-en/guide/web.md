@@ -44,6 +44,13 @@ The switch at the right end of the ribbon turns to “Design” mode, where clic
 
 The bar at the top of the page (the question about the macros, notes) closes with the × at its right end.
 
+### The ribbon, keys and files
+
+- When the workbook has the ribbon of a `ribbon.xml`, its tabs are on the ribbon. Its buttons run the `@ribbon` functions, and what `getLabel` and the like give changes as in Excel (`ribbonUI().invalidate()` draws them again). The pictures of the buttons (`imageMso`) are not drawn: they all have the same mark.
+- A key given to `Application.OnKey`, pressed on the sheet, runs its macro (before the page's keys such as Ctrl+S).
+- When a macro chooses a file with `Application.GetOpenFilename` or `FileDialog`, a dialog says “The macro wants to open a file”: choose it with “Choose…”. The file is only used in the page.
+- The files a macro makes with `SaveAs`, `SaveCopyAs` and the like can be downloaded from “Files” at the top of the page. A file named with `GetSaveAsFilename` is downloaded when it is saved. A macro's `ThisWorkbook.Save` is the page's “Save”.
+
 The output of `debug.print` and the errors of the macros are in “Output”.
 
 ## Notes on the bar
@@ -58,8 +65,7 @@ The output of `debug.print` and the errors of the macros are in “Output”.
 
 ## What it cannot do
 
-- A custom ribbon (`ribbon.xml`) is not shown. Shortcuts of `Application.OnKey`, `@udf` functions called from cell formulas, and the dialogs that choose files (`Application.GetOpenFilename` and the like) are not available.
-- A workbook a macro saves with `ThisWorkbook.Save` or `SaveAs` does not become a file on your computer: save it with the page's “Save”.
+- `@udf` functions called from cell formulas are not available (they are `#NAME?`).
 - Hand-written VBA does not run. What the Excel stand-in does not have is an error, as with `ras run` ([stand-in coverage](standin.md)).
 - Saving on the web removes the VBA signature. Formats the stand-in does not handle (theme colors and the like) may be lost.
 - A large sheet is shown up to 500 rows × 100 columns.

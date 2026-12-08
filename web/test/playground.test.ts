@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Book, compile, diffText, editBook, explain, format, generateTest, initSync } from "../pkg/ras_wasm.js";
-import { type RunResult, runJob, ServeSession, type WasmBookClass } from "../src/runtime/run";
+import { type FileHost, type RunResult, runJob, ServeSession, type WasmBookClass } from "../src/runtime/run";
 
 const web = join(fileURLToPath(import.meta.url), "..", "..");
 initSync({ module: readFileSync(join(web, "pkg", "ras_wasm_bg.wasm")) });
@@ -316,6 +316,128 @@ test("RAS on web: the workbook edited on the page is read again, its objects kep
     const typed = session.request({ op: "enter", sheet: "売上", ranges: ["C3"], text: "x" });
     assert.match(diffText(told.snapshot!.bytes, typed.snapshot!.bytes, 20), /changed \$C\$3/);
     assert.equal(session.request({ op: "reload", file: "/tmp/nowhere.xlsx", changes: [] }).reply.ok, false);
+});
+
+test("RAS on web: file dialogs, OnKey, the ribbon and the files the macros write", () => {
+    const toml = '[project]\nname = "Entry"\nworkbook = "Entry.xlsx"\n';
+    const files = [
+        {
+            path: "src/main.ras",
+            text: [
+                "let detail = false;",
+                "export function setup() {",
+                '    application.onKey("^m", "Main.marked");',
+                '    application.onKey("+{F2}", "");',
+                "}",
+                "export function marked() {",
+                '    Sheet1.range("A1").value = "key";',
+                "}",
+                "export function pick() {",
+                '    const f = application.getOpenFilename("Excel (*.xlsx),*.xlsx");',
+                '    if (typeof f == "Boolean") return;',
+                "    const wb = workbooks.open(f);",
+                '    Sheet1.range("B1").value = wb.worksheets(1).range("A2").value;',
+                "    wb.close(false);",
+                "}",
+                "export function saveCopy() {",
+                '    const name = application.getSaveAsFilename("out.xlsx");',
+                '    if (typeof name == "Boolean") return;',
+                "    thisWorkbook.saveCopyAs(name);",
+                "}",
+                "export function saveIt() {",
+                "    thisWorkbook.save();",
+                "}",
+                "@ribbon",
+                "function onLoad(ribbon: Office.IRibbonUI) {",
+                '    Sheet1.range("C1").value = "loaded";',
+                "}",
+                "@ribbon",
+                "function run(control: Office.IRibbonControl) {",
+                '    Sheet1.range("C2").value = `${control.id}:${control.tag}`;',
+                "}",
+                "@ribbon",
+                "function toggle(control: Office.IRibbonControl, pressed: boolean) {",
+                "    detail = pressed;",
+                "    const r = ribbonUI();",
+                '    if (r !== null) { r.invalidateControl("detail"); }',
+                "}",
+                "@ribbon",
+                "function label(control: Office.IRibbonControl): string {",
+                '    return detail ? "on" : "off";',
+                "}",
+                "@ribbon",
+                "function count(control: Office.IRibbonControl): int {",
+                "    return 2;",
+                "}",
+                "@ribbon",
+                "function itemLabel(control: Office.IRibbonControl, index: int): string {",
+                "    return `item ${index}`;",
+                "}",
+            ].join("\n"),
+        },
+    ];
+    const out = JSON.parse(compile(JSON.stringify({ files, toml, sheets: ["Sheet1"], js: true })));
+    assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
+    const data = editBook(book(), JSON.stringify([{ op: "set", sheet: "Sheet1", range: "A2", text: "42" }]));
+    const asked: string[] = [];
+    const printed: string[] = [];
+    // The page's answers: a workbook chosen (read 1000 bytes at a time), "copy.xlsx" to save as.
+    const host: FileHost = {
+        open: (d) => {
+            asked.push(`open ${d.filter}`);
+            return [{ name: "data.xlsx", size: data.length }];
+        },
+        read: (_index, offset) => data.subarray(offset, offset + 1000),
+        saveAs: (d) => {
+            asked.push(`saveAs ${d.initial}`);
+            return "copy.xlsx";
+        },
+    };
+    const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Entry.xlsx", data: book() }], target: "" }, (_s, text) => printed.push(text), undefined, undefined, host);
+    const start = session.request({ op: "start" });
+    assert.equal(start.reply.ok, true, `${JSON.stringify(start.reply)}\n${printed.join("")}`);
+    assert.deepEqual(start.reply.keys, []);
+    assert.equal(start.reply.ribbonRev, 0);
+    // OnKey: the keys told, a key pressed runs its macro; "" takes the key and does nothing.
+    const setup = session.request({ op: "run", entry: "Main.setup" });
+    assert.deepEqual(setup.reply.keys, ["ctrl+M", "shift+F2"]);
+    const key = session.request({ op: "key", key: "ctrl+M" });
+    assert.equal((key.reply as { handled?: boolean }).handled, true);
+    assert.match(diffText(start.snapshot!.bytes, key.snapshot!.bytes, 20), /A1\t.*key/);
+    assert.equal((session.request({ op: "key", key: "shift+F2" }).reply as { handled?: boolean }).handled, true);
+    assert.equal((session.request({ op: "key", key: "ctrl+Q" }).reply as { handled?: boolean }).handled, false);
+    // The file chosen to open is read into the program's world.
+    const picked = session.request({ op: "run", entry: "Main.pick" });
+    assert.equal(picked.reply.ok, true, JSON.stringify(picked.reply));
+    assert.match(diffText(key.snapshot!.bytes, picked.snapshot!.bytes, 20), /B1\t.*42/);
+    assert.equal(picked.reply.files, undefined, "a file read in is not one the program wrote");
+    // Saved under the name chosen: told, to be downloaded.
+    const copied = session.request({ op: "run", entry: "Main.saveCopy" });
+    assert.equal(copied.reply.ok, true, JSON.stringify(copied.reply));
+    assert.deepEqual(asked, ["open Excel (*.xlsx),*.xlsx", "saveAs out.xlsx"]);
+    assert.deepEqual(copied.reply.files?.map((f) => [f.path, f.chosen]), [["/files/copy.xlsx", true]]);
+    Book.fromBytes(copied.reply.files![0].bytes).free();
+    // `ThisWorkbook.Save`: the page saves the workbook (not a file of the list).
+    const saved = session.request({ op: "run", entry: "Main.saveIt" });
+    assert.equal(saved.reply.saved, true);
+    assert.equal(saved.reply.files, undefined);
+    // The ribbon: `onLoad` once, the values of the callbacks, a list's items; a click.
+    const calls = [
+        { key: "0:getLabel", callback: "label", id: "detail", tag: "" },
+        { key: "1:items", id: "list", tag: "", items: { count: "count", label: "itemLabel", itemId: null } },
+    ];
+    const loaded = session.request({ op: "ribbon", onLoad: "onLoad", calls });
+    assert.equal(loaded.reply.ok, true, JSON.stringify(loaded.reply));
+    assert.deepEqual(loaded.reply.values, { "0:getLabel": "off", "1:items": { count: 2, labels: ["item 0", "item 1"], ids: null } });
+    assert.match(diffText(saved.snapshot?.bytes ?? picked.snapshot!.bytes, loaded.snapshot!.bytes, 20), /C1\t.*loaded/);
+    const clicked = session.request({ op: "ribbon", action: { callback: "run", id: "go", tag: "t1", args: [] } });
+    assert.match(diffText(loaded.snapshot!.bytes, clicked.snapshot!.bytes, 20), /C2\t.*go:t1/);
+    // A toggle's callback asks for the callbacks again (`InvalidateControl`), which now give another label.
+    const toggled = session.request({ op: "ribbon", action: { callback: "toggle", id: "detail", tag: "", args: [true] } });
+    assert.equal(toggled.reply.ok, true, JSON.stringify(toggled.reply));
+    assert.equal(toggled.reply.ribbonRev, 1);
+    assert.deepEqual(session.request({ op: "ribbon", calls: calls.slice(0, 1) }).reply.values, { "0:getLabel": "on" });
+    assert.equal(session.request({ op: "ribbon", action: { callback: "nope", id: "x", tag: "", args: [] } }).reply.ok, false);
 });
 
 test("RAS on web: the embedded sources are read, run by name and kept when saved", async () => {

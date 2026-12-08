@@ -774,9 +774,33 @@
     // this one saves it, opens another and lists the macros, as Excel's keys do (not the
     // browser: Ctrl+S would save this page), and opens a workbook dropped on the sheet.
     if (data.excel && vscode) {
+        // A key as `Application.OnKey` names it (`ctrl+alt+shift+` those held, then `A`, `1`, `F2`, `ENTER`).
+        const NAMED = {
+            Enter: "ENTER", Tab: "TAB", Escape: "ESCAPE", Delete: "DELETE", Backspace: "BACKSPACE", Home: "HOME", End: "END", PageUp: "PAGEUP", PageDown: "PAGEDOWN",
+            ArrowUp: "UP", ArrowDown: "DOWN", ArrowLeft: "LEFT", ArrowRight: "RIGHT", Insert: "INSERT", CapsLock: "CAPSLOCK", NumLock: "NUMLOCK", ScrollLock: "SCROLLLOCK",
+            Pause: "BREAK", Help: "HELP", Clear: "CLEAR",
+        };
+        const keyName = (e) => {
+            let key = NAMED[e.key] || (/^F([1-9]|1[0-5])$/.test(e.key) ? e.key : null);
+            if (!key) {
+                const m = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(e.code || "");
+                key = m ? m[1] || m[2] : e.key.length === 1 ? e.key.toUpperCase() : null;
+            }
+            return key && `${e.ctrlKey || e.metaKey ? "ctrl+" : ""}${e.altKey ? "alt+" : ""}${e.shiftKey ? "shift+" : ""}${key}`;
+        };
         window.addEventListener(
             "keydown",
             (e) => {
+                // A key the program's `OnKey` takes, on the sheet (not while a cell or a box is edited), runs its macro.
+                if (onKeys.size && runMode && !e.isComposing && !entry && onGrid()) {
+                    const name = keyName(e);
+                    if (name && onKeys.has(name)) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        vscode.postMessage({ type: "key", key: name });
+                        return;
+                    }
+                }
                 const mod = e.ctrlKey || e.metaKey;
                 const k = e.key.toLowerCase();
                 const key = mod && !e.altKey && k === "s" ? (e.shiftKey ? "saveAs" : "save") : mod && !e.altKey && !e.shiftKey && k === "o" ? "open" : e.altKey && !mod && e.key === "F8" ? "macros" : null;
@@ -1104,4 +1128,3 @@
     } else {
         $("grid").appendChild(el("div", "empty", T("シートがありません", "No sheets")));
     }
-})();

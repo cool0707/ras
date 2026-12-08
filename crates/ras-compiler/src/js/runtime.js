@@ -3532,10 +3532,120 @@ function run(entry, { breakOnEntry = false, args = null } = {}) {
  *                                          edited (RAS on web), the workbook and sheet objects
  *                                          kept; `Change` for `changes`. Answers `reloaded`: the
  *                                          count of changes before the events
+ *   key { key }                            a key pressed on the sheet (`ctrl+shift+A`): the macro
+ *                                          `Application.OnKey` set for it. Answers `handled`
+ *   ribbon { onLoad, calls, action }       the callbacks of the workbook's ribbon (`ribbonCalls`).
+ *                                          Answers `values`
  *
+ * Each answer tells the keys `OnKey` was asked for (`keys`), for the panel to pass them on, and
+ * the revision of the ribbon (`ribbonRev`: its callbacks are to be called again when it
+ * changes) with the tab the program asked to show (`ribbonTab`).
  * The macros `Application.OnTime` asked for are called between the requests when their time
  * comes, and told by a reply that answers no request (`{ id: 0, onTime: true, ... }`).
  */
+// ---------------------------------------------------------------------------- the ribbon (RAS on web)
+
+/** The `IRibbonControl` a ribbon callback is passed: the control of the ribbon XML it is for. */
+class RibbonControl {
+    constructor(id, tag) {
+        this.$id = String(id ?? "");
+        this.$tag = String(tag ?? "");
+    }
+    get $typeName() {
+        return "IRibbonControl";
+    }
+    get Id() {
+        return this.$id;
+    }
+    get Tag() {
+        return this.$tag;
+    }
+    get Context() {
+        const host = stand();
+        return host === null ? null : get(host.application(), "ActiveWindow");
+    }
+}
+/**
+ * What the page that draws the ribbon is told after each request: `rev` changes when the
+ * program asks for its callbacks to be called again (`Invalidate`), `tab` is the tab it asked
+ * to show (`ActivateTab`), once.
+ */
+const ribbonState = { rev: 0, tab: null };
+/** The `IRibbonUI` the ribbon's `onLoad` is passed (and `ribbonUI()` gives). */
+class RibbonUI {
+    get $typeName() {
+        return "IRibbonUI";
+    }
+    Invalidate() {
+        ribbonState.rev++;
+    }
+    InvalidateControl() {
+        ribbonState.rev++;
+    }
+    InvalidateControlMso() {}
+    ActivateTab(id) {
+        ribbonState.tab = String(id);
+        ribbonState.rev++;
+    }
+    ActivateTabQ(id) {
+        this.ActivateTab(id);
+    }
+    ActivateTabMso(id) {
+        ribbonState.tab = `mso:${id}`;
+        ribbonState.rev++;
+    }
+}
+let ribbonUi = null;
+/** `ribbonUI()`: the `IRibbonUI` of the workbook's ribbon once its `onLoad` was called (by the page of RAS on web); else null. */
+function ribbonUI() {
+    return ribbonUi;
+}
+/** A value a ribbon callback gave, as the page takes it (JSON): a string, a number, a boolean; else null. */
+function ribbonValue(v) {
+    if (typeof v === "string" || typeof v === "boolean") return v;
+    if (typeof v === "number" || typeof v === "bigint") return Number(v);
+    return null;
+}
+/**
+ * The ribbon's callbacks the page calls (`serve`'s `ribbon` request): `onLoad` (the name of the
+ * callback, called once with the `IRibbonUI`), `calls` (`[{ key, callback, id, tag, args }]`:
+ * the values they give, by `key`; `items` with `count`, `label`, `itemId` the callbacks of a
+ * list's items: `{ count, labels, ids }`), `action` (`{ callback, id, tag, args }`: what a
+ * control was clicked for). A callback the project does not have is an error.
+ */
+function ribbonCalls(m, failed) {
+    const call = (name, args) => {
+        const f = projectMacro(name, () => true);
+        if (f === null) throw new RasError(L(`リボンのコールバック '${name}' がありません（@ribbon の関数）`, `The ribbon has no callback '${name}' (a function with @ribbon)`), 1004, "RAS");
+        return f(args);
+    };
+    const control = (c) => new RibbonControl(c.id, c.tag);
+    if (m.onLoad) {
+        if (ribbonUi === null) ribbonUi = new RibbonUI();
+        try {
+            call(m.onLoad, [ribbonUi]);
+        } catch (err) {
+            failed(caught(err), { target: "Ribbon", event: String(m.onLoad) });
+        }
+    }
+    const values = {};
+    for (const c of m.calls || []) {
+        try {
+            if (c.items) {
+                const count = c.items.count ? Math.max(0, Math.min(1000, Number(call(c.items.count, [control(c)])) || 0)) : 0;
+                const each = (name) => (name ? Array.from({ length: count }, (_, i) => ribbonValue(call(name, [control(c), i]))) : null);
+                values[c.key] = { count, labels: each(c.items.label), ids: each(c.items.itemId) };
+            } else {
+                values[c.key] = ribbonValue(call(c.callback, [control(c), ...(c.args || [])]));
+            }
+        } catch (err) {
+            failed(caught(err), { target: "Ribbon", event: String(c.callback || (c.items && c.items.count)) });
+        }
+    }
+    if (m.action) call(m.action.callback, [control(m.action), ...(m.action.args || [])]);
+    return { values };
+}
+
 /**
  * What the user does on the project's workbook, as the run mode of the sheet panel (`serve`) and
  * `ras run --event` raise it on the stand-in. `call(handler, args)` runs an `@on` handler.
@@ -3592,6 +3702,10 @@ function userOps(host, call) {
         },
         /** The workbook read again from a file the page edited (RAS on web), then `Change` for `changes`. */
         reload: (m) => ({ reloaded: host.user.reload(m.file, m.changes) }),
+        /** A key pressed on the sheet: the macro `Application.OnKey` set for it. */
+        key: (m) => ({ handled: host.user.key(m.key) }),
+        /** The workbook's ribbon (RAS on web): its `onLoad`, the values of its `get…` callbacks, a control clicked. */
+        ribbon: (m) => ribbonCalls(m, (e, h) => (hooks.eventError ? hooks.eventError(e, h) : note(`${h.event}: ${e.description}`))),
         doubleClick: (m) => ({ cancel: host.user.beforeDoubleClick(m.sheet, m.range) }),
         rightClick: (m) => ({ cancel: host.user.beforeRightClick(m.sheet, m.range) }),
         control(m) {
@@ -3670,6 +3784,12 @@ function serve(dir) {
             const own = books.find((b) => b.project);
             reply.rev = own ? own.rev : 0;
             reply.controlsRev = host.controlsRev();
+            reply.keys = host.user.keys();
+            reply.ribbonRev = ribbonState.rev;
+            if (ribbonState.tab !== null) {
+                reply.ribbonTab = ribbonState.tab;
+                ribbonState.tab = null;
+            }
         } catch (err) {
             reply.snapshotError = String((err && err.message) || err);
         }
@@ -3964,7 +4084,7 @@ module.exports = {
     configure, contentJa, hooks, note, standIn: stand, global, me, get, getOpt, put, putIndexed, call, item, setItem, updateItem, invoke, iter, typeName, typeIs, implements: implements_, instanceOfArgs, newHost, regExp, sharedRegExp, runMacro,
     suspend, resume, resetAppState, status, sleep, pause, waitUntil, yieldNow, is64, read2D, toColumn, toRow, extend, lastCell, sheetRange, fromArray, match, print,
     fileOpen, fileClose, fileReset, filePrint, fileWrite, fileInput, fileLineInput, fileInputString, fileGet, filePut, fileSeek, fileLock, fileUnlock, fileWidth, fileRename,
-    vba, declare, module: module_, named, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, runEvents, bridgeTestCalls, runVbaTest, eventOf, serve, form, newForm, projectMacro, idle, serveInstance,
+    vba, declare, module: module_, named, isAllocated, withEvents, raiseEvent, listen, listenAny, listenEach, fireListeners, unlistenOwner, onAction, onActionEach, ensureInit, entries, callables, run, ribbonUI, runEvents, bridgeTestCalls, runVbaTest, eventOf, serve, form, newForm, projectMacro, idle, serveInstance,
     // The `Public` variables of the modules of `vba/` (`import … from "vba:Module1"`): the debug
     // run keeps them here, by `Module1.name`.
     vbaVars: {},

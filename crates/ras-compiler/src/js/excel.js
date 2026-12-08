@@ -175,7 +175,8 @@ module.exports = function createExcel(rt, addon, options) {
             const save = this.DialogType === 2;
             const hook = save ? hooks.getSaveAsFilename : hooks.getOpenFilename;
             const filter = this.$filters.map((f) => `${f.Description},${f.Extensions}`).join(",");
-            const r = hook ? (save ? hook(this.InitialFileName, filter, this.FilterIndex, this.Title) : hook(filter, this.FilterIndex, this.Title, undefined, this.AllowMultiSelect)) : undefined;
+            // (msoFileDialogFolderPicker: a folder is asked for.)
+            const r = hook ? (save ? hook(this.InitialFileName, filter, this.FilterIndex, this.Title) : hook(filter, this.FilterIndex, this.Title, undefined, this.AllowMultiSelect, this.DialogType === 4 ? "folder" : "file")) : undefined;
             if (r === undefined) return needsExcel(L("ファイル ダイアログ（FileDialog）", "The file dialog (FileDialog)"));
             if (r === false || r === "false") {
                 this.$selected = [];
@@ -5034,6 +5035,34 @@ module.exports = function createExcel(rt, addon, options) {
         return sameName(project.$name, name) || (project.$file !== null && path.resolve(project.$file).toLowerCase() === path.resolve(root, name).toLowerCase());
     }
 
+    /** The names of the keys `OnKey` takes in braces (`{F2}` is a function key's). */
+    const KEY_NAMES = {
+        BACKSPACE: "BACKSPACE", BS: "BACKSPACE", BKSP: "BACKSPACE", BREAK: "BREAK", CAPSLOCK: "CAPSLOCK", CLEAR: "CLEAR", DELETE: "DELETE", DEL: "DELETE",
+        DOWN: "DOWN", END: "END", ENTER: "ENTER", RETURN: "ENTER", ESCAPE: "ESCAPE", ESC: "ESCAPE", HELP: "HELP", HOME: "HOME", INSERT: "INSERT", INS: "INSERT",
+        LEFT: "LEFT", NUMLOCK: "NUMLOCK", PGDN: "PAGEDOWN", PGUP: "PAGEUP", RIGHT: "RIGHT", SCROLLLOCK: "SCROLLLOCK", TAB: "TAB", UP: "UP",
+    };
+    /**
+     * A key as `OnKey` writes it (`+` Shift, `^` Ctrl, `%` Alt before it; `{F2}`, `~` for Enter),
+     * as the page names a key pressed: `ctrl+alt+shift+` (those held), then the key in capitals
+     * (`A`, `1`, `F2`, `ENTER`, `PAGEDOWN`, `/`).
+     */
+    function onKeyName(text) {
+        let s = text;
+        const mods = new Set();
+        while (s.length > 1 && "+^%".includes(s[0])) {
+            mods.add({ "+": "shift", "^": "ctrl", "%": "alt" }[s[0]]);
+            s = s.slice(1);
+        }
+        let key = null;
+        if (s === "~") key = "ENTER";
+        else if (/^\{.+\}$/.test(s)) {
+            const n = s.slice(1, -1).toUpperCase();
+            key = KEY_NAMES[n] || (/^F([1-9]|1[0-5])$/.test(n) || n.length === 1 ? n : null);
+        } else if (s.length === 1) key = s.toUpperCase();
+        if (key === null) throw new RasError(L("'OnKey' メソッドは失敗しました: '_Application' オブジェクト", "Method 'OnKey' of object '_Application' failed"), 1004, "Microsoft Excel");
+        return ["ctrl", "alt", "shift"].filter((m) => mods.has(m)).map((m) => `${m}+`).join("") + key;
+    }
+
     const APP_STATE = {
         ScreenUpdating: true, EnableEvents: true, Calculation: XL.automatic, DisplayAlerts: true, StatusBar: false, Cursor: -4143, Interactive: true,
         DisplayStatusBar: true, EnableCancelKey: 1, Caption: "Microsoft Excel", Visible: true, WindowState: -4137, AskToUpdateLinks: true,
@@ -5052,6 +5081,8 @@ module.exports = function createExcel(rt, addon, options) {
             // What `OnTime` was asked to call: `{ at, latest, name, seq }`.
             this.$onTime = [];
             this.$onTimeSeq = 0;
+            // What `OnKey` was asked for: the key (as `onKeyName` gives it) → the macro ("" to do nothing).
+            this.$onKeys = new Map();
         }
         get $typeName() {
             return "Application";
@@ -5328,7 +5359,17 @@ module.exports = function createExcel(rt, addon, options) {
             const late = opt(latest);
             this.$onTime.push({ at, latest: late === undefined ? null : oaOf(late), name, seq: ++this.$onTimeSeq });
         }
-        OnKey() {}
+        /**
+         * `OnKey`: the macro `procedure` (as `Run` takes it) runs when the key `key` (`"^a"`,
+         * `"+{F2}"`, `"~"`) is pressed on the sheet; "" makes the key do nothing; without
+         * `procedure`, the key does what it does in Excel again. The page that draws the sheet
+         * presses them (RAS on web, `user.key`).
+         */
+        OnKey(key, procedure) {
+            const k = onKeyName(rt.cstr(key));
+            if (opt(procedure) === undefined) this.$onKeys.delete(k);
+            else this.$onKeys.set(k, rt.cstr(procedure));
+        }
         Volatile() {}
         /** `Quit`: the other Excel the program started ends once it has answered (`options.instance`); this one goes on. */
         Quit() {
@@ -7423,6 +7464,17 @@ module.exports = function createExcel(rt, addon, options) {
             const sheet = userSheet(name);
             const range = sheet.Range(rt.cstr(address));
             return cancelled(sheet, "BeforeRightClick", range);
+        },
+        /** The keys `OnKey` was asked for (as `onKeyName` names them): the page tells when one is pressed. */
+        keys() {
+            return [...app.$onKeys.keys()];
+        },
+        /** A key pressed on the sheet (named as `onKeyName` names it): the macro `OnKey` set for it runs. False when it has none. */
+        key(name) {
+            const macro = app.$onKeys.get(String(name));
+            if (macro === undefined) return false;
+            if (macro !== "") appProxy.Run(macro);
+            return true;
         },
         /** The code name of a sheet of the project's workbook (to find its controls' handlers). */
         codeName(name) {

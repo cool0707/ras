@@ -1226,6 +1226,9 @@ body.pbdragging.v, body.pbdragging.v * { cursor: col-resize !important; }
 body.pbdragging { user-select: none; }
 .pblabel { display: flex; align-items: center; justify-content: center; overflow: hidden; color: #969696; font: 44px/1 "Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif; white-space: nowrap; }
 /* A check box of the ribbon (表示 > 目盛線). */
+#ribbon .rsep { align-self: stretch; width: 1px; margin: 2px 3px 4px; background: var(--sep); }
+#ribbon .rtext { display: inline-flex; align-items: center; height: 24px; padding: 0 4px; color: var(--fg); white-space: nowrap; }
+#ribbon .rfield { gap: 2px; }
 #ribbon .rcheck { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 6px; border-radius: var(--r-sm); color: var(--fg); cursor: pointer; white-space: nowrap; }
 #ribbon .rcheck:hover { background: var(--hover-a); }
 #ribbon .rcheck input { width: 14px; height: 14px; margin: 0; accent-color: var(--primary); }

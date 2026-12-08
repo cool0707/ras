@@ -905,7 +905,9 @@ pub fn diff_text(before: &[u8], after: &[u8], max_cells: usize) -> Result<String
 /// hidden sheets have no tabs (as Excel's; "再表示…" shows them again, the very hidden ones
 /// never), and Ctrl+S, Ctrl+Shift+S, Ctrl+O and Alt+F8 and a file dropped on it are posted to
 /// the page that holds it (`{ type: "shortcut", key }`, `{ type: "openFile", file }`) instead
-/// of what the browser does with them.
+/// of what the browser does with them, as are the keys `Application.OnKey` takes (`{ type:
+/// "key", key }`). The workbook's own ribbon (`customUI`) adds its tabs; their callbacks are
+/// asked of the page (`{ type: "ribbon", … }`).
 #[wasm_bindgen(js_name = viewPage)]
 pub fn view_page(
     bytes: &[u8],
@@ -939,9 +941,19 @@ pub fn view_page(
         data["iconSets"] = view::icon_sets();
     }
     if excel == Some(true) {
-        data["excel"] = true.into();
+        excel_data(&mut data, bytes);
     }
     Ok(view::page(&data))
+}
+
+/// What the page of RAS on web draws as Excel draws it (`excel`): the hidden sheets without
+/// their tabs, the keys and the files dropped told to the host, the workbook's own ribbon
+/// (`customUI`: its XML, read from `file`).
+fn excel_data(data: &mut Json, file: &[u8]) {
+    data["excel"] = true.into();
+    if let Ok(Some(xml)) = ras_ovba::workbook_custom_ui_bytes(file) {
+        data["customUI"] = xml.into();
+    }
 }
 
 /// The page of the run mode (`ras book view --editable --run`): the project's workbook as the
@@ -998,7 +1010,7 @@ pub fn view_run_page(
     data["iconSets"] = view::icon_sets();
     data["run"] = run.unwrap_or(true).into();
     if excel == Some(true) {
-        data["excel"] = true.into();
+        excel_data(&mut data, drawings);
     }
     Ok(view::page(&data))
 }

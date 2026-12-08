@@ -43,7 +43,9 @@
     // What is kept when the page is drawn again (the editor redraws it at every stop).
     // The editor is VS Code's (its webview), or, with `host: "parent"`, the page that holds this
     // one in a frame (the playground): what is posted goes to it as `{ rasView: message }`, and
-    // what is kept is kept in the session's storage.
+    // what is kept is kept in the session's storage. In a frame without storage (RAS on web's,
+    // sandboxed), the page that holds it keeps it: posted (`{ type: "state", state }`), and
+    // given back to the page drawn again (`window.RAS_VIEW_STATE`).
     const parentHost = () => {
         const key = "ras-view-state";
         return {
@@ -52,14 +54,14 @@
                 try {
                     return JSON.parse(sessionStorage.getItem(key) || "null");
                 } catch {
-                    return null;
+                    return window.RAS_VIEW_STATE || null;
                 }
             },
             setState: (state) => {
                 try {
                     sessionStorage.setItem(key, JSON.stringify(state));
                 } catch {
-                    // Then it is not kept.
+                    window.parent.postMessage({ rasView: { type: "state", state } }, "*");
                 }
             },
         };

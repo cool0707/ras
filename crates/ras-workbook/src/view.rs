@@ -87,6 +87,7 @@ const JS: &str = concat!(
     include_str!("view/js/16-data.js"),
     include_str!("view/js/17-print.js"),
     include_str!("view/js/18-keys.js"),
+    include_str!("view/js/19-customui.js"),
 );
 const CHART_JS: &str = include_str!("view/chart.js");
 
