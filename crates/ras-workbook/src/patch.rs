@@ -65,8 +65,8 @@ pub use names::{NameChange, NameDef};
 pub use objects::Find;
 pub use outline::OutlineChange;
 pub(crate) use outline::summary_with_table;
-pub use page::{BreakChange, ViewChange, ViewMode};
 pub(crate) use page::advanced_sheets;
+pub use page::{BreakChange, ViewChange, ViewMode};
 use scan::Edits;
 pub use setup::{
     COMMENTS, ERRORS, HeaderPicture, PICTURE_PLACES, PageExtra, PictureChange, SetupChange,

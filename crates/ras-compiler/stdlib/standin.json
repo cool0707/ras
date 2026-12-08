@@ -13,6 +13,7 @@
    "CalculateBeforeSave",
    "CalculateFull",
    "Calculation",
+   "Caller",
    "Caption",
    "Cells",
    "CentimetersToPoints",
@@ -58,6 +59,7 @@
    "Selection",
    "Sheets",
    "StatusBar",
+   "ThisCell",
    "ThisWorkbook",
    "ThousandsSeparator",
    "Union",
@@ -74,8 +76,10 @@
    "Worksheets"
   ],
   "excel": [
+   "Caller",
    "GetOpenFilename",
-   "GetSaveAsFilename"
+   "GetSaveAsFilename",
+   "ThisCell"
   ]
  },
  "Workbooks": {

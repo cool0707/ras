@@ -912,8 +912,7 @@ pub(super) fn filter_formats(bytes: &[u8]) -> Result<Vec<u8>> {
     let mut out = BTreeMap::new();
     // The sheets' filters, and the tables'.
     let mut parts: Vec<String> = super::sheet_parts(&mut pack, &workbook)?
-        .into_iter()
-        .map(|(_, part)| part)
+        .into_values()
         .collect();
     parts.extend(
         pack.names()

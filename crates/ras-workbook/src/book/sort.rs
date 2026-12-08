@@ -994,7 +994,12 @@ impl Book {
                     .auto_filter()
                     .filter_columns()
                     .iter()
-                    .filter_map(|c| Some((c.column_id(), super::file_criterion(&self.file, c.criteria()?)?)))
+                    .filter_map(|c| {
+                        Some((
+                            c.column_id(),
+                            super::file_criterion(&self.file, c.criteria()?)?,
+                        ))
+                    })
                     .collect();
                 Some((t.display_name().to_string(), range, criteria))
             })

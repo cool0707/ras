@@ -20,6 +20,7 @@ export interface WasmBookClass {
     fromBytes(data: Uint8Array): WasmBook;
     create(): WasmBook;
     isFunction(name: string): boolean;
+    setUserFunctions(names: string[]): void;
     methods(): string;
     controls(data: Uint8Array, sheets: string): string;
     shapes(data: Uint8Array, sheets: string): string;
@@ -51,6 +52,8 @@ export function bookAddon(Book: WasmBookClass, fs: MemFs) {
             create: () => wrap(Book.create()),
             methods: () => JSON.parse(Book.methods()) as string[],
             isFunction: (name: string) => Book.isFunction(String(name)),
+            // The project's `@udf` functions, which the formulas of the workbooks call.
+            setUserFunctions: (names: string[]) => Book.setUserFunctions(names.map(String)),
             // The controls of the sheets of a workbook file (their state, kept while the program runs).
             controls: (p: string, sheets: string[]) => JSON.parse(Book.controls(new Uint8Array(fs.readFileSync(p) as Buffer), JSON.stringify(sheets))),
             // The drawing objects of the sheets (pictures, shapes, charts) and the cells they are on.

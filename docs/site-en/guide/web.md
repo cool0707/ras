@@ -80,7 +80,6 @@ A workbook carries the version of `ras` that wrote it. The site keeps a page for
 
 ## What it cannot do
 
-- `@udf` functions called from cell formulas are not available (they are `#NAME?`).
 - Hand-written VBA does not run. What the Excel stand-in does not have is an error, as with `ras run` ([stand-in coverage](standin.md)).
 - Saving on the web removes the VBA signature. Formats the stand-in does not handle (theme colors and the like) may be lost.
 - A large sheet is shown up to 100,000 rows × 1,000 columns.

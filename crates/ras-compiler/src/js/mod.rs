@@ -459,6 +459,26 @@ pub(crate) struct Gen<'p> {
     callables: Vec<String>,
     /// Their signatures (`f(a: int, b?: string)`).
     pub callable_sigs: Vec<String>,
+    /// The `@udf` functions (`NAME: { fn, params }`), which the formulas of the cells call.
+    udfs: Vec<String>,
+}
+
+/// The parameters of a function as the run time takes them (`{ name, type, byref, optional, rest }`).
+fn params_js(prog: &Program, d: &crate::model::FnDef) -> String {
+    d.params
+        .iter()
+        .map(|p| {
+            format!(
+                "{{ name: {}, type: {}, byref: {}, optional: {}, rest: {} }}",
+                js_str(&p.name),
+                js_str(&prog.show(&p.ty)),
+                p.mode == ras_syntax::ast::PassMode::ByRef,
+                p.optional || p.default.is_some(),
+                p.rest
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 impl<'p> Gen<'p> {
@@ -481,6 +501,7 @@ impl<'p> Gen<'p> {
             macros: Vec::new(),
             callables: Vec::new(),
             callable_sigs: Vec::new(),
+            udfs: Vec::new(),
         }
     }
 
@@ -778,6 +799,18 @@ impl<'p> Gen<'p> {
             if md.is_form() {
                 continue;
             }
+            // The functions the formulas of the cells call, by the name the formulas give them.
+            if d.attrs.udf
+                && matches!(d.kind, FnKind::Free)
+                && !md.rel_path.starts_with("<stdlib>/")
+            {
+                self.udfs.push(format!(
+                    "{}: {{ fn: {}, params: [{}] }}",
+                    js_str(&d.proc_ident()),
+                    js_ident(&d.name),
+                    params_js(prog, d)
+                ));
+            }
             // The bundled library is no part of the project (`z.string()` is no entry point).
             // A function with parameters (`@udf` ones too): `ras run Module.f --arg …`.
             if !d.is_debug_entry()
@@ -789,21 +822,7 @@ impl<'p> Gen<'p> {
                 && d.attrs.on_events.is_empty()
                 && !md.rel_path.starts_with("<stdlib>/")
             {
-                let params = d
-                    .params
-                    .iter()
-                    .map(|p| {
-                        format!(
-                            "{{ name: {}, type: {}, byref: {}, optional: {}, rest: {} }}",
-                            js_str(&p.name),
-                            js_str(&prog.show(&p.ty)),
-                            p.mode == ras_syntax::ast::PassMode::ByRef,
-                            p.optional || p.default.is_some(),
-                            p.rest
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                let params = params_js(prog, d);
                 self.callable_sigs.push(format!(
                     "{}({})",
                     d.name,
@@ -942,6 +961,9 @@ impl<'p> Gen<'p> {
                 "    callables: {{ {} }},",
                 self.callables.join(", ")
             ));
+        }
+        if !self.udfs.is_empty() {
+            self.w(format!("    udfs: {{ {} }},", self.udfs.join(", ")));
         }
         self.w(format!("    events: [{}],", events.join(", ")));
         if !controls.is_empty() {

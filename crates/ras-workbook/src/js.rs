@@ -18,6 +18,12 @@
 //!
 //! Errors are the message as the user should read it; the run time raises them as run-time
 //! error 1004.
+//!
+//! The program's `@udf` functions, which the formulas call, are the run time's to call (see
+//! `book/udf.rs`): when calls of them wait, [`call`] answers `{ "$udf": [calls] }` without running
+//! the method (the run time calls the functions, gives what they returned with `udfResults`, and
+//! calls the method again), or `{ "$udf": [calls], "$then": result }` when the method itself
+//! calculated formulas that call them (the run time gives the results, then takes `result`).
 
 use serde_json::{Value as Json, json};
 
@@ -493,6 +499,7 @@ pub const METHODS: &[&str] = &[
     "savedManual",
     "recalculate",
     "calculatedSheets",
+    "udfResults",
     "clear",
     "setNumberFormat",
     "usedRange",
@@ -621,8 +628,34 @@ pub fn fill_mode(t: u32) -> crate::patch::Fill {
 }
 
 /// Calls the method `method` of a `Book` with the arguments `args` (as JSON): the methods of
-/// both bindings' `Book`.
+/// both bindings' `Book`. When calls of the program's `@udf` functions wait, see the module's
+/// documentation.
 pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
+    // What the run time reads of a workbook it opens (`Workbook`, before the functions can be
+    // run on it) is no value of a cell: it waits for no function.
+    if matches!(
+        method,
+        "sheetCount" | "sheetInfo" | "activeTab" | "setFolder" | "setManual" | "savedManual"
+    ) {
+        return method_call(b, method, args);
+    }
+    // `calculatedSheets` tells what the changes since it was last asked calculate: they are not
+    // calculated before it.
+    if !matches!(method, "udfResults" | "calculatedSheets") {
+        let calls = b.udf_calls();
+        if calls.as_array().is_some_and(|c| !c.is_empty()) {
+            return Ok(json!({ "$udf": calls }));
+        }
+    }
+    let out = method_call(b, method, args)?;
+    let calls = b.udf_waiting();
+    if calls.as_array().is_some_and(|c| !c.is_empty()) {
+        return Ok(json!({ "$udf": calls, "$then": out }));
+    }
+    Ok(out)
+}
+
+fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
     let a = Args(args);
     let none = Ok(Json::Null);
     match method {
@@ -1043,6 +1076,7 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             none
         }
         "calculatedSheets" => Ok(json!(b.calculated_sheets())),
+        "udfResults" => b.udf_results(a.at(0)).map(|()| Json::Null),
         "clear" => {
             let (i, r) = a.sheet_range(b, 0)?;
             b.clear(i, r, a.b(5)).map(|()| Json::Null)
@@ -1330,6 +1364,68 @@ mod tests {
                 "{m} is in METHODS but not in call"
             );
         }
+    }
+
+    /// The program's `@udf` functions: the calls that wait are handed to the run time before the
+    /// next method, and what they returned is kept for the same arguments.
+    #[test]
+    fn formulas_call_the_programs_functions() {
+        Book::set_user_functions(&["RasTestTwice".to_string()]);
+        // The run time's part (`bookClass`): calls the function (twice the value) for the calls
+        // handed to it, and the method again.
+        let mut asked: Vec<Json> = Vec::new();
+        let mut run = |b: &mut Book, method: &str, args: Vec<Json>| -> Json {
+            loop {
+                let out = call(b, method, &args).unwrap();
+                let Some(calls) = out.get("$udf").and_then(Json::as_array) else {
+                    return out;
+                };
+                asked.extend(calls.iter().cloned());
+                let results: Vec<Json> = calls
+                    .iter()
+                    .map(|c| json!([c["id"], c["args"][0]["value"].as_f64().unwrap() * 2.0]))
+                    .collect();
+                call(b, "udfResults", &[json!(results)]).unwrap();
+                if let Some(then) = out.get("$then") {
+                    return then.clone();
+                }
+            }
+        };
+        let at = |c: u32| vec![json!(0), json!(1), json!(c), json!(1), json!(c)];
+        let with = |mut v: Vec<Json>, more: &[Json]| {
+            v.extend(more.iter().cloned());
+            v
+        };
+        let mut b = Book::new_book();
+        run(&mut b, "setValues", with(at(1), &[json!([[3]])]));
+        run(
+            &mut b,
+            "setFormulas",
+            with(at(2), &[json!([["=RasTestTwice(A1)+1"]]), json!(false)]),
+        );
+        let value = |run: &mut dyn FnMut(&mut Book, &str, Vec<Json>) -> Json, b: &mut Book| {
+            run(b, "get", with(at(2), &[json!("Value")]))
+        };
+        assert_eq!(value(&mut run, &mut b), json!([[7.0]]));
+        // Other arguments: the function is called again; the same ones: not.
+        run(&mut b, "setValues", with(at(1), &[json!([[5]])]));
+        assert_eq!(value(&mut run, &mut b), json!([[11.0]]));
+        run(&mut b, "setValues", with(at(1), &[json!([[3]])]));
+        assert_eq!(value(&mut run, &mut b), json!([[7.0]]));
+        // A formula of a saved workbook that calls it keeps its value until its arguments change,
+        // and is calculated then (not kept as it was saved).
+        let bytes = b.to_bytes().unwrap();
+        let mut b = Book::open_bytes(&bytes).unwrap();
+        run(&mut b, "setValues", with(at(1), &[json!([[4]])]));
+        assert_eq!(value(&mut run, &mut b), json!([[9.0]]));
+        assert_eq!(asked.len(), 3, "{asked:?}");
+        assert_eq!(asked[0]["name"], "RASTESTTWICE");
+        assert_eq!(asked[0]["sheet"], 0);
+        assert_eq!(asked[0]["cell"], json!([1, 2]));
+        assert_eq!(
+            asked[0]["args"],
+            json!([{ "ref": [[0, 1, 1, 1, 1]], "value": 3.0 }])
+        );
     }
 
     #[test]

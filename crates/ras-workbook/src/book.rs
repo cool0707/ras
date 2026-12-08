@@ -558,11 +558,7 @@ fn layout(file: &umya_spreadsheet::Workbook, ws: &Worksheet, id: &mut u32) -> gm
 
 /// The color a filter by a color shows: the fill of the differential format `dxf` (`font`: as
 /// the text's color); None for one that is not a plain color (a theme's).
-fn filter_color(
-    file: &umya_spreadsheet::Workbook,
-    dxf: u32,
-    font: bool,
-) -> Option<gm::Color> {
+fn filter_color(file: &umya_spreadsheet::Workbook, dxf: u32, font: bool) -> Option<gm::Color> {
     let style = file.differential_format(dxf)?;
     let fill = style.fill()?.pattern_fill()?;
     let fg = fill.foreground_color();
@@ -711,8 +707,9 @@ fn unsupported(wb: &gm::Workbook, sheet: usize, e: &Expr) -> bool {
     let check = |x: &Expr| -> bool {
         match x {
             Expr::Call(name, _) => {
-                let known = gridcraft_calc::is_known_function(name)
-                    && !STAND_INS.contains(&name.to_ascii_uppercase().as_str());
+                let known = (gridcraft_calc::is_known_function(name)
+                    && !STAND_INS.contains(&name.to_ascii_uppercase().as_str()))
+                    || udf::is_name(name);
                 !(known || local(name) || wb.name(name, sheet).is_some())
             }
             Expr::Ref(r) => match &r.sheet {
@@ -818,6 +815,8 @@ pub struct Book {
     /// the file, and written into it when changed (a `pageSetup` edit of `saved_ops`), since
     /// umya-spreadsheet keeps their drawing as it read it.
     header_pictures: HashMap<u64, Vec<crate::patch::HeaderPicture>>,
+    /// The program's `@udf` functions, which the formulas call (`udf`).
+    udfs: Option<std::sync::Arc<udf::Udfs>>,
 }
 
 impl Book {
@@ -934,6 +933,10 @@ impl Book {
         let mut model = outline(&file, date1904);
         let mut calc = Calc::new();
         calc.seed(seed());
+        let udfs = udf::of_program();
+        if let Some(u) = &udfs {
+            calc.user_functions = gridcraft_calc::UserFunctionsSlot(Some(u.clone()));
+        }
         let mut formulas: Vec<(usize, CellRef, Kind)> = Vec::new();
         let mut filled: Vec<(usize, CellRef, CellRef, Value)> = Vec::new();
         for (si, ws) in file.sheet_collection().iter().enumerate() {
@@ -992,6 +995,7 @@ impl Book {
             links: ext_links::Links::default(),
             saved_ops: Vec::new(),
             header_pictures: HashMap::new(),
+            udfs,
         };
         let mut legacy: Vec<Vec<CellRef>> = vec![Vec::new(); book.model.sheets.len()];
         let mut fresh = Vec::new();
@@ -1039,6 +1043,7 @@ impl Book {
         // LENB and the like count a full-width character as two bytes, as Japanese Excel does.
         gridcraft_functions::set_dbcs(true);
         book.calc.rebuild(&book.model);
+        book.udf_scan();
         // The formulas without a saved value, and those that change on their own (NOW, RAND;
         // with their saved values when `volatile` is false and every formula has one).
         if volatile || !fresh.is_empty() {
@@ -2074,6 +2079,12 @@ impl Book {
         Ok(())
     }
 
+    /// The names of the program's `@udf` functions, which the formulas of the workbooks it opens
+    /// after this call (see `udf`).
+    pub fn set_user_functions(names: &[String]) {
+        udf::set_names(names);
+    }
+
     /// Whether the engine has a worksheet function (`WorksheetFunction.Name`).
     pub fn is_function(name: &str) -> bool {
         gridcraft_calc::is_known_function(&name.to_ascii_uppercase())
@@ -2969,6 +2980,7 @@ mod sort;
 pub(crate) mod tables;
 mod threads;
 mod transfer;
+mod udf;
 mod valid;
 pub mod view;
 mod window;

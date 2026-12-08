@@ -2473,6 +2473,45 @@ export function twice(x: double): double { return x * 2; }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `@udf` functions called from the formulas of the cells on the stand-in: those of the workbook
+/// and those the program writes, with a reference as a `Range` (or its value for a parameter of
+/// one value) and `Application.Caller`.
+#[test]
+fn formulas_call_the_udf_functions() {
+    if !has_node() {
+        return;
+    }
+    let src = r#"@udf
+export function twice(x: double): double { return x * 2; }
+@udf
+export function whereIs(r: Excel.Range): string { return r.address(false, false) + "@" + application.caller().address(false, false); }
+@udf
+export function fails(x: double): double { throw new Error("no"); }
+export function main() {
+    Sheet1.range("B2").value = 4;
+    debug.print("F2", Sheet1.range("F2").value);
+    Sheet1.range("G2").formula = "=Twice(B3)+1";
+    debug.print("G2", Sheet1.range("G2").value);
+    Sheet1.range("H2").formula = "=WhereIs(A1:B2)";
+    debug.print("H2", Sheet1.range("H2").value);
+    Sheet1.range("I2").formula = "=IFERROR(Fails(1),\"error\")";
+    debug.print("I2", Sheet1.range("I2").value);
+    Sheet1.range("B3").value = 10;
+    debug.print("G2", Sheet1.range("G2").value);
+}
+"#;
+    let mut book = sales();
+    book.set_formulas(0, at("F2"), &[vec![text("=Twice(B2)*10")]], false)
+        .unwrap();
+    let dir = project("udf-cells", &mut book, &[("src/calc.ras", src)]);
+    let (code, out, err) = ras(&dir, &["run", "Calc.main"]);
+    assert_eq!(code, 0, "{out}{err}");
+    for line in ["F2 80", "G2 11", "H2 A1:B2@H2", "I2 error", "G2 21"] {
+        assert!(out.contains(line), "{line}: {out}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The controls of the sheets on the stand-in: read from the workbook, they keep their state
 /// (values, linked cells, items), raise their events when it changes, and the sheet panel draws
 /// them as they are (`controls.json` of the run mode, `ras book view --controls`).

@@ -251,6 +251,60 @@ module.exports = function createExcel(rt, addon, options) {
         }
         return v;
     }
+    // ------------------------------------------------------------------------ the `@udf` functions (spec §14.10.8)
+
+    /** The workbooks by their handles (the workbook's `Book`): the formulas of which call the functions. */
+    const byHandle = new WeakMap();
+    /** The cell whose formula calls the function that runs (`Application.Caller`, `ThisCell`). */
+    let udfCaller = null;
+    const SCALARS = new Set(["string", "boolean", "byte", "short", "int", "long", "float", "double", "currency", "decimal", "date", "Date"]);
+    /**
+     * An argument of a formula's call as parameter `p` takes it: a reference is a `Range` unless
+     * the parameter is of a type of one value (then its value converted, as VBA converts it), an
+     * array is a 1-based array, left out is `undefined` (crates/ras-workbook/src/book/udf.rs).
+     */
+    function udfArg(wb, a, p) {
+        if (!("value" in a)) return undefined;
+        const type = p.rest ? String(p.type).replace(/\[\]$/, "") : String(p.type);
+        const scalar = SCALARS.has(type);
+        if (a.ref && !scalar) {
+            const si = a.ref[0][0];
+            const sheet = wb.$sheets[si];
+            if (sheet) return Range.$of(sheet, a.ref.filter((r) => r[0] === si).map((r) => r.slice(1)));
+        }
+        const v = fromBook(a.value);
+        if (Array.isArray(v)) {
+            if (scalar) rt.raise(13);
+            return v.length === 1 ? rt.based(v[0], 1) : rt.based(v, 1);
+        }
+        return scalar ? rt.udfArgValue(v, type) : v;
+    }
+    /** Runs the calls the formulas of workbook `handle` wait for: `[id, value]` each, an error the function raises `#VALUE!`. */
+    rt.setUdfRunner((handle, calls) => {
+        const wb = byHandle.get(handle);
+        const fns = rt.udfs();
+        return calls.map((c) => {
+            const f = fns.get(String(c.name).toUpperCase());
+            if (!f || !wb || !wb.$sheets[c.sheet]) return [c.id, { $t: "error", v: 2029 }];
+            if (c.args.length > f.params.length && !f.params.some((p) => p.rest)) return [c.id, { $t: "error", v: 2015 }];
+            const outer = udfCaller;
+            try {
+                const args = c.args.map((a, i) => {
+                    const p = f.params[Math.min(i, f.params.length - 1)];
+                    const v = udfArg(wb, a, p);
+                    return p.byref ? { v } : v;
+                });
+                udfCaller = new Range(wb.$sheets[c.sheet], c.cell[0], c.cell[1], c.cell[0], c.cell[1]);
+                rt.ensureInit();
+                return [c.id, toBook(f.fn(...args))];
+            } catch (e) {
+                return [c.id, { $t: "error", v: 2015 }];
+            } finally {
+                udfCaller = outer;
+            }
+        });
+    });
+
     function opt(v) {
         return v === undefined || v === null || (typeof v === "object" && v.$t === "nothing") ? undefined : v;
     }
@@ -4260,6 +4314,7 @@ module.exports = function createExcel(rt, addon, options) {
     class Workbook {
         constructor(handle, file, project) {
             this.$book = handle;
+            byHandle.set(handle, this);
             this.$file = file;
             this.$project = project;
             this.$name = file ? path.basename(file) : `Book${++untitled}`;
@@ -5107,6 +5162,13 @@ module.exports = function createExcel(rt, addon, options) {
         }
         get $typeName() {
             return "Application";
+        }
+        /** The cell whose formula calls the `@udf` function that runs; other callers need Excel. */
+        Caller() {
+            return udfCaller !== null ? udfCaller : needsExcel("Application.Caller");
+        }
+        get ThisCell() {
+            return udfCaller !== null ? udfCaller : needsExcel("Application.ThisCell");
         }
         /** Makes a range the selection, without the events of selecting it. */
         $select(range) {

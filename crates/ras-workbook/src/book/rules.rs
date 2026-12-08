@@ -341,7 +341,6 @@ fn halves(list: &[ConditionalFormatting]) -> HashSet<String> {
 }
 
 impl Book {
-
     /// The conditional formats of sheet `si` changed by `f`: those of the sheet, and those of
     /// Excel 2010. A rule left without cells goes, and with it its half of Excel 2010.
     fn change_conditions(

@@ -4,10 +4,10 @@
 
 use gridcraft_core::RangeRef;
 
+use super::Result;
 use super::insert::Sheet;
 use super::page::{read_sheet, retag};
 use super::scan::{self, Edits};
-use super::Result;
 
 /// `outline`: what is done to the outline of a sheet.
 #[derive(Clone, Debug, PartialEq)]
