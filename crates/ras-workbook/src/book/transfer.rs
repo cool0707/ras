@@ -894,7 +894,7 @@ impl Book {
         })?;
         let mut book = Book::open_bytes_as(&out, false)?;
         book.manual = manual;
-        book.rebuild = true;
+        book.rebuild_all();
         if let Some(f) = folder {
             book.set_folder(&f);
         }
@@ -1057,7 +1057,7 @@ impl Book {
             }
         }
         self.names = super::Names::default();
-        self.rebuild = true;
+        self.rebuild_all();
     }
 
     /// Several sheets `sis` copied within the workbook before position `at`, in the order of

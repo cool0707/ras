@@ -401,6 +401,109 @@ test("RAS on web: the program's workbook is drawn by the worker, its cells typed
     assert.equal(session.exited, null);
 });
 
+test("RAS on web: cells pasted, moved and rows hidden on the program's workbook, its Change raised", () => {
+    const toml = '[project]\nname = "Pasted"\nworkbook = "Pasted.xlsx"\n';
+    const files = [
+        {
+            path: "objects/Sheet1.ras",
+            text: '@on("Worksheet.Change")\nfunction changed(target: Excel.Range) {\n    this.range("H2").value = "changed " + target.address;\n    if (target.address == "$B$2") this.range("H1").value = "elsewhere";\n}\n',
+        },
+        { path: "src/main.ras", text: "export function nothing() {}\n" },
+    ];
+    const out = JSON.parse(compile(JSON.stringify({ files, toml, sheets: ["Sheet1"], js: true })));
+    assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
+    const file = editBook(book(), JSON.stringify([{ op: "values", sheet: "Sheet1", at: "A1", rows: [["1"], ["2"], ["3"], ["4"]] }, { op: "set", sheet: "Sheet1", range: "C1", text: "=SUBTOTAL(109,A1:A4)" }]));
+    const view = { name: "Pasted.xlsx", excel: true, run: true, drawings: file };
+    const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Pasted.xlsx", data: file }], target: "" }, () => {}, undefined, undefined, undefined, view);
+    type Sheet = { name: string; cells?: { r: number; c: number; t: string; f?: string }[]; head?: Record<string, unknown> };
+    const sheets = (json: string) => (JSON.parse(json) as { sheets: Sheet[] }).sheets;
+    const shown = (sheet: Sheet, r: number, c: number) => (sheet.cells ?? []).find((x) => x.r === r && x.c === c);
+    const edit = (ops: unknown[], changes: unknown[] = []) => session.request({ op: "edit", edits: JSON.stringify(ops), changes });
+    const start = session.request({ op: "start" });
+    assert.equal(start.reply.ok, true, JSON.stringify(start.reply));
+    // Pasted: in part, the cells pasted and the `Change` its handler wrote; taken back.
+    const pasted = edit([{ op: "copy", sheet: "Sheet1", from: "A1:A2", to: "E1" }], [{ sheet: "Sheet1", ranges: ["E1:E2"] }]);
+    assert.equal(pasted.reply.ok, true, JSON.stringify(pasted.reply));
+    assert.equal(pasted.snapshot!.view!.full, false);
+    const p = sheets(pasted.snapshot!.view!.json)[0];
+    assert.equal(shown(p, 1, 4)?.t, "2");
+    assert.equal(shown(p, 1, 7)?.t, "changed $E$1:$E$2");
+    // (Its handler wrote to the workbook: no step takes the paste back.)
+    assert.equal(pasted.undo, null);
+    // Moved: the formula that reads them follows; the cells it leaves are emptied.
+    const moved = edit([{ op: "move", sheet: "Sheet1", fromSheet: "Sheet1", from: "A3:A4", to: "B3" }]);
+    assert.equal(moved.reply.ok, true, JSON.stringify(moved.reply));
+    assert.equal(moved.snapshot!.view!.full, false);
+    const m = sheets(moved.snapshot!.view!.json)[0];
+    assert.equal(shown(m, 2, 1)?.t, "3");
+    assert.equal(shown(m, 0, 2)?.f, "=SUBTOTAL(109,A1:A4)");
+    assert.equal(typeof moved.undo, "number");
+    const back = session.request({ op: "restore", undo: moved.undo });
+    assert.equal(back.reply.ok, true, JSON.stringify(back.reply));
+    assert.equal(shown(sheets(back.snapshot!.view!.json)[0], 2, 0)?.t, "3");
+    // Rows hidden: what SUBTOTAL leaves out, and the heights of the rows.
+    const hidden = edit([{ op: "hide", sheet: "Sheet1", range: "1:2", hidden: true }]);
+    assert.equal(hidden.reply.ok, true, JSON.stringify(hidden.reply));
+    assert.equal(hidden.snapshot!.view!.full, false);
+    const h = sheets(hidden.snapshot!.view!.json)[0];
+    assert.equal(shown(h, 0, 2)?.t, "7");
+    assert.ok(h.head && "rowHeights" in h.head, JSON.stringify(h.head));
+    const shownAgain = session.request({ op: "restore", undo: hidden.undo });
+    assert.equal(shown(sheets(shownAgain.snapshot!.view!.json)[0], 0, 2)?.t, "10");
+    // Other edits are made on the file; an edit refused changes nothing.
+    const other = edit([{ op: "insert", sheet: "Sheet1", range: "2:2" }]);
+    assert.equal(other.reply.taken, false);
+    assert.equal(other.snapshot, null);
+    const refused = edit([{ op: "values", sheet: "Sheet1", at: "J1", rows: [["=SUM("]] }]);
+    assert.equal(typeof refused.reply.refused, "string");
+    assert.equal(refused.snapshot, null);
+    // The file, when it is asked for, has it all.
+    const text = diffText(file, session.bytes()!, 20);
+    assert.match(text, /E2\t.*2/);
+    assert.equal(session.exited, null);
+});
+
+test("RAS on web: the cell a check box is linked to, written by the program, draws its sheet's objects again, not the workbook", () => {
+    const toml = '[project]\nname = "Checked"\nworkbook = "Checked.xlsx"\n';
+    const files = [{ path: "src/main.ras", text: 'export function check() {\n    Sheet1.range("A1").value = true;\n}\nexport function other() {\n    Sheet1.range("D9").value = 4;\n}\n' }];
+    const out = JSON.parse(compile(JSON.stringify({ files, toml, sheets: ["Sheet1", "Sheet2"], js: true })));
+    assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
+    const file = editBook(
+        book(),
+        JSON.stringify([
+            { op: "set", sheet: "Sheet1", range: "A1", text: "FALSE" },
+            { op: "control", sheet: "Sheet1", control: "checkBox", at: "C3", width: 100, height: 22, link: "$A$1", text: "済み" },
+            { op: "sheet", action: "add", name: "Sheet2" },
+            { op: "set", sheet: "Sheet2", range: "A1", text: "other" },
+        ]),
+    );
+    const view = { name: "Checked.xlsx", excel: true, run: true, drawings: file };
+    const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Checked.xlsx", data: file }], target: "" }, () => {}, undefined, undefined, undefined, view);
+    type Sheet = { name: string; objects?: { html: string }[]; cells?: { r: number; c: number; t: string }[]; head?: { objects?: { html: string }[] } };
+    const sheets = (json: string) => (JSON.parse(json) as { sheets: Sheet[] }).sheets;
+    const start = session.request({ op: "start" });
+    assert.equal(start.reply.ok, true, JSON.stringify(start.reply));
+    const box = sheets(start.snapshot!.view!.json)[0].objects![0];
+    assert.ok(box);
+    // Checked: the cell and the check box, of its sheet only.
+    const checked = session.request({ op: "run", entry: "Main.check" });
+    assert.equal(checked.reply.ok, true, JSON.stringify(checked.reply));
+    assert.equal(checked.snapshot!.view!.full, false);
+    const patch = sheets(checked.snapshot!.view!.json);
+    assert.deepEqual(
+        patch.map((s) => s.name),
+        ["Sheet1"],
+    );
+    assert.equal(patch[0].cells!.find((c) => c.r === 0 && c.c === 0)?.t, "TRUE");
+    assert.ok(patch[0].head!.objects, JSON.stringify(patch[0].head));
+    assert.notEqual(patch[0].head!.objects![0].html, box.html);
+    // A cell no control reads: the cell alone.
+    const other = session.request({ op: "run", entry: "Main.other" });
+    assert.equal(other.snapshot!.view!.full, false);
+    assert.equal(sheets(other.snapshot!.view!.json)[0].head?.objects, undefined);
+    assert.equal(session.exited, null);
+});
+
 test("RAS on web: file dialogs, OnKey, the ribbon and the files the macros write", () => {
     const toml = '[project]\nname = "Entry"\nworkbook = "Entry.xlsx"\n';
     const files = [

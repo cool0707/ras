@@ -1153,17 +1153,19 @@ function remember(before: Step) {
     setDirty(true);
 }
 
-/** Cells typed into, pasted into, cleared or given formats, rows and columns given a size: the edits made on the workbook kept open (`editLive`, which tells whether it made them). */
+/** Cells typed into, pasted into, moved, cleared or given formats, rows and columns given a size or hidden: the edits made on the workbook kept open (`editLive`, which tells whether it made them), or on the program's (`edit`). */
 function typing(ops: EditOp[]): boolean {
-    const cells = ["set", "values", "clear", "format", "size", "fit", "copy", "pasteSpecial", "fill", "autofill", "clearFormats", "merge", "unmerge"];
+    const cells = ["set", "values", "clear", "format", "size", "fit", "copy", "pasteSpecial", "fill", "autofill", "clearFormats", "merge", "unmerge", "move", "hide"];
     return ops.some((o) => cells.includes(o.op ?? "")) && ops.every((o) => cells.includes(o.op ?? "") || o.op === "validate");
 }
 
 /**
  * An edit made on the page: on the workbook's bytes, as a step to undo. While the program runs,
  * on the workbook it runs on (the one mode of editing): cells typed into or cleared are typed
- * in on it (`Change`), and formats are given to cells on it; the other edits are made on the
- * file, which the program reads again (keeping its objects), then told of the cells they changed.
+ * in on it (`Change`), formats are given to cells on it, and cells pasted, filled, merged or
+ * moved, rows and columns sized or hidden on it (`Change` for the cells whose contents they
+ * changed); the other edits are made on the file, which the program reads again (keeping its
+ * objects), then told of the cells they changed.
  */
 async function edit(ops: unknown, frame: Window | null) {
     if (!book) return;
@@ -1199,6 +1201,13 @@ async function edit(ops: unknown, frame: Window | null) {
         // columns cleared: on the workbook the program has too, when it takes them.)
         const r = await request(s, { op: "format", edits: JSON.stringify(list) });
         if (session !== s) return;
+        if (r.exited || r.reply.taken !== false) made = r;
+    } else if (!typed && typing(list)) {
+        // (Cells pasted, filled, merged or moved, rows and columns sized or hidden: on the
+        // workbook the program has too, when it takes them; its file is not written for them.)
+        const r = await request(s, { op: "edit", edits: JSON.stringify(list), changes: changesOf(list) });
+        if (session !== s) return;
+        if (r.reply.refused) throw new Error(r.reply.refused);
         if (r.exited || r.reply.taken !== false) made = r;
     }
     if (made) {

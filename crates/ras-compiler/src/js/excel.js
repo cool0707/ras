@@ -7628,13 +7628,18 @@ module.exports = function createExcel(rt, addon, options) {
          * formats the program gave is forgotten (as when the workbook is read again). Returns
          * its count of changes.
          */
-        refresh(formats) {
+        refresh(formats, changes) {
             const wb = projectBook();
             if (formats) for (const sheet of wb.$sheets) sheet.$formats = new Map();
             wb.$rev++;
             wb.$dirty = true;
             app.$lastFind = null;
-            return wb.$rev;
+            const rev = wb.$rev;
+            for (const c of changes || []) {
+                const sheet = userSheet(c.sheet);
+                for (const r of c.ranges || []) sheetEvent(sheet, "Change", [sheet.Range(rt.cstr(r))]);
+            }
+            return rev;
         },
         /**
          * The project's workbook read again from `file`: what the user changed on it other

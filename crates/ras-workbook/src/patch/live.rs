@@ -4,7 +4,9 @@
 //! a large workbook, or making it bold, does not then read and write all of it.
 
 use super::*;
-use crate::book::live::{Changes, Saved, SavedLines, SavedMerges, SavedStyles, around};
+use crate::book::live::{
+    Changes, Saved, SavedFormulas, SavedLines, SavedMerges, SavedStyles, around,
+};
 
 /// A workbook read from a file, and what was typed into its cells since.
 pub struct Live {
@@ -48,6 +50,8 @@ enum Step {
     Merges(SavedMerges),
     /// The formats of cells (of edits that change formats only).
     Styles(SavedStyles),
+    /// The formulas whose references cells moved changed, and the names.
+    Refs(SavedFormulas),
 }
 
 impl Step {
@@ -63,6 +67,7 @@ impl Step {
                 Step::Cells(book.restore_cells(s))
             }
             Step::Lines(l) => Step::Lines(book.restore_lines(l)),
+            Step::Refs(r) => Step::Refs(book.restore_refs(r)),
             Step::Merges(m) => Step::Merges(book.restore_merges(m)),
             Step::Styles(s) => {
                 let (si, range) = s.at();
@@ -83,21 +88,34 @@ const LINES_MOST: u32 = 4096;
 /// may be those of the whole sheet).
 const FITTED_MOST: usize = 200_000;
 
-/// Whether `op` gives rows or columns a size and nothing else (it hides none: 0 does; nor all
-/// of them, whose size is the sheet's own).
+/// Whether `op` gives rows or columns a size (0 hides them), hides them or shows them again,
+/// and nothing else (not all of them, whose size is the sheet's own).
 fn sizes(op: &Op) -> bool {
     match op {
-        Op::Size {
-            range, columns, px, ..
-        } => {
+        Op::Size { range, columns, .. } | Op::Hide { range, columns, .. } => {
             let lines = if *columns {
                 range.width()
             } else {
                 range.height()
             };
-            *px > 0.0 && lines <= LINES_MOST
+            lines <= LINES_MOST
         }
         Op::Fit { rows, .. } => rows.len() <= FITTED_MOST,
+        _ => false,
+    }
+}
+
+/// Whether `op` moves cells (切り取り and 貼り付け) of a range only (not whole rows or
+/// columns), within the sheets: the cells it moves from and to, and the formulas and names
+/// whose references it changes.
+fn moves(op: &Op) -> bool {
+    match op {
+        Op::Move { from, to, .. } => {
+            !from.is_full_rows()
+                && !from.is_full_cols()
+                && from.count() <= FORMATS_MOST
+                && sized(*to, from.height(), from.width()).is_ok()
+        }
         _ => false,
     }
 }
@@ -260,6 +278,37 @@ fn restyle(
     Ok(())
 }
 
+/// [`Live::takes`] of `book` as it is now (a workbook kept open, or one a program has open): see
+/// [`Live::takes_now`].
+pub fn takes_on(book: &mut Book, ops: &[Op]) -> bool {
+    Live::takes(ops)
+        && !ops.iter().any(|op| match op {
+            Op::Size {
+                sheet,
+                range,
+                columns,
+                px,
+            } => sheet_index(book, sheet).is_ok_and(|si| {
+                let (lo, hi) = if *columns {
+                    (range.start.col, range.end.col)
+                } else {
+                    (range.start.row, range.end.row)
+                };
+                book.lines_grouped(si, *columns)
+                    && (*px <= 0.0 || book.lines_hidden(si, *columns, lo, hi))
+            }),
+            Op::Hide { sheet, columns, .. } => {
+                sheet_index(book, sheet).is_ok_and(|si| book.lines_grouped(si, *columns))
+            }
+            Op::Format { sheet, range, .. } | Op::ClearFormats { sheet, range }
+                if styles(op).is_some() =>
+            {
+                sheet_index(book, sheet).is_ok_and(|si| !styled_now(book, si, *range))
+            }
+            _ => false,
+        })
+}
+
 /// Whether the edits `ops` only change formats, of cells there are few enough of
 /// ([`format_cells`] makes them): formats given to cells, to whole rows or columns, and the
 /// formats of whole rows or columns cleared.
@@ -372,14 +421,16 @@ impl Live {
 
     /// Whether the edits `ops` are made on the workbook kept open: what is typed into cells
     /// (and cells cleared), the formats given to cells, to rows and to columns ([`styles`]),
-    /// cells pasted, filled or merged ([`pastes`]), which change nothing but those cells and
-    /// what is calculated from them; and the sizes given to rows and columns ([`sizes`]), also
-    /// with them (the rows fitted to what was typed).
+    /// cells pasted, filled or merged ([`pastes`]), or moved ([`moves`]), which change nothing
+    /// but those cells and what is calculated from them; and the sizes given to rows and
+    /// columns, those hidden and shown again ([`sizes`]), also with them (the rows fitted to
+    /// what was typed).
     pub fn takes(ops: &[Op]) -> bool {
         let cells = |op: &Op| {
             matches!(op, Op::Set { .. } | Op::Values { .. } | Op::Clear { .. })
                 || styles(op).is_some()
                 || pastes(op)
+                || moves(op)
                 || sizes(op)
         };
         ops.iter().any(cells)
@@ -388,33 +439,11 @@ impl Live {
                 .all(|op| cells(op) || matches!(op, Op::Validate { .. }))
     }
 
-    /// [`Live::takes`] of the workbook as it is now: a size given to hidden rows or columns
-    /// shows them again, which is made on the file (what is calculated leaves hidden rows out),
-    /// as are formats given to more cells than are kept to undo it ([`styled_now`]).
+    /// [`Live::takes`] of the workbook as it is now: rows or columns hidden or shown again
+    /// where they are grouped (which folds or unfolds the groups) are made on the file, as are
+    /// formats given to more cells than are kept to undo it ([`styled_now`]).
     pub fn takes_now(&mut self, ops: &[Op]) -> bool {
-        let book = &mut self.kept.book;
-        Live::takes(ops)
-            && !ops.iter().any(|op| match op {
-                Op::Size {
-                    sheet,
-                    range,
-                    columns,
-                    ..
-                } => sheet_index(book, sheet).is_ok_and(|si| {
-                    let (lo, hi) = if *columns {
-                        (range.start.col, range.end.col)
-                    } else {
-                        (range.start.row, range.end.row)
-                    };
-                    book.lines_hidden(si, *columns, lo, hi)
-                }),
-                Op::Format { sheet, range, .. } | Op::ClearFormats { sheet, range }
-                    if styles(op).is_some() =>
-                {
-                    sheet_index(book, sheet).is_ok_and(|si| !styled_now(book, si, *range))
-                }
-                _ => false,
-            })
+        takes_on(&mut self.kept.book, ops)
     }
 
     /// The file the workbook was read from (or written last).
@@ -463,105 +492,14 @@ impl Live {
     /// and the cells that changed. An edit refused (an input rule, a formula that cannot be
     /// read) leaves the workbook as it was.
     pub fn edit(&mut self, ops: &[Op]) -> Result<(Undo, Changes)> {
-        let before = JAPANESE_BOOK.with(|j| j.replace(self.japanese));
-        let mut undo = Undo {
-            steps: Vec::new(),
-            formats: ops.iter().any(pastes),
-            sized: Vec::new(),
-            styled: Vec::new(),
-            // (With the rows fitted to the fonts, which are no cells.)
-            looks: ops
-                .iter()
-                .all(|op| looks(op) || matches!(op, Op::Fit { .. })),
+        let rules = Rules {
+            base: &self.base,
+            japanese: self.japanese,
+            list: &mut self.rules,
         };
-        let out = self.run(ops, &mut undo);
-        JAPANESE_BOOK.with(|j| j.set(before));
-        match out {
-            Ok(()) => {
-                self.dirty = true;
-                let mut changes = self.kept.book.take_changes();
-                changes.sized = undo.sized();
-                Ok((undo, changes))
-            }
-            Err(e) => {
-                // (As it was: what was changed so far put back.)
-                undo.restore(&mut self.kept.book);
-                self.kept.book.take_changes();
-                Err(e)
-            }
-        }
-    }
-
-    fn run(&mut self, ops: &[Op], undo: &mut Undo) -> Result<()> {
-        let mut moved = None;
-        for op in ops {
-            let book = &mut self.kept.book;
-            // (The sizes of the rows and columns as they are, to give them back.)
-            match op {
-                Op::Size {
-                    sheet,
-                    range,
-                    columns,
-                    ..
-                } => {
-                    let rows: Vec<u32> = (range.start.row..=range.end.row).collect();
-                    let rows = if *columns { &[][..] } else { &rows[..] };
-                    let si = sheet_index(book, sheet)?;
-                    let lines = book.save_lines(si, *columns, rows);
-                    undo.steps.push(Step::Lines(lines));
-                    undo.sized.push(si);
-                }
-                Op::Fit { sheet, rows } => {
-                    let rows: Vec<u32> = rows.iter().map(|(r, _)| *r).collect();
-                    let si = sheet_index(book, sheet)?;
-                    let lines = book.save_lines(si, false, &rows);
-                    undo.steps.push(Step::Lines(lines));
-                    undo.sized.push(si);
-                }
-                _ => {}
-            }
-            if let Op::Validate { sheet, range } = op {
-                let rules = match &mut self.rules {
-                    Some(r) => r,
-                    None => self.rules.insert(validation::rules_of(&self.base)?),
-                };
-                let si = sheet_index(book, sheet)?;
-                let name = book.sheet_name(si).unwrap_or_default().to_string();
-                if let Some(list) = rules.get(&name)
-                    && let Some(message) = book.refused(si, list, *range)
-                {
-                    return Err(message);
-                }
-                continue;
-            }
-            // Formats only: the formats of the cells there are, and those of the rows or the
-            // columns when they are given to them (whole rows, whole columns).
-            if styles(op).is_some() {
-                restyle(book, op, undo, &mut self.written)?;
-                continue;
-            }
-            if let Some((si, range)) = Live::target(book, op)? {
-                // (A clearing saves only the cells there are; what is typed, every cell of its
-                // range, which is checked before.)
-                if !matches!(op, Op::Clear { .. }) {
-                    limit(range.count())?;
-                }
-                undo.steps.push(Step::Cells(book.save_cells(si, range)));
-                // (Cells pasted bring their merged cells, and take apart those they are
-                // pasted on.)
-                if pastes(op) {
-                    undo.steps.push(Step::Merges(book.save_merges(si)));
-                }
-            }
-            run(book, op, &mut self.written, &mut moved)?;
-            // (The cells are not noted as written to where their formats only differ.)
-            if pastes(op)
-                && let Some((si, range)) = Live::target(book, op)?
-            {
-                book.mark_changed(si, around(range));
-            }
-        }
-        Ok(())
+        let out = edit_on(&mut self.kept.book, ops, rules, &mut self.written)?;
+        self.dirty = true;
+        Ok(out)
     }
 
     /// Puts the cells back as they were before the edits `undo` is of: the cells that changed,
@@ -635,4 +573,170 @@ impl Live {
         self.kept.book.untrack_changes();
         (self.base, self.kept)
     }
+}
+
+/// What the edits of a workbook read of the file it was read from: its input rules (once they
+/// are read), and whether it is a Japanese workbook.
+pub struct Rules<'a> {
+    pub base: &'a [u8],
+    pub japanese: bool,
+    pub list: &'a mut Option<HashMap<String, Vec<Validation>>>,
+}
+
+impl Rules<'_> {
+    /// Whether the workbook of the file `base` is a Japanese one (the edits write what Excel
+    /// writes in it).
+    pub fn japanese(base: &[u8]) -> bool {
+        japanese_book(base)
+    }
+}
+
+/// Makes the edits `ops` (those [`Live::takes`]) on `book` (a workbook kept open, or one a
+/// program has open): what to undo them with, and the cells that changed. The cells written
+/// to are added to `written`. An edit refused (an input rule, a formula that cannot be read)
+/// leaves the workbook as it was.
+pub fn edit_on(
+    book: &mut Book,
+    ops: &[Op],
+    rules: Rules,
+    written: &mut Vec<(usize, RangeRef)>,
+) -> Result<(Undo, Changes)> {
+    let before = JAPANESE_BOOK.with(|j| j.replace(rules.japanese));
+    let mut undo = Undo {
+        steps: Vec::new(),
+        formats: ops.iter().any(|op| pastes(op) || moves(op)),
+        sized: Vec::new(),
+        styled: Vec::new(),
+        // (With the rows fitted to the fonts, which are no cells.)
+        looks: ops
+            .iter()
+            .all(|op| looks(op) || matches!(op, Op::Fit { .. })),
+    };
+    let out = run_ops(book, ops, &mut undo, rules, written);
+    JAPANESE_BOOK.with(|j| j.set(before));
+    match out {
+        Ok(()) => {
+            let mut changes = book.take_changes();
+            changes.sized = undo.sized();
+            Ok((undo, changes))
+        }
+        Err(e) => {
+            // (As it was: what was changed so far put back.)
+            undo.restore(book);
+            book.take_changes();
+            Err(e)
+        }
+    }
+}
+
+fn run_ops(
+    book: &mut Book,
+    ops: &[Op],
+    undo: &mut Undo,
+    rules: Rules,
+    written: &mut Vec<(usize, RangeRef)>,
+) -> Result<()> {
+    let mut moved = None;
+    for op in ops {
+        // (The sizes of the rows and columns as they are, to give them back.)
+        match op {
+            Op::Size {
+                sheet,
+                range,
+                columns,
+                ..
+            }
+            | Op::Hide {
+                sheet,
+                range,
+                columns,
+                ..
+            } => {
+                let rows: Vec<u32> = if *columns {
+                    Vec::new()
+                } else {
+                    (range.start.row..=range.end.row).collect()
+                };
+                let si = sheet_index(book, sheet)?;
+                let lines = book.save_lines(si, *columns, &rows);
+                undo.steps.push(Step::Lines(lines));
+                undo.sized.push(si);
+            }
+            Op::Fit { sheet, rows } => {
+                let rows: Vec<u32> = rows.iter().map(|(r, _)| *r).collect();
+                let si = sheet_index(book, sheet)?;
+                let lines = book.save_lines(si, false, &rows);
+                undo.steps.push(Step::Lines(lines));
+                undo.sized.push(si);
+            }
+            _ => {}
+        }
+        if let Op::Validate { sheet, range } = op {
+            let list = match rules.list {
+                Some(r) => r,
+                None => rules.list.insert(validation::rules_of(rules.base)?),
+            };
+            let si = sheet_index(book, sheet)?;
+            let name = book.sheet_name(si).unwrap_or_default().to_string();
+            if let Some(list) = list.get(&name)
+                && let Some(message) = book.refused(si, list, *range)
+            {
+                return Err(message);
+            }
+            continue;
+        }
+        // Formats only: the formats of the cells there are, and those of the rows or the
+        // columns when they are given to them (whole rows, whole columns).
+        if styles(op).is_some() {
+            restyle(book, op, undo, written)?;
+            continue;
+        }
+        // Cells moved: those they leave and those they go to, and the formulas and names
+        // whose references follow them.
+        if let Op::Move {
+            sheet,
+            from_sheet,
+            from,
+            to,
+        } = op
+        {
+            let (fi, ti) = (sheet_index(book, from_sheet)?, sheet_index(book, sheet)?);
+            let target = sized(*to, from.height(), from.width())?;
+            undo.steps.push(Step::Cells(book.save_cells(fi, *from)));
+            undo.steps.push(Step::Cells(book.save_cells(ti, target)));
+            undo.steps.push(Step::Merges(book.save_merges(fi)));
+            if ti != fi {
+                undo.steps.push(Step::Merges(book.save_merges(ti)));
+            }
+            book.keep_refs();
+            let out = run(book, op, written, &mut moved);
+            // (Put back first: the cells moved are put back after them.)
+            undo.steps.push(Step::Refs(book.take_refs()));
+            out?;
+            book.mark_changed(fi, around(*from));
+            book.mark_changed(ti, around(target));
+            continue;
+        }
+        if let Some((si, range)) = Live::target(book, op)? {
+            // (A clearing saves only the cells there are; what is typed, every cell of its
+            // range, which is checked before.)
+            if !matches!(op, Op::Clear { .. }) {
+                limit(range.count())?;
+            }
+            undo.steps.push(Step::Cells(book.save_cells(si, range)));
+            // (Cells pasted bring their merged cells, and take apart those they are
+            // pasted on.)
+            if pastes(op) {
+                undo.steps.push(Step::Merges(book.save_merges(si)));
+            }
+        }
+        run(book, op, written, &mut moved)?;
+        // (The cells are not noted as written to where their formats only differ.)
+        if pastes(op)
+            && let Some((si, range)) = Live::target(book, op)?
+        {
+            book.mark_changed(si, around(range));
+        }
+    }
+    Ok(())
 }

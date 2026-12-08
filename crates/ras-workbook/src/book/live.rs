@@ -35,12 +35,24 @@ pub struct SavedLines {
     columns: Option<Vec<umya_spreadsheet::Column>>,
     /// The rows (1-based), with what the sheet has of each (None: nothing).
     rows: Vec<(u32, Option<Box<umya_spreadsheet::Row>>)>,
+    /// What the workbook calculated has of them (hidden or not): every column, or the rows
+    /// (0-based).
+    lines: Vec<(u32, Option<gm::LineInfo>)>,
 }
 
 impl SavedLines {
     pub fn sheet(&self) -> usize {
         self.si
     }
+}
+
+/// The formulas whose references an edit changed (cells moved), and the names, as they were
+/// ([`Book::keep_refs`]).
+#[derive(Default)]
+pub struct SavedFormulas {
+    pub(crate) cells: Vec<(usize, CellRef, Option<Arc<gm::Formula>>)>,
+    /// The names, when they changed.
+    pub(crate) names: Option<Vec<gm::DefinedName>>,
 }
 
 /// The merged cells of a sheet as they were ([`Book::save_merges`]).
@@ -190,7 +202,13 @@ impl Book {
     /// they are now, for [`Book::restore_lines`] to put them back after they were given others.
     pub fn save_lines(&self, si: usize, columns: bool, rows: &[u32]) -> SavedLines {
         let ws = self.file.sheet(si).ok();
+        let lines = match self.model.sheet(si) {
+            Some(sh) if columns => sh.cols.iter().map(|(i, l)| (*i, Some(*l))).collect(),
+            Some(sh) => rows.iter().map(|r| (*r, sh.rows.get(r).copied())).collect(),
+            None => Vec::new(),
+        };
         SavedLines {
+            lines,
             si,
             columns: columns.then(|| {
                 ws.map(|ws| ws.column_dimensions().to_vec())
@@ -212,6 +230,39 @@ impl Book {
     pub fn restore_lines(&mut self, saved: SavedLines) -> SavedLines {
         let rows: Vec<u32> = saved.rows.iter().map(|(r, _)| r - 1).collect();
         let now = self.save_lines(saved.si, saved.columns.is_some(), &rows);
+        // The lines hidden as they were (what SUBTOTAL leaves out is calculated again).
+        if let Some(sh) = self.model.sheet_mut(saved.si) {
+            let hidden = |l: Option<&gm::LineInfo>| l.is_some_and(|l| l.hidden);
+            let mut changed = false;
+            if saved.columns.is_some() {
+                let was: std::collections::BTreeMap<u32, gm::LineInfo> = saved
+                    .lines
+                    .iter()
+                    .filter_map(|(i, l)| l.map(|l| (*i, l)))
+                    .collect();
+                changed = sh
+                    .cols
+                    .keys()
+                    .chain(was.keys())
+                    .any(|i| hidden(sh.cols.get(i)) != hidden(was.get(i)));
+                sh.cols = was;
+            } else {
+                for (r, l) in &saved.lines {
+                    changed |= hidden(sh.rows.get(r)) != hidden(l.as_ref());
+                    match l {
+                        Some(l) => {
+                            sh.rows.insert(*r, *l);
+                        }
+                        None => {
+                            sh.rows.remove(r);
+                        }
+                    }
+                }
+            }
+            if changed {
+                self.rebuild_values();
+            }
+        }
         if let Ok(ws) = self.file.sheet_mut(saved.si) {
             if let Some(columns) = saved.columns {
                 *ws.column_dimensions_mut() = columns;
@@ -229,6 +280,42 @@ impl Book {
             }
         }
         now
+    }
+
+    /// From now on the formulas whose references an edit changes are kept as they were, until
+    /// [`Book::take_refs`] gives them.
+    pub fn keep_refs(&mut self) {
+        self.refs_kept = Some(SavedFormulas::default());
+    }
+
+    /// The formulas whose references were changed since [`Book::keep_refs`], as they were: no
+    /// longer kept from then on.
+    pub fn take_refs(&mut self) -> SavedFormulas {
+        self.refs_kept.take().unwrap_or_default()
+    }
+
+    /// Puts the formulas back as [`Book::take_refs`] gave them (those of cells there are, the
+    /// names): what puts them back again as they were just before.
+    pub fn restore_refs(&mut self, saved: SavedFormulas) -> SavedFormulas {
+        let mut before = SavedFormulas::default();
+        for (si, at, f) in saved.cells.into_iter().rev() {
+            let Some(c) = self.model.sheet_mut(si).and_then(|sh| sh.cells.get_mut(at)) else {
+                continue;
+            };
+            let now = std::mem::replace(&mut c.formula, f);
+            before.cells.push((si, at, now));
+            self.pending.push((si, at));
+            if let Some(t) = &mut self.touched {
+                t.push((si, at));
+            }
+        }
+        before.cells.reverse();
+        if let Some(names) = saved.names {
+            before.names = Some(std::mem::replace(&mut self.model.names, names));
+            self.names = Names::default();
+            self.rebuild_all();
+        }
+        before
     }
 
     /// The cells of the file in `r` (those it has).

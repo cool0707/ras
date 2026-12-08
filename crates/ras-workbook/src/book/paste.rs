@@ -747,13 +747,15 @@ impl Book {
             }
         }
         for i in [si, ti] {
+            // (Laid out again: what they spilled over is drawn again.)
+            self.log_spills(i);
             if let Some(sh) = self.model.sheet_mut(i) {
                 sh.spill.clear();
                 sh.spill_ranges.clear();
             }
         }
         self.pending.clear();
-        self.rebuild = true;
+        self.rebuild_values();
         Ok(())
     }
 }

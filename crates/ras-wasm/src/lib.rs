@@ -824,6 +824,54 @@ pub struct Book {
     /// What a page was given of the workbook to draw ([`Book::view_data`]), to give it only
     /// what changes then ([`Book::view_changes`]).
     viewed: Option<Viewed>,
+    /// The sheets whose rows or columns were given other sizes since the page was given them
+    /// (by edits of the page made on the workbook: the workbook does not note them).
+    sized: Vec<usize>,
+    /// What the edits of the page made on the workbook changed ([`Book::edit_cells`]), for the
+    /// page to be given it with what the program changes then.
+    held: Option<book::live::Changes>,
+}
+
+impl Book {
+    /// What changed of the workbook since this was last asked: what it notes, with what the
+    /// edits of the page made on it changed ([`Book::edit_cells`], [`Book::restore_cells`]).
+    fn take_changes(&mut self) -> book::live::Changes {
+        let now = self.inner.take_changes();
+        self.hold(now);
+        let mut out = self.held.take().unwrap_or_default();
+        out.sized.extend(std::mem::take(&mut self.sized));
+        out.sized.sort_unstable();
+        out.sized.dedup();
+        out
+    }
+
+    /// Keeps `more` (what changed) for [`Book::take_changes`].
+    fn hold(&mut self, more: book::live::Changes) {
+        let Some(held) = self.held.as_mut() else {
+            self.held = Some(more);
+            return;
+        };
+        // (Only how cells look when it is all that changed, before and now.)
+        let empty = |c: &book::live::Changes| {
+            c.cells.is_empty() && c.sized.is_empty() && c.styled.is_empty() && !c.all
+        };
+        held.looks = if empty(held) {
+            more.looks
+        } else if empty(&more) {
+            held.looks
+        } else {
+            held.looks && more.looks
+        };
+        held.all |= more.all;
+        held.cells.extend(more.cells);
+        held.written.extend(more.written);
+        held.sized.extend(more.sized);
+        for si in more.styled {
+            if !held.styled.contains(&si) {
+                held.styled.push(si);
+            }
+        }
+    }
 }
 
 /// What a page draws of a [`Book`] a program has open (RAS on web's macros).
@@ -831,8 +879,11 @@ struct Viewed {
     /// The workbook's name, and the file its drawings and input rules are read from.
     name: String,
     source: Vec<u8>,
-    /// What the sheets were drawn with (the rows and columns, the controls).
+    /// What the sheets were drawn with (the rows and columns).
     key: String,
+    /// The state of the controls they were drawn with (by sheet: what [`Book::controls`]
+    /// gives, changed by the program).
+    controls: Option<Json>,
     cache: view::SheetCache,
     /// The changes [`Book::view_changes`] could not give in part, for [`Book::view_data`] to
     /// draw again only the sheets they are of.
@@ -849,6 +900,8 @@ impl Book {
             inner: book::Book::open_bytes(data).map_err(err)?,
             saved_path: String::new(),
             viewed: None,
+            sized: Vec::new(),
+            held: None,
         })
     }
 
@@ -857,6 +910,8 @@ impl Book {
             inner: book::Book::new_book(),
             saved_path: String::new(),
             viewed: None,
+            sized: Vec::new(),
+            held: None,
         }
     }
 
@@ -906,15 +961,17 @@ impl Book {
     ) -> Result<String, JsError> {
         let controls = controls_json(controls)?;
         let limits = view_limits(excel);
-        let key = drawn_key(limits, controls.as_ref());
+        let key = drawn_key(limits, None);
         self.inner.track_changes();
-        // The sheets drawn before that did not change since are taken again.
+        // The sheets drawn before that did not change since are taken again (those with
+        // objects, the controls among them, are drawn again).
         let mut viewed = match self.viewed.take() {
             Some(v) if v.key == key && v.name == name && v.source == drawings => v,
             _ => Viewed {
                 name: name.to_string(),
                 source: drawings.to_vec(),
                 key,
+                controls: None,
                 cache: view::SheetCache::lending(),
                 left: Some(book::live::Changes {
                     all: true,
@@ -924,10 +981,11 @@ impl Book {
             },
         };
         let mut changes = viewed.left.take().unwrap_or_default();
-        let more = self.inner.take_changes();
+        let more = self.take_changes();
         changes.all |= more.all;
         changes.cells.extend(more.cells);
         changes.styled.extend(more.styled);
+        changes.sized.extend(more.sized);
         let b = &mut self.inner;
         let focus = focus_of(b, sheet);
         let data = view::live_data(
@@ -947,15 +1005,17 @@ impl Book {
         let out = text(&data);
         // (Kept as they were written, not copied: megabytes for a large workbook.)
         viewed.cache.keep_lent(&mut data);
+        viewed.controls = controls;
         self.viewed = Some(viewed);
         Ok(out)
     }
 
     /// What changed of the workbook since the page was last given it ([`Book::view_data`], or
     /// this): `{ "sheets": [...] }`, which the page draws again in part
-    /// (`{ type: "patch", patch }`; [`ras_workbook::view::patch`]). None when it has to be
-    /// given all of it again ([`Book::view_data`]): the controls are in another state, a sheet
-    /// is drawn from other cells, something else than cells changed.
+    /// (`{ type: "patch", patch }`; [`ras_workbook::view::patch`]), with the objects of the
+    /// sheets whose controls are in another state (`controls`) drawn again. None when it has to
+    /// be given all of it again ([`Book::view_data`]): something else than cells changed, too
+    /// many cells.
     ///
     /// `sheet` and `ranges` (`"A1:B2,D4"`): the cells the user typed into, for
     /// [`Book::view_only`] to tell whether the program wrote to others.
@@ -972,7 +1032,7 @@ impl Book {
         let Some(mut viewed) = self.viewed.take() else {
             return Ok(None);
         };
-        let changes = self.inner.take_changes();
+        let changes = self.take_changes();
         let typed: Vec<(usize, ras_workbook::RangeRef)> = match (&sheet, &ranges) {
             (Some(sheet), Some(ranges)) => sheet_ranges(&self.inner, sheet, ranges),
             _ => Vec::new(),
@@ -983,13 +1043,16 @@ impl Book {
                     .iter()
                     .any(|(ti, t)| ti == si && t.contains(r.start) && t.contains(r.end))
             });
-        let patch = if viewed.key == drawn_key(limits, controls.as_ref()) {
+        let patch = if viewed.key == drawn_key(limits, None) {
+            let redraw = controls_changed(viewed.controls.as_ref(), controls.as_ref());
             view::patch(
                 &mut self.inner,
                 Some(&viewed.source),
                 Some(limits),
                 &mut viewed.cache,
                 &changes,
+                controls.as_ref(),
+                &redraw,
             )
             .map_err(err)
         } else {
@@ -997,7 +1060,10 @@ impl Book {
         };
         self.inner.take_changes();
         let out = match patch {
-            Ok(Some(patch)) => Ok(Some(text(&patch))),
+            Ok(Some(patch)) => {
+                viewed.controls = controls;
+                Ok(Some(text(&patch)))
+            }
             Ok(None) => {
                 viewed.left = Some(changes);
                 Ok(None)
@@ -1046,7 +1112,46 @@ impl Book {
                 "This step can no longer be undone."
             )));
         };
+        self.sized.extend(step.sized());
         Ok(keep_undo(step.restore(&mut self.inner)))
+    }
+
+    /// Makes the edits `ops` (the page's, as [`edit_book`] takes them) on the workbook itself
+    /// when they are those the page makes on a workbook it keeps open (cells typed into,
+    /// pasted, filled, merged, moved; rows and columns given a size, hidden:
+    /// [`ras_workbook::patch::live::Live::takes`]): the number to put the cells back with
+    /// ([`Book::restore_cells`]). None when they are other edits, which are made on the file.
+    /// An edit refused (an input rule) throws, having changed nothing.
+    #[wasm_bindgen(js_name = editCells)]
+    pub fn edit_cells(&mut self, ops: &str) -> Result<Option<u32>, JsError> {
+        use ras_workbook::patch::live;
+        let first = self.inner.sheet_name(0).map(str::to_string);
+        let Some(ops) = serde_json::from_str::<Json>(ops)
+            .ok()
+            .and_then(|json| ras_workbook::patch::parse_ops(&json, first.as_deref()).ok())
+        else {
+            return Ok(None);
+        };
+        // (The input rules are those of the file the workbook is drawn with.)
+        let Some(source) = self.viewed.as_ref().map(|v| v.source.clone()) else {
+            return Ok(None);
+        };
+        if !live::takes_on(&mut self.inner, &ops) {
+            return Ok(None);
+        }
+        // (What changed before is told with what the edits change.)
+        let before = self.inner.take_changes();
+        self.hold(before);
+        let rules = live::Rules {
+            base: &source,
+            japanese: live::Rules::japanese(&source),
+            list: &mut None,
+        };
+        let mut written = Vec::new();
+        let (undo, changes) =
+            live::edit_on(&mut self.inner, &ops, rules, &mut written).map_err(err)?;
+        self.hold(changes);
+        Ok(Some(keep_undo(undo)))
     }
 
     /// Makes the edits `ops` (the page's, as [`edit_book`] takes them) on the workbook itself
@@ -1180,7 +1285,7 @@ pub fn view_page_first(
         limits,
         cache: Default::default(),
     };
-    let parted = view::Parted::default();
+    let parted = std::rc::Rc::new(view::Parted::default());
     let mut data = view::data_first(
         &mut b.book,
         name,
@@ -1417,6 +1522,21 @@ fn view_run_json(
     Ok(data)
 }
 
+/// The sheets whose controls are in another state in `now` than in `was` (JSON, as
+/// `Book.controls` gives it: by sheet name).
+fn controls_changed(was: Option<&Json>, now: Option<&Json>) -> Vec<String> {
+    let empty = serde_json::Map::new();
+    let was = was.and_then(Json::as_object).unwrap_or(&empty);
+    let now = now.and_then(Json::as_object).unwrap_or(&empty);
+    let mut out: Vec<String> = Vec::new();
+    for name in was.keys().chain(now.keys()) {
+        if was.get(name) != now.get(name) && !out.contains(name) {
+            out.push(name.clone());
+        }
+    }
+    out
+}
+
 /// The state of the controls a program gave (JSON, as `Book.controls` gives it).
 fn controls_json(controls: Option<String>) -> Result<Option<Json>, JsError> {
     match controls {
@@ -1540,6 +1660,8 @@ pub fn edit_book(bytes: &[u8], ops: &str) -> Result<Vec<u8>, JsError> {
                 Some(drawn.limits),
                 &mut drawn.cache,
                 changes,
+                None,
+                &[],
             )
             .ok()
             .flatten();
@@ -1605,7 +1727,7 @@ thread_local! {
     /// The sheets of the workbook drawn last, for drawing it again after an edit.
     static DRAWN: std::cell::RefCell<Option<Drawn>> = const { std::cell::RefCell::new(None) };
     /// The file drawn first in part ([`view_page_first`]), and what its parts share.
-    static PARTED: std::cell::RefCell<Option<(Vec<u8>, view::Parted)>> = const { std::cell::RefCell::new(None) };
+    static PARTED: std::cell::RefCell<Option<(Vec<u8>, std::rc::Rc<view::Parted>)>> = const { std::cell::RefCell::new(None) };
     /// The workbook typed into ([`edit_live`]): kept open with what was typed since its file
     /// was read, which is written only when the file is needed ([`live_bytes`]).
     static LIVE: std::cell::RefCell<Option<Live>> = const { std::cell::RefCell::new(None) };
@@ -1741,6 +1863,8 @@ fn live_drawn(
                 Some(limits),
                 &mut drawn.cache,
                 changes,
+                None,
+                &[],
             )
             .map_err(err)?;
             match patch {

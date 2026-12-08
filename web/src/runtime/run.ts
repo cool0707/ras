@@ -27,6 +27,8 @@ export interface WasmBook {
     restoreCells(undo: number): number;
     /** Makes the page's edits `ops` (JSON) on the workbook when they only give formats to cells: the number to put the formats back with (`restoreCells`); undefined for other edits. */
     formatCells(ops: string): number | undefined;
+    /** Makes the page's edits `ops` (JSON) on the workbook when they are those made on a workbook kept open (cells typed, pasted, filled, merged, moved; rows and columns sized, hidden): the number to put the cells back with (`restoreCells`); undefined for other edits. Throws when one is refused (an input rule). */
+    editCells(ops: string): number | undefined;
 }
 export interface WasmBookClass {
     fromBytes(data: Uint8Array): WasmBook;
@@ -395,8 +397,12 @@ export interface ServeReply {
     /** The revision of the state of the controls (their values, captions, items). */
     controlsRev?: number;
     cancel?: boolean;
-    /** The `format` request: false when the edits are not ones made on the workbook itself. */
+    /** The `format` and `edit` requests: false when the edits are not ones made on the workbook itself. */
     taken?: boolean;
+    /** The `edit` request: why an edit was refused (an input rule), nothing being changed. */
+    refused?: string;
+    /** The `refresh` request: the revision of the workbook before the program was told of the cells the edits changed (`Change`). */
+    refreshed?: number;
     snapshotError?: string;
     /** A reply that answers no request: the macros `Application.OnTime` asked for were called. */
     onTime?: boolean;
@@ -554,13 +560,19 @@ export class ServeSession {
      * `Change` handlers), which a step of the page cannot take back. A `format` request
      * `{ op: "format", edits }` (the page's edits, as JSON) gives formats to cells on the
      * workbook itself, taken back the same way; it answers `taken: false`, having done nothing,
-     * for other edits (which are made on the file, then `reload`).
+     * for other edits (which are made on the file, then `reload`). An `edit` request
+     * `{ op: "edit", edits, changes }` does the same for the edits a workbook kept open takes
+     * (cells pasted, filled, merged, moved; rows and columns sized or hidden), the program then
+     * told of the cells whose contents they changed (`changes`, as `reload` takes them: its
+     * `Change` events); the cells are taken back only when the handlers wrote nothing
+     * (`undo` null otherwise), and an edit refused answers `refused`.
      */
     request(m: Record<string, unknown>): { reply: ServeReply; snapshot: ServeSnapshot | null; undo?: number | null } {
         const ended = (description: string): { reply: ServeReply; snapshot: null } => ({ reply: { id: 0, ok: false, error: { code: 0, description, file: null, line: 0 } }, snapshot: null });
         if (this.exited !== null) return ended(t(`プログラムが終了しました（終了コード ${this.exited}）。`, `The program ended (exit code ${this.exited}).`));
         // The cells typed into, as they are before: what the page undoes the typing with.
         let undo: number | null = null;
+        let edited = false;
         let typed: { sheet: string; ranges: string } | undefined;
         const own = this.view ? this.own() : null;
         if (own && m.op === "enter" && typeof m.sheet === "string" && Array.isArray(m.ranges)) {
@@ -591,6 +603,20 @@ export class ServeSession {
             if (made === undefined) return not;
             undo = made;
             m = { op: "refresh", formats: true };
+        } else if (m.op === "edit") {
+            // (Cells pasted, moved, rows hidden…: on the workbook itself too. Other edits are made on its file.)
+            const not = { reply: { id: 0, ok: true, taken: false }, snapshot: null };
+            if (!own || typeof m.edits !== "string") return not;
+            let made: number | undefined;
+            try {
+                made = own.editCells(m.edits);
+            } catch (e) {
+                return { reply: { id: 0, ok: true, taken: false, refused: String((e as Error).message || e) }, snapshot: null };
+            }
+            if (made === undefined) return not;
+            undo = made;
+            edited = true;
+            m = { op: "refresh", formats: true, changes: m.changes ?? [] };
         }
         this.typed = typed;
         this.only = false;
@@ -604,12 +630,14 @@ export class ServeSession {
             this.exited = this.world.finish(code);
             if (this.reply === null) return ended(t(`プログラムが終了しました（終了コード ${this.exited}）。`, `The program ended (exit code ${this.exited}).`));
         }
-        const reply = this.reply ?? { id: 0, ok: false, error: { code: 0, description: t("プログラムから応答がありませんでした。", "The program did not answer."), file: null, line: 0 } };
+        const reply: ServeReply = this.reply ?? { id: 0, ok: false, error: { code: 0, description: t("プログラムから応答がありませんでした。", "The program did not answer."), file: null, line: 0 } };
         const snapshot = this.snapshot(reply);
         this.typed = undefined;
         if (!this.view) return { reply, snapshot };
         // (What was typed is undone by its cells only when nothing else was written.)
         if (typed && snapshot && !this.only) undo = null;
+        // (So are the cells an edit changed: not when the handlers of `Change` wrote to the workbook.)
+        if (edited && reply.refreshed !== reply.rev) undo = null;
         return { reply, snapshot, undo };
     }
     /** The cells of the `enter` request being answered, and whether nothing else was written since the workbook was drawn (the view mode). */
@@ -718,14 +746,15 @@ export class ServeSession {
         const controlsRev = reply.controlsRev ?? this.controlsRev;
         if (this.view) {
             // The view mode: what the page draws, of the workbook itself. Only what changed
-            // when the page has the drawing of this workbook, with these controls, at this sheet.
+            // when the page has the drawing of this workbook at this sheet (the objects of the
+            // sheets whose controls changed drawn again with it).
             const sheet = reply.where?.sheet ?? this.sheet;
             if (reply.rev === this.rev && controlsRev === this.controlsRev && sheet === this.sheet) return null;
             try {
                 const own = this.own();
                 if (!own) return null;
                 const controls = this.controls();
-                const same = own === this.viewed && controlsRev === this.controlsRev && sheet === this.sheet;
+                const same = own === this.viewed && sheet === this.sheet;
                 this.rev = reply.rev;
                 this.controlsRev = controlsRev;
                 this.sheet = sheet;

@@ -144,6 +144,11 @@ pub struct SheetCache {
     lend: bool,
     /// The names of the sheets to be given so.
     lent: Vec<String>,
+    /// What the sheets drawn last share (the numbers of the pictures and of the SVG markers):
+    /// the objects of a sheet drawn again in part ([`patch`]) go on from there.
+    pub(crate) parted: std::rc::Rc<Parted>,
+    /// The parts of the file the objects were drawn from, once read.
+    pub(crate) parts: Option<std::rc::Rc<Parts>>,
 }
 
 impl SheetCache {
@@ -175,6 +180,14 @@ impl SheetCache {
     /// is read again.
     pub fn file_changed(&mut self) {
         self.rules = None;
+        self.parts = None;
+    }
+
+    /// The parts of the file `source` the objects are drawn from (read once).
+    pub(crate) fn parts_of(&mut self, source: &[u8]) -> std::rc::Rc<Parts> {
+        self.parts
+            .get_or_insert_with(|| std::rc::Rc::new(Parts::read(source)))
+            .clone()
     }
 }
 
@@ -204,10 +217,11 @@ pub struct Parted {
 }
 
 /// The pictures of `parted` not given yet: `(the number of the first, them)`.
-fn new_images(parted: &Parted) -> (usize, Vec<String>) {
+pub(crate) fn new_images(parted: &Parted) -> (usize, Vec<String>) {
     let from = parted.given.get();
-    let list = parted.images.borrow().list[from..].to_vec();
-    parted.given.set(from + list.len());
+    let images = parted.images.borrow();
+    let list = images.since(from).to_vec();
+    parted.given.set(images.count());
     (from, list)
 }
 
@@ -222,7 +236,7 @@ pub fn data_first(
     controls: Option<&Json>,
     cache: Option<&mut SheetCache>,
     first: &str,
-    parted: &Parted,
+    parted: &std::rc::Rc<Parted>,
 ) -> Result<Json, String> {
     let mut data = data_parted(
         book,
@@ -248,10 +262,14 @@ pub fn sheets_part(
     controls: Option<&Json>,
     cache: Option<&mut SheetCache>,
     names: &[String],
-    parted: &Parted,
+    parted: &std::rc::Rc<Parted>,
 ) -> Result<Json, String> {
     let (rows, cols) = limits.unwrap_or((crate::book::MAX_ROWS, crate::book::MAX_COLS));
-    let parts = Parts::read(source);
+    let parts = match cache.as_deref() {
+        Some(c) => c.parts.clone(),
+        None => None,
+    }
+    .unwrap_or_else(|| std::rc::Rc::new(Parts::read(source)));
     let drawing = Drawing {
         controls,
         parts: &parts,
@@ -282,6 +300,8 @@ pub fn sheets_part(
     let wanted = names.iter().cloned().collect();
     crate::patch::with_sheets_read(wanted, || decorate(book, Some(source), &mut sheets, None));
     if let Some(c) = cache {
+        c.parted = parted.clone();
+        c.parts = Some(parts.clone());
         c.sheets.extend(kept);
         for ((_, sheet), meta) in sheets.iter().zip(metas) {
             c.shapes
@@ -305,12 +325,15 @@ fn data_parted(
     changes: Option<(&str, &Diff)>,
     controls: Option<&Json>,
     mut cache: Option<&mut SheetCache>,
-    first: Option<(&str, &Parted)>,
+    first: Option<(&str, &std::rc::Rc<Parted>)>,
 ) -> Result<Json, String> {
     let (rows, cols) = limits.unwrap_or((crate::book::MAX_ROWS, crate::book::MAX_COLS));
-    let parts = source.map(Parts::read);
-    let own = Parted::default();
-    let shared = first.map_or(&own, |(_, p)| p);
+    // (The file's parts, read once for a cache drawn with the same file.)
+    let parts = source.map(|s| match cache.as_deref_mut() {
+        Some(c) => c.parts_of(s),
+        None => std::rc::Rc::new(Parts::read(s)),
+    });
+    let shared = first.map_or_else(|| std::rc::Rc::new(Parted::default()), |(_, p)| p.clone());
     let drawing = parts.as_ref().map(|parts| Drawing {
         controls,
         parts,
@@ -375,6 +398,7 @@ fn data_parted(
         ),
     }
     if let Some(c) = cache {
+        c.parted = shared.clone();
         c.sheets = kept;
         c.lent = lent;
         c.reuse.clear();
@@ -437,7 +461,12 @@ fn data_parted(
     // (Drawn in parts: those given with the sheets drawn.)
     let images = match first {
         Some(_) => Json::Null,
-        None => json!(std::mem::take(&mut shared.images.borrow_mut().list)),
+        None => {
+            let mut images = shared.images.borrow_mut();
+            let list = images.take();
+            shared.given.set(images.count());
+            json!(list)
+        }
     };
     // ブックの保護 (シート構成): `{ structure, password }`, as the file has it.
     let protection = match source {

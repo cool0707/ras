@@ -795,6 +795,12 @@ pub struct Book {
     pending: Vec<gridcraft_calc::Key>,
     /// Something other than cells changed (sheets, names): the graph is built again.
     rebuild: bool,
+    /// Of `rebuild`: only what the cells give changed (rows hidden, cells moved), which the
+    /// calculation lists ([`Book::take_changes`] then tells the cells, not everything).
+    rebuild_quiet: bool,
+    /// The formulas the references of an edit changed, as they were before, while they are
+    /// kept ([`Book::keep_refs`]).
+    refs_kept: Option<live::SavedFormulas>,
     /// The cells written to since [`Book::take_changes`] was last asked, when they are listed
     /// ([`Book::track_changes`]).
     touched: Option<Vec<(usize, CellRef)>>,
@@ -1001,6 +1007,8 @@ impl Book {
             calc,
             pending: Vec::new(),
             rebuild: false,
+            rebuild_quiet: false,
+            refs_kept: None,
             touched: None,
             marked: Vec::new(),
             marked_looks: 0,
@@ -1135,7 +1143,15 @@ impl Book {
         if self.rebuild {
             self.rebuild = false;
             self.pending.clear();
-            self.all_changed = true;
+            let quiet = std::mem::take(&mut self.rebuild_quiet) && self.calc.changes.is_some();
+            if quiet {
+                // (What spills is laid out again: where it was is listed, as where it is.)
+                for si in 0..self.model.sheets.len() {
+                    self.log_spills(si);
+                }
+            } else {
+                self.all_changed = true;
+            }
             self.calc.recalc_all(&mut self.model);
         } else if !self.pending.is_empty() {
             let keys = std::mem::take(&mut self.pending);
@@ -1194,8 +1210,33 @@ impl Book {
         self.udf_forget();
         self.pending.clear();
         self.rebuild = false;
+        self.rebuild_quiet = false;
         self.all_changed = true;
         self.calc.recalc_all(&mut self.model);
+    }
+
+    /// Something other than cells changed: the graph is built again, and every cell may
+    /// differ.
+    pub(crate) fn rebuild_all(&mut self) {
+        self.rebuild = true;
+        self.rebuild_quiet = false;
+    }
+
+    /// The graph is built again, and every formula calculated again, but only what the cells
+    /// give changed (rows hidden, cells moved): the cells whose values change are listed, as
+    /// after cells are written to (unless something else wants it built again too).
+    pub(crate) fn rebuild_values(&mut self) {
+        if !self.rebuild {
+            self.rebuild_quiet = true;
+        }
+        self.rebuild = true;
+    }
+
+    /// Lists the cells the sheet spills over as changed (their spills are laid out again).
+    pub(crate) fn log_spills(&mut self, si: usize) {
+        if let (Some(log), Some(sh)) = (&mut self.calc.changes, self.model.sheet(si)) {
+            log.extend(sh.spill_ranges.values().map(|r| (si, *r)));
+        }
     }
 
     pub fn date_system(&self) -> DateSystem {
@@ -1397,7 +1438,7 @@ impl Book {
         // The names of the sheets after it stay those sheets'.
         self.renumber_sheet_names(|i| if i >= at && i < last { i + 1 } else { i });
         self.names = Names::default();
-        self.rebuild = true;
+        self.rebuild_all();
         Ok(at)
     }
 
@@ -1514,7 +1555,7 @@ impl Book {
         }
         self.relayout(at);
         self.names = Names::default();
-        self.rebuild = true;
+        self.rebuild_all();
         Ok(at)
     }
 
@@ -1545,7 +1586,7 @@ impl Book {
             }
         });
         self.names = Names::default();
-        self.rebuild = true;
+        self.rebuild_all();
         Ok(())
     }
 
@@ -1585,7 +1626,7 @@ impl Book {
             }
         }
         self.names = Names::default();
-        self.rebuild = true;
+        self.rebuild_all();
     }
 
     // ---- names
@@ -1734,7 +1775,7 @@ impl Book {
             hidden: false,
         });
         self.names = Names::default();
-        self.rebuild = true;
+        self.rebuild_all();
         Ok(())
     }
 
@@ -1743,7 +1784,7 @@ impl Book {
             .names
             .retain(|n| !(n.scope == scope && gridcraft_formula::same_name(&n.name, name)));
         self.names = Names::default();
-        self.rebuild = true;
+        self.rebuild_all();
     }
 
     /// The range a reference or a name refers to, as `Range("...")` reads it on sheet `si`:

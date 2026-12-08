@@ -39,6 +39,8 @@ struct Page {
     data: Json,
     /// The patch drawn last told only how cells look (`restyled`).
     restyled: bool,
+    /// The patch drawn last.
+    last: Json,
 }
 
 impl Page {
@@ -61,6 +63,7 @@ impl Page {
             cache,
             data,
             restyled: false,
+            last: Json::Null,
         }
     }
 
@@ -89,6 +92,8 @@ impl Page {
             None,
             &mut self.cache,
             changes,
+            None,
+            &[],
         )
         .unwrap();
         self.restyled = false;
@@ -98,9 +103,11 @@ impl Page {
                 self.restyled = sheets.iter().any(|s| s.get("restyled").is_some());
                 assert!(!self.restyled || sheets.iter().all(|s| s.get("cells").is_none()));
                 put(&mut self.data, &patch);
+                self.last = patch;
                 true
             }
             None => {
+                self.last = Json::Null;
                 self.data = live_data(
                     self.live.book(),
                     "book.xlsx",
@@ -152,6 +159,11 @@ impl Page {
 
 /// Puts what [`crate::view::patch`] gives into the data of the page, as the page does.
 fn put(data: &mut Json, patch: &Json) {
+    if let Some(images) = patch["images"].as_array() {
+        let list = data["images"].as_array_mut().unwrap();
+        assert_eq!(list.len() as u64, patch["imagesFrom"].as_u64().unwrap());
+        list.extend(images.iter().cloned());
+    }
     for p in patch["sheets"].as_array().unwrap() {
         let sheet = data["sheets"]
             .as_array_mut()
@@ -694,9 +706,12 @@ fn conditional_formats_and_charts_are_drawn_in_part() {
         page.check();
     }
     assert_eq!(normal(&page.data), first);
-    // A cell the chart is drawn from: the sheet is drawn again, with its chart.
+    // A cell the chart is drawn from: the cells in part, and the chart drawn again.
+    let chart = |page: &Page| page.data["sheets"][0]["objects"].clone();
+    let before = chart(&page);
     let (_, part) = page.edit(r#"{"op":"set","range":"B2","text":"999"}"#);
-    assert!(!part);
+    assert!(part);
+    assert_ne!(chart(&page), before);
     page.check();
     // (And in part again from there.)
     let (_, part) = page.edit(r#"{"op":"set","range":"J6","text":"0"}"#);
@@ -707,8 +722,10 @@ fn conditional_formats_and_charts_are_drawn_in_part() {
     let (_, part) = page.edit(r##"{"op":"format","range":"A:B","set":{"bold":true}}"##);
     assert!(part && page.restyled);
     page.check();
+    let before = chart(&page);
     let (_, part) = page.edit(r##"{"op":"format","range":"B2","set":{"numberFormat":"0.0"}}"##);
-    assert!(!part);
+    assert!(part && !page.restyled);
+    assert_ne!(chart(&page), before);
     page.check();
 }
 
@@ -764,31 +781,29 @@ fn sizes_of_rows_and_columns_are_given_in_part_and_undone() {
     }
     assert_eq!(normal(&page.data), edited);
     page.check();
-    // Rows hidden, and those a size shows again, are made on the file (what is calculated
-    // leaves hidden rows out); so is the size of every row or column, the sheet's own.
-    assert!(!Live::takes(&Page::ops(
-        r#"{"op":"hide","range":"2:3","hidden":true}"#
-    )));
-    assert!(!Live::takes(&Page::ops(
-        r#"{"op":"size","range":"2:3","px":0}"#
-    )));
+    // The size of every row or column, the sheet's own, is given on the file; so are rows
+    // hidden or shown again where they are grouped (the groups fold or unfold).
     assert!(!Live::takes(&Page::ops(
         r#"{"op":"size","range":"A:XFD","px":90}"#
     )));
-    let hidden = apply(
+    let grouped = apply(
         &bytes,
-        &Page::ops(r#"{"op":"hide","range":"2:3","hidden":true}"#),
+        &Page::ops(
+            r#"[{"op":"outline","range":"2:3","level":2},{"op":"size","range":"4:4","px":0}]"#,
+        ),
     )
     .unwrap();
-    let mut page = Page::open(&hidden);
-    assert!(
-        !page
-            .live
-            .takes_now(&Page::ops(r#"{"op":"size","range":"1:5","px":30}"#))
-    );
+    let mut page = Page::open(&grouped);
+    for edit in [
+        r#"{"op":"hide","range":"2:3","hidden":true}"#,
+        r#"{"op":"size","range":"2:3","px":0}"#,
+        r#"{"op":"size","range":"4:5","px":30}"#,
+    ] {
+        assert!(!page.live.takes_now(&Page::ops(edit)), "{edit}");
+    }
     assert!(
         page.live
-            .takes_now(&Page::ops(r#"{"op":"size","range":"4:5","px":30}"#))
+            .takes_now(&Page::ops(r#"{"op":"size","range":"5:6","px":30}"#))
     );
 }
 
@@ -854,13 +869,12 @@ fn cells_pasted_filled_and_merged_are_drawn_in_part_and_undone() {
     assert_eq!(normal(&page.data), edited);
     let out = page.check();
     same(&contents(&view(&out)), &contents(&view(&file)));
-    // Whole rows and columns, the widths of columns, cells moved (the formulas that read them
-    // follow): made on the file.
+    // Whole rows and columns, the widths of columns: made on the file.
     for edit in [
         r#"{"op":"copy","from":"A:A","to":"N1"}"#,
         r#"{"op":"fill","range":"2:4"}"#,
         r#"{"op":"pasteSpecial","from":"A1:B2","to":"N1","paste":"columnWidths"}"#,
-        r#"{"op":"move","from":"A1:B2","to":"N1"}"#,
+        r#"{"op":"move","from":"A:B","to":"N1"}"#,
     ] {
         assert!(!Live::takes(&Page::ops(edit)), "{edit}");
     }
@@ -915,7 +929,16 @@ impl Filed {
         let mut kept = kept.unwrap_or_else(|| Kept::of(Book::open_bytes_as(&out, false).unwrap()));
         self.cache.file_changed();
         let patch = kept.changed.take().and_then(|changes| {
-            crate::view::patch(&mut kept.book, Some(&out), None, &mut self.cache, &changes).unwrap()
+            crate::view::patch(
+                &mut kept.book,
+                Some(&out),
+                None,
+                &mut self.cache,
+                &changes,
+                None,
+                &[],
+            )
+            .unwrap()
         });
         let part = patch.is_some();
         match patch {
@@ -1050,4 +1073,160 @@ fn a_filter_put_on_rows_hidden_by_hand_filters_by_no_column() {
     let s = sheet(&clear);
     assert_eq!(hidden(&s), Vec::<usize>::new());
     assert_eq!(s["filterColumns"], serde_json::json!({}));
+}
+
+/// The sheets a patch tells of, with what else it tells of them (`head`).
+fn told(patch: &Json) -> Vec<(String, Vec<String>)> {
+    patch["sheets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            let mut keys: Vec<String> = s["head"].as_object().unwrap().keys().cloned().collect();
+            keys.sort();
+            (s["name"].as_str().unwrap().to_string(), keys)
+        })
+        .collect()
+}
+
+#[test]
+fn controls_linked_to_cells_are_drawn_again_with_the_cells_in_part() {
+    let bytes = apply(
+        &plain(),
+        &Page::ops(
+            r##"[{"op":"set","range":"G2","text":"TRUE"},
+            {"op":"control","control":"checkBox","at":"H2","width":100,"height":22,"link":"$G$2","text":"済み"},
+            {"op":"control","control":"listBox","at":"H5","width":100,"height":60,"items":"$A$2:$A$3","link":"$G$3"},
+            {"op":"set","sheet":"Other","range":"C1","text":"x"},
+            {"op":"conditional","sheet":"Other","range":"D1","type":"expression","formula":"TRUE","format":{"bold":true}}]"##,
+        ),
+    )
+    .unwrap();
+    let mut page = Page::open(&bytes);
+    let objects = |page: &Page| page.data["sheets"][0]["objects"].clone();
+    assert_eq!(objects(&page).as_array().unwrap().len(), 2);
+    // The cell a check box is linked to, the items of a list: the cells and the controls of
+    // that sheet only (not the other sheet, which has a conditional format).
+    for edit in [
+        r#"{"op":"set","range":"G2","text":"FALSE"}"#,
+        r#"{"op":"set","range":"A2","text":"ぶどう"}"#,
+        r#"{"op":"set","range":"G3","text":"2"}"#,
+    ] {
+        let before = objects(&page);
+        let (_, part) = page.edit(edit);
+        assert!(part, "{edit}");
+        let told = told(&page.last);
+        assert_eq!(told.len(), 1, "{edit}: {told:?}");
+        assert_eq!(told[0].0, "Sheet1");
+        assert!(
+            told[0].1.contains(&"objects".to_string()),
+            "{edit}: {told:?}"
+        );
+        assert_ne!(objects(&page), before, "{edit}");
+        page.check();
+    }
+    // A cell no control reads: its objects are not drawn again.
+    let (_, part) = page.edit(r#"{"op":"set","range":"C3","text":"4"}"#);
+    assert!(part);
+    assert!(
+        told(&page.last)
+            .iter()
+            .all(|(_, keys)| !keys.contains(&"objects".to_string()))
+    );
+    page.check();
+    // Rows given another size, above the controls: the sheet in part, its objects drawn again
+    // (given when they differ: the page places them where the rows are now).
+    let (undo, part) = page.edit(r#"{"op":"size","range":"1:1","px":60}"#);
+    assert!(part);
+    assert!(told(&page.last)[0].1.contains(&"rowHeights".to_string()));
+    page.check();
+    let (_, part) = page.undo(undo);
+    assert!(part);
+    page.check();
+}
+
+#[test]
+fn cells_moved_and_rows_hidden_are_drawn_in_part_and_undone() {
+    let bytes = apply(
+        &plain(),
+        &Page::ops(
+            r##"[{"op":"values","at":"A6","rows":[["a","1"],["b","2"],["a","3"],["c","4"],["b","5"]]},
+            {"op":"set","range":"D10","text":"=SUBTOTAL(109,B6:B10)"},
+            {"op":"set","sheet":"Other","range":"A2","text":"=SUM(Sheet1!C2:C3)"},
+            {"op":"name","name":"Prices","ref":"=Sheet1!$B$2:$B$3"},
+            {"op":"set","range":"E6","text":"=SUM(Prices)"}]"##,
+        ),
+    )
+    .unwrap();
+    let mut page = Page::open(&bytes);
+    // (After the file was written, the cells a spill left keep the format it gave them: the
+    // sheet goes as far, so what the cells hold is compared.)
+    let first = contents(&page.data);
+    let formula = |page: &Page, sheet: usize, r: u32, c: u32| {
+        page.data["sheets"][sheet]["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["r"] == r && x["c"] == c)
+            .map(|x| x["f"].as_str().unwrap_or_default().to_string())
+            .unwrap_or_default()
+    };
+    // Rows hidden (SUBTOTAL leaves them out), shown again by a size, hidden by a size of 0;
+    // cells moved (the formulas that read them follow, on the other sheet too), a spill moved
+    // (laid out again where it goes), cells moved onto others.
+    let edits = [
+        r#"{"op":"hide","range":"7:8","hidden":true}"#,
+        r#"{"op":"size","range":"7:7","px":30}"#,
+        r#"{"op":"size","range":"9:9","px":0}"#,
+        r#"{"op":"hide","range":"9:9","hidden":false}"#,
+        r#"{"op":"move","from":"C2:C3","to":"K2"}"#,
+        r#"{"op":"move","from":"F1","to":"M5"}"#,
+        r#"{"op":"move","from":"A6:A7","to":"A2"}"#,
+    ];
+    let mut undos = Vec::new();
+    let mut file = bytes.clone();
+    for edit in edits {
+        let (undo, part) = page.edit(edit);
+        assert!(part, "{edit}");
+        undos.push(undo);
+        file = apply(&file, &Page::ops(edit)).unwrap();
+        let out = page.check();
+        assert_eq!(changed(&file, &out), Vec::<String>::new(), "{edit}");
+        if edit.contains("7:8") {
+            assert_eq!(page.shown("Sheet1", "D10"), "10");
+        }
+    }
+    assert_eq!(formula(&page, 0, 1, 3), "=B2*K2");
+    assert_eq!(formula(&page, 1, 1, 0), "=SUM(Sheet1!K2:K3)");
+    assert_eq!(page.shown("Sheet1", "M7"), "3");
+    // Cells a name refers to: the name follows (the names the page lists change: drawn whole).
+    let (undo, _) = page.edit(r#"{"op":"move","from":"B2:B3","to":"H2"}"#);
+    undos.push(undo);
+    file = apply(
+        &file,
+        &Page::ops(r#"{"op":"move","from":"B2:B3","to":"H2"}"#),
+    )
+    .unwrap();
+    let out = page.check();
+    assert_eq!(changed(&file, &out), Vec::<String>::new());
+    assert_eq!(page.shown("Sheet1", "E6"), "200");
+    let edited = contents(&page.data);
+    // Undone from the last: as it was, and so is its file.
+    let mut again = Vec::new();
+    while let Some(undo) = undos.pop() {
+        let (redo, _) = page.undo(undo);
+        again.push(redo);
+        page.check();
+    }
+    same(&contents(&page.data), &first);
+    let out = page.check();
+    same(&contents(&view(&out)), &contents(&view(&bytes)));
+    // And made again.
+    while let Some(redo) = again.pop() {
+        page.undo(redo);
+        page.check();
+    }
+    same(&contents(&page.data), &edited);
+    let out = page.check();
+    same(&contents(&view(&out)), &contents(&view(&file)));
 }
