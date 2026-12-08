@@ -2475,7 +2475,7 @@ export function twice(x: double): double { return x * 2; }
 
 /// `@udf` functions called from the formulas of the cells on the stand-in: those of the workbook
 /// and those the program writes, with a reference as a `Range` (or its value for a parameter of
-/// one value) and `Application.Caller`.
+/// one value), `Application.Caller` and `Application.Volatile`.
 #[test]
 fn formulas_call_the_udf_functions() {
     if !has_node() {
@@ -2487,6 +2487,8 @@ export function twice(x: double): double { return x * 2; }
 export function whereIs(r: Excel.Range): string { return r.address(false, false) + "@" + application.caller().address(false, false); }
 @udf
 export function fails(x: double): double { throw new Error("no"); }
+@udf
+export function readsB4(): double { application.volatile(); return Sheet1.range("B4").value; }
 export function main() {
     Sheet1.range("B2").value = 4;
     debug.print("F2", Sheet1.range("F2").value);
@@ -2498,6 +2500,10 @@ export function main() {
     debug.print("I2", Sheet1.range("I2").value);
     Sheet1.range("B3").value = 10;
     debug.print("G2", Sheet1.range("G2").value);
+    Sheet1.range("J2").formula = "=ReadsB4()";
+    debug.print("J2", Sheet1.range("J2").value);
+    Sheet1.range("B4").value = 7;
+    debug.print("J2", Sheet1.range("J2").value);
 }
 "#;
     let mut book = sales();
@@ -2506,7 +2512,15 @@ export function main() {
     let dir = project("udf-cells", &mut book, &[("src/calc.ras", src)]);
     let (code, out, err) = ras(&dir, &["run", "Calc.main"]);
     assert_eq!(code, 0, "{out}{err}");
-    for line in ["F2 80", "G2 11", "H2 A1:B2@H2", "I2 error", "G2 21"] {
+    for line in [
+        "F2 80",
+        "G2 11",
+        "H2 A1:B2@H2",
+        "I2 error",
+        "G2 21",
+        "J2 2",
+        "J2 7",
+    ] {
         assert!(out.contains(line), "{line}: {out}");
     }
     let _ = std::fs::remove_dir_all(&dir);

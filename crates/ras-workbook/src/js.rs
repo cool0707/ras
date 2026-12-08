@@ -500,6 +500,7 @@ pub const METHODS: &[&str] = &[
     "recalculate",
     "calculatedSheets",
     "udfResults",
+    "touchVolatile",
     "clear",
     "setNumberFormat",
     "usedRange",
@@ -1077,6 +1078,11 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
         }
         "calculatedSheets" => Ok(json!(b.calculated_sheets())),
         "udfResults" => b.udf_results(a.at(0)).map(|()| Json::Null),
+        // `Calculate`: the cells with volatile `@udf` calls are calculated too.
+        "touchVolatile" => {
+            b.touch_volatile();
+            none
+        }
         "clear" => {
             let (i, r) = a.sheet_range(b, 0)?;
             b.clear(i, r, a.b(5)).map(|()| Json::Null)
@@ -1366,11 +1372,16 @@ mod tests {
         }
     }
 
+    /// The functions of the tests (one list for the process: the tests run at once).
+    fn udf_names() {
+        Book::set_user_functions(&["RasTestTwice".to_string(), "RasTestTick".to_string()]);
+    }
+
     /// The program's `@udf` functions: the calls that wait are handed to the run time before the
     /// next method, and what they returned is kept for the same arguments.
     #[test]
     fn formulas_call_the_programs_functions() {
-        Book::set_user_functions(&["RasTestTwice".to_string()]);
+        udf_names();
         // The run time's part (`bookClass`): calls the function (twice the value) for the calls
         // handed to it, and the method again.
         let mut asked: Vec<Json> = Vec::new();
@@ -1426,6 +1437,68 @@ mod tests {
             asked[0]["args"],
             json!([{ "ref": [[0, 1, 1, 1, 1]], "value": 3.0 }])
         );
+    }
+
+    /// A function that called `Application.Volatile` is called again whenever the workbook
+    /// calculates (`Calculate` too); `CalculateFull` calls every function again.
+    #[test]
+    fn volatile_functions_are_called_whenever_the_workbook_calculates() {
+        udf_names();
+        let mut calls = 0;
+        let mut run = |b: &mut Book, method: &str, args: Vec<Json>| -> Json {
+            loop {
+                let out = call(b, method, &args).unwrap();
+                let Some(asked) = out.get("$udf").and_then(Json::as_array) else {
+                    return out;
+                };
+                calls += asked.len();
+                let results: Vec<Json> = asked
+                    .iter()
+                    .map(|c| json!([c["id"], calls, c["args"][0]["value"] == 1.0]))
+                    .collect();
+                call(b, "udfResults", &[json!(results)]).unwrap();
+                if let Some(then) = out.get("$then") {
+                    return then.clone();
+                }
+            }
+        };
+        let at = |c: u32| vec![json!(0), json!(1), json!(c), json!(1), json!(c)];
+        let with = |mut v: Vec<Json>, more: &[Json]| {
+            v.extend(more.iter().cloned());
+            v
+        };
+        let mut b = Book::new_book();
+        // B1 is volatile (its argument is 1), C1 is not.
+        run(
+            &mut b,
+            "setFormulas",
+            with(at(2), &[json!([["=RasTestTick(1)"]]), json!(false)]),
+        );
+        run(
+            &mut b,
+            "setFormulas",
+            with(at(3), &[json!([["=RasTestTick(2)"]]), json!(false)]),
+        );
+        let value =
+            |run: &mut dyn FnMut(&mut Book, &str, Vec<Json>) -> Json, b: &mut Book, c: u32| {
+                run(b, "get", with(at(c), &[json!("Value")]))[0][0].clone()
+            };
+        let b1 = value(&mut run, &mut b, 2);
+        let c1 = value(&mut run, &mut b, 3);
+        // A cell neither refers to: B1 is calculated again, C1 not.
+        run(&mut b, "setValues", with(at(5), &[json!([[1]])]));
+        assert_ne!(value(&mut run, &mut b, 2), b1);
+        assert_eq!(value(&mut run, &mut b, 3), c1);
+        // Nothing written: nothing calculated, until `Calculate`.
+        let b1 = value(&mut run, &mut b, 2);
+        assert_eq!(value(&mut run, &mut b, 2), b1);
+        run(&mut b, "touchVolatile", vec![]);
+        run(&mut b, "recalculate", vec![]);
+        assert_ne!(value(&mut run, &mut b, 2), b1);
+        assert_eq!(value(&mut run, &mut b, 3), c1);
+        // `CalculateFull`: both.
+        run(&mut b, "calculate", vec![]);
+        assert_ne!(value(&mut run, &mut b, 3), c1);
     }
 
     #[test]

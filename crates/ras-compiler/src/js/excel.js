@@ -257,6 +257,8 @@ module.exports = function createExcel(rt, addon, options) {
     const byHandle = new WeakMap();
     /** The cell whose formula calls the function that runs (`Application.Caller`, `ThisCell`). */
     let udfCaller = null;
+    /** The function that runs called `Application.Volatile`. */
+    let udfVolatile = false;
     const SCALARS = new Set(["string", "boolean", "byte", "short", "int", "long", "float", "double", "currency", "decimal", "date", "Date"]);
     /**
      * An argument of a formula's call as parameter `p` takes it: a reference is a `Range` unless
@@ -288,6 +290,8 @@ module.exports = function createExcel(rt, addon, options) {
             if (!f || !wb || !wb.$sheets[c.sheet]) return [c.id, { $t: "error", v: 2029 }];
             if (c.args.length > f.params.length && !f.params.some((p) => p.rest)) return [c.id, { $t: "error", v: 2015 }];
             const outer = udfCaller;
+            const outerVolatile = udfVolatile;
+            udfVolatile = false;
             try {
                 const args = c.args.map((a, i) => {
                     const p = f.params[Math.min(i, f.params.length - 1)];
@@ -296,11 +300,13 @@ module.exports = function createExcel(rt, addon, options) {
                 });
                 udfCaller = new Range(wb.$sheets[c.sheet], c.cell[0], c.cell[1], c.cell[0], c.cell[1]);
                 rt.ensureInit();
-                return [c.id, toBook(f.fn(...args))];
+                const value = toBook(f.fn(...args));
+                return [c.id, value, udfVolatile];
             } catch (e) {
-                return [c.id, { $t: "error", v: 2015 }];
+                return [c.id, { $t: "error", v: 2015 }, udfVolatile];
             } finally {
                 udfCaller = outer;
+                udfVolatile = outerVolatile;
             }
         });
     });
@@ -965,6 +971,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         Calculate() {
             clip = null;
+            book(() => this.$sheet.$wb.$book.touchVolatile());
             calculated(this.$sheet.$wb, true);
         }
 
@@ -2138,6 +2145,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         Calculate() {
             clip = null;
+            book(() => this.$wb.$book.touchVolatile());
             calculated(this.$wb, true);
         }
         Evaluate(text) {
@@ -5365,7 +5373,14 @@ module.exports = function createExcel(rt, addon, options) {
         }
         Calculate() {
             clip = null;
-            for (const b of this.$books.slice()) calculated(b, true);
+            for (const b of this.$books.slice()) {
+                book(() => b.$book.touchVolatile());
+                calculated(b, true);
+            }
+        }
+        /** `Application.Volatile` in a `@udf` function: its cell is calculated whenever the workbook calculates. Elsewhere nothing. */
+        Volatile(volatile) {
+            if (udfCaller !== null) udfVolatile = volatile === undefined || volatile === null ? true : rt.cbool(volatile);
         }
         CalculateFull() {
             clip = null;
@@ -5453,7 +5468,6 @@ module.exports = function createExcel(rt, addon, options) {
             if (opt(procedure) === undefined) this.$onKeys.delete(k);
             else this.$onKeys.set(k, rt.cstr(procedure));
         }
-        Volatile() {}
         /** `Quit`: the other Excel the program started ends once it has answered (`options.instance`); this one goes on. */
         Quit() {
             if (options.instance) options.instance.quit = true;

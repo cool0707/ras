@@ -7,7 +7,9 @@
 //! the program calls the functions and gives back what they returned (`udfResults`), and the
 //! cells that called them are calculated again with those values. A value is kept for the same
 //! call (cell, function, arguments), as Excel calls a function again only when its arguments
-//! change (`Application.Volatile` is not followed).
+//! change, unless it called `Application.Volatile`: then the cells that called it are calculated
+//! again (and the function called again) whenever the workbook calculates, as Excel's volatile
+//! functions are. `Application.CalculateFull` calls every function again.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
@@ -74,6 +76,8 @@ struct State {
     next_id: u64,
     /// A formula of the workbook called one of the functions.
     used: bool,
+    /// The cells whose calls of the functions were volatile (`Application.Volatile`).
+    volatile: HashSet<(usize, CellRef)>,
 }
 
 struct Asked {
@@ -129,6 +133,31 @@ impl Udfs {
     fn set_used(&self) {
         if let Ok(mut s) = self.state.lock() {
             s.used = true;
+        }
+    }
+
+    /// Forgets what the volatile calls returned (they are asked for again), and gives their cells.
+    fn forget_volatile(&self) -> Vec<(usize, CellRef)> {
+        let Ok(mut st) = self.state.lock() else {
+            return Vec::new();
+        };
+        if st.volatile.is_empty() {
+            return Vec::new();
+        }
+        let cells: Vec<(usize, CellRef)> = st.volatile.iter().copied().collect();
+        let prefixes: Vec<String> = cells
+            .iter()
+            .map(|(si, at)| format!("{si}!{},{}:", at.row, at.col))
+            .collect();
+        st.kept
+            .retain(|k, _| !prefixes.iter().any(|p| k.starts_with(p.as_str())));
+        cells
+    }
+
+    /// Forgets what every call returned (`CalculateFull`).
+    fn forget_all(&self) {
+        if let Ok(mut st) = self.state.lock() {
+            st.kept.clear();
         }
     }
 
@@ -299,9 +328,35 @@ impl Book {
         }
     }
 
+    /// The cells with volatile calls of the functions are calculated with what waits to be (when
+    /// something does, or `always`: `Application.Calculate`).
+    pub(super) fn udf_volatile(&mut self, always: bool) {
+        if !(always || self.rebuild || !self.pending.is_empty()) {
+            return;
+        }
+        if let Some(u) = &self.udfs {
+            let cells = u.forget_volatile();
+            self.pending.extend(cells);
+        }
+    }
+
+    /// `Application.Calculate` (and that of a sheet or a range): the cells with volatile calls of
+    /// the functions wait to be calculated.
+    pub fn touch_volatile(&mut self) {
+        self.udf_volatile(true);
+    }
+
+    /// `CalculateFull`: every function is called again.
+    pub(super) fn udf_forget(&mut self) {
+        if let Some(u) = &self.udfs {
+            u.forget_all();
+        }
+    }
+
     /// `udfResults`: what the program's functions returned for the calls `udf_calls` gave
-    /// (`[[id, value], …]`; a call left out is asked for again when the formula is calculated). The cells that called them are
-    /// calculated again (with their dependents, unless calculation is manual).
+    /// (`[[id, value, volatile], …]`; `volatile`: the function called `Application.Volatile`; a
+    /// call left out is asked for again when the formula is calculated). The cells that called
+    /// them are calculated again (with their dependents, unless calculation is manual).
     pub fn udf_results(&mut self, results: &Json) -> Result<()> {
         let Some(u) = self.udfs.clone() else {
             return Ok(());
@@ -321,6 +376,11 @@ impl Book {
                 };
                 let v = result_value(r.get(1).unwrap_or(&Json::Null))?;
                 st.kept.insert(a.key, v);
+                if r.get(2).and_then(Json::as_bool) == Some(true) {
+                    st.volatile.insert((a.sheet, a.at));
+                } else {
+                    st.volatile.remove(&(a.sheet, a.at));
+                }
                 if !cells.contains(&(a.sheet, a.at)) {
                     cells.push((a.sheet, a.at));
                 }

@@ -1112,6 +1112,7 @@ impl Book {
     /// The formulas that wait to be calculated again (`Application.Calculate`, and every read
     /// while calculation is automatic).
     pub fn recalculate(&mut self) {
+        self.udf_volatile(false);
         if self.rebuild {
             self.rebuild = false;
             self.pending.clear();
@@ -1129,6 +1130,7 @@ impl Book {
         if self.manual {
             return Vec::new();
         }
+        self.udf_volatile(false);
         let mut sheets: HashSet<usize> = HashSet::new();
         if self.rebuild {
             for (i, sh) in self.model.sheets.iter().enumerate() {
@@ -1169,6 +1171,7 @@ impl Book {
 
     /// `Application.CalculateFull`: every formula again.
     pub fn calculate(&mut self) {
+        self.udf_forget();
         self.pending.clear();
         self.rebuild = false;
         self.calc.recalc_all(&mut self.model);
