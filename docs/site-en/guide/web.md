@@ -33,10 +33,10 @@ web = true
 
 ## Opening and running
 
-1. Open the workbook with “Open…” (Ctrl+O), or drop it on the page (on the sheet too). Opening it does not run its macros. Hidden sheets have no tabs, as in Excel (“Unhide…” of a tab's context menu shows them).
+1. Open the workbook with “Open…” of the ribbon's “File” (Ctrl+O), or drop it on the page (on the sheet too). Opening it does not run its macros. Hidden sheets have no tabs, as in Excel (“Unhide…” of a tab's context menu shows them).
 2. “Enable macros” on the bar “Security warning: this workbook has macros” runs them (`Workbook_Open` is raised). Enable them only for a workbook you trust. With “Don't ask again for this workbook”, a workbook of the same content is not asked about again.
-3. Pressing the buttons and controls on the sheets, typing into cells and switching sheets run the macros and events as in Excel. “Macros…” (Alt+F8) runs a macro chosen from the list.
-4. “Save” (Ctrl+S, on the sheet too) saves it. Browsers that support it (Chrome, Edge) save over the file opened; others download it. The macros of the saved workbook run in Excel as before.
+3. Pressing the buttons and controls on the sheets, typing into cells and switching sheets run the macros and events as in Excel. “Macros…” of “File” (Alt+F8) runs a macro chosen from the list.
+4. “Save” of “File” (Ctrl+S, on the sheet too) saves it (“Save As…”: Ctrl+Shift+S). Browsers that support it (Chrome, Edge) save over the file opened; others download it. The macros of the saved workbook run in Excel as before.
 
 With the macros running, the workbook can be edited as it is: formats, pastes, inserted rows, sorts, new sheets and the like (Ctrl+Z undoes them). Typing into cells, and pastes and fills that change the contents of cells, raise the `Change` event. When a macro changes the workbook, the edits made before it can no longer be undone (as in Excel).
 
@@ -49,9 +49,9 @@ The bar at the top of the page (the question about the macros, notes) closes wit
 - When the workbook has the ribbon of a `ribbon.xml`, its tabs are on the ribbon. Its buttons run the `@ribbon` functions, and what `getLabel` and the like give changes as in Excel (`ribbonUI().invalidate()` draws them again). The pictures of the buttons (`imageMso`) are not drawn: they all have the same mark.
 - A key given to `Application.OnKey`, pressed on the sheet, runs its macro (before the page's keys such as Ctrl+S).
 - When a macro chooses a file with `Application.GetOpenFilename` or `FileDialog`, a dialog says “The macro wants to open a file”: choose it with “Choose…”. The file is only used in the page.
-- The files a macro makes with `SaveAs`, `SaveCopyAs` and the like can be downloaded from “Files” at the top of the page. A file named with `GetSaveAsFilename` is downloaded when it is saved. A macro's `ThisWorkbook.Save` is the page's “Save”.
+- The files a macro makes with `SaveAs`, `SaveCopyAs` and the like can be downloaded from “Files the macros made” of the ribbon's “File”. A file named with `GetSaveAsFilename` is downloaded when it is saved. A macro's `ThisWorkbook.Save` is the page's “Save”.
 
-The output of `debug.print` and the errors of the macros are in “Output”.
+The output of `debug.print` and the errors of the macros are in “Show Output” of “File”.
 
 ### Printing
 

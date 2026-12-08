@@ -255,7 +255,7 @@ fn contents(data: &Json) -> Vec<Json> {
             .iter()
             .map(|c| {
                 let mut o = serde_json::Map::new();
-                for key in ["r", "c", "t", "f", "k", "x", "v", "n", "sn"] {
+                for key in ["r", "c", "t", "f", "k", "x", "v", "n", "sn", "rt"] {
                     if let Some(v) = c.get(key) {
                         o.insert(key.into(), v.clone());
                     }
@@ -416,6 +416,54 @@ fn edits_are_undone_and_made_again() {
     page.check();
     page.undo(c);
     assert_eq!(page.shown("Sheet1", "D4"), "1400");
+    page.check();
+}
+
+/// The runs of the text of a cell as the page shows them (`rt`), or null.
+fn runs_shown(data: &Json, sheet: &str, at: &str) -> Json {
+    let at = CellRef::parse(at).unwrap();
+    data["sheets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == sheet)
+        .and_then(|s| {
+            s["cells"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["r"] == at.row && c["c"] == at.col)
+        })
+        .and_then(|c| c.get("rt").cloned())
+        .unwrap_or(Json::Null)
+}
+
+#[test]
+fn characters_given_formats_are_made_in_place_and_undone() {
+    let bytes = plain();
+    let mut page = Page::open(&bytes);
+    let first = normal(&page.data);
+    // Part of the text made bold (`set` with `runs`), in a large workbook not written again.
+    let edit = r#"{"op":"set","range":"A2","text":"りんご","runs":[{"t":"り"},{"t":"んご","f":{"b":true}}]}"#;
+    let (undo, part) = page.edit(edit);
+    assert!(part);
+    assert_eq!(page.shown("Sheet1", "A2"), "りんご");
+    assert!(runs_shown(&page.data, "Sheet1", "A2").is_array());
+    let out = page.check();
+    // The file is the one the edit of the file gives.
+    let file = apply(&bytes, &Page::ops(edit)).unwrap();
+    assert_eq!(changed(&file, &out), Vec::<String>::new());
+    // Undone: plain text again; made again.
+    let (redo, _) = page.undo(undo);
+    assert!(runs_shown(&page.data, "Sheet1", "A2").is_null());
+    assert_eq!(normal(&page.data), first);
+    page.check();
+    page.undo(redo);
+    assert!(runs_shown(&page.data, "Sheet1", "A2").is_array());
+    page.check();
+    // Typed again without runs: plain.
+    page.edit(r#"{"op":"set","range":"A2","text":"りんご"}"#);
+    assert!(runs_shown(&page.data, "Sheet1", "A2").is_null());
     page.check();
 }
 

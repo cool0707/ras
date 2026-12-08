@@ -108,6 +108,150 @@
 .output-text .stderr {
     color: var(--stderr);
 }
-#output-toggle[aria-pressed="true"] {
+
+/* The title bar, as Excel's: of the ribbon's gray (the workbook's page draws its ribbon on
+   --chrome: #f3f3f3, #2b2b2b dark), without a line under it, the logo and the workbook's name. */
+.webapp {
+    --chrome: #f3f3f3;
+}
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .webapp {
+        --chrome: #2b2b2b;
+    }
+}
+.webapp .titlebar {
+    flex-wrap: nowrap;
+    gap: 10px;
+    min-height: 40px;
+    padding: 6px 14px;
+    background: var(--chrome);
+    border-bottom: none;
+}
+.webapp .titlebar .logo {
+    width: 20px;
+    height: 20px;
+    flex: none;
+}
+.webapp .titlebar .book-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    font-weight: 600;
+}
+.webapp .book-frames,
+.webapp .book {
+    background: var(--chrome);
+}
+.welcome-links {
+    font-size: 13px;
+}
+
+/* The ribbon's ファイル menu, under its tab. */
+.file-menu {
+    position: fixed;
+    z-index: 1000;
+    min-width: 240px;
+    padding: 4px;
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+    font-size: 13px;
+}
+.file-item {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    width: 100%;
+    padding: 7px 12px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.file-item:hover:not(:disabled),
+.file-item:focus-visible {
     background: var(--accent-soft);
+    outline: none;
+}
+.file-item:disabled {
+    opacity: 0.45;
+}
+.file-label {
+    flex: 1;
+}
+.file-key {
+    color: var(--muted);
+    font-size: 12px;
+}
+.file-sep {
+    height: 1px;
+    margin: 4px 8px;
+    background: var(--line);
+}
+
+/* The busy circle over the workbook. */
+.busy {
+    position: absolute;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: color-mix(in srgb, var(--bg) 35%, transparent);
+    cursor: progress;
+}
+.busy[hidden] {
+    display: none;
+}
+/* (Not over a dialog or a form of the macros: the program waits for them.) */
+body:has(dialog[open]) .busy,
+body:has(.form-layer > *) .busy {
+    display: none;
+}
+.busy-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 20px 24px;
+    border-radius: 12px;
+    background: var(--panel);
+    box-shadow: var(--shadow);
+}
+.busy-ring {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 4px solid color-mix(in srgb, var(--accent) 22%, transparent);
+    border-top-color: var(--accent);
+    animation: busy-turn 0.8s linear infinite;
+    will-change: transform;
+}
+.busy-text {
+    font-size: 13px;
+    color: var(--muted);
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.busy-text:empty {
+    display: none;
+}
+@keyframes busy-turn {
+    to {
+        transform: rotate(360deg);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .busy-ring {
+        animation-duration: 2.4s;
+    }
 }

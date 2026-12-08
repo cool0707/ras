@@ -518,6 +518,18 @@
         const tabs = ribbon.appendChild(el("div", "rtabs"));
         tabs.setAttribute("role", "tablist");
         const body = ribbon.appendChild(el("div", "rbody"));
+        // ファイル (RAS on web, `window.RAS_FILE_MENU`): the page that holds this one opens its
+        // menu (open, save, the macros…) under the tab, as Excel's ファイル.
+        if (window.RAS_FILE_MENU && vscode) {
+            const file = tabs.appendChild(el("button", "rtab file", T("ファイル", "File")));
+            file.type = "button";
+            file.setAttribute("aria-haspopup", "menu");
+            file.addEventListener("click", () => {
+                if (entry) commit(null);
+                const r = file.getBoundingClientRect();
+                vscode.postMessage({ type: "fileMenu", x: r.left, y: r.bottom });
+            });
+        }
         // The grid keeps the keys: a click on a button does not take them.
         ribbon.addEventListener("mousedown", (e) => {
             if (!e.target.closest("select, input")) e.preventDefault();

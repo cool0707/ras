@@ -457,6 +457,8 @@ impl Live {
     pub fn takes(ops: &[Op]) -> bool {
         let cells = |op: &Op| {
             matches!(op, Op::Set { .. } | Op::Values { .. } | Op::Clear { .. })
+                // (The characters' formats of the text typed: `set` with `runs`.)
+                || matches!(op, Op::Rich { range, .. } if range.count() <= FORMATS_MOST)
                 || styles(op).is_some()
                 || pastes(op)
                 || moves(op)
@@ -492,9 +494,9 @@ impl Live {
     /// The cells the edit `op` writes to.
     fn target(book: &Book, op: &Op) -> Result<Option<(usize, RangeRef)>> {
         Ok(match op {
-            Op::Set { sheet, range, .. } | Op::Clear { sheet, range } => {
-                Some((sheet_index(book, sheet)?, *range))
-            }
+            Op::Set { sheet, range, .. }
+            | Op::Clear { sheet, range }
+            | Op::Rich { sheet, range, .. } => Some((sheet_index(book, sheet)?, *range)),
             Op::Fill { sheet, .. }
             | Op::ClearFormats { sheet, .. }
             | Op::Merge { sheet, .. }
@@ -747,6 +749,10 @@ fn run_ops(
             }
         }
         run(book, op, written, &mut moved)?;
+        // (The runs are the file's cells' only: their cells drawn again, the text the same.)
+        if let Op::Rich { sheet, range, .. } = op {
+            book.mark_changed(sheet_index(book, sheet)?, *range);
+        }
         // (The cells are not noted as written to where their formats only differ.)
         if pastes(op)
             && let Some((si, range)) = Live::target(book, op)?

@@ -16,19 +16,11 @@
 <link rel="stylesheet" href="webapp.css">
 </head>
 <body class="webapp">
-<header class="bar">
-  <div class="brand"><img class="logo" src="icon.png" alt="" width="26" height="26"><span>RAS on web</span></div>
-  <div class="group">
-    <button id="open" title="ブックを開く（Ctrl+O）" data-i18n-title="Open a workbook (Ctrl+O)" data-i18n="Open…">開く…</button>
-    <button id="save" title="ブックを保存する（Ctrl+S）" data-i18n-title="Save the workbook (Ctrl+S)" data-i18n="Save" disabled>保存</button>
-    <button id="macros" title="マクロの一覧から実行する（Alt+F8）" data-i18n-title="Run a macro from the list (Alt+F8)" data-i18n="Macros…" disabled>マクロ…</button>
-    <button id="files" title="マクロが作ったファイルをダウンロードする" data-i18n-title="Download the files the macros made" hidden>ファイル</button>
-    <button id="output-toggle" title="プログラムの出力（debug.print）とエラーを表示する" data-i18n-title="Show the program's output (debug.print) and errors" aria-pressed="false" data-i18n="Output">出力</button>
-  </div>
+<!-- The title bar, as Excel's: the logo and the workbook's name, of the ribbon's gray. What
+     was on it (open, save, the macros, the output) is in the ribbon's ファイル menu. -->
+<header class="bar titlebar">
+  <img class="logo" src="icon.png" alt="RAS on web" width="20" height="20">
   <span id="book-name" class="book-name"></span>
-  <nav class="links" aria-label="関連ページ" data-i18n-aria-label="Related pages">
-    <a class="link" href="./" data-i18n="Playground">プレイグラウンド</a>
-  </nav>
 </header>
 <div id="notice" class="notice" role="status" hidden>
   <span id="notice-text" class="notice-text"></span>
@@ -40,8 +32,11 @@
     <h1 data-i18n="Open a workbook made with RAS">RAS で作ったブックを開く</h1>
     <p data-i18n="Open a macro-enabled workbook written with ras pack --web, or drop it here. Its macros run in this page, without Excel. The workbook is not sent anywhere.">ras pack --web で書き込んだマクロ有効ブックを開くか、ここにドロップしてください。マクロは Excel なしでこのページの中で動きます。ブックはどこにも送られません。</p>
     <p><button id="welcome-open" class="primary" data-i18n="Open…">開く…</button></p>
+    <p class="welcome-links"><a class="link" href="./" data-i18n="Playground">プレイグラウンド</a></p>
   </section>
   <div id="book-frames" class="book-frames" hidden><iframe id="book" class="book" title="ブック" data-i18n-title="Workbook" sandbox="allow-scripts allow-modals" allow="local-fonts"></iframe></div>
+  <!-- A long task (a workbook read, drawn, saved; the macros compiled): the circle turns while it runs. -->
+  <div id="busy" class="busy" hidden><div class="busy-box"><div class="busy-ring" aria-hidden="true"></div><span id="busy-text" class="busy-text"></span></div></div>
   <section id="output-panel" class="output-panel" hidden>
     <div class="output-head"><span data-i18n="Output">出力</span><span class="spacer"></span><button id="output-clear" data-i18n="Clear">クリア</button><button id="output-close" aria-label="閉じる" data-i18n-aria-label="Close">×</button></div>
     <pre id="output" class="output-text"></pre>
@@ -63,6 +58,8 @@
     <div class="dialog-buttons"><button value="cancel" data-i18n="Cancel">キャンセル</button></div>
   </form>
 </dialog>
+<!-- The ribbon's ファイル menu: opened under its tab (posted by the workbook's page). -->
+<div id="file-menu" class="file-menu" role="menu" hidden></div>
 <div id="toast" class="toast" role="alert" hidden></div>
 <script type="module" src="webapp.js"></script>
 </body>

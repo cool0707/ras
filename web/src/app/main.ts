@@ -194,7 +194,124 @@ function print(text: string, stream: "stdout" | "stderr" = "stdout") {
 
 function showOutput(on: boolean) {
     $("output-panel").hidden = !on;
-    $("output-toggle").setAttribute("aria-pressed", String(on));
+}
+
+// ---------------------------------------------------------------------------- the busy circle
+
+/**
+ * The circle shown over the workbook while a long task runs (a workbook read and drawn, saved,
+ * its macros compiled). Most of them run on the page's thread, which draws nothing meanwhile:
+ * the circle turns all the same (an animation of `transform`, which the browser runs apart from
+ * the page), once it was painted before the task starts (`busy`).
+ */
+let busyCount = 0;
+function busyOn(text = "") {
+    // (A task within another one keeps what the first one says, unless it says something.)
+    if (text || !busyCount) $("busy-text").textContent = text;
+    busyCount++;
+    $("busy").hidden = false;
+}
+function busyOff() {
+    busyCount = Math.max(0, busyCount - 1);
+    if (!busyCount) $("busy").hidden = true;
+}
+/** Once what was shown is painted (before a task that keeps the page's thread). */
+const painted = () => new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+/** `task` run with the circle shown (painted first). */
+async function busy<T>(task: () => T | Promise<T>, text = ""): Promise<T> {
+    busyOn(text);
+    try {
+        await painted();
+        return await task();
+    } finally {
+        busyOff();
+    }
+}
+/** `task` (one that waits, the page staying free: the program's worker) with the circle shown once it takes a while. */
+async function busyLater<T>(task: Promise<T>, after = 400): Promise<T> {
+    let on = false;
+    const timer = window.setTimeout(() => {
+        on = true;
+        busyOn();
+    }, after);
+    try {
+        return await task;
+    } finally {
+        clearTimeout(timer);
+        if (on) busyOff();
+    }
+}
+/**
+ * The page of the workbook being made (`renderBook`), with the circle shown until it says it
+ * is ready (parsing a large workbook's page takes a while too): at most a minute.
+ */
+let busyFrame: { frame: Window | null; timer: number } | null = null;
+function busyUntilReady(frame: Window | null) {
+    if (busyFrame) {
+        busyFrame.frame = frame;
+        return;
+    }
+    busyOn();
+    const b = { frame, timer: 0 };
+    b.timer = window.setTimeout(() => readyFrame(b.frame), 60000);
+    busyFrame = b;
+}
+function readyFrame(frame: Window | null) {
+    const b = busyFrame;
+    if (!b || (frame !== b.frame && frame !== null)) return;
+    clearTimeout(b.timer);
+    busyFrame = null;
+    busyOff();
+}
+
+// ---------------------------------------------------------------------------- the ファイル menu
+
+/** The ribbon's ファイル menu, opened under its tab (`x`, `y` in the workbook's page `frame`). */
+function openFileMenu(frame: Window, x: number, y: number) {
+    const box = $("file-menu");
+    const iframe = [...document.querySelectorAll("iframe")].find((f) => f.contentWindow === frame);
+    const at = iframe?.getBoundingClientRect();
+    const item = (label: string, key: string, act: () => void, disabled = false) => {
+        const b = el("button", "file-item");
+        b.type = "button";
+        b.setAttribute("role", "menuitem");
+        b.append(el("span", "file-label", label));
+        if (key) b.append(el("span", "file-key", key));
+        b.disabled = disabled;
+        b.onclick = () => {
+            closeFileMenu();
+            act();
+        };
+        return b;
+    };
+    const sep = () => el("div", "file-sep");
+    const items: HTMLElement[] = [
+        item(t("開く…", "Open…"), "Ctrl+O", () => void chooseFile()),
+        item(t("保存", "Save"), "Ctrl+S", () => void saveBook(), !book),
+        item(t("名前を付けて保存…", "Save As…"), "Ctrl+Shift+S", () => void saveBook(true), !book),
+        item(t("印刷…", "Print…"), "Ctrl+P", () => frame.postMessage({ type: "print", sheet: null, how: "preview", pages: null }, "*"), !book),
+        sep(),
+        item(t("マクロ…", "Macros…"), "Alt+F8", () => void runMacro(), !program),
+    ];
+    if (macroFiles.size) items.push(item(t(`マクロが作ったファイル（${macroFiles.size}）…`, `Files the macros made (${macroFiles.size})…`), "", () => void downloadFiles()));
+    items.push(
+        item($("output-panel").hidden ? t("出力を表示", "Show Output") : t("出力を隠す", "Hide Output"), "", () => showOutput($("output-panel").hidden)),
+        sep(),
+        item(t("プレイグラウンド", "Playground"), "", () => window.open("./", "_blank", "noopener")),
+    );
+    box.replaceChildren(...items);
+    box.hidden = false;
+    const left = (at?.left ?? 0) + x;
+    const top = (at?.top ?? 0) + y + 2;
+    box.style.left = `${Math.max(4, Math.min(left, window.innerWidth - box.offsetWidth - 4))}px`;
+    box.style.top = `${Math.max(4, Math.min(top, window.innerHeight - box.offsetHeight - 4))}px`;
+    (box.querySelector("button:not(:disabled)") as HTMLElement | null)?.focus();
+}
+
+function closeFileMenu() {
+    const box = $("file-menu");
+    if (box.hidden) return;
+    box.hidden = true;
 }
 
 function setDirty(on: boolean) {
@@ -214,8 +331,6 @@ function renderTitle() {
               : name
         : "";
     document.title = book ? `${name} - RAS on web` : "RAS on web";
-    $<HTMLButtonElement>("save").disabled = !book;
-    $<HTMLButtonElement>("macros").disabled = !program;
 }
 
 // ---------------------------------------------------------------------------- opening
@@ -241,6 +356,16 @@ function trust(sha: string) {
 
 async function openFile(file: File, handle: FileSystemFileHandle | null = null) {
     if (dirty && !confirm(t(`${book?.name} の変更は保存されていません。破棄して ${file.name} を開きますか？`, `The changes to ${book?.name} are not saved. Discard them and open ${file.name}?`))) return;
+    busyOn(t(`${file.name} を開いています…`, `Opening ${file.name}…`));
+    try {
+        await painted();
+        await readFile(file, handle);
+    } finally {
+        busyOff();
+    }
+}
+
+async function readFile(file: File, handle: FileSystemFileHandle | null) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     // (Read as the page draws it: a file that cannot be read is refused before the workbook open
     // is left, and the page drawn first is drawn of what was read.)
@@ -433,14 +558,17 @@ async function enableMacros(remember: boolean) {
     const texts = web.files!.filter((f): f is { path: string; text: string } => "text" in f);
     // (The program finds its workbook by ras.toml's `workbook`, which the embedding leaves out.)
     const toml = withWorkbook(tomlOf(book) ?? "", book.name);
-    const input = {
-        files: texts.filter((f) => f.path.endsWith(".ras") || /^forms\/[^/]+\.form\.json$/i.test(f.path)),
-        toml,
-        sheets: codeNames(settle()),
-        sheetControls: JSON.parse(sheetControls(book.bytes)) ?? undefined,
-        js: true,
-    };
-    const out = JSON.parse(compile(JSON.stringify(input))) as {
+    const of = book;
+    const out = (await busy(() => {
+        const input = {
+            files: texts.filter((f) => f.path.endsWith(".ras") || /^forms\/[^/]+\.form\.json$/i.test(f.path)),
+            toml,
+            sheets: codeNames(settle()),
+            sheetControls: JSON.parse(sheetControls(of.bytes)) ?? undefined,
+            js: true,
+        };
+        return JSON.parse(compile(JSON.stringify(input)));
+    }, t("マクロを準備しています…", "Preparing the macros…"))) as {
         diagnostics: { path: string | null; line: number; col: number; severity: string; code: string; message: string }[];
         js: { path: string; text: string }[] | null;
         entries: string[];
@@ -465,8 +593,9 @@ async function enableMacros(remember: boolean) {
     const warnings = freshnessLines(web);
     notice(warnings.length ? warnings.join("\n") : null);
     renderTitle();
+    if (book !== of) return;
     try {
-        await startSession();
+        await busy(() => startSession(), t("マクロを開始しています…", "Starting the macros…"));
     } catch (e) {
         notice(t(`マクロを開始できませんでした: ${String((e as Error).message || e)}`, `Could not start the macros: ${String((e as Error).message || e)}`), "error");
         showOutput(true);
@@ -842,7 +971,7 @@ async function runMacro() {
     if (!session) await startSession();
     const s = session;
     if (!s) return;
-    const r = await request(s, { op: "run", entry: entries[i] });
+    const r = await busyLater(request(s, { op: "run", entry: entries[i] }));
     if (session !== s) return;
     if (r.exited) {
         endSession(t("マクロのプログラムが終了しました。", "The program of the macros ended."));
@@ -963,13 +1092,16 @@ function renderBook(given: string | null = null) {
         }
         html = viewPageOf(json);
     }
-    // (Before the page's own script: what it kept when it was drawn last.)
-    if (viewState !== null) html = html.replace('<script id="ras-data" ', () => `<script>window.RAS_VIEW_STATE = ${JSON.stringify(viewState).replace(/</g, "\\u003c")};</script>\n<script id="ras-data" `);
+    // (Before the page's own script: what it kept when it was drawn last; the ribbon's ファイル
+    // tab, whose menu this page opens.)
+    const state = viewState !== null ? `window.RAS_VIEW_STATE = ${JSON.stringify(viewState).replace(/</g, "\\u003c")}; ` : "";
+    html = html.replace('<script id="ras-data" ', () => `<script>${state}window.RAS_FILE_MENU = true;</script>\n<script id="ras-data" `);
     incoming?.remove();
     incoming = null;
     if (!shown.srcdoc || !shown.offsetParent) {
         shown.srcdoc = html;
         drawn = { key, frame: shown.contentWindow, ready: false, sheets };
+        if (json !== null) busyUntilReady(shown.contentWindow);
         return;
     }
     const next = shown.cloneNode(false) as HTMLIFrameElement;
@@ -992,6 +1124,7 @@ function renderBook(given: string | null = null) {
     incoming = next;
     shown.after(next);
     drawn = { key, frame: next.contentWindow, ready: false, sheets };
+    if (json !== null) busyUntilReady(next.contentWindow);
 }
 
 /** What the page drawn is for: the workbook, the program, its mode. */
@@ -1162,6 +1295,12 @@ async function edit(ops: unknown, frame: Window | null) {
     const s = session;
     if (typing(list) && (await inPlace(s, list, frame))) return;
     if (session !== s) return;
+    // (Made on the workbook's file, written and read again: a while for a large workbook.)
+    await busy(() => editFile(s, list, shownOnly, frame));
+}
+
+async function editFile(s: Session | null, list: EditOp[], shownOnly: boolean, frame: Window | null) {
+    if (!book || session !== s) return;
     if (!s) {
         const before = settle();
         const bytes = editBook(before, JSON.stringify(list));
@@ -1200,7 +1339,7 @@ async function inPlace(s: Session | null, list: EditOp[], frame: Window | null):
         showLive(out);
         return true;
     }
-    const r = await request(s, { op: "edit", edits: JSON.stringify(list), changes: changesOf(list) });
+    const r = await busyLater(request(s, { op: "edit", edits: JSON.stringify(list), changes: changesOf(list) }));
     if (session !== s) return true;
     if (r.reply.refused) throw new Error(r.reply.refused);
     if (!r.exited && r.reply.taken === false) return false;
@@ -1266,7 +1405,7 @@ async function ribbon(m: Record<string, unknown>, frame: Window) {
         }
     }
     if (m.action) {
-        const r = await request(s, { op: "ribbon", action: m.action });
+        const r = await busyLater(request(s, { op: "ribbon", action: m.action }), 600);
         if (session !== s) return;
         if (r.exited) return endSession(t("マクロのプログラムが終了しました。", "The program of the macros ended."));
         changed(s, r.reply, r.snapshot, frame);
@@ -1304,7 +1443,12 @@ async function undo(redo: boolean, frame: Window) {
         if (again !== null) to.push({ kept: again });
         return;
     }
-    const bytes = step.bytes;
+    await busy(() => undoFile(step.bytes, s, to, from, step, frame));
+}
+
+/** Undo (redo) of an edit made on the workbook's file: the file before it read again. */
+async function undoFile(bytes: Uint8Array, s: Session | null, to: Step[], from: Step[], step: Step, frame: Window) {
+    if (!book) return;
     let now: Uint8Array;
     try {
         now = await current();
@@ -1340,6 +1484,10 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         viewState = m.state ?? null;
         return;
     }
+    if (m.type === "fileMenu") {
+        openFileMenu(frame, Number(m.x) || 0, Number(m.y) || 0);
+        return;
+    }
     if (m.type === "shortcut") {
         // (Ctrl+S, Ctrl+Shift+S, Ctrl+O, Alt+F8 pressed on the sheet: the page's, not the browser's.)
         if (m.key === "save" || m.key === "saveAs") await saveBook(m.key === "saveAs");
@@ -1359,7 +1507,7 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         // A key `Application.OnKey` takes, pressed on the sheet: its macro runs.
         const s = session;
         if (!s || typeof m.key !== "string") return;
-        const r = await request(s, { op: "key", key: m.key });
+        const r = await busyLater(request(s, { op: "key", key: m.key }), 600);
         if (session !== s) return;
         if (r.exited) return endSession(t("マクロのプログラムが終了しました。", "The program of the macros ended."));
         changed(s, r.reply, r.snapshot, frame);
@@ -1378,6 +1526,7 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         return;
     }
     if (m.type === "ready") {
+        readyFrame(frame);
         if (drawn && drawn.frame === frame) {
             drawn.ready = true;
             fillLater(true);
@@ -1413,7 +1562,7 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         const s = session;
         if (!s) return fail(t("実行モードではありません。", "Not in run mode."));
         const { type: _type, id, ...req } = m;
-        const r = await request(s, req);
+        const r = await busyLater(request(s, req), 600);
         if (session !== s) return;
         if (r.exited) {
             endSession(t("マクロのプログラムが終了しました。マクロを止めて編集を続けます。", "The program of the macros ended. Editing goes on with the macros stopped."));
@@ -1471,11 +1620,8 @@ function wrote(f: WrittenFile) {
     renderFiles();
 }
 
-function renderFiles() {
-    const b = $("files");
-    b.hidden = macroFiles.size === 0;
-    b.textContent = t(`ファイル（${macroFiles.size}）`, `Files (${macroFiles.size})`);
-}
+/** (The ファイル menu lists them when it is opened.) */
+function renderFiles() {}
 
 /** ［ファイル］: one of the files the program wrote, downloaded. */
 async function downloadFiles() {
@@ -1642,17 +1788,21 @@ async function saveBook(as = false, byMacro = false) {
         if (!handle && picker && !byMacro) {
             handle = await picker({ suggestedName: book.name, types: [{ description: t("Excel マクロ有効ブック", "Excel Macro-Enabled Workbook"), accept: { [XLSM]: [".xlsm"] } }] });
         }
-        const bytes = await savedBytes();
-        if (!bytes || book !== of) return;
-        if (handle) {
-            const w = await (handle as unknown as { createWritable(): Promise<{ write(d: BufferSource): Promise<void>; close(): Promise<void> }> }).createWritable();
-            await w.write(bytes as BufferSource);
-            await w.close();
-            book.handle = handle;
-            book.name = handle.name;
-        } else {
-            download(book.name, bytes, XLSM);
-        }
+        const saved = await busy(async () => {
+            const bytes = await savedBytes();
+            if (!bytes || book !== of) return false;
+            if (handle) {
+                const w = await (handle as unknown as { createWritable(): Promise<{ write(d: BufferSource): Promise<void>; close(): Promise<void> }> }).createWritable();
+                await w.write(bytes as BufferSource);
+                await w.close();
+                of.handle = handle;
+                of.name = handle.name;
+            } else {
+                download(of.name, bytes, XLSM);
+            }
+            return true;
+        }, t("保存しています…", "Saving…"));
+        if (!saved) return;
     } catch (e) {
         if ((e as Error).name === "AbortError") return;
         toast(t(`保存できませんでした: ${(e as Error).message}`, `Could not save: ${(e as Error).message}`));
@@ -1700,12 +1850,25 @@ async function main() {
     setLanguage(lang);
     await loadVersions();
     renderTitle();
-    $("open").onclick = () => void chooseFile();
     $("welcome-open").onclick = () => void chooseFile();
-    $("save").onclick = () => void saveBook();
-    $("macros").onclick = () => void runMacro();
-    $("files").onclick = () => void downloadFiles();
-    $("output-toggle").onclick = () => showOutput($("output-panel").hidden);
+    // The ファイル menu closes with a click elsewhere (in the workbook's page too: this one is left), Esc.
+    document.addEventListener("mousedown", (e) => {
+        if (!$("file-menu").contains(e.target as Node)) closeFileMenu();
+    });
+    window.addEventListener("blur", closeFileMenu);
+    window.addEventListener("resize", closeFileMenu);
+    $("file-menu").addEventListener("keydown", (e) => {
+        const list = [...$("file-menu").querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+        const i = list.indexOf(document.activeElement as HTMLButtonElement);
+        if (e.key === "Escape") {
+            e.preventDefault();
+            closeFileMenu();
+            $<HTMLIFrameElement>("book").contentWindow?.focus();
+        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            list[(i + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length]?.focus();
+        }
+    });
     $("output-close").onclick = () => showOutput(false);
     $("notice-close").onclick = () => ($("notice").hidden = true);
     $("output-clear").onclick = () => ($("output").textContent = "");
