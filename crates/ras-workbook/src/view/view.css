@@ -821,6 +821,8 @@ td.frz { position: sticky; z-index: 2; background-color: #fff; }
 td.fzr.fzc { z-index: 4; }
 .refs > [data-pin], .objs > [data-pin], .sheetwrap > textarea[data-pin], .sheetwrap > .editor[data-pin], .sheetwrap > .paint[data-pin] { z-index: 3; }
 .refs > [data-pin="yx"], .objs > [data-pin="yx"], .sheetwrap > textarea[data-pin="yx"], .sheetwrap > .editor[data-pin="yx"], .sheetwrap > .paint[data-pin="yx"] { z-index: 5; }
+/* A file dragged over the page (RAS on web opens a workbook dropped on it). */
+body.dropping::after { content: ""; position: fixed; inset: 4px; border: 2px dashed #217346; border-radius: 6px; background: rgba(33, 115, 70, .06); pointer-events: none; z-index: 10000; }
 .frzline { position: absolute; background: #9b9b9b; pointer-events: none; }
 .frzline.h { left: 0; height: 1px; }
 .frzline.v { top: 0; width: 1px; }

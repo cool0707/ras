@@ -770,6 +770,42 @@
         }
     });
 
+    // Where the workbook is used as in Excel (`data.excel`: RAS on web), the page that holds
+    // this one saves it, opens another and lists the macros, as Excel's keys do (not the
+    // browser: Ctrl+S would save this page), and opens a workbook dropped on the sheet.
+    if (data.excel && vscode) {
+        window.addEventListener(
+            "keydown",
+            (e) => {
+                const mod = e.ctrlKey || e.metaKey;
+                const k = e.key.toLowerCase();
+                const key = mod && !e.altKey && k === "s" ? (e.shiftKey ? "saveAs" : "save") : mod && !e.altKey && !e.shiftKey && k === "o" ? "open" : e.altKey && !mod && e.key === "F8" ? "macros" : null;
+                if (!key) return;
+                e.preventDefault();
+                e.stopPropagation();
+                vscode.postMessage({ type: "shortcut", key });
+            },
+            true,
+        );
+        const files = (e) => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+        document.addEventListener("dragover", (e) => {
+            if (!files(e)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+            document.body.classList.add("dropping");
+        });
+        document.addEventListener("dragleave", (e) => {
+            if (!e.relatedTarget) document.body.classList.remove("dropping");
+        });
+        document.addEventListener("drop", (e) => {
+            document.body.classList.remove("dropping");
+            const file = e.dataTransfer && e.dataTransfer.files[0];
+            if (!file) return;
+            e.preventDefault();
+            vscode.postMessage({ type: "openFile", file });
+        });
+    }
+
     const total = Object.values(changes).reduce((n, list) => n + list.length, 0);
     if (data.diff) {
         $("summary").textContent = total || data.diff.structure.length ? T(`${data.diff.before} からの変更: セル ${total} 個`, `Changes since ${data.diff.before}: ${total} cells`) : T(`${data.diff.before} からの変更はありません`, `No changes since ${data.diff.before}`);
@@ -942,7 +978,7 @@
             [T("シート見出しの色…", "Tab Color…"), () => openColors(b, "tab", T("色なし", "No Color"), (color) => postEdit([{ op: "tabColor", sheet: sheet.name, color }])), ""],
             null,
             [T("非表示", "Hide"), () => hideSheet(sheet), ""],
-            ...(data.sheets.some((s) => s.visible !== "visible") ? [[T("再表示…", "Unhide…"), askUnhideSheets, ""]] : []),
+            ...(data.sheets.some(unhidable) ? [[T("再表示…", "Unhide…"), askUnhideSheets, ""]] : []),
         ]);
     }
     // A tab colored: filled with its color made a little lighter (the name in black or white,
@@ -969,6 +1005,8 @@
         if (n) b.appendChild(el("span", "badge", String(n)));
     }
     for (const sheet of data.sheets) {
+        // (Where the workbook is used as in Excel, a hidden sheet has no tab.)
+        if (!hasTab(sheet)) continue;
         const b = el("button", sheet.visible === "visible" ? null : "hidden");
         b.type = "button";
         b.sheet = sheet;
@@ -1031,12 +1069,14 @@
         side.hidden = true;
     }
     // The sheet asked for, else the one shown last time, else the first with changes, else the active one.
+    const tabbed = data.sheets.filter(hasTab);
     const first =
-        (data.focus && data.sheets.find((s) => s.name === data.active)) ||
-        data.sheets.find((s) => s.name === saved.sheet) ||
-        data.sheets.find((s) => (changes[s.name] || []).length) ||
-        data.sheets.find((s) => s.name === data.active) ||
-        data.sheets.find((s) => s.visible === "visible") ||
+        (data.focus && tabbed.find((s) => s.name === data.active)) ||
+        tabbed.find((s) => s.name === saved.sheet) ||
+        tabbed.find((s) => (changes[s.name] || []).length) ||
+        tabbed.find((s) => s.name === data.active) ||
+        tabbed.find((s) => s.visible === "visible") ||
+        tabbed[0] ||
         data.sheets[0];
     if (first) {
         const again = saved.sheet === first.name && saved.scroll && saved.scroll.sheet === first.name ? saved.scroll : null;

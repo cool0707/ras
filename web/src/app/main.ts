@@ -527,7 +527,7 @@ function renderBook() {
     if (!book) return;
     let html: string;
     try {
-        html = session ? viewRunPage(session.bytes, book.name, book.bytes, session.sheet ?? undefined, session.controls ?? undefined, running) : viewPage(book.bytes, book.name, undefined, "", true);
+        html = session ? viewRunPage(session.bytes, book.name, book.bytes, session.sheet ?? undefined, session.controls ?? undefined, running, true) : viewPage(book.bytes, book.name, undefined, "", true, true);
     } catch (e) {
         html = `<p style="font-family:sans-serif">${t("ブックを表示できません", "Cannot show the workbook")}: ${String((e as Error).message).replace(/[<&]/g, (c) => (c === "<" ? "&lt;" : "&amp;"))}</p>`;
     }
@@ -726,6 +726,17 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
     const fail = (message: string) => frame.postMessage({ type: "error", message }, "*");
     if (m.type === "link") {
         if (typeof m.url === "string" && /^(https?:\/\/|mailto:)/i.test(m.url)) window.open(m.url, "_blank", "noopener,noreferrer");
+        return;
+    }
+    if (m.type === "shortcut") {
+        // (Ctrl+S, Ctrl+Shift+S, Ctrl+O, Alt+F8 pressed on the sheet: the page's, not the browser's.)
+        if (m.key === "save" || m.key === "saveAs") await saveBook(m.key === "saveAs");
+        else if (m.key === "open") await chooseFile();
+        else if (m.key === "macros") await runMacro();
+        return;
+    }
+    if (m.type === "openFile") {
+        if (m.file instanceof File) await openFile(m.file);
         return;
     }
     if (m.type === "ready") {

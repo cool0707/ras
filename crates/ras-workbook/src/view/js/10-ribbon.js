@@ -1055,7 +1055,7 @@
                     sub.appendChild(el("hr"));
                     item(sub, T("行の再表示", "Unhide Rows"), () => hideWhole(false, false));
                     item(sub, T("列の再表示", "Unhide Columns"), () => hideWhole(true, false));
-                    item(sub, T("シートの再表示…", "Unhide Sheet…"), askUnhideSheets).disabled = !data.sheets.some((s) => s.visible !== "visible");
+                    item(sub, T("シートの再表示…", "Unhide Sheet…"), askUnhideSheets).disabled = !data.sheets.some(unhidable);
                 });
                 head(pop, T("シートの整理", "Organize Sheets"));
                 item(pop, T("シート名の変更", "Rename Sheet"), () => {

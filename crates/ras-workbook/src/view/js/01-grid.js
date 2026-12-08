@@ -839,8 +839,54 @@
                 td.classList.add("haserr");
                 td.appendChild(el("span", "errmark"));
             }
-            if (r < fr || c < fc) pinCell(td);
+            if (r < fr || c < fc) {
+                pinCell(td);
+                frozenBorders(td, i);
+            }
             if (cell || was || merged || td.note || td.thread) v.byAddress.set(a, td);
+        }
+
+        // A cell of the panes frozen draws its borders itself, as shadows inside it: the
+        // borders of a table whose borders collapse are drawn where the cell would be without
+        // scrolling, and what scrolls under the panes would show through them. Its right and
+        // bottom borders (or the left and top ones of the cells next to it) are drawn on its
+        // last pixels, as the gridlines are; the left and top ones only at the sheet's edges
+        // (the cells before it draw them). Dashed and dotted lines are drawn solid.
+        const scratch = document.createElement("div");
+        function sideOf(style, side) {
+            const kind = style[`border${side}Style`];
+            if (!kind || kind === "none" || kind === "hidden") return null;
+            return { kind, width: parseFloat(style[`border${side}Width`]) || 1, color: style[`border${side}Color`] || "#000" };
+        }
+        function sideAt(r, c, side) {
+            const cell = cells.get(r * KEY + c);
+            if (!cell || !cell.s) return null;
+            scratch.style.cssText = sheet.styles[cell.s];
+            return sideOf(scratch.style, side);
+        }
+        function frozenBorders(td, i) {
+            const own = td.style;
+            const next = v.cols[i + (td.colSpan || 1)];
+            const sides = [
+                [sideOf(own, "Right") || (next !== undefined ? sideAt(td.r, next, "Left") : null), -1, 0],
+                [sideOf(own, "Bottom") || sideAt(td.r + (td.rowSpan || 1), td.c, "Top"), 0, -1],
+                [i === 0 ? sideOf(own, "Left") : null, 1, 0],
+                [td.r === 0 ? sideOf(own, "Top") : null, 0, 1],
+            ];
+            const shadows = [];
+            const fill = own.backgroundColor || "#fff";
+            for (const [b, dx, dy] of sides) {
+                if (!b) continue;
+                const line = (w, color) => shadows.push(`inset ${dx * w}px ${dy * w}px 0 0 ${color}`);
+                if (b.kind === "double") {
+                    // (Two lines: the cell's fill between them.)
+                    line(1, b.color);
+                    line(2, fill);
+                    line(3, b.color);
+                } else line(Math.round(b.width), b.color);
+            }
+            own.borderStyle = "hidden";
+            if (shadows.length) own.boxShadow = [own.boxShadow, ...shadows].filter((x) => x && x !== "none").join(", ");
         }
 
         // A cell of the panes frozen: where it stays (known once the cells before it are drawn).

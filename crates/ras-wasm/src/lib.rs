@@ -901,6 +901,11 @@ pub fn diff_text(before: &[u8], after: &[u8], max_cells: usize) -> Result<String
 /// The page of `ras book view` for a workbook: with `before`, what differs from it is marked.
 /// `editable`: the page of `ras book view --editable`, whose edits are posted to the page that
 /// holds it (its parent window), which makes them with [`edit_book`] and draws the page again.
+/// `excel`: the page of RAS on web, where the workbook is used as in Excel, not developed: the
+/// hidden sheets have no tabs (as Excel's; "再表示…" shows them again, the very hidden ones
+/// never), and Ctrl+S, Ctrl+Shift+S, Ctrl+O and Alt+F8 and a file dropped on it are posted to
+/// the page that holds it (`{ type: "shortcut", key }`, `{ type: "openFile", file }`) instead
+/// of what the browser does with them.
 #[wasm_bindgen(js_name = viewPage)]
 pub fn view_page(
     bytes: &[u8],
@@ -908,6 +913,7 @@ pub fn view_page(
     before: Option<Vec<u8>>,
     before_name: &str,
     editable: bool,
+    excel: Option<bool>,
 ) -> Result<String, JsError> {
     // (The page that edits the workbook: RAND, NOW and the like as the file has them, as
     // `ras book view --editable` shows them.)
@@ -932,6 +938,9 @@ pub fn view_page(
         // For the menu and the dialogs of conditional formats.
         data["iconSets"] = view::icon_sets();
     }
+    if excel == Some(true) {
+        data["excel"] = true.into();
+    }
     Ok(view::page(&data))
 }
 
@@ -940,7 +949,7 @@ pub fn view_page(
 /// controls in the state the program gave them (`controls`, JSON as `Book.controls` gives it),
 /// at the sheet `sheet` (its code name or name) when given. `run`: false draws it in the edit
 /// mode (the design mode of RAS on web, where the program keeps running); true or not given, in
-/// the run mode.
+/// the run mode. `excel`: as [`view_page`]'s.
 #[wasm_bindgen(js_name = viewRunPage)]
 pub fn view_run_page(
     bytes: &[u8],
@@ -949,6 +958,7 @@ pub fn view_run_page(
     sheet: Option<String>,
     controls: Option<String>,
     run: Option<bool>,
+    excel: Option<bool>,
 ) -> Result<String, JsError> {
     let mut b = book::Book::open_bytes_as(bytes, false).map_err(err)?;
     let controls: Option<Json> = match controls {
@@ -987,6 +997,9 @@ pub fn view_run_page(
     data["functions"] = view::functions();
     data["iconSets"] = view::icon_sets();
     data["run"] = run.unwrap_or(true).into();
+    if excel == Some(true) {
+        data["excel"] = true.into();
+    }
     Ok(view::page(&data))
 }
 

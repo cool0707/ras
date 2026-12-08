@@ -33,10 +33,10 @@ web = true
 
 ## Opening and running
 
-1. Open the workbook with “Open…” (Ctrl+O), or drop it on the page. Opening it does not run its macros.
+1. Open the workbook with “Open…” (Ctrl+O), or drop it on the page (on the sheet too). Opening it does not run its macros. Hidden sheets have no tabs, as in Excel (“Unhide…” of a tab's context menu shows them).
 2. “Enable macros” on the bar “Security warning: this workbook has macros” runs them (`Workbook_Open` is raised). Enable them only for a workbook you trust. With “Don't ask again for this workbook”, a workbook of the same content is not asked about again.
 3. Pressing the buttons and controls on the sheets, typing into cells and switching sheets run the macros and events as in Excel. “Macros…” (Alt+F8) runs a macro chosen from the list.
-4. “Save” (Ctrl+S) saves it. Browsers that support it (Chrome, Edge) save over the file opened; others download it. The macros of the saved workbook run in Excel as before.
+4. “Save” (Ctrl+S, on the sheet too) saves it. Browsers that support it (Chrome, Edge) save over the file opened; others download it. The macros of the saved workbook run in Excel as before.
 
 With the macros running, the workbook can be edited as it is: formats, pastes, inserted rows, sorts, new sheets and the like (Ctrl+Z undoes them). Typing into cells, and pastes and fills that change the contents of cells, raise the `Change` event. When a macro changes the workbook, the edits made before it can no longer be undone (as in Excel).
 
