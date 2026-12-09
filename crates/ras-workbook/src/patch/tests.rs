@@ -1863,6 +1863,56 @@ fn objects_filled_lined_turned_and_reordered() {
         ),
         (Some("ctr"), Some(false), Some(0.0), Some(9.0))
     );
+    // テキストを図形からはみ出して表示する and テキストに合わせて図形のサイズを調整する, as Excel
+    // writes them; the view and the stand-in read them back.
+    let drawn = |bytes: &[u8]| view(bytes)["sheets"][0]["objects"].clone();
+    let of = |list: &Json| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["name"] == "正方形/長方形 2")
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(of(&drawn(&texted))["textBox"]["overflow"], json!(false));
+    let out_fit = apply(
+        &texted,
+        &ops(r#"{"op":"object","name":"正方形/長方形 2","textOverflow":true,"textAutoFit":true}"#),
+    )
+    .unwrap();
+    let sp = shape(&out_fit, "正方形/長方形 2");
+    assert!(
+        sp.contains(r#"vertOverflow="overflow""#)
+            && sp.contains(r#"horzOverflow="overflow""#)
+            && sp.contains("<a:spAutoFit/></a:bodyPr>"),
+        "{sp}"
+    );
+    let tb = of(&drawn(&out_fit))["textBox"].clone();
+    assert_eq!(
+        (tb["overflow"].clone(), tb["autoFit"].clone()),
+        (json!(true), json!(true))
+    );
+    let clipped = apply(
+        &out_fit,
+        &ops(r#"{"op":"object","name":"正方形/長方形 2","vertOverflow":"ellipsis","horzOverflow":"clip","textAutoFit":false}"#),
+    )
+    .unwrap();
+    let sp = shape(&clipped, "正方形/長方形 2");
+    assert!(
+        sp.contains(r#"vertOverflow="ellipsis""#)
+            && sp.contains(r#"horzOverflow="clip""#)
+            && !sp.contains("AutoFit")
+            && !sp.contains("autoFit"),
+        "{sp}"
+    );
+    let wide: Json =
+        serde_json::from_str(r#"{"op":"object","name":"正方形/長方形 2","vertOverflow":"wide"}"#)
+            .unwrap();
+    assert!(
+        parse_ops(&wide, Some("Data"))
+            .unwrap_err()
+            .contains("vertOverflow")
+    );
     assert!(
         apply(
             &out,
@@ -5904,9 +5954,12 @@ fn the_page_setup_is_written_as_excel_writes_it() {
 
 #[test]
 fn a_page_break_dragged_to_another_row() {
-    // A sheet of 120 rows of 18.75pt: where its pages start, as the workbook works them out.
+    // A sheet of 120 rows of 18.75pt: where its pages start, as the workbook works them out
+    // (with 游ゴシック, as Excel makes a workbook: what the breaks were measured on).
+    let styles = part(BOOK, "xl/styles.xml").replacen("Calibri", "游ゴシック", 1);
+    let yu = with_parts(BOOK, &[("xl/styles.xml", Some(styles.into_bytes()))]);
     let long = apply(
-        BOOK,
+        &yu,
         &ops(r#"[{"op":"size","range":"1:120","px":25},{"op":"set","range":"C120","text":"x"}]"#),
     )
     .unwrap();

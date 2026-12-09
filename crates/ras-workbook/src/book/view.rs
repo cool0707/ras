@@ -182,11 +182,13 @@ fn pattern_image(tile: &[&str], color: &str) -> String {
     )
 }
 
-/// A border side as CSS (`side`: top, right, bottom, left).
+/// A border side as CSS (`side`: top, right, bottom, left), with Excel's kind of line in
+/// `--xl-{side}` (the grid draws it from that: its dashes, and which of two lines on one edge
+/// shows).
 fn side_css(side: &str, style: &str, color: Option<String>) -> String {
     match line_css(style) {
         Some((w, line)) => format!(
-            "border-{side}:{w}px {line} {};",
+            "border-{side}:{w}px {line} {};--xl-{side}:{style};",
             color.unwrap_or_else(|| "#000".into())
         ),
         None => String::new(),
@@ -367,14 +369,8 @@ fn style_css(st: &Style, theme: &umya_spreadsheet::drawing::Theme, kind: &str) -
             ("bottom", b.bottom()),
             ("left", b.left()),
         ] {
-            if let Some((w, line)) = line_css(bd.border_style()) {
-                let color = bd
-                    .color()
-                    .as_ref()
-                    .and_then(|c| css_color(c, theme))
-                    .unwrap_or_else(|| "#000".into());
-                css.push_str(&format!("border-{side}:{w}px {line} {color};"));
-            }
+            let color = bd.color().as_ref().and_then(|c| css_color(c, theme));
+            css.push_str(&side_css(side, bd.border_style(), color));
         }
         // The diagonals (＼ and ／, one line for both), stretched over the cell.
         let d = b.diagonal();
@@ -1617,6 +1613,11 @@ impl Book {
             .filter(|(name, _)| !name.is_empty())
             .map(|(name, size)| (name, if size > 0.0 { size } else { 11.0 }))
             .unwrap_or(("游ゴシック".into(), 11.0))
+    }
+
+    /// The workbook's default font (the Normal style's), as Excel's 標準のフォント.
+    pub fn set_default_font(&mut self, name: &str, size: f64) {
+        self.file.set_default_font(name, size);
     }
 
     /// The notes (comments) of the sheet: `{ r, c, text, author }`. (Its input rules are read

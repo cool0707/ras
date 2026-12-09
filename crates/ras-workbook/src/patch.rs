@@ -586,6 +586,12 @@ pub struct ObjectChange {
     pub text_anchor: Option<String>,
     pub text_wrap: Option<bool>,
     pub inset: Option<[Option<f64>; 4]>,
+    /// テキストを図形からはみ出して表示する: across and down (`overflow`, `clip`; down also
+    /// `ellipsis`), as `TextFrame.HorizontalOverflow` / `VerticalOverflow` set them.
+    pub horz_overflow: Option<String>,
+    pub vert_overflow: Option<String>,
+    /// テキストに合わせて図形のサイズを調整する (`spAutoFit`; `TextFrame2.AutoSize`).
+    pub text_auto_fit: Option<bool>,
     /// A form button's 配置 (横位置: `left`, `center`, `right`, `justify`, `distributed`; 縦位置:
     /// `top`, `center`, `bottom`, `justify`, `distributed`) and its 余白 自動 (true) or given
     /// (`inset`).
@@ -1579,6 +1585,18 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     Some(a @ ("t" | "ctr" | "b")) => Some(a.to_string()),
                     Some(other) => return Err(ras_i18n::trf!("`textAnchor` `{other}` は指定できません（t / ctr / b）", "`textAnchor` `{other}` is not allowed (t / ctr / b)")),
                 };
+                // (`textOverflow`: both ways, as the check box of the pane sets them.)
+                let both = o.get("textOverflow").and_then(Json::as_bool).map(|on| if on { "overflow" } else { "clip" }.to_string());
+                let horz_overflow = match text("horzOverflow").as_deref() {
+                    None => both.clone(),
+                    Some(a @ ("overflow" | "clip")) => Some(a.to_string()),
+                    Some(other) => return Err(ras_i18n::trf!("`horzOverflow` `{other}` は指定できません（overflow / clip）", "`horzOverflow` `{other}` is not allowed (overflow / clip)")),
+                };
+                let vert_overflow = match text("vertOverflow").as_deref() {
+                    None => both,
+                    Some(a @ ("overflow" | "clip" | "ellipsis")) => Some(a.to_string()),
+                    Some(other) => return Err(ras_i18n::trf!("`vertOverflow` `{other}` は指定できません（overflow / clip / ellipsis）", "`vertOverflow` `{other}` is not allowed (overflow / clip / ellipsis)")),
+                };
                 let inset = match o.get("inset") {
                     None | Some(Json::Null) => None,
                     Some(Json::Object(m)) => {
@@ -1727,6 +1745,9 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     inset_auto: o.get("insetAuto").and_then(Json::as_bool),
                     text_wrap: o.get("textWrap").and_then(Json::as_bool),
                     inset,
+                    horz_overflow,
+                    vert_overflow,
+                    text_auto_fit: o.get("textAutoFit").and_then(Json::as_bool),
                     place: place_of(o)?,
                     text: text("text"),
                     fill: color("fill")?,

@@ -863,8 +863,15 @@
         }
         // 文字 > 文字の制御: 図形内でテキストを折り返す (a shape's text box), an ActiveX control's
         // WordWrap
-        if (tb) kit.checkRow(section("text", T("文字の制御", "Text control")), T("図形内でテキストを折り返す", "Wrap text in shape"), tb.wrap, "textWrap", (on) => edit({ textWrap: on }));
-        else if (ax && f.enabled !== undefined && !["ListBox", "ComboBox", "SpinButton", "ScrollBar"].includes(t)) kit.checkRow(section("text", T("文字の制御", "Text control")), T("折り返し（WordWrap）", "Word wrap (WordWrap)"), f.wordWrap, "wordWrap", (on) => edit({ wordWrap: on }));
+        if (tb) {
+            // (Sized to its text, the shape shows all of it: the text is not let out, as Excel
+            // has it, and the check box is off.)
+            const sec = section("text", T("文字の制御", "Text control"));
+            kit.checkRow(sec, T("テキストに合わせて図形のサイズを調整する", "Resize shape to fit text"), tb.autoFit, "textAutoFit", (on) => edit(on ? { textAutoFit: true, ...fittedHeight(obj) } : { textAutoFit: false }));
+            const out = kit.checkRow(sec, T("テキストを図形からはみ出して表示する", "Allow text to overflow shape"), tb.overflow && !tb.autoFit, "textOverflow", (on) => edit({ textOverflow: on }));
+            out.disabled = !!tb.autoFit;
+            kit.checkRow(sec, T("図形内でテキストを折り返す", "Wrap text in shape"), tb.wrap, "textWrap", (on) => edit({ textWrap: on }));
+        } else if (ax && f.enabled !== undefined && !["ListBox", "ComboBox", "SpinButton", "ScrollBar"].includes(t)) kit.checkRow(section("text", T("文字の制御", "Text control")), T("折り返し（WordWrap）", "Word wrap (WordWrap)"), f.wordWrap, "wordWrap", (on) => edit({ wordWrap: on }));
         // 文字 > 余白: 左・右・上・下 (cm) of a shape's text box, or of a form button (自動, or its own)
         if (tb || button) {
             const sec = section("text", T("余白", "Margins"));

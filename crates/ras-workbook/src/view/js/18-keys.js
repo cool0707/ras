@@ -569,6 +569,7 @@
     };
     $("grid").addEventListener("scroll", more, { passive: true });
     $("grid").addEventListener("scroll", repin, { passive: true });
+    $("grid").addEventListener("scroll", liftSelection, { passive: true });
     $("grid").addEventListener("scroll", followOutline, { passive: true });
     window.addEventListener("resize", more);
 
@@ -1160,4 +1161,34 @@
         }
         // Fonts that come late change the heights of rows: the objects follow them.
         if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => view && view.sheet === first && placeObjects(view));
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(tellFontDigits);
+        else tellFontDigits();
+    }
+
+    // The width of the widest digit of the workbook's font (em), as this browser draws it (a
+    // font the computer does not have: the one drawn in its place, as Excel draws it): given to
+    // the host when the pages were worked out without it, or with another, for it to work them
+    // out again (the columns print as wide as the digits are). Once for a width: the host may
+    // not take it.
+    function tellFontDigits() {
+        if (!vscode) return;
+        const s = data.sheets.find((x) => x.pages);
+        if (!s) return;
+        const f = bookFont(s);
+        // (A font this computer does not have is not told: the browser draws it in another than
+        // Excel draws it in, whose widths the workbook's pages are worked out with.)
+        const quote = (n) => `'${n.replace(/['\\;"]/g, "")}'`;
+        const own = quote(f.name) + (FONT_ALIASES[f.name] ? `,${quote(FONT_ALIASES[f.name])}` : "");
+        const width = (family, text) => {
+            measurer.font = `1000px ${family}`;
+            return measurer.measureText(text).width;
+        };
+        if (width(`${own},monospace`, "0123456789abcxyz") !== width(`${own},serif`, "0123456789abcxyz")) return;
+        let w = 0;
+        for (const d of "0123456789") w = Math.max(w, width(`${own},monospace`, d));
+        const em = Math.round(w) / 1000;
+        const told = (saved.fontDigits || {})[f.name];
+        if (!(em > 0) || told === em || (s.pages.digit != null && Math.abs(s.pages.digit - em) < 0.0015)) return;
+        remember({ fontDigits: { ...(saved.fontDigits || {}), [f.name]: em } });
+        vscode.postMessage({ type: "fontDigits", digits: { [f.name]: em } });
     }

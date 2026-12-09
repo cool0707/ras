@@ -772,14 +772,24 @@
         const ops = ranges.map((range) => (text === "" ? { op: "clear", sheet, range } : runs ? { op: "set", sheet, range, text, runs } : { op: "set", sheet, range, text }));
         if (!fill && text !== "") tableEntry(ops, ar, ac, text);
         if (validate && text !== "") ops.push({ op: "validate", sheet, range: at });
-        // A row Excel fits to its fonts fits to those of the characters too.
-        if (runs && view && !(view.sheet.protection && !(view.sheet.protection.allow || {}).formatRows)) {
-            const v = view.sheet;
+        // A line break typed (Alt+Enter) into a cell that does not wrap its text turns on 折り返して
+        // 全体を表示する, as Excel does.
+        const v = view.sheet;
+        const css = (c) => (c.s ? v.styles[c.s] : "");
+        const mine = cellOf(ar, ac);
+        let myCss = mine ? css(mine) : cssOf(v, ar, ac, null);
+        const breaks = !fill && /[\r\n]/.test(text);
+        const merged = (v.merges || []).some(([r1, c1, r2, c2]) => ar >= r1 && ar <= r2 && ac >= c1 && ac <= c2);
+        if (breaks && !/pre-wrap/.test(myCss)) {
+            ops.push({ op: "format", sheet, range: at, set: { wrap: true } });
+            myCss += "white-space:pre-wrap;";
+        }
+        // A row Excel fits (not given a height by hand) fits to the fonts of the characters too,
+        // and to the lines of the text the cell wraps (not a merged cell's).
+        if ((runs || (breaks && !merged)) && !(v.protection && !(v.protection.allow || {}).formatRows)) {
             const cells = (v.cells || []).filter((c) => c.r === ar && !(c.c === ac));
-            const css = (c) => (c.s ? v.styles[c.s] : "");
-            const mine = cellOf(ar, ac);
-            let px = fitOfRuns(v, mine ? css(mine) : cssOf(v, ar, ac, null), runs);
-            for (const c of cells) px = Math.max(px, fitOfRuns(v, css(c), c.rt));
+            let px = merged ? fitOfRuns(v, myCss, runs) : fitOfCell(v, myCss, runs, text, ac);
+            for (const c of cells) px = Math.max(px, fitOfCell(v, css(c), c.rt, c.t, c.c));
             if (!(v.customRows || []).includes(ar) && height(v, ar) > 0 && px > height(v, ar)) ops.push({ op: "fit", sheet, rows: [[ar, px]] });
         }
         postEdit(ops);

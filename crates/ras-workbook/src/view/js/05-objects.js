@@ -438,10 +438,12 @@
             done = true;
             shapeEditor = null;
             const text = ta.value;
+            // Sized to its text: the box for the text typed (measured before the editor goes).
+            const fitted = obj.textBox.autoFit && text !== obj.text ? fittedBox(obj, linesWidth(ta, text), (fit(), ta.scrollHeight), ta.style.textAlign) : {};
             cover.remove();
             box.classList.remove("typing");
             if (old) old.style.visibility = "";
-            if (text !== obj.text) objectEdit(obj, { text });
+            if (text !== obj.text) objectEdit(obj, { text, ...fitted });
             if (back) focusGrid();
         };
         ta.addEventListener("input", fit);
@@ -823,7 +825,7 @@
         if (busy || !view) return;
         if (entry) commit(null);
         const r = box.getBoundingClientRect();
-        objDrag = { obj, box, how, x: e.clientX, y: e.clientY, from: boxOfObject(box), center: [r.left + r.width / 2, r.top + r.height / 2], ghost: null, now: null };
+        objDrag = { obj, box, how, x: e.clientX, y: e.clientY, from: boxOfObject(box), center: [r.left + r.width / 2, r.top + r.height / 2], ghost: null, now: null, pin0: box.dataset.pin || "" };
         // Moved: the other objects selected with it too.
         if (how === "move" && isSelected(obj)) objDrag.group = selectedObjects().filter((o) => o !== obj && movable(o) && o.box).map((o) => ({ obj: o, from: boxOfObject(o.box), ghost: null }));
     }
@@ -865,7 +867,7 @@
                 if (Math.abs(dx) > Math.abs(dy)) dy = 0;
                 else dx = 0;
             }
-            [x, y] = [f.x + dx, f.y + dy];
+            [x, y] = intoPanes(d, f.x + dx, f.y + dy);
         } else {
             // Along the object's own sides when it is turned: the mouse's move in its frame.
             const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
@@ -892,18 +894,23 @@
         if ((saved.snapGrid || e.altKey) && !turn) [x, y, w, h] = snapBox(d.how, x, y, w, h);
         d.now = { x, y, w, h };
         if (d.how === "move") {
-            // Moved: the object itself (and the others selected, by as much).
+            // Moved: the object itself (and the others selected, by as much), in the pane it
+            // is over.
             placeBox(d.box, x, y);
+            pinTo(d.box, pinOf(view, { x, y, w, h }));
             for (const g of d.group || []) {
                 const b = g.from;
                 g.now = { x: b.x + x - f.x, y: b.y + y - f.y, w: b.w, h: b.h };
                 placeBox(g.obj.box, g.now.x, g.now.y);
+                pinTo(g.obj.box, pinOf(view, g.now));
             }
             return;
         }
-        // Sized: only a see-through copy of it as it will be (the object hidden meanwhile).
+        // Sized: only a see-through copy of it as it will be (the object hidden meanwhile); of
+        // an object of no width or height, its outline (what it draws would be stretched without
+        // end).
         if (!d.ghost) {
-            d.ghost = copyOfObject(d.box);
+            d.ghost = f.w >= 1 && f.h >= 1 ? copyOfObject(d.box) : view.layer.appendChild(el("div", "objghost"));
             d.box.classList.add("sizing");
         }
         Object.assign(d.ghost.style, { left: `${x}px`, top: `${y}px`, width: `${Math.max(0, w)}px`, height: `${Math.max(0, h)}px` });
@@ -1005,6 +1012,20 @@
         if (undrag) undrag();
         undrag = null;
     }
+    // An object moved with panes frozen: where it goes on the sheet is where it is seen — over
+    // the frozen rows (columns), whose cells do not scroll, at those cells; past them, at the
+    // cells scrolled there (it is seen moved, from where it was seen: in a frozen pane or not).
+    function intoPanes(d, x, y) {
+        const v = view;
+        if (!v || !(v.fr || v.fc)) return [x, y];
+        const g = $("grid");
+        const z = Z();
+        const [sx, sy] = [g.scrollLeft / z, g.scrollTop / z];
+        const seenX = d.pin0.includes("x") ? x : x - sx;
+        const seenY = d.pin0.includes("y") ? y : y - sy;
+        const [fx, fy] = [v.fc ? columnLeft(v, v.fc) : -Infinity, v.fr ? rowTop(v, v.fr) : -Infinity];
+        return [seenX < fx ? seenX : seenX + sx, seenY < fy ? seenY : seenY + sy];
+    }
     function placeBox(box, x, y) {
         Object.assign(box.style, { left: `${x}px`, top: `${y}px` });
     }
@@ -1021,9 +1042,13 @@
     function unmove(d) {
         if (d.ghost) d.ghost.remove();
         d.box.classList.remove("sizing");
-        if (d.pin !== undefined) d.box.style.transform = d.pin;
         placeBox(d.box, d.from.x, d.from.y);
-        for (const g of d.group || []) placeBox(g.obj.box, g.from.x, g.from.y);
+        if (d.how === "move") pinTo(d.box, d.pin0);
+        if (d.pin !== undefined) d.box.style.transform = d.pin;
+        for (const g of d.group || []) {
+            placeBox(g.obj.box, g.from.x, g.from.y);
+            pinTo(g.obj.box, pinOf(view, g.from));
+        }
     }
     // The border of a column (`cols`) or a row nearest a point of the sheet.
     function nearestBorder(cols, p) {
@@ -1086,6 +1111,41 @@
     const canFill = (obj) => movable(obj) && (obj.el === "sp" || obj.el === "pic");
     const canLine = (obj) => movable(obj) && (obj.el === "sp" || obj.el === "pic" || obj.el === "cxnSp");
     const canTurn = (obj) => movable(obj) && !!obj.el && obj.el !== "graphicFrame";
+    // テキストに合わせて図形のサイズを調整する: the box of the shape for its text `w` × `h` px
+    // (without its margins), as Excel sizes it: as tall as the text and its margins, as wide too
+    // when it does not wrap it; the side its text is aligned to staying where it is (top, middle
+    // or bottom; left, center or right: `align`, CSS's).
+    function fittedBox(obj, w, h, align) {
+        const tb = obj.textBox;
+        const b = boxOfObject(obj.box);
+        const [l, t, r, bt] = tb.inset.map((pt) => (pt * 4) / 3);
+        const nh = h + t + bt;
+        const y = tb.anchor === "ctr" ? b.y + (b.h - nh) / 2 : tb.anchor === "b" ? b.y + b.h - nh : b.y;
+        let [x, nw] = [b.x, b.w];
+        if (!tb.wrap) {
+            nw = w + l + r;
+            if (align === "center") x = b.x + (b.w - nw) / 2;
+            else if (align === "right") x = b.x + b.w - nw;
+        }
+        return { ...anchorOf(Math.max(0, x), Math.max(0, y)), width: Math.max(0, Math.round(nw)), height: Math.max(0, Math.round(nh)) };
+    }
+    // The widest of the lines of `text` in the font of the element `node` (px).
+    function linesWidth(node, text) {
+        const cs = getComputedStyle(node);
+        measurer.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+        return Math.max(0, ...String(text).split(/\r\n|\r|\n/).map((line) => measurer.measureText(line).width));
+    }
+    // The box of the shape for the text it has (テキストに合わせて図形のサイズを調整する turned on).
+    function fittedHeight(obj) {
+        const t = obj.box && obj.box.querySelector(".stext");
+        if (!t || !t.offsetHeight) return {};
+        const k = t.getBoundingClientRect().height / t.offsetHeight || 1;
+        const range = document.createRange();
+        range.selectNodeContents(t);
+        const r = range.getBoundingClientRect();
+        const p = t.querySelector("p");
+        return fittedBox(obj, r.width / k, r.height / k, p ? p.style.textAlign : "left");
+    }
     function objectEdit(obj, change) {
         if (!movable(obj) || busy || !view) return false;
         pickAfter(keyOf(obj));

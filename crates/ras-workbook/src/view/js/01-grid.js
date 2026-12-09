@@ -207,8 +207,9 @@
         const spill = !cell.f && spillAt(sheet, r, c);
         const anchor = spill && view && view.cells.get(spill[0] * KEY + spill[1]);
         if (cell.f) {
-            // The references in colors, the same on the grid.
-            refSpans(fx, cell.f, colorRefs(sheet, cell.f, references(cell.f)), "ref");
+            // (Its references in colors, and boxed on the grid, only while it is edited, as
+            // Excel shows them.)
+            fx.textContent = cell.f;
         } else if (anchor && anchor.f) {
             // A cell a formula spilled into: the formula, grayed, as Excel shows it.
             fx.appendChild(el("span", "spilled", anchor.f));
@@ -428,17 +429,37 @@
     }
     // The text of a cell into `node`: its runs as spans (`td`: the cell, whose underline and
     // strikethrough then go to the runs of its font), else as it is.
-    function putText(node, text, cell, td) {
+    // (`flat`: on one line, as Excel shows the text of a cell that does not wrap it: its line
+    // breaks left out.)
+    function putText(node, text, cell, td, flat) {
         const runs = cell && cell.rt && !formulas && !cell.hv && text === cell.t ? cell.rt : null;
+        const line = (t) => (flat && typeof t === "string" ? t.replace(/\r\n|\r|\n/g, "") : t);
         if (!runs) {
-            node.textContent = text;
+            node.textContent = line(text);
             return node;
         }
         const deco = td ? td.style.textDecoration || td.style.textDecorationLine : "";
         if (td && deco) td.style.textDecoration = "none";
         node.textContent = "";
-        for (const r of runs) node.appendChild(el("span", null, r.t)).style.cssText = runCss(r.f, deco && deco !== "none" ? deco : "");
+        for (const r of runs) node.appendChild(el("span", null, line(r.t))).style.cssText = runCss(r.f, deco && deco !== "none" ? deco : "");
         return node;
+    }
+    // The lines wrapped text takes in a column `px` wide: those it is broken into, each as many
+    // as it takes of the column less the cell's padding (measured in its font: a word is not
+    // kept whole, so an estimate).
+    function wrappedLines(sheet, css, text, px) {
+        const { family, pt } = fontOfCss(sheet, css);
+        measurer.font = `${(pt * 96) / 72}px ${family}`;
+        const room = Math.max(1, px - 3);
+        let n = 0;
+        for (const line of String(text).split(/\r\n|\r|\n/)) n += Math.max(1, Math.ceil(measurer.measureText(line).width / room));
+        return n;
+    }
+    // The height Excel fits a row to for a cell (`text` in its column `c`): its font's line, as
+    // many times as the lines it takes when it wraps its text.
+    function fitOfCell(sheet, css, runs, text, c) {
+        const px = fitOfRuns(sheet, css, runs);
+        return text && /pre-wrap/.test(css || "") ? Math.min(545, px * wrappedLines(sheet, css, text, width(sheet, c))) : px;
     }
     // A row not given a height: as tall as the tallest font of its cells (merged cells left out,
     // as Excel), or the default height without cells.
@@ -452,9 +473,9 @@
         if (!sheet.fits) {
             const fits = (sheet.fits = new Map());
             const merged = mergedCells(sheet);
-            const take = (row, css, runs) => fits.set(row, Math.max(fits.get(row) || 0, fitOfRuns(sheet, css, runs)));
-            for (const cell of sheet.cells) if (!merged.has(cell.r * KEY + cell.c)) take(cell.r, cell.s ? sheet.styles[cell.s] : "", cell.rt);
-            for (const [row, s] of Object.entries(sheet.rowStyles || {})) take(+row, sheet.styles[s]);
+            const take = (row, px) => fits.set(row, Math.max(fits.get(row) || 0, px));
+            for (const cell of sheet.cells) if (!merged.has(cell.r * KEY + cell.c)) take(cell.r, fitOfCell(sheet, cell.s ? sheet.styles[cell.s] : "", cell.rt, cell.t, cell.c));
+            for (const [row, s] of Object.entries(sheet.rowStyles || {})) take(+row, fitOfRuns(sheet, sheet.styles[s]));
         }
         return sheet.fits.get(r) || sheet.defaultHeight;
     }
@@ -475,7 +496,7 @@
             let fit = 0;
             for (let i = lo; i < cells.length && cells[i].r === r; i++) {
                 const cell = cells[i];
-                if (!merged || !merged.has(r * KEY + cell.c)) fit = Math.max(fit, fitOfRuns(sheet, cell.s ? sheet.styles[cell.s] : "", cell.rt));
+                if (!merged || !merged.has(r * KEY + cell.c)) fit = Math.max(fit, fitOfCell(sheet, cell.s ? sheet.styles[cell.s] : "", cell.rt, cell.t, cell.c));
             }
             const s = (sheet.rowStyles || {})[r];
             if (s !== undefined) fit = Math.max(fit, fitOfRuns(sheet, sheet.styles[s]));
@@ -508,7 +529,7 @@
                 had.add(cell.c);
                 if (merged.has(r * KEY + cell.c)) continue;
                 const css = cell.s ? sheet.styles[cell.s] : "";
-                px = Math.max(px, fitOfRuns(sheet, inside(cell.c) ? font(css) : css, cell.rt));
+                px = Math.max(px, fitOfCell(sheet, inside(cell.c) ? font(css) : css, cell.rt, cell.t, cell.c));
             }
             // The empty cells changed: formatted now, they count.
             const empty = areaList.some((a) => r >= a.r1 && r <= a.r2 && a.c2 - a.c1 + 1 > [...had].filter((c) => c >= a.c1 && c <= a.c2).length);
@@ -747,11 +768,13 @@
             // Right gridlines hidden under text that runs over empty cells: key -> true.
             noRight: new Set(),
             pats: new Set(), // the cells of pattern fills (td.pat)
+            wraps: new Set(), // the boxes of wrapped text (placeWraps)
         });
         // (Again when the cells move: a row or a column of another size, shown or hidden.)
         if (typeof ResizeObserver === "function")
             new ResizeObserver(() => {
                 alignPatterns(v);
+                placeWraps(v);
                 placePages(v);
                 placeOutline(v);
             }).observe(table);
@@ -803,10 +826,10 @@
                     const plain = text && !head && !/pre-wrap|--shrink|--rot/.test(td.style.cssText) && !span.has(key);
                     if (plain && (!/text-align/.test(td.style.cssText) || (formulas && cell.f)) && !filled(r * KEY + next)) {
                         td.classList.add("ov");
-                        td.appendChild(el("div", "ovt")).appendChild(putText(el("span"), shown, cell, td));
+                        td.appendChild(el("div", "ovt")).appendChild(putText(el("span"), shown, cell, td, true));
                     } else if (plain && !formulas && /text-align:\s*right/.test(td.style.cssText) && prev >= 0 && !filled(r * KEY + prev)) {
                         td.classList.add("ov", "ovl");
-                        td.appendChild(el("div", "ovt")).appendChild(putText(el("span"), shown, cell, td));
+                        td.appendChild(el("div", "ovt")).appendChild(putText(el("span"), shown, cell, td, true));
                     } else if (/pre-wrap/.test(td.style.cssText)) {
                         // Wrapped text is cut at the row's height (a table row would grow to it),
                         // from its first line, as Excel draws it.
@@ -814,8 +837,10 @@
                         for (let x = r; x <= (span.has(key) ? span.get(key)[0] : r); x++) h += height(sheet, x);
                         const box = td.appendChild(putText(el("div", "wr"), shown, cell, td));
                         box.style.maxHeight = `${Math.max(0, h - 1)}px`;
+                        v.wraps.add(box);
+                        placeWraps(v);
                     } else {
-                        putText(td, shown, cell, td);
+                        putText(td, shown, cell, td, true);
                         const rot = td.style.getPropertyValue("--rot");
                         if (rot) {
                             td.textContent = "";
@@ -902,17 +927,26 @@
         // The borders are drawn by the cells as images over their gridlines, as Excel draws them
         // on the gridlines: a cell draws the line on its right and bottom edges (its own border
         // there, or the left or top one of the cell next to it), on its last pixels, where its
-        // gridlines are; the left and top ones only at the sheet's edges (or a printed page's).
+        // gridlines are; a thick or double line also takes the first pixels of the cell after
+        // (a cell draws that part of the lines on its left and top edges); the whole of the
+        // left and top lines only at a printed page's edges (at the sheet's, Excel draws them
+        // under the headers).
         // (The borders of a table whose borders collapse would be drawn a pixel off the
         // gridlines, the gridline left beside them, and over the text that runs over a cell.)
-        // Two borders on one edge: the one of the cell right or below, drawn after the other (as
-        // Excel shows them).
+        // Two borders on one edge: the one of the stronger kind (RANK), else the one of the cell
+        // right or below, as Excel shows them.
         const scratch = document.createElement("div");
         const sidesCache = new Map();
+        const RANK = { hair: 0, dashDotDot: 1, dashDot: 2, dotted: 3, dashed: 4, thin: 5, mediumDashDotDot: 6, slantDashDot: 7, mediumDashDot: 8, mediumDashed: 9, medium: 10, thick: 11, double: 12 };
+        // The dashes of the kinds of lines that have them: pixels drawn, left out, drawn...
+        const DASHES = { hair: [1, 1], dotted: [2, 2], dashed: [3, 1], dashDot: [9, 3, 3, 3], dashDotDot: [9, 3, 3, 3, 3, 3], mediumDashed: [9, 3], mediumDashDot: [9, 3, 3, 3], mediumDashDotDot: [9, 3, 3, 3, 3, 3], slantDashDot: [11, 1, 5, 1] };
+        // (CSS without Excel's kind: from its width and style.)
+        const kindOfCss = (style, width) => (style === "double" ? "double" : style === "dotted" ? "hair" : style === "dashed" ? (width > 1 ? "mediumDashed" : "dashed") : width >= 3 ? "thick" : width >= 2 ? "medium" : "thin");
         function sideOf(style, side) {
-            const kind = style[`border${side}Style`];
-            if (!kind || kind === "none" || kind === "hidden") return null;
-            return { kind, width: parseFloat(style[`border${side}Width`]) || 1, color: style[`border${side}Color`] || "#000" };
+            const css = style[`border${side}Style`];
+            if (!css || css === "none" || css === "hidden") return null;
+            const kind = style.getPropertyValue(`--xl-${side.toLowerCase()}`).trim();
+            return { kind: kind in RANK ? kind : kindOfCss(css, parseFloat(style[`border${side}Width`]) || 1), color: style[`border${side}Color`] || "#000" };
         }
         // The four sides of a cell's CSS.
         function sidesOf(css) {
@@ -933,9 +967,14 @@
         const nextRow = (r, step = 1) => {
             for (let n = r + step; n >= 0 && n < sheet.maxRows && Math.abs(n - r) < 1024; n += step) if (height(sheet, n) > 0) return n;
         };
-        const pick = (mine, next) => next || mine;
+        const pick = (mine, next) => (!next ? mine : !mine ? next : RANK[mine.kind] > RANK[next.kind] ? mine : next);
+        // The pixels of a line: the cell's last ones, on the gridline (offset 0) and before it,
+        // and those it takes of the cell after.
+        const WIDE = new Set(["medium", "mediumDashed", "mediumDashDot", "mediumDashDotDot", "slantDashDot", "thick", "double"]);
+        const before = (b) => (WIDE.has(b.kind) ? 2 : 1);
+        const spills = (b) => b && (b.kind === "thick" || b.kind === "double");
         // The line on each edge of a cell (merged: of its cells at the edge, from its first row
-        // and column). `ends`: also on its left and top edges.
+        // and column). `ends`: the whole of the lines on its left and top edges (a printed page's).
         function edgesOf(td, ends) {
             const [r, c] = [td.r, td.c];
             const [r2, c2] = span.get(r * KEY + c) || [r, c];
@@ -949,31 +988,47 @@
                 // (Those the cells before draw, for the fills that would cover them.)
                 Left: v.noRight.has(r * KEY + left) ? null : pick(sideAt(r, left, "Right"), sideAt(r, c, "Left")),
                 Top: pick(sideAt(above, c, "Bottom"), sideAt(r, c, "Top")),
-                ends: ends || { left: left === undefined || c === v.cols[0], top: above === undefined || r === (v.rows[0] ? v.rows[0][0] : r) },
+                ends: ends || { left: false, top: false },
             };
         }
         // A line as layers of a background: [image, position, size] (the image a gradient, dashes
-        // a repeating one).
-        function lineLayers(b, side) {
+        // a repeating one). `at`: its pixels from the edge (0: the gridline, the last pixel).
+        function lineLayers(b, side, at = 0, n = null) {
             const vertical = side === "Right" || side === "Left";
             const edge = side.toLowerCase();
-            const w = Math.max(1, Math.round(b.width));
-            const image = (n) => {
-                if (b.kind === "dotted" || b.kind === "dashed") {
-                    const [on, off] = b.kind === "dotted" ? [n, n] : [3 * n, n];
-                    return `repeating-linear-gradient(${vertical ? "to bottom" : "to right"}, ${b.color} 0 ${on}px, transparent ${on}px ${on + off}px)`;
-                }
-                return `linear-gradient(${b.color}, ${b.color})`;
-            };
-            const at = (off) => (vertical ? `${edge} ${off}px top 0px` : `left 0px ${edge} ${off}px`);
-            const size = (n) => (vertical ? `${n}px 100%` : `100% ${n}px`);
-            // (Double: two lines of a pixel, the cell's fill between them.)
-            if (b.kind === "double") return [[image(1), at(0), size(1)], [image(1), at(2), size(1)]];
-            return [[image(w), at(0), size(w)]];
+            const w = n || (b.kind === "double" ? 1 : before(b));
+            const dashes = DASHES[b.kind];
+            let image = `linear-gradient(${b.color}, ${b.color})`;
+            if (dashes) {
+                let stops = [];
+                let x = 0;
+                dashes.forEach((len, i) => {
+                    stops.push(`${i % 2 ? "transparent" : b.color} ${x}px ${x + len}px`);
+                    x += len;
+                });
+                image = `repeating-linear-gradient(${vertical ? "to bottom" : "to right"}, ${stops.join(", ")})`;
+            }
+            const pos = vertical ? `${edge} ${at}px top 0px` : `left 0px ${edge} ${at}px`;
+            const size = vertical ? `${w}px 100%` : `100% ${w}px`;
+            return [[image, pos, size]];
+        }
+        // The lines a cell draws on its right or bottom edge: on its last pixels (a double line:
+        // its first line before the gridline, which is left as the cell's background).
+        function edgeLayers(td, b, side) {
+            if (b.kind !== "double") return lineLayers(b, side);
+            const vertical = side === "Right";
+            const gap = td.style.backgroundColor && td.style.backgroundColor !== "initial" && td.style.backgroundColor !== "transparent" ? td.style.backgroundColor : "#fff";
+            const solid = (c) => `linear-gradient(${c}, ${c})`;
+            return [
+                [solid(b.color), vertical ? "right 1px top 0px" : "left 0px bottom 1px", vertical ? "1px 100%" : "100% 1px"],
+                [solid(gap), vertical ? "right 0px top 0px" : "left 0px bottom 0px", vertical ? "1px 100%" : "100% 1px"],
+            ];
         }
         // The corner at the end of a cell's last pixels, where the line on the right edge of the
         // cell below meets the one on the bottom edge of the cell on its right (the top left
-        // corner of a box): neither is this cell's, and without it they would not join.
+        // corner of a box): neither is this cell's, and without it they would not join. (Excel
+        // starts a line a pixel before its cell, on the gridline there: one of them alone also
+        // takes the corner.)
         function cornerLayers(td, e) {
             const [r, c] = [td.r, td.c];
             const [r2, c2] = span.get(r * KEY + c) || [r, c];
@@ -983,33 +1038,38 @@
             if (below === undefined || right === undefined || covered.has(below * KEY + right)) return [];
             const down = v.noRight.has(below * KEY + c2) ? null : pick(sideAt(below, c2, "Right"), sideAt(below, right, "Left"));
             const across = pick(sideAt(r2, right, "Bottom"), sideAt(below, right, "Top"));
-            if (!down || !across) return [];
-            const wide = (b) => (b.kind === "double" ? 3 : Math.max(1, Math.round(b.width)));
-            const [w, h] = [wide(down), wide(across)];
+            if (!down && !across) return [];
+            const [w, h] = [down ? before(down) : 1, across ? before(across) : 1];
             // (Its own lines, as wide, go through the corner.)
-            if ((e.Right && wide(e.Right) >= w) || (e.Bottom && wide(e.Bottom) >= h)) return [];
+            if ((e.Right && before(e.Right) >= w && e.Right.kind !== "double") || (e.Bottom && before(e.Bottom) >= h && e.Bottom.kind !== "double")) return [];
             const image = (b) => `linear-gradient(${b.color}, ${b.color})`;
-            // (Double lines: the outer ones around the corner, the inner ones met in it.)
-            if (down.kind === "double" && across.kind === "double") {
-                return [
-                    [image(across), "right 0px bottom 2px", "3px 1px"],
-                    [image(down), "right 2px bottom 0px", "1px 3px"],
-                    [image(across), "right 0px bottom 0px", "1px 1px"],
-                ];
+            if (!down) return across.kind === "double" ? [[image(across), "right 0px bottom 1px", "1px 1px"]] : [[image(across), "right 0px bottom 0px", `1px ${h}px`]];
+            if (!across) return down.kind === "double" ? [[image(down), "right 1px bottom 0px", "1px 1px"]] : [[image(down), "right 0px bottom 0px", `${w}px 1px`]];
+            // (Double lines: their first lines meet in it, the gap left at the gridlines.)
+            if (down.kind === "double" || across.kind === "double") {
+                const layers = [];
+                if (across.kind === "double") layers.push([image(across), "right 0px bottom 1px", `${down.kind === "double" ? 2 : w}px 1px`]);
+                if (down.kind === "double") layers.push([image(down), "right 1px bottom 0px", `1px ${across.kind === "double" ? 2 : h}px`]);
+                if (across.kind !== "double") layers.push([image(across), "right 0px bottom 0px", `2px ${h}px`]);
+                if (down.kind !== "double") layers.push([image(down), "right 0px bottom 0px", `${w}px 2px`]);
+                return layers;
             }
-            return [[image(across.kind === "double" ? down : across), "right 0px bottom 0px", `${w}px ${h}px`]];
+            return [[image(across), "right 0px bottom 0px", `${w}px ${h}px`]];
         }
         // Draws a cell's borders (again: when the text that runs over it hides its right edge).
-        // `ends`: { left, top }, the edges to draw on its first pixels (a printed page's edges).
+        // `ends`: { left, top }, the edges to draw the whole lines of on its first pixels (a
+        // printed page's edges).
         function paintBorders(td, ends) {
             const own = td.style;
             const e = edgesOf(td, ends);
             const layers = [];
-            if (e.Right) layers.push(...lineLayers(e.Right, "Right"));
-            if (e.Bottom) layers.push(...lineLayers(e.Bottom, "Bottom"));
+            if (e.Right) layers.push(...edgeLayers(td, e.Right, "Right"));
+            if (e.Bottom) layers.push(...edgeLayers(td, e.Bottom, "Bottom"));
             layers.push(...cornerLayers(td, e));
-            if (e.ends.left && e.Left) layers.push(...lineLayers(e.Left, "Left"));
-            if (e.ends.top && e.Top) layers.push(...lineLayers(e.Top, "Top"));
+            if (e.ends.left && e.Left) layers.push(...lineLayers(e.Left, "Left", 0, e.Left.kind === "double" ? 3 : null));
+            else if (spills(e.Left)) layers.push(...lineLayers(e.Left, "Left", 0, 1));
+            if (e.ends.top && e.Top) layers.push(...lineLayers(e.Top, "Top", 0, e.Top.kind === "double" ? 3 : null));
+            else if (spills(e.Top)) layers.push(...lineLayers(e.Top, "Top", 0, 1));
             own.borderStyle = "hidden";
             if (layers.length) {
                 own.setProperty("--bdi", layers.map((l) => l[0]).join(", "));
@@ -1370,6 +1430,27 @@
     // The tiles of the pattern fills, from one point (the table's corner) for all the cells, so
     // that a pattern runs on from a cell to the next as Excel draws it: where each cell's box of
     // the pattern (1px above and left of the cell) is, the other way. (Once the cells are laid.)
+    // Wrapped text taller than its cell, as Excel shows it: from its first line at the top, its
+    // middle in the middle, and at the bottom moved up a line at most (Excel 2021: the second
+    // line shows, however many there are).
+    function placeWraps(v) {
+        if (v.placingWraps) return;
+        v.placingWraps = true;
+        requestAnimationFrame(() => {
+            v.placingWraps = false;
+            const at = [];
+            for (const box of v.wraps) {
+                if (!box.isConnected) v.wraps.delete(box);
+                else if (box.scrollHeight > box.clientHeight) at.push([box, box.scrollHeight - box.clientHeight]);
+            }
+            for (const [box, over] of at) {
+                const td = box.parentNode;
+                const va = td.style.verticalAlign;
+                box.scrollTop = va === "top" ? 0 : va === "middle" ? over / 2 : Math.min(over, lineHeight(v.sheet, td.style.cssText));
+            }
+        });
+    }
+
     function alignPatterns(v) {
         if (v.aligning) return;
         v.aligning = true;

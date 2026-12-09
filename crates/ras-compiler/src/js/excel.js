@@ -6894,18 +6894,76 @@ module.exports = function createExcel(rt, addon, options) {
         get VerticalFlip() {
             return this.$d.flipV ? -1 : 0;
         }
-        /** `TextFrame2.TextRange.Text` / `TextFrame.Characters.Text`: the text of a shape. */
+        /**
+         * `TextFrame2.TextRange.Text` / `TextFrame.Characters.Text`: the text of a shape.
+         * `HorizontalOverflow` / `VerticalOverflow` (テキストを図形からはみ出して表示する: 0
+         * overflow, 1 clip, down also 2 ellipsis) and `AutoSize` (テキストに合わせて図形のサイズを
+         * 調整する; `TextFrame2.AutoSize`: msoAutoSizeShapeToFitText 1, msoAutoSizeNone 0), as
+         * the file has them (a shape the program added: as Excel adds one, clipped). Kept while
+         * the program runs, as the other changes of the drawing objects; the shape is not sized
+         * again to its text.
+         */
         get TextFrame() {
             const d = this.$d;
-            return { $typeName: "TextFrame", Characters() { return { $typeName: "Characters", get Text() { return d.text || ""; }, set Text(v) { d.text = rt.cstr(v); } }; } };
+            const shape = this;
+            const way = (i) => (Array.isArray(d.overflow) ? d.overflow[i] : 1);
+            const setWay = (i, v, most) => {
+                const n = rt.cnum(v);
+                if (!Number.isInteger(n) || n < 0 || n > most) throw new RasError(L("TextFrame クラスのプロパティを設定できません。", "Unable to set the property of the TextFrame class."), 1004, "Microsoft Excel");
+                d.overflow = [way(0), way(1)];
+                d.overflow[i] = n;
+            };
+            return {
+                $typeName: "TextFrame",
+                Characters() { return { $typeName: "Characters", get Text() { return d.text || ""; }, set Text(v) { d.text = rt.cstr(v); shape.$fitText(); } }; },
+                get HorizontalOverflow() { return way(0); },
+                set HorizontalOverflow(v) { setWay(0, v, 1); },
+                get VerticalOverflow() { return way(1); },
+                set VerticalOverflow(v) { setWay(1, v, 2); },
+                get AutoSize() { return !!d.autoSize; },
+                set AutoSize(v) {
+                    d.autoSize = rt.cbool(v);
+                    shape.$fitText();
+                },
+            };
         }
         get TextFrame2() {
             const d = this.$d;
+            const shape = this;
             return {
                 $typeName: "TextFrame2",
                 get HasText() { return d.text ? -1 : 0; },
-                TextRange: { $typeName: "TextRange2", get Text() { return d.text || ""; }, set Text(v) { d.text = rt.cstr(v); } },
+                TextRange: { $typeName: "TextRange2", get Text() { return d.text || ""; }, set Text(v) { d.text = rt.cstr(v); shape.$fitText(); } },
+                get AutoSize() { return d.autoSize ? 1 : 0; },
+                set AutoSize(v) {
+                    d.autoSize = rt.cnum(v) === 1;
+                    shape.$fitText();
+                },
             };
+        }
+        /**
+         * Sized to its text (`AutoSize` on): as tall as its text and its margins, as wide too
+         * when it does not wrap it, the side its text is aligned to staying where it is (top,
+         * middle or bottom; left, center or right), as Excel sizes it. The text is measured by
+         * `Book.textSize`, an estimate from its fonts.
+         */
+        $fitText() {
+            const d = this.$d;
+            if (!d.autoSize || typeof Book.textSize !== "function") return;
+            const tb = d.textBox || { anchor: "t", wrap: true, inset: [7.2, 3.6, 7.2, 3.6], align: "l", font: "Calibri", size: 11 };
+            const [l, t, r, b] = tb.inset;
+            const [x, y, w, h] = this.$box;
+            const [tw, th] = book(() => Book.textSize(d.text || "", tb.font, tb.size, tb.wrap ? Math.max(1, w - l - r) : null));
+            const nh = th + t + b;
+            const ny = tb.anchor === "ctr" ? y + (h - nh) / 2 : tb.anchor === "b" ? y + h - nh : y;
+            let [nx, nw] = [x, w];
+            if (!tb.wrap) {
+                nw = tw + l + r;
+                nx = tb.align === "ctr" ? x + (w - nw) / 2 : tb.align === "r" ? x + w - nw : x;
+            }
+            const box = [nx, ny, nw, nh];
+            if (this.$at) this.$at.box = box;
+            else this.$moved = box;
         }
         /** `AutoShapeType`: the msoAutoShapeType of a shape (msoShapeNotPrimitive for another). */
         get AutoShapeType() {

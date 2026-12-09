@@ -286,13 +286,13 @@ th.gap { box-shadow: inset -1px 0 0 var(--line), inset -2px 0 0 var(--head), ins
 /* The sheet tabs, as Excel's (since 2023): flat, rounded, the one shown raised (a shadow, not
    joined to the grid) and underlined in the accent; a tab colored is filled with its color, made lighter. */
 #tabs { display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: var(--tabs-bg); border-top: 1px solid var(--line); overflow-x: auto; }
-#tabs button { position: relative; border: 0; border-radius: 5px; background: transparent; color: var(--text-2); padding: 3px 12px; cursor: pointer; font: inherit; white-space: nowrap; transition: background-color .12s, box-shadow .12s; }
+#tabs button { position: relative; border: 0; border-radius: 5px; background: transparent; color: var(--text-2); padding: 3px 9px; cursor: pointer; font: inherit; white-space: nowrap; transition: background-color .12s, box-shadow .12s; }
 #tabs button:hover { background: var(--hover-a); }
 #tabs button.colored { background: var(--tab-bg); color: var(--tab-ink); }
 #tabs button.colored:hover { filter: brightness(.96); }
 #tabs button.on { background: var(--raised); color: var(--fg); box-shadow: 0 1px 4px rgba(0, 0, 0, .16), 0 0 0 1px rgba(0, 0, 0, .05); filter: none; }
 #tabs button.on.colored { background: var(--tab-tint); }
-#tabs button.on::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 2px; height: 2px; border-radius: 1px; background: var(--accent); }
+#tabs button.on::after { content: ""; position: absolute; left: 7px; right: 7px; bottom: 2px; height: 2px; border-radius: 1px; background: var(--accent); }
 #tabs button.hidden { color: var(--disabled-fg); font-style: italic; }
 #tabs .badge { background: var(--changed-line); color: #fff; border-radius: 8px; padding: 0 6px; margin-left: 6px; font-size: 11px; }
 #tabs button.addsheet { position: sticky; right: -6px; display: flex; align-items: center; align-self: stretch; margin: -4px 0; padding: 0 14px 0 8px; border-radius: 0; color: var(--muted-fg); background: var(--tabs-bg); box-shadow: -6px 0 6px -2px var(--tabs-bg); }
@@ -433,6 +433,8 @@ th { user-select: none; cursor: default; }
 .selshade { position: absolute; background: rgba(228, 80, 26, .08); }
 /* The areas of a selection made with Ctrl: shaded, the last one outlined thinly. */
 .selbox.multi { border-width: 1px; }
+/* On the first row or column, over the headers' edges (liftSelection). */
+.selbox.lift { z-index: 11; }
 /* The range a dynamic-array formula spilled into: a thin blue line with a soft shadow, as Excel's. */
 .spillbox { position: absolute; box-sizing: border-box; border: 1px solid #4a8bd6; box-shadow: 1px 1px 3px rgba(0, 0, 0, .35); }
 .selbox.overx { border-right-color: transparent; }
@@ -1241,11 +1243,17 @@ body.panesizing { cursor: col-resize; user-select: none; }
 .pbgrab { pointer-events: auto; z-index: 1; }
 .pbgrab.h { height: calc(8px * var(--pz, 1)) !important; margin-top: calc(-4px * var(--pz, 1)); cursor: row-resize; }
 .pbgrab.v { width: calc(8px * var(--pz, 1)) !important; margin-left: calc(-4px * var(--pz, 1)); cursor: col-resize; }
+.pbgrab.corner { width: calc(10px * var(--pz, 1)) !important; height: calc(10px * var(--pz, 1)) !important; margin: calc(-5px * var(--pz, 1)) 0 0 calc(-5px * var(--pz, 1)); z-index: 2; }
+.pbgrab.corner.nw, .pbgrab.corner.se { cursor: nwse-resize; }
+.pbgrab.corner.ne, .pbgrab.corner.sw { cursor: nesw-resize; }
 .pbguide { pointer-events: none; z-index: 2; }
+.pbguide.box { outline: calc(3px * var(--pz, 1)) solid #5a5a5a; outline-offset: calc(-1.5px * var(--pz, 1)); }
 .pbguide.h { border-top: calc(3px * var(--pz, 1)) solid #5a5a5a; margin-top: calc(-1.5px * var(--pz, 1)); }
 .pbguide.v { border-left: calc(3px * var(--pz, 1)) solid #5a5a5a; margin-left: calc(-1.5px * var(--pz, 1)); }
 body.pbdragging.h, body.pbdragging.h * { cursor: row-resize !important; }
 body.pbdragging.v, body.pbdragging.v * { cursor: col-resize !important; }
+body.pbdragging.nwse, body.pbdragging.nwse * { cursor: nwse-resize !important; }
+body.pbdragging.nesw, body.pbdragging.nesw * { cursor: nesw-resize !important; }
 body.pbdragging { user-select: none; }
 .pblabel { display: flex; align-items: center; justify-content: center; overflow: hidden; color: #969696; font: 44px/1 "Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif; white-space: nowrap; }
 /* A check box of the ribbon (表示 > 目盛線). */

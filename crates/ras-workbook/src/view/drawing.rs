@@ -1297,6 +1297,68 @@ fn paint_of(ctx: &Ctx, sp: &Node) -> serde_json::Value {
     j
 }
 
+/// Whether the text of a shape (its text body `tx`) is let out of it, as
+/// `TextFrame.HorizontalOverflow` / `VerticalOverflow` read it: 0 overflow, 1 clip (down also 2
+/// ellipsis). Without the attributes, as the file format has it: let out; a shape without a text
+/// body, as Excel makes one: clipped.
+fn overflow_of(tx: Option<&Node>) -> (u8, u8) {
+    let Some(body) = tx.map(|t| t.child("bodyPr")) else {
+        return (1, 1);
+    };
+    let way = |k: &str| match body.and_then(|b| b.attr(k)) {
+        Some("clip") => 1,
+        Some("ellipsis") => 2,
+        _ => 0,
+    };
+    (way("horzOverflow"), way("vertOverflow"))
+}
+
+/// The text box of a shape as the stand-in sizes the shape to its text: `{ anchor ("t", "ctr",
+/// "b"), wrap, inset: [left, top, right, bottom] (points), align ("l", "ctr", "r"), font, size }`
+/// (the font of its first run, else Calibri 11, as Excel's shapes have it).
+fn fit_box_of(sp: &Node) -> serde_json::Value {
+    let tx = sp.child("txBody");
+    let body = tx.and_then(|t| t.child("bodyPr"));
+    let ins = |k: &str, d: f64| {
+        body.and_then(|b| b.attr(k))
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(d)
+            / EMU_PT
+    };
+    let p = tx.and_then(|t| t.all("p").next());
+    let rpr = p
+        .and_then(|p| p.children.iter().find(|c| c.name == "r"))
+        .and_then(|r| r.child("rPr"));
+    let size = rpr
+        .and_then(|r| r.attr("sz"))
+        .and_then(|v| v.parse::<f64>().ok())
+        .map_or(11.0, |v| v / 100.0);
+    let font = rpr
+        .and_then(|r| r.child("latin"))
+        .and_then(|l| l.attr("typeface"))
+        .filter(|f| !f.starts_with('+'))
+        .unwrap_or("Calibri");
+    let anchor = match body.and_then(|b| b.attr("anchor")) {
+        Some(a @ ("ctr" | "b")) => a,
+        Some(_) => "t",
+        None if tx.is_none() => "ctr",
+        None => "t",
+    };
+    let align = p
+        .and_then(|p| p.child("pPr"))
+        .and_then(|x| x.attr("algn"))
+        .filter(|a| matches!(*a, "ctr" | "r"))
+        .unwrap_or("l");
+    serde_json::json!({
+        "anchor": anchor,
+        "wrap": body.and_then(|b| b.attr("wrap")) != Some("none"),
+        "inset": [ins("lIns", 91440.0), ins("tIns", 45720.0), ins("rIns", 91440.0), ins("bIns", 45720.0)],
+        "align": align,
+        "font": font,
+        "size": size,
+    })
+}
+
 /// The text box of a shape as `text_html` draws it (a shape without text: as one is given,
 /// centered).
 fn text_box_of(ctx: &Ctx, sp: &Node) -> serde_json::Value {
@@ -1319,9 +1381,13 @@ fn text_box_of(ctx: &Ctx, sp: &Node) -> serde_json::Value {
     let color = style_ref(sp, "fontRef", &ctx.theme)
         .map(|(c, _)| c)
         .unwrap_or_else(|| "#000000".into());
+    let (horz, vert) = overflow_of(tx);
     serde_json::json!({
         "anchor": anchor,
         "wrap": body.and_then(|b| b.attr("wrap")) != Some("none"),
+        // テキストを図形からはみ出して表示する (both ways), テキストに合わせて図形のサイズを調整する.
+        "overflow": horz == 0 && vert == 0,
+        "autoFit": body.is_some_and(|b| b.child("spAutoFit").is_some()),
         "inset": [ins("lIns", 91440.0), ins("tIns", 45720.0), ins("rIns", 91440.0), ins("bIns", 45720.0)],
         "color": color,
     })
@@ -1627,7 +1693,16 @@ pub(crate) fn text_html(
     if vert {
         style.push_str("writing-mode:vertical-rl;");
     }
-    format!("<div class=\"stext\" style=\"{style}\">{paras}</div>")
+    // Text that is not let out of the shape: the lines that do not fit in its text box are not
+    // drawn (the page cuts them off: `clipShapeText`), across too when the text is not wrapped.
+    let (horz, down) = overflow_of(Some(tx));
+    let clip = match (horz != 0 && nowrap, down != 0) {
+        (true, true) => " data-clip=\"hv\"",
+        (true, false) => " data-clip=\"h\"",
+        (false, true) => " data-clip=\"v\"",
+        (false, false) => "",
+    };
+    format!("<div class=\"stext\"{clip} style=\"{style}\">{paras}</div>")
 }
 
 fn run_css(
@@ -2357,6 +2432,11 @@ fn object_entry(
         "hidden": pr.is_some_and(|c| c.flag("hidden", false)),
         "macro": obj.attr("macro").unwrap_or("").trim_start_matches("[0]!"),
         "text": if obj.name == "sp" { shape_text(obj) } else { String::new() },
+        // `TextFrame.HorizontalOverflow` / `VerticalOverflow` and `AutoSize` (of a shape's text).
+        "overflow": if obj.name == "sp" { let (h, v) = overflow_of(obj.child("txBody")); serde_json::json!([h, v]) } else { serde_json::Value::Null },
+        "autoSize": obj.child("txBody").and_then(|t| t.child("bodyPr")).is_some_and(|b| b.child("spAutoFit").is_some()),
+        // What sizes the shape to its text (`TextFrame2.AutoSize`): its text box and font.
+        "textBox": if obj.name == "sp" { fit_box_of(obj) } else { serde_json::Value::Null },
         "from": from,
         "to": to,
         "items": items,

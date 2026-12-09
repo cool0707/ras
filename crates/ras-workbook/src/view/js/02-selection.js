@@ -76,6 +76,34 @@
         return y;
     }
 
+    // Text not let out of its shape (テキストを図形からはみ出して表示する off: `data-clip`, down
+    // "v", across "h"): the lines that do not fit in its text box are not drawn, as Excel draws
+    // them (no line cut in the middle); across, the text is cut at the sides of the text box.
+    function clipShapeText(box) {
+        for (const t of box.querySelectorAll(".stext[data-clip]")) {
+            const how = t.dataset.clip;
+            const r = t.getBoundingClientRect();
+            if (!t.offsetHeight || !r.height) continue;
+            const k = r.height / t.offsetHeight;
+            const cs = getComputedStyle(t);
+            const pad = (p) => (parseFloat(cs[p]) || 0) * k;
+            const inner = { top: r.top + pad("paddingTop"), bottom: r.bottom - pad("paddingBottom"), left: r.left + pad("paddingLeft"), right: r.right - pad("paddingRight") };
+            const range = document.createRange();
+            range.selectNodeContents(t);
+            let [lo, hi] = [Infinity, -Infinity];
+            for (const q of range.getClientRects()) {
+                // (A line's glyphs may stand a little over the margin above it.)
+                if (!q.height || q.top < inner.top - q.height / 2 || q.bottom > inner.bottom + 1) continue;
+                lo = Math.min(lo, q.top);
+                hi = Math.max(hi, q.bottom);
+            }
+            const px = (v) => `${Math.round((v / k) * 100) / 100}px`;
+            const far = "-100000px";
+            const [top, bottom] = !how.includes("v") ? [far, far] : lo > hi ? ["50%", "50%"] : [px(lo - r.top), px(r.bottom - hi)];
+            const [left, right] = how.includes("h") ? [px(inner.left - r.left), px(r.right - inner.right)] : [far, far];
+            t.style.clipPath = `inset(${top} ${right} ${bottom} ${left})`;
+        }
+    }
     function placeObjects(v) {
         undrag = null;
         const objects = v.sheet.objects || [];
@@ -113,6 +141,7 @@
             Object.assign(box.style, { left: `${x}px`, top: `${y}px`, width: `${x2 - x}px`, height: `${y2 - y}px` });
             pinTo(box, pinOf(v, { x, y, w: x2 - x, h: y2 - y }));
             box.innerHTML = obj.html;
+            clipShapeText(box);
             if (obj.chart && window.rasChart) {
                 try {
                     window.rasChart.draw(box.querySelector(".chartbox") || box, obj.chart);
@@ -340,6 +369,22 @@
     function borderOf(box) {
         return { x: box.x - 2, y: box.y - 2, w: box.w + 2, h: box.h + 2 };
     }
+    // The box of the selection over the headers, as Excel draws it on the first row or column
+    // (its border on their gridlines): while it is where the cells are seen, not scrolled
+    // under the headers. (Not with panes frozen: the box keeps to its pane.)
+    function liftSelection() {
+        const v = view;
+        if (!v) return;
+        const box = v.selbox;
+        let lift = !box.hidden && !box.dataset.pin && !v.fr && !v.fc;
+        if (lift) {
+            const g = $("grid");
+            const z = Z();
+            const head = v.table.tHead ? v.table.tHead.offsetHeight : 0;
+            lift = parseFloat(box.style.left) >= g.scrollLeft / z + v.head - 3 && parseFloat(box.style.top) >= g.scrollTop / z + head - 3;
+        }
+        box.classList.toggle("lift", lift);
+    }
 
     // The box of the range, its headers, and the dashed box of the cells copied.
     function drawBoxes() {
@@ -363,6 +408,7 @@
             const range = one ? null : box;
             put(v.selbox, box && !areas.length ? borderOf(box) : range);
             if (!entry) v.selbox.classList.remove("overx", "overy");
+            liftSelection();
             v.selbox.classList.toggle("multi", areas.length > 0);
             put(v.selshade, range);
             const o = ownerOf(sel.ar, sel.ac) || [sel.ar, sel.ac, sel.ar, sel.ac];
