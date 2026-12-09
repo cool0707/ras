@@ -67,6 +67,12 @@ impl Shape {
         Shape { head, meta }
     }
 
+    /// What the conditional formats give the cells is taken from now on (nothing so far, when
+    /// the sheet had none).
+    pub(crate) fn cond_taken(&mut self) {
+        self.meta.cond.get_or_insert_with(HashMap::new);
+    }
+
     fn list(&self, key: &str) -> &[Json] {
         self.head
             .get(key)

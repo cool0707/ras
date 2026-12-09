@@ -7,6 +7,20 @@ use super::{Book, Names, at_of};
 use crate::RangeRef;
 
 impl Book {
+    /// Gives the sheet `si` the tables `fresh` has of it: `fresh` is the workbook of the same
+    /// file after a table was made or given another range (its cells as they are here), read
+    /// without the cells. The formulas are calculated again (they may name a table):
+    /// [`Book::take_changes`] lists the cells that show something else.
+    pub(crate) fn take_tables(&mut self, fresh: &Book, si: usize) {
+        let (Ok(new), Ok(ws)) = (fresh.file.sheet(si), self.file.sheet_mut(si)) else {
+            return;
+        };
+        *ws.tables_mut() = new.tables().to_vec();
+        self.relayout(si);
+        self.names = Names::default();
+        self.rebuild_values();
+    }
+
     /// Gives the sheets `sheets` what `fresh` has of them besides their cells, rows, columns and
     /// merged cells: `fresh` is the workbook of the same file after an edit that left those as
     /// they were, read without them. The cells of `links` are given the hyperlinks `fresh`
@@ -33,6 +47,15 @@ impl Book {
                     ws.remove_tab_color();
                 }
             }
+            ws.set_conditional_formatting_collection(
+                new.conditional_formatting_collection().to_vec(),
+            );
+            ws.set_conditional_formatting_2010_collection(
+                new.conditional_formatting_2010_collection().to_vec(),
+            );
+            ws.set_outline_properties(new.outline_properties().cloned());
+            ws.set_state(new.state().clone());
+            ws.set_sheet_state(new.sheet_state().to_string());
             ws.set_page_setup(new.page_setup().clone());
             ws.set_page_margins(new.page_margins().clone());
             ws.set_header_footer(new.header_footer().clone());
@@ -97,6 +120,14 @@ impl Book {
                     ws.cell_mut((at.col + 1, at.row + 1))
                         .set_hyperlink(h.clone());
                 }
+            }
+        }
+        match fresh.file.workbook_protection() {
+            Some(p) => {
+                self.file.set_workbook_protection(p.clone());
+            }
+            None => {
+                self.file.remove_workbook_protection();
             }
         }
         if !names {

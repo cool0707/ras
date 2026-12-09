@@ -1090,7 +1090,7 @@ impl Book {
         let Some(ops) = serde_json::from_str::<Json>(ops)
             .ok()
             .and_then(|json| ras_workbook::patch::parse_ops(&json, first.as_deref()).ok())
-            .filter(|ops| Live::takes_parts(ops))
+            .filter(|ops| !ops.is_empty() && ops.iter().all(|op| op.parts_only()))
         else {
             return Ok(None);
         };
@@ -1934,7 +1934,8 @@ pub fn edit_live(
     Ok(text(&made?.unwrap_or_else(|| json!({ "live": false }))))
 }
 
-/// [`edit_live`] of one insertion or one deletion of cells (of rows, of columns): made on the
+/// [`edit_live`] of one insertion or one deletion of cells (of rows, of columns), of a table
+/// made or given another range, of controls whose linked cells are written: made on the
 /// workbook kept open and written into its file at once (the parts of the file say where the
 /// objects, the input rules and the conditional formats of the cells are), which is another
 /// file from then on (`"file": true`), without the workbook being read again nor the file read
@@ -1952,13 +1953,32 @@ fn edit_moving(
     let Some(ops) = serde_json::from_str::<Json>(ops)
         .ok()
         .and_then(|json| ras_workbook::patch::parse_ops(&json, first).ok())
-        .filter(|ops| Live::takes_moving(ops))
+        .filter(|ops| {
+            Live::takes_moving(ops) || Live::takes_tabled(ops) || Live::takes_linked(ops)
+        })
     else {
         return Ok(None);
     };
-    let Some(moved) = live.edit_moving(&ops).map_err(err)? else {
+    let made = if Live::takes_moving(&ops) {
+        live.edit_moving(&ops)
+    } else if Live::takes_tabled(&ops) {
+        live.edit_tabled(&ops)
+    } else {
+        live.edit_linked(&ops)
+    };
+    let Some(moved) = made.map_err(err)? else {
         return Ok(None);
     };
+    // (No cell moved: drawn again in part, as an edit made on the parts of the file is.)
+    if let Some(changes) = moved.changes {
+        let back = ReadBack::of(changes);
+        let mut out = parts_drawn(live, &moved.was, &moved.redraw, 0, false, back, name, excel)?;
+        if let Some(o) = out.as_object_mut() {
+            o.remove("undo");
+        }
+        out["step"] = "file".into();
+        return Ok(Some(out));
+    }
     let now = live.base().to_vec();
     DRAWN.with(|d| {
         let mut d = d.borrow_mut();
@@ -2084,6 +2104,13 @@ fn parts_drawn(
         });
         if names {
             patch["book"] = json!({ "names": view::names_of(&now) });
+        }
+        // (What else the page has of the workbook itself: its protection.)
+        if let Some(book) = back.book.take() {
+            match patch["book"].as_object_mut() {
+                Some(o) => o.extend(book),
+                None => patch["book"] = Json::Object(book),
+            }
         }
     }
     out["live"] = true.into();
@@ -2589,6 +2616,96 @@ mod tests {
     /// The objects of the sheet `sheet` of the file `bytes`, as the stand-in for Excel lists them.
     fn shapes_of(bytes: &[u8], sheet: &str) -> Json {
         view::shapes_state(bytes, &[sheet.to_string()])[sheet].clone()
+    }
+
+    #[test]
+    fn groups_tables_charts_and_rules_are_made_on_the_workbook_kept_open() {
+        let ok = |r: Result<String, JsError>| -> Json {
+            serde_json::from_str(&r.unwrap_or_default()).unwrap()
+        };
+        let mut bytes = with_shapes();
+        ok(view_page_data(&bytes, "b.xlsx", None, "", true, Some(true)));
+        // On the workbook kept open: steps of it, drawn in part, the file as it was.
+        for ops in [
+            r#"[{"op":"group","range":"2:3"}]"#,
+            r#"[{"op":"outline","range":"4:4","show":false}]"#,
+            r#"[{"op":"standardWidth","width":12}]"#,
+            r#"[{"op":"fit","range":"A:B"}]"#,
+            r#"[{"op":"textToColumns","range":"A2:A3","to":"J2","comma":true}]"#,
+            r#"[{"op":"removeDuplicates","range":"J2:J3","header":false}]"#,
+        ] {
+            let made = ok(edit_live(&bytes, ops, "b.xlsx", Some(true)));
+            assert_eq!(made["live"], true, "{ops}: {made}");
+            assert!(made.get("file").is_none(), "{ops}: {made}");
+            assert!(made.get("patch").is_some(), "{ops}: {made}");
+        }
+        bytes = live_bytes(&bytes).ok().unwrap();
+        // On the parts of the file, read back into the workbook kept open: steps of it too.
+        for ops in [
+            r#"[{"op":"split","at":"C4"}]"#,
+            r#"[{"op":"protectWorkbook"}]"#,
+            r#"[{"op":"outline","summaryBelow":false}]"#,
+            r##"[{"op":"conditional","range":"B2:B5","type":"cellIs","operator":"greaterThan","values":["100"],"format":{"fill":"#FFC7CE"}}]"##,
+            r#"[{"op":"chart","source":"A1:C3","at":"G2"}]"#,
+            r#"[{"op":"control","control":"button","at":"C8"}]"#,
+        ] {
+            let made = ok(edit_live(&bytes, ops, "b.xlsx", Some(true)));
+            assert_eq!(made["live"], true, "{ops}: {made}");
+            assert_eq!(made["file"], true, "{ops}: {made}");
+            assert!(made.get("step").is_none(), "{ops}: {made}");
+            assert!(made.get("patch").is_some(), "{ops}: {made}");
+            if ops.contains("protectWorkbook") {
+                assert_eq!(made["patch"]["book"]["protection"]["structure"], true);
+            }
+            if ops.contains("conditional") {
+                let head = &made["patch"]["sheets"][0]["head"];
+                assert_eq!(head["condRules"][0]["id"], "m0", "{made}");
+            }
+            let undone = ok(undo_live(
+                &take_live_file().unwrap(),
+                made["undo"].as_u64().unwrap() as u32,
+                "b.xlsx",
+                Some(true),
+            ));
+            assert_eq!(undone["file"], true, "{ops}: {undone}");
+            let again = ok(undo_live(
+                &take_live_file().unwrap(),
+                undone["undo"].as_u64().unwrap() as u32,
+                "b.xlsx",
+                Some(true),
+            ));
+            assert_eq!(again["file"], true, "{ops}: {again}");
+            bytes = take_live_file().unwrap();
+        }
+        // A table, a control with its linked cell: the file is another one, what undoes them
+        // the file before; what the page draws is what reading the file gives.
+        for ops in [
+            r#"[{"op":"table","range":"A1:D3"}]"#,
+            r#"[{"op":"control","control":"checkBox","at":"C10","link":"$F$10","checked":true}]"#,
+        ] {
+            let made = ok(edit_live(&bytes, ops, "b.xlsx", Some(true)));
+            assert_eq!(made["live"], true, "{ops}: {made}");
+            assert_eq!(made["step"], "file", "{ops}: {made}");
+            assert!(made.get("patch").is_some(), "{ops}: {made}");
+            assert!(made.get("undo").is_none(), "{ops}: {made}");
+            // (The cells they wrote are written when the file is asked for.)
+            bytes = live_bytes(&take_live_file().unwrap()).ok().unwrap();
+            let data = ok(view_page_data(&bytes, "b.xlsx", None, "", true, Some(true)));
+            let read = ok(view_page_data(&bytes, "c.xlsx", None, "", true, Some(true)));
+            ok(view_page_data(&bytes, "b.xlsx", None, "", true, Some(true)));
+            assert_eq!(
+                data["sheets"][0]["cells"], read["sheets"][0]["cells"],
+                "{ops}"
+            );
+            assert_eq!(
+                data["sheets"][0]["tables"], read["sheets"][0]["tables"],
+                "{ops}"
+            );
+            assert_eq!(
+                data["sheets"][0]["objects"], read["sheets"][0]["objects"],
+                "{ops}"
+            );
+        }
     }
 
     #[test]

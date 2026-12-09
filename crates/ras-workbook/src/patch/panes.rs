@@ -23,6 +23,16 @@ pub(super) fn freeze(bytes: &[u8], sheet: &str, at: Option<CellRef>) -> Result<V
 /// sheet's zoom (`Book::split_pane`).
 pub(super) fn split(bytes: &[u8], sheet: &str, at: Option<CellRef>) -> Result<Vec<u8>> {
     let mut book = Book::open_bytes(bytes)?;
+    split_on(bytes, sheet, at, &mut book)
+}
+
+/// [`split`], with `book` the workbook of the file `bytes`.
+pub(super) fn split_on(
+    bytes: &[u8],
+    sheet: &str,
+    at: Option<CellRef>,
+    book: &mut Book,
+) -> Result<Vec<u8>> {
     let si = book
         .find_sheet(sheet)
         .ok_or_else(|| ras_i18n::trf!("シート `{sheet}` がありません", "No sheet `{sheet}`"))?;

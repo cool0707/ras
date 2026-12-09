@@ -1034,8 +1034,19 @@ fn charts_of(s: &mut Sheet, d: &drawing::Drawing) -> Result<Vec<(String, String,
 /// The file with a chart put on the sheet `sheet`, or one of its charts changed, as `edit`
 /// says.
 pub(super) fn chart(bytes: &[u8], sheet: &str, edit: &ChartEdit) -> Result<Vec<u8>> {
-    let japanese = super::editing_japanese_book();
     let mut book = Book::open_bytes(bytes)?;
+    chart_on(bytes, sheet, edit, &mut book)
+}
+
+/// [`chart`], with `book` the workbook of the file `bytes` (kept open: the cells of the
+/// chart's data are read of it, with what was typed into them since).
+pub(super) fn chart_on(
+    bytes: &[u8],
+    sheet: &str,
+    edit: &ChartEdit,
+    book: &mut Book,
+) -> Result<Vec<u8>> {
+    let japanese = super::editing_japanese_book();
     let si = book
         .find_sheet(sheet)
         .ok_or_else(|| ras_i18n::trf!("シート `{sheet}` がありません", "No sheet `{sheet}`"))?;

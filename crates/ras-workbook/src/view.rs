@@ -188,6 +188,13 @@ impl SheetCache {
     pub fn read_back(&mut self, back: &mut crate::patch::live::ReadBack) {
         self.file_changed();
         self.rules = back.rules.take();
+        // (A sheet given its first conditional format: what it gives the cells is told from
+        // now on, the cells it gives something drawn again.)
+        for name in &back.cond {
+            if let Some(shape) = self.shapes.get_mut(name) {
+                shape.cond_taken();
+            }
+        }
     }
 
     /// The parts of the file `source` the objects are drawn from (read once).

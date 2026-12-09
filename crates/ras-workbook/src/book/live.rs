@@ -55,6 +55,23 @@ pub struct SavedFormulas {
     pub(crate) names: Option<Vec<gm::DefinedName>>,
 }
 
+/// Every row and column of a sheet as it was ([`Book::save_sheet_lines`]): their sizes, those
+/// hidden, their groups, and the sizes the sheet gives the others.
+pub struct SavedSheetLines {
+    si: usize,
+    rows: std::collections::BTreeMap<u32, gm::LineInfo>,
+    cols: std::collections::BTreeMap<u32, gm::LineInfo>,
+    file_rows: Vec<(u32, Box<umya_spreadsheet::Row>)>,
+    file_cols: Vec<umya_spreadsheet::Column>,
+    format: umya_spreadsheet::SheetFormatProperties,
+}
+
+impl SavedSheetLines {
+    pub fn sheet(&self) -> usize {
+        self.si
+    }
+}
+
 /// The filter of a sheet as it was ([`Book::save_filter`]): its range and what its columns
 /// filter by (the rows it hides are among the sizes of the rows, [`Book::save_lines`]).
 pub struct SavedFilter {
@@ -285,6 +302,75 @@ impl Book {
                     }
                 }
             }
+        }
+        now
+    }
+
+    /// Every row and column of the sheet as it is now (sizes, hidden, groups), for
+    /// [`Book::restore_sheet_lines`] to put them back after an edit that may change any of
+    /// them (a group made, folded or unfolded, the standard width, rows or columns fitted).
+    pub fn save_sheet_lines(&self, si: usize) -> SavedSheetLines {
+        let (rows, cols) = match self.model.sheet(si) {
+            Some(sh) => (sh.rows.clone(), sh.cols.clone()),
+            None => Default::default(),
+        };
+        let ws = self.file.sheet(si).ok();
+        SavedSheetLines {
+            si,
+            rows,
+            cols,
+            file_rows: ws
+                .map(|ws| {
+                    ws.row_dimensions_to_hashmap()
+                        .iter()
+                        .map(|(r, row)| (*r, row.clone()))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            file_cols: ws
+                .map(|ws| ws.column_dimensions().to_vec())
+                .unwrap_or_default(),
+            format: ws
+                .map(|ws| ws.sheet_format_properties().clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Puts every row and column back as [`Book::save_sheet_lines`] took them: what puts them
+    /// back again as they were just before.
+    pub fn restore_sheet_lines(&mut self, saved: SavedSheetLines) -> SavedSheetLines {
+        let now = self.save_sheet_lines(saved.si);
+        let SavedSheetLines {
+            si,
+            rows,
+            cols,
+            file_rows,
+            file_cols,
+            format,
+        } = saved;
+        let hidden = |lines: &std::collections::BTreeMap<u32, gm::LineInfo>| -> Vec<u32> {
+            lines
+                .iter()
+                .filter(|(_, l)| l.hidden)
+                .map(|(i, _)| *i)
+                .collect()
+        };
+        let mut changed = false;
+        if let Some(sh) = self.model.sheet_mut(si) {
+            changed = hidden(&sh.rows) != hidden(&rows) || hidden(&sh.cols) != hidden(&cols);
+            sh.rows = rows;
+            sh.cols = cols;
+        }
+        if let Ok(ws) = self.file.sheet_mut(si) {
+            *ws.column_dimensions_mut() = file_cols;
+            let map = ws.row_dimensions_to_hashmap_mut();
+            map.clear();
+            map.extend(file_rows);
+            *ws.sheet_format_properties_mut() = format;
+        }
+        if changed {
+            // (What SUBTOTAL leaves out is calculated again.)
+            self.rebuild_values();
         }
         now
     }
