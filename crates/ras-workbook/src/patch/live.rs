@@ -5,7 +5,8 @@
 
 use super::*;
 use crate::book::live::{
-    Changes, Saved, SavedFilter, SavedFormulas, SavedLines, SavedMerges, SavedStyles, around,
+    Changes, Saved, SavedFilter, SavedFormulas, SavedLines, SavedMerges, SavedSheetLines,
+    SavedStyles, around,
 };
 
 /// A workbook read from a file, and what was typed into its cells since.
@@ -39,6 +40,11 @@ pub struct Moved {
     /// moved with them: the rules of the conditional formats, the input rules, the objects).
     /// None when the names changed.
     pub unchanged: Option<Vec<String>>,
+    /// When the sheets are drawn again in part all the same (no cell moved: a table made, a
+    /// control's linked cell written): what changed of them ([`crate::view::patch`]).
+    pub changes: Option<Changes>,
+    /// With `changes`: the sheets whose objects are drawn again.
+    pub redraw: Vec<String>,
 }
 
 /// The edits made in place on a workbook, the same whether a program has it open (RAS on
@@ -156,6 +162,8 @@ enum Step {
     Refs(SavedFormulas),
     /// The filter of a sheet.
     Filter(SavedFilter),
+    /// Every row and column of a sheet (sizes, hidden, groups).
+    SheetLines(SavedSheetLines),
 }
 
 impl Step {
@@ -173,6 +181,7 @@ impl Step {
             Step::Lines(l) => Step::Lines(book.restore_lines(l)),
             Step::Refs(r) => Step::Refs(book.restore_refs(r)),
             Step::Filter(f) => Step::Filter(book.restore_filter(f)),
+            Step::SheetLines(l) => Step::SheetLines(book.restore_sheet_lines(l)),
             Step::Merges(m) => Step::Merges(book.restore_merges(m)),
             Step::Styles(s) => {
                 let (si, range) = s.at();
@@ -192,6 +201,21 @@ const LINES_MOST: u32 = 4096;
 /// The most rows fitted to their fonts on it (those of the cells given another font, which
 /// may be those of the whole sheet).
 const FITTED_MOST: usize = 200_000;
+
+/// The sheet of an edit that may change any row or column of it and nothing else: rows or
+/// columns grouped or ungrouped, a group folded or unfolded, the levels shown, the outline
+/// cleared, the standard width, rows or columns fitted to what they hold.
+fn outlines(op: &Op) -> Option<&String> {
+    match op {
+        Op::Group { sheet, .. } | Op::StandardWidth { sheet, .. } | Op::AutoFit { sheet, .. } => {
+            Some(sheet)
+        }
+        Op::Outline { sheet, change } if !matches!(change, OutlineChange::Summary { .. }) => {
+            Some(sheet)
+        }
+        _ => None,
+    }
+}
 
 /// Whether `op` sorts rows, or puts the filter of a sheet, takes it away or gives it what a
 /// column filters by (not a table's filter, which is kept in the table's part of the file).
@@ -397,23 +421,6 @@ fn restyle(
 fn takes_on(book: &mut Book, ops: &[Op]) -> bool {
     Live::takes(ops)
         && !ops.iter().any(|op| match op {
-            Op::Size {
-                sheet,
-                range,
-                columns,
-                px,
-            } => sheet_index(book, sheet).is_ok_and(|si| {
-                let (lo, hi) = if *columns {
-                    (range.start.col, range.end.col)
-                } else {
-                    (range.start.row, range.end.row)
-                };
-                book.lines_grouped(si, *columns)
-                    && (*px <= 0.0 || book.lines_hidden(si, *columns, lo, hi))
-            }),
-            Op::Hide { sheet, columns, .. } => {
-                sheet_index(book, sheet).is_ok_and(|si| book.lines_grouped(si, *columns))
-            }
             // (Rows another filter hides, a table's or an advanced one, are shown again by the
             // sheet's: theirs are of the file.)
             Op::Filter { sheet, .. } | Op::FilterBy { sheet, .. } => {
@@ -476,6 +483,10 @@ struct Meta {
     links: Vec<(String, RangeRef)>,
     cells: Vec<(String, RangeRef)>,
     names: bool,
+    /// The protection of the workbook.
+    book: bool,
+    /// The sheets whose conditional formats it changes.
+    cond: Vec<String>,
 }
 
 impl Meta {
@@ -493,7 +504,24 @@ impl Meta {
                 | Op::TabColor { sheet, .. }
                 | Op::Protect { sheet, .. }
                 | Op::Validation { sheet, .. }
+                | Op::Split { sheet, .. }
+                | Op::SheetVisible { sheet, .. }
+                | Op::Outline { sheet, .. }
                 | Op::PageBreak { sheet, .. } => sheet,
+                Op::ProtectWorkbook { .. } => {
+                    meta.book = true;
+                    continue;
+                }
+                Op::Conditional { sheet, .. } | Op::ConditionalRules { sheet, .. } => {
+                    let name = named(sheet);
+                    // (What the rules give the cells is taken again: told by a cell of it.)
+                    let first = CellRef::new(0, 0);
+                    meta.cells.push((name.clone(), RangeRef::new(first, first)));
+                    if !meta.cond.contains(&name) {
+                        meta.cond.push(name);
+                    }
+                    sheet
+                }
                 // (The rows and columns printed on every page are names.)
                 Op::PrintArea { sheet, .. } | Op::PageSetup { sheet, .. } => {
                     meta.names = true;
@@ -654,6 +682,27 @@ impl Els {
     }
 }
 
+/// The styles `doc` without the formats of the conditional formats (`dxfs`) nor the number
+/// formats listed (`numFmts`, which a format of those may add to): what the cells are given.
+fn styles_of_cells(doc: &str) -> String {
+    let mut out = doc.to_string();
+    for name in ["dxfs", "numFmts"] {
+        let Some(start) = out.find(&format!("<{name}")) else {
+            continue;
+        };
+        let close = format!("</{name}>");
+        let end = match out[start..].find('>') {
+            Some(gt) if out[start..start + gt].ends_with('/') => start + gt + 1,
+            _ => match out[start..].find(&close) {
+                Some(at) => start + at + close.len(),
+                None => continue,
+            },
+        };
+        out.replace_range(start..end, "");
+    }
+    out
+}
+
 /// Whether `part` is the part of a sheet.
 fn sheet_part(part: &str) -> bool {
     let p = part.to_lowercase();
@@ -723,10 +772,22 @@ impl PartsUndo {
             .collect();
         // The sheets whose cells stay: what else of them differs.
         let mut els = Vec::new();
+        // (The styles with formats added for conditional formats, the cells' as they were: left
+        // so when the edit is undone, the formats no rule uses saying nothing.)
+        let mut left = None;
         for (name, _, _) in &changed {
             let lower = name.to_lowercase();
-            if meta.is_some() && matches!(lower.as_str(), "xl/styles.xml" | "xl/sharedstrings.xml")
-            {
+            if meta.is_some() && lower == "xl/styles.xml" {
+                let (Some(a), Some(b)) = (was.text(name)?, made.text(name)?) else {
+                    return Ok(None);
+                };
+                if styles_of_cells(&a) != styles_of_cells(&b) {
+                    return Ok(None);
+                }
+                left = Some(name.clone());
+                continue;
+            }
+            if meta.is_some() && lower == "xl/sharedstrings.xml" {
                 return Ok(None);
             }
             if !sheet_part(name) || !old.contains_key(name) {
@@ -742,6 +803,7 @@ impl PartsUndo {
             }
         }
         changed.retain(|(name, _, _)| !els.iter().any(|e| e.part == *name));
+        changed.retain(|(name, _, _)| left.as_ref() != Some(name));
         let removed: Vec<String> = old
             .keys()
             .filter(|name| !now.iter().any(|(n, _, _)| n == *name))
@@ -839,6 +901,11 @@ impl PartsUndo {
         // What a page has of the sheets from the file itself.
         let hidden = hidden_headings(&light).unwrap_or_default();
         let protected = protections(&light).unwrap_or_default();
+        // (The rules "条件付き書式ルールの管理" lists.)
+        let mut listed = match meta.cond.is_empty() {
+            true => HashMap::new(),
+            false => conditional_rules(&light, book.theme()).unwrap_or_default(),
+        };
         let heads = meta
             .sheets
             .iter()
@@ -852,6 +919,10 @@ impl PartsUndo {
                 head.insert("headings".into(), headings);
                 let protection = protected.get(name).cloned().unwrap_or(Json::Null);
                 head.insert("protection".into(), protection);
+                if meta.cond.contains(name) {
+                    let rules = listed.remove(name).map_or(Json::Null, Json::Array);
+                    head.insert("condRules".into(), rules);
+                }
                 (name.clone(), head)
             })
             .collect();
@@ -864,6 +935,13 @@ impl PartsUndo {
             },
             heads,
             rules: validation_rules(&light).ok(),
+            book: meta.book.then(|| {
+                let protection = super::book_protection(&light).ok().flatten();
+                let mut book = serde_json::Map::new();
+                book.insert("protection".into(), protection.unwrap_or(Json::Null));
+                book
+            }),
+            cond: meta.cond.clone(),
         })
     }
 
@@ -885,6 +963,22 @@ pub struct ReadBack {
     pub(crate) heads: Vec<(String, serde_json::Map<String, Json>)>,
     /// The input rules of the file ([`crate::view::SheetCache::read_back`]).
     pub(crate) rules: Option<HashMap<String, Vec<Validation>>>,
+    /// What the page has of the workbook itself that the edit changed, by its key
+    /// (`protection`: null, none).
+    pub book: Option<serde_json::Map<String, Json>>,
+    /// The sheets whose conditional formats are others: what they give the cells is taken
+    /// again ([`crate::view::SheetCache::read_back`]).
+    pub(crate) cond: Vec<String>,
+}
+
+impl ReadBack {
+    /// What an edit that left the parts read back as they are changed of what a page draws.
+    pub fn of(changes: Changes) -> ReadBack {
+        ReadBack {
+            changes,
+            ..Default::default()
+        }
+    }
 }
 
 /// The file `bytes` without the cells of its sheets, nor their texts: read for what the
@@ -925,6 +1019,12 @@ fn without_cells(bytes: &[u8]) -> Result<Vec<u8>> {
 /// which `book` is the workbook of as well, and what to undo them with ([`PartsUndo::undo`]).
 pub fn edit_parts(base: &[u8], ops: &[Op], book: &Book) -> Result<(Vec<u8>, PartsUndo)> {
     let out = apply_parts(base, ops, book)?;
+    let undo = PartsUndo::of(base, &out, parts_sheets(ops, book), None)?.ok_or_else(gone)?;
+    Ok((out, undo))
+}
+
+/// The sheets whose objects the edits `ops` change, by the names `book` has them under.
+fn parts_sheets(ops: &[Op], book: &Book) -> Vec<String> {
     let mut sheets: Vec<String> = Vec::new();
     for name in ops.iter().filter_map(Op::parts_sheet) {
         let name = match book.find_sheet(name) {
@@ -935,8 +1035,7 @@ pub fn edit_parts(base: &[u8], ops: &[Op], book: &Book) -> Result<(Vec<u8>, Part
             sheets.push(name.to_string());
         }
     }
-    let undo = PartsUndo::of(base, &out, sheets, None)?.ok_or_else(gone)?;
-    Ok((out, undo))
+    sheets
 }
 
 /// Whether the edits `ops` all change what the sheets have besides their cells
@@ -958,9 +1057,58 @@ pub fn edit_meta(
     book: &mut Book,
 ) -> Result<Option<(Vec<u8>, PartsUndo, ReadBack)>> {
     let meta = Meta::of(ops, book);
+    // A page break dragged: where it goes is worked out on the workbook's pages.
+    let planned;
+    let ops = if ops.iter().any(|op| {
+        matches!(
+            op,
+            Op::PageBreak {
+                change: BreakChange::Move { .. },
+                ..
+            }
+        )
+    }) {
+        let [
+            Op::PageBreak {
+                sheet,
+                change: BreakChange::Move { columns, from, to },
+            },
+        ] = ops
+        else {
+            return Ok(None);
+        };
+        let si = sheet_index(book, sheet)?;
+        let plan = book.plan_break_move(si, *columns, *from, *to)?;
+        let mut list = vec![Op::PageBreak {
+            sheet: sheet.clone(),
+            change: BreakChange::Edit {
+                columns: plan.columns,
+                remove: plan.remove,
+                add: plan.add,
+            },
+        }];
+        if let Some(scale) = plan.scale {
+            list.push(Op::PageSetup {
+                sheet: sheet.clone(),
+                change: Box::new(SetupChange {
+                    scale: Some(scale),
+                    fit: Some(false),
+                    ..Default::default()
+                }),
+            });
+        }
+        planned = list;
+        &planned[..]
+    } else {
+        ops
+    };
     // (Where the rows and columns are, for the box of a note: as the workbook has them.)
     let sheets: Vec<&str> = meta.sheets.iter().map(String::as_str).collect();
-    let out = drawing::with_sizes(book, &sheets, || apply(base, ops))?;
+    let out = match ops {
+        // (Where the window is split is worked out on the workbook.)
+        [Op::Split { sheet, at }] => panes::split_on(base, sheet, *at, book)?,
+        _ => drawing::with_sizes(book, &sheets, || apply(base, ops))?,
+    };
     let Some(undo) = PartsUndo::of(base, &out, Vec::new(), Some(meta))? else {
         return Ok(None);
     };
@@ -973,7 +1121,7 @@ impl Live {
     /// ([`Op::parts_only`]): made on the parts of the file with the workbook kept open as it is
     /// ([`Live::edit_parts`]).
     pub fn takes_parts(ops: &[Op]) -> bool {
-        !ops.is_empty() && ops.iter().all(Op::parts_only)
+        !ops.is_empty() && ops.iter().all(|op| op.parts_only() || op.puts_object())
     }
 
     /// The rows or columns of a sheet are not where the file has them (sized, hidden or shown
@@ -992,7 +1140,16 @@ impl Live {
         if self.dirty && self.resized() {
             return Ok(None);
         }
-        let (out, undo) = edit_parts(&self.base, ops, &self.kept.book)?;
+        if !ops.iter().any(Op::puts_object) {
+            let (out, undo) = edit_parts(&self.base, ops, &self.kept.book)?;
+            self.base = out;
+            return Ok(Some(undo));
+        }
+        // (A chart is drawn of the cells the workbook has.)
+        let out = apply_objects(&self.base, ops, &mut self.kept.book)?;
+        let undo = PartsUndo::of(&self.base, &out, parts_sheets(ops, &self.kept.book), None)?
+            .ok_or_else(gone)?;
+        self.kept.book.take_changes();
         self.base = out;
         Ok(Some(undo))
     }
@@ -1076,6 +1233,8 @@ impl Live {
                 || moves(op)
                 || sizes(op)
                 || filters(op)
+                || outlines(op).is_some()
+                || matches!(op, Op::RemoveDuplicates { .. } | Op::TextToColumns { .. })
         };
         ops.iter().any(cells)
             && ops
@@ -1083,9 +1242,8 @@ impl Live {
                 .all(|op| cells(op) || matches!(op, Op::Validate { .. }))
     }
 
-    /// [`Live::takes`] of the workbook as it is now: rows or columns hidden or shown again
-    /// where they are grouped (which folds or unfolds the groups) are made on the file, as are
-    /// formats given to more cells than are kept to undo it ([`styled_now`]).
+    /// [`Live::takes`] of the workbook as it is now: formats given to more cells than are kept
+    /// to undo it are made on the file ([`styled_now`]).
     pub fn takes_now(&mut self, ops: &[Op]) -> bool {
         self.editing.takes(&mut self.kept.book, ops)
     }
@@ -1365,6 +1523,191 @@ impl Live {
             was: std::mem::replace(&mut self.base, out),
             sheet,
             unchanged,
+            changes: None,
+            redraw: Vec::new(),
+        }))
+    }
+
+    /// Whether `ops` makes a table of cells or gives a table another range, which
+    /// [`Live::edit_tabled`] makes.
+    pub fn takes_tabled(ops: &[Op]) -> bool {
+        matches!(ops, [Op::Table { .. } | Op::TableResize { .. }])
+    }
+
+    /// Makes a table of cells, or gives a table another range ([`Live::takes_tabled`]): the
+    /// cells it writes first (the headings made texts of their own, the formulas of the
+    /// calculated columns continued) on the workbook kept open, where they stay to be written
+    /// as what is typed does, then the table's part of the file, read back into the workbook
+    /// without its cells. As
+    /// [`Live::edit_moving`]: the file is another one from then on, what undoes it is the
+    /// file before it, and its sheet is drawn again whole. None, with nothing done, while what
+    /// was typed is not written, and for a table whose row of headings is to be inserted.
+    pub fn edit_tabled(&mut self, ops: &[Op]) -> Result<Option<Moved>> {
+        if self.dirty || self.broken {
+            return Ok(None);
+        }
+        let was = JAPANESE_BOOK.with(|j| j.replace(self.editing.japanese));
+        let made = self.tabled(ops);
+        JAPANESE_BOOK.with(|j| j.set(was));
+        made
+    }
+
+    fn tabled(&mut self, ops: &[Op]) -> Result<Option<Moved>> {
+        enum Plan<'a> {
+            Make(RangeRef, Option<&'a str>),
+            Resize(insert::Resize, RangeRef),
+        }
+        // (The cells of the table, as it was and as it is: drawn as the table has them.)
+        let mut drawn: Vec<RangeRef> = Vec::new();
+        let book = &mut self.kept.book;
+        let (sheet, cells, plan) = match ops {
+            [
+                Op::Table {
+                    sheet,
+                    range,
+                    header,
+                    name,
+                },
+            ] => {
+                let (cells, range) = insert::table_cells_on(book, sheet, *range, *header)?;
+                drawn.push(range);
+                (sheet, cells, Plan::Make(range, name.as_deref()))
+            }
+            [
+                Op::TableResize {
+                    sheet,
+                    table,
+                    range,
+                },
+            ] => {
+                let Some(mut plan) =
+                    insert::table_resize_plan(&self.base, sheet, table, *range, book)?
+                else {
+                    return Ok(None);
+                };
+                let cells = std::mem::take(&mut plan.ops);
+                drawn.extend([plan.old, *range]);
+                (sheet, cells, Plan::Resize(plan, *range))
+            }
+            _ => return Ok(None),
+        };
+        let si = sheet_index(book, sheet)?;
+        // (A row of headings inserted moves the cells: made on the file.)
+        if !cells.is_empty() && !self.takes_now(&cells) {
+            return Ok(None);
+        }
+        let before = self.base.clone();
+        // (Refused, the cells are as they were.)
+        let mut typed = Changes::default();
+        if !cells.is_empty() {
+            typed = self.edit(&cells)?.1;
+        }
+        // (The cells typed stay to be written, as what is typed is: the table's part tells
+        // nothing of them.)
+        let made = || -> Result<Vec<u8>> {
+            let book = &mut self.kept.book;
+            let out = match plan {
+                Plan::Make(range, name) => insert::table_on(&self.base, sheet, range, name, book)?,
+                Plan::Resize(plan, range) => plan.finish(&self.base, sheet, range)?,
+            };
+            let fresh = Book::open_bytes_as(&without_cells(&out)?, false)?;
+            book.take_changes();
+            book.take_tables(&fresh, si);
+            Ok(out)
+        };
+        let out = match made() {
+            Ok(out) => out,
+            Err(e) => {
+                self.broken = true;
+                return Err(e);
+            }
+        };
+        // (The formulas that name the table show something else, on any sheet.)
+        let changes = self.kept.book.take_changes();
+        let book = &self.kept.book;
+        let name = |si: usize| book.sheet_name(si).unwrap_or_default().to_string();
+        let touched = |i: &usize| {
+            let on = |c: &Changes| {
+                c.cells.iter().any(|(s, _)| s == i) || c.sized.contains(i) || c.styled.contains(i)
+            };
+            on(&changes) || on(&typed)
+        };
+        let unchanged = (!changes.all && !typed.all).then(|| {
+            (0..book.sheet_count())
+                .filter(|i| *i != si && !touched(i))
+                .map(name)
+                .collect()
+        });
+        let sheet = name(si);
+        let mut drawn_again = typed;
+        drawn_again.all |= changes.all;
+        drawn_again.cells.extend(changes.cells);
+        drawn_again.cells.extend(drawn.into_iter().map(|r| (si, r)));
+        drawn_again.styled.push(si);
+        self.kept.unchanged = None;
+        self.base = out;
+        Ok(Some(Moved {
+            was: before,
+            sheet,
+            unchanged,
+            changes: Some(drawn_again),
+            redraw: Vec::new(),
+        }))
+    }
+
+    /// Whether `ops` are edits of objects and controls that [`Live::edit_linked`] makes: those
+    /// with a control whose linked cell is written (its state or its value given), which
+    /// [`Live::edit_parts`] does not take.
+    pub fn takes_linked(ops: &[Op]) -> bool {
+        let object = |op: &Op| matches!(op, Op::Object { .. } | Op::Control { .. });
+        !ops.is_empty() && ops.iter().all(object) && !Live::takes_parts(ops)
+    }
+
+    /// Makes edits of controls that write the cells they are linked to
+    /// ([`Live::takes_linked`]): the controls on the parts of the file, the cells on the
+    /// workbook kept open, where they stay to be written as what is typed does. As [`Live::edit_moving`]: the file is
+    /// another one from then on, what undoes it is the file before it, and the sheets of the
+    /// controls are drawn again whole. None, with nothing done, while what was typed is not
+    /// written.
+    pub fn edit_linked(&mut self, ops: &[Op]) -> Result<Option<Moved>> {
+        if self.dirty || self.broken {
+            return Ok(None);
+        }
+        let book = &mut self.kept.book;
+        let (out, cells) = apply_linked(&self.base, ops, book)?;
+        book.take_changes();
+        if !cells.is_empty() && !self.takes_now(&cells) {
+            return Ok(None);
+        }
+        // (Refused, the workbook and its file are as they were.)
+        let typed = match cells.is_empty() {
+            true => Changes::default(),
+            false => self.edit(&cells)?.1,
+        };
+        // (The cells stay to be written, as what is typed is.)
+        let before = std::mem::replace(&mut self.base, out);
+        let book = &self.kept.book;
+        let sheets = parts_sheets(ops, book);
+        let name = |si: usize| book.sheet_name(si).unwrap_or_default().to_string();
+        let touched = |i: &usize| {
+            typed.cells.iter().any(|(s, _)| s == i)
+                || typed.sized.contains(i)
+                || typed.styled.contains(i)
+        };
+        let unchanged = (!typed.all).then(|| {
+            (0..book.sheet_count())
+                .filter(|i| !touched(i))
+                .map(name)
+                .filter(|n| !sheets.contains(n))
+                .collect()
+        });
+        self.kept.unchanged = None;
+        Ok(Some(Moved {
+            was: before,
+            sheet: sheets.first().cloned().unwrap_or_default(),
+            unchanged,
+            changes: Some(typed),
+            redraw: sheets,
         }))
     }
 
@@ -1472,6 +1815,70 @@ fn run_ops(
                 undo.sized.push(si);
             }
             _ => {}
+        }
+        // The groups of rows or columns, the standard width, rows or columns fitted, and rows
+        // or columns hidden or shown where they are grouped (which folds and unfolds the
+        // groups): any row or column may change.
+        let grouped = match op {
+            Op::Size { sheet, columns, .. } | Op::Hide { sheet, columns, .. } => {
+                Some((sheet, *columns))
+            }
+            _ => None,
+        };
+        let sheet = match (outlines(op), grouped) {
+            (Some(sheet), _) => Some(sheet),
+            (None, Some((sheet, columns)))
+                if book.lines_grouped(sheet_index(book, sheet)?, columns) =>
+            {
+                Some(sheet)
+            }
+            _ => None,
+        };
+        if let Some(sheet) = sheet {
+            let si = sheet_index(book, sheet)?;
+            undo.steps.push(Step::SheetLines(book.save_sheet_lines(si)));
+            if !undo.sized.contains(&si) {
+                undo.sized.push(si);
+            }
+            if outlines(op).is_some() {
+                run(book, op, written, &mut moved)?;
+                continue;
+            }
+        }
+        // Duplicates taken out of rows: the cells of the rows, which move up.
+        if let Op::RemoveDuplicates {
+            sheet,
+            range,
+            columns,
+            header,
+        } = op
+        {
+            let si = sheet_index(book, sheet)?;
+            let rows = deduped_rows(book, si, *range, columns.as_deref(), *header)?;
+            if let Some((rows, _)) = rows {
+                undo.steps.push(Step::Cells(book.save_cells(si, rows)));
+            }
+            run(book, op, written, &mut moved)?;
+            if let Some((rows, _)) = rows {
+                book.mark_changed(si, around(rows));
+            }
+            continue;
+        }
+        // Texts taken apart into columns: the cells of their rows from where they are entered.
+        if let Op::TextToColumns {
+            sheet, range, to, ..
+        } = op
+        {
+            let si = sheet_index(book, sheet)?;
+            let first = to.map_or(range.start.col, |to| to.col);
+            let top = to.map_or(range.start.row, |to| to.row);
+            let reach = RangeRef::new(
+                CellRef::new(top, first),
+                CellRef::new((top + range.height() - 1).min(MAX_ROWS - 1), MAX_COLS - 1),
+            );
+            undo.steps.push(Step::Cells(book.save_cells(si, reach)));
+            run(book, op, written, &mut moved)?;
+            continue;
         }
         if let Op::Validate { sheet, range } = op {
             let list = match rules.list {

@@ -258,8 +258,9 @@ impl Book {
             }
         }
         if hidden_changed {
-            // SUBTOTAL and AGGREGATE leave hidden rows out.
-            self.rebuild_all();
+            // SUBTOTAL and AGGREGATE leave hidden rows out: what they give changes, nothing
+            // else.
+            self.rebuild_values();
         }
     }
 

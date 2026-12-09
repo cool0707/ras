@@ -759,10 +759,12 @@ impl Op {
     }
 
     /// Whether the edit changes what a sheet has besides its cells, its rows and its columns,
-    /// and leaves those as they are: panes frozen, how the sheet is shown, the color of its
-    /// tab, its protection, its page setup, print area and page breaks, an input rule, a
-    /// hyperlink, a note or a comment, a name defined (not renamed: the formulas that use it
-    /// follow). It is made on the parts of the file that hold it, and read back into the
+    /// and leaves those as they are: panes frozen or split, how the sheet is shown, whether it
+    /// is, the color of its tab, its protection and the workbook's, its page setup, print area
+    /// and page breaks, where the summaries of its groups are, its conditional formats, an
+    /// input rule, a hyperlink, a
+    /// note or a comment, a name defined (not renamed: the formulas that use it follow). It is
+    /// made on the parts of the file that hold it, and read back into the
     /// workbook kept open without its cells ([`live::edit_meta`]).
     pub fn meta_only(&self) -> bool {
         match self {
@@ -775,9 +777,17 @@ impl Op {
             | Op::Note { .. }
             | Op::Comment { .. }
             | Op::PrintArea { .. }
-            | Op::PageSetup { .. } => true,
-            // (Where a break dragged goes is worked out on the workbook's pages.)
-            Op::PageBreak { change, .. } => !matches!(change, BreakChange::Move { .. }),
+            | Op::PageSetup { .. }
+            | Op::Split { .. }
+            | Op::Conditional { .. }
+            | Op::ConditionalRules { .. }
+            | Op::SheetVisible { .. }
+            | Op::ProtectWorkbook { .. }
+            | Op::PageBreak { .. }
+            | Op::Outline {
+                change: OutlineChange::Summary { .. },
+                ..
+            } => true,
             Op::Name { change } => match change {
                 NameChange::Define {
                     old: Some((old, _)),
@@ -789,9 +799,32 @@ impl Op {
         }
     }
 
-    /// The sheet of an edit of its objects ([`Op::parts_only`]).
+    /// An object put over a sheet that is drawn from the workbook's cells, or is a control: a
+    /// chart put or changed, a form control or an ActiveX control added (not with a state or a
+    /// value its linked cell takes). As the edits of the objects ([`Op::parts_only`]), it
+    /// leaves the cells as they are; the workbook kept open makes it on the parts of its file
+    /// ([`live::Live::edit_parts`]).
+    pub fn puts_object(&self) -> bool {
+        match self {
+            Op::Chart { .. } | Op::ActiveX { .. } => true,
+            Op::Control { control, .. } => {
+                control.link.is_none()
+                    || match control.kind.as_str() {
+                        "checkBox" => !control.checked,
+                        "spinner" | "scrollBar" => control.value.is_none(),
+                        _ => true,
+                    }
+            }
+            _ => false,
+        }
+    }
+
+    /// The sheet of an edit of its objects ([`Op::parts_only`], [`Op::puts_object`]).
     pub fn parts_sheet(&self) -> Option<&str> {
         match self {
+            Op::Chart { sheet, .. } | Op::ActiveX { sheet, .. } | Op::Control { sheet, .. } => {
+                Some(sheet)
+            }
             Op::Shape { sheet, .. }
             | Op::Picture { sheet, .. }
             | Op::Duplicate { sheet, .. }
@@ -2812,6 +2845,27 @@ pub fn apply_parts(bytes: &[u8], ops: &[Op], book: &Book) -> Result<Vec<u8>> {
     drawing::with_sizes(book, &sheets, || apply(bytes, ops))
 }
 
+/// [`apply_parts`] of edits that may put a chart ([`Op::puts_object`]): the cells of its data
+/// are read of `book` (with what was typed into them since the file was written).
+pub(crate) fn apply_objects(bytes: &[u8], ops: &[Op], book: &mut Book) -> Result<Vec<u8>> {
+    let sheets: Vec<&str> = ops.iter().filter_map(Op::parts_sheet).collect();
+    let sizes = drawing::sizes_taken(book, &sheets);
+    let japanese = japanese_book(bytes);
+    let before = JAPANESE_BOOK.with(|j| j.replace(japanese));
+    let out = drawing::with_sizes_taken(sizes, || {
+        let mut out = bytes.to_vec();
+        for op in ops {
+            out = match op {
+                Op::Chart { sheet, edit } => chart::chart_on(&out, sheet, edit, book)?,
+                op => apply_ops(&out, std::slice::from_ref(op))?,
+            };
+        }
+        Ok(out)
+    });
+    JAPANESE_BOOK.with(|j| j.set(before));
+    out
+}
+
 fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
     unchain();
     let out = apply_each(bytes, ops);
@@ -2968,7 +3022,7 @@ fn apply_each(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
                         .and_then(|l| controls::linked(sheet, l)),
                 ) {
                     (Some(text), Some((sheet, range))) => {
-                        apply(&out, &[Op::Set { sheet, range, text }])?
+                        linked_set(out, Op::Set { sheet, range, text })?
                     }
                     _ => out,
                 }
@@ -3155,6 +3209,39 @@ fn apply_each(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
         bytes = conditional::filter_formats(&bytes)?;
     }
     Ok(bytes)
+}
+
+thread_local! {
+    /// The cells the controls edited write to (their linked cells), kept to be written by the
+    /// workbook kept open instead of into the file ([`apply_linked`]).
+    static LINKED: std::cell::RefCell<Option<Vec<Op>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The file `out` with the linked cell of a control written (`set`): into the file, or kept
+/// for the workbook kept open to write ([`apply_linked`]).
+pub(crate) fn linked_set(out: Vec<u8>, set: Op) -> Result<Vec<u8>> {
+    let kept = LINKED.with(|l| match l.borrow_mut().as_mut() {
+        Some(list) => {
+            list.push(set.clone());
+            true
+        }
+        None => false,
+    });
+    if kept { Ok(out) } else { apply(&out, &[set]) }
+}
+
+/// [`apply_objects`] of edits of controls, without the cells they are linked to being written
+/// into the file: the file made, and the edits of those cells, for the workbook kept open
+/// (`book`) to make.
+pub(crate) fn apply_linked(
+    bytes: &[u8],
+    ops: &[Op],
+    book: &mut Book,
+) -> Result<(Vec<u8>, Vec<Op>)> {
+    let was = LINKED.with(|l| l.replace(Some(Vec::new())));
+    let out = apply_objects(bytes, ops, book);
+    let cells = LINKED.with(|l| l.replace(was)).unwrap_or_default();
+    Ok((out?, cells))
 }
 
 thread_local! {
@@ -3980,6 +4067,39 @@ fn sorted_rows(
     Ok(Some(rows))
 }
 
+/// The rows `Op::RemoveDuplicates` of `range` takes the duplicates out of (as
+/// [`sorted_rows`]), and the columns it compares: None when there is nothing to do.
+fn deduped_rows(
+    book: &mut Book,
+    si: usize,
+    range: RangeRef,
+    columns: Option<&[u32]>,
+    header: Option<bool>,
+) -> Result<Option<(RangeRef, Vec<u32>)>> {
+    let mut rows = around(book, si, range);
+    let columns: Vec<u32> = match columns {
+        Some(list) => list.to_vec(),
+        None => (rows.start.col..=rows.end.col).collect(),
+    };
+    if columns
+        .iter()
+        .any(|c| !(rows.start.col..=rows.end.col).contains(c))
+    {
+        return Err(ras_i18n::tr!(
+            "重複を調べる列が、範囲の外です",
+            "A column to check for duplicates is outside the range"
+        )
+        .into());
+    }
+    if header.unwrap_or_else(|| book.guess_header(si, rows)) {
+        if rows.height() < 2 {
+            return Ok(None);
+        }
+        rows.start.row += 1;
+    }
+    Ok(Some((rows, columns)))
+}
+
 /// The range `Op::Filter` puts the filter on (a single cell stands for the data around it).
 fn filter_range(book: &mut Book, si: usize, range: Option<RangeRef>) -> Option<RangeRef> {
     range.map(|r| {
@@ -4374,23 +4494,10 @@ fn run(
             header,
         } => {
             let si = sheet_index(book, sheet)?;
-            let mut rows = around(book, si, *range);
-            let columns: Vec<u32> = match columns {
-                Some(list) => list.clone(),
-                None => (rows.start.col..=rows.end.col).collect(),
+            let Some((rows, columns)) = deduped_rows(book, si, *range, columns.as_deref(), *header)?
+            else {
+                return Ok(());
             };
-            if columns
-                .iter()
-                .any(|c| !(rows.start.col..=rows.end.col).contains(c))
-            {
-                return Err(ras_i18n::tr!("重複を調べる列が、範囲の外です", "A column to check for duplicates is outside the range").into());
-            }
-            if header.unwrap_or_else(|| book.guess_header(si, rows)) {
-                if rows.height() < 2 {
-                    return Ok(());
-                }
-                rows.start.row += 1;
-            }
             book.remove_duplicates(si, rows, &columns)?;
             written.push((si, rows));
         }

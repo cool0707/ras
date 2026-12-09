@@ -126,6 +126,7 @@
         closeMenu();
         if (entry) cancelEntry();
         let again = false;
+        let tabs = false;
         // The objects of the sheet shown were drawn again in place.
         let placed = false;
         for (const [sheet, p] of list) {
@@ -242,9 +243,11 @@
                 while (i < cells.length) put(cells[i++], null);
                 sheet.cells = out;
             }
+            // (A sheet shown or hidden, the color of its tab: the tabs are made again.)
+            if (head.includes("visible") || head.includes("tabColor")) tabs = true;
             // (What the file tells of the sheet that is no longer so: shown with headings, not protected.)
             for (const k of head) {
-                if (p.head[k] === null && (k === "headings" || k === "protection")) delete sheet[k];
+                if (p.head[k] === null && (k === "headings" || k === "protection" || k === "condRules")) delete sheet[k];
                 else sheet[k] = p.head[k];
             }
             // (The heights of the rows fitted to their fonts.)
@@ -265,6 +268,18 @@
                     placed = true;
                 }
             } else again = true;
+        }
+        if (tabs) {
+            makeTabs();
+            // (The sheet shown was hidden: another one is.)
+            const tabbed = data.sheets.filter(hasTab);
+            if (view && !hasTab(view.sheet) && tabbed.length) {
+                const next = tabbed.find((s) => s.name === data.active) || tabbed.find((s) => s.visible === "visible") || tabbed[0];
+                draw(next);
+                afterDrawn(next);
+                return true;
+            }
+            if (view) for (const b of $("tabs").children) b.classList.toggle("on", b.sheet === view.sheet);
         }
         if (again) {
             const sheet = view.sheet;

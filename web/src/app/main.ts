@@ -1347,10 +1347,16 @@ function remember(before: Step) {
     setDirty(true);
 }
 
-/** Cells typed into, pasted into, moved, cleared or given formats, rows and columns given a size or hidden, rows sorted or filtered: the edits made in place (`inPlace`), which tells whether it made them. */
+/** Where the summaries of a sheet's groups are (`outline` with `summaryBelow` or `summaryRight`): what the sheet has besides its cells (`setting`), not its rows and columns grouped (`typing`). */
+function summary(o: EditOp): boolean {
+    return o.op === "outline" && ("summaryBelow" in o || "summaryRight" in o);
+}
+
+/** Cells typed into, pasted into, moved, cleared or given formats, rows and columns given a size, hidden or grouped, rows sorted or filtered, duplicates taken out, texts taken apart: the edits made in place (`inPlace`), which tells whether it made them. */
 function typing(ops: EditOp[]): boolean {
-    const cells = ["set", "values", "clear", "format", "size", "fit", "copy", "pasteSpecial", "fill", "autofill", "clearFormats", "merge", "unmerge", "move", "hide", "sort", "filter", "filterBy"];
-    return ops.some((o) => cells.includes(o.op ?? "")) && ops.every((o) => cells.includes(o.op ?? "") || o.op === "validate");
+    const cells = ["set", "values", "clear", "format", "size", "fit", "copy", "pasteSpecial", "fill", "autofill", "clearFormats", "merge", "unmerge", "move", "hide", "sort", "filter", "filterBy", "group", "ungroup", "outline", "standardWidth", "removeDuplicates", "textToColumns"];
+    const cell = (o: EditOp) => cells.includes(o.op ?? "") && !summary(o);
+    return ops.some(cell) && ops.every((o) => cell(o) || o.op === "validate");
 }
 
 /**
@@ -1364,27 +1370,47 @@ function placing(ops: EditOp[]): boolean {
 }
 
 /**
- * Edits of what the sheets have besides their cells only (panes frozen, how a sheet is shown,
- * the color of its tab, its protection, its page setup, print area and page breaks, an input
- * rule, a hyperlink, a note or a comment, a name defined): made in place too (`inPlace`), on the
+ * Objects put over the sheets that are drawn from the cells, or are controls (a chart put or
+ * changed, a form control or an ActiveX control added), with edits of the objects or without:
+ * made in place as those (`placing`), a chart of the cells the workbook kept open has. Not
+ * while the program runs.
+ */
+function putting(ops: EditOp[]): boolean {
+    return ops.length > 0 && ops.every((o) => ["chart", "control", "activeX", "object", "shape", "picture", "duplicate", "macro"].includes(o.op ?? ""));
+}
+
+/**
+ * Edits of controls only, which may write the cells they are linked to (a check box checked, a
+ * spin button given a value): made in place too when they do, as `filing` edits are.
+ */
+function linking(ops: EditOp[]): boolean {
+    return ops.length > 0 && ops.every((o) => o.op === "object" || o.op === "control");
+}
+
+/**
+ * Edits of what the sheets have besides their cells only (panes frozen or split, how a sheet is
+ * shown, whether it is, the color of its tab, its protection and the workbook's, its page setup,
+ * print area and page breaks, where the summaries of its groups are, its conditional formats, an
+ * input rule, a hyperlink, a note or a comment, a name defined): made in place too (`inPlace`), on the
  * parts of the workbook's file that hold them, and read back into the workbook kept open without
  * its cells; only what they changed of the sheets is drawn again. Not while the program runs: its
  * workbook is not the file's then (the edit is made on the file, which the program reads again).
  */
 function setting(ops: EditOp[]): boolean {
-    const settings = ["freeze", "view", "tabColor", "protect", "validation", "link", "note", "comment", "printArea", "pageBreak", "pageSetup", "name"];
-    return ops.length > 0 && ops.every((o) => settings.includes(o.op ?? ""));
+    const settings = ["freeze", "split", "view", "tabColor", "sheetVisible", "protect", "protectWorkbook", "validation", "conditional", "conditionalRules", "link", "note", "comment", "printArea", "pageBreak", "pageSetup", "name"];
+    return ops.length > 0 && ops.every((o) => settings.includes(o.op ?? "") || summary(o));
 }
 
 /**
- * One insertion or one deletion of cells (of rows, of columns): made in place too (`inPlace`),
+ * One insertion or one deletion of cells (of rows, of columns), a table made of cells or given
+ * another range: made in place too (`inPlace`),
  * on the workbook kept open and at once in its file (which says where the objects, the input
  * rules and the conditional formats of the cells are), without the workbook being read again
  * nor the file read back (it is when it is next asked for, `settle`). What undoes it is the file
  * before it. Not while the program runs.
  */
 function shifting(ops: EditOp[]): boolean {
-    return ops.length === 1 && (ops[0].op === "insert" || ops[0].op === "delete");
+    return ops.length === 1 && ["insert", "delete", "table", "tableResize"].includes(ops[0].op ?? "");
 }
 
 /** The workbook's file is `bytes` from now on: an edit made in place on its parts, which left its cells as they are. */
@@ -1411,7 +1437,7 @@ async function edit(ops: unknown, frame: Window | null) {
     // (Cells inserted or deleted write the file: a while for a large workbook.)
     if (!s && shifting(list)) {
         if (await busyWhenSlow("shift", () => inPlace(s, list, frame))) return;
-    } else if ((typing(list) || placing(list) || (!s && setting(list))) && (await inPlace(s, list, frame))) return;
+    } else if ((typing(list) || placing(list) || (!s && (setting(list) || putting(list)))) && (await inPlace(s, list, frame))) return;
     if (session !== s) return;
     // (Made on the workbook's file, written and read again: a while for a large workbook.)
     await busyWhenSlow("edit", () => editFile(s, list, shownOnly, frame));
@@ -1451,8 +1477,14 @@ async function inPlace(s: Session | null, list: EditOp[], frame: Window | null):
     if (!book) return false;
     if (!s) {
         // (Cells inserted or deleted are made on what was typed, written first.)
-        const before = shifting(list) ? settle(true) : book.bytes;
-        const out = JSON.parse(editLive(before, JSON.stringify(list), book.name, true)) as { live: boolean; undo: number; patch?: Patch; data?: boolean; file?: boolean; step?: "file" };
+        type Made = { live: boolean; undo: number; patch?: Patch; data?: boolean; file?: boolean; step?: "file" };
+        let before = shifting(list) ? settle(true) : book.bytes;
+        let out = JSON.parse(editLive(before, JSON.stringify(list), book.name, true)) as Made;
+        // (A control that writes its linked cell: made as those are, on what was typed, written first.)
+        if (!out.live && linking(list)) {
+            before = settle(true);
+            out = JSON.parse(editLive(before, JSON.stringify(list), book.name, true)) as Made;
+        }
         if (!out.live) return false;
         // (Of the objects: the file is another one, with nothing typed more than before.)
         const file = out.file ? takeLiveFile() : undefined;

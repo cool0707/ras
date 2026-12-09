@@ -808,9 +808,19 @@ pub(super) fn table_cells(
     header: bool,
 ) -> Result<(Vec<Op>, RangeRef)> {
     let mut book = Book::open_bytes(bytes)?;
-    let si = sheet_index(&book, sheet)?;
+    table_cells_on(&mut book, sheet, range, header)
+}
+
+/// [`table_cells`], with `book` the workbook of the file.
+pub(super) fn table_cells_on(
+    book: &mut Book,
+    sheet: &str,
+    range: RangeRef,
+    header: bool,
+) -> Result<(Vec<Op>, RangeRef)> {
+    let si = sheet_index(book, sheet)?;
     let info = book.sheet_summary(si)?;
-    let mut range = around(&mut book, si, range);
+    let mut range = around(book, si, range);
     if range.is_full_rows() || range.is_full_cols() {
         // Whole rows or columns: as much of them as is used.
         range = info
@@ -959,7 +969,18 @@ pub(super) fn table(
     name: Option<&str>,
 ) -> Result<Vec<u8>> {
     let mut book = Book::open_bytes(bytes)?;
-    let si = sheet_index(&book, sheet)?;
+    table_on(bytes, sheet, range, name, &mut book)
+}
+
+/// [`table`], with `book` the workbook of the file `bytes`.
+pub(super) fn table_on(
+    bytes: &[u8],
+    sheet: &str,
+    range: RangeRef,
+    name: Option<&str>,
+    book: &mut Book,
+) -> Result<Vec<u8>> {
+    let si = sheet_index(book, sheet)?;
     let head = RangeRef::new(range.start, CellRef::new(range.start.row, range.end.col));
     let shown: Vec<String> = book.cells(si, head)?.into_iter().map(|c| c.text).collect();
     let columns = headings(&shown);
@@ -1101,6 +1122,39 @@ pub(super) fn table_resize(
     name: &str,
     range: RangeRef,
 ) -> Result<Vec<u8>> {
+    let mut book = Book::open_bytes(bytes)?;
+    let Some(plan) = table_resize_plan(bytes, sheet, name, range, &mut book)? else {
+        return Ok(bytes.to_vec());
+    };
+    let bytes = if plan.ops.is_empty() {
+        bytes.to_vec()
+    } else {
+        super::apply(bytes, &plan.ops)?
+    };
+    plan.finish(&bytes, sheet, range)
+}
+
+/// What giving a table another range is made of: the edits of the cells first (the headings
+/// of the columns added, the formulas of its calculated columns continued), then its part
+/// ([`Resize::finish`]).
+pub(super) struct Resize {
+    pub(super) ops: Vec<Op>,
+    /// The range the table had.
+    pub(super) old: RangeRef,
+    part: String,
+    names: Vec<String>,
+    totals: u32,
+}
+
+/// [`table_resize`] as [`Resize`], with `book` the workbook of the file `bytes`. None when the
+/// table has that range already.
+pub(super) fn table_resize_plan(
+    bytes: &[u8],
+    sheet: &str,
+    name: &str,
+    range: RangeRef,
+    book: &mut Book,
+) -> Result<Option<Resize>> {
     let mut s = Sheet::open(bytes, sheet)?;
     let mut found = None;
     for (_, kind, part, _) in s.rels()? {
@@ -1151,11 +1205,10 @@ pub(super) fn table_resize(
         .into());
     }
     if range == old {
-        return Ok(bytes.to_vec());
+        return Ok(None);
     }
     // The headings of the columns added, and the formulas to continue.
-    let mut book = Book::open_bytes(bytes)?;
-    let si = sheet_index(&book, sheet)?;
+    let si = sheet_index(book, sheet)?;
     let mut ops: Vec<Op> = Vec::new();
     let names_now: Vec<String> = root
         .child("tableColumns")
@@ -1229,15 +1282,40 @@ pub(super) fn table_resize(
             }
         }
     }
-    let bytes = if ops.is_empty() {
-        bytes.to_vec()
-    } else {
-        super::apply(bytes, &ops)?
-    };
-    // The table's part: its range, its filter's, its columns.
-    let mut s = Sheet::open(&bytes, sheet)?;
-    let doc = s.text(&part)?.unwrap_or_default();
-    let root = tree(&doc, &part)?;
+    Ok(Some(Resize {
+        ops,
+        old,
+        part,
+        names,
+        totals,
+    }))
+}
+
+impl Resize {
+    /// The table's part of the file `bytes` (its cells edited): its range, its filter's, its
+    /// columns.
+    pub(super) fn finish(self, bytes: &[u8], sheet: &str, range: RangeRef) -> Result<Vec<u8>> {
+        let Resize {
+            part,
+            names,
+            totals,
+            ..
+        } = self;
+        resized(bytes, sheet, range, &part, &names, totals)
+    }
+}
+
+fn resized(
+    bytes: &[u8],
+    sheet: &str,
+    range: RangeRef,
+    part: &str,
+    names: &[String],
+    totals: u32,
+) -> Result<Vec<u8>> {
+    let mut s = Sheet::open(bytes, sheet)?;
+    let doc = s.text(part)?.unwrap_or_default();
+    let root = tree(&doc, part)?;
     let a1 = range.a1();
     let mut edits = Edits::default();
     let open = root.open.clone();
@@ -1283,7 +1361,7 @@ pub(super) fn table_resize(
         );
     }
     let text = edits.apply(&doc);
-    s.put(&part, text);
+    s.put(part, text);
     s.finish(None)
 }
 

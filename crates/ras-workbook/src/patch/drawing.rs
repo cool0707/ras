@@ -149,13 +149,22 @@ thread_local! {
 /// workbook of the file edited, kept open) instead of reading the file for them
 /// ([`sizes_of`]).
 pub(super) fn with_sizes<T>(book: &Book, sheets: &[&str], f: impl FnOnce() -> T) -> T {
-    let list = sheets
+    with_sizes_taken(sizes_taken(book, sheets), f)
+}
+
+/// The sizes [`with_sizes`] takes from `book`.
+pub(super) fn sizes_taken(book: &Book, sheets: &[&str]) -> Vec<(String, Sizes)> {
+    sheets
         .iter()
         .filter_map(|name| {
             let si = book.find_sheet(name)?;
             Some((book.sheet_name(si)?.to_string(), book.sizes(si)?))
         })
-        .collect();
+        .collect()
+}
+
+/// [`with_sizes`] of the sizes `list` ([`sizes_taken`]).
+pub(super) fn with_sizes_taken<T>(list: Vec<(String, Sizes)>, f: impl FnOnce() -> T) -> T {
     let was = SIZES.with(|s| s.replace(Some(list)));
     let out = f();
     SIZES.with(|s| *s.borrow_mut() = was);
@@ -767,7 +776,7 @@ pub(super) fn object(
             if let Some((link, text)) = cell
                 && let Some((sheet, range)) = super::controls::linked(sheet, &link)
             {
-                out = super::apply(&out, &[super::Op::Set { sheet, range, text }])?;
+                out = super::linked_set(out, super::Op::Set { sheet, range, text })?;
             }
         }
         if let Some(new) = change.rename.as_deref().filter(|_| !change.delete) {
