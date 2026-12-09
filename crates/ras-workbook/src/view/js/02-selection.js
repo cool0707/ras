@@ -77,17 +77,19 @@
     }
 
     // Text not let out of its shape (テキストを図形からはみ出して表示する off: `data-clip`, down
-    // "v", across "h"): the lines that do not fit in its text box are not drawn, as Excel draws
-    // them (no line cut in the middle); across, the text is cut at the sides of the text box.
+    // "v", across "h"): the lines that do not fit in the box of the shape less its margins are
+    // not drawn, as Excel draws them (no line cut in the middle; a pie's text let out of the pie,
+    // not of its rectangle); across, the text is cut at the sides of that box.
     function clipShapeText(box) {
         for (const t of box.querySelectorAll(".stext[data-clip]")) {
             const how = t.dataset.clip;
             const r = t.getBoundingClientRect();
             if (!t.offsetHeight || !r.height) continue;
             const k = r.height / t.offsetHeight;
-            const cs = getComputedStyle(t);
-            const pad = (p) => (parseFloat(cs[p]) || 0) * k;
-            const inner = { top: r.top + pad("paddingTop"), bottom: r.bottom - pad("paddingBottom"), left: r.left + pad("paddingLeft"), right: r.right - pad("paddingRight") };
+            // (The box of the shape less its margins, `data-clip-in` in points: not the text box
+            // of its geometry, which the padding is.)
+            const [mt, mr, mb, ml] = (t.dataset.clipIn || "").split(" ").map((v) => ((parseFloat(v) || 0) * 4 * k) / 3);
+            const inner = { top: r.top + (mt || 0), bottom: r.bottom - (mb || 0), left: r.left + (ml || 0), right: r.right - (mr || 0) };
             const range = document.createRange();
             let [lo, hi] = [Infinity, -Infinity];
             // A line fits by its line box (its line height, about the middle of its glyphs), not
