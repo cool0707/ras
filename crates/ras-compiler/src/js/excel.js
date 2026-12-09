@@ -7034,6 +7034,18 @@ module.exports = function createExcel(rt, addon, options) {
             };
         }
         Delete() {
+            // (An object of a group: taken out of the group, and the group with its last one.)
+            if (this.$group) {
+                const items = this.$group.GroupItems && this.$group.$items;
+                const i = items.indexOf(this);
+                if (i < 0) return;
+                items.splice(i, 1);
+                if (items.length === 0) return this.$group.Delete();
+                if (this.$sheet.$goneObjects === undefined) this.$sheet.$goneObjects = [];
+                this.$sheet.$goneObjects.push(this);
+                controlsRev++;
+                return;
+            }
             const list = this.$sheet.$drawn;
             const i = list.indexOf(this);
             if (i < 0) return;
@@ -7633,6 +7645,20 @@ module.exports = function createExcel(rt, addon, options) {
         }
         return out;
     }
+    /** What the program changed of an ActiveX control's caption and value (as an `object` edit's), from `d0` (what it had; an added one: nothing). */
+    function activeXChanges(c, d0, added) {
+        const out = {};
+        const t = c.$type;
+        const captioned = ["CommandButton", "CheckBox", "OptionButton", "ToggleButton", "Label"].includes(t);
+        if (!added && captioned && c.$caption !== (d0.caption === null || d0.caption === undefined ? "" : String(d0.caption))) out.text = c.$caption;
+        // Its value where it is not in a cell.
+        if (!c.$link && (added ? !!c.$own && c.$own !== "" : c.$own !== c.$own0)) {
+            if (ON_OFF.includes(t)) out.checked = c.$own === true;
+            else if (t === "SpinButton" || t === "ScrollBar") out.value = c.$own;
+            else if (t === "TextBox" || LISTS.includes(t)) out.text = c.$own === null ? "" : c.$own;
+        }
+        return out;
+    }
     /** The edits of a control the program changed, added or deleted (null: none). */
     function controlEdits(c, gone) {
         const form = c instanceof FormControl;
@@ -7649,6 +7675,7 @@ module.exports = function createExcel(rt, addon, options) {
         if (c.$visible !== (d0.visible !== false)) ch.hidden = !c.$visible;
         if (form && c.$macro !== (d0.macro || "")) ch.macro = c.$macro;
         if (form && !c.$added) Object.assign(ch, formChanges(c, d0));
+        if (!form) Object.assign(ch, activeXChanges(c, d0, c.$added));
         if (!c.$added) return Object.keys(ch).length && c.$shapeId ? [{ ...own, ...ch }] : null;
         const box = c.$at ? c.$at.box : [0, 0, 72, 24];
         let edit;
@@ -7686,7 +7713,14 @@ module.exports = function createExcel(rt, addon, options) {
                 keys.add(key);
                 savedOp(sheet, key, edits);
             };
-            for (const s of sheet.$shapes || []) give(`object:d${s.$d.id}`, drawnEdits(s, false));
+            // (The objects of a group the program read: by their ids, after the group's own.)
+            const shapes = (list) => {
+                for (const s of list) {
+                    give(`object:d${s.$d.id}`, drawnEdits(s, false));
+                    if (s.$items) shapes(s.$items);
+                }
+            };
+            shapes(sheet.$shapes || []);
             for (const c of sheet.$ctls || []) give(c.$added ? `object:n${c.$name}` : `object:c${c.$shapeId}`, controlEdits(c, false));
             for (const o of sheet.$goneObjects || []) {
                 if (o instanceof DrawingShape) give(`object:d${o.$d.id}`, drawnEdits(o, true));

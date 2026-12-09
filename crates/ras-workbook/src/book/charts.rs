@@ -201,20 +201,8 @@ impl Book {
         Ok(())
     }
 
-    /// Keeps the VML drawings of the sheets of the file `data` that hold controls (put back
-    /// into the saved file: [`crate::patch::controls::restore_vml`]).
-    pub(super) fn read_kept_vml(&mut self, data: &[u8]) {
-        self.kept_vml = crate::patch::controls::vml_with_controls(data)
-            .into_iter()
-            .filter_map(|(name, vml)| {
-                let sheet = self.model.sheets.iter().find(|s| s.name == name)?;
-                Some((sheet.uid.get(), vml))
-            })
-            .collect();
-    }
-
-    /// The bytes of the saved file with the controls of its VML drawings put back and the
-    /// edits of `set_saved_op` made (those of sheets that are no longer there left out).
+    /// The bytes of the saved file with the edits of `set_saved_op` made (those of sheets that
+    /// are no longer there left out).
     pub(super) fn write_saved_ops(&self, bytes: Vec<u8>) -> Result<Vec<u8>> {
         let name_of = |uid: u64| {
             self.model
@@ -223,12 +211,6 @@ impl Book {
                 .find(|s| s.uid.get() == uid)
                 .map(|s| s.name.clone())
         };
-        let mut bytes = bytes;
-        for (uid, vml) in &self.kept_vml {
-            if let Some(name) = name_of(*uid) {
-                bytes = crate::patch::controls::restore_vml(&bytes, &name, vml)?;
-            }
-        }
         // (Those of the charts first: they find a chart of the file by the name it had.)
         let mut first = Vec::new();
         let mut list = Vec::new();
