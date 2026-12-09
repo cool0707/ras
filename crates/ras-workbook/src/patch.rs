@@ -735,6 +735,41 @@ impl Op {
         self.cells_only() || matches!(self, Op::Filter { .. } | Op::FilterBy { table: None, .. })
     }
 
+    /// An edit of the objects drawn over a sheet (a shape or a picture put, an object moved,
+    /// sized, formatted, deleted or copied, its macro) that leaves the cells, their formats and
+    /// the rows and columns of every sheet as they are: made on the parts of the file, the
+    /// workbook read of it staying that of the file edited ([`apply_parts`]). Not a control's
+    /// state or value, which its linked cell takes.
+    pub fn parts_only(&self) -> bool {
+        match self {
+            Op::Shape { .. } | Op::Picture { .. } | Op::Duplicate { .. } | Op::Macro { .. } => true,
+            Op::Object { change, .. } => {
+                change.link.is_none()
+                    && change.items.is_none()
+                    && change.checked.is_none()
+                    && change.selected.is_none()
+                    && change.value.is_none()
+                    && change.min.is_none()
+                    && change.max.is_none()
+                    && change.step.is_none()
+                    && change.page.is_none()
+            }
+            _ => false,
+        }
+    }
+
+    /// The sheet of an edit of its objects ([`Op::parts_only`]).
+    pub fn parts_sheet(&self) -> Option<&str> {
+        match self {
+            Op::Shape { sheet, .. }
+            | Op::Picture { sheet, .. }
+            | Op::Duplicate { sheet, .. }
+            | Op::Macro { sheet, .. }
+            | Op::Object { sheet, .. } => Some(sheet),
+            _ => None,
+        }
+    }
+
     fn structural(&self) -> bool {
         matches!(
             self,
@@ -2722,6 +2757,15 @@ pub fn apply(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
     let out = apply_ops(bytes, ops);
     JAPANESE_BOOK.with(|j| j.set(before));
     out
+}
+
+/// [`apply`] of edits of the objects drawn over the sheets ([`Op::parts_only`]), with `book`
+/// the workbook of the file `bytes` kept open: the file is not read for what the workbook
+/// tells (where the rows and columns are), only its parts the edits change are, and `book` is
+/// the workbook of the file made as well.
+pub fn apply_parts(bytes: &[u8], ops: &[Op], book: &Book) -> Result<Vec<u8>> {
+    let sheets: Vec<&str> = ops.iter().filter_map(Op::parts_sheet).collect();
+    drawing::with_sizes(book, &sheets, || apply(bytes, ops))
 }
 
 fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {

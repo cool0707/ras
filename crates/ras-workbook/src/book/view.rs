@@ -593,7 +593,7 @@ pub struct Drawing<'a> {
 }
 
 /// The sizes of a sheet's columns and rows in pixels, as Excel shows them at 100%.
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Sizes {
     default_w: f64,
     default_h: f64,

@@ -101,6 +101,30 @@ impl<B: AsRef<[u8]>> Package<B> {
         Ok(Some(String::from_utf8_lossy(&data).into_owned()))
     }
 
+    /// What tells the contents of each entry from others without reading them: its name, its
+    /// CRC-32 and its size.
+    pub fn stamps(&mut self) -> Result<Vec<(String, u32, u64)>, OvbaError> {
+        (0..self.archive.len())
+            .map(|index| {
+                let file = self.archive.by_index_raw(index)?;
+                Ok((self.names[index].clone(), file.crc32(), file.size()))
+            })
+            .collect()
+    }
+
+    /// A package of the entries `names` only, copied as they are stored (not compressed
+    /// again): what a rewrite replaces or removes, kept to put it back.
+    pub fn extract(&mut self, names: &[String]) -> Result<Vec<u8>, OvbaError> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for index in 0..self.archive.len() {
+            if names.contains(&self.names[index]) {
+                let file = self.archive.by_index_raw(index)?;
+                writer.raw_copy_file(file)?;
+            }
+        }
+        Ok(writer.finish()?.into_inner())
+    }
+
     /// Writes a new package: entries listed in `replace` get new contents
     /// (in place, same position), entries in `remove` are dropped, every
     /// other entry is copied raw (no recompression) and `add` is appended.

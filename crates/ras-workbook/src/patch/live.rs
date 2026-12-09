@@ -429,7 +429,173 @@ impl Undo {
     }
 }
 
+/// What an edit of the objects drawn over the sheets ([`Live::edit_parts`]) changed of the
+/// file, to undo it ([`Live::undo_parts`]): the parts it wrote again or took out as they were
+/// (a package of them, as they were stored), those it added, and what tells the parts it left
+/// from others (their CRC-32 and size). It is undone on the file as the edit left it only: once
+/// one of those parts is another (the cells of its sheet were written since, as when the
+/// workbook is saved), it no longer is.
+pub struct PartsUndo {
+    /// The parts as they were before, of those written again or taken out.
+    old: Vec<u8>,
+    /// The parts written again, and those added: what they are after the edit.
+    after: Vec<(String, u32, u64)>,
+    /// The parts taken out.
+    removed: Vec<String>,
+    /// The sheets whose objects it changed.
+    sheets: Vec<String>,
+}
+
+impl PartsUndo {
+    /// What differs between the files `before` and `after`, to make `before` of `after` again.
+    fn of(before: &[u8], after: &[u8], sheets: Vec<String>) -> Result<PartsUndo> {
+        let read = |e: ras_ovba::OvbaError| {
+            ras_i18n::trf!(
+                "ブックを開けません（{e}）",
+                "Cannot open the workbook ({e})"
+            )
+        };
+        let mut was = Pack::open(before)?;
+        let old: HashMap<String, (u32, u64)> = was
+            .0
+            .stamps()
+            .map_err(read)?
+            .into_iter()
+            .map(|(name, crc, size)| (name, (crc, size)))
+            .collect();
+        let now = Pack::open(after)?.0.stamps().map_err(read)?;
+        let changed: Vec<(String, u32, u64)> = now
+            .iter()
+            .filter(|(name, crc, size)| old.get(name) != Some(&(*crc, *size)))
+            .cloned()
+            .collect();
+        let removed: Vec<String> = old
+            .keys()
+            .filter(|name| !now.iter().any(|(n, _, _)| n == *name))
+            .cloned()
+            .collect();
+        let kept: Vec<String> = changed
+            .iter()
+            .map(|(name, _, _)| name)
+            .filter(|name| old.contains_key(*name))
+            .chain(&removed)
+            .cloned()
+            .collect();
+        Ok(PartsUndo {
+            old: was.0.extract(&kept).map_err(read)?,
+            after: changed,
+            removed,
+            sheets,
+        })
+    }
+
+    /// The sheets whose objects it changes.
+    pub fn sheets(&self) -> &[String] {
+        &self.sheets
+    }
+
+    /// Undoes the edit on the file `bytes` (as the edit left it): the file as it was before, and
+    /// what to make the edit again with (to undo it again with). An error, with nothing done,
+    /// when a part the edit wrote is no longer what it wrote.
+    pub fn undo(&self, bytes: &[u8]) -> Result<(Vec<u8>, PartsUndo)> {
+        let out = self.restore(bytes)?;
+        let again = PartsUndo::of(bytes, &out, self.sheets.clone())?;
+        Ok((out, again))
+    }
+
+    fn restore(&self, bytes: &[u8]) -> Result<Vec<u8>> {
+        let gone = || -> String {
+            ras_i18n::tr!(
+                "この操作はもう元に戻せません。",
+                "This step can no longer be undone."
+            )
+            .into()
+        };
+        let mut pack = Pack::open(bytes)?;
+        let now = pack.0.stamps().map_err(|_| gone())?;
+        let same = self.after.iter().all(|part| now.iter().any(|n| n == part))
+            && !self
+                .removed
+                .iter()
+                .any(|name| now.iter().any(|(n, _, _)| n == name));
+        if !same {
+            return Err(gone());
+        }
+        let mut old = Pack::open(&self.old).map_err(|_| gone())?;
+        let mut replace = BTreeMap::new();
+        for name in old.names().to_vec() {
+            let data = old.bytes(&name)?.ok_or_else(gone)?;
+            replace.insert(name, data);
+        }
+        // (The parts the edit added are taken out.)
+        let remove: HashSet<String> = self
+            .after
+            .iter()
+            .map(|(name, _, _)| name)
+            .filter(|name| !replace.contains_key(*name))
+            .cloned()
+            .collect();
+        pack.rewrite(&replace, &remove)
+    }
+}
+
+/// Makes the edits `ops` of the objects drawn over the sheets (those [`Live::takes_parts`]) on
+/// the parts of the file `base`, with `book` the workbook of the file kept open (a page's, or a
+/// program's: where its rows and columns are is where the objects are placed): the file made,
+/// which `book` is the workbook of as well, and what to undo them with ([`PartsUndo::undo`]).
+pub fn edit_parts(base: &[u8], ops: &[Op], book: &Book) -> Result<(Vec<u8>, PartsUndo)> {
+    let out = apply_parts(base, ops, book)?;
+    let mut sheets: Vec<String> = Vec::new();
+    for name in ops.iter().filter_map(Op::parts_sheet) {
+        let name = match book.find_sheet(name) {
+            Some(si) => book.sheet_name(si).unwrap_or(name),
+            None => name,
+        };
+        if !sheets.iter().any(|s| s == name) {
+            sheets.push(name.to_string());
+        }
+    }
+    let undo = PartsUndo::of(base, &out, sheets)?;
+    Ok((out, undo))
+}
+
 impl Live {
+    /// Whether the edits `ops` are all of the objects drawn over the sheets
+    /// ([`Op::parts_only`]): made on the parts of the file with the workbook kept open as it is
+    /// ([`Live::edit_parts`]).
+    pub fn takes_parts(ops: &[Op]) -> bool {
+        !ops.is_empty() && ops.iter().all(Op::parts_only)
+    }
+
+    /// The rows or columns of a sheet are not where the file has them (sized, hidden or shown
+    /// since it was read or written).
+    fn resized(&self) -> bool {
+        let book = &self.kept.book;
+        (0..book.sheet_count()).any(|si| self.sizes.get(si) != Some(&book.sizes(si)))
+    }
+
+    /// Makes the edits `ops` (those [`Live::takes_parts`]) on the parts of the file, which is
+    /// another one from then on ([`Live::base`]): the workbook read is not read again, nor is
+    /// what was typed since written (it stays to be, [`Live::dirty`]). What to undo them with.
+    /// None, with nothing done, while rows or columns given other sizes are not written: the
+    /// objects of the file are placed by the sizes it has.
+    pub fn edit_parts(&mut self, ops: &[Op]) -> Result<Option<PartsUndo>> {
+        if self.dirty && self.resized() {
+            return Ok(None);
+        }
+        let (out, undo) = edit_parts(&self.base, ops, &self.kept.book)?;
+        self.base = out;
+        Ok(Some(undo))
+    }
+
+    /// Undoes the edits `undo` is of ([`Live::edit_parts`]; or makes again those this gave it
+    /// for): what to make them again with (to undo them again with).
+    pub fn undo_parts(&mut self, undo: &PartsUndo) -> Result<PartsUndo> {
+        let (out, again) = undo.undo(&self.base)?;
+        self.base = out;
+        Ok(again)
+    }
+
     /// `kept`: the workbook of the file `base`, as [`Book::open_bytes_as`] read it (with the
     /// values the file has).
     pub fn new(base: Vec<u8>, mut kept: Kept) -> Live {

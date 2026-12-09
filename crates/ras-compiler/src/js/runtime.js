@@ -3597,12 +3597,13 @@ function run(entry, { breakOnEntry = false, args = null } = {}) {
  *                                          edited (RAS on web), the workbook and sheet objects
  *                                          kept; `Change` for `changes`. Answers `reloaded`: the
  *                                          count of changes before the events
- *   refresh { formats?, changes? }         the cells of the workbook were changed by the host on
+ *   refresh { formats?, changes?, objects? }   the cells of the workbook were changed by the host on
  *                                          the workbook itself (RAS on web: what was typed is
  *                                          undone; `formats`: cells were given formats; cells
  *                                          pasted, moved…: `Change` for `changes`, as `reload`
- *                                          takes them). Answers `refreshed`: the count of
- *                                          changes before the events
+ *                                          takes them), or its shapes and controls on the file
+ *                                          `objects`, which they are read from again. Answers
+ *                                          `refreshed`: the count of changes before the events
  *   key { key }                            a key pressed on the sheet (`ctrl+shift+A`): the macro
  *                                          `Application.OnKey` set for it. Answers `handled`
  *   ribbon { onLoad, calls, action }       the callbacks of the workbook's ribbon (`ribbonCalls`).
@@ -3774,7 +3775,7 @@ function userOps(host, call) {
         /** The workbook read again from a file the page edited (RAS on web), then `Change` for `changes`. */
         reload: (m) => ({ reloaded: host.user.reload(m.file, m.changes) }),
         /** The cells of the workbook were put back by the host (RAS on web: an undo of what was typed). */
-        refresh: (m) => ({ refreshed: host.user.refresh(m.formats === true, m.changes) }),
+        refresh: (m) => ({ refreshed: host.user.refresh(m.formats === true, m.changes, typeof m.objects === "string" ? m.objects : null) }),
         /** A key pressed on the sheet: the macro `Application.OnKey` set for it. */
         key: (m) => ({ handled: host.user.key(m.key) }),
         /** The workbook's ribbon (RAS on web): its `onLoad`, the values of its `get…` callbacks, a control clicked. */

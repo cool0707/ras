@@ -1278,3 +1278,117 @@ fn cells_moved_and_rows_hidden_are_drawn_in_part_and_undone() {
     let out = page.check();
     same(&contents(&view(&out)), &contents(&view(&file)));
 }
+
+/// [`plain`] with two shapes on its first sheet.
+fn with_shapes() -> Vec<u8> {
+    apply(
+        &plain(),
+        &Page::ops(
+            r#"[{"op":"shape","shape":"rect","at":"B6","width":100,"height":50},
+            {"op":"shape","shape":"ellipse","at":"D8","width":80,"height":40}]"#,
+        ),
+    )
+    .unwrap()
+}
+
+fn shapes(bytes: &[u8]) -> Json {
+    crate::view::shapes_state(bytes, &["Sheet1".to_string(), "Other".to_string()])
+}
+
+#[test]
+fn objects_are_edited_on_the_file_of_a_workbook_typed_into() {
+    let bytes = with_shapes();
+    let name = shapes(&bytes)["Sheet1"][0]["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let book = Book::open_bytes_as(&bytes, false).unwrap();
+    let mut live = Live::new(bytes.clone(), Kept::of(book));
+    // Typed, then the shape moved: the file has the shape where it goes, not what was typed.
+    let typed = Page::ops(r#"[{"op":"set","range":"A2","text":"なし"}]"#);
+    live.edit(&typed).unwrap();
+    let ops = Page::ops(&format!(
+        r#"[{{"op":"object","name":"{name}","at":"C3","dx":5,"width":64,"height":32}}]"#
+    ));
+    assert!(Live::takes_parts(&ops));
+    assert!(!Live::takes_parts(&typed));
+    let undo = live.edit_parts(&ops).unwrap().unwrap();
+    assert_eq!(undo.sheets(), ["Sheet1".to_string()]);
+    assert!(live.dirty());
+    let moved = live.base().to_vec();
+    let wanted = apply(&bytes, &ops).unwrap();
+    assert_eq!(shapes(&moved), shapes(&wanted));
+    let read = |bytes: &[u8]| {
+        let mut b = Book::open_bytes(bytes).unwrap();
+        format!("{:?}", b.value(0, CellRef::new(1, 0)))
+    };
+    assert!(read(&moved).contains("りんご"));
+    // Written, the file has both.
+    let written = live.write().unwrap();
+    assert!(read(&written).contains("なし"));
+    assert_eq!(shapes(&written), shapes(&wanted));
+    // Undone on the file written since (its cells are others, not its drawing), and made again.
+    let again = live.undo_parts(&undo).unwrap();
+    assert_eq!(shapes(live.base()), shapes(&bytes));
+    assert!(read(live.base()).contains("なし"));
+    let back = live.undo_parts(&again).unwrap();
+    assert_eq!(shapes(live.base()), shapes(&wanted));
+    // A shape put on a sheet that has none (its drawing is made, the sheet says so), undone:
+    // the parts made are gone, the sheet as it was.
+    let before = live.base().to_vec();
+    let put = live
+        .edit_parts(&Page::ops(
+            r#"[{"op":"shape","sheet":"Other","shape":"rect","at":"B2","width":50,"height":50}]"#,
+        ))
+        .unwrap()
+        .unwrap();
+    let put_on = |bytes: &[u8]| -> usize {
+        shapes(bytes)["Other"]
+            .as_array()
+            .map_or(0, |l| l.iter().filter(|o| o["kind"] == "shape").count())
+    };
+    assert_eq!(put_on(live.base()), 1);
+    live.undo_parts(&put).unwrap();
+    assert_eq!(shapes(live.base()), shapes(&before));
+    let names = |bytes: &[u8]| {
+        let mut names = Pack::open(bytes).unwrap().names().to_vec();
+        names.sort();
+        names
+    };
+    assert_eq!(names(live.base()), names(&before));
+    // A step is undone on the file as its edit left it only: not once the drawing is another.
+    let other = Page::ops(&format!(
+        r#"[{{"op":"object","name":"{name}","at":"F9","width":10,"height":10}}]"#
+    ));
+    live.edit_parts(&other).unwrap().unwrap();
+    assert!(live.undo_parts(&back).is_err());
+    assert_eq!(
+        shapes(live.base()),
+        shapes(&apply(&before, &other).unwrap())
+    );
+}
+
+#[test]
+fn objects_wait_for_the_rows_sized_to_be_written() {
+    let bytes = with_shapes();
+    let name = shapes(&bytes)["Sheet1"][0]["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let book = Book::open_bytes_as(&bytes, false).unwrap();
+    let mut live = Live::new(bytes.clone(), Kept::of(book));
+    let ops = Page::ops(&format!(
+        r#"[{{"op":"object","name":"{name}","at":"C3","width":64,"height":32}}]"#
+    ));
+    // A column given another width, not written yet: the objects of the file are placed by the
+    // widths it has, so the edit is left to be made on the file written.
+    live.edit(&Page::ops(
+        r#"[{"op":"size","range":"A:A","columns":true,"px":200}]"#,
+    ))
+    .unwrap();
+    assert!(live.edit_parts(&ops).unwrap().is_none());
+    assert_eq!(live.base(), bytes.as_slice());
+    let written = live.write().unwrap();
+    assert!(live.edit_parts(&ops).unwrap().is_some());
+    assert_eq!(shapes(live.base()), shapes(&apply(&written, &ops).unwrap()));
+}

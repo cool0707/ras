@@ -122,6 +122,8 @@
         closeMenu();
         if (entry) cancelEntry();
         let again = false;
+        // The objects of the sheet shown were drawn again in place.
+        let placed = false;
         for (const [sheet, p] of list) {
             const v = view && view.sheet === sheet ? view : null;
             const key = (c) => c.r * KEY + c.c;
@@ -248,7 +250,12 @@
                 v.redraw([...rows].sort((a, b) => a - b));
                 // (改ページ プレビュー: the pages drawn over the cells.)
                 if (head.includes("pages")) placePages(v);
-                if (head.includes("objects")) placeObjects(v);
+                if (head.includes("objects")) {
+                    placeObjects(v);
+                    // (The object an edit made or changed is selected, as when the sheet is drawn again.)
+                    if (!runMode) pickObject(v);
+                    placed = true;
+                }
             } else again = true;
         }
         if (again) {
@@ -260,8 +267,8 @@
             afterDrawn(sheet);
         } else if (view) {
             // (The cells of the selection are others now: marked again, with what the active
-            // cell holds.)
-            paint(false);
+            // cell holds. Not over an object drawn again that is selected: it stays so.)
+            if (!(placed && selectedObj)) paint(false);
             focusGrid();
         }
         return true;
