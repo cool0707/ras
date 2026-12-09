@@ -1085,55 +1085,13 @@ pub(super) fn chart_on(
             Some((part, model, found_name))
         }
     };
-    let kind = edit
-        .kind
-        .or(existing.as_ref().map(|(_, m, _)| m.kind))
-        .unwrap_or(ChartKind::Column);
-    let series = match (&edit.series, &edit.source) {
-        (Some(list), _) => list.clone(),
-        (None, Some((on, range))) => {
-            let at = match on {
-                Some(name) => book.find_sheet(name).ok_or_else(|| {
-                    ras_i18n::trf!("シート `{name}` がありません", "No sheet `{name}`")
-                })?,
-                None => si,
-            };
-            book.chart_series(at, *range, edit.by_rows, kind.xy()).0
-        }
-        (None, None) => match &existing {
-            Some((_, m, _)) => m.series.clone(),
-            None => {
-                return Err(ras_i18n::tr!(
-                    "グラフのデータ（`source` のセル範囲か `series`）がありません",
-                    "The chart has no data (`source`, a range of cells, or `series`)"
-                )
-                .into());
-            }
-        },
-    };
-    if series.len() > 255 {
-        return Err(ras_i18n::tr!(
-            "グラフの系列は 255 個までです",
-            "A chart has 255 series at most"
-        )
-        .into());
-    }
-    let model = Chart {
-        kind,
-        series,
-        title: edit
-            .title
-            .clone()
-            .or(existing.as_ref().map(|(_, m, _)| m.title.clone()))
-            .unwrap_or(ChartTitle::Auto),
-        legend: match (&edit.legend, &existing) {
-            (Some(l), _) => l.clone(),
-            (None, Some((_, m, _))) => m.legend.clone(),
-            (None, None) => Some(String::new()),
-        },
-    };
-    let mut points = |r: &str| book.chart_points(si, r);
-    let doc = xml(&model, &mut points, japanese);
+    let doc = chart_doc(
+        book,
+        si,
+        existing.as_ref().map(|(_, m, _)| m),
+        edit,
+        japanese,
+    )?;
     if let Some((part, _, name)) = existing {
         s.put(&part, doc);
         let bytes = s.finish(None)?;
@@ -1200,6 +1158,66 @@ pub(super) fn chart_on(
     })?;
     s.put(&d.part, drawing_doc);
     s.finish(d.sheet_doc)
+}
+
+/// The part of a chart (its XML) as `edit` makes it: of the chart `existing` changed, or a new
+/// one, on the sheet `si` of `book` (the cells of its data are read of it).
+pub(crate) fn chart_doc(
+    book: &mut Book,
+    si: usize,
+    existing: Option<&Chart>,
+    edit: &ChartEdit,
+    japanese: bool,
+) -> Result<String> {
+    let kind = edit
+        .kind
+        .or(existing.map(|m| m.kind))
+        .unwrap_or(ChartKind::Column);
+    let series = match (&edit.series, &edit.source) {
+        (Some(list), _) => list.clone(),
+        (None, Some((on, range))) => {
+            let at = match on {
+                Some(name) => book.find_sheet(name).ok_or_else(|| {
+                    ras_i18n::trf!("シート `{name}` がありません", "No sheet `{name}`")
+                })?,
+                None => si,
+            };
+            book.chart_series(at, *range, edit.by_rows, kind.xy()).0
+        }
+        (None, None) => match existing {
+            Some(m) => m.series.clone(),
+            None => {
+                return Err(ras_i18n::tr!(
+                    "グラフのデータ（`source` のセル範囲か `series`）がありません",
+                    "The chart has no data (`source`, a range of cells, or `series`)"
+                )
+                .into());
+            }
+        },
+    };
+    if series.len() > 255 {
+        return Err(ras_i18n::tr!(
+            "グラフの系列は 255 個までです",
+            "A chart has 255 series at most"
+        )
+        .into());
+    }
+    let model = Chart {
+        kind,
+        series,
+        title: edit
+            .title
+            .clone()
+            .or(existing.map(|m| m.title.clone()))
+            .unwrap_or(ChartTitle::Auto),
+        legend: match (&edit.legend, existing) {
+            (Some(l), _) => l.clone(),
+            (None, Some(m)) => m.legend.clone(),
+            (None, None) => Some(String::new()),
+        },
+    };
+    let mut points = |r: &str| book.chart_points(si, r);
+    Ok(xml(&model, &mut points, japanese))
 }
 
 #[cfg(test)]

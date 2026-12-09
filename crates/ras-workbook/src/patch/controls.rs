@@ -2239,7 +2239,7 @@ fn placed(
 
 /// A linked cell (`$B$2`, `Sheet2!$B$2`, `'売上 4月'!$B$2`): its sheet (`sheet` when it names
 /// none) and the cell.
-pub(super) fn linked(sheet: &str, link: &str) -> Option<(String, gridcraft_core::RangeRef)> {
+pub(crate) fn linked(sheet: &str, link: &str) -> Option<(String, gridcraft_core::RangeRef)> {
     let (name, cell) = match link.rsplit_once('!') {
         Some((n, c)) => {
             let n = n.trim();

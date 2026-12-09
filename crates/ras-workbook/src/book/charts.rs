@@ -201,48 +201,13 @@ impl Book {
         Ok(())
     }
 
-    /// The bytes of the saved file with the edits of `set_saved_op` made (those of sheets that
-    /// are no longer there left out).
-    pub(super) fn write_saved_ops(&self, bytes: Vec<u8>) -> Result<Vec<u8>> {
-        let name_of = |uid: u64| {
-            self.model
-                .sheets
-                .iter()
-                .find(|s| s.uid.get() == uid)
-                .map(|s| s.name.clone())
-        };
-        // (Those of the charts first: they find a chart of the file by the name it had.)
-        let mut first = Vec::new();
-        let mut list = Vec::new();
-        let mut last = Vec::new();
-        for (uid, key, edit) in &self.saved_ops {
-            let Some(name) = name_of(*uid) else {
-                continue;
-            };
-            let to = if key.starts_with("chart") {
-                &mut first
-            } else if key.starts_with("order") {
-                &mut last
-            } else {
-                &mut list
-            };
-            let edits = match edit {
-                serde_json::Value::Array(a) => a.clone(),
-                e => vec![e.clone()],
-            };
-            for mut edit in edits {
-                edit["sheet"] = serde_json::Value::String(name.clone());
-                to.push(edit);
-            }
-        }
-        first.extend(list);
-        first.extend(last);
-        let list = first;
-        if list.is_empty() {
+    /// The bytes of the saved file with the edits of `set_saved_op` the model's edits of the
+    /// drawing did not make (`drawings_for_file`) made.
+    pub(super) fn write_saved_ops(bytes: Vec<u8>, ops: &[crate::patch::Op]) -> Result<Vec<u8>> {
+        if ops.is_empty() {
             return Ok(bytes);
         }
-        let ops = crate::patch::parse_ops(&serde_json::Value::Array(list), None)?;
-        crate::patch::apply(&bytes, &ops)
+        crate::patch::apply(&bytes, ops)
     }
 }
 

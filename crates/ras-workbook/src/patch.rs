@@ -58,13 +58,16 @@ pub(crate) fn picture_mime(data: &[u8]) -> &'static str {
 pub(crate) fn picture_size(data: &[u8]) -> Option<(f64, f64)> {
     drawing::picture_info(data).map(|i| i.2)
 }
+pub(crate) use chart::chart_doc;
 pub(crate) use chart::read as read_chart;
 pub use chart::{Chart, ChartEdit, ChartKind, ChartSeries, ChartTitle};
 pub use conditional::{CondFormat, CondRule, Managed, Threshold};
+pub(crate) use drawing::shape_base;
 pub(crate) use headers::page_extras;
 pub(crate) use names::names_of;
 pub use names::{NameChange, NameDef};
 pub use objects::Find;
+pub(crate) use objects::{Found as FoundObject, resolve as find_object};
 pub use outline::OutlineChange;
 pub(crate) use outline::summary_with_table;
 pub(crate) use page::advanced_sheets;
@@ -2726,6 +2729,12 @@ fn japanese_default_font(styles: &str) -> bool {
     let Some(name) = attr("name") else {
         return false;
     };
+    japanese_font_name(&name)
+}
+
+/// Whether a font is a Japanese one by its name (游ゴシック, ＭＳ Ｐゴシック, メイリオ, … or their
+/// English names).
+pub(crate) fn japanese_font_name(name: &str) -> bool {
     let lower = name.to_lowercase();
     let kana = name
         .chars()
