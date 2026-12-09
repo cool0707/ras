@@ -1,9 +1,10 @@
-//! The drawing objects of the file changed by umya-spreadsheet's edits of the drawing
-//! (`WorksheetDrawing::edit_object`), as Excel changes them: what the program changed of the
-//! objects the file has (`object` edits of `set_saved_op` that find one by its id) is made on
-//! the model when the workbook is written. The others (the objects the program added, the
-//! charts it changed, the controls, the order of the objects) are made on the bytes written
-//! (`patch`).
+//! The drawing objects and the controls of the file changed by umya-spreadsheet's edits
+//! (`WorksheetDrawing::edit_object`, `Worksheet::edit_control`), as Excel changes them: what the
+//! program changed of the objects and the controls the file has (`object` edits of
+//! `set_saved_op` that find one by its id or by the number of its shape) is made on the model
+//! when the workbook is written. The others (the objects and controls the program added, the
+//! charts it changed, the order of the objects, what only `patch` writes) are made on the bytes
+//! written (`patch`), and so are the cells the controls changed are linked to.
 
 use std::collections::{HashMap, HashSet};
 
@@ -11,6 +12,8 @@ use umya_spreadsheet::structs::drawing::spreadsheet::{
     EditAsValues, Effect as DrawnEffect, ObjectEdit, ObjectPlace, Order as DrawnOrder, Which,
     WorksheetDrawing,
 };
+use umya_spreadsheet::structs::vml::KeptVmlShape;
+use umya_spreadsheet::structs::{ControlEdit, SheetControls};
 
 use super::{Book, Result};
 use crate::patch::{self, Effect, ObjectChange, Op, Order, Place};
@@ -21,9 +24,9 @@ pub(super) struct SavedEdits {
     ops: Vec<(Op, Option<usize>)>,
 }
 
-/// The drawings of the sheets as they were before the edits of the model were made on them
-/// (`drawings_back`).
-pub(super) type KeptDrawings = Vec<(usize, WorksheetDrawing)>;
+/// The drawings and the controls of the sheets as they were before the edits of the model were
+/// made on them (`drawings_back`).
+pub(super) type KeptDrawings = Vec<(usize, WorksheetDrawing, SheetControls, Vec<KeptVmlShape>)>;
 
 impl Book {
     /// The edits of `set_saved_op`, those of sheets that are no longer there left out: those of
@@ -62,11 +65,12 @@ impl Book {
                     e
                 })
                 .collect();
-            // An object of the file the program changed (one it added is made by the edits
-            // before: the model does not have it).
+            // An object or a control of the file the program changed (one it added is made by
+            // the edits before: the model does not have it).
             let drawn = key
                 .strip_prefix("object:d")
-                .is_some_and(|id| !charts.contains(&(*uid, id)));
+                .is_some_and(|id| !charts.contains(&(*uid, id)))
+                || key.starts_with("object:c");
             for op in patch::parse_ops(&serde_json::Value::Array(edits), None)? {
                 to.push((op, drawn.then_some(si)));
             }
@@ -83,31 +87,47 @@ impl Book {
         let mut sizes = HashMap::new();
         let mut rest = Vec::new();
         for (op, si) in edits.ops {
-            let made = si.is_some_and(|si| {
-                let Some((id, edit)) = drawn_edit(&op) else {
-                    return false;
+            let made = si.and_then(|si| {
+                let edit = match drawn_edit(&op) {
+                    Some(e) => Model::Object(Box::new(e)),
+                    None => Model::Control(Box::new(control_edit(&op)?)),
                 };
-                let Some(s) = sizes
+                let s = sizes
                     .entry(si)
                     .or_insert_with(|| self.sizes(si).map(|s| s.to_drawing()))
-                    .as_ref()
-                else {
-                    return false;
-                };
-                let Ok(ws) = self.file.sheet_mut(si) else {
-                    return false;
-                };
-                if !kept.iter().any(|(i, _)| *i == si) {
-                    kept.push((si, ws.worksheet_drawing().clone()));
+                    .as_ref()?;
+                let ws = self.file.sheet_mut(si).ok()?;
+                if !kept.iter().any(|k| k.0 == si) {
+                    kept.push((
+                        si,
+                        ws.worksheet_drawing().clone(),
+                        ws.sheet_controls().clone(),
+                        ws.vml_controls().to_vec(),
+                    ));
                 }
                 // (One the model cannot change, as Excel would, is left to `patch`: the edits are
                 // made on it whole or not at all.)
-                ws.worksheet_drawing_mut()
-                    .edit_object(s, Which::Id(id), &edit)
-                    .is_ok()
+                match edit {
+                    Model::Object(e) => ws
+                        .worksheet_drawing_mut()
+                        .edit_object(s, Which::Id(e.0), &e.1)
+                        .ok()
+                        .map(|()| None),
+                    Model::Control(e) => {
+                        let cell = ws.edit_control(s, e.0, &e.1).ok()?;
+                        // The cell it is linked to gets its state or value, as when the
+                        // control is used (written on the bytes, as `patch` writes it).
+                        let sheet = ws.name().to_string();
+                        Some(cell.and_then(|(link, text)| {
+                            let (sheet, range) = patch::controls::linked(&sheet, &link)?;
+                            Some(Op::Set { sheet, range, text })
+                        }))
+                    }
+                }
             });
-            if !made {
-                rest.push(op);
+            match made {
+                Some(cell) => rest.extend(cell),
+                None => rest.push(op),
             }
         }
         (kept, rest)
@@ -115,12 +135,154 @@ impl Book {
 
     /// Puts back the drawings `drawings_for_file` changed.
     pub(super) fn drawings_back(&mut self, kept: KeptDrawings) {
-        for (si, drawing) in kept {
+        for (si, drawing, controls, vml) in kept {
             if let Ok(ws) = self.file.sheet_mut(si) {
                 ws.set_worksheet_drawing(drawing);
+                *ws.sheet_controls_mut() = controls;
+                *ws.vml_controls_mut() = vml;
             }
         }
     }
+}
+
+/// What the model's edits make of an edit.
+enum Model {
+    Object(Box<(u32, ObjectEdit)>),
+    Control(Box<(u32, ControlEdit)>),
+}
+
+/// The place of an edit as the model's edits take it.
+fn place_of(p: &Place) -> ObjectPlace {
+    match *p {
+        Place::Cells(r) => ObjectPlace::Cells {
+            from_col: r.start.col,
+            from_row: r.start.row,
+            to_col: r.end.col,
+            to_row: r.end.row,
+        },
+        Place::At {
+            at,
+            dx,
+            dy,
+            width,
+            height,
+        } => ObjectPlace::At {
+            col: at.col,
+            row: at.row,
+            dx,
+            dy,
+            width,
+            height,
+        },
+    }
+}
+
+/// オブジェクトの位置関係 as the model's edits take it (None: not one of them).
+fn placement_of(p: Option<&str>) -> Option<Option<EditAsValues>> {
+    Some(match p {
+        None => None,
+        Some("twoCell") => Some(EditAsValues::TwoCell),
+        Some("oneCell") => Some(EditAsValues::OneCell),
+        Some("absolute") => Some(EditAsValues::Absolute),
+        Some(_) => return None,
+    })
+}
+
+fn order_of(o: Order) -> DrawnOrder {
+    match o {
+        Order::Front => DrawnOrder::Front,
+        Order::Forward => DrawnOrder::Forward,
+        Order::Backward => DrawnOrder::Backward,
+        Order::Back => DrawnOrder::Back,
+    }
+}
+
+/// The control (by the number of its shape) and what an `object` edit changes of it, as the
+/// model's edits of the controls take them; None for an edit they do not make (one that finds
+/// it by its name, or that changes what only `patch` writes: a form button's font, alignment
+/// and margins, an ActiveX control's format).
+fn control_edit(op: &Op) -> Option<(u32, ControlEdit)> {
+    let Op::Object {
+        name, find, change, ..
+    } = op
+    else {
+        return None;
+    };
+    let ObjectChange {
+        shape: Some(shape),
+        id: None,
+        place,
+        text,
+        fill: None,
+        line: None,
+        line_width: None,
+        rotation: None,
+        flip_h: None,
+        flip_v: None,
+        adjust: None,
+        order,
+        delete,
+        link,
+        items,
+        checked,
+        selected,
+        value,
+        min,
+        max,
+        step,
+        page,
+        text_anchor: None,
+        text_wrap: None,
+        inset: None,
+        horz_overflow: None,
+        vert_overflow: None,
+        text_auto_fit: None,
+        text_align: None,
+        text_valign: None,
+        inset_auto: None,
+        shadow: None,
+        glow: None,
+        reflection: None,
+        placement,
+        print,
+        locked,
+        lock_text,
+        alt_text,
+        rename,
+        hidden,
+        macro_name,
+        control_format: None,
+    } = change.as_ref()
+    else {
+        return None;
+    };
+    if !name.is_empty() || find.is_some() {
+        return None;
+    }
+    let edit = ControlEdit {
+        place: place.as_ref().map(place_of),
+        delete: *delete,
+        text: text.clone(),
+        link: link.clone(),
+        items: items.clone(),
+        checked: *checked,
+        selected: *selected,
+        value: *value,
+        min: *min,
+        max: *max,
+        step: *step,
+        page: *page,
+        placement: placement_of(placement.as_deref())?,
+        print: *print,
+        locked: *locked,
+        lock_text: *lock_text,
+        alt_text: alt_text.clone(),
+        rename: rename.clone(),
+        hidden: *hidden,
+        macro_name: macro_name.clone(),
+        order: order.map(order_of),
+    };
+    Some((*shape, edit))
 }
 
 /// The object (by its id) and what an `object` edit changes of it, as the model's edits of the
@@ -184,13 +346,7 @@ fn drawn_edit(op: &Op) -> Option<(u32, ObjectEdit)> {
     if !name.is_empty() || find.is_some() {
         return None;
     }
-    let placement = match placement.as_deref() {
-        None => None,
-        Some("twoCell") => Some(EditAsValues::TwoCell),
-        Some("oneCell") => Some(EditAsValues::OneCell),
-        Some("absolute") => Some(EditAsValues::Absolute),
-        Some(_) => return None,
-    };
+    let placement = placement_of(placement.as_deref())?;
     let effect = |e: &Option<Option<Effect>>| {
         e.as_ref().map(|e| {
             e.as_ref().map(|e| DrawnEffect {
@@ -204,28 +360,7 @@ fn drawn_edit(op: &Op) -> Option<(u32, ObjectEdit)> {
         })
     };
     let edit = ObjectEdit {
-        place: place.as_ref().map(|p| match *p {
-            Place::Cells(r) => ObjectPlace::Cells {
-                from_col: r.start.col,
-                from_row: r.start.row,
-                to_col: r.end.col,
-                to_row: r.end.row,
-            },
-            Place::At {
-                at,
-                dx,
-                dy,
-                width,
-                height,
-            } => ObjectPlace::At {
-                col: at.col,
-                row: at.row,
-                dx,
-                dy,
-                width,
-                height,
-            },
-        }),
+        place: place.as_ref().map(place_of),
         text: text.clone(),
         fill: fill.clone(),
         line: line.clone(),
@@ -234,12 +369,7 @@ fn drawn_edit(op: &Op) -> Option<(u32, ObjectEdit)> {
         flip_h: *flip_h,
         flip_v: *flip_v,
         adjust: adjust.clone(),
-        order: order.map(|o| match o {
-            Order::Front => DrawnOrder::Front,
-            Order::Forward => DrawnOrder::Forward,
-            Order::Backward => DrawnOrder::Backward,
-            Order::Back => DrawnOrder::Back,
-        }),
+        order: order.map(order_of),
         delete: *delete,
         text_anchor: text_anchor.clone(),
         text_wrap: *text_wrap,
@@ -333,5 +463,103 @@ mod tests {
             })
             .collect();
         assert_eq!(names, ["元"]);
+    }
+
+    /// The controls of the first sheet as a reader sees them (their kinds, names, anchors,
+    /// properties, VML settings, texts, ActiveX data and visibility), and the value of `cell`.
+    fn controls_of(bytes: &[u8], cell: &str) -> (Vec<String>, String) {
+        let parts = crate::view::drawing::Parts::read(bytes);
+        let mut list =
+            umya_spreadsheet::drawingml::controls::controls(&parts, "xl/worksheets/sheet1.xml");
+        list.sort_by_key(|c| c.shape_id);
+        let sorted = |m: &std::collections::HashMap<String, String>| {
+            let mut v: Vec<_> = m.iter().collect();
+            v.sort();
+            format!("{v:?}")
+        };
+        let out = list
+            .iter()
+            .map(|c| {
+                format!(
+                    "{} {} {} {:?} {} {} {:?} {:?} {}",
+                    c.shape_id,
+                    c.name,
+                    c.kind,
+                    c.anchor,
+                    sorted(&c.props),
+                    sorted(&c.client),
+                    c.text,
+                    c.activex,
+                    c.hidden
+                )
+            })
+            .collect();
+        let book =
+            umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(bytes), true).unwrap();
+        let value = book.sheet(0).unwrap().value(cell);
+        (out, value)
+    }
+
+    #[test]
+    fn the_controls_of_the_file_are_changed_as_patch_changes_them() {
+        let sample = crate::view::tests::sample();
+        for (edit, cell) in [
+            (
+                serde_json::json!({ "shape": 1027, "checked": true, "text": "済み" }),
+                "K17",
+            ),
+            (
+                serde_json::json!({ "shape": 1027, "at": "B3", "dx": 4, "dy": 2, "width": 120, "height": 30 }),
+                "A1",
+            ),
+            (
+                serde_json::json!({ "shape": 1028, "selected": 3, "link": "$L$1" }),
+                "L1",
+            ),
+            (
+                serde_json::json!({ "shape": 1025, "hidden": true, "macro": "Module1.run", "placement": "absolute", "print": false, "locked": false }),
+                "A1",
+            ),
+            (
+                serde_json::json!({ "shape": 1025, "rename": "実行", "order": "back" }),
+                "A1",
+            ),
+            (
+                serde_json::json!({ "shape": 1026, "text": "OK", "at": "A1", "width": 96, "height": 30, "placement": "oneCell", "altText": "押す" }),
+                "A1",
+            ),
+            (serde_json::json!({ "shape": 1028, "delete": true }), "A1"),
+        ] {
+            let mut op = edit.clone();
+            op["op"] = serde_json::json!("object");
+            let id = edit["shape"].as_u64().unwrap();
+            let mut by_patch_op = op.clone();
+            by_patch_op["sheet"] = serde_json::json!("Sheet1");
+            let by_patch = patch::apply(
+                &sample,
+                &patch::parse_ops(&serde_json::json!([by_patch_op]), None).unwrap(),
+            )
+            .unwrap();
+            let mut b = Book::open_bytes(&sample).unwrap();
+            b.set_saved_op(0, &format!("object:c{id}"), Some(serde_json::json!([op])))
+                .unwrap();
+            let (kept, rest) = b.drawings_for_file(b.saved_edits().unwrap());
+            b.drawings_back(kept);
+            assert!(
+                rest.iter().all(|op| matches!(op, Op::Set { .. })),
+                "{edit}: {rest:?}"
+            );
+            let by_model = b.to_bytes().unwrap();
+            let made = controls_of(&by_model, cell);
+            assert_eq!(made, controls_of(&by_patch, cell), "{edit}");
+            assert!(!made.0.is_empty());
+            assert_ne!(made.0, controls_of(&sample, cell).0, "{edit}");
+            if edit.get("checked").is_some() {
+                assert_eq!(made.1.to_uppercase(), "TRUE");
+            }
+            if edit.get("selected").is_some() {
+                assert_eq!(made.1, "3");
+            }
+        }
     }
 }
