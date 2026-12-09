@@ -3040,6 +3040,7 @@ pub(crate) use format::{DEFAULT_ROW_HEIGHT, width_of_px};
 mod inspect;
 mod links;
 pub mod live;
+mod meta;
 mod notes;
 mod outline;
 mod pages;

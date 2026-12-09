@@ -4,7 +4,7 @@
 use serde_json::Value as Json;
 
 use super::*;
-use crate::patch::live::{Live, Undo};
+use crate::patch::live::{Live, PartsUndo, Undo, takes_meta};
 use crate::view::{SheetCache, data_cached, live_data};
 
 /// A workbook with nothing drawn from other cells: values, formulas (one that spills), formats
@@ -216,7 +216,12 @@ fn put(data: &mut Json, patch: &Json) {
             }
         }
         for (key, value) in p["head"].as_object().unwrap() {
-            sheet[key] = value.clone();
+            // (Told as no longer there.)
+            if value.is_null() && matches!(key.as_str(), "headings" | "protection") {
+                sheet.as_object_mut().unwrap().remove(key);
+            } else {
+                sheet[key] = value.clone();
+            }
         }
     }
 }
@@ -1328,10 +1333,10 @@ fn objects_are_edited_on_the_file_of_a_workbook_typed_into() {
     assert!(read(&written).contains("なし"));
     assert_eq!(shapes(&written), shapes(&wanted));
     // Undone on the file written since (its cells are others, not its drawing), and made again.
-    let again = live.undo_parts(&undo).unwrap();
+    let (again, _) = live.undo_parts(&undo).unwrap();
     assert_eq!(shapes(live.base()), shapes(&bytes));
     assert!(read(live.base()).contains("なし"));
-    let back = live.undo_parts(&again).unwrap();
+    let (back, _) = live.undo_parts(&again).unwrap();
     assert_eq!(shapes(live.base()), shapes(&wanted));
     // A shape put on a sheet that has none (its drawing is made, the sheet says so), undone:
     // the parts made are gone, the sheet as it was.
@@ -1391,4 +1396,192 @@ fn objects_wait_for_the_rows_sized_to_be_written() {
     let written = live.write().unwrap();
     assert!(live.edit_parts(&ops).unwrap().is_some());
     assert_eq!(shapes(live.base()), shapes(&apply(&written, &ops).unwrap()));
+}
+
+impl Page {
+    /// Makes edits of what the sheets have besides their cells, and draws what they changed.
+    #[track_caller]
+    fn meta(&mut self, json: &str) -> PartsUndo {
+        let ops = Page::ops(json);
+        assert!(takes_meta(&ops), "{json}");
+        let (undo, back) = self.live.edit_meta(&ops).unwrap().expect(json);
+        self.draw_back(back);
+        undo
+    }
+
+    #[track_caller]
+    fn meta_undone(&mut self, undo: &PartsUndo) -> PartsUndo {
+        let (again, back) = self.live.undo_parts(undo).unwrap();
+        self.draw_back(back);
+        again
+    }
+
+    fn draw_back(&mut self, mut back: crate::patch::live::ReadBack) {
+        self.cache.read_back(&mut back);
+        if self.draw(&back.changes) {
+            let mut more = serde_json::json!({ "sheets": [] });
+            crate::view::put_heads(&mut more, &mut self.cache, &back);
+            put(&mut self.data, &more);
+        } else {
+            // (Drawn whole: with the names the page lists.)
+        }
+    }
+
+    /// What the page shows is what drawing the workbook kept open again gives, and that is
+    /// what reading its file gives (nothing typed into it since).
+    #[track_caller]
+    fn reads_the_same(&mut self, what: &str) {
+        let base = self.live.base().to_vec();
+        let kept =
+            crate::view::data(self.live.book(), "book.xlsx", Some(&base), None, None).unwrap();
+        same(&normal(&self.data), &normal(&kept));
+        let mut book = Book::open_bytes_as(&base, false).unwrap();
+        let read = crate::view::data(&mut book, "book.xlsx", Some(&base), None, None).unwrap();
+        // (A file read gives the column of a cell with a hyperlink the width umya-spreadsheet
+        // gives a column it makes, not the sheet's: not what the workbook kept open has.)
+        let but_widths = |data: &Json| -> Vec<Json> {
+            let mut sheets = normal(data);
+            for s in &mut sheets {
+                if !s["links"].as_array().is_none_or(Vec::is_empty) {
+                    s.as_object_mut().unwrap().remove("colWidths");
+                }
+            }
+            sheets
+        };
+        same(&but_widths(&kept), &but_widths(&read));
+        assert_eq!(kept["names"], read["names"], "{what}");
+    }
+}
+
+/// The parts of a file, as texts.
+fn parts(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let mut pack = Pack::open(bytes).unwrap();
+    let mut names = pack.names().to_vec();
+    names.sort();
+    names
+        .into_iter()
+        .map(|n| {
+            let data = pack.bytes(&n).unwrap().unwrap();
+            (n, data)
+        })
+        .collect()
+}
+
+const META: [&str; 13] = [
+    r#"[{"op":"freeze","at":"B2"}]"#,
+    r#"[{"op":"view","gridlines":false,"headings":false}]"#,
+    r#"[{"op":"view","view":"pageBreakPreview"}]"#,
+    r##"[{"op":"tabColor","color":"#ff0000"}]"##,
+    r#"[{"op":"protect","allow":["selectLockedCells","selectUnlockedCells","formatCells"]}]"#,
+    r#"[{"op":"validation","range":"E2:E5","type":"list","formula1":"a,b,c"}]"#,
+    r#"[{"op":"link","range":"A2","url":"https://example.org/a?b=1&c=2","tip":"説明"}]"#,
+    r#"[{"op":"note","at":"C2","text":"メモ","author":"ras"}]"#,
+    r#"[{"op":"comment","range":"B3","text":"first","author":"田中","date":"2026-12-06T01:02:03.00"}]"#,
+    r#"[{"op":"printArea","range":"A1:D6"}]"#,
+    r#"[{"op":"pageBreak","at":"B4"}]"#,
+    r#"[{"op":"pageSetup","orientation":"landscape","paperSize":"a3"}]"#,
+    r#"[{"op":"name","name":"Rate","ref":"=0.1"}]"#,
+];
+
+#[test]
+fn what_sheets_have_besides_cells_is_edited_without_reading_the_cells_again() {
+    let bytes = plain();
+    for json in META {
+        // On its own: undone, the file is the one before; made again, the one it made.
+        let mut page = Page::open(&bytes);
+        let undo = page.meta(json);
+        // (A comment is given an id of its own each time.)
+        if !json.contains("\"comment\"") {
+            assert!(
+                parts(page.live.base()) == parts(&apply(&bytes, &Page::ops(json)).unwrap()),
+                "{json}"
+            );
+        }
+        page.reads_the_same(json);
+        let made = page.live.base().to_vec();
+        let again = page.meta_undone(&undo);
+        assert!(parts(page.live.base()) == parts(&bytes), "{json}");
+        page.reads_the_same(json);
+        page.meta_undone(&again);
+        assert!(parts(page.live.base()) == parts(&made), "{json}");
+        page.reads_the_same(json);
+    }
+    // One after the other on the same workbook, then undone from the last.
+    let mut page = Page::open(&bytes);
+    let mut undos = Vec::new();
+    for json in META {
+        undos.push(page.meta(json));
+        page.reads_the_same(json);
+    }
+    while let Some(undo) = undos.pop() {
+        page.meta_undone(&undo);
+        page.reads_the_same("undone");
+    }
+    assert!(parts(page.live.base()) == parts(&bytes));
+}
+
+#[test]
+fn what_sheets_have_besides_cells_is_edited_on_a_workbook_typed_into() {
+    let bytes = plain();
+    let mut page = Page::open(&bytes);
+    page.edit(r#"[{"op":"set","range":"A2","text":"なし"},{"op":"set","range":"C2","text":"5"}]"#);
+    let frozen = page.meta(r#"[{"op":"freeze","at":"B2"}]"#);
+    let ruled = page.meta(r#"[{"op":"validation","range":"C2:C3","type":"whole","operator":"between","formula1":"1","formula2":"4"}]"#);
+    assert!(page.live.dirty());
+    let sheet = |data: &Json| data["sheets"][0].clone();
+    assert_eq!(
+        sheet(&page.data)["frozen"],
+        serde_json::json!([1, 1]),
+        "{}",
+        sheet(&page.data)["frozen"]
+    );
+    // (The rule is that of the file now: what is typed next is checked against it.)
+    let refused = page.live.edit(&Page::ops(
+        r#"[{"op":"set","range":"C3","text":"50"},{"op":"validate","range":"C3"}]"#,
+    ));
+    assert!(refused.is_err());
+    // Written, the file has what was typed and what the edits made.
+    let written = page.check();
+    let mut book = Book::open_bytes(&written).unwrap();
+    assert!(format!("{:?}", book.value(0, CellRef::new(1, 0))).contains("なし"));
+    // Undone on the file written since: its cells are others, not what the edits changed.
+    page.meta_undone(&ruled);
+    page.meta_undone(&frozen);
+    let back = page.check();
+    let mut book = Book::open_bytes(&back).unwrap();
+    assert!(format!("{:?}", book.value(0, CellRef::new(1, 0))).contains("なし"));
+    let fresh = crate::view::data(&mut book, "book.xlsx", Some(&back), None, None).unwrap();
+    let first = crate::view::data(
+        &mut Book::open_bytes(&bytes).unwrap(),
+        "book.xlsx",
+        Some(&bytes),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(sheet(&fresh)["frozen"], sheet(&first)["frozen"]);
+    assert_eq!(sheet(&fresh)["lists"], sheet(&first)["lists"]);
+}
+
+#[test]
+fn a_name_defined_again_calculates_the_formulas_that_use_it() {
+    let bytes = apply(
+        &plain(),
+        &Page::ops(
+            r#"[{"op":"name","name":"Rate","ref":"=0.5"},{"op":"set","range":"A7","text":"=Rate*10"}]"#,
+        ),
+    )
+    .unwrap();
+    let mut page = Page::open(&bytes);
+    assert_eq!(page.shown("Sheet1", "A7"), "5");
+    let named = page.meta(r#"[{"op":"name","name":"Rate","ref":"=0.7","old":{"name":"Rate"}}]"#);
+    // Drawn in part: the cell that shows something else.
+    assert!(!page.last.is_null());
+    assert_eq!(page.shown("Sheet1", "A7"), "7");
+    page.meta_undone(&named);
+    assert_eq!(page.shown("Sheet1", "A7"), "5");
+    // A note on a workbook typed into, its rows as the file has them.
+    page.edit(r#"[{"op":"set","range":"B9","text":"x"}]"#);
+    page.meta(r#"[{"op":"note","at":"B9","text":"メモ","author":"ras"}]"#);
+    page.check();
 }

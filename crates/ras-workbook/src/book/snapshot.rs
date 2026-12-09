@@ -305,6 +305,21 @@ fn formula_of(f: &CellFormula) -> Formula {
 }
 
 impl Book {
+    /// The defined names as [`Snapshot::names`] has them.
+    pub(crate) fn names_for_file(&self) -> Vec<(String, Option<usize>, String)> {
+        self.model
+            .names
+            .iter()
+            .map(|n| {
+                (
+                    n.name.clone(),
+                    n.scope,
+                    gridcraft_xlsx_formulas::fmla::text_to_file(&n.formula),
+                )
+            })
+            .collect()
+    }
+
     /// The cells as `save` would write them. `overwritten`: the cells (sheet, range) that were
     /// written to since the workbook was read — a formula of the file there that the engine does
     /// not hold is gone; elsewhere such a formula (one the engine could not work out as Excel
@@ -330,18 +345,7 @@ impl Book {
         self.store();
         let plain = Style::default();
         let mut out = Snapshot {
-            names: self
-                .model
-                .names
-                .iter()
-                .map(|n| {
-                    (
-                        n.name.clone(),
-                        n.scope,
-                        gridcraft_xlsx_formulas::fmla::text_to_file(&n.formula),
-                    )
-                })
-                .collect(),
+            names: self.names_for_file(),
             ..Default::default()
         };
         let theme = self.file.theme().clone();

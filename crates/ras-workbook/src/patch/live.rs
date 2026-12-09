@@ -429,12 +429,206 @@ impl Undo {
     }
 }
 
-/// What an edit of the objects drawn over the sheets ([`Live::edit_parts`]) changed of the
-/// file, to undo it ([`Live::undo_parts`]): the parts it wrote again or took out as they were
-/// (a package of them, as they were stored), those it added, and what tells the parts it left
-/// from others (their CRC-32 and size). It is undone on the file as the edit left it only: once
-/// one of those parts is another (the cells of its sheet were written since, as when the
-/// workbook is saved), it no longer is.
+/// What an edit of what the sheets have besides their cells ([`edit_meta`]) is read back of:
+/// the sheets it is of, the cells whose hyperlinks it changes, those drawn otherwise (with a
+/// link, a note), and whether it changes the names.
+#[derive(Clone, Default)]
+struct Meta {
+    sheets: Vec<String>,
+    links: Vec<(String, RangeRef)>,
+    cells: Vec<(String, RangeRef)>,
+    names: bool,
+}
+
+impl Meta {
+    fn of(ops: &[Op], book: &Book) -> Meta {
+        let mut meta = Meta::default();
+        // (By the names the workbook has them under.)
+        let named = |sheet: &str| match book.find_sheet(sheet) {
+            Some(si) => book.sheet_name(si).unwrap_or(sheet).to_string(),
+            None => sheet.to_string(),
+        };
+        for op in ops {
+            let sheet = match op {
+                Op::Freeze { sheet, .. }
+                | Op::View { sheet, .. }
+                | Op::TabColor { sheet, .. }
+                | Op::Protect { sheet, .. }
+                | Op::Validation { sheet, .. }
+                | Op::PageBreak { sheet, .. } => sheet,
+                // (The rows and columns printed on every page are names.)
+                Op::PrintArea { sheet, .. } | Op::PageSetup { sheet, .. } => {
+                    meta.names = true;
+                    sheet
+                }
+                Op::Link { sheet, range, .. } => {
+                    meta.links.push((named(sheet), *range));
+                    meta.cells.push((named(sheet), *range));
+                    sheet
+                }
+                Op::Note { sheet, at, .. } | Op::Comment { sheet, at, .. } => {
+                    meta.cells.push((named(sheet), RangeRef::new(*at, *at)));
+                    sheet
+                }
+                Op::Name { .. } => {
+                    meta.names = true;
+                    continue;
+                }
+                _ => continue,
+            };
+            let sheet = named(sheet);
+            if !meta.sheets.contains(&sheet) {
+                meta.sheets.push(sheet);
+            }
+        }
+        meta
+    }
+}
+
+/// The children of the root of a worksheet's part `doc`: the root's start tag, and where the
+/// children of each name are (those of one name follow one another). None when it is not a
+/// worksheet's, or not read so.
+struct Top<'a> {
+    doc: &'a str,
+    open: std::ops::Range<usize>,
+    groups: Vec<(&'a str, std::ops::Range<usize>)>,
+}
+
+impl<'a> Top<'a> {
+    fn of(doc: &'a str) -> Option<Top<'a>> {
+        let root = scan::tree(doc, &["sheetData"])?;
+        if root.local() != "worksheet" {
+            return None;
+        }
+        let mut groups: Vec<(&'a str, std::ops::Range<usize>)> = Vec::new();
+        for c in &root.children {
+            let name = scan::local(c.name);
+            if let Some((_, span)) = groups.last_mut().filter(|(n, _)| *n == name) {
+                span.end = c.end;
+            } else if groups.iter().any(|(n, _)| *n == name) {
+                return None;
+            } else {
+                groups.push((name, c.open.start..c.end));
+            }
+        }
+        Some(Top {
+            doc,
+            open: root.open,
+            groups,
+        })
+    }
+
+    fn span(&self, name: &str) -> Option<std::ops::Range<usize>> {
+        self.groups
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, s)| s.clone())
+    }
+
+    fn text(&self, name: &str) -> Option<&'a str> {
+        self.span(name).map(|s| &self.doc[s])
+    }
+}
+
+/// Where a child of a worksheet's root goes among the others (`CT_Worksheet`; what the schema
+/// does not name, `extLst`, last).
+fn order(name: &str) -> usize {
+    insert::ORDER
+        .iter()
+        .position(|n| *n == name)
+        .unwrap_or(insert::ORDER.len())
+}
+
+/// What an edit changed of a sheet's part besides its cells: the children of its root that
+/// are others (by name: as they were, as they are; None: not there), and its start tag when
+/// it is another. Undone on the part as it is then, whatever its cells are by then.
+struct Els {
+    part: String,
+    root: Option<(String, String)>,
+    list: Vec<(String, Option<String>, Option<String>)>,
+}
+
+impl Els {
+    /// None when the parts `before` and `after` are not sheets with the same cells.
+    fn between(part: &str, before: &str, after: &str) -> Option<Els> {
+        let (a, b) = (Top::of(before)?, Top::of(after)?);
+        if a.text("sheetData") != b.text("sheetData") {
+            return None;
+        }
+        let mut names: Vec<&str> = a.groups.iter().map(|(n, _)| *n).collect();
+        for (n, _) in &b.groups {
+            if !names.contains(n) {
+                names.push(n);
+            }
+        }
+        names.sort_by_key(|n| order(n));
+        let list = names
+            .into_iter()
+            .filter(|n| a.text(n) != b.text(n))
+            .map(|n| {
+                (
+                    n.to_string(),
+                    a.text(n).map(str::to_string),
+                    b.text(n).map(str::to_string),
+                )
+            })
+            .collect();
+        let (was, now) = (&before[a.open.clone()], &after[b.open.clone()]);
+        Some(Els {
+            part: part.to_string(),
+            root: (was != now).then(|| (was.to_string(), now.to_string())),
+            list,
+        })
+    }
+
+    /// The part `now` with what the edit changed as it was before. None when one of those is
+    /// no longer what the edit left.
+    fn put_back(&self, now: &str) -> Option<String> {
+        let top = Top::of(now)?;
+        let mut edits = scan::Edits::default();
+        if let Some((before, after)) = &self.root {
+            if &now[top.open.clone()] != after {
+                return None;
+            }
+            edits.replace(top.open.clone(), before.clone());
+        }
+        for (name, before, after) in &self.list {
+            if top.text(name) != after.as_deref() {
+                return None;
+            }
+            match (top.span(name), before) {
+                (Some(span), before) => edits.replace(span, before.clone().unwrap_or_default()),
+                (None, Some(before)) => {
+                    // After what the schema has before it.
+                    let at = top
+                        .groups
+                        .iter()
+                        .filter(|(n, _)| order(n) < order(name))
+                        .map(|(_, s)| s.end)
+                        .max()
+                        .unwrap_or(top.open.end);
+                    edits.insert(at, before.clone());
+                }
+                (None, None) => {}
+            }
+        }
+        Some(edits.apply(now))
+    }
+}
+
+/// Whether `part` is the part of a sheet.
+fn sheet_part(part: &str) -> bool {
+    let p = part.to_lowercase();
+    p.starts_with("xl/worksheets/") && p.ends_with(".xml") && !p.contains("/_rels/")
+}
+
+/// What an edit made on the parts of the file ([`Live::edit_parts`], [`Live::edit_meta`])
+/// changed of it, to undo it ([`Live::undo_parts`]): the parts it wrote again or took out as
+/// they were (a package of them, as they were stored), those it added, and what tells the
+/// parts it left from others (their CRC-32 and size); of a sheet whose cells it left, what it
+/// changed besides them ([`Els`]). It is undone on the file as the edit left it only: once one
+/// of those parts is another, it no longer is; the cells of a sheet may be others (written
+/// since, as when the workbook is saved).
 pub struct PartsUndo {
     /// The parts as they were before, of those written again or taken out.
     old: Vec<u8>,
@@ -442,13 +636,32 @@ pub struct PartsUndo {
     after: Vec<(String, u32, u64)>,
     /// The parts taken out.
     removed: Vec<String>,
+    /// The sheets' parts changed besides their cells.
+    els: Vec<Els>,
     /// The sheets whose objects it changed.
     sheets: Vec<String>,
+    /// What is read back of the file into the workbook kept open ([`PartsUndo::refresh`]).
+    meta: Option<Meta>,
+}
+
+fn gone() -> String {
+    ras_i18n::tr!(
+        "この操作はもう元に戻せません。",
+        "This step can no longer be undone."
+    )
+    .into()
 }
 
 impl PartsUndo {
     /// What differs between the files `before` and `after`, to make `before` of `after` again.
-    fn of(before: &[u8], after: &[u8], sheets: Vec<String>) -> Result<PartsUndo> {
+    /// With `meta` (an edit that leaves the cells as they are): None when cells, formats or
+    /// texts of the cells differ.
+    fn of(
+        before: &[u8],
+        after: &[u8],
+        sheets: Vec<String>,
+        meta: Option<Meta>,
+    ) -> Result<Option<PartsUndo>> {
         let read = |e: ras_ovba::OvbaError| {
             ras_i18n::trf!(
                 "ブックを開けません（{e}）",
@@ -463,12 +676,34 @@ impl PartsUndo {
             .into_iter()
             .map(|(name, crc, size)| (name, (crc, size)))
             .collect();
-        let now = Pack::open(after)?.0.stamps().map_err(read)?;
-        let changed: Vec<(String, u32, u64)> = now
+        let mut made = Pack::open(after)?;
+        let now = made.0.stamps().map_err(read)?;
+        let mut changed: Vec<(String, u32, u64)> = now
             .iter()
             .filter(|(name, crc, size)| old.get(name) != Some(&(*crc, *size)))
             .cloned()
             .collect();
+        // The sheets whose cells stay: what else of them differs.
+        let mut els = Vec::new();
+        for (name, _, _) in &changed {
+            let lower = name.to_lowercase();
+            if meta.is_some() && matches!(lower.as_str(), "xl/styles.xml" | "xl/sharedstrings.xml")
+            {
+                return Ok(None);
+            }
+            if !sheet_part(name) || !old.contains_key(name) {
+                continue;
+            }
+            let (Some(a), Some(b)) = (was.text(name)?, made.text(name)?) else {
+                continue;
+            };
+            match Els::between(name, &a, &b) {
+                Some(e) => els.push(e),
+                None if meta.is_some() => return Ok(None),
+                None => {}
+            }
+        }
+        changed.retain(|(name, _, _)| !els.iter().any(|e| e.part == *name));
         let removed: Vec<String> = old
             .keys()
             .filter(|name| !now.iter().any(|(n, _, _)| n == *name))
@@ -481,12 +716,14 @@ impl PartsUndo {
             .chain(&removed)
             .cloned()
             .collect();
-        Ok(PartsUndo {
+        Ok(Some(PartsUndo {
             old: was.0.extract(&kept).map_err(read)?,
             after: changed,
             removed,
+            els,
             sheets,
-        })
+            meta,
+        }))
     }
 
     /// The sheets whose objects it changes.
@@ -499,18 +736,12 @@ impl PartsUndo {
     /// when a part the edit wrote is no longer what it wrote.
     pub fn undo(&self, bytes: &[u8]) -> Result<(Vec<u8>, PartsUndo)> {
         let out = self.restore(bytes)?;
-        let again = PartsUndo::of(bytes, &out, self.sheets.clone())?;
+        let again =
+            PartsUndo::of(bytes, &out, self.sheets.clone(), self.meta.clone())?.ok_or_else(gone)?;
         Ok((out, again))
     }
 
     fn restore(&self, bytes: &[u8]) -> Result<Vec<u8>> {
-        let gone = || -> String {
-            ras_i18n::tr!(
-                "この操作はもう元に戻せません。",
-                "This step can no longer be undone."
-            )
-            .into()
-        };
         let mut pack = Pack::open(bytes)?;
         let now = pack.0.stamps().map_err(|_| gone())?;
         let same = self.after.iter().all(|part| now.iter().any(|n| n == part))
@@ -535,8 +766,119 @@ impl PartsUndo {
             .filter(|name| !replace.contains_key(*name))
             .cloned()
             .collect();
+        for e in &self.els {
+            let doc = pack.text(&e.part)?.ok_or_else(gone)?;
+            let back = e.put_back(&doc).ok_or_else(gone)?;
+            replace.insert(e.part.clone(), back.into_bytes());
+        }
         pack.rewrite(&replace, &remove)
     }
+
+    /// Reads back into `book`, the workbook kept open of the file before, what the edit (or
+    /// undoing it) changed of the file `bytes` it made besides the cells: what is drawn again
+    /// of it. Nothing for an edit of the objects (they are drawn from the file).
+    pub fn refresh(&self, bytes: &[u8], book: &mut Book) -> Result<ReadBack> {
+        let Some(meta) = &self.meta else {
+            return Ok(ReadBack::default());
+        };
+        let light = without_cells(bytes)?;
+        let fresh = Book::open_bytes_as(&light, false)?;
+        let at = |name: &String| book.find_sheet(name);
+        let sheets: Vec<usize> = meta.sheets.iter().filter_map(at).collect();
+        let on = |list: &[(String, RangeRef)]| -> Vec<(usize, RangeRef)> {
+            list.iter()
+                .filter_map(|(name, r)| Some((book.find_sheet(name)?, *r)))
+                .collect()
+        };
+        let (links, cells) = (on(&meta.links), on(&meta.cells));
+        let (mut cells, mut all) = (cells, false);
+        if book.take_meta(&fresh, &sheets, &links, meta.names) {
+            // The names the formulas use are others: the cells that show something else.
+            let more = book.take_changes();
+            cells.extend(more.cells);
+            all = more.all;
+        }
+        // What a page has of the sheets from the file itself.
+        let hidden = hidden_headings(&light).unwrap_or_default();
+        let protected = protections(&light).unwrap_or_default();
+        let heads = meta
+            .sheets
+            .iter()
+            .map(|name| {
+                let mut head = serde_json::Map::new();
+                let headings = if hidden.contains(name) {
+                    Json::Bool(false)
+                } else {
+                    Json::Null
+                };
+                head.insert("headings".into(), headings);
+                let protection = protected.get(name).cloned().unwrap_or(Json::Null);
+                head.insert("protection".into(), protection);
+                (name.clone(), head)
+            })
+            .collect();
+        Ok(ReadBack {
+            changes: Changes {
+                cells,
+                all,
+                styled: sheets,
+                ..Default::default()
+            },
+            heads,
+            rules: validation_rules(&light).ok(),
+        })
+    }
+
+    /// Whether it changes the names of the workbook (the page lists them).
+    pub fn names(&self) -> bool {
+        self.meta.as_ref().is_some_and(|m| m.names)
+    }
+}
+
+/// What an edit made on the parts of the file changed of what a page draws
+/// ([`PartsUndo::refresh`]).
+#[derive(Default)]
+pub struct ReadBack {
+    /// What is drawn again of the workbook kept open ([`crate::view::patch`]).
+    pub changes: Changes,
+    /// What the page has of the sheets from the file itself, of those the edit is of
+    /// ([`crate::view::put_heads`]): `headings` (false, or null: shown) and `protection`
+    /// (null: none).
+    pub(crate) heads: Vec<(String, serde_json::Map<String, Json>)>,
+    /// The input rules of the file ([`crate::view::SheetCache::read_back`]).
+    pub(crate) rules: Option<HashMap<String, Vec<Validation>>>,
+}
+
+/// The file `bytes` without the cells of its sheets, nor their texts: read for what the
+/// sheets have besides them ([`PartsUndo::refresh`]).
+fn without_cells(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut pack = Pack::open(bytes)?;
+    let mut replace = BTreeMap::new();
+    for name in pack.names().to_vec() {
+        if name.eq_ignore_ascii_case("xl/sharedStrings.xml") {
+            let empty = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" count=\"0\" uniqueCount=\"0\"/>";
+            replace.insert(name, empty.as_bytes().to_vec());
+            continue;
+        }
+        if !sheet_part(&name) {
+            continue;
+        }
+        let Some(doc) = pack.text(&name)? else {
+            continue;
+        };
+        let Some(span) = Top::of(&doc).and_then(|t| t.span("sheetData")) else {
+            continue;
+        };
+        // (The element under the name it has, with its prefix.)
+        let tag = doc[span.start + 1..]
+            .split(|c: char| c.is_whitespace() || c == '>' || c == '/')
+            .next()
+            .unwrap_or("sheetData");
+        let mut edits = scan::Edits::default();
+        edits.replace(span.clone(), format!("<{tag}/>"));
+        replace.insert(name, edits.apply(&doc).into_bytes());
+    }
+    pack.rewrite(&replace, &HashSet::new())
 }
 
 /// Makes the edits `ops` of the objects drawn over the sheets (those [`Live::takes_parts`]) on
@@ -555,8 +897,37 @@ pub fn edit_parts(base: &[u8], ops: &[Op], book: &Book) -> Result<(Vec<u8>, Part
             sheets.push(name.to_string());
         }
     }
-    let undo = PartsUndo::of(base, &out, sheets)?;
+    let undo = PartsUndo::of(base, &out, sheets, None)?.ok_or_else(gone)?;
     Ok((out, undo))
+}
+
+/// Whether the edits `ops` all change what the sheets have besides their cells
+/// ([`Op::meta_only`]): made on the parts of the file, and read back into the workbook kept
+/// open without its cells ([`edit_meta`]).
+pub fn takes_meta(ops: &[Op]) -> bool {
+    !ops.is_empty() && ops.iter().all(Op::meta_only)
+}
+
+/// Makes the edits `ops` (those [`takes_meta`]) on the parts of the file `base`, and reads
+/// what they changed back into `book`, the workbook of the file kept open (a page's, or a
+/// program's), whose cells are neither written nor read: the file made, which `book` is the
+/// workbook of as well, what to undo them with ([`PartsUndo::undo`], then
+/// [`PartsUndo::refresh`]), and what is drawn again. None, with nothing done, when they turn
+/// out to change cells (they are made on the file as other edits are).
+pub fn edit_meta(
+    base: &[u8],
+    ops: &[Op],
+    book: &mut Book,
+) -> Result<Option<(Vec<u8>, PartsUndo, ReadBack)>> {
+    let meta = Meta::of(ops, book);
+    // (Where the rows and columns are, for the box of a note: as the workbook has them.)
+    let sheets: Vec<&str> = meta.sheets.iter().map(String::as_str).collect();
+    let out = drawing::with_sizes(book, &sheets, || apply(base, ops))?;
+    let Some(undo) = PartsUndo::of(base, &out, Vec::new(), Some(meta))? else {
+        return Ok(None);
+    };
+    let back = undo.refresh(&out, book)?;
+    Ok(Some((out, undo, back)))
 }
 
 impl Live {
@@ -590,10 +961,45 @@ impl Live {
 
     /// Undoes the edits `undo` is of ([`Live::edit_parts`]; or makes again those this gave it
     /// for): what to make them again with (to undo them again with).
-    pub fn undo_parts(&mut self, undo: &PartsUndo) -> Result<PartsUndo> {
+    pub fn undo_parts(&mut self, undo: &PartsUndo) -> Result<(PartsUndo, ReadBack)> {
         let (out, again) = undo.undo(&self.base)?;
+        let back = again.refresh(&out, &mut self.kept.book)?;
+        self.based(out, &again);
+        Ok((again, back))
+    }
+
+    /// Makes the edits `ops` (those [`takes_meta`]) on the parts of the file, which is another
+    /// one from then on ([`Live::base`]), and reads what they changed back into the workbook,
+    /// with what was typed into it since (still to be written, [`Live::dirty`]): what to undo
+    /// them with ([`Live::undo_parts`]) and what is drawn again. None when they are made as
+    /// other edits are ([`edit_meta`]).
+    pub fn edit_meta(&mut self, ops: &[Op]) -> Result<Option<(PartsUndo, ReadBack)>> {
+        // (A note's box is placed by where the rows and columns of the file are.)
+        let placed = |op: &Op| matches!(op, Op::Note { .. } | Op::Comment { .. });
+        if self.dirty && ops.iter().any(placed) && self.resized() {
+            return Ok(None);
+        }
+        let Some((out, undo, back)) = edit_meta(&self.base, ops, &mut self.kept.book)? else {
+            return Ok(None);
+        };
+        self.based(out, &undo);
+        Ok(Some((undo, back)))
+    }
+
+    /// The file is `out` from now on, as the edit `made` is of left it.
+    fn based(&mut self, out: Vec<u8>, made: &PartsUndo) {
         self.base = out;
-        Ok(again)
+        if made.meta.is_none() {
+            return;
+        }
+        // (The input rules are those of the file.)
+        self.editing.rules = None;
+        // (The names are the file's: not to be written again with the cells.)
+        if made.names()
+            && let Some((before, _)) = &mut self.kept.snapshot
+        {
+            before.names = self.kept.book.names_for_file();
+        }
     }
 
     /// `kept`: the workbook of the file `base`, as [`Book::open_bytes_as`] read it (with the

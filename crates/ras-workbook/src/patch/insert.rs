@@ -18,7 +18,7 @@ const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relatio
 pub(super) const CONTENT_TYPES: &str = content_types::PART;
 
 /// The children of a worksheet, in the order the schema has them (`CT_Worksheet`).
-const ORDER: [&str; 38] = [
+pub(super) const ORDER: [&str; 38] = [
     "sheetPr",
     "dimension",
     "sheetViews",

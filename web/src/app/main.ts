@@ -1339,7 +1339,20 @@ function placing(ops: EditOp[]): boolean {
     return ops.length > 0 && ops.every((o) => ["object", "shape", "picture", "duplicate", "macro"].includes(o.op ?? ""));
 }
 
-/** The workbook's file is `bytes` from now on: an edit of its objects made in place, which changed nothing else of it. */
+/**
+ * Edits of what the sheets have besides their cells only (panes frozen, how a sheet is shown,
+ * the color of its tab, its protection, its page setup, print area and page breaks, an input
+ * rule, a hyperlink, a note or a comment, a name defined): made in place too (`inPlace`), on the
+ * parts of the workbook's file that hold them, and read back into the workbook kept open without
+ * its cells; only what they changed of the sheets is drawn again. Not while the program runs: its
+ * workbook is not the file's then (the edit is made on the file, which the program reads again).
+ */
+function setting(ops: EditOp[]): boolean {
+    const settings = ["freeze", "view", "tabColor", "protect", "validation", "link", "note", "comment", "printArea", "pageBreak", "pageSetup", "name"];
+    return ops.length > 0 && ops.every((o) => settings.includes(o.op ?? ""));
+}
+
+/** The workbook's file is `bytes` from now on: an edit made in place on its parts, which left its cells as they are. */
 function fileEdited(bytes: Uint8Array) {
     if (!book) return;
     const was = book.bytes;
@@ -1359,7 +1372,7 @@ async function edit(ops: unknown, frame: Window | null) {
     const list = (Array.isArray(ops) ? ops : [ops]) as EditOp[];
     const shownOnly = list.length > 0 && list.every((o) => o.op === "view");
     const s = session;
-    if ((typing(list) || placing(list)) && (await inPlace(s, list, frame))) return;
+    if ((typing(list) || placing(list) || (!s && setting(list))) && (await inPlace(s, list, frame))) return;
     if (session !== s) return;
     // (Made on the workbook's file, written and read again: a while for a large workbook.)
     await busyWhenSlow("edit", () => editFile(s, list, shownOnly, frame));

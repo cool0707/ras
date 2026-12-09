@@ -23,7 +23,7 @@ use ras_compiler::vba::VModuleKind;
 use ras_compiler::{BuildOptions, Config, FileKind, Project, Severity};
 use ras_i18n::trf;
 use ras_workbook::patch::Kept;
-use ras_workbook::patch::live::{Editing, Live, PartsUndo, Undo};
+use ras_workbook::patch::live::{Editing, Live, PartsUndo, ReadBack, Undo};
 use ras_workbook::{book, diff, js, view};
 use serde_json::{Value as Json, json};
 use wasm_bindgen::prelude::*;
@@ -1925,7 +1925,7 @@ fn edit_parts(
         .and_then(|json| ras_workbook::patch::parse_ops(&json, first).ok())
         .filter(|ops| Live::takes_parts(ops))
     else {
-        return Ok(None);
+        return edit_meta(live, ops, first, name, excel);
     };
     let was = live.base().to_vec();
     let Some(undo) = live.edit_parts(&ops).map_err(err)? else {
@@ -1933,17 +1933,60 @@ fn edit_parts(
     };
     let sheets = undo.sheets().to_vec();
     let id = keep_parts_undo(undo);
-    parts_drawn(live, &was, &sheets, id, name, excel).map(Some)
+    parts_drawn(
+        live,
+        &was,
+        &sheets,
+        id,
+        false,
+        ReadBack::default(),
+        name,
+        excel,
+    )
+    .map(Some)
 }
 
-/// What [`edit_live`] and [`undo_live`] answer of an edit of the objects of the sheets `sheets`
-/// that made the file of `live` of the file `was`: what was drawn of `was` is drawn of it from
-/// now on, with the objects of those sheets drawn again.
+/// [`edit_live`] of edits of what the sheets have besides their cells (panes frozen, how a
+/// sheet is shown, the color of its tab, its protection, its page setup, an input rule, a
+/// hyperlink, a note, a name defined: [`ras_workbook::patch::Op::meta_only`]): made on the
+/// parts of the file `live` is of, which is another file from then on (`"file": true`), and
+/// read back into the workbook kept open, whose cells are neither written nor read again. Only
+/// what they changed of the sheets is drawn again. None when they are other edits.
+fn edit_meta(
+    live: &mut Live,
+    ops: &str,
+    first: Option<&str>,
+    name: &str,
+    excel: Option<bool>,
+) -> Result<Option<Json>, JsError> {
+    let Some(ops) = serde_json::from_str::<Json>(ops)
+        .ok()
+        .and_then(|json| ras_workbook::patch::parse_ops(&json, first).ok())
+        .filter(|ops| ras_workbook::patch::live::takes_meta(ops))
+    else {
+        return Ok(None);
+    };
+    let was = live.base().to_vec();
+    let Some((undo, back)) = live.edit_meta(&ops).map_err(err)? else {
+        return Ok(None);
+    };
+    let names = undo.names();
+    let id = keep_parts_undo(undo);
+    parts_drawn(live, &was, &[], id, names, back, name, excel).map(Some)
+}
+
+/// What [`edit_live`] and [`undo_live`] answer of an edit made on the parts of the file, which
+/// made the file of `live` of the file `was`: what was drawn of `was` is drawn of it from now
+/// on, with the objects of the sheets `sheets` drawn again, and what was read back of the file
+/// into the workbook (`back`; with `names`, the names the page lists, told in `book`).
+#[allow(clippy::too_many_arguments)]
 fn parts_drawn(
     live: &mut Live,
     was: &[u8],
     sheets: &[String],
     undo: u32,
+    names: bool,
+    mut back: ReadBack,
     name: &str,
     excel: Option<bool>,
 ) -> Result<Json, JsError> {
@@ -1951,6 +1994,7 @@ fn parts_drawn(
     DRAWN.with(|d| {
         if let Some(d) = d.borrow_mut().as_mut().filter(|d| d.bytes == was) {
             d.file_edited(&now, sheets);
+            d.cache.read_back(&mut back);
         }
     });
     PARTED.with(|p| {
@@ -1958,7 +2002,18 @@ fn parts_drawn(
             p.0 = now.clone();
         }
     });
-    let mut out = live_drawn(live, name, excel, Default::default(), sheets)?;
+    let changes = std::mem::take(&mut back.changes);
+    let mut out = live_drawn(live, name, excel, changes, sheets)?;
+    if let Some(patch) = out.get_mut("patch") {
+        DRAWN.with(|d| {
+            if let Some(d) = d.borrow_mut().as_mut() {
+                view::put_heads(patch, &mut d.cache, &back);
+            }
+        });
+        if names {
+            patch["book"] = json!({ "names": view::names_of(&now) });
+        }
+    }
     out["live"] = true.into();
     out["undo"] = undo.into();
     out["file"] = true.into();
@@ -2019,9 +2074,10 @@ pub fn undo_live(
     if let Some(step) = PARTS_UNDOS.with(|p| p.borrow_mut().remove(&undo)) {
         let was = live.base().to_vec();
         let out = match live.undo_parts(&step) {
-            Ok(again) => {
+            Ok((again, back)) => {
+                let names = again.names();
                 let id = keep_parts_undo(again);
-                parts_drawn(&mut live, &was, step.sheets(), id, name, excel)
+                parts_drawn(&mut live, &was, step.sheets(), id, names, back, name, excel)
             }
             Err(e) => {
                 // (Not undone: still the step of this number.)
@@ -2425,6 +2481,100 @@ mod tests {
     /// The objects of the sheet `sheet` of the file `bytes`, as the stand-in for Excel lists them.
     fn shapes_of(bytes: &[u8], sheet: &str) -> Json {
         view::shapes_state(bytes, &[sheet.to_string()])[sheet].clone()
+    }
+
+    #[test]
+    fn what_sheets_have_besides_cells_is_edited_on_the_file_kept_open() {
+        let ok = |r: Result<String, JsError>| -> Json {
+            serde_json::from_str(&r.unwrap_or_default()).unwrap()
+        };
+        let bytes = with_shapes();
+        ok(view_page_data(&bytes, "b.xlsx", None, "", true, Some(true)));
+        // Typed first: still not in the file after the edits of the sheet.
+        let typed = ok(edit_live(
+            &bytes,
+            r#"[{"op":"set","range":"B2","text":"typed"}]"#,
+            "b.xlsx",
+            Some(true),
+        ));
+        assert_eq!(typed["live"], true);
+        let edit = |file: &[u8], op: &str| -> (Json, Vec<u8>) {
+            let made = ok(edit_live(file, op, "b.xlsx", Some(true)));
+            assert_eq!(made["live"], true, "{op}: {made}");
+            assert_eq!(made["file"], true, "{op}: {made}");
+            (made, take_live_file().unwrap())
+        };
+        let head = |made: &Json| made["patch"]["sheets"][0]["head"].clone();
+        // Only what they change of the sheet is given: no cell.
+        let (frozen, file) = edit(&bytes, r#"[{"op":"freeze","at":"B3"}]"#);
+        assert_eq!(head(&frozen)["frozen"], json!([2, 1]), "{frozen}");
+        assert_eq!(frozen["patch"]["sheets"][0]["cells"], json!([]), "{frozen}");
+        let (hidden, file) = edit(&file, r#"[{"op":"view","headings":false}]"#);
+        assert_eq!(head(&hidden)["headings"], false, "{hidden}");
+        let (shown, file) = edit(&file, r#"[{"op":"view","headings":true}]"#);
+        assert_eq!(head(&shown)["headings"], Json::Null, "{shown}");
+        assert!(head(&shown).as_object().unwrap().contains_key("headings"));
+        let (colored, file) = edit(&file, r##"[{"op":"tabColor","color":"#ff0000"}]"##);
+        assert_eq!(head(&colored)["tabColor"], "#ff0000", "{colored}");
+        let (ruled, file) = edit(
+            &file,
+            r#"[{"op":"validation","range":"D2:D3","type":"list","formula1":"a,b"}]"#,
+        );
+        assert!(
+            !head(&ruled)["lists"].as_array().unwrap().is_empty(),
+            "{ruled}"
+        );
+        // A name: the page is given the names it lists.
+        let (named, file) = edit(&file, r#"[{"op":"name","name":"Rate","ref":"=0.1"}]"#);
+        assert!(
+            named.get("patch").is_some() || named["data"] == true,
+            "{named}"
+        );
+        if named.get("patch").is_some() {
+            assert_eq!(
+                named["patch"]["book"]["names"][0]["name"], "Rate",
+                "{named}"
+            );
+        }
+        take_live_data();
+        // The file is the one the edits of the file make of it, without what was typed.
+        let mut read = book::Book::open_bytes(&file).unwrap();
+        assert_eq!(read.window_of(0).unwrap()["frozen"], true);
+        assert!(read.names().iter().any(|(n, _, _)| n == "Rate"));
+        assert_eq!(
+            format!("{:?}", read.value(0, ras_workbook::CellRef::new(1, 1))),
+            format!(
+                "{:?}",
+                book::Book::open_bytes(&bytes)
+                    .unwrap()
+                    .value(0, ras_workbook::CellRef::new(1, 1))
+            )
+        );
+        // Written, it has both; the edits are undone on the file written.
+        let written = live_bytes(&file).ok().unwrap();
+        let mut read = book::Book::open_bytes(&written).unwrap();
+        assert!(format!("{:?}", read.value(0, ras_workbook::CellRef::new(1, 1))).contains("typed"));
+        assert_eq!(read.window_of(0).unwrap()["frozen"], true);
+        let back = ok(undo_live(
+            &written,
+            colored["undo"].as_u64().unwrap() as u32,
+            "b.xlsx",
+            Some(true),
+        ));
+        assert_eq!(back["file"], true, "{back}");
+        assert_eq!(head(&back)["tabColor"], Json::Null, "{back}");
+        let file = take_live_file().unwrap();
+        let back = ok(undo_live(
+            &file,
+            frozen["undo"].as_u64().unwrap() as u32,
+            "b.xlsx",
+            Some(true),
+        ));
+        assert_eq!(head(&back)["frozen"], Json::Null, "{back}");
+        let file = take_live_file().unwrap();
+        let mut read = book::Book::open_bytes(&file).unwrap();
+        assert_eq!(read.window_of(0).unwrap()["frozen"], false);
+        assert!(format!("{:?}", read.value(0, ras_workbook::CellRef::new(1, 1))).contains("typed"));
     }
 
     #[test]

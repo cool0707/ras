@@ -758,6 +758,37 @@ impl Op {
         }
     }
 
+    /// Whether the edit changes what a sheet has besides its cells, its rows and its columns,
+    /// and leaves those as they are: panes frozen, how the sheet is shown, the color of its
+    /// tab, its protection, its page setup, print area and page breaks, an input rule, a
+    /// hyperlink, a note or a comment, a name defined (not renamed: the formulas that use it
+    /// follow). It is made on the parts of the file that hold it, and read back into the
+    /// workbook kept open without its cells ([`live::edit_meta`]).
+    pub fn meta_only(&self) -> bool {
+        match self {
+            Op::Freeze { .. }
+            | Op::View { .. }
+            | Op::TabColor { .. }
+            | Op::Protect { .. }
+            | Op::Validation { .. }
+            | Op::Link { .. }
+            | Op::Note { .. }
+            | Op::Comment { .. }
+            | Op::PrintArea { .. }
+            | Op::PageSetup { .. } => true,
+            // (Where a break dragged goes is worked out on the workbook's pages.)
+            Op::PageBreak { change, .. } => !matches!(change, BreakChange::Move { .. }),
+            Op::Name { change } => match change {
+                NameChange::Define {
+                    old: Some((old, _)),
+                    new,
+                } => old == new.name.trim(),
+                _ => true,
+            },
+            _ => false,
+        }
+    }
+
     /// The sheet of an edit of its objects ([`Op::parts_only`]).
     pub fn parts_sheet(&self) -> Option<&str> {
         match self {
