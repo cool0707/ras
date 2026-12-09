@@ -2653,10 +2653,14 @@ impl Book {
         } else {
             path.to_path_buf()
         };
+        // (The edits of the objects are made on the drawings as the columns and rows are sized
+        // in the model.)
+        let (drawings, ops) = self.drawings_for_file(self.saved_edits()?);
         let kept = self.widths_for_file();
         let mut buf = Vec::new();
         let written = umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf);
         self.widths_back(kept);
+        self.drawings_back(drawings);
         written.map_err(|e| {
             ras_i18n::trf!(
                 "{} に保存できません（{e}）",
@@ -2664,7 +2668,7 @@ impl Book {
                 path.display()
             )
         })?;
-        let buf = self.write_saved_ops(self.write_links(&buf)?)?;
+        let buf = Self::write_saved_ops(self.write_links(&buf)?, &ops)?;
         Ok((path, buf))
     }
 
@@ -2722,12 +2726,14 @@ impl Book {
     pub fn to_bytes(&mut self) -> Result<Vec<u8>> {
         self.flush();
         self.store();
+        let (drawings, ops) = self.drawings_for_file(self.saved_edits()?);
         let mut buf = Vec::new();
         let kept = self.widths_for_file();
         let written = umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf);
         self.widths_back(kept);
+        self.drawings_back(drawings);
         written.map_err(|e| ras_i18n::trf!("保存できません（{e}）", "Cannot save ({e})"))?;
-        self.write_saved_ops(self.write_links(&buf)?)
+        Self::write_saved_ops(self.write_links(&buf)?, &ops)
     }
 
     /// Copies the cells of the engine's model into the file.
@@ -3059,6 +3065,7 @@ fn to_array(rows: &[Vec<Val>]) -> Array {
 mod charts;
 mod columns;
 pub(crate) mod cond;
+mod drawn;
 mod edit;
 mod era;
 mod ext_links;

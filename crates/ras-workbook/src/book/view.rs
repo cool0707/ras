@@ -666,6 +666,22 @@ impl Sizes {
         }
     }
 
+    /// The sizes as the edits of the drawing (umya-spreadsheet's) take them.
+    pub(crate) fn to_drawing(&self) -> umya_spreadsheet::drawingml::sizes::Sizes {
+        let mut s = umya_spreadsheet::drawingml::sizes::Sizes::new(self.default_w, self.default_h);
+        for (&c, &w) in &self.widths {
+            if c > 0 {
+                s.set_width(c - 1, w);
+            }
+        }
+        for (&r, &h) in &self.heights {
+            if r > 0 {
+                s.set_height(r - 1, h);
+            }
+        }
+        s
+    }
+
     /// The width of the column `c` (0-based).
     pub(crate) fn w(&self, c: u32) -> f64 {
         self.widths.get(&(c + 1)).copied().unwrap_or(self.default_w)
