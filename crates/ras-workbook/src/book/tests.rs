@@ -1703,3 +1703,31 @@ fn a_filter_by_color_is_not_applied_again_when_saved() {
         .unwrap();
     assert_eq!(hidden(&third), [1, 4]);
 }
+
+/// The stand-in's workbook saved keeps the controls of the file: their VML (umya-spreadsheet
+/// wrote the frames of the notes alone), with the notes numbered apart from them.
+#[test]
+fn saving_keeps_the_controls_of_the_file() {
+    let data = include_bytes!("../../tests/data/edit.xlsm");
+    let mut b = Book::open_bytes(data).unwrap();
+    let bytes = b.to_bytes().unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let mut vml = String::new();
+    std::io::Read::read_to_string(
+        &mut zip.by_name("xl/drawings/vmlDrawing1.vml").unwrap(),
+        &mut vml,
+    )
+    .unwrap();
+    assert!(vml.contains(r#"ObjectType="Button""#), "{vml}");
+    assert!(vml.contains(r#"ObjectType="Note""#), "{vml}");
+    let ids: Vec<&str> = vml
+        .match_indices("_x0000_s")
+        .map(|(i, _)| &vml[i..i + 12])
+        .collect();
+    let mut once = ids.clone();
+    once.sort_unstable();
+    once.dedup();
+    assert!(ids.len() >= 2, "{vml}");
+    // (An id and an o:spid of one shape say the same.)
+    assert_eq!(vml.matches("<v:shape ").count(), once.len(), "{vml}");
+}

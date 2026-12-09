@@ -835,10 +835,6 @@ pub struct Book {
     /// the file, and written into it when changed (a `pageSetup` edit of `saved_ops`), since
     /// umya-spreadsheet keeps their drawing as it read it.
     header_pictures: HashMap<u64, Vec<crate::patch::HeaderPicture>>,
-    /// The VML drawings of the sheets (by their ids in the model) of the file that hold
-    /// controls: umya-spreadsheet writes the VML of the notes alone, and the controls are put
-    /// back into it when the workbook is saved (`charts`).
-    kept_vml: Vec<(u64, crate::patch::controls::KeptControls)>,
     /// The program's `@udf` functions, which the formulas call (`udf`).
     udfs: Option<std::sync::Arc<udf::Udfs>>,
 }
@@ -871,7 +867,6 @@ impl Book {
             book.own_formats = own_formats(&d);
             book.links = ext_links::Links::read(&d);
             book.read_header_pictures(&d);
-            book.read_kept_vml(&d);
         }
         if let Some(dir) = std::path::absolute(path)
             .ok()
@@ -903,7 +898,6 @@ impl Book {
             book.own_formats = own_formats(&d);
             book.links = ext_links::Links::read(&d);
             book.read_header_pictures(&d);
-            book.read_kept_vml(&d);
         }
         if let Some(dir) = std::path::absolute(path)
             .ok()
@@ -927,7 +921,6 @@ impl Book {
         book.own_formats = own_formats(data);
         book.links = ext_links::Links::read(data);
         book.read_header_pictures(data);
-        book.read_kept_vml(data);
         Ok(book)
     }
 
@@ -1028,7 +1021,6 @@ impl Book {
             own_formats: HashSet::new(),
             links: ext_links::Links::default(),
             saved_ops: Vec::new(),
-            kept_vml: Vec::new(),
             header_pictures: HashMap::new(),
             udfs,
         };

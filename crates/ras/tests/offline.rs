@@ -6667,3 +6667,126 @@ fn the_stand_in_saves_the_objects_the_program_changed() {
     assert!(at("「Btn」").is_none(), "{dump}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// What the program changes of the objects of a group (`GroupItems`) is saved in the group, as
+/// Excel 2021 saves it: moved, given a text and a name, deleted.
+#[test]
+fn the_stand_in_saves_the_objects_of_a_group() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-save-group", &mut sales(), &[]);
+    let ops = r#"[{"op":"shape","sheet":"Sheet1","shape":"rect","at":"E2"}]"#;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Book.xlsx", "--op", ops]);
+    assert_eq!(code, 0, "{err}");
+    // The shape made a group of three rectangles (100 px square at the top left).
+    let file = dir.join("Book.xlsx");
+    let bytes = std::fs::read(&file).unwrap();
+    let mut pack = ras_ovba::package::Package::open(bytes).unwrap();
+    let part = pack
+        .names()
+        .iter()
+        .find(|n| n.starts_with("xl/drawings/drawing") && n.ends_with(".xml"))
+        .unwrap()
+        .clone();
+    let sp = |id: u32, name: &str, x: u32| {
+        format!(
+            r#"<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="{id}" name="{name}"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="{x}" y="0"/><a:ext cx="317500" cy="317500"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr><xdr:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="ja-JP"/></a:p></xdr:txBody></xdr:sp>"#
+        )
+    };
+    let doc = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><xdr:absoluteAnchor><xdr:pos x="0" y="0"/><xdr:ext cx="952500" cy="952500"/><xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id="4" name="G"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/><a:chOff x="0" y="0"/><a:chExt cx="952500" cy="952500"/></a:xfrm></xdr:grpSpPr>{}{}{}</xdr:grpSp><xdr:clientData/></xdr:absoluteAnchor></xdr:wsDr>"#,
+        sp(5, "Rect A", 0),
+        sp(6, "Rect B", 317500),
+        sp(7, "Rect C", 635000)
+    );
+    let replace = std::collections::BTreeMap::from([(part.clone(), doc.into_bytes())]);
+    let bytes = pack.rewrite(&replace, &Default::default(), &[]).unwrap();
+    std::fs::write(&file, bytes).unwrap();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"export function go() {
+    const g = Sheet1.shapes.item("G");
+    g.groupItems.item(1).top = 30;
+    const b = g.groupItems.item(2);
+    b.textFrame.characters().text = "中";
+    b.name = "真ん中";
+    g.groupItems.item(3).delete();
+    debug.print("count", g.groupItems.count);
+    thisWorkbook.save();
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("count 2"), "{out}");
+    let saved = std::fs::read(dir.join("build/debug/workbooks/Book.xlsx")).unwrap();
+    let mut pack = ras_ovba::package::Package::open(saved).unwrap();
+    let (d, _) = pack.read_text(&part).unwrap().unwrap();
+    // (30 pt: 40 px.)
+    assert!(d.contains(r#"<a:off x="0" y="381000"/>"#), "{d}");
+    assert!(
+        d.contains(r#"name="真ん中""#) && d.contains("<a:t>中</a:t>"),
+        "{d}"
+    );
+    assert!(!d.contains("Rect C") && d.contains("Rect A"), "{d}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What the program changes of the caption and the value of an ActiveX control is saved with
+/// the workbook (in the control's data), as Excel 2021 saves it.
+#[test]
+fn the_stand_in_saves_the_captions_and_values_of_activex_controls() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-save-activex", &mut sales(), &[]);
+    let ops = r#"[{"op":"activeX","sheet":"Sheet1","control":"checkBox","at":"F2","name":"CheckBox1","text":"確認"},{"op":"activeX","sheet":"Sheet1","control":"textBox","at":"F4","name":"TextBox1"},{"op":"activeX","sheet":"Sheet1","control":"spinButton","at":"F8","name":"SpinButton1"},{"op":"activeX","sheet":"Sheet1","control":"commandButton","at":"F10","name":"CommandButton1","text":"押す"}]"#;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Book.xlsx", "--op", ops]);
+    assert_eq!(code, 0, "{err}");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"export function go() {
+    const ws = Sheet1;
+    ws.CheckBox1.caption = "同意する";
+    ws.CheckBox1.value = true;
+    ws.TextBox1.text = "入力";
+    ws.SpinButton1.value = 7;
+    ws.CommandButton1.caption = "実行";
+    thisWorkbook.save();
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let saved = std::fs::read(dir.join("build/debug/workbooks/Book.xlsx")).unwrap();
+    let state = ras_workbook::view::controls_state(&saved, &["Sheet1".to_string()]);
+    let of = |name: &str| {
+        state["Sheet1"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == name)
+            .unwrap_or_else(|| panic!("{state}"))
+            .clone()
+    };
+    let check = of("CheckBox1");
+    assert_eq!(
+        (check["caption"].as_str(), check["value"].as_str()),
+        (Some("同意する"), Some("1")),
+        "{state}"
+    );
+    assert_eq!(of("TextBox1")["value"].as_str(), Some("入力"), "{state}");
+    assert_eq!(of("SpinButton1")["position"].as_f64(), Some(7.0), "{state}");
+    assert_eq!(
+        of("CommandButton1")["caption"].as_str(),
+        Some("実行"),
+        "{state}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

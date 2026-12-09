@@ -870,6 +870,25 @@ pub(super) fn object(
         Some(id) => id_of(doc, a) == Some(id),
         None => name_of(doc, a).as_deref() == Some(name),
     };
+    // An object of a group (by its id): changed in the group.
+    if let Some(id) = change.id {
+        let root = scan::tree(&doc, &[]).ok_or(ras_i18n::tr!(
+            "描画のパートを読み取れません",
+            "Cannot read the drawing part"
+        ))?;
+        let top = units(&root)
+            .iter()
+            .any(|u| u.anchors.iter().any(|a| is_it(&doc, a)));
+        if !top && let Some(new) = group_member(&doc, &root, &sizes, id, name, change)? {
+            if let Some(n) = &new.rename
+                && n.to_lowercase() != name.to_lowercase()
+            {
+                super::controls::name_free(&mut s, sheet, n)?;
+            }
+            s.put(&d.part, new.doc);
+            return s.finish(None);
+        }
+    }
 
     // One pass after another, each on the drawing the one before wrote: an edit of a pass may
     // span what another changes (the text of the object moved, its shape properties).
@@ -1032,6 +1051,392 @@ pub(super) fn object(
 }
 
 use crate::view::drawing::sideways;
+
+/// What [`group_member`] made of the drawing.
+struct MemberChanged {
+    doc: String,
+    rename: Option<String>,
+}
+
+/// The `cNvPr` of an object (of its `nv…Pr`).
+fn c_nv_pr<'a, 'd>(obj: &'a El<'d>) -> Option<&'a El<'d>> {
+    obj.children
+        .iter()
+        .find(|c| c.local().starts_with("nv"))?
+        .child("cNvPr")
+}
+
+/// The transform of an object (`a:xfrm` of its shape properties, or a frame's own).
+fn xfrm_of<'a, 'd>(obj: &'a El<'d>) -> Option<&'a El<'d>> {
+    obj.children
+        .iter()
+        .find(|c| c.local() == "spPr" || c.local() == "grpSpPr")
+        .and_then(|p| p.child("xfrm"))
+        .or_else(|| obj.child("xfrm"))
+}
+
+/// The numbers of an element of a transform (`off`, `ext`, `chOff`, `chExt`): its `x`/`y` or
+/// `cx`/`cy`.
+fn pair(doc: &str, xfrm: &El, name: &str) -> Option<(f64, f64)> {
+    let el = xfrm.child(name)?;
+    let (a, b) = if name.ends_with("xt") {
+        ("cx", "cy")
+    } else {
+        ("x", "y")
+    };
+    Some((
+        el.attr(doc, a)?.parse().ok()?,
+        el.attr(doc, b)?.parse().ok()?,
+    ))
+}
+
+/// A rectangle of a transform: offset and size.
+type Rect = ((f64, f64), (f64, f64));
+
+/// A map of the coordinates of a group's objects onto the sheet (px = t + c × s).
+#[derive(Clone, Copy)]
+struct Map {
+    t: (f64, f64),
+    s: (f64, f64),
+}
+
+impl Map {
+    /// The map of the coordinates of the objects of the group whose own rectangle (in this
+    /// map's coordinates) is `own` and the rectangle of its objects `ch`.
+    fn into(self, own: Rect, ch: Rect) -> Map {
+        let k = |e: f64, c: f64| if c > 0.0 { e / c } else { 1.0 };
+        let (kx, ky) = (k(own.1.0, ch.1.0), k(own.1.1, ch.1.1));
+        Map {
+            t: (
+                self.t.0 + (own.0.0 - ch.0.0 * kx) * self.s.0,
+                self.t.1 + (own.0.1 - ch.0.1 * ky) * self.s.1,
+            ),
+            s: (self.s.0 * kx, self.s.1 * ky),
+        }
+    }
+}
+
+/// The group's own rectangle and that of its objects (a group without `chOff`/`chExt` has its
+/// objects in its own coordinates).
+fn group_rects(doc: &str, group: &El) -> Option<(Rect, Rect)> {
+    let x = xfrm_of(group)?;
+    let own = (pair(doc, x, "off")?, pair(doc, x, "ext")?);
+    let ch = match (pair(doc, x, "chOff"), pair(doc, x, "chExt")) {
+        (Some(o), Some(e)) if e.0 > 0.0 && e.1 > 0.0 => (o, e),
+        _ => own,
+    };
+    Some((own, ch))
+}
+
+/// The objects of a group.
+fn members<'a, 'd>(group: &'a El<'d>) -> impl Iterator<Item = &'a El<'d>> {
+    group
+        .children
+        .iter()
+        .filter(|c| OBJECTS.contains(&c.local()))
+}
+
+/// The groups from the top one (the object of an anchor) down to the one that holds the
+/// object `id`, and that object.
+fn member_path<'a, 'd>(
+    doc: &str,
+    group: &'a El<'d>,
+    id: u32,
+    path: &mut Vec<&'a El<'d>>,
+) -> Option<&'a El<'d>> {
+    path.push(group);
+    for m in members(group) {
+        if c_nv_pr(m)
+            .and_then(|p| p.attr(doc, "id"))
+            .and_then(|v| v.parse::<u32>().ok())
+            == Some(id)
+        {
+            return Some(m);
+        }
+        if m.local() == "grpSp"
+            && let Some(found) = member_path(doc, m, id, path)
+        {
+            return Some(found);
+        }
+    }
+    path.pop();
+    None
+}
+
+/// The drawing `doc` with the object `id` of a group (as Excel's `GroupItems` has it)
+/// changed: moved and sized (in the group's coordinates, the group made larger where the object
+/// goes out of it, as Excel does), given a text, a name, a fill, a line, a rotation, hidden,
+/// given a macro, or deleted (with the group when it was its last object). None when no group
+/// holds such an object.
+fn group_member(
+    doc: &str,
+    root: &El,
+    sizes: &Sizes,
+    id: u32,
+    name: &str,
+    change: &ObjectChange,
+) -> Result<Option<MemberChanged>> {
+    let mut found = None;
+    for u in units(root) {
+        for a in &u.anchors {
+            let Some(top) = object_of(a).filter(|o| o.local() == "grpSp") else {
+                continue;
+            };
+            let mut path = Vec::new();
+            if let Some(m) = member_path(doc, top, id, &mut path) {
+                found = Some((u.span.clone(), *a, path, m));
+                break;
+            }
+        }
+        if found.is_some() {
+            break;
+        }
+    }
+    let Some((span, anchor, path, member)) = found else {
+        return Ok(None);
+    };
+    let label = || {
+        c_nv_pr(member)
+            .and_then(|p| p.attr(doc, "name"))
+            .unwrap_or_else(|| name.to_string())
+    };
+    if change.placement.is_some()
+        || change.print.is_some()
+        || change.locked.is_some()
+        || change.order.is_some()
+        || change.alt_text.is_some()
+    {
+        return Err(ras_i18n::trf!(
+            "`{}` はグループの中の図形のため、オブジェクトの位置関係・印刷・ロック・重なり順・代替テキストは変えられません（グループに対して行ってください）",
+            "`{}` is in a group, so its placement, printing, locking, order and alternative text cannot be changed (change the group's)",
+            label()
+        ));
+    }
+    let mut edits = Edits::default();
+    if change.delete {
+        // (The groups it was the last object of go with it, the top one with its anchor.)
+        let mut gone = member;
+        let mut whole = false;
+        for (i, g) in path.iter().enumerate().rev() {
+            if members(g).count() > 1 {
+                break;
+            }
+            gone = g;
+            whole = i == 0;
+        }
+        if whole {
+            edits.replace(span, "");
+        } else {
+            edits.replace(gone.span(), "");
+        }
+        return Ok(Some(MemberChanged {
+            doc: edits.apply(doc),
+            rename: None,
+        }));
+    }
+    if let Some(place) = &change.place {
+        let x = xfrm_of(member).ok_or_else(|| {
+            ras_i18n::trf!(
+                "`{}` の位置を読み取れません",
+                "Cannot read the position of `{}`",
+                label()
+            )
+        })?;
+        // The map of each group's objects onto the sheet, from the top one.
+        let top_box = anchor_box(doc, sizes, anchor).ok_or_else(|| {
+            ras_i18n::trf!(
+                "`{}` の位置を読み取れません",
+                "Cannot read the position of `{}`",
+                label()
+            )
+        })?;
+        let (top_own, _) = group_rects(doc, path[0]).ok_or_else(|| {
+            ras_i18n::trf!(
+                "`{}` の位置を読み取れません",
+                "Cannot read the position of `{}`",
+                label()
+            )
+        })?;
+        let k = |e: f64, c: f64| if e > 0.0 { c / e } else { 1.0 / EMU_PX };
+        let sheet_map = Map {
+            t: (
+                top_box.0 - top_own.0.0 * k(top_own.1.0, top_box.2 - top_box.0),
+                top_box.1 - top_own.0.1 * k(top_own.1.1, top_box.3 - top_box.1),
+            ),
+            s: (
+                k(top_own.1.0, top_box.2 - top_box.0),
+                k(top_own.1.1, top_box.3 - top_box.1),
+            ),
+        };
+        let mut maps = vec![sheet_map];
+        for g in &path {
+            let (own, ch) = group_rects(doc, g).unwrap_or_default();
+            let last = *maps.last().unwrap_or(&sheet_map);
+            maps.push(last.into(own, ch));
+        }
+        let inner = *maps.last().unwrap_or(&sheet_map);
+        let was = (
+            pair(doc, x, "off").unwrap_or_default(),
+            pair(doc, x, "ext").unwrap_or_default(),
+        );
+        let now_px = (
+            inner.t.0 + was.0.0 * inner.s.0,
+            inner.t.1 + was.0.1 * inner.s.1,
+            inner.t.0 + (was.0.0 + was.1.0) * inner.s.0,
+            inner.t.1 + (was.0.1 + was.1.1) * inner.s.1,
+        );
+        let b = box_of(sizes, place, (now_px.2 - now_px.0, now_px.3 - now_px.1));
+        let to_child = |m: Map, b: (f64, f64, f64, f64)| -> Rect {
+            let d = |v: f64| if v != 0.0 { v } else { 1.0 };
+            (
+                ((b.0 - m.t.0) / d(m.s.0), (b.1 - m.t.1) / d(m.s.1)),
+                ((b.2 - b.0) / d(m.s.0), (b.3 - b.1) / d(m.s.1)),
+            )
+        };
+        let mut rect = to_child(inner, b);
+        let round = |r: Rect| -> Rect {
+            (
+                (r.0.0.round(), r.0.1.round()),
+                (r.1.0.round().max(0.0), r.1.1.round().max(0.0)),
+            )
+        };
+        rect = round(rect);
+        set_rect(doc, x, "off", "ext", rect, &mut edits);
+        // The groups made larger where it goes out of them, from the one that holds it up.
+        let mut child: (&El, Rect) = (member, rect);
+        for (i, g) in path.iter().enumerate().rev() {
+            let Some((own, ch)) = group_rects(doc, g) else {
+                break;
+            };
+            let mut lo = ch.0;
+            let mut hi = (ch.0.0 + ch.1.0, ch.0.1 + ch.1.1);
+            for m in members(g) {
+                let r = if std::ptr::eq(m, child.0) {
+                    child.1
+                } else {
+                    match xfrm_of(m)
+                        .and_then(|x| Some((pair(doc, x, "off")?, pair(doc, x, "ext")?)))
+                    {
+                        Some(r) => r,
+                        None => continue,
+                    }
+                };
+                lo = (lo.0.min(r.0.0), lo.1.min(r.0.1));
+                hi = (hi.0.max(r.0.0 + r.1.0), hi.1.max(r.0.1 + r.1.1));
+            }
+            let new_ch: Rect = (lo, (hi.0 - lo.0, hi.1 - lo.1));
+            if new_ch == ch {
+                break;
+            }
+            let k = |e: f64, c: f64| if c > 0.0 { e / c } else { 1.0 };
+            let (kx, ky) = (k(own.1.0, ch.1.0), k(own.1.1, ch.1.1));
+            let new_own = round((
+                (
+                    own.0.0 + (new_ch.0.0 - ch.0.0) * kx,
+                    own.0.1 + (new_ch.0.1 - ch.0.1) * ky,
+                ),
+                (new_ch.1.0 * kx, new_ch.1.1 * ky),
+            ));
+            let Some(gx) = xfrm_of(g) else { break };
+            set_rect(doc, gx, "off", "ext", new_own, &mut edits);
+            set_rect(doc, gx, "chOff", "chExt", round(new_ch), &mut edits);
+            if i == 0 {
+                // The top group's anchor: its new box on the sheet.
+                let m = maps[0];
+                let b = (
+                    m.t.0 + new_own.0.0 * m.s.0,
+                    m.t.1 + new_own.0.1 * m.s.1,
+                    m.t.0 + (new_own.0.0 + new_own.1.0) * m.s.0,
+                    m.t.1 + (new_own.0.1 + new_own.1.1) * m.s.1,
+                );
+                write_anchor(doc, anchor, sizes, b, &mut edits);
+            }
+            child = (g, new_own);
+        }
+    }
+    if let Some(text) = &change.text {
+        if member.local() != "sp" {
+            return Err(ras_i18n::trf!(
+                "`{}` には文字を入れられません（図形・テキスト ボックスに入れられます）",
+                "`{}` cannot hold text (shapes and text boxes can)",
+                label()
+            ));
+        }
+        set_text(doc, member, text, &mut edits);
+    }
+    style(doc, root, member, &label(), change, &mut edits)?;
+    text_box(doc, member, &label(), change, &mut edits)?;
+    let mut own: Vec<(&str, Option<String>)> = Vec::new();
+    if let Some(on) = change.lock_text {
+        own.push(("fLocksText", (!on).then(|| "0".to_string())));
+    }
+    if let Some(m) = &change.macro_name {
+        if member.local() == "grpSp" {
+            return Err(ras_i18n::trf!(
+                "`{}` にはマクロを登録できません",
+                "A macro cannot be assigned to `{}`",
+                label()
+            ));
+        }
+        own.push(("macro", Some(m.clone().unwrap_or_default())));
+    }
+    if !own.is_empty() {
+        edits.replace(member.open.clone(), tag_with(doc, member, &own));
+    }
+    let rename = change.rename.clone().filter(|n| *n != label());
+    if let Some(pr) = c_nv_pr(member)
+        && (change.hidden.is_some() || rename.is_some())
+    {
+        let mut attrs: Vec<(&str, Option<String>)> = Vec::new();
+        if let Some(n) = &rename {
+            attrs.push(("name", Some(n.clone())));
+        }
+        if let Some(h) = change.hidden {
+            attrs.push(("hidden", h.then(|| "1".to_string())));
+        }
+        edits.replace(pr.span(), with_attrs(&doc[pr.span()], &attrs));
+    }
+    Ok(Some(MemberChanged {
+        doc: edits.apply(doc),
+        rename,
+    }))
+}
+
+/// The two elements `a` (`x`, `y`) and `b` (`cx`, `cy`) of a transform written for `r`.
+fn set_rect(doc: &str, xfrm: &El, a: &str, b: &str, r: Rect, edits: &mut Edits) {
+    if let Some(el) = xfrm.child(a) {
+        scan::set_attr(
+            doc,
+            el.open.clone(),
+            "x",
+            &(r.0.0 as i64).to_string(),
+            edits,
+        );
+        scan::set_attr(
+            doc,
+            el.open.clone(),
+            "y",
+            &(r.0.1 as i64).to_string(),
+            edits,
+        );
+    }
+    if let Some(el) = xfrm.child(b) {
+        scan::set_attr(
+            doc,
+            el.open.clone(),
+            "cx",
+            &(r.1.0 as i64).to_string(),
+            edits,
+        );
+        scan::set_attr(
+            doc,
+            el.open.clone(),
+            "cy",
+            &(r.1.1 as i64).to_string(),
+            edits,
+        );
+    }
+}
 
 /// The rotation of an object (degrees; its transform's `rot`).
 fn rot_of(doc: &str, obj: &El) -> f64 {

@@ -1916,18 +1916,7 @@ impl Page {
         same(&normal(&self.data), &normal(&kept));
         let mut book = Book::open_bytes_as(&base, false).unwrap();
         let read = crate::view::data(&mut book, "book.xlsx", Some(&base), None, None).unwrap();
-        // (A file read gives the column of a cell with a hyperlink the width umya-spreadsheet
-        // gives a column it makes, not the sheet's: not what the workbook kept open has.)
-        let but_widths = |data: &Json| -> Vec<Json> {
-            let mut sheets = normal(data);
-            for s in &mut sheets {
-                if !s["links"].as_array().is_none_or(Vec::is_empty) {
-                    s.as_object_mut().unwrap().remove("colWidths");
-                }
-            }
-            sheets
-        };
-        same(&but_widths(&kept), &but_widths(&read));
+        same(&normal(&kept), &normal(&read));
         assert_eq!(kept["names"], read["names"], "{what}");
     }
 }

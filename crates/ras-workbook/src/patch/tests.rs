@@ -6867,3 +6867,92 @@ fn a_table_grows_and_its_calculated_columns_go_on() {
     }
 }
 mod live;
+
+/// A drawing of a group of two rectangles (`A` 5, `B` 6, 50 px each) 100 px square at the top
+/// left of the sheet.
+fn grouped() -> Vec<u8> {
+    let out = edit(r#"{"op":"shape","at":"A12","width":50,"height":30}"#);
+    let sp = |id: u32, name: &str, x: u32| {
+        format!(
+            r#"<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="{id}" name="{name}"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="{x}" y="{x}"/><a:ext cx="476250" cy="476250"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr><xdr:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="ja-JP"/></a:p></xdr:txBody></xdr:sp>"#
+        )
+    };
+    let doc = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><xdr:absoluteAnchor><xdr:pos x="0" y="0"/><xdr:ext cx="952500" cy="952500"/><xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id="4" name="G"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/><a:chOff x="0" y="0"/><a:chExt cx="952500" cy="952500"/></a:xfrm></xdr:grpSpPr>{}{}</xdr:grpSp><xdr:clientData/></xdr:absoluteAnchor></xdr:wsDr>"#,
+        sp(5, "A", 0),
+        sp(6, "B", 476250)
+    );
+    with_parts(
+        &out,
+        &[("xl/drawings/drawing1.xml", Some(doc.into_bytes()))],
+    )
+}
+
+#[test]
+fn the_objects_of_a_group_are_changed_in_it() {
+    let book = grouped();
+    let drawing = |b: &[u8]| part(b, "xl/drawings/drawing1.xml");
+    // Moved in the group: its size kept, the group as it was.
+    let moved = apply(
+        &book,
+        &ops(r#"{"op":"object","name":"A","id":5,"at":"A1","dx":10,"dy":10}"#),
+    )
+    .unwrap();
+    let d = drawing(&moved);
+    assert!(
+        d.contains(r#"<a:off x="95250" y="95250"/><a:ext cx="476250" cy="476250"/>"#),
+        "{d}"
+    );
+    assert!(d.contains(r#"<xdr:ext cx="952500" cy="952500"/>"#), "{d}");
+    // Out of the group: the group made larger (its objects', its own and its anchor's sizes).
+    let out = apply(
+        &book,
+        &ops(r#"{"op":"object","name":"B","id":6,"at":"A1","dx":100,"dy":100}"#),
+    )
+    .unwrap();
+    let d = drawing(&out);
+    assert!(
+        d.contains(r#"<a:off x="952500" y="952500"/><a:ext cx="476250" cy="476250"/>"#),
+        "{d}"
+    );
+    assert!(d.contains(r#"<a:off x="0" y="0"/><a:ext cx="1428750" cy="1428750"/><a:chOff x="0" y="0"/><a:chExt cx="1428750" cy="1428750"/>"#), "{d}");
+    assert!(d.contains(r#"<xdr:ext cx="1428750" cy="1428750"/>"#), "{d}");
+    // Its text, name, visibility.
+    let named = apply(
+        &book,
+        &ops(r#"{"op":"object","name":"A","id":5,"text":"文字","rename":"C","hidden":true}"#),
+    )
+    .unwrap();
+    let d = drawing(&named);
+    assert!(
+        d.contains(r#"<xdr:cNvPr id="5" name="C" hidden="1"/>"#),
+        "{d}"
+    );
+    assert!(d.contains("<a:t>文字</a:t>"), "{d}");
+    assert!(
+        apply(
+            &book,
+            &ops(r#"{"op":"object","name":"A","id":5,"placement":"absolute"}"#)
+        )
+        .unwrap_err()
+        .contains("グループ")
+    );
+    // Deleted: out of the group; the group with its last one.
+    let one = apply(
+        &book,
+        &ops(r#"{"op":"object","name":"A","id":5,"delete":true}"#),
+    )
+    .unwrap();
+    let d = drawing(&one);
+    assert!(
+        !d.contains(r#"name="A""#) && d.contains(r#"name="B""#),
+        "{d}"
+    );
+    let none = apply(
+        &one,
+        &ops(r#"{"op":"object","name":"B","id":6,"delete":true}"#),
+    )
+    .unwrap();
+    assert!(!drawing(&none).contains("absoluteAnchor"));
+}
