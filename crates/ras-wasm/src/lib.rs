@@ -1771,7 +1771,8 @@ fn keep_undo(undo: Undo) -> u32 {
 /// typed since the file was read or written: taken to be edited as a file is.
 fn live_closed(bytes: &[u8]) -> Option<Kept> {
     let live = LIVE.with(|l| l.borrow_mut().take())?;
-    if live.base() == bytes && !live.dirty() {
+    // (Not while its file is still to be read back: the page asks for it first.)
+    if live.base() == bytes && !live.dirty() && !live.unchecked() {
         return Some(live.close().1);
     }
     if live.base() == bytes {
@@ -1814,6 +1815,19 @@ fn live_drawn(
     changes: ras_workbook::book::live::Changes,
     objects: &[String],
 ) -> Result<Json, JsError> {
+    live_drawn_as(live, name, excel, changes, objects, false)
+}
+
+/// [`live_drawn`]; `whole`: never in part (the sheets drawn that are no longer kept are drawn
+/// again whole, the others taken as they were drawn).
+fn live_drawn_as(
+    live: &mut Live,
+    name: &str,
+    excel: Option<bool>,
+    changes: ras_workbook::book::live::Changes,
+    objects: &[String],
+    whole: bool,
+) -> Result<Json, JsError> {
     let limits = view_limits(excel);
     let key = drawn_key(limits, None);
     let base = live.base().to_vec();
@@ -1822,6 +1836,10 @@ fn live_drawn(
         .filter(|d| d.key == key && d.bytes == base);
     let mut out = json!({});
     let mut drawn = match drawn {
+        Some(mut drawn) if whole => {
+            out["data"] = drawn.data(live.book(), name, None, changes)?;
+            drawn
+        }
         Some(mut drawn) => {
             match drawn.patch(live.book(), limits, changes, None, objects)? {
                 Some(patch) => out["patch"] = patch,
@@ -1895,17 +1913,71 @@ pub fn edit_live(
     ras_workbook::patch::release_garbage();
     let first = first_sheet(bytes)?;
     let mut live = live_of(bytes)?;
-    let made = kept::edit(&mut live, ops, first.as_deref()).and_then(|made| {
-        let Some((undo, changes)) = made else {
-            return edit_parts(&mut live, ops, first.as_deref(), name, excel);
-        };
-        let mut out = live_drawn(&mut live, name, excel, changes, &[])?;
-        out["live"] = true.into();
-        out["undo"] = undo.into();
-        Ok(Some(out))
-    });
-    LIVE.with(|l| *l.borrow_mut() = Some(live));
+    let made = match edit_moving(&mut live, ops, first.as_deref(), name, excel) {
+        Ok(None) => kept::edit(&mut live, ops, first.as_deref()).and_then(|made| {
+            let Some((undo, changes)) = made else {
+                return edit_parts(&mut live, ops, first.as_deref(), name, excel);
+            };
+            let mut out = live_drawn(&mut live, name, excel, changes, &[])?;
+            out["live"] = true.into();
+            out["undo"] = undo.into();
+            Ok(Some(out))
+        }),
+        made => made,
+    };
+    if live.broken() {
+        // (An edit failed after it had changed the workbook: read again of its file.)
+        ras_workbook::patch::release_later(live.close().1.book);
+    } else {
+        LIVE.with(|l| *l.borrow_mut() = Some(live));
+    }
     Ok(text(&made?.unwrap_or_else(|| json!({ "live": false }))))
+}
+
+/// [`edit_live`] of one insertion or one deletion of cells (of rows, of columns): made on the
+/// workbook kept open and written into its file at once (the parts of the file say where the
+/// objects, the input rules and the conditional formats of the cells are), which is another
+/// file from then on (`"file": true`), without the workbook being read again nor the file read
+/// back (it is when [`live_bytes`] is next asked for it). `"step": "file"`: what undoes it is
+/// the file before it, read again. The sheets it changed are drawn again whole, the others as
+/// they were. None when they are other edits, or while what was typed is not written
+/// ([`live_bytes_unchecked`] first).
+fn edit_moving(
+    live: &mut Live,
+    ops: &str,
+    first: Option<&str>,
+    name: &str,
+    excel: Option<bool>,
+) -> Result<Option<Json>, JsError> {
+    let Some(ops) = serde_json::from_str::<Json>(ops)
+        .ok()
+        .and_then(|json| ras_workbook::patch::parse_ops(&json, first).ok())
+        .filter(|ops| Live::takes_moving(ops))
+    else {
+        return Ok(None);
+    };
+    let Some(moved) = live.edit_moving(&ops).map_err(err)? else {
+        return Ok(None);
+    };
+    let now = live.base().to_vec();
+    DRAWN.with(|d| {
+        let mut d = d.borrow_mut();
+        match d.as_mut().filter(|d| d.bytes == moved.was) {
+            Some(drawn) => {
+                drawn.bytes = now.clone();
+                drawn.cache.file_changed();
+                let kept = moved.unchanged.unwrap_or_default();
+                drawn.cache.sheets.retain(|name, _| kept.contains(name));
+            }
+            None => *d = None,
+        }
+    });
+    let mut out = live_drawn_as(live, name, excel, Default::default(), &[], true)?;
+    out["live"] = true.into();
+    out["file"] = true.into();
+    out["step"] = "file".into();
+    LIVE_FILE.with(|f| *f.borrow_mut() = Some(now));
+    Ok(Some(out))
 }
 
 /// [`edit_live`] of edits of the objects drawn over the sheets (a shape moved, sized, given a
@@ -2119,13 +2191,31 @@ pub fn forget_live(undos: Vec<u32>) {
 /// `bytes` was read: `bytes` when nothing was. The file given is the workbook's from then on.
 #[wasm_bindgen(js_name = liveBytes)]
 pub fn live_bytes(bytes: &[u8]) -> Result<Vec<u8>, JsError> {
+    live_written(bytes, true)
+}
+
+/// [`live_bytes`] without the file written being read back to check it (most of the time it
+/// takes for a large workbook): before an insertion or a deletion of cells is made on what was
+/// typed ([`edit_live`]). The file is read back when [`live_bytes`] is next asked for it, which
+/// is to be before it is saved or handed to anything else.
+#[wasm_bindgen(js_name = liveBytesUnchecked)]
+pub fn live_bytes_unchecked(bytes: &[u8]) -> Result<Vec<u8>, JsError> {
+    live_written(bytes, false)
+}
+
+fn live_written(bytes: &[u8], check: bool) -> Result<Vec<u8>, JsError> {
     let Some(mut live) = LIVE
         .with(|l| l.borrow_mut().take())
         .filter(|l| l.base() == bytes)
     else {
         return Ok(bytes.to_vec());
     };
-    let out = live.write().map_err(err);
+    let out = if check {
+        live.write()
+    } else {
+        live.write_unchecked()
+    }
+    .map_err(err);
     LIVE.with(|l| *l.borrow_mut() = Some(live));
     let out = out?;
     // What was drawn of the workbook is drawn of this file.
@@ -2209,6 +2299,24 @@ fn saved_book(bytes: &[u8]) -> Result<Kept, JsError> {
     Ok(Kept::of(
         book::Book::open_bytes_as(bytes, false).map_err(err)?,
     ))
+}
+
+/// Readies the workbook read of the file `bytes` for its first edit to be written, while the
+/// page is idle: what it holds is noted as what the file has (a while for a large workbook),
+/// so that writing what is typed into it, before rows are inserted or to save it, does not
+/// read the file again.
+#[wasm_bindgen(js_name = prepareLive)]
+pub fn prepare_live(bytes: &[u8]) {
+    READ.with(|r| {
+        if let Some((_, kept)) = r.borrow_mut().as_mut().filter(|(b, _)| b == bytes) {
+            kept.snapshot_now();
+        }
+    });
+    LIVE.with(|l| {
+        if let Some(live) = l.borrow_mut().as_mut().filter(|l| l.base() == bytes) {
+            live.snapshot_now();
+        }
+    });
 }
 
 /// Drops what the last edit no longer needs (the workbooks it was done with): the page calls it
@@ -2344,10 +2452,10 @@ mod tests {
         };
         let page = ok(view_page_first(&bytes, "b.xlsx", Some(true), None));
         assert_eq!(cell(&page, 1, 1), "r1");
-        // An edit of another kind is not taken (rows inserted: made on the file).
+        // An edit of another kind is not taken (a sheet added: made on the file).
         let no = ok(edit_live(
             &bytes,
-            r#"[{"op":"insert","range":"2:3"}]"#,
+            r#"[{"op":"sheet","action":"add","name":"More"}]"#,
             "b.xlsx",
             Some(true),
         ));
@@ -2481,6 +2589,107 @@ mod tests {
     /// The objects of the sheet `sheet` of the file `bytes`, as the stand-in for Excel lists them.
     fn shapes_of(bytes: &[u8], sheet: &str) -> Json {
         view::shapes_state(bytes, &[sheet.to_string()])[sheet].clone()
+    }
+
+    #[test]
+    fn cells_are_inserted_sorted_and_filtered_on_the_workbook_kept_open() {
+        let ok = |r: Result<String, JsError>| -> Json {
+            serde_json::from_str(&r.unwrap_or_default()).unwrap()
+        };
+        let bytes = with_shapes();
+        ok(view_page_data(&bytes, "b.xlsx", None, "", true, Some(true)));
+        let cell = |file: &[u8], at: &str| {
+            let mut read = book::Book::open_bytes(file).unwrap();
+            format!(
+                "{:?}",
+                read.value(0, ras_workbook::CellRef::parse(at).unwrap())
+            )
+        };
+        let was = cell(&bytes, "A2");
+        // Typed first: written (without being read back) before the rows are inserted.
+        let typed = ok(edit_live(
+            &bytes,
+            r#"[{"op":"set","range":"B2","text":"typed"}]"#,
+            "b.xlsx",
+            Some(true),
+        ));
+        assert_eq!(typed["live"], true);
+        let waits = ok(edit_live(
+            &bytes,
+            r#"[{"op":"insert","range":"2:3"}]"#,
+            "b.xlsx",
+            Some(true),
+        ));
+        assert_eq!(waits["live"], false, "{waits}");
+        let before = live_bytes_unchecked(&bytes).ok().unwrap();
+        assert!(cell(&before, "B2").contains("typed"));
+        // Rows inserted: the file is another one, what undoes them is the file before, and
+        // the workbook is given again (the sheets the edit left as they were, as drawn).
+        let made = ok(edit_live(
+            &before,
+            r#"[{"op":"insert","range":"2:3"}]"#,
+            "b.xlsx",
+            Some(true),
+        ));
+        assert_eq!(made["live"], true, "{made}");
+        assert_eq!(made["file"], true, "{made}");
+        assert_eq!(made["step"], "file", "{made}");
+        assert_eq!(made["data"], true, "{made}");
+        let file = take_live_file().unwrap();
+        let data: Json = serde_json::from_str(&take_live_data().unwrap()).unwrap();
+        assert!(cell(&file, "B4").contains("typed"));
+        assert_eq!(cell(&file, "A4"), was);
+        let shown = |data: &Json, r: u64, c: u64| -> Json {
+            data["sheets"][0]["cells"]
+                .as_array()
+                .and_then(|l| l.iter().find(|x| x["r"] == r && x["c"] == c))
+                .map_or(Json::Null, |x| x["t"].clone())
+        };
+        assert_eq!(shown(&data, 3, 1), "typed");
+        // What the page draws is what reading the file gives.
+        let read = ok(view_page_data(&file, "c.xlsx", None, "", true, Some(true)));
+        ok(view_page_data(&file, "b.xlsx", None, "", true, Some(true)));
+        assert_eq!(data["sheets"][0]["cells"], read["sheets"][0]["cells"]);
+        assert_eq!(data["sheets"][0]["objects"], read["sheets"][0]["objects"]);
+        // Asked for, the file is read back: the same one.
+        assert_eq!(live_bytes(&file).ok().unwrap(), file);
+        // Sorted and filtered in place: steps of the workbook kept open, the file as it was.
+        let sorted = ok(edit_live(
+            &file,
+            r#"[{"op":"sort","range":"A4:D5","by":"B","header":false}]"#,
+            "b.xlsx",
+            Some(true),
+        ));
+        assert_eq!(sorted["live"], true, "{sorted}");
+        assert!(sorted.get("file").is_none(), "{sorted}");
+        assert!(sorted.get("patch").is_some(), "{sorted}");
+        let filtered = ok(edit_live(
+            &file,
+            r#"[{"op":"filter","range":"A1:D5"},{"op":"filterBy","column":"A","values":["みかん"]}]"#,
+            "b.xlsx",
+            Some(true),
+        ));
+        assert_eq!(filtered["live"], true, "{filtered}");
+        let head = &filtered["patch"]["sheets"][0]["head"];
+        assert_eq!(head["filter"], "A1:D5", "{filtered}");
+        let all = ok(undo_live(
+            &file,
+            filtered["undo"].as_u64().unwrap() as u32,
+            "b.xlsx",
+            Some(true),
+        ));
+        assert_eq!(
+            all["patch"]["sheets"][0]["head"]["filter"],
+            Json::Null,
+            "{all}"
+        );
+        let written = live_bytes(&file).ok().unwrap();
+        assert_ne!(written, file);
+        forget_live(vec![
+            typed["undo"].as_u64().unwrap() as u32,
+            sorted["undo"].as_u64().unwrap() as u32,
+            all["undo"].as_u64().unwrap() as u32,
+        ]);
     }
 
     #[test]

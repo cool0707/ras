@@ -10,7 +10,7 @@
 // The macros run only after the user enables them (the trust bar), and in a worker that the
 // service worker (sw.js) gives a Content-Security-Policy without network access.
 
-import init, { compile, editBook, editLive, forgetLive, keepParts, liveBytes, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeEditPatch, takeLiveData, takeLiveFile, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageSheets, viewRunData } from "../../pkg/ras_wasm.js";
+import init, { compile, editBook, editLive, forgetLive, keepParts, liveBytes, liveBytesUnchecked, prepareLive, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeEditPatch, takeLiveData, takeLiveFile, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageSheets, viewRunData } from "../../pkg/ras_wasm.js";
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
@@ -143,12 +143,14 @@ function clearHistory(which: "all" | "redo" = "all") {
  * The workbook's file with what was typed into its cells since it was read (`typed`), written
  * now: before anything that takes the file (saving, an edit of another kind, the macros).
  */
-function settle(): Uint8Array {
+function settle(unchecked = false): Uint8Array {
     if (!book) throw new Error("no workbook");
     if (book.typed) {
         const was = book.bytes;
-        book.bytes = liveBytes(was);
-        book.typed = false;
+        // (`unchecked`: written without being read back, which takes most of the time for a
+        // large workbook: before an edit made on it at once. Read back when next asked for.)
+        book.bytes = unchecked ? liveBytesUnchecked(was) : liveBytes(was);
+        book.typed = unchecked;
         // (The sheets still to be read are read of the same workbook.)
         if (filling && filling.bytes === was) filling.bytes = book.bytes;
     }
@@ -1052,6 +1054,23 @@ function releaseLater() {
     else setTimeout(go, 200);
 }
 
+/**
+ * The workbook drawn readied for its first edit to be written (`prepareLive`), once the page is
+ * idle and all its sheets are read: a while for a large workbook, which writing what was typed
+ * into it would else take (and more: the file read again). Not while the program runs.
+ */
+let preparing = false;
+function prepareLater() {
+    if (preparing) return;
+    preparing = true;
+    const go = () => {
+        preparing = false;
+        if (book && !session && !filling && !book.typed) prepareLive(book.bytes);
+    };
+    if (typeof requestIdleCallback === "function") requestIdleCallback(go, { timeout: 5000 });
+    else setTimeout(go, 1000);
+}
+
 /** The data of the page of a workbook just read (`viewPageFirst`), drawn first. */
 let prepared: { bytes: Uint8Array; data: string } | null = null;
 
@@ -1082,6 +1101,7 @@ function fillStep() {
     const name = f.names.shift();
     if (name === undefined) {
         filling = null;
+        prepareLater();
         return;
     }
     let part: { sheets: { name: string }[]; images: string[]; imagesFrom: number };
@@ -1097,7 +1117,10 @@ function fillStep() {
     for (const s of part.sheets) d.sheets.set(s.name, JSON.stringify(s));
     d.frame.postMessage({ type: "sheets", ...part }, "*");
     if (f.names.length) fillLater();
-    else filling = null;
+    else {
+        filling = null;
+        prepareLater();
+    }
 }
 
 /** `given`: the data to draw, when an edit made on the workbook kept open gave it (`takeLiveData`). */
@@ -1106,6 +1129,7 @@ function renderBook(given: string | null = null) {
     // (While the program runs, its worker draws the workbook: asked, then drawn here.)
     if (given === null && session) return void redrawSession(session);
     releaseLater();
+    prepareLater();
     const key = pageKey();
     let json: string | null = null;
     let html: string;
@@ -1323,9 +1347,9 @@ function remember(before: Step) {
     setDirty(true);
 }
 
-/** Cells typed into, pasted into, moved, cleared or given formats, rows and columns given a size or hidden: the edits made in place (`inPlace`), which tells whether it made them. */
+/** Cells typed into, pasted into, moved, cleared or given formats, rows and columns given a size or hidden, rows sorted or filtered: the edits made in place (`inPlace`), which tells whether it made them. */
 function typing(ops: EditOp[]): boolean {
-    const cells = ["set", "values", "clear", "format", "size", "fit", "copy", "pasteSpecial", "fill", "autofill", "clearFormats", "merge", "unmerge", "move", "hide"];
+    const cells = ["set", "values", "clear", "format", "size", "fit", "copy", "pasteSpecial", "fill", "autofill", "clearFormats", "merge", "unmerge", "move", "hide", "sort", "filter", "filterBy"];
     return ops.some((o) => cells.includes(o.op ?? "")) && ops.every((o) => cells.includes(o.op ?? "") || o.op === "validate");
 }
 
@@ -1352,6 +1376,17 @@ function setting(ops: EditOp[]): boolean {
     return ops.length > 0 && ops.every((o) => settings.includes(o.op ?? ""));
 }
 
+/**
+ * One insertion or one deletion of cells (of rows, of columns): made in place too (`inPlace`),
+ * on the workbook kept open and at once in its file (which says where the objects, the input
+ * rules and the conditional formats of the cells are), without the workbook being read again
+ * nor the file read back (it is when it is next asked for, `settle`). What undoes it is the file
+ * before it. Not while the program runs.
+ */
+function shifting(ops: EditOp[]): boolean {
+    return ops.length === 1 && (ops[0].op === "insert" || ops[0].op === "delete");
+}
+
 /** The workbook's file is `bytes` from now on: an edit made in place on its parts, which left its cells as they are. */
 function fileEdited(bytes: Uint8Array) {
     if (!book) return;
@@ -1363,8 +1398,9 @@ function fileEdited(bytes: Uint8Array) {
 
 /**
  * An edit made on the page, as a step to undo. Cells typed into, pasted, filled, merged, moved
- * or given formats, rows and columns sized or hidden are made in place (`inPlace`), with the
- * program or without it; the other edits are made on the workbook's file, which the program
+ * or given formats, rows and columns sized or hidden, rows sorted or filtered are made in place
+ * (`inPlace`), with the program or without it, and so are cells inserted or deleted without it
+ * (`shifting`); the other edits are made on the workbook's file, which the program
  * (when it runs) reads again (keeping its objects), then told of the cells they changed.
  */
 async function edit(ops: unknown, frame: Window | null) {
@@ -1372,7 +1408,10 @@ async function edit(ops: unknown, frame: Window | null) {
     const list = (Array.isArray(ops) ? ops : [ops]) as EditOp[];
     const shownOnly = list.length > 0 && list.every((o) => o.op === "view");
     const s = session;
-    if ((typing(list) || placing(list) || (!s && setting(list))) && (await inPlace(s, list, frame))) return;
+    // (Cells inserted or deleted write the file: a while for a large workbook.)
+    if (!s && shifting(list)) {
+        if (await busyWhenSlow("shift", () => inPlace(s, list, frame))) return;
+    } else if ((typing(list) || placing(list) || (!s && setting(list))) && (await inPlace(s, list, frame))) return;
     if (session !== s) return;
     // (Made on the workbook's file, written and read again: a while for a large workbook.)
     await busyWhenSlow("edit", () => editFile(s, list, shownOnly, frame));
@@ -1411,13 +1450,19 @@ async function editFile(s: Session | null, list: EditOp[], shownOnly: boolean, f
 async function inPlace(s: Session | null, list: EditOp[], frame: Window | null): Promise<boolean> {
     if (!book) return false;
     if (!s) {
-        const out = JSON.parse(editLive(book.bytes, JSON.stringify(list), book.name, true)) as { live: boolean; undo: number; patch?: Patch; data?: boolean; file?: boolean };
+        // (Cells inserted or deleted are made on what was typed, written first.)
+        const before = shifting(list) ? settle(true) : book.bytes;
+        const out = JSON.parse(editLive(before, JSON.stringify(list), book.name, true)) as { live: boolean; undo: number; patch?: Patch; data?: boolean; file?: boolean; step?: "file" };
         if (!out.live) return false;
         // (Of the objects: the file is another one, with nothing typed more than before.)
         const file = out.file ? takeLiveFile() : undefined;
         if (file) fileEdited(file);
         else book.typed = true;
-        remember({ kept: out.undo });
+        if (out.step === "file") {
+            // (The file was not read back: it is when it is asked for. Undone by the file before.)
+            book.typed = true;
+            remember({ bytes: before });
+        } else remember({ kept: out.undo });
         showLive(out);
         return true;
     }
@@ -1637,6 +1682,7 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         if (drawn && drawn.frame === frame) {
             drawn.ready = true;
             fillLater(true);
+            if (!filling) prepareLater();
         }
         // With the macros enabled, the ribbon has the switch of the run mode.
         // (While the program runs, every edit is made on the workbook it runs on, in both modes.)

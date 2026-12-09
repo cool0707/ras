@@ -2503,22 +2503,51 @@ impl Book {
     /// and columns.
     pub fn current_region(&mut self, si: usize, at: CellRef) -> RangeRef {
         self.flush();
+        // Grown by the cells used next to it (its corners too), one side at a time and as far
+        // as that side goes: only the cells along the side are looked at, not the region
+        // again (a list of many rows is found in the time its cells take, not their square).
         let mut r = RangeRef::cell(at);
+        let (max_row, max_col) = (MAX_ROWS - 1, MAX_COLS - 1);
         loop {
-            let grown = RangeRef::new(r.start.offset_clamped(-1, -1), r.end.offset_clamped(1, 1));
-            let mut next = r;
             let mut any = false;
-            for p in grown.iter() {
-                if !r.contains(p) && self.filled(si, p) {
-                    next = next.union(&RangeRef::cell(p));
+            // (The row below, above; the column to the right, to the left: each with the
+            // cells past its ends.)
+            for side in 0..4 {
+                loop {
+                    let rows = r.start.row.saturating_sub(1)..=(r.end.row + 1).min(max_row);
+                    let cols = r.start.col.saturating_sub(1)..=(r.end.col + 1).min(max_col);
+                    let line: Vec<CellRef> = match side {
+                        0 if r.end.row < max_row => {
+                            cols.map(|c| CellRef::new(r.end.row + 1, c)).collect()
+                        }
+                        1 if r.start.row > 0 => {
+                            cols.map(|c| CellRef::new(r.start.row - 1, c)).collect()
+                        }
+                        2 if r.end.col < max_col => {
+                            rows.map(|w| CellRef::new(w, r.end.col + 1)).collect()
+                        }
+                        3 if r.start.col > 0 => {
+                            rows.map(|w| CellRef::new(w, r.start.col - 1)).collect()
+                        }
+                        _ => Vec::new(),
+                    };
+                    let mut next = r;
+                    for p in line {
+                        if self.filled(si, p) {
+                            next = next.union(&RangeRef::cell(p));
+                        }
+                    }
+                    if next == r {
+                        break;
+                    }
+                    r = next;
                     any = true;
                 }
             }
-            if !any || next == r {
-                // A single empty cell is its own region.
+            // A single empty cell is its own region.
+            if !any {
                 return r;
             }
-            r = next;
         }
     }
 
@@ -2836,7 +2865,7 @@ impl Book {
 
 impl Book {
     /// Writes the filter of a sheet (its range and what it filters by) into the file.
-    fn store_filter(&mut self, si: usize) {
+    pub(crate) fn store_filter(&mut self, si: usize) {
         let Some(filter) = self.model.sheet(si).map(|s| s.autofilter.clone()) else {
             return;
         };

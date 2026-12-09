@@ -691,6 +691,8 @@ impl Book {
                 criteria: Vec::new(),
             });
         }
+        // (The file's too: the sheet is drawn with the filter it has.)
+        self.store_filter(si);
         Ok(())
     }
 
@@ -723,6 +725,7 @@ impl Book {
             f.criteria.sort_by_key(|(c, _)| *c);
         }
         self.apply_filter(si);
+        self.store_filter(si);
         Ok(())
     }
 
@@ -736,6 +739,21 @@ impl Book {
             .is_some_and(|f| !f.criteria.is_empty())
             || self.advanced.contains_key(&sh.uid.get())
             // A table that filters its rows puts the sheet in filter mode too (as in Excel).
+            || self.file.sheet(si).is_ok_and(|ws| {
+                ws.tables()
+                    .iter()
+                    .filter_map(super::sheet_view::table_filter)
+                    .any(|(_, _, filtered)| !filtered.is_empty())
+            })
+    }
+
+    /// Whether rows of the sheet are filtered otherwise than by its filter: by an advanced
+    /// filter, or by a table's.
+    pub fn filtered_otherwise(&self, si: usize) -> bool {
+        let Some(sh) = self.model.sheet(si) else {
+            return false;
+        };
+        self.advanced.contains_key(&sh.uid.get())
             || self.file.sheet(si).is_ok_and(|ws| {
                 ws.tables()
                     .iter()
@@ -1130,7 +1148,8 @@ impl Book {
             }
         }
         if changed {
-            self.rebuild_all();
+            // (As rows hidden otherwise: only what SUBTOTAL and AGGREGATE give changes.)
+            self.rebuild_values();
         }
     }
 

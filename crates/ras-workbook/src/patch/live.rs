@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::book::live::{
-    Changes, Saved, SavedFormulas, SavedLines, SavedMerges, SavedStyles, around,
+    Changes, Saved, SavedFilter, SavedFormulas, SavedLines, SavedMerges, SavedStyles, around,
 };
 
 /// A workbook read from a file, and what was typed into its cells since.
@@ -18,6 +18,27 @@ pub struct Live {
     sizes: Vec<Option<crate::book::view::Sizes>>,
     /// The workbook is no longer what the file has.
     dirty: bool,
+    /// The file was written without being read back to check its cells
+    /// ([`Live::write_unchecked`], [`Live::edit_moving`]): checked when it is next asked for
+    /// ([`Live::write`]).
+    unchecked: bool,
+    /// An edit failed after it had changed the workbook ([`Live::edit_moving`]): it is no
+    /// longer the file's, which is to be read again.
+    broken: bool,
+}
+
+/// What an insertion or a deletion of cells made on the workbook kept open left
+/// ([`Live::edit_moving`]).
+pub struct Moved {
+    /// The file before it: what undoes it (read again).
+    pub was: Vec<u8>,
+    /// The sheet whose cells moved.
+    pub sheet: String,
+    /// The sheets it left as they were (their cells, formats, sizes and merged cells), which
+    /// are drawn the same; the others are drawn again whole (what the file says of the cells
+    /// moved with them: the rules of the conditional formats, the input rules, the objects).
+    /// None when the names changed.
+    pub unchanged: Option<Vec<String>>,
 }
 
 /// The edits made in place on a workbook, the same whether a program has it open (RAS on
@@ -133,6 +154,8 @@ enum Step {
     Styles(SavedStyles),
     /// The formulas whose references cells moved changed, and the names.
     Refs(SavedFormulas),
+    /// The filter of a sheet.
+    Filter(SavedFilter),
 }
 
 impl Step {
@@ -149,6 +172,7 @@ impl Step {
             }
             Step::Lines(l) => Step::Lines(book.restore_lines(l)),
             Step::Refs(r) => Step::Refs(book.restore_refs(r)),
+            Step::Filter(f) => Step::Filter(book.restore_filter(f)),
             Step::Merges(m) => Step::Merges(book.restore_merges(m)),
             Step::Styles(s) => {
                 let (si, range) = s.at();
@@ -168,6 +192,15 @@ const LINES_MOST: u32 = 4096;
 /// The most rows fitted to their fonts on it (those of the cells given another font, which
 /// may be those of the whole sheet).
 const FITTED_MOST: usize = 200_000;
+
+/// Whether `op` sorts rows, or puts the filter of a sheet, takes it away or gives it what a
+/// column filters by (not a table's filter, which is kept in the table's part of the file).
+fn filters(op: &Op) -> bool {
+    matches!(
+        op,
+        Op::Sort { .. } | Op::Filter { .. } | Op::FilterBy { table: None, .. }
+    )
+}
 
 /// Whether `op` gives rows or columns a size (0 hides them), hides them or shows them again,
 /// and nothing else (not all of them, whose size is the sheet's own).
@@ -380,6 +413,11 @@ fn takes_on(book: &mut Book, ops: &[Op]) -> bool {
             }),
             Op::Hide { sheet, columns, .. } => {
                 sheet_index(book, sheet).is_ok_and(|si| book.lines_grouped(si, *columns))
+            }
+            // (Rows another filter hides, a table's or an advanced one, are shown again by the
+            // sheet's: theirs are of the file.)
+            Op::Filter { sheet, .. } | Op::FilterBy { sheet, .. } => {
+                sheet_index(book, sheet).is_ok_and(|si| book.filtered_otherwise(si))
             }
             Op::Format { sheet, range, .. } | Op::ClearFormats { sheet, range }
                 if styles(op).is_some() =>
@@ -1017,6 +1055,8 @@ impl Live {
             editing,
             sizes,
             dirty: false,
+            unchecked: false,
+            broken: false,
         }
     }
 
@@ -1035,6 +1075,7 @@ impl Live {
                 || pastes(op)
                 || moves(op)
                 || sizes(op)
+                || filters(op)
         };
         ops.iter().any(cells)
             && ops
@@ -1111,8 +1152,32 @@ impl Live {
     /// what differs is written again, and the file is read back to check its cells). It is the
     /// workbook's file from then on.
     pub fn write(&mut self) -> Result<Vec<u8>> {
+        self.written(true)
+    }
+
+    /// [`Live::write`] without the file being read back, which takes most of the time of
+    /// writing a large workbook: before an edit that is made at once on what was typed (an
+    /// insertion, [`Live::edit_moving`]). It is read back when the file is next asked for.
+    pub fn write_unchecked(&mut self) -> Result<Vec<u8>> {
+        self.written(false)
+    }
+
+    fn written(&mut self, check: bool) -> Result<Vec<u8>> {
         if !self.dirty {
-            return Ok(self.base.clone());
+            if !check || !self.unchecked {
+                return Ok(self.base.clone());
+            }
+            // The file written without being read back is read back now.
+            let fine = match &self.kept.snapshot {
+                Some((cells, _)) => verify(&self.base, cells).is_ok(),
+                None => false,
+            };
+            if fine {
+                self.unchecked = false;
+                return Ok(self.base.clone());
+            }
+            // (Not what the workbook holds: written again of what the file has.)
+            self.kept.snapshot = None;
         }
         let (before, mut styles) = match self.kept.snapshot.take() {
             Some(s) => s,
@@ -1131,7 +1196,12 @@ impl Live {
         let plain = styles.plain();
         let was = JAPANESE_BOOK.with(|j| j.replace(self.editing.japanese));
         let out = write(&self.base, &before, &after, &styles, plain, None)
-            .and_then(|out| verify(&out, &after).map(|()| out))
+            .and_then(|out| {
+                if check {
+                    verify(&out, &after)?;
+                }
+                Ok(out)
+            })
             .and_then(|out| {
                 if resized {
                     drawing::keep_placed(&self.base, out)
@@ -1155,7 +1225,147 @@ impl Live {
             .collect();
         self.editing.rules = None;
         self.dirty = false;
+        self.unchecked = !check;
         Ok(out)
+    }
+
+    /// [`Kept::snapshot_now`], while nothing was typed since the file was read: what is typed
+    /// is then written without the file being read again for what it had.
+    pub fn snapshot_now(&mut self) {
+        if !self.dirty && !self.broken && self.kept.snapshot.is_none() {
+            self.kept.snapshot_now();
+            // (The snapshot calculates and stores: nothing of it is a change to draw.)
+            self.kept.book.take_changes();
+        }
+    }
+
+    /// Whether `ops` is one insertion or one deletion of cells (of rows, of columns), which
+    /// [`Live::edit_moving`] makes.
+    pub fn takes_moving(ops: &[Op]) -> bool {
+        matches!(ops, [Op::Insert { .. } | Op::Delete { .. }])
+    }
+
+    /// The file was written without being read back to check its cells: [`Live::write`] reads
+    /// it back.
+    pub fn unchecked(&self) -> bool {
+        self.unchecked
+    }
+
+    /// An edit failed after it had changed the workbook: it is to be read again of its file
+    /// ([`Live::base`]), which is as it was.
+    pub fn broken(&self) -> bool {
+        self.broken
+    }
+
+    /// Makes the insertion or the deletion of cells `ops` ([`Live::takes_moving`]) on the
+    /// workbook kept open, and writes it into the file as [`apply`] does (the cells of the
+    /// file go where the edit moves them, with what the parts of the file say of them), which
+    /// is another one from then on ([`Live::base`]). The workbook is not read again, and the
+    /// file is not read back to check it until it is asked for ([`Live::write`]): what takes
+    /// most of the time of an edit of a large workbook. None, with nothing done, while what
+    /// was typed is not written ([`Live::write_unchecked`] first). An edit refused leaves the
+    /// workbook and the file as they were, unless it is [`Live::broken`] then.
+    pub fn edit_moving(&mut self, ops: &[Op]) -> Result<Option<Moved>> {
+        if self.dirty || self.broken {
+            return Ok(None);
+        }
+        let book = &mut self.kept.book;
+        let (sheet, range, across, insert) = match ops {
+            [
+                Op::Insert {
+                    sheet,
+                    range,
+                    right,
+                },
+            ] => (sheet, *range, *right, true),
+            [Op::Delete { sheet, range, left }] => (sheet, *range, *left, false),
+            _ => return Ok(None),
+        };
+        // (Refused before anything is changed.)
+        let si = sheet_index(book, sheet)?;
+        book.check_cells_moved(si, range, across, insert)?;
+        let (before, mut styles) = match self.kept.snapshot.take() {
+            Some(s) => s,
+            // (Nothing was typed since the file was read: the workbook is the file's.)
+            None => {
+                let mut styles = Styles::default();
+                let before = book.snapshot(&mut styles, &[]);
+                (before, styles)
+            }
+        };
+        book.take_changes();
+        let was = JAPANESE_BOOK.with(|j| j.replace(self.editing.japanese));
+        let edit = edit_of(range, across, insert);
+        let mut made = || -> Result<(Vec<u8>, Snapshot)> {
+            let (mut written, mut moved) = (Vec::new(), None);
+            run(book, &ops[0], &mut written, &mut moved)?;
+            // (The cells written to since the file was read are where the edit moved them.)
+            self.editing.written = std::mem::take(&mut self.editing.written)
+                .into_iter()
+                .filter_map(|(s, r)| {
+                    if s == si {
+                        crate::book::moved(r, &edit).map(|r| (s, r))
+                    } else {
+                        Some((s, r))
+                    }
+                })
+                .collect();
+            let after = book.snapshot(&mut styles, &self.editing.written);
+            // (The snapshot calculates and stores: nothing of it is a change to draw.)
+            book.take_changes();
+            let resized =
+                (0..book.sheet_count()).any(|si| self.sizes.get(si) != Some(&book.sizes(si)));
+            let plain = styles.plain();
+            let out = write(
+                &self.base,
+                &before,
+                &after,
+                &styles,
+                plain,
+                moved.as_ref().map(|(si, e)| (*si, e)),
+            )?;
+            // (The objects that do not move with the cells stay where they were.)
+            let out = if resized {
+                drawing::keep_placed(&self.base, out)?
+            } else {
+                out
+            };
+            Ok((out, after))
+        };
+        let made = made();
+        JAPANESE_BOOK.with(|j| j.set(was));
+        let (out, after) = match made {
+            Ok(made) => made,
+            Err(e) => {
+                self.broken = true;
+                return Err(e);
+            }
+        };
+        let same = before.names == after.names && before.sheets.len() == after.sheets.len();
+        let sheet = after.sheets[si].name.clone();
+        // (Not the sheet whose cells moved, even where it has none there: what the file says
+        // of them moved.)
+        let unchanged = same.then(|| {
+            before
+                .sheets
+                .iter()
+                .zip(&after.sheets)
+                .filter(|(a, b)| a == b && a.name != sheet)
+                .map(|(a, _)| a.name.clone())
+                .collect()
+        });
+        self.kept.snapshot = Some((after, styles));
+        self.kept.unchanged = None;
+        self.sizes = (0..self.kept.book.sheet_count())
+            .map(|si| self.kept.book.sizes(si))
+            .collect();
+        self.editing.rules = None;
+        self.unchecked = true;
+        Ok(Some(Moved {
+            was: std::mem::replace(&mut self.base, out),
+            sheet,
+            unchanged,
+        }))
     }
 
     /// The file and its workbook, once written ([`Live::write`]) or not edited: for
@@ -1188,7 +1398,9 @@ fn edit_on(
     let before = JAPANESE_BOOK.with(|j| j.replace(rules.japanese));
     let mut undo = Undo {
         steps: Vec::new(),
-        formats: ops.iter().any(|op| pastes(op) || moves(op)),
+        formats: ops
+            .iter()
+            .any(|op| pastes(op) || moves(op) || matches!(op, Op::Sort { .. })),
         sized: Vec::new(),
         styled: Vec::new(),
         // (With the rows fitted to the fonts, which are no cells.)
@@ -1305,6 +1517,46 @@ fn run_ops(
             out?;
             book.mark_changed(fi, around(*from));
             book.mark_changed(ti, around(target));
+            continue;
+        }
+        // Rows sorted: their cells, which go to other rows with their formats.
+        if let Op::Sort {
+            sheet,
+            range,
+            keys,
+            header,
+        } = op
+        {
+            let si = sheet_index(book, sheet)?;
+            let rows = sorted_rows(book, si, *range, keys, *header)?;
+            if let Some(rows) = rows {
+                undo.steps.push(Step::Cells(book.save_cells(si, rows)));
+            }
+            run(book, op, written, &mut moved)?;
+            if let Some(rows) = rows {
+                book.mark_changed(si, around(rows));
+            }
+            continue;
+        }
+        // The filter put, taken away or given what a column filters by: the filter, and the
+        // rows it hides and shows (those of the range it was on, and of the one it is on).
+        if let Op::Filter { sheet, .. } | Op::FilterBy { sheet, .. } = op {
+            let si = sheet_index(book, sheet)?;
+            let was = book.filter_rows(si);
+            let filter = book.save_filter(si);
+            let lines = book.save_lines(si, false, &was);
+            let out = run(book, op, written, &mut moved);
+            let mut now = book.filter_rows(si);
+            now.retain(|r| was.binary_search(r).is_err());
+            // (Put back first: the rows of the range it is on now, which it left shown.)
+            if !now.is_empty() {
+                undo.steps
+                    .push(Step::Lines(book.save_lines(si, false, &now)));
+            }
+            undo.steps.push(Step::Lines(lines));
+            undo.steps.push(Step::Filter(filter));
+            undo.sized.push(si);
+            out?;
             continue;
         }
         if let Some((si, range)) = Live::target(book, op)? {

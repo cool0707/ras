@@ -55,6 +55,13 @@ pub struct SavedFormulas {
     pub(crate) names: Option<Vec<gm::DefinedName>>,
 }
 
+/// The filter of a sheet as it was ([`Book::save_filter`]): its range and what its columns
+/// filter by (the rows it hides are among the sizes of the rows, [`Book::save_lines`]).
+pub struct SavedFilter {
+    si: usize,
+    filter: Option<gm::AutoFilter>,
+}
+
 /// The merged cells of a sheet as they were ([`Book::save_merges`]).
 pub struct SavedMerges {
     si: usize,
@@ -280,6 +287,46 @@ impl Book {
             }
         }
         now
+    }
+
+    /// The filter of the sheet as it is now, for [`Book::restore_filter`] to put it back.
+    pub fn save_filter(&self, si: usize) -> SavedFilter {
+        SavedFilter {
+            si,
+            filter: self.model.sheet(si).and_then(|sh| sh.autofilter.clone()),
+        }
+    }
+
+    /// Puts the filter back as [`Book::save_filter`] took it (the rows it hid are put back
+    /// with their sizes, [`Book::restore_lines`]): what puts it back again as it was just
+    /// before.
+    pub fn restore_filter(&mut self, saved: SavedFilter) -> SavedFilter {
+        let now = self.save_filter(saved.si);
+        if let Some(sh) = self.model.sheet_mut(saved.si) {
+            sh.autofilter = saved.filter;
+        }
+        self.store_filter(saved.si);
+        now
+    }
+
+    /// The rows the filter of the sheet may hide: those of its range under its headings, as
+    /// far as the sheet is used.
+    pub fn filter_rows(&mut self, si: usize) -> Vec<u32> {
+        let Some((range, _)) = self.auto_filter(si) else {
+            return Vec::new();
+        };
+        let last = self
+            .used_range(si)
+            .map_or(range.start.row, |u| u.end.row)
+            .max(
+                // (And the rows hidden below what is used, which it shows again.)
+                self.model
+                    .sheet(si)
+                    .and_then(|sh| sh.rows.range(..=range.end.row).next_back().map(|(r, _)| *r))
+                    .unwrap_or(0),
+            )
+            .min(range.end.row);
+        (range.start.row + 1..=last).collect()
     }
 
     /// From now on the formulas whose references an edit changes are kept as they were, until

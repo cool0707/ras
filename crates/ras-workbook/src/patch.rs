@@ -2729,6 +2729,19 @@ impl Kept {
     }
 }
 
+impl Kept {
+    /// Takes what [`Book::snapshot`] gives of the workbook while it is still as its file has
+    /// it (when it was not taken yet): the first edit written is then compared with it, not
+    /// with the file read again. For a page to call while it is idle.
+    pub fn snapshot_now(&mut self) {
+        if self.snapshot.is_none() {
+            let mut styles = Styles::default();
+            let cells = self.book.snapshot(&mut styles, &[]);
+            self.snapshot = Some((cells, styles));
+        }
+    }
+}
+
 /// Keeps `book` to be dropped later ([`release_garbage`]), when the page is idle: dropping a
 /// large workbook takes long.
 pub fn release_later(book: Book) {
@@ -3937,6 +3950,47 @@ pub(crate) fn autofill(
     Ok(())
 }
 
+/// The rows `Op::Sort` of `range` sorts (a single cell stands for the data around it; without
+/// the row of headings, guessed when `header` does not tell): None when there is nothing to
+/// sort.
+fn sorted_rows(
+    book: &mut Book,
+    si: usize,
+    range: RangeRef,
+    keys: &[(u32, bool, SortOn)],
+    header: Option<bool>,
+) -> Result<Option<RangeRef>> {
+    let mut rows = around(book, si, range);
+    if keys
+        .iter()
+        .any(|(by, _, _)| !(rows.start.col..=rows.end.col).contains(by))
+    {
+        return Err(ras_i18n::tr!(
+            "並べ替えの列が、並べ替える範囲の外です",
+            "The sort column is outside the range to sort"
+        )
+        .into());
+    }
+    if header.unwrap_or_else(|| book.guess_header(si, rows)) {
+        if rows.height() < 2 {
+            return Ok(None);
+        }
+        rows.start.row += 1;
+    }
+    Ok(Some(rows))
+}
+
+/// The range `Op::Filter` puts the filter on (a single cell stands for the data around it).
+fn filter_range(book: &mut Book, si: usize, range: Option<RangeRef>) -> Option<RangeRef> {
+    range.map(|r| {
+        if r.is_single() {
+            book.current_region(si, r.start)
+        } else {
+            r
+        }
+    })
+}
+
 /// Makes one edit in the stand-in. `written`: the cells it wrote to; `moved`: the cells it
 /// moved, for an insertion or a deletion.
 fn run(
@@ -4157,19 +4211,9 @@ fn run(
             header,
         } => {
             let si = sheet_index(book, sheet)?;
-            let mut rows = around(book, si, *range);
-            if keys
-                .iter()
-                .any(|(by, _, _)| !(rows.start.col..=rows.end.col).contains(by))
-            {
-                return Err(ras_i18n::tr!("並べ替えの列が、並べ替える範囲の外です", "The sort column is outside the range to sort").into());
-            }
-            if header.unwrap_or_else(|| book.guess_header(si, rows)) {
-                if rows.height() < 2 {
-                    return Ok(());
-                }
-                rows.start.row += 1;
-            }
+            let Some(rows) = sorted_rows(book, si, *range, keys, *header)? else {
+                return Ok(());
+            };
             let keys: Vec<SortKey> = keys
                 .iter()
                 .map(|(index, descending, on)| SortKey {
@@ -4183,13 +4227,7 @@ fn run(
         }
         Op::Filter { sheet, range } => {
             let si = sheet_index(book, sheet)?;
-            let range = range.map(|r| {
-                if r.is_single() {
-                    book.current_region(si, r.start)
-                } else {
-                    r
-                }
-            });
+            let range = filter_range(book, si, *range);
             book.set_auto_filter(si, range)?;
         }
         Op::FilterBy {
