@@ -1695,7 +1695,15 @@ pub(crate) fn text_html(
     }
     // Text that is not let out of the shape: the lines that do not fit in its text box are not
     // drawn (the page cuts them off: `clipShapeText`), across too when the text is not wrapped.
-    let (horz, down) = overflow_of(Some(tx));
+    // A shape sized to its text (テキストに合わせて図形のサイズを調整する) lets nothing out, and
+    // Excel ignores the setting then (its check box is off): its text is not cut, though the box
+    // the stand-in sized it to be a little short of a geometry's text box (a rounded rectangle's,
+    // inside its corners), which would otherwise leave no line in it.
+    let (horz, down) = if body.is_some_and(|b| b.child("spAutoFit").is_some()) {
+        (0, 0)
+    } else {
+        overflow_of(Some(tx))
+    };
     let clip = match (horz != 0 && nowrap, down != 0) {
         (true, true) => " data-clip=\"hv\"",
         (true, false) => " data-clip=\"h\"",
@@ -2064,6 +2072,30 @@ mod tests {
                 && html.contains("<div class=\"shape\" style=\"left:-50%;top:25%;width:200%;height:50%;transform:rotate(90deg);\">"),
             "{html}"
         );
+    }
+
+    /// Text not let out of a shape sized to it (a rounded rectangle's, both set): not cut, as
+    /// Excel ignores the overflow then; without the sizing, cut.
+    #[test]
+    fn auto_fit_text_not_clipped() {
+        let parts = Parts::default();
+        let (ids, images) = (Cell::new(0), RefCell::new(Images::default()));
+        let ctx = ctx(&parts, HashMap::new(), &ids, &images);
+        let shape = |fit: &str| {
+            format!(
+                r#"<xdr:sp xmlns:xdr="x" xmlns:a="a"><xdr:nvSpPr><xdr:cNvPr id="2" name="R"/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="254000"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom></xdr:spPr><xdr:txBody><a:bodyPr vertOverflow="clip" horzOverflow="clip" rtlCol="0" anchor="ctr">{fit}</a:bodyPr><a:lstStyle/><a:p><a:r><a:t>Text</a:t></a:r></a:p></xdr:txBody></xdr:sp>"#
+            )
+        };
+        let html = |fit: &str| {
+            let sp = parse(shape(fit).as_bytes()).unwrap();
+            object_html(&ctx, &sp, None, Some((100.0, 20.0)))
+        };
+        let fitted = html("<a:spAutoFit/>");
+        assert!(
+            fitted.contains("class=\"stext\" style=") && !fitted.contains("data-clip"),
+            "{fitted}"
+        );
+        assert!(html("").contains("class=\"stext\" data-clip=\"v\""));
     }
 
     /// An oval as Excel makes it: the theme's fill and line by its style, its text in the
