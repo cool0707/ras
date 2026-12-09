@@ -173,8 +173,11 @@ impl Book {
 
 impl Book {
     /// An edit of the file made when the workbook is saved (`edit`: one of `ras book edit`,
-    /// without its sheet), for sheet `si` under the key `key`; None takes the one of that key
-    /// away. The stand-in's charts are saved so: the workbook itself holds no drawings.
+    /// without its sheet, or a list of them), for sheet `si` under the key `key`; None takes the
+    /// one of that key away. The stand-in's charts, shapes and controls are saved so: the
+    /// workbook itself holds no drawings. The edits are made in the order they were first given,
+    /// those of keys starting with `chart` first, those starting with `order` (the order of the
+    /// objects drawn over one another) last.
     pub fn set_saved_op(
         &mut self,
         si: usize,
@@ -198,18 +201,61 @@ impl Book {
         Ok(())
     }
 
-    /// The bytes of the saved file with the edits of `set_saved_op` made (those of sheets that
-    /// are no longer there left out).
+    /// Keeps the VML drawings of the sheets of the file `data` that hold controls (put back
+    /// into the saved file: [`crate::patch::controls::restore_vml`]).
+    pub(super) fn read_kept_vml(&mut self, data: &[u8]) {
+        self.kept_vml = crate::patch::controls::vml_with_controls(data)
+            .into_iter()
+            .filter_map(|(name, vml)| {
+                let sheet = self.model.sheets.iter().find(|s| s.name == name)?;
+                Some((sheet.uid.get(), vml))
+            })
+            .collect();
+    }
+
+    /// The bytes of the saved file with the controls of its VML drawings put back and the
+    /// edits of `set_saved_op` made (those of sheets that are no longer there left out).
     pub(super) fn write_saved_ops(&self, bytes: Vec<u8>) -> Result<Vec<u8>> {
+        let name_of = |uid: u64| {
+            self.model
+                .sheets
+                .iter()
+                .find(|s| s.uid.get() == uid)
+                .map(|s| s.name.clone())
+        };
+        let mut bytes = bytes;
+        for (uid, vml) in &self.kept_vml {
+            if let Some(name) = name_of(*uid) {
+                bytes = crate::patch::controls::restore_vml(&bytes, &name, vml)?;
+            }
+        }
+        // (Those of the charts first: they find a chart of the file by the name it had.)
+        let mut first = Vec::new();
         let mut list = Vec::new();
-        for (uid, _, edit) in &self.saved_ops {
-            let Some(sheet) = self.model.sheets.iter().find(|s| s.uid.get() == *uid) else {
+        let mut last = Vec::new();
+        for (uid, key, edit) in &self.saved_ops {
+            let Some(name) = name_of(*uid) else {
                 continue;
             };
-            let mut edit = edit.clone();
-            edit["sheet"] = serde_json::Value::String(sheet.name.clone());
-            list.push(edit);
+            let to = if key.starts_with("chart") {
+                &mut first
+            } else if key.starts_with("order") {
+                &mut last
+            } else {
+                &mut list
+            };
+            let edits = match edit {
+                serde_json::Value::Array(a) => a.clone(),
+                e => vec![e.clone()],
+            };
+            for mut edit in edits {
+                edit["sheet"] = serde_json::Value::String(name.clone());
+                to.push(edit);
+            }
         }
+        first.extend(list);
+        first.extend(last);
+        let list = first;
         if list.is_empty() {
             return Ok(bytes);
         }
@@ -238,6 +284,62 @@ mod tests {
         assert_eq!(list[0]["name"], "売上");
         assert_eq!(list[0]["chart"]["type"], "line");
         assert_eq!(list[0]["chart"]["series"][0]["values"], "データ!$B$2:$B$5");
+    }
+
+    #[test]
+    fn the_controls_of_the_file_are_saved_with_it() {
+        // XlsxWriter's button, kept in VML alone with a note's box (umya-spreadsheet writes the
+        // VML of the notes alone, numbered from 1025: the button's number).
+        let data = include_bytes!("../../tests/data/edit.xlsm");
+        let mut b = Book::open_bytes(data).unwrap();
+        let bytes = b.to_bytes().unwrap();
+        let state = crate::view::controls_state(&bytes, &["Data".to_string()]);
+        let list = state["Data"].as_array().unwrap();
+        assert_eq!(list.len(), 1, "{state}");
+        assert_eq!(list[0]["macro"], "say_hello", "{state}");
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+        let mut vml = String::new();
+        std::io::Read::read_to_string(
+            &mut zip.by_name("xl/drawings/vmlDrawing1.vml").unwrap(),
+            &mut vml,
+        )
+        .unwrap();
+        assert_eq!(vml.matches("id=\"_x0000_s1025\"").count(), 1, "{vml}");
+        assert!(vml.contains("ObjectType=\"Note\"") && vml.contains("ObjectType=\"Button\""));
+        // (Saved again, as it is.)
+        let mut again = Book::open_bytes(&bytes).unwrap();
+        let twice = again.to_bytes().unwrap();
+        let state = crate::view::controls_state(&twice, &["Data".to_string()]);
+        assert_eq!(state["Data"].as_array().unwrap().len(), 1, "{state}");
+    }
+
+    #[test]
+    fn the_page_draws_the_objects_as_the_program_left_them() {
+        // The edits the stand-in gives with the state of the controls (`[edits]`).
+        let data = include_bytes!("../../tests/data/edit.xlsm");
+        let mut b = Book::open_bytes(data).unwrap();
+        let controls = serde_json::json!({ "[edits]": [
+            { "op": "shape", "sheet": "Data", "shape": "ellipse", "name": "足した円", "id": 9, "at": "A1", "dx": 10, "dy": 10, "width": 50, "height": 50 },
+            { "op": "object", "sheet": "Data", "id": 9, "rotation": 45 },
+            { "op": "object", "sheet": "Data", "shape": 1025, "hidden": true },
+        ] });
+        let page =
+            crate::view::data_with(&mut b, "edit.xlsm", Some(data), None, None, Some(&controls))
+                .unwrap();
+        let objects = page["sheets"][0]["objects"].as_array().unwrap();
+        let circle = objects
+            .iter()
+            .find(|o| o["name"] == "足した円")
+            .unwrap_or_else(|| panic!("{objects:?}"));
+        assert_eq!(circle["rot"], 45.0, "{circle}");
+        // (The button hidden: not drawn.)
+        assert!(!objects.iter().any(|o| o["shapeId"] == 1025), "{objects:?}");
+        // Without edits: as the file has them.
+        let page =
+            crate::view::data_with(&mut b, "edit.xlsm", Some(data), None, None, None).unwrap();
+        let objects = page["sheets"][0]["objects"].as_array().unwrap();
+        assert!(!objects.iter().any(|o| o["name"] == "足した円"));
+        assert!(objects.iter().any(|o| o["shapeId"] == 1025), "{objects:?}");
     }
 
     fn book() -> Book {

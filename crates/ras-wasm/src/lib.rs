@@ -1487,8 +1487,14 @@ fn view_run_json(
     let controls = controls_json(controls)?;
     let focus = focus_of(b, sheet);
     // (The sheets of the program's workbook taken again only when it is also the file the
-    // drawings are read from: the file of an edit made on the page.)
-    let mut data = if bytes == drawings {
+    // drawings are read from: the file of an edit made on the page, and the program changed
+    // none of its objects: `data_with` draws them as it left them.)
+    let edited = controls
+        .as_ref()
+        .and_then(|c| c.get(view::EDITS_KEY))
+        .and_then(Json::as_array)
+        .is_some_and(|a| !a.is_empty());
+    let mut data = if bytes == drawings && !edited {
         data_drawn(b, name, bytes, view_limits(excel), controls.as_ref())?
     } else {
         view::data_with(
@@ -1514,6 +1520,31 @@ fn controls_changed(was: Option<&Json>, now: Option<&Json>) -> Vec<String> {
     let now = now.and_then(Json::as_object).unwrap_or(&empty);
     let mut out: Vec<String> = Vec::new();
     for name in was.keys().chain(now.keys()) {
+        if name == view::EDITS_KEY {
+            // The program's edits of the objects: the sheets whose edits are others.
+            let of = |m: &serde_json::Map<String, Json>, sheet: &str| -> Vec<Json> {
+                m.get(view::EDITS_KEY)
+                    .and_then(Json::as_array)
+                    .map(|a| a.iter().filter(|e| e["sheet"] == sheet).cloned().collect())
+                    .unwrap_or_default()
+            };
+            let sheets = |m: &serde_json::Map<String, Json>| -> Vec<String> {
+                m.get(view::EDITS_KEY)
+                    .and_then(Json::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|e| e["sheet"].as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            for sheet in sheets(was).into_iter().chain(sheets(now)) {
+                if of(was, &sheet) != of(now, &sheet) && !out.contains(&sheet) {
+                    out.push(sheet);
+                }
+            }
+            continue;
+        }
         if was.get(name) != now.get(name) && !out.contains(name) {
             out.push(name.clone());
         }

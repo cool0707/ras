@@ -326,8 +326,18 @@ fn paragraphs(text: &str, algn: &str, ppr: Option<&str>, rpr: Option<&str>) -> S
 
 // ---------------------------------------------------------------------------- shapes
 
-/// The file with a shape (`kind`: one of `SHAPES`) put at `place` on the sheet `sheet`, saying
-/// `text`. `flip`: a line drawn right to left, bottom to top (flipped as Excel writes it).
+/// The name Excel gives a shape of the preset geometry `prst` (one of the 111 of
+/// `Shapes.AddShape`), followed by its number.
+pub(super) fn preset_name(prst: &str) -> Option<&'static str> {
+    crate::view::default_names::auto_shape_type(prst)
+        .and_then(|t| crate::view::default_names::added(&t.to_string()))
+        .map(|(_, ja, _)| ja)
+}
+
+/// The file with a shape (`kind`: one of `SHAPES`, or another preset geometry of
+/// `Shapes.AddShape`) put at `place` on the sheet `sheet`, saying `text`. `flip`: a line drawn
+/// right to left, bottom to top (flipped as Excel writes it). `named`: its name and id, when the
+/// edit gives them (the id where the drawing has none of it).
 pub(super) fn shape(
     bytes: &[u8],
     sheet: &str,
@@ -335,11 +345,13 @@ pub(super) fn shape(
     place: &Place,
     text: &str,
     flip: (bool, bool),
+    named: (Option<&str>, Option<u32>),
 ) -> Result<Vec<u8>> {
     let base = SHAPES
         .iter()
         .find(|(k, _)| *k == kind)
         .map(|(_, n)| *n)
+        .or_else(|| preset_name(kind))
         .ok_or_else(|| {
             ras_i18n::trf!("図形 `{kind}` はありません", "There is no shape `{kind}`")
         })?;
@@ -352,8 +364,14 @@ pub(super) fn shape(
         "描画のパートを作れません",
         "Cannot create the drawing part"
     ))?;
+    let own_id = named.1.filter(|i| !has_id(&d.doc, *i));
     let doc = append(&d.doc, |x, a_decl, id| {
-        let name = scan::escape(&format!("{base} {}", id - 1));
+        let id = own_id.unwrap_or(id);
+        let name = scan::escape(
+            &named
+                .0
+                .map_or_else(|| format!("{base} {}", id - 1), str::to_string),
+        );
         let flips = format!(
             "{}{}",
             if flip.0 { " flipH=\"1\"" } else { "" },
@@ -497,7 +515,13 @@ pub(super) fn picture_info(data: &[u8]) -> Option<(&'static str, &'static str, (
 /// The file with the picture `data` (PNG, JPEG, GIF, BMP) put at `place` on the sheet `sheet`
 /// (its own size where the place gives none), as Excel's 挿入 > 画像 puts one: moving with its
 /// cells, not sized with them.
-pub(super) fn picture(bytes: &[u8], sheet: &str, place: &Place, data: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn picture(
+    bytes: &[u8],
+    sheet: &str,
+    place: &Place,
+    data: &[u8],
+    named: (Option<&str>, Option<u32>),
+) -> Result<Vec<u8>> {
     let (ext, mime, own) = picture_info(data).ok_or(ras_i18n::tr!(
         "画像の形式が読み取れません（PNG・JPEG・GIF・BMP の画像を指定してください）",
         "Cannot read the format of the picture (give a PNG, JPEG, GIF or BMP picture)"
@@ -520,8 +544,14 @@ pub(super) fn picture(bytes: &[u8], sheet: &str, place: &Place, data: &[u8]) -> 
     s.put_bytes(&media, data.to_vec());
     s.content_type(None, Some(ext), mime)?;
     let rid = s.add_rel_of(&d.part, "image", &relative(&d.part, &media), false)?;
+    let own_id = named.1.filter(|i| !has_id(&d.doc, *i));
     let doc = append(&d.doc, |x, a_decl, id| {
-        let name = scan::escape(&format!("図 {}", id - 1));
+        let id = own_id.unwrap_or(id);
+        let name = scan::escape(
+            &named
+                .0
+                .map_or_else(|| format!("図 {}", id - 1), str::to_string),
+        );
         format!(
             "<{x}twoCellAnchor editAs=\"oneCell\"{a_decl}>{}{}<{x}pic><{x}nvPicPr><{x}cNvPr id=\"{id}\" name=\"{name}\"/><{x}cNvPicPr><a:picLocks noChangeAspect=\"1\"/></{x}cNvPicPr></{x}nvPicPr><{x}blipFill><a:blip xmlns:r=\"{REL_NS}\" r:embed=\"{rid}\"/><a:stretch><a:fillRect/></a:stretch></{x}blipFill><{x}spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></{x}spPr></{x}pic><{x}clientData/></{x}twoCellAnchor>",
             marker_xml(x, "from", &sizes, x0, y0),
@@ -741,6 +771,9 @@ pub(super) fn object(
             text_valign: change.text_valign.clone(),
             inset: change.inset,
             inset_auto: change.inset_auto,
+            hidden: change.hidden,
+            macro_name: change.macro_name.clone(),
+            order: change.order,
             ..Default::default()
         };
         // Its format and settings (a form button's font, 配置, 余白; 保護, プロパティ, 代替テキスト).
@@ -756,8 +789,8 @@ pub(super) fn object(
             || change.inset_auto.is_some();
         if *change != mine {
             return Err(ras_i18n::trf!(
-                "`{}` はコントロールのため、塗りつぶし・線・回転・重なり順は変えられません",
-                "`{}` is a control, so its fill, line, rotation and order cannot be changed",
+                "`{}` はコントロールのため、塗りつぶし・線・回転などは変えられません",
+                "`{}` is a control, so its fill, line, rotation and the like cannot be changed",
                 if name.is_empty() {
                     format!("_x0000_s{id}")
                 } else {
@@ -765,7 +798,9 @@ pub(super) fn object(
                 }
             ));
         }
-        let mut out = bytes.to_vec();
+        // (The sheet's controls kept in VML alone written as Excel 2010 saves them first, as
+        // Excel does when it saves the sheet.)
+        let mut out = super::controls::full_controls(bytes, sheet)?;
         if change.place.is_some() || change.delete {
             out = super::controls::change(&out, sheet, id, change.place.as_ref(), change.delete)?;
         }
@@ -778,6 +813,18 @@ pub(super) fn object(
             {
                 out = super::linked_set(out, super::Op::Set { sheet, range, text })?;
             }
+        }
+        if !change.delete && (change.hidden.is_some() || change.macro_name.is_some()) {
+            out = super::controls::shown_and_macro(
+                &out,
+                sheet,
+                id,
+                change.hidden,
+                change.macro_name.as_ref(),
+            )?;
+        }
+        if let Some(order) = change.order.filter(|_| !change.delete) {
+            out = super::controls::reorder(&out, sheet, id, order)?;
         }
         if let Some(new) = change.rename.as_deref().filter(|_| !change.delete) {
             out = super::controls::rename(&out, sheet, id, new)?;
@@ -801,7 +848,7 @@ pub(super) fn object(
             "`{name}` is not a control, so its font, text color, background color, alignment, alternative text, etc. cannot be changed here"
         ));
     }
-    if name.is_empty() {
+    if name.is_empty() && change.id.is_none() {
         return Err(ras_i18n::trf!(
             "シート `{sheet}` にコントロール `_x0000_s{}` がありません",
             "The sheet `{sheet}` has no control `_x0000_s{}`",
@@ -1300,13 +1347,39 @@ fn properties(
             None => edits.insert(a.inner.end, with_attrs(&format!("<{x}clientData/>"), &data)),
         }
     }
+    // Of the object itself: テキストをロックする, the macro it runs (as `Shape.OnAction`
+    // assigns it: `macro` of its element, as written).
+    let mut own: Vec<(&str, Option<String>)> = Vec::new();
     if let Some(on) = change.lock_text {
-        let obj = object_of(a).filter(|o| o.local() == "sp").ok_or_else(|| {
+        object_of(a).filter(|o| o.local() == "sp").ok_or_else(|| {
             ras_i18n::trf!("`{name}` には文字がないため、テキストのロックはありません（図形・テキスト ボックスにあります）", "`{name}` has no text, so it has no text locking (shapes and text boxes have it)")
         })?;
+        own.push(("fLocksText", off(on)));
+    }
+    if let Some(m) = &change.macro_name {
+        object_of(a)
+            .filter(|o| o.local() != "grpSp")
+            .ok_or_else(|| {
+                ras_i18n::trf!(
+                    "`{name}` にはマクロを登録できません",
+                    "A macro cannot be assigned to `{name}`"
+                )
+            })?;
+        own.push(("macro", Some(m.clone().unwrap_or_default())));
+    }
+    if let Some(obj) = object_of(a).filter(|_| !own.is_empty()) {
+        edits.replace(obj.open.clone(), tag_with(doc, obj, &own));
+    }
+    // 表示 (`Shape.Visible`): its `cNvPr`'s `hidden`.
+    if let Some(hidden) = change.hidden
+        && let Some(pr) = first(a, "cNvPr")
+    {
         edits.replace(
-            obj.open.clone(),
-            tag_with(doc, obj, &[("fLocksText", off(on))]),
+            pr.span(),
+            with_attrs(
+                &doc[pr.span()],
+                &[("hidden", hidden.then(|| "1".to_string()))],
+            ),
         );
     }
     Ok(())

@@ -6604,3 +6604,66 @@ function projectDir(): string {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// What the program adds, deletes and changes of the objects on the stand-in is saved with the
+/// workbook, as Excel 2021 saves it: shapes and controls added (named and numbered as the
+/// program has them), moved, renamed, hidden, given a macro, turned, put behind, deleted.
+#[test]
+fn the_stand_in_saves_the_objects_the_program_changed() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-save-objects", &mut sales(), &[]);
+    let ops = r##"[{"op":"shape","sheet":"Sheet1","shape":"rect","at":"E2","text":"元"},{"op":"control","sheet":"Sheet1","control":"button","at":"G2","name":"Btn"},{"op":"control","sheet":"Sheet1","control":"checkBox","at":"G6","name":"Chk"}]"##;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Book.xlsx", "--op", ops]);
+    assert_eq!(code, 0, "{err}");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"export function go() {
+    const ws = Sheet1;
+    const r = ws.shapes.addShape(msoShapeRoundedRectangle, 10, 20, 100, 50);
+    r.textFrame.characters().text = "足した";
+    r.rotation = 90;
+    r.onAction = "Module1.go";
+    const old = ws.shapes.item("Rectangle 1");
+    old.left = 300;
+    old.visible = msoFalse;
+    old.name = "動かした";
+    const c = ws.shapes.addFormControl(xlCheckBox, 100, 130, 72, 24);
+    c.name = "確認";
+    c.controlFormat.value = xlOn;
+    ws.shapes.item("Btn").delete();
+    ws.shapes.item("Chk").visible = msoFalse;
+    try {
+        ws.shapes.item("Chk").rotation = 30;
+    } catch (e) {
+        debug.print("rotation", e.code);
+    }
+    r.zOrder(msoSendToBack);
+    thisWorkbook.save();
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("rotation -2147024809"), "{out}");
+    let (code, dump, err) = ras(&dir, &["book", "dump", "build/debug/workbooks/Book.xlsx"]);
+    assert_eq!(code, 0, "{err}");
+    let objects: Vec<&str> = dump.lines().filter(|l| l.contains("「")).collect();
+    // In the order they are drawn: the shape added sent to the back.
+    let at = |name: &str| objects.iter().position(|l| l.contains(name));
+    let added = at("「四角形: 角を丸くする 2」").unwrap_or_else(|| panic!("{dump}"));
+    assert!(
+        objects[added].contains("文字 \"足した\"") && objects[added].contains("マクロ Module1.go"),
+        "{dump}"
+    );
+    let moved = at("「動かした」").unwrap_or_else(|| panic!("{dump}"));
+    assert!(objects[moved].contains("非表示"), "{dump}");
+    assert!(added < moved, "{dump}");
+    assert!(at("「確認」").is_some(), "{dump}");
+    assert!(at("「Chk」").is_some(), "{dump}");
+    assert!(at("「Btn」").is_none(), "{dump}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

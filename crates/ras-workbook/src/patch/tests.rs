@@ -2313,14 +2313,23 @@ fn controls_of(bytes: &[u8], sheet: usize) -> Vec<(String, u64, Json, Json)> {
 #[test]
 fn form_controls_in_vml_put_moved_and_deleted() {
     // A sheet whose controls are in VML alone (XlsxWriter's button, as Excel 2007 writes them):
-    // a new one is too, after its shapes.
+    // its controls are written as Excel 2010 and later save them, as Excel 2021 does whenever it
+    // saves the sheet, and so is the new one, after its shapes.
     let out = edit(
         r#"{"op":"control","control":"checkBox","at":"H18","width":100,"height":22,"link":"$I$18","checked":true,"text":"済み"}"#,
     );
     // (The linked cell gets the state, as Excel writes it.)
     assert_eq!(
         changed(BOOK, &out),
-        ["xl/drawings/vmlDrawing1.vml", "xl/worksheets/sheet1.xml"]
+        [
+            "[Content_Types].xml",
+            "xl/ctrlProps/ctrlProp1.xml",
+            "xl/ctrlProps/ctrlProp2.xml",
+            "xl/drawings/drawing1.xml",
+            "xl/drawings/vmlDrawing1.vml",
+            "xl/worksheets/_rels/sheet1.xml.rels",
+            "xl/worksheets/sheet1.xml"
+        ]
     );
     assert_eq!(cell(&out, "Data", "I18", Read::Value), "true");
     let vml = part(&out, "xl/drawings/vmlDrawing1.vml");
@@ -2328,8 +2337,34 @@ fn form_controls_in_vml_put_moved_and_deleted() {
     assert!(vml.contains(r##"<v:shape id="_x0000_s1027" type="#_x0000_t201" style="position:absolute;z-index:3;mso-wrap-style:tight;margin-left:435pt;margin-top:270pt;width:75pt;height:16.5pt""##), "{vml}");
     assert!(vml.contains(">済み</font>"));
     assert_eq!(vml.matches("id=\"_x0000_t201\"").count(), 1);
+    // XlsxWriter's button: named as Excel names it then, its macro and settings kept.
+    let sheet = part(&out, "xl/worksheets/sheet1.xml");
+    assert!(sheet.contains(r#"name="Button 1"><controlPr defaultSize="0" print="0" autoFill="0" autoPict="0" macro="[0]!say_hello"><anchor moveWithCells="1" sizeWithCells="1""#), "{sheet}");
+    assert!(
+        sheet.contains(r#"<control shapeId="1027" r:id="rId6" name="チェック 3">"#),
+        "{sheet}"
+    );
+    let props = part(&out, "xl/ctrlProps/ctrlProp1.xml");
+    assert!(
+        props.contains(
+            r#"objectType="Button" lockText="1" textHAlign="center" textVAlign="center"/>"#
+        ),
+        "{props}"
+    );
+    let drawing = part(&out, "xl/drawings/drawing1.xml");
+    assert!(
+        drawing.contains(r#"name="Button 1" hidden="1">"#)
+            && drawing.contains(r#"<a14:compatExt spid="_x0000_s1025"/>"#),
+        "{drawing}"
+    );
     let drawn = controls_of(&out, 0);
-    assert_eq!(drawn[1].1, 1027);
+    assert_eq!(
+        drawn
+            .iter()
+            .map(|c| (c.0.as_str(), c.1))
+            .collect::<Vec<_>>(),
+        [("Button 1", 1025), ("チェック 3", 1027)]
+    );
     assert_eq!(
         (drawn[1].2.clone(), drawn[1].3.clone()),
         (json!([7, 0.0, 17, 0.0]), json!([8, 28.0, 18, 2.0]))
@@ -2377,9 +2412,14 @@ fn form_controls_in_vml_put_moved_and_deleted() {
         ("ボタン 1", 2049)
     );
 
-    // Moved: its VML anchor and style; deleted: its shape (the note's box stays).
+    // Moved: its VML anchor and style, and its places as Excel 2010 saves it; deleted: its
+    // shape (the note's box stays).
     let moved = edit(r#"{"op":"object","shape":1025,"at":"B12","dx":4}"#);
-    assert_eq!(changed(BOOK, &moved), ["xl/drawings/vmlDrawing1.vml"]);
+    assert!(
+        part(&moved, "xl/worksheets/sheet1.xml").contains(
+            "<from><xdr:col>1</xdr:col><xdr:colOff>38100</xdr:colOff><xdr:row>11</xdr:row>"
+        )
+    );
     let vml = part(&moved, "xl/drawings/vmlDrawing1.vml");
     assert!(
         vml.contains("<x:Anchor>1, 4, 11, 0, 2, 20, 12, 10</x:Anchor>"),
@@ -2402,7 +2442,7 @@ fn form_controls_in_vml_put_moved_and_deleted() {
     );
     assert!(
         refused(r##"{"op":"object","shape":1025,"fill":"#FF0000"}"##)
-            .contains("塗りつぶし・線・回転・重なり順は変えられません")
+            .contains("塗りつぶし・線・回転などは変えられません")
     );
     assert!(refused(r#"{"op":"object","shape":1099,"delete":true}"#).contains("1099"));
     for bad in [
@@ -2507,9 +2547,20 @@ fn form_controls_as_excel_2010_keeps_them() {
 
 #[test]
 fn form_controls_given_texts_links_and_values() {
-    // In VML alone: the text of XlsxWriter's button (its font kept).
+    // XlsxWriter's button (in VML alone, written as Excel 2010 saves it first): its text, its
+    // font kept.
     let out = edit(r#"{"op":"object","shape":1025,"text":"集計\n実行"}"#);
-    assert_eq!(changed(BOOK, &out), ["xl/drawings/vmlDrawing1.vml"]);
+    assert_eq!(
+        changed(BOOK, &out),
+        [
+            "[Content_Types].xml",
+            "xl/ctrlProps/ctrlProp1.xml",
+            "xl/drawings/drawing1.xml",
+            "xl/drawings/vmlDrawing1.vml",
+            "xl/worksheets/_rels/sheet1.xml.rels",
+            "xl/worksheets/sheet1.xml"
+        ]
+    );
     let vml = part(&out, "xl/drawings/vmlDrawing1.vml");
     assert!(vml.contains(r##"<div style="text-align:center"><font face="Calibri" size="220" color="#000000">集計</font></div><div style="text-align:center"><font face="Calibri" size="220" color="#000000">実行</font></div></v:textbox>"##), "{vml}");
     let drawn = &view(&out)["sheets"][0]["objects"];
@@ -3277,6 +3328,9 @@ fn activex_controls_put_on_a_sheet() {
                 "xl/activeX/_rels/activeX1.xml.rels",
                 "xl/activeX/activeX1.bin",
                 "xl/activeX/activeX1.xml",
+                // (XlsxWriter's button written as Excel 2010 saves it.)
+                "xl/ctrlProps/ctrlProp1.xml",
+                "xl/drawings/drawing1.xml",
                 "xl/drawings/vmlDrawing1.vml",
                 "xl/worksheets/_rels/sheet1.xml.rels",
                 "xl/worksheets/sheet1.xml"
@@ -3302,8 +3356,13 @@ fn activex_controls_put_on_a_sheet() {
         // The sheet: its relationship, `<controls>` after `<legacyDrawing>`.
         assert!(part(&out, "xl/worksheets/_rels/sheet1.xml.rels").contains(r#"Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/control" Target="../activeX/activeX1.xml""#));
         let doc = part(&out, SHEET1);
-        assert!(doc.contains(&format!(r#"<legacyDrawing r:id="rId3"/><controls><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><mc:Choice Requires="x14"><control shapeId="1027" r:id="rId5" name="{name}"><controlPr defaultSize="0" autoLine="0" autoPict="0"><anchor moveWithCells="1" xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><from><xdr:col>7</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>17</xdr:row><xdr:rowOff>0</xdr:rowOff></from>"#)), "{doc}");
-        assert!(doc.ends_with(&format!(r#"</controlPr></control></mc:Choice><mc:Fallback><control shapeId="1027" r:id="rId5" name="{name}"/></mc:Fallback></mc:AlternateContent></controls></worksheet>"#)), "{doc}");
+        // (After XlsxWriter's button, written as Excel 2010 saves it.)
+        assert!(
+            doc.contains(r#"<legacyDrawing r:id="rId3"/><controls>"#),
+            "{doc}"
+        );
+        assert!(doc.contains(&format!(r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><mc:Choice Requires="x14"><control shapeId="1027" r:id="rId6" name="{name}"><controlPr defaultSize="0" autoLine="0" autoPict="0"><anchor moveWithCells="1" xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><from><xdr:col>7</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>17</xdr:row><xdr:rowOff>0</xdr:rowOff></from>"#)), "{doc}");
+        assert!(doc.ends_with(&format!(r#"</controlPr></control></mc:Choice><mc:Fallback><control shapeId="1027" r:id="rId6" name="{name}"/></mc:Fallback></mc:AlternateContent></controls></worksheet>"#)), "{doc}");
         // Its VML shape, named after it.
         let vml = part(&out, "xl/drawings/vmlDrawing1.vml");
         assert!(vml.contains(&format!(r##"<v:shape id="{name}" o:spid="_x0000_s1027" type="#_x0000_t201" style="position:absolute;z-index:3;margin-left:435pt;margin-top:270pt;width:72pt;height:24pt""##)), "{vml}");
@@ -3366,7 +3425,7 @@ fn activex_controls_put_on_a_sheet() {
     let doc = part(&two, SHEET1);
     assert_eq!(doc.matches("<controls>").count(), 1);
     assert!(
-        doc.contains(r#"<control shapeId="1028" r:id="rId6" name="CommandButton2">"#),
+        doc.contains(r#"<control shapeId="1028" r:id="rId7" name="CommandButton2">"#),
         "{doc}"
     );
     // Refused: a name the sheet has, names VBA does not take, kinds there are not, a text a
@@ -5216,9 +5275,14 @@ fn controls_renamed() {
             "{names:?}"
         );
     }
-    // In VML alone (XlsxWriter's button): no name is kept in the file.
-    let err = apply(BOOK, &ops(r#"{"op":"object","shape":1025,"rename":"x"}"#)).unwrap_err();
-    assert!(err.contains("保存されていない"), "{err}");
+    // In VML alone (XlsxWriter's button): written as Excel 2010 saves it, which keeps its name.
+    let out = apply(
+        BOOK,
+        &ops(r#"{"op":"object","shape":1025,"rename":"実行"}"#),
+    )
+    .unwrap();
+    assert_eq!(controls_of(&out, 0)[0].0, "実行");
+    assert!(part(&out, "xl/worksheets/sheet1.xml").contains(r#"name="実行">"#));
 }
 
 /// Objects found by their text, the cell they start in, a range and their order (names can be

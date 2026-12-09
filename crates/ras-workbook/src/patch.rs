@@ -24,7 +24,7 @@ use crate::book::{Book, MAX_COLS, MAX_ROWS, Paste, PasteOp, PasteWhat, SortKey, 
 mod chart;
 mod comments;
 mod conditional;
-mod controls;
+pub(crate) mod controls;
 mod drawing;
 mod headers;
 mod insert;
@@ -297,12 +297,19 @@ pub enum Op {
         place: Place,
         text: String,
         flip: (bool, bool),
+        /// Its name and id (None: as Excel names and numbers a new one; the id where the
+        /// drawing has it already too).
+        name: Option<String>,
+        id: Option<u32>,
     },
-    /// A picture (PNG, JPEG, GIF, BMP) put on the sheet (挿入 > 画像).
+    /// A picture (PNG, JPEG, GIF, BMP) put on the sheet (挿入 > 画像), named and numbered as
+    /// `shape`'s.
     Picture {
         sheet: String,
         place: Place,
         data: Vec<u8>,
+        name: Option<String>,
+        id: Option<u32>,
     },
     /// An object of the sheet's drawing (a shape, a picture, a chart; by its name) moved and
     /// sized, given a text (a shape), a fill, a line, a rotation, brought forward or sent
@@ -529,6 +536,10 @@ pub struct FormControl {
     /// The font of its text (None: Yu Gothic UI 10pt; Segoe UI 10pt in a workbook that is not
     /// Japanese, [`japanese_book`]).
     pub font: Option<NewFont>,
+    /// Its name and the number of its shape (None: as Excel names and numbers a new one; the
+    /// number where the sheet has it already too).
+    pub name: Option<String>,
+    pub shape: Option<u32>,
 }
 
 /// The font a new control is made with (`font` of `control` and `activeX`): its name, its size
@@ -615,6 +626,11 @@ pub struct ObjectChange {
     /// Its new name (名前ボックス): one no other object of the sheet has. An ActiveX control's
     /// is the name VBA knows it by (`CommandButton1`), so it must be an identifier.
     pub rename: Option<String>,
+    /// Hidden (`Shape.Visible` False) or shown.
+    pub hidden: Option<bool>,
+    /// The macro it runs when it is clicked (マクロの登録; `Shape.OnAction`; None in it: none),
+    /// written as given (`Module1.run`), as Excel writes what VBA assigns.
+    pub macro_name: Option<Option<String>>,
     /// An ActiveX control's own properties (Microsoft Forms): its font, colors, ...
     pub control_format: Option<ControlFormat>,
 }
@@ -1083,6 +1099,35 @@ fn criterion_of(o: &Json) -> Result<crate::book::FilterCriterion> {
             .collect(),
         blanks: o.get("blanks").and_then(Json::as_bool).unwrap_or(false),
     })
+}
+
+/// The name an edit gives an object (`key`): None when it gives none.
+fn object_name_of(o: &Json, key: &str) -> Result<Option<String>> {
+    match o.get(key) {
+        None | Some(Json::Null) => Ok(None),
+        Some(v) => {
+            let n = v.as_str().unwrap_or_default();
+            if n.trim().is_empty()
+                || n != n.trim()
+                || n.chars().count() > 255
+                || n.chars().any(char::is_control)
+            {
+                return Err(ras_i18n::trf!(
+                    "`{key}` は名前（前後に空白のない 255 文字までの文字列）で指定してください",
+                    "`{key}` must be a name (a string of up to 255 characters without spaces around it)"
+                ));
+            }
+            Ok(Some(n.to_string()))
+        }
+    }
+}
+
+/// The id an edit gives an object of the drawing (`id`: its `cNvPr`'s; 2 and up).
+fn object_id_of(o: &Json) -> Option<u32> {
+    o.get("id")
+        .and_then(Json::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| *n >= 2)
 }
 
 /// Where an object goes: `range` (over its cells), or `at` (a cell) with `dx`, `dy`, `width`,
@@ -1590,7 +1635,7 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
             },
             "shape" => {
                 let kind = text("shape").unwrap_or_else(|| "rect".to_string());
-                if !drawing::SHAPES.iter().any(|(k, _)| *k == kind) {
+                if !drawing::SHAPES.iter().any(|(k, _)| *k == kind) && drawing::preset_name(&kind).is_none() {
                     let all: Vec<&str> = drawing::SHAPES.iter().map(|(k, _)| *k).collect();
                     return Err(ras_i18n::trf!("図形 `{kind}` はありません（{}）", "There is no shape `{kind}` ({})", all.join(" / ")));
                 }
@@ -1601,6 +1646,8 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     place: place_of(o)?.ok_or(ras_i18n::tr!("図形の位置 `at`（セル）か `range` がありません", "The position of the shape, `at` (a cell) or `range`, is missing"))?,
                     text: text("text").unwrap_or_default(),
                     flip: (flag("flipH"), flag("flipV")),
+                    name: object_name_of(o, "name")?,
+                    id: object_id_of(o),
                 }
             }
             "picture" => {
@@ -1616,15 +1663,26 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     sheet,
                     place: place_of(o)?.ok_or(ras_i18n::tr!("画像の位置 `at`（セル）か `range` がありません", "The position of the picture, `at` (a cell) or `range`, is missing"))?,
                     data,
+                    name: object_name_of(o, "name")?,
+                    id: object_id_of(o),
                 }
             }
             "object" => {
                 let shape = o.get("shape").and_then(Json::as_u64).and_then(|n| u32::try_from(n).ok());
                 let name = text("name").filter(|n| !n.is_empty()).unwrap_or_default();
                 let find = o.get("find").map(Find::of_json).transpose()?.map(Box::new);
-                if name.is_empty() && shape.is_none() && find.is_none() {
-                    return Err(ras_i18n::tr!("`name`（図形・画像・コントロールの名前）・`shape`（コントロールのシェイプ番号）・`find`（文字・位置で探す）のどれかがありません", "`name` (the name of a shape, picture or control), `shape` (the shape number of a control) or `find` (by text or place) is missing").into());
+                let id = object_id_of(o);
+                if name.is_empty() && shape.is_none() && find.is_none() && id.is_none() {
+                    return Err(ras_i18n::tr!("`name`（図形・画像・コントロールの名前）・`shape`（コントロールのシェイプ番号）・`id`（描画のオブジェクトの番号）・`find`（文字・位置で探す）のどれかがありません", "`name` (the name of a shape, picture or control), `shape` (the shape number of a control), `id` (the number of an object of the drawing) or `find` (by text or place) is missing").into());
                 }
+                let macro_name = match o.get("macro") {
+                    None => None,
+                    Some(Json::Null) => Some(None),
+                    Some(v) => {
+                        let m = v.as_str().ok_or(ras_i18n::tr!("`macro` はマクロの名前（なしは空の文字列か null）で指定してください", "`macro` must be the name of a macro (an empty string or null for none)"))?;
+                        Some(Some(m.to_string()).filter(|m| !m.is_empty()))
+                    }
+                };
                 // A color "#RRGGBB", or null for none.
                 let color = |key: &str| -> Result<Option<Option<String>>> {
                     match o.get(key) {
@@ -1807,7 +1865,9 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                 format.auto_size = o.get("autoSize").and_then(Json::as_bool);
                 let change = ObjectChange {
                     shape,
-                    id: None,
+                    id,
+                    hidden: o.get("hidden").and_then(Json::as_bool),
+                    macro_name,
                     rename: match o.get("rename") {
                         None => None,
                         Some(v) => {
@@ -1877,8 +1937,8 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     step: int_of(o, "step")?,
                     page: int_of(o, "page")?,
                 };
-                if change == (ObjectChange { shape, ..Default::default() }) {
-                    return Err(ras_i18n::tr!("`at`・`range`（移動・サイズの変更）、`text`、`textAnchor`・`textWrap`・`inset`、`textAlign`・`textVAlign`・`insetAuto`、`fill`、`line`、`lineWidth`、`shadow`・`glow`・`reflection`、`placement`・`print`・`locked`・`lockText`、`altText`、`rotation`、`flipH`・`flipV`、`adjust`、`order`、`delete`、コントロールの `link`・`items`・`checked`・`selected`・`value`・`min`・`max`・`step`・`page`、ActiveX コントロールの `font`・`foreColor`・`backColor`・`backStyle`・`enabled`・`wordWrap`・`autoSize` のどれかを指定してください", "Give one of `at`, `range` (move, resize), `text`, `textAnchor`, `textWrap`, `inset`, `textAlign`, `textVAlign`, `insetAuto`, `fill`, `line`, `lineWidth`, `shadow`, `glow`, `reflection`, `placement`, `print`, `locked`, `lockText`, `altText`, `rotation`, `flipH`, `flipV`, `adjust`, `order`, `delete`, a control\'s `link`, `items`, `checked`, `selected`, `value`, `min`, `max`, `step`, `page`, or an ActiveX control\'s `font`, `foreColor`, `backColor`, `backStyle`, `enabled`, `wordWrap`, `autoSize`").into());
+                if change == (ObjectChange { shape, id, ..Default::default() }) {
+                    return Err(ras_i18n::tr!("`at`・`range`（移動・サイズの変更）、`text`、`textAnchor`・`textWrap`・`inset`、`textAlign`・`textVAlign`・`insetAuto`、`fill`、`line`、`lineWidth`、`shadow`・`glow`・`reflection`、`placement`・`print`・`locked`・`lockText`、`altText`、`rotation`、`flipH`・`flipV`、`adjust`、`order`、`hidden`、`macro`、`delete`、コントロールの `link`・`items`・`checked`・`selected`・`value`・`min`・`max`・`step`・`page`、ActiveX コントロールの `font`・`foreColor`・`backColor`・`backStyle`・`enabled`・`wordWrap`・`autoSize` のどれかを指定してください", "Give one of `at`, `range` (move, resize), `text`, `textAnchor`, `textWrap`, `inset`, `textAlign`, `textVAlign`, `insetAuto`, `fill`, `line`, `lineWidth`, `shadow`, `glow`, `reflection`, `placement`, `print`, `locked`, `lockText`, `altText`, `rotation`, `flipH`, `flipV`, `adjust`, `order`, `hidden`, `macro`, `delete`, a control\'s `link`, `items`, `checked`, `selected`, `value`, `min`, `max`, `step`, `page`, or an ActiveX control\'s `font`, `foreColor`, `backColor`, `backStyle`, `enabled`, `wordWrap`, `autoSize`").into());
                 }
                 Op::Object { sheet, name, find, change: Box::new(change) }
             }
@@ -1931,6 +1991,8 @@ pub fn parse_ops(json: &Json, sheet: Option<&str>) -> Result<Vec<Op>> {
                     page: int("page")?,
                     horizontal: o.get("horizontal").and_then(Json::as_bool).unwrap_or(false),
                     font: new_font_of(o)?,
+                    name: object_name_of(o, "name")?,
+                    shape: o.get("shape").and_then(Json::as_u64).and_then(|n| u32::try_from(n).ok()),
                 };
                 if let (Some(a), Some(b)) = (control.min, control.max)
                     && a > b
@@ -2962,8 +3024,24 @@ fn apply_each(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
                 place,
                 text,
                 flip,
-            } => drawing::shape(&bytes, sheet, kind, place, text, *flip)?,
-            Op::Picture { sheet, place, data } => drawing::picture(&bytes, sheet, place, data)?,
+                name,
+                id,
+            } => drawing::shape(
+                &bytes,
+                sheet,
+                kind,
+                place,
+                text,
+                *flip,
+                (name.as_deref(), *id),
+            )?,
+            Op::Picture {
+                sheet,
+                place,
+                data,
+                name,
+                id,
+            } => drawing::picture(&bytes, sheet, place, data, (name.as_deref(), *id))?,
             Op::Object {
                 sheet,
                 name,
@@ -3035,7 +3113,7 @@ fn apply_each(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
                 text,
                 font,
             } => controls::add_activex(
-                &bytes,
+                &controls::full_controls(&bytes, sheet)?,
                 sheet,
                 control,
                 place,

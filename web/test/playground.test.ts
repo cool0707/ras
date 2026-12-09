@@ -591,6 +591,57 @@ test("RAS on web: the controls the program adds and moves are drawn while it run
     assert.equal(session.exited, null);
 });
 
+test("RAS on web: the shapes the program turns, hides and deletes are drawn while it runs", () => {
+    const toml = '[project]\nname = "Shaped"\nworkbook = "Shaped.xlsx"\n';
+    const files = [
+        {
+            path: "src/main.ras",
+            text: [
+                "export function turn() {",
+                "    Sheet1.shapes(1).rotation = 30;",
+                "}",
+                "export function hide() {",
+                "    Sheet1.shapes(2).visible = msoFalse;",
+                "}",
+                "export function remove() {",
+                "    Sheet1.shapes(1).delete();",
+                "}",
+                "",
+            ].join("\n"),
+        },
+    ];
+    const out = JSON.parse(compile(JSON.stringify({ files, toml, sheets: ["Sheet1"], js: true })));
+    assert.deepEqual(out.diagnostics.filter((d: { severity: string }) => d.severity === "error"), []);
+    const file = editBook(
+        book(),
+        JSON.stringify([
+            { op: "shape", sheet: "Sheet1", shape: "rect", at: "E2", text: "前" },
+            { op: "shape", sheet: "Sheet1", shape: "ellipse", at: "E8" },
+        ]),
+    );
+    const view = { name: "Shaped.xlsx", excel: true, run: true, drawings: file };
+    const session = new ServeSession(Book as unknown as WasmBookClass, { kind: "serve", js: out.js, files: [...files.map((f) => ({ path: f.path, data: f.text })), { path: "Shaped.xlsx", data: file }], target: "" }, () => {}, undefined, undefined, undefined, view);
+    type Obj = { name?: string; rot?: number; html: string };
+    type Sheet = { name: string; objects?: Obj[]; head?: { objects?: Obj[] } };
+    const objects = (r: ReturnType<typeof session.request>) => {
+        const s = (JSON.parse(r.snapshot!.view!.json) as { sheets: Sheet[] }).sheets.find((x) => x.name === "Sheet1")!;
+        return (s.head?.objects ?? s.objects ?? []).map((o) => `${o.name} ${o.rot ?? 0}`);
+    };
+    assert.equal(session.request({ op: "start" }).reply.ok, true);
+    const turned = session.request({ op: "run", entry: "Main.turn" });
+    assert.equal(turned.reply.ok, true, JSON.stringify(turned.reply));
+    // (Only the objects of its sheet drawn again.)
+    assert.equal(turned.snapshot!.view!.full, false);
+    assert.deepEqual(objects(turned), ["正方形/長方形 1 30", "楕円 2 0"]);
+    const hidden = session.request({ op: "run", entry: "Main.hide" });
+    assert.equal(hidden.reply.ok, true, JSON.stringify(hidden.reply));
+    assert.deepEqual(objects(hidden), ["正方形/長方形 1 30"]);
+    const removed = session.request({ op: "run", entry: "Main.remove" });
+    assert.equal(removed.reply.ok, true, JSON.stringify(removed.reply));
+    assert.deepEqual(objects(removed), []);
+    assert.equal(session.exited, null);
+});
+
 test("RAS on web: cells typed into the program's workbook are made in place as without it: its input rules, Calculate then Change", () => {
     const toml = '[project]\nname = "Typed"\nworkbook = "Typed.xlsx"\n';
     const files = [

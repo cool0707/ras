@@ -81,19 +81,19 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 
 | 操作 | シートプレビュー | `ras book edit` | Excel 互換レイヤー |
 |---|---|---|---|
-| 図形・テキスト ボックス・線の挿入 | ✓ | ✓ `shape` | △ `Shapes.addShape` / `addTextbox` / `addLine`（実行中だけ。保存しない） |
-| 画像の挿入 | ✓ | ✓ `picture` | △ `Shapes.addPicture`（実行中だけ） |
-| フォームコントロールの挿入 | ✓ | ✓ `control` | △ `Shapes.addFormControl`（実行中だけ） |
-| ActiveX コントロールの挿入 | ✓ | ✓ `activeX` | △ `OLEObjects.add`（実行中だけ） |
-| 移動・サイズの変更・削除 | ✓ | ✓ `object` | ✓ `Shape.left` / `top` / `width` / `height` / `delete` |
+| 図形・テキスト ボックス・線の挿入 | ✓ | ✓ `shape` | ✓ `Shapes.addShape` / `addTextbox` / `addLine` |
+| 画像の挿入 | ✓ | ✓ `picture` | ✓ `Shapes.addPicture` |
+| フォームコントロールの挿入 | ✓ | ✓ `control` | ✓ `Shapes.addFormControl` |
+| ActiveX コントロールの挿入 | ✓ | ✓ `activeX` | ✓ `OLEObjects.add` |
+| 移動・サイズの変更・削除 | ✓ | ✓ `object` | ✓ `Shape.left` / `top` / `width` / `height` / `delete`・`OLEObject.delete` |
 | 図形の文字・塗りつぶし・線 | ✓ | ✓ `object` | ✓ `textFrame`・`fill`・`line` |
-| 回転・重なり順・位置関係・代替テキスト | ✓ | ✓ `object` | △ `rotation`・`zOrder`・`placement`（実行中だけ）。`alternativeText` は ✗、反転は読むだけ |
+| 回転・重なり順・位置関係・代替テキスト | ✓ | ✓ `object` | ✓ `rotation`・`zOrder`・`placement`。`alternativeText` は ✗、反転は読むだけ |
 | 影・光彩・反射 | ✓ | ✓ `object` | ✗ |
 | コントロールの値・リンクするセル・入力範囲 | ✓ | ✓ `object` | ✓ `ControlFormat`・`OLEObject` |
 | マクロの登録 | ✓ | ✓ `macro` | ✓ `Shape.onAction` |
 | 図形の複製、文字・位置で図形を選ぶ | ✗ | ✓ `duplicate`・`object` などの `find` | ✗ `Shape.duplicate` |
 | グラフの挿入・変更（種類・データ・タイトル・凡例） | ✓ 挿入 → グラフ、図形の書式 → グラフ（グラフの種類の変更・データの選択・グラフ タイトル・凡例） | ✓ `chart` | ✓ `ChartObjects.add`・`Shapes.addChart2` / `addChart`・`Chart`（`chartType`・`setSourceData`・`hasTitle` / `chartTitle`・`hasLegend` / `legend`・`seriesCollection`）。ブックに保存する。集合縦棒・折れ線・円・散布図など 25 種類（3-D・株価・複合グラフなどは ✗） |
-| 図形・コントロールの名前の変更 | ✓ 右のペインの「コード」の名前 | ✓ `object` の `rename` | △ `Shape.name`（実行中だけ） |
+| 図形・コントロールの名前の変更 | ✓ 右のペインの「コード」の名前 | ✓ `object` の `rename` | ✓ `Shape.name` |
 
 ### シート・ブック
 
@@ -140,7 +140,7 @@ Excel を使わずにブックを操作する入口は 3 つあります。同�
 
 上の表から、揃えるための作業を取り出したものです。優先度と状態は [ROADMAP](ROADMAP.md#3-つの入口を揃える) に置きます。
 
-1. **互換レイヤーに無い編集（シートプレビューと `ras book edit` にはある）:** テーブルの作成と変更（`ListObjects.add` など。読むのはできる）、カラー スケール・データ バー・アイコン セットの条件付き書式の追加。互換レイヤーで追加した図形・コントロールと回転・重なり順は、実行中だけでブックに保存しない（グラフは保存する。保存のときに `ras book edit` の `chart` と同じ編集をファイルに行う）。同じ編集の実装（`crates/ras-workbook` の `book` と `patch`）があるので、互換レイヤーのメンバーから呼ぶ。
+1. **互換レイヤーに無い編集（シートプレビューと `ras book edit` にはある）:** テーブルの作成と変更（`ListObjects.add` など。読むのはできる）、カラー スケール・データ バー・アイコン セットの条件付き書式の追加。互換レイヤーで追加・削除・変更した図形・コントロールとグラフは、保存のときに `ras book edit` の同じ編集（`shape`・`picture`・`control`・`activeX`・`object`・`chart`）をファイルに行う（グループの中の図形の変更と、ActiveX コントロールのキャプション・値は保存しない）。同じ編集の実装（`crates/ras-workbook` の `book` と `patch`）があるので、互換レイヤーのメンバーから呼ぶ。
 2. **CLI に無いもの（シートプレビューにはある）:** 置換。
 3. **`ras book dump` / `diff` が出さないもの:** 配置などの書式、図形の書式（塗りつぶし・線など）、グラフの書式（色・軸の設定など）。
 4. **CLI の入口が分かれているもの:** シートの追加・複製・削除・名前の変更は `ras sheet`（`objects/` のファイルも変える）と `ras book edit --op sheet`（ブックだけ）、セルの編集は `--set` などのフラグと `--op` の 2 通りがある。使い分けは `ras book edit --help`・`ras sheet --help` と [ブックを編集する](site/guide/book-edit.md#どれを使うか) に書き、プロジェクトのブックに `--op sheet` を使うと警告を出す。
