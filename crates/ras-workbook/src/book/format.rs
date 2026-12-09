@@ -37,14 +37,19 @@ pub(crate) fn locked(p: &umya_spreadsheet::Protection) -> bool {
     p.locked()
 }
 
-/// The width of a column as the file has it, of a `ColumnWidth` (ECMA-376 18.3.1.13).
+/// The width of a column as the file has it, of a `ColumnWidth` (ECMA-376 18.3.1.13): its
+/// pixels in digits (a column under a character is narrowed with its padding).
 pub(super) fn width_to_file(chars: f64) -> f64 {
+    if chars < 1.0 {
+        return (width_px(chars) / DIGIT_WIDTH * 256.0).trunc() / 256.0;
+    }
     ((chars * DIGIT_WIDTH + CELL_PADDING) / DIGIT_WIDTH * 256.0).trunc() / 256.0
 }
 
-/// The `ColumnWidth` of a width of the file.
+/// The `ColumnWidth` of a width of the file: Excel draws the column as many pixels as the
+/// width in digits (rounded), the padding in them (1 for a width of 1: 8 pixels, 0.62).
 pub(super) fn width_from_file(width: f64) -> f64 {
-    (((width * DIGIT_WIDTH - CELL_PADDING) / DIGIT_WIDTH * 100.0 + 0.5).trunc() / 100.0).max(0.0)
+    width_of_px((width * DIGIT_WIDTH + 0.5).trunc())
 }
 
 /// The width in pixels at 100% of a column `chars` (`ColumnWidth`) wide, as Excel draws it: the

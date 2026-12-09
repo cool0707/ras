@@ -3626,6 +3626,63 @@ export function go() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `TextFrame.HorizontalOverflow` / `VerticalOverflow` / `AutoSize` and `TextFrame2.AutoSize`
+/// of the stand-in: as the file has them (`ras book edit`'s `textOverflow`, `textAutoFit`), and
+/// as Excel 2021 adds a shape (clipped both ways, not sized to its text).
+#[test]
+fn the_stand_in_reads_and_sets_the_overflow_of_shapes_text() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("standin-overflow", &mut sales(), &[]);
+    let ops = r##"[{"op":"shape","sheet":"Sheet1","shape":"rect","at":"E2","text":"あ"},{"op":"object","sheet":"Sheet1","name":"正方形/長方形 1","textOverflow":true,"textAutoFit":true}]"##;
+    let (code, _, err) = ras(&dir, &["book", "edit", "Book.xlsx", "--op", ops]);
+    assert_eq!(code, 0, "{err}");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"function d(s: Excel.Shape): string {
+    const t: any = s.textFrame;
+    const t2: any = s.textFrame2;
+    return `${t.horizontalOverflow} ${t.verticalOverflow} ${t.autoSize} ${t2.autoSize}`;
+}
+
+export function go() {
+    const ws = Sheet1;
+    debug.print(d(ws.shapes(1)));
+    const s = ws.shapes.addShape(msoShapeRectangle, 10, 20, 100, 50);
+    debug.print(d(s));
+    const t: any = s.textFrame;
+    t.horizontalOverflow = 0;
+    t.verticalOverflow = 2;
+    const t2: any = s.textFrame2;
+    t2.autoSize = 1;
+    debug.print(d(s));
+    // Sized to its text, as Excel sizes it (3 lines: 47.95 points): its top where it is.
+    t2.textRange.text = "L1\rL2\rL3";
+    debug.print(`${s.top} ${Math.round(s.height * 10) / 10} ${s.width}`);
+    try { t.verticalOverflow = 3; debug.print("3 ok"); } catch (e) { debug.print(`3 ${e.code}`); }
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "0 0 true 1",
+            "1 1 false 0",
+            "0 2 true 1",
+            "20 47.9 100",
+            "3 1004"
+        ],
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `Range.AutoFill`, `FillUp` / `FillLeft`, `Replace` and `Characters` of the stand-in, with the
 /// `Change` events, as Excel 2021 does them.
 #[test]
@@ -4489,7 +4546,10 @@ fn the_stand_in_moves_page_breaks_as_excel_does() {
     if !has_node() {
         return;
     }
-    let dir = project("standin-breakmove", &mut sales(), &[]);
+    // (A workbook of 游ゴシック, as Excel makes it: what the breaks below were measured on.)
+    let mut book = sales();
+    book.set_default_font("游ゴシック", 11.0);
+    let dir = project("standin-breakmove", &mut book, &[]);
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
         dir.join("src/main.ras"),

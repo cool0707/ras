@@ -103,6 +103,14 @@ impl JsBook {
         Ok(ras_workbook::view::picture_size(&data).map(|(w, h)| vec![w, h]))
     }
 
+    /// The size of the text of a shape in points ([width, height]), as Excel sizes the shape to
+    /// it (`ras_workbook::book::text_box_size`; `wrap`: the width it is wrapped in).
+    #[napi]
+    pub fn text_size(text: String, font: String, size: f64, wrap: Option<f64>) -> Vec<f64> {
+        let (w, h) = book::text_box_size(&text, &font, size, wrap);
+        vec![w, h]
+    }
+
     /// Whether the engine has a worksheet function.
     #[napi]
     pub fn is_function(name: String) -> bool {

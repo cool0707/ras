@@ -32,6 +32,7 @@ export interface WasmBookClass {
     methods(): string;
     controls(data: Uint8Array, sheets: string): string;
     shapes(data: Uint8Array, sheets: string): string;
+    textSize(text: string, font: string, size: number, wrap?: number | null): Float64Array | number[];
 }
 
 export const ROOT = "/project";
@@ -72,6 +73,8 @@ export function bookAddon(Book: WasmBookClass, fs: MemFs, held?: Map<string, Was
             controls: (p: string, sheets: string[]) => JSON.parse(Book.controls(new Uint8Array(fs.readFileSync(p) as Buffer), JSON.stringify(sheets))),
             // The drawing objects of the sheets (pictures, shapes, charts) and the cells they are on.
             shapes: (p: string, sheets: string[]) => JSON.parse(Book.shapes(new Uint8Array(fs.readFileSync(p) as Buffer), JSON.stringify(sheets))),
+            // The size of a shape's text in points, as Excel sizes the shape to it.
+            textSize: (text: string, font: string, size: number, wrap: number | null) => [...Book.textSize(String(text), String(font), Number(size), wrap ?? undefined)],
         },
     };
 }

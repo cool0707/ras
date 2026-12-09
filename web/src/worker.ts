@@ -4,7 +4,7 @@
 // Dialogs: when the page is cross-origin isolated (see sw.js), the worker waits on a shared
 // buffer while the page shows the dialog; otherwise they get the answers `ras run` gives.
 
-import init, { Book, set_language as setLanguage } from "../pkg/ras_wasm.js";
+import init, { Book, setFontDigits, set_language as setLanguage } from "../pkg/ras_wasm.js";
 import { setLang } from "./i18n";
 import { runJob, ServeSession, type Ask, type Dialog, type FileHost, type FormChannel, type RunJob, type ServeReply, type ServeSnapshot, type ServeView, type WasmBookClass } from "./runtime/run";
 
@@ -30,7 +30,9 @@ export type ToWorker =
     /** The view mode: the project's workbook as a file, as the program has it now (answered by `bytes`). */
     | { type: "bytes"; id: number }
     /** The view mode: all the page draws of the workbook as it is now (answered by `view`). */
-    | { type: "view"; id: number; run: boolean };
+    | { type: "view"; id: number; run: boolean }
+    /** The widths of the digits of fonts the page measured (`{ name: em }` as JSON): the printed pages worked out with them. */
+    | { type: "fontDigits"; digits: string };
 export type FromWorker =
     | { type: "output"; stream: "stdout" | "stderr"; text: string }
     | { type: "dialog"; dialog: Dialog }
@@ -149,6 +151,14 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
             post({ type: "bytes", id: m.id, bytes }, bytes ? [bytes.buffer] : []);
         } catch (err) {
             post({ type: "bytes", id: m.id, bytes: null, error: message(err) });
+        }
+        return;
+    }
+    if (m.type === "fontDigits") {
+        try {
+            setFontDigits(m.digits);
+        } catch {
+            // (Worked out as before.)
         }
         return;
     }

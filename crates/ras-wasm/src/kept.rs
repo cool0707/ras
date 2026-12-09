@@ -232,10 +232,16 @@ impl Drawn {
     }
 }
 
-/// What the sheets kept were drawn with: the rows and columns, the controls.
+/// What the sheets kept were drawn with: the rows and columns, the controls, the widths of the
+/// fonts' digits the page told.
 pub(crate) fn drawn_key(limits: (u32, u32), controls: Option<&Json>) -> String {
     format!(
-        "{limits:?}\n{}",
-        controls.map(Json::to_string).unwrap_or_default()
+        "{limits:?}\n{}\n{}",
+        controls.map(Json::to_string).unwrap_or_default(),
+        FONTS_TOLD.load(std::sync::atomic::Ordering::Relaxed)
     )
 }
+
+/// How many times the page told the widths of the fonts' digits ([`crate::set_font_digits`]):
+/// a sheet drawn before is not taken again (its pages were worked out without them).
+pub(crate) static FONTS_TOLD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

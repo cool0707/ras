@@ -102,6 +102,9 @@
             }
             for (const [cls, x, y, w, h, columns, end] of [["h", b.x, b.y, b.w, 0, false, false], ["h", b.x, b.y + b.h, b.w, 0, false, true], ["v", b.x, b.y, 0, b.h, true, false], ["v", b.x + b.w, b.y, 0, b.h, true, true]])
                 grabs.push([`pbgrab edge ${cls}`, x, y, w, h, { kind: "edge", columns, end, area: index }]);
+            // (Its corners: both edges there at once.)
+            for (const [right, bottom] of [[false, false], [true, false], [false, true], [true, true]])
+                grabs.push([`pbgrab corner ${bottom ? "s" : "n"}${right ? "e" : "w"}`, right ? b.x + b.w : b.x, bottom ? b.y + b.h : b.y, 0, 0, { kind: "corner", right, bottom, area: index }]);
             put("pbarea", b.x, b.y, b.w, b.h);
             const spans = (starts, last) => starts.map((x, i) => [x, (i + 1 < starts.length ? starts[i + 1] : last + 1) - 1]);
             const rows = spans([a.r1, ...a.rows], a.r2);
@@ -117,8 +120,8 @@
         if (drags)
             for (const [cls, x, y, w, h, what] of grabs) {
                 const g = put(cls, x, y, w, h);
-                g.title = what.kind === "edge" ? T("ドラッグして印刷範囲を変更", "Drag to change the print area") : T("ドラッグして改ページを移動（範囲の外へドラッグすると解除）", "Drag to move the page break (off the area to remove it)");
-                g.addEventListener("mousedown", (e) => dragPageLine(e, v, p, what));
+                g.title = what.kind !== "break" ? T("ドラッグして印刷範囲を変更", "Drag to change the print area") : T("ドラッグして改ページを移動（範囲の外へドラッグすると解除）", "Drag to move the page break (off the area to remove it)");
+                g.addEventListener("mousedown", (e) => (what.kind === "corner" ? dragPageCorner : dragPageLine)(e, v, p, what));
             }
     }
     // 改ページ プレビュー: a break, or an edge of an area printed, dragged to another row or
@@ -197,6 +200,77 @@
         document.addEventListener("mouseup", up);
         document.addEventListener("keydown", key, true);
         document.body.classList.add("pbdragging", columns ? "v" : "h");
+        show();
+    }
+
+    // 改ページ プレビュー: a corner of an area printed dragged, as in Excel: the two edges that
+    // meet there go to the row and column it is dragged to (not past the other edges).
+    function dragPageCorner(e, v, p, what) {
+        if (e.button !== 0 || busy) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (entry) commit(null);
+        if (entry) return;
+        const a = p.areas[what.area];
+        const sheet = v.sheet;
+        // Where each column and row starts, from the first one drawn to after the last.
+        const starts = (columns) => {
+            const count = columns ? v.ncols : v.nrows;
+            const out = [columns ? columnLeft(v, 0) : rowTop(v, 0)];
+            for (let i = 0; i < count; i++) out.push(out[i] + Math.max(0, (columns ? width : height)(sheet, i)));
+            return out;
+        };
+        const [xs, ys] = [starts(true), starts(false)];
+        const nearest = (list, pos) => {
+            let best = 0;
+            for (let i = 1; i < list.length; i++) if (Math.abs(list[i] - pos) < Math.abs(list[best] - pos)) best = i;
+            return best;
+        };
+        // The area as it is with the corner at the line `col`, `row` (the line after the last
+        // column, row of the area when it is the right, bottom corner).
+        const areaAt = (col, row) => ({
+            c1: what.right ? a.c1 : Math.min(a.c2, col),
+            c2: what.right ? Math.max(a.c1, col - 1) : a.c2,
+            r1: what.bottom ? a.r1 : Math.min(a.r2, row),
+            r2: what.bottom ? Math.max(a.r1, row - 1) : a.r2,
+        });
+        const from = [what.right ? a.c2 + 1 : a.c1, what.bottom ? a.r2 + 1 : a.r1];
+        let [col, row] = from;
+        const guide = v.pages.appendChild(el("div", "pbguide box"));
+        const show = () => {
+            const n = areaAt(col, row);
+            Object.assign(guide.style, { left: `${xs[n.c1]}px`, top: `${ys[n.r1]}px`, width: `${xs[n.c2 + 1] - xs[n.c1]}px`, height: `${ys[n.r2 + 1] - ys[n.r1]}px` });
+        };
+        const move = (ev) => {
+            const r = v.wrap.getBoundingClientRect();
+            const k = v.wrap.offsetWidth ? r.width / v.wrap.offsetWidth : 1;
+            col = nearest(xs, (ev.clientX - r.left) / k);
+            row = nearest(ys, (ev.clientY - r.top) / k);
+            show();
+        };
+        const cursor = what.right === what.bottom ? "nwse" : "nesw";
+        const stop = (ev, cancel) => {
+            document.removeEventListener("mousemove", move);
+            document.removeEventListener("mouseup", up);
+            document.removeEventListener("keydown", key, true);
+            document.body.classList.remove("pbdragging", cursor);
+            guide.remove();
+            if (cancel || (col === from[0] && row === from[1])) return;
+            const now = areaAt(col, row);
+            const text = (x) => `${address(x.r1, x.c1)}:${address(x.r2, x.c2)}`;
+            postEdit([{ op: "printArea", sheet: sheet.name, range: p.areas.map((x, i) => text(i === what.area ? now : x)).join(" ") }]);
+        };
+        const up = (ev) => stop(ev, false);
+        const key = (ev) => {
+            if (ev.key !== "Escape") return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            stop(ev, true);
+        };
+        document.addEventListener("mousemove", move);
+        document.addEventListener("mouseup", up);
+        document.addEventListener("keydown", key, true);
+        document.body.classList.add("pbdragging", cursor);
         show();
     }
 

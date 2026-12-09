@@ -756,6 +756,23 @@ pub fn read_web(bytes: &[u8]) -> String {
 
 /// The workbook `saved` (the stand-in's `Book.toBytes` of the workbook `original` was read
 /// from) with the embedded sources and the ribbon of `original` kept: what RAS on web saves.
+/// The widths of the widest digits of fonts (`{"name": em}`), as the page measured them in the
+/// browser: the printed pages worked out from then on take them (the columns print as wide as
+/// the digits are).
+#[wasm_bindgen(js_name = setFontDigits)]
+pub fn set_font_digits(digits: &str) -> Result<(), JsError> {
+    let map: std::collections::HashMap<String, f64> =
+        serde_json::from_str(digits).map_err(|e| {
+            err(trf!(
+                "フォントの幅を読み取れません: {e}",
+                "Cannot read the widths of the fonts: {e}"
+            ))
+        })?;
+    ras_workbook::book::set_font_digits(&map);
+    kept::FONTS_TOLD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
 #[wasm_bindgen(js_name = keepParts)]
 pub fn keep_parts(original: &[u8], saved: &[u8]) -> Result<Vec<u8>, JsError> {
     ras_ovba::carry_parts(original, saved).map_err(|e| err(e.to_string()))
@@ -1059,6 +1076,14 @@ impl Book {
     #[wasm_bindgen(js_name = isFunction)]
     pub fn is_function(name: &str) -> bool {
         book::Book::is_function(name)
+    }
+
+    /// The size of the text of a shape in points (`[width, height]`), as Excel sizes the shape
+    /// to it (`wrap`: the width it is wrapped in).
+    #[wasm_bindgen(js_name = textSize)]
+    pub fn text_size(text: &str, font: &str, size: f64, wrap: Option<f64>) -> Vec<f64> {
+        let (w, h) = book::text_box_size(text, font, size, wrap);
+        vec![w, h]
     }
 
     /// The names of the program's `@udf` functions, which the formulas of the workbooks opened

@@ -10,7 +10,7 @@
 // The macros run only after the user enables them (the trust bar), and in a worker that the
 // service worker (sw.js) gives a Content-Security-Policy without network access.
 
-import init, { compile, editBook, editLive, forgetLive, keepParts, liveBytes, rasVersion, readWeb, release, set_language as setLanguage, sheetCodeNames, sheetControls, takeEditPatch, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageSheets, viewRunData } from "../../pkg/ras_wasm.js";
+import init, { compile, editBook, editLive, forgetLive, keepParts, liveBytes, rasVersion, readWeb, release, setFontDigits, set_language as setLanguage, sheetCodeNames, sheetControls, takeEditPatch, takeLiveData, undoLive, viewPageData, viewPageFirst, viewPageOf, viewPageSheets, viewRunData } from "../../pkg/ras_wasm.js";
 import type { RuntimeMessage } from "../../../editors/vscode/src/formRunner/protocol";
 import { FormPanels } from "../forms";
 import { lang, t, translatePage } from "../i18n";
@@ -1531,6 +1531,26 @@ async function bookMessage(m: { type?: string; ops?: unknown; url?: string; run?
         if (session !== s) return;
         if (r.exited) return endSession(t("マクロのプログラムが終了しました。", "The program of the macros ended."));
         changed(s, r.reply, r.snapshot, frame);
+        return;
+    }
+    if (m.type === "fontDigits") {
+        // The width of the digits of the workbook's font, as the page draws it: the printed
+        // pages worked out again with it (by the program's worker too, while it runs).
+        if (!m.digits || typeof m.digits !== "object") return;
+        const digits = JSON.stringify(m.digits);
+        try {
+            setFontDigits(digits);
+        } catch {
+            return;
+        }
+        const s = session;
+        if (s) {
+            if (!s.dead) s.worker.postMessage({ type: "fontDigits", digits } satisfies ToWorker);
+            void redrawSession(s);
+            return;
+        }
+        drawn = null;
+        renderBook();
         return;
     }
     if (m.type === "redraw") {

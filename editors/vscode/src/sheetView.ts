@@ -34,7 +34,7 @@ import * as vscode from "vscode";
 import { build as buildJs, channel as runOutput, standInRun } from "./debug";
 import { FormHost } from "./formRunner/host";
 import type { SheetResult } from "./sheetCommands";
-import { rasEnv, t } from "./l10n";
+import { rasEnv, setFontDigits, t } from "./l10n";
 import { sheetOfRasFile } from "./sheetFile";
 import { findServerExecutable } from "./serverPath";
 import { isShapeMacro, macrosOf, moduleName, newMacroName, shapeHandlerText, shapeMacro, sheetControlEvents } from "./sheetEvents";
@@ -391,6 +391,28 @@ function receive(message: unknown): void {
 				void panel.webview.postMessage({ type: "fonts", names });
 			}
 		});
+		return;
+	}
+	if (type === "fontDigits") {
+		// The width of the digits of the workbook's font, as the page draws it: the printed
+		// pages worked out again with it (the workbook shown to edit).
+		const digits = (message as { digits?: unknown }).digits;
+		if (typeof digits === "object" && digits !== null && setFontDigits(digits as Record<string, unknown>)) {
+			queue = queue.then(async () => {
+				const what = shown;
+				if (panel === undefined || what === undefined || !what.editable || what.run !== undefined) {
+					return;
+				}
+				try {
+					const html = await page(what.root, what.file, undefined, undefined, undefined, what.sheet, true);
+					if (panel !== undefined && shown === what) {
+						panel.webview.html = html;
+					}
+				} catch {
+					// (Shown as it was.)
+				}
+			});
+		}
 		return;
 	}
 	if (type === "link") {

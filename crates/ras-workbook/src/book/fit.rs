@@ -90,6 +90,32 @@ impl Font {
     }
 }
 
+/// The size of the text of a shape in points, as Excel sizes the shape to it
+/// (テキストに合わせて図形のサイズを調整する; `TextFrame2.AutoSize`), estimated from its fonts
+/// (`font` for the letters, 游ゴシック for Japanese) and size: as wide as its widest line, unless
+/// wrapped in `wrap` points (then lines broken where they reach it), and as tall as its lines:
+/// at 11 points, 13.56 points a line of letters, 18.61 one with Japanese (as Excel 2021 sizes a
+/// shape to its text, in Calibri and 游ゴシック).
+pub fn text_box_size(text: &str, font: &str, size: f64, wrap: Option<f64>) -> (f64, f64) {
+    let size = if size > 0.0 { size } else { 11.0 };
+    let (_, half, full) = metrics(font);
+    let width = |line: &str| -> f64 {
+        line.chars()
+            .map(|c| size * if wide(c) { full } else { half })
+            .sum()
+    };
+    let paragraphs: Vec<&str> = text.split(['\n', '\r']).collect();
+    let widest = paragraphs.iter().map(|p| width(p)).fold(0.0, f64::max);
+    let lines: f64 = match wrap {
+        Some(room) if room > 0.0 => paragraphs
+            .iter()
+            .map(|p| (width(p) / room).ceil().max(1.0))
+            .sum(),
+        _ => paragraphs.len() as f64,
+    };
+    (widest, lines * size * 13.56 / 11.0)
+}
+
 impl Book {
     /// The rows (`columns`: the columns) of `r` fit to what the cells of `r` show, as
     /// `Range.AutoFit` does: a row as tall as its tallest font (times the lines of wrapped text),

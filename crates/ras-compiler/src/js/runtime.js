@@ -1062,7 +1062,7 @@ function bookClass(addon) {
         fromBytes: (data) => (nameUdfs(), wrap(B.fromBytes(data))),
         create: () => (nameUdfs(), wrap(B.create())),
     };
-    for (const k of ["isFunction", "controls", "shapes", "addedObject", "pictureSize", "links"]) {
+    for (const k of ["isFunction", "controls", "shapes", "addedObject", "pictureSize", "links", "textSize"]) {
         if (typeof B[k] === "function") Book[k] = (...args) => B[k](...args);
     }
     return { Book };

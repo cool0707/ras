@@ -4,13 +4,17 @@
 //! the paper (its size, orientation and margins, at the scale or fitted to the pages asked) is
 //! full.
 //!
-//! Excel lays the pages out with the printer's measure of the fonts; on Excel 2021 with A4 and
-//! the default margins, a column prints about 2.5% wider than the screen shows it, a row about
-//! 1.3% narrower (measured with `VPageBreaks` / `HPageBreaks` against widths of 1 to 30
-//! characters and heights of 5 to 100 points), and each row and column takes a whole number of
-//! the printer's dots (600 to the inch): with that, the pages and the scales Excel chooses when
+//! Excel lays the pages out with the printer's measure of the workbook's Normal font: a column
+//! prints wider or narrower than the screen shows it by as much as the font's digits are wider
+//! on paper than in the screen's pixels, a row by as much as its lines are taller (`RATIOS`:
+//! measured on Excel 2021 with `VPageBreaks` / `HPageBreaks`, the margin moved until a column or
+//! row no longer fits, against widths of 0.5 to 40 characters and heights of 6 to 75 points:
+//! ＭＳ Ｐゴシック 11 prints a column 0.922 times as wide, a row 0.908 times as tall; 游ゴシック
+//! 11, 1.022 and 0.986). Each column takes a whole number of the printer's dots (600 to the
+//! inch), and so does a row but in ＭＳ fonts: with that, the pages and the scales Excel chooses when
 //! a break is moved come out the same at 100% and at smaller scales. The breaks worked out here
-//! use those measures: near the edge of a page they can be a row or column off.
+//! use those measures: near the edge of a page they can be a row or column off (Excel's rows
+//! print a little taller or shorter by the scale, and with another printer its breaks move too).
 
 use gridcraft_core::{CellRef, RangeRef};
 use serde_json::{Value as Json, json};
@@ -39,18 +43,107 @@ pub(crate) fn paper(size: u32) -> (f64, f64) {
     }
 }
 
-/// How much wider a column prints, and a row narrower, than the screen shows them.
-const COLUMN_PRINTED: f64 = 1.025;
-const ROW_PRINTED: f64 = 0.987;
+/// How much wider a column prints, and a row taller, than the screen shows them, by the
+/// workbook's Normal font (the start of its name): (columns, rows). Others: [`drawn_as_ms`].
+const RATIOS: [(&str, f64, f64); 11] = [
+    ("ＭＳ", 0.922, 0.908),
+    ("MS ", 0.922, 0.908),
+    ("游ゴシック", 1.022, 0.986),
+    ("Yu Gothic", 1.022, 0.986),
+    ("游明朝", 1.002, 1.033),
+    ("Yu Mincho", 1.002, 1.033),
+    // (The grid's widths are those of 8 pixels to a digit, Excel's of メイリオ 9, of Calibri 7: of
+    // the grid's widths, 1.0145 and 1.076 of Excel's.)
+    ("Meiryo UI", 1.141, 0.995),
+    ("メイリオ", 1.141, 0.969),
+    ("Meiryo", 1.141, 0.969),
+    ("Calibri", 0.945, 0.968),
+    ("Arial", 1.022, 0.96),
+];
 
-/// The dots of the printer in a point: Excel lays the rows and columns out in whole dots (at
-/// 600 to the inch this gives the pages and the scales Excel 2021 chooses, at 100% and smaller).
+/// Whether a workbook in `font` prints as one in ＭＳ ゴシック: an ＭＳ font, or one of another
+/// Japanese name that is not in `RATIOS` (a font the computer does not have: Excel draws it in
+/// ＭＳ ゴシック, as with ＪＳゴシック; the others as 游ゴシック).
+fn drawn_as_ms(font: &str) -> bool {
+    let known = |starts: &[&str]| starts.iter().any(|start| font.starts_with(start));
+    known(&["ＭＳ", "MS "])
+        || (!font.is_ascii() && !RATIOS.iter().any(|(start, _, _)| font.starts_with(start)))
+}
+
+/// Whether the rows of a workbook in `font` are laid out in whole dots, as the columns are:
+/// those of ＭＳ fonts (and those drawn in them) print as tall as they measure, as Excel 2021
+/// lays them out; the others (游ゴシック) in whole dots.
+fn rows_in_dots(font: &str) -> bool {
+    !drawn_as_ms(font)
+}
+
+/// `RATIOS` of a font of `size` points; the columns' worked out of the width of its digits when
+/// it is known ([`font_digit`]).
+fn print_ratios(font: &str, size: f64) -> (f64, f64) {
+    let (c, r) = RATIOS
+        .iter()
+        .find(|(start, _, _)| font.starts_with(start))
+        .map(|(_, c, r)| (*c, *r))
+        .unwrap_or(if drawn_as_ms(font) {
+            (0.922, 0.908)
+        } else {
+            (1.022, 0.986)
+        });
+    (font_digit(font).map_or(c, |em| column_ratio(em, size)), r)
+}
+
+/// How much wider a column prints than the screen shows it, for a font whose widest digit is
+/// `em` wide, at `size` points: the digit in whole dots of the printer over the 8 pixels a digit
+/// takes on the screen (as the grid lays the columns out), and Excel's padding with it (0.25%:
+/// with it, ＭＳ Ｐゴシック gives 0.922, 游ゴシック 1.022, 游明朝 1.002, メイリオ 1.015, Arial
+/// 1.022, as Excel 2021 prints them).
+fn column_ratio(em: f64, size: f64) -> f64 {
+    (em * size * DOTS).ceil() / DOTS / (8.0 * 0.75) * 1.0025
+}
+
+/// The widths of the widest digit of fonts (in em), as the page measures them in the browser
+/// that draws them (a font the computer does not have: of the font drawn in its place, as Excel
+/// does), given by the host ([`set_font_digits`], or `RAS_FONT_DIGITS`: `{"name": em}`).
+static FONT_DIGITS: std::sync::Mutex<Option<std::collections::HashMap<String, f64>>> =
+    std::sync::Mutex::new(None);
+
+/// Keeps the widths of the digits of fonts the page measured (`{name: em}`), for the pages
+/// worked out from then on: the columns print as wide as they take.
+pub fn set_font_digits(digits: &std::collections::HashMap<String, f64>) {
+    let mut kept = FONT_DIGITS.lock().unwrap_or_else(|e| e.into_inner());
+    let map = kept.get_or_insert_with(Default::default);
+    for (name, em) in digits {
+        if em.is_finite() && *em > 0.0 {
+            map.insert(name.clone(), *em);
+        }
+    }
+}
+
+/// The width of the widest digit of `font` (em), when the page measured it.
+pub fn font_digit(font: &str) -> Option<f64> {
+    if let Some(em) = FONT_DIGITS
+        .lock()
+        .ok()
+        .and_then(|k| k.as_ref().and_then(|m| m.get(font).copied()))
+    {
+        return Some(em);
+    }
+    let env = std::env::var("RAS_FONT_DIGITS").ok()?;
+    let map: std::collections::HashMap<String, f64> = serde_json::from_str(&env).ok()?;
+    map.get(font)
+        .copied()
+        .filter(|em| em.is_finite() && *em > 0.0)
+}
+
+/// The dots of the printer in a point: Excel lays the columns out in whole dots (at 600 to the
+/// inch this gives the pages and the scales Excel 2021 chooses, at 100% and smaller).
 const DOTS: f64 = 600.0 / 72.0;
 
 /// The starts of the pages after the first along `lines` (from `first` to `last`), each
 /// `size` long at 100% and printed at `scale`, on pages `room` long; `manual`: where a page
 /// starts by hand; `titles`: the lines repeated (印刷タイトル) on the pages that start after
-/// them, which take their room.
+/// them, which take their room; `whole`: each line in whole dots (the columns).
+#[allow(clippy::too_many_arguments)]
 fn starts(
     first: u32,
     last: u32,
@@ -59,8 +152,12 @@ fn starts(
     scale: f64,
     manual: &[u32],
     titles: Option<(u32, u32)>,
+    whole: bool,
 ) -> Vec<u32> {
-    let dots = |i: u32| (size(i) * scale * DOTS).round();
+    let dots = |i: u32| {
+        let d = size(i) * scale * DOTS;
+        if whole { d.round() } else { d }
+    };
     let room = room * DOTS;
     let repeated: f64 = titles.map_or(0.0, |(a, b)| (a..=b).map(dots).sum());
     let room_from = |start: u32| match titles {
@@ -100,6 +197,10 @@ struct Layout {
     title_rows: Option<(u32, u32)>,
     title_cols: Option<(u32, u32)>,
     across: bool,
+    /// How much wider (taller) the columns (rows) print than the screen shows them.
+    ratio: (f64, f64),
+    /// Whether the rows take whole dots ([`rows_in_dots`]).
+    whole_rows: bool,
 }
 
 /// What moving a page break does (`Book::plan_break_move`): the breaks set by hand taken away,
@@ -112,12 +213,13 @@ pub struct BreakMove {
     pub scale: Option<u32>,
 }
 
-/// The printed width of column `c` (height of row `r`) in points at 100%.
-fn printed(sizes: &Sizes, columns: bool, i: u32) -> f64 {
+/// The printed width of column `c` (height of row `r`) in points at 100% (`ratio`:
+/// `print_ratios`).
+fn printed(sizes: &Sizes, ratio: (f64, f64), columns: bool, i: u32) -> f64 {
     if columns {
-        sizes.w(i) * 0.75 * COLUMN_PRINTED
+        sizes.w(i) * 0.75 * ratio.0
     } else {
-        sizes.h(i) * 0.75 * ROW_PRINTED
+        sizes.h(i) * 0.75 * ratio.1
     }
 }
 
@@ -144,6 +246,8 @@ fn fitting_scale(sizes: &[f64], room: f64) -> u32 {
 impl Book {
     fn layout(&self, si: usize, used: Option<RangeRef>, sizes: &Sizes) -> Option<Layout> {
         let ws = self.file.sheet(si).ok()?;
+        let (font, size) = self.default_font();
+        let ratio = print_ratios(&font, size);
         let areas: Vec<RangeRef> = {
             let given: Vec<RangeRef> = self
                 .print_area(si)
@@ -191,14 +295,54 @@ impl Book {
         let (wide, tall) = fit.unwrap_or((0, 0));
         let manual_rows = kept(tall, manual(ws.row_breaks().break_list()));
         let manual_cols = kept(wide, manual(ws.column_breaks().break_list()));
+        let (title_rows, title_cols) = self.print_titles(si);
+        // Fitted to pages one way, as many as it takes the other: the breaks set by hand that
+        // way stay, and what comes before each of them (with the titles repeated on it) is made
+        // to fit on a page, as Excel does it (no break of its own before one set by hand).
+        let pieces = |first: u32,
+                      last: u32,
+                      manual: &[u32],
+                      titles: Option<(u32, u32)>,
+                      columns: bool|
+         -> Vec<f64> {
+            let size = |i: u32| printed(sizes, ratio, columns, i);
+            let mut starts: Vec<u32> = vec![first];
+            starts.extend(manual.iter().copied().filter(|m| *m > first && *m <= last));
+            starts
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| i + 1 < starts.len())
+                .map(|(i, &from)| {
+                    let to = starts[i + 1] - 1;
+                    let repeated: f64 = titles
+                        .filter(|(_, end)| from > *end)
+                        .map_or(0.0, |(a, b)| (a..=b).map(size).sum());
+                    (from..=to).map(size).sum::<f64>() + repeated
+                })
+                .collect()
+        };
         let scale = if fit.is_some() {
             let mut s: f64 = 1.0;
             for a in &areas {
+                if wide == 0 {
+                    for w in pieces(a.start.col, a.end.col, &manual_cols, title_cols, true) {
+                        if w > 0.0 {
+                            s = s.min(room_w / w);
+                        }
+                    }
+                }
+                if tall == 0 {
+                    for h in pieces(a.start.row, a.end.row, &manual_rows, title_rows, false) {
+                        if h > 0.0 {
+                            s = s.min(room_h / h);
+                        }
+                    }
+                }
                 let w: f64 = (a.start.col..=a.end.col)
-                    .map(|c| printed(sizes, true, c))
+                    .map(|c| printed(sizes, ratio, true, c))
                     .sum();
                 let h: f64 = (a.start.row..=a.end.row)
-                    .map(|r| printed(sizes, false, r))
+                    .map(|r| printed(sizes, ratio, false, r))
                     .sum();
                 if wide > 0 && w > 0.0 {
                     s = s.min(room_w * f64::from(wide) / w);
@@ -214,7 +358,6 @@ impl Book {
                 _ => 1.0,
             }
         };
-        let (title_rows, title_cols) = self.print_titles(si);
         Some(Layout {
             areas,
             room: (room_w, room_h),
@@ -225,6 +368,8 @@ impl Book {
             title_rows,
             title_cols,
             across: setup.page_order() == "overThenDown",
+            ratio,
+            whole_rows: rows_in_dots(&font),
         })
     }
 
@@ -238,8 +383,8 @@ impl Book {
     /// fitted to, 0 for as many as it takes). None: nothing to print.
     pub(crate) fn pages(&self, si: usize, used: Option<RangeRef>, sizes: &Sizes) -> Option<Json> {
         let l = self.layout(si, used, sizes)?;
-        let width = |c: u32| printed(sizes, true, c);
-        let height = |r: u32| printed(sizes, false, r);
+        let width = |c: u32| printed(sizes, l.ratio, true, c);
+        let height = |r: u32| printed(sizes, l.ratio, false, r);
         let list: Vec<Json> = l
             .areas
             .iter()
@@ -249,8 +394,8 @@ impl Book {
                     "c1": a.start.col,
                     "r2": a.end.row,
                     "c2": a.end.col,
-                    "rows": starts(a.start.row, a.end.row, height, l.room.1, l.scale, &l.manual_rows, l.title_rows),
-                    "cols": starts(a.start.col, a.end.col, width, l.room.0, l.scale, &l.manual_cols, l.title_cols),
+                    "rows": starts(a.start.row, a.end.row, height, l.room.1, l.scale, &l.manual_rows, l.title_rows, l.whole_rows),
+                    "cols": starts(a.start.col, a.end.col, width, l.room.0, l.scale, &l.manual_cols, l.title_cols, true),
                 })
             })
             .collect();
@@ -260,7 +405,10 @@ impl Book {
             "manualCols": l.manual_cols,
             "across": l.across,
             "scale": l.scale,
-            "printed": [COLUMN_PRINTED, ROW_PRINTED],
+            "printed": [l.ratio.0, l.ratio.1],
+            // The width of the Normal font's digits the columns were worked out with (null: by
+            // the table): the page measures it and gives it when it is another.
+            "digit": font_digit(&self.default_font().0),
             "room": [l.room.0, l.room.1],
             "fit": l.fit.map(|(w, t)| json!([w, t])),
         }))
@@ -312,7 +460,7 @@ impl Book {
             )
             .into());
         }
-        let size = |i: u32| printed(&sizes, columns, i);
+        let size = |i: u32| printed(&sizes, l.ratio, columns, i);
         let (room, manual, titles) = if columns {
             (l.room.0, &l.manual_cols, l.title_cols)
         } else {
@@ -325,7 +473,16 @@ impl Book {
             } else {
                 (a.start.row, a.end.row)
             };
-            let at = starts(first, last, size, room, l.scale, manual, titles);
+            let at = starts(
+                first,
+                last,
+                size,
+                room,
+                l.scale,
+                manual,
+                titles,
+                columns || l.whole_rows,
+            );
             at.contains(&from).then_some((first, last, at))
         });
         let (first, last, at) = found.ok_or_else(none)?;
@@ -450,25 +607,30 @@ impl Book {
                 "manualCols": manual_cols,
             }));
         };
-        let list = |key: &str, manual: &str| -> Vec<Json> {
-            let by_hand: Vec<u64> = p[manual]
+        // (Those set by hand outside the area too: all of them on a sheet with a print area,
+        // else those up to the line after the last one used, as Excel lists them.)
+        let print_area = !self.print_area(si).is_empty();
+        let list = |key: &str, all: &[u32], end: &str| -> Vec<Json> {
+            let end = p["areas"][0][end].as_u64().unwrap_or(0) + 1;
+            let mut at: Vec<u64> = p["areas"][0][key]
                 .as_array()
                 .map(|a| a.iter().filter_map(Json::as_u64).collect())
                 .unwrap_or_default();
-            p["areas"][0][key]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Json::as_u64)
-                        .map(|x| json!([x, by_hand.contains(&x)]))
-                        .collect()
-                })
-                .unwrap_or_default()
+            at.extend(
+                all.iter()
+                    .map(|m| u64::from(*m))
+                    .filter(|m| print_area || *m <= end),
+            );
+            at.sort();
+            at.dedup();
+            at.into_iter()
+                .map(|x| json!([x, all.iter().any(|m| u64::from(*m) == x)]))
+                .collect()
         };
         let area = &p["areas"][0];
         Ok(json!({
-            "rows": list("rows", "manualRows"),
-            "cols": list("cols", "manualCols"),
+            "rows": list("rows", &manual_rows, "r2"),
+            "cols": list("cols", &manual_cols, "c2"),
             "at": [area["r1"], area["c1"]],
             "manualRows": manual_rows,
             "manualCols": manual_cols,
@@ -522,10 +684,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn columns_print_as_wide_as_the_fonts_digits() {
+        // The widths of the digits (em, as the fonts have them) give what Excel 2021 printed.
+        let near = |em: f64, excel: f64| (column_ratio(em, 11.0) - excel).abs() < 0.002;
+        assert!(near(0.5, 0.922), "ＭＳ Ｐゴシック");
+        assert!(near(0.5562, 1.022), "游ゴシック");
+        assert!(near(0.542, 1.002), "游明朝");
+        // (Of the grid's 8 pixels to a digit: 1.0145 of Excel's 9.)
+        assert!(near(0.6211, 1.0145 * 9.0 / 8.0), "メイリオ");
+        // A font the computer does not have, of a Japanese name, prints as ＭＳ ゴシック.
+        assert_eq!(
+            print_ratios("ＪＳゴシック", 11.0),
+            print_ratios("ＭＳ ゴシック", 11.0)
+        );
+        assert!(!rows_in_dots("ＪＳゴシック") && rows_in_dots("游ゴシック"));
+        assert_eq!(print_ratios("Unknown Sans", 11.0), (1.022, 0.986));
+    }
+
+    #[test]
     fn pages_break_where_excel_breaks_them() {
         // A4 and the default margins: 39 rows of 18.75pt and 8 columns of 8.38 characters a
         // page, as Excel 2021 lays them out.
         let mut b = Book::new_book();
+        // (A workbook of 游ゴシック, as Excel makes it: what the breaks below were measured on.)
+        b.file.set_default_font("游ゴシック", 11.0);
         let fmt = b.file.sheet_mut(0).unwrap().sheet_format_properties_mut();
         fmt.set_default_row_height(18.75);
         fmt.set_default_column_width(8.38);
@@ -559,6 +741,8 @@ mod tests {
     /// 40, 79, 118 and the columns I, Q (Excel 2021).
     fn long_sheet() -> Book {
         let mut b = Book::new_book();
+        // (A workbook of 游ゴシック, as Excel makes it: what the breaks below were measured on.)
+        b.file.set_default_font("游ゴシック", 11.0);
         let fmt = b.file.sheet_mut(0).unwrap().sheet_format_properties_mut();
         fmt.set_default_row_height(18.75);
         fmt.set_default_column_width(8.38);
@@ -738,6 +922,8 @@ mod tests {
         // A4 across with a row of titles and 120 rows of 18.75pt: Excel 2021 starts the pages at
         // the rows 27, 52, 77 and 102 (25 rows under the title repeated, 26 on the first page).
         let mut b = Book::new_book();
+        // (A workbook of 游ゴシック, as Excel makes it: what the breaks below were measured on.)
+        b.file.set_default_font("游ゴシック", 11.0);
         let fmt = b.file.sheet_mut(0).unwrap().sheet_format_properties_mut();
         fmt.set_default_row_height(18.75);
         fmt.set_default_column_width(8.38);

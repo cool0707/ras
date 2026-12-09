@@ -1578,7 +1578,8 @@ fn effect_xml(kind: &str, old: Option<&str>, e: &Effect, p: &str) -> Option<Stri
 }
 
 /// The text box of a shape changed (its `bodyPr`): the vertical alignment, the wrapping, the
-/// margins. A shape without a text body gets one, empty.
+/// margins, the text let out of the shape or not, the shape sized to its text or not. A shape
+/// without a text body gets one, empty.
 fn text_box(
     doc: &str,
     obj: &El,
@@ -1586,7 +1587,13 @@ fn text_box(
     change: &ObjectChange,
     edits: &mut Edits,
 ) -> Result<()> {
-    if change.text_anchor.is_none() && change.text_wrap.is_none() && change.inset.is_none() {
+    if change.text_anchor.is_none()
+        && change.text_wrap.is_none()
+        && change.inset.is_none()
+        && change.horz_overflow.is_none()
+        && change.vert_overflow.is_none()
+        && change.text_auto_fit.is_none()
+    {
         return Ok(());
     }
     if obj.local() != "sp" {
@@ -1603,6 +1610,12 @@ fn text_box(
     if let Some(w) = change.text_wrap {
         attrs.push(("wrap", Some(if w { "square" } else { "none" }.into())));
     }
+    if let Some(v) = &change.vert_overflow {
+        attrs.push(("vertOverflow", Some(v.clone())));
+    }
+    if let Some(h) = &change.horz_overflow {
+        attrs.push(("horzOverflow", Some(h.clone())));
+    }
     if let Some(four) = change.inset {
         for (k, v) in ["lIns", "tIns", "rIns", "bIns"].into_iter().zip(four) {
             if let Some(pt) = v {
@@ -1618,14 +1631,18 @@ fn text_box(
                     "Cannot read the text format (bodyPr) of `{name}`"
                 ));
             };
-            edits.replace(pr.span(), with_attrs(&doc[pr.span()], &attrs));
+            let pr_text = with_attrs(&doc[pr.span()], &attrs);
+            edits.replace(pr.span(), with_auto_fit(&pr_text, change.text_auto_fit));
         }
         None => {
             // As a new shape's text body (centered), with what is set.
             let x = scan::prefix(obj.name);
-            let pr = with_attrs(
-                "<a:bodyPr vertOverflow=\"clip\" horzOverflow=\"clip\" rtlCol=\"0\" anchor=\"ctr\"/>",
-                &attrs,
+            let pr = with_auto_fit(
+                &with_attrs(
+                    "<a:bodyPr vertOverflow=\"clip\" horzOverflow=\"clip\" rtlCol=\"0\" anchor=\"ctr\"/>",
+                    &attrs,
+                ),
+                change.text_auto_fit,
             );
             let at = obj.children.last().map_or(obj.inner.end, |c| c.end);
             edits.insert(
@@ -1635,6 +1652,42 @@ fn text_box(
         }
     }
     Ok(())
+}
+
+/// A `bodyPr` (its text) with the shape sized to its text (`spAutoFit`) or not (`on`; None: as
+/// it is): an autofit it has (`spAutoFit`, `normAutofit`, `noAutofit`) taken away first; the new
+/// one after a text warp (`prstTxWarp`), as the schema orders them.
+fn with_auto_fit(text: &str, on: Option<bool>) -> String {
+    let Some(on) = on else {
+        return text.to_string();
+    };
+    let Some(el) = scan::tree(text, &[]) else {
+        return text.to_string();
+    };
+    let a = scan::prefix(el.name);
+    let fits = ["spAutoFit", "normAutofit", "noAutofit"];
+    let kids: Vec<&str> = el
+        .children
+        .iter()
+        .filter(|c| !fits.contains(&c.local()))
+        .map(|c| &text[c.span()])
+        .collect();
+    let mut inner: Vec<String> = kids.iter().map(|k| k.to_string()).collect();
+    if on {
+        let at = el
+            .children
+            .iter()
+            .filter(|c| !fits.contains(&c.local()))
+            .position(|c| c.local() == "prstTxWarp")
+            .map_or(0, |i| i + 1);
+        inner.insert(at, format!("<{a}spAutoFit/>"));
+    }
+    let open = open_tag(text, &el);
+    if inner.is_empty() {
+        format!("{}/>", open.trim_end_matches('>').trim_end_matches('/'))
+    } else {
+        format!("{open}{}</{}>", inner.concat(), el.name)
+    }
 }
 
 /// A preset geometry (`prstGeom`, its text) with adjust values set: those it has by the names
