@@ -41,6 +41,21 @@ pub(crate) fn moved(r: RangeRef, edit: &Edit) -> Option<RangeRef> {
     }
 }
 
+/// Whether cells inserted or deleted at `r` along `axis` are whole rows (columns), and
+/// everything the edit moves or removes.
+fn reach_of(r: RangeRef, axis: Axis) -> (bool, RangeRef) {
+    match axis {
+        Axis::Rows => (
+            r.is_full_rows(),
+            RangeRef::new(r.start, CellRef::new(MAX_ROWS - 1, r.end.col)),
+        ),
+        Axis::Cols => (
+            r.is_full_cols(),
+            RangeRef::new(r.start, CellRef::new(r.end.row, MAX_COLS - 1)),
+        ),
+    }
+}
+
 impl Book {
     /// `Range.Insert`: cells inserted at `r`, the cells there and below moving down (`right`: the
     /// cells there and to their right moving right). Whole rows (columns) when `r` spans the
@@ -74,6 +89,22 @@ impl Book {
         )
     }
 
+    /// What [`Book::insert_cells`] (`insert`) or [`Book::delete_cells`] of `r` refuses before
+    /// it changes anything (`across`: the cells move right or left): the cells are then as
+    /// they were.
+    pub fn check_cells_moved(
+        &self,
+        si: usize,
+        r: RangeRef,
+        across: bool,
+        insert: bool,
+    ) -> Result<()> {
+        self.check_sheet(si)?;
+        let axis = if across { Axis::Cols } else { Axis::Rows };
+        let (whole, reach) = reach_of(r, axis);
+        self.check_edit(si, r, reach, axis, insert, whole)
+    }
+
     fn restructure(
         &mut self,
         si: usize,
@@ -83,10 +114,7 @@ impl Book {
         from_after: bool,
     ) -> Result<()> {
         self.check_sheet(si)?;
-        let whole = match axis {
-            Axis::Rows => r.is_full_rows(),
-            Axis::Cols => r.is_full_cols(),
-        };
+        let (whole, reach) = reach_of(r, axis);
         let (at, count, max) = match axis {
             Axis::Rows => (r.start.row, r.height(), MAX_ROWS),
             Axis::Cols => (r.start.col, r.width(), MAX_COLS),
@@ -95,11 +123,6 @@ impl Book {
         let band = match axis {
             Axis::Rows => (r.start.col, r.end.col),
             Axis::Cols => (r.start.row, r.end.row),
-        };
-        // Everything the edit moves or removes.
-        let reach = match axis {
-            Axis::Rows => RangeRef::new(r.start, CellRef::new(MAX_ROWS - 1, r.end.col)),
-            Axis::Cols => RangeRef::new(r.start, CellRef::new(r.end.row, MAX_COLS - 1)),
         };
         self.check_edit(si, r, reach, axis, insert, whole)?;
 

@@ -116,12 +116,50 @@ pub(super) fn marker_xml(x: &str, tag: &str, sizes: &Sizes, px: f64, py: f64) ->
 }
 
 pub(super) fn sizes_of(bytes: &[u8], sheet: &str) -> Result<Sizes> {
+    // (Of the workbook kept open, when the edit is made with it: the file is not read.)
+    let kept = SIZES.with(|s| {
+        s.borrow().as_ref().and_then(|list| {
+            list.iter()
+                .find(|(name, _)| name == sheet)
+                .or_else(|| {
+                    list.iter()
+                        .find(|(name, _)| name.to_lowercase() == sheet.to_lowercase())
+                })
+                .map(|(_, sizes)| sizes.clone())
+        })
+    });
+    if let Some(sizes) = kept {
+        return Ok(sizes);
+    }
     let book = Book::open_bytes(bytes)?;
     let si = book
         .find_sheet(sheet)
         .ok_or_else(|| ras_i18n::trf!("シート `{sheet}` がありません", "No sheet `{sheet}`"))?;
     book.sizes(si)
         .ok_or_else(|| ras_i18n::trf!("シート `{sheet}` がありません", "No sheet `{sheet}`"))
+}
+
+thread_local! {
+    /// The sizes of the rows and columns of the sheets of the workbook an edit is made with
+    /// ([`with_sizes`]), by their names.
+    static SIZES: std::cell::RefCell<Option<Vec<(String, Sizes)>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `f`, with the sizes of the rows and columns of the sheets `sheets` taken from `book` (the
+/// workbook of the file edited, kept open) instead of reading the file for them
+/// ([`sizes_of`]).
+pub(super) fn with_sizes<T>(book: &Book, sheets: &[&str], f: impl FnOnce() -> T) -> T {
+    let list = sheets
+        .iter()
+        .filter_map(|name| {
+            let si = book.find_sheet(name)?;
+            Some((book.sheet_name(si)?.to_string(), book.sizes(si)?))
+        })
+        .collect();
+    let was = SIZES.with(|s| s.replace(Some(list)));
+    let out = f();
+    SIZES.with(|s| *s.borrow_mut() = was);
+    out
 }
 
 // ---------------------------------------------------------------------------- the drawing

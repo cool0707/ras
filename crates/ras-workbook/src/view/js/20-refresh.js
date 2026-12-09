@@ -93,6 +93,8 @@
     // the rows of those cells are drawn again when its rows and columns stay where they are,
     // else all of it, where it was scrolled to. False when out of step.
     //
+    // `book` is what else of the workbook differs, by its key (`names`).
+    //
     // What of a sheet may differ (`head`) while its rows are drawn again in place: how far it
     // goes (with the sizes of its rows and columns, when those drawn keep theirs), what is read
     // of the sheet when it is needed, and its objects (drawn again over the cells: a chart, a
@@ -115,6 +117,8 @@
             const images = data.images || (data.images = []);
             for (const src of patch.images) images.push(src);
         }
+        // (What the page has of the workbook itself that an edit changed: its names.)
+        for (const k of Object.keys(patch.book || {})) data[k] = patch.book[k];
         // (As when the workbook is posted again: nothing waited for is answered now.)
         runWait = null;
         setBusy(false);
@@ -122,6 +126,8 @@
         closeMenu();
         if (entry) cancelEntry();
         let again = false;
+        // The objects of the sheet shown were drawn again in place.
+        let placed = false;
         for (const [sheet, p] of list) {
             const v = view && view.sheet === sheet ? view : null;
             const key = (c) => c.r * KEY + c.c;
@@ -236,7 +242,11 @@
                 while (i < cells.length) put(cells[i++], null);
                 sheet.cells = out;
             }
-            for (const k of head) sheet[k] = p.head[k];
+            // (What the file tells of the sheet that is no longer so: shown with headings, not protected.)
+            for (const k of head) {
+                if (p.head[k] === null && (k === "headings" || k === "protection")) delete sheet[k];
+                else sheet[k] = p.head[k];
+            }
             // (The heights of the rows fitted to their fonts.)
             refitRows(sheet, rows);
             if (!v) continue;
@@ -248,7 +258,12 @@
                 v.redraw([...rows].sort((a, b) => a - b));
                 // (改ページ プレビュー: the pages drawn over the cells.)
                 if (head.includes("pages")) placePages(v);
-                if (head.includes("objects")) placeObjects(v);
+                if (head.includes("objects")) {
+                    placeObjects(v);
+                    // (The object an edit made or changed is selected, as when the sheet is drawn again.)
+                    if (!runMode) pickObject(v);
+                    placed = true;
+                }
             } else again = true;
         }
         if (again) {
@@ -260,8 +275,8 @@
             afterDrawn(sheet);
         } else if (view) {
             // (The cells of the selection are others now: marked again, with what the active
-            // cell holds.)
-            paint(false);
+            // cell holds. Not over an object drawn again that is selected: it stays so.)
+            if (!(placed && selectedObj)) paint(false);
             focusGrid();
         }
         return true;

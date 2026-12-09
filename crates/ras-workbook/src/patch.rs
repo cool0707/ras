@@ -735,6 +735,72 @@ impl Op {
         self.cells_only() || matches!(self, Op::Filter { .. } | Op::FilterBy { table: None, .. })
     }
 
+    /// An edit of the objects drawn over a sheet (a shape or a picture put, an object moved,
+    /// sized, formatted, deleted or copied, its macro) that leaves the cells, their formats and
+    /// the rows and columns of every sheet as they are: made on the parts of the file, the
+    /// workbook read of it staying that of the file edited ([`apply_parts`]). Not a control's
+    /// state or value, which its linked cell takes.
+    pub fn parts_only(&self) -> bool {
+        match self {
+            Op::Shape { .. } | Op::Picture { .. } | Op::Duplicate { .. } | Op::Macro { .. } => true,
+            Op::Object { change, .. } => {
+                change.link.is_none()
+                    && change.items.is_none()
+                    && change.checked.is_none()
+                    && change.selected.is_none()
+                    && change.value.is_none()
+                    && change.min.is_none()
+                    && change.max.is_none()
+                    && change.step.is_none()
+                    && change.page.is_none()
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the edit changes what a sheet has besides its cells, its rows and its columns,
+    /// and leaves those as they are: panes frozen, how the sheet is shown, the color of its
+    /// tab, its protection, its page setup, print area and page breaks, an input rule, a
+    /// hyperlink, a note or a comment, a name defined (not renamed: the formulas that use it
+    /// follow). It is made on the parts of the file that hold it, and read back into the
+    /// workbook kept open without its cells ([`live::edit_meta`]).
+    pub fn meta_only(&self) -> bool {
+        match self {
+            Op::Freeze { .. }
+            | Op::View { .. }
+            | Op::TabColor { .. }
+            | Op::Protect { .. }
+            | Op::Validation { .. }
+            | Op::Link { .. }
+            | Op::Note { .. }
+            | Op::Comment { .. }
+            | Op::PrintArea { .. }
+            | Op::PageSetup { .. } => true,
+            // (Where a break dragged goes is worked out on the workbook's pages.)
+            Op::PageBreak { change, .. } => !matches!(change, BreakChange::Move { .. }),
+            Op::Name { change } => match change {
+                NameChange::Define {
+                    old: Some((old, _)),
+                    new,
+                } => old == new.name.trim(),
+                _ => true,
+            },
+            _ => false,
+        }
+    }
+
+    /// The sheet of an edit of its objects ([`Op::parts_only`]).
+    pub fn parts_sheet(&self) -> Option<&str> {
+        match self {
+            Op::Shape { sheet, .. }
+            | Op::Picture { sheet, .. }
+            | Op::Duplicate { sheet, .. }
+            | Op::Macro { sheet, .. }
+            | Op::Object { sheet, .. } => Some(sheet),
+            _ => None,
+        }
+    }
+
     fn structural(&self) -> bool {
         matches!(
             self,
@@ -2663,6 +2729,19 @@ impl Kept {
     }
 }
 
+impl Kept {
+    /// Takes what [`Book::snapshot`] gives of the workbook while it is still as its file has
+    /// it (when it was not taken yet): the first edit written is then compared with it, not
+    /// with the file read again. For a page to call while it is idle.
+    pub fn snapshot_now(&mut self) {
+        if self.snapshot.is_none() {
+            let mut styles = Styles::default();
+            let cells = self.book.snapshot(&mut styles, &[]);
+            self.snapshot = Some((cells, styles));
+        }
+    }
+}
+
 /// Keeps `book` to be dropped later ([`release_garbage`]), when the page is idle: dropping a
 /// large workbook takes long.
 pub fn release_later(book: Book) {
@@ -2722,6 +2801,15 @@ pub fn apply(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
     let out = apply_ops(bytes, ops);
     JAPANESE_BOOK.with(|j| j.set(before));
     out
+}
+
+/// [`apply`] of edits of the objects drawn over the sheets ([`Op::parts_only`]), with `book`
+/// the workbook of the file `bytes` kept open: the file is not read for what the workbook
+/// tells (where the rows and columns are), only its parts the edits change are, and `book` is
+/// the workbook of the file made as well.
+pub fn apply_parts(bytes: &[u8], ops: &[Op], book: &Book) -> Result<Vec<u8>> {
+    let sheets: Vec<&str> = ops.iter().filter_map(Op::parts_sheet).collect();
+    drawing::with_sizes(book, &sheets, || apply(bytes, ops))
 }
 
 fn apply_ops(bytes: &[u8], ops: &[Op]) -> Result<Vec<u8>> {
@@ -3862,6 +3950,47 @@ pub(crate) fn autofill(
     Ok(())
 }
 
+/// The rows `Op::Sort` of `range` sorts (a single cell stands for the data around it; without
+/// the row of headings, guessed when `header` does not tell): None when there is nothing to
+/// sort.
+fn sorted_rows(
+    book: &mut Book,
+    si: usize,
+    range: RangeRef,
+    keys: &[(u32, bool, SortOn)],
+    header: Option<bool>,
+) -> Result<Option<RangeRef>> {
+    let mut rows = around(book, si, range);
+    if keys
+        .iter()
+        .any(|(by, _, _)| !(rows.start.col..=rows.end.col).contains(by))
+    {
+        return Err(ras_i18n::tr!(
+            "並べ替えの列が、並べ替える範囲の外です",
+            "The sort column is outside the range to sort"
+        )
+        .into());
+    }
+    if header.unwrap_or_else(|| book.guess_header(si, rows)) {
+        if rows.height() < 2 {
+            return Ok(None);
+        }
+        rows.start.row += 1;
+    }
+    Ok(Some(rows))
+}
+
+/// The range `Op::Filter` puts the filter on (a single cell stands for the data around it).
+fn filter_range(book: &mut Book, si: usize, range: Option<RangeRef>) -> Option<RangeRef> {
+    range.map(|r| {
+        if r.is_single() {
+            book.current_region(si, r.start)
+        } else {
+            r
+        }
+    })
+}
+
 /// Makes one edit in the stand-in. `written`: the cells it wrote to; `moved`: the cells it
 /// moved, for an insertion or a deletion.
 fn run(
@@ -4082,19 +4211,9 @@ fn run(
             header,
         } => {
             let si = sheet_index(book, sheet)?;
-            let mut rows = around(book, si, *range);
-            if keys
-                .iter()
-                .any(|(by, _, _)| !(rows.start.col..=rows.end.col).contains(by))
-            {
-                return Err(ras_i18n::tr!("並べ替えの列が、並べ替える範囲の外です", "The sort column is outside the range to sort").into());
-            }
-            if header.unwrap_or_else(|| book.guess_header(si, rows)) {
-                if rows.height() < 2 {
-                    return Ok(());
-                }
-                rows.start.row += 1;
-            }
+            let Some(rows) = sorted_rows(book, si, *range, keys, *header)? else {
+                return Ok(());
+            };
             let keys: Vec<SortKey> = keys
                 .iter()
                 .map(|(index, descending, on)| SortKey {
@@ -4108,13 +4227,7 @@ fn run(
         }
         Op::Filter { sheet, range } => {
             let si = sheet_index(book, sheet)?;
-            let range = range.map(|r| {
-                if r.is_single() {
-                    book.current_region(si, r.start)
-                } else {
-                    r
-                }
-            });
+            let range = filter_range(book, si, *range);
             book.set_auto_filter(si, range)?;
         }
         Op::FilterBy {

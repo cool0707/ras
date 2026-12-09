@@ -141,7 +141,7 @@ impl Drawn {
     }
 
     /// What `changes` changed of the sheets drawn of `b` (to be drawn with `limits`), with the objects of those whose
-    /// controls are in another state (`controls`) drawn again: `{ "sheets": [...] }`, which the
+    /// controls are in another state (`controls`) and of the sheets `objects` drawn again: `{ "sheets": [...] }`, which the
     /// page draws again in part ([`view::patch`]). None when it is to be given the workbook
     /// whole again ([`Drawn::data`]), which then draws what changed.
     pub fn patch(
@@ -150,8 +150,11 @@ impl Drawn {
         limits: (u32, u32),
         changes: Changes,
         controls: Option<Json>,
+        objects: &[String],
     ) -> Result<Option<Json>, JsError> {
-        let redraw = controls_changed(self.controls.as_ref(), controls.as_ref());
+        let mut redraw = controls_changed(self.controls.as_ref(), controls.as_ref());
+        // (The sheets whose objects are others in the file.)
+        redraw.extend(objects.iter().cloned());
         let patch = if self.key == drawn_key(limits, None) {
             view::patch(
                 b,
@@ -221,6 +224,17 @@ impl Drawn {
                 });
                 Err(err(e))
             }
+        }
+    }
+
+    /// The file the sheets are drawn with is `bytes` from now on: `was` with the objects of the
+    /// sheets `sheets` edited ([`ras_workbook::patch::live::Live::edit_parts`]).
+    pub fn file_edited(&mut self, bytes: &[u8], sheets: &[String]) {
+        self.bytes = bytes.to_vec();
+        self.cache.file_changed();
+        // (With objects now, maybe: not taken again as drawn.)
+        for name in sheets {
+            self.cache.sheets.remove(name);
         }
     }
 

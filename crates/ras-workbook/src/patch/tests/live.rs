@@ -4,7 +4,7 @@
 use serde_json::Value as Json;
 
 use super::*;
-use crate::patch::live::{Live, Undo};
+use crate::patch::live::{Live, PartsUndo, Undo, takes_meta};
 use crate::view::{SheetCache, data_cached, live_data};
 
 /// A workbook with nothing drawn from other cells: values, formulas (one that spills), formats
@@ -216,7 +216,12 @@ fn put(data: &mut Json, patch: &Json) {
             }
         }
         for (key, value) in p["head"].as_object().unwrap() {
-            sheet[key] = value.clone();
+            // (Told as no longer there.)
+            if value.is_null() && matches!(key.as_str(), "headings" | "protection") {
+                sheet.as_object_mut().unwrap().remove(key);
+            } else {
+                sheet[key] = value.clone();
+            }
         }
     }
 }
@@ -1277,4 +1282,516 @@ fn cells_moved_and_rows_hidden_are_drawn_in_part_and_undone() {
     same(&contents(&page.data), &edited);
     let out = page.check();
     same(&contents(&view(&out)), &contents(&view(&file)));
+}
+
+#[test]
+fn rows_sorted_and_filtered_are_drawn_in_part_and_undone() {
+    let bytes = apply(
+        &plain(),
+        &Page::ops(
+            r##"[{"op":"values","at":"A6","rows":[["k","v"],["a","1"],["b","2"],["a","3"],["c","4"],["b","5"]]},
+            {"op":"format","range":"A8","set":{"fill":"#FF0000"}},
+            {"op":"set","range":"C8","text":"=B8*2"},
+            {"op":"set","range":"D12","text":"=SUBTOTAL(109,B7:B11)"},
+            {"op":"set","sheet":"Other","range":"A2","text":"=Sheet1!B7"}]"##,
+        ),
+    )
+    .unwrap();
+    let mut page = Page::open(&bytes);
+    let first = contents(&page.data);
+    // Rows sorted (their formats and their formulas go with them; with the headings guessed,
+    // from a cell of the data), the filter put (from a cell of the data too), given what
+    // columns filter by (SUBTOTAL leaves the rows out), rows sorted among those shown, the
+    // filter taken away.
+    let edits = [
+        r#"{"op":"sort","range":"A7:C11","by":"B","desc":true,"header":false}"#,
+        r#"{"op":"sort","range":"A1:D3","by":"B","header":true}"#,
+        r#"{"op":"sort","range":"A8","by":"A"}"#,
+        r#"{"op":"filter","range":"A6:C11"}"#,
+        r#"{"op":"filterBy","column":"A","values":["a","b"]}"#,
+        r#"{"op":"filterBy","column":"B","values":["1","5"]}"#,
+        r#"{"op":"sort","range":"A7:C11","by":"B","desc":true,"header":false}"#,
+        r#"{"op":"filterBy","column":"A","clear":true}"#,
+        r#"{"op":"filter","off":true}"#,
+        r#"{"op":"filter","range":"B8"}"#,
+        r#"{"op":"filterBy","column":"B","values":["2"]}"#,
+        r#"{"op":"filter","range":"A1:D3"}"#,
+    ];
+    let mut undos = Vec::new();
+    let mut file = bytes.clone();
+    for edit in edits {
+        let (undo, part) = page.edit(edit);
+        assert!(part, "{edit}");
+        undos.push(undo);
+        file = apply(&file, &Page::ops(edit)).unwrap();
+        let out = page.check();
+        assert_eq!(changed(&file, &out), Vec::<String>::new(), "{edit}");
+        if edit.contains(r#"["1","5"]"#) {
+            assert_eq!(page.shown("Sheet1", "D12"), "6");
+        }
+    }
+    let edited = contents(&page.data);
+    // Undone from the last: as it was, and so is its file.
+    let mut again = Vec::new();
+    while let Some(undo) = undos.pop() {
+        let (redo, _) = page.undo(undo);
+        again.push(redo);
+        page.check();
+    }
+    same(&contents(&page.data), &first);
+    let out = page.check();
+    same(&contents(&view(&out)), &contents(&view(&bytes)));
+    // And made again.
+    while let Some(redo) = again.pop() {
+        page.undo(redo);
+        page.check();
+    }
+    same(&contents(&page.data), &edited);
+    let out = page.check();
+    same(&contents(&view(&out)), &contents(&view(&file)));
+    // A table's filter is the file's: not made on the workbook kept open.
+    assert!(!Live::takes(&Page::ops(
+        r#"{"op":"filterBy","table":"T","column":"A","values":["a"]}"#
+    )));
+}
+
+impl Page {
+    /// Cells inserted or deleted on the workbook kept open ([`Live::edit_moving`]), drawn as
+    /// RAS on web draws them: the file before the edit (what undoes it).
+    fn moving(&mut self, json: &str) -> Vec<u8> {
+        let ops = Page::ops(json);
+        assert!(Live::takes_moving(&ops), "{json}");
+        // (What was typed is written first, without the file being read back.)
+        self.live.write_unchecked().unwrap();
+        let moved = self.live.edit_moving(&ops).unwrap().expect(json);
+        assert!(!self.live.dirty() && !self.live.broken());
+        self.cache.file_changed();
+        let base = self.live.base().to_vec();
+        // (The sheet whose cells moved is never one left as it was.)
+        let list = moved.unchanged.unwrap_or_default();
+        assert!(!list.contains(&moved.sheet));
+        self.cache.sheets.retain(|name, _| list.contains(name));
+        self.data = live_data(
+            self.live.book(),
+            "book.xlsx",
+            Some(&base),
+            None,
+            None,
+            &mut self.cache,
+            &Default::default(),
+        )
+        .unwrap();
+        self.live.book().take_changes();
+        moved.was
+    }
+}
+
+#[test]
+fn cells_inserted_and_deleted_are_made_on_the_workbook_kept_open() {
+    for (which, bytes) in [
+        ("plain", plain()),
+        ("ruled", ruled()),
+        ("shapes", with_shapes()),
+    ] {
+        let bytes = apply(
+            &bytes,
+            &Page::ops(
+                r##"[{"op":"merge","range":"A8:B9"},{"op":"set","range":"A8","text":"merged"},
+                {"op":"size","range":"6:6","px":40},{"op":"size","range":"C:C","px":120},
+                {"op":"link","range":"A12","url":"https://example.org/"},
+                {"op":"note","at":"B12","text":"memo","author":"ras"},
+                {"op":"name","name":"Prices","ref":"=Sheet1!$B$2:$B$3"},
+                {"op":"set","range":"E6","text":"=SUM(Prices)"},
+                {"op":"filter","range":"A1:D3"},
+                {"op":"freeze","at":"B2"}]"##,
+            ),
+        )
+        .unwrap();
+        let mut page = Page::open(&bytes);
+        // Rows, columns and cells inserted and deleted: the formulas that read the cells
+        // follow them (on the other sheet too), and so do the input rule, the merged cells, the
+        // sizes, the filter, the name, the hyperlink, the note and the objects.
+        let edits = [
+            r#"{"op":"insert","range":"3:3"}"#,
+            r#"{"op":"insert","range":"B:C"}"#,
+            r#"{"op":"delete","range":"7:7"}"#,
+            r#"{"op":"delete","range":"G:G"}"#,
+            r#"{"op":"insert","range":"J5:K6","shift":"down"}"#,
+            r#"{"op":"insert","range":"A14:A15","shift":"right"}"#,
+            r#"{"op":"delete","range":"J5:K5","shift":"up"}"#,
+            r#"{"op":"delete","range":"A14","shift":"left"}"#,
+            r#"{"op":"delete","range":"2:2"}"#,
+            r#"{"op":"delete","range":"A:A"}"#,
+        ];
+        let mut file = bytes.clone();
+        let mut files = Vec::new();
+        for (i, edit) in edits.iter().enumerate() {
+            // (Now and then on what was typed, which is written with it.)
+            if i % 3 == 1 {
+                let typed = format!(r#"{{"op":"set","range":"L{}","text":"=ROW()*2"}}"#, i + 2);
+                page.edit(&typed);
+                file = apply(&file, &Page::ops(&typed)).unwrap();
+            }
+            let was = page.moving(edit);
+            assert_eq!(
+                changed(&file, &was),
+                Vec::<String>::new(),
+                "{which} before {edit}"
+            );
+            files.push(was);
+            file = apply(&file, &Page::ops(edit)).unwrap();
+            // The file is the one an edit of the file gives, before it is read back too.
+            let made = page.live.base().to_vec();
+            assert_eq!(
+                changed(&file, &made),
+                Vec::<String>::new(),
+                "{which} {edit}"
+            );
+            let out = page.check();
+            assert_eq!(changed(&file, &out), Vec::<String>::new(), "{which} {edit}");
+            // (Read back: the same file.)
+            assert_eq!(out, made, "{which} {edit}");
+        }
+        // Typed into after, undone and written: as the file edited the same way.
+        let (undo, _) = page.edit(r#"{"op":"set","range":"A1","text":"after"}"#);
+        file = apply(
+            &file,
+            &Page::ops(r#"{"op":"set","range":"A1","text":"after"}"#),
+        )
+        .unwrap();
+        let out = page.check();
+        assert_eq!(changed(&file, &out), Vec::<String>::new(), "{which}");
+        page.undo(undo);
+        page.check();
+    }
+}
+
+#[test]
+fn cells_that_cannot_be_inserted_leave_the_workbook_kept_open_as_it_was() {
+    let bytes = apply(
+        &plain(),
+        &Page::ops(r#"[{"op":"merge","range":"A8:B9"},{"op":"set","range":"A8","text":"merged"}]"#),
+    )
+    .unwrap();
+    let mut page = Page::open(&bytes);
+    // Merged cells taken apart: refused before anything is changed.
+    let ops = Page::ops(r#"{"op":"insert","range":"A9","shift":"right"}"#);
+    assert!(page.live.edit_moving(&ops).is_err());
+    assert!(!page.live.broken());
+    assert_eq!(page.live.base(), bytes.as_slice());
+    page.check();
+    // What was typed is written first: not made until then.
+    page.edit(r#"{"op":"set","range":"A1","text":"typed"}"#);
+    let ops = Page::ops(r#"{"op":"insert","range":"3:3"}"#);
+    assert!(page.live.edit_moving(&ops).unwrap().is_none());
+    let was = page.moving(r#"{"op":"insert","range":"3:3"}"#);
+    assert_eq!(cells(&was, "Sheet1", "A1:A3", Read::Value)[0][0], "typed");
+    assert_eq!(page.shown("Sheet1", "A4"), "みかん");
+    page.check();
+    // Other edits are not its.
+    assert!(!Live::takes_moving(&Page::ops(
+        r#"[{"op":"insert","range":"3:3"},{"op":"insert","range":"5:5"}]"#
+    )));
+}
+
+/// [`plain`] with two shapes on its first sheet.
+fn with_shapes() -> Vec<u8> {
+    apply(
+        &plain(),
+        &Page::ops(
+            r#"[{"op":"shape","shape":"rect","at":"B6","width":100,"height":50},
+            {"op":"shape","shape":"ellipse","at":"D8","width":80,"height":40}]"#,
+        ),
+    )
+    .unwrap()
+}
+
+fn shapes(bytes: &[u8]) -> Json {
+    crate::view::shapes_state(bytes, &["Sheet1".to_string(), "Other".to_string()])
+}
+
+#[test]
+fn objects_are_edited_on_the_file_of_a_workbook_typed_into() {
+    let bytes = with_shapes();
+    let name = shapes(&bytes)["Sheet1"][0]["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let book = Book::open_bytes_as(&bytes, false).unwrap();
+    let mut live = Live::new(bytes.clone(), Kept::of(book));
+    // Typed, then the shape moved: the file has the shape where it goes, not what was typed.
+    let typed = Page::ops(r#"[{"op":"set","range":"A2","text":"なし"}]"#);
+    live.edit(&typed).unwrap();
+    let ops = Page::ops(&format!(
+        r#"[{{"op":"object","name":"{name}","at":"C3","dx":5,"width":64,"height":32}}]"#
+    ));
+    assert!(Live::takes_parts(&ops));
+    assert!(!Live::takes_parts(&typed));
+    let undo = live.edit_parts(&ops).unwrap().unwrap();
+    assert_eq!(undo.sheets(), ["Sheet1".to_string()]);
+    assert!(live.dirty());
+    let moved = live.base().to_vec();
+    let wanted = apply(&bytes, &ops).unwrap();
+    assert_eq!(shapes(&moved), shapes(&wanted));
+    let read = |bytes: &[u8]| {
+        let mut b = Book::open_bytes(bytes).unwrap();
+        format!("{:?}", b.value(0, CellRef::new(1, 0)))
+    };
+    assert!(read(&moved).contains("りんご"));
+    // Written, the file has both.
+    let written = live.write().unwrap();
+    assert!(read(&written).contains("なし"));
+    assert_eq!(shapes(&written), shapes(&wanted));
+    // Undone on the file written since (its cells are others, not its drawing), and made again.
+    let (again, _) = live.undo_parts(&undo).unwrap();
+    assert_eq!(shapes(live.base()), shapes(&bytes));
+    assert!(read(live.base()).contains("なし"));
+    let (back, _) = live.undo_parts(&again).unwrap();
+    assert_eq!(shapes(live.base()), shapes(&wanted));
+    // A shape put on a sheet that has none (its drawing is made, the sheet says so), undone:
+    // the parts made are gone, the sheet as it was.
+    let before = live.base().to_vec();
+    let put = live
+        .edit_parts(&Page::ops(
+            r#"[{"op":"shape","sheet":"Other","shape":"rect","at":"B2","width":50,"height":50}]"#,
+        ))
+        .unwrap()
+        .unwrap();
+    let put_on = |bytes: &[u8]| -> usize {
+        shapes(bytes)["Other"]
+            .as_array()
+            .map_or(0, |l| l.iter().filter(|o| o["kind"] == "shape").count())
+    };
+    assert_eq!(put_on(live.base()), 1);
+    live.undo_parts(&put).unwrap();
+    assert_eq!(shapes(live.base()), shapes(&before));
+    let names = |bytes: &[u8]| {
+        let mut names = Pack::open(bytes).unwrap().names().to_vec();
+        names.sort();
+        names
+    };
+    assert_eq!(names(live.base()), names(&before));
+    // A step is undone on the file as its edit left it only: not once the drawing is another.
+    let other = Page::ops(&format!(
+        r#"[{{"op":"object","name":"{name}","at":"F9","width":10,"height":10}}]"#
+    ));
+    live.edit_parts(&other).unwrap().unwrap();
+    assert!(live.undo_parts(&back).is_err());
+    assert_eq!(
+        shapes(live.base()),
+        shapes(&apply(&before, &other).unwrap())
+    );
+}
+
+#[test]
+fn objects_wait_for_the_rows_sized_to_be_written() {
+    let bytes = with_shapes();
+    let name = shapes(&bytes)["Sheet1"][0]["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let book = Book::open_bytes_as(&bytes, false).unwrap();
+    let mut live = Live::new(bytes.clone(), Kept::of(book));
+    let ops = Page::ops(&format!(
+        r#"[{{"op":"object","name":"{name}","at":"C3","width":64,"height":32}}]"#
+    ));
+    // A column given another width, not written yet: the objects of the file are placed by the
+    // widths it has, so the edit is left to be made on the file written.
+    live.edit(&Page::ops(
+        r#"[{"op":"size","range":"A:A","columns":true,"px":200}]"#,
+    ))
+    .unwrap();
+    assert!(live.edit_parts(&ops).unwrap().is_none());
+    assert_eq!(live.base(), bytes.as_slice());
+    let written = live.write().unwrap();
+    assert!(live.edit_parts(&ops).unwrap().is_some());
+    assert_eq!(shapes(live.base()), shapes(&apply(&written, &ops).unwrap()));
+}
+
+impl Page {
+    /// Makes edits of what the sheets have besides their cells, and draws what they changed.
+    #[track_caller]
+    fn meta(&mut self, json: &str) -> PartsUndo {
+        let ops = Page::ops(json);
+        assert!(takes_meta(&ops), "{json}");
+        let (undo, back) = self.live.edit_meta(&ops).unwrap().expect(json);
+        self.draw_back(back);
+        undo
+    }
+
+    #[track_caller]
+    fn meta_undone(&mut self, undo: &PartsUndo) -> PartsUndo {
+        let (again, back) = self.live.undo_parts(undo).unwrap();
+        self.draw_back(back);
+        again
+    }
+
+    fn draw_back(&mut self, mut back: crate::patch::live::ReadBack) {
+        self.cache.read_back(&mut back);
+        if self.draw(&back.changes) {
+            let mut more = serde_json::json!({ "sheets": [] });
+            crate::view::put_heads(&mut more, &mut self.cache, &back);
+            put(&mut self.data, &more);
+        } else {
+            // (Drawn whole: with the names the page lists.)
+        }
+    }
+
+    /// What the page shows is what drawing the workbook kept open again gives, and that is
+    /// what reading its file gives (nothing typed into it since).
+    #[track_caller]
+    fn reads_the_same(&mut self, what: &str) {
+        let base = self.live.base().to_vec();
+        let kept =
+            crate::view::data(self.live.book(), "book.xlsx", Some(&base), None, None).unwrap();
+        same(&normal(&self.data), &normal(&kept));
+        let mut book = Book::open_bytes_as(&base, false).unwrap();
+        let read = crate::view::data(&mut book, "book.xlsx", Some(&base), None, None).unwrap();
+        // (A file read gives the column of a cell with a hyperlink the width umya-spreadsheet
+        // gives a column it makes, not the sheet's: not what the workbook kept open has.)
+        let but_widths = |data: &Json| -> Vec<Json> {
+            let mut sheets = normal(data);
+            for s in &mut sheets {
+                if !s["links"].as_array().is_none_or(Vec::is_empty) {
+                    s.as_object_mut().unwrap().remove("colWidths");
+                }
+            }
+            sheets
+        };
+        same(&but_widths(&kept), &but_widths(&read));
+        assert_eq!(kept["names"], read["names"], "{what}");
+    }
+}
+
+/// The parts of a file, as texts.
+fn parts(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let mut pack = Pack::open(bytes).unwrap();
+    let mut names = pack.names().to_vec();
+    names.sort();
+    names
+        .into_iter()
+        .map(|n| {
+            let data = pack.bytes(&n).unwrap().unwrap();
+            (n, data)
+        })
+        .collect()
+}
+
+const META: [&str; 13] = [
+    r#"[{"op":"freeze","at":"B2"}]"#,
+    r#"[{"op":"view","gridlines":false,"headings":false}]"#,
+    r#"[{"op":"view","view":"pageBreakPreview"}]"#,
+    r##"[{"op":"tabColor","color":"#ff0000"}]"##,
+    r#"[{"op":"protect","allow":["selectLockedCells","selectUnlockedCells","formatCells"]}]"#,
+    r#"[{"op":"validation","range":"E2:E5","type":"list","formula1":"a,b,c"}]"#,
+    r#"[{"op":"link","range":"A2","url":"https://example.org/a?b=1&c=2","tip":"説明"}]"#,
+    r#"[{"op":"note","at":"C2","text":"メモ","author":"ras"}]"#,
+    r#"[{"op":"comment","range":"B3","text":"first","author":"田中","date":"2026-12-06T01:02:03.00"}]"#,
+    r#"[{"op":"printArea","range":"A1:D6"}]"#,
+    r#"[{"op":"pageBreak","at":"B4"}]"#,
+    r#"[{"op":"pageSetup","orientation":"landscape","paperSize":"a3"}]"#,
+    r#"[{"op":"name","name":"Rate","ref":"=0.1"}]"#,
+];
+
+#[test]
+fn what_sheets_have_besides_cells_is_edited_without_reading_the_cells_again() {
+    let bytes = plain();
+    for json in META {
+        // On its own: undone, the file is the one before; made again, the one it made.
+        let mut page = Page::open(&bytes);
+        let undo = page.meta(json);
+        // (A comment is given an id of its own each time.)
+        if !json.contains("\"comment\"") {
+            assert!(
+                parts(page.live.base()) == parts(&apply(&bytes, &Page::ops(json)).unwrap()),
+                "{json}"
+            );
+        }
+        page.reads_the_same(json);
+        let made = page.live.base().to_vec();
+        let again = page.meta_undone(&undo);
+        assert!(parts(page.live.base()) == parts(&bytes), "{json}");
+        page.reads_the_same(json);
+        page.meta_undone(&again);
+        assert!(parts(page.live.base()) == parts(&made), "{json}");
+        page.reads_the_same(json);
+    }
+    // One after the other on the same workbook, then undone from the last.
+    let mut page = Page::open(&bytes);
+    let mut undos = Vec::new();
+    for json in META {
+        undos.push(page.meta(json));
+        page.reads_the_same(json);
+    }
+    while let Some(undo) = undos.pop() {
+        page.meta_undone(&undo);
+        page.reads_the_same("undone");
+    }
+    assert!(parts(page.live.base()) == parts(&bytes));
+}
+
+#[test]
+fn what_sheets_have_besides_cells_is_edited_on_a_workbook_typed_into() {
+    let bytes = plain();
+    let mut page = Page::open(&bytes);
+    page.edit(r#"[{"op":"set","range":"A2","text":"なし"},{"op":"set","range":"C2","text":"5"}]"#);
+    let frozen = page.meta(r#"[{"op":"freeze","at":"B2"}]"#);
+    let ruled = page.meta(r#"[{"op":"validation","range":"C2:C3","type":"whole","operator":"between","formula1":"1","formula2":"4"}]"#);
+    assert!(page.live.dirty());
+    let sheet = |data: &Json| data["sheets"][0].clone();
+    assert_eq!(
+        sheet(&page.data)["frozen"],
+        serde_json::json!([1, 1]),
+        "{}",
+        sheet(&page.data)["frozen"]
+    );
+    // (The rule is that of the file now: what is typed next is checked against it.)
+    let refused = page.live.edit(&Page::ops(
+        r#"[{"op":"set","range":"C3","text":"50"},{"op":"validate","range":"C3"}]"#,
+    ));
+    assert!(refused.is_err());
+    // Written, the file has what was typed and what the edits made.
+    let written = page.check();
+    let mut book = Book::open_bytes(&written).unwrap();
+    assert!(format!("{:?}", book.value(0, CellRef::new(1, 0))).contains("なし"));
+    // Undone on the file written since: its cells are others, not what the edits changed.
+    page.meta_undone(&ruled);
+    page.meta_undone(&frozen);
+    let back = page.check();
+    let mut book = Book::open_bytes(&back).unwrap();
+    assert!(format!("{:?}", book.value(0, CellRef::new(1, 0))).contains("なし"));
+    let fresh = crate::view::data(&mut book, "book.xlsx", Some(&back), None, None).unwrap();
+    let first = crate::view::data(
+        &mut Book::open_bytes(&bytes).unwrap(),
+        "book.xlsx",
+        Some(&bytes),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(sheet(&fresh)["frozen"], sheet(&first)["frozen"]);
+    assert_eq!(sheet(&fresh)["lists"], sheet(&first)["lists"]);
+}
+
+#[test]
+fn a_name_defined_again_calculates_the_formulas_that_use_it() {
+    let bytes = apply(
+        &plain(),
+        &Page::ops(
+            r#"[{"op":"name","name":"Rate","ref":"=0.5"},{"op":"set","range":"A7","text":"=Rate*10"}]"#,
+        ),
+    )
+    .unwrap();
+    let mut page = Page::open(&bytes);
+    assert_eq!(page.shown("Sheet1", "A7"), "5");
+    let named = page.meta(r#"[{"op":"name","name":"Rate","ref":"=0.7","old":{"name":"Rate"}}]"#);
+    // Drawn in part: the cell that shows something else.
+    assert!(!page.last.is_null());
+    assert_eq!(page.shown("Sheet1", "A7"), "7");
+    page.meta_undone(&named);
+    assert_eq!(page.shown("Sheet1", "A7"), "5");
+    // A note on a workbook typed into, its rows as the file has them.
+    page.edit(r#"[{"op":"set","range":"B9","text":"x"}]"#);
+    page.meta(r#"[{"op":"note","at":"B9","text":"メモ","author":"ras"}]"#);
+    page.check();
 }

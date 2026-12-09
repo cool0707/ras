@@ -7720,10 +7720,22 @@ module.exports = function createExcel(rt, addon, options) {
          * cells whose contents the edit changed (`changes`: [{ sheet, ranges }]), `Calculate`
          * for the sheets it calculated and `Change`, as typing into them raises them. Returns
          * its count of changes before the events (to tell what their handlers changed).
+         * `objects`: the file the workbook's controls and shapes are read from now on, when the
+         * host edited them on it (a shape moved, deleted, a picture put): read again of it.
          */
-        refresh(formats, changes) {
+        refresh(formats, changes, objects) {
             const wb = projectBook();
             if (formats) for (const sheet of wb.$sheets) sheet.$formats = new Map();
+            if (objects) {
+                wb.$controlFile = objects;
+                wb.$controlData = undefined;
+                wb.$shapeData = undefined;
+                for (const sheet of wb.$sheets) {
+                    sheet.$ctls = undefined;
+                    sheet.$shapes = undefined;
+                }
+                controlsRev++;
+            }
             wb.$rev++;
             wb.$dirty = true;
             app.$lastFind = null;

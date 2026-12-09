@@ -465,6 +465,51 @@ pub fn patch(
     Ok(Some(patch))
 }
 
+/// Puts into `patch` (what [`patch`] gave after an edit made on the parts of the file) what
+/// the page has of the sheets from the file itself that the edit changed (`back`, read back of
+/// the file): told in `head` as what else differs of them is.
+pub fn put_heads(patch: &mut Json, cache: &mut SheetCache, back: &crate::patch::live::ReadBack) {
+    for (name, now) in &back.heads {
+        let Some(shape) = cache.shapes.get_mut(name) else {
+            continue;
+        };
+        let mut head = Map::new();
+        for (key, value) in now {
+            if shape.head.get(key).unwrap_or(&Json::Null) == value {
+                continue;
+            }
+            head.insert(key.clone(), value.clone());
+            let whole = cache.sheets.get_mut(name).and_then(Json::as_object_mut);
+            // (Not there is not shown, or not protected.)
+            if value.is_null() {
+                shape.head.remove(key);
+                if let Some(whole) = whole {
+                    whole.remove(key);
+                }
+            } else {
+                shape.head.insert(key.clone(), value.clone());
+                if let Some(whole) = whole {
+                    whole.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        if head.is_empty() {
+            continue;
+        }
+        let Some(sheets) = patch["sheets"].as_array_mut() else {
+            continue;
+        };
+        match sheets.iter_mut().find(|s| s["name"] == name.as_str()) {
+            Some(s) => {
+                if let Some(h) = s["head"].as_object_mut() {
+                    h.extend(head);
+                }
+            }
+            None => sheets.push(json!({ "name": name, "head": head })),
+        }
+    }
+}
+
 /// `all` (the cells of a sheet, by rows) with the cells `now` (by rows too) as they are now and
 /// without the cells `gone`: in one pass over them.
 fn put_cells(all: &mut Vec<Json>, now: &[Json], gone: &[(u32, u32)]) {

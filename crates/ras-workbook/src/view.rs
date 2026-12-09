@@ -21,7 +21,7 @@ pub(crate) mod tests;
 pub(crate) mod xml;
 
 pub(crate) use again::MOST as PATCH_MOST;
-pub use again::{live_data, patch};
+pub use again::{live_data, patch, put_heads};
 pub use drawing::Parts;
 
 /// The controls of the sheets `sheets` of the workbook file `data` (its bytes), as the stand-in
@@ -183,12 +183,25 @@ impl SheetCache {
         self.parts = None;
     }
 
+    /// [`SheetCache::file_changed`], by an edit made on the parts of the file, which was read
+    /// back for what it changed (`back`): the input rules are those it read.
+    pub fn read_back(&mut self, back: &mut crate::patch::live::ReadBack) {
+        self.file_changed();
+        self.rules = back.rules.take();
+    }
+
     /// The parts of the file `source` the objects are drawn from (read once).
     pub(crate) fn parts_of(&mut self, source: &[u8]) -> std::rc::Rc<Parts> {
         self.parts
             .get_or_insert_with(|| std::rc::Rc::new(Parts::read(source)))
             .clone()
     }
+}
+
+/// The names of the file `bytes` as the page lists them (the `names` of [`data`]; none when
+/// the file cannot be read).
+pub fn names_of(bytes: &[u8]) -> Json {
+    Json::Array(crate::patch::names_of(bytes).unwrap_or_default())
 }
 
 /// [`data_with`], taking the sheets of `cache` it says to take again (as drawn of the
