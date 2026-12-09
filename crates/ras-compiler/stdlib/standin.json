@@ -498,6 +498,7 @@
  "OLEObject": {
   "members": [
    "BottomRightCell",
+   "Delete",
    "Enabled",
    "Height",
    "Left",

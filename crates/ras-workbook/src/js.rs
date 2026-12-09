@@ -686,6 +686,9 @@ pub fn effect(b: &Book, method: &str, args: &[Json]) -> Effect {
         | "headerPicture" | "linkSources" | "linkStatus" => Effect::None,
         // (The sheet the workbook opens at and its selection: the page has its own.)
         "setActiveTab" => Effect::None,
+        // (Edits of the file made when it is saved: the page draws the objects with them from
+        // the state of the controls, `[edits]`.)
+        "setSavedOp" => Effect::None,
         "setWindow" if a.s(1) == "select" => Effect::None,
         "setValues" | "setFormulas" | "setFormulasR1C1" | "recalculate" | "calculate"
         | "calculatedSheets" | "udfResults" | "touchVolatile" => Effect::Cells,

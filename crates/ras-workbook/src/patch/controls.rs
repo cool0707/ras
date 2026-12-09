@@ -5,9 +5,10 @@
 //! LibreOffice read), and, as Excel 2010 and later save it, an entry of the sheet's `<controls>`
 //! (its name and anchor), its properties (`xl/ctrlProps/ctrlProp<n>.xml`) and a hidden mirror in
 //! the sheet's drawing (`a14:compatExt`). A control is changed in all the places it is in. A new
-//! one is written as the sheet keeps the others: in VML alone on a sheet whose controls are in
-//! VML alone (as Excel 2007 and XlsxWriter write them), else in all four as Excel 2010 and later
-//! save it (its name is kept in `<controls>` and in its mirror: one in VML alone has none).
+//! one is written in all four as Excel 2010 and later save it (its name is kept in `<controls>`
+//! and in its mirror). The controls of a sheet kept in VML alone (as Excel 2007 and XlsxWriter
+//! write them) are written so too when a control of the sheet is put, changed or deleted
+//! ([`full_controls`]): Excel 2021 writes every control of a sheet so whenever it saves it.
 //!
 //! An ActiveX control (開発 > 挿入 > ActiveX コントロール) is kept in its part
 //! (`xl/activeX/activeX<n>.xml`) and data (`activeX<n>.bin`), an entry of `<controls>` and a
@@ -2586,13 +2587,25 @@ pub(super) fn add(bytes: &[u8], sheet: &str, c: &FormControl) -> Result<Vec<u8>>
     let sizes = sizes_of(bytes, sheet)?;
     let b = box_of(&sizes, &c.place, k.size);
     let b = (b.0, b.1, b.2.max(b.0 + 1.0), b.3.max(b.1 + 1.0));
+    // (The sheet's controls kept in VML alone are written as Excel 2010 saves them first, as
+    // Excel does when it saves the sheet.)
+    let bytes = &full_controls(bytes, sheet)?;
     let mut s = Sheet::open(bytes, sheet)?;
-    let full = sheet_controls(&tree(&s.doc, &s.part)?).is_some() || !in_vml_alone(&mut s)?;
 
     // Its VML shape, after the others.
     let n = new_shape(&mut s)?;
-    let id = n.id;
-    let name = format!("{} {}", k.name, id - n.low);
+    // (The number and the name the edit gives, where the sheet has neither.)
+    let id = c
+        .shape
+        .filter(|i| (n.low + 1..n.low + 1024).contains(i) && !n.used.contains(i))
+        .unwrap_or(n.id);
+    let name = match &c.name {
+        Some(name) => {
+            name_free(&mut s, sheet, name)?;
+            name.clone()
+        }
+        None => format!("{} {}", k.name, id - n.low),
+    };
     let text = c.text.clone().unwrap_or_else(|| name.clone());
     let style = vml_style(
         &format!("position:absolute;z-index:{};mso-wrap-style:tight", n.z),
@@ -2601,7 +2614,7 @@ pub(super) fn add(bytes: &[u8], sheet: &str, c: &FormControl) -> Result<Vec<u8>>
     let shape = vml_shape(k, id, &style, &vml_anchor(&sizes, b), c, &text);
     put_shape(&mut s, &n, &shape);
 
-    if full {
+    {
         // Its properties.
         let part = s.free("xl/ctrlProps/ctrlProp", ".xml");
         s.put(&part, props_xml(k, c));
@@ -2680,20 +2693,6 @@ pub(super) fn add(bytes: &[u8], sheet: &str, c: &FormControl) -> Result<Vec<u8>>
     s.finish(Some(doc))
 }
 
-/// Whether the sheet has form controls in its VML drawing alone (no `<controls>`: as Excel 2007
-/// and XlsxWriter write them), which a new one is written as.
-fn in_vml_alone(s: &mut Sheet) -> Result<bool> {
-    let (_, doc) = vml_now(s)?;
-    let Some(root) = scan::tree(&doc, &[]) else {
-        return Ok(false);
-    };
-    let mut shapes = Vec::new();
-    vml_shapes(&root, &mut shapes);
-    Ok(shapes
-        .iter()
-        .any(|sh| !matches!(object_type(&doc, sh).as_str(), "" | "Note" | "Pict")))
-}
-
 /// A new control's place in the sheet's VML drawing: the drawing and its text, its shape number
 /// and the first of its block, its `z-index`, where its shape goes.
 struct NewShape {
@@ -2701,6 +2700,8 @@ struct NewShape {
     vml_doc: String,
     id: u32,
     low: u32,
+    /// The numbers taken.
+    used: Vec<u32>,
     z: usize,
     at: usize,
 }
@@ -2795,6 +2796,7 @@ fn new_shape(s: &mut Sheet) -> Result<NewShape> {
         vml_doc,
         id,
         low,
+        used,
         z,
         at,
     })
@@ -3166,4 +3168,668 @@ fn is_stream(persistence: &str) -> bool {
 /// The greatest value of a new spin button or scroll bar, as Excel puts one: 30000 and 100.
 fn default_max(k: &Kind) -> i64 {
     if k.key == "spinner" { 30000 } else { 100 }
+}
+
+// ---------------------------------------------------------------------------- written as Excel 2010 saves them
+
+/// The name Excel gives a form control of a VML kind (`ObjectType`), in English as it saves the
+/// controls of a sheet kept in VML alone (`Button 1`, `Check Box 3`), followed by its number.
+fn english_name(vml: &str) -> Option<&'static str> {
+    Some(match vml {
+        "Button" => "Button",
+        "Checkbox" => "Check Box",
+        "Radio" => "Option Button",
+        "Label" => "Label",
+        "GBox" => "Group Box",
+        "List" => "List Box",
+        "Drop" => "Drop Down",
+        "Spin" => "Spinner",
+        "Scroll" => "Scroll Bar",
+        _ => return None,
+    })
+}
+
+/// The properties (`formControlPr`) of a control kept in VML alone, from its `x:ClientData`.
+fn props_of_vml(vdoc: &str, data: &El, k: &Kind) -> String {
+    let mut attrs: Vec<(&str, String)> = Vec::new();
+    let value = |name: &str| data.child(name).map(|c| c.text(vdoc).trim().to_string());
+    let flag = |name: &str| data.child(name).is_some();
+    let lower = |v: String| v.to_ascii_lowercase();
+    match value("Checked").as_deref() {
+        Some("1") => attrs.push(("checked", "Checked".into())),
+        Some("2") => attrs.push(("checked", "Mixed".into())),
+        _ => {}
+    }
+    if let Some(v) = value("DropStyle") {
+        attrs.push(("dropStyle", lower(v)));
+    }
+    for (vml, attr) in [
+        ("Dx", "dx"),
+        ("FmlaGroup", "fmlaGroup"),
+        ("FmlaRange", "fmlaRange"),
+        ("FmlaLink", "fmlaLink"),
+        ("FmlaTxbx", "fmlaTxbx"),
+    ] {
+        if let Some(v) = value(vml) {
+            attrs.push((attr, v));
+        }
+    }
+    if flag("FirstButton") {
+        attrs.push(("firstButton", "1".into()));
+    }
+    if flag("Horiz") {
+        attrs.push(("horiz", "1".into()));
+    }
+    for (vml, attr) in [
+        ("Inc", "inc"),
+        ("Max", "max"),
+        ("Min", "min"),
+        ("Page", "page"),
+        ("DropLines", "dropLines"),
+    ] {
+        if let Some(v) = value(vml) {
+            attrs.push((attr, v));
+        }
+    }
+    if matches!(k.key, "button" | "label" | "checkBox" | "optionButton") {
+        attrs.push(("lockText", "1".into()));
+    }
+    if flag("NoThreeD") || flag("NoThreeD2") {
+        attrs.push(("noThreeD", "1".into()));
+    }
+    if let Some(v) = value("Sel") {
+        attrs.push(("sel", v));
+    }
+    if let Some(v) = value("SelType") {
+        attrs.push(("selType", lower(v)));
+    }
+    if let Some(v) = value("TextHAlign") {
+        attrs.push(("textHAlign", lower(v)));
+    }
+    if let Some(v) = value("TextVAlign") {
+        attrs.push(("textVAlign", lower(v)));
+    }
+    if let Some(v) = value("Val") {
+        attrs.push(("val", v));
+    }
+    let rest: String = attrs
+        .iter()
+        .map(|(n, v)| format!(" {n}=\"{}\"", scan::escape(v)))
+        .collect();
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<formControlPr xmlns=\"{X14_NS}\" objectType=\"{}\"{rest}/>",
+        k.prop
+    )
+}
+
+/// Whether the sheet has form controls kept in its VML drawing alone (no entry in `<controls>`:
+/// as Excel 2007 and XlsxWriter write them).
+fn has_vml_alone(s: &mut Sheet) -> Result<bool> {
+    let sdoc = s.doc.clone();
+    let root = tree(&sdoc, &s.part)?;
+    let listed: Vec<u32> = sheet_controls(&root)
+        .map(|(_, _, list)| list.iter().filter_map(|e| shape_id(&sdoc, e.el)).collect())
+        .unwrap_or_default();
+    let (_, vdoc) = vml_now(s)?;
+    let Some(vroot) = scan::tree(&vdoc, &[]) else {
+        return Ok(false);
+    };
+    let mut shapes = Vec::new();
+    vml_shapes(&vroot, &mut shapes);
+    Ok(shapes.iter().any(|sh| {
+        let ot = object_type(&vdoc, sh);
+        KINDS.iter().any(|k| k.vml == ot)
+            && spid_of(&vdoc, sh).is_some_and(|id| !listed.contains(&id))
+    }))
+}
+
+/// The file with the form controls of the sheet `sheet` that are kept in its VML drawing alone
+/// (as Excel 2007 and XlsxWriter write them) written in all four places as Excel 2010 and later
+/// save them: named (`Button 1`, as Excel names them when it saves such a sheet), with their
+/// properties, their mirrors in the drawing and their entries in `<controls>`. Excel 2021 writes
+/// them so whenever it saves the sheet: a control edit of such a sheet does too.
+pub(super) fn full_controls(bytes: &[u8], sheet: &str) -> Result<Vec<u8>> {
+    let mut s = Sheet::open(bytes, sheet)?;
+    if !has_vml_alone(&mut s)? {
+        return Ok(bytes.to_vec());
+    }
+    let sdoc = s.doc.clone();
+    let root = tree(&sdoc, &s.part)?;
+    let listed: Vec<u32> = sheet_controls(&root)
+        .map(|(_, _, list)| list.iter().filter_map(|e| shape_id(&sdoc, e.el)).collect())
+        .unwrap_or_default();
+    let (_, vdoc) = vml_now(&mut s)?;
+    let vroot = scan::tree(&vdoc, &[]).ok_or(ras_i18n::tr!(
+        "VML の描画を読み取れません（Excel で行ってください）",
+        "Cannot read the VML drawing (do it in Excel)"
+    ))?;
+    let mut shapes = Vec::new();
+    vml_shapes(&vroot, &mut shapes);
+    let sizes = sizes_of(bytes, sheet)?;
+    let low = idmap(&vdoc).into_iter().min().unwrap_or(1) * 1024;
+    for sh in shapes {
+        let ot = object_type(&vdoc, sh);
+        let (Some(k), Some(id)) = (KINDS.iter().find(|k| k.vml == ot), spid_of(&vdoc, sh)) else {
+            continue;
+        };
+        if listed.contains(&id) {
+            continue;
+        }
+        let Some(data) = sh.child("ClientData") else {
+            continue;
+        };
+        let Some(b) = data
+            .child("Anchor")
+            .and_then(|a| vml_box(&sizes, &a.text(&vdoc)))
+        else {
+            continue;
+        };
+        let name = format!(
+            "{} {}",
+            english_name(k.vml).unwrap_or(k.name),
+            id.saturating_sub(low)
+        );
+        let text = sh
+            .child("textbox")
+            .map(|t| plain(&vdoc, t).trim().to_string())
+            .unwrap_or_default();
+        // Its properties.
+        let part = s.free("xl/ctrlProps/ctrlProp", ".xml");
+        s.put(&part, props_of_vml(&vdoc, data, k));
+        s.content_type(Some(&part), None, CTRL_PROP_TYPE)?;
+        let rid = s.add_rel("ctrlProp", &relative(&s.part.clone(), &part), false)?;
+        // Its mirror in the drawing.
+        let d = drawing_of(&mut s, true)?.ok_or(ras_i18n::tr!(
+            "描画のパートを作れません",
+            "Cannot create the drawing part"
+        ))?;
+        if let Some(doc) = d.sheet_doc {
+            s.doc = doc;
+        }
+        let droot = scan::tree(&d.doc, &[]).ok_or(ras_i18n::tr!(
+            "描画のパートを読み取れません",
+            "Cannot read the drawing part"
+        ))?;
+        let x = ns_prefix(&d.doc, &droot, XDR_NS)
+            .unwrap_or_else(|| scan::prefix(droot.name).to_string());
+        let a_decl = if ns_prefix(&d.doc, &droot, A_NS).as_deref() == Some("a:") {
+            String::new()
+        } else {
+            format!(" xmlns:a=\"{A_NS}\"")
+        };
+        let marker =
+            |tag: &str, px: f64, py: f64| super::drawing::marker_xml(&x, tag, &sizes, px, py);
+        let mirror = mirror_xml(
+            &x,
+            &a_decl,
+            id,
+            &name,
+            k,
+            &text,
+            &marker("from", b.0, b.1),
+            &marker("to", b.2, b.3),
+            b,
+            None,
+        );
+        let mut dedits = Edits::default();
+        append(&d.doc, &droot, &mirror, &mut dedits);
+        s.put(&d.part, dedits.apply(&d.doc));
+        // Its entry in `<controls>`. (In VML, `x:MoveWithCells` and `x:SizeWithCells` say that
+        // it does not move or size with the cells.)
+        let with = |flag: &str, attr: &str| {
+            if data.child(flag).is_some() {
+                String::new()
+            } else {
+                format!(" {attr}=\"1\"")
+            }
+        };
+        let off = |flag: &str, attr: &str| match data.child(flag) {
+            Some(c) if c.text(&vdoc).trim().eq_ignore_ascii_case("false") => {
+                format!(" {attr}=\"0\"")
+            }
+            _ => String::new(),
+        };
+        let macro_ = data
+            .child("FmlaMacro")
+            .map(|m| format!(" macro=\"{}\"", scan::escape(m.text(&vdoc).trim())))
+            .unwrap_or_default();
+        let settings = format!(
+            "{}{}{}{} autoPict=\"0\"{macro_}",
+            off("PrintObject", "print"),
+            off("AutoFill", "autoFill"),
+            off("AutoLine", "autoLine"),
+            if data.child("Disabled").is_some() {
+                " disabled=\"1\""
+            } else {
+                ""
+            },
+        );
+        let anchor_attrs = format!(
+            "{}{}",
+            with("MoveWithCells", "moveWithCells"),
+            with("SizeWithCells", "sizeWithCells")
+        );
+        put_entry(&mut s, &rid, |e| {
+            let (p, r) = (&e.p, &e.r);
+            let entry = format!(
+                "<mc:AlternateContent xmlns:mc=\"{MC_NS}\"{}><mc:Choice Requires=\"x14\"><{p}control shapeId=\"{id}\" {r} name=\"{}\"><{p}controlPr defaultSize=\"0\"{settings}><{p}anchor{anchor_attrs}{}>{}{}</{p}anchor></{p}controlPr></{p}control></mc:Choice><mc:Fallback><{p}control shapeId=\"{id}\" {r} name=\"{}\"/></mc:Fallback></mc:AlternateContent>",
+                e.x14_decl,
+                scan::escape(&name),
+                e.xdr_decl,
+                control_marker(&format!("{p}from"), &e.xdr, &sizes, b.0, b.1),
+                control_marker(&format!("{p}to"), &e.xdr, &sizes, b.2, b.3),
+                scan::escape(&name),
+            );
+            (entry, None)
+        })?;
+    }
+    let doc = s.doc.clone();
+    s.finish(Some(doc))
+}
+
+// ---------------------------------------------------------------------------- shown, macros, order
+
+/// `style` (CSS-like, of a VML shape) with its `visibility` hidden, or without it (shown).
+fn styled_visibility(style: &str, hidden: bool) -> String {
+    let mut parts: Vec<String> = style
+        .split(';')
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && p.split(':').next().map(str::trim) != Some("visibility"))
+        .map(str::to_string)
+        .collect();
+    if hidden {
+        parts.push("visibility:hidden".into());
+    }
+    parts.join(";")
+}
+
+/// The file with the control `id` of the sheet `sheet` hidden or shown (`Shape.Visible`: the
+/// `visibility` of its VML shape, which is all Excel 2021 writes of it) and (a form control)
+/// running the macro `macro_` when it is clicked (`Shape.OnAction`: its `controlPr`'s `macro`
+/// and its VML `x:FmlaMacro`, as given; None: none).
+pub(super) fn shown_and_macro(
+    bytes: &[u8],
+    sheet: &str,
+    id: u32,
+    hidden: Option<bool>,
+    macro_: Option<&Option<String>>,
+) -> Result<Vec<u8>> {
+    let mut s = Sheet::open(bytes, sheet)?;
+    let sdoc = s.doc.clone();
+    let root = tree(&sdoc, &s.part)?;
+    let mut sheet_edits = Edits::default();
+    if let Some(m) = macro_
+        && let Some((_, _, list)) = sheet_controls(&root)
+    {
+        for e in list.iter().filter(|e| shape_id(&sdoc, e.el) == Some(id)) {
+            if let Some(pr) = e.el.child("controlPr") {
+                sheet_edits.replace(
+                    pr.span(),
+                    super::drawing::with_attrs(&sdoc[pr.span()], &[("macro", m.clone())]),
+                );
+            }
+        }
+    }
+    if let Some(part) = vml_part(&mut s, &root, &sdoc)?
+        && let Some(vdoc) = s.text(&part)?
+        && let Some(vroot) = scan::tree(&vdoc, &[])
+    {
+        let mut shapes = Vec::new();
+        vml_shapes(&vroot, &mut shapes);
+        let mut edits = Edits::default();
+        for sh in shapes.iter().filter(|sh| spid_of(&vdoc, sh) == Some(id)) {
+            if let Some(h) = hidden {
+                let style = sh.attr(&vdoc, "style").unwrap_or_default();
+                scan::set_attr(
+                    &vdoc,
+                    sh.open.clone(),
+                    "style",
+                    &styled_visibility(&style, h),
+                    &mut edits,
+                );
+            }
+            if let (Some(m), Some(data)) = (macro_, sh.child("ClientData")) {
+                let now = data.child("FmlaMacro");
+                match (m, now) {
+                    (Some(m), Some(el)) => edits.replace(el.inner.clone(), scan::escape(m)),
+                    (Some(m), None) => {
+                        // (After the anchor and the settings before it in `x:ClientData`.)
+                        let at = data
+                            .children
+                            .iter()
+                            .filter(|c| {
+                                matches!(
+                                    c.local(),
+                                    "MoveWithCells"
+                                        | "SizeWithCells"
+                                        | "Anchor"
+                                        | "Locked"
+                                        | "DefaultSize"
+                                        | "PrintObject"
+                                        | "Disabled"
+                                        | "AutoFill"
+                                        | "AutoLine"
+                                        | "AutoPict"
+                                )
+                            })
+                            .map(|c| c.end)
+                            .max()
+                            .unwrap_or(data.inner.start);
+                        edits.insert(
+                            at,
+                            format!("<x:FmlaMacro>{}</x:FmlaMacro>", scan::escape(m)),
+                        );
+                    }
+                    (None, Some(el)) => edits.replace(el.span(), ""),
+                    (None, None) => {}
+                }
+            }
+        }
+        if !edits.is_empty() {
+            s.put(&part, edits.apply(&vdoc));
+        }
+    }
+    let doc = sheet_edits.apply(&sdoc);
+    s.finish(Some(doc))
+}
+
+/// The file with the mirror in the drawing of the control `id` of the sheet `sheet` put
+/// elsewhere among the objects drawn over one another (as `ZOrder` puts a control: Excel keeps
+/// the order of the objects and the controls in the drawing, and leaves their VML as it is).
+pub(super) fn reorder(bytes: &[u8], sheet: &str, id: u32, order: super::Order) -> Result<Vec<u8>> {
+    use super::Order;
+    let mut s = Sheet::open(bytes, sheet)?;
+    let Some(d) = drawing_of(&mut s, false)? else {
+        return Ok(bytes.to_vec());
+    };
+    let root = scan::tree(&d.doc, &[]).ok_or(ras_i18n::tr!(
+        "描画のパートを読み取れません",
+        "Cannot read the drawing part"
+    ))?;
+    let all = units(&root);
+    let spid = format!("_x0000_s{id}");
+    let Some(at) = all.iter().position(|u| {
+        u.anchors.iter().any(|a| {
+            first(a, "compatExt")
+                .and_then(|c| c.attr(&d.doc, "spid"))
+                .as_deref()
+                == Some(spid.as_str())
+        })
+    }) else {
+        return Ok(bytes.to_vec());
+    };
+    let unit = &all[at];
+    let to = match order {
+        Order::Front if at + 1 < all.len() => Some(root.inner.end),
+        Order::Forward if at + 1 < all.len() => Some(all[at + 1].span.end),
+        Order::Backward if at > 0 => Some(all[at - 1].span.start),
+        Order::Back if at > 0 => Some(all[0].span.start),
+        _ => None,
+    };
+    let Some(to) = to else {
+        return Ok(bytes.to_vec());
+    };
+    let mut edits = Edits::default();
+    edits.replace(unit.span.clone(), "");
+    edits.insert(to, d.doc[unit.span.clone()].to_string());
+    s.put(&d.part, edits.apply(&d.doc));
+    s.finish(None)
+}
+
+// ---------------------------------------------------------------------------- kept through another writer
+
+/// Whether a VML drawing holds controls (form controls, the shapes of ActiveX controls), not
+/// only the boxes of notes.
+fn holds_controls(vdoc: &str) -> bool {
+    let Some(root) = scan::tree(vdoc, &[]) else {
+        return false;
+    };
+    let mut shapes = Vec::new();
+    vml_shapes(&root, &mut shapes);
+    shapes
+        .iter()
+        .any(|sh| !matches!(object_type(vdoc, sh).as_str(), "" | "Note"))
+}
+
+/// What the stand-in for Excel keeps of the controls of a sheet of its workbook's file, which
+/// umya-spreadsheet does not write as the file has them ([`restore_vml`]): the sheet's VML
+/// drawing (it writes the boxes of the notes alone), and the mirrors of the controls in its
+/// drawing (it writes them as plain hidden shapes, without their `a14:compatExt`), by their
+/// numbers.
+pub(crate) struct KeptControls {
+    pub(crate) vml: String,
+    pub(crate) mirrors: Vec<(u32, String)>,
+}
+
+/// What the stand-in keeps of the controls of the sheets of the file `bytes` that have some,
+/// by the names of the sheets.
+pub(crate) fn vml_with_controls(bytes: &[u8]) -> Vec<(String, KeptControls)> {
+    // (Most files have none: their VML is not read sheet by sheet.)
+    let Ok(mut pack) = super::Pack::open(bytes) else {
+        return Vec::new();
+    };
+    let vmls: Vec<String> = pack
+        .names()
+        .iter()
+        .filter(|n| n.to_ascii_lowercase().ends_with(".vml"))
+        .cloned()
+        .collect();
+    let mut any = false;
+    for n in &vmls {
+        if let Ok(Some(doc)) = pack.text(n)
+            && holds_controls(&doc)
+        {
+            any = true;
+            break;
+        }
+    }
+    if !any {
+        return Vec::new();
+    }
+    let Ok(Some(workbook)) = pack.text(super::WORKBOOK) else {
+        return Vec::new();
+    };
+    let Ok(parts) = super::sheet_parts(&mut pack, &workbook) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for name in parts.into_keys() {
+        let Ok(mut s) = Sheet::open(bytes, &name) else {
+            continue;
+        };
+        if let Ok((Some(_), vdoc)) = vml_now(&mut s)
+            && holds_controls(&vdoc)
+        {
+            let mut mirrors = Vec::new();
+            if let Ok(Some(d)) = drawing_of(&mut s, false)
+                && let Some(root) = scan::tree(&d.doc, &[])
+            {
+                for u in units(&root) {
+                    let spid = u.anchors.iter().find_map(|a| {
+                        first(a, "compatExt")
+                            .and_then(|c| c.attr(&d.doc, "spid"))
+                            .and_then(|v| v.strip_prefix("_x0000_s").and_then(|n| n.parse().ok()))
+                    });
+                    if let Some(id) = spid {
+                        mirrors.push((id, d.doc[u.span.clone()].to_string()));
+                    }
+                }
+            }
+            out.push((name, KeptControls { vml: vdoc, mirrors }));
+        }
+    }
+    out
+}
+
+/// The file with the controls of the VML drawing `original` (of the sheet `sheet` of the file
+/// it was read from) put back into the sheet's VML drawing, which another writer wrote with the
+/// boxes of its notes alone (umya-spreadsheet: the Excel stand-in's workbook), or made with
+/// them where it has none. The boxes of the notes are numbered again where they would have a
+/// control's number. A control the drawing has already is left as it is.
+pub(crate) fn restore_vml(bytes: &[u8], sheet: &str, kept: &KeptControls) -> Result<Vec<u8>> {
+    let bytes = &restore_mirrors(bytes, sheet, &kept.mirrors)?;
+    let original = kept.vml.as_str();
+    let Some(oroot) = scan::tree(original, &[]) else {
+        return Ok(bytes.to_vec());
+    };
+    let mut oshapes = Vec::new();
+    vml_shapes(&oroot, &mut oshapes);
+    let controls: Vec<&El> = oshapes
+        .iter()
+        .copied()
+        .filter(|sh| !matches!(object_type(original, sh).as_str(), "" | "Note"))
+        .collect();
+    if controls.is_empty() {
+        return Ok(bytes.to_vec());
+    }
+    let ids: Vec<u32> = controls
+        .iter()
+        .filter_map(|sh| spid_of(original, sh))
+        .collect();
+    let shapetypes: Vec<(String, String)> = oroot
+        .children
+        .iter()
+        .filter(|c| c.local() == "shapetype")
+        .map(|c| {
+            (
+                c.attr(original, "id").unwrap_or_default(),
+                original[c.span()].to_string(),
+            )
+        })
+        .collect();
+    let mut s = Sheet::open(bytes, sheet)?;
+    let (part, now) = vml_now(&mut s)?;
+    let Some(part) = part else {
+        // No VML: the original's, without its notes' boxes (the sheet has no notes now).
+        let mut edits = Edits::default();
+        for sh in oshapes
+            .iter()
+            .filter(|sh| object_type(original, sh) == "Note")
+        {
+            edits.replace(sh.span(), "");
+        }
+        let doc = edits.apply(original);
+        let sdoc = s.doc.clone();
+        let root = tree(&sdoc, &s.part)?;
+        let part = s.free("xl/drawings/vmlDrawing", ".vml");
+        s.put(&part, doc);
+        let rid = s.add_rel("vmlDrawing", &relative(&s.part.clone(), &part), false)?;
+        s.content_type(None, Some("vml"), VML_TYPE)?;
+        let p = scan::prefix(root.name);
+        let mut edits = Edits::default();
+        edits.insert(
+            place(&root, "legacyDrawing"),
+            format!("<{p}legacyDrawing {}/>", rid_attr(&sdoc, &root, &rid)),
+        );
+        let doc = edits.apply(&sdoc);
+        return s.finish(Some(doc));
+    };
+    let vroot = scan::tree(&now, &[]).ok_or(ras_i18n::tr!(
+        "VML の描画を読み取れません",
+        "Cannot read the VML drawing"
+    ))?;
+    let mut shapes = Vec::new();
+    vml_shapes(&vroot, &mut shapes);
+    let has: Vec<u32> = shapes
+        .iter()
+        .filter(|sh| object_type(&now, sh) != "Note")
+        .filter_map(|sh| spid_of(&now, sh))
+        .collect();
+    let mut edits = Edits::default();
+    // The notes' boxes: numbered again where a control has the number.
+    let blocks: Vec<u32> = {
+        let mut b = idmap(&now);
+        b.extend(idmap(original));
+        b.extend(ids.iter().map(|i| i / 1024));
+        b.sort_unstable();
+        b.dedup();
+        b
+    };
+    let mut taken: Vec<u32> = shapes.iter().filter_map(|sh| spid_of(&now, sh)).collect();
+    taken.extend(&ids);
+    for sh in shapes.iter().filter(|sh| object_type(&now, sh) == "Note") {
+        let Some(id) = spid_of(&now, sh) else {
+            continue;
+        };
+        if !ids.contains(&id) {
+            continue;
+        }
+        let low = blocks.first().copied().unwrap_or(1) * 1024;
+        let Some(free) =
+            (low + 1..low + 1024 * blocks.len().max(1) as u32).find(|n| !taken.contains(n))
+        else {
+            continue;
+        };
+        taken.push(free);
+        let new = format!("_x0000_s{free}");
+        for attr in ["id", "o:spid"] {
+            if sh
+                .attr(&now, attr)
+                .is_some_and(|v| v.starts_with("_x0000_s"))
+            {
+                scan::set_attr(&now, sh.open.clone(), attr, &new, &mut edits);
+            }
+        }
+    }
+    // The blocks of numbers the drawing has.
+    if let Some(map) = scan::tags(&now, 0).find(|t| !t.is_close() && t.local() == "idmap") {
+        let data: Vec<String> = blocks.iter().map(u32::to_string).collect();
+        scan::set_attr(
+            &now,
+            map.start..map.end,
+            "data",
+            &data.join(","),
+            &mut edits,
+        );
+    }
+    let mut added = String::new();
+    for (id, text) in &shapetypes {
+        if !now.contains(&format!("id=\"{id}\"")) {
+            added.push_str(text);
+        }
+    }
+    for sh in &controls {
+        if spid_of(original, sh).is_some_and(|i| has.contains(&i)) {
+            continue;
+        }
+        added.push_str(&original[sh.span()]);
+    }
+    edits.insert(vroot.inner.end, added);
+    s.put(&part, edits.apply(&now));
+    s.finish(None)
+}
+
+/// The file with the mirrors `mirrors` of the controls (by their numbers) put back in place of
+/// the plain hidden shapes of the same numbers another writer wrote of them in the sheet's
+/// drawing.
+fn restore_mirrors(bytes: &[u8], sheet: &str, mirrors: &[(u32, String)]) -> Result<Vec<u8>> {
+    if mirrors.is_empty() {
+        return Ok(bytes.to_vec());
+    }
+    let mut s = Sheet::open(bytes, sheet)?;
+    let Some(d) = drawing_of(&mut s, false)? else {
+        return Ok(bytes.to_vec());
+    };
+    let Some(root) = scan::tree(&d.doc, &[]) else {
+        return Ok(bytes.to_vec());
+    };
+    let mut edits = Edits::default();
+    for u in units(&root) {
+        if u.anchors.iter().any(|a| first(a, "compatExt").is_some()) {
+            continue;
+        }
+        let id = u.anchors.iter().find_map(|a| {
+            first(a, "cNvPr")
+                .and_then(|p| p.attr(&d.doc, "id"))
+                .and_then(|v| v.parse::<u32>().ok())
+        });
+        if let Some((_, text)) = id.and_then(|id| mirrors.iter().find(|(m, _)| *m == id)) {
+            edits.replace(u.span.clone(), text.clone());
+        }
+    }
+    if edits.is_empty() {
+        return Ok(bytes.to_vec());
+    }
+    s.put(&d.part, edits.apply(&d.doc));
+    s.finish(None)
 }

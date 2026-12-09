@@ -130,7 +130,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 26 | 互換レイヤーの別の Excel（`CreateObject("Excel.Application")`）・`Application.OnTime`・`Application.Run` でプロジェクトの関数を呼ぶ。`GetObject`（動いている Excel・開いているブック・閉じたブックを隠して開く）、別の Excel へのこの Excel のオブジェクトの受け渡し（呼び出し中に呼び返す）、別の Excel のフォーム・`MsgBox` などを起動したプログラムの表示先・応答で扱う、シートプレビューの実行モード（VS Code・プレイグラウンド）での `OnTime`。Excel 2021 で測った。別の Excel のモーダルなフォームへの応答と、実行モードの `OnTime` の描き直しは実機の VS Code（Windows）で確認（2026-12-06） | 互換レイヤー | §14.10.8 |
 | 27 | `ras book edit` / `ras book samples` の図形の複製（`duplicate`）、文字・位置で図形を選ぶ（`find`） | ブックのツール | §14.14、[ブックを編集する](site/guide/book-edit.md) |
 | 33 | ブックの全シートの検索（`ras book grep`）、プロジェクトの名前の変更（`ras project rename`） | CLI・ブックのツール | §7.3、§14.14、[ブックを見る・比べる](site/guide/book.md) |
-| 34 | 互換レイヤーで図形・画像・コントロールを追加する（`Shapes.AddShape` / `AddTextbox` / `AddLine` / `AddPicture` / `AddFormControl`、`OLEObjects.Add`）、回転・重なり順（実行中だけ。保存は上の対応表） | 互換レイヤー | §14.10.8 |
+| 34 | 互換レイヤーで図形・画像・コントロールを追加する（`Shapes.AddShape` / `AddTextbox` / `AddLine` / `AddPicture` / `AddFormControl`、`OLEObjects.Add`）、回転・重なり順（ブックに保存し、実行中の表示にも出す。2026-12-09） | 互換レイヤー | §14.10.8 |
 | 35 | 互換レイヤーのテーブル（`ListObjects`。読み取り）・入力規則（`Range.Validation`）・条件付き書式（`Range.FormatConditions`） | 互換レイヤー | §14.10.8 |
 | 36 | `ras book dump` / `diff` にハイパーリンク・図形とコントロール・表示・シートの保護・外部リンクを出す | ブックのツール | §14.14、[ブックを見る・比べる](site/guide/book.md) |
 | 37 | 互換レイヤーの `Range.AutoFill`・`FillUp` / `FillLeft`・`Replace`・`Characters` | 互換レイヤー | §14.10.8 |
