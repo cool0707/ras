@@ -83,7 +83,7 @@ impl Find {
 /// What `find` found: the object's name, its id in the drawing (a drawing object) or the
 /// number of its shape (a control).
 #[derive(Debug)]
-pub(super) struct Found {
+pub(crate) struct Found {
     pub name: String,
     pub id: Option<u32>,
     pub shape: Option<u32>,
@@ -91,7 +91,7 @@ pub(super) struct Found {
 
 /// The object of sheet `sheet` that `find` says. An error says why there is none, or lists
 /// those that match when there are several (without `nth`).
-pub(super) fn resolve(bytes: &[u8], sheet: &str, find: &Find) -> Result<Found> {
+pub(crate) fn resolve(bytes: &[u8], sheet: &str, find: &Find) -> Result<Found> {
     let parts = crate::view::Parts::read(bytes);
     let controls = crate::view::controls_state(bytes, &[sheet.to_string()]);
     let control_text = |name: &str| -> String {

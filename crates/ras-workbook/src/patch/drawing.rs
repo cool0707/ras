@@ -334,6 +334,16 @@ pub(super) fn preset_name(prst: &str) -> Option<&'static str> {
         .map(|(_, ja, _)| ja)
 }
 
+/// The name Excel gives a new shape of `kind` (one of `SHAPES`, or another preset geometry of
+/// `Shapes.AddShape`), followed by its number; None for a kind there is not.
+pub(crate) fn shape_base(kind: &str) -> Option<&'static str> {
+    SHAPES
+        .iter()
+        .find(|(k, _)| *k == kind)
+        .map(|(_, n)| *n)
+        .or_else(|| preset_name(kind))
+}
+
 /// The file with a shape (`kind`: one of `SHAPES`, or another preset geometry of
 /// `Shapes.AddShape`) put at `place` on the sheet `sheet`, saying `text`. `flip`: a line drawn
 /// right to left, bottom to top (flipped as Excel writes it). `named`: its name and id, when the
