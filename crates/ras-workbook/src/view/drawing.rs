@@ -1693,14 +1693,36 @@ pub(crate) fn text_html(
     if vert {
         style.push_str("writing-mode:vertical-rl;");
     }
-    // Text that is not let out of the shape: the lines that do not fit in its text box are not
-    // drawn (the page cuts them off: `clipShapeText`), across too when the text is not wrapped.
-    let (horz, down) = overflow_of(Some(tx));
+    // Text that is not let out of the shape: the lines that do not fit in the box of the shape
+    // less its margins are not drawn (the page cuts them off: `clipShapeText`), across too when
+    // the text is not wrapped. That box, not the geometry's text box: as Excel, the text of a
+    // pie is laid out in the box inside the pie but is let out of the pie up to its rectangle.
+    // (`data-clip-in`: the margins, top right bottom left, in points.)
+    // A shape sized to its text (テキストに合わせて図形のサイズを調整する) lets nothing out, and
+    // Excel ignores the setting then (its check box is off): its text is not cut, though the box
+    // the stand-in sized it to be a little short of a geometry's text box (a rounded rectangle's,
+    // inside its corners), which would otherwise leave no line in it.
+    let (horz, down) = if body.is_some_and(|b| b.child("spAutoFit").is_some()) {
+        (0, 0)
+    } else {
+        overflow_of(Some(tx))
+    };
     let clip = match (horz != 0 && nowrap, down != 0) {
         (true, true) => " data-clip=\"hv\"",
         (true, false) => " data-clip=\"h\"",
         (false, true) => " data-clip=\"v\"",
         (false, false) => "",
+    };
+    let clip = if clip.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "{clip} data-clip-in=\"{} {} {} {}\"",
+            n(t - bx.1),
+            n(r - bx.2),
+            n(b - bx.3),
+            n(l - bx.0)
+        )
     };
     format!("<div class=\"stext\"{clip} style=\"{style}\">{paras}</div>")
 }
@@ -2062,6 +2084,51 @@ mod tests {
         assert!(
             html.starts_with("<div class=\"refl\" style=\"position:absolute;left:25%;top:-50%;width:50%;height:200%;-webkit-box-reflect:below 4pt ")
                 && html.contains("<div class=\"shape\" style=\"left:-50%;top:25%;width:200%;height:50%;transform:rotate(90deg);\">"),
+            "{html}"
+        );
+    }
+
+    /// Text not let out of a shape sized to it (a rounded rectangle's, both set): not cut, as
+    /// Excel ignores the overflow then; without the sizing, cut.
+    #[test]
+    fn auto_fit_text_not_clipped() {
+        let parts = Parts::default();
+        let (ids, images) = (Cell::new(0), RefCell::new(Images::default()));
+        let ctx = ctx(&parts, HashMap::new(), &ids, &images);
+        let shape = |fit: &str| {
+            format!(
+                r#"<xdr:sp xmlns:xdr="x" xmlns:a="a"><xdr:nvSpPr><xdr:cNvPr id="2" name="R"/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="254000"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom></xdr:spPr><xdr:txBody><a:bodyPr vertOverflow="clip" horzOverflow="clip" rtlCol="0" anchor="ctr">{fit}</a:bodyPr><a:lstStyle/><a:p><a:r><a:t>Text</a:t></a:r></a:p></xdr:txBody></xdr:sp>"#
+            )
+        };
+        let html = |fit: &str| {
+            let sp = parse(shape(fit).as_bytes()).unwrap();
+            object_html(&ctx, &sp, None, Some((100.0, 20.0)))
+        };
+        let fitted = html("<a:spAutoFit/>");
+        assert!(
+            fitted.contains("class=\"stext\" style=") && !fitted.contains("data-clip"),
+            "{fitted}"
+        );
+        assert!(
+            html("").contains("class=\"stext\" data-clip=\"v\" data-clip-in=\"3.6 7.2 3.6 7.2\"")
+        );
+    }
+
+    /// A pie's text not let out of it: laid out in the box inside the pie (the padding), cut at
+    /// its rectangle less the margins (`data-clip-in`), as Excel.
+    #[test]
+    fn clipped_at_the_rectangle() {
+        let parts = Parts::default();
+        let (ids, images) = (Cell::new(0), RefCell::new(Images::default()));
+        let ctx = ctx(&parts, HashMap::new(), &ids, &images);
+        let sp = parse(
+            br#"<xdr:sp xmlns:xdr="x" xmlns:a="a"><xdr:nvSpPr><xdr:cNvPr id="2" name="P"/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm><a:prstGeom prst="pie"><a:avLst/></a:prstGeom></xdr:spPr><xdr:txBody><a:bodyPr vertOverflow="clip" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"/><a:lstStyle/><a:p><a:r><a:t>Text</a:t></a:r></a:p></xdr:txBody></xdr:sp>"#,
+        )
+        .unwrap();
+        let html = object_html(&ctx, &sp, None, Some((100.0, 100.0)));
+        assert!(
+            html.contains("data-clip=\"v\" data-clip-in=\"0 0 0 0\"")
+                && !html.contains("padding:0pt 0pt 0pt 0pt"),
             "{html}"
         );
     }

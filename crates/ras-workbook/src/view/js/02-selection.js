@@ -77,25 +77,39 @@
     }
 
     // Text not let out of its shape (テキストを図形からはみ出して表示する off: `data-clip`, down
-    // "v", across "h"): the lines that do not fit in its text box are not drawn, as Excel draws
-    // them (no line cut in the middle); across, the text is cut at the sides of the text box.
+    // "v", across "h"): the lines that do not fit in the box of the shape less its margins are
+    // not drawn, as Excel draws them (no line cut in the middle; a pie's text let out of the pie,
+    // not of its rectangle); across, the text is cut at the sides of that box.
     function clipShapeText(box) {
         for (const t of box.querySelectorAll(".stext[data-clip]")) {
             const how = t.dataset.clip;
             const r = t.getBoundingClientRect();
             if (!t.offsetHeight || !r.height) continue;
             const k = r.height / t.offsetHeight;
-            const cs = getComputedStyle(t);
-            const pad = (p) => (parseFloat(cs[p]) || 0) * k;
-            const inner = { top: r.top + pad("paddingTop"), bottom: r.bottom - pad("paddingBottom"), left: r.left + pad("paddingLeft"), right: r.right - pad("paddingRight") };
+            // (The box of the shape less its margins, `data-clip-in` in points: not the text box
+            // of its geometry, which the padding is.)
+            const [mt, mr, mb, ml] = (t.dataset.clipIn || "").split(" ").map((v) => ((parseFloat(v) || 0) * 4 * k) / 3);
+            const inner = { top: r.top + (mt || 0), bottom: r.bottom - (mb || 0), left: r.left + (ml || 0), right: r.right - (mr || 0) };
             const range = document.createRange();
-            range.selectNodeContents(t);
             let [lo, hi] = [Infinity, -Infinity];
-            for (const q of range.getClientRects()) {
-                // (A line's glyphs may stand a little over the margin above it.)
-                if (!q.height || q.top < inner.top - q.height / 2 || q.bottom > inner.bottom + 1) continue;
-                lo = Math.min(lo, q.top);
-                hi = Math.max(hi, q.bottom);
+            // A line fits by its line box (its line height, about the middle of its glyphs), not
+            // by its glyphs: a Japanese font's glyphs stand over the line above and below it, and
+            // a line just fitting (as a shape sized to its text has it) would be taken for one
+            // that does not. It is cut off there too: not at its glyphs, which would leave the
+            // bottom of the line above it that is not drawn.
+            const walk = document.createTreeWalker(t, NodeFilter.SHOW_TEXT);
+            for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+                const ps = getComputedStyle(node.parentElement);
+                const lh = (parseFloat(ps.lineHeight) || (parseFloat(ps.fontSize) || 0) * 1.2) * k;
+                range.selectNodeContents(node);
+                for (const q of range.getClientRects()) {
+                    if (!q.height) continue;
+                    const mid = (q.top + q.bottom) / 2;
+                    const h = Math.min(lh || q.height, q.height);
+                    if (mid - h / 2 < inner.top - 1 || mid + h / 2 > inner.bottom + 1) continue;
+                    lo = Math.min(lo, mid - h / 2);
+                    hi = Math.max(hi, mid + h / 2);
+                }
             }
             const px = (v) => `${Math.round((v / k) * 100) / 100}px`;
             const far = "-100000px";
