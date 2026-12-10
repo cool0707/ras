@@ -67,7 +67,9 @@ pub(crate) use headers::page_extras;
 pub(crate) use names::names_of;
 pub use names::{NameChange, NameDef};
 pub use objects::Find;
-pub(crate) use objects::{Found as FoundObject, resolve as find_object};
+#[cfg(test)]
+pub(crate) use objects::resolve as find_object;
+pub(crate) use objects::{Candidate, Found as FoundObject, resolve_in as find_object_in};
 pub use outline::OutlineChange;
 pub(crate) use outline::summary_with_table;
 pub(crate) use page::advanced_sheets;
@@ -2678,6 +2680,14 @@ thread_local! {
     /// Whether the workbook being edited was made by Japanese Excel ([`japanese_book`]): the
     /// default fonts of what an edit adds (controls, notes) follow it.
     static JAPANESE_BOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// `f` run as for editing a workbook that is Japanese or not ([`editing_japanese_book`]).
+pub(crate) fn as_japanese<T>(japanese: bool, f: impl FnOnce() -> T) -> T {
+    let before = JAPANESE_BOOK.with(|j| j.replace(japanese));
+    let out = f();
+    JAPANESE_BOOK.with(|j| j.set(before));
+    out
 }
 
 /// Whether the workbook `apply` is editing is a Japanese one (true outside `apply`).

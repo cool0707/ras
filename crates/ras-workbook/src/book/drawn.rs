@@ -1,161 +1,242 @@
-//! The drawing objects and the controls of the file changed by umya-spreadsheet's edits
+//! The drawing objects and the controls of the workbook edited on umya-spreadsheet's model
 //! (`WorksheetDrawing::edit_object`, `add_object`, `duplicate_object`, `set_chart_xml`,
-//! `Worksheet::edit_control`), as Excel changes them: the edits of `set_saved_op` (the objects
-//! and controls the program added, changed, duplicated and deleted, the charts it put and
-//! changed, the order of the objects) are made on the model when the workbook is written. What
-//! the model cannot make as Excel does (a control added, what only `patch` writes) is made on the
-//! bytes written (`patch`), and so is every edit of that sheet after it (they are made in their
-//! order), and so are the cells the controls changed are linked to.
-
-use std::collections::{HashMap, HashSet};
+//! `Worksheet::edit_control`), as Excel changes them, when they are made: the model is what the
+//! stand-in for Excel reads them from ([`Book::shapes_state`]) and what is written. Each edit
+//! is made on the model alone (nothing is written and read back); one the model's edits refuse
+//! is refused, with why, as `patch` refuses it on a file.
 
 use umya_spreadsheet::drawingml::sizes::Sizes;
 use umya_spreadsheet::structs::drawing::spreadsheet::{
     AddObject, EditAsValues, Effect as DrawnEffect, NewObject, ObjectEdit, ObjectName, ObjectPlace,
-    Order as DrawnOrder, Which, WorksheetDrawing, picture_info,
+    Order as DrawnOrder, Which, picture_info,
 };
-use umya_spreadsheet::structs::vml::KeptVmlShape;
-use umya_spreadsheet::structs::{ControlEdit, SheetControls};
+use umya_spreadsheet::structs::{
+    ControlDefaults, ControlEdit, ControlFormat, NewActiveX, NewFormControl,
+};
 
 use super::{Book, Result};
 use crate::patch::{self, ChartEdit, Effect, ObjectChange, Op, Order, Place};
 
-/// The edits of `set_saved_op`, in the order they are made: in groups made whole or not at all
-/// (the order of the objects of a sheet is one), with the sheet (index) of each group whose
-/// edits the model's may make.
-pub(super) struct SavedEdits {
-    groups: Vec<(Vec<Op>, Option<usize>)>,
-}
-
-/// The drawings and the controls of the sheets as they were before the edits of the model were
-/// made on them (`drawings_back`).
-pub(super) type KeptDrawings = Vec<(usize, WorksheetDrawing, SheetControls, Vec<KeptVmlShape>)>;
-
 impl Book {
-    /// The edits of `set_saved_op`, those of sheets that are no longer there left out: those of
-    /// the charts first, those of the order of the objects last.
-    pub(super) fn saved_edits(&self) -> Result<SavedEdits> {
-        let mut first = Vec::new();
-        let mut list = Vec::new();
-        let mut last = Vec::new();
-        for (uid, key, edit) in &self.saved_ops {
-            let Some(si) = self.model.sheets.iter().position(|s| s.uid.get() == *uid) else {
+    /// The parts the drawings of the sheets `sheets` (indexes) are read from, as the model has
+    /// them now: a workbook file of them without cells (`write_drawing_parts`), read.
+    pub fn drawing_parts(&self, sheets: &[usize]) -> crate::view::Parts {
+        umya_spreadsheet::writer::xlsx::write_drawing_parts(&self.file, sheets)
+            .map(|bytes| crate::view::Parts::read(&bytes))
+            .unwrap_or_default()
+    }
+
+    /// The parts the drawings of all the sheets are read from, as the model has them now, as
+    /// a workbook file ([`Book::drawing_parts`]): what the page draws the objects with.
+    pub fn drawing_bytes(&self) -> Result<Vec<u8>> {
+        let all: Vec<usize> = (0..self.file.sheet_count()).collect();
+        umya_spreadsheet::writer::xlsx::write_drawing_parts(&self.file, &all)
+            .map_err(|e| ras_i18n::trf!("保存できません（{e}）", "Cannot save ({e})"))
+    }
+
+    /// The drawing objects of the sheet `si` as the model has them now, as
+    /// [`crate::view::shapes_state`] gives those of a sheet of a file.
+    pub fn shapes_state(&self, si: usize) -> serde_json::Value {
+        let Ok(ws) = self.file.sheet(si) else {
+            return serde_json::Value::Array(Vec::new());
+        };
+        let parts = self.drawing_parts(&[si]);
+        serde_json::Value::Array(crate::view::drawing::sheet_shapes(&parts, ws.name()))
+    }
+
+    /// The controls of the sheet `si` as the model has them now, as
+    /// [`crate::view::controls_state`] gives those of a sheet of a file.
+    pub fn controls_state(&self, si: usize) -> serde_json::Value {
+        let Ok(ws) = self.file.sheet(si) else {
+            return serde_json::Value::Array(Vec::new());
+        };
+        let parts = self.drawing_parts(&[si]);
+        serde_json::Value::Array(crate::view::sheet_controls(&parts, ws.name()))
+    }
+
+    /// The drawing objects, the controls and the notes of the sheets taken from the workbook
+    /// file `bytes` (by the names of the sheets), in place of those of the model: a page edited
+    /// them on its file while the program runs.
+    pub fn read_drawings(&mut self, bytes: &[u8]) -> Result<()> {
+        let all: Vec<usize> = (0..self.file.sheet_count()).collect();
+        self.drawings_from(bytes, &all)?;
+        self.drawn_rev += 1;
+        Ok(())
+    }
+
+    /// The drawings, the controls and the notes of the sheets `sheets` taken from the workbook
+    /// file `bytes` (the sheets of the same names).
+    fn drawings_from(&mut self, bytes: &[u8], sheets: &[usize]) -> Result<()> {
+        let other = umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(bytes), true)
+            .map_err(|e| {
+                ras_i18n::trf!(
+                    "ブックを読めません（{e}）",
+                    "Cannot read the workbook ({e})"
+                )
+            })?;
+        for &si in sheets {
+            let Ok(ws) = self.file.sheet_mut(si) else {
                 continue;
             };
-            let name = self.model.sheets[si].name.clone();
+            let Ok(from) = other.sheet_by_name(ws.name()) else {
+                continue;
+            };
+            ws.set_worksheet_drawing(from.worksheet_drawing().clone());
+            *ws.sheet_controls_mut() = from.sheet_controls().clone();
+            *ws.vml_controls_mut() = from.vml_controls().to_vec();
+            ws.set_ole_objects(from.ole_objects().clone());
+            ws.set_comments(from.comments().to_vec());
+        }
+        Ok(())
+    }
+
+    /// How many edits of the drawing objects and the controls were made ([`Book::edit_objects`]):
+    /// what is drawn of them is what the file has while it is 0.
+    pub fn drawn_rev(&self) -> u64 {
+        self.drawn_rev
+    }
+
+    /// Makes the edits `edits` (`ras book edit`'s, without their sheet: one or a list) of the
+    /// drawing objects and the controls of the sheet `si`: `object`, `shape`, `picture`,
+    /// `duplicate`, `chart`, `control`, `activeX`, in their order. Each is made on the model by
+    /// its edits, as Excel makes it (and as `patch` makes it on a file); none is made when one
+    /// is refused (with why, as `patch` refuses it). The cells the controls are linked to get
+    /// their values when the workbook is saved. Returns the ids of the objects the edits added
+    /// (`cNvPr/@id`; a control's, its shape's number).
+    pub fn edit_objects(
+        &mut self,
+        si: usize,
+        edits: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        self.check_sheet(si)?;
+        let uid = self.model.sheet(si).expect("checked").uid.get();
+        let name = self
+            .file
+            .sheet(si)
+            .map(|ws| ws.name().to_string())
+            .unwrap_or_default();
+        let list = match edits {
+            serde_json::Value::Array(a) => a.clone(),
+            e => vec![e.clone()],
+        };
+        // (Read whole first: none is made when one cannot be read.)
+        let mut ops = Vec::new();
+        for e in &list {
+            let mut with = e.clone();
+            with["sheet"] = serde_json::Value::String(name.clone());
+            ops.push(patch::parse_ops(&serde_json::Value::Array(vec![with]), None)?.remove(0));
+        }
+        let japanese = self
+            .file
+            .default_font()
+            .is_some_and(|(name, _)| patch::japanese_font_name(&name));
+        let mut ids = Vec::new();
+        let before = self.file.sheet(si).ok().map(|ws| {
+            (
+                ws.worksheet_drawing().clone(),
+                ws.sheet_controls().clone(),
+                ws.vml_controls().to_vec(),
+            )
+        });
+        let deferred = self.deferred.len();
+        for (edit, op) in list.into_iter().zip(ops) {
+            self.drawn_rev += 1;
+            let made = match self.sizes(si).map(|s| s.to_drawing()) {
+                Some(s) => self.model_edit(si, &s, &op, japanese),
+                None => Err(no_sheet()),
+            };
+            let (cells, id) = match made {
+                Ok(made) => made,
+                Err(e) => {
+                    // (What the edits changed before it was refused.)
+                    self.deferred.truncate(deferred);
+                    if let (Some((d, c, v)), Ok(ws)) = (before, self.file.sheet_mut(si)) {
+                        ws.set_worksheet_drawing(d);
+                        *ws.sheet_controls_mut() = c;
+                        *ws.vml_controls_mut() = v;
+                    }
+                    return Err(e);
+                }
+            };
+            // The cells the controls are linked to: written on the file.
+            for op in cells {
+                if let Op::Set { range, text, .. } = op {
+                    let cell = serde_json::json!({ "op": "set", "range": range.to_string(), "text": text });
+                    self.deferred.push((uid, cell));
+                }
+            }
+            if is_added(&edit) {
+                ids.push(id.map_or(serde_json::Value::Null, |id| serde_json::json!(id)));
+            }
+        }
+        Ok(serde_json::json!({ "ids": ids }))
+    }
+
+    /// The edits made on the bytes written: those [`Book::edit_objects`] left to the file, then
+    /// those of `set_saved_op` (by their keys: those of keys starting with `chart` first, those
+    /// starting with `order` last), those of sheets that are no longer there left out.
+    pub(super) fn ops_for_file(&self) -> Result<Vec<Op>> {
+        let name_of = |uid: u64| {
+            self.model
+                .sheets
+                .iter()
+                .find(|s| s.uid.get() == uid)
+                .map(|s| s.name.clone())
+        };
+        let with_sheet = |edit: &serde_json::Value, name: &str| -> Vec<serde_json::Value> {
+            let list = match edit {
+                serde_json::Value::Array(a) => a.clone(),
+                e => vec![e.clone()],
+            };
+            list.into_iter()
+                .map(|mut e| {
+                    e["sheet"] = serde_json::Value::String(name.to_string());
+                    e
+                })
+                .collect()
+        };
+        let mut all = Vec::new();
+        for (uid, edit) in &self.deferred {
+            if let Some(name) = name_of(*uid) {
+                all.extend(with_sheet(edit, &name));
+            }
+        }
+        let mut first = Vec::new();
+        let mut rest = Vec::new();
+        let mut last = Vec::new();
+        for (uid, key, edit) in &self.saved_ops {
+            let Some(name) = name_of(*uid) else {
+                continue;
+            };
             let to = if key.starts_with("chart") {
                 &mut first
             } else if key.starts_with("order") {
                 &mut last
             } else {
-                &mut list
+                &mut rest
             };
-            let edits = match edit {
-                serde_json::Value::Array(a) => a.clone(),
-                e => vec![e.clone()],
-            };
-            let edits: Vec<_> = edits
-                .into_iter()
-                .map(|mut e| {
-                    e["sheet"] = serde_json::Value::String(name.clone());
-                    e
-                })
-                .collect();
-            // (Those of the objects, the charts and their order: the page's setup is `patch`'s.)
-            let drawn = ["object:", "chart", "order"]
-                .iter()
-                .any(|k| key.starts_with(k))
-                .then_some(si);
-            let ops = patch::parse_ops(&serde_json::Value::Array(edits), None)?;
-            if key.starts_with("order") {
-                to.push((ops, drawn));
-            } else {
-                to.extend(ops.into_iter().map(|op| (vec![op], drawn)));
-            }
+            to.extend(with_sheet(edit, &name));
         }
-        first.extend(list);
-        first.extend(last);
-        Ok(SavedEdits { groups: first })
-    }
-
-    /// Makes on the model the edits of `edits` its edits of the drawing can make, and returns
-    /// the drawings as they were (`drawings_back`) and the edits left for the bytes written:
-    /// those it cannot make, every edit of the same sheet after one of them, and the values of
-    /// the cells the controls changed are linked to.
-    pub(super) fn drawings_for_file(&mut self, edits: SavedEdits) -> (KeptDrawings, Vec<Op>) {
-        let mut kept: KeptDrawings = Vec::new();
-        let mut sizes = HashMap::new();
-        let mut rest = Vec::new();
-        // The sheets an edit was left to `patch` of.
-        let mut fallen = HashSet::new();
-        let japanese = self
-            .file
-            .default_font()
-            .is_some_and(|(name, _)| patch::japanese_font_name(&name));
-        for (ops, si) in edits.groups {
-            let Some(si) = si.filter(|si| !fallen.contains(si)) else {
-                rest.extend(ops);
-                continue;
-            };
-            let s = sizes
-                .entry(si)
-                .or_insert_with(|| self.sizes(si).map(|s| s.to_drawing()))
-                .clone();
-            let (Some(s), Ok(ws)) = (s, self.file.sheet_mut(si)) else {
-                fallen.insert(si);
-                rest.extend(ops);
-                continue;
-            };
-            let now = (
-                ws.worksheet_drawing().clone(),
-                ws.sheet_controls().clone(),
-                ws.vml_controls().to_vec(),
-            );
-            if !kept.iter().any(|k| k.0 == si) {
-                kept.push((si, now.0.clone(), now.1.clone(), now.2.clone()));
-            }
-            // (One the model cannot make, as Excel would, is left to `patch`, with the rest of
-            // its group: a group is made whole or not at all.)
-            let mut cells = Vec::new();
-            let made = ops
-                .iter()
-                .all(|op| match self.model_edit(si, &s, op, japanese) {
-                    Some(c) => {
-                        cells.extend(c);
-                        true
-                    }
-                    None => false,
-                });
-            if made {
-                rest.extend(cells);
-            } else {
-                if let Ok(ws) = self.file.sheet_mut(si) {
-                    ws.set_worksheet_drawing(now.0);
-                    *ws.sheet_controls_mut() = now.1;
-                    *ws.vml_controls_mut() = now.2;
-                }
-                fallen.insert(si);
-                rest.extend(ops);
-            }
+        all.extend(first);
+        all.extend(rest);
+        all.extend(last);
+        if all.is_empty() {
+            return Ok(Vec::new());
         }
-        (kept, rest)
-    }
-
-    /// Puts back the drawings `drawings_for_file` changed.
-    pub(super) fn drawings_back(&mut self, kept: KeptDrawings) {
-        for (si, drawing, controls, vml) in kept {
-            if let Ok(ws) = self.file.sheet_mut(si) {
-                ws.set_worksheet_drawing(drawing);
-                *ws.sheet_controls_mut() = controls;
-                *ws.vml_controls_mut() = vml;
-            }
-        }
+        patch::parse_ops(&serde_json::Value::Array(all), None)
     }
 
     /// An edit made on the model of the sheet `si` (sized `s`), as `patch` makes it on the file;
-    /// the edits of the cells that go with it (the cell a control is linked to). None when the
-    /// model's edits cannot make it (nothing is changed then).
-    fn model_edit(&mut self, si: usize, s: &Sizes, op: &Op, japanese: bool) -> Option<Vec<Op>> {
+    /// the edits of the cells that go with it (the cell a control is linked to), and the id of
+    /// the object it added. None when the model's edits cannot make it (what it changed is then
+    /// put back by the caller).
+    pub(super) fn model_edit(
+        &mut self,
+        si: usize,
+        s: &Sizes,
+        op: &Op,
+        japanese: bool,
+    ) -> Result<(Vec<Op>, Option<u32>)> {
         match op {
             Op::Object {
                 name, find, change, ..
@@ -168,7 +249,7 @@ impl Book {
                     }
                     None => (name.clone(), change.id, change.shape),
                 };
-                let ws = self.file.sheet_mut(si).ok()?;
+                let ws = self.file.sheet_mut(si).map_err(|_| no_sheet())?;
                 // A control (by its number, else by its name) first, as `patch` finds it.
                 let shape = shape.or_else(|| {
                     (!name.is_empty())
@@ -176,29 +257,35 @@ impl Book {
                         .flatten()
                 });
                 if let Some(shape) = shape {
-                    let edit = control_edit(change)?;
-                    let cell = ws.edit_control(s, shape, &edit).ok()?;
+                    let edit = control_edit(change, japanese, &name, shape)?;
+                    // (The sheet's controls kept in VML alone written as Excel 2010 saves them
+                    // first, as Excel does when it saves the sheet.)
+                    if ws.has_controls_in_vml_alone() {
+                        ws.complete_controls(s, &ui_font(japanese));
+                    }
+                    let cell = ws.edit_control(s, shape, &edit).map_err(failed)?;
                     // The cell it is linked to gets its state or value, as when the control is
                     // used (written on the bytes, as `patch` writes it).
                     let sheet = ws.name().to_string();
-                    return Some(
+                    return Ok((
                         cell.and_then(|(link, text)| {
                             let (sheet, range) = patch::controls::linked(&sheet, &link)?;
                             Some(Op::Set { sheet, range, text })
                         })
                         .into_iter()
                         .collect(),
-                    );
+                        None,
+                    ));
                 }
-                let edit = drawn_edit(change)?;
+                let edit = drawn_edit(change, &name)?;
                 let which = match id {
                     Some(id) => Which::Id(id),
                     None => Which::Name(&name),
                 };
                 ws.worksheet_drawing_mut()
                     .edit_object(s, which, &edit)
-                    .ok()?;
-                Some(Vec::new())
+                    .map_err(failed)?;
+                Ok((Vec::new(), None))
             }
             Op::Shape {
                 kind,
@@ -209,7 +296,12 @@ impl Book {
                 id,
                 ..
             } => {
-                let base = patch::shape_base(kind)?;
+                let base = patch::shape_base(kind).ok_or_else(|| {
+                    ras_i18n::trf!(
+                        "図形の種類 `{kind}` はありません",
+                        "There is no shape `{kind}`"
+                    )
+                })?;
                 let add = AddObject {
                     object: NewObject::Shape {
                         kind: kind.clone(),
@@ -222,9 +314,12 @@ impl Book {
                         .map_or_else(|| ObjectName::Numbered(base.to_string()), ObjectName::Given),
                     id: *id,
                 };
-                let ws = self.file.sheet_mut(si).ok()?;
-                ws.worksheet_drawing_mut().add_object(s, &add).ok()?;
-                Some(Vec::new())
+                let ws = self.file.sheet_mut(si).map_err(|_| no_sheet())?;
+                let id = ws
+                    .worksheet_drawing_mut()
+                    .add_object(s, &add)
+                    .map_err(failed)?;
+                Ok((Vec::new(), Some(id)))
             }
             Op::Picture {
                 place,
@@ -233,7 +328,13 @@ impl Book {
                 id,
                 ..
             } => {
-                let (ext, ..) = picture_info(data)?;
+                let (ext, ..) = picture_info(data).ok_or_else(|| {
+                    ras_i18n::tr!(
+                        "PNG・JPEG・GIF・BMP の画像ではありません",
+                        "Not a picture of PNG, JPEG, GIF or BMP"
+                    )
+                    .to_string()
+                })?;
                 let media = self.file.free_media_name(ext);
                 let add = AddObject {
                     object: NewObject::Picture {
@@ -246,13 +347,108 @@ impl Book {
                         .map_or_else(|| ObjectName::Numbered("図".into()), ObjectName::Given),
                     id: *id,
                 };
-                let ws = self.file.sheet_mut(si).ok()?;
-                ws.worksheet_drawing_mut().add_object(s, &add).ok()?;
-                Some(Vec::new())
+                let ws = self.file.sheet_mut(si).map_err(|_| no_sheet())?;
+                let id = ws
+                    .worksheet_drawing_mut()
+                    .add_object(s, &add)
+                    .map_err(failed)?;
+                Ok((Vec::new(), Some(id)))
             }
             Op::Chart { edit, .. } => {
-                self.chart_on_model(si, s, edit, japanese)?;
-                Some(Vec::new())
+                let id = self.chart_on_model(si, s, edit, japanese)?;
+                Ok((Vec::new(), Some(id)))
+            }
+            Op::Control { sheet, control: c } => {
+                let ui = ui_font(japanese);
+                let new = NewFormControl {
+                    kind: c.kind.clone(),
+                    place: Some(place_of(&c.place)),
+                    text: c.text.clone(),
+                    macro_name: c.macro_name.clone(),
+                    link: c.link.clone(),
+                    range: c.range.clone(),
+                    checked: c.checked,
+                    value: c.value,
+                    min: c.min,
+                    max: c.max,
+                    step: c.step,
+                    page: c.page,
+                    horizontal: c.horizontal,
+                    font: c
+                        .font
+                        .as_ref()
+                        .map_or_else(|| ui.clone(), |f| (f.name.clone(), f.size)),
+                    name: c.name.clone(),
+                    shape: c.shape,
+                };
+                let (id, _) = self
+                    .file
+                    .add_form_control(si, s, &new, &ui)
+                    .map_err(failed)?;
+                // The linked cell gets the state or the value given: what the control shows is
+                // the cell's value (Excel writes it when the control is set so).
+                let text = match c.kind.as_str() {
+                    "checkBox" if c.checked => Some("TRUE".to_string()),
+                    "spinner" | "scrollBar" => c.value.map(|v| v.to_string()),
+                    _ => None,
+                };
+                let cell = text.zip(
+                    c.link
+                        .as_deref()
+                        .and_then(|l| patch::controls::linked(sheet, l)),
+                );
+                Ok((
+                    cell.map(|(text, (sheet, range))| Op::Set { sheet, range, text })
+                        .into_iter()
+                        .collect(),
+                    Some(id),
+                ))
+            }
+            Op::ActiveX {
+                control,
+                place,
+                name,
+                text,
+                font,
+                ..
+            } => {
+                let k = patch::controls::ACTIVEX_KINDS
+                    .iter()
+                    .find(|k| k.key == control)
+                    .ok_or_else(|| {
+                        ras_i18n::trf!(
+                            "ActiveX コントロール `{control}` はありません",
+                            "There is no ActiveX control `{control}`"
+                        )
+                    })?;
+                let new = NewActiveX {
+                    forms: k.forms.to_string(),
+                    class_id: crate::activex::clsid_of(k.forms)
+                        .ok_or_else(|| failed(k.forms))?
+                        .to_string(),
+                    size: k.size,
+                    place: Some(place_of(place)),
+                    name: name.clone(),
+                };
+                // Its data: a new control of its kind, of its size; its caption the text or its
+                // name (a text box's or a combo box's value the text).
+                let data = |name: &str, size: (i32, i32)| {
+                    let (caption, value) = match (k.caption, k.forms) {
+                        (true, "CheckBox" | "OptionButton" | "ToggleButton") => {
+                            (Some(text.as_deref().unwrap_or(name)), Some("0"))
+                        }
+                        (true, _) => (Some(text.as_deref().unwrap_or(name)), None),
+                        (false, _) => (None, text.as_deref()),
+                    };
+                    patch::as_japanese(japanese, || {
+                        crate::activex::fresh(k.forms, caption, value, size, font.as_ref())
+                    })
+                };
+                let (id, _) = self
+                    .file
+                    .add_activex_control(si, s, &new, &data, &ui_font(japanese))
+                    .map_err(failed)?;
+                Ok((Vec::new(), Some(id)))
             }
             Op::Duplicate {
                 name,
@@ -265,7 +461,11 @@ impl Book {
                     Some(f) => {
                         let found = self.found(si, f)?;
                         if found.shape.is_some() {
-                            return None;
+                            let name = &found.name;
+                            return Err(ras_i18n::trf!(
+                                "`{name}` はコントロールのため、ここでは複製できません（Excel で行ってください）",
+                                "`{name}` is a control, so it cannot be duplicated here (do it in Excel)"
+                            ));
                         }
                         (found.name, found.id)
                     }
@@ -282,39 +482,54 @@ impl Book {
                     .map(str::to_string)
                 };
                 let place = place.as_ref().map(place_of);
-                let ws = self.file.sheet_mut(si).ok()?;
-                ws.worksheet_drawing_mut()
+                let ws = self.file.sheet_mut(si).map_err(|_| no_sheet())?;
+                let id = ws
+                    .worksheet_drawing_mut()
                     .duplicate_object(s, which, place.as_ref(), rename.as_deref(), &base)
-                    .ok()?;
-                Some(Vec::new())
+                    .map_err(failed)?;
+                Ok((Vec::new(), Some(id)))
             }
-            _ => None,
+            _ => Err(failed("not a drawing edit")),
         }
     }
 
     /// The object of the sheet `si` that `find` says, on the workbook as the edits made on the
     /// model so far left it (as `patch` finds it on the file).
-    fn found(&self, si: usize, find: &patch::Find) -> Option<patch::FoundObject> {
-        let sheet = self.file.sheet(si).ok()?.name().to_string();
-        let mut bytes = Vec::new();
-        umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut bytes).ok()?;
-        patch::find_object(&bytes, &sheet, find).ok()
+    fn found(&self, si: usize, find: &patch::Find) -> Result<patch::FoundObject> {
+        let ws = self.file.sheet(si).map_err(|_| no_sheet())?;
+        let all: Vec<patch::Candidate> = ws
+            .listed_objects()
+            .into_iter()
+            .map(|o| patch::Candidate {
+                text: if o.control {
+                    ws.control_text(o.id).unwrap_or_default()
+                } else {
+                    o.text
+                },
+                at: o.from.map(|(col, row)| crate::CellRef::new(row, col)),
+                name: o.name,
+                id: o.id,
+                control: o.control,
+            })
+            .collect();
+        patch::find_object_in(&all, ws.name(), find)
     }
 
     /// A chart put on the sheet `si`, or one of its charts changed, on the model as `patch`
     /// makes it on the file: its part written from what the edit says and what the chart has,
-    /// with the values of its cells as they are now.
+    /// with the values of its cells as they are now. Its id.
     fn chart_on_model(
         &mut self,
         si: usize,
         s: &Sizes,
         edit: &ChartEdit,
         japanese: bool,
-    ) -> Option<()> {
+    ) -> Result<u32> {
         let existing = match &edit.chart {
             None => None,
             Some(name) => {
-                let d = self.file.sheet(si).ok()?.worksheet_drawing();
+                let ws = self.file.sheet(si).map_err(|_| no_sheet())?;
+                let d = ws.worksheet_drawing();
                 let frames = d.chart_frames();
                 // (By its name, else by the name VBA has for it, `Chart 1`.)
                 let (id, _) = frames
@@ -325,29 +540,48 @@ impl Book {
                             crate::view::default_names::vba_name("graphicFrame", "", false, *id, n)
                                 .eq_ignore_ascii_case(name)
                         })
+                    })
+                    .ok_or_else(|| {
+                        let sheet = ws.name();
+                        ras_i18n::trf!(
+                            "シート `{sheet}` にグラフ `{name}` はありません",
+                            "The sheet `{sheet}` has no chart `{name}`"
+                        )
                     })?
                     .clone();
-                let model = patch::read_chart(&d.chart_xml(id)?)?;
+                let model = d
+                    .chart_xml(id)
+                    .and_then(|xml| patch::read_chart(&xml))
+                    .ok_or_else(|| {
+                        ras_i18n::trf!(
+                            "グラフ `{name}` は、ここでは変更できない種類です（複合グラフ・3-D・株価・バブルなど。Excel で変更してください）",
+                            "The chart `{name}` is of a kind that cannot be changed here (combined, 3-D, stock, bubble charts and so on; change it in Excel)"
+                        )
+                    })?;
                 Some((id, model))
             }
         };
-        let doc =
-            patch::chart_doc(self, si, existing.as_ref().map(|e| &e.1), edit, japanese).ok()?;
-        let d = self.file.sheet_mut(si).ok()?.worksheet_drawing_mut();
+        let doc = patch::chart_doc(self, si, existing.as_ref().map(|e| &e.1), edit, japanese)?;
+        let d = self
+            .file
+            .sheet_mut(si)
+            .map_err(|_| no_sheet())?
+            .worksheet_drawing_mut();
         match existing {
             Some((id, _)) => {
                 let before = d.clone();
-                d.set_chart_xml(id, doc.into_bytes()).ok()?;
+                d.set_chart_xml(id, doc.into_bytes()).map_err(failed)?;
                 if let Some(place) = &edit.place {
                     let e = ObjectEdit {
                         place: Some(place_of(place)),
                         ..ObjectEdit::default()
                     };
-                    if d.edit_object(s, Which::Id(id), &e).is_err() {
+                    if let Err(e) = d.edit_object(s, Which::Id(id), &e) {
                         *d = before;
-                        return None;
+                        return Err(failed(e));
                     }
                 }
+                Ok(id)
             }
             None => {
                 let add = AddObject {
@@ -362,10 +596,35 @@ impl Book {
                     ),
                     id: edit.id,
                 };
-                d.add_object(s, &add).ok()?;
+                d.add_object(s, &add).map_err(failed)
             }
         }
-        Some(())
+    }
+}
+
+/// The message of an edit the model's edits refused (as `patch` refuses it).
+fn failed(e: impl std::fmt::Display) -> String {
+    ras_i18n::trf!("この編集はできません（{e}）", "Cannot make this edit ({e})")
+}
+
+fn no_sheet() -> String {
+    ras_i18n::tr!("シートがありません", "No such sheet").to_string()
+}
+
+/// The font of the text of a new control (and of the mirrors of those written in full) when the
+/// edit gives none: the system UI font at 10pt, as the sheet preview puts controls (Yu Gothic UI;
+/// Segoe UI in a workbook that is not Japanese).
+fn ui_font(japanese: bool) -> (String, f64) {
+    let face = if japanese { "Yu Gothic UI" } else { "Segoe UI" };
+    (face.to_string(), 10.0)
+}
+
+/// Whether an edit (as JSON) adds an object.
+fn is_added(edit: &serde_json::Value) -> bool {
+    match edit.get("op").and_then(serde_json::Value::as_str) {
+        Some("shape" | "picture" | "duplicate" | "control" | "activeX") => true,
+        Some("chart") => edit.get("chart").is_none(),
+        _ => false,
     }
 }
 
@@ -395,14 +654,14 @@ fn place_of(p: &Place) -> ObjectPlace {
     }
 }
 
-/// オブジェクトの位置関係 as the model's edits take it (None: not one of them).
-fn placement_of(p: Option<&str>) -> Option<Option<EditAsValues>> {
-    Some(match p {
+/// オブジェクトの位置関係 as the model's edits take it.
+fn placement_of(p: Option<&str>) -> Result<Option<EditAsValues>> {
+    Ok(match p {
         None => None,
         Some("twoCell") => Some(EditAsValues::TwoCell),
         Some("oneCell") => Some(EditAsValues::OneCell),
         Some("absolute") => Some(EditAsValues::Absolute),
-        Some(_) => return None,
+        Some(p) => return Err(failed(p)),
     })
 }
 
@@ -415,10 +674,15 @@ fn order_of(o: Order) -> DrawnOrder {
     }
 }
 
-/// What an `object` edit changes of a control, as the model's edits of the controls take it;
-/// None for an edit they do not make (one that changes what only `patch` writes: a form
-/// button's font, alignment and margins, an ActiveX control's format).
-fn control_edit(change: &ObjectChange) -> Option<ControlEdit> {
+/// What an `object` edit changes of the control `name` (number `shape`), as the model's edits
+/// of the controls take it; refused, as `patch` refuses it, when it changes what a control does
+/// not have (a fill, a line, a rotation...).
+fn control_edit(
+    change: &ObjectChange,
+    japanese: bool,
+    name: &str,
+    shape: u32,
+) -> Result<ControlEdit> {
     let ObjectChange {
         shape: _,
         id: _,
@@ -444,13 +708,13 @@ fn control_edit(change: &ObjectChange) -> Option<ControlEdit> {
         page,
         text_anchor: None,
         text_wrap: None,
-        inset: None,
+        inset,
         horz_overflow: None,
         vert_overflow: None,
         text_auto_fit: None,
-        text_align: None,
-        text_valign: None,
-        inset_auto: None,
+        text_align,
+        text_valign,
+        inset_auto,
         shadow: None,
         glow: None,
         reflection: None,
@@ -462,12 +726,20 @@ fn control_edit(change: &ObjectChange) -> Option<ControlEdit> {
         rename,
         hidden,
         macro_name,
-        control_format: None,
+        control_format,
     } = change
     else {
-        return None;
+        return Err(ras_i18n::trf!(
+            "`{}` はコントロールのため、塗りつぶし・線・回転などは変えられません",
+            "`{}` is a control, so its fill, line, rotation and the like cannot be changed",
+            if name.is_empty() {
+                format!("_x0000_s{shape}")
+            } else {
+                name.to_string()
+            }
+        ));
     };
-    Some(ControlEdit {
+    Ok(ControlEdit {
         place: place.as_ref().map(place_of),
         delete: *delete,
         text: text.clone(),
@@ -489,13 +761,60 @@ fn control_edit(change: &ObjectChange) -> Option<ControlEdit> {
         hidden: *hidden,
         macro_name: macro_name.clone(),
         order: order.map(order_of),
+        text_align: text_align.clone(),
+        text_valign: text_valign.clone(),
+        inset: *inset,
+        inset_auto: *inset_auto,
+        format: control_format.as_ref().map(|f| ControlFormat {
+            font_name: f.font_name.clone(),
+            font_size: f.font_size,
+            bold: f.bold,
+            italic: f.italic,
+            underline: f.underline,
+            strike: f.strike,
+            fore_color: f.fore_color.clone(),
+            back_color: f.back_color.clone(),
+            opaque: f.opaque,
+            enabled: f.enabled,
+            word_wrap: f.word_wrap,
+            auto_size: f.auto_size,
+        }),
+        defaults: ControlDefaults {
+            // (Excel's: ＭＳ Ｐゴシック, Calibri; the VBA editor's: MS UI Gothic 9pt, Tahoma 8pt.)
+            text_face: if japanese {
+                "ＭＳ Ｐゴシック"
+            } else {
+                "Calibri"
+            }
+            .to_string(),
+            ui_font: ui_font(japanese),
+            stored_font: if japanese {
+                ("MS UI Gothic".to_string(), 180, 128, 2)
+            } else {
+                ("Tahoma".to_string(), 160, 0, 2)
+            },
+        },
     })
 }
 
-/// What an `object` edit changes of an object of the drawing, as the model's edits of the
-/// drawing take it; None for an edit they do not make (one that changes what only a control
-/// has).
-fn drawn_edit(change: &ObjectChange) -> Option<ObjectEdit> {
+/// What an `object` edit changes of the object `name` of the drawing, as the model's edits of
+/// the drawing take it; refused, as `patch` refuses it, when it changes what only a control has.
+fn drawn_edit(change: &ObjectChange, name: &str) -> Result<ObjectEdit> {
+    if change.link.is_some()
+        || change.items.is_some()
+        || change.checked.is_some()
+        || change.selected.is_some()
+        || change.value.is_some()
+        || change.min.is_some()
+        || change.max.is_some()
+        || change.step.is_some()
+        || change.page.is_some()
+    {
+        return Err(ras_i18n::trf!(
+            "`{name}` はフォーム コントロールではないため、リンクするセル・値などはありません",
+            "`{name}` is not a form control, so it has no linked cell, value, etc."
+        ));
+    }
     let ObjectChange {
         shape: None,
         id: _,
@@ -542,7 +861,10 @@ fn drawn_edit(change: &ObjectChange) -> Option<ObjectEdit> {
         control_format: None,
     } = change
     else {
-        return None;
+        return Err(ras_i18n::trf!(
+            "`{name}` はコントロールではないため、ここではフォント・文字の色・背景の色・配置・代替テキストなどは変えられません",
+            "`{name}` is not a control, so its font, text color, background color, alignment, alternative text, etc. cannot be changed here"
+        ));
     };
     let placement = placement_of(placement.as_deref())?;
     let effect = |e: &Option<Option<Effect>>| {
@@ -557,7 +879,7 @@ fn drawn_edit(change: &ObjectChange) -> Option<ObjectEdit> {
             })
         })
     };
-    Some(ObjectEdit {
+    Ok(ObjectEdit {
         place: place.as_ref().map(place_of),
         text: text.clone(),
         fill: fill.clone(),
@@ -617,46 +939,47 @@ mod tests {
         .unwrap();
         let first = patch::apply(&made, &ops).unwrap();
         let mut b = Book::open_bytes(&first).unwrap();
+        assert_eq!(b.drawn_rev(), 0);
         // The rectangle of the file moved, turned, given a text and renamed, and a circle added
-        // and turned, on the model; a button added (which only `patch` adds) on the bytes, and
-        // every edit of the sheet after it.
-        let edits = serde_json::json!([
-            { "op": "object", "id": 2, "at": "A1", "dx": 128, "dy": 40, "width": 100, "height": 40, "rotation": 30, "text": "動いた", "rename": "動かした" },
-        ]);
-        b.set_saved_op(0, "object:d2", Some(edits)).unwrap();
-        let added = serde_json::json!([
-            { "op": "shape", "shape": "ellipse", "name": "足した円", "id": 3, "at": "A1", "dx": 0, "dy": 0, "width": 50, "height": 50 },
-            { "op": "object", "id": 3, "rotation": 45 },
-        ]);
-        b.set_saved_op(0, "object:d3", Some(added.clone())).unwrap();
-        let (kept, rest) = b.drawings_for_file(b.saved_edits().unwrap());
-        b.drawings_back(kept);
-        assert!(rest.is_empty(), "{rest:?}");
-        let mut later = Book::open_bytes(&first).unwrap();
-        later
-            .set_saved_op(
+        // and turned, on the model when they are made: what the model gives of them then.
+        let done = b
+            .edit_objects(
                 0,
-                "object:d2",
-                Some(serde_json::json!([{ "op": "object", "id": 2, "rename": "動かした" }])),
+                &serde_json::json!([
+                    { "op": "object", "id": 2, "at": "A1", "dx": 128, "dy": 40, "width": 100, "height": 40, "rotation": 30, "text": "動いた", "rename": "動かした" },
+                ]),
             )
             .unwrap();
-        let button = serde_json::json!([
-            { "op": "control", "control": "button", "name": "ボタン 9", "shape": 1025, "at": "D2", "dx": 0, "dy": 0, "width": 72, "height": 24 },
-        ]);
-        later
-            .set_saved_op(0, "object:nボタン 9", Some(button))
+        assert_eq!(done, serde_json::json!({ "ids": [] }));
+        let done = b
+            .edit_objects(
+                0,
+                &serde_json::json!([
+                    { "op": "shape", "shape": "ellipse", "name": "足した円", "at": "A1", "dx": 0, "dy": 0, "width": 50, "height": 50 },
+                ]),
+            )
             .unwrap();
-        later.set_saved_op(0, "object:d3", Some(added)).unwrap();
-        let (kept, rest) = later.drawings_for_file(later.saved_edits().unwrap());
-        later.drawings_back(kept);
-        assert_eq!(rest.len(), 3, "{rest:?}");
-        assert!(matches!(rest[0], Op::Control { .. }), "{rest:?}");
-        assert!(matches!(rest[1], Op::Shape { .. }), "{rest:?}");
-        let both = drawing(&later.to_bytes().unwrap());
-        assert!(both.contains(r#"name="動かした""#), "{both}");
-        assert!(both.contains(r#"name="足した円""#), "{both}");
-        let bytes = b.to_bytes().unwrap();
-        let xml = drawing(&bytes);
+        assert_eq!(done, serde_json::json!({ "ids": [3] }));
+        b.edit_objects(
+            0,
+            &serde_json::json!({ "op": "object", "id": 3, "rotation": 45 }),
+        )
+        .unwrap();
+        assert_eq!(b.drawn_rev(), 3);
+        let state = b.shapes_state(0);
+        let named = |n: &str| {
+            state
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|o| o["name"] == n)
+                .cloned()
+                .unwrap_or_else(|| panic!("{n}: {state}"))
+        };
+        assert_eq!(named("動かした")["text"], "動いた");
+        assert_eq!(named("動かした")["rot"], 30.0);
+        assert_eq!(named("足した円")["rot"], 45.0);
+        let xml = drawing(&b.to_bytes().unwrap());
         assert!(xml.contains(r#"name="動かした""#), "{xml}");
         assert!(xml.contains("<a:t>動いた</a:t>"), "{xml}");
         assert!(xml.contains(r#"rot="1800000""#), "{xml}");
@@ -664,24 +987,66 @@ mod tests {
             xml.contains(r#"name="足した円""#) && xml.contains(r#"rot="2700000""#),
             "{xml}"
         );
-        // The model is as it was: saved again, the same.
-        let twice = b.to_bytes().unwrap();
-        assert_eq!(drawing(&twice), xml);
-        let names: Vec<String> = b
-            .file
-            .sheet(0)
+        // Saved again, the same.
+        assert_eq!(drawing(&b.to_bytes().unwrap()), xml);
+
+        // A button added is added on the model, as the edits after it, of it and of the other
+        // objects.
+        let mut later = Book::open_bytes(&first).unwrap();
+        let done = later
+            .edit_objects(
+                0,
+                &serde_json::json!([
+                    { "op": "control", "control": "button", "name": "ボタン 9", "shape": 1025, "at": "D2", "dx": 0, "dy": 0, "width": 72, "height": 24 },
+                ]),
+            )
+            .unwrap();
+        assert_eq!(done, serde_json::json!({ "ids": [1025] }));
+        assert_eq!(later.controls_state(0)[0]["name"], "ボタン 9");
+        later
+            .edit_objects(
+                0,
+                &serde_json::json!([
+                    { "op": "object", "name": "ボタン 9", "macro": "Module1.run" },
+                    { "op": "object", "id": 2, "rename": "動かした" },
+                ]),
+            )
+            .unwrap();
+        assert!(later.ops_for_file().unwrap().is_empty());
+        assert_eq!(later.controls_state(0)[0]["macro"], "Module1.run");
+        let names: Vec<String> = later
+            .shapes_state(0)
+            .as_array()
             .unwrap()
-            .worksheet_drawing()
-            .shape_collection()
             .iter()
-            .map(|s| {
-                s.non_visual_shape_properties()
-                    .non_visual_drawing_properties()
-                    .name()
-                    .to_string()
-            })
+            .map(|o| o["name"].as_str().unwrap_or("").to_string())
             .collect();
-        assert_eq!(names, ["元"]);
+        assert!(names.contains(&"動かした".to_string()), "{names:?}");
+        let bytes = later.to_bytes().unwrap();
+        let both = drawing(&bytes);
+        assert!(both.contains(r#"name="動かした""#), "{both}");
+        let state = crate::view::controls_state(&bytes, &["Sheet1".to_string()]);
+        assert_eq!(state["Sheet1"][0]["macro"], "Module1.run", "{state}");
+        // An edit that cannot be read makes none of them.
+        assert!(
+            later
+                .edit_objects(0, &serde_json::json!([{ "op": "object", "id": 2, "rename": "x" }, { "op": "nothing" }]))
+                .is_err()
+        );
+        assert!(later.shapes_state(0).to_string().contains("動かした"));
+        // One refused (a control has no fill) makes none of them, and says why.
+        let refused = later
+            .edit_objects(
+                0,
+                &serde_json::json!([
+                    { "op": "object", "id": 2, "rename": "また" },
+                    { "op": "object", "name": "ボタン 9", "fill": "FF0000" },
+                ]),
+            )
+            .unwrap_err();
+        assert!(refused.contains("ボタン 9"), "{refused}");
+        assert!(later.shapes_state(0).to_string().contains("動かした"));
+        assert!(!later.shapes_state(0).to_string().contains("また"));
     }
 
     /// The controls of the first sheet as a reader sees them (their kinds, names, anchors,
@@ -751,7 +1116,6 @@ mod tests {
         ] {
             let mut op = edit.clone();
             op["op"] = serde_json::json!("object");
-            let id = edit["shape"].as_u64().unwrap();
             let mut by_patch_op = op.clone();
             by_patch_op["sheet"] = serde_json::json!("Sheet1");
             let by_patch = patch::apply(
@@ -760,15 +1124,20 @@ mod tests {
             )
             .unwrap();
             let mut b = Book::open_bytes(&sample).unwrap();
-            b.set_saved_op(0, &format!("object:c{id}"), Some(serde_json::json!([op])))
-                .unwrap();
-            let (kept, rest) = b.drawings_for_file(b.saved_edits().unwrap());
-            b.drawings_back(kept);
+            b.edit_objects(0, &serde_json::json!([op])).unwrap();
+            let rest = b.ops_for_file().unwrap();
             assert!(
                 rest.iter().all(|op| matches!(op, Op::Set { .. })),
                 "{edit}: {rest:?}"
             );
+            // (The state the model gives of them is what is read from the file it writes.)
+            let state = b.controls_state(0);
             let by_model = b.to_bytes().unwrap();
+            assert_eq!(
+                state,
+                crate::view::controls_state(&by_model, &["Sheet1".to_string()])["Sheet1"],
+                "{edit}"
+            );
             let made = controls_of(&by_model, cell);
             assert_eq!(made, controls_of(&by_patch, cell), "{edit}");
             assert!(!made.0.is_empty());
@@ -780,6 +1149,46 @@ mod tests {
                 assert_eq!(made.1, "3");
             }
         }
+    }
+
+    #[test]
+    fn the_state_of_the_objects_is_read_from_the_model() {
+        // The sample (controls, a diagram, a note, pictures) with a shape and a chart, as umya
+        // writes it; the state the model gives is the one read from the file it writes.
+        let base = patch::apply(
+            &crate::view::tests::sample(),
+            &patch::parse_ops(
+                &serde_json::json!([
+                    { "op": "values", "sheet": "Sheet1", "at": "A1", "rows": [["", "売上"], ["春", 1], ["夏", 2]] },
+                    { "op": "shape", "sheet": "Sheet1", "shape": "roundRect", "name": "四角", "at": "C3", "width": 80, "height": 40, "text": "あい" },
+                    { "op": "chart", "sheet": "Sheet1", "type": "column", "source": "A1:B3", "name": "売上グラフ", "at": "F2" },
+                ]),
+                None,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let base = Book::open_bytes(&base).unwrap().to_bytes().unwrap();
+        let b = Book::open_bytes(&base).unwrap();
+        let sheet = ["Sheet1".to_string()];
+        let shapes = b.shapes_state(0);
+        assert_eq!(shapes, crate::view::shapes_state(&base, &sheet)["Sheet1"]);
+        assert!(shapes.as_array().unwrap().len() > 5, "{shapes}");
+        assert!(
+            shapes
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s.get("chart").is_some())
+        );
+        let controls = b.controls_state(0);
+        assert_eq!(
+            controls,
+            crate::view::controls_state(&base, &sheet)["Sheet1"]
+        );
+        assert!(!controls.as_array().unwrap().is_empty());
+        // A sheet that is not there has none.
+        assert_eq!(b.shapes_state(9), serde_json::json!([]));
     }
 
     /// A PNG of `w` × `h` pixels (its header and end), as base64.
@@ -879,12 +1288,12 @@ mod tests {
             )
             .unwrap();
             let mut b = Book::open_bytes(&base).unwrap();
-            b.set_saved_op(0, key, Some(edits.clone())).unwrap();
-            let (kept, rest) = b.drawings_for_file(b.saved_edits().unwrap());
-            b.drawings_back(kept);
-            assert!(rest.is_empty(), "{edits}: {rest:?}");
+            b.edit_objects(0, &edits).unwrap();
+            assert!(b.ops_for_file().unwrap().is_empty(), "{edits}");
             let by_model = b.to_bytes().unwrap();
             let made = shapes(&by_model);
+            // (What the model gives of them is what is read from the file it writes.)
+            assert_eq!(b.shapes_state(0), made["Sheet1"], "{key}");
             let want = round(&by_patch);
             let differ = |a: &serde_json::Value, b: &serde_json::Value| -> Vec<String> {
                 let (a, b) = (
@@ -905,5 +1314,396 @@ mod tests {
             );
             assert_ne!(made, round(&base), "{edits}");
         }
+    }
+
+    /// The mirrors of the controls in the drawings of `bytes`: the numbers of their shapes and
+    /// their names, sorted.
+    fn mirrors(bytes: &[u8]) -> Vec<String> {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let names: Vec<String> = zip
+            .file_names()
+            .filter(|n| n.starts_with("xl/drawings/drawing"))
+            .map(str::to_string)
+            .collect();
+        let mut out = Vec::new();
+        for n in names {
+            let mut xml = String::new();
+            std::io::Read::read_to_string(&mut zip.by_name(&n).unwrap(), &mut xml).unwrap();
+            for part in xml.split("<xdr:cNvPr ").skip(1) {
+                let head = &part[..part.find('>').unwrap_or(0)];
+                if let Some(i) = part.find("compatExt spid=\"") {
+                    let spid = &part[i + 16..];
+                    out.push(format!("{} {head}", &spid[..spid.find('"').unwrap_or(0)]));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn objects_are_found_on_the_model_as_patch_finds_them_on_the_file() {
+        // A workbook of shapes (one of lines and a field), form and ActiveX controls with text.
+        let mut made = Book::open_bytes(&crate::view::tests::sample()).unwrap();
+        made.edit_objects(
+            0,
+            &serde_json::json!([
+                { "op": "shape", "shape": "rect", "at": "B2", "width": 80, "height": 40, "text": "一行目\n二行目" },
+                { "op": "shape", "shape": "ellipse", "at": "B2", "width": 40, "height": 40, "text": "円" },
+                { "op": "control", "control": "button", "at": "D4", "text": "実行する" },
+                { "op": "control", "control": "checkBox", "at": "D6", "text": "済み" },
+                { "op": "activeX", "control": "commandButton", "at": "F4", "text": "押す" },
+                { "op": "activeX", "control": "label", "at": "F8" },
+            ]),
+        )
+        .unwrap();
+        let made = made.to_bytes().unwrap();
+        let bases = [
+            made,
+            crate::view::tests::sample(),
+            include_bytes!("../../tests/data/edit.xlsm").to_vec(),
+            include_bytes!("../../tests/data/excel-smartart-object.xlsx").to_vec(),
+        ];
+        let mut compared = 0;
+        for bytes in bases {
+            let mut b = Book::open_bytes(&bytes).unwrap();
+            // (As the model writes it: what the file has and the model has are the same.)
+            let bytes = b.to_bytes().unwrap();
+            for si in 0..b.file.sheet_count() {
+                let sheet = b.file.sheet(si).unwrap().name().to_string();
+                let shapes = b.shapes_state(si);
+                let controls = b.controls_state(si);
+                let mut finds = vec![patch::Find {
+                    nth: Some(1),
+                    ..Default::default()
+                }];
+                let listed = shapes.as_array().cloned().unwrap_or_default();
+                for o in listed
+                    .iter()
+                    .chain(controls.as_array().into_iter().flatten())
+                {
+                    let name = o["name"].as_str().unwrap_or_default().to_string();
+                    let text = o["text"]
+                        .as_str()
+                        .or_else(|| o["caption"].as_str())
+                        .unwrap_or_default();
+                    finds.push(patch::Find {
+                        name: Some(name.clone()),
+                        ..Default::default()
+                    });
+                    if let Some(part) = text.chars().next() {
+                        finds.push(patch::Find {
+                            text: Some(part.to_string()),
+                            nth: Some(1),
+                            ..Default::default()
+                        });
+                    }
+                    if let (Some(r), Some(c)) = (o["from"][0].as_u64(), o["from"][1].as_u64()) {
+                        finds.push(patch::Find {
+                            at: Some(crate::CellRef::new(r as u32, c as u32)),
+                            ..Default::default()
+                        });
+                    }
+                }
+                finds.push(patch::Find {
+                    text: Some("二行目".into()),
+                    ..Default::default()
+                });
+                finds.push(patch::Find {
+                    text: Some("押す".into()),
+                    ..Default::default()
+                });
+                for find in finds {
+                    let on_file = format!("{:?}", patch::find_object(&bytes, &sheet, &find));
+                    let on_model = format!("{:?}", b.found(si, &find));
+                    assert_eq!(on_model, on_file, "{sheet}: {find:?}");
+                    compared += 1;
+                }
+            }
+        }
+        assert!(compared > 20, "{compared}");
+    }
+
+    #[test]
+    fn the_controls_are_put_on_the_model_as_patch_puts_them() {
+        let blank = Book::new_book().to_bytes().unwrap();
+        let sample = crate::view::tests::sample();
+        // (XlsxWriter's button, in VML alone: written in full first.)
+        let vml_alone = include_bytes!("../../tests/data/edit.xlsm").to_vec();
+        for base in [blank, sample, vml_alone] {
+            let base = Book::open_bytes(&base).unwrap().to_bytes().unwrap();
+            for (edit, cell) in [
+                (
+                    serde_json::json!({ "op": "control", "control": "button", "at": "B2", "text": "実行", "macro": "Module1.run" }),
+                    "A1",
+                ),
+                (
+                    serde_json::json!({ "op": "control", "control": "checkBox", "at": "H18", "width": 100, "height": 22, "link": "$I$18", "checked": true, "text": "済み" }),
+                    "I18",
+                ),
+                (
+                    serde_json::json!({ "op": "control", "control": "optionButton", "range": "C3:D4" }),
+                    "A1",
+                ),
+                (
+                    serde_json::json!({ "op": "control", "control": "label", "at": "E2", "name": "見出し" }),
+                    "A1",
+                ),
+                (
+                    serde_json::json!({ "op": "control", "control": "groupBox", "at": "E5", "font": { "name": "Meiryo UI", "size": 9 } }),
+                    "A1",
+                ),
+                (
+                    serde_json::json!({ "op": "control", "control": "listBox", "at": "F2", "items": "$A$1:$A$5", "link": "$G$1" }),
+                    "G1",
+                ),
+                (
+                    serde_json::json!({ "op": "control", "control": "comboBox", "at": "F8", "items": "$A$1:$A$5" }),
+                    "A1",
+                ),
+                (
+                    serde_json::json!({ "op": "control", "control": "spinner", "at": "J2", "link": "$K$2", "value": 5, "min": 1, "max": 10 }),
+                    "K2",
+                ),
+                (
+                    serde_json::json!({ "op": "control", "control": "scrollBar", "at": "J8", "horizontal": true, "width": 150, "height": 18 }),
+                    "A1",
+                ),
+                (
+                    serde_json::json!({ "op": "activeX", "control": "commandButton", "at": "B10", "text": "押す" }),
+                    "A1",
+                ),
+                (
+                    serde_json::json!({ "op": "activeX", "control": "textBox", "at": "B14", "name": "Entry", "text": "abc" }),
+                    "A1",
+                ),
+                (
+                    serde_json::json!({ "op": "activeX", "control": "checkBox", "at": "B16" }),
+                    "A1",
+                ),
+            ] {
+                let mut by_patch_op = edit.clone();
+                by_patch_op["sheet"] = serde_json::json!(
+                    Book::open_bytes(&base)
+                        .unwrap()
+                        .file
+                        .sheet(0)
+                        .unwrap()
+                        .name()
+                );
+                let by_patch = patch::apply(
+                    &base,
+                    &patch::parse_ops(&serde_json::json!([by_patch_op]), None).unwrap(),
+                )
+                .unwrap();
+                let mut b = Book::open_bytes(&base).unwrap();
+                let done = b.edit_objects(0, &serde_json::json!([edit])).unwrap();
+                assert!(done["ids"][0].is_u64(), "{edit}: {done}");
+                let state = b.controls_state(0);
+                let by_model = b.to_bytes().unwrap();
+                let name = b.file.sheet(0).unwrap().name().to_string();
+                assert_eq!(
+                    state,
+                    crate::view::controls_state(&by_model, std::slice::from_ref(&name))[&name],
+                    "{edit}"
+                );
+                let made = controls_of(&by_model, cell);
+                assert_eq!(made, controls_of(&by_patch, cell), "{edit}");
+                assert_eq!(made.0.len(), controls_of(&base, cell).0.len() + 1, "{edit}");
+                assert_eq!(mirrors(&by_model), mirrors(&by_patch), "{edit}");
+                // (Read again, the control is as it was put.)
+                let again = Book::open_bytes(&by_model).unwrap().to_bytes().unwrap();
+                assert_eq!(controls_of(&again, cell), made, "{edit}");
+            }
+        }
+    }
+
+    /// The XML of the VML shape and of the mirror of the control `id` in `bytes` (each as the
+    /// fork's tree writes it, whitespace between elements left out).
+    fn control_xml(bytes: &[u8], id: u32) -> (String, String) {
+        use umya_spreadsheet::tree::Tree;
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let names: Vec<String> = zip.file_names().map(str::to_string).collect();
+        let spid = format!("_x0000_s{id}");
+        let (mut vml, mut mirror) = (String::new(), String::new());
+        for n in names {
+            let (is_vml, is_drawing) = (n.ends_with(".vml"), n.starts_with("xl/drawings/drawing"));
+            if !is_vml && !is_drawing {
+                continue;
+            }
+            let mut xml = Vec::new();
+            std::io::Read::read_to_end(&mut zip.by_name(&n).unwrap(), &mut xml).unwrap();
+            let Ok(tree) = Tree::parse(&xml) else {
+                continue;
+            };
+            for node in tree.descendants(tree.root()) {
+                let local = tree.local_name(node);
+                if is_vml
+                    && local == Some("shape")
+                    && (tree.attribute(node, "id") == Some(&spid)
+                        || tree.attribute(node, "o:spid") == Some(&spid))
+                {
+                    vml = canonical(&tree, node);
+                }
+                if is_drawing
+                    && local == Some("sp")
+                    && tree
+                        .descendants(node)
+                        .any(|c| tree.attribute(c, "spid") == Some(&spid))
+                {
+                    mirror = canonical(&tree, node);
+                }
+            }
+        }
+        (vml, mirror)
+    }
+
+    /// An element as XML in one form: its attributes sorted, whitespace between elements left
+    /// out.
+    fn canonical(
+        tree: &umya_spreadsheet::tree::Tree,
+        node: umya_spreadsheet::tree::Node,
+    ) -> String {
+        use umya_spreadsheet::tree::Kind;
+        match tree.kind(node) {
+            Some(Kind::Element) => {
+                let mut attrs: Vec<String> = tree
+                    .attributes(node)
+                    .map(|(n, v)| format!(" {}={v:?}", tree.qname(n)))
+                    .collect();
+                attrs.sort();
+                let inner: String = tree.children(node).map(|c| canonical(tree, c)).collect();
+                let name = tree.node_qname(node).unwrap_or_default();
+                format!("<{name}{}>{inner}</{name}>", attrs.concat())
+            }
+            Some(Kind::Text | Kind::CData) => {
+                let t = tree.content(node).unwrap_or_default();
+                if t.trim().is_empty() {
+                    String::new()
+                } else {
+                    t.to_string()
+                }
+            }
+            _ => String::new(),
+        }
+    }
+
+    #[test]
+    fn the_controls_are_formatted_on_the_model_as_patch_formats_them() {
+        // The sample's controls, and ActiveX controls (one whose properties are kept in its
+        // part) put on it.
+        let sample = crate::view::tests::sample();
+        let base = patch::apply(
+            &sample,
+            &patch::parse_ops(
+                &serde_json::json!([
+                    { "op": "activeX", "sheet": "Sheet1", "control": "commandButton", "at": "B20", "text": "押す" },
+                    { "op": "activeX", "sheet": "Sheet1", "control": "textBox", "at": "B22", "name": "Entry" },
+                    { "op": "control", "sheet": "Sheet1", "control": "listBox", "at": "F20" },
+                ]),
+                None,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let base = Book::open_bytes(&base).unwrap().to_bytes().unwrap();
+        let first = controls_of(&base, "A1").0;
+        let id_of = |name: &str| -> u32 {
+            first
+                .iter()
+                .find(|c| c.split(' ').nth(1) == Some(name))
+                .and_then(|c| c.split(' ').next()?.parse().ok())
+                .unwrap_or_else(|| panic!("{name}: {first:?}"))
+        };
+        let button = 1025;
+        for (edit, id) in [
+            (
+                serde_json::json!({ "shape": button, "textAlign": "right", "textVAlign": "top" }),
+                button,
+            ),
+            (
+                serde_json::json!({ "shape": button, "inset": { "left": 2, "top": 1.5 } }),
+                button,
+            ),
+            (
+                serde_json::json!({ "shape": button, "insetAuto": false }),
+                button,
+            ),
+            (
+                serde_json::json!({ "shape": button, "font": { "name": "Meiryo", "size": 12, "bold": true, "underline": true }, "foreColor": "FF0000", "text": "実行する" }),
+                button,
+            ),
+            (
+                serde_json::json!({ "name": "CommandButton1", "font": { "name": "Arial", "size": 14, "italic": true }, "foreColor": "0000FF", "backColor": "FFFF00", "enabled": false }),
+                id_of("CommandButton1"),
+            ),
+            (
+                serde_json::json!({ "name": "Entry", "wordWrap": true, "backStyle": "transparent", "text": "abc" }),
+                id_of("Entry"),
+            ),
+        ] {
+            let mut op = edit.clone();
+            op["op"] = serde_json::json!("object");
+            let mut by_patch_op = op.clone();
+            by_patch_op["sheet"] = serde_json::json!("Sheet1");
+            let by_patch = patch::apply(
+                &base,
+                &patch::parse_ops(&serde_json::json!([by_patch_op]), None).unwrap(),
+            )
+            .unwrap();
+            let mut b = Book::open_bytes(&base).unwrap();
+            b.edit_objects(0, &serde_json::json!([op])).unwrap();
+            let by_model = b.to_bytes().unwrap();
+            let made = controls_of(&by_model, "A1");
+            assert_eq!(made, controls_of(&by_patch, "A1"), "{edit}");
+            let xml = control_xml(&by_model, id);
+            assert_eq!(xml, control_xml(&by_patch, id), "{edit}");
+            assert!(made.0 != first || xml != control_xml(&base, id), "{edit}");
+        }
+    }
+
+    #[test]
+    fn the_properties_kept_in_an_activex_part_are_changed_on_the_model() {
+        // The sample's CommandButton1 with its properties kept in its part (persistPropertyBag).
+        let sample = crate::view::tests::sample();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&sample[..])).unwrap();
+        let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for i in 0..zip.len() {
+            let mut f = zip.by_index(i).unwrap();
+            let name = f.name().to_string();
+            let mut data = Vec::new();
+            std::io::Read::read_to_end(&mut f, &mut data).unwrap();
+            if name == "xl/activeX/activeX1.xml" {
+                data = String::from_utf8(data)
+                    .unwrap()
+                    .replace(
+                        "persistStream\" r:id=\"rId1\"/>",
+                        "persistPropertyBag\"><ax:ocxPr ax:name=\"Caption\" ax:value=\"前\"/></ax:ocx>",
+                    )
+                    .into_bytes();
+            }
+            out.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            std::io::Write::write_all(&mut out, &data).unwrap();
+        }
+        let bag = out.finish().unwrap().into_inner();
+        let mut b = Book::open_bytes(&bag).unwrap();
+        b.edit_objects(
+            0,
+            &serde_json::json!([{ "op": "object", "name": "CommandButton1", "text": "後" }]),
+        )
+        .unwrap();
+        let made = b.to_bytes().unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&made[..])).unwrap();
+        let mut xml = String::new();
+        std::io::Read::read_to_string(
+            &mut zip.by_name("xl/activeX/activeX1.xml").unwrap(),
+            &mut xml,
+        )
+        .unwrap();
+        assert!(xml.contains("persistPropertyBag"), "{xml}");
+        assert!(xml.contains(r#"ax:name="Caption" ax:value="後""#), "{xml}");
+        assert!(!xml.contains("前"), "{xml}");
+        assert_eq!(xml.matches("<?xml").count(), 1, "{xml}");
     }
 }

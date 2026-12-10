@@ -27,17 +27,21 @@ pub use drawing::Parts;
 /// The controls of the sheets `sheets` of the workbook file `data` (its bytes), as the stand-in
 /// for Excel takes them: `{ sheet: [{ name, activex, type, caption, value, ... }] }`.
 pub fn controls_state(data: &[u8], sheets: &[String]) -> Json {
-    use umya_spreadsheet::drawingml::package::Package;
     let parts = Parts::read(data);
     let mut out = serde_json::Map::new();
     for sheet in sheets {
-        let list = parts
-            .sheet_part(sheet)
-            .map(|part| controls::Controls::read(&parts, &part, &(String::new(), 11.0)).state())
-            .unwrap_or_default();
-        out.insert(sheet.clone(), Json::Array(list));
+        out.insert(sheet.clone(), Json::Array(sheet_controls(&parts, sheet)));
     }
     Json::Object(out)
+}
+
+/// The controls of the sheet `sheet` of `parts`, as [`controls_state`] gives those of a sheet.
+pub(crate) fn sheet_controls(parts: &Parts, sheet: &str) -> Vec<Json> {
+    use umya_spreadsheet::drawingml::package::Package;
+    parts
+        .sheet_part(sheet)
+        .map(|part| controls::Controls::read(parts, &part, &(String::new(), 11.0)).state())
+        .unwrap_or_default()
 }
 
 /// What Excel names and draws an object its VBA adds (`default_names::added`): `{ geom, ja, en }`.
@@ -109,7 +113,7 @@ pub fn data(
 
 /// `data`, with the controls in the state `controls` gives them (by sheet name: what
 /// `controls_state` gives, changed by the program on the stand-in for Excel) and the objects
-/// as the program left them (its `[edits]`: [`edited_drawings`]).
+/// as the program left them (when its `[edits]` says it edited some: [`edited_drawings`]).
 pub fn data_with(
     book: &mut Book,
     file: &str,
@@ -118,7 +122,7 @@ pub fn data_with(
     changes: Option<(&str, &Diff)>,
     controls: Option<&Json>,
 ) -> Result<Json, String> {
-    let edited = source.and_then(|s| edited_drawings(s, controls));
+    let edited = source.and_then(|_| edited_drawings(book, controls));
     data_cached(
         book,
         file,
@@ -131,21 +135,21 @@ pub fn data_with(
 }
 
 /// The key of the state of the controls (`controls_state`, by sheet name) under which the
-/// stand-in for Excel gives the edits it saves of the drawing objects and the controls of the
-/// project's workbook (`ras book edit`'s, with their sheets): a name no sheet can have.
+/// stand-in for Excel gives the sheets of the project's workbook whose drawing objects and
+/// controls the program edited (`[{ "sheet": name, "edits": how many times }]`): a name no
+/// sheet can have.
 pub const EDITS_KEY: &str = "[edits]";
 
-/// The file `source` with the edits of its objects the program made on the stand-in for Excel
-/// (those it saves: added, moved, turned, put in front or behind, hidden, deleted), which the
-/// page draws while the program runs. None when there are none, or they cannot be made (the
-/// objects are drawn as the file has them).
-pub fn edited_drawings(source: &[u8], controls: Option<&Json>) -> Option<Vec<u8>> {
+/// The file the objects are drawn from while the program runs, when it edited some (`[edits]`
+/// of `controls`): the program's workbook `book` written, whose model has them as the program
+/// left them (the edits are made on it when they are made: [`Book::edit_objects`]). None when
+/// it edited none (the objects are drawn as the file the page was given has them).
+pub fn edited_drawings(book: &mut Book, controls: Option<&Json>) -> Option<Vec<u8>> {
     let list = controls?.get(EDITS_KEY)?;
     if list.as_array().is_none_or(Vec::is_empty) {
         return None;
     }
-    let ops = crate::patch::parse_ops(list, None).ok()?;
-    crate::patch::apply(source, &ops).ok()
+    book.to_bytes().ok()
 }
 
 /// The sheets drawn before (what [`data_cached`] gives of each, by name), to be taken again

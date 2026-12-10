@@ -201,8 +201,8 @@ impl Book {
         Ok(())
     }
 
-    /// The bytes of the saved file with the edits of `set_saved_op` the model's edits of the
-    /// drawing did not make (`drawings_for_file`) made.
+    /// The bytes of the saved file with the edits made on it when it is saved (`ops_for_file`:
+    /// those of `set_saved_op`, and the cells the controls edited are linked to) made.
     pub(super) fn write_saved_ops(bytes: Vec<u8>, ops: &[crate::patch::Op]) -> Result<Vec<u8>> {
         if ops.is_empty() {
             return Ok(bytes);
@@ -262,14 +262,20 @@ mod tests {
 
     #[test]
     fn the_page_draws_the_objects_as_the_program_left_them() {
-        // The edits the stand-in gives with the state of the controls (`[edits]`).
+        // The objects edited on the program's workbook, which the stand-in says with the state
+        // of the controls (`[edits]`: the sheets, with how many times).
         let data = include_bytes!("../../tests/data/edit.xlsm");
         let mut b = Book::open_bytes(data).unwrap();
-        let controls = serde_json::json!({ "[edits]": [
-            { "op": "shape", "sheet": "Data", "shape": "ellipse", "name": "足した円", "id": 9, "at": "A1", "dx": 10, "dy": 10, "width": 50, "height": 50 },
-            { "op": "object", "sheet": "Data", "id": 9, "rotation": 45 },
-            { "op": "object", "sheet": "Data", "shape": 1025, "hidden": true },
-        ] });
+        b.edit_objects(
+            0,
+            &serde_json::json!([
+                { "op": "shape", "shape": "ellipse", "name": "足した円", "id": 9, "at": "A1", "dx": 10, "dy": 10, "width": 50, "height": 50 },
+                { "op": "object", "id": 9, "rotation": 45 },
+                { "op": "object", "shape": 1025, "hidden": true },
+            ]),
+        )
+        .unwrap();
+        let controls = serde_json::json!({ "[edits]": [{ "sheet": "Data", "edits": 3 }] });
         let page =
             crate::view::data_with(&mut b, "edit.xlsm", Some(data), None, None, Some(&controls))
                 .unwrap();
@@ -281,7 +287,7 @@ mod tests {
         assert_eq!(circle["rot"], 45.0, "{circle}");
         // (The button hidden: not drawn.)
         assert!(!objects.iter().any(|o| o["shapeId"] == 1025), "{objects:?}");
-        // Without edits: as the file has them.
+        // Without edits: as the file the page was given has them.
         let page =
             crate::view::data_with(&mut b, "edit.xlsm", Some(data), None, None, None).unwrap();
         let objects = page["sheets"][0]["objects"].as_array().unwrap();

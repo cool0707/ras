@@ -2910,14 +2910,14 @@ const ACTIVEX_BIN_TYPE: &str = "application/vnd.ms-office.activeX";
 /// key in the edit, its Microsoft Forms type (the name Excel gives a new one, followed by its
 /// number), its size when it is put with a click (px), and whether it shows a caption (else
 /// the text of an edit is its value).
-pub(super) struct ActiveXKind {
+pub(crate) struct ActiveXKind {
     pub key: &'static str,
-    forms: &'static str,
-    size: (f64, f64),
-    caption: bool,
+    pub(crate) forms: &'static str,
+    pub(crate) size: (f64, f64),
+    pub(crate) caption: bool,
 }
 
-pub(super) const ACTIVEX_KINDS: [ActiveXKind; 10] = [
+pub(crate) const ACTIVEX_KINDS: [ActiveXKind; 10] = [
     ActiveXKind {
         key: "commandButton",
         forms: "CommandButton",

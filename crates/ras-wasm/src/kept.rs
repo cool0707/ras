@@ -126,8 +126,8 @@ pub(crate) struct Drawn {
     pub cache: view::SheetCache,
     pub controls: Option<Json>,
     pub left: Option<Changes>,
-    /// The file with the program's edits of its objects made (`[edits]` of the state of the
-    /// controls: [`view::edited_drawings`]), and those edits.
+    /// The program's workbook written, the objects are drawn from when it edited some (`[edits]`
+    /// of the state of the controls: [`view::edited_drawings`]), and those `[edits]`.
     pub edited: Option<(Json, Vec<u8>)>,
 }
 
@@ -145,9 +145,9 @@ impl Drawn {
     }
 
     /// Makes `edited` the file the objects are drawn from with the controls in the state
-    /// `controls`: with the program's edits of its objects made, when it gives some (None:
-    /// the file itself).
-    fn edit_source(&mut self, controls: Option<&Json>) {
+    /// `controls`: the program's workbook `b` written, when it edited its objects (None: the
+    /// file itself).
+    fn edit_source(&mut self, b: &mut book::Book, controls: Option<&Json>) {
         let edits = controls
             .and_then(|c| c.get(view::EDITS_KEY))
             .filter(|e| e.as_array().is_some_and(|a| !a.is_empty()));
@@ -160,8 +160,7 @@ impl Drawn {
         if self.edited.as_ref().is_some_and(|(was, _)| was == edits) {
             return;
         }
-        let bytes =
-            view::edited_drawings(&self.bytes, controls).unwrap_or_else(|| self.bytes.clone());
+        let bytes = view::edited_drawings(b, controls).unwrap_or_else(|| self.bytes.clone());
         self.cache.file_changed();
         self.edited = Some((edits.clone(), bytes));
     }
@@ -181,7 +180,7 @@ impl Drawn {
         let mut redraw = controls_changed(self.controls.as_ref(), controls.as_ref());
         // (The sheets whose objects are others in the file.)
         redraw.extend(objects.iter().cloned());
-        self.edit_source(controls.as_ref());
+        self.edit_source(b, controls.as_ref());
         let source = self.edited.as_ref().map_or(&self.bytes, |(_, b)| b);
         let patch = if self.key == drawn_key(limits, None) {
             view::patch(
@@ -229,7 +228,7 @@ impl Drawn {
     ) -> Result<Json, JsError> {
         self.keep(more);
         let changes = self.left.take().unwrap_or_default();
-        self.edit_source(controls.as_ref());
+        self.edit_source(b, controls.as_ref());
         let source = self.edited.as_ref().map_or(&self.bytes, |(_, b)| b);
         let data = view::live_data(
             b,

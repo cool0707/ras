@@ -468,6 +468,11 @@ pub const METHODS: &[&str] = &[
     "chartSeries",
     "chartValues",
     "setSavedOp",
+    "editObjects",
+    "shapesState",
+    "controlsState",
+    "drawnRev",
+    "readDrawings",
     "groupLines",
     "outlineLevel",
     "setOutlineLevel",
@@ -689,6 +694,11 @@ pub fn effect(b: &Book, method: &str, args: &[Json]) -> Effect {
         // (Edits of the file made when it is saved: the page draws the objects with them from
         // the state of the controls, `[edits]`.)
         "setSavedOp" => Effect::None,
+        // (Made on the model's drawings: the page draws them again by the state of the controls,
+        // `[edits]`, which counts them.)
+        "editObjects" | "shapesState" | "controlsState" | "drawnRev" | "readDrawings" => {
+            Effect::None
+        }
         "setWindow" if a.s(1) == "select" => Effect::None,
         "setValues" | "setFormulas" | "setFormulasR1C1" | "recalculate" | "calculate"
         | "calculatedSheets" | "udfResults" | "touchVolatile" => Effect::Cells,
@@ -938,6 +948,24 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
                 ),
                 None => Json::Null,
             })
+        }
+        "editObjects" => {
+            let i = sheet(b, a.u(0))?;
+            b.edit_objects(i, a.at(1))
+        }
+        "shapesState" => {
+            let i = sheet(b, a.u(0))?;
+            Ok(b.shapes_state(i))
+        }
+        "controlsState" => {
+            let i = sheet(b, a.u(0))?;
+            Ok(b.controls_state(i))
+        }
+        "drawnRev" => Ok(json!(b.drawn_rev())),
+        "readDrawings" => {
+            let data = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, a.s(0))
+                .map_err(|e| e.to_string())?;
+            b.read_drawings(&data).map(|()| Json::Null)
         }
         "setSavedOp" => {
             let i = sheet(b, a.u(0))?;

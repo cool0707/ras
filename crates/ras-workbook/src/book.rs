@@ -831,6 +831,13 @@ pub struct Book {
     /// workbook: the charts its program adds and changes (`charts`). (sheet, key, edit), in
     /// the order they were first given.
     saved_ops: Vec<(u64, String, serde_json::Value)>,
+    /// The values the edits of the controls ([`Book::edit_objects`]) give the cells they are
+    /// linked to, written on the file when the workbook is saved (`patch`'s `set`): (sheet, edit
+    /// as JSON without its sheet), in the order they were given.
+    deferred: Vec<(u64, serde_json::Value)>,
+    /// Counts the edits made of the drawing objects and the controls (what is drawn of them
+    /// changed when it did).
+    drawn_rev: u64,
     /// The pictures of the headers and footers of a sheet (by its id in the model): read from
     /// the file, and written into it when changed (a `pageSetup` edit of `saved_ops`), since
     /// umya-spreadsheet keeps their drawing as it read it.
@@ -1021,6 +1028,8 @@ impl Book {
             own_formats: HashSet::new(),
             links: ext_links::Links::default(),
             saved_ops: Vec::new(),
+            deferred: Vec::new(),
+            drawn_rev: 0,
             header_pictures: HashMap::new(),
             udfs,
         };
@@ -2655,12 +2664,11 @@ impl Book {
         };
         // (The edits of the objects are made on the drawings as the columns and rows are sized
         // in the model.)
-        let (drawings, ops) = self.drawings_for_file(self.saved_edits()?);
+        let ops = self.ops_for_file()?;
         let kept = self.widths_for_file();
         let mut buf = Vec::new();
         let written = umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf);
         self.widths_back(kept);
-        self.drawings_back(drawings);
         written.map_err(|e| {
             ras_i18n::trf!(
                 "{} に保存できません（{e}）",
@@ -2726,12 +2734,11 @@ impl Book {
     pub fn to_bytes(&mut self) -> Result<Vec<u8>> {
         self.flush();
         self.store();
-        let (drawings, ops) = self.drawings_for_file(self.saved_edits()?);
+        let ops = self.ops_for_file()?;
         let mut buf = Vec::new();
         let kept = self.widths_for_file();
         let written = umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf);
         self.widths_back(kept);
-        self.drawings_back(drawings);
         written.map_err(|e| ras_i18n::trf!("保存できません（{e}）", "Cannot save ({e})"))?;
         Self::write_saved_ops(self.write_links(&buf)?, &ops)
     }

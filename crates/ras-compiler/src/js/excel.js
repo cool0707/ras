@@ -1458,8 +1458,10 @@ module.exports = function createExcel(rt, addon, options) {
             if (threadAt(sheet, this.$r1, this.$c1) !== undefined) fail(L("セルにはすでにコメントがあります", "the cell already has a threaded comment"));
             sheet.$wb.$changed();
             const t = opt(text) === undefined ? "" : rt.cstr(text);
+            // (The boxes of the notes read before it is made: it takes the next number.)
+            const notes = notesOf(this.$sheet);
             book(() => this.$book.setNote(this.$i, this.$r1, this.$c1, t, rt.cstr(app.UserName)));
-            notesOf(this.$sheet).added(this.$r1, this.$c1);
+            notes.added(this.$r1, this.$c1);
             return new Comment(sheet, this.$r1, this.$c1);
         }
         /** `ClearComments`: the notes and the threaded comments of the cells taken away. */
@@ -1998,10 +2000,9 @@ module.exports = function createExcel(rt, addon, options) {
             if (this.$ctls === undefined) this.$ctls = loadControls(this);
             return this.$ctls;
         }
-        /** The drawing objects of the sheet (`DrawingShape`): pictures, shapes, charts. */
+        /** The drawing objects of the sheet (`DrawingShape`): pictures, shapes, charts, as the workbook's model has them. */
         get $drawn() {
-            if (this.$shapes === undefined) this.$shapes = loadShapes(this);
-            return this.$shapes;
+            return drawnOf(this);
         }
         /** `Sheet1.CheckBox1`: an ActiveX control by its name. */
         $member(name) {
@@ -2524,7 +2525,6 @@ module.exports = function createExcel(rt, addon, options) {
                 throw new RasError(L("ブックには、表示するシートが少なくとも 1 つ必要です。", "A workbook must contain at least one visible worksheet."), 1004, "Microsoft Excel");
             }
         }
-        flushObjects(src);
         const data = Buffer.from(book(() => src.$book.toBytes())).toString("base64");
         const from = linkTo(src);
         let wb = target;
@@ -4543,7 +4543,6 @@ module.exports = function createExcel(rt, addon, options) {
             const [, cancel] = bookEvent(this, "BeforeSave", [saveAs, false]);
             if (cancel.v) return;
             if (app.$state.Calculation === XL.manual && rt.cbool(app.$state.CalculateBeforeSave)) calculated(this, true);
-            flushObjects(this);
             write();
             this.$dirty = false;
             bookEvent(this, "AfterSave", [true]);
@@ -4576,14 +4575,12 @@ module.exports = function createExcel(rt, addon, options) {
         }
         SaveCopyAs(fileName) {
             const target = path.resolve(root, rt.cstr(fileName));
-            flushObjects(this);
             if (isProtected(target)) saveCopy(this, true);
             else book(() => this.$book.save(target));
         }
         Close(saveChanges) {
             const [cancel] = bookEvent(this, "BeforeClose", [false]);
             if (cancel.v) return false;
-            flushObjects(this);
             if (opt(saveChanges) !== undefined && rt.cbool(saveChanges) && this.$dirty) this.Save();
             else if (this.$dirty) saveCopy(this, false);
             this.$dirty = false;
@@ -4907,7 +4904,6 @@ module.exports = function createExcel(rt, addon, options) {
     const saved = new Set();
     /** Saves a workbook into build/debug/workbooks/ instead of over its file. */
     function saveCopy(wb, asked) {
-        flushObjects(wb);
         fs.mkdirSync(outDir, { recursive: true });
         const name = path.extname(wb.$name) ? wb.$name : `${wb.$name}.xlsx`;
         const target = book(() => wb.$book.save(path.join(outDir, name)));
@@ -5583,7 +5579,6 @@ module.exports = function createExcel(rt, addon, options) {
         return {
             loaded: project !== null,
             books: app.$books.map((wb) => {
-                flushObjects(wb);
                 if (wb.$snap === undefined || wb.$snap.rev !== wb.$rev) wb.$snap = { rev: wb.$rev, bytes: book(() => wb.$book.toBytes()) };
                 return {
                     wb,
@@ -5669,10 +5664,6 @@ module.exports = function createExcel(rt, addon, options) {
         const handle = book(() => Book.open(file));
         wb.$book = handle;
         wb.$codeNames = codeNames;
-        // Its controls are those of that file.
-        wb.$controlFile = file;
-        wb.$controlData = undefined;
-        wb.$shapeData = undefined;
         const n = handle.sheetCount();
         wb.$sheets.length = Math.min(wb.$sheets.length, n);
         while (wb.$sheets.length < n) wb.$sheets.push(new Worksheet(wb));
@@ -5703,7 +5694,6 @@ module.exports = function createExcel(rt, addon, options) {
         const written = [];
         fs.mkdirSync(dir, { recursive: true });
         for (const wb of app.$books) {
-            flushObjects(wb);
             const name = wb.$project ? base : `${base} - ${path.parse(wb.$name).name}`;
             written.push(book(() => wb.$book.save(path.join(dir, `${name}.xlsx`))));
             const then = before && before.books.find((b) => b.wb === wb);
@@ -5752,7 +5742,6 @@ module.exports = function createExcel(rt, addon, options) {
             const file = `book-${i}.xlsx`;
             // (A host that draws the workbooks itself keeps them by these names, and no file is
             // written of them: RAS on web, `ServeSession`'s view mode.)
-            flushObjects(wb);
             if (typeof wb.$book.keep === "function") wb.$book.keep(file);
             else {
                 if (wb.$snap === undefined || wb.$snap.rev !== wb.$rev) wb.$snap = { rev: wb.$rev, bytes: book(() => wb.$book.toBytes()) };
@@ -5788,28 +5777,27 @@ module.exports = function createExcel(rt, addon, options) {
 
     function loadControls(sheet) {
         const wb = sheet.$wb;
-        const file = wb.$controlFile || wb.$file;
-        if (!wb.$project || !file || typeof Book.controls !== "function") return [];
-        if (wb.$controlData === undefined) {
-            try {
-                wb.$controlData = Book.controls(file, wb.$sheets.map((s) => s.Name));
-            } catch {
-                wb.$controlData = {};
-            }
+        if (!wb.$project || typeof wb.$book.controlsState !== "function") return [];
+        // (As the workbook's model has them.)
+        let list = [];
+        try {
+            list = wb.$book.controlsState(sheet.$index()) || [];
+        } catch {
+            list = [];
         }
-        // (A sheet keeps the controls it was read with, by its name then.)
-        const list = (wb.$controlData && wb.$controlData[sheet.Name]) || [];
         const mirrors = shapeData(sheet);
         return list.filter((d) => d.name).map((d) => {
             const c = d.activex ? new SheetControl(sheet, d) : new FormControl(sheet, d);
-            // (What the file has of it: what the program changed of it is saved, `flushObjects`.)
-            c.$d0 = d;
             c.$own0 = c.$own;
             c.$shapeId = d.shapeId;
             // Where it is and its place in the order of the objects: from its mirror in the drawing.
             const i = mirrors.findIndex((m) => m.kind === "control" && (m.id === d.shapeId || sameName(m.name, d.name)));
             c.$at = i >= 0 && mirrors[i].anchor ? new Anchored(sheet, mirrors[i].anchor, mirrors[i].editAs) : null;
             if (i >= 0) c.$order = i;
+            if (c.$at) c.$at.$owner = c;
+            // (What the model has of it: what the program changes of it is made on the model when
+            // it changes it, `sendControl`.)
+            c.$sent = controlFields(c);
             return c;
         });
     }
@@ -5953,6 +5941,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         $changed() {
             controlsRev++;
+            sendControl(this);
         }
         get Name() {
             return this.$name;
@@ -6315,6 +6304,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         $changed() {
             controlsRev++;
+            sendControl(this);
         }
         // The option buttons of the sheet are one group (Excel groups them by the group box they are in).
         $radios() {
@@ -6382,6 +6372,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         set OnAction(v) {
             this.$macro = rt.cstr(v);
+            this.$changed();
         }
         get ControlFormat() {
             return new ControlFormat(this);
@@ -6580,37 +6571,82 @@ module.exports = function createExcel(rt, addon, options) {
     /** msoArrowheadStyle of the ends of a line (`a:headEnd` / `a:tailEnd` type). */
     const ARROWHEADS = { none: 1, triangle: 2, arrow: 3, stealth: 4, diamond: 5, oval: 6 };
     /**
-     * The drawing objects of a sheet (pictures, shapes, text boxes, lines, groups, charts), read
-     * from the workbook file: what they are and the cells they are on. Their names, visibility
-     * and macros can be changed while the program runs; they are not drawn or saved.
-     */
-    /**
-     * What `Book.shapes` reads of a sheet of the workbook file, in the order of its drawing (its
-     * objects and the mirrors of its controls: `kind` "control"), then its notes (`kind` "note")
-     * and the largest shape id of its VML (`kind` "vml").
+     * The drawing objects of a sheet (pictures, shapes, text boxes, lines, groups, charts) as
+     * the workbook's model has them (`Book.shapesState`), in the order of its drawing (its
+     * objects and the mirrors of its controls: `kind` "control"), then its notes (`kind`
+     * "note") and the largest shape id of its VML (`kind` "vml"). Read again when the objects
+     * were edited (`objectsEdited`): the stand-in keeps nothing of them but their ids.
      */
     function shapeData(sheet) {
-        const wb = sheet.$wb;
-        const file = wb.$controlFile || wb.$file;
-        if (!file || typeof Book.shapes !== "function") return [];
-        if (wb.$shapeData === undefined) {
-            try {
-                wb.$shapeData = Book.shapes(file, wb.$sheets.map((s) => s.Name));
-            } catch {
-                wb.$shapeData = {};
-            }
-        }
-        return (wb.$shapeData && wb.$shapeData[sheet.Name]) || [];
+        return sheetObjects(sheet).list;
     }
-    function loadShapes(sheet) {
+    function sheetObjects(sheet) {
+        const wb = sheet.$wb;
+        const rev = wb.$objRev || 0;
+        if (sheet.$shapes === undefined || sheet.$shapes.rev !== rev) {
+            let list = [];
+            if (typeof wb.$book.shapesState === "function") {
+                try {
+                    list = wb.$book.shapesState(sheet.$index()) || [];
+                } catch {
+                    list = [];
+                }
+            }
+            // By id, the objects of the groups too (with the group they are in).
+            const byId = new Map();
+            const walk = (items, group, top) => {
+                items.forEach((d, i) => {
+                    if (d.kind === "note" || d.kind === "vml") return;
+                    byId.set(`${d.kind === "control" ? "c" : "d"}${d.id}`, { d, group, order: top ? i : null });
+                    if (d.items) walk(d.items, d, false);
+                });
+            };
+            walk(list, null, true);
+            sheet.$shapes = { rev, list, byId };
+        }
+        return sheet.$shapes;
+    }
+    /** The objects of the workbook's sheets were edited: what is read of them is read again. */
+    function objectsEdited(wb) {
+        wb.$objRev = (wb.$objRev || 0) + 1;
+        controlsRev++;
+        wb.$changed();
+    }
+    /**
+     * Edits of the objects of `sheet` (`ras book edit`'s `object`, `shape`, `picture`, `chart`,
+     * `control`, `activeX`, without the sheet), made on the workbook's model now (what the model
+     * cannot make, when the workbook is saved): the ids of the objects they added.
+     */
+    function editObjects(sheet, edits) {
+        const wb = sheet.$wb;
+        if (typeof wb.$book.editObjects !== "function") return [];
+        const done = book(() => wb.$book.editObjects(sheet.$index(), edits));
+        // (The values of controls only: the page draws them from the state of the controls,
+        // `controlsState`, not from the workbook's model.)
+        const VALUES = ["op", "shape", "name", "checked", "selected", "value"];
+        if (![].concat(edits).every((e) => e.op === "object" && Object.keys(e).every((k) => VALUES.includes(k)))) sheet.$edits = (sheet.$edits || 0) + 1;
+        objectsEdited(wb);
+        return (done && done.ids) || [];
+    }
+    /** The drawing objects of a sheet (`DrawingShape`), by their ids, the same object each time. */
+    function drawnOf(sheet) {
+        const state = sheetObjects(sheet);
+        if (sheet.$drawnById === undefined) sheet.$drawnById = new Map();
         const out = [];
-        shapeData(sheet).forEach((d, i) => {
-            if (d.kind === "control" || d.kind === "note" || d.kind === "vml") return;
-            const s = new DrawingShape(sheet, d);
-            s.$order = i;
-            out.push(s);
-        });
+        for (const d of state.list) {
+            if (d.kind === "control" || d.kind === "note" || d.kind === "vml") continue;
+            out.push(drawnShape(sheet, d.id, null));
+        }
         return out;
+    }
+    function drawnShape(sheet, id, group) {
+        if (sheet.$drawnById === undefined) sheet.$drawnById = new Map();
+        let s = sheet.$drawnById.get(id);
+        if (s === undefined) {
+            s = new DrawingShape(sheet, id, group);
+            sheet.$drawnById.set(id, s);
+        }
+        return s;
     }
     // XlPlacement, by the `editAs` of an anchor.
     const PLACEMENTS = { twoCell: 1, oneCell: 2, absolute: 3 };
@@ -6665,6 +6701,7 @@ module.exports = function createExcel(rt, addon, options) {
             this.$place(b, null);
             this.$moved = true;
             controlsRev++;
+            if (this.$owner) sendControl(this.$owner);
         }
         /**
          * Where it is, as the drawing's anchor (`Book.controls`' state of a control the program
@@ -6688,6 +6725,7 @@ module.exports = function createExcel(rt, addon, options) {
             this.$place(box, null);
             this.$moved = true;
             controlsRev++;
+            if (this.$owner) sendControl(this.$owner);
         }
         /** The cell of its top left corner: that of its first marker (the cell under the point when it has none). */
         topLeftCell() {
@@ -6744,7 +6782,6 @@ module.exports = function createExcel(rt, addon, options) {
      */
     /** The objects of `sheet`, its controls and the boxes of its notes, read (and placed) before its rows or columns change. */
     function objectsOf(sheet) {
-        void sheet.$drawn;
         void sheet.$controls;
         notesOf(sheet);
     }
@@ -6754,103 +6791,136 @@ module.exports = function createExcel(rt, addon, options) {
         const edit = across
             ? { rows: false, at: c1 - 1, count: c2 - c1 + 1, insert, band: whole ? null : [r1 - 1, r2 - 1] }
             : { rows: true, at: r1 - 1, count: r2 - r1 + 1, insert, band: whole ? null : [c1 - 1, c2 - 1] };
-        // Read before the cells move: they are placed on the rows and columns as they are.
-        const drawn = sheet.$drawn;
+        // Read before the cells move: they are placed on the rows and columns as they are. (The
+        // drawing objects are moved by the workbook, with its cells.)
         const controls = sheet.$controls;
         const notes = notesOf(sheet).moving(edit);
         return () => {
-            for (const s of drawn) if (s.$at) s.$at.shift(edit);
             for (const c of controls) if (c.$at) c.$at.shift(edit);
             notes();
-            controlsRev++;
+            if (shapeData(sheet).some((d) => d.kind !== "vml")) sheet.$edits = (sheet.$edits || 0) + 1;
+            objectsEdited(sheet.$wb);
         };
     }
+    /** Whether a turn of `rot` degrees lays an object on its side (its anchor is its box turned a quarter). */
+    function turnedSideways(rot) {
+        const r = (((rot || 0) % 360) + 360) % 360;
+        return (r >= 45 && r < 135) || (r >= 225 && r < 315);
+    }
+    /** The place of a box (points) in an edit: pixels right of and below the top left of the sheet. */
+    function placeAt(box) {
+        const px = (v) => v / 0.75;
+        return { at: "A1", dx: px(box[0]), dy: px(box[1]), width: Math.max(0, px(box[2])), height: Math.max(0, px(box[3])) };
+    }
+    // `textOverflow` of an edit by the values of `HorizontalOverflow` / `VerticalOverflow`.
+    const OVERFLOWS = ["overflow", "clip", "ellipsis"];
+    /**
+     * A drawing object of a sheet, by its id (`cNvPr/@id`): what it is, where and how, is read
+     * of the workbook's model each time (`shapeData`), and what the program changes of it is an
+     * edit made on the model then (`editObjects`), as Excel 2021 makes it. An object of a group
+     * has the group (`$group`).
+     */
     class DrawingShape {
-        constructor(sheet, d, group) {
+        constructor(sheet, id, group) {
             this.$sheet = sheet;
-            this.$d = d;
+            this.$id = id;
             this.$group = group || null;
-            this.$at = group || !d.anchor ? null : new Anchored(sheet, d.anchor, d.editAs);
-            this.$name = d.vbaName || d.name;
-            this.$fileName = d.name;
-            // (The name the file has for it: a chart of the file is changed by it.)
-            this.$fileName0 = d.name;
-            this.$visible = !d.hidden;
-            this.$macro = d.macro || "";
-            // (What the file has of it: what the program changed of it is saved, `flushObjects`.)
-            this.$d0 = { ...d };
         }
         get $typeName() {
             return "Shape";
         }
+        /** What the model has of it now (an error once it is deleted). */
+        get $d() {
+            const hit = sheetObjects(this.$sheet).byId.get(`d${this.$id}`);
+            if (hit === undefined) throw new RasError(L("オートメーション エラーです。起動されたオブジェクトはクライアントから切断されました。", "Automation error. The object invoked has disconnected from its clients."), -2147417848, "RAS");
+            return hit.d;
+        }
+        /** Its place in the order of the objects of its sheet (an object of a group: none). */
+        get $order() {
+            const hit = sheetObjects(this.$sheet).byId.get(`d${this.$id}`);
+            return hit && hit.order !== null ? hit.order : undefined;
+        }
+        /** Makes the change `change` (of an `object` edit) on it. */
+        $edit(change) {
+            editObjects(this.$sheet, [{ op: "object", id: this.$id, ...change }]);
+        }
         get Name() {
-            return this.$name;
+            const d = this.$d;
+            return d.vbaName || d.name;
         }
         set Name(v) {
-            this.$name = rt.cstr(v);
-            this.$fileName = this.$name;
-            if (this.$chartNew) chartChanged(this);
+            this.$edit({ rename: rt.cstr(v) });
         }
         /** Whether it is called `name`: as VBA names it, or by the name Excel shows (and the file has). */
         $named(name) {
-            return sameName(this.$name, name) || sameName(this.$fileName, name);
+            const d = this.$d;
+            return sameName(d.vbaName || d.name, name) || sameName(d.name, name);
         }
         get Placement() {
-            return this.$at ? this.$at.placement : 1;
+            return this.$group ? 1 : PLACEMENTS[this.$d.editAs] || 1;
         }
         set Placement(v) {
-            if (this.$at) this.$at.placement = rt.cnum(v);
+            if (this.$group) return;
+            const mode = Object.keys(PLACEMENTS).find((k) => PLACEMENTS[k] === rt.cnum(v));
+            if (mode === undefined) rt.raise(5);
+            this.$edit({ placement: mode });
         }
         get Type() {
-            const geom = this.$d.geom || "";
+            const d = this.$d;
+            const geom = d.geom || "";
             // As Excel: a connector is a line (msoLine) only with the line geometry (a straight
             // arrow connector is an AutoShape); a callout's geometry makes it msoCallout.
-            if (this.$d.kind === "line") return geom === "" || geom === "line" ? 9 : 1;
-            if (this.$d.kind === "shape" && /^(accent|border|accentBorder)?Callout\d$/i.test(geom)) return 2;
-            return SHAPE_TYPES[this.$d.kind] ?? 1;
+            if (d.kind === "line") return geom === "" || geom === "line" ? 9 : 1;
+            if (d.kind === "shape" && /^(accent|border|accentBorder)?Callout\d$/i.test(geom)) return 2;
+            return SHAPE_TYPES[d.kind] ?? 1;
         }
         /** `Connector`: msoTrue for a connector (a line or an arrow drawn as one). */
         get Connector() {
             return this.$d.kind === "line" ? -1 : 0;
         }
         get Visible() {
-            return this.$visible ? -1 : 0;
+            return this.$d.hidden ? 0 : -1;
         }
         set Visible(v) {
-            this.$visible = rt.cbool(v);
+            this.$edit({ hidden: !rt.cbool(v) });
         }
         get OnAction() {
-            return this.$macro;
+            return this.$d.macro || "";
         }
         set OnAction(v) {
-            this.$macro = rt.cstr(v);
+            this.$edit({ macro: rt.cstr(v) });
         }
         get Parent() {
             return this.$sheet;
         }
         /**
          * Where it is: `[left, top, width, height]` in points. As Excel places it, from its
-         * anchor (`Anchored`) on the widths of the columns and the heights of the rows as they
-         * are now (an object of a group: its part of the group's box).
+         * anchor on the widths of the columns and the heights of the rows as they are now (one
+         * on its side: the box of its anchor turned back), an object of a group: its part of
+         * the group's box.
          */
         get $box() {
-            if (this.$moved) return this.$moved;
+            const d = this.$d;
             if (this.$group) {
                 const g = this.$group.$box;
-                const p = this.$d.part;
+                const p = d.part;
                 return g && p ? [g[0] + p[0] * g[2], g[1] + p[1] * g[3], p[2] * g[2], p[3] * g[3]] : g;
             }
-            return this.$at ? this.$at.box : [0, 0, 0, 0];
+            const sheet = this.$sheet;
+            const box = (d.anchor && book(() => sheet.$wb.$book.anchorBox(sheet.$index(), d.anchor))) || [0, 0, 0, 0];
+            if (!turnedSideways(d.rot)) return box;
+            const [x, y, w, h] = box;
+            return [x + (w - h) / 2, y + (h - w) / 2, h, w];
         }
-        /** Moved or sized by the program: anchored there as its placement says (not saved). */
+        /** Moved or sized by the program to `box` (points): anchored there as its placement says. */
+        $moveTo(box) {
+            this.$edit(placeAt(box));
+        }
         $place(i, v) {
             const box = this.$box.slice();
             box[i] = rt.cnum(v);
             if (i >= 2 && box[i] < 0) fail(L("図形の大きさは 0 以上にしてください", "the size of a shape must be 0 or more"));
-            if (this.$at) this.$at.box = box;
-            // (An object of a group: where the program put it.)
-            else this.$moved = box;
-            if (this.$chartNew) chartChanged(this);
+            this.$moveTo(box);
         }
         get Left() {
             return this.$box[0];
@@ -6884,7 +6954,8 @@ module.exports = function createExcel(rt, addon, options) {
         }
         /** `TopLeftCell`: the cell of its top left corner (the first cell of its anchor). */
         get TopLeftCell() {
-            if (this.$at) return this.$at.topLeftCell();
+            const a = this.$group ? null : this.$d.anchor;
+            if (a && a.from) return this.$sheet.Cells(a.from[2] + 1, a.from[0] + 1);
             const [x, y] = this.$box;
             return cellAtPoint(this.$sheet, x, y);
         }
@@ -6893,7 +6964,8 @@ module.exports = function createExcel(rt, addon, options) {
          * as in Excel, the cell after the line it ends on).
          */
         get BottomRightCell() {
-            if (this.$at) return this.$at.bottomRightCell();
+            const a = this.$group ? null : this.$d.anchor;
+            if (a && a.from && a.to) return this.$sheet.Cells(a.to[2] + 1, a.to[0] + 1);
             const [x, y, w, h] = this.$box;
             return cellAtPoint(this.$sheet, x + w, y + h);
         }
@@ -6928,51 +7000,54 @@ module.exports = function createExcel(rt, addon, options) {
         get VerticalFlip() {
             return this.$d.flipV ? -1 : 0;
         }
+        /** Its text set (and the shape sized to it when it is to be). */
+        $setText(v) {
+            this.$edit({ text: rt.cstr(v) });
+            this.$fitText();
+        }
+        /** The overflow of its text set: `i` 0 across, 1 down. */
+        $setOverflow(i, v, most) {
+            const n = rt.cnum(v);
+            if (!Number.isInteger(n) || n < 0 || n > most) throw new RasError(L("TextFrame クラスのプロパティを設定できません。", "Unable to set the property of the TextFrame class."), 1004, "Microsoft Excel");
+            const ways = Array.isArray(this.$d.overflow) ? this.$d.overflow.slice() : [1, 1];
+            ways[i] = n;
+            this.$edit({ horzOverflow: OVERFLOWS[ways[0]], vertOverflow: OVERFLOWS[ways[1]] });
+        }
+        $setAutoSize(on) {
+            this.$edit({ textAutoFit: on });
+            this.$fitText();
+        }
         /**
          * `TextFrame2.TextRange.Text` / `TextFrame.Characters.Text`: the text of a shape.
          * `HorizontalOverflow` / `VerticalOverflow` (テキストを図形からはみ出して表示する: 0
          * overflow, 1 clip, down also 2 ellipsis) and `AutoSize` (テキストに合わせて図形のサイズを
-         * 調整する; `TextFrame2.AutoSize`: msoAutoSizeShapeToFitText 1, msoAutoSizeNone 0), as
-         * the file has them (a shape the program added: as Excel adds one, clipped). Kept while
-         * the program runs, as the other changes of the drawing objects; the shape is not sized
-         * again to its text.
+         * 調整する; `TextFrame2.AutoSize`: msoAutoSizeShapeToFitText 1, msoAutoSizeNone 0).
          */
         get TextFrame() {
-            const d = this.$d;
             const shape = this;
-            const way = (i) => (Array.isArray(d.overflow) ? d.overflow[i] : 1);
-            const setWay = (i, v, most) => {
-                const n = rt.cnum(v);
-                if (!Number.isInteger(n) || n < 0 || n > most) throw new RasError(L("TextFrame クラスのプロパティを設定できません。", "Unable to set the property of the TextFrame class."), 1004, "Microsoft Excel");
-                d.overflow = [way(0), way(1)];
-                d.overflow[i] = n;
+            const way = (i) => {
+                const o = shape.$d.overflow;
+                return Array.isArray(o) ? o[i] : 1;
             };
             return {
                 $typeName: "TextFrame",
-                Characters() { return { $typeName: "Characters", get Text() { return d.text || ""; }, set Text(v) { d.text = rt.cstr(v); shape.$fitText(); } }; },
+                Characters() { return { $typeName: "Characters", get Text() { return shape.$d.text || ""; }, set Text(v) { shape.$setText(v); } }; },
                 get HorizontalOverflow() { return way(0); },
-                set HorizontalOverflow(v) { setWay(0, v, 1); },
+                set HorizontalOverflow(v) { shape.$setOverflow(0, v, 1); },
                 get VerticalOverflow() { return way(1); },
-                set VerticalOverflow(v) { setWay(1, v, 2); },
-                get AutoSize() { return !!d.autoSize; },
-                set AutoSize(v) {
-                    d.autoSize = rt.cbool(v);
-                    shape.$fitText();
-                },
+                set VerticalOverflow(v) { shape.$setOverflow(1, v, 2); },
+                get AutoSize() { return !!shape.$d.autoSize; },
+                set AutoSize(v) { shape.$setAutoSize(rt.cbool(v)); },
             };
         }
         get TextFrame2() {
-            const d = this.$d;
             const shape = this;
             return {
                 $typeName: "TextFrame2",
-                get HasText() { return d.text ? -1 : 0; },
-                TextRange: { $typeName: "TextRange2", get Text() { return d.text || ""; }, set Text(v) { d.text = rt.cstr(v); shape.$fitText(); } },
-                get AutoSize() { return d.autoSize ? 1 : 0; },
-                set AutoSize(v) {
-                    d.autoSize = rt.cnum(v) === 1;
-                    shape.$fitText();
-                },
+                get HasText() { return shape.$d.text ? -1 : 0; },
+                TextRange: { $typeName: "TextRange2", get Text() { return shape.$d.text || ""; }, set Text(v) { shape.$setText(v); } },
+                get AutoSize() { return shape.$d.autoSize ? 1 : 0; },
+                set AutoSize(v) { shape.$setAutoSize(rt.cnum(v) === 1); },
             };
         }
         /**
@@ -6984,7 +7059,9 @@ module.exports = function createExcel(rt, addon, options) {
         $fitText() {
             const d = this.$d;
             if (!d.autoSize || typeof Book.textSize !== "function") return;
-            const tb = d.textBox || { anchor: "t", wrap: true, inset: [7.2, 3.6, 7.2, 3.6], align: "l", font: "Calibri", size: 11 };
+            const tb = { anchor: "t", wrap: true, inset: [7.2, 3.6, 7.2, 3.6], align: "l", font: "Calibri", size: 11, ...(d.textBox || {}) };
+            // (One the program added keeps its top, as Excel sizes it.)
+            if (this.$sheet.$added && this.$sheet.$added.has(this.$id)) tb.anchor = "t";
             const [l, t, r, b] = tb.inset;
             const [x, y, w, h] = this.$box;
             const [tw, th] = book(() => Book.textSize(d.text || "", tb.font, tb.size, tb.wrap ? Math.max(1, w - l - r) : null));
@@ -6995,9 +7072,7 @@ module.exports = function createExcel(rt, addon, options) {
                 nw = tw + l + r;
                 nx = tb.align === "ctr" ? x + (w - nw) / 2 : tb.align === "r" ? x + w - nw : x;
             }
-            const box = [nx, ny, nw, nh];
-            if (this.$at) this.$at.box = box;
-            else this.$moved = box;
+            this.$moveTo([nx, ny, nw, nh]);
         }
         /** `AutoShapeType`: the msoAutoShapeType of a shape (msoShapeNotPrimitive for another). */
         get AutoShapeType() {
@@ -7008,52 +7083,36 @@ module.exports = function createExcel(rt, addon, options) {
             return this.$d.rot || 0;
         }
         set Rotation(v) {
-            this.$d.rot = ((rt.cnum(v) % 360) + 360) % 360;
+            this.$edit({ rotation: ((rt.cnum(v) % 360) + 360) % 360 });
         }
         IncrementRotation(by) {
             this.Rotation = this.Rotation + rt.cnum(by);
         }
         /** `GroupItems`: the objects of a group (on the group's cells). */
         get GroupItems() {
-            if (this.$items === undefined) this.$items = (this.$d.items || []).map((d) => new DrawingShape(this.$sheet, d, this));
-            const items = this.$items;
+            const group = this;
+            const items = () => (group.$d.items || []).map((d) => drawnShape(group.$sheet, d.id, group));
             return {
                 $typeName: "GroupShapes",
-                get Count() { return items.length; },
+                get Count() { return items().length; },
                 Item(index) {
+                    const all = items();
                     if (typeof index === "string") {
-                        const hit = items.find((s) => s.$named(index));
+                        const hit = all.find((s) => s.$named(index));
                         if (hit === undefined) fail(`GroupItems("${index}")`);
                         return hit;
                     }
                     const i = Math.floor(rt.cnum(index));
-                    if (!(i >= 1 && i <= items.length)) fail(`GroupItems(${index})`);
-                    return items[i - 1];
+                    if (!(i >= 1 && i <= all.length)) fail(`GroupItems(${index})`);
+                    return all[i - 1];
                 },
-                *[Symbol.iterator]() { yield* items; },
+                *[Symbol.iterator]() { yield* items(); },
             };
         }
+        /** `Delete`: an object of a group is taken out of the group, and the group with its last one. */
         Delete() {
-            // (An object of a group: taken out of the group, and the group with its last one.)
-            if (this.$group) {
-                const items = this.$group.GroupItems && this.$group.$items;
-                const i = items.indexOf(this);
-                if (i < 0) return;
-                items.splice(i, 1);
-                if (items.length === 0) return this.$group.Delete();
-                if (this.$sheet.$goneObjects === undefined) this.$sheet.$goneObjects = [];
-                this.$sheet.$goneObjects.push(this);
-                controlsRev++;
-                return;
-            }
-            const list = this.$sheet.$drawn;
-            const i = list.indexOf(this);
-            if (i < 0) return;
-            list.splice(i, 1);
-            if (this.$sheet.$goneObjects === undefined) this.$sheet.$goneObjects = [];
-            this.$sheet.$goneObjects.push(this);
-            controlsRev++;
-            if (this.$d.kind === "chart") chartGone(this);
+            if (!sheetObjects(this.$sheet).byId.has(`d${this.$id}`)) return;
+            this.$edit({ delete: true });
         }
         /** `HasChart`: msoTrue for a chart. */
         get HasChart() {
@@ -7067,9 +7126,8 @@ module.exports = function createExcel(rt, addon, options) {
     }
 
     // ---- charts (`ChartObjects`, `Shapes.AddChart2`, `Chart`): of the kinds `ras book edit`'s
-    // `chart` makes. What the program makes and changes of them is given to the workbook as
-    // edits of its file (`Book.setSavedOp`), made when it is saved: the charts are saved, where
-    // the other changes of the drawing objects are kept only while the program runs.
+    // `chart` makes. What the program makes and changes of them is made on the workbook's
+    // model as `chart` edits (`editObjects`), and read of it again.
 
     // XlChartType of the kinds made here (`patch::chart::KINDS`).
     const CHART_TYPES = {
@@ -7091,34 +7149,30 @@ module.exports = function createExcel(rt, addon, options) {
         if (!m) return needsExcel(L("このグラフ（複合グラフ・3-D・株価・バブルなど）の操作", "Working with this chart (combined, 3-D, stock, bubble charts and so on)"));
         return m;
     }
-    /** The chart's edit of the file, given to the workbook again after a change. */
+    /** The chart's changes (of `d.chart` of its shape) made on the workbook's chart. */
     function chartChanged(shape) {
         const m = shape.$d.chart;
-        const sheet = shape.$sheet;
-        if (!m || typeof sheet.$wb.$book.setSavedOp !== "function") return;
-        const edit = { op: "chart", type: CHART_TYPES[m.xlType], series: m.series, title: m.title, legend: m.legend === null ? false : m.legend };
-        if (shape.$chartNew) {
-            // (Points to pixels, from the top left of the sheet.)
-            const [left, top, width, height] = shape.$box.map((v) => Math.round((v / 0.75) * 100) / 100);
-            Object.assign(edit, { name: shape.$fileName, id: shape.$d.id, at: "A1", dx: left, dy: top, width, height });
-        } else edit.chart = shape.$fileName0;
-        savedOp(sheet, `chart:${shape.$d.id}`, edit);
+        if (!m) return;
+        editObjects(shape.$sheet, [{ op: "chart", chart: shape.$d.name, type: CHART_TYPES[m.xlType], series: m.series, title: m.title, legend: m.legend === null ? false : m.legend }]);
     }
-    /** A chart deleted: one of the file is deleted from it, one the program added is not saved. */
-    function chartGone(shape) {
-        const sheet = shape.$sheet;
-        const edit = shape.$chartNew ? null : { op: "object", name: shape.$fileName0, delete: true };
-        savedOp(sheet, `chart:${shape.$d.id}`, edit);
+    /** Whether the series of a chart are rows of its data (by the cells of the values of its first). */
+    function byRowsOf(m) {
+        if (m.byRows !== undefined && m.byRows !== null) return m.byRows;
+        const v = m.series.length ? String(m.series[0].values || "") : "";
+        const hit = /\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d+)$/i.exec(v);
+        return hit ? hit[2] === hit[4] && hit[1] !== hit[3] : null;
     }
     /** A chart added at `box` (points) of the kind `xlType`, with Excel's title and legend or without. */
     function addChart(sheet, xlType, box, modern) {
         if (CHART_TYPES[xlType] === undefined) rt.unsupported(L(`グラフの種類 ${xlType}`, `the chart type ${xlType}`));
         const radar = xlType === -4151 || xlType === 81 || xlType === 82;
-        const chart = { xlType, series: [], title: modern, legend: modern ? (radar ? "top" : "bottom") : "right", byRows: null };
-        const s = addDrawn(sheet, "chart", addedObject("graphicFrame"), box, { chart });
-        s.$chartNew = true;
-        chartChanged(s);
-        return s;
+        const names = addedObject("graphicFrame");
+        const b = box.map((v) => rt.cnum(v));
+        if (b[2] < 0 || b[3] < 0) fail(L("図形の大きさは 0 以上にしてください", "the size of a shape must be 0 or more"));
+        const id = newDrawingId(sheet);
+        const edit = { op: "chart", type: CHART_TYPES[xlType], series: [], title: modern, legend: modern ? (radar ? "top" : "bottom") : "right", name: `${names.ja} ${id - 1}`, id, ...placeAt(b) };
+        editObjects(sheet, [edit]);
+        return drawnShape(sheet, id, null);
     }
     /** `Chart`: the chart of a chart object. */
     class Chart {
@@ -7151,7 +7205,7 @@ module.exports = function createExcel(rt, addon, options) {
         }
         /** `PlotBy`: xlRows 1 when the series are the rows of the data, xlColumns 2. */
         get PlotBy() {
-            return this.$m.byRows ? 1 : 2;
+            return byRowsOf(this.$m) ? 1 : 2;
         }
         /**
          * `SetSourceData`: the series of the cells of `source`, as Excel takes them (a first row
@@ -7163,7 +7217,7 @@ module.exports = function createExcel(rt, addon, options) {
             if (!(source instanceof Range)) rt.raise(13);
             const by = opt(plotBy) === undefined ? null : rt.cnum(plotBy) === 1;
             const one = source.$r1 === source.$r2 || source.$c1 === source.$c2;
-            const rows = by !== null ? by : m.series.length && !one ? !!m.byRows : null;
+            const rows = by !== null ? by : m.series.length && !one ? !!byRowsOf(m) : null;
             const xy = /^scatter/.test(CHART_TYPES[m.xlType]);
             const r = book(() => source.$book.chartSeries(source.$i, ...source.$bounds(), rows, xy));
             m.series = r.series;
@@ -7389,24 +7443,23 @@ module.exports = function createExcel(rt, addon, options) {
     }
     // ---- objects added by the program (`Shapes.AddShape`, `AddTextbox`, `AddLine`,
     // `AddPicture`, `AddFormControl`, `OLEObjects.Add`): named, numbered and placed as Excel
-    // does it (measured with Excel 2021), saved with the workbook (`flushObjects`).
+    // does it (measured with Excel 2021), made on the workbook's model (`editObjects`).
 
     /**
      * The number Excel gives an object it adds to the sheet's drawing: the smallest from 2 the
      * drawing has not had while the program runs (that of one deleted is not used again).
      */
     function newDrawingId(sheet) {
-        if (sheet.$ids === undefined) {
-            const ids = new Set();
-            const walk = (list) => {
-                for (const d of list) {
-                    if (d.id) ids.add(d.id);
-                    if (d.items) walk(d.items);
-                }
-            };
-            walk(shapeData(sheet).filter((d) => d.kind !== "note" && d.kind !== "vml"));
-            sheet.$ids = ids;
-        }
+        if (sheet.$ids === undefined) sheet.$ids = new Set();
+        const ids = sheet.$ids;
+        const walk = (list) => {
+            for (const d of list) {
+                if (d.kind === "note" || d.kind === "vml") continue;
+                if (d.id) ids.add(d.id);
+                if (d.items) walk(d.items);
+            }
+        };
+        walk(shapeData(sheet));
         let id = 2;
         while (sheet.$ids.has(id)) id++;
         sheet.$ids.add(id);
@@ -7423,8 +7476,15 @@ module.exports = function createExcel(rt, addon, options) {
         const orders = new Shapes(sheet).$objects.map(orderOf).filter(Number.isFinite);
         return orders.length ? Math.max(...orders) + 1 : 0;
     }
+    /** Its place in the order of the objects of its sheet: as the workbook's model has it (a control the program added and the model has not: as the program put it). */
     function orderOf(o) {
-        return o.$order !== undefined ? o.$order : o.$c && o.$c.$order !== undefined ? o.$c.$order : Infinity;
+        if (o instanceof DrawingShape) return o.$order ?? Infinity;
+        const c = o.$c || o;
+        if (!c.$added && c.$shapeId !== undefined && c.$sheet) {
+            const hit = sheetObjects(c.$sheet).byId.get(`c${c.$shapeId}`);
+            if (hit && hit.order !== null) return hit.order;
+        }
+        return c.$order !== undefined ? c.$order : Infinity;
     }
     /**
      * `ZOrder`: the object brought to the front (msoBringToFront), sent to the back
@@ -7441,10 +7501,10 @@ module.exports = function createExcel(rt, addon, options) {
         const j = n === 0 ? list.length : n === 1 ? 0 : n === 2 ? Math.min(i + 1, list.length) : n === 3 ? Math.max(i - 1, 0) : rt.raise(5);
         list.splice(j, 0, o);
         list.forEach((x, k) => {
-            own(x).$order = k;
+            if (!(x instanceof DrawingShape)) own(x).$order = k;
         });
-        sheet.$reordered = true;
-        controlsRev++;
+        // (Each brought to the front in turn: the order of the list, on the workbook's model.)
+        editObjects(sheet, list.filter((x) => !(x instanceof DrawingShape) || !x.$group).map((x) => ({ op: "object", ...orderTarget(x), order: "front" })));
     }
     function zOrderPosition(sheet, target) {
         const own = (o) => o.$c || o;
@@ -7481,18 +7541,20 @@ module.exports = function createExcel(rt, addon, options) {
      * its number, as `AddPicture` names it), moved and sized with the cells (a picture moved).
      */
     function addDrawn(sheet, kind, names, box, more) {
-        const id = newDrawingId(sheet);
-        const n = kind === "picture" ? id : id - 1;
-        const d = { id, kind, name: `${names.ja} ${n}`, vbaName: `${names.en} ${n}`, geom: names.geom, text: "", hidden: false, macro: "", rot: 0, flipH: false, flipV: false, ...more };
         const b = box.map((v) => rt.cnum(v));
         if (b[2] < 0 || b[3] < 0) fail(L("図形の大きさは 0 以上にしてください", "the size of a shape must be 0 or more"));
-        const s = new DrawingShape(sheet, d);
-        s.$new = true;
-        s.$at = new Anchored(sheet, null, kind === "picture" ? "oneCell" : "twoCell");
-        s.$at.box = b;
-        s.$order = lastOrder(sheet);
-        sheet.$drawn.push(s);
-        return s;
+        const id = newDrawingId(sheet);
+        const n = kind === "picture" ? id : id - 1;
+        const made = { name: `${names.ja} ${n}`, id, ...placeAt(b) };
+        let edit;
+        if (kind === "picture") edit = { op: "picture", data: more.pictureData, ...made };
+        else if (kind === "line") edit = { op: "shape", shape: "line", flipH: !!more.flipH, flipV: !!more.flipV, ...made };
+        else edit = { op: "shape", shape: kind === "textbox" ? "textBox" : names.geom, text: "", ...made };
+        const [added] = editObjects(sheet, [edit]);
+        if (added === null || added === undefined) rt.unsupported(L(`図形の種類 ${names.geom}`, `the kind of shape ${names.geom}`));
+        if (sheet.$added === undefined) sheet.$added = new Set();
+        sheet.$added.add(id);
+        return drawnShape(sheet, id, null);
     }
     // The form controls `AddFormControl` makes (XlFormControl): the kind `Book.controls` gives,
     // the name, the text Excel gives it (Japanese, English), its placement and its range.
@@ -7526,6 +7588,8 @@ module.exports = function createExcel(rt, addon, options) {
         c.$added = true;
         c.$order = lastOrder(sheet);
         sheet.$controls.push(c);
+        c.$at.$owner = c;
+        sendControl(c);
         return c;
     }
     // The ActiveX controls `OLEObjects.Add` makes: their kind by ProgID.
@@ -7547,83 +7611,21 @@ module.exports = function createExcel(rt, addon, options) {
         c.$added = true;
         c.$order = lastOrder(sheet);
         sheet.$controls.push(c);
+        c.$at.$owner = c;
+        sendControl(c);
         return c;
     }
 
-    // ---- what is saved of the drawing objects and the controls: what the program added,
-    // deleted and changed of them (moved, sized, named, hidden, its macro, turned, its text, its
-    // placement, put in front or behind) is given to the workbook as edits of its file
-    // (`Book.setSavedOp`, those of `ras book edit`), made when it is saved, as Excel 2021 saves
-    // them; the page draws the objects with them while the program runs (`controlsState`).
-    // They are worked out from what the file had (`flushObjects`) when the workbook is saved or
-    // drawn.
+    // ---- what the program adds, deletes and changes of the controls (moves, sizes, names,
+    // hides, its macro, its text, its settings, its placement): edits of the workbook's model
+    // (`editObjects`, those of `ras book edit`), made when the program changes them
+    // (`sendControl`): what changed of a control since it was last made. (The drawing objects
+    // are edited on the model so too: `DrawingShape`.)
 
-    /** An edit given to the workbook under `key` for the sheet (null: none), kept for the page. */
-    function savedOp(sheet, key, edit) {
-        const wb = sheet.$wb;
-        if (typeof wb.$book.setSavedOp !== "function") return;
-        if (sheet.$savedOps === undefined) sheet.$savedOps = new Map();
-        const text = edit === null ? null : JSON.stringify(edit);
-        if ((sheet.$savedOps.get(key) ?? null) === text) return;
-        if (text === null) sheet.$savedOps.delete(key);
-        else sheet.$savedOps.set(key, text);
-        wb.$changed();
-        controlsRev++;
-        book(() => wb.$book.setSavedOp(sheet.$index(), key, edit));
-    }
     /** The place of a box (points) in an edit: pixels right of and below the top left of the sheet (whole ones for a control, as Excel saves it). */
     function placeOf(box, whole) {
         const px = (v) => (whole ? Math.round(v / 0.75) : Math.round((v / 0.75) * 100) / 100);
         return { at: "A1", dx: px(box[0]), dy: px(box[1]), width: Math.max(0, px(box[2])), height: Math.max(0, px(box[3])) };
-    }
-    // `textOverflow` of an edit by the values of `HorizontalOverflow` / `VerticalOverflow`.
-    const OVERFLOWS = ["overflow", "clip", "ellipsis"];
-    /** The changes of a drawing object from what the file had of it (or, `added`, from what an object added has), as an `object` edit's. */
-    function drawnChanges(s, added) {
-        const d = s.$d;
-        const d0 = added ? { name: s.$fileName, hidden: false, macro: "", rot: 0, text: d.text, editAs: s.$at ? s.$at.$mode0 : "twoCell" } : s.$d0;
-        const c = {};
-        if (!added && ((s.$at && s.$at.$moved) || s.$moved)) Object.assign(c, placeOf(s.$box, false));
-        if (s.$fileName !== d0.name) c.rename = s.$fileName;
-        if (s.$visible === !!d0.hidden) c.hidden = !s.$visible;
-        if (s.$macro !== (d0.macro || "")) c.macro = s.$macro;
-        if ((d.rot || 0) !== (d0.rot || 0)) c.rotation = d.rot || 0;
-        if (!added && (d.text || "") !== (d0.text || "")) c.text = d.text || "";
-        if (s.$at && s.$at.$mode !== (d0.editAs || s.$at.$mode0)) c.placement = s.$at.$mode;
-        const ways = (o) => (Array.isArray(o) ? o : [1, 1]);
-        if (JSON.stringify(ways(d.overflow)) !== JSON.stringify(ways(d0.overflow))) {
-            c.horzOverflow = OVERFLOWS[ways(d.overflow)[0]];
-            c.vertOverflow = OVERFLOWS[ways(d.overflow)[1]];
-        }
-        if (!!d.autoSize !== !!d0.autoSize) c.textAutoFit = !!d.autoSize;
-        return c;
-    }
-    /** The edits of a drawing object the program changed, added or deleted (null: none). */
-    function drawnEdits(s, gone) {
-        const d = s.$d;
-        const own = { op: "object", id: d.id };
-        if (gone) return s.$new || d.kind === "chart" ? null : [{ ...own, delete: true }];
-        if (d.kind === "chart") {
-            // (A chart's own edit makes it, moves it and names it: `chartChanged`.)
-            const c = drawnChanges(s, false);
-            if (s.$chartNew) {
-                delete c.at, delete c.dx, delete c.dy, delete c.width, delete c.height, delete c.rename;
-            }
-            delete c.text;
-            return Object.keys(c).length ? [{ ...own, ...c }] : null;
-        }
-        if (!s.$new) {
-            const c = drawnChanges(s, false);
-            return Object.keys(c).length ? [{ ...own, ...c }] : null;
-        }
-        const place = placeOf(s.$box, false);
-        const made = { name: s.$fileName, id: d.id, ...place };
-        let edit;
-        if (d.kind === "picture") edit = { op: "picture", data: d.pictureData, ...made };
-        else if (d.kind === "line") edit = { op: "shape", shape: "line", flipH: !!d.flipH, flipV: !!d.flipV, ...made };
-        else edit = { op: "shape", shape: d.kind === "textbox" ? "textBox" : d.geom, text: d.text || "", ...made };
-        const c = drawnChanges(s, true);
-        return Object.keys(c).length ? [edit, { ...own, ...c }] : [edit];
     }
     // The keys of the form controls in an edit (`control`), by their kinds (`Book.controls`').
     const FORM_KEYS = { Button: "button", CheckBox: "checkBox", Radio: "optionButton", Label: "label", GBox: "groupBox", List: "listBox", Drop: "comboBox", Spin: "spinner", Scroll: "scrollBar" };
@@ -7659,96 +7661,103 @@ module.exports = function createExcel(rt, addon, options) {
         }
         return out;
     }
-    /** The edits of a control the program changed, added or deleted (null: none). */
+    /**
+     * What a control is now, as the keys of an `object` edit: where the program put it (`place`,
+     * when it moved it), its name, placement, visibility, macro, text and settings. What
+     * changed of it since it was last given to the workbook is what differs from `$sent`.
+     */
+    function controlFields(c) {
+        const form = c instanceof FormControl;
+        const out = { rename: c.$name, hidden: !c.$visible };
+        if (c.$at) {
+            out.placement = c.$at.$mode;
+            if (c.$at.$moved) out.place = JSON.stringify(c.$at.$anchor());
+        }
+        if (form) {
+            Object.assign(out, { macro: c.$macro, text: c.$text, link: c.$link || null, items: c.$fill || null, min: c.$min, max: c.$max, step: c.$small, page: c.$large });
+            // Its value where it is not in a cell.
+            if (!c.$link) {
+                if (c.$kind === "CheckBox" || c.$kind === "Radio") out.checked = c.$own === XL_ON;
+                else if (c.$kind === "List" || c.$kind === "Drop") out.selected = c.$own;
+                else if (c.$kind === "Spin" || c.$kind === "Scroll") out.value = c.$own;
+            }
+        } else {
+            const t = c.$type;
+            if (["CommandButton", "CheckBox", "OptionButton", "ToggleButton", "Label"].includes(t)) out.text = c.$caption;
+            if (!c.$link) {
+                if (ON_OFF.includes(t)) out.checked = c.$own === true;
+                else if (t === "SpinButton" || t === "ScrollBar") out.value = c.$own;
+                else if (t === "TextBox" || LISTS.includes(t)) out.text = c.$own === null || c.$own === undefined ? "" : c.$own;
+            }
+        }
+        return out;
+    }
+    /** The edits of a control the program changed, added or deleted since they were last given (null: none). */
     function controlEdits(c, gone) {
         const form = c instanceof FormControl;
-        const d0 = c.$d0 || {};
-        // A control of the file by its number; one the program added by its name.
-        const own = c.$added ? { op: "object", name: c.$name } : { op: "object", shape: c.$shapeId };
-        if (gone) return c.$added || !c.$shapeId ? null : [{ ...own, delete: true }];
+        // A control of the file by its number; one the program added by its name (as it was added).
+        const own = c.$added ? { op: "object", name: c.$sentName ?? c.$name } : { op: "object", shape: c.$shapeId };
+        if (gone) return (c.$added && !c.$addSent) || (!c.$added && !c.$shapeId) ? null : [{ ...own, delete: true }];
+        if (c.$added && !c.$addSent) {
+            // (What it was made with, `addFormControl`, `addActiveX`: what differs is given after it.)
+            const d0 = {};
+            const ch = {};
+            if (c.$at && c.$at.$mode !== c.$at.$mode0) ch.placement = c.$at.$mode;
+            if (c.$visible !== (d0.visible !== false)) ch.hidden = !c.$visible;
+            if (form && c.$macro !== (d0.macro || "")) ch.macro = c.$macro;
+            if (!form) Object.assign(ch, activeXChanges(c, d0, true));
+            const box = c.$at ? c.$at.box : [0, 0, 72, 24];
+            let edit;
+            if (form) {
+                edit = { op: "control", control: FORM_KEYS[c.$kind], name: c.$name, shape: c.$shapeId, ...placeOf(box, true) };
+                if (c.$text) edit.text = c.$text;
+                if (c.$link) edit.link = c.$link;
+                if (c.$fill) edit.items = c.$fill;
+                if (c.$kind === "CheckBox" && !c.$link) edit.checked = c.$own === XL_ON;
+                if (c.$kind === "Spin" || c.$kind === "Scroll") Object.assign(edit, { min: c.$min, max: c.$max, step: c.$small, page: c.$large, value: c.$link ? undefined : c.$own, horizontal: c.$kind === "Scroll" && box[2] > box[3] });
+                // (Its value: on the control made so; its macro as `OnAction` gave it.)
+                if (c.$kind === "Radio" && !c.$link && c.$own === XL_ON) ch.checked = true;
+                if ((c.$kind === "List" || c.$kind === "Drop") && !c.$link && c.$own) ch.selected = c.$own;
+            } else {
+                const key = c.$type.charAt(0).toLowerCase() + c.$type.slice(1);
+                edit = { op: "activeX", control: key, name: c.$name, ...placeOf(box, true) };
+                const captioned = ["CommandButton", "CheckBox", "OptionButton", "ToggleButton", "Label"].includes(c.$type);
+                if (captioned && c.$caption !== c.$name) edit.text = c.$caption;
+            }
+            c.$addSent = true;
+            c.$sentName = c.$name;
+            c.$sent = controlFields(c);
+            const named = { op: "object", name: c.$name };
+            return Object.keys(ch).length ? [edit, { ...named, ...ch }] : [edit];
+        }
+        if (c.$added === undefined && !c.$shapeId) return null;
+        const now = controlFields(c);
+        const was = c.$sent || {};
         const ch = {};
-        if (!c.$added) {
-            if (c.$at && c.$at.$moved) Object.assign(ch, placeOf(c.$at.box, true));
-            if (c.$name !== d0.name) ch.rename = c.$name;
+        for (const k of new Set([...Object.keys(now), ...Object.keys(was)])) {
+            if (JSON.stringify(now[k]) === JSON.stringify(was[k])) continue;
+            if (k === "place") {
+                if (now.place !== undefined) Object.assign(ch, placeOf(c.$at.box, true));
+            } else if (k === "rename") ch.rename = c.$name;
+            else if (now[k] !== undefined) ch[k] = now[k];
+            // (A value given back: as the control had it.)
+            else if (k === "link" || k === "items") ch[k] = null;
         }
-        if (c.$at && c.$at.$mode !== c.$at.$mode0) ch.placement = c.$at.$mode;
-        if (c.$visible !== (d0.visible !== false)) ch.hidden = !c.$visible;
-        if (form && c.$macro !== (d0.macro || "")) ch.macro = c.$macro;
-        if (form && !c.$added) Object.assign(ch, formChanges(c, d0));
-        if (!form) Object.assign(ch, activeXChanges(c, d0, c.$added));
-        if (!c.$added) return Object.keys(ch).length && c.$shapeId ? [{ ...own, ...ch }] : null;
-        const box = c.$at ? c.$at.box : [0, 0, 72, 24];
-        let edit;
-        if (form) {
-            edit = { op: "control", control: FORM_KEYS[c.$kind], name: c.$name, shape: c.$shapeId, ...placeOf(box, true) };
-            if (c.$text) edit.text = c.$text;
-            if (c.$link) edit.link = c.$link;
-            if (c.$fill) edit.items = c.$fill;
-            if (c.$kind === "CheckBox" && !c.$link) edit.checked = c.$own === XL_ON;
-            if (c.$kind === "Spin" || c.$kind === "Scroll") Object.assign(edit, { min: c.$min, max: c.$max, step: c.$small, page: c.$large, value: c.$link ? undefined : c.$own, horizontal: c.$kind === "Scroll" && box[2] > box[3] });
-            // (Its value: on the control made so; its macro as `OnAction` gave it.)
-            if (c.$kind === "Radio" && !c.$link && c.$own === XL_ON) ch.checked = true;
-            if ((c.$kind === "List" || c.$kind === "Drop") && !c.$link && c.$own) ch.selected = c.$own;
-        } else {
-            const key = c.$type.charAt(0).toLowerCase() + c.$type.slice(1);
-            edit = { op: "activeX", control: key, name: c.$name, ...placeOf(box, true) };
-            const captioned = ["CommandButton", "CheckBox", "OptionButton", "ToggleButton", "Label"].includes(c.$type);
-            if (captioned && c.$caption !== c.$name) edit.text = c.$caption;
-        }
-        return Object.keys(ch).length ? [edit, { ...own, ...ch }] : [edit];
+        c.$sent = now;
+        if (!Object.keys(ch).length) return null;
+        if (ch.rename !== undefined && c.$added) c.$sentName = c.$name;
+        return [{ ...own, ...ch }];
     }
     /** How an object is found in the edits of the order: by its id, its number, or (a control the program added) its name. */
     function orderTarget(o) {
-        if (o instanceof DrawingShape) return { id: o.$d.id };
+        if (o instanceof DrawingShape) return { id: o.$id };
         const c = o.$c || o;
-        return c.$added ? { name: c.$name } : { shape: c.$shapeId };
+        return c.$added ? { name: c.$sentName ?? c.$name } : { shape: c.$shapeId };
     }
-    /** Gives the workbook the edits of what the program changed of the objects of its sheets. */
-    function flushObjects(wb) {
-        if (!wb || typeof wb.$book.setSavedOp !== "function") return;
-        for (const sheet of wb.$sheets) {
-            if (sheet.$shapes === undefined && sheet.$ctls === undefined && sheet.$goneObjects === undefined) continue;
-            const keys = new Set();
-            const give = (key, edits) => {
-                keys.add(key);
-                savedOp(sheet, key, edits);
-            };
-            // (The objects of a group the program read: by their ids, after the group's own.)
-            const shapes = (list) => {
-                for (const s of list) {
-                    give(`object:d${s.$d.id}`, drawnEdits(s, false));
-                    if (s.$items) shapes(s.$items);
-                }
-            };
-            shapes(sheet.$shapes || []);
-            for (const c of sheet.$ctls || []) give(c.$added ? `object:n${c.$name}` : `object:c${c.$shapeId}`, controlEdits(c, false));
-            for (const o of sheet.$goneObjects || []) {
-                if (o instanceof DrawingShape) give(`object:d${o.$d.id}`, drawnEdits(o, true));
-                else if (!o.$added) give(`object:c${o.$shapeId}`, controlEdits(o, true));
-            }
-            if (sheet.$reordered) {
-                const list = new Shapes(sheet).$objects.filter((o) => !(o instanceof DrawingShape) || !o.$group);
-                give("order", list.map((o) => ({ op: "object", ...orderTarget(o), order: "front" })));
-            }
-            // (What was given before and is no longer: taken back.)
-            for (const key of [...(sheet.$savedOps || new Map()).keys()]) {
-                if (key.startsWith("object:") && !keys.has(key)) savedOp(sheet, key, null);
-            }
-        }
-    }
-    /** The edits given to the workbook of its sheets' objects, with their sheets, in the order they are made (those of the order last). */
-    function savedEdits(wb) {
-        const first = [];
-        const rest = [];
-        const last = [];
-        for (const sheet of wb.$sheets) {
-            for (const [key, text] of sheet.$savedOps || new Map()) {
-                const edits = JSON.parse(text);
-                const to = key.startsWith("chart") ? first : key.startsWith("order") ? last : rest;
-                for (const e of Array.isArray(edits) ? edits : [edits]) to.push({ ...e, sheet: sheet.Name });
-            }
-        }
-        return [...first, ...rest, ...last];
+    /** Makes on the workbook's model what the program changed of a control (added, moved, renamed, its settings, its value) since it was last made. */
+    function sendControl(c) {
+        const edits = controlEdits(c, false);
+        if (edits) editObjects(c.$sheet, edits);
     }
     /** `Delete` of a control: taken off its sheet (and out of the file when it is saved). */
     function deleteControl(c) {
@@ -7756,9 +7765,9 @@ module.exports = function createExcel(rt, addon, options) {
         const i = list.indexOf(c);
         if (i < 0) return;
         list.splice(i, 1);
-        if (c.$sheet.$goneObjects === undefined) c.$sheet.$goneObjects = [];
-        c.$sheet.$goneObjects.push(c);
         controlsRev++;
+        const edits = controlEdits(c, true);
+        if (edits) editObjects(c.$sheet, edits);
     }
 
     ordered(DrawingShape, (s) => s);
@@ -7866,9 +7875,9 @@ module.exports = function createExcel(rt, addon, options) {
             const list = sheet.$controls;
             if (list.length) out[sheet.Name] = list.map((c) => c.$state());
         }
-        // The objects as the program left them (the page draws the file with these edits made).
-        flushObjects(project);
-        const edits = savedEdits(project);
+        // The sheets whose objects the program edited, with how many times (the page draws their
+        // objects as the program's workbook has them).
+        const edits = project.$sheets.filter((sheet) => sheet.$edits).map((sheet) => ({ sheet: sheet.Name, edits: sheet.$edits }));
         if (edits.length) out["[edits]"] = edits;
         return out;
     }
@@ -7991,9 +8000,10 @@ module.exports = function createExcel(rt, addon, options) {
             const wb = projectBook();
             if (formats) for (const sheet of wb.$sheets) sheet.$formats = new Map();
             if (objects) {
-                wb.$controlFile = objects;
-                wb.$controlData = undefined;
-                wb.$shapeData = undefined;
+                // (Their drawings, controls and notes put in the workbook's model.)
+                const data = fs.readFileSync(objects).toString("base64");
+                if (typeof wb.$book.readDrawings === "function") book(() => wb.$book.readDrawings(data));
+                objectsEdited(wb);
                 for (const sheet of wb.$sheets) {
                     sheet.$ctls = undefined;
                     sheet.$shapes = undefined;
@@ -8027,10 +8037,6 @@ module.exports = function createExcel(rt, addon, options) {
             const active = wb.$sheets[wb.$active];
             wb.$book = handle;
             wb.$codeNames = null;
-            // Its controls and shapes are those of that file.
-            wb.$controlFile = file;
-            wb.$controlData = undefined;
-            wb.$shapeData = undefined;
             const used = new Set();
             const sheets = [];
             const n = handle.sheetCount();
