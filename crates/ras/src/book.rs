@@ -756,7 +756,13 @@ fn edit_values(args: &EditArgs) -> Result<Vec<serde_json::Value>, String> {
 
 /// The edits of the drawing objects and the controls (`Book::edit_objects`'s).
 const OBJECT_EDITS: [&str; 7] = [
-    "object", "shape", "picture", "duplicate", "chart", "control", "activeX",
+    "object",
+    "shape",
+    "picture",
+    "duplicate",
+    "chart",
+    "control",
+    "activeX",
 ];
 
 /// The workbook `file` with the edits `values` made on umya-spreadsheet's model and written by
