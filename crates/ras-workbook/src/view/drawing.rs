@@ -2183,39 +2183,86 @@ pub(crate) fn sheet_shapes(parts: &Parts, sheet: &str) -> Vec<serde_json::Value>
         };
         // The charts' parts, for what the stand-in is told of a chart (`Shape.Chart`).
         let rels = parts.rels(&d);
-        let charted = |a: &Node, mut entry: serde_json::Value| {
-            let model = a
-                .find("graphicData")
+        let chart = |a: &Node| {
+            a.find("graphicData")
                 .and_then(|g| g.children.iter().find(|c| c.name == "chart"))
                 .and_then(|c| c.attr("id"))
                 .and_then(|id| rels.get(id))
-                .and_then(|(_, part)| super::chart::model(parts, part));
-            if let Some(model) = model {
-                entry["chart"] = model;
-            }
-            entry
+                .and_then(|(_, part)| super::chart::model(parts, part))
         };
-        for a in &drawing.children {
-            if a.name.ends_with("Anchor") {
-                out.extend(shape_entry(a, &theme).map(|e| charted(a, e)));
-            } else if a.name == "AlternateContent" {
-                // The mirror of a control (in mc:Choice) is the control's: where it is, and
-                // its place in the order of the objects.
-                if let Some(control) = control_entry(a) {
-                    out.push(control);
-                    continue;
-                }
-                for x in a
-                    .all("Fallback")
-                    .flat_map(|f| f.children.iter().filter(|x| x.name.ends_with("Anchor")))
-                {
-                    out.extend(shape_entry(x, &theme));
-                }
+        drawing_shapes(&drawing, &theme, &chart, &mut out);
+    }
+    let mut vml: Vec<String> = parts
+        .rels(&sheet_part)
+        .into_values()
+        .filter(|(t, _)| t.ends_with("/vmlDrawing"))
+        .map(|(_, p)| p)
+        .collect();
+    vml.sort();
+    let roots: Vec<Node> = vml.iter().filter_map(|part| parts.xml(part)).collect();
+    out.extend(note_entries(&roots));
+    out
+}
+
+/// The drawing objects of the sheet `ws` of the workbook's model as they are now, as
+/// [`sheet_shapes`] gives those of a file: read from the model itself (its drawing and its VML
+/// drawing as trees, `Worksheet::drawing_tree` and `vml_tree`; a chart's part from the
+/// drawing), with no part written. `theme`: the theme's colours.
+pub(crate) fn model_shapes(
+    ws: &umya_spreadsheet::Worksheet,
+    theme: &HashMap<String, String>,
+) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    if let Some(drawing) = ws.drawing_tree() {
+        // (A chart by the id of its frame.)
+        let chart = |a: &Node| {
+            let id = a
+                .find("graphicFrame")
+                .and_then(|f| f.find("cNvPr"))
+                .and_then(|c| c.attr("id"))
+                .and_then(|v| v.parse::<u32>().ok())?;
+            let xml = ws.worksheet_drawing().chart_xml(id)?;
+            crate::patch::read_chart(&xml).map(|c| c.json())
+        };
+        drawing_shapes(&drawing, theme, &chart, &mut out);
+    }
+    let roots: Vec<Node> = ws.vml_tree().into_iter().collect();
+    out.extend(note_entries(&roots));
+    out
+}
+
+/// The objects of a drawing (`drawing`: `xdr:wsDr`) as [`sheet_shapes`] lists them, added to
+/// `out`. `chart`: what the stand-in is told of the chart of an anchor (`chart::model`).
+fn drawing_shapes(
+    drawing: &Node,
+    theme: &HashMap<String, String>,
+    chart: &dyn Fn(&Node) -> Option<serde_json::Value>,
+    out: &mut Vec<serde_json::Value>,
+) {
+    let charted = |a: &Node, mut entry: serde_json::Value| {
+        if let Some(model) = chart(a) {
+            entry["chart"] = model;
+        }
+        entry
+    };
+    for a in &drawing.children {
+        if a.name.ends_with("Anchor") {
+            out.extend(shape_entry(a, theme).map(|e| charted(a, e)));
+        } else if a.name == "AlternateContent" {
+            // The mirror of a control (in mc:Choice) is the control's: where it is, and
+            // its place in the order of the objects.
+            if let Some(control) = control_entry(a) {
+                out.push(control);
+                continue;
+            }
+            for x in a
+                .all("Fallback")
+                .flat_map(|f| f.children.iter().filter(|x| x.name.ends_with("Anchor")))
+            {
+                out.extend(shape_entry(x, theme));
             }
         }
     }
-    out.extend(note_entries(parts, &sheet_part));
-    out
 }
 
 /// One drawing object of `sheet_shapes` (None for a control's mirror and an empty anchor).
@@ -2243,7 +2290,7 @@ fn shape_entry(a: &Node, theme: &HashMap<String, String>) -> Option<serde_json::
 
 /// Where an object is: its anchor as the file has it (EMU), for the stand-in to place it on the
 /// rows and columns as they are when the program asks (`Shape.Top`, ...).
-fn anchor_json(anchor: &Anchor) -> serde_json::Value {
+pub(super) fn anchor_json(anchor: &Anchor) -> serde_json::Value {
     let marker =
         |m: Option<(u32, i64, u32, i64)>| m.map(|(c, co, r, ro)| serde_json::json!([c, co, r, ro]));
     let pair = |p: Option<(i64, i64)>| p.map(|(x, y)| serde_json::json!([x, y]));
@@ -2287,20 +2334,10 @@ fn control_entry(alt: &Node) -> Option<serde_json::Value> {
 /// cell; the shape id, 1030 of `_x0000_s1030`, whose number in its block of 1024 Excel names its box
 /// with: "Comment 6"; the box's anchor in EMU), and `{ kind: "vml", max }`: the largest shape id
 /// of the drawings (a new note takes the next one).
-fn note_entries(parts: &Parts, sheet_part: &str) -> Vec<serde_json::Value> {
+fn note_entries(roots: &[Node]) -> Vec<serde_json::Value> {
     let mut out = Vec::new();
-    let mut vml: Vec<String> = parts
-        .rels(sheet_part)
-        .into_values()
-        .filter(|(t, _)| t.ends_with("/vmlDrawing"))
-        .map(|(_, p)| p)
-        .collect();
-    vml.sort();
     let mut max = 0u32;
-    for part in vml {
-        let Some(root) = parts.xml(&part) else {
-            continue;
-        };
+    for root in roots {
         let mut shapes = Vec::new();
         root.find_all("shape", &mut shapes);
         for sh in shapes {

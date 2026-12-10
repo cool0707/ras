@@ -838,6 +838,10 @@ pub struct Book {
     /// Counts the edits made of the drawing objects and the controls (what is drawn of them
     /// changed when it did).
     drawn_rev: u64,
+    /// How many times the program changed the drawing objects and the controls of a sheet (by
+    /// its id in the model) other than the values of its controls: the sheets a page draws
+    /// the objects of from the model ([`Book::objects_rev`]), the others from their file.
+    objects_revs: HashMap<u64, u64>,
     /// The pictures of the headers and footers of a sheet (by its id in the model): read from
     /// the file, and written into it when changed (a `pageSetup` edit of `saved_ops`), since
     /// umya-spreadsheet keeps their drawing as it read it.
@@ -1030,6 +1034,7 @@ impl Book {
             saved_ops: Vec::new(),
             deferred: Vec::new(),
             drawn_rev: 0,
+            objects_revs: HashMap::new(),
             header_pictures: HashMap::new(),
             udfs,
         };
@@ -1381,6 +1386,8 @@ impl Book {
             sh.name = name.to_string();
         }
         self.rewrite_formulas(|e| gridcraft_formula::adjust::rename_sheet(e, &old, name));
+        // (Its file has its objects under its old name.)
+        self.objects_moved(si);
         Ok(())
     }
 
@@ -1565,6 +1572,8 @@ impl Book {
         self.relayout(at);
         self.names = Names::default();
         self.rebuild_all();
+        // (No file has the objects of the copy.)
+        self.objects_moved(at);
         Ok(at)
     }
 

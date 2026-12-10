@@ -1486,14 +1486,13 @@ fn view_run_json(
     let b = &mut kept.book;
     let controls = controls_json(controls)?;
     let focus = focus_of(b, sheet);
+    // (The sheets the program changed the objects of, which the stand-in tells with the values
+    // of the controls: drawn from this workbook, read from what the program's wrote.)
+    view::mark_edited(b, controls.as_ref());
     // (The sheets of the program's workbook taken again only when it is also the file the
     // drawings are read from: the file of an edit made on the page, and the program changed
     // none of its objects: `data_with` draws them as it left them.)
-    let edited = controls
-        .as_ref()
-        .and_then(|c| c.get(view::EDITS_KEY))
-        .and_then(Json::as_array)
-        .is_some_and(|a| !a.is_empty());
+    let edited = !b.objects_edited().is_empty();
     let mut data = if bytes == drawings && !edited {
         data_drawn(b, name, bytes, view_limits(excel), controls.as_ref())?
     } else {

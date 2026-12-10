@@ -2709,6 +2709,14 @@ function spun() {
     assert_eq!(of("SpinButton1")["position"], 1);
     assert_eq!(of("TextBox1")["value"], "typed");
     assert_eq!(of(&form)["checked"], 1);
+    // The stand-in holds the values alone: what else the controls are is the workbook's.
+    let keys =
+        |name: &str| -> Vec<String> { of(name).as_object().unwrap().keys().cloned().collect() };
+    assert_eq!(keys("CheckBox1"), ["name", "shapeId", "value"]);
+    assert_eq!(keys("SpinButton1"), ["name", "position", "shapeId"]);
+    assert_eq!(keys(&form), ["checked", "name", "shapeId"]);
+    // (The text typed is written into the control: the objects of the sheet were edited.)
+    assert_eq!(state["[edits]"][0]["sheet"], "Sheet1", "{state}");
     // Drawn as the program has them.
     let (code, page, err) = ras(
         &dir,
@@ -2730,6 +2738,97 @@ function spun() {
     assert_eq!(drawn("CheckBox1")["form"]["checked"], true);
     assert_eq!(drawn("TextBox1")["text"], "typed");
     assert_eq!(drawn(&form)["form"]["checked"], true);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What a control is (where, its name, its text, its settings) is read of the workbook's model
+/// each time, and what the program changes of it is made on the model then: the stand-in holds
+/// its value alone.
+#[test]
+fn the_stand_in_reads_the_controls_from_the_workbook_s_model() {
+    if !has_node() {
+        return;
+    }
+    let dir = project("controls-model", &mut sales(), &[]);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/main.ras"),
+        r#"export function go() {
+    const ws = Sheet1;
+    const b = ws.shapes.addFormControl(xlButtonControl, 100, 100, 72, 24);
+    const top = b.top;
+    const cell = b.topLeftCell.address(false, false);
+    // The control moves with the cells of the workbook.
+    ws.rows(1).insert();
+    debug.print(cell, b.topLeftCell.address(false, false), b.top - top === ws.rows(1).height);
+    b.name = "実行";
+    b.textFrame.characters().text = "押す";
+    b.onAction = "go";
+    b.left = 30;
+    const again = ws.shapes("実行");
+    debug.print(again.textFrame.characters().text, again.onAction, again.left, again.width);
+    const s = ws.shapes.addFormControl(xlSpinner, 200, 100, 20, 40).controlFormat;
+    s.max = 5;
+    s.value = 9;
+    debug.print(s.value, s.max, s.min);
+    const o = ws.oleObjects().add("Forms.CheckBox.1", undefined, false, false, undefined, undefined, undefined, 300, 20, 90, 30);
+    o.object.caption = "確認";
+    o.object.value = true;
+    o.top = 60;
+    debug.print(ws.oleObjects(1).object.caption, ws.oleObjects(1).object.value, o.top, o.left);
+    const c = ws.shapes.addFormControl(xlCheckBox, 100, 130, 72, 24);
+    const n = ws.shapes.count;
+    c.delete();
+    debug.print(n - ws.shapes.count);
+    try {
+        debug.print(c.name);
+    } catch (e) {
+        debug.print("deleted");
+    }
+}
+"#,
+    )
+    .unwrap();
+    let (code, out, err) = ras(&dir, &["run", "go", "--no-diff"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let printed: Vec<&str> = out.lines().filter(|l| !l.starts_with("[ras]")).collect();
+    assert_eq!(
+        printed,
+        [
+            "B6 B7 true",
+            "押す go 30 72",
+            "5 5 0",
+            "確認 true 60 300",
+            "1",
+            "deleted",
+        ],
+        "{out}"
+    );
+    // The workbook saved has them so.
+    let (code, page, err) = ras(
+        &dir,
+        &[
+            "book",
+            "view",
+            "build/debug/workbooks/Book.xlsx",
+            "--stdout",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let data = view_data(&page);
+    let objects = data["sheets"][0]["objects"].as_array().unwrap();
+    let names: Vec<&str> = objects.iter().filter_map(|o| o["name"].as_str()).collect();
+    assert!(
+        names.contains(&"実行") && names.contains(&"CheckBox1"),
+        "{names:?}"
+    );
+    assert!(
+        !names.iter().any(|n| n.starts_with("Check Box")),
+        "{names:?}"
+    );
+    let drawn = |name: &str| objects.iter().find(|o| o["name"] == name).unwrap();
+    assert_eq!(drawn("実行")["text"], "押す");
+    assert_eq!(drawn("CheckBox1")["form"]["checked"], true);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
