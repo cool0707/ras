@@ -1988,7 +1988,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 [[package]]
 name = "umya-spreadsheet"
 version = "3.1.1"
-source = "git+https://github.com/cool0707/umya-spreadsheet?branch=excel-compat#6578c61cf9f9373819dd799ffca2ba4c872204b4"
+source = "git+https://github.com/cool0707/umya-spreadsheet?branch=excel-compat#f5c88ca602d5836912fc07686ffa8b2b6b6a224a"
 dependencies = [
  "aes",
  "base64",
