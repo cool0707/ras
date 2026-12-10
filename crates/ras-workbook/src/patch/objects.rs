@@ -94,23 +94,33 @@ pub(crate) struct Found {
 pub(crate) fn resolve(bytes: &[u8], sheet: &str, find: &Find) -> Result<Found> {
     let parts = crate::view::Parts::read(bytes);
     let controls = crate::view::controls_state(bytes, &[sheet.to_string()]);
+    let shapes = crate::view::drawing::sheet_shapes(&parts, sheet);
+    resolve_json(&shapes, &controls[sheet], sheet, find)
+}
+
+/// An object `find` looks among: its name, its id (a control's: the number of its shape), its
+/// text, the cell of its top left corner.
+pub(crate) struct Candidate {
+    pub name: String,
+    pub id: u32,
+    pub control: bool,
+    pub text: String,
+    pub at: Option<CellRef>,
+}
+
+/// [`resolve_in`] among the objects `shapes` and the controls `controls` of the sheet `sheet`
+/// (as [`crate::view::shapes_state`] and [`crate::view::controls_state`] give those of a sheet).
+fn resolve_json(shapes: &[Json], controls: &Json, sheet: &str, find: &Find) -> Result<Found> {
     let control_text = |name: &str| -> String {
-        controls[sheet]
+        controls
             .as_array()
             .and_then(|l| l.iter().find(|c| c["name"] == name))
             .and_then(|c| c["text"].as_str().or_else(|| c["caption"].as_str()))
             .unwrap_or_default()
             .to_string()
     };
-    struct Candidate {
-        name: String,
-        id: u32,
-        control: bool,
-        text: String,
-        at: Option<CellRef>,
-    }
     let mut all = Vec::new();
-    for e in crate::view::drawing::sheet_shapes(&parts, sheet) {
+    for e in shapes {
         let kind = e["kind"].as_str().unwrap_or_default();
         if kind == "note" || kind == "vml" {
             continue;
@@ -134,6 +144,11 @@ pub(crate) fn resolve(bytes: &[u8], sheet: &str, find: &Find) -> Result<Found> {
             at,
         });
     }
+    resolve_in(&all, sheet, find)
+}
+
+/// The object of `all` (those of the sheet `sheet`, in their order) that `find` says.
+pub(crate) fn resolve_in(all: &[Candidate], sheet: &str, find: &Find) -> Result<Found> {
     let hits: Vec<&Candidate> = all
         .iter()
         .filter(|c| {
