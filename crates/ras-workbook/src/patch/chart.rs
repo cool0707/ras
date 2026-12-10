@@ -557,6 +557,8 @@ pub(crate) fn read(doc: &str) -> Option<Chart> {
                     .is_some_and(|l| l.child("noFill").is_some())
             });
             match (smooth, markers, no_line) {
+                // (A chart without series has none of them: what Excel adds as a scatter chart.)
+                _ if sers.is_empty() && !smooth => ChartKind::Scatter,
                 (_, true, true) => ChartKind::Scatter,
                 (true, true, _) => ChartKind::ScatterSmooth,
                 (true, false, _) => ChartKind::ScatterSmoothNoMarkers,
