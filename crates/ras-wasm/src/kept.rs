@@ -126,9 +126,6 @@ pub(crate) struct Drawn {
     pub cache: view::SheetCache,
     pub controls: Option<Json>,
     pub left: Option<Changes>,
-    /// The program's workbook written, the objects are drawn from when it edited some (`[edits]`
-    /// of the state of the controls: [`view::edited_drawings`]), and those `[edits]`.
-    pub edited: Option<(Json, Vec<u8>)>,
 }
 
 impl Drawn {
@@ -140,29 +137,7 @@ impl Drawn {
             cache: Default::default(),
             controls: None,
             left: None,
-            edited: None,
         }
-    }
-
-    /// Makes `edited` the file the objects are drawn from with the controls in the state
-    /// `controls`: the program's workbook `b` written, when it edited its objects (None: the
-    /// file itself).
-    fn edit_source(&mut self, b: &mut book::Book, controls: Option<&Json>) {
-        let edits = controls
-            .and_then(|c| c.get(view::EDITS_KEY))
-            .filter(|e| e.as_array().is_some_and(|a| !a.is_empty()));
-        let Some(edits) = edits else {
-            if self.edited.take().is_some() {
-                self.cache.file_changed();
-            }
-            return;
-        };
-        if self.edited.as_ref().is_some_and(|(was, _)| was == edits) {
-            return;
-        }
-        let bytes = view::edited_drawings(b, controls).unwrap_or_else(|| self.bytes.clone());
-        self.cache.file_changed();
-        self.edited = Some((edits.clone(), bytes));
     }
 
     /// What `changes` changed of the sheets drawn of `b` (to be drawn with `limits`), with the objects of those whose
@@ -180,8 +155,7 @@ impl Drawn {
         let mut redraw = controls_changed(self.controls.as_ref(), controls.as_ref());
         // (The sheets whose objects are others in the file.)
         redraw.extend(objects.iter().cloned());
-        self.edit_source(b, controls.as_ref());
-        let source = self.edited.as_ref().map_or(&self.bytes, |(_, b)| b);
+        let source = &self.bytes;
         let patch = if self.key == drawn_key(limits, None) {
             view::patch(
                 b,
@@ -228,8 +202,7 @@ impl Drawn {
     ) -> Result<Json, JsError> {
         self.keep(more);
         let changes = self.left.take().unwrap_or_default();
-        self.edit_source(b, controls.as_ref());
-        let source = self.edited.as_ref().map_or(&self.bytes, |(_, b)| b);
+        let source = &self.bytes;
         let data = view::live_data(
             b,
             name,
@@ -260,7 +233,6 @@ impl Drawn {
     /// sheets `sheets` edited ([`ras_workbook::patch::live::Live::edit_parts`]).
     pub fn file_edited(&mut self, bytes: &[u8], sheets: &[String]) {
         self.bytes = bytes.to_vec();
-        self.edited = None;
         self.cache.file_changed();
         // (With objects now, maybe: not taken again as drawn.)
         for name in sheets {
