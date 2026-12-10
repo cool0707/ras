@@ -113,7 +113,7 @@ pub fn data(
 
 /// `data`, with the controls in the state `controls` gives them (by sheet name: what
 /// `controls_state` gives, changed by the program on the stand-in for Excel) and the objects
-/// as the program left them (when its `[edits]` says it edited some: [`edited_drawings`]).
+/// of the sheets the program edited them on as it left them (its `[edits]`: [`Edited`]).
 pub fn data_with(
     book: &mut Book,
     file: &str,
@@ -122,16 +122,7 @@ pub fn data_with(
     changes: Option<(&str, &Diff)>,
     controls: Option<&Json>,
 ) -> Result<Json, String> {
-    let edited = source.and_then(|_| edited_drawings(book, controls));
-    data_cached(
-        book,
-        file,
-        edited.as_deref().or(source),
-        limits,
-        changes,
-        controls,
-        None,
-    )
+    data_cached(book, file, source, limits, changes, controls, None)
 }
 
 /// The key of the state of the controls (`controls_state`, by sheet name) under which the
@@ -140,16 +131,49 @@ pub fn data_with(
 /// sheet can have.
 pub const EDITS_KEY: &str = "[edits]";
 
-/// The file the objects are drawn from while the program runs, when it edited some (`[edits]`
-/// of `controls`): the program's workbook `book` written, whose model has them as the program
-/// left them (the edits are made on it when they are made: [`Book::edit_objects`]). None when
-/// it edited none (the objects are drawn as the file the page was given has them).
-pub fn edited_drawings(book: &mut Book, controls: Option<&Json>) -> Option<Vec<u8>> {
-    let list = controls?.get(EDITS_KEY)?;
-    if list.as_array().is_none_or(Vec::is_empty) {
-        return None;
+/// The parts the objects of the sheets the program edited them on (`[edits]` of the state of
+/// the controls) are drawn from while it runs: the drawings of those sheets as the program's
+/// workbook has them (the edits are made on its model when they are made:
+/// [`Book::edit_objects`]), written alone ([`Book::drawing_parts`]). The other sheets are
+/// drawn from the file.
+pub struct Edited {
+    sheets: std::collections::HashSet<String>,
+    parts: Parts,
+}
+
+impl Edited {
+    /// Those of `book` the state of the controls `controls` says the program edited; None
+    /// when it edited none.
+    pub(crate) fn of(book: &Book, controls: Option<&Json>) -> Option<Edited> {
+        let list = controls?.get(EDITS_KEY)?.as_array()?;
+        let sheets: std::collections::HashSet<String> = list
+            .iter()
+            .filter_map(|e| e["sheet"].as_str().map(str::to_string))
+            .collect();
+        let at: Vec<usize> = (0..book.sheet_count())
+            .filter(|&si| book.sheet_name(si).is_some_and(|n| sheets.contains(n)))
+            .collect();
+        if at.is_empty() {
+            return None;
+        }
+        Some(Edited {
+            parts: book.drawing_parts(&at),
+            sheets,
+        })
     }
-    book.to_bytes().ok()
+
+    /// The parts the objects of the sheet `sheet` are drawn from: these when the program
+    /// edited them, else `file`'s.
+    pub(crate) fn parts_for<'a>(
+        this: Option<&'a Edited>,
+        sheet: &str,
+        file: &'a Parts,
+    ) -> &'a Parts {
+        match this {
+            Some(e) if e.sheets.contains(sheet) => &e.parts,
+            _ => file,
+        }
+    }
 }
 
 /// The sheets drawn before (what [`data_cached`] gives of each, by name), to be taken again
@@ -322,8 +346,10 @@ pub fn sheets_part(
         None => None,
     }
     .unwrap_or_else(|| std::rc::Rc::new(Parts::read(source)));
+    let edited = Edited::of(book, controls);
     let drawing = Drawing {
         controls,
+        edited: edited.as_ref(),
         parts: &parts,
         ids: &parted.ids,
         images: &parted.images,
@@ -386,8 +412,10 @@ fn data_parted(
         None => std::rc::Rc::new(Parts::read(s)),
     });
     let shared = first.map_or_else(|| std::rc::Rc::new(Parted::default()), |(_, p)| p.clone());
+    let edited = Edited::of(book, controls);
     let drawing = parts.as_ref().map(|parts| Drawing {
         controls,
+        edited: edited.as_ref(),
         parts,
         ids: &shared.ids,
         images: &shared.images,

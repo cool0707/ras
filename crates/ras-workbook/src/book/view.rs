@@ -585,6 +585,9 @@ fn style_json(st: &Style, theme: &umya_spreadsheet::drawing::Theme) -> Json {
 /// among its sheets (the ids of SVG markers, the pictures).
 pub struct Drawing<'a> {
     pub parts: &'a crate::view::drawing::Parts,
+    /// The parts the objects of the sheets the program edited them on are drawn from, in
+    /// place of `parts`.
+    pub edited: Option<&'a crate::view::Edited>,
     pub ids: &'a std::cell::Cell<usize>,
     pub images: &'a std::cell::RefCell<crate::view::drawing::Images>,
     /// The state of the controls, by sheet name, as the stand-in for Excel has them (the run
@@ -1849,7 +1852,7 @@ impl Book {
             font,
         };
         let objects = sheet_objects(
-            d.parts,
+            crate::view::Edited::parts_for(d.edited, sheet, d.parts),
             sheet,
             &env,
             d.ids,
