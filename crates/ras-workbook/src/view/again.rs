@@ -275,9 +275,7 @@ pub fn patch(
         Some(s) if !objects.is_empty() => Some(cache.parts_of(s)),
         _ => None,
     };
-    let edited = parts
-        .as_ref()
-        .and_then(|_| super::Edited::of(book, controls));
+    let edited = parts.as_ref().and_then(|_| super::Edited::of(book));
     let parted = cache.parted.clone();
     for (si, cells) in &by_sheet {
         let name = book.sheet_name(*si).unwrap_or_default().to_string();

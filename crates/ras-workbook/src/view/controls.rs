@@ -35,9 +35,6 @@ pub(crate) struct Controls {
     frames: std::collections::HashMap<u32, (String, String)>,
     /// The text boxes of the form controls (by their shapes): 余白 自動, the insets (points).
     boxes: std::collections::HashMap<u32, (bool, [f64; 4])>,
-    /// Where the stand-in for Excel put the controls the program moved or sized (by their
-    /// shapes): drawn there, not where the file has them.
-    placed: std::collections::HashMap<u32, Anchor>,
 }
 
 /// The insets of a VML text box (`inset`: left, top, right, bottom) in points; those it does
@@ -63,30 +60,6 @@ fn vml_insets(inset: Option<&str>) -> [f64; 4] {
         };
     }
     out
-}
-
-/// A control's place as the stand-in for Excel gives it (`{ from, to }`, `{ from, ext }` or
-/// `{ pos, ext }`: markers `[col, colOff, row, rowOff]` and sizes in EMU).
-fn anchor_state(j: &serde_json::Value) -> Option<Anchor> {
-    let nums = |k: &str| -> Option<Vec<i64>> {
-        j[k].as_array()?
-            .iter()
-            .map(|v| v.as_f64().map(|f| f.round() as i64))
-            .collect()
-    };
-    let marker = |k: &str| {
-        nums(k)
-            .filter(|m| m.len() == 4)
-            .map(|m| (m[0].max(0) as u32, m[1], m[2].max(0) as u32, m[3]))
-    };
-    let pair = |k: &str| nums(k).filter(|p| p.len() == 2).map(|p| (p[0], p[1]));
-    let a = Anchor {
-        from: marker("from"),
-        to: marker("to"),
-        ext: pair("ext"),
-        pos: pair("pos"),
-    };
-    (a.from.is_some() || a.pos.is_some()).then_some(a)
 }
 
 /// What an ActiveX control keeps besides what umya-spreadsheet reads.
@@ -233,22 +206,78 @@ impl Controls {
             lists: std::collections::HashMap::new(),
             ole,
             frames: std::collections::HashMap::new(),
-            placed: std::collections::HashMap::new(),
         }
     }
 
     /// What the controls are and hold, for the stand-in for Excel (the debug run's objects of
     /// the controls: `OLEObjects`, `Shapes`, `Sheet1.CheckBox1`): one object a control.
     pub(crate) fn state(&self) -> Vec<serde_json::Value> {
+        states(&self.list, &self.activex)
+    }
+}
+
+/// The controls of the sheet `ws` of the workbook's model as they are now, as
+/// [`Controls::state`] gives those of a file: read from the model itself (its `controls`, the
+/// parts of the controls and its VML shapes: `drawingml::controls::sheet_controls`), with no
+/// part written.
+pub(crate) fn model_state(ws: &umya_spreadsheet::Worksheet) -> Vec<serde_json::Value> {
+    use umya_spreadsheet::structs::ControlPart;
+    let list = read::sheet_controls(ws);
+    let mut activex = std::collections::HashMap::new();
+    for c in ws.sheet_controls().list() {
+        if activex.contains_key(&c.shape_id()) {
+            continue;
+        }
+        // An ActiveX control's small and large change, ..., from its data.
+        let stream = match c.part() {
+            Some(ControlPart::ActiveX(part)) => {
+                let (class, _) = crate::activex::class_of(&part.class_id().unwrap_or_default());
+                part.data()
+                    .and_then(|data| crate::activex::Stream::read(class, data))
+            }
+            _ => None,
+        };
+        let n = |k: &str| stream.as_ref().and_then(|st| st.number(k));
+        let pr = c.properties();
+        let text = |v: Option<&String>| v.cloned().unwrap_or_default();
+        activex.insert(
+            c.shape_id(),
+            AxSettings {
+                link: text(pr.and_then(|p| p.linked_cell.as_ref())),
+                items: text(pr.and_then(|p| p.list_fill_range.as_ref())),
+                small: n("SmallChange"),
+                large: n("LargeChange"),
+                bits: n("VariousPropertyBits"),
+                group: stream
+                    .as_ref()
+                    .and_then(|st| st.string("GroupName"))
+                    .filter(|g| !g.is_empty()),
+                moves: pr
+                    .and_then(|p| p.anchor.as_ref())
+                    .map(|a| (a.move_with_cells, a.size_with_cells)),
+                ..Default::default()
+            },
+        );
+    }
+    states(&list, &activex)
+}
+
+/// What the controls `list` are and hold ([`Controls::state`]); `activex`: what the sheet and
+/// their data say of the ActiveX controls, by their shapes.
+fn states(
+    list: &[Control],
+    activex: &std::collections::HashMap<u32, AxSettings>,
+) -> Vec<serde_json::Value> {
+    {
         use serde_json::json;
         let mut out = Vec::new();
-        for c in &self.list {
+        for c in list {
             if c.kind == "Pict" {
                 continue;
             }
             let mut j = match &c.activex {
                 Some(ax) => {
-                    let s = self.activex.get(&c.shape_id).cloned().unwrap_or_default();
+                    let s = activex.get(&c.shape_id).cloned().unwrap_or_default();
                     json!({
                         "activex": true,
                         "type": ax.msforms_type(),
@@ -297,40 +326,56 @@ impl Controls {
             j["name"] = json!(c.name);
             j["shapeId"] = json!(c.shape_id);
             j["visible"] = json!(!c.hidden);
+            // Where it is, as the sheet (else its VML) says: the place of a control the
+            // drawing has no mirror of.
+            if let Some(a) = &c.anchor {
+                let (moves, sizes) = activex.get(&c.shape_id).and_then(|s| s.moves).unwrap_or((
+                    !c.client.contains_key("MoveWithCells"),
+                    !c.client.contains_key("SizeWithCells"),
+                ));
+                j["anchor"] = super::drawing::anchor_json(a);
+                j["editAs"] = json!(match (moves, sizes) {
+                    (true, true) => "twoCell",
+                    (true, false) => "oneCell",
+                    _ => "absolute",
+                });
+            }
             out.push(j);
         }
         out
     }
+}
 
-    /// Takes the state the stand-in for Excel gives the controls (by name: what `state` gives,
-    /// changed by the program), in place of what the file holds.
+impl Controls {
+    /// Takes what the stand-in for Excel holds of the controls while the program runs (by their
+    /// shapes, else by name): their values (the state of a check box, the item chosen in a
+    /// list, the number of a scroll bar, the text typed into a text box), the items the
+    /// program gave a list (`AddItem`), and the settings of an ActiveX control it gave that the
+    /// file does not keep (`Min`, `Max`). What else the controls are (where, their names,
+    /// texts, whether they are shown) is the workbook's: the parts drawn, the model's for the
+    /// sheets the program changed the objects of (`view::Edited`).
     pub(crate) fn apply(&mut self, state: &serde_json::Value) {
         let Some(list) = state.as_array() else {
             return;
         };
         for s in list {
-            let Some(name) = s["name"].as_str() else {
+            let id = s["shapeId"].as_u64().and_then(|v| u32::try_from(v).ok());
+            let name = s["name"].as_str();
+            let found = match id {
+                Some(id) => self.list.iter_mut().find(|c| c.shape_id == id),
+                None => self
+                    .list
+                    .iter_mut()
+                    .find(|c| name.is_some_and(|n| c.name == n)),
+            };
+            let Some(c) = found else {
                 continue;
             };
-            // A control the program added (the file does not have it).
-            if s["added"].as_bool() == Some(true) && !self.list.iter().any(|c| c.name == name) {
-                self.add(name, s);
-            }
-            let Some(c) = self.list.iter_mut().find(|c| c.name == name) else {
-                continue;
-            };
-            if let Some(a) = anchor_state(&s["anchor"]) {
-                c.anchor = Some(a.clone());
-                self.placed.insert(c.shape_id, a);
-            }
-            if let Some(v) = s["visible"].as_bool() {
-                c.hidden = !v;
-            }
             let text = |k: &str| s[k].as_str().map(str::to_string);
             let int = |k: &str| s[k].as_f64().map(|v| v as i64);
             if let Some(items) = s["list"].as_array() {
                 self.lists.insert(
-                    name.to_string(),
+                    c.name.clone(),
                     items
                         .iter()
                         .map(|i| i.as_str().unwrap_or_default().to_string())
@@ -339,9 +384,6 @@ impl Controls {
             }
             match &mut c.activex {
                 Some(ax) => {
-                    if let Some(t) = text("caption") {
-                        ax.caption = Some(t);
-                    }
                     if !s["value"].is_null() {
                         ax.value = text("value");
                     }
@@ -356,19 +398,11 @@ impl Controls {
                     }
                 }
                 None => {
-                    if let Some(t) = text("text") {
-                        c.text.get_or_insert_with(Default::default).text = t;
-                    }
                     if let Some(v) = int("checked") {
                         let on = ["Unchecked", "Checked", "Mixed"][v.clamp(0, 2) as usize];
                         c.props.insert("checked".into(), on.into());
                     }
-                    for (key, prop) in [
-                        ("sel", "sel"),
-                        ("value", "val"),
-                        ("min", "min"),
-                        ("max", "max"),
-                    ] {
+                    for (key, prop) in [("sel", "sel"), ("value", "val")] {
                         if let Some(v) = int(key) {
                             c.props.insert(prop.into(), v.to_string());
                         }
@@ -376,74 +410,6 @@ impl Controls {
                 }
             }
         }
-    }
-
-    /// A control the stand-in for Excel added (`state`: what `apply` takes, with `added`): its
-    /// kind, its number, its text or caption, the cells it is linked to, its macro.
-    fn add(&mut self, name: &str, s: &serde_json::Value) {
-        let text = |k: &str| s[k].as_str().unwrap_or_default().to_string();
-        let Some(shape_id) = s["shapeId"].as_u64().and_then(|v| u32::try_from(v).ok()) else {
-            return;
-        };
-        let kind = text("type");
-        let mut c = Control {
-            shape_id,
-            name: name.to_string(),
-            kind: kind.clone(),
-            anchor: None,
-            props: Default::default(),
-            client: Default::default(),
-            text: None,
-            activex: None,
-            image: None,
-            hidden: false,
-        };
-        if s["activex"].as_bool() == Some(true) {
-            let (class, display) = match kind.as_str() {
-                "CommandButton" => ("CommandButton", 0),
-                "Label" => ("Label", 0),
-                "SpinButton" => ("SpinButton", 0),
-                "ScrollBar" => ("ScrollBar", 0),
-                "TextBox" => ("MorphData", 1),
-                "ListBox" => ("MorphData", 2),
-                "ComboBox" => ("MorphData", 3),
-                "CheckBox" => ("MorphData", 4),
-                "OptionButton" => ("MorphData", 5),
-                "ToggleButton" => ("MorphData", 6),
-                _ => ("", 0),
-            };
-            // (A scroll bar or spin button wider than it is high: across.)
-            let across = anchor_state(&s["anchor"])
-                .and_then(|a| a.ext)
-                .is_some_and(|(w, h)| w > h);
-            c.kind = "ActiveX".into();
-            c.activex = Some(Ax {
-                class,
-                display,
-                orientation: i64::from(across),
-                ..Default::default()
-            });
-            self.activex.insert(
-                shape_id,
-                AxSettings {
-                    link: text("linkedCell"),
-                    items: text("listFillRange"),
-                    ..Default::default()
-                },
-            );
-        } else {
-            for (key, prop) in [("linkedCell", "fmlaLink"), ("listFillRange", "fmlaRange")] {
-                if !text(key).is_empty() {
-                    c.props.insert(prop.into(), text(key));
-                }
-            }
-            if !text("macro").is_empty() {
-                c.client
-                    .insert("FmlaMacro".into(), format!("[0]!{}", text("macro")));
-            }
-        }
-        self.list.push(c);
-        self.done.push(false);
     }
 
     /// The control `id` drawn at `anchor` (the place of its mirror in the drawing).
@@ -457,10 +423,7 @@ impl Controls {
     ) -> Option<Obj> {
         let i = (0..self.list.len()).find(|&i| self.list[i].shape_id == id && !self.done[i])?;
         self.done[i] = true;
-        if let Some(a) = anchor
-            .filter(|a| a.from.is_some() || a.pos.is_some())
-            .filter(|_| !self.placed.contains_key(&id))
-        {
+        if let Some(a) = anchor.filter(|a| a.from.is_some() || a.pos.is_some()) {
             self.list[i].anchor = Some(a);
         }
         if let Some(sp) = mirror {

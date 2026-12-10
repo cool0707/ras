@@ -262,10 +262,17 @@ mod tests {
 
     #[test]
     fn the_page_draws_the_objects_as_the_program_left_them() {
-        // The objects edited on the program's workbook, which the stand-in says with the state
-        // of the controls (`[edits]`: the sheets, with how many times).
+        // The objects edited on the program's workbook: the workbook counts the edits of each
+        // sheet (`objects_rev`), and the page draws the objects of those sheets from its model.
         let data = include_bytes!("../../tests/data/edit.xlsm");
         let mut b = Book::open_bytes(data).unwrap();
+        // Without edits: as the file the page was given has them.
+        assert_eq!(b.objects_rev(0), 0);
+        let page =
+            crate::view::data_with(&mut b, "edit.xlsm", Some(data), None, None, None).unwrap();
+        let objects = page["sheets"][0]["objects"].as_array().unwrap();
+        assert!(!objects.iter().any(|o| o["name"] == "足した円"));
+        assert!(objects.iter().any(|o| o["shapeId"] == 1025), "{objects:?}");
         b.edit_objects(
             0,
             &serde_json::json!([
@@ -275,10 +282,10 @@ mod tests {
             ]),
         )
         .unwrap();
-        let controls = serde_json::json!({ "[edits]": [{ "sheet": "Data", "edits": 3 }] });
+        assert_eq!(b.objects_rev(0), 1);
+        assert_eq!(b.objects_edited(), [("Data".to_string(), 1)]);
         let page =
-            crate::view::data_with(&mut b, "edit.xlsm", Some(data), None, None, Some(&controls))
-                .unwrap();
+            crate::view::data_with(&mut b, "edit.xlsm", Some(data), None, None, None).unwrap();
         let objects = page["sheets"][0]["objects"].as_array().unwrap();
         let circle = objects
             .iter()
@@ -287,12 +294,38 @@ mod tests {
         assert_eq!(circle["rot"], 45.0, "{circle}");
         // (The button hidden: not drawn.)
         assert!(!objects.iter().any(|o| o["shapeId"] == 1025), "{objects:?}");
-        // Without edits: as the file the page was given has them.
-        let page =
-            crate::view::data_with(&mut b, "edit.xlsm", Some(data), None, None, None).unwrap();
-        let objects = page["sheets"][0]["objects"].as_array().unwrap();
-        assert!(!objects.iter().any(|o| o["name"] == "足した円"));
-        assert!(objects.iter().any(|o| o["shapeId"] == 1025), "{objects:?}");
+        // The value of a control alone: counted as no change of the objects (the page draws it
+        // from the state the program gives of its controls).
+        let done = b
+            .edit_objects(
+                0,
+                &serde_json::json!({ "op": "control", "control": "checkBox", "at": "F4" }),
+            )
+            .unwrap();
+        assert_eq!(b.objects_rev(0), 2);
+        b.edit_objects(
+            0,
+            &serde_json::json!({ "op": "object", "shape": done["ids"][0], "checked": true }),
+        )
+        .unwrap();
+        assert_eq!(b.objects_rev(0), 2);
+        // Rows inserted above the objects move them in the model: drawn from it again.
+        let before = b.objects_rev(0);
+        b.insert_cells(
+            0,
+            gridcraft_core::RangeRef::parse("1:2").unwrap(),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(b.objects_rev(0), before + 1);
+        // A workbook read of what this one wrote is told the sheets changed.
+        let mut read = Book::open_bytes(&b.to_bytes().unwrap()).unwrap();
+        assert!(read.objects_edited().is_empty());
+        let controls = serde_json::json!({ "[edits]": [{ "sheet": "Data", "edits": 3 }] });
+        crate::view::mark_edited(&mut read, Some(&controls));
+        crate::view::mark_edited(&mut read, Some(&controls));
+        assert_eq!(read.objects_edited(), [("Data".to_string(), 1)]);
     }
 
     fn book() -> Book {

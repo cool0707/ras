@@ -226,6 +226,8 @@ impl Book {
         self.names = Names::default();
         self.pending.clear();
         self.rebuild_all();
+        // (Its objects moved with the cells.)
+        self.objects_moved(si);
         Ok(())
     }
 

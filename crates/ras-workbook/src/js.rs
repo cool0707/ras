@@ -472,6 +472,8 @@ pub const METHODS: &[&str] = &[
     "shapesState",
     "controlsState",
     "drawnRev",
+    "objectsEdited",
+    "markObjects",
     "readDrawings",
     "groupLines",
     "outlineLevel",
@@ -691,14 +693,12 @@ pub fn effect(b: &Book, method: &str, args: &[Json]) -> Effect {
         | "headerPicture" | "linkSources" | "linkStatus" => Effect::None,
         // (The sheet the workbook opens at and its selection: the page has its own.)
         "setActiveTab" => Effect::None,
-        // (Edits of the file made when it is saved: the page draws the objects with them from
-        // the state of the controls, `[edits]`.)
+        // (Edits of the file made when it is saved.)
         "setSavedOp" => Effect::None,
-        // (Made on the model's drawings: the page draws them again by the state of the controls,
-        // `[edits]`, which counts them.)
-        "editObjects" | "shapesState" | "controlsState" | "drawnRev" | "readDrawings" => {
-            Effect::None
-        }
+        // (Made on the model's drawings: the page draws the objects of a sheet again when the
+        // workbook's count of its edits is another, `Book::objects_rev`.)
+        "editObjects" | "shapesState" | "controlsState" | "drawnRev" | "readDrawings"
+        | "objectsEdited" | "markObjects" => Effect::None,
         "setWindow" if a.s(1) == "select" => Effect::None,
         "setValues" | "setFormulas" | "setFormulasR1C1" | "recalculate" | "calculate"
         | "calculatedSheets" | "udfResults" | "touchVolatile" => Effect::Cells,
@@ -962,6 +962,25 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             Ok(b.controls_state(i))
         }
         "drawnRev" => Ok(json!(b.drawn_rev())),
+        "objectsEdited" => Ok(Json::Array(
+            b.objects_edited()
+                .into_iter()
+                .map(|(sheet, edits)| json!({ "sheet": sheet, "edits": edits }))
+                .collect(),
+        )),
+        "markObjects" => {
+            let names: Vec<String> = a
+                .at(0)
+                .as_array()
+                .map(|l| {
+                    l.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            b.mark_objects(&names);
+            Ok(Json::Null)
+        }
         "readDrawings" => {
             let data = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, a.s(0))
                 .map_err(|e| e.to_string())?;

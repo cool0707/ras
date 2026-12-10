@@ -35,23 +35,24 @@ impl Book {
     }
 
     /// The drawing objects of the sheet `si` as the model has them now, as
-    /// [`crate::view::shapes_state`] gives those of a sheet of a file.
+    /// [`crate::view::shapes_state`] gives those of a sheet of a file: read from the model
+    /// itself (`view::drawing::model_shapes`), with no part written.
     pub fn shapes_state(&self, si: usize) -> serde_json::Value {
         let Ok(ws) = self.file.sheet(si) else {
             return serde_json::Value::Array(Vec::new());
         };
-        let parts = self.drawing_parts(&[si]);
-        serde_json::Value::Array(crate::view::drawing::sheet_shapes(&parts, ws.name()))
+        let theme = self.file.theme_colors();
+        serde_json::Value::Array(crate::view::drawing::model_shapes(ws, &theme))
     }
 
     /// The controls of the sheet `si` as the model has them now, as
-    /// [`crate::view::controls_state`] gives those of a sheet of a file.
+    /// [`crate::view::controls_state`] gives those of a sheet of a file: read from the model
+    /// itself (`view::controls::model_state`), with no part written.
     pub fn controls_state(&self, si: usize) -> serde_json::Value {
         let Ok(ws) = self.file.sheet(si) else {
             return serde_json::Value::Array(Vec::new());
         };
-        let parts = self.drawing_parts(&[si]);
-        serde_json::Value::Array(crate::view::sheet_controls(&parts, ws.name()))
+        serde_json::Value::Array(crate::view::model_controls(ws))
     }
 
     /// The drawing objects, the controls and the notes of the sheets taken from the workbook
@@ -94,6 +95,63 @@ impl Book {
     /// what is drawn of them is what the file has while it is 0.
     pub fn drawn_rev(&self) -> u64 {
         self.drawn_rev
+    }
+
+    /// How many times the program changed the drawing objects and the controls of the sheet
+    /// `si` since the workbook was read ([`Book::edit_objects`] of more than the values of its
+    /// controls, cells inserted and deleted under its objects, the sheet copied or renamed): 0
+    /// while they are what its file has. A page draws the objects of the other sheets from the
+    /// model (`view::Edited`), and draws them again when the count is another.
+    pub fn objects_rev(&self, si: usize) -> u64 {
+        self.model
+            .sheet(si)
+            .and_then(|s| self.objects_revs.get(&s.uid.get()))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// The sheets whose objects the program changed, by name, with how many times
+    /// ([`Book::objects_rev`], not 0).
+    pub fn objects_edited(&self) -> Vec<(String, u64)> {
+        (0..self.sheet_count())
+            .filter_map(|si| {
+                let rev = self.objects_rev(si);
+                (rev > 0).then(|| (self.sheet_name(si).unwrap_or_default().to_string(), rev))
+            })
+            .collect()
+    }
+
+    /// The objects of the sheet `si` are no longer what a file has ([`Book::objects_rev`]).
+    pub fn objects_changed(&mut self, si: usize) {
+        if let Some(uid) = self.model.sheet(si).map(|s| s.uid.get()) {
+            *self.objects_revs.entry(uid).or_insert(0) += 1;
+        }
+    }
+
+    /// [`Book::objects_changed`] of the sheets named `names`: for a workbook read from what
+    /// another one wrote, of the sheets that one had changed the objects of.
+    pub fn mark_objects(&mut self, names: &[String]) {
+        for si in 0..self.sheet_count() {
+            if self
+                .sheet_name(si)
+                .is_some_and(|n| names.iter().any(|x| x == n))
+            {
+                self.objects_changed(si);
+            }
+        }
+    }
+
+    /// [`Book::objects_changed`] when the sheet `si` has objects (a drawing, controls): its
+    /// cells moved, or it is another sheet than the file has.
+    pub(super) fn objects_moved(&mut self, si: usize) {
+        let has = self.file.sheet(si).is_ok_and(|ws| {
+            ws.has_drawing_object()
+                || !ws.sheet_controls().is_empty()
+                || !ws.vml_controls().is_empty()
+        });
+        if has {
+            self.objects_changed(si);
+        }
     }
 
     /// Makes the edits `edits` (`ras book edit`'s, without their sheet: one or a list) of the
@@ -139,6 +197,7 @@ impl Book {
             )
         });
         let deferred = self.deferred.len();
+        let mut values = true;
         for (edit, op) in list.into_iter().zip(ops) {
             self.drawn_rev += 1;
             let made = match self.sizes(si).map(|s| s.to_drawing()) {
@@ -168,6 +227,12 @@ impl Book {
             if is_added(&edit) {
                 ids.push(id.map_or(serde_json::Value::Null, |id| serde_json::json!(id)));
             }
+            // (The values of the controls alone: a page draws them from the state the
+            // program gives of its controls, on the objects of the file.)
+            values &= values_only(&edit);
+        }
+        if !values {
+            self.objects_changed(si);
         }
         Ok(serde_json::json!({ "ids": ids }))
     }
@@ -626,6 +691,18 @@ fn is_added(edit: &serde_json::Value) -> bool {
         Some("chart") => edit.get("chart").is_none(),
         _ => false,
     }
+}
+
+/// Whether an edit (as JSON) changes nothing but the value of a control (its state, the item
+/// chosen in it, its number): what a program does of it while it runs.
+fn values_only(edit: &serde_json::Value) -> bool {
+    const VALUES: [&str; 7] = [
+        "op", "sheet", "shape", "name", "checked", "selected", "value",
+    ];
+    edit.get("op").and_then(serde_json::Value::as_str) == Some("object")
+        && edit
+            .as_object()
+            .is_some_and(|o| o.keys().all(|k| VALUES.contains(&k.as_str())))
 }
 
 /// The place of an edit as the model's edits take it.

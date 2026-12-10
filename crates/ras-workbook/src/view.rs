@@ -44,6 +44,12 @@ pub(crate) fn sheet_controls(parts: &Parts, sheet: &str) -> Vec<Json> {
         .unwrap_or_default()
 }
 
+/// The controls of the sheet `ws` of the workbook's model, as [`controls_state`] gives those
+/// of a sheet of a file.
+pub(crate) fn model_controls(ws: &umya_spreadsheet::Worksheet) -> Vec<Json> {
+    controls::model_state(ws)
+}
+
 /// What Excel names and draws an object its VBA adds (`default_names::added`): `{ geom, ja, en }`.
 pub fn added_object(kind: &str) -> Option<serde_json::Value> {
     default_names::added(kind)
@@ -111,9 +117,10 @@ pub fn data(
     data_with(book, file, source, limits, changes, None)
 }
 
-/// `data`, with the controls in the state `controls` gives them (by sheet name: what
-/// `controls_state` gives, changed by the program on the stand-in for Excel) and the objects
-/// of the sheets the program edited them on as it left them (its `[edits]`: [`Edited`]).
+/// `data`, with the controls holding what `controls` gives them (by sheet name: the values the
+/// stand-in for Excel holds of the controls while the program runs, `Controls::apply`). The
+/// objects of the sheets the program changed them on are drawn as `book`'s model has them
+/// ([`Edited`]), the others from `source`.
 pub fn data_with(
     book: &mut Book,
     file: &str,
@@ -125,40 +132,60 @@ pub fn data_with(
     data_cached(book, file, source, limits, changes, controls, None)
 }
 
-/// The key of the state of the controls (`controls_state`, by sheet name) under which the
-/// stand-in for Excel gives the sheets of the project's workbook whose drawing objects and
-/// controls the program edited (`[{ "sheet": name, "edits": how many times }]`): a name no
-/// sheet can have.
+/// The key of the values of the controls (by sheet name) under which the stand-in for Excel
+/// passes on the sheets of the project's workbook whose objects the program changed, as its
+/// workbook counts them ([`Book::objects_edited`]: `[{ "sheet": name, "edits": how many times
+/// }]`): a name no sheet can have. For a page that draws a workbook read from what the
+/// program's wrote ([`mark_edited`]), and to tell which sheets to draw the objects of again.
 pub const EDITS_KEY: &str = "[edits]";
 
-/// The parts the objects of the sheets the program edited them on (`[edits]` of the state of
-/// the controls) are drawn from while it runs: the drawings of those sheets as the program's
-/// workbook has them (the edits are made on its model when they are made:
-/// [`Book::edit_objects`]), written alone ([`Book::drawing_parts`]). The other sheets are
-/// drawn from the file.
+/// Tells `book`, read from what the program's workbook wrote, the sheets that one changed the
+/// objects of (`controls`: what the stand-in gave, with [`EDITS_KEY`]): they are drawn from
+/// `book`'s model, not from the file the page has the drawings of ([`Edited`]).
+pub fn mark_edited(book: &mut Book, controls: Option<&Json>) {
+    let names: Vec<String> = controls
+        .and_then(|c| c.get(EDITS_KEY))
+        .and_then(Json::as_array)
+        .map(|l| {
+            l.iter()
+                .filter_map(|e| e["sheet"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let known = book.objects_edited();
+    let new: Vec<String> = names
+        .into_iter()
+        .filter(|n| !known.iter().any(|(k, _)| k == n))
+        .collect();
+    book.mark_objects(&new);
+}
+
+/// The parts the objects of the sheets the program changed them on are drawn from while it
+/// runs: the drawings of those sheets as the program's workbook has them now (the edits are
+/// made on its model when they are made: [`Book::edit_objects`]; the model counts them by
+/// sheet: [`Book::objects_rev`]), written alone ([`Book::drawing_parts`]). The other sheets
+/// are drawn from the file.
 pub struct Edited {
     sheets: std::collections::HashSet<String>,
     parts: Parts,
 }
 
 impl Edited {
-    /// Those of `book` the state of the controls `controls` says the program edited; None
-    /// when it edited none.
-    pub(crate) fn of(book: &Book, controls: Option<&Json>) -> Option<Edited> {
-        let list = controls?.get(EDITS_KEY)?.as_array()?;
-        let sheets: std::collections::HashSet<String> = list
-            .iter()
-            .filter_map(|e| e["sheet"].as_str().map(str::to_string))
-            .collect();
+    /// Those of `book`: of the sheets whose objects it changed since it was read; None when it
+    /// changed none.
+    pub(crate) fn of(book: &Book) -> Option<Edited> {
         let at: Vec<usize> = (0..book.sheet_count())
-            .filter(|&si| book.sheet_name(si).is_some_and(|n| sheets.contains(n)))
+            .filter(|&si| book.objects_rev(si) > 0)
             .collect();
         if at.is_empty() {
             return None;
         }
         Some(Edited {
+            sheets: at
+                .iter()
+                .filter_map(|&si| book.sheet_name(si).map(str::to_string))
+                .collect(),
             parts: book.drawing_parts(&at),
-            sheets,
         })
     }
 
@@ -346,7 +373,7 @@ pub fn sheets_part(
         None => None,
     }
     .unwrap_or_else(|| std::rc::Rc::new(Parts::read(source)));
-    let edited = Edited::of(book, controls);
+    let edited = Edited::of(book);
     let drawing = Drawing {
         controls,
         edited: edited.as_ref(),
@@ -412,7 +439,7 @@ fn data_parted(
         None => std::rc::Rc::new(Parts::read(s)),
     });
     let shared = first.map_or_else(|| std::rc::Rc::new(Parted::default()), |(_, p)| p.clone());
-    let edited = Edited::of(book, controls);
+    let edited = Edited::of(book);
     let drawing = parts.as_ref().map(|parts| Drawing {
         controls,
         edited: edited.as_ref(),
