@@ -691,9 +691,9 @@ pub struct EditArgs<'a> {
     pub project_book: bool,
 }
 
-/// The edits of the command line, in the order: `--set`, `--clear`, `--insert`, `--delete`, then
-/// those written as JSON.
-fn edit_ops(args: &EditArgs) -> Result<Vec<patch::Op>, String> {
+/// The edits of the command line as JSON, in the order: `--set`, `--clear`, `--insert`,
+/// `--delete`, then those written as JSON.
+fn edit_values(args: &EditArgs) -> Result<Vec<serde_json::Value>, String> {
     use serde_json::json;
     let mut list: Vec<serde_json::Value> = Vec::new();
     for entry in args.set {
@@ -751,7 +751,45 @@ fn edit_ops(args: &EditArgs) -> Result<Vec<patch::Op>, String> {
         )
         .into());
     }
-    patch::parse_ops(&serde_json::Value::Array(list), args.sheet)
+    Ok(list)
+}
+
+/// The edits of the drawing objects and the controls (`Book::edit_objects`'s).
+const OBJECT_EDITS: [&str; 7] = [
+    "object", "shape", "picture", "duplicate", "chart", "control", "activeX",
+];
+
+/// The workbook `file` with the edits `values` made on umya-spreadsheet's model and written by
+/// it, when they are all edits of the drawing objects and the controls (of the sheet named in
+/// each, or `sheet`) and the model makes them all. `None` otherwise: `patch` makes them on the
+/// file then (and tells why when it cannot).
+fn edit_on_model(
+    file: &Path,
+    values: &[serde_json::Value],
+    sheet: Option<&str>,
+) -> Option<Vec<u8>> {
+    let object = |v: &serde_json::Value| {
+        v.get("op")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|k| OBJECT_EDITS.contains(&k))
+    };
+    if values.is_empty() || !values.iter().all(object) {
+        return None;
+    }
+    // (With the values the file has: Excel does not calculate RAND, NOW... again for an edit
+    // of its shapes.)
+    let mut book = open_as(file, false).ok()?;
+    for value in values {
+        let name = value
+            .get("sheet")
+            .and_then(serde_json::Value::as_str)
+            .or(sheet)?;
+        let si = book.sheet_index(name)?;
+        let mut edit = value.clone();
+        edit.as_object_mut()?.remove("sheet");
+        book.edit_objects(si, &edit).ok()?;
+    }
+    book.to_bytes().ok()
 }
 
 /// `ras book edit`: makes the edits in the workbook file and writes it (to `output`, or over the
@@ -785,7 +823,8 @@ fn edit_file(
     let mut edit_args = EditArgs { ..*args };
     let sheet = args.sheet.map(str::to_string).or(first);
     edit_args.sheet = sheet.as_deref();
-    let mut ops = edit_ops(&edit_args)?;
+    let values = edit_values(&edit_args)?;
+    let mut ops = patch::parse_ops(&serde_json::Value::Array(values.clone()), edit_args.sheet)?;
     if args.project_book && ops.iter().any(|o| matches!(o, patch::Op::Sheet { .. })) {
         eprintln!(
             "{}",
@@ -805,7 +844,12 @@ fn edit_file(
         )
     };
     let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let new = patch::apply(&bytes, &ops)?;
+    // The edits of the drawing objects and the controls are made on umya-spreadsheet's model
+    // and written by it; the others still on the file.
+    let new = match edit_on_model(file, &values, edit_args.sheet) {
+        Some(new) => new,
+        None => patch::apply(&bytes, &ops)?,
+    };
     if let Some(output) = output {
         if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -1007,5 +1051,33 @@ mod tests {
         assert_eq!(sheet_named(&book, "Sheet2").as_deref(), Some("Sheet1"));
         assert_eq!(sheet_named(&book, "集計").as_deref(), Some("集計"));
         assert_eq!(sheet_named(&book, "Sheet9"), None);
+    }
+
+    #[test]
+    fn edits_of_objects_are_made_on_the_model_and_the_others_on_the_file() {
+        let dir = std::env::temp_dir().join(format!("ras-edit-model-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Book.xlsx");
+        let mut book = Book::new_book();
+        book.save(&file).unwrap();
+        let shape = serde_json::json!({ "op": "shape", "shape": "rect", "name": "四角", "at": "B2", "width": 100, "height": 40 });
+        let moved = serde_json::json!({ "op": "object", "sheet": "Sheet1", "id": 2, "at": "C3" });
+        let made = edit_on_model(&file, &[shape.clone(), moved], Some("Sheet1")).unwrap();
+        let state = Book::open_bytes(&made).unwrap().shapes_state(0);
+        let shape = state
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["kind"] == "shape")
+            .unwrap();
+        assert_eq!(shape["name"], "四角", "{state}");
+        // (Moved to C3: column and row from 0.)
+        assert_eq!(shape["from"], serde_json::json!([2, 2]), "{state}");
+        // Cells, and edits the model refuses: left to the file.
+        let cell = serde_json::json!({ "op": "set", "range": "A1", "text": "x" });
+        assert!(edit_on_model(&file, &[shape.clone(), cell], Some("Sheet1")).is_none());
+        let nothing = serde_json::json!({ "op": "object", "id": 99, "at": "C3" });
+        assert!(edit_on_model(&file, &[nothing], Some("Sheet1")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
