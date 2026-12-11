@@ -975,8 +975,7 @@ impl Book {
         }
         let mut names_changed = false;
         let mut defined = self.defined().to_vec();
-        for i in 0..defined.len() {
-            let d = &defined[i];
+        for d in &mut defined {
             if d.scope.is_some_and(|s| sis.contains(&s)) {
                 continue;
             }
@@ -989,7 +988,7 @@ impl Book {
                 continue;
             }
             Uses::reads(&before, &is_moved, &mut reads);
-            defined[i].formula = gridcraft_formula::print(&e);
+            d.formula = gridcraft_formula::print(&e);
             names_changed = true;
         }
         if names_changed {

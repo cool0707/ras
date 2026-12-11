@@ -231,7 +231,7 @@ impl<'a> GridRef<'a> {
     #[inline]
     fn cell(&self, si: usize, c: CellRef, f: &mut dyn FnMut(CellView<'_>)) {
         if let Some(cell) = self.cells(si).and_then(|cells| cells.get(coord(c))) {
-            seen(cell, self.extra.error(si, c), |v| f(v));
+            seen(cell, self.extra.error(si, c), f);
         }
     }
 

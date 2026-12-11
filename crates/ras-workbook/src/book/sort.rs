@@ -371,7 +371,7 @@ impl Book {
                         found.push(at);
                     }
                 });
-                areas(found.into_iter())
+                areas(found)
             }
         })
     }
