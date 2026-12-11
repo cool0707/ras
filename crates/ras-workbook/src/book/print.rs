@@ -119,7 +119,9 @@ impl Book {
             x.even_header = split_header(hf.even_header());
             x.even_footer = split_header(hf.even_footer());
         }
-        if let Some(p) = self.sheets.get(si)
+        if let Some(p) = self
+            .sheets
+            .get(si)
             .and_then(|s| self.header_pictures.get(&s.uid))
         {
             x.pictures = p.clone();
@@ -510,12 +512,7 @@ mod tests {
         let titles = SetupChange::of_json(&json!({ "titleRows": "1:2" })).unwrap();
         b.set_page_setup(0, &titles).unwrap();
         b.add_name("mine", Some(0), "=$A$1").unwrap();
-        let scope = |b: &Book| {
-            b.defined().iter()
-                .find(|n| n.name == "mine")
-                .unwrap()
-                .scope
-        };
+        let scope = |b: &Book| b.defined().iter().find(|n| n.name == "mine").unwrap().scope;
         // A sheet added before it, and after it.
         b.add_sheet(0, Some("First")).unwrap();
         b.add_sheet(2, Some("Last")).unwrap();

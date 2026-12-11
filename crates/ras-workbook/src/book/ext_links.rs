@@ -464,7 +464,9 @@ impl Book {
         self.kept_formulas()
             .iter()
             .any(|(_, _, t, _)| link_refs(t).iter().any(|(_, n)| *n == i + 1))
-            || self.defined().iter()
+            || self
+                .defined()
+                .iter()
                 .any(|d| link_refs(&d.formula).iter().any(|(_, n)| *n == i + 1))
     }
 

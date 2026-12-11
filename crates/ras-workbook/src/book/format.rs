@@ -1126,7 +1126,10 @@ impl Book {
 
     /// `Range.MergeArea`: the merged cell a cell is part of (the cell itself when it is not).
     pub fn merge_area(&self, si: usize, at: CellRef) -> RangeRef {
-        self.merges(si).iter().find(|m| m.contains(at)).copied()
+        self.merges(si)
+            .iter()
+            .find(|m| m.contains(at))
+            .copied()
             .unwrap_or(RangeRef::cell(at))
     }
 

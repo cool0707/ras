@@ -399,7 +399,11 @@ impl Book {
     /// the merged cells, the filters, the tables or the names without saying so.
     #[cfg(debug_assertions)]
     pub(super) fn check_read(&self) {
-        assert_eq!(self.sheets.len(), self.file.sheet_count(), "sheets beside the file");
+        assert_eq!(
+            self.sheets.len(),
+            self.file.sheet_count(),
+            "sheets beside the file"
+        );
         for (si, b) in self.sheets.iter().enumerate() {
             if let Some(read) = b.shape.get() {
                 let now = shape_of(&self.file, si);
@@ -411,7 +415,11 @@ impl Book {
             }
         }
         if let Some(read) = self.names_read.get() {
-            assert_eq!(read, &names_of(&self.file), "the names read are not the file's");
+            assert_eq!(
+                read,
+                &names_of(&self.file),
+                "the names read are not the file's"
+            );
         }
     }
 

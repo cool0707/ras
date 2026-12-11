@@ -307,7 +307,8 @@ fn formula_of(f: &CellFormula) -> Formula {
 impl Book {
     /// The defined names as [`Snapshot::names`] has them.
     pub(crate) fn names_for_file(&self) -> Vec<(String, Option<usize>, String)> {
-        self.defined().iter()
+        self.defined()
+            .iter()
             .map(|n| {
                 (
                     n.name.clone(),
@@ -444,15 +445,14 @@ impl Book {
                     sheet.rows.insert(r.row_num() - 1, state);
                 }
             }
-            sheet.filter = self.filter(si)
-                .map(|f| FilterState {
-                    range: f.range,
-                    columns: f
-                        .criteria
-                        .iter()
-                        .map(|(offset, c)| (*offset, criterion_xml(c)))
-                        .collect(),
-                });
+            sheet.filter = self.filter(si).map(|f| FilterState {
+                range: f.range,
+                columns: f
+                    .criteria
+                    .iter()
+                    .map(|(offset, c)| (*offset, criterion_xml(c)))
+                    .collect(),
+            });
             out.sheets.push(sheet);
         }
         // Formulas of the file whose cells the engine holds nothing for (no saved value).

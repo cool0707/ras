@@ -21,10 +21,11 @@
 //! * The errors a file cannot hold (`#SPILL!`, `#CALC!`, a circular reference) are kept beside
 //!   the cells ([`Extra`]): the file has what they are saved as.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-use gridcraft_calc::{CellView, Cells, FormulaData};
+use gridcraft_calc::{CellView, Cells, FormulaData, Outline};
 use gridcraft_core::{Array, CellError, CellRef, DateSystem, RangeRef, Value};
 use gridcraft_model as gm;
 use umya_spreadsheet::{Cell, CellFormula, CellFormulaValues, CellRawValue, Workbook};
@@ -304,14 +305,17 @@ impl<'a> GridRef<'a> {
     /// Values outside the range are not walked: with fewer rows in the range than spilled
     /// values, each row is looked up on its own.
     fn walk_spilled(&self, si: usize, range: RangeRef, f: &mut dyn FnMut(CellRef, &Value) -> bool) {
-        let Some(sh) = self.sheets.get(si) else { return };
+        let Some(sh) = self.sheets.get(si) else {
+            return;
+        };
         if sh.spill.is_empty() {
             return;
         }
         if (range.height() as usize) < sh.spill.len() {
             if range.height() == 1 || sh.spill.range(range.start..=range.end).next().is_some() {
                 'rows: for row in range.start.row..=range.end.row {
-                    let cols = CellRef::new(row, range.start.col)..=CellRef::new(row, range.end.col);
+                    let cols =
+                        CellRef::new(row, range.start.col)..=CellRef::new(row, range.end.col);
                     for (c, v) in sh.spill.range(cols) {
                         if !f(*c, v) {
                             break 'rows;
@@ -333,7 +337,9 @@ impl<'a> GridRef<'a> {
     }
 
     fn walk_spill_areas(&self, si: usize, f: &mut dyn FnMut(CellRef, RangeRef) -> bool) {
-        let Some(sh) = self.sheets.get(si) else { return };
+        let Some(sh) = self.sheets.get(si) else {
+            return;
+        };
         for (anchor, area) in &sh.spill_ranges {
             if !f(*anchor, *area) {
                 break;
@@ -342,12 +348,146 @@ impl<'a> GridRef<'a> {
     }
 }
 
-macro_rules! reads {
+impl<'a> GridRef<'a> {
+    /// The format of a cell: its own, else its row's, else its column's.
+    fn style(&self, si: usize, c: CellRef) -> Option<&'a umya_spreadsheet::Style> {
+        let ws = self.file.sheet_collection_no_check().get(si)?;
+        if let Some(cell) = ws.cell_collection().get(coord(c)) {
+            return Some(cell.style());
+        }
+        if let Some(row) = ws.row_dimension(c.row + 1) {
+            return Some(row.style());
+        }
+        ws.column_dimension_by_number(c.col + 1)
+            .map(|col| col.style())
+    }
+}
+
+/// What the engine asks of the workbook besides its cells, answered from the file.
+macro_rules! outline {
     () => {
         #[inline]
-        fn outline(&self) -> &gm::Workbook {
-            unimplemented!("STUB")
+        fn sheet_count(&self) -> usize {
+            self.sheets.len()
         }
+        fn sheet_index(&self, name: &str) -> Option<usize> {
+            self.view().about().sheet_index(name)
+        }
+        fn sheet_name(&self, sheet: usize) -> Option<Cow<'_, str>> {
+            let ws = self.view().file.sheet_collection_no_check().get(sheet)?;
+            Some(Cow::Borrowed(ws.name()))
+        }
+        #[inline]
+        fn date_system(&self) -> DateSystem {
+            self.date_system
+        }
+        fn calc_settings(&self) -> gm::CalcSettings {
+            // (Whether formulas are calculated when cells change is the workbook's own:
+            // `Book::manual`.)
+            let options = self.view().file.calculation_properties();
+            let mut calc = gm::CalcSettings {
+                iterative: options.iterate(),
+                ..Default::default()
+            };
+            calc.set_max_iterations(options.iterate_count());
+            calc.set_max_change(options.iterate_delta());
+            calc
+        }
+        fn name(&self, name: &str, sheet: usize) -> Option<Cow<'_, gm::DefinedName>> {
+            self.view().about().name(name, sheet).map(Cow::Borrowed)
+        }
+        fn table(&self, name: &str) -> Option<(usize, Cow<'_, gm::Table>)> {
+            let (si, t) = self.view().about().table(name)?;
+            Some((si, Cow::Borrowed(t)))
+        }
+        fn table_at(&self, sheet: usize, c: CellRef) -> Option<Cow<'_, gm::Table>> {
+            let shape = self.view().about().shape(sheet)?;
+            shape
+                .tables
+                .iter()
+                .find(|t| t.range.contains(c))
+                .map(Cow::Borrowed)
+        }
+        fn in_table(&self, sheet: usize, c: CellRef) -> bool {
+            self.view()
+                .about()
+                .shape(sheet)
+                .is_some_and(|s| s.tables.iter().any(|t| t.range.contains(c)))
+        }
+        fn merged_in(&self, sheet: usize, range: RangeRef) -> bool {
+            self.view()
+                .about()
+                .shape(sheet)
+                .is_some_and(|s| s.merges.iter().any(|m| m.intersects(&range)))
+        }
+        #[inline]
+        fn row_hidden(&self, sheet: usize, row: u32) -> bool {
+            self.view().about().row_hidden(sheet, row)
+        }
+        #[inline]
+        fn row_filtered(&self, sheet: usize, row: u32) -> bool {
+            self.view().about().row_filtered(sheet, row)
+        }
+        fn column_width(&self, sheet: usize, col: u32) -> f64 {
+            let Some(ws) = self.view().file.sheet_collection_no_check().get(sheet) else {
+                return 8.43;
+            };
+            let standard = || {
+                let w = ws.sheet_format_properties().default_column_width();
+                if w > 0.0 { w } else { 8.43 }
+            };
+            match ws.column_dimension_by_number(col + 1) {
+                Some(c) if c.hidden() => 0.0,
+                Some(c) if c.width() > 0.0 => c.width(),
+                _ => standard(),
+            }
+        }
+        fn sheet_protected(&self, sheet: usize) -> bool {
+            self.view()
+                .file
+                .sheet_collection_no_check()
+                .get(sheet)
+                .is_some_and(|ws| ws.sheet_protection().is_some_and(|p| p.sheet()))
+        }
+        fn number_format(&self, sheet: usize, c: CellRef) -> Cow<'_, str> {
+            if sheet >= self.sheets.len() {
+                return Cow::Borrowed("");
+            }
+            let code = self
+                .view()
+                .style(sheet, c)
+                .and_then(|s| s.numbering_format())
+                .map_or("General", |f| f.format_code());
+            Cow::Borrowed(code)
+        }
+        fn cell_locked(&self, sheet: usize, c: CellRef) -> bool {
+            sheet < self.sheets.len()
+                && self
+                    .view()
+                    .style(sheet, c)
+                    .and_then(|s| s.protection())
+                    .is_none_or(super::format::locked)
+        }
+        fn formula_hidden(&self, sheet: usize, c: CellRef) -> bool {
+            self.view()
+                .style(sheet, c)
+                .and_then(|s| s.protection())
+                .cloned()
+                .is_some_and(|mut p| p.hidden())
+        }
+    };
+}
+
+impl Outline for GridRef<'_> {
+    outline!();
+}
+
+impl Outline for Grid<'_> {
+    outline!();
+}
+
+macro_rules! reads {
+    () => {
         #[inline]
         fn cell(&self, sheet: usize, c: CellRef, f: &mut dyn FnMut(CellView<'_>)) {
             self.view().cell(sheet, c, f);

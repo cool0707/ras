@@ -8,10 +8,12 @@
 //! noted and what depends on it is calculated again before the next read, as Excel does in
 //! automatic calculation.
 //!
-//! The engine's model (`gridcraft_model::Workbook`) has no cells. It keeps what the engine
-//! reads that is not a cell (sheets, names, tables, merged cells, hidden rows, filters) and
-//! what dynamic arrays spill; saving writes the spilled values and the text of the formulas
-//! into the file (`Book::store`).
+//! There is no model of the workbook but the file. What the engine reads that is not a cell
+//! (sheets, names, tables, merged cells, hidden rows, filters) it asks, and is answered from
+//! the file (`book/grid.rs`, `book/beside.rs`); what changes those changes the file. Kept
+//! beside the file is only what it has no place for: an id of each sheet, and what dynamic
+//! arrays spill, which saving writes into the file with the text of the formulas
+//! (`Book::store`).
 //!
 //! How the file is read into the engine follows xljs (`src/api/xlsx_calc.rs`), from which the
 //! engine (`vendor/gridcraft`) is taken: shared, array and dynamic-array formulas, implicit
@@ -385,7 +387,7 @@ fn filter_color(file: &umya_spreadsheet::Workbook, dxf: u32, font: bool) -> Opti
 /// The differential format a filter by the color `color` filters by, as Excel writes it: a
 /// solid fill of the color on white; no fill for a cell without one, the automatic color for
 /// text of it.
-fn filter_format(color: &gm::Color) -> umya_spreadsheet::Style {
+fn filter_format(color: &gm::Color, font: bool) -> umya_spreadsheet::Style {
     let mut style = umya_spreadsheet::Style::default();
     let fill = style.fill_mut().pattern_fill_mut();
     match color {
@@ -395,7 +397,7 @@ fn filter_format(color: &gm::Color) -> umya_spreadsheet::Style {
                 .set_argb_str(format!("FF{rgb:06X}"));
             fill.background_color_mut().set_argb_str("FFFFFFFF");
         }
-        gm::Color::Auto => {
+        gm::Color::Auto if font => {
             fill.set_pattern_type(umya_spreadsheet::PatternValues::Solid);
             fill.foreground_color_mut().set_automatic(true);
             fill.background_color_mut().set_indexed(65);
@@ -737,7 +739,9 @@ impl Book {
         } else {
             DateSystem::D1900
         };
-        let sheets = (0..file.sheet_count()).map(|_| beside::Beside::new()).collect();
+        let sheets = (0..file.sheet_count())
+            .map(|_| beside::Beside::new())
+            .collect();
         let mut calc = Calc::new();
         calc.seed(seed());
         let udfs = udf::of_program();
@@ -1255,7 +1259,11 @@ impl Book {
     /// Whether a sheet can be given the name, as Excel checks it: 1 to 31 characters, none of
     /// `: \ / ? * [ ]`, no apostrophe first or last, and no other sheet's (`except`: the sheet
     /// that is named).
-    fn check_sheet_name(&self, name: &str, except: Option<usize>) -> std::result::Result<(), String> {
+    fn check_sheet_name(
+        &self,
+        name: &str,
+        except: Option<usize>,
+    ) -> std::result::Result<(), String> {
         let n = name.chars().count();
         if n == 0 {
             return Err("A sheet name can't be blank.".into());
@@ -1639,10 +1647,7 @@ impl Book {
             Expr::Paren(inner) => self.resolve_expr(si, inner, depth + 1),
             Expr::Name(n) => {
                 let (scope, bare) = match n.rsplit_once('!') {
-                    Some((s, bare)) => (
-                        self.sheet_index(&gridcraft_core::unquote_sheet(s))?,
-                        bare,
-                    ),
+                    Some((s, bare)) => (self.sheet_index(&gridcraft_core::unquote_sheet(s))?, bare),
                     None => (si, n.as_str()),
                 };
                 let formula = self.about().name(bare, scope)?.formula.clone();
@@ -2022,12 +2027,7 @@ impl Book {
         }
         // A date with a Japanese era (`R1/5/1`, `令和元年5月1日`) as Japanese Excel reads it.
         let era = era::gregorian(text)
-            .map(|(t, f)| {
-                (
-                    gridcraft_core::parse::parse_input(&t, self.date_system),
-                    f,
-                )
-            })
+            .map(|(t, f)| (gridcraft_core::parse::parse_input(&t, self.date_system), f))
             .filter(|(p, _)| matches!(p.value, Value::Number(_)));
         if let Some((parsed, f)) = era {
             if code == "General" {
@@ -2673,11 +2673,11 @@ pub(super) fn file_filter_column(
             column.set_top10(!*bottom, *percent, f64::from(*count));
         }
         gm::FilterCriterion::FillColor(color) => {
-            let dxf = file.add_differential_format(&filter_format(color));
+            let dxf = file.add_differential_format(&filter_format(color, false));
             column.set_color(Some(dxf), true);
         }
         gm::FilterCriterion::FontColor(color) => {
-            let dxf = file.add_differential_format(&filter_format(color));
+            let dxf = file.add_differential_format(&filter_format(color, true));
             column.set_color(Some(dxf), false);
         }
         gm::FilterCriterion::Icon { set, id } => {
@@ -2813,6 +2813,7 @@ fn to_array(rows: &[Vec<Val>]) -> Array {
     Array::new(height, width, data).unwrap_or_else(|| Array::scalar(Value::Empty))
 }
 
+mod beside;
 mod charts;
 mod columns;
 pub(crate) mod cond;
@@ -2821,7 +2822,6 @@ mod edit;
 mod era;
 mod ext_links;
 mod fit;
-mod beside;
 mod grid;
 pub use fit::text_box_size;
 mod format;

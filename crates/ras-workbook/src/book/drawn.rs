@@ -103,7 +103,8 @@ impl Book {
     /// while they are what its file has. A page draws the objects of the other sheets from the
     /// model (`view::Edited`), and draws them again when the count is another.
     pub fn objects_rev(&self, si: usize) -> u64 {
-        self.sheets.get(si)
+        self.sheets
+            .get(si)
             .and_then(|s| self.objects_revs.get(&s.uid))
             .copied()
             .unwrap_or(0)
