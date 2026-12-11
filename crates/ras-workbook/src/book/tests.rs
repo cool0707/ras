@@ -2167,7 +2167,14 @@ fn moving_range_timings() {
         )
     });
     timed("LOOKUP x2000, moves by row", 2000, &|i| {
-        format!("=LOOKUP({},D{}:D{},E{}:E{})", i % 900, 2 + i, 900 + i, 2 + i, 900 + i)
+        format!(
+            "=LOOKUP({},D{}:D{},E{}:E{})",
+            i % 900,
+            2 + i,
+            900 + i,
+            2 + i,
+            900 + i
+        )
     });
     timed("SUMPRODUCT growing x10000", 10_000, &|i| {
         format!("=SUMPRODUCT($D$2:D{},$E$2:E{})", i + 2, i + 2)
@@ -2175,27 +2182,39 @@ fn moving_range_timings() {
     // Ranges over the columns of row formulas (F:H, 180,000 formulas, counted in each).
     let timed = |name: &str, n: u32, make: &dyn Fn(u32) -> String| timed_in(true, name, n, make);
     timed("row formulas alone", 1, &|_| "=1".to_string());
-    timed("VLOOKUP x2000 of formula columns, moves by row", 2000, &|i| {
-        format!(
-            "=VLOOKUP(\"{}\",A{}:H{},8,FALSE)",
-            key(i % 20),
-            2 + i,
-            50_000 + i
-        )
-    });
-    timed("MATCH x2000 in a formula column, moves by row", 2000, &|i| {
-        format!(
-            "=MATCH(\"Cat{:02}-Region{}\",H{}:H{},0)",
-            i % 20,
-            i % 5,
-            2 + i,
-            50_000 + i
-        )
-    });
-    timed("COUNTIF growing over a formula column x10000", 10_000, &|i| {
-        format!("=COUNTIF($H$2:H{},H{})", i + 2, i + 2)
-    });
-    timed("SUMPRODUCT growing over formula columns x10000", 10_000, &|i| {
-        format!("=SUMPRODUCT($F$2:F{},$G$2:G{})", i + 2, i + 2)
-    });
+    timed(
+        "VLOOKUP x2000 of formula columns, moves by row",
+        2000,
+        &|i| {
+            format!(
+                "=VLOOKUP(\"{}\",A{}:H{},8,FALSE)",
+                key(i % 20),
+                2 + i,
+                50_000 + i
+            )
+        },
+    );
+    timed(
+        "MATCH x2000 in a formula column, moves by row",
+        2000,
+        &|i| {
+            format!(
+                "=MATCH(\"Cat{:02}-Region{}\",H{}:H{},0)",
+                i % 20,
+                i % 5,
+                2 + i,
+                50_000 + i
+            )
+        },
+    );
+    timed(
+        "COUNTIF growing over a formula column x10000",
+        10_000,
+        &|i| format!("=COUNTIF($H$2:H{},H{})", i + 2, i + 2),
+    );
+    timed(
+        "SUMPRODUCT growing over formula columns x10000",
+        10_000,
+        &|i| format!("=SUMPRODUCT($F$2:F{},$G$2:G{})", i + 2, i + 2),
+    );
 }
