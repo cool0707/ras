@@ -1808,3 +1808,152 @@ fn what_spills_is_saved_and_stays_spilled_while_the_workbook_is_open() {
         assert_eq!(read(&mut d, "F2", Read::Formula2), text("=SEQUENCE(3)"));
     }
 }
+
+/// A table of 60,000 records in A2:H60001 (a key, a category, a region, two numbers and three
+/// formulas on the row), for the measurements of item 79 of the roadmap.
+fn records_60k(row_formulas: bool) -> Book {
+    const ROWS: u32 = 60_000;
+    let mut b = Book::new_book();
+    let column =
+        |f: &dyn Fn(u32) -> Val| -> Vec<Vec<Val>> { (1..=ROWS).map(|r| vec![f(r)]).collect() };
+    let last = ROWS + 1;
+    b.set_values(
+        0,
+        rng(&format!("A2:A{last}")),
+        &column(&|r| text(&format!("'K{r:06}"))),
+    )
+    .unwrap();
+    b.set_values(
+        0,
+        rng(&format!("B2:B{last}")),
+        &column(&|r| text(&format!("Cat{:02}", r % 20))),
+    )
+    .unwrap();
+    b.set_values(
+        0,
+        rng(&format!("C2:C{last}")),
+        &column(&|r| text(&format!("Region{}", r % 5))),
+    )
+    .unwrap();
+    b.set_values(
+        0,
+        rng(&format!("D2:D{last}")),
+        &column(&|r| num(f64::from(r % 997) * 1.5)),
+    )
+    .unwrap();
+    b.set_values(
+        0,
+        rng(&format!("E2:E{last}")),
+        &column(&|r| num(f64::from(r % 13))),
+    )
+    .unwrap();
+    if row_formulas {
+        let f = |make: &dyn Fn(u32) -> String| -> Vec<Vec<Val>> {
+            (2..=last).map(|r| vec![text(&make(r))]).collect()
+        };
+        b.set_formulas(
+            0,
+            rng(&format!("F2:F{last}")),
+            &f(&|r| format!("=D{r}*E{r}")),
+            false,
+        )
+        .unwrap();
+        b.set_formulas(
+            0,
+            rng(&format!("G2:G{last}")),
+            &f(&|r| format!("=IF(E{r}>6,F{r}+1,F{r}-1)")),
+            false,
+        )
+        .unwrap();
+        b.set_formulas(
+            0,
+            rng(&format!("H2:H{last}")),
+            &f(&|r| format!("=B{r}&\"-\"&C{r}")),
+            false,
+        )
+        .unwrap();
+    }
+    b
+}
+
+/// `cargo test -p ras-workbook --release lookup_timings -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement"]
+fn lookup_timings() {
+    const ROWS: u32 = 60_000;
+    let last = ROWS + 1;
+    let key = |i: u32| format!("K{:06}", 1 + (i * 199) % ROWS);
+    let timed = |name: &str, row_formulas: bool, n: u32, make: &dyn Fn(u32) -> String| {
+        let mut b = records_60k(row_formulas);
+        if n > 0 {
+            let rows: Vec<Vec<Val>> = (0..n).map(|i| vec![text(&make(i))]).collect();
+            b.set_formulas(0, rng(&format!("J2:J{}", n + 1)), &rows, false)
+                .unwrap();
+        }
+        b.recalculate();
+        let t = std::time::Instant::now();
+        b.calculate();
+        println!("{name}: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
+        b
+    };
+    let mut b = timed("VLOOKUP x300", false, 300, &|i| {
+        format!("=VLOOKUP(\"{}\",$A$2:$E${last},4,FALSE)", key(i))
+    });
+    assert_eq!(read(&mut b, "J2", Read::Value2), num(1.5));
+    timed("INDEX/MATCH x300", false, 300, &|i| {
+        format!(
+            "=INDEX($D$2:$D${last},MATCH(\"{}\",$A$2:$A${last},0))",
+            key(i)
+        )
+    });
+    timed("SUMIFS x100", false, 100, &|i| {
+        format!(
+            "=SUMIFS($D$2:$D${last},$B$2:$B${last},\"Cat{:02}\",$C$2:$C${last},\"Region{}\")",
+            i % 20,
+            i % 5
+        )
+    });
+    timed("row formulas x180000", true, 0, &|_| String::new());
+    timed(
+        "row formulas + VLOOKUP x300 of a formula column",
+        true,
+        300,
+        &|i| format!("=VLOOKUP(\"{}\",$A$2:$H${last},7,FALSE)", key(i)),
+    );
+    // Everything together.
+    let mut b = records_60k(true);
+    let lookups: Vec<Vec<Val>> = (0..300)
+        .map(|i| {
+            vec![
+                text(&format!("=VLOOKUP(\"{}\",$A$2:$E${last},4,FALSE)", key(i))),
+                text(&format!(
+                    "=INDEX($D$2:$D${last},MATCH(\"{}\",$A$2:$A${last},0))",
+                    key(i)
+                )),
+                text(&format!("=VLOOKUP(\"{}\",$A$2:$H${last},7,FALSE)", key(i))),
+            ]
+        })
+        .collect();
+    b.set_formulas(0, rng("J2:L301"), &lookups, false).unwrap();
+    let sums: Vec<Vec<Val>> = (0..100)
+        .map(|i| {
+            vec![text(&format!(
+                "=SUMIFS($D$2:$D${last},$B$2:$B${last},\"Cat{:02}\",$C$2:$C${last},\"Region{}\")",
+                i % 20,
+                i % 5
+            ))]
+        })
+        .collect();
+    b.set_formulas(0, rng("M2:M101"), &sums, false).unwrap();
+    b.recalculate();
+    let t = std::time::Instant::now();
+    b.calculate();
+    println!("all of them: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
+    let t = std::time::Instant::now();
+    b.insert_cells(0, rng("1:1"), false, false).unwrap();
+    b.recalculate();
+    println!(
+        "a row inserted at the top, and what follows calculated: {:.0} ms",
+        t.elapsed().as_secs_f64() * 1000.0
+    );
+}
