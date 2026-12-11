@@ -24,6 +24,7 @@ use super::scan::{self, Edits, El};
 use super::{FormControl, NewFont, Place, Result};
 use crate::book::view::Sizes;
 use ras_ovba::package::content_types;
+use umya_spreadsheet::structs::vml::text::line_xml;
 
 const MC_NS: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const X14_NS: &str = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
@@ -1456,7 +1457,7 @@ fn vml_box_styled(doc: &str, tb: &El, text: Option<&str>, st: &BoxStyle) -> Stri
             format!(
                 "<div style='text-align:{align}'><font face=\"{}\" size=\"{size}\" color=\"{color}\">{open}{}{close}</font></div>",
                 scan::escape(&face),
-                scan::escape(line)
+                line_xml(line)
             )
         })
         .collect()
@@ -2261,7 +2262,7 @@ fn vml_box_text(doc: &str, tb: &El, text: &str) -> String {
     let lines: Vec<String> = text
         .replace("\r\n", "\n")
         .split('\n')
-        .map(scan::escape)
+        .map(line_xml)
         .collect();
     let open = |el: &El| {
         let tag = &doc[el.open.clone()];
@@ -2391,7 +2392,7 @@ fn vml_textbox(text: &str, align: &str, font: Option<&NewFont>) -> String {
         .map(|l| {
             format!(
                 "<div style=\"text-align:{align}\"><font face=\"{face}\" size=\"{size}\" color=\"#000000\">{}</font></div>",
-                scan::escape(l)
+                line_xml(l)
             )
         })
         .collect();

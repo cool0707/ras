@@ -289,6 +289,43 @@ fn saved_workbooks_read_back() {
     assert_eq!(read(&mut b, "A2", Read::Value), Val::Empty);
 }
 
+/// A formula the file marks a dynamic-array formula (`cm`) is written as one, even when it gives
+/// one value either way (`=Sheet1!A1:A1`): Excel keeps it so, and its calculation chain (kept as
+/// read) marks it an array formula, which a plain formula would contradict (Excel does not open
+/// the workbook then).
+#[test]
+fn dynamic_array_formulas_of_the_file_stay_so() {
+    let mut file = umya_spreadsheet::new_file();
+    let ws = file.sheet_mut(0).unwrap();
+    ws.cell_mut((1, 1)).set_value_number(7);
+    let mut f = umya_spreadsheet::structs::CellFormula::default();
+    f.set_text("Sheet1!A1:A1");
+    f.set_formula_type(umya_spreadsheet::structs::CellFormulaValues::Array);
+    f.set_reference("B2");
+    f.set_dynamic_array(true);
+    ws.cell_mut((2, 2)).cell_value_mut().set_formula_obj(f);
+    ws.cell_mut((2, 2)).set_formula_result_number(7.0);
+    let mut bytes = Vec::new();
+    umya_spreadsheet::writer::xlsx::write_writer(&file, Cursor::new(&mut bytes)).unwrap();
+
+    let mut b = Book::open_bytes(&bytes).unwrap();
+    put(&mut b, "C3", num(1.0));
+    let bytes = b.to_bytes().unwrap();
+    let file = umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(bytes), true).unwrap();
+    let f = file
+        .sheet(0)
+        .unwrap()
+        .cell((2, 2))
+        .unwrap()
+        .formula_obj()
+        .unwrap();
+    assert_eq!(
+        *f.formula_type(),
+        umya_spreadsheet::structs::CellFormulaValues::Array
+    );
+    assert!(f.dynamic_array());
+}
+
 /// RAND and NOW are calculated again when a workbook is opened (as Excel opens it), not when it
 /// is opened with its saved values (the page that edits it, drawn again after a shape changed).
 #[test]

@@ -554,7 +554,7 @@ pub(super) fn note_of(
             let doc = s
                 .text(&part)?
                 .ok_or_else(|| ras_i18n::trf!("{part} がありません", "{part} is missing"))?;
-            if let Some(doc) = vml_edit(&doc, at, text.is_some(), &sizes) {
+            if let Some(doc) = vml_edit(&doc, &part, at, text.is_some(), &sizes)? {
                 s.put(&part, doc);
             }
         }
@@ -719,10 +719,16 @@ fn note_shape(id: u32, at: CellRef, sizes: &Sizes) -> String {
     )
 }
 
-/// The VML drawing with a box for the note of `at` (`on`), or without the box it has. None:
-/// nothing to change.
-fn vml_edit(doc: &str, at: CellRef, on: bool, sizes: &Sizes) -> Option<String> {
-    let root = scan::tree(doc, &[])?;
+/// The VML drawing `part` with a box for the note of `at` (`on`), or without the box it has.
+/// None: nothing to change. An error when it cannot be read (the note would be left without a
+/// box, and Excel does not open such a workbook).
+fn vml_edit(doc: &str, part: &str, at: CellRef, on: bool, sizes: &Sizes) -> Result<Option<String>> {
+    let root = scan::tree(doc, &[]).ok_or_else(|| {
+        ras_i18n::trf!(
+            "{part} を XML として読めません",
+            "{part} cannot be read as XML"
+        )
+    })?;
     let is_note = |el: &El| {
         el.local() == "shape"
             && el.children.iter().any(|d| {
@@ -737,7 +743,7 @@ fn vml_edit(doc: &str, at: CellRef, on: bool, sizes: &Sizes) -> Option<String> {
     let found = root.children.iter().find(|c| is_note(c));
     let mut edits = Edits::default();
     match (found, on) {
-        (Some(_), true) | (None, false) => return None,
+        (Some(_), true) | (None, false) => return Ok(None),
         (Some(shape), false) => edits.replace(shape.span(), ""),
         (None, true) => {
             let blocks = idmap(doc);
@@ -763,7 +769,7 @@ fn vml_edit(doc: &str, at: CellRef, on: bool, sizes: &Sizes) -> Option<String> {
             edits.insert(root.inner.end, add);
         }
     }
-    Some(edits.apply(doc))
+    Ok(Some(edits.apply(doc)))
 }
 
 // ---------------------------------------------------------------------------- tables

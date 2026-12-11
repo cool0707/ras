@@ -2537,7 +2537,8 @@ impl Book {
         Self::write_saved_ops(self.write_links(&buf)?, &ops)
     }
 
-    /// Makes the file what is saved: the formulas as they are saved and what they spill. [`Book::unspill`] follows what reads or writes the file.
+    /// Makes the file what is saved: the formulas as they are saved and what they spill.
+    /// [`Book::unspill`] follows what reads or writes the file.
     fn store(&mut self) {
         self.spills_stored = true;
         let sheets = self.sheets.len();
@@ -2555,24 +2556,35 @@ impl Book {
             // The formulas the engine calculates, as they are saved.
             let mut writes: Vec<(CellRef, Arc<gm::Formula>, FileFormula)> = Vec::new();
             for (at, f) in self.formulas(si) {
+                let spill = || {
+                    sh.spill_ranges
+                        .get(&at)
+                        .copied()
+                        .unwrap_or(RangeRef::cell(at))
+                };
+                // The file has it as a dynamic array formula (`cm`): one read so, or saved so.
+                // (A formula written since has no such mark: `grid::file_formula`.)
+                let read_dynamic = f.dynamic
+                    && self
+                        .file
+                        .sheet(si)
+                        .ok()
+                        .and_then(|ws| ws.cell(coord(at)))
+                        .and_then(|c| c.formula_obj())
+                        .is_some_and(|ff| ff.dynamic_array());
                 let formula = if let Some(area) = f.array {
                     (fmla::to_file(&f), Some(area), false)
+                } else if read_dynamic {
+                    // Written as one, as Excel keeps it, even when it gives one value either
+                    // way (the calculation chain kept marks it an array formula).
+                    (fmla::to_file(&f), Some(spill()), true)
                 } else {
                     match save_as(&grid::view!(self), si, at, &f, FUNCTIONS, &mut self.names) {
                         SaveAs::Unchanged => (fmla::to_file(&f), None, false),
                         SaveAs::Legacy(e) => {
                             (fmla::to_file(&gm::Formula::from_expr(e)), None, false)
                         }
-                        SaveAs::Dynamic => (
-                            fmla::to_file(&f),
-                            Some(
-                                sh.spill_ranges
-                                    .get(&at)
-                                    .copied()
-                                    .unwrap_or(RangeRef::cell(at)),
-                            ),
-                            true,
-                        ),
+                        SaveAs::Dynamic => (fmla::to_file(&f), Some(spill()), true),
                     }
                 };
                 writes.push((at, f, formula));
