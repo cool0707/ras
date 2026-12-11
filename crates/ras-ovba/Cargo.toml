@@ -9,7 +9,7 @@ description = "Offline pack / unpack of the VBA project of Excel workbooks: the 
 
 [dependencies]
 ras-i18n.workspace = true
-# The VBA project itself (umya_spreadsheet::vba): the fork that xljs uses too.
+# The VBA project itself (umya_spreadsheet::vba): spreadsheet-core, the fork of umya-spreadsheet that xljs uses too.
 umya-spreadsheet = { workspace = true }
 zip = { workspace = true }
 base64 = "0.22"

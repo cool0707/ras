@@ -10,5 +10,5 @@ editors/vscode/bin
 /tools/*/out
 /_site
 
-# The umya-spreadsheet fork's branch that .github/scripts/umya-branch.sh checks out (CI).
-/.cargo/umya-spreadsheet/
+# The spreadsheet-core branch that .github/scripts/core-branch.sh checks out (CI).
+/.cargo/spreadsheet-core/

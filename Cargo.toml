@@ -37,7 +37,7 @@ ras-sync = { path = "crates/ras-sync" }
 ras-excel = { path = "crates/ras-excel" }
 ras-lsp = { path = "crates/ras-lsp" }
 ras-workbook = { path = "crates/ras-workbook" }
-# Patched below with the fork xljs uses.
+# Patched below with spreadsheet-core, the fork xljs uses.
 umya-spreadsheet = "3.1"
 
 logos = "0.16"
@@ -63,10 +63,11 @@ codegen-units = 4
 strip = true
 panic = "abort"
 
-# umya-spreadsheet: the fork xljs uses, on the same branch (excel-compat), which holds the reading
-# and writing of workbooks that xljs and RAS share. CI builds against the fork's branch of the same
-# name as the RAS branch instead, when there is one (.github/scripts/umya-branch.sh). To try a
-# local checkout: cargo test --config 'patch.crates-io.umya-spreadsheet.path="../umya-spreadsheet"'
+# umya-spreadsheet: spreadsheet-core, the fork xljs uses, on the same branch (main), which holds
+# the reading and writing of workbooks that xljs and RAS share. CI builds against spreadsheet-core's
+# branch of the same name as the RAS branch instead, when there is one
+# (.github/scripts/core-branch.sh). To try a local checkout:
+# cargo test --config 'patch.crates-io.umya-spreadsheet.path="../spreadsheet-core"'
 # (Cargo.lock is rewritten then; do not commit it).
 [patch.crates-io]
-umya-spreadsheet = { git = "https://github.com/cool0707/umya-spreadsheet", branch = "excel-compat" }
+umya-spreadsheet = { git = "https://github.com/cool0707/spreadsheet-core", branch = "main" }

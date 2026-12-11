@@ -1,6 +1,6 @@
 [package]
 name = "ras-workbook"
-description = "The workbook of the RAS debug run time's stand-in for Excel: cells read and written by the program, formulas calculated by GridCraft's engine (as xljs uses it, from the umya-spreadsheet fork)"
+description = "The workbook of the RAS debug run time's stand-in for Excel: cells read and written by the program, formulas calculated by GridCraft's engine (as xljs uses it, from spreadsheet-core)"
 version.workspace = true
 # GridCraft is 2024 edition code, and so is what is taken over from xljs.
 edition = "2024"
@@ -11,19 +11,19 @@ publish = false
 
 [dependencies]
 ras-i18n.workspace = true
-# The fork xljs uses (the workspace's dependency).
+# spreadsheet-core, the fork of umya-spreadsheet xljs uses (the workspace's dependency).
 umya-spreadsheet = { workspace = true }
 # The formula engine that RAS and xljs share (GridCraft's engine with the changes for Japanese
-# Excel), from the fork's gridcraft/ on the same branch as umya-spreadsheet (excel-compat). CI
-# builds against the fork's branch of the same name instead, when there is one
-# (.github/scripts/umya-branch.sh).
-gridcraft-core = { git = "https://github.com/cool0707/umya-spreadsheet", branch = "excel-compat" }
-gridcraft-formula = { git = "https://github.com/cool0707/umya-spreadsheet", branch = "excel-compat" }
-gridcraft-functions = { git = "https://github.com/cool0707/umya-spreadsheet", branch = "excel-compat" }
-gridcraft-numfmt = { git = "https://github.com/cool0707/umya-spreadsheet", branch = "excel-compat" }
-gridcraft-model = { git = "https://github.com/cool0707/umya-spreadsheet", branch = "excel-compat" }
-gridcraft-calc = { git = "https://github.com/cool0707/umya-spreadsheet", branch = "excel-compat" }
-gridcraft-xlsx-formulas = { git = "https://github.com/cool0707/umya-spreadsheet", branch = "excel-compat" }
+# Excel), from spreadsheet-core's gridcraft/ on the same branch as umya-spreadsheet (main). CI
+# builds against spreadsheet-core's branch of the same name instead, when there is one
+# (.github/scripts/core-branch.sh).
+gridcraft-core = { git = "https://github.com/cool0707/spreadsheet-core", branch = "main" }
+gridcraft-formula = { git = "https://github.com/cool0707/spreadsheet-core", branch = "main" }
+gridcraft-functions = { git = "https://github.com/cool0707/spreadsheet-core", branch = "main" }
+gridcraft-numfmt = { git = "https://github.com/cool0707/spreadsheet-core", branch = "main" }
+gridcraft-model = { git = "https://github.com/cool0707/spreadsheet-core", branch = "main" }
+gridcraft-calc = { git = "https://github.com/cool0707/spreadsheet-core", branch = "main" }
+gridcraft-xlsx-formulas = { git = "https://github.com/cool0707/spreadsheet-core", branch = "main" }
 zip = { workspace = true }
 serde_json = { workspace = true }
 # The bitmaps of EMF pictures, as PNG.

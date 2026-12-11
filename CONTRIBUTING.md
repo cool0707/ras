@@ -27,11 +27,11 @@ cd web && npm ci && npm run wasm && npm test && npm run serve   # プレイグ�
 |---|---|
 | `crates/ras-syntax` | 字句解析（`logos`）、構文解析（手書き再帰下降、`rowan` のロスレス CST）、AST、フォーマッタ |
 | `crates/ras-compiler` | 宣言収集、型チェック、VBA への変換、ランタイム、出力 |
-| `crates/ras-ovba` | ブックのファイルの VBA プロジェクトの pack / unpack（OPC パッケージの編集、シートの追加・削除、ユーザーフォームの取り出し）。`vbaProject.bin` そのものの読み書き・MS-OVBA 圧縮は umya-spreadsheet のフォークの `vba` モジュール（xljs と共用）で、その型と関数をここから使えるようにしている |
+| `crates/ras-ovba` | ブックのファイルの VBA プロジェクトの pack / unpack（OPC パッケージの編集、シートの追加・削除、ユーザーフォームの取り出し）。`vbaProject.bin` そのものの読み書き・MS-OVBA 圧縮は spreadsheet-core（umya-spreadsheet のフォーク）の `vba` モジュール（xljs と共用）で、その型と関数をここから使えるようにしている |
 | `crates/ras-lsp` | 言語サーバ |
 | `crates/ras-explain` | 診断コードの説明（`ras explain`。CLI とプレイグラウンドが使う） |
 | `crates/ras` | CLI |
-| `crates/ras-workbook` | Excel 互換レイヤーのブック（umya-spreadsheet と GridCraft の計算エンジン）、`ras book dump` / `diff` / `view`、`ras book edit`（`patch`: 編集をブックのファイルに書き戻す） |
+| `crates/ras-workbook` | Excel 互換レイヤーのブック（spreadsheet-core と GridCraft の計算エンジン）、`ras book dump` / `diff` / `view`、`ras book edit`（`patch`: 編集をブックのファイルに書き戻す） |
 | `crates/ras-book` | Excel 互換レイヤーを Node に渡すアドオン（`ras_book.node`） |
 | `crates/ras-wasm` | コンパイラーとExcel 互換レイヤーの WebAssembly 版（プレイグラウンド用） |
 | `editors/vscode` | VS Code 拡張 |

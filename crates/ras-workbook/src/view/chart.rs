@@ -6,7 +6,7 @@
 //! How the chart XML is read follows xljs (`src/api/xlsx_chart.rs`), which draws Excel's charts
 //! with AG Charts; the grid draws them as SVG itself. What both read alike (the automatic colors
 //! of series, the colors of `c:spPr`, the references and caches of values) is umya-spreadsheet's
-//! `drawingml::chart` (in the fork).
+//! `drawingml::chart` (in spreadsheet-core).
 
 use std::collections::HashMap;
 

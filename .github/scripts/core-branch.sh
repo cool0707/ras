@@ -1,23 +1,24 @@
 #!/usr/bin/env bash
-# CI: build against the umya-spreadsheet fork's branch of the same name as
+# CI: build against spreadsheet-core's branch of the same name as
 # this branch, when there is one, without editing Cargo.toml (as xljs does,
-# its tools/umya-branch.sh).
+# its tools/core-branch.sh).
 #
-# Cargo.toml patches umya-spreadsheet with the fork's main branch
-# (excel-compat), which xljs uses too, and takes the formula engine
-# (gridcraft-*, the fork's gridcraft/) from the same branch by git. A [patch]
-# in .cargo/config.toml wins over the one in Cargo.toml, so this checks out
-# the same-named branch and appends patches that point at it, and Cargo.lock
-# is updated for them (the builds are --locked). Without such a branch, it warns when Cargo.lock is behind
-# excel-compat (run `cargo update -p umya-spreadsheet -p gridcraft-core` after merging
-# the fork's branch).
+# Cargo.toml patches umya-spreadsheet with spreadsheet-core (the fork of
+# umya-spreadsheet), branch main, which xljs uses too, and takes the formula
+# engine (gridcraft-*, spreadsheet-core's gridcraft/) from the same branch by
+# git. A [patch] in .cargo/config.toml wins over the one in Cargo.toml, so this
+# checks out the same-named branch and appends patches that point at it, and
+# Cargo.lock is updated for them (the builds are --locked). Without such a
+# branch, it warns when Cargo.lock is behind main (run
+# `cargo update -p umya-spreadsheet -p gridcraft-core` after merging the
+# branch).
 #
-# usage: .github/scripts/umya-branch.sh <branch>
+# usage: .github/scripts/core-branch.sh <branch>
 set -eu
 
-url=https://github.com/cool0707/umya-spreadsheet
-main=excel-compat
-branch=${1:?usage: umya-branch.sh <branch>}
+url=https://github.com/cool0707/spreadsheet-core
+main=main
+branch=${1:?usage: core-branch.sh <branch>}
 crates="gridcraft-core gridcraft-formula gridcraft-functions gridcraft-numfmt gridcraft-model gridcraft-calc gridcraft-xlsx-formulas"
 
 if [ "$branch" != "$main" ] && git ls-remote --exit-code --heads "$url" "$branch" > /dev/null; then
@@ -25,13 +26,13 @@ if [ "$branch" != "$main" ] && git ls-remote --exit-code --heads "$url" "$branch
   # repository, so the branch is checked out and both are patched by path.
   # The path is relative (to the folder that holds .cargo), which TOML reads
   # the same on Windows.
-  dir=.cargo/umya-spreadsheet
+  dir=.cargo/spreadsheet-core
   rm -rf "$dir"
   mkdir -p .cargo
   git clone --quiet --depth 1 --branch "$branch" "$url" "$dir"
   {
     echo
-    echo "# Added by .github/scripts/umya-branch.sh (CI only)."
+    echo "# Added by .github/scripts/core-branch.sh (CI only)."
     echo "[patch.crates-io]"
     echo "umya-spreadsheet = { path = \"$dir\" }"
     echo
@@ -41,7 +42,7 @@ if [ "$branch" != "$main" ] && git ls-remote --exit-code --heads "$url" "$branch
     done
   } >> .cargo/config.toml
   cargo update -p umya-spreadsheet -p gridcraft-core
-  echo "::notice title=umya-spreadsheet::using the fork's branch $branch"
+  echo "::notice title=spreadsheet-core::using spreadsheet-core's branch $branch"
   exit 0
 fi
 
@@ -50,7 +51,7 @@ locked=$(sed -n "s|^source = \"git+$url?branch=$main#\([0-9a-f]*\)\"|\1|p" Cargo
 locked=${locked% }
 head=$(git ls-remote --heads "$url" "$main" | cut -f1)
 if [ -z "$locked" ]; then
-  echo "::warning title=umya-spreadsheet::Cargo.lock does not lock the fork's $main branch"
+  echo "::warning title=spreadsheet-core::Cargo.lock does not lock spreadsheet-core's $main branch"
 elif [ "$locked" != "$head" ]; then
-  echo "::warning title=umya-spreadsheet::Cargo.lock locks $main at ${locked:0:8}, but $main is at ${head:0:8}: run cargo update -p umya-spreadsheet -p gridcraft-core"
+  echo "::warning title=spreadsheet-core::Cargo.lock locks $main at ${locked:0:8}, but $main is at ${head:0:8}: run cargo update -p umya-spreadsheet -p gridcraft-core"
 fi
