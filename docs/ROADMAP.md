@@ -21,17 +21,17 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 
 ## ブックのモデルの一本化
 
-ブックの状態を umya-spreadsheet のフォーク 1 か所で持ち、編集もそこで行う。
+ブックの状態を spreadsheet-core（umya-spreadsheet のフォーク）1 か所で持ち、編集もそこで行う。
 
 方針:
-- 編集は umya で行う。`ras book edit`・シートプレビュー・RAS on web・互換レイヤーは umya の編集を呼ぶだけにし、互換レイヤーの JS は状態を持たないラッパーにする。
-- umya が型で読まない要素・属性は、木（`tree::Tree`・`tree::Unknown`）で元の位置ごと持って書き戻す。参照を含むもの・編集するものは型付きにする。
-- 編集はすべてコマンドを通す。コマンドは対象の ID と確定した値だけを持ち、umya が適用して逆のコマンドを返す（元に戻す・やり直し・記録と再生の単位）。名前・`find`・省略などは入口がコマンドを作るときに解決する。マクロの書き込みもコマンドで渡すが、元に戻す履歴には入れない。リアルタイムの共同編集は予定しない。
+- 編集は spreadsheet-core で行う。`ras book edit`・シートプレビュー・RAS on web・互換レイヤーは spreadsheet-core の編集を呼ぶだけにし、互換レイヤーの JS は状態を持たないラッパーにする。
+- spreadsheet-core が型で読まない要素・属性は、木（`tree::Tree`・`tree::Unknown`）で元の位置ごと持って書き戻す。参照を含むもの・編集するものは型付きにする。
+- 編集はすべてコマンドを通す。コマンドは対象の ID と確定した値だけを持ち、spreadsheet-core が適用して逆のコマンドを返す（元に戻す・やり直し・記録と再生の単位）。名前・`find`・省略などは入口がコマンドを作るときに解決する。マクロの書き込みもコマンドで渡すが、元に戻す履歴には入れない。リアルタイムの共同編集は予定しない。
 
 | # | 優先度 | 作業 | メモ |
 |---|---|---|---|
-| 75 | P2 | 書き出しを umya に揃え、編集の経路を 1 本にする | `ras book edit`・シートプレビュー・RAS on web を、umya のブックに編集をして umya で書き出す形にし、`patch`（XML の文字列の書き換え）を消す。RAS on web のマクロを有効にした後の編集（シートの設定・上限を超える範囲）、シートの追加・削除・移動・名前の変更、名前の定義、外部リンク、フィルター オプション、行・列・セルの挿入と削除も、ファイルを書いて読み直さずに開いたままのブックで行う形になる（項目の 69・72 はここに含めた）。残り: (1) 報告書などの実際のブックでも、フォークの `tests/round_trip_drops.rs` と同じテストをする（公開できる Excel 保存のブックが要る）。(2) セル・行と列・シートの設定、描画のオブジェクトとコントロールの編集を umya で書き出す |
-| 77 | P2 | 編集をコマンドにする | コマンドの型（`ras book edit` の `Op` をもとに、ID と確定した値だけを持つもの）と、適用して逆のコマンドを返す umya の API。消えるもの（削除した行のセル・範囲・図形など）は逆のコマンドに持たせる（フォークの `Worksheet::areas`・`restore_areas`）。元に戻す・やり直しを逆のコマンドで行い、RAS on web の元に戻すでの読み直し（60 万セルで 7 秒）を無くす。コマンドの列を記録して再生するテストの仕組みも作る |
+| 75 | P2 | 書き出しを spreadsheet-core に揃え、編集の経路を 1 本にする | `ras book edit`・シートプレビュー・RAS on web を、spreadsheet-core のブックに編集をして spreadsheet-core で書き出す形にし、`patch`（XML の文字列の書き換え）を消す。RAS on web のマクロを有効にした後の編集（シートの設定・上限を超える範囲）、シートの追加・削除・移動・名前の変更、名前の定義、外部リンク、フィルター オプション、行・列・セルの挿入と削除も、ファイルを書いて読み直さずに開いたままのブックで行う形になる（項目の 69・72 はここに含めた）。残り: (1) 報告書などの実際のブックでも、spreadsheet-core の `tests/round_trip_drops.rs` と同じテストをする（公開できる Excel 保存のブックが要る）。(2) セル・行と列・シートの設定、描画のオブジェクトとコントロールの編集を spreadsheet-core で書き出す |
+| 77 | P2 | 編集をコマンドにする | コマンドの型（`ras book edit` の `Op` をもとに、ID と確定した値だけを持つもの）と、適用して逆のコマンドを返す spreadsheet-core の API。消えるもの（削除した行のセル・範囲・図形など）は逆のコマンドに持たせる（spreadsheet-core の `Worksheet::areas`・`restore_areas`）。元に戻す・やり直しを逆のコマンドで行い、RAS on web の元に戻すでの読み直し（60 万セルで 7 秒）を無くす。コマンドの列を記録して再生するテストの仕組みも作る |
 | 79 | P3 | 範囲を演算子に渡す動く範囲を写さない | `SUMPRODUCT(($A$2:A2=A2)*1)` のような数式は、今も数式ごとに範囲を配列に写す。縮むのは半分までなので、遅いブックが出てから行う |
 
 ## RAS on web
@@ -150,11 +150,11 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 66 | オブジェクトとシートの設定の編集を、ブックを読み直さずに行う（RAS on web） | RAS on web | §14.10.11、[RAS on web](site/guide/web.md) |
 | 67 | 行・列・セルの挿入と削除、並べ替え、フィルターを、開いたままのブックの上で行う（RAS on web） | RAS on web | §14.10.11、[RAS on web](site/guide/web.md) |
 | 68 | 残りの編集を、ブックのファイルを読み直さずに行う（RAS on web） | RAS on web | §14.9.7 |
-| 70 | ハイパーリンクのあるセルの列の幅 | 互換レイヤー | フォークの `FORK.md` |
-| 73 | ブックのモデルの一本化の土台（umya-spreadsheet のフォーク） | 開発の基盤 | フォークの `FORK.md` の 2.3 |
-| 74 | 描画のオブジェクトのモデルと編集を umya に（umya-spreadsheet のフォーク） | 開発の基盤 | フォークの `FORK.md` の 2.4〜2.9 |
-| 75 | 書き出しを umya に揃えるための確かめ（umya-spreadsheet のフォーク） | 開発の基盤 | フォークの `FORK.md` の 4・5 |
-| 78 | 描画の `mc:AlternateContent` を umya の型に（umya-spreadsheet のフォーク） | 開発の基盤 | フォークの `FORK.md` の 2.3・2.4・2.6 |
-| 79 | 範囲を読む数式の計算で、同じ範囲を数式ごとに読み直さない（範囲の配列と検索の索引を計算 1 回分だけ持つ、条件の判定を文字列の番号で行う、同じ形の数式が木を共有する、行と一緒に動く範囲を写さない） | ブックのモデル | フォークの `gridcraft/calc/src/recalc/blocks.rs`・`functions/src/block.rs`、xljs の `docs/design/calc-design.md` |
-| 76 | GridCraft のモデルを umya に移した（計算エンジンはキャッシュだけを持つ） | ブックのモデル | フォークの `FORK.md` 2.10・2.11、xljs の `docs/design/calc-design.md` 3 章 |
-| 80 | 計算エンジンを umya-spreadsheet のフォークに移した | 開発の基盤 | フォークの `FORK.md` の 2.11、`gridcraft/README.md` |
+| 70 | ハイパーリンクのあるセルの列の幅 | 互換レイヤー | spreadsheet-core の README |
+| 73 | ブックのモデルの一本化の土台（spreadsheet-core） | 開発の基盤 | spreadsheet-core の README の 5 |
+| 74 | 描画のオブジェクトのモデルと編集を spreadsheet-core に | 開発の基盤 | spreadsheet-core の README の 2.3〜2.8 |
+| 75 | 書き出しを spreadsheet-core に揃えるための確かめ | 開発の基盤 | spreadsheet-core の README の 4・6.5 |
+| 78 | 描画の `mc:AlternateContent` を spreadsheet-core の型に | 開発の基盤 | spreadsheet-core の README の 5・2.3・2.5 |
+| 79 | 範囲を読む数式の計算で、同じ範囲を数式ごとに読み直さない（範囲の配列と検索の索引を計算 1 回分だけ持つ、条件の判定を文字列の番号で行う、同じ形の数式が木を共有する、行と一緒に動く範囲を写さない） | ブックのモデル | spreadsheet-core の `gridcraft/calc/src/recalc/blocks.rs`・`functions/src/block.rs`、xljs の `docs/design/calc-design.md` |
+| 76 | GridCraft のモデルを spreadsheet-core に移した（計算エンジンはキャッシュだけを持つ） | ブックのモデル | spreadsheet-core の README の 2.9・2.10、xljs の `docs/design/calc-design.md` 3 章 |
+| 80 | 計算エンジンを spreadsheet-core（umya-spreadsheet のフォーク）に移した | 開発の基盤 | spreadsheet-core の README の 2.10、`gridcraft/README.md` |

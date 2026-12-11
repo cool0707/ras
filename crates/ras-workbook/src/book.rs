@@ -16,7 +16,7 @@
 //! (`Book::store`).
 //!
 //! How the file is read into the engine follows xljs (`src/api/xlsx_calc.rs`), which uses the
-//! same engine (the umya-spreadsheet fork's `gridcraft/`): shared, array and dynamic-array formulas, implicit
+//! same engine (spreadsheet-core's `gridcraft/`): shared, array and dynamic-array formulas, implicit
 //! intersection of formulas saved without dynamic-array metadata, and formulas the engine would
 //! not work out as Excel does (unknown functions, external references, data tables) keep the
 //! value they were saved with.

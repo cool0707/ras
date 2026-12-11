@@ -5,7 +5,7 @@
 //!
 //! Drawn as xljs prints sheets (`src/api/xlsx_shape.rs` there). The parts are read from the
 //! workbook file itself: umya-spreadsheet's model leaves out much of what drawings hold. What
-//! xljs and RAS share of reading them is umya-spreadsheet's `drawingml` (in the fork): the
+//! xljs and RAS share of reading them is umya-spreadsheet's `drawingml` (in spreadsheet-core): the
 //! geometry of shapes, colours, anchors and transforms, the relationships of the parts.
 
 use std::cell::{Cell, RefCell};

@@ -2,7 +2,7 @@
 //! when it is written) and written again drops nothing that umya-spreadsheet alone, reading and
 //! writing it, keeps: for each part, the elements (by their path of local names) and attributes
 //! the workbook written has fewer of than the file are those umya-spreadsheet's own round trip
-//! has fewer of (what it still drops is listed and tested in the fork, `round_trip_drops`).
+//! has fewer of (what it still drops is listed and tested in spreadsheet-core, `round_trip_drops`).
 //!
 //! The workbooks `ras book edit` and the sheet preview change are to be written so (the ROADMAP's
 //! 75) once nothing that matters is dropped.
@@ -13,7 +13,7 @@ use std::io::{Cursor, Read};
 use ras_workbook::book::Book;
 use umya_spreadsheet::tree::{ReadOptions, Tree};
 
-/// How many of each element path and attribute the parts of `file` have (as the fork's test
+/// How many of each element path and attribute the parts of `file` have (as spreadsheet-core's test
 /// counts them: the relationships, the content types, the calculation chain, the shared strings
 /// and the application's properties are left out).
 fn counts(file: &[u8]) -> BTreeMap<String, usize> {

@@ -1596,7 +1596,7 @@ mod tests {
     }
 
     /// The XML of the VML shape and of the mirror of the control `id` in `bytes` (each as the
-    /// fork's tree writes it, whitespace between elements left out).
+    /// tree of spreadsheet-core writes it, whitespace between elements left out).
     fn control_xml(bytes: &[u8], id: u32) -> (String, String) {
         use umya_spreadsheet::tree::Tree;
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();

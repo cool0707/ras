@@ -4,7 +4,7 @@ Genuine VBA projects saved by Microsoft Office (with compiled p-code), used
 to test `pack` / `unpack` on workbooks Excel saved. None of them was created
 by this repository; all come from projects whose licences permit
 redistribution. The licence texts are next to this file. The tests of the
-project itself (`vbaProject.bin`) moved to umya-spreadsheet's `vba` module
+project itself (`vbaProject.bin`) moved to spreadsheet-core's `vba` module
 together with the code, and these fixtures with two more (a project saved by
 Excel for Mac and one with user forms, from oletools) to its
 `tests/test_files/vba`.
