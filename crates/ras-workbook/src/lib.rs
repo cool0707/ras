@@ -2,7 +2,7 @@
 //! `ras_book` addon (`crates/ras-book`) gives to Node.
 //!
 //! [`book::Book`] holds a workbook read with umya-spreadsheet; its formulas are calculated by
-//! GridCraft's engine, as xljs uses it (the engine is taken from xljs's `vendor/gridcraft`).
+//! GridCraft's engine, as xljs uses it (the engine is taken from the umya-spreadsheet fork's `gridcraft/`).
 
 pub(crate) mod activex;
 pub mod book;
