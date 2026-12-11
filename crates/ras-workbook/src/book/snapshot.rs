@@ -307,9 +307,7 @@ fn formula_of(f: &CellFormula) -> Formula {
 impl Book {
     /// The defined names as [`Snapshot::names`] has them.
     pub(crate) fn names_for_file(&self) -> Vec<(String, Option<usize>, String)> {
-        self.model
-            .names
-            .iter()
+        self.defined().iter()
             .map(|n| {
                 (
                     n.name.clone(),
@@ -446,10 +444,7 @@ impl Book {
                     sheet.rows.insert(r.row_num() - 1, state);
                 }
             }
-            sheet.filter = self
-                .model
-                .sheet(si)
-                .and_then(|s| s.autofilter.as_ref())
+            sheet.filter = self.filter(si)
                 .map(|f| FilterState {
                     range: f.range,
                     columns: f

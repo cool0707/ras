@@ -307,7 +307,7 @@ impl Book {
     /// Notes whether a formula of the workbook calls the program's functions.
     pub(super) fn udf_scan(&mut self) {
         let Some(u) = &self.udfs else { return };
-        let found = (0..self.model.sheets.len()).any(|si| {
+        let found = (0..self.sheets.len()).any(|si| {
             self.formulas(si)
                 .iter()
                 .any(|(_, f)| f.expr_arc().is_some_and(|e| calls_one(&e)))

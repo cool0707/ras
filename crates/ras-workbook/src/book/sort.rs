@@ -157,7 +157,7 @@ impl Book {
 
     /// The number `text` is when typed into a cell (`10`, `2026/1/31`, `50%`).
     fn typed_number(&self, text: &str) -> Option<f64> {
-        match gridcraft_core::parse::parse_input(text.trim(), self.model.date_system).value {
+        match gridcraft_core::parse::parse_input(text.trim(), self.date_system).value {
             Value::Number(n) => Some(n),
             _ => None,
         }
@@ -208,21 +208,13 @@ impl Book {
     // ---- hidden rows and columns
 
     pub(super) fn hide(&mut self, si: usize, columns: bool, index: u32, hidden: bool) -> bool {
-        let Some(sh) = self.model.sheet_mut(si) else {
-            return false;
+        let was = if columns {
+            self.about().col_hidden(si, index)
+        } else {
+            self.about().row_hidden(si, index)
         };
-        let lines = if columns { &mut sh.cols } else { &mut sh.rows };
-        let was = lines.get(&index).is_some_and(|l| l.hidden);
-        if was == hidden {
+        if was == hidden || si >= self.sheets.len() {
             return false;
-        }
-        if hidden {
-            lines.entry(index).or_default().hidden = true;
-        } else if let Some(l) = lines.get_mut(&index) {
-            l.hidden = false;
-            if *l == gm::LineInfo::default() {
-                lines.remove(&index);
-            }
         }
         if let Ok(ws) = self.file.sheet_mut(si) {
             if columns {
@@ -257,13 +249,7 @@ impl Book {
             };
             (lo..=hi.min(last)).collect()
         } else {
-            let sh = self.model.sheet(si).expect("checked");
-            let lines = if columns { &sh.cols } else { &sh.rows };
-            lines
-                .range(lo..=hi)
-                .filter(|(_, l)| l.hidden)
-                .map(|(i, _)| *i)
-                .collect()
+            self.hidden_lines(si, columns, lo, hi)
         };
         let mut changed = false;
         for i in lines {
@@ -297,9 +283,10 @@ impl Book {
 
     /// Whether the lines `lo..=hi` are hidden: None when some are and some are not.
     pub fn hidden(&self, si: usize, columns: bool, lo: u32, hi: u32) -> Option<bool> {
-        let sh = self.model.sheet(si)?;
-        let lines = if columns { &sh.cols } else { &sh.rows };
-        let n = lines.range(lo..=hi).filter(|(_, l)| l.hidden).count() as u64;
+        if si >= self.sheets.len() {
+            return None;
+        }
+        let n = self.hidden_lines(si, columns, lo, hi).len() as u64;
         if n == 0 {
             Some(false)
         } else if n == (hi - lo) as u64 + 1 {
@@ -311,17 +298,13 @@ impl Book {
 
     /// The cells of `r` in rows and columns that are not hidden, as rectangles.
     pub fn visible_areas(&self, si: usize, r: RangeRef) -> Vec<RangeRef> {
-        let Some(sh) = self.model.sheet(si) else {
+        if si >= self.sheets.len() {
             return vec![r];
-        };
-        fn bands(
-            hidden: &std::collections::BTreeMap<u32, gm::LineInfo>,
-            lo: u32,
-            hi: u32,
-        ) -> Vec<(u32, u32)> {
+        }
+        fn bands(hidden: &[u32], lo: u32, hi: u32) -> Vec<(u32, u32)> {
             let mut out = Vec::new();
             let mut from = lo;
-            for (i, _) in hidden.range(lo..=hi).filter(|(_, l)| l.hidden) {
+            for i in hidden {
                 if *i > from {
                     out.push((from, *i - 1));
                 }
@@ -332,8 +315,16 @@ impl Book {
             }
             out
         }
-        let rows = bands(&sh.rows, r.start.row, r.end.row);
-        let cols = bands(&sh.cols, r.start.col, r.end.col);
+        let rows = bands(
+            &self.hidden_lines(si, false, r.start.row, r.end.row),
+            r.start.row,
+            r.end.row,
+        );
+        let cols = bands(
+            &self.hidden_lines(si, true, r.start.col, r.end.col),
+            r.start.col,
+            r.end.col,
+        );
         rows.iter()
             .flat_map(|(r0, r1)| {
                 cols.iter().map(move |(c0, c1)| {
@@ -467,7 +458,7 @@ impl Book {
         if r.height() < 2 {
             return false;
         }
-        if self.model.sheet(si).is_none() {
+        if si >= self.sheets.len() {
             return false;
         }
         let mut differs = false;
@@ -500,8 +491,7 @@ impl Book {
         let Some(r) = self.used_range(si).and_then(|u| u.intersection(&r)) else {
             return Ok(());
         };
-        let sh = self.model.sheet(si).expect("checked");
-        if sh.merges.iter().any(|m| m.intersects(&r)) {
+        if self.merges(si).iter().any(|m| m.intersects(&r)) {
             return Err(ras_i18n::tr!(
                 "この操作を行うには、すべての結合セルを同じサイズにする必要があります。",
                 "To do this, all the merged cells need to be the same size."
@@ -523,11 +513,11 @@ impl Book {
         }
         let lines: Vec<u32> = if across {
             (r.start.col..=r.end.col)
-                .filter(|c| !sh.is_col_hidden(*c))
+                .filter(|c| !self.about().col_hidden(si, *c))
                 .collect()
         } else {
             (r.start.row..=r.end.row)
-                .filter(|row| !sh.is_row_hidden(*row))
+                .filter(|row| !self.about().row_hidden(si, *row))
                 .collect()
         };
         let at = |line: u32, key: u32| {
@@ -655,7 +645,7 @@ impl Book {
 
     /// The filter of a sheet: its range, and the columns (counted from its first) it filters by.
     pub fn auto_filter(&self, si: usize) -> Option<(RangeRef, Vec<u32>)> {
-        let f = self.model.sheet(si)?.autofilter.as_ref()?;
+        let f = self.filter(si)?;
         Some((f.range, f.criteria.iter().map(|(c, _)| *c).collect()))
     }
 
@@ -664,14 +654,13 @@ impl Book {
     pub fn set_auto_filter(&mut self, si: usize, r: Option<RangeRef>) -> Result<()> {
         self.check_sheet(si)?;
         self.show_all(si)?;
-        if let Some(sh) = self.model.sheet_mut(si) {
-            sh.autofilter = r.map(|range| gm::AutoFilter {
+        self.put_filter(
+            si,
+            r.map(|range| gm::AutoFilter {
                 range,
                 criteria: Vec::new(),
-            });
-        }
-        // (The file's too: the sheet is drawn with the filter it has.)
-        self.store_filter(si);
+            }),
+        );
         Ok(())
     }
 
@@ -684,7 +673,7 @@ impl Book {
         criterion: Option<gm::FilterCriterion>,
     ) -> Result<()> {
         self.check_sheet(si)?;
-        let Some(f) = self.model.sheet_mut(si).and_then(|s| s.autofilter.as_mut()) else {
+        let Some(mut f) = self.filter(si).cloned() else {
             return Err(ras_i18n::tr!(
                 "オートフィルターが設定されていません。",
                 "No AutoFilter is set."
@@ -703,20 +692,18 @@ impl Book {
             f.criteria.push((offset, c));
             f.criteria.sort_by_key(|(c, _)| *c);
         }
+        self.put_filter(si, Some(f));
         self.apply_filter(si);
-        self.store_filter(si);
         Ok(())
     }
 
     /// Whether rows of the sheet are filtered (`Worksheet.FilterMode`).
     pub fn filter_mode(&self, si: usize) -> bool {
-        let Some(sh) = self.model.sheet(si) else {
+        if si >= self.sheets.len() {
             return false;
-        };
-        sh.autofilter
-            .as_ref()
-            .is_some_and(|f| !f.criteria.is_empty())
-            || self.advanced.contains_key(&sh.uid.get())
+        }
+        self.filter(si).is_some_and(|f| !f.criteria.is_empty())
+            || self.advanced.contains_key(&self.uid(si))
             // A table that filters its rows puts the sheet in filter mode too (as in Excel).
             || self.file.sheet(si).is_ok_and(|ws| {
                 ws.tables()
@@ -729,10 +716,10 @@ impl Book {
     /// Whether rows of the sheet are filtered otherwise than by its filter: by an advanced
     /// filter, or by a table's.
     pub fn filtered_otherwise(&self, si: usize) -> bool {
-        let Some(sh) = self.model.sheet(si) else {
+        if si >= self.sheets.len() {
             return false;
-        };
-        self.advanced.contains_key(&sh.uid.get())
+        }
+        self.advanced.contains_key(&self.uid(si))
             || self.file.sheet(si).is_ok_and(|ws| {
                 ws.tables()
                     .iter()
@@ -744,24 +731,13 @@ impl Book {
     /// `Worksheet.ShowAllData`: the rows filters hide show again; the filter stays.
     pub fn show_all(&mut self, si: usize) -> Result<()> {
         self.check_sheet(si)?;
-        let uid = self
-            .model
-            .sheet(si)
-            .map(|s| s.uid.get())
-            .unwrap_or_default();
+        let uid = self.uid(si);
         if let Some(r) = self.advanced.remove(&uid) {
             self.set_hidden(si, false, r.start.row, r.end.row, false)?;
         }
-        let filtered = self
-            .model
-            .sheet_mut(si)
-            .and_then(|s| s.autofilter.as_mut())
-            .is_some_and(|f| {
-                let any = !f.criteria.is_empty();
-                f.criteria.clear();
-                any
-            });
-        if filtered {
+        if let Some(mut f) = self.filter(si).filter(|f| !f.criteria.is_empty()).cloned() {
+            f.criteria.clear();
+            self.put_filter(si, Some(f));
             self.apply_filter(si);
         }
         // The tables' filters too (as in Excel): their rows show again, their buttons stay.
@@ -791,6 +767,7 @@ impl Book {
                 }
             }
         }
+        self.reshaped(si);
         for (first, last) in shown {
             self.set_hidden(si, false, first, last, false)?;
         }
@@ -1068,6 +1045,7 @@ impl Book {
                 columns.sort_by_key(|c| c.column_id());
             }
         }
+        self.reshaped(si);
         self.apply_table_filter(si, name);
         Ok(())
     }
@@ -1096,7 +1074,7 @@ impl Book {
     /// Hides the rows of the filter that do not pass what it filters by, and shows the others.
     fn apply_filter(&mut self, si: usize) {
         self.flush();
-        let Some(f) = self.model.sheet(si).and_then(|s| s.autofilter.clone()) else {
+        let Some(f) = self.filter(si).cloned() else {
             return;
         };
         let last = self
@@ -1111,17 +1089,7 @@ impl Book {
         }
         // Rows below what is used are shown.
         if last < f.range.end.row {
-            let below: Vec<u32> = self
-                .model
-                .sheet(si)
-                .map(|s| {
-                    s.rows
-                        .range(last + 1..=f.range.end.row)
-                        .filter(|(_, l)| l.hidden)
-                        .map(|(i, _)| *i)
-                        .collect()
-                })
-                .unwrap_or_default();
+            let below = self.hidden_lines(si, false, last + 1, f.range.end.row);
             for row in below {
                 changed |= self.hide(si, false, row, false);
             }
@@ -1229,9 +1197,9 @@ impl Book {
             for (row, pass) in rows {
                 changed |= self.hide(si, false, row, !pass);
             }
-            if let Some(sh) = self.model.sheet(si) {
+            if si < self.sheets.len() {
                 self.advanced.insert(
-                    sh.uid.get(),
+                    self.uid(si),
                     RangeRef::new(CellRef::new(list.start.row + 1, list.start.col), list.end),
                 );
             }

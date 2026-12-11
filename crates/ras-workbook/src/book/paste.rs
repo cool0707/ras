@@ -197,9 +197,7 @@ impl Book {
                 RangeRef::parse(&m.range().replace('$', "")).is_none_or(|m| !m.intersects(&r))
             });
         }
-        if let Some(sh) = self.model.sheet_mut(si) {
-            sh.merges.retain(|m| !m.intersects(&r));
-        }
+        self.reshaped(si);
     }
 
     /// Merges the cells of `r`.
@@ -211,9 +209,7 @@ impl Book {
         if let Ok(ws) = self.file.sheet_mut(si) {
             ws.add_merge_cells(r.a1());
         }
-        if let Some(sh) = self.model.sheet_mut(si) {
-            sh.merges.push(r);
-        }
+        self.reshaped(si);
     }
 
     /// `Range.Copy Destination`: the cells of `from` (on sheet `si`) with their formats, into the
@@ -267,7 +263,7 @@ impl Book {
         let content = p.what.formulas() || p.what.values();
         let formats = p.what.styles() || p.what.number_formats();
         let mut cells: BTreeMap<CellRef, Source> = BTreeMap::new();
-        if content && let Some(sh) = self.model.sheet(si) {
+        if content && let Some(sh) = self.sheets.get(si) {
             for (at, c) in self.stored_in(si, from) {
                 let e = cells.entry(at).or_default();
                 e.shown = c.value.clone();
@@ -342,11 +338,7 @@ impl Book {
             self.unmerge(ti, target);
         }
 
-        let source = self
-            .model
-            .sheet(si)
-            .map(|s| s.name.clone())
-            .unwrap_or_default();
+        let source = self.sheet_name(si).unwrap_or_default().to_string();
         // A formula of the source as it is pasted at `t`: its relative references moved (rows
         // and columns swapped when transposing).
         let moved = |f: &gm::Formula, at: CellRef, t: CellRef| -> gm::Formula {
@@ -384,7 +376,7 @@ impl Book {
                         }
                         _ => self.paste_operation(ti, t, &src.shown, p.op),
                     }
-                } else if ti < self.model.sheets.len() {
+                } else if ti < self.sheets.len() {
                     match &src.own {
                         Some(c) if p.what.formulas() && c.formula.is_some() => {
                             let formula = moved(c.formula.as_ref().expect("checked"), at, t);
@@ -510,7 +502,7 @@ impl Book {
 
     fn paste_operation(&mut self, ti: usize, t: CellRef, v: &Value, op: PasteOp) {
         let Value::Number(n) = v.scalar() else { return };
-        if ti >= self.model.sheets.len() {
+        if ti >= self.sheets.len() {
             return;
         }
         let old = self.stored(ti, t);
@@ -558,7 +550,7 @@ impl Book {
     /// to what the cell has, `=(<its formula>)+(<formula>)` or `=<its number>+(<formula>)` (an
     /// empty cell as 0). Text and other values are left as they are.
     fn paste_operation_formula(&mut self, ti: usize, t: CellRef, formula: &str, op: PasteOp) {
-        if ti >= self.model.sheets.len() {
+        if ti >= self.sheets.len() {
             return;
         }
         let old = self.stored(ti, t);
@@ -639,16 +631,8 @@ impl Book {
             to.row as i64 - from.start.row as i64,
             to.col as i64 - from.start.col as i64,
         );
-        let source = self
-            .model
-            .sheet(si)
-            .map(|s| s.name.clone())
-            .unwrap_or_default();
-        let dest = self
-            .model
-            .sheet(ti)
-            .map(|s| s.name.clone())
-            .unwrap_or_default();
+        let source = self.sheet_name(si).unwrap_or_default().to_string();
+        let dest = self.sheet_name(ti).unwrap_or_default().to_string();
         let edit = if si == ti {
             Edit::Move {
                 from,
@@ -675,7 +659,7 @@ impl Book {
         self.unmerge(si, from);
         self.reset_styles(ti, target);
         self.unmerge(ti, target);
-        if ti < self.model.sheets.len() {
+        if ti < self.sheets.len() {
             self.unstore_range(ti, target);
             for (at, mut c) in cells {
                 let Some(t) = at.offset(dr, dc) else { continue };
@@ -737,7 +721,7 @@ impl Book {
         for i in [si, ti] {
             // (Laid out again: what they spilled over is drawn again.)
             self.log_spills(i);
-            if let Some(sh) = self.model.sheet_mut(i) {
+            if let Some(sh) = self.sheets.get_mut(i) {
                 sh.spill.clear();
                 sh.spill_ranges.clear();
             }

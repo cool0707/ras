@@ -167,10 +167,7 @@ impl Book {
                 }
             }
         }
-        let merges: Vec<RangeRef> = match self.model.sheet(si) {
-            Some(sh) => sh.merges.clone(),
-            None => Vec::new(),
-        };
+        let merges: Vec<RangeRef> = self.merges(si).to_vec();
         let lo = if columns { r.start.col } else { r.start.row };
         let hi = if columns { r.end.col } else { r.end.row };
         let hidden: BTreeSet<u32> = {

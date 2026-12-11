@@ -276,7 +276,7 @@ impl Book {
     /// `copy_name`, the names `taken` being taken too.
     fn copy_name_among(&self, old: &str, keep: bool, taken: &[String]) -> String {
         let free =
-            |n: &str| self.model.sheet_index(n).is_none() && !taken.iter().any(|t| same_name(t, n));
+            |n: &str| self.sheet_index(n).is_none() && !taken.iter().any(|t| same_name(t, n));
         if keep && free(old) {
             return old.to_string();
         }
@@ -314,7 +314,7 @@ impl Book {
 
     /// The name `name` as a formula on sheet `si` sees it: the sheet's own, else the workbook's.
     fn name_seen(&self, name: &str, si: usize) -> Option<&gridcraft_model::DefinedName> {
-        let names = &self.model.names;
+        let names = self.defined();
         names
             .iter()
             .find(|n| n.scope == Some(si) && same_name(&n.name, name))
@@ -357,7 +357,7 @@ impl Book {
             )
         };
         let outside =
-            |n: &str| !members.contains(&n.to_lowercase()) && self.model.sheet_index(n).is_some();
+            |n: &str| !members.contains(&n.to_lowercase()) && self.sheet_index(n).is_some();
         // What the uses of a formula or a name need.
         let check = |u: &Uses, by: Option<&str>| -> std::result::Result<(), String> {
             if let Some((a, b)) = u.spans.iter().find(|(a, b)| {
@@ -447,7 +447,7 @@ impl Book {
                 anywhere.extend(u.names);
             }
         }
-        for d in &self.model.names {
+        for d in self.defined() {
             anywhere.extend(Uses::of(&d.formula, "").names);
         }
         let renamed: HashMap<String, String> = olds
@@ -463,7 +463,7 @@ impl Book {
             },
         };
         let mut out = Vec::new();
-        for d in &self.model.names {
+        for d in self.defined() {
             let local = match d.scope {
                 Some(s) => match sis.iter().position(|&x| x == s) {
                     Some(k) => Some(k),
@@ -514,7 +514,7 @@ impl Book {
         let mut seen: HashSet<(usize, CellRef)> = HashSet::new();
         let mut values = Vec::new();
         for (sheet, r) in reads {
-            let Some(si) = self.model.sheet_index(sheet) else {
+            let Some(si) = self.sheet_index(sheet) else {
                 continue;
             };
             let Some(k) = names.iter().position(|n| same_name(n, sheet)) else {
@@ -588,7 +588,7 @@ impl Book {
                 }
             }
         }
-        let named = self.model.names.iter().any(|d| {
+        let named = self.defined().iter().any(|d| {
             !d.scope.is_some_and(|s| sis.contains(&s))
                 && gridcraft_formula::parse(&d.formula).is_ok_and(|e| hard(&e, false))
         });
@@ -661,7 +661,7 @@ impl Book {
             Some(new) if new != n => Some(new.clone()),
             Some(_) => None,
             None => match number {
-                Some(k) if from.model.sheet_index(n).is_some() => Some(format!("[{k}]{n}")),
+                Some(k) if from.sheet_index(n).is_some() => Some(format!("[{k}]{n}")),
                 _ => None,
             },
         };
@@ -920,7 +920,9 @@ impl Book {
             self.link_left(&sis, to, sheets, news);
         }
         for &si in sis.iter().rev() {
-            self.model.names.retain(|n| n.scope != Some(si));
+            let mut names = self.defined().to_vec();
+            names.retain(|n| n.scope != Some(si));
+            self.set_defined(names);
             self.delete_sheet(si)?;
         }
         Ok(())
@@ -972,8 +974,9 @@ impl Book {
             }
         }
         let mut names_changed = false;
-        for i in 0..self.model.names.len() {
-            let d = &self.model.names[i];
+        let mut defined = self.defined().to_vec();
+        for i in 0..defined.len() {
+            let d = &defined[i];
             if d.scope.is_some_and(|s| sis.contains(&s)) {
                 continue;
             }
@@ -986,8 +989,11 @@ impl Book {
                 continue;
             }
             Uses::reads(&before, &is_moved, &mut reads);
-            self.model.names[i].formula = gridcraft_formula::print(&e);
+            defined[i].formula = gridcraft_formula::print(&e);
             names_changed = true;
+        }
+        if names_changed {
+            self.set_defined(defined);
         }
         if cells.is_empty() && !names_changed {
             return;

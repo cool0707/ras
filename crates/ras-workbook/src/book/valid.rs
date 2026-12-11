@@ -181,7 +181,7 @@ impl Book {
     /// The cells of the sheet with a value its rules do not allow ("無効データのマーク"): `[r, c]`.
     pub(crate) fn invalid_cells(&mut self, si: usize, rules: &[Validation]) -> Vec<Json> {
         self.flush();
-        let mut cells: Vec<CellRef> = match self.model.sheet(si) {
+        let mut cells: Vec<CellRef> = match self.sheets.get(si) {
             Some(_) => self
                 .stored_at(si, super::grid::WHOLE)
                 .into_iter()

@@ -450,7 +450,7 @@ impl Book {
         if let Ok(e) = parse_linked(&fmla::from_file(text)) {
             e.walk(&mut |x| {
                 if let Expr::Name(n) = x
-                    && let Some(d) = self.model.name(n, si)
+                    && let Some(d) = self.about().name(n, si)
                 {
                     out.extend(link_refs(&d.formula).into_iter().map(|(_, n)| n - 1));
                 }
@@ -464,10 +464,7 @@ impl Book {
         self.kept_formulas()
             .iter()
             .any(|(_, _, t, _)| link_refs(t).iter().any(|(_, n)| *n == i + 1))
-            || self
-                .model
-                .names
-                .iter()
+            || self.defined().iter()
                 .any(|d| link_refs(&d.formula).iter().any(|(_, n)| *n == i + 1))
     }
 
@@ -493,13 +490,15 @@ impl Book {
             }
         }
         let mut changed = false;
-        for d in &mut self.model.names {
+        let mut defined = self.defined().to_vec();
+        for d in &mut defined {
             if !link_refs(&d.formula).is_empty() {
                 d.formula = renumber(&d.formula, f);
                 changed = true;
             }
         }
         if changed {
+            self.set_defined(defined);
             self.rebuild_all();
         }
     }
@@ -536,7 +535,8 @@ impl Book {
             .filter(|&i| !self.links.list[i].changed_to)
             .collect();
         let mut changed = false;
-        for d in &mut self.model.names {
+        let mut defined = self.defined().to_vec();
+        for d in &mut defined {
             if !link_refs(&d.formula)
                 .iter()
                 .any(|(_, n)| gone.contains(&(n - 1)))
@@ -565,6 +565,7 @@ impl Book {
             changed = true;
         }
         if changed {
+            self.set_defined(defined);
             self.rebuild_all();
         }
         for &i in ids.iter().rev() {
@@ -882,7 +883,7 @@ impl Book {
                     _ => Expr::Ref(r),
                 }
             }
-            Expr::Name(n) => match self.model.name(&n, si) {
+            Expr::Name(n) => match self.about().name(&n, si) {
                 Some(d) if depth < 8 && !link_refs(&d.formula).is_empty() => {
                     match parse_linked(&d.formula) {
                         Ok(inner) => Expr::Paren(Box::new(self.substitute(

@@ -2,17 +2,18 @@
 //!
 //! The file (`umya_spreadsheet::Workbook`) holds the cells: what they hold (a constant, or the
 //! last result of a formula), their formats and, with each formula the engine calculates, that
-//! formula as the engine parsed it (`CellFormula::parsed`, a `gm::Formula`). The engine's model
-//! (`Book::model`) has no cells: it keeps what is not a cell (the sheets, the names, the tables,
-//! the merged cells, the hidden rows, the filters) and what dynamic arrays spill.
+//! formula as the engine parsed it (`CellFormula::parsed`, a `gm::Formula`). What is not a cell
+//! (the sheets, the names, the tables, the merged cells, the hidden rows, the filters) the
+//! engine asks too, and is answered from the file (`beside`): there is no model of the
+//! workbook but the file. What dynamic arrays spill is kept beside the file.
 //!
 //! * A *stored* cell is one with a value or a formula the engine calculates. A cell of the file
-//!   that has only a format is not one, as it never was in the model.
+//!   that has only a format is not one, as it never was to the engine.
 //! * A formula of the file without a parsed formula is one the engine does not calculate (it
 //!   uses another workbook, a function the engine has not...): the cell is a constant to the
 //!   engine, its saved value, and the file keeps its formula.
 //! * The cells an array spills into hold nothing in the file while the workbook is open: their
-//!   values are in the model's `spill`, and are written into the file when it is saved
+//!   values are kept beside the file (`Beside::spill`), and are written into the file when it is saved
 //!   (`Book::store`) and taken out again after.
 //! * The text of a parsed formula in the file is the one read or entered; it is written again
 //!   from the parsed formula when the file is saved, since how it is saved (as a dynamic array
@@ -21,13 +22,14 @@
 //!   the cells ([`Extra`]): the file has what they are saved as.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use gridcraft_calc::{CellView, Cells, FormulaData};
-use gridcraft_core::{Array, CellError, CellRef, RangeRef, Value};
+use gridcraft_core::{Array, CellError, CellRef, DateSystem, RangeRef, Value};
 use gridcraft_model as gm;
 use umya_spreadsheet::{Cell, CellFormula, CellFormulaValues, CellRawValue, Workbook};
 
+use super::beside::{About, Beside};
 use super::{Book, at_of, coord, error_of, error_to, fmla};
 
 /// Every cell of a sheet.
@@ -198,16 +200,20 @@ pub(super) fn file_formula(f: &Arc<gm::Formula>) -> CellFormula {
 /// The cells of the workbook for the engine: those of the file, with the model for the rest.
 pub(super) struct Grid<'a> {
     pub file: &'a mut Workbook,
-    pub model: &'a mut gm::Workbook,
+    pub sheets: &'a mut Vec<Beside>,
+    pub names: &'a OnceLock<Vec<gm::DefinedName>>,
     pub extra: &'a mut Extra,
+    pub date_system: DateSystem,
 }
 
 /// [`Grid`] to read only.
 #[derive(Clone, Copy)]
 pub(super) struct GridRef<'a> {
     pub file: &'a Workbook,
-    pub model: &'a gm::Workbook,
+    pub sheets: &'a [Beside],
+    pub names: &'a OnceLock<Vec<gm::DefinedName>>,
     pub extra: &'a Extra,
+    pub date_system: DateSystem,
 }
 
 impl<'a> GridRef<'a> {
@@ -256,7 +262,7 @@ impl<'a> GridRef<'a> {
             .map(|(c0, r0, c1, r1)| {
                 RangeRef::new(CellRef::new(r0 - 1, c0 - 1), CellRef::new(r1 - 1, c1 - 1))
             });
-        for area in self.model.sheet(si)?.spill_ranges.values() {
+        for area in self.sheets.get(si)?.spill_ranges.values() {
             r = Some(r.map_or(*area, |x| x.union(area)));
         }
         r
@@ -275,10 +281,64 @@ impl<'a> GridRef<'a> {
                 return v;
             }
         }
-        self.model
-            .sheet(si)
+        self.sheets
+            .get(si)
             .and_then(|s| s.spill.get(&at).cloned())
             .unwrap_or_default()
+    }
+
+    /// What the workbook has besides its cells.
+    #[inline]
+    pub(super) fn about(&self) -> About<'a> {
+        About {
+            file: self.file,
+            sheets: self.sheets,
+            names: self.names,
+        }
+    }
+
+    fn spilled(&self, si: usize, c: CellRef) -> Option<Value> {
+        self.sheets.get(si)?.spill.get(&c).cloned()
+    }
+
+    /// Values outside the range are not walked: with fewer rows in the range than spilled
+    /// values, each row is looked up on its own.
+    fn walk_spilled(&self, si: usize, range: RangeRef, f: &mut dyn FnMut(CellRef, &Value) -> bool) {
+        let Some(sh) = self.sheets.get(si) else { return };
+        if sh.spill.is_empty() {
+            return;
+        }
+        if (range.height() as usize) < sh.spill.len() {
+            if range.height() == 1 || sh.spill.range(range.start..=range.end).next().is_some() {
+                'rows: for row in range.start.row..=range.end.row {
+                    let cols = CellRef::new(row, range.start.col)..=CellRef::new(row, range.end.col);
+                    for (c, v) in sh.spill.range(cols) {
+                        if !f(*c, v) {
+                            break 'rows;
+                        }
+                    }
+                }
+            }
+        } else {
+            for (c, v) in sh.spill.range(range.start..=range.end) {
+                if range.contains(*c) && !f(*c, v) {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn spill_area(&self, si: usize, anchor: CellRef) -> Option<RangeRef> {
+        self.sheets.get(si)?.spill_ranges.get(&anchor).copied()
+    }
+
+    fn walk_spill_areas(&self, si: usize, f: &mut dyn FnMut(CellRef, RangeRef) -> bool) {
+        let Some(sh) = self.sheets.get(si) else { return };
+        for (anchor, area) in &sh.spill_ranges {
+            if !f(*anchor, *area) {
+                break;
+            }
+        }
     }
 }
 
@@ -286,7 +346,7 @@ macro_rules! reads {
     () => {
         #[inline]
         fn outline(&self) -> &gm::Workbook {
-            self.model
+            unimplemented!("STUB")
         }
         #[inline]
         fn cell(&self, sheet: usize, c: CellRef, f: &mut dyn FnMut(CellView<'_>)) {
@@ -306,7 +366,7 @@ macro_rules! reads {
         }
         #[inline]
         fn spilled(&self, sheet: usize, c: CellRef) -> Option<Value> {
-            Cells::spilled(&*self.model, sheet, c)
+            self.view().spilled(sheet, c)
         }
         #[inline]
         fn walk_spilled(
@@ -315,15 +375,15 @@ macro_rules! reads {
             range: RangeRef,
             f: &mut dyn FnMut(CellRef, &Value) -> bool,
         ) {
-            Cells::walk_spilled(&*self.model, sheet, range, f);
+            self.view().walk_spilled(sheet, range, f);
         }
         #[inline]
         fn spill_area(&self, sheet: usize, anchor: CellRef) -> Option<RangeRef> {
-            Cells::spill_area(&*self.model, sheet, anchor)
+            self.view().spill_area(sheet, anchor)
         }
         #[inline]
         fn walk_spill_areas(&self, sheet: usize, f: &mut dyn FnMut(CellRef, RangeRef) -> bool) {
-            Cells::walk_spill_areas(&*self.model, sheet, f);
+            self.view().walk_spill_areas(sheet, f);
         }
         #[inline]
         fn value(&self, sheet: usize, c: CellRef) -> Value {
@@ -344,8 +404,10 @@ impl Grid<'_> {
     fn view(&self) -> GridRef<'_> {
         GridRef {
             file: self.file,
-            model: self.model,
+            sheets: self.sheets,
+            names: self.names,
             extra: self.extra,
+            date_system: self.date_system,
         }
     }
 }
@@ -407,15 +469,30 @@ impl Cells for Grid<'_> {
     }
 
     fn set_spill(&mut self, sheet: usize, anchor: CellRef, area: RangeRef, values: &Array) {
-        Cells::set_spill(self.model, sheet, anchor, area, values);
+        let Some(sh) = self.sheets.get_mut(sheet) else {
+            return;
+        };
+        for (index, cell) in area.iter().enumerate() {
+            if cell != anchor {
+                sh.spill
+                    .insert(cell, values.data.get(index).cloned().unwrap_or_default());
+            }
+        }
+        sh.spill_ranges.insert(anchor, area);
     }
 
     fn remove_spill(&mut self, sheet: usize, anchor: CellRef) -> Option<RangeRef> {
-        Cells::remove_spill(self.model, sheet, anchor)
+        let sh = self.sheets.get_mut(sheet)?;
+        let area = sh.spill_ranges.remove(&anchor)?;
+        sh.clear_spill(area);
+        Some(area)
     }
 
     fn clear_spills(&mut self, sheet: usize) {
-        Cells::clear_spills(self.model, sheet);
+        if let Some(sh) = self.sheets.get_mut(sheet) {
+            sh.spill.clear();
+            sh.spill_ranges.clear();
+        }
     }
 }
 
@@ -425,22 +502,34 @@ macro_rules! grid {
     ($book:expr) => {
         $crate::book::grid::Grid {
             file: &mut $book.file,
-            model: &mut $book.model,
+            sheets: &mut $book.sheets,
+            names: &$book.names_read,
             extra: &mut $book.extra,
+            date_system: $book.date_system,
         }
     };
 }
 pub(super) use grid;
 
+/// The same to read only.
+macro_rules! view {
+    ($book:expr) => {
+        $crate::book::grid::GridRef {
+            file: &$book.file,
+            sheets: &$book.sheets,
+            names: &$book.names_read,
+            extra: &$book.extra,
+            date_system: $book.date_system,
+        }
+    };
+}
+pub(super) use view;
+
 impl Book {
     /// The cells of the workbook to read.
     #[inline]
     pub(super) fn cells_ref(&self) -> GridRef<'_> {
-        GridRef {
-            file: &self.file,
-            model: &self.model,
-            extra: &self.extra,
-        }
+        view!(self)
     }
 
     /// The stored cell at `at` (its value, and the formula the engine calculates).

@@ -1423,9 +1423,7 @@ impl Book {
             .collect();
         // The ranges dynamic-array formulas spill into (not legacy arrays, `{=...}`): Excel
         // draws a border around them while one of their cells is selected.
-        let spills: Vec<Json> = self
-            .model
-            .sheet(si)
+        let spills: Vec<Json> = self.sheets.get(si)
             .map(|s| {
                 s.spill_ranges
                     .iter()
@@ -1439,10 +1437,7 @@ impl Book {
             })
             .unwrap_or_default();
         // The columns the filter filters by now, for the buttons of its headings.
-        let filter_columns: serde_json::Map<String, Json> = self
-            .model
-            .sheet(si)
-            .and_then(|s| s.autofilter.as_ref())
+        let filter_columns: serde_json::Map<String, Json> = self.filter(si)
             .map(|f| {
                 f.criteria
                     .iter()

@@ -833,7 +833,7 @@ impl Book {
                 }
                 let needle = rule.text.to_lowercase();
                 let today = (gridcraft_calc::now_serial().floor() as i64) - 25569;
-                let date1904 = self.model.date_system == DateSystem::D1904;
+                let date1904 = self.date_system == DateSystem::D1904;
                 for (at, v) in cells.iter().zip(vals) {
                     let mut operand = |i: usize| -> Value {
                         match formulas.get(i) {

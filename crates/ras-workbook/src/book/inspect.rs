@@ -88,7 +88,7 @@ impl Book {
         self.check_sheet(si)?;
         self.flush();
         let mut at: Vec<CellRef> = self.stored_at(si, r);
-        if let Some(sh) = self.model.sheet(si) {
+        if let Some(sh) = self.sheets.get(si) {
             for (c, v) in sh.spill.iter() {
                 if r.contains(*c) && !v.is_empty() {
                     at.push(*c);
@@ -103,7 +103,7 @@ impl Book {
         self.check_sheet(si)?;
         self.flush();
         let mut at: Vec<CellRef> = Vec::new();
-        if let Some(sh) = self.model.sheet(si) {
+        if let Some(sh) = self.sheets.get(si) {
             for c in list {
                 let filled =
                     self.stored(si, *c).is_some() || sh.spill.get(c).is_some_and(|v| !v.is_empty());
@@ -121,7 +121,7 @@ impl Book {
         self.check_sheet(si)?;
         self.flush();
         let mut at: Vec<CellRef> = Vec::new();
-        if let Some(sh) = self.model.sheet(si) {
+        if let Some(sh) = self.sheets.get(si) {
             for c in list {
                 let filled =
                     self.stored(si, *c).is_some() || sh.spill.get(c).is_some_and(|v| !v.is_empty());

@@ -921,10 +921,10 @@ impl Book {
                 values.extend(stored.into_iter().map(Val::Num));
             }
             "mergecells" => {
-                let sh = self.model.sheet(si).expect("checked");
-                return Ok(if sh.merges.iter().any(|m| m.contains_range(&r)) {
+                let merges = self.merges(si);
+                return Ok(if merges.iter().any(|m| m.contains_range(&r)) {
                     Some(Val::Bool(true))
-                } else if sh.merges.iter().any(|m| m.intersects(&r)) {
+                } else if merges.iter().any(|m| m.intersects(&r)) {
                     None
                 } else {
                     Some(Val::Bool(false))
@@ -1126,9 +1126,7 @@ impl Book {
 
     /// `Range.MergeArea`: the merged cell a cell is part of (the cell itself when it is not).
     pub fn merge_area(&self, si: usize, at: CellRef) -> RangeRef {
-        self.model
-            .sheet(si)
-            .and_then(|s| s.merge_at(at))
+        self.merges(si).iter().find(|m| m.contains(at)).copied()
             .unwrap_or(RangeRef::cell(at))
     }
 
