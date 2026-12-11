@@ -441,7 +441,9 @@ impl El<'_> {
 }
 
 /// The element tree of `doc`. The children of the elements named in `flat` (local names) are
-/// not read (the cells of a sheet are read on their own). None when the tags do not nest.
+/// not read (the cells of a sheet are read on their own). None when the tags do not nest, but
+/// for HTML's line break without an end (`<br>` in VML's text boxes, as Excel 2007 and others
+/// write them), read as an empty element.
 pub fn tree<'a>(doc: &'a str, flat: &[&str]) -> Option<El<'a>> {
     let mut stack: Vec<El<'a>> = Vec::new();
     // Inside an element of `flat`: its name and how deep elements of that name nest.
@@ -468,6 +470,17 @@ pub fn tree<'a>(doc: &'a str, flat: &[&str]) -> Option<El<'a>> {
             }
         }
         if tag.is_close() {
+            while stack
+                .last()
+                .is_some_and(|el| el.name != tag.name && el.local().eq_ignore_ascii_case("br"))
+            {
+                // What was read after it comes after it.
+                let mut br = stack.pop()?;
+                let after = std::mem::take(&mut br.children);
+                let parent = stack.last_mut()?;
+                parent.children.push(br);
+                parent.children.extend(after);
+            }
             let mut el = stack.pop()?;
             if el.name != tag.name {
                 return None;
@@ -632,6 +645,21 @@ mod tests {
         let tag = tags(doc, 0).next().unwrap();
         assert_eq!(tag.attr("name").as_deref(), Some("S"));
         assert_eq!(tag.attr("x:name").as_deref(), Some("other"));
+    }
+
+    #[test]
+    fn a_line_break_without_an_end_is_an_empty_element() {
+        let doc =
+            "<v:textbox><div><font>a<br>b<BR><span>c</span>d</font></div><div>e</div></v:textbox>";
+        let root = tree(doc, &[]).unwrap();
+        let font = root.child("div").and_then(|d| d.child("font")).unwrap();
+        let names: Vec<&str> = font.children.iter().map(|c| c.name).collect();
+        assert_eq!(names, ["br", "BR", "span"]);
+        assert!(font.children[0].children.is_empty());
+        assert_eq!(&doc[font.children[0].open.clone()], "<br>");
+        assert_eq!(root.children.len(), 2);
+        // Other elements still have to nest.
+        assert!(tree("<a><b></a>", &[]).is_none());
     }
 
     #[test]
