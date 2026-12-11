@@ -87,13 +87,8 @@ impl Book {
     pub fn cells(&mut self, si: usize, r: RangeRef) -> Result<Vec<CellInfo>> {
         self.check_sheet(si)?;
         self.flush();
-        let mut at: Vec<CellRef> = Vec::new();
-        if let Some(sh) = self.model.sheet(si) {
-            for (c, cell) in sh.cells.iter() {
-                if r.contains(c) && (cell.formula.is_some() || !cell.value.is_empty()) {
-                    at.push(c);
-                }
-            }
+        let mut at: Vec<CellRef> = self.stored_at(si, r);
+        if let Some(sh) = self.sheets.get(si) {
             for (c, v) in sh.spill.iter() {
                 if r.contains(*c) && !v.is_empty() {
                     at.push(*c);
@@ -108,12 +103,10 @@ impl Book {
         self.check_sheet(si)?;
         self.flush();
         let mut at: Vec<CellRef> = Vec::new();
-        if let Some(sh) = self.model.sheet(si) {
+        if let Some(sh) = self.sheets.get(si) {
             for c in list {
-                let filled = sh
-                    .cell(*c)
-                    .is_some_and(|cell| cell.formula.is_some() || !cell.value.is_empty())
-                    || sh.spill.get(c).is_some_and(|v| !v.is_empty());
+                let filled =
+                    self.stored(si, *c).is_some() || sh.spill.get(c).is_some_and(|v| !v.is_empty());
                 if filled {
                     at.push(*c);
                 }
@@ -128,12 +121,10 @@ impl Book {
         self.check_sheet(si)?;
         self.flush();
         let mut at: Vec<CellRef> = Vec::new();
-        if let Some(sh) = self.model.sheet(si) {
+        if let Some(sh) = self.sheets.get(si) {
             for c in list {
-                let filled = sh
-                    .cell(*c)
-                    .is_some_and(|cell| cell.formula.is_some() || !cell.value.is_empty())
-                    || sh.spill.get(c).is_some_and(|v| !v.is_empty());
+                let filled =
+                    self.stored(si, *c).is_some() || sh.spill.get(c).is_some_and(|v| !v.is_empty());
                 if filled {
                     at.push(*c);
                 }
@@ -161,12 +152,7 @@ impl Book {
         let mut out = Vec::with_capacity(at.len());
         for c in at {
             // (Or one of the file the engine keeps by its value: one that uses another workbook...)
-            let has_formula = self
-                .model
-                .sheet(si)
-                .and_then(|s| s.cell(c))
-                .is_some_and(|x| x.formula.is_some())
-                || self.kept_formula(si, c).is_some();
+            let has_formula = self.has_formula(si, c) || self.kept_formula(si, c).is_some();
             let text_of = |v: Val| match v {
                 Val::Text(s) => s,
                 _ => String::new(),
@@ -292,8 +278,8 @@ impl Book {
         self.flush();
         let used_range = self.used_range(si);
         let (mut cell_count, mut formula_count) = (0, 0);
-        if let Some(sh) = self.model.sheet(si).filter(|_| counted) {
-            for (at, cell) in sh.cells.iter() {
+        if counted {
+            for (at, cell) in self.stored_all(si) {
                 if cell.formula.is_some() || self.kept_formula(si, at).is_some() {
                     formula_count += 1;
                     cell_count += 1;

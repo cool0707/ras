@@ -35,9 +35,6 @@ pub struct SavedLines {
     columns: Option<Vec<umya_spreadsheet::Column>>,
     /// The rows (1-based), with what the sheet has of each (None: nothing).
     rows: Vec<(u32, Option<Box<umya_spreadsheet::Row>>)>,
-    /// What the workbook calculated has of them (hidden or not): every column, or the rows
-    /// (0-based).
-    lines: Vec<(u32, Option<gm::LineInfo>)>,
 }
 
 impl SavedLines {
@@ -59,8 +56,6 @@ pub struct SavedFormulas {
 /// hidden, their groups, and the sizes the sheet gives the others.
 pub struct SavedSheetLines {
     si: usize,
-    rows: std::collections::BTreeMap<u32, gm::LineInfo>,
-    cols: std::collections::BTreeMap<u32, gm::LineInfo>,
     file_rows: Vec<(u32, Box<umya_spreadsheet::Row>)>,
     file_cols: Vec<umya_spreadsheet::Column>,
     format: umya_spreadsheet::SheetFormatProperties,
@@ -83,7 +78,6 @@ pub struct SavedFilter {
 pub struct SavedMerges {
     si: usize,
     file: Vec<umya_spreadsheet::Range>,
-    model: Vec<RangeRef>,
 }
 
 /// The formats of the cells of a range as they were ([`Book::save_styles`]).
@@ -216,23 +210,14 @@ impl Book {
 
     /// Whether one of the rows `lo..=hi` (`columns`: of the columns) of the sheet is hidden.
     pub fn lines_hidden(&self, si: usize, columns: bool, lo: u32, hi: u32) -> bool {
-        self.model.sheet(si).is_some_and(|sh| {
-            let lines = if columns { &sh.cols } else { &sh.rows };
-            lines.range(lo..=hi).any(|(_, l)| l.hidden)
-        })
+        !self.hidden_lines(si, columns, lo, hi).is_empty()
     }
 
     /// The sizes of the columns of the sheet (`columns`), or of its rows `rows` (0-based), as
     /// they are now, for [`Book::restore_lines`] to put them back after they were given others.
     pub fn save_lines(&self, si: usize, columns: bool, rows: &[u32]) -> SavedLines {
         let ws = self.file.sheet(si).ok();
-        let lines = match self.model.sheet(si) {
-            Some(sh) if columns => sh.cols.iter().map(|(i, l)| (*i, Some(*l))).collect(),
-            Some(sh) => rows.iter().map(|r| (*r, sh.rows.get(r).copied())).collect(),
-            None => Vec::new(),
-        };
         SavedLines {
-            lines,
             si,
             columns: columns.then(|| {
                 ws.map(|ws| ws.column_dimensions().to_vec())
@@ -254,39 +239,19 @@ impl Book {
     pub fn restore_lines(&mut self, saved: SavedLines) -> SavedLines {
         let rows: Vec<u32> = saved.rows.iter().map(|(r, _)| r - 1).collect();
         let now = self.save_lines(saved.si, saved.columns.is_some(), &rows);
-        // The lines hidden as they were (what SUBTOTAL leaves out is calculated again).
-        if let Some(sh) = self.model.sheet_mut(saved.si) {
-            let hidden = |l: Option<&gm::LineInfo>| l.is_some_and(|l| l.hidden);
-            let mut changed = false;
-            if saved.columns.is_some() {
-                let was: std::collections::BTreeMap<u32, gm::LineInfo> = saved
-                    .lines
-                    .iter()
-                    .filter_map(|(i, l)| l.map(|l| (*i, l)))
-                    .collect();
-                changed = sh
-                    .cols
-                    .keys()
-                    .chain(was.keys())
-                    .any(|i| hidden(sh.cols.get(i)) != hidden(was.get(i)));
-                sh.cols = was;
+        // The lines hidden now, to tell whether others are once they are put back.
+        let (si, columns) = (saved.si, saved.columns.is_some());
+        let hidden = |b: &Book| -> Vec<u32> {
+            if columns {
+                b.hidden_lines(si, true, 0, u32::MAX)
             } else {
-                for (r, l) in &saved.lines {
-                    changed |= hidden(sh.rows.get(r)) != hidden(l.as_ref());
-                    match l {
-                        Some(l) => {
-                            sh.rows.insert(*r, *l);
-                        }
-                        None => {
-                            sh.rows.remove(r);
-                        }
-                    }
-                }
+                rows.iter()
+                    .copied()
+                    .filter(|r| b.about().row_hidden(si, *r))
+                    .collect()
             }
-            if changed {
-                self.rebuild_values();
-            }
-        }
+        };
+        let was = hidden(self);
         if let Ok(ws) = self.file.sheet_mut(saved.si) {
             if let Some(columns) = saved.columns {
                 *ws.column_dimensions_mut() = columns;
@@ -303,6 +268,10 @@ impl Book {
                 }
             }
         }
+        if hidden(self) != was {
+            // (What SUBTOTAL leaves out is calculated again.)
+            self.rebuild_values();
+        }
         now
     }
 
@@ -310,15 +279,9 @@ impl Book {
     /// [`Book::restore_sheet_lines`] to put them back after an edit that may change any of
     /// them (a group made, folded or unfolded, the standard width, rows or columns fitted).
     pub fn save_sheet_lines(&self, si: usize) -> SavedSheetLines {
-        let (rows, cols) = match self.model.sheet(si) {
-            Some(sh) => (sh.rows.clone(), sh.cols.clone()),
-            None => Default::default(),
-        };
         let ws = self.file.sheet(si).ok();
         SavedSheetLines {
             si,
-            rows,
-            cols,
             file_rows: ws
                 .map(|ws| {
                     ws.row_dimensions_to_hashmap()
@@ -342,25 +305,17 @@ impl Book {
         let now = self.save_sheet_lines(saved.si);
         let SavedSheetLines {
             si,
-            rows,
-            cols,
             file_rows,
             file_cols,
             format,
         } = saved;
-        let hidden = |lines: &std::collections::BTreeMap<u32, gm::LineInfo>| -> Vec<u32> {
-            lines
-                .iter()
-                .filter(|(_, l)| l.hidden)
-                .map(|(i, _)| *i)
-                .collect()
+        let hidden = |b: &Book| {
+            (
+                b.hidden_lines(si, false, 0, u32::MAX),
+                b.hidden_lines(si, true, 0, u32::MAX),
+            )
         };
-        let mut changed = false;
-        if let Some(sh) = self.model.sheet_mut(si) {
-            changed = hidden(&sh.rows) != hidden(&rows) || hidden(&sh.cols) != hidden(&cols);
-            sh.rows = rows;
-            sh.cols = cols;
-        }
+        let was = hidden(self);
         if let Ok(ws) = self.file.sheet_mut(si) {
             *ws.column_dimensions_mut() = file_cols;
             let map = ws.row_dimensions_to_hashmap_mut();
@@ -368,7 +323,7 @@ impl Book {
             map.extend(file_rows);
             *ws.sheet_format_properties_mut() = format;
         }
-        if changed {
+        if hidden(self) != was {
             // (What SUBTOTAL leaves out is calculated again.)
             self.rebuild_values();
         }
@@ -379,7 +334,7 @@ impl Book {
     pub fn save_filter(&self, si: usize) -> SavedFilter {
         SavedFilter {
             si,
-            filter: self.model.sheet(si).and_then(|sh| sh.autofilter.clone()),
+            filter: self.filter(si).cloned(),
         }
     }
 
@@ -388,10 +343,7 @@ impl Book {
     /// before.
     pub fn restore_filter(&mut self, saved: SavedFilter) -> SavedFilter {
         let now = self.save_filter(saved.si);
-        if let Some(sh) = self.model.sheet_mut(saved.si) {
-            sh.autofilter = saved.filter;
-        }
-        self.store_filter(saved.si);
+        self.put_filter(saved.si, saved.filter);
         now
     }
 
@@ -406,9 +358,9 @@ impl Book {
             .map_or(range.start.row, |u| u.end.row)
             .max(
                 // (And the rows hidden below what is used, which it shows again.)
-                self.model
-                    .sheet(si)
-                    .and_then(|sh| sh.rows.range(..=range.end.row).next_back().map(|(r, _)| *r))
+                self.hidden_lines(si, false, 0, range.end.row)
+                    .last()
+                    .copied()
                     .unwrap_or(0),
             )
             .min(range.end.row);
@@ -432,10 +384,9 @@ impl Book {
     pub fn restore_refs(&mut self, saved: SavedFormulas) -> SavedFormulas {
         let mut before = SavedFormulas::default();
         for (si, at, f) in saved.cells.into_iter().rev() {
-            let Some(c) = self.model.sheet_mut(si).and_then(|sh| sh.cells.get_mut(at)) else {
+            let Some(now) = self.replace_formula(si, at, f) else {
                 continue;
             };
-            let now = std::mem::replace(&mut c.formula, f);
             before.cells.push((si, at, now));
             self.pending.push((si, at));
             if let Some(t) = &mut self.touched {
@@ -444,7 +395,8 @@ impl Book {
         }
         before.cells.reverse();
         if let Some(names) = saved.names {
-            before.names = Some(std::mem::replace(&mut self.model.names, names));
+            before.names = Some(self.defined().to_vec());
+            self.set_defined(names);
             self.names = Names::default();
             self.rebuild_all();
         }
@@ -575,16 +527,7 @@ impl Book {
     /// they were written to (values, formulas, texts with formats of their own, and the formats
     /// of the cells: what typing into a cell or clearing it changes).
     pub fn save_cells(&self, si: usize, r: RangeRef) -> Saved {
-        let model = self
-            .model
-            .sheet(si)
-            .map(|s| {
-                s.cells
-                    .iter_range(r)
-                    .map(|(at, c)| (at, c.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let model = self.stored_in(si, r);
         let file = match self.file.sheet(si) {
             Ok(ws) => self
                 .file_cells_in(si, r)
@@ -612,11 +555,6 @@ impl Book {
                 .sheet(si)
                 .map(|ws| ws.merge_cells().to_vec())
                 .unwrap_or_default(),
-            model: self
-                .model
-                .sheet(si)
-                .map(|s| s.merges.clone())
-                .unwrap_or_default(),
         }
     }
 
@@ -624,13 +562,11 @@ impl Book {
     /// they were just before, to put those back in turn (redo).
     pub fn restore_merges(&mut self, saved: SavedMerges) -> SavedMerges {
         let before = self.save_merges(saved.si);
-        let SavedMerges { si, file, model } = saved;
+        let SavedMerges { si, file } = saved;
         if let Ok(ws) = self.file.sheet_mut(si) {
             *ws.merge_cells_mut() = file;
         }
-        if let Some(sh) = self.model.sheet_mut(si) {
-            sh.merges = model;
-        }
+        self.reshaped(si);
         before
     }
 
@@ -647,17 +583,11 @@ impl Book {
         } = saved;
         let mut written: Vec<CellRef> = Vec::new();
         let mut drawn: Vec<CellRef> = self.file_cells_in(si, range);
-        if let Some(sh) = self.model.sheet_mut(si) {
-            let now: Vec<CellRef> = sh.cells.iter_range(range).map(|(at, _)| at).collect();
-            for at in now {
-                sh.remove_cell(at);
-                written.push(at);
-            }
-            for (at, cell) in model {
-                sh.set_cell(at, cell);
-                written.push(at);
-            }
+        for at in self.stored_at(si, range) {
+            self.extra.note(si, at, &Value::Empty);
+            written.push(at);
         }
+        // (The cells of the file hold what was stored: values, and formulas as parsed.)
         if let Ok(ws) = self.file.sheet_mut(si) {
             for at in &drawn {
                 ws.remove_cell(coord(*at));
@@ -666,6 +596,10 @@ impl Book {
                 drawn.push(at_of(&c));
                 ws.set_cell(c);
             }
+        }
+        for (at, cell) in model {
+            self.extra.note(si, at, &cell.value);
+            written.push(at);
         }
         written.sort_by_key(|at| (at.row, at.col));
         written.dedup();

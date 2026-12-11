@@ -316,7 +316,7 @@ impl Book {
         if let Some((_, rt)) = self.rich_in(si, RangeRef::cell(at)).into_iter().next() {
             return Ok(runs_json(&runs_of(&rt, self.file.theme())));
         }
-        let text = match self.model.sheet(si).and_then(|s| s.cell(at)) {
+        let text = match self.stored(si, at) {
             Some(c) if c.formula.is_none() => match &c.value {
                 gridcraft_core::Value::Text(t) => t.to_string(),
                 _ => return Ok(json!([])),
@@ -351,19 +351,16 @@ impl Book {
     pub fn set_rich(&mut self, si: usize, r: RangeRef, runs: &[RichRun]) -> Result<()> {
         self.check_sheet(si)?;
         let text = text_of(runs);
-        let cells: Vec<(CellRef, String)> = match self.model.sheet(si) {
-            Some(sh) => sh
-                .cells
-                .iter_range(r)
-                .filter(|(_, c)| c.formula.is_none())
-                .filter_map(|(at, c)| match &c.value {
-                    gridcraft_core::Value::Text(t) => Some((at, t.to_string())),
-                    _ => None,
-                })
-                .filter(|(_, t)| *t == text || format!("'{t}") == text)
-                .collect(),
-            None => Vec::new(),
-        };
+        let cells: Vec<(CellRef, String)> = self
+            .stored_in(si, r)
+            .into_iter()
+            .filter(|(_, c)| c.formula.is_none())
+            .filter_map(|(at, c)| match &c.value {
+                gridcraft_core::Value::Text(t) => Some((at, t.to_string())),
+                _ => None,
+            })
+            .filter(|(_, t)| *t == text || format!("'{t}") == text)
+            .collect();
         // (`'` typed before the text is not of it.)
         let unquoted = |runs: &[RichRun]| -> Vec<RichRun> {
             let mut out = runs.to_vec();

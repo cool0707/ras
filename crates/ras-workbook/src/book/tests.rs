@@ -1768,3 +1768,43 @@ fn saving_keeps_the_controls_of_the_file() {
     // (An id and an o:spid of one shape say the same.)
     assert_eq!(vml.matches("<v:shape ").count(), once.len(), "{vml}");
 }
+
+#[test]
+fn what_spills_is_saved_and_stays_spilled_while_the_workbook_is_open() {
+    let mut b = Book::new_book();
+    b.set_formulas(0, rng("F1"), &[vec![text("=SEQUENCE(3)")]], true)
+        .unwrap();
+    assert_eq!(read(&mut b, "F3", Read::Value2), num(3.0));
+    let bytes = b.to_bytes().unwrap();
+    assert_eq!(read(&mut b, "F3", Read::Value2), num(3.0));
+    let bytes2 = b.to_bytes().unwrap();
+    assert_eq!(bytes.len(), bytes2.len());
+    for volatile in [true, false] {
+        let mut c = Book::open_bytes_as(&bytes, volatile).unwrap();
+        assert_eq!(
+            read(&mut c, "F3", Read::Value2),
+            num(3.0),
+            "open {volatile}"
+        );
+        c.insert_cells(0, rng("5:5"), false, false).unwrap();
+        assert_eq!(
+            read(&mut c, "F3", Read::Value2),
+            num(3.0),
+            "insert below {volatile}"
+        );
+        c.insert_cells(0, rng("1:1"), false, false).unwrap();
+        assert_eq!(
+            read(&mut c, "F4", Read::Value2),
+            num(3.0),
+            "insert above {volatile}"
+        );
+        let again = c.to_bytes().unwrap();
+        let mut d = Book::open_bytes_as(&again, false).unwrap();
+        assert_eq!(
+            read(&mut d, "F4", Read::Value2),
+            num(3.0),
+            "saved {volatile}"
+        );
+        assert_eq!(read(&mut d, "F2", Read::Formula2), text("=SEQUENCE(3)"));
+    }
+}

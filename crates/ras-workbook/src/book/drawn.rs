@@ -103,9 +103,9 @@ impl Book {
     /// while they are what its file has. A page draws the objects of the other sheets from the
     /// model (`view::Edited`), and draws them again when the count is another.
     pub fn objects_rev(&self, si: usize) -> u64 {
-        self.model
-            .sheet(si)
-            .and_then(|s| self.objects_revs.get(&s.uid.get()))
+        self.sheets
+            .get(si)
+            .and_then(|s| self.objects_revs.get(&s.uid))
             .copied()
             .unwrap_or(0)
     }
@@ -123,7 +123,7 @@ impl Book {
 
     /// The objects of the sheet `si` are no longer what a file has ([`Book::objects_rev`]).
     pub fn objects_changed(&mut self, si: usize) {
-        if let Some(uid) = self.model.sheet(si).map(|s| s.uid.get()) {
+        if let Some(uid) = Some(self.uid(si)).filter(|u| *u != 0) {
             *self.objects_revs.entry(uid).or_insert(0) += 1;
         }
     }
@@ -167,7 +167,7 @@ impl Book {
         edits: &serde_json::Value,
     ) -> Result<serde_json::Value> {
         self.check_sheet(si)?;
-        let uid = self.model.sheet(si).expect("checked").uid.get();
+        let uid = self.uid(si);
         let name = self
             .file
             .sheet(si)
@@ -242,11 +242,11 @@ impl Book {
     /// starting with `order` last), those of sheets that are no longer there left out.
     pub(super) fn ops_for_file(&self) -> Result<Vec<Op>> {
         let name_of = |uid: u64| {
-            self.model
-                .sheets
+            self.sheets
                 .iter()
-                .find(|s| s.uid.get() == uid)
-                .map(|s| s.name.clone())
+                .position(|s| s.uid == uid)
+                .and_then(|si| self.sheet_name(si))
+                .map(str::to_string)
         };
         let with_sheet = |edit: &serde_json::Value, name: &str| -> Vec<serde_json::Value> {
             let list = match edit {

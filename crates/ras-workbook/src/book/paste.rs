@@ -197,9 +197,7 @@ impl Book {
                 RangeRef::parse(&m.range().replace('$', "")).is_none_or(|m| !m.intersects(&r))
             });
         }
-        if let Some(sh) = self.model.sheet_mut(si) {
-            sh.merges.retain(|m| !m.intersects(&r));
-        }
+        self.reshaped(si);
     }
 
     /// Merges the cells of `r`.
@@ -211,9 +209,7 @@ impl Book {
         if let Ok(ws) = self.file.sheet_mut(si) {
             ws.add_merge_cells(r.a1());
         }
-        if let Some(sh) = self.model.sheet_mut(si) {
-            sh.merges.push(r);
-        }
+        self.reshaped(si);
     }
 
     /// `Range.Copy Destination`: the cells of `from` (on sheet `si`) with their formats, into the
@@ -267,11 +263,11 @@ impl Book {
         let content = p.what.formulas() || p.what.values();
         let formats = p.what.styles() || p.what.number_formats();
         let mut cells: BTreeMap<CellRef, Source> = BTreeMap::new();
-        if content && let Some(sh) = self.model.sheet(si) {
-            for (at, c) in sh.cells.iter_range(from) {
+        if content && let Some(sh) = self.sheets.get(si) {
+            for (at, c) in self.stored_in(si, from) {
                 let e = cells.entry(at).or_default();
                 e.shown = c.value.clone();
-                e.own = Some(c.clone());
+                e.own = Some(c);
             }
             for (at, v) in sh
                 .spill
@@ -309,15 +305,9 @@ impl Book {
 
         // The cells pasted on that the source has nothing for.
         if content && p.op == PasteOp::None && !p.skip_blanks {
-            let gone: Vec<CellRef> = self
-                .model
-                .sheet(ti)
-                .map(|s| s.cells.iter_range(target).map(|(at, _)| at).collect())
-                .unwrap_or_default();
-            if let Some(sh) = self.model.sheet_mut(ti) {
-                for at in &gone {
-                    sh.remove_cell(*at);
-                }
+            let gone: Vec<CellRef> = self.stored_at(ti, target);
+            for at in &gone {
+                self.unstore(ti, *at);
             }
             for at in gone {
                 self.touch(ti, at);
@@ -348,11 +338,7 @@ impl Book {
             self.unmerge(ti, target);
         }
 
-        let source = self
-            .model
-            .sheet(si)
-            .map(|s| s.name.clone())
-            .unwrap_or_default();
+        let source = self.sheet_name(si).unwrap_or_default().to_string();
         // A formula of the source as it is pasted at `t`: its relative references moved (rows
         // and columns swapped when transposing).
         let moved = |f: &gm::Formula, at: CellRef, t: CellRef| -> gm::Formula {
@@ -390,24 +376,23 @@ impl Book {
                         }
                         _ => self.paste_operation(ti, t, &src.shown, p.op),
                     }
-                } else if let Some(sh) = self.model.sheet_mut(ti) {
+                } else if ti < self.sheets.len() {
                     match &src.own {
                         Some(c) if p.what.formulas() && c.formula.is_some() => {
                             let formula = moved(c.formula.as_ref().expect("checked"), at, t);
-                            let style = sh.style_id(t);
-                            sh.set_cell(
+                            self.store_cell(
+                                ti,
                                 t,
                                 gm::Cell {
                                     value: Value::Empty,
                                     formula: Some(Arc::new(formula)),
-                                    style,
-                                    py: None,
+                                    ..Default::default()
                                 },
                             );
                         }
-                        _ if !src.shown.is_empty() => sh.set_value(t, src.shown.scalar()),
+                        _ if !src.shown.is_empty() => self.store_value(ti, t, src.shown.scalar()),
                         _ => {
-                            sh.remove_cell(t);
+                            self.unstore(ti, t);
                         }
                     }
                 }
@@ -517,10 +502,10 @@ impl Book {
 
     fn paste_operation(&mut self, ti: usize, t: CellRef, v: &Value, op: PasteOp) {
         let Value::Number(n) = v.scalar() else { return };
-        let Some(sh) = self.model.sheet_mut(ti) else {
+        if ti >= self.sheets.len() {
             return;
-        };
-        let old = sh.cell(t).cloned();
+        }
+        let old = self.stored(ti, t);
         match old {
             Some(c) if c.formula.is_some() => {
                 let f = c.formula.as_ref().expect("checked");
@@ -532,13 +517,13 @@ impl Book {
                 );
                 let mut formula = gm::Formula::new(&text);
                 formula.dynamic = f.dynamic;
-                sh.set_cell(
+                self.store_cell(
+                    ti,
                     t,
                     gm::Cell {
                         value: Value::Empty,
                         formula: Some(Arc::new(formula)),
-                        style: c.style,
-                        py: None,
+                        ..Default::default()
                     },
                 );
             }
@@ -556,7 +541,7 @@ impl Book {
                     PasteOp::Divide => Value::number(x / n),
                     PasteOp::None => return,
                 };
-                sh.set_value(t, y);
+                self.store_value(ti, t, y);
             }
         }
     }
@@ -565,10 +550,10 @@ impl Book {
     /// to what the cell has, `=(<its formula>)+(<formula>)` or `=<its number>+(<formula>)` (an
     /// empty cell as 0). Text and other values are left as they are.
     fn paste_operation_formula(&mut self, ti: usize, t: CellRef, formula: &str, op: PasteOp) {
-        let Some(sh) = self.model.sheet_mut(ti) else {
+        if ti >= self.sheets.len() {
             return;
-        };
-        let old = sh.cell(t).cloned();
+        }
+        let old = self.stored(ti, t);
         let left = match &old {
             Some(c) if c.formula.is_some() => {
                 format!("({})", c.formula.as_ref().expect("checked").text)
@@ -581,14 +566,13 @@ impl Book {
             },
         };
         let text = format!("{left}{}({formula})", op.symbol());
-        let style = sh.style_id(t);
-        sh.set_cell(
+        self.store_cell(
+            ti,
             t,
             gm::Cell {
                 value: Value::Empty,
                 formula: Some(Arc::new(gm::Formula::new(&text))),
-                style,
-                py: None,
+                ..Default::default()
             },
         );
     }
@@ -647,16 +631,8 @@ impl Book {
             to.row as i64 - from.start.row as i64,
             to.col as i64 - from.start.col as i64,
         );
-        let source = self
-            .model
-            .sheet(si)
-            .map(|s| s.name.clone())
-            .unwrap_or_default();
-        let dest = self
-            .model
-            .sheet(ti)
-            .map(|s| s.name.clone())
-            .unwrap_or_default();
+        let source = self.sheet_name(si).unwrap_or_default().to_string();
+        let dest = self.sheet_name(ti).unwrap_or_default().to_string();
         let edit = if si == ti {
             Edit::Move {
                 from,
@@ -673,22 +649,18 @@ impl Book {
         };
         self.adjust_refs(&source, &edit);
 
-        let cells = self
-            .model
-            .sheet_mut(si)
-            .map(|sh| sh.take_cells(from))
-            .unwrap_or_default();
         let styles = self.styles_in(si, from);
         let rich = self.rich_in(si, from);
         let merges = self.merges_in(si, from);
+        let cells = self.unstore_range(si, from);
         self.clear_rich(si, from);
         self.clear_rich(ti, target);
         self.reset_styles(si, from);
         self.unmerge(si, from);
         self.reset_styles(ti, target);
         self.unmerge(ti, target);
-        if let Some(sh) = self.model.sheet_mut(ti) {
-            sh.take_cells(target);
+        if ti < self.sheets.len() {
+            self.unstore_range(ti, target);
             for (at, mut c) in cells {
                 let Some(t) = at.offset(dr, dc) else { continue };
                 if si != ti
@@ -726,7 +698,7 @@ impl Book {
                         .map(|(a, z)| RangeRef::new(a, z));
                     c.formula = Some(Arc::new(new));
                 }
-                sh.set_cell(t, c);
+                self.store_cell(ti, t, c);
             }
         }
         if let Ok(ws) = self.file.sheet_mut(ti) {
@@ -749,7 +721,7 @@ impl Book {
         for i in [si, ti] {
             // (Laid out again: what they spilled over is drawn again.)
             self.log_spills(i);
-            if let Some(sh) = self.model.sheet_mut(i) {
+            if let Some(sh) = self.sheets.get_mut(i) {
                 sh.spill.clear();
                 sh.spill_ranges.clear();
             }

@@ -307,8 +307,7 @@ fn formula_of(f: &CellFormula) -> Formula {
 impl Book {
     /// The defined names as [`Snapshot::names`] has them.
     pub(crate) fn names_for_file(&self) -> Vec<(String, Option<usize>, String)> {
-        self.model
-            .names
+        self.defined()
             .iter()
             .map(|n| {
                 (
@@ -328,15 +327,10 @@ impl Book {
         self.flush();
         let mut kept: HashMap<(usize, CellRef), Formula> = HashMap::new();
         for (si, ws) in self.file.sheet_collection().iter().enumerate() {
-            let sheet = self.model.sheet(si);
-            for c in ws.cells() {
+            for c in ws.cell_collection().iter_collection() {
                 let Some(f) = c.formula_obj() else { continue };
                 let at = at_of(c);
-                if overwritten.iter().any(|(s, r)| *s == si && r.contains(at))
-                    || sheet
-                        .and_then(|s| s.cell(at))
-                        .is_some_and(|m| m.formula.is_some())
-                {
+                if overwritten.iter().any(|(s, r)| *s == si && r.contains(at)) || f.has_parsed() {
                     continue;
                 }
                 kept.insert((si, at), formula_of(f));
@@ -451,18 +445,14 @@ impl Book {
                     sheet.rows.insert(r.row_num() - 1, state);
                 }
             }
-            sheet.filter = self
-                .model
-                .sheet(si)
-                .and_then(|s| s.autofilter.as_ref())
-                .map(|f| FilterState {
-                    range: f.range,
-                    columns: f
-                        .criteria
-                        .iter()
-                        .map(|(offset, c)| (*offset, criterion_xml(c)))
-                        .collect(),
-                });
+            sheet.filter = self.filter(si).map(|f| FilterState {
+                range: f.range,
+                columns: f
+                    .criteria
+                    .iter()
+                    .map(|(offset, c)| (*offset, criterion_xml(c)))
+                    .collect(),
+            });
             out.sheets.push(sheet);
         }
         // Formulas of the file whose cells the engine holds nothing for (no saved value).
@@ -478,6 +468,7 @@ impl Book {
                 );
             }
         }
+        self.unspill();
         out
     }
 }

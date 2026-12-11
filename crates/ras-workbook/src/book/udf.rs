@@ -299,10 +299,7 @@ impl Book {
     }
 
     fn calls_udf(&self, si: usize, at: CellRef) -> bool {
-        self.model
-            .sheet(si)
-            .and_then(|s| s.cell(at))
-            .and_then(|c| c.formula.as_ref())
+        self.formula_at(si, at)
             .and_then(|f| f.expr_arc())
             .is_some_and(|e| calls_one(&e))
     }
@@ -310,10 +307,10 @@ impl Book {
     /// Notes whether a formula of the workbook calls the program's functions.
     pub(super) fn udf_scan(&mut self) {
         let Some(u) = &self.udfs else { return };
-        let found = self.model.sheets.iter().enumerate().any(|(si, sh)| {
-            sh.cells
+        let found = (0..self.sheets.len()).any(|si| {
+            self.formulas(si)
                 .iter()
-                .any(|(at, c)| c.formula.is_some() && self.calls_udf(si, at))
+                .any(|(_, f)| f.expr_arc().is_some_and(|e| calls_one(&e)))
         });
         if found {
             u.set_used();
@@ -391,7 +388,8 @@ impl Book {
             if !self.manual {
                 self.recalculate();
             }
-            self.calc.cells_changed(&mut self.model, &cells);
+            self.calc
+                .cells_changed_in(&mut super::grid::grid!(self), &cells);
         }
         Ok(())
     }

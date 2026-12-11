@@ -89,7 +89,7 @@ impl Book {
             ws.set_comments(new.comments().to_vec());
             ws.set_threaded_comments(new.threaded_comments().to_vec());
             // (The pictures of its headers and footers, which the file tells.)
-            let uid = |b: &Book| b.model.sheet(si).map(|s| s.uid.get());
+            let uid = |b: &Book| Some(b.uid(si)).filter(|u| *u != 0);
             if let Some(id) = uid(self) {
                 self.header_pictures.remove(&id);
                 if let Some(list) = uid(fresh).and_then(|f| fresh.header_pictures.get(&f)) {
@@ -133,6 +133,7 @@ impl Book {
         if !names {
             return false;
         }
+        let before = self.defined().to_vec();
         self.file
             .set_defined_names(fresh.file.defined_names().to_vec());
         for si in 0..self.sheet_count() {
@@ -140,14 +141,15 @@ impl Book {
                 ws.set_defined_names(new.defined_names().to_vec());
             }
         }
-        let same = self.model.names.len() == fresh.model.names.len()
-            && self
-                .model
-                .names
+        let same = before.len() == fresh.defined().len()
+            && before
                 .iter()
-                .zip(&fresh.model.names)
+                .zip(fresh.defined())
                 .all(|(a, b)| a.name == b.name && a.scope == b.scope && a.formula == b.formula);
-        self.model.names = fresh.model.names.clone();
+        self.renamed();
+        // (They all go into the workbook's list, each with its sheet.)
+        let names = self.defined().to_vec();
+        self.set_defined(names);
         self.names = Names::default();
         // (Every formula is calculated again; the cells whose values change are listed.)
         if !same {

@@ -185,7 +185,7 @@ impl Book {
         edit: Option<serde_json::Value>,
     ) -> Result<()> {
         self.check_sheet(si)?;
-        let uid = self.model.sheet(si).expect("checked").uid.get();
+        let uid = self.uid(si);
         let at = self
             .saved_ops
             .iter()

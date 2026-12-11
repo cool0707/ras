@@ -120,9 +120,9 @@ impl Book {
             x.even_footer = split_header(hf.even_footer());
         }
         if let Some(p) = self
-            .model
-            .sheet(si)
-            .and_then(|s| self.header_pictures.get(&s.uid.get()))
+            .sheets
+            .get(si)
+            .and_then(|s| self.header_pictures.get(&s.uid))
         {
             x.pictures = p.clone();
         }
@@ -152,8 +152,8 @@ impl Book {
         for (name, x) in extras {
             if let Some(uid) = self
                 .find_sheet(&name)
-                .and_then(|si| self.model.sheet(si))
-                .map(|s| s.uid.get())
+                .and_then(|si| self.sheets.get(si))
+                .map(|s| s.uid)
                 .filter(|_| !x.pictures.is_empty())
             {
                 self.header_pictures.insert(uid, x.pictures);
@@ -340,7 +340,7 @@ impl Book {
         if new_extra.pictures != extra.pictures {
             // (Their drawing is written into the file when it is saved: umya-spreadsheet keeps
             // the drawing it read as it is.)
-            let uid = self.model.sheet(si).expect("checked").uid.get();
+            let uid = self.uid(si);
             let pictures = new_extra.to_json()["pictures"].take();
             let op = json!({ "op": "pageSetup", "pictures": pictures, "pictureCodes": false });
             self.header_pictures.insert(uid, new_extra.pictures);
@@ -512,14 +512,7 @@ mod tests {
         let titles = SetupChange::of_json(&json!({ "titleRows": "1:2" })).unwrap();
         b.set_page_setup(0, &titles).unwrap();
         b.add_name("mine", Some(0), "=$A$1").unwrap();
-        let scope = |b: &Book| {
-            b.model
-                .names
-                .iter()
-                .find(|n| n.name == "mine")
-                .unwrap()
-                .scope
-        };
+        let scope = |b: &Book| b.defined().iter().find(|n| n.name == "mine").unwrap().scope;
         // A sheet added before it, and after it.
         b.add_sheet(0, Some("First")).unwrap();
         b.add_sheet(2, Some("Last")).unwrap();

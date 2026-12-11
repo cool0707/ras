@@ -1,9 +1,11 @@
 //! Cells inserted and deleted (`Range.Insert`, `Range.Delete`), as Excel does: the cells below
 //! or to the right move, and so does every reference to them.
 //!
-//! Both copies of the workbook are edited: the engine's model (cells and formulas) here, the
-//! file (formats, sizes, merged cells, the ranges of validations and conditional formats, ...)
-//! by umya-spreadsheet's `Workbook::edit_lines`.
+//! The formulas the engine calculates are rewritten here, as parsed (`adjust_refs`); the cells
+//! are moved, with their formulas and everything else of the file (formats, sizes, merged cells,
+//! the ranges of validations and conditional formats, the formulas the engine leaves to the
+//! file...), by umya-spreadsheet's `Workbook::edit_lines`. The engine's model follows with what
+//! it keeps of the sheet (the filter, and `relayout`).
 
 use std::sync::Arc;
 
@@ -14,7 +16,7 @@ use gridcraft_model as gm;
 use gridcraft_xlsx_formulas::{Names, fmla};
 use umya_spreadsheet::helper::rewrite::LineEdit;
 
-use super::{Book, MAX_COLS, MAX_ROWS, Result, coord, layout};
+use super::{Book, MAX_COLS, MAX_ROWS, Result, coord};
 
 /// The name columns inserted into a table get (with a number), as Japanese Excel names them.
 const TABLE_COLUMN: &str = "列";
@@ -115,9 +117,9 @@ impl Book {
     ) -> Result<()> {
         self.check_sheet(si)?;
         let (whole, reach) = reach_of(r, axis);
-        let (at, count, max) = match axis {
-            Axis::Rows => (r.start.row, r.height(), MAX_ROWS),
-            Axis::Cols => (r.start.col, r.width(), MAX_COLS),
+        let (at, count) = match axis {
+            Axis::Rows => (r.start.row, r.height()),
+            Axis::Cols => (r.start.col, r.width()),
         };
         // The other axis: the columns of rows inserted, the rows of columns inserted.
         let band = match axis {
@@ -126,11 +128,7 @@ impl Book {
         };
         self.check_edit(si, r, reach, axis, insert, whole)?;
 
-        let name = self
-            .model
-            .sheet(si)
-            .map(|s| s.name.clone())
-            .unwrap_or_default();
+        let name = self.sheet_name(si).unwrap_or_default().to_string();
         let edit = match (whole, insert) {
             (true, true) => Edit::Insert { axis, at, count },
             (true, false) => Edit::Delete { axis, at, count },
@@ -139,59 +137,39 @@ impl Book {
         };
         // Formulas first: they are found where they are now.
         self.adjust_refs(&name, &edit);
-        if let Some(sh) = self.model.sheet_mut(si) {
-            let n = count as i64;
-            if !insert {
-                sh.cells.take_range(r);
+        // Array formulas move with their cells.
+        for (at, f) in self.formulas(si) {
+            if let Some(area) = f.array
+                && let Some(new) = moved(area, &edit).filter(|x| *x != area)
+            {
+                let mut f = (*f).clone();
+                f.array = Some(new);
+                self.set_parsed(si, at, Arc::new(f));
             }
-            let from = if insert { at } else { at + count };
-            let delta = if insert { n } else { -n };
-            if from < max {
-                match (axis, whole) {
-                    (Axis::Rows, true) => sh.cells.shift_rows(from, delta),
-                    (Axis::Cols, true) => sh.cells.shift_cols(from, delta),
-                    (Axis::Rows, false) => sh.cells.shift_rows_in_cols(band.0, band.1, from, delta),
-                    (Axis::Cols, false) => sh.cells.shift_cols_in_rows(band.0, band.1, from, delta),
-                }
-            }
-            // Array formulas move with their cells.
-            let arrays: Vec<(CellRef, gm::Formula)> = sh
-                .cells
-                .iter()
-                .filter_map(|(at, c)| {
-                    let f = c.formula.as_ref()?;
-                    let area = f.array?;
-                    let new = moved(area, &edit).filter(|x| *x != area)?;
-                    let mut f = (**f).clone();
-                    f.array = Some(new);
-                    Some((at, f))
-                })
-                .collect();
-            for (at, f) in arrays {
-                if let Some(c) = sh.cells.get_mut(at) {
-                    c.formula = Some(Arc::new(f));
-                }
-            }
+        }
+        if let Some(sh) = self.sheets.get_mut(si) {
             // What formulas spilled is laid out again when they are calculated.
             sh.spill.clear();
             sh.spill_ranges.clear();
-            // The filter, with the columns it filters by.
-            if let Some(f) = sh.autofilter.take() {
-                let first = |range: RangeRef| CellRef::new(range.start.row, range.start.col);
-                sh.autofilter = moved(f.range, &edit).map(|range| gm::AutoFilter {
-                    range,
-                    criteria: f
-                        .criteria
-                        .into_iter()
-                        .filter_map(|(off, c)| {
-                            let old = CellRef::new(f.range.start.row, f.range.start.col + off);
-                            let new = moved(RangeRef::cell(old), &edit)?;
-                            Some((new.start.col.checked_sub(first(range).col)?, c))
-                        })
-                        .collect(),
-                });
-            }
         }
+        // The filter, with the columns it filters by.
+        let filter = self.filter(si).cloned().map(|f| {
+            let first = |range: RangeRef| CellRef::new(range.start.row, range.start.col);
+            moved(f.range, &edit).map(|range| gm::AutoFilter {
+                range,
+                criteria: f
+                    .criteria
+                    .into_iter()
+                    .filter_map(|(off, c)| {
+                        let old = CellRef::new(f.range.start.row, f.range.start.col + off);
+                        let new = moved(RangeRef::cell(old), &edit)?;
+                        Some((new.start.col.checked_sub(first(range).col)?, c))
+                    })
+                    .collect(),
+            })
+        });
+        // (The names are rewritten above: the file's edit leaves them so.)
+        let names = self.defined().to_vec();
 
         let line = match (axis, insert) {
             (Axis::Rows, true) => LineEdit::insert_rows(at + 1, count),
@@ -222,6 +200,10 @@ impl Book {
                 from_after,
             );
         }
+        self.set_defined(names);
+        if let Some(filter) = filter {
+            self.put_filter(si, filter);
+        }
         self.relayout(si);
         self.names = Names::default();
         self.pending.clear();
@@ -242,7 +224,7 @@ impl Book {
         insert: bool,
         whole: bool,
     ) -> Result<()> {
-        let Some(sh) = self.model.sheet(si) else {
+        let Some(sh) = self.shape(si) else {
             return Ok(());
         };
         if insert {
@@ -256,11 +238,7 @@ impl Book {
                     reach.end,
                 ),
             };
-            if sh
-                .cells
-                .iter_range(tail)
-                .any(|(_, c)| c.formula.is_some() || !c.value.is_empty())
-            {
+            if !self.stored_at(si, tail).is_empty() {
                 return Err(ras_i18n::tr!(
                     "空でないセルをワークシートの外に押し出すことはできません。",
                     "Cannot shift nonblank cells off the worksheet."
@@ -290,13 +268,8 @@ impl Book {
                         || (!insert && area.intersects(&r) && !r.contains_range(area)))
             }
         };
-        for (at, c) in sh.cells.iter() {
-            let Some(area) = c
-                .formula
-                .as_ref()
-                .and_then(|f| f.array)
-                .filter(|a| !a.is_single() && a.start == at)
-            else {
+        for (at, f) in self.formulas(si) {
+            let Some(area) = f.array.filter(|a| !a.is_single() && a.start == at) else {
                 continue;
             };
             if apart(&area) {
@@ -335,40 +308,48 @@ impl Book {
     /// Rewrites the references of every formula and name to the cells of sheet `target` that
     /// `edit` moves.
     pub(super) fn adjust_refs(&mut self, target: &str, edit: &Edit) {
-        let names: Vec<String> = self.model.sheets.iter().map(|s| s.name.clone()).collect();
+        let names: Vec<String> = self
+            .file
+            .sheet_collection()
+            .iter()
+            .map(|ws| ws.name().to_string())
+            .collect();
         for (si, host) in names.iter().enumerate() {
-            let Some(sh) = self.model.sheet_mut(si) else {
+            let Ok(ws) = self.file.sheet_mut(si) else {
                 continue;
             };
-            let changes: Vec<(CellRef, gm::Formula)> = sh
-                .cells
-                .iter()
-                .filter_map(|(at, c)| {
-                    let old = c.formula.as_ref()?;
-                    let e = old.with_expr(|e| adjust_if_changed(e, host, target, edit))??;
-                    let mut new = gm::Formula::from_expr(e);
-                    new.array = old.array;
-                    new.dynamic = old.dynamic;
-                    Some((at, new))
-                })
-                .collect();
-            let mut written = Vec::with_capacity(changes.len());
-            for (at, formula) in changes {
-                if let Some(c) = sh.cells.get_mut(at) {
-                    let old = c.formula.replace(Arc::new(formula));
-                    if let Some(kept) = &mut self.refs_kept {
-                        kept.cells.push((si, at, old));
-                    }
-                    written.push(at);
+            let mut written = Vec::new();
+            for c in ws.cells_mut() {
+                let Some(old) = super::grid::parsed_arc(c) else {
+                    continue;
+                };
+                let Some(e) = old
+                    .with_expr(|e| adjust_if_changed(e, host, target, edit))
+                    .flatten()
+                else {
+                    continue;
+                };
+                let mut new = gm::Formula::from_expr(e);
+                new.array = old.array;
+                new.dynamic = old.dynamic;
+                // (The text the file has of it is written when the file is saved.)
+                if let Some(f) = c.cell_value_mut().formula_obj_mut() {
+                    f.set_parsed(Some(Arc::new(new)));
                 }
+                let at = super::at_of(c);
+                if let Some(kept) = &mut self.refs_kept {
+                    kept.cells.push((si, at, Some(old)));
+                }
+                written.push(at);
             }
             // (Their formulas are written otherwise: drawn again.)
             if let Some(t) = &mut self.touched {
                 t.extend(written.into_iter().map(|at| (si, at)));
             }
         }
-        let names_before = self.model.names.clone();
-        for n in &mut self.model.names {
+        let names_before = self.defined().to_vec();
+        let mut defined = names_before.clone();
+        for n in &mut defined {
             let host = n
                 .scope
                 .and_then(|s| names.get(s))
@@ -381,9 +362,10 @@ impl Book {
             }
         }
         self.names = Names::default();
-        if self.model.names == names_before {
+        if defined == names_before {
             self.rebuild_values();
         } else {
+            self.set_defined(defined);
             // (The names the page lists are others.)
             if let Some(kept) = &mut self.refs_kept
                 && kept.names.is_none()
@@ -476,39 +458,9 @@ impl Book {
         }
     }
 
-    /// Takes what formulas depend on besides cells from the file again (merged cells, hidden rows
-    /// and columns, tables), after the file was edited. The filter is the model's own.
+    /// What formulas depend on besides cells (merged cells, tables, the filter) is read from
+    /// the file again: the file was edited.
     pub(super) fn relayout(&mut self, si: usize) {
-        let Ok(ws) = self.file.sheet(si) else { return };
-        let mut id = 0;
-        let fresh = layout(&self.file, ws, &mut id);
-        let mut next = self
-            .model
-            .sheets
-            .iter()
-            .flat_map(|s| s.tables.iter().map(|t| t.id))
-            .max()
-            .unwrap_or(0);
-        let Some(sh) = self.model.sheet_mut(si) else {
-            return;
-        };
-        sh.merges = fresh.merges;
-        sh.rows = fresh.rows;
-        sh.cols = fresh.cols;
-        let old = std::mem::take(&mut sh.tables);
-        sh.tables = fresh
-            .tables
-            .into_iter()
-            .map(|mut t| {
-                t.id = match old.iter().find(|o| o.name.eq_ignore_ascii_case(&t.name)) {
-                    Some(o) => o.id,
-                    None => {
-                        next += 1;
-                        next
-                    }
-                };
-                t
-            })
-            .collect();
+        self.reshaped(si);
     }
 }

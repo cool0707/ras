@@ -31,7 +31,7 @@ impl Book {
         let dc = at.col as i64 - base.col as i64;
         let e = gridcraft_formula::adjust::shift_relative_wrapping(e, dr, dc);
         self.flush();
-        gridcraft_calc::recalc::evaluate_expr(&self.model, si, at, &e)
+        gridcraft_calc::recalc::evaluate_expr_in(&self.cells_ref(), si, at, &e)
     }
 
     /// The rule allows the value of the cell `at` (of sheet `si`).
@@ -181,12 +181,10 @@ impl Book {
     /// The cells of the sheet with a value its rules do not allow ("無効データのマーク"): `[r, c]`.
     pub(crate) fn invalid_cells(&mut self, si: usize, rules: &[Validation]) -> Vec<Json> {
         self.flush();
-        let mut cells: Vec<CellRef> = match self.model.sheet(si) {
-            Some(sh) => sh
-                .cells
-                .iter()
-                .filter(|(_, cell)| cell.formula.is_some() || !cell.value.is_empty())
-                .map(|(c, _)| c)
+        let mut cells: Vec<CellRef> = match self.sheets.get(si) {
+            Some(_) => self
+                .stored_at(si, super::grid::WHOLE)
+                .into_iter()
                 .filter(|c| {
                     rules
                         .iter()

@@ -1424,17 +1424,15 @@ impl Book {
         // The ranges dynamic-array formulas spill into (not legacy arrays, `{=...}`): Excel
         // draws a border around them while one of their cells is selected.
         let spills: Vec<Json> = self
-            .model
-            .sheet(si)
+            .sheets
+            .get(si)
             .map(|s| {
                 s.spill_ranges
                     .iter()
                     .filter(|(at, r)| {
                         !r.is_single()
                             && shown.contains(**at)
-                            && s.cell(**at)
-                                .and_then(|c| c.formula.as_ref())
-                                .is_some_and(|f| f.array.is_none())
+                            && self.formula_at(si, **at).is_some_and(|f| f.array.is_none())
                     })
                     .map(|(_, r)| json!([r.start.row, r.start.col, r.end.row, r.end.col]))
                     .collect()
@@ -1442,9 +1440,7 @@ impl Book {
             .unwrap_or_default();
         // The columns the filter filters by now, for the buttons of its headings.
         let filter_columns: serde_json::Map<String, Json> = self
-            .model
-            .sheet(si)
-            .and_then(|s| s.autofilter.as_ref())
+            .filter(si)
             .map(|f| {
                 f.criteria
                     .iter()
