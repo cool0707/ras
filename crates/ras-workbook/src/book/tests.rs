@@ -2106,3 +2106,52 @@ fn lookup_timings() {
     println!("opened: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
     report_trees(&b);
 }
+
+/// `cargo test -p ras-workbook --release moving_range_timings -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement"]
+fn moving_range_timings() {
+    const ROWS: u32 = 60_000;
+    let last = ROWS + 1;
+    let key = |i: u32| format!("K{:06}", 1 + (i * 199) % ROWS);
+    let timed = |name: &str, n: u32, make: &dyn Fn(u32) -> String| {
+        let mut b = records_60k(false);
+        let rows: Vec<Vec<Val>> = (0..n).map(|i| vec![text(&make(i))]).collect();
+        b.set_formulas(0, rng(&format!("J2:J{}", n + 1)), &rows, false)
+            .unwrap();
+        b.recalculate();
+        let t = std::time::Instant::now();
+        b.calculate();
+        println!("{name}: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
+    };
+    timed("VLOOKUP x2000, one table", 2000, &|i| {
+        format!("=VLOOKUP(\"{}\",$A$2:$E${last},4,FALSE)", key(i))
+    });
+    timed("VLOOKUP x1, one table", 1, &|i| {
+        format!("=VLOOKUP(\"{}\",$A$2:$E${last},4,FALSE)", key(i))
+    });
+    timed("VLOOKUP x2000, whole columns", 2000, &|i| {
+        format!("=VLOOKUP(\"{}\",$A:$E,4,FALSE)", key(i))
+    });
+    timed(
+        "VLOOKUP x2000, range without $ (moves by row)",
+        2000,
+        &|i| {
+            format!(
+                "=VLOOKUP(\"{}\",A{}:E{},4,FALSE)",
+                key(i % 20),
+                2 + i,
+                50_000 + i
+            )
+        },
+    );
+    timed("COUNTIF growing x10000", 10_000, &|i| {
+        format!("=COUNTIF($B$2:B{},B{})", i + 2, i + 2)
+    });
+    timed("COUNTIF growing x60000", 60_000, &|i| {
+        format!("=COUNTIF($B$2:B{},B{})", i + 2, i + 2)
+    });
+    timed("SUMIF growing x10000", 10_000, &|i| {
+        format!("=SUMIF($B$2:B{},B{},$D$2:D{})", i + 2, i + 2, i + 2)
+    });
+}
