@@ -168,14 +168,7 @@ impl Book {
             }
         }
         let merges: Vec<RangeRef> = match self.model.sheet(si) {
-            Some(sh) => {
-                for (at, _) in sh.cells.iter() {
-                    if r.contains(at) {
-                        cells.insert((at.row, at.col));
-                    }
-                }
-                sh.merges.clone()
-            }
+            Some(sh) => sh.merges.clone(),
             None => Vec::new(),
         };
         let lo = if columns { r.start.col } else { r.start.row };

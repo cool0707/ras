@@ -1432,9 +1432,7 @@ impl Book {
                     .filter(|(at, r)| {
                         !r.is_single()
                             && shown.contains(**at)
-                            && s.cell(**at)
-                                .and_then(|c| c.formula.as_ref())
-                                .is_some_and(|f| f.array.is_none())
+                            && self.formula_at(si, **at).is_some_and(|f| f.array.is_none())
                     })
                     .map(|(_, r)| json!([r.start.row, r.start.col, r.end.row, r.end.col]))
                     .collect()

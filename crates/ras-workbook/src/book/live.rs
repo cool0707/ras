@@ -432,10 +432,9 @@ impl Book {
     pub fn restore_refs(&mut self, saved: SavedFormulas) -> SavedFormulas {
         let mut before = SavedFormulas::default();
         for (si, at, f) in saved.cells.into_iter().rev() {
-            let Some(c) = self.model.sheet_mut(si).and_then(|sh| sh.cells.get_mut(at)) else {
+            let Some(now) = self.replace_formula(si, at, f) else {
                 continue;
             };
-            let now = std::mem::replace(&mut c.formula, f);
             before.cells.push((si, at, now));
             self.pending.push((si, at));
             if let Some(t) = &mut self.touched {
@@ -575,16 +574,7 @@ impl Book {
     /// they were written to (values, formulas, texts with formats of their own, and the formats
     /// of the cells: what typing into a cell or clearing it changes).
     pub fn save_cells(&self, si: usize, r: RangeRef) -> Saved {
-        let model = self
-            .model
-            .sheet(si)
-            .map(|s| {
-                s.cells
-                    .iter_range(r)
-                    .map(|(at, c)| (at, c.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let model = self.stored_in(si, r);
         let file = match self.file.sheet(si) {
             Ok(ws) => self
                 .file_cells_in(si, r)
@@ -647,17 +637,11 @@ impl Book {
         } = saved;
         let mut written: Vec<CellRef> = Vec::new();
         let mut drawn: Vec<CellRef> = self.file_cells_in(si, range);
-        if let Some(sh) = self.model.sheet_mut(si) {
-            let now: Vec<CellRef> = sh.cells.iter_range(range).map(|(at, _)| at).collect();
-            for at in now {
-                sh.remove_cell(at);
-                written.push(at);
-            }
-            for (at, cell) in model {
-                sh.set_cell(at, cell);
-                written.push(at);
-            }
+        for at in self.stored_at(si, range) {
+            self.extra.note(si, at, &Value::Empty);
+            written.push(at);
         }
+        // (The cells of the file hold what was stored: values, and formulas as parsed.)
         if let Ok(ws) = self.file.sheet_mut(si) {
             for at in &drawn {
                 ws.remove_cell(coord(*at));
@@ -666,6 +650,10 @@ impl Book {
                 drawn.push(at_of(&c));
                 ws.set_cell(c);
             }
+        }
+        for (at, cell) in model {
+            self.extra.note(si, at, &cell.value);
+            written.push(at);
         }
         written.sort_by_key(|at| (at.row, at.col));
         written.dedup();

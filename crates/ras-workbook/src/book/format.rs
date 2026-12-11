@@ -306,18 +306,8 @@ impl Book {
         // others, which are to be made, one by one.
         let passed = whole_cols || whole_rows || r.count() > 4096;
         let cells: Vec<CellRef> = if whole_cols || whole_rows {
-            // (Those the engine holds that the file does not store yet.)
-            let ws = self.file.sheet(si).ok();
-            self.model
-                .sheet(si)
-                .map(|s| {
-                    s.cells
-                        .iter_range(r)
-                        .map(|(at, _)| at)
-                        .filter(|at| ws.is_none_or(|ws| ws.cell(coord(*at)).is_none()))
-                        .collect()
-                })
-                .unwrap_or_default()
+            // (The file stores every cell that holds something: none is to be made.)
+            Vec::new()
         } else if passed {
             let ws = self.file.sheet(si).ok();
             r.iter()
@@ -1171,6 +1161,19 @@ impl Book {
             .into());
         }
         let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
+        // The columns that were given nothing of their own (a width umya-spreadsheet gave them
+        // when one of their cells was written, a group since taken away) take the new width, as
+        // the columns the file does not have: they are no longer kept (`widths_for_file`).
+        if ws.sheet_format_properties().default_column_width() <= 0.0 {
+            ws.column_dimensions_mut().retain(|c| {
+                !(c.width() == DEFAULT_COLUMN_WIDTH
+                    && !c.hidden()
+                    && !c.best_fit()
+                    && c.outline_level() == 0
+                    && !c.collapsed()
+                    && *c.style() == Style::default())
+            });
+        }
         ws.sheet_format_properties_mut()
             .set_default_column_width(chars);
         Ok(())

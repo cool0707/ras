@@ -846,8 +846,13 @@ impl Book {
                                     dc,
                                 );
                                 self.flush();
-                                gridcraft_calc::recalc::evaluate_expr(&self.model, si, *at, &e)
-                                    .scalar()
+                                gridcraft_calc::recalc::evaluate_expr_in(
+                                    &self.cells_ref(),
+                                    si,
+                                    *at,
+                                    &e,
+                                )
+                                .scalar()
                             }
                             _ => Value::Error(CellError::Value),
                         }

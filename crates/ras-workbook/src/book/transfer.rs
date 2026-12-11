@@ -32,7 +32,7 @@ use gridcraft_formula::{Expr, SheetSel, same_name};
 use gridcraft_xlsx_formulas::fmla;
 
 use super::ext_links::{LinkData, LinkTo, link_refs};
-use super::{Book, Result, coord, gm, set_result};
+use super::{Book, Result, coord, gm};
 
 /// A name that comes with sheets copied: its name, the sheet it is local to (its place among
 /// the sheets copied), its formula (as the engine writes it) and whether it is hidden.
@@ -306,15 +306,10 @@ impl Book {
 
     /// The formulas of the cells of sheet `si`.
     fn formulas_of(&self, si: usize) -> Vec<Expr> {
-        self.model
-            .sheet(si)
-            .map(|sh| {
-                sh.cells
-                    .iter()
-                    .filter_map(|(_, c)| c.formula.as_ref()?.expr())
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.formulas(si)
+            .into_iter()
+            .filter_map(|(_, f)| f.expr())
+            .collect()
     }
 
     /// The name `name` as a formula on sheet `si` sees it: the sheet's own, else the workbook's.
@@ -525,12 +520,9 @@ impl Book {
             let Some(k) = names.iter().position(|n| same_name(n, sheet)) else {
                 continue;
             };
-            let Some(sh) = self.model.sheet(si) else {
-                continue;
-            };
-            for (at, c) in sh.cells.iter() {
-                if r.contains(at) && c.value != Value::Empty && seen.insert((k, at)) {
-                    values.push((k, at, c.value.clone()));
+            for (at, c) in self.stored_in(si, *r) {
+                if c.value != Value::Empty && seen.insert((k, at)) {
+                    values.push((k, at, c.value));
                 }
             }
         }
@@ -590,13 +582,7 @@ impl Book {
                 || u.spans.iter().any(|(a, b)| named(a) || named(b))
         };
         for s in (0..self.sheet_count()).filter(|s| !sis.contains(s)) {
-            let Some(sh) = self.model.sheet(s) else {
-                continue;
-            };
-            for (_, c) in sh.cells.iter() {
-                let Some(f) = c.formula.as_ref() else {
-                    continue;
-                };
+            for (_, f) in self.formulas(s) {
                 if f.expr().is_some_and(|e| hard(&e, f.array.is_some())) {
                     return Ok(Some(left));
                 }
@@ -946,6 +932,7 @@ impl Book {
     fn link_left(&mut self, sis: &[usize], to: &LinkTo, sheets: &[String], news: &[String]) {
         self.flush();
         self.store();
+        self.unspill();
         let (m, _) = self.link_number(to);
         let moved: HashMap<String, String> = sis
             .iter()
@@ -966,10 +953,7 @@ impl Book {
         let mut reads: Vec<(String, RangeRef)> = Vec::new();
         let mut cells: Vec<(usize, CellRef, String, Value)> = Vec::new();
         for s in (0..self.sheet_count()).filter(|s| !sis.contains(s)) {
-            let Some(sh) = self.model.sheet(s) else {
-                continue;
-            };
-            for (at, c) in sh.cells.iter() {
+            for (at, c) in self.stored_all(s) {
                 let Some(f) = c.formula.as_ref() else {
                     continue;
                 };
@@ -1022,38 +1006,23 @@ impl Book {
             let Some(k) = sheets.iter().position(|n| same_name(n, new)) else {
                 continue;
             };
-            let Some(sh) = self.model.sheet(si) else {
-                continue;
-            };
-            for (at, c) in sh.cells.iter() {
+            for (at, c) in self.stored_all(si) {
                 if c.value != Value::Empty
                     && renamed
                         .iter()
                         .any(|(n, r)| same_name(n, new) && r.contains(at))
                     && seen.insert((k, at))
                 {
-                    data.values.push((k, at, c.value.clone()));
+                    data.values.push((k, at, c.value));
                 }
             }
         }
         self.add_link(to, data);
         for (s, at, text, value) in cells {
-            if let Some(sh) = self.model.sheet_mut(s) {
-                let style = sh.style_id(at);
-                sh.set_cell(
-                    at,
-                    gm::Cell {
-                        value: value.clone(),
-                        formula: None,
-                        style,
-                        py: None,
-                    },
-                );
-            }
+            // The engine keeps the cell by its value; the file has the formula.
+            self.store_value(s, at, value);
             if let Ok(ws) = self.file.sheet_mut(s) {
-                let c = ws.cell_mut(coord(at));
-                c.set_formula(text);
-                set_result(c, &value);
+                ws.cell_mut(coord(at)).set_formula(text);
             }
         }
         self.names = super::Names::default();

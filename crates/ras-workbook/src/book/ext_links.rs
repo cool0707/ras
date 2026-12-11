@@ -361,15 +361,11 @@ impl Book {
     pub(crate) fn kept_formulas(&self) -> Vec<(usize, CellRef, String, Option<RangeRef>)> {
         let mut out = Vec::new();
         for (si, ws) in self.file.sheet_collection().iter().enumerate() {
-            let sheet = self.model.sheet(si);
-            for c in ws.cells() {
+            for c in ws.cell_collection().iter_collection() {
                 let Some(f) = c.formula_obj() else { continue };
                 let at = at_of(c);
-                // (A cell the engine does not have is one the formula went from.)
-                if sheet
-                    .and_then(|s| s.cell(at))
-                    .is_none_or(|m| m.formula.is_some())
-                {
+                // (The formulas the engine calculates are kept as parsed.)
+                if f.has_parsed() {
                     continue;
                 }
                 let area = (*f.formula_type() == CellFormulaValues::Array)
@@ -390,12 +386,7 @@ impl Book {
     /// The formula a cell of the file keeps while the engine keeps its value (one that uses
     /// another workbook...), as Excel shows it (`='C:\dir\[a.xlsx]Sheet1'!A1`).
     pub(crate) fn kept_formula(&self, si: usize, at: CellRef) -> Option<String> {
-        if self
-            .model
-            .sheet(si)
-            .and_then(|s| s.cell(at))
-            .is_none_or(|m| m.formula.is_some())
-        {
+        if self.has_formula(si, at) {
             return None;
         }
         let ws = self.file.sheet(si).ok()?;
@@ -735,7 +726,7 @@ impl Book {
         for _ in 0..8 {
             let mut changed = false;
             for (si, at, e, area) in &formulas {
-                let v = gridcraft_calc::recalc::evaluate_expr(&self.model, *si, *at, e);
+                let v = gridcraft_calc::recalc::evaluate_expr_in(&self.cells_ref(), *si, *at, e);
                 let cells: Vec<(CellRef, Value)> = match area {
                     Some(r) if !r.is_single() => r
                         .iter()
@@ -753,11 +744,7 @@ impl Book {
                     _ => vec![(*at, v.scalar())],
                 };
                 for (p, x) in cells {
-                    let now = self
-                        .model
-                        .sheet(*si)
-                        .map(|s| s.value(p))
-                        .unwrap_or_default();
+                    let now = self.shown_value(*si, p);
                     if now != x {
                         self.set_kept_value(*si, p, x);
                         changed = true;
@@ -801,12 +788,7 @@ impl Book {
 
     /// Puts a value read again into a cell whose formula the engine keeps by its value.
     fn set_kept_value(&mut self, si: usize, at: CellRef, v: Value) {
-        if let Some(sh) = self.model.sheet_mut(si) {
-            match sh.cells.get_mut(at) {
-                Some(c) => c.value = v,
-                None => sh.cells.set(at, gm::Cell::value(v)),
-            }
-        }
+        self.put_raw(si, at, v);
         self.pending.push((si, at));
     }
 

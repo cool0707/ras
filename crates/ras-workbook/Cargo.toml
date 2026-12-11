@@ -15,13 +15,13 @@ ras-i18n.workspace = true
 umya-spreadsheet = { workspace = true }
 # The formula engine of xljs (its vendor/gridcraft: GridCraft's engine with xljs's changes for
 # Japanese Excel), taken from the xljs repository at a fixed commit.
-gridcraft-core = { git = "https://github.com/cool0707/xljs", rev = "d24a51e" }
-gridcraft-formula = { git = "https://github.com/cool0707/xljs", rev = "d24a51e" }
-gridcraft-functions = { git = "https://github.com/cool0707/xljs", rev = "d24a51e" }
-gridcraft-numfmt = { git = "https://github.com/cool0707/xljs", rev = "d24a51e" }
-gridcraft-model = { git = "https://github.com/cool0707/xljs", rev = "d24a51e" }
-gridcraft-calc = { git = "https://github.com/cool0707/xljs", rev = "d24a51e" }
-gridcraft-xlsx-formulas = { git = "https://github.com/cool0707/xljs", rev = "d24a51e" }
+gridcraft-core = { git = "https://github.com/cool0707/xljs", rev = "551ad3b" }
+gridcraft-formula = { git = "https://github.com/cool0707/xljs", rev = "551ad3b" }
+gridcraft-functions = { git = "https://github.com/cool0707/xljs", rev = "551ad3b" }
+gridcraft-numfmt = { git = "https://github.com/cool0707/xljs", rev = "551ad3b" }
+gridcraft-model = { git = "https://github.com/cool0707/xljs", rev = "551ad3b" }
+gridcraft-calc = { git = "https://github.com/cool0707/xljs", rev = "551ad3b" }
+gridcraft-xlsx-formulas = { git = "https://github.com/cool0707/xljs", rev = "551ad3b" }
 zip = { workspace = true }
 serde_json = { workspace = true }
 # The bitmaps of EMF pictures, as PNG.

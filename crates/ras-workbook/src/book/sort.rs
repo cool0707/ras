@@ -150,11 +150,7 @@ struct Shown {
 
 impl Book {
     fn shown(&mut self, si: usize, at: CellRef) -> Shown {
-        let value = self
-            .model
-            .sheet(si)
-            .map(|s| s.value(at))
-            .unwrap_or_default();
+        let value = self.shown_value(si, at);
         let text = self.text(si, at, &value);
         Shown { value, text }
     }
@@ -375,17 +371,16 @@ impl Book {
             }
             Special::Constants(mask) | Special::Formulas(mask) => {
                 let formulas = matches!(what, Special::Formulas(_));
-                let sh = self.model.sheet(si).expect("checked");
-                areas(
-                    sh.cells
-                        .iter_range(r)
-                        .filter(|(_, c)| {
-                            c.formula.is_some() == formulas
-                                && (formulas || !c.value.is_empty())
-                                && kind_bit(&c.value.scalar()) & mask != 0
-                        })
-                        .map(|(at, _)| at),
-                )
+                let mut found = Vec::new();
+                self.each_stored(si, r, |at, value, formula| {
+                    if formula.is_some() == formulas
+                        && (formulas || !value.is_empty())
+                        && kind_bit(&value.scalar()) & mask != 0
+                    {
+                        found.push(at);
+                    }
+                });
+                areas(found.into_iter())
             }
         })
     }
@@ -417,27 +412,12 @@ impl Book {
             if cells.contains_key(&s) {
                 continue;
             }
-            cells.insert(
-                s,
-                self.model
-                    .sheet(si)
-                    .map(|sh| {
-                        sh.cells
-                            .iter_range(line(s))
-                            .map(|(at, c)| (at, c.clone()))
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-            );
+            cells.insert(s, self.stored_in(si, line(s)));
             styles.insert(s, self.styles_in(si, line(s)));
             rich.insert(s, self.rich_in(si, line(s)));
         }
         for (t, s) in order {
-            let gone = self
-                .model
-                .sheet_mut(si)
-                .map(|sh| sh.take_cells(line(t)))
-                .unwrap_or_default();
+            let gone = self.unstore_range(si, line(t));
             for (at, _) in gone {
                 self.touch(si, at);
             }
@@ -463,9 +443,7 @@ impl Book {
                     c.formula = Some(Arc::new(new));
                     c.value = Value::Empty;
                 }
-                if let Some(sh) = self.model.sheet_mut(si) {
-                    sh.set_cell(to, c);
-                }
+                self.store_cell(si, to, c);
                 self.touch(si, to);
             }
             if let Ok(ws) = self.file.sheet_mut(si) {
@@ -489,13 +467,13 @@ impl Book {
         if r.height() < 2 {
             return false;
         }
-        let Some(sh) = self.model.sheet(si) else {
+        if self.model.sheet(si).is_none() {
             return false;
-        };
+        }
         let mut differs = false;
         for col in r.start.col..=r.end.col {
-            let head = sh.value(CellRef::new(r.start.row, col));
-            let next = sh.value(CellRef::new(r.start.row + 1, col));
+            let head = self.shown_value(si, CellRef::new(r.start.row, col));
+            let next = self.shown_value(si, CellRef::new(r.start.row + 1, col));
             match head {
                 Value::Empty => {}
                 Value::Text(_) => differs |= !matches!(next, Value::Text(_) | Value::Empty),
@@ -530,12 +508,13 @@ impl Book {
             )
             .into());
         }
-        if sh.cells.iter_range(r).any(|(at, c)| {
-            c.formula
-                .as_ref()
+        let mut array = false;
+        self.each_stored(si, r, |at, _, f| {
+            array |= f
                 .and_then(|f| f.array)
-                .is_some_and(|a| !a.is_single() && a.start == at)
-        }) {
+                .is_some_and(|a| !a.is_single() && a.start == at);
+        });
+        if array {
             return Err(ras_i18n::tr!(
                 "配列の一部を変更することはできません。",
                 "You cannot change part of an array."
@@ -578,14 +557,13 @@ impl Book {
                 marked.insert((i, *line), shows);
             }
         }
-        let sh = self.model.sheet(si).expect("checked");
         let values: HashMap<u32, Vec<Value>> = lines
             .iter()
             .map(|l| {
                 (
                     *l,
                     keys.iter()
-                        .map(|k| sh.value(at(*l, k.index)).scalar())
+                        .map(|k| self.shown_value(si, at(*l, k.index)).scalar())
                         .collect(),
                 )
             })
@@ -645,17 +623,18 @@ impl Book {
         else {
             return Ok(0);
         };
-        let sh = self.model.sheet(si).expect("checked");
         let mut seen: HashSet<Vec<String>> = HashSet::new();
         let mut kept: Vec<u32> = Vec::new();
         for row in r.start.row..=r.end.row {
             let key: Vec<String> = columns
                 .iter()
-                .map(|c| match sh.value(CellRef::new(row, *c)).scalar() {
-                    Value::Text(t) => format!("t{}", t.to_lowercase()),
-                    Value::Number(n) => format!("n{n}"),
-                    other => format!("o{}", other.display()),
-                })
+                .map(
+                    |c| match self.shown_value(si, CellRef::new(row, *c)).scalar() {
+                        Value::Text(t) => format!("t{}", t.to_lowercase()),
+                        Value::Number(n) => format!("n{n}"),
+                        other => format!("o{}", other.display()),
+                    },
+                )
                 .collect();
             if seen.insert(key) {
                 kept.push(row);

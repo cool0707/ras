@@ -328,15 +328,10 @@ impl Book {
         self.flush();
         let mut kept: HashMap<(usize, CellRef), Formula> = HashMap::new();
         for (si, ws) in self.file.sheet_collection().iter().enumerate() {
-            let sheet = self.model.sheet(si);
-            for c in ws.cells() {
+            for c in ws.cell_collection().iter_collection() {
                 let Some(f) = c.formula_obj() else { continue };
                 let at = at_of(c);
-                if overwritten.iter().any(|(s, r)| *s == si && r.contains(at))
-                    || sheet
-                        .and_then(|s| s.cell(at))
-                        .is_some_and(|m| m.formula.is_some())
-                {
+                if overwritten.iter().any(|(s, r)| *s == si && r.contains(at)) || f.has_parsed() {
                     continue;
                 }
                 kept.insert((si, at), formula_of(f));
@@ -478,6 +473,7 @@ impl Book {
                 );
             }
         }
+        self.unspill();
         out
     }
 }
