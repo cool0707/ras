@@ -1876,6 +1876,146 @@ fn records_60k(row_formulas: bool) -> Book {
     b
 }
 
+/// The formulas of the first sheet, the trees they hold between them, and the nodes of those
+/// trees.
+fn trees(b: &Book) -> (usize, usize, usize) {
+    let formulas = b.formulas(0);
+    let mut held: HashMap<*const gridcraft_formula::Expr, usize> = HashMap::new();
+    for (_, f) in &formulas {
+        if let Some(e) = &f.expr {
+            held.entry(Arc::as_ptr(e)).or_insert_with(|| {
+                let mut nodes = 0;
+                e.walk(&mut |_| nodes += 1);
+                nodes
+            });
+        }
+    }
+    (formulas.len(), held.len(), held.values().sum())
+}
+
+/// Prints the trees the formulas hold, and what a tree for each formula would take.
+fn report_trees(b: &Book) {
+    let (formulas, held, nodes) = trees(b);
+    let mut own = 0usize;
+    for (_, f) in b.formulas(0) {
+        if let Some(e) = &f.expr {
+            e.walk(&mut |_| own += 1);
+        }
+    }
+    let mb = |n: usize| (n * size_of::<gridcraft_formula::Expr>()) as f64 / 1e6;
+    println!(
+        "{formulas} formulas hold {held} trees of {nodes} nodes ({:.2} MB); a tree each: {own} nodes ({:.1} MB)",
+        mb(nodes),
+        mb(own)
+    );
+}
+
+#[test]
+fn a_filled_column_holds_one_tree() {
+    let mut b = Book::new_book();
+    let rows = 200u32;
+    let last = rows + 1;
+    let column = |make: &dyn Fn(u32) -> Val| -> Vec<Vec<Val>> {
+        (2..=last).map(|r| vec![make(r)]).collect()
+    };
+    put(&mut b, "A1", num(10.0));
+    b.set_values(
+        0,
+        rng(&format!("A2:A{last}")),
+        &column(&|r| num(f64::from(r))),
+    )
+    .unwrap();
+    for (col, make) in [
+        ("B", &(|r| format!("=A{r}*2")) as &dyn Fn(u32) -> String),
+        ("C", &|r| format!("=B{r}+$A$1+SUM(A$2:A{r})")),
+        ("D", &|r| format!("=IF(A{r}>100,C{r},-C{r})")),
+    ] {
+        b.set_formulas(
+            0,
+            rng(&format!("{col}2:{col}{last}")),
+            &column(&|r| text(&make(r))),
+            false,
+        )
+        .unwrap();
+    }
+    b.recalculate();
+    let sum = |r: u32| f64::from((2..=r).sum::<u32>());
+    let c = |r: u32, top: f64| f64::from(r) * 2.0 + top + sum(r);
+    assert_eq!(trees(&b).0, 3 * rows as usize);
+    assert_eq!(trees(&b).1, 3, "a tree for each column");
+    assert_eq!(read(&mut b, "C50", Read::Value2), num(c(50, 10.0)));
+    assert_eq!(read(&mut b, "D150", Read::Value2), num(c(150, 10.0)));
+    assert_eq!(read(&mut b, "D50", Read::Value2), num(-c(50, 10.0)));
+    assert_eq!(
+        read(&mut b, "C50", Read::Formula),
+        text("=B50+$A$1+SUM(A$2:A50)")
+    );
+    assert_eq!(
+        read(&mut b, "C50", Read::FormulaR1C1),
+        text("=RC[-1]+R1C1+SUM(R2C[-2]:RC[-2])")
+    );
+    // A formula of another shape in the column is its own tree; the same shape again is not.
+    put(&mut b, "B7", text("=A7*3"));
+    assert_eq!(trees(&b).1, 4);
+    assert_eq!(
+        read(&mut b, "D7", Read::Value2),
+        num(-(21.0 + 10.0 + sum(7)))
+    );
+    put(&mut b, "B7", text("=A7*2"));
+    assert_eq!(trees(&b).1, 3);
+    // One cell written: what reads it follows.
+    put(&mut b, "A1", num(1.0));
+    put(&mut b, "A120", num(0.0));
+    let c = |r: u32| f64::from(r) * 2.0 + 1.0 + sum(r) - if r >= 120 { 120.0 } else { 0.0 };
+    assert_eq!(read(&mut b, "C50", Read::Value2), num(c(50)));
+    assert_eq!(read(&mut b, "D150", Read::Value2), num(c(150)));
+    assert_eq!(
+        read(&mut b, "D120", Read::Value2),
+        num(-(1.0 + sum(120) - 120.0))
+    );
+    // Rows inserted above and in the middle: the formulas are rewritten, and share again.
+    b.insert_cells(0, rng("1:1"), false, false).unwrap();
+    b.insert_cells(0, rng("60:61"), false, false).unwrap();
+    b.recalculate();
+    assert_eq!(
+        read(&mut b, "C51", Read::Formula),
+        text("=B51+$A$2+SUM(A$3:A51)")
+    );
+    assert_eq!(
+        read(&mut b, "C100", Read::Formula),
+        text("=B100+$A$2+SUM(A$3:A100)")
+    );
+    assert_eq!(read(&mut b, "C51", Read::Value2), num(c(50)));
+    assert_eq!(read(&mut b, "D153", Read::Value2), num(c(150)));
+    let (formulas, held, _) = trees(&b);
+    assert_eq!(formulas, 3 * rows as usize);
+    assert!(held <= 6, "{held} trees");
+    b.delete_cells(0, rng("10:12"), false).unwrap();
+    b.recalculate();
+    assert_eq!(
+        read(&mut b, "C97", Read::Formula),
+        text("=B97+$A$2+SUM(A$3:A97)")
+    );
+    let gone: f64 = 9.0 + 10.0 + 11.0;
+    assert_eq!(read(&mut b, "D150", Read::Value2), num(c(150) - gone));
+    // The file has each formula as its cell writes it, and the trees are shared when it is
+    // opened.
+    let mut again = Book::open_bytes(&b.to_bytes().unwrap()).unwrap();
+    again.recalculate();
+    let (formulas, held, _) = trees(&again);
+    assert_eq!((formulas, held), (3 * (rows as usize - 3), 3));
+    for a1 in ["B3", "C51", "C97", "D150", "D198"] {
+        assert_eq!(
+            read(&mut again, a1, Read::Formula),
+            read(&mut b, a1, Read::Formula)
+        );
+        assert_eq!(
+            read(&mut again, a1, Read::Value2),
+            read(&mut b, a1, Read::Value2)
+        );
+    }
+}
+
 /// `cargo test -p ras-workbook --release lookup_timings -- --ignored --nocapture`
 #[test]
 #[ignore = "a measurement"]
@@ -1949,6 +2089,7 @@ fn lookup_timings() {
     let t = std::time::Instant::now();
     b.calculate();
     println!("all of them: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
+    report_trees(&b);
     let t = std::time::Instant::now();
     b.insert_cells(0, rng("1:1"), false, false).unwrap();
     b.recalculate();
@@ -1956,4 +2097,12 @@ fn lookup_timings() {
         "a row inserted at the top, and what follows calculated: {:.0} ms",
         t.elapsed().as_secs_f64() * 1000.0
     );
+    report_trees(&b);
+    let t = std::time::Instant::now();
+    let bytes = b.to_bytes().unwrap();
+    println!("saved: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
+    let t = std::time::Instant::now();
+    let b = Book::open_bytes(&bytes).unwrap();
+    println!("opened: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
+    report_trees(&b);
 }

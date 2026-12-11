@@ -333,10 +333,13 @@ impl Book {
                 new.array = old.array;
                 new.dynamic = old.dynamic;
                 // (The text the file has of it is written when the file is saved.)
+                // (Where the cell is now, though it may be about to move: the cells that move
+                // together still read as one shape.)
+                let at = super::at_of(c);
+                self.shapes.share(&mut new, at);
                 if let Some(f) = c.cell_value_mut().formula_obj_mut() {
                     f.set_parsed(Some(Arc::new(new)));
                 }
-                let at = super::at_of(c);
                 if let Some(kept) = &mut self.refs_kept {
                     kept.cells.push((si, at, Some(old)));
                 }
