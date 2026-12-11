@@ -2761,7 +2761,7 @@ COM 呼び出しは、Excel がモーダルダイアログを出している間�
 
 #### 14.10.8 Excel のないデバッグ実行（Excel 互換レイヤー）
 
-Excel を COM で操作できない環境でも、Excel を操作するプログラムをデバッグできるようにする。Excel の代わりに **`ras.toml` の `workbook` のブックをファイルとして読み込み**、プログラムはそのブックのセルを読み書きする。数式は xljs（`cool0707/xljs`）が使っている GridCraft の計算エンジン（xljs の `vendor/gridcraft`。日本語版 Excel に合わせた変更を含む）で計算する。
+Excel を COM で操作できない環境でも、Excel を操作するプログラムをデバッグできるようにする。Excel の代わりに **`ras.toml` の `workbook` のブックをファイルとして読み込み**、プログラムはそのブックのセルを読み書きする。数式は xljs（`cool0707/xljs`）が使っている GridCraft の計算エンジン（umya-spreadsheet のフォークの `gridcraft/`。日本語版 Excel に合わせた変更を含む）で計算する。
 
 * **構成:** Node アドオン `ras_book.node`（`crates/ras-book`）がブックを持つ。ブックの読み書きは umya-spreadsheet（xljs と同じフォークの同じブランチ `excel-compat`。xljs と RAS が共有する読み書きはここにまとめてある: フォークの `FORK.md`）、計算は GridCraft で行い、その部分は `crates/ras-workbook` にある。Excel のオブジェクト モデル（`Application`・`Workbooks`・`Workbook`・`Worksheets`・`Worksheet`・`Range`・`Names`・`WorksheetFunction`）は `ras-excel.js` が JavaScript で実装する。生成コードは COM のときと同じ `$rt.get` / `$rt.put` / `$rt.call` で呼ぶため、ビルドの出力は変わらない。
 * **使う条件:** ランタイムは環境変数 `RAS_BOOK_ADDON` でアドオンを受け取り、COM アドオン（`RAS_COM_ADDON`）が無いとき、または COM アドオンはあるが Excel がインストールされていないとき（`Excel.Application` の ProgID が登録されていない）に互換レイヤーを使う。VS Code 拡張の設定 `ras.debug.excel`（`launch.json` の `excel`）が `auto`（既定）なら Windows では Excel、それ以外では互換レイヤー、`standIn` なら Windows でも互換レイヤー、`excel` なら Excel だけを使う。プログラムが最初に Excel のオブジェクトを使った時点でブックを読み込み、その旨をデバッグ コンソールに表示する。`workbook` が未指定なら空のブック（シート 1 枚）で実行する。

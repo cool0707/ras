@@ -597,7 +597,7 @@ SOFTWARE.
 
 The addon `ras_book.node` (source: `crates/ras-book` and `crates/ras-workbook` in the repository) stands in for Excel in the debug run time where there is none; it is shipped for every platform.
 It is statically linked with the crates below. Crates offered under several licences are used under the MIT License.
-The `gridcraft-*` crates are GridCraft's formula engine as xljs (<https://github.com/cool0707/xljs>, `vendor/gridcraft`) carries it, with xljs's changes for Japanese Excel; `umya-spreadsheet` is the fork xljs uses (<https://github.com/cool0707/umya-spreadsheet>, branch `excel-compat`).
+The `gridcraft-*` crates are GridCraft's formula engine with the changes for Japanese Excel, as the umya-spreadsheet fork carries it (<https://github.com/cool0707/umya-spreadsheet>, branch `excel-compat`, `gridcraft/`); `umya-spreadsheet` is that fork.
 Crates whose licence is already reproduced in section 4 refer to it.
 
 ### adler2 2.0.1
@@ -1814,7 +1814,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### gridcraft-calc 0.19.1
 
-<https://github.com/cool0707/xljs> — MIT OR Apache-2.0
+<https://github.com/cool0707/umya-spreadsheet> — MIT OR Apache-2.0
 
 ```
 MIT License
@@ -1901,37 +1901,37 @@ SPDX-License-Identifier: Unicode-3.0
 
 ### gridcraft-core 0.19.1
 
-<https://github.com/cool0707/xljs> — MIT OR Apache-2.0
+<https://github.com/cool0707/umya-spreadsheet> — MIT OR Apache-2.0
 
 Licence: the same as `gridcraft-calc` above.
 
 ### gridcraft-formula 0.19.1
 
-<https://github.com/cool0707/xljs> — MIT OR Apache-2.0
+<https://github.com/cool0707/umya-spreadsheet> — MIT OR Apache-2.0
 
 Licence: the same as `gridcraft-calc` above.
 
 ### gridcraft-functions 0.19.1
 
-<https://github.com/cool0707/xljs> — MIT OR Apache-2.0
+<https://github.com/cool0707/umya-spreadsheet> — MIT OR Apache-2.0
 
 Licence: the same as `gridcraft-calc` above.
 
 ### gridcraft-model 0.19.1
 
-<https://github.com/cool0707/xljs> — MIT OR Apache-2.0
+<https://github.com/cool0707/umya-spreadsheet> — MIT OR Apache-2.0
 
 Licence: the same as `gridcraft-calc` above.
 
 ### gridcraft-numfmt 0.19.1
 
-<https://github.com/cool0707/xljs> — MIT OR Apache-2.0
+<https://github.com/cool0707/umya-spreadsheet> — MIT OR Apache-2.0
 
 Licence: the same as `gridcraft-calc` above.
 
 ### gridcraft-xlsx-formulas 0.19.1
 
-<https://github.com/cool0707/xljs> — MIT OR Apache-2.0
+<https://github.com/cool0707/umya-spreadsheet> — MIT OR Apache-2.0
 
 Licence: the same as `gridcraft-calc` above.
 
