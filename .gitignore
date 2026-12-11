@@ -9,3 +9,6 @@ editors/vscode/bin
 /examples/*/build
 /tools/*/out
 /_site
+
+# The umya-spreadsheet fork's branch that .github/scripts/umya-branch.sh checks out (CI).
+/.cargo/umya-spreadsheet/
