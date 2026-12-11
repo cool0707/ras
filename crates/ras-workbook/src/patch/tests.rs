@@ -2683,6 +2683,25 @@ fn form_controls_given_texts_links_and_values() {
     );
 }
 
+#[test]
+fn a_note_goes_in_a_vml_drawing_with_line_breaks_without_ends() {
+    // Excel 2007 and others write the line breaks of the controls' text without an end
+    // (`<br>`). The note's box is added all the same (without it, Excel 2021 does not open
+    // the workbook), and the rest is left as it is.
+    let vml = part(BOOK, "xl/drawings/vmlDrawing1.vml").replace(">実行<", ">実<br>行<");
+    let book = with_parts(
+        BOOK,
+        &[("xl/drawings/vmlDrawing1.vml", Some(vml.into_bytes()))],
+    );
+    let out = apply(&book, &ops(r#"{"op":"note","at":"C2","text":"メモ"}"#)).unwrap();
+    let vml = part(&out, "xl/drawings/vmlDrawing1.vml");
+    assert!(vml.contains(">実<br>行<"), "{vml}");
+    assert!(
+        vml.contains("<x:Row>1</x:Row>\n   <x:Column>2</x:Column>"),
+        "{vml}"
+    );
+}
+
 /// A workbook file with some of its parts replaced (None: taken away).
 fn with_parts(bytes: &[u8], change: &[(&str, Option<Vec<u8>>)]) -> Vec<u8> {
     let mut all = parts(bytes);
