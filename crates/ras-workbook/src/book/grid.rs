@@ -184,6 +184,15 @@ pub(super) fn set_raw(c: &mut Cell, v: &Value) {
     c.cell_value_mut().set_raw_value(raw);
 }
 
+/// Makes the formula of the cell `at` share the tree of the formulas of its shape (a column
+/// filled down holds one tree, not one for each row). What the formula reads and how it is
+/// written do not change: the engine reads the shared tree with the formula's shift.
+pub(super) fn share(shapes: &mut gm::Shapes, f: &mut Arc<gm::Formula>, at: CellRef) {
+    if f.shift.is_none() && f.expr.is_some() {
+        shapes.share(Arc::make_mut(f), at);
+    }
+}
+
 /// The formula of the file for a parsed one: its text as the file writes it, and the parsed
 /// formula kept with it. (How it is saved, as a dynamic array or not, is settled when the file
 /// is written: `Book::store`.)
@@ -801,9 +810,10 @@ impl Book {
             return;
         };
         let c = ws.cell_mut(coord(at));
-        match &cell.formula {
-            Some(f) => {
-                c.cell_value_mut().set_formula_obj(file_formula(f));
+        match cell.formula {
+            Some(mut f) => {
+                share(&mut self.shapes, &mut f, at);
+                c.cell_value_mut().set_formula_obj(file_formula(&f));
             }
             None => {
                 c.cell_value_mut().remove_formula();
@@ -834,7 +844,8 @@ impl Book {
     }
 
     /// Gives the formula the engine calculates at `at` (there is one) another parsed formula.
-    pub(super) fn set_parsed(&mut self, si: usize, at: CellRef, f: Arc<gm::Formula>) {
+    pub(super) fn set_parsed(&mut self, si: usize, at: CellRef, mut f: Arc<gm::Formula>) {
+        share(&mut self.shapes, &mut f, at);
         if let Some(c) = self
             .file
             .sheet_mut(si)

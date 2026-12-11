@@ -564,6 +564,8 @@ pub struct Book {
     /// The file has what arrays spill in its cells ([`Book::store`]), until [`Book::unspill`].
     spills_stored: bool,
     calc: Calc,
+    /// The trees the formulas of one shape share ([`Book::share`]).
+    shapes: gm::Shapes,
     /// Cells written since the engine last calculated.
     pending: Vec<gridcraft_calc::Key>,
     /// Something other than cells changed (sheets, names): the graph is built again.
@@ -752,6 +754,7 @@ impl Book {
         // holds the cells (`grid`).
         let mut formulas: Vec<(usize, CellRef, Kind)> = Vec::new();
         let mut filled: Vec<(usize, CellRef, CellRef)> = Vec::new();
+        let mut shapes = gm::Shapes::default();
         for (si, ws) in file.sheet_collection_mut().iter_mut().enumerate() {
             // cell -> first cell of the array formula that fills it
             let mut cover: HashMap<CellRef, CellRef> = HashMap::new();
@@ -780,9 +783,11 @@ impl Book {
                     }
                     continue;
                 }
-                if let Some((formula, kind)) = make(c)
+                if let Some((mut formula, kind)) = make(c)
                     && let Some(f) = c.cell_value_mut().formula_obj_mut()
                 {
+                    // A column filled down is one tree, not one for each row.
+                    shapes.share(&mut formula, at);
                     f.set_parsed(Some(Arc::new(formula)));
                     formulas.push((si, at, kind));
                 }
@@ -790,6 +795,7 @@ impl Book {
         }
         let mut book = Book {
             file,
+            shapes,
             sheets,
             names_read: std::sync::OnceLock::new(),
             date_system,

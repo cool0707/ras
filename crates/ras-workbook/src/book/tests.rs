@@ -1808,3 +1808,350 @@ fn what_spills_is_saved_and_stays_spilled_while_the_workbook_is_open() {
         assert_eq!(read(&mut d, "F2", Read::Formula2), text("=SEQUENCE(3)"));
     }
 }
+
+/// A table of 60,000 records in A2:H60001 (a key, a category, a region, two numbers and three
+/// formulas on the row), for the measurements of item 79 of the roadmap.
+fn records_60k(row_formulas: bool) -> Book {
+    const ROWS: u32 = 60_000;
+    let mut b = Book::new_book();
+    let column =
+        |f: &dyn Fn(u32) -> Val| -> Vec<Vec<Val>> { (1..=ROWS).map(|r| vec![f(r)]).collect() };
+    let last = ROWS + 1;
+    b.set_values(
+        0,
+        rng(&format!("A2:A{last}")),
+        &column(&|r| text(&format!("'K{r:06}"))),
+    )
+    .unwrap();
+    b.set_values(
+        0,
+        rng(&format!("B2:B{last}")),
+        &column(&|r| text(&format!("Cat{:02}", r % 20))),
+    )
+    .unwrap();
+    b.set_values(
+        0,
+        rng(&format!("C2:C{last}")),
+        &column(&|r| text(&format!("Region{}", r % 5))),
+    )
+    .unwrap();
+    b.set_values(
+        0,
+        rng(&format!("D2:D{last}")),
+        &column(&|r| num(f64::from(r % 997) * 1.5)),
+    )
+    .unwrap();
+    b.set_values(
+        0,
+        rng(&format!("E2:E{last}")),
+        &column(&|r| num(f64::from(r % 13))),
+    )
+    .unwrap();
+    if row_formulas {
+        let f = |make: &dyn Fn(u32) -> String| -> Vec<Vec<Val>> {
+            (2..=last).map(|r| vec![text(&make(r))]).collect()
+        };
+        b.set_formulas(
+            0,
+            rng(&format!("F2:F{last}")),
+            &f(&|r| format!("=D{r}*E{r}")),
+            false,
+        )
+        .unwrap();
+        b.set_formulas(
+            0,
+            rng(&format!("G2:G{last}")),
+            &f(&|r| format!("=IF(E{r}>6,F{r}+1,F{r}-1)")),
+            false,
+        )
+        .unwrap();
+        b.set_formulas(
+            0,
+            rng(&format!("H2:H{last}")),
+            &f(&|r| format!("=B{r}&\"-\"&C{r}")),
+            false,
+        )
+        .unwrap();
+    }
+    b
+}
+
+/// The formulas of the first sheet, the trees they hold between them, and the nodes of those
+/// trees.
+fn trees(b: &Book) -> (usize, usize, usize) {
+    let formulas = b.formulas(0);
+    let mut held: HashMap<*const gridcraft_formula::Expr, usize> = HashMap::new();
+    for (_, f) in &formulas {
+        if let Some(e) = &f.expr {
+            held.entry(Arc::as_ptr(e)).or_insert_with(|| {
+                let mut nodes = 0;
+                e.walk(&mut |_| nodes += 1);
+                nodes
+            });
+        }
+    }
+    (formulas.len(), held.len(), held.values().sum())
+}
+
+/// Prints the trees the formulas hold, and what a tree for each formula would take.
+fn report_trees(b: &Book) {
+    let (formulas, held, nodes) = trees(b);
+    let mut own = 0usize;
+    for (_, f) in b.formulas(0) {
+        if let Some(e) = &f.expr {
+            e.walk(&mut |_| own += 1);
+        }
+    }
+    let mb = |n: usize| (n * size_of::<gridcraft_formula::Expr>()) as f64 / 1e6;
+    println!(
+        "{formulas} formulas hold {held} trees of {nodes} nodes ({:.2} MB); a tree each: {own} nodes ({:.1} MB)",
+        mb(nodes),
+        mb(own)
+    );
+}
+
+#[test]
+fn a_filled_column_holds_one_tree() {
+    let mut b = Book::new_book();
+    let rows = 200u32;
+    let last = rows + 1;
+    let column = |make: &dyn Fn(u32) -> Val| -> Vec<Vec<Val>> {
+        (2..=last).map(|r| vec![make(r)]).collect()
+    };
+    put(&mut b, "A1", num(10.0));
+    b.set_values(
+        0,
+        rng(&format!("A2:A{last}")),
+        &column(&|r| num(f64::from(r))),
+    )
+    .unwrap();
+    for (col, make) in [
+        ("B", &(|r| format!("=A{r}*2")) as &dyn Fn(u32) -> String),
+        ("C", &|r| format!("=B{r}+$A$1+SUM(A$2:A{r})")),
+        ("D", &|r| format!("=IF(A{r}>100,C{r},-C{r})")),
+    ] {
+        b.set_formulas(
+            0,
+            rng(&format!("{col}2:{col}{last}")),
+            &column(&|r| text(&make(r))),
+            false,
+        )
+        .unwrap();
+    }
+    b.recalculate();
+    let sum = |r: u32| f64::from((2..=r).sum::<u32>());
+    let c = |r: u32, top: f64| f64::from(r) * 2.0 + top + sum(r);
+    assert_eq!(trees(&b).0, 3 * rows as usize);
+    assert_eq!(trees(&b).1, 3, "a tree for each column");
+    assert_eq!(read(&mut b, "C50", Read::Value2), num(c(50, 10.0)));
+    assert_eq!(read(&mut b, "D150", Read::Value2), num(c(150, 10.0)));
+    assert_eq!(read(&mut b, "D50", Read::Value2), num(-c(50, 10.0)));
+    assert_eq!(
+        read(&mut b, "C50", Read::Formula),
+        text("=B50+$A$1+SUM(A$2:A50)")
+    );
+    assert_eq!(
+        read(&mut b, "C50", Read::FormulaR1C1),
+        text("=RC[-1]+R1C1+SUM(R2C[-2]:RC[-2])")
+    );
+    // A formula of another shape in the column is its own tree; the same shape again is not.
+    put(&mut b, "B7", text("=A7*3"));
+    assert_eq!(trees(&b).1, 4);
+    assert_eq!(
+        read(&mut b, "D7", Read::Value2),
+        num(-(21.0 + 10.0 + sum(7)))
+    );
+    put(&mut b, "B7", text("=A7*2"));
+    assert_eq!(trees(&b).1, 3);
+    // One cell written: what reads it follows.
+    put(&mut b, "A1", num(1.0));
+    put(&mut b, "A120", num(0.0));
+    let c = |r: u32| f64::from(r) * 2.0 + 1.0 + sum(r) - if r >= 120 { 120.0 } else { 0.0 };
+    assert_eq!(read(&mut b, "C50", Read::Value2), num(c(50)));
+    assert_eq!(read(&mut b, "D150", Read::Value2), num(c(150)));
+    assert_eq!(
+        read(&mut b, "D120", Read::Value2),
+        num(-(1.0 + sum(120) - 120.0))
+    );
+    // Rows inserted above and in the middle: the formulas are rewritten, and share again.
+    b.insert_cells(0, rng("1:1"), false, false).unwrap();
+    b.insert_cells(0, rng("60:61"), false, false).unwrap();
+    b.recalculate();
+    assert_eq!(
+        read(&mut b, "C51", Read::Formula),
+        text("=B51+$A$2+SUM(A$3:A51)")
+    );
+    assert_eq!(
+        read(&mut b, "C100", Read::Formula),
+        text("=B100+$A$2+SUM(A$3:A100)")
+    );
+    assert_eq!(read(&mut b, "C51", Read::Value2), num(c(50)));
+    assert_eq!(read(&mut b, "D153", Read::Value2), num(c(150)));
+    let (formulas, held, _) = trees(&b);
+    assert_eq!(formulas, 3 * rows as usize);
+    assert!(held <= 6, "{held} trees");
+    b.delete_cells(0, rng("10:12"), false).unwrap();
+    b.recalculate();
+    assert_eq!(
+        read(&mut b, "C97", Read::Formula),
+        text("=B97+$A$2+SUM(A$3:A97)")
+    );
+    let gone: f64 = 9.0 + 10.0 + 11.0;
+    assert_eq!(read(&mut b, "D150", Read::Value2), num(c(150) - gone));
+    // The file has each formula as its cell writes it, and the trees are shared when it is
+    // opened.
+    let mut again = Book::open_bytes(&b.to_bytes().unwrap()).unwrap();
+    again.recalculate();
+    let (formulas, held, _) = trees(&again);
+    assert_eq!((formulas, held), (3 * (rows as usize - 3), 3));
+    for a1 in ["B3", "C51", "C97", "D150", "D198"] {
+        assert_eq!(
+            read(&mut again, a1, Read::Formula),
+            read(&mut b, a1, Read::Formula)
+        );
+        assert_eq!(
+            read(&mut again, a1, Read::Value2),
+            read(&mut b, a1, Read::Value2)
+        );
+    }
+}
+
+/// `cargo test -p ras-workbook --release lookup_timings -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement"]
+fn lookup_timings() {
+    const ROWS: u32 = 60_000;
+    let last = ROWS + 1;
+    let key = |i: u32| format!("K{:06}", 1 + (i * 199) % ROWS);
+    let timed = |name: &str, row_formulas: bool, n: u32, make: &dyn Fn(u32) -> String| {
+        let mut b = records_60k(row_formulas);
+        if n > 0 {
+            let rows: Vec<Vec<Val>> = (0..n).map(|i| vec![text(&make(i))]).collect();
+            b.set_formulas(0, rng(&format!("J2:J{}", n + 1)), &rows, false)
+                .unwrap();
+        }
+        b.recalculate();
+        let t = std::time::Instant::now();
+        b.calculate();
+        println!("{name}: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
+        b
+    };
+    let mut b = timed("VLOOKUP x300", false, 300, &|i| {
+        format!("=VLOOKUP(\"{}\",$A$2:$E${last},4,FALSE)", key(i))
+    });
+    assert_eq!(read(&mut b, "J2", Read::Value2), num(1.5));
+    timed("INDEX/MATCH x300", false, 300, &|i| {
+        format!(
+            "=INDEX($D$2:$D${last},MATCH(\"{}\",$A$2:$A${last},0))",
+            key(i)
+        )
+    });
+    timed("SUMIFS x100", false, 100, &|i| {
+        format!(
+            "=SUMIFS($D$2:$D${last},$B$2:$B${last},\"Cat{:02}\",$C$2:$C${last},\"Region{}\")",
+            i % 20,
+            i % 5
+        )
+    });
+    timed("row formulas x180000", true, 0, &|_| String::new());
+    timed(
+        "row formulas + VLOOKUP x300 of a formula column",
+        true,
+        300,
+        &|i| format!("=VLOOKUP(\"{}\",$A$2:$H${last},7,FALSE)", key(i)),
+    );
+    // Everything together.
+    let mut b = records_60k(true);
+    let lookups: Vec<Vec<Val>> = (0..300)
+        .map(|i| {
+            vec![
+                text(&format!("=VLOOKUP(\"{}\",$A$2:$E${last},4,FALSE)", key(i))),
+                text(&format!(
+                    "=INDEX($D$2:$D${last},MATCH(\"{}\",$A$2:$A${last},0))",
+                    key(i)
+                )),
+                text(&format!("=VLOOKUP(\"{}\",$A$2:$H${last},7,FALSE)", key(i))),
+            ]
+        })
+        .collect();
+    b.set_formulas(0, rng("J2:L301"), &lookups, false).unwrap();
+    let sums: Vec<Vec<Val>> = (0..100)
+        .map(|i| {
+            vec![text(&format!(
+                "=SUMIFS($D$2:$D${last},$B$2:$B${last},\"Cat{:02}\",$C$2:$C${last},\"Region{}\")",
+                i % 20,
+                i % 5
+            ))]
+        })
+        .collect();
+    b.set_formulas(0, rng("M2:M101"), &sums, false).unwrap();
+    b.recalculate();
+    let t = std::time::Instant::now();
+    b.calculate();
+    println!("all of them: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
+    report_trees(&b);
+    let t = std::time::Instant::now();
+    b.insert_cells(0, rng("1:1"), false, false).unwrap();
+    b.recalculate();
+    println!(
+        "a row inserted at the top, and what follows calculated: {:.0} ms",
+        t.elapsed().as_secs_f64() * 1000.0
+    );
+    report_trees(&b);
+    let t = std::time::Instant::now();
+    let bytes = b.to_bytes().unwrap();
+    println!("saved: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
+    let t = std::time::Instant::now();
+    let b = Book::open_bytes(&bytes).unwrap();
+    println!("opened: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
+    report_trees(&b);
+}
+
+/// `cargo test -p ras-workbook --release moving_range_timings -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement"]
+fn moving_range_timings() {
+    const ROWS: u32 = 60_000;
+    let last = ROWS + 1;
+    let key = |i: u32| format!("K{:06}", 1 + (i * 199) % ROWS);
+    let timed = |name: &str, n: u32, make: &dyn Fn(u32) -> String| {
+        let mut b = records_60k(false);
+        let rows: Vec<Vec<Val>> = (0..n).map(|i| vec![text(&make(i))]).collect();
+        b.set_formulas(0, rng(&format!("J2:J{}", n + 1)), &rows, false)
+            .unwrap();
+        b.recalculate();
+        let t = std::time::Instant::now();
+        b.calculate();
+        println!("{name}: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
+    };
+    timed("VLOOKUP x2000, one table", 2000, &|i| {
+        format!("=VLOOKUP(\"{}\",$A$2:$E${last},4,FALSE)", key(i))
+    });
+    timed("VLOOKUP x1, one table", 1, &|i| {
+        format!("=VLOOKUP(\"{}\",$A$2:$E${last},4,FALSE)", key(i))
+    });
+    timed("VLOOKUP x2000, whole columns", 2000, &|i| {
+        format!("=VLOOKUP(\"{}\",$A:$E,4,FALSE)", key(i))
+    });
+    timed(
+        "VLOOKUP x2000, range without $ (moves by row)",
+        2000,
+        &|i| {
+            format!(
+                "=VLOOKUP(\"{}\",A{}:E{},4,FALSE)",
+                key(i % 20),
+                2 + i,
+                50_000 + i
+            )
+        },
+    );
+    timed("COUNTIF growing x10000", 10_000, &|i| {
+        format!("=COUNTIF($B$2:B{},B{})", i + 2, i + 2)
+    });
+    timed("COUNTIF growing x60000", 60_000, &|i| {
+        format!("=COUNTIF($B$2:B{},B{})", i + 2, i + 2)
+    });
+    timed("SUMIF growing x10000", 10_000, &|i| {
+        format!("=SUMIF($B$2:B{},B{},$D$2:D{})", i + 2, i + 2, i + 2)
+    });
+}
