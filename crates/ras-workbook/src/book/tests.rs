@@ -2114,8 +2114,8 @@ fn moving_range_timings() {
     const ROWS: u32 = 60_000;
     let last = ROWS + 1;
     let key = |i: u32| format!("K{:06}", 1 + (i * 199) % ROWS);
-    let timed = |name: &str, n: u32, make: &dyn Fn(u32) -> String| {
-        let mut b = records_60k(false);
+    let timed_in = |row_formulas: bool, name: &str, n: u32, make: &dyn Fn(u32) -> String| {
+        let mut b = records_60k(row_formulas);
         let rows: Vec<Vec<Val>> = (0..n).map(|i| vec![text(&make(i))]).collect();
         b.set_formulas(0, rng(&format!("J2:J{}", n + 1)), &rows, false)
             .unwrap();
@@ -2124,6 +2124,7 @@ fn moving_range_timings() {
         b.calculate();
         println!("{name}: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
     };
+    let timed = |name: &str, n: u32, make: &dyn Fn(u32) -> String| timed_in(false, name, n, make);
     timed("VLOOKUP x2000, one table", 2000, &|i| {
         format!("=VLOOKUP(\"{}\",$A$2:$E${last},4,FALSE)", key(i))
     });
@@ -2153,5 +2154,48 @@ fn moving_range_timings() {
     });
     timed("SUMIF growing x10000", 10_000, &|i| {
         format!("=SUMIF($B$2:B{},B{},$D$2:D{})", i + 2, i + 2, i + 2)
+    });
+    // Functions that read ranges as windows, over constants.
+    timed("XLOOKUP x2000, moves by row", 2000, &|i| {
+        format!(
+            "=XLOOKUP(\"{}\",A{}:A{},D{}:D{})",
+            key(i % 20),
+            2 + i,
+            50_000 + i,
+            2 + i,
+            50_000 + i
+        )
+    });
+    timed("LOOKUP x2000, moves by row", 2000, &|i| {
+        format!("=LOOKUP({},D{}:D{},E{}:E{})", i % 900, 2 + i, 900 + i, 2 + i, 900 + i)
+    });
+    timed("SUMPRODUCT growing x10000", 10_000, &|i| {
+        format!("=SUMPRODUCT($D$2:D{},$E$2:E{})", i + 2, i + 2)
+    });
+    // Ranges over the columns of row formulas (F:H, 180,000 formulas, counted in each).
+    let timed = |name: &str, n: u32, make: &dyn Fn(u32) -> String| timed_in(true, name, n, make);
+    timed("row formulas alone", 1, &|_| "=1".to_string());
+    timed("VLOOKUP x2000 of formula columns, moves by row", 2000, &|i| {
+        format!(
+            "=VLOOKUP(\"{}\",A{}:H{},8,FALSE)",
+            key(i % 20),
+            2 + i,
+            50_000 + i
+        )
+    });
+    timed("MATCH x2000 in a formula column, moves by row", 2000, &|i| {
+        format!(
+            "=MATCH(\"Cat{:02}-Region{}\",H{}:H{},0)",
+            i % 20,
+            i % 5,
+            2 + i,
+            50_000 + i
+        )
+    });
+    timed("COUNTIF growing over a formula column x10000", 10_000, &|i| {
+        format!("=COUNTIF($H$2:H{},H{})", i + 2, i + 2)
+    });
+    timed("SUMPRODUCT growing over formula columns x10000", 10_000, &|i| {
+        format!("=SUMPRODUCT($F$2:F{},$G$2:G{})", i + 2, i + 2)
     });
 }
