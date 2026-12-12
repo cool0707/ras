@@ -59,8 +59,8 @@ pub(crate) fn picture_size(data: &[u8]) -> Option<(f64, f64)> {
     drawing::picture_info(data).map(|i| i.2)
 }
 pub(crate) use chart::chart_doc;
-pub(crate) use chart::read as read_chart;
-pub use chart::{Chart, ChartEdit, ChartKind, ChartSeries, ChartTitle};
+pub(crate) use chart::chart_json;
+pub use chart::{Categories, Chart, ChartEdit, ChartKind, ChartSeries, ChartTitle, SeriesName};
 pub use conditional::{CondFormat, CondRule, Managed, Threshold};
 pub(crate) use drawing::shape_base;
 pub(crate) use headers::page_extras;

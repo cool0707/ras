@@ -19,12 +19,7 @@ use super::xml::Node;
 
 /// A cell as a chart reads it: its number (None for text and empty cells), what it shows, its
 /// number format.
-#[derive(Clone, Debug, Default)]
-pub struct Point {
-    pub number: Option<f64>,
-    pub text: String,
-    pub format: String,
-}
+pub use umya_spreadsheet::drawingml::chart_spec::ChartPoint as Point;
 
 /// The points of c:cat, c:val, c:xVal, c:yVal, c:bubbleSize or c:tx: from the cells they refer
 /// to (down a column or along a row; of an area more than one cell wide and tall, the innermost
@@ -424,9 +419,9 @@ pub(crate) fn chart_spec(
 }
 
 /// The chart of the part `part` as `ras book edit`'s `chart` and the stand-in tell it
-/// (`patch::Chart::json`): its kind, series, title and legend. None for the charts that are not
+/// (`patch::chart_json`): its kind, series, title and legend. None for the charts that are not
 /// made here.
 pub(crate) fn model(parts: &Parts, part: &str) -> Option<Json> {
     let doc = String::from_utf8_lossy(parts.bytes(part)?);
-    crate::patch::read_chart(&doc).map(|c| c.json())
+    crate::patch::Chart::read(&doc).map(|c| crate::patch::chart_json(&c))
 }

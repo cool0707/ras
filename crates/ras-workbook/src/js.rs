@@ -926,10 +926,25 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
         // the cells a series refers to, and the edits that save the stand-in's charts.
         "chartSeries" => {
             let (i, r) = a.sheet_range(b, 0)?;
-            let (series, rows) = b.chart_series(i, r, a.at(5).as_bool(), a.b(6));
+            let kind = if a.b(6) {
+                crate::patch::ChartKind::Scatter
+            } else {
+                crate::patch::ChartKind::Column
+            };
+            let (series, rows) = b.chart_series(i, r, a.at(5).as_bool(), kind);
+            let cells = |name: &Option<crate::patch::SeriesName>| match name {
+                Some(crate::patch::SeriesName::Cells(r)) => Some(r.clone()),
+                _ => None,
+            };
             let list: Vec<Json> = series
                 .iter()
-                .map(|s| json!({ "name": s.name, "categories": s.cats, "values": s.vals }))
+                .map(|s| {
+                    let cats = match &s.cats {
+                        Some(crate::patch::Categories::Cells(r)) => Some(r.clone()),
+                        _ => None,
+                    };
+                    json!({ "name": cells(&s.name), "categories": cats, "values": s.vals })
+                })
                 .collect();
             Ok(json!({ "series": list, "byRows": rows }))
         }

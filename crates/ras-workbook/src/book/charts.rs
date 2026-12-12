@@ -4,127 +4,43 @@
 
 use std::collections::HashMap;
 
-use gridcraft_core::{CellRef, RangeRef};
+use gridcraft_core::RangeRef;
+use umya_spreadsheet::drawingml::chart_spec::{SourceCell, series_of_source};
 
 use super::{Book, Result, Val};
-use crate::patch::ChartSeries;
+use crate::patch::{ChartKind, ChartSeries};
 use crate::view::chart::Point;
 
-/// What a cell is to a chart's data.
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    Empty,
-    Number,
-    Date,
-    Text,
-}
-
-/// `Sheet1!$B$2:$B$5` (`$B$2` for one cell), the sheet quoted as formulas quote it.
-fn reference(sheet: &str, r: RangeRef) -> String {
-    let cell = |c: CellRef| format!("${}${}", gridcraft_core::col_to_letters(c.col), c.row + 1);
-    let area = if r.is_single() {
-        cell(r.start)
-    } else {
-        format!("{}:{}", cell(r.start), cell(r.end))
-    };
-    format!("{}!{area}", gridcraft_core::addr::quote_sheet(sheet))
-}
-
 impl Book {
-    /// The series of a chart of the cells `range` of sheet `si`, and whether they are its rows.
-    ///
-    /// As Excel 2021 takes them: a first row with a text right of its first cell holds the
-    /// names (of series in columns) and a first column with a text or a date below it the
-    /// categories; an empty top left cell makes both headings. The series are the columns of
-    /// the data unless it is wider than tall (`by_rows` None), or as `by_rows` says. `xy` (a
-    /// scatter chart): without a column of categories, the first column of the data is the x
-    /// values of the others.
+    /// The series of a chart of the kind `kind` of the cells `range` of sheet `si`, and whether
+    /// they are its rows: as Excel 2021 takes them
+    /// (`umya_spreadsheet::drawingml::chart_spec::series_of_source`), of the cells as they are
+    /// now.
     pub(crate) fn chart_series(
         &mut self,
         si: usize,
         range: RangeRef,
         by_rows: Option<bool>,
-        xy: bool,
+        kind: ChartKind,
     ) -> (Vec<ChartSeries>, bool) {
         let sheet = self.sheet_name(si).unwrap_or_default().to_string();
-        let kinds: HashMap<(u32, u32), Kind> = self
+        let kinds: HashMap<(u32, u32), SourceCell> = self
             .cells(si, range)
             .unwrap_or_default()
             .into_iter()
             .map(|c| {
                 let kind = match c.value {
-                    Val::Empty => Kind::Empty,
-                    Val::Num(_) => Kind::Number,
-                    Val::Date(_) => Kind::Date,
-                    _ => Kind::Text,
+                    Val::Empty => SourceCell::Empty,
+                    Val::Num(_) => SourceCell::Number,
+                    Val::Date(_) => SourceCell::Date,
+                    _ => SourceCell::Text,
                 };
                 ((c.at.row, c.at.col), kind)
             })
             .collect();
-        let kind = |r: u32, c: u32| kinds.get(&(r, c)).copied().unwrap_or(Kind::Empty);
-        let (r0, c0, r1, c1) = (
-            range.start.row,
-            range.start.col,
-            range.end.row,
-            range.end.col,
-        );
-        let (h, w) = (range.height(), range.width());
-        let corner = h > 1 && w > 1 && kind(r0, c0) == Kind::Empty;
-        let from = if w > 1 { c0 + 1 } else { c0 };
-        let mut head_row = h > 1 && (corner || (from..=c1).any(|c| kind(r0, c) == Kind::Text));
-        let top = r0 + u32::from(head_row);
-        let mut head_col =
-            w > 1 && (corner || (top..=r1).any(|r| matches!(kind(r, c0), Kind::Text | Kind::Date)));
-        // (Headings alone are data.)
-        if head_row && top > r1 {
-            head_row = false;
-        }
-        if head_col && c0 + 1 > c1 {
-            head_col = false;
-        }
-        let (top, left) = (r0 + u32::from(head_row), c0 + u32::from(head_col));
-        let rows = by_rows.unwrap_or((r1 - top + 1) < (c1 - left + 1));
-        let at = |r: u32, c: u32| RangeRef::cell(CellRef::new(r, c));
-        let span = |a: (u32, u32), b: (u32, u32)| {
-            reference(
-                &sheet,
-                RangeRef::new(CellRef::new(a.0, a.1), CellRef::new(b.0, b.1)),
-            )
-        };
-        let mut out = Vec::new();
-        if rows {
-            // (The x values of a scatter chart: the first row of the data.)
-            let x_row = (xy && !head_row && r1 > top).then_some(top);
-            for r in top..=r1 {
-                if x_row == Some(r) {
-                    continue;
-                }
-                out.push(ChartSeries {
-                    name: head_col.then(|| reference(&sheet, at(r, c0))),
-                    cats: match x_row {
-                        Some(x) => Some(span((x, left), (x, c1))),
-                        None => head_row.then(|| span((r0, left), (r0, c1))),
-                    },
-                    vals: span((r, left), (r, c1)),
-                });
-            }
-        } else {
-            let x_col = (xy && !head_col && c1 > left).then_some(left);
-            for c in left..=c1 {
-                if x_col == Some(c) {
-                    continue;
-                }
-                out.push(ChartSeries {
-                    name: head_row.then(|| reference(&sheet, at(r0, c))),
-                    cats: match x_col {
-                        Some(x) => Some(span((top, x), (r1, x))),
-                        None => head_col.then(|| span((top, c0), (r1, c0))),
-                    },
-                    vals: span((top, c), (r1, c)),
-                });
-            }
-        }
-        (out, rows)
+        series_of_source(&sheet, range, by_rows, kind, &|r, c| {
+            kinds.get(&(r, c)).copied().unwrap_or(SourceCell::Empty)
+        })
     }
 
     /// The cells a series of a chart refers to (`Sheet1!$B$2:$B$5`; several areas in
@@ -345,14 +261,18 @@ mod tests {
 
     /// The series as `=SERIES(name,categories,values,n)` writes them.
     fn series(b: &mut Book, range: &str, by_rows: Option<bool>, xy: bool) -> (Vec<String>, bool) {
-        let (list, rows) = b.chart_series(0, RangeRef::parse(range).unwrap(), by_rows, xy);
+        let kind = if xy { ChartKind::Scatter } else { ChartKind::Column };
+        let (list, rows) = b.chart_series(0, RangeRef::parse(range).unwrap(), by_rows, kind);
         let text = |s: &ChartSeries| {
-            format!(
-                "{},{},{}",
-                s.name.clone().unwrap_or_default(),
-                s.cats.clone().unwrap_or_default(),
-                s.vals
-            )
+            let name = match &s.name {
+                Some(crate::patch::SeriesName::Cells(r)) => r.clone(),
+                _ => String::new(),
+            };
+            let cats = match &s.cats {
+                Some(crate::patch::Categories::Cells(r)) => r.clone(),
+                _ => String::new(),
+            };
+            format!("{name},{cats},{}", s.vals)
             .replace("Sheet1!", "")
         };
         (list.iter().map(text).collect(), rows)

@@ -616,11 +616,11 @@ impl Book {
                     .clone();
                 let model = d
                     .chart_xml(id)
-                    .and_then(|xml| patch::read_chart(&xml))
+                    .and_then(|xml| patch::Chart::read(&xml))
                     .ok_or_else(|| {
                         ras_i18n::trf!(
-                            "グラフ `{name}` は、ここでは変更できない種類です（複合グラフ・3-D・株価・バブルなど。Excel で変更してください）",
-                            "The chart `{name}` is of a kind that cannot be changed here (combined, 3-D, stock, bubble charts and so on; change it in Excel)"
+                            "グラフ `{name}` は、ここでは変更できない種類です（複合グラフ・株価・等高線など。Excel で変更してください）",
+                            "The chart `{name}` is of a kind that cannot be changed here (combined, stock, surface charts and so on; change it in Excel)"
                         )
                     })?;
                 Some((id, model))

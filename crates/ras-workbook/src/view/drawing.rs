@@ -2222,7 +2222,7 @@ pub(crate) fn model_shapes(
                 .and_then(|c| c.attr("id"))
                 .and_then(|v| v.parse::<u32>().ok())?;
             let xml = ws.worksheet_drawing().chart_xml(id)?;
-            crate::patch::read_chart(&xml).map(|c| c.json())
+            crate::patch::Chart::read(&xml).map(|c| crate::patch::chart_json(&c))
         };
         drawing_shapes(&drawing, theme, &chart, &mut out);
     }
