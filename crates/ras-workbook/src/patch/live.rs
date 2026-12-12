@@ -982,8 +982,8 @@ impl ReadBack {
 }
 
 /// The file `bytes` without the cells of its sheets, nor their texts: read for what the
-/// sheets have besides them ([`PartsUndo::refresh`]).
-fn without_cells(bytes: &[u8]) -> Result<Vec<u8>> {
+/// sheets have besides them ([`PartsUndo::refresh`], [`crate::view::Drawings`]).
+pub(crate) fn without_cells(bytes: &[u8]) -> Result<Vec<u8>> {
     let mut pack = Pack::open(bytes)?;
     let mut replace = BTreeMap::new();
     for name in pack.names().to_vec() {

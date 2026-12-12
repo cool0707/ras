@@ -1,6 +1,6 @@
 [package]
 name = "ras-workbook"
-description = "The workbook of the RAS debug run time's stand-in for Excel: cells read and written by the program, formulas calculated by GridCraft's engine (as xljs uses it, from spreadsheet-core)"
+description = "The workbook of the RAS debug run time's stand-in for Excel: cells read and written by the program, formulas calculated by GridCraft's engine (as xljs uses it, from spreadsheet-core, over spreadsheet-core's workbook)"
 version.workspace = true
 # GridCraft is 2024 edition code, and so is what is taken over from xljs.
 edition = "2024"
@@ -24,6 +24,11 @@ gridcraft-numfmt = { git = "https://github.com/cool0707/spreadsheet-core", branc
 gridcraft-model = { git = "https://github.com/cool0707/spreadsheet-core", branch = "main" }
 gridcraft-calc = { git = "https://github.com/cool0707/spreadsheet-core", branch = "main" }
 gridcraft-xlsx-formulas = { git = "https://github.com/cool0707/spreadsheet-core", branch = "main" }
+# The workbook of umya-spreadsheet as the engine reads and writes it (the engine's book traits
+# for `umya_spreadsheet::Workbook`), which RAS and xljs share: spreadsheet-core's calc/, from the
+# same branch. It depends on the umya-spreadsheet of its own repository, which is the one the
+# workspace patches crates.io's with: one copy is built.
+spreadsheet-calc = { git = "https://github.com/cool0707/spreadsheet-core", branch = "main" }
 zip = { workspace = true }
 serde_json = { workspace = true }
 # The bitmaps of EMF pictures, as PNG.

@@ -2174,3 +2174,70 @@ fn a_name_defined_again_calculates_the_formulas_that_use_it() {
     page.meta(r#"[{"op":"note","at":"B9","text":"メモ","author":"ras"}]"#);
     page.check();
 }
+
+/// What is typed into a cell of a workbook a program has open, with an input rule that calls a
+/// function of the program: it stays until the function has run (which reads the cell as
+/// typed), and is refused then, for the page to take back.
+#[test]
+fn an_entry_waits_for_the_programs_functions_of_its_input_rule() {
+    use crate::Value;
+    use crate::patch::live::Editing;
+    // (The functions of the tests of `js.rs`: one list for the process.)
+    Book::set_user_functions(&["RasTestTwice".to_string(), "RasTestTick".to_string()]);
+    let base = apply(
+        &Book::new_book().to_bytes().unwrap(),
+        &Page::ops(
+            r#"[{"op":"validation","range":"A1:A3","type":"custom","formula1":"RasTestTwice(A1)>5","error":"small"}]"#,
+        ),
+    )
+    .unwrap();
+    let mut book = Book::open_bytes(&base).unwrap();
+    let mut editing = Editing::for_program(&base);
+    // The run time's part: twice the cell, as it is when the function runs.
+    let refused = |book: &mut Book| -> Json {
+        loop {
+            let mut out = crate::js::call(book, "entryRefused", &[]).unwrap();
+            if out.get("$udf").is_none() {
+                return out;
+            }
+            while let Some(calls) = out.get("$udf").and_then(Json::as_array) {
+                let results: Vec<Json> = calls
+                    .iter()
+                    .map(|c| {
+                        let at = CellRef::new(
+                            c["cell"][0].as_u64().unwrap() as u32 - 1,
+                            c["cell"][1].as_u64().unwrap() as u32 - 1,
+                        );
+                        let v = match book.value(0, at) {
+                            Value::Number(n) => n,
+                            v => panic!("{v:?}"),
+                        };
+                        serde_json::json!([c["id"], v * 2.0])
+                    })
+                    .collect();
+                out = crate::js::call(book, "udfResults", &[Json::Array(results)]).unwrap();
+            }
+        }
+    };
+    let typed = |a1: &str, text: &str| {
+        Page::ops(&format!(
+            r#"[{{"op":"set","range":"{a1}","text":"{text}"}},{{"op":"validate","range":"{a1}"}}]"#
+        ))
+    };
+    // Not allowed: taken back once the function has run.
+    let (undo, _) = editing.edit(&mut book, &base, &typed("A1", "2")).unwrap();
+    assert_eq!(book.value(0, CellRef::new(0, 0)), Value::Number(2.0));
+    assert_eq!(refused(&mut book), Json::String("small".into()));
+    editing.undo(&mut book, undo);
+    assert_eq!(book.value(0, CellRef::new(0, 0)), Value::Empty);
+    // Allowed: it stays.
+    editing.edit(&mut book, &base, &typed("A1", "3")).unwrap();
+    assert_eq!(refused(&mut book), Json::Null);
+    assert_eq!(book.value(0, CellRef::new(0, 0)), Value::Number(3.0));
+    // The value the function has for it is known: refused at once, nothing changed.
+    assert_eq!(
+        editing.edit(&mut book, &base, &typed("A1", "2")).err(),
+        Some("small".to_string())
+    );
+    assert_eq!(book.value(0, CellRef::new(0, 0)), Value::Number(3.0));
+}

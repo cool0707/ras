@@ -3,6 +3,8 @@
 //! top / bottom, above / below average, duplicates, text, blanks, errors, dates), color scales,
 //! data bars and icon sets. The rules are those umya-spreadsheet reads, the Excel 2010 ones
 //! (x14) too, in priority order; a rule with "stop if true" stops the later ones of its cells.
+//! A formula that calls a function of the program has its value once the function has run
+//! (`udf.rs`): `#BUSY!` until then, which gives no format.
 
 use std::collections::HashMap;
 
@@ -162,12 +164,12 @@ fn read_rule(r: &ConditionalFormattingRule, x14: bool, css: Css) -> CondRule {
     let mut values: Vec<String> = r
         .formula_collection()
         .iter()
-        .map(|f| f.address_str().trim().to_string())
+        .map(|f| f.text().trim().to_string())
         .collect();
     if values.is_empty()
         && let Some(f) = r.formula()
     {
-        let s = f.address_str();
+        let s = f.text();
         if !s.trim().is_empty() {
             values.push(s.trim().to_string());
         }
@@ -437,6 +439,22 @@ impl Book {
         self.file
             .sheet(si)
             .is_ok_and(|ws| !sheet_rules(ws, &|_| None).is_empty())
+    }
+
+    /// The formulas of the conditional formats of sheet `si` (their values, their thresholds),
+    /// as the file has them.
+    pub(super) fn cond_formulas(&self, si: usize) -> Vec<String> {
+        let Ok(ws) = self.file.sheet(si) else {
+            return Vec::new();
+        };
+        sheet_rules(ws, &|_| None)
+            .into_iter()
+            .flat_map(|p| {
+                let thresholds = p.rule.thresholds.into_iter().map(|t| t.value);
+                p.rule.values.into_iter().chain(thresholds)
+            })
+            .filter(|f| !f.trim().is_empty())
+            .collect()
     }
 
     pub(super) fn cond_effects(
@@ -846,13 +864,7 @@ impl Book {
                                     dc,
                                 );
                                 self.flush();
-                                gridcraft_calc::recalc::evaluate_expr_in(
-                                    &self.cells_ref(),
-                                    si,
-                                    *at,
-                                    &e,
-                                )
-                                .scalar()
+                                self.evaluate_expr(si, *at, &e).scalar()
                             }
                             _ => Value::Error(CellError::Value),
                         }

@@ -581,13 +581,12 @@ fn style_json(st: &Style, theme: &umya_spreadsheet::drawing::Theme) -> Json {
     Json::Object(j)
 }
 
-/// What the grid draws of a sheet's drawing: the parts of the file, and what the page shares
-/// among its sheets (the ids of SVG markers, the pictures).
+/// What the grid draws of a sheet's drawing: the drawings of the file (those of the sheets
+/// whose objects the program did not change: [`Book::objects_rev`]; the others are drawn as
+/// the workbook's model has them), and what the page shares among its sheets (the ids of SVG
+/// markers, the pictures).
 pub struct Drawing<'a> {
-    pub parts: &'a crate::view::drawing::Parts,
-    /// The parts the objects of the sheets the program edited them on are drawn from, in
-    /// place of `parts`.
-    pub edited: Option<&'a crate::view::Edited>,
+    pub file: &'a crate::view::Drawings,
     pub ids: &'a std::cell::Cell<usize>,
     pub images: &'a std::cell::RefCell<crate::view::drawing::Images>,
     /// The state of the controls, by sheet name, as the stand-in for Excel has them (the run
@@ -1277,8 +1276,7 @@ impl Book {
             // ranges, read as one column each, often to the 16,384th. Each format is worked out
             // once for the columns next to each other that have it.)
             let mut last: Option<(&Style, usize, usize)> = None;
-            let mut dims: Vec<_> = ws.column_dimensions().iter().collect();
-            dims.sort_by_key(|c| c.col_num());
+            let dims = ws.column_dimensions();
             for c in dims {
                 if c.col_num() == 0 || *c.style() == plain {
                     continue;
@@ -1424,10 +1422,9 @@ impl Book {
         // The ranges dynamic-array formulas spill into (not legacy arrays, `{=...}`): Excel
         // draws a border around them while one of their cells is selected.
         let spills: Vec<Json> = self
-            .sheets
-            .get(si)
+            .spills(si)
             .map(|s| {
-                s.spill_ranges
+                s.areas()
                     .iter()
                     .filter(|(at, r)| {
                         !r.is_single()
@@ -1750,6 +1747,16 @@ impl Book {
     ) -> (Vec<crate::view::drawing::Obj>, Vec<(usize, RangeRef)>) {
         use crate::view::drawing::{Env, sheet_objects};
         let font = self.default_font();
+        // (Read whole before the cells are: they are calculated while the objects are drawn.)
+        let parts = if self.objects_rev(si) > 0 {
+            let theme = self.file.theme_colors();
+            self.file
+                .sheet(si)
+                .map(|ws| crate::view::Parts::of(ws, &theme))
+                .unwrap_or_default()
+        } else {
+            d.file.parts(sheet)
+        };
         let me = std::cell::RefCell::new(&mut *self);
         // (The cells the objects were drawn from: a chart, a control linked to a cell.)
         let reads: std::cell::RefCell<Vec<(usize, RangeRef)>> = Default::default();
@@ -1848,8 +1855,7 @@ impl Book {
             font,
         };
         let objects = sheet_objects(
-            crate::view::Edited::parts_for(d.edited, sheet, d.parts),
-            sheet,
+            &parts,
             &env,
             d.ids,
             d.images,

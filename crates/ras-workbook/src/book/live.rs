@@ -2,6 +2,7 @@
 //! which cells an edit changed ([`Book::take_changes`]), and the cells of a range as they were
 //! before one, to put them back ([`Book::save_cells`], [`Book::restore_cells`]).
 
+use super::grid::Held;
 use super::*;
 use umya_spreadsheet::Style;
 
@@ -102,7 +103,7 @@ impl SavedStyles {
 pub struct Saved {
     si: usize,
     range: RangeRef,
-    model: Vec<(CellRef, gm::Cell)>,
+    model: Vec<(CellRef, Held)>,
     file: Vec<Cell>,
 }
 
@@ -220,7 +221,7 @@ impl Book {
         SavedLines {
             si,
             columns: columns.then(|| {
-                ws.map(|ws| ws.column_dimensions().to_vec())
+                ws.map(|ws| ws.column_dimensions().into_iter().cloned().collect())
                     .unwrap_or_default()
             }),
             rows: if columns {
@@ -254,7 +255,7 @@ impl Book {
         let was = hidden(self);
         if let Ok(ws) = self.file.sheet_mut(saved.si) {
             if let Some(columns) = saved.columns {
-                *ws.column_dimensions_mut() = columns;
+                ws.set_column_dimensions(columns);
             }
             let map = ws.row_dimensions_to_hashmap_mut();
             for (r, row) in saved.rows {
@@ -291,7 +292,7 @@ impl Book {
                 })
                 .unwrap_or_default(),
             file_cols: ws
-                .map(|ws| ws.column_dimensions().to_vec())
+                .map(|ws| ws.column_dimensions().into_iter().cloned().collect())
                 .unwrap_or_default(),
             format: ws
                 .map(|ws| ws.sheet_format_properties().clone())
@@ -317,7 +318,7 @@ impl Book {
         };
         let was = hidden(self);
         if let Ok(ws) = self.file.sheet_mut(si) {
-            *ws.column_dimensions_mut() = file_cols;
+            ws.set_column_dimensions(file_cols);
             let map = ws.row_dimensions_to_hashmap_mut();
             map.clear();
             map.extend(file_rows);
@@ -334,7 +335,7 @@ impl Book {
     pub fn save_filter(&self, si: usize) -> SavedFilter {
         SavedFilter {
             si,
-            filter: self.filter(si).cloned(),
+            filter: self.filter(si),
         }
     }
 
@@ -395,7 +396,7 @@ impl Book {
         }
         before.cells.reverse();
         if let Some(names) = saved.names {
-            before.names = Some(self.defined().to_vec());
+            before.names = Some(self.defined());
             self.set_defined(names);
             self.names = Names::default();
             self.rebuild_all();
@@ -566,7 +567,6 @@ impl Book {
         if let Ok(ws) = self.file.sheet_mut(si) {
             *ws.merge_cells_mut() = file;
         }
-        self.reshaped(si);
         before
     }
 
@@ -584,7 +584,6 @@ impl Book {
         let mut written: Vec<CellRef> = Vec::new();
         let mut drawn: Vec<CellRef> = self.file_cells_in(si, range);
         for at in self.stored_at(si, range) {
-            self.extra.note(si, at, &Value::Empty);
             written.push(at);
         }
         // (The cells of the file hold what was stored: values, and formulas as parsed.)
@@ -597,8 +596,7 @@ impl Book {
                 ws.set_cell(c);
             }
         }
-        for (at, cell) in model {
-            self.extra.note(si, at, &cell.value);
+        for (at, _) in model {
             written.push(at);
         }
         written.sort_by_key(|at| (at.row, at.col));

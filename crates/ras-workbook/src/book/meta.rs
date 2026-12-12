@@ -16,7 +16,6 @@ impl Book {
             return;
         };
         *ws.tables_mut() = new.tables().to_vec();
-        self.relayout(si);
         self.names = Names::default();
         self.rebuild_values();
     }
@@ -55,7 +54,6 @@ impl Book {
             );
             ws.set_outline_properties(new.outline_properties().cloned());
             ws.set_state(new.state().clone());
-            ws.set_sheet_state(new.sheet_state().to_string());
             ws.set_page_setup(new.page_setup().clone());
             ws.set_page_margins(new.page_margins().clone());
             ws.set_header_footer(new.header_footer().clone());
@@ -133,22 +131,16 @@ impl Book {
         if !names {
             return false;
         }
-        let before = self.defined().to_vec();
+        let before = self.defined();
         self.file
             .set_defined_names(fresh.file.defined_names().to_vec());
-        for si in 0..self.sheet_count() {
-            if let (Ok(new), Ok(ws)) = (fresh.file.sheet(si), self.file.sheet_mut(si)) {
-                ws.set_defined_names(new.defined_names().to_vec());
-            }
-        }
         let same = before.len() == fresh.defined().len()
             && before
                 .iter()
                 .zip(fresh.defined())
                 .all(|(a, b)| a.name == b.name && a.scope == b.scope && a.formula == b.formula);
-        self.renamed();
         // (They all go into the workbook's list, each with its sheet.)
-        let names = self.defined().to_vec();
+        let names = self.defined();
         self.set_defined(names);
         self.names = Names::default();
         // (Every formula is calculated again; the cells whose values change are listed.)

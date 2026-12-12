@@ -10,16 +10,41 @@
 //! change, unless it called `Application.Volatile`: then the cells that called it are calculated
 //! again (and the function called again) whenever the workbook calculates, as Excel's volatile
 //! functions are. `Application.CalculateFull` calls every function again.
+//!
+//! The formulas worked out on the side call them too ([`Book::evaluate_expr`]: the conditional
+//! formats, the input rules, `Evaluate` and the formulas that read another workbook), with the
+//! values kept of the calls of the cells, and theirs kept with them: a call is the same one
+//! wherever its formula is. One without a value yet is `#BUSY!` there as well and waits with
+//! those of the cells, but no cell is calculated when its value comes. What asked is asked
+//! again instead:
+//!
+//! * a method of the program that only reads (`Evaluate`, `DisplayFormat`, …) is not answered
+//!   until the functions have run ([`crate::js::call`] has the run time call it again): the
+//!   program gets the value at once, as from Excel, and a function runs while the method that
+//!   needs it is being called, as Excel runs it;
+//! * the formulas that read another workbook are worked out again when the values come
+//!   ([`Book::udf_results`]);
+//! * the conditional formats and the input rules of the sheets drawn are worked out before the
+//!   workbook is drawn ([`Book::settle_rules`], which the run time calls when it has run what
+//!   was asked of it), so that they are drawn with the values; a drawing that asked all the
+//!   same is made again when the values come;
+//! * what is typed into a cell with an input rule that waits for a function stays until the
+//!   function has run, and is refused then ([`Book::entry_refused`]).
+//!
+//! A value is kept until the arguments of the call are others (the values of the cells it is
+//! given among them), and a volatile one until the workbook calculates.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
 
 use gridcraft_calc::{UserArg, UserCall, UserFunctions};
-use gridcraft_core::{Array, CellError, CellRef, Value};
+use gridcraft_core::{Array, CellError, CellRef, RangeRef, Value};
+use gridcraft_xlsx_formulas::fmla;
 use serde_json::{Value as Json, json};
 
 use super::Book;
 use super::Result;
+use crate::patch::Validation;
 
 /// The names of the project's `@udf` functions (in capitals): set once by the program, before it
 /// opens workbooks (`Book.setUserFunctions`), since a workbook keeps the saved values of the
@@ -78,6 +103,23 @@ struct State {
     used: bool,
     /// The cells whose calls of the functions were volatile (`Application.Volatile`).
     volatile: HashSet<(usize, CellRef)>,
+    /// A formula is being worked out on the side ([`Book::evaluate_expr`]), and by what
+    /// ([`Side`]): the calls it makes are asked for it, not for a cell.
+    side: Option<Side>,
+    /// How many calls the formulas worked out on the side have asked for.
+    side_asked: u64,
+    /// The calls of the formulas worked out on the side that were volatile, by `key`.
+    side_volatile: HashSet<String>,
+}
+
+/// What works a formula out on the side.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Side {
+    /// A method of the program ([`crate::js::call`]), which sees to what it asked for.
+    Method,
+    /// Something else (the workbook drawn, an edit of a page): what it made is made again when
+    /// the values come.
+    Drawing,
 }
 
 struct Asked {
@@ -86,6 +128,8 @@ struct Asked {
     sheet: usize,
     at: CellRef,
     args: Vec<UserArg>,
+    /// What asked, when a formula worked out on the side did (None: the formula of the cell).
+    side: Option<Side>,
 }
 
 fn key(call: &UserCall) -> String {
@@ -102,10 +146,25 @@ impl UserFunctions for Udfs {
 
     fn call(&self, call: &UserCall) -> Option<Value> {
         let mut st = self.state.lock().ok()?;
-        st.used = true;
+        let side = st.side;
+        if side.is_none() {
+            st.used = true;
+        }
         let k = key(call);
         if let Some(v) = st.kept.get(&k) {
             return Some(v.clone());
+        }
+        // (An argument that waits for a function itself: the call is asked for once it has its
+        // value.)
+        let waits = |v: &Value| match v {
+            Value::Array(a) => a.iter().any(|x| *x == Value::Error(CellError::Busy)),
+            v => *v == Value::Error(CellError::Busy),
+        };
+        if call.args.iter().any(|a| match a {
+            UserArg::Missing => false,
+            UserArg::Value(v) | UserArg::Ref { value: v, .. } => waits(v),
+        }) {
+            return Some(Value::Error(CellError::Busy));
         }
         if !st
             .asked
@@ -113,12 +172,16 @@ impl UserFunctions for Udfs {
             .chain(st.handed.values())
             .any(|a| a.key == k)
         {
+            if side.is_some() {
+                st.side_asked += 1;
+            }
             st.asked.push(Asked {
                 key: k,
                 name: call.name.to_string(),
                 sheet: call.sheet,
                 at: call.at,
                 args: call.args.clone(),
+                side,
             });
         }
         Some(Value::Error(CellError::Busy))
@@ -136,11 +199,27 @@ impl Udfs {
         }
     }
 
+    /// The formulas worked out from now on are worked out on the side by `side` (None: they
+    /// are those of the cells again); what was set before.
+    pub(super) fn set_side(&self, side: Option<Side>) -> Option<Side> {
+        match self.state.lock() {
+            Ok(mut st) => std::mem::replace(&mut st.side, side),
+            Err(_) => None,
+        }
+    }
+
+    fn side_asked(&self) -> u64 {
+        self.state.lock().map_or(0, |s| s.side_asked)
+    }
+
     /// Forgets what the volatile calls returned (they are asked for again), and gives their cells.
     fn forget_volatile(&self) -> Vec<(usize, CellRef)> {
         let Ok(mut st) = self.state.lock() else {
             return Vec::new();
         };
+        for k in std::mem::take(&mut st.side_volatile) {
+            st.kept.remove(&k);
+        }
         if st.volatile.is_empty() {
             return Vec::new();
         }
@@ -158,6 +237,7 @@ impl Udfs {
     fn forget_all(&self) {
         if let Ok(mut st) = self.state.lock() {
             st.kept.clear();
+            st.side_volatile.clear();
         }
     }
 
@@ -280,7 +360,7 @@ impl Book {
         let Some(u) = self.udfs.clone() else {
             return json!([]);
         };
-        if self.manual || !(self.rebuild || !self.pending.is_empty()) {
+        if self.manual() || !(self.rebuild || !self.pending.is_empty()) {
             return u.hand();
         }
         // Calculating before every method once something was written costs: only when a formula
@@ -359,12 +439,15 @@ impl Book {
             return Ok(());
         };
         let mut cells = Vec::new();
+        // Values came for formulas worked out on the side; for what was drawn (or typed).
+        let (mut side, mut drawn) = (false, false);
         {
             let Ok(mut st) = u.state.lock() else {
                 return Ok(());
             };
             if st.kept.len() > KEPT {
                 st.kept.clear();
+                st.side_volatile.clear();
             }
             for r in results.as_array().map(Vec::as_slice).unwrap_or_default() {
                 let id = r.get(0).and_then(Json::as_u64).unwrap_or(u64::MAX);
@@ -372,8 +455,21 @@ impl Book {
                     continue;
                 };
                 let v = result_value(r.get(1).unwrap_or(&Json::Null))?;
+                let volatile = r.get(2).and_then(Json::as_bool) == Some(true);
+                if let Some(by) = a.side {
+                    // (No cell is calculated for it.)
+                    side = true;
+                    drawn |= by == Side::Drawing;
+                    if volatile {
+                        st.side_volatile.insert(a.key.clone());
+                    } else {
+                        st.side_volatile.remove(&a.key);
+                    }
+                    st.kept.insert(a.key, v);
+                    continue;
+                }
                 st.kept.insert(a.key, v);
-                if r.get(2).and_then(Json::as_bool) == Some(true) {
+                if volatile {
                     st.volatile.insert((a.sheet, a.at));
                 } else {
                     st.volatile.remove(&(a.sheet, a.at));
@@ -385,12 +481,150 @@ impl Book {
         }
         if !cells.is_empty() {
             // What was written before is calculated with them.
-            if !self.manual {
+            if !self.manual() {
                 self.recalculate();
             }
             self.calc
-                .cells_changed_in(&mut super::grid::grid!(self), &cells);
+                .calculate_changed(&mut super::grid::grid!(self), &cells);
+        }
+        if side {
+            self.links_settle();
+        }
+        if drawn {
+            // What was drawn without the values is drawn again.
+            self.mark_all();
         }
         Ok(())
     }
+
+    // ---- the formulas worked out on the side
+
+    /// Whether the program has functions the formulas can call.
+    pub(crate) fn has_udfs(&self) -> bool {
+        self.udfs.is_some()
+    }
+
+    /// How many calls the formulas worked out on the side have asked the program for: another
+    /// number after something was worked out tells that it has values to wait for.
+    pub(crate) fn side_asked(&self) -> u64 {
+        self.udfs.as_ref().map_or(0, |u| u.side_asked())
+    }
+
+    /// Whether formula `e` (of sheet `si`) calls one of the program's functions, in itself or
+    /// through the names it uses.
+    fn side_calls(&self, si: usize, e: &gridcraft_formula::Expr, depth: usize) -> bool {
+        if calls_one(e) {
+            return true;
+        }
+        if depth > 8 {
+            return false;
+        }
+        let mut used: Vec<&str> = Vec::new();
+        e.walk(&mut |x| {
+            if let gridcraft_formula::Expr::Name(n) = x {
+                used.push(n);
+            }
+        });
+        if used.is_empty() {
+            return false;
+        }
+        let names = self.names();
+        used.iter().any(|n| {
+            names
+                .iter()
+                .filter(|(name, scope, _)| {
+                    name.eq_ignore_ascii_case(n) && scope.is_none_or(|s| s == si)
+                })
+                .any(|(_, _, refers)| self.side_text_calls(si, refers, depth + 1))
+        })
+    }
+
+    /// [`Book::side_calls`] of a formula as the file has it.
+    fn side_text_calls(&self, si: usize, formula: &str, depth: usize) -> bool {
+        let body = fmla::from_file(formula.trim().trim_start_matches('='));
+        gridcraft_formula::parse(&body).is_ok_and(|e| self.side_calls(si, &e, depth))
+    }
+
+    /// The input rules of sheet `si` whose formulas call the program's functions.
+    fn rules_calling(&self, si: usize) -> Vec<Validation> {
+        self.validation_rules(si)
+            .into_iter()
+            .filter(|r| {
+                [&r.formula1, &r.formula2]
+                    .iter()
+                    .any(|f| !f.trim().is_empty() && self.side_text_calls(si, f, 0))
+            })
+            .collect()
+    }
+
+    /// Works out the conditional formats of sheet `si` when their formulas call the program's
+    /// functions: the calls without a value yet are asked for.
+    pub(crate) fn settle_formats(&mut self, si: usize) {
+        if self.udfs.is_none() {
+            return;
+        }
+        let calling = self
+            .cond_formulas(si)
+            .iter()
+            .any(|f| self.side_text_calls(si, f, 0));
+        if calling {
+            self.cond_shown(si, super::grid::WHOLE);
+        }
+    }
+
+    /// Works out the conditional formats and the input rules that call the program's functions
+    /// (those of every sheet): the calls without a value yet are asked for, so that the sheets
+    /// are drawn with their values once the program has given them. Nothing without such
+    /// rules.
+    pub fn settle_rules(&mut self) {
+        if self.udfs.is_none() {
+            return;
+        }
+        self.drawn_now = self.side_now;
+        for si in 0..self.sheets.len() {
+            self.settle_formats(si);
+            let rules = self.rules_calling(si);
+            if !rules.is_empty() {
+                let name = self.sheet_name(si).unwrap_or_default().to_string();
+                self.invalid_cells(si, &rules);
+                self.rules_view(si, &name, &rules);
+            }
+        }
+    }
+
+    /// What was typed into the cells of `range` waits for the program's functions to be
+    /// allowed or refused by the input rules `rules` ([`Book::refused`]).
+    pub(super) fn entry_waits(&mut self, si: usize, rules: &[Validation], range: RangeRef) {
+        if self.entries.len() >= ENTRIES {
+            self.entries.remove(0);
+        }
+        let rules = rules
+            .iter()
+            .filter(|r| r.ranges.iter().any(|x| x.intersection(&range).is_some()))
+            .cloned()
+            .collect();
+        self.entries.push((si, range, rules));
+    }
+
+    /// The message that refuses what was typed into the cells whose input rules waited for the
+    /// program's functions ([`Book::refused`] answered None for them, and they hold what was
+    /// typed): None when the rules allow it, and while they still wait.
+    pub fn entry_refused(&mut self) -> Option<String> {
+        if self.entries.is_empty() {
+            return None;
+        }
+        let entries = std::mem::take(&mut self.entries);
+        let asked = self.side_asked();
+        let message = entries
+            .iter()
+            .find_map(|(si, range, rules)| self.refusal(*si, rules, *range));
+        if self.side_asked() != asked {
+            self.entries = entries;
+            return None;
+        }
+        message
+    }
 }
+
+/// At most this many entries wait for the program's functions ([`Book::entry_waits`]).
+const ENTRIES: usize = 64;

@@ -74,11 +74,11 @@ fn rule_of_2010(v: &DataValidation2010) -> Validation {
         operator: v.operator().value_string().to_string(),
         formula1: v
             .formula1()
-            .map(|f| f.value().formula())
+            .map(|f| f.value().text().to_string())
             .unwrap_or_default(),
         formula2: v
             .formula2()
-            .map(|f| f.value().formula())
+            .map(|f| f.value().text().to_string())
             .unwrap_or_default(),
         allow_blank: v.allow_blank(),
         show_input: v.show_input_message(),
@@ -192,6 +192,22 @@ impl Book {
             })
             .collect();
         Ok(Json::Array(list))
+    }
+
+    /// The input rules of sheet `si`, those of Excel 2010 too.
+    pub(crate) fn validation_rules(&self, si: usize) -> Vec<Validation> {
+        let Ok(ws) = self.file.sheet(si) else {
+            return Vec::new();
+        };
+        let main = ws
+            .data_validations()
+            .into_iter()
+            .flat_map(|d| d.data_validation_list().iter().map(rule_of));
+        let x14 = ws
+            .data_validations_2010()
+            .into_iter()
+            .flat_map(|d| d.data_validation_list().iter().map(rule_of_2010));
+        main.chain(x14).filter(|v| !v.ranges.is_empty()).collect()
     }
 
     /// Takes the input rules off the cells of `r` (`Validation.Delete`), those of Excel 2010
@@ -438,7 +454,7 @@ impl Book {
         }
         for f in formulas {
             let mut formula = Formula::default();
-            formula.set_string_value(f);
+            formula.set_text(f);
             x.add_formula_collection(formula);
         }
         x.set_priority(priority);

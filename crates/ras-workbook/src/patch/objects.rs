@@ -92,10 +92,12 @@ pub(crate) struct Found {
 /// The object of sheet `sheet` that `find` says. An error says why there is none, or lists
 /// those that match when there are several (without `nth`).
 pub(crate) fn resolve(bytes: &[u8], sheet: &str, find: &Find) -> Result<Found> {
-    let parts = crate::view::Parts::read(bytes);
-    let controls = crate::view::controls_state(bytes, &[sheet.to_string()]);
-    let shapes = crate::view::drawing::sheet_shapes(&parts, sheet);
-    resolve_json(&shapes, &controls[sheet], sheet, find)
+    let drawings = crate::view::Drawings::read(bytes);
+    let controls = drawings
+        .sheet(sheet)
+        .map(crate::view::model_controls)
+        .unwrap_or_default();
+    resolve_json(&drawings.shapes(sheet), &Json::Array(controls), sheet, find)
 }
 
 /// An object `find` looks among: its name, its id (a control's: the number of its shape), its

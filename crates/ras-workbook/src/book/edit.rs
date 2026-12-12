@@ -1,11 +1,10 @@
 //! Cells inserted and deleted (`Range.Insert`, `Range.Delete`), as Excel does: the cells below
 //! or to the right move, and so does every reference to them.
 //!
-//! The formulas the engine calculates are rewritten here, as parsed (`adjust_refs`); the cells
-//! are moved, with their formulas and everything else of the file (formats, sizes, merged cells,
-//! the ranges of validations and conditional formats, the formulas the engine leaves to the
-//! file...), by umya-spreadsheet's `Workbook::edit_lines`. The engine's model follows with what
-//! it keeps of the sheet (the filter, and `relayout`).
+//! The cells are moved, and every formula of the file rewritten (those the engine calculates as
+//! it parsed them, with their text), with everything else of the file (formats, sizes, merged
+//! cells, the ranges of validations and conditional formats, the names...), by umya-spreadsheet's
+//! `Workbook::edit_lines`. The filter of the sheet is put again where its cells moved to.
 
 use std::sync::Arc;
 
@@ -13,26 +12,13 @@ use gridcraft_core::{CellRef, RangeRef};
 use gridcraft_formula::Expr;
 use gridcraft_formula::adjust::{Axis, Edit, adjust, adjust_if_changed};
 use gridcraft_model as gm;
-use gridcraft_xlsx_formulas::{Names, fmla};
+use gridcraft_xlsx_formulas::Names;
 use umya_spreadsheet::helper::rewrite::LineEdit;
 
 use super::{Book, MAX_COLS, MAX_ROWS, Result, coord};
 
 /// The name columns inserted into a table get (with a number), as Japanese Excel names them.
 const TABLE_COLUMN: &str = "列";
-
-/// A formula of the file with the references to `sheet` moved by `edit`; None when none moves.
-pub(crate) fn adjusted(host: Option<&str>, text: &str, sheet: &str, edit: &Edit) -> Option<String> {
-    let body = text.trim();
-    let body = body.strip_prefix('=').unwrap_or(body);
-    if body.is_empty() {
-        return None;
-    }
-    let e = gridcraft_formula::parse(&fmla::from_file(body)).ok()?;
-    // A host no sheet has: references without a sheet are left alone.
-    let new = adjust_if_changed(&e, host.unwrap_or("\u{0}"), sheet, edit)?;
-    Some(fmla::text_to_file(&gridcraft_formula::print(&new)))
-}
 
 /// Where an edit of a sheet moves a range of it (None: all of it is deleted).
 pub(crate) fn moved(r: RangeRef, edit: &Edit) -> Option<RangeRef> {
@@ -135,8 +121,9 @@ impl Book {
             (false, true) => Edit::InsertCells { axis, range: r },
             (false, false) => Edit::DeleteCells { axis, range: r },
         };
-        // Formulas first: they are found where they are now.
-        self.adjust_refs(&name, &edit);
+        // The formulas and the names are rewritten by the file, with its cells (`edit_lines`):
+        // noted here are those it will change, where they are now.
+        self.note_refs(&name, &edit);
         // Array formulas move with their cells.
         for (at, f) in self.formulas(si) {
             if let Some(area) = f.array
@@ -147,13 +134,10 @@ impl Book {
                 self.set_parsed(si, at, Arc::new(f));
             }
         }
-        if let Some(sh) = self.sheets.get_mut(si) {
-            // What formulas spilled is laid out again when they are calculated.
-            sh.spill.clear();
-            sh.spill_ranges.clear();
-        }
+        // What formulas spilled is laid out again when they are calculated.
+        self.clear_spills(si);
         // The filter, with the columns it filters by.
-        let filter = self.filter(si).cloned().map(|f| {
+        let filter = self.filter(si).map(|f| {
             let first = |range: RangeRef| CellRef::new(range.start.row, range.start.col);
             moved(f.range, &edit).map(|range| gm::AutoFilter {
                 range,
@@ -168,8 +152,7 @@ impl Book {
                     .collect(),
             })
         });
-        // (The names are rewritten above: the file's edit leaves them so.)
-        let names = self.defined().to_vec();
+        let names_before = self.refs_kept.is_some().then(|| self.defined());
 
         let line = match (axis, insert) {
             (Axis::Rows, true) => LineEdit::insert_rows(at + 1, count),
@@ -183,13 +166,17 @@ impl Book {
             line.within(band.0 + 1, band.1 + 1)
         };
         let line = line.with_table_column(TABLE_COLUMN);
-        self.file
-            .edit_lines(&name, &line, &mut |host, text| {
-                adjusted(host, text, &name, &edit)
-            })
-            .map_err(|e| {
-                ras_i18n::trf!("セルを移動できません（{e}）", "Cannot move the cells ({e})")
-            })?;
+        self.file.edit_lines(&name, &line).map_err(|e| {
+            ras_i18n::trf!("セルを移動できません（{e}）", "Cannot move the cells ({e})")
+        })?;
+        self.share_again();
+        if let Some(before) = names_before
+            && before != self.defined()
+            && let Some(kept) = &mut self.refs_kept
+            && kept.names.is_none()
+        {
+            kept.names = Some(before);
+        }
         if insert {
             self.format_inserted(
                 si,
@@ -200,11 +187,9 @@ impl Book {
                 from_after,
             );
         }
-        self.set_defined(names);
         if let Some(filter) = filter {
             self.put_filter(si, filter);
         }
-        self.relayout(si);
         self.names = Names::default();
         self.pending.clear();
         self.rebuild_all();
@@ -224,9 +209,9 @@ impl Book {
         insert: bool,
         whole: bool,
     ) -> Result<()> {
-        let Some(sh) = self.shape(si) else {
+        if si >= self.sheets.len() {
             return Ok(());
-        };
+        }
         if insert {
             let tail = match axis {
                 Axis::Rows => RangeRef::new(
@@ -281,10 +266,9 @@ impl Book {
             }
         }
         if !whole {
-            if sh
-                .merges
-                .iter()
-                .any(|m| m.intersects(&reach) && !reach.contains_range(m))
+            if self
+                .merges(si)
+                .any(|m| m.intersects(&reach) && !reach.contains_range(&m))
             {
                 return Err(ras_i18n::tr!(
                     "この操作は結合したセルには行えません。",
@@ -292,10 +276,9 @@ impl Book {
                 )
                 .into());
             }
-            if sh
-                .tables
-                .iter()
-                .any(|t| t.range.intersects(&reach) && !reach.contains_range(&t.range))
+            if self
+                .table_ranges(si)
+                .any(|t| t.intersects(&reach) && !reach.contains_range(&t))
             {
                 return Err(
                     ras_i18n::tr!("テーブル内のセルを移動しようとしているため、この操作は実行できません。", "This operation is not allowed. The operation is attempting to shift cells in a table on your worksheet.").into(),
@@ -305,8 +288,34 @@ impl Book {
         Ok(())
     }
 
+    /// Notes the formulas whose references to the cells of sheet `target` `edit` moves, as
+    /// they are now, for who keeps them ([`Book::keep_refs`]) or draws them again: the file
+    /// rewrites them itself.
+    fn note_refs(&mut self, target: &str, edit: &Edit) {
+        if self.refs_kept.is_none() && self.touched.is_none() {
+            return;
+        }
+        for si in 0..self.sheets.len() {
+            let host = self.sheet_name(si).unwrap_or_default().to_string();
+            for (at, old) in self.formulas(si) {
+                let changes = old
+                    .with_expr(|e| adjust_if_changed(e, &host, target, edit).is_some())
+                    .unwrap_or(false);
+                if !changes {
+                    continue;
+                }
+                if let Some(kept) = &mut self.refs_kept {
+                    kept.cells.push((si, at, Some(old)));
+                }
+                if let Some(t) = &mut self.touched {
+                    t.push((si, at));
+                }
+            }
+        }
+    }
+
     /// Rewrites the references of every formula and name to the cells of sheet `target` that
-    /// `edit` moves.
+    /// `edit` moves (cells moved to another place: the file is not edited).
     pub(super) fn adjust_refs(&mut self, target: &str, edit: &Edit) {
         let names: Vec<String> = self
             .file
@@ -338,7 +347,7 @@ impl Book {
                 let at = super::at_of(c);
                 self.shapes.share(&mut new, at);
                 if let Some(f) = c.cell_value_mut().formula_obj_mut() {
-                    f.set_parsed(Some(Arc::new(new)));
+                    f.set_parsed(Some(super::grid::kept(Arc::new(new))));
                 }
                 if let Some(kept) = &mut self.refs_kept {
                     kept.cells.push((si, at, Some(old)));
@@ -350,7 +359,7 @@ impl Book {
                 t.extend(written.into_iter().map(|at| (si, at)));
             }
         }
-        let names_before = self.defined().to_vec();
+        let names_before = self.defined();
         let mut defined = names_before.clone();
         for n in &mut defined {
             let host = n
@@ -459,11 +468,5 @@ impl Book {
                 }
             }
         }
-    }
-
-    /// What formulas depend on besides cells (merged cells, tables, the filter) is read from
-    /// the file again: the file was edited.
-    pub(super) fn relayout(&mut self, si: usize) {
-        self.reshaped(si);
     }
 }

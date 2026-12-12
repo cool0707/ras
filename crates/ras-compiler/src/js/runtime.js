@@ -3603,7 +3603,10 @@ function run(entry, { breakOnEntry = false, args = null } = {}) {
  *                                          pasted, moved…: `Change` for `changes`, as `reload`
  *                                          takes them), or its shapes and controls on the file
  *                                          `objects`, which they are read from again. Answers
- *                                          `refreshed`: the count of changes before the events
+ *                                          `refreshed`: the count of changes before the events;
+ *                                          or `refused`, the message of an input rule that
+ *                                          waited for `@udf` functions and does not allow what
+ *                                          was typed (the host takes it back; no event)
  *   key { key }                            a key pressed on the sheet (`ctrl+shift+A`): the macro
  *                                          `Application.OnKey` set for it. Answers `handled`
  *   ribbon { onLoad, calls, action }       the callbacks of the workbook's ribbon (`ribbonCalls`).
@@ -3775,7 +3778,13 @@ function userOps(host, call) {
         /** The workbook read again from a file the page edited (RAS on web), then `Change` for `changes`. */
         reload: (m) => ({ reloaded: host.user.reload(m.file, m.changes) }),
         /** The cells of the workbook were put back by the host (RAS on web: an undo of what was typed). */
-        refresh: (m) => ({ refreshed: host.user.refresh(m.formats === true, m.changes, typeof m.objects === "string" ? m.objects : null) }),
+        refresh(m) {
+            // What was typed is refused by an input rule that waited for `@udf` functions: the
+            // host takes it back, and the program is not told of it.
+            const refused = host.user.entryRefused();
+            if (refused !== null) return { refused };
+            return { refreshed: host.user.refresh(m.formats === true, m.changes, typeof m.objects === "string" ? m.objects : null) };
+        },
         /** A key pressed on the sheet: the macro `Application.OnKey` set for it. */
         key: (m) => ({ handled: host.user.key(m.key) }),
         /** The workbook's ribbon (RAS on web): its `onLoad`, the values of its `get…` callbacks, a control clicked. */
@@ -3851,6 +3860,14 @@ function serve(dir) {
     /** The workbooks written for the panel; what the reply tells of them. */
     const finish = (reply) => {
         reply.errors = errors;
+        try {
+            // (Drawn with what the `@udf` functions of their conditional formats and input
+            // rules return.)
+            host.settleRules();
+        } catch (err) {
+            const e = caught(err);
+            console.error(`[ras] ${e.description}`);
+        }
         try {
             host.saveSnapshot(dir);
             reply.where = host.user.where();

@@ -269,13 +269,12 @@ pub fn patch(
     }
     let mut out: Vec<Json> = Vec::new();
     let mut done: HashSet<String> = HashSet::new();
-    // (What the objects are drawn with: the parts of the file, the numbers of the pictures and
+    // (What the objects are drawn with: the drawings of the file, the numbers of the pictures and
     // of the markers the page has.)
-    let parts = match source {
-        Some(s) if !objects.is_empty() => Some(cache.parts_of(s)),
+    let drawings = match source {
+        Some(s) if !objects.is_empty() => Some(cache.drawings_of(s)),
         _ => None,
     };
-    let edited = parts.as_ref().and_then(|_| super::Edited::of(book));
     let parted = cache.parted.clone();
     for (si, cells) in &by_sheet {
         let name = book.sheet_name(*si).unwrap_or_default().to_string();
@@ -302,11 +301,10 @@ pub fn patch(
             cond: shape.meta.cond.as_ref(),
             looks,
         };
-        let drawing = match (&parts, with_objects) {
-            (Some(parts), true) => Some(crate::book::view::Drawing {
+        let drawing = match (&drawings, with_objects) {
+            (Some(drawings), true) => Some(crate::book::view::Drawing {
                 controls,
-                edited: edited.as_ref(),
-                parts,
+                file: drawings,
                 ids: &parted.ids,
                 images: &parted.images,
             }),

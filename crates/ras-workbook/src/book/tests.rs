@@ -253,6 +253,82 @@ fn evaluate_works_out_formulas() {
     assert!(matches!(b.evaluate(0, "A1:A3*2"), Value::Array(_)));
 }
 
+/// A file whose cells have furigana, as Excel writes them (`rPh` and `phoneticPr` of the
+/// strings).
+fn with_furigana() -> Vec<u8> {
+    let mut file = umya_spreadsheet::new_file();
+    let ws = file.sheet_mut(0).unwrap();
+    // The address, the text, the readings (start, end, reading) and the kind.
+    type Cell<'a> = (&'a str, &'a str, &'a [(u32, u32, &'a str)], Option<&'a str>);
+    let cells: [Cell; 4] = [
+        ("A1", "東京", &[(0, 2, "トウキョウ")], None),
+        ("A2", "東京", &[(0, 2, "ヒガシキョウ")], Some("Hiragana")),
+        (
+            "A3",
+            "東京都に行く",
+            &[(0, 3, "トウキョウト"), (4, 5, "イ")],
+            None,
+        ),
+        ("A4", "ひらがな", &[], None),
+    ];
+    for (cell, value, runs, kind) in cells {
+        let runs: Vec<(u32, u32, String)> = runs
+            .iter()
+            .map(|(start, end, reading)| (*start, *end, reading.to_string()))
+            .collect();
+        let value_of_cell = ws.cell_mut(cell).cell_value_mut();
+        value_of_cell.set_value_string(value);
+        value_of_cell.set_phonetic_runs(&runs, kind);
+    }
+    let mut bytes = Vec::new();
+    umya_spreadsheet::writer::xlsx::write_writer(&file, &mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn phonetic_gives_the_furigana_of_the_cells_of_a_file() {
+    let mut b = Book::open_bytes(&with_furigana()).unwrap();
+    let formulas = [
+        "=PHONETIC(A1)",
+        "=PHONETIC(A2)",
+        "=PHONETIC(A3)",
+        "=PHONETIC(A4)",
+        "=PHONETIC(A1:A4)",
+    ];
+    for (row, f) in formulas.iter().enumerate() {
+        let at = RangeRef::cell(CellRef::new(row as u32, 2));
+        b.set_formulas(0, at, &[vec![text(f)]], false).unwrap();
+    }
+    let shown = |b: &mut Book| ["C1", "C2", "C3", "C4", "C5"].map(|c| read(b, c, Read::Value));
+    let excel = [
+        text("トウキョウ"),
+        // The same text as A1, with its own reading, shown in hiragana.
+        text("ひがしきょう"),
+        text("トウキョウトニイク"),
+        // No furigana: the text, its kana as katakana.
+        text("ヒラガナ"),
+        text("トウキョウひがしきょうトウキョウトニイクヒラガナ"),
+    ];
+    assert_eq!(shown(&mut b), excel);
+    assert_eq!(
+        b.evaluate(0, "PHONETIC(A2)"),
+        Value::text("ひがしきょう"),
+        "Evaluate reads the same"
+    );
+
+    // Saved and opened again, the cells still have their furigana.
+    let bytes = b.to_bytes().unwrap();
+    let mut again = Book::open_bytes(&bytes).unwrap();
+    again.recalculate();
+    assert_eq!(shown(&mut again), excel);
+
+    // A value written over a cell is another text: the furigana were of the one before, and
+    // the formulas that read the cell follow.
+    put(&mut b, "A1", text("京都"));
+    assert_eq!(read(&mut b, "C1", Read::Value), text("京都"));
+    assert_eq!(read(&mut b, "C2", Read::Value), text("ひがしきょう"));
+}
+
 #[test]
 fn saved_workbooks_read_back() {
     let mut b = Book::new_book();
@@ -311,7 +387,7 @@ fn dynamic_array_formulas_of_the_file_stay_so() {
     let mut b = Book::open_bytes(&bytes).unwrap();
     put(&mut b, "C3", num(1.0));
     let bytes = b.to_bytes().unwrap();
-    let file = umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(bytes), true).unwrap();
+    let file = umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(bytes)).unwrap();
     let f = file
         .sheet(0)
         .unwrap()
@@ -1053,6 +1129,30 @@ fn formats_are_kept_and_saved() {
         b.format_of(0, rng("A6:C6"), "mergecells").unwrap(),
         Some(Val::Bool(false))
     );
+}
+
+#[test]
+fn manual_calculation_is_the_workbooks_and_an_array_entered_spills() {
+    let mut b = grid();
+    b.set_manual(true);
+    b.set_formulas(0, rng("H1"), &[vec![text("=SEQUENCE(2)*B3")]], true)
+        .unwrap();
+    // The formula entered is worked out, and spills; what reads a cell written since waits.
+    assert_eq!(read(&mut b, "H2", Read::Value), num(64.0));
+    put(&mut b, "B3", num(1.0));
+    assert_eq!(read(&mut b, "H2", Read::Value), num(64.0));
+    b.recalculate();
+    assert_eq!(read(&mut b, "H2", Read::Value), num(2.0));
+    // The mode is saved with the workbook, and what was spilled as cells.
+    let bytes = b.to_bytes().unwrap();
+    assert_eq!(read(&mut b, "H2", Read::Value), num(2.0));
+    let mut again = Book::open_bytes(&bytes).unwrap();
+    assert!(again.manual());
+    assert_eq!(read(&mut again, "H2", Read::Value), num(2.0));
+    put(&mut again, "B3", num(5.0));
+    assert_eq!(read(&mut again, "H2", Read::Value), num(2.0));
+    again.set_manual(false);
+    assert_eq!(read(&mut again, "H2", Read::Value), num(10.0));
 }
 
 #[test]

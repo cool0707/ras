@@ -203,6 +203,7 @@
 ["GCD","GCD(number1, [number2], ...)","Greatest common divisor of integers."],
 ["GEOMEAN","GEOMEAN(number1, [number2], ...)","Geometric mean of positive numbers."],
 ["GESTEP","GESTEP(number, [step])","Returns 1 when a number is at least the step, otherwise 0."],
+["GETPIVOTDATA","GETPIVOTDATA(...)",""],
 ["GROUPBY","GROUPBY(row_fields, values, function, [field_headers], [total_depth], [sort_order], [filter_array], [field_relationship])","Groups rows by key fields and aggregates the values of each group."],
 ["GROWTH","GROWTH(known_ys, [known_xs], [new_xs], [const])","Values along a fitted exponential growth curve."],
 ["HARMEAN","HARMEAN(number1, [number2], ...)","Harmonic mean of positive numbers."],

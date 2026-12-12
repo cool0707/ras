@@ -348,7 +348,9 @@ impl Book {
                 name: ws.name().to_string(),
                 ..Default::default()
             };
-            for c in ws.cells() {
+            // (With the cells the file has for what the arrays spill.)
+            let spilled = ws.spilled_cells();
+            for c in ws.cells().into_iter().chain(spilled.iter()) {
                 let at = at_of(c);
                 // (`store` keeps such a formula in the file's cell with the value it has now.)
                 let held = kept.remove(&(si, at));
@@ -356,7 +358,8 @@ impl Book {
                     Some(f) => Some(formula_of(f)),
                     None => held,
                 };
-                let value = match c.raw_value() {
+                let saved = c.raw_value().saved();
+                let value = match saved.as_ref() {
                     CellRawValue::Empty => Raw::Empty,
                     CellRawValue::Numeric(n) => Raw::Num(*n),
                     CellRawValue::Bool(b) => Raw::Bool(*b),
@@ -468,7 +471,6 @@ impl Book {
                 );
             }
         }
-        self.unspill();
         out
     }
 }

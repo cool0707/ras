@@ -1,6 +1,7 @@
 //! Input rules (データの入力規則) worked out for the cells: whether a value is one a rule
 //! allows, as Excel checks what is typed into a cell and marks the data that is not
-//! ("無効データのマーク").
+//! ("無効データのマーク"). A formula of a rule that calls a function of the program has its value
+//! once the function has run (`udf.rs`): an entry is not refused before ([`Book::refused`]).
 
 use gridcraft_core::{CellError, CellRef, RangeRef, Value};
 use gridcraft_xlsx_formulas::fmla;
@@ -31,7 +32,7 @@ impl Book {
         let dc = at.col as i64 - base.col as i64;
         let e = gridcraft_formula::adjust::shift_relative_wrapping(e, dr, dc);
         self.flush();
-        gridcraft_calc::recalc::evaluate_expr_in(&self.cells_ref(), si, at, &e)
+        self.evaluate_expr(si, at, &e)
     }
 
     /// The rule allows the value of the cell `at` (of sheet `si`).
@@ -146,8 +147,31 @@ impl Book {
     }
 
     /// The message that stops what was entered into the cells of `range`: of the first a rule
-    /// of the style "停止" with "エラー メッセージを表示する" does not allow.
+    /// of the style "停止" with "エラー メッセージを表示する" does not allow. None as well when a
+    /// rule waits for functions of the program that have not run yet: the entry stays until
+    /// they have, and [`Book::entry_refused`] tells then (as Excel, which runs them at once,
+    /// tells here).
     pub(crate) fn refused(
+        &mut self,
+        si: usize,
+        rules: &[Validation],
+        range: RangeRef,
+    ) -> Option<String> {
+        let asked = self.side_asked();
+        // (Who checks sees to the entry that waits: nothing is drawn again for it.)
+        let in_method = std::mem::replace(&mut self.in_method, true);
+        let message = self.refusal(si, rules, range);
+        self.in_method = in_method;
+        if self.side_asked() != asked {
+            self.entry_waits(si, rules, range);
+            return None;
+        }
+        message
+    }
+
+    /// [`Book::refused`], with the values the program's functions have now (`#BUSY!` for a call
+    /// that waits, which no rule allows).
+    pub(super) fn refusal(
         &mut self,
         si: usize,
         rules: &[Validation],

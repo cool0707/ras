@@ -21,21 +21,8 @@ const DIGIT_WIDTH: f64 = 8.0;
 /// The padding of a cell in pixels, which the width of a column has in the file.
 const CELL_PADDING: f64 = 5.0;
 
-/// A cell of this protection is locked: as `locked` says, else (as Excel takes it) it is.
-pub(crate) fn locked(p: &umya_spreadsheet::Protection) -> bool {
-    // (The model reads a `locked` not written as false.)
-    let unset = |hidden: Option<bool>| {
-        let mut q = umya_spreadsheet::Protection::default();
-        if let Some(h) = hidden {
-            q.set_hidden(h);
-        }
-        q == *p
-    };
-    if unset(None) || unset(Some(false)) || unset(Some(true)) {
-        return true;
-    }
-    p.locked()
-}
+/// Whether a cell of this protection is locked (as the formula engine is answered).
+pub(crate) use spreadsheet_calc::locked;
 
 /// The width of a column as the file has it, of a `ColumnWidth` (ECMA-376 18.3.1.13): its
 /// pixels in digits (a column under a character is narrowed with its padding).
@@ -306,7 +293,8 @@ impl Book {
         // others, which are to be made, one by one.
         let passed = whole_cols || whole_rows || r.count() > 4096;
         let cells: Vec<CellRef> = if whole_cols || whole_rows {
-            // (The file stores every cell that holds something: none is to be made.)
+            // (The file stores every cell that holds something, but for what arrays spill, which
+            // is seen to below: none is to be made here.)
             Vec::new()
         } else if passed {
             let ws = self.file.sheet(si).ok();
@@ -329,11 +317,26 @@ impl Book {
         let Ok(ws) = self.file.sheet_mut(si) else {
             return Ok(());
         };
+        if whole_cols || whole_rows {
+            // What an array spills into a cell the file does not store is a cell of the saved
+            // file: it is made first, with the format it has now (its row's or its column's),
+            // and gets the format with the cells.
+            let spilled: Vec<CellRef> = ws
+                .spills()
+                .values()
+                .iter()
+                .filter(|(at, v)| r.contains(**at) && !v.is_empty())
+                .map(|(at, _)| *at)
+                .filter(|at| ws.cell(coord(*at)).is_none())
+                .collect();
+            for at in spilled {
+                ws.cell_mut(coord(at));
+            }
+        }
         if whole_cols {
             // (Each column once: looking one up reads the list of them.)
-            let columns = ws.column_dimensions_mut();
             let mut have = vec![false; r.width() as usize];
-            for c in columns.iter_mut() {
+            for c in ws.column_dimensions_mut() {
                 let n = c.col_num();
                 if n > r.start.col && n <= r.end.col + 1 {
                     have[(n - 1 - r.start.col) as usize] = true;
@@ -345,7 +348,7 @@ impl Book {
                     let mut c = umya_spreadsheet::Column::default();
                     c.set_col_num(col + 1);
                     from_normal(c.style_mut());
-                    columns.push(c);
+                    ws.set_column_dimension(c);
                 }
             }
         } else if whole_rows {
@@ -921,7 +924,7 @@ impl Book {
                 values.extend(stored.into_iter().map(Val::Num));
             }
             "mergecells" => {
-                let merges = self.merges(si);
+                let merges: Vec<RangeRef> = self.merges(si).collect();
                 return Ok(if merges.iter().any(|m| m.contains_range(&r)) {
                     Some(Val::Bool(true))
                 } else if merges.iter().any(|m| m.intersects(&r)) {
@@ -1127,9 +1130,7 @@ impl Book {
     /// `Range.MergeArea`: the merged cell a cell is part of (the cell itself when it is not).
     pub fn merge_area(&self, si: usize, at: CellRef) -> RangeRef {
         self.merges(si)
-            .iter()
             .find(|m| m.contains(at))
-            .copied()
             .unwrap_or(RangeRef::cell(at))
     }
 
@@ -1162,11 +1163,11 @@ impl Book {
             .into());
         }
         let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
-        // The columns that were given nothing of their own (a width umya-spreadsheet gave them
-        // when one of their cells was written, a group since taken away) take the new width, as
+        // The columns that were given nothing of their own (a group since taken away) take
+        // the new width, as
         // the columns the file does not have: they are no longer kept (`widths_for_file`).
         if ws.sheet_format_properties().default_column_width() <= 0.0 {
-            ws.column_dimensions_mut().retain(|c| {
+            ws.retain_column_dimensions(|c| {
                 !(c.width() == DEFAULT_COLUMN_WIDTH
                     && !c.hidden()
                     && !c.best_fit()
