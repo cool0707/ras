@@ -58,23 +58,11 @@ pub const HEADER_KINDS: [(&str, &str); 6] = [
     ("firstFooter", "firstFooter"),
 ];
 
-/// A picture of a header or a footer (`&G` in a section's text shows it).
-#[derive(Clone, Debug, PartialEq)]
-pub struct HeaderPicture {
-    /// The section, as the VML drawing names its shape: L, C or R, H or F, and FIRST or EVEN
-    /// for the first and the even pages (`LH`, `CFFIRST`).
-    pub at: String,
-    /// What Excel shows as its file's name (`Graphic.Filename` of a workbook read: the name
-    /// without the folder and the extension).
-    pub title: String,
-    /// Points.
-    pub width: f64,
-    pub height: f64,
-    pub data: Vec<u8>,
-}
+/// A picture of a header or a footer (`&G` in a section's text shows it): the model's
+/// (`Worksheet::header_footer_pictures`).
+pub use umya_spreadsheet::HeaderFooterPicture as HeaderPicture;
 
-/// The settings of a sheet's printing that the workbook model does not hold: read from the
-/// file (`headers::page_extras`), and written into it.
+/// The settings of a sheet's printing besides the paper and the scale, as the model has them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PageExtra {
     /// 簡易印刷.

@@ -1008,14 +1008,13 @@ impl Book {
         for (i, f) in formats.iter().enumerate() {
             format_index.entry(f.to_string()).or_insert(i);
         }
-        let own_formats = self.own_formats.clone();
         let mut intern_format = |st: &Style| -> usize {
             let mut j = style_json(st, &theme);
             // The number format (and as Japanese Excel shows it, when not the same): what the
             // pane's 表示形式 shows for an empty cell, whose value does not say it.
             let n = super::style_format_code(st);
             if n != "General" {
-                let shown = super::style_shown_code(st, &own_formats);
+                let shown = super::style_shown_code(st);
                 if shown != n {
                     j["sn"] = json!(shown);
                 }

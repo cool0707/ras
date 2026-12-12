@@ -63,7 +63,6 @@ pub(crate) use chart::chart_json;
 pub use chart::{Categories, Chart, ChartEdit, ChartKind, ChartSeries, ChartTitle, SeriesName};
 pub use conditional::{CondFormat, CondRule, Managed, Threshold};
 pub(crate) use drawing::shape_base;
-pub(crate) use headers::page_extras;
 pub(crate) use names::names_of;
 pub use names::{NameChange, NameDef};
 pub use objects::Find;

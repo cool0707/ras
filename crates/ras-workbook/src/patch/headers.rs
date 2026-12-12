@@ -1,15 +1,12 @@
-//! What the workbook model does not hold of how a sheet is printed (`PageExtra`): 簡易印刷, the
-//! notes and the errors, the headers and footers of the first and the even pages, and the
-//! pictures of headers and footers. The pictures are shapes of a VML drawing of the sheet's
-//! (`legacyDrawingHF`), named after their section (`LH`, `CFFIRST`, as Excel 2021 names them),
+//! The pictures of headers and footers, as `ras book edit` writes them into a file (a workbook
+//! open reads and puts them with the model: `Worksheet::header_footer_pictures`). The pictures
+//! are shapes of a VML drawing of the sheet's (`legacyDrawingHF`), named after their section (`LH`, `CFFIRST`, as Excel 2021 names them),
 //! each with its image as a part of its own (`xl/media`).
-
-use std::collections::HashMap;
 
 use super::insert::{Sheet, idmap, place, relative, rid_attr, tree};
 use super::scan::{self, Edits};
-use super::setup::{HEADER_KINDS, HeaderPicture, PageExtra, PictureChange, split_header};
-use super::{Pack, Result, WORKBOOK};
+use super::Result;
+use super::setup::{HeaderPicture, PictureChange};
 
 const VML_TYPE: &str = "application/vnd.openxmlformats-officedocument.vmlDrawing";
 
@@ -278,98 +275,4 @@ pub(super) fn set_pictures(
         Some(sheet_edits.apply(&sdoc))
     };
     s.finish(out)
-}
-
-/// [`PageExtra`] of the sheets of the file that have something other than the defaults (by
-/// name).
-pub(crate) fn page_extras(bytes: &[u8]) -> Result<HashMap<String, PageExtra>> {
-    let mut pack = Pack::open(bytes)?;
-    let workbook = pack.text(WORKBOOK)?.ok_or(ras_i18n::tr!(
-        "xl/workbook.xml がありません",
-        "xl/workbook.xml is missing"
-    ))?;
-    let mut out = HashMap::new();
-    for (name, part) in super::sheet_parts(&mut pack, &workbook)? {
-        let Some(found) = pack.find(&part) else {
-            continue;
-        };
-        let Some(doc) = pack.text(&found)? else {
-            continue;
-        };
-        let tail = &doc[doc.rfind("</sheetData>").unwrap_or(0)..];
-        let worth = [
-            "draft=",
-            "cellComments=",
-            "errors=",
-            "differentFirst",
-            "differentOddEven",
-            "scaleWithDoc",
-            "alignWithMargins",
-            "evenHeader",
-            "evenFooter",
-            "firstHeader",
-            "firstFooter",
-            "legacyDrawingHF",
-        ];
-        if !worth.iter().any(|w| tail.contains(w)) {
-            continue;
-        }
-        let Some(root) = scan::tree(&doc, &["sheetData", "extLst"]) else {
-            continue;
-        };
-        let mut x = PageExtra::default();
-        let on = |v: Option<String>| v.is_some_and(|v| v == "1" || v == "true");
-        let off = |v: Option<String>| v.is_some_and(|v| v == "0" || v == "false");
-        if let Some(ps) = root.child("pageSetup") {
-            x.draft = on(ps.attr(&doc, "draft"));
-            if let Some(c) = ps.attr(&doc, "cellComments") {
-                x.comments = c;
-            }
-            if let Some(c) = ps.attr(&doc, "errors") {
-                x.errors = c;
-            }
-        }
-        if let Some(hf) = root.child("headerFooter") {
-            x.different_first = on(hf.attr(&doc, "differentFirst"));
-            x.different_odd_even = on(hf.attr(&doc, "differentOddEven"));
-            x.scale_with_doc = !off(hf.attr(&doc, "scaleWithDoc"));
-            x.align_with_margins = !off(hf.attr(&doc, "alignWithMargins"));
-            let text = |name: &str| {
-                hf.child(name)
-                    .map(|e| split_header(&scan::unescape(&doc[e.inner.clone()])))
-                    .unwrap_or_default()
-            };
-            x.even_header = text(HEADER_KINDS[2].0);
-            x.even_footer = text(HEADER_KINDS[3].0);
-            x.first_header = text(HEADER_KINDS[4].0);
-            x.first_footer = text(HEADER_KINDS[5].0);
-        }
-        if let Some(el) = root.child("legacyDrawingHF") {
-            let id = scan::attrs(&doc, el.open.clone())
-                .into_iter()
-                .find(|(k, _)| scan::local(k) == "id")
-                .map(|(_, v)| doc[v].to_string())
-                .unwrap_or_default();
-            let rels = pack.rels(&found)?;
-            if let Some(vml) = rels.iter().find(|r| r.0 == id).map(|r| r.2.clone())
-                && let Some(vdoc) = pack.find(&vml).and_then(|v| pack.text(&v).ok().flatten())
-            {
-                let vrels = pack.rels(&vml)?;
-                let mut image = |relid: &str| {
-                    let target = vrels.iter().find(|r| r.0 == relid)?.2.clone();
-                    let name = pack.find(&target)?;
-                    pack.bytes(&name).ok().flatten()
-                };
-                x.pictures = shapes(&vdoc, &mut image)
-                    .into_iter()
-                    .map(|s| s.picture)
-                    .filter(|p| !p.data.is_empty())
-                    .collect();
-            }
-        }
-        if x != PageExtra::default() {
-            out.insert(name, x);
-        }
-    }
-    Ok(out)
 }

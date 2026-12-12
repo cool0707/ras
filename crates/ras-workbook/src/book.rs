@@ -98,13 +98,14 @@ fn style_format_code(style: &umya_spreadsheet::Style) -> String {
 
 /// The number format of a style as a Japanese Excel shows it: a built-in format as Japanese
 /// Excel has it (`local_builtin`), the others as `local_format` spells them.
-/// `own`: the ids the file's `<numFmts>` defines, which Excel shows as the file has them
-/// (`"$"#,##0.00_);[Red]\("$"#,##0.00\)` for id 8 of a workbook made in the United States).
-fn style_shown_code(style: &umya_spreadsheet::Style, own: &HashSet<u32>) -> String {
+/// A format the file defines in its `<numFmts>`, even under a built-in id, Excel shows as the
+/// file has it (`"$"#,##0.00_);[Red]\("$"#,##0.00\)` for id 8 of a workbook made in the United
+/// States): `NumberingFormat::is_built_in`.
+fn style_shown_code(style: &umya_spreadsheet::Style) -> String {
     if let Some(code) = style
         .number_format()
+        .filter(|f| f.is_built_in())
         .map(|f| f.number_format_id())
-        .filter(|id| !own.contains(id))
         .and_then(local_builtin)
     {
         return code.to_string();
@@ -114,34 +115,6 @@ fn style_shown_code(style: &umya_spreadsheet::Style, own: &HashSet<u32>) -> Stri
         return code;
     }
     local_format(&code).to_string()
-}
-
-/// The ids of the number formats in the `<numFmts>` of the file's `xl/styles.xml` (not those of
-/// the conditional formats' `<dxf>`s).
-fn own_formats(data: &[u8]) -> HashSet<u32> {
-    use std::io::Read;
-    let mut xml = String::new();
-    let read = zip::ZipArchive::new(Cursor::new(data))
-        .ok()
-        .and_then(|mut z| {
-            z.by_name("xl/styles.xml")
-                .ok()
-                .and_then(|mut f| f.read_to_string(&mut xml).ok())
-        });
-    if read.is_none() {
-        return HashSet::new();
-    }
-    let Some(start) = xml.find("<numFmts") else {
-        return HashSet::new();
-    };
-    let end = xml[start..]
-        .find("</numFmts>")
-        .map_or(xml.len(), |e| start + e);
-    xml[start..end]
-        .split("numFmtId=\"")
-        .skip(1)
-        .filter_map(|rest| rest.split('"').next()?.parse().ok())
-        .collect()
 }
 
 /// The built-in number formats (a `numFmtId` without a `numFmt` of the file) whose code a
@@ -468,8 +441,6 @@ pub struct Book {
     /// The sheets (by their id in the model) whose rows `Range.AdvancedFilter` hid in place,
     /// with the rows of the list.
     advanced: HashMap<u64, RangeRef>,
-    /// The built-in number format ids the file defines itself (see `style_shown_code`).
-    own_formats: HashSet<u32>,
     /// The links to other workbooks (`ext_links`).
     links: ext_links::Links,
     /// Edits of the file (`ras book edit`'s, as JSON without their sheet) made when the workbook
@@ -488,10 +459,6 @@ pub struct Book {
     /// its id in the model) other than the values of its controls: the sheets a page draws
     /// the objects of from the model ([`Book::objects_rev`]), the others from their file.
     objects_revs: HashMap<u64, u64>,
-    /// The pictures of the headers and footers of a sheet (by its id in the model): read from
-    /// the file, and written into it when changed (a `pageSetup` edit of `saved_ops`), since
-    /// umya-spreadsheet keeps their drawing as it read it.
-    header_pictures: HashMap<u64, Vec<crate::patch::HeaderPicture>>,
     /// The program's `@udf` functions, which the formulas call (`udf`).
     udfs: Option<std::sync::Arc<udf::Udfs>>,
     /// A method of the program is being called ([`Book::method_begins`]): the formulas worked
@@ -537,9 +504,7 @@ impl Book {
         })?;
         let mut book = Book::from_file(file, true);
         if let Ok(d) = std::fs::read(path) {
-            book.own_formats = own_formats(&d);
             book.links = ext_links::Links::read(&d);
-            book.read_header_pictures(&d);
         }
         if let Some(dir) = std::path::absolute(path)
             .ok()
@@ -568,9 +533,7 @@ impl Book {
         })?;
         let mut book = Book::from_file(file, false);
         if let Ok(d) = std::fs::read(path) {
-            book.own_formats = own_formats(&d);
             book.links = ext_links::Links::read(&d);
-            book.read_header_pictures(&d);
         }
         if let Some(dir) = std::path::absolute(path)
             .ok()
@@ -590,9 +553,7 @@ impl Book {
             )
         })?;
         let mut book = Book::from_file(file, volatile);
-        book.own_formats = own_formats(data);
         book.links = ext_links::Links::read(data);
-        book.read_header_pictures(data);
         Ok(book)
     }
 
@@ -663,13 +624,11 @@ impl Book {
             formats: HashMap::new(),
             graph_built: false,
             advanced: HashMap::new(),
-            own_formats: HashSet::new(),
             links: ext_links::Links::default(),
             saved_ops: Vec::new(),
             deferred: Vec::new(),
             drawn_rev: 0,
             objects_revs: HashMap::new(),
-            header_pictures: HashMap::new(),
             udfs,
             in_method: false,
             side_now: None,
@@ -1437,8 +1396,8 @@ impl Book {
             return "General".into();
         };
         match ws.cell(coord(at)) {
-            Some(c) => style_shown_code(c.style(), &self.own_formats),
-            None => style_shown_code(&self.style_at(si, at), &self.own_formats),
+            Some(c) => style_shown_code(c.style()),
+            None => style_shown_code(&self.style_at(si, at)),
         }
     }
 

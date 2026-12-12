@@ -118,13 +118,7 @@ impl Book {
             x.first_footer = split_header(hf.first_footer());
             x.even_header = split_header(hf.even_header());
             x.even_footer = split_header(hf.even_footer());
-        }
-        if let Some(p) = self
-            .sheets
-            .get(si)
-            .and_then(|s| self.header_pictures.get(&s.uid))
-        {
-            x.pictures = p.clone();
+            x.pictures = ws.header_footer_pictures();
         }
         x
     }
@@ -141,24 +135,6 @@ impl Book {
                 (p.at.clone(), format!("data:{kind};base64,{data}"))
             })
             .collect()
-    }
-
-    /// The pictures of the headers and footers the file has (`patch::page_extras`), when the
-    /// workbook is opened: umya-spreadsheet keeps their drawing as it read it.
-    pub(super) fn read_header_pictures(&mut self, data: &[u8]) {
-        let Ok(extras) = crate::patch::page_extras(data) else {
-            return;
-        };
-        for (name, x) in extras {
-            if let Some(uid) = self
-                .find_sheet(&name)
-                .and_then(|si| self.sheets.get(si))
-                .map(|s| s.uid)
-                .filter(|_| !x.pictures.is_empty())
-            {
-                self.header_pictures.insert(uid, x.pictures);
-            }
-        }
     }
 
     /// Changes how sheet `si` is printed.
@@ -338,13 +314,7 @@ impl Book {
             ws.page_setup_mut().set_errors(&new_extra.errors);
         }
         if new_extra.pictures != extra.pictures {
-            // (Their drawing is written into the file when it is saved: umya-spreadsheet keeps
-            // the drawing it read as it is.)
-            let uid = self.uid(si);
-            let pictures = new_extra.to_json()["pictures"].take();
-            let op = json!({ "op": "pageSetup", "pictures": pictures, "pictureCodes": false });
-            self.header_pictures.insert(uid, new_extra.pictures);
-            self.set_saved_op(si, "pageSetup", Some(op))?;
+            ws.set_header_footer_pictures(&new_extra.pictures);
         }
         if change.title_rows.is_some() || change.title_cols.is_some() {
             let (rows, cols) = self.print_titles(si);

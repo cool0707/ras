@@ -86,14 +86,7 @@ impl Book {
             }
             ws.set_comments(new.comments().to_vec());
             ws.set_threaded_comments(new.threaded_comments().to_vec());
-            // (The pictures of its headers and footers, which the file tells.)
-            let uid = |b: &Book| Some(b.uid(si)).filter(|u| *u != 0);
-            if let Some(id) = uid(self) {
-                self.header_pictures.remove(&id);
-                if let Some(list) = uid(fresh).and_then(|f| fresh.header_pictures.get(&f)) {
-                    self.header_pictures.insert(id, list.clone());
-                }
-            }
+            ws.set_header_footer_pictures(&new.header_footer_pictures());
         }
         // (Those who wrote the comments are the workbook's.)
         if !sheets.is_empty() {
