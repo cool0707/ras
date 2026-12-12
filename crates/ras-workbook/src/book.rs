@@ -503,9 +503,6 @@ impl Book {
             )
         })?;
         let mut book = Book::from_file(file, true);
-        if let Ok(d) = std::fs::read(path) {
-            book.links = ext_links::Links::read(&d);
-        }
         if let Some(dir) = std::path::absolute(path)
             .ok()
             .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
@@ -532,9 +529,6 @@ impl Book {
             )
         })?;
         let mut book = Book::from_file(file, false);
-        if let Ok(d) = std::fs::read(path) {
-            book.links = ext_links::Links::read(&d);
-        }
         if let Some(dir) = std::path::absolute(path)
             .ok()
             .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
@@ -552,9 +546,7 @@ impl Book {
                 "Cannot open the workbook ({e})"
             )
         })?;
-        let mut book = Book::from_file(file, volatile);
-        book.links = ext_links::Links::read(data);
-        Ok(book)
+        Ok(Book::from_file(file, volatile))
     }
 
     fn from_file(mut file: umya_spreadsheet::Workbook, volatile: bool) -> Book {
@@ -605,6 +597,7 @@ impl Book {
         // what the arrays filled is taken out of the cells (`spreadsheet_calc::load`).
         let mut shapes = gm::Shapes::default();
         let fresh = spreadsheet_calc::load(&mut file, &mut shapes, &SUPPORTS, FUNCTIONS);
+        let links = ext_links::Links::of(&file);
         let mut book = Book {
             file,
             shapes,
@@ -624,7 +617,7 @@ impl Book {
             formats: HashMap::new(),
             graph_built: false,
             advanced: HashMap::new(),
-            links: ext_links::Links::default(),
+            links,
             saved_ops: Vec::new(),
             deferred: Vec::new(),
             drawn_rev: 0,
@@ -2201,6 +2194,7 @@ impl Book {
         // (The edits of the objects are made on the drawings as the columns and rows are sized
         // in the model.)
         let ops = self.ops_for_file()?;
+        self.put_links();
         let kept = self.widths_for_file();
         let mut buf = Vec::new();
         let written = umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf);
@@ -2212,7 +2206,7 @@ impl Book {
                 path.display()
             )
         })?;
-        let buf = Self::write_saved_ops(self.write_links(&buf)?, &ops)?;
+        let buf = Self::write_saved_ops(buf, &ops)?;
         Ok((path, buf))
     }
 
@@ -2271,12 +2265,13 @@ impl Book {
         self.flush();
         self.store();
         let ops = self.ops_for_file()?;
+        self.put_links();
         let mut buf = Vec::new();
         let kept = self.widths_for_file();
         let written = umya_spreadsheet::writer::xlsx::write_writer(&self.file, &mut buf);
         self.widths_back(kept);
         written.map_err(|e| ras_i18n::trf!("保存できません（{e}）", "Cannot save ({e})"))?;
-        Self::write_saved_ops(self.write_links(&buf)?, &ops)
+        Self::write_saved_ops(buf, &ops)
     }
 
     /// Makes the formulas of the file what is saved (`spreadsheet_calc::save_formulas`): their
