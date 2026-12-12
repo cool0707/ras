@@ -222,7 +222,7 @@ impl Controls {
 /// part written.
 pub(crate) fn model_state(ws: &umya_spreadsheet::Worksheet) -> Vec<serde_json::Value> {
     use umya_spreadsheet::structs::ControlPart;
-    let list = read::sheet_controls(ws);
+    let list = read::controls_of(ws);
     let mut activex = std::collections::HashMap::new();
     for c in ws.sheet_controls().list() {
         if activex.contains_key(&c.shape_id()) {
