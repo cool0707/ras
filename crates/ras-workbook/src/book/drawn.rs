@@ -18,22 +18,6 @@ use super::{Book, Result};
 use crate::patch::{self, ChartEdit, Effect, ObjectChange, Op, Order, Place};
 
 impl Book {
-    /// The parts the drawings of the sheets `sheets` (indexes) are read from, as the model has
-    /// them now: a workbook file of them without cells (`write_drawing_parts`), read.
-    pub fn drawing_parts(&self, sheets: &[usize]) -> crate::view::Parts {
-        umya_spreadsheet::writer::xlsx::write_drawing_parts(&self.file, sheets)
-            .map(|bytes| crate::view::Parts::read(&bytes))
-            .unwrap_or_default()
-    }
-
-    /// The parts the drawings of all the sheets are read from, as the model has them now, as
-    /// a workbook file ([`Book::drawing_parts`]): what the page draws the objects with.
-    pub fn drawing_bytes(&self) -> Result<Vec<u8>> {
-        let all: Vec<usize> = (0..self.file.sheet_count()).collect();
-        umya_spreadsheet::writer::xlsx::write_drawing_parts(&self.file, &all)
-            .map_err(|e| ras_i18n::trf!("保存できません（{e}）", "Cannot save ({e})"))
-    }
-
     /// The drawing objects of the sheet `si` as the model has them now, as
     /// [`crate::view::shapes_state`] gives those of a sheet of a file: read from the model
     /// itself (`view::drawing::model_shapes`), with no part written.
@@ -101,7 +85,7 @@ impl Book {
     /// `si` since the workbook was read ([`Book::edit_objects`] of more than the values of its
     /// controls, cells inserted and deleted under its objects, the sheet copied or renamed): 0
     /// while they are what its file has. A page draws the objects of the other sheets from the
-    /// model (`view::Edited`), and draws them again when the count is another.
+    /// model (`Book::drawn`), and draws them again when the count is another.
     pub fn objects_rev(&self, si: usize) -> u64 {
         self.sheets
             .get(si)
@@ -1129,9 +1113,10 @@ mod tests {
     /// The controls of the first sheet as a reader sees them (their kinds, names, anchors,
     /// properties, VML settings, texts, ActiveX data and visibility), and the value of `cell`.
     fn controls_of(bytes: &[u8], cell: &str) -> (Vec<String>, String) {
-        let parts = crate::view::drawing::Parts::read(bytes);
+        let read = umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(bytes))
+            .expect("the workbook is read");
         let mut list =
-            umya_spreadsheet::drawingml::controls::controls(&parts, "xl/worksheets/sheet1.xml");
+            umya_spreadsheet::drawingml::controls::controls_of(read.sheet(0).expect("a sheet"));
         list.sort_by_key(|c| c.shape_id);
         let sorted = |m: &std::collections::HashMap<String, String>| {
             let mut v: Vec<_> = m.iter().collect();

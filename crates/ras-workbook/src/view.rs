@@ -24,27 +24,89 @@ pub(crate) use again::MOST as PATCH_MOST;
 pub use again::{live_data, patch, put_heads};
 pub use drawing::Parts;
 
+/// The drawings of a workbook file (the objects drawn over its sheets, its controls, its
+/// notes): the file read into umya-spreadsheet's model without the cells of its sheets. What
+/// the objects of a file are drawn and listed from.
+#[derive(Default)]
+pub struct Drawings {
+    /// None for a file that has no drawing, or cannot be read.
+    model: Option<umya_spreadsheet::Workbook>,
+    theme: std::collections::HashMap<String, String>,
+    /// The names of the sheets of a file that has no drawing.
+    bare: Vec<String>,
+}
+
+impl Drawings {
+    /// Those of the workbook file `data` (the bytes of an .xlsx / .xlsm).
+    pub fn read(data: &[u8]) -> Drawings {
+        // (Every object and control has a part among the drawings: a file without them is
+        // not read.)
+        let Ok(mut zr) = zip::ZipArchive::new(std::io::Cursor::new(data)) else {
+            return Drawings::default();
+        };
+        if !zr.file_names().any(|n| n.starts_with("xl/drawings/")) {
+            let mut text = String::new();
+            if let Ok(f) = zr.by_name("xl/workbook.xml") {
+                use std::io::Read as _;
+                let _ = f.take(1 << 26).read_to_string(&mut text);
+            }
+            let mut sheets = Vec::new();
+            let root = umya_spreadsheet::xml_tree::parse_lenient(text.as_bytes());
+            if let Some(list) = root.as_ref().and_then(|r| r.child("sheets")) {
+                list.find_all("sheet", &mut sheets);
+            }
+            return Drawings {
+                bare: sheets
+                    .iter()
+                    .filter_map(|s| s.attr("name").map(str::to_string))
+                    .collect(),
+                ..Default::default()
+            };
+        }
+        let read = |bytes: &[u8]| {
+            umya_spreadsheet::reader::xlsx::read_reader(std::io::Cursor::new(bytes)).ok()
+        };
+        let model = crate::patch::live::without_cells(data)
+            .ok()
+            .and_then(|light| read(&light))
+            .or_else(|| read(data));
+        let theme = model
+            .as_ref()
+            .map(umya_spreadsheet::Workbook::theme_colors)
+            .unwrap_or_default();
+        Drawings {
+            model,
+            theme,
+            bare: Vec::new(),
+        }
+    }
+
+    /// The sheet named `sheet`.
+    pub(crate) fn sheet(&self, sheet: &str) -> Option<&umya_spreadsheet::Worksheet> {
+        self.model.as_ref()?.sheet_by_name(sheet).ok()
+    }
+
+    /// What the objects of the sheet named `sheet` are drawn from.
+    pub(crate) fn parts(&self, sheet: &str) -> Parts {
+        self.sheet(sheet)
+            .map(|ws| Parts::of(ws, &self.theme))
+            .unwrap_or_default()
+    }
+}
+
 /// The controls of the sheets `sheets` of the workbook file `data` (its bytes), as the stand-in
 /// for Excel takes them: `{ sheet: [{ name, activex, type, caption, value, ... }] }`.
 pub fn controls_state(data: &[u8], sheets: &[String]) -> Json {
-    let parts = Parts::read(data);
+    let drawings = Drawings::read(data);
     let mut out = serde_json::Map::new();
     for sheet in sheets {
-        out.insert(sheet.clone(), Json::Array(sheet_controls(&parts, sheet)));
+        let list = drawings.sheet(sheet).map(model_controls).unwrap_or_default();
+        out.insert(sheet.clone(), Json::Array(list));
     }
     Json::Object(out)
 }
 
-/// The controls of the sheet `sheet` of `parts`, as [`controls_state`] gives those of a sheet.
-pub(crate) fn sheet_controls(parts: &Parts, sheet: &str) -> Vec<Json> {
-    use umya_spreadsheet::drawingml::package::Package;
-    parts
-        .sheet_part(sheet)
-        .map(|part| controls::Controls::read(parts, &part, &(String::new(), 11.0)).state())
-        .unwrap_or_default()
-}
-
-/// The controls of the sheet `ws` of the workbook's model, as [`controls_state`] gives those
+/// The controls of the sheet `ws` of a workbook's model, as [`controls_state`] gives those
 /// of a sheet of a file.
 pub(crate) fn model_controls(ws: &umya_spreadsheet::Worksheet) -> Vec<Json> {
     controls::model_state(ws)
@@ -67,15 +129,24 @@ pub fn picture_size(data: &[u8]) -> Option<(f64, f64)> {
 /// (`anchor`: `{ from, to, ext, pos }` as the file has it, in EMU; an object of a group has its
 /// `part` of the group's box instead).
 pub fn shapes_state(data: &[u8], sheets: &[String]) -> Json {
-    let parts = Parts::read(data);
+    let drawings = Drawings::read(data);
     let mut out = serde_json::Map::new();
     for sheet in sheets {
-        out.insert(
-            sheet.clone(),
-            Json::Array(drawing::sheet_shapes(&parts, sheet)),
-        );
+        out.insert(sheet.clone(), Json::Array(drawings.shapes(sheet)));
     }
     Json::Object(out)
+}
+
+impl Drawings {
+    /// The drawing objects of the sheet named `sheet`, as [`shapes_state`] gives those of a
+    /// sheet.
+    pub(crate) fn shapes(&self, sheet: &str) -> Vec<Json> {
+        match self.sheet(sheet) {
+            Some(ws) => drawing::model_shapes(ws, &self.theme),
+            None if self.bare.iter().any(|n| n == sheet) => drawing::note_entries(&[]),
+            None => Vec::new(),
+        }
+    }
 }
 
 const CSS: &str = include_str!("view/view.css");
@@ -119,8 +190,8 @@ pub fn data(
 
 /// `data`, with the controls holding what `controls` gives them (by sheet name: the values the
 /// stand-in for Excel holds of the controls while the program runs, `Controls::apply`). The
-/// objects of the sheets the program changed them on are drawn as `book`'s model has them
-/// ([`Edited`]), the others from `source`.
+/// objects of the sheets the program changed them on ([`Book::objects_rev`]) are drawn as
+/// `book`'s model has them, the others as the model of `source` has them ([`Drawings`]).
 pub fn data_with(
     book: &mut Book,
     file: &str,
@@ -141,7 +212,7 @@ pub const EDITS_KEY: &str = "[edits]";
 
 /// Tells `book`, read from what the program's workbook wrote, the sheets that one changed the
 /// objects of (`controls`: what the stand-in gave, with [`EDITS_KEY`]): they are drawn from
-/// `book`'s model, not from the file the page has the drawings of ([`Edited`]).
+/// `book`'s model, not from the file the page has the drawings of.
 pub fn mark_edited(book: &mut Book, controls: Option<&Json>) {
     let names: Vec<String> = controls
         .and_then(|c| c.get(EDITS_KEY))
@@ -158,49 +229,6 @@ pub fn mark_edited(book: &mut Book, controls: Option<&Json>) {
         .filter(|n| !known.iter().any(|(k, _)| k == n))
         .collect();
     book.mark_objects(&new);
-}
-
-/// The parts the objects of the sheets the program changed them on are drawn from while it
-/// runs: the drawings of those sheets as the program's workbook has them now (the edits are
-/// made on its model when they are made: [`Book::edit_objects`]; the model counts them by
-/// sheet: [`Book::objects_rev`]), written alone ([`Book::drawing_parts`]). The other sheets
-/// are drawn from the file.
-pub struct Edited {
-    sheets: std::collections::HashSet<String>,
-    parts: Parts,
-}
-
-impl Edited {
-    /// Those of `book`: of the sheets whose objects it changed since it was read; None when it
-    /// changed none.
-    pub(crate) fn of(book: &Book) -> Option<Edited> {
-        let at: Vec<usize> = (0..book.sheet_count())
-            .filter(|&si| book.objects_rev(si) > 0)
-            .collect();
-        if at.is_empty() {
-            return None;
-        }
-        Some(Edited {
-            sheets: at
-                .iter()
-                .filter_map(|&si| book.sheet_name(si).map(str::to_string))
-                .collect(),
-            parts: book.drawing_parts(&at),
-        })
-    }
-
-    /// The parts the objects of the sheet `sheet` are drawn from: these when the program
-    /// edited them, else `file`'s.
-    pub(crate) fn parts_for<'a>(
-        this: Option<&'a Edited>,
-        sheet: &str,
-        file: &'a Parts,
-    ) -> &'a Parts {
-        match this {
-            Some(e) if e.sheets.contains(sheet) => &e.parts,
-            _ => file,
-        }
-    }
 }
 
 /// The sheets drawn before (what [`data_cached`] gives of each, by name), to be taken again
@@ -230,8 +258,8 @@ pub struct SheetCache {
     /// What the sheets drawn last share (the numbers of the pictures and of the SVG markers):
     /// the objects of a sheet drawn again in part ([`patch`]) go on from there.
     pub(crate) parted: std::rc::Rc<Parted>,
-    /// The parts of the file the objects were drawn from, once read.
-    pub(crate) parts: Option<std::rc::Rc<Parts>>,
+    /// The drawings of the file the objects were drawn from, once read.
+    pub(crate) drawings: Option<std::rc::Rc<Drawings>>,
 }
 
 impl SheetCache {
@@ -263,7 +291,7 @@ impl SheetCache {
     /// is read again.
     pub fn file_changed(&mut self) {
         self.rules = None;
-        self.parts = None;
+        self.drawings = None;
     }
 
     /// [`SheetCache::file_changed`], by an edit made on the parts of the file, which was read
@@ -280,10 +308,10 @@ impl SheetCache {
         }
     }
 
-    /// The parts of the file `source` the objects are drawn from (read once).
-    pub(crate) fn parts_of(&mut self, source: &[u8]) -> std::rc::Rc<Parts> {
-        self.parts
-            .get_or_insert_with(|| std::rc::Rc::new(Parts::read(source)))
+    /// The drawings of the file `source` the objects are drawn from (read once).
+    pub(crate) fn drawings_of(&mut self, source: &[u8]) -> std::rc::Rc<Drawings> {
+        self.drawings
+            .get_or_insert_with(|| std::rc::Rc::new(Drawings::read(source)))
             .clone()
     }
 }
@@ -368,16 +396,14 @@ pub fn sheets_part(
     parted: &std::rc::Rc<Parted>,
 ) -> Result<Json, String> {
     let (rows, cols) = limits.unwrap_or((crate::book::MAX_ROWS, crate::book::MAX_COLS));
-    let parts = match cache.as_deref() {
-        Some(c) => c.parts.clone(),
+    let drawings = match cache.as_deref() {
+        Some(c) => c.drawings.clone(),
         None => None,
     }
-    .unwrap_or_else(|| std::rc::Rc::new(Parts::read(source)));
-    let edited = Edited::of(book);
+    .unwrap_or_else(|| std::rc::Rc::new(Drawings::read(source)));
     let drawing = Drawing {
         controls,
-        edited: edited.as_ref(),
-        parts: &parts,
+        file: &drawings,
         ids: &parted.ids,
         images: &parted.images,
     };
@@ -406,7 +432,7 @@ pub fn sheets_part(
     crate::patch::with_sheets_read(wanted, || decorate(book, Some(source), &mut sheets, None));
     if let Some(c) = cache {
         c.parted = parted.clone();
-        c.parts = Some(parts.clone());
+        c.drawings = Some(drawings.clone());
         c.sheets.extend(kept);
         for ((_, sheet), meta) in sheets.iter().zip(metas) {
             c.shapes
@@ -433,17 +459,15 @@ fn data_parted(
     first: Option<(&str, &std::rc::Rc<Parted>)>,
 ) -> Result<Json, String> {
     let (rows, cols) = limits.unwrap_or((crate::book::MAX_ROWS, crate::book::MAX_COLS));
-    // (The file's parts, read once for a cache drawn with the same file.)
-    let parts = source.map(|s| match cache.as_deref_mut() {
-        Some(c) => c.parts_of(s),
-        None => std::rc::Rc::new(Parts::read(s)),
+    // (The file's drawings, read once for a cache drawn with the same file.)
+    let drawings = source.map(|s| match cache.as_deref_mut() {
+        Some(c) => c.drawings_of(s),
+        None => std::rc::Rc::new(Drawings::read(s)),
     });
     let shared = first.map_or_else(|| std::rc::Rc::new(Parted::default()), |(_, p)| p.clone());
-    let edited = Edited::of(book);
-    let drawing = parts.as_ref().map(|parts| Drawing {
+    let drawing = drawings.as_ref().map(|drawings| Drawing {
         controls,
-        edited: edited.as_ref(),
-        parts,
+        file: drawings,
         ids: &shared.ids,
         images: &shared.images,
     });

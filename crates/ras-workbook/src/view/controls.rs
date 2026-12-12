@@ -28,7 +28,7 @@ pub(crate) struct Controls {
     /// The items of the list and combo boxes, by name, as the stand-in for Excel has them
     /// (`state`): drawn in place of those of the file.
     lists: std::collections::HashMap<String, Vec<String>>,
-    /// An embedded object's program (`progId`) and data part, by its shape.
+    /// An embedded object's program (`progId`) and the name its package shows, by its shape.
     ole: std::collections::HashMap<u32, (String, Option<String>)>,
     /// An embedded object's fill and line, from its shape in the drawing (CSS: the fill, and
     /// the border drawn over the picture).
@@ -63,7 +63,7 @@ fn vml_insets(inset: Option<&str>) -> [f64; 4] {
 }
 
 /// What an ActiveX control keeps besides what umya-spreadsheet reads.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug)]
 struct AxSettings {
     link: String,
     items: String,
@@ -82,106 +82,34 @@ struct AxSettings {
     moves: Option<(bool, bool)>,
 }
 
-impl Controls {
-    /// The controls of the sheet whose part is `sheet_part`.
-    pub(crate) fn read(parts: &Parts, sheet_part: &str, font: &(String, f64)) -> Controls {
-        use umya_spreadsheet::drawingml::package::Package;
-        let list = read::controls(parts, sheet_part);
-        let mut activex = std::collections::HashMap::new();
-        let rels = parts.rels(sheet_part);
-        if let Some(root) = parts.sheet_element(sheet_part, "controls") {
-            let mut found = Vec::new();
-            root.find_all("control", &mut found);
-            for c in found {
-                let (Some(id), Some((kind, part))) = (
-                    c.attr("shapeId").and_then(|v| v.parse::<u32>().ok()),
-                    c.attr("id").and_then(|r| rels.get(r)),
-                ) else {
-                    continue;
-                };
-                if activex.contains_key(&id) {
-                    continue;
-                }
-                let pr = c.find("controlPr");
-                let attr = |k: &str| pr.and_then(|p| p.attr(k)).unwrap_or("").to_string();
-                // An ActiveX control's small and large change, ..., from its data (a form
-                // control: its sheet's settings only).
-                let ax = kind.ends_with("/control");
-                let stream = parts.xml(part).filter(|_| ax).and_then(|ocx| {
-                    let (class, _) = crate::activex::class_of(ocx.attr("classid").unwrap_or(""));
-                    let bin = ocx.attr("id").and_then(|r| parts.rels(part).remove(r))?.1;
-                    crate::activex::Stream::read(class, Parts::bytes(parts, &bin)?)
-                });
-                let n = |k: &str| stream.as_ref().and_then(|st| st.number(k));
-                let flag = |k: &str| {
-                    pr.and_then(|p| p.attr(k))
-                        .map(|v| !matches!(v, "0" | "false"))
-                };
-                let anchor = pr.and_then(|p| p.find("anchor"));
-                let moves = anchor.map(|a| {
-                    let on = |k: &str| matches!(a.attr(k), Some("1" | "true"));
-                    (on("moveWithCells"), on("sizeWithCells"))
-                });
-                activex.insert(
-                    id,
-                    AxSettings {
-                        strike: stream
-                            .as_ref()
-                            .and_then(crate::activex::Stream::font)
-                            .and_then(|f| f.number("FontEffects"))
-                            .is_some_and(|e| e & crate::activex::STRIKE != 0),
-                        print: flag("print"),
-                        locked: flag("locked"),
-                        alt: attr("altText"),
-                        moves,
-                        link: attr("linkedCell"),
-                        items: attr("listFillRange"),
-                        small: n("SmallChange"),
-                        large: n("LargeChange"),
-                        bits: n("VariousPropertyBits"),
-                        group: stream
-                            .as_ref()
-                            .and_then(|st| st.string("GroupName"))
-                            .filter(|g| !g.is_empty()),
-                    },
-                );
-            }
-        }
+/// The controls of a sheet as its workbook's model has them (`drawingml::controls::controls_of`),
+/// with what the grid draws of them besides.
+#[derive(Default, Debug)]
+pub(crate) struct Read {
+    pub(crate) list: Vec<Control>,
+    activex: std::collections::HashMap<u32, AxSettings>,
+    /// An embedded object's program (`progId`) and the name its package shows under its icon
+    /// ([`super::drawing::package_label`]), by its shape.
+    ole: std::collections::HashMap<u32, (String, Option<String>)>,
+    boxes: std::collections::HashMap<u32, (bool, [f64; 4])>,
+}
+
+impl Read {
+    /// Those of the sheet `ws`; `vml`: its VML drawing (`Worksheet::vml_tree`).
+    pub(crate) fn of(ws: &umya_spreadsheet::Worksheet, vml: Option<&Node>) -> Read {
         // The embedded objects: their program and data, for the name shown without a picture.
         let mut ole = std::collections::HashMap::new();
-        if let Some(root) = parts.sheet_element(sheet_part, "oleObjects") {
-            let mut found = Vec::new();
-            root.find_all("oleObject", &mut found);
-            for o in found {
-                let Some(id) = o.attr("shapeId").and_then(spid_number) else {
-                    continue;
-                };
-                let part = o
-                    .attr("id")
-                    .and_then(|r| rels.get(r))
-                    .map(|(_, p)| p.clone());
-                let entry = ole.entry(id).or_insert((String::new(), None));
-                if entry.0.is_empty() {
-                    entry.0 = o.attr("progId").unwrap_or("").to_string();
-                }
-                if entry.1.is_none() {
-                    entry.1 = part;
-                }
-            }
+        for (id, o) in read::embedded_shape_ids(ws)
+            .into_iter()
+            .zip(ws.ole_objects().ole_object())
+        {
+            let label = o.object_data().and_then(super::drawing::package_label);
+            ole.insert(id, (o.prog_id().to_string(), label));
         }
         // The text boxes of the form controls' VML shapes: 余白 自動 (`o:insetmode`), and their
         // insets (points).
         let mut boxes = std::collections::HashMap::new();
-        let mut vml: Vec<&String> = rels
-            .values()
-            .filter(|(t, _)| t.ends_with("/vmlDrawing"))
-            .map(|(_, p)| p)
-            .collect();
-        vml.sort();
-        for part in vml {
-            let Some(root) = parts.xml(part) else {
-                continue;
-            };
+        if let Some(root) = vml {
             let mut shapes = Vec::new();
             root.find_all("shape", &mut shapes);
             for sh in shapes {
@@ -197,38 +125,43 @@ impl Controls {
                 boxes.insert(id, (auto, vml_insets(tb.attr("inset"))));
             }
         }
-        Controls {
-            boxes,
-            done: vec![false; list.len()],
-            list,
-            font: font.clone(),
-            activex,
-            lists: std::collections::HashMap::new(),
+        Read {
+            list: read::controls_of(ws),
+            activex: settings(ws),
             ole,
-            frames: std::collections::HashMap::new(),
+            boxes,
         }
-    }
-
-    /// What the controls are and hold, for the stand-in for Excel (the debug run's objects of
-    /// the controls: `OLEObjects`, `Shapes`, `Sheet1.CheckBox1`): one object a control.
-    pub(crate) fn state(&self) -> Vec<serde_json::Value> {
-        states(&self.list, &self.activex)
     }
 }
 
-/// The controls of the sheet `ws` of the workbook's model as they are now, as
-/// [`Controls::state`] gives those of a file: read from the model itself (its `controls`, the
-/// parts of the controls and its VML shapes: `drawingml::controls::sheet_controls`), with no
-/// part written.
-pub(crate) fn model_state(ws: &umya_spreadsheet::Worksheet) -> Vec<serde_json::Value> {
+impl Controls {
+    /// The controls of the sheet `parts` is of.
+    pub(crate) fn read(parts: &Parts, font: &(String, f64)) -> Controls {
+        let read = &parts.controls;
+        Controls {
+            boxes: read.boxes.clone(),
+            done: vec![false; read.list.len()],
+            list: read.list.clone(),
+            font: font.clone(),
+            activex: read.activex.clone(),
+            lists: std::collections::HashMap::new(),
+            ole: read.ole.clone(),
+            frames: std::collections::HashMap::new(),
+        }
+    }
+}
+
+/// What the sheet `ws` (the `controlPr` of its `controls`) and their data say of its controls
+/// besides what umya-spreadsheet reads, by their shapes.
+fn settings(ws: &umya_spreadsheet::Worksheet) -> std::collections::HashMap<u32, AxSettings> {
     use umya_spreadsheet::structs::ControlPart;
-    let list = read::controls_of(ws);
     let mut activex = std::collections::HashMap::new();
     for c in ws.sheet_controls().list() {
         if activex.contains_key(&c.shape_id()) {
             continue;
         }
-        // An ActiveX control's small and large change, ..., from its data.
+        // An ActiveX control's small and large change, ..., from its data (a form control: its
+        // sheet's settings only).
         let stream = match c.part() {
             Some(ControlPart::ActiveX(part)) => {
                 let (class, _) = crate::activex::class_of(&part.class_id().unwrap_or_default());
@@ -243,6 +176,14 @@ pub(crate) fn model_state(ws: &umya_spreadsheet::Worksheet) -> Vec<serde_json::V
         activex.insert(
             c.shape_id(),
             AxSettings {
+                strike: stream
+                    .as_ref()
+                    .and_then(crate::activex::Stream::font)
+                    .and_then(|f| f.number("FontEffects"))
+                    .is_some_and(|e| e & crate::activex::STRIKE != 0),
+                print: pr.and_then(|p| p.print),
+                locked: pr.and_then(|p| p.locked),
+                alt: text(pr.and_then(|p| p.alt_text.as_ref())),
                 link: text(pr.and_then(|p| p.linked_cell.as_ref())),
                 items: text(pr.and_then(|p| p.list_fill_range.as_ref())),
                 small: n("SmallChange"),
@@ -255,14 +196,22 @@ pub(crate) fn model_state(ws: &umya_spreadsheet::Worksheet) -> Vec<serde_json::V
                 moves: pr
                     .and_then(|p| p.anchor.as_ref())
                     .map(|a| (a.move_with_cells, a.size_with_cells)),
-                ..Default::default()
             },
         );
     }
-    states(&list, &activex)
+    activex
 }
 
-/// What the controls `list` are and hold ([`Controls::state`]); `activex`: what the sheet and
+/// What the controls of the sheet `ws` of the workbook's model are and hold now, for the
+/// stand-in for Excel (the debug run's objects of the controls: `OLEObjects`, `Shapes`,
+/// `Sheet1.CheckBox1`): one object a control. Read from the model itself (its `controls`, the
+/// parts of the controls and its VML shapes: `drawingml::controls::controls_of`), with no part
+/// written.
+pub(crate) fn model_state(ws: &umya_spreadsheet::Worksheet) -> Vec<serde_json::Value> {
+    states(&read::controls_of(ws), &settings(ws))
+}
+
+/// What the controls `list` are and hold ([`model_state`]); `activex`: what the sheet and
 /// their data say of the ActiveX controls, by their shapes.
 fn states(
     list: &[Control],
@@ -353,7 +302,7 @@ impl Controls {
     /// program gave a list (`AddItem`), and the settings of an ActiveX control it gave that the
     /// file does not keep (`Min`, `Max`). What else the controls are (where, their names,
     /// texts, whether they are shown) is the workbook's: the parts drawn, the model's for the
-    /// sheets the program changed the objects of (`view::Edited`).
+    /// sheets the program changed the objects of (`Book::objects_rev`).
     pub(crate) fn apply(&mut self, state: &serde_json::Value) {
         let Some(list) = state.as_array() else {
             return;
@@ -494,11 +443,8 @@ impl Controls {
                     ok.then(|| super::drawing::picture_of(ctx, p, data, ""))
                 };
                 let body = c.image.as_ref().and_then(drawable).unwrap_or_else(|| {
-                    let (prog, part) = self.ole.get(&c.shape_id).cloned().unwrap_or_default();
-                    let label = part
-                        .and_then(|p| ctx.parts.bytes(&format!("{p}#label")))
-                        .map(|b| String::from_utf8_lossy(b).into_owned())
-                        .unwrap_or_else(|| object_name(&prog));
+                    let (prog, label) = self.ole.get(&c.shape_id).cloned().unwrap_or_default();
+                    let label = label.unwrap_or_else(|| object_name(&prog));
                     file_icon_html(ctx, &label)
                 });
                 let (fill, line) = self.frames.get(&c.shape_id).cloned().unwrap_or_default();

@@ -421,7 +421,7 @@ pub(crate) fn chart_spec(
 /// The chart of the part `part` as `ras book edit`'s `chart` and the stand-in tell it
 /// (`patch::chart_json`): its kind, series, title and legend. None for the charts that are not
 /// made here.
-pub(crate) fn model(parts: &Parts, part: &str) -> Option<Json> {
+fn model(parts: &Parts, part: &str) -> Option<Json> {
     let doc = String::from_utf8_lossy(parts.bytes(part)?);
     crate::patch::Chart::read(&doc).map(|c| crate::patch::chart_json(&c))
 }

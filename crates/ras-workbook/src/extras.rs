@@ -204,9 +204,11 @@ fn marker_cell(m: &Json) -> Option<CellRef> {
 /// The drawing objects and the controls of a sheet, in the order of its drawing (the controls
 /// the drawing has no mirror of, after them).
 fn objects(bytes: &[u8], sheet: &str) -> Vec<Item> {
-    let parts = crate::view::Parts::read(bytes);
-    let controls = crate::view::controls_state(bytes, &[sheet.to_string()]);
-    let controls: Vec<Json> = controls[sheet].as_array().cloned().unwrap_or_default();
+    let drawings = crate::view::Drawings::read(bytes);
+    let controls: Vec<Json> = drawings
+        .sheet(sheet)
+        .map(crate::view::model_controls)
+        .unwrap_or_default();
     let mut used = vec![false; controls.len()];
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut out = Vec::new();
@@ -227,7 +229,7 @@ fn objects(bytes: &[u8], sheet: &str) -> Vec<Item> {
             json: j,
         });
     };
-    for e in crate::view::drawing::sheet_shapes(&parts, sheet) {
+    for e in drawings.shapes(sheet) {
         let kind = e["kind"].as_str().unwrap_or_default();
         if kind == "note" || kind == "vml" {
             continue;

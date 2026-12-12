@@ -3,140 +3,141 @@
 //! drawing, its charts (read in `chart.rs`, drawn by the page), the form and ActiveX controls and
 //! the embedded objects (`controls.rs`): everything a macro can be assigned to.
 //!
-//! Drawn as xljs prints sheets (`src/api/xlsx_shape.rs` there). The parts are read from the
-//! workbook file itself: umya-spreadsheet's model leaves out much of what drawings hold. What
-//! xljs and RAS share of reading them is umya-spreadsheet's `drawingml` (in spreadsheet-core): the
-//! geometry of shapes, colours, anchors and transforms, the relationships of the parts.
+//! Drawn as xljs prints sheets (`src/api/xlsx_shape.rs` there). The drawings are read from the
+//! workbook's model ([`Parts`]: the drawing and the VML drawing as the model would write them,
+//! with the parts they refer to), never from a file. What xljs and RAS share of reading them is
+//! umya-spreadsheet's `drawingml` (in spreadsheet-core): the geometry of shapes, colours,
+//! anchors and transforms, the controls.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read as _};
 
 use umya_spreadsheet::drawingml::EMU_PT;
 use umya_spreadsheet::drawingml::anchor::{Anchor, Xfrm, anchor_of, xfrm};
 use umya_spreadsheet::drawingml::color::{alpha_of, color_of, fill_color, style_ref};
 use umya_spreadsheet::drawingml::geometry as geom;
+use umya_spreadsheet::drawingml::model::{RelatedPart, Relationships, Target};
 use umya_spreadsheet::drawingml::package::Package;
 
 use super::controls::{self, Controls};
 use super::xml::{Node, parse};
 
-/// The largest part read (a picture, a drawing).
-const MAX_PART: u64 = 256 << 20;
+/// The name of the sheet's drawing among the [`Parts`] (its relationships are under it).
+const DRAWING: &str = "drawing";
 
-/// The parts of a workbook file that describe its drawings (shapes, pictures, charts, controls)
-/// and how sheets reach them. Empty when the file has none.
+/// The drawings of a sheet (shapes, pictures, charts, controls, embedded objects) as its
+/// workbook's model has them now: its drawing and its VML drawing as the model would write
+/// them, the parts they refer to (pictures, charts, the data and the drawings of diagrams)
+/// with their relationships, its controls, the theme's colours. Read from the model itself
+/// (`drawingml::model`, `drawingml::controls::controls_of`): no part is written. Nothing of the
+/// model is borrowed (the workbook calculates while its objects are drawn).
 #[derive(Default, Debug)]
 pub struct Parts {
+    /// `xdr:wsDr`.
+    drawing: Option<Node>,
+    vml: Option<Node>,
+    /// The parts referred to, by the names they have in the model (a picture's:
+    /// `xl/media/image1.png`).
     files: HashMap<String, Vec<u8>>,
-}
-
-fn read_part(zr: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<Vec<u8>> {
-    let f = zr.by_name(name).ok()?;
-    if f.size() > MAX_PART {
-        return None;
-    }
-    let mut out = Vec::with_capacity(f.size() as usize);
-    f.take(MAX_PART).read_to_end(&mut out).ok()?;
-    Some(out)
+    /// The relationships of the drawing (under [`DRAWING`]) and of the parts: id -> (type,
+    /// part).
+    rels: HashMap<String, HashMap<String, (String, String)>>,
+    theme: HashMap<String, String>,
+    pub(crate) controls: controls::Read,
 }
 
 impl Parts {
-    /// The parts of the workbook file `data` (the bytes of an .xlsx / .xlsm).
-    pub fn read(data: &[u8]) -> Parts {
-        let mut files = HashMap::new();
-        let Ok(mut zr) = zip::ZipArchive::new(Cursor::new(data)) else {
-            return Parts { files };
+    /// Those of the sheet `ws`; `theme`: the colours of the workbook's theme
+    /// (`Workbook::theme_colors`).
+    pub fn of(ws: &umya_spreadsheet::Worksheet, theme: &HashMap<String, String>) -> Parts {
+        let mut parts = Parts {
+            theme: theme.clone(),
+            ..Default::default()
         };
-        let names: Vec<String> = zr.file_names().map(str::to_string).collect();
-        for name in ["xl/workbook.xml", "xl/_rels/workbook.xml.rels"] {
-            if let Some(b) = read_part(&mut zr, name) {
-                files.insert(name.into(), b);
-            }
+        if let Some(d) = ws.drawing_parts() {
+            let rels = parts.take(d.relationships);
+            parts.rels.insert(DRAWING.into(), rels);
+            parts.drawing = Some(d.tree);
         }
-        if !names.iter().any(|n| n.starts_with("xl/drawings/")) {
-            return Parts { files };
-        }
-        for name in &names {
-            let keep = name == "xl/workbook.xml"
-                || name.ends_with(".rels")
-                || name.starts_with("xl/drawings/")
-                || name.starts_with("xl/charts/")
-                || name.starts_with("xl/diagrams/")
-                || name.starts_with("xl/media/")
-                || name.starts_with("xl/theme/")
-                || name.starts_with("xl/activeX/")
-                || name.starts_with("xl/ctrlProps/");
-            if keep && let Some(b) = read_part(&mut zr, name) {
-                files.insert(name.clone(), b);
-            }
-            // An embedded object: only the name it shows (a package's file), not its data.
-            if name.starts_with("xl/embeddings/")
-                && name.to_ascii_lowercase().ends_with(".bin")
-                && let Some(label) = read_part(&mut zr, name).and_then(|b| package_label(&b))
-            {
-                files.insert(format!("{name}#label"), label.into_bytes());
-            }
-        }
-        // The controls of the sheets that have any (`<controls>` of the sheet's XML).
-        let sheets: Vec<String> = names
-            .iter()
-            .filter(|n| n.starts_with("xl/worksheets/_rels/"))
-            .filter(|n| {
-                files.get(*n).is_some_and(|r| {
-                    ["/ctrlProp\"", "/control\"", "/oleObject\""]
-                        .iter()
-                        .any(|k| String::from_utf8_lossy(r).contains(k))
-                })
-            })
-            .map(|n| {
-                format!(
-                    "xl/worksheets/{}",
-                    n.trim_start_matches("xl/worksheets/_rels/")
-                        .trim_end_matches(".rels")
-                )
-            })
-            .collect();
-        for sheet in sheets {
-            let Some(xml) = read_part(&mut zr, &sheet) else {
+        parts.vml = ws.vml_tree();
+        parts.controls = controls::Read::of(ws, parts.vml.as_ref());
+        // The pictures shown in place of controls and embedded objects.
+        for c in &mut parts.controls.list {
+            let Some(name) = c.image.take() else {
                 continue;
             };
-            let xml = String::from_utf8_lossy(&xml);
-            if let Some(c) = element_text(&xml, "controls") {
-                files.insert(format!("{sheet}#controls"), c.into_bytes());
+            let part = format!("xl/media/{name}");
+            if !parts.files.contains_key(&part) {
+                let Some(data) = ws.picture(&name) else {
+                    continue;
+                };
+                parts.files.insert(part.clone(), data.into_owned());
             }
-            if let Some(c) = element_text(&xml, "oleObjects") {
-                files.insert(format!("{sheet}#oleObjects"), c.into_bytes());
+            c.image = Some(part);
+        }
+        parts
+    }
+
+    /// Takes the parts the relationships `rels` go to: id -> (type, the name of the part).
+    fn take(&mut self, rels: Relationships) -> HashMap<String, (String, String)> {
+        let mut out = HashMap::new();
+        for (id, r) in rels {
+            // (An address outside the workbook is not drawn.)
+            let Target::Part(part) = r.target else {
+                continue;
+            };
+            out.insert(id, (r.rel_type, self.put(part)));
+        }
+        out
+    }
+
+    /// Takes `part` with the parts it refers to: the name it is under (its own, or its own
+    /// after a number when another part has that name).
+    fn put(&mut self, part: RelatedPart) -> String {
+        let (mut name, mut n) = (part.name.clone(), 0);
+        while self.files.get(&name).is_some_and(|d| *d != *part.data) {
+            n += 1;
+            name = format!("{n}/{}", part.name);
+        }
+        if !self.files.contains_key(&name) {
+            self.files.insert(name.clone(), part.data.into_owned());
+            let rels = self.take(part.relationships);
+            if !rels.is_empty() {
+                self.rels.insert(name.clone(), rels);
             }
         }
-        Parts { files }
+        name
     }
 
     pub(crate) fn bytes(&self, part: &str) -> Option<&[u8]> {
         self.files.get(part).map(Vec::as_slice)
     }
+
+    /// The sheet's drawing (`xdr:wsDr`) and its relationships.
+    #[allow(clippy::type_complexity)]
+    fn drawing(&self) -> Option<(&Node, HashMap<String, (String, String)>)> {
+        Some((self.drawing.as_ref()?, self.rels(DRAWING)))
+    }
 }
 
-/// The parts as XML (as much as can be read: VML is not always well-formed), their
-/// relationships, the sheets' parts and the theme's colours.
+/// The parts as XML and their relationships, for what `drawingml` reads of a part by its name
+/// (the colours of a chart).
 impl Package for Parts {
     fn xml(&self, part: &str) -> Option<Node> {
         parse(self.files.get(part)?)
     }
 
-    fn bytes(&self, part: &str) -> Option<Vec<u8>> {
-        self.files.get(part).cloned()
+    fn rels(&self, part: &str) -> HashMap<String, (String, String)> {
+        self.rels.get(part).cloned().unwrap_or_default()
     }
 
-    /// The `controls` and `oleObjects` of a sheet, kept without the rest of it.
-    fn sheet_element(&self, part: &str, name: &str) -> Option<Node> {
-        self.xml(&format!("{part}#{name}"))
+    fn theme_colors(&self) -> HashMap<String, String> {
+        self.theme.clone()
     }
 }
 
-/// The text of the first element `name` (with any prefix) of an XML document, to its first end
-/// (the elements read so are not nested in their own kind).
 /// The name an embedded package (`Package`: a file embedded as it is) shows under its icon:
 /// the label of its `\x01Ole10Native` stream (its Unicode form when it has one). None for other
 /// objects and for what cannot be read.
@@ -187,30 +188,6 @@ pub(crate) fn package_label(data: &[u8]) -> Option<String> {
             .then(|| String::from_utf8_lossy(&ansi).into_owned())
             .filter(|l| !l.is_empty()),
     }
-}
-
-fn element_text(xml: &str, name: &str) -> Option<String> {
-    let open = xml.match_indices(name).map(|(i, _)| i).find(|&i| {
-        let lt = xml[..i].rfind('<').unwrap_or(0);
-        let before = &xml[lt + 1..i];
-        !before.starts_with('/')
-            && before.chars().all(|c| c.is_alphanumeric() || c == ':')
-            && xml[i + name.len()..].starts_with(['>', ' ', '/'])
-    })?;
-    let start = xml[..open].rfind('<')?;
-    let close = xml[open..]
-        .match_indices(name)
-        .map(|(i, _)| open + i)
-        .find(|&i| {
-            xml[..i]
-                .rfind('<')
-                .is_some_and(|lt| xml[lt..].starts_with("</"))
-                && xml[i + name.len()..].starts_with('>')
-        });
-    Some(match close {
-        Some(c) => xml[start..c + name.len() + 1].to_string(),
-        None => xml[start..].to_string(),
-    })
 }
 
 // ---------------------------------------------------------------------------------------- text
@@ -454,36 +431,22 @@ const OBJECTS: [&str; 5] = ["sp", "cxnSp", "grpSp", "pic", "graphicFrame"];
 /// `state`: the state of the controls as the stand-in for Excel has them (`Controls::apply`).
 pub fn sheet_objects(
     parts: &Parts,
-    sheet: &str,
     env: &Env,
     ids: &Cell<usize>,
     images: &RefCell<Images>,
     state: Option<&serde_json::Value>,
 ) -> Vec<Obj> {
     let mut out = Vec::new();
-    let Some(sheet_part) = parts.sheet_part(sheet) else {
-        return out;
-    };
     let theme = parts.theme_colors();
     let font = env.font.clone();
-    let mut controls = Controls::read(parts, &sheet_part, &font);
+    let mut controls = Controls::read(parts, &font);
     if let Some(state) = state {
         controls.apply(state);
     }
-    let mut drawings: Vec<String> = parts
-        .rels(&sheet_part)
-        .into_values()
-        .filter(|(t, _)| t.ends_with("/drawing"))
-        .map(|(_, p)| p)
-        .collect();
-    drawings.sort();
-    for d in drawings {
-        let Some(drawing) = parts.xml(&d) else {
-            continue;
-        };
+    if let Some((drawing, rels)) = parts.drawing() {
         let ctx = Ctx {
             parts,
-            rels: parts.rels(&d),
+            rels,
             theme: theme.clone(),
             font: font.clone(),
             ids,
@@ -2032,7 +1995,10 @@ mod tests {
             ("xl/media/image1.png".to_string(), b"PNG".to_vec()),
             ("xl/media/image2.svg".to_string(), svg.to_vec()),
         ]);
-        let parts = Parts { files };
+        let parts = Parts {
+            files,
+            ..Default::default()
+        };
         let (ids, images) = (Cell::new(0), RefCell::new(Images::default()));
         let rels = HashMap::from([
             (
@@ -2160,54 +2126,12 @@ mod tests {
     }
 }
 
-/// The drawing objects of a sheet as the stand-in for Excel lists them in `Shapes`: pictures,
-/// shapes, text boxes, lines, groups and charts with their names and the cells they are
-/// anchored to (`from` / `to`: [row, column], 0-based). Controls are not listed (they come
-/// with `controls_state`, and their mirrors in the drawing are left out).
-pub(crate) fn sheet_shapes(parts: &Parts, sheet: &str) -> Vec<serde_json::Value> {
-    let mut out = Vec::new();
-    let Some(sheet_part) = parts.sheet_part(sheet) else {
-        return out;
-    };
-    let theme = parts.theme_colors();
-    let mut drawings: Vec<String> = parts
-        .rels(&sheet_part)
-        .into_values()
-        .filter(|(t, _)| t.ends_with("/drawing"))
-        .map(|(_, p)| p)
-        .collect();
-    drawings.sort();
-    for d in drawings {
-        let Some(drawing) = parts.xml(&d) else {
-            continue;
-        };
-        // The charts' parts, for what the stand-in is told of a chart (`Shape.Chart`).
-        let rels = parts.rels(&d);
-        let chart = |a: &Node| {
-            a.find("graphicData")
-                .and_then(|g| g.children.iter().find(|c| c.name == "chart"))
-                .and_then(|c| c.attr("id"))
-                .and_then(|id| rels.get(id))
-                .and_then(|(_, part)| super::chart::model(parts, part))
-        };
-        drawing_shapes(&drawing, &theme, &chart, &mut out);
-    }
-    let mut vml: Vec<String> = parts
-        .rels(&sheet_part)
-        .into_values()
-        .filter(|(t, _)| t.ends_with("/vmlDrawing"))
-        .map(|(_, p)| p)
-        .collect();
-    vml.sort();
-    let roots: Vec<Node> = vml.iter().filter_map(|part| parts.xml(part)).collect();
-    out.extend(note_entries(&roots));
-    out
-}
-
-/// The drawing objects of the sheet `ws` of the workbook's model as they are now, as
-/// [`sheet_shapes`] gives those of a file: read from the model itself (its drawing and its VML
-/// drawing as trees, `Worksheet::drawing_tree` and `vml_tree`; a chart's part from the
-/// drawing), with no part written. `theme`: the theme's colours.
+/// The drawing objects of the sheet `ws` as the stand-in for Excel lists them in `Shapes`:
+/// pictures, shapes, text boxes, lines, groups and charts with their names and the cells they
+/// are anchored to (`from` / `to`: [row, column], 0-based). Controls are not listed (they come
+/// with `controls_state`, and their mirrors in the drawing are left out). Read from the model
+/// itself (its drawing and its VML drawing as trees, `Worksheet::drawing_tree` and `vml_tree`;
+/// a chart's part from the drawing), with no part written. `theme`: the theme's colours.
 pub(crate) fn model_shapes(
     ws: &umya_spreadsheet::Worksheet,
     theme: &HashMap<String, String>,
@@ -2231,7 +2155,7 @@ pub(crate) fn model_shapes(
     out
 }
 
-/// The objects of a drawing (`drawing`: `xdr:wsDr`) as [`sheet_shapes`] lists them, added to
+/// The objects of a drawing (`drawing`: `xdr:wsDr`) as [`model_shapes`] lists them, added to
 /// `out`. `chart`: what the stand-in is told of the chart of an anchor (`chart::model`).
 fn drawing_shapes(
     drawing: &Node,
@@ -2265,7 +2189,7 @@ fn drawing_shapes(
     }
 }
 
-/// One drawing object of `sheet_shapes` (None for a control's mirror and an empty anchor).
+/// One drawing object of `model_shapes` (None for a control's mirror and an empty anchor).
 fn shape_entry(a: &Node, theme: &HashMap<String, String>) -> Option<serde_json::Value> {
     let obj = a
         .children
@@ -2334,7 +2258,7 @@ fn control_entry(alt: &Node) -> Option<serde_json::Value> {
 /// cell; the shape id, 1030 of `_x0000_s1030`, whose number in its block of 1024 Excel names its box
 /// with: "Comment 6"; the box's anchor in EMU), and `{ kind: "vml", max }`: the largest shape id
 /// of the drawings (a new note takes the next one).
-fn note_entries(roots: &[Node]) -> Vec<serde_json::Value> {
+pub(crate) fn note_entries(roots: &[Node]) -> Vec<serde_json::Value> {
     let mut out = Vec::new();
     let mut max = 0u32;
     for root in roots {
