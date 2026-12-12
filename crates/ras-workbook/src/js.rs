@@ -24,6 +24,9 @@
 //! the method (the run time calls the functions, gives what they returned with `udfResults`, and
 //! calls the method again), or `{ "$udf": [calls], "$then": result }` when the method itself
 //! calculated formulas that call them (the run time gives the results, then takes `result`).
+//! A method that only reads and works formulas out on the side (`evaluate`, `displayFormat`,
+//! [`AGAIN`]) answers `{ "$udf": [calls] }` too when those formulas asked for functions, so that
+//! it is called again and answers with their values: the program never sees `#BUSY!` from it.
 
 use serde_json::{Value as Json, json};
 
@@ -507,6 +510,8 @@ pub const METHODS: &[&str] = &[
     "recalculate",
     "calculatedSheets",
     "udfResults",
+    "settleRules",
+    "entryRefused",
     "touchVolatile",
     "clear",
     "setNumberFormat",
@@ -635,6 +640,16 @@ pub fn fill_mode(t: u32) -> crate::patch::Fill {
     }
 }
 
+/// The methods that work formulas out on the side and change nothing: one whose formulas asked
+/// for functions of the program is called again by the run time once they have run.
+const AGAIN: &[&str] = &["evaluate", "displayFormat", "settleRules", "entryRefused"];
+
+/// The methods that read what the conditional formats give the cells of a sheet (their first
+/// argument) and change the workbook by it (a sort, a filter by color or icon): the formats
+/// that call functions of the program are worked out before, and the method is called once
+/// the functions have run.
+const BY_FORMATS: &[&str] = &["sort", "setFilter"];
+
 /// Calls the method `method` of a `Book` with the arguments `args` (as JSON): the methods of
 /// both bindings' `Book`. When calls of the program's `@udf` functions wait, see the module's
 /// documentation.
@@ -655,9 +670,38 @@ pub fn call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             return Ok(json!({ "$udf": calls }));
         }
     }
-    let out = method_call(b, method, args)?;
+    if !b.has_udfs() {
+        return method_call(b, method, args);
+    }
+    if BY_FORMATS.contains(&method)
+        && let Some(si) = args.first().and_then(Json::as_u64)
+    {
+        b.method_begins("");
+        b.settle_formats(si as usize);
+        b.method_ends("", false);
+        let calls = b.udf_waiting();
+        if calls.as_array().is_some_and(|c| !c.is_empty()) {
+            return Ok(json!({ "$udf": calls }));
+        }
+    }
+    let again = AGAIN.contains(&method);
+    let key = if again {
+        format!("{method}{}", Json::Array(args.to_vec()))
+    } else {
+        String::new()
+    };
+    let asked = b.side_asked();
+    b.method_begins(&key);
+    let out = method_call(b, method, args);
     let calls = b.udf_waiting();
-    if calls.as_array().is_some_and(|c| !c.is_empty()) {
+    let waits = calls.as_array().is_some_and(|c| !c.is_empty());
+    let again = again && waits && out.is_ok() && b.side_asked() != asked;
+    b.method_ends(&key, again);
+    let out = out?;
+    if again {
+        return Ok(json!({ "$udf": calls }));
+    }
+    if waits {
         return Ok(json!({ "$udf": calls, "$then": out }));
     }
     Ok(out)
@@ -690,7 +734,9 @@ pub fn effect(b: &Book, method: &str, args: &[Json]) -> Effect {
         | "hyperlinks" | "notes" | "runs" | "pageBreaks" | "tables" | "validations"
         | "conditions" | "activeTab" | "window" | "rangeBox" | "anchorBox" | "cellAt"
         | "markerAt" | "names" | "printArea" | "threads" | "bookProtection" | "pageSetup"
-        | "headerPicture" | "linkSources" | "linkStatus" => Effect::None,
+        | "headerPicture" | "linkSources" | "linkStatus" | "settleRules" | "entryRefused" => {
+            Effect::None
+        }
         // (The sheet the workbook opens at and its selection: the page has its own.)
         "setActiveTab" => Effect::None,
         // (Edits of the file made when it is saved.)
@@ -1200,6 +1246,15 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
         }
         "calculatedSheets" => Ok(json!(b.calculated_sheets())),
         "udfResults" => b.udf_results(a.at(0)).map(|()| Json::Null),
+        // The conditional formats and input rules that call the program's functions are worked
+        // out (before the workbook is drawn): `call` hands what they ask for.
+        "settleRules" => {
+            b.settle_rules();
+            Ok(Json::Null)
+        }
+        // What was typed into cells whose input rules waited for the program's functions: the
+        // message that refuses it, or null.
+        "entryRefused" => Ok(b.entry_refused().map_or(Json::Null, Json::String)),
         // `Calculate`: the cells with volatile `@udf` calls are calculated too.
         "touchVolatile" => {
             b.touch_volatile();
@@ -1656,6 +1711,398 @@ mod tests {
         assert_eq!(
             call(&mut b, "usedRange", &[json!(0)]).unwrap(),
             json!([1, 1, 1, 2])
+        );
+    }
+
+    /// The run time's part for the tests of the formulas worked out on the side: runs the
+    /// functions (`answer` gives `[value]` or `[value, volatile]` for a call) for the calls
+    /// handed, notes them in `asked`, and calls the method again or takes its result.
+    fn settle(
+        b: &mut Book,
+        asked: &std::cell::RefCell<Vec<Json>>,
+        answer: &dyn Fn(&Json) -> Vec<Json>,
+        method: &str,
+        args: Vec<Json>,
+    ) -> Json {
+        for _ in 0..50 {
+            let out = call(b, method, &args).unwrap();
+            let mut next = out.clone();
+            while let Some(calls) = next.get("$udf").and_then(Json::as_array) {
+                asked.borrow_mut().extend(calls.iter().cloned());
+                let results: Vec<Json> = calls
+                    .iter()
+                    .map(|c| {
+                        let mut r = vec![c["id"].clone()];
+                        r.extend(answer(c));
+                        Json::Array(r)
+                    })
+                    .collect();
+                next = call(b, "udfResults", &[json!(results)]).unwrap();
+            }
+            if out.get("$udf").is_none() {
+                return out;
+            }
+            if let Some(then) = out.get("$then") {
+                return then.clone();
+            }
+        }
+        panic!("{method} does not settle");
+    }
+
+    /// `RasTestTwice`: twice its argument; `#VALUE!` for a text.
+    fn twice(c: &Json) -> Vec<Json> {
+        match c["args"][0]["value"].as_f64() {
+            Some(n) => vec![json!(n * 2.0)],
+            None => vec![json!({ "$t": "error", "v": 2015 })],
+        }
+    }
+
+    fn range_args(a1: &str, more: &[Json]) -> Vec<Json> {
+        let r = RangeRef::parse(a1).unwrap();
+        let mut v = vec![
+            json!(0),
+            json!(r.start.row + 1),
+            json!(r.start.col + 1),
+            json!(r.end.row + 1),
+            json!(r.end.col + 1),
+        ];
+        v.extend(more.iter().cloned());
+        v
+    }
+
+    /// `Evaluate` with a function of the program: the method is answered once the function has
+    /// run, with its value; the same call is not made again, in a cell either.
+    #[test]
+    fn evaluate_calls_the_programs_functions() {
+        udf_names();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let mut b = Book::new_book();
+        let go = |b: &mut Book, m: &str, a: Vec<Json>| settle(b, &asked, &twice, m, a);
+        go(&mut b, "setValues", range_args("A1", &[json!([[3]])]));
+        let first = call(
+            &mut b,
+            "evaluate",
+            &[json!(0), json!("=RasTestTwice(A1)+1")],
+        )
+        .unwrap();
+        // (Not `#BUSY!` with the calls: the calls alone, for the method to be called again.)
+        assert!(
+            first.get("$udf").is_some() && first.get("$then").is_none(),
+            "{first}"
+        );
+        // Asked again while the function runs (the function evaluates what calls it): no call
+        // is handed twice, and the formula waits.
+        let busy = call(
+            &mut b,
+            "evaluate",
+            &[json!(0), json!("=RasTestTwice(A1)+1")],
+        )
+        .unwrap();
+        assert_eq!(busy["$t"], "error", "{busy}");
+        let id = first["$udf"][0]["id"].clone();
+        call(&mut b, "udfResults", &[json!([[id, 6]])]).unwrap();
+        let eval = |go: &dyn Fn(&mut Book, &str, Vec<Json>) -> Json, b: &mut Book, f: &str| {
+            go(b, "evaluate", vec![json!(0), json!(f)])
+        };
+        assert_eq!(eval(&go, &mut b, "=RasTestTwice(A1)+1"), json!(7.0));
+        assert_eq!(eval(&go, &mut b, "RasTestTwice(A1)*10"), json!(60.0));
+        // The same call in the formula of the cell: the value is the one kept.
+        go(
+            &mut b,
+            "setFormulas",
+            range_args("A1", &[json!([["=1+2"]]), json!(false)]),
+        );
+        assert_eq!(eval(&go, &mut b, "=RasTestTwice(A1)"), json!(6.0));
+        // Other arguments: called again. A function of a function, an array, a name.
+        assert_eq!(
+            eval(&go, &mut b, "=RasTestTwice(RasTestTwice(5))"),
+            json!(20.0)
+        );
+        assert_eq!(
+            eval(&go, &mut b, "=SUM(RasTestTwice(A1),RasTestTwice(4))"),
+            json!(14.0)
+        );
+        go(
+            &mut b,
+            "addName",
+            vec![
+                json!("Doubled"),
+                json!(-1),
+                json!("=RasTestTwice(Sheet1!$A$1)+100"),
+            ],
+        );
+        assert_eq!(eval(&go, &mut b, "=Doubled"), json!(106.0));
+        // A function that fails (`#VALUE!`, as the run time answers for an error raised).
+        assert_eq!(
+            eval(&go, &mut b, "=RasTestTwice(\"x\")"),
+            json!({ "$t": "error", "v": 2015 })
+        );
+        assert_eq!(
+            eval(&go, &mut b, "=IFERROR(RasTestTwice(\"x\"),-1)"),
+            json!(-1.0)
+        );
+        // An argument that is another one each time it is worked out: the method called again
+        // works its formula out at the time it was first, and ends.
+        let before = asked.borrow().len();
+        assert!(eval(&go, &mut b, "=RasTestTwice(NOW())").as_f64().is_some());
+        assert_eq!(asked.borrow().len(), before + 1);
+        // (5, 10, 4, "x" and the time: the function of a function was not called with a
+        // value that waited.)
+        assert_eq!(asked.borrow().len(), 5, "{asked:?}");
+    }
+
+    /// A conditional format whose formula calls a function of the program gives its format
+    /// once the function has run, another when a cell the function is given changes, and the
+    /// sheet drawn before the function ran is drawn again.
+    #[test]
+    fn conditional_formats_call_the_programs_functions() {
+        udf_names();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let mut b = Book::new_book();
+        let go = |b: &mut Book, m: &str, a: Vec<Json>| settle(b, &asked, &twice, m, a);
+        go(
+            &mut b,
+            "setValues",
+            range_args("A1:A3", &[json!([[3], [1], [4]])]),
+        );
+        let p = go(
+            &mut b,
+            "addCondition",
+            range_args(
+                "A1:A3",
+                &[json!({ "type": "expression", "formula1": "RasTestTwice(A1)>5" })],
+            ),
+        );
+        go(
+            &mut b,
+            "setConditionFormat",
+            vec![json!(0), p, json!({ "bold": true })],
+        );
+        let bold = |go: &dyn Fn(&mut Book, &str, Vec<Json>) -> Json, b: &mut Book, a1: &str| {
+            go(b, "displayFormat", range_args(a1, &[json!("font.bold")]))
+        };
+        assert_eq!(bold(&go, &mut b, "A1"), json!(true));
+        assert_eq!(bold(&go, &mut b, "A2"), json!(false));
+        assert_eq!(bold(&go, &mut b, "A3"), json!(true));
+        let n = asked.borrow().len();
+        assert_eq!(n, 3);
+        // Asked again: the values are kept.
+        assert_eq!(bold(&go, &mut b, "A1"), json!(true));
+        // A cell the function is given changes: the format follows.
+        go(
+            &mut b,
+            "setValues",
+            range_args("A1:A2", &[json!([[2], [9]])]),
+        );
+        assert_eq!(bold(&go, &mut b, "A1"), json!(false));
+        assert_eq!(bold(&go, &mut b, "A2"), json!(true));
+        assert_eq!(asked.borrow().len(), n + 2);
+        // The workbook drawn: with the values once the run time settled the rules.
+        let whole = RangeRef::parse("A1:C5").unwrap();
+        let drawn = |b: &mut Book| -> Vec<bool> {
+            let fx = b.cond_shown(0, whole);
+            (0..3)
+                .map(|r| fx.get(&(r, 0)).is_some_and(|f| f.bold == Some(true)))
+                .collect()
+        };
+        assert_eq!(drawn(&mut b), [false, true, true]);
+        b.track_changes();
+        go(&mut b, "setValues", range_args("A3", &[json!([[0.5]])]));
+        go(&mut b, "settleRules", vec![]);
+        assert_eq!(asked.borrow().len(), n + 3);
+        assert_eq!(drawn(&mut b), [false, true, false]);
+        assert!(!b.take_changes().all);
+        // Drawn before the function ran (the page draws on its own): no format yet, and all
+        // is drawn again when the value came, before the next method.
+        call(&mut b, "setValues", &range_args("A3", &[json!([[50]])])).unwrap();
+        assert_eq!(drawn(&mut b), [false, true, false]);
+        assert!(!b.take_changes().all);
+        go(&mut b, "sheetIndex", vec![json!("Sheet1")]);
+        assert_eq!(asked.borrow().len(), n + 4);
+        assert!(b.take_changes().all);
+        assert_eq!(drawn(&mut b), [false, true, true]);
+        // A name that calls the function, and a threshold of a color scale that does.
+        go(
+            &mut b,
+            "addName",
+            vec![
+                json!("Big"),
+                json!(-1),
+                json!("=RasTestTwice(Sheet1!$A$1)>100"),
+            ],
+        );
+        let p = go(
+            &mut b,
+            "addCondition",
+            range_args("B1", &[json!({ "type": "expression", "formula1": "Big" })]),
+        );
+        go(
+            &mut b,
+            "setConditionFormat",
+            vec![json!(0), p, json!({ "bold": true })],
+        );
+        go(&mut b, "setValues", range_args("B1", &[json!([["x"]])]));
+        assert_eq!(bold(&go, &mut b, "B1"), json!(false));
+        go(&mut b, "setValues", range_args("A1", &[json!([[70]])]));
+        go(&mut b, "settleRules", vec![]);
+        assert!(
+            b.cond_shown(0, whole)
+                .get(&(0, 1))
+                .is_some_and(|f| f.bold == Some(true))
+        );
+        // A function that fails gives no format, as an error value gives none.
+        go(&mut b, "setValues", range_args("A1", &[json!([["text"]])]));
+        assert_eq!(bold(&go, &mut b, "A1"), json!(false));
+        assert_eq!(bold(&go, &mut b, "B1"), json!(false));
+        // While calculation is manual the formats are worked out all the same, as in Excel.
+        go(&mut b, "setManual", vec![json!(true)]);
+        go(&mut b, "setValues", range_args("A1", &[json!([[40]])]));
+        assert_eq!(bold(&go, &mut b, "A1"), json!(true));
+        // A formula that is another one each time it is worked out (the time): drawn with the
+        // value the function gave when the rules were settled.
+        let p = go(
+            &mut b,
+            "addCondition",
+            range_args(
+                "C1",
+                &[json!({ "type": "expression", "formula1": "RasTestTwice(NOW())>5" })],
+            ),
+        );
+        go(
+            &mut b,
+            "setConditionFormat",
+            vec![json!(0), p, json!({ "bold": true })],
+        );
+        go(&mut b, "setValues", range_args("C1", &[json!([["x"]])]));
+        go(&mut b, "settleRules", vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let n = asked.borrow().len();
+        assert!(
+            b.cond_shown(0, whole)
+                .get(&(0, 2))
+                .is_some_and(|f| f.bold == Some(true))
+        );
+        go(&mut b, "sheetIndex", vec![json!("Sheet1")]);
+        assert_eq!(asked.borrow().len(), n);
+    }
+
+    /// A volatile function called by a conditional format is called again when the workbook
+    /// calculates, and every function after `CalculateFull`.
+    #[test]
+    fn volatile_functions_of_conditional_formats_are_called_again() {
+        udf_names();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let volatile = |c: &Json| vec![json!(10), json!(c["args"][0]["value"] == 1.0)];
+        let mut b = Book::new_book();
+        let go = |b: &mut Book, m: &str, a: Vec<Json>| settle(b, &asked, &volatile, m, a);
+        for (a1, arg) in [("A1", 1), ("B1", 2)] {
+            go(&mut b, "setValues", range_args(a1, &[json!([[1]])]));
+            let f = format!("RasTestTick({arg})>5");
+            let p = go(
+                &mut b,
+                "addCondition",
+                range_args(a1, &[json!({ "type": "expression", "formula1": f })]),
+            );
+            go(
+                &mut b,
+                "setConditionFormat",
+                vec![json!(0), p, json!({ "bold": true })],
+            );
+        }
+        let count = |b: &mut Book| {
+            assert_eq!(
+                go(
+                    b,
+                    "displayFormat",
+                    range_args("A1:B1", &[json!("font.bold")])
+                ),
+                json!(true)
+            );
+            go(b, "settleRules", vec![]);
+            asked.borrow().len()
+        };
+        assert_eq!(count(&mut b), 2);
+        assert_eq!(count(&mut b), 2);
+        // The workbook calculates (a cell written): the volatile one again.
+        call(&mut b, "setValues", &range_args("D1", &[json!([[1]])])).unwrap();
+        assert_eq!(count(&mut b), 3);
+        call(&mut b, "touchVolatile", &[]).unwrap();
+        call(&mut b, "recalculate", &[]).unwrap();
+        assert_eq!(count(&mut b), 4);
+        call(&mut b, "calculate", &[]).unwrap();
+        assert_eq!(count(&mut b), 6);
+    }
+
+    /// An input rule whose formula calls a function of the program: what is typed stays until
+    /// the function has run and is refused then; the cells the rule does not allow are marked.
+    #[test]
+    fn input_rules_call_the_programs_functions() {
+        udf_names();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let mut b = Book::new_book();
+        let go = |b: &mut Book, m: &str, a: Vec<Json>| settle(b, &asked, &twice, m, a);
+        go(
+            &mut b,
+            "addValidation",
+            range_args(
+                "A1:A5",
+                &[json!({ "type": "custom", "formula1": "RasTestTwice(A1)>5", "error": "small" })],
+            ),
+        );
+        go(
+            &mut b,
+            "addValidation",
+            range_args(
+                "B1",
+                &[
+                    json!({ "type": "whole", "operator": "lessThan", "formula1": "RasTestTwice($A$1)" }),
+                ],
+            ),
+        );
+        let rules = b.validation_rules(0);
+        let typed = |b: &mut Book, a1: &str, v: Json| -> Json {
+            let r = RangeRef::parse(a1).unwrap();
+            call(b, "setValues", &range_args(a1, &[json!([[v]])])).unwrap();
+            match b.refused(0, &rules, r) {
+                // (Known already: decided at once.)
+                Some(m) => json!(m),
+                None => {
+                    let out = settle(b, &asked, &twice, "entryRefused", vec![]);
+                    // (Asked once more: nothing waits.)
+                    assert_eq!(call(b, "entryRefused", &[]).unwrap(), Json::Null);
+                    out
+                }
+            }
+        };
+        assert_eq!(typed(&mut b, "A1", json!(1)), json!("small"));
+        assert_eq!(typed(&mut b, "A1", json!(3)), Json::Null);
+        assert_eq!(typed(&mut b, "A2", json!(2)), json!("small"));
+        // (The same call as before: refused without waiting.)
+        assert_eq!(typed(&mut b, "A3", json!(2)), json!("small"));
+        // A bound that is a function: 6 here.
+        assert_eq!(typed(&mut b, "B1", json!(5)), Json::Null);
+        assert!(typed(&mut b, "B1", json!(6)).is_string());
+        // A function that fails allows nothing.
+        assert_eq!(typed(&mut b, "A4", json!("text")), json!("small"));
+        // The cells marked ("無効データのマーク") once the rules are settled: A2, A3, A4, B1.
+        call(&mut b, "setValues", &range_args("A5", &[json!([[0]])])).unwrap();
+        go(&mut b, "settleRules", vec![]);
+        let n = asked.borrow().len();
+        let invalid = b.invalid_cells(0, &rules);
+        assert_eq!(
+            invalid,
+            [
+                json!([0, 1]),
+                json!([1, 0]),
+                json!([2, 0]),
+                json!([3, 0]),
+                json!([4, 0])
+            ]
+        );
+        assert_eq!(asked.borrow().len(), n);
+        assert_eq!(
+            call(&mut b, "sheetIndex", &[json!("Sheet1")]).unwrap(),
+            json!(0)
         );
     }
 }

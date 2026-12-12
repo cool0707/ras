@@ -194,6 +194,22 @@ impl Book {
         Ok(Json::Array(list))
     }
 
+    /// The input rules of sheet `si`, those of Excel 2010 too.
+    pub(crate) fn validation_rules(&self, si: usize) -> Vec<Validation> {
+        let Ok(ws) = self.file.sheet(si) else {
+            return Vec::new();
+        };
+        let main = ws
+            .data_validations()
+            .into_iter()
+            .flat_map(|d| d.data_validation_list().iter().map(rule_of));
+        let x14 = ws
+            .data_validations_2010()
+            .into_iter()
+            .flat_map(|d| d.data_validation_list().iter().map(rule_of_2010));
+        main.chain(x14).filter(|v| !v.ranges.is_empty()).collect()
+    }
+
     /// Takes the input rules off the cells of `r` (`Validation.Delete`), those of Excel 2010
     /// too: the rules on other cells keep those.
     pub fn delete_validation(&mut self, si: usize, r: RangeRef) -> Result<()> {

@@ -88,6 +88,9 @@ pub(crate) struct Links {
     open: Vec<String>,
     /// A link was taken away, changed, moved or read again: the file's links are written again.
     changed: bool,
+    /// The links read again whose formulas wait for functions of the program
+    /// ([`Book::links_settle`]).
+    unsettled: Vec<usize>,
 }
 
 impl Links {
@@ -110,6 +113,7 @@ impl Links {
             folder: None,
             open: Vec::new(),
             changed: false,
+            unsettled: Vec::new(),
         }
     }
 }
@@ -509,6 +513,8 @@ impl Book {
     fn drop_link(&mut self, i: usize) {
         self.links.list.remove(i);
         self.links.changed = true;
+        // (The links are numbered again: they are read again when asked.)
+        self.links.unsettled.clear();
         self.renumber_links(&|n| if n > i + 1 { n - 1 } else { n });
     }
 
@@ -636,6 +642,7 @@ impl Book {
                     self.renumber_links(&moved);
                     let l = self.links.list.remove(first);
                     self.links.list.push(l);
+                    self.links.unsettled.clear();
                 }
                 let l = &mut self.links.list[last];
                 l.to = Some(to.clone());
@@ -677,9 +684,25 @@ impl Book {
         Some(if self.links.list[i].updated { 0 } else { 3 })
     }
 
+    /// The formulas of the links that waited for functions of the program are worked out
+    /// again, now that the functions have run (their workbooks are read again for it).
+    pub(super) fn links_settle(&mut self) {
+        let ids: Vec<usize> = std::mem::take(&mut self.links.unsettled)
+            .into_iter()
+            .filter(|i| *i < self.links.list.len())
+            .collect();
+        if !ids.is_empty() {
+            self.refresh_links(&ids);
+            self.mark_all();
+        }
+    }
+
     /// Reads the workbooks of the links `ids` again: the values of their cells the formulas use,
-    /// and the formulas that use them worked out with those.
+    /// and the formulas that use them worked out with those. A formula that calls a function of
+    /// the program without a value yet is `#BUSY!` until the function has run
+    /// ([`Book::links_settle`]).
     fn refresh_links(&mut self, ids: &[usize]) {
+        let asked = self.side_asked();
         let mut sources: Sources = HashMap::new();
         for &i in ids {
             let book = self
@@ -758,6 +781,10 @@ impl Book {
                 break;
             }
             self.recalculate();
+        }
+        self.links.unsettled.retain(|i| !ids.contains(i));
+        if self.side_asked() != asked {
+            self.links.unsettled.extend_from_slice(ids);
         }
         // What the links' parts keep: the cells the formulas read.
         for (i, s, r) in wanted {
@@ -1470,6 +1497,65 @@ mod tests {
                 .iter()
                 .any(|(s, at, v)| *s == 0 && at.a1() == "A1" && *v == Value::Number(11.0))
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A formula that reads another workbook and calls a function of the program: `#BUSY!`
+    /// when the link is read again, and worked out again when the function has run.
+    #[test]
+    fn formulas_of_links_call_the_programs_functions() {
+        use serde_json::json;
+        // (The functions of the tests of `js.rs`: one list for the process.)
+        Book::set_user_functions(&["RasTestTwice".to_string(), "RasTestTick".to_string()]);
+        let dir = fixture("udf");
+        // A2 of the workbook calls the function with the cell of the other workbook.
+        let file = dir.join("links.xlsx");
+        let mut package = Package::open(std::fs::read(&file).unwrap()).unwrap();
+        let part = "xl/worksheets/sheet1.xml";
+        let (sheet, _) = package.read_text(part).unwrap().unwrap();
+        let edited = sheet.replace(
+            "<f>[1]Sheet1!A1*2+1</f>",
+            "<f>RasTestTwice([1]Sheet1!A1)+2</f>",
+        );
+        assert_ne!(edited, sheet);
+        let replace = BTreeMap::from([(part.to_string(), edited.into_bytes())]);
+        std::fs::write(
+            &file,
+            package.rewrite(&replace, &HashSet::new(), &[]).unwrap(),
+        )
+        .unwrap();
+        let mut b = Book::open(&file).unwrap();
+        // (As it was saved, until the link is read again.)
+        assert_eq!(num(&mut b, "A2"), 21.0);
+        // The run time's part: twice the argument.
+        let run = |b: &mut Book, method: &str, args: &[serde_json::Value]| {
+            let mut asked = 0;
+            let mut out = crate::js::call(b, method, args).unwrap();
+            while let Some(calls) = out.get("$udf").and_then(|c| c.as_array()) {
+                asked += calls.len();
+                let results: Vec<serde_json::Value> = calls
+                    .iter()
+                    .map(|c| json!([c["id"], c["args"][0]["value"].as_f64().unwrap() * 2.0]))
+                    .collect();
+                out = crate::js::call(b, "udfResults", &[json!(results)]).unwrap();
+            }
+            asked
+        };
+        assert_eq!(run(&mut b, "updateLink", &[json!("src.xlsx")]), 1);
+        assert_eq!(num(&mut b, "A2"), 22.0);
+        // The other workbook has another value: the function is called with it.
+        assert_eq!(
+            run(
+                &mut b,
+                "changeLink",
+                &[json!("src.xlsx"), json!("src2.xlsx")]
+            ),
+            1
+        );
+        assert_eq!(num(&mut b, "A2"), 202.0);
+        // The same value again: the value kept.
+        assert_eq!(run(&mut b, "updateLink", &[json!("src2.xlsx")]), 0);
+        assert_eq!(num(&mut b, "A2"), 202.0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

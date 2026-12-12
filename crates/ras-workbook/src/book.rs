@@ -494,6 +494,22 @@ pub struct Book {
     header_pictures: HashMap<u64, Vec<crate::patch::HeaderPicture>>,
     /// The program's `@udf` functions, which the formulas call (`udf`).
     udfs: Option<std::sync::Arc<udf::Udfs>>,
+    /// A method of the program is being called ([`Book::method_begins`]): the formulas worked
+    /// out on the side are worked out for it.
+    in_method: bool,
+    /// The time the formulas worked out on the side are worked out at, for a method called
+    /// again after the functions it waited for have run (so that `NOW()` among the arguments of
+    /// one gives the call it has the value of).
+    side_now: Option<f64>,
+    /// The time the rules were last settled at ([`Book::settle_rules`]): what is drawn after
+    /// works its formulas out at that time, and so with the values the functions gave then.
+    drawn_now: Option<f64>,
+    /// The methods the run time is to call again (their names and arguments), with the time
+    /// their formulas were worked out at.
+    retried: HashMap<String, f64>,
+    /// What was typed into cells whose input rules wait for the program's functions (the
+    /// sheet, the cells, their rules): [`Book::entry_refused`].
+    entries: Vec<(usize, RangeRef, Vec<crate::patch::Validation>)>,
 }
 
 impl Book {
@@ -655,6 +671,11 @@ impl Book {
             objects_revs: HashMap::new(),
             header_pictures: HashMap::new(),
             udfs,
+            in_method: false,
+            side_now: None,
+            drawn_now: None,
+            retried: HashMap::new(),
+            entries: Vec::new(),
         };
         book.calc.rebuild(&grid::grid!(book));
         book.udf_scan();
@@ -2114,7 +2135,38 @@ impl Book {
 
     // ---- formulas worked out on the side
 
-    /// `Application.Evaluate` / `Worksheet.Evaluate`: a formula worked out on sheet `si`.
+    /// A method of the program that works formulas out on the side begins (`key`: its name and
+    /// arguments): [`Book::method_ends`] follows. The formulas are worked out at the time they
+    /// were when the method was last called and is called again for.
+    pub(crate) fn method_begins(&mut self, key: &str) {
+        self.in_method = true;
+        self.side_now = self.udfs.is_some().then(|| {
+            self.retried
+                .get(key)
+                .copied()
+                .unwrap_or_else(gridcraft_calc::now_serial)
+        });
+    }
+
+    /// The method ended; `again`: it is called again once the functions its formulas asked for
+    /// have run.
+    pub(crate) fn method_ends(&mut self, key: &str, again: bool) {
+        self.in_method = false;
+        match self.side_now.take() {
+            Some(now) if again => {
+                if self.retried.len() >= 64 {
+                    self.retried.clear();
+                }
+                self.retried.insert(key.to_string(), now);
+            }
+            _ => {
+                self.retried.remove(key);
+            }
+        }
+    }
+
+    /// `Application.Evaluate` / `Worksheet.Evaluate`: a formula worked out on sheet `si` (a call
+    /// of a function of the program that has not run yet is `#BUSY!`: [`Book::evaluate_expr`]).
     pub fn evaluate(&mut self, si: usize, formula: &str) -> Value {
         self.flush();
         let body = formula.trim();

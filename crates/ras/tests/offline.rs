@@ -2527,6 +2527,172 @@ export function main() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `@udf` functions called from the formulas worked out on the side on the stand-in:
+/// `Evaluate` gives their values at once (a function that evaluates too), a conditional format
+/// gives its format by them (one that reads the format it decides ends), through a name too,
+/// and an error raised gives none.
+#[test]
+fn formulas_on_the_side_call_the_udf_functions() {
+    if !has_node() {
+        return;
+    }
+    let src = r#"@udf
+export function twice(x: double): double { return x * 2; }
+@udf
+export function isBig(r: Excel.Range): boolean { return r.value > 4; }
+@udf
+export function fails(x: double): double { throw new Error("no"); }
+@udf
+export function boldNow(r: Excel.Range): boolean { return r.displayFormat.font.bold === true; }
+@udf
+export function nested(x: double): double { return application.evaluate("Twice(" + x + ")") + 1; }
+export function main() {
+    const ws = Sheet1;
+    debug.print("eval", ws.evaluate("=Twice(B2)+1"), application.evaluate("Twice(B3)*Twice(2)"));
+    debug.print("nested", ws.evaluate("Nested(5)"), ws.evaluate("SUM(Twice(B2),Twice(B3))"));
+    debug.print("fails", ws.evaluate("=IFERROR(Fails(1),\"error\")"), isError(ws.evaluate("Fails(1)")));
+    const c = ws.range("B2:B4").formatConditions.add(xlExpression, formula1: "=IsBig(B2)");
+    c.font.bold = true;
+    debug.print("cf", ws.range("B2").displayFormat.font.bold, ws.range("B3").displayFormat.font.bold);
+    ws.range("B2").value = 9;
+    debug.print("cf again", ws.range("B2").displayFormat.font.bold);
+    ThisWorkbook.names.add("Dbl", "=Twice(Sheet1!$B$4)");
+    debug.print("name", ws.evaluate("Dbl+1"));
+    const d = ws.range("A2").formatConditions.add(xlExpression, formula1: "=Dbl>10");
+    d.font.italic = true;
+    debug.print("name cf", ws.range("A2").displayFormat.font.italic);
+    ws.range("B4").value = 6;
+    debug.print("name cf again", ws.range("A2").displayFormat.font.italic);
+    const e = ws.range("C2").formatConditions.add(xlExpression, formula1: "=Fails(B2)");
+    e.font.bold = true;
+    debug.print("error cf", ws.range("C2").displayFormat.font.bold);
+    const f = ws.range("A3").formatConditions.add(xlExpression, formula1: "=NOT(BoldNow(A3))");
+    f.font.bold = true;
+    debug.print("self", ws.range("A3").displayFormat.font.bold);
+}
+"#;
+    let dir = project("udf-side", &mut sales(), &[("src/calc.ras", src)]);
+    let (code, out, err) = ras(&dir, &["run", "Calc.main"]);
+    assert_eq!(code, 0, "{out}{err}");
+    for line in [
+        "eval 7 40",
+        "nested 11 16",
+        "fails error true",
+        "cf false true",
+        "cf again true",
+        "name 5",
+        "name cf false",
+        "name cf again true",
+        "error cf false",
+        "self true",
+    ] {
+        assert!(out.contains(line), "{line}: {out}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The run mode (`ras-main.js --serve`) runs the `@udf` functions the conditional formats and
+/// the input rules of the workbook call before it answers a request (the workbook is drawn
+/// then): once for the same arguments, again when a cell they are given changes.
+#[test]
+fn the_run_mode_settles_the_rules_that_call_udf_functions() {
+    if !has_node() {
+        return;
+    }
+    let mut book = sales();
+    book.add_condition(
+        0,
+        at("B2:B4"),
+        &serde_json::json!({ "type": "expression", "formula1": "IsBig(B2)" }),
+    )
+    .unwrap();
+    book.add_validation(
+        0,
+        at("A2"),
+        &serde_json::json!({ "type": "custom", "formula1": "IsName(A2)" }),
+    )
+    .unwrap();
+    let src = r#"@udf
+export function isBig(r: Excel.Range): boolean {
+    debug.print("isBig", r.address(false, false), r.value);
+    return r.value > 4;
+}
+@udf
+export function isName(r: Excel.Range): boolean {
+    debug.print("isName", r.value);
+    return len(r.value) > 1;
+}
+"#;
+    let dir = project("serve-udf", &mut book, &[("src/calc.ras", src)]);
+    let (code, out, err) = ras(&dir, &["build", "--target", "js"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let requests = [
+        r#"{"id":1,"op":"start"}"#,
+        r#"{"id":2,"op":"select","sheet":"Sheet1","range":"A6","active":"A6"}"#,
+        r#"{"id":3,"op":"enter","sheet":"Sheet1","ranges":["B3"],"text":"1"}"#,
+        r#"{"id":4,"op":"refresh","changes":[]}"#,
+    ];
+    let mut child = Command::new("node")
+        .arg(dir.join("build/debug/ras-main.js"))
+        .arg("--serve")
+        .arg(dir.join("snap"))
+        .current_dir(&dir)
+        .env("RAS_BOOK_ADDON", addon())
+        .env("RAS_LANG", "ja")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("node");
+    {
+        use std::io::Write;
+        let mut stdin = child.stdin.take().unwrap();
+        stdin
+            .write_all(format!("{}\n", requests.join("\n")).as_bytes())
+            .unwrap();
+    }
+    let run = child.wait_with_output().unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n");
+    let mut seen = Vec::new();
+    for line in stdout.lines() {
+        match line.strip_prefix("\u{1e}RAS ") {
+            Some(json) => {
+                let reply = serde_json::from_str::<serde_json::Value>(json).unwrap();
+                assert_eq!(reply["ok"], true, "{stdout}");
+                assert!(reply["snapshotError"].is_null(), "{stdout}");
+                if reply["id"] == 4 {
+                    // (Nothing typed waited for a function: the program is told as before.)
+                    assert!(reply["refreshed"].is_number() && reply["refused"].is_null());
+                }
+                seen.push(format!("reply {}", reply["id"]));
+            }
+            None if !line.starts_with("[ras]") => seen.push(line.to_string()),
+            None => {}
+        }
+    }
+    assert_eq!(
+        seen,
+        [
+            "isBig B2 3",
+            "isBig B3 5",
+            "isBig B4 2",
+            "isName りんご",
+            "reply 1",
+            "reply 2",
+            "isBig B3 1",
+            "reply 3",
+            "reply 4",
+        ],
+        "{stdout}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The controls of the sheets on the stand-in: read from the workbook, they keep their state
 /// (values, linked cells, items), raise their events when it changes, and the sheet panel draws
 /// them as they are (`controls.json` of the run mode, `ras book view --controls`).

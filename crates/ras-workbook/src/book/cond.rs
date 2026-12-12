@@ -3,6 +3,8 @@
 //! top / bottom, above / below average, duplicates, text, blanks, errors, dates), color scales,
 //! data bars and icon sets. The rules are those umya-spreadsheet reads, the Excel 2010 ones
 //! (x14) too, in priority order; a rule with "stop if true" stops the later ones of its cells.
+//! A formula that calls a function of the program has its value once the function has run
+//! (`udf.rs`): `#BUSY!` until then, which gives no format.
 
 use std::collections::HashMap;
 
@@ -437,6 +439,22 @@ impl Book {
         self.file
             .sheet(si)
             .is_ok_and(|ws| !sheet_rules(ws, &|_| None).is_empty())
+    }
+
+    /// The formulas of the conditional formats of sheet `si` (their values, their thresholds),
+    /// as the file has them.
+    pub(super) fn cond_formulas(&self, si: usize) -> Vec<String> {
+        let Ok(ws) = self.file.sheet(si) else {
+            return Vec::new();
+        };
+        sheet_rules(ws, &|_| None)
+            .into_iter()
+            .flat_map(|p| {
+                let thresholds = p.rule.thresholds.into_iter().map(|t| t.value);
+                p.rule.values.into_iter().chain(thresholds)
+            })
+            .filter(|f| !f.trim().is_empty())
+            .collect()
     }
 
     pub(super) fn cond_effects(

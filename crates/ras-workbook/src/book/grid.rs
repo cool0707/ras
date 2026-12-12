@@ -8,9 +8,9 @@
 //! methods make (a cell entered, emptied, moved), which share the trees of the formulas of one
 //! shape (`Book::shapes`) and give a new cell the format of its row or column.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
-use gridcraft_calc::{BookRead, Calc};
+use gridcraft_calc::BookRead;
 use gridcraft_core::{CellRef, RangeRef, Value};
 use gridcraft_model as gm;
 
@@ -63,15 +63,6 @@ macro_rules! view {
 }
 pub(super) use view;
 
-/// What the formulas worked out on the side are evaluated with: the byte functions as Japanese
-/// Excel has them, and none of the program's functions (a call of one is `#NAME?` there; only a
-/// calculation asks the program for them, `udf.rs`).
-static SIDE: LazyLock<Calc> = LazyLock::new(|| {
-    let mut calc = Calc::new();
-    calc.dbcs = true;
-    calc
-});
-
 impl Book {
     /// The cells of the workbook to read.
     #[inline]
@@ -80,14 +71,37 @@ impl Book {
     }
 
     /// The value of a formula as if it were in the cell `at`, from the cells as they are: nothing
-    /// is calculated on the way, and nothing is stored.
+    /// is calculated on the way, and nothing is stored. A call of one of the program's functions
+    /// has the value kept of it, or is `#BUSY!` and asked for (`udf.rs`, which tells who sees to
+    /// working the formula out again).
     pub(super) fn evaluate_expr(
-        &self,
+        &mut self,
         si: usize,
         at: CellRef,
         e: &gridcraft_formula::Expr,
     ) -> Value {
-        SIDE.evaluate_expr(&self.cells_ref(), si, at, e)
+        let Some(u) = self.udfs.clone() else {
+            return self.calc.evaluate_expr(&view!(self), si, at, e);
+        };
+        let by = if self.in_method {
+            super::udf::Side::Method
+        } else {
+            super::udf::Side::Drawing
+        };
+        // (The time a method called again works its formulas out at, `Book::method_begins`;
+        // the time the rules drawn were settled at.)
+        let now = self.calc.fixed_now;
+        let at_time = if self.in_method {
+            self.side_now
+        } else {
+            self.drawn_now
+        };
+        self.calc.fixed_now = at_time.or(now);
+        let was = u.set_side(Some(by));
+        let v = self.calc.evaluate_expr(&view!(self), si, at, e);
+        u.set_side(was);
+        self.calc.fixed_now = now;
+        v
     }
 
     /// The stored cell at `at` (its value, and the formula the engine calculates).

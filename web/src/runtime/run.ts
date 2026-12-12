@@ -402,7 +402,11 @@ export interface ServeReply {
     cancel?: boolean;
     /** The `format` and `edit` requests: false when the edits are not ones made on the workbook itself. */
     taken?: boolean;
-    /** The `edit` request: why an edit was refused (an input rule), nothing being changed. */
+    /**
+     * The `edit` request: why an edit was refused (an input rule), nothing being changed. The
+     * `refresh` request the edit is told with answers it too, for an input rule that waited for
+     * `@udf` functions: the edit is taken back then.
+     */
     refused?: string;
     /** The `refresh` request: the revision of the workbook before the program was told of the cells the edits changed (`Change`). */
     refreshed?: number;
@@ -579,6 +583,8 @@ export class ServeSession {
         if (this.exited !== null) return ended(t(`プログラムが終了しました（終了コード ${this.exited}）。`, `The program ended (exit code ${this.exited}).`));
         let undo: number | null = null;
         let edited = false;
+        // The number that takes back the cells typed into, until their input rules allowed them.
+        let typed: number | null = null;
         // The file of the workbook's objects, when the edit made another one of it.
         let file: Uint8Array | undefined;
         const own = this.view ? this.own() : null;
@@ -609,6 +615,7 @@ export class ServeSession {
             }
             if (made !== undefined) {
                 undo = made;
+                typed = made;
                 edited = true;
                 m = { op: "refresh", formats: true, changes: m.changes ?? [] };
             } else {
@@ -636,6 +643,17 @@ export class ServeSession {
             if (this.reply === null) return ended(t(`プログラムが終了しました（終了コード ${this.exited}）。`, `The program ended (exit code ${this.exited}).`));
         }
         const reply: ServeReply = this.reply ?? { id: 0, ok: false, error: { code: 0, description: t("プログラムから応答がありませんでした。", "The program did not answer."), file: null, line: 0 } };
+        if (own && typed !== null && typeof reply.refused === "string") {
+            // An input rule that calls `@udf` functions refused what was typed once they had
+            // run (the entry stayed on the workbook for them to read): it is taken back, as an
+            // edit refused at once changes nothing.
+            try {
+                own.restoreCells(typed);
+            } catch {
+                // (Nothing to take back.)
+            }
+            return { reply: { id: 0, ok: true, taken: false, refused: reply.refused }, snapshot: null };
+        }
         const snapshot = this.snapshot(reply);
         if (!this.view) return { reply, snapshot };
         // (The edit is undone by its cells only when the handlers of its events wrote nothing.)

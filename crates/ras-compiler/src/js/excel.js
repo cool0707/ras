@@ -5734,6 +5734,19 @@ module.exports = function createExcel(rt, addon, options) {
     }
 
     /**
+     * Works out the conditional formats and the input rules of the open workbooks that call the
+     * project's `@udf` functions, and runs the functions they ask for
+     * (crates/ras-workbook/src/book/udf.rs): before a host draws the workbooks, so that it draws
+     * them with what the functions returned.
+     */
+    function settleRules() {
+        if (rt.udfs().size === 0) return;
+        for (const wb of app.$books) {
+            if (!wb.$closed && typeof wb.$book.settleRules === "function") book(() => wb.$book.settleRules());
+        }
+    }
+
+    /**
      * Writes the open workbooks as they are now into `dir` (`book-<n>.xlsx`) with a list of them
      * (`snapshot.json`): what the editor draws while the program is stopped. Returns how many.
      */
@@ -8001,6 +8014,17 @@ module.exports = function createExcel(rt, addon, options) {
             bookEvent(projectBook(), "Open", []);
         },
         /**
+         * What the host typed into cells of the project's workbook whose input rules call
+         * `@udf` functions (RAS on web: the entry stays on the workbook while the functions
+         * run, crates/ras-workbook/src/book/udf.rs): the message that refuses it, for the host
+         * to take the entry back, or null.
+         */
+        entryRefused() {
+            const wb = projectBook();
+            if (rt.udfs().size === 0 || typeof wb.$book.entryRefused !== "function") return null;
+            return book(() => wb.$book.entryRefused());
+        },
+        /**
          * The cells of the project's workbook were changed by its host on the workbook itself
          * (RAS on web: the page's edits made in place, and undone): the workbook changed.
          * `formats`: the formats of cells may have, and what the sheets remember of the formats
@@ -8169,5 +8193,5 @@ module.exports = function createExcel(rt, addon, options) {
         samples,
         saved: { Font: [...FONT], Interior: [...INTERIOR], Border: [...BORDER], Borders: [...BORDER], PageSetup: ["printarea", ...Object.keys(PAGE_SETUP)], Tab: ["color"] },
     };
-    return { isExcelObject, application, global, runMacro, runOnTime, nextOnTime, openedBook, openHidden, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshotBooks, saveSnapshot, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };
+    return { isExcelObject, application, global, runMacro, runOnTime, nextOnTime, openedBook, openHidden, finish, snapshot, restore, useWorkbook, saveAll, saveSnapshotBooks, saveSnapshot, settleRules, user, controlsRev: () => controlsRev, classes, listed, Range, Worksheet, Workbook };
 };

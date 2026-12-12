@@ -147,7 +147,7 @@ Mac・Linux・Excel の無い Windows で、RAS と VS Code だけでマクロ�
 | 61 | 編集を 1 つのモードに（RAS on web） | RAS on web | §14.10.11、[RAS on web](site/guide/web.md) |
 | 62 | 入口を Excel と揃える（RAS on web） | RAS on web | §14.10.11、[RAS on web](site/guide/web.md) |
 | 63 | 大きなブックと日常の利用（RAS on web） | RAS on web | §14.10.11、[RAS on web](site/guide/web.md) |
-| 65 | セルの数式からの `@udf` | 互換レイヤー | §14.10.8 |
+| 65 | セルの数式からの `@udf`（条件付き書式・入力規則・`Evaluate`・ほかのブックを参照する数式からも） | 互換レイヤー | §14.10.8 |
 | 66 | オブジェクトとシートの設定の編集を、ブックを読み直さずに行う（RAS on web） | RAS on web | §14.10.11、[RAS on web](site/guide/web.md) |
 | 67 | 行・列・セルの挿入と削除、並べ替え、フィルターを、開いたままのブックの上で行う（RAS on web） | RAS on web | §14.10.11、[RAS on web](site/guide/web.md) |
 | 68 | 残りの編集を、ブックのファイルを読み直さずに行う（RAS on web） | RAS on web | §14.9.7 |
