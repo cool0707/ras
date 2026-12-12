@@ -261,7 +261,11 @@ mod tests {
 
     /// The series as `=SERIES(name,categories,values,n)` writes them.
     fn series(b: &mut Book, range: &str, by_rows: Option<bool>, xy: bool) -> (Vec<String>, bool) {
-        let kind = if xy { ChartKind::Scatter } else { ChartKind::Column };
+        let kind = if xy {
+            ChartKind::Scatter
+        } else {
+            ChartKind::Column
+        };
         let (list, rows) = b.chart_series(0, RangeRef::parse(range).unwrap(), by_rows, kind);
         let text = |s: &ChartSeries| {
             let name = match &s.name {
@@ -272,8 +276,7 @@ mod tests {
                 Some(crate::patch::Categories::Cells(r)) => r.clone(),
                 _ => String::new(),
             };
-            format!("{name},{cats},{}", s.vals)
-            .replace("Sheet1!", "")
+            format!("{name},{cats},{}", s.vals).replace("Sheet1!", "")
         };
         (list.iter().map(text).collect(), rows)
     }

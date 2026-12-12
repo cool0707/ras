@@ -705,7 +705,7 @@ impl Book {
                 v.data_validation_list_mut().retain(|d| {
                     let f1 = d.formula1().map(|f| f.value().text()).unwrap_or_default();
                     let f2 = d.formula2().map(|f| f.value().text()).unwrap_or_default();
-                    !file_formula_elsewhere(&f1, &members) && !file_formula_elsewhere(&f2, &members)
+                    !file_formula_elsewhere(f1, &members) && !file_formula_elsewhere(f2, &members)
                 });
                 if v.data_validation_list().is_empty() {
                     ws.remove_data_validations_2010();
@@ -718,7 +718,7 @@ impl Book {
                         cf.conditional_collection_mut().retain(|r| {
                             !r.formula_collection()
                                 .iter()
-                                .any(|f| file_formula_elsewhere(&f.text(), &members))
+                                .any(|f| file_formula_elsewhere(f.text(), &members))
                         });
                         (!cf.conditional_collection().is_empty()).then_some(cf)
                     })
@@ -853,7 +853,7 @@ impl Book {
                 Some(k) => Some(news[k].as_str()),
                 None => match dst.defined_name(&n.name, None) {
                     // It has it as it is.
-                    Some(d) if same_formula(&fmla::from_file(&d.text()), &n.formula) => continue,
+                    Some(d) if same_formula(&fmla::from_file(d.text()), &n.formula) => continue,
                     // It has another: the copies' own (the first one's).
                     Some(_) => Some(news[0].as_str()),
                     None => None,

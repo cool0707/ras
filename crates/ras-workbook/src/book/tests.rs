@@ -258,10 +258,17 @@ fn evaluate_works_out_formulas() {
 fn with_furigana() -> Vec<u8> {
     let mut file = umya_spreadsheet::new_file();
     let ws = file.sheet_mut(0).unwrap();
-    let cells: [(&str, &str, &[(u32, u32, &str)], Option<&str>); 4] = [
+    // The address, the text, the readings (start, end, reading) and the kind.
+    type Cell<'a> = (&'a str, &'a str, &'a [(u32, u32, &'a str)], Option<&'a str>);
+    let cells: [Cell; 4] = [
         ("A1", "東京", &[(0, 2, "トウキョウ")], None),
         ("A2", "東京", &[(0, 2, "ヒガシキョウ")], Some("Hiragana")),
-        ("A3", "東京都に行く", &[(0, 3, "トウキョウト"), (4, 5, "イ")], None),
+        (
+            "A3",
+            "東京都に行く",
+            &[(0, 3, "トウキョウト"), (4, 5, "イ")],
+            None,
+        ),
         ("A4", "ひらがな", &[], None),
     ];
     for (cell, value, runs, kind) in cells {

@@ -100,7 +100,10 @@ pub fn controls_state(data: &[u8], sheets: &[String]) -> Json {
     let drawings = Drawings::read(data);
     let mut out = serde_json::Map::new();
     for sheet in sheets {
-        let list = drawings.sheet(sheet).map(model_controls).unwrap_or_default();
+        let list = drawings
+            .sheet(sheet)
+            .map(model_controls)
+            .unwrap_or_default();
         out.insert(sheet.clone(), Json::Array(list));
     }
     Json::Object(out)

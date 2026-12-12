@@ -432,12 +432,8 @@ impl Book {
                 && d.has_local_sheet_id()
                 && d.local_sheet_id() as usize == si
         };
-        let found = self
-            .file
-            .defined_names()
-            .iter()
-            .find(|d| is_titles(d));
-        found.map(|d| titles_of(&d.text())).unwrap_or_default()
+        let found = self.file.defined_names().iter().find(|d| is_titles(d));
+        found.map(|d| titles_of(d.text())).unwrap_or_default()
     }
 
     pub(super) fn set_print_titles(
