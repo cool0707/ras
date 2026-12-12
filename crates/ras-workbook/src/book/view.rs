@@ -1277,8 +1277,7 @@ impl Book {
             // ranges, read as one column each, often to the 16,384th. Each format is worked out
             // once for the columns next to each other that have it.)
             let mut last: Option<(&Style, usize, usize)> = None;
-            let mut dims: Vec<_> = ws.column_dimensions().iter().collect();
-            dims.sort_by_key(|c| c.col_num());
+            let dims = ws.column_dimensions();
             for c in dims {
                 if c.col_num() == 0 || *c.style() == plain {
                     continue;

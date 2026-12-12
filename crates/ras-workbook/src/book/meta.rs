@@ -55,7 +55,6 @@ impl Book {
             );
             ws.set_outline_properties(new.outline_properties().cloned());
             ws.set_state(new.state().clone());
-            ws.set_sheet_state(new.sheet_state().to_string());
             ws.set_page_setup(new.page_setup().clone());
             ws.set_page_margins(new.page_margins().clone());
             ws.set_header_footer(new.header_footer().clone());

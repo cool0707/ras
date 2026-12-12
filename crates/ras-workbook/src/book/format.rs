@@ -331,9 +331,8 @@ impl Book {
         };
         if whole_cols {
             // (Each column once: looking one up reads the list of them.)
-            let columns = ws.column_dimensions_mut();
             let mut have = vec![false; r.width() as usize];
-            for c in columns.iter_mut() {
+            for c in ws.column_dimensions_mut() {
                 let n = c.col_num();
                 if n > r.start.col && n <= r.end.col + 1 {
                     have[(n - 1 - r.start.col) as usize] = true;
@@ -345,7 +344,7 @@ impl Book {
                     let mut c = umya_spreadsheet::Column::default();
                     c.set_col_num(col + 1);
                     from_normal(c.style_mut());
-                    columns.push(c);
+                    ws.set_column_dimension(c);
                 }
             }
         } else if whole_rows {
@@ -1162,11 +1161,11 @@ impl Book {
             .into());
         }
         let ws = self.file.sheet_mut(si).map_err(|e| e.to_string())?;
-        // The columns that were given nothing of their own (a width umya-spreadsheet gave them
-        // when one of their cells was written, a group since taken away) take the new width, as
+        // The columns that were given nothing of their own (a group since taken away) take
+        // the new width, as
         // the columns the file does not have: they are no longer kept (`widths_for_file`).
         if ws.sheet_format_properties().default_column_width() <= 0.0 {
-            ws.column_dimensions_mut().retain(|c| {
+            ws.retain_column_dimensions(|c| {
                 !(c.width() == DEFAULT_COLUMN_WIDTH
                     && !c.hidden()
                     && !c.best_fit()

@@ -220,7 +220,7 @@ impl Book {
         SavedLines {
             si,
             columns: columns.then(|| {
-                ws.map(|ws| ws.column_dimensions().to_vec())
+                ws.map(|ws| ws.column_dimensions().into_iter().cloned().collect())
                     .unwrap_or_default()
             }),
             rows: if columns {
@@ -254,7 +254,7 @@ impl Book {
         let was = hidden(self);
         if let Ok(ws) = self.file.sheet_mut(saved.si) {
             if let Some(columns) = saved.columns {
-                *ws.column_dimensions_mut() = columns;
+                ws.set_column_dimensions(columns);
             }
             let map = ws.row_dimensions_to_hashmap_mut();
             for (r, row) in saved.rows {
@@ -291,7 +291,7 @@ impl Book {
                 })
                 .unwrap_or_default(),
             file_cols: ws
-                .map(|ws| ws.column_dimensions().to_vec())
+                .map(|ws| ws.column_dimensions().into_iter().cloned().collect())
                 .unwrap_or_default(),
             format: ws
                 .map(|ws| ws.sheet_format_properties().clone())
@@ -317,7 +317,7 @@ impl Book {
         };
         let was = hidden(self);
         if let Ok(ws) = self.file.sheet_mut(si) {
-            *ws.column_dimensions_mut() = file_cols;
+            ws.set_column_dimensions(file_cols);
             let map = ws.row_dimensions_to_hashmap_mut();
             map.clear();
             map.extend(file_rows);

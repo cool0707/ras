@@ -1107,31 +1107,27 @@ impl Book {
     /// `Worksheet.Visible`: -1 visible, 0 hidden, 2 very hidden.
     pub fn visible(&self, si: usize) -> i32 {
         use umya_spreadsheet::SheetStateValues as S;
-        // As the program set it, else as the file has it (`state` of the sheet).
         let state = self
             .file
             .sheet(si)
-            .map(|ws| match (ws.sheet_state(), ws.state()) {
-                ("", S::Hidden) => "hidden".to_string(),
-                ("", S::VeryHidden) => "veryHidden".to_string(),
-                (s, _) => s.to_string(),
-            })
+            .map(|ws| ws.state().clone())
             .unwrap_or_default();
-        match state.as_str() {
-            "hidden" => 0,
-            "veryHidden" => 2,
-            _ => -1,
+        match state {
+            S::Hidden => 0,
+            S::VeryHidden => 2,
+            S::Visible => -1,
         }
     }
 
     pub fn set_visible(&mut self, si: usize, v: i32) -> Result<()> {
         self.check_sheet(si)?;
+        use umya_spreadsheet::SheetStateValues as S;
         let state = match v {
-            0 => "hidden",
-            2 => "veryHidden",
-            _ => "visible",
+            0 => S::Hidden,
+            2 => S::VeryHidden,
+            _ => S::Visible,
         };
-        if state != "visible"
+        if !matches!(state, S::Visible)
             && (0..self.sheet_count())
                 .filter(|i| *i != si && self.visible(*i) == -1)
                 .count()
@@ -1144,7 +1140,7 @@ impl Book {
             .into());
         }
         if let Ok(ws) = self.file.sheet_mut(si) {
-            ws.set_sheet_state(state.to_string());
+            ws.set_state(state);
         }
         Ok(())
     }
@@ -2455,15 +2451,16 @@ impl Book {
 
     /// Makes the column widths what the file has, and returns what they were (`widths_back`).
     /// A width of the file is the `ColumnWidth` of Excel and the padding of a cell, and
-    /// umya-spreadsheet gives every column it has touched a width of its own (8.38): written as
-    /// it is, Excel would show the columns the program wrote to narrower than the others
-    /// (7.75), and a `ColumnWidth` of 20 as 19.38.
+    /// A column the program touched without giving it a width has the width of a new column
+    /// (8.38): written as it is, Excel would show it narrower than the others (7.75), and a
+    /// `ColumnWidth` of 20 as 19.38.
     fn widths_for_file(&mut self) -> Vec<(f64, Vec<umya_spreadsheet::structs::Column>)> {
         let mut kept = Vec::new();
         for ws in self.file.sheet_collection_mut() {
             let default = ws.sheet_format_properties().default_column_width();
-            let columns = ws.column_dimensions().to_vec();
-            kept.push((default, columns));
+            let columns: Vec<umya_spreadsheet::structs::Column> =
+                ws.column_dimensions().into_iter().cloned().collect();
+            kept.push((default, columns.clone()));
             // Without a default height of its own, umya-spreadsheet writes 14.25: the height
             // the sheet is shown with (and Excel too, which ignores that) is the Normal font's.
             if ws.sheet_format_properties().default_row_height() <= 0.0 {
@@ -2483,12 +2480,11 @@ impl Book {
                     && !c.collapsed()
                     && *c.style() == umya_spreadsheet::Style::default()
             };
-            let columns = ws.column_dimensions_mut();
-            columns.retain(|c| !untouched(c));
-            for c in columns.iter_mut() {
+            ws.set_column_dimensions(columns.into_iter().filter(|c| !untouched(c)).map(|mut c| {
                 let w = format::width_to_file(c.width());
                 c.set_width(w);
-            }
+                c
+            }));
         }
         kept
     }
@@ -2499,7 +2495,7 @@ impl Book {
                 ws.sheet_format_properties_mut()
                     .set_default_column_width(default);
             }
-            *ws.column_dimensions_mut() = columns;
+            ws.set_column_dimensions(columns);
         }
     }
 
