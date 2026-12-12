@@ -33,7 +33,7 @@ use gridcraft_core::{Array, CellError, CellRef, DateSystem, RangeRef, Value};
 use gridcraft_formula::{Expr, SheetSel};
 use gridcraft_model as gm;
 use gridcraft_numfmt::NumberFormat;
-use gridcraft_xlsx_formulas::{FunctionInfo, Names, SaveAs, apply_legacy_in, fmla, save_as};
+use gridcraft_xlsx_formulas::{FunctionInfo, Names, SaveAs, apply_legacy, fmla, save_as};
 use umya_spreadsheet::{
     Cell, CellErrorType, CellFormula, CellFormulaValues, CellRawValue, EnumTrait,
 };
@@ -745,6 +745,8 @@ impl Book {
             .collect();
         let mut calc = Calc::new();
         calc.seed(seed());
+        // LENB and the like count a full-width character as two bytes, as Japanese Excel does.
+        calc.dbcs = true;
         let udfs = udf::of_program();
         if let Some(u) = &udfs {
             calc.user_functions = gridcraft_calc::UserFunctionsSlot(Some(u.clone()));
@@ -861,7 +863,7 @@ impl Book {
                 sh.spill.insert(at, c.value);
             }
         }
-        apply_legacy_in(
+        apply_legacy(
             &mut grid::grid!(book),
             legacy
                 .into_iter()
@@ -870,14 +872,12 @@ impl Book {
                 .collect(),
             FUNCTIONS,
         );
-        // LENB and the like count a full-width character as two bytes, as Japanese Excel does.
-        gridcraft_functions::set_dbcs(true);
-        book.calc.rebuild_in(&grid::grid!(book));
+        book.calc.rebuild(&grid::grid!(book));
         book.udf_scan();
         // The formulas without a saved value, and those that change on their own (NOW, RAND;
         // with their saved values when `volatile` is false and every formula has one).
         if volatile || !fresh.is_empty() {
-            book.calc.cells_changed_in(&mut grid::grid!(book), &fresh);
+            book.calc.cells_changed(&mut grid::grid!(book), &fresh);
         }
         book
     }
@@ -958,10 +958,10 @@ impl Book {
             } else {
                 self.all_changed = true;
             }
-            self.calc.recalc_all_in(&mut grid::grid!(self));
+            self.calc.recalc_all(&mut grid::grid!(self));
         } else if !self.pending.is_empty() {
             let keys = std::mem::take(&mut self.pending);
-            self.calc.cells_changed_in(&mut grid::grid!(self), &keys);
+            self.calc.cells_changed(&mut grid::grid!(self), &keys);
         }
     }
 
@@ -1013,7 +1013,7 @@ impl Book {
         self.rebuild = false;
         self.rebuild_quiet = false;
         self.all_changed = true;
-        self.calc.recalc_all_in(&mut grid::grid!(self));
+        self.calc.recalc_all(&mut grid::grid!(self));
     }
 
     /// Something other than cells changed: the graph is built again, and every cell may
@@ -2062,15 +2062,14 @@ impl Book {
         );
         if !dynamic {
             // `Range.Formula`: the formula as Excel without dynamic arrays reads it.
-            apply_legacy_in(&mut grid::grid!(self), vec![(si, vec![at])], FUNCTIONS);
+            apply_legacy(&mut grid::grid!(self), vec![(si, vec![at])], FUNCTIONS);
         }
         if self.manual {
             // Excel works a formula out when it is entered, also in manual calculation; what
             // depends on it waits.
             let expr = self.formula_at(si, at).and_then(|f| f.expr_arc());
             if let Some(e) = expr {
-                let v = gridcraft_calc::recalc::evaluate_expr_in(&self.cells_ref(), si, at, &e)
-                    .scalar();
+                let v = self.evaluate_expr(si, at, &e).scalar();
                 self.set_result(
                     si,
                     at,
@@ -2359,12 +2358,7 @@ impl Book {
         let body = formula.trim();
         let body = fmla::from_file(body.strip_prefix('=').unwrap_or(body));
         match gridcraft_formula::parse(&body) {
-            Ok(e) => gridcraft_calc::recalc::evaluate_expr_in(
-                &self.cells_ref(),
-                si,
-                CellRef::new(0, 0),
-                &e,
-            ),
+            Ok(e) => self.evaluate_expr(si, CellRef::new(0, 0), &e),
             Err(_) => Value::Error(CellError::Name),
         }
     }

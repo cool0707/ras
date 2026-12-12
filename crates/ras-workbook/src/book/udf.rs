@@ -389,7 +389,7 @@ impl Book {
                 self.recalculate();
             }
             self.calc
-                .cells_changed_in(&mut super::grid::grid!(self), &cells);
+                .cells_changed(&mut super::grid::grid!(self), &cells);
         }
         Ok(())
     }

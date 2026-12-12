@@ -23,9 +23,9 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
-use gridcraft_calc::{CellView, Cells, FormulaData, Outline};
+use gridcraft_calc::{BookInfo, BookRead, BookWrite, Calc, CellView, FormulaData};
 use gridcraft_core::{Array, CellError, CellRef, DateSystem, RangeRef, Value};
 use gridcraft_model as gm;
 use umya_spreadsheet::{Cell, CellFormula, CellFormulaValues, CellRawValue, Workbook};
@@ -399,7 +399,7 @@ impl<'a> GridRef<'a> {
 }
 
 /// What the engine asks of the workbook besides its cells, answered from the file.
-macro_rules! outline {
+macro_rules! info {
     () => {
         #[inline]
         fn sheet_count(&self) -> usize {
@@ -513,12 +513,12 @@ macro_rules! outline {
     };
 }
 
-impl Outline for GridRef<'_> {
-    outline!();
+impl BookInfo for GridRef<'_> {
+    info!();
 }
 
-impl Outline for Grid<'_> {
-    outline!();
+impl BookInfo for Grid<'_> {
+    info!();
 }
 
 macro_rules! reads {
@@ -588,25 +588,15 @@ impl Grid<'_> {
 }
 
 /// (The engine reads through it and writes nothing: a formula evaluated on its own.)
-impl Cells for GridRef<'_> {
+impl BookRead for GridRef<'_> {
     reads!();
-
-    fn set_value(&mut self, _: usize, _: CellRef, _: Value) -> Option<bool> {
-        None
-    }
-    fn set_formula(&mut self, _: usize, _: CellRef, _: gm::Formula) -> bool {
-        false
-    }
-    fn set_spill(&mut self, _: usize, _: CellRef, _: RangeRef, _: &Array) {}
-    fn remove_spill(&mut self, _: usize, _: CellRef) -> Option<RangeRef> {
-        None
-    }
-    fn clear_spills(&mut self, _: usize) {}
 }
 
-impl Cells for Grid<'_> {
+impl BookRead for Grid<'_> {
     reads!();
+}
 
+impl BookWrite for Grid<'_> {
     fn set_value(&mut self, sheet: usize, c: CellRef, value: Value) -> Option<bool> {
         let special = self.extra.error(sheet, c);
         let cell = self
@@ -700,11 +690,31 @@ macro_rules! view {
 }
 pub(super) use view;
 
+/// What the formulas worked out on the side are evaluated with: the byte functions as Japanese
+/// Excel has them, and none of the program's functions (a call of one is `#NAME?` there; only a
+/// calculation asks the program for them, `udf.rs`).
+static SIDE: LazyLock<Calc> = LazyLock::new(|| {
+    let mut calc = Calc::new();
+    calc.dbcs = true;
+    calc
+});
+
 impl Book {
     /// The cells of the workbook to read.
     #[inline]
     pub(super) fn cells_ref(&self) -> GridRef<'_> {
         view!(self)
+    }
+
+    /// The value of a formula as if it were in the cell `at`, from the cells as they are: nothing
+    /// is calculated on the way, and nothing is stored.
+    pub(super) fn evaluate_expr(
+        &self,
+        si: usize,
+        at: CellRef,
+        e: &gridcraft_formula::Expr,
+    ) -> Value {
+        SIDE.evaluate_expr(&self.cells_ref(), si, at, e)
     }
 
     /// The stored cell at `at` (its value, and the formula the engine calculates).

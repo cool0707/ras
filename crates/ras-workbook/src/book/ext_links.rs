@@ -729,7 +729,7 @@ impl Book {
         for _ in 0..8 {
             let mut changed = false;
             for (si, at, e, area) in &formulas {
-                let v = gridcraft_calc::recalc::evaluate_expr_in(&self.cells_ref(), *si, *at, e);
+                let v = self.evaluate_expr(*si, *at, e);
                 let cells: Vec<(CellRef, Value)> = match area {
                     Some(r) if !r.is_single() => r
                         .iter()

@@ -31,7 +31,7 @@ impl Book {
         let dc = at.col as i64 - base.col as i64;
         let e = gridcraft_formula::adjust::shift_relative_wrapping(e, dr, dc);
         self.flush();
-        gridcraft_calc::recalc::evaluate_expr_in(&self.cells_ref(), si, at, &e)
+        self.evaluate_expr(si, at, &e)
     }
 
     /// The rule allows the value of the cell `at` (of sheet `si`).
