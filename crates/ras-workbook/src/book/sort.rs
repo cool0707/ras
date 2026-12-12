@@ -1,6 +1,7 @@
 //! Sorting and filtering: `Range.Sort`, `Range.RemoveDuplicates`, `Range.AutoFilter`,
 //! `Range.AdvancedFilter`, hidden rows and columns, and `Range.SpecialCells`.
 
+use super::grid::Held;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -395,7 +396,7 @@ impl Book {
             .filter(|(t, s)| Some(*t) != *s)
             .collect();
         // Read first: lines are sources and targets.
-        let mut cells: HashMap<u32, Vec<(CellRef, gm::Cell)>> = HashMap::new();
+        let mut cells: HashMap<u32, Vec<(CellRef, Held)>> = HashMap::new();
         let mut styles: HashMap<u32, Vec<(CellRef, Style)>> = HashMap::new();
         let mut rich: HashMap<u32, Vec<(CellRef, umya_spreadsheet::RichText)>> = HashMap::new();
         for (_, s) in &order {

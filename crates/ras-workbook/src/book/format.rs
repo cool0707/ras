@@ -293,7 +293,8 @@ impl Book {
         // others, which are to be made, one by one.
         let passed = whole_cols || whole_rows || r.count() > 4096;
         let cells: Vec<CellRef> = if whole_cols || whole_rows {
-            // (The file stores every cell that holds something: none is to be made.)
+            // (The file stores every cell that holds something, but for what arrays spill, which
+            // is seen to below: none is to be made here.)
             Vec::new()
         } else if passed {
             let ws = self.file.sheet(si).ok();
@@ -316,6 +317,22 @@ impl Book {
         let Ok(ws) = self.file.sheet_mut(si) else {
             return Ok(());
         };
+        if whole_cols || whole_rows {
+            // What an array spills into a cell the file does not store is a cell of the saved
+            // file: it is made first, with the format it has now (its row's or its column's),
+            // and gets the format with the cells.
+            let spilled: Vec<CellRef> = ws
+                .spills()
+                .values()
+                .iter()
+                .filter(|(at, v)| r.contains(**at) && !v.is_empty())
+                .map(|(at, _)| *at)
+                .filter(|at| ws.cell(coord(*at)).is_none())
+                .collect();
+            for at in spilled {
+                ws.cell_mut(coord(at));
+            }
+        }
         if whole_cols {
             // (Each column once: looking one up reads the list of them.)
             let mut have = vec![false; r.width() as usize];

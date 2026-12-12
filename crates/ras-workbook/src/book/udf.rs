@@ -280,7 +280,7 @@ impl Book {
         let Some(u) = self.udfs.clone() else {
             return json!([]);
         };
-        if self.manual || !(self.rebuild || !self.pending.is_empty()) {
+        if self.manual() || !(self.rebuild || !self.pending.is_empty()) {
             return u.hand();
         }
         // Calculating before every method once something was written costs: only when a formula
@@ -385,11 +385,11 @@ impl Book {
         }
         if !cells.is_empty() {
             // What was written before is calculated with them.
-            if !self.manual {
+            if !self.manual() {
                 self.recalculate();
             }
             self.calc
-                .cells_changed(&mut super::grid::grid!(self), &cells);
+                .calculate_changed(&mut super::grid::grid!(self), &cells);
         }
         Ok(())
     }

@@ -1422,11 +1422,9 @@ impl Book {
         // The ranges dynamic-array formulas spill into (not legacy arrays, `{=...}`): Excel
         // draws a border around them while one of their cells is selected.
         let spills: Vec<Json> = self
-            .sheets
-            .get(si)
+            .spills(si)
             .map(|s| {
-                s.spills
-                    .spill_ranges
+                s.areas()
                     .iter()
                     .filter(|(at, r)| {
                         !r.is_single()

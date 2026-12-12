@@ -3,6 +3,7 @@
 //! references of copied formulas move with them, and the references to cells that were cut
 //! follow them, as in Excel.
 
+use super::grid::Held;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -133,7 +134,7 @@ impl Paste {
 /// A cell to paste.
 #[derive(Default)]
 struct Source {
-    own: Option<gm::Cell>,
+    own: Option<Held>,
     /// What the cell shows (its own value, or what a formula spilled into it).
     shown: Value,
     style: Option<Style>,
@@ -261,29 +262,25 @@ impl Book {
         let content = p.what.formulas() || p.what.values();
         let formats = p.what.styles() || p.what.number_formats();
         let mut cells: BTreeMap<CellRef, Source> = BTreeMap::new();
-        if content && let Some(sh) = self.sheets.get(si) {
+        if content && let Some(sh) = self.spills(si) {
             for (at, c) in self.stored_in(si, from) {
                 let e = cells.entry(at).or_default();
                 e.shown = c.value.clone();
                 e.own = Some(c);
             }
             for (at, v) in sh
-                .spills
-                .spill
+                .values()
                 .range(from.start..=from.end)
                 .filter(|(at, _)| from.contains(**at))
             {
                 // A spilled value is pasted as a value, unless its formula is pasted too (and
                 // spills again).
-                let anchored = sh
-                    .spills
-                    .spill_anchor(*at)
-                    .is_some_and(|a| from.contains(a));
+                let anchored = sh.anchor_of(*at).is_some_and(|a| from.contains(a));
                 if p.what.values() || !anchored {
                     let e = cells.entry(*at).or_default();
                     e.shown = v.clone();
                     if !p.what.values() {
-                        e.own = Some(gm::Cell::value(v.clone()));
+                        e.own = Some(Held::value(v.clone()));
                     }
                 }
             }
@@ -385,10 +382,9 @@ impl Book {
                             self.store_cell(
                                 ti,
                                 t,
-                                gm::Cell {
+                                Held {
                                     value: Value::Empty,
                                     formula: Some(Arc::new(formula)),
-                                    ..Default::default()
                                 },
                             );
                         }
@@ -522,10 +518,9 @@ impl Book {
                 self.store_cell(
                     ti,
                     t,
-                    gm::Cell {
+                    Held {
                         value: Value::Empty,
                         formula: Some(Arc::new(formula)),
-                        ..Default::default()
                     },
                 );
             }
@@ -571,10 +566,9 @@ impl Book {
         self.store_cell(
             ti,
             t,
-            gm::Cell {
+            Held {
                 value: Value::Empty,
                 formula: Some(Arc::new(gm::Formula::new(&text))),
-                ..Default::default()
             },
         );
     }
@@ -723,9 +717,7 @@ impl Book {
         for i in [si, ti] {
             // (Laid out again: what they spilled over is drawn again.)
             self.log_spills(i);
-            if let Some(sh) = self.sheets.get_mut(i) {
-                sh.spills.clear();
-            }
+            self.clear_spills(i);
         }
         self.pending.clear();
         self.rebuild_values();

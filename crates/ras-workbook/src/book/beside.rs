@@ -3,24 +3,21 @@
 //!
 //! The file (`umya_spreadsheet::Workbook`) holds the workbook: its sheets and their order and
 //! names, the defined names, the tables, the merged cells, the filters, the hidden rows and
-//! columns. Nothing of that is kept twice: the formula engine is answered from the file
-//! (`spreadsheet_calc::Info`), and what the stand-in reads of it (the merged cells, the filter
-//! with what it filters by, the names as a list) is made from the file when asked. What is kept
-//! here, for each sheet in the order of the file's, is what the file has no place for:
-//!
-//! * an id of the sheet that stays its own while the workbook is open (the sheets are
-//!   renamed, moved and deleted);
-//! * what dynamic arrays spill (the engine's, written into the cells when the file is saved:
-//!   `grid`).
+//! columns, and what the formula engine keeps (`grid`). Nothing of that is kept twice: the
+//! engine is answered from the file (`spreadsheet_calc::Info`), and what the stand-in reads of
+//! it in its own forms (the filter with what it filters by, as VBA tells it; the names as a
+//! list it edits) is made from the file when asked. What is kept here, for each sheet in the
+//! order of the file's, is the one thing the file has no place for: an id of the sheet that
+//! stays its own while the workbook is open (the sheets are renamed, moved and deleted), by
+//! which the stand-in keys what it keeps of a sheet outside the file.
 
-use std::borrow::{Borrow, BorrowMut};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gridcraft_core::RangeRef;
 use gridcraft_model as gm;
-use spreadsheet_calc::{Info, Spills};
-use umya_spreadsheet::Workbook;
+use spreadsheet_calc::Info;
+use umya_spreadsheet::{Spills, Workbook};
 
 use super::{Book, file_criterion, fmla};
 
@@ -33,37 +30,13 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 pub(super) struct Beside {
     /// The sheet's own id while the workbook is open.
     pub uid: u64,
-    /// What dynamic arrays spill on the sheet.
-    pub spills: Spills,
 }
 
 impl Beside {
     pub fn new() -> Beside {
         Beside {
             uid: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-            spills: Spills::default(),
         }
-    }
-
-    /// For a copy of the sheet: another sheet, with what this one spills.
-    pub fn copy(&self) -> Beside {
-        Beside {
-            uid: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-            spills: self.spills.clone(),
-        }
-    }
-}
-
-/// (The engine's adapter reads and writes the spills of each sheet: `spreadsheet_calc::Grid`.)
-impl Borrow<Spills> for Beside {
-    fn borrow(&self) -> &Spills {
-        &self.spills
-    }
-}
-
-impl BorrowMut<Spills> for Beside {
-    fn borrow_mut(&mut self) -> &mut Spills {
-        &mut self.spills
     }
 }
 
@@ -116,7 +89,49 @@ fn names_of(file: &Workbook) -> Vec<gm::DefinedName> {
     names
 }
 
+/// Makes `names` the names of the file (Excel's own stay as they are).
+pub(super) fn set_names(file: &mut Workbook, names: Vec<gm::DefinedName>) {
+    let sheets = file.sheet_count();
+    // (Excel's own stay where they are.)
+    let mut list: Vec<umya_spreadsheet::DefinedName> = file
+        .defined_names()
+        .iter()
+        .filter(|d| builtin_name(d.name()))
+        .cloned()
+        .collect();
+    for n in names {
+        let mut d = umya_spreadsheet::DefinedName::default();
+        d.set_name(n.name);
+        d.set_text(fmla::text_to_file(&n.formula));
+        d.set_hidden(n.hidden);
+        if let Some(s) = n.scope.filter(|s| *s < sheets) {
+            d.set_local_sheet_id(s as u32);
+        }
+        list.push(d);
+    }
+    file.set_defined_names(list);
+}
+
+/// The names of the file put into the workbook's list, each with its sheet: they keep their
+/// sheets when the sheets are put in another order.
+pub(super) fn settle_names(file: &mut Workbook) {
+    let names = names_of(file);
+    set_names(file, names);
+}
+
 impl Book {
+    /// What the arrays of a sheet spill.
+    pub(super) fn spills(&self, si: usize) -> Option<&Spills> {
+        Some(self.file.sheet_collection().get(si)?.spills())
+    }
+
+    /// Forgets what the arrays of a sheet spill: it is laid out again when they are calculated.
+    pub(super) fn clear_spills(&mut self, si: usize) {
+        if let Some(ws) = self.file.sheet_collection_mut().get_mut(si) {
+            ws.spills_mut().clear();
+        }
+    }
+
     /// What the file has besides its cells, as the engine is answered: the sheets, the names,
     /// the tables, the hidden rows and columns.
     pub(super) fn about(&self) -> Info<'_> {
@@ -154,26 +169,7 @@ impl Book {
 
     /// Makes `names` the names of the workbook (Excel's own stay as they are).
     pub(super) fn set_defined(&mut self, names: Vec<gm::DefinedName>) {
-        let sheets = self.file.sheet_count();
-        // (Excel's own stay where they are.)
-        let mut list: Vec<umya_spreadsheet::DefinedName> = self
-            .file
-            .defined_names()
-            .iter()
-            .filter(|d| builtin_name(d.name()))
-            .cloned()
-            .collect();
-        for n in names {
-            let mut d = umya_spreadsheet::DefinedName::default();
-            d.set_name(n.name);
-            d.set_text(fmla::text_to_file(&n.formula));
-            d.set_hidden(n.hidden);
-            if let Some(s) = n.scope.filter(|s| *s < sheets) {
-                d.set_local_sheet_id(s as u32);
-            }
-            list.push(d);
-        }
-        self.file.set_defined_names(list);
+        set_names(&mut self.file, names);
     }
 
     /// Checks that there is a [`Beside`] for each sheet of the file.

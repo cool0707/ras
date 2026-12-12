@@ -1,62 +1,56 @@
-//! The cells of the workbook for the formula engine, and how the stand-in stores them.
+//! The cells of the workbook as the stand-in reads and writes them.
 //!
-//! The file (`umya_spreadsheet::Workbook`) holds the cells, and the engine reads and writes them
-//! there through `spreadsheet_calc` (spreadsheet-core's adapter, which xljs shares): what a
-//! stored cell is, how values and errors go into the cells and come back, the parsed formula
-//! kept with each formula the engine calculates, and what is asked of the workbook besides its
-//! cells are that crate's. What is here is the stand-in's own: which fields of [`Book`] the
-//! engine is handed, and the reads and writes of cells the stand-in does itself.
-//!
-//! * The cells an array spills into hold nothing in the file while the workbook is open: their
-//!   values are kept beside the file (`Beside::spills`), and are written into the file when it
-//!   is saved (`Book::store`) and taken out again after.
-//! * The text of a parsed formula in the file is the one read or entered; it is written again
-//!   from the parsed formula when the file is saved, since how it is saved (as a dynamic array
-//!   or not) depends on what it spills. `Workbook::edit_lines` leaves such formulas alone.
-//! * The errors a file cannot hold (`#SPILL!`, `#CALC!`, a circular reference) are kept beside
-//!   the cells (`Book::extra`): the file has what they are saved as.
+//! The file (`umya_spreadsheet::Workbook`) holds the workbook, and what the formula engine
+//! keeps of it too: the results in the cells (an error a file cannot hold as the error it is),
+//! the parsed formula with each formula the engine calculates, what the arrays spill with each
+//! sheet. The engine reads and writes it through `spreadsheet_calc` (spreadsheet-core's adapter,
+//! which xljs shares). What is here is the stand-in's own: the reads and writes of cells its
+//! methods make (a cell entered, emptied, moved), which share the trees of the formulas of one
+//! shape (`Book::shapes`) and give a new cell the format of its row or column.
 
 use std::sync::{Arc, LazyLock};
 
-use gridcraft_calc::{BookRead, BookWrite, Calc};
-use gridcraft_core::{CellError, CellRef, RangeRef, Value};
+use gridcraft_calc::{BookRead, Calc};
+use gridcraft_core::{CellRef, RangeRef, Value};
 use gridcraft_model as gm;
-use umya_spreadsheet::Cell;
 
-use super::beside::Beside;
 use super::{Book, at_of, coord};
 
 pub(super) use spreadsheet_calc::{
-    WHOLE, file_formula, kept, parsed, parsed_arc, set_raw, share, value_of,
+    GridRef, WHOLE, file_formula, kept, parsed, parsed_arc, set_raw, share, value_of,
 };
 
-/// The cells of the workbook for the engine, to read only.
-pub(super) type GridRef<'a> = spreadsheet_calc::GridRef<'a, Beside>;
-
-/// A stored cell, taken out of the file: what `gm::Sheet::cell` gave.
-#[inline]
-fn taken(c: &Cell, special: Option<CellError>) -> Option<gm::Cell> {
-    let formula = parsed_arc(c);
-    let value = value_of(c, special);
-    if formula.is_none() && value.is_empty() {
-        return None;
-    }
-    Some(gm::Cell {
-        value,
-        formula,
-        ..Default::default()
-    })
+/// What a cell holds, out of the workbook: its value, and the formula the engine calculates
+/// there. What the stand-in moves when it moves cells (a sort, a cut, an undo), and gives when
+/// it enters one.
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct Held {
+    pub value: Value,
+    pub formula: Option<Arc<gm::Formula>>,
 }
 
-/// The cells of the workbook for the engine, beside the fields of `$book` it does not borrow
-/// (the calculation, the names of saved formulas...).
+impl Held {
+    /// A constant.
+    pub fn value(value: Value) -> Held {
+        Held {
+            value,
+            formula: None,
+        }
+    }
+
+    /// What a cell of the file holds. None: it is not a stored cell (it has only a format).
+    #[inline]
+    fn of(c: &umya_spreadsheet::Cell) -> Option<Held> {
+        let (value, formula) = (value_of(c), parsed_arc(c));
+        (formula.is_some() || !value.is_empty()).then_some(Held { value, formula })
+    }
+}
+
+/// The cells of the workbook for the engine to calculate, beside the fields of `$book` it does
+/// not borrow (the calculation, the names of saved formulas...).
 macro_rules! grid {
     ($book:expr) => {
-        spreadsheet_calc::Grid {
-            book: &mut $book.file,
-            sheets: &mut $book.sheets[..],
-            errors: &mut $book.extra,
-        }
+        spreadsheet_calc::Grid(&mut $book.file)
     };
 }
 pub(super) use grid;
@@ -64,11 +58,7 @@ pub(super) use grid;
 /// The same to read only.
 macro_rules! view {
     ($book:expr) => {
-        spreadsheet_calc::GridRef {
-            book: &$book.file,
-            sheets: &$book.sheets[..],
-            errors: &$book.extra,
-        }
+        spreadsheet_calc::GridRef(&$book.file)
     };
 }
 pub(super) use view;
@@ -102,9 +92,8 @@ impl Book {
 
     /// The stored cell at `at` (its value, and the formula the engine calculates).
     #[inline]
-    pub(super) fn stored(&self, si: usize, at: CellRef) -> Option<gm::Cell> {
-        let c = self.file.sheet_collection().get(si)?.cell(coord(at))?;
-        taken(c, self.extra.get(si, at))
+    pub(super) fn stored(&self, si: usize, at: CellRef) -> Option<Held> {
+        Held::of(self.file.sheet_collection().get(si)?.cell(coord(at))?)
     }
 
     /// The formula the engine calculates at `at`.
@@ -146,7 +135,7 @@ impl Book {
             |col, row, cell| {
                 let at = CellRef::new(row - 1, col - 1);
                 let formula = parsed(cell);
-                let value = value_of(cell, self.extra.get(si, at));
+                let value = value_of(cell);
                 if formula.is_some() || !value.is_empty() {
                     f(at, &value, formula);
                 }
@@ -156,7 +145,7 @@ impl Book {
     }
 
     /// The stored cells of `r`, row by row.
-    pub(super) fn stored_in(&self, si: usize, r: RangeRef) -> Vec<(CellRef, gm::Cell)> {
+    pub(super) fn stored_in(&self, si: usize, r: RangeRef) -> Vec<(CellRef, Held)> {
         let mut out = Vec::new();
         let Some(ws) = self.file.sheet_collection().get(si) else {
             return out;
@@ -167,9 +156,8 @@ impl Book {
             r.start.col + 1,
             r.end.col.saturating_add(1),
             |col, row, cell| {
-                let at = CellRef::new(row - 1, col - 1);
-                if let Some(c) = taken(cell, self.extra.get(si, at)) {
-                    out.push((at, c));
+                if let Some(c) = Held::of(cell) {
+                    out.push((CellRef::new(row - 1, col - 1), c));
                 }
                 true
             },
@@ -178,7 +166,7 @@ impl Book {
     }
 
     /// The stored cells of the sheet, row by row.
-    pub(super) fn stored_all(&self, si: usize) -> Vec<(CellRef, gm::Cell)> {
+    pub(super) fn stored_all(&self, si: usize) -> Vec<(CellRef, Held)> {
         self.stored_in(si, WHOLE)
     }
 
@@ -216,9 +204,8 @@ impl Book {
 
     /// Stores a cell: its value, and its formula (none: a constant, and a formula the file had
     /// there is gone). A cell the file does not have yet gets the format of its row or column.
-    pub(super) fn store_cell(&mut self, si: usize, at: CellRef, cell: gm::Cell) {
+    pub(super) fn store_cell(&mut self, si: usize, at: CellRef, cell: Held) {
         self.inherit_style(si, at);
-        self.extra.note(si, at, &cell.value);
         let Ok(ws) = self.file.sheet_mut(si) else {
             return;
         };
@@ -237,20 +224,13 @@ impl Book {
 
     /// Stores a constant ([`Book::store_cell`]).
     pub(super) fn store_value(&mut self, si: usize, at: CellRef, v: Value) {
-        self.store_cell(si, at, gm::Cell::value(v));
-    }
-
-    /// Gives the stored cell at `at` another value and leaves its formula, the one of the file
-    /// that the engine does not calculate too. False: no cell is stored there.
-    pub(super) fn set_result(&mut self, si: usize, at: CellRef, v: Value) -> bool {
-        grid!(self).set_value(si, at, v).is_some()
+        self.store_cell(si, at, Held::value(v));
     }
 
     /// Writes what the cell at `at` holds and leaves its formula, the one of the file that the
     /// engine does not calculate too; the cell is made when the file has none.
     pub(super) fn put_raw(&mut self, si: usize, at: CellRef, v: Value) {
         self.inherit_style(si, at);
-        self.extra.note(si, at, &v);
         if let Ok(ws) = self.file.sheet_mut(si) {
             set_raw(ws.cell_mut(coord(at)), &v);
         }
@@ -314,23 +294,15 @@ impl Book {
         Some(old)
     }
 
-    /// Empties the cell at `at` (its format stays) and returns what was stored there.
-    pub(super) fn unstore(&mut self, si: usize, at: CellRef) -> Option<gm::Cell> {
-        let special = self.extra.remove(si, at);
+    /// Empties the cell at `at` (its format stays) and returns what was stored there. A cell
+    /// that has nothing left, no format either, is no longer one of the sheet's.
+    pub(super) fn unstore(&mut self, si: usize, at: CellRef) -> Option<Held> {
         let ws = self.file.sheet_mut(si).ok()?;
-        let c = ws.existing_cell_mut(coord(at))?;
-        let old = taken(c, special);
-        c.cell_value_mut().set_blank();
-        // A cell that has nothing left, no format either, is no longer one of the sheet's (as
-        // a cell the file never had: it does not count for the used range).
-        if *c.style() == umya_spreadsheet::Style::default() && c.hyperlink().is_none() {
-            ws.remove_cell(coord(at));
-        }
-        old
+        spreadsheet_calc::take(ws, at).map(|(value, formula)| Held { value, formula })
     }
 
     /// Empties the cells of `r` and returns what was stored there, row by row.
-    pub(super) fn unstore_range(&mut self, si: usize, r: RangeRef) -> Vec<(CellRef, gm::Cell)> {
+    pub(super) fn unstore_range(&mut self, si: usize, r: RangeRef) -> Vec<(CellRef, Held)> {
         let cells = self.stored_in(si, r);
         for (at, _) in &cells {
             self.unstore(si, *at);

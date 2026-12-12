@@ -1193,7 +1193,7 @@ fn method_call(b: &mut Book, method: &str, args: &[Json]) -> Result<Json> {
             b.set_manual(a.b(0));
             none
         }
-        "savedManual" => Ok(json!(b.saved_manual())),
+        "savedManual" => Ok(json!(b.manual())),
         "recalculate" => {
             b.recalculate();
             none

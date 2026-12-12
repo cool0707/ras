@@ -754,7 +754,7 @@ impl Book {
         }
 
         // This workbook, as its file has it.
-        let manual = self.manual;
+        let manual = self.manual();
         let folder = self.links.folder().map(str::to_string);
         let bytes = self.to_bytes()?;
         let mut dst = umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(&bytes[..]))
@@ -875,7 +875,6 @@ impl Book {
             )
         })?;
         let mut book = Book::open_bytes_as(&out, false)?;
-        book.manual = manual;
         book.rebuild_all();
         if let Some(f) = folder {
             book.set_folder(&f);
@@ -930,7 +929,6 @@ impl Book {
     fn link_left(&mut self, sis: &[usize], to: &LinkTo, sheets: &[String], news: &[String]) {
         self.flush();
         self.store();
-        self.unspill();
         let (m, _) = self.link_number(to);
         let moved: HashMap<String, String> = sis
             .iter()

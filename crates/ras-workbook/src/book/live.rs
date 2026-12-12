@@ -2,6 +2,7 @@
 //! which cells an edit changed ([`Book::take_changes`]), and the cells of a range as they were
 //! before one, to put them back ([`Book::save_cells`], [`Book::restore_cells`]).
 
+use super::grid::Held;
 use super::*;
 use umya_spreadsheet::Style;
 
@@ -102,7 +103,7 @@ impl SavedStyles {
 pub struct Saved {
     si: usize,
     range: RangeRef,
-    model: Vec<(CellRef, gm::Cell)>,
+    model: Vec<(CellRef, Held)>,
     file: Vec<Cell>,
 }
 
@@ -583,7 +584,6 @@ impl Book {
         let mut written: Vec<CellRef> = Vec::new();
         let mut drawn: Vec<CellRef> = self.file_cells_in(si, range);
         for at in self.stored_at(si, range) {
-            self.extra.note(si, at, &Value::Empty);
             written.push(at);
         }
         // (The cells of the file hold what was stored: values, and formulas as parsed.)
@@ -596,8 +596,7 @@ impl Book {
                 ws.set_cell(c);
             }
         }
-        for (at, cell) in model {
-            self.extra.note(si, at, &cell.value);
+        for (at, _) in model {
             written.push(at);
         }
         written.sort_by_key(|at| (at.row, at.col));

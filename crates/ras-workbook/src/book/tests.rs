@@ -1056,6 +1056,30 @@ fn formats_are_kept_and_saved() {
 }
 
 #[test]
+fn manual_calculation_is_the_workbooks_and_an_array_entered_spills() {
+    let mut b = grid();
+    b.set_manual(true);
+    b.set_formulas(0, rng("H1"), &[vec![text("=SEQUENCE(2)*B3")]], true)
+        .unwrap();
+    // The formula entered is worked out, and spills; what reads a cell written since waits.
+    assert_eq!(read(&mut b, "H2", Read::Value), num(64.0));
+    put(&mut b, "B3", num(1.0));
+    assert_eq!(read(&mut b, "H2", Read::Value), num(64.0));
+    b.recalculate();
+    assert_eq!(read(&mut b, "H2", Read::Value), num(2.0));
+    // The mode is saved with the workbook, and what was spilled as cells.
+    let bytes = b.to_bytes().unwrap();
+    assert_eq!(read(&mut b, "H2", Read::Value), num(2.0));
+    let mut again = Book::open_bytes(&bytes).unwrap();
+    assert!(again.manual());
+    assert_eq!(read(&mut again, "H2", Read::Value), num(2.0));
+    put(&mut again, "B3", num(5.0));
+    assert_eq!(read(&mut again, "H2", Read::Value), num(2.0));
+    again.set_manual(false);
+    assert_eq!(read(&mut again, "H2", Read::Value), num(10.0));
+}
+
+#[test]
 fn manual_calculation_waits_for_calculate() {
     let mut b = grid();
     assert_eq!(read(&mut b, "E2", Read::Value), num(64.0));

@@ -134,10 +134,8 @@ impl Book {
                 self.set_parsed(si, at, Arc::new(f));
             }
         }
-        if let Some(sh) = self.sheets.get_mut(si) {
-            // What formulas spilled is laid out again when they are calculated.
-            sh.spills.clear();
-        }
+        // What formulas spilled is laid out again when they are calculated.
+        self.clear_spills(si);
         // The filter, with the columns it filters by.
         let filter = self.filter(si).map(|f| {
             let first = |range: RangeRef| CellRef::new(range.start.row, range.start.col);
