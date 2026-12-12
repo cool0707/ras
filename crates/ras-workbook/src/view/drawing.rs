@@ -18,33 +18,22 @@ use umya_spreadsheet::drawingml::EMU_PT;
 use umya_spreadsheet::drawingml::anchor::{Anchor, Xfrm, anchor_of, xfrm};
 use umya_spreadsheet::drawingml::color::{alpha_of, color_of, fill_color, style_ref};
 use umya_spreadsheet::drawingml::geometry as geom;
-use umya_spreadsheet::drawingml::model::{RelatedPart, Relationships, Target};
+use umya_spreadsheet::drawingml::model::SheetDrawing;
 use umya_spreadsheet::drawingml::package::Package;
 
 use super::controls::{self, Controls};
-use super::xml::{Node, parse};
-
-/// The name of the sheet's drawing among the [`Parts`] (its relationships are under it).
-const DRAWING: &str = "drawing";
+use super::xml::Node;
 
 /// The drawings of a sheet (shapes, pictures, charts, controls, embedded objects) as its
-/// workbook's model has them now: its drawing and its VML drawing as the model would write
-/// them, the parts they refer to (pictures, charts, the data and the drawings of diagrams)
-/// with their relationships, its controls, the theme's colours. Read from the model itself
+/// workbook's model has them now: its drawing with the parts it refers to (pictures, charts,
+/// the data and the drawings of diagrams), as umya-spreadsheet's `SheetDrawing` reads them,
+/// its VML drawing as the model would write it, its controls. Read from the model itself
 /// (`drawingml::model`, `drawingml::controls::controls_of`): no part is written. Nothing of the
 /// model is borrowed (the workbook calculates while its objects are drawn).
 #[derive(Default, Debug)]
 pub struct Parts {
-    /// `xdr:wsDr`.
-    drawing: Option<Node>,
+    sheet: SheetDrawing,
     vml: Option<Node>,
-    /// The parts referred to, by the names they have in the model (a picture's:
-    /// `xl/media/image1.png`).
-    files: HashMap<String, Vec<u8>>,
-    /// The relationships of the drawing (under [`DRAWING`]) and of the parts: id -> (type,
-    /// part).
-    rels: HashMap<String, HashMap<String, (String, String)>>,
-    theme: HashMap<String, String>,
     pub(crate) controls: controls::Read,
 }
 
@@ -53,14 +42,9 @@ impl Parts {
     /// (`Workbook::theme_colors`).
     pub fn of(ws: &umya_spreadsheet::Worksheet, theme: &HashMap<String, String>) -> Parts {
         let mut parts = Parts {
-            theme: theme.clone(),
+            sheet: SheetDrawing::of(ws, theme),
             ..Default::default()
         };
-        if let Some(d) = ws.drawing_parts() {
-            let rels = parts.take(d.relationships);
-            parts.rels.insert(DRAWING.into(), rels);
-            parts.drawing = Some(d.tree);
-        }
         parts.vml = ws.vml_tree();
         parts.controls = controls::Read::of(ws, parts.vml.as_ref());
         // The pictures shown in place of controls and embedded objects.
@@ -69,56 +53,25 @@ impl Parts {
                 continue;
             };
             let part = format!("xl/media/{name}");
-            if !parts.files.contains_key(&part) {
+            if parts.sheet.bytes(&part).is_none() {
                 let Some(data) = ws.picture(&name) else {
                     continue;
                 };
-                parts.files.insert(part.clone(), data.into_owned());
+                parts.sheet.add_part(&part, data.into_owned());
             }
             c.image = Some(part);
         }
         parts
     }
 
-    /// Takes the parts the relationships `rels` go to: id -> (type, the name of the part).
-    fn take(&mut self, rels: Relationships) -> HashMap<String, (String, String)> {
-        let mut out = HashMap::new();
-        for (id, r) in rels {
-            // (An address outside the workbook is not drawn.)
-            let Target::Part(part) = r.target else {
-                continue;
-            };
-            out.insert(id, (r.rel_type, self.put(part)));
-        }
-        out
-    }
-
-    /// Takes `part` with the parts it refers to: the name it is under (its own, or its own
-    /// after a number when another part has that name).
-    fn put(&mut self, part: RelatedPart) -> String {
-        let (mut name, mut n) = (part.name.clone(), 0);
-        while self.files.get(&name).is_some_and(|d| *d != *part.data) {
-            n += 1;
-            name = format!("{n}/{}", part.name);
-        }
-        if !self.files.contains_key(&name) {
-            self.files.insert(name.clone(), part.data.into_owned());
-            let rels = self.take(part.relationships);
-            if !rels.is_empty() {
-                self.rels.insert(name.clone(), rels);
-            }
-        }
-        name
-    }
-
     pub(crate) fn bytes(&self, part: &str) -> Option<&[u8]> {
-        self.files.get(part).map(Vec::as_slice)
+        self.sheet.bytes(part)
     }
 
     /// The sheet's drawing (`xdr:wsDr`) and its relationships.
     #[allow(clippy::type_complexity)]
     fn drawing(&self) -> Option<(&Node, HashMap<String, (String, String)>)> {
-        Some((self.drawing.as_ref()?, self.rels(DRAWING)))
+        Some((self.sheet.drawing()?, self.sheet.drawing_rels()))
     }
 }
 
@@ -126,15 +79,15 @@ impl Parts {
 /// (the colours of a chart).
 impl Package for Parts {
     fn xml(&self, part: &str) -> Option<Node> {
-        parse(self.files.get(part)?)
+        self.sheet.xml(part)
     }
 
     fn rels(&self, part: &str) -> HashMap<String, (String, String)> {
-        self.rels.get(part).cloned().unwrap_or_default()
+        self.sheet.rels(part)
     }
 
     fn theme_colors(&self) -> HashMap<String, String> {
-        self.theme.clone()
+        self.sheet.theme_colors()
     }
 }
 
@@ -1961,6 +1914,7 @@ fn reflect_css(fx: Option<&Node>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view::xml::parse;
 
     fn ctx<'a>(
         parts: &'a Parts,
@@ -1991,14 +1945,9 @@ mod tests {
     #[test]
     fn svg_picture() {
         let svg = br#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="20px" height="10"><rect width="20" height="10"/></svg>"#;
-        let files = HashMap::from([
-            ("xl/media/image1.png".to_string(), b"PNG".to_vec()),
-            ("xl/media/image2.svg".to_string(), svg.to_vec()),
-        ]);
-        let parts = Parts {
-            files,
-            ..Default::default()
-        };
+        let mut parts = Parts::default();
+        parts.sheet.add_part("xl/media/image1.png", b"PNG".to_vec());
+        parts.sheet.add_part("xl/media/image2.svg", svg.to_vec());
         let (ids, images) = (Cell::new(0), RefCell::new(Images::default()));
         let rels = HashMap::from([
             (
@@ -2474,6 +2423,7 @@ fn object_entry(
 #[cfg(test)]
 mod shape_tests {
     use super::*;
+    use crate::view::xml::parse;
 
     #[test]
     fn a_group_lists_its_pictures() {
