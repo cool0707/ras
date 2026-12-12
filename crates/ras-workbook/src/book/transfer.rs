@@ -317,16 +317,17 @@ impl Book {
     }
 
     /// The name `name` as a formula on sheet `si` sees it: the sheet's own, else the workbook's.
-    fn name_seen(&self, name: &str, si: usize) -> Option<&gridcraft_model::DefinedName> {
+    fn name_seen(&self, name: &str, si: usize) -> Option<gridcraft_model::DefinedName> {
         let names = self.defined();
-        names
+        let at = names
             .iter()
-            .find(|n| n.scope == Some(si) && same_name(&n.name, name))
+            .position(|n| n.scope == Some(si) && same_name(&n.name, name))
             .or_else(|| {
                 names
                     .iter()
-                    .find(|n| n.scope.is_none() && same_name(&n.name, name))
-            })
+                    .position(|n| n.scope.is_none() && same_name(&n.name, name))
+            })?;
+        names.into_iter().nth(at)
     }
 
     /// Whether a formula of sheet `si` uses a link to another workbook.
@@ -672,8 +673,8 @@ impl Book {
 
         // The sheets as the file has them, their references to themselves and to each other
         // made the copies', those to the other sheets the link's.
-        let src = umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(data))
-            .map_err(open_err)?;
+        let src =
+            umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(data)).map_err(open_err)?;
         let mut sheets = Vec::new();
         for (j, &si) in sis.iter().enumerate() {
             let mut ws = src
@@ -702,14 +703,8 @@ impl Book {
             }
             if let Some(v) = ws.data_validations_2010_mut() {
                 v.data_validation_list_mut().retain(|d| {
-                    let f1 = d
-                        .formula1()
-                        .map(|f| f.value().text())
-                        .unwrap_or_default();
-                    let f2 = d
-                        .formula2()
-                        .map(|f| f.value().text())
-                        .unwrap_or_default();
+                    let f1 = d.formula1().map(|f| f.value().text()).unwrap_or_default();
+                    let f2 = d.formula2().map(|f| f.value().text()).unwrap_or_default();
                     !file_formula_elsewhere(&f1, &members) && !file_formula_elsewhere(&f2, &members)
                 });
                 if v.data_validation_list().is_empty() {
@@ -921,7 +916,7 @@ impl Book {
             self.link_left(&sis, to, sheets, news);
         }
         for &si in sis.iter().rev() {
-            let mut names = self.defined().to_vec();
+            let mut names = self.defined();
             names.retain(|n| n.scope != Some(si));
             self.set_defined(names);
             self.delete_sheet(si)?;
@@ -975,7 +970,7 @@ impl Book {
             }
         }
         let mut names_changed = false;
-        let mut defined = self.defined().to_vec();
+        let mut defined = self.defined();
         for d in &mut defined {
             if d.scope.is_some_and(|s| sis.contains(&s)) {
                 continue;

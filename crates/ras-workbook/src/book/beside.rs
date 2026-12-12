@@ -1,28 +1,30 @@
-//! What the workbook keeps beside its file, and what it reads of the file for the formula
-//! engine.
+//! What the workbook keeps beside its file, and what the stand-in reads of the file besides its
+//! cells.
 //!
 //! The file (`umya_spreadsheet::Workbook`) holds the workbook: its sheets and their order and
 //! names, the defined names, the tables, the merged cells, the filters, the hidden rows and
-//! columns. Nothing of that is kept twice. What is kept here, for each sheet in the order of
-//! the file's, is what the file has no place for:
+//! columns. Nothing of that is kept twice: the formula engine is answered from the file
+//! (`spreadsheet_calc::Info`), and what the stand-in reads of it (the merged cells, the filter
+//! with what it filters by, the names as a list) is made from the file when asked. What is kept
+//! here, for each sheet in the order of the file's, is what the file has no place for:
 //!
 //! * an id of the sheet that stays its own while the workbook is open (the sheets are
 //!   renamed, moved and deleted);
 //! * what dynamic arrays spill (the engine's, written into the cells when the file is saved:
-//!   `grid`);
-//! * the merged cells, the filter and the tables as the engine and the stand-in read them
-//!   ([`Shape`]): made from the file when asked and thrown away when the file's change
-//!   ([`Book::reshaped`]). The names likewise ([`Book::names`], [`Book::renamed`]).
+//!   `grid`).
 
-use std::collections::{BTreeMap, HashSet};
-use std::sync::OnceLock;
+use std::borrow::{Borrow, BorrowMut};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use gridcraft_core::{CellRef, RangeRef, Value};
+use gridcraft_core::RangeRef;
 use gridcraft_model as gm;
+use spreadsheet_calc::{Info, Spills};
 use umya_spreadsheet::Workbook;
 
 use super::{Book, file_criterion, fmla};
+
+pub(super) use spreadsheet_calc::builtin_name;
 
 /// The next id of a sheet; 0 is never given.
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -31,20 +33,15 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 pub(super) struct Beside {
     /// The sheet's own id while the workbook is open.
     pub uid: u64,
-    /// The values dynamic arrays spilled, by cell (their first cells have their own).
-    pub spill: BTreeMap<CellRef, Value>,
-    /// The range each array spills into, by its first cell.
-    pub spill_ranges: BTreeMap<CellRef, RangeRef>,
-    shape: OnceLock<Shape>,
+    /// What dynamic arrays spill on the sheet.
+    pub spills: Spills,
 }
 
 impl Beside {
     pub fn new() -> Beside {
         Beside {
             uid: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-            spill: BTreeMap::new(),
-            spill_ranges: BTreeMap::new(),
-            shape: OnceLock::new(),
+            spills: Spills::default(),
         }
     }
 
@@ -52,55 +49,21 @@ impl Beside {
     pub fn copy(&self) -> Beside {
         Beside {
             uid: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-            spill: self.spill.clone(),
-            spill_ranges: self.spill_ranges.clone(),
-            shape: OnceLock::new(),
-        }
-    }
-
-    /// The first cell of the array that spills into `c`.
-    pub fn spill_anchor(&self, c: CellRef) -> Option<CellRef> {
-        self.spill_ranges
-            .iter()
-            .find(|(anchor, range)| **anchor != c && range.contains(c))
-            .map(|(anchor, _)| *anchor)
-    }
-
-    /// Takes away what `area` spilled.
-    pub fn clear_spill(&mut self, area: RangeRef) {
-        if area.count() <= self.spill.len() as u64 {
-            for at in area.iter() {
-                self.spill.remove(&at);
-            }
-        } else {
-            self.spill.retain(|at, _| !area.contains(*at));
+            spills: self.spills.clone(),
         }
     }
 }
 
-/// What a sheet of the file has besides its cells that formulas and the stand-in read often,
-/// in the engine's terms.
-#[derive(Default)]
-pub(super) struct Shape {
-    pub merges: Vec<RangeRef>,
-    /// The sheet's filter, with what it filters by. A column that filters by something the
-    /// file's reader does not tell (dates grouped, a dynamic filter) stands as one that shows
-    /// no value: the rows it hides are filtered rows all the same.
-    pub filter: Option<gm::AutoFilter>,
-    pub tables: Vec<gm::Table>,
+/// (The engine's adapter reads and writes the spills of each sheet: `spreadsheet_calc::Grid`.)
+impl Borrow<Spills> for Beside {
+    fn borrow(&self) -> &Spills {
+        &self.spills
+    }
 }
 
-impl Shape {
-    /// Whether a hidden row is one a filter hides: below the headings of the sheet's filter
-    /// while it filters, or a row of a table that does. Other rows were hidden by hand.
-    pub fn filters_row(&self, row: u32) -> bool {
-        self.filter.as_ref().is_some_and(|f| {
-            !f.criteria.is_empty() && row > f.range.start.row && row <= f.range.end.row
-        }) || self.tables.iter().any(|t| {
-            !t.filter.is_empty()
-                && t.data_range()
-                    .is_some_and(|r| row >= r.start.row && row <= r.end.row)
-        })
+impl BorrowMut<Spills> for Beside {
+    fn borrow_mut(&mut self) -> &mut Spills {
+        &mut self.spills
     }
 }
 
@@ -115,104 +78,37 @@ fn unknown() -> Vec<(u32, gm::FilterCriterion)> {
     )]
 }
 
-/// The shape of the sheet `si` of the file.
-fn shape_of(file: &Workbook, si: usize) -> Shape {
-    let Ok(ws) = file.sheet(si) else {
-        return Shape::default();
-    };
-    let range = |s: &str| RangeRef::parse(&s.replace('$', ""));
-    let merges = ws
-        .merge_cells()
+/// The filter of the sheet `si` of the file, with what it filters by. A column that filters by
+/// something the file's reader does not tell (dates grouped, a dynamic filter) stands as one
+/// that shows no value: the rows it hides are filtered rows all the same.
+fn filter_of(file: &Workbook, si: usize) -> Option<gm::AutoFilter> {
+    let f = file.sheet(si).ok()?.auto_filter()?;
+    let range = spreadsheet_calc::range_of(f.range())?;
+    let mut criteria: Vec<(u32, gm::FilterCriterion)> = f
+        .filter_columns()
         .iter()
-        .filter_map(|m| range(&m.range()))
+        .filter_map(|c| Some((c.column_id(), file_criterion(file, c.criteria()?)?)))
         .collect();
-    let filter = ws
-        .auto_filter()
-        .and_then(|f| Some((f, range(&f.range().range())?)))
-        .map(|(f, r)| {
-            let mut criteria: Vec<(u32, gm::FilterCriterion)> = f
-                .filter_columns()
-                .iter()
-                .filter_map(|c| Some((c.column_id(), file_criterion(file, c.criteria()?)?)))
-                .collect();
-            if criteria.is_empty() && f.filter_columns().iter().any(|c| c.is_filtered()) {
-                criteria = unknown();
-            }
-            gm::AutoFilter { range: r, criteria }
-        });
-    let tables = ws
-        .tables()
-        .iter()
-        .filter(|t| t.is_ok())
-        .map(|t| {
-            let (a, z) = t.area();
-            let r = RangeRef::new(
-                CellRef::new(a.row_num() - 1, a.col_num() - 1),
-                CellRef::new(z.row_num() - 1, z.col_num() - 1),
-            );
-            gm::Table {
-                name: (if t.display_name().is_empty() {
-                    t.name()
-                } else {
-                    t.display_name()
-                })
-                .to_string(),
-                range: r,
-                header_row: true,
-                totals_row: t.totals_row_shown() || t.totals_row_count() > 0,
-                columns: t
-                    .columns()
-                    .iter()
-                    .map(|c| gm::TableColumn {
-                        name: c.name().to_string(),
-                    })
-                    .collect(),
-                filter: if t
-                    .auto_filter()
-                    .filter_columns()
-                    .iter()
-                    .any(|c| c.is_filtered())
-                {
-                    unknown()
-                } else {
-                    Vec::new()
-                },
-            }
-        })
-        .collect();
-    Shape {
-        merges,
-        filter,
-        tables,
+    if criteria.is_empty() && spreadsheet_calc::filters(f) {
+        criteria = unknown();
     }
+    Some(gm::AutoFilter { range, criteria })
 }
 
-/// Whether a name of the file is one of Excel's own (the print area, the print titles, ...).
-pub(super) fn builtin_name(name: &str) -> bool {
-    name.to_ascii_lowercase().starts_with("_xlnm.")
-}
-
-/// The names of the file as the engine reads them (Excel's own are not names to it).
+/// The names of the file as a list the stand-in reads and edits (Excel's own are not in it; of
+/// two names of one sheet that are the same, the first).
 fn names_of(file: &Workbook) -> Vec<gm::DefinedName> {
-    let sheets = file.sheet_collection();
     let mut seen: HashSet<(String, Option<usize>)> = HashSet::new();
-    let list = file.defined_names().iter().map(|d| {
-        let scope = d
-            .has_local_sheet_id()
-            .then(|| d.local_sheet_id() as usize)
-            .filter(|s| *s < sheets.len());
-        (scope, d)
-    });
     let mut names = Vec::new();
-    for (scope, d) in list {
+    for (scope, d) in spreadsheet_calc::names(file) {
         let name = d.name();
-        if name.is_empty() || builtin_name(name) || !seen.insert((name.to_lowercase(), scope)) {
+        if !seen.insert((name.to_lowercase(), scope)) {
             continue;
         }
         names.push(gm::DefinedName {
             name: name.to_string(),
             scope,
-            formula: fmla::from_file(&d.text()),
+            formula: spreadsheet_calc::name_formula(d),
             comment: String::new(),
             hidden: d.hidden(),
         });
@@ -220,123 +116,40 @@ fn names_of(file: &Workbook) -> Vec<gm::DefinedName> {
     names
 }
 
-/// The sheets and the names of a workbook for who reads them while its cells are borrowed
-/// (`grid`): what [`Book`] answers itself otherwise.
-#[derive(Clone, Copy)]
-pub(super) struct About<'a> {
-    pub file: &'a Workbook,
-    pub sheets: &'a [Beside],
-    pub names: &'a OnceLock<Vec<gm::DefinedName>>,
-}
-
-impl<'a> About<'a> {
-    pub fn shape(&self, si: usize) -> Option<&'a Shape> {
-        let b = self.sheets.get(si)?;
-        Some(b.shape.get_or_init(|| shape_of(self.file, si)))
-    }
-
-    pub fn names(&self) -> &'a [gm::DefinedName] {
-        self.names.get_or_init(|| names_of(self.file))
-    }
-
-    /// The name `name` as a formula of the sheet `si` reads it: the sheet's own, or the
-    /// workbook's.
-    pub fn name(&self, name: &str, si: usize) -> Option<&'a gm::DefinedName> {
-        let names = self.names();
-        names
-            .iter()
-            .find(|n| n.scope == Some(si) && n.name.eq_ignore_ascii_case(name))
-            .or_else(|| {
-                names
-                    .iter()
-                    .find(|n| n.scope.is_none() && n.name.eq_ignore_ascii_case(name))
-            })
-    }
-
-    pub fn sheet_index(&self, name: &str) -> Option<usize> {
-        self.file
-            .sheet_collection()
-            .iter()
-            .position(|ws| ws.name().eq_ignore_ascii_case(name))
-    }
-
-    /// The table `name`: its sheet and itself.
-    pub fn table(&self, name: &str) -> Option<(usize, &'a gm::Table)> {
-        (0..self.sheets.len()).find_map(|si| {
-            self.shape(si)?
-                .tables
-                .iter()
-                .find(|t| t.name.eq_ignore_ascii_case(name))
-                .map(|t| (si, t))
-        })
-    }
-
-    pub fn row_hidden(&self, si: usize, row: u32) -> bool {
-        self.file.sheet(si).is_ok_and(|ws| {
-            ws.row_dimension(row + 1)
-                .is_some_and(umya_spreadsheet::Row::hidden)
-        })
-    }
-
-    pub fn col_hidden(&self, si: usize, col: u32) -> bool {
-        self.file.sheet(si).is_ok_and(|ws| {
-            ws.column_dimension_by_number(col + 1)
-                .is_some_and(|c| c.hidden())
-        })
-    }
-
-    /// Whether the row is hidden by a filter.
-    pub fn row_filtered(&self, si: usize, row: u32) -> bool {
-        self.row_hidden(si, row) && self.shape(si).is_some_and(|s| s.filters_row(row))
-    }
-}
-
 impl Book {
-    pub(super) fn about(&self) -> About<'_> {
-        About {
-            file: &self.file,
-            sheets: &self.sheets,
-            names: &self.names_read,
-        }
-    }
-
-    /// The merged cells, the filter and the tables of a sheet.
-    pub(super) fn shape(&self, si: usize) -> Option<&Shape> {
-        self.about().shape(si)
+    /// What the file has besides its cells, as the engine is answered: the sheets, the names,
+    /// the tables, the hidden rows and columns.
+    pub(super) fn about(&self) -> Info<'_> {
+        Info(&self.file)
     }
 
     /// The merged cells of a sheet.
-    pub(super) fn merges(&self, si: usize) -> &[RangeRef] {
-        self.shape(si).map_or(&[], |s| &s.merges)
+    pub(super) fn merges(&self, si: usize) -> impl Iterator<Item = RangeRef> + '_ {
+        self.file
+            .sheet_collection()
+            .get(si)
+            .into_iter()
+            .flat_map(spreadsheet_calc::merges)
     }
 
-    /// The filter of a sheet.
-    pub(super) fn filter(&self, si: usize) -> Option<&gm::AutoFilter> {
-        self.shape(si)?.filter.as_ref()
+    /// The ranges of the tables of a sheet.
+    pub(super) fn table_ranges(&self, si: usize) -> impl Iterator<Item = RangeRef> + '_ {
+        self.file
+            .sheet_collection()
+            .get(si)
+            .into_iter()
+            .flat_map(spreadsheet_calc::tables)
+            .map(|(_, t)| spreadsheet_calc::table_range(t))
     }
 
-    /// The merged cells, the filter or the tables of the sheet changed in the file.
-    pub(super) fn reshaped(&mut self, si: usize) {
-        if let Some(b) = self.sheets.get_mut(si) {
-            b.shape = OnceLock::new();
-        }
+    /// The filter of a sheet, with what it filters by.
+    pub(super) fn filter(&self, si: usize) -> Option<gm::AutoFilter> {
+        filter_of(&self.file, si)
     }
 
-    /// Those of every sheet may have.
-    pub(super) fn reshaped_all(&mut self) {
-        for b in &mut self.sheets {
-            b.shape = OnceLock::new();
-        }
-    }
-
-    /// The names of the workbook (without Excel's own), as the engine reads them.
-    pub(super) fn defined(&self) -> &[gm::DefinedName] {
-        self.about().names()
-    }
-
-    /// The names changed in the file.
-    pub(super) fn renamed(&mut self) {
-        self.names_read = OnceLock::new();
+    /// The names of the workbook (without Excel's own), as the file has them now.
+    pub(super) fn defined(&self) -> Vec<gm::DefinedName> {
+        names_of(&self.file)
     }
 
     /// Makes `names` the names of the workbook (Excel's own stay as they are).
@@ -361,35 +174,16 @@ impl Book {
             list.push(d);
         }
         self.file.set_defined_names(list);
-        self.renamed();
     }
 
-    /// Checks that what was read of the file is what the file has now: that nothing changed
-    /// the merged cells, the filters, the tables or the names without saying so.
+    /// Checks that there is a [`Beside`] for each sheet of the file.
     #[cfg(debug_assertions)]
-    pub(super) fn check_read(&self) {
+    pub(super) fn check_beside(&self) {
         assert_eq!(
             self.sheets.len(),
             self.file.sheet_count(),
             "sheets beside the file"
         );
-        for (si, b) in self.sheets.iter().enumerate() {
-            if let Some(read) = b.shape.get() {
-                let now = shape_of(&self.file, si);
-                assert_eq!(
-                    format!("{:?}", (&read.merges, &read.filter, &read.tables)),
-                    format!("{:?}", (&now.merges, &now.filter, &now.tables)),
-                    "the shape read of sheet {si} is not the file's"
-                );
-            }
-        }
-        if let Some(read) = self.names_read.get() {
-            assert_eq!(
-                read,
-                &names_of(&self.file),
-                "the names read are not the file's"
-            );
-        }
     }
 
     /// The id of a sheet that stays its own; 0 for no sheet.

@@ -1425,7 +1425,8 @@ impl Book {
             .sheets
             .get(si)
             .map(|s| {
-                s.spill_ranges
+                s.spills
+                    .spill_ranges
                     .iter()
                     .filter(|(at, r)| {
                         !r.is_single()

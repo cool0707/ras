@@ -5,8 +5,9 @@
 #
 # Cargo.toml patches umya-spreadsheet with spreadsheet-core (the fork of
 # umya-spreadsheet), branch main, which xljs uses too, and takes the formula
-# engine (gridcraft-*, spreadsheet-core's gridcraft/) from the same branch by
-# git. A [patch] in .cargo/config.toml wins over the one in Cargo.toml, so this
+# engine (gridcraft-*, spreadsheet-core's gridcraft/) and the workbook as the
+# engine reads it (spreadsheet-calc, spreadsheet-core's calc/) from the same
+# branch by git. A [patch] in .cargo/config.toml wins over the one in Cargo.toml, so this
 # checks out the same-named branch and appends patches that point at it, and
 # Cargo.lock is updated for them (the builds are --locked). Without such a
 # branch, it warns when Cargo.lock is behind main (run
@@ -40,6 +41,7 @@ if [ "$branch" != "$main" ] && git ls-remote --exit-code --heads "$url" "$branch
     for crate in $crates; do
       echo "$crate = { path = \"$dir/gridcraft/${crate#gridcraft-}\" }"
     done
+    echo "spreadsheet-calc = { path = \"$dir/calc\" }"
   } >> .cargo/config.toml
   cargo update -p umya-spreadsheet -p gridcraft-core
   echo "::notice title=spreadsheet-core::using spreadsheet-core's branch $branch"

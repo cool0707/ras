@@ -197,7 +197,6 @@ impl Book {
                 RangeRef::parse(&m.range().replace('$', "")).is_none_or(|m| !m.intersects(&r))
             });
         }
-        self.reshaped(si);
     }
 
     /// Merges the cells of `r`.
@@ -209,7 +208,6 @@ impl Book {
         if let Ok(ws) = self.file.sheet_mut(si) {
             ws.add_merge_cells(r.a1());
         }
-        self.reshaped(si);
     }
 
     /// `Range.Copy Destination`: the cells of `from` (on sheet `si`) with their formats, into the
@@ -270,13 +268,17 @@ impl Book {
                 e.own = Some(c);
             }
             for (at, v) in sh
+                .spills
                 .spill
                 .range(from.start..=from.end)
                 .filter(|(at, _)| from.contains(**at))
             {
                 // A spilled value is pasted as a value, unless its formula is pasted too (and
                 // spills again).
-                let anchored = sh.spill_anchor(*at).is_some_and(|a| from.contains(a));
+                let anchored = sh
+                    .spills
+                    .spill_anchor(*at)
+                    .is_some_and(|a| from.contains(a));
                 if p.what.values() || !anchored {
                     let e = cells.entry(*at).or_default();
                     e.shown = v.clone();
@@ -722,8 +724,7 @@ impl Book {
             // (Laid out again: what they spilled over is drawn again.)
             self.log_spills(i);
             if let Some(sh) = self.sheets.get_mut(i) {
-                sh.spill.clear();
-                sh.spill_ranges.clear();
+                sh.spills.clear();
             }
         }
         self.pending.clear();

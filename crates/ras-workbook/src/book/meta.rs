@@ -16,7 +16,6 @@ impl Book {
             return;
         };
         *ws.tables_mut() = new.tables().to_vec();
-        self.relayout(si);
         self.names = Names::default();
         self.rebuild_values();
     }
@@ -132,7 +131,7 @@ impl Book {
         if !names {
             return false;
         }
-        let before = self.defined().to_vec();
+        let before = self.defined();
         self.file
             .set_defined_names(fresh.file.defined_names().to_vec());
         let same = before.len() == fresh.defined().len()
@@ -140,9 +139,8 @@ impl Book {
                 .iter()
                 .zip(fresh.defined())
                 .all(|(a, b)| a.name == b.name && a.scope == b.scope && a.formula == b.formula);
-        self.renamed();
         // (They all go into the workbook's list, each with its sheet.)
-        let names = self.defined().to_vec();
+        let names = self.defined();
         self.set_defined(names);
         self.names = Names::default();
         // (Every formula is calculated again; the cells whose values change are listed.)

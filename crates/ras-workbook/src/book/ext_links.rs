@@ -492,7 +492,7 @@ impl Book {
             }
         }
         let mut changed = false;
-        let mut defined = self.defined().to_vec();
+        let mut defined = self.defined();
         for d in &mut defined {
             if !link_refs(&d.formula).is_empty() {
                 d.formula = renumber(&d.formula, f);
@@ -537,7 +537,7 @@ impl Book {
             .filter(|&i| !self.links.list[i].changed_to)
             .collect();
         let mut changed = false;
-        let mut defined = self.defined().to_vec();
+        let mut defined = self.defined();
         for d in &mut defined {
             if !link_refs(&d.formula)
                 .iter()

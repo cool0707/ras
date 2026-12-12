@@ -21,21 +21,8 @@ const DIGIT_WIDTH: f64 = 8.0;
 /// The padding of a cell in pixels, which the width of a column has in the file.
 const CELL_PADDING: f64 = 5.0;
 
-/// A cell of this protection is locked: as `locked` says, else (as Excel takes it) it is.
-pub(crate) fn locked(p: &umya_spreadsheet::Protection) -> bool {
-    // (The model reads a `locked` not written as false.)
-    let unset = |hidden: Option<bool>| {
-        let mut q = umya_spreadsheet::Protection::default();
-        if let Some(h) = hidden {
-            q.set_hidden(h);
-        }
-        q == *p
-    };
-    if unset(None) || unset(Some(false)) || unset(Some(true)) {
-        return true;
-    }
-    p.locked()
-}
+/// Whether a cell of this protection is locked (as the formula engine is answered).
+pub(crate) use spreadsheet_calc::locked;
 
 /// The width of a column as the file has it, of a `ColumnWidth` (ECMA-376 18.3.1.13): its
 /// pixels in digits (a column under a character is narrowed with its padding).
@@ -920,7 +907,7 @@ impl Book {
                 values.extend(stored.into_iter().map(Val::Num));
             }
             "mergecells" => {
-                let merges = self.merges(si);
+                let merges: Vec<RangeRef> = self.merges(si).collect();
                 return Ok(if merges.iter().any(|m| m.contains_range(&r)) {
                     Some(Val::Bool(true))
                 } else if merges.iter().any(|m| m.intersects(&r)) {
@@ -1126,9 +1113,7 @@ impl Book {
     /// `Range.MergeArea`: the merged cell a cell is part of (the cell itself when it is not).
     pub fn merge_area(&self, si: usize, at: CellRef) -> RangeRef {
         self.merges(si)
-            .iter()
             .find(|m| m.contains(at))
-            .copied()
             .unwrap_or(RangeRef::cell(at))
     }
 

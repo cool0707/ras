@@ -4,8 +4,7 @@
 //! The cells are moved, and every formula of the file rewritten (those the engine calculates as
 //! it parsed them, with their text), with everything else of the file (formats, sizes, merged
 //! cells, the ranges of validations and conditional formats, the names...), by umya-spreadsheet's
-//! `Workbook::edit_lines`. The engine's model follows with what it keeps of the sheet (the
-//! filter, and `relayout`).
+//! `Workbook::edit_lines`. The filter of the sheet is put again where its cells moved to.
 
 use std::sync::Arc;
 
@@ -137,11 +136,10 @@ impl Book {
         }
         if let Some(sh) = self.sheets.get_mut(si) {
             // What formulas spilled is laid out again when they are calculated.
-            sh.spill.clear();
-            sh.spill_ranges.clear();
+            sh.spills.clear();
         }
         // The filter, with the columns it filters by.
-        let filter = self.filter(si).cloned().map(|f| {
+        let filter = self.filter(si).map(|f| {
             let first = |range: RangeRef| CellRef::new(range.start.row, range.start.col);
             moved(f.range, &edit).map(|range| gm::AutoFilter {
                 range,
@@ -156,7 +154,7 @@ impl Book {
                     .collect(),
             })
         });
-        let names_before = self.refs_kept.is_some().then(|| self.defined().to_vec());
+        let names_before = self.refs_kept.is_some().then(|| self.defined());
 
         let line = match (axis, insert) {
             (Axis::Rows, true) => LineEdit::insert_rows(at + 1, count),
@@ -174,8 +172,6 @@ impl Book {
             ras_i18n::trf!("セルを移動できません（{e}）", "Cannot move the cells ({e})")
         })?;
         self.share_again();
-        // (The names are read from the file again.)
-        self.renamed();
         if let Some(before) = names_before
             && before != self.defined()
             && let Some(kept) = &mut self.refs_kept
@@ -196,7 +192,6 @@ impl Book {
         if let Some(filter) = filter {
             self.put_filter(si, filter);
         }
-        self.relayout(si);
         self.names = Names::default();
         self.pending.clear();
         self.rebuild_all();
@@ -216,9 +211,9 @@ impl Book {
         insert: bool,
         whole: bool,
     ) -> Result<()> {
-        let Some(sh) = self.shape(si) else {
+        if si >= self.sheets.len() {
             return Ok(());
-        };
+        }
         if insert {
             let tail = match axis {
                 Axis::Rows => RangeRef::new(
@@ -273,10 +268,9 @@ impl Book {
             }
         }
         if !whole {
-            if sh
-                .merges
-                .iter()
-                .any(|m| m.intersects(&reach) && !reach.contains_range(m))
+            if self
+                .merges(si)
+                .any(|m| m.intersects(&reach) && !reach.contains_range(&m))
             {
                 return Err(ras_i18n::tr!(
                     "この操作は結合したセルには行えません。",
@@ -284,10 +278,9 @@ impl Book {
                 )
                 .into());
             }
-            if sh
-                .tables
-                .iter()
-                .any(|t| t.range.intersects(&reach) && !reach.contains_range(&t.range))
+            if self
+                .table_ranges(si)
+                .any(|t| t.intersects(&reach) && !reach.contains_range(&t))
             {
                 return Err(
                     ras_i18n::tr!("テーブル内のセルを移動しようとしているため、この操作は実行できません。", "This operation is not allowed. The operation is attempting to shift cells in a table on your worksheet.").into(),
@@ -368,7 +361,7 @@ impl Book {
                 t.extend(written.into_iter().map(|at| (si, at)));
             }
         }
-        let names_before = self.defined().to_vec();
+        let names_before = self.defined();
         let mut defined = names_before.clone();
         for n in &mut defined {
             let host = n
@@ -477,11 +470,5 @@ impl Book {
                 }
             }
         }
-    }
-
-    /// What formulas depend on besides cells (merged cells, tables, the filter) is read from
-    /// the file again: the file was edited.
-    pub(super) fn relayout(&mut self, si: usize) {
-        self.reshaped(si);
     }
 }

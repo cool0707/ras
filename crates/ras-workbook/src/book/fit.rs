@@ -167,7 +167,7 @@ impl Book {
                 }
             }
         }
-        let merges: Vec<RangeRef> = self.merges(si).to_vec();
+        let merges: Vec<RangeRef> = self.merges(si).collect();
         let lo = if columns { r.start.col } else { r.start.row };
         let hi = if columns { r.end.col } else { r.end.row };
         let hidden: BTreeSet<u32> = {

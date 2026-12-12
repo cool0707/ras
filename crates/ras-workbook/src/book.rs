@@ -2,7 +2,8 @@
 //!
 //! The cells are held once, in the file as umya-spreadsheet read it: values (constants and the
 //! last results of formulas), formats, and with each formula the engine calculates that formula
-//! as the engine parsed it. The formula engine reads and writes them there (`book/grid.rs`), so
+//! as the engine parsed it. The formula engine reads and writes them there (through
+//! `spreadsheet_calc`, spreadsheet-core's adapter between the two, which xljs shares), so
 //! what moves cells (cells inserted and deleted in `book/edit.rs`, cut, copied and pasted in
 //! `book/paste.rs`, sorted and filtered in `book/sort.rs`) moves them once. Every write is
 //! noted and what depends on it is calculated again before the next read, as Excel does in
@@ -10,10 +11,10 @@
 //!
 //! There is no model of the workbook but the file. What the engine reads that is not a cell
 //! (sheets, names, tables, merged cells, hidden rows, filters) it asks, and is answered from
-//! the file (`book/grid.rs`, `book/beside.rs`); what changes those changes the file. Kept
-//! beside the file is only what it has no place for: an id of each sheet, and what dynamic
-//! arrays spill, which saving writes into the file with the text of the formulas
-//! (`Book::store`).
+//! the file each time (`spreadsheet_calc::Info`); what changes those changes the file, and
+//! tells nobody. Kept beside the file is only what it has no place for: an id of each sheet,
+//! and what dynamic arrays spill, which saving writes into the file with the text of the
+//! formulas (`Book::store`).
 //!
 //! How the file is read into the engine follows xljs (`src/api/xlsx_calc.rs`), which uses the
 //! same engine (spreadsheet-core's `gridcraft/`): shared, array and dynamic-array formulas, implicit
@@ -28,14 +29,14 @@ use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
 
-use gridcraft_calc::Calc;
+use gridcraft_calc::{BookRead, Calc};
 use gridcraft_core::{Array, CellError, CellRef, DateSystem, RangeRef, Value};
 use gridcraft_formula::{Expr, SheetSel};
 use gridcraft_model as gm;
 use gridcraft_numfmt::NumberFormat;
 use gridcraft_xlsx_formulas::{FunctionInfo, Names, SaveAs, apply_legacy, fmla, save_as};
 use umya_spreadsheet::{
-    Cell, CellErrorType, CellFormula, CellFormulaValues, CellRawValue, EnumTrait,
+    Cell, CellFormula, CellFormulaValues, CellRawValue, EnumTrait,
 };
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -289,34 +290,7 @@ pub fn value_of_val(v: &Val) -> Value {
     }
 }
 
-fn error_to(e: CellError) -> CellErrorType {
-    match e {
-        CellError::Null => CellErrorType::Null,
-        CellError::Div0 => CellErrorType::Div0,
-        CellError::Ref => CellErrorType::Ref,
-        CellError::Name => CellErrorType::Name,
-        CellError::Num => CellErrorType::Num,
-        CellError::NA | CellError::GettingData => CellErrorType::NA,
-        _ => CellErrorType::Value,
-    }
-}
-
-fn error_of(e: &CellErrorType) -> CellError {
-    CellError::parse(&e.to_string()).unwrap_or(CellError::Value)
-}
-
-fn at_of(c: &Cell) -> CellRef {
-    let co = c.coordinate();
-    CellRef::new(
-        co.row_num().saturating_sub(1),
-        co.col_num().saturating_sub(1),
-    )
-}
-
-/// umya-spreadsheet's (column, row), 1-based.
-fn coord(at: CellRef) -> (u32, u32) {
-    (at.col + 1, at.row + 1)
-}
+use spreadsheet_calc::{at_of, coord};
 
 // ---------------------------------------------------------------------------- reading the file
 
@@ -448,7 +422,7 @@ fn file_criterion(
 }
 
 /// Whether the engine would not work out `e` as Excel does.
-fn unsupported(wb: beside::About<'_>, sheet: usize, e: &Expr) -> bool {
+fn unsupported(wb: spreadsheet_calc::Info<'_>, sheet: usize, e: &Expr) -> bool {
     let mut locals: Vec<&str> = Vec::new();
     e.walk(&mut |x| {
         if let Expr::Call(name, args) = x
@@ -554,13 +528,10 @@ pub struct Book {
     file: umya_spreadsheet::Workbook,
     /// What is kept of each sheet of the file beside it (`beside`): its id, what arrays spill.
     sheets: Vec<beside::Beside>,
-    /// The names of the file as the engine reads them, while they are those of the file
-    /// ([`Book::renamed`]).
-    names_read: std::sync::OnceLock<Vec<gm::DefinedName>>,
     /// The date system of the file.
     date_system: DateSystem,
     /// What the cells hold that the file cannot.
-    extra: grid::Extra,
+    extra: spreadsheet_calc::Errors,
     /// The file has what arrays spill in its cells ([`Book::store`]), until [`Book::unspill`].
     spills_stored: bool,
     calc: Calc,
@@ -798,9 +769,8 @@ impl Book {
             file,
             shapes,
             sheets,
-            names_read: std::sync::OnceLock::new(),
             date_system,
-            extra: grid::Extra::default(),
+            extra: spreadsheet_calc::Errors::default(),
             spills_stored: false,
             calc,
             pending: Vec::new(),
@@ -839,7 +809,7 @@ impl Book {
                 Kind::Legacy => legacy[si].push(at),
                 Kind::Array(r) | Kind::Dynamic(r) if !r.is_single() => {
                     if let Some(sh) = book.sheets.get_mut(si) {
-                        sh.spill_ranges.insert(at, r);
+                        sh.spills.spill_ranges.insert(at, r);
                     }
                 }
                 _ => {}
@@ -853,14 +823,14 @@ impl Book {
             if !book
                 .sheets
                 .get(si)
-                .is_some_and(|sh| sh.spill_ranges.contains_key(&first))
+                .is_some_and(|sh| sh.spills.spill_ranges.contains_key(&first))
             {
                 continue;
             }
             if let Some(c) = book.unstore(si, at)
                 && let Some(sh) = book.sheets.get_mut(si)
             {
-                sh.spill.insert(at, c.value);
+                sh.spills.spill.insert(at, c.value);
             }
         }
         apply_legacy(
@@ -907,7 +877,7 @@ impl Book {
     /// is manual.
     fn flush(&mut self) {
         #[cfg(debug_assertions)]
-        self.check_read();
+        self.check_beside();
         if self.spills_stored {
             self.unspill();
         }
@@ -1038,7 +1008,7 @@ impl Book {
     /// Lists the cells the sheet spills over as changed (their spills are laid out again).
     pub(crate) fn log_spills(&mut self, si: usize) {
         if let (Some(log), Some(sh)) = (&mut self.calc.changes, self.sheets.get(si)) {
-            log.extend(sh.spill_ranges.values().map(|r| (si, *r)));
+            log.extend(sh.spills.spill_ranges.values().map(|r| (si, *r)));
         }
     }
 
@@ -1241,7 +1211,7 @@ impl Book {
     /// `_xlnm.Print_Area`, `_xlnm.Print_Titles`…) follow their sheets when the sheets are put
     /// in another order: `to` gives the place of the sheet that was at a place.
     fn renumber_sheet_names(&mut self, to: impl Fn(usize) -> usize) {
-        let mut names = self.defined().to_vec();
+        let mut names = self.defined();
         for n in &mut names {
             if let Some(s) = n.scope.as_mut() {
                 *s = to(*s);
@@ -1313,7 +1283,6 @@ impl Book {
             )
         })?;
         self.sheets.remove(si);
-        self.reshaped_all();
         self.formulas_rewritten();
         Ok(())
     }
@@ -1337,7 +1306,7 @@ impl Book {
                 .find(|n| !used.contains(&n.to_lowercase()))
                 .unwrap_or_default()
         };
-        let mut names = self.defined().to_vec();
+        let mut names = self.defined();
         let ws = self.file.copy_sheet(si, &name, at).map_err(|e| {
             ras_i18n::trf!(
                 "シートをコピーできません（{e}）",
@@ -1347,7 +1316,6 @@ impl Book {
         ws.set_code_name(code);
         let copy = self.sheets[si].copy();
         self.sheets.insert(at, copy);
-        self.reshaped_all();
         self.unspill();
         // The names of the sheet copied belong to the copy too; the others keep their sheets.
         let source = if at <= si { si + 1 } else { si };
@@ -1376,7 +1344,6 @@ impl Book {
         if rows.is_some() || cols.is_some() {
             self.set_print_titles(at, rows, cols);
         }
-        self.relayout(at);
         self.names = Names::default();
         self.rebuild_all();
         // (No file has the objects of the copy.)
@@ -1419,7 +1386,6 @@ impl Book {
     /// columns were inserted or removed): what is read from them is read again.
     pub(super) fn formulas_rewritten(&mut self) {
         self.share_again();
-        self.renamed();
         self.names = Names::default();
         self.rebuild_all();
     }
@@ -1443,7 +1409,7 @@ impl Book {
                 self.set_parsed(si, at, Arc::new(formula));
             }
         }
-        let mut names = self.defined().to_vec();
+        let mut names = self.defined();
         for n in &mut names {
             if let Ok(e) = gridcraft_formula::parse(&n.formula) {
                 n.formula = gridcraft_formula::print(&f(n.scope, e));
@@ -1471,7 +1437,7 @@ impl Book {
             .filter_map(|n| n.scope)
             .collect();
         let host = scope.and_then(|s| self.sheet_name(s)).map(str::to_string);
-        let mut names = self.defined().to_vec();
+        let mut names = self.defined();
         for n in &mut names {
             if n.scope == scope && same(&n.name, old) {
                 n.name = new.to_string();
@@ -1576,7 +1542,7 @@ impl Book {
                 "The name \"{name}\" cannot be used"
             ));
         }
-        let mut names = self.defined().to_vec();
+        let mut names = self.defined();
         names.retain(|n| !(n.scope == scope && gridcraft_formula::same_name(&n.name, name)));
         names.push(gm::DefinedName {
             name: name.to_string(),
@@ -1592,7 +1558,7 @@ impl Book {
     }
 
     pub fn delete_name(&mut self, name: &str, scope: Option<usize>) {
-        let mut names = self.defined().to_vec();
+        let mut names = self.defined();
         names.retain(|n| !(n.scope == scope && gridcraft_formula::same_name(&n.name, name)));
         self.set_defined(names);
         self.names = Names::default();
@@ -2178,7 +2144,7 @@ impl Book {
         self.flush();
         let sh = self.sheets.get(si)?;
         let mut r = self.cells_ref().used_range(si);
-        for at in sh.spill.keys() {
+        for at in sh.spills.spill.keys() {
             r = Some(r.map_or(RangeRef::cell(*at), |x| x.union(&RangeRef::cell(*at))));
         }
         // Formatted cells count too, as in Excel.
@@ -2196,14 +2162,14 @@ impl Book {
             || self
                 .sheets
                 .get(si)
-                .is_some_and(|s| s.spill.get(&at).is_some_and(|v| !v.is_empty()))
+                .is_some_and(|s| s.spills.spill.get(&at).is_some_and(|v| !v.is_empty()))
     }
 
     /// The bounds of the cells with content, for `End` (None when the sheet is empty).
     fn content_bounds(&self, si: usize) -> Option<RangeRef> {
         let sh = self.sheets.get(si)?;
         let mut r: Option<RangeRef> = self.stored_bounds(si);
-        for at in sh.spill.keys() {
+        for at in sh.spills.spill.keys() {
             r = Some(r.map_or(RangeRef::cell(*at), |x| x.union(&RangeRef::cell(*at))));
         }
         r
@@ -2514,7 +2480,7 @@ impl Book {
         let sheets = self.sheets.len();
         for si in 0..sheets {
             let spilled: Vec<(CellRef, Value)> = match self.sheets.get(si) {
-                Some(sh) => sh.spill.iter().map(|(at, v)| (*at, v.clone())).collect(),
+                Some(sh) => sh.spills.spill.iter().map(|(at, v)| (*at, v.clone())).collect(),
                 None => continue,
             };
             for (at, _) in &spilled {
@@ -2527,7 +2493,7 @@ impl Book {
             let mut writes: Vec<(CellRef, Arc<gm::Formula>, FileFormula)> = Vec::new();
             for (at, f) in self.formulas(si) {
                 let spill = || {
-                    sh.spill_ranges
+                    sh.spills.spill_ranges
                         .get(&at)
                         .copied()
                         .unwrap_or(RangeRef::cell(at))
@@ -2589,13 +2555,13 @@ impl Book {
     pub(super) fn unspill(&mut self) {
         self.spills_stored = false;
         for si in 0..self.sheets.len() {
-            let Some(sh) = self.sheets.get(si).filter(|sh| !sh.spill.is_empty()) else {
+            let Some(sh) = self.sheets.get(si).filter(|sh| !sh.spills.spill.is_empty()) else {
                 continue;
             };
             let Ok(ws) = self.file.sheet_mut(si) else {
                 continue;
             };
-            for at in sh.spill.keys() {
+            for at in sh.spills.spill.keys() {
                 if let Some(c) = ws.existing_cell_mut(coord(*at)) {
                     c.cell_value_mut().set_blank();
                 }
@@ -2607,7 +2573,6 @@ impl Book {
 impl Book {
     /// Makes `filter` the filter of a sheet (its range and what it filters by).
     pub(crate) fn put_filter(&mut self, si: usize, filter: Option<gm::AutoFilter>) {
-        self.reshaped(si);
         let columns: Vec<umya_spreadsheet::FilterColumn> = filter
             .iter()
             .flat_map(|f| &f.criteria)

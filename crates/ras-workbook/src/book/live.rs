@@ -334,7 +334,7 @@ impl Book {
     pub fn save_filter(&self, si: usize) -> SavedFilter {
         SavedFilter {
             si,
-            filter: self.filter(si).cloned(),
+            filter: self.filter(si),
         }
     }
 
@@ -395,7 +395,7 @@ impl Book {
         }
         before.cells.reverse();
         if let Some(names) = saved.names {
-            before.names = Some(self.defined().to_vec());
+            before.names = Some(self.defined());
             self.set_defined(names);
             self.names = Names::default();
             self.rebuild_all();
@@ -566,7 +566,6 @@ impl Book {
         if let Ok(ws) = self.file.sheet_mut(si) {
             *ws.merge_cells_mut() = file;
         }
-        self.reshaped(si);
         before
     }
 
